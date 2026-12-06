@@ -23,7 +23,7 @@ const sha = (text) => createHash("sha256").update(text, "utf8").digest("hex");
 
 const SKILL = "skills/annotate/SKILL.md";
 const SKILL_SHA256 =
-	"6c7efbe437857940f6f99feea3c17ecf6a89ecfe8ce958bc40cd8b7be3754457";
+	"1794649ce1c43c6b738db58865af4f8ee150778637d119fa4d60bef1d5c0e982";
 const WORKFLOW = "skills/_shared/candidate-workflow.md";
 const S4C_END = "and refuses to overwrite an existing map (exit 2).";
 const INTENT = "\n\n## Intent And Brief";

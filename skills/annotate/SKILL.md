@@ -91,6 +91,7 @@ No YAML frontmatter in guidance files: pure Markdown only.
 - `## <Specific Pattern Name> (<Key Constraint>)` (one H2 per real pattern, each with a concise generalized fenced code example or a single-line source pointer)
 - `## Critical Invariants and Boundaries` (`NO <X>: <why>`, plus developer-confirmed invariants)
 - Optional `<important if="<narrow action trigger>">` blocks for repeatable workflows or testing conventions (narrow triggers only, never broad triggers like "writing code"; conditional blocks do not count against the 100-line unconditional budget).
+- Active Defect Memory lessons from `/odin:graduate` mirror their notes inside closed `<important if="...">` blocks tagged with `<!-- odin-lesson: <id> -->`. Preserve those markers when refreshing a guide, and run `odin lessons check` to verify both lesson notes and the 100-line subfolder unconditional budget mechanically.
 
 ### Root guide structure (drafted last)
 
