@@ -8,8 +8,12 @@ import { type Policy, policyAt, raisedBy } from "./evidence-ratchets.ts";
 import { type Outcome, outcome } from "./evidence-types.ts";
 import { maturityAt } from "./policy-at.ts";
 
+/** What a ratchet counts: its pattern, or the rule file it runs. */
+const countedBy = (ratchet: RatchetEntry): string =>
+	"pattern" in ratchet ? `pattern:${ratchet.pattern}` : `rule:${ratchet.rule}`;
+
 const sameDefinition = (a: RatchetEntry, b: RatchetEntry): boolean =>
-	a.pattern === b.pattern &&
+	countedBy(a) === countedBy(b) &&
 	a.paths.length === b.paths.length &&
 	a.paths.every((glob, i) => glob === b.paths[i]);
 

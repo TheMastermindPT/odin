@@ -29,6 +29,7 @@ import {
 	RATCHET_KEYS,
 	READ_ALLOW_KEYS,
 	REVIEW_KEYS,
+	RULE_RATCHET_KEYS,
 	RUNNER_NAMES,
 	SEAM_FIT_KEYS,
 	SECRETS_KEYS,
@@ -126,18 +127,32 @@ const ARCHITECTURE = closed("architecture", ARCHITECTURE_KEYS, {
 	postgres_stats_env: text(),
 });
 
-// The id's shape, a pattern that compiles, a glob's shape and unique ids are the
-// parser's alone.
-const RATCHET_ENTRY = closed(
-	"ratchets[]",
-	RATCHET_KEYS,
-	{
-		id: text(),
-		pattern: text(),
-		paths: schema.array(text()),
-		direction: schema.oneOfValues(RATCHET_DIRECTIONS),
-	},
-	["id", "pattern", "paths"],
+// The id's shape, a pattern that compiles, a glob's shape, a rule path under
+// .odin/rules/, unique ids and the rule-entry cap are the parser's alone. A ratchet is
+// a pattern entry or a rule entry: each closed, so one with both matches neither.
+const RATCHET_ENTRY = schema.oneOf(
+	closed(
+		"ratchets[] (pattern)",
+		RATCHET_KEYS,
+		{
+			id: text(),
+			pattern: text(),
+			paths: schema.array(text()),
+			direction: schema.oneOfValues(RATCHET_DIRECTIONS),
+		},
+		["id", "pattern", "paths"],
+	),
+	closed(
+		"ratchets[] (rule)",
+		RULE_RATCHET_KEYS,
+		{
+			id: text(),
+			rule: text(),
+			paths: schema.array(text()),
+			direction: schema.oneOfValues(RATCHET_DIRECTIONS),
+		},
+		["id", "rule"],
+	),
 );
 
 /** The JSON Schema of `.odin/config.json`. */

@@ -19,6 +19,7 @@
 import { looksBinary } from "../skills/_shared/lane.mjs";
 import {
 	matchesGlob,
+	type PatternRatchetEntry,
 	type RatchetEntry,
 } from "../skills/_shared/odin-config.mjs";
 import {
@@ -83,7 +84,7 @@ const readTexts = (
 };
 
 const countOne = (
-	ratchet: RatchetEntry,
+	ratchet: PatternRatchetEntry,
 	paths: readonly string[],
 	texts: ReadonlyMap<string, Read>,
 ): RatchetCount => {
@@ -125,7 +126,13 @@ export const countRatchets = (
 		.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 	const texts = readTexts(repo, targets);
 	const paths = targets.map((t) => t.path);
-	return ratchets.map((ratchet) => countOne(ratchet, paths, texts));
+	return ratchets.map((ratchet) => {
+		if (!("pattern" in ratchet))
+			throw new Error(
+				`ratchet ${ratchet.id}: rule ratchets are not counted yet`,
+			);
+		return countOne(ratchet, paths, texts);
+	});
 };
 
 /** One baseline entry: its count, and why it was raised when it was, with the count

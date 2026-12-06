@@ -854,6 +854,95 @@ describe("parseOdinConfig ratchets (W4g B)", () => {
 	});
 });
 
+describe("parseOdinConfig rule ratchets (Graduate-to-Rule S1)", () => {
+	const RULE_EXAMPLE =
+		' — example: {"id":"no-eval","rule":".odin/rules/no-eval.yml","paths":["src/**"]}';
+	const RULE = { id: "no-eval", rule: ".odin/rules/no-eval.yml" };
+	const withRatchets = (ratchets) => json({ version: 1, ratchets });
+	const rules = (n) =>
+		Array.from({ length: n }, (_, i) => ({
+			id: `r${i}`,
+			rule: `.odin/rules/r${i}.yml`,
+		}));
+
+	it("reads a rule entry, its paths every file when left out", () => {
+		expect(
+			parseOdinConfig(
+				withRatchets([
+					RULE,
+					{ id: "b", rule: ".odin/rules/b.yaml", paths: ["src/**"] },
+				]),
+			).ratchets,
+		).toEqual([
+			{ ...RULE, paths: ["**"], direction: "down" },
+			{
+				id: "b",
+				rule: ".odin/rules/b.yaml",
+				paths: ["src/**"],
+				direction: "down",
+			},
+		]);
+	});
+
+	it("case 4: fifteen rule entries are read, a sixteenth is rejected at parse", () => {
+		expect(parseOdinConfig(withRatchets(rules(15))).ratchets).toHaveLength(15);
+		expect(
+			errorOf(
+				withRatchets([
+					...rules(16),
+					{ id: "todo", pattern: "TODO", paths: ["src/**"] },
+				]),
+			),
+		).toBe(
+			'.odin/config.json: "ratchets" holds 16 rule entries; at most 15 are allowed',
+		);
+	});
+
+	it.each([
+		[
+			"both pattern and rule",
+			[{ ...RULE, pattern: "x", paths: ["src/**"] }],
+			`ratchets[0] has both pattern and rule; give one${RULE_EXAMPLE}`,
+		],
+		...[
+			"../x.yml",
+			"/abs/.odin/rules/x.yml",
+			"C:/x/.odin/rules/x.yml",
+			".odin/rules/../config.json",
+			".odin/rules/x.json",
+			".odin/rules/tests/x-test.yml",
+			".odin/x.yml",
+			"src/.odin/rules/x.yml",
+			".odin\\rules\\x.yml",
+			"",
+			3,
+		].map((rule) => [
+			`a rule path ${JSON.stringify(rule)}`,
+			[{ ...RULE, rule }],
+			`ratchets[0].rule must be a .yml or .yaml file under .odin/rules/ (not under .odin/rules/tests/)${RULE_EXAMPLE}`,
+		]),
+		[
+			"an unknown key in a rule entry",
+			[{ ...RULE, paht: ["x"] }],
+			`ratchets[0]: unknown key "paht"; did you mean "paths"?${RULE_EXAMPLE}`,
+		],
+		[
+			"empty rule paths",
+			[{ ...RULE, paths: [] }],
+			`ratchets[0].paths must be a non-empty list of globs from the repository root (*, ** and ? only)${RULE_EXAMPLE}`,
+		],
+		[
+			"a repeated id across kinds",
+			[{ id: "no-eval", pattern: "eval", paths: ["src/**"] }, RULE],
+			`ratchets[1].id "no-eval" repeats ratchets[0].id — example: {"id":"todo-count","pattern":"TODO","paths":["src/**"]}`,
+		],
+	])("%s is an error", (_what, ratchets, problem) => {
+		expect(errorOf(withRatchets(ratchets))).toBe(
+			`.odin/config.json: ${problem}`,
+		);
+	});
+});
+
 describe("loadOdinConfig", () => {
 	it("a missing file is the zero-config defaults", () => {
 		expect(loadOdinConfig(folderWith({}))).toEqual(DEFAULTS);

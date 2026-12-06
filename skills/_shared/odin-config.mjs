@@ -45,7 +45,8 @@
 // evidence; null (not configured) when left out.
 //
 // `ratchets` lists the counts `odin ratchet` keeps from rising, each `{ id, pattern,
-// paths, direction? }` (see ratchetOf below); empty when left out.
+// paths, direction? }` or `{ id, rule, paths?, direction? }` (see ratchetOf below);
+// empty when left out. At most 15 entries name a rule.
 //
 // `maturity` is prototype, standard (the default) or production (see maturityOf below).
 //
@@ -482,25 +483,95 @@ const RATCHET_FIELDS = [
 	],
 ];
 
-/** One ratchet entry, checked: `{ id, pattern, paths, direction }`. */
-const ratchetOf = (entry, i) => {
-	const at = `ratchets[${i}]`;
-	if (!isObject(entry)) throw new OdinConfigError(`${at} must be an object`);
-	rejectUnknownKey(at, entry, RATCHET_KEYS);
-	const bad = RATCHET_FIELDS.find(([key, ok]) => !ok(entry[key]));
+/** Throws on the first field of `entry` whose check in `fields` fails. */
+const rejectBadEntryField = (at, entry, fields) => {
+	const bad = fields.find(([key, ok]) => !ok(entry[key]));
 	if (bad) {
 		const [key, , needs] = bad;
 		throw new OdinConfigError(`${at}.${key} ${needs(entry[key])}`);
 	}
+};
+
+/** One pattern ratchet entry, checked: `{ id, pattern, paths, direction }`. */
+const patternRatchetOf = (entry, at) => {
+	rejectUnknownKey(at, entry, RATCHET_KEYS);
+	rejectBadEntryField(at, entry, RATCHET_FIELDS);
 	const { id, pattern, paths } = entry;
 	return { id, pattern, paths: [...paths], direction: "down" };
+};
+
+// A rule ratchet (Graduate-to-Rule): `{ id, rule, paths?, direction? }`, counted by one
+// ast-grep rule file under `.odin/rules/` (src/ratchet-rules.ts). Its `paths` default to
+// every file (`**`); the rule's language narrows them. At most MAX_RULE_RATCHETS, since
+// every rule runs in one ast-grep pass.
+export const RULE_RATCHET_KEYS = ["id", "rule", "paths", "direction"];
+const MAX_RULE_RATCHETS = 15;
+const RULE_EXAMPLE = ` — example: ${JSON.stringify({ id: "no-eval", rule: ".odin/rules/no-eval.yml", paths: ["src/**"] })}`;
+const RULE_DIR = ".odin/rules/";
+const RULE_FILE = /\.ya?ml$/;
+
+/** True for a root-relative `.yml`/`.yaml` path under `.odin/rules/`, outside its
+    `tests/` folder (where the selftests live). */
+const isRulePath = (value) =>
+	typeof value === "string" &&
+	isRootRelative(value) &&
+	value.startsWith(RULE_DIR) &&
+	!value.startsWith(`${RULE_DIR}tests/`) &&
+	RULE_FILE.test(value);
+
+const RULE_RATCHET_FIELDS = [
+	RATCHET_FIELDS[0],
+	[
+		"rule",
+		isRulePath,
+		() =>
+			"must be a .yml or .yaml file under .odin/rules/ (not under .odin/rules/tests/)",
+	],
+	...RATCHET_FIELDS.slice(3).map(([key, ok, needs]) =>
+		key === "paths"
+			? [key, (v) => v === undefined || ok(v), needs]
+			: [key, ok, needs],
+	),
+];
+
+/** One rule ratchet entry, checked: `{ id, rule, paths, direction }`, `paths` `["**"]`
+    when left out. */
+const ruleRatchetOf = (entry, at) => {
+	rejectUnknownKey(at, entry, RULE_RATCHET_KEYS);
+	rejectBadEntryField(at, entry, RULE_RATCHET_FIELDS);
+	const { id, rule, paths = ["**"] } = entry;
+	return { id, rule, paths: [...paths], direction: "down" };
+};
+
+/** One ratchet entry, checked: a pattern ratchet, or a rule ratchet when it names a
+    `rule`. Each kind's error ends with its own example. */
+const ratchetOf = (entry, i) => {
+	const at = `ratchets[${i}]`;
+	if (!isObject(entry))
+		throw new OdinConfigError(`${at} must be an object${RATCHET_EXAMPLE}`);
+	if (!("rule" in entry))
+		return withExample(patternRatchetOf, RATCHET_EXAMPLE)(entry, at);
+	if ("pattern" in entry)
+		throw new OdinConfigError(
+			`${at} has both pattern and rule; give one${RULE_EXAMPLE}`,
+		);
+	return withExample(ruleRatchetOf, RULE_EXAMPLE)(entry, at);
+};
+
+/** Throws when more than MAX_RULE_RATCHETS entries name a rule. */
+const rejectTooManyRules = (ratchets) => {
+	const rules = ratchets.filter((r) => "rule" in r).length;
+	if (rules > MAX_RULE_RATCHETS)
+		throw new OdinConfigError(
+			`"ratchets" holds ${rules} rule entries; at most ${MAX_RULE_RATCHETS} are allowed`,
+		);
 };
 
 /** The checked `ratchets` list, each id once; empty when left out. */
 const ratchetsOf = (list) => {
 	if (!Array.isArray(list))
 		throw new OdinConfigError('"ratchets" must be a list');
-	const ratchets = list.map(withExample(ratchetOf, RATCHET_EXAMPLE));
+	const ratchets = list.map(ratchetOf);
 	ratchets.forEach(({ id }, i) => {
 		const first = ratchets.findIndex((r) => r.id === id);
 		if (first < i)
@@ -508,6 +579,7 @@ const ratchetsOf = (list) => {
 				`ratchets[${i}].id ${JSON.stringify(id)} repeats ratchets[${first}].id${RATCHET_EXAMPLE}`,
 			);
 	});
+	rejectTooManyRules(ratchets);
 	return ratchets;
 };
 
