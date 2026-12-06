@@ -9,9 +9,12 @@
 //                                         (`cd`, `pushd`, `Set-Location`, …) comes
 //                                         before it in command position
 //
-// Bash only: a heredoc body (_heredoc.mjs) is read on its own, with fresh quote
-// state, so a quote in it never runs past its end marker. The `moved` state from
-// before it carries in; a `cd` inside it never moves anything outside it. A body
+// Bash only: a heredoc body (_heredoc.mjs) is read on its own, line by line, with
+// fresh quote state per line, so a quote in it never runs past its line (and so never
+// past its end marker). The `moved` state from before it carries in, and a `cd` on
+// one body line moves the lines after it; a `cd` inside it never moves anything
+// outside it. A heredoc nested in a body is not parsed: its lines are read as
+// commands, by name (stricter, never looser). A body
 // that `cat` or `tee` writes out (a sink) goes to `spaced`, a hit only when that file
 // exists, because a body that is written, not run, cannot open a file; any other
 // body (an interpreter's code, say) is judged by name, as the command line is. A
@@ -124,13 +127,19 @@ const endCommand = (state) => {
 	state.delimiter = null;
 };
 
-/** The words of one heredoc body, each marked `sink` when the body is data. */
+/** The words of one heredoc body, each marked `sink` when the body is data. Each
+    line is read on its own, with fresh quote state, so a quote on one line (`don't`)
+    never hides a later one; a directory change on one line moves the lines after it. */
 const bodyWords = (heredoc, body) => {
 	const sink = isSinkBody(heredoc, body);
-	return shellWords(body, { bash: true, moved: heredoc.moved }).map((item) => ({
-		...item,
-		sink,
-	}));
+	const words = [];
+	let moved = heredoc.moved;
+	for (const line of body.split("\n")) {
+		const state = readShell(line, { bash: true, moved });
+		words.push(...state.words);
+		moved = state.moved;
+	}
+	return words.map((item) => ({ ...item, sink }));
 };
 
 /** At a line break: reads the waiting heredoc bodies in order and moves past them. */
@@ -195,12 +204,8 @@ const readBare = (state, ch) => {
 	else state.word = (state.word ?? "") + ch;
 };
 
-/** The words of a shell command (`{ word, moved, sink }`) with their quotes removed,
-    split on whitespace and the shell operators outside quotes. An unclosed quote runs
-    to the end (of the command, or of its heredoc body). `sink` marks a word of a
-    heredoc body that is written out, not run. A `(` or backtick anywhere, even
-    quoted, makes its simple command no sink. */
-const shellWords = (text, options) => {
+/** The reading state after all of `text`: its `words` and its final `moved`. */
+const readShell = (text, options) => {
 	const state = newState(text, options);
 	for (; state.index < text.length; state.index++) {
 		const ch = text[state.index];
@@ -208,8 +213,15 @@ const shellWords = (text, options) => {
 		(state.quote === null ? readBare : readQuoted)(state, ch);
 	}
 	endWord(state);
-	return state.words;
+	return state;
 };
+
+/** The words of a shell command (`{ word, moved, sink }`) with their quotes removed,
+    split on whitespace and the shell operators outside quotes. An unclosed quote runs
+    to the end (of the command, or of its heredoc body line). `sink` marks a word of
+    a heredoc body that is written out, not run. A `(` or backtick anywhere, even
+    quoted, makes its simple command no sink. */
+const shellWords = (text, options) => readShell(text, options).words;
 
 // `--flag=<value>` and `-flag=<value>`: the value is a path too.
 const FLAG_VALUE = /^--?[^=\s]+=(.+)$/;

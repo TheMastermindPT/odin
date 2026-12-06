@@ -960,6 +960,14 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 			"cat > a.md <<'A'; bash <<'B'\nhello\nA\ncat .env\nB",
 		],
 		["a word after the marker", "cat > a.md <<-'EOF'\nhello\n\tEOF\ncat .env"],
+		[
+			"a quote in a bash body cannot hide a later line",
+			"bash <<'X'\necho don't\ncat .env\nX",
+		],
+		[
+			"a quote in a python comment cannot hide a later line",
+			"python - <<'EOF'\n# don't\nopen(\".env\")\nEOF",
+		],
 	])("denied: %s", (_name, command) => {
 		expect(decideBash(command, empty)).not.toBe(null);
 	});
@@ -984,6 +992,24 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 				cwd,
 			}),
 		).toBe(null);
+	});
+
+	it("a cd on one body line moves the words on later body lines", () => {
+		const cwd = initRepo(join(base, "heredoc-allow-moved"));
+		put(cwd, {
+			".env": "A=1\n",
+			...config({
+				version: 1,
+				secrets: { read_allow: [{ path: ".env", reason: "local" }] },
+			}),
+		});
+		expect(
+			decide({
+				tool_name: "Bash",
+				tool_input: { command: "bash <<'EOF'\ncd sub\ncat .env\nEOF" },
+				cwd,
+			}),
+		).not.toBe(null);
 	});
 
 	it("PowerShell is unchanged: a << body is still read word by word", () => {
