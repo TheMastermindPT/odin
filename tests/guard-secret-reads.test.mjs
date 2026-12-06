@@ -855,3 +855,112 @@ describe("guard-secret-reads: registration", () => {
 		).toEqual([]);
 	});
 });
+
+describe("guard-secret-reads: heredoc bodies (Bash)", () => {
+	// No repository: nothing is accepted, so every hit is a deny.
+	const deps = {
+		repoRoot: () => null,
+		loadConfig: vi.fn(),
+		isTracked: vi.fn(() => false),
+	};
+	let empty;
+	let withEnv;
+	let decide;
+	beforeAll(async () => {
+		({ decide } = await import(pathToFileURL(HOOK).href));
+		empty = join(base, "heredoc-empty");
+		put(empty, { "sub/keep.txt": "x" });
+		withEnv = join(base, "heredoc-env");
+		put(withEnv, { ".env": "A=1\n", "sub/keep.txt": "x" });
+	});
+	const decideBash = (command, cwd) =>
+		decide({ tool_name: "Bash", tool_input: { command }, cwd }, deps);
+
+	it.each([
+		["cat server.key", "cat server.key"],
+		[
+			"python reads .env",
+			"python - <<'EOF'\nprint(open(\".env\").read())\nEOF",
+		],
+		["bash runs cat .env", "bash <<'EOF'\ncat .env\nEOF"],
+		[
+			"node <<EOF reads a .pem",
+			"node <<EOF\nrequire('fs').readFileSync('server.pem')\nEOF",
+		],
+		["a cat body piped to bash", "cat <<'EOF' | bash\ncat .env\nEOF"],
+		["the apostrophe hole", "cat > a.md <<'EOF'\ndon't\nEOF\ncat .env"],
+		[
+			"an unterminated RUN body",
+			"python - <<'EOF'\nprint(open('.env').read())",
+		],
+		["$( in an unquoted sink body", "cat > a.md <<EOF\n$(cat .env)\nEOF"],
+		[
+			"a backtick in an unquoted sink body",
+			"cat > a.md <<EOF\n`cat .env`\nEOF",
+		],
+		["the sink's own command-line word", "cat server.key <<'EOF'\nhello\nEOF"],
+		[
+			"a later command on the same line",
+			"cat > a.md <<'EOF'; cat .env\nhello\nEOF",
+		],
+		[
+			"a sink body word after cd sub",
+			"cd sub && cat > a.md <<'EOF'\n.env\nEOF",
+		],
+		["a here-string", "cat <<< .env"],
+		["a ( in the sink's line", "(cat > a.md <<'EOF'\n.env\nEOF\n)"],
+		["an unknown command", "$CMD <<'EOF'\n.env\nEOF"],
+		[
+			"a second heredoc's RUN body",
+			"cat > a.md <<'A'; bash <<'B'\nhello\nA\ncat .env\nB",
+		],
+		["a word after the marker", "cat > a.md <<-'EOF'\nhello\n\tEOF\ncat .env"],
+	])("denied: %s", (_name, command) => {
+		expect(decideBash(command, empty)).not.toBe(null);
+	});
+
+	it("a cd inside a body never moves the words after it", () => {
+		const cwd = initRepo(join(base, "heredoc-allow"));
+		put(cwd, {
+			".env": "A=1\n",
+			...config({
+				version: 1,
+				secrets: { read_allow: [{ path: ".env", reason: "local" }] },
+			}),
+		});
+		expect(
+			decide({
+				tool_name: "Bash",
+				tool_input: { command: "bash <<'EOF'\ncd sub\nEOF\ncat .env" },
+				cwd,
+			}),
+		).toBe(null);
+	});
+
+	it("PowerShell is unchanged: a << body is still read word by word", () => {
+		expect(
+			decide(
+				{
+					tool_name: "PowerShell",
+					tool_input: { command: "cat > a.md <<'EOF'\nplayer.key\nEOF" },
+					cwd: empty,
+				},
+				deps,
+			),
+		).not.toBe(null);
+	});
+
+	it(
+		"through the hook: the apostrophe hole is denied",
+		() => {
+			expect(
+				decisionOf(
+					runHook("Bash", {
+						command: "cat > a.md <<'EOF'\ndon't\nEOF\ncat .env",
+					}),
+				),
+			).toBe("deny");
+		},
+		TIMEOUT,
+	);
+});

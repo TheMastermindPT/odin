@@ -1,0 +1,72 @@
+// _heredoc.mjs: the heredoc pieces of a Bash command, for the secret-read guard's
+// shell reader (_secret-read-targets.mjs). Pure string work: no file system.
+//
+//   operator   `<<` or `<<-` (not `<<<`, a here-string, whose word stays a word)
+//   body       the lines after the line holding the operator, up to a line equal to
+//              the end marker (leading tabs stripped first for `<<-`); an
+//              unterminated body runs to the end of the command
+//   sink       a body fed to `cat` or `tee` in a simple command with no `|`, `(` or
+//              backtick is written out, not run; with an unquoted marker, a body
+//              holding `$(` or a backtick is run by the shell's own expansion, so it
+//              is no sink
+//
+// Importable: heredocOperatorAt, markerOf, heredocBodyAt, isSinkCommand, isSinkBody.
+
+// The commands whose heredoc body is data: they write it out, never run it.
+const SINKS = new Set(["cat", "tee"]);
+// What the shell expands, and so runs, inside a body whose marker is unquoted.
+const EXPANSION = /\$\(|`/;
+
+/** The heredoc operator at `index` of `text`: `{ length, strip }` (`strip` for
+    `<<-`), or null when none starts there (a lone `<`, or any `<` of `<<<`). */
+export const heredocOperatorAt = (text, index) => {
+	const isOperator =
+		text[index] === "<" &&
+		text[index + 1] === "<" &&
+		text[index - 1] !== "<" &&
+		text[index + 2] !== "<";
+	if (!isOperator) return null;
+	return text[index + 2] === "-"
+		? { length: 3, strip: true }
+		: { length: 2, strip: false };
+};
+
+/** The end marker of a delimiter `word` (its quotes already removed), and whether it
+    was quoted: a quote or backslash anywhere in it stops expansion in the body. */
+export const markerOf = (word, hadQuote) => ({
+	marker: word.replaceAll("\\", ""),
+	quoted: hadQuote || word.includes("\\"),
+});
+
+/** One body line as compared with the end marker. */
+const markerLine = (line, strip) => {
+	const bare = line.replace(/\r$/, "");
+	return strip ? bare.replace(/^\t+/, "") : bare;
+};
+
+/** The heredoc body that starts at `start` of `text`: `{ body, next }`, where `next`
+    is the index of the line break ending the marker line, or the end of `text` when
+    the body is unterminated. */
+export const heredocBodyAt = (text, start, { marker, strip }) => {
+	const lines = [];
+	let at = start;
+	while (at < text.length) {
+		const found = text.indexOf("\n", at);
+		const end = found === -1 ? text.length : found;
+		const line = text.slice(at, end);
+		if (markerLine(line, strip) === marker)
+			return { body: lines.join("\n"), next: end };
+		lines.push(line);
+		at = end + 1;
+	}
+	return { body: lines.join("\n"), next: text.length };
+};
+
+/** True when a simple command (`{ name, unsafe }`: its first non-prefix word, and
+    whether it holds a `|`, `(` or backtick) writes its heredoc bodies out. */
+export const isSinkCommand = ({ name, unsafe }) => SINKS.has(name) && !unsafe;
+
+/** True when `body` is data: its command is a sink, and the shell does not expand
+    it (a quoted marker, or no `$(` or backtick in it). */
+export const isSinkBody = ({ sinkCommand, quoted }, body) =>
+	sinkCommand && (quoted || !EXPANSION.test(body));
