@@ -230,9 +230,15 @@ const text: Walk = (value, where) => {
 	if (typeof value !== "string") fail(`${where} must be a text`);
 };
 
+/** A language name: one non-empty line with no control character. A name Odin does
+    not know is no error here (it reads as unsupported). */
+const languageText: Walk = (value, where) => {
+	if (!isLine(value)) fail(`${where} must be a non-empty text`);
+};
+
 const TOP_KEYS: Readonly<Record<string, Walk>> = {
 	id: any,
-	language: text,
+	language: languageText,
 	rule: (value, where) => walkRule(value, where),
 	constraints: ruleMap,
 	utils: ruleMap,

@@ -209,7 +209,17 @@ describe("parseRuleFile: R3-J, JSON only and a closed shape", () => {
 
 	it.each([
 		[{ ...RULE, fix: "x" }, 'unknown key "fix"'],
-		[{ ...RULE, language: 3 }, "language must be a text"],
+		[{ ...RULE, language: 3 }, "language must be a non-empty text"],
+		[{ ...RULE, language: "" }, "language must be a non-empty text"],
+		[{ ...RULE, language: "  " }, "language must be a non-empty text"],
+		[
+			{ ...RULE, language: "Type\u0000Script" },
+			"language must be a non-empty text",
+		],
+		[
+			{ ...RULE, language: "TypeScript\n" },
+			"language must be a non-empty text",
+		],
 		[{ ...RULE, rule: "eval" }, "rule must be an object"],
 		[{ ...RULE, rule: { patern: "x" } }, 'rule: unknown rule key "patern"'],
 		[
