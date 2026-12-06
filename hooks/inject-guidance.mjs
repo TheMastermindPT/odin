@@ -27,6 +27,10 @@
 
 import { lstatSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
+import {
+	GUIDANCE_ROOT,
+	guidanceFileOf,
+} from "../skills/_shared/guidance-paths.mjs";
 import { isMain } from "../skills/_shared/is-main.mjs";
 import {
 	loadOdinConfig,
@@ -43,8 +47,6 @@ import {
 } from "./_guidance-seen.mjs";
 import { sanitizeForContext, tellClaude } from "./_shared.mjs";
 
-const SHADOW_ROOT = ".odin/guidance";
-const SHADOW_NAME = "architecture.md";
 const FILE_MAX = 4096;
 const CALL_MAX = 16_384;
 const CUT = "\n…cut";
@@ -91,13 +93,9 @@ const insidePath = (root, abs) => {
 /** The guidance paths for the folders from the root down to `rel`'s folder. */
 const guidancePaths = (rel) => {
 	const folders = rel.split("/").slice(0, -1);
-	return [
-		`${SHADOW_ROOT}/${SHADOW_NAME}`,
-		...folders.map(
-			(_, i) =>
-				`${SHADOW_ROOT}/${folders.slice(0, i + 1).join("/")}/${SHADOW_NAME}`,
-		),
-	];
+	return ["", ...folders.map((_, i) => folders.slice(0, i + 1).join("/"))].map(
+		(folder) => guidanceFileOf(folder, "shadow"),
+	);
 };
 
 /** lstat of `path`, or undefined when it is not there. A file where a folder of the
@@ -159,7 +157,7 @@ const fitting = (files, budget) => {
 /** True when `rel` is no file to tell guidance for: outside the repository, or the
     guidance tree itself. */
 const isSkipped = (rel) =>
-	rel === null || rel === SHADOW_ROOT || rel.startsWith(`${SHADOW_ROOT}/`);
+	rel === null || rel === GUIDANCE_ROOT || rel.startsWith(`${GUIDANCE_ROOT}/`);
 
 const textOf = (id) => (typeof id === "string" ? id : "");
 

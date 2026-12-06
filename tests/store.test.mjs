@@ -1933,6 +1933,15 @@ it("P4.7 update rejects unknown and immutable patch fields loudly; id-only patch
 		"lens is immutable (identity)",
 	);
 	assert.throws(
+		() =>
+			updateFinding(fx.artifact, fx.root, {
+				id: "L0-01",
+				mechanizable: "no fs call",
+			}),
+		/unknown or immutable patch field\(s\): mechanizable/,
+		"S2: mechanizable is set at add time only",
+	);
+	assert.throws(
 		() => updateFinding(fx.artifact, fx.root, { id: "L0-01" }),
 		/patch carries only id — nothing to apply/,
 		"id-only patch rejected",
@@ -3600,6 +3609,56 @@ it("dispatch init --review and add-many", () => {
 		2,
 	);
 	rmSync(fx.tmp, { recursive: true, force: true });
+});
+
+it("S2 case 11: add-many keeps a one-line mechanizable and refuses a multi-line one", () => {
+	const fx = mkLayersFixture({
+		seed: {
+			"lib/x/a.ts": `${[...Array.from({ length: 9 }, (_, i) => `// ${i}`), "const x = 1;"].join("\n")}\n`,
+		},
+	});
+	runDispatch(
+		["init", "--review", "--artifact", fx.artifact],
+		JSON.stringify({
+			target: "main..HEAD",
+			review: { scope: "main..HEAD", status: "ready", sections: [] },
+		}),
+	);
+	const add = (finding) =>
+		runDispatch(
+			["add-many", "--artifact", fx.artifact, "--root", fx.root],
+			JSON.stringify([finding]),
+		);
+	const check = "no fs call inside src/handlers/**";
+	const kept = add({ ...DR_C, mechanizable: check });
+	assert.equal(kept.code, 0, kept.err);
+	assert.equal(loadStore(fx.artifact).store.findings[0].mechanizable, check);
+	const multi = add({ ...DR_C, id: "S2", mechanizable: "one\ntwo" });
+	assert.equal(multi.code, 1);
+	assert.match(
+		multi.err,
+		/mechanizable must be one non-empty line of at most 200 characters/,
+	);
+	rmSync(fx.tmp, { recursive: true, force: true });
+});
+
+it("S2 case 11: mechanizable is one non-empty line of at most 200 characters", () => {
+	const errorsOf = (mechanizable) =>
+		validateFinding({ ...DR_MIN, mechanizable }, new Map(), new Set());
+	const bad =
+		"mechanizable must be one non-empty line of at most 200 characters";
+	assert.deepEqual(errorsOf("x".repeat(200)), []);
+	for (const value of ["x".repeat(201), "", "   ", "a\r\nb", "a\tb", 7])
+		assert.deepEqual(errorsOf(value), [bad], JSON.stringify(value));
+});
+
+it("G15: a kind:ar finding with a multi-line mechanizable gets the same error", () => {
+	const errorsOf = (mechanizable) =>
+		validateFinding({ ...VALID_AR, mechanizable }, new Map(), new Set());
+	assert.deepEqual(errorsOf("no fs call inside src/handlers/**"), []);
+	assert.deepEqual(errorsOf("one\ntwo"), [
+		"mechanizable must be one non-empty line of at most 200 characters",
+	]);
 });
 
 it("P3.3c withReviewSections replaces only the DR trailing sections.", () => {

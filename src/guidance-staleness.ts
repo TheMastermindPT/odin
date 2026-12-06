@@ -34,6 +34,11 @@ import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { isAgentsShim } from "../skills/_shared/agents-shim.mjs";
 import {
+	GUIDANCE_ROOT,
+	INLINE_GUIDE,
+	SHADOW_GUIDE,
+} from "../skills/_shared/guidance-paths.mjs";
+import {
 	type GuidanceConfig,
 	loadOdinConfig,
 	OdinConfigError,
@@ -46,9 +51,10 @@ import type { AbsPath, RepoPath } from "./packet-types.ts";
 export const NOT_TRACKED = "not tracked in git";
 const BROKEN_LINK = "broken link: its target is missing";
 
-const SHADOW_ROOT = ".odin/guidance";
-const SHADOW_NAME = "architecture.md";
-const INLINE_KINDS = { "AGENTS.md": "agents", "CLAUDE.md": "claude" } as const;
+const INLINE_KINDS = {
+	[INLINE_GUIDE]: "agents",
+	"CLAUDE.md": "claude",
+} as const;
 
 type GuidanceKind = "agents" | "claude" | "shadow";
 export type GuidanceState = "fresh" | "stale" | "uncommitted" | "unknown";
@@ -139,7 +145,7 @@ const inlineFiles = (root: AbsPath): Found[] =>
 						"--others",
 						"--exclude-standard",
 						"--",
-						":(glob)**/AGENTS.md",
+						`:(glob)**/${INLINE_GUIDE}`,
 						":(glob)**/CLAUDE.md",
 					],
 					what: "cannot list the guidance files",
@@ -175,7 +181,7 @@ const shadowFile = (root: AbsPath, path: RepoPath): Found => {
 	return {
 		path,
 		kind: "shadow",
-		folder: folderOf(path.slice(SHADOW_ROOT.length + 1)),
+		folder: folderOf(path.slice(GUIDANCE_ROOT.length + 1)),
 		...(broken === null ? {} : { broken }),
 	};
 };
@@ -202,10 +208,10 @@ const shadowFiles = (root: AbsPath): Found[] => {
 		for (const entry of entriesOf(root, rel)) {
 			const child = `${rel}/${entry.name}`;
 			if (entry.isDirectory()) walk(child);
-			else if (entry.name === SHADOW_NAME) found.push(shadowFile(root, child));
+			else if (entry.name === SHADOW_GUIDE) found.push(shadowFile(root, child));
 		}
 	};
-	walk(SHADOW_ROOT);
+	walk(GUIDANCE_ROOT);
 	return found;
 };
 

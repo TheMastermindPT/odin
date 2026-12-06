@@ -351,6 +351,10 @@ describe("linuxScript", () => {
 		expect([...at].sort((a, b) => a - b)).toEqual(at);
 	});
 
+	it("runs pnpm check with ODIN_REQUIRE_AST_GREP=1, so a missing ast-grep fails the real-tool tests", () => {
+		expect(script).toContain("ODIN_REQUIRE_AST_GREP=1 pnpm check");
+	});
+
 	it("clones ~/odin-linux only when missing, and refuses a non-clone there", () => {
 		expect(script).toContain('local clone="$HOME/odin-linux"');
 		expect(script).toContain(

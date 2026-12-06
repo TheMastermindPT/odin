@@ -25,8 +25,9 @@ const fenceSpans = (text: Markdown): (readonly [number, number])[] => {
 	return [...spans, [unterminated.start, text.split("\n").length] as const];
 };
 
-/** The 0-based indexes of the lines inside code fences. */
-const fencedIndexes = (text: Markdown): ReadonlySet<number> =>
+/** The 0-based indexes of the lines inside code fences, as `text.split("\n")` numbers
+    them (a CRLF text numbers its lines the same way). */
+export const fencedIndexes = (text: Markdown): ReadonlySet<number> =>
 	new Set(
 		fenceSpans(text).flatMap(([start, end]) =>
 			Array.from({ length: end - start + 1 }, (_, i) => start - 1 + i),

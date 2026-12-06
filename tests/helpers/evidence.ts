@@ -194,7 +194,7 @@ export const evidenceRepo = () => {
 	git("config", "user.email", "p@example.invalid");
 	git("config", "user.name", "p");
 	git("config", "core.autocrlf", "false");
-	const put = (rel: string, text: string) => {
+	const put = (rel: string, text: string | Buffer) => {
 		const path = join(dir, ...rel.split("/"));
 		mkdirSync(dirname(path), { recursive: true });
 		writeFileSync(path, text);
@@ -202,7 +202,10 @@ export const evidenceRepo = () => {
 	};
 	let n = 0;
 	/** Commits every change with the full `message`; returns the new SHA. */
-	const commit = (message: string, files: Record<string, string> = {}) => {
+	const commit = (
+		message: string,
+		files: Record<string, string | Buffer> = {},
+	) => {
 		for (const [rel, text] of Object.entries(files)) put(rel, text);
 		if (Object.keys(files).length === 0) put(`notes/n${n}.txt`, String(n));
 		n += 1;

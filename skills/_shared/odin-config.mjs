@@ -45,14 +45,16 @@
 // evidence; null (not configured) when left out.
 //
 // `ratchets` lists the counts `odin ratchet` keeps from rising, each `{ id, pattern,
-// paths, direction? }` (see ratchetOf below); empty when left out.
+// paths, direction? }` or `{ id, rule, paths?, direction? }` (see ratchetOf below);
+// empty when left out. At most 15 entries name a rule.
 //
 // `maturity` is prototype, standard (the default) or production (see maturityOf below).
 //
 // Importable: CONFIG_PATH, CROSS_DRIVERS, CROSS_EFFORTS, OdinConfigError, parseOdinConfig,
-// loadOdinConfig, matchesGlob, allowsFinding, and the
-// vocabularies src/config-schema.ts builds the config's JSON Schema from: RUNNER_NAMES,
-// GUIDANCE_MODES, RATCHET_DIRECTIONS, MATURITY_LEVELS and every *_KEYS list.
+// loadOdinConfig, matchesGlob, isGlob, isRootRelative, isFolder, isRatchetId,
+// allowsFinding, and the vocabularies src/config-schema.ts builds the config's JSON
+// Schema from: RUNNER_NAMES, GUIDANCE_MODES, RATCHET_DIRECTIONS, MATURITY_LEVELS and
+// every *_KEYS list.
 
 import { lstatSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -142,12 +144,12 @@ const unknownSecretKey = (where, entry, known, only) => {
 
 /** True when `path` is `/`-separated, from the root, and never climbs out of it. */
 const NOT_ROOT_RELATIVE = /^$|^\/|\/$|\/\/|^[A-Za-z]:|\\|(?:^|\/)\.\.(?:\/|$)/;
-const isRootRelative = (path) => !NOT_ROOT_RELATIVE.test(path);
+export const isRootRelative = (path) => !NOT_ROOT_RELATIVE.test(path);
 
-const isGlob = (match) =>
+export const isGlob = (match) =>
 	typeof match === "string" && isRootRelative(match) && !/[[\]{}!]/.test(match);
 
-const isFolder = (root) =>
+export const isFolder = (root) =>
 	root === "." || (typeof root === "string" && isRootRelative(root));
 
 // Each entry field, in the order it is checked: its test and what it must be.
@@ -438,6 +440,11 @@ export const RATCHET_KEYS = ["id", "pattern", "paths", "direction"];
 export const RATCHET_DIRECTIONS = ["down"];
 const RATCHET_EXAMPLE = ` — example: ${JSON.stringify({ id: "todo-count", pattern: "TODO", paths: ["src/**"] })}`;
 const RATCHET_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+/** True for a ratchet id: a short name (letters, digits, ., _ and -, at most 64,
+    starting with a letter or digit). A lesson id and its graduated_to use it too. */
+export const isRatchetId = (value) =>
+	typeof value === "string" && RATCHET_ID.test(value);
 const REGEX_PREFIX = "re:";
 
 /** True when `source` compiles as a regular expression; it is never run here. */
@@ -456,7 +463,7 @@ const isPattern = (value) =>
 const RATCHET_FIELDS = [
 	[
 		"id",
-		(value) => typeof value === "string" && RATCHET_ID.test(value),
+		isRatchetId,
 		() =>
 			"must be a short name (letters, digits, ., _ and -, at most 64, starting with a letter or digit)",
 	],
@@ -482,32 +489,116 @@ const RATCHET_FIELDS = [
 	],
 ];
 
-/** One ratchet entry, checked: `{ id, pattern, paths, direction }`. */
-const ratchetOf = (entry, i) => {
-	const at = `ratchets[${i}]`;
-	if (!isObject(entry)) throw new OdinConfigError(`${at} must be an object`);
-	rejectUnknownKey(at, entry, RATCHET_KEYS);
-	const bad = RATCHET_FIELDS.find(([key, ok]) => !ok(entry[key]));
+/** Throws on the first field of `entry` whose check in `fields` fails. */
+const rejectBadEntryField = (at, entry, fields) => {
+	const bad = fields.find(([key, ok]) => !ok(entry[key]));
 	if (bad) {
 		const [key, , needs] = bad;
 		throw new OdinConfigError(`${at}.${key} ${needs(entry[key])}`);
 	}
+};
+
+/** One pattern ratchet entry, checked: `{ id, pattern, paths, direction }`. */
+const patternRatchetOf = (entry, at) => {
+	rejectUnknownKey(at, entry, RATCHET_KEYS);
+	rejectBadEntryField(at, entry, RATCHET_FIELDS);
 	const { id, pattern, paths } = entry;
 	return { id, pattern, paths: [...paths], direction: "down" };
 };
 
-/** The checked `ratchets` list, each id once; empty when left out. */
-const ratchetsOf = (list) => {
-	if (!Array.isArray(list))
-		throw new OdinConfigError('"ratchets" must be a list');
-	const ratchets = list.map(withExample(ratchetOf, RATCHET_EXAMPLE));
+// A rule ratchet (Graduate-to-Rule): `{ id, rule, paths?, direction? }`, counted by one
+// ast-grep rule file under `.odin/rules/` (src/ratchet-rules.ts). Its `paths` default to
+// every file (`**`); the rule's language narrows them. At most MAX_RULE_RATCHETS, since
+// every rule runs in one ast-grep pass.
+export const RULE_RATCHET_KEYS = ["id", "rule", "paths", "direction"];
+const MAX_RULE_RATCHETS = 15;
+const RULE_EXAMPLE = `: example: ${JSON.stringify({ id: "no-eval", rule: ".odin/rules/no-eval.yml", paths: ["src/**"] })}`;
+const RULE_DIR = ".odin/rules/";
+const RULE_FILE = /\.ya?ml$/;
+
+/** True for a root-relative `.yml`/`.yaml` path under `.odin/rules/`, outside its
+    `tests/` folder (where the selftests live). */
+const isRulePath = (value) =>
+	typeof value === "string" &&
+	isRootRelative(value) &&
+	value.startsWith(RULE_DIR) &&
+	!value.startsWith(`${RULE_DIR}tests/`) &&
+	RULE_FILE.test(value);
+
+const RULE_RATCHET_FIELDS = [
+	RATCHET_FIELDS[0],
+	[
+		"rule",
+		isRulePath,
+		() =>
+			"must be a .yml or .yaml file under .odin/rules/ (not under .odin/rules/tests/)",
+	],
+	...RATCHET_FIELDS.slice(3).map(([key, ok, needs]) =>
+		key === "paths"
+			? [key, (v) => v === undefined || ok(v), needs]
+			: [key, ok, needs],
+	),
+];
+
+/** One rule ratchet entry, checked: `{ id, rule, paths, direction }`, `paths` `["**"]`
+    when left out. */
+const ruleRatchetOf = (entry, at) => {
+	rejectUnknownKey(at, entry, RULE_RATCHET_KEYS);
+	rejectBadEntryField(at, entry, RULE_RATCHET_FIELDS);
+	const { id, rule, paths = ["**"] } = entry;
+	return { id, rule, paths: [...paths], direction: "down" };
+};
+
+/** One ratchet entry, checked: a pattern ratchet, or a rule ratchet when it names a
+    `rule`. Each kind's error ends with its own example. */
+const ratchetOf = (entry, i) => {
+	const at = `ratchets[${i}]`;
+	if (!isObject(entry))
+		throw new OdinConfigError(`${at} must be an object${RATCHET_EXAMPLE}`);
+	if (!("rule" in entry))
+		return withExample(patternRatchetOf, RATCHET_EXAMPLE)(entry, at);
+	if ("pattern" in entry)
+		throw new OdinConfigError(
+			`${at} has both pattern and rule; give one${RULE_EXAMPLE}`,
+		);
+	return withExample(ruleRatchetOf, RULE_EXAMPLE)(entry, at);
+};
+
+/** Throws when more than MAX_RULE_RATCHETS entries name a rule. */
+const rejectTooManyRules = (ratchets) => {
+	const rules = ratchets.filter((r) => "rule" in r).length;
+	if (rules > MAX_RULE_RATCHETS)
+		throw new OdinConfigError(
+			`"ratchets" holds ${rules} rule entries; at most ${MAX_RULE_RATCHETS} are allowed`,
+		);
+};
+
+/** Throws when an id repeats another, exactly or in all but case (a rule's temp copy
+    and a case-folding file system would not tell them apart). */
+const rejectRepeatedIds = (ratchets) => {
 	ratchets.forEach(({ id }, i) => {
 		const first = ratchets.findIndex((r) => r.id === id);
 		if (first < i)
 			throw new OdinConfigError(
 				`ratchets[${i}].id ${JSON.stringify(id)} repeats ratchets[${first}].id${RATCHET_EXAMPLE}`,
 			);
+		const folded = ratchets.findIndex(
+			(r) => r.id.toLowerCase() === id.toLowerCase(),
+		);
+		if (folded < i)
+			throw new OdinConfigError(
+				`ratchets[${i}].id ${JSON.stringify(id)} repeats ratchets[${folded}].id ${JSON.stringify(ratchets[folded].id)} in all but case`,
+			);
 	});
+};
+
+/** The checked `ratchets` list, each id once; empty when left out. */
+const ratchetsOf = (list) => {
+	if (!Array.isArray(list))
+		throw new OdinConfigError('"ratchets" must be a list');
+	const ratchets = list.map(ratchetOf);
+	rejectRepeatedIds(ratchets);
+	rejectTooManyRules(ratchets);
 	return ratchets;
 };
 

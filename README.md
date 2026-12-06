@@ -4,7 +4,7 @@
 
 Turn rough ideas into proof-carrying pull requests without losing architectural rigor. Odin combines structured discovery, codebase-grounded design, slice-by-slice red-to-green verification, isolated multi-lens reviews, adversarial claim checking, a standalone JSON CLI, and mechanical safety hooks in one zero-dependency plugin.
 
-> **v0.2.0:** Runs on **Windows, macOS, and Linux** (zero npm runtime dependencies, 4,900+ automated tests). Every workflow works standalone or chained end to end.
+> **v0.2.0:** Runs on **Windows, macOS, and Linux** (zero npm runtime dependencies, 6,000+ automated tests). Every workflow works standalone or chained end to end.
 
 ---
 
@@ -12,7 +12,7 @@ Turn rough ideas into proof-carrying pull requests without losing architectural 
 
 Coding agents make writing code cheap, which means **building the wrong thing, shipping fake-green tests, accumulating quiet architectural rot, and rubber-stamping AI reviews** happen ten times faster too.
 
-Most prompt packs answer that with longer instructions. Odin pairs **20 composable slash workflows, 20 read-only specialist subagents, 22 standalone `odin` CLI commands, and Claude Code lifecycle hooks** to enforce five real checks across the loop:
+Most prompt packs answer that with longer instructions. Odin pairs **21 composable slash workflows, 20 read-only specialist subagents, 23 standalone `odin` CLI commands, and Claude Code lifecycle hooks** to enforce five real checks across the loop:
 
 1. **Alignment before code, not after a 2,000-line diff**
    - `/odin:discover` interviews you one question at a time in your own vocabulary and ends with a teach-back consensus check before a single file is touched.
@@ -27,6 +27,7 @@ Most prompt packs answer that with longer instructions. Odin pairs **20 composab
 4. **Proof-carrying PRs, visibility, and living guidance**
    - `odin evidence` builds a machine-verified **PR Evidence Card** directly from `reprove-red`, `preflight`, `scan`, risk lane, public-surface diff (`odin surface`), ratchet baselines (`odin ratchet`), and migration checks (`odin migrations`), with optional CI re-verification (`docs/ci-evidence-card.md`).
    - `/odin:wayfinder` and `odin board` render a zero-token HTML or terminal view of active work across worktrees (`odin status --all`, `odin decide`), while `/odin:annotate` maintains folder-level `AGENTS.md` (with `@AGENTS.md` `CLAUDE.md` shims or opt-in shadow injection) with git-based staleness tracking.
+   - `/odin:graduate` turns recurring review findings into either repo-owned AST rules in `.odin/rules/` (enforced by `odin ratchet` with shrinking baselines and `--selftest`, zero regex approximations) or expiring Defect Memory lessons in `.odin/lessons/` mirrored into `<important if>` Living Guidance and checked mechanically by `odin lessons check`.
 5. **Fail-closed tooling and human authority**
    - **Broken never reads as clean:** Parse errors, missing runners, crashed analyzers, or unreadable reports emit explicit `broken` or `uncertain` JSON envelopes and non-zero exits instead of silently reporting "0 findings."
    - **Enforced guardrails:** Hooks keep reviewers strictly read-only, block secret-file reads, check for secrets and lockfile drift (`odin scan`), and ask for explicit human confirmation before outward actions (`git push`, branch/worktree creation, GitHub writes, cross-model sends, and commits on unapproved branches).
@@ -77,7 +78,7 @@ Every stage is optional and composable:
 | **Diagnose** | `/odin:diagnose` | Root-cause debugging for hard bugs, broken or flaky tests and performance regressions: reproduce first, falsify competing hypotheses, then fix a fast-lane change red-to-green or route it on |
 | **Review** | `/odin:deep-review`, `/odin:architectural-review` | Parallel read-only lenses (Quality, Security, Dependencies, Entities, Interactions, LikeC4) with adversarial claim verification |
 | **Validate & Ship** | `/odin:validate`, `/odin:pr`, `/odin:commit` | Final contract + `reprove-red` audit, secrets scan, PR Evidence Card (with browser compare-URL fallback when `gh` is absent), clean commits |
-| **Support** | `/odin:create-handoff`, `/odin:resume-handoff`, `/odin:changelog`, `/odin:issue`, `/odin:wayfinder`, `/odin:annotate` | Session continuity, release notes, sanitized self-reporting for Odin bugs, effort maps and board, and living guidance |
+| **Support** | `/odin:create-handoff`, `/odin:resume-handoff`, `/odin:changelog`, `/odin:issue`, `/odin:wayfinder`, `/odin:annotate`, `/odin:graduate` | Session continuity, release notes, sanitized self-reporting for Odin bugs, effort maps and board, living guidance, and defect graduation |
 
 ---
 
@@ -87,7 +88,7 @@ Odin ships a standalone, zero-dependency CLI (`bin/odin`, plus `bin/odin.cmd` wh
 
 - **Setup & hygiene:** `odin init`, `odin doctor` (plus `odin doctor --tools`), `odin config --schema`, `odin clean` (dry-run by default), `odin status` (`--all`, `--brief`), `odin stats`
 - **Slice verification:** `odin approve`, `odin preflight`, `odin reprove-red` (`--repeat 2`, `-- <cmd>` escape hatch), `odin packet`, `odin glossary`, `odin seam-fit`, `odin decide`
-- **PR & quality gates:** `odin scan` (`--range`, `--all`, `--staged`, opt-in `--audit`), `odin evidence` (`--post`, `--reprove`), `odin surface`, `odin ratchet`, `odin migrations`
+- **PR & quality gates:** `odin scan` (`--range`, `--all`, `--staged`, opt-in `--audit`), `odin evidence` (`--post`, `--reprove`), `odin surface`, `odin ratchet` (`--update`, `--selftest`), `odin lessons` (`check`, `list`), `odin migrations`
 - **Planning & cross-model:** `odin map`, `odin import-map`, `odin board` (`--stdout`, `--text`, `--open`), `odin cross` (`packet`, `schema`, `run`, `ingest`)
 
 Run `odin --help` or `odin <command> --schema` to inspect any command contract.
@@ -123,7 +124,7 @@ Because Odin installs lifecycle hooks in Claude Code, here is everything it runs
 
 - **Local by default:** Odin has no backend, no analytics, and no remote telemetry endpoints. Outbound actions are strictly opt-in and human-confirmed (`odin cross run`, `odin map publish --apply`, `odin evidence --post`, and `/odin:pr`).
 - **Local state written:**
-  - `.odin/` in your repository (artifacts, config, decisions, evidence, guidance). Odin does not commit it; `/odin:init` lets you choose solo-only `.git/info/exclude` or shared team `.gitignore`.
+  - `.odin/` in your repository (artifacts, config, decisions, evidence, guidance, ratchet rules, and Defect Memory lessons). Odin does not commit it; `/odin:init` lets you choose solo-only `.git/info/exclude` or shared team `.gitignore`.
   - `<git-common-dir>/odin/` (local cycle timing shards under `cycles/`, prompt byte counts without prompt text, opt-in shadow guidance seen-marks under `guidance-seen/` pruned after 7 days, and pending `/odin:issue` drafts; never committed).
 - **Hooks (`hooks/hooks.json`):**
   - `SessionStart`: timestamp and git context, a Node 24+ check, a warning if another plugin with the same hooks is enabled, session state and pending handoff restore, opt-in shadow guidance seen-mark reset after compaction, and pending `/odin:issue` drafts.
@@ -153,7 +154,6 @@ All checks target Windows, Ubuntu, and macOS (and run in GitHub Actions CI).
 
 ## What's Next
 
-- **Graduate-to-Rule & Defect Memory:** turn recurring review findings into small repo-owned mechanical checks with shrinking baselines or `<important if>` Living Guidance notes.
 - **External PR review bot triage:** pull Greptile and CodeRabbit comments into `/odin:deep-review --pr <N>` with `claim-verifier` filtering and red-first fixes.
 - **Architectural-review tuning:** additional deterministic checks (multi-write atomicity, pass-through chains, vendor fan-out, shotgun-surgery hotspots) and data-driven lens pruning.
 

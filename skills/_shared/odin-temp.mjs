@@ -9,6 +9,7 @@
 //   TEMP_PREFIX.fenceDup     odin-fencedup-  fence-duplication-check.mjs scans
 //   TEMP_PREFIX.zoo          odin-zoo-       the test fixture zoo's folders
 //   TEMP_PREFIX.ignoreProbe  odin-ignore-    ignore-probe.ts throwaway repositories
+//   TEMP_PREFIX.rules        odin-rules-     ratchet-rules.ts ast-grep runs over exported blobs
 //   BRANCH_NOTES             odin-branch-notes  _branch-creations.mjs before-notes
 //
 // Importable: TEMP_PREFIX, BRANCH_NOTES, isOdinTempName. Pure, no file system.
@@ -20,6 +21,7 @@ export const TEMP_PREFIX = Object.freeze({
 	fenceDup: "odin-fencedup-",
 	zoo: "odin-zoo-",
 	ignoreProbe: "odin-ignore-",
+	rules: "odin-rules-",
 });
 
 /** The one fixed-name folder Odin keeps in the temporary folder. */

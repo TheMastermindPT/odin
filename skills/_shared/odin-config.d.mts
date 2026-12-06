@@ -44,14 +44,27 @@ export declare const DEFAULT_MATURITY: "standard";
 
 export type RatchetDirection = "down";
 
-/** One `.odin/config.json` "ratchets" entry, checked: `pattern` a literal text or
-    `re:<regex>`, `paths` globs from the repository root. */
-export type RatchetEntry = {
+/** One `.odin/config.json` "ratchets" pattern entry, checked: `pattern` a literal
+    text or `re:<regex>`, `paths` globs from the repository root. */
+export type PatternRatchetEntry = {
 	readonly id: string;
 	readonly pattern: string;
 	readonly paths: readonly string[];
 	readonly direction: RatchetDirection;
 };
+
+/** One `.odin/config.json` "ratchets" rule entry, checked: `rule` an ast-grep rule
+    file under `.odin/rules/`, `paths` globs from the repository root (`["**"]` when
+    left out). */
+export type RuleRatchetEntry = {
+	readonly id: string;
+	readonly rule: string;
+	readonly paths: readonly string[];
+	readonly direction: RatchetDirection;
+};
+
+/** One `.odin/config.json` "ratchets" entry: a pattern or a rule entry. */
+export type RatchetEntry = PatternRatchetEntry | RuleRatchetEntry;
 
 /** `.odin/config.json` "architecture": opt-in extras of architectural-review. */
 export type ArchitectureConfig = {
@@ -99,8 +112,10 @@ export declare const REVIEW_KEYS: readonly string[];
 export declare const CROSS_KEYS: readonly (keyof CrossConfig)[];
 export declare const GUIDANCE_KEYS: readonly (keyof GuidanceConfig)[];
 export declare const ARCHITECTURE_KEYS: readonly (keyof ArchitectureConfig)[];
-/** One `ratchets` entry. */
-export declare const RATCHET_KEYS: readonly (keyof RatchetEntry)[];
+/** One `ratchets` pattern entry. */
+export declare const RATCHET_KEYS: readonly (keyof PatternRatchetEntry)[];
+/** One `ratchets` rule entry. */
+export declare const RULE_RATCHET_KEYS: readonly (keyof RuleRatchetEntry)[];
 export declare const RATCHET_DIRECTIONS: readonly RatchetDirection[];
 
 /** `.odin/config.json` "seam_fit": each threshold checked as `count > max`. */
@@ -124,6 +139,17 @@ export declare const parseOdinConfig: (text: string) => OdinConfig;
 export declare const readOdinConfigText: (root: string) => string | undefined;
 export declare const loadOdinConfig: (root: string) => OdinConfig;
 export declare const matchesGlob: (match: string, path: string) => boolean;
+/** True for a glob from the repository root: `/`-separated, never climbing out, with
+    `*`, `**` and `?` only. */
+export declare const isGlob: (match: unknown) => boolean;
+/** True when `path` is `/`-separated, from the repository root, and never climbs out
+    of it (no `..`, no absolute or drive path, no backslash). */
+export declare const isRootRelative: (path: string) => boolean;
+/** True for `.` (the root) or a root-relative folder path. */
+export declare const isFolder: (root: unknown) => root is string;
+/** True for a ratchet id: letters, digits, ., _ and -, at most 64, led by a letter or
+    digit. */
+export declare const isRatchetId: (value: unknown) => value is string;
 /** True when a `secrets.allow` entry accepts a `ruleId` finding in `path`; an unchecked
     id is never allowed. Shared by `odin scan` and the `odin cross` pre-send gate. */
 export declare const allowsFinding: (

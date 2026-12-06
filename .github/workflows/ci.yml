@@ -28,7 +28,8 @@ jobs:
           cache: pnpm
       # The fixture zoo's Python cases (tests/fixtures/zoo/python.mjs) make uv projects
       # with real pytest. ODIN_ZOO_REQUIRE_PYTHON=1 makes a missing uv or Python fail them
-      # instead of skipping, so they really run on every OS.
+      # instead of skipping, so they really run on every OS. ODIN_REQUIRE_AST_GREP=1 does the
+      # same for the real ast-grep tests (the pinned @ast-grep/cli devDependency).
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
@@ -44,5 +45,6 @@ jobs:
       - run: pnpm test
         env:
           ODIN_ZOO_REQUIRE_PYTHON: "1"
+          ODIN_REQUIRE_AST_GREP: "1"
       # A GitHub install copies the repo without node_modules: prove it still loads.
       - run: pnpm smoke:copied

@@ -2,6 +2,16 @@
 
 All notable changes to Odin are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- **Graduate-to-Rule and Defect Memory (`/odin:graduate`):**
+  - Mechanical AST rules in `odin ratchet`: new `{ id, rule, paths? }` ratchet entries validated fail-closed as JSON-formatted YAML (TypeScript, Tsx, JavaScript, Python; no `regex` keys anywhere; required `metadata.odin` header; reason-required `metadata.odin.allow` suppressions; cap of 15 rules running in one `ast-grep` scan over committed `HEAD` blobs via flat temp export with `ast-grep-ignore` neutralization; Evidence Card rule-change detection; `odin ratchet --selftest` for planted-violation rule tests).
+  - Defect Memory in `.odin/lessons/<id>.md` and the new 23rd CLI command `odin lessons check|list`: required expiry dates (default 90 days, max 365 days), `<important if>` Living Guidance marker verification (`<!-- odin-lesson: <id> -->`) in both `inline` and `shadow` modes, mechanical 100-line non-conditional budget checks on subfolder guides, and `graduated_to` rule-ratchet cross-checking.
+  - Optional one-line `mechanizable` field on review findings in `store.mjs` and graduation prompts in `/odin:deep-review` and `/odin:architectural-review`.
+  - Team-mode `.gitignore` tracking for `.odin/rules/` and `.odin/lessons/` in `odin init` and `/odin:init`.
+
 ## [0.2.0] - 2026-12-06
 
 Initial public release of Odin for Claude Code (Windows, macOS, and Linux; zero npm runtime dependencies; 4,900+ automated tests).

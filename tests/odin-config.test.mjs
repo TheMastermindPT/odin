@@ -9,6 +9,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+	isFolder,
+	isRatchetId,
+	isRootRelative,
 	loadOdinConfig,
 	matchesGlob,
 	OdinConfigError,
@@ -854,6 +857,100 @@ describe("parseOdinConfig ratchets (W4g B)", () => {
 	});
 });
 
+describe("parseOdinConfig rule ratchets (Graduate-to-Rule S1)", () => {
+	const RULE_EXAMPLE =
+		': example: {"id":"no-eval","rule":".odin/rules/no-eval.yml","paths":["src/**"]}';
+	const RULE = { id: "no-eval", rule: ".odin/rules/no-eval.yml" };
+	const withRatchets = (ratchets) => json({ version: 1, ratchets });
+	const rules = (n) =>
+		Array.from({ length: n }, (_, i) => ({
+			id: `r${i}`,
+			rule: `.odin/rules/r${i}.yml`,
+		}));
+
+	it("reads a rule entry, its paths every file when left out", () => {
+		expect(
+			parseOdinConfig(
+				withRatchets([
+					RULE,
+					{ id: "b", rule: ".odin/rules/b.yaml", paths: ["src/**"] },
+				]),
+			).ratchets,
+		).toEqual([
+			{ ...RULE, paths: ["**"], direction: "down" },
+			{
+				id: "b",
+				rule: ".odin/rules/b.yaml",
+				paths: ["src/**"],
+				direction: "down",
+			},
+		]);
+	});
+
+	it("case 4: fifteen rule entries are read, a sixteenth is rejected at parse", () => {
+		expect(parseOdinConfig(withRatchets(rules(15))).ratchets).toHaveLength(15);
+		expect(
+			errorOf(
+				withRatchets([
+					...rules(16),
+					{ id: "todo", pattern: "TODO", paths: ["src/**"] },
+				]),
+			),
+		).toBe(
+			'.odin/config.json: "ratchets" holds 16 rule entries; at most 15 are allowed',
+		);
+	});
+
+	it.each([
+		[
+			"both pattern and rule",
+			[{ ...RULE, pattern: "x", paths: ["src/**"] }],
+			`ratchets[0] has both pattern and rule; give one${RULE_EXAMPLE}`,
+		],
+		...[
+			"../x.yml",
+			"/abs/.odin/rules/x.yml",
+			"C:/x/.odin/rules/x.yml",
+			".odin/rules/../config.json",
+			".odin/rules/x.json",
+			".odin/rules/tests/x-test.yml",
+			".odin/x.yml",
+			"src/.odin/rules/x.yml",
+			".odin\\rules\\x.yml",
+			"",
+			3,
+		].map((rule) => [
+			`a rule path ${JSON.stringify(rule)}`,
+			[{ ...RULE, rule }],
+			`ratchets[0].rule must be a .yml or .yaml file under .odin/rules/ (not under .odin/rules/tests/)${RULE_EXAMPLE}`,
+		]),
+		[
+			"an unknown key in a rule entry",
+			[{ ...RULE, paht: ["x"] }],
+			`ratchets[0]: unknown key "paht"; did you mean "paths"?${RULE_EXAMPLE}`,
+		],
+		[
+			"empty rule paths",
+			[{ ...RULE, paths: [] }],
+			`ratchets[0].paths must be a non-empty list of globs from the repository root (*, ** and ? only)${RULE_EXAMPLE}`,
+		],
+		[
+			"two ids that differ only in case",
+			[RULE, { ...RULE, id: "No-Eval", rule: ".odin/rules/No-Eval.yml" }],
+			'ratchets[1].id "No-Eval" repeats ratchets[0].id "no-eval" in all but case',
+		],
+		[
+			"a repeated id across kinds",
+			[{ id: "no-eval", pattern: "eval", paths: ["src/**"] }, RULE],
+			`ratchets[1].id "no-eval" repeats ratchets[0].id — example: {"id":"todo-count","pattern":"TODO","paths":["src/**"]}`,
+		],
+	])("%s is an error", (_what, ratchets, problem) => {
+		expect(errorOf(withRatchets(ratchets))).toBe(
+			`.odin/config.json: ${problem}`,
+		);
+	});
+});
+
 describe("loadOdinConfig", () => {
 	it("a missing file is the zero-config defaults", () => {
 		expect(loadOdinConfig(folderWith({}))).toEqual(DEFAULTS);
@@ -917,5 +1014,40 @@ describe("matchesGlob", () => {
 		["web/a.spec.ts", "web/aXspec.ts", false],
 	])("%s against %s is %s", (pattern, path, expected) => {
 		expect(matchesGlob(pattern, path)).toBe(expected);
+	});
+});
+
+describe("isRootRelative / isFolder (shared with odin lessons)", () => {
+	it("isRootRelative: a /-separated path from the root that never climbs out", () => {
+		for (const path of ["src", "src/a b", "a/.b", ".odin/lessons"])
+			expect(isRootRelative(path), path).toBe(true);
+		for (const path of [
+			"",
+			"/src",
+			"src/",
+			"a//b",
+			"C:/x",
+			"a\\b",
+			"..",
+			"a/../b",
+			"a/..",
+		])
+			expect(isRootRelative(path), path).toBe(false);
+	});
+
+	it('isFolder: the root "." or a root-relative path, a text only', () => {
+		expect(isFolder(".")).toBe(true);
+		expect(isFolder("src/x")).toBe(true);
+		for (const value of ["../x", "", 7, null])
+			expect(isFolder(value), JSON.stringify(value)).toBe(false);
+	});
+});
+
+describe("isRatchetId (shared with odin lessons)", () => {
+	it("a short name: letters, digits, ., _ and -, at most 64, led by a letter or digit", () => {
+		for (const id of ["a", "no-fs.in_handlers", "9x", "a".repeat(64)])
+			expect(isRatchetId(id), id).toBe(true);
+		for (const id of ["", "-a", ".a", "a b", "a/b", "a".repeat(65), 7])
+			expect(isRatchetId(id), JSON.stringify(id)).toBe(false);
 	});
 });

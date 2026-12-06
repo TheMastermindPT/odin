@@ -158,12 +158,16 @@ const CHAIN = [
 	"- Repeat per phase.",
 ].join("\n");
 
+// W4 #2 S3: the Step 12 graduate pointer follows the chain, before the tip.
+const GRADUATE =
+	"- Recurring findings tagged `mechanizable` or classified `Still-open` / `Regressed` can graduate via `/odin:graduate <fp or finding ID>`.";
+
 describe("AR C: the Step 12 handoff uses the feature layout", () => {
 	it("Step 12 chains design into the feature folder, then implement on its slice file", () => {
 		pinned(
 			SKILL,
 			CHAIN,
-			`3. {ID} — \`file:line\` — {headline}\n\n${CHAIN}\n\n> Tip: run \`/clear\``,
+			`3. {ID} — \`file:line\` — {headline}\n\n${CHAIN}\n${GRADUATE}\n\n> Tip: run \`/clear\``,
 		);
 	});
 

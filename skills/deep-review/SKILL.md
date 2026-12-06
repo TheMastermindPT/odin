@@ -265,6 +265,8 @@ Ask follow-ups, or chain forward.
 **Fix step:** when `Merge: blocked`, run `/clear`, then `/odin:implement <review-path>` — implement turns the verified 🔴 and 🟡 findings into fix commits on the branch, then deep-review runs again on the branch. After 1 fix round with the review still `Merge: blocked`, stop and ask the developer with `ask_user_question` (open findings and choices); never start a second fix round unasked.
 
 **Next step:** `/odin:validate <design-path> <reviewed-range>` — once the review is `Merge: clear`, validate certifies the final code against the approved contract (`<design-path>` from the `design=` token; without a `design=` token, validate asks for the contract). Run `/clear` first, then this command, so the next stage starts in a fresh session; stop here instead if a developer decision or any other **Lanes** stop is pending.
+
+**Graduate (when triggered):** if any verified finding carries `mechanizable` or has `driftClass` `Still-open` or `Regressed`, suggest `/odin:graduate <fp or finding ID>` as an optional follow-up.
 ```
 
 **Write the handoff (a step, not part of the message):** before printing the closing message, unless a stop is pending, run `node "${CLAUDE_PLUGIN_ROOT}/skills/_shared/handoff.mjs" write --next "<the next-step command>" [--artifact <path>] [--slice <id>] [--lane <lane>] [--decision "<open decision>"]...`; after `/clear`, Claude Code shows it once.

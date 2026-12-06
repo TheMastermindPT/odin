@@ -33,6 +33,8 @@
   **Companion candidates**: when the Discovery Map carries a `Companion candidates` row, check each — is this change incomplete without touching its historical partner (mirror table, registry, migration, doc, test)? Open the companion and emit a row (surface 8 or 9) ONLY when its content shows the concrete gap; a co-change statistic alone is never a finding.
 
   **Economising Reads**: issue a `Read` only when (a) you need a file outside this shard or (b) the changed function is longer than the bounded patch context. Never re-Read a file just to re-orient.
+
+  **Mechanizable tag (optional):** if a finding represents a recurring structural defect checkable by an AST pattern (no regex), end its note with `mechanizable: <one-line check, <= 200 chars>`. Omit when semantic or one-off.
   ```
 
 **Security lens** (`diff-analyst`) — **file-oriented**. Before dispatching: Read `references/security-sinks.md`, strip its leading `<!-- -->` comment, and substitute the remainder for the `{{SECURITY_SINKS}}` line below — the dispatched prompt must carry the full sink-class catalog + do-NOT-report list verbatim, never the placeholder:
@@ -48,6 +50,8 @@
   {{SECURITY_SINKS}}
 
   Name the sink class and the matched idiom. Evidence only. No CVE lookups.
+
+  If a verified sink pattern is structurally checkable by an AST pattern (no regex), end its note with `mechanizable: <one-line check, <= 200 chars>`.
   ```
 
 ## Interaction Sweep (Step 4b)

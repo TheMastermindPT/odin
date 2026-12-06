@@ -368,6 +368,7 @@ The artifact is design-consumable per phase:
 - `/odin:design .odin/artifacts/architecture-reviews/{filename}.md "Phase 1: {phase name}"` writes a feature folder, `.odin/artifacts/features/<slug>/`, with `intent.md` and the first slice file.
 - Then `/odin:implement .odin/artifacts/features/<slug>/slices/<NN>-<id>.md` builds that slice.
 - Repeat per phase.
+- Recurring findings tagged `mechanizable` or classified `Still-open` / `Regressed` can graduate via `/odin:graduate <fp or finding ID>`.
 
 > Tip: run `/clear` before each design invocation — chained skills work best with a clean context window.
 ```

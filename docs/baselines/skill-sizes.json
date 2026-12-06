@@ -1,17 +1,17 @@
 [
 	{
 		"skill": "annotate",
-		"skill_md_bytes": 10454,
+		"skill_md_bytes": 10779,
 		"references_bytes": 0,
-		"total_bytes": 10454,
-		"est_tokens": 2614
+		"total_bytes": 10779,
+		"est_tokens": 2695
 	},
 	{
 		"skill": "architectural-review",
-		"skill_md_bytes": 33397,
-		"references_bytes": 152584,
-		"total_bytes": 185981,
-		"est_tokens": 46496
+		"skill_md_bytes": 33535,
+		"references_bytes": 152872,
+		"total_bytes": 186407,
+		"est_tokens": 46602
 	},
 	{
 		"skill": "changelog",
@@ -36,10 +36,10 @@
 	},
 	{
 		"skill": "deep-review",
-		"skill_md_bytes": 23606,
-		"references_bytes": 97218,
-		"total_bytes": 120824,
-		"est_tokens": 30206
+		"skill_md_bytes": 23804,
+		"references_bytes": 97899,
+		"total_bytes": 121703,
+		"est_tokens": 30426
 	},
 	{
 		"skill": "design",
@@ -70,6 +70,13 @@
 		"est_tokens": 4716
 	},
 	{
+		"skill": "graduate",
+		"skill_md_bytes": 9730,
+		"references_bytes": 0,
+		"total_bytes": 9730,
+		"est_tokens": 2433
+	},
+	{
 		"skill": "implement",
 		"skill_md_bytes": 16296,
 		"references_bytes": 0,
@@ -78,10 +85,10 @@
 	},
 	{
 		"skill": "init",
-		"skill_md_bytes": 3076,
+		"skill_md_bytes": 3187,
 		"references_bytes": 0,
-		"total_bytes": 3076,
-		"est_tokens": 769
+		"total_bytes": 3187,
+		"est_tokens": 797
 	},
 	{
 		"skill": "issue",

@@ -49,6 +49,7 @@ const ENTRY = { match: "web/tests/e2e/**", runner: "playwright", root: "web" };
 const ALLOW = { path: "fixtures/**", rule_id: "private-key", reason: "test" };
 const READ = { path: ".env", reason: "local dev values" };
 const RATCHET = { id: "todo", pattern: "TODO", paths: ["src/**"] };
+const RULE = { id: "no-eval", rule: ".odin/rules/no-eval.yml" };
 const v1 = (body) => ({ version: 1, ...body });
 
 // One sample per parser rule: [what, config, the parser accepts it].
@@ -257,6 +258,30 @@ const PARITY = [
 		v1({ ratchets: [{ ...RATCHET, direction: "down" }] }),
 		true,
 	],
+	// Case 13: the `rule` entry kind (Graduate-to-Rule S1).
+	["a rule ratchet", v1({ ratchets: [RULE] }), true],
+	[
+		"a rule ratchet with paths and direction",
+		v1({ ratchets: [{ ...RULE, paths: ["src/**"], direction: "down" }] }),
+		true,
+	],
+	["a pattern and a rule ratchet", v1({ ratchets: [RATCHET, RULE] }), true],
+	[
+		"a ratchet with both pattern and rule",
+		v1({ ratchets: [{ ...RATCHET, rule: RULE.rule }] }),
+		false,
+	],
+	[
+		"a rule ratchet unknown key",
+		v1({ ratchets: [{ ...RULE, pattrn: "x" }] }),
+		false,
+	],
+	[
+		"a rule ratchet whose rule is not a text",
+		v1({ ratchets: [{ ...RULE, rule: 3 }] }),
+		false,
+	],
+	["a rule ratchet with no id", v1({ ratchets: [{ rule: RULE.rule }] }), false],
 ];
 
 // Rules the checker's keywords (type, const, enum, properties, required,
@@ -304,6 +329,23 @@ const PARSER_ONLY = [
 		v1({ ratchets: [{ ...RATCHET, paths: ["../x"] }] }),
 	],
 	["a repeated ratchet id", v1({ ratchets: [RATCHET, RATCHET] })],
+	[
+		"a rule path outside .odin/rules/",
+		v1({ ratchets: [{ ...RULE, rule: "src/x.yml" }] }),
+	],
+	[
+		"a rule path that climbs out",
+		v1({ ratchets: [{ ...RULE, rule: ".odin/rules/../x.yml" }] }),
+	],
+	[
+		"a sixteenth rule ratchet",
+		v1({
+			ratchets: Array.from({ length: 16 }, (_, i) => ({
+				id: `r${i}`,
+				rule: `.odin/rules/r${i}.yml`,
+			})),
+		}),
+	],
 ];
 
 describe("the parser and the generated schema agree", () => {
@@ -333,9 +375,13 @@ const nodeAt = (root, path) =>
 				: node;
 			return part === "[]" ? object.items : object.properties[part];
 		}, root);
-const objectAt = (root, path) => {
+/** The object schema at `path`; a `#<n>` suffix picks the nth object branch of a
+    node that holds several (a ratchet is a pattern or a rule entry). */
+const objectAt = (root, at) => {
+	const [path, branch = "0"] = at.split("#");
 	const node = nodeAt(root, path);
-	return node.oneOf ? node.oneOf.find((b) => b.type !== "null") : node;
+	if (!node.oneOf) return node;
+	return node.oneOf.filter((b) => b.type !== "null")[Number(branch)];
 };
 
 // Each key list the parser exports, where it is in the config, and its value.
@@ -350,7 +396,8 @@ const KEY_LISTS = [
 	["CROSS_KEYS", "review.cross", () => parser.CROSS_KEYS],
 	["GUIDANCE_KEYS", "guidance", () => parser.GUIDANCE_KEYS],
 	["ARCHITECTURE_KEYS", "architecture", () => parser.ARCHITECTURE_KEYS],
-	["RATCHET_KEYS", "ratchets[]", () => parser.RATCHET_KEYS],
+	["RATCHET_KEYS", "ratchets[]#0", () => parser.RATCHET_KEYS],
+	["RULE_RATCHET_KEYS", "ratchets[]#1", () => parser.RULE_RATCHET_KEYS],
 ];
 
 describe("the schema is built from the parser's vocabularies", () => {

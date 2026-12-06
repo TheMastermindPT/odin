@@ -1,7 +1,12 @@
-// ratchet.ts: `odin ratchet [--update [--allow-increase <id>]... [--reason <text>]]`:
+// ratchet.ts: `odin ratchet [--update [--allow-increase <id>]... [--reason <text>]] |
+// --selftest`:
 // numbers that may only get better, as a judging command. Each `.odin/config.json`
-// `ratchets` entry is counted in the files committed at HEAD (ratchet-count.ts); the
-// baseline is the tracked `.odin/ratchets.json` in the working tree.
+// `ratchets` entry is counted in the files committed at HEAD: a pattern by text search
+// (ratchet-count.ts), a rule by ast-grep with its rule file read at HEAD
+// (ratchet-rules.ts); the baseline is the tracked `.odin/ratchets.json` in the working
+// tree. A ratchet that could not be counted at all (ast-grep missing, a rule language
+// Odin cannot run) is uncertain with a `ratchet <id>: <why>` diagnostic, never passed,
+// and --update refuses it like a blob that could not be counted.
 //
 // Check (no --update), first match wins:
 //   changes-required, exit 1   a count above its baseline: the summary names the id, the
@@ -21,6 +26,9 @@
 // holds a newline or other control character. A blob that could not be counted refuses
 // too (uncertain, nothing written). Ids no longer configured are dropped. When git ignores
 // the written file (a team `.odin/*` rule), a diagnostic says how to track it.
+// --selftest, alone, runs each rule ratchet's planted-violation test over the working
+// tree's rule and test files and nothing else (ratchet-selftest.ts); the plain check
+// never runs one.
 // Broken (exit 2): a bad call, outside git, a config or baseline that cannot be used.
 // No output ever holds a counted line's text or a pattern: places are `file:line` only.
 
@@ -29,11 +37,13 @@ import { join } from "node:path";
 import {
 	loadOdinConfig,
 	type RatchetEntry,
+	type RuleRatchetEntry,
 } from "../skills/_shared/odin-config.mjs";
 import { parseCall, requirePositionals } from "./args.ts";
 import {
 	type Command,
 	type CommandResult,
+	type Context,
 	schema,
 	UsageError,
 } from "./contract.ts";
@@ -44,19 +54,21 @@ import {
 	BASELINE_PATH,
 	type Baseline,
 	type BaselineEntry,
-	countRatchets,
 	hasControlCharacter,
 	judge,
 	parseBaseline,
 	RATCHET_STATES,
 	type RatchetRow,
 } from "./ratchet-count.ts";
+import { countAllRatchets } from "./ratchet-rules.ts";
+import { SELFTEST_RESULTS, selftestRules } from "./ratchet-selftest.ts";
 import { headIsBorn } from "./scan-git.ts";
 
 const USAGE =
-	"odin ratchet [--update [--allow-increase <id>]... [--reason <text>]]";
+	"odin ratchet [--update [--allow-increase <id>]... [--reason <text>]] | --selftest";
 
 type Options = {
+	readonly selftest: boolean;
 	readonly update: boolean;
 	readonly allow: readonly string[];
 	readonly reason?: string;
@@ -64,11 +76,15 @@ type Options = {
 
 const parse = (args: readonly string[]): Options => {
 	const { values, positionals } = parseCall(args, {
+		selftest: { type: "boolean" },
 		update: { type: "boolean" },
 		"allow-increase": { type: "string", multiple: true },
 		reason: { type: "string" },
 	});
 	requirePositionals(positionals, 0, "nothing");
+	const selftest = values.selftest === true;
+	if (selftest && args.length > 1)
+		throw new UsageError("--selftest goes alone");
 	const given = {
 		update: values.update === true,
 		allow: values["allow-increase"] ?? [],
@@ -77,7 +93,7 @@ const parse = (args: readonly string[]): Options => {
 	const problem = pairingProblem(given) ?? reasonProblem(given.reason);
 	if (problem !== null) throw new UsageError(problem);
 	const { reason, ...rest } = given;
-	return { ...rest, ...(reason ? { reason } : {}) };
+	return { selftest, ...rest, ...(reason ? { reason } : {}) };
 };
 
 /** Why the given flags do not go together, or null when they do. */
@@ -122,16 +138,31 @@ export const baselineAt = (root: string, rev: string): Baseline => {
 	return text === undefined ? new Map() : parseBaseline(text);
 };
 
-/** Each configured ratchet judged at `rev` against `baseline`. */
+/** Where ratchets are counted: the repository, the revision (null: an unborn HEAD),
+    and the clock the rule run is timed by (performance.now when left out). */
+export type CountAt = {
+	readonly root: string;
+	readonly rev: string | null;
+	readonly now?: () => number;
+};
+
+/** Each configured ratchet judged at `rev` against `baseline`, with the count's
+    notes; a rule file is read at `ruleRev(entry)`, `rev` when not given. */
 export const ratchetRows = (
-	root: string,
-	rev: string | null,
+	{ root, rev, now }: CountAt,
 	ratchets: readonly RatchetEntry[],
 	baseline: Baseline,
-): RatchetRow[] =>
-	countRatchets({ top: root }, rev, ratchets).map((count) =>
-		judge(count, baseline),
+	ruleRev?: (entry: RuleRatchetEntry) => string | null,
+): { readonly rows: RatchetRow[]; readonly notes: string[] } => {
+	const { counts, notes } = countAllRatchets(
+		{ top: root },
+		rev,
+		ratchets,
+		ruleRev,
+		...(now === undefined ? [] : [{ now }]),
 	);
+	return { rows: counts.map((count) => judge(count, baseline)), notes };
+};
 
 const ofState = (rows: readonly RatchetRow[], state: RatchetRow["state"]) =>
 	rows.filter((row) => row.state === state);
@@ -147,36 +178,59 @@ const tightenNotes = (rows: readonly RatchetRow[]): string[] =>
 	);
 
 const unsureNotes = (rows: readonly RatchetRow[]): string[] =>
-	rows.flatMap((row) =>
-		row.unsure.map(
+	rows.flatMap((row) => [
+		...(row.uncounted === null ? [] : [`ratchet ${row.id}: ${row.uncounted}`]),
+		...row.unsure.map(
 			(path) =>
-				`ratchet ${row.id}: ${path} could not be counted (too large or unreadable)`,
+				`ratchet ${row.id}: ${path} could not be counted (too large, unreadable, binary or a link)`,
 		),
-	);
+	]);
+
+/** A row counted whole: a count, and nothing left unsure. */
+type WholeRow = Extract<RatchetRow, { readonly uncounted: null }>;
+
+/** True when a row's count is a whole answer. */
+const isWhole = (row: RatchetRow): row is WholeRow =>
+	row.uncounted === null && row.unsure.length === 0;
+
+/** True when a row's count is not a whole answer. */
+const notWhole = (row: RatchetRow): boolean => !isWhole(row);
 
 const STATE = schema.oneOfValues(RATCHET_STATES);
 const STRINGS = schema.array(schema.string());
 
-const DATA_SCHEMA = schema.object({
+const CHECK_DATA = schema.object({
 	updated: schema.boolean(),
 	ratchets: schema.array(
 		schema.object({
 			id: schema.string(),
 			baseline: schema.oneOf(schema.integer(), schema.null()),
-			count: schema.integer(),
+			count: schema.oneOf(schema.integer(), schema.null()),
 			state: STATE,
 			where: STRINGS,
 			unsure: STRINGS,
+			uncounted: schema.oneOf(schema.string(), schema.null()),
 		}),
 	),
 });
+
+const SELFTEST_DATA = schema.object({
+	selftests: schema.array(
+		schema.object({
+			id: schema.string(),
+			result: schema.oneOfValues(SELFTEST_RESULTS),
+		}),
+	),
+});
+
+const DATA_SCHEMA = schema.oneOf(CHECK_DATA, SELFTEST_DATA);
 
 type Verdict = "acceptable" | "uncertain" | "changes-required";
 
 const result = (
 	verdict: Verdict,
 	summary: string,
-	data: { readonly updated: boolean; readonly ratchets: readonly RatchetRow[] },
+	data: object,
 	diagnostics: readonly string[],
 ): CommandResult => ({
 	status: "ok",
@@ -187,9 +241,12 @@ const result = (
 	diagnostics,
 });
 
-const check = (rows: readonly RatchetRow[]): CommandResult => {
+const check = (
+	rows: readonly RatchetRow[],
+	countNotes: readonly string[],
+): CommandResult => {
 	const data = { updated: false, ratchets: rows };
-	const notes = [...tightenNotes(rows), ...unsureNotes(rows)];
+	const notes = [...tightenNotes(rows), ...unsureNotes(rows), ...countNotes];
 	const failed = ofState(rows, "failed");
 	if (failed.length > 0)
 		return result(
@@ -241,10 +298,7 @@ const raisedEntry = ({
 /** The raise `kept` records, kept for `row`'s count: while it stays above the count
     the raise started from (an older entry without one: at or above its own count);
     else the bare count. */
-const keptRaise = (
-	row: RatchetRow,
-	kept: BaselineEntry | undefined,
-): Written => {
+const keptRaise = (row: WholeRow, kept: BaselineEntry | undefined): Written => {
 	const { count } = row;
 	const reason = kept?.raised_by_reason;
 	if (kept === undefined || reason === undefined) return count;
@@ -256,7 +310,7 @@ const keptRaise = (
 /** What one row is written as: raised now, with the given reason and the count it
     rose from; a raise kept (keptRaise); else the bare count. */
 const entryOf = (
-	row: RatchetRow,
+	row: WholeRow,
 	raise: { readonly ids: ReadonlySet<string>; readonly reason?: string },
 	prev: Baseline,
 ): Written => {
@@ -272,7 +326,7 @@ const entryOf = (
 
 /** The baseline file's text for `rows`, the raised ones with their reason. */
 const baselineText = (
-	rows: readonly RatchetRow[],
+	rows: readonly WholeRow[],
 	raise: { readonly ids: ReadonlySet<string>; readonly reason?: string },
 	prev: Baseline,
 ): string => {
@@ -280,12 +334,17 @@ const baselineText = (
 	return `${JSON.stringify(Object.fromEntries(entries), null, "\t")}\n`;
 };
 
+/** What --update writes from: the judged rows, the baseline before, and the count's
+    notes (each outcome names them). */
+type Judged = {
+	readonly rows: readonly RatchetRow[];
+	readonly prev: Baseline;
+	readonly notes: readonly string[];
+};
+
 const update = (
 	root: string,
-	{
-		rows,
-		prev,
-	}: { readonly rows: readonly RatchetRow[]; readonly prev: Baseline },
+	{ rows, prev, notes }: Judged,
 	options: Options,
 ): CommandResult => {
 	const unknown = options.allow.filter((id) => !rows.some((r) => r.id === id));
@@ -294,13 +353,13 @@ const update = (
 			`--allow-increase names no configured ratchet: ${unknown.join(", ")}`,
 		);
 	const data = { updated: false, ratchets: rows };
-	const unsure = rows.filter((row) => row.unsure.length > 0);
+	const unsure = rows.filter(notWhole);
 	if (unsure.length > 0)
 		return result(
 			"uncertain",
 			`ratchet: not updated: ${unsure.map((row) => row.id).join(", ")} could not be fully counted.`,
 			data,
-			unsureNotes(rows),
+			[...unsureNotes(rows), ...notes],
 		);
 	const up = ofState(rows, "failed");
 	const refused = up.filter((row) => !options.allow.includes(row.id));
@@ -309,7 +368,7 @@ const update = (
 			"changes-required",
 			`ratchet: not updated: ${refused.map((row) => rose(row)).join("; ")} rose; pass ${refused.map((row) => `--allow-increase ${row.id}`).join(" ")} --reason <why> to raise it.`,
 			data,
-			[],
+			[...notes],
 		);
 	mkdirSync(join(root, ".odin"), { recursive: true });
 	const dir = odinDirOf(root, "odin ratchet", BASELINE_PATH);
@@ -318,12 +377,15 @@ const update = (
 		ids: raised,
 		...(options.reason === undefined ? {} : { reason: options.reason }),
 	};
-	replaceFile(join(dir, "ratchets.json"), baselineText(rows, raise, prev));
+	replaceFile(
+		join(dir, "ratchets.json"),
+		baselineText(rows.filter(isWhole), raise, prev),
+	);
 	return result(
 		"acceptable",
 		`ratchet: ${BASELINE_PATH} written for ${rows.length} ratchet(s)${raised.size > 0 ? `, raised: ${[...raised].join(", ")}` : ""}.`,
 		{ updated: true, ratchets: rows },
-		ignoredNote(root),
+		[...ignoredNote(root), ...notes],
 	);
 };
 
@@ -340,22 +402,38 @@ const ignoredNote = (root: string): string[] => {
 	];
 };
 
-const run = (args: readonly string[], cwd: string): CommandResult => {
+/** --selftest: the rule ratchets' planted-violation tests, nothing counted. */
+const selftest = (
+	root: string,
+	ratchets: readonly RatchetEntry[],
+): CommandResult => {
+	const { verdict, summary, rows, notes } = selftestRules(root, ratchets);
+	return result(verdict, summary, { selftests: rows }, notes);
+};
+
+const run = (args: readonly string[], { cwd, now }: Context): CommandResult => {
 	const options = parse(args);
 	const root = gitTop(cwd);
 	const { ratchets } = loadOdinConfig(root);
+	if (options.selftest) return selftest(root, ratchets);
 	const rev = headIsBorn({ top: root }) ? "HEAD" : null;
 	const prev = readBaseline(root);
-	const rows = ratchetRows(root, rev, ratchets, prev);
-	return options.update ? update(root, { rows, prev }, options) : check(rows);
+	const { rows, notes } = ratchetRows(
+		{ root, rev, ...(now === undefined ? {} : { now }) },
+		ratchets,
+		prev,
+	);
+	return options.update
+		? update(root, { rows, prev, notes }, options)
+		: check(rows, notes);
 };
 
 export const ratchetCommand: Command = {
 	name: "ratchet",
 	summary:
-		"Check the configured ratchets (counts in committed files that may only go down) against .odin/ratchets.json, or --update it, lowering only.",
+		"Check the configured ratchets (counts in committed files that may only go down) against .odin/ratchets.json, or --update it, lowering only; --selftest runs the rule ratchets' own tests.",
 	usage: USAGE,
 	judges: true,
 	dataSchema: DATA_SCHEMA,
-	run: (args, { cwd }) => run(args, cwd),
+	run,
 };

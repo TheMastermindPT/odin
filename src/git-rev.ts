@@ -1,6 +1,7 @@
 // git-rev.ts: what a range changes and one file read as it is at a revision, through git
 // only (never the working tree). `changedPaths` lists the paths a range changes;
-// `textAt` reads a path the caller knows is there; `fileAt` tells a path that is
+// `textAt` reads a path the caller knows is there; `objectAt` names the object a path
+// holds; `fileAt` tells a path that is
 // not at the revision (undefined, nor any folder on the way to it) from one that is there
 // but cannot be read as a file: a link, a folder or a submodule on the way or at the
 // path, or a git error, each throws (degrade-distinguishes-broken). Only `git ls-tree`
@@ -94,6 +95,11 @@ const blobText = (
 	const text = bytes.toString("utf-8");
 	return text.startsWith(LFS_POINTER) ? null : text;
 };
+
+/** The object `place` names at its revision (a blob, a link or a folder), or
+    undefined when its revision lists nothing there. Throws when git cannot list it. */
+export const objectAt = (place: Place): string | undefined =>
+	entryAt(place)?.oid;
 
 /** The text of `place`, or null when it is not a text file: not a 100644/100755
     blob, or one blobText cannot read. Throws when its revision lists nothing there

@@ -29,6 +29,7 @@ import {
 } from "./citation-grammar.mjs";
 import { CROSS_LENS, CROSS_SOURCE } from "./cross-source.mjs";
 import { splitFrontmatter } from "./frontmatter.mjs";
+import { isLine } from "./header-fields.mjs";
 import { isMain } from "./is-main.mjs";
 import { withReviewSections } from "./review-sections.mjs";
 import { REVIEW_SIGNALS } from "./review-signals.mjs";
@@ -177,6 +178,7 @@ const KNOWN_KEYS = new Set([
 	"alt", // kind:"dr" only (Slice 8)
 	"source", // kind:"dr" lens X only (W3 F2)
 	"section", // kind:"dr" only: "hygiene" renders under ## Hygiene (W4b C)
+	"mechanizable", // either kind: the one-line check a rule could make (Graduate-to-Rule)
 ]);
 
 // ═══ Slice 1: validateFinding decomposition ═══
@@ -398,6 +400,11 @@ function validateProseCites(f, counts) {
 	return errors;
 }
 
+/** `mechanizable`: the one-line check a mechanical rule could make of this finding
+ *  (Graduate-to-Rule). Optional, set at add time only (never in PATCHABLE). */
+const MECHANIZABLE_MAX = 200;
+const isMechanizable = (v) => isLine(v) && v.length <= MECHANIZABLE_MAX;
+
 /** Drift fields — optional, validated when present (either kind). */
 function validateDriftFields(f) {
 	const errors = [];
@@ -415,6 +422,10 @@ function validateDriftFields(f) {
 	for (const k of OPTIONAL_NULLABLE)
 		if (invalidWhenPresent(f[k], (v) => typeof v === "string"))
 			errors.push(`${k} must be a string or null`);
+	if (invalidWhenPresent(f.mechanizable, isMechanizable))
+		errors.push(
+			`mechanizable must be one non-empty line of at most ${MECHANIZABLE_MAX} characters`,
+		);
 	return errors;
 }
 

@@ -157,4 +157,8 @@ describe("W3b S4 evidence prose, verbatim", () => {
 	it("W4h: the copied-plugin smoke must reach odin migrations", () => {
 		expect(REQUIRED_COMMANDS).toContain("migrations");
 	});
+
+	it("S2: the copied-plugin smoke must reach odin lessons", () => {
+		expect(REQUIRED_COMMANDS).toContain("lessons");
+	});
 });

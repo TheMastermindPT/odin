@@ -23,14 +23,14 @@ const sha = (text) => createHash("sha256").update(text, "utf8").digest("hex");
 
 const SKILL = "skills/annotate/SKILL.md";
 const SKILL_SHA256 =
-	"6c7efbe437857940f6f99feea3c17ecf6a89ecfe8ce958bc40cd8b7be3754457";
+	"1794649ce1c43c6b738db58865af4f8ee150778637d119fa4d60bef1d5c0e982";
 const WORKFLOW = "skills/_shared/candidate-workflow.md";
 const S4C_END = "and refuses to overwrite an existing map (exit 2).";
 const INTENT = "\n\n## Intent And Brief";
 const PARAGRAPH_SHA256 =
 	"6fd2cbd044a304e1d841ac6289d6ca6fb0cdcca3c8b8d8cc31734543fedf1e2a";
 const SUPPORT_ROW_SHA256 =
-	"b0b765314442887a96ef773b5a3ca16bcc92dbe18b509d14ef6823b931263a73";
+	"283c789b631fab6eaa5ec22d42ac7e15e08d7531a59cf2587a5c6dfebfd0b4a0";
 const RETIRED = ["annotate-inline", "annotate-guidance", "migrate-to-guidance"];
 
 /** The paragraph between the S4c one and `## Intent And Brief`. */

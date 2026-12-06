@@ -14,12 +14,13 @@
 //                   character.
 //   judge           one ratchet against its baseline: failed above it, not baselined
 //                   with no entry, uncertain when a blob could not be counted, can
-//                   tighten below it, else passed.
+//                   tighten below it, else passed. A ratchet that could not be counted
+//                   at all (`uncounted`, ratchet-rules.ts) is uncertain first.
 
 import { looksBinary } from "../skills/_shared/lane.mjs";
 import {
 	matchesGlob,
-	type RatchetEntry,
+	type PatternRatchetEntry,
 } from "../skills/_shared/odin-config.mjs";
 import {
 	blobSizes,
@@ -34,14 +35,20 @@ export const BASELINE_PATH = ".odin/ratchets.json";
 const MAX_PLACES = 10;
 const REGEX_PREFIX = "re:";
 
+/** A ratchet counted: its count, and `uncounted` null. */
+type Counted = { readonly count: number; readonly uncounted: null };
+
+/** A ratchet that could not be counted at all (a rule whose language Odin cannot run,
+    ast-grep missing): `count` null, never 0, and `uncounted` saying why. */
+type Uncounted = { readonly count: null; readonly uncounted: string };
+
 export type RatchetCount = {
 	readonly id: string;
-	readonly count: number;
 	/** Up to 10 `file:line` places, in path then line order. */
 	readonly where: readonly string[];
 	/** The paths whose blob could not be counted. */
 	readonly unsure: readonly string[];
-};
+} & (Counted | Uncounted);
 
 /** How many times `pattern` occurs in one line. */
 type LineCounter = (line: string) => number;
@@ -83,7 +90,7 @@ const readTexts = (
 };
 
 const countOne = (
-	ratchet: RatchetEntry,
+	ratchet: PatternRatchetEntry,
 	paths: readonly string[],
 	texts: ReadonlyMap<string, Read>,
 ): RatchetCount => {
@@ -106,15 +113,15 @@ const countOne = (
 			if (where.length < MAX_PLACES) where.push(`${path}:${i + 1}`);
 		});
 	}
-	return { id: ratchet.id, count, where, unsure };
+	return { id: ratchet.id, count, where, unsure, uncounted: null };
 };
 
-/** Each ratchet's count in the blobs committed at `rev` (null: an unborn HEAD, no
-    files). Throws when git cannot list or size them. */
+/** Each pattern ratchet's count in the blobs committed at `rev` (null: an unborn
+    HEAD, no files). Throws when git cannot list or size them. */
 export const countRatchets = (
 	repo: GitRepo,
 	rev: string | null,
-	ratchets: readonly RatchetEntry[],
+	ratchets: readonly PatternRatchetEntry[],
 ): RatchetCount[] => {
 	if (ratchets.length === 0) return [];
 	const targets = (rev === null ? [] : treeTargets(repo, rev))
@@ -231,7 +238,7 @@ export const judge = (count: RatchetCount, baseline: Baseline): RatchetRow => {
 /** The first state whose test holds, in this order. */
 const STATE_RULES: readonly (readonly [
 	RatchetState,
-	(count: RatchetCount, known: number) => boolean,
+	(count: RatchetCount & Counted, known: number) => boolean,
 ])[] = [
 	["failed", (count, known) => count.count > known],
 	["uncertain", (count) => count.unsure.length > 0],
@@ -239,6 +246,7 @@ const STATE_RULES: readonly (readonly [
 ];
 
 const stateOf = (count: RatchetCount, known: number | null): RatchetState => {
+	if (count.uncounted !== null) return "uncertain";
 	if (known === null) return "not baselined";
 	return STATE_RULES.find(([, holds]) => holds(count, known))?.[0] ?? "passed";
 };
