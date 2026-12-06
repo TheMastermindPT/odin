@@ -3652,6 +3652,15 @@ it("S2 case 11: mechanizable is one non-empty line of at most 200 characters", (
 		assert.deepEqual(errorsOf(value), [bad], JSON.stringify(value));
 });
 
+it("G15: a kind:ar finding with a multi-line mechanizable gets the same error", () => {
+	const errorsOf = (mechanizable) =>
+		validateFinding({ ...VALID_AR, mechanizable }, new Map(), new Set());
+	assert.deepEqual(errorsOf("no fs call inside src/handlers/**"), []);
+	assert.deepEqual(errorsOf("one\ntwo"), [
+		"mechanizable must be one non-empty line of at most 200 characters",
+	]);
+});
+
 it("P3.3c withReviewSections replaces only the DR trailing sections.", () => {
 	const store = {
 		schema: 1,
