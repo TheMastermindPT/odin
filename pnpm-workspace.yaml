@@ -1,8 +1,9 @@
 allowBuilds:
   msgpackr-extract: false
-  # Its postinstall only swaps the JS shim for the native binary; the shim finds and runs
-  # the binary itself, so no install script runs (Linux prints a one-line warning).
-  "@ast-grep/cli": false
+  # Its postinstall puts the native binary in place (on Linux and macOS it replaces the JS
+  # shim). Without it the shim prints a `[warn] postinstall script did not run` line to
+  # stderr on every call, which structural.mjs rightly reports as a warning.
+  "@ast-grep/cli": true
 # TypeScript 7 (top level, for tsc) has no JavaScript compiler API. dependency-cruiser
 # (TypeScript support <7) and Stryker (reads tsconfig through that API) get their own
 # TypeScript 6. Without it depcruise silently cruises 0 .ts modules and exits 0.
