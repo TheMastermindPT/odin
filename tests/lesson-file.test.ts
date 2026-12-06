@@ -145,6 +145,24 @@ describe("parseLessonFile: case 9, a malformed lesson is refused", () => {
 	});
 });
 
+describe("parseLessonFile: every status gets the date checks (G10)", () => {
+	const statuses = [
+		["expired", { status: "expired" }],
+		["graduated", { status: "graduated", graduated_to: "no-fs" }],
+	] as const;
+	it.each(statuses)("%s: expires before created is refused", (_, status) => {
+		expect(errorOf({ ...status, expires: "2026-12-05" })).toBe(
+			`${PATH}: expires 2026-12-05 is before created 2026-12-06`,
+		);
+	});
+
+	it.each(statuses)("%s: 366 days after created is refused", (_, status) => {
+		expect(errorOf({ ...status, expires: "2027-12-07" })).toBe(
+			`${PATH}: expires 2027-12-07 is more than 365 days after created 2026-12-06`,
+		);
+	});
+});
+
 describe("parseLessonFile: folder path safety", () => {
 	const FOLDER =
 		'folder must be "." or a folder path from the repository root (no .., no . part, no absolute path)';
