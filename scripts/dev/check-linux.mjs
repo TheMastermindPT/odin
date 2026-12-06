@@ -4,7 +4,7 @@
 // The Linux run uses the committed tree: inside WSL it keeps its own clone at
 // ~/odin-linux (cloned from this checkout through /mnt/<drive>/... when missing), fetches
 // the current branch (or the HEAD commit when detached), checks it out with --force and
-// removes untracked files (`git clean -fd`, ignored ones kept), then runs `pnpm install --frozen-lockfile` and `pnpm check` with nvm's node
+// removes untracked files (`git clean -fd`, ignored ones kept), then runs `pnpm install --frozen-lockfile` and `ODIN_REQUIRE_AST_GREP=1 pnpm check` with nvm's node
 // (~/.nvm/nvm.sh is sourced first). Output streams through; the exit code is the Linux
 // run's. Only a clone marked `.git/odin-check-linux` (one check:linux cloned, or found
 // clean and took over) is reset that way; an unmarked clone with any local change,
@@ -87,7 +87,7 @@ export function linuxScript({ source, ref, sha }) {
 	fi
 	echo "check:linux: node $(node --version), pnpm $(pnpm --version), at ${sha}"
 	pnpm install --frozen-lockfile
-	pnpm check
+	ODIN_REQUIRE_AST_GREP=1 pnpm check
 }
 main </dev/null
 `;

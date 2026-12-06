@@ -5,7 +5,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect } from "vitest";
-import { spawnToolSync } from "../../skills/_shared/spawn-tool.mjs";
 import { runCli } from "../../src/cli.ts";
 import { envelopeSchema } from "../../src/contract.ts";
 import { ratchetCommand } from "../../src/ratchet.ts";
@@ -96,21 +95,3 @@ export const ratchet = (cwd: string, args: readonly string[] = []) => {
 
 export const rowOf = (env: { data: { ratchets: Row[] } }, id: string) =>
 	env.data.ratchets.find((row) => row.id === id);
-
-/** True when an ast-grep that says so runs from this PATH. */
-const astGrepRuns = (): boolean => {
-	const run = spawnToolSync("ast-grep", ["--version"], { encoding: "utf-8" });
-	return run.status === 0 && /ast-grep/i.test(run.stdout);
-};
-
-/** With ODIN_REQUIRE_AST_GREP=1 (CI, check:linux) a real-tool test never skips: it
-    fails when ast-grep is missing. Without it, a missing ast-grep skips the test. */
-export const AST_GREP_REQUIRED = process.env.ODIN_REQUIRE_AST_GREP === "1";
-export const REAL_AST_GREP = astGrepRuns();
-export const SKIP_REAL = !REAL_AST_GREP && !AST_GREP_REQUIRED;
-
-/** Throws when a real-tool test runs without the real ast-grep. */
-export const requireRealAstGrep = (): void => {
-	if (!REAL_AST_GREP)
-		throw new Error("ODIN_REQUIRE_AST_GREP=1 but ast-grep is not installed");
-};

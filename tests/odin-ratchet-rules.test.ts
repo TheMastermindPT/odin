@@ -16,9 +16,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { countRuleRatchets } from "../src/ratchet-rules.ts";
 import { cleanupEvidenceFixtures } from "./helpers/evidence.ts";
 import { useFakeAstGrep, useNoAstGrep } from "./helpers/fake-ast-grep.ts";
+import { itReal } from "./helpers/real-ast-grep.ts";
 import {
 	FILES,
-	REAL_AST_GREP,
 	ratchet,
 	repoWith,
 	rowOf,
@@ -514,12 +514,11 @@ describe("countRuleRatchets: D4, slow is a diagnostic, never a failure", () => {
 	);
 });
 
-// The real ast-grep, when it is installed: what the fake stands in for.
-const realAstGrep = REAL_AST_GREP;
+// The real ast-grep (a devDependency): what the fake stands in for.
 
 describe("odin ratchet rule entries: the real ast-grep", () => {
-	it.skipIf(!realAstGrep)(
-		"counts with the real ast-grep, an ast-grep-ignore comment included and an allowed path left out (skipped: ast-grep not installed)",
+	itReal(
+		"counts with the real ast-grep, an ast-grep-ignore comment included and an allowed path left out",
 		() => {
 			const r = repoWith(
 				[ruleEntry("no-evil")],
@@ -549,8 +548,8 @@ describe("odin ratchet rule entries: the real ast-grep", () => {
 		TIMEOUT,
 	);
 
-	it.skipIf(!realAstGrep)(
-		"a glob star stays inside one folder, as Odin reads it, never ast-grep's wider star (skipped: ast-grep not installed)",
+	itReal(
+		"a glob star stays inside one folder, as Odin reads it, never ast-grep's wider star",
 		() => {
 			const r = repoWith([ruleEntry("no-evil", ["src/*.ts"])], {
 				"src/a.ts": "evil(1)\n",

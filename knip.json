@@ -16,5 +16,6 @@
 		"bin/**"
 	],
 	"ignoreBinaries": ["rg", "pip", "icacls", "jq"],
+	"ignoreDependencies": ["@ast-grep/cli"],
 	"tags": ["-lintignore"]
 }

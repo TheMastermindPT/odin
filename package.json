@@ -28,6 +28,7 @@
 		"smoke:copied": "node scripts/dev/smoke-copied-plugin.mjs"
 	},
 	"devDependencies": {
+		"@ast-grep/cli": "0.44.0",
 		"@biomejs/biome": "^2.5.4",
 		"@stryker-mutator/core": "^9.6.1",
 		"@stryker-mutator/vitest-runner": "^9.6.1",

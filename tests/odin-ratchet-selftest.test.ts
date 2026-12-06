@@ -12,13 +12,13 @@
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { spawnToolSync } from "../skills/_shared/spawn-tool.mjs";
 import { runCli } from "../src/cli.ts";
 import { envelopeSchema } from "../src/contract.ts";
 import { ratchetCommand } from "../src/ratchet.ts";
 import { cleanupEvidenceFixtures, evidenceRepo } from "./helpers/evidence.ts";
 import { useFakeAstGrep, useNoAstGrep } from "./helpers/fake-ast-grep.ts";
 import { validate } from "./helpers/json-schema.ts";
+import { itReal } from "./helpers/real-ast-grep.ts";
 import { scaled } from "./helpers/timeout.mjs";
 
 const TIMEOUT = scaled(60_000);
@@ -324,14 +324,9 @@ describe("odin ratchet --selftest: R3 path safety", () => {
 	);
 });
 
-const realAstGrep = (() => {
-	const run = spawnToolSync("ast-grep", ["--version"], { encoding: "utf-8" });
-	return run.status === 0 && /ast-grep/i.test(run.stdout);
-})();
-
 describe("odin ratchet --selftest: the real ast-grep", () => {
-	it.skipIf(!realAstGrep)(
-		"a matching invalid snippet passes, one that does not match fails (skipped: ast-grep not installed)",
+	itReal(
+		"a matching invalid snippet passes, one that does not match fails",
 		() => {
 			const r = repoWith(["no-evil", "other"]);
 			r.put(".odin/rules/tests/other-test.yml", testText("other", "ok(2)"));
@@ -345,8 +340,8 @@ describe("odin ratchet --selftest: the real ast-grep", () => {
 		TIMEOUT,
 	);
 
-	it.skipIf(!realAstGrep)(
-		"a test file naming another id runs no test for its rule: broken (skipped: ast-grep not installed)",
+	itReal(
+		"a test file naming another id runs no test for its rule: broken",
 		() => {
 			const r = repoWith(["no-evil"]);
 			r.put(".odin/rules/tests/no-evil-test.yml", testText("nope"));
@@ -357,8 +352,8 @@ describe("odin ratchet --selftest: the real ast-grep", () => {
 		TIMEOUT,
 	);
 
-	it.skipIf(!realAstGrep)(
-		"a malformed test file is broken (skipped: ast-grep not installed)",
+	itReal(
+		"a malformed test file is broken",
 		() => {
 			const r = repoWith(["no-evil"]);
 			r.put(".odin/rules/tests/no-evil-test.yml", "id: no-evil\nvalid: [\n");
