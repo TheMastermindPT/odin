@@ -14,7 +14,8 @@
 // `list` is acceptable when every lesson parses and broken otherwise; it never reads the
 // config. Seams: runCli in-process on temp git repositories.
 
-import { mkdirSync, symlinkSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
 	afterEach,
@@ -688,6 +689,35 @@ describe("odin lessons list", () => {
 			expect(env.summary).toContain('id "b" does not match the file name a.md');
 		},
 		TIMEOUT,
+	);
+
+	/** `.odin/lessons` holding No-Fs.md and no-fs.md; skipped when the file system
+	    ignores case (on Windows the folder is first made case-sensitive, fsutil). */
+	const caseTwins = (ctx: TestContext) => {
+		const r = repoWith({});
+		const dir = join(r.dir, ".odin", "lessons");
+		mkdirSync(dir, { recursive: true });
+		if (process.platform === "win32")
+			spawnSync("fsutil.exe", ["file", "setCaseSensitiveInfo", dir, "enable"]);
+		for (const id of ["No-Fs", "no-fs"])
+			writeFileSync(join(dir, `${id}.md`), lessonText(LESSON(id)));
+		if (readdirSync(dir).length < 2)
+			ctx.skip("the file system ignores case: it cannot hold both files");
+		return r;
+	};
+
+	it.for(["check", "list"])(
+		"%s: two lesson files whose ids differ only in case are broken (G9)",
+		{ timeout: TIMEOUT },
+		(sub, ctx) => {
+			const r = caseTwins(ctx);
+			const { exitCode, env } = lessons(r.dir, sub);
+			expect(exitCode).toBe(2);
+			expect(env.verdict).toBe("broken");
+			expect(env.summary).toContain(
+				".odin/lessons: lesson ids No-Fs and no-fs differ only in case",
+			);
+		},
 	);
 
 	it("ids that differ only in case are refused", () => {
