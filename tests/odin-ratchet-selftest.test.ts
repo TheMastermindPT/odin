@@ -9,8 +9,8 @@
 // in-process on fixture repositories with a fake ast-grep on a test PATH; the real
 // ast-grep only in the integration tests at the end, skipped by name when absent.
 
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runCli } from "../src/cli.ts";
 import { envelopeSchema } from "../src/contract.ts";
@@ -53,6 +53,16 @@ const repoWith = (ids: readonly string[], tested: readonly string[] = ids) => {
 	for (const id of tested)
 		r.put(`.odin/rules/tests/${id}-test.yml`, testText(id));
 	return r;
+};
+
+/** Makes `path` a link to the file `target`: a file symlink where this system allows
+    one, else a junction to its folder (lstat reports either as a link). */
+const linkTo = ({ target, path }: { target: string; path: string }): void => {
+	try {
+		symlinkSync(target, path, "file");
+	} catch {
+		symlinkSync(dirname(target), path, "junction");
+	}
 };
 
 const selftest = (cwd: string, args: readonly string[] = ["--selftest"]) => {
@@ -355,6 +365,29 @@ describe("odin ratchet --selftest: R3 path safety", () => {
 			const { exitCode, env } = selftest(r.dir);
 			expect(exitCode).toBe(2);
 			expect(env.summary).toMatch(/rules is a link, never followed/);
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		{ name: "the rule file", path: [".odin", "rules", "no-evil.yml"] },
+		{
+			name: "the test file",
+			path: [".odin", "rules", "tests", "no-evil-test.yml"],
+		},
+	])(
+		"F14: $name itself linked is refused, never followed",
+		({ path }) => {
+			useFakeAstGrep({ FAKE_SG_TEST_STDOUT: PASS("no-evil") });
+			const r = repoWith(["no-evil"]);
+			const at = join(r.dir, ...path);
+			const real = join(r.dir, "elsewhere", path.at(-1) ?? "");
+			mkdirSync(join(r.dir, "elsewhere"));
+			renameSync(at, real);
+			linkTo({ target: real, path: at });
+			const { exitCode, env } = selftest(r.dir);
+			expect(exitCode).toBe(2);
+			expect(env.summary).toContain(`${path.at(-1)} is a link, never followed`);
 		},
 		TIMEOUT,
 	);
