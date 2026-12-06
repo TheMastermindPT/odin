@@ -51,7 +51,7 @@
 // `maturity` is prototype, standard (the default) or production (see maturityOf below).
 //
 // Importable: CONFIG_PATH, CROSS_DRIVERS, CROSS_EFFORTS, OdinConfigError, parseOdinConfig,
-// loadOdinConfig, matchesGlob, isGlob, allowsFinding, and the
+// loadOdinConfig, matchesGlob, isGlob, isRootRelative, isFolder, allowsFinding, and the
 // vocabularies src/config-schema.ts builds the config's JSON Schema from: RUNNER_NAMES,
 // GUIDANCE_MODES, RATCHET_DIRECTIONS, MATURITY_LEVELS and every *_KEYS list.
 
@@ -143,12 +143,12 @@ const unknownSecretKey = (where, entry, known, only) => {
 
 /** True when `path` is `/`-separated, from the root, and never climbs out of it. */
 const NOT_ROOT_RELATIVE = /^$|^\/|\/$|\/\/|^[A-Za-z]:|\\|(?:^|\/)\.\.(?:\/|$)/;
-const isRootRelative = (path) => !NOT_ROOT_RELATIVE.test(path);
+export const isRootRelative = (path) => !NOT_ROOT_RELATIVE.test(path);
 
 export const isGlob = (match) =>
 	typeof match === "string" && isRootRelative(match) && !/[[\]{}!]/.test(match);
 
-const isFolder = (root) =>
+export const isFolder = (root) =>
 	root === "." || (typeof root === "string" && isRootRelative(root));
 
 // Each entry field, in the order it is checked: its test and what it must be.

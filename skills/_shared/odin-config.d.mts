@@ -142,6 +142,11 @@ export declare const matchesGlob: (match: string, path: string) => boolean;
 /** True for a glob from the repository root: `/`-separated, never climbing out, with
     `*`, `**` and `?` only. */
 export declare const isGlob: (match: unknown) => boolean;
+/** True when `path` is `/`-separated, from the repository root, and never climbs out
+    of it (no `..`, no absolute or drive path, no backslash). */
+export declare const isRootRelative: (path: string) => boolean;
+/** True for `.` (the root) or a root-relative folder path. */
+export declare const isFolder: (root: unknown) => root is string;
 /** True when a `secrets.allow` entry accepts a `ruleId` finding in `path`; an unchecked
     id is never allowed. Shared by `odin scan` and the `odin cross` pre-send gate. */
 export declare const allowsFinding: (

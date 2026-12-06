@@ -9,6 +9,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+	isFolder,
+	isRootRelative,
 	loadOdinConfig,
 	matchesGlob,
 	OdinConfigError,
@@ -1011,5 +1013,31 @@ describe("matchesGlob", () => {
 		["web/a.spec.ts", "web/aXspec.ts", false],
 	])("%s against %s is %s", (pattern, path, expected) => {
 		expect(matchesGlob(pattern, path)).toBe(expected);
+	});
+});
+
+describe("isRootRelative / isFolder (shared with odin lessons)", () => {
+	it("isRootRelative: a /-separated path from the root that never climbs out", () => {
+		for (const path of ["src", "src/a b", "a/.b", ".odin/lessons"])
+			expect(isRootRelative(path), path).toBe(true);
+		for (const path of [
+			"",
+			"/src",
+			"src/",
+			"a//b",
+			"C:/x",
+			"a\\b",
+			"..",
+			"a/../b",
+			"a/..",
+		])
+			expect(isRootRelative(path), path).toBe(false);
+	});
+
+	it('isFolder: the root "." or a root-relative path, a text only', () => {
+		expect(isFolder(".")).toBe(true);
+		expect(isFolder("src/x")).toBe(true);
+		for (const value of ["../x", "", 7, null])
+			expect(isFolder(value), JSON.stringify(value)).toBe(false);
 	});
 });
