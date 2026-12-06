@@ -4,7 +4,7 @@
 // the rule read and checked by rule-file.ts, the test copied byte for byte, both into a
 // temp folder (TEMP_PREFIX.rules) removed in `finally`. A link on the way to either file
 // is refused (link-check.mjs). ast-grep must print `PASS <id>` or `FAIL <id>` for every
-// rule with a test:
+// rule with a test (a FAIL line wins over a PASS line for the same id):
 //   changes-required, exit 1   a selftest failed
 //   broken                     a rule file that cannot be used, a test ast-grep could not
 //                              read (exit other than 0 and 4), or one it ran no test for
@@ -132,15 +132,18 @@ const writeSuite = (root: Root, dir: Root, runs: readonly Planned[]) => {
 
 const RESULT_LINE = /^(PASS|FAIL) (\S+)/;
 
-/** Each id ast-grep printed a PASS or FAIL line for. */
-const resultsOf = (stdout: string): Map<RuleId, SelftestResult> =>
-	new Map(
-		stdout.split("\n").flatMap((line) => {
-			const found = RESULT_LINE.exec(line.trim());
-			if (found === null) return [];
-			return [[found[2] as string, found[1] === "PASS" ? "passed" : "failed"]];
-		}),
-	);
+/** Each id ast-grep printed a PASS or FAIL line for; any FAIL line wins over a PASS. */
+const resultsOf = (stdout: string): Map<RuleId, SelftestResult> => {
+	const results = new Map<RuleId, SelftestResult>();
+	for (const line of stdout.split("\n")) {
+		const found = RESULT_LINE.exec(line.trim());
+		if (found === null) continue;
+		const id = found[2] as string;
+		if (found[1] === "FAIL") results.set(id, "failed");
+		else if (!results.has(id)) results.set(id, "passed");
+	}
+	return results;
+};
 
 /** Each planned test's result, or null when ast-grep is missing; throws when ast-grep
     could not read a test or ran none for a rule. */

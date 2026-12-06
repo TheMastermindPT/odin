@@ -193,6 +193,34 @@ describe("odin ratchet --selftest: D5 and R3-J, zero tests run is never acceptab
 	);
 
 	it(
+		"F4: a FAIL line wins over a later PASS line for the same rule",
+		() => {
+			useFakeAstGrep({
+				FAKE_SG_TEST_STDOUT: `${FAIL("no-evil")}${PASS("no-evil")}`,
+				FAKE_SG_TEST_EXIT: "4",
+			});
+			const { exitCode, env } = selftest(repoWith(["no-evil"]).dir);
+			expect(exitCode).toBe(1);
+			expect(env.data.selftests).toEqual([{ id: "no-evil", result: "failed" }]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"F4: with several tested rules, one with no result line is broken, naming it, though another passed",
+		() => {
+			useFakeAstGrep({ FAKE_SG_TEST_STDOUT: PASS("a") });
+			const { exitCode, env } = selftest(repoWith(["a", "b"]).dir);
+			expect(exitCode).toBe(2);
+			expect(env.summary).toContain(
+				"selftest .odin/rules/tests/b-test.yml: ast-grep ran no test for b",
+			);
+			expect(env.summary).not.toContain("no test for a");
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"no rule ratchet configured: uncertain, never acceptable",
 		() => {
 			useFakeAstGrep();
