@@ -261,7 +261,7 @@ describe("odin init: the team profile", () => {
 		".odin/rules/tests/no-eval-test.yml",
 	];
 	const TEAM_NOTE =
-		"Team: .odin/ is ignored through .gitignore, except .odin/config.json, its schema, the standing decisions under .odin/decisions/ and the ratchet baselines in .odin/ratchets.json and the ratchet rules under .odin/rules/, which are committed and shared with teammates.";
+		"Team: .odin/ is ignored through .gitignore, except .odin/config.json, its schema, the standing decisions under .odin/decisions/, the ratchet baselines in .odin/ratchets.json and the ratchet rules under .odin/rules/, which are committed and shared with teammates.";
 
 	it("W4g: the ratchet baseline .odin/ratchets.json stays tracked", () => {
 		const { repo } = team(undefined);

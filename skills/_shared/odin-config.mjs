@@ -506,7 +506,7 @@ const patternRatchetOf = (entry, at) => {
 // every rule runs in one ast-grep pass.
 export const RULE_RATCHET_KEYS = ["id", "rule", "paths", "direction"];
 const MAX_RULE_RATCHETS = 15;
-const RULE_EXAMPLE = ` — example: ${JSON.stringify({ id: "no-eval", rule: ".odin/rules/no-eval.yml", paths: ["src/**"] })}`;
+const RULE_EXAMPLE = `: example: ${JSON.stringify({ id: "no-eval", rule: ".odin/rules/no-eval.yml", paths: ["src/**"] })}`;
 const RULE_DIR = ".odin/rules/";
 const RULE_FILE = /\.ya?ml$/;
 

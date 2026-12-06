@@ -26,7 +26,7 @@
 export const SOLO_NOTE =
 	"Solo: .odin/ is ignored for this clone only (all its worktrees), through .git/info/exclude. Teammates will not see this rule. Standing decisions under .odin/decisions/ stay local too.";
 export const TEAM_NOTE =
-	"Team: .odin/ is ignored through .gitignore, except .odin/config.json, its schema, the standing decisions under .odin/decisions/ and the ratchet baselines in .odin/ratchets.json and the ratchet rules under .odin/rules/, which are committed and shared with teammates.";
+	"Team: .odin/ is ignored through .gitignore, except .odin/config.json, its schema, the standing decisions under .odin/decisions/, the ratchet baselines in .odin/ratchets.json and the ratchet rules under .odin/rules/, which are committed and shared with teammates.";
 
 const SOLO_LINE = ".odin/";
 const IGNORE_ALL = ".odin/*";

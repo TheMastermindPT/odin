@@ -856,7 +856,7 @@ describe("parseOdinConfig ratchets (W4g B)", () => {
 
 describe("parseOdinConfig rule ratchets (Graduate-to-Rule S1)", () => {
 	const RULE_EXAMPLE =
-		' — example: {"id":"no-eval","rule":".odin/rules/no-eval.yml","paths":["src/**"]}';
+		': example: {"id":"no-eval","rule":".odin/rules/no-eval.yml","paths":["src/**"]}';
 	const RULE = { id: "no-eval", rule: ".odin/rules/no-eval.yml" };
 	const withRatchets = (ratchets) => json({ version: 1, ratchets });
 	const rules = (n) =>
