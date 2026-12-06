@@ -146,7 +146,7 @@ describe("parseLessonFile: case 9, a malformed lesson is refused", () => {
 		);
 		expect(() =>
 			parseLessonFile(`${textOf(FIELDS)}`.replace("rule:", "rule"), PATH),
-		).toThrow(`${PATH}: frontmatter line 2 is not a "key: value" field`);
+		).toThrow(`${PATH}: frontmatter line 3 is not a "key: value" field`);
 	});
 });
 

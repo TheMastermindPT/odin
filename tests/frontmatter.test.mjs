@@ -110,9 +110,14 @@ describe("parseFrontmatterStrict", () => {
 			/frontmatter is not closed by a --- line/,
 		],
 		[
-			"a line that is no field",
+			"a line that is no field, by its file line number (G16)",
 			"---\na: 1\nnot a field\n---\n",
-			/frontmatter line 2 is not a "key: value" field/,
+			/frontmatter line 3 is not a "key: value" field/,
+		],
+		[
+			"a line that is no field after a blank line and a BOM, by its file line number (G16)",
+			"\uFEFF---\r\na: 1\r\n\r\nnot a field\r\n---\r\n",
+			/frontmatter line 4 is not a "key: value" field/,
 		],
 		[
 			"a repeated key",
@@ -123,6 +128,11 @@ describe("parseFrontmatterStrict", () => {
 			"a lone quote",
 			'---\na: "x\n---\n',
 			/frontmatter field a has an unclosed quote/,
+		],
+		[
+			"text after a closing quote (G16)",
+			'---\nrule: "eval" is banned\n---\n',
+			/frontmatter field rule has text after its closing quote: quote the whole value or none of it/,
 		],
 	])("refuses %s", (_, text, problem) => {
 		expect(() => parseFrontmatterStrict(text)).toThrow(problem);

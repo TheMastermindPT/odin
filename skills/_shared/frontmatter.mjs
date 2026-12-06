@@ -47,28 +47,36 @@ const fail = (problem) => {
 	throw new Error(problem);
 };
 
-/** A value that opens a quote it never closes (a lone quote included). */
-const unclosedQuote = (value) =>
-	/^["']/.test(value) && !/^(["']).*\1$/s.test(value);
+/** What is wrong with a value that starts with a quote but does not end with it: the
+    quote never closes (a lone quote included), or text follows the closing quote.
+    null for any other value. */
+const quoteProblem = (value) => {
+	const quote = value[0];
+	if (quote !== '"' && quote !== "'") return null;
+	if (value.length > 1 && value.endsWith(quote)) return null;
+	return value.indexOf(quote, 1) === -1
+		? "has an unclosed quote"
+		: "has text after its closing quote: quote the whole value or none of it";
+};
 
 const NO_OPEN = "no frontmatter: the file must start with a --- line";
 const NO_CLOSE = "frontmatter is not closed by a --- line";
 
 /** The fields of the strict block's `lines` (the first is the opening line's rest),
     in an object with no prototype, so `__proto__:` is an ordinary field its caller
-    can refuse. */
+    can refuse. A problem names the file line number: the opening `---` is line 1. */
 const strictFields = (lines) => {
 	if (lines[0].replace(/\r$/, "") !== "") fail(NO_OPEN);
 	const fm = Object.create(null);
-	lines.slice(1).forEach((line, i) => {
-		if (line.trim() === "") return;
+	lines.forEach((line, i) => {
+		if (i === 0 || line.trim() === "") return;
 		const field = fieldOf(line);
 		if (field === null)
 			fail(`frontmatter line ${i + 1} is not a "key: value" field`);
 		const [key, value] = field;
 		if (Object.hasOwn(fm, key)) fail(`frontmatter field ${key} appears twice`);
-		if (unclosedQuote(value))
-			fail(`frontmatter field ${key} has an unclosed quote`);
+		const problem = quoteProblem(value);
+		if (problem !== null) fail(`frontmatter field ${key} ${problem}`);
 		fm[key] = unquote(value);
 	});
 	return fm;
@@ -76,7 +84,8 @@ const strictFields = (lines) => {
 
 /** `{ fm, body }` of `text`, read strictly on parseFrontmatter's line pattern and quote
     handling: a leading byte order mark stripped, the first line exactly `---`, a whole
-    closing `---` line, every non-blank line a field, no key twice, no unclosed quote.
+    closing `---` line, every non-blank line a field, no key twice, no value that starts
+    with a quote but does not end with it.
     Throws an Error naming the first problem. */
 export function parseFrontmatterStrict(text) {
 	const plain = text.startsWith("﻿") ? text.slice(1) : text;
