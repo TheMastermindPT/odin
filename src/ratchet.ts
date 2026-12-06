@@ -1,4 +1,5 @@
-// ratchet.ts: `odin ratchet [--update [--allow-increase <id>]... [--reason <text>]]`:
+// ratchet.ts: `odin ratchet [--update [--allow-increase <id>]... [--reason <text>]] |
+// --selftest`:
 // numbers that may only get better, as a judging command. Each `.odin/config.json`
 // `ratchets` entry is counted in the files committed at HEAD: a pattern by text search
 // (ratchet-count.ts), a rule by ast-grep with its rule file read at HEAD
@@ -25,6 +26,9 @@
 // holds a newline or other control character. A blob that could not be counted refuses
 // too (uncertain, nothing written). Ids no longer configured are dropped. When git ignores
 // the written file (a team `.odin/*` rule), a diagnostic says how to track it.
+// --selftest, alone, runs each rule ratchet's planted-violation test over the working
+// tree's rule and test files and nothing else (ratchet-selftest.ts); the plain check
+// never runs one.
 // Broken (exit 2): a bad call, outside git, a config or baseline that cannot be used.
 // No output ever holds a counted line's text or a pattern: places are `file:line` only.
 
@@ -56,12 +60,14 @@ import {
 	type RatchetRow,
 } from "./ratchet-count.ts";
 import { countAllRatchets } from "./ratchet-rules.ts";
+import { SELFTEST_RESULTS, selftestRules } from "./ratchet-selftest.ts";
 import { headIsBorn } from "./scan-git.ts";
 
 const USAGE =
-	"odin ratchet [--update [--allow-increase <id>]... [--reason <text>]]";
+	"odin ratchet [--update [--allow-increase <id>]... [--reason <text>]] | --selftest";
 
 type Options = {
+	readonly selftest: boolean;
 	readonly update: boolean;
 	readonly allow: readonly string[];
 	readonly reason?: string;
@@ -69,11 +75,15 @@ type Options = {
 
 const parse = (args: readonly string[]): Options => {
 	const { values, positionals } = parseCall(args, {
+		selftest: { type: "boolean" },
 		update: { type: "boolean" },
 		"allow-increase": { type: "string", multiple: true },
 		reason: { type: "string" },
 	});
 	requirePositionals(positionals, 0, "nothing");
+	const selftest = values.selftest === true;
+	if (selftest && args.length > 1)
+		throw new UsageError("--selftest goes alone");
 	const given = {
 		update: values.update === true,
 		allow: values["allow-increase"] ?? [],
@@ -82,7 +92,7 @@ const parse = (args: readonly string[]): Options => {
 	const problem = pairingProblem(given) ?? reasonProblem(given.reason);
 	if (problem !== null) throw new UsageError(problem);
 	const { reason, ...rest } = given;
-	return { ...rest, ...(reason ? { reason } : {}) };
+	return { selftest, ...rest, ...(reason ? { reason } : {}) };
 };
 
 /** Why the given flags do not go together, or null when they do. */
@@ -173,7 +183,7 @@ const notWhole = (row: RatchetRow): boolean =>
 const STATE = schema.oneOfValues(RATCHET_STATES);
 const STRINGS = schema.array(schema.string());
 
-const DATA_SCHEMA = schema.object({
+const CHECK_DATA = schema.object({
 	updated: schema.boolean(),
 	ratchets: schema.array(
 		schema.object({
@@ -188,12 +198,23 @@ const DATA_SCHEMA = schema.object({
 	),
 });
 
+const SELFTEST_DATA = schema.object({
+	selftests: schema.array(
+		schema.object({
+			id: schema.string(),
+			result: schema.oneOfValues(SELFTEST_RESULTS),
+		}),
+	),
+});
+
+const DATA_SCHEMA = schema.oneOf(CHECK_DATA, SELFTEST_DATA);
+
 type Verdict = "acceptable" | "uncertain" | "changes-required";
 
 const result = (
 	verdict: Verdict,
 	summary: string,
-	data: { readonly updated: boolean; readonly ratchets: readonly RatchetRow[] },
+	data: object,
 	diagnostics: readonly string[],
 ): CommandResult => ({
 	status: "ok",
@@ -360,10 +381,20 @@ const ignoredNote = (root: string): string[] => {
 	];
 };
 
+/** --selftest: the rule ratchets' planted-violation tests, nothing counted. */
+const selftest = (
+	root: string,
+	ratchets: readonly RatchetEntry[],
+): CommandResult => {
+	const { verdict, summary, rows, notes } = selftestRules(root, ratchets);
+	return result(verdict, summary, { selftests: rows }, notes);
+};
+
 const run = (args: readonly string[], cwd: string): CommandResult => {
 	const options = parse(args);
 	const root = gitTop(cwd);
 	const { ratchets } = loadOdinConfig(root);
+	if (options.selftest) return selftest(root, ratchets);
 	const rev = headIsBorn({ top: root }) ? "HEAD" : null;
 	const prev = readBaseline(root);
 	const { rows, notes } = ratchetRows({ root, rev }, ratchets, prev);
@@ -375,7 +406,7 @@ const run = (args: readonly string[], cwd: string): CommandResult => {
 export const ratchetCommand: Command = {
 	name: "ratchet",
 	summary:
-		"Check the configured ratchets (counts in committed files that may only go down) against .odin/ratchets.json, or --update it, lowering only.",
+		"Check the configured ratchets (counts in committed files that may only go down) against .odin/ratchets.json, or --update it, lowering only; --selftest runs the rule ratchets' own tests.",
 	usage: USAGE,
 	judges: true,
 	dataSchema: DATA_SCHEMA,
