@@ -483,9 +483,9 @@ describe("odin init: the config it plans", () => {
 		expect(env.data.config).toEqual(JSON.parse(text));
 		expect(repo.read(".odin/config.json")).toBe(text);
 		const written = JSON.parse(repo.read(".odin/config.schema.json"));
-		expect(
-			written.properties.ratchets.oneOf[0].items.properties,
-		).toHaveProperty("pattern");
+		const [pattern, rule] = written.properties.ratchets.oneOf[0].items.oneOf;
+		expect(pattern.properties).toHaveProperty("pattern");
+		expect(rule.properties).toHaveProperty("rule");
 	});
 
 	it("W4h A: an existing maturity is kept, and the team schema file knows its levels", () => {
