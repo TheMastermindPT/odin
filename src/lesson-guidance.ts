@@ -3,7 +3,7 @@
 //   - The guidance file comes from `.odin/config.json` `guidance.mode`: inline (the
 //     default) `<folder>/AGENTS.md`, the root `AGENTS.md` for `.`; shadow
 //     `.odin/guidance/<folder>/architecture.md`, `.odin/guidance/architecture.md` for `.`
-//     (the paths hooks/inject-guidance.mjs reads).
+//     (guidance-paths.mjs, the paths hooks/inject-guidance.mjs reads).
 //   - A note is the marker `<!-- odin-lesson: <id> -->` inside a CLOSED
 //     `<important if="...">` ... `</important>` block, each tag alone on its line. A
 //     marker outside every block, inside a block never closed, or inside a code fence
@@ -19,12 +19,11 @@
 //     not there (ENOENT, or ENOTDIR when the folder is a file) reads as null, any other
 //     read failure throws.
 //
-// Importable: guidancePathOf, readGuidance, scanGuidance, GUIDANCE_BUDGET.
+// Importable: readGuidance, scanGuidance, GUIDANCE_BUDGET.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { refuseLinks } from "../skills/_shared/link-check.mjs";
-import type { GuidanceMode } from "../skills/_shared/odin-config.mjs";
 import { fencedIndexes } from "./markdown.ts";
 
 /** The most non-conditional lines a subfolder guidance file may hold. */
@@ -34,23 +33,8 @@ export const GUIDANCE_BUDGET = 100;
 type Root = string;
 /** A `/`-separated path from the repository root. */
 type RepoPath = string;
-/** A lesson folder: `.` or a folder path from the root. */
-type Folder = string;
 type LessonId = string;
 type GuidanceText = string;
-
-const SHADOW_ROOT = ".odin/guidance";
-
-/** The guidance file of `folder` in `mode`. */
-export const guidancePathOf = (
-	folder: Folder,
-	mode: GuidanceMode,
-): RepoPath => {
-	const prefix = folder === "." ? "" : `${folder}/`;
-	return mode === "shadow"
-		? `${SHADOW_ROOT}/${prefix}architecture.md`
-		: `${prefix}AGENTS.md`;
-};
 
 /** The read failures that mean "not there": a file where a folder of the path should
     be is ENOTDIR on POSIX and ENOENT on Windows (link-check.mjs, inject-guidance.mjs). */

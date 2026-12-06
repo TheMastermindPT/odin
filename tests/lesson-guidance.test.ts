@@ -19,7 +19,6 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, type TestContext } from "vitest";
 import {
 	GUIDANCE_BUDGET,
-	guidancePathOf,
 	readGuidance,
 	scanGuidance,
 } from "../src/lesson-guidance.ts";
@@ -41,17 +40,6 @@ const lines = (...parts: string[]) => `${parts.join("\n")}\n`;
 const OPEN = '<important if="you add a handler">';
 const CLOSE = "</important>";
 const MARK = "<!-- odin-lesson: no-fs -->";
-
-describe("guidancePathOf: both modes, the root included", () => {
-	it.each([
-		["inline", "src/handlers", "src/handlers/AGENTS.md"],
-		["inline", ".", "AGENTS.md"],
-		["shadow", "src/handlers", ".odin/guidance/src/handlers/architecture.md"],
-		["shadow", ".", ".odin/guidance/architecture.md"],
-	] as const)("%s %s -> %s", (mode, folder, path) => {
-		expect(guidancePathOf(folder, mode)).toBe(path);
-	});
-});
 
 describe("scanGuidance: marker matching", () => {
 	it("a marker inside a closed block is the note", () => {

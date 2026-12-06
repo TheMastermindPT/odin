@@ -27,6 +27,7 @@
 //                              still listed
 //   broken, exit 2             any lesson or the folder fails to read (as check)
 
+import { guidanceFileOf } from "../skills/_shared/guidance-paths.mjs";
 import {
 	loadOdinConfig,
 	type OdinConfig,
@@ -48,7 +49,6 @@ import {
 import {
 	GUIDANCE_BUDGET,
 	type GuidanceScan,
-	guidancePathOf,
 	readGuidance,
 	scanGuidance,
 } from "./lesson-guidance.ts";
@@ -204,7 +204,7 @@ type CheckInputs = {
 const checkRow = (lesson: Lesson, inputs: CheckInputs): CheckRow => {
 	const active = lesson.status === "active";
 	const guidance = active
-		? guidancePathOf(lesson.folder, inputs.config.guidance.mode)
+		? guidanceFileOf(lesson.folder, inputs.config.guidance.mode)
 		: null;
 	const problems =
 		guidance !== null
