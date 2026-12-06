@@ -26,6 +26,7 @@ For each ambiguous basename in a finding, update its repo-relative evidence path
 - `[cascade: <kind>]` — severity set by Step 5's cascade-detection triple (`stranded-state`, `duplicate-processing`, `contradictory-predicate-deadlock`).
 - `[subsumed-by <ID>]` — root-cause subsumed by another finding but kept because its specific evidence is independently actionable. It stays in the severity counts and its section, but leaves `blockers_count` and Top Blockers when its parent chain reaches an active 🔴 or 🟡 finding that is not itself subsumed; a missing, withdrawn, 🔵 or 💭 parent, a self-reference or a cycle keeps it a blocker.
 - `[advisory]` — surface 15 (simpler design); capped at 🔵/💭, never counts toward `merge_status`, and the store rejects it at a higher tier.
+- **Optional `mechanizable` field on store records:** when a reviewer flags a recurring structural check, persist it on the `add-many` JSON object as `"mechanizable": "<one non-empty line, <= 200 chars>"` (set at add time only; multi-line values are rejected by `store.mjs`).
 
 **Section-omission rules**: omit entirely (no empty placeholders) when —
 - `## 💭 Discussion` — no 💭 findings.
