@@ -14,13 +14,13 @@
 //                   character.
 //   judge           one ratchet against its baseline: failed above it, not baselined
 //                   with no entry, uncertain when a blob could not be counted, can
-//                   tighten below it, else passed.
+//                   tighten below it, else passed. A ratchet that could not be counted
+//                   at all (`uncounted`, ratchet-rules.ts) is uncertain first.
 
 import { looksBinary } from "../skills/_shared/lane.mjs";
 import {
 	matchesGlob,
 	type PatternRatchetEntry,
-	type RatchetEntry,
 } from "../skills/_shared/odin-config.mjs";
 import {
 	blobSizes,
@@ -42,6 +42,9 @@ export type RatchetCount = {
 	readonly where: readonly string[];
 	/** The paths whose blob could not be counted. */
 	readonly unsure: readonly string[];
+	/** Why the ratchet could not be counted at all (a rule whose language Odin cannot
+	    run, ast-grep missing), or null: then `count` is no answer. */
+	readonly uncounted: string | null;
 };
 
 /** How many times `pattern` occurs in one line. */
@@ -107,15 +110,15 @@ const countOne = (
 			if (where.length < MAX_PLACES) where.push(`${path}:${i + 1}`);
 		});
 	}
-	return { id: ratchet.id, count, where, unsure };
+	return { id: ratchet.id, count, where, unsure, uncounted: null };
 };
 
-/** Each ratchet's count in the blobs committed at `rev` (null: an unborn HEAD, no
-    files). Throws when git cannot list or size them. */
+/** Each pattern ratchet's count in the blobs committed at `rev` (null: an unborn
+    HEAD, no files). Throws when git cannot list or size them. */
 export const countRatchets = (
 	repo: GitRepo,
 	rev: string | null,
-	ratchets: readonly RatchetEntry[],
+	ratchets: readonly PatternRatchetEntry[],
 ): RatchetCount[] => {
 	if (ratchets.length === 0) return [];
 	const targets = (rev === null ? [] : treeTargets(repo, rev))
@@ -126,13 +129,7 @@ export const countRatchets = (
 		.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 	const texts = readTexts(repo, targets);
 	const paths = targets.map((t) => t.path);
-	return ratchets.map((ratchet) => {
-		if (!("pattern" in ratchet))
-			throw new Error(
-				`ratchet ${ratchet.id}: rule ratchets are not counted yet`,
-			);
-		return countOne(ratchet, paths, texts);
-	});
+	return ratchets.map((ratchet) => countOne(ratchet, paths, texts));
 };
 
 /** One baseline entry: its count, and why it was raised when it was, with the count
@@ -246,6 +243,7 @@ const STATE_RULES: readonly (readonly [
 ];
 
 const stateOf = (count: RatchetCount, known: number | null): RatchetState => {
+	if (count.uncounted !== null) return "uncertain";
 	if (known === null) return "not baselined";
 	return STATE_RULES.find(([, holds]) => holds(count, known))?.[0] ?? "passed";
 };

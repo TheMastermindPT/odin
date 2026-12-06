@@ -400,7 +400,12 @@ const ratchetOutcome = (row: RatchetRow): Outcome => {
 	if (row.state === "not baselined")
 		return outcome("not run", `not baselined: ${row.id}`);
 	if (row.state === "uncertain")
-		return outcome("uncertain", `not fully counted: ${row.id}`);
+		return outcome(
+			"uncertain",
+			row.uncounted === null
+				? `not fully counted: ${row.id}`
+				: `not counted: ${row.id}: ${row.uncounted}`,
+		);
 	return PASSED;
 };
 

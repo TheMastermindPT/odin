@@ -1,7 +1,11 @@
 // ratchet.ts: `odin ratchet [--update [--allow-increase <id>]... [--reason <text>]]`:
 // numbers that may only get better, as a judging command. Each `.odin/config.json`
-// `ratchets` entry is counted in the files committed at HEAD (ratchet-count.ts); the
-// baseline is the tracked `.odin/ratchets.json` in the working tree.
+// `ratchets` entry is counted in the files committed at HEAD: a pattern by text search
+// (ratchet-count.ts), a rule by ast-grep with its rule file read at HEAD
+// (ratchet-rules.ts); the baseline is the tracked `.odin/ratchets.json` in the working
+// tree. A ratchet that could not be counted at all (ast-grep missing, a rule language
+// Odin cannot run) is uncertain with a `ratchet <id>: <why>` diagnostic, never passed,
+// and --update refuses it like a blob that could not be counted.
 //
 // Check (no --update), first match wins:
 //   changes-required, exit 1   a count above its baseline: the summary names the id, the
@@ -29,6 +33,7 @@ import { join } from "node:path";
 import {
 	loadOdinConfig,
 	type RatchetEntry,
+	type RuleRatchetEntry,
 } from "../skills/_shared/odin-config.mjs";
 import { parseCall, requirePositionals } from "./args.ts";
 import {
@@ -44,13 +49,13 @@ import {
 	BASELINE_PATH,
 	type Baseline,
 	type BaselineEntry,
-	countRatchets,
 	hasControlCharacter,
 	judge,
 	parseBaseline,
 	RATCHET_STATES,
 	type RatchetRow,
 } from "./ratchet-count.ts";
+import { countAllRatchets } from "./ratchet-rules.ts";
 import { headIsBorn } from "./scan-git.ts";
 
 const USAGE =
@@ -122,16 +127,22 @@ export const baselineAt = (root: string, rev: string): Baseline => {
 	return text === undefined ? new Map() : parseBaseline(text);
 };
 
-/** Each configured ratchet judged at `rev` against `baseline`. */
+/** Each configured ratchet judged at `rev` against `baseline`, with the count's
+    notes; a rule file is read at `ruleRev(entry)`, `rev` when not given. */
 export const ratchetRows = (
-	root: string,
-	rev: string | null,
+	{ root, rev }: { readonly root: string; readonly rev: string | null },
 	ratchets: readonly RatchetEntry[],
 	baseline: Baseline,
-): RatchetRow[] =>
-	countRatchets({ top: root }, rev, ratchets).map((count) =>
-		judge(count, baseline),
+	ruleRev?: (entry: RuleRatchetEntry) => string | null,
+): { readonly rows: RatchetRow[]; readonly notes: string[] } => {
+	const { counts, notes } = countAllRatchets(
+		{ top: root },
+		rev,
+		ratchets,
+		ruleRev,
 	);
+	return { rows: counts.map((count) => judge(count, baseline)), notes };
+};
 
 const ofState = (rows: readonly RatchetRow[], state: RatchetRow["state"]) =>
 	rows.filter((row) => row.state === state);
@@ -147,12 +158,17 @@ const tightenNotes = (rows: readonly RatchetRow[]): string[] =>
 	);
 
 const unsureNotes = (rows: readonly RatchetRow[]): string[] =>
-	rows.flatMap((row) =>
-		row.unsure.map(
+	rows.flatMap((row) => [
+		...(row.uncounted === null ? [] : [`ratchet ${row.id}: ${row.uncounted}`]),
+		...row.unsure.map(
 			(path) =>
-				`ratchet ${row.id}: ${path} could not be counted (too large or unreadable)`,
+				`ratchet ${row.id}: ${path} could not be counted (too large, unreadable, binary or a link)`,
 		),
-	);
+	]);
+
+/** True when a row's count is not a whole answer. */
+const notWhole = (row: RatchetRow): boolean =>
+	row.uncounted !== null || row.unsure.length > 0;
 
 const STATE = schema.oneOfValues(RATCHET_STATES);
 const STRINGS = schema.array(schema.string());
@@ -167,6 +183,7 @@ const DATA_SCHEMA = schema.object({
 			state: STATE,
 			where: STRINGS,
 			unsure: STRINGS,
+			uncounted: schema.oneOf(schema.string(), schema.null()),
 		}),
 	),
 });
@@ -187,9 +204,12 @@ const result = (
 	diagnostics,
 });
 
-const check = (rows: readonly RatchetRow[]): CommandResult => {
+const check = (
+	rows: readonly RatchetRow[],
+	countNotes: readonly string[],
+): CommandResult => {
 	const data = { updated: false, ratchets: rows };
-	const notes = [...tightenNotes(rows), ...unsureNotes(rows)];
+	const notes = [...tightenNotes(rows), ...unsureNotes(rows), ...countNotes];
 	const failed = ofState(rows, "failed");
 	if (failed.length > 0)
 		return result(
@@ -294,7 +314,7 @@ const update = (
 			`--allow-increase names no configured ratchet: ${unknown.join(", ")}`,
 		);
 	const data = { updated: false, ratchets: rows };
-	const unsure = rows.filter((row) => row.unsure.length > 0);
+	const unsure = rows.filter(notWhole);
 	if (unsure.length > 0)
 		return result(
 			"uncertain",
@@ -346,8 +366,10 @@ const run = (args: readonly string[], cwd: string): CommandResult => {
 	const { ratchets } = loadOdinConfig(root);
 	const rev = headIsBorn({ top: root }) ? "HEAD" : null;
 	const prev = readBaseline(root);
-	const rows = ratchetRows(root, rev, ratchets, prev);
-	return options.update ? update(root, { rows, prev }, options) : check(rows);
+	const { rows, notes } = ratchetRows({ root, rev }, ratchets, prev);
+	return options.update
+		? update(root, { rows, prev }, options)
+		: check(rows, notes);
 };
 
 export const ratchetCommand: Command = {

@@ -6,8 +6,10 @@
 // range raised with a reason is judged against the raised count instead, one raised
 // without a reason against the merge-base's. A merge-base ratchet with no merge-base
 // entry, and a ratchet only the head configures, are judged against the head baseline,
-// so a ratchet is held in the range that adds it. What the range changed in the policy
-// is listed by the policy gate (evidence-policy.ts), never here.
+// so a ratchet is held in the range that adds it. A rule ratchet's rule file is read at
+// the end its definition comes from (R1): the merge-base for a merge-base ratchet, the
+// head for one the range adds. What the range changed in the policy is listed by the
+// policy gate (evidence-policy.ts), never here.
 
 import type { RatchetEntry } from "../skills/_shared/odin-config.mjs";
 import type { Range } from "./evidence-range.ts";
@@ -62,10 +64,14 @@ export const rangeRatchets = (range: Range): RatchetRow[] | null => {
 			entryOf({ base: base.baseline.get(id), head: head.baseline.get(id) }),
 		);
 	for (const { id } of added) judge(id, head.baseline.get(id));
+	// R1: a merge-base ratchet's rule file is read at the merge-base, one the range
+	// adds at the head; the files are counted at the head either way.
+	const ruleRev = (entry: { readonly id: string }) =>
+		known.has(entry.id) ? range.mergeBase : range.head;
 	return ratchetRows(
-		range.root,
-		range.head,
+		{ root: range.root, rev: range.head },
 		[...base.ratchets, ...added],
 		judged,
-	);
+		ruleRev,
+	).rows;
 };

@@ -16,12 +16,12 @@
 // `compiledRule` writes the copy ast-grep runs: the file as read, scoped to an exact list
 // of files and ignores (each path made a literal glob), or unscoped for a selftest.
 //
-// Importable: parseRuleFile, compiledRule, globLiteral, UNSUPPORTED_NOTE, and the types.
+// Importable: parseRuleFile, compiledRule, globLiteral, UNSUPPORTED_NOTE, and RuleFile.
 
 import { isGlob } from "../skills/_shared/odin-config.mjs";
 
 /** A language a rule may target: its ast-grep name and the extensions it reads. */
-export type RuleLanguage = {
+type RuleLanguage = {
 	readonly name: string;
 	readonly exts: readonly string[];
 };
@@ -46,7 +46,7 @@ const LANGUAGES: ReadonlyMap<string, RuleLanguage> = new Map([
 export const UNSUPPORTED_NOTE = (language: string): string =>
 	`unsupported language ${language}: no mechanical rule possible (contributions welcome)`;
 
-export type RuleAllow = { readonly path: string; readonly reason: string };
+type RuleAllow = { readonly path: string; readonly reason: string };
 
 /** One rule file, checked. */
 export type RuleFile = {
