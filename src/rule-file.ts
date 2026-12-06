@@ -20,6 +20,7 @@
 //
 // Importable: parseRuleFile, compiledRule, UNSUPPORTED_NOTE, and RuleFile.
 
+import { isDate, isLine, isSource } from "../skills/_shared/header-fields.mjs";
 import { isGlob } from "../skills/_shared/odin-config.mjs";
 
 /** A language a rule may target: its ast-grep name and the extensions it reads. */
@@ -66,9 +67,6 @@ type Json = Record<string, unknown>;
 
 const isObject = (value: unknown): value is Json =>
 	typeof value === "object" && value !== null && !Array.isArray(value);
-
-const isLine = (value: unknown): value is string =>
-	typeof value === "string" && value.trim() !== "" && !/\p{Cc}/u.test(value);
 
 /** A problem in one rule file; the caller prefixes its path. */
 class RuleProblem extends Error {}
@@ -167,19 +165,6 @@ const ruleMap = (value: unknown, where: Where): void => {
 // ---- metadata.odin -----------------------------------------------------------
 
 const HEADER_KEYS = ["why", "source", "created", "allow"];
-const SOURCE = /^(?:fp:)?[0-9a-f]{7,64}$/;
-const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
-
-const isDate = (value: unknown): boolean => {
-	const parts = typeof value === "string" ? DATE.exec(value) : null;
-	if (parts === null) return false;
-	const date = new Date(`${value}T00:00:00Z`);
-	return (
-		!Number.isNaN(date.getTime()) &&
-		date.toISOString().startsWith(value as string)
-	);
-};
-
 const HEADER_FIELDS: readonly (readonly [
 	string,
 	(v: unknown) => boolean,
@@ -188,7 +173,7 @@ const HEADER_FIELDS: readonly (readonly [
 	["why", isLine, "must be one non-empty line"],
 	[
 		"source",
-		(v) => typeof v === "string" && SOURCE.test(v),
+		isSource,
 		"must be a commit SHA or a finding fingerprint (fp), in hex",
 	],
 	["created", isDate, "must be a date (YYYY-MM-DD)"],
