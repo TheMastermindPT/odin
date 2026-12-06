@@ -30,7 +30,7 @@ const ASK_PROFILE = "3. Ask solo or team with one `ask_user_question`";
 const SOLO =
 	"- **Solo**: ignores `.odin/` for this clone only, through `.git/info/exclude`. Teammates see nothing.";
 const TEAM =
-	"- **Team**: ignores `.odin/` in `.gitignore` but keeps `.odin/config.json`, `.odin/config.schema.json`, the standing decisions under `.odin/decisions/` and the ratchet baselines in `.odin/ratchets.json`, so the team shares one config, one set of decisions and one set of ratchet baselines.";
+	"- **Team**: ignores `.odin/` in `.gitignore` but keeps `.odin/config.json`, `.odin/config.schema.json`, the standing decisions under `.odin/decisions/`, the ratchet baselines in `.odin/ratchets.json`, the ratchet rules under `.odin/rules/` and the Defect Memory lessons under `.odin/lessons/`, so the team shares one config, one set of decisions, one set of ratchets and rules, and one Defect Memory.";
 const ASK_WRITE =
 	"4. Ask before writing. Only after the developer says yes, run `odin init --profile <profile> --write`.";
 const NEVER_WRITE =
