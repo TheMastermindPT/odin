@@ -1,0 +1,541 @@
+// odin-lessons.test.ts: `odin lessons check|list` (Graduate-to-Rule S2, D2, R5, the Tech
+// Lead's verdicts). Each `.odin/lessons/<id>.md` in the working tree is read strictly
+// (lesson-file.ts). `check`, first match wins:
+//   broken (exit 2)            a malformed or unreadable lesson, a link on the way to a
+//                              lesson or a guidance file, a bad config, a bad
+//                              graduated_to
+//   changes-required (exit 1)  an active lesson past expires, an active lesson with no
+//                              marker note in a closed block of its guidance file (or no
+//                              guidance file), a graduated lesson whose graduated_to
+//                              names no configured rule ratchet
+//   uncertain (exit 0)         a subfolder guidance file of an active lesson over 100
+//                              non-conditional lines (the root guide is exempt)
+//   acceptable (exit 0)        all clean, no lessons included
+// `list` is acceptable when every lesson parses and broken otherwise; it never reads the
+// config. Seams: runCli in-process on temp git repositories.
+
+import { mkdirSync, symlinkSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, type TestContext } from "vitest";
+import { runCli } from "../src/cli.ts";
+import { envelopeSchema } from "../src/contract.ts";
+import { checkUniqueIds } from "../src/lesson-read.ts";
+import { lessonsCommand } from "../src/lessons.ts";
+import { cleanupEvidenceFixtures, evidenceRepo } from "./helpers/evidence.ts";
+import { validate } from "./helpers/json-schema.ts";
+import { scaled } from "./helpers/timeout.mjs";
+
+const TIMEOUT = scaled(30_000);
+
+afterEach(cleanupEvidenceFixtures);
+
+const DAY = 86_400_000;
+/** The UTC date `days` from today, YYYY-MM-DD. */
+const day = (days: number): string =>
+	new Date(Date.now() + days * DAY).toISOString().slice(0, 10);
+
+type Fields = Record<string, string | undefined>;
+
+const lessonText = (fields: Fields) =>
+	`---\n${Object.entries(fields)
+		.filter(([, value]) => value !== undefined)
+		.map(([key, value]) => `${key}: ${value}`)
+		.join("\n")}\n---\nNotes.\n`;
+
+const LESSON = (id: string, change: Fields = {}): Fields => ({
+	id,
+	rule: "Handlers never call fs directly.",
+	folder: "src/handlers",
+	why: "A handler wrote a half file.",
+	source: "fp:4f2a9c1e",
+	created: day(-10),
+	expires: day(80),
+	status: "active",
+	...change,
+});
+
+const OPEN = '<important if="you add a handler">';
+const noteFor = (id: string) =>
+	`${OPEN}\n<!-- odin-lesson: ${id} -->\nGo through the store.\n</important>\n`;
+
+const RULE_RATCHET = { id: "no-fs", rule: ".odin/rules/no-fs.yml" };
+
+/** A repository with `config` (none when undefined) and the given files. */
+const repoWith = (
+	files: Record<string, string>,
+	config: object | undefined = { version: 1 },
+) => {
+	const r = evidenceRepo();
+	if (config !== undefined) r.put(".odin/config.json", JSON.stringify(config));
+	for (const [path, text] of Object.entries(files)) r.put(path, text);
+	return r;
+};
+
+const lessonFiles = (...lessons: Fields[]) =>
+	Object.fromEntries(
+		lessons.map((fields) => [
+			`.odin/lessons/${fields.id}.md`,
+			lessonText(fields),
+		]),
+	);
+
+const lessons = (cwd: string, sub: string, ...rest: string[]) => {
+	const out = runCli(["lessons", sub, ...rest], { cwd });
+	const env = JSON.parse(out.text);
+	expect(validate(env, envelopeSchema(lessonsCommand))).toEqual([]);
+	return { exitCode: out.exitCode, env };
+};
+
+/** A link at `path` to the folder `target`: a junction on Windows. */
+const link = (ctx: TestContext, target: string, path: string): void => {
+	try {
+		symlinkSync(target, path, "junction");
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException).code;
+		if (code === "EPERM" || code === "EACCES")
+			ctx.skip(`cannot create a link here (${code})`);
+		throw error;
+	}
+};
+
+const diagnostics = (env: { diagnostics: string[] }) =>
+	env.diagnostics.join("\n");
+
+describe("odin lessons check: clean", () => {
+	it(
+		"no .odin/lessons/ is acceptable, and so is a noted, live lesson",
+		() => {
+			const none = lessons(repoWith({}).dir, "check");
+			expect(none).toMatchObject({
+				exitCode: 0,
+				env: { verdict: "acceptable", data: { lessons: [], guidance: [] } },
+			});
+			const r = repoWith({
+				...lessonFiles(LESSON("no-fs")),
+				"src/handlers/AGENTS.md": `# Handlers\n${noteFor("no-fs")}`,
+			});
+			const { exitCode, env } = lessons(r.dir, "check");
+			expect(exitCode).toBe(0);
+			expect(env.verdict).toBe("acceptable");
+			expect(env.data.lessons).toEqual([
+				{
+					id: "no-fs",
+					status: "active",
+					folder: "src/handlers",
+					expires: day(80),
+					guidance: "src/handlers/AGENTS.md",
+					problems: [],
+				},
+			]);
+			expect(env.data.guidance).toEqual([
+				{ path: "src/handlers/AGENTS.md", lines: 1, over_budget: false },
+			]);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("odin lessons check: case 9, expiry and malformed lessons", () => {
+	it(
+		"an expired active lesson is changes-required",
+		() => {
+			const r = repoWith({
+				...lessonFiles(LESSON("old", { created: day(-100), expires: day(-1) })),
+				"src/handlers/AGENTS.md": noteFor("old"),
+			});
+			const { exitCode, env } = lessons(r.dir, "check");
+			expect(exitCode).toBe(1);
+			expect(env.verdict).toBe("changes-required");
+			expect(diagnostics(env)).toContain(`lesson old: expired on ${day(-1)}`);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a malformed lesson, or expires more than 365 days out, is broken",
+		() => {
+			const bad = repoWith({
+				".odin/lessons/x.md": "---\nid: x\n",
+			});
+			expect(lessons(bad.dir, "check")).toMatchObject({
+				exitCode: 2,
+				env: { verdict: "broken" },
+			});
+			const far = repoWith(
+				lessonFiles(LESSON("far", { created: day(0), expires: day(366) })),
+			);
+			const { exitCode, env } = lessons(far.dir, "check");
+			expect(exitCode).toBe(2);
+			expect(env.summary).toContain("is more than 365 days after created");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a status: expired lesson needs no note and never fails expiry",
+		() => {
+			const r = repoWith(
+				lessonFiles(
+					LESSON("gone", {
+						status: "expired",
+						created: day(-100),
+						expires: day(-1),
+					}),
+				),
+			);
+			expect(lessons(r.dir, "check")).toMatchObject({
+				exitCode: 0,
+				env: { verdict: "acceptable" },
+			});
+		},
+		TIMEOUT,
+	);
+});
+
+describe("odin lessons check: case 10, the note and the budget", () => {
+	it(
+		"a missing marker note is changes-required; so is a missing guidance file",
+		() => {
+			const r = repoWith({
+				...lessonFiles(LESSON("a"), LESSON("b", { folder: "src/other" })),
+				"src/handlers/AGENTS.md": `${OPEN}\nHandlers never call fs.\n</important>\n`,
+			});
+			const { exitCode, env } = lessons(r.dir, "check");
+			expect(exitCode).toBe(1);
+			expect(env.verdict).toBe("changes-required");
+			expect(diagnostics(env)).toContain(
+				"lesson a: no <!-- odin-lesson: a --> note inside a closed <important if> block in src/handlers/AGENTS.md",
+			);
+			expect(diagnostics(env)).toContain(
+				"lesson b: no guidance file src/other/AGENTS.md for its note",
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a marker outside a block or in an unclosed one is no note",
+		() => {
+			const outside = repoWith({
+				...lessonFiles(LESSON("a")),
+				"src/handlers/AGENTS.md": `<!-- odin-lesson: a -->\n${OPEN}\nx\n</important>\n`,
+			});
+			expect(lessons(outside.dir, "check").exitCode).toBe(1);
+			const unclosed = repoWith({
+				...lessonFiles(LESSON("a")),
+				"src/handlers/AGENTS.md": `${OPEN}\n<!-- odin-lesson: a -->\nx\n`,
+			});
+			expect(lessons(unclosed.dir, "check").exitCode).toBe(1);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a subfolder guide over 100 non-conditional lines is uncertain and reported",
+		() => {
+			const long = Array.from({ length: 101 }, (_, i) => `line ${i}`).join(
+				"\n",
+			);
+			const r = repoWith({
+				...lessonFiles(LESSON("a")),
+				"src/handlers/AGENTS.md": `${long}\n${noteFor("a")}`,
+			});
+			const { exitCode, env } = lessons(r.dir, "check");
+			expect(exitCode).toBe(0);
+			expect(env.verdict).toBe("uncertain");
+			expect(diagnostics(env)).toContain(
+				"guidance over budget: src/handlers/AGENTS.md has 101 non-conditional lines (limit 100)",
+			);
+			expect(env.data.guidance).toEqual([
+				{ path: "src/handlers/AGENTS.md", lines: 101, over_budget: true },
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"exactly 100 lines is within budget, and the root guide is exempt",
+		() => {
+			const lines = (n: number) =>
+				Array.from({ length: n }, (_, i) => `line ${i}`).join("\n");
+			const r = repoWith({
+				...lessonFiles(LESSON("a"), LESSON("r", { folder: "." })),
+				"src/handlers/AGENTS.md": `${lines(100)}\n${noteFor("a")}`,
+				"AGENTS.md": `${lines(300)}\n${noteFor("r")}`,
+			});
+			const { exitCode, env } = lessons(r.dir, "check");
+			expect(exitCode).toBe(0);
+			expect(env.verdict).toBe("acceptable");
+			expect(env.data.guidance).toEqual([
+				{ path: "src/handlers/AGENTS.md", lines: 100, over_budget: false },
+			]);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("odin lessons check: both guidance modes", () => {
+	it(
+		"shadow mode reads .odin/guidance/<folder>/architecture.md, the root's too",
+		() => {
+			const r = repoWith(
+				{
+					...lessonFiles(LESSON("a"), LESSON("r", { folder: "." })),
+					".odin/guidance/src/handlers/architecture.md": noteFor("a"),
+					".odin/guidance/architecture.md": noteFor("r"),
+					"src/handlers/AGENTS.md": "# inline, not read in shadow mode\n",
+				},
+				{ version: 1, guidance: { mode: "shadow" } },
+			);
+			const { exitCode, env } = lessons(r.dir, "check");
+			expect(exitCode).toBe(0);
+			expect(
+				env.data.lessons.map((l: { guidance: string }) => l.guidance),
+			).toEqual([
+				".odin/guidance/src/handlers/architecture.md",
+				".odin/guidance/architecture.md",
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"inline mode reads the root AGENTS.md for folder .",
+		() => {
+			const r = repoWith({
+				...lessonFiles(LESSON("r", { folder: "." })),
+				"AGENTS.md": `# Root\n${noteFor("r")}`,
+			});
+			const { exitCode, env } = lessons(r.dir, "check");
+			expect(exitCode).toBe(0);
+			expect(env.data.lessons[0].guidance).toBe("AGENTS.md");
+		},
+		TIMEOUT,
+	);
+});
+
+describe("odin lessons check: graduated lessons", () => {
+	const GRADUATED = (change: Fields = {}) =>
+		LESSON("g", {
+			status: "graduated",
+			graduated_to: "no-fs",
+			created: day(-100),
+			expires: day(-1),
+			...change,
+		});
+
+	it(
+		"a graduated lesson past expires is not expired and needs no note",
+		() => {
+			const r = repoWith(lessonFiles(GRADUATED()), {
+				version: 1,
+				ratchets: [RULE_RATCHET],
+			});
+			expect(lessons(r.dir, "check")).toMatchObject({
+				exitCode: 0,
+				env: { verdict: "acceptable" },
+			});
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"graduated_to naming no configured rule ratchet is changes-required",
+		() => {
+			const pattern = { id: "no-fs", pattern: "fs.", paths: ["src/**"] };
+			const r = repoWith(lessonFiles(GRADUATED()), {
+				version: 1,
+				ratchets: [pattern],
+			});
+			const { exitCode, env } = lessons(r.dir, "check");
+			expect(exitCode).toBe(1);
+			expect(diagnostics(env)).toContain(
+				"lesson g: graduated_to no-fs names no configured rule ratchet",
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a graduated lesson with no graduated_to is broken",
+		() => {
+			const r = repoWith(lessonFiles(GRADUATED({ graduated_to: undefined })), {
+				version: 1,
+				ratchets: [RULE_RATCHET],
+			});
+			const { exitCode, env } = lessons(r.dir, "check");
+			expect(exitCode).toBe(2);
+			expect(env.summary).toContain("graduated_to must name");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a bad config is broken for check, never read by list",
+		() => {
+			const r = repoWith(lessonFiles(GRADUATED()), { version: 2 });
+			expect(lessons(r.dir, "check").exitCode).toBe(2);
+			expect(lessons(r.dir, "list")).toMatchObject({
+				exitCode: 0,
+				env: { verdict: "acceptable" },
+			});
+		},
+		TIMEOUT,
+	);
+});
+
+describe("odin lessons: path safety", () => {
+	it(
+		"a lesson folder with .. or an absolute path is broken",
+		() => {
+			for (const folder of ["../outside", "/etc"]) {
+				const r = repoWith(lessonFiles(LESSON("a", { folder })));
+				const { exitCode, env } = lessons(r.dir, "check");
+				expect(exitCode, folder).toBe(2);
+				expect(env.summary).toContain("folder must be");
+			}
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a linked .odin/lessons folder is broken for check and list",
+		(ctx) => {
+			const r = repoWith({ "real/a.md": lessonText(LESSON("a")) });
+			link(ctx, join(r.dir, "real"), join(r.dir, ".odin", "lessons"));
+			for (const sub of ["check", "list"]) {
+				const { exitCode, env } = lessons(r.dir, sub);
+				expect(exitCode, sub).toBe(2);
+				expect(env.summary).toMatch(/lessons is a link, never followed/);
+			}
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a lesson file that is itself a link is broken",
+		(ctx) => {
+			const r = repoWith({ "real/a.md": lessonText(LESSON("a")) });
+			mkdirSync(join(r.dir, ".odin", "lessons"), { recursive: true });
+			link(ctx, join(r.dir, "real"), join(r.dir, ".odin", "lessons", "a.md"));
+			const { exitCode, env } = lessons(r.dir, "list");
+			expect(exitCode).toBe(2);
+			expect(env.summary).toMatch(/a\.md is a link, never followed/);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a linked guidance file or guidance folder is broken",
+		(ctx) => {
+			const file = repoWith({
+				...lessonFiles(LESSON("a")),
+				"real/AGENTS.md": noteFor("a"),
+			});
+			mkdirSync(join(file.dir, "src", "handlers"), { recursive: true });
+			link(
+				ctx,
+				join(file.dir, "real"),
+				join(file.dir, "src", "handlers", "AGENTS.md"),
+			);
+			expect(lessons(file.dir, "check").env.summary).toMatch(
+				/AGENTS\.md is a link, never followed/,
+			);
+			const folder = repoWith({
+				...lessonFiles(LESSON("a")),
+				"real/AGENTS.md": noteFor("a"),
+			});
+			mkdirSync(join(folder.dir, "src"), { recursive: true });
+			link(ctx, join(folder.dir, "real"), join(folder.dir, "src", "handlers"));
+			const { exitCode, env } = lessons(folder.dir, "check");
+			expect(exitCode).toBe(2);
+			expect(env.summary).toMatch(/handlers is a link, never followed/);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("odin lessons list", () => {
+	it(
+		"lists every lesson as JSON, sorted by id",
+		() => {
+			const graduated = LESSON("b-grad", {
+				status: "graduated",
+				graduated_to: "no-fs",
+			});
+			const r = repoWith(lessonFiles(graduated, LESSON("a-live")));
+			const { exitCode, env } = lessons(r.dir, "list");
+			expect(exitCode).toBe(0);
+			expect(env.verdict).toBe("acceptable");
+			expect(env.summary).toBe("lessons: 2 listed");
+			expect(env.data.lessons).toEqual([
+				{ ...LESSON("a-live"), graduated_to: null },
+				{ ...graduated },
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"no lessons is acceptable; an id that is not its file name is broken",
+		() => {
+			expect(lessons(repoWith({}).dir, "list")).toMatchObject({
+				exitCode: 0,
+				env: { verdict: "acceptable", data: { lessons: [] } },
+			});
+			const r = repoWith({
+				".odin/lessons/a.md": lessonText(LESSON("b")),
+			});
+			const { exitCode, env } = lessons(r.dir, "list");
+			expect(exitCode).toBe(2);
+			expect(env.summary).toContain('id "b" does not match the file name a.md');
+		},
+		TIMEOUT,
+	);
+
+	it("ids that differ only in case are refused", () => {
+		expect(() => checkUniqueIds(["No-Fs", "a", "no-fs"])).toThrow(
+			".odin/lessons: lesson ids No-Fs and no-fs differ only in case",
+		);
+		expect(() => checkUniqueIds(["a", "b"])).not.toThrow();
+	});
+
+	it(
+		"a file that is no .md lesson is reported, never read as one",
+		() => {
+			const r = repoWith({ ".odin/lessons/notes.txt": "x" });
+			const { exitCode, env } = lessons(r.dir, "list");
+			expect(exitCode).toBe(0);
+			expect(diagnostics(env)).toContain(
+				"skipped: .odin/lessons/notes.txt is not a <id>.md lesson file",
+			);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("odin lessons: the call", () => {
+	it(
+		"a missing or unknown subcommand is broken with the usage",
+		() => {
+			const r = repoWith({});
+			for (const args of [[], ["show"], ["check", "extra"]]) {
+				const out = runCli(["lessons", ...args], { cwd: r.dir });
+				expect(out.exitCode, args.join(" ")).toBe(2);
+				expect(JSON.parse(out.text).diagnostics).toContain(
+					"usage: odin lessons check | odin lessons list",
+				);
+			}
+		},
+		TIMEOUT,
+	);
+
+	it("--schema and --help know the command", () => {
+		const schema = runCli(["lessons", "--schema"], { cwd: "." });
+		expect(schema.exitCode).toBe(0);
+		const help = JSON.parse(runCli(["--help"], { cwd: "." }).text);
+		expect(help.data.commands.map((c: { name: string }) => c.name)).toContain(
+			"lessons",
+		);
+	});
+});

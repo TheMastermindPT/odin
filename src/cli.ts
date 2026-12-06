@@ -30,6 +30,7 @@ import { evidenceCommand } from "./evidence.ts";
 import { glossaryCommand } from "./glossary.ts";
 import { importMapCommand } from "./import-map.ts";
 import { initCommand } from "./init.ts";
+import { lessonsCommand } from "./lessons.ts";
 import { mapCommand } from "./map.ts";
 import { helpCommand, versionCommand } from "./meta.ts";
 import { migrationsCommand } from "./migrations.ts";
@@ -68,6 +69,7 @@ const COMMANDS: readonly Command[] = [
 	surfaceCommand,
 	ratchetCommand,
 	migrationsCommand,
+	lessonsCommand,
 ];
 
 const ALIASES: { readonly [flag: string]: string } = {
