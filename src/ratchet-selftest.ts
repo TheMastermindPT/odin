@@ -27,7 +27,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { linkProblem } from "../skills/_shared/link-check.mjs";
+import { refuseLinks } from "../skills/_shared/link-check.mjs";
 import type {
 	RatchetEntry,
 	RuleRatchetEntry,
@@ -75,16 +75,6 @@ type Planned = {
 };
 
 const testPath = (id: RuleId): RepoPath => `.odin/rules/tests/${id}-test.yml`;
-
-/** Throws when a folder on the way to the repo-relative `path`, or the path itself,
-    is a link. */
-const refuseLinks = (root: Root, path: RepoPath): void => {
-	const parts = path.split("/");
-	parts.forEach((_, i) => {
-		const problem = linkProblem(join(root, ...parts.slice(0, i + 1)));
-		if (problem !== null) throw new Error(problem);
-	});
-};
 
 /** True when the repo-relative `path` is a file in the working tree. */
 const isFile = (root: Root, path: RepoPath): boolean =>
