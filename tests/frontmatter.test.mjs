@@ -67,6 +67,14 @@ describe("parseFrontmatter keeps its lenient reading", () => {
 		});
 	});
 
+	it("ends the block at the first line that starts with ---, four dashes included (G12)", () => {
+		expect(parseFrontmatter("---\na: 1\n----\nb: 2\n---")).toEqual({ a: "1" });
+	});
+
+	it("keeps the spaces inside a quoted value (G12)", () => {
+		expect(parseFrontmatter('---\na: " x "\n---')).toEqual({ a: " x " });
+	});
+
 	it("reads text after the opening dashes and a byte order mark as no frontmatter", () => {
 		expect(parseFrontmatter("---x\na: 1\n---")).toEqual({ a: "1" });
 		expect(parseFrontmatter("﻿---\na: 1\n---")).toEqual({});
