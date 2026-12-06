@@ -17,13 +17,16 @@ import { gitProblem, runGit } from "./git.ts";
 /** A file inside `.odin/` that both profiles ignore. */
 export const ODIN_PROBE = ".odin/x";
 /** The files the team profile shares: the config, its schema, the standing
-    decisions, with the decision log under them, and the ratchet baselines. */
+    decisions, with the decision log under them, the ratchet baselines, and the
+    ratchet rules with their selftests. */
 export const KEPT_PROBES = [
 	".odin/config.json",
 	".odin/config.schema.json",
 	".odin/decisions/example.md",
 	".odin/decisions/log/2026-01-01-x.md",
 	".odin/ratchets.json",
+	".odin/rules/x.yml",
+	".odin/rules/tests/x-test.yml",
 ] as const;
 const PROBES = [ODIN_PROBE, ...KEPT_PROBES];
 

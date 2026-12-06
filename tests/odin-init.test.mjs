@@ -248,7 +248,7 @@ describe("odin init: the team profile", () => {
 	};
 
 	const KEEP =
-		"!.odin/config.json\n!.odin/config.schema.json\n!.odin/decisions/\n!.odin/ratchets.json\n";
+		"!.odin/config.json\n!.odin/config.schema.json\n!.odin/decisions/\n!.odin/ratchets.json\n!.odin/rules/\n";
 	/** The files team shares: the config, its schema, the standing decisions and the
 	    ratchet baselines. */
 	const SHARED = [
@@ -257,9 +257,11 @@ describe("odin init: the team profile", () => {
 		".odin/decisions/example.md",
 		".odin/decisions/log/2026-01-01-x.md",
 		".odin/ratchets.json",
+		".odin/rules/no-eval.yml",
+		".odin/rules/tests/no-eval-test.yml",
 	];
 	const TEAM_NOTE =
-		"Team: .odin/ is ignored through .gitignore, except .odin/config.json, its schema, the standing decisions under .odin/decisions/ and the ratchet baselines in .odin/ratchets.json, which are committed and shared with teammates.";
+		"Team: .odin/ is ignored through .gitignore, except .odin/config.json, its schema, the standing decisions under .odin/decisions/ and the ratchet baselines in .odin/ratchets.json and the ratchet rules under .odin/rules/, which are committed and shared with teammates.";
 
 	it("W4g: the ratchet baseline .odin/ratchets.json stays tracked", () => {
 		const { repo } = team(undefined);
@@ -267,6 +269,15 @@ describe("odin init: the team profile", () => {
 		expect(() =>
 			repo.git("check-ignore", "-q", ".odin/ratchets.json"),
 		).toThrow();
+	});
+
+	it("R4: the rule files and selftests under .odin/rules/ stay tracked", () => {
+		const { repo } = team(undefined);
+		for (const kept of [
+			".odin/rules/no-eval.yml",
+			".odin/rules/tests/no-eval-test.yml",
+		])
+			expect(() => repo.git("check-ignore", "-q", kept), kept).toThrow();
 	});
 
 	it("no .gitignore: creates it with the five lines, in order", () => {
@@ -330,18 +341,22 @@ describe("odin init: the team profile", () => {
 			".odin/*\n!.odin/config.json\n!.odin/config.schema.json\n# shared\n!.odin/decisions/\n";
 		const { repo, change } = team(hand);
 		expect(change.action).toBe("update");
-		expect(repo.read(".gitignore")).toBe(`${hand}!.odin/ratchets.json\n`);
-		expect(team(`${hand}!.odin/ratchets.json\n`).change).toEqual({
-			path: ".gitignore",
-			action: "none",
-			diff: "",
-		});
+		expect(repo.read(".gitignore")).toBe(
+			`${hand}!.odin/ratchets.json\n!.odin/rules/\n`,
+		);
+		expect(team(`${hand}!.odin/ratchets.json\n!.odin/rules/\n`).change).toEqual(
+			{
+				path: ".gitignore",
+				action: "none",
+				diff: "",
+			},
+		);
 	});
 
 	it("odin#25: a hand-added !.odin/decisions/ before the config negation is kept, never duplicated", () => {
 		const { repo } = team(".odin/*\n!.odin/decisions/\n!.odin/config.json\n");
 		expect(repo.read(".gitignore")).toBe(
-			".odin/*\n!.odin/decisions/\n!.odin/config.json\n!.odin/config.schema.json\n!.odin/ratchets.json\n",
+			".odin/*\n!.odin/decisions/\n!.odin/config.json\n!.odin/config.schema.json\n!.odin/ratchets.json\n!.odin/rules/\n",
 		);
 	});
 
@@ -378,15 +393,23 @@ describe("odin init: the team profile", () => {
 		expectShared(repo);
 	});
 
+	it("R4: *.yml after it: git still ignores the rule files, which init says, never acceptable", () => {
+		const { env } = team(`.odin/*\n${KEEP}*.yml\n`);
+		expect(env.verdict).toBe("uncertain");
+		expect(env.diagnostics.join("\n")).toContain(".odin/rules/x.yml");
+	});
+
 	it("a rule git already applies is left as written, though not in the planned form", () => {
-		const { change } = team(`.odin/**\n${KEEP}!.odin/decisions/**\n`);
+		const { change } = team(
+			`.odin/**\n${KEEP}!.odin/decisions/**\n!.odin/rules/**\n`,
+		);
 		expect(change).toEqual({ path: ".gitignore", action: "none", diff: "" });
 	});
 
 	it("a CRLF file keeps CRLF", () => {
 		const { repo } = team("node_modules/\r\n.odin/\r\n");
 		expect(repo.read(".gitignore")).toBe(
-			"node_modules/\r\n.odin/*\r\n!.odin/config.json\r\n!.odin/config.schema.json\r\n!.odin/decisions/\r\n!.odin/ratchets.json\r\n",
+			"node_modules/\r\n.odin/*\r\n!.odin/config.json\r\n!.odin/config.schema.json\r\n!.odin/decisions/\r\n!.odin/ratchets.json\r\n!.odin/rules/\r\n",
 		);
 	});
 

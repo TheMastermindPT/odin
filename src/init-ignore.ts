@@ -6,13 +6,14 @@
 //          for this clone only.
 //   team   the root `.gitignore`: `.odin/*`, then `!.odin/config.json`, then
 //          `!.odin/config.schema.json`, then `!.odin/decisions/`, then
-//          `!.odin/ratchets.json`, so the config, its schema, the standing decisions
-//          and the ratchet baselines are shared and the rest of `.odin/` is not.
+//          `!.odin/ratchets.json`, then `!.odin/rules/`, so the config, its schema,
+//          the standing decisions, the ratchet baselines and the ratchet rules (with
+//          their selftests) are shared and the rest of `.odin/` is not.
 //          A `.odin`, `.odin/`, `/.odin` or `/.odin/` line ignores the whole folder,
 //          which no later negation can undo, so it is rewritten in place to `.odin/*`.
 //          A negation already anywhere after the last `.odin/*` line is kept (a
 //          hand-added `!.odin/decisions/` too); a missing one goes right after the line
-//          before it in that order. With no `.odin` line, all four go at the end. When
+//          before it in that order. With no `.odin` line, all five go at the end. When
 //          git still disagrees (a `.*` before, a `*.json` after), teamBlock appends
 //          `!/.odin/`, `.odin/*` and every negation at the end instead.
 // Every other line is kept as written, and an added line takes the file's own line
@@ -25,7 +26,7 @@
 export const SOLO_NOTE =
 	"Solo: .odin/ is ignored for this clone only (all its worktrees), through .git/info/exclude. Teammates will not see this rule. Standing decisions under .odin/decisions/ stay local too.";
 export const TEAM_NOTE =
-	"Team: .odin/ is ignored through .gitignore, except .odin/config.json, its schema, the standing decisions under .odin/decisions/ and the ratchet baselines in .odin/ratchets.json, which are committed and shared with teammates.";
+	"Team: .odin/ is ignored through .gitignore, except .odin/config.json, its schema, the standing decisions under .odin/decisions/ and the ratchet baselines in .odin/ratchets.json and the ratchet rules under .odin/rules/, which are committed and shared with teammates.";
 
 const SOLO_LINE = ".odin/";
 const IGNORE_ALL = ".odin/*";
@@ -37,6 +38,7 @@ const KEPT = [
 	"config.schema.json",
 	"decisions/",
 	"ratchets.json",
+	"rules/",
 ].map((name) => ({
 	line: `!.odin/${name}`,
 	forms: new Set([`!.odin/${name}`, `!/.odin/${name}`]),
