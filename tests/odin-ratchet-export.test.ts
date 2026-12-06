@@ -247,3 +247,26 @@ describe("a blob ast-grep would skip is unsure, never counted clean (F3)", () =>
 		TIMEOUT,
 	);
 });
+
+describe("a dotfile is no language's file (F7)", () => {
+	it(
+		"a file named .ts or dir/.py is not TypeScript or Python: not exported, not counted",
+		() => {
+			const { calls } = useFakeAstGrep();
+			const r = treeRepo({
+				".ts": "evil(1)\n",
+				"src/.ts": "evil(2)\n",
+				"dir/.py": "evil(3)\n",
+				"src/a.ts": "evil(4)\n",
+			});
+			const { env } = ratchet(r.dir);
+			expect(rowOf(env, "no-evil")).toMatchObject({
+				count: 1,
+				where: ["src/a.ts:1"],
+				unsure: [],
+			});
+			expect(Object.keys(calls()[0]?.files ?? {})).toEqual(["f0.ts"]);
+		},
+		TIMEOUT,
+	);
+});
