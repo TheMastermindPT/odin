@@ -34,7 +34,7 @@ afterEach(() => {
 /** A repository whose HEAD tree is exactly `files` plus `policy`; the policy is in the
     working tree too, where `odin ratchet` reads the config. */
 const treeRepo = (
-	files: Record<string, string>,
+	files: Record<string, string | Buffer>,
 	policy = policyFiles([ruleEntry("no-evil")], {
 		"no-evil": ruleText("no-evil"),
 	}),
@@ -158,6 +158,91 @@ describe("a hit Odin cannot place is broken, never dropped", () => {
 			expect(env.summary).toContain(
 				"ast-grep reported lib/x.ts for no-evil, outside its files",
 			);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("a blob ast-grep would skip is unsure, never counted clean (F3)", () => {
+	const LATIN = Buffer.from([
+		...Buffer.from("// caf"),
+		0xe9,
+		0x0a,
+		...Buffer.from("evil(2)\n"),
+	]);
+	const LFS =
+		"version https://git-lfs.github.com/spec/v1\noid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\nsize 12345\n";
+
+	it.each([
+		{
+			name: "a blob that is not strict UTF-8",
+			path: "src/latin.ts",
+			blob: LATIN,
+		},
+		{ name: "a Git LFS pointer", path: "src/big.ts", blob: LFS },
+	])(
+		"$name",
+		({ path, blob }) => {
+			const { calls } = useFakeAstGrep();
+			const r = treeRepo({ "src/a.ts": "evil(1)\n", [path]: blob });
+			const { env } = ratchet(r.dir);
+			expect(rowOf(env, "no-evil")).toMatchObject({
+				count: 1,
+				where: ["src/a.ts:1"],
+				unsure: [path],
+			});
+			expect(Object.keys(calls()[0]?.files ?? {})).toEqual(["f0.ts"]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"an empty blob is not exported (ast-grep skips it, and it holds no hit) and is no unsure",
+		() => {
+			const { calls } = useFakeAstGrep();
+			const r = treeRepo({ "src/a.ts": "evil(1)\n", "src/empty.ts": "" });
+			const { env } = ratchet(r.dir);
+			expect(rowOf(env, "no-evil")).toMatchObject({ count: 1, unsure: [] });
+			expect(Object.keys(calls()[0]?.files ?? {})).toEqual(["f0.ts"]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"the scan asks ast-grep for its file summary",
+		() => {
+			const { calls } = useFakeAstGrep();
+			ratchet(treeRepo({ "src/a.ts": "evil(1)\n" }).dir);
+			expect(calls()[0]?.args.join(" ")).toContain("--inspect summary");
+		},
+		TIMEOUT,
+	);
+
+	it.each<{ name: string; env: Record<string, string>; says: string }>([
+		{
+			name: "more files scanned than Odin exported",
+			env: { FAKE_SG_SCANNED: "2" },
+			says: "ast-grep scanned 2 file(s) and skipped 0; Odin exported 1",
+		},
+		{
+			name: "a file skipped",
+			env: { FAKE_SG_SKIPPED: "1" },
+			says: "ast-grep scanned 1 file(s) and skipped 1; Odin exported 1",
+		},
+		{
+			name: "no file summary printed",
+			env: { FAKE_SG_NO_SUMMARY: "1" },
+			says: "ast-grep printed no file summary (--inspect summary)",
+		},
+	])(
+		"a scan whose file summary does not match the export is broken: $name",
+		({ env: fake, says }) => {
+			useFakeAstGrep(fake);
+			const { exitCode, env } = ratchet(
+				treeRepo({ "src/a.ts": "evil(1)\n" }).dir,
+			);
+			expect(exitCode).toBe(2);
+			expect(env.summary).toContain(says);
 		},
 		TIMEOUT,
 	);

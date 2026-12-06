@@ -63,7 +63,7 @@ export const policyFiles = (
 /** A repository whose HEAD commits `files`, the rule entries and their rule files. */
 export const repoWith = (
 	ratchets: readonly object[],
-	files: Record<string, string> = FILES,
+	files: Record<string, string | Buffer> = FILES,
 	rules: Record<string, string> = { "no-evil": ruleText("no-evil") },
 ) => {
 	const r = evidenceRepo();

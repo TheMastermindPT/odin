@@ -12,6 +12,10 @@
 //   test ...                   prints FAKE_SG_TEST_STDOUT and exits FAKE_SG_TEST_EXIT
 //       (default 0).
 // FAKE_SG_STDOUT, when set, answers any call with that text and exit FAKE_SG_EXIT.
+// A scan given `--inspect summary` prints ast-grep 0.44.0's file summary line to stderr,
+// `sg: summary|file: scannedFileCount=<n>,skippedFileCount=<m>`: n every file under the
+// cwd (FAKE_SG_SCANNED overrides it), m 0 (FAKE_SG_SKIPPED); FAKE_SG_NO_SUMMARY=1 prints
+// none.
 
 import { appendFileSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
@@ -48,6 +52,18 @@ if (process.env.FAKE_SG_LOG) {
 	appendFileSync(
 		process.env.FAKE_SG_LOG,
 		`${JSON.stringify({ args, cwd, files, rules })}\n`,
+	);
+}
+
+if (
+	args[0] === "scan" &&
+	args.join(" ").includes("--inspect summary") &&
+	process.env.FAKE_SG_NO_SUMMARY !== "1"
+) {
+	const scanned = process.env.FAKE_SG_SCANNED ?? filesUnder(cwd).length;
+	const skipped = process.env.FAKE_SG_SKIPPED ?? 0;
+	process.stderr.write(
+		`sg: summary|file: scannedFileCount=${scanned},skippedFileCount=${skipped}\n`,
 	);
 }
 

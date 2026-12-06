@@ -6,7 +6,9 @@
 // a name, a dot folder. Every `ast-grep-ignore` is overwritten by the same-length inert
 // `odin-no-ignore!`, so lines and columns stay put (R2).
 // A target is `unsure`, never written, when it is a link, has a `.` or `..` part (by `/`
-// or `\`), is over MAX_BLOB_BYTES or cannot be read by git, or is binary.
+// or `\`), is over MAX_BLOB_BYTES or cannot be read by git, is binary, is not strict
+// UTF-8, or is a Git LFS pointer: ast-grep would skip or misread it silently. An empty
+// blob is not written either (ast-grep skips it, and it holds no hit), nor unsure.
 //
 // Importable: extOf, exportFlat, and the FlatExport type.
 
@@ -33,6 +35,8 @@ export type FlatExport = {
 };
 
 const IGNORE_TOKEN = Buffer.from("ast-grep-ignore");
+const LFS_POINTER = Buffer.from("version https://git-lfs.github.com/spec/v1\n");
+const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true });
 const INERT_TOKEN = Buffer.from("odin-no-ignore!");
 
 /** The extension of `path`'s last part, lower case, or null when it has none: a part
@@ -77,11 +81,24 @@ const readTargets = (repo: GitRepo, targets: readonly Target[]) => {
 		t.link || climbs(t.path) ? null : (bytes.get(t.oid) ?? null);
 };
 
+/** True when `bytes` decode as strict UTF-8. */
+const isUtf8 = (bytes: Buffer): boolean => {
+	try {
+		STRICT_UTF8.decode(bytes);
+		return true;
+	} catch {
+		return false;
+	}
+};
+
 /** True when `bytes` can be handed to ast-grep as source text. */
 const isSource = (bytes: Buffer | null): bytes is Buffer =>
-	bytes !== null && !looksBinary(bytes);
+	bytes !== null &&
+	!looksBinary(bytes) &&
+	!bytes.subarray(0, LFS_POINTER.length).equals(LFS_POINTER) &&
+	isUtf8(bytes);
 
-/** Writes each of `targets` (all with an extension) flat into `dir`. */
+/** Writes each of `targets` (all with an extension) flat into `dir`, but an empty one. */
 export const exportFlat = (
 	repo: GitRepo,
 	targets: readonly Target[],
@@ -93,6 +110,7 @@ export const exportFlat = (
 	const unsure = new Set<GitPath>();
 	for (const target of targets) {
 		const bytes = bytesOf(target);
+		if (bytes?.length === 0) continue;
 		if (!isSource(bytes)) {
 			unsure.add(target.path);
 			continue;

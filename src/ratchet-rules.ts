@@ -13,7 +13,8 @@
 //     exact flat names of its files, its `metadata.odin.allow` files in `ignores`. A hit
 //     on a file Odin did not export, for a rule Odin did not write, or on a file outside
 //     the rule's own is broken, never dropped; only an allowed file is left out. The
-//     folder is removed in `finally`;
+//     scan's `--inspect summary` must say it scanned every exported file and skipped
+//     none, or the run is broken. The folder is removed in `finally`;
 //   - a rule in a language Odin cannot run, and every rule when ast-grep is missing, is
 //     `uncounted` (uncertain), never 0 hits; a failed run or output Odin cannot read
 //     throws (broken);
@@ -267,10 +268,36 @@ const uncounted = (
 	uncounted: why,
 });
 
-/** The scan's hits, or null when ast-grep is missing; a failed run throws. */
-const scan = (dir: string, config: string): Hit[] | null => {
+const SUMMARY =
+	/^sg: summary\|file: scannedFileCount=(\d+),skippedFileCount=(\d+)$/m;
+
+/** Throws unless ast-grep's file summary says it scanned all `exported` files and
+    skipped none: a file it skipped silently would be counted clean. */
+const checkSummary = (stderr: string, exported: number): void => {
+	const summary = SUMMARY.exec(stderr);
+	if (summary === null)
+		throw new Error("ast-grep printed no file summary (--inspect summary)");
+	const [scanned, skipped] = [Number(summary[1]), Number(summary[2])];
+	if (scanned !== exported || skipped !== 0)
+		throw new Error(
+			`ast-grep scanned ${scanned} file(s) and skipped ${skipped}; Odin exported ${exported}`,
+		);
+};
+
+/** The scan's hits, or null when ast-grep is missing; a failed run, or one that did not
+    scan every one of the `exported` files, throws. */
+const scan = (dir: string, config: string, exported: number): Hit[] | null => {
 	const run = runAstGrep(
-		["scan", "-c", config, "--json=compact", ...NO_IGNORE, "."],
+		[
+			"scan",
+			"-c",
+			config,
+			"--json=compact",
+			"--inspect",
+			"summary",
+			...NO_IGNORE,
+			".",
+		],
 		join(dir, "tree"),
 	);
 	if (run.kind === "missing") return null;
@@ -278,7 +305,9 @@ const scan = (dir: string, config: string): Hit[] | null => {
 		throw new Error(
 			`ast-grep scan failed: exit ${run.status}: ${firstLine(run.stderr) || "(no stderr)"}`,
 		);
-	return hitsOf(run.stdout);
+	const hits = hitsOf(run.stdout);
+	checkSummary(run.stderr, exported);
+	return hits;
 };
 
 /** Each runnable rule counted in one scan, with the run's notes. */
@@ -299,7 +328,7 @@ const runRules = (
 		const scoped = rules.map((rule) => scopeOf(rule, paths, exported));
 		const config = writeConfig(join(dir, "odin"), scoped);
 		const start = deps.now();
-		const hits = scan(dir, config);
+		const hits = scan(dir, config, exported.pathOf.size);
 		const ms = Math.round(deps.now() - start);
 		if (hits === null)
 			return {

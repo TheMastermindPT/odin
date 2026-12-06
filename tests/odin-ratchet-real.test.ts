@@ -59,8 +59,9 @@ describe("the real ast-grep is part of the gate", () => {
 });
 
 /** The hard fixture: three languages with their own paths, a dot folder, a `[` in a
-    name, two ast-grep-ignore lines in one file, and an allowed folder. */
-const HARD_FILES = {
+    name, two ast-grep-ignore lines in one file, an allowed folder, a `.py` file that is
+    not UTF-8 (ast-grep skips it silently) and an empty file (ast-grep skips it too). */
+const HARD_FILES: Record<string, string | Buffer> = {
 	"src/a.ts": "// ast-grep-ignore\nevil(1)\n// ast-grep-ignore\nevil(2)\n",
 	"src/[x].ts": "evil(3)\n",
 	"lib/b.ts": "evil(4)\n",
@@ -69,6 +70,13 @@ const HARD_FILES = {
 	"src/d.tsx": "evil(7)\n",
 	"py/m.py": "evil(8)\n",
 	"py/vendored/v.py": "evil(9)\n",
+	"py/latin.py": Buffer.from([
+		...Buffer.from("# caf"),
+		0xe9,
+		0x0a,
+		...Buffer.from("evil(10)\n"),
+	]),
+	"src/empty.ts": "",
 };
 
 const HARD_RULES = {
@@ -112,7 +120,7 @@ describe("odin ratchet rule entries over a hard fixture, with the real ast-grep"
 			expect(rowOf(env, "py-evil")).toMatchObject({
 				count: 1,
 				where: ["py/m.py:1"],
-				unsure: [],
+				unsure: ["py/latin.py"],
 				uncounted: null,
 			});
 		},
