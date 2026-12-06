@@ -14,7 +14,8 @@
 //     on a file Odin did not export, for a rule Odin did not write, or on a file outside
 //     the rule's own is broken, never dropped; only an allowed file is left out. The
 //     scan's `--inspect summary` must say it scanned every exported file and skipped
-//     none, or the run is broken. The folder is removed in `finally`;
+//     none, or the run is broken. The folder is removed after the run (temp-folder.ts):
+//     one that cannot be is a `cleanup:` diagnostic, never the result;
 //   - a rule in a language Odin cannot run, and every rule when ast-grep is missing, is
 //     `uncounted` (uncertain), never 0 hits; a failed run or output Odin cannot read
 //     throws (broken);
@@ -24,8 +25,7 @@
 // Importable: countRuleRatchets, countAllRatchets, and the RuleRun, RuleDeps and Counted
 // types.
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
 	matchesGlob,
@@ -44,6 +44,7 @@ import {
 	UNSUPPORTED_NOTE,
 } from "./rule-file.ts";
 import { type GitRepo, treeTargets } from "./scan-git.ts";
+import { inTempFolder } from "./temp-folder.ts";
 
 /** One rule entry and the revision its rule file is read at (null: none). */
 type RuleJob = {
@@ -311,41 +312,51 @@ const scan = (dir: string, config: string, exported: number): Hit[] | null => {
 };
 
 /** Each runnable rule counted in one scan, with the run's notes. */
+/** Each runnable rule counted in one scan inside the temp folder `dir`. */
+const countIn = (
+	dir: string,
+	run: RuleRun,
+	rules: readonly Loaded[],
+	deps: RuleDeps,
+): Counted => {
+	const tree = join(dir, "tree");
+	mkdirSync(tree);
+	const targets = (
+		run.rev === null ? [] : treeTargets(run.repo, run.rev)
+	).filter((t) => rules.some((rule) => wants(rule, t.path)));
+	const exported = exportFlat(run.repo, targets, tree);
+	const paths = targets.map((t) => t.path);
+	const scoped = rules.map((rule) => scopeOf(rule, paths, exported));
+	const config = writeConfig(join(dir, "odin"), scoped);
+	const start = deps.now();
+	const hits = scan(dir, config, exported.pathOf.size);
+	const ms = Math.round(deps.now() - start);
+	if (hits === null)
+		return {
+			counts: scoped.map((rule) =>
+				uncounted(rule.entry.id, UNAVAILABLE, rule.unsure),
+			),
+			notes: [],
+		};
+	const notes =
+		ms > SLOW_MS
+			? [`slow: ast-grep took ${ms} ms for ${rules.length} rule(s)`]
+			: [];
+	const mine = placed(hits, scoped, exported);
+	return { counts: scoped.map((rule) => countOf(rule, mine)), notes };
+};
+
+/** Each runnable rule counted in one scan, with the run's notes and the temp
+    folder's cleanup diagnostics. */
 const runRules = (
 	run: RuleRun,
 	rules: readonly Loaded[],
 	deps: RuleDeps,
 ): Counted => {
-	const dir = mkdtempSync(join(tmpdir(), TEMP_PREFIX.rules));
-	try {
-		const tree = join(dir, "tree");
-		mkdirSync(tree);
-		const targets = (
-			run.rev === null ? [] : treeTargets(run.repo, run.rev)
-		).filter((t) => rules.some((rule) => wants(rule, t.path)));
-		const exported = exportFlat(run.repo, targets, tree);
-		const paths = targets.map((t) => t.path);
-		const scoped = rules.map((rule) => scopeOf(rule, paths, exported));
-		const config = writeConfig(join(dir, "odin"), scoped);
-		const start = deps.now();
-		const hits = scan(dir, config, exported.pathOf.size);
-		const ms = Math.round(deps.now() - start);
-		if (hits === null)
-			return {
-				counts: scoped.map((rule) =>
-					uncounted(rule.entry.id, UNAVAILABLE, rule.unsure),
-				),
-				notes: [],
-			};
-		const notes =
-			ms > SLOW_MS
-				? [`slow: ast-grep took ${ms} ms for ${rules.length} rule(s)`]
-				: [];
-		const mine = placed(hits, scoped, exported);
-		return { counts: scoped.map((rule) => countOf(rule, mine)), notes };
-	} finally {
-		rmSync(dir, { recursive: true, force: true });
-	}
+	const { value, cleanup } = inTempFolder(TEMP_PREFIX.rules, (dir) =>
+		countIn(dir, run, rules, deps),
+	);
+	return { counts: value.counts, notes: [...value.notes, ...cleanup] };
 };
 
 const DEFAULT_DEPS: RuleDeps = { now: () => performance.now() };

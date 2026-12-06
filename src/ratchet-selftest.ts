@@ -2,9 +2,10 @@
 // ratchet's planted-violation test, `.odin/rules/tests/<id>-test.yml` (plain YAML Odin
 // never parses), runs with `ast-grep test` over the WORKING TREE's rule and test files:
 // the rule read and checked by rule-file.ts, the test copied byte for byte, both into a
-// temp folder (TEMP_PREFIX.rules) removed in `finally`. A link on the way to either file
+// temp folder (TEMP_PREFIX.rules) removed after the run. A link on the way to either file
 // is refused (link-check.mjs). ast-grep must print `PASS <id>` or `FAIL <id>` for every
-// rule with a test (a FAIL line wins over a PASS line for the same id):
+// rule with a test (a FAIL line wins over a PASS line for the same id). A temp folder
+// that cannot be removed is a `cleanup:` diagnostic (temp-folder.ts), never the result:
 //   changes-required, exit 1   a selftest failed
 //   broken                     a rule file that cannot be used, a test ast-grep could not
 //                              read (exit other than 0 and 4), or one it ran no test for
@@ -21,13 +22,10 @@
 import {
 	copyFileSync,
 	mkdirSync,
-	mkdtempSync,
 	readFileSync,
-	rmSync,
 	statSync,
 	writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { linkProblem } from "../skills/_shared/link-check.mjs";
 import type {
@@ -42,6 +40,7 @@ import {
 	type RuleFile,
 	UNSUPPORTED_NOTE,
 } from "./rule-file.ts";
+import { inTempFolder } from "./temp-folder.ts";
 
 export const SELFTEST_RESULTS = [
 	"passed",
@@ -147,36 +146,42 @@ const resultsOf = (stdout: string): Map<RuleId, SelftestResult> => {
 	return results;
 };
 
-/** Each planned test's result, or null when ast-grep is missing; throws when ast-grep
-    could not read a test or ran none for a rule. */
+/** Each planned test's result from the suite run in the temp folder `dir`, or null
+    when ast-grep is missing; throws when ast-grep could not read a test or ran none
+    for a rule. */
+const suiteIn = (
+	root: Root,
+	dir: Root,
+	runs: readonly Planned[],
+): SelftestRow[] | null => {
+	const config = writeSuite(root, dir, runs);
+	const run = runAstGrep(["test", "-c", config, "--skip-snapshot-tests"], dir);
+	if (run.kind === "missing") return null;
+	if (run.status !== 0 && run.status !== 4)
+		throw new Error(
+			`ast-grep test failed: exit ${run.status}: ${firstLine(run.stderr) || "(no stderr)"}`,
+		);
+	const results = resultsOf(run.stdout);
+	return runs.map(({ entry, test }) => {
+		const result = results.get(entry.id);
+		if (result === undefined)
+			throw new Error(
+				`selftest ${test}: ast-grep ran no test for ${entry.id} (does its id name the rule?)`,
+			);
+		return { id: entry.id, result };
+	});
+};
+
+/** The suite's rows (null: ast-grep missing) and the temp folder's cleanup
+    diagnostics. */
 const runSuite = (
 	root: Root,
 	runs: readonly Planned[],
-): SelftestRow[] | null => {
-	const dir = mkdtempSync(join(tmpdir(), TEMP_PREFIX.rules));
-	try {
-		const config = writeSuite(root, dir, runs);
-		const run = runAstGrep(
-			["test", "-c", config, "--skip-snapshot-tests"],
-			dir,
-		);
-		if (run.kind === "missing") return null;
-		if (run.status !== 0 && run.status !== 4)
-			throw new Error(
-				`ast-grep test failed: exit ${run.status}: ${firstLine(run.stderr) || "(no stderr)"}`,
-			);
-		const results = resultsOf(run.stdout);
-		return runs.map(({ entry, test }) => {
-			const result = results.get(entry.id);
-			if (result === undefined)
-				throw new Error(
-					`selftest ${test}: ast-grep ran no test for ${entry.id} (does its id name the rule?)`,
-				);
-			return { id: entry.id, result };
-		});
-	} finally {
-		rmSync(dir, { recursive: true, force: true });
-	}
+): { readonly rows: SelftestRow[] | null; readonly cleanup: string[] } => {
+	const { value, cleanup } = inTempFolder(TEMP_PREFIX.rules, (dir) =>
+		suiteIn(root, dir, runs),
+	);
+	return { rows: value, cleanup };
 };
 
 const verdictOf = (
@@ -254,13 +259,14 @@ export const selftestRules = (
 	if (entries.length === 0) return NOTHING_CONFIGURED;
 	const planned = entries.map((entry) => plan(root, entry));
 	const suite = planned.filter(runs);
-	const ran = suite.length > 0 ? runSuite(root, suite) : [];
+	const { rows: ran, cleanup } =
+		suite.length > 0 ? runSuite(root, suite) : { rows: [], cleanup: [] };
 	const unavailable =
 		ran === null
 			? suite.map(({ entry }) => `ratchet ${entry.id}: unavailable: ast-grep`)
 			: [];
 	return verdictOf(
 		planned.map((p) => rowOf(p, ran)),
-		[...planned.flatMap(skipNote), ...unavailable],
+		[...planned.flatMap(skipNote), ...unavailable, ...cleanup],
 	);
 };
