@@ -197,6 +197,24 @@ describe("a blob ast-grep would skip is unsure, never counted clean (F3)", () =>
 	);
 
 	it(
+		"F11: a blob of 2 MiB and 1 byte is over the limit: unsure, never exported",
+		() => {
+			const { calls } = useFakeAstGrep();
+			const big = `evil(2)\n${"x".repeat(2 * 1024 * 1024 + 1 - 8)}`;
+			expect(Buffer.byteLength(big)).toBe(2 * 1024 * 1024 + 1);
+			const r = treeRepo({ "src/a.ts": "evil(1)\n", "src/big.ts": big });
+			const { env } = ratchet(r.dir);
+			expect(rowOf(env, "no-evil")).toMatchObject({
+				count: 1,
+				where: ["src/a.ts:1"],
+				unsure: ["src/big.ts"],
+			});
+			expect(Object.keys(calls()[0]?.files ?? {})).toEqual(["f0.ts"]);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"an empty blob is not exported (ast-grep skips it, and it holds no hit) and is no unsure",
 		() => {
 			const { calls } = useFakeAstGrep();

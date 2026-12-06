@@ -81,6 +81,29 @@ describe("Evidence Card rule ratchets: R1, the rule read at its policy revision"
 	);
 
 	it(
+		"F11: a range that only adds an allow to a merge-base rule still fails, counted by the merge-base rule, and the policy gate names the change",
+		() => {
+			useFakeAstGrep();
+			const r = ruleRepo();
+			const allowed = JSON.parse(ruleText("evil($A)"));
+			allowed.metadata.odin.allow = [{ path: "src/**", reason: "later" }];
+			r.commit("feat: more\n", {
+				"src/b.ts": "evil(2)\n",
+				".odin/rules/no-evil.yml": `${JSON.stringify(allowed)}\n`,
+			});
+			expect(ratchetGate(rangeOf(r))).toMatchObject({
+				state: "failed",
+				why: "no-evil 1 -> 2",
+			});
+			expect(policyGate(rangeOf(r))).toMatchObject({
+				state: "uncertain",
+				why: "ratchet rule changed in this range: no-evil",
+			});
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"a rule ratchet the range adds is read at the head",
 		() => {
 			useFakeAstGrep();
