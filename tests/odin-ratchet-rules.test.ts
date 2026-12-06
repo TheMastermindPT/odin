@@ -297,6 +297,7 @@ describe("odin ratchet rule entries: what cannot be counted", () => {
 			expect(env.verdict).toBe("uncertain");
 			for (const id of ["no-evil", "other"]) {
 				expect(rowOf(env, id)).toMatchObject({
+					count: null,
 					state: "uncertain",
 					uncounted: "unavailable: ast-grep",
 				});
@@ -367,7 +368,10 @@ describe("odin ratchet rule entries: what cannot be counted", () => {
 			r.baseline({ "no-evil": 0 });
 			const { env } = ratchet(r.dir);
 			expect(env.verdict).toBe("uncertain");
-			expect(rowOf(env, "no-evil")?.state).toBe("uncertain");
+			expect(rowOf(env, "no-evil")).toMatchObject({
+				count: null,
+				state: "uncertain",
+			});
 			expect(env.diagnostics).toContain(
 				"ratchet no-evil: unsupported language Go: no mechanical rule possible (contributions welcome)",
 			);

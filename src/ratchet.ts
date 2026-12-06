@@ -176,9 +176,15 @@ const unsureNotes = (rows: readonly RatchetRow[]): string[] =>
 		),
 	]);
 
+/** A row counted whole: a count, and nothing left unsure. */
+type WholeRow = Extract<RatchetRow, { readonly uncounted: null }>;
+
+/** True when a row's count is a whole answer. */
+const isWhole = (row: RatchetRow): row is WholeRow =>
+	row.uncounted === null && row.unsure.length === 0;
+
 /** True when a row's count is not a whole answer. */
-const notWhole = (row: RatchetRow): boolean =>
-	row.uncounted !== null || row.unsure.length > 0;
+const notWhole = (row: RatchetRow): boolean => !isWhole(row);
 
 const STATE = schema.oneOfValues(RATCHET_STATES);
 const STRINGS = schema.array(schema.string());
@@ -189,7 +195,7 @@ const CHECK_DATA = schema.object({
 		schema.object({
 			id: schema.string(),
 			baseline: schema.oneOf(schema.integer(), schema.null()),
-			count: schema.integer(),
+			count: schema.oneOf(schema.integer(), schema.null()),
 			state: STATE,
 			where: STRINGS,
 			unsure: STRINGS,
@@ -282,10 +288,7 @@ const raisedEntry = ({
 /** The raise `kept` records, kept for `row`'s count: while it stays above the count
     the raise started from (an older entry without one: at or above its own count);
     else the bare count. */
-const keptRaise = (
-	row: RatchetRow,
-	kept: BaselineEntry | undefined,
-): Written => {
+const keptRaise = (row: WholeRow, kept: BaselineEntry | undefined): Written => {
 	const { count } = row;
 	const reason = kept?.raised_by_reason;
 	if (kept === undefined || reason === undefined) return count;
@@ -297,7 +300,7 @@ const keptRaise = (
 /** What one row is written as: raised now, with the given reason and the count it
     rose from; a raise kept (keptRaise); else the bare count. */
 const entryOf = (
-	row: RatchetRow,
+	row: WholeRow,
 	raise: { readonly ids: ReadonlySet<string>; readonly reason?: string },
 	prev: Baseline,
 ): Written => {
@@ -313,7 +316,7 @@ const entryOf = (
 
 /** The baseline file's text for `rows`, the raised ones with their reason. */
 const baselineText = (
-	rows: readonly RatchetRow[],
+	rows: readonly WholeRow[],
 	raise: { readonly ids: ReadonlySet<string>; readonly reason?: string },
 	prev: Baseline,
 ): string => {
@@ -359,7 +362,10 @@ const update = (
 		ids: raised,
 		...(options.reason === undefined ? {} : { reason: options.reason }),
 	};
-	replaceFile(join(dir, "ratchets.json"), baselineText(rows, raise, prev));
+	replaceFile(
+		join(dir, "ratchets.json"),
+		baselineText(rows.filter(isWhole), raise, prev),
+	);
 	return result(
 		"acceptable",
 		`ratchet: ${BASELINE_PATH} written for ${rows.length} ratchet(s)${raised.size > 0 ? `, raised: ${[...raised].join(", ")}` : ""}.`,

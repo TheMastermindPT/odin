@@ -260,9 +260,9 @@ const uncounted = (
 	id: string,
 	why: string,
 	unsure: readonly string[] = [],
-) => ({
+): RatchetCount => ({
 	id,
-	count: 0,
+	count: null,
 	where: [],
 	unsure,
 	uncounted: why,

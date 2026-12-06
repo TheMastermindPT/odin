@@ -35,17 +35,20 @@ export const BASELINE_PATH = ".odin/ratchets.json";
 const MAX_PLACES = 10;
 const REGEX_PREFIX = "re:";
 
+/** A ratchet counted: its count, and `uncounted` null. */
+type Counted = { readonly count: number; readonly uncounted: null };
+
+/** A ratchet that could not be counted at all (a rule whose language Odin cannot run,
+    ast-grep missing): `count` null, never 0, and `uncounted` saying why. */
+type Uncounted = { readonly count: null; readonly uncounted: string };
+
 export type RatchetCount = {
 	readonly id: string;
-	readonly count: number;
 	/** Up to 10 `file:line` places, in path then line order. */
 	readonly where: readonly string[];
 	/** The paths whose blob could not be counted. */
 	readonly unsure: readonly string[];
-	/** Why the ratchet could not be counted at all (a rule whose language Odin cannot
-	    run, ast-grep missing), or null: then `count` is no answer. */
-	readonly uncounted: string | null;
-};
+} & (Counted | Uncounted);
 
 /** How many times `pattern` occurs in one line. */
 type LineCounter = (line: string) => number;
@@ -235,7 +238,7 @@ export const judge = (count: RatchetCount, baseline: Baseline): RatchetRow => {
 /** The first state whose test holds, in this order. */
 const STATE_RULES: readonly (readonly [
 	RatchetState,
-	(count: RatchetCount, known: number) => boolean,
+	(count: RatchetCount & Counted, known: number) => boolean,
 ])[] = [
 	["failed", (count, known) => count.count > known],
 	["uncertain", (count) => count.unsure.length > 0],

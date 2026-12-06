@@ -8,6 +8,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { policyGate, ratchetGate } from "../src/evidence-gates.ts";
 import { resolveRange } from "../src/evidence-range.ts";
+import { rangeRatchets } from "../src/evidence-ratchets.ts";
 import { cleanupEvidenceFixtures, evidenceRepo } from "./helpers/evidence.ts";
 import { useFakeAstGrep, useNoAstGrep } from "./helpers/fake-ast-grep.ts";
 import { scaled } from "./helpers/timeout.mjs";
@@ -160,6 +161,13 @@ describe("Evidence Card rule ratchets: R1, the rule read at its policy revision"
 				state: "uncertain",
 				why: "not counted: no-evil: unavailable: ast-grep",
 			});
+			expect(rangeRatchets(rangeOf(r))).toEqual([
+				expect.objectContaining({
+					id: "no-evil",
+					count: null,
+					uncounted: "unavailable: ast-grep",
+				}),
+			]);
 		},
 		TIMEOUT,
 	);
