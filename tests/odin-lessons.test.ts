@@ -251,6 +251,23 @@ describe("odin lessons check: case 10, the note and the budget", () => {
 	);
 
 	it(
+		"a lesson folder that names a file has no guidance file: changes-required, never broken (G3)",
+		() => {
+			const r = repoWith({
+				...lessonFiles(LESSON("a", { folder: "src/handlers.ts" })),
+				"src/handlers.ts": "export {};\n",
+			});
+			const { exitCode, env } = lessons(r.dir, "check");
+			expect(exitCode).toBe(1);
+			expect(env.verdict).toBe("changes-required");
+			expect(diagnostics(env)).toContain(
+				"lesson a: no guidance file src/handlers.ts/AGENTS.md for its note",
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"a subfolder guide over 100 non-conditional lines is uncertain and reported",
 		() => {
 			const long = Array.from({ length: 101 }, (_, i) => `line ${i}`).join(

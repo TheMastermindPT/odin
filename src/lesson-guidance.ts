@@ -16,7 +16,8 @@
 //     single owner of fence parsing); tags inside a fence are text, so a doc example
 //     opens no block.
 //   - A link on the way to a guidance file is refused (link-check.mjs); a file that is
-//     not there reads as null, any other read failure throws.
+//     not there (ENOENT, or ENOTDIR when the folder is a file) reads as null, any other
+//     read failure throws.
 //
 // Importable: guidancePathOf, readGuidance, scanGuidance, GUIDANCE_BUDGET.
 
@@ -51,10 +52,14 @@ export const guidancePathOf = (
 		: `${prefix}AGENTS.md`;
 };
 
+/** The read failures that mean "not there": a file where a folder of the path should
+    be is ENOTDIR on POSIX and ENOENT on Windows (link-check.mjs, inject-guidance.mjs). */
+const MISSING = new Set(["ENOENT", "ENOTDIR"]);
+
 /** null for a file that is not there; throws for any other read failure. */
 const missingOrThrow = (path: RepoPath, error: unknown): null => {
 	const code = (error as NodeJS.ErrnoException).code;
-	if (code === "ENOENT") return null;
+	if (MISSING.has(code ?? "")) return null;
 	throw new Error(`${path}: cannot be read (${code ?? error})`);
 };
 
