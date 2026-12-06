@@ -180,6 +180,11 @@ describe("a blob ast-grep would skip is unsure, never counted clean (F3)", () =>
 			blob: LATIN,
 		},
 		{ name: "a Git LFS pointer", path: "src/big.ts", blob: LFS },
+		{
+			name: "a Git LFS pointer with CRLF line ends",
+			path: "src/big.ts",
+			blob: LFS.replaceAll("\n", "\r\n"),
+		},
 	])(
 		"$name",
 		({ path, blob }) => {

@@ -35,7 +35,8 @@ export type FlatExport = {
 };
 
 const IGNORE_TOKEN = Buffer.from("ast-grep-ignore");
-const LFS_POINTER = Buffer.from("version https://git-lfs.github.com/spec/v1\n");
+/** How a Git LFS pointer starts, whatever its line ends (as git-rev.ts reads it). */
+const LFS_POINTER = Buffer.from("version https://git-lfs.github.com/spec/v1");
 const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true });
 const INERT_TOKEN = Buffer.from("odin-no-ignore!");
 
