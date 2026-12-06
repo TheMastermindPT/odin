@@ -8,9 +8,11 @@
 //   changes-required, exit 1   a selftest failed
 //   broken                     a rule file that cannot be used, a test ast-grep could not
 //                              read (exit other than 0 and 4), or one it ran no test for
-//   uncertain                  no rule ratchet configured, or none of them had a test
-//                              that ran: zero tests run is never a pass
-//   acceptable                 at least one passed and none failed
+//   uncertain                  no rule ratchet configured, none of them had a test that
+//                              ran (zero tests run is never a pass), or one passed
+//                              beside a rule that was not run
+//   acceptable                 at least one passed, none failed and none was not run
+//                              (a rule with no selftest file does not downgrade it)
 // A rule with no test file is a `no selftest: <id>` diagnostic; a language Odin cannot
 // run, or ast-grep missing, is a `ratchet <id>: <why>` one.
 //
@@ -196,6 +198,14 @@ const verdictOf = (
 		return {
 			verdict: "uncertain",
 			summary: "ratchet selftest: no selftest ran; nothing was tested.",
+			rows,
+			notes,
+		};
+	const notRunIds = ids("not run");
+	if (notRunIds.length > 0)
+		return {
+			verdict: "uncertain",
+			summary: `ratchet selftest: ${passed.length} passed; not run: ${notRunIds.join(", ")}.`,
 			rows,
 			notes,
 		};

@@ -221,6 +221,25 @@ describe("odin ratchet --selftest: D5 and R3-J, zero tests run is never acceptab
 	);
 
 	it(
+		"F5: one passed and one not run (an unsupported language) is uncertain, never acceptable",
+		() => {
+			useFakeAstGrep({ FAKE_SG_TEST_STDOUT: PASS("no-evil") });
+			const r = repoWith(["no-evil", "other"]);
+			const go = { ...JSON.parse(ruleText("other")), language: "Go" };
+			r.put(".odin/rules/other.yml", JSON.stringify(go));
+			const { exitCode, env } = selftest(r.dir);
+			expect(exitCode).toBe(0);
+			expect(env.verdict).toBe("uncertain");
+			expect(env.summary).toBe("ratchet selftest: 1 passed; not run: other.");
+			expect(env.data.selftests).toEqual([
+				{ id: "no-evil", result: "passed" },
+				{ id: "other", result: "not run" },
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"no rule ratchet configured: uncertain, never acceptable",
 		() => {
 			useFakeAstGrep();
