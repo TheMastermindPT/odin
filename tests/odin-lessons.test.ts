@@ -568,9 +568,10 @@ describe("odin lessons: path safety", () => {
 	);
 
 	it(
-		"a linked .odin/lessons folder is broken for check and list",
+		"a linked .odin/lessons folder is broken for check and list (G11)",
 		(ctx) => {
-			const r = repoWith({ "real/a.md": lessonText(LESSON("a")) });
+			// The target holds no lesson file, so only the folder-level check sees it.
+			const r = repoWith({ "real/notes.txt": "x\n" });
 			link(ctx, join(r.dir, "real"), join(r.dir, ".odin", "lessons"));
 			for (const sub of ["check", "list"]) {
 				const { exitCode, env } = lessons(r.dir, sub);
