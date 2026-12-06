@@ -70,6 +70,21 @@ describe("parseLessonFile: a well-formed lesson", () => {
 	});
 });
 
+describe("parseLessonFile: D6 counts days, not calendar years (G8)", () => {
+	const leap = { created: "2027-12-06" };
+	it("across 2028-02-29, 2028-12-05 is 365 days: accepted", () => {
+		expect(read({ ...FIELDS, ...leap, expires: "2028-12-05" }).expires).toBe(
+			"2028-12-05",
+		);
+	});
+
+	it("across 2028-02-29, 2028-12-06 is 366 days: refused", () => {
+		expect(errorOf({ ...leap, expires: "2028-12-06" })).toBe(
+			`${PATH}: expires 2028-12-06 is more than 365 days after created 2027-12-06`,
+		);
+	});
+});
+
 describe("parseLessonFile: case 9, a malformed lesson is refused", () => {
 	it.each([
 		["a missing expires", { expires: undefined }, "missing field expires"],
