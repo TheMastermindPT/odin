@@ -411,15 +411,18 @@ const ratchetOutcome = (row: RatchetRow): Outcome => {
 
 /** The ratchets gate, or null when neither end of the range configures any: each
     ratchet counted at the range head and judged by the merge-base's policy, what the
-    range changed in that policy a finding of its own (evidence-ratchets.ts). */
-export const ratchetGate = (range: Range): Gate | null => {
+    range changed in that policy a finding of its own (evidence-ratchets.ts). The
+    count's notes (a slow rule run) follow the count in the detail. The rule run is
+    timed by `now` when given. */
+export const ratchetGate = (range: Range, now?: () => number): Gate | null => {
 	try {
-		const rows = rangeRatchets(range);
-		if (rows === null) return null;
+		const counted = rangeRatchets(range, now);
+		if (counted === null) return null;
+		const { rows, notes } = counted;
 		return gateOf(
 			"ratchets",
 			worstOf(rows.map(ratchetOutcome), PASSED),
-			`${rows.length} ratchet(s)`,
+			[`${rows.length} ratchet(s)`, ...notes].join("; "),
 		);
 	} catch (error) {
 		return gateOf("ratchets", outcome("broken", messageOf(error)));

@@ -85,9 +85,17 @@ export type Row = {
 	readonly uncounted: string | null;
 };
 
-/** `odin ratchet ...args` in-process; the envelope must match the schema. */
-export const ratchet = (cwd: string, args: readonly string[] = []) => {
-	const out = runCli(["ratchet", ...args], { cwd });
+/** `odin ratchet ...args` in-process, on the clock `now` when given; the envelope must
+    match the schema. */
+export const ratchet = (
+	cwd: string,
+	args: readonly string[] = [],
+	now?: () => number,
+) => {
+	const out = runCli(["ratchet", ...args], {
+		cwd,
+		...(now === undefined ? {} : { now }),
+	});
 	const env = JSON.parse(out.text);
 	expect(validate(env, envelopeSchema(ratchetCommand))).toEqual([]);
 	return { exitCode: out.exitCode, env };
@@ -95,3 +103,14 @@ export const ratchet = (cwd: string, args: readonly string[] = []) => {
 
 export const rowOf = (env: { data: { ratchets: Row[] } }, id: string) =>
 	env.data.ratchets.find((row) => row.id === id);
+
+/** A clock whose every reading is 6000 ms after the last: each ast-grep run is slow. */
+export const slowClock = (): (() => number) => {
+	let at = 0;
+	return () => {
+		at += 6000;
+		return at;
+	};
+};
+
+export const SLOW_NOTE = "slow: ast-grep took 6000 ms for 1 rule(s)";

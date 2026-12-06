@@ -46,9 +46,13 @@ const entryOf = (ends: Ends): BaselineEntry | undefined => {
 	return raisedBy(ends)?.raised_by_reason !== undefined ? ends.head : ends.base;
 };
 
-/** The range's ratchets, each counted at head and judged by the merge-base's policy;
-    null when neither end configures any. */
-export const rangeRatchets = (range: Range): RatchetRow[] | null => {
+/** The range's ratchets, each counted at head and judged by the merge-base's policy,
+    with the count's notes, the rule run timed by `now` when given; null when neither
+    end configures any. */
+export const rangeRatchets = (
+	range: Range,
+	now?: () => number,
+): { readonly rows: RatchetRow[]; readonly notes: string[] } | null => {
 	const base = policyAt(range.root, range.mergeBase);
 	const head = policyAt(range.root, range.head);
 	if (base.ratchets.length === 0 && head.ratchets.length === 0) return null;
@@ -69,9 +73,13 @@ export const rangeRatchets = (range: Range): RatchetRow[] | null => {
 	const ruleRev = (entry: { readonly id: string }) =>
 		known.has(entry.id) ? range.mergeBase : range.head;
 	return ratchetRows(
-		{ root: range.root, rev: range.head },
+		{
+			root: range.root,
+			rev: range.head,
+			...(now === undefined ? {} : { now }),
+		},
 		[...base.ratchets, ...added],
 		judged,
 		ruleRev,
-	).rows;
+	);
 };

@@ -372,22 +372,26 @@ export const countRuleRatchets = (
 
 /** Every ratchet in `ratchets` counted at `rev`, in order: a pattern by text search
     (ratchet-count.ts), a rule by ast-grep with its rule file read at `ruleRev(entry)`
-    (`rev` when not given). */
+    (`rev` when not given), timed by `deps.now`. */
 export const countAllRatchets = (
 	repo: GitRepo,
 	rev: string | null,
 	ratchets: readonly RatchetEntry[],
 	ruleRev: (entry: RuleRatchetEntry) => string | null = () => rev,
+	deps: RuleDeps = DEFAULT_DEPS,
 ): Counted => {
 	const patterns = ratchets.flatMap((r) => ("pattern" in r ? [r] : []));
 	const rules = ratchets.flatMap((r) => ("rule" in r ? [r] : []));
 	const ruled =
 		rules.length > 0
-			? countRuleRatchets({
-					repo,
-					rev,
-					jobs: rules.map((entry) => ({ entry, ruleRev: ruleRev(entry) })),
-				})
+			? countRuleRatchets(
+					{
+						repo,
+						rev,
+						jobs: rules.map((entry) => ({ entry, ruleRev: ruleRev(entry) })),
+					},
+					deps,
+				)
 			: { counts: [], notes: [] };
 	const all = [...countRatchets(repo, rev, patterns), ...ruled.counts];
 	const counts = ratchets.map(

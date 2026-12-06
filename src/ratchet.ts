@@ -43,6 +43,7 @@ import { parseCall, requirePositionals } from "./args.ts";
 import {
 	type Command,
 	type CommandResult,
+	type Context,
 	schema,
 	UsageError,
 } from "./contract.ts";
@@ -137,10 +138,18 @@ export const baselineAt = (root: string, rev: string): Baseline => {
 	return text === undefined ? new Map() : parseBaseline(text);
 };
 
+/** Where ratchets are counted: the repository, the revision (null: an unborn HEAD),
+    and the clock the rule run is timed by (performance.now when left out). */
+export type CountAt = {
+	readonly root: string;
+	readonly rev: string | null;
+	readonly now?: () => number;
+};
+
 /** Each configured ratchet judged at `rev` against `baseline`, with the count's
     notes; a rule file is read at `ruleRev(entry)`, `rev` when not given. */
 export const ratchetRows = (
-	{ root, rev }: { readonly root: string; readonly rev: string | null },
+	{ root, rev, now }: CountAt,
 	ratchets: readonly RatchetEntry[],
 	baseline: Baseline,
 	ruleRev?: (entry: RuleRatchetEntry) => string | null,
@@ -150,6 +159,7 @@ export const ratchetRows = (
 		rev,
 		ratchets,
 		ruleRev,
+		...(now === undefined ? [] : [{ now }]),
 	);
 	return { rows: counts.map((count) => judge(count, baseline)), notes };
 };
@@ -324,12 +334,17 @@ const baselineText = (
 	return `${JSON.stringify(Object.fromEntries(entries), null, "\t")}\n`;
 };
 
+/** What --update writes from: the judged rows, the baseline before, and the count's
+    notes (each outcome names them). */
+type Judged = {
+	readonly rows: readonly RatchetRow[];
+	readonly prev: Baseline;
+	readonly notes: readonly string[];
+};
+
 const update = (
 	root: string,
-	{
-		rows,
-		prev,
-	}: { readonly rows: readonly RatchetRow[]; readonly prev: Baseline },
+	{ rows, prev, notes }: Judged,
 	options: Options,
 ): CommandResult => {
 	const unknown = options.allow.filter((id) => !rows.some((r) => r.id === id));
@@ -344,7 +359,7 @@ const update = (
 			"uncertain",
 			`ratchet: not updated: ${unsure.map((row) => row.id).join(", ")} could not be fully counted.`,
 			data,
-			unsureNotes(rows),
+			[...unsureNotes(rows), ...notes],
 		);
 	const up = ofState(rows, "failed");
 	const refused = up.filter((row) => !options.allow.includes(row.id));
@@ -353,7 +368,7 @@ const update = (
 			"changes-required",
 			`ratchet: not updated: ${refused.map((row) => rose(row)).join("; ")} rose; pass ${refused.map((row) => `--allow-increase ${row.id}`).join(" ")} --reason <why> to raise it.`,
 			data,
-			[],
+			[...notes],
 		);
 	mkdirSync(join(root, ".odin"), { recursive: true });
 	const dir = odinDirOf(root, "odin ratchet", BASELINE_PATH);
@@ -370,7 +385,7 @@ const update = (
 		"acceptable",
 		`ratchet: ${BASELINE_PATH} written for ${rows.length} ratchet(s)${raised.size > 0 ? `, raised: ${[...raised].join(", ")}` : ""}.`,
 		{ updated: true, ratchets: rows },
-		ignoredNote(root),
+		[...ignoredNote(root), ...notes],
 	);
 };
 
@@ -396,16 +411,20 @@ const selftest = (
 	return result(verdict, summary, { selftests: rows }, notes);
 };
 
-const run = (args: readonly string[], cwd: string): CommandResult => {
+const run = (args: readonly string[], { cwd, now }: Context): CommandResult => {
 	const options = parse(args);
 	const root = gitTop(cwd);
 	const { ratchets } = loadOdinConfig(root);
 	if (options.selftest) return selftest(root, ratchets);
 	const rev = headIsBorn({ top: root }) ? "HEAD" : null;
 	const prev = readBaseline(root);
-	const { rows, notes } = ratchetRows({ root, rev }, ratchets, prev);
+	const { rows, notes } = ratchetRows(
+		{ root, rev, ...(now === undefined ? {} : { now }) },
+		ratchets,
+		prev,
+	);
 	return options.update
-		? update(root, { rows, prev }, options)
+		? update(root, { rows, prev, notes }, options)
 		: check(rows, notes);
 };
 
@@ -416,5 +435,5 @@ export const ratchetCommand: Command = {
 	usage: USAGE,
 	judges: true,
 	dataSchema: DATA_SCHEMA,
-	run: (args, { cwd }) => run(args, cwd),
+	run,
 };

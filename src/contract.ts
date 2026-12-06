@@ -55,7 +55,11 @@ export type Envelope = {
 
 export type JsonSchema = { readonly [keyword: string]: unknown };
 
-export type Context = { readonly cwd: string };
+export type Context = {
+	readonly cwd: string;
+	/** A millisecond clock, performance.now when left out: a seam for tests. */
+	readonly now?: () => number;
+};
 
 export interface Command {
 	readonly name: string;

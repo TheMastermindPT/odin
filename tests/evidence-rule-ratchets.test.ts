@@ -11,6 +11,7 @@ import { resolveRange } from "../src/evidence-range.ts";
 import { rangeRatchets } from "../src/evidence-ratchets.ts";
 import { cleanupEvidenceFixtures, evidenceRepo } from "./helpers/evidence.ts";
 import { useFakeAstGrep, useNoAstGrep } from "./helpers/fake-ast-grep.ts";
+import { SLOW_NOTE, slowClock } from "./helpers/rule-ratchet.ts";
 import { scaled } from "./helpers/timeout.mjs";
 
 const TIMEOUT = scaled(60_000);
@@ -175,6 +176,20 @@ describe("Evidence Card rule ratchets: R1, the rule read at its policy revision"
 	);
 
 	it(
+		"F12: a slow ast-grep run is named in the ratchets gate's detail on the card",
+		() => {
+			useFakeAstGrep();
+			const r = ruleRepo();
+			r.commit("feat: code\n", { "src/c.ts": "ok()\n" });
+			expect(ratchetGate(rangeOf(r), slowClock())).toMatchObject({
+				state: "passed",
+				detail: `1 ratchet(s); ${SLOW_NOTE}`,
+			});
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"with ast-grep missing a rule ratchet is uncertain on the card, naming why",
 		() => {
 			const r = ruleRepo();
@@ -184,7 +199,7 @@ describe("Evidence Card rule ratchets: R1, the rule read at its policy revision"
 				state: "uncertain",
 				why: "not counted: no-evil: unavailable: ast-grep",
 			});
-			expect(rangeRatchets(rangeOf(r))).toEqual([
+			expect(rangeRatchets(rangeOf(r))?.rows).toEqual([
 				expect.objectContaining({
 					id: "no-evil",
 					count: null,

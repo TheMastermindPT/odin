@@ -24,6 +24,8 @@ import {
 	rowOf,
 	ruleEntry,
 	ruleText,
+	SLOW_NOTE,
+	slowClock,
 } from "./helpers/rule-ratchet.ts";
 import { scaled } from "./helpers/timeout.mjs";
 
@@ -501,6 +503,54 @@ describe("odin ratchet rule entries: case 7, the baseline only goes down", () =>
 			const { env } = ratchet(r.dir);
 			expect(rowOf(env, "notes")).toMatchObject({ count: 1, uncounted: null });
 			expect(rowOf(env, "no-evil")?.count).toBe(4);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("odin ratchet: D4, the slow note reaches every outcome (F12)", () => {
+	it(
+		"the check names it among its diagnostics",
+		() => {
+			useFakeAstGrep();
+			const r = repoWith([ruleEntry("no-evil")]);
+			r.baseline({ "no-evil": 4 });
+			const { exitCode, env } = ratchet(r.dir, [], slowClock());
+			expect(exitCode).toBe(0);
+			expect(env.verdict).toBe("acceptable");
+			expect(env.diagnostics).toContain(SLOW_NOTE);
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		{ name: "written", baseline: 4, verdict: "acceptable" },
+		{ name: "refused for a rise", baseline: 3, verdict: "changes-required" },
+	])(
+		"--update names it too, $name",
+		({ baseline, verdict }) => {
+			useFakeAstGrep();
+			const r = repoWith([ruleEntry("no-evil")]);
+			r.baseline({ "no-evil": baseline });
+			const { env } = ratchet(r.dir, ["--update"], slowClock());
+			expect(env.verdict).toBe(verdict);
+			expect(env.diagnostics).toContain(SLOW_NOTE);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"--update names it when it cannot write, too",
+		() => {
+			useFakeAstGrep();
+			const r = repoWith([ruleEntry("no-evil")], {
+				...FILES,
+				"src/bin.ts": "evil(9)\u0000\n",
+			});
+			r.baseline({ "no-evil": 4 });
+			const { env } = ratchet(r.dir, ["--update"], slowClock());
+			expect(env.verdict).toBe("uncertain");
+			expect(env.diagnostics).toContain(SLOW_NOTE);
 		},
 		TIMEOUT,
 	);
