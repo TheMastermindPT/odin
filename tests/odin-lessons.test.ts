@@ -559,6 +559,35 @@ describe("odin lessons: path safety", () => {
 	);
 });
 
+describe("odin lessons: unreadable inputs (G6)", () => {
+	it.each(["check", "list"])(
+		"%s: a folder named like a lesson file is broken, cannot be read (EISDIR)",
+		(sub) => {
+			const r = repoWith({});
+			mkdirSync(join(r.dir, ".odin", "lessons", "a.md"), { recursive: true });
+			const { exitCode, env } = lessons(r.dir, sub);
+			expect(exitCode).toBe(2);
+			expect(env.verdict).toBe("broken");
+			expect(env.summary).toContain(
+				".odin/lessons/a.md: cannot be read (EISDIR)",
+			);
+		},
+		TIMEOUT,
+	);
+
+	it.each(["check", "list"])(
+		"%s: a .odin/lessons that is a regular file is broken, is not a folder",
+		(sub) => {
+			const r = repoWith({ ".odin/lessons": "not a folder\n" });
+			const { exitCode, env } = lessons(r.dir, sub);
+			expect(exitCode).toBe(2);
+			expect(env.verdict).toBe("broken");
+			expect(env.summary).toContain(".odin/lessons is not a folder");
+		},
+		TIMEOUT,
+	);
+});
+
 describe("odin lessons list", () => {
 	it(
 		"lists every lesson as JSON, sorted by id",
