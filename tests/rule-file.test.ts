@@ -9,7 +9,6 @@
 import { describe, expect, it } from "vitest";
 import {
 	compiledRule,
-	globLiteral,
 	parseRuleFile,
 	UNSUPPORTED_NOTE,
 } from "../src/rule-file.ts";
@@ -278,18 +277,15 @@ describe("parseRuleFile: R3-J, JSON only and a closed shape", () => {
 });
 
 describe("compiledRule: the copy ast-grep runs", () => {
-	it("scopes the rule to exact files and ignores, every glob character made literal", () => {
+	it("scopes the rule to exactly the flat names it is given, files and ignores", () => {
 		const rule = read(RULE);
 		const copy = JSON.parse(
-			compiledRule(rule, {
-				files: ["src/a[1].ts", "src/b.ts"],
-				ignores: ["src/b.ts"],
-			}),
+			compiledRule(rule, { files: ["f0.ts", "f1.ts"], ignores: ["f1.ts"] }),
 		);
 		expect(copy).toMatchObject({
 			...RULE,
-			files: ["src/a[[]1[]].ts", "src/b.ts"],
-			ignores: ["src/b.ts"],
+			files: ["f0.ts", "f1.ts"],
+			ignores: ["f1.ts"],
 		});
 	});
 
@@ -305,12 +301,5 @@ describe("compiledRule: the copy ast-grep runs", () => {
 		const copy = JSON.parse(compiledRule(read(RULE)));
 		expect(copy).not.toHaveProperty("files");
 		expect(copy).not.toHaveProperty("ignores");
-	});
-
-	it.each([
-		["a*b?.ts", "a[*]b[?].ts"],
-		["{x}/[y]!.ts", "[{]x[}]/[[]y[]]!.ts"],
-	])("globLiteral(%j) is %j", (path, glob) => {
-		expect(globLiteral(path)).toBe(glob);
 	});
 });

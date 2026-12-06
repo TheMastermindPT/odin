@@ -14,9 +14,10 @@
 // null and the ratchet is uncertain (UNSUPPORTED_NOTE), never counted.
 //
 // `compiledRule` writes the copy ast-grep runs: the file as read, scoped to an exact list
-// of files and ignores (each path made a literal glob), or unscoped for a selftest.
+// of flat export names (`f<n>.<ext>`, no glob character) and ignores, or unscoped for a
+// selftest.
 //
-// Importable: parseRuleFile, compiledRule, globLiteral, UNSUPPORTED_NOTE, and RuleFile.
+// Importable: parseRuleFile, compiledRule, UNSUPPORTED_NOTE, and RuleFile.
 
 import { isGlob } from "../skills/_shared/odin-config.mjs";
 
@@ -304,10 +305,6 @@ export const parseRuleFile = (
 	}
 };
 
-/** `path` as a glob that matches only itself: every glob character in a class. */
-export const globLiteral = (path: string): string =>
-	path.replace(/[*?[\]{}]/g, (c) => `[${c}]`);
-
 /** A file list that matches no file Odin ever exports: it has no extension. */
 const NO_FILE = "[.]odin-no-file";
 
@@ -321,11 +318,6 @@ export const compiledRule = (
 	},
 ): string => {
 	if (scope === undefined) return JSON.stringify(rule.body);
-	const files =
-		scope.files.length > 0 ? scope.files.map(globLiteral) : [NO_FILE];
-	return JSON.stringify({
-		...rule.body,
-		files,
-		ignores: scope.ignores.map(globLiteral),
-	});
+	const files = scope.files.length > 0 ? scope.files : [NO_FILE];
+	return JSON.stringify({ ...rule.body, files, ignores: scope.ignores });
 };

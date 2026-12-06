@@ -11,17 +11,20 @@
 // it is not installed.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { spawnToolSync } from "../skills/_shared/spawn-tool.mjs";
-import { runCli } from "../src/cli.ts";
-import { envelopeSchema } from "../src/contract.ts";
-import { ratchetCommand } from "../src/ratchet.ts";
 import { countRuleRatchets } from "../src/ratchet-rules.ts";
-import { cleanupEvidenceFixtures, evidenceRepo } from "./helpers/evidence.ts";
+import { cleanupEvidenceFixtures } from "./helpers/evidence.ts";
 import { useFakeAstGrep, useNoAstGrep } from "./helpers/fake-ast-grep.ts";
-import { validate } from "./helpers/json-schema.ts";
+import {
+	FILES,
+	REAL_AST_GREP,
+	ratchet,
+	repoWith,
+	rowOf,
+	ruleEntry,
+	ruleText,
+} from "./helpers/rule-ratchet.ts";
 import { scaled } from "./helpers/timeout.mjs";
 
 const TIMEOUT = scaled(60_000);
@@ -30,86 +33,6 @@ afterEach(() => {
 	vi.unstubAllEnvs();
 	cleanupEvidenceFixtures();
 });
-
-const HEADER = {
-	why: "eval runs text",
-	source: "4f2a9c1",
-	created: "2026-12-06",
-};
-
-/** The text of a rule file `id` matching `pattern` in `language`. */
-const ruleText = (
-	id: string,
-	pattern = "evil($A)",
-	extra: Record<string, unknown> = {},
-	odin: Record<string, unknown> = {},
-) =>
-	`${JSON.stringify(
-		{
-			id,
-			language: "TypeScript",
-			rule: { pattern },
-			metadata: { odin: { ...HEADER, ...odin } },
-			...extra,
-		},
-		null,
-		2,
-	)}\n`;
-
-const ruleEntry = (id: string, paths?: readonly string[]) => ({
-	id,
-	rule: `.odin/rules/${id}.yml`,
-	...(paths === undefined ? {} : { paths }),
-});
-
-const FILES = {
-	"src/a.ts": "evil(1); evil(2)\nok()\n",
-	"src/b.ts": "// note\nevil(3)\n",
-	"src/c.js": "evil(4)\n",
-	"lib/d.ts": "evil(5)\n",
-};
-
-/** A repository whose HEAD commits `files`, the rule entries and their rule files. */
-const repoWith = (
-	ratchets: readonly object[],
-	files: Record<string, string> = FILES,
-	rules: Record<string, string> = { "no-evil": ruleText("no-evil") },
-) => {
-	const r = evidenceRepo();
-	const ruleFiles = Object.fromEntries(
-		Object.entries(rules).map(([id, text]) => [`.odin/rules/${id}.yml`, text]),
-	);
-	r.commit("feat: code\n", {
-		...files,
-		...ruleFiles,
-		".odin/config.json": JSON.stringify({ version: 1, ratchets }),
-	});
-	const baseline = (value: object) =>
-		r.put(".odin/ratchets.json", `${JSON.stringify(value)}\n`);
-	const readBaseline = () =>
-		JSON.parse(readFileSync(join(r.dir, ".odin", "ratchets.json"), "utf-8"));
-	return { ...r, baseline, readBaseline };
-};
-
-type Row = {
-	readonly id: string;
-	readonly baseline: number | null;
-	readonly count: number;
-	readonly state: string;
-	readonly where: readonly string[];
-	readonly unsure: readonly string[];
-	readonly uncounted: string | null;
-};
-
-const ratchet = (cwd: string, args: readonly string[] = []) => {
-	const out = runCli(["ratchet", ...args], { cwd });
-	const env = JSON.parse(out.text);
-	expect(validate(env, envelopeSchema(ratchetCommand))).toEqual([]);
-	return { exitCode: out.exitCode, env };
-};
-
-const rowOf = (env: { data: { ratchets: Row[] } }, id: string) =>
-	env.data.ratchets.find((row) => row.id === id);
 
 const scans = (calls: ReturnType<ReturnType<typeof useFakeAstGrep>["calls"]>) =>
 	calls.filter((call) => call.args[0] === "scan");
@@ -155,7 +78,7 @@ describe("odin ratchet rule entries: counting", () => {
 			const { env } = ratchet(r.dir);
 			expect(rowOf(env, "no-evil")?.count).toBe(4);
 			const [scan] = scans(calls());
-			expect(scan?.files["src/a.ts"]).toBe(FILES["src/a.ts"]);
+			expect(Object.values(scan?.files ?? {})).toContain(FILES["src/a.ts"]);
 		},
 		TIMEOUT,
 	);
@@ -308,7 +231,7 @@ describe("odin ratchet rule entries: suppressions (case 5, R2)", () => {
 			const r = repoWith([ruleEntry("no-evil")], { "src/a.ts": source });
 			const { env } = ratchet(r.dir);
 			expect(rowOf(env, "no-evil")?.count).toBe(1);
-			const exported = calls()[0]?.files["src/a.ts"] ?? "";
+			const exported = calls()[0]?.files["f0.ts"] ?? "";
 			expect(exported).toBe("// odin-no-ignore!\nevil(1)\n");
 			expect(exported).toHaveLength(source.length);
 		},
@@ -331,7 +254,8 @@ describe("odin ratchet rule entries: suppressions (case 5, R2)", () => {
 			});
 			const { env } = ratchet(r.dir);
 			expect(rowOf(env, "no-evil")?.count).toBe(3);
-			expect(calls()[0]?.rules[0]).toMatchObject({ ignores: ["lib/d.ts"] });
+			// git lists lib/d.ts first, so it is exported as f0.ts
+			expect(calls()[0]?.rules[0]).toMatchObject({ ignores: ["f0.ts"] });
 		},
 		TIMEOUT,
 	);
@@ -591,10 +515,7 @@ describe("countRuleRatchets: D4, slow is a diagnostic, never a failure", () => {
 });
 
 // The real ast-grep, when it is installed: what the fake stands in for.
-const realAstGrep = (() => {
-	const run = spawnToolSync("ast-grep", ["--version"], { encoding: "utf-8" });
-	return run.status === 0 && /ast-grep/i.test(run.stdout);
-})();
+const realAstGrep = REAL_AST_GREP;
 
 describe("odin ratchet rule entries: the real ast-grep", () => {
 	it.skipIf(!realAstGrep)(

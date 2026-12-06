@@ -567,18 +567,31 @@ const rejectTooManyRules = (ratchets) => {
 		);
 };
 
-/** The checked `ratchets` list, each id once; empty when left out. */
-const ratchetsOf = (list) => {
-	if (!Array.isArray(list))
-		throw new OdinConfigError('"ratchets" must be a list');
-	const ratchets = list.map(ratchetOf);
+/** Throws when an id repeats another, exactly or in all but case (a rule's temp copy
+    and a case-folding file system would not tell them apart). */
+const rejectRepeatedIds = (ratchets) => {
 	ratchets.forEach(({ id }, i) => {
 		const first = ratchets.findIndex((r) => r.id === id);
 		if (first < i)
 			throw new OdinConfigError(
 				`ratchets[${i}].id ${JSON.stringify(id)} repeats ratchets[${first}].id${RATCHET_EXAMPLE}`,
 			);
+		const folded = ratchets.findIndex(
+			(r) => r.id.toLowerCase() === id.toLowerCase(),
+		);
+		if (folded < i)
+			throw new OdinConfigError(
+				`ratchets[${i}].id ${JSON.stringify(id)} repeats ratchets[${folded}].id ${JSON.stringify(ratchets[folded].id)} in all but case`,
+			);
 	});
+};
+
+/** The checked `ratchets` list, each id once; empty when left out. */
+const ratchetsOf = (list) => {
+	if (!Array.isArray(list))
+		throw new OdinConfigError('"ratchets" must be a list');
+	const ratchets = list.map(ratchetOf);
+	rejectRepeatedIds(ratchets);
 	rejectTooManyRules(ratchets);
 	return ratchets;
 };

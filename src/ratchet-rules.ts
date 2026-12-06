@@ -4,15 +4,15 @@
 //     ratchet`, the merge-base or the head in the Evidence Card. One not committed
 //     there, a link, or a file rule-file.ts rejects throws (broken);
 //   - the blobs committed at `rev` that a rule's language and paths match are exported
-//     into a temp folder (TEMP_PREFIX.rules), every `ast-grep-ignore` turned into the
-//     same-length inert `odin-no-ignore!`, so lines and columns stay put (R2). A link,
-//     a binary blob, one over MAX_BLOB_BYTES, one git cannot read, one the file system
-//     cannot write, and two paths that differ only in case where the file system cannot
-//     tell them apart are named in `unsure`, never counted clean;
+//     flat into a temp folder (TEMP_PREFIX.rules) by rule-export.ts: each as
+//     `f<n>.<ext>`, with an index back to its git path, so every git path survives.
+//     What it cannot write (a link, a `.` or `..` part, binary, too large, unreadable)
+//     is named in `unsure`, never counted clean;
 //   - every runnable rule runs in ONE `ast-grep scan -c <tmp>/sgconfig.yml
-//     --json=compact .` (ast-grep-run.ts), each rule's copy scoped to an exact list of
-//     its exported files, its `metadata.odin.allow` paths compiled into `ignores`. Only
-//     hits on those files, not allowed, are counted, read by Odin's own globs. The
+//     --json=compact .` (ast-grep-run.ts), each rule's copy `r<n>.yml` scoped to the
+//     exact flat names of its files, its `metadata.odin.allow` files in `ignores`. A hit
+//     on a file Odin did not export, for a rule Odin did not write, or on a file outside
+//     the rule's own is broken, never dropped; only an allowed file is left out. The
 //     folder is removed in `finally`;
 //   - a rule in a language Odin cannot run, and every rule when ast-grep is missing, is
 //     `uncounted` (uncertain), never 0 hits; a failed run or output Odin cannot read
@@ -25,8 +25,7 @@
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { looksBinary } from "../skills/_shared/lane.mjs";
+import { join } from "node:path";
 import {
 	matchesGlob,
 	type RatchetEntry,
@@ -36,20 +35,14 @@ import { TEMP_PREFIX } from "../skills/_shared/odin-temp.mjs";
 import { firstLine, runAstGrep } from "./ast-grep-run.ts";
 import { fileAt } from "./git-rev.ts";
 import { countRatchets, type RatchetCount } from "./ratchet-count.ts";
+import { exportFlat, extOf, type FlatExport } from "./rule-export.ts";
 import {
 	compiledRule,
 	parseRuleFile,
 	type RuleFile,
 	UNSUPPORTED_NOTE,
 } from "./rule-file.ts";
-import {
-	blobSizes,
-	type GitRepo,
-	MAX_BLOB_BYTES,
-	readBlobs,
-	type Target,
-	treeTargets,
-} from "./scan-git.ts";
+import { type GitRepo, treeTargets } from "./scan-git.ts";
 
 /** One rule entry and the revision its rule file is read at (null: none). */
 type RuleJob = {
@@ -74,8 +67,6 @@ export type Counted = {
 const MAX_PLACES = 10;
 const SLOW_MS = 5000;
 const UNAVAILABLE = "unavailable: ast-grep";
-const IGNORE_TOKEN = Buffer.from("ast-grep-ignore");
-const INERT_TOKEN = Buffer.from("odin-no-ignore!");
 const NO_IGNORE = [
 	"hidden",
 	"dot",
@@ -84,13 +75,11 @@ const NO_IGNORE = [
 	"parent",
 	"vcs",
 ].flatMap((kind) => ["--no-ignore", kind]);
-const FOLDS_CASE =
-	process.platform === "win32" || process.platform === "darwin";
-
 /** One rule file read for its entry. */
 type Loaded = { readonly entry: RuleRatchetEntry; readonly file: RuleFile };
 
-/** A loaded rule whose language Odin runs, with the files it scans. */
+/** A loaded rule whose language Odin runs, with the flat names it scans and the git
+    paths it could not. */
 type Scoped = Loaded & {
 	readonly files: ReadonlySet<string>;
 	readonly ignores: ReadonlySet<string>;
@@ -111,108 +100,33 @@ const loadRule = (repo: GitRepo, { entry, ruleRev }: RuleJob): Loaded => {
 
 /** True when the loaded rule reads the root-relative `path`. */
 const wants = ({ entry, file }: Loaded, path: string): boolean => {
-	const ext = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
+	const ext = extOf(path);
 	return (
-		path.includes(".") &&
+		ext !== null &&
 		(file.language?.exts.includes(ext) ?? false) &&
 		entry.paths.some((glob) => matchesGlob(glob, path))
 	);
 };
 
-// ---- the export ---------------------------------------------------------------
-
-/** `bytes` with every `ast-grep-ignore` overwritten by the same-length inert token. */
-const neutralized = (bytes: Buffer): Buffer => {
-	const out = Buffer.from(bytes);
-	for (
-		let at = out.indexOf(IGNORE_TOKEN);
-		at >= 0;
-		at = out.indexOf(IGNORE_TOKEN, at)
-	)
-		INERT_TOKEN.copy(out, at);
-	return out;
-};
-
-/** What the export wrote, and what it could not. */
-type Exported = {
-	readonly written: ReadonlySet<string>;
-	readonly unsure: ReadonlySet<string>;
-};
-
-/** The bytes of each target that can be read whole, by path; a link has none. */
-const readTargets = (repo: GitRepo, targets: readonly Target[]) => {
-	const blobs = targets.filter((t) => !t.link);
-	const sizes = blobSizes(
-		repo,
-		blobs.map((t) => t.oid),
-	);
-	const fits = blobs.flatMap((t) => {
-		const size = sizes.get(t.oid);
-		return size != null && size <= MAX_BLOB_BYTES ? [{ oid: t.oid, size }] : [];
-	});
-	const bytes = readBlobs(repo, fits);
-	return (t: Target): Buffer | null =>
-		t.link ? null : (bytes.get(t.oid) ?? null);
-};
-
-/** The paths of `targets` another one clashes with when case does not count. */
-const caseClashes = (targets: readonly Target[]): Set<string> => {
-	if (!FOLDS_CASE) return new Set();
-	const seen = new Map<string, string[]>();
-	for (const { path } of targets) {
-		const key = path.toLowerCase();
-		seen.set(key, [...(seen.get(key) ?? []), path]);
-	}
-	return new Set([...seen.values()].filter((p) => p.length > 1).flat());
-};
-
-/** Writes `bytes` at the root-relative `path` under `tree`; false when it cannot. */
-const writeTo = (tree: string, path: string, bytes: Buffer): boolean => {
-	try {
-		const file = join(tree, ...path.split("/"));
-		mkdirSync(dirname(file), { recursive: true });
-		writeFileSync(file, neutralized(bytes));
-		return true;
-	} catch {
-		return false;
-	}
-};
-
-const exportTargets = (
-	repo: GitRepo,
-	targets: readonly Target[],
-	tree: string,
-): Exported => {
-	const bytesOf = readTargets(repo, targets);
-	const clashes = caseClashes(targets);
-	const written = new Set<string>();
-	const unsure = new Set<string>();
-	for (const target of targets) {
-		const bytes = clashes.has(target.path) ? null : bytesOf(target);
-		const ok =
-			bytes !== null &&
-			!looksBinary(bytes) &&
-			writeTo(tree, target.path, bytes);
-		(ok ? written : unsure).add(target.path);
-	}
-	return { written, unsure };
-};
-
-// ---- the run ------------------------------------------------------------------
-
 const scopeOf = (
 	rule: Loaded,
 	paths: readonly string[],
-	exported: Exported,
+	exported: FlatExport,
 ): Scoped => {
 	const mine = paths.filter((path) => wants(rule, path));
-	const files = mine.filter((path) => exported.written.has(path));
 	const allowed = (path: string) =>
 		rule.file.allow.some(({ path: glob }) => matchesGlob(glob, path));
+	const flat = (keep: (path: string) => boolean) =>
+		new Set(
+			mine.flatMap((path) => {
+				const name = exported.flatOf.get(path);
+				return name !== undefined && keep(path) ? [name] : [];
+			}),
+		);
 	return {
 		...rule,
-		files: new Set(files),
-		ignores: new Set(files.filter(allowed)),
+		files: flat(() => true),
+		ignores: flat(allowed),
 		unsure: mine.filter((path) => exported.unsure.has(path)),
 	};
 };
@@ -220,9 +134,9 @@ const scopeOf = (
 /** Writes the sgconfig and each rule's scoped copy; returns the sgconfig's path. */
 const writeConfig = (dir: string, rules: readonly Scoped[]): string => {
 	mkdirSync(join(dir, "rules"), { recursive: true });
-	for (const rule of rules)
+	for (const [n, rule] of rules.entries())
 		writeFileSync(
-			join(dir, "rules", `${rule.entry.id}.yml`),
+			join(dir, "rules", `r${n}.yml`),
 			compiledRule(rule.file, {
 				files: [...rule.files],
 				ignores: [...rule.ignores],
@@ -233,7 +147,7 @@ const writeConfig = (dir: string, rules: readonly Scoped[]): string => {
 	return config;
 };
 
-/** One hit: the rule, the root-relative file, and its 0-based line. */
+/** One hit: the rule, the file as ast-grep names it, and its 0-based line. */
 type Hit = {
 	readonly ruleId: string;
 	readonly file: string;
@@ -288,11 +202,48 @@ const hitsOf = (stdout: string): Hit[] => {
 const byPlace = (a: Hit, b: Hit): number =>
 	a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line;
 
+/** The hit's rule, or a throw when Odin wrote no rule by that id. */
+const ruleOfHit = (
+	byId: ReadonlyMap<string, Scoped>,
+	{ ruleId }: Hit,
+): Scoped => {
+	const rule = byId.get(ruleId);
+	if (rule === undefined)
+		throw new Error(`ast-grep reported a rule Odin did not write: ${ruleId}`);
+	return rule;
+};
+
+/** The hit's git path, or a throw when Odin exported no file by that name. */
+const pathOfHit = (exported: FlatExport, { file }: Hit): string => {
+	const path = exported.pathOf.get(file);
+	if (path === undefined)
+		throw new Error(`ast-grep reported a file Odin did not export: ${file}`);
+	return path;
+};
+
+/** Each hit placed at its git path; an allowed one left out. A hit Odin cannot place
+    throws: a rule it did not write, a file it did not export, or one outside the
+    rule's own files. */
+const placed = (
+	hits: readonly Hit[],
+	rules: readonly Scoped[],
+	exported: FlatExport,
+): Hit[] => {
+	const byId = new Map(rules.map((rule) => [rule.entry.id, rule]));
+	return hits.flatMap((hit) => {
+		const rule = ruleOfHit(byId, hit);
+		const path = pathOfHit(exported, hit);
+		if (rule.ignores.has(hit.file)) return [];
+		if (!rule.files.has(hit.file))
+			throw new Error(
+				`ast-grep reported ${path} for ${hit.ruleId}, outside its files`,
+			);
+		return [{ ...hit, file: path }];
+	});
+};
+
 const countOf = (rule: Scoped, hits: readonly Hit[]): RatchetCount => {
-	const mine = hits
-		.filter((hit) => hit.ruleId === rule.entry.id)
-		.filter((hit) => rule.files.has(hit.file) && !rule.ignores.has(hit.file))
-		.sort(byPlace);
+	const mine = hits.filter((hit) => hit.ruleId === rule.entry.id).sort(byPlace);
 	return {
 		id: rule.entry.id,
 		count: mine.length,
@@ -343,7 +294,7 @@ const runRules = (
 		const targets = (
 			run.rev === null ? [] : treeTargets(run.repo, run.rev)
 		).filter((t) => rules.some((rule) => wants(rule, t.path)));
-		const exported = exportTargets(run.repo, targets, tree);
+		const exported = exportFlat(run.repo, targets, tree);
 		const paths = targets.map((t) => t.path);
 		const scoped = rules.map((rule) => scopeOf(rule, paths, exported));
 		const config = writeConfig(join(dir, "odin"), scoped);
@@ -361,7 +312,8 @@ const runRules = (
 			ms > SLOW_MS
 				? [`slow: ast-grep took ${ms} ms for ${rules.length} rule(s)`]
 				: [];
-		return { counts: scoped.map((rule) => countOf(rule, hits)), notes };
+		const mine = placed(hits, scoped, exported);
+		return { counts: scoped.map((rule) => countOf(rule, mine)), notes };
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

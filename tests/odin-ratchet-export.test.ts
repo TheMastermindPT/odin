@@ -1,0 +1,164 @@
+// odin-ratchet-export.test.ts: how a rule ratchet exports HEAD's blobs for ast-grep
+// (Graduate-to-Rule S1, round 1). Every wanted blob goes into ONE flat folder as
+// `f<n>.<ext>` and each rule copy as `r<n>.yml`; an index maps each flat name back to
+// its git path. So any git path survives: folders that differ only in case, a Windows
+// reserved name, a backslash in a name. A path with a `.` or `..` part is never written
+// anywhere: it is unsure. A hit on a file Odin did not export, for a rule Odin did not
+// write, or outside the rule's own files is broken, never dropped. Seams: runCli
+// in-process; trees built with `git mktree` (tests/helpers/git-tree.ts); the fake
+// ast-grep on a test PATH.
+
+import { existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanupEvidenceFixtures, evidenceRepo } from "./helpers/evidence.ts";
+import { useFakeAstGrep } from "./helpers/fake-ast-grep.ts";
+import { commitTree } from "./helpers/git-tree.ts";
+import {
+	policyFiles,
+	ratchet,
+	rowOf,
+	ruleEntry,
+	ruleText,
+} from "./helpers/rule-ratchet.ts";
+import { scaled } from "./helpers/timeout.mjs";
+
+const TIMEOUT = scaled(60_000);
+
+afterEach(() => {
+	vi.unstubAllEnvs();
+	cleanupEvidenceFixtures();
+});
+
+/** A repository whose HEAD tree is exactly `files` plus `policy`; the policy is in the
+    working tree too, where `odin ratchet` reads the config. */
+const treeRepo = (
+	files: Record<string, string>,
+	policy = policyFiles([ruleEntry("no-evil")], {
+		"no-evil": ruleText("no-evil"),
+	}),
+) => {
+	const r = evidenceRepo();
+	r.commit("chore: policy\n", policy);
+	commitTree(r.dir, { ...files, ...policy });
+	return r;
+};
+
+describe("the flat export: every git path survives", () => {
+	it.each<{ name: string; files: Record<string, string>; where: string[] }>([
+		{
+			name: "two folders that differ only in case are two files",
+			files: { "Src/a.ts": "evil(1)\n", "src/a.ts": "evil(2)\n" },
+			where: ["Src/a.ts:1", "src/a.ts:1"],
+		},
+		{
+			name: "a Windows reserved name and a backslash in a name are counted like any file",
+			files: { "nul.ts": "evil(1)\n", "a\\b.ts": "evil(2)\n" },
+			where: ["a\\b.ts:1", "nul.ts:1"],
+		},
+	])(
+		"$name",
+		({ files, where }) => {
+			useFakeAstGrep();
+			const { env } = ratchet(treeRepo(files).dir);
+			expect(rowOf(env, "no-evil")).toMatchObject({
+				count: 2,
+				where,
+				unsure: [],
+			});
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a .. tree entry is never written outside the temp folder: it is unsure",
+		() => {
+			const { calls } = useFakeAstGrep();
+			const r = treeRepo({
+				"..\\..\\escape.ts": "evil(1)\n",
+				"../up.ts": "evil(2)\n",
+				"src/a.ts": "evil(3)\n",
+			});
+			const { env } = ratchet(r.dir);
+			expect(rowOf(env, "no-evil")).toMatchObject({
+				count: 1,
+				where: ["src/a.ts:1"],
+				unsure: ["../up.ts", "..\\..\\escape.ts"],
+				state: "not baselined",
+			});
+			const cwd = calls()[0]?.cwd ?? "";
+			for (const dir of [tmpdir(), dirname(tmpdir()), dirname(cwd)])
+				for (const name of ["escape.ts", "up.ts"])
+					expect(existsSync(join(dir, name)), join(dir, name)).toBe(false);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"the exported names are flat f<n>.<ext>, the extension lower-cased, and the rule copies r<n>.yml",
+		() => {
+			const { calls } = useFakeAstGrep();
+			const r = treeRepo({ "src/deep/A.TS": "evil(1)\n" });
+			const { env } = ratchet(r.dir);
+			expect(rowOf(env, "no-evil")).toMatchObject({
+				count: 1,
+				where: ["src/deep/A.TS:1"],
+			});
+			expect(Object.keys(calls()[0]?.files ?? {})).toEqual(["f0.ts"]);
+			expect(calls()[0]?.rules[0]).toMatchObject({ files: ["f0.ts"] });
+		},
+		TIMEOUT,
+	);
+});
+
+describe("a hit Odin cannot place is broken, never dropped", () => {
+	const hit = (ruleId: string, file: string) =>
+		JSON.stringify([
+			{ ruleId, file, range: { start: { line: 0, column: 0 } } },
+		]);
+
+	it.each([
+		{
+			name: "a hit on a file Odin did not export",
+			stdout: hit("no-evil", "elsewhere.ts"),
+			says: "ast-grep reported a file Odin did not export: elsewhere.ts",
+		},
+		{
+			name: "a hit for a rule Odin did not write",
+			stdout: hit("ghost", "f0.ts"),
+			says: "ast-grep reported a rule Odin did not write: ghost",
+		},
+	])(
+		"$name",
+		({ stdout, says }) => {
+			useFakeAstGrep({ FAKE_SG_STDOUT: stdout });
+			const { exitCode, env } = ratchet(
+				treeRepo({ "src/a.ts": "evil(1)\n" }).dir,
+			);
+			expect(exitCode).toBe(2);
+			expect(env.summary).toContain(says);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a hit on an exported file outside the rule's own files",
+		() => {
+			useFakeAstGrep({ FAKE_SG_STDOUT: hit("no-evil", "f0.ts") });
+			const r = treeRepo(
+				{ "lib/x.ts": "evil(1)\n", "src/a.ts": "evil(2)\n" },
+				policyFiles(
+					[ruleEntry("no-evil", ["src/**"]), ruleEntry("lib-evil", ["lib/**"])],
+					{ "no-evil": ruleText("no-evil"), "lib-evil": ruleText("lib-evil") },
+				),
+			);
+			const { exitCode, env } = ratchet(r.dir);
+			expect(exitCode).toBe(2);
+			expect(env.summary).toContain(
+				"ast-grep reported lib/x.ts for no-evil, outside its files",
+			);
+		},
+		TIMEOUT,
+	);
+});

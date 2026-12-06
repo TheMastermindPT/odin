@@ -932,6 +932,11 @@ describe("parseOdinConfig rule ratchets (Graduate-to-Rule S1)", () => {
 			`ratchets[0].paths must be a non-empty list of globs from the repository root (*, ** and ? only)${RULE_EXAMPLE}`,
 		],
 		[
+			"two ids that differ only in case",
+			[RULE, { ...RULE, id: "No-Eval", rule: ".odin/rules/No-Eval.yml" }],
+			'ratchets[1].id "No-Eval" repeats ratchets[0].id "no-eval" in all but case',
+		],
+		[
 			"a repeated id across kinds",
 			[{ id: "no-eval", pattern: "eval", paths: ["src/**"] }, RULE],
 			`ratchets[1].id "no-eval" repeats ratchets[0].id — example: {"id":"todo-count","pattern":"TODO","paths":["src/**"]}`,
