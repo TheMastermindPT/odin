@@ -18,7 +18,8 @@
 //                              exempt but still needs its note)
 //   acceptable, exit 0         everything clean, no lessons at all included
 // A `status: expired` lesson is read and checked like any other, but never fails expiry
-// and needs no note; a graduated one never expires by date. "Today" is the UTC date.
+// and needs no note; a graduated one never expires by date. "Today" is the UTC date of
+// the injected wall clock (makeLessonsCommand; Date.now in the CLI).
 //
 // list
 //   acceptable, exit 0         every lesson parses (none included); the config is never
@@ -277,17 +278,18 @@ const judge = (
 	};
 };
 
-/** Today's UTC date, YYYY-MM-DD. */
-const todayUtc = (): string => new Date().toISOString().slice(0, 10);
+/** The UTC date of the millisecond time `ms`, YYYY-MM-DD. */
+const utcDateOf = (ms: number): string =>
+	new Date(ms).toISOString().slice(0, 10);
 
-const check = (root: Root): CommandResult => {
+const check = (root: Root, today: string): CommandResult => {
 	const config = loadOdinConfig(root);
 	const { lessons, notes } = readLessons(root);
 	const read = guidanceReader(root);
 	const inputs = {
 		config,
 		ruleIds: ruleIdsOf(config),
-		today: todayUtc(),
+		today,
 		read,
 	};
 	const rows = lessons.map((lesson) => checkRow(lesson, inputs));
@@ -300,18 +302,26 @@ const check = (root: Root): CommandResult => {
 	};
 };
 
-const run = (args: readonly string[], cwd: string): CommandResult => {
+const run = (
+	args: readonly string[],
+	cwd: string,
+	now: () => number,
+): CommandResult => {
 	const sub = parse(args);
 	const root = gitTop(cwd);
-	return sub === "check" ? check(root) : list(root);
+	return sub === "check" ? check(root, utcDateOf(now())) : list(root);
 };
 
-export const lessonsCommand: Command = {
+/** The lessons command reading "today" from the wall clock `now` (ms; tests inject
+    one). */
+export const makeLessonsCommand = (now: () => number): Command => ({
 	name: "lessons",
 	summary:
 		"Check the Defect Memory lessons under .odin/lessons/ (expiry, each active lesson's <important if> note in its guidance file, the guidance line budget, graduated rule ids), or list them.",
 	usage: USAGE,
 	judges: true,
 	dataSchema: DATA_SCHEMA,
-	run: (args, { cwd }) => run(args, cwd),
-};
+	run: (args, { cwd }) => run(args, cwd, now),
+});
+
+export const lessonsCommand: Command = makeLessonsCommand(Date.now);

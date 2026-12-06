@@ -16,11 +16,18 @@
 
 import { mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, type TestContext } from "vitest";
+import {
+	afterEach,
+	beforeEach,
+	describe,
+	expect,
+	it,
+	type TestContext,
+} from "vitest";
 import { runCli } from "../src/cli.ts";
 import { envelopeSchema } from "../src/contract.ts";
 import { checkUniqueIds } from "../src/lesson-read.ts";
-import { lessonsCommand } from "../src/lessons.ts";
+import { lessonsCommand, makeLessonsCommand } from "../src/lessons.ts";
 import { cleanupEvidenceFixtures, evidenceRepo } from "./helpers/evidence.ts";
 import { validate } from "./helpers/json-schema.ts";
 import { scaled } from "./helpers/timeout.mjs";
@@ -30,9 +37,12 @@ const TIMEOUT = scaled(30_000);
 afterEach(cleanupEvidenceFixtures);
 
 const DAY = 86_400_000;
-/** The UTC date `days` from today, YYYY-MM-DD. */
+/** The clock every fixture date is told against, read once, so a run that crosses
+    midnight still gets one `day(80)` (G7). */
+const BASE = Date.now();
+/** The UTC date `days` from BASE, YYYY-MM-DD. */
 const day = (days: number): string =>
-	new Date(Date.now() + days * DAY).toISOString().slice(0, 10);
+	new Date(BASE + days * DAY).toISOString().slice(0, 10);
 
 type Fields = Record<string, string | undefined>;
 
@@ -187,6 +197,60 @@ describe("odin lessons check: case 9, expiry and malformed lessons", () => {
 				exitCode: 0,
 				env: { verdict: "acceptable" },
 			});
+		},
+		TIMEOUT,
+	);
+});
+
+describe("odin lessons check: today is the injected clock's UTC date (G7)", () => {
+	/** A zone 14 hours ahead of UTC: a local-date reading would be a day off. */
+	const AHEAD = "Pacific/Kiritimati";
+	let zone: string | undefined;
+	beforeEach(() => {
+		zone = process.env.TZ;
+		process.env.TZ = AHEAD;
+	});
+	afterEach(() => {
+		if (zone === undefined) delete process.env.TZ;
+		else process.env.TZ = zone;
+	});
+
+	const repoExpiring = (expires: string) =>
+		repoWith({
+			...lessonFiles(LESSON("a", { created: "2027-03-01", expires })),
+			"src/handlers/AGENTS.md": noteFor("a"),
+		});
+	const checkAt = (iso: string, dir: string) =>
+		makeLessonsCommand(() => Date.parse(iso)).run(["check"], { cwd: dir });
+
+	it(
+		"a lesson whose expires is today is still acceptable",
+		() => {
+			const r = repoExpiring("2027-03-10");
+			expect(checkAt("2027-03-10T12:00:00.000Z", r.dir)).toMatchObject({
+				exitCode: 0,
+				verdict: "acceptable",
+			});
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"the expiry turns at UTC midnight, never at local midnight",
+		() => {
+			const r = repoExpiring("2027-03-10");
+			expect(checkAt("2027-03-10T23:59:59.999Z", r.dir)).toMatchObject({
+				exitCode: 0,
+				verdict: "acceptable",
+			});
+			const after = checkAt("2027-03-11T00:00:00.000Z", r.dir);
+			expect(after).toMatchObject({
+				exitCode: 1,
+				verdict: "changes-required",
+			});
+			expect(after.status === "ok" && after.diagnostics).toContain(
+				"lesson a: expired on 2027-03-10",
+			);
 		},
 		TIMEOUT,
 	);
