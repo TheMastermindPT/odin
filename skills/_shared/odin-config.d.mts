@@ -1,0 +1,133 @@
+// Types of odin-config.mjs, for the TypeScript sources and tests (allowJs is off).
+
+import type { RunnerName } from "./runners.d.mts";
+
+/** One `.odin/config.json` "runners" entry, checked; `root` is `""` for ".". */
+export type RunnerEntry = {
+	readonly match: string;
+	readonly runner: RunnerName;
+	readonly root: string;
+};
+
+/** One `.odin/config.json` "secrets.allow" entry, checked; `reason` trimmed. */
+export type SecretAllowEntry = {
+	readonly path: string;
+	readonly rule_id: string;
+	readonly reason: string;
+};
+
+/** One `.odin/config.json` "secrets.read_allow" entry, checked; `reason` trimmed. */
+export type SecretReadAllowEntry = {
+	readonly path: string;
+	readonly reason: string;
+};
+
+export type OdinConfig = {
+	readonly version: 1;
+	readonly runners: readonly RunnerEntry[];
+	readonly secrets: {
+		readonly allow: readonly SecretAllowEntry[];
+		readonly read_allow: readonly SecretReadAllowEntry[];
+	};
+	readonly seam_fit: SeamFitThresholds;
+	readonly review: { readonly cross: CrossConfig | null };
+	readonly guidance: GuidanceConfig;
+	readonly architecture: ArchitectureConfig;
+	readonly ratchets: readonly RatchetEntry[];
+	readonly maturity: Maturity;
+};
+
+/** `.odin/config.json` "maturity": standard when left out. */
+export type Maturity = "prototype" | "standard" | "production";
+export declare const MATURITY_LEVELS: readonly Maturity[];
+export declare const DEFAULT_MATURITY: "standard";
+
+export type RatchetDirection = "down";
+
+/** One `.odin/config.json` "ratchets" entry, checked: `pattern` a literal text or
+    `re:<regex>`, `paths` globs from the repository root. */
+export type RatchetEntry = {
+	readonly id: string;
+	readonly pattern: string;
+	readonly paths: readonly string[];
+	readonly direction: RatchetDirection;
+};
+
+/** `.odin/config.json` "architecture": opt-in extras of architectural-review. */
+export type ArchitectureConfig = {
+	/** The name (never the value) of the environment variable holding the Postgres
+	    connection URL; null when not configured. */
+	readonly postgres_stats_env: string | null;
+};
+
+export type GuidanceMode = "inline" | "shadow";
+
+/** `.odin/config.json` "guidance", each key at its default when left out. */
+export type GuidanceConfig = {
+	readonly mode: GuidanceMode;
+	readonly stale_after: number;
+	readonly root_stale_after: number;
+};
+
+export type CrossDriverChoice = "auto" | "agy";
+export type CrossEffort = "low" | "medium" | "high" | "xhigh" | "max";
+
+/** `.odin/config.json` "review.cross": the headless model `odin cross run` asks. */
+export type CrossConfig = {
+	readonly driver: CrossDriverChoice;
+	readonly model?: string;
+	readonly effort?: CrossEffort;
+};
+
+export declare const CROSS_DRIVERS: readonly CrossDriverChoice[];
+export declare const CROSS_EFFORTS: readonly CrossEffort[];
+export declare const RUNNER_NAMES: readonly RunnerName[];
+export declare const GUIDANCE_MODES: readonly GuidanceMode[];
+
+// The keys each part of the file may hold, in the order the parser checks them.
+/** The top level, `$schema` first. */
+export declare const TOP_KEYS: readonly string[];
+/** One `runners` entry. */
+export declare const ENTRY_KEYS: readonly string[];
+export declare const SECRETS_KEYS: readonly string[];
+/** One `secrets.allow` entry. */
+export declare const ALLOW_KEYS: readonly string[];
+/** One `secrets.read_allow` entry. */
+export declare const READ_ALLOW_KEYS: readonly string[];
+export declare const SEAM_FIT_KEYS: readonly (keyof SeamFitThresholds)[];
+export declare const REVIEW_KEYS: readonly string[];
+export declare const CROSS_KEYS: readonly (keyof CrossConfig)[];
+export declare const GUIDANCE_KEYS: readonly (keyof GuidanceConfig)[];
+export declare const ARCHITECTURE_KEYS: readonly (keyof ArchitectureConfig)[];
+/** One `ratchets` entry. */
+export declare const RATCHET_KEYS: readonly (keyof RatchetEntry)[];
+export declare const RATCHET_DIRECTIONS: readonly RatchetDirection[];
+
+/** `.odin/config.json` "seam_fit": each threshold checked as `count > max`. */
+export type SeamFitThresholds = {
+	readonly max_areas: number;
+	readonly max_modules: number;
+	readonly max_layers: number;
+};
+
+export declare const CONFIG_PATH: ".odin/config.json";
+
+/** A config file that cannot be used; its message names the file and the problem. */
+export declare class OdinConfigError extends Error {
+	/** The problem, without the `.odin/config.json: ` prefix. */
+	readonly problem: string;
+}
+
+export declare const parseOdinConfig: (text: string) => OdinConfig;
+/** The text of `.odin/config.json` under `root`, or undefined when there is no file.
+    A read failure or a dangling link on the way to it throws an OdinConfigError. */
+export declare const readOdinConfigText: (root: string) => string | undefined;
+export declare const loadOdinConfig: (root: string) => OdinConfig;
+export declare const matchesGlob: (match: string, path: string) => boolean;
+/** True when a `secrets.allow` entry accepts a `ruleId` finding in `path`; an unchecked
+    id is never allowed. Shared by `odin scan` and the `odin cross` pre-send gate. */
+export declare const allowsFinding: (
+	allow: readonly SecretAllowEntry[],
+	path: string,
+	ruleId: string,
+) => boolean;

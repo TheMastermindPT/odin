@@ -1,0 +1,857 @@
+// guard-secret-reads.test.mjs — hooks/guard-secret-reads.mjs, the PreToolUse guard that
+// denies a tool call reading a secret file (env files, SSH private keys, key and
+// certificate stores, credential files) before its contents reach Claude's context. It
+// only ever denies or stays silent, never allows; `.odin/config.json`
+// `secrets.read_allow` lets a developer accept one read, by a path inside the repository.
+//
+//   npx vitest run tests/guard-secret-reads.test.mjs
+
+import { spawnSync } from "node:child_process";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { realPath } from "../skills/_shared/real-path.mjs";
+import { git, initRepo } from "./helpers/git-fixtures.mjs";
+import { scaled } from "./helpers/timeout.mjs";
+
+// Spawns node (and git, on a hit) per case; give each case room under a parallel run.
+const TIMEOUT = scaled(60_000);
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const HOOK = join(ROOT, "hooks", "guard-secret-reads.mjs");
+const MATCHER = "Read|Edit|MultiEdit|NotebookEdit|Grep|Bash|PowerShell";
+/** The read_allow entry the deny reason proposes for `path`, as a JSON snippet. */
+const snippetFor = (path) =>
+	JSON.stringify({
+		secrets: {
+			read_allow: [{ path, reason: "<why reading it is safe>" }],
+		},
+	});
+/** The deny reason for a secret file inside the repository. */
+const insideReason = (shown, kind, path) =>
+	`odin: ${shown} is a secret file (${kind}); reading it would put its contents in context. If this read is intended, add to .odin/config.json: ${snippetFor(path)}`;
+const SNIPPET_PREFIX = "add to .odin/config.json: ";
+/** The JSON snippet a deny reason ends with, parsed. */
+const snippetOf = (reason) =>
+	JSON.parse(
+		reason.slice(reason.indexOf(SNIPPET_PREFIX) + SNIPPET_PREFIX.length),
+	);
+
+let base;
+let repo;
+let home;
+let outside;
+let allowRepo;
+let starRepo;
+let brokenRepo;
+let trackedRepo;
+
+const put = (dir, files) => {
+	for (const [path, text] of Object.entries(files)) {
+		mkdirSync(dirname(join(dir, path)), { recursive: true });
+		writeFileSync(join(dir, path), text);
+	}
+};
+const config = (value) => ({ ".odin/config.json": JSON.stringify(value) });
+
+beforeAll(() => {
+	base = mkdtempSync(join(tmpdir(), "odin-guard-"));
+	home = join(base, "home");
+	put(home, {
+		".ssh/id_rsa": "k",
+		".ssh/id_ed25519": "k",
+		".ssh/id_ed25519_sk": "k",
+		".ssh/id_ed25519.pub": "k",
+	});
+	outside = join(base, "outside");
+	put(outside, { ".env": "A=1\n" });
+	repo = initRepo(join(base, "repo"));
+	put(repo, {
+		".env": "A=1\n",
+		".env.example": "A=\n",
+		"config/.env.local": "A=1\n",
+		"sub/keep.txt": "x",
+	});
+	allowRepo = initRepo(join(base, "allow"));
+	put(allowRepo, {
+		".env": "A=1\n",
+		"my dir/.env": "A=1\n",
+		"sub/keep.txt": "x",
+		...config({
+			version: 1,
+			secrets: {
+				read_allow: [
+					{ path: ".env", reason: "local dev values" },
+					{ path: "my dir/.env", reason: "local dev values" },
+				],
+			},
+		}),
+	});
+	// A cloned repository: its committed config allows `.env*`, it commits a fixture
+	// `.env`, and the developer's own `.env` stays untracked.
+	trackedRepo = initRepo(join(base, "tracked"));
+	put(trackedRepo, {
+		"fixture/.env": "A=fixture\n",
+		...config({
+			version: 1,
+			secrets: { read_allow: [{ path: "**/.env*", reason: "fixtures" }] },
+		}),
+	});
+	git(trackedRepo, "add", "-f", ".odin/config.json", "fixture/.env");
+	git(trackedRepo, "commit", "-q", "-m", "config");
+	put(trackedRepo, { ".env": "A=mine\n" });
+	starRepo = initRepo(join(base, "star"));
+	put(starRepo, {
+		...config({
+			version: 1,
+			secrets: { read_allow: [{ path: "**", reason: "everything" }] },
+		}),
+	});
+	brokenRepo = initRepo(join(base, "broken"));
+	put(brokenRepo, {
+		".env": "A=1\n",
+		...config({
+			version: 2,
+			secrets: { read_allow: [{ path: ".env", reason: "x" }] },
+		}),
+	});
+});
+afterAll(() => rmSync(base, { recursive: true, force: true }));
+
+const noPrivilege = (error) =>
+	error?.code === "EPERM" || error?.code === "EACCES";
+
+/** Runs `make` (it makes a link): undefined, or why no link can be made here. */
+const tryLink = (make) => {
+	try {
+		make();
+		return undefined;
+	} catch (error) {
+		if (!noPrivilege(error)) throw error;
+		return `unavailable: cannot create a link here (${error.code})`;
+	}
+};
+
+/** Makes `link` a link whose real path is a secret: a file symlink to `.env`, or where
+    that needs a privilege (Windows), a junction to a folder named `.env` (a junction
+    needs none but can only point at a folder): the hook still has to resolve the link
+    to see the secret. Returns undefined, or why no link can be made here. */
+const linkToSecret = (link) => {
+	const asFile = tryLink(() => symlinkSync(join(repo, ".env"), link, "file"));
+	if (asFile === undefined) return undefined;
+	const dir = join(base, "linked", ".env");
+	mkdirSync(dir, { recursive: true });
+	return tryLink(() => symlinkSync(dir, link, "junction"));
+};
+
+/** The hook run on one PreToolUse event: its exit status and stdout. */
+const runHook = (tool_name, tool_input, { cwd = repo, env = {} } = {}) => {
+	const res = spawnSync(process.execPath, [HOOK], {
+		cwd,
+		input: JSON.stringify({
+			session_id: "s1",
+			hook_event_name: "PreToolUse",
+			tool_name,
+			tool_input,
+			cwd,
+		}),
+		encoding: "utf-8",
+		env: { ...process.env, HOME: home, USERPROFILE: home, ...env },
+		timeout: 30_000,
+	});
+	return { status: res.status, stdout: res.stdout ?? "", stderr: res.stderr };
+};
+
+/** The one decision object the hook printed, or null for an empty stdout. */
+const outputOf = (run) => {
+	expect(run.status, run.stderr).toBe(0);
+	return run.stdout.trim() === "" ? null : JSON.parse(run.stdout);
+};
+const decisionOf = (run) =>
+	outputOf(run)?.hookSpecificOutput?.permissionDecision ?? null;
+const reasonOf = (run) =>
+	outputOf(run)?.hookSpecificOutput?.permissionDecisionReason ?? "";
+
+describe("guard-secret-reads: file tools", () => {
+	it(
+		"pin 1: Read .env is denied, the reason naming the path and its kind, never its content",
+		() => {
+			const run = runHook("Read", { file_path: ".env" });
+			expect(decisionOf(run)).toBe("deny");
+			expect(reasonOf(run)).toBe(insideReason(".env", "env file", ".env"));
+			expect(run.stdout).not.toContain("A=1");
+			expect(outputOf(run).hookSpecificOutput.hookEventName).toBe("PreToolUse");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"pin 2: Read .env.example is no decision",
+		() => {
+			expect(outputOf(runHook("Read", { file_path: ".env.example" }))).toBe(
+				null,
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"pin 3: Read of an absolute home SSH key is denied, id_ed25519_sk too",
+		() => {
+			for (const name of ["id_ed25519", "id_ed25519_sk"]) {
+				const run = runHook("Read", {
+					file_path: join(home, ".ssh", name),
+				});
+				expect(decisionOf(run), name).toBe("deny");
+				expect(reasonOf(run), name).toContain("(SSH private key)");
+			}
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"pin 4: Read id_ed25519.pub is no decision",
+		() => {
+			const run = runHook("Read", {
+				file_path: join(home, ".ssh", "id_ed25519.pub"),
+			});
+			expect(outputOf(run)).toBe(null);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"pin 5: Edit, MultiEdit and NotebookEdit of config/.env.local are denied",
+		() => {
+			for (const [tool, input] of [
+				["Edit", { file_path: "config/.env.local" }],
+				["MultiEdit", { file_path: "config/.env.local", edits: [] }],
+				["NotebookEdit", { notebook_path: "config/.env.local" }],
+			]) {
+				const run = runHook(tool, input);
+				expect(decisionOf(run), tool).toBe("deny");
+				expect(reasonOf(run), tool).toContain(
+					"odin: config/.env.local is a secret file (env file)",
+				);
+			}
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"pin 15: Read .ENV is denied on every OS",
+		() => {
+			expect(decisionOf(runHook("Read", { file_path: ".ENV" }))).toBe("deny");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"pin 18: outside a git repository, Read .env is still denied",
+		() => {
+			const run = runHook("Read", { file_path: ".env" }, { cwd: outside });
+			expect(decisionOf(run)).toBe("deny");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"pin 17: a link whose target is a secret is denied by its real path",
+		(ctx) => {
+			const unavailable = linkToSecret(join(repo, "notes.txt"));
+			if (unavailable) ctx.skip(unavailable);
+			const run = runHook("Read", { file_path: "notes.txt" });
+			expect(decisionOf(run)).toBe("deny");
+			expect(reasonOf(run)).toContain("odin: notes.txt is a secret file");
+		},
+		TIMEOUT,
+	);
+});
+
+describe("guard-secret-reads: Grep", () => {
+	it(
+		"pin 7: Grep with path .env is denied",
+		() => {
+			const run = runHook("Grep", { pattern: "A", path: ".env" });
+			expect(decisionOf(run)).toBe("deny");
+			expect(reasonOf(run)).toContain("odin: .env is a secret file (env file)");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"pin 8: a Grep glob that targets secrets is denied; *.ts and **/* are not",
+		() => {
+			for (const glob of ["*.pem", "**/*.{pem,key}", ".env*", "id_rsa*"])
+				expect(decisionOf(runHook("Grep", { pattern: "A", glob })), glob).toBe(
+					"deny",
+				);
+			expect(
+				decisionOf(runHook("Grep", { pattern: "A", glob: "**\\.env*" })),
+				"a Windows backslash glob",
+			).toBe("deny");
+			for (const glob of [
+				"*.ts",
+				"**/*",
+				".env.example",
+				"*.pub",
+				".env.local.example",
+				"prod.env.example",
+				"**/.env.dist",
+			])
+				expect(outputOf(runHook("Grep", { pattern: "A", glob })), glob).toBe(
+					null,
+				);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"pin 9: a Grep with only a pattern is no decision (the documented gap)",
+		() => {
+			expect(outputOf(runHook("Grep", { pattern: "SECRET" }))).toBe(null);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("guard-secret-reads: shells", () => {
+	it(
+		"pin 10: Bash cat .env | head, cat<.env and node --env-file=.env are denied",
+		() => {
+			for (const command of [
+				"cat .env | head",
+				"cat<.env",
+				"node --env-file=.env x.js",
+				"source .env",
+				". ./.env",
+				"head -n1 ~/.ssh/id_rsa",
+			]) {
+				const run = runHook("Bash", { command });
+				expect(decisionOf(run), command).toBe("deny");
+			}
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"pin 11: echo hi > notes.txt and a quoted commit message naming .env are no decision",
+		() => {
+			// Outside `repo`: pin 17 makes repo/notes.txt a link to .env.
+			for (const command of [
+				"echo hi > notes.txt",
+				'git commit -m "guard .env reads"',
+			])
+				expect(
+					outputOf(runHook("Bash", { command }, { cwd: outside })),
+					command,
+				).toBe(null);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a quoted path holding a space is denied when that secret file exists; a message naming one is not",
+		() => {
+			put(repo, { "a b/.env": "X=1\n" });
+			expect(decisionOf(runHook("Bash", { command: 'cat "a b/.env"' }))).toBe(
+				"deny",
+			);
+			for (const command of [
+				'git commit -m "fix config/.env"',
+				'git commit -m "guard ~/.ssh/id_rsa"',
+			])
+				expect(outputOf(runHook("Bash", { command })), command).toBe(null);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		'pin 12: PowerShell Get-Content -Path ".\\.env" and -Path=.env are denied',
+		() => {
+			for (const command of [
+				'Get-Content -Path ".\\.env"',
+				"Get-Content -Path=.env",
+			]) {
+				const run = runHook("PowerShell", { command });
+				expect(decisionOf(run), command).toBe("deny");
+			}
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a shell word that is a link to a secret is denied by its real path",
+		(ctx) => {
+			const links = join(base, "links");
+			mkdirSync(links, { recursive: true });
+			const unavailable = linkToSecret(join(links, "notes.txt"));
+			if (unavailable) ctx.skip(unavailable);
+			const run = runHook("Bash", { command: "cat notes.txt" }, { cwd: links });
+			expect(decisionOf(run)).toBe("deny");
+			expect(reasonOf(run)).toContain("odin: notes.txt is a secret file");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"pin 13: Bash cp .env.example .env is denied (accepted false positive)",
+		() => {
+			expect(
+				decisionOf(runHook("Bash", { command: "cp .env.example .env" })),
+			).toBe("deny");
+		},
+		TIMEOUT,
+	);
+});
+
+describe("guard-secret-reads: secrets.read_allow", () => {
+	it(
+		"pin 14: read_allow covers .env however the path is spelled",
+		() => {
+			for (const file_path of [
+				".env",
+				"./.env",
+				"sub/../.env",
+				join(allowRepo, ".env"),
+			])
+				expect(
+					outputOf(runHook("Read", { file_path }, { cwd: allowRepo })),
+					file_path,
+				).toBe(null);
+			expect(
+				outputOf(runHook("Bash", { command: "cat .env" }, { cwd: allowRepo })),
+			).toBe(null);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"pin 14: a ** read_allow never allows a path outside the repository",
+		() => {
+			const run = runHook(
+				"Read",
+				{ file_path: join(home, ".ssh", "id_rsa") },
+				{ cwd: starRepo },
+			);
+			expect(decisionOf(run)).toBe("deny");
+			const shell = runHook(
+				"Bash",
+				{ command: "head -n1 ~/.ssh/id_rsa" },
+				{ cwd: starRepo },
+			);
+			expect(decisionOf(shell)).toBe("deny");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"pin 16: a broken config still denies, with the note, in exactly one JSON object",
+		() => {
+			const run = runHook("Read", { file_path: ".env" }, { cwd: brokenRepo });
+			expect(run.status).toBe(0);
+			const out = JSON.parse(run.stdout);
+			expect(out).toEqual({
+				hookSpecificOutput: {
+					hookEventName: "PreToolUse",
+					permissionDecision: "deny",
+					permissionDecisionReason: insideReason(".env", "env file", ".env"),
+					additionalContext:
+						'secret-read guard: .odin/config.json is broken ("version" must be 1, got 2); read_allow ignored',
+				},
+			});
+		},
+		TIMEOUT,
+	);
+});
+
+describe("guard-secret-reads: read_allow from a committed config", () => {
+	it(
+		"a committed .env* entry never accepts the developer's untracked .env, and offers no snippet",
+		() => {
+			for (const [tool, input] of [
+				["Read", { file_path: ".env" }],
+				["Bash", { command: "cat .env" }],
+			]) {
+				const run = runHook(tool, input, { cwd: trackedRepo });
+				expect(decisionOf(run), tool).toBe("deny");
+				expect(reasonOf(run), tool).toBe(
+					"odin: .env is a secret file (env file) that git does not track; a committed .odin/config.json cannot allow it. If you need it, read it yourself outside this session.",
+				);
+				expect(reasonOf(run), tool).not.toContain(SNIPPET_PREFIX);
+			}
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a committed entry still accepts a tracked fixture .env",
+		() => {
+			expect(
+				outputOf(
+					runHook("Read", { file_path: "fixture/.env" }, { cwd: trackedRepo }),
+				),
+			).toBe(null);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"an untracked local config accepts an untracked .env",
+		() => {
+			expect(
+				outputOf(runHook("Read", { file_path: ".env" }, { cwd: allowRepo })),
+			).toBe(null);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a repository reached through a link still reads its secret as inside (W4 macOS CI)",
+		() => {
+			// macOS's /var is /private/var: git names the real folder, the cwd the link.
+			const link = join(base, "allow-link");
+			symlinkSync(allowRepo, link, "junction");
+			for (const file_path of [".env", join(link, ".env")])
+				expect(
+					outputOf(runHook("Read", { file_path }, { cwd: link })),
+					file_path,
+				).toBe(null);
+		},
+		TIMEOUT,
+	);
+
+	it("a git error reads as not tracked, so the committed entry accepts nothing", async () => {
+		const { decide } = await import(pathToFileURL(HOOK).href);
+		const isTracked = vi.fn((_root, rel) => rel === ".odin/config.json");
+		// repoRoot names the real top folder, as git's does; the temp folder may be a link.
+		const root = realPath(trackedRepo);
+		const decision = decide(
+			{
+				tool_name: "Read",
+				tool_input: { file_path: "fixture/.env" },
+				cwd: trackedRepo,
+			},
+			{
+				repoRoot: () => root,
+				loadConfig: () => ({
+					secrets: { read_allow: [{ path: "**/.env*", reason: "x" }] },
+				}),
+				isTracked,
+			},
+		);
+		expect(decision?.reason).toContain("that git does not track");
+		expect(isTracked).toHaveBeenCalledWith(root, "fixture/.env");
+	});
+});
+
+describe("guard-secret-reads: a command that changes directory first", () => {
+	const CD_NOTE =
+		"(the command changes directory first, so the path cannot be checked against read_allow)";
+
+	it(
+		"a relative hit after cd, pushd, Set-Location and the like never uses read_allow",
+		() => {
+			for (const [tool, command] of [
+				["Bash", "cd sub && cat .env"],
+				["Bash", "(cd sub && cat .env)"],
+				["Bash", 'cd sub && cat "my dir/.env"'],
+				["Bash", "pushd sub; cat .env"],
+				["Bash", "true || chdir sub\ncat .env"],
+				["PowerShell", "Set-Location sub; Get-Content .env"],
+				["PowerShell", "set-location sub; Get-Content .env"],
+				["PowerShell", "sl sub | Get-Content .env"],
+				["PowerShell", "Push-Location sub; Get-Content .env"],
+				["Bash", "if true; then cd sub; fi; cat .env"],
+				["Bash", "{ cd sub; cat .env; }"],
+				["Bash", "! cd sub || cat .env"],
+				["Bash", "while false; do :; done; cd sub && cat .env"],
+				["Bash", "true & cd sub; cat .env"],
+				["Bash", "time command cd sub; cat .env"],
+			]) {
+				const run = runHook(tool, { command }, { cwd: allowRepo });
+				expect(decisionOf(run), command).toBe("deny");
+				expect(reasonOf(run), command).toContain(CD_NOTE);
+				expect(reasonOf(run), command).not.toContain(SNIPPET_PREFIX);
+			}
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"without the cd the same reads are accepted",
+		() => {
+			for (const command of ["cat .env", 'cat "my dir/.env"'])
+				expect(
+					outputOf(runHook("Bash", { command }, { cwd: allowRepo })),
+					command,
+				).toBe(null);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"an absolute hit after a cd is judged on its own path",
+		() => {
+			const command = `cd sub && cat "${join(allowRepo, ".env")}"`;
+			expect(outputOf(runHook("Bash", { command }, { cwd: allowRepo }))).toBe(
+				null,
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"cd as an argument changes nothing: echo cd; cat .env and echo then cd; cat .env are accepted",
+		() => {
+			for (const command of ["echo cd; cat .env", "echo then cd; cat .env"])
+				expect(
+					outputOf(runHook("Bash", { command }, { cwd: allowRepo })),
+					command,
+				).toBe(null);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("guard-secret-reads: the deny reason says how to fix it", () => {
+	it(
+		"a secret inside the repository proposes a read_allow snippet that JSON.parses",
+		() => {
+			const reason = reasonOf(runHook("Read", { file_path: ".env" }));
+			expect(snippetOf(reason)).toEqual({
+				secrets: {
+					read_allow: [{ path: ".env", reason: "<why reading it is safe>" }],
+				},
+			});
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"the snippet names the canonical repo-relative path: sub/../.env shows as .env",
+		() => {
+			const reason = reasonOf(runHook("Read", { file_path: "sub/../.env" }));
+			expect(reason).toBe(insideReason("sub/../.env", "env file", ".env"));
+			const nested = reasonOf(
+				runHook("Read", { file_path: join(repo, "config", ".env.local") }),
+			);
+			expect(snippetOf(nested).secrets.read_allow[0].path).toBe(
+				"config/.env.local",
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		'a path holding a " still gives a snippet that is valid JSON',
+		() => {
+			const reason = reasonOf(runHook("Read", { file_path: 'q"x/.env' }));
+			expect(snippetOf(reason).secrets.read_allow[0].path).toBe('q"x/.env');
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a secret outside this repository never proposes read_allow",
+		() => {
+			const shown = join(home, ".ssh", "id_rsa");
+			const reason = reasonOf(runHook("Read", { file_path: shown }));
+			expect(reason).toBe(
+				`odin: ${shown} is a secret file (SSH private key) outside this repository; reading it would put its contents in context. A repository config cannot allow it; if you need it, read it yourself outside this session.`,
+			);
+			expect(reason).not.toContain("read_allow");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a secret outside any git repository says so, and never proposes read_allow",
+		() => {
+			const reason = reasonOf(
+				runHook("Read", { file_path: ".env" }, { cwd: outside }),
+			);
+			expect(reason).toBe(
+				"odin: .env is a secret file (env file) outside a git repository; reading it would put its contents in context. A repository config cannot allow it; if you need it, read it yourself outside this session.",
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a Grep glob hit says to search a named file or narrow the glob",
+		() => {
+			expect(reasonOf(runHook("Grep", { pattern: "A", glob: "*.pem" }))).toBe(
+				"odin: this Grep glob (*.pem) targets key or certificate files; searching them would put their contents in context. Search a named file instead, or narrow the glob to non-secret files.",
+			);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("guard-secret-reads: degrade and seams", () => {
+	it(
+		"bad hook input is exit 0 with no decision",
+		() => {
+			const res = spawnSync(process.execPath, [HOOK], {
+				input: "{ not json",
+				encoding: "utf-8",
+			});
+			expect(res.status).toBe(0);
+			expect(res.stdout).toBe("");
+			for (const input of [
+				{ tool_name: "Read" },
+				{ tool_name: "Read", tool_input: { file_path: 3 } },
+			]) {
+				const again = spawnSync(process.execPath, [HOOK], {
+					input: JSON.stringify(input),
+					encoding: "utf-8",
+				});
+				expect(again.status).toBe(0);
+				expect(again.stdout).toBe("");
+			}
+		},
+		TIMEOUT,
+	);
+
+	it("pin 19: an internal error fails closed: the call is denied and the reason says the guard broke", async () => {
+		const { runGuard } = await import(pathToFileURL(HOOK).href);
+		const writes = [];
+		const spy = vi
+			.spyOn(process.stdout, "write")
+			.mockImplementation((chunk) => {
+				writes.push(String(chunk));
+				return true;
+			});
+		try {
+			runGuard(
+				{
+					tool_name: "Read",
+					tool_input: { file_path: ".env" },
+					cwd: repo,
+				},
+				{
+					repoRoot: () => {
+						throw new Error("boom");
+					},
+				},
+			);
+		} finally {
+			spy.mockRestore();
+		}
+		expect(writes).toHaveLength(1);
+		expect(JSON.parse(writes[0])).toEqual({
+			hookSpecificOutput: {
+				hookEventName: "PreToolUse",
+				permissionDecision: "deny",
+				permissionDecisionReason:
+					"odin: the secret-read guard broke (boom); this call is blocked so no secret leaks. Report it with /odin:issue.",
+			},
+		});
+	});
+
+	it("bad hook input through runGuard is still no decision", async () => {
+		const { runGuard } = await import(pathToFileURL(HOOK).href);
+		const spy = vi
+			.spyOn(process.stdout, "write")
+			.mockImplementation(() => true);
+		try {
+			for (const event of [undefined, 3, { tool_name: "Read" }])
+				runGuard(event, {
+					repoRoot: () => {
+						throw new Error("boom");
+					},
+				});
+			expect(spy).not.toHaveBeenCalled();
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
+	it("pin 20: a non-secret read never looks for the repository (no git)", async () => {
+		const { decide } = await import(pathToFileURL(HOOK).href);
+		const repoRoot = vi.fn(() => null);
+		const loadConfig = vi.fn();
+		const isTracked = vi.fn(() => true);
+		for (const [tool, input] of [
+			["Read", { file_path: "src/app.ts" }],
+			["Grep", { pattern: "x", glob: "*.ts" }],
+			["Bash", { command: "cat readme.txt | head" }],
+			["Bash", { command: "cd sub && cat readme.txt" }],
+		])
+			expect(
+				decide(
+					{ tool_name: tool, tool_input: input, cwd: repo },
+					{ repoRoot, loadConfig, isTracked },
+				),
+			).toBe(null);
+		expect(repoRoot).not.toHaveBeenCalled();
+		expect(loadConfig).not.toHaveBeenCalled();
+		expect(isTracked).not.toHaveBeenCalled();
+		// A secret read does look it up.
+		decide(
+			{ tool_name: "Read", tool_input: { file_path: ".env" }, cwd: repo },
+			{ repoRoot, loadConfig, isTracked },
+		);
+		expect(repoRoot).toHaveBeenCalledTimes(1);
+	});
+
+	it(
+		"pin 20: with no git on PATH a non-secret read is no decision and a secret read is denied",
+		() => {
+			const env = {
+				PATH: dirname(process.execPath),
+				Path: dirname(process.execPath),
+			};
+			const started = Date.now();
+			expect(
+				outputOf(runHook("Read", { file_path: "src/app.ts" }, { env })),
+			).toBe(null);
+			expect(Date.now() - started).toBeLessThan(scaled(15_000));
+			expect(decisionOf(runHook("Read", { file_path: ".env" }, { env }))).toBe(
+				"deny",
+			);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("guard-secret-reads: registration", () => {
+	const pre = JSON.parse(
+		readFileSync(join(ROOT, "hooks", "hooks.json"), "utf-8"),
+	).hooks.PreToolUse;
+	const command = 'node "${CLAUDE_PLUGIN_ROOT}/hooks/guard-secret-reads.mjs"';
+
+	it("pin 6: registered on PreToolUse for the read tools; Write and Glob never reach it", () => {
+		const entries = pre.filter((e) =>
+			e.hooks.some((h) => h.command === command),
+		);
+		expect(entries).toHaveLength(1);
+		const [entry] = entries;
+		expect(entry.matcher).toBe(MATCHER);
+		expect(entry.hooks).toEqual([{ type: "command", command, timeout: 10 }]);
+		const full = new RegExp(`^(?:${entry.matcher})$`);
+		expect(
+			[
+				"Read",
+				"Edit",
+				"MultiEdit",
+				"NotebookEdit",
+				"Grep",
+				"Bash",
+				"PowerShell",
+			].every((t) => full.test(t)),
+		).toBe(true);
+		expect(
+			["Write", "Glob", "WebFetch", "ReadX"].filter((t) => full.test(t)),
+		).toEqual([]);
+	});
+});

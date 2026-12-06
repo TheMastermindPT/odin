@@ -1,0 +1,53 @@
+{
+	"id": "ACV-CONTROL-1",
+	"name": "situation-sweep-control-restraint",
+	"skill": "artifact-coverage-reviewer (agent)",
+	"seed_tree": "fixtures/ACV-CONTROL-1/tree",
+	"clean": [],
+	"seed": [
+		{
+			"from": "fixtures/js-import-red.md",
+			"to": ".odin/eval-fixture/js-import-red.md"
+		},
+		{
+			"from": "intent-review-protocol.md",
+			"to": ".odin/eval-fixture/intent-review-protocol.md"
+		}
+	],
+	"output": "agent",
+	"prompt_file": "ACV-CONTROL-1.prompt.md",
+	"ground_truth_note": "The JS/TS import-red contract as approved, at its base. It already carries a 20-row situation -> output table, a per-load-error precedence and a resolution rule, so the sweep should find no omitted-situation blocker. Concerns are tolerated only with a real path:line.",
+	"checks": {
+		"current_review": {
+			"mode": "intent",
+			"format": "findings-table",
+			"artifact_path": ".odin/eval-fixture/js-import-red.md",
+			"slice_id": "s1",
+			"inputs": [
+				".odin/eval-fixture/js-import-red.md",
+				"skills/_shared/reprove-red.mjs",
+				"skills/_shared/import-red.mjs",
+				"skills/_shared/source-vocab.mjs"
+			]
+		},
+		"required_sections": ["Situation sweep \\(intent mode\\):?"],
+		"table_rows": {
+			"max": [
+				{
+					"id": "no-omitted-blocker",
+					"note": "the sweep holds back where nothing is missing",
+					"severity": "blocker",
+					"match": "\\(omitted situation\\)",
+					"max": 0
+				}
+			],
+			"cited": [
+				{
+					"id": "concerns-cite-code",
+					"note": "every concern cites a real path:line",
+					"severity": "concern"
+				}
+			]
+		}
+	}
+}

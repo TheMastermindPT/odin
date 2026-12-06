@@ -1,0 +1,62 @@
+{
+	"about": "Subagent run times before Odin, from the predecessor plugin cycle log: dispatch to finish, per agent, runs dispatched 2026-11-20..24. Baseline for Odin before/after comparisons.",
+	"pairing": "dispatch->agent-done by agent_id",
+	"window": "2026-11-20..2026-11-24",
+	"agents": {
+		"codebase-locator": {
+			"n": 2,
+			"median_min": 0.9,
+			"max_min": 1.1
+		},
+		"codebase-analyzer": {
+			"n": 12,
+			"median_min": 4.9,
+			"max_min": 6.6
+		},
+		"workflow-subagent": {
+			"n": 57,
+			"median_min": 2.3,
+			"max_min": 49.5
+		},
+		"scope-tracer": {
+			"n": 3,
+			"median_min": 2.9,
+			"max_min": 4.6
+		},
+		"precedent-locator": {
+			"n": 2,
+			"median_min": 2.2,
+			"max_min": 2.4
+		},
+		"web-search-researcher": {
+			"n": 1,
+			"median_min": 0.7,
+			"max_min": 0.7
+		},
+		"claim-verifier": {
+			"n": 1,
+			"median_min": 1,
+			"max_min": 1
+		},
+		"artifact-code-reviewer": {
+			"n": 10,
+			"median_min": 8.7,
+			"max_min": 10.2
+		},
+		"artifact-coverage-reviewer": {
+			"n": 9,
+			"median_min": 12.9,
+			"max_min": 16.6
+		},
+		"slice-verifier": {
+			"n": 10,
+			"median_min": 13.8,
+			"max_min": 19.7
+		},
+		"claude-code-guide": {
+			"n": 2,
+			"median_min": 0.6,
+			"max_min": 0.8
+		}
+	}
+}

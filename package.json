@@ -1,0 +1,44 @@
+{
+	"name": "odin",
+	"version": "0.2.0",
+	"description": "",
+	"license": "MIT",
+	"author": "",
+	"private": true,
+	"type": "module",
+	"bin": {
+		"odin": "bin/odin"
+	},
+	"scripts": {
+		"prepare": "git config core.hooksPath scripts/git-hooks",
+		"lint": "biome check .",
+		"format": "biome check --write .",
+		"typecheck": "tsc -p tsconfig.json",
+		"deps": "node scripts/dev/deps.mjs skills evals hooks scripts src bin",
+		"knip": "knip",
+		"test": "vitest run --reporter=default --reporter=json --outputFile.json=node_modules/.cache/odin-tests/last-run.json",
+		"test:local": "node scripts/dev/test-local.mjs",
+		"test:rerun-failed": "node scripts/dev/rerun-failed.mjs",
+		"test:watch": "vitest",
+		"test:coverage": "vitest run --coverage",
+		"mutate": "stryker run",
+		"mutate:plan": "stryker run --incremental",
+		"check": "pnpm lint && pnpm typecheck && pnpm deps && pnpm knip && pnpm test",
+		"check:linux": "node scripts/dev/check-linux.mjs",
+		"smoke:copied": "node scripts/dev/smoke-copied-plugin.mjs"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "^2.5.4",
+		"@stryker-mutator/core": "^9.6.1",
+		"@stryker-mutator/vitest-runner": "^9.6.1",
+		"@types/node": "^26.1.1",
+		"@vitest/coverage-v8": "^4.1.10",
+		"cross-spawn": "^7.0.6",
+		"dependency-cruiser": "^18.1.0",
+		"knip": "^6.27.0",
+		"ts-morph": "^28.0.0",
+		"typescript": "^7.0.2",
+		"vitest": "^4.1.10"
+	},
+	"packageManager": "pnpm@12.18.0"
+}

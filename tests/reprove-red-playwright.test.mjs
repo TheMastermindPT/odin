@@ -1,0 +1,436 @@
+// tests/reprove-red-playwright.test.mjs — reprove-red on a Playwright run (issue #3).
+// Playwright writes its JSON report to the file PLAYWRIGHT_JSON_OUTPUT_FILE names, so the
+// call passes `--env PLAYWRIGHT_JSON_OUTPUT_FILE={report}`; its JUnit report is not used,
+// since it leaves out a spec that failed to load. The report's paths are from the
+// config's testDir (its `config.rootDir`), so each is read from the run folder before a
+// named test is matched; a nested title is `describe › title`, one record per project.
+// A stand-in copies a prepared report, so no Playwright needs to be installed.
+
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+	cleanup,
+	commitAll,
+	lastLine,
+	NODE,
+	newRepo,
+	put,
+	runHelper,
+	TEST_TIMEOUT,
+	tempDir,
+} from "./fixtures/reprove-red-harness.mjs";
+import { danglingLink } from "./helpers/dangling-link.mjs";
+
+afterEach(cleanup);
+
+// The Playwright stand-in, committed as `web/pw.mjs`: copies the report `--copy <file>`
+// to PLAYWRIGHT_JSON_OUTPUT_FILE with `{rootDir}` (the run folder's tests/e2e, as
+// Playwright writes it) and `{cwd}` filled in, saves its arguments and that variable to
+// `--out <file>`, and exits `--code <n>`.
+const STAND_IN = `import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const args = process.argv.slice(2);
+const opt = (name) => args[args.indexOf(name) + 1];
+const target = process.env.PLAYWRIGHT_JSON_OUTPUT_FILE;
+const fill = (text) => text
+	.replaceAll("{rootDir}", JSON.stringify(join(process.cwd(), "tests", "e2e").replaceAll("\\\\", "/")).slice(1, -1))
+	.replaceAll("{cwd}", JSON.stringify(process.cwd()).slice(1, -1));
+if (target) writeFileSync(target, fill(readFileSync(opt("--copy"), "utf-8")));
+writeFileSync(opt("--out"), JSON.stringify({ args, target: target ?? null }));
+process.exit(Number(opt("--code")));
+`;
+
+/** A Playwright test record of one project. */
+const run = (projectName, status, error) => ({
+	projectName,
+	status,
+	expectedStatus: status === "skipped" ? "skipped" : "passed",
+	results: [
+		{
+			status: { expected: "passed", unexpected: "failed", skipped: "skipped" }[
+				status
+			],
+			errors: error ? [{ message: error }] : [],
+			...(error ? { error: { message: error } } : {}),
+		},
+	],
+});
+
+const spec = (title, ...tests) => ({ title, file: "login.spec.ts", tests });
+
+/** A Playwright JSON report: `suites` under the one file suite, plus `errors`. */
+const reportOf = ({ specs = [], groups = [], errors = [], file = true }) => ({
+	config: { rootDir: "{rootDir}" },
+	suites: file
+		? [
+				{
+					title: "login.spec.ts",
+					file: "login.spec.ts",
+					specs,
+					suites: groups,
+				},
+			]
+		: [],
+	errors,
+	stats: {},
+});
+
+const RED = "Error: \u001b[2mexpect(\u001b[22mreceived).toBe(expected)\nmore";
+
+/** A repository with a `web/` app and a slice adding two Playwright specs. */
+const appSlice = () => {
+	const repo = newRepo();
+	put(repo, "web/package.json", "{}\n");
+	put(repo, "web/pw.mjs", STAND_IN);
+	commitAll(repo, "base");
+	put(repo, "web/tests/e2e/login.spec.ts", 'test("B1: signs in", () => {});\n');
+	put(repo, "web/tests/e2e/broken.spec.ts", 'import "./gone";\n');
+	return { repo, commit: commitAll(repo, "slice") };
+};
+
+/** reprove-red on the slice from the top folder with `--in web`, naming `titles` (each
+    `<file>::<title>` under web/tests/e2e/), the stand-in copying `report`. */
+const reprove = ({ repo, commit }, { titles, report, code = 1, env = [] }) => {
+	const dir = tempDir();
+	const out = join(dir, "out.json");
+	const copy = join(dir, "report.json");
+	writeFileSync(copy, JSON.stringify(report));
+	const result = runHelper(
+		[
+			"--commit",
+			commit,
+			"--in",
+			"web",
+			...titles.flatMap((t) => ["--test", `web/tests/e2e/${t}`]),
+			...(env.length
+				? env.flatMap((pair) => ["--env", pair])
+				: ["--env", "PLAYWRIGHT_JSON_OUTPUT_FILE={report}"]),
+			"--",
+			NODE,
+			join(repo, "web/pw.mjs"),
+			"--copy",
+			copy,
+			"--out",
+			out,
+			"--code",
+			String(code),
+			"{tests}",
+		],
+		repo,
+	);
+	const recorded =
+		result.status === 0 ? JSON.parse(readFileSync(out, "utf-8")) : undefined;
+	return { ...result, recorded };
+};
+
+const results = (r) =>
+	r.lines.filter(
+		(l) => l.startsWith("test-result: ") || l.startsWith("reason: "),
+	);
+
+describe("reprove-red on a Playwright JSON report", () => {
+	it(
+		"buckets each named test by its title, nested and per project, with the failure's first line",
+		() => {
+			const report = reportOf({
+				specs: [
+					spec("B1: signs in", run("a", "unexpected", RED)),
+					spec("B2: passes", run("a", "expected")),
+					spec("B3: skipped", run("a", "skipped")),
+					spec(
+						"B5: mixed",
+						run("a", "unexpected", "Error: no"),
+						run("b", "expected"),
+					),
+				],
+				groups: [
+					{
+						title: "group",
+						file: "login.spec.ts",
+						specs: [spec("B4: nested", run("a", "unexpected", "Error: deep"))],
+						suites: [],
+					},
+				],
+			});
+			const r = reprove(appSlice(), {
+				titles: [
+					"login.spec.ts::B1: signs in",
+					"login.spec.ts::B2: passes",
+					"login.spec.ts::B3: skipped",
+					"login.spec.ts::B4: nested",
+					"login.spec.ts::B5: mixed",
+					"login.spec.ts::B6: missing",
+				],
+				report,
+			});
+			expect.soft(r.stderr).toBe("");
+			expect
+				.soft(r.recorded.args.slice(-1))
+				.toEqual(["tests/e2e/login.spec.ts"]);
+			// A JSON report is not written into a file named as JUnit XML.
+			expect.soft(r.recorded.target).toMatch(/\.report$/);
+			expect.soft(r.recorded.target).not.toMatch(/\.junit\.xml$/);
+			const id = (title) => `web/tests/e2e/login.spec.ts::${title}`;
+			expect
+				.soft(results(r))
+				.toEqual([
+					`test-result: failed ${id("B1: signs in")}`,
+					`reason: ${id("B1: signs in")}: Error: expect(received).toBe(expected)`,
+					`test-result: passed ${id("B2: passes")}`,
+					`test-result: skipped ${id("B3: skipped")}`,
+					`test-result: failed ${id("B4: nested")}`,
+					`reason: ${id("B4: nested")}: Error: deep`,
+					`test-result: mixed ${id("B5: mixed")}`,
+					`test-result: not-found ${id("B6: missing")}`,
+				]);
+			expect.soft(lastLine(r.lines)).toBe("result: red");
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"a spec that failed to load is failed-to-load; a named test the stopped run never reached is unavailable",
+		() => {
+			const report = reportOf({
+				file: false,
+				errors: [
+					{
+						message: "Error: Cannot find module './gone'\nRequire stack:",
+						location: {
+							file: "{cwd}/tests/e2e/broken.spec.ts",
+							line: 1,
+							column: 1,
+						},
+					},
+				],
+			});
+			const r = reprove(appSlice(), {
+				titles: ["broken.spec.ts::B7: loads", "login.spec.ts::B1: signs in"],
+				report,
+			});
+			expect.soft(r.stderr).toBe("");
+			expect
+				.soft(results(r))
+				.toEqual([
+					"test-result: failed-to-load web/tests/e2e/broken.spec.ts::B7: loads",
+					"reason: web/tests/e2e/broken.spec.ts::B7: loads: Error: Cannot find module './gone'",
+					"test-result: unavailable web/tests/e2e/login.spec.ts::B1: signs in",
+				]);
+			expect.soft(lastLine(r.lines)).toBe("result: red");
+		},
+		TEST_TIMEOUT,
+	);
+
+	it.each([
+		["the config", "{cwd}/playwright.config.ts", "playwright.config.ts"],
+		[
+			"a shared helper",
+			"{cwd}/tests/e2e/helpers/auth.ts",
+			"tests/e2e/helpers/auth.ts",
+		],
+	])(
+		"a run stopped by %s failing to load is broken, naming that file, never red",
+		(_, file, shown) => {
+			const report = reportOf({
+				file: false,
+				errors: [
+					{
+						message: "SyntaxError: Unexpected token '}'\n  at line 3",
+						location: { file, line: 3, column: 1 },
+					},
+				],
+			});
+			const r = reprove(appSlice(), {
+				titles: ["login.spec.ts::B1: signs in"],
+				report,
+			});
+			expect.soft(r.stderr).toBe("");
+			expect
+				.soft(results(r))
+				.toEqual([
+					"test-result: unavailable web/tests/e2e/login.spec.ts::B1: signs in",
+				]);
+			expect
+				.soft(lastLine(r.lines))
+				.toBe(
+					`result: broken: playwright stopped before any test: ${shown}: SyntaxError: Unexpected token '}'`,
+				);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"a failure whose result fills only errors[] (no error) still gives its first line",
+		() => {
+			const onlyErrors = {
+				projectName: "a",
+				status: "unexpected",
+				expectedStatus: "passed",
+				results: [
+					{
+						status: "failed",
+						errors: [{ message: "Error: soft check\nmore" }],
+					},
+				],
+			};
+			const report = reportOf({
+				specs: [spec("B1: signs in", onlyErrors)],
+			});
+			const r = reprove(appSlice(), {
+				titles: ["login.spec.ts::B1: signs in"],
+				report,
+			});
+			expect.soft(r.stderr).toBe("");
+			expect
+				.soft(results(r))
+				.toEqual([
+					"test-result: failed web/tests/e2e/login.spec.ts::B1: signs in",
+					"reason: web/tests/e2e/login.spec.ts::B1: signs in: Error: soft check",
+				]);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"a run that found no test (an error with no file) is broken, never red",
+		() => {
+			const report = reportOf({
+				file: false,
+				errors: [{ message: "Error: No tests found.\nMake sure that ..." }],
+			});
+			const r = reprove(appSlice(), {
+				titles: ["login.spec.ts::B1: signs in"],
+				report,
+			});
+			expect.soft(r.stderr).toBe("");
+			expect
+				.soft(lastLine(r.lines))
+				.toBe("result: broken: playwright ran no test: Error: No tests found.");
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"a JSON report that is not Playwright's is a broken report",
+		() => {
+			const r = reprove(appSlice(), {
+				titles: ["login.spec.ts::B1: signs in"],
+				report: { hello: 1 },
+			});
+			expect
+				.soft(r.lines)
+				.toContain("report: broken: not a Playwright JSON report (no suites)");
+			expect
+				.soft(r.lines)
+				.toContain(
+					"test-result: unavailable web/tests/e2e/login.spec.ts::B1: signs in",
+				);
+		},
+		TEST_TIMEOUT,
+	);
+});
+
+describe("reprove-red --env", () => {
+	it.each([
+		["NO_EQUALS", "--env needs <NAME>=<value>, got: NO_EQUALS"],
+		["1BAD=x", "--env needs <NAME>=<value>, got: 1BAD=x"],
+		[
+			"GIT_DIR=x",
+			"--env cannot set GIT_DIR: the runner never sees the caller's repository",
+		],
+	])("%s is a broken call", (pair, why) => {
+		const r = reprove(appSlice(), {
+			titles: ["login.spec.ts::B1: signs in"],
+			report: reportOf({}),
+			env: [pair],
+		});
+		expect.soft(r.status).toBe(2);
+		expect.soft(r.stderr).toBe(`reprove-red: broken: ${why}\n`);
+		expect.soft(r.stdout).toBe("");
+	});
+
+	it(
+		"a {report} in an --env value promises the report a named test needs",
+		() => {
+			const r = reprove(appSlice(), {
+				titles: ["login.spec.ts::B1: signs in"],
+				report: reportOf({
+					specs: [spec("B1: signs in", run("a", "unexpected", "Error: x"))],
+				}),
+			});
+			expect.soft(r.stderr).toBe("");
+			expect.soft(r.status).toBe(0);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"still fills {junit}, the placeholder's earlier name, so an older call keeps working",
+		() => {
+			const r = reprove(appSlice(), {
+				titles: ["login.spec.ts::B1: signs in"],
+				report: reportOf({
+					specs: [spec("B1: signs in", run("a", "unexpected", "Error: x"))],
+				}),
+				env: ["PLAYWRIGHT_JSON_OUTPUT_FILE={junit}"],
+			});
+			expect.soft(r.stderr).toBe("");
+			expect.soft(r.status).toBe(0);
+			expect.soft(r.recorded.target).toMatch(/\.report$/);
+			expect
+				.soft(results(r))
+				.toEqual([
+					"test-result: failed web/tests/e2e/login.spec.ts::B1: signs in",
+					"reason: web/tests/e2e/login.spec.ts::B1: signs in: Error: x",
+				]);
+		},
+		TEST_TIMEOUT,
+	);
+});
+
+describe("reprove-red and .odin/config.json", () => {
+	it.each([
+		["{ nope", /^reprove-red: broken: \.odin\/config\.json: not valid JSON/],
+		[
+			'{"version":1,"lanes":{}}',
+			/^reprove-red: broken: \.odin\/config\.json: unknown key "lanes": it may need a newer Odin\n$/,
+		],
+	])(
+		"a config of %s is a broken call, naming the problem",
+		(text, why) => {
+			const slice = appSlice();
+			put(slice.repo, ".odin/config.json", text);
+			const r = reprove(slice, {
+				titles: ["login.spec.ts::B1: signs in"],
+				report: reportOf({}),
+			});
+			expect.soft(r.status).toBe(2);
+			expect.soft(r.stdout).toBe("");
+			expect.soft(r.stderr).toMatch(why);
+		},
+		TEST_TIMEOUT,
+	);
+
+	// W2a S4b (degrade-distinguishes-broken): never zero-config on a dangling link.
+	it(
+		"a config that is a link to a missing file is a broken call",
+		(ctx) => {
+			const slice = appSlice();
+			const why = danglingLink(join(slice.repo, ".odin", "config.json"));
+			if (why) ctx.skip(why);
+			const r = reprove(slice, {
+				titles: ["login.spec.ts::B1: signs in"],
+				report: reportOf({}),
+			});
+			expect.soft(r.status).toBe(2);
+			expect.soft(r.stdout).toBe("");
+			expect
+				.soft(r.stderr)
+				.toBe(
+					"reprove-red: broken: .odin/config.json: is a link to a missing file\n",
+				);
+		},
+		TEST_TIMEOUT,
+	);
+});

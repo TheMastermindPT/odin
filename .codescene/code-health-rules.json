@@ -1,0 +1,13 @@
+{
+	"usage": "The eval snapshot trees are frozen, byte-identical copies of past seam files: Code Health findings there cannot be fixed without breaking the eval. Only Complex Method, Large Method and Lines of Code in a Single File are exempted there; every other rule still applies.",
+	"rule_sets": [
+		{
+			"matching_content_path": "evals/public/artifact-coverage-reviewer/fixtures/**/tree/**",
+			"rules": [
+				{ "name": "Complex Method", "weight": 0.0 },
+				{ "name": "Large Method", "weight": 0.0 },
+				{ "name": "Lines of Code in a Single File", "weight": 0.0 }
+			]
+		}
+	]
+}

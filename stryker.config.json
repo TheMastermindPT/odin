@@ -1,0 +1,14 @@
+{
+	"$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+	"packageManager": "pnpm",
+	"testRunner": "vitest",
+	"vitest": { "configFile": "vitest.config.mjs" },
+	"coverageAnalysis": "perTest",
+	"reporters": ["html", "clear-text", "progress", "json"],
+	"plugins": ["@stryker-mutator/vitest-runner"],
+	"mutate": ["skills/_shared/store.mjs"],
+	"thresholds": { "high": 90, "low": 80, "break": null },
+	"incrementalFile": "reports/stryker-incremental.json",
+	"htmlReporter": { "fileName": "reports/mutation/store.html" },
+	"_status": "Runs on the Vitest suite (all tests live in tests/; skills/_shared/store.mjs is covered by tests/store.test.mjs and tests/shared-store.test.mjs). mutate is scoped to the 90+ target store.mjs; break stays null so a run reports without failing a build. mutate:plan uses --incremental."
+}

@@ -1,0 +1,361 @@
+// ratchet.ts: `odin ratchet [--update [--allow-increase <id>]... [--reason <text>]]`:
+// numbers that may only get better, as a judging command. Each `.odin/config.json`
+// `ratchets` entry is counted in the files committed at HEAD (ratchet-count.ts); the
+// baseline is the tracked `.odin/ratchets.json` in the working tree.
+//
+// Check (no --update), first match wins:
+//   changes-required, exit 1   a count above its baseline: the summary names the id, the
+//                              baseline, the count and up to 10 `file:line` places
+//   uncertain, exit 0          a ratchet with no baseline entry ("not baselined"), or a
+//                              blob that could not be counted: never passed (R1)
+//   acceptable, exit 0         every count at or below its baseline; one below says
+//                              `can tighten: <id> <old> -> <new>; run odin ratchet
+//                              --update`, and the baseline is never lowered by a check
+// --update writes the current counts, the whole file at once (odin-dir.ts replaceFile),
+// lowering or adding only. A count that rose refuses (changes-required, exit 1, nothing
+// written) unless `--allow-increase <id>` names it with `--reason <text>`, recorded as
+// `{ id: { count, raised_by_reason, raised_from } }`, `raised_from` the count it rose from
+// (kept through a second raise). A later update keeps the reason while the count stays
+// above `raised_from` (an older entry without one: while it holds), a new raise replaces
+// it, and a count at or below it drops both, back to the bare count. A reason never
+// holds a newline or other control character. A blob that could not be counted refuses
+// too (uncertain, nothing written). Ids no longer configured are dropped. When git ignores
+// the written file (a team `.odin/*` rule), a diagnostic says how to track it.
+// Broken (exit 2): a bad call, outside git, a config or baseline that cannot be used.
+// No output ever holds a counted line's text or a pattern: places are `file:line` only.
+
+import { mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+	loadOdinConfig,
+	type RatchetEntry,
+} from "../skills/_shared/odin-config.mjs";
+import { parseCall, requirePositionals } from "./args.ts";
+import {
+	type Command,
+	type CommandResult,
+	schema,
+	UsageError,
+} from "./contract.ts";
+import { gitProblem, gitTop, runGit } from "./git.ts";
+import { fileAt } from "./git-rev.ts";
+import { odinDirOf, replaceFile } from "./odin-dir.ts";
+import {
+	BASELINE_PATH,
+	type Baseline,
+	type BaselineEntry,
+	countRatchets,
+	hasControlCharacter,
+	judge,
+	parseBaseline,
+	RATCHET_STATES,
+	type RatchetRow,
+} from "./ratchet-count.ts";
+import { headIsBorn } from "./scan-git.ts";
+
+const USAGE =
+	"odin ratchet [--update [--allow-increase <id>]... [--reason <text>]]";
+
+type Options = {
+	readonly update: boolean;
+	readonly allow: readonly string[];
+	readonly reason?: string;
+};
+
+const parse = (args: readonly string[]): Options => {
+	const { values, positionals } = parseCall(args, {
+		update: { type: "boolean" },
+		"allow-increase": { type: "string", multiple: true },
+		reason: { type: "string" },
+	});
+	requirePositionals(positionals, 0, "nothing");
+	const given = {
+		update: values.update === true,
+		allow: values["allow-increase"] ?? [],
+		reason: values.reason?.trim(),
+	};
+	const problem = pairingProblem(given) ?? reasonProblem(given.reason);
+	if (problem !== null) throw new UsageError(problem);
+	const { reason, ...rest } = given;
+	return { ...rest, ...(reason ? { reason } : {}) };
+};
+
+/** Why the given flags do not go together, or null when they do. */
+const pairingProblem = (given: {
+	readonly update: boolean;
+	readonly allow: readonly string[];
+	readonly reason: string | undefined;
+}): string | null => {
+	const allowing = given.allow.length > 0;
+	const reasoned = given.reason !== undefined;
+	const raising = allowing || reasoned;
+	if (raising && !given.update)
+		return "--allow-increase and --reason go with --update";
+	if (allowing && !given.reason) return "--allow-increase needs --reason <why>";
+	if (reasoned && !allowing) return "--reason goes with --allow-increase <id>";
+	return null;
+};
+
+/** Why `reason` cannot be recorded, or null when it can: it is shown on one line. */
+const reasonProblem = (reason: string | undefined): string | null =>
+	reason !== undefined && hasControlCharacter(reason)
+		? "--reason must not hold a newline or other control character"
+		: null;
+
+/** The working tree's baseline; none (empty) when the file is missing. */
+const readBaseline = (root: string): Baseline => {
+	let text: string;
+	try {
+		text = readFileSync(join(root, BASELINE_PATH), "utf-8");
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return new Map();
+		throw new Error(
+			`${BASELINE_PATH}: cannot be read (${(error as NodeJS.ErrnoException).code ?? error})`,
+		);
+	}
+	return parseBaseline(text);
+};
+
+/** The baseline committed at `rev`; none when it is not tracked there. */
+export const baselineAt = (root: string, rev: string): Baseline => {
+	const text = fileAt({ root, rev, path: BASELINE_PATH });
+	return text === undefined ? new Map() : parseBaseline(text);
+};
+
+/** Each configured ratchet judged at `rev` against `baseline`. */
+export const ratchetRows = (
+	root: string,
+	rev: string | null,
+	ratchets: readonly RatchetEntry[],
+	baseline: Baseline,
+): RatchetRow[] =>
+	countRatchets({ top: root }, rev, ratchets).map((count) =>
+		judge(count, baseline),
+	);
+
+const ofState = (rows: readonly RatchetRow[], state: RatchetRow["state"]) =>
+	rows.filter((row) => row.state === state);
+
+/** `<id> <baseline> -> <count>`, with its places when asked. */
+export const rose = (row: RatchetRow, places = false): string =>
+	`${row.id} ${row.baseline} -> ${row.count}${places && row.where.length > 0 ? ` at ${row.where.join(", ")}` : ""}`;
+
+const tightenNotes = (rows: readonly RatchetRow[]): string[] =>
+	ofState(rows, "can tighten").map(
+		(row) =>
+			`can tighten: ${row.id} ${row.baseline} -> ${row.count}; run odin ratchet --update`,
+	);
+
+const unsureNotes = (rows: readonly RatchetRow[]): string[] =>
+	rows.flatMap((row) =>
+		row.unsure.map(
+			(path) =>
+				`ratchet ${row.id}: ${path} could not be counted (too large or unreadable)`,
+		),
+	);
+
+const STATE = schema.oneOfValues(RATCHET_STATES);
+const STRINGS = schema.array(schema.string());
+
+const DATA_SCHEMA = schema.object({
+	updated: schema.boolean(),
+	ratchets: schema.array(
+		schema.object({
+			id: schema.string(),
+			baseline: schema.oneOf(schema.integer(), schema.null()),
+			count: schema.integer(),
+			state: STATE,
+			where: STRINGS,
+			unsure: STRINGS,
+		}),
+	),
+});
+
+type Verdict = "acceptable" | "uncertain" | "changes-required";
+
+const result = (
+	verdict: Verdict,
+	summary: string,
+	data: { readonly updated: boolean; readonly ratchets: readonly RatchetRow[] },
+	diagnostics: readonly string[],
+): CommandResult => ({
+	status: "ok",
+	exitCode: verdict === "changes-required" ? 1 : 0,
+	verdict,
+	summary,
+	data,
+	diagnostics,
+});
+
+const check = (rows: readonly RatchetRow[]): CommandResult => {
+	const data = { updated: false, ratchets: rows };
+	const notes = [...tightenNotes(rows), ...unsureNotes(rows)];
+	const failed = ofState(rows, "failed");
+	if (failed.length > 0)
+		return result(
+			"changes-required",
+			`ratchet: ${failed.length} above its baseline: ${failed.map((row) => rose(row, true)).join("; ")}`,
+			data,
+			notes,
+		);
+	const missing = ofState(rows, "not baselined").map((row) => row.id);
+	const unsure = ofState(rows, "uncertain").map((row) => row.id);
+	if (missing.length > 0 || unsure.length > 0)
+		return result(
+			"uncertain",
+			[
+				"ratchet:",
+				...(missing.length > 0
+					? [`not baselined: ${missing.join(", ")}; run odin ratchet --update.`]
+					: []),
+				...(unsure.length > 0
+					? [`not fully counted: ${unsure.join(", ")}.`]
+					: []),
+			].join(" "),
+			data,
+			notes,
+		);
+	const summary =
+		rows.length === 0
+			? "ratchet: no ratchets configured."
+			: `ratchet: ${rows.length} at or below their baseline.`;
+	return result("acceptable", summary, data, notes);
+};
+
+type Written = number | BaselineEntry;
+
+/** A raised entry: its count and reason, and the count it rose from when known. */
+const raisedEntry = ({
+	count,
+	reason,
+	from,
+}: {
+	readonly count: number;
+	readonly reason: string;
+	readonly from: number | undefined;
+}): BaselineEntry =>
+	from === undefined
+		? { count, raised_by_reason: reason }
+		: { count, raised_by_reason: reason, raised_from: from };
+
+/** The raise `kept` records, kept for `row`'s count: while it stays above the count
+    the raise started from (an older entry without one: at or above its own count);
+    else the bare count. */
+const keptRaise = (
+	row: RatchetRow,
+	kept: BaselineEntry | undefined,
+): Written => {
+	const { count } = row;
+	const reason = kept?.raised_by_reason;
+	if (kept === undefined || reason === undefined) return count;
+	const from = kept.raised_from;
+	const holds = from === undefined ? count >= kept.count : count > from;
+	return holds ? raisedEntry({ count, reason, from }) : count;
+};
+
+/** What one row is written as: raised now, with the given reason and the count it
+    rose from; a raise kept (keptRaise); else the bare count. */
+const entryOf = (
+	row: RatchetRow,
+	raise: { readonly ids: ReadonlySet<string>; readonly reason?: string },
+	prev: Baseline,
+): Written => {
+	const kept = prev.get(row.id);
+	if (raise.ids.has(row.id) && raise.reason !== undefined)
+		return raisedEntry({
+			count: row.count,
+			reason: raise.reason,
+			from: kept?.raised_from ?? kept?.count,
+		});
+	return keptRaise(row, kept);
+};
+
+/** The baseline file's text for `rows`, the raised ones with their reason. */
+const baselineText = (
+	rows: readonly RatchetRow[],
+	raise: { readonly ids: ReadonlySet<string>; readonly reason?: string },
+	prev: Baseline,
+): string => {
+	const entries = rows.map((row) => [row.id, entryOf(row, raise, prev)]);
+	return `${JSON.stringify(Object.fromEntries(entries), null, "\t")}\n`;
+};
+
+const update = (
+	root: string,
+	{
+		rows,
+		prev,
+	}: { readonly rows: readonly RatchetRow[]; readonly prev: Baseline },
+	options: Options,
+): CommandResult => {
+	const unknown = options.allow.filter((id) => !rows.some((r) => r.id === id));
+	if (unknown.length > 0)
+		throw new UsageError(
+			`--allow-increase names no configured ratchet: ${unknown.join(", ")}`,
+		);
+	const data = { updated: false, ratchets: rows };
+	const unsure = rows.filter((row) => row.unsure.length > 0);
+	if (unsure.length > 0)
+		return result(
+			"uncertain",
+			`ratchet: not updated: ${unsure.map((row) => row.id).join(", ")} could not be fully counted.`,
+			data,
+			unsureNotes(rows),
+		);
+	const up = ofState(rows, "failed");
+	const refused = up.filter((row) => !options.allow.includes(row.id));
+	if (refused.length > 0)
+		return result(
+			"changes-required",
+			`ratchet: not updated: ${refused.map((row) => rose(row)).join("; ")} rose; pass ${refused.map((row) => `--allow-increase ${row.id}`).join(" ")} --reason <why> to raise it.`,
+			data,
+			[],
+		);
+	mkdirSync(join(root, ".odin"), { recursive: true });
+	const dir = odinDirOf(root, "odin ratchet", BASELINE_PATH);
+	const raised = new Set(up.map((row) => row.id));
+	const raise = {
+		ids: raised,
+		...(options.reason === undefined ? {} : { reason: options.reason }),
+	};
+	replaceFile(join(dir, "ratchets.json"), baselineText(rows, raise, prev));
+	return result(
+		"acceptable",
+		`ratchet: ${BASELINE_PATH} written for ${rows.length} ratchet(s)${raised.size > 0 ? `, raised: ${[...raised].join(", ")}` : ""}.`,
+		{ updated: true, ratchets: rows },
+		ignoredNote(root),
+	);
+};
+
+/** A note when git ignores the baseline, which must be tracked to be shared. */
+const ignoredNote = (root: string): string[] => {
+	const run = runGit(root, ["check-ignore", "-q", "--", BASELINE_PATH]);
+	if (run.status === 1) return [];
+	if (run.ok)
+		return [
+			`git ignores ${BASELINE_PATH}, which must be tracked: add !${BASELINE_PATH} to .gitignore, or commit it with git add -f`,
+		];
+	return [
+		`cannot tell whether git ignores ${BASELINE_PATH}: ${gitProblem(run)}`,
+	];
+};
+
+const run = (args: readonly string[], cwd: string): CommandResult => {
+	const options = parse(args);
+	const root = gitTop(cwd);
+	const { ratchets } = loadOdinConfig(root);
+	const rev = headIsBorn({ top: root }) ? "HEAD" : null;
+	const prev = readBaseline(root);
+	const rows = ratchetRows(root, rev, ratchets, prev);
+	return options.update ? update(root, { rows, prev }, options) : check(rows);
+};
+
+export const ratchetCommand: Command = {
+	name: "ratchet",
+	summary:
+		"Check the configured ratchets (counts in committed files that may only go down) against .odin/ratchets.json, or --update it, lowering only.",
+	usage: USAGE,
+	judges: true,
+	dataSchema: DATA_SCHEMA,
+	run: (args, { cwd }) => run(args, cwd),
+};

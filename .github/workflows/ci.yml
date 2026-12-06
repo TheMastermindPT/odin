@@ -1,0 +1,48 @@
+# Every check `pnpm check` runs, on Windows, Linux and macOS. Pre-commit hooks can be
+# skipped (--no-verify); this cannot. GitHub's Windows runner has an 8.3 short TEMP
+# (C:/Users/RUNNER~1), which is exactly the case tests/short-path.test.mjs guards.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # full git history for git-backed checks and comparisons
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      # The fixture zoo's Python cases (tests/fixtures/zoo/python.mjs) make uv projects
+      # with real pytest. ODIN_ZOO_REQUIRE_PYTHON=1 makes a missing uv or Python fail them
+      # instead of skipping, so they really run on every OS.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.13.7"
+          enable-cache: false
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm deps
+      - run: pnpm knip
+      - run: pnpm test
+        env:
+          ODIN_ZOO_REQUIRE_PYTHON: "1"
+      # A GitHub install copies the repo without node_modules: prove it still loads.
+      - run: pnpm smoke:copied

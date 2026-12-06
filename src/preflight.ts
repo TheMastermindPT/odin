@@ -1,0 +1,171 @@
+// preflight.ts — `odin preflight --slice-file <path> [--slice <id>] --base <rev>
+// --candidate <rev> [--evidence <path>]...`: slice-preflight.mjs's checks in-process,
+// as a judging command. clean -> acceptable (exit 0), partial -> uncertain (exit 0: some
+// Test lines could not be read and are listed in `unchecked`, never reported clean),
+// findings -> changes-required (exit 1). A test of an earlier approved slice of the
+// feature that this slice lost or touched is in `earlier_proofs` (earlier-proofs.mjs):
+// lost, or touched without a Touches line, is a finding; an acknowledged touch is partial.
+// `data.reprove` holds the red re-proof calls only; a refactor pin (`Expected red: none —
+// refactor pin`) gets `data.reprove_pin` (`odin reprove-red --expect green` calls at the
+// base) and `data.rerun_pin` (plain green runs at the candidate), and one lost at the
+// candidate is a `refactor-pin-lost:` finding. The slice id defaults to the slice file's one
+// `Test Contract` section; none or several is broken. Any broken call is exit 2 with
+// verdict broken and data null. Each judged run is appended to
+// `<git-dir>/odin/verdicts.jsonl` (verdict-log.ts recordRun; a usage error is not).
+
+import { readFileSync } from "node:fs";
+import { realArg } from "../skills/_shared/real-path.mjs";
+import {
+	type PreflightResult,
+	runPreflight,
+} from "../skills/_shared/slice-preflight.mjs";
+import { contractSections } from "../skills/_shared/test-contract.mjs";
+import { parseCall, requirePositionals } from "./args.ts";
+import {
+	type Command,
+	type CommandResult,
+	schema,
+	UsageError,
+} from "./contract.ts";
+import { recordRun } from "./verdict-log.ts";
+
+const USAGE =
+	"odin preflight --slice-file <path> [--slice <id>] --base <rev> --candidate <rev> [--evidence <path>]...";
+
+const VERDICT = {
+	clean: { verdict: "acceptable", exitCode: 0 },
+	partial: { verdict: "uncertain", exitCode: 0 },
+	findings: { verdict: "changes-required", exitCode: 1 },
+} as const satisfies Record<PreflightResult["outcome"], object>;
+
+const LIST = schema.array(schema.string());
+
+const DATA_SCHEMA = schema.object({
+	outcome: schema.oneOfValues(Object.keys(VERDICT)),
+	slice_file: schema.string(),
+	slice: schema.string(),
+	base: schema.string(),
+	candidate: schema.string(),
+	findings: LIST,
+	unchecked: LIST,
+	reprove: LIST,
+	reprove_pin: LIST,
+	rerun_pin: LIST,
+	earlier_proofs: schema.array(
+		schema.object(
+			{
+				slice: schema.string(),
+				file: schema.string(),
+				test: schema.string(),
+				state: schema.oneOfValues(["lost", "touched"]),
+				new_file: schema.string(),
+				acknowledged: schema.boolean(),
+				rerun: schema.string(),
+			},
+			["slice", "file", "state"],
+		),
+	),
+});
+
+/** The one Test Contract id of the slice file at `path`; throws for none or several. */
+const soleSliceId = (path: string): string => {
+	const ids = contractSections(readFileSync(path, "utf-8")).map((s) => s.id);
+	if (ids.length === 1 && ids[0] !== undefined) return ids[0];
+	if (ids.length === 0)
+		throw new Error(`no \`Test Contract\` section in ${path}: pass --slice`);
+	throw new Error(
+		`${ids.length} \`Test Contract\` sections in ${path} (${ids.join(", ")}): pass --slice`,
+	);
+};
+
+/** The required option `name`, or a UsageError. */
+const required = (value: string | undefined, name: string): string => {
+	if (value === undefined) throw new UsageError(`--${name} is required`);
+	return value;
+};
+
+const parse = (args: readonly string[]) => {
+	const { values, positionals } = parseCall(args, {
+		"slice-file": { type: "string" },
+		slice: { type: "string" },
+		base: { type: "string" },
+		candidate: { type: "string" },
+		evidence: { type: "string", multiple: true },
+	});
+	requirePositionals(positionals, 0, "nothing");
+	return {
+		sliceFile: required(values["slice-file"], "slice-file"),
+		slice: values.slice,
+		base: required(values.base, "base"),
+		candidate: required(values.candidate, "candidate"),
+		evidence: values.evidence ?? [],
+	};
+};
+
+const summaryOf = (result: PreflightResult, slice: string): string => {
+	const counts = [
+		`${result.findings.length} finding(s)`,
+		`${result.unchecked.length} unchecked`,
+		`${result.earlierProofs.length} earlier proof(s) altered`,
+	].join(", ");
+	return `preflight ${result.outcome} for ${slice}: ${counts}`;
+};
+
+export const preflightCommand: Command = {
+	name: "preflight",
+	summary:
+		"Run a slice's deterministic checks on its candidate before any reviewer.",
+	usage: USAGE,
+	judges: true,
+	dataSchema: DATA_SCHEMA,
+	run: (args, { cwd }): CommandResult => {
+		const options = parse(args);
+		const place = {
+			command: "preflight",
+			slice: options.slice ?? null,
+			base: options.base,
+			candidate: options.candidate,
+			expect: null,
+		} as const;
+		return recordRun({ cwd, place, usage: USAGE }, () => judge(options, cwd));
+	},
+};
+
+/** The preflight run itself, and what its result says for the verdict log. */
+const judge = (options: ReturnType<typeof parse>, cwd: string) => {
+	const sliceFile = realArg(options.sliceFile, cwd);
+	const slice = options.slice ?? soleSliceId(sliceFile);
+	const result = runPreflight({
+		artifact: sliceFile,
+		slice,
+		base: options.base,
+		candidate: options.candidate,
+		evidence: options.evidence,
+		cwd,
+	});
+	const { verdict, exitCode } = VERDICT[result.outcome];
+	const ok: CommandResult = {
+		status: "ok",
+		exitCode,
+		verdict,
+		summary: summaryOf(result, slice),
+		data: {
+			outcome: result.outcome,
+			slice_file: sliceFile,
+			slice,
+			base: result.base,
+			candidate: result.candidate,
+			findings: [...result.findings],
+			unchecked: [...result.unchecked],
+			reprove: [...result.reprove],
+			reprove_pin: [...result.reprovePin],
+			rerun_pin: [...result.rerunPin],
+			earlier_proofs: result.earlierProofs.map((p) => ({ ...p })),
+		},
+		diagnostics: result.diagnostics,
+	};
+	return {
+		result: ok,
+		facts: { slice, base: result.base, candidate: result.candidate },
+	};
+};

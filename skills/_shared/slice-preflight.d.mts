@@ -1,0 +1,49 @@
+// Types of slice-preflight.mjs's runPreflight, for src/ and the TypeScript tests
+// (allowJs is off).
+
+export type PreflightOptions = {
+	readonly artifact: string;
+	readonly slice: string;
+	readonly base: string;
+	readonly candidate: string;
+	readonly evidence?: readonly string[];
+	readonly cwd: string;
+	/** Absolute folder whose installed runners the reprove, reprove-pin and
+	    rerun-pin lines use; defaults to the repository root of `cwd`. */
+	readonly runnerRoot?: string;
+};
+
+/** A test of an earlier approved slice of the feature that this slice altered. */
+export type EarlierProof = {
+	readonly slice: string;
+	/** The file at the base. */
+	readonly file: string;
+	/** Absent for a whole-file test. */
+	readonly test?: string;
+	readonly state: "lost" | "touched";
+	/** Where a renamed file is at the candidate. */
+	readonly new_file?: string;
+	/** Touched only: a `- Touches` line acknowledges it. */
+	readonly acknowledged?: boolean;
+	/** Touched only: the plain command that runs it green at the candidate. */
+	readonly rerun?: string;
+};
+
+export type PreflightResult = {
+	readonly outcome: "clean" | "partial" | "findings";
+	readonly base: string;
+	readonly candidate: string;
+	readonly findings: readonly string[];
+	readonly unchecked: readonly string[];
+	readonly diagnostics: readonly string[];
+	readonly reprove: readonly string[];
+	/** The refactor pins' `--expect green` re-proof calls (after `odin reprove-red`). */
+	readonly reprovePin: readonly string[];
+	/** The refactor pins' plain green commands at the candidate. */
+	readonly rerunPin: readonly string[];
+	readonly earlierProofs: readonly EarlierProof[];
+};
+
+export declare const runPreflight: (
+	options: PreflightOptions,
+) => PreflightResult;

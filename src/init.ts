@@ -1,0 +1,342 @@
+// init.ts: `odin init [--profile solo|team] [--write]`, the setup a developer runs first.
+// A judging command: an ok run is verdict acceptable, exit 0; a call that cannot run (not
+// a git repository, a bad flag, a config the parser rejects, a config that cannot be
+// read or a dangling link on the way to it, read as the loader reads it,
+// odin-config.mjs readOdinConfigText) is broken, exit 2, nothing written. Git
+// decides whether the ignore rule holds (ignore-probe.ts): a file git already reads
+// right is left as written; when no planned edit makes git apply the rule, the run says
+// why in its diagnostics and is verdict uncertain, exit 0, never a success.
+//
+// It is a dry run by default. `data.changes` lists each file it would write, in order,
+// as `{ path, action, diff }`: `action` create, update or none, and `diff` the unified
+// diff of the exact text before and after (text-diff.ts; `""` for none). `--write`
+// applies exactly those changes, each file written whole (odin-dir.ts replaceFile), then
+// reads `.odin/config.json` back through the parser (odin-config.mjs parseOdinConfig),
+// which must accept it. So a second `--write` reports every change as none.
+//
+//   data.profile   solo (the default) or team
+//   data.profile_note  what the profile's git-ignore rule does (init-ignore.ts)
+//   data.changes   the planned changes, the same whether written or not
+//   data.config    the proposed `.odin/config.json` object (init-config.ts)
+//   data.next      one read-only first step to try: /odin:deep-review when the tree has
+//                  changes (untracked files too) or the branch is ahead of its
+//                  upstream, else /odin:research; read before anything is written
+//   data.note      the zero-lock-in line
+//
+// Paths are from the repository root, `/`-separated; a git file outside the worktree (a
+// linked worktree's exclude file) is named by its absolute path.
+
+import { mkdirSync, readFileSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import {
+	CONFIG_PATH,
+	parseOdinConfig,
+	readOdinConfigText,
+} from "../skills/_shared/odin-config.mjs";
+import { parseCall, requirePositionals } from "./args.ts";
+import { configSchemaText } from "./config-schema.ts";
+import {
+	type Command,
+	type CommandResult,
+	schema,
+	UsageError,
+} from "./contract.ts";
+import { gitProblem } from "./git.ts";
+import { KEPT_PROBES, ODIN_PROBE, probeIgnored } from "./ignore-probe.ts";
+import { planConfig, runnerNotes, SCHEMA_FILE } from "./init-config.ts";
+import {
+	ignoresWholeFolder,
+	SOLO_NOTE,
+	soloExclude,
+	TEAM_NOTE,
+	teamBlock,
+	teamGitignore,
+} from "./init-ignore.ts";
+import { odinDirOf, replaceFile } from "./odin-dir.ts";
+import { type Repo, readGit, readRepo } from "./status-git.ts";
+import { unifiedDiff } from "./text-diff.ts";
+
+const USAGE = "odin init [--profile solo|team] [--write]";
+const PROFILES = ["solo", "team"] as const;
+type Profile = (typeof PROFILES)[number];
+const ACTIONS = ["create", "update", "none"] as const;
+type Action = (typeof ACTIONS)[number];
+
+const REVIEW_NEXT = "Try /odin:deep-review on your current changes.";
+const RESEARCH_NEXT =
+	"Try /odin:research <a question about this code> to see how Odin reads your repo.";
+const NOTE =
+	"Odin adds no build step and no runtime dependency. To remove it, uninstall the plugin and delete .odin/.";
+
+const DATA_SCHEMA = schema.object({
+	profile: schema.oneOfValues(PROFILES),
+	profile_note: schema.string(),
+	changes: schema.array(
+		schema.object({
+			path: schema.string(),
+			action: schema.oneOfValues(ACTIONS),
+			diff: schema.string(),
+		}),
+	),
+	config: { type: "object" },
+	next: schema.string(),
+	note: schema.string(),
+});
+
+/** One file init would write: where, as shown and on disk, and its text before (undefined:
+    no file) and after. */
+type Planned = {
+	readonly path: string;
+	readonly file: string;
+	readonly before: string | undefined;
+	readonly after: string;
+};
+
+type Change = {
+	readonly path: string;
+	readonly action: Action;
+	readonly diff: string;
+};
+
+/** The text of `file`, or undefined when there is none; any other read failure throws. */
+const readText = (file: string): string | undefined => {
+	try {
+		return readFileSync(file, "utf-8");
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+		throw error;
+	}
+};
+
+/** What one run sets up: the repository's top folder and the profile. */
+type Setup = { readonly root: string; readonly profile: Profile };
+
+/** A file as shown: from the root with `/` when inside it, else absolute with `/`. */
+const shown = ({ root }: Setup, file: string): string => {
+	const rel = relative(root, file);
+	const inside = rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
+	return (inside ? rel : file).replaceAll("\\", "/");
+};
+
+/** The file at `file` (absolute, or from the root), its text now and after `edit`. */
+const planned = (
+	at: Setup,
+	file: string,
+	edit: (before: string | undefined) => string,
+): Planned => {
+	const absolute = resolve(at.root, file);
+	const before = readText(absolute);
+	return {
+		path: shown(at, absolute),
+		file: absolute,
+		before,
+		after: edit(before),
+	};
+};
+
+/** The exclude file git reads for this clone (every worktree shares it). */
+const excludeFile = ({ root }: Setup): string => {
+	const run = readGit(root, ["rev-parse", "--git-path", "info/exclude"]);
+	if (!run.ok)
+		throw new Error(`cannot find the git exclude file: ${gitProblem(run)}`);
+	return resolve(root, run.stdout.trim());
+};
+
+/** Why git does not apply the profile's rule to an ignore text, or null when it does. */
+type Check = (text: string) => string | null;
+
+const NOT_IGNORED = "git still does not ignore .odin/";
+
+const soloCheck =
+	(gitignore: string | undefined): Check =>
+	(text) => {
+		const probe = probeIgnored({ gitignore, exclude: text });
+		if (!probe.ok) return probe.problem;
+		return probe.ignored.has(ODIN_PROBE) ? null : NOT_IGNORED;
+	};
+
+const teamCheck: Check = (text) => {
+	const probe = probeIgnored({ gitignore: text });
+	if (!probe.ok) return probe.problem;
+	if (!probe.ignored.has(ODIN_PROBE)) return NOT_IGNORED;
+	const kept = KEPT_PROBES.filter((path) => probe.ignored.has(path));
+	return kept.length > 0 ? `git still ignores ${kept.join(" and ")}` : null;
+};
+
+type Edit = (before: string | undefined) => string;
+
+/** The ignore file and why git does not apply its rule (null: it does). */
+type Settled = { readonly file: Planned; readonly problem: string | null };
+
+/** `file` as the first text git accepts (`check`): its text now, else each of `edits`
+    in turn; when git accepts none, the last edit with why. */
+const settled = (
+	at: Setup,
+	file: string,
+	edits: readonly [Edit, ...Edit[]],
+	check: Check,
+): Settled => {
+	const base = planned(at, file, (before) => before ?? "");
+	const candidates = [
+		...(base.before === undefined ? [] : [base.before]),
+		...edits.map((edit) => edit(base.before)),
+	];
+	let problem: string | null = null;
+	for (const after of candidates) {
+		problem = check(after);
+		if (problem === null) return { file: { ...base, after }, problem };
+	}
+	const after = candidates[candidates.length - 1] ?? base.after;
+	return { file: { ...base, after }, problem: `${base.path}: ${problem}` };
+};
+
+/** The ignore rule of `profile` (init-ignore.ts), with what may undo it. */
+type IgnorePlan = {
+	readonly file: Planned;
+	readonly diagnostics: readonly string[];
+	readonly uncertain: boolean;
+};
+
+const planOf = (
+	{ file, problem }: Settled,
+	diagnostics: readonly string[],
+): IgnorePlan => ({
+	file,
+	diagnostics: problem === null ? diagnostics : [problem, ...diagnostics],
+	uncertain: problem !== null,
+});
+
+const ignorePlan = (at: Setup): IgnorePlan => {
+	const excludePath = excludeFile(at);
+	if (at.profile === "solo") {
+		const gitignore = readText(join(at.root, ".gitignore"));
+		return planOf(
+			settled(at, excludePath, [soloExclude], soloCheck(gitignore)),
+			[],
+		);
+	}
+	const exclude = planned(at, excludePath, (before) => before ?? "");
+	const leftover = ignoresWholeFolder(exclude.before)
+		? [
+				`${exclude.path} ignores .odin/: ${CONFIG_PATH} stays ignored for this clone until that line is removed`,
+			]
+		: [];
+	return planOf(
+		settled(at, ".gitignore", [teamGitignore, teamBlock], teamCheck),
+		leftover,
+	);
+};
+
+type Plan = {
+	readonly files: readonly Planned[];
+	readonly config: object;
+	readonly diagnostics: readonly string[];
+	readonly uncertain: boolean;
+};
+
+/** Every file init would write, in order, the proposed config and the diagnostics.
+    Throws (broken) when the existing config does not parse. */
+const plan = (at: Setup): Plan => {
+	const team = at.profile === "team";
+	const proposed = planConfig(readOdinConfigText(at.root), team);
+	const config = planned(at, CONFIG_PATH, () => proposed.text);
+	const ignore = ignorePlan(at);
+	const schemaFile = team
+		? [planned(at, SCHEMA_FILE, () => configSchemaText())]
+		: [];
+	return {
+		config: proposed.config,
+		diagnostics: [
+			...ignore.diagnostics,
+			...runnerNotes(at.root, proposed.parsed),
+		],
+		files: [ignore.file, config, ...schemaFile],
+		uncertain: ignore.uncertain,
+	};
+};
+
+const changeOf = ({ path, before, after }: Planned): Change => ({
+	path,
+	action:
+		before === after ? "none" : before === undefined ? "create" : "update",
+	diff: unifiedDiff(path, before, after),
+});
+
+/** Writes every planned file that changes, whole, then checks the written config. */
+const write = ({ root }: Setup, files: readonly Planned[]): void => {
+	for (const { file, before, after } of files) {
+		if (before === after) continue;
+		mkdirSync(dirname(file), { recursive: true });
+		if (file.startsWith(join(root, ".odin")))
+			odinDirOf(root, "odin init", relative(root, file));
+		replaceFile(file, after);
+	}
+	parseOdinConfig(readFileSync(join(root, CONFIG_PATH), "utf-8"));
+};
+
+/** True when HEAD has commits its upstream lacks; false with no upstream. */
+const aheadOfUpstream = (repo: Repo): boolean => {
+	const run = readGit(repo.root, ["rev-list", "--count", "@{upstream}..HEAD"]);
+	return run.ok && Number(run.stdout.trim()) > 0;
+};
+
+/** The first step to try: review changes when there are some, else research. */
+const nextOf = (repo: Repo): string =>
+	repo.facts.changed + repo.facts.untracked > 0 || aheadOfUpstream(repo)
+		? REVIEW_NEXT
+		: RESEARCH_NEXT;
+
+const profileOf = ({ profile: value }: { profile?: string }): Profile => {
+	if (value === undefined) return "solo";
+	if ((PROFILES as readonly string[]).includes(value)) return value as Profile;
+	throw new UsageError(`unknown profile: ${value} (solo or team)`);
+};
+
+const run = (args: readonly string[], cwd: string): CommandResult => {
+	const { positionals, values } = parseCall(args, {
+		profile: { type: "string" },
+		write: { type: "boolean" },
+	});
+	requirePositionals(positionals, 0, "nothing");
+	const profile = profileOf(values);
+	const repo = readRepo(cwd);
+	const at: Setup = { root: repo.root, profile };
+	const next = nextOf(repo);
+	const { files, config, diagnostics, uncertain } = plan(at);
+	const changes = files.map(changeOf);
+	if (values.write) write(at, files);
+	const count = changes.filter((change) => change.action !== "none").length;
+	const done = values.write ? "written" : "planned; pass --write to apply";
+	const choose =
+		values.profile === undefined
+			? " No --profile given: solo is the default; pass --profile team to share .odin/config.json."
+			: "";
+	const warn = uncertain
+		? " the ignore rule does not take effect; see the diagnostics."
+		: "";
+	return {
+		status: "ok",
+		exitCode: 0,
+		verdict: uncertain ? "uncertain" : "acceptable",
+		summary: `init (${profile}):${warn} ${count} of ${changes.length} files to change, ${done}.${choose}`,
+		data: {
+			profile,
+			profile_note: profile === "solo" ? SOLO_NOTE : TEAM_NOTE,
+			changes,
+			config,
+			next,
+			note: NOTE,
+		},
+		diagnostics,
+	};
+};
+
+export const initCommand: Command = {
+	name: "init",
+	summary:
+		"Set Odin up in this repository: a dry run of the git-ignore rule and .odin/config.json it would write, or --write to apply it.",
+	usage: USAGE,
+	judges: true,
+	dataSchema: DATA_SCHEMA,
+	run: (args, { cwd }) => run(args, cwd),
+};

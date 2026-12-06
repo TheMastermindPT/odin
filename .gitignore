@@ -1,0 +1,27 @@
+# Workflow artifacts produced by the skills (intentionally untracked)
+.rpiv/
+.odin/*
+# The repository's own Odin config (secrets allow-list) is tracked.
+!.odin/config.json
+
+# Node tooling (biome / knip / dependency-cruiser / vitest / stryker)
+node_modules/
+
+# Test / mutation / coverage output
+coverage/
+.stryker-tmp/
+reports/
+
+# Python tooling (the pytest sample under tests/fixtures/)
+__pycache__/
+.pytest_cache/
+.venv/
+
+# Browser-automation scratch
+.playwright-mcp/
+
+# Local secrets (API keys)
+.env
+
+# Claude Code's per-checkout settings (local plugin scope)
+.claude/settings.local.json

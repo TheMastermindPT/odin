@@ -1,0 +1,42 @@
+model {
+	system odin "odin pipeline" {
+		skill deep-review "Deep review"
+		skill implement "Implement"
+		skill validate "Validate"
+		skill design "Design / revise"
+
+		agent claim-verifier "Claim verifier"
+		agent slice-verifier "Slice verifier"
+		agent diff-analyst "Diff analyst"
+		agent interaction-sweeper "Interaction sweeper"
+		agent artifact-reviewers "Artifact reviewers"
+
+		hook claude-hooks "Claude Code hooks"
+		hook eval-runner "Eval runner (claude -p bound)"
+
+		policy deterministic-gates "Deterministic gates (preflight, re-proof, lane)"
+		policy cite-check "Cite-check collapse detector"
+
+		store review-store "Review store (review.json)"
+
+		person reviewer "Human reviewer"
+	}
+
+	odin.deep-review -> odin.claim-verifier "dispatches Step 6"
+	odin.deep-review -> odin.diff-analyst "dispatches Wave 2"
+	odin.deep-review -> odin.interaction-sweeper "dispatches Step 4b"
+	odin.design -> odin.slice-verifier "dispatches intent review"
+	odin.implement -> odin.deterministic-gates "runs deterministic gates"
+	odin.validate -> odin.deterministic-gates "re-proves red per slice"
+
+	odin.claim-verifier -> odin.claude-hooks "rows captured"
+	odin.slice-verifier -> odin.claude-hooks "rows captured"
+	odin.diff-analyst -> odin.claude-hooks "rows captured"
+	odin.interaction-sweeper -> odin.claude-hooks "blocks captured"
+	odin.artifact-reviewers -> odin.claude-hooks "rows captured"
+
+	odin.claude-hooks -> odin.cite-check "every subagent output"
+	odin.cite-check -> odin.reviewer "structural collapse warnings"
+	odin.deep-review -> odin.review-store "writes findings + verifier tags"
+	odin.review-store -> odin.reviewer "findings, advisory until verified"
+}

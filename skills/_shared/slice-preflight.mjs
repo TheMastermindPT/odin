@@ -1,0 +1,609 @@
+// slice-preflight.mjs — the deterministic checks a committed slice candidate passes
+// before any reviewer runs (candidate-workflow.md **Lanes**). It needs no test runner:
+// every test the slice's Test Contract names exists in the candidate commit, by file
+// and title, or for a whole-file test (no title named) as a file the slice changed
+// (a pin's file need only exist); a behavior with no Test line has at least one test
+// titled `<id>: …` in a test file the slice changed; every Expected-red revision resolves; every evidence
+// log exists and names the slice's base or candidate. In a `.py` test file a title is a
+// definition, never a string: `def <fn>(` (with `class` lines for `A::fn`), and a
+// behavior's own tests are the functions `test_<id>` or `test_<id>_<more>` (D30, D31 of
+// the Python-support design, S3-preflight-python). Contract paths resolve against
+// the repository root, never the run folder. The base must be an ancestor of the
+// candidate; the slice may span several commits. It also prints the re-proof plan for
+// reprove-red.mjs, always with a `--base` (pins are never re-proved), each line ending
+// in the runner (`--link <folder> -- <runner> ... {report} {tests}`), chosen by runners.mjs,
+// the one owner of runner selection. When none is
+// found, the lines stop before `--` and one `diagnostic: reprove lines need a runner`
+// line says why, so a line is never mistaken for a complete call. Each line is quoted for
+// a POSIX shell (shell-word.mjs): a word holding spaces or a `'` (a test title) is
+// single-quoted, so the line is pasted after `odin reprove-red` unchanged.
+//
+// For a feature slice it also checks the tests earlier approved slices proved themselves
+// with (earlier-proofs.mjs): a lost one, or a touched one without a `- Touches` line, is
+// a finding; an acknowledged touch makes the outcome partial. Each touched test's plain
+// green re-run command is printed as a `rerun-earlier:` line, never as a `reprove:` line
+// (reprove-red expects a test to fail at the base).
+//
+// A refactor pin (`Expected red: none — refactor pin`, refactor-pins.mjs) is never a
+// `reprove:` line: its tests are re-proved green at the base by `reprove-pin:` lines
+// (`--expect green`, always on the slice's base) and run green at the candidate by
+// `rerun-pin:` lines. Its test may be new, changed or untouched; one lost at the
+// candidate (file missing, title missing or only commented, skipped or gated) is a
+// `refactor-pin-lost:` finding. A contract of refactor pins only, in a slice that
+// changes no non-test source, gets a `diagnostic: a pin-first slice with no refactor`.
+//
+// A throwaway spike's marker on a line the slice adds outside `.odin/` is a
+// `spike-marker: <file>:<line>` finding unless `secrets.allow` accepts it
+// (spike-markers.mjs).
+//
+// CLI, run only as the entry point, inside the repository:
+//   node slice-preflight.mjs --artifact <brief.md> --slice <slice-id>
+//                            --base <rev> --candidate <rev> [--evidence <path>]...
+// Prints `preflight: clean` (exit 0), `preflight: partial` (exit 0: some Test lines
+// could not be read and are listed as `unchecked:`, never reported clean) or
+// `preflight: findings` (exit 1), then `finding:`, `unchecked:`, `diagnostic:`,
+// `reprove:`, `reprove-pin:`, `rerun-earlier:` and `rerun-pin:` lines. A broken call prints `slice-preflight: broken: <detail>` on stderr
+// and exits 2, never a result; a `.odin/config.json` that cannot be used (odin-config.mjs)
+// is one. A contract of TDD-exempt items only (a docs slice) is
+// checked like any other, with a `diagnostic:` line saying so and no `reprove:` lines;
+// a contract with neither behaviors nor exemptions is a broken call.
+//
+// Importable: parseTestContract, pythonNodeIds (pure); runPreflight (the checks as data,
+// the same result the CLI prints; throws on a broken call).
+
+import { spawnSync } from "node:child_process";
+import { readFileSync, statSync } from "node:fs";
+import { isAbsolute, resolve } from "node:path";
+import { earlierProofs } from "./earlier-proofs.mjs";
+import { isMain } from "./is-main.mjs";
+import { loadOdinConfig } from "./odin-config.mjs";
+import {
+	missingPinFile,
+	noRefactorDiagnostic,
+	refactorPinOutcome,
+	rerunPinLines,
+} from "./refactor-pins.mjs";
+import { runnerTail } from "./runners.mjs";
+import { shellLine } from "./shell-word.mjs";
+import { isTest } from "./source-vocab.mjs";
+import { spikeMarkerFindings } from "./spike-markers.mjs";
+import { parseTestContract } from "./test-contract.mjs";
+import {
+	hasTitle,
+	isPython,
+	pythonNodeIds,
+	titlesStartingWith,
+} from "./test-titles.mjs";
+
+// The parser lives in test-contract.mjs, which owns the Test line grammar.
+export { parseTestContract, pythonNodeIds };
+
+const git = (root, args) =>
+	spawnSync("git", args, { cwd: root, encoding: "utf-8" });
+
+/** The full SHA of `rev` as a commit, or null when it does not name one. */
+const commitOf = (root, rev) => {
+	const res = git(root, [
+		"rev-parse",
+		"--verify",
+		"--quiet",
+		"--end-of-options",
+		`${rev}^{commit}`,
+	]);
+	return res.status === 0 ? res.stdout.trim() : null;
+};
+
+/** git's NUL-separated path list for `args` run at `root`; throws when git fails. */
+const pathList = (root, args) => {
+	const res = git(root, args);
+	if (res.status !== 0)
+		throw new Error(
+			`git ${args[0]} failed: ${res.stderr.trim().split("\n")[0]}`,
+		);
+	return res.stdout.split("\0").filter(Boolean);
+};
+
+/** The text of root-relative `path` at `commit` (a file the tree listing holds). */
+const fileAt = (root, commit, path) => {
+	const res = git(root, ["show", `${commit}:${path}`]);
+	return res.status === 0 ? res.stdout : null;
+};
+
+const depth = (path) => path.split("/").length;
+
+/** The shallowest of `paths` when exactly one is shallowest, else null. */
+const shallowest = (paths) => {
+	const least = Math.min(...paths.map(depth));
+	const top = paths.filter((p) => depth(p) === least);
+	return top.length === 1 ? top[0] : null;
+};
+
+/** Where a contract path lives at the candidate, the same from any folder: the exact
+    root-relative file; else the one file whose path ends with it (a contract written
+    inside a plugin folder, or a bare file name); among several, the ones the slice
+    changed, then the single shallowest (a generated mirror sits deeper). Returns
+    `{ path, also }`, `{ missing }` or `{ ambiguous: [paths] }`. The run folder is never
+    used. */
+const resolveTestPath = (repo, written) => {
+	const wanted = written.replaceAll("\\", "/").replace(/^\.\//, "");
+	if (repo.tree.has(wanted)) return { path: wanted, also: [] };
+	const matches = [...repo.tree].filter((f) => f.endsWith(`/${wanted}`));
+	if (matches.length === 0) return { missing: true };
+	if (matches.length === 1) return { path: matches[0], also: [] };
+	const touched = matches.filter((f) => repo.changed.has(f));
+	const pool = touched.length ? touched : matches;
+	const path = pool.length === 1 ? pool[0] : shallowest(pool);
+	if (path === null) return { ambiguous: pool.sort() };
+	return { path, also: matches.filter((f) => f !== path).sort() };
+};
+
+const OPTIONS = {
+	"--artifact": "artifact",
+	"--slice": "slice",
+	"--base": "base",
+	"--candidate": "candidate",
+};
+
+/** The value after `flag`; throws when the flag is unknown or has no value. */
+const flagValue = (flag, value) => {
+	if (flag !== "--evidence" && !(flag in OPTIONS))
+		throw new Error(`unknown option: ${flag}`);
+	if (value === undefined || value.startsWith("--"))
+		throw new Error(`${flag} needs a value`);
+	return value;
+};
+
+const parseArgs = (argv) => {
+	const options = { evidence: [] };
+	for (let i = 0; i < argv.length; i += 2) {
+		const value = flagValue(argv[i], argv[i + 1]);
+		if (argv[i] === "--evidence") options.evidence.push(value);
+		else options[OPTIONS[argv[i]]] = value;
+	}
+	const missing = Object.keys(OPTIONS).find(
+		(flag) => options[OPTIONS[flag]] === undefined,
+	);
+	if (missing) throw new Error(`${missing} is required`);
+	return options;
+};
+
+/** The finding for one test at its resolved file, or null when it holds. A titled test
+    needs its title in the file; a whole-file test of a non-pin behavior needs the slice
+    to have changed the file, since no title says what the slice wrote. */
+const resolvedFinding = (repo, b, { title, path: written }, path) => {
+	if (title === undefined)
+		return b.pin || repo.changed.has(path)
+			? null
+			: `untouched-test-file: ${b.id} ${written}`;
+	return hasTitle(repo.sourceOf(path), title, path)
+		? null
+		: `missing-test-title: ${b.id} ${written} :: ${title}`;
+};
+
+/** The finding and diagnostic of a test found at `path`: a refactor pin's own checks
+    (refactor-pins.mjs), else resolvedFinding. */
+const foundOutcome = (repo, b, test, path) =>
+	b.refactorPin
+		? refactorPinOutcome(repo, b, test, path)
+		: { finding: resolvedFinding(repo, b, test, path) };
+
+/** The finding and diagnostics for one contract test at the candidate. */
+const testOutcome = (repo, b, test) => {
+	const where = resolveTestPath(repo, test.path);
+	if (where.missing)
+		return {
+			finding: b.refactorPin
+				? missingPinFile(b, test)
+				: `missing-test-file: ${b.id} ${test.path}`,
+		};
+	if (where.ambiguous)
+		return {
+			finding: `ambiguous-test-path: ${b.id} ${test.path} (${where.ambiguous.join(", ")})`,
+		};
+	const found = foundOutcome(repo, b, test, where.path);
+	return {
+		finding: found.finding,
+		diagnostic: [
+			where.also.length
+				? `test path ${test.path} resolved to ${where.path} (also matched ${where.also.join(", ")})`
+				: null,
+			found.diagnostic,
+		],
+	};
+};
+
+/** A behavior's tests when its contract names none: the titles starting with its ID in
+    the test files the slice changed. Only changed files are searched, so the same ID in
+    another feature's tests never counts. */
+const testsById = (repo, b) =>
+	[...repo.changed]
+		.filter((path) => isTest(path) && repo.tree.has(path))
+		.flatMap((path) =>
+			titlesStartingWith(repo.sourceOf(path) ?? "", b.id, path).map(
+				(title) => ({
+					title,
+					path,
+				}),
+			),
+		);
+
+/** The text of the file a contract path resolves to at the candidate, or "". */
+const resolvedSource = (repo, written) => {
+	const { path } = resolveTestPath(repo, written);
+	return path === undefined ? "" : (repo.sourceOf(path) ?? "");
+};
+
+/** A test with its Python title made a full pytest node id: one test per id, read from
+    the file its path resolves to (a bare file name finds `tests/test_x.py`). */
+const qualified = (repo, test) =>
+	test.title !== undefined && isPython(test.path)
+		? pythonNodeIds(resolvedSource(repo, test.path), test.title).map(
+				(title) => ({ ...test, title }),
+			)
+		: [test];
+
+/** The behavior with its tests: the contract's, or else the ones found by ID. */
+const withTests = (repo, b) => {
+	const tests = b.hasTest ? b.tests : testsById(repo, b);
+	return { ...b, tests: tests.flatMap((test) => qualified(repo, test)) };
+};
+
+/** The finding and diagnostic outcomes for one behavior at the candidate. A behavior
+    with neither a Test line nor a changed test titled by its ID has no test. The tests
+    found by ID of a refactor pin get its own checks, so a skipped one is lost. */
+const behaviorOutcomes = (repo, b) => {
+	if (!b.hasTest && b.tests.length === 0)
+		return [{ finding: `no-test-line: ${b.id}` }];
+	if (!b.hasTest && !b.refactorPin) return [];
+	return b.tests.map((test) => testOutcome(repo, b, test));
+};
+
+/** Findings and diagnostics for the contract's tests at the candidate, plus the
+    behaviors with the tests found by ID filled in (the re-proof plan needs them). */
+const testChecks = (repo, behaviors) => {
+	const resolved = behaviors.map((b) => withTests(repo, b));
+	const outcomes = resolved.flatMap((b) => behaviorOutcomes(repo, b));
+	const unique = (key) => [
+		...new Set(outcomes.flatMap((o) => [o[key]].flat()).filter(Boolean)),
+	];
+	return {
+		findings: unique("finding"),
+		diagnostics: unique("diagnostic"),
+		behaviors: resolved,
+	};
+};
+
+/** The file tree at `commit` (root-relative) and a reader of its files. */
+const treeAt = (root, commit) => {
+	const files = new Map();
+	return {
+		tree: new Set(
+			pathList(root, [
+				"ls-tree",
+				"-r",
+				"-z",
+				"--name-only",
+				"--full-tree",
+				commit,
+			]),
+		),
+		sourceOf: (path) => {
+			if (!files.has(path)) files.set(path, fileAt(root, commit, path));
+			return files.get(path);
+		},
+	};
+};
+
+/** The candidate's and the base's trees, each with the files the slice changed,
+    root-relative: `{ candidate, base }`, each `{ tree, changed, sourceOf }`. */
+const repoViews = (root, base, candidate) => {
+	const changed = new Set(
+		pathList(root, [
+			"diff",
+			"--name-only",
+			"-z",
+			"--no-renames",
+			base,
+			candidate,
+		]),
+	);
+	return {
+		candidate: { ...treeAt(root, candidate), changed },
+		base: { ...treeAt(root, base), changed },
+	};
+};
+
+/** Findings for Expected-red revisions that do not resolve. */
+const redFindings = (root, behaviors) =>
+	behaviors.flatMap((b) =>
+		b.redAt
+			.filter((sha) => commitOf(root, sha) === null)
+			.map((sha) => `unresolved-red-revision: ${b.id} ${sha}`),
+	);
+
+/** Findings for evidence logs: missing, or naming neither the base nor the candidate. */
+/** True when `text` names a revision that is a prefix of one of `shas`. */
+const namesRevision = (text, shas) =>
+	(text.toLowerCase().match(/\b[0-9a-f]{7,40}\b/g) ?? []).some((t) =>
+		shas.some((sha) => sha.startsWith(t)),
+	);
+
+/** The finding for one evidence log (read from `cwd`, named as given), or null when it
+    exists and names the slice. */
+const evidenceFinding = (path, shas, cwd) => {
+	const stat = statSync(resolve(cwd, path), { throwIfNoEntry: false });
+	if (!stat) return `missing-evidence: ${path}`;
+	if (!stat.isFile()) throw new Error(`evidence is not a file: ${path}`);
+	return namesRevision(readFileSync(resolve(cwd, path), "utf-8"), shas)
+		? null
+		: `evidence-unbound: ${path}`;
+};
+
+const evidenceFindings = (paths, shas, cwd) =>
+	paths.map((path) => evidenceFinding(path, shas, cwd)).filter(Boolean);
+
+/** One behavior's reprove-red.mjs calls on one revision: a `--test` per titled test,
+    and one call without `--test` (every test the slice changed) for whole-file tests,
+    each `{ words, paths }` (the test files it runs). */
+const reproveAt = (candidate, b, sha) => {
+	const call = ["--commit", candidate, "--base", sha];
+	const titled = b.tests.filter((t) => t.title !== undefined);
+	const whole = b.tests.filter((t) => t.title === undefined);
+	return [
+		...titled.map(({ title, path }) => ({
+			words: [...call, "--test", `${path}::${title}`],
+			paths: [path],
+		})),
+		...(whole.length ? [{ words: call, paths: whole.map((t) => t.path) }] : []),
+	];
+};
+
+// How an ambiguous runner is settled: the line never guesses one (runners.mjs).
+const AMBIGUOUS_FIX =
+	'give the config a literal testDir, or name its runner in .odin/config.json "runners"';
+
+/** reprove-red.mjs calls for `behaviors`' tests, each `lead` words first, on each named
+    red revision or else on the slice's base, so a slice of several commits re-proves all
+    of them; each ends in its runner (runners.mjs), else one `runner` diagnostic per
+    reason says why: `{ reprove, runner }`, without the `reprove: ` / `diagnostic: `
+    prefixes. Each line is quoted for a POSIX shell (shell-word.mjs), so a title with
+    spaces stays one word. `repo` is the repository root and its checked
+    .odin/config.json, `revs` the slice's `{ candidate, base }`. */
+const reprovePlan = (
+	{ root, config },
+	{ candidate, base },
+	behaviors,
+	lead,
+) => {
+	const calls = behaviors.flatMap((b) =>
+		(b.redAt.length ? b.redAt : [base]).flatMap((sha) =>
+			reproveAt(candidate, b, sha),
+		),
+	);
+	const lines = new Set();
+	const whys = new Set();
+	for (const { words, paths } of calls) {
+		const { tail = [], why, ambiguous } = runnerTail(root, paths, { config });
+		lines.add(shellLine([...lead, ...words, ...tail]));
+		if (why)
+			whys.add(
+				`reprove lines need a runner: append -- <runner> with {report} and {tests} (${why})`,
+			);
+		if (ambiguous) whys.add(`runner ambiguous: ${ambiguous}; ${AMBIGUOUS_FIX}`);
+	}
+	return { reprove: [...lines], runner: [...whys] };
+};
+
+/** The re-proof plans of a contract: red calls for its behaviors that are no pin of
+    either kind, `--expect green` calls on the slice's base for its refactor pins, and the
+    runner's diagnostics of both: `{ reprove, reprovePin, runner }`. */
+const reprovePlans = (repo, revs, behaviors) => {
+	const red = reprovePlan(
+		repo,
+		revs,
+		behaviors.filter((b) => !b.pin && !b.refactorPin),
+		[],
+	);
+	const pins = reprovePlan(
+		repo,
+		revs,
+		behaviors.filter((b) => b.refactorPin).map((b) => ({ ...b, redAt: [] })),
+		["--expect", "green"],
+	);
+	return {
+		reprove: red.reprove,
+		reprovePin: pins.reprove,
+		runner: [...new Set([...red.runner, ...pins.runner])],
+	};
+};
+
+/** Throws unless the base is an ancestor of the candidate: a slice of several commits
+    is fine, a base from another line of history is a broken call. */
+const requireAncestor = (root, base, candidate, options) => {
+	const ancestry = git(root, ["merge-base", "--is-ancestor", base, candidate]);
+	if (ancestry.status === 1)
+		throw new Error(
+			`--base ${options.base} is not an ancestor of --candidate ${options.candidate}`,
+		);
+	if (ancestry.status !== 0)
+		throw new Error(`git merge-base failed: ${ancestry.stderr.trim()}`);
+};
+
+/** The repository root and the full base and candidate SHAs; throws when any is missing. */
+const resolveRepo = (cwd, options) => {
+	const top = git(cwd, ["rev-parse", "--show-toplevel"]);
+	if (top.status !== 0) throw new Error("not inside a git repository");
+	const root = top.stdout.trim();
+	const commit = (flag, rev) => {
+		const sha = commitOf(root, rev);
+		if (sha === null) throw new Error(`${flag} ${rev} does not name a commit`);
+		return sha;
+	};
+	const candidate = commit("--candidate", options.candidate);
+	const base = commit("--base", options.base);
+	if (candidate === base)
+		throw new Error(
+			"--candidate equals --base: the slice has no commit of its own",
+		);
+	requireAncestor(root, base, candidate, options);
+	return { root, candidate, base };
+};
+
+/** The slice's behaviors and TDD exemptions; throws when the contract has neither. A
+    contract of TDD-exempt items only (a docs slice) has no behaviors and is checkable. */
+const loadBehaviors = (options, cwd) => {
+	const { behaviors, exempt } = parseTestContract(
+		readFileSync(resolve(cwd, options.artifact), "utf-8"),
+		options.slice,
+	);
+	if (behaviors.length === 0 && exempt.length === 0)
+		throw new Error(
+			`\`### Test Contract: ${options.slice}\` has no Behavior entries and no TDD-exempt item`,
+		);
+	return {
+		behaviors,
+		diagnostics: behaviors.length
+			? []
+			: [
+					"every item of the contract is TDD-exempt: no test to check or re-prove",
+				],
+	};
+};
+
+/** findings, else partial when anything stays to be checked by hand (an unreadable Test
+    line, an acknowledged touch of an earlier proof), else clean. */
+const headline = (findings, pending) => {
+	if (findings.length) return "findings";
+	return pending ? "partial" : "clean";
+};
+
+const REQUIRED_OPTIONS = ["artifact", "slice", "base", "candidate", "cwd"];
+
+/** The checks of one call, with the diagnostics in their print order: the contract's and
+    the tests' (`checks`) before the re-proof plan, the runner's (`runner`) after it.
+    Throws on a broken call. */
+const preflight = (options, cwd) => {
+	const { root, candidate, base } = resolveRepo(cwd, options);
+	const config = loadOdinConfig(root);
+	const { behaviors, diagnostics } = loadBehaviors(options, cwd);
+	const views = repoViews(root, base, candidate);
+	const tests = testChecks(views.candidate, behaviors);
+	const earlier = earlierProofs({
+		...options,
+		artifact: resolve(cwd, options.artifact),
+		root,
+		base,
+		candidate,
+		cwd,
+		config,
+		views,
+		resolve: (written) => resolveTestPath(views.base, written),
+	});
+	const findings = [
+		...tests.findings,
+		...redFindings(root, behaviors),
+		...evidenceFindings(options.evidence, [base, candidate], cwd),
+		...earlier.findings,
+		...spikeMarkerFindings(
+			{ root, base, candidate },
+			views.candidate.changed,
+			config.secrets.allow,
+		),
+	];
+	const unchecked = behaviors.flatMap((b) =>
+		b.unchecked.map((u) => `${b.id} line ${u.line}: ${u.text}`),
+	);
+	// Runners only: a snapshot worktree lacks the caller's gitignored installs
+	// (node_modules, .venv), while everything else stays read from `root`.
+	const runners = { root: options.runnerRoot ?? root, config };
+	const plan = reprovePlans(runners, { candidate, base }, tests.behaviors);
+	const rerunPin = rerunPinLines(runners, tests.behaviors, (written) =>
+		resolveTestPath(views.candidate, written),
+	);
+	return {
+		outcome: headline(findings, unchecked.length + earlier.acknowledged),
+		base,
+		candidate,
+		findings,
+		unchecked,
+		checks: [
+			...diagnostics,
+			...tests.diagnostics,
+			...noRefactorDiagnostic(behaviors, views.candidate.changed),
+			...earlier.diagnostics,
+		],
+		runner: [...plan.runner, ...rerunPin.diagnostics],
+		reprove: plan.reprove,
+		reprovePin: plan.reprovePin,
+		rerunPin: rerunPin.lines,
+		earlierProofs: earlier.entries,
+	};
+};
+
+/** The preflight of one slice as data: `{ outcome: "clean" | "partial" | "findings",
+    base, candidate (full SHAs), findings, unchecked, diagnostics, reprove, reprovePin,
+    rerunPin, earlierProofs }`, each list without its CLI prefix (`finding: `,
+    `unchecked: `, `diagnostic: `, `reprove: `, `reprove-pin: `, `rerun-pin: `);
+    `earlierProofs` is earlier-proofs.mjs's entries.
+    `artifact` and `evidence` paths resolve from `cwd` and are named as given. The
+    optional absolute `runnerRoot` is where the re-proof lines' runners are looked
+    up (default: the repository root of `cwd`). Throws on a broken call (a missing
+    option, no repository, an unknown revision, a contract that cannot be read); it
+    never returns a result for one. */
+export const runPreflight = ({ evidence = [], ...options }) => {
+	const missing = REQUIRED_OPTIONS.find(
+		(key) => typeof options[key] !== "string",
+	);
+	if (missing) throw new Error(`runPreflight: ${missing} is required`);
+	const { runnerRoot } = options;
+	if (runnerRoot !== undefined && !isAbsolute(runnerRoot))
+		throw new Error("runPreflight: runnerRoot must be an absolute path");
+	const { checks, runner, ...result } = preflight(
+		{ ...options, evidence },
+		options.cwd,
+	);
+	return { ...result, diagnostics: [...checks, ...runner] };
+};
+
+const prefixed = (prefix, lines) => lines.map((line) => `${prefix}: ${line}`);
+
+/** The CLI's stdout and exit code for `argv`, run in `cwd`; throws on a broken call. */
+const runCli = (argv, cwd) => {
+	const r = preflight(parseArgs(argv), cwd);
+	const lines = [
+		`preflight: ${r.outcome}`,
+		...prefixed("finding", r.findings),
+		...prefixed("unchecked", r.unchecked),
+		...prefixed("diagnostic", r.checks),
+		...prefixed("reprove", r.reprove),
+		...prefixed("reprove-pin", r.reprovePin),
+		...prefixed(
+			"rerun-earlier",
+			r.earlierProofs.filter((p) => p.rerun).map((p) => p.rerun),
+		),
+		...prefixed("rerun-pin", r.rerunPin),
+		...prefixed("diagnostic", r.runner),
+	];
+	return {
+		text: lines
+			.map(
+				(l) => `${l}
+`,
+			)
+			.join(""),
+		exitCode: r.findings.length ? 1 : 0,
+	};
+};
+
+if (isMain(import.meta.url)) {
+	try {
+		const { text, exitCode } = runCli(process.argv.slice(2), process.cwd());
+		process.stdout.write(text);
+		process.exitCode = exitCode;
+	} catch (error) {
+		// A broken call never prints a result (degrade-distinguishes-broken).
+		const detail = String(error?.message ?? error).split("\n")[0];
+		process.stderr.write(`slice-preflight: broken: ${detail}\n`);
+		process.exitCode = 2;
+	}
+}

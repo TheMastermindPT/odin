@@ -1,0 +1,21 @@
+// Types of review-yield.mjs's reader, for src/ (allowJs is off).
+
+export type Bucket = "acted" | "not-acted" | "deferred" | "pending" | "unknown";
+export type BucketCounts = { readonly [bucket in Bucket]: number };
+
+export type ReviewFinding = {
+	readonly sources: readonly string[];
+	readonly bucket: Bucket;
+	readonly triage: "patch" | "mechanism" | null;
+};
+
+export declare const yieldOf: (counts: BucketCounts) => string;
+export declare const countBySource: (
+	findings: readonly ReviewFinding[],
+) => [string, BucketCounts][];
+export declare const storeFindings: (text: string) => ReviewFinding[];
+export declare const readReviews: (roots: readonly string[]) => {
+	readonly files: number;
+	readonly unreadable: string[];
+	readonly findings: ReviewFinding[];
+};

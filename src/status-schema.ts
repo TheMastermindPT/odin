@@ -1,0 +1,275 @@
+// status-schema.ts — the JSON Schema of `odin status`'s `data` (status.ts builds it; the
+// envelope around it is contract.ts's). A part with no data is
+// `{ status: "unavailable", reason }`; one that was looked at and is empty is
+// `{ status: "none" }` (or an empty list). Times are ISO strings.
+
+import { type JsonSchema, schema } from "./contract.ts";
+
+import { NEXT_ACTIONS } from "./status-next.ts";
+
+const str = schema.string;
+const int = schema.integer;
+const nullable = (item: JsonSchema) => schema.oneOf(item, schema.null());
+const tagged = (
+	status: string,
+	properties: { readonly [name: string]: JsonSchema } = {},
+) => schema.object({ status: schema.constant(status), ...properties });
+
+const UNAVAILABLE = tagged("unavailable", { reason: str() });
+const NONE = tagged("none");
+const BROKEN = tagged("broken", { reason: str() });
+
+const DOC_STATUS = schema.oneOf(str(), UNAVAILABLE);
+
+// inspectApproval's state, or `unknown: <why>` / `broken: <why>`: a
+// string, since the subset of JSON Schema contract.ts emits has no pattern keyword.
+const APPROVAL = str();
+
+const FILE = {
+	file: str(),
+	title: nullable(str()),
+	status: DOC_STATUS,
+	approval: APPROVAL,
+	provenance: nullable(schema.oneOfValues(["recorded", "none", "legacy"])),
+};
+
+const SLICE = schema.object({ id: str(), ...FILE });
+
+const FEATURE = schema.object({
+	slug: str(),
+	path: str(),
+	status: DOC_STATUS,
+	current: schema.boolean(),
+	branch: nullable(str()),
+	last_changed: nullable(str()),
+	intent: nullable(schema.object(FILE)),
+	slices: schema.array(SLICE),
+});
+
+/** Plain status's `features` (also `odin board`'s features view). */
+export const FEATURES = schema.oneOf(schema.array(FEATURE), UNAVAILABLE);
+
+const BRIEFS = schema.oneOf(
+	schema.object({
+		active: schema.array(
+			schema.object({ kind: str(), ...FILE }, [
+				"kind",
+				"file",
+				"title",
+				"status",
+			]),
+		),
+		settled: int(),
+	}),
+	UNAVAILABLE,
+);
+
+const GIT = schema.object({
+	branch: str(),
+	head: schema.oneOf(tagged("ok", { sha: str(), subject: str() }), UNAVAILABLE),
+	changed: int(),
+	untracked: int(),
+});
+
+const ACTIVITY = schema.oneOf(
+	tagged("ok", { branch: str(), stage: str(), time: str() }),
+	tagged("none", { reason: str() }),
+	UNAVAILABLE,
+);
+
+const HANDOFF = schema.oneOf(
+	tagged("pending", {
+		next: str(),
+		time: nullable(str()),
+		artifact: nullable(str()),
+		drift: nullable(schema.oneOfValues(["changed", "missing"])),
+		slice: nullable(str()),
+		branch: nullable(str()),
+	}),
+	NONE,
+	BROKEN,
+);
+
+const SESSION_STATE = schema.oneOf(
+	tagged("saved", { time: str(), commit: nullable(str()) }),
+	NONE,
+	BROKEN,
+);
+
+const ISSUE_DRAFTS = schema.oneOf(
+	tagged("ok", { pending: int() }),
+	NONE,
+	UNAVAILABLE,
+);
+
+const NEXT = schema.object({
+	action: schema.oneOfValues(NEXT_ACTIONS),
+	reason: str(),
+	target: nullable(str()),
+});
+
+// guidance-staleness.ts's report: present only when the card shows a guidance line.
+const GUIDANCE_FILE = schema.object(
+	{
+		path: str(),
+		kind: schema.oneOfValues(["agents", "claude", "shadow"]),
+		folder: str(),
+		state: schema.oneOfValues(["fresh", "stale", "uncommitted", "unknown"]),
+		commits: int(),
+		threshold: int(),
+		why: str(),
+		scope: str(),
+	},
+	["path", "kind", "folder", "state", "threshold"],
+);
+
+const GUIDANCE = schema.oneOf(
+	tagged("ok", { files: schema.array(GUIDANCE_FILE) }),
+	tagged("unknown", { why: str() }),
+);
+
+const PLAIN_PROPERTIES = {
+	root: str(),
+	git: GIT,
+	features: FEATURES,
+	current_by: nullable(schema.oneOfValues(["branch", "latest-change"])),
+	briefs: BRIEFS,
+	activity: ACTIVITY,
+	handoff: HANDOFF,
+	session_state: SESSION_STATE,
+	issue_drafts: ISSUE_DRAFTS,
+	next: NEXT,
+	guidance: GUIDANCE,
+	lines: schema.array(str()),
+};
+
+const PLAIN = schema.object(
+	PLAIN_PROPERTIES,
+	Object.keys(PLAIN_PROPERTIES).filter((key) => key !== "guidance"),
+);
+
+// ---- --all (status-fleet.ts) ---------------------------------------------------------
+
+const DIRTY = schema.object({ changed: int(), untracked: int() });
+
+const BEHIND = schema.oneOf(
+	tagged("ok", {
+		ref: str(),
+		behind: int(),
+		changed: schema.array(str()),
+		note: str(),
+	}),
+	tagged("unknown", { ref: nullable(str()), reason: str() }),
+);
+
+const REBASE = schema.oneOf(
+	tagged("ready"),
+	tagged("blocked", { files: schema.array(str()) }),
+	tagged("unknown", { reason: str() }),
+);
+
+const WAITING = schema.oneOf(
+	schema.object({ who: schema.constant("human"), asked_at: str() }),
+	schema.object({ who: schema.constant("lead"), reason: str() }),
+	schema.object({ who: schema.constant("unknown"), reason: str() }),
+);
+
+/** One `--all` row's properties (`odin board` adds its commits to them). */
+export const ROW_PROPERTIES = {
+	path: str(),
+	branch: nullable(str()),
+	head: nullable(str()),
+	feature: nullable(str()),
+	next: nullable(NEXT),
+	waiting_on: nullable(WAITING),
+	behind_base: nullable(BEHIND),
+	rebase: nullable(REBASE),
+	dirty: nullable(DIRTY),
+	state: str(),
+};
+
+const ROW = schema.object(ROW_PROPERTIES);
+
+/** The fleet checks of `--all` (also carried by `odin board`, board-schema.ts). */
+export const FLEET = schema.object({
+	overlaps: schema.array(
+		schema.object({
+			worktrees: schema.array(str()),
+			slices: schema.array(str()),
+			paths: schema.array(str()),
+		}),
+	),
+	drift: schema.array(
+		schema.object({ feature: str(), worktrees: schema.array(str()) }),
+	),
+});
+
+const ALL = schema.object({
+	mode: schema.constant("all"),
+	worktrees: schema.array(ROW),
+	fleet: FLEET,
+	lines: schema.array(str()),
+});
+
+// ---- --brief (status-brief.ts) -------------------------------------------------------
+
+const VERDICT_VIEW = schema.oneOf(
+	tagged("ok", {
+		verdict: str(),
+		at: str(),
+		candidate: str(),
+		stale: schema.boolean(),
+		pin: schema.boolean(),
+	}),
+	UNAVAILABLE,
+	BROKEN,
+);
+
+const BRIEF = schema.object({
+	mode: schema.constant("brief"),
+	branch: str(),
+	head: nullable(str()),
+	dirty: DIRTY,
+	verdicts: schema.object({
+		preflight: VERDICT_VIEW,
+		reprove_red: VERDICT_VIEW,
+	}),
+	touched: schema.oneOf(
+		tagged("ok", { files: schema.array(str()) }),
+		UNAVAILABLE,
+	),
+	next: NEXT,
+	decisions: schema.oneOf(
+		tagged("ok", {
+			count: int(),
+			unreadable: int(),
+			brief: str(),
+			since: str(),
+			anchor: schema.oneOfValues(["changed", "modified"]),
+		}),
+		NONE,
+		BROKEN,
+	),
+	unprovenanced: schema.boolean(),
+	lines: schema.array(str()),
+});
+
+// ---- --resolve (status-resolve.ts) ---------------------------------------------------
+
+const RESOLVED = schema.object(
+	{ feature: str(), intent: str(), slice: str(), slice_file: str() },
+	["feature", "intent"],
+);
+
+const RESOLVE = schema.oneOf(
+	schema.object({ mode: schema.constant("resolve"), resolved: RESOLVED }),
+	schema.object({
+		mode: schema.constant("resolve"),
+		resolved: schema.null(),
+		why: str(),
+	}),
+);
+
+/** Plain status's data, `--all`'s, `--brief`'s or `--resolve`'s: closed objects, so
+    exactly one fits. */
+export const STATUS_DATA_SCHEMA = schema.oneOf(PLAIN, ALL, BRIEF, RESOLVE);

@@ -1,0 +1,158 @@
+[
+	{
+		"file": "architectural-review/SKILL.md",
+		"mode": "Bash",
+		"command": "   node \"${CLAUDE_PLUGIN_ROOT}/skills/architectural-review/_helpers/metrics.mjs\" \".\"",
+		"reason": null
+	},
+	{
+		"file": "architectural-review/SKILL.md",
+		"mode": "Bash",
+		"command": "   node \"${CLAUDE_PLUGIN_ROOT}/skills/architectural-review/_helpers/metrics.mjs\" \"<target>\"",
+		"reason": null
+	},
+	{
+		"file": "architectural-review/SKILL.md",
+		"mode": "Bash",
+		"command": "   node \"${CLAUDE_PLUGIN_ROOT}/skills/_shared/tool-probe.mjs\" \"<target>\"",
+		"reason": null
+	},
+	{
+		"file": "architectural-review/SKILL.md",
+		"mode": "Bash",
+		"command": "   psql \"$<NAME>\" -c \"SELECT LEFT(query, 120), calls, ROUND(total_exec_time::numeric, 2) AS total_ms, shared_blks_read FROM pg_stat_statements WHERE query ~ 'table_name' ORDER BY total_exec_time DESC LIMIT 10;\"",
+		"reason": null
+	},
+	{
+		"file": "architectural-review/SKILL.md",
+		"mode": "Bash",
+		"command": "   node \"${CLAUDE_PLUGIN_ROOT}/skills/architectural-review/_helpers/layer-rules.mjs\" --layers=<scratchpad>/layers.json > <scratchpad>/layer-rules.dependency-cruiser.cjs",
+		"reason": null
+	},
+	{
+		"file": "architectural-review/SKILL.md",
+		"mode": "Bash",
+		"command": "node \"${CLAUDE_PLUGIN_ROOT}/skills/architectural-review/_helpers/warrant.mjs\" \\\n  --files={file_count} --knip-dead={knip_dead} --owner-none={owner_none} \\\n  --semantic=semantic_out.txt {--pre10 if pre-1.0} \\\n  < metrics_out.txt",
+		"reason": null
+	},
+	{
+		"file": "architectural-review/SKILL.md",
+		"mode": "Bash",
+		"command": "   node \"${CLAUDE_PLUGIN_ROOT}/skills/_shared/store.mjs\" add --artifact <artifact path> --root . <<'EOF'\n   <the finding JSON — one object, verbatim>\n   EOF",
+		"reason": null
+	},
+	{
+		"file": "architectural-review/SKILL.md",
+		"mode": "Bash",
+		"command": "   node \"${CLAUDE_PLUGIN_ROOT}/skills/_shared/store.mjs\" render --artifact <artifact path> --layer <N> --tally",
+		"reason": null
+	},
+	{
+		"file": "architectural-review/SKILL.md",
+		"mode": "Bash",
+		"command": "node \"${CLAUDE_PLUGIN_ROOT}/skills/_shared/store.mjs\" diff --artifact <artifact path> --prior <prior-review.json> --root .",
+		"reason": null
+	},
+	{
+		"file": "architectural-review/SKILL.md",
+		"mode": "Bash",
+		"command": "node \"${CLAUDE_PLUGIN_ROOT}/skills/_shared/store.mjs\" query --clusters --artifact <artifact path>",
+		"reason": null
+	},
+	{
+		"file": "architectural-review/SKILL.md",
+		"mode": "Bash",
+		"command": "     node \"${CLAUDE_PLUGIN_ROOT}/skills/architectural-review/_helpers/likec4-conformance-gate.mjs\" --model <export.json> --graph <depcruise.json> [--target <prefix>] --max-undocumented 0",
+		"reason": null
+	},
+	{
+		"file": "architectural-review/SKILL.md",
+		"mode": "Bash",
+		"command": "   node \"${CLAUDE_PLUGIN_ROOT}/skills/_shared/store.mjs\" finalize --artifact <artifact path> --health-score <healthy|drifting|degraded> --root .",
+		"reason": null
+	},
+	{
+		"file": "deep-review/SKILL.md",
+		"mode": "Bash",
+		"command": "   node \"${CLAUDE_PLUGIN_ROOT}/skills/deep-review/_helpers/review-range.mjs\" \"<scope-spec>\"",
+		"reason": null
+	},
+	{
+		"file": "deep-review/SKILL.md",
+		"mode": "Bash",
+		"command": "   node \"${CLAUDE_PLUGIN_ROOT}/skills/deep-review/_helpers/assemble-review-patches.mjs\" \"<changed_files_manifest>\"",
+		"reason": null
+	},
+	{
+		"file": "deep-review/SKILL.md",
+		"mode": "Bash",
+		"command": "node \"${CLAUDE_PLUGIN_ROOT}/skills/deep-review/_helpers/review-preflight.mjs\" \".\"",
+		"reason": null
+	},
+	{
+		"file": "deep-review/SKILL.md",
+		"mode": "Bash",
+		"command": "   node \"${CLAUDE_PLUGIN_ROOT}/skills/_shared/store.mjs\" init --review --artifact <review.md> --root . < <review-init.json>",
+		"reason": null
+	},
+	{
+		"file": "deep-review/SKILL.md",
+		"mode": "Bash",
+		"command": "   node \"${CLAUDE_PLUGIN_ROOT}/skills/_shared/store.mjs\" add-many --artifact <review.md> --root . < <findings.json>",
+		"reason": null
+	},
+	{
+		"file": "deep-review/SKILL.md",
+		"mode": "Bash",
+		"command": "   node \"${CLAUDE_PLUGIN_ROOT}/skills/_shared/store.mjs\" diff --artifact <review.md> --prior <PriorReview> --root .",
+		"reason": null
+	},
+	{
+		"file": "deep-review/SKILL.md",
+		"mode": "Bash",
+		"command": "   node \"${CLAUDE_PLUGIN_ROOT}/skills/_shared/store.mjs\" render --review --artifact <review.md> --root .",
+		"reason": null
+	},
+	{
+		"file": "deep-review/SKILL.md",
+		"mode": "Bash",
+		"command": "  echo '{\"id\":\"<ID>\",\"verify\":\"Falsified\",\"verifyNote\":\"<why it no longer holds>\"}' | node \"${CLAUDE_PLUGIN_ROOT}/skills/_shared/store.mjs\" update --artifact <review.md> --root .",
+		"reason": null
+	},
+	{
+		"file": "architectural-review/references/drift-fingerprints.md",
+		"mode": "Bash",
+		"command": "node \"${CLAUDE_PLUGIN_ROOT}/skills/_shared/fingerprint.mjs\"",
+		"reason": null
+	},
+	{
+		"file": "architectural-review/references/likec4-model.md",
+		"mode": "Bash",
+		"command": "npx likec4 validate --json --no-layout --file spec.c4 --file model.c4 --file views.c4 \"<model-dir>\"",
+		"reason": null
+	},
+	{
+		"file": "architectural-review/references/tool-ingestion.md",
+		"mode": "Bash",
+		"command": "       node \"${CLAUDE_PLUGIN_ROOT}/skills/architectural-review/_helpers/coverage.mjs\" \"<target>\"",
+		"reason": null
+	},
+	{
+		"file": "architectural-review/references/tool-ingestion.md",
+		"mode": "Bash",
+		"command": "       node \"${CLAUDE_PLUGIN_ROOT}/skills/architectural-review/_helpers/mutation.mjs\" \"<target>\"",
+		"reason": null
+	},
+	{
+		"file": "architectural-review/references/tool-ingestion.md",
+		"mode": "Bash",
+		"command": "     sqlfluff lint supabase/migrations/ --format json 2>/dev/null || echo '{\"error\":\"TOOL_FAILED\"}'",
+		"reason": null
+	},
+	{
+		"file": "architectural-review/references/tool-ingestion.md",
+		"mode": "Bash",
+		"command": "     atlas schema diff --env dev 2>/dev/null || echo 'TOOL_FAILED'",
+		"reason": null
+	}
+]

@@ -1,0 +1,346 @@
+// review-yield.mjs — how much of each reviewer's output the developer acts on. Reads the
+// triaged review tables under one or more roots (any `*review*.md` with a `source`
+// column, plus deep-review stores `*.json` with `kind: "dr"` findings) and prints, per
+// reviewer source, the findings and how their resolutions split:
+//   acted      fixed / fix / applied
+//   not-acted  dismissed / rejected / residual / accepted risk
+//   deferred   deferred / follow-up / carried
+//   pending    no decision yet (blank, a question, a proposal-only table, `open`)
+//   unknown    a resolution the closed vocabulary does not cover (never folded in)
+// Yield = acted / (acted + not-acted + deferred); `n/a` when nothing was triaged.
+// A multi-source row counts once per source. Withdrawn deep-review findings are left out.
+// A headless model of another provider (`odin cross`) is its own source,
+// `cross:<provider>/<model>` (cross-source.mjs), lower case wherever it is read: as a
+// table source cell, a deep-review store lens, the `source` of a lens `X` store finding,
+// or a cross findings file (`odin cross` data or its envelope, under a `reviews`
+// folder; each finding ingest kept is pending).
+//
+// CLI, run only as the entry point:
+//   node review-yield.mjs --root <dir> [--root <dir>]...
+// Prints `review-yield: complete` (exit 0) or `review-yield: partial` (exit 1: some file
+// could not be read; each is named on stderr as `review-yield: broken: <path>[:<line>]:
+// <detail>`), then the table; `records: none` when no review file exists. A bad call or an
+// unreadable root prints `review-yield: broken: <detail>` on stderr and exits 2.
+//
+// A fixed blocker's resolution may carry its triage tag, `fixed — patch: <reason>` or
+// `fixed — mechanism: <option>` (artifact-review-dispatch.md section 4): triageOf reads
+// it, and each finding readReviews returns carries it (null when the row has none).
+//
+// Importable: classifyResolution, normalizeSources, yieldOf, triageOf,
+// countBySource, storeFindings (one store or cross file's text; pure); readReviews
+// (reads the files).
+
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
+// A headless model of another provider (`odin cross`): `cross:<provider>/<model>`, kept
+// whole as its own source.
+import { CROSS_LENS, CROSS_SOURCE, crossSource } from "./cross-source.mjs";
+import { parseFences } from "./fences.mjs";
+import { isMain } from "./is-main.mjs";
+
+const RESOLUTIONS = [
+	["acted", /^(fixed|fix|applied|apply)\b/],
+	[
+		"not-acted",
+		/^(dismissed|dismiss|rejected|reject|residual|developer-accepted residual|accepted risk|accept)\b/,
+	],
+	[
+		"deferred",
+		/^(deferred|defer|follow-up|follow up|possible follow-up|carried|carry)\b/,
+	],
+	["pending", /^(to the developer|pending|open\b|\*\*)/],
+];
+
+/** The bucket a resolution cell falls in. */
+export const classifyResolution = (cell) => {
+	const text = String(cell ?? "")
+		.trim()
+		.toLowerCase();
+	if (!text) return "pending";
+	return (
+		RESOLUTIONS.find(([, pattern]) => pattern.test(text))?.[0] ?? "unknown"
+	);
+};
+
+const SOURCE_NAMES = [
+	["code", /^(code|cr|artifact-code-reviewer)$/],
+	["coverage", /^(coverage|cov|artifact-coverage-reviewer)$/],
+	["verifier", /^(verifier|sv|slice-verifier|slice(-[a-z0-9]+)?)$/],
+];
+// A finding ID or count after a source (`SV 8, 11`, `SV C-3, M-7`), not a source.
+const FINDING_ID = /^([a-z]{0,2}-?\d+[a-z]?|×\d+)$/;
+
+// The triage tag artifact-review-dispatch.md section 4 records on a fixed blocker:
+// `fixed — patch: <reason>` or `fixed — mechanism: switched to <option>`.
+const TRIAGE = /^fixed\s+(?:—|–|--?)\s*(patch|mechanism):/;
+
+/** `patch` or `mechanism` for a resolution cell that records the triage tag, else null. */
+export const triageOf = (cell) =>
+	TRIAGE.exec(
+		String(cell ?? "")
+			.trim()
+			.toLowerCase(),
+	)?.[1] ?? null;
+
+/** The reviewer sources a `source` cell names, each once. */
+const ALL_THREE = /^\s*all\b|\ball three\b/;
+
+/** The reviewer a single source word names, or `other`. */
+const sourceName = (part) =>
+	CROSS_SOURCE.test(part)
+		? part
+		: (SOURCE_NAMES.find(([, re]) => re.test(part))?.[0] ?? "other");
+
+export const normalizeSources = (cell) => {
+	const raw = String(cell ?? "").toLowerCase();
+	if (ALL_THREE.test(raw)) return ["code", "coverage", "verifier"];
+	const parts = raw
+		.replace(/\([^)]*\)/g, " ")
+		.split(/[,;]|\band\b/)
+		.map((part) => part.trim().split(/\s+/)[0] ?? "")
+		.filter((part) => part && !FINDING_ID.test(part));
+	const names = parts.map(sourceName);
+	return [...new Set(names.length ? names : ["other"])];
+};
+
+/** `acted / (acted + not-acted + deferred)` as a whole percent, or `n/a`. */
+export const yieldOf = (counts) => {
+	const triaged = counts.acted + counts["not-acted"] + counts.deferred;
+	return triaged ? `${Math.round((counts.acted / triaged) * 100)}%` : "n/a";
+};
+
+/** A table row's cells, honouring `\|` inside code spans. */
+const cellsOf = (line) =>
+	line
+		.split(/(?<!\\)\|/)
+		.slice(1, -1)
+		.map((cell) => cell.trim());
+
+const SEPARATOR = /^\|[\s:|-]+\|$/;
+
+/** True when line `i` opens a table: a `|` row followed by a separator row. */
+const opensTable = (lines, i) =>
+	lines[i].startsWith("|") && SEPARATOR.test(lines[i + 1]?.trim() ?? "");
+
+/** Findings of one table whose header is at line `i`; rows with the wrong cell count go to `broken`. */
+const tableFindings = (path, lines, i, broken) => {
+	const header = cellsOf(lines[i]).map((h) => h.toLowerCase());
+	const source = header.indexOf("source");
+	if (source === -1) return [];
+	const resolution = header.indexOf("resolution");
+	const findings = [];
+	for (let j = i + 2; j < lines.length && lines[j].startsWith("|"); j++) {
+		const cells = cellsOf(lines[j]);
+		if (cells.length !== header.length) {
+			broken.push(
+				`${path}:${j + 1}: ${cells.length} cells, header has ${header.length}`,
+			);
+			continue;
+		}
+		const cell = resolution === -1 ? "" : cells[resolution];
+		findings.push({
+			sources: normalizeSources(cells[source]),
+			bucket: classifyResolution(cell),
+			triage: triageOf(cell),
+		});
+	}
+	return findings;
+};
+
+/** The lines of `text`, trimmed so indented tables count, with fenced code blanked so
+    example tables do not (fences.mjs owns fence parsing). Line numbers are kept. */
+const tableLines = (path, text, broken) => {
+	// Left-trimmed so a fence nested in a list item is still a fence.
+	const { fences, unterminated } = parseFences(
+		text
+			.split(/\r?\n/)
+			.map((line) => line.trimStart())
+			.join("\n"),
+	);
+	const spans = fences.map((f) => [f.start, f.end]);
+	if (unterminated) {
+		broken.push(`${path}:${unterminated.start}: unterminated code fence`);
+		spans.push([unterminated.start, Number.POSITIVE_INFINITY]);
+	}
+	const fenced = (no) => spans.some(([start, end]) => no >= start && no <= end);
+	return text
+		.split(/\r?\n/)
+		.map((line, i) => (fenced(i + 1) ? "" : line.trim()));
+};
+
+/** Findings `[{ sources, bucket }]` of a review markdown file; broken rows go to `broken`. */
+const markdownFindings = (path, text, broken) => {
+	const lines = tableLines(path, text, broken);
+	return lines.flatMap((_, i) =>
+		opensTable(lines, i) ? tableFindings(path, lines, i, broken) : [],
+	);
+};
+
+const STORE_BUCKETS = {
+	accepted: "acted",
+	rejected: "not-acted",
+	deferred: "deferred",
+	open: "pending",
+};
+
+/** The source of a deep-review store lens: a cross lens (`cross:<provider>/<model>`) is
+    that model, in lower case; any other is `deep-review:<lens>`. */
+const lensSource = (lens) =>
+	CROSS_SOURCE.test(String(lens))
+		? String(lens).toLowerCase()
+		: `deep-review:${lens}`;
+
+/** The source of a deep-review store finding: a lens `X` (cross-model) finding's own
+    `source`, in lower case; else its lens's (lensSource). */
+const drSource = (f) =>
+	f.lens === CROSS_LENS && CROSS_SOURCE.test(String(f.source ?? ""))
+		? String(f.source).toLowerCase()
+		: lensSource(f.lens);
+
+/** The cross result a cross findings file holds (`odin cross` data, or its whole
+    envelope), or null when it is none. */
+const crossResultOf = (parsed) => {
+	const data = parsed?.command === "cross" ? parsed.data : parsed;
+	return data?.schema_version === 1 && data.role === "review" ? data : null;
+};
+
+/** Findings of a cross result, pending until triaged; those ingest rejected left out. */
+const crossFindings = (cross) =>
+	(cross.findings ?? [])
+		.filter((f) => f.ingest_status === "ok")
+		.map(() => ({
+			sources: [crossSource(cross.provider, cross.model)],
+			bucket: "pending",
+			triage: null,
+		}));
+
+/** Findings of a deep-review store (one source per lens; withdrawn findings left out),
+    or of a cross findings file; throws on text that is not JSON. */
+export const storeFindings = (text) => {
+	const store = JSON.parse(text);
+	const cross = crossResultOf(store);
+	if (cross) return crossFindings(cross);
+	return (store.findings ?? [])
+		.filter((f) => f.kind === "dr" && f.status !== "withdrawn")
+		.map((f) => ({
+			sources: [drSource(f)],
+			bucket: STORE_BUCKETS[f.status] ?? "unknown",
+			triage: null,
+		}));
+};
+
+/** Review files under `root`: `*review*.md` anywhere, `*.json` under a `reviews` folder. */
+const isReviewFile = (dir, name) =>
+	(/review/i.test(name) && name.endsWith(".md")) ||
+	(name.endsWith(".json") && basename(resolve(dir)) === "reviews");
+
+const reviewFiles = (root) => {
+	const out = [];
+	const walk = (dir) => {
+		for (const entry of readdirSync(dir, { withFileTypes: true })) {
+			const path = join(dir, entry.name);
+			if (entry.isDirectory()) walk(path);
+			else if (isReviewFile(dir, entry.name)) out.push(path);
+		}
+	};
+	walk(root);
+	return out.sort();
+};
+
+const BUCKETS = ["acted", "not-acted", "deferred", "pending", "unknown"];
+
+/** The root after `--root`; throws on any other flag or a missing value. */
+const rootAt = (argv, i) => {
+	if (argv[i] !== "--root") throw new Error(`unknown option: ${argv[i]}`);
+	if (argv[i + 1] === undefined) throw new Error("--root needs a value");
+	return argv[i + 1];
+};
+
+const parseArgs = (argv) => {
+	const roots = [];
+	for (let i = 0; i < argv.length; i += 2) roots.push(rootAt(argv, i));
+	if (!roots.length) throw new Error("--root is required");
+	return roots;
+};
+
+/** Findings of every review file; a file that cannot be read goes to `broken`. */
+const collect = (files, broken) =>
+	files.flatMap((path) => {
+		try {
+			const text = readFileSync(path, "utf-8");
+			return path.endsWith(".json")
+				? storeFindings(text)
+				: markdownFindings(path, text, broken);
+		} catch (error) {
+			broken.push(`${path}: ${String(error?.message ?? error).split("\n")[0]}`);
+			return [];
+		}
+	});
+
+/** Bucket counts per source, sorted by source; a multi-source finding counts once per
+    source. */
+export const countBySource = (findings) => {
+	const bySource = new Map();
+	for (const { sources, bucket } of findings)
+		for (const source of sources) {
+			if (!bySource.has(source))
+				bySource.set(source, Object.fromEntries(BUCKETS.map((b) => [b, 0])));
+			bySource.get(source)[bucket]++;
+		}
+	return [...bySource].sort(([a], [b]) => a.localeCompare(b));
+};
+
+const tableRow = ([source, c]) => {
+	const total = BUCKETS.reduce((sum, b) => sum + c[b], 0);
+	return `${source} | ${total} | ${BUCKETS.map((b) => c[b]).join(" | ")} | ${yieldOf(c)}`;
+};
+
+const assertRoots = (roots) => {
+	for (const root of roots)
+		if (!statSync(root, { throwIfNoEntry: false })?.isDirectory())
+			throw new Error(`root is not a readable folder: ${root}`);
+};
+
+/** Every review file under `roots`: `{ files, unreadable, findings }`, `files` their
+    count, `unreadable` the `<path>[:<line>]: <detail>` of each file or row that could not
+    be read, each finding `{ sources, bucket, triage }`. Throws when a root is not a
+    readable folder. */
+export const readReviews = (roots) => {
+	assertRoots(roots);
+	const files = roots.flatMap(reviewFiles);
+	const unreadable = [];
+	const findings = collect(files, unreadable);
+	return { files: files.length, unreadable, findings };
+};
+
+/** The CLI's stdout, stderr lines and exit code for `argv`; throws on a broken call. */
+const runCli = (argv) => {
+	const { files, unreadable: broken, findings } = readReviews(parseArgs(argv));
+	if (!files) return { text: "records: none\n", errors: [], exitCode: 0 };
+	const rows = countBySource(findings).map(tableRow);
+	const lines = [
+		`review-yield: ${broken.length ? "partial" : "complete"}`,
+		"source | findings | acted | not-acted | deferred | pending | unknown | yield",
+		...rows,
+	];
+	return {
+		text: lines.map((l) => `${l}\n`).join(""),
+		errors: broken,
+		exitCode: broken.length ? 1 : 0,
+	};
+};
+
+if (isMain(import.meta.url)) {
+	try {
+		const { text, errors, exitCode } = runCli(process.argv.slice(2));
+		process.stdout.write(text);
+		for (const error of errors)
+			process.stderr.write(`review-yield: broken: ${error}\n`);
+		process.exitCode = exitCode;
+	} catch (error) {
+		// A broken call never prints a result (degrade-distinguishes-broken).
+		const detail = String(error?.message ?? error).split("\n")[0];
+		process.stderr.write(`review-yield: broken: ${detail}\n`);
+		process.exitCode = 2;
+	}
+}

@@ -1,0 +1,55 @@
+[
+	{
+		"query": "Design the notifications boundary from this user request; I want a lean architecture brief, not source code.",
+		"should_trigger": true
+	},
+	{
+		"query": "Decompose this feature into vertical outcomes and detail only the next slice's behavioral contract.",
+		"should_trigger": true
+	},
+	{
+		"query": "Research is done; settle ownership, interfaces and invariants without copying implementation bodies into the document.",
+		"should_trigger": true
+	},
+	{
+		"query": "Shape the clamp-audit architecture from this brief, with exact oracles and deferred questions.",
+		"should_trigger": true
+	},
+	{
+		"query": "I have no research artifact, but the behavior is agreed. Design the public seam and next-slice contract.",
+		"should_trigger": true
+	},
+	{
+		"query": "Record architecture decisions and link the existing contracts; keep this document-only.",
+		"should_trigger": true
+	},
+	{
+		"query": "Turn my existing canonical contracts into a scheduling projection, preserving their behavior IDs.",
+		"should_trigger": false
+	},
+	{
+		"query": "Research how current validation works before I change anything.",
+		"should_trigger": false
+	},
+	{
+		"query": "Compare storage approaches and their trade-offs before choosing one.",
+		"should_trigger": false
+	},
+	{
+		"query": "Interview me about what problem this feature should solve; I have not agreed its behavior.",
+		"should_trigger": false
+	},
+	{ "query": "Review the diff on my branch.", "should_trigger": false },
+	{
+		"query": "Implement the already approved next slice in the named candidate workspace.",
+		"should_trigger": false
+	},
+	{
+		"query": "Locate the files related to notifications.",
+		"should_trigger": false
+	},
+	{
+		"query": "Fix this TypeScript error in service.ts.",
+		"should_trigger": false
+	}
+]

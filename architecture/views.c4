@@ -1,0 +1,15 @@
+views {
+	view pipeline-context {
+		title "odin pipeline"
+
+		include odin.**
+	}
+
+	dynamic view runtime-flow {
+		title "One subagent output through the hooks"
+
+		odin.claim-verifier -> odin.claude-hooks "emits FINDING rows"
+		odin.claude-hooks -> odin.cite-check "checks citations"
+		odin.cite-check -> odin.reviewer "mechanical citation-quality warnings"
+	}
+}

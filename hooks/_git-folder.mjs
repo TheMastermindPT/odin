@@ -1,0 +1,286 @@
+// _git-folder.mjs — is a path inside a git folder (W4 fix 1 C, D)? For the
+// outward-action hook: a write there can change git's own configuration or hooks,
+// the commit gate's approval markers included.
+//
+// A path is inside a git folder when one of its parts is exactly `.git` (so
+// `.github`, `.gitignore` and `.gitattributes` are not; Windows spellings
+// `git~1` and `.git::$INDEX_ALLOCATION` are), or when it lies in the
+// repository's real git dir or common dir. Those are asked from git only when
+// they could lack a `.git` part: a `.git` folder found above the cwd, or a linked
+// worktree's `.git` file pointing into one, settles it without running git, so
+// the common case runs no subprocess. A symlinked or junctioned `.git` does not:
+// git is asked, and the link's real target counts as a git folder too.
+//
+// odin keeps its own state in `<git folder>/odin/` (the PR body, the Evidence
+// Card, cycle timing, issue drafts, spikes; a linked worktree's under
+// `worktrees/<id>/odin/`). git never reads it, so writes there are no ask.
+//
+// The hook notes each write target as it walks a command (noteWrite), then asks
+// for the verdict once (gitWriteVerdict); a file tool's path has its own
+// (fileWriteVerdict). A verdict is null (no opinion), `{ path }` (a write into a
+// git folder) or `{ broken }` (a target the hook cannot place).
+//
+// Importable: newGitWrites, noteWrite, gitWriteVerdict, fileWriteVerdict.
+
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { dirname, join, posix, resolve } from "node:path";
+import { realPath } from "../skills/_shared/real-path.mjs";
+import { runGit } from "./_git-branch.mjs";
+import { globCanMatch, isGlobPart } from "./_glob-part.mjs";
+
+const isWindows = process.platform === "win32";
+
+/** A path's parts, `/`-separated and normalized, so `..` cannot step out. */
+const partsOf = (path) =>
+	posix
+		.normalize(path.replaceAll("\\", "/"))
+		.split("/")
+		.filter((part) => part !== "");
+
+/** A part as the file system names it: Windows ignores case and drops
+    trailing dots and spaces (`.GIT`, `.git.`). */
+const nameOf = (part) =>
+	isWindows ? part.replace(/[. ]+$/, "").toLowerCase() : part;
+
+/** A part that names a git folder: `.git` as C's rule reads it, its 8.3 short
+    name `git~<n>`, or either with an NTFS stream suffix (`.git::$INDEX_ALLOCATION`,
+    `GIT~1:stream`) cut at the first `:` (round 2 R5). A drive prefix (`C:`)
+    cuts to an empty name, so it never matches. A glob or brace part counts
+    when it can match `.git`, or `git~1` when it writes the `~` (round 3 T2,
+    _glob-part.mjs). */
+function isGitPart(part) {
+	const name = part
+		.replace(/:.*$/, "")
+		.replace(/[. ]+$/, "")
+		.toLowerCase();
+	if (isGlobPart(name))
+		return (
+			globCanMatch(name, ".git") ||
+			(name.includes("~") && globCanMatch(name, "git~1"))
+		);
+	return name === ".git" || /^git~\d+$/.test(name);
+}
+
+/** The parts of `path` after its innermost `.git` part, or null when it has none. */
+function gitPartRest(path) {
+	const parts = partsOf(path);
+	const at = parts.findLastIndex(isGitPart);
+	return at === -1 ? null : parts.slice(at + 1);
+}
+
+/** Are the parts below a git folder odin's own state (`odin/...`, or a linked
+    worktree's `worktrees/<id>/odin/...`)? */
+function isOdinState(rest) {
+	const inner = rest[0]?.toLowerCase() === "worktrees" ? rest.slice(2) : rest;
+	return inner.length > 1 && inner[0].toLowerCase() === "odin";
+}
+
+/** The parts of `path` below `dir`, compared as written, or null when it is not
+    inside it. */
+function literalPartsInside(path, dir) {
+	const parts = partsOf(path);
+	const base = partsOf(dir);
+	if (parts.length < base.length) return null;
+	const same = base.every((part, k) => nameOf(part) === nameOf(parts[k]));
+	return same ? parts.slice(base.length) : null;
+}
+
+/** The parts of `path` below `dir`, or null when it is not inside it. Both are
+    also compared in their real form (realPath: links resolved, a missing tail kept
+    on its nearest existing folder), since git names its folders by their real path
+    while a hook input may reach them through a link (macOS's /var is
+    /private/var). */
+function partsInside(path, dir) {
+	return (
+		literalPartsInside(path, dir) ??
+		literalPartsInside(realPath(path), realPath(dir))
+	);
+}
+
+/** The gitdir a linked worktree's `.git` file names, or null. */
+function gitFileTarget(file) {
+	try {
+		const line = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(file, "utf-8"));
+		return line ? resolve(dirname(file), line[1]) : null;
+	} catch {
+		return null;
+	}
+}
+
+const SETTLED = { lacks: false, linked: [] };
+const UNSETTLED = { lacks: true, linked: [] };
+
+/** Could the git folders of the repository at `cwd` lack a `.git` part
+    (`lacks`)? Only then is git asked. `linked`: the real folder a symlinked
+    or junctioned `.git` leads to, itself a git folder (round 2 R5). */
+function gitPartFacts(cwd) {
+	if (process.env.GIT_DIR || process.env.GIT_COMMON_DIR) return UNSETTLED;
+	for (let dir = resolve(cwd); ; dir = dirname(dir)) {
+		const dot = join(dir, ".git");
+		const info = lstatSync(dot, { throwIfNoEntry: false });
+		if (info !== undefined) return dotGitFacts(dot, info);
+		if (dirname(dir) === dir) return UNSETTLED;
+	}
+}
+
+/** gitPartFacts for the `.git` entry `dot`, as lstat sees it. */
+function dotGitFacts(dot, info) {
+	if (info.isSymbolicLink())
+		return { lacks: true, linked: [realpathSync(dot)] };
+	if (info.isDirectory()) return SETTLED;
+	const target = gitFileTarget(dot);
+	return target === null || gitPartRest(target) === null ? UNSETTLED : SETTLED;
+}
+
+/** `{ dirs }`, the real git dir and common dir of the repository at `cwd` (none
+    when it is not one, or when both have a `.git` part), with a linked `.git`'s
+    real folder, or `{ problem }` when git could not answer. */
+function gitFolders(cwd) {
+	let facts;
+	try {
+		facts = gitPartFacts(cwd);
+	} catch (err) {
+		return { problem: `cannot read ${cwd}: ${err.message}` };
+	}
+	if (!facts.lacks) return { dirs: [] };
+	const res = runGit(cwd, [
+		"rev-parse",
+		"--path-format=absolute",
+		"--git-dir",
+		"--git-common-dir",
+	]);
+	if (res.error) return { problem: `git could not run (${res.error})` };
+	const found = res.status === 0 ? res.out.split(/\r?\n/).filter(Boolean) : [];
+	return { dirs: [...found, ...facts.linked] };
+}
+
+// ---- noting writes ----------------------------------------------------------------
+
+// Device files: never inside a git folder, and never worth a git query. Only
+// these exact names, judged after normalizing, so `/dev/../x` is not one
+// (round 2 R3).
+const POSIX_DEVICE = /^\/dev\/(null|stdout|stderr|tty|fd\/\d+)$/;
+const WINDOWS_DEVICE = /^(nul|con)$/i;
+const isDevice = (value) =>
+	WINDOWS_DEVICE.test(value) ||
+	POSIX_DEVICE.test(posix.normalize(value.replaceAll("\\", "/")));
+const ABSOLUTE = /^([A-Za-z]:[\\/]|[\\/]|~(?=[\\/]|$))/;
+
+/** Is a write below a git folder (`rest`) one that asks? odin's own state is
+    not, unless the writer may link into the folder (`keepsOdin` false). */
+const asks = (rest, keepsOdin) => !keepsOdin || !isOdinState(rest);
+
+/** The writes of one hook decision, noted by noteWrite. */
+export const newGitWrites = () => ({
+	path: undefined,
+	candidates: [],
+	broken: undefined,
+});
+
+/** Notes one write target `{ value, computed, keepsOdin, firm }` written where
+    `place` (`{ dir }` or `{ problem }`) is; `toPath(dir, value)` resolves it. A
+    target inside a git folder by its parts is noted at once; any other with a
+    known place waits for the real git folders. Two tiers (round 3 T1): a firm
+    target (the default) that is computed, or whose place is unknown, is broken;
+    any other is best effort, judged by its literal parts alone (`rm .git/*`),
+    and never broken. `gitFolderTail`: the target is that text below a git
+    folder, such as after `$(git rev-parse --git-dir)` (round 3 T2). */
+export function noteWrite(writes, target, place, toPath) {
+	const { value, computed, keepsOdin, firm = true, gitFolderTail } = target;
+	if (gitFolderTail !== undefined)
+		noteBelow(writes, value, partsOf(gitFolderTail), keepsOdin);
+	else if (computed) noteComputed(writes, value, keepsOdin, firm);
+	else if (!isDevice(value))
+		notePlaced(writes, { value, keepsOdin, firm }, place, toPath);
+}
+
+/** Notes `value` as a write below a git folder (`rest`) when that asks. */
+function noteBelow(writes, value, rest, keepsOdin) {
+	if (asks(rest, keepsOdin)) writes.path ??= value;
+}
+
+/** A literal target: inside a git folder by its parts, a candidate where its
+    place is known, else broken when firm. */
+function notePlaced(writes, { value, keepsOdin, firm }, place, toPath) {
+	const { path, known } = placed(value, place, toPath);
+	const rest = gitPartRest(path);
+	if (rest !== null) noteBelow(writes, value, rest, keepsOdin);
+	else if (known) writes.candidates.push({ path, keepsOdin, shown: value });
+	else if (firm)
+		writes.broken ??= `${place.problem}, so a write target is unknown`;
+}
+
+/** The top of the work tree `dir` is in, as git finds it without
+    GIT_DIR or GIT_WORK_TREE: the nearest folder holding a `.git`; or null
+    when there is none (round 2 R4: `cd "$(git rev-parse --show-toplevel)"`). */
+export function repositoryTop(dir) {
+	if (process.env.GIT_DIR || process.env.GIT_WORK_TREE) return null;
+	for (let at = resolve(dir); ; at = dirname(at)) {
+		if (lstatSync(join(at, ".git"), { throwIfNoEntry: false })) return at;
+		if (dirname(at) === at) return null;
+	}
+}
+
+/** A computed target: judged by its literal and glob parts; when they do not
+    lead into a git folder, broken if firm. */
+function noteComputed(writes, value, keepsOdin, firm) {
+	if (notePartsOnly(writes, value, keepsOdin)) return;
+	if (firm) writes.broken ??= "a write target is computed";
+}
+
+/** Notes `value` when its own parts lead into a git folder; says whether. */
+function notePartsOnly(writes, value, keepsOdin) {
+	const rest = gitPartRest(value);
+	if (rest === null || !asks(rest, keepsOdin)) return false;
+	writes.path ??= value;
+	return true;
+}
+
+/** Notes a write the hook cannot follow, such as operands supplied at run
+    time (round 2 R2). */
+export function noteUnknownWrite(writes, why) {
+	writes.broken ??= why;
+}
+
+/** `{ path, known }`: `value` resolved where it is written, when that is known
+    (a known place, or an absolute path); else `value` as written. */
+function placed(value, place, toPath) {
+	const known = place.dir !== undefined || ABSOLUTE.test(value);
+	return { path: known ? toPath(place.dir ?? ".", value) : value, known };
+}
+
+/** `{ path }` of the first candidate inside the real git folders of `cwd`, `{}`
+    when none is, or `{ problem }` when git cannot say where they are: a
+    candidate could then be inside one (round 2 seam 2, fail closed). */
+function resolvedHit(candidates, cwd) {
+	if (candidates.length === 0 || typeof cwd !== "string") return {};
+	const { dirs, problem } = gitFolders(cwd);
+	if (problem !== undefined) return { problem };
+	const inside = ({ path, keepsOdin }) =>
+		dirs.some((dir) => {
+			const rest = partsInside(path, dir);
+			return rest !== null && asks(rest, keepsOdin);
+		});
+	return { path: candidates.find(inside)?.shown };
+}
+
+/** The verdict on the writes noted for a command run from `cwd`. A definite
+    `.git` write wins; then a git that cannot answer; then other doubts. */
+export function gitWriteVerdict(writes, cwd) {
+	if (writes.path !== undefined) return { path: writes.path };
+	const hit = resolvedHit(writes.candidates, cwd);
+	if (hit.path !== undefined) return { path: hit.path };
+	const broken = writes.broken ?? hit.problem;
+	return broken === undefined ? null : { broken };
+}
+
+/** The verdict on a file tool writing `path` from `cwd`. A path with a `.git`
+    part needs no git; any other is checked against the real git folders. */
+export function fileWriteVerdict(path, cwd, toPath) {
+	const writes = newGitWrites();
+	const place = typeof cwd === "string" ? { dir: cwd } : { problem: "no cwd" };
+	noteWrite(writes, { value: path, keepsOdin: true }, place, toPath);
+	// A relative path with no cwd cannot be placed: only its parts decide.
+	writes.broken = undefined;
+	return gitWriteVerdict(writes, cwd);
+}

@@ -1,0 +1,199 @@
+{
+	"jsFailed": {
+		"text": "reprove-red: <commit>\nbase: <base>\ntest: tests/a.test.mjs\nexit: 1\nlog: <tmp:0>/.git/odin/reprove-red/<commit>-65415bca.log\nreport: <tmp:0>/.git/odin/reprove-red/<commit>-65415bca.report\ntest-result: failed tests/a.test.mjs::b1 adds\nreason: tests/a.test.mjs::b1 adds: expected 5, got 0\nresult: red\n",
+		"odin": {
+			"contract": 1,
+			"command": "reprove-red",
+			"status": "ok",
+			"verdict": "acceptable",
+			"summary": "reprove-red red at <short>: 1 failed",
+			"data": {
+				"outcome": "red",
+				"commit": "<commit>",
+				"base": "<base>",
+				"args": [
+					"--commit",
+					"<commit>",
+					"--test",
+					"tests/a.test.mjs::b1 adds",
+					"--",
+					"<node>",
+					"<tmp:0>/rec.mjs",
+					"--junitxml={report}",
+					"{tests}",
+					"--copy",
+					"<tmp:1>/report.xml",
+					"--code",
+					"1"
+				],
+				"runner": [
+					"<node>",
+					"<tmp:0>/rec.mjs",
+					"--junitxml=<tmp:0>/.git/odin/reprove-red/<commit>-65415bca.report",
+					"tests/a.test.mjs",
+					"--copy",
+					"<tmp:1>/report.xml",
+					"--code",
+					"1"
+				],
+				"exit": 1,
+				"log": "<tmp:0>/.git/odin/reprove-red/<commit>-65415bca.log",
+				"report": "<tmp:0>/.git/odin/reprove-red/<commit>-65415bca.report",
+				"copied": ["test: tests/a.test.mjs"],
+				"tests": [
+					{
+						"id": "tests/a.test.mjs::b1 adds",
+						"bucket": "failed",
+						"reason": "expected 5, got 0"
+					}
+				],
+				"load_errors": [],
+				"rerun": []
+			},
+			"diagnostics": []
+		}
+	},
+	"jsWholeRed": {
+		"text": "reprove-red: <commit>\nbase: <base>\ntest: tests/a.test.mjs\nexit: 1\nlog: <tmp:0>/.git/odin/reprove-red/<commit>.log\nresult: red\n",
+		"odin": {
+			"contract": 1,
+			"command": "reprove-red",
+			"status": "ok",
+			"verdict": "acceptable",
+			"summary": "reprove-red red at <short>: no named test",
+			"data": {
+				"outcome": "red",
+				"commit": "<commit>",
+				"base": "<base>",
+				"args": [
+					"--commit",
+					"<commit>",
+					"--",
+					"<node>",
+					"<tmp:0>/rec.mjs",
+					"--junitxml={report}",
+					"{tests}",
+					"--code",
+					"1"
+				],
+				"runner": [
+					"<node>",
+					"<tmp:0>/rec.mjs",
+					"--junitxml=<tmp:0>/.git/odin/reprove-red/<commit>.report",
+					"tests/a.test.mjs",
+					"--code",
+					"1"
+				],
+				"exit": 1,
+				"log": "<tmp:0>/.git/odin/reprove-red/<commit>.log",
+				"report": null,
+				"copied": ["test: tests/a.test.mjs"],
+				"tests": [],
+				"load_errors": [],
+				"rerun": []
+			},
+			"diagnostics": []
+		}
+	},
+	"noTests": {
+		"text": "reprove-red: <commit>\nbase: <base>\nresult: no-tests\n",
+		"odin": {
+			"contract": 1,
+			"command": "reprove-red",
+			"status": "ok",
+			"verdict": "changes-required",
+			"summary": "reprove-red no-tests at <short>: no named test",
+			"data": {
+				"outcome": "no-tests",
+				"commit": "<commit>",
+				"base": "<base>",
+				"args": [
+					"--commit",
+					"<commit>",
+					"--",
+					"<node>",
+					"<tmp:0>/rec.mjs",
+					"--junitxml={report}",
+					"{tests}",
+					"--code",
+					"0"
+				],
+				"runner": [],
+				"exit": null,
+				"log": null,
+				"report": null,
+				"copied": [],
+				"tests": [],
+				"load_errors": [],
+				"rerun": []
+			},
+			"diagnostics": []
+		}
+	},
+	"pyUncertain": {
+		"text": "reprove-red: <commit>\nbase: <base>\ntest: tests/test_x.py\ntest: tests/test_y.py\nexit: 2\nlog: <tmp:0>/.git/odin/reprove-red/<commit>-a240b62e.log\nreport: <tmp:0>/.git/odin/reprove-red/<commit>-a240b62e.report\ntest-result: failed-import tests/test_x.py::test_b1_x\nreason: tests/test_x.py::test_b1_x: ModuleNotFoundError: No module named 'tools'\ntest-result: unavailable tests/test_y.py::test_b2_y\nload-error: ModuleNotFoundError: No module named 'tools' (the slice adds tools/x.py)\nresult: red (import)\n",
+		"odin": {
+			"contract": 1,
+			"command": "reprove-red",
+			"status": "ok",
+			"verdict": "uncertain",
+			"summary": "reprove-red red (import) at <short>: 1 failed-import, 1 unavailable",
+			"data": {
+				"outcome": "red (import)",
+				"commit": "<commit>",
+				"base": "<base>",
+				"args": [
+					"--commit",
+					"<commit>",
+					"--test",
+					"tests/test_x.py::test_b1_x",
+					"--test",
+					"tests/test_y.py::test_b2_y",
+					"--",
+					"<node>",
+					"<tmp:0>/rec.mjs",
+					"--junitxml={report}",
+					"{tests}",
+					"--copy",
+					"<tmp:1>/report.xml",
+					"--code",
+					"2"
+				],
+				"runner": [
+					"<node>",
+					"<tmp:0>/rec.mjs",
+					"--junitxml=<tmp:0>/.git/odin/reprove-red/<commit>-a240b62e.report",
+					"tests/test_x.py::test_b1_x",
+					"tests/test_y.py::test_b2_y",
+					"--copy",
+					"<tmp:1>/report.xml",
+					"--code",
+					"2"
+				],
+				"exit": 2,
+				"log": "<tmp:0>/.git/odin/reprove-red/<commit>-a240b62e.log",
+				"report": "<tmp:0>/.git/odin/reprove-red/<commit>-a240b62e.report",
+				"copied": ["test: tests/test_x.py", "test: tests/test_y.py"],
+				"tests": [
+					{
+						"id": "tests/test_x.py::test_b1_x",
+						"bucket": "failed-import",
+						"reason": "ModuleNotFoundError: No module named 'tools'"
+					},
+					{
+						"id": "tests/test_y.py::test_b2_y",
+						"bucket": "unavailable",
+						"reason": null
+					}
+				],
+				"load_errors": [
+					"ModuleNotFoundError: No module named 'tools' (the slice adds tools/x.py)"
+				],
+				"rerun": [
+					"--commit <commit> --test tests/test_y.py::test_b2_y --timeout 600 -- <node> <tmp:0>/rec.mjs --junitxml={report} {tests} --copy <tmp:1>/report.xml --code 2"
+				]
+			},
+			"diagnostics": []
+		}
+	}
+}

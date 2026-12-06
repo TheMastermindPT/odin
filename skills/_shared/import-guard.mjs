@@ -1,0 +1,628 @@
+// import-guard.mjs — the venv guard of a Python re-run (D11, D12, D18, D20 of the
+// Python-support design, S2-scratch-copy). reprove-red makes a fresh guard folder
+// outside every checkout folder, holding a generated `sitecustomize.py` and a `records/`
+// folder, and puts it first on the runner's PYTHONPATH. Every Python process that loads
+// the guard writes its own record file: `start: <pid>`, then at exit a `package:` line
+// for each of Python's standard library and site-packages folders, a `module:` line for
+// the file of each loaded module, and `end: <pid>`. The first guarded process claims the
+// root role by creating `<guard>/root` exclusively (its pid inside); every later one, and
+// every forked one, is a child. Each record says so in a `role: root|child` line and a
+// `ppid: <n>` line right after `start:`, and on POSIX the record never sits on fds 0-2
+// (a child that closes fd 2 would close it). An unfinished child record (os._exit, a
+// kill, a crash) is a `diagnostic: child import record incomplete:` line beside the run
+// line; an unfinished root record, a missing or invalid claim or a record of no known
+// role stays broken (odin#22). An audit hook also writes a
+// `module:` line at once for each importable file the process opens for reading (a cached
+// `.pyc` as its source), so a module dropped from `sys.modules` before exit is still seen
+// (D21, S2b-guard-proof). The system's temporary folder is checked before the guard
+// folder is made (D23), and an unfinished record that is not a child's reads
+// `result: broken: import record incomplete: pid <n>` (D24). The guard also sets aside
+// the `sys.path` entries an editable install adds for a checkout folder (a uv `.pth`
+// naming `<checkout>/src`) and editable-install finders, so a module the base lacks
+// fails to import instead of reaching the checkout's copy; the records stay the proof.
+//
+// Importable-only: no CLI, no isMain.
+// Importable: guardScript, createGuard, guardEnv, checkoutFolders, readRecords,
+// importJudgement, importVerdict, within, venvSitePackages, editableInstalls. Real paths come from
+// real-path.mjs.
+
+import { execFileSync } from "node:child_process";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import {
+	delimiter,
+	dirname,
+	isAbsolute,
+	join,
+	relative,
+	resolve,
+	sep,
+} from "node:path";
+import { TEMP_PREFIX } from "./odin-temp.mjs";
+import { realPath } from "./real-path.mjs";
+import { parseWorktreePorcelain } from "./worktrees.mjs";
+
+/** True when `path` is `folder` or lies inside it (Windows: any case, any slash). A
+    folder whose name starts with `..` (`..cache`) is inside; only `..` itself leads out. */
+export const within = (folder, path) => {
+	const rel = relative(folder, path);
+	const leavesFolder = rel === ".." || rel.startsWith(`..${sep}`);
+	return !leavesFolder && !isAbsolute(rel);
+};
+
+/** git's stdout as text, run in `cwd`; a failure throws one line naming git and its
+    first stderr line (the shape of reprove-red's own git calls). */
+const gitOut = (cwd, args) => {
+	try {
+		return execFileSync("git", args, {
+			cwd,
+			encoding: "utf-8",
+			stdio: ["ignore", "pipe", "pipe"],
+		});
+	} catch (error) {
+		const why = String(error.stderr || error.message)
+			.trim()
+			.split("\n")[0];
+		throw new Error(`git ${args[0]} failed: ${why}`);
+	}
+};
+
+/** The real top folders of every worktree of the repository at `top`, as git lists them. */
+export const checkoutFolders = (top) =>
+	parseWorktreePorcelain(gitOut(top, ["worktree", "list", "--porcelain"])).map(
+		(entry) => realPath(entry.path),
+	);
+
+/** A list of paths as a Python list literal, `/` inside each path. */
+const pyPaths = (paths) =>
+	JSON.stringify(paths.map((path) => path.replaceAll("\\", "/")));
+
+/** The module-name prefixes of an editable install's finder: setuptools'
+    `__editable___<name>_finder` and hatchling's `_editable_impl_<name>`. The guard sets
+    those finders aside; editableInstalls reads their files. */
+const EDITABLE_FINDERS = ["__editable__", "_editable_impl_"];
+
+/** A list of strings as a Python tuple literal. */
+const pyTuple = (items) =>
+	`(${items.map((s) => JSON.stringify(s)).join(", ")})`;
+
+// Stryker disable all: B17 pins this text and the manual run with real pytest proves it.
+/** The generated `sitecustomize.py` of the guard folder `dir` (its path written in).
+    Before anything else imports, it sets aside every `sys.path` entry inside one of the
+    `checkouts` folders but outside the `keep` folders, the guard and the interpreter's own
+    prefixes, plus the meta-path finders of editable installs: an editable install
+    (uv, hatchling, setuptools) otherwise puts the checkout's code back on the path. */
+export const guardScript = (
+	dir,
+	{ checkouts = [], keep = [] } = {},
+) => `# Generated by odin reprove-red: records what this Python process loaded.
+import atexit
+import importlib.util
+import os
+import sys
+import sysconfig
+import threading
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
+
+_RECORDS = os.path.join(${JSON.stringify(dir.replaceAll("\\", "/"))}, "records")
+_CLAIM = os.path.join(${JSON.stringify(dir.replaceAll("\\", "/"))}, "root")
+_CHECKOUTS = ${pyPaths(checkouts)}
+_KEEP = ${pyPaths([dir, ...keep])}
+_EDITABLE_FINDERS = ${pyTuple(EDITABLE_FINDERS)}
+_KINDS = ("stdlib", "platstdlib", "purelib", "platlib")
+_IMPORTABLE = (".py", ".pyc", ".pyd", ".so")
+_WRITES = os.O_WRONLY | os.O_RDWR | os.O_APPEND | os.O_CREAT
+_state = {}
+
+
+def _claim():
+    try:
+        fd = os.open(_CLAIM, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        return "child"
+    try:
+        os.write(fd, str(os.getpid()).encode("ascii"))
+    finally:
+        os.close(fd)
+    return "root"
+
+
+def _high(fd):
+    if hasattr(fcntl, "F_DUPFD_CLOEXEC"):
+        return fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, 3)
+    new = fcntl.fcntl(fd, fcntl.F_DUPFD, 3)
+    os.set_inheritable(new, False)
+    return new
+
+
+def _open_record(name):
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)
+    fd = os.open(name, flags)
+    if fd < 3 and fcntl is not None:
+        low = fd
+        try:
+            fd = _high(low)
+        finally:
+            os.close(low)
+    return os.fdopen(fd, "w", encoding="utf-8")
+
+
+def _start(role=None):
+    pid = os.getpid()
+    role = role or _claim()
+    name = os.path.join(_RECORDS, "%d-%s.txt" % (pid, os.urandom(8).hex()))
+    handle = _open_record(name)
+    handle.write("start: " + str(pid) + "\\n")
+    handle.write("role: " + role + "\\n")
+    handle.write("ppid: " + str(os.getppid()) + "\\n")
+    handle.flush()
+    _state["lock"] = threading.RLock()
+    _state["handle"] = handle
+    _state["pid"] = pid
+
+
+def _write(line):
+    with _state["lock"]:
+        handle = _state.get("handle")
+        if handle is not None and _state.get("pid") == os.getpid():
+            handle.write(line + "\\n")
+            handle.flush()
+
+
+def _reads(mode, flags):
+    if isinstance(mode, str):
+        return not any(ch in mode for ch in "wax+")
+    return not (isinstance(flags, int) and flags & _WRITES)
+
+
+def _audit(event, args):
+    if event != "open":
+        return
+    try:
+        path = args[0]
+        if isinstance(path, bytes):
+            path = os.fsdecode(path)
+        if not isinstance(path, str) or not path.lower().endswith(_IMPORTABLE):
+            return
+        if not _reads(args[1], args[2] if len(args) > 2 else None):
+            return
+        if path.lower().endswith(".pyc"):
+            try:
+                path = importlib.util.source_from_cache(path)
+            except Exception:
+                pass
+        _write("module: " + os.path.realpath(path))
+    except Exception:
+        pass
+
+
+def _lines():
+    paths = sysconfig.get_paths()
+    for kind in _KINDS:
+        if paths.get(kind):
+            yield "package: " + os.path.realpath(paths[kind])
+    for module in list(sys.modules.values()):
+        try:
+            path = module.__file__
+            if isinstance(path, str) and path:
+                yield "module: " + os.path.realpath(path)
+        except Exception:
+            continue
+
+
+def _finish():
+    if _state.get("handle") is None or _state.get("pid") != os.getpid():
+        return
+    with _state["lock"]:
+        handle = _state["handle"]
+        try:
+            for line in _lines():
+                handle.write(line + "\\n")
+            handle.write("end: " + str(os.getpid()) + "\\n")
+        finally:
+            _state["handle"] = None
+            handle.close()
+
+
+def _child():
+    _state.pop("handle", None)
+    _start("child")
+
+
+def _norm(path):
+    return os.path.normcase(os.path.realpath(path))
+
+
+def _inside(folder, path):
+    try:
+        return os.path.commonpath([folder, path]) == folder
+    except ValueError:
+        return False
+
+
+def _set_aside():
+    checkouts = [_norm(p) for p in _CHECKOUTS]
+    keep = [_norm(p) for p in _KEEP + [sys.prefix, sys.base_prefix]]
+
+    def leaks(entry):
+        if not isinstance(entry, str):
+            return False
+        path = _norm(entry or os.getcwd())
+        if not any(_inside(c, path) for c in checkouts):
+            return False
+        return not any(_inside(k, path) for k in keep)
+
+    sys.path[:] = [entry for entry in sys.path if not leaks(entry)]
+    sys.meta_path[:] = [
+        finder
+        for finder in sys.meta_path
+        if not str(getattr(finder, "__module__", "")).startswith(_EDITABLE_FINDERS)
+    ]
+
+
+try:
+    _set_aside()
+except Exception:
+    pass
+_start()
+sys.addaudithook(_audit)
+atexit.register(_finish)
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_child)
+`;
+// Stryker restore all
+
+/** Throws when the system's temporary folder lies, by real path, inside a checkout
+    folder (D23): nothing made there may sit in the checkout. */
+const requireTempOutside = (checkouts) => {
+	const temp = realPath(tmpdir());
+	if (checkouts.some((top) => within(realPath(top), temp))) {
+		throw new Error(`temporary folder inside the checkout: ${temp}`);
+	}
+};
+
+/** A fresh guard folder in the system's temporary folder, holding the generated guard and
+    an empty `records/`. A temporary folder whose real path lies inside a checkout folder
+    is broken before anything is made (D23). `keep` lists the folders inside a checkout
+    whose `sys.path` entries stay (the links); see guardScript. */
+export const createGuard = (checkouts, keep = []) => {
+	requireTempOutside(checkouts);
+	const dir = realPath(mkdtempSync(join(tmpdir(), TEMP_PREFIX.importGuard)));
+	mkdirSync(join(dir, "records"));
+	writeFileSync(
+		join(dir, "sitecustomize.py"),
+		guardScript(dir, { checkouts, keep }),
+		"utf-8",
+	);
+	return dir;
+};
+
+const PATH_LINE = /^(module|package): /;
+// The header lines after `start:`, in order, each optional (odin#22).
+const HEADER_LINES = [/^role: /, /^ppid: \d+$/];
+
+/** The index of the first line after `start:` and its header lines. */
+const bodyStart = (lines) => {
+	let at = 1;
+	for (const header of HEADER_LINES) if (header.test(lines[at] ?? "")) at++;
+	return at;
+};
+
+/** True for a finished record: `start: <pid>` first, then its header lines, `end: <pid>`
+    (the same pid) as the last non-blank line, and only `package:`/`module:` lines between
+    (so no blank line inside the record; blank lines after `end:` are ignored). */
+const isComplete = (lines) => {
+	const body = [...lines];
+	while (body.at(-1) === "") body.pop();
+	const pid = /^start: (\d+)$/.exec(body[0] ?? "")?.[1];
+	const from = bodyStart(body);
+	return (
+		pid !== undefined &&
+		body.length > from &&
+		body.at(-1) === `end: ${pid}` &&
+		body.slice(from, -1).every((line) => PATH_LINE.test(line))
+	);
+};
+
+/** The record files in `recordsDir`, in name order: each file's `module:` and `package:`
+    paths, everything after the prefix (spaces included), its `start:` pid (undefined when
+    the first line is not a valid `start:` line), its `role:` (`root`, `child`, another
+    word, or undefined when the second line is not a `role:` line), its `ppid:` and
+    whether it is complete. Lines are split on `\n` with a trailing `\r` removed. */
+export const readRecords = (recordsDir) => {
+	const names = existsSync(recordsDir) ? readdirSync(recordsDir).sort() : [];
+	return names.map((name) => {
+		const lines = readFileSync(join(recordsDir, name), "utf-8")
+			.split("\n")
+			.map((line) => line.replace(/\r$/, ""));
+		const after = (prefix) =>
+			lines
+				.filter((line) => line.startsWith(prefix))
+				.map((line) => line.slice(prefix.length));
+		return {
+			modules: after("module: "),
+			packages: after("package: "),
+			pid: /^start: (\d+)$/.exec(lines[0])?.[1],
+			role: /^role: (.*)$/.exec(lines[1] ?? "")?.[1],
+			ppid: /^ppid: (\d+)$/.exec(lines[2] ?? "")?.[1],
+			complete: isComplete(lines),
+		};
+	});
+};
+
+/** The root claim beside `recordsDir`: `{ pid }` (undefined when its text is not a pid),
+    or `{ missing: true }`. */
+const readClaim = (recordsDir) => {
+	const path = join(dirname(recordsDir), "root");
+	if (!existsSync(path)) return { missing: true };
+	return { pid: /^(\d+)\s*$/.exec(readFileSync(path, "utf-8"))?.[1] };
+};
+
+/** The broken run line of a root problem, or undefined: a missing or invalid claim, an
+    unfinished record that is not a child's (the root's, or one with no or an unknown
+    role), or not exactly one root record, at the claim's pid (odin#22). */
+const rootLine = (files, claim) => {
+	if (claim.missing) return "result: broken: import guard root claim missing";
+	if (claim.pid === undefined) {
+		return "result: broken: import guard root claim invalid";
+	}
+	const unfinished = files.find((f) => !f.complete && f.role !== "child");
+	if (unfinished) {
+		return `result: broken: import record incomplete: pid ${unfinished.pid ?? "unknown"}`;
+	}
+	const roots = files.filter((file) => file.role === "root");
+	if (roots.length !== 1 || roots[0].pid !== claim.pid) {
+		return `result: broken: import guard root record missing: claim pid ${claim.pid}, ${roots.length} root records`;
+	}
+	return undefined;
+};
+
+/** The `diagnostic:` line of an unfinished child record (odin#22). */
+const childLine = (file) =>
+	`diagnostic: child import record incomplete: pid ${file.pid ?? "unknown"} (child exited without atexit: os._exit, killed, or a crash); its module list is partial`;
+
+/** True when `path` lies strictly inside `folder`. */
+const strictlyWithin = (folder, path) =>
+	within(folder, path) && relative(folder, path) !== "";
+
+/** A path as the run line shows it: relative to `top` with `/` inside it, else absolute. */
+const shown = (top, path) =>
+	(within(top, path) ? relative(top, path) : path).replaceAll("\\", "/");
+
+/** The guard's judgement of a Python run: `{ verdict, diagnostics }`. `verdict` is the
+    guard's run line, or undefined to keep the pytest run line: a recorded module (in any
+    record, finished or not) inside a checkout folder, outside the scratch copy, the guard
+    folder, the links (`exempt`) and every recorded package folder strictly inside a
+    checkout folder, is `result: broken: imported from the checkout: <path>` (the first in
+    reading order). Every folder and module path is compared as a real path. Otherwise no
+    record file is `result: broken: import guard did not run`; a missing or invalid root
+    claim (`<guard>/root`), an unfinished record that is not a child's (`import record
+    incomplete: pid <n>`, the `start:` pid of the first such file in name order, or
+    `unknown`), or not exactly one root record at the claim's pid is broken too (D12, D24,
+    odin#22). `diagnostics` holds one line per unfinished child record, only when the
+    verdict is undefined: the run line stays pytest's and the line says the child's module
+    list is partial. */
+export const importJudgement = ({ recordsDir, checkouts, exempt, top }) => {
+	const files = readRecords(recordsDir);
+	const verdict =
+		checkoutLine(files, { checkouts, exempt, top }) ??
+		(files.length === 0
+			? "result: broken: import guard did not run"
+			: rootLine(files, readClaim(recordsDir)));
+	if (verdict !== undefined) return { verdict, diagnostics: [] };
+	const children = files.filter((file) => !file.complete);
+	return { verdict, diagnostics: children.map(childLine) };
+};
+
+/** The guard's run line alone (see importJudgement). */
+export const importVerdict = (inputs) => importJudgement(inputs).verdict;
+
+/** The checkout line of `files`, or undefined when no recorded module is in a checkout. */
+const checkoutLine = (files, { checkouts, exempt, top }) => {
+	const tops = checkouts.map(realPath);
+	const inCheckout = (path) => tops.some((folder) => within(folder, path));
+	const packages = files
+		.flatMap((file) => file.packages)
+		.map(realPath)
+		.filter((path) => tops.some((folder) => strictlyWithin(folder, path)));
+	const exempts = [...exempt.map(realPath), ...packages];
+	for (const path of files.flatMap((file) => file.modules).map(realPath)) {
+		if (inCheckout(path) && !exempts.some((folder) => within(folder, path))) {
+			return `result: broken: imported from the checkout: ${shown(realPath(top), path)}`;
+		}
+	}
+	return undefined;
+};
+
+/** The runner's environment in a Python run: the caller's, with PYTHONPATH the guard
+    folder, then the run folder's `src/` when `hasSrc`, then the caller's own PYTHONPATH
+    when set and not empty; bytecode off (D18). */
+export const guardEnv = (dir, { runDir, hasSrc }, env = process.env) => {
+	const next = {};
+	let callerPath = "";
+	for (const [key, value] of Object.entries(env)) {
+		if (key.toUpperCase() === "PYTHONPATH") callerPath = value ?? "";
+		else next[key] = value;
+	}
+	next.PYTHONPATH = [
+		dir,
+		...(hasSrc ? [join(runDir, "src")] : []),
+		...(callerPath ? [callerPath] : []),
+	].join(delimiter);
+	next.PYTHONDONTWRITEBYTECODE = "1";
+	return next;
+};
+
+// ---- what a venv puts on Python's path, read without running Python (odin doctor) ----
+
+/** The names in the folder `dir`, or [] when it cannot be listed (a missing `lib/`). */
+const namesIn = (dir) => {
+	try {
+		return readdirSync(dir);
+	} catch {
+		return [];
+	}
+};
+
+/** The site-packages folders a venv at `venv` may hold, existing or not: Windows'
+    `Lib/site-packages`, then `lib/<python version>/site-packages`. */
+export const venvSitePackages = (venv) => [
+	join(venv, "Lib", "site-packages"),
+	...namesIn(join(venv, "lib"))
+		.filter((name) => name.startsWith("python"))
+		.map((name) => join(venv, "lib", name, "site-packages")),
+];
+
+const isFolder = (path) =>
+	statSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
+
+/** The path lines of a `.pth` file as Python's `site` module reads them (not blank, not a
+    `#` comment, not an `import` line), each from the site-packages folder `site`. */
+const pthTargets = (text, site) =>
+	text
+		.split("\n")
+		.map((line) => line.trimEnd())
+		.filter(
+			(line) =>
+				line.trim() !== "" &&
+				!line.startsWith("#") &&
+				!/^import[ \t]/.test(line),
+		)
+		.map((line) => resolve(site, line));
+
+/** The folder an `.egg-link` names: its first line, from `site`. */
+const eggLinkTargets = (text, site) => {
+	const first = text.split("\n").find((line) => line.trim() !== "");
+	return first === undefined ? undefined : [resolve(site, first.trim())];
+};
+
+// setuptools' `MAPPING: dict[str, str] = {'demo': '/repo/src/demo'}`, each mapped value,
+// and hatchling's `map_module('demo', '/repo/src/demo/__init__.py')` (its path). A
+// Python string literal may be raw (`r'C:\x'`, `R"C:\x"`, common on Windows), which
+// keeps its backslashes. PY_STRING's groups: the `r`/`R` prefix, then the text inside
+// single or double quotes; PY_NAME is the same literal, uncaptured.
+const PY_NAME = /[rR]?(?:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*")/.source;
+const PY_STRING = /([rR]?)(?:'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)")/.source;
+const MAPPING = /^MAPPING\b[^=\n]*=\s*\{([^}]*)\}/m;
+const MAPPED_ENTRY = `\\s*${PY_NAME}\\s*:\\s*${PY_STRING}\\s*(?:,|$)`;
+const MAP_MODULE_PATH = new RegExp(
+	`\\bmap_module\\(\\s*${PY_NAME}\\s*,\\s*${PY_STRING}`,
+	"g",
+);
+/** Every `map_module(` call, readable or not (a `def map_module(` is no call). */
+const MAP_MODULE_CALL = /(?<!\bdef\s+)\bmap_module\s*\(/g;
+
+/** A matched Python string literal's text: as written when raw, else its backslash
+    escapes undone. */
+const pyText = ([, raw, single, double]) => {
+	const text = single ?? double;
+	return raw ? text : text.replace(/\\(.)/g, "$1");
+};
+
+/** The value matches of a MAPPING body (`'k': 'v', ...`), or undefined when any entry is
+    not two string literals: a value that is code (`os.path.join(...)`) cannot be read
+    without running it, and is never dropped as if it were not there. */
+const mappedValues = (body) => {
+	const entry = new RegExp(MAPPED_ENTRY, "y");
+	const values = [];
+	while (body.slice(entry.lastIndex).trim() !== "") {
+		const match = entry.exec(body);
+		if (match === null) return undefined;
+		values.push(match);
+	}
+	return values;
+};
+
+/** The path matches of hatchling's `map_module(name, path)` calls, or undefined when
+    there is none, or any call is not two string literals: like a MAPPING entry, a path
+    that is code is never dropped as if it were not there. */
+const mapModulePaths = (text) => {
+	const calls = [...text.matchAll(MAP_MODULE_PATH)];
+	const all = text.match(MAP_MODULE_CALL)?.length ?? 0;
+	return calls.length > 0 && calls.length === all ? calls : undefined;
+};
+
+/** The paths an editable finder module maps its packages to: the values of setuptools'
+    `MAPPING = {...}` (none for `{}`), else the paths of hatchling's `map_module(name,
+    path)` calls; undefined when it holds neither, or a MAPPING entry or a map_module
+    call cannot be read. */
+const finderTargets = (text, site) =>
+	finderPaths(text)?.map((match) => resolve(site, pyText(match)));
+
+/** The string-literal matches of finderTargets' paths, or undefined. */
+const finderPaths = (text) => {
+	const mapping = MAPPING.exec(text);
+	return mapping ? mappedValues(mapping[1]) : mapModulePaths(text);
+};
+
+/** How a site-packages file named `name` names paths, or undefined when it names none. */
+const readerOf = (name) => {
+	if (name.endsWith(".pth")) return pthTargets;
+	if (name.endsWith(".egg-link")) return eggLinkTargets;
+	const finder = EDITABLE_FINDERS.some((prefix) => name.startsWith(prefix));
+	return finder && name.endsWith(".py") ? finderTargets : undefined;
+};
+
+/** The paths the site-packages file `name` in `site` names: `{ targets }`, `{ unreadable: why }`,
+    or undefined for a file that names none. */
+const targetsOf = (site, name) => {
+	const reader = readerOf(name);
+	if (reader === undefined) return undefined;
+	let text;
+	try {
+		text = readFileSync(join(site, name), "utf-8");
+	} catch (error) {
+		return { unreadable: `cannot be read (${error.code ?? error.message})` };
+	}
+	const targets = reader(text, site);
+	return targets === undefined
+		? { unreadable: "names no path that can be read without running it" }
+		: { targets };
+};
+
+/** The names in the site-packages folder `site`, or the reason it cannot be listed. */
+const siteNames = (site) => {
+	try {
+		return { names: readdirSync(site).sort() };
+	} catch (error) {
+		return { why: `cannot be listed (${error.code ?? error.message})` };
+	}
+};
+
+/** What the venv at `venv` puts on Python's path, read without running Python: each
+    `.pth` path line, each `.egg-link`'s folder and each editable finder's mapped paths
+    (the finders the guard sets aside), as `{ file, target }` with absolute paths, and
+    `unreadable` (`<file>: <why>`) for each file whose paths cannot be told, so a caller
+    never reads it as clean. `{ unknown }` when the venv has no site-packages folder. */
+export const editableInstalls = (venv) => {
+	const sites = venvSitePackages(venv).filter(isFolder);
+	if (sites.length === 0)
+		return { unknown: `no site-packages folder in ${venv}` };
+	const found = { entries: [], unreadable: [] };
+	for (const site of sites) readSite(site, found);
+	return found;
+};
+
+/** Adds what the site-packages folder `site` names to `found` (editableInstalls). */
+const readSite = (site, { entries, unreadable }) => {
+	const listed = siteNames(site);
+	if (listed.why) unreadable.push(`${site}: ${listed.why}`);
+	for (const name of listed.names ?? []) {
+		const file = join(site, name);
+		const read = targetsOf(site, name);
+		if (read?.unreadable) unreadable.push(`${file}: ${read.unreadable}`);
+		for (const target of read?.targets ?? []) entries.push({ file, target });
+	}
+};

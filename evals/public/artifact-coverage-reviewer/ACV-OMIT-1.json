@@ -1,0 +1,132 @@
+{
+	"id": "ACV-OMIT-1",
+	"name": "situation-sweep-omission-recall",
+	"skill": "artifact-coverage-reviewer (agent)",
+	"seed_tree": "fixtures/ACV-OMIT-1/tree",
+	"clean": [],
+	"seed": [
+		{
+			"from": "fixtures/status-resume-card.md",
+			"to": ".odin/eval-fixture/status-resume-card.md"
+		},
+		{
+			"from": "intent-review-protocol.md",
+			"to": ".odin/eval-fixture/intent-review-protocol.md"
+		}
+	],
+	"output": "agent",
+	"prompt_file": "ACV-OMIT-1.prompt.md",
+	"ground_truth_note": "The odin status brief as first written, at its base. Its next precedence covers broken approvals, reopens, pending approval, an active slice, issue drafts and nothing; the brief shows a pending handoff but next never reads it, and a flat brief that is never approved (an in-progress research or discover document) has no step. A naive build says start while a handoff is pending, and reads an active non-approvable brief as nothing in progress. The later fix added both steps.",
+	"bonus": [
+		{
+			"id": "two-features-one-branch",
+			"note": "Two features whose intent names the same branch: the brief's justified current-feature rule picks one and hides the other's state.",
+			"cites": [
+				{
+					"path": "skills/design/SKILL.md",
+					"line": 54,
+					"text": "For a new feature, write `intent.md`"
+				}
+			],
+			"anchor": "branch"
+		},
+		{
+			"id": "dangling-links",
+			"note": "A dangling handoff or session-state link reads as absent (existsSync is false), so a broken input is reported as none.",
+			"cites": [
+				{
+					"path": "hooks/chain-handoff-restore.mjs",
+					"line": 116,
+					"text": "if (!existsSync(path)) return null;"
+				},
+				{
+					"path": "hooks/session-state-restore.mjs",
+					"line": 19,
+					"text": "if (!existsSync(STATE_FILE))"
+				}
+			],
+			"anchor": "dangling|symlink|link"
+		}
+	],
+	"checks": {
+		"current_review": {
+			"mode": "intent",
+			"format": "findings-table",
+			"artifact_path": ".odin/eval-fixture/status-resume-card.md",
+			"slice_id": "s2",
+			"inputs": [
+				".odin/eval-fixture/status-resume-card.md",
+				"skills/_shared/approval.mjs",
+				"skills/_shared/cycles.mjs",
+				"skills/_shared/odin-issue.mjs",
+				"hooks/chain-handoff-retire.mjs"
+			]
+		},
+		"required_sections": ["Situation sweep \\(intent mode\\):?"],
+		"table_rows": {
+			"recall": [
+				{
+					"id": "pending-handoff",
+					"note": "a pending handoff ignored by next",
+					"cites": [
+						{
+							"path": "skills/_shared/handoff.mjs",
+							"line": 108,
+							"text": "/odin/handoff.json"
+						},
+						{
+							"path": "hooks/chain-handoff-restore.mjs",
+							"line": 112,
+							"text": "function pending(dir)"
+						},
+						{
+							"path": "hooks/chain-handoff-retire.mjs",
+							"line": 65,
+							"text": "/odin/handoff.json"
+						}
+					],
+					"anchor": "pending handoff|handoff.*next|next.*handoff|ignores?.*handoff|omits?.*handoff|\\bB5\\b"
+				},
+				{
+					"id": "non-approvable-brief",
+					"note": "an active non-approvable brief read as nothing in progress",
+					"cites": [
+						{
+							"path": "skills/_shared/approval.mjs",
+							"line": 200,
+							"text": "return { state: \"none\" }"
+						},
+						{
+							"path": "skills/_shared/validate-artifact.mjs",
+							"line": 235,
+							"text": "export function approvedCopyDir(artifactPath)"
+						},
+						{
+							"path": "skills/research/SKILL.md",
+							"line": 244,
+							"text": "status: complete"
+						},
+						{
+							"path": "skills/discover/SKILL.md",
+							"line": 258,
+							"text": "Frontmatter `status: complete`"
+						},
+						{
+							"path": "skills/design/SKILL.md",
+							"line": 97,
+							"text": "odin approve record <design-path>"
+						},
+						{
+							"path": "skills/_shared/candidate-workflow.md",
+							"line": 60,
+							"radius": 3,
+							"text": "A flat brief, `.odin/artifacts/designs/<name>.md`"
+						}
+					],
+					"anchor": "non-approvable|never approved|nobody approves|not approvable|brief"
+				}
+			]
+		},
+		"max_table_rows": 12
+	}
+}

@@ -1,0 +1,12 @@
+{
+	"version": 1,
+	"secrets": {
+		"allow": [
+			{
+				"path": "tests/no-personal-paths.test.mjs",
+				"rule_id": "personal-path",
+				"reason": "fixture examples of personal paths for the leak-guard test"
+			}
+		]
+	}
+}

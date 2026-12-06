@@ -1,0 +1,4 @@
+#!/bin/sh
+# Odin pre-commit: Biome, tsc and validate-skills on what is staged.
+# The checks live in pre-commit.mjs. Installed by `pnpm install` (core.hooksPath).
+exec node "$(git rev-parse --show-toplevel)/scripts/git-hooks/pre-commit.mjs"

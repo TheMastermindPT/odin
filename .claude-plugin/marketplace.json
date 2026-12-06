@@ -1,0 +1,16 @@
+{
+	"$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+	"name": "odin",
+	"description": "The Odin workflow plugin for Claude Code: skills plus the read-only analysis subagents they spawn.",
+	"owner": {
+		"name": "TheMastermindPT"
+	},
+	"plugins": [
+		{
+			"name": "odin",
+			"description": "Odin development workflow for Claude Code: skills (research, design, plan, implement, validate, and more) plus the read-only analysis subagents they spawn.",
+			"source": "./",
+			"category": "workflow"
+		}
+	]
+}

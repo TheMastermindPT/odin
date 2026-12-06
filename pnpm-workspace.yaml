@@ -1,0 +1,12 @@
+allowBuilds:
+  msgpackr-extract: false
+# TypeScript 7 (top level, for tsc) has no JavaScript compiler API. dependency-cruiser
+# (TypeScript support <7) and Stryker (reads tsconfig through that API) get their own
+# TypeScript 6. Without it depcruise silently cruises 0 .ts modules and exits 0.
+packageExtensions:
+  dependency-cruiser:
+    dependencies:
+      typescript: ^6.0.2
+  "@stryker-mutator/core":
+    dependencies:
+      typescript: ^6.0.2

@@ -1,0 +1,52 @@
+// tests/helpers/maps.mjs — fixtures shared by the `odin map check` and `odin board`
+// tests (W3c S4a): effort-map files under `docs/maps/`, their one `odin-map` JSON block,
+// and in-process calls of both commands.
+
+import { runCli } from "../../src/cli.ts";
+import { put } from "./status.mjs";
+
+/** One map item: a todo slice with no dependencies, `extra` laid over it. */
+export const item = (id, extra = {}) => ({
+	id,
+	title: `Item ${id}`,
+	kind: "slice",
+	status: "todo",
+	depends_on: [],
+	...extra,
+});
+
+/** A whole map object for `effort` holding `items`, `extra` laid over it. */
+export const mapOf = (effort, items, extra = {}) => ({
+	schema_version: 1,
+	effort,
+	title: `Effort ${effort}`,
+	updated: "2026-11-27T10:00:00Z",
+	items,
+	...extra,
+});
+
+/** A map file's text: `prose`, then the map as one fenced `odin-map` block. */
+export const mapText = (
+	map,
+	prose = "# Effort map\n\nWhy this effort exists.\n",
+) => `${prose}\n\`\`\`odin-map\n${JSON.stringify(map, null, 2)}\n\`\`\`\n`;
+
+/** Writes `docs/maps/<name>.md` under `dir` holding `map` (or raw `text`). */
+export const putMap = (dir, name, mapOrText) =>
+	put(
+		dir,
+		`docs/maps/${name}.md`,
+		typeof mapOrText === "string" ? mapOrText : mapText(mapOrText),
+	);
+
+const call = (cwd, argv) => {
+	const { text, exitCode } = runCli(argv, { cwd });
+	return { exitCode, envelope: JSON.parse(text) };
+};
+
+/** `odin map check ...args` run in-process in `cwd`. */
+export const mapCheck = (cwd, args = []) =>
+	call(cwd, ["map", "check", ...args]);
+
+/** `odin board ...args` run in-process in `cwd`. */
+export const board = (cwd, args = []) => call(cwd, ["board", ...args]);

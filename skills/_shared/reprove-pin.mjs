@@ -1,0 +1,110 @@
+// reprove-pin.mjs — the verdict of `reprove-red --expect green`, a refactor pin's proof
+// (`Expected red: none — refactor pin`). The named tests ran at the base as a red
+// re-proof runs them; the pin holds only when every one passed there, in every run of a
+// `--repeat`. reprove-red.mjs prints this verdict as its `pin:` line and
+// src/reprove-red.ts judges by it, so the two always say the same thing.
+//
+//   - every named test `passed` (or, naming none, a `green` whole run) -> acceptable;
+//   - a named test in any other bucket, or a whole run `red`, `red (import)`, `no-tests`
+//     or `flaky` -> changes-required, the reason true to its bucket: only a test that
+//     really failed says the pin does not describe current behaviour;
+//   - otherwise a named test `unavailable` under a `red (import)` run (the runner stopped
+//     before reaching it) -> uncertain: re-run it alone;
+//   - a broken run, or `unavailable` tests under any other run (an unreadable report)
+//     -> broken, never a verdict (degrade-distinguishes-broken);
+//   - a pin that would hold while a child process's import record is incomplete
+//     (`childRecordsIncomplete`, odin#22) -> uncertain: its module list is partial, so
+//     the developer judges it. A pin that does not hold stays changes-required.
+//
+// Importable (pure): pinVerdict.
+
+const FAILS = "pin fails at base: the test does not describe current behaviour";
+
+/** Why a named test in each bucket that is not a pass is not a held pin. */
+const NOT_HELD = {
+	failed: FAILS,
+	"failed-import": "pin cannot import at base",
+	skipped: "pin skipped at base",
+	mixed: "pin mixed at base: its records disagree",
+	"not-found": "pin not found at base",
+	"failed-to-load": "pin failed to load at base",
+	flaky: "pin flaky at base",
+};
+
+const held = (reason) => ({ verdict: "acceptable", reason });
+const notHeld = (reason) => ({ verdict: "changes-required", reason });
+
+/** The red runs of a `--repeat`, as `k/n`. */
+const redRuns = ({ repeats = [] }) =>
+	`${repeats.filter(({ outcome }) => outcome.startsWith("red")).length}/${repeats.length}`;
+
+/** The verdict when no test is named: the whole run's outcome. */
+const wholeRun = (result) => {
+	switch (result.outcome) {
+		case "green":
+			return held("the whole run passed at base");
+		case "red":
+			return notHeld(FAILS);
+		case "red (import)":
+			return notHeld("pin cannot import at base");
+		case "no-tests":
+			return notHeld("no pin test ran at base");
+		default:
+			return notHeld(
+				`pin flaky at base: the whole run red in ${redRuns(result)} runs`,
+			);
+	}
+};
+
+/** One named test's line in a reason: its id, why, and its own failure line. */
+const testReason = ({ id, bucket, reason }) =>
+	`${id}: ${NOT_HELD[bucket]}${reason === undefined ? "" : ` (${reason})`}`;
+
+/** The verdict on named tests none of which failed the pin, some `unavailable`. */
+const unavailableVerdict = (result, unavailable) => {
+	const ids = unavailable.map(({ id }) => id).join(", ");
+	if (result.outcome === "red (import)")
+		return {
+			verdict: "uncertain",
+			reason: `${ids}: unavailable at base (the run stopped before it): re-run each alone`,
+		};
+	return {
+		broken: `report ${result.report}: named tests unavailable in a ${result.outcome} run`,
+	};
+};
+
+/** A held pin downgraded to uncertain when a child import record is incomplete. */
+const childChecked = (result, verdict) =>
+	verdict.verdict === "acceptable" && result.childRecordsIncomplete === true
+		? {
+				verdict: "uncertain",
+				reason: `${verdict.reason}; child import record incomplete: its module list is partial`,
+			}
+		: verdict;
+
+/** The pin verdict on a re-proof result (see the header): `{ verdict, reason }`, or
+    `{ broken }` when the run cannot judge the pin. */
+export const pinVerdict = (result) => {
+	const verdict = heldOrNot(result);
+	return "broken" in verdict ? verdict : childChecked(result, verdict);
+};
+
+/** The pin verdict before the child check (see pinVerdict). */
+const heldOrNot = (result) => {
+	if (result.outcome === "broken")
+		return { broken: `run broken: ${result.broken}` };
+	if (result.tests.length === 0) return wholeRun(result);
+	const failing = result.tests.filter(({ bucket }) => bucket in NOT_HELD);
+	if (failing.length > 0) return notHeld(failing.map(testReason).join("; "));
+	const unavailable = result.tests.filter(
+		({ bucket }) => bucket === "unavailable",
+	);
+	if (unavailable.length > 0) return unavailableVerdict(result, unavailable);
+	const elsewhere =
+		result.outcome === "green"
+			? ""
+			: ` (the run's ${result.outcome} came from other tests)`;
+	return held(
+		`${result.tests.map(({ id }) => id).join(", ")} passed at base${elsewhere}`,
+	);
+};

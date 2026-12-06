@@ -1,0 +1,142 @@
+[
+	{
+		"skill": "annotate",
+		"skill_md_bytes": 10454,
+		"references_bytes": 0,
+		"total_bytes": 10454,
+		"est_tokens": 2614
+	},
+	{
+		"skill": "architectural-review",
+		"skill_md_bytes": 33397,
+		"references_bytes": 152584,
+		"total_bytes": 185981,
+		"est_tokens": 46496
+	},
+	{
+		"skill": "changelog",
+		"skill_md_bytes": 9764,
+		"references_bytes": 0,
+		"total_bytes": 9764,
+		"est_tokens": 2441
+	},
+	{
+		"skill": "commit",
+		"skill_md_bytes": 6768,
+		"references_bytes": 0,
+		"total_bytes": 6768,
+		"est_tokens": 1692
+	},
+	{
+		"skill": "create-handoff",
+		"skill_md_bytes": 5663,
+		"references_bytes": 0,
+		"total_bytes": 5663,
+		"est_tokens": 1416
+	},
+	{
+		"skill": "deep-review",
+		"skill_md_bytes": 23606,
+		"references_bytes": 97218,
+		"total_bytes": 120824,
+		"est_tokens": 30206
+	},
+	{
+		"skill": "design",
+		"skill_md_bytes": 15283,
+		"references_bytes": 0,
+		"total_bytes": 15283,
+		"est_tokens": 3821
+	},
+	{
+		"skill": "diagnose",
+		"skill_md_bytes": 10415,
+		"references_bytes": 1687,
+		"total_bytes": 12102,
+		"est_tokens": 3026
+	},
+	{
+		"skill": "discover",
+		"skill_md_bytes": 22368,
+		"references_bytes": 17502,
+		"total_bytes": 39870,
+		"est_tokens": 9968
+	},
+	{
+		"skill": "explore",
+		"skill_md_bytes": 18861,
+		"references_bytes": 0,
+		"total_bytes": 18861,
+		"est_tokens": 4716
+	},
+	{
+		"skill": "implement",
+		"skill_md_bytes": 16296,
+		"references_bytes": 0,
+		"total_bytes": 16296,
+		"est_tokens": 4074
+	},
+	{
+		"skill": "init",
+		"skill_md_bytes": 3076,
+		"references_bytes": 0,
+		"total_bytes": 3076,
+		"est_tokens": 769
+	},
+	{
+		"skill": "issue",
+		"skill_md_bytes": 4777,
+		"references_bytes": 0,
+		"total_bytes": 4777,
+		"est_tokens": 1195
+	},
+	{
+		"skill": "plan",
+		"skill_md_bytes": 11462,
+		"references_bytes": 0,
+		"total_bytes": 11462,
+		"est_tokens": 2866
+	},
+	{
+		"skill": "pr",
+		"skill_md_bytes": 9784,
+		"references_bytes": 0,
+		"total_bytes": 9784,
+		"est_tokens": 2446
+	},
+	{
+		"skill": "research",
+		"skill_md_bytes": 20216,
+		"references_bytes": 9210,
+		"total_bytes": 29426,
+		"est_tokens": 7357
+	},
+	{
+		"skill": "resume-handoff",
+		"skill_md_bytes": 8608,
+		"references_bytes": 0,
+		"total_bytes": 8608,
+		"est_tokens": 2152
+	},
+	{
+		"skill": "revise",
+		"skill_md_bytes": 8231,
+		"references_bytes": 0,
+		"total_bytes": 8231,
+		"est_tokens": 2058
+	},
+	{
+		"skill": "validate",
+		"skill_md_bytes": 17378,
+		"references_bytes": 4724,
+		"total_bytes": 22102,
+		"est_tokens": 5526
+	},
+	{
+		"skill": "wayfinder",
+		"skill_md_bytes": 6410,
+		"references_bytes": 0,
+		"total_bytes": 6410,
+		"est_tokens": 1603
+	}
+]

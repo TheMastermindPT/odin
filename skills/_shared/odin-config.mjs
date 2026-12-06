@@ -1,0 +1,674 @@
+// odin-config.mjs — the one strict reader of the optional `.odin/config.json` at the
+// repository root. A missing file means the zero-config defaults; a link to a missing
+// file, or a `.odin` folder link to a missing folder, is not missing. Anything else that is wrong (text that is not JSON, a `version`
+// other than 1, an unknown key, a bad entry) is an OdinConfigError naming the problem; it
+// is never skipped, since a gate that ignored the file would run what the developer said
+// not to (degrade-distinguishes-broken).
+// Later waves add their keys here. An optional top-level `"$schema"` text (an editor's
+// pointer to the file's JSON Schema) is allowed and never read.
+//
+//   { "version": 1,
+//     "runners": [ { "match": "web/tests/e2e/**", "runner": "playwright", "root": "web" } ] }
+//
+// `runners` overrides runner detection (runners.mjs): the first entry whose `match` (a
+// glob from the repository root: `*`, `**` and `?` only) matches a test file names its
+// runner (vitest, playwright, pytest or jest) and the folder it runs from (`root`, "." for the
+// repository root). The config only chooses among the known runners: it holds no
+// command, and an unknown entry key is an error like an unknown top-level key.
+//
+// `secrets.allow` lists the `odin scan` findings a developer accepted, each
+// `{ path, rule_id, reason }`: `path` a glob as above, `rule_id` a built-in rule
+// (secret-rules.mjs; unreadable and too-large can never be allowed) and `reason` a
+// non-empty text. A secret may have been pasted into this part of the file, so its
+// errors never quote a value or a key, and no JSON error quotes the text.
+//
+// `secrets.read_allow` lists the secret files a developer lets Claude read past the
+// secret-read guard (hooks/guard-secret-reads.mjs), each `{ path, reason }`: `path` a
+// glob as above, matched only against a path inside the repository, and `reason` a
+// non-empty text. Its errors never quote a value either.
+//
+// `seam_fit` holds the spread thresholds `odin seam-fit` asks "Slice 0: prep refactor?"
+// at: `{ max_areas, max_modules, max_layers }`, each an optional non-negative integer
+// (defaults 2, 4, 2), each check `count > max`. Co-change ripple has no threshold: it
+// is advisory and never trips.
+//
+// `review.cross` turns on the headless model of `odin cross run`: `{ driver, model?,
+// effort? }`, `driver` `auto` or `agy`, `effort` one of low, medium, high, xhigh, max.
+// Left out, cross-model review is off (`review.cross` null).
+//
+// `guidance` holds `{ mode?, stale_after?, root_stale_after? }`: `mode` inline or shadow
+// (default inline), each threshold an integer of 1 or more (defaults 20 and 5); a
+// guidance file is stale past its threshold (src/guidance-staleness.ts).
+//
+// `architecture` holds `{ postgres_stats_env? }`: the name (never the value) of the
+// environment variable holding the Postgres URL of architectural-review's DB runtime
+// evidence; null (not configured) when left out.
+//
+// `ratchets` lists the counts `odin ratchet` keeps from rising, each `{ id, pattern,
+// paths, direction? }` (see ratchetOf below); empty when left out.
+//
+// `maturity` is prototype, standard (the default) or production (see maturityOf below).
+//
+// Importable: CONFIG_PATH, CROSS_DRIVERS, CROSS_EFFORTS, OdinConfigError, parseOdinConfig,
+// loadOdinConfig, matchesGlob, allowsFinding, and the
+// vocabularies src/config-schema.ts builds the config's JSON Schema from: RUNNER_NAMES,
+// GUIDANCE_MODES, RATCHET_DIRECTIONS, MATURITY_LEVELS and every *_KEYS list.
+
+import { lstatSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { nearestWithin } from "./edit-distance.mjs";
+import { SECRET_RULE_IDS, UNCHECKED_RULE_IDS } from "./secret-rules.mjs";
+
+export const CONFIG_PATH = ".odin/config.json";
+
+export const RUNNER_NAMES = ["vitest", "playwright", "pytest", "jest"];
+// An editor's pointer to the config's JSON Schema: a text, allowed only at the top level
+// and never read.
+const SCHEMA_KEY = "$schema";
+export const TOP_KEYS = [
+	SCHEMA_KEY,
+	"version",
+	"runners",
+	"secrets",
+	"seam_fit",
+	"review",
+	"guidance",
+	"architecture",
+	"ratchets",
+	"maturity",
+];
+export const ENTRY_KEYS = ["match", "runner", "root"];
+
+/** A config file that cannot be used; its message names the file and the problem. */
+export class OdinConfigError extends Error {
+	name = "OdinConfigError";
+	constructor(problem) {
+		super(`${CONFIG_PATH}: ${problem}`);
+		this.problem = problem;
+	}
+}
+
+const isObject = (value) =>
+	typeof value === "object" && value !== null && !Array.isArray(value);
+
+// The fixed example each kind of entry's error ends with: never built from the input.
+const RUNNER_EXAMPLE =
+	' — example: {"match":"e2e/**","runner":"playwright","root":"."}';
+const ALLOW_EXAMPLE =
+	' — example: {"path":"tests/fixtures/key.pem","rule_id":"private-key","reason":"<why this is safe>"}';
+const READ_ALLOW_EXAMPLE =
+	' — example: {"path":".env","reason":"<why reading it is safe>"}';
+
+/** `check` (one entry's checker) with `example` appended to any error it throws. */
+const withExample = (check, example) => (entry, i) => {
+	try {
+		return check(entry, i);
+	} catch (error) {
+		if (!(error instanceof OdinConfigError)) throw error;
+		throw new OdinConfigError(`${error.problem}${example}`);
+	}
+};
+
+// A hint names the one known key within 2 edits of a typed key; a key longer than 64
+// characters is never compared (it may be a pasted secret, and it is no typo).
+const HINT_BOUND = { maxDistance: 2, maxLength: 64 };
+
+/** The known key nearest `key` (edit-distance.mjs nearestWithin), or undefined. */
+const nearestKey = (key, known) => nearestWithin(key, known, HINT_BOUND);
+
+/** The error of an unknown key outside `secrets`, which may quote it. */
+const unknownKey = (where, key, known) => {
+	const near = nearestKey(key, known);
+	const tail =
+		near === undefined
+			? ": it may need a newer Odin"
+			: `; did you mean ${JSON.stringify(near)}?`;
+	return new OdinConfigError(
+		`${where}unknown key ${JSON.stringify(key)}${tail}`,
+	);
+};
+
+/** The error of an unknown key inside `secrets`, which never quotes it: a secret may
+    have been pasted there. `only` lists the known keys for when none is near. */
+const unknownSecretKey = (where, entry, known, only) => {
+	const key = Object.keys(entry).find((k) => !known.includes(k));
+	const near = key === undefined ? undefined : nearestKey(key, known);
+	return new OdinConfigError(
+		near === undefined
+			? `${where}: unknown key (only ${only} are known)`
+			: `${where}: unknown key; did you mean ${JSON.stringify(near)}?`,
+	);
+};
+
+/** True when `path` is `/`-separated, from the root, and never climbs out of it. */
+const NOT_ROOT_RELATIVE = /^$|^\/|\/$|\/\/|^[A-Za-z]:|\\|(?:^|\/)\.\.(?:\/|$)/;
+const isRootRelative = (path) => !NOT_ROOT_RELATIVE.test(path);
+
+const isGlob = (match) =>
+	typeof match === "string" && isRootRelative(match) && !/[[\]{}!]/.test(match);
+
+const isFolder = (root) =>
+	root === "." || (typeof root === "string" && isRootRelative(root));
+
+// Each entry field, in the order it is checked: its test and what it must be.
+const FIELDS = [
+	[
+		"runner",
+		(value) => RUNNER_NAMES.includes(value),
+		(value) =>
+			`must be one of ${RUNNER_NAMES.join(", ")}, got ${JSON.stringify(value)}`,
+	],
+	[
+		"match",
+		isGlob,
+		() =>
+			'must be a glob from the repository root (*, ** and ? only), like "web/tests/e2e/**"',
+	],
+	[
+		"root",
+		isFolder,
+		() => 'must be a folder from the repository root ("." for the root)',
+	],
+];
+
+/** One runner entry, checked: `{ match, runner, root }` with `root` `""` for ".". */
+const entryOf = (entry, i) => {
+	const at = `runners[${i}]`;
+	if (!isObject(entry)) throw new OdinConfigError(`${at} must be an object`);
+	const extra = Object.keys(entry).find((key) => !ENTRY_KEYS.includes(key));
+	if (extra !== undefined) throw unknownKey(`${at}: `, extra, ENTRY_KEYS);
+	const bad = FIELDS.find(([key, ok]) => !ok(entry[key]));
+	if (bad) {
+		const [key, , needs] = bad;
+		throw new OdinConfigError(`${at}.${key} ${needs(entry[key])}`);
+	}
+	const { match, runner, root } = entry;
+	return { match, runner, root: root === "." ? "" : root };
+};
+
+// Each allow entry field, in the order it is checked: its test and what it must be
+// (never what it is: the value may be a secret).
+export const ALLOW_KEYS = ["path", "rule_id", "reason"];
+const ALLOW_FIELDS = [
+	[
+		"path",
+		isGlob,
+		"must be a glob from the repository root (*, ** and ? only)",
+	],
+	[
+		"rule_id",
+		(value) => SECRET_RULE_IDS.includes(value),
+		"must be a built-in rule that can be allowed (unreadable and too-large never can)",
+	],
+	[
+		"reason",
+		(value) => typeof value === "string" && value.trim() !== "",
+		"must be a non-empty text",
+	],
+];
+
+/** One allow entry, checked: `{ path, rule_id, reason }` with `reason` trimmed. */
+const allowEntryOf = (entry, i) => {
+	const at = `secrets.allow[${i}]`;
+	if (!isObject(entry)) throw new OdinConfigError(`${at} must be an object`);
+	if (Object.keys(entry).some((key) => !ALLOW_KEYS.includes(key)))
+		throw unknownSecretKey(at, entry, ALLOW_KEYS, "path, rule_id and reason");
+	const bad = ALLOW_FIELDS.find(([key, ok]) => !ok(entry[key]));
+	if (bad) throw new OdinConfigError(`${at}.${bad[0]} ${bad[2]}`);
+	return {
+		path: entry.path,
+		rule_id: entry.rule_id,
+		reason: entry.reason.trim(),
+	};
+};
+
+// A read_allow entry: `{ path, reason }`, checked like an allow entry without a rule.
+export const READ_ALLOW_KEYS = ["path", "reason"];
+const READ_ALLOW_FIELDS = ALLOW_FIELDS.filter(([key]) => key !== "rule_id");
+
+/** One read_allow entry, checked: `{ path, reason }` with `reason` trimmed. */
+const readAllowEntryOf = (entry, i) => {
+	const at = `secrets.read_allow[${i}]`;
+	if (!isObject(entry)) throw new OdinConfigError(`${at} must be an object`);
+	if (Object.keys(entry).some((key) => !READ_ALLOW_KEYS.includes(key)))
+		throw unknownSecretKey(at, entry, READ_ALLOW_KEYS, "path and reason");
+	const bad = READ_ALLOW_FIELDS.find(([key, ok]) => !ok(entry[key]));
+	if (bad) throw new OdinConfigError(`${at}.${bad[0]} ${bad[2]}`);
+	return { path: entry.path, reason: entry.reason.trim() };
+};
+
+export const SECRETS_KEYS = ["allow", "read_allow"];
+
+/** The list `secrets[key]`, each entry checked by `entryOf`; empty when left out. */
+const listOf = (secrets, key, entryOf) => {
+	const list = secrets[key] ?? [];
+	if (!Array.isArray(list))
+		throw new OdinConfigError(`secrets.${key} must be a list`);
+	return list.map(entryOf);
+};
+
+/** The checked `secrets` section: `{ allow, read_allow }`, each empty when left out. */
+const secretsOf = (secrets) => {
+	if (!isObject(secrets))
+		throw new OdinConfigError("secrets must be an object");
+	if (Object.keys(secrets).some((key) => !SECRETS_KEYS.includes(key)))
+		throw unknownSecretKey(
+			"secrets",
+			secrets,
+			SECRETS_KEYS,
+			"allow and read_allow",
+		);
+	return {
+		allow: listOf(secrets, "allow", withExample(allowEntryOf, ALLOW_EXAMPLE)),
+		read_allow: listOf(
+			secrets,
+			"read_allow",
+			withExample(readAllowEntryOf, READ_ALLOW_EXAMPLE),
+		),
+	};
+};
+
+// `seam_fit`: the spread thresholds `odin seam-fit` asks at (each `count > max`), every
+// key optional with its default.
+const SEAM_FIT_DEFAULTS = {
+	max_areas: 2,
+	max_modules: 4,
+	max_layers: 2,
+};
+export const SEAM_FIT_KEYS = Object.keys(SEAM_FIT_DEFAULTS);
+const SEAM_FIT_EXAMPLE = ` — example: ${JSON.stringify(SEAM_FIT_DEFAULTS)}`;
+
+/** The checked `seam_fit` section, each threshold left out at its default. */
+const seamFitOf = (section) => {
+	if (!isObject(section))
+		throw new OdinConfigError("seam_fit must be an object");
+	const extra = Object.keys(section).find(
+		(key) => !SEAM_FIT_KEYS.includes(key),
+	);
+	if (extra !== undefined) throw unknownKey("seam_fit: ", extra, SEAM_FIT_KEYS);
+	const bad = SEAM_FIT_KEYS.find(
+		(key) =>
+			key in section && !(Number.isInteger(section[key]) && section[key] >= 0),
+	);
+	if (bad !== undefined)
+		throw new OdinConfigError(
+			`seam_fit.${bad} must be a non-negative integer, got ${JSON.stringify(section[bad])}`,
+		);
+	return { ...SEAM_FIT_DEFAULTS, ...section };
+};
+
+// `review.cross`: the headless model `odin cross run` asks (src/cross.ts). Left out,
+// cross-model review is off. `driver` names one in the driver registry
+// (src/cross-drivers.ts) or `auto`; `model` and `effort` are passed to it when given.
+export const CROSS_DRIVERS = ["auto", "agy"];
+export const CROSS_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+export const REVIEW_KEYS = ["cross"];
+export const CROSS_KEYS = ["driver", "model", "effort"];
+const REVIEW_EXAMPLE = ` — example: ${JSON.stringify({ cross: { driver: "auto", model: "<model>", effort: "high" } })}`;
+
+const CROSS_FIELDS = [
+	[
+		"driver",
+		(value) => CROSS_DRIVERS.includes(value),
+		(value) =>
+			`must be one of ${CROSS_DRIVERS.join(", ")}, got ${JSON.stringify(value)}`,
+	],
+	[
+		"model",
+		(value) =>
+			value === undefined || (typeof value === "string" && value.trim() !== ""),
+		() => "must be a non-empty text",
+	],
+	[
+		"effort",
+		(value) => value === undefined || CROSS_EFFORTS.includes(value),
+		(value) =>
+			`must be one of ${CROSS_EFFORTS.join(", ")}, got ${JSON.stringify(value)}`,
+	],
+];
+
+/** The checked `review.cross`: `{ driver, model?, effort? }`. */
+const crossOf = (cross) => {
+	if (!isObject(cross))
+		throw new OdinConfigError("review.cross must be an object");
+	const extra = Object.keys(cross).find((key) => !CROSS_KEYS.includes(key));
+	if (extra !== undefined)
+		throw unknownKey("review.cross: ", extra, CROSS_KEYS);
+	const bad = CROSS_FIELDS.find(([key, ok]) => !ok(cross[key]));
+	if (bad) {
+		const [key, , needs] = bad;
+		throw new OdinConfigError(`review.cross.${key} ${needs(cross[key])}`);
+	}
+	return { ...cross };
+};
+
+/** The checked `review` section: `{ cross }`, cross null (off) when left out. */
+const reviewOf = (section) => {
+	if (!isObject(section)) throw new OdinConfigError("review must be an object");
+	const extra = Object.keys(section).find((key) => !REVIEW_KEYS.includes(key));
+	if (extra !== undefined) throw unknownKey("review: ", extra, REVIEW_KEYS);
+	return {
+		cross: section.cross === undefined ? null : crossOf(section.cross),
+	};
+};
+
+// `guidance`: how guidance files are written (`mode`) and when one reads as stale
+// (src/guidance-staleness.ts): more than `stale_after` commits to its folder since it
+// last changed, `root_stale_after` for the root. Every key optional with its default.
+export const GUIDANCE_MODES = ["inline", "shadow"];
+const GUIDANCE_DEFAULTS = {
+	mode: "inline",
+	stale_after: 20,
+	root_stale_after: 5,
+};
+export const GUIDANCE_KEYS = Object.keys(GUIDANCE_DEFAULTS);
+const GUIDANCE_EXAMPLE = ` — example: ${JSON.stringify(GUIDANCE_DEFAULTS)}`;
+const isThreshold = (value) => Number.isInteger(value) && value >= 1;
+
+const GUIDANCE_FIELDS = [
+	[
+		"mode",
+		(value) => GUIDANCE_MODES.includes(value),
+		(value) =>
+			`must be one of ${GUIDANCE_MODES.join(", ")}, got ${JSON.stringify(value)}`,
+	],
+	...["stale_after", "root_stale_after"].map((key) => [
+		key,
+		isThreshold,
+		(value) => `must be an integer of 1 or more, got ${JSON.stringify(value)}`,
+	]),
+];
+
+/** Throws on the first key of `section` that is not in `known`. */
+const rejectUnknownKey = (where, section, known) => {
+	const extra = Object.keys(section).find((key) => !known.includes(key));
+	if (extra !== undefined) throw unknownKey(`${where}: `, extra, known);
+};
+
+/** Throws on the first given field of `section` whose check fails. */
+const rejectBadField = (where, section, fields) => {
+	const bad = fields.find(([key, ok]) => key in section && !ok(section[key]));
+	if (bad === undefined) return;
+	const [key, , needs] = bad;
+	throw new OdinConfigError(`${where}.${key} ${needs(section[key])}`);
+};
+
+/** The checked `guidance` section, each key left out at its default. */
+const guidanceOf = (section) => {
+	if (!isObject(section))
+		throw new OdinConfigError("guidance must be an object");
+	rejectUnknownKey("guidance", section, GUIDANCE_KEYS);
+	rejectBadField("guidance", section, GUIDANCE_FIELDS);
+	return { ...GUIDANCE_DEFAULTS, ...section };
+};
+
+// `architecture`: opt-in extras of /odin:architectural-review. `postgres_stats_env` is the
+// NAME of the environment variable that holds a Postgres connection URL (the Step 3.2 DB
+// runtime evidence). The name rule keeps a URL out of the file, and its error never
+// quotes the value, which may be one. Left out, it is null (not configured).
+const ARCHITECTURE_DEFAULTS = { postgres_stats_env: null };
+export const ARCHITECTURE_KEYS = Object.keys(ARCHITECTURE_DEFAULTS);
+const ARCHITECTURE_EXAMPLE = ` — example: ${JSON.stringify({ postgres_stats_env: "DATABASE_URL" })}`;
+const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
+
+const ARCHITECTURE_FIELDS = [
+	[
+		"postgres_stats_env",
+		(value) => typeof value === "string" && ENV_NAME.test(value),
+		() =>
+			"must be the name of an environment variable (capital letters, digits and _, like DATABASE_URL), never its value",
+	],
+];
+
+/** The checked `architecture` section, each key left out at its default. */
+const architectureOf = (section) => {
+	if (!isObject(section))
+		throw new OdinConfigError("architecture must be an object");
+	rejectUnknownKey("architecture", section, ARCHITECTURE_KEYS);
+	rejectBadField("architecture", section, ARCHITECTURE_FIELDS);
+	return { ...ARCHITECTURE_DEFAULTS, ...section };
+};
+
+// `ratchets`: numbers that may only get better (src/ratchet.ts). Each entry `{ id,
+// pattern, paths, direction? }`: `id` a short name, unique; `pattern` a literal text or
+// `re:<regex>`, counted with plain text search in the committed files `paths` (globs as
+// above) match; `direction` only `down` (the default). A ratchet may count secret-like
+// text, so no error quotes a pattern.
+export const RATCHET_KEYS = ["id", "pattern", "paths", "direction"];
+export const RATCHET_DIRECTIONS = ["down"];
+const RATCHET_EXAMPLE = ` — example: ${JSON.stringify({ id: "todo-count", pattern: "TODO", paths: ["src/**"] })}`;
+const RATCHET_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const REGEX_PREFIX = "re:";
+
+/** True when `source` compiles as a regular expression; it is never run here. */
+const compiles = (source) => {
+	try {
+		new RegExp(source);
+		return true;
+	} catch {
+		return false;
+	}
+};
+
+const isPattern = (value) =>
+	typeof value === "string" && value !== "" && value !== REGEX_PREFIX;
+
+const RATCHET_FIELDS = [
+	[
+		"id",
+		(value) => typeof value === "string" && RATCHET_ID.test(value),
+		() =>
+			"must be a short name (letters, digits, ., _ and -, at most 64, starting with a letter or digit)",
+	],
+	["pattern", isPattern, () => "must be a non-empty text, or re:<regex>"],
+	[
+		"pattern",
+		(value) =>
+			!value.startsWith(REGEX_PREFIX) ||
+			compiles(value.slice(REGEX_PREFIX.length)),
+		() => "is not a valid regular expression",
+	],
+	[
+		"paths",
+		(value) => Array.isArray(value) && value.length > 0 && value.every(isGlob),
+		() =>
+			"must be a non-empty list of globs from the repository root (*, ** and ? only)",
+	],
+	[
+		"direction",
+		(value) => value === undefined || RATCHET_DIRECTIONS.includes(value),
+		(value) =>
+			`must be ${RATCHET_DIRECTIONS.join(" or ")}, got ${JSON.stringify(value)}`,
+	],
+];
+
+/** One ratchet entry, checked: `{ id, pattern, paths, direction }`. */
+const ratchetOf = (entry, i) => {
+	const at = `ratchets[${i}]`;
+	if (!isObject(entry)) throw new OdinConfigError(`${at} must be an object`);
+	rejectUnknownKey(at, entry, RATCHET_KEYS);
+	const bad = RATCHET_FIELDS.find(([key, ok]) => !ok(entry[key]));
+	if (bad) {
+		const [key, , needs] = bad;
+		throw new OdinConfigError(`${at}.${key} ${needs(entry[key])}`);
+	}
+	const { id, pattern, paths } = entry;
+	return { id, pattern, paths: [...paths], direction: "down" };
+};
+
+/** The checked `ratchets` list, each id once; empty when left out. */
+const ratchetsOf = (list) => {
+	if (!Array.isArray(list))
+		throw new OdinConfigError('"ratchets" must be a list');
+	const ratchets = list.map(withExample(ratchetOf, RATCHET_EXAMPLE));
+	ratchets.forEach(({ id }, i) => {
+		const first = ratchets.findIndex((r) => r.id === id);
+		if (first < i)
+			throw new OdinConfigError(
+				`ratchets[${i}].id ${JSON.stringify(id)} repeats ratchets[${first}].id${RATCHET_EXAMPLE}`,
+			);
+	});
+	return ratchets;
+};
+
+// `maturity`: how much checking the project wants. It sets the level for what only adds
+// checks or informs (`odin migrations`, the Risk Rollup wording); standard, today's
+// behaviour, when left out. It never relaxes a safety gate, since an agent can edit a
+// repository file without being asked: what judges a range reads it at the merge-base
+// and reports a range that lowers it (src/policy-at.ts).
+export const MATURITY_LEVELS = ["prototype", "standard", "production"];
+export const DEFAULT_MATURITY = "standard";
+
+/** The checked `maturity`, standard when left out or null. */
+const maturityOf = (value) => {
+	if (value === undefined || value === null) return DEFAULT_MATURITY;
+	if (MATURITY_LEVELS.includes(value)) return value;
+	throw new OdinConfigError(
+		`"maturity" must be one of ${MATURITY_LEVELS.join(", ")}, got ${JSON.stringify(value)}`,
+	);
+};
+
+/** `text` parsed as JSON; throws an OdinConfigError when it is not JSON. The parser's
+    message keeps its first line up to any quoted excerpt of the text, which could
+    hold a secret. */
+const jsonOf = (text) => {
+	try {
+		return JSON.parse(text);
+	} catch (error) {
+		const why = String(error?.message ?? error)
+			.split("\n")[0]
+			.replace(/, (?:\.\.\.)?".*$/, "");
+		throw new OdinConfigError(`not valid JSON (${why})`);
+	}
+};
+
+/** The checked `version`; throws unless it is 1. */
+const checkVersion = (config) => {
+	if (!("version" in config))
+		throw new OdinConfigError('"version" is required (1)');
+	if (config.version !== 1)
+		throw new OdinConfigError(
+			`"version" must be 1, got ${JSON.stringify(config.version)}`,
+		);
+};
+
+/** Throws unless the optional `$schema` is a text. */
+const checkSchemaPointer = (config) => {
+	if (SCHEMA_KEY in config && typeof config[SCHEMA_KEY] !== "string")
+		throw new OdinConfigError(
+			`"${SCHEMA_KEY}" must be a text, got ${JSON.stringify(config[SCHEMA_KEY])}`,
+		);
+};
+
+/** The config in `text`, checked: `{ version: 1, runners, secrets, seam_fit }`; throws an OdinConfigError
+    naming the first problem. */
+export const parseOdinConfig = (text) => {
+	const config = jsonOf(text);
+	if (!isObject(config)) throw new OdinConfigError("must be a JSON object");
+	checkVersion(config);
+	const extra = Object.keys(config).find((key) => !TOP_KEYS.includes(key));
+	if (extra !== undefined) throw unknownKey("", extra, TOP_KEYS);
+	checkSchemaPointer(config);
+	const runners = config.runners ?? [];
+	if (!Array.isArray(runners))
+		throw new OdinConfigError('"runners" must be a list');
+	return {
+		version: 1,
+		runners: runners.map(withExample(entryOf, RUNNER_EXAMPLE)),
+		secrets: secretsOf(config.secrets ?? {}),
+		seam_fit: withExample(seamFitOf, SEAM_FIT_EXAMPLE)(config.seam_fit ?? {}),
+		review: withExample(reviewOf, REVIEW_EXAMPLE)(config.review ?? {}),
+		guidance: withExample(guidanceOf, GUIDANCE_EXAMPLE)(config.guidance ?? {}),
+		architecture: withExample(
+			architectureOf,
+			ARCHITECTURE_EXAMPLE,
+		)(config.architecture ?? {}),
+		ratchets: ratchetsOf(config.ratchets ?? []),
+		maturity: maturityOf(config.maturity),
+	};
+};
+
+const exists = (path) =>
+	lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+
+/** A link at `path` whose target is missing: lstat sees it, stat does not. */
+const isDangling = (path) =>
+	exists(path) && statSync(path, { throwIfNoEntry: false }) === undefined;
+
+/** Why a config that read as ENOENT under `root` is still there, or undefined when
+    nothing is: a link to a missing file, or a `.odin` folder link to a missing folder. */
+const danglingConfig = (root) => {
+	if (exists(join(root, CONFIG_PATH))) return "is a link to a missing file";
+	if (isDangling(join(root, ".odin")))
+		return "folder .odin is a link to a missing folder";
+	return undefined;
+};
+
+/** The text of `.odin/config.json` under `root`, or undefined when there is no file. A
+    file that cannot be read is an error, never the defaults, and so is a dangling link
+    on the way to it (danglingConfig): it is there, so it is not "no file"
+    (degrade-distinguishes-broken). `odin init` reads it the same way. */
+export const readOdinConfigText = (root) => {
+	try {
+		return readFileSync(join(root, CONFIG_PATH), "utf-8");
+	} catch (error) {
+		if (error?.code !== "ENOENT")
+			throw new OdinConfigError(`cannot be read (${error?.code ?? error})`);
+		const dangling = danglingConfig(root);
+		if (dangling !== undefined) throw new OdinConfigError(dangling);
+		return undefined;
+	}
+};
+
+/** The config of the repository at `root`: the defaults when it has no
+    `.odin/config.json`, else the file checked (parseOdinConfig), each runner `root` a
+    folder that exists. Throws an OdinConfigError otherwise. */
+export const loadOdinConfig = (root) => {
+	const text = readOdinConfigText(root);
+	if (text === undefined)
+		return {
+			version: 1,
+			runners: [],
+			secrets: { allow: [], read_allow: [] },
+			seam_fit: { ...SEAM_FIT_DEFAULTS },
+			review: { cross: null },
+			guidance: { ...GUIDANCE_DEFAULTS },
+			architecture: { ...ARCHITECTURE_DEFAULTS },
+			ratchets: [],
+			maturity: DEFAULT_MATURITY,
+		};
+	const config = parseOdinConfig(text);
+	config.runners.forEach((entry, i) => {
+		const folder = join(root, entry.root);
+		if (!statSync(folder, { throwIfNoEntry: false })?.isDirectory())
+			throw new OdinConfigError(
+				`runners[${i}].root ${entry.root} is not a folder${RUNNER_EXAMPLE}`,
+			);
+	});
+	return config;
+};
+
+/** The pattern of a glob: `**` any folders (none included), `*` and `?` within one name,
+    everything else as written. */
+const GLOB_TOKENS = {
+	"**/": "(?:[^/]*/)*",
+	"**": ".*",
+	"*": "[^/]*",
+	"?": "[^/]",
+};
+const globPattern = (glob) =>
+	new RegExp(
+		`^${glob.replace(/\*\*\/|\*\*|\*|\?|[.+^${}()|[\]\\]/g, (token) => GLOB_TOKENS[token] ?? `\\${token}`)}$`,
+	);
+
+/** True when the root-relative `path` matches the glob `match`. */
+export const matchesGlob = (match, path) => globPattern(match).test(path);
+
+/** True when a `secrets.allow` entry accepts a `ruleId` finding in the root-relative
+    `path`: the one allow check `odin scan` and the `odin cross` pre-send gate share. A
+    blob that could not be checked (UNCHECKED_RULE_IDS) is never allowed. */
+export const allowsFinding = (allow, path, ruleId) =>
+	!UNCHECKED_RULE_IDS.includes(ruleId) &&
+	allow.some(
+		(entry) => entry.rule_id === ruleId && matchesGlob(entry.path, path),
+	);

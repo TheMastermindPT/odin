@@ -1,0 +1,848 @@
+// tests/odin-doctor.test.mjs — `odin doctor`, the read-only check of the environment Odin
+// runs in. Each check is ok, problem or unknown (never ok when unsure); the verdict reads
+// them: all ok -> acceptable (exit 0), an unknown and no problem -> uncertain (exit 0),
+// any problem -> changes-required (exit 1), a broken call -> broken (exit 2, data null).
+// A malformed `.odin/config.json` or `.odin-lanes.json` is a problem check, not a broken
+// call. Most cases run the command in-process (runCli, the same dispatcher bin/odin
+// calls) on zoo repositories; the schema and the help list go through the real bin/odin.
+// The pure judges (node, git, longpaths, autocrlf) are called directly, so a Windows-only
+// or a missing-git case is pinned on every OS.
+
+import { existsSync, lstatSync, mkdirSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { realPath } from "../skills/_shared/real-path.mjs";
+import { LANE_CONFIG_FILES } from "../skills/_shared/source-vocab.mjs";
+import { runCli } from "../src/cli.ts";
+import {
+	autocrlfCheck,
+	gitCheck,
+	guidanceCheck,
+	longpathsCheck,
+	nodeCheck,
+} from "../src/doctor-checks.ts";
+import { linkVitest } from "./fixtures/zoo/node-runners.mjs";
+import { pythonToolchain, uvSlice } from "./fixtures/zoo/python.mjs";
+import {
+	cleanupZoo,
+	odinIn,
+	ZOO_TIMEOUT,
+	zooFolder,
+	zooRepo,
+} from "./fixtures/zoo/repo.mjs";
+import { danglingLink } from "./helpers/dangling-link.mjs";
+import { validate } from "./helpers/json-schema.ts";
+
+afterEach(cleanupZoo);
+
+const IDS = [
+	"node",
+	"git",
+	"longpaths",
+	"autocrlf",
+	"runners",
+	"config",
+	"python",
+	"lanes",
+	"guidance",
+];
+
+/** `odin doctor ...args` run in-process in `cwd`: exit code, envelope, one check. */
+const doctor = (cwd, args = []) => {
+	const { text, exitCode } = runCli(["doctor", ...args], { cwd });
+	const envelope = JSON.parse(text);
+	const check = (id) => envelope.data?.checks.find((c) => c.id === id);
+	return { exitCode, envelope, check };
+};
+
+/** A repository whose every check is ok: vitest linked at the root, longpaths on. */
+const healthyRepo = () => {
+	const repo = zooRepo(undefined, { longpaths: true });
+	repo.put("package.json", '{ "name": "app", "type": "module" }\n');
+	repo.put("tests/a.test.mjs", "");
+	linkVitest(repo);
+	repo.commit("base");
+	return repo;
+};
+
+/** A fake `.venv` in `repo`'s `folder` (an empty python.exe is enough for runner
+    detection) with `site` files (`{ name: text }`) in its Windows-layout site-packages;
+    no site-packages folder when `site` is null. */
+const fakeVenv = (repo, site = {}, folder = "") => {
+	const at = (path) => (folder ? `${folder}/${path}` : path);
+	repo.put(at(".venv/Scripts/python.exe"), "");
+	if (site !== null) {
+		mkdirSync(join(repo.dir, ...at(".venv/Lib/site-packages").split("/")), {
+			recursive: true,
+		});
+		for (const [name, text] of Object.entries(site))
+			repo.put(at(`.venv/Lib/site-packages/${name}`), text);
+	}
+	repo.put(at(".gitignore"), "node_modules/\n.venv/\n");
+};
+
+/** A uv-shaped Python project (pyproject.toml, a src package, one test). */
+const pythonRepo = () => {
+	const repo = zooRepo();
+	repo.put("pyproject.toml", '[project]\nname = "demo"\nversion = "0.1.0"\n');
+	repo.put("src/demo/__init__.py", "");
+	repo.put("tests/test_demo.py", "def test_x():\n    pass\n");
+	return repo;
+};
+
+const run = (status, stdout = "", stderr = "") => ({
+	ok: status === 0,
+	status,
+	stdout,
+	stderr,
+});
+const SPAWN_FAILED = run(null, "", "spawnSync git ENOENT");
+
+describe("odin doctor: the verdict", () => {
+	it("every check ok -> acceptable, exit 0, one check per id in order", () => {
+		const { exitCode, envelope } = doctor(healthyRepo().dir);
+		expect(envelope.data.checks.map((c) => c.id)).toEqual(IDS);
+		expect(
+			envelope.data.checks.filter((c) => c.status !== "ok"),
+			"every check ok",
+		).toEqual([]);
+		expect(envelope).toMatchObject({
+			contract: 1,
+			command: "doctor",
+			status: "ok",
+			verdict: "acceptable",
+		});
+		expect(exitCode).toBe(0);
+	});
+
+	it("an unknown and no problem -> uncertain, exit 0", () => {
+		const repo = zooRepo(undefined, { longpaths: true });
+		repo.put("README.md", "no tests\n");
+		repo.commit("base");
+		const { exitCode, envelope, check } = doctor(repo.dir);
+		expect(check("runners").status).toBe("unknown");
+		expect(envelope.data.checks.some((c) => c.status === "problem")).toBe(
+			false,
+		);
+		expect(envelope.verdict).toBe("uncertain");
+		expect(exitCode).toBe(0);
+	});
+
+	it("any problem -> changes-required, exit 1, the summary naming it", () => {
+		const repo = healthyRepo();
+		repo.put(".odin/config.json", "{ not json");
+		const { exitCode, envelope } = doctor(repo.dir);
+		expect(envelope.verdict).toBe("changes-required");
+		expect(envelope.summary).toContain("config");
+		expect(exitCode).toBe(1);
+	});
+
+	it("a broken call (an unknown option, a folder that is not there) -> broken, exit 2, data null", () => {
+		const bad = doctor(healthyRepo().dir, ["--nope"]);
+		expect(bad.exitCode).toBe(2);
+		expect(bad.envelope).toMatchObject({
+			status: "broken",
+			verdict: "broken",
+			data: null,
+		});
+		expect(bad.envelope.diagnostics[0]).toMatch(/^broken: /);
+		const gone = doctor(join(zooFolder(), "missing"));
+		expect(gone.exitCode).toBe(2);
+		expect(gone.envelope.verdict).toBe("broken");
+	});
+
+	it("data.lines holds one readable line per check, then the tools line", () => {
+		const { envelope } = doctor(healthyRepo().dir);
+		expect(envelope.data.lines).toHaveLength(IDS.length + 1);
+		expect(envelope.data.lines.at(-1)).toMatch(/^info {4}tools: present /);
+		for (const [i, line] of envelope.data.lines.slice(0, -1).entries()) {
+			expect(line).not.toContain("\n");
+			expect(line).toMatch(new RegExp(`^ok +${IDS[i]}: `));
+		}
+	});
+});
+
+describe("odin doctor: node", () => {
+	it.each([
+		[{ version: "24.1.0", typescript: "strip" }, "ok"],
+		[{ version: "25.0.0", typescript: "strip" }, "ok"],
+		[{ version: "22.12.0", typescript: "strip" }, "problem"],
+		[{ version: "24.1.0", typescript: false }, "problem"],
+		[{ version: "24.1.0", typescript: undefined }, "unknown"],
+	])("%o -> %s", (input, status) => {
+		const check = nodeCheck(input);
+		expect(check.id).toBe("node");
+		expect(check.status).toBe(status);
+		expect(check.summary).toContain(input.version);
+	});
+});
+
+describe("odin doctor: git", () => {
+	it("git and a repository -> ok, naming the version", () => {
+		const check = gitCheck(
+			run(0, "git version 2.50.1\n"),
+			run(0, "/work/app\n"),
+		);
+		expect(check).toMatchObject({ id: "git", status: "ok" });
+		expect(check.summary).toContain("git version 2.50.1");
+	});
+
+	it("no git on PATH -> problem", () => {
+		const check = gitCheck(SPAWN_FAILED, SPAWN_FAILED);
+		expect(check.status).toBe("problem");
+		expect(check.summary).toMatch(/git not found/);
+	});
+
+	it("a folder outside any repository -> a git problem, and the file-list checks unknown", () => {
+		const { exitCode, check } = doctor(zooFolder());
+		expect(check("git").status).toBe("problem");
+		expect(check("git").summary).toMatch(/not a git repository/);
+		expect(check("runners").status).toBe("unknown");
+		expect(check("python").status).toBe("unknown");
+		expect(exitCode).toBe(1);
+	});
+});
+
+describe("odin doctor: core.longpaths (Windows only)", () => {
+	it("off Windows it is ok, saying so", () => {
+		const check = longpathsCheck("linux", run(1));
+		expect(check).toMatchObject({ status: "ok", summary: "not Windows" });
+	});
+
+	it.each([
+		["true", run(0, "true\n"), "ok"],
+		["false", run(0, "false\n"), "problem"],
+		["unset", run(1), "problem"],
+		["a bad value", run(128, "", "fatal: bad boolean config value"), "problem"],
+		["git missing", SPAWN_FAILED, "unknown"],
+	])("on Windows, %s -> %s", (_name, gitRun, status) => {
+		expect(longpathsCheck("win32", gitRun).status).toBe(status);
+	});
+
+	it("through the command: the repository's own setting is read", () => {
+		const on = doctor(healthyRepo().dir).check("longpaths");
+		expect(on.status).toBe("ok");
+		const repo = healthyRepo();
+		repo.git("config", "core.longpaths", "false");
+		const off = doctor(repo.dir).check("longpaths");
+		expect(off.status).toBe(process.platform === "win32" ? "problem" : "ok");
+	});
+});
+
+describe("odin doctor: core.autocrlf (information only)", () => {
+	it.each([
+		[run(0, "true\n"), "ok", "true"],
+		[run(0, "input\n"), "ok", "input"],
+		[run(1), "ok", "not set"],
+		[SPAWN_FAILED, "unknown", "git"],
+	])("%o -> %s", (gitRun, status, words) => {
+		const check = autocrlfCheck(gitRun);
+		expect(check.status).toBe(status);
+		expect(check.summary).toContain(words);
+	});
+
+	it("through the command: the value is in the summary", () => {
+		const repo = zooRepo(undefined, { autocrlf: true });
+		repo.put("README.md", "x\n");
+		repo.commit("base");
+		const check = doctor(repo.dir).check("autocrlf");
+		expect(check.status).toBe("ok");
+		expect(check.summary).toContain("true");
+	});
+});
+
+describe("odin doctor: guidance (information only)", () => {
+	const file = (state, extra = {}) => ({
+		path: "src/AGENTS.md",
+		kind: "agents",
+		folder: "src",
+		state,
+		threshold: 20,
+		...extra,
+	});
+
+	it.each([
+		[{ status: "ok", files: [] }, "ok", "no guidance files"],
+		[{ status: "ok", files: [file("fresh", { commits: 1 })] }, "ok", "1 fresh"],
+		[
+			{ status: "ok", files: [file("stale", { commits: 25 })] },
+			"ok",
+			"1 stale",
+		],
+		[{ status: "ok", files: [file("uncommitted")] }, "ok", "1 uncommitted"],
+		[
+			{
+				status: "ok",
+				files: [file("unknown", { why: "not tracked in git" })],
+			},
+			"ok",
+			"1 unknown",
+		],
+		[
+			{ status: "ok", files: [file("unknown", { why: "broken link" })] },
+			"unknown",
+			"1 unknown",
+		],
+		[
+			{ status: "unknown", why: "not a git repository" },
+			"unknown",
+			"not a git",
+		],
+	])("%o -> %s, never problem", (report, status, words) => {
+		const check = guidanceCheck(report);
+		expect(check.id).toBe("guidance");
+		expect(check.status).toBe(status);
+		expect(check.summary).toContain(words);
+	});
+
+	it(
+		"pin 8: stale guidance keeps doctor ok (acceptable), the file in the detail",
+		() => {
+			const repo = healthyRepo();
+			repo.put("src/AGENTS.md", "# src\n");
+			repo.commit("guide");
+			for (let i = 0; i < 21; i++) {
+				repo.put("src/a.ts", `export const v = ${i};\n`);
+				repo.commit(`change ${i}`);
+			}
+			const { exitCode, envelope, check } = doctor(repo.dir);
+			expect(check("guidance")).toMatchObject({
+				status: "ok",
+				summary: expect.stringContaining("1 stale"),
+				detail: [expect.stringMatching(/^src\/AGENTS\.md: stale \(21 commits/)],
+			});
+			expect(envelope.verdict).toBe("acceptable");
+			expect(exitCode).toBe(0);
+		},
+		ZOO_TIMEOUT,
+	);
+
+	it("outside git the guidance check is unknown", () => {
+		expect(doctor(zooFolder()).check("guidance").status).toBe("unknown");
+	});
+});
+
+describe("odin doctor: runners", () => {
+	it("detected runners -> ok, each with its root and evidence", () => {
+		const check = doctor(healthyRepo().dir).check("runners");
+		expect(check.status).toBe("ok");
+		expect(check.summary).toContain("vitest");
+		expect(check.detail).toEqual([
+			"vitest at .: package.json, node_modules/vitest/vitest.mjs",
+		]);
+	});
+
+	it("no runner found -> unknown", () => {
+		const repo = zooRepo();
+		repo.put("README.md", "x\n");
+		repo.commit("base");
+		const check = doctor(repo.dir).check("runners");
+		expect(check.status).toBe("unknown");
+		expect(check.summary).toMatch(/no test runner/);
+	});
+
+	it("a spec vitest and Playwright could both run -> problem, naming why", () => {
+		const repo = healthyRepo();
+		repo.put("playwright.config.ts", "export default {};\n");
+		repo.put("node_modules/@playwright/test/cli.js", "");
+		repo.put("e2e/home.spec.ts", "");
+		const check = doctor(repo.dir).check("runners");
+		expect(check.status).toBe("problem");
+		expect(check.detail).toContain(
+			"ambiguous: e2e/home.spec.ts: playwright.config.ts gives no testDir, and vitest can also run it",
+		);
+	});
+
+	it("a runner the config names but that is not installed -> problem", () => {
+		const repo = healthyRepo();
+		repo.put(
+			".odin/config.json",
+			JSON.stringify({
+				version: 1,
+				runners: [{ match: "e2e/**", runner: "playwright", root: "." }],
+			}),
+		);
+		const check = doctor(repo.dir).check("runners");
+		expect(check.status).toBe("problem");
+		expect(check.detail.join("\n")).toMatch(
+			/playwright at \.: no node_modules\/@playwright\/test\/cli\.js/,
+		);
+	});
+
+	it("an invalid .odin/config.json leaves the runners unknown, never ok", () => {
+		const repo = healthyRepo();
+		repo.put(".odin/config.json", "[]");
+		const check = doctor(repo.dir).check("runners");
+		expect(check.status).toBe("unknown");
+		expect(check.summary).toMatch(/\.odin\/config\.json is invalid/);
+	});
+});
+
+describe("odin doctor: .odin/config.json", () => {
+	it("absent -> ok, zero-config", () => {
+		const check = doctor(healthyRepo().dir).check("config");
+		expect(check.status).toBe("ok");
+		expect(check.summary).toMatch(/zero-config/);
+	});
+
+	it("valid -> ok, each runner entry printed verbatim", () => {
+		const repo = healthyRepo();
+		const entry = { match: "tests/**", runner: "vitest", root: "." };
+		repo.put(
+			".odin/config.json",
+			JSON.stringify({ version: 1, runners: [entry] }),
+		);
+		const check = doctor(repo.dir).check("config");
+		expect(check.status).toBe("ok");
+		expect(check.detail).toEqual([JSON.stringify(entry)]);
+	});
+
+	it.each([
+		["not JSON", "{ nope", /\.odin\/config\.json: not valid JSON/],
+		[
+			"an unknown key",
+			'{ "version": 1, "commands": ["rm -rf /"] }',
+			/\.odin\/config\.json: unknown key "commands"/,
+		],
+		["another version", '{ "version": 2 }', /"version" must be 1/],
+	])("%s -> problem, with the parser's message", (_name, text, message) => {
+		const repo = healthyRepo();
+		repo.put(".odin/config.json", text);
+		const { exitCode, check } = doctor(repo.dir);
+		expect(check("config").status).toBe("problem");
+		expect(check("config").summary).toMatch(message);
+		expect(exitCode).toBe(1);
+	});
+
+	// W2a S4b: the parser's own error, not a copy of its link test in doctor.
+	it("a link to a missing file -> problem, with the parser's message", (ctx) => {
+		const repo = healthyRepo();
+		const why = danglingLink(join(repo.dir, ".odin", "config.json"));
+		if (why) ctx.skip(why);
+		const { exitCode, check } = doctor(repo.dir);
+		expect(check("config")).toEqual({
+			id: "config",
+			status: "problem",
+			summary: ".odin/config.json: is a link to a missing file",
+		});
+		expect(exitCode).toBe(1);
+	});
+
+	// W2a S4c: a dangling `.odin` folder link is a problem too, never zero-config.
+	it("a .odin folder that is a link to a missing folder -> problem", (ctx) => {
+		const repo = healthyRepo();
+		const why = danglingLink(join(repo.dir, ".odin"));
+		if (why) ctx.skip(why);
+		const { exitCode, check } = doctor(repo.dir);
+		expect(check("config")).toEqual({
+			id: "config",
+			status: "problem",
+			summary: ".odin/config.json: folder .odin is a link to a missing folder",
+		});
+		expect(exitCode).toBe(1);
+	});
+});
+
+// AR A: `architecture.postgres_stats_env` names the variable that holds the Postgres URL
+// of architectural-review's DB runtime evidence. Doctor says whether it is configured
+// and set, as information on the config line, and names only the variable, never its
+// value.
+describe("odin doctor: architecture db stats", () => {
+	const NAME = "ODIN_AR_TEST_PG_STATS_URL";
+	const VALUE = "postgres://admin:hunter2@db.example:5432/app";
+	afterEach(() => vi.unstubAllEnvs());
+
+	const withStatsEnv = () => {
+		const repo = healthyRepo();
+		repo.put(
+			".odin/config.json",
+			JSON.stringify({
+				version: 1,
+				architecture: { postgres_stats_env: NAME },
+			}),
+		);
+		return repo;
+	};
+	const configLine = (result) =>
+		result.envelope.data.lines.find((line) => line.includes(" config: "));
+
+	it("no config, or a config without the key -> not configured, ok", () => {
+		const bare = doctor(healthyRepo().dir).check("config");
+		expect(bare.status).toBe("ok");
+		expect(bare.summary).toBe(
+			"no .odin/config.json: zero-config, runners are detected; architecture db stats: not configured; maturity: standard (config)",
+		);
+		const repo = healthyRepo();
+		repo.put(".odin/config.json", '{ "version": 1 }');
+		const check = doctor(repo.dir).check("config");
+		expect(check.status).toBe("ok");
+		expect(check.summary).toBe(
+			".odin/config.json: 0 runner entries; architecture db stats: not configured; maturity: standard (config)",
+		);
+	});
+
+	it("configured and set -> configured, naming the variable, its value never shown", () => {
+		vi.stubEnv(NAME, VALUE);
+		const result = doctor(withStatsEnv().dir);
+		expect(result.check("config")).toEqual({
+			id: "config",
+			status: "ok",
+			summary: `.odin/config.json: 0 runner entries; architecture db stats: configured (${NAME}); maturity: standard (config)`,
+		});
+		expect(configLine(result)).toContain(
+			`architecture db stats: configured (${NAME})`,
+		);
+		expect(result.exitCode).toBe(0);
+		expect(JSON.stringify(result.envelope)).not.toContain("hunter2");
+	});
+
+	it.each([
+		["not in the environment", undefined],
+		["empty in the environment", ""],
+	])(
+		"configured but %s -> unavailable, ok, never a problem",
+		(_what, value) => {
+			vi.stubEnv(NAME, value);
+			const result = doctor(withStatsEnv().dir);
+			expect(result.check("config")).toEqual({
+				id: "config",
+				status: "ok",
+				summary: `.odin/config.json: 0 runner entries; architecture db stats: unavailable (${NAME} is not set); maturity: standard (config)`,
+			});
+			expect(configLine(result)).toContain(
+				`architecture db stats: unavailable (${NAME} is not set)`,
+			);
+			expect(result.exitCode).toBe(0);
+		},
+	);
+
+	it("an invalid config gets no db stats line: the problem is the parser's message", () => {
+		const repo = healthyRepo();
+		repo.put(
+			".odin/config.json",
+			JSON.stringify({
+				version: 1,
+				architecture: { postgres_stats_env: VALUE },
+			}),
+		);
+		const check = doctor(repo.dir).check("config");
+		expect(check.status).toBe("problem");
+		expect(check.summary).not.toContain("architecture db stats");
+		expect(check.summary).not.toContain("hunter2");
+	});
+});
+
+// W4h A: the config line names the maturity the config sets. W4 fix 1 A removed the
+// prototype relaxation of the commit gate, so no git config key adds a line.
+describe("odin doctor: maturity (W4h A)", () => {
+	it("the config's maturity is on the config line", () => {
+		const repo = healthyRepo();
+		repo.put(".odin/config.json", '{ "version": 1, "maturity": "production" }');
+		const check = doctor(repo.dir).check("config");
+		expect(check.status).toBe("ok");
+		expect(check.summary).toContain("; maturity: production (config)");
+		expect(check.summary).not.toContain("relaxation");
+	});
+
+	it("W4 fix 1 A: git config odin.maturity=prototype in this clone adds nothing", () => {
+		const repo = healthyRepo();
+		repo.git("config", "odin.maturity", "prototype");
+		const result = doctor(repo.dir);
+		expect(result.check("config").status).toBe("ok");
+		expect(result.check("config").summary).toBe(
+			"no .odin/config.json: zero-config, runners are detected; architecture db stats: not configured; maturity: standard (config)",
+		);
+	});
+
+	it("a maturity of prototype in the JSON file adds no relaxation line", () => {
+		const repo = healthyRepo();
+		repo.put(".odin/config.json", '{ "version": 1, "maturity": "prototype" }');
+		const summary = doctor(repo.dir).check("config").summary;
+		expect(summary).toContain("maturity: prototype (config)");
+		expect(summary).not.toContain("relaxation");
+	});
+});
+
+describe("odin doctor: python", () => {
+	it("no Python tests or manifests -> ok, nothing to check", () => {
+		const check = doctor(healthyRepo().dir).check("python");
+		expect(check.status).toBe("ok");
+		expect(check.summary).toMatch(/no Python/);
+	});
+
+	it("a Python project with no .venv -> problem", () => {
+		const repo = pythonRepo();
+		repo.commit("base");
+		const check = doctor(repo.dir).check("python");
+		expect(check.status).toBe("problem");
+		expect(check.detail.join("\n")).toMatch(
+			/\.: no \.venv\/Scripts\/python\.exe or \.venv\/bin\/python/,
+		);
+	});
+
+	it("a venv whose editable install points inside the repository -> ok", () => {
+		const repo = pythonRepo();
+		fakeVenv(repo, {
+			"_virtualenv.pth": "import _virtualenv",
+			"demo.pth": `${join(repo.dir, "src")}\n`,
+		});
+		repo.commit("base");
+		const check = doctor(repo.dir).check("python");
+		expect(check.status, JSON.stringify(check)).toBe("ok");
+		expect(check.detail.join("\n")).toMatch(/1 editable path/);
+	});
+
+	it("a .pth path outside the repository -> problem, naming the file and the path", () => {
+		const elsewhere = zooFolder("odin-elsewhere-");
+		const repo = pythonRepo();
+		fakeVenv(repo, { "demo.pth": `# a comment\n\n${elsewhere}\n` });
+		repo.commit("base");
+		const check = doctor(repo.dir).check("python");
+		expect(check.status).toBe("problem");
+		expect(check.detail.join("\n")).toContain(
+			`demo.pth points outside the repository: ${elsewhere}`,
+		);
+	});
+
+	it("a setuptools finder mapping outside the repository -> problem", () => {
+		const elsewhere = zooFolder("odin-elsewhere-");
+		const repo = pythonRepo();
+		const mapped = join(elsewhere, "src", "demo");
+		fakeVenv(repo, {
+			"__editable__.demo-0.1.0.pth":
+				"import __editable___demo_0_1_0_finder; __editable___demo_0_1_0_finder.install()\n",
+			"__editable___demo_0_1_0_finder.py": `MAPPING: dict[str, str] = {'demo': ${pyString(mapped)}}\n`,
+		});
+		repo.commit("base");
+		const check = doctor(repo.dir).check("python");
+		expect(check.status, JSON.stringify(check)).toBe("problem");
+		expect(check.detail.join("\n")).toContain(mapped);
+	});
+
+	it.each([
+		[
+			"a finder whose targets cannot be read",
+			{ "__editable___demo_finder.py": "def install(): pass\n" },
+		],
+		[
+			"a finder MAPPING whose entries cannot be read (W2a S4b)",
+			{
+				"__editable___demo_finder.py":
+					"MAPPING: dict[str, str] = {'demo': os.path.join(HERE, 'src')}\n",
+			},
+		],
+		["a venv with no site-packages folder", null],
+	])("%s -> unknown, never ok", (_name, site) => {
+		const repo = pythonRepo();
+		fakeVenv(repo, site);
+		repo.commit("base");
+		const check = doctor(repo.dir).check("python");
+		expect(check.status, JSON.stringify(check)).toBe("unknown");
+	});
+
+	// W2a S4c (degrade-distinguishes-broken): a map_module call whose path is code is
+	// never dropped beside a readable one, so the readable in-repo path alone is not ok.
+	it("a hatchling finder with one literal and one dynamic map_module call -> unknown, never ok", () => {
+		const repo = pythonRepo();
+		const inside = join(repo.dir, "src", "demo", "__init__.py");
+		fakeVenv(repo, {
+			"_editable_impl_demo.py": `map_module('demo', ${pyString(inside)})\nmap_module('other', os.path.join(HERE, 'other.py'))\n`,
+		});
+		repo.commit("base");
+		const check = doctor(repo.dir).check("python");
+		expect(check.status, JSON.stringify(check)).toBe("unknown");
+	});
+
+	// W2a S4b: a fixture or mock folder holds test data, not a Python project to set up.
+	it("a Python fixture project under tests/fixtures (Odin's own shape) -> ok, the folder listed as not checked", () => {
+		const repo = healthyRepo();
+		repo.put(
+			"tests/fixtures/pytest-sample/pyproject.toml",
+			'[project]\nname = "sample"\n',
+		);
+		repo.put("tests/fixtures/pytest-sample/src/sample/__init__.py", "");
+		repo.put(
+			"tests/fixtures/pytest-sample/tests/test_ok.py",
+			"def test_x():\n    pass\n",
+		);
+		repo.commit("fixture");
+		const check = doctor(repo.dir).check("python");
+		expect(check.status, JSON.stringify(check)).toBe("ok");
+		expect(check.summary).toBe(
+			"no Python tests or manifests outside fixture folders",
+		);
+		expect(check.detail).toEqual([
+			"tests/fixtures: fixture folder, not checked",
+		]);
+	});
+
+	it("a Python test file alone under fixtures/ -> ok, no check of a root project", () => {
+		const repo = healthyRepo();
+		repo.put("fixtures/py/tests/test_ok.py", "def test_x():\n    pass\n");
+		repo.put("src/__mocks__/test_fake.py", "def test_y():\n    pass\n");
+		repo.commit("fixture");
+		const check = doctor(repo.dir).check("python");
+		expect(check.status, JSON.stringify(check)).toBe("ok");
+		expect(check.detail).toEqual([
+			"fixtures: fixture folder, not checked",
+			"src/__mocks__: fixture folder, not checked",
+		]);
+	});
+
+	it("a real e2e/pyproject.toml subproject is still checked, beside a skipped fixture", () => {
+		const repo = healthyRepo();
+		repo.put("e2e/pyproject.toml", '[project]\nname = "e2e"\n');
+		repo.put("e2e/tests/test_login.py", "def test_x():\n    pass\n");
+		repo.put("tests/fixtures/py/pyproject.toml", '[project]\nname = "x"\n');
+		repo.commit("e2e");
+		const check = doctor(repo.dir).check("python");
+		expect(check.status, JSON.stringify(check)).toBe("problem");
+		expect(check.detail).toEqual([
+			expect.stringMatching(/^e2e: no \.venv\/Scripts\/python\.exe/),
+			"tests/fixtures: fixture folder, not checked",
+		]);
+	});
+
+	const TOOLCHAIN = pythonToolchain();
+	it(
+		"a real uv editable install of the repository's own src -> ok",
+		(ctx) => {
+			if (TOOLCHAIN.unavailable) ctx.skip(TOOLCHAIN.unavailable);
+			const { repo } = uvSlice({
+				name: "ledger",
+				editable: true,
+				slice: { "tests/test_ledger.py": "def test_x():\n    pass\n" },
+			});
+			const check = doctor(repo.dir).check("python");
+			expect(check.status, JSON.stringify(check)).toBe("ok");
+		},
+		ZOO_TIMEOUT * 3,
+	);
+});
+
+describe("odin doctor: .odin-lanes.json", () => {
+	it("absent -> ok, the default limits", () => {
+		const check = doctor(healthyRepo().dir).check("lanes");
+		expect(check.status).toBe("ok");
+		expect(check.summary).toMatch(/default/);
+	});
+
+	it("valid -> ok, the limits it sets", () => {
+		const repo = healthyRepo();
+		repo.put(".odin-lanes.json", '{ "fast": { "maxLines": 80 } }\n');
+		const check = doctor(repo.dir).check("lanes");
+		expect(check.status).toBe("ok");
+		expect(check.summary).toContain(".odin-lanes.json");
+		expect(check.summary).toContain("80 lines");
+	});
+
+	it("invalid -> problem, with the loader's message", () => {
+		const repo = healthyRepo();
+		repo.put(".odin-lanes.json", '{ "fast": { "maxLines": -1 } }\n');
+		const { exitCode, check } = doctor(repo.dir);
+		expect(check("lanes").status).toBe("problem");
+		expect(check("lanes").summary).toMatch(
+			/\.odin-lanes\.json: fast\.maxLines is not a non-negative integer/,
+		);
+		expect(exitCode).toBe(1);
+	});
+
+	// S4-4 (coverage): a lane file that is a link to a missing file is a problem, never
+	// the defaults; the compat lanes file too (LANE_CONFIG_FILES: the new name first).
+	it.each(LANE_CONFIG_FILES)(
+		"%s as a link to a missing file -> problem",
+		(name, ctx) => {
+			const repo = healthyRepo();
+			const why = danglingLink(join(repo.dir, name));
+			if (why) ctx.skip(why);
+			const { exitCode, check } = doctor(repo.dir);
+			expect(check("lanes").status).toBe("problem");
+			expect(check("lanes").summary).toContain(name);
+			expect(check("lanes").summary).not.toMatch(/default/);
+			expect(exitCode).toBe(1);
+		},
+	);
+});
+
+/** `text` as a Python string literal the way repr writes a Windows path. */
+const pyString = (text) => `'${text.replaceAll("\\", "\\\\")}'`;
+
+/** Every entry below `dir` (links not followed): path, kind, size and mtime. */
+const tree = (dir) => {
+	const out = [];
+	const walk = (at) => {
+		for (const name of readdirSync(at).sort()) {
+			const path = join(at, name);
+			const stat = lstatSync(path);
+			out.push(
+				`${path} ${stat.isDirectory() ? "d" : stat.size} ${stat.mtimeMs}`,
+			);
+			if (stat.isDirectory() && !stat.isSymbolicLink()) walk(path);
+		}
+	};
+	walk(dir);
+	return out;
+};
+
+describe("odin doctor writes nothing", () => {
+	it("the repository, its git folder and every file are the same after a run", () => {
+		const repo = pythonRepo();
+		linkVitest(repo);
+		repo.put("package.json", "{}\n");
+		fakeVenv(repo, { "demo.pth": `${join(repo.dir, "src")}\n` });
+		repo.put(".odin/config.json", '{ "version": 1 }\n');
+		repo.put(".odin-lanes.json", '{ "fast": { "maxFiles": 3 } }\n');
+		repo.commit("base");
+		repo.put("untracked.txt", "x\n");
+		// The git snapshot runs `git status`, which may refresh the index itself, so the
+		// file tree is taken after it and right around the doctor run alone.
+		const git = repo.snapshot();
+		const files = tree(repo.dir);
+		const { envelope } = doctor(repo.dir);
+		expect(envelope.status).toBe("ok");
+		expect(tree(repo.dir)).toEqual(files);
+		expect(repo.snapshot()).toEqual(git);
+		expect(existsSync(join(repo.dir, ".odin", "evidence"))).toBe(false);
+	});
+});
+
+describe("odin doctor through bin/odin", () => {
+	it(
+		"--schema prints the envelope schema, which the ok and the broken envelopes satisfy",
+		() => {
+			const dir = healthyRepo().dir;
+			const schemaRun = odinIn(dir, ["doctor", "--schema"]);
+			expect(schemaRun.status).toBe(0);
+			const schema = schemaRun.envelope();
+			const ok = odinIn(dir, ["doctor"]);
+			expect(ok.status).toBe(0);
+			expect(validate(ok.envelope(), schema)).toEqual([]);
+			const problem = healthyRepo();
+			problem.put(".odin-lanes.json", "nope");
+			const judged = odinIn(problem.dir, ["doctor"]);
+			expect(judged.status).toBe(1);
+			expect(validate(judged.envelope(), schema)).toEqual([]);
+			const broken = odinIn(dir, ["doctor", "extra"]);
+			expect(broken.status).toBe(2);
+			expect(validate(broken.envelope(), schema)).toEqual([]);
+		},
+		ZOO_TIMEOUT,
+	);
+
+	it(
+		"--help lists doctor",
+		() => {
+			const help = odinIn(healthyRepo().dir, ["--help"]).envelope();
+			expect(help.data.commands.map((c) => c.name)).toContain("doctor");
+		},
+		ZOO_TIMEOUT,
+	);
+});
+
+describe("odin doctor: the root", () => {
+	it("data.root is the repository's top folder, from a subfolder too", () => {
+		const repo = healthyRepo();
+		const sub = join(repo.dir, "tests");
+		expect(doctor(sub).envelope.data.root).toBe(realPath(repo.dir));
+	});
+});

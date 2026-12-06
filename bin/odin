@@ -1,0 +1,23 @@
+#!/usr/bin/env node
+// bin/odin — the `odin` command. Plain JavaScript (no types) that Node 18 can parse: Node
+// runs this file as an ES module (package.json "type": "module") and strips the types of
+// src/cli.ts itself. So it checks the running Node first (_node-gate.mjs: Node 24 with
+// type stripping, else a hand-off to ODIN_NODE_BIN or one broken envelope) and only
+// then loads src/cli.ts, with a dynamic import.
+// In Claude Code the plugin's bin/ folder is on the Bash tool's PATH; bin/odin.cmd is the
+// Windows (PowerShell, cmd) twin.
+import { nodeGate } from "./_node-gate.mjs";
+
+const gate = nodeGate({
+	version: process.versions.node,
+	typescript: process.features?.typescript,
+	env: process.env,
+	argv: process.argv.slice(1),
+});
+if (gate.run) {
+	const { main } = await import("../src/cli.ts");
+	main(process.argv.slice(2));
+} else {
+	process.stdout.write(gate.stdout);
+	process.exitCode = gate.exitCode;
+}

@@ -1,0 +1,117 @@
+{
+	"skills/architectural-review/references/core-prompts.md": {
+		"(preamble)": "ff6e1bd891636dde358c14210faa4fde45c8430d9096f99eace1733b12f3bed5",
+		"Entity-mapper prompt (Step 2.7)": "a8ee71b7a3d66828f6cacca0edfa8d4da76eb4f0ac864123f11f8b550b703c4a",
+		"Wave-1 lens prompts (Step 5b)": "ab6a3394db96079e462a15a152f21048126161518bfbc7896e3544aa3d0b5978",
+		"Wave-1 sweeper prompt (Step 5b2)": "1f45f32205a9ff10230f934b3388610bd0240412c52082b7ea1330f2a8a079b6",
+		"Claim-verifier prompt (Step 6)": "d997ba40c34faab21ebde28df3f578462f3126a25a40c191796a4d92ea09d34a",
+		"Interaction-sweeper prompt (Step 6.5)": "f5b0de566bb04947acbffc3e16e9e882afcf5c8b73f6a68015b57c76cd5fe09a"
+	},
+	"skills/architectural-review/references/drift-and-follow-ups.md": {
+		"(preamble)": "06b3bfb527f9891fc6f79f3a3e96e2ac4d711ff50a45e7c37b165be5fa8a92ac",
+		"Drift delta (Step 8)": "db1b4089f4a2aa6e9a5c1522033f06ee61af04c3a668dfddfab6b1d1d22ccd9b",
+		"Resolved re-verify verdicts (Step 8)": "38a4b484cbdf10f04d608dff623231fb32d4d29807f249d70a98a6214a24cf90",
+		"Follow-ups (Step 13)": "49fd30fd46c178dcdfcf0abed9333cc54e5c152dee3483834d97ee31d1b2aa93"
+	},
+	"skills/architectural-review/references/likec4-model.md": {
+		"(preamble)": "7b196dd0cc59ee34f6b663e77635a8e890cdbcead47b549a0b7c520a5f015943",
+		"Current-state emission (Step 4.5)": "8b4ac7a594a42ae3055503662135e2cd229a2578a7d2da122a8ade3dd35c9b81",
+		"Where the model lives (project isolation — load-bearing)": "df7b85ed1569c16ec72915e4ef3a72f9835e28467a166b17d40dd1718c36be4e",
+		"Identifier sanitization": "ef744b051068d8fd3c028cf8dd0a1653e28cc9a09baf4d2e88cf6366c1c21718",
+		"spec.c4 (Step 4.5)": "ead4e03454a15459247bdf1652c78d4a721bf00c9c9ddb6272f4a57c0933a476",
+		"model.c4 (Step 4.5) — translation contract": "00f208a7268747c2ee2480cd0e714f38cf0ae02283866509301cfb69028448fe",
+		"views.c4 (Step 4.5) — current state": "15924cf6c7e26db2c325c36bd8bf6cdc11cd84f3364f6e7db97e9e135c2b196b",
+		"Validate loop (deterministic gate, non-blocking)": "4b575dce685230f42de106fabd93cd7cdb99840558a1a71deff876ba80a441c6",
+		"Artifact linkage (Step 4.5, after validation)": "3468ee8e5002fba33e7735231391306fae50e5cf5a37364fd6b8b5a490d2fe45",
+		"Step 11 — fate tags and end-state views (append-only)": "202159c4ef599c25e3b082c4c7fe5531fa22858faf0442e4277e4be9eaae2538",
+		"Adoption deliverables (Step 11, gated on Step 2.2 conformance)": "c70f65ede662e15efa2cf7f8e20b7ed6be3663c7ff1ed3e3d1c7b5d9d4d55867",
+		"Model drift (Step 8, gated on BOTH reviews having emitted models)": "a68bcdd6808622b8483aba1521e0a728e6d39a006cec1d79534bd7a7c17842bf"
+	},
+	"skills/architectural-review/references/optional-modes.md": {
+		"(preamble)": "57e0d11c96230ebd73c73d18c825ebe769fa8b012996fe733eb6182ad7a0a3a9",
+		"Cross-model verify (Step 6)": "b08909bc18091fef7615a8dc2f9c336a10354e4497b7eccab181b9db0fd1ea02",
+		"Cross-model sweep (Step 6.5)": "a5ce68cfc222ffccb849c3803e8d74e594768e6d6cadfd4ad23a5260c507b4b0",
+		"Disputed findings in triage (Step 7.4)": "b3980d1a6dc8fbe98b7c106c4197e34e8a5c6b2ef888630611c3688f77d1846f",
+		"Cross-verify provenance (Step 7.5)": "a32f2ec287c9c9007965b715b0bba71a1472248dc619ab8eef8c41eef654944a",
+		"Cross-model drift re-verify (Step 8)": "9289fa7bebf43f55a7df04e6a37e0b61973dbb7018c71846e040335e93439209"
+	},
+	"skills/architectural-review/references/setup-and-model.md": {
+		"(preamble)": "2b541f444ff7927fba16910d0a3dc3563971463931cb43543be7ceaf38c8f3ec",
+		"Domain glossary (Step 2.5)": "8ebdff721f5b2ed22b5465b1a67f489a2b660bd273e40981c7b68f5ff2634ea2",
+		"System model usage (Step 2.7)": "531fc7f44748a095ec50d5ec8bb2a61f58c473f786832989d5f6b7af0c464c28",
+		"Layer categorization (Step 3)": "720ca71b8f1bba191244c17d2d63a3c499f0b6314ab8c8abb975083575843292",
+		"Layer proposal (Step 3)": "821932ecba69896e06a237f11422d13f4fe83cce7b2599ec84dbd822765dda3b",
+		"DB runtime evidence (Step 3)": "0d58a43f96e7d4ebaf9cd960cdbcf1cc274166ba7b10e0be5e55da7515b37f3e",
+		"Layer rules validation (Step 3)": "58e669235a715f1ea2a995897d2b068721de2db0365288906af9c2a16816bf11",
+		"Skeleton and path discipline (Step 4)": "97546549f2110e094113c793a5f3461f71af9d379150693e3aa35f3aa05a4974"
+	},
+	"skills/architectural-review/references/steering-checkpoint.md": {
+		"(preamble)": "c0a8ce5ee7f808b4da5057150f2fcaf4069edc9707132f558bb74bbb5a8d7152",
+		"Steering bands (Step 5c)": "734dbc8534e10685a41d0a8d0ed46107eda176695981de04fe794147010717d3"
+	},
+	"skills/architectural-review/references/synthesis-and-plan.md": {
+		"(preamble)": "0c60b85332180e71d30925c0494ebb77278af083e0584640a47366dc38b25ab1",
+		"Cluster discovery (Step 9.5)": "b2050cc0e8f9bdcfb46aa4eb0356f62d00549cbc46201604e361bd6fcab7361b",
+		"Root-caused themes (Step 10)": "8ba4645eecc1bb1b888a1a76a20a8e2b21c202eb4b6504830520be5d13be5f85",
+		"Polish plan (Step 11, items 2-6)": "9d83d96f6d48692b09a66899cce374efeeae6f46f5b3ee2f66785bfba66eac2a",
+		"Interaction compound provenance (Step 6.5)": "a0a39da140094c0eb5e64202a269b6a9810d74d2a9e1d49341f24bafc4d9226b",
+		"Methodology principles (Step 9)": "e29a4a18eddf5354aa3a262c71896d9e894f83edd81408d256ebc953b9b3a0ab",
+		"Plan query output (Step 11, item 1)": "f00e1885caf1cd8044a5841e90be087e08f9a6123e136f678f1cf56e0cfb2c60",
+		"Citation-path gate (Step 11, item 7)": "08c24bc2125edc4a03f72e56c4a302d82752a1c8ef59c98ba3ccc81fd47fe5f1",
+		"LikeC4 conformance gate (Step 11, item 7b)": "4f5691f0031d11b3f310f8913c7257adfabf7d1b3695c2ca5de9cde4d6f86cf3",
+		"Finalize gates (Step 11, item 8)": "d652865f6385c92d7f96a04766ec5345f0fafb531cebfaf08d28422df3391de1"
+	},
+	"skills/architectural-review/references/triage-and-store.md": {
+		"(preamble)": "681be26bd44313eea6174b124db732cf439b7d436799dfcbebd4d089c0c11322",
+		"Merge into the layer (Step 7.3)": "6a84227d2fb4db02048ed582e6395d083086fb08007cc34120bbeb8bad684e2e",
+		"Triage options (Step 7.4)": "d8da45727aa2266c7d390dca6e5df80b40fcf3b5cac186b4ae9b05c64f495cfd",
+		"Finding JSON (Step 7.5)": "06cc701ff29c0ac4652a556d68db78eab5efa4bc379bc94e75cfa2fef16cadcb",
+		"Verify verdicts (Step 7.5)": "e9c2adbc8860657478260695f1040f99c6d350baab54042b2edb995594732271",
+		"Content-field patches (Step 7.5)": "de2c85fe7abe8737003a91af0f097775124ff5a87a44d355a568d2eada2b3cc0",
+		"Applying Step-6 verdicts (Step 6)": "e55bd20cc3d378ac1b2273e72d034ebf9598494c4b1de652dc0f63f1364fbdba",
+		"Reading a layer (Step 7.1)": "3a4f75e6d575837f0f83bca995704d514ba1989cf8fbfe4d7dda3a03db5be5f1",
+		"Insert checks and rejections (Step 7.5)": "51d0ba9046254fdb582fceaa4e919390ac6fdfe619e3f2500e9791bbcb2aa781",
+		"Tally (Step 7.6)": "7cfed5edd32d7c1a3d4b326991d6b82ecf9ffd43f6b72b9007e09c44d71281a5"
+	},
+	"skills/architectural-review/references/wave2-lenses.md": {
+		"(preamble)": "b918bc10adc1ebde3d93fd8a3ea1c2187cbe927a5b345c022994a34240678ada",
+		"Dispatch and collection (Step 5d)": "02b07a3f2c0c25f96e5470e43fcc9a0fcf644225904a90ff9d97cc6bed78809d"
+	},
+	"skills/discover/references/interview-guide.md": {
+		"(preamble)": "eaad97f2c11ebb4d9157bf9462b5f824db5c981c428fc1d6db2cd604b40035e9",
+		"Follow-up intent gaps (Step 2, item 3)": "de24c050ee569da0d2e35fe86f278b43f04017ad1bf9fbd68dc6e57b80f6fa85",
+		"Register levels (Step 2.5)": "cf4a32d7f75098812ab7d2e1df86d7049e0a4152f7f3f7d07c3b6f2d7a6efcfa",
+		"Communication behaviors (Step 5, item 3.5)": "0ffdf117fb6af4fd87f287897b3cdfdab370c69926c0de00b6f02d2470b382df",
+		"Response classification (Step 5, item 5)": "772b12bfa17a7355bf070aa82e4b16651efd51c7a8ed590dc8a184bb0348aa41"
+	},
+	"skills/discover/references/synthesis-and-publishing.md": {
+		"(preamble)": "e26c2060bf497eb9199f11f8912a6c985a7616ed3d7a1ae57392bd85cc04bacc",
+		"FRD synthesis guide (Step 6)": "c4c718b42e7cdd18fe6f4dcdbbe4c0d74c03c95155f4b928267032700b0057cc",
+		"Issue tracker publishing (Step 7, item 3)": "10c3e362f1152c61f1f96860ed4aa51f6e0b069204cdfe5cf1a9236510e2d75f"
+	},
+	"skills/research/references/checkpoint-questions.md": {
+		"(preamble)": "11ccca63282554a774574640297ba14e99620a1d2301e0e12ac376d2e86e619f",
+		"Examples and anti-patterns (Step 3, item 2)": "8abc65dfc065d42103ba9d3e59f2e6a5ec43fb93bcaf1cf21dae2df80ee1afa6",
+		"Question patterns (Step 3, item 2)": "858d7526ebf61ccbc65dcfa037b869b19c75baecc9ad252b0d02553f7fb5b3b0",
+		"Question format (Step 3, item 2)": "aed0da02934b01693d0943cfb0dd4f5565860747383ace2ed95b6a8541f4f74e"
+	},
+	"skills/research/references/dispatch-and-followups.md": {
+		"(preamble)": "05833c07514e169f7492bed87b1440d471a1a7efd3abd6b4808cacc7ad8b3304",
+		"Analysis agent prompts (Step 2)": "cb02060a62502b363fb7eac0c213af73acf5caf54cd1568f8b11c881c7ef90d4",
+		"Follow-up handling (Step 6)": "2f52aa6c4014423cd49f1b0f542a2e9f447a7ad9f52c150a02f55c3eaa0bee2f"
+	},
+	"skills/research/templates/research.md": {
+		"(preamble)": "2de7ded6383611c0e292cef677ae31f5974955a31b34be07cc604b952d173224",
+		"Research Question": "80a84d7c619c6af688919bc47cc3e7995095ad23b7ab68c0f13a57279235beb8",
+		"Summary": "b0282f77e166a4b4ae328f988fae3722f128f046f4a71551939a9fe10bd3752d",
+		"Detailed Findings": "182940e496c13b7d51d44ae374739e40469f4c02d9b1e43ed83ef8f30171caf7",
+		"Code References": "11b513f0d6eaa211ceb2d56896157638a61f441c43841a83a8fdedbbe06d3a08",
+		"Integration Points": "c9a3576ebd02335165cf658e0ee2919e24207570252b03d50504357741f16b02",
+		"Architecture Insights": "58fe9289a154ddd32611cc03a58df917aab10d544659cbc503e3d733fa0903ad",
+		"Precedents & Lessons": "3b72868258de6c73270218e3bfb5f52edb4f1df6028eab5e1a4df60e1c8a6192",
+		"Historical Context (from `.odin/artifacts/`)": "6fe2ed3a0cde94553efb096a247186fee6c690f7e7f29965db84baa5b67b897c",
+		"Developer Context": "541a3835dd6a0d934111814dd8c28defd359e32fa1f75de9ed8305bcb91cb8fd",
+		"Related Research": "5ef9631ff78e6f7a4b4fdbdccb2af19915a8d237849e731f9503e6ea0d6f1608",
+		"Open Questions": "166d694fcfdb5c4cba7dcf388a25b27aff2590a95169a67039027122a40ac2fe"
+	}
+}

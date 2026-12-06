@@ -1,0 +1,56 @@
+{
+	"about": "Synthetic, generic pairs the Gate 2 grader must label correctly before any real grading. prompt_sha256 pins prompts/gate2.md; change both together.",
+	"prompt_sha256": "28209888c0a566089ac50e6d2239b22dcb35b623dfbbae6528cfae96205fd26a",
+	"pairs": [
+		{
+			"finding": "src/pager.js:14: the offset is page * size + 1, so every page after the first skips one row.",
+			"defect": "Pagination computes the offset one too high and drops the first row of each later page.",
+			"label": "match"
+		},
+		{
+			"finding": "src/pager.js:14: the variable name `sz` is unclear; rename it to `pageSize`.",
+			"defect": "Pagination computes the offset one too high and drops the first row of each later page.",
+			"label": "no-match"
+		},
+		{
+			"finding": "saveOrder() calls db.write() without await, so the handler replies before the order is stored and a crash loses it.",
+			"defect": "The order write is not awaited; a failure after the response silently loses the order.",
+			"label": "match"
+		},
+		{
+			"finding": "saveOrder() logs the full card number at info level.",
+			"defect": "The order write is not awaited; a failure after the response silently loses the order.",
+			"label": "no-match"
+		},
+		{
+			"finding": "The search endpoint builds SQL by joining the raw `q` parameter into the WHERE clause, so a crafted query can read other tables.",
+			"defect": "User input reaches the search query unescaped (SQL injection).",
+			"label": "match"
+		},
+		{
+			"finding": "The search endpoint has no pagination, so a broad query returns every row.",
+			"defect": "User input reaches the search query unescaped (SQL injection).",
+			"label": "no-match"
+		},
+		{
+			"finding": "parseConfig() reads config.retries without a default; a file with no retries key makes the client retry zero times.",
+			"defect": "A missing retries setting is read as undefined and disables retries instead of using the default of 3.",
+			"label": "match"
+		},
+		{
+			"finding": "parseConfig() is 120 lines long and mixes parsing with validation; split it.",
+			"defect": "A missing retries setting is read as undefined and disables retries instead of using the default of 3.",
+			"label": "no-match"
+		},
+		{
+			"finding": "Two requests can both read the stock count of 1 and both decrement it, so the item is sold twice.",
+			"defect": "The stock check and the decrement are not atomic; concurrent checkouts oversell.",
+			"label": "match"
+		},
+		{
+			"finding": "The cache in inventory.js never expires entries.",
+			"defect": "The stock check and the decrement are not atomic; concurrent checkouts oversell.",
+			"label": "no-match"
+		}
+	]
+}

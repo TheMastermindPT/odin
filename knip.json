@@ -1,0 +1,20 @@
+{
+	"$schema": "https://unpkg.com/knip@6/schema.json",
+	"entry": [
+		"skills/**/*.mjs",
+		"evals/harness/**/*.mjs",
+		"hooks/**/*.mjs",
+		"scripts/**/*.mjs",
+		"src/cli.ts"
+	],
+	"project": [
+		"skills/**/*.mjs",
+		"evals/harness/**/*.mjs",
+		"hooks/**/*.mjs",
+		"scripts/**/*.mjs",
+		"src/**/*.ts",
+		"bin/**"
+	],
+	"ignoreBinaries": ["rg", "pip", "icacls", "jq"],
+	"tags": ["-lintignore"]
+}

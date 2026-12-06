@@ -1,0 +1,90 @@
+{
+	"config": {
+		"argv": [
+			"/usr/bin/node",
+			"/app/node_modules/@playwright/test/cli.js",
+			"test",
+			"--reporter=json",
+			"e2e/cart.spec.ts"
+		],
+		"configFile": "/app/playwright.config.ts",
+		"rootDir": "/app/e2e",
+		"failOnFlakyTests": false,
+		"forbidOnly": false,
+		"fullyParallel": false,
+		"globalSetup": null,
+		"globalTeardown": null,
+		"globalTimeout": 0,
+		"grep": {},
+		"grepInvert": null,
+		"maxFailures": 0,
+		"metadata": {},
+		"preserveOutput": "always",
+		"projects": [
+			{
+				"outputDir": "/app/test-results",
+				"repeatEach": 1,
+				"retries": 0,
+				"metadata": {},
+				"id": "",
+				"name": "",
+				"testDir": "/app/e2e",
+				"testIgnore": [],
+				"testMatch": ["**/*.@(spec|test).?(c|m)[jt]s?(x)"],
+				"timeout": 30000
+			}
+		],
+		"filteredProjects": [
+			{
+				"grep": {},
+				"grepInvert": null,
+				"outputDir": "/app/test-results",
+				"repeatEach": 1,
+				"retries": 0,
+				"metadata": {},
+				"name": "",
+				"testDir": "/app/e2e",
+				"snapshotDir": "/app/e2e",
+				"testIgnore": [],
+				"testMatch": "**/*.@(spec|test).?(c|m)[jt]s?(x)",
+				"timeout": 30000,
+				"use": {},
+				"dependencies": [],
+				"ignoreSnapshots": false,
+				"__projectId": ""
+			}
+		],
+		"quiet": false,
+		"reporter": [["json"]],
+		"reportSlowTests": {
+			"max": 5,
+			"threshold": 300000
+		},
+		"shard": null,
+		"tags": [],
+		"updateSnapshots": "default",
+		"updateSourceMethod": "patch",
+		"version": "1.65.1",
+		"workers": 6,
+		"webServer": null
+	},
+	"suites": [],
+	"errors": [
+		{
+			"message": "SyntaxError: The requested module './pages/cart.page' does not provide an export named 'CartPage'",
+			"stack": "SyntaxError: The requested module './pages/cart.page' does not provide an export named 'CartPage'"
+		},
+		{
+			"message": "Error: No tests found.\nMake sure that arguments are regular expressions matching test files.\nYou may need to escape symbols like \"$\" or \"*\" and quote the arguments.",
+			"stack": "Error: No tests found.\nMake sure that arguments are regular expressions matching test files.\nYou may need to escape symbols like \"$\" or \"*\" and quote the arguments."
+		}
+	],
+	"stats": {
+		"startTime": "2026-11-26T20:04:38.419Z",
+		"duration": 118.83799999999997,
+		"expected": 0,
+		"skipped": 0,
+		"unexpected": 0,
+		"flaky": 0
+	}
+}

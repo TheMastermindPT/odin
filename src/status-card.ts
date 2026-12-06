@@ -1,0 +1,209 @@
+// status-card.ts — the resume card of `odin status`: 6 to 12 short lines (13 with the
+// guidance line), in this order (the bracketed ones only when they apply):
+//   repo: <root>
+//   branch: <branch> @ <sha> <subject>
+//   worktree: clean | <n> changed, <m> untracked
+//   feature: <slug> (<why it is current>[; <n> features name it]) | none | unavailable: <reason>
+//   [intent: <approval> (<status>)]
+//   [slices: <NN-id> <approval> (<status>) · ...]
+//   [other features: <slug>, ...]
+//   briefs: <kind/name> <state> · ...; <n> settled | none
+//   last activity: <stage> at <time> on <branch> | none (<why>) | unavailable: <reason>
+//   handoff: <pending step> | none | broken: <why>; session state: <...>
+//   issue drafts: <n> pending | none | unavailable: <reason>
+//   [guidance: <n> stale, <m> uncommitted[, <k> unknown] | fresh | unknown (<why>)]
+//     — only when the repository has guidance files or their state cannot be read
+//   next: <action>
+// Missing data reads `unavailable: <reason>`, an empty answer `none`: never a bare 0.
+
+import { countStates, type GuidanceReport } from "./guidance-staleness.ts";
+import type { Unavailable } from "./stats-log.ts";
+import type {
+	Activity,
+	Handoff,
+	IssueDrafts,
+	SessionState,
+} from "./status-activity.ts";
+import {
+	type Approval,
+	ARTIFACTS,
+	approvalState,
+	type Briefs,
+	type BriefView,
+	type DocStatus,
+	type FeatureView,
+	type FileView,
+	type SliceView,
+} from "./status-artifacts.ts";
+import type { GitFacts } from "./status-git.ts";
+import type { Next } from "./status-next.ts";
+
+export type CurrentBy = "branch" | "latest-change";
+
+/** Every feature, the current one first and flagged, or unavailable. */
+export type Features = readonly FeatureView[] | Unavailable;
+
+export type CardInput = {
+	readonly root: string;
+	readonly git: GitFacts;
+	readonly features: Features;
+	readonly current_by: CurrentBy | null;
+	readonly briefs: Briefs;
+	readonly activity: Activity;
+	readonly handoff: Handoff;
+	readonly session_state: SessionState;
+	readonly issue_drafts: IssueDrafts;
+	readonly next: Next;
+};
+
+const APPROVAL_LABEL = {
+	matches: "approved",
+	"append-only": "approved (additions only)",
+	reopens: "changed since approval",
+	none: "not approved",
+	unknown: "approval unclear",
+	broken: "approval broken",
+} as const satisfies Record<ReturnType<typeof approvalState>, string>;
+
+const PICKED_LABEL = {
+	branch: "its intent names this branch",
+	"latest-change": "the most recently changed",
+} as const satisfies Record<CurrentBy, string>;
+
+const gap = (u: Unavailable): string => `unavailable: ${u.reason}`;
+
+const statusLabel = (status: DocStatus): string =>
+	typeof status === "string" ? status : gap(status);
+
+const approvalLabel = (approval: Approval): string =>
+	APPROVAL_LABEL[approvalState(approval)];
+
+const fileLabel = (view: FileView): string =>
+	`${approvalLabel(view.approval)} (${statusLabel(view.status)})`;
+
+const sliceName = (slice: SliceView): string =>
+	(slice.file.split("/").at(-1) ?? slice.file).replace(/\.md$/, "");
+
+const headLine = ({ branch, head }: GitFacts): string =>
+	head.status === "ok"
+		? `branch: ${branch} @ ${head.sha} ${head.subject}`
+		: `branch: ${branch} @ ${gap(head)}`;
+
+const worktreeLine = ({ changed, untracked }: GitFacts): string =>
+	changed === 0 && untracked === 0
+		? "worktree: clean"
+		: `worktree: ${changed} changed, ${untracked} untracked`;
+
+/** Why `current` was picked; with several features naming its branch, how many. */
+const pickedWhy = (
+	current: FeatureView,
+	features: readonly FeatureView[],
+	picked: CurrentBy | null,
+): string => {
+	if (picked === null) return "";
+	const tied =
+		picked === "branch"
+			? features.filter((f) => f.branch === current.branch).length
+			: 1;
+	const many = tied > 1 ? `; ${tied} features name it` : "";
+	return ` (${PICKED_LABEL[picked]}${many})`;
+};
+
+const featureLines = (
+	features: Features,
+	picked: CurrentBy | null,
+): string[] => {
+	if ("status" in features) return [`feature: ${gap(features)}`];
+	const current = features.find((f) => f.current);
+	const others = features.filter((f) => !f.current);
+	if (current === undefined) return ["feature: none"];
+	const why = pickedWhy(current, features, picked);
+	const slices = current.slices.map((s) => `${sliceName(s)} ${fileLabel(s)}`);
+	return [
+		`feature: ${current.slug}${why}`,
+		`intent: ${current.intent ? fileLabel(current.intent) : "none"}`,
+		`slices: ${slices.length > 0 ? slices.join(" · ") : "none"}`,
+		...(others.length > 0
+			? [`other features: ${others.map((f) => f.slug).join(", ")}`]
+			: []),
+	];
+};
+
+const briefLabel = (brief: BriefView): string => {
+	const name = brief.file.startsWith(`${ARTIFACTS}/`)
+		? brief.file.slice(ARTIFACTS.length + 1)
+		: brief.file;
+	const state = brief.approval
+		? `${approvalLabel(brief.approval)} (${statusLabel(brief.status)})`
+		: statusLabel(brief.status);
+	return `${name} ${state}`;
+};
+
+const briefsLine = (briefs: Briefs): string => {
+	if ("status" in briefs) return `briefs: ${gap(briefs)}`;
+	const settled = briefs.settled > 0 ? `${briefs.settled} settled` : "";
+	if (briefs.active.length === 0)
+		return settled ? `briefs: none active; ${settled}` : "briefs: none";
+	const active = briefs.active.map(briefLabel).join(" · ");
+	return `briefs: ${active}${settled ? `; ${settled}` : ""}`;
+};
+
+const activityLine = (activity: Activity): string => {
+	if (activity.status === "ok")
+		return `last activity: ${activity.stage} at ${activity.time} on ${activity.branch}`;
+	if (activity.status === "none")
+		return `last activity: none (${activity.reason})`;
+	return `last activity: ${gap(activity)}`;
+};
+
+const handoffText = (handoff: Handoff): string => {
+	if (handoff.status === "none") return "none";
+	if (handoff.status === "broken") return `broken: ${handoff.reason}`;
+	const slice = handoff.slice ? ` (slice ${handoff.slice})` : "";
+	const drift = handoff.drift ? ` (artifact ${handoff.drift})` : "";
+	return `${handoff.next}${slice} from ${handoff.time ?? "an unknown time"}${drift}`;
+};
+
+const sessionText = (state: SessionState): string => {
+	if (state.status === "none") return "none";
+	if (state.status === "broken") return `broken: ${state.reason}`;
+	return `compacted ${state.time}${state.commit ? ` at ${state.commit}` : ""}`;
+};
+
+const draftsLine = (drafts: IssueDrafts): string => {
+	if (drafts.status === "ok") return `issue drafts: ${drafts.pending} pending`;
+	if (drafts.status === "none") return "issue drafts: none";
+	return `issue drafts: ${gap(drafts)}`;
+};
+
+/** True when the card shows a guidance line: there are guidance files, or their state
+    cannot be read. */
+export const showsGuidance = (report: GuidanceReport): boolean =>
+	report.status === "unknown" || report.files.length > 0;
+
+const guidanceLines = (report: GuidanceReport | undefined): string[] => {
+	if (report === undefined || !showsGuidance(report)) return [];
+	if (report.status === "unknown") return [`guidance: unknown (${report.why})`];
+	const { stale, uncommitted, unknown } = countStates(report.files);
+	if (stale + uncommitted + unknown === 0) return ["guidance: fresh"];
+	const unread = unknown > 0 ? `, ${unknown} unknown` : "";
+	return [`guidance: ${stale} stale, ${uncommitted} uncommitted${unread}`];
+};
+
+/** The card's lines for what status read, with the guidance line when `guidance` has
+    something to show. */
+export const cardLines = (
+	input: CardInput,
+	guidance?: GuidanceReport,
+): string[] => [
+	`repo: ${input.root}`,
+	headLine(input.git),
+	worktreeLine(input.git),
+	...featureLines(input.features, input.current_by),
+	briefsLine(input.briefs),
+	activityLine(input.activity),
+	`handoff: ${handoffText(input.handoff)}; session state: ${sessionText(input.session_state)}`,
+	draftsLine(input.issue_drafts),
+	...guidanceLines(guidance),
+	`next: ${input.next.reason}`,
+];

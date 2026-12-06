@@ -1,0 +1,118 @@
+// Types of reprove-red.mjs's runReproveRed, for src/ and the TypeScript tests
+// (allowJs is off).
+
+/** A named test's bucket, read mechanically from the runner's report (JUnit, or
+    Playwright's JSON). */
+export type Bucket =
+	| "failed"
+	| "failed-import"
+	| "passed"
+	| "skipped"
+	| "mixed"
+	| "failed-to-load"
+	| "not-found"
+	| "unavailable"
+	/** Red in some runs of a `--repeat` only, or inconsistent across them. */
+	| "flaky";
+
+export type NamedTest = {
+	readonly id: string;
+	readonly bucket: Bucket;
+	/** The failure's first line (a `.py` load failure's last pytest `E` line); under
+	    `--repeat`, the runs' buckets when they differ. */
+	readonly reason?: string;
+	/** Under `--repeat` above 1: the bucket of each run, in order. */
+	readonly runs?: readonly Bucket[];
+};
+
+/** One run of a `--repeat` above 1. */
+export type Repeat = {
+	/** 1 for the first run. */
+	readonly repeat: number;
+	readonly outcome: "red" | "red (import)" | "green" | "no-tests" | "broken";
+	readonly broken?: string;
+	readonly exit: number;
+	readonly log: string;
+	/** As the result's `report`: the path, `missing` or `broken: <why>`. */
+	readonly report?: string;
+	readonly durationMs: number;
+};
+
+/** A call as parsed: the options before `--` and the command after it. */
+export type ReproveCall = {
+	readonly commit: string;
+	readonly base?: string;
+	readonly tests: readonly { readonly id: string }[];
+	readonly links: readonly string[];
+	/** The `--env` values as given, `<NAME>=<value>`. */
+	readonly env: readonly string[];
+	readonly timeout: number;
+	readonly in?: string;
+	/** `--repeat <n>`, absent when not given (one run). */
+	readonly repeat?: number;
+	/** `--expect red|green`, absent when not given (a red re-proof). */
+	readonly expect?: "red" | "green";
+	readonly command: readonly string[];
+};
+
+type Ran = {
+	/** The command as run, `{tests}` and `{report}` filled in. */
+	readonly runner: readonly string[];
+	/** The runner's exit code. */
+	readonly exit: number;
+	readonly log: string;
+};
+
+export type ReproveResult = {
+	/** The call as given. */
+	readonly args: readonly string[];
+	readonly call: ReproveCall;
+	readonly commit: string;
+	readonly base: string;
+	/** The copy plan's lines: `test:`, `fixture:`, `removed:` and `diagnostic:`. */
+	readonly header: readonly string[];
+	/** The report's path, `missing` or `broken: <why>`; absent when no test is named. */
+	readonly report?: string;
+	readonly tests: readonly NamedTest[];
+	/** `load-error:` lines. */
+	readonly loadErrors: readonly string[];
+	/** `diagnostic:` lines about the run. */
+	readonly diagnostics: readonly string[];
+	/** True when a Python child process's import record is incomplete (odin#22), in any
+	    run of a `--repeat`: an otherwise acceptable verdict is then uncertain. */
+	readonly childRecordsIncomplete: boolean;
+	/** Under `--repeat` above 1: the runs that ran (none for a slice with no test). */
+	readonly repeats?: readonly Repeat[];
+	/** Under `--repeat` above 1: the time every run took, in milliseconds. */
+	readonly durationMs?: number;
+} & (
+	| Ran
+	| {
+			readonly runner?: undefined;
+			readonly exit?: undefined;
+			readonly log?: undefined;
+	  }
+) &
+	(
+		| {
+				readonly outcome:
+					| "red"
+					| "red (import)"
+					| "green"
+					| "no-tests"
+					| "flaky";
+		  }
+		| { readonly outcome: "broken"; readonly broken: string }
+	);
+
+/** A call the argument parser rejects. */
+export declare class ReproveUsageError extends Error {}
+
+/** The re-proof of one call as data; throws for a broken call. */
+export declare const runReproveRed: (options: {
+	readonly args: readonly string[];
+	readonly cwd: string;
+}) => ReproveResult;
+
+/** The CLI's stdout for a result. */
+export declare const formatReproveRed: (result: ReproveResult) => string;

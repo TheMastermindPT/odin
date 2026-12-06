@@ -1,0 +1,63 @@
+[
+	{
+		"query": "Turn this finished design into a scheduling projection with references to canonical contracts.",
+		"should_trigger": true
+	},
+	{
+		"query": "Sequence the approved behaviors from this brief; I do not have or need a separate design artifact.",
+		"should_trigger": true
+	},
+	{
+		"query": "Split and reorder these proposed slices, preserving behavior IDs and explicitly reopening any changed commitments.",
+		"should_trigger": true
+	},
+	{
+		"query": "Make an optional plan from the agreed contract links. Detail only the next executable phase and defer the rest.",
+		"should_trigger": true
+	},
+	{
+		"query": "Project these contracts into build order and identify which verification paths are independent.",
+		"should_trigger": true
+	},
+	{
+		"query": "Plan a one-file change from the attached approved behavior contract, without forcing a design stage.",
+		"should_trigger": true
+	},
+	{
+		"query": "Merge these two scheduling slices, retaining their exact oracle references instead of copying code.",
+		"should_trigger": true
+	},
+	{
+		"query": "Create one active phase from the brief and report build approval pending separately from document readiness.",
+		"should_trigger": true
+	},
+	{
+		"query": "Help design the architecture for billing; I have not decided the boundaries yet.",
+		"should_trigger": false
+	},
+	{
+		"query": "Compare approaches to rate limiting before choosing one.",
+		"should_trigger": false
+	},
+	{
+		"query": "Research how adaptive validation works before changing it.",
+		"should_trigger": false
+	},
+	{
+		"query": "Review pending branch changes before a PR.",
+		"should_trigger": false
+	},
+	{
+		"query": "Start implementing phase 1 of the approved plan.",
+		"should_trigger": false
+	},
+	{
+		"query": "Interview me about the requirements; I am still unsure what to build.",
+		"should_trigger": false
+	},
+	{
+		"query": "Rename getMaxAllowedLoad to getMaxAllowedLoadKg throughout lib/generation.",
+		"should_trigger": false
+	},
+	{ "query": "Why is my vitest run hanging?", "should_trigger": false }
+]

@@ -1,0 +1,114 @@
+// approve.ts — `odin approve check|record <path> [--slice <id>]...`: approval.mjs in-process,
+// as an action command (no verdict). `data.decision` is keep (exit 0), ask (exit 1, with
+// the `changes` to show the developer verbatim), invalid (exit 1, with the validation
+// `errors`) or recorded (exit 0, with the approved `copy` and `content_hash`). A broken
+// call (unreadable file, a tampered approved copy, git failing) is exit 2.
+
+import {
+	type ApprovalResult,
+	approvalFile,
+	checkApproval,
+	recordApproval,
+} from "../skills/_shared/approval.mjs";
+import { parseCall, requirePositionals } from "./args.ts";
+import {
+	type Command,
+	type CommandResult,
+	type JsonSchema,
+	schema,
+	UsageError,
+} from "./contract.ts";
+
+const USAGE = "odin approve check|record <path> [--slice <id>]...";
+
+const ACTIONS = ["check", "record"] as const;
+type Action = (typeof ACTIONS)[number];
+const isAction = (value: string | undefined): value is Action =>
+	ACTIONS.some((action) => action === value);
+
+const decisionSchema = (
+	decision: ApprovalResult["decision"],
+	fields: { readonly [name: string]: JsonSchema },
+): JsonSchema =>
+	schema.object({
+		decision: schema.constant(decision),
+		artifact: schema.string(),
+		...fields,
+	});
+
+const COPY = { copy: schema.string(), content_hash: schema.string() };
+const LIST = schema.array(schema.string());
+
+const DATA_SCHEMA = schema.oneOf(
+	decisionSchema("keep", COPY),
+	decisionSchema("recorded", COPY),
+	decisionSchema("ask", { reason: schema.string(), changes: LIST }),
+	decisionSchema("invalid", { errors: LIST }),
+);
+
+/** The envelope fields of one approval result. */
+const resultFor = (artifact: string, result: ApprovalResult): CommandResult => {
+	const ok = (exitCode: 0 | 1, summary: string, data: object) =>
+		({
+			status: "ok",
+			exitCode,
+			summary,
+			data: { decision: result.decision, artifact, ...data },
+		}) as const;
+	switch (result.decision) {
+		case "keep":
+		case "recorded":
+			return ok(
+				0,
+				`approval ${result.decision === "keep" ? "kept" : "recorded"}: ${result.copy}`,
+				{
+					copy: result.copy,
+					content_hash: result.contentHash,
+				},
+			);
+		case "ask":
+			return ok(1, `ask the developer: ${result.reason}`, {
+				reason: result.reason,
+				changes: [...result.changes],
+			});
+		case "invalid":
+			return ok(1, `invalid: ${result.errors.length} validation error(s)`, {
+				errors: [...result.errors],
+			});
+	}
+};
+
+/** The action, file and slices of a call; throws a UsageError for a wrong one. */
+const parse = (args: readonly string[]) => {
+	const { values, positionals } = parseCall(args, {
+		slice: { type: "string", multiple: true },
+	});
+	requirePositionals(positionals, 2, "check|record and <path>");
+	const [action, file] = positionals;
+	if (!isAction(action) || file === undefined)
+		throw new UsageError(
+			`unknown action: ${action} (expected check or record)`,
+		);
+	const slices = values.slice ?? [];
+	if (action === "check" && slices.length)
+		throw new UsageError("--slice is for record only");
+	return { action, file, slices };
+};
+
+export const approveCommand: Command = {
+	name: "approve",
+	summary:
+		"Check whether an artifact keeps its approval, or record the developer's approval.",
+	usage: USAGE,
+	judges: false,
+	dataSchema: DATA_SCHEMA,
+	run: (args, { cwd }) => {
+		const { action, file, slices } = parse(args);
+		const artifact = approvalFile(file, cwd);
+		const result =
+			action === "check"
+				? checkApproval(artifact, cwd)
+				: recordApproval(artifact, slices, cwd);
+		return resultFor(artifact, result);
+	},
+};

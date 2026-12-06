@@ -1,0 +1,26 @@
+// Types of source-vocab.mjs's test-file vocabulary, for src/ (allowJs is off).
+
+export declare const isTest: (path: string) => boolean;
+/** Lower-cased extension of a path ("" when none). */
+export declare const extOf: (path: string) => string;
+/** The JS/TS code extensions, in a module resolver's order. */
+export declare const JS_CODE_EXTS: readonly string[];
+export declare const isPythonTest: (path: string) => boolean;
+export declare const isFixtureOrMock: (path: string) => boolean;
+export declare const isToolHome: (path: string) => boolean;
+/** A tool config file (`*.config.ts`, `.eslintrc.js`, `.dependency-cruiser.cjs`). */
+export declare const isToolConfig: (path: string) => boolean;
+export declare const isMigration: (path: string) => boolean;
+export declare const isEnvFile: (path: string) => boolean;
+export declare const isCiConfig: (path: string) => boolean;
+export declare const isContainerFile: (path: string) => boolean;
+export declare const isManifest: (path: string) => boolean;
+/** A media file (image, video, audio, font, PDF). */
+export declare const isMedia: (path: string) => boolean;
+/** `[label, predicate]` per schema or API-surface kind. */
+export declare const SCHEMA_KINDS: readonly (readonly [
+	string,
+	(path: string) => boolean,
+])[];
+export declare const LANE_CONFIG_FILE: ".odin-lanes.json";
+export declare const LANE_CONFIG_FILES: readonly string[];

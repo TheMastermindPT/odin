@@ -1,0 +1,260 @@
+// skills/_shared/js-import-red.mjs — whether a Vitest or Playwright load failure in a
+// reprove-red run is the slice's expected red (W3a S1), the JS/TS parallel of
+// import-red.mjs. A spec that imports a module the slice adds cannot load at the base, so
+// the runner writes a file-level load record (named after its file) instead of running
+// its tests. Such a record is red only when its error names a module whose path, read
+// from the importing file, resolves to a file the slice adds (one at the slice commit,
+// none of its candidates at the base), or a native ESM missing export of a name the slice
+// adds to that file (as import-red.mjs's addedName). Every other load failure — a missing
+// package, a module that exists at the base or that the slice does not add, a syntax or
+// transform error, a runtime throw while loading, an unresolved alias, an absolute path
+// outside the scratch copy — is not red, and its line names why
+// (degrade-distinguishes-broken). Each record is judged alone, so one red file never
+// makes another red.
+//
+// Paths are the top folder's (the repository root's): an absolute path inside the
+// scratch copy loses the copy's folder, and a path relative to the run folder (a report's
+// classname, Vite's `from "<file>"`) gets the run folder's place in the copy
+// (`runPrefix`, "" for the top folder) in front.
+//
+// Importable: jsLoadRecords, judgeJsLoads.
+
+import { posix } from "node:path";
+import { fileURLToPath } from "node:url";
+import { extOf, JS_CODE_EXTS } from "./source-vocab.mjs";
+
+const NOT_IMPORT = "not an import of something the slice adds";
+
+/** The error forms that name a missing module, each as `{ spec, from?, name?,
+    package? }` (`from`: the importing file, when the message names one). */
+const ERROR_FORMS = [
+	{
+		re: /Cannot find package '([^']+)'/,
+		of: (m) => ({ spec: m[1], package: true }),
+	},
+	{
+		re: /Failed to resolve import "([^"]+)" from "([^"]+)"/,
+		of: (m) => ({ spec: m[1], from: m[2] }),
+	},
+	{
+		re: /Cannot find module '([^']+)'(?: imported from (.+))?/,
+		of: (m) => ({ spec: m[1], from: m[2] }),
+	},
+	{
+		re: /Failed to load url (\S+) \(resolved id: [^)]*\)(?: in (.+?))?(?:\. Does the file exist\?)?$/,
+		of: (m) => ({ spec: m[1], from: m[2] }),
+	},
+	{
+		re: /(?:SyntaxError:\s*)?The requested module '([^']+)' does not provide an export named '([^']+)'/,
+		of: (m) => ({ spec: m[1], name: m[2] }),
+	},
+];
+
+/** The missing-module error a load failure's first line states, or undefined. */
+const errorOf = (text) => {
+	for (const { re, of } of ERROR_FORMS) {
+		const match = re.exec(text);
+		if (match) return of(match);
+	}
+	return undefined;
+};
+
+/** The importing file a CommonJS error's require stack names first (Playwright's form
+    of a missing module names no `imported from`). */
+const requireStackOf = (detail) =>
+	/\nRequire stack:\r?\n- ([^\r\n]+)/.exec(detail ?? "")?.[1];
+
+const slashed = (path) => path.replace(/\\/g, "/");
+
+/** A `file://` URL's path, its percent-encoding decoded (a drive-letter URL read as
+    Windows's on any host), any other path as given. A URL Node cannot read (a host
+    other than localhost on a POSIX path) falls back to its text after `file://`. */
+const fromUrl = (path) => {
+	if (!path.startsWith("file://")) return path;
+	try {
+		return fileURLToPath(path, { windows: /^file:\/\/\/[A-Za-z]:/.test(path) });
+	} catch {
+		return path.slice("file://".length).replace(/^\/(?=[A-Za-z]:)/, "");
+	}
+};
+
+const isAbsolutePath = (path) => /^(\/|[A-Za-z]:\/)/.test(path);
+
+/** True for a bare specifier: not relative, not absolute, not a URL. */
+const isBare = (spec) =>
+	!/^(\.{1,2}($|[\\/])|[\\/]|[A-Za-z]:[\\/]|file:)/.test(spec);
+
+// A package name: an optional `@scope/`, then a name, then perhaps a subpath.
+const PACKAGE_NAME = /^(@[a-z0-9][\w.~-]*\/)?[a-z0-9][\w.~-]*(\/|$)/i;
+
+/** Why a bare specifier is not red: a missing package, else an unresolved alias. */
+const bareWhy = (spec) =>
+	PACKAGE_NAME.test(spec)
+		? `missing package '${spec}'`
+		: `unresolved specifier '${spec}' (alias or missing package; only relative or scratch-local paths prove import red)`;
+
+/** `path` (absolute, slashed) from the top folder when it is inside the scratch copy,
+    else undefined; a drive-letter path compares without case, as Windows does. */
+const insideScratch = (path, scratch) => {
+	const root = slashed(scratch).replace(/\/$/, "");
+	const fold = /^[A-Za-z]:/.test(root) ? (s) => s.toLowerCase() : (s) => s;
+	return fold(path).startsWith(`${fold(root)}/`)
+		? path.slice(root.length + 1)
+		: undefined;
+};
+
+/** A path as `{ path }` from the top folder, or `{ why }` when it leaves the copy: an
+    absolute one inside the scratch copy, or one relative to the run folder. */
+const topPathOf = (raw, { scratch, runPrefix }) => {
+	const path = slashed(fromUrl(raw));
+	if (!isAbsolutePath(path)) return within(posix.join(runPrefix, path), raw);
+	const inside = insideScratch(path, scratch);
+	return inside === undefined
+		? { why: `absolute path outside the scratch copy: ${path}` }
+		: within(inside, raw);
+};
+
+/** `{ path }` for a joined path inside the top folder, else `{ why }`. */
+const within = (joined, given) => {
+	const path = posix.normalize(joined).replace(/\/$/, "");
+	return path === ".." || path.startsWith("../")
+		? { why: `path escapes the repository: ${given}` }
+		: { path };
+};
+
+/** The folder `spec` is read from: the importing file's the message names (or its
+    require stack), else the spec file's (the record's classname, from the run folder). */
+const importerDir = (error, record, place) => {
+	const from = error.from ?? requireStackOf(record.detail);
+	const file =
+		from === undefined
+			? { path: posix.join(place.runPrefix, record.classname) }
+			: topPathOf(from.trim(), place);
+	return file.why ? file : { path: posix.dirname(file.path) };
+};
+
+/** The path `spec` names from the top folder, its `?query` and `#hash` dropped, or
+    `{ why }`. */
+const targetOf = (spec, dir, place) => {
+	const clean = spec.replace(/[?#].*$/, "");
+	const path = slashed(fromUrl(clean));
+	if (isAbsolutePath(path)) return topPathOf(path, place);
+	return within(posix.join(dir, path), clean);
+};
+
+// A specifier's own code extension and the ones a resolver swaps it for (TypeScript's
+// ESM style: `./cart.js` names `cart.ts`); another code extension names its file exactly.
+const SWAPS = {
+	js: ["js", "ts", "tsx", "jsx"],
+	mjs: ["mjs", "mts"],
+	cjs: ["cjs", "cts"],
+	jsx: ["jsx", "tsx"],
+};
+// Extensions that name a file exactly and are never swapped or extended.
+const EXACT = new Set([
+	...JS_CODE_EXTS,
+	...["json", "css", "scss", "sass", "less", "styl", "html", "svg", "wasm"],
+	...["node", "vue", "svelte", "astro", "txt", "md", "yaml", "yml"],
+	...["graphql", "gql", "png", "jpg", "jpeg", "gif", "webp"],
+]);
+const NO_EXTENSION = [
+	"",
+	...JS_CODE_EXTS.map((ext) => `.${ext}`),
+	...JS_CODE_EXTS.map((ext) => `/index.${ext}`),
+];
+
+/** The files a specifier's path can name. A name with no extension it knows
+    (`cart`, `cart.page`) gets every code extension, then a folder's index file. */
+const candidatesOf = (path) => {
+	const ext = extOf(path);
+	if (Object.hasOwn(SWAPS, ext)) {
+		const stem = path.slice(0, -ext.length);
+		return SWAPS[ext].map((swap) => `${stem}${swap}`);
+	}
+	if (EXACT.has(ext)) return [path];
+	return NO_EXTENSION.map((suffix) => `${path}${suffix}`);
+};
+
+/** A missing module at `path`: red when a candidate is a file the slice adds and none
+    exists at the base. */
+const judgeModule = (path, { files }) => {
+	const candidates = candidatesOf(path);
+	const atBase = candidates.find((file) => files.base.has(file));
+	if (atBase) return { red: false, why: `exists at the base: ${atBase}` };
+	const added = candidates.find((file) => files.commit.has(file));
+	return added
+		? { red: true, why: `the slice adds ${added}` }
+		: { red: false, why: `not a file the slice adds: ${path}` };
+};
+
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** A missing export `name` of the module at `path`: red when the module's file exists at
+    both revisions and `name` is a word in it at the commit only. */
+const judgeExport = (path, name, { files, trees }) => {
+	const file = candidatesOf(path).find(
+		(candidate) => files.base.has(candidate) && files.commit.has(candidate),
+	);
+	const notAdded = {
+		red: false,
+		why: `${name} is not a name the slice adds to ${file ?? path}`,
+	};
+	if (!file) return notAdded;
+	const word = new RegExp(`(?<![\\w$])${escapeRegExp(name)}(?![\\w$])`);
+	if (word.test(trees.textAt(trees.base, file))) return notAdded;
+	return word.test(trees.textAt(trees.commit, file))
+		? { red: true, why: `the slice adds ${name} in ${file}` }
+		: notAdded;
+};
+
+/** One load record's `{ red, why }`. */
+const judgeLoad = (text, record, context) => {
+	const error = errorOf(text);
+	if (!error) return { red: false, why: NOT_IMPORT };
+	if (error.package || isBare(error.spec))
+		return { red: false, why: bareWhy(error.spec) };
+	const dir = importerDir(error, record, context);
+	if (dir.why) return { red: false, why: dir.why };
+	const target = targetOf(error.spec, dir.path, context);
+	if (target.why) return { red: false, why: target.why };
+	return error.name === undefined
+		? judgeModule(target.path, context)
+		: judgeExport(target.path, error.name, context);
+};
+
+/** A report's file-level load records: failed records named after their file. */
+export const jsLoadRecords = (records) =>
+	records.filter((r) => r.failed && r.classname === r.name);
+
+/** Each load record judged alone: `{ red, redFiles, lines }` — `red` when there is one
+    and every one is the slice's import red, `redFiles` the red records' files (as the
+    report names them), one `load-error: <file>: <error> (<why>)` line per record (its
+    file from the top folder). `trees` holds `baseFiles`, `commitFiles`, `base`, `commit`
+    and `textAt(rev, path)` (import-red.mjs's); `scratch` is the copy's real path and
+    `runPrefix` the run folder's place in it. */
+export const judgeJsLoads = (loads, { trees, scratch, runPrefix }) => {
+	const context = {
+		trees,
+		scratch,
+		runPrefix,
+		files: {
+			base: new Set(trees.baseFiles),
+			commit: new Set(trees.commitFiles),
+		},
+	};
+	const judged = loads.map((record) => {
+		const text = (record.failure ?? "").replace(/\r$/, "").trim();
+		const { red, why } = judgeLoad(text, record, context);
+		const file = posix.join(runPrefix, record.classname);
+		return {
+			red,
+			file: record.classname,
+			line: `load-error: ${file}: ${text} (${why})`,
+		};
+	});
+	return {
+		red: judged.length > 0 && judged.every(({ red }) => red),
+		redFiles: new Set(judged.filter(({ red }) => red).map(({ file }) => file)),
+		lines: [...new Set(judged.map(({ line }) => line))],
+	};
+};

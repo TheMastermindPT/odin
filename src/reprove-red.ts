@@ -1,0 +1,356 @@
+// reprove-red.ts — `odin reprove-red --commit <rev> [--base <rev>] [--test <path>::<name>]...
+// [--link <path>]... [--env <NAME>=<value>]... [--timeout <seconds>] [--in <folder>]
+// [--repeat <n>] [--expect red|green] -- <executable> [args...]`:
+// reprove-red.mjs's re-proof in-process, as a judging command. The flags are the helper's
+// own (its parser reads them), so a `data.reprove` line of `odin preflight` runs unchanged.
+//
+// The verdict reads the same result object the helper's CLI text is printed from
+// (runReproveRed):
+//   - a red run (`red` or `red (import)`) with every named test `failed` or
+//     `failed-import`, or naming none -> acceptable, exit 0;
+//   - a named test `passed`, `skipped`, `mixed`, `not-found`, `failed-to-load` or
+//     `flaky`, or a `green`, `no-tests` or `flaky` run -> changes-required, exit 1; a
+//     flaky one (`--repeat`: red in some runs only) is never proven, its summary
+//     `flaky red: <test> red in k/n runs`;
+//   - a `red (import)` run that left named tests `unavailable` (pytest stopped collecting,
+//     or Playwright stopped on a spec's import red before any test)
+//     -> uncertain, exit 0, never proven: `data.rerun` holds a ready call per
+//     unavailable test, to re-prove it separately;
+//   - a broken call (bad arguments, an unknown revision, a timeout, ...), a `result:
+//     broken: <why>` run (an import leak, a missing import record, pytest's exit 2/4 that
+//     is not the slice's import, ...) or a `red` run whose promised report is unreadable
+//     (its named tests `unavailable`) -> verdict broken, data null, exit 2, the helper's
+//     lines in `diagnostics`.
+// A Python child process whose import record is incomplete (`childRecordsIncomplete`,
+// odin#22: it exited without atexit, so its module list is partial) turns a run that
+// would be acceptable into uncertain, exit 0, its `diagnostic:` line in `diagnostics`.
+// The order broken > changes-required > uncertain > acceptable holds, so a worse verdict
+// is never softened; under `--repeat` any run's child record counts.
+// Under `--expect green` (a refactor pin, `Expected red: none — refactor pin`) the
+// verdict is reprove-pin.mjs's instead, the one the helper prints as its `pin:` line:
+// every named test passed at the base -> acceptable, exit 0; any other bucket, or a
+// whole run that is not green -> changes-required, exit 1, its summary saying why per
+// bucket; `unavailable` under a `red (import)` run -> uncertain, exit 0, `data.rerun`
+// calls carrying `--expect green`; a broken run -> broken. `data.expect` echoes an
+// `--expect` given, and is absent without one.
+// Intended differences from the helper's CLI, which exits 0 for every run it reports and
+// 2 only for a broken call: here a green or no-tests run is exit 1, and a broken run or
+// an unreadable report under a red run is exit 2. The caller's folder is the canonical
+// one every odin command runs in (cli.ts), so a caller in a junction to the repository
+// runs as if inside it. Each judged run is appended to `<git-dir>/odin/verdicts.jsonl`
+// (verdict-log.ts recordRun; a usage error is not).
+
+import { pinVerdict } from "../skills/_shared/reprove-pin.mjs";
+import {
+	type Bucket,
+	formatReproveRed,
+	type ReproveResult,
+	ReproveUsageError,
+	runReproveRed,
+} from "../skills/_shared/reprove-red.mjs";
+import { shellLine } from "../skills/_shared/shell-word.mjs";
+import {
+	type Command,
+	type CommandResult,
+	schema,
+	UsageError,
+} from "./contract.ts";
+import { recordRun } from "./verdict-log.ts";
+
+const USAGE =
+	"odin reprove-red --commit <rev> [--base <rev>] [--test <path>::<name>]... [--link <path>]... [--env <NAME>=<value>]... [--timeout <seconds>] [--in <folder>] [--repeat <n>] [--expect red|green] -- <executable> [args...]";
+
+/** What a named test's bucket says about the slice's red. */
+const BUCKETS = {
+	failed: "red",
+	"failed-import": "red",
+	passed: "not-red",
+	skipped: "not-red",
+	mixed: "not-red",
+	"failed-to-load": "not-red",
+	"not-found": "not-red",
+	unavailable: "unavailable",
+	flaky: "not-red",
+} as const satisfies Record<Bucket, "red" | "not-red" | "unavailable">;
+
+/** One run's outcomes; a `--repeat` above 1 may also be `flaky`. */
+const RUN_OUTCOMES = ["red", "red (import)", "green", "no-tests"] as const;
+const OUTCOMES = [...RUN_OUTCOMES, "flaky"] as const;
+const NOT_RED_RUNS: ReadonlySet<ReproveResult["outcome"]> = new Set([
+	"green",
+	"no-tests",
+	"flaky",
+]);
+
+type Judgement =
+	| {
+			readonly verdict: "acceptable" | "changes-required" | "uncertain";
+			readonly exitCode: 0 | 1;
+	  }
+	| { readonly broken: string };
+
+const ACCEPTABLE = { verdict: "acceptable", exitCode: 0 } as const;
+const CHANGES = { verdict: "changes-required", exitCode: 1 } as const;
+const UNCERTAIN = { verdict: "uncertain", exitCode: 0 } as const;
+
+const VERDICTS = {
+	acceptable: ACCEPTABLE,
+	"changes-required": CHANGES,
+	uncertain: UNCERTAIN,
+} as const;
+
+/** True for a refactor pin's re-proof (`--expect green`). */
+const isPin = (result: ReproveResult): boolean =>
+	result.call.expect === "green";
+
+type Summed = Judgement & { readonly summary?: string };
+
+/** A refactor pin's verdict and its summary (reprove-pin.mjs, as the helper's `pin:`
+    line says it). */
+const judgePin = (result: ReproveResult): Summed => {
+	const pin = pinVerdict(result);
+	if ("broken" in pin) return pin;
+	return {
+		...VERDICTS[pin.verdict],
+		summary: `reprove-pin ${pin.verdict} at ${result.commit.slice(0, 12)}: ${pin.reason}`,
+	};
+};
+
+/** The verdict on one red re-proof (see the header). */
+const judge = (result: ReproveResult): Judgement => {
+	if (result.outcome === "broken")
+		return { broken: `run broken: ${result.broken}` };
+	if (NOT_RED_RUNS.has(result.outcome)) return CHANGES;
+	const kinds = new Set(result.tests.map(({ bucket }) => BUCKETS[bucket]));
+	if (kinds.has("not-red")) return CHANGES;
+	if (!kinds.has("unavailable"))
+		return result.childRecordsIncomplete ? UNCERTAIN : ACCEPTABLE;
+	if (result.outcome === "red (import)") return UNCERTAIN;
+	return {
+		broken: `report ${result.report}: named tests unavailable in a red run`,
+	};
+};
+
+/** The call that re-proves the named test `id` alone: this call's revisions (as full
+    SHAs), links, timeout, run folder and command, ready to append to `odin reprove-red`
+    in a POSIX shell (quoted by shell-word.mjs). */
+const rerunCall = (result: ReproveResult, id: string): string => {
+	const { call } = result;
+	const repeat = call.repeat ?? 1;
+	const words = [
+		// First, so they stay ahead of `--`.
+		...(isPin(result) ? ["--expect", "green"] : []),
+		...(repeat > 1 ? ["--repeat", String(repeat)] : []),
+		"--commit",
+		result.commit,
+		...(call.base === undefined ? [] : ["--base", result.base]),
+		"--test",
+		id,
+		...call.links.flatMap((link) => ["--link", link]),
+		...call.env.flatMap((pair) => ["--env", pair]),
+		"--timeout",
+		String(call.timeout),
+		...(call.in === undefined ? [] : ["--in", call.in]),
+		"--",
+		...call.command,
+	];
+	return shellLine(words);
+};
+
+const DIAGNOSTIC = "diagnostic: ";
+const LOAD_ERROR = "load-error: ";
+
+const withoutPrefix = (line: string, prefix: string): string =>
+	line.startsWith(prefix) ? line.slice(prefix.length) : line;
+
+/** A `--repeat` above 1's data: each run, and the time they took. */
+const repeatsOf = ({ repeats, durationMs }: ReproveResult) =>
+	repeats === undefined
+		? {}
+		: {
+				repeats: repeats.map((run) => ({
+					repeat: run.repeat,
+					outcome: run.outcome,
+					exit: run.exit,
+					log: run.log,
+					report: run.report ?? null,
+					duration_ms: run.durationMs,
+				})),
+				duration_ms: durationMs,
+			};
+
+/** The `data` of an ok envelope. */
+const dataOf = (result: ReproveResult) => ({
+	outcome: result.outcome,
+	commit: result.commit,
+	base: result.base,
+	args: [...result.args],
+	runner: [...(result.runner ?? [])],
+	exit: result.exit ?? null,
+	log: result.log ?? null,
+	report: result.report ?? null,
+	copied: result.header.filter((line) => !line.startsWith(DIAGNOSTIC)),
+	tests: result.tests.map(({ id, bucket, reason, runs }) => ({
+		id,
+		bucket,
+		reason: reason ?? null,
+		...(runs === undefined ? {} : { runs: [...runs] }),
+	})),
+	load_errors: result.loadErrors.map((line) => withoutPrefix(line, LOAD_ERROR)),
+	rerun: result.tests
+		.filter(({ bucket }) => bucket === "unavailable")
+		.map(({ id }) => rerunCall(result, id)),
+	...repeatsOf(result),
+	// Only when `--expect` is given, so a call without it has the data it had before.
+	...(result.call.expect === undefined ? {} : { expect: result.call.expect }),
+});
+
+/** The run's `diagnostic:` lines: the copy plan's, then the run's. */
+const diagnosticsOf = (result: ReproveResult): string[] =>
+	[...result.header, ...result.diagnostics]
+		.filter((line) => line.startsWith(DIAGNOSTIC))
+		.map((line) => withoutPrefix(line, DIAGNOSTIC));
+
+/** Why a `flaky` re-proof is not proven: each flaky test's red runs, else the whole
+    run's. */
+const flakySummary = (result: ReproveResult): string => {
+	const flaky = result.tests.flatMap(({ id, bucket, runs = [] }) => {
+		if (bucket !== "flaky") return [];
+		const red = runs.filter((run) => BUCKETS[run] === "red").length;
+		return [`${id} red in ${red}/${runs.length} runs`];
+	});
+	if (flaky.length > 0) return `flaky red: ${flaky.join("; ")}`;
+	const runs = result.repeats ?? [];
+	const red = runs.filter(({ outcome }) => outcome.startsWith("red")).length;
+	return `flaky red: the whole run red in ${red}/${runs.length} runs`;
+};
+
+const summaryOf = (result: ReproveResult): string => {
+	if (result.outcome === "flaky") return flakySummary(result);
+	const counts = new Map<Bucket, number>();
+	for (const { bucket } of result.tests)
+		counts.set(bucket, (counts.get(bucket) ?? 0) + 1);
+	const named = [...counts].map(([bucket, n]) => `${n} ${bucket}`).join(", ");
+	const child = result.childRecordsIncomplete
+		? "; child import record incomplete"
+		: "";
+	return `reprove-red ${result.outcome} at ${result.commit.slice(0, 12)}: ${named || "no named test"}${child}`;
+};
+
+/** The helper's result, a call its parser rejects thrown as a UsageError. */
+const reproveOf = (args: readonly string[], cwd: string): ReproveResult => {
+	try {
+		return runReproveRed({ args, cwd });
+	} catch (error) {
+		if (error instanceof ReproveUsageError) throw new UsageError(error.message);
+		throw error;
+	}
+};
+
+const BUCKET = schema.oneOfValues(Object.keys(BUCKETS));
+// `runs` only under a `--repeat` above 1, so one run's data is what it was before.
+const TEST = schema.object(
+	{
+		id: schema.string(),
+		bucket: BUCKET,
+		reason: schema.oneOf(schema.string(), schema.null()),
+		runs: schema.array(BUCKET),
+	},
+	["id", "bucket", "reason"],
+);
+const LIST = schema.array(schema.string());
+const OR_NULL = (of: ReturnType<typeof schema.string>) =>
+	schema.oneOf(of, schema.null());
+
+const REPEAT = schema.object({
+	repeat: schema.integer(),
+	outcome: schema.oneOfValues(RUN_OUTCOMES),
+	exit: schema.integer(),
+	log: schema.string(),
+	report: OR_NULL(schema.string()),
+	duration_ms: schema.integer(),
+});
+
+const DATA_PROPERTIES = {
+	outcome: schema.oneOfValues(OUTCOMES),
+	commit: schema.string(),
+	base: schema.string(),
+	args: LIST,
+	runner: LIST,
+	exit: OR_NULL(schema.integer()),
+	log: OR_NULL(schema.string()),
+	report: OR_NULL(schema.string()),
+	copied: LIST,
+	tests: schema.array(TEST),
+	load_errors: LIST,
+	rerun: LIST,
+	repeats: schema.array(REPEAT),
+	duration_ms: schema.integer(),
+	expect: schema.oneOfValues(["red", "green"]),
+};
+// `repeats` and `duration_ms` only under a `--repeat` above 1, `expect` only when given.
+const OPTIONAL = new Set(["repeats", "duration_ms", "expect"]);
+const DATA_SCHEMA = schema.object(
+	DATA_PROPERTIES,
+	Object.keys(DATA_PROPERTIES).filter((name) => !OPTIONAL.has(name)),
+);
+
+export const reproveRedCommand: Command = {
+	name: "reprove-red",
+	summary:
+		"Re-prove a slice's red: run its tests on the base in a scratch copy and judge the result.",
+	usage: USAGE,
+	judges: true,
+	dataSchema: DATA_SCHEMA,
+	run: (args, { cwd }): CommandResult =>
+		recordRun({ cwd, place: placeOf(args), usage: USAGE }, () => {
+			const result = reproveOf(args, cwd);
+			return {
+				result: resultOf(result),
+				facts: { base: result.base, candidate: result.commit },
+			};
+		}),
+};
+
+/** The value of the helper's option `name` (before `--`), or undefined. */
+const optionOf = (
+	args: readonly string[],
+	name: string,
+): string | undefined => {
+	const end = args.indexOf("--");
+	const own = end === -1 ? args : args.slice(0, end);
+	const at = own.lastIndexOf(name);
+	return at === -1 ? undefined : own[at + 1];
+};
+
+/** What a re-proof call is about, for the verdict log (verdict-log.ts). */
+const placeOf = (args: readonly string[]) => {
+	const expect = optionOf(args, "--expect");
+	return {
+		command: "reprove-red",
+		slice: null,
+		base: optionOf(args, "--base") ?? null,
+		candidate: optionOf(args, "--commit") ?? "",
+		expect: expect === "red" || expect === "green" ? expect : null,
+	} as const;
+};
+
+/** The envelope result of one re-proof (see the header). */
+const resultOf = (result: ReproveResult): CommandResult => {
+	const judgement: Summed = isPin(result) ? judgePin(result) : judge(result);
+	if ("broken" in judgement)
+		return {
+			status: "broken",
+			summary: judgement.broken,
+			diagnostics: formatReproveRed(result).trimEnd().split("\n"),
+		};
+	const { verdict, exitCode, summary = summaryOf(result) } = judgement;
+	return {
+		status: "ok",
+		verdict,
+		exitCode,
+		summary,
+		data: dataOf(result),
+		diagnostics: diagnosticsOf(result),
+	};
+};
