@@ -231,6 +231,26 @@ describe("odin lessons check: case 10, the note and the budget", () => {
 	);
 
 	it(
+		"a forgotten close is no note, even when a later block closes (G2)",
+		() => {
+			const r = repoWith({
+				...lessonFiles(LESSON("a")),
+				"src/handlers/AGENTS.md": `${OPEN}\n<!-- odin-lesson: a -->\nx\n${OPEN}\ny\n</important>\n`,
+			});
+			const { exitCode, env } = lessons(r.dir, "check");
+			expect(exitCode).toBe(1);
+			expect(env.verdict).toBe("changes-required");
+			expect(diagnostics(env)).toContain(
+				"lesson a: no <!-- odin-lesson: a --> note inside a closed <important if> block in src/handlers/AGENTS.md",
+			);
+			expect(env.data.guidance).toEqual([
+				{ path: "src/handlers/AGENTS.md", lines: 3, over_budget: false },
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"a subfolder guide over 100 non-conditional lines is uncertain and reported",
 		() => {
 			const long = Array.from({ length: 101 }, (_, i) => `line ${i}`).join(

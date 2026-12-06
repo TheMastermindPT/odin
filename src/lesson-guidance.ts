@@ -7,7 +7,9 @@
 //   - A note is the marker `<!-- odin-lesson: <id> -->` inside a CLOSED
 //     `<important if="...">` ... `</important>` block, each tag alone on its line. A
 //     marker outside every block, inside a block never closed, or inside a code fence
-//     does not count.
+//     does not count. An open tag while a block is open ends that block as unclosed
+//     and opens a fresh one, so a later close closes the fresh block; a close tag
+//     outside every block is one normal line.
 //   - The budget (skills/annotate/SKILL.md, Step 5) counts the non-blank lines outside
 //     closed blocks; the tags themselves never count, and an unclosed block counts as
 //     normal lines, its open tag included. Code fences are found by fences.mjs (the
@@ -107,9 +109,8 @@ const count = (walk: Walk, line: Line): void => {
 	}
 };
 
-/** True when `line` opens a block: an open tag outside a fence, none open. */
-const opens = (walk: Walk, line: Line): boolean =>
-	!line.fenced && walk.block === null && OPEN.test(line.text);
+/** True when `line` opens a block: an open tag outside a fence. */
+const opens = (line: Line): boolean => !line.fenced && OPEN.test(line.text);
 
 /** True when `line` closes the open block: the close tag outside a fence. */
 const closes = (walk: Walk, line: Line): boolean =>
@@ -121,8 +122,21 @@ const closeBlock = (walk: Walk): void => {
 	walk.block = null;
 };
 
+/** Ends the open block, if any, as unclosed: its lines join the budget, its markers
+    are dropped. */
+const abandonBlock = (walk: Walk): void => {
+	walk.lines += walk.block?.count ?? 0;
+	walk.block = null;
+};
+
+/** Opens a fresh block; a block still open is ended as unclosed first. */
+const openBlock = (walk: Walk): void => {
+	abandonBlock(walk);
+	walk.block = { count: 1, markers: [] };
+};
+
 const step = (walk: Walk, line: Line): void => {
-	if (opens(walk, line)) walk.block = { count: 1, markers: [] };
+	if (opens(line)) openBlock(walk);
 	else if (closes(walk, line)) closeBlock(walk);
 	else count(walk, line);
 };
@@ -135,6 +149,6 @@ export const scanGuidance = (text: GuidanceText): GuidanceScan => {
 	text.split("\n").forEach((raw, i) => {
 		step(walk, { text: raw.trim(), fenced: fenced.has(i) });
 	});
-	const unclosed = walk.block?.count ?? 0;
-	return { notes: walk.notes, lines: walk.lines + unclosed };
+	abandonBlock(walk);
+	return { notes: walk.notes, lines: walk.lines };
 };

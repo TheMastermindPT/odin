@@ -136,6 +136,44 @@ describe("scanGuidance: fences as fences.mjs reads them (G1)", () => {
 	});
 });
 
+describe("scanGuidance: block structure (G2)", () => {
+	const F = "```";
+	it.each([
+		["one closed block", [OPEN, MARK, CLOSE], ["no-fs"], 0],
+		["a block unclosed at the end of the file", [OPEN, MARK, "x"], [], 3],
+		[
+			"a second open tag ends the first block unclosed: its lines count, its marker does not",
+			[OPEN, MARK, "x", OPEN, "y", CLOSE],
+			[],
+			3,
+		],
+		[
+			"the later close closes the SECOND block, so a marker there is a note",
+			[OPEN, "x", OPEN, MARK, CLOSE],
+			["no-fs"],
+			2,
+		],
+		[
+			"a nested open tag: the outer block is unclosed, the extra close a stray line",
+			[OPEN, MARK, OPEN, "y", CLOSE, CLOSE],
+			[],
+			3,
+		],
+		["a stray close outside any block is one normal line", ["a", CLOSE], [], 2],
+		["fenced tags outside a block are text", [F, OPEN, MARK, CLOSE, F], [], 5],
+		[
+			"a fenced close inside an open block does not close it",
+			[OPEN, MARK, F, CLOSE, F, CLOSE],
+			["no-fs"],
+			0,
+		],
+	])("%s", (_, parts, notes, count) => {
+		const scan = scanGuidance(lines(...parts));
+		expect([...scan.notes]).toEqual(notes);
+		expect(scan.lines).toBe(count);
+	});
+});
+
 describe("readGuidance: path safety", () => {
 	const made: string[] = [];
 	afterEach(() => {
