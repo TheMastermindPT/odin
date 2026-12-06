@@ -205,6 +205,16 @@ describe("odin ratchet rule entries: one ast-grep process, by file, read-only", 
 			])
 				expect(args).not.toContain(flag);
 			expect(args).toContain("--json=compact");
+			const joined = args.join(" ");
+			for (const kind of [
+				"hidden",
+				"dot",
+				"exclude",
+				"global",
+				"parent",
+				"vcs",
+			])
+				expect(joined).toContain(`--no-ignore ${kind}`);
 		},
 		TIMEOUT,
 	);

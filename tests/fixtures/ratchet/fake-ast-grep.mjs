@@ -7,8 +7,10 @@
 //       (JSON). For each file of the rule's `files` (a `[c]` class read as c) and not in
 //       its `ignores`, it counts every match of `rule.pattern` read literally, `$NAME`
 //       standing for any text without `)`, line by line. Like ast-grep 0.44.0 it skips
-//       a line right after one holding `ast-grep-ignore`. Prints one JSON array, ast-grep's
-//       `--json=compact` shape, `file` with the platform's separator; exit 0.
+//       a line right after one holding `ast-grep-ignore`. Like ast-grep it skips a file
+//       under a dot folder, or a dotfile, unless given `--no-ignore hidden`. Prints one
+//       JSON array, ast-grep's `--json=compact` shape, `file` with the platform's
+//       separator; exit 0.
 //   test ...                   prints FAKE_SG_TEST_STDOUT and exits FAKE_SG_TEST_EXIT
 //       (default 0).
 // FAKE_SG_STDOUT, when set, answers any call with that text and exit FAKE_SG_EXIT.
@@ -93,12 +95,17 @@ const textOf = (file) => {
 	}
 };
 
+const seesHidden = args.join(" ").includes("--no-ignore hidden");
+/** True when ast-grep would skip `file` as hidden: a part of it starts with a dot. */
+const hidden = (file) =>
+	!seesHidden && file.split("/").some((part) => part.startsWith("."));
+
 const hits = [];
 for (const rule of rules) {
 	const ignores = new Set((rule.ignores ?? []).map(literal));
 	const re = matcher(rule.rule.pattern);
 	for (const file of (rule.files ?? []).map(literal)) {
-		const text = ignores.has(file) ? null : textOf(file);
+		const text = ignores.has(file) || hidden(file) ? null : textOf(file);
 		if (text === null) continue;
 		const lines = text.split("\n");
 		lines.forEach((line, i) => {

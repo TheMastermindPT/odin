@@ -248,6 +248,29 @@ describe("a blob ast-grep would skip is unsure, never counted clean (F3)", () =>
 	);
 });
 
+describe("hidden paths are counted (F9)", () => {
+	it(
+		"a file under a dot folder is exported flat, so ast-grep never sees it as hidden",
+		() => {
+			const { calls } = useFakeAstGrep();
+			const r = treeRepo({
+				".storybook/a.ts": "evil(1)\n",
+				".github/x/b.ts": "evil(2)\n",
+			});
+			const { env } = ratchet(r.dir);
+			expect(rowOf(env, "no-evil")).toMatchObject({
+				count: 2,
+				where: [".github/x/b.ts:1", ".storybook/a.ts:1"],
+			});
+			expect(Object.keys(calls()[0]?.files ?? {}).sort()).toEqual([
+				"f0.ts",
+				"f1.ts",
+			]);
+		},
+		TIMEOUT,
+	);
+});
+
 describe("a dotfile is no language's file (F7)", () => {
 	it(
 		"a file named .ts or dir/.py is not TypeScript or Python: not exported, not counted",
