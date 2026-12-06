@@ -5,9 +5,12 @@
 //
 // Importable: isLine, isDate, isSource. Pure, no Node built-ins.
 
-/** True for one non-empty line with no control character (a tab or line end included). */
+/** True for one non-empty line with no control character (a tab or line end included)
+    and no Unicode line or paragraph separator (U+2028, U+2029), which also end a line. */
 export const isLine = (value) =>
-	typeof value === "string" && value.trim() !== "" && !/\p{Cc}/u.test(value);
+	typeof value === "string" &&
+	value.trim() !== "" &&
+	!/[\p{Cc}\u2028\u2029]/u.test(value);
 
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 

@@ -12,6 +12,11 @@ describe("header fields", () => {
 			expect(isLine(value), JSON.stringify(value)).toBe(false);
 	});
 
+	it("isLine: the Unicode line and paragraph separators break a line too (G14)", () => {
+		for (const value of ["a\u2028b", "a\u2029b"])
+			expect(isLine(value), JSON.stringify(value)).toBe(false);
+	});
+
 	it("isDate: a real calendar date written YYYY-MM-DD", () => {
 		expect(isDate("2024-02-29")).toBe(true);
 		for (const value of [
