@@ -109,6 +109,11 @@ describe("parseLessonFile: case 9, a malformed lesson is refused", () => {
 			"created must be a date (YYYY-MM-DD)",
 		],
 		["an unknown field", { owner: "me" }, 'unknown field "owner"'],
+		[
+			"a __proto__ field (G13)",
+			{ ["__proto__"]: "x" },
+			'unknown field "__proto__"',
+		],
 		["a missing rule", { rule: undefined }, "missing field rule"],
 		["an empty why", { why: '""' }, "why must be one non-empty line"],
 		[

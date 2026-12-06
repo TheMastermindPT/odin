@@ -90,6 +90,13 @@ describe("parseFrontmatterStrict", () => {
 		});
 	});
 
+	it("reads __proto__ as an ordinary field, so a caller can refuse it (G13)", () => {
+		const { fm } = parseFrontmatterStrict("---\n__proto__: x\nid: a\n---\n");
+		expect(Object.keys(fm)).toEqual(["__proto__", "id"]);
+		expect(Object.hasOwn(fm, "__proto__")).toBe(true);
+		expect(Object.getPrototypeOf(fm)).toBeNull();
+	});
+
 	it.each([
 		[
 			"no frontmatter",

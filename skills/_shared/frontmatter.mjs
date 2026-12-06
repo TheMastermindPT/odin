@@ -54,10 +54,12 @@ const unclosedQuote = (value) =>
 const NO_OPEN = "no frontmatter: the file must start with a --- line";
 const NO_CLOSE = "frontmatter is not closed by a --- line";
 
-/** The fields of the strict block's `lines` (the first is the opening line's rest). */
+/** The fields of the strict block's `lines` (the first is the opening line's rest),
+    in an object with no prototype, so `__proto__:` is an ordinary field its caller
+    can refuse. */
 const strictFields = (lines) => {
 	if (lines[0].replace(/\r$/, "") !== "") fail(NO_OPEN);
-	const fm = {};
+	const fm = Object.create(null);
 	lines.slice(1).forEach((line, i) => {
 		if (line.trim() === "") return;
 		const field = fieldOf(line);
