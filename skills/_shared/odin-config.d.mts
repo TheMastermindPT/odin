@@ -147,6 +147,9 @@ export declare const isGlob: (match: unknown) => boolean;
 export declare const isRootRelative: (path: string) => boolean;
 /** True for `.` (the root) or a root-relative folder path. */
 export declare const isFolder: (root: unknown) => root is string;
+/** True for a ratchet id: letters, digits, ., _ and -, at most 64, led by a letter or
+    digit. */
+export declare const isRatchetId: (value: unknown) => value is string;
 /** True when a `secrets.allow` entry accepts a `ruleId` finding in `path`; an unchecked
     id is never allowed. Shared by `odin scan` and the `odin cross` pre-send gate. */
 export declare const allowsFinding: (

@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	isFolder,
+	isRatchetId,
 	isRootRelative,
 	loadOdinConfig,
 	matchesGlob,
@@ -1039,5 +1040,14 @@ describe("isRootRelative / isFolder (shared with odin lessons)", () => {
 		expect(isFolder("src/x")).toBe(true);
 		for (const value of ["../x", "", 7, null])
 			expect(isFolder(value), JSON.stringify(value)).toBe(false);
+	});
+});
+
+describe("isRatchetId (shared with odin lessons)", () => {
+	it("a short name: letters, digits, ., _ and -, at most 64, led by a letter or digit", () => {
+		for (const id of ["a", "no-fs.in_handlers", "9x", "a".repeat(64)])
+			expect(isRatchetId(id), id).toBe(true);
+		for (const id of ["", "-a", ".a", "a b", "a/b", "a".repeat(65), 7])
+			expect(isRatchetId(id), JSON.stringify(id)).toBe(false);
 	});
 });

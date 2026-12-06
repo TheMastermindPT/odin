@@ -51,9 +51,10 @@
 // `maturity` is prototype, standard (the default) or production (see maturityOf below).
 //
 // Importable: CONFIG_PATH, CROSS_DRIVERS, CROSS_EFFORTS, OdinConfigError, parseOdinConfig,
-// loadOdinConfig, matchesGlob, isGlob, isRootRelative, isFolder, allowsFinding, and the
-// vocabularies src/config-schema.ts builds the config's JSON Schema from: RUNNER_NAMES,
-// GUIDANCE_MODES, RATCHET_DIRECTIONS, MATURITY_LEVELS and every *_KEYS list.
+// loadOdinConfig, matchesGlob, isGlob, isRootRelative, isFolder, isRatchetId,
+// allowsFinding, and the vocabularies src/config-schema.ts builds the config's JSON
+// Schema from: RUNNER_NAMES, GUIDANCE_MODES, RATCHET_DIRECTIONS, MATURITY_LEVELS and
+// every *_KEYS list.
 
 import { lstatSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -439,6 +440,11 @@ export const RATCHET_KEYS = ["id", "pattern", "paths", "direction"];
 export const RATCHET_DIRECTIONS = ["down"];
 const RATCHET_EXAMPLE = ` — example: ${JSON.stringify({ id: "todo-count", pattern: "TODO", paths: ["src/**"] })}`;
 const RATCHET_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+/** True for a ratchet id: a short name (letters, digits, ., _ and -, at most 64,
+    starting with a letter or digit). A lesson id and its graduated_to use it too. */
+export const isRatchetId = (value) =>
+	typeof value === "string" && RATCHET_ID.test(value);
 const REGEX_PREFIX = "re:";
 
 /** True when `source` compiles as a regular expression; it is never run here. */
@@ -457,7 +463,7 @@ const isPattern = (value) =>
 const RATCHET_FIELDS = [
 	[
 		"id",
-		(value) => typeof value === "string" && RATCHET_ID.test(value),
+		isRatchetId,
 		() =>
 			"must be a short name (letters, digits, ., _ and -, at most 64, starting with a letter or digit)",
 	],
