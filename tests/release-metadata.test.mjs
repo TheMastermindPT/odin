@@ -31,8 +31,11 @@ describe("release version", () => {
 			expect(plugin.version ?? version).toBe(version);
 	});
 
-	it("the newest CHANGELOG.md entry is that version", () => {
-		const first = read("CHANGELOG.md").match(/^## \[([^\]]+)\]/m);
+	// An `## [Unreleased]` section above it holds work not yet released (W4 #2 S3).
+	it("the newest released CHANGELOG.md entry is that version", () => {
+		const first = read("CHANGELOG.md").match(
+			/^## \[(?!Unreleased\])([^\]]+)\]/m,
+		);
 		expect(first?.[1]).toBe(version);
 	});
 });
