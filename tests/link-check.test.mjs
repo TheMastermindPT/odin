@@ -1,6 +1,6 @@
 // tests/link-check.test.mjs: refuseLinks (skills/_shared/link-check.mjs), the one walk
 // that refuses a link on the way to a repo-relative path: used by `odin ratchet
-// --selftest` (rule and test files) and `odin lessons` (lesson and guidance files).
+// --selftest` (rule and test files) and `odin lessons` (lesson files).
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

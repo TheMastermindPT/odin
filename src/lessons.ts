@@ -6,8 +6,9 @@
 //
 // check
 //   broken, exit 2             a malformed, unreadable or linked lesson; a link on the
-//                              way to a guidance file; a bad `.odin/config.json`; a bad
-//                              graduated_to (lesson-file.ts)
+//                              way to a guidance file that dangles, loops or leaves the
+//                              repository (one inside it is followed); a bad
+//                              `.odin/config.json`; a bad graduated_to (lesson-file.ts)
 //   changes-required, exit 1   an active lesson past its expires day; an active lesson
 //                              whose guidance file has no `<!-- odin-lesson: <id> -->`
 //                              marker inside a closed `<important if>` block, or is not

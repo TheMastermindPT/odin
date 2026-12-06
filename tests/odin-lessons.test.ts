@@ -2,8 +2,9 @@
 // Lead's verdicts). Each `.odin/lessons/<id>.md` in the working tree is read strictly
 // (lesson-file.ts). `check`, first match wins:
 //   broken (exit 2)            a malformed or unreadable lesson, a link on the way to a
-//                              lesson or a guidance file, a bad config, a bad
-//                              graduated_to
+//                              lesson, a guidance link that dangles, loops or leaves
+//                              the repository (one inside it is followed, G17), a bad
+//                              config, a bad graduated_to
 //   changes-required (exit 1)  an active lesson past expires, an active lesson with no
 //                              marker note in a closed block of its guidance file (or no
 //                              guidance file), a graduated lesson whose graduated_to
@@ -15,7 +16,15 @@
 // config. Seams: runCli in-process on temp git repositories.
 
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	afterEach,
@@ -594,32 +603,125 @@ describe("odin lessons: path safety", () => {
 		},
 		TIMEOUT,
 	);
+});
+
+describe("odin lessons check: a guidance link inside the repository is followed (G17)", () => {
+	const outside: string[] = [];
+	afterEach(() => {
+		for (const dir of outside.splice(0))
+			rmSync(dir, { recursive: true, force: true });
+	});
+
+	/** A repository whose src/handlers is a link to `target` (absolute). */
+	const handlersLinkedTo = (
+		ctx: TestContext,
+		target: (dir: string) => string,
+	) => {
+		const r = repoWith({
+			...lessonFiles(LESSON("a")),
+			"real/AGENTS.md": noteFor("a"),
+		});
+		mkdirSync(join(r.dir, "src"), { recursive: true });
+		link(ctx, target(r.dir), join(r.dir, "src", "handlers"));
+		return r;
+	};
 
 	it(
-		"a linked guidance file or guidance folder is broken",
+		"a guidance folder linked inside the repository is read, and its note found",
 		(ctx) => {
-			const file = repoWith({
+			const r = handlersLinkedTo(ctx, (dir) => join(dir, "real"));
+			const { exitCode, env } = lessons(r.dir, "check");
+			expect(exitCode).toBe(0);
+			expect(env.verdict).toBe("acceptable");
+			expect(env.data.lessons[0].problems).toEqual([]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a root AGENTS.md linked to CLAUDE.md is read, and its note found",
+		(ctx) => {
+			const r = repoWith({
+				...lessonFiles(LESSON("r", { folder: "." })),
+				"CLAUDE.md": `# Root\n${noteFor("r")}`,
+			});
+			try {
+				symlinkSync("CLAUDE.md", join(r.dir, "AGENTS.md"), "file");
+			} catch (error) {
+				const code = (error as NodeJS.ErrnoException).code;
+				if (code === "EPERM" || code === "EACCES")
+					ctx.skip(`cannot create a file symlink here (${code})`);
+				throw error;
+			}
+			const { exitCode, env } = lessons(r.dir, "check");
+			expect(exitCode).toBe(0);
+			expect(env.verdict).toBe("acceptable");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a guidance folder linked out of the repository is broken",
+		(ctx) => {
+			const away = mkdtempSync(join(tmpdir(), "odin-lessons-away-"));
+			outside.push(away);
+			writeFileSync(join(away, "AGENTS.md"), noteFor("a"));
+			const r = handlersLinkedTo(ctx, () => away);
+			const { exitCode, env } = lessons(r.dir, "check");
+			expect(exitCode).toBe(2);
+			expect(env.verdict).toBe("broken");
+			expect(env.summary).toContain(
+				"src/handlers/AGENTS.md: src/handlers is a link out of the repository",
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a dangling guidance link is broken, never a missing guidance file",
+		(ctx) => {
+			const r = handlersLinkedTo(ctx, (dir) => join(dir, "gone"));
+			const { exitCode, env } = lessons(r.dir, "check");
+			expect(exitCode).toBe(2);
+			expect(env.summary).toContain(
+				"src/handlers/AGENTS.md: src/handlers is a link to a missing target",
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a guidance link loop is broken",
+		(ctx) => {
+			const r = handlersLinkedTo(ctx, (dir) => join(dir, "loop"));
+			link(ctx, join(r.dir, "src", "handlers"), join(r.dir, "loop"));
+			const { exitCode, env } = lessons(r.dir, "check");
+			expect(exitCode).toBe(2);
+			expect(env.summary).toContain(
+				"src/handlers/AGENTS.md: src/handlers is a link loop",
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a guidance file linked to a folder inside the repository is broken",
+		(ctx) => {
+			const r = repoWith({
 				...lessonFiles(LESSON("a")),
 				"real/AGENTS.md": noteFor("a"),
 			});
-			mkdirSync(join(file.dir, "src", "handlers"), { recursive: true });
+			mkdirSync(join(r.dir, "src", "handlers"), { recursive: true });
 			link(
 				ctx,
-				join(file.dir, "real"),
-				join(file.dir, "src", "handlers", "AGENTS.md"),
+				join(r.dir, "real"),
+				join(r.dir, "src", "handlers", "AGENTS.md"),
 			);
-			expect(lessons(file.dir, "check").env.summary).toMatch(
-				/AGENTS\.md is a link, never followed/,
-			);
-			const folder = repoWith({
-				...lessonFiles(LESSON("a")),
-				"real/AGENTS.md": noteFor("a"),
-			});
-			mkdirSync(join(folder.dir, "src"), { recursive: true });
-			link(ctx, join(folder.dir, "real"), join(folder.dir, "src", "handlers"));
-			const { exitCode, env } = lessons(folder.dir, "check");
+			const { exitCode, env } = lessons(r.dir, "check");
 			expect(exitCode).toBe(2);
-			expect(env.summary).toMatch(/handlers is a link, never followed/);
+			expect(env.summary).toContain(
+				"src/handlers/AGENTS.md: cannot be read (EISDIR)",
+			);
 		},
 		TIMEOUT,
 	);

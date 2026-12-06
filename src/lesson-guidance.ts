@@ -15,15 +15,18 @@
 //     normal lines, its open tag included. Code fences are found by fences.mjs (the
 //     single owner of fence parsing); tags inside a fence are text, so a doc example
 //     opens no block.
-//   - A link on the way to a guidance file is refused (link-check.mjs); a file that is
-//     not there (ENOENT, or ENOTDIR when the folder is a file) reads as null, any other
-//     read failure throws.
+//   - A link on the way to a guidance file (the file or a folder above it) is followed
+//     when its real path stays inside the repository, as hooks/inject-guidance.mjs
+//     does, so a root AGENTS.md linked to CLAUDE.md works; a link that dangles, loops
+//     or leaves the repository throws (G17). The lessons themselves stay link-free
+//     (lesson-read.ts). A file that is not there (ENOENT, or ENOTDIR when the folder
+//     is a file) reads as null; any other read failure throws, a folder included.
 //
 // Importable: readGuidance, scanGuidance, GUIDANCE_BUDGET.
 
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { refuseLinks } from "../skills/_shared/link-check.mjs";
+import { lstatSync, readFileSync, statSync } from "node:fs";
+import { isAbsolute, join, relative } from "node:path";
+import { realPath } from "../skills/_shared/real-path.mjs";
 import { fencedIndexes } from "./markdown.ts";
 
 /** The most non-conditional lines a subfolder guidance file may hold. */
@@ -47,13 +50,59 @@ const missingOrThrow = (path: RepoPath, error: unknown): null => {
 	throw new Error(`${path}: cannot be read (${code ?? error})`);
 };
 
+/** The entry at `abs`, not followed, or undefined when it is not there (ENOTDIR: a file
+    where a folder of the path should be). */
+const entryOf = (abs: string) => {
+	try {
+		return lstatSync(abs, { throwIfNoEntry: false });
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOTDIR") return undefined;
+		throw error;
+	}
+};
+
+/** True when `rel` (from path.relative) goes above its base. */
+const leavesBase = (rel: string): boolean =>
+	isAbsolute(rel) || /^\.\.(?:[\\/]|$)/.test(rel);
+
+/** Why the link at `abs` cannot be followed: its target is missing, it loops, it cannot
+    be looked at, or its real path is out of `realRoot`; null when it ends inside. */
+const brokenLink = (realRoot: string, abs: string): string | null => {
+	try {
+		if (statSync(abs, { throwIfNoEntry: false }) === undefined)
+			return "is a link to a missing target";
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException).code;
+		return code === "ELOOP" ? "is a link loop" : `cannot be read (${code})`;
+	}
+	return leavesBase(relative(realRoot, realPath(abs)))
+		? "is a link out of the repository"
+		: null;
+};
+
+/** Throws when a link on the way from `root` to `path` (a folder or the file itself)
+    dangles, loops or leaves the repository (the containment of inject-guidance.mjs);
+    a link that ends inside the repository is followed. */
+const checkLinks = (root: Root, path: RepoPath): void => {
+	const realRoot = realPath(root);
+	const parts = path.split("/");
+	for (let i = 1; i <= parts.length; i++) {
+		const abs = join(root, ...parts.slice(0, i));
+		const entry = entryOf(abs);
+		if (entry === undefined) return;
+		const problem = entry.isSymbolicLink() ? brokenLink(realRoot, abs) : null;
+		if (problem !== null)
+			throw new Error(`${path}: ${parts.slice(0, i).join("/")} ${problem}`);
+	}
+};
+
 /** The text of the guidance file at `path`, or null when it is not there. Throws when
-    a link is on the way, or the file cannot be read. */
+    a link on the way is broken (checkLinks), or the file cannot be read. */
 export const readGuidance = (
 	root: Root,
 	path: RepoPath,
 ): GuidanceText | null => {
-	refuseLinks(root, path);
+	checkLinks(root, path);
 	try {
 		return readFileSync(join(root, ...path.split("/")), "utf-8");
 	} catch (error) {

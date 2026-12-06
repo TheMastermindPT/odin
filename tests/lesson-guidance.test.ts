@@ -182,19 +182,27 @@ describe("readGuidance: path safety", () => {
 		expect(readGuidance(dir, "src/gone/AGENTS.md")).toBeNull();
 	});
 
-	it("refuses a linked guidance folder", (ctx) => {
+	it("follows a guidance folder linked inside the root (G17)", (ctx) => {
 		const dir = root();
 		link(ctx, join(dir, "src", "real"), join(dir, "src", "alias"));
-		expect(() => readGuidance(dir, "src/alias/AGENTS.md")).toThrow(
-			/alias is a link, never followed/,
-		);
+		expect(readGuidance(dir, "src/alias/AGENTS.md")).toBe("# Real\n");
 	});
 
-	it("refuses a guidance file that is itself a link", (ctx) => {
+	it("refuses a guidance file linked to a folder: it cannot be read (G17)", (ctx) => {
 		const dir = root();
 		link(ctx, join(dir, "src", "real"), join(dir, "src", "AGENTS.md"));
 		expect(() => readGuidance(dir, "src/AGENTS.md")).toThrow(
-			/AGENTS.md is a link, never followed/,
+			"src/AGENTS.md: cannot be read (EISDIR)",
+		);
+	});
+
+	it("refuses a guidance folder linked out of the root (G17)", (ctx) => {
+		const dir = root();
+		const away = mkdtempSync(join(tmpdir(), "odin-lesson-guidance-away-"));
+		made.push(away);
+		link(ctx, away, join(dir, "src", "alias"));
+		expect(() => readGuidance(dir, "src/alias/AGENTS.md")).toThrow(
+			"src/alias/AGENTS.md: src/alias is a link out of the repository",
 		);
 	});
 
