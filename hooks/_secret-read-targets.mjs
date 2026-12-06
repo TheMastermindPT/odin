@@ -216,7 +216,7 @@ const FLAG_VALUE = /^--?[^=\s]+=(.+)$/;
 
 /** True when a word is judged only if its file exists: it holds whitespace, or it is
     a sink body's word with no directory change before it. */
-const isSpaced = (item) => SPACE.test(item.word);
+const isSpaced = (item) => SPACE.test(item.word) || (item.sink && !item.moved);
 
 /** A shell word as the guard reads it. */
 const targetWord = ({ word, moved }) => ({ word, moved });

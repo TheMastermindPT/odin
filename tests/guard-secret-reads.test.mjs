@@ -877,6 +877,51 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 		decide({ tool_name: "Bash", tool_input: { command }, cwd }, deps);
 
 	it.each([
+		[
+			"cat >> notes.md, live repro",
+			"cat >> notes.md <<'EOF'\nif player.key in x:\nEOF",
+		],
+		[
+			"cat > module.py, live repro",
+			"cat > module.py <<'EOF'\nif player.key in x:\n    pass\nEOF",
+		],
+		[
+			"cat > test_module.py, live repro",
+			"cat > test_module.py <<'EOF'\nassert player.key == 1\nEOF",
+		],
+		["tee writes a body", "tee notes.md <<'EOF'\nitem.key\nEOF"],
+		[
+			"<<- with a tab-indented marker",
+			"cat > a.md <<-'EOF'\n\tplayer.key\n\tEOF",
+		],
+		[
+			"two heredocs on one line",
+			"cat > a.md <<'A'; cat > b.md <<'B'\nplayer.key\nA\nitem.key\nB",
+		],
+		[
+			"an unquoted-marker sink body naming a missing .env",
+			"cat > a.md <<EOF\nsee .env\nEOF",
+		],
+		[
+			"a bare $ in the sink's line",
+			"EV=dir; cat >> $EV/notes.md <<'EOF'\nplayer.key\nEOF",
+		],
+		["a backslash-escaped marker", "cat > a.md <<\\EOF\n.env\nEOF"],
+		[
+			"a quoted-marker sink body holding $( is written, not run",
+			"cat > a.md <<'EOF'\n$(cat .env)\nEOF",
+		],
+		["a double-quoted marker", 'cat > a.md <<"EOF"\n.env\nEOF'],
+		["a partly quoted marker", "cat > a.md <<E'O'F\n.env\nEOF"],
+		[
+			"a sink before || is still a sink",
+			"cat > a.md <<'EOF' || true\n.env\nEOF",
+		],
+	])("no decision: %s", (_name, command) => {
+		expect(decideBash(command, empty)).toBe(null);
+	});
+
+	it.each([
 		["cat server.key", "cat server.key"],
 		[
 			"python reads .env",
@@ -919,6 +964,10 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 		expect(decideBash(command, empty)).not.toBe(null);
 	});
 
+	it("a sink body naming a secret that exists is denied", () => {
+		expect(decideBash("cat > a.md <<'EOF'\n.env\nEOF", withEnv)).not.toBe(null);
+	});
+
 	it("a cd inside a body never moves the words after it", () => {
 		const cwd = initRepo(join(base, "heredoc-allow"));
 		put(cwd, {
@@ -951,8 +1000,17 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 	});
 
 	it(
-		"through the hook: the apostrophe hole is denied",
+		"through the hook: a sink body is no decision, the apostrophe hole is denied",
 		() => {
+			expect(
+				outputOf(
+					runHook(
+						"Bash",
+						{ command: "cat >> notes.md <<'EOF'\nif player.key in x:\nEOF" },
+						{ cwd: empty },
+					),
+				),
+			).toBe(null);
 			expect(
 				decisionOf(
 					runHook("Bash", {

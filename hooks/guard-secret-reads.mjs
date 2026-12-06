@@ -25,10 +25,21 @@
 // the same JSON object; a git error reads as "not tracked"; an internal error fails
 // closed: the call is denied with a reason saying the guard broke.
 //
+// Threat model: it stops a call whose own text names a secret file that a command
+// would open. A heredoc body fed to an interpreter (`python - <<'EOF'`) is code: it
+// can open a file or change folder where the shell parser cannot see it, so its words
+// are judged by name, like the command line. A body fed to `cat` or `tee` is written
+// out, not run: only the shell's own expansion (`$(…)` or a backtick, with an unquoted
+// marker) could open a file from it, and such a body is judged by name too. Any other
+// sink body word counts only when that file exists, since a missing file cannot leak.
+//
 // Gaps (it reduces exposure, it does not guarantee it): a Grep with no path or glob
 // searches the whole repository; shell indirection (`$VAR`, `$(…)`, a script that
 // reads the file) is not seen. A quoted argument holding a space counts only when
 // that secret file really exists, so a commit message naming one never does.
+// PowerShell here-strings (`@'…'@`) are not parsed: their lines are read as
+// ordinary words, so a quote inside one can merge the words after it into one quoted
+// word.
 //
 // Importable: decide, runGuard.
 
