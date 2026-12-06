@@ -14,7 +14,8 @@
 //     on a file Odin did not export, for a rule Odin did not write, or on a file outside
 //     the rule's own is broken, never dropped; only an allowed file is left out. The
 //     scan's `--inspect summary` must say it scanned every exported file and skipped
-//     none, or the run is broken. The folder is removed after the run (temp-folder.ts):
+//     none, or the run is broken; a scan that prints no summary leaves every rule
+//     uncounted (uncertain). The folder is removed after the run (temp-folder.ts):
 //     one that cannot be is a `cleanup:` diagnostic, never the result;
 //   - a rule in a language Odin cannot run, and every rule when ast-grep is missing, is
 //     `uncounted` (uncertain), never 0 hits; a failed run or output Odin cannot read
@@ -272,22 +273,35 @@ const uncounted = (
 const SUMMARY =
 	/^sg: summary\|file: scannedFileCount=(\d+),skippedFileCount=(\d+)$/m;
 
-/** Throws unless ast-grep's file summary says it scanned all `exported` files and
-    skipped none: a file it skipped silently would be counted clean. */
-const checkSummary = (stderr: string, exported: number): void => {
+const UNPROVEN =
+	"cannot prove every file was scanned (ast-grep printed no file summary)";
+
+/** Why the scan cannot be shown to cover all `exported` files (no file summary: every
+    rule is uncounted), or null when it does. Throws when the summary says it scanned
+    another number of files or skipped one: a file skipped silently would be counted
+    clean. */
+const unproven = (stderr: string, exported: number): string | null => {
 	const summary = SUMMARY.exec(stderr);
-	if (summary === null)
-		throw new Error("ast-grep printed no file summary (--inspect summary)");
+	if (summary === null) return UNPROVEN;
 	const [scanned, skipped] = [Number(summary[1]), Number(summary[2])];
 	if (scanned !== exported || skipped !== 0)
 		throw new Error(
 			`ast-grep scanned ${scanned} file(s) and skipped ${skipped}; Odin exported ${exported}`,
 		);
+	return null;
 };
 
-/** The scan's hits, or null when ast-grep is missing; a failed run, or one that did not
-    scan every one of the `exported` files, throws. */
-const scan = (dir: string, config: string, exported: number): Hit[] | null => {
+/** A scan's hits, and why it cannot be shown to cover every exported file (null: it
+    does). */
+type Scanned = { readonly hits: Hit[]; readonly unproven: string | null };
+
+/** The scan, or null when ast-grep is missing; a failed run, or one whose summary does
+    not match the `exported` files, throws. */
+const scan = (
+	dir: string,
+	config: string,
+	exported: number,
+): Scanned | null => {
 	const run = runAstGrep(
 		[
 			"scan",
@@ -307,8 +321,7 @@ const scan = (dir: string, config: string, exported: number): Hit[] | null => {
 			`ast-grep scan failed: exit ${run.status}: ${firstLine(run.stderr) || "(no stderr)"}`,
 		);
 	const hits = hitsOf(run.stdout);
-	checkSummary(run.stderr, exported);
-	return hits;
+	return { hits, unproven: unproven(run.stderr, exported) };
 };
 
 /** Each runnable rule counted in one scan, with the run's notes. */
@@ -329,20 +342,18 @@ const countIn = (
 	const scoped = rules.map((rule) => scopeOf(rule, paths, exported));
 	const config = writeConfig(join(dir, "odin"), scoped);
 	const start = deps.now();
-	const hits = scan(dir, config, exported.pathOf.size);
+	const scanned = scan(dir, config, exported.pathOf.size);
 	const ms = Math.round(deps.now() - start);
-	if (hits === null)
-		return {
-			counts: scoped.map((rule) =>
-				uncounted(rule.entry.id, UNAVAILABLE, rule.unsure),
-			),
-			notes: [],
-		};
+	const all = (why: string) =>
+		scoped.map((rule) => uncounted(rule.entry.id, why, rule.unsure));
+	if (scanned === null) return { counts: all(UNAVAILABLE), notes: [] };
 	const notes =
 		ms > SLOW_MS
 			? [`slow: ast-grep took ${ms} ms for ${rules.length} rule(s)`]
 			: [];
-	const mine = placed(hits, scoped, exported);
+	const mine = placed(scanned.hits, scoped, exported);
+	if (scanned.unproven !== null)
+		return { counts: all(scanned.unproven), notes };
 	return { counts: scoped.map((rule) => countOf(rule, mine)), notes };
 };
 

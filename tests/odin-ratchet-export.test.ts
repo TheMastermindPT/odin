@@ -247,11 +247,6 @@ describe("a blob ast-grep would skip is unsure, never counted clean (F3)", () =>
 			env: { FAKE_SG_SKIPPED: "1" },
 			says: "ast-grep scanned 1 file(s) and skipped 1; Odin exported 1",
 		},
-		{
-			name: "no file summary printed",
-			env: { FAKE_SG_NO_SUMMARY: "1" },
-			says: "ast-grep printed no file summary (--inspect summary)",
-		},
 	])(
 		"a scan whose file summary does not match the export is broken: $name",
 		({ env: fake, says }) => {
@@ -261,6 +256,35 @@ describe("a blob ast-grep would skip is unsure, never counted clean (F3)", () =>
 			);
 			expect(exitCode).toBe(2);
 			expect(env.summary).toContain(says);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a scan that prints no file summary is uncertain: every rule uncounted, never broken, never 0",
+		() => {
+			useFakeAstGrep({ FAKE_SG_NO_SUMMARY: "1" });
+			const r = treeRepo(
+				{ "src/a.ts": "evil(1)\n" },
+				policyFiles([ruleEntry("no-evil"), ruleEntry("other")], {
+					"no-evil": ruleText("no-evil"),
+					other: ruleText("other"),
+				}),
+			);
+			const { exitCode, env } = ratchet(r.dir);
+			expect(exitCode).toBe(0);
+			expect(env.verdict).toBe("uncertain");
+			for (const id of ["no-evil", "other"]) {
+				expect(rowOf(env, id)).toMatchObject({
+					count: null,
+					state: "uncertain",
+					uncounted:
+						"cannot prove every file was scanned (ast-grep printed no file summary)",
+				});
+				expect(env.diagnostics).toContain(
+					`ratchet ${id}: cannot prove every file was scanned (ast-grep printed no file summary)`,
+				);
+			}
 		},
 		TIMEOUT,
 	);
