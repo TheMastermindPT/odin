@@ -94,10 +94,15 @@ describe("odin ratchet --selftest: results", () => {
 			expect(call?.args).toContain("--skip-snapshot-tests");
 			for (const flag of ["-U", "--update-all", "-i", "--interactive"])
 				expect(call?.args).not.toContain(flag);
-			expect(call?.files["tests/no-evil-test.yml"]).toBe(testText("no-evil"));
+			const files = Object.entries(call?.files ?? {});
 			expect(
-				call?.files["odin/sgconfig.yml"] ?? call?.files["sgconfig.yml"],
-			).toContain("testDir: tests");
+				files.filter(([, text]) => text === testText("no-evil")),
+			).toHaveLength(1);
+			const configs = files.filter(([path]) => path.endsWith("sgconfig.yml"));
+			expect(configs).toHaveLength(1);
+			expect(configs[0]?.[1]).toMatch(/testConfigs:\n {2}- testDir: \S+/);
+			const config = call?.args[call.args.indexOf("-c") + 1] ?? "";
+			expect(config.endsWith("sgconfig.yml")).toBe(true);
 		},
 		TIMEOUT,
 	);

@@ -194,6 +194,16 @@ describe("parseRuleFile: R3-J, JSON only and a closed shape", () => {
 		);
 	});
 
+	it("F15: a leading UTF-8 byte order mark is stripped before JSON.parse", () => {
+		const rule = parseRuleFile(`\uFEFF${textOf(RULE)}`, {
+			id: "no-eval",
+			path: PATH,
+		});
+		expect(rule.languageName).toBe("TypeScript");
+		expect(rule.body).toEqual(RULE);
+		expect(JSON.parse(compiledRule(rule))).toEqual(RULE);
+	});
+
 	it("a JSON value that is not an object is rejected", () => {
 		expect(errorOf([RULE])).toBe(`${PATH}: must be a JSON object`);
 	});

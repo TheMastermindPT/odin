@@ -1,7 +1,8 @@
 // rule-file.ts: the zero-dep reader of one ratchet rule file, `.odin/rules/<id>.yml`
 // (Graduate-to-Rule, R3-J). A rule file is JSON-formatted YAML: ast-grep reads it as
-// YAML, Odin reads it with JSON.parse and a closed-shape walker that fails closed. Each
-// problem throws an Error whose message starts with the file's path:
+// YAML, Odin reads it with JSON.parse (a leading byte order mark stripped) and a
+// closed-shape walker that fails closed. Each problem throws an Error whose message
+// starts with the file's path:
 //   - text that is not JSON: "rule files must be JSON-formatted YAML";
 //   - a `regex` key anywhere in the file (D3), checked first;
 //   - a raw `ignores` or `files` (R2): suppressions go through `metadata.odin.allow`,
@@ -268,9 +269,11 @@ const checkTop = (body: Json): void => {
 		if (body[key] !== undefined) walk(body[key], key);
 };
 
+/** The JSON value of `text`, a leading UTF-8 byte order mark (an editor's, which
+    JSON.parse rejects and ast-grep reads past) stripped first. */
 const jsonOf = (text: string): unknown => {
 	try {
-		return JSON.parse(text);
+		return JSON.parse(text.startsWith("﻿") ? text.slice(1) : text);
 	} catch {
 		return fail("rule files must be JSON-formatted YAML");
 	}
