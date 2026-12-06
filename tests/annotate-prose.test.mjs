@@ -30,7 +30,7 @@ const INTENT = "\n\n## Intent And Brief";
 const PARAGRAPH_SHA256 =
 	"6fd2cbd044a304e1d841ac6289d6ca6fb0cdcca3c8b8d8cc31734543fedf1e2a";
 const SUPPORT_ROW_SHA256 =
-	"b0b765314442887a96ef773b5a3ca16bcc92dbe18b509d14ef6823b931263a73";
+	"283c789b631fab6eaa5ec22d42ac7e15e08d7531a59cf2587a5c6dfebfd0b4a0";
 const RETIRED = ["annotate-inline", "annotate-guidance", "migrate-to-guidance"];
 
 /** The paragraph between the S4c one and `## Intent And Brief`. */
