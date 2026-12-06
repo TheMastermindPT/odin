@@ -268,6 +268,35 @@ describe("odin lessons check: case 10, the note and the budget", () => {
 	);
 
 	it(
+		"a note is matched by id: of two root lessons, only the one without its marker is flagged (G4)",
+		() => {
+			const r = repoWith({
+				...lessonFiles(
+					LESSON("r", { folder: "." }),
+					LESSON("s", { folder: "." }),
+				),
+				"AGENTS.md": `# Root\n${noteFor("s")}`,
+			});
+			const { exitCode, env } = lessons(r.dir, "check");
+			expect(exitCode).toBe(1);
+			expect(env.verdict).toBe("changes-required");
+			expect(env.diagnostics).toEqual([
+				"lesson r: no <!-- odin-lesson: r --> note inside a closed <important if> block in AGENTS.md",
+			]);
+			expect(
+				env.data.lessons.map((row: { id: string; problems: string[] }) => [
+					row.id,
+					row.problems.length,
+				]),
+			).toEqual([
+				["r", 1],
+				["s", 0],
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"a subfolder guide over 100 non-conditional lines is uncertain and reported",
 		() => {
 			const long = Array.from({ length: 101 }, (_, i) => `line ${i}`).join(
