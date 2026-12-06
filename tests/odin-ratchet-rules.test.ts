@@ -249,6 +249,27 @@ describe("odin ratchet rule entries: suppressions (case 5, R2)", () => {
 	);
 
 	it(
+		"F10: two ast-grep-ignore comments in one file are both neutralized, the length kept",
+		() => {
+			const { calls } = useFakeAstGrep();
+			const source =
+				"// ast-grep-ignore\nevil(1)\nok()\n/* ast-grep-ignore */ x\nevil(2)\n";
+			const r = repoWith([ruleEntry("no-evil")], { "src/a.ts": source });
+			const { env } = ratchet(r.dir);
+			expect(rowOf(env, "no-evil")).toMatchObject({
+				count: 2,
+				where: ["src/a.ts:2", "src/a.ts:5"],
+			});
+			const exported = calls()[0]?.files["f0.ts"] ?? "";
+			expect(exported).toBe(
+				"// odin-no-ignore!\nevil(1)\nok()\n/* odin-no-ignore! */ x\nevil(2)\n",
+			);
+			expect(exported).toHaveLength(source.length);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"an allow entry with a reason is compiled into the copy's ignores, and its file is not counted",
 		() => {
 			const { calls } = useFakeAstGrep();
