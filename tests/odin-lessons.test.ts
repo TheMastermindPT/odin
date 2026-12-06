@@ -340,6 +340,44 @@ describe("odin lessons check: case 10, the note and the budget", () => {
 	);
 });
 
+describe("odin lessons check: precedence (G5)", () => {
+	it(
+		"a missing note beats an over-budget guide: changes-required, not uncertain",
+		() => {
+			const long = Array.from({ length: 101 }, (_, i) => `line ${i}`).join(
+				"\n",
+			);
+			const r = repoWith({
+				...lessonFiles(LESSON("a")),
+				"src/handlers/AGENTS.md": `${long}\n`,
+			});
+			const { exitCode, env } = lessons(r.dir, "check");
+			expect(exitCode).toBe(1);
+			expect(env.verdict).toBe("changes-required");
+			expect(diagnostics(env)).toContain(
+				"guidance over budget: src/handlers/AGENTS.md has 101 non-conditional lines (limit 100)",
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a malformed lesson beats an expired one: broken",
+		() => {
+			const r = repoWith({
+				...lessonFiles(LESSON("old", { created: day(-100), expires: day(-1) })),
+				".odin/lessons/x.md": "---\nid: x\n",
+				"src/handlers/AGENTS.md": noteFor("old"),
+			});
+			const { exitCode, env } = lessons(r.dir, "check");
+			expect(exitCode).toBe(2);
+			expect(env.verdict).toBe("broken");
+			expect(env.summary).toContain(".odin/lessons/x.md");
+		},
+		TIMEOUT,
+	);
+});
+
 describe("odin lessons check: both guidance modes", () => {
 	it(
 		"shadow mode reads .odin/guidance/<folder>/architecture.md, the root's too",
