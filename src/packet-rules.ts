@@ -11,6 +11,10 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isAgentsShim } from "../skills/_shared/agents-shim.mjs";
+import {
+	guidanceFileOf,
+	INLINE_GUIDE,
+} from "../skills/_shared/guidance-paths.mjs";
 import { findSection } from "./markdown.ts";
 import type { AbsPath, RepoPath } from "./packet-types.ts";
 
@@ -55,7 +59,7 @@ const workingTree = (root: AbsPath): RuleTree => ({
 /** A folder's AGENTS.md and CLAUDE.md that exist, a CLAUDE.md shim left out when its
     AGENTS.md is there (it would list the same rules twice). */
 const folderRules = (tree: RuleTree, folder: RepoPath): string[] => {
-	const agents = under(folder, "AGENTS.md");
+	const agents = guidanceFileOf(folder, "inline");
 	const claude = under(folder, "CLAUDE.md");
 	const hasAgents = tree.has(agents);
 	const hasClaude = tree.has(claude);
@@ -74,10 +78,7 @@ export const ruleFilesIn = (
 	paths: readonly RepoPath[],
 ): string[] =>
 	foldersOf(paths).flatMap((folder) => {
-		const shadow = under(
-			`.odin/guidance${folder ? `/${folder}` : ""}`,
-			"architecture.md",
-		);
+		const shadow = guidanceFileOf(folder, "shadow");
 		return [
 			...folderRules(tree, folder),
 			...(tree.has(shadow) ? [shadow] : []),
@@ -95,7 +96,7 @@ export const ruleFiles = (
     CLAUDE.md is a shim or absent; null when neither is there. */
 const decisionsFile = (root: AbsPath): string | null => {
 	const claude = join(root, "CLAUDE.md");
-	const agents = join(root, "AGENTS.md");
+	const agents = join(root, INLINE_GUIDE);
 	if (existsSync(claude) && !isShimFile(claude)) return claude;
 	return existsSync(agents) ? agents : existsSync(claude) ? claude : null;
 };
