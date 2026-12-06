@@ -90,6 +90,17 @@ describe("ruleFiles", () => {
 			".odin/guidance/src/architecture.md",
 		]);
 	});
+
+	it("G18 pin: a folder two levels down lists its AGENTS.md and shadow file", () => {
+		const root = folderWith({
+			"src/a/AGENTS.md": "# a\n",
+			".odin/guidance/src/a/architecture.md": "# a shadow\n",
+		});
+		expect(ruleFiles(root, ["src/a/x.ts"])).toEqual([
+			"src/a/AGENTS.md",
+			".odin/guidance/src/a/architecture.md",
+		]);
+	});
 });
 
 it("the packet's none-found message names all three kinds", () => {

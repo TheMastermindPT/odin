@@ -222,6 +222,21 @@ describe("guidance staleness: per file", () => {
 	);
 
 	it(
+		"G18 pin: a shadow file two levels down describes its folder",
+		() => {
+			const repo = repoWith({
+				".odin/guidance/src/a/architecture.md": "# a\n",
+				".odin/guidance/src/a/notes.md": "# not guidance\n",
+				"src/a/x.ts": "0\n",
+			});
+			expect(
+				files(repo.dir).map(({ path, kind, folder }) => [path, kind, folder]),
+			).toEqual([[".odin/guidance/src/a/architecture.md", "shadow", "src/a"]]);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"pin 7: a dangling guidance link is broken (unknown), never absent",
 		(ctx) => {
 			const repo = repoWith({ ".gitignore": ".odin/\n" });
