@@ -108,6 +108,34 @@ describe("scanGuidance: the budget count", () => {
 	});
 });
 
+describe("scanGuidance: fences as fences.mjs reads them (G1)", () => {
+	const F = "```";
+	it.each([
+		[
+			"a line with an info string inside a fence is content, not a closer",
+			[F, `${F}bash`, OPEN, MARK, CLOSE, F],
+			[],
+			6,
+		],
+		[
+			"a backtick run with a backtick in its info string opens no fence",
+			[`${F}bash${F}`, OPEN, MARK, CLOSE],
+			["no-fs"],
+			1,
+		],
+		[
+			"a fence indented 4 spaces is no fence",
+			[OPEN, MARK, `    ${F}`, CLOSE],
+			["no-fs"],
+			0,
+		],
+	])("%s", (_, parts, notes, count) => {
+		const scan = scanGuidance(lines(...parts));
+		expect([...scan.notes]).toEqual(notes);
+		expect(scan.lines).toBe(count);
+	});
+});
+
 describe("readGuidance: path safety", () => {
 	const made: string[] = [];
 	afterEach(() => {

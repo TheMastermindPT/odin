@@ -10,8 +10,9 @@
 //     does not count.
 //   - The budget (skills/annotate/SKILL.md, Step 5) counts the non-blank lines outside
 //     closed blocks; the tags themselves never count, and an unclosed block counts as
-//     normal lines, its open tag included. Tags inside a code fence are text, so a doc
-//     example opens no block.
+//     normal lines, its open tag included. Code fences are found by fences.mjs (the
+//     single owner of fence parsing); tags inside a fence are text, so a doc example
+//     opens no block.
 //   - A link on the way to a guidance file is refused (link-check.mjs); a file that is
 //     not there reads as null, any other read failure throws.
 //
@@ -21,6 +22,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { refuseLinks } from "../skills/_shared/link-check.mjs";
 import type { GuidanceMode } from "../skills/_shared/odin-config.mjs";
+import { fencedIndexes } from "./markdown.ts";
 
 /** The most non-conditional lines a subfolder guidance file may hold. */
 export const GUIDANCE_BUDGET = 100;
@@ -71,7 +73,6 @@ export const readGuidance = (
 const OPEN = /^<important if="[^"]+">$/;
 const CLOSE = "</important>";
 const MARKER = /<!--\s*odin-lesson:\s*([A-Za-z0-9][A-Za-z0-9._-]{0,63})\s*-->/g;
-const FENCE = /^(`{3,}|~{3,})/;
 
 /** One guidance file, read: the lessons with a note, and its non-conditional lines. */
 export type GuidanceScan = {
@@ -82,47 +83,37 @@ export type GuidanceScan = {
 /** An open block: its non-blank lines (open tag included) and the markers in it. */
 type Block = { count: number; readonly markers: LessonId[] };
 
-/** The walk's state: the open fence's marker, the open block, and the tallies. */
+/** The walk's state: the open block and the tallies. */
 type Walk = {
-	fence: string | null;
 	block: Block | null;
 	lines: number;
 	readonly notes: Set<LessonId>;
 };
 
-/** True when the fence `marker` closes the `open` one: the same character, as long. */
-const closesFence = (open: string, marker: string): boolean =>
-	marker[0] === open[0] && marker.length >= open.length;
-
-/** The fence `line` closes or opens, given the open one: the new open fence. */
-const fenceAfter = (open: string | null, line: string): string | null => {
-	const marker = FENCE.exec(line)?.[1];
-	if (marker === undefined) return open;
-	if (open === null) return marker;
-	return closesFence(open, marker) ? null : open;
-};
+/** One line of the text: trimmed, and whether a code fence holds it (fences.mjs). */
+type Line = { readonly text: string; readonly fenced: boolean };
 
 const markersIn = (line: string): LessonId[] =>
 	[...line.matchAll(MARKER)].map((match) => match[1] as LessonId);
 
 /** Counts one non-blank `line` that is no tag, into the open block or the budget. */
-const count = (walk: Walk, line: string, inFence: boolean): void => {
-	if (line === "") return;
+const count = (walk: Walk, line: Line): void => {
+	if (line.text === "") return;
 	const { block } = walk;
 	if (block === null) walk.lines += 1;
 	else {
 		block.count += 1;
-		if (!inFence) block.markers.push(...markersIn(line));
+		if (!line.fenced) block.markers.push(...markersIn(line.text));
 	}
 };
 
-/** True when `line` is an open tag that opens a block: none open, outside a fence. */
-const opens = (walk: Walk, line: string): boolean =>
-	walk.fence === null && walk.block === null && OPEN.test(line);
+/** True when `line` opens a block: an open tag outside a fence, none open. */
+const opens = (walk: Walk, line: Line): boolean =>
+	!line.fenced && walk.block === null && OPEN.test(line.text);
 
-/** True when `line` closes the open block, outside a fence. */
-const closes = (walk: Walk, line: string): boolean =>
-	walk.fence === null && walk.block !== null && line === CLOSE;
+/** True when `line` closes the open block: the close tag outside a fence. */
+const closes = (walk: Walk, line: Line): boolean =>
+	!line.fenced && walk.block !== null && line.text === CLOSE;
 
 /** Closes the open block: its markers become notes. */
 const closeBlock = (walk: Walk): void => {
@@ -130,21 +121,20 @@ const closeBlock = (walk: Walk): void => {
 	walk.block = null;
 };
 
-const step = (walk: Walk, raw: string): void => {
-	const line = raw.trim();
+const step = (walk: Walk, line: Line): void => {
 	if (opens(walk, line)) walk.block = { count: 1, markers: [] };
 	else if (closes(walk, line)) closeBlock(walk);
-	else {
-		const inFence = walk.fence !== null;
-		walk.fence = fenceAfter(walk.fence, line);
-		count(walk, line, inFence || walk.fence !== null);
-	}
+	else count(walk, line);
 };
 
-/** The notes and the non-conditional line count of the guidance `text`. */
+/** The notes and the non-conditional line count of the guidance `text`. Fences are
+    found by fences.mjs first; tags and markers are read on unfenced lines only. */
 export const scanGuidance = (text: GuidanceText): GuidanceScan => {
-	const walk: Walk = { fence: null, block: null, lines: 0, notes: new Set() };
-	for (const raw of text.split("\n")) step(walk, raw);
+	const fenced = fencedIndexes(text);
+	const walk: Walk = { block: null, lines: 0, notes: new Set() };
+	text.split("\n").forEach((raw, i) => {
+		step(walk, { text: raw.trim(), fenced: fenced.has(i) });
+	});
 	const unclosed = walk.block?.count ?? 0;
 	return { notes: walk.notes, lines: walk.lines + unclosed };
 };
