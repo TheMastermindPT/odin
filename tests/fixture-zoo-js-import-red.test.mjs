@@ -93,6 +93,13 @@ const IMPORTS_CART = testFile(
 const NOT_OVERLAID = (path) =>
 	`not overlaid: ${path} (not a test file: support code runs at its base version)`;
 
+/** A vitest.config.ts mapping the `@/` alias to `src/`. */
+const ALIAS_CONFIG = [
+	'import { fileURLToPath } from "node:url";',
+	'export default { resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } } };',
+	"",
+].join("\n");
+
 /** The slice of example 1: a test importing `../src/cart`, the slice adding
     `src/cart.ts`, plus `slice`. */
 const cartSlice = ({ base = {}, slice = {} } = {}) =>
@@ -359,11 +366,7 @@ describe("W3a S1: every other Vitest load failure stays failed-to-load, its reas
 			const run = judged(
 				cartSlice({
 					base: {
-						"vitest.config.ts": [
-							'import { fileURLToPath } from "node:url";',
-							'export default { resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } } };',
-							"",
-						].join("\n"),
+						"vitest.config.ts": ALIAS_CONFIG,
 					},
 					slice: {
 						[CART_TEST]: testFile(
@@ -548,6 +551,39 @@ describe("odin#1: a whole-file run (no --test) with a load error that is not an 
 					expect.stringMatching(SYNTAX_LOAD(BROKEN)),
 					expect.stringMatching(
 						/^tests\/cart\.test\.ts: .* \(the slice adds src\/cart\.ts\)$/,
+					),
+				]);
+		},
+		ZOO_TIMEOUT,
+	);
+
+	it(
+		"a test importing the slice-added src/lib/foo.ts through a configured @/ alias: failed-to-load, changes-required, the unresolved-alias reason named",
+		() => {
+			const FOO_TEST = "tests/foo.test.ts";
+			const app = jsSlice({
+				base: { "vitest.config.ts": ALIAS_CONFIG },
+				slice: {
+					"src/lib/foo.ts": "export const foo = 1;\n",
+					[FOO_TEST]: testFile(
+						['import { foo } from "@/lib/foo";'],
+						"H11: foo is one",
+						"expect(foo).toBe(1);",
+					),
+				},
+			});
+			const { status, envelope } = reproveWhole(app);
+			expect
+				.soft(envelope.verdict, JSON.stringify(envelope))
+				.toBe("changes-required");
+			expect.soft(status).toBe(1);
+			expect.soft(envelope.data?.outcome).toBe("failed-to-load");
+			expect.soft(envelope.summary).toMatch(SUMMARY("failed-to-load"));
+			expect
+				.soft(envelope.data?.load_errors)
+				.toEqual([
+					expect.stringMatching(
+						/^tests\/foo\.test\.ts: .*\(unresolved specifier '@\/lib\/foo' \(alias or missing package; only relative or scratch-local paths prove import red\)\)$/,
 					),
 				]);
 		},
