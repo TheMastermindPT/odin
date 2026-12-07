@@ -475,6 +475,122 @@ describe("W3a S1: per-file judging in a run of several spec files", () => {
 	);
 });
 
+describe("odin#1: a whole-file run (no --test) with a load error that is not an import red is failed-to-load", () => {
+	const BROKEN = "tests/broken.test.ts";
+	const SYNTAX = `it(${JSON.stringify(CART_TITLE)}, () => {\n`;
+	const SYNTAX_LOAD = (file) =>
+		new RegExp(
+			`^${file.replaceAll(".", "\\.")}: .* \\(not an import of something the slice adds\\)$`,
+		);
+	const SUMMARY = (outcome) =>
+		new RegExp(`^reprove-red ${outcome} at [0-9a-f]{12}: no named test$`);
+
+	/** `odin reprove-red` on the whole slice (no `--test`) with the real Vitest,
+	    `flags` before `--link`: its exit code and envelope. */
+	const reproveWhole = ({ repo, candidate }, flags = []) => {
+		const res = odinIn(repo.dir, [
+			"reprove-red",
+			"--commit",
+			candidate,
+			...flags,
+			"--link",
+			"node_modules",
+			"--",
+			...VITEST,
+		]);
+		return { status: res.status, envelope: res.envelope() };
+	};
+
+	it(
+		"a SyntaxError spec alone: failed-to-load, changes-required, exit 1, its load line kept",
+		() => {
+			const app = jsSlice({ slice: { [CART_TEST]: SYNTAX } });
+			const { status, envelope } = reproveWhole(app);
+			expect
+				.soft(envelope.verdict, JSON.stringify(envelope))
+				.toBe("changes-required");
+			expect.soft(status).toBe(1);
+			expect.soft(envelope.data?.outcome).toBe("failed-to-load");
+			expect.soft(envelope.summary).toMatch(SUMMARY("failed-to-load"));
+			expect
+				.soft(envelope.data?.load_errors)
+				.toEqual([expect.stringMatching(SYNTAX_LOAD(CART_TEST))]);
+		},
+		ZOO_TIMEOUT,
+	);
+
+	it(
+		"a valid import red alone stays red (import), acceptable",
+		() => {
+			const { status, envelope } = reproveWhole(cartSlice());
+			expect
+				.soft(envelope.verdict, JSON.stringify(envelope))
+				.toBe("acceptable");
+			expect.soft(status).toBe(0);
+			expect.soft(envelope.data?.outcome).toBe("red (import)");
+		},
+		ZOO_TIMEOUT,
+	);
+
+	it(
+		"an import red file beside a SyntaxError file: failed-to-load, changes-required, both load lines kept",
+		() => {
+			const app = cartSlice({ slice: { [BROKEN]: SYNTAX } });
+			const { status, envelope } = reproveWhole(app);
+			expect
+				.soft(envelope.verdict, JSON.stringify(envelope))
+				.toBe("changes-required");
+			expect.soft(status).toBe(1);
+			expect.soft(envelope.data?.outcome).toBe("failed-to-load");
+			expect
+				.soft([...(envelope.data?.load_errors ?? [])].sort())
+				.toEqual([
+					expect.stringMatching(SYNTAX_LOAD(BROKEN)),
+					expect.stringMatching(
+						/^tests\/cart\.test\.ts: .* \(the slice adds src\/cart\.ts\)$/,
+					),
+				]);
+		},
+		ZOO_TIMEOUT,
+	);
+
+	it(
+		"--repeat 2: failed-to-load in every run, changes-required, never flaky",
+		() => {
+			const app = jsSlice({ slice: { [CART_TEST]: SYNTAX } });
+			const { status, envelope } = reproveWhole(app, ["--repeat", "2"]);
+			expect
+				.soft(envelope.verdict, JSON.stringify(envelope))
+				.toBe("changes-required");
+			expect.soft(status).toBe(1);
+			expect.soft(envelope.data?.outcome).toBe("failed-to-load");
+			expect
+				.soft(envelope.data?.repeats?.map(({ outcome }) => outcome))
+				.toEqual(["failed-to-load", "failed-to-load"]);
+		},
+		ZOO_TIMEOUT,
+	);
+
+	it(
+		"--expect green: a pin whose spec fails to load is changes-required, pin failed to load at base",
+		() => {
+			const app = jsSlice({ slice: { [CART_TEST]: SYNTAX } });
+			const { status, envelope } = reproveWhole(app, ["--expect", "green"]);
+			expect
+				.soft(envelope.verdict, JSON.stringify(envelope))
+				.toBe("changes-required");
+			expect.soft(status).toBe(1);
+			expect.soft(envelope.data?.outcome).toBe("failed-to-load");
+			expect
+				.soft(envelope.summary)
+				.toMatch(
+					/^reprove-pin changes-required at [0-9a-f]{12}: pin failed to load at base$/,
+				);
+		},
+		ZOO_TIMEOUT,
+	);
+});
+
 describe("W3a S1: JS support code runs at its base version; wiring and data are overlaid (B3)", () => {
 	const STORE = "tests/fixtures/store.ts";
 
