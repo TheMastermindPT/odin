@@ -1291,6 +1291,16 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 				"a sink body's quote cannot hide a later command",
 				"cat > a.md <<'EOF'\ndon't .env '\nEOF\ncat .env",
 			],
+			// Blanking the body changes the flat reader's quote state after it: the
+			// v0.2.0 reading of the unblanked command still sees `.env` there.
+			[
+				"blanking a body's quote cannot join a later word into a quoted one",
+				'cat <<\'A\'\n"\nA\necho "$(cat .env)"',
+			],
+			[
+				"blanking a body's quote cannot join a later word, tee",
+				"tee a.md <<'A'\n'\nA\necho '$(cat .env)'",
+			],
 		])("denied with .env present: %s", (_name, command) => {
 			expect(decideBash(command, withEnv)).not.toBe(null);
 		});
@@ -1301,6 +1311,36 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 				expect(decideBash(command, empty)).not.toBe(null);
 			},
 		);
+
+		it("the base reading's offsets count UTF-16 units and its words match v0.2.0", async () => {
+			const { baseShellWords, baseShellWordsAt } = await import(
+				pathToFileURL(join(ROOT, "hooks", "_base-shell-words.mjs")).href
+			);
+			const command = 'a "b c" \u{1F600}d; cd x \'y';
+			expect(baseShellWordsAt(command)).toEqual([
+				{ word: "a", moved: false, start: 0 },
+				{ word: "b c", moved: false, start: 2 },
+				{ word: "\u{1F600}d", moved: false, start: 8 },
+				{ word: "cd", moved: false, start: 13 },
+				{ word: "x", moved: true, start: 16 },
+				{ word: "y", moved: true, start: 18 },
+			]);
+			expect(baseShellWords(command)).toEqual(
+				baseShellWordsAt(command).map(({ word, moved }) => ({ word, moved })),
+			);
+		});
+
+		it("a word in both base readings keeps the blanked reading's moved state", async () => {
+			const { targetsOf } = await import(
+				pathToFileURL(join(ROOT, "hooks", "_secret-read-targets.mjs")).href
+			);
+			const { words } = targetsOf("Bash", {
+				command: "cat > a.md <<'EOF'\ncd sub\nEOF\ncat .env",
+			});
+			expect(words.filter((item) => item.word === ".env")).toEqual([
+				{ word: ".env", moved: false },
+			]);
+		});
 
 		it("a terminated sink body's quote is masked from the base reading", () => {
 			expect(

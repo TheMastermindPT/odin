@@ -13,10 +13,16 @@
 // reading the guard had before heredocs were parsed (_base-shell-words.mjs: no
 // comments, heredocs or escapes) and the heredoc-aware reading below. The base runs
 // on the command with only the terminated sink bodies that had no directory change
-// before them blanked out. So the heredoc-aware reading can only add words: a
-// misread comment, escape, marker or `moved` state costs at worst a false
-// positive. The one looser case is such a sink body literal (by existence, not by
-// name). An unterminated body is never a sink.
+// before them blanked out. Blanking a body can change the flat reader's quote state
+// after it, so the base also runs on the unblanked command, and each word it finds
+// that starts outside every blanked body joins the union too (positional: a word
+// the blanked reading has at the same offset keeps that reading's `moved`, so a
+// `cd` in sink data still moves nothing). The invariant: every word the v0.2.0
+// reader finds outside a terminated sink body is still judged as v0.2.0 judged it
+// (by name when plain, by existence when spaced). So the heredoc-aware reading can
+// only add words: a misread comment, escape, marker or `moved` state costs at worst
+// a false positive. The one looser case is such a sink body literal (by existence,
+// not by name). An unterminated body is never a sink.
 //
 // Bash only: a `#` starting a word outside quotes comments out the rest of its line,
 // as Bash does, so a `<<` or a quote there opens nothing.
@@ -75,6 +81,7 @@
 
 import {
 	baseShellWords,
+	baseShellWordsAt,
 	COMMAND_PREFIXES,
 	COMMAND_STARTS,
 	CWD_CHANGE,
@@ -566,29 +573,53 @@ const pathsOf = (items) => {
 	};
 };
 
-/** The words of `first` then `second`, each (same word, same `moved`) once, in the
+/** The words of every list in turn, each (same word, same `moved`) once, in the
     order first seen. */
-const unionOf = (first, second) => {
+const unionOf = (...lists) => {
 	const seen = new Map();
-	for (const item of [...first, ...second])
+	for (const item of lists.flat())
 		if (!seen.has(`${item.moved} ${item.word}`))
 			seen.set(`${item.moved} ${item.word}`, item);
 	return [...seen.values()];
 };
 
+/** True when `offset` lies in one of the spans `[start, end)`. */
+const inSpans = (offset, spans) =>
+	spans.some(([start, end]) => offset >= start && offset < end);
+
+/** The words the flat base reading finds in the unblanked `command` that start
+    outside every blanked span, less those the blanked reading (`blanked`, from
+    baseShellWordsAt) already has as the same word at the same offset. Blanking a
+    body can change the flat reader's quote state after it (a lone `"` in the body),
+    so these are the words the v0.2.0 reader saw outside the bodies that the
+    blanked reading lost. A word both readings find keeps the blanked reading's
+    `moved`: a `cd` in sink data moves nothing. */
+const outsideWordsOf = (command, spans, blanked) => {
+	if (spans.length === 0) return [];
+	const seen = new Set(blanked.map(({ start, word }) => `${start} ${word}`));
+	return baseShellWordsAt(command).filter(
+		({ start, word }) =>
+			!inSpans(start, spans) && !seen.has(`${start} ${word}`),
+	);
+};
+
 /** The words of `command` that could name a file (see pathsOf). In Bash it is the
-    union of the heredoc-aware reading and the flat base reading (_base-shell-words.mjs)
-    of the command with its terminated, non-moved sink bodies blanked out: the
-    heredoc-aware reading can only add words, except those sink body literals. In
-    PowerShell it is the flat base reading alone, as the guard read it at v0.2.0. */
+    union of the heredoc-aware reading, the flat base reading (_base-shell-words.mjs)
+    of the command with its terminated, non-moved sink bodies blanked out, and the
+    flat base reading of the unblanked command's words that start outside those
+    bodies (outsideWordsOf): the heredoc-aware reading can only add words, except
+    those sink body literals. In PowerShell it is the flat base reading alone, as
+    the guard read it at v0.2.0. */
 const shellPaths = (command, bash) => {
 	if (!bash) return pathsOf(baseShellWords(command));
 	const state = readShell(command, { bash });
 	const read = pathsOf(state.words);
-	const base = pathsOf(baseShellWords(maskSpans(command, state.masked)));
+	const blanked = baseShellWordsAt(maskSpans(command, state.masked));
+	const base = pathsOf(blanked);
+	const outside = pathsOf(outsideWordsOf(command, state.masked, blanked));
 	return {
-		plain: unionOf(read.plain, base.plain),
-		spaced: unionOf(read.spaced, base.spaced),
+		plain: unionOf(read.plain, base.plain, outside.plain),
+		spaced: unionOf(read.spaced, base.spaced, outside.spaced),
 	};
 };
 
