@@ -16,12 +16,16 @@
 //              `?`, `[`, `{`, a leading `~`): only such a word may be judged by
 //              existence, since an expanded word never exists as written
 //   mask       a span of text blanked out with spaces, its line breaks kept
+//   joined     with an unquoted marker, bash joins a body line ending in a backslash
+//              to the next before it looks for the marker; this reading does not, so
+//              such a body is never a sink, and no later heredoc of the command is
 //   stdin      only the heredoc that ends up as its command's stdin is fed to it: a
 //              later stdin redirection (`<<`, `<<<`, `<`, `0<`, ...) replaces it, and
 //              one on another fd (`3<<M`, `{fd}<<M`) is never read
 //
 // Importable: heredocOperatorAt, markerOf, heredocBodyAt, maskSpans, isSinkCommand,
-// isSinkBody, isLiteralWord, joinedLineAt, pipedOnLine, fdBefore, redirectsStdin.
+// isSinkBody, isLiteralWord, joinedLineAt, pipedOnLine, fdBefore, redirectsStdin,
+// joinsLines.
 
 // The commands whose heredoc body is data: they write it out, never run it.
 const SINKS = new Set(["cat", "tee"]);
@@ -29,6 +33,9 @@ const SINKS = new Set(["cat", "tee"]);
 const EXPANSION = /\$\(|`/;
 // What the shell expands in a word: a parameter, a glob, a brace group, a `~`.
 const EXPANDS = /[$*?[{]|^~/;
+// A body line ending in a backslash: with an unquoted marker the shell joins it to the
+// next line before it looks for the end marker (`E\` then `OF` is the line `EOF`).
+const JOINS_LINE = /\\\r?$/m;
 // A backslash-newline: the shell joins the two lines into one.
 const JOINED_LINE = /\\\r?\n/y;
 
@@ -102,7 +109,16 @@ export const isSinkCommand = ({ name, unsafe }) => SINKS.has(name) && !unsafe;
     ends at its marker, its command is a sink, and the shell does not expand it (a
     quoted marker, or no `$(` or backtick in it). */
 export const isSinkBody = ({ sinkCommand, quoted }, { body, terminated }) =>
-	terminated && sinkCommand && (quoted || !EXPANSION.test(body));
+	terminated &&
+	sinkCommand &&
+	(quoted || !EXPANSION.test(body)) &&
+	!joinsLines({ quoted }, { body });
+
+/** True when a body read (`{ body }`, from heredocBodyAt) under an unquoted marker has a
+    line ending in a backslash: bash joins it to the next line before it looks for the
+    marker, so it may end the body before the line this reading ends it at. */
+export const joinsLines = ({ quoted }, { body }) =>
+	!quoted && JOINS_LINE.test(body);
 
 /** The length of the backslash-newline (`\` then a line break, CRLF too) at `index`
     of `text`, which joins two lines into one, or 0 when none starts there. */

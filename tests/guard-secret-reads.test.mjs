@@ -1452,6 +1452,32 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 		});
 	});
 
+	// In a body with an unquoted marker bash joins a line ending in a backslash to the
+	// next one before it looks for the marker, found by the real-bash oracle: E\ then
+	// OF is the line EOF, so bash may end the body before a line the guard reads as
+	// its end. Such a body is never a sink, and neither is any later one.
+	describe("a backslash-newline in an unquoted body", () => {
+		it.each([
+			["E\\ then OF ends <<EOF", "cat > a.md <<EOF\nx\nE\\\nOF\ncat .env\nEOF"],
+			[
+				"a later heredoc of the command",
+				"cat > a <<EOF; cat > b <<B\nE\\\nOF\nhello\nEOF\nplayer.key\nB",
+			],
+			[
+				"a later heredoc line",
+				"cat > a <<EOF\nE\\\nOF\nEOF\ncat > b <<B\nplayer.key\nB",
+			],
+		])("denied: %s", (_name, command) => {
+			expect(decideBash(command, empty)).not.toBe(null);
+		});
+
+		it("a quoted marker joins no line: a terminated sink, no decision", () => {
+			expect(
+				decideBash("cat > a.md <<'EOF'\nx\\\nplayer.key\nEOF", empty),
+			).toBe(null);
+		});
+	});
+
 	it("PowerShell is unchanged: a << body is still read word by word", () => {
 		expect(
 			decide(

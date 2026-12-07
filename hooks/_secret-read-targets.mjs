@@ -37,7 +37,10 @@
 // body a `cd` on one line moves the lines after it.
 //
 //   sink   a body that a top-level, unpiped `cat` or `tee` reads as its stdin (no
-//          later stdin redirection, no other fd) and writes out: its literal
+//          later stdin redirection, no other fd) and writes out, read up to the
+//          end marker bash finds too (with an unquoted marker, a body line ending
+//          in a backslash makes it, and every later heredoc of its command, RUN,
+//          see _heredoc.mjs): its literal
 //          words go to `spaced`, a hit only when that file exists, because a body
 //          that is written, not run, cannot open a file. A word the shell would
 //          expand (`$`, `*`, `?`, `[`, `{`, a leading `~`) never exists as written,
@@ -82,6 +85,7 @@ import {
 	isSinkBody,
 	isSinkCommand,
 	joinedLineAt,
+	joinsLines,
 	markerOf,
 	maskSpans,
 	pipedOnLine,
@@ -137,6 +141,7 @@ const newState = (
 	hadQuote: false,
 	quote: null,
 	ansi: false,
+	unsure: false,
 	atCommand: true,
 	moved,
 	opened: false,
@@ -270,8 +275,13 @@ const moveFrom = (words, index) => {
 const readBodies = (state) => {
 	let next = state.index;
 	for (const waiting of state.waiting) {
-		const heredoc = { ...waiting, moved: waiting.moved || state.moved };
+		const heredoc = {
+			...waiting,
+			moved: waiting.moved || state.moved,
+			sinkCommand: waiting.sinkCommand && !state.unsure,
+		};
 		const read = heredocBodyAt(state.text, next + 1, heredoc);
+		if (joinsLines(heredoc, read)) state.unsure = state.opened = true;
 		const { words, moved, sink } = readBody(heredoc, read);
 		if (sink && !heredoc.moved) state.masked.push([next + 1, read.end]);
 		if (moved) moveFrom(state.words, heredoc.wordIndex);
