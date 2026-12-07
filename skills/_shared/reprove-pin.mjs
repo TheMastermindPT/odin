@@ -6,8 +6,9 @@
 //
 //   - every named test `passed` (or, naming none, a `green` whole run) -> acceptable;
 //   - a named test in any other bucket, or a whole run `red`, `red (import)`,
-//     `failed-to-load`, `no-tests` or `flaky` -> changes-required, the reason true to its bucket: only a test that
-//     really failed says the pin does not describe current behaviour;
+//     `failed-to-load`, `no-tests` or `flaky` -> changes-required, the reason true
+//     to its bucket: only a test that really failed says the pin does not describe
+//     current behaviour;
 //   - otherwise a named test `unavailable` under a `red (import)` run (the runner stopped
 //     before reaching it) -> uncertain: re-run it alone;
 //   - a broken run, or `unavailable` tests under any other run (an unreadable report)

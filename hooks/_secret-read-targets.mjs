@@ -15,25 +15,29 @@
 // Bash only: a heredoc body (_heredoc.mjs) is read on its own, line by line, with
 // fresh quote state per line, so a quote in it never runs past its line (and so never
 // past its end marker). The `moved` state from before it carries in, and a `cd` on
-// one body line moves the lines after it. A `cd` in a RUN body (one that may run in
-// this shell: `. /dev/stdin`, `source`, `eval`) also moves the words after the
-// heredoc; a `cd` in a sink body moves nothing outside it. A heredoc nested in a
-// body is not parsed: its lines are read as commands, by name (stricter, never
-// looser). A body that `cat` or `tee` writes out
-// (a sink) goes to `spaced`, a hit only when that file exists, because a body that
-// is written, not run, cannot open a file; any other body (an interpreter's code,
-// say) is judged by name, as the command line is, on the union of its line-by-line
-// words and a flat reading of the whole body (one quote state across its lines, no
-// comments, as before heredocs were parsed), so neither reading can hide a word the
-// other sees. A sink must be top-level and
-// unpiped: a compound opener (`{`, `(`, `if`, `while`, `until`, `for`, `case`, `do`,
-// `then`, a backtick) anywhere before it, or a `|`, `(` or backtick on the rest of
-// its line (joined across backslash-newlines), makes it RUN, judged by name. A
-// sink word after a directory change stays judged by name: the existence check
-// cannot follow the change. So does a sink word the shell would expand (`$`, `*`,
-// `?`, `[`, `{`, a leading `~`): it never exists as written, so if the sink guess
-// is wrong, only its name can catch it. PowerShell here-strings are not parsed (a
-// known gap).
+// one body line moves the lines after it.
+//
+//   sink   a body that a top-level, unpiped `cat` or `tee` writes out: its literal
+//          words go to `spaced`, a hit only when that file exists, because a body
+//          that is written, not run, cannot open a file. A word the shell would
+//          expand (`$`, `*`, `?`, `[`, `{`, a leading `~`) never exists as written,
+//          and a word after a directory change cannot be checked on disk, so both
+//          stay judged by name. A `cd` in it moves nothing outside it.
+//   RUN    any other body (an interpreter's code, say), and any heredoc with a
+//          compound opener (`{`, `(`, `if`, `while`, `until`, `for`, `case`, `do`,
+//          `then`, a backtick) anywhere before it, or a `|`, `(` or backtick on the
+//          rest of its line (joined across backslash-newlines): judged by name, as
+//          the command line is, on the union of its line-by-line words and a flat
+//          reading of the whole body (one quote state across its lines, no
+//          comments), so neither reading hides a word the other sees. It may run in
+//          this shell (`. /dev/stdin`, `source`, `eval`), so a `cd` in it also moves
+//          the words after the heredoc.
+//
+// A heredoc nested in a body is not parsed. In a RUN body its lines are read as
+// commands, by name (stricter, never looser); in a sink body they are body words
+// like any other (by existence, or by name when expanded or moved). So every wrong
+// sink or RUN guess costs a false positive, never a missed read by name.
+// PowerShell here-strings are not parsed (a known gap).
 //
 // Importable: targetsOf, globSecretKind.
 
