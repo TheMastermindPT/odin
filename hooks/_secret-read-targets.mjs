@@ -27,6 +27,9 @@
 // inside `$'...'` a backslash escapes any character (so `\'` closes no quote); its
 // value is not decoded, so a delimiter holding one, and every later heredoc of its
 // command, is never a sink.
+// A `${...}` or `$[...]` expansion is read to its closer, so a `<<` in it opens no
+// heredoc; one holding more than a name and plain operators makes every heredoc
+// from it on RUN.
 // A word right after a redirect operator (`<`, `>`, `>>`, `<>`, `>&`, `<&`, `&>`,
 // `&>>`, `>|`, `<<<`) is a redirect target: still a word, but never a command name
 // or a directory change, so `>cat python - <<EOF` is owned by python.
@@ -379,7 +382,40 @@ const readQuoted = (state, ch) => {
 		state.ansi = false;
 	} else if (state.ansi && ch === "\\") readAnsiEscape(state);
 	else if (escapesInQuotes(state, ch)) state.word += state.text[++state.index];
+	else if (state.quote === '"' && startsExpansion(state, ch))
+		readExpansion(state);
 	else state.word += ch;
+};
+
+// The closer of a `${...}` or `$[...]` expansion, by its opener.
+const EXPANSION_CLOSERS = new Map([
+	["{", "}"],
+	["[", "]"],
+]);
+// What a `${...}` or `$[...]` may hold for this reading to keep it as word text: a name
+// and the plain operators of a parameter expansion, no quote, brace, `<` or `$`.
+const PLAIN_EXPANSION = /^[\w#%:@*?!./+=,^-]*$/;
+
+/** True when `ch` is the `$` of a Bash `${...}` or `$[...]` expansion. */
+const startsExpansion = (state, ch) =>
+	state.syntax &&
+	ch === "$" &&
+	EXPANSION_CLOSERS.has(state.text[state.index + 1]);
+
+/** A `${...}` or `$[...]` expansion: Bash reads it to its closer, so a `<<` in it
+    (`${x#<<A}`, `$[1<<A]`) opens no heredoc. A plain one joins the word as text;
+    any other is not matched here, so every heredoc from it on is never a sink. */
+const readExpansion = (state) => {
+	const closer = EXPANSION_CLOSERS.get(state.text[state.index + 1]);
+	const end = state.text.indexOf(closer, state.index + 2);
+	const inner = end === -1 ? "<" : state.text.slice(state.index + 2, end);
+	if (!PLAIN_EXPANSION.test(inner)) {
+		state.opened = true;
+		state.word = `${state.word ?? ""}$`;
+		return;
+	}
+	state.word = (state.word ?? "") + state.text.slice(state.index, end + 1);
+	state.index = end;
 };
 
 /** A backslash inside Bash's `$'...'`: it escapes the next character, so `\'` closes
@@ -432,6 +468,7 @@ const readEscaped = (state) => {
 const readBare = (state, ch) => {
 	if (escapesBare(state, ch)) readEscaped(state);
 	else if (startsDollarQuote(state, ch)) readDollarQuote(state);
+	else if (startsExpansion(state, ch)) readExpansion(state);
 	else if (QUOTES.has(ch)) {
 		state.quote = ch;
 		state.hadQuote = true;

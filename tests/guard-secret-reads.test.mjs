@@ -1478,6 +1478,27 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 		});
 	});
 
+	// A << inside ${...} or $[...] is part of an expansion, not a heredoc, found by the
+	// real-bash oracle: bash runs the lines after it. A plain ${name} stays a word.
+	describe("${...} and $[...] expansions", () => {
+		it.each([
+			["${x#<<A}", "cat ${x#<<A}\ncat .env\nA}"],
+			["${x:-<<A}", "cat ${x:-<<A}\ncat .env\nA}"],
+			["$[1<<A]", "cat $[1<<A]\ncat .env\nA]"],
+			['"${x:-"<<A"}"', 'cat "${x:-"<<A"}"\ncat .env\nA}"'],
+		])("denied: %s", (_name, command) => {
+			expect(decideBash(command, empty)).not.toBe(null);
+		});
+
+		it.each([
+			["${DIR}", "cat > ${DIR}/a.md <<'EOF'\nplayer.key\nEOF"],
+			['"${DIR}"', "cat > \"${DIR}/a.md\" <<'EOF'\nplayer.key\nEOF"],
+			["${x:-a.md}", "cat > ${x:-a.md} <<'EOF'\nplayer.key\nEOF"],
+		])("a terminated sink, no decision: %s", (_name, command) => {
+			expect(decideBash(command, empty)).toBe(null);
+		});
+	});
+
 	it("PowerShell is unchanged: a << body is still read word by word", () => {
 		expect(
 			decide(
