@@ -566,7 +566,7 @@ const unionOf = (first, second) => {
     union of the heredoc-aware reading and the flat base reading (_base-shell-words.mjs)
     of the command with its terminated, non-moved sink bodies blanked out: the
     heredoc-aware reading can only add words, except those sink body literals. In
-    PowerShell it is the flat base reading alone, as the guard read it at 472b313. */
+    PowerShell it is the flat base reading alone, as the guard read it at v0.2.0. */
 const shellPaths = (command, bash) => {
 	if (!bash) return pathsOf(baseShellWords(command));
 	const state = readShell(command, { bash });

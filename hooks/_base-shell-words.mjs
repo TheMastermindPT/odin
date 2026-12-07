@@ -1,4 +1,4 @@
-// _base-shell-words.mjs: the flat shell reading the secret-read guard had at 472b313,
+// _base-shell-words.mjs: the flat shell reading the secret-read guard had at v0.2.0,
 // kept as it was, for the masked-base invariant in _secret-read-targets.mjs. Pure
 // string work: no file system.
 //

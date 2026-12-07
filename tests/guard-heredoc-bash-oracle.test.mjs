@@ -27,7 +27,8 @@
 // for being run, and the test fails while any span is not oracled, so a new one is
 // handled on purpose, never passed silently.
 //
-// Skipped when no bash runs here, unless ODIN_REQUIRE_BASH=1, which fails instead.
+// Skipped when no bash 4 or later runs here, and on Windows unless asked, unless
+// ODIN_REQUIRE_BASH=1, which fails instead (CI and check:linux set it on Linux).
 //
 //   npx vitest run tests/guard-heredoc-bash-oracle.test.mjs
 
@@ -50,9 +51,15 @@ import { maskedSpansOf } from "../hooks/_secret-read-targets.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
 const BASH_REQUIRED = process.env.ODIN_REQUIRE_BASH === "1";
+// The oracle needs bash 4 or later ($BASHPID, command_not_found_handle, {fd}<<M), so
+// stock macOS bash 3.2 skips. On Windows it runs only when asked: `bash` there may be the
+// WSL launcher reading the temp folder over 9P, far too slow for this corpus.
 const bashRuns = () => {
-	const run = spawnSync("bash", ["-c", "echo ok"], { encoding: "utf-8" });
-	return run.status === 0 && run.stdout.trim() === "ok";
+	if (process.platform === "win32" && !BASH_REQUIRED) return false;
+	const run = spawnSync("bash", ["-c", "echo ${BASH_VERSINFO[0]}"], {
+		encoding: "utf-8",
+	});
+	return run.status === 0 && Number(run.stdout.trim()) >= 4;
 };
 const BASH = bashRuns();
 const TIMEOUT = scaled(300_000);
@@ -511,15 +518,18 @@ const SHAPES = [
 const shapeCorpus = () =>
 	SHAPES.map((shape) => shape.replaceAll("%", () => probe()));
 
-/** The corpus, each command also with CRLF line breaks and, for some, a CRLF header
-    over LF lines. */
-const corpus = () => {
+/** The corpus; where this bash drops the CR of a CRLF line (MSYS bash), each command
+    also with CRLF line breaks and with a CRLF header over LF lines. Linux bash keeps the
+    CR, so its marker never matches and those copies are left out there: the guard then
+    ends a body no later than bash does. */
+const corpus = (crDropped) => {
 	const lf = [
 		...existingCorpus(),
 		...markerCorpus(),
 		...ownerCorpus(),
 		...shapeCorpus(),
 	];
+	if (!crDropped) return lf;
 	const crlf = lf.map((command) => command.replaceAll("\n", "\r\n"));
 	const mixed = lf.map((command) => command.replace("\n", "\r\n"));
 	return [...lf, ...crlf, ...mixed];
@@ -565,7 +575,7 @@ describe("the guard's blanked heredoc spans against real bash", () => {
 		async () => {
 			if (!BASH) throw new Error("ODIN_REQUIRE_BASH=1 but bash does not run");
 			const crDropped = await probeCrDropped();
-			const commands = corpus();
+			const commands = corpus(crDropped);
 			const results = await runOracle(commands);
 			const verdicts = commands.map((command, index) => ({
 				command,
@@ -587,7 +597,7 @@ describe("the guard's blanked heredoc spans against real bash", () => {
 				.map(({ command, problems }) => ({ command, problems }));
 			expect(failures).toEqual([]);
 			expect(tally.notOracled).toEqual([]);
-			expect(tally.ok).toBeGreaterThan(1000);
+			expect(tally.ok).toBeGreaterThan(crDropped ? 1000 : 300);
 		},
 		TIMEOUT,
 	);

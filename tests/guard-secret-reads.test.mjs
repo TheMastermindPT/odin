@@ -1279,7 +1279,7 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 		).not.toBe(null);
 	});
 
-	// The masked-base invariant: the final words are the 472b313 flat reading of the
+	// The masked-base invariant: the final words are the v0.2.0 flat reading of the
 	// command, with only the terminated, non-moved sink bodies blanked out, joined
 	// with the heredoc-aware reading. A misread comment, escape or marker can then
 	// only add a word, never hide one.
@@ -1536,11 +1536,11 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 	);
 });
 
-// PowerShell reads a command exactly as the guard did at 472b313, the flat base reading
+// PowerShell reads a command exactly as the guard did at v0.2.0, the flat base reading
 // (_base-shell-words.mjs): Bash's redirect, escape, comment and heredoc rules never reach
-// it. Each expected reading below is what the 472b313 reader returned, a `^` marking a
+// it. Each expected reading below is what the v0.2.0 reader returned, a `^` marking a
 // word with a directory change before it.
-describe("PowerShell parity with the 472b313 reader", () => {
+describe("PowerShell parity with the v0.2.0 reader", () => {
 	const TARGETS = join(ROOT, "hooks", "_secret-read-targets.mjs");
 	const shown = (items) =>
 		items.map(({ word, moved }) => (moved ? `^${word}` : word)).join(" ");
