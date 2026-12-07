@@ -91,7 +91,7 @@ Odin ships a standalone, zero-dependency CLI (`bin/odin`, plus `bin/odin.cmd` wh
 - **PR & quality gates:** `odin scan` (`--range`, `--all`, `--staged`, opt-in `--audit`), `odin evidence` (`--post`, `--reprove`), `odin surface`, `odin ratchet` (`--update`, `--selftest`), `odin lessons` (`check`, `list`), `odin migrations`
 - **Planning & cross-model:** `odin map`, `odin import-map`, `odin board` (`--stdout`, `--text`, `--open`), `odin cross` (`packet`, `schema`, `run`, `ingest`)
 
-Run `odin --help` or `odin <command> --schema` to inspect any command contract.
+Run `odin --help` to list the commands, `odin <command> --help` for one command's usage, or `odin <command> --schema` to inspect its contract.
 
 ---
 
