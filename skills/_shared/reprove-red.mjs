@@ -1000,8 +1000,12 @@ const importRedOf = ({
 
 /** The judged load records of a run that is not Python's and exited non-zero
     (js-import-red.mjs, W3a S1), or undefined when it has none. */
-const jsLoadsOf = ({ code, cwd, base, commit, scratch, runDir }, report) => {
-	const loads = code === 0 ? [] : jsLoadRecords(report.records ?? []);
+const jsLoadsOf = (
+	{ code, cwd, base, commit, scratch, runDir, selected },
+	report,
+) => {
+	const loads =
+		code === 0 ? [] : jsLoadRecords(report.records ?? [], new Set(selected));
 	if (loads.length === 0) return undefined;
 	return judgeJsLoads(loads, {
 		trees: treesOf(cwd, base, commit),
@@ -1333,6 +1337,7 @@ const execute = (call, prepared, tag) => {
 		reportFile,
 		log,
 		named,
+		selected,
 		python,
 		promisesReport: call.promisesReport,
 		expect: call.expect,

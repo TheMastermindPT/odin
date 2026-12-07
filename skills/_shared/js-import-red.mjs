@@ -12,6 +12,9 @@
 // (degrade-distinguishes-broken). Each record is judged alone, so one red file never
 // makes another red.
 //
+// A load record is one the Jest or Playwright reader marks (`load`), or a failed JUnit
+// record named after a file the run selected (jsLoadRecords).
+//
 // Paths are the top folder's (the repository root's): an absolute path inside the
 // scratch copy loses the copy's folder, and a path relative to the run folder (a report's
 // classname, Vite's `from "<file>"`) gets the run folder's place in the copy
@@ -222,9 +225,18 @@ const judgeLoad = (text, record, context) => {
 		: judgeExport(target.path, error.name, context);
 };
 
-/** A report's file-level load records: failed records named after their file. */
-export const jsLoadRecords = (records) =>
-	records.filter((r) => r.failed && r.classname === r.name);
+/** A report's file-level load records: those a reader built as one on purpose (`load`:
+    the Jest and Playwright readers), and a failed JUnit record named after a file the
+    run selected (`selected`: its `{tests}` paths, from the run folder, as the report
+    names them; Vitest's). A JUnit failure named after its own title (mocha-junit-reporter
+    or jest-junit writing a top-level test with classname and name alike) is a test's
+    failure, never a load. */
+export const jsLoadRecords = (records, selected) =>
+	records.filter(
+		(r) =>
+			r.load === true ||
+			(r.failed && r.classname === r.name && selected.has(r.classname)),
+	);
 
 /** Each load record judged alone: `{ red, redFiles, lines }` — `red` when there is one
     and every one is the slice's import red, `redFiles` the red records' files (as the

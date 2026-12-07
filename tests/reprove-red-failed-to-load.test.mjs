@@ -62,6 +62,27 @@ describe("odin#1: a whole run with a load failure that is not an import red", ()
 		TEST_TIMEOUT,
 	);
 
+	// mocha-junit-reporter writes a top-level `it("adds")` as classname "adds", name
+	// "adds"; jest-junit's default templates do the same with a test's title. Neither is
+	// a path the run selected, so neither is a file that failed to load.
+	it.each([
+		["mocha-junit-reporter", "adds"],
+		["jest-junit", "b1 adds"],
+	])(
+		"a %s failure whose classname is its title, no selected path, stays a red",
+		(_, title) => {
+			const failure = `<testcase classname="${title}" name="${title}"><failure message="expected 5, got 0"/></testcase>`;
+			const s = jsWholeReport(junit(failure));
+			const { status, env, data } = judged(s);
+			expect(status).toBe(0);
+			expect(env.verdict).toBe("acceptable");
+			expect(data.outcome).toBe("red");
+			expect(data.load_errors).toEqual([]);
+			expect(helperLines(s).at(-1)).toBe("result: red");
+		},
+		TEST_TIMEOUT,
+	);
+
 	it(
 		"a Jest report that says the run is broken still wins over failed-to-load",
 		() => {

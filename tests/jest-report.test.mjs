@@ -165,6 +165,7 @@ describe("parseJestReport", () => {
 			{
 				classname: "tests/cart.test.js",
 				name: "tests/cart.test.js",
+				load: true,
 				failed: true,
 				failure: "Cannot find module '../src/cart' from 'tests/cart.test.js'",
 				detail: expect.stringContaining("Test suite failed to run"),
