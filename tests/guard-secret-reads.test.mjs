@@ -972,6 +972,36 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 		expect(decideBash(command, empty)).not.toBe(null);
 	});
 
+	// A wrong SINK guess must cost a false positive, never a missed read: a sink body
+	// word the shell would expand is judged by name, since it never exists as written.
+	it.each([
+		["a $HOME word", "cat > a.md <<'EOF'\n$HOME/.ssh/id_rsa\nEOF"],
+		["a ${HOME} word", "cat > a.md <<'EOF'\n${HOME}/.ssh/id_rsa\nEOF"],
+		["a * word", "cat > a.md <<'EOF'\n*.pem\nEOF"],
+		["a leading ~ word", "cat > a.md <<'EOF'\n~/.ssh/id_rsa\nEOF"],
+	])("denied by name in a sink body: %s", (_name, command) => {
+		expect(decideBash(command, empty)).not.toBe(null);
+	});
+
+	it("every expanding sink body word is read by name, every literal by existence", async () => {
+		const { targetsOf } = await import(
+			pathToFileURL(join(ROOT, "hooks", "_secret-read-targets.mjs")).href
+		);
+		const body = ["$X", "a*", "b?", "c[d]", "e{f,g}", "~/h", "~", "plain.txt"];
+		const { words, spaced } = targetsOf("Bash", {
+			command: `cat > a.md <<'EOF'\n${body.join(" ")}\nEOF`,
+		});
+		const named = words.map((item) => item.word);
+		expect(named).toEqual(["cat", "a.md", ...body.slice(0, 7)]);
+		expect(spaced.map((item) => item.word)).toEqual(["plain.txt"]);
+	});
+
+	it("a plain literal sink body word stays judged by existence", () => {
+		expect(
+			decideBash("cat > a.md <<'EOF'\nsub/.env server.pem\nEOF", empty),
+		).toBe(null);
+	});
+
 	it("a sink body naming a secret that exists is denied", () => {
 		expect(decideBash("cat > a.md <<'EOF'\n.env\nEOF", withEnv)).not.toBe(null);
 	});

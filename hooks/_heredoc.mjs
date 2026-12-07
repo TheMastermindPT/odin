@@ -9,13 +9,19 @@
 //              backtick is written out, not run; with an unquoted marker, a body
 //              holding `$(` or a backtick is run by the shell's own expansion, so it
 //              is no sink
+//   literal    a sink body word holding nothing the shell would expand (`$`, `*`,
+//              `?`, `[`, `{`, a leading `~`): only such a word may be judged by
+//              existence, since an expanded word never exists as written
 //
-// Importable: heredocOperatorAt, markerOf, heredocBodyAt, isSinkCommand, isSinkBody.
+// Importable: heredocOperatorAt, markerOf, heredocBodyAt, isSinkCommand, isSinkBody,
+// isLiteralWord.
 
 // The commands whose heredoc body is data: they write it out, never run it.
 const SINKS = new Set(["cat", "tee"]);
 // What the shell expands, and so runs, inside a body whose marker is unquoted.
 const EXPANSION = /\$\(|`/;
+// What the shell expands in a word: a parameter, a glob, a brace group, a `~`.
+const EXPANDS = /[$*?[{]|^~/;
 
 /** The heredoc operator at `index` of `text`: `{ length, strip }` (`strip` for
     `<<-`), or null when none starts there (a lone `<`, or any `<` of `<<<`). */
@@ -70,3 +76,7 @@ export const isSinkCommand = ({ name, unsafe }) => SINKS.has(name) && !unsafe;
     it (a quoted marker, or no `$(` or backtick in it). */
 export const isSinkBody = ({ sinkCommand, quoted }, body) =>
 	sinkCommand && (quoted || !EXPANSION.test(body));
+
+/** True when the shell would take `word` as written: no parameter, glob, brace group
+    or leading `~` in it. */
+export const isLiteralWord = (word) => !EXPANDS.test(word);

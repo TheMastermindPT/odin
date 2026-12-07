@@ -19,13 +19,16 @@
 // exists, because a body that is written, not run, cannot open a file; any other
 // body (an interpreter's code, say) is judged by name, as the command line is. A
 // sink word after a directory change stays judged by name: the existence check
-// cannot follow the change. PowerShell here-strings are not parsed (a known gap).
+// cannot follow the change. So does a sink word the shell would expand (`$`, `*`,
+// `?`, `[`, `{`, a leading `~`): it never exists as written, so if the sink guess
+// is wrong, only its name can catch it. PowerShell here-strings are not parsed (a known gap).
 //
 // Importable: targetsOf, globSecretKind.
 
 import {
 	heredocBodyAt,
 	heredocOperatorAt,
+	isLiteralWord,
 	isSinkBody,
 	isSinkCommand,
 	markerOf,
@@ -127,7 +130,8 @@ const endCommand = (state) => {
 	state.delimiter = null;
 };
 
-/** The words of one heredoc body, each marked `sink` when the body is data. Each
+/** The words of one heredoc body, each marked `sink` when the body is data and the
+    word is a literal (a word the shell would expand stays judged by name). Each
     line is read on its own, with fresh quote state, so a quote on one line (`don't`)
     never hides a later one; a directory change on one line moves the lines after it. */
 const bodyWords = (heredoc, body) => {
@@ -139,7 +143,10 @@ const bodyWords = (heredoc, body) => {
 		words.push(...state.words);
 		moved = state.moved;
 	}
-	return words.map((item) => ({ ...item, sink }));
+	return words.map((item) => ({
+		...item,
+		sink: sink && isLiteralWord(item.word),
+	}));
 };
 
 /** At a line break: reads the waiting heredoc bodies in order and moves past them. */
