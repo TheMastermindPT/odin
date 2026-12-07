@@ -16,7 +16,10 @@
 // found, the lines stop before `--` and one `diagnostic: reprove lines need a runner`
 // line says why, so a line is never mistaken for a complete call. Each line is quoted for
 // a POSIX shell (shell-word.mjs): a word holding spaces or a `'` (a test title) is
-// single-quoted, so the line is pasted after `odin reprove-red` unchanged.
+// single-quoted, so the line is pasted after `odin reprove-red` unchanged. A behavior's
+// whole-file tests make one line per language, each with `--language python|other` and
+// its own runner, so a slice with tests in Python and another language re-proves both
+// (odin#3).
 //
 // For a feature slice it also checks the tests earlier approved slices proved themselves
 // with (earlier-proofs.mjs): a lost one, or a touched one without a `- Touches` line, is
@@ -65,7 +68,7 @@ import {
 } from "./refactor-pins.mjs";
 import { runnerTail } from "./runners.mjs";
 import { shellLine } from "./shell-word.mjs";
-import { isTest } from "./source-vocab.mjs";
+import { isPythonTest, isTest } from "./source-vocab.mjs";
 import { spikeMarkerFindings } from "./spike-markers.mjs";
 import { parseTestContract } from "./test-contract.mjs";
 import {
@@ -342,9 +345,21 @@ const evidenceFinding = (path, shas, cwd) => {
 const evidenceFindings = (paths, shas, cwd) =>
 	paths.map((path) => evidenceFinding(path, shas, cwd)).filter(Boolean);
 
+/** The whole-file calls of `paths`: one per language, each with `--language`, so a
+    re-proof never mixes Python and another runner (odin#3). */
+const wholeFileCalls = (call, paths) =>
+	["python", "other"].flatMap((language) => {
+		const own = paths.filter(
+			(path) => isPythonTest(path) === (language === "python"),
+		);
+		return own.length
+			? [{ words: [...call, "--language", language], paths: own }]
+			: [];
+	});
+
 /** One behavior's reprove-red.mjs calls on one revision: a `--test` per titled test,
-    and one call without `--test` (every test the slice changed) for whole-file tests,
-    each `{ words, paths }` (the test files it runs). */
+    and per language one call without `--test` (every test of that language the slice
+    changed) for whole-file tests, each `{ words, paths }` (the test files it runs). */
 const reproveAt = (candidate, b, sha) => {
 	const call = ["--commit", candidate, "--base", sha];
 	const titled = b.tests.filter((t) => t.title !== undefined);
@@ -354,7 +369,10 @@ const reproveAt = (candidate, b, sha) => {
 			words: [...call, "--test", `${path}::${title}`],
 			paths: [path],
 		})),
-		...(whole.length ? [{ words: call, paths: whole.map((t) => t.path) }] : []),
+		...wholeFileCalls(
+			call,
+			whole.map((t) => t.path),
+		),
 	];
 };
 

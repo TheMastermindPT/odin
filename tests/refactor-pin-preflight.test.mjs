@@ -205,7 +205,7 @@ describe("A3: odin preflight on refactor pins", () => {
 			expect(data.reprove_pin.map((l) => l.split(" -- ")[0])).toEqual([
 				`--expect green --commit ${s.candidate} --base ${s.base} --test '${PIN_ID}' --link node_modules`,
 				`--expect green --commit ${s.candidate} --base ${s.base} --test '${PIN_FILE}::B1: keeps quotes' --link node_modules`,
-				`--expect green --commit ${s.candidate} --base ${s.base} --link node_modules`,
+				`--expect green --commit ${s.candidate} --base ${s.base} --language other --link node_modules`,
 			]);
 			expect(data.rerun_pin).toContain(`vitest run ${PIN_FILE}`);
 		},
