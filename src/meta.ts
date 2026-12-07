@@ -1,9 +1,16 @@
 // meta.ts — `odin --help` and `odin --version`, as commands like any other: they print an
-// envelope too, so a caller parses every odin output the same way.
+// envelope too, so a caller parses every odin output the same way. `odin help <command>`
+// (and `odin <command> --help`, which the dispatcher turns into it) prints the same
+// envelope with only that command's entry.
 
 import { readFileSync } from "node:fs";
 import { parseCall, requirePositionals } from "./args.ts";
-import { type Command, type CommandResult, schema } from "./contract.ts";
+import {
+	type Command,
+	type CommandResult,
+	schema,
+	UsageError,
+} from "./contract.ts";
 
 const PACKAGE_JSON = new URL("../package.json", import.meta.url);
 
@@ -49,31 +56,63 @@ const COMMAND_ENTRY = schema.object({
 	usage: schema.string(),
 });
 
-/** `odin --help` over the commands `list` returns (the registry it lives in). */
+/** How `odin` is called: the dispatcher's usage line, and help's `data.usage`. */
+export const ODIN_USAGE =
+	"odin <command> [args] | odin <command> --schema | odin --help | odin <command> --help";
+
+type CommandEntry = Pick<Command, "name" | "summary" | "usage">;
+
+const entryOf = ({ name, summary, usage }: Command): CommandEntry => ({
+	name,
+	summary,
+	usage,
+});
+
+/** The help result over `commands`: the summary says what they are. */
+const helpResult = (
+	summary: string,
+	commands: readonly CommandEntry[],
+): CommandResult => ({
+	status: "ok",
+	exitCode: 0,
+	summary,
+	data: { usage: ODIN_USAGE, commands },
+});
+
+/** The help of the one command `name` in `registry`; throws a UsageError when the
+    registry has none of that name. */
+const oneCommandHelp = (
+	registry: readonly Command[],
+	name: string,
+): CommandResult => {
+	const command = registry.find((entry) => entry.name === name);
+	if (command === undefined)
+		throw new UsageError(`unknown command: ${name} (see odin --help)`);
+	return helpResult(`${command.name}: ${command.summary}`, [entryOf(command)]);
+};
+
+/** `odin --help` over the commands `list` returns (the registry it lives in), or,
+    given one command name, that command's help alone. */
 export const helpCommand = (list: () => readonly Command[]): Command => ({
 	name: "help",
 	summary: "List the odin commands and how to call them.",
-	usage: "odin --help",
+	usage: "odin --help | odin <command> --help",
 	judges: false,
 	dataSchema: schema.object({
 		usage: schema.string(),
 		commands: schema.array(COMMAND_ENTRY),
 	}),
 	run: (args): CommandResult => {
-		noArguments(args);
-		const commands = list().map(({ name, summary, usage }) => ({
-			name,
-			summary,
-			usage,
-		}));
-		return {
-			status: "ok",
-			exitCode: 0,
-			summary: `${commands.length} commands; \`odin <command> --schema\` prints a command's envelope schema`,
-			data: {
-				usage: "odin <command> [args] | odin <command> --schema",
+		const { positionals } = parseCall(args, {});
+		const [name] = positionals;
+		if (name === undefined) {
+			const commands = list().map(entryOf);
+			return helpResult(
+				`${commands.length} commands; \`odin <command> --schema\` prints a command's envelope schema`,
 				commands,
-			},
-		};
+			);
+		}
+		requirePositionals(positionals, 1, "command");
+		return oneCommandHelp(list(), name);
 	},
 });

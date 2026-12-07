@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { runCli } from "../src/cli.ts";
 import {
 	brokenResult,
@@ -18,6 +18,7 @@ import {
 	toEnvelope,
 	UsageError,
 } from "../src/contract.ts";
+import { reproveRedCommand } from "../src/reprove-red.ts";
 import { validate } from "./helpers/json-schema.ts";
 import { ODIN, runOdin } from "./helpers/odin.ts";
 
@@ -226,6 +227,132 @@ describe("odin <command> --schema", () => {
 		expect(validate({ ...verdictless, verdict: "broken" }, judged)).not.toEqual(
 			[],
 		);
+	});
+});
+
+describe("odin <command> --help", () => {
+	type Entry = { name: string; summary: string; usage: string };
+	type HelpData = { usage: string; commands: Entry[] };
+	const fullHelp = () => parse(runCli(["--help"], context).text);
+	const entries = () => (fullHelp().data as HelpData).commands;
+	const dispatcherUsage = () =>
+		String(
+			(parse(runCli(["nope"], context).text).diagnostics as string[])[1],
+		).replace(/^usage: /, "");
+
+	it.each(["--help", "-h"])(
+		"%s after every registered command prints only that command's help, exit 0",
+		(flag) => {
+			for (const entry of entries()) {
+				const out = runCli([entry.name, flag], { cwd: tmpdir() });
+				const env = parse(out.text);
+				expect.soft(out.exitCode, entry.name).toBe(0);
+				expect.soft(env, entry.name).toMatchObject({
+					command: "help",
+					status: "ok",
+					summary: `${entry.name}: ${entry.summary}`,
+					data: { usage: (fullHelp().data as HelpData).usage },
+				});
+				expect
+					.soft((env.data as HelpData).commands, entry.name)
+					.toEqual([entry]);
+			}
+		},
+	);
+
+	it("the one-command help envelope fits the help schema", () => {
+		const env = parse(runCli(["reprove-red", "--help"], context).text);
+		const printed = parse(runCli(["help", "--schema"], context).text);
+		expect(validate(env, printed)).toEqual([]);
+	});
+
+	it("odin help <cmd>, odin --help <cmd> and odin -h <cmd> print the same as odin <cmd> --help", () => {
+		const expected = runCli(["reprove-red", "--help"], context);
+		for (const argv of [
+			["help", "reprove-red"],
+			["--help", "reprove-red"],
+			["-h", "reprove-red"],
+			["reprove-red", "-h"],
+		])
+			expect.soft(runCli(argv, context), argv.join(" ")).toEqual(expected);
+	});
+
+	it("odin version --help and odin help --help print that command's own entry", () => {
+		for (const name of ["version", "help"]) {
+			const env = parse(runCli([name, "--help"], context).text);
+			expect
+				.soft((env.data as HelpData).commands, name)
+				.toEqual(entries().filter((entry) => entry.name === name));
+		}
+	});
+
+	it("odin help <unknown> is broken, exit 2, naming the command", () => {
+		const out = runCli(["help", "nope"], context);
+		expect(out.exitCode).toBe(2);
+		expect(parse(out.text)).toMatchObject({
+			command: "help",
+			status: "broken",
+			summary: "unknown command: nope (see odin --help)",
+			data: null,
+		});
+	});
+
+	it("odin help with more than one command is broken with the usage line", () => {
+		const out = runCli(["help", "version", "status"], context);
+		expect(out.exitCode).toBe(2);
+		expect(parse(out.text)).toMatchObject({
+			command: "help",
+			status: "broken",
+			data: null,
+			diagnostics: [
+				"broken: unexpected argument: status",
+				"usage: odin --help | odin <command> --help",
+			],
+		});
+	});
+
+	it("a longer call holding --help is unchanged: that command's broken envelope", () => {
+		const out = runCli(["reprove-red", "--commit", "HEAD", "--help"], context);
+		expect(out.exitCode).toBe(2);
+		expect(parse(out.text)).toMatchObject({
+			command: "reprove-red",
+			status: "broken",
+			summary: "unknown option: --help",
+		});
+	});
+
+	it("a --help after -- reaches the command's own argument parsing", () => {
+		const out = runCli(["version", "--", "--help"], context);
+		expect(out.exitCode).toBe(2);
+		expect(parse(out.text)).toMatchObject({
+			command: "version",
+			status: "broken",
+			summary: "unexpected argument: --help",
+		});
+	});
+
+	it("odin reprove-red ... -- node --help hands the whole tail to reprove-red", () => {
+		const run = vi.spyOn(reproveRedCommand, "run").mockReturnValue({
+			status: "broken",
+			summary: "faked",
+		});
+		try {
+			const argv = ["--commit", "HEAD", "--", "node", "--help"];
+			const env = parse(runCli(["reprove-red", ...argv], context).text);
+			expect(run).toHaveBeenCalledWith(argv, context);
+			expect(env).toMatchObject({ command: "reprove-red", summary: "faked" });
+		} finally {
+			run.mockRestore();
+		}
+	});
+
+	it("help's usage, its data.usage and the dispatcher usage name the new form", () => {
+		const help = entries().find((entry) => entry.name === "help");
+		expect(help?.usage).toBe("odin --help | odin <command> --help");
+		expect(dispatcherUsage()).toBe(
+			"odin <command> [args] | odin <command> --schema | odin --help | odin <command> --help",
+		);
+		expect((fullHelp().data as HelpData).usage).toBe(dispatcherUsage());
 	});
 });
 
