@@ -462,11 +462,12 @@ const unionOf = (first, second) => {
 /** The words of `command` that could name a file (see pathsOf). In Bash it is the
     union of the heredoc-aware reading and the flat base reading (_base-shell-words.mjs)
     of the command with its terminated, non-moved sink bodies blanked out: the
-    heredoc-aware reading can only add words, except those sink body literals. */
+    heredoc-aware reading can only add words, except those sink body literals. In
+    PowerShell it is the flat base reading alone, as the guard read it at 472b313. */
 const shellPaths = (command, bash) => {
+	if (!bash) return pathsOf(baseShellWords(command));
 	const state = readShell(command, { bash });
 	const read = pathsOf(state.words);
-	if (!bash) return read;
 	const base = pathsOf(baseShellWords(maskSpans(command, state.masked)));
 	return {
 		plain: unionOf(read.plain, base.plain),

@@ -1430,3 +1430,28 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 		TIMEOUT,
 	);
 });
+
+// PowerShell reads a command exactly as the guard did at 472b313, the flat base reading
+// (_base-shell-words.mjs): Bash's redirect, escape, comment and heredoc rules never reach
+// it. Each expected reading below is what the 472b313 reader returned, a `^` marking a
+// word with a directory change before it.
+describe("PowerShell parity with the 472b313 reader", () => {
+	const TARGETS = join(ROOT, "hooks", "_secret-read-targets.mjs");
+	const shown = (items) =>
+		items.map(({ word, moved }) => (moved ? `^${word}` : word)).join(" ");
+
+	it.each([
+		["x &>cd; gc .env", "x cd ^gc ^.env", ""],
+		["x 2>&1 cd sub; gc .env", "x 2 1 cd sub gc .env", ""],
+		["x >cd; gc .env", "x cd gc .env", ""],
+		["x <<<cd; gc .env", "x cd gc .env", ""],
+		["gc `cd x; gc .env", "gc `cd x gc .env", ""],
+		["x \\ #; gc .env", "x \\ # gc .env", ""],
+		["cat <<'EOF'\ncd sub\nEOF\ngc .env", "cat EOF cd ^sub ^EOF ^gc ^.env", ""],
+		["x 'a b' # c; gc \"d e\"", "x # c gc", "a b d e"],
+	])("%j", async (command, words, spaced) => {
+		const { targetsOf } = await import(pathToFileURL(TARGETS).href);
+		const read = targetsOf("PowerShell", { command });
+		expect([shown(read.words), shown(read.spaced)]).toEqual([words, spaced]);
+	});
+});
