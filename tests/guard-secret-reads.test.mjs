@@ -1093,22 +1093,42 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 		expect(decideBash("cat > a.md <<'EOF'\n.env\nEOF", withEnv)).not.toBe(null);
 	});
 
-	it("a cd inside a body never moves the words after it", () => {
-		const cwd = initRepo(join(base, "heredoc-allow"));
-		put(cwd, {
-			".env": "A=1\n",
-			...config({
-				version: 1,
-				secrets: { read_allow: [{ path: ".env", reason: "local" }] },
-			}),
+	// A RUN body may run in this shell (`. /dev/stdin`, `source`, `eval`), so its `cd`
+	// moves the words after the heredoc: read_allow no longer accepts them. A sink
+	// body's `cd` is only text, so it moves nothing.
+	describe("a cd inside a body and the words after the heredoc", () => {
+		let cwd;
+		beforeAll(() => {
+			cwd = initRepo(join(base, "heredoc-allow"));
+			put(cwd, {
+				".env": "A=1\n",
+				...config({
+					version: 1,
+					secrets: { read_allow: [{ path: ".env", reason: "local" }] },
+				}),
+			});
 		});
-		expect(
-			decide({
-				tool_name: "Bash",
-				tool_input: { command: "bash <<'EOF'\ncd sub\nEOF\ncat .env" },
-				cwd,
-			}),
-		).toBe(null);
+		const decideIn = (command) =>
+			decide({ tool_name: "Bash", tool_input: { command }, cwd });
+
+		it.each([
+			[". /dev/stdin", ". /dev/stdin <<'EOF'\ncd sub\nEOF\ncat .env"],
+			["source", "source /dev/stdin <<'EOF'\ncd sub\nEOF\ncat .env"],
+			["bash", "bash <<'EOF'\ncd sub\nEOF\ncat .env"],
+			["eval", "eval \"$(cat)\" <<'EOF'\ncd sub\nEOF\ncat .env"],
+		])("a RUN body's cd moves them (%s): denied", (_name, command) => {
+			expect(decideIn(command)?.reason).toContain(
+				"the command changes directory first",
+			);
+		});
+
+		it("a sink body's cd moves nothing: accepted", () => {
+			expect(decideIn("cat > a.md <<'EOF'\ncd sub\nEOF\ncat .env")).toBe(null);
+		});
+
+		it("without a cd the read after a RUN body is accepted", () => {
+			expect(decideIn("bash <<'EOF'\necho hi\nEOF\ncat .env")).toBe(null);
+		});
 	});
 
 	it("a cd on one body line moves the words on later body lines", () => {

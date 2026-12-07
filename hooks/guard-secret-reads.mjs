@@ -18,8 +18,9 @@
 //               A config git tracks (one a cloned repository brings) accepts only
 //               secret files git tracks too, so it never opens the developer's own
 //               untracked `.env`; an untracked config may accept untracked files. A
-//               relative shell word after a directory change (`cd sub && cat .env`)
-//               is never accepted: the guard cannot tell which file it names.
+//               relative shell word after a directory change (`cd sub && cat .env`,
+//               or a `cd` in a heredoc body the shell may run) is never accepted:
+//               the guard cannot tell which file it names.
 //
 // Degrade: bad hook input is no decision; a broken config still denies, with a note in
 // the same JSON object; a git error reads as "not tracked"; an internal error fails

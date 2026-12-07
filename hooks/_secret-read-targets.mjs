@@ -15,9 +15,11 @@
 // Bash only: a heredoc body (_heredoc.mjs) is read on its own, line by line, with
 // fresh quote state per line, so a quote in it never runs past its line (and so never
 // past its end marker). The `moved` state from before it carries in, and a `cd` on
-// one body line moves the lines after it; a `cd` inside it never moves anything
-// outside it. A heredoc nested in a body is not parsed: its lines are read as
-// commands, by name (stricter, never looser). A body that `cat` or `tee` writes out
+// one body line moves the lines after it. A `cd` in a RUN body (one that may run in
+// this shell: `. /dev/stdin`, `source`, `eval`) also moves the words after the
+// heredoc; a `cd` in a sink body moves nothing outside it. A heredoc nested in a
+// body is not parsed: its lines are read as commands, by name (stricter, never
+// looser). A body that `cat` or `tee` writes out
 // (a sink) goes to `spaced`, a hit only when that file exists, because a body that
 // is written, not run, cannot open a file; any other body (an interpreter's code,
 // say) is judged by name, as the command line is, on the union of its line-by-line
@@ -184,20 +186,28 @@ const readLines = (body, moved) => {
 /** A sink body word: data, judged by existence, unless the shell would expand it. */
 const sinkWord = (item) => ({ ...item, sink: isLiteralWord(item.word) });
 
-/** The words of one heredoc body. A sink body's words are read line by line and
-    marked `sink` (see sinkWord). A RUN body's words are judged by name, as the union
-    of its line-by-line reading and a flat reading of the whole body (one quote state
-    across its lines, no comments or nested heredocs, as before heredocs were parsed):
-    a quote or comment misread in either one never hides a word from both. */
-const bodyWords = (heredoc, body) => {
+/** One heredoc body read: its `words`, and `moved` when a directory change in it may
+    move the words after the heredoc. A sink body's words are read line by line and
+    marked `sink` (see sinkWord); it is only text, so it moves nothing. A RUN body's
+    words are judged by name, as the union of its line-by-line reading and a flat
+    reading of the whole body (one quote state across its lines, no comments or
+    nested heredocs, as before heredocs were parsed): a quote or comment misread in
+    either one never hides a word from both. A RUN body may run in this shell
+    (`. /dev/stdin`, `source`, `eval`), so a directory change in either reading
+    moves the words after it. */
+const readBody = (heredoc, body) => {
 	const lines = readLines(body, heredoc.moved);
-	if (isSinkBody(heredoc, body)) return lines.words.map(sinkWord);
+	if (isSinkBody(heredoc, body))
+		return { words: lines.words.map(sinkWord), moved: false };
 	const whole = readShell(body, {
 		bash: true,
 		flat: true,
 		moved: heredoc.moved,
 	});
-	return [...lines.words, ...whole.words];
+	return {
+		words: [...lines.words, ...whole.words],
+		moved: lines.moved || whole.moved,
+	};
 };
 
 /** At a line break: reads the waiting heredoc bodies in order and moves past them. */
@@ -205,7 +215,9 @@ const readBodies = (state) => {
 	let next = state.index;
 	for (const heredoc of state.waiting) {
 		const read = heredocBodyAt(state.text, next + 1, heredoc);
-		state.words.push(...bodyWords(heredoc, read.body));
+		const { words, moved } = readBody(heredoc, read.body);
+		state.words.push(...words);
+		state.moved ||= moved;
 		next = read.next;
 	}
 	state.waiting = [];
