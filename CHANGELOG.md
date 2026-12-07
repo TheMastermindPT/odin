@@ -12,6 +12,13 @@ All notable changes to Odin are documented in this file.
   - Optional one-line `mechanizable` field on review findings in `store.mjs` and graduation prompts in `/odin:deep-review` and `/odin:architectural-review`.
   - Team-mode `.gitignore` tracking for `.odin/rules/` and `.odin/lessons/` in `odin init` and `/odin:init`.
 
+### Fixed
+
+- **Secret-read guard heredoc parsing (`hooks/guard-secret-reads.mjs`):** parse top-level Bash heredoc bodies with isolated quote state, closing an apostrophe quote-swallowing bypass inside heredoc bodies (where a quote in a heredoc hid a later `cat .env`) and stopping false-positive denials on non-existent literal tokens like `player.key` written through top-level `cat` or `tee` data sinks while keeping interpreter, compound, and piped heredocs strictly guarded.
+- **Per-command CLI help (`odin <command> --help` / `-h`):** handle single-argument `--help` and `-h` centrally (plus `odin help <command>`) instead of failing with `broken: unknown option: --help`, without intercepting `--help` flags passed after `--`.
+- **Mixed-language commits in `odin reprove-red` (#3):** derive the runner language from `--test` or the new `--language python|other` option and split mixed whole-file calls in `odin preflight`, reporting skipped other-language tests explicitly instead of refusing mixed Python and JS/TS commits.
+- **Whole-file JS/TS load errors in `odin reprove-red` (#1):** classify non-import load failures such as `SyntaxError` in whole-file runs (including alongside a valid import red, under `--repeat`, and on refactor pins) as `failed-to-load` (`changes-required`, exit 1) instead of `acceptable`.
+
 ## [0.2.0] - 2026-12-06
 
 Initial public release of Odin for Claude Code (Windows, macOS, and Linux; zero npm runtime dependencies; 4,900+ automated tests).
