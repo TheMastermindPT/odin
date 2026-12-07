@@ -992,7 +992,8 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 			command: `cat > a.md <<'EOF'\n${body.join(" ")}\nEOF`,
 		});
 		const named = words.map((item) => item.word);
-		expect(named).toEqual(["cat", "a.md", ...body.slice(0, 7)]);
+		// The flat base reading adds the marker word, EOF; the masked body adds none.
+		expect(named).toEqual(["cat", "a.md", ...body.slice(0, 7), "EOF"]);
 		expect(spaced.map((item) => item.word)).toEqual(["plain.txt"]);
 	});
 
@@ -1230,6 +1231,39 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 				cwd,
 			}),
 		).not.toBe(null);
+	});
+
+	// The masked-base invariant: the final words are the 472b313 flat reading of the
+	// command, with only the terminated, non-moved sink bodies blanked out, joined
+	// with the heredoc-aware reading. A misread comment, escape or marker can then
+	// only add a word, never hide one.
+	describe("the masked-base invariant", () => {
+		it.each([
+			["an escaped space before #", "echo \\ #; cat .env"],
+			["a comment hides nothing from the base reading", "echo x # cat .env"],
+			[
+				"a sink body's quote cannot hide a later command",
+				"cat > a.md <<'EOF'\ndon't .env '\nEOF\ncat .env",
+			],
+		])("denied with .env present: %s", (_name, command) => {
+			expect(decideBash(command, withEnv)).not.toBe(null);
+		});
+
+		it.each([["an unterminated sink body is RUN", "cat > a.md <<'EOF'\n.env"]])(
+			"denied with .env absent: %s",
+			(_name, command) => {
+				expect(decideBash(command, empty)).not.toBe(null);
+			},
+		);
+
+		it("a terminated sink body's quote is masked from the base reading", () => {
+			expect(
+				decideBash(
+					"cat > a.md <<'EOF'\nplayer.key\ndon't mention player.key\nEOF",
+					empty,
+				),
+			).toBe(null);
+		});
 	});
 
 	it("PowerShell is unchanged: a << body is still read word by word", () => {

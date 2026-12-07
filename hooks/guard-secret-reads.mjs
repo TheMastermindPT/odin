@@ -33,9 +33,12 @@
 // or `tee` is written out, not run: only the shell's own expansion (`$(…)` or a
 // backtick, with an unquoted marker) could open a file from it, and such a body is
 // judged by name too. When unsure (a compound opener before it, a pipe after it on
-// its line), the body is treated as run. Any other sink body word that the shell
-// would not expand counts only when that file exists, since a missing file cannot
-// leak.
+// its line, or no end marker), the body is treated as run. Any other sink body word
+// that the shell would not expand counts only when that file exists, since a missing
+// file cannot leak. The heredoc-aware Bash reading is joined with the flat reading
+// the guard had before (the masked-base invariant, _secret-read-targets.mjs): it can
+// only add words, except the literals of a terminated sink body with no directory
+// change before it, so a misread comment, escape or marker never hides a word.
 //
 // Gaps (it reduces exposure, it does not guarantee it): a Grep with no path or glob
 // searches the whole repository; shell indirection (`$VAR`, `$(…)`, a script that

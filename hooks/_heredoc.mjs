@@ -6,18 +6,19 @@
 //              runs on past it
 //   body       the lines after the line holding the operator, up to a line equal to
 //              the end marker (leading tabs stripped first for `<<-`); an
-//              unterminated body runs to the end of the command
+//              unterminated body runs to the end of the command and is never a sink
 //   sink       a body fed to `cat` or `tee` in a simple command with no `|`, `(` or
 //              backtick, with no `|` (other than `||`), `(` or backtick on the rest
 //              of its line, is written out, not run; with an unquoted marker, a body
 //              holding `$(` or a backtick is run by the shell's own expansion, so it
-//              is no sink
+//              is no sink, and neither is an unterminated body
 //   literal    a sink body word holding nothing the shell would expand (`$`, `*`,
 //              `?`, `[`, `{`, a leading `~`): only such a word may be judged by
 //              existence, since an expanded word never exists as written
+//   mask       a span of text blanked out with spaces, its line breaks kept
 //
-// Importable: heredocOperatorAt, markerOf, heredocBodyAt, isSinkCommand, isSinkBody,
-// isLiteralWord, joinedLineAt, pipedOnLine.
+// Importable: heredocOperatorAt, markerOf, heredocBodyAt, maskSpans, isSinkCommand,
+// isSinkBody, isLiteralWord, joinedLineAt, pipedOnLine.
 
 // The commands whose heredoc body is data: they write it out, never run it.
 const SINKS = new Set(["cat", "tee"]);
@@ -55,9 +56,10 @@ const markerLine = (line, strip) => {
 	return strip ? bare.replace(/^\t+/, "") : bare;
 };
 
-/** The heredoc body that starts at `start` of `text`: `{ body, next }`, where `next`
-    is the index of the line break ending the marker line, or the end of `text` when
-    the body is unterminated. */
+/** The heredoc body that starts at `start` of `text`: `{ body, end, next, terminated }`,
+    where `end` is the index where its marker line starts and `next` the index of the
+    line break ending that line; for an unterminated body both are the end of `text`
+    and `terminated` is false. */
 export const heredocBodyAt = (text, start, { marker, strip }) => {
 	const lines = [];
 	let at = start;
@@ -66,21 +68,35 @@ export const heredocBodyAt = (text, start, { marker, strip }) => {
 		const end = found === -1 ? text.length : found;
 		const line = text.slice(at, end);
 		if (markerLine(line, strip) === marker)
-			return { body: lines.join("\n"), next: end };
+			return { body: lines.join("\n"), end: at, next: end, terminated: true };
 		lines.push(line);
 		at = end + 1;
 	}
-	return { body: lines.join("\n"), next: text.length };
+	const end = text.length;
+	return { body: lines.join("\n"), end, next: end, terminated: false };
+};
+
+/** `text` with each span `[start, end)` of `spans` blanked out: every character but a
+    line break becomes a space, so the lines around it stay put. */
+export const maskSpans = (text, spans) => {
+	let masked = text;
+	for (const [start, end] of spans)
+		masked =
+			masked.slice(0, start) +
+			masked.slice(start, end).replace(/[^\n]/g, " ") +
+			masked.slice(end);
+	return masked;
 };
 
 /** True when a simple command (`{ name, unsafe }`: its first non-prefix word, and
     whether it holds a `|`, `(` or backtick) writes its heredoc bodies out. */
 export const isSinkCommand = ({ name, unsafe }) => SINKS.has(name) && !unsafe;
 
-/** True when `body` is data: its command is a sink, and the shell does not expand
-    it (a quoted marker, or no `$(` or backtick in it). */
-export const isSinkBody = ({ sinkCommand, quoted }, body) =>
-	sinkCommand && (quoted || !EXPANSION.test(body));
+/** True when a body read (`{ body, terminated }`, from heredocBodyAt) is data: it
+    ends at its marker, its command is a sink, and the shell does not expand it (a
+    quoted marker, or no `$(` or backtick in it). */
+export const isSinkBody = ({ sinkCommand, quoted }, { body, terminated }) =>
+	terminated && sinkCommand && (quoted || !EXPANSION.test(body));
 
 /** The length of the backslash-newline (`\` then a line break, CRLF too) at `index`
     of `text`, which joins two lines into one, or 0 when none starts there. */
