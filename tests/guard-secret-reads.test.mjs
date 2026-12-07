@@ -1163,6 +1163,15 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 		).not.toBe(null);
 	});
 
+	// A sink body is data, not shell code: a `#` or `<<` in it hides no word from the
+	// existence check.
+	it.each([
+		["after a #", "cat > a.md <<'EOF'\n# see .env\nEOF"],
+		["as a << delimiter", "cat > a.md <<'EOF'\ncat <<.env\nEOF"],
+	])("a sink body word that exists is denied %s", (_name, command) => {
+		expect(decideBash(command, withEnv)).not.toBe(null);
+	});
+
 	it("a sink body naming a secret that exists is denied", () => {
 		expect(decideBash("cat > a.md <<'EOF'\n.env\nEOF", withEnv)).not.toBe(null);
 	});

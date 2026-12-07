@@ -22,7 +22,8 @@
 //          that is written, not run, cannot open a file. A word the shell would
 //          expand (`$`, `*`, `?`, `[`, `{`, a leading `~`) never exists as written,
 //          and a word after a directory change cannot be checked on disk, so both
-//          stay judged by name. A `cd` in it moves nothing outside it.
+//          stay judged by name. Its lines are data: a `#` or `<<` in them hides
+//          no word. A `cd` in it moves nothing outside it.
 //   RUN    any other body (an interpreter's code, say), and any heredoc with a
 //          compound opener (`{`, `(`, `if`, `while`, `until`, `for`, `case`, `do`,
 //          `then`, a backtick) anywhere before it, or a `|`, `(` or backtick on the
@@ -175,12 +176,13 @@ const endCommand = (state) => {
 
 /** A body read line by line, with fresh quote state per line, so a quote on one line
     (`don't`) never hides a later one; a directory change on one line moves the lines
-    after it. Its `words` and its final `moved`. */
-const readLines = (body, moved) => {
+    after it. `flat` reads each line as data (no comments or nested heredocs). Its
+    `words` and its final `moved`. */
+const readLines = (body, moved, flat) => {
 	const words = [];
 	let now = moved;
 	for (const line of body.split("\n")) {
-		const state = readShell(line, { bash: true, moved: now });
+		const state = readShell(line, { bash: true, flat, moved: now });
 		words.push(...state.words);
 		now = state.moved;
 	}
@@ -191,8 +193,9 @@ const readLines = (body, moved) => {
 const sinkWord = (item) => ({ ...item, sink: isLiteralWord(item.word) });
 
 /** One heredoc body read: its `words`, and `moved` when a directory change in it may
-    move the words after the heredoc. A sink body's words are read line by line and
-    marked `sink` (see sinkWord); it is only text, so it moves nothing. A RUN body's
+    move the words after the heredoc. A sink body's words are read line by line as
+    data (a `#` or `<<` in it hides no word) and marked `sink` (see sinkWord); it is
+    only text, so it moves nothing. A RUN body's
     words are judged by name, as the union of its line-by-line reading and a flat
     reading of the whole body (one quote state across its lines, no comments or
     nested heredocs, as before heredocs were parsed): a quote or comment misread in
@@ -200,9 +203,11 @@ const sinkWord = (item) => ({ ...item, sink: isLiteralWord(item.word) });
     (`. /dev/stdin`, `source`, `eval`), so a directory change in either reading
     moves the words after it. */
 const readBody = (heredoc, body) => {
-	const lines = readLines(body, heredoc.moved);
-	if (isSinkBody(heredoc, body))
-		return { words: lines.words.map(sinkWord), moved: false };
+	if (isSinkBody(heredoc, body)) {
+		const data = readLines(body, heredoc.moved, true);
+		return { words: data.words.map(sinkWord), moved: false };
+	}
+	const lines = readLines(body, heredoc.moved, false);
 	const whole = readShell(body, {
 		bash: true,
 		flat: true,
