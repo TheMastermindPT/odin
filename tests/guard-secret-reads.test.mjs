@@ -1052,6 +1052,24 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 		expect(decideBash(command, empty)).not.toBe(null);
 	});
 
+	// A RUN body is judged by name on the union of its line-by-line words and a flat
+	// reading of the whole body, so a quote spanning lines hides nothing from both.
+	describe.each([
+		["a bash quote spanning lines", "bash <<'X'\necho \"a\nb\" && cat .env\nX"],
+		[
+			"a python triple-quoted string spanning lines",
+			'python - <<\'EOF\'\ns = """a\nb"""; print(open(\'.env\').read())\nEOF',
+		],
+		["a commented-out read in a bash body", "bash <<'X'\n# cat .env\nX"],
+	])("a RUN body: %s", (_name, command) => {
+		it("is denied with .env absent", () => {
+			expect(decideBash(command, empty)).not.toBe(null);
+		});
+		it("is denied with .env present", () => {
+			expect(decideBash(command, withEnv)).not.toBe(null);
+		});
+	});
+
 	it("PowerShell has no # comments here: its words are still read", () => {
 		expect(
 			decide(

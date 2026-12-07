@@ -20,7 +20,10 @@
 // commands, by name (stricter, never looser). A body that `cat` or `tee` writes out
 // (a sink) goes to `spaced`, a hit only when that file exists, because a body that
 // is written, not run, cannot open a file; any other body (an interpreter's code,
-// say) is judged by name, as the command line is. A sink must be top-level and
+// say) is judged by name, as the command line is, on the union of its line-by-line
+// words and a flat reading of the whole body (one quote state across its lines, no
+// comments, as before heredocs were parsed), so neither reading can hide a word the
+// other sees. A sink must be top-level and
 // unpiped: a compound opener (`{`, `(`, `if`, `while`, `until`, `for`, `case`, `do`,
 // `then`, a backtick) anywhere before it, or a `|`, `(` or backtick on the rest of
 // its line (joined across backslash-newlines), makes it RUN, judged by name. A
@@ -97,12 +100,17 @@ const SPACE = /\s/;
     backtick, and the heredocs it holds. */
 const newCommand = () => ({ name: null, unsafe: false, heredocs: [] });
 
-/** The reading state over `text`. `bash` turns on heredocs and backticks; `moved`
-    is the directory-change state carried in from outside. */
-const newState = (text, { bash = false, moved = false } = {}) => ({
+/** The reading state over `text`. `bash` turns on backticks and, unless `flat`, the
+    shell syntax (heredocs, comments, backslash-newline joins); `moved` is the
+    directory-change state carried in from outside. */
+const newState = (
+	text,
+	{ bash = false, flat = false, moved = false } = {},
+) => ({
 	text,
 	index: 0,
 	bash,
+	syntax: bash && !flat,
 	words: [],
 	word: null,
 	hadQuote: false,
@@ -159,23 +167,37 @@ const endCommand = (state) => {
 	state.delimiter = null;
 };
 
-/** The words of one heredoc body, each marked `sink` when the body is data and the
-    word is a literal (a word the shell would expand stays judged by name). Each
-    line is read on its own, with fresh quote state, so a quote on one line (`don't`)
-    never hides a later one; a directory change on one line moves the lines after it. */
-const bodyWords = (heredoc, body) => {
-	const sink = isSinkBody(heredoc, body);
+/** A body read line by line, with fresh quote state per line, so a quote on one line
+    (`don't`) never hides a later one; a directory change on one line moves the lines
+    after it. Its `words` and its final `moved`. */
+const readLines = (body, moved) => {
 	const words = [];
-	let moved = heredoc.moved;
+	let now = moved;
 	for (const line of body.split("\n")) {
-		const state = readShell(line, { bash: true, moved });
+		const state = readShell(line, { bash: true, moved: now });
 		words.push(...state.words);
-		moved = state.moved;
+		now = state.moved;
 	}
-	return words.map((item) => ({
-		...item,
-		sink: sink && isLiteralWord(item.word),
-	}));
+	return { words, moved: now };
+};
+
+/** A sink body word: data, judged by existence, unless the shell would expand it. */
+const sinkWord = (item) => ({ ...item, sink: isLiteralWord(item.word) });
+
+/** The words of one heredoc body. A sink body's words are read line by line and
+    marked `sink` (see sinkWord). A RUN body's words are judged by name, as the union
+    of its line-by-line reading and a flat reading of the whole body (one quote state
+    across its lines, no comments or nested heredocs, as before heredocs were parsed):
+    a quote or comment misread in either one never hides a word from both. */
+const bodyWords = (heredoc, body) => {
+	const lines = readLines(body, heredoc.moved);
+	if (isSinkBody(heredoc, body)) return lines.words.map(sinkWord);
+	const whole = readShell(body, {
+		bash: true,
+		flat: true,
+		moved: heredoc.moved,
+	});
+	return [...lines.words, ...whole.words];
 };
 
 /** At a line break: reads the waiting heredoc bodies in order and moves past them. */
@@ -192,7 +214,7 @@ const readBodies = (state) => {
 
 /** A `<` outside quotes: in Bash, a heredoc operator waits for its delimiter. */
 const readRedirect = (state) => {
-	const operator = state.bash
+	const operator = state.syntax
 		? heredocOperatorAt(state.text, state.index)
 		: null;
 	if (operator === null) return;
@@ -254,7 +276,7 @@ const readBare = (state, ch) => {
 
 /** True when `ch`, outside quotes, starts a Bash comment: a `#` starting a word. */
 const startsComment = (state, ch) =>
-	state.bash && ch === "#" && state.word === null;
+	state.syntax && ch === "#" && state.word === null;
 
 /** Steps to the end of the comment being read: up to, not past, its line break. */
 const skipComment = (state) => {
@@ -265,7 +287,7 @@ const skipComment = (state) => {
 /** In Bash, outside single quotes: steps over a backslash-newline, which joins two
     lines into one, and says whether it did. */
 const skipsJoin = (state) => {
-	if (!state.bash || state.quote === "'") return false;
+	if (!state.syntax || state.quote === "'") return false;
 	const joined = joinedLineAt(state.text, state.index);
 	state.index += Math.max(joined - 1, 0);
 	return joined > 0;
