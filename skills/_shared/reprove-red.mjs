@@ -15,7 +15,14 @@
 //   node reprove-red.mjs --commit <rev> [--base <rev>] [--test <path>::<name>]...
 //                        [--link <path>]... [--env <NAME>=<value>]... [--timeout <seconds>]
 //                        [--in <folder>] [--repeat <n>] [--expect red|green]
-//                        -- <executable> [args...]
+//                        [--language python|other] -- <executable> [args...]
+// One run has one runner (odin#3): the named tests pick its language (named tests in
+// Python and another language are a broken call), else `--language python|other` does
+// (broken when the slice changed no runner test in it, or when it disagrees with the
+// named tests), else the slice's runner tests do, where a mix of Python and another
+// language is a broken call naming both ways out. The other language's runner tests are
+// left out of the copy and `{tests}`, each named in a `diagnostic: other runner, not
+// run: <path>` line.
 // --in runs the command from that folder (from the repository's top folder: a package in
 // a subfolder) instead of the caller's folder; `--link` paths are from the run folder.
 // A `--test` path is from the run folder, or from the top folder when it starts with the
@@ -103,7 +110,7 @@
 //
 // --expect green re-proves a refactor pin instead (`Expected red: none — refactor pin`):
 // the same run, but the named tests must pass at the base. Its named tests run even when
-// the slice never changed them (their language picks the run's), it prints `expect:
+// the slice never changed them (their language picks the run's, as in any call), it prints `expect:
 // green` after `base:` and the pin's verdict (reprove-pin.mjs) as a `pin: <verdict>:
 // <reason>` line before the run line, and never the red-elsewhere diagnostic. `--expect
 // red`, the default, prints exactly what no flag does; a second `--expect`, or any other
@@ -151,6 +158,7 @@ import {
 	stoppedOutsideTargets,
 } from "./playwright-report.mjs";
 import { cwdPath, longPath, realPath } from "./real-path.mjs";
+import { otherRunners, runLanguage } from "./reprove-language.mjs";
 import { pinVerdict } from "./reprove-pin.mjs";
 import {
 	noRuns,
@@ -166,7 +174,6 @@ import {
 	isPythonSupportCode,
 	isPythonTest,
 	isPythonTestSupport,
-	isSource,
 	isTest,
 	isTestData,
 	isTestTree,
@@ -274,10 +281,23 @@ const parseExpect = (parsed, value) => {
 	return value;
 };
 
+/** A `--language` value, `python` or `other`; anything else, or a second `--language`,
+    is broken. */
+const parseLanguage = (parsed, value) => {
+	if (parsed.language !== undefined)
+		throw new ReproveUsageError("--language given more than once");
+	if (value !== "python" && value !== "other")
+		throw new ReproveUsageError("--language must be python or other");
+	return value;
+};
+
 /** How each option stores its value. */
 const OPTIONS = {
 	"--expect": (parsed, value) => {
 		parsed.expect = parseExpect(parsed, value);
+	},
+	"--language": (parsed, value) => {
+		parsed.language = parseLanguage(parsed, value);
 	},
 	"--commit": (parsed, value) => {
 		parsed.commit = value;
@@ -524,6 +544,27 @@ const copyPlan = (changes, { tests, fixtures, manifests, runners }, python) => {
 			...dependencies,
 		],
 	};
+};
+
+/** The copy plan of a run in `language`: the slice's runner tests of the other language
+    are left out of the copy and `{tests}`, each named in a `diagnostic: other runner, not
+    run:` line (odin#3). */
+const languagePlan = (changes, sliced, { runners, language }) => {
+	const dropped = new Set(otherRunners(runners, language));
+	const kept = (path) => !dropped.has(path);
+	const plan = copyPlan(
+		changes.filter(({ path }) => kept(path)),
+		{
+			...sliced,
+			tests: sliced.tests.filter(kept),
+			runners: runners.filter(kept),
+		},
+		language === "python",
+	);
+	const notRun = [...dropped].map(
+		(path) => `diagnostic: other runner, not run: ${path}`,
+	);
+	return { ...plan, lines: [...plan.lines, ...notRun] };
 };
 
 /** Makes the empty folder `scratch` a git repository checked out at `parent`: its own
@@ -1034,15 +1075,6 @@ const lines = (list) => list.map((line) => `${line}\n`).join("");
 
 // ---- pytest dialect (S1-pytest-report) ----
 
-/** The language of a slice's runner tests (runnerTestsOf): `python` (Python only),
-    `mixed` (Python and another source language) or `other`. */
-const runnerLanguage = (runners) => {
-	const python = runners.some(isPythonTest);
-	const other = runners.some((path) => extOf(path) !== "py" && isSource(path));
-	if (!python) return "other";
-	return other ? "mixed" : "python";
-};
-
 // pytest's exit codes 2–4 (pytest.ExitCode); 0, 1 and 5 have run lines of their own.
 const PYTEST_EXIT = {
 	2: "collection error or interrupted",
@@ -1403,17 +1435,15 @@ const prepare = (call, callerCwd) => {
 	const sliced = slicePaths(changes);
 	const namedPaths = namedTopPaths(call.tests, top, cwd);
 	const runners = runnerTestsOf(sliced.tests, namedPaths);
-	// A refactor pin's test may be one the slice never touched: its language counts too.
-	const language = runnerLanguage(
-		call.expect === "green" ? [...runners, ...namedPaths] : runners,
-	);
-	if (language === "mixed") {
-		throw new Error(
-			"tests in Python and another language need one run per runner",
-		);
-	}
+	// Named tests pick the language, so a refactor pin's test counts even when the slice
+	// never touched it.
+	const language = runLanguage({
+		runners,
+		namedPaths,
+		chosen: call.language,
+	});
 	const python = language === "python";
-	const plan = copyPlan(changes, { ...sliced, runners }, python);
+	const plan = languagePlan(changes, sliced, { runners, language });
 	const named = { commit, base, baseRev: call.base, named: call.tests };
 	const output = outputOf(cwd, named);
 	const { place, links } = checkedPlaces({

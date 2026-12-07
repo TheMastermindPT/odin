@@ -1,6 +1,6 @@
 // reprove-red.ts — `odin reprove-red --commit <rev> [--base <rev>] [--test <path>::<name>]...
 // [--link <path>]... [--env <NAME>=<value>]... [--timeout <seconds>] [--in <folder>]
-// [--repeat <n>] [--expect red|green] -- <executable> [args...]`:
+// [--repeat <n>] [--expect red|green] [--language python|other] -- <executable> [args...]`:
 // reprove-red.mjs's re-proof in-process, as a judging command. The flags are the helper's
 // own (its parser reads them), so a `data.reprove` line of `odin preflight` runs unchanged.
 //
@@ -58,7 +58,7 @@ import {
 import { recordRun } from "./verdict-log.ts";
 
 const USAGE =
-	"odin reprove-red --commit <rev> [--base <rev>] [--test <path>::<name>]... [--link <path>]... [--env <NAME>=<value>]... [--timeout <seconds>] [--in <folder>] [--repeat <n>] [--expect red|green] -- <executable> [args...]";
+	"odin reprove-red --commit <rev> [--base <rev>] [--test <path>::<name>]... [--link <path>]... [--env <NAME>=<value>]... [--timeout <seconds>] [--in <folder>] [--repeat <n>] [--expect red|green] [--language python|other] -- <executable> [args...]";
 
 /** What a named test's bucket says about the slice's red. */
 const BUCKETS = {

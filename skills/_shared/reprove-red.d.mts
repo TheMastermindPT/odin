@@ -52,6 +52,8 @@ export type ReproveCall = {
 	readonly repeat?: number;
 	/** `--expect red|green`, absent when not given (a red re-proof). */
 	readonly expect?: "red" | "green";
+	/** `--language python|other`, absent when not given (the named or changed tests pick). */
+	readonly language?: "python" | "other";
 	readonly command: readonly string[];
 };
 
