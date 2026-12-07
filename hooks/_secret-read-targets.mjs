@@ -47,7 +47,8 @@
 //          reading of the whole body (one quote state across its lines, no
 //          comments), so neither reading hides a word the other sees. It may run in
 //          this shell (`. /dev/stdin`, `source`, `eval`), so a `cd` in it also moves
-//          the words after the heredoc.
+//          the words after the heredoc, and the bodies of later heredocs on its
+//          line (a moved sink body is judged by name and never masked).
 //
 // A heredoc nested in a body is not parsed. In a RUN body its lines are read as
 // commands, by name (stricter, never looser); in a sink body they are body words
@@ -245,10 +246,13 @@ const readBody = (heredoc, read) => {
 
 /** At a line break: reads the waiting heredoc bodies in order and moves past them.
     The span of each sink body read with no directory change before it is kept in
-    `masked`: only those words leave the flat base reading (see shellPaths). */
+    `masked`: only those words leave the flat base reading (see shellPaths). Each
+    body starts moved when its operator came after a directory change or a body read
+    before it (on the same line) has one. */
 const readBodies = (state) => {
 	let next = state.index;
-	for (const heredoc of state.waiting) {
+	for (const waiting of state.waiting) {
+		const heredoc = { ...waiting, moved: waiting.moved || state.moved };
 		const read = heredocBodyAt(state.text, next + 1, heredoc);
 		const { words, moved, sink } = readBody(heredoc, read);
 		if (sink && !heredoc.moved) state.masked.push([next + 1, read.end]);

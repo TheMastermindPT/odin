@@ -1213,6 +1213,35 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 		it("without a cd the read after a RUN body is accepted", () => {
 			expect(decideIn("bash <<'EOF'\necho hi\nEOF\ncat .env")).toBe(null);
 		});
+
+		// Each body starts from the moved state of the heredocs read before it.
+		it("a cd in one RUN body moves a later heredoc's body on the same line: denied", () => {
+			expect(
+				decideIn(". /dev/stdin <<'A'; bash <<'B'\ncd sub\nA\ncat .env\nB")
+					?.reason,
+			).toContain("the command changes directory first");
+		});
+	});
+
+	it("a cd in one RUN body moves a later sink body on the same line: judged by name", () => {
+		expect(
+			decideBash(
+				". /dev/stdin <<'A'; cat > a <<'B'\ncd sub\nA\n.env\nB",
+				empty,
+			),
+		).not.toBe(null);
+	});
+
+	it("a later RUN body's words carry the moved state of an earlier body", async () => {
+		const { targetsOf } = await import(
+			pathToFileURL(join(ROOT, "hooks", "_secret-read-targets.mjs")).href
+		);
+		const { words } = targetsOf("Bash", {
+			command: ". /dev/stdin <<'A'; bash <<'B'\ncd sub\nA\ncat .env\nB",
+		});
+		expect(words.filter((item) => item.word === ".env")).toEqual([
+			{ word: ".env", moved: true },
+		]);
 	});
 
 	it("a cd on one body line moves the words on later body lines", () => {
