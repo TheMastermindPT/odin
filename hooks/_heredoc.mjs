@@ -43,11 +43,14 @@ export const heredocOperatorAt = (text, index) => {
 		: { length: 2, strip: false };
 };
 
-/** The end marker of a delimiter `word` (its quotes already removed), and whether it
-    was quoted: a quote or backslash anywhere in it stops expansion in the body. */
+/** The end marker of a delimiter `word` (its quotes and escapes already removed, as
+    Bash does: a backslash outside quotes escapes the next character, inside single
+    quotes it stays, inside double quotes it escapes only a backslash or a `"`), and
+    whether it was quoted: a quote or escape anywhere in it stops expansion in the
+    body. */
 export const markerOf = (word, hadQuote) => ({
-	marker: word.replaceAll("\\", ""),
-	quoted: hadQuote || word.includes("\\"),
+	marker: word,
+	quoted: hadQuote,
 });
 
 /** One body line as compared with the end marker. */

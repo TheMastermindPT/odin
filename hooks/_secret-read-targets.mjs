@@ -20,6 +20,9 @@
 //
 // Bash only: a `#` starting a word outside quotes comments out the rest of its line,
 // as Bash does, so a `<<` or a quote there opens nothing.
+// A backslash escapes the next character outside quotes (so `\ ` keeps a word
+// open and `\#` starts no comment), only a backslash or `"` inside double quotes,
+// and nothing inside single quotes, as Bash does for a heredoc delimiter.
 //
 // Bash only: a heredoc body (_heredoc.mjs) is read on its own, line by line, with
 // fresh quote state per line, so a quote in it never runs past its line (and so never
@@ -85,6 +88,9 @@ const UNSAFE = new Set(["(", "`"]);
 // Bash only: a backtick (command substitution) ends a word too, beside the shared
 // OPERATORS (_base-shell-words.mjs); in PowerShell it is the escape character.
 const BACKTICK = "`";
+// Inside double quotes, the characters a Bash backslash escapes in a heredoc
+// delimiter (checked against GNU bash 5.2).
+const ESCAPED_IN_QUOTES = new Set(["\\", '"']);
 // The words that open a compound command. Seen anywhere before a heredoc, one makes
 // it RUN: its block may pipe or run the body, and its closer is not matched.
 const OPENERS = new Set([
@@ -283,12 +289,36 @@ const endsWord = (state, ch) =>
 /** One character inside quotes: the closing quote ends them, anything else is text. */
 const readQuoted = (state, ch) => {
 	if (ch === state.quote) state.quote = null;
+	else if (escapesInQuotes(state, ch)) state.word += state.text[++state.index];
 	else state.word += ch;
+};
+
+/** True when `ch` is a Bash backslash that escapes the next character outside
+    quotes: any character but a line break (a backslash-newline is a join). */
+const escapesBare = (state, ch) =>
+	state.syntax && ch === "\\" && state.index + 1 < state.text.length;
+
+/** True when `ch` is a Bash backslash inside double quotes that escapes the next
+    character: only a backslash or a `"` (before any other the backslash stays, as
+    in a heredoc delimiter). Inside single quotes a backslash is always literal. */
+const escapesInQuotes = (state, ch) =>
+	state.syntax &&
+	state.quote === '"' &&
+	ch === "\\" &&
+	ESCAPED_IN_QUOTES.has(state.text[state.index + 1]);
+
+/** An escaped character outside quotes: it joins the word as text (an escaped space
+    keeps the word open, an escaped `#` starts no comment) and quotes the word. */
+const readEscaped = (state) => {
+	state.index++;
+	state.word = (state.word ?? "") + state.text[state.index];
+	state.hadQuote = true;
 };
 
 /** One character outside quotes: a quote opens, a space or operator ends the word. */
 const readBare = (state, ch) => {
-	if (QUOTES.has(ch)) {
+	if (escapesBare(state, ch)) readEscaped(state);
+	else if (QUOTES.has(ch)) {
 		state.quote = ch;
 		state.hadQuote = true;
 		state.word ??= "";

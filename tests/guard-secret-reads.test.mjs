@@ -1266,6 +1266,44 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 		});
 	});
 
+	// Bash escaping in the heredoc-aware reading. Checked against GNU bash 5.2: the
+	// end marker of <<'E\OF' and <<"E\OF" is E\OF (a backslash stays inside single
+	// quotes, and inside double quotes before anything but \ " $ ` or a newline),
+	// <<"E\\OF" ends at E\OF, <<"E\"F" at E"F, and <<\EOF and <<E\OF at EOF.
+	describe("Bash escapes", () => {
+		it.each([
+			["<<'E\\OF' ends at E\\OF", "cat > a.md <<'E\\OF'\nplayer.key\nE\\OF"],
+			['<<"E\\OF" ends at E\\OF', 'cat > a.md <<"E\\OF"\nplayer.key\nE\\OF'],
+			[
+				'<<"E\\\\OF" ends at E\\OF',
+				'cat > a.md <<"E\\\\OF"\nplayer.key\nE\\OF',
+			],
+			['<<"E\\"F" ends at E"F', 'cat > a.md <<"E\\"F"\nplayer.key\nE"F'],
+			["<<\\EOF ends at EOF", "cat > a.md <<\\EOF\nplayer.key\nEOF"],
+			["<<E\\OF ends at EOF", "cat > a.md <<E\\OF\nplayer.key\nEOF"],
+			[
+				"an escaped space keeps its word open, so # starts no comment",
+				"cat > a.md \\ #x <<'EOF'\nplayer.key\nEOF",
+			],
+		])("a terminated sink, no decision: %s", (_name, command) => {
+			expect(decideBash(command, empty)).toBe(null);
+		});
+
+		it.each([
+			[
+				"a later command after an <<'E\\OF' body",
+				"cat <<'E\\OF'\nx\nE\\OF\necho '\n'; cat .env",
+			],
+			[
+				'a later command after an <<"E\\OF" body',
+				'cat > a <<"E\\OF"\nx\nE\\OF\ncat .env',
+			],
+			["an escaped space before #", "echo \\ #; cat .env"],
+		])("denied: %s", (_name, command) => {
+			expect(decideBash(command, empty)).not.toBe(null);
+		});
+	});
+
 	it("PowerShell is unchanged: a << body is still read word by word", () => {
 		expect(
 			decide(
