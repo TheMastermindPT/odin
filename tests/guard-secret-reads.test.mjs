@@ -1089,6 +1089,59 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 		).toBe(null);
 	});
 
+	// Coverage pins: each denied in an empty folder.
+	const ROW_ONE_SHAPES = [
+		["2>&1 | sh", "cat <<'EOF' 2>&1 | sh\n%\nEOF"],
+		[">&2 | bash", "cat <<'EOF' >&2 | bash\n%\nEOF"],
+		["a backslash-newline", "cat <<'EOF' \\\n| sh\n%\nEOF"],
+		["{ ...; } | sh", "{ cat <<'EOF'; } | sh\n%\nEOF"],
+		["if ...; fi | sh", "if :; then cat <<'EOF'; fi | sh\n%\nEOF"],
+	];
+	it.each([
+		["<<\\EOF then cat .env", "cat > a.md <<\\EOF\nhello\nEOF\ncat .env"],
+		['<<"EOF" then cat .env', 'cat > a.md <<"EOF"\nhello\nEOF\ncat .env'],
+		["<<E'O'F then cat .env", "cat > a.md <<E'O'F\nhello\nEOF\ncat .env"],
+		["a bare <<EOF then cat .env", "cat > a.md <<EOF\nhello\nEOF\ncat .env"],
+		["a CRLF copy", "cat > a.md <<'EOF'\r\ndon't\r\nEOF\r\ncat .env"],
+		[
+			"a RUN heredoc first on the line",
+			"bash <<'A'; cat > b.md <<'B'\ncat .env\nA\nhello\nB",
+		],
+		["$( after an earlier quoted word", 'cat > "a.md" <<EOF\n$(cat .env)\nEOF'],
+		[
+			"a backtick after an earlier quoted word",
+			'cat > "a.md" <<EOF\n`cat .env`\nEOF',
+		],
+		["a quoted ( on the sink line", "cat > \"a(1).md\" <<'EOF'\n.env\nEOF"],
+		["a backtick on the sink line", "cat > `echo a`.md <<'EOF'\n.env\nEOF"],
+		...ROW_ONE_SHAPES.flatMap(([shape, template]) => [
+			[`${shape}: cat .env`, template.replace("%", "cat .env")],
+			[
+				`${shape}: cat "$HOME/.ssh/id_rsa"`,
+				template.replace("%", 'cat "$HOME/.ssh/id_rsa"'),
+			],
+			[`${shape}: cat *.pem`, template.replace("%", "cat *.pem")],
+		]),
+	])("pin, denied: %s", (_name, command) => {
+		expect(decideBash(command, empty)).not.toBe(null);
+	});
+
+	it.each([
+		[
+			"a bare $ in the sink's line",
+			"EV=dir; cat >> $EV/notes.md <<'EOF'\nplayer.key\nEOF",
+		],
+		[
+			"an earlier simple command on the line",
+			"echo hi; cat > a.md <<'EOF'\nplayer.key\nEOF",
+		],
+		// 2>&1 is a redirection and the rest of the line has no pipe: a sink, and
+		// `.env` does not exist here.
+		["2>&1 after the operator", "cat > a.md <<'EOF' 2>&1\n.env\nEOF"],
+	])("pin, no decision: %s", (_name, command) => {
+		expect(decideBash(command, empty)).toBe(null);
+	});
+
 	it("a sink body naming a secret that exists is denied", () => {
 		expect(decideBash("cat > a.md <<'EOF'\n.env\nEOF", withEnv)).not.toBe(null);
 	});
