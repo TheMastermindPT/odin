@@ -19,7 +19,8 @@
 // single-quoted, so the line is pasted after `odin reprove-red` unchanged. A behavior's
 // whole-file tests make one line per language, each with `--language python|other` and
 // its own runner, so a slice with tests in Python and another language re-proves both
-// (odin#3).
+// (odin#3). A path of neither language (a data file) joins no line beside them; a
+// behavior of such paths only makes one line without `--language`.
 //
 // For a feature slice it also checks the tests earlier approved slices proved themselves
 // with (earlier-proofs.mjs): a lost one, or a touched one without a `- Touches` line, is
@@ -348,17 +349,20 @@ const evidenceFindings = (paths, shas, cwd) =>
 
 /** The whole-file calls of `paths`: one per language (languageOfPath, the rule the run
     reads), each with `--language`, so a re-proof never mixes Python and another runner
-    (odin#3). A path of neither language (a `src/test/` resource) goes with `other`, as
-    it did before, so no contract test drops out of every line. */
-const wholeFileCalls = (call, paths) =>
-	["python", "other"].flatMap((language) => {
-		const own = paths.filter(
-			(path) => (languageOfPath(path) ?? "other") === language,
-		);
+    (odin#3). A path of neither language (a data file, a `src/test/` resource) joins
+    no call beside a test of either language: the runner choice (runners.mjs) would
+    give it a JS runner, and the call would lose its runner. A contract of such paths
+    only keeps one call without `--language`. */
+const wholeFileCalls = (call, paths) => {
+	const calls = ["python", "other"].flatMap((language) => {
+		const own = paths.filter((path) => languageOfPath(path) === language);
 		return own.length
 			? [{ words: [...call, "--language", language], paths: own }]
 			: [];
 	});
+	if (calls.length > 0 || paths.length === 0) return calls;
+	return [{ words: call, paths }];
+};
 
 /** One behavior's reprove-red.mjs calls on one revision: a `--test` per titled test,
     and per language one call without `--test` (every test of that language the slice

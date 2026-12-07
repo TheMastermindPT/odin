@@ -1063,6 +1063,45 @@ describe("slice-preflight on pytest tests (S3-preflight-python)", () => {
 			TEST_TIMEOUT,
 		);
 
+		// A path of neither language (a data file) joins no runner call beside a test
+		// of either language: runners.mjs would hand it a JS runner and drop the tail.
+		it(
+			"a data path beside a Python test joins no call: one --language python call with its runner",
+			() => {
+				const r = pyRepo(
+					{},
+					{
+						"tests/test_a.py": "def test_x():\n    pass\n",
+						"docker-compose.test.yml": "services: {}\n",
+					},
+				);
+				put(r.repo, ".venv/bin/python", "");
+				expect(
+					plan(r, [
+						"- **Behavior B1**: x",
+						"  - Test: `tests/test_a.py`; `docker-compose.test.yml`",
+					]),
+				).toEqual([
+					`reprove: --commit ${r.candidate} --base ${r.base} --language python --link .venv -- .venv/bin/python ${PY_TAIL}`,
+				]);
+			},
+			TEST_TIMEOUT,
+		);
+
+		it(
+			"a contract of data paths only is one call without --language",
+			() => {
+				const r = pyRepo({}, { "docker-compose.test.yml": "services: {}\n" });
+				expect(
+					plan(r, [
+						"- **Behavior B1**: x",
+						"  - Test: `docker-compose.test.yml`",
+					])[0],
+				).toBe(`reprove: --commit ${r.candidate} --base ${r.base}`);
+			},
+			TEST_TIMEOUT,
+		);
+
 		// issue draft 20261124-123428-d6faf9de: a package in a subfolder runs from
 		// it, with the runner found there or in a folder above it.
 		const JS_TAIL = "run --reporter=junit --outputFile={report} {tests}";
