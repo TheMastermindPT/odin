@@ -1214,6 +1214,23 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 			expect(decideIn("bash <<'EOF'\necho hi\nEOF\ncat .env")).toBe(null);
 		});
 
+		// The words after the operator on the heredoc's own line run after its body.
+		it.each([
+			["source", "source /dev/stdin <<'A'; cat .env\ncd sub\nA"],
+			[". /dev/stdin", ". /dev/stdin <<'A' && cat .env\ncd sub\nA"],
+		])(
+			"a RUN body's cd moves the rest of its header line (%s): denied",
+			(_name, command) => {
+				expect(decideIn(command)?.reason).toContain(
+					"the command changes directory first",
+				);
+			},
+		);
+
+		it("the words before the operator stay unmoved: accepted", () => {
+			expect(decideIn("cat .env; bash <<'A'\ncd sub\nA")).toBe(null);
+		});
+
 		// Each body starts from the moved state of the heredocs read before it.
 		it("a cd in one RUN body moves a later heredoc's body on the same line: denied", () => {
 			expect(

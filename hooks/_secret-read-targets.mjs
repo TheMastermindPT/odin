@@ -47,8 +47,10 @@
 //          reading of the whole body (one quote state across its lines, no
 //          comments), so neither reading hides a word the other sees. It may run in
 //          this shell (`. /dev/stdin`, `source`, `eval`), so a `cd` in it also moves
-//          the words after the heredoc, and the bodies of later heredocs on its
-//          line (a moved sink body is judged by name and never masked).
+//          the words after the heredoc (from its operator on, its own line
+//          included, since they run after the body) and the bodies of later
+//          heredocs on its line (a moved sink body is judged by name, never
+//          masked).
 //
 // A heredoc nested in a body is not parsed. In a RUN body its lines are read as
 // commands, by name (stricter, never looser); in a sink body they are body words
@@ -244,6 +246,14 @@ const readBody = (heredoc, read) => {
 	};
 };
 
+/** Marks every word of `words` from `index` on as `moved`: the words after a heredoc
+    operator on its line run after its body, so a directory change in a body the
+    shell may run in place moves them. */
+const moveFrom = (words, index) => {
+	for (let at = index; at < words.length; at++)
+		words[at] = { ...words[at], moved: true };
+};
+
 /** At a line break: reads the waiting heredoc bodies in order and moves past them.
     The span of each sink body read with no directory change before it is kept in
     `masked`: only those words leave the flat base reading (see shellPaths). Each
@@ -256,6 +266,7 @@ const readBodies = (state) => {
 		const read = heredocBodyAt(state.text, next + 1, heredoc);
 		const { words, moved, sink } = readBody(heredoc, read);
 		if (sink && !heredoc.moved) state.masked.push([next + 1, read.end]);
+		if (moved) moveFrom(state.words, heredoc.wordIndex);
 		state.words.push(...words);
 		state.moved ||= moved;
 		next = read.next;
@@ -284,6 +295,7 @@ const readRedirect = (state) => {
 	state.delimiter = {
 		strip: operator.strip,
 		moved: state.moved,
+		wordIndex: state.words.length,
 		run: state.opened || pipedOnLine(state.text, after),
 	};
 	state.index = after - 1;
