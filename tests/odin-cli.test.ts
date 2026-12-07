@@ -311,15 +311,21 @@ describe("odin <command> --help", () => {
 		});
 	});
 
-	it("a longer call holding --help is unchanged: that command's broken envelope", () => {
-		const out = runCli(["reprove-red", "--commit", "HEAD", "--help"], context);
-		expect(out.exitCode).toBe(2);
-		expect(parse(out.text)).toMatchObject({
-			command: "reprove-red",
-			status: "broken",
-			summary: "unknown option: --help",
-		});
-	});
+	it.each([
+		["--commit", "HEAD", "--help"],
+		["--help", "--commit", "HEAD"],
+	])(
+		"a longer call holding --help is unchanged: odin reprove-red %s %s %s is broken",
+		(...argv) => {
+			const out = runCli(["reprove-red", ...argv], context);
+			expect(out.exitCode).toBe(2);
+			expect(parse(out.text)).toMatchObject({
+				command: "reprove-red",
+				status: "broken",
+				summary: "unknown option: --help",
+			});
+		},
+	);
 
 	it("a --help after -- reaches the command's own argument parsing", () => {
 		const out = runCli(["version", "--", "--help"], context);
