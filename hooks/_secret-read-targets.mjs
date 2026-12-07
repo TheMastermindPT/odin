@@ -32,7 +32,9 @@
 // from it on RUN.
 // A word right after a redirect operator (`<`, `>`, `>>`, `<>`, `>&`, `<&`, `&>`,
 // `&>>`, `>|`, `<<<`) is a redirect target: still a word, but never a command name
-// or a directory change, so `>cat python - <<EOF` is owned by python.
+// or a directory change, so `>cat python - <<EOF` is owned by python. Only a real,
+// unescaped operator character makes `>|`, `>&`, `<&` or `||`: an escaped `\>`,
+// `\<` or `\|` is word text, so in `cat \>| bash` the `|` is a pipe.
 //
 // Bash only: a heredoc body (_heredoc.mjs) is read on its own, line by line, with
 // fresh quote state per line, so a quote in it never runs past its line (and so never
@@ -153,6 +155,7 @@ const newState = (
 	waiting: [],
 	masked: [],
 	redirect: false,
+	operatorAt: -1,
 });
 
 /** Records the word just read as an ordinary word: whether a directory change came
@@ -336,25 +339,33 @@ const readOutput = (state) => {
 	if (fdBefore(state.text, state.index) === "0") replaceStdin(state);
 };
 
+/** True when the character right before the operator being read is a real,
+    unescaped `ch` operator (read by readOperator, never word text from readEscaped):
+    in `cat \>| bash` the `>` is an argument, so the `|` is a pipe. */
+const operatorBefore = ({ text, index, operatorAt }, ch) =>
+	operatorAt === index - 1 && text[index - 1] === ch;
+
 /** True when the `&` being read is part of a redirection (`2>&1`, `<&3`, `&>`), not
     the end of a command. */
-const isRedirectAmp = ({ text, index }) =>
-	text[index - 1] === ">" || text[index - 1] === "<" || text[index + 1] === ">";
+const isRedirectAmp = (state) =>
+	operatorBefore(state, ">") ||
+	operatorBefore(state, "<") ||
+	state.text[state.index + 1] === ">";
 
 /** True when the `|` being read is Bash's `>|` redirection, not a pipe. */
-const isClobber = ({ bash, text, index }, ch) =>
-	bash && ch === "|" && text[index - 1] === ">";
+const isClobber = (state, ch) =>
+	state.bash && ch === "|" && operatorBefore(state, ">");
 
 /** True when the `|` being read is half of `||`. */
-const isOr = ({ text, index }) =>
-	text[index + 1] === "|" || text[index - 1] === "|";
+const isOr = (state) =>
+	state.text[state.index + 1] === "|" || operatorBefore(state, "|");
 
-/** What an operator does to the simple command being read. */
-const commandEffect = (state, ch) => {
+/** What an operator does to the simple command being read; `or` when it is half
+    of a `||`. */
+const commandEffect = (state, ch, or) => {
 	if (ch === "<") readRedirect(state);
 	else if (ch === ">") readOutput(state);
-	else if (COMMAND_ENDS.has(ch) || (ch === "|" && isOr(state)))
-		endCommand(state);
+	else if (COMMAND_ENDS.has(ch) || or) endCommand(state);
 	else if (ch === "|") state.command.unsafe = true;
 	if (ch === "\n") readBodies(state);
 };
@@ -362,13 +373,16 @@ const commandEffect = (state, ch) => {
 /** One operator or space outside quotes: it ends the word being read. */
 const readOperator = (state, ch) => {
 	endWord(state);
-	if (ch === "&" && isRedirectAmp(state)) return;
-	if (isClobber(state, ch)) return;
+	const amp = ch === "&" && isRedirectAmp(state);
+	const clobber = isClobber(state, ch);
+	const or = ch === "|" && isOr(state);
+	state.operatorAt = state.index;
+	if (amp || clobber) return;
 	if (COMMAND_STARTS.has(ch) || ch === BACKTICK) {
 		state.atCommand = true;
 		state.redirect = false;
 	}
-	commandEffect(state, ch);
+	commandEffect(state, ch, or);
 };
 
 /** True when `ch`, outside quotes, ends a word. */

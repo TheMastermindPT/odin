@@ -8,10 +8,10 @@
 //              the end marker (leading tabs stripped first for `<<-`); an
 //              unterminated body runs to the end of the command and is never a sink
 //   sink       a body fed to `cat` or `tee` in a simple command with no `|`, `(` or
-//              backtick, with no `|` (other than `||`), `(` or backtick on the rest
-//              of its line, is written out, not run; with an unquoted marker, a body
-//              holding `$(` or a backtick is run by the shell's own expansion, so it
-//              is no sink, and neither is an unterminated body
+//              backtick, with no `|` (other than an unescaped `||`), `(` or backtick
+//              on the rest of its line, is written out, not run; with an unquoted
+//              marker, a body holding `$(` or a backtick is run by the shell's own
+//              expansion, so it is no sink, and neither is an unterminated body
 //   literal    a sink body word holding nothing the shell would expand (`$`, `*`,
 //              `?`, `[`, `{`, a leading `~`): only such a word may be judged by
 //              existence, since an expanded word never exists as written
@@ -138,11 +138,16 @@ const lineEndAt = (text, from) => {
 	return text.length;
 };
 
+// A `||` operator: neither `|` is escaped (in `\||` the second `|` is a pipe).
+const OR_OPERATOR = /(?<!\\)\|\|/g;
+
 /** True when the rest of the line from `from` (joined across backslash-newlines and
-    `;`) holds a `|` (not `||`), a `(` or a backtick: the heredoc there may feed a
-    pipe, a subshell or a substitution, so it is no sink. */
+    `;`) holds a `|` (not an unescaped `||`), a `(` or a backtick: the heredoc there
+    may feed a pipe, a subshell or a substitution, so it is no sink. */
 export const pipedOnLine = (text, from) =>
-	/[|(`]/.test(text.slice(from, lineEndAt(text, from)).replaceAll("||", ""));
+	/[|(`]/.test(
+		text.slice(from, lineEndAt(text, from)).replace(OR_OPERATOR, ""),
+	);
 
 // The fd written right before a redirect operator: digits or a `{name}` word.
 const FD_PREFIX = /(?:^|[\s;&|()<>])(\d+|\{[A-Za-z_]\w*\})$/;

@@ -1341,7 +1341,56 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 			["a target after the name", "cat > a.md <<'EOF'\nplayer.key\nEOF"],
 			["a target before the name", ">a.md cat <<'EOF'\nplayer.key\nEOF"],
 			[">| before the name", ">|a.md cat <<'EOF'\nplayer.key\nEOF"],
+			[
+				"an escaped backslash before >|",
+				"cat \\\\>|a.md <<'EOF'\nplayer.key\nEOF",
+			],
+			[
+				"an escaped backslash before 2>&1",
+				"cat x\\\\ 2>&1 >a.md <<'EOF'\nplayer.key\nEOF",
+			],
 		])("still a sink: %s", (_name, command) => {
+			expect(decideBash(command, empty)).toBe(null);
+		});
+	});
+
+	// An escaped `\>`, `\<` or `\|` is word text, as bash reads it, never half of a
+	// `>|`, `>&`, `<&` or `||` operator: in `cat \>| bash` bash runs `cat '>'` piped
+	// into bash, so the body is bash's code, not cat's data.
+	describe("an escaped operator character", () => {
+		let subEnv;
+		beforeAll(() => {
+			subEnv = join(base, "heredoc-sub-env");
+			put(subEnv, { "sub/.env": "A=1\n" });
+		});
+
+		it.each([
+			["\\>|", "cat \\>| bash <<'EOF'\ncd sub\ncat .env\nEOF"],
+			["\\>&", "cat \\>& bash <<'EOF'\ncd sub\ncat .env\nEOF"],
+			["\\<&", "cat \\<& bash <<'EOF'\ncd sub\ncat .env\nEOF"],
+			["\\||", "cat <<'EOF' \\|| bash\ncd sub\ncat .env\nEOF"],
+			[
+				"\\|| before the operator",
+				"cat \\|| bash <<'EOF'\ncd sub\ncat .env\nEOF",
+			],
+		])("denied with only sub/.env present: cat %s bash", (_name, command) => {
+			expect(decideBash(command, subEnv)).not.toBe(null);
+		});
+
+		it.each([
+			[
+				"a real || before the sink",
+				"true || cat > a.md <<'EOF'\nplayer.key\nEOF",
+			],
+			[
+				"a real || after the sink",
+				"cat > a.md <<'EOF' || true\nplayer.key\nEOF",
+			],
+			[
+				"a real >| before an escaped space",
+				"cat >|a.md \\  <<'EOF'\nplayer.key\nEOF",
+			],
+		])("still a sink, no decision: %s", (_name, command) => {
 			expect(decideBash(command, empty)).toBe(null);
 		});
 	});

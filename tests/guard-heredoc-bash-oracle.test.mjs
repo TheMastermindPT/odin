@@ -513,6 +513,18 @@ const SHAPES = [
 	"cat <<M 2<<N\n%\nM\n%\nN\n%",
 	"cat x<<M\n%\nM\n%",
 	"cat <<M'\n%\nM\n%\n'\n%",
+	"cat \\>| bash <<M\n%\nM\n%",
+	"cat \\>& bash <<M\n%\nM\n%",
+	"cat \\<& bash <<M\n%\nM\n%",
+	"cat <<M \\|| bash\n%\nM\n%",
+	"cat \\|| bash <<M\n%\nM\n%",
+	"cat \\\\>|out <<M\n%\nM\n%",
+	"cat x\\\\ 2>&1 >out <<M\n%\nM\n%",
+	"cat <<M \\\\|| bash\n%\nM\n%",
+	"cat '>'| bash <<M\n%\nM\n%",
+	'cat ">"& bash <<M\n%\nM\n%',
+	"true || cat >out <<M\n%\nM\n%",
+	"cat \\>out <<M\n%\nM\n%",
 ];
 
 const shapeCorpus = () =>
