@@ -156,6 +156,7 @@ const newState = (
 	unsure: false,
 	atCommand: true,
 	moved,
+	changed: false,
 	opened: false,
 	command: newCommand(),
 	delimiter: null,
@@ -176,7 +177,7 @@ const pushWord = (state) => {
 		state.redirect = false;
 		return;
 	}
-	if (atCommand && CWD_CHANGE.test(word)) state.moved = true;
+	if (atCommand && CWD_CHANGE.test(word)) state.moved = state.changed = true;
 	if (atCommand && !COMMAND_PREFIXES.has(word)) state.command.name ??= word;
 	if (OPENERS.has(word)) state.opened = true;
 	state.atCommand = atCommand && COMMAND_PREFIXES.has(word);
@@ -218,16 +219,18 @@ const endCommand = (state) => {
 /** A body read line by line, with fresh quote state per line, so a quote on one line
     (`don't`) never hides a later one; a directory change on one line moves the lines
     after it. `flat` reads each line as data (no comments or nested heredocs). Its
-    `words` and its final `moved`. */
+    `words`, and `changed` when a line of its own changes directory. */
 const readLines = (body, moved, flat) => {
 	const words = [];
 	let now = moved;
+	let changed = false;
 	for (const line of body.split("\n")) {
 		const state = readShell(line, { bash: true, flat, moved: now });
 		words.push(...state.words);
 		now = state.moved;
+		changed ||= state.changed;
 	}
-	return { words, moved: now };
+	return { words, changed };
 };
 
 /** A sink body word: data, judged by existence, unless the shell would expand it. It
@@ -238,8 +241,9 @@ const sinkWord = (moved) => (item) => ({
 	sink: isLiteralWord(item.word),
 });
 
-/** One heredoc body read: its `words`, and `moved` when a directory change in it may
-    move the words after the heredoc. A sink body's words are read line by line as
+/** One heredoc body read: its `words`, and `changed` when a directory change of its
+    own may move the words after the heredoc (never the `moved` state carried in: a
+    header `cd` after the operator moves only the words after that `cd`). A sink body's words are read line by line as
     data (a `#` or `<<` in it hides no word) and marked `sink` (see sinkWord); it is
     only text, so it moves nothing, not even its own later words. A RUN body's
     words are judged by name, as the union of its line-by-line reading and a flat
@@ -255,7 +259,7 @@ const readBody = (heredoc, read) => {
 		const data = readLines(body, heredoc.moved, true);
 		return {
 			words: data.words.map(sinkWord(heredoc.moved)),
-			moved: false,
+			changed: false,
 			sink: true,
 		};
 	}
@@ -267,7 +271,7 @@ const readBody = (heredoc, read) => {
 	});
 	return {
 		words: [...lines.words, ...whole.words],
-		moved: lines.moved || whole.moved,
+		changed: lines.changed || whole.changed,
 		sink: false,
 	};
 };
@@ -295,11 +299,11 @@ const readBodies = (state) => {
 		};
 		const read = heredocBodyAt(state.text, next + 1, heredoc);
 		if (joinsLines(heredoc, read)) state.unsure = state.opened = true;
-		const { words, moved, sink } = readBody(heredoc, read);
+		const { words, changed, sink } = readBody(heredoc, read);
 		if (sink && !heredoc.moved) state.masked.push([next + 1, read.end]);
-		if (moved) moveFrom(state.words, heredoc.wordIndex);
+		if (changed) moveFrom(state.words, heredoc.wordIndex);
 		state.words.push(...words);
-		state.moved ||= moved;
+		state.moved ||= changed;
 		next = read.next;
 	}
 	state.waiting = [];

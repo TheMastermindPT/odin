@@ -1231,6 +1231,18 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 			expect(decideIn("cat .env; bash <<'A'\ncd sub\nA")).toBe(null);
 		});
 
+		// Only a directory change inside the body moves the words after its operator:
+		// a header `cd` after them moves only the words after it.
+		it("a header cd after the words moves none of them back: accepted", () => {
+			expect(decideIn("bash <<'A'; cat .env; cd sub\n:\nA")).toBe(null);
+		});
+
+		it("a body cd still moves the words after the operator, with a header cd too: denied", () => {
+			expect(
+				decideIn("bash <<'A'; cat .env; cd sub\ncd sub\nA")?.reason,
+			).toContain("the command changes directory first");
+		});
+
 		// Each body starts from the moved state of the heredocs read before it.
 		it("a cd in one RUN body moves a later heredoc's body on the same line: denied", () => {
 			expect(
