@@ -23,6 +23,10 @@
 // A backslash escapes the next character outside quotes (so `\ ` keeps a word
 // open and `\#` starts no comment), only a backslash or `"` inside double quotes,
 // and nothing inside single quotes, as Bash does for a heredoc delimiter.
+// Bash's `$'...'` and `$"..."` quotes drop their `$` (so <<$'EOF' ends at EOF), and
+// inside `$'...'` a backslash escapes any character (so `\'` closes no quote); its
+// value is not decoded, so a delimiter holding one, and every later heredoc of its
+// command, is never a sink.
 // A word right after a redirect operator (`<`, `>`, `>>`, `<>`, `>&`, `<&`, `&>`,
 // `&>>`, `>|`, `<<<`) is a redirect target: still a word, but never a command name
 // or a directory change, so `>cat python - <<EOF` is owned by python.
@@ -129,6 +133,7 @@ const newState = (
 	word: null,
 	hadQuote: false,
 	quote: null,
+	ansi: false,
 	atCommand: true,
 	moved,
 	opened: false,
@@ -342,9 +347,36 @@ const endsWord = (state, ch) =>
 
 /** One character inside quotes: the closing quote ends them, anything else is text. */
 const readQuoted = (state, ch) => {
-	if (ch === state.quote) state.quote = null;
+	if (ch === state.quote) {
+		state.quote = null;
+		state.ansi = false;
+	} else if (state.ansi && ch === "\\") readAnsiEscape(state);
 	else if (escapesInQuotes(state, ch)) state.word += state.text[++state.index];
 	else state.word += ch;
+};
+
+/** A backslash inside Bash's `$'...'`: it escapes the next character, so `\'` closes
+    no quote. Its value (`\t`, `\x41`, ...) is not decoded, so a delimiter holding one
+    has an end marker this reading cannot know: its heredoc, and every later one in
+    the command, is never a sink. */
+const readAnsiEscape = (state) => {
+	state.word += state.text[++state.index] ?? "";
+	if (state.delimiter === null) return;
+	state.delimiter.run = true;
+	state.opened = true;
+};
+
+/** True when `ch` is the `$` of a Bash `$'...'` or `$"..."` quote outside quotes. */
+const startsDollarQuote = (state, ch) =>
+	state.syntax && ch === "$" && QUOTES.has(state.text[state.index + 1]);
+
+/** Opens a `$'...'` or `$"..."` quote: Bash drops the `$` (so <<$'EOF' ends at EOF),
+    and inside `$'...'` a backslash escapes any character. */
+const readDollarQuote = (state) => {
+	state.quote = state.text[++state.index];
+	state.ansi = state.quote === "'";
+	state.hadQuote = true;
+	state.word ??= "";
 };
 
 /** True when `ch` is a Bash backslash that escapes the next character outside
@@ -372,6 +404,7 @@ const readEscaped = (state) => {
 /** One character outside quotes: a quote opens, a space or operator ends the word. */
 const readBare = (state, ch) => {
 	if (escapesBare(state, ch)) readEscaped(state);
+	else if (startsDollarQuote(state, ch)) readDollarQuote(state);
 	else if (QUOTES.has(ch)) {
 		state.quote = ch;
 		state.hadQuote = true;

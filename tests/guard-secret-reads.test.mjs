@@ -1394,6 +1394,36 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 		});
 	});
 
+	// Bash's $'...' (ANSI-C) and $"..." (locale) quotes, found by the real-bash oracle
+	// (guard-heredoc-bash-oracle.test.mjs). Checked against GNU bash 5.2: the `$` is
+	// dropped, so <<$'EOF' and <<$"EOF" end at EOF and <<X$'Y' at XY; inside $'...' a
+	// backslash escapes the next character, so $'\'' is one quote and ends no quote.
+	describe("$'...' and $\"...\" quotes", () => {
+		it.each([
+			["<<$'EOF' ends at EOF", "cat > a.md <<$'EOF'\nEOF\ncat .env\n$EOF"],
+			['<<$"EOF" ends at EOF', 'cat > a.md <<$"EOF"\nEOF\ncat .env\n$EOF'],
+			["<<X$'Y' ends at XY", "cat > a.md <<X$'Y'\nXY\ncat .env\nX$Y"],
+			[
+				"a \\' inside $'...' closes no quote",
+				"cat $'\\' <<X' \\'\ncat .env\nX \\",
+			],
+			[
+				"a marker with an escape in $'...' is never a sink",
+				"cat > a.md <<$'E\\x41F'\nplayer.key\nEAF",
+			],
+			["a $'...' word is read without its $", "cat $'.env'"],
+		])("denied: %s", (_name, command) => {
+			expect(decideBash(command, empty)).not.toBe(null);
+		});
+
+		it.each([
+			["<<$'EOF'", "cat > a.md <<$'EOF'\nplayer.key\nEOF"],
+			['<<$"EOF"', 'cat > a.md <<$"EOF"\nplayer.key\nEOF'],
+		])("a terminated sink, no decision: %s", (_name, command) => {
+			expect(decideBash(command, empty)).toBe(null);
+		});
+	});
+
 	it("PowerShell is unchanged: a << body is still read word by word", () => {
 		expect(
 			decide(
