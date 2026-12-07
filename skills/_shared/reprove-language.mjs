@@ -1,22 +1,39 @@
 // reprove-language.mjs — which runner a reprove-red.mjs run is for (odin#3). One run has
 // one runner: the named tests pick its language, else `--language python|other` does,
 // else the slice's runner tests do. Every way a call cannot pick one is broken (it
-// throws), never a guess (degrade-distinguishes-broken).
+// throws), never a guess (degrade-distinguishes-broken). It owns a test file's language,
+// so slice-preflight.mjs splits its whole-file calls by the same rule the run reads.
 //
-// Importable: runLanguage (the run's language, or a throw naming why there is none) and
-// otherRunners (the runner tests a run in that language leaves out).
+// Importable: languageOfPath (one runner test's language), runLanguage (the run's
+// language, or a throw naming why there is none) and otherRunners (the runner tests a
+// run in that language leaves out).
 
-import { extOf, isPythonTest, isSource } from "./source-vocab.mjs";
+import { extOf, isPythonTest, SOURCE_EXT } from "./source-vocab.mjs";
 
-/** The language of one runner test: `python`, `other` (another source language) or
-    undefined (neither: it never picks or splits a run). */
-const languageOfPath = (path) => {
+/** Extensions of a runner test outside Python: every source extension but `py`, plus the
+    test languages isTest names that are no source extension (Elixir `_test.exs`, Kotlin
+    script `FooTest.kts`) and shell (`x.test.sh`). A data file a test name matches
+    (`docker-compose.test.yml`, a `src/test/` resource) is in neither language: a Python
+    run copies it as a fixture. */
+const OTHER_RUNNER_EXT = new Set([
+	...[...SOURCE_EXT].filter((ext) => ext !== "py"),
+	"ex",
+	"exs",
+	"kts",
+	"sh",
+	"bash",
+]);
+
+/** The language of one runner test: `python` (isPythonTest), `other` (a test file of
+    another language, OTHER_RUNNER_EXT) or undefined (neither: it never picks or splits a
+    run). slice-preflight.mjs and reprove-red.mjs both read it. */
+export const languageOfPath = (path) => {
 	if (isPythonTest(path)) return "python";
-	return extOf(path) !== "py" && isSource(path) ? "other" : undefined;
+	return OTHER_RUNNER_EXT.has(extOf(path)) ? "other" : undefined;
 };
 
 /** The language of a slice's runner tests: `python` (Python only), `mixed` (Python and
-    another source language) or `other`. */
+    another language) or `other` (no Python test). */
 const runnerLanguage = (runners) => {
 	const languages = new Set(runners.map(languageOfPath));
 	if (!languages.has("python")) return "other";
@@ -45,10 +62,15 @@ const namedLanguage = (namedPaths, chosen) => {
 	return language;
 };
 
-/** The language `--language` picks with no named test: the slice must have changed a
-    runner test in it, so the choice never ends in a run of nothing read as a pass. */
+/** The language `--language` picks with no named test: a slice that changed runner tests
+    must have changed one in it, so the choice never ends in a run of nothing read as a
+    pass. A slice that changed no runner test in either language is not refused: the run
+    takes what the slice changed, so a whole-file call slice-preflight emits for tests the
+    slice did not change ends in `no-tests`, as it would without the option. */
 const chosenLanguage = (runners, chosen) => {
-	if (!runners.some((path) => languageOfPath(path) === chosen))
+	const languages = new Set(runners.map(languageOfPath));
+	languages.delete(undefined);
+	if (languages.size > 0 && !languages.has(chosen))
 		throw new Error(`--language ${chosen}: ${NO_RUNNER_TEST[chosen]}`);
 	return chosen;
 };

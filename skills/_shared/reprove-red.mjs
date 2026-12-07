@@ -18,11 +18,14 @@
 //                        [--language python|other] -- <executable> [args...]
 // One run has one runner (odin#3): the named tests pick its language (named tests in
 // Python and another language are a broken call), else `--language python|other` does
-// (broken when the slice changed no runner test in it, or when it disagrees with the
-// named tests), else the slice's runner tests do, where a mix of Python and another
-// language is a broken call naming both ways out. The other language's runner tests are
-// left out of the copy and `{tests}`, each named in a `diagnostic: other runner, not
-// run: <path>` line.
+// (broken when the slice changed runner tests but none in it, or when it disagrees with
+// the named tests; a slice that changed no runner test runs as without it), else the
+// slice's runner tests do, where a mix of Python and another language is a broken call
+// naming both ways out. A runner test's language is reprove-language.mjs's
+// languageOfPath: Python, `other` for a test file of another language (`.ts`, `.exs`,
+// `.test.sh`), or neither (a data file a test name matches, copied as a fixture). The
+// other language's runner tests are left out of the copy and `{tests}`, each named in a
+// `diagnostic: other runner, not run: <path>` line.
 // --in runs the command from that folder (from the repository's top folder: a package in
 // a subfolder) instead of the caller's folder; `--link` paths are from the run folder.
 // A `--test` path is from the run folder, or from the top folder when it starts with the

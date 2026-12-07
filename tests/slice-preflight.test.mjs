@@ -1047,6 +1047,22 @@ describe("slice-preflight on pytest tests (S3-preflight-python)", () => {
 			TEST_TIMEOUT,
 		);
 
+		it(
+			"a whole-file call over an .exs test is --language other, the language reprove-red reads for it (odin#3)",
+			() => {
+				const r = pyRepo({}, { "test/cart_test.exs": "\n" });
+				expect(
+					plan(r, [
+						"- **Behavior B1**: x",
+						"  - Test: `test/cart_test.exs`",
+					])[0],
+				).toBe(
+					`reprove: --commit ${r.candidate} --base ${r.base} --language other`,
+				);
+			},
+			TEST_TIMEOUT,
+		);
+
 		// issue draft 20261124-123428-d6faf9de: a package in a subfolder runs from
 		// it, with the runner found there or in a folder above it.
 		const JS_TAIL = "run --reporter=junit --outputFile={report} {tests}";

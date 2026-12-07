@@ -30,6 +30,7 @@ const TIMEOUT = scaled(TEST_TIMEOUT);
 
 const PY = "tests/test_a.py";
 const TS = "web/a.test.ts";
+const EXS = "test/cart_test.exs";
 const PY_ID = `${PY}::test_x`;
 const TS_ID = `${TS}::adds`;
 const MIXED =
@@ -196,6 +197,50 @@ describe("reprove-red on a commit with a Python test and a .ts test (odin#3)", (
 			expect(r.stderr.split(/\r?\n/)[0]).toBe(
 				`reprove-red: broken: ${message}`,
 			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"an .exs-only slice runs under --language other, the whole-file line slice-preflight emits for it",
+		() => {
+			const r = run(sliceOf([EXS]), ["--language", "other"]);
+			expect(r.stderr).toBe("");
+			expect(r.status).toBe(0);
+			expect(headerBody(r.lines)).toEqual([`test: ${EXS}`]);
+			expect(testsArgs(r.seen())).toEqual([EXS]);
+			expect(lastLine(r.lines)).toBe("result: red");
+		},
+		TIMEOUT,
+	);
+
+	it.each([EXS, "scripts/x.test.sh", "src/test/kotlin/FooTest.kts"])(
+		"%s is a runner test outside Python: next to a Python test it makes the commit mixed, and --language python leaves it out",
+		(other) => {
+			const mixed = run(sliceOf([PY, other]), [], { code: 0 });
+			expect(mixed.status).toBe(2);
+			expect(mixed.stderr.split(/\r?\n/)[0]).toBe(MIXED);
+			const python = run(sliceOf([PY, other]), ["--language", "python"]);
+			expect(python.status).toBe(0);
+			expect(headerBody(python.lines)).toEqual([`test: ${PY}`, notRun(other)]);
+			expect(testsArgs(python.seen())).toEqual([PY]);
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		["python", "src/a.ts"],
+		["other", "src/a.ts"],
+		["python", "docker-compose.test.yml"],
+	])(
+		"--language %s on a commit that changed no runner test in either language (%s) is no-tests, as with no --language",
+		(language, file) => {
+			const r = run(sliceOf([file]), ["--language", language], {
+				code: 0,
+			});
+			expect(r.stderr).toBe("");
+			expect(r.lines).not.toContain(expect.stringMatching(/^exit: /));
+			expect(lastLine(r.lines)).toBe("result: no-tests");
 		},
 		TIMEOUT,
 	);

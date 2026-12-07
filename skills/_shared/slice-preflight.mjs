@@ -66,9 +66,10 @@ import {
 	refactorPinOutcome,
 	rerunPinLines,
 } from "./refactor-pins.mjs";
+import { languageOfPath } from "./reprove-language.mjs";
 import { runnerTail } from "./runners.mjs";
 import { shellLine } from "./shell-word.mjs";
-import { isPythonTest, isTest } from "./source-vocab.mjs";
+import { isTest } from "./source-vocab.mjs";
 import { spikeMarkerFindings } from "./spike-markers.mjs";
 import { parseTestContract } from "./test-contract.mjs";
 import {
@@ -345,12 +346,14 @@ const evidenceFinding = (path, shas, cwd) => {
 const evidenceFindings = (paths, shas, cwd) =>
 	paths.map((path) => evidenceFinding(path, shas, cwd)).filter(Boolean);
 
-/** The whole-file calls of `paths`: one per language, each with `--language`, so a
-    re-proof never mixes Python and another runner (odin#3). */
+/** The whole-file calls of `paths`: one per language (languageOfPath, the rule the run
+    reads), each with `--language`, so a re-proof never mixes Python and another runner
+    (odin#3). A path of neither language (a `src/test/` resource) goes with `other`, as
+    it did before, so no contract test drops out of every line. */
 const wholeFileCalls = (call, paths) =>
 	["python", "other"].flatMap((language) => {
 		const own = paths.filter(
-			(path) => isPythonTest(path) === (language === "python"),
+			(path) => (languageOfPath(path) ?? "other") === language,
 		);
 		return own.length
 			? [{ words: [...call, "--language", language], paths: own }]
