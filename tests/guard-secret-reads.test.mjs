@@ -1035,6 +1035,36 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 		expect(decideBash(command, empty)).toBe(null);
 	});
 
+	// Bash only: a `#` starting a word outside quotes comments out the rest of its line.
+	it.each([
+		["a << in a comment opens no heredoc", "cat x # a<<b\ncat .env"],
+		["a quote in a comment opens nothing", "echo hi # don't\ncat .env"],
+		["a comment right after ;", "echo hi;# don't\ncat .env"],
+	])("denied: %s", (_name, command) => {
+		expect(decideBash(command, empty)).not.toBe(null);
+	});
+
+	it.each([
+		["a # inside a word", "cat a#b\ncat .env"],
+		["a quoted #", "echo '#' x; cat .env"],
+		["a comment does not reach past its line", "echo # x\ncat .env"],
+	])("still read: %s", (_name, command) => {
+		expect(decideBash(command, empty)).not.toBe(null);
+	});
+
+	it("PowerShell has no # comments here: its words are still read", () => {
+		expect(
+			decide(
+				{
+					tool_name: "PowerShell",
+					tool_input: { command: "cat x # .env" },
+					cwd: empty,
+				},
+				deps,
+			),
+		).not.toBe(null);
+	});
+
 	it("a plain literal sink body word stays judged by existence", () => {
 		expect(
 			decideBash("cat > a.md <<'EOF'\nsub/.env server.pem\nEOF", empty),

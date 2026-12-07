@@ -9,6 +9,9 @@
 //                                         (`cd`, `pushd`, `Set-Location`, …) comes
 //                                         before it in command position
 //
+// Bash only: a `#` starting a word outside quotes comments out the rest of its line,
+// as Bash does, so a `<<` or a quote there opens nothing.
+//
 // Bash only: a heredoc body (_heredoc.mjs) is read on its own, line by line, with
 // fresh quote state per line, so a quote in it never runs past its line (and so never
 // past its end marker). The `moved` state from before it carries in, and a `cd` on
@@ -244,8 +247,19 @@ const readBare = (state, ch) => {
 		state.quote = ch;
 		state.hadQuote = true;
 		state.word ??= "";
-	} else if (endsWord(state, ch)) readOperator(state, ch);
+	} else if (startsComment(state, ch)) skipComment(state);
+	else if (endsWord(state, ch)) readOperator(state, ch);
 	else state.word = (state.word ?? "") + ch;
+};
+
+/** True when `ch`, outside quotes, starts a Bash comment: a `#` starting a word. */
+const startsComment = (state, ch) =>
+	state.bash && ch === "#" && state.word === null;
+
+/** Steps to the end of the comment being read: up to, not past, its line break. */
+const skipComment = (state) => {
+	const end = state.text.indexOf("\n", state.index);
+	state.index = (end === -1 ? state.text.length : end) - 1;
 };
 
 /** In Bash, outside single quotes: steps over a backslash-newline, which joins two
