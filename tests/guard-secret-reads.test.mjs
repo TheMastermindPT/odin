@@ -1142,6 +1142,27 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 		expect(decideBash(command, empty)).toBe(null);
 	});
 
+	// Known gap (named in the guard's header): a `<<` inside double quotes is not
+	// parsed, so its body is read as part of the quoted word, and an odd `"` in it
+	// ends the quote early and can hide a later command.
+	it('known gap: an odd quote in a heredoc inside "$(...)" hides a later cat .env', () => {
+		expect(
+			decideBash(
+				'git commit -m "$(cat <<\'EOF\'\nthe "x\nEOF\n)"; cat .env',
+				empty,
+			),
+		).toBe(null);
+	});
+
+	it("with balanced quotes the same commit shape still denies the later cat .env", () => {
+		expect(
+			decideBash(
+				"git commit -m \"$(cat <<'EOF'\nthe x\nEOF\n)\"; cat .env",
+				empty,
+			),
+		).not.toBe(null);
+	});
+
 	it("a sink body naming a secret that exists is denied", () => {
 		expect(decideBash("cat > a.md <<'EOF'\n.env\nEOF", withEnv)).not.toBe(null);
 	});

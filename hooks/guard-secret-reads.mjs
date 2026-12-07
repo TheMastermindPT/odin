@@ -43,7 +43,9 @@
 // that secret file really exists, so a commit message naming one never does.
 // PowerShell here-strings (`@'…'@`) are not parsed: their lines are read as
 // ordinary words, so a quote inside one can merge the words after it into one quoted
-// word.
+// word. Likewise a Bash heredoc inside double quotes (`git commit -m "$(cat <<'EOF'
+// … EOF )"`) is not parsed: its body is read as part of the quoted word, so an odd
+// `"` in it ends the quote early and can hide a later command (`; cat .env`).
 //
 // Importable: decide, runGuard.
 
