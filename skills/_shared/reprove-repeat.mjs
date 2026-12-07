@@ -14,7 +14,8 @@
 // `failed`; red mixed with `unavailable` only -> `unavailable`; anything else -> `flaky`,
 // its reason counting the red runs (`red in 1/2 runs: failed, passed`), or saying none
 // was red (`inconsistent across 2 runs (0/2 red): passed, skipped`). The outcome is
-// `flaky` when a test is, else the runs' outcomes combined: all the same -> that one;
+// `failed-to-load` when any run's is (odin#1: never `flaky`, never a red), else `flaky`
+// when a test is, else the runs' outcomes combined: all the same -> that one;
 // all red -> `red`, kept `red (import)` when the combined tests are red or `unavailable`
 // only, some `unavailable` (so a run where pytest stopped collecting stays uncertain and
 // never reads as a red run with an unreadable report); anything else -> `flaky`.
@@ -113,6 +114,7 @@ const keepsImportRed = (tests) =>
 
 /** The outcome of runs none of which is broken (see the header). */
 const runsOutcome = (outcomes, tests) => {
+	if (outcomes.includes("failed-to-load")) return "failed-to-load";
 	if (tests.some(({ bucket }) => bucket === "flaky")) return "flaky";
 	if (new Set(outcomes).size === 1) return outcomes[0];
 	if (!outcomes.every((outcome) => RED_OUTCOMES.has(outcome))) return "flaky";

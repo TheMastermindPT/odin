@@ -31,6 +31,7 @@ import {
 	FAILURE,
 	JS_ID,
 	JS_SLICE,
+	JS_SYNTAX_LOAD,
 	JS_TEST,
 	jsBucket,
 	jsCase,
@@ -438,6 +439,20 @@ describe("--repeat on a whole run (no named test)", () => {
 			slice: JS_SLICE,
 			steps: [{ code: 1 }, { code: 0 }],
 			outcome: "flaky",
+			verdict: "changes-required",
+		},
+		{
+			runs: "red and failed-to-load (odin#1)",
+			slice: JS_SLICE,
+			steps: [{ code: 1 }, jsRun([JS_SYNTAX_LOAD])],
+			outcome: "failed-to-load",
+			verdict: "changes-required",
+		},
+		{
+			runs: "failed-to-load and green (odin#1)",
+			slice: JS_SLICE,
+			steps: [jsRun([JS_SYNTAX_LOAD]), { code: 0 }],
+			outcome: "failed-to-load",
 			verdict: "changes-required",
 		},
 	])(
