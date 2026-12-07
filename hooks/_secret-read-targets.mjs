@@ -29,8 +29,8 @@
 //
 // Bash only: a heredoc body (_heredoc.mjs) is read on its own, line by line, with
 // fresh quote state per line, so a quote in it never runs past its line (and so never
-// past its end marker). The `moved` state from before it carries in, and a `cd` on
-// one body line moves the lines after it.
+// past its end marker). The `moved` state from before it carries in, and in a RUN
+// body a `cd` on one line moves the lines after it.
 //
 //   sink   a body that a top-level, unpiped `cat` or `tee` writes out: its literal
 //          words go to `spaced`, a hit only when that file exists, because a body
@@ -38,7 +38,7 @@
 //          expand (`$`, `*`, `?`, `[`, `{`, a leading `~`) never exists as written,
 //          and a word after a directory change cannot be checked on disk, so both
 //          stay judged by name. Its lines are data: a `#` or `<<` in them hides
-//          no word. A `cd` in it moves nothing outside it.
+//          no word. A `cd` in it is text: it moves nothing, in it or after it.
 //   RUN    any other body (an interpreter's code, say), and any heredoc with a
 //          compound opener (`{`, `(`, `if`, `while`, `until`, `for`, `case`, `do`,
 //          `then`, a backtick) anywhere before it, or a `|`, `(` or backtick on the
@@ -201,13 +201,18 @@ const readLines = (body, moved, flat) => {
 	return { words, moved: now };
 };
 
-/** A sink body word: data, judged by existence, unless the shell would expand it. */
-const sinkWord = (item) => ({ ...item, sink: isLiteralWord(item.word) });
+/** A sink body word: data, judged by existence, unless the shell would expand it. It
+    keeps the `moved` state from before its heredoc: a `cd` in data is only text. */
+const sinkWord = (moved) => (item) => ({
+	...item,
+	moved,
+	sink: isLiteralWord(item.word),
+});
 
 /** One heredoc body read: its `words`, and `moved` when a directory change in it may
     move the words after the heredoc. A sink body's words are read line by line as
     data (a `#` or `<<` in it hides no word) and marked `sink` (see sinkWord); it is
-    only text, so it moves nothing. A RUN body's
+    only text, so it moves nothing, not even its own later words. A RUN body's
     words are judged by name, as the union of its line-by-line reading and a flat
     reading of the whole body (one quote state across its lines, no comments or
     nested heredocs, as before heredocs were parsed): a quote or comment misread in
@@ -219,7 +224,11 @@ const readBody = (heredoc, read) => {
 	const { body } = read;
 	if (isSinkBody(heredoc, read)) {
 		const data = readLines(body, heredoc.moved, true);
-		return { words: data.words.map(sinkWord), moved: false, sink: true };
+		return {
+			words: data.words.map(sinkWord(heredoc.moved)),
+			moved: false,
+			sink: true,
+		};
 	}
 	const lines = readLines(body, heredoc.moved, false);
 	const whole = readShell(body, {

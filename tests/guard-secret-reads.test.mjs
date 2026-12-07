@@ -1300,6 +1300,20 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 		});
 	});
 
+	// A cd written in sink data is text: the body's words keep the moved state from
+	// before the heredoc.
+	it("a cd inside sink data moves no body word: no decision", () => {
+		expect(
+			decideBash("cat > setup.sh <<'EOF'\ncd sub\nplayer.key\nEOF", empty),
+		).toBe(null);
+	});
+
+	it("a cd before the sink still moves its body words: denied", () => {
+		expect(
+			decideBash("cd sub && cat > a <<'EOF'\nplayer.key\nEOF", empty),
+		).not.toBe(null);
+	});
+
 	describe("Bash escapes", () => {
 		it.each([
 			["<<'E\\OF' ends at E\\OF", "cat > a.md <<'E\\OF'\nplayer.key\nE\\OF"],
