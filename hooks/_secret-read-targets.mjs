@@ -23,6 +23,9 @@
 // A backslash escapes the next character outside quotes (so `\ ` keeps a word
 // open and `\#` starts no comment), only a backslash or `"` inside double quotes,
 // and nothing inside single quotes, as Bash does for a heredoc delimiter.
+// A word right after a redirect operator (`<`, `>`, `>>`, `<>`, `>&`, `<&`, `&>`,
+// `&>>`, `>|`, `<<<`) is a redirect target: still a word, but never a command name
+// or a directory change, so `>cat python - <<EOF` is owned by python.
 //
 // Bash only: a heredoc body (_heredoc.mjs) is read on its own, line by line, with
 // fresh quote state per line, so a quote in it never runs past its line (and so never
@@ -130,13 +133,20 @@ const newState = (
 	delimiter: null,
 	waiting: [],
 	masked: [],
+	redirect: false,
 });
 
 /** Records the word just read as an ordinary word: whether a directory change came
-    before it, and, in command position, a directory change or the command's name. */
+    before it, and, in command position, a directory change or the command's name. A
+    redirect target is only a word: it names no command, changes no folder, and the
+    word after it is in command position if the target was. */
 const pushWord = (state) => {
 	const { word, atCommand } = state;
 	state.words.push({ word, moved: state.moved, sink: false });
+	if (state.redirect) {
+		state.redirect = false;
+		return;
+	}
 	if (atCommand && CWD_CHANGE.test(word)) state.moved = true;
 	if (atCommand && !COMMAND_PREFIXES.has(word)) state.command.name ??= word;
 	if (OPENERS.has(word)) state.opened = true;
@@ -241,12 +251,22 @@ const readBodies = (state) => {
 	state.index = next;
 };
 
-/** A `<` outside quotes: in Bash, a heredoc operator waits for its delimiter. */
+/** In Bash, the next word is a redirect target (after `<`, `>`, `>>`, `<>`, `>&`,
+    `<&`, `&>`, `&>>`, `>|` or `<<<`). */
+const markRedirect = (state) => {
+	if (state.bash) state.redirect = true;
+};
+
+/** A `<` outside quotes: in Bash, a heredoc operator waits for its delimiter, any
+    other `<` marks a redirect target. */
 const readRedirect = (state) => {
 	const operator = state.syntax
 		? heredocOperatorAt(state.text, state.index)
 		: null;
-	if (operator === null) return;
+	if (operator === null) {
+		markRedirect(state);
+		return;
+	}
 	const after = state.index + operator.length;
 	state.delimiter = {
 		strip: operator.strip,
@@ -261,6 +281,10 @@ const readRedirect = (state) => {
 const isRedirectAmp = ({ text, index }) =>
 	text[index - 1] === ">" || text[index - 1] === "<" || text[index + 1] === ">";
 
+/** True when the `|` being read is Bash's `>|` redirection, not a pipe. */
+const isClobber = ({ bash, text, index }, ch) =>
+	bash && ch === "|" && text[index - 1] === ">";
+
 /** True when the `|` being read is half of `||`. */
 const isOr = ({ text, index }) =>
 	text[index + 1] === "|" || text[index - 1] === "|";
@@ -268,6 +292,7 @@ const isOr = ({ text, index }) =>
 /** What an operator does to the simple command being read. */
 const commandEffect = (state, ch) => {
 	if (ch === "<") readRedirect(state);
+	else if (ch === ">") markRedirect(state);
 	else if (COMMAND_ENDS.has(ch) || (ch === "|" && isOr(state)))
 		endCommand(state);
 	else if (ch === "|") state.command.unsafe = true;
@@ -278,7 +303,11 @@ const commandEffect = (state, ch) => {
 const readOperator = (state, ch) => {
 	endWord(state);
 	if (ch === "&" && isRedirectAmp(state)) return;
-	if (COMMAND_STARTS.has(ch) || ch === BACKTICK) state.atCommand = true;
+	if (isClobber(state, ch)) return;
+	if (COMMAND_STARTS.has(ch) || ch === BACKTICK) {
+		state.atCommand = true;
+		state.redirect = false;
+	}
 	commandEffect(state, ch);
 };
 

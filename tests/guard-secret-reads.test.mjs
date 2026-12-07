@@ -1270,6 +1270,36 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 	// end marker of <<'E\OF' and <<"E\OF" is E\OF (a backslash stays inside single
 	// quotes, and inside double quotes before anything but \ " $ ` or a newline),
 	// <<"E\\OF" ends at E\OF, <<"E\"F" at E"F, and <<\EOF and <<E\OF at EOF.
+	// A word right after a redirect operator is a redirect target: still a word, but
+	// never the command's name, so it cannot make a RUN body look like a sink.
+	describe("redirect targets", () => {
+		it.each([
+			[
+				">cat before python is no sink owner",
+				">cat python - <<'EOF'\nimport os\nos.chdir('sub')\nprint(open('.env').read())\nEOF",
+			],
+			[">>cat before bash", ">>cat bash <<'EOF'\ncat .env\nEOF"],
+			["<cat before bash", "<cat bash <<'EOF'\ncat .env\nEOF"],
+			[">|cat before bash", ">|cat bash <<'EOF'\ncat .env\nEOF"],
+			["&>cat before bash", "&>cat bash <<'EOF'\ncat .env\nEOF"],
+			["2>&1 >cat before bash", "2>&1 >cat bash <<'EOF'\ncat .env\nEOF"],
+			["cat < .env", "cat < .env"],
+			["echo > .env", "echo > .env"],
+			["cat <<< .env", "cat <<< .env"],
+			["cat <> .env", "cat <> .env"],
+		])("denied with .env absent: %s", (_name, command) => {
+			expect(decideBash(command, empty)).not.toBe(null);
+		});
+
+		it.each([
+			["a target after the name", "cat > a.md <<'EOF'\nplayer.key\nEOF"],
+			["a target before the name", ">a.md cat <<'EOF'\nplayer.key\nEOF"],
+			[">| before the name", ">|a.md cat <<'EOF'\nplayer.key\nEOF"],
+		])("still a sink: %s", (_name, command) => {
+			expect(decideBash(command, empty)).toBe(null);
+		});
+	});
+
 	describe("Bash escapes", () => {
 		it.each([
 			["<<'E\\OF' ends at E\\OF", "cat > a.md <<'E\\OF'\nplayer.key\nE\\OF"],
