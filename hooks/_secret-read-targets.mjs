@@ -69,7 +69,7 @@
 // sink or RUN guess costs a false positive, never a missed read by name.
 // PowerShell here-strings are not parsed (a known gap).
 //
-// Importable: targetsOf, globSecretKind.
+// Importable: targetsOf, globSecretKind, maskedSpansOf.
 
 import {
 	baseShellWords,
@@ -516,6 +516,12 @@ const readShell = (text, options) => {
 	endWord(state);
 	return state;
 };
+
+/** The spans `[start, end)` of a Bash `command` that shellPaths blanks out of the flat
+    base reading: its terminated sink bodies with no directory change before them.
+    Exported for the real-bash oracle test (guard-heredoc-bash-oracle.test.mjs). */
+export const maskedSpansOf = (command) =>
+	readShell(command, { bash: true }).masked;
 
 // `--flag=<value>` and `-flag=<value>`: the value is a path too.
 const FLAG_VALUE = /^--?[^=\s]+=(.+)$/;
