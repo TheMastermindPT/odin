@@ -28,10 +28,13 @@
 // Threat model: it stops a call whose own text names a secret file that a command
 // would open. A heredoc body fed to an interpreter (`python - <<'EOF'`) is code: it
 // can open a file or change folder where the shell parser cannot see it, so its words
-// are judged by name, like the command line. A body fed to `cat` or `tee` is written
-// out, not run: only the shell's own expansion (`$(…)` or a backtick, with an unquoted
-// marker) could open a file from it, and such a body is judged by name too. Any other
-// sink body word counts only when that file exists, since a missing file cannot leak.
+// are judged by name, like the command line. A body fed to a top-level, unpiped `cat`
+// or `tee` is written out, not run: only the shell's own expansion (`$(…)` or a
+// backtick, with an unquoted marker) could open a file from it, and such a body is
+// judged by name too. When unsure (a compound opener before it, a pipe after it on
+// its line), the body is treated as run. Any other sink body word that the shell
+// would not expand counts only when that file exists, since a missing file cannot
+// leak.
 //
 // Gaps (it reduces exposure, it does not guarantee it): a Grep with no path or glob
 // searches the whole repository; shell indirection (`$VAR`, `$(…)`, a script that

@@ -2,11 +2,14 @@
 // shell reader (_secret-read-targets.mjs). Pure string work: no file system.
 //
 //   operator   `<<` or `<<-` (not `<<<`, a here-string, whose word stays a word)
+//   line       a backslash-newline joins two lines into one, so a heredoc's line
+//              runs on past it
 //   body       the lines after the line holding the operator, up to a line equal to
 //              the end marker (leading tabs stripped first for `<<-`); an
 //              unterminated body runs to the end of the command
 //   sink       a body fed to `cat` or `tee` in a simple command with no `|`, `(` or
-//              backtick is written out, not run; with an unquoted marker, a body
+//              backtick, with no `|` (other than `||`), `(` or backtick on the rest
+//              of its line, is written out, not run; with an unquoted marker, a body
 //              holding `$(` or a backtick is run by the shell's own expansion, so it
 //              is no sink
 //   literal    a sink body word holding nothing the shell would expand (`$`, `*`,
@@ -14,7 +17,7 @@
 //              existence, since an expanded word never exists as written
 //
 // Importable: heredocOperatorAt, markerOf, heredocBodyAt, isSinkCommand, isSinkBody,
-// isLiteralWord.
+// isLiteralWord, joinedLineAt, pipedOnLine.
 
 // The commands whose heredoc body is data: they write it out, never run it.
 const SINKS = new Set(["cat", "tee"]);
@@ -22,6 +25,8 @@ const SINKS = new Set(["cat", "tee"]);
 const EXPANSION = /\$\(|`/;
 // What the shell expands in a word: a parameter, a glob, a brace group, a `~`.
 const EXPANDS = /[$*?[{]|^~/;
+// A backslash-newline: the shell joins the two lines into one.
+const JOINED_LINE = /\\\r?\n/y;
 
 /** The heredoc operator at `index` of `text`: `{ length, strip }` (`strip` for
     `<<-`), or null when none starts there (a lone `<`, or any `<` of `<<<`). */
@@ -76,6 +81,30 @@ export const isSinkCommand = ({ name, unsafe }) => SINKS.has(name) && !unsafe;
     it (a quoted marker, or no `$(` or backtick in it). */
 export const isSinkBody = ({ sinkCommand, quoted }, body) =>
 	sinkCommand && (quoted || !EXPANSION.test(body));
+
+/** The length of the backslash-newline (`\` then a line break, CRLF too) at `index`
+    of `text`, which joins two lines into one, or 0 when none starts there. */
+export const joinedLineAt = (text, index) => {
+	JOINED_LINE.lastIndex = index;
+	return JOINED_LINE.test(text) ? JOINED_LINE.lastIndex - index : 0;
+};
+
+/** The index where the line holding `from` ends in `text`: its first line break not
+    joined to the next line by a backslash, or the end of `text`. */
+const lineEndAt = (text, from) => {
+	for (let at = from; at < text.length; at++) {
+		const joined = joinedLineAt(text, at);
+		if (joined > 0) at += joined - 1;
+		else if (text[at] === "\n") return at;
+	}
+	return text.length;
+};
+
+/** True when the rest of the line from `from` (joined across backslash-newlines and
+    `;`) holds a `|` (not `||`), a `(` or a backtick: the heredoc there may feed a
+    pipe, a subshell or a substitution, so it is no sink. */
+export const pipedOnLine = (text, from) =>
+	/[|(`]/.test(text.slice(from, lineEndAt(text, from)).replaceAll("||", ""));
 
 /** True when the shell would take `word` as written: no parameter, glob, brace group
     or leading `~` in it. */

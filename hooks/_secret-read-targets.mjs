@@ -14,14 +14,18 @@
 // past its end marker). The `moved` state from before it carries in, and a `cd` on
 // one body line moves the lines after it; a `cd` inside it never moves anything
 // outside it. A heredoc nested in a body is not parsed: its lines are read as
-// commands, by name (stricter, never looser). A body
-// that `cat` or `tee` writes out (a sink) goes to `spaced`, a hit only when that file
-// exists, because a body that is written, not run, cannot open a file; any other
-// body (an interpreter's code, say) is judged by name, as the command line is. A
+// commands, by name (stricter, never looser). A body that `cat` or `tee` writes out
+// (a sink) goes to `spaced`, a hit only when that file exists, because a body that
+// is written, not run, cannot open a file; any other body (an interpreter's code,
+// say) is judged by name, as the command line is. A sink must be top-level and
+// unpiped: a compound opener (`{`, `(`, `if`, `while`, `until`, `for`, `case`, `do`,
+// `then`, a backtick) anywhere before it, or a `|`, `(` or backtick on the rest of
+// its line (joined across backslash-newlines), makes it RUN, judged by name. A
 // sink word after a directory change stays judged by name: the existence check
 // cannot follow the change. So does a sink word the shell would expand (`$`, `*`,
 // `?`, `[`, `{`, a leading `~`): it never exists as written, so if the sink guess
-// is wrong, only its name can catch it. PowerShell here-strings are not parsed (a known gap).
+// is wrong, only its name can catch it. PowerShell here-strings are not parsed (a
+// known gap).
 //
 // Importable: targetsOf, globSecretKind.
 
@@ -31,7 +35,9 @@ import {
 	isLiteralWord,
 	isSinkBody,
 	isSinkCommand,
+	joinedLineAt,
 	markerOf,
+	pipedOnLine,
 } from "./_heredoc.mjs";
 
 const FILE_TOOLS = new Set(["Read", "Edit", "MultiEdit", "NotebookEdit"]);
@@ -47,8 +53,22 @@ const COMMAND_STARTS = new Set([";", "|", "&", "(", "\n", "\r"]);
 const COMMAND_ENDS = new Set([";", "&", "\n", "\r"]);
 // What makes a simple command more than a plain sink: a pipe, a subshell or
 // substitution, a backtick.
+// Seen anywhere before a heredoc, either opens a subshell or substitution, so the
+// heredoc may not be top-level: it is RUN.
 const UNSAFE = new Set(["(", "`"]);
 const BACKTICK = "`";
+// The words that open a compound command. Seen anywhere before a heredoc, one makes
+// it RUN: its block may pipe or run the body, and its closer is not matched.
+const OPENERS = new Set([
+	"{",
+	"if",
+	"while",
+	"until",
+	"for",
+	"case",
+	"do",
+	"then",
+]);
 // The words after which the next word is still a command name.
 const COMMAND_PREFIXES = new Set([
 	"if",
@@ -86,6 +106,7 @@ const newState = (text, { bash = false, moved = false } = {}) => ({
 	quote: null,
 	atCommand: true,
 	moved,
+	opened: false,
 	command: newCommand(),
 	delimiter: null,
 	waiting: [],
@@ -98,6 +119,7 @@ const pushWord = (state) => {
 	state.words.push({ word, moved: state.moved, sink: false });
 	if (atCommand && CWD_CHANGE.test(word)) state.moved = true;
 	if (atCommand && !COMMAND_PREFIXES.has(word)) state.command.name ??= word;
+	if (OPENERS.has(word)) state.opened = true;
 	state.atCommand = atCommand && COMMAND_PREFIXES.has(word);
 };
 
@@ -121,11 +143,15 @@ const endWord = (state) => {
 };
 
 /** Ends the simple command being read: its heredocs wait for the next line break,
-    each marked by whether that command is a sink. */
+    each marked by whether it is a sink: its command is one, and no compound opener
+    came before it and no pipe, subshell or substitution follows on its line. */
 const endCommand = (state) => {
 	const sinkCommand = isSinkCommand(state.command);
 	for (const heredoc of state.command.heredocs)
-		state.waiting.push({ ...heredoc, sinkCommand });
+		state.waiting.push({
+			...heredoc,
+			sinkCommand: sinkCommand && !heredoc.run,
+		});
 	state.command = newCommand();
 	state.delimiter = null;
 };
@@ -167,9 +193,19 @@ const readRedirect = (state) => {
 		? heredocOperatorAt(state.text, state.index)
 		: null;
 	if (operator === null) return;
-	state.delimiter = { strip: operator.strip, moved: state.moved };
-	state.index += operator.length - 1;
+	const after = state.index + operator.length;
+	state.delimiter = {
+		strip: operator.strip,
+		moved: state.moved,
+		run: state.opened || pipedOnLine(state.text, after),
+	};
+	state.index = after - 1;
 };
+
+/** True when the `&` being read is part of a redirection (`2>&1`, `<&3`, `&>`), not
+    the end of a command. */
+const isRedirectAmp = ({ text, index }) =>
+	text[index - 1] === ">" || text[index - 1] === "<" || text[index + 1] === ">";
 
 /** True when the `|` being read is half of `||`. */
 const isOr = ({ text, index }) =>
@@ -187,6 +223,7 @@ const commandEffect = (state, ch) => {
 /** One operator or space outside quotes: it ends the word being read. */
 const readOperator = (state, ch) => {
 	endWord(state);
+	if (ch === "&" && isRedirectAmp(state)) return;
 	if (COMMAND_STARTS.has(ch) || ch === BACKTICK) state.atCommand = true;
 	commandEffect(state, ch);
 };
@@ -211,12 +248,29 @@ const readBare = (state, ch) => {
 	else state.word = (state.word ?? "") + ch;
 };
 
+/** In Bash, outside single quotes: steps over a backslash-newline, which joins two
+    lines into one, and says whether it did. */
+const skipsJoin = (state) => {
+	if (!state.bash || state.quote === "'") return false;
+	const joined = joinedLineAt(state.text, state.index);
+	state.index += Math.max(joined - 1, 0);
+	return joined > 0;
+};
+
+/** A `(` or backtick, even quoted: its simple command is no sink, and neither is
+    any heredoc after it. */
+const markUnsafe = (state) => {
+	state.command.unsafe = true;
+	state.opened = true;
+};
+
 /** The reading state after all of `text`: its `words` and its final `moved`. */
 const readShell = (text, options) => {
 	const state = newState(text, options);
 	for (; state.index < text.length; state.index++) {
+		if (skipsJoin(state)) continue;
 		const ch = text[state.index];
-		if (UNSAFE.has(ch)) state.command.unsafe = true;
+		if (UNSAFE.has(ch)) markUnsafe(state);
 		(state.quote === null ? readBare : readQuoted)(state, ch);
 	}
 	endWord(state);

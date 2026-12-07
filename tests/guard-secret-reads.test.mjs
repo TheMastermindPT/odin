@@ -996,6 +996,45 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 		expect(spaced.map((item) => item.word)).toEqual(["plain.txt"]);
 	});
 
+	// A sink needs a top-level, unpiped owner: a compound opener anywhere before the
+	// heredoc, or a `|`, `(` or backtick on the rest of its (joined) line, makes it RUN.
+	it.each([
+		["2>&1 | bash", "cat <<'EOF' 2>&1 | bash\ncat .env\nEOF"],
+		[">&2 | bash", "cat <<'EOF' >&2 | bash\ncat .env\nEOF"],
+		["&> then | sh", "cat <<'EOF' &>/dev/null | sh\ncat .env\nEOF"],
+		["a backslash-newline before | sh", "cat <<'EOF' \\\n| sh\ncat .env\nEOF"],
+		["{ ...; } | sh", "{ cat <<'EOF'; } | sh\ncat .env\nEOF"],
+		["if ...; fi | sh", "if :; then cat <<'EOF'; fi | sh\ncat .env\nEOF"],
+		["a pipe later on the line", "cat > a <<'EOF'; ls | head\n.env\nEOF"],
+		["a ( later on the line", "cat > a <<'EOF'; (ls)\n.env\nEOF"],
+		["a backtick later on the line", "cat > a <<'EOF'; echo `ls`\n.env\nEOF"],
+		[
+			"a ( earlier in the command",
+			"echo $(date); cat > a.md <<'EOF'\n.env\nEOF",
+		],
+		[
+			"a backtick opened earlier in the command",
+			"`true; cat <<'EOF'\ncat .env\nEOF\n`",
+		],
+		["{ earlier", "{ :; }; cat > a.md <<'EOF'\n.env\nEOF"],
+		["if earlier", "if :; then :; fi; cat > a.md <<'EOF'\n.env\nEOF"],
+		["while earlier", "while false; do :; done\ncat > a.md <<'EOF'\n.env\nEOF"],
+		["until earlier", "until :; do :; done; cat > a.md <<'EOF'\n.env\nEOF"],
+		["for earlier", "for x in 1; do :; done; cat > a.md <<'EOF'\n.env\nEOF"],
+		["case earlier", "case x in x) :;; esac; cat > a.md <<'EOF'\n.env\nEOF"],
+	])("RUN, so denied by name: %s", (_name, command) => {
+		expect(decideBash(command, empty)).not.toBe(null);
+	});
+
+	it.each([
+		["2>&1 does not end the sink", "cat 2>&1 > a.md <<'EOF'\nplayer.key\nEOF"],
+		[">&2 does not end the sink", "cat >&2 <<'EOF'\nplayer.key\nEOF"],
+		["&> does not end the sink", "cat &> a.md <<'EOF'\nplayer.key\nEOF"],
+		["|| is no pipe", "cat > a.md <<'EOF' || true; echo ok\nplayer.key\nEOF"],
+	])("still a sink: %s", (_name, command) => {
+		expect(decideBash(command, empty)).toBe(null);
+	});
+
 	it("a plain literal sink body word stays judged by existence", () => {
 		expect(
 			decideBash("cat > a.md <<'EOF'\nsub/.env server.pem\nEOF", empty),
