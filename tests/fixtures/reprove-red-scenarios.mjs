@@ -121,6 +121,18 @@ export const jsWhole = (code) => {
 	return { repo, args: ["--commit", commit, ...recorder(repo, { code })] };
 };
 
+/** A JS slice run whole (no `--test`), the runner writing `report` and exiting 1. */
+export const jsWholeReport = (report) => {
+	const { repo, commit } = sliceRepo(JS_SLICE);
+	return {
+		repo,
+		args: ["--commit", commit, ...recorder(repo, { code: 1, report })],
+	};
+};
+
+/** The JUnit load record of `tests/a.test.mjs` failing to parse (odin#1). */
+export const JS_SYNTAX_LOAD = JS_REPORTS["failed-to-load"];
+
 /** A JS slice naming a test whose runner exits 1 and writes no report. */
 export const jsReportMissing = () => {
 	const { repo, commit } = sliceRepo(JS_SLICE);

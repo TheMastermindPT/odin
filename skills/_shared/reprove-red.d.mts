@@ -29,7 +29,13 @@ export type NamedTest = {
 export type Repeat = {
 	/** 1 for the first run. */
 	readonly repeat: number;
-	readonly outcome: "red" | "red (import)" | "green" | "no-tests" | "broken";
+	readonly outcome:
+		| "red"
+		| "red (import)"
+		| "failed-to-load"
+		| "green"
+		| "no-tests"
+		| "broken";
 	readonly broken?: string;
 	readonly exit: number;
 	readonly log: string;
@@ -100,6 +106,7 @@ export type ReproveResult = {
 				readonly outcome:
 					| "red"
 					| "red (import)"
+					| "failed-to-load"
 					| "green"
 					| "no-tests"
 					| "flaky";

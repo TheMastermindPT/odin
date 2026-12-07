@@ -40,7 +40,8 @@
 // commit: the parent → commit diff for a one-commit slice or an amended-away sibling,
 // and every commit's tests for a slice of several.
 // prints `reprove-red:`, `base:`, `test:`/`fixture:`, `exit:`, `log:` and last
-// `result: red | green | no-tests | broken: <why>`, exit 0. Outside a Python run any
+// `result: red | red (import) | failed-to-load | green | no-tests | broken: <why>`,
+// exit 0. Outside a Python run any
 // non-zero exit is red. In a Python run (S1-pytest-report: its runner tests are `.py`
 // only) the line follows pytest's exit code: exit 5 prints `result: no-tests` after its
 // `exit:` line, and exits 2, 3, 4, any unknown code, and exit 1 with no readable report
@@ -102,7 +103,10 @@
 // export to a name the slice adds). A named test in a red file reads `failed-import`, in
 // any other file that failed to load `failed-to-load`, and a named test that a file
 // which loaded lacks stays `not-found`. The run line is `result: red (import)` when
-// every load record is red, else the exit code's.
+// every load record is red. A call that names no test and has any load record that is
+// not red reads `result: failed-to-load` (odin#1), an import red beside it never saving
+// it; only a report that says the run is broken wins over it. Otherwise the run line is
+// the exit code's.
 //
 // --repeat runs the re-proof n times (1 to 5), each in a fresh scratch copy with its own
 // log and report, and combines each named test's buckets: a test red in some runs only
@@ -1004,13 +1008,14 @@ const jsLoadsOf = ({ code, cwd, base, commit, scratch, runDir }, report) => {
 };
 
 /** A run's judged load failures: `{ red, lines }`, plus `importRed` (a Python import
-    red, importRedOf) in a Python run, or `redFiles` (the files whose load is red) in any
-    other. */
+    red, importRedOf) in a Python run, or in any other `redFiles` (the files whose load is
+    red) and `notRed` (some load is not the slice's import red, odin#1). */
 const judgedLoads = (run, report) => {
 	if (!run.python) {
 		const js = jsLoadsOf(run, report);
 		return {
 			red: js?.red ?? false,
+			notRed: js !== undefined && !js.red,
 			lines: js?.lines ?? [],
 			redFiles: js?.redFiles,
 		};
@@ -1039,17 +1044,20 @@ const reportBroken = (report, named) => {
 };
 
 /** The run line when the guard gave none: a report that says the run is broken
-    (reportBroken), an import red (`importRed`, Python's or JS's), else the exit
-    code's. */
-const reportRunLine = (run, report, importRed) => {
+    (reportBroken), a whole run (no named test) with a load that is not the slice's
+    import red (`failed-to-load`, odin#1: only outside a Python run, an import red
+    beside it never saving it), an import red (`loads.red`, Python's or JS's), else the
+    exit code's. */
+const reportRunLine = (run, report, loads) => {
 	const broken = reportBroken(report, run.named);
 	if (broken) return `${BROKEN_RUN}${broken}`;
-	if (importRed) return "result: red (import)";
+	if (loads.notRed && run.named.length === 0) return "result: failed-to-load";
+	if (loads.red) return "result: red (import)";
 	return codeRunLine(run.code, { ...run, report });
 };
 
-/** A run line as `{ outcome }` (`red`, `red (import)`, `green`, `no-tests`), or
-    `{ outcome: "broken", broken: <why> }`. */
+/** A run line as `{ outcome }` (`red`, `red (import)`, `failed-to-load`, `green`,
+    `no-tests`), or `{ outcome: "broken", broken: <why> }`. */
 const outcomeOfLine = (runLine) =>
 	runLine.startsWith(BROKEN_RUN)
 		? { outcome: "broken", broken: runLine.slice(BROKEN_RUN.length) }
@@ -1073,7 +1081,7 @@ const runOutcome = (run) => {
 		namedSources(run),
 	);
 	const loads = judgedLoads(run, report);
-	const runLine = run.verdict ?? reportRunLine(run, report, loads.red);
+	const runLine = run.verdict ?? reportRunLine(run, report, loads);
 	const broken = runLine.startsWith(BROKEN_RUN);
 	const results =
 		run.named.length > 0
@@ -1336,8 +1344,8 @@ const execute = (call, prepared, tag) => {
     `{ args, call, commit, base, header, runner?, exit?, log?, report?, tests, loadErrors,
     diagnostics, outcome, broken? }`. `args` is the call as given, `call` as parsed;
     `header` holds the copy plan's lines; `tests` one `{ id, bucket, reason? }` per named
-    test; `outcome` is the run line's (`red`, `red (import)`, `green`, `no-tests` or
-    `broken`, then with `broken` its why). `runner`, `exit` and `log` are absent when the
+    test; `outcome` is the run line's (`red`, `red (import)`, `failed-to-load`, `green`,
+    `no-tests` or `broken`, then with `broken` its why). `runner`, `exit` and `log` are absent when the
     slice changed no test, so nothing ran. With `--repeat` above 1 (reprove-repeat.mjs)
     the result adds `repeats` and `durationMs`, each test its `runs`, and the outcome
     may be `flaky`. A broken call throws (ReproveUsageError for
