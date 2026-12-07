@@ -36,7 +36,8 @@
 // past its end marker). The `moved` state from before it carries in, and in a RUN
 // body a `cd` on one line moves the lines after it.
 //
-//   sink   a body that a top-level, unpiped `cat` or `tee` writes out: its literal
+//   sink   a body that a top-level, unpiped `cat` or `tee` reads as its stdin (no
+//          later stdin redirection, no other fd) and writes out: its literal
 //          words go to `spaced`, a hit only when that file exists, because a body
 //          that is written, not run, cannot open a file. A word the shell would
 //          expand (`$`, `*`, `?`, `[`, `{`, a leading `~`) never exists as written,
@@ -74,6 +75,7 @@ import {
 	SPACE,
 } from "./_base-shell-words.mjs";
 import {
+	fdBefore,
 	heredocBodyAt,
 	heredocOperatorAt,
 	isLiteralWord,
@@ -83,6 +85,7 @@ import {
 	markerOf,
 	maskSpans,
 	pipedOnLine,
+	redirectsStdin,
 } from "./_heredoc.mjs";
 
 const FILE_TOOLS = new Set(["Read", "Edit", "MultiEdit", "NotebookEdit"]);
@@ -289,6 +292,8 @@ const markRedirect = (state) => {
 /** A `<` outside quotes: in Bash, a heredoc operator waits for its delimiter, any
     other `<` marks a redirect target. */
 const readRedirect = (state) => {
+	const stdin = redirectsStdin(state.text, state.index);
+	if (stdin) replaceStdin(state);
 	const operator = state.syntax
 		? heredocOperatorAt(state.text, state.index)
 		: null;
@@ -301,9 +306,21 @@ const readRedirect = (state) => {
 		strip: operator.strip,
 		moved: state.moved,
 		wordIndex: state.words.length,
-		run: state.opened || pipedOnLine(state.text, after),
+		run: state.opened || pipedOnLine(state.text, after) || !stdin,
 	};
 	state.index = after - 1;
+};
+
+/** A stdin redirection: the heredocs read before it in its simple command are no
+    longer its stdin, so none of them is fed to a sink. */
+const replaceStdin = (state) => {
+	for (const heredoc of state.command.heredocs) heredoc.run = true;
+};
+
+/** A `>` outside quotes: it marks a redirect target, and `0>` replaces stdin too. */
+const readOutput = (state) => {
+	markRedirect(state);
+	if (fdBefore(state.text, state.index) === "0") replaceStdin(state);
 };
 
 /** True when the `&` being read is part of a redirection (`2>&1`, `<&3`, `&>`), not
@@ -322,7 +339,7 @@ const isOr = ({ text, index }) =>
 /** What an operator does to the simple command being read. */
 const commandEffect = (state, ch) => {
 	if (ch === "<") readRedirect(state);
-	else if (ch === ">") markRedirect(state);
+	else if (ch === ">") readOutput(state);
 	else if (COMMAND_ENDS.has(ch) || (ch === "|" && isOr(state)))
 		endCommand(state);
 	else if (ch === "|") state.command.unsafe = true;

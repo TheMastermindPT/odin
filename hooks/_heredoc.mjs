@@ -16,9 +16,12 @@
 //              `?`, `[`, `{`, a leading `~`): only such a word may be judged by
 //              existence, since an expanded word never exists as written
 //   mask       a span of text blanked out with spaces, its line breaks kept
+//   stdin      only the heredoc that ends up as its command's stdin is fed to it: a
+//              later stdin redirection (`<<`, `<<<`, `<`, `0<`, ...) replaces it, and
+//              one on another fd (`3<<M`, `{fd}<<M`) is never read
 //
 // Importable: heredocOperatorAt, markerOf, heredocBodyAt, maskSpans, isSinkCommand,
-// isSinkBody, isLiteralWord, joinedLineAt, pipedOnLine.
+// isSinkBody, isLiteralWord, joinedLineAt, pipedOnLine, fdBefore, redirectsStdin.
 
 // The commands whose heredoc body is data: they write it out, never run it.
 const SINKS = new Set(["cat", "tee"]);
@@ -124,6 +127,21 @@ const lineEndAt = (text, from) => {
     pipe, a subshell or a substitution, so it is no sink. */
 export const pipedOnLine = (text, from) =>
 	/[|(`]/.test(text.slice(from, lineEndAt(text, from)).replaceAll("||", ""));
+
+// The fd written right before a redirect operator: digits or a `{name}` word.
+const FD_PREFIX = /(?:^|[\s;&|()<>])(\d+|\{[A-Za-z_]\w*\})$/;
+
+/** The fd written right before the redirect operator at `index` of `text` (`3`,
+    `{fd}`), or null when none is. */
+export const fdBefore = (text, index) =>
+	FD_PREFIX.exec(text.slice(0, index))?.[1] ?? null;
+
+/** True when the `<` redirect at `index` of `text` acts on stdin: no fd is written
+    right before it, or fd 0 is (`3<<M` and `{fd}<<M` feed no command's stdin). */
+export const redirectsStdin = (text, index) => {
+	const fd = fdBefore(text, index);
+	return fd === null || fd === "0";
+};
 
 /** True when the shell would take `word` as written: no parameter, glob, brace group
     or leading `~` in it. */

@@ -1424,6 +1424,34 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 		});
 	});
 
+	// Only the heredoc that ends up as its command's stdin is fed to cat or tee, found by
+	// the real-bash oracle: a later stdin redirection replaces it, and one on another fd
+	// (`3<<M`, `{fd}<<M`) is never read. Such a body is judged by name.
+	describe("a heredoc that is not the sink's stdin", () => {
+		it.each([
+			["a later <<", "cat <<M <<N\nplayer.key\nM\nhello\nN"],
+			["a later 0<<", "cat <<M 0<<N\nplayer.key\nM\nhello\nN"],
+			["a later <<<", "cat <<M <<<word\nplayer.key\nM"],
+			["a later <", "cat <<M </dev/null\nplayer.key\nM"],
+			["a later 0<", "cat <<M 0</dev/null\nplayer.key\nM"],
+			["fd 3", "cat 3<<M\nplayer.key\nM"],
+			["fd 10", "cat 10<<M\nplayer.key\nM"],
+			["a named fd", "cat {fd}<<M\nplayer.key\nM"],
+			["fd 2 after the stdin one", "cat <<M 2<<N\nhello\nM\nplayer.key\nN"],
+		])("judged by name, denied: %s", (_name, command) => {
+			expect(decideBash(command, empty)).not.toBe(null);
+		});
+
+		it.each([
+			["the last of two", "cat <<M <<N\nhello\nM\nplayer.key\nN"],
+			["fd 0", "cat 0<<M\nplayer.key\nM"],
+			["a word ending in a letter before <<", "cat x<<M\nplayer.key\nM"],
+			["a here-string before it", "cat <<<word <<M\nplayer.key\nM"],
+		])("still a sink, no decision: %s", (_name, command) => {
+			expect(decideBash(command, empty)).toBe(null);
+		});
+	});
+
 	it("PowerShell is unchanged: a << body is still read word by word", () => {
 		expect(
 			decide(
