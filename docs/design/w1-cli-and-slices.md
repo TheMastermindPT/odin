@@ -92,7 +92,8 @@ reviewer receives, byte-identical. Seven sections, in this order:
    behavior IDs and TDD-exempt count in `sections`.
 3. **Intent excerpt:** `intent.md`'s intent, architecture and the decisions the slice
    relies on; never deferred work, Developer Context or other slices. A diagnostic when
-   `intent.md` exceeds 16 KB.
+   the rendered excerpt exceeds 24 KB (`sections.intent` reports both raw `bytes` and
+   `excerpt_bytes`).
 4. **Guardrails (idea #1):** the allowed write-set from the slice file; in candidate mode
    the changed files outside it; the CLAUDE.md and guidance files that apply to the touched
    paths, the standing decisions, and the repository's local check scripts. When the
