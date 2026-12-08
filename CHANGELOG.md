@@ -11,6 +11,7 @@ All notable changes to Odin are documented in this file.
   - Defect Memory in `.odin/lessons/<id>.md` and the new 23rd CLI command `odin lessons check|list`: required expiry dates (default 90 days, max 365 days), `<important if>` Living Guidance marker verification (`<!-- odin-lesson: <id> -->`) in both `inline` and `shadow` modes, mechanical 100-line non-conditional budget checks on subfolder guides, and `graduated_to` rule-ratchet cross-checking.
   - Optional one-line `mechanizable` field on review findings in `store.mjs` and graduation prompts in `/odin:deep-review` and `/odin:architectural-review`.
   - Team-mode `.gitignore` tracking for `.odin/rules/` and `.odin/lessons/` in `odin init` and `/odin:init`.
+- **Explicit test-support overlay in `odin reprove-red` (#6):** add repeatable `--support <path>` to overlay named, commit-changed test-support modules (for both Python and JS/TS runs, refusing production files, untouched files, symlinks, submodules, deleted entries, and repo-escaping paths as `broken`), reporting every overlaid file via `support:` and `data.support_overlaid` for TDD audit review.
 
 ### Changed
 
