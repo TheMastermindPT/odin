@@ -173,6 +173,53 @@ describe("lane rules", () => {
 		);
 	});
 
+	it("stops the cascade after a 0-blocker candidate round: 1 targeted follow-up pass, then the developer", () => {
+		const [text] = workflowTexts();
+		expect(text).toMatch(
+			/When a completed candidate round returns 0 blockers \(0 pair `blocker` rows and 0 `slice-verifier` `VIOLATION` entries\), triage proposes `deferred` or `residual` for each concern and suggestion \(the developer still confirms every row\)/,
+		);
+		expect(text).toMatch(
+			/allow at most 1 follow-up pass, counted as the slice's second round \(requiring explicit developer approval for one more round if intent review already spent round 1\)/,
+		);
+		expect(text).toMatch(
+			/only the reviewer\(s\) affected by the edit \(as `artifact-review-dispatch\.md` specifies\)[^.]*un-rerun reviewer's earlier result as residual risk on the prior candidate/,
+		);
+		expect(text).toMatch(
+			/Any finding after that pass stops for the developer with the cap choices; never start another round\./,
+		);
+		const dispatch = joined(readFileSync(dispatchPath, "utf8"));
+		expect(dispatch).toMatch(
+			/\*\*Zero-blocker candidate round\.\*\* When a completed candidate review returns 0 blockers \(0 `blocker` rows from the reviewer pair and 0 `VIOLATION` entries from `slice-verifier`\), propose `deferred` or `residual` as the default disposition for each concern and suggestion; the developer still confirms every row \(never invent a decision\)\./,
+		);
+		expect(dispatch).toMatch(
+			/run at most 1 follow-up pass: it counts as the slice's second round \(if intent review already spent round 1, ask the developer explicitly for one more round before starting\)/,
+		);
+		expect(dispatch).toMatch(
+			/For test-only follow-up edits, re-run only `artifact-coverage-reviewer`; for production-code edits, re-run `artifact-code-reviewer` \(plus `artifact-coverage-reviewer` if coverage rows were also fixed, and `slice-verifier` if the write-set or contract-bound files changed\)/,
+		);
+		expect(dispatch).toMatch(
+			/Any mandatory reviewer not re-run keeps its earlier result as a review of the prior candidate, with the unreviewed delta recorded as residual risk\./,
+		);
+		expect(dispatch).toMatch(
+			/After that pass, any remaining or newly raised finding goes straight to the developer with the cap choices; never start another round\./,
+		);
+		expect(dispatch).toMatch(
+			/For rounds with blockers, re-run every invalidated mandatory role on the same new frozen packet\./,
+		);
+		expect(dispatch).not.toMatch(/\. Re-run every invalidated mandatory role/);
+		// The zero-blocker rule sits after the clearance paragraph, before fresh evidence.
+		expect(
+			dispatch.indexOf("**Zero-blocker candidate round.**"),
+		).toBeGreaterThan(
+			dispatch.indexOf(
+				"accepted concerns do not become a zero-findings review.",
+			),
+		);
+		expect(dispatch.indexOf("**Zero-blocker candidate round.**")).toBeLessThan(
+			dispatch.indexOf("After changes, the parent obtains fresh evidence"),
+		);
+	});
+
 	it("ends each slice as one commit amended only while unpushed", () => {
 		for (const text of workflowTexts()) {
 			for (const rule of [

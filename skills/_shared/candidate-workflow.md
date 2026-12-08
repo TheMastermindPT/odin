@@ -297,6 +297,7 @@ presenting the open findings and the choices: one more fix round, accept the
 post-round fixes as residual risk, pause, or reopen the approach (route the
 slice to revise with a drafted alternative, keeping all prior evidence); never
 start a third round unasked.
+When a completed candidate round returns 0 blockers (0 pair `blocker` rows and 0 `slice-verifier` `VIOLATION` entries), triage proposes `deferred` or `residual` for each concern and suggestion (the developer still confirms every row). If the developer opts to fix selected concerns or test gaps anyway, allow at most 1 follow-up pass, counted as the slice's second round (requiring explicit developer approval for one more round if intent review already spent round 1), running deterministic checks and preflight plus only the reviewer(s) affected by the edit (as `artifact-review-dispatch.md` specifies) and recording any un-rerun reviewer's earlier result as residual risk on the prior candidate. Any finding after that pass stops for the developer with the cap choices; never start another round.
 Before asking, run `node "${CLAUDE_PLUGIN_ROOT}/skills/_shared/convergence.mjs"`
 with one `--round <base>..<candidate>=<blockers>` per reviewed candidate (blocker
 rows are the pair's `blocker` rows plus slice-verifier `VIOLATION` entries). On
