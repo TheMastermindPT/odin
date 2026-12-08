@@ -427,7 +427,7 @@ describe("odin seam-fit: spread metrics and the verdict", () => {
 
 describe("odin seam-fit: test paths leave the area count", () => {
 	it(
-		"backend, frontend and an e2e spec are 2 areas, not 3: no trip, the spec's area in test_areas",
+		"backend, frontend and an e2e spec are 2 areas, not 3: no trip, the spec in test_paths",
 		() => {
 			const dir = repo();
 			const run = seamFit(dir, [
@@ -438,7 +438,7 @@ describe("odin seam-fit: test paths leave the area count", () => {
 			]);
 			expectAcceptable(run);
 			expect(run.envelope.data.areas).toEqual(["backend/api", "frontend/src"]);
-			expect(run.envelope.data.test_areas).toEqual(["tests/e2e"]);
+			expect(run.envelope.data.test_paths).toEqual(["tests/e2e/z.spec.ts"]);
 			expect(run.envelope.data.modules).toEqual([
 				"backend/api",
 				"frontend/src",
@@ -449,12 +449,12 @@ describe("odin seam-fit: test paths leave the area count", () => {
 	);
 
 	it(
-		"a flat src/ plus tests/ counts 1 area and reports tests in test_areas",
+		"a flat src/ plus tests/ counts 1 area and reports tests/ in test_paths",
 		() => {
 			const run = seamFit(repo(), ["--paths", "src/", "tests/"]);
 			expectAcceptable(run);
 			expect(run.envelope.data.areas).toEqual(["src"]);
-			expect(run.envelope.data.test_areas).toEqual(["tests"]);
+			expect(run.envelope.data.test_paths).toEqual(["tests/"]);
 			expect(run.envelope.data.modules).toEqual(["src", "tests"]);
 			expect(run.envelope.data.summary_line).toMatch(
 				/^seam-fit: 1 areas, 2 modules,/,
@@ -475,11 +475,19 @@ describe("odin seam-fit: test paths leave the area count", () => {
 			];
 			const run = seamFit(dir, ["--paths", "lib/a.ts", ...tests]);
 			expect(run.envelope.data.areas).toEqual(["lib"]);
-			expect(run.envelope.data.test_areas).toEqual(["src", "tests/e2e"]);
+			expect(run.envelope.data.test_paths).toEqual([
+				"src/foo.test.ts",
+				"tests/e2e/",
+				"tests/e2e/**",
+				"tests/e2e/login.spec.ts",
+			]);
 			expect(run.envelope.data.modules).toEqual(["lib", "src", "tests/e2e"]);
 			const six = ["a/x.ts", "b/x.ts", "c/x.ts", "d/x.ts", "e/x.ts", "f/x.ts"];
 			const wide = seamFit(dir, ["--paths", ...six, ...tests.slice(2)]);
-			expect(wide.envelope.data.test_areas).toEqual(["src", "tests/e2e"]);
+			expect(wide.envelope.data.test_paths).toEqual([
+				"src/foo.test.ts",
+				"tests/e2e/login.spec.ts",
+			]);
 			expectUncertain(wide, [
 				{ metric: "areas", count: 6, max: 3 },
 				{ metric: "modules", count: 8, max: 6 },
@@ -489,10 +497,59 @@ describe("odin seam-fit: test paths leave the area count", () => {
 	);
 
 	it(
-		"a set with no test path reports test_areas empty",
+		"a test beside its source leaves the source's area counted",
+		() => {
+			const run = seamFit(repo(), [
+				"--paths",
+				"src/cart.ts",
+				"src/cart.test.ts",
+				"lib/a.ts",
+			]);
+			expectAcceptable(run);
+			expect(run.envelope.data.areas).toEqual(["lib", "src"]);
+			expect(run.envelope.data.test_paths).toEqual(["src/cart.test.ts"]);
+			expect(run.envelope.data.modules).toEqual(["lib", "src"]);
+		},
+		TIMEOUT,
+	);
+
+	// One row per isTestTree branch (source-vocab.mjs): [test path, its module].
+	it.each([
+		["src/foo.test.ts", "src"], // a .test. or .spec. file
+		["web/__tests__/a.ts", "web/__tests__"], // a __tests__ tree
+		["pkg/store_test.go", "pkg"], // a _test file (Go, Python, Ruby, Elixir)
+		["app/test_models.py", "app"], // a Python test_ file
+		["svc/UserTest.java", "svc"], // a JVM, C#, Swift or PHP Test file
+		["models/user_spec.rb", "models"], // a Ruby _spec file
+		["src/test/java/A.java", "src/test/java"], // the Maven/Gradle test tree
+		["fixtures/y.json", "fixtures"], // a fixtures folder
+		["__mocks__/m.ts", "__mocks__"], // a mocks folder
+		["e2e/x.ts", "e2e"], // an e2e folder
+		["testing/helpers.ts", "testing"], // a testing folder
+		["tests/helpers.ts", "tests"], // a tests folder, no test name
+		["spec/z.rb", "spec"], // a spec folder
+		["test/", "test"], // a test folder entry
+		["data/user.fixture.ts", "data"], // a fixture-named file
+	])(
+		"%s is a test path: out of the areas, in test_paths, still a module",
+		(path, module) => {
+			const dir = repo();
+			const run = seamFit(dir, ["--paths", "lib/a.ts", path]);
+			expectAcceptable(run);
+			expect(run.envelope.data.areas).toEqual(["lib"]);
+			expect(run.envelope.data.test_paths).toEqual([path]);
+			expect(run.envelope.data.modules).toEqual(["lib", module].sort());
+			const schema = runOdin(["seam-fit", "--schema"], dir).json();
+			expect(validate(run.envelope, schema)).toEqual([]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a set with no test path reports test_paths empty",
 		() => {
 			const run = seamFit(repo(), ["--paths", "src/a.ts", "lib/b.ts"]);
-			expect(run.envelope.data.test_areas).toEqual([]);
+			expect(run.envelope.data.test_paths).toEqual([]);
 			expect(run.envelope.data.areas).toEqual(["lib", "src"]);
 		},
 		TIMEOUT,

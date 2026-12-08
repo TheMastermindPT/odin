@@ -5,7 +5,7 @@
 // with `data.ask` "Slice 0: prep refactor?"; otherwise `acceptable`. It never says
 // changes-required, and both are exit 0. Co-change ripple misses are listed as files
 // likely also touched, advisory only: they never trip. A test path (isTestTree) counts
-// as a module but not as an area; its area is listed in `data.test_areas` instead.
+// as a module but not as an area; the path itself is listed in `data.test_paths`.
 //
 //   odin seam-fit (--paths <p>... | --from <doc>) [--rev <rev>] [--layers <layers.json>]
 //
@@ -172,10 +172,12 @@ const historyOf = (cwd: AbsPath, rev: string | undefined): History => {
     counts as a module but never as an area. */
 const isTestEntry = ({ path }: Entry): boolean => isTestTree(path);
 
-/** The areas of `entries`' non-test paths, and apart the areas of their test paths. */
+/** The areas of `entries`' non-test paths, and apart their test paths, sorted. */
 const areasSplit = (entries: readonly Entry[]) => ({
 	areas: areasOf(modulesOf(entries.filter((e) => !isTestEntry(e)))),
-	test_areas: areasOf(modulesOf(entries.filter(isTestEntry))),
+	test_paths: [
+		...new Set(entries.filter(isTestEntry).map((e) => e.path)),
+	].sort(),
 });
 
 const fileDiagnostics = (entries: readonly Entry[]): string[] =>
@@ -213,7 +215,7 @@ export const seamFitCommand: Command = {
 			.filter((e) => !e.pattern && !fresh.includes(e.path))
 			.map((e) => e.path);
 		const { ripple, notes } = rippleOf(history, entries, files);
-		const { areas, test_areas } = areasSplit(entries);
+		const { areas, test_paths } = areasSplit(entries);
 		const measured = {
 			modules: modulesOf(entries),
 			areas,
@@ -233,7 +235,7 @@ export const seamFitCommand: Command = {
 				paths: entries.map((e) => e.path),
 				new_paths: fresh,
 				...measured,
-				test_areas,
+				test_paths,
 				rev: history.rev,
 				thresholds,
 				tripped,
