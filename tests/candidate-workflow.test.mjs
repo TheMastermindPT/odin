@@ -174,29 +174,36 @@ describe("lane rules", () => {
 	});
 
 	it("stops the cascade after a 0-blocker candidate round: 1 targeted follow-up pass, then the developer", () => {
+		// The full rule lives in artifact-review-dispatch.md; the workflow only points to it.
+		const raw = readFileSync(workflow, "utf8");
 		const [text] = workflowTexts();
-		expect(text).toMatch(
-			/When a completed candidate round returns 0 blockers \(0 pair `blocker` rows and 0 `slice-verifier` `VIOLATION` entries\), triage proposes `deferred` or `residual` for each concern and suggestion \(the developer still confirms every row\)/,
+		const pointer =
+			"When a completed candidate round returns 0 blockers (0 pair `blocker` rows and 0 `slice-verifier` `VIOLATION` entries), default triage proposes `deferred` or `residual` for each concern and suggestion (developer-confirmed) and caps any opted-in follow-up to 1 targeted pass without starting a third round unasked; see `artifact-review-dispatch.md` for the exact zero-blocker candidate pass and reviewer re-run rules.";
+		expect(raw).toContain(
+			`record the unreviewed delta as residual risk.\n\n${pointer}\n\n`,
 		);
-		expect(text).toMatch(
-			/allow at most 1 follow-up pass, counted as the slice's second round \(requiring explicit developer approval for one more round if intent review already spent round 1\)/,
+		expect(text).not.toMatch(/un-rerun reviewer/);
+		// The cap stop keeps its convergence step in the same paragraph.
+		expect(raw).toContain(
+			"never\nstart a third round unasked.\nBefore asking, run",
 		);
-		expect(text).toMatch(
-			/only the reviewer\(s\) affected by the edit \(as `artifact-review-dispatch\.md` specifies\)[^.]*un-rerun reviewer's earlier result as residual risk on the prior candidate/,
-		);
-		expect(text).toMatch(
-			/Any finding after that pass stops for the developer with the cap choices; never start another round\./,
+		expect(text.indexOf(pointer)).toBeGreaterThan(
+			text.indexOf("Before asking, run"),
 		);
 		const dispatch = joined(readFileSync(dispatchPath, "utf8"));
 		expect(dispatch).toMatch(
 			/\*\*Zero-blocker candidate round\.\*\* When a completed candidate review returns 0 blockers \(0 `blocker` rows from the reviewer pair and 0 `VIOLATION` entries from `slice-verifier`\), propose `deferred` or `residual` as the default disposition for each concern and suggestion; the developer still confirms every row \(never invent a decision\)\./,
 		);
 		expect(dispatch).toMatch(
-			/run at most 1 follow-up pass: it counts as the slice's second round \(if intent review already spent round 1, ask the developer explicitly for one more round before starting\)/,
+			/allow at most 1 follow-up pass: if no earlier round was spent, it counts toward the 2-round cap; if any earlier round \(intent or candidate\) was already spent, ask the developer explicitly for one more round before starting \(never start a third round unasked\)\./,
 		);
 		expect(dispatch).toMatch(
-			/For test-only follow-up edits, re-run only `artifact-coverage-reviewer`; for production-code edits, re-run `artifact-code-reviewer` \(plus `artifact-coverage-reviewer` if coverage rows were also fixed, and `slice-verifier` if the write-set or contract-bound files changed\)/,
+			/For test-only follow-up edits, re-run `artifact-coverage-reviewer`; for production-code edits, re-run `artifact-code-reviewer` \(plus `artifact-coverage-reviewer` if coverage rows were also fixed\)\./,
 		);
+		expect(dispatch).toMatch(
+			/In either case, also re-run `slice-verifier` whenever the write-set or contract-bound files changed, passing the new candidate and the fixed rows\./,
+		);
+		expect(dispatch).not.toMatch(/and `slice-verifier` if the write-set/);
 		expect(dispatch).toMatch(
 			/Any mandatory reviewer not re-run keeps its earlier result as a review of the prior candidate, with the unreviewed delta recorded as residual risk\./,
 		);
@@ -204,9 +211,14 @@ describe("lane rules", () => {
 			/After that pass, any remaining or newly raised finding goes straight to the developer with the cap choices; never start another round\./,
 		);
 		expect(dispatch).toMatch(
-			/For rounds with blockers, re-run every invalidated mandatory role on the same new frozen packet\./,
+			/Outside the zero-blocker candidate pass, re-run every invalidated mandatory role on the same new frozen packet\./,
 		);
+		expect(dispatch).not.toMatch(/For rounds with blockers/);
 		expect(dispatch).not.toMatch(/\. Re-run every invalidated mandatory role/);
+		const validate = joined(readFileSync(validatePath, "utf8"));
+		expect(validate).toContain(
+			"stale reviews cannot approve a changed candidate. A mandatory reviewer intentionally kept from the prior candidate under the zero-blocker candidate pass (`artifact-review-dispatch.md`), with the unreviewed delta recorded as residual risk and the affected reviewer(s) fresh on the current revision, satisfies this match.",
+		);
 		// The zero-blocker rule sits after the clearance paragraph, before fresh evidence.
 		expect(
 			dispatch.indexOf("**Zero-blocker candidate round.**"),

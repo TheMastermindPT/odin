@@ -297,7 +297,6 @@ presenting the open findings and the choices: one more fix round, accept the
 post-round fixes as residual risk, pause, or reopen the approach (route the
 slice to revise with a drafted alternative, keeping all prior evidence); never
 start a third round unasked.
-When a completed candidate round returns 0 blockers (0 pair `blocker` rows and 0 `slice-verifier` `VIOLATION` entries), triage proposes `deferred` or `residual` for each concern and suggestion (the developer still confirms every row). If the developer opts to fix selected concerns or test gaps anyway, allow at most 1 follow-up pass, counted as the slice's second round (requiring explicit developer approval for one more round if intent review already spent round 1), running deterministic checks and preflight plus only the reviewer(s) affected by the edit (as `artifact-review-dispatch.md` specifies) and recording any un-rerun reviewer's earlier result as residual risk on the prior candidate. Any finding after that pass stops for the developer with the cap choices; never start another round.
 Before asking, run `node "${CLAUDE_PLUGIN_ROOT}/skills/_shared/convergence.mjs"`
 with one `--round <base>..<candidate>=<blockers>` per reviewed candidate (blocker
 rows are the pair's `blocker` rows plus slice-verifier `VIOLATION` entries). On
@@ -310,6 +309,8 @@ reopen choice is still offered, without the trigger behind it.
 The cap never turns unresolved findings or an incomplete inspection into
 acceptance. At that stop the developer may accept fixes made after the last round
 without a further review; record the unreviewed delta as residual risk.
+
+When a completed candidate round returns 0 blockers (0 pair `blocker` rows and 0 `slice-verifier` `VIOLATION` entries), default triage proposes `deferred` or `residual` for each concern and suggestion (developer-confirmed) and caps any opted-in follow-up to 1 targeted pass without starting a third round unasked; see `artifact-review-dispatch.md` for the exact zero-blocker candidate pass and reviewer re-run rules.
 
 The chain is implement → deep-review → validate: deep-review runs before validate,
 at the depth the table names, so validate certifies the final code once.
