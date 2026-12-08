@@ -1114,14 +1114,21 @@ describe("odin packet --schema and --help", () => {
 	});
 
 	it("--schema gives sections.intent raw bytes and excerpt_bytes, each an integer or null", () => {
-		type Node = {
-			oneOf?: Node[];
-			properties?: Record<string, Node>;
-		};
-		const schema = runOdin(["packet", "--schema"], tmpdir()).json() as Node;
+		const schema = runOdin(["packet", "--schema"], tmpdir()).json();
 		// The ok envelope's data is the first branch of each oneOf.
-		const data = schema.oneOf?.[0]?.properties?.data?.oneOf?.[0];
-		const intent = data?.properties?.sections?.properties?.intent;
+		const path = ["oneOf", 0, "properties", "data", "oneOf", 0];
+		const intentPath = [
+			...path,
+			"properties",
+			"sections",
+			"properties",
+			"intent",
+		];
+		const intent = intentPath.reduce<unknown>(
+			(node, key) =>
+				(node as Record<string | number, unknown> | undefined)?.[key],
+			schema,
+		);
 		const integerOrNull = { oneOf: [{ type: "integer" }, { type: "null" }] };
 		expect(intent).toMatchObject({
 			properties: { bytes: integerOrNull, excerpt_bytes: integerOrNull },
