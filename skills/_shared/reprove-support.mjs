@@ -1,0 +1,77 @@
+// reprove-support.mjs: the `--support <path>` overlay of a re-proof (odin#6). A
+// re-proof runs the slice's new tests against the base's code, so a changed test-support
+// file keeps its base version (#17); a call may name one with `--support` to write it
+// from the commit instead. Each named path must be a changed, committed support file of
+// the run's language (isPythonSupportCode in a Python run, isJsTestHelper in any other):
+// any other path is a broken call naming the path and the rule it breaks.
+//
+// Importable-only: no CLI, no isMain.
+// Importable: topPathOf (a path from the run folder as a path from the top folder),
+// supportOverlay (the checked `--support` paths of a call).
+
+import { isAbsolute, posix, relative } from "node:path";
+import { realPath } from "./real-path.mjs";
+import { isJsTestHelper, isPythonSupportCode } from "./source-vocab.mjs";
+
+/** `path` from the top folder: a path that starts with the run folder (`prefix`, from
+    the top folder; "" at the top) is from the top folder already, any other is from the
+    run folder (as Test Contracts write a `--test` path). */
+export const topPathOf = (prefix, path) =>
+	!prefix || path.startsWith(`${prefix}/`) ? path : `${prefix}/${path}`;
+
+/** True when a path from the top folder is outside it. */
+const leaves = (path) =>
+	path === ".." || path.startsWith("../") || isAbsolute(path);
+
+/** A `--support` path from the top folder: an absolute one placed from the top folder as
+    given or as its real path, any other by topPathOf; undefined when it leaves the
+    repository. */
+const fromTop = (path, { tops, prefix }) => {
+	if (!isAbsolute(path)) {
+		const at = posix.normalize(topPathOf(prefix, path));
+		return leaves(at) ? undefined : at;
+	}
+	return tops
+		.map((top) => relative(top, path).replace(/\\/g, "/"))
+		.find((at) => !leaves(at));
+};
+
+/** Why a change cannot be overlaid at all, or undefined. */
+const refusedKind = ({ submodule, symlink, status }) => {
+	if (submodule) return "submodule";
+	if (symlink) return "symlink";
+	if (status === "D") return "deleted";
+	return undefined;
+};
+
+/** One `--support` path from the top folder, checked: inside the repository, changed by
+    the commit as a plain file, and support code of the run's language. */
+const checkSupport = (path, { changes, place, python }) => {
+	const at = fromTop(path, place);
+	if (at === undefined)
+		throw new Error(`--support ${path}: path leaves the repository`);
+	const change = changes.find((c) => c.path === at);
+	if (change === undefined)
+		throw new Error(`--support ${path}: not changed by the commit`);
+	const kind = refusedKind(change);
+	if (kind !== undefined)
+		throw new Error(`--support ${path}: cannot overlay a ${kind} entry`);
+	const isSupport = python ? isPythonSupportCode : isJsTestHelper;
+	if (!isSupport(at))
+		throw new Error(
+			`--support ${path}: not support code for this run (only changed test-support files can be overlaid)`,
+		);
+	return at;
+};
+
+/** The call's `--support` paths (`supports`, from the run folder `cwd` or the top folder
+    `top`) from the top folder, checked against the commit's `changes` for a Python run or
+    any other (`python`): sorted, each once. A path that fails a check throws. */
+export const supportOverlay = (supports, { top, cwd, changes, python }) => {
+	const prefix = relative(realPath(top), realPath(cwd)).replace(/\\/g, "/");
+	const place = { tops: [top, realPath(top)], prefix };
+	const checked = supports.map((path) =>
+		checkSupport(path, { changes, place, python }),
+	);
+	return [...new Set(checked)].sort();
+};

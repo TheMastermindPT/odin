@@ -37,6 +37,7 @@ import {
 	pyImportRed,
 	pyInternalError,
 	pyUncertain,
+	pyUncertainSupport,
 	unknownOption,
 	unknownRevision,
 } from "./fixtures/reprove-red-scenarios.mjs";
@@ -193,6 +194,24 @@ describe("odin reprove-red verdicts", () => {
 			const again = odin({ repo: s.repo, args: words });
 			expect(again.env.status).toBe("ok");
 			expect(again.data.tests.map((t) => t.id)).toEqual([PY_Y]);
+		},
+		TEST_TIMEOUT,
+	);
+});
+
+describe("odin reprove-red --support in a ready call", () => {
+	it(
+		"the call for an unavailable test overlays the same support files",
+		() => {
+			const s = pyUncertainSupport();
+			const { data } = judged(s);
+			expect(data.support_overlaid).toEqual(["tests/helpers.py"]);
+			expect(data.rerun).toHaveLength(1);
+			const words = shellWords(data.rerun[0]);
+			const at = words.indexOf("--support");
+			expect(words[at + 1]).toBe("tests/helpers.py");
+			const again = odin({ repo: s.repo, args: words });
+			expect(again.data.support_overlaid).toEqual(["tests/helpers.py"]);
 		},
 		TEST_TIMEOUT,
 	);

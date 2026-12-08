@@ -1,6 +1,7 @@
 // reprove-red.ts — `odin reprove-red --commit <rev> [--base <rev>] [--test <path>::<name>]...
-// [--link <path>]... [--env <NAME>=<value>]... [--timeout <seconds>] [--in <folder>]
-// [--repeat <n>] [--expect red|green] [--language python|other] -- <executable> [args...]`:
+// [--link <path>]... [--support <path>]... [--env <NAME>=<value>]... [--timeout <seconds>]
+// [--in <folder>] [--repeat <n>] [--expect red|green] [--language python|other] --
+// <executable> [args...]`:
 // reprove-red.mjs's re-proof in-process, as a judging command. The flags are the helper's
 // own (its parser reads them), so a `data.reprove` line of `odin preflight` runs unchanged.
 //
@@ -34,7 +35,8 @@
 // whole run that is not green -> changes-required, exit 1, its summary saying why per
 // bucket; `unavailable` under a `red (import)` run -> uncertain, exit 0, `data.rerun`
 // calls carrying `--expect green`; a broken run -> broken. `data.expect` echoes an
-// `--expect` given, and is absent without one.
+// `--expect` given, and is absent without one. `data.support_overlaid` lists the
+// support files the call overlays with `--support` (odin#6), sorted, `[]` for none.
 // Intended differences from the helper's CLI, which exits 0 for every run it reports and
 // 2 only for a broken call: here a green or no-tests run is exit 1, and a broken run or
 // an unreadable report under a red run is exit 2. The caller's folder is the canonical
@@ -60,7 +62,7 @@ import {
 import { recordRun } from "./verdict-log.ts";
 
 const USAGE =
-	"odin reprove-red --commit <rev> [--base <rev>] [--test <path>::<name>]... [--link <path>]... [--env <NAME>=<value>]... [--timeout <seconds>] [--in <folder>] [--repeat <n>] [--expect red|green] [--language python|other] -- <executable> [args...]";
+	"odin reprove-red --commit <rev> [--base <rev>] [--test <path>::<name>]... [--link <path>]... [--support <path>]... [--env <NAME>=<value>]... [--timeout <seconds>] [--in <folder>] [--repeat <n>] [--expect red|green] [--language python|other] -- <executable> [args...]";
 
 /** What a named test's bucket says about the slice's red. */
 const BUCKETS = {
@@ -141,7 +143,7 @@ const judge = (result: ReproveResult): Judgement => {
 };
 
 /** The call that re-proves the named test `id` alone: this call's revisions (as full
-    SHAs), links, timeout, run folder and command, ready to append to `odin reprove-red`
+    SHAs), links, support overlays, timeout, run folder and command, ready to append to `odin reprove-red`
     in a POSIX shell (quoted by shell-word.mjs). */
 const rerunCall = (result: ReproveResult, id: string): string => {
 	const { call } = result;
@@ -156,6 +158,7 @@ const rerunCall = (result: ReproveResult, id: string): string => {
 		"--test",
 		id,
 		...call.links.flatMap((link) => ["--link", link]),
+		...call.supports.flatMap((path) => ["--support", path]),
 		...call.env.flatMap((pair) => ["--env", pair]),
 		"--timeout",
 		String(call.timeout),
@@ -199,6 +202,7 @@ const dataOf = (result: ReproveResult) => ({
 	log: result.log ?? null,
 	report: result.report ?? null,
 	copied: result.header.filter((line) => !line.startsWith(DIAGNOSTIC)),
+	support_overlaid: [...result.supportOverlaid],
 	tests: result.tests.map(({ id, bucket, reason, runs }) => ({
 		id,
 		bucket,
@@ -290,6 +294,7 @@ const DATA_PROPERTIES = {
 	log: OR_NULL(schema.string()),
 	report: OR_NULL(schema.string()),
 	copied: LIST,
+	support_overlaid: LIST,
 	tests: schema.array(TEST),
 	load_errors: LIST,
 	rerun: LIST,

@@ -218,6 +218,30 @@ export const pyUncertain = () =>
 		report: collectionReport(["tests.test_x"], MISSING_TOOLS),
 	});
 
+/** pyUncertain on a slice that also adds the support file `tests/helpers.py`, which the
+    call overlays with `--support` (odin#6). */
+export const pyUncertainSupport = () => {
+	const { repo, commit } = sliceRepo({
+		...PY_SLICE,
+		"tests/helpers.py": "stub = 1\n",
+	});
+	const tests = [PY_X, PY_Y].flatMap((id) => ["--test", id]);
+	return {
+		repo,
+		args: [
+			"--commit",
+			commit,
+			...tests,
+			"--support",
+			"tests/helpers.py",
+			...recorder(repo, {
+				code: 2,
+				report: collectionReport(["tests.test_x"], MISSING_TOOLS),
+			}),
+		],
+	};
+};
+
 /** pytest's internal error (exit 3): a broken run line. */
 export const pyInternalError = () =>
 	pySlice([PY_X], { code: 3, report: junit("") });

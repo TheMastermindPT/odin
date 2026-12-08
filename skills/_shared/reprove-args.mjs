@@ -135,6 +135,9 @@ const OPTIONS = {
 	"--link": (parsed, value) => {
 		parsed.links.push(value);
 	},
+	"--support": (parsed, value) => {
+		parsed.supports.push(value.replace(/\\/g, "/"));
+	},
 	"--timeout": (parsed, value) => {
 		parsed.timeout = parseTimeout(value);
 	},
@@ -170,6 +173,7 @@ export const parseArgs = (argv) => {
 		base: undefined,
 		tests: [],
 		links: [],
+		supports: [],
 		env: [],
 		timeout: DEFAULT_TIMEOUT_SECONDS,
 		command: split === -1 ? [] : argv.slice(split + 1),
