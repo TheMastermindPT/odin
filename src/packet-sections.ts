@@ -340,9 +340,9 @@ const citedDecisions = (lines: readonly string[], slice: Markdown): string => {
 };
 
 /** The body warning for an excerpt of `excerptBytes` over INTENT_LIMIT (its diagnostic
-    pushed to `notes`), or "" within it; `rawBytes` is the whole intent.md's size. */
+    pushed to `notes`), or "" within it; `intent.bytes` is the whole file's size. */
 const sizeWarning = (
-	rawBytes: number,
+	intent: { readonly bytes: number },
 	excerptBytes: number,
 	notes: Notes,
 ): string => {
@@ -351,7 +351,7 @@ const sizeWarning = (
 	notes.push(
 		`intent.md excerpt is ${excerptBytes} bytes, over ${limitKb} KB: keep the intent and architecture sections short`,
 	);
-	return `Note: this intent.md excerpt is ${excerptBytes} bytes, over ${limitKb} KB (raw file: ${rawBytes} bytes); keep the intent and architecture sections short.\n\n`;
+	return `Note: this intent.md excerpt is ${excerptBytes} bytes, over ${limitKb} KB (raw file: ${intent.bytes} bytes); keep the intent and architecture sections short.\n\n`;
 };
 
 /** Section 3: intent, architecture and the decisions the slice cites. */
@@ -385,7 +385,7 @@ export const intentSection = (model: PacketModel, notes: Notes) => {
 		).split("\n"),
 	);
 	const excerptBytes = Buffer.byteLength(excerpt);
-	const warning = sizeWarning(intent.bytes, excerptBytes, notes);
+	const warning = sizeWarning(intent, excerptBytes, notes);
 	return {
 		title,
 		body: `${warning}${excerpt || notAvailable("intent.md has no intent, architecture or decisions sections")}`,
