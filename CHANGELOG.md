@@ -12,6 +12,12 @@ All notable changes to Odin are documented in this file.
   - Optional one-line `mechanizable` field on review findings in `store.mjs` and graduation prompts in `/odin:deep-review` and `/odin:architectural-review`.
   - Team-mode `.gitignore` tracking for `.odin/rules/` and `.odin/lessons/` in `odin init` and `/odin:init`.
 
+### Changed
+
+- **Relaxed `seam_fit` defaults (`odin seam-fit`):** raise default spread thresholds to `max_areas: 3` and `max_modules: 6`, exclude test paths from area counts (reported in `data.test_areas`), and clarify in `/odin:design` that a `seam-fit` trip only asks about a prep refactor slice without forcing a cohesive slice to split.
+- **Zero-blocker candidate review follow-up cap (`artifact-review-dispatch.md`, `candidate-workflow.md`):** default triage on a 0-blocker candidate round to `deferred` or `residual` (developer-confirmed) and cap any opted-in concern or test follow-up to 1 targeted pass instead of cascading into multiple full-panel rounds.
+- **Intent excerpt size budget (`odin packet`):** measure the rendered `intent.md` excerpt (excluding `Developer Context` and other omitted sections) against a 24 KB threshold instead of warning on raw file size over 16 KB, exposing both `bytes` and `excerpt_bytes` in `sections.intent`.
+
 ### Fixed
 
 - **Secret-read guard heredoc parsing (`hooks/guard-secret-reads.mjs`):** parse top-level Bash heredoc bodies with isolated quote state, closing an apostrophe quote-swallowing bypass inside heredoc bodies (where a quote in a heredoc hid a later `cat .env`) and stopping false-positive denials on non-existent literal tokens like `player.key` written through top-level `cat` or `tee` data sinks while keeping interpreter, compound, and piped heredocs strictly guarded.
