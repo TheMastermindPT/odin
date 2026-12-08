@@ -29,7 +29,13 @@ export type NamedTest = {
 export type Repeat = {
 	/** 1 for the first run. */
 	readonly repeat: number;
-	readonly outcome: "red" | "red (import)" | "green" | "no-tests" | "broken";
+	readonly outcome:
+		| "red"
+		| "red (import)"
+		| "failed-to-load"
+		| "green"
+		| "no-tests"
+		| "broken";
 	readonly broken?: string;
 	readonly exit: number;
 	readonly log: string;
@@ -52,6 +58,8 @@ export type ReproveCall = {
 	readonly repeat?: number;
 	/** `--expect red|green`, absent when not given (a red re-proof). */
 	readonly expect?: "red" | "green";
+	/** `--language python|other`, absent when not given (the named or changed tests pick). */
+	readonly language?: "python" | "other";
 	readonly command: readonly string[];
 };
 
@@ -98,6 +106,7 @@ export type ReproveResult = {
 				readonly outcome:
 					| "red"
 					| "red (import)"
+					| "failed-to-load"
 					| "green"
 					| "no-tests"
 					| "flaky";

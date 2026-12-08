@@ -694,7 +694,7 @@ describe("slice-preflight on whole-file tests and a slice of several commits", (
 				"diagnostic: test path twin.test.ts resolved to apps/a/twin.test.ts (also matched apps/b/twin.test.ts)",
 				"diagnostic: test path skills/s.test.mjs resolved to odin/skills/s.test.mjs (also matched odin/gen/skills/s.test.mjs)",
 				"diagnostic: earlier proofs: no feature slices (not a slices/NN-*.md file)",
-				`reprove: --commit ${l.candidate} --base ${l.base}`,
+				`reprove: --commit ${l.candidate} --base ${l.base} --language other`,
 				`reprove: --commit ${l.candidate} --base ${l.base} --test 'twin.test.ts::twin case'`,
 				"diagnostic: reprove lines need a runner: append -- <runner> with {report} and {tests} (no node_modules/vitest/vitest.mjs at the repository root)",
 			]);
@@ -1006,7 +1006,7 @@ describe("slice-preflight on pytest tests (S3-preflight-python)", () => {
 		);
 
 		it(
-			"a whole-file call over py and js tests names no runner and says so",
+			"a whole-file call over py and js tests is one call per language, each with --language and its own runner (odin#3)",
 			() => {
 				const r = pyRepo(
 					{},
@@ -1023,9 +1023,81 @@ describe("slice-preflight on pytest tests (S3-preflight-python)", () => {
 						"  - Test: `tests/test_a.py`; `tests/a.test.mjs`",
 					]),
 				).toEqual([
-					`reprove: --commit ${r.candidate} --base ${r.base}`,
-					"diagnostic: reprove lines need a runner: append -- <runner> with {report} and {tests} (tests in Python and another language)",
+					`reprove: --commit ${r.candidate} --base ${r.base} --language python --link .venv -- .venv/bin/python ${PY_TAIL}`,
+					`reprove: --commit ${r.candidate} --base ${r.base} --language other --link node_modules -- node node_modules/vitest/vitest.mjs run --reporter=junit --outputFile={report} {tests}`,
 				]);
+			},
+			TEST_TIMEOUT,
+		);
+
+		it(
+			"a whole-file call over one language's tests carries --language too (odin#3)",
+			() => {
+				const r = pyRepo(
+					{},
+					{ "tests/test_a.py": "def test_x():\n    pass\n" },
+				);
+				put(r.repo, ".venv/bin/python", "");
+				expect(
+					plan(r, ["- **Behavior B1**: x", "  - Test: `tests/test_a.py`"]),
+				).toEqual([
+					`reprove: --commit ${r.candidate} --base ${r.base} --language python --link .venv -- .venv/bin/python ${PY_TAIL}`,
+				]);
+			},
+			TEST_TIMEOUT,
+		);
+
+		it(
+			"a whole-file call over an .exs test is --language other, the language reprove-red reads for it (odin#3)",
+			() => {
+				const r = pyRepo({}, { "test/cart_test.exs": "\n" });
+				expect(
+					plan(r, [
+						"- **Behavior B1**: x",
+						"  - Test: `test/cart_test.exs`",
+					])[0],
+				).toBe(
+					`reprove: --commit ${r.candidate} --base ${r.base} --language other`,
+				);
+			},
+			TEST_TIMEOUT,
+		);
+
+		// A path of neither language (a data file) joins no runner call beside a test
+		// of either language: runners.mjs would hand it a JS runner and drop the tail.
+		it(
+			"a data path beside a Python test joins no call: one --language python call with its runner",
+			() => {
+				const r = pyRepo(
+					{},
+					{
+						"tests/test_a.py": "def test_x():\n    pass\n",
+						"docker-compose.test.yml": "services: {}\n",
+					},
+				);
+				put(r.repo, ".venv/bin/python", "");
+				expect(
+					plan(r, [
+						"- **Behavior B1**: x",
+						"  - Test: `tests/test_a.py`; `docker-compose.test.yml`",
+					]),
+				).toEqual([
+					`reprove: --commit ${r.candidate} --base ${r.base} --language python --link .venv -- .venv/bin/python ${PY_TAIL}`,
+				]);
+			},
+			TEST_TIMEOUT,
+		);
+
+		it(
+			"a contract of data paths only is one call without --language",
+			() => {
+				const r = pyRepo({}, { "docker-compose.test.yml": "services: {}\n" });
+				expect(
+					plan(r, [
+						"- **Behavior B1**: x",
+						"  - Test: `docker-compose.test.yml`",
+					])[0],
+				).toBe(`reprove: --commit ${r.candidate} --base ${r.base}`);
 			},
 			TEST_TIMEOUT,
 		);

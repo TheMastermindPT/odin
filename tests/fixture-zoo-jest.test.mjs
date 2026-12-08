@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { fakeJest } from "./fixtures/zoo/node-runners.mjs";
 import {
 	cleanupZoo,
+	odinIn,
 	preflightThenReprove,
 	runFor,
 	ZOO_TIMEOUT,
@@ -125,6 +126,50 @@ describe("fixture zoo: a Jest project in web/", () => {
 					reason: "Cannot find module '../src/cart' from 'tests/cart.test.js'",
 				},
 			]);
+		},
+		ZOO_TIMEOUT,
+	);
+});
+
+describe("odin#1: a whole-file Jest run (no --test) with a SyntaxError test file", () => {
+	it(
+		"is failed-to-load, changes-required, exit 1, its load line kept",
+		() => {
+			const repo = zooRepo();
+			repo.put("web/package.json", '{ "name": "web" }\n');
+			fakeJest(repo, "web");
+			repo.commit("base");
+			repo.put(TOTAL, `test(${JSON.stringify(TOTAL_TITLE)}, () => {\n`);
+			const candidate = repo.commit("slice");
+			const res = odinIn(repo.dir, [
+				"reprove-red",
+				"--commit",
+				candidate,
+				"--in",
+				"web",
+				"--link",
+				"node_modules",
+				"--",
+				"node",
+				"node_modules/jest/bin/jest.js",
+				"--json",
+				"--outputFile={report}",
+				"--runTestsByPath",
+				"{tests}",
+			]);
+			const envelope = res.envelope();
+			expect
+				.soft(envelope.verdict, JSON.stringify(envelope))
+				.toBe("changes-required");
+			expect.soft(res.status).toBe(1);
+			expect.soft(envelope.data?.outcome).toBe("failed-to-load");
+			expect
+				.soft(envelope.data?.load_errors)
+				.toEqual([
+					expect.stringMatching(
+						/^web\/tests\/total\.test\.js: SyntaxError: .* \(not an import of something the slice adds\)$/,
+					),
+				]);
 		},
 		ZOO_TIMEOUT,
 	);

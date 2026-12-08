@@ -184,10 +184,12 @@ const unplacedBroken = ({ stopped, loads, unplaced }) => {
 		: undefined;
 };
 
-/** The load record of an error that stands in the file `path` (from the run folder). */
+/** The load record of an error that stands in the file `path` (from the run folder),
+    marked `load` (js-import-red.mjs's jsLoadRecords takes it as one). */
 const loadRecord = (error, path) => ({
 	classname: path,
 	name: path,
+	load: true,
 	failed: true,
 	failure: firstLine(error.message) || undefined,
 	// The whole message, colours removed: a CommonJS missing module names its importing

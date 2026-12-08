@@ -1,6 +1,6 @@
 // reprove-red.ts — `odin reprove-red --commit <rev> [--base <rev>] [--test <path>::<name>]...
 // [--link <path>]... [--env <NAME>=<value>]... [--timeout <seconds>] [--in <folder>]
-// [--repeat <n>] [--expect red|green] -- <executable> [args...]`:
+// [--repeat <n>] [--expect red|green] [--language python|other] -- <executable> [args...]`:
 // reprove-red.mjs's re-proof in-process, as a judging command. The flags are the helper's
 // own (its parser reads them), so a `data.reprove` line of `odin preflight` runs unchanged.
 //
@@ -9,7 +9,9 @@
 //   - a red run (`red` or `red (import)`) with every named test `failed` or
 //     `failed-import`, or naming none -> acceptable, exit 0;
 //   - a named test `passed`, `skipped`, `mixed`, `not-found`, `failed-to-load` or
-//     `flaky`, or a `green`, `no-tests` or `flaky` run -> changes-required, exit 1; a
+//     `flaky`, or a `failed-to-load` (odin#1: a whole run, no test named, with a load
+//     that is not the slice's import red), `green`, `no-tests` or `flaky` run
+//     -> changes-required, exit 1, its summary `reprove-red <outcome> at <sha>: ...`; a
 //     flaky one (`--repeat`: red in some runs only) is never proven, its summary
 //     `flaky red: <test> red in k/n runs`;
 //   - a `red (import)` run that left named tests `unavailable` (pytest stopped collecting,
@@ -58,7 +60,7 @@ import {
 import { recordRun } from "./verdict-log.ts";
 
 const USAGE =
-	"odin reprove-red --commit <rev> [--base <rev>] [--test <path>::<name>]... [--link <path>]... [--env <NAME>=<value>]... [--timeout <seconds>] [--in <folder>] [--repeat <n>] [--expect red|green] -- <executable> [args...]";
+	"odin reprove-red --commit <rev> [--base <rev>] [--test <path>::<name>]... [--link <path>]... [--env <NAME>=<value>]... [--timeout <seconds>] [--in <folder>] [--repeat <n>] [--expect red|green] [--language python|other] -- <executable> [args...]";
 
 /** What a named test's bucket says about the slice's red. */
 const BUCKETS = {
@@ -74,9 +76,16 @@ const BUCKETS = {
 } as const satisfies Record<Bucket, "red" | "not-red" | "unavailable">;
 
 /** One run's outcomes; a `--repeat` above 1 may also be `flaky`. */
-const RUN_OUTCOMES = ["red", "red (import)", "green", "no-tests"] as const;
+const RUN_OUTCOMES = [
+	"red",
+	"red (import)",
+	"failed-to-load",
+	"green",
+	"no-tests",
+] as const;
 const OUTCOMES = [...RUN_OUTCOMES, "flaky"] as const;
 const NOT_RED_RUNS: ReadonlySet<ReproveResult["outcome"]> = new Set([
+	"failed-to-load",
 	"green",
 	"no-tests",
 	"flaky",

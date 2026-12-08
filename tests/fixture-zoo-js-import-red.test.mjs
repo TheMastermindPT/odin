@@ -93,6 +93,13 @@ const IMPORTS_CART = testFile(
 const NOT_OVERLAID = (path) =>
 	`not overlaid: ${path} (not a test file: support code runs at its base version)`;
 
+/** A vitest.config.ts mapping the `@/` alias to `src/`. */
+const ALIAS_CONFIG = [
+	'import { fileURLToPath } from "node:url";',
+	'export default { resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } } };',
+	"",
+].join("\n");
+
 /** The slice of example 1: a test importing `../src/cart`, the slice adding
     `src/cart.ts`, plus `slice`. */
 const cartSlice = ({ base = {}, slice = {} } = {}) =>
@@ -359,11 +366,7 @@ describe("W3a S1: every other Vitest load failure stays failed-to-load, its reas
 			const run = judged(
 				cartSlice({
 					base: {
-						"vitest.config.ts": [
-							'import { fileURLToPath } from "node:url";',
-							'export default { resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } } };',
-							"",
-						].join("\n"),
+						"vitest.config.ts": ALIAS_CONFIG,
 					},
 					slice: {
 						[CART_TEST]: testFile(
@@ -470,6 +473,155 @@ describe("W3a S1: per-file judging in a run of several spec files", () => {
 				.toEqual(["failed-import", "not-found"]);
 			expect.soft(envelope.verdict).toBe("changes-required");
 			expect.soft(status).toBe(1);
+		},
+		ZOO_TIMEOUT,
+	);
+});
+
+describe("odin#1: a whole-file run (no --test) with a load error that is not an import red is failed-to-load", () => {
+	const BROKEN = "tests/broken.test.ts";
+	const SYNTAX = `it(${JSON.stringify(CART_TITLE)}, () => {\n`;
+	const SYNTAX_LOAD = (file) =>
+		new RegExp(
+			`^${file.replaceAll(".", "\\.")}: .* \\(not an import of something the slice adds\\)$`,
+		);
+	const SUMMARY = (outcome) =>
+		new RegExp(`^reprove-red ${outcome} at [0-9a-f]{12}: no named test$`);
+
+	/** `odin reprove-red` on the whole slice (no `--test`) with the real Vitest,
+	    `flags` before `--link`: its exit code and envelope. */
+	const reproveWhole = ({ repo, candidate }, flags = []) => {
+		const res = odinIn(repo.dir, [
+			"reprove-red",
+			"--commit",
+			candidate,
+			...flags,
+			"--link",
+			"node_modules",
+			"--",
+			...VITEST,
+		]);
+		return { status: res.status, envelope: res.envelope() };
+	};
+
+	it(
+		"a SyntaxError spec alone: failed-to-load, changes-required, exit 1, its load line kept",
+		() => {
+			const app = jsSlice({ slice: { [CART_TEST]: SYNTAX } });
+			const { status, envelope } = reproveWhole(app);
+			expect
+				.soft(envelope.verdict, JSON.stringify(envelope))
+				.toBe("changes-required");
+			expect.soft(status).toBe(1);
+			expect.soft(envelope.data?.outcome).toBe("failed-to-load");
+			expect.soft(envelope.summary).toMatch(SUMMARY("failed-to-load"));
+			expect
+				.soft(envelope.data?.load_errors)
+				.toEqual([expect.stringMatching(SYNTAX_LOAD(CART_TEST))]);
+		},
+		ZOO_TIMEOUT,
+	);
+
+	it(
+		"a valid import red alone stays red (import), acceptable",
+		() => {
+			const { status, envelope } = reproveWhole(cartSlice());
+			expect
+				.soft(envelope.verdict, JSON.stringify(envelope))
+				.toBe("acceptable");
+			expect.soft(status).toBe(0);
+			expect.soft(envelope.data?.outcome).toBe("red (import)");
+		},
+		ZOO_TIMEOUT,
+	);
+
+	it(
+		"an import red file beside a SyntaxError file: failed-to-load, changes-required, both load lines kept",
+		() => {
+			const app = cartSlice({ slice: { [BROKEN]: SYNTAX } });
+			const { status, envelope } = reproveWhole(app);
+			expect
+				.soft(envelope.verdict, JSON.stringify(envelope))
+				.toBe("changes-required");
+			expect.soft(status).toBe(1);
+			expect.soft(envelope.data?.outcome).toBe("failed-to-load");
+			expect
+				.soft([...(envelope.data?.load_errors ?? [])].sort())
+				.toEqual([
+					expect.stringMatching(SYNTAX_LOAD(BROKEN)),
+					expect.stringMatching(
+						/^tests\/cart\.test\.ts: .* \(the slice adds src\/cart\.ts\)$/,
+					),
+				]);
+		},
+		ZOO_TIMEOUT,
+	);
+
+	it(
+		"a test importing the slice-added src/lib/foo.ts through a configured @/ alias: failed-to-load, changes-required, the unresolved-alias reason named",
+		() => {
+			const FOO_TEST = "tests/foo.test.ts";
+			const app = jsSlice({
+				base: { "vitest.config.ts": ALIAS_CONFIG },
+				slice: {
+					"src/lib/foo.ts": "export const foo = 1;\n",
+					[FOO_TEST]: testFile(
+						['import { foo } from "@/lib/foo";'],
+						"H11: foo is one",
+						"expect(foo).toBe(1);",
+					),
+				},
+			});
+			const { status, envelope } = reproveWhole(app);
+			expect
+				.soft(envelope.verdict, JSON.stringify(envelope))
+				.toBe("changes-required");
+			expect.soft(status).toBe(1);
+			expect.soft(envelope.data?.outcome).toBe("failed-to-load");
+			expect.soft(envelope.summary).toMatch(SUMMARY("failed-to-load"));
+			expect
+				.soft(envelope.data?.load_errors)
+				.toEqual([
+					expect.stringMatching(
+						/^tests\/foo\.test\.ts: .*\(unresolved specifier '@\/lib\/foo' \(alias or missing package; only relative or scratch-local paths prove import red\)\)$/,
+					),
+				]);
+		},
+		ZOO_TIMEOUT,
+	);
+
+	it(
+		"--repeat 2: failed-to-load in every run, changes-required, never flaky",
+		() => {
+			const app = jsSlice({ slice: { [CART_TEST]: SYNTAX } });
+			const { status, envelope } = reproveWhole(app, ["--repeat", "2"]);
+			expect
+				.soft(envelope.verdict, JSON.stringify(envelope))
+				.toBe("changes-required");
+			expect.soft(status).toBe(1);
+			expect.soft(envelope.data?.outcome).toBe("failed-to-load");
+			expect
+				.soft(envelope.data?.repeats?.map(({ outcome }) => outcome))
+				.toEqual(["failed-to-load", "failed-to-load"]);
+		},
+		ZOO_TIMEOUT,
+	);
+
+	it(
+		"--expect green: a pin whose spec fails to load is changes-required, pin failed to load at base",
+		() => {
+			const app = jsSlice({ slice: { [CART_TEST]: SYNTAX } });
+			const { status, envelope } = reproveWhole(app, ["--expect", "green"]);
+			expect
+				.soft(envelope.verdict, JSON.stringify(envelope))
+				.toBe("changes-required");
+			expect.soft(status).toBe(1);
+			expect.soft(envelope.data?.outcome).toBe("failed-to-load");
+			expect
+				.soft(envelope.summary)
+				.toMatch(
+					/^reprove-pin changes-required at [0-9a-f]{12}: pin failed to load at base$/,
+				);
 		},
 		ZOO_TIMEOUT,
 	);

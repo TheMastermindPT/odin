@@ -1360,7 +1360,7 @@ process.exit(Number(opt("--code")));
 		"B7: Python and non-Python runner tests make a broken call; test data, uncounted files and JS extensions do not",
 		() => {
 			const MIXED =
-				"reprove-red: broken: tests in Python and another language need one run per runner";
+				"reprove-red: broken: tests in Python and another language: name the tests with --test, or pick a runner with --language python|other, one call per runner";
 			const BROKEN_2 =
 				"result: broken: exit 2 (pytest: collection error or interrupted)";
 			// [changed files, runner exit, last line or MIXED, a path the marker must list as

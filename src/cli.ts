@@ -1,5 +1,7 @@
 // cli.ts — the `odin` dispatcher: `odin <command> [args]`, `odin <command> --schema`,
-// `odin --help`, `odin --version`. Run by bin/odin (Node 24 strips the types).
+// `odin <command> --help` (or `-h`), `odin --help`, `odin --version`. Run by bin/odin
+// (Node 24 strips the types). `--schema` and `--help` are taken only as a command's
+// one argument, so a `--help` for a wrapped runner after `--` reaches the command.
 //
 // Every call prints exactly one JSON value on stdout: the command's envelope
 // (contract.ts), or for `--schema` that command's envelope schema (exit 0, no
@@ -32,7 +34,7 @@ import { importMapCommand } from "./import-map.ts";
 import { initCommand } from "./init.ts";
 import { lessonsCommand } from "./lessons.ts";
 import { mapCommand } from "./map.ts";
-import { helpCommand, versionCommand } from "./meta.ts";
+import { helpCommand, ODIN_USAGE, versionCommand } from "./meta.ts";
 import { migrationsCommand } from "./migrations.ts";
 import { packetCommand } from "./packet.ts";
 import { preflightCommand } from "./preflight.ts";
@@ -44,8 +46,10 @@ import { statsCommand } from "./stats.ts";
 import { statusCommand } from "./status.ts";
 import { surfaceCommand } from "./surface.ts";
 
+const HELP = helpCommand(() => COMMANDS);
+
 const COMMANDS: readonly Command[] = [
-	helpCommand(() => COMMANDS),
+	HELP,
 	versionCommand,
 	approveCommand,
 	preflightCommand,
@@ -78,7 +82,7 @@ const ALIASES: { readonly [flag: string]: string } = {
 	"--version": "version",
 };
 
-const USAGE = "odin <command> [args] | odin <command> --schema | odin --help";
+const HELP_FLAGS = new Set(["--help", "-h"]);
 
 /** The command `name` (or its alias) names, or undefined. */
 const lookup = (name: string): Command | undefined =>
@@ -94,7 +98,7 @@ const json = (value: unknown): string => `${JSON.stringify(value)}\n`;
 const dispatchBroken = (message: string): CliOutput => {
 	const { envelope, exitCode } = toEnvelope(
 		DISPATCHER,
-		brokenResult(new UsageError(message), USAGE),
+		brokenResult(new UsageError(message), ODIN_USAGE),
 	);
 	return { text: json(envelope), exitCode };
 };
@@ -115,6 +119,21 @@ const runCommand = (
 	return { text: json(envelope), exitCode };
 };
 
+/** The output of a call the dispatcher answers itself, `--schema`, `--help` or `-h`
+    as a command's one argument; undefined for any other call. */
+const dispatcherOutput = (
+	command: Command,
+	args: readonly string[],
+	context: Context,
+): CliOutput | undefined => {
+	const [only] = args;
+	if (args.length !== 1 || only === undefined) return undefined;
+	if (only === "--schema")
+		return { text: json(envelopeSchema(command)), exitCode: 0 };
+	if (HELP_FLAGS.has(only)) return runCommand(HELP, [command.name], context);
+	return undefined;
+};
+
 /** The stdout text and exit code of `odin ...argv` run in `cwd`. */
 export const runCli = (
 	argv: readonly string[],
@@ -125,9 +144,10 @@ export const runCli = (
 	const command = lookup(name);
 	if (command === undefined)
 		return dispatchBroken(`unknown command: ${name} (see odin --help)`);
-	if (args.length === 1 && args[0] === "--schema")
-		return { text: json(envelopeSchema(command)), exitCode: 0 };
-	return runCommand(command, args, context);
+	return (
+		dispatcherOutput(command, args, context) ??
+		runCommand(command, args, context)
+	);
 };
 
 /** The entry point bin/odin calls: canonical cwd, run, print, set the exit code. */

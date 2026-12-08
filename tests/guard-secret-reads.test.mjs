@@ -855,3 +855,809 @@ describe("guard-secret-reads: registration", () => {
 		).toEqual([]);
 	});
 });
+
+describe("guard-secret-reads: heredoc bodies (Bash)", () => {
+	// No repository: nothing is accepted, so every hit is a deny.
+	const deps = {
+		repoRoot: () => null,
+		loadConfig: vi.fn(),
+		isTracked: vi.fn(() => false),
+	};
+	let empty;
+	let withEnv;
+	let decide;
+	beforeAll(async () => {
+		({ decide } = await import(pathToFileURL(HOOK).href));
+		empty = join(base, "heredoc-empty");
+		put(empty, { "sub/keep.txt": "x" });
+		withEnv = join(base, "heredoc-env");
+		put(withEnv, { ".env": "A=1\n", "sub/keep.txt": "x" });
+	});
+	const decideBash = (command, cwd) =>
+		decide({ tool_name: "Bash", tool_input: { command }, cwd }, deps);
+
+	it.each([
+		[
+			"cat >> notes.md, live repro",
+			"cat >> notes.md <<'EOF'\nif player.key in x:\nEOF",
+		],
+		[
+			"cat > module.py, live repro",
+			"cat > module.py <<'EOF'\nif player.key in x:\n    pass\nEOF",
+		],
+		[
+			"cat > test_module.py, live repro",
+			"cat > test_module.py <<'EOF'\nassert player.key == 1\nEOF",
+		],
+		["tee writes a body", "tee notes.md <<'EOF'\nitem.key\nEOF"],
+		[
+			"<<- with a tab-indented marker",
+			"cat > a.md <<-'EOF'\n\tplayer.key\n\tEOF",
+		],
+		[
+			"two heredocs on one line",
+			"cat > a.md <<'A'; cat > b.md <<'B'\nplayer.key\nA\nitem.key\nB",
+		],
+		[
+			"an unquoted-marker sink body naming a missing .env",
+			"cat > a.md <<EOF\nsee .env\nEOF",
+		],
+		[
+			"a bare $ in the sink's line",
+			"EV=dir; cat >> $EV/notes.md <<'EOF'\nplayer.key\nEOF",
+		],
+		["a backslash-escaped marker", "cat > a.md <<\\EOF\n.env\nEOF"],
+		[
+			"a quoted-marker sink body holding $( is written, not run",
+			"cat > a.md <<'EOF'\n$(cat .env)\nEOF",
+		],
+		["a double-quoted marker", 'cat > a.md <<"EOF"\n.env\nEOF'],
+		["a partly quoted marker", "cat > a.md <<E'O'F\n.env\nEOF"],
+		[
+			"a sink before || is still a sink",
+			"cat > a.md <<'EOF' || true\n.env\nEOF",
+		],
+	])("no decision: %s", (_name, command) => {
+		expect(decideBash(command, empty)).toBe(null);
+	});
+
+	it.each([
+		["cat server.key", "cat server.key"],
+		[
+			"python reads .env",
+			"python - <<'EOF'\nprint(open(\".env\").read())\nEOF",
+		],
+		["bash runs cat .env", "bash <<'EOF'\ncat .env\nEOF"],
+		[
+			"node <<EOF reads a .pem",
+			"node <<EOF\nrequire('fs').readFileSync('server.pem')\nEOF",
+		],
+		["a cat body piped to bash", "cat <<'EOF' | bash\ncat .env\nEOF"],
+		["the apostrophe hole", "cat > a.md <<'EOF'\ndon't\nEOF\ncat .env"],
+		[
+			"an unterminated RUN body",
+			"python - <<'EOF'\nprint(open('.env').read())",
+		],
+		["$( in an unquoted sink body", "cat > a.md <<EOF\n$(cat .env)\nEOF"],
+		[
+			"a backtick in an unquoted sink body",
+			"cat > a.md <<EOF\n`cat .env`\nEOF",
+		],
+		["the sink's own command-line word", "cat server.key <<'EOF'\nhello\nEOF"],
+		[
+			"a later command on the same line",
+			"cat > a.md <<'EOF'; cat .env\nhello\nEOF",
+		],
+		[
+			"a sink body word after cd sub",
+			"cd sub && cat > a.md <<'EOF'\n.env\nEOF",
+		],
+		["a here-string", "cat <<< .env"],
+		["a ( in the sink's line", "(cat > a.md <<'EOF'\n.env\nEOF\n)"],
+		["an unknown command", "$CMD <<'EOF'\n.env\nEOF"],
+		[
+			"a second heredoc's RUN body",
+			"cat > a.md <<'A'; bash <<'B'\nhello\nA\ncat .env\nB",
+		],
+		["a word after the marker", "cat > a.md <<-'EOF'\nhello\n\tEOF\ncat .env"],
+		[
+			"a quote in a bash body cannot hide a later line",
+			"bash <<'X'\necho don't\ncat .env\nX",
+		],
+		[
+			"a quote in a python comment cannot hide a later line",
+			"python - <<'EOF'\n# don't\nopen(\".env\")\nEOF",
+		],
+	])("denied: %s", (_name, command) => {
+		expect(decideBash(command, empty)).not.toBe(null);
+	});
+
+	// A wrong SINK guess must cost a false positive, never a missed read: a sink body
+	// word the shell would expand is judged by name, since it never exists as written.
+	it.each([
+		["a $HOME word", "cat > a.md <<'EOF'\n$HOME/.ssh/id_rsa\nEOF"],
+		["a ${HOME} word", "cat > a.md <<'EOF'\n${HOME}/.ssh/id_rsa\nEOF"],
+		["a * word", "cat > a.md <<'EOF'\n*.pem\nEOF"],
+		["a leading ~ word", "cat > a.md <<'EOF'\n~/.ssh/id_rsa\nEOF"],
+	])("denied by name in a sink body: %s", (_name, command) => {
+		expect(decideBash(command, empty)).not.toBe(null);
+	});
+
+	it("every expanding sink body word is read by name, every literal by existence", async () => {
+		const { targetsOf } = await import(
+			pathToFileURL(join(ROOT, "hooks", "_secret-read-targets.mjs")).href
+		);
+		const body = ["$X", "a*", "b?", "c[d]", "e{f,g}", "~/h", "~", "plain.txt"];
+		const { words, spaced } = targetsOf("Bash", {
+			command: `cat > a.md <<'EOF'\n${body.join(" ")}\nEOF`,
+		});
+		const named = words.map((item) => item.word);
+		// The flat base reading adds the marker word, EOF; the masked body adds none.
+		expect(named).toEqual(["cat", "a.md", ...body.slice(0, 7), "EOF"]);
+		expect(spaced.map((item) => item.word)).toEqual(["plain.txt"]);
+	});
+
+	// A sink needs a top-level, unpiped owner: a compound opener anywhere before the
+	// heredoc, or a `|`, `(` or backtick on the rest of its (joined) line, makes it RUN.
+	it.each([
+		["2>&1 | bash", "cat <<'EOF' 2>&1 | bash\ncat .env\nEOF"],
+		[">&2 | bash", "cat <<'EOF' >&2 | bash\ncat .env\nEOF"],
+		["&> then | sh", "cat <<'EOF' &>/dev/null | sh\ncat .env\nEOF"],
+		["a backslash-newline before | sh", "cat <<'EOF' \\\n| sh\ncat .env\nEOF"],
+		["{ ...; } | sh", "{ cat <<'EOF'; } | sh\ncat .env\nEOF"],
+		["if ...; fi | sh", "if :; then cat <<'EOF'; fi | sh\ncat .env\nEOF"],
+		["a pipe later on the line", "cat > a <<'EOF'; ls | head\n.env\nEOF"],
+		["a ( later on the line", "cat > a <<'EOF'; (ls)\n.env\nEOF"],
+		["a backtick later on the line", "cat > a <<'EOF'; echo `ls`\n.env\nEOF"],
+		[
+			"a ( earlier in the command",
+			"echo $(date); cat > a.md <<'EOF'\n.env\nEOF",
+		],
+		[
+			"a backtick opened earlier in the command",
+			"`true; cat <<'EOF'\ncat .env\nEOF\n`",
+		],
+		["{ earlier", "{ :; }; cat > a.md <<'EOF'\n.env\nEOF"],
+		["if earlier", "if :; then :; fi; cat > a.md <<'EOF'\n.env\nEOF"],
+		["while earlier", "while false; do :; done\ncat > a.md <<'EOF'\n.env\nEOF"],
+		["until earlier", "until :; do :; done; cat > a.md <<'EOF'\n.env\nEOF"],
+		["for earlier", "for x in 1; do :; done; cat > a.md <<'EOF'\n.env\nEOF"],
+		["case earlier", "case x in x) :;; esac; cat > a.md <<'EOF'\n.env\nEOF"],
+	])("RUN, so denied by name: %s", (_name, command) => {
+		expect(decideBash(command, empty)).not.toBe(null);
+	});
+
+	it.each([
+		["2>&1 does not end the sink", "cat 2>&1 > a.md <<'EOF'\nplayer.key\nEOF"],
+		[">&2 does not end the sink", "cat >&2 <<'EOF'\nplayer.key\nEOF"],
+		["&> does not end the sink", "cat &> a.md <<'EOF'\nplayer.key\nEOF"],
+		["|| is no pipe", "cat > a.md <<'EOF' || true; echo ok\nplayer.key\nEOF"],
+	])("still a sink: %s", (_name, command) => {
+		expect(decideBash(command, empty)).toBe(null);
+	});
+
+	// Bash only: a `#` starting a word outside quotes comments out the rest of its line.
+	it.each([
+		["a << in a comment opens no heredoc", "cat x # a<<b\ncat .env"],
+		["a quote in a comment opens nothing", "echo hi # don't\ncat .env"],
+		["a comment right after ;", "echo hi;# don't\ncat .env"],
+	])("denied: %s", (_name, command) => {
+		expect(decideBash(command, empty)).not.toBe(null);
+	});
+
+	it.each([
+		["a # inside a word", "cat a#b\ncat .env"],
+		["a quoted #", "echo '#' x; cat .env"],
+		["a comment does not reach past its line", "echo # x\ncat .env"],
+	])("still read: %s", (_name, command) => {
+		expect(decideBash(command, empty)).not.toBe(null);
+	});
+
+	// A RUN body is judged by name on the union of its line-by-line words and a flat
+	// reading of the whole body, so a quote spanning lines hides nothing from both.
+	describe.each([
+		["a bash quote spanning lines", "bash <<'X'\necho \"a\nb\" && cat .env\nX"],
+		[
+			"a python triple-quoted string spanning lines",
+			'python - <<\'EOF\'\ns = """a\nb"""; print(open(\'.env\').read())\nEOF',
+		],
+		["a commented-out read in a bash body", "bash <<'X'\n# cat .env\nX"],
+	])("a RUN body: %s", (_name, command) => {
+		it("is denied with .env absent", () => {
+			expect(decideBash(command, empty)).not.toBe(null);
+		});
+		it("is denied with .env present", () => {
+			expect(decideBash(command, withEnv)).not.toBe(null);
+		});
+	});
+
+	it("PowerShell has no # comments here: its words are still read", () => {
+		expect(
+			decide(
+				{
+					tool_name: "PowerShell",
+					tool_input: { command: "cat x # .env" },
+					cwd: empty,
+				},
+				deps,
+			),
+		).not.toBe(null);
+	});
+
+	it("a plain literal sink body word stays judged by existence", () => {
+		expect(
+			decideBash("cat > a.md <<'EOF'\nsub/.env server.pem\nEOF", empty),
+		).toBe(null);
+	});
+
+	// Coverage pins: each denied in an empty folder.
+	const ROW_ONE_SHAPES = [
+		["2>&1 | sh", "cat <<'EOF' 2>&1 | sh\n%\nEOF"],
+		[">&2 | bash", "cat <<'EOF' >&2 | bash\n%\nEOF"],
+		["a backslash-newline", "cat <<'EOF' \\\n| sh\n%\nEOF"],
+		["{ ...; } | sh", "{ cat <<'EOF'; } | sh\n%\nEOF"],
+		["if ...; fi | sh", "if :; then cat <<'EOF'; fi | sh\n%\nEOF"],
+	];
+	it.each([
+		["<<\\EOF then cat .env", "cat > a.md <<\\EOF\nhello\nEOF\ncat .env"],
+		['<<"EOF" then cat .env', 'cat > a.md <<"EOF"\nhello\nEOF\ncat .env'],
+		["<<E'O'F then cat .env", "cat > a.md <<E'O'F\nhello\nEOF\ncat .env"],
+		["a bare <<EOF then cat .env", "cat > a.md <<EOF\nhello\nEOF\ncat .env"],
+		["a CRLF copy", "cat > a.md <<'EOF'\r\ndon't\r\nEOF\r\ncat .env"],
+		[
+			"a RUN heredoc first on the line",
+			"bash <<'A'; cat > b.md <<'B'\ncat .env\nA\nhello\nB",
+		],
+		["$( after an earlier quoted word", 'cat > "a.md" <<EOF\n$(cat .env)\nEOF'],
+		[
+			"a backtick after an earlier quoted word",
+			'cat > "a.md" <<EOF\n`cat .env`\nEOF',
+		],
+		["a quoted ( on the sink line", "cat > \"a(1).md\" <<'EOF'\n.env\nEOF"],
+		["a backtick on the sink line", "cat > `echo a`.md <<'EOF'\n.env\nEOF"],
+		...ROW_ONE_SHAPES.flatMap(([shape, template]) => [
+			[`${shape}: cat .env`, template.replace("%", "cat .env")],
+			[
+				`${shape}: cat "$HOME/.ssh/id_rsa"`,
+				template.replace("%", 'cat "$HOME/.ssh/id_rsa"'),
+			],
+			[`${shape}: cat *.pem`, template.replace("%", "cat *.pem")],
+		]),
+	])("pin, denied: %s", (_name, command) => {
+		expect(decideBash(command, empty)).not.toBe(null);
+	});
+
+	it.each([
+		[
+			"a bare $ in the sink's line",
+			"EV=dir; cat >> $EV/notes.md <<'EOF'\nplayer.key\nEOF",
+		],
+		[
+			"an earlier simple command on the line",
+			"echo hi; cat > a.md <<'EOF'\nplayer.key\nEOF",
+		],
+		// 2>&1 is a redirection and the rest of the line has no pipe: a sink, and
+		// `.env` does not exist here.
+		["2>&1 after the operator", "cat > a.md <<'EOF' 2>&1\n.env\nEOF"],
+	])("pin, no decision: %s", (_name, command) => {
+		expect(decideBash(command, empty)).toBe(null);
+	});
+
+	// Known gap (named in the guard's header): a `<<` inside double quotes is not
+	// parsed, so its body is read as part of the quoted word, and an odd `"` in it
+	// ends the quote early and can hide a later command.
+	it('known gap: an odd quote in a heredoc inside "$(...)" hides a later cat .env', () => {
+		expect(
+			decideBash(
+				'git commit -m "$(cat <<\'EOF\'\nthe "x\nEOF\n)"; cat .env',
+				empty,
+			),
+		).toBe(null);
+	});
+
+	it("with balanced quotes the same commit shape still denies the later cat .env", () => {
+		expect(
+			decideBash(
+				"git commit -m \"$(cat <<'EOF'\nthe x\nEOF\n)\"; cat .env",
+				empty,
+			),
+		).not.toBe(null);
+	});
+
+	// A sink body is data, not shell code: a `#` or `<<` in it hides no word from the
+	// existence check.
+	it.each([
+		["after a #", "cat > a.md <<'EOF'\n# see .env\nEOF"],
+		["as a << delimiter", "cat > a.md <<'EOF'\ncat <<.env\nEOF"],
+	])("a sink body word that exists is denied %s", (_name, command) => {
+		expect(decideBash(command, withEnv)).not.toBe(null);
+	});
+
+	it("a sink body naming a secret that exists is denied", () => {
+		expect(decideBash("cat > a.md <<'EOF'\n.env\nEOF", withEnv)).not.toBe(null);
+	});
+
+	// A RUN body may run in this shell (`. /dev/stdin`, `source`, `eval`), so its `cd`
+	// moves the words after the heredoc: read_allow no longer accepts them. A sink
+	// body's `cd` is only text, so it moves nothing.
+	describe("a cd inside a body and the words after the heredoc", () => {
+		let cwd;
+		beforeAll(() => {
+			cwd = initRepo(join(base, "heredoc-allow"));
+			put(cwd, {
+				".env": "A=1\n",
+				...config({
+					version: 1,
+					secrets: { read_allow: [{ path: ".env", reason: "local" }] },
+				}),
+			});
+		});
+		const decideIn = (command) =>
+			decide({ tool_name: "Bash", tool_input: { command }, cwd });
+
+		it.each([
+			[". /dev/stdin", ". /dev/stdin <<'EOF'\ncd sub\nEOF\ncat .env"],
+			["source", "source /dev/stdin <<'EOF'\ncd sub\nEOF\ncat .env"],
+			["bash", "bash <<'EOF'\ncd sub\nEOF\ncat .env"],
+			["eval", "eval \"$(cat)\" <<'EOF'\ncd sub\nEOF\ncat .env"],
+		])("a RUN body's cd moves them (%s): denied", (_name, command) => {
+			expect(decideIn(command)?.reason).toContain(
+				"the command changes directory first",
+			);
+		});
+
+		it("a sink body's cd moves nothing: accepted", () => {
+			expect(decideIn("cat > a.md <<'EOF'\ncd sub\nEOF\ncat .env")).toBe(null);
+		});
+
+		it("without a cd the read after a RUN body is accepted", () => {
+			expect(decideIn("bash <<'EOF'\necho hi\nEOF\ncat .env")).toBe(null);
+		});
+
+		// The words after the operator on the heredoc's own line run after its body.
+		it.each([
+			["source", "source /dev/stdin <<'A'; cat .env\ncd sub\nA"],
+			[". /dev/stdin", ". /dev/stdin <<'A' && cat .env\ncd sub\nA"],
+		])(
+			"a RUN body's cd moves the rest of its header line (%s): denied",
+			(_name, command) => {
+				expect(decideIn(command)?.reason).toContain(
+					"the command changes directory first",
+				);
+			},
+		);
+
+		it("the words before the operator stay unmoved: accepted", () => {
+			expect(decideIn("cat .env; bash <<'A'\ncd sub\nA")).toBe(null);
+		});
+
+		// Only a directory change inside the body moves the words after its operator:
+		// a header `cd` after them moves only the words after it.
+		it("a header cd after the words moves none of them back: accepted", () => {
+			expect(decideIn("bash <<'A'; cat .env; cd sub\n:\nA")).toBe(null);
+		});
+
+		it("a body cd still moves the words after the operator, with a header cd too: denied", () => {
+			expect(
+				decideIn("bash <<'A'; cat .env; cd sub\ncd sub\nA")?.reason,
+			).toContain("the command changes directory first");
+		});
+
+		// Each body starts from the moved state of the heredocs read before it.
+		it("a cd in one RUN body moves a later heredoc's body on the same line: denied", () => {
+			expect(
+				decideIn(". /dev/stdin <<'A'; bash <<'B'\ncd sub\nA\ncat .env\nB")
+					?.reason,
+			).toContain("the command changes directory first");
+		});
+	});
+
+	it("a cd in one RUN body moves a later sink body on the same line: judged by name", () => {
+		expect(
+			decideBash(
+				". /dev/stdin <<'A'; cat > a <<'B'\ncd sub\nA\n.env\nB",
+				empty,
+			),
+		).not.toBe(null);
+	});
+
+	it("a later RUN body's words carry the moved state of an earlier body", async () => {
+		const { targetsOf } = await import(
+			pathToFileURL(join(ROOT, "hooks", "_secret-read-targets.mjs")).href
+		);
+		const { words } = targetsOf("Bash", {
+			command: ". /dev/stdin <<'A'; bash <<'B'\ncd sub\nA\ncat .env\nB",
+		});
+		expect(words.filter((item) => item.word === ".env")).toEqual([
+			{ word: ".env", moved: true },
+		]);
+	});
+
+	it("a cd on one body line moves the words on later body lines", () => {
+		const cwd = initRepo(join(base, "heredoc-allow-moved"));
+		put(cwd, {
+			".env": "A=1\n",
+			...config({
+				version: 1,
+				secrets: { read_allow: [{ path: ".env", reason: "local" }] },
+			}),
+		});
+		expect(
+			decide({
+				tool_name: "Bash",
+				tool_input: { command: "bash <<'EOF'\ncd sub\ncat .env\nEOF" },
+				cwd,
+			}),
+		).not.toBe(null);
+	});
+
+	// The masked-base invariant: the final words are the v0.2.0 flat reading of the
+	// command, with only the terminated, non-moved sink bodies blanked out, joined
+	// with the heredoc-aware reading. A misread comment, escape or marker can then
+	// only add a word, never hide one.
+	describe("the masked-base invariant", () => {
+		it.each([
+			["an escaped space before #", "echo \\ #; cat .env"],
+			["a comment hides nothing from the base reading", "echo x # cat .env"],
+			[
+				"a sink body's quote cannot hide a later command",
+				"cat > a.md <<'EOF'\ndon't .env '\nEOF\ncat .env",
+			],
+			// Blanking the body changes the flat reader's quote state after it: the
+			// v0.2.0 reading of the unblanked command still sees `.env` there.
+			[
+				"blanking a body's quote cannot join a later word into a quoted one",
+				'cat <<\'A\'\n"\nA\necho "$(cat .env)"',
+			],
+			[
+				"blanking a body's quote cannot join a later word, tee",
+				"tee a.md <<'A'\n'\nA\necho '$(cat .env)'",
+			],
+		])("denied with .env present: %s", (_name, command) => {
+			expect(decideBash(command, withEnv)).not.toBe(null);
+		});
+
+		it.each([["an unterminated sink body is RUN", "cat > a.md <<'EOF'\n.env"]])(
+			"denied with .env absent: %s",
+			(_name, command) => {
+				expect(decideBash(command, empty)).not.toBe(null);
+			},
+		);
+
+		it("the base reading's offsets count UTF-16 units and its words match v0.2.0", async () => {
+			const { baseShellWords, baseShellWordsAt } = await import(
+				pathToFileURL(join(ROOT, "hooks", "_base-shell-words.mjs")).href
+			);
+			const command = 'a "b c" \u{1F600}d; cd x \'y';
+			expect(baseShellWordsAt(command)).toEqual([
+				{ word: "a", moved: false, start: 0 },
+				{ word: "b c", moved: false, start: 2 },
+				{ word: "\u{1F600}d", moved: false, start: 8 },
+				{ word: "cd", moved: false, start: 13 },
+				{ word: "x", moved: true, start: 16 },
+				{ word: "y", moved: true, start: 18 },
+			]);
+			expect(baseShellWords(command)).toEqual(
+				baseShellWordsAt(command).map(({ word, moved }) => ({ word, moved })),
+			);
+		});
+
+		it("a word in both base readings keeps the blanked reading's moved state", async () => {
+			const { targetsOf } = await import(
+				pathToFileURL(join(ROOT, "hooks", "_secret-read-targets.mjs")).href
+			);
+			const { words } = targetsOf("Bash", {
+				command: "cat > a.md <<'EOF'\ncd sub\nEOF\ncat .env",
+			});
+			expect(words.filter((item) => item.word === ".env")).toEqual([
+				{ word: ".env", moved: false },
+			]);
+		});
+
+		it("a terminated sink body's quote is masked from the base reading", () => {
+			expect(
+				decideBash(
+					"cat > a.md <<'EOF'\nplayer.key\ndon't mention player.key\nEOF",
+					empty,
+				),
+			).toBe(null);
+		});
+	});
+
+	// Bash escaping in the heredoc-aware reading. Checked against GNU bash 5.2: the
+	// end marker of <<'E\OF' and <<"E\OF" is E\OF (a backslash stays inside single
+	// quotes, and inside double quotes before anything but \ " $ ` or a newline),
+	// <<"E\\OF" ends at E\OF, <<"E\"F" at E"F, and <<\EOF and <<E\OF at EOF.
+	// A word right after a redirect operator is a redirect target: still a word, but
+	// never the command's name, so it cannot make a RUN body look like a sink.
+	describe("redirect targets", () => {
+		it.each([
+			[
+				">cat before python is no sink owner",
+				">cat python - <<'EOF'\nimport os\nos.chdir('sub')\nprint(open('.env').read())\nEOF",
+			],
+			[">>cat before bash", ">>cat bash <<'EOF'\ncat .env\nEOF"],
+			["<cat before bash", "<cat bash <<'EOF'\ncat .env\nEOF"],
+			[">|cat before bash", ">|cat bash <<'EOF'\ncat .env\nEOF"],
+			["&>cat before bash", "&>cat bash <<'EOF'\ncat .env\nEOF"],
+			["2>&1 >cat before bash", "2>&1 >cat bash <<'EOF'\ncat .env\nEOF"],
+			["cat < .env", "cat < .env"],
+			["echo > .env", "echo > .env"],
+			["cat <<< .env", "cat <<< .env"],
+			["cat <> .env", "cat <> .env"],
+		])("denied with .env absent: %s", (_name, command) => {
+			expect(decideBash(command, empty)).not.toBe(null);
+		});
+
+		it.each([
+			["a target after the name", "cat > a.md <<'EOF'\nplayer.key\nEOF"],
+			["a target before the name", ">a.md cat <<'EOF'\nplayer.key\nEOF"],
+			[">| before the name", ">|a.md cat <<'EOF'\nplayer.key\nEOF"],
+			[
+				"an escaped backslash before >|",
+				"cat \\\\>|a.md <<'EOF'\nplayer.key\nEOF",
+			],
+			[
+				"an escaped backslash before 2>&1",
+				"cat x\\\\ 2>&1 >a.md <<'EOF'\nplayer.key\nEOF",
+			],
+		])("still a sink: %s", (_name, command) => {
+			expect(decideBash(command, empty)).toBe(null);
+		});
+	});
+
+	// An escaped `\>`, `\<` or `\|` is word text, as bash reads it, never half of a
+	// `>|`, `>&`, `<&` or `||` operator: in `cat \>| bash` bash runs `cat '>'` piped
+	// into bash, so the body is bash's code, not cat's data.
+	describe("an escaped operator character", () => {
+		let subEnv;
+		beforeAll(() => {
+			subEnv = join(base, "heredoc-sub-env");
+			put(subEnv, { "sub/.env": "A=1\n" });
+		});
+
+		it.each([
+			["\\>|", "cat \\>| bash <<'EOF'\ncd sub\ncat .env\nEOF"],
+			["\\>&", "cat \\>& bash <<'EOF'\ncd sub\ncat .env\nEOF"],
+			["\\<&", "cat \\<& bash <<'EOF'\ncd sub\ncat .env\nEOF"],
+			["\\||", "cat <<'EOF' \\|| bash\ncd sub\ncat .env\nEOF"],
+			[
+				"\\|| before the operator",
+				"cat \\|| bash <<'EOF'\ncd sub\ncat .env\nEOF",
+			],
+		])("denied with only sub/.env present: cat %s bash", (_name, command) => {
+			expect(decideBash(command, subEnv)).not.toBe(null);
+		});
+
+		it.each([
+			[
+				"a real || before the sink",
+				"true || cat > a.md <<'EOF'\nplayer.key\nEOF",
+			],
+			[
+				"a real || after the sink",
+				"cat > a.md <<'EOF' || true\nplayer.key\nEOF",
+			],
+			[
+				"a real >| before an escaped space",
+				"cat >|a.md \\  <<'EOF'\nplayer.key\nEOF",
+			],
+		])("still a sink, no decision: %s", (_name, command) => {
+			expect(decideBash(command, empty)).toBe(null);
+		});
+	});
+
+	// A cd written in sink data is text: the body's words keep the moved state from
+	// before the heredoc.
+	it("a cd inside sink data moves no body word: no decision", () => {
+		expect(
+			decideBash("cat > setup.sh <<'EOF'\ncd sub\nplayer.key\nEOF", empty),
+		).toBe(null);
+	});
+
+	it("a cd before the sink still moves its body words: denied", () => {
+		expect(
+			decideBash("cd sub && cat > a <<'EOF'\nplayer.key\nEOF", empty),
+		).not.toBe(null);
+	});
+
+	describe("Bash escapes", () => {
+		it.each([
+			["<<'E\\OF' ends at E\\OF", "cat > a.md <<'E\\OF'\nplayer.key\nE\\OF"],
+			['<<"E\\OF" ends at E\\OF', 'cat > a.md <<"E\\OF"\nplayer.key\nE\\OF'],
+			[
+				'<<"E\\\\OF" ends at E\\OF',
+				'cat > a.md <<"E\\\\OF"\nplayer.key\nE\\OF',
+			],
+			['<<"E\\"F" ends at E"F', 'cat > a.md <<"E\\"F"\nplayer.key\nE"F'],
+			["<<\\EOF ends at EOF", "cat > a.md <<\\EOF\nplayer.key\nEOF"],
+			["<<E\\OF ends at EOF", "cat > a.md <<E\\OF\nplayer.key\nEOF"],
+			[
+				"an escaped space keeps its word open, so # starts no comment",
+				"cat > a.md \\ #x <<'EOF'\nplayer.key\nEOF",
+			],
+		])("a terminated sink, no decision: %s", (_name, command) => {
+			expect(decideBash(command, empty)).toBe(null);
+		});
+
+		it.each([
+			[
+				"a later command after an <<'E\\OF' body",
+				"cat <<'E\\OF'\nx\nE\\OF\necho '\n'; cat .env",
+			],
+			[
+				'a later command after an <<"E\\OF" body',
+				'cat > a <<"E\\OF"\nx\nE\\OF\ncat .env',
+			],
+			["an escaped space before #", "echo \\ #; cat .env"],
+		])("denied: %s", (_name, command) => {
+			expect(decideBash(command, empty)).not.toBe(null);
+		});
+	});
+
+	// Bash's $'...' (ANSI-C) and $"..." (locale) quotes, found by the real-bash oracle
+	// (guard-heredoc-bash-oracle.test.mjs). Checked against GNU bash 5.2: the `$` is
+	// dropped, so <<$'EOF' and <<$"EOF" end at EOF and <<X$'Y' at XY; inside $'...' a
+	// backslash escapes the next character, so $'\'' is one quote and ends no quote.
+	describe("$'...' and $\"...\" quotes", () => {
+		it.each([
+			["<<$'EOF' ends at EOF", "cat > a.md <<$'EOF'\nEOF\ncat .env\n$EOF"],
+			['<<$"EOF" ends at EOF', 'cat > a.md <<$"EOF"\nEOF\ncat .env\n$EOF'],
+			["<<X$'Y' ends at XY", "cat > a.md <<X$'Y'\nXY\ncat .env\nX$Y"],
+			[
+				"a \\' inside $'...' closes no quote",
+				"cat $'\\' <<X' \\'\ncat .env\nX \\",
+			],
+			[
+				"a marker with an escape in $'...' is never a sink",
+				"cat > a.md <<$'E\\x41F'\nplayer.key\nEAF",
+			],
+			["a $'...' word is read without its $", "cat $'.env'"],
+		])("denied: %s", (_name, command) => {
+			expect(decideBash(command, empty)).not.toBe(null);
+		});
+
+		it.each([
+			["<<$'EOF'", "cat > a.md <<$'EOF'\nplayer.key\nEOF"],
+			['<<$"EOF"', 'cat > a.md <<$"EOF"\nplayer.key\nEOF'],
+		])("a terminated sink, no decision: %s", (_name, command) => {
+			expect(decideBash(command, empty)).toBe(null);
+		});
+	});
+
+	// Only the heredoc that ends up as its command's stdin is fed to cat or tee, found by
+	// the real-bash oracle: a later stdin redirection replaces it, and one on another fd
+	// (`3<<M`, `{fd}<<M`) is never read. Such a body is judged by name.
+	describe("a heredoc that is not the sink's stdin", () => {
+		it.each([
+			["a later <<", "cat <<M <<N\nplayer.key\nM\nhello\nN"],
+			["a later 0<<", "cat <<M 0<<N\nplayer.key\nM\nhello\nN"],
+			["a later <<<", "cat <<M <<<word\nplayer.key\nM"],
+			["a later <", "cat <<M </dev/null\nplayer.key\nM"],
+			["a later 0<", "cat <<M 0</dev/null\nplayer.key\nM"],
+			["fd 3", "cat 3<<M\nplayer.key\nM"],
+			["fd 10", "cat 10<<M\nplayer.key\nM"],
+			["a named fd", "cat {fd}<<M\nplayer.key\nM"],
+			["fd 2 after the stdin one", "cat <<M 2<<N\nhello\nM\nplayer.key\nN"],
+		])("judged by name, denied: %s", (_name, command) => {
+			expect(decideBash(command, empty)).not.toBe(null);
+		});
+
+		it.each([
+			["the last of two", "cat <<M <<N\nhello\nM\nplayer.key\nN"],
+			["fd 0", "cat 0<<M\nplayer.key\nM"],
+			["a word ending in a letter before <<", "cat x<<M\nplayer.key\nM"],
+			["a here-string before it", "cat <<<word <<M\nplayer.key\nM"],
+		])("still a sink, no decision: %s", (_name, command) => {
+			expect(decideBash(command, empty)).toBe(null);
+		});
+	});
+
+	// In a body with an unquoted marker bash joins a line ending in a backslash to the
+	// next one before it looks for the marker, found by the real-bash oracle: E\ then
+	// OF is the line EOF, so bash may end the body before a line the guard reads as
+	// its end. Such a body is never a sink, and neither is any later one.
+	describe("a backslash-newline in an unquoted body", () => {
+		it.each([
+			["E\\ then OF ends <<EOF", "cat > a.md <<EOF\nx\nE\\\nOF\ncat .env\nEOF"],
+			[
+				"a later heredoc of the command",
+				"cat > a <<EOF; cat > b <<B\nE\\\nOF\nhello\nEOF\nplayer.key\nB",
+			],
+			[
+				"a later heredoc line",
+				"cat > a <<EOF\nE\\\nOF\nEOF\ncat > b <<B\nplayer.key\nB",
+			],
+		])("denied: %s", (_name, command) => {
+			expect(decideBash(command, empty)).not.toBe(null);
+		});
+
+		it("a quoted marker joins no line: a terminated sink, no decision", () => {
+			expect(
+				decideBash("cat > a.md <<'EOF'\nx\\\nplayer.key\nEOF", empty),
+			).toBe(null);
+		});
+	});
+
+	// A << inside ${...} or $[...] is part of an expansion, not a heredoc, found by the
+	// real-bash oracle: bash runs the lines after it. A plain ${name} stays a word.
+	describe("${...} and $[...] expansions", () => {
+		it.each([
+			["${x#<<A}", "cat ${x#<<A}\ncat .env\nA}"],
+			["${x:-<<A}", "cat ${x:-<<A}\ncat .env\nA}"],
+			["$[1<<A]", "cat $[1<<A]\ncat .env\nA]"],
+			['"${x:-"<<A"}"', 'cat "${x:-"<<A"}"\ncat .env\nA}"'],
+		])("denied: %s", (_name, command) => {
+			expect(decideBash(command, empty)).not.toBe(null);
+		});
+
+		it.each([
+			["${DIR}", "cat > ${DIR}/a.md <<'EOF'\nplayer.key\nEOF"],
+			['"${DIR}"', "cat > \"${DIR}/a.md\" <<'EOF'\nplayer.key\nEOF"],
+			["${x:-a.md}", "cat > ${x:-a.md} <<'EOF'\nplayer.key\nEOF"],
+		])("a terminated sink, no decision: %s", (_name, command) => {
+			expect(decideBash(command, empty)).toBe(null);
+		});
+	});
+
+	it("PowerShell is unchanged: a << body is still read word by word", () => {
+		expect(
+			decide(
+				{
+					tool_name: "PowerShell",
+					tool_input: { command: "cat > a.md <<'EOF'\nplayer.key\nEOF" },
+					cwd: empty,
+				},
+				deps,
+			),
+		).not.toBe(null);
+	});
+
+	it(
+		"through the hook: a sink body is no decision, the apostrophe hole is denied",
+		() => {
+			expect(
+				outputOf(
+					runHook(
+						"Bash",
+						{ command: "cat >> notes.md <<'EOF'\nif player.key in x:\nEOF" },
+						{ cwd: empty },
+					),
+				),
+			).toBe(null);
+			expect(
+				decisionOf(
+					runHook("Bash", {
+						command: "cat > a.md <<'EOF'\ndon't\nEOF\ncat .env",
+					}),
+				),
+			).toBe("deny");
+		},
+		TIMEOUT,
+	);
+});
+
+// PowerShell reads a command exactly as the guard did at v0.2.0, the flat base reading
+// (_base-shell-words.mjs): Bash's redirect, escape, comment and heredoc rules never reach
+// it. Each expected reading below is what the v0.2.0 reader returned, a `^` marking a
+// word with a directory change before it.
+describe("PowerShell parity with the v0.2.0 reader", () => {
+	const TARGETS = join(ROOT, "hooks", "_secret-read-targets.mjs");
+	const shown = (items) =>
+		items.map(({ word, moved }) => (moved ? `^${word}` : word)).join(" ");
+
+	it.each([
+		["x &>cd; gc .env", "x cd ^gc ^.env", ""],
+		["x 2>&1 cd sub; gc .env", "x 2 1 cd sub gc .env", ""],
+		["x >cd; gc .env", "x cd gc .env", ""],
+		["x <<<cd; gc .env", "x cd gc .env", ""],
+		["gc `cd x; gc .env", "gc `cd x gc .env", ""],
+		["x \\ #; gc .env", "x \\ # gc .env", ""],
+		["cat <<'EOF'\ncd sub\nEOF\ngc .env", "cat EOF cd ^sub ^EOF ^gc ^.env", ""],
+		["x 'a b' # c; gc \"d e\"", "x # c gc", "a b d e"],
+	])("%j", async (command, words, spaced) => {
+		const { targetsOf } = await import(pathToFileURL(TARGETS).href);
+		const read = targetsOf("PowerShell", { command });
+		expect([shown(read.words), shown(read.spaced)]).toEqual([words, spaced]);
+	});
+});

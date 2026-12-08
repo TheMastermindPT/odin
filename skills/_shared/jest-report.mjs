@@ -68,12 +68,14 @@ const loadReason = (message) =>
 		.map((line) => line.trim())
 		.find((line) => line && !SUITE_FAILED.test(line));
 
-/** The load record of a file that failed to run. */
+/** The load record of a file that failed to run, marked `load` (js-import-red.mjs's
+    jsLoadRecords takes it as one). */
 const loadRecord = (classname, message) => {
 	const failure = loadReason(message);
 	return {
 		classname,
 		name: classname,
+		load: true,
 		failed: true,
 		...(failure === undefined ? {} : { failure }),
 		detail: plainText(message),

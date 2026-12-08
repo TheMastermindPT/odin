@@ -49,7 +49,7 @@ const nodeMissing = (spec, from = `${SLASHED}/tests/cart.test.ts`) =>
 	`Cannot find module '${spec}' imported from ${from}`;
 
 describe("jsLoadRecords", () => {
-	it("keeps only file-level load records (named after their file, failing)", () => {
+	it("keeps only file-level load records (named after a selected file, failing)", () => {
 		const records = [
 			load("tests/a.test.ts", "boom"),
 			{
@@ -66,7 +66,25 @@ describe("jsLoadRecords", () => {
 				skipped: false,
 			},
 		];
-		expect(jsLoadRecords(records)).toEqual([records[0]]);
+		expect(
+			jsLoadRecords(records, new Set(["tests/a.test.ts", "tests/b.test.ts"])),
+		).toEqual([records[0]]);
+	});
+
+	it("a failure named after its own title, no selected path, is no load record (mocha-junit-reporter)", () => {
+		const record = {
+			classname: "adds",
+			name: "adds",
+			failed: true,
+			failure: "expected 5, got 0",
+			skipped: false,
+		};
+		expect(jsLoadRecords([record], new Set(["tests/a.test.ts"]))).toEqual([]);
+	});
+
+	it("a record a reader marks as a load counts whatever the selection (Jest, Playwright)", () => {
+		const record = { ...load("tests/other.test.ts", "boom"), load: true };
+		expect(jsLoadRecords([record], new Set())).toEqual([record]);
 	});
 });
 

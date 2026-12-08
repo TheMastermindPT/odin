@@ -5,9 +5,10 @@
 // src/reprove-red.ts judges by it, so the two always say the same thing.
 //
 //   - every named test `passed` (or, naming none, a `green` whole run) -> acceptable;
-//   - a named test in any other bucket, or a whole run `red`, `red (import)`, `no-tests`
-//     or `flaky` -> changes-required, the reason true to its bucket: only a test that
-//     really failed says the pin does not describe current behaviour;
+//   - a named test in any other bucket, or a whole run `red`, `red (import)`,
+//     `failed-to-load`, `no-tests` or `flaky` -> changes-required, the reason true
+//     to its bucket: only a test that really failed says the pin does not describe
+//     current behaviour;
 //   - otherwise a named test `unavailable` under a `red (import)` run (the runner stopped
 //     before reaching it) -> uncertain: re-run it alone;
 //   - a broken run, or `unavailable` tests under any other run (an unreadable report)
@@ -49,6 +50,8 @@ const wholeRun = (result) => {
 			return notHeld("pin cannot import at base");
 		case "no-tests":
 			return notHeld("no pin test ran at base");
+		case "failed-to-load":
+			return notHeld(NOT_HELD["failed-to-load"]);
 		default:
 			return notHeld(
 				`pin flaky at base: the whole run red in ${redRuns(result)} runs`,

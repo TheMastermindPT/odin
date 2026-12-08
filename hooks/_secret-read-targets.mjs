@@ -4,104 +4,626 @@
 //
 //   Read, Edit, MultiEdit, NotebookEdit   `file_path` / `notebook_path` (a file)
 //   Grep                                  `path` (a file) and `glob` (a pattern)
-//   Bash, PowerShell                      the words of `command` (shellWords), each
+//   Bash, PowerShell                      the words of `command` (shellPaths), each
 //                                         marked `moved` when a directory change
 //                                         (`cd`, `pushd`, `Set-Location`, …) comes
 //                                         before it in command position
 //
-// Importable: targetsOf, globSecretKind.
+// Bash only, the masked-base invariant: the words are the UNION of the flat base
+// reading the guard had before heredocs were parsed (_base-shell-words.mjs: no
+// comments, heredocs or escapes) and the heredoc-aware reading below. The base runs
+// on the command with only the terminated sink bodies that had no directory change
+// before them blanked out. Blanking a body can change the flat reader's quote state
+// after it, so the base also runs on the unblanked command, and each word it finds
+// that starts outside every blanked body joins the union too (positional: a word
+// the blanked reading has at the same offset keeps that reading's `moved`, so a
+// `cd` in sink data still moves nothing). The invariant: every word the v0.2.0
+// reader finds outside a terminated sink body is still judged as v0.2.0 judged it
+// (by name when plain, by existence when spaced). So the heredoc-aware reading can
+// only add words: a misread comment, escape, marker or `moved` state costs at worst
+// a false positive. The one looser case is such a sink body literal (by existence,
+// not by name). An unterminated body is never a sink.
+//
+// Bash only: a `#` starting a word outside quotes comments out the rest of its line,
+// as Bash does, so a `<<` or a quote there opens nothing.
+// A backslash escapes the next character outside quotes (so `\ ` keeps a word
+// open and `\#` starts no comment), only a backslash or `"` inside double quotes,
+// and nothing inside single quotes, as Bash does for a heredoc delimiter.
+// Bash's `$'...'` and `$"..."` quotes drop their `$` (so <<$'EOF' ends at EOF), and
+// inside `$'...'` a backslash escapes any character (so `\'` closes no quote); its
+// value is not decoded, so a delimiter holding one, and every later heredoc of its
+// command, is never a sink.
+// A `${...}` or `$[...]` expansion is read to its closer, so a `<<` in it opens no
+// heredoc; one holding more than a name and plain operators makes every heredoc
+// from it on RUN.
+// A word right after a redirect operator (`<`, `>`, `>>`, `<>`, `>&`, `<&`, `&>`,
+// `&>>`, `>|`, `<<<`) is a redirect target: still a word, but never a command name
+// or a directory change, so `>cat python - <<EOF` is owned by python. Only a real,
+// unescaped operator character makes `>|`, `>&`, `<&` or `||`: an escaped `\>`,
+// `\<` or `\|` is word text, so in `cat \>| bash` the `|` is a pipe.
+//
+// Bash only: a heredoc body (_heredoc.mjs) is read on its own, line by line, with
+// fresh quote state per line, so a quote in it never runs past its line (and so never
+// past its end marker). The `moved` state from before it carries in, and in a RUN
+// body a `cd` on one line moves the lines after it.
+//
+//   sink   a body that a top-level, unpiped `cat` or `tee` reads as its stdin (no
+//          later stdin redirection, no other fd) and writes out, read up to the
+//          end marker bash finds too (with an unquoted marker, a body line ending
+//          in a backslash makes it, and every later heredoc of its command, RUN,
+//          see _heredoc.mjs): its literal
+//          words go to `spaced`, a hit only when that file exists, because a body
+//          that is written, not run, cannot open a file. A word the shell would
+//          expand (`$`, `*`, `?`, `[`, `{`, a leading `~`) never exists as written,
+//          and a word after a directory change cannot be checked on disk, so both
+//          stay judged by name. Its lines are data: a `#` or `<<` in them hides
+//          no word. A `cd` in it is text: it moves nothing, in it or after it.
+//   RUN    any other body (an interpreter's code, say), and any heredoc with a
+//          compound opener (`{`, `(`, `if`, `while`, `until`, `for`, `case`, `do`,
+//          `then`, a backtick) anywhere before it, or a `|`, `(` or backtick on the
+//          rest of its line (joined across backslash-newlines): judged by name, as
+//          the command line is, on the union of its line-by-line words and a flat
+//          reading of the whole body (one quote state across its lines, no
+//          comments), so neither reading hides a word the other sees. It may run in
+//          this shell (`. /dev/stdin`, `source`, `eval`), so a `cd` in it also moves
+//          the words after the heredoc (from its operator on, its own line
+//          included, since they run after the body) and the bodies of later
+//          heredocs on its line (a moved sink body is judged by name, never
+//          masked).
+//
+// A heredoc nested in a body is not parsed. In a RUN body its lines are read as
+// commands, by name (stricter, never looser); in a sink body they are body words
+// like any other (by existence, or by name when expanded or moved). So every wrong
+// sink or RUN guess costs a false positive, never a missed read by name.
+// PowerShell here-strings are not parsed (a known gap).
+//
+// Importable: targetsOf, globSecretKind, maskedSpansOf.
+
+import {
+	baseShellWords,
+	baseShellWordsAt,
+	COMMAND_PREFIXES,
+	COMMAND_STARTS,
+	CWD_CHANGE,
+	OPERATORS,
+	QUOTES,
+	SPACE,
+} from "./_base-shell-words.mjs";
+import {
+	fdBefore,
+	heredocBodyAt,
+	heredocOperatorAt,
+	isLiteralWord,
+	isSinkBody,
+	isSinkCommand,
+	joinedLineAt,
+	joinsLines,
+	markerOf,
+	maskSpans,
+	pipedOnLine,
+	redirectsStdin,
+} from "./_heredoc.mjs";
 
 const FILE_TOOLS = new Set(["Read", "Edit", "MultiEdit", "NotebookEdit"]);
 const SHELL_TOOLS = new Set(["Bash", "PowerShell"]);
 
-// Shell operators split words outside quotes: `;`, `|`, `||`, `&&`, `&`, `(`, `)`, `<`,
-// `>`, `>>`, `2>` (its `2` is a harmless word) and line breaks.
-const OPERATORS = new Set([";", "|", "&", "(", ")", "<", ">", "\n", "\r"]);
-// The operators after which the next word is a command name.
-const COMMAND_STARTS = new Set([";", "|", "&", "(", "\n", "\r"]);
-// The words after which the next word is still a command name.
-const COMMAND_PREFIXES = new Set([
+// The operators that end a simple command (`||` is checked on its own).
+const COMMAND_ENDS = new Set([";", "&", "\n", "\r"]);
+// What makes a simple command more than a plain sink: a pipe, a subshell or
+// substitution, a backtick.
+// Seen anywhere before a heredoc, either opens a subshell or substitution, so the
+// heredoc may not be top-level: it is RUN.
+const UNSAFE = new Set(["(", "`"]);
+// Bash only: a backtick (command substitution) ends a word too, beside the shared
+// OPERATORS (_base-shell-words.mjs); in PowerShell it is the escape character.
+const BACKTICK = "`";
+// Inside double quotes, the characters a Bash backslash escapes in a heredoc
+// delimiter (checked against GNU bash 5.2).
+const ESCAPED_IN_QUOTES = new Set(["\\", '"']);
+// The words that open a compound command. Seen anywhere before a heredoc, one makes
+// it RUN: its block may pipe or run the body, and its closer is not matched.
+const OPENERS = new Set([
+	"{",
 	"if",
-	"then",
-	"else",
-	"elif",
-	"do",
 	"while",
 	"until",
-	"{",
-	"!",
-	"time",
-	"exec",
-	"command",
+	"for",
+	"case",
+	"do",
+	"then",
 ]);
-// A command that changes the shell's folder (PowerShell's in any case).
-const CWD_CHANGE =
-	/^(?:cd|pushd|popd|chdir|set-location|sl|push-location|pop-location)$/i;
-const QUOTES = new Set(["'", '"']);
-const SPACE = /\s/;
 
-/** Ends the word being read in `state` ({ words, word, quote, atCommand, moved }), if
-    there is one: each word records whether a directory change came before it. */
+/** A new simple command: its first non-prefix word, whether it holds a `|`, `(` or
+    backtick, and the heredocs it holds. */
+const newCommand = () => ({ name: null, unsafe: false, heredocs: [] });
+
+/** The reading state over `text`. `bash` turns on backticks and, unless `flat`, the
+    shell syntax (heredocs, comments, backslash-newline joins); `moved` is the
+    directory-change state carried in from outside. */
+const newState = (
+	text,
+	{ bash = false, flat = false, moved = false } = {},
+) => ({
+	text,
+	index: 0,
+	bash,
+	syntax: bash && !flat,
+	words: [],
+	word: null,
+	hadQuote: false,
+	quote: null,
+	ansi: false,
+	unsure: false,
+	atCommand: true,
+	moved,
+	changed: false,
+	opened: false,
+	command: newCommand(),
+	delimiter: null,
+	waiting: [],
+	masked: [],
+	redirect: false,
+	operatorAt: -1,
+});
+
+/** Records the word just read as an ordinary word: whether a directory change came
+    before it, and, in command position, a directory change or the command's name. A
+    redirect target is only a word: it names no command, changes no folder, and the
+    word after it is in command position if the target was. */
+const pushWord = (state) => {
+	const { word, atCommand } = state;
+	state.words.push({ word, moved: state.moved, sink: false });
+	if (state.redirect) {
+		state.redirect = false;
+		return;
+	}
+	if (atCommand && CWD_CHANGE.test(word)) state.moved = state.changed = true;
+	if (atCommand && !COMMAND_PREFIXES.has(word)) state.command.name ??= word;
+	if (OPENERS.has(word)) state.opened = true;
+	state.atCommand = atCommand && COMMAND_PREFIXES.has(word);
+};
+
+/** Records the word just read as a heredoc's delimiter: the heredoc joins its simple
+    command. */
+const takeDelimiter = (state) => {
+	state.command.heredocs.push({
+		...state.delimiter,
+		...markerOf(state.word, state.hadQuote),
+	});
+	state.delimiter = null;
+};
+
+/** Ends the word being read in `state`, if there is one. */
 const endWord = (state) => {
 	if (state.word === null) return;
-	state.words.push({ word: state.word, moved: state.moved });
-	if (state.atCommand && CWD_CHANGE.test(state.word)) state.moved = true;
-	state.atCommand = state.atCommand && COMMAND_PREFIXES.has(state.word);
+	if (state.delimiter === null) pushWord(state);
+	else takeDelimiter(state);
 	state.word = null;
+	state.hadQuote = false;
 };
+
+/** Ends the simple command being read: its heredocs wait for the next line break,
+    each marked by whether it is a sink: its command is one, and no compound opener
+    came before it and no pipe, subshell or substitution follows on its line. */
+const endCommand = (state) => {
+	const sinkCommand = isSinkCommand(state.command);
+	for (const heredoc of state.command.heredocs)
+		state.waiting.push({
+			...heredoc,
+			sinkCommand: sinkCommand && !heredoc.run,
+		});
+	state.command = newCommand();
+	state.delimiter = null;
+};
+
+/** A body read line by line, with fresh quote state per line, so a quote on one line
+    (`don't`) never hides a later one; a directory change on one line moves the lines
+    after it. `flat` reads each line as data (no comments or nested heredocs). Its
+    `words`, and `changed` when a line of its own changes directory. */
+const readLines = (body, moved, flat) => {
+	const words = [];
+	let now = moved;
+	let changed = false;
+	for (const line of body.split("\n")) {
+		const state = readShell(line, { bash: true, flat, moved: now });
+		words.push(...state.words);
+		now = state.moved;
+		changed ||= state.changed;
+	}
+	return { words, changed };
+};
+
+/** A sink body word: data, judged by existence, unless the shell would expand it. It
+    keeps the `moved` state from before its heredoc: a `cd` in data is only text. */
+const sinkWord = (moved) => (item) => ({
+	...item,
+	moved,
+	sink: isLiteralWord(item.word),
+});
+
+/** One heredoc body read: its `words`, and `changed` when a directory change of its
+    own may move the words after the heredoc (never the `moved` state carried in: a
+    header `cd` after the operator moves only the words after that `cd`). A sink body's words are read line by line as
+    data (a `#` or `<<` in it hides no word) and marked `sink` (see sinkWord); it is
+    only text, so it moves nothing, not even its own later words. A RUN body's
+    words are judged by name, as the union of its line-by-line reading and a flat
+    reading of the whole body (one quote state across its lines, no comments or
+    nested heredocs, as before heredocs were parsed): a quote or comment misread in
+    either one never hides a word from both. A RUN body may run in this shell
+    (`. /dev/stdin`, `source`, `eval`), so a directory change in either reading
+    moves the words after it. `read` is the body as heredocBodyAt found it; an
+    unterminated body is never a sink. `sink` says which reading it got. */
+const readBody = (heredoc, read) => {
+	const { body } = read;
+	if (isSinkBody(heredoc, read)) {
+		const data = readLines(body, heredoc.moved, true);
+		return {
+			words: data.words.map(sinkWord(heredoc.moved)),
+			changed: false,
+			sink: true,
+		};
+	}
+	const lines = readLines(body, heredoc.moved, false);
+	const whole = readShell(body, {
+		bash: true,
+		flat: true,
+		moved: heredoc.moved,
+	});
+	return {
+		words: [...lines.words, ...whole.words],
+		changed: lines.changed || whole.changed,
+		sink: false,
+	};
+};
+
+/** Marks every word of `words` from `index` on as `moved`: the words after a heredoc
+    operator on its line run after its body, so a directory change in a body the
+    shell may run in place moves them. */
+const moveFrom = (words, index) => {
+	for (let at = index; at < words.length; at++)
+		words[at] = { ...words[at], moved: true };
+};
+
+/** At a line break: reads the waiting heredoc bodies in order and moves past them.
+    The span of each sink body read with no directory change before it is kept in
+    `masked`: only those words leave the flat base reading (see shellPaths). Each
+    body starts moved when its operator came after a directory change or a body read
+    before it (on the same line) has one. */
+const readBodies = (state) => {
+	let next = state.index;
+	for (const waiting of state.waiting) {
+		const heredoc = {
+			...waiting,
+			moved: waiting.moved || state.moved,
+			sinkCommand: waiting.sinkCommand && !state.unsure,
+		};
+		const read = heredocBodyAt(state.text, next + 1, heredoc);
+		if (joinsLines(heredoc, read)) state.unsure = state.opened = true;
+		const { words, changed, sink } = readBody(heredoc, read);
+		if (sink && !heredoc.moved) state.masked.push([next + 1, read.end]);
+		if (changed) moveFrom(state.words, heredoc.wordIndex);
+		state.words.push(...words);
+		state.moved ||= changed;
+		next = read.next;
+	}
+	state.waiting = [];
+	state.index = next;
+};
+
+/** In Bash, the next word is a redirect target (after `<`, `>`, `>>`, `<>`, `>&`,
+    `<&`, `&>`, `&>>`, `>|` or `<<<`). */
+const markRedirect = (state) => {
+	if (state.bash) state.redirect = true;
+};
+
+/** A `<` outside quotes: in Bash, a heredoc operator waits for its delimiter, any
+    other `<` marks a redirect target. */
+const readRedirect = (state) => {
+	const stdin = redirectsStdin(state.text, state.index);
+	if (stdin) replaceStdin(state);
+	const operator = state.syntax
+		? heredocOperatorAt(state.text, state.index)
+		: null;
+	if (operator === null) {
+		markRedirect(state);
+		return;
+	}
+	const after = state.index + operator.length;
+	state.delimiter = {
+		strip: operator.strip,
+		moved: state.moved,
+		wordIndex: state.words.length,
+		run: state.opened || pipedOnLine(state.text, after) || !stdin,
+	};
+	state.index = after - 1;
+};
+
+/** A stdin redirection: the heredocs read before it in its simple command are no
+    longer its stdin, so none of them is fed to a sink. */
+const replaceStdin = (state) => {
+	for (const heredoc of state.command.heredocs) heredoc.run = true;
+};
+
+/** A `>` outside quotes: it marks a redirect target, and `0>` replaces stdin too. */
+const readOutput = (state) => {
+	markRedirect(state);
+	if (fdBefore(state.text, state.index) === "0") replaceStdin(state);
+};
+
+/** True when the character right before the operator being read is a real,
+    unescaped `ch` operator (read by readOperator, never word text from readEscaped):
+    in `cat \>| bash` the `>` is an argument, so the `|` is a pipe. */
+const operatorBefore = ({ text, index, operatorAt }, ch) =>
+	operatorAt === index - 1 && text[index - 1] === ch;
+
+/** True when the `&` being read is part of a redirection (`2>&1`, `<&3`, `&>`), not
+    the end of a command. */
+const isRedirectAmp = (state) =>
+	operatorBefore(state, ">") ||
+	operatorBefore(state, "<") ||
+	state.text[state.index + 1] === ">";
+
+/** True when the `|` being read is Bash's `>|` redirection, not a pipe. */
+const isClobber = (state, ch) =>
+	state.bash && ch === "|" && operatorBefore(state, ">");
+
+/** True when the `|` being read is half of `||`. */
+const isOr = (state) =>
+	state.text[state.index + 1] === "|" || operatorBefore(state, "|");
+
+/** What an operator does to the simple command being read; `or` when it is half
+    of a `||`. */
+const commandEffect = (state, ch, or) => {
+	if (ch === "<") readRedirect(state);
+	else if (ch === ">") readOutput(state);
+	else if (COMMAND_ENDS.has(ch) || or) endCommand(state);
+	else if (ch === "|") state.command.unsafe = true;
+	if (ch === "\n") readBodies(state);
+};
+
+/** One operator or space outside quotes: it ends the word being read. */
+const readOperator = (state, ch) => {
+	endWord(state);
+	const amp = ch === "&" && isRedirectAmp(state);
+	const clobber = isClobber(state, ch);
+	const or = ch === "|" && isOr(state);
+	state.operatorAt = state.index;
+	if (amp || clobber) return;
+	if (COMMAND_STARTS.has(ch) || ch === BACKTICK) {
+		state.atCommand = true;
+		state.redirect = false;
+	}
+	commandEffect(state, ch, or);
+};
+
+/** True when `ch`, outside quotes, ends a word. */
+const endsWord = (state, ch) =>
+	SPACE.test(ch) || OPERATORS.has(ch) || (state.bash && ch === BACKTICK);
 
 /** One character inside quotes: the closing quote ends them, anything else is text. */
 const readQuoted = (state, ch) => {
-	if (ch === state.quote) state.quote = null;
+	if (ch === state.quote) {
+		state.quote = null;
+		state.ansi = false;
+	} else if (state.ansi && ch === "\\") readAnsiEscape(state);
+	else if (escapesInQuotes(state, ch)) state.word += state.text[++state.index];
+	else if (state.quote === '"' && startsExpansion(state, ch))
+		readExpansion(state);
 	else state.word += ch;
+};
+
+// The closer of a `${...}` or `$[...]` expansion, by its opener.
+const EXPANSION_CLOSERS = new Map([
+	["{", "}"],
+	["[", "]"],
+]);
+// What a `${...}` or `$[...]` may hold for this reading to keep it as word text: a name
+// and the plain operators of a parameter expansion, no quote, brace, `<` or `$`.
+const PLAIN_EXPANSION = /^[\w#%:@*?!./+=,^-]*$/;
+
+/** True when `ch` is the `$` of a Bash `${...}` or `$[...]` expansion. */
+const startsExpansion = (state, ch) =>
+	state.syntax &&
+	ch === "$" &&
+	EXPANSION_CLOSERS.has(state.text[state.index + 1]);
+
+/** A `${...}` or `$[...]` expansion: Bash reads it to its closer, so a `<<` in it
+    (`${x#<<A}`, `$[1<<A]`) opens no heredoc. A plain one joins the word as text;
+    any other is not matched here, so every heredoc from it on is never a sink. */
+const readExpansion = (state) => {
+	const closer = EXPANSION_CLOSERS.get(state.text[state.index + 1]);
+	const end = state.text.indexOf(closer, state.index + 2);
+	const inner = end === -1 ? "<" : state.text.slice(state.index + 2, end);
+	if (!PLAIN_EXPANSION.test(inner)) {
+		state.opened = true;
+		state.word = `${state.word ?? ""}$`;
+		return;
+	}
+	state.word = (state.word ?? "") + state.text.slice(state.index, end + 1);
+	state.index = end;
+};
+
+/** A backslash inside Bash's `$'...'`: it escapes the next character, so `\'` closes
+    no quote. Its value (`\t`, `\x41`, ...) is not decoded, so a delimiter holding one
+    has an end marker this reading cannot know: its heredoc, and every later one in
+    the command, is never a sink. */
+const readAnsiEscape = (state) => {
+	state.word += state.text[++state.index] ?? "";
+	if (state.delimiter === null) return;
+	state.delimiter.run = true;
+	state.opened = true;
+};
+
+/** True when `ch` is the `$` of a Bash `$'...'` or `$"..."` quote outside quotes. */
+const startsDollarQuote = (state, ch) =>
+	state.syntax && ch === "$" && QUOTES.has(state.text[state.index + 1]);
+
+/** Opens a `$'...'` or `$"..."` quote: Bash drops the `$` (so <<$'EOF' ends at EOF),
+    and inside `$'...'` a backslash escapes any character. */
+const readDollarQuote = (state) => {
+	state.quote = state.text[++state.index];
+	state.ansi = state.quote === "'";
+	state.hadQuote = true;
+	state.word ??= "";
+};
+
+/** True when `ch` is a Bash backslash that escapes the next character outside
+    quotes: any character but a line break (a backslash-newline is a join). */
+const escapesBare = (state, ch) =>
+	state.syntax && ch === "\\" && state.index + 1 < state.text.length;
+
+/** True when `ch` is a Bash backslash inside double quotes that escapes the next
+    character: only a backslash or a `"` (before any other the backslash stays, as
+    in a heredoc delimiter). Inside single quotes a backslash is always literal. */
+const escapesInQuotes = (state, ch) =>
+	state.syntax &&
+	state.quote === '"' &&
+	ch === "\\" &&
+	ESCAPED_IN_QUOTES.has(state.text[state.index + 1]);
+
+/** An escaped character outside quotes: it joins the word as text (an escaped space
+    keeps the word open, an escaped `#` starts no comment) and quotes the word. */
+const readEscaped = (state) => {
+	state.index++;
+	state.word = (state.word ?? "") + state.text[state.index];
+	state.hadQuote = true;
 };
 
 /** One character outside quotes: a quote opens, a space or operator ends the word. */
 const readBare = (state, ch) => {
-	if (QUOTES.has(ch)) {
+	if (escapesBare(state, ch)) readEscaped(state);
+	else if (startsDollarQuote(state, ch)) readDollarQuote(state);
+	else if (startsExpansion(state, ch)) readExpansion(state);
+	else if (QUOTES.has(ch)) {
 		state.quote = ch;
+		state.hadQuote = true;
 		state.word ??= "";
-	} else if (SPACE.test(ch) || OPERATORS.has(ch)) {
-		endWord(state);
-		if (COMMAND_STARTS.has(ch)) state.atCommand = true;
-	} else state.word = (state.word ?? "") + ch;
+	} else if (startsComment(state, ch)) skipComment(state);
+	else if (endsWord(state, ch)) readOperator(state, ch);
+	else state.word = (state.word ?? "") + ch;
 };
 
-/** The words of a shell command (`{ word, moved }`) with their quotes removed, split on
-    whitespace and the shell operators outside quotes. An unclosed quote runs to the
-    end. */
-const shellWords = (command) => {
-	const state = {
-		words: [],
-		word: null,
-		quote: null,
-		atCommand: true,
-		moved: false,
-	};
-	for (const ch of command)
-		(state.quote === null ? readBare : readQuoted)(state, ch);
-	endWord(state);
-	return state.words;
+/** True when `ch`, outside quotes, starts a Bash comment: a `#` starting a word. */
+const startsComment = (state, ch) =>
+	state.syntax && ch === "#" && state.word === null;
+
+/** Steps to the end of the comment being read: up to, not past, its line break. */
+const skipComment = (state) => {
+	const end = state.text.indexOf("\n", state.index);
+	state.index = (end === -1 ? state.text.length : end) - 1;
 };
+
+/** In Bash, outside single quotes: steps over a backslash-newline, which joins two
+    lines into one, and says whether it did. */
+const skipsJoin = (state) => {
+	if (!state.syntax || state.quote === "'") return false;
+	const joined = joinedLineAt(state.text, state.index);
+	state.index += Math.max(joined - 1, 0);
+	return joined > 0;
+};
+
+/** A `(` or backtick, even quoted: its simple command is no sink, and neither is
+    any heredoc after it. */
+const markUnsafe = (state) => {
+	state.command.unsafe = true;
+	state.opened = true;
+};
+
+/** The reading state after all of `text`: its `words` and its final `moved`. */
+const readShell = (text, options) => {
+	const state = newState(text, options);
+	for (; state.index < text.length; state.index++) {
+		if (skipsJoin(state)) continue;
+		const ch = text[state.index];
+		if (UNSAFE.has(ch)) markUnsafe(state);
+		(state.quote === null ? readBare : readQuoted)(state, ch);
+	}
+	endWord(state);
+	return state;
+};
+
+/** The spans `[start, end)` of a Bash `command` that shellPaths blanks out of the flat
+    base reading: its terminated sink bodies with no directory change before them.
+    Exported for the real-bash oracle test (guard-heredoc-bash-oracle.test.mjs). */
+export const maskedSpansOf = (command) =>
+	readShell(command, { bash: true }).masked;
 
 // `--flag=<value>` and `-flag=<value>`: the value is a path too.
 const FLAG_VALUE = /^--?[^=\s]+=(.+)$/;
 
-/** The words of `command` that could name a file: each word, and the value of a
-    `--flag=` or `-flag=` word, split by whether a word holds whitespace. Such a word
-    was one quoted argument: usually a message (`-m "guard .env reads"`), sometimes a
-    path with a space (`cat "a b/.env"`), so it goes to `spaced`, which the guard
-    checks against the disk instead of by name alone. */
-const shellPaths = (command) => {
-	const words = shellWords(command)
+/** True when a word is judged only if its file exists: it holds whitespace, or it is
+    a sink body's word with no directory change before it. */
+const isSpaced = (item) => SPACE.test(item.word) || (item.sink && !item.moved);
+
+/** A shell word as the guard reads it. */
+const targetWord = ({ word, moved }) => ({ word, moved });
+
+/** Shell words (`{ word, moved, sink? }`) as `{ plain, spaced }` targets: each word,
+    and the value of a `--flag=` or `-flag=` word, split by whether it is spaced. A
+    word holding whitespace was one quoted argument: usually a message (`-m "guard
+    .env reads"`), sometimes a path with a space (`cat "a b/.env"`), so it goes to
+    `spaced`, which the guard checks against the disk instead of by name alone. A
+    sink heredoc body's words go there too. */
+const pathsOf = (items) => {
+	const words = items
 		.flatMap((item) => {
 			const value = FLAG_VALUE.exec(item.word)?.[1];
 			return value === undefined ? [item] : [item, { ...item, word: value }];
 		})
 		.filter((item) => item.word !== "");
 	return {
-		plain: words.filter((item) => !SPACE.test(item.word)),
-		spaced: words.filter((item) => SPACE.test(item.word)),
+		plain: words.filter((item) => !isSpaced(item)).map(targetWord),
+		spaced: words.filter(isSpaced).map(targetWord),
+	};
+};
+
+/** The words of every list in turn, each (same word, same `moved`) once, in the
+    order first seen. */
+const unionOf = (...lists) => {
+	const seen = new Map();
+	for (const item of lists.flat())
+		if (!seen.has(`${item.moved} ${item.word}`))
+			seen.set(`${item.moved} ${item.word}`, item);
+	return [...seen.values()];
+};
+
+/** True when `offset` lies in one of the spans `[start, end)`. */
+const inSpans = (offset, spans) =>
+	spans.some(([start, end]) => offset >= start && offset < end);
+
+/** The words the flat base reading finds in the unblanked `command` that start
+    outside every blanked span, less those the blanked reading (`blanked`, from
+    baseShellWordsAt) already has as the same word at the same offset. Blanking a
+    body can change the flat reader's quote state after it (a lone `"` in the body),
+    so these are the words the v0.2.0 reader saw outside the bodies that the
+    blanked reading lost. A word both readings find keeps the blanked reading's
+    `moved`: a `cd` in sink data moves nothing. */
+const outsideWordsOf = (command, spans, blanked) => {
+	if (spans.length === 0) return [];
+	const seen = new Set(blanked.map(({ start, word }) => `${start} ${word}`));
+	return baseShellWordsAt(command).filter(
+		({ start, word }) =>
+			!inSpans(start, spans) && !seen.has(`${start} ${word}`),
+	);
+};
+
+/** The words of `command` that could name a file (see pathsOf). In Bash it is the
+    union of the heredoc-aware reading, the flat base reading (_base-shell-words.mjs)
+    of the command with its terminated, non-moved sink bodies blanked out, and the
+    flat base reading of the unblanked command's words that start outside those
+    bodies (outsideWordsOf): the heredoc-aware reading can only add words, except
+    those sink body literals. In PowerShell it is the flat base reading alone, as
+    the guard read it at v0.2.0. */
+const shellPaths = (command, bash) => {
+	if (!bash) return pathsOf(baseShellWords(command));
+	const state = readShell(command, { bash });
+	const read = pathsOf(state.words);
+	const blanked = baseShellWordsAt(maskSpans(command, state.masked));
+	const base = pathsOf(blanked);
+	const outside = pathsOf(outsideWordsOf(command, state.masked, blanked));
+	return {
+		plain: unionOf(read.plain, base.plain, outside.plain),
+		spaced: unionOf(read.spaced, base.spaced, outside.spaced),
 	};
 };
 
@@ -185,7 +707,7 @@ export const targetsOf = (toolName, input) => {
 		if (isText(input.glob)) targets.globs.push(input.glob);
 	}
 	if (SHELL_TOOLS.has(toolName) && isText(input.command)) {
-		const { plain, spaced } = shellPaths(input.command);
+		const { plain, spaced } = shellPaths(input.command, toolName === "Bash");
 		targets.words.push(...plain);
 		targets.spaced.push(...spaced);
 	}

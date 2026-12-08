@@ -18,10 +18,13 @@ import {
 } from "./fixtures/reprove-red-harness.mjs";
 import {
 	JS_ID,
+	JS_SYNTAX_LOAD,
 	jsBucket,
 	jsImportsSliceModule,
 	jsUntouchedPin,
 	jsWhole,
+	jsWholeReport,
+	junit,
 	noTests,
 	PY_Y,
 	pyInternalError,
@@ -153,6 +156,13 @@ describe("A2: reprove-red --expect green", () => {
 			code: 1,
 			verdict: "changes-required",
 			reason: "no pin test ran at base",
+		},
+		{
+			name: "a whole run whose test file failed to load (odin#1)",
+			scenario: () => jsWholeReport(junit(JS_SYNTAX_LOAD)),
+			code: 1,
+			verdict: "changes-required",
+			reason: "pin failed to load at base",
 		},
 	])(
 		"$name, no test named",

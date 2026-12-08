@@ -15,7 +15,17 @@
 //   node reprove-red.mjs --commit <rev> [--base <rev>] [--test <path>::<name>]...
 //                        [--link <path>]... [--env <NAME>=<value>]... [--timeout <seconds>]
 //                        [--in <folder>] [--repeat <n>] [--expect red|green]
-//                        -- <executable> [args...]
+//                        [--language python|other] -- <executable> [args...]
+// One run has one runner (odin#3): the named tests pick its language (named tests in
+// Python and another language are a broken call), else `--language python|other` does
+// (broken when the slice changed runner tests but none in it, or when it disagrees with
+// the named tests; a slice that changed no runner test runs as without it), else the
+// slice's runner tests do, where a mix of Python and another language is a broken call
+// naming both ways out. A runner test's language is reprove-language.mjs's
+// languageOfPath: Python, `other` for a test file of another language (`.ts`, `.exs`,
+// `.test.sh`), or neither (a data file a test name matches, copied as a fixture). The
+// other language's runner tests are left out of the copy and `{tests}`, each named in a
+// `diagnostic: other runner, not run: <path>` line.
 // --in runs the command from that folder (from the repository's top folder: a package in
 // a subfolder) instead of the caller's folder; `--link` paths are from the run folder.
 // A `--test` path is from the run folder, or from the top folder when it starts with the
@@ -33,7 +43,8 @@
 // commit: the parent → commit diff for a one-commit slice or an amended-away sibling,
 // and every commit's tests for a slice of several.
 // prints `reprove-red:`, `base:`, `test:`/`fixture:`, `exit:`, `log:` and last
-// `result: red | green | no-tests | broken: <why>`, exit 0. Outside a Python run any
+// `result: red | red (import) | failed-to-load | green | no-tests | broken: <why>`,
+// exit 0. Outside a Python run any
 // non-zero exit is red. In a Python run (S1-pytest-report: its runner tests are `.py`
 // only) the line follows pytest's exit code: exit 5 prints `result: no-tests` after its
 // `exit:` line, and exits 2, 3, 4, any unknown code, and exit 1 with no readable report
@@ -95,7 +106,10 @@
 // export to a name the slice adds). A named test in a red file reads `failed-import`, in
 // any other file that failed to load `failed-to-load`, and a named test that a file
 // which loaded lacks stays `not-found`. The run line is `result: red (import)` when
-// every load record is red, else the exit code's.
+// every load record is red. A call that names no test and has any load record that is
+// not red reads `result: failed-to-load` (odin#1), an import red beside it never saving
+// it; only a report that says the run is broken wins over it. Otherwise the run line is
+// the exit code's.
 //
 // --repeat runs the re-proof n times (1 to 5), each in a fresh scratch copy with its own
 // log and report, and combines each named test's buckets: a test red in some runs only
@@ -103,7 +117,7 @@
 //
 // --expect green re-proves a refactor pin instead (`Expected red: none — refactor pin`):
 // the same run, but the named tests must pass at the base. Its named tests run even when
-// the slice never changed them (their language picks the run's), it prints `expect:
+// the slice never changed them (their language picks the run's, as in any call), it prints `expect:
 // green` after `base:` and the pin's verdict (reprove-pin.mjs) as a `pin: <verdict>:
 // <reason>` line before the run line, and never the red-elsewhere diagnostic. `--expect
 // red`, the default, prints exactly what no flag does; a second `--expect`, or any other
@@ -151,13 +165,15 @@ import {
 	stoppedOutsideTargets,
 } from "./playwright-report.mjs";
 import { cwdPath, longPath, realPath } from "./real-path.mjs";
-import { pinVerdict } from "./reprove-pin.mjs";
 import {
-	noRuns,
-	repeatCount,
-	repeated,
-	repeatLines,
-} from "./reprove-repeat.mjs";
+	fillReport,
+	GIT_LOCATION,
+	parseArgs,
+	ReproveUsageError,
+} from "./reprove-args.mjs";
+import { otherRunners, runLanguage } from "./reprove-language.mjs";
+import { pinVerdict } from "./reprove-pin.mjs";
+import { noRuns, repeated, repeatLines } from "./reprove-repeat.mjs";
 import {
 	extOf,
 	isFixture,
@@ -166,11 +182,13 @@ import {
 	isPythonSupportCode,
 	isPythonTest,
 	isPythonTestSupport,
-	isSource,
 	isTest,
 	isTestData,
 	isTestTree,
 } from "./source-vocab.mjs";
+
+// The call parser lives in reprove-args.mjs; its error and git list stay importable here.
+export { GIT_LOCATION, ReproveUsageError };
 
 /** git's stdout as text, run in `cwd` with `env` (default: the caller's); a failure
     throws one line naming git. */
@@ -189,160 +207,6 @@ const gitIn = (cwd, args, { env = process.env } = {}) => {
 			.split("\n")[0];
 		throw new Error(`git ${args[0]} failed: ${why}`);
 	}
-};
-
-const DEFAULT_TIMEOUT_SECONDS = 600;
-
-/** Where the command writes its report: `{report}`, or `{junit}`, its earlier name,
-    still filled in so a call written before the rename keeps working. */
-const REPORT_PLACEHOLDERS = ["{report}", "{junit}"];
-
-/** True when `arg` names the report file. */
-const namesReport = (arg) =>
-	REPORT_PLACEHOLDERS.some((placeholder) => arg.includes(placeholder));
-
-/** `arg` with every report placeholder replaced by the report's path. */
-const fillReport = (arg, path) =>
-	REPORT_PLACEHOLDERS.reduce(
-		(filled, placeholder) => filled.split(placeholder).join(path),
-		arg,
-	);
-
-/** A call the argument parser rejects (an unknown option, a missing or bad value, a
-    missing commit or command): broken like any other broken call, named so a caller can
-    print its usage. */
-export class ReproveUsageError extends Error {
-	name = "ReproveUsageError";
-}
-
-/** One `--test <path>::<name>` value as `{ path, name, id }`. */
-const parseTest = (value) => {
-	const at = value.indexOf("::");
-	if (at <= 0 || at + 2 >= value.length) {
-		throw new ReproveUsageError(`--test needs <path>::<name>, got: ${value}`);
-	}
-	return {
-		path: value.slice(0, at).replace(/\\/g, "/"),
-		name: value.slice(at + 2),
-		id: value,
-	};
-};
-
-/** One `--env <NAME>=<value>` value, kept as given; a name that is not a variable name,
-    or one that points git at a repository (the runner never gets those), is broken. */
-const parseEnv = (value) => {
-	const name = /^([A-Za-z_][A-Za-z0-9_]*)=/.exec(value)?.[1];
-	if (name === undefined)
-		throw new ReproveUsageError(`--env needs <NAME>=<value>, got: ${value}`);
-	if (GIT_LOCATION.has(name.toUpperCase()))
-		throw new ReproveUsageError(
-			`--env cannot set ${name}: the runner never sees the caller's repository`,
-		);
-	return value;
-};
-
-/** A `--timeout` value as whole seconds; anything but a positive whole number is broken. */
-const parseTimeout = (value) => {
-	if (!/^[1-9]\d*$/.test(value)) {
-		throw new ReproveUsageError(
-			`--timeout needs a positive whole number of seconds, got: ${value}`,
-		);
-	}
-	return Number(value);
-};
-
-/** A `--repeat` value as a whole number from 1 to 5; anything else, or a second
-    `--repeat`, is broken. */
-const parseRepeat = (parsed, value) => {
-	if (parsed.repeat !== undefined)
-		throw new ReproveUsageError("--repeat given more than once");
-	const count = repeatCount(value);
-	if (count === undefined)
-		throw new ReproveUsageError(
-			`--repeat needs a whole number from 1 to 5, got: ${value}`,
-		);
-	return count;
-};
-
-/** An `--expect` value, `red` or `green`; anything else, or a second `--expect`, is
-    broken. */
-const parseExpect = (parsed, value) => {
-	if (parsed.expect !== undefined)
-		throw new ReproveUsageError("--expect given more than once");
-	if (value !== "red" && value !== "green")
-		throw new ReproveUsageError(`--expect needs red or green, got: ${value}`);
-	return value;
-};
-
-/** How each option stores its value. */
-const OPTIONS = {
-	"--expect": (parsed, value) => {
-		parsed.expect = parseExpect(parsed, value);
-	},
-	"--commit": (parsed, value) => {
-		parsed.commit = value;
-	},
-	"--base": (parsed, value) => {
-		parsed.base = value;
-	},
-	"--test": (parsed, value) => {
-		parsed.tests.push(parseTest(value));
-	},
-	"--link": (parsed, value) => {
-		parsed.links.push(value);
-	},
-	"--timeout": (parsed, value) => {
-		parsed.timeout = parseTimeout(value);
-	},
-	"--in": (parsed, value) => {
-		parsed.in = value;
-	},
-	"--env": (parsed, value) => {
-		parsed.env.push(parseEnv(value));
-	},
-	"--repeat": (parsed, value) => {
-		parsed.repeat = parseRepeat(parsed, value);
-	},
-};
-
-/** A parsed call missing its commit or command, or naming tests with no report, is broken. */
-const requireComplete = ({ commit, tests, command, promisesReport }) => {
-	if (commit === undefined)
-		throw new ReproveUsageError("missing --commit <rev>");
-	if (command.length === 0)
-		throw new ReproveUsageError("missing command after --");
-	if (tests.length > 0 && !promisesReport) {
-		throw new ReproveUsageError("--test needs {report} in the command");
-	}
-};
-
-/** The arguments before `--` as options, the rest as the command. Every option takes
-    a value; an unknown option, a missing value or a bad value is broken. */
-const parseArgs = (argv) => {
-	const split = argv.indexOf("--");
-	const options = split === -1 ? argv : argv.slice(0, split);
-	const parsed = {
-		commit: undefined,
-		base: undefined,
-		tests: [],
-		links: [],
-		env: [],
-		timeout: DEFAULT_TIMEOUT_SECONDS,
-		command: split === -1 ? [] : argv.slice(split + 1),
-	};
-	for (let i = 0; i < options.length; i += 2) {
-		const [name, value] = [options[i], options[i + 1]];
-		const store = Object.hasOwn(OPTIONS, name) ? OPTIONS[name] : undefined;
-		if (!store) throw new ReproveUsageError(`unknown option: ${name}`);
-		if (value === undefined)
-			throw new ReproveUsageError(`${name} needs a value`);
-		store(parsed, value);
-	}
-	// One answer to "does the command promise a report": `--test` needs it, and a Python
-	// run's exit 1 is red only when it is kept (D8).
-	parsed.promisesReport = [...parsed.command, ...parsed.env].some(namesReport);
-	requireComplete(parsed);
-	return parsed;
 };
 
 /** The full SHA of the commit `rev` names; an unknown revision is broken. */
@@ -526,6 +390,27 @@ const copyPlan = (changes, { tests, fixtures, manifests, runners }, python) => {
 	};
 };
 
+/** The copy plan of a run in `language`: the slice's runner tests of the other language
+    are left out of the copy and `{tests}`, each named in a `diagnostic: other runner, not
+    run:` line (odin#3). */
+const languagePlan = (changes, sliced, { runners, language }) => {
+	const dropped = new Set(otherRunners(runners, language));
+	const kept = (path) => !dropped.has(path);
+	const plan = copyPlan(
+		changes.filter(({ path }) => kept(path)),
+		{
+			...sliced,
+			tests: sliced.tests.filter(kept),
+			runners: runners.filter(kept),
+		},
+		language === "python",
+	);
+	const notRun = [...dropped].map(
+		(path) => `diagnostic: other runner, not run: ${path}`,
+	);
+	return { ...plan, lines: [...plan.lines, ...notRun] };
+};
+
 /** Makes the empty folder `scratch` a git repository checked out at `parent`: its own
     `.git` (no hooks; the repository's objects borrowed, nothing copied), HEAD detached at
     `parent` and an index matching the files, so a test that runs git there (`git
@@ -691,20 +576,6 @@ export const exitCodeOf = (result, command, timeout) => {
 	}
 	return result.status;
 };
-
-// The variables that point git at a repository. The runner runs in the scratch copy, so a
-// test that runs git there must find the scratch repository, never the caller's (a git
-// hook sets GIT_INDEX_FILE and GIT_DIR). The one list: the fixture zoo's git scrubs it too.
-export const GIT_LOCATION = new Set([
-	"GIT_DIR",
-	"GIT_WORK_TREE",
-	"GIT_INDEX_FILE",
-	"GIT_COMMON_DIR",
-	"GIT_OBJECT_DIRECTORY",
-	"GIT_ALTERNATE_OBJECT_DIRECTORIES",
-	"GIT_PREFIX",
-	"GIT_NAMESPACE",
-]);
 
 /** `env` without the GIT_LOCATION variables (any case). */
 const runnerEnv = (env) =>
@@ -1034,15 +905,6 @@ const lines = (list) => list.map((line) => `${line}\n`).join("");
 
 // ---- pytest dialect (S1-pytest-report) ----
 
-/** The language of a slice's runner tests (runnerTestsOf): `python` (Python only),
-    `mixed` (Python and another source language) or `other`. */
-const runnerLanguage = (runners) => {
-	const python = runners.some(isPythonTest);
-	const other = runners.some((path) => extOf(path) !== "py" && isSource(path));
-	if (!python) return "other";
-	return other ? "mixed" : "python";
-};
-
 // pytest's exit codes 2–4 (pytest.ExitCode); 0, 1 and 5 have run lines of their own.
 const PYTEST_EXIT = {
 	2: "collection error or interrupted",
@@ -1137,8 +999,12 @@ const importRedOf = ({
 
 /** The judged load records of a run that is not Python's and exited non-zero
     (js-import-red.mjs, W3a S1), or undefined when it has none. */
-const jsLoadsOf = ({ code, cwd, base, commit, scratch, runDir }, report) => {
-	const loads = code === 0 ? [] : jsLoadRecords(report.records ?? []);
+const jsLoadsOf = (
+	{ code, cwd, base, commit, scratch, runDir, selected },
+	report,
+) => {
+	const loads =
+		code === 0 ? [] : jsLoadRecords(report.records ?? [], new Set(selected));
 	if (loads.length === 0) return undefined;
 	return judgeJsLoads(loads, {
 		trees: treesOf(cwd, base, commit),
@@ -1148,13 +1014,14 @@ const jsLoadsOf = ({ code, cwd, base, commit, scratch, runDir }, report) => {
 };
 
 /** A run's judged load failures: `{ red, lines }`, plus `importRed` (a Python import
-    red, importRedOf) in a Python run, or `redFiles` (the files whose load is red) in any
-    other. */
+    red, importRedOf) in a Python run, or in any other `redFiles` (the files whose load is
+    red) and `notRed` (some load is not the slice's import red, odin#1). */
 const judgedLoads = (run, report) => {
 	if (!run.python) {
 		const js = jsLoadsOf(run, report);
 		return {
 			red: js?.red ?? false,
+			notRed: js !== undefined && !js.red,
 			lines: js?.lines ?? [],
 			redFiles: js?.redFiles,
 		};
@@ -1183,17 +1050,20 @@ const reportBroken = (report, named) => {
 };
 
 /** The run line when the guard gave none: a report that says the run is broken
-    (reportBroken), an import red (`importRed`, Python's or JS's), else the exit
-    code's. */
-const reportRunLine = (run, report, importRed) => {
+    (reportBroken), a whole run (no named test) with a load that is not the slice's
+    import red (`failed-to-load`, odin#1: only outside a Python run, an import red
+    beside it never saving it), an import red (`loads.red`, Python's or JS's), else the
+    exit code's. */
+const reportRunLine = (run, report, loads) => {
 	const broken = reportBroken(report, run.named);
 	if (broken) return `${BROKEN_RUN}${broken}`;
-	if (importRed) return "result: red (import)";
+	if (loads.notRed && run.named.length === 0) return "result: failed-to-load";
+	if (loads.red) return "result: red (import)";
 	return codeRunLine(run.code, { ...run, report });
 };
 
-/** A run line as `{ outcome }` (`red`, `red (import)`, `green`, `no-tests`), or
-    `{ outcome: "broken", broken: <why> }`. */
+/** A run line as `{ outcome }` (`red`, `red (import)`, `failed-to-load`, `green`,
+    `no-tests`), or `{ outcome: "broken", broken: <why> }`. */
 const outcomeOfLine = (runLine) =>
 	runLine.startsWith(BROKEN_RUN)
 		? { outcome: "broken", broken: runLine.slice(BROKEN_RUN.length) }
@@ -1217,7 +1087,7 @@ const runOutcome = (run) => {
 		namedSources(run),
 	);
 	const loads = judgedLoads(run, report);
-	const runLine = run.verdict ?? reportRunLine(run, report, loads.red);
+	const runLine = run.verdict ?? reportRunLine(run, report, loads);
 	const broken = runLine.startsWith(BROKEN_RUN);
 	const results =
 		run.named.length > 0
@@ -1403,17 +1273,15 @@ const prepare = (call, callerCwd) => {
 	const sliced = slicePaths(changes);
 	const namedPaths = namedTopPaths(call.tests, top, cwd);
 	const runners = runnerTestsOf(sliced.tests, namedPaths);
-	// A refactor pin's test may be one the slice never touched: its language counts too.
-	const language = runnerLanguage(
-		call.expect === "green" ? [...runners, ...namedPaths] : runners,
-	);
-	if (language === "mixed") {
-		throw new Error(
-			"tests in Python and another language need one run per runner",
-		);
-	}
+	// Named tests pick the language, so a refactor pin's test counts even when the slice
+	// never touched it.
+	const language = runLanguage({
+		runners,
+		namedPaths,
+		chosen: call.language,
+	});
 	const python = language === "python";
-	const plan = copyPlan(changes, { ...sliced, runners }, python);
+	const plan = languagePlan(changes, sliced, { runners, language });
 	const named = { commit, base, baseRev: call.base, named: call.tests };
 	const output = outputOf(cwd, named);
 	const { place, links } = checkedPlaces({
@@ -1468,6 +1336,7 @@ const execute = (call, prepared, tag) => {
 		reportFile,
 		log,
 		named,
+		selected,
 		python,
 		promisesReport: call.promisesReport,
 		expect: call.expect,
@@ -1482,8 +1351,8 @@ const execute = (call, prepared, tag) => {
     `{ args, call, commit, base, header, runner?, exit?, log?, report?, tests, loadErrors,
     diagnostics, outcome, broken? }`. `args` is the call as given, `call` as parsed;
     `header` holds the copy plan's lines; `tests` one `{ id, bucket, reason? }` per named
-    test; `outcome` is the run line's (`red`, `red (import)`, `green`, `no-tests` or
-    `broken`, then with `broken` its why). `runner`, `exit` and `log` are absent when the
+    test; `outcome` is the run line's (`red`, `red (import)`, `failed-to-load`, `green`,
+    `no-tests` or `broken`, then with `broken` its why). `runner`, `exit` and `log` are absent when the
     slice changed no test, so nothing ran. With `--repeat` above 1 (reprove-repeat.mjs)
     the result adds `repeats` and `durationMs`, each test its `runs`, and the outcome
     may be `flaky`. A broken call throws (ReproveUsageError for
