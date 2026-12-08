@@ -175,21 +175,30 @@ describe("lane rules", () => {
 
 	it("stops the cascade after a 0-blocker candidate round: 1 targeted follow-up pass, then the developer", () => {
 		// The full rule lives in artifact-review-dispatch.md; the workflow only points to it.
-		const raw = readFileSync(workflow, "utf8");
-		const [text] = workflowTexts();
-		const pointer =
-			"When a completed candidate round returns 0 blockers (0 pair `blocker` rows and 0 `slice-verifier` `VIOLATION` entries), default triage proposes `deferred` or `residual` for each concern and suggestion (developer-confirmed) and caps any opted-in follow-up to 1 targeted pass without starting a third round unasked; see `artifact-review-dispatch.md` for the exact zero-blocker candidate pass and reviewer re-run rules.";
-		expect(raw).toContain(
-			`record the unreviewed delta as residual risk.\n\n${pointer}\n\n`,
+		const text = joined(readFileSync(workflow, "utf8"));
+		const pointerStart = text.indexOf(
+			"When a completed candidate round returns 0 blockers",
 		);
+		expect(pointerStart).toBeGreaterThan(-1);
+		const pointer = text.slice(pointerStart);
+		for (const duty of [
+			/^When a completed candidate round returns 0 blockers \(0 pair `blocker` rows and 0 `slice-verifier` `VIOLATION` entries\)/,
+			/default triage proposes `deferred` or `residual` for each concern and suggestion \(developer-confirmed\)/,
+			/caps any opted-in follow-up to 1 targeted pass without starting a third round unasked/,
+			/see `artifact-review-dispatch\.md` for the exact zero-blocker candidate pass/,
+		]) {
+			expect(pointer).toMatch(duty);
+		}
 		expect(text).not.toMatch(/un-rerun reviewer/);
-		// The cap stop keeps its convergence step in the same paragraph.
-		expect(raw).toContain(
-			"never\nstart a third round unasked.\nBefore asking, run",
+		// The pointer follows the cap stop's residual-risk choice, and the cap stop
+		// keeps its convergence step right after "never start a third round unasked."
+		expect(pointerStart).toBeGreaterThan(
+			text.indexOf("record the unreviewed delta as residual risk."),
 		);
-		expect(text.indexOf(pointer)).toBeGreaterThan(
-			text.indexOf("Before asking, run"),
+		expect(text).toContain(
+			"never start a third round unasked. Before asking, run",
 		);
+		expect(pointerStart).toBeGreaterThan(text.indexOf("Before asking, run"));
 		const dispatch = joined(readFileSync(dispatchPath, "utf8"));
 		expect(dispatch).toMatch(
 			/\*\*Zero-blocker candidate round\.\*\* When a completed candidate review returns 0 blockers \(0 `blocker` rows from the reviewer pair and 0 `VIOLATION` entries from `slice-verifier`\), propose `deferred` or `residual` as the default disposition for each concern and suggestion; the developer still confirms every row \(never invent a decision\)\./,
@@ -201,8 +210,9 @@ describe("lane rules", () => {
 			/For test-only follow-up edits, re-run `artifact-coverage-reviewer`; for production-code edits, re-run `artifact-code-reviewer` \(plus `artifact-coverage-reviewer` if coverage rows were also fixed\)\./,
 		);
 		expect(dispatch).toMatch(
-			/In either case, also re-run `slice-verifier` whenever the write-set or contract-bound files changed, passing the new candidate and the fixed rows\./,
+			/In either case, also re-run `slice-verifier` whenever the write-set or contract-bound files changed\. Every re-run reviewer gets the same new frozen packet for the new candidate only, with no prior review rows passed in\./,
 		);
+		expect(dispatch).not.toMatch(/and the fixed rows/);
 		expect(dispatch).not.toMatch(/and `slice-verifier` if the write-set/);
 		expect(dispatch).toMatch(
 			/Any mandatory reviewer not re-run keeps its earlier result as a review of the prior candidate, with the unreviewed delta recorded as residual risk\./,
