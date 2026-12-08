@@ -1,6 +1,9 @@
 // Types of source-vocab.mjs's test-file vocabulary, for src/ (allowJs is off).
 
 export declare const isTest: (path: string) => boolean;
+/** A path that exists for tests in any form: isTest, a fixture or e2e tree, a `test/`,
+    `tests/` or `spec/` folder, or a fixture-named file. */
+export declare const isTestTree: (path: string) => boolean;
 /** Lower-cased extension of a path ("" when none). */
 export declare const extOf: (path: string) => string;
 /** The JS/TS code extensions, in a module resolver's order. */

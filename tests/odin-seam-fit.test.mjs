@@ -152,7 +152,7 @@ describe("odin seam-fit: spread metrics and the verdict", () => {
 	);
 
 	it(
-		"4 areas trip max_areas (2): uncertain with the ask; 4 modules do not trip max_modules (4)",
+		"4 areas trip max_areas (3): uncertain with the ask; 4 modules do not trip max_modules (6)",
 		() => {
 			const dir = repo();
 			const run = seamFit(dir, [
@@ -162,7 +162,7 @@ describe("odin seam-fit: spread metrics and the verdict", () => {
 				"c/x.ts",
 				"d/x.ts",
 			]);
-			expectUncertain(run, [{ metric: "areas", count: 4, max: 2 }]);
+			expectUncertain(run, [{ metric: "areas", count: 4, max: 3 }]);
 		},
 		TIMEOUT,
 	);
@@ -303,8 +303,8 @@ describe("odin seam-fit: spread metrics and the verdict", () => {
 				);
 				expect(run.envelope.diagnostics.join("\n")).toMatch(/ripple unknown/);
 			}
-			const wide = seamFit(tempDir(), ["--paths", "a/x", "b/x", "c/x"]);
-			expectUncertain(wide, [{ metric: "areas", count: 3, max: 2 }]);
+			const wide = seamFit(tempDir(), ["--paths", "a/x", "b/x", "c/x", "d/x"]);
+			expectUncertain(wide, [{ metric: "areas", count: 4, max: 3 }]);
 		},
 		TIMEOUT,
 	);
@@ -425,7 +425,109 @@ describe("odin seam-fit: spread metrics and the verdict", () => {
 	);
 });
 
+describe("odin seam-fit: test paths leave the area count", () => {
+	it(
+		"backend, frontend and an e2e spec are 2 areas, not 3: no trip, the spec's area in test_areas",
+		() => {
+			const dir = repo();
+			const run = seamFit(dir, [
+				"--paths",
+				"backend/api/x.ts",
+				"frontend/src/y.tsx",
+				"tests/e2e/z.spec.ts",
+			]);
+			expectAcceptable(run);
+			expect(run.envelope.data.areas).toEqual(["backend/api", "frontend/src"]);
+			expect(run.envelope.data.test_areas).toEqual(["tests/e2e"]);
+			expect(run.envelope.data.modules).toEqual([
+				"backend/api",
+				"frontend/src",
+				"tests/e2e",
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a flat src/ plus tests/ counts 1 area and reports tests in test_areas",
+		() => {
+			const run = seamFit(repo(), ["--paths", "src/", "tests/"]);
+			expectAcceptable(run);
+			expect(run.envelope.data.areas).toEqual(["src"]);
+			expect(run.envelope.data.test_areas).toEqual(["tests"]);
+			expect(run.envelope.data.modules).toEqual(["src", "tests"]);
+			expect(run.envelope.data.summary_line).toMatch(
+				/^seam-fit: 1 areas, 2 modules,/,
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"test folders, globs and files are each classified as tests; tests still count as modules",
+		() => {
+			const dir = repo();
+			const tests = [
+				"tests/e2e/",
+				"tests/e2e/**",
+				"tests/e2e/login.spec.ts",
+				"src/foo.test.ts",
+			];
+			const run = seamFit(dir, ["--paths", "lib/a.ts", ...tests]);
+			expect(run.envelope.data.areas).toEqual(["lib"]);
+			expect(run.envelope.data.test_areas).toEqual(["src", "tests/e2e"]);
+			expect(run.envelope.data.modules).toEqual(["lib", "src", "tests/e2e"]);
+			const six = ["a/x.ts", "b/x.ts", "c/x.ts", "d/x.ts", "e/x.ts", "f/x.ts"];
+			const wide = seamFit(dir, ["--paths", ...six, ...tests.slice(2)]);
+			expect(wide.envelope.data.test_areas).toEqual(["src", "tests/e2e"]);
+			expectUncertain(wide, [
+				{ metric: "areas", count: 6, max: 3 },
+				{ metric: "modules", count: 8, max: 6 },
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a set with no test path reports test_areas empty",
+		() => {
+			const run = seamFit(repo(), ["--paths", "src/a.ts", "lib/b.ts"]);
+			expect(run.envelope.data.test_areas).toEqual([]);
+			expect(run.envelope.data.areas).toEqual(["lib", "src"]);
+		},
+		TIMEOUT,
+	);
+});
+
 describe("odin seam-fit: thresholds from .odin/config.json", () => {
+	it(
+		"a .odin/config.json override trips as before, at the configured max",
+		() => {
+			const dir = repo();
+			put(
+				dir,
+				".odin/config.json",
+				JSON.stringify({
+					version: 1,
+					seam_fit: { max_areas: 2, max_modules: 4 },
+				}),
+			);
+			const run = seamFit(dir, ["--paths", "a/x.ts", "b/x.ts", "c/x.ts"]);
+			expectUncertain(run, [{ metric: "areas", count: 3, max: 2 }]);
+			expect(run.envelope.data.thresholds).toEqual({
+				max_areas: 2,
+				max_modules: 4,
+				max_layers: 2,
+			});
+			const five = ["a/", "b/", "c/x.ts", "d/x.ts", "tests/e2e/x.spec.ts"];
+			expectUncertain(seamFit(dir, ["--paths", ...five]), [
+				{ metric: "areas", count: 4, max: 2 },
+				{ metric: "modules", count: 5, max: 4 },
+			]);
+		},
+		TIMEOUT,
+	);
+
 	it(
 		"a threshold of 0 trips on any count above 0; every check is count > max",
 		() => {
@@ -494,7 +596,7 @@ describe("odin seam-fit: layers", () => {
 				unlayered: ["docs/r.md", "notes/s.md"],
 			});
 			expectUncertain(run, [
-				{ metric: "areas", count: 4, max: 2 },
+				{ metric: "areas", count: 4, max: 3 },
 				{ metric: "layers", count: 3, max: 2 },
 			]);
 			expect(run.envelope.data.summary_line).toMatch(/, layers: 3$/);
@@ -744,6 +846,9 @@ describe("odin seam-fit: schema, help and design prose", () => {
 		TIMEOUT,
 	);
 
+	const TRIP_ONLY_ASKS =
+		"A seam-fit trip only asks whether a prep refactor slice is worth doing; it never requires splitting a cohesive slice.";
+
 	it("design SKILL.md carries the seam-fit steps verbatim, in place", () => {
 		const skill = readFileSync(
 			new URL("../skills/design/SKILL.md", import.meta.url),
@@ -764,8 +869,9 @@ describe("odin seam-fit: schema, help and design prose", () => {
 			expect.stringMatching(/^Done when the next architectural choice/),
 		]);
 		expect(skill).toContain(
-			// The pin-first sentence closes the bullet (tests/refactor-pin-prose.test.mjs).
-			`\n${step2} If the developer chooses yes, author Slice 0 as a pin-first prep refactor whose behaviors use \`Expected red: none — refactor pin\`.\n- In the normal lane (**Lanes**), when the next slice adds or changes a load-bearing mechanism`,
+			// The pin-first sentence (tests/refactor-pin-prose.test.mjs), then the
+			// trip-only-asks sentence, close the bullet.
+			`\n${step2} If the developer chooses yes, author Slice 0 as a pin-first prep refactor whose behaviors use \`Expected red: none — refactor pin\`. ${TRIP_ONLY_ASKS}\n- In the normal lane (**Lanes**), when the next slice adds or changes a load-bearing mechanism`,
 		);
 	});
 });

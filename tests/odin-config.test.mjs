@@ -41,8 +41,8 @@ const DEFAULTS = {
 	runners: [],
 	secrets: { allow: [], read_allow: [] },
 	seam_fit: {
-		max_areas: 2,
-		max_modules: 4,
+		max_areas: 3,
+		max_modules: 6,
 		max_layers: 2,
 	},
 	review: { cross: null },
@@ -505,17 +505,17 @@ describe("parseOdinConfig secrets.read_allow", () => {
 
 describe("parseOdinConfig seam_fit", () => {
 	const SEAM_EXAMPLE =
-		' — example: {"max_areas":2,"max_modules":4,"max_layers":2}';
+		' — example: {"max_areas":3,"max_modules":6,"max_layers":2}';
 	const withSeam = (seam_fit) => json({ version: 1, seam_fit });
 
-	it("each key is optional, defaults 2, 4, 2, and 0 is a valid threshold", () => {
+	it("each key is optional, defaults 3, 6, 2, and 0 is a valid threshold", () => {
 		expect(parseOdinConfig(json({ version: 1 })).seam_fit).toEqual(
 			DEFAULTS.seam_fit,
 		);
 		expect(
 			parseOdinConfig(withSeam({ max_modules: 0, max_layers: 7 })).seam_fit,
 		).toEqual({
-			max_areas: 2,
+			max_areas: 3,
 			max_modules: 0,
 			max_layers: 7,
 		});

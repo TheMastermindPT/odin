@@ -4,7 +4,8 @@
 // asks: when a `.odin/config.json` seam_fit threshold trips, the verdict is `uncertain`
 // with `data.ask` "Slice 0: prep refactor?"; otherwise `acceptable`. It never says
 // changes-required, and both are exit 0. Co-change ripple misses are listed as files
-// likely also touched, advisory only: they never trip.
+// likely also touched, advisory only: they never trip. A test path (isTestTree) counts
+// as a module but not as an area; its area is listed in `data.test_areas` instead.
 //
 //   odin seam-fit (--paths <p>... | --from <doc>) [--rev <rev>] [--layers <layers.json>]
 //
@@ -21,6 +22,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { loadOdinConfig } from "../skills/_shared/odin-config.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
+import { isTestTree } from "../skills/_shared/source-vocab.mjs";
 import { parseCall } from "./args.ts";
 import { type Command, type CommandResult, UsageError } from "./contract.ts";
 import { type GitRun, gitProblem, runGit } from "./git.ts";
@@ -166,6 +168,16 @@ const historyOf = (cwd: AbsPath, rev: string | undefined): History => {
 	return { root, rev: null, noRev, caseless };
 };
 
+/** True for a test file, folder or glob (isTestTree, which takes every isTest path): it
+    counts as a module but never as an area. */
+const isTestEntry = ({ path }: Entry): boolean => isTestTree(path);
+
+/** The areas of `entries`' non-test paths, and apart the areas of their test paths. */
+const areasSplit = (entries: readonly Entry[]) => ({
+	areas: areasOf(modulesOf(entries.filter((e) => !isTestEntry(e)))),
+	test_areas: areasOf(modulesOf(entries.filter(isTestEntry))),
+});
+
 const fileDiagnostics = (entries: readonly Entry[]): string[] =>
 	entries
 		.filter((entry) => entry.pattern)
@@ -201,10 +213,10 @@ export const seamFitCommand: Command = {
 			.filter((e) => !e.pattern && !fresh.includes(e.path))
 			.map((e) => e.path);
 		const { ripple, notes } = rippleOf(history, entries, files);
-		const modules = modulesOf(entries);
+		const { areas, test_areas } = areasSplit(entries);
 		const measured = {
-			modules,
-			areas: areasOf(modules),
+			modules: modulesOf(entries),
+			areas,
 			ripple,
 			layers: layersOf(layerMap, entries),
 		};
@@ -221,6 +233,7 @@ export const seamFitCommand: Command = {
 				paths: entries.map((e) => e.path),
 				new_paths: fresh,
 				...measured,
+				test_areas,
 				rev: history.rev,
 				thresholds,
 				tripped,

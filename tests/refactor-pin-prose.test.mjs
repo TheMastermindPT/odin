@@ -36,9 +36,9 @@ describe("the refactor-pin prose", () => {
 		);
 	});
 
-	it("design states it at the end of the Step 2 seam-fit bullet, on the same line", () => {
+	it("design states it in the Step 2 seam-fit bullet, right after the scout sentence, on the same line", () => {
 		expect(read("skills/design/SKILL.md")).toContain(
-			`into the mechanism-scout brief when the scout runs. ${DESIGN}\n`,
+			`into the mechanism-scout brief when the scout runs. ${DESIGN} `,
 		);
 	});
 
