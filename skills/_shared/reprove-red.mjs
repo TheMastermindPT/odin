@@ -88,7 +88,8 @@
 // code file under a fixture, e2e, testing or mock folder that is neither a test nor under
 // `__mocks__/`, such as `tests/fixtures/store.ts` or `e2e/pages/cart.page.ts`), which
 // keeps its base version, added, changed or deleted, and is named in the same
-// `diagnostic: not overlaid:` line as Python's support code.
+// `diagnostic: not overlaid:` line as Python's support code. So is any other JS/TS helper
+// under a test tree outside a `src` folder (isJsTestHelper, odin#6: `tests/helpers.ts`).
 // A call that names tests (S3 report, issue draft 20261123-174308-8fd52ed1) keeps its
 // own log and report, named with a short hash of the named tests; in a Python run its
 // `{tests}` is only the named tests' pytest node ids. When the run is red while a named
@@ -178,6 +179,7 @@ import {
 	extOf,
 	isFixture,
 	isJsSupportCode,
+	isJsTestHelper,
 	isManifest,
 	isPythonSupportCode,
 	isPythonTest,
@@ -334,13 +336,14 @@ const NOT_OVERLAID = "(not a test file: support code runs at its base version)";
 const notOverlaid = (path) =>
 	`diagnostic: not overlaid: ${path} ${NOT_OVERLAID}`;
 
-/** A run's copy outside a Python run: its tests and fixtures, but its JS support code
-    (isJsSupportCode), which keeps its base version whether the slice adds, changes or
-    deletes it, each named (W3a S1). */
+/** A run's copy outside a Python run: its tests and fixtures, but its JS test helpers
+    (isJsTestHelper: JS support code, W3a S1, or a helper such as `tests/helpers.ts`,
+    odin#6), which keep their base version whether the slice adds, changes or deletes
+    them, each named. */
 const jsCopyPlan = (changes, { tests, fixtures }, dependencies) => {
 	const overlaid = fixtures.filter((path) => !isJsSupportCode(path));
 	const support = changes
-		.filter(({ path }) => isJsSupportCode(path))
+		.filter(({ path }) => isJsTestHelper(path))
 		.map(({ path }) => path)
 		.sort();
 	return {

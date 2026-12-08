@@ -8,6 +8,8 @@ export declare const isTestTree: (path: string) => boolean;
 export declare const extOf: (path: string) => string;
 /** The JS/TS code extensions, in a module resolver's order. */
 export declare const JS_CODE_EXTS: readonly string[];
+/** JS support code, or a JS/TS helper under a test tree outside `src/` (odin#6). */
+export declare const isJsTestHelper: (path: string) => boolean;
 export declare const isPythonTest: (path: string) => boolean;
 export declare const isFixtureOrMock: (path: string) => boolean;
 export declare const isToolHome: (path: string) => boolean;

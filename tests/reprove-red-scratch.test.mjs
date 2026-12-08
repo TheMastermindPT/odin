@@ -421,7 +421,7 @@ describe("Python scratch copy and import guard (S2-scratch-copy)", () => {
 	);
 
 	it(
-		"B14: a run that is not a Python run keeps today's copy and header",
+		"B14: a run that is not a Python run keeps today's copy and names the helper it leaves at its base version",
 		() => {
 			const KEPT = [
 				"tests/helpers.mjs",
@@ -442,7 +442,13 @@ describe("Python scratch copy and import guard (S2-scratch-copy)", () => {
 			const slice = commitAll(repo, "slice");
 			const run = recRun(repo, slice, { runner: ["--code", "1"] });
 			expect.soft(run.status).toBe(0);
-			expect.soft(headerBody(run.lines)).toEqual(["test: tests/a.test.mjs"]);
+			// A changed JS helper keeps its base version and is named (odin#6).
+			expect
+				.soft(headerBody(run.lines))
+				.toEqual([
+					"test: tests/a.test.mjs",
+					"diagnostic: not overlaid: tests/helpers.mjs (not a test file: support code runs at its base version)",
+				]);
 			const files = run.seen?.files ?? {};
 			for (const path of KEPT) expect.soft(files[path], path).toBe(base(path));
 			expect.soft(lastLine(run.lines)).toBe("result: red");

@@ -23,6 +23,7 @@ import {
 	isFixtureOrMock,
 	isGenerated,
 	isJsSupportCode,
+	isJsTestHelper,
 	isLaneConfig,
 	isLockfile,
 	isManifest,
@@ -718,6 +719,32 @@ describe("Python scratch-copy vocabulary (S2-scratch-copy)", () => {
 		// Python keeps its own rule: a .py support file is Python's, never JS's.
 		expect.soft(isJsSupportCode("tests/fixtures/store.py")).toBe(false);
 		expect.soft(isPythonSupportCode("tests/fixtures/store.ts")).toBe(false);
+	});
+
+	it("isJsTestHelper takes JS support code and a JS/TS helper under a test tree outside src/", () => {
+		const HELPERS = [
+			"tests/helpers.ts",
+			"test/utils.js",
+			"spec/support/login.mjs",
+			"web/tests/setup.tsx",
+			"users.fixture.ts",
+			"tests/fixtures/store.ts",
+			"e2e/pages/cart.page.ts",
+			"src/mocks/server.ts",
+		];
+		const NOT_HELPERS = [
+			"tests/cart.test.ts",
+			"e2e/cart.spec.ts",
+			"tests/__mocks__/api.ts",
+			"__mocks__/fs.js",
+			"src/demo/tests/helpers.ts",
+			"src/cart.ts",
+			"tests/helpers.py",
+			"tests/data.json",
+			"lib/helpers.ts",
+		];
+		expect.soft(mismatches(isJsTestHelper, HELPERS, true)).toEqual([]);
+		expect.soft(mismatches(isJsTestHelper, NOT_HELPERS, false)).toEqual([]);
 	});
 });
 
