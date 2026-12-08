@@ -56,14 +56,15 @@ const VITEST = [
 	"{tests}",
 ];
 
-/** `odin reprove-red` on the slice with the real Vitest, naming `tests`: its exit code
-    and envelope. */
-const reprove = ({ repo, candidate }, tests, { folder } = {}) => {
+/** `odin reprove-red` on the slice with the real Vitest, naming `tests` and overlaying
+    `support` (odin#6): its exit code and envelope. */
+const reprove = ({ repo, candidate }, tests, { folder, support = [] } = {}) => {
 	const res = odinIn(repo.dir, [
 		"reprove-red",
 		"--commit",
 		candidate,
 		...tests.flatMap((id) => ["--test", id]),
+		...support.flatMap((path) => ["--support", path]),
 		...(folder ? ["--in", folder] : []),
 		"--link",
 		"node_modules",
@@ -652,6 +653,47 @@ describe("W3a S1: JS support code runs at its base version; wiring and data are 
 			expect
 				.soft(envelope.data?.load_errors?.[0])
 				.toMatch(/\(the slice adds tests\/fixtures\/store\.ts\)$/);
+			expect.soft(envelope.verdict).toBe("acceptable");
+		},
+		ZOO_TIMEOUT,
+	);
+
+	it(
+		"odin#6: an added tests/helpers.ts is failed-import without --support; with it the spec fails on the behavior",
+		() => {
+			const HELPER = "tests/helpers.ts";
+			const app = jsSlice({
+				base: { "src/cart.ts": "export const cart = 1;\n" },
+				slice: {
+					"src/cart.ts": "export const cart = 2;\n",
+					[HELPER]: "export const expected = 2;\n",
+					[CART_TEST]: testFile(
+						[
+							'import { cart } from "../src/cart";',
+							'import { expected } from "./helpers";',
+						],
+						CART_TITLE,
+						"expect(cart).toBe(expected);",
+					),
+				},
+			});
+			const without = reprove(app, [CART_ID]).envelope;
+			expect
+				.soft(without.diagnostics, JSON.stringify(without))
+				.toContain(NOT_OVERLAID(HELPER));
+			expect.soft(without.data?.tests?.[0]?.bucket).toBe("failed-import");
+
+			const { envelope } = reprove(app, [CART_ID], { support: [HELPER] });
+			expect
+				.soft(envelope.data?.tests?.[0]?.bucket, JSON.stringify(envelope))
+				.toBe("failed");
+			expect.soft(envelope.data?.outcome).toBe("red");
+			expect.soft(envelope.data?.support_overlaid).toEqual([HELPER]);
+			expect
+				.soft(
+					envelope.diagnostics.filter((line) => line.includes("not overlaid")),
+				)
+				.toEqual([]);
 			expect.soft(envelope.verdict).toBe("acceptable");
 		},
 		ZOO_TIMEOUT,
