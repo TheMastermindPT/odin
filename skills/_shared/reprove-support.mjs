@@ -44,23 +44,29 @@ const refusedKind = ({ submodule, symlink, status }) => {
 	return undefined;
 };
 
-/** One `--support` path from the top folder, checked: inside the repository, changed by
-    the commit as a plain file, and support code of the run's language. */
-const checkSupport = (path, { changes, place, python }) => {
-	const at = fromTop(path, place);
-	if (at === undefined)
-		throw new Error(`--support ${path}: path leaves the repository`);
-	const change = changes.find((c) => c.path === at);
+/** Why the `--support` value `path` (`at` from the top folder, undefined when it leaves
+    the repository; `change`, the commit's change of it, if any) cannot be overlaid, or
+    undefined when it can: it must be a plain file the commit changed, and support code of
+    the run's language. */
+const refusal = (path, { at, change, python }) => {
+	if (at === undefined) return `--support ${path}: path leaves the repository`;
 	if (change === undefined)
-		throw new Error(`--support ${path}: not changed by the commit`);
+		return `--support ${path}: not changed by the commit`;
 	const kind = refusedKind(change);
 	if (kind !== undefined)
-		throw new Error(`--support ${path}: cannot overlay a ${kind} entry`);
+		return `--support ${path}: cannot overlay a ${kind} entry`;
 	const isSupport = python ? isPythonSupportCode : isJsTestHelper;
-	if (!isSupport(at))
-		throw new Error(
-			`--support ${path}: not support code for this run (only changed test-support files can be overlaid)`,
-		);
+	if (isSupport(at)) return undefined;
+	return `--support ${path}: not support code for this run (only changed test-support files can be overlaid)`;
+};
+
+/** One `--support` path from the top folder; a path refusal names throws. */
+const checkSupport = (path, { changes, place, python }) => {
+	const at = fromTop(path, place);
+	const change =
+		at === undefined ? undefined : changes.find((c) => c.path === at);
+	const why = refusal(path, { at, change, python });
+	if (why !== undefined) throw new Error(why);
 	return at;
 };
 
