@@ -185,8 +185,14 @@ const fileDiagnostics = (entries: readonly Entry[]): string[] =>
 		.filter((entry) => entry.pattern)
 		.map(
 			(entry) =>
-				`${entry.path}: a folder or glob: counted for modules and areas, with no co-change history`,
+				`${entry.path}: a folder or glob: counted for modules, and for areas unless it is a test path, with no co-change history`,
 		);
+
+/** The note naming the test paths left out of the areas; none when there are none. */
+const testPathNotes = (testPaths: readonly string[]): string[] =>
+	testPaths.length > 0
+		? [`test paths not counted as areas: ${testPaths.join(", ")}`]
+		: [];
 
 export const seamFitCommand: Command = {
 	name: "seam-fit",
@@ -242,7 +248,11 @@ export const seamFitCommand: Command = {
 				...ask,
 				summary_line,
 			},
-			diagnostics: [...fileDiagnostics(entries), ...notes],
+			diagnostics: [
+				...fileDiagnostics(entries),
+				...testPathNotes(test_paths),
+				...notes,
+			],
 		};
 	},
 };

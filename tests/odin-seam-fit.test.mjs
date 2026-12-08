@@ -417,9 +417,11 @@ describe("odin seam-fit: spread metrics and the verdict", () => {
 				status: "unknown",
 				why: "no tracked files with history",
 			});
-			const notes = run.envelope.diagnostics.join("\n");
-			expect(notes).toMatch(/src\/a\/: a folder or glob/);
-			expect(notes).toMatch(/lib\/b\/\*\.ts: a folder or glob/);
+			const notes = run.envelope.diagnostics;
+			const folderNote = (path) =>
+				`${path}: a folder or glob: counted for modules, and for areas unless it is a test path, with no co-change history`;
+			expect(notes).toContain(folderNote("src/a/"));
+			expect(notes).toContain(folderNote("lib/b/*.ts"));
 		},
 		TIMEOUT,
 	);
@@ -439,6 +441,9 @@ describe("odin seam-fit: test paths leave the area count", () => {
 			expectAcceptable(run);
 			expect(run.envelope.data.areas).toEqual(["backend/api", "frontend/src"]);
 			expect(run.envelope.data.test_paths).toEqual(["tests/e2e/z.spec.ts"]);
+			expect(run.envelope.diagnostics).toContain(
+				"test paths not counted as areas: tests/e2e/z.spec.ts",
+			);
 			expect(run.envelope.data.modules).toEqual([
 				"backend/api",
 				"frontend/src",
@@ -481,6 +486,9 @@ describe("odin seam-fit: test paths leave the area count", () => {
 				"tests/e2e/**",
 				"tests/e2e/login.spec.ts",
 			]);
+			expect(run.envelope.diagnostics).toContain(
+				"test paths not counted as areas: src/foo.test.ts, tests/e2e/, tests/e2e/**, tests/e2e/login.spec.ts",
+			);
 			expect(run.envelope.data.modules).toEqual(["lib", "src", "tests/e2e"]);
 			const six = ["a/x.ts", "b/x.ts", "c/x.ts", "d/x.ts", "e/x.ts", "f/x.ts"];
 			const wide = seamFit(dir, ["--paths", ...six, ...tests.slice(2)]);
@@ -546,10 +554,13 @@ describe("odin seam-fit: test paths leave the area count", () => {
 	);
 
 	it(
-		"a set with no test path reports test_paths empty",
+		"a set with no test path reports test_paths empty, with no test-paths diagnostic",
 		() => {
 			const run = seamFit(repo(), ["--paths", "src/a.ts", "lib/b.ts"]);
 			expect(run.envelope.data.test_paths).toEqual([]);
+			expect(run.envelope.diagnostics.join("\n")).not.toMatch(
+				/test paths not counted as areas/,
+			);
 			expect(run.envelope.data.areas).toEqual(["lib", "src"]);
 		},
 		TIMEOUT,
