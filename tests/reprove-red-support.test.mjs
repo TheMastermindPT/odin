@@ -193,8 +193,21 @@ describe("a named support file is overlaid; every other one keeps its base versi
 	);
 });
 
-/** A slice changing a Python test, its code under test, a helper and the entries `extra`
-    stages (`(repo) => void`, run once the rest is staged). */
+/** Support-shaped files inside a `src` folder, production code and a JS helper, each
+    changed by the refusal slice. */
+const SLICE_EXTRAS = [
+	"src/demo/testing/utils.py",
+	"src/demo/fixtures/store.py",
+	"src/mocks/server.ts",
+	"src/testing/clock.ts",
+	"packages/app/src/testing/clock.ts",
+	"src/cart.ts",
+	"src/demo/tests/helpers.ts",
+	"tests/helpers.ts",
+];
+
+/** A slice changing a Python test, its code under test, a helper, SLICE_EXTRAS and the
+    entries `extra` stages (`(repo) => void`, run once the rest is staged). */
 const refusalRepo = (extra = () => {}) => {
 	const repo = newRepo();
 	put(repo, "rec.mjs", RECORDER);
@@ -213,6 +226,7 @@ const refusalRepo = (extra = () => {}) => {
 		"tests/test_mod.py",
 		"src/pkg/mod.py",
 		"src/demo/test/utils.py",
+		...SLICE_EXTRAS,
 	]) {
 		put(repo, path, changed(path));
 	}
@@ -313,6 +327,60 @@ describe("a --support path that is not a changed support file of the run is a br
 			jsOnly,
 			"--support tests/helpers.py: not support code for this run (only changed test-support files can be overlaid)",
 		],
+		[
+			"support code in a src testing folder, in a Python run",
+			"src/demo/testing/utils.py",
+			undefined,
+			"--support src/demo/testing/utils.py: not support code for this run (only changed test-support files can be overlaid)",
+		],
+		[
+			"support code in a src fixtures folder, in a Python run",
+			"src/demo/fixtures/store.py",
+			undefined,
+			"--support src/demo/fixtures/store.py: not support code for this run (only changed test-support files can be overlaid)",
+		],
+		[
+			"a JS helper in a src mocks folder, in a JS run",
+			"src/mocks/server.ts",
+			jsOnly,
+			"--support src/mocks/server.ts: not support code for this run (only changed test-support files can be overlaid)",
+		],
+		[
+			"a JS helper in a src testing folder, in a JS run",
+			"src/testing/clock.ts",
+			jsOnly,
+			"--support src/testing/clock.ts: not support code for this run (only changed test-support files can be overlaid)",
+		],
+		[
+			"a JS helper in a nested src testing folder, in a JS run",
+			"packages/app/src/testing/clock.ts",
+			jsOnly,
+			"--support packages/app/src/testing/clock.ts: not support code for this run (only changed test-support files can be overlaid)",
+		],
+		[
+			"production code under src/, in a JS run",
+			"src/cart.ts",
+			jsOnly,
+			"--support src/cart.ts: not support code for this run (only changed test-support files can be overlaid)",
+		],
+		[
+			"a test file, in a JS run",
+			"tests/a.test.ts",
+			jsOnly,
+			"--support tests/a.test.ts: not support code for this run (only changed test-support files can be overlaid)",
+		],
+		[
+			"a JS helper in a test folder under src/, in a JS run",
+			"src/demo/tests/helpers.ts",
+			jsOnly,
+			"--support src/demo/tests/helpers.ts: not support code for this run (only changed test-support files can be overlaid)",
+		],
+		[
+			"a JS helper in a Python run",
+			"tests/helpers.ts",
+			undefined,
+			"--support tests/helpers.ts: not support code for this run (only changed test-support files can be overlaid)",
+		],
 	])(
 		"%s",
 		(_, path, extra, message) => {
@@ -321,6 +389,17 @@ describe("a --support path that is not a changed support file of the run is a br
 			expect.soft(run.status).toBe(2);
 			expect.soft(run.stdout).toBe("");
 			expect.soft(run.stderr).toBe(`reprove-red: broken: ${message}\n`);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"an absolute path inside the repository is taken from the top folder",
+		() => {
+			const s = refusalRepo();
+			const run = recRun(s, supports(join(s.repo, "tests/helpers.py")));
+			expect.soft(run.stderr).toBe("");
+			expect.soft(run.lines).toContain("support: tests/helpers.py");
 		},
 		TEST_TIMEOUT,
 	);
