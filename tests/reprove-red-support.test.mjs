@@ -496,7 +496,7 @@ describe("odin reprove-red records the overlay in data.support_overlaid", () => 
 	);
 
 	it(
-		"a --repeat run and a refactor pin carry it too",
+		"a --repeat run and an --expect green run carry it too",
 		() => {
 			const { files, slice } = changedFrom(["tests/helpers.ts"]);
 			const s = sliceRepo(files, {
