@@ -381,9 +381,17 @@ describe("odin packet sections", () => {
 	);
 
 	const ARCH_LINE = "`src/cart.ts` owns the capacity rule.";
-	/** INTENT with `pad` bytes of text added to its Architecture section. */
+	// 2 bytes but 1 character each, so a size taken as a string length is caught.
+	const WIDE = "é".repeat(100);
+	/** INTENT with WIDE and `pad` more bytes added to its Architecture section. */
 	const paddedIntent = (pad: number) =>
-		INTENT.replace(ARCH_LINE, `${ARCH_LINE}\n\n${"y".repeat(pad)}`);
+		INTENT.replace(ARCH_LINE, `${ARCH_LINE}\n\n${WIDE}${"y".repeat(pad)}`);
+	/** The excerpt section 3 of `rendered` shows. */
+	const shownExcerpt = (rendered: string) => {
+		const start = rendered.indexOf("## 3. Intent excerpt\n\n") + 22;
+		const end = rendered.indexOf("\n## 4. ", start);
+		return rendered.slice(start, end).replace(/\n+$/, "");
+	};
 	const LIMIT = 24 * 1024;
 	const overNote = (excerpt: number) =>
 		`intent.md excerpt is ${excerpt} bytes, over 24 KB: keep the intent and architecture sections short`;
@@ -397,12 +405,12 @@ describe("odin packet sections", () => {
 	};
 
 	it(
-		"a 20 KB Developer Context in intent.md gives no size warning: only the rendered excerpt is measured",
+		"a Developer Context that takes intent.md over 24 KB gives no size warning: only the rendered excerpt is measured",
 		() => {
-			const answers = "- the developer answered a question here\n".repeat(512);
+			const answers = "- the developer answered a question here\n".repeat(700);
 			const r = repo({ intent: `${INTENT}${answers}` });
 			const { env, intent } = buildIntent(r);
-			expect(intent.bytes).toBeGreaterThan(20 * 1024);
+			expect(intent.bytes).toBeGreaterThan(LIMIT);
 			expect(intent.excerpt_bytes).toBeLessThan(1024);
 			expect(env.diagnostics.join("\n")).not.toMatch(
 				/intent\.md (excerpt )?is \d+ bytes/,
@@ -418,10 +426,8 @@ describe("odin packet sections", () => {
 		() => {
 			const r = repo({ intent: paddedIntent(1000) });
 			const { env, intent } = buildIntent(r);
-			const rendered = env.data.rendered as string;
-			const start = rendered.indexOf("## 3. Intent excerpt\n\n") + 22;
-			const end = rendered.indexOf("\n## 4. ", start);
-			const shown = rendered.slice(start, end).replace(/\n+$/, "");
+			const shown = shownExcerpt(env.data.rendered as string);
+			expect(shown).toContain(WIDE);
 			expect(intent.excerpt_bytes).toBe(Buffer.byteLength(shown));
 			expect(intent.bytes).toBe(Buffer.byteLength(paddedIntent(1000)));
 		},
@@ -435,6 +441,7 @@ describe("odin packet sections", () => {
 			const pad = 1000 + LIMIT - probe.excerpt_bytes;
 			const at = buildIntent(repo({ intent: paddedIntent(pad) }));
 			expect(at.intent.excerpt_bytes).toBe(LIMIT);
+			expect(Buffer.byteLength(shownExcerpt(at.env.data.rendered))).toBe(LIMIT);
 			expect(at.env.diagnostics.join("\n")).not.toMatch(/intent\.md excerpt/);
 			expect(at.env.data.rendered).not.toContain("Note: this intent.md");
 
