@@ -130,7 +130,10 @@ const DATA_SCHEMA = schema.object(
 		sections: schema.object({
 			identity: status(),
 			contract: status({ behaviors: LIST, tdd_exempt: schema.integer() }),
-			intent: status({ bytes: schema.oneOf(schema.integer(), schema.null()) }),
+			intent: status({
+				bytes: schema.oneOf(schema.integer(), schema.null()),
+				excerpt_bytes: schema.oneOf(schema.integer(), schema.null()),
+			}),
 			guardrails: status({
 				write_set: LIST,
 				out_of_scope: LIST,

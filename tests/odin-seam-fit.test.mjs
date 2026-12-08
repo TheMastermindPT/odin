@@ -152,7 +152,7 @@ describe("odin seam-fit: spread metrics and the verdict", () => {
 	);
 
 	it(
-		"4 areas trip max_areas (2): uncertain with the ask; 4 modules do not trip max_modules (4)",
+		"4 areas trip max_areas (3): uncertain with the ask; 4 modules do not trip max_modules (6)",
 		() => {
 			const dir = repo();
 			const run = seamFit(dir, [
@@ -162,7 +162,7 @@ describe("odin seam-fit: spread metrics and the verdict", () => {
 				"c/x.ts",
 				"d/x.ts",
 			]);
-			expectUncertain(run, [{ metric: "areas", count: 4, max: 2 }]);
+			expectUncertain(run, [{ metric: "areas", count: 4, max: 3 }]);
 		},
 		TIMEOUT,
 	);
@@ -303,8 +303,8 @@ describe("odin seam-fit: spread metrics and the verdict", () => {
 				);
 				expect(run.envelope.diagnostics.join("\n")).toMatch(/ripple unknown/);
 			}
-			const wide = seamFit(tempDir(), ["--paths", "a/x", "b/x", "c/x"]);
-			expectUncertain(wide, [{ metric: "areas", count: 3, max: 2 }]);
+			const wide = seamFit(tempDir(), ["--paths", "a/x", "b/x", "c/x", "d/x"]);
+			expectUncertain(wide, [{ metric: "areas", count: 4, max: 3 }]);
 		},
 		TIMEOUT,
 	);
@@ -417,15 +417,185 @@ describe("odin seam-fit: spread metrics and the verdict", () => {
 				status: "unknown",
 				why: "no tracked files with history",
 			});
-			const notes = run.envelope.diagnostics.join("\n");
-			expect(notes).toMatch(/src\/a\/: a folder or glob/);
-			expect(notes).toMatch(/lib\/b\/\*\.ts: a folder or glob/);
+			const notes = run.envelope.diagnostics;
+			const folderNote = (path) =>
+				`${path}: a folder or glob: counted for modules, and for areas unless it is a test path, with no co-change history`;
+			expect(notes).toContain(folderNote("src/a/"));
+			expect(notes).toContain(folderNote("lib/b/*.ts"));
+		},
+		TIMEOUT,
+	);
+});
+
+describe("odin seam-fit: test paths leave the area count", () => {
+	it(
+		"backend, frontend and an e2e spec are 2 areas, not 3: no trip, the spec in test_paths",
+		() => {
+			const dir = repo();
+			const run = seamFit(dir, [
+				"--paths",
+				"backend/api/x.ts",
+				"frontend/src/y.tsx",
+				"tests/e2e/z.spec.ts",
+			]);
+			expectAcceptable(run);
+			expect(run.envelope.data.areas).toEqual(["backend/api", "frontend/src"]);
+			expect(run.envelope.data.test_paths).toEqual(["tests/e2e/z.spec.ts"]);
+			expect(run.envelope.diagnostics).toContain(
+				"test paths not counted as areas: tests/e2e/z.spec.ts",
+			);
+			expect(run.envelope.data.modules).toEqual([
+				"backend/api",
+				"frontend/src",
+				"tests/e2e",
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a flat src/ plus tests/ counts 1 area and reports tests/ in test_paths",
+		() => {
+			const run = seamFit(repo(), ["--paths", "src/", "tests/"]);
+			expectAcceptable(run);
+			expect(run.envelope.data.areas).toEqual(["src"]);
+			expect(run.envelope.data.test_paths).toEqual(["tests/"]);
+			expect(run.envelope.data.modules).toEqual(["src", "tests"]);
+			expect(run.envelope.data.summary_line).toMatch(
+				/^seam-fit: 1 areas, 2 modules,/,
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"test folders, globs and files are each classified as tests; tests still count as modules",
+		() => {
+			const dir = repo();
+			const tests = [
+				"tests/e2e/",
+				"tests/e2e/**",
+				"tests/e2e/login.spec.ts",
+				"src/foo.test.ts",
+			];
+			const run = seamFit(dir, ["--paths", "lib/a.ts", ...tests]);
+			expect(run.envelope.data.areas).toEqual(["lib"]);
+			expect(run.envelope.data.test_paths).toEqual([
+				"src/foo.test.ts",
+				"tests/e2e/",
+				"tests/e2e/**",
+				"tests/e2e/login.spec.ts",
+			]);
+			expect(run.envelope.diagnostics).toContain(
+				"test paths not counted as areas: src/foo.test.ts, tests/e2e/, tests/e2e/**, tests/e2e/login.spec.ts",
+			);
+			expect(run.envelope.data.modules).toEqual(["lib", "src", "tests/e2e"]);
+			const six = ["a/x.ts", "b/x.ts", "c/x.ts", "d/x.ts", "e/x.ts", "f/x.ts"];
+			const wide = seamFit(dir, ["--paths", ...six, ...tests.slice(2)]);
+			expect(wide.envelope.data.test_paths).toEqual([
+				"src/foo.test.ts",
+				"tests/e2e/login.spec.ts",
+			]);
+			expectUncertain(wide, [
+				{ metric: "areas", count: 6, max: 3 },
+				{ metric: "modules", count: 8, max: 6 },
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a test beside its source leaves the source's area counted",
+		() => {
+			const run = seamFit(repo(), [
+				"--paths",
+				"src/cart.ts",
+				"src/cart.test.ts",
+				"lib/a.ts",
+			]);
+			expectAcceptable(run);
+			expect(run.envelope.data.areas).toEqual(["lib", "src"]);
+			expect(run.envelope.data.test_paths).toEqual(["src/cart.test.ts"]);
+			expect(run.envelope.data.modules).toEqual(["lib", "src"]);
+		},
+		TIMEOUT,
+	);
+
+	// One row per isTestTree branch (source-vocab.mjs): [test path, its module].
+	it.each([
+		["src/foo.test.ts", "src"], // a .test. or .spec. file
+		["web/__tests__/a.ts", "web/__tests__"], // a __tests__ tree
+		["pkg/store_test.go", "pkg"], // a _test file (Go, Python, Ruby, Elixir)
+		["app/test_models.py", "app"], // a Python test_ file
+		["svc/UserTest.java", "svc"], // a JVM, C#, Swift or PHP Test file
+		["models/user_spec.rb", "models"], // a Ruby _spec file
+		["src/test/java/A.java", "src/test/java"], // the Maven/Gradle test tree
+		["fixtures/y.json", "fixtures"], // a fixtures folder
+		["__mocks__/m.ts", "__mocks__"], // a mocks folder
+		["e2e/x.ts", "e2e"], // an e2e folder
+		["testing/helpers.ts", "testing"], // a testing folder
+		["tests/helpers.ts", "tests"], // a tests folder, no test name
+		["spec/z.rb", "spec"], // a spec folder
+		["test/", "test"], // a test folder entry
+		["data/user.fixture.ts", "data"], // a fixture-named file
+	])(
+		"%s is a test path: out of the areas, in test_paths, still a module",
+		(path, module) => {
+			const dir = repo();
+			const run = seamFit(dir, ["--paths", "lib/a.ts", path]);
+			expectAcceptable(run);
+			expect(run.envelope.data.areas).toEqual(["lib"]);
+			expect(run.envelope.data.test_paths).toEqual([path]);
+			expect(run.envelope.data.modules).toEqual(["lib", module].sort());
+			const schema = runOdin(["seam-fit", "--schema"], dir).json();
+			expect(validate(run.envelope, schema)).toEqual([]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a set with no test path reports test_paths empty, with no test-paths diagnostic",
+		() => {
+			const run = seamFit(repo(), ["--paths", "src/a.ts", "lib/b.ts"]);
+			expect(run.envelope.data.test_paths).toEqual([]);
+			expect(run.envelope.diagnostics.join("\n")).not.toMatch(
+				/test paths not counted as areas/,
+			);
+			expect(run.envelope.data.areas).toEqual(["lib", "src"]);
 		},
 		TIMEOUT,
 	);
 });
 
 describe("odin seam-fit: thresholds from .odin/config.json", () => {
+	it(
+		"a .odin/config.json override trips as before, at the configured max",
+		() => {
+			const dir = repo();
+			put(
+				dir,
+				".odin/config.json",
+				JSON.stringify({
+					version: 1,
+					seam_fit: { max_areas: 2, max_modules: 4 },
+				}),
+			);
+			const run = seamFit(dir, ["--paths", "a/x.ts", "b/x.ts", "c/x.ts"]);
+			expectUncertain(run, [{ metric: "areas", count: 3, max: 2 }]);
+			expect(run.envelope.data.thresholds).toEqual({
+				max_areas: 2,
+				max_modules: 4,
+				max_layers: 2,
+			});
+			const five = ["a/", "b/", "c/x.ts", "d/x.ts", "tests/e2e/x.spec.ts"];
+			expectUncertain(seamFit(dir, ["--paths", ...five]), [
+				{ metric: "areas", count: 4, max: 2 },
+				{ metric: "modules", count: 5, max: 4 },
+			]);
+		},
+		TIMEOUT,
+	);
+
 	it(
 		"a threshold of 0 trips on any count above 0; every check is count > max",
 		() => {
@@ -494,7 +664,7 @@ describe("odin seam-fit: layers", () => {
 				unlayered: ["docs/r.md", "notes/s.md"],
 			});
 			expectUncertain(run, [
-				{ metric: "areas", count: 4, max: 2 },
+				{ metric: "areas", count: 4, max: 3 },
 				{ metric: "layers", count: 3, max: 2 },
 			]);
 			expect(run.envelope.data.summary_line).toMatch(/, layers: 3$/);
@@ -744,6 +914,9 @@ describe("odin seam-fit: schema, help and design prose", () => {
 		TIMEOUT,
 	);
 
+	const TRIP_ONLY_ASKS =
+		"A seam-fit trip only asks whether a prep refactor slice is worth doing; it never requires splitting a cohesive slice.";
+
 	it("design SKILL.md carries the seam-fit steps verbatim, in place", () => {
 		const skill = readFileSync(
 			new URL("../skills/design/SKILL.md", import.meta.url),
@@ -764,8 +937,9 @@ describe("odin seam-fit: schema, help and design prose", () => {
 			expect.stringMatching(/^Done when the next architectural choice/),
 		]);
 		expect(skill).toContain(
-			// The pin-first sentence closes the bullet (tests/refactor-pin-prose.test.mjs).
-			`\n${step2} If the developer chooses yes, author Slice 0 as a pin-first prep refactor whose behaviors use \`Expected red: none — refactor pin\`.\n- In the normal lane (**Lanes**), when the next slice adds or changes a load-bearing mechanism`,
+			// The pin-first sentence (tests/refactor-pin-prose.test.mjs), then the
+			// trip-only-asks sentence, close the bullet.
+			`\n${step2} If the developer chooses yes, author Slice 0 as a pin-first prep refactor whose behaviors use \`Expected red: none — refactor pin\`. ${TRIP_ONLY_ASKS}\n- In the normal lane (**Lanes**), when the next slice adds or changes a load-bearing mechanism`,
 		);
 	});
 });

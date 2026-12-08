@@ -29,7 +29,7 @@
 //
 // `seam_fit` holds the spread thresholds `odin seam-fit` asks "Slice 0: prep refactor?"
 // at: `{ max_areas, max_modules, max_layers }`, each an optional non-negative integer
-// (defaults 2, 4, 2), each check `count > max`. Co-change ripple has no threshold: it
+// (defaults 3, 6, 2), each check `count > max`. Co-change ripple has no threshold: it
 // is advisory and never trips.
 //
 // `review.cross` turns on the headless model of `odin cross run`: `{ driver, model?,
@@ -273,8 +273,8 @@ const secretsOf = (secrets) => {
 // `seam_fit`: the spread thresholds `odin seam-fit` asks at (each `count > max`), every
 // key optional with its default.
 const SEAM_FIT_DEFAULTS = {
-	max_areas: 2,
-	max_modules: 4,
+	max_areas: 3,
+	max_modules: 6,
 	max_layers: 2,
 };
 export const SEAM_FIT_KEYS = Object.keys(SEAM_FIT_DEFAULTS);

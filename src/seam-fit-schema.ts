@@ -56,6 +56,7 @@ const PROPERTIES = {
 	new_paths: strings,
 	modules: strings,
 	areas: strings,
+	test_paths: strings,
 	rev: schema.oneOf(schema.string(), schema.null()),
 	ripple: RIPPLE,
 	layers: LAYERS,

@@ -4,7 +4,8 @@
 // asks: when a `.odin/config.json` seam_fit threshold trips, the verdict is `uncertain`
 // with `data.ask` "Slice 0: prep refactor?"; otherwise `acceptable`. It never says
 // changes-required, and both are exit 0. Co-change ripple misses are listed as files
-// likely also touched, advisory only: they never trip.
+// likely also touched, advisory only: they never trip. A test path (isTestTree) counts
+// as a module but not as an area; the path itself is listed in `data.test_paths`.
 //
 //   odin seam-fit (--paths <p>... | --from <doc>) [--rev <rev>] [--layers <layers.json>]
 //
@@ -21,6 +22,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { loadOdinConfig } from "../skills/_shared/odin-config.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
+import { isTestTree } from "../skills/_shared/source-vocab.mjs";
 import { parseCall } from "./args.ts";
 import { type Command, type CommandResult, UsageError } from "./contract.ts";
 import { type GitRun, gitProblem, runGit } from "./git.ts";
@@ -166,13 +168,31 @@ const historyOf = (cwd: AbsPath, rev: string | undefined): History => {
 	return { root, rev: null, noRev, caseless };
 };
 
+/** True for a test file, folder or glob (isTestTree, which takes every isTest path): it
+    counts as a module but never as an area. */
+const isTestEntry = ({ path }: Entry): boolean => isTestTree(path);
+
+/** The areas of `entries`' non-test paths, and apart their test paths, sorted. */
+const areasSplit = (entries: readonly Entry[]) => ({
+	areas: areasOf(modulesOf(entries.filter((e) => !isTestEntry(e)))),
+	test_paths: [
+		...new Set(entries.filter(isTestEntry).map((e) => e.path)),
+	].sort(),
+});
+
 const fileDiagnostics = (entries: readonly Entry[]): string[] =>
 	entries
 		.filter((entry) => entry.pattern)
 		.map(
 			(entry) =>
-				`${entry.path}: a folder or glob: counted for modules and areas, with no co-change history`,
+				`${entry.path}: a folder or glob: counted for modules, and for areas unless it is a test path, with no co-change history`,
 		);
+
+/** The note naming the test paths left out of the areas; none when there are none. */
+const testPathNotes = (testPaths: readonly string[]): string[] =>
+	testPaths.length > 0
+		? [`test paths not counted as areas: ${testPaths.join(", ")}`]
+		: [];
 
 export const seamFitCommand: Command = {
 	name: "seam-fit",
@@ -201,10 +221,10 @@ export const seamFitCommand: Command = {
 			.filter((e) => !e.pattern && !fresh.includes(e.path))
 			.map((e) => e.path);
 		const { ripple, notes } = rippleOf(history, entries, files);
-		const modules = modulesOf(entries);
+		const { areas, test_paths } = areasSplit(entries);
 		const measured = {
-			modules,
-			areas: areasOf(modules),
+			modules: modulesOf(entries),
+			areas,
 			ripple,
 			layers: layersOf(layerMap, entries),
 		};
@@ -221,13 +241,18 @@ export const seamFitCommand: Command = {
 				paths: entries.map((e) => e.path),
 				new_paths: fresh,
 				...measured,
+				test_paths,
 				rev: history.rev,
 				thresholds,
 				tripped,
 				...ask,
 				summary_line,
 			},
-			diagnostics: [...fileDiagnostics(entries), ...notes],
+			diagnostics: [
+				...fileDiagnostics(entries),
+				...testPathNotes(test_paths),
+				...notes,
+			],
 		};
 	},
 };

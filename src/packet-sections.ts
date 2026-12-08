@@ -41,7 +41,9 @@ import type {
 	RepoPath,
 } from "./packet-types.ts";
 
-const INTENT_LIMIT = 16 * 1024;
+// The rendered intent excerpt's size (`excerpt_bytes`) a diagnostic flags above; the raw
+// file (`bytes`) is not measured, since its Developer Context never reaches the excerpt.
+const INTENT_LIMIT = 24 * 1024;
 
 /** The `content_hash` line of a feature file, flagging a stale recorded hash. */
 const hashLine = (file: TextFile, notes: Notes): string => {
@@ -337,6 +339,21 @@ const citedDecisions = (lines: readonly string[], slice: Markdown): string => {
 	return [heading, ...intro, ...kept.flat(), "", ...note].join("\n");
 };
 
+/** The body warning for an excerpt of `excerptBytes` over INTENT_LIMIT (its diagnostic
+    pushed to `notes`), or "" within it; `intent.bytes` is the whole file's size. */
+const sizeWarning = (
+	intent: { readonly bytes: number },
+	excerptBytes: number,
+	notes: Notes,
+): string => {
+	if (excerptBytes <= INTENT_LIMIT) return "";
+	const limitKb = INTENT_LIMIT / 1024;
+	notes.push(
+		`intent.md excerpt is ${excerptBytes} bytes, over ${limitKb} KB: keep the intent and architecture sections short`,
+	);
+	return `Note: this intent.md excerpt is ${excerptBytes} bytes, over ${limitKb} KB (raw file: ${intent.bytes} bytes); keep the intent and architecture sections short.\n\n`;
+};
+
 /** Section 3: intent, architecture and the decisions the slice cites. */
 export const intentSection = (model: PacketModel, notes: Notes) => {
 	const { intent, feature, slice } = model.located;
@@ -351,7 +368,7 @@ export const intentSection = (model: PacketModel, notes: Notes) => {
 				`no intent.md in .odin/artifacts/features/${feature}/`,
 			),
 			status: "not-available",
-			data: { bytes: null },
+			data: { bytes: null, excerpt_bytes: null },
 		} satisfies BuiltSection;
 	}
 	const sliceBody = splitFrontmatter(slice.text).body;
@@ -367,19 +384,13 @@ export const intentSection = (model: PacketModel, notes: Notes) => {
 			dropSections(kept.join("\n"), (t) => /\btest contract:/i.test(t)),
 		).split("\n"),
 	);
-	const large = intent.bytes > INTENT_LIMIT;
-	if (large)
-		notes.push(
-			`intent.md is ${intent.bytes} bytes, over 16 KB: keep the intent short`,
-		);
-	const warning = large
-		? `intent.md is ${intent.bytes} bytes, over 16 KB; only this excerpt is shown.\n\n`
-		: "";
+	const excerptBytes = Buffer.byteLength(excerpt);
+	const warning = sizeWarning(intent, excerptBytes, notes);
 	return {
 		title,
 		body: `${warning}${excerpt || notAvailable("intent.md has no intent, architecture or decisions sections")}`,
 		status: excerpt ? "built" : "not-available",
-		data: { bytes: intent.bytes },
+		data: { bytes: intent.bytes, excerpt_bytes: excerptBytes },
 	} satisfies BuiltSection;
 };
 

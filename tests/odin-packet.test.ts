@@ -371,6 +371,7 @@ describe("odin packet sections", () => {
 			expect(env.data.sections.intent).toEqual({
 				status: "not-available",
 				bytes: null,
+				excerpt_bytes: null,
 			});
 			expect(env.diagnostics).toContain(
 				`intent.md not found: ${FEATURE}/intent.md`,
@@ -379,16 +380,81 @@ describe("odin packet sections", () => {
 		TEST_TIMEOUT,
 	);
 
+	const ARCH_LINE = "`src/cart.ts` owns the capacity rule.";
+	// 2 bytes but 1 character each, so a size taken as a string length is caught.
+	const WIDE = "é".repeat(100);
+	/** INTENT with WIDE and `pad` more bytes added to its Architecture section. */
+	const paddedIntent = (pad: number) =>
+		INTENT.replace(ARCH_LINE, `${ARCH_LINE}\n\n${WIDE}${"y".repeat(pad)}`);
+	/** The excerpt section 3 of `rendered` shows. */
+	const shownExcerpt = (rendered: string) => {
+		const start = rendered.indexOf("## 3. Intent excerpt\n\n") + 22;
+		const end = rendered.indexOf("\n## 4. ", start);
+		return rendered.slice(start, end).replace(/\n+$/, "");
+	};
+	const LIMIT = 24 * 1024;
+	const overNote = (excerpt: number) =>
+		`intent.md excerpt is ${excerpt} bytes, over 24 KB: keep the intent and architecture sections short`;
+	const buildIntent = (r: ReturnType<typeof repo>) => {
+		const { env } = r.packet("--mode", "build", "--slice-file", SLICE);
+		const intent = env.data.sections.intent as {
+			bytes: number;
+			excerpt_bytes: number;
+		};
+		return { env, intent };
+	};
+
 	it(
-		"an intent.md over 16 KB gets a diagnostic",
+		"a Developer Context that takes intent.md over 24 KB gives no size warning: only the rendered excerpt is measured",
 		() => {
-			const r = repo({
-				intent: `${INTENT}\n<!-- ${"x".repeat(17 * 1024)} -->\n`,
-			});
-			const { env } = r.packet("--mode", "build", "--slice-file", SLICE);
-			expect(env.diagnostics).toContainEqual(
-				expect.stringMatching(/^intent\.md is \d+ bytes, over 16 KB/),
+			const answers = "- the developer answered a question here\n".repeat(700);
+			const r = repo({ intent: `${INTENT}${answers}` });
+			const { env, intent } = buildIntent(r);
+			expect(intent.bytes).toBeGreaterThan(LIMIT);
+			expect(intent.excerpt_bytes).toBeLessThan(1024);
+			expect(env.diagnostics.join("\n")).not.toMatch(
+				/intent\.md (excerpt )?is \d+ bytes/,
 			);
+			expect(env.data.rendered).not.toContain("Note: this intent.md excerpt");
+			expect(validate(env, schemaOf(r.dir))).toEqual([]);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"excerpt_bytes is the rendered excerpt's size and bytes the raw file's",
+		() => {
+			const r = repo({ intent: paddedIntent(1000) });
+			const { env, intent } = buildIntent(r);
+			const shown = shownExcerpt(env.data.rendered as string);
+			expect(shown).toContain(WIDE);
+			expect(intent.excerpt_bytes).toBe(Buffer.byteLength(shown));
+			expect(intent.bytes).toBe(Buffer.byteLength(paddedIntent(1000)));
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"an excerpt of exactly 24 KB does not warn; one byte more warns with both sizes",
+		() => {
+			const probe = buildIntent(repo({ intent: paddedIntent(1000) })).intent;
+			const pad = 1000 + LIMIT - probe.excerpt_bytes;
+			const at = buildIntent(repo({ intent: paddedIntent(pad) }));
+			expect(at.intent.excerpt_bytes).toBe(LIMIT);
+			expect(Buffer.byteLength(shownExcerpt(at.env.data.rendered))).toBe(LIMIT);
+			expect(at.env.diagnostics.join("\n")).not.toMatch(/intent\.md excerpt/);
+			expect(at.env.data.rendered).not.toContain("Note: this intent.md");
+
+			const r = repo({ intent: paddedIntent(pad + 1) });
+			const over = buildIntent(r);
+			const { bytes, excerpt_bytes } = over.intent;
+			expect(excerpt_bytes).toBe(LIMIT + 1);
+			expect(bytes).toBe(Buffer.byteLength(paddedIntent(pad + 1)));
+			expect(over.env.diagnostics).toContain(overNote(excerpt_bytes));
+			expect(over.env.data.rendered).toContain(
+				`## 3. Intent excerpt\n\nNote: this intent.md excerpt is ${excerpt_bytes} bytes, over 24 KB (raw file: ${bytes} bytes); keep the intent and architecture sections short.\n\n`,
+			);
+			expect(validate(over.env, schemaOf(r.dir))).toEqual([]);
 		},
 		TEST_TIMEOUT,
 	);
@@ -1045,5 +1111,28 @@ describe("odin packet --schema and --help", () => {
 			data: { commands: { name: string }[] };
 		};
 		expect(help.data.commands.map((c) => c.name)).toContain("packet");
+	});
+
+	it("--schema gives sections.intent raw bytes and excerpt_bytes, each an integer or null", () => {
+		const schema = runOdin(["packet", "--schema"], tmpdir()).json();
+		// The ok envelope's data is the first branch of each oneOf.
+		const path = ["oneOf", 0, "properties", "data", "oneOf", 0];
+		const intentPath = [
+			...path,
+			"properties",
+			"sections",
+			"properties",
+			"intent",
+		];
+		const intent = intentPath.reduce<unknown>(
+			(node, key) =>
+				(node as Record<string | number, unknown> | undefined)?.[key],
+			schema,
+		);
+		const integerOrNull = { oneOf: [{ type: "integer" }, { type: "null" }] };
+		expect(intent).toMatchObject({
+			properties: { bytes: integerOrNull, excerpt_bytes: integerOrNull },
+			required: expect.arrayContaining(["status", "bytes", "excerpt_bytes"]),
+		});
 	});
 });

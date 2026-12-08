@@ -310,6 +310,8 @@ The cap never turns unresolved findings or an incomplete inspection into
 acceptance. At that stop the developer may accept fixes made after the last round
 without a further review; record the unreviewed delta as residual risk.
 
+When a completed candidate round returns 0 blockers (0 pair `blocker` rows and 0 `slice-verifier` `VIOLATION` entries), default triage proposes `deferred` or `residual` for each concern and suggestion (developer-confirmed) and caps any opted-in follow-up to 1 targeted pass without starting a third round unasked; see `artifact-review-dispatch.md` for the exact zero-blocker candidate pass and reviewer re-run rules.
+
 The chain is implement → deep-review → validate: deep-review runs before validate,
 at the depth the table names, so validate certifies the final code once.
 Deep-review fixes are separate fix commits, one per fix round, that never amend
