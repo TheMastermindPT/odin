@@ -178,6 +178,15 @@ const candidatesOf = (path) => {
 	return NO_EXTENSION.map((suffix) => `${path}${suffix}`);
 };
 
+const IN_SRC = /(^|\/)src\//;
+
+/** The non-red reason for an un-overlaid test-support file; paths under `src/` cannot be
+    overlaid with `--support` (reprove-support.mjs). */
+const unoverlaidWhy = (file) =>
+	IN_SRC.test(file)
+		? `un-overlaid test-support file ${file} (under src/, cannot be overlaid with --support)`
+		: `un-overlaid test-support file ${file}: re-run with --support ${file}`;
+
 /** A missing module at `path`: red when a candidate is a file the slice adds, none
     exists at the base, and it is not an un-overlaid test-support file. */
 const judgeModule = (path, { files, notOverlaid }) => {
@@ -187,10 +196,7 @@ const judgeModule = (path, { files, notOverlaid }) => {
 	const added = candidates.find((file) => files.commit.has(file));
 	if (!added) return { red: false, why: `not a file the slice adds: ${path}` };
 	if (notOverlaid.has(added)) {
-		return {
-			red: false,
-			why: `un-overlaid test-support file ${added}: re-run with --support ${added}`,
-		};
+		return { red: false, why: unoverlaidWhy(added) };
 	}
 	return { red: true, why: `the slice adds ${added}` };
 };
@@ -213,10 +219,7 @@ const judgeExport = (path, name, { files, trees, notOverlaid }) => {
 	if (word.test(trees.textAt(trees.base, file))) return notAdded;
 	if (!word.test(trees.textAt(trees.commit, file))) return notAdded;
 	if (notOverlaid.has(file)) {
-		return {
-			red: false,
-			why: `un-overlaid test-support file ${file}: re-run with --support ${file}`,
-		};
+		return { red: false, why: unoverlaidWhy(file) };
 	}
 	return { red: true, why: `the slice adds ${name} in ${file}` };
 };

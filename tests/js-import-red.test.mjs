@@ -503,4 +503,53 @@ describe("issue #11: un-overlaid JS/TS test-support files are not import red", (
 			],
 		});
 	});
+
+	it("un-overlaid support file under src/ (added file and added export) does not recommend --support", () => {
+		const addedTrees = treesOf({
+			added: { "src/testing/helpers.ts": "export const newStub = () => 2;\n" },
+		});
+		const missingFile =
+			'Error: Failed to resolve import "../src/testing/helpers.ts" from "tests/mod.test.ts". Does the file exist?';
+		const judgedAdded = judgeJsLoads([load("tests/mod.test.ts", missingFile)], {
+			trees: addedTrees,
+			scratch: SCRATCH,
+			runPrefix: "",
+			notOverlaid: ["src/testing/helpers.ts"],
+		});
+		expect(judgedAdded).toEqual({
+			red: false,
+			redFiles: new Set(),
+			lines: [
+				`load-error: tests/mod.test.ts: ${missingFile} (un-overlaid test-support file src/testing/helpers.ts (under src/, cannot be overlaid with --support))`,
+			],
+		});
+		expect(judgedAdded.lines[0]).not.toContain("re-run with --support");
+
+		const exportTrees = treesOf({
+			base: { "src/testing/helpers.ts": "export const old = () => 0;\n" },
+			changed: {
+				"src/testing/helpers.ts":
+					"export const old = () => 0;\nexport const newStub = () => 2;\n",
+			},
+		});
+		const missingExport =
+			"SyntaxError: The requested module '../src/testing/helpers.ts' does not provide an export named 'newStub'";
+		const judgedExport = judgeJsLoads(
+			[load("tests/mod.test.ts", missingExport)],
+			{
+				trees: exportTrees,
+				scratch: SCRATCH,
+				runPrefix: "",
+				notOverlaid: ["src/testing/helpers.ts"],
+			},
+		);
+		expect(judgedExport).toEqual({
+			red: false,
+			redFiles: new Set(),
+			lines: [
+				`load-error: tests/mod.test.ts: ${missingExport} (un-overlaid test-support file src/testing/helpers.ts (under src/, cannot be overlaid with --support))`,
+			],
+		});
+		expect(judgedExport.lines[0]).not.toContain("re-run with --support");
+	});
 });

@@ -83,6 +83,15 @@ const addedNameFileIn = (trees, { module, name }, accept) => {
 		.find((path) => word.test(trees.textAt(trees.commit, path)));
 };
 
+const IN_SRC = /(^|\/)src\//;
+
+/** The non-red reason for an un-overlaid test-support file; paths under `src/` cannot be
+    overlaid with `--support` (reprove-support.mjs). */
+const unoverlaidWhy = (file) =>
+	IN_SRC.test(file)
+		? `un-overlaid test-support file ${file} (under src/, cannot be overlaid with --support)`
+		: `un-overlaid test-support file ${file}: re-run with --support ${file}`;
+
 /** The file in `excluded` (un-overlaid test-support paths) matching what `error` says
     is missing from the base, or undefined. */
 const unoverlaidSupportFile = (error, trees, excluded) => {
@@ -98,12 +107,14 @@ const unoverlaidSupportFile = (error, trees, excluded) => {
 };
 
 /** What the slice adds that `error` names (a file, or `<name> in <file>`), ignoring
-    un-overlaid test-support paths (`trees.notOverlaid`); undefined when the error names
-    nothing the slice adds outside those paths. `trees` holds `baseFiles` and
-    `commitFiles` (paths at each revision), `base`, `commit`, `textAt(rev, path)` and
-    optional `notOverlaid` (repo-relative POSIX paths). */
+    un-overlaid test-support paths (`trees.notOverlaid`); undefined when `error` matches
+    an un-overlaid test-support file or names nothing the slice adds outside those paths.
+    `trees` holds `baseFiles` and `commitFiles` (paths at each revision), `base`,
+    `commit`, `textAt(rev, path)` and optional `notOverlaid` (repo-relative POSIX
+    paths). */
 export const sliceAddition = (error, trees) => {
 	const excluded = new Set(trees.notOverlaid ?? []);
+	if (unoverlaidSupportFile(error, trees, excluded)) return undefined;
 	const notExcluded = (file) => !excluded.has(file);
 	if (error.name === undefined) {
 		return addedModuleIn(trees, error.module, notExcluded);
@@ -124,18 +135,18 @@ export const judgeLoadErrors = (reasons, trees) => {
 	const excluded = new Set(trees.notOverlaid ?? []);
 	const judged = [...new Set(reasons)].map((reason) => {
 		const error = importErrorOf(reason);
+		const supportFile = error && unoverlaidSupportFile(error, trees, excluded);
+		if (supportFile) {
+			return {
+				red: false,
+				line: `load-error: ${error.message} (${unoverlaidWhy(supportFile)})`,
+			};
+		}
 		const added = error && sliceAddition(error, trees);
 		if (added) {
 			return {
 				red: true,
 				line: `load-error: ${error.message} (the slice adds ${added})`,
-			};
-		}
-		const supportFile = error && unoverlaidSupportFile(error, trees, excluded);
-		if (supportFile) {
-			return {
-				red: false,
-				line: `load-error: ${error.message} (un-overlaid test-support file ${supportFile}: re-run with --support ${supportFile})`,
 			};
 		}
 		return {

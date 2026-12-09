@@ -400,6 +400,65 @@ describe("issue #11: un-overlaid Python test-support files are not red (import)"
 		});
 	});
 
+	it("un-overlaid support file under src/ does not recommend --support", () => {
+		const errorText = "ModuleNotFoundError: No module named 'fixtures.helpers'";
+		const trees = treesOf({
+			base: { "src/fixtures/__init__.py": "" },
+			commit: {
+				"src/fixtures/__init__.py": "",
+				"src/fixtures/helpers.py": "def new_stub():\n    return 2\n",
+			},
+			notOverlaid: ["src/fixtures/helpers.py"],
+		});
+		expect(sliceAddition(importErrorOf(errorText), trees)).toBeUndefined();
+		const judged = judgeLoadErrors([errorText], trees);
+		expect(judged).toEqual({
+			red: false,
+			lines: [
+				`load-error: ${errorText} (un-overlaid test-support file src/fixtures/helpers.py (under src/, cannot be overlaid with --support))`,
+			],
+		});
+		expect(judged.lines[0]).not.toContain("re-run with --support");
+	});
+
+	it("same-named module collision treats shared symbol as non-red un-overlaid support while prod-only symbol stays red", () => {
+		const trees = treesOf({
+			base: {
+				"tests/helpers.py": "def old():\n    return 0\n",
+				"src/helpers.py": "def old():\n    return 0\n",
+			},
+			commit: {
+				"tests/helpers.py":
+					"def old():\n    return 0\n\ndef new_stub():\n    return 2\n",
+				"src/helpers.py":
+					"def old():\n    return 0\n\ndef new_stub():\n    return 2\n\ndef prod_only():\n    return 3\n",
+			},
+			notOverlaid: ["tests/helpers.py"],
+		});
+
+		const sharedError =
+			"ImportError: cannot import name 'new_stub' from 'helpers'";
+		expect(sliceAddition(importErrorOf(sharedError), trees)).toBeUndefined();
+		expect(judgeLoadErrors([sharedError], trees)).toEqual({
+			red: false,
+			lines: [
+				`load-error: ${sharedError} (un-overlaid test-support file tests/helpers.py: re-run with --support tests/helpers.py)`,
+			],
+		});
+
+		const prodOnlyError =
+			"ImportError: cannot import name 'prod_only' from 'helpers'";
+		expect(sliceAddition(importErrorOf(prodOnlyError), trees)).toBe(
+			"prod_only in src/helpers.py",
+		);
+		expect(judgeLoadErrors([prodOnlyError], trees)).toEqual({
+			red: true,
+			lines: [
+				`load-error: ${prodOnlyError} (the slice adds prod_only in src/helpers.py)`,
+			],
+		});
+	});
+
 	it(
 		"reprove-red without --support does not treat an un-overlaid support symbol import as red (import)",
 		() => {
