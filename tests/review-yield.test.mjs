@@ -778,4 +778,62 @@ describe("external PR review bot attribution, denominator, and unique_catches (P
 			unique_catches: 2,
 		});
 	});
+
+	it("deduplicates unique_catches across suffix-cited paths without collapsing boundary or sibling negatives", async () => {
+		const { countBySource, readReviews } = await import(
+			"../skills/_shared/review-yield.mjs"
+		);
+		const pairStore = (odinPath, extPath) =>
+			JSON.stringify({
+				schema: 1,
+				findings: [
+					{
+						kind: "dr",
+						id: "Q1",
+						lens: "Q",
+						title: "odin finding",
+						status: "accepted",
+						verify: "Verified",
+						evidence: [{ path: odinPath, startLine: 10, quoted: ["x"] }],
+					},
+					{
+						kind: "dr",
+						id: "E1",
+						lens: "E",
+						source: "external:coderabbitai",
+						title: "bot finding",
+						status: "accepted",
+						verify: "Verified",
+						evidence: [{ path: extPath, startLine: 10, quoted: ["x"] }],
+					},
+				],
+			});
+		const uniqueFor = (odinPath, extPath, options) => {
+			const counts = Object.fromEntries(
+				countBySource(storeFindings(pairStore(odinPath, extPath), options)),
+			);
+			return counts["external:coderabbitai"].unique_catches;
+		};
+
+		// Suffix matches (both directions) collapse to unique_catches: 0.
+		expect(uniqueFor("lib/x/a.ts", "a.ts")).toBe(0);
+		expect(uniqueFor("a.ts", "lib/x/a.ts")).toBe(0);
+		// Negative controls: boundary mismatch and sibling folders remain distinct.
+		expect(uniqueFor("lib/foo_a.ts", "a.ts")).toBe(1);
+		expect(uniqueFor("src/a/x.ts", "src/b/x.ts")).toBe(1);
+
+		// With an explicit repo fileIndex, unique suffixes resolve canonically while
+		// ambiguous bare basenames do not falsely collapse.
+		const index = ["lib/x/a.ts", "src/a/x.ts", "src/b/x.ts"];
+		expect(uniqueFor("lib/x/a.ts", "a.ts", { index })).toBe(0);
+		expect(uniqueFor("src/a/x.ts", "x.ts", { index })).toBe(1);
+
+		// Through readReviews inside a repo layout, collect builds the index once and resolves suffixes.
+		const dir = tempDir();
+		put(dir, "lib/x/a.ts", "export const a = 1;\n");
+		put(dir, ".odin/artifacts/reviews/r.json", pairStore("lib/x/a.ts", "a.ts"));
+		const read = readReviews([join(dir, ".odin")]);
+		const counted = Object.fromEntries(countBySource(read.findings));
+		expect(counted["external:coderabbitai"].unique_catches).toBe(0);
+	});
 });

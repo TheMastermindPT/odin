@@ -9,7 +9,7 @@
 // lanes read the repository at `root`.
 
 import { lstatSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { loadLaneThresholds } from "../skills/_shared/lane.mjs";
 import {
 	MIN_NODE_MAJOR,
@@ -482,6 +482,36 @@ const BOT_CONFIGS: readonly BotConfigSpec[] = [
 	},
 ];
 
+type BotConfigProbe = "present" | "absent" | { readonly unreadable: string };
+
+const probeBotConfig = (root: string, relPath: string): BotConfigProbe => {
+	const parent = dirname(relPath);
+	if (parent !== ".") {
+		try {
+			const parentStat = lstatSync(join(root, parent), {
+				throwIfNoEntry: false,
+			});
+			if (
+				parentStat !== undefined &&
+				!parentStat.isDirectory() &&
+				!parentStat.isSymbolicLink()
+			) {
+				return { unreadable: "ENOTDIR" };
+			}
+		} catch (error) {
+			return { unreadable: codeOf(error) ?? "unreadable" };
+		}
+	}
+	try {
+		return lstatSync(join(root, relPath), { throwIfNoEntry: false }) !==
+			undefined
+			? "present"
+			: "absent";
+	} catch (error) {
+		return { unreadable: codeOf(error) ?? "unreadable" };
+	}
+};
+
 const readBotConfigText = (path: string): string | undefined => {
 	try {
 		return readFileSync(path, "utf-8");
@@ -503,11 +533,16 @@ export const odinIgnoreCheck = (root: string, files: FileList): Check => {
 	const trackedCount = files.paths.filter((p) => p.startsWith(".odin/")).length;
 	if (trackedCount === 0)
 		return check("odin_ignore", "ok", "no tracked .odin/ files");
-	const present = BOT_CONFIGS.filter(
-		(spec) =>
-			lstatSync(join(root, spec.path), { throwIfNoEntry: false }) !== undefined,
-	);
-	if (present.length === 0) {
+	const present: BotConfigSpec[] = [];
+	const unreadable: { readonly spec: BotConfigSpec; readonly code: string }[] =
+		[];
+	for (const spec of BOT_CONFIGS) {
+		const probe = probeBotConfig(root, spec.path);
+		if (probe === "present") present.push(spec);
+		else if (typeof probe === "object")
+			unreadable.push({ spec, code: probe.unreadable });
+	}
+	if (present.length === 0 && unreadable.length === 0) {
 		return check(
 			"odin_ignore",
 			"ok",
@@ -519,18 +554,35 @@ export const odinIgnoreCheck = (root: string, files: FileList): Check => {
 		const text = readBotConfigText(join(root, spec.path));
 		return text === undefined || !spec.excludesOdin(text);
 	});
-	if (missing.length === 0) {
+	if (missing.length === 0 && unreadable.length === 0) {
 		return check(
 			"odin_ignore",
 			"ok",
 			`${trackedCount} tracked .odin/ file(s); PR review bot configs exclude .odin/`,
 		);
 	}
-	const details = [...new Set(missing.map((spec) => spec.detail))];
+	const warnings: string[] = [];
+	if (missing.length > 0) {
+		warnings.push(
+			`${missing.map((spec) => spec.path).join(", ")} do not exclude .odin/**`,
+		);
+	}
+	if (unreadable.length > 0) {
+		warnings.push(
+			`unable to inspect ${unreadable.map((u) => `${u.spec.path} (${u.code})`).join(", ")}`,
+		);
+	}
+	const details = [
+		...unreadable.map((u) => `${u.spec.path}: unable to inspect (${u.code})`),
+		...new Set([
+			...missing.map((spec) => spec.detail),
+			...unreadable.map((u) => u.spec.detail),
+		]),
+	];
 	return check(
 		"odin_ignore",
 		"ok",
-		`${trackedCount} tracked .odin/ file(s); warning: ${missing.map((spec) => spec.path).join(", ")} do not exclude .odin/**`,
+		`${trackedCount} tracked .odin/ file(s); warning: ${warnings.join("; ")}`,
 		details,
 	);
 };

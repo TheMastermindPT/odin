@@ -471,6 +471,46 @@ describe("odin doctor: odin_ignore (information only)", () => {
 			summary: "odin ignore unknown (not a git repository)",
 		});
 	});
+
+	it("uninspectable bot config parent (ENOTDIR when .greptile is a file) warns cleanly instead of crashing doctor", () => {
+		const repo = healthyRepo();
+		repo.put(".odin/config.json", '{ "version": 1 }\n');
+		repo.put(".greptile", "not a directory\n");
+		repo.commit("track odin with .greptile file");
+		const res = doctor(repo.dir);
+		expect(res.exitCode).toBe(0);
+		expect(res.envelope.status).toBe("ok");
+		expect(res.envelope.verdict).toBe("acceptable");
+		expect(res.check("odin_ignore")).toEqual({
+			id: "odin_ignore",
+			status: "ok",
+			summary:
+				"1 tracked .odin/ file(s); warning: unable to inspect .greptile/config.json (ENOTDIR)",
+			detail: [
+				".greptile/config.json: unable to inspect (ENOTDIR)",
+				GREPTILE_HINT,
+			],
+		});
+
+		// When another bot config is present and missing .odin/**, keep missing and uninspectable distinct.
+		repo.put(
+			".coderabbit.yaml",
+			"reviews:\n  path_filters:\n    - '!dist/**'\n",
+		);
+		const both = doctor(repo.dir);
+		expect(both.exitCode).toBe(0);
+		expect(both.check("odin_ignore")).toEqual({
+			id: "odin_ignore",
+			status: "ok",
+			summary:
+				"1 tracked .odin/ file(s); warning: .coderabbit.yaml do not exclude .odin/**; unable to inspect .greptile/config.json (ENOTDIR)",
+			detail: [
+				".greptile/config.json: unable to inspect (ENOTDIR)",
+				CODERABBIT_HINT,
+				GREPTILE_HINT,
+			],
+		});
+	});
 });
 
 describe("odin doctor: runners", () => {

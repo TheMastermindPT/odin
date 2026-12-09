@@ -32,7 +32,8 @@
 
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { basename, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { fileIndex, resolveInIndex } from "./citation-grammar.mjs";
 // A headless model of another provider (`odin cross`): `cross:<provider>/<model>`, kept
 // whole as its own source.
 import { CROSS_LENS, CROSS_SOURCE, crossSource } from "./cross-source.mjs";
@@ -215,10 +216,31 @@ const normRepoPath = (p) =>
 const normClaimRoot = (v) =>
 	typeof v === "string" ? v.trim().toLowerCase() : "";
 
-const evidenceOverlaps = (ev, oev) => {
-	const aPath = normRepoPath(ev?.path);
-	const bPath = normRepoPath(oev?.path);
-	if (!aPath || aPath !== bPath) return false;
+const resolveUnique = (p, index) => {
+	const resolved = resolveInIndex(p, index);
+	if (resolved !== null) return { path: resolved, ambiguous: false };
+	const matches = index.filter((f) => f === p || f.endsWith(`/${p}`));
+	return { path: null, ambiguous: matches.length > 1 };
+};
+
+const sameCitedPath = (aRaw, bRaw, index) => {
+	const a = normRepoPath(aRaw);
+	const b = normRepoPath(bRaw);
+	if (!a || !b) return false;
+	if (a === b) return true;
+	if (Array.isArray(index)) {
+		const aRes = resolveUnique(a, index);
+		const bRes = resolveUnique(b, index);
+		if (aRes.path !== null && bRes.path !== null)
+			return aRes.path === bRes.path;
+		if (aRes.ambiguous || bRes.ambiguous) return false;
+		if (aRes.path !== null || bRes.path !== null) return false;
+	}
+	return a.endsWith(`/${b}`) || b.endsWith(`/${a}`);
+};
+
+const evidenceOverlaps = (ev, oev, index) => {
+	if (!sameCitedPath(ev?.path, oev?.path, index)) return false;
 	if (!Number.isInteger(ev?.startLine) || !Number.isInteger(oev?.startLine))
 		return false;
 	const aStart = ev.startLine - UNIQUE_LINE_WINDOW;
@@ -228,11 +250,11 @@ const evidenceOverlaps = (ev, oev) => {
 	return aStart <= bEnd && bStart <= aEnd;
 };
 
-const sharesLocation = (f, odin) =>
+const sharesLocation = (f, odin, index) =>
 	Array.isArray(f.evidence) &&
 	Array.isArray(odin.evidence) &&
 	f.evidence.some((ev) =>
-		odin.evidence.some((oev) => evidenceOverlaps(ev, oev)),
+		odin.evidence.some((oev) => evidenceOverlaps(ev, oev, index)),
 	);
 
 const isSubsumedByOdin = (f, odinIds) => {
@@ -240,7 +262,7 @@ const isSubsumedByOdin = (f, odinIds) => {
 	return match !== null && odinIds.has(match[1].toUpperCase());
 };
 
-const isUniqueExternalCatch = (f, odinActive, odinIds, odinRoots) => {
+const isUniqueExternalCatch = (f, odinActive, odinIds, odinRoots, index) => {
 	if (
 		f.lens !== EXTERNAL_LENS ||
 		f.status !== "accepted" ||
@@ -251,7 +273,7 @@ const isUniqueExternalCatch = (f, odinActive, odinIds, odinRoots) => {
 	const root = normClaimRoot(f.claimRoot);
 	if (root && odinRoots.has(root)) return false;
 	if (isSubsumedByOdin(f, odinIds)) return false;
-	return !odinActive.some((o) => sharesLocation(f, o));
+	return !odinActive.some((o) => sharesLocation(f, o, index));
 };
 
 /** The cross result a cross findings file holds (`odin cross` data, or its whole
@@ -274,7 +296,7 @@ const crossFindings = (cross) =>
 /** Findings of a deep-review store (one source per lens; withdrawn findings left out
     except Falsified external bot claims which count as not-acted), or of a cross
     findings file; throws on text that is not JSON. */
-export const storeFindings = (text) => {
+export const storeFindings = (text, { index } = {}) => {
 	const store = JSON.parse(text);
 	const cross = crossResultOf(store);
 	if (cross) return crossFindings(cross);
@@ -305,7 +327,7 @@ export const storeFindings = (text) => {
 		};
 		if (
 			isExternal &&
-			isUniqueExternalCatch(f, odinActive, odinIds, odinRoots)
+			isUniqueExternalCatch(f, odinActive, odinIds, odinRoots, index)
 		) {
 			finding.uniqueCatch = true;
 		}
@@ -371,6 +393,19 @@ const parseArgs = (argv) => {
 	return roots;
 };
 
+const repoRootFor = (filePath) => {
+	let dir = dirname(resolve(filePath));
+	for (;;) {
+		if (basename(dir) === ".odin") {
+			const parent = dirname(dir);
+			return parent !== dir ? parent : null;
+		}
+		const parent = dirname(dir);
+		if (parent === dir) return null;
+		dir = parent;
+	}
+};
+
 /** Findings and deduplicated file count across `{ root, path }` entries; a file that
     cannot be read goes to `broken` and is still counted. When scanning multiple roots,
     a later root's file with the same root-relative path and sha256 content as an
@@ -378,6 +413,14 @@ const parseArgs = (argv) => {
 const collect = (entries, multiRoot, broken) => {
 	const seenCanonical = new Set();
 	const seenContent = new Set();
+	const indexCache = new Map();
+	const indexFor = (filePath) => {
+		const repoRoot = repoRootFor(filePath);
+		if (repoRoot === null) return undefined;
+		if (!indexCache.has(repoRoot))
+			indexCache.set(repoRoot, fileIndex(repoRoot));
+		return indexCache.get(repoRoot);
+	};
 	const findings = [];
 	let files = 0;
 	for (const { root, path } of entries) {
@@ -410,7 +453,7 @@ const collect = (entries, multiRoot, broken) => {
 		try {
 			findings.push(
 				...(path.endsWith(".json")
-					? storeFindings(text)
+					? storeFindings(text, { index: indexFor(path) })
 					: markdownFindings(path, text, broken)),
 			);
 		} catch (error) {

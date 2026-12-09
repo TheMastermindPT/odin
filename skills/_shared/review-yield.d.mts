@@ -16,7 +16,14 @@ export declare const yieldOf: (counts: BucketCounts) => string;
 export declare const countBySource: (
 	findings: readonly ReviewFinding[],
 ) => [string, BucketCounts][];
-export declare const storeFindings: (text: string) => ReviewFinding[];
+export type StoreFindingsOptions = {
+	readonly index?: readonly string[];
+};
+
+export declare const storeFindings: (
+	text: string,
+	options?: StoreFindingsOptions,
+) => ReviewFinding[];
 export type ReadReviewsOptions = {
 	readonly tolerateUnreadableRoots?: boolean;
 };
