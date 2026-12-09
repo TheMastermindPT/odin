@@ -231,6 +231,41 @@ describe("citation-grammar", () => {
 			citesIn("exempt (.odin/artifacts/plans/x.md) and (store.mjs)"),
 			[],
 		);
+		assert.deepEqual(citesIn("parenthesized root route ((auth)/login.ts:10)"), [
+			{
+				raw: "(auth)/login.ts:10",
+				tok: "(auth)/login.ts",
+				line: 10,
+				end: null,
+			},
+		]);
+		assert.deepEqual(citesIn("double balanced route ((auth))/login.ts:10"), [
+			{
+				raw: "((auth))/login.ts:10",
+				tok: "((auth))/login.ts",
+				line: 10,
+				end: null,
+			},
+		]);
+	});
+
+	it("handles deeply nested leading parens in linear time", () => {
+		const input = `${"(".repeat(20_000)}lib/foo.ts:1`;
+		const start = performance.now();
+		const out = citesIn(input);
+		const elapsedMs = performance.now() - start;
+		assert.deepEqual(out, [
+			{
+				raw: "lib/foo.ts:1",
+				tok: "lib/foo.ts",
+				line: 1,
+				end: null,
+			},
+		]);
+		assert.ok(
+			elapsedMs < 200,
+			`expected O(N) leading-paren trim under 200ms, got ${elapsedMs.toFixed(1)}ms`,
+		);
 	});
 
 	// Sanity: the shared regexes are the exported objects the consumers import.

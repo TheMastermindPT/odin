@@ -42,16 +42,22 @@ export const CITE_RE = new RegExp(
 export const EXEMPT_RE =
 	/(^|\/)\.odin\/|^https?:|node_modules|\{|\}|^-|\*|^(metrics|semantic|mutation|coverage|fingerprint|warrant|now|review-range|validate-artifact|check-citations|git-context|store|citation-grammar)\.mjs$/;
 
-/** True when `tok` starts with an opening `(` that has no matching `)` inside `tok`. */
-function hasUnmatchedLeadingParen(tok) {
-	if (!tok.startsWith("(")) return false;
-	let depth = 0;
-	for (const ch of tok) {
-		if (ch === "(") depth += 1;
-		else if (ch === ")") depth -= 1;
-		if (depth === 0) return false;
+/** Number of leading `(` characters in `tok` with no matching `)` inside `tok`. */
+function unmatchedLeadingParenCount(tok) {
+	let lead = 0;
+	while (lead < tok.length && tok[lead] === "(") lead += 1;
+	if (lead === 0) return 0;
+	let unmatchedLead = lead;
+	let innerDepth = 0;
+	for (let i = lead; i < tok.length && unmatchedLead > 0; i++) {
+		const ch = tok[i];
+		if (ch === "(") innerDepth += 1;
+		else if (ch === ")") {
+			if (innerDepth > 0) innerDepth -= 1;
+			else unmatchedLead -= 1;
+		}
 	}
-	return depth > 0;
+	return unmatchedLead;
 }
 
 /** Every non-exempt citation in a text chunk: { raw, tok, line, end }. */
@@ -60,9 +66,10 @@ export function citesIn(chunk) {
 	for (const m of chunk.matchAll(CITE_RE)) {
 		let raw = m[0];
 		let tok = m[1];
-		while (hasUnmatchedLeadingParen(tok)) {
-			tok = tok.slice(1);
-			raw = raw.slice(1);
+		const cut = unmatchedLeadingParenCount(tok);
+		if (cut > 0) {
+			tok = tok.slice(cut);
+			raw = raw.slice(cut);
 		}
 		if (EXEMPT_RE.test(tok)) continue;
 		out.push({

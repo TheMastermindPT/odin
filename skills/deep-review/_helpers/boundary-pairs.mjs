@@ -126,9 +126,11 @@ const PY_EXT = /\.py$/;
 const PY_TOP_DEF =
 	/^(?:async\s+)?def\s+([A-Za-z_]\w*)\b|^class\s+([A-Za-z_]\w*)\b/;
 const PY_TOP_ASSIGN = /^([A-Za-z_]\w*)(?:\s*:\s*[^=\n]+)?\s*=(?!=)/;
+const PY_ALL_ASSIGN_RE = /^__all__(?:\s*:\s*[^=\n]+)?\s*=(?!=)/gm;
 const PY_ALL_RE =
 	/^__all__(?:\s*:\s*[^=\n]+)?\s*=\s*(?:\[([^\]]*)\]|\(([^)]*)\))[ \t]*(?:#[^\n]*)?$/m;
-const PY_ALL_MUTATION_RE = /^__all__\s*(?:\+=|\.(?:append|extend)\s*\()/m;
+const PY_ALL_MUTATION_RE =
+	/^(?:__all__\s*(?:\+=|\.(?:append|extend|remove|pop|clear)\s*\()|del\s+__all__\b)/m;
 const PY_KEYWORDS = new Set([
 	"False",
 	"None",
@@ -410,10 +412,12 @@ function stripPyComment(line) {
 	return line;
 }
 
-/** Static `__all__` list/tuple of string literals in a Python file, or null when absent
-    or dynamic. */
+/** Static `__all__` list/tuple of string literals in a Python file, or null when absent,
+    reassigned, mutated, or dynamic. */
 function pyAllNames(content) {
 	if (PY_ALL_MUTATION_RE.test(content)) return null;
+	const assigns = content.match(PY_ALL_ASSIGN_RE);
+	if (assigns?.length !== 1) return null;
 	const match = PY_ALL_RE.exec(content);
 	if (!match) return null;
 	const body = (match[1] ?? match[2]).replace(/#[^\n]*/g, "").trim();
@@ -463,12 +467,19 @@ function pyDeclarationAbove(lines, at) {
 function pyEnclosingNames(file, lines) {
 	const index = new Map();
 	lines.forEach((line, i) => {
-		if (!index.has(line)) index.set(line, i);
+		const indices = index.get(line);
+		if (indices) indices.push(i);
+		else index.set(line, [i]);
 	});
-	return file.added
-		.filter((added) => added.trim() && index.has(added))
-		.map((added) => pyDeclarationAbove(lines, index.get(added)))
-		.filter(Boolean);
+	const names = new Set();
+	for (const added of file.added) {
+		if (!added.trim()) continue;
+		for (const idx of index.get(added) ?? []) {
+			const name = pyDeclarationAbove(lines, idx);
+			if (name) names.add(name);
+		}
+	}
+	return [...names];
 }
 
 /** Exported top-level Python names touched by `file`'s change, respecting `__all__`

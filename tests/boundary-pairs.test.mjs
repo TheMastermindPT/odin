@@ -587,6 +587,125 @@ describe("boundary-pairs: Python call pairs", () => {
 		expect(rows).toContain("call\tpkg/core.py\tpkg/consumer.py\tRunner");
 		expect(rows.filter((r) => r.includes("ambig"))).toEqual([]);
 	});
+
+	it("falls back to public symbols when __all__ is reassigned or mutated", () => {
+		const contents = {
+			"pkg/reassigned.py": [
+				'__all__ = ["old"]',
+				'__all__ = ["new"]',
+				"",
+				"def old():",
+				"    return 1",
+				"",
+				"def new():",
+				"    return 2",
+				"",
+			],
+			"pkg/dynamic_second.py": [
+				'__all__ = ["first"]',
+				"__all__ = build_all()",
+				"",
+				"def first():",
+				"    return 1",
+				"",
+				"def extra():",
+				"    return 2",
+				"",
+			],
+			"pkg/deleted_all.py": [
+				'__all__ = ["only"]',
+				"del __all__",
+				"",
+				"def other():",
+				"    return 3",
+				"",
+			],
+			"pkg/mutated_all.py": [
+				'__all__ = ["kept", "drop_me"]',
+				'__all__.remove("drop_me")',
+				"",
+				"def dynamic_pub():",
+				"    return 4",
+				"",
+			],
+			"pkg/caller.py": [
+				"from .reassigned import new",
+				"from .dynamic_second import extra",
+				"from .deleted_all import other",
+				"from .mutated_all import dynamic_pub",
+				"",
+				"def run():",
+				"    return (new(), extra(), other(), dynamic_pub())",
+				"",
+			],
+		};
+		const files = new Map(
+			Object.entries(contents).map(([path, lines]) => [
+				path,
+				{ path, added: lines, removed: 0, headers: [] },
+			]),
+		);
+		const read = (path) =>
+			contents[path] ? `${contents[path].join("\n")}\n` : null;
+
+		const rows = rowsOf(
+			`${pairsReport({ files, unparsed: [] }, read, 40).join("\n")}\n`,
+		);
+		expect(rows).toContain("call\tpkg/reassigned.py\tpkg/caller.py\tnew");
+		expect(rows).toContain("call\tpkg/dynamic_second.py\tpkg/caller.py\textra");
+		expect(rows).toContain("call\tpkg/deleted_all.py\tpkg/caller.py\tother");
+		expect(rows).toContain(
+			"call\tpkg/mutated_all.py\tpkg/caller.py\tdynamic_pub",
+		);
+	});
+
+	it("resolves enclosing Python declarations across duplicate added lines", () => {
+		const contents = {
+			"pkg/constants.py": [
+				"FIRST = [",
+				'    "shared_item",',
+				"]",
+				"SECOND = [",
+				'    "shared_item",',
+				"]",
+				"",
+			],
+			"pkg/use_second.py": [
+				"from .constants import SECOND",
+				"",
+				"def read():",
+				"    return SECOND",
+				"",
+			],
+		};
+		const files = new Map([
+			[
+				"pkg/constants.py",
+				{
+					path: "pkg/constants.py",
+					added: ['    "shared_item",'],
+					removed: 0,
+					headers: [],
+				},
+			],
+			[
+				"pkg/use_second.py",
+				{
+					path: "pkg/use_second.py",
+					added: ["    return SECOND"],
+					removed: 0,
+					headers: [],
+				},
+			],
+		]);
+		const read = (path) =>
+			contents[path] ? `${contents[path].join("\n")}\n` : null;
+
+		const rows = rowsOf(
+			`${pairsReport({ files, unparsed: [] }, read, 40).join("\n")}\n`,
+		);
+		expect(rows).toContain("call\tpkg/constants.py\tpkg/use_second.py\tSECOND");
+	});
 });
 
 describe("boundary-pairs reads the net diff (I7, Q15)", () => {
