@@ -73,7 +73,7 @@ Options: send (run both commands), edit (change the summary or the open decision
 
 ## 4. Close
 
-Report the PR URL from `gh` (or, without `gh`, the compare URL the developer opens), the body path, and anything left open. Merging stays with the developer: this skill never merges, never approves the PR, and never deletes anything before the developer approves the exact commands (step 5).
+Report the PR URL from `gh` (or, without `gh`, the compare URL the developer opens), the body path, and anything left open. Merging stays with the developer: this skill never merges, never approves the PR, and never deletes anything before the developer approves the exact commands (step 5). When the pull request has open human or external bot review threads, run `/odin:deep-review --pr <N>` to verify and triage them before making red-first fixes.
 
 ## 5. After the Merge
 

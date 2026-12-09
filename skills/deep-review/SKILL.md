@@ -1,7 +1,7 @@
 ---
 name: deep-review
 description: "Conduct comprehensive code reviews of pending changes, a branch, or a PR using parallel specialist agents that audit the diff, compare against peer code, and verify every claim before reporting it. Use whenever the user asks to 'review this', wants pending changes, a PR, a branch, or a diff reviewed, or asks for a code review — even a quick one. Produces review documents in .odin/artifacts/reviews/."
-argument-hint: "[scope] [lane=<lane>] [signal=high|normal] [design=<design-path>] [boundary=on] [peers=on]"
+argument-hint: "[scope] [lane=<lane>] [signal=high|normal] [design=<design-path>] [boundary=on] [--pr <N>] [peers=on]"
 shell-timeout: 10
 contract:
   produces:
@@ -36,6 +36,8 @@ Review changes across **Quality**, **Security**, **Dependencies** lenses. Valid 
 
 `$ARGUMENTS` — scope: `commit` | `staged` | `working` | a commit hash | `A..B` range | PR branch name. Empty defaults to feature-branch-vs-default-branch (first-parent). Deep-review and validate run once over the whole feature's range after its last authorized slice (normal: after that slice's human acceptance). When `$ARGUMENTS` carries `lane=`, `signal=`, `design=`, `peers=on`, or `boundary=on`, read `references/scope-and-lanes.md` §Argument tokens.
 
+When `$ARGUMENTS` carries `--pr <N>`, read `references/pr-triage.md` to fetch and triage open PR threads and bot review comments.
+
 ## Metadata
 
 ```!
@@ -52,7 +54,7 @@ node "${CLAUDE_PLUGIN_ROOT}/skills/_shared/skill-context.mjs" now git
 
 - **Citation contract** (every Wave-2+ agent, every step): every `file:line` citation MUST carry the literal line text in backticks — `file:line — \`<verbatim line>\` — <note>`. Omit any finding whose line you cannot quote verbatim.
 - **Severity**: 🔴 fix before merge · 🟡 fix soon · 🔵 nice-to-have · 💭 discuss.
-- **References** (progressive disclosure; read each file at the step its pointer names, under `${CLAUDE_PLUGIN_ROOT}/skills/deep-review/`): `references/scope-and-lanes.md` (Input, Step 1) · `references/pre-wave-gates.md` (Step 2) · `references/gated-prompts.md` (Waves 1-3) · `references/discovery-map.md` (Step 2) · `references/core-prompts.md` (Steps 2, 3, 4b, 6) · `references/high-signal-mode.md` (Steps 3, 7) · `references/quality-surfaces.md` + `references/security-sinks.md` (Step 3, inlined verbatim) · `references/wave-3.md` (Step 4) · `references/severity-model.md` (Steps 5, 6) · `references/optional-modes.md` (Steps 6, 9) · `references/artifact-and-presentation.md` (Steps 6-8).
+- **References** (progressive disclosure; read each file at the step its pointer names, under `${CLAUDE_PLUGIN_ROOT}/skills/deep-review/`): `references/scope-and-lanes.md` (Input, Step 1) · `references/pre-wave-gates.md` (Step 2) · `references/gated-prompts.md` (Waves 1-3) · `references/discovery-map.md` (Step 2) · `references/core-prompts.md` (Steps 2, 3, 4b, 6) · `references/high-signal-mode.md` (Steps 3, 7) · `references/quality-surfaces.md` + `references/security-sinks.md` (Step 3, inlined verbatim) · `references/wave-3.md` (Step 4) · `references/severity-model.md` (Steps 5, 6) · `references/optional-modes.md` (Steps 6, 9) · `references/artifact-and-presentation.md` (Steps 6-8) · `references/pr-triage.md` (`--pr <N>`).
 
 ## Steps
 

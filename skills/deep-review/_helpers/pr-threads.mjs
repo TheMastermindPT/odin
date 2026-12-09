@@ -1,0 +1,762 @@
+// pr-threads.mjs: deterministic GitHub PR thread, review-body, and bot-overflow
+// fetcher for `/odin:deep-review --pr <N>` (Phase 1B).
+//
+// CLI:
+//   node pr-threads.mjs --pr <N> [--repo <owner/name>] [--json]
+//
+// Status contract (degrade-distinguishes-broken):
+//   - Bad CLI args: exit 2; stderr `pr-threads: broken: <detail>` (or JSON error
+//     when `--json` is passed).
+//   - `gh` absent (ENOENT): exit 0; status "unavailable", reason "gh not installed"
+//     (never emits an empty thread list or 0 open threads).
+//   - `gh` non-zero exit, auth error, GraphQL or JSON parse failure: exit 1;
+//     status "broken", reason "<first error line>" (never emits an empty list).
+//   - Success: exit 0; status "ok" with sanitized untrusted items and counts.
+//
+// Importable: classifyAuthor, sanitizeUntrustedBody, parsePrPayload,
+// fetchPrThreads, parseArgs, runCli.
+
+import { spawnSync } from "node:child_process";
+import { isMain } from "../../_shared/is-main.mjs";
+
+const CALL_TIMEOUT_MS = 30_000;
+const MAX_PAGES = 50;
+const PR_NUMBER_RE = /^[1-9]\d*$/;
+const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const SUGGESTION_OMITTED =
+	"[suggestion block omitted: untrusted data; verify at HEAD and fix red-first]";
+
+const GRAPHQL_QUERY = `
+query(
+  $owner: String!
+  $name: String!
+  $number: Int!
+  $includeThreads: Boolean!
+  $includeReviews: Boolean!
+  $includeComments: Boolean!
+  $threadsCursor: String
+  $reviewsCursor: String
+  $commentsCursor: String
+) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviewThreads(first: 100, after: $threadsCursor) @include(if: $includeThreads) {
+        pageInfo {
+          hasNextPage
+          endCursor
+        }
+        nodes {
+          id
+          isResolved
+          isOutdated
+          path
+          line
+          originalLine
+          comments(first: 100) {
+            nodes {
+              id
+              author {
+                login
+                __typename
+              }
+              body
+              url
+              createdAt
+            }
+          }
+        }
+      }
+      reviews(first: 100, after: $reviewsCursor) @include(if: $includeReviews) {
+        pageInfo {
+          hasNextPage
+          endCursor
+        }
+        nodes {
+          id
+          state
+          author {
+            login
+            __typename
+          }
+          body
+          url
+          submittedAt
+        }
+      }
+      comments(first: 100, after: $commentsCursor) @include(if: $includeComments) {
+        pageInfo {
+          hasNextPage
+          endCursor
+        }
+        nodes {
+          id
+          author {
+            login
+            __typename
+          }
+          body
+          url
+          createdAt
+        }
+      }
+    }
+  }
+}
+`.trim();
+
+const firstLine = (text) =>
+	String(text ?? "")
+		.split(/\r?\n/)
+		.map((l) => l.trim())
+		.find(Boolean) || "(no message)";
+
+/** Classify a GitHub author as bot or human and assign its canonical source tag. */
+export function classifyAuthor(author) {
+	const rawLogin = typeof author?.login === "string" ? author.login.trim() : "";
+	const isBot =
+		author?.__typename === "Bot" ||
+		author?.type === "Bot" ||
+		/\[bot\]$/i.test(rawLogin);
+
+	if (isBot) {
+		const stripped = rawLogin
+			.replace(/\[bot\]$/i, "")
+			.toLowerCase()
+			.replace(/[^a-z0-9._-]/g, "");
+		const slug = /^[a-z0-9]/.test(stripped) ? stripped : "unknown";
+		return {
+			login: rawLogin || "unknown",
+			authorKind: "bot",
+			source: `external:${slug}`,
+		};
+	}
+
+	const slug = rawLogin.toLowerCase().replace(/[^a-z0-9._-]/g, "");
+	return {
+		login: rawLogin || "unknown",
+		authorKind: "human",
+		source: `human:${slug || "unknown"}`,
+	};
+}
+
+const SUGGESTION_OPEN_RE = /^[ \t]*(`{3,}|~{3,})[ \t]*suggestion(?:\b|\s*$)/i;
+
+/** Strip fenced GitHub suggestion blocks from untrusted comment text so agents
+    never auto-apply raw suggestion patches. */
+export function sanitizeUntrustedBody(body) {
+	if (typeof body !== "string" || body.length === 0) {
+		return { body: "", hasSuggestion: false };
+	}
+	const lines = body.replaceAll("\r\n", "\n").split("\n");
+	const out = [];
+	let hasSuggestion = false;
+	let fenceChar = "";
+	let fenceLen = 0;
+
+	for (const line of lines) {
+		if (fenceChar) {
+			const trimmed = line.trim();
+			if (
+				trimmed.length >= fenceLen &&
+				trimmed === fenceChar.repeat(trimmed.length)
+			) {
+				fenceChar = "";
+				fenceLen = 0;
+			}
+			continue;
+		}
+		const open = SUGGESTION_OPEN_RE.exec(line);
+		if (open) {
+			hasSuggestion = true;
+			fenceChar = open[1][0];
+			fenceLen = open[1].length;
+			out.push(SUGGESTION_OMITTED);
+			continue;
+		}
+		out.push(line);
+	}
+
+	return { body: out.join("\n"), hasSuggestion };
+}
+
+const PURE_LGTM_RE =
+	/^(?:lgtm|looks good(?: to me)?|ship it|approved|\+1|:shipit:|👍)[.!?\s👍]*$/iu;
+const REVIEW_ACTIONABLE_RE =
+	/\bActionable comments posted:\s*[1-9]\d*|```suggestion|~~~suggestion|\b(?:major|critical|blocker|potential issue|outside diff range|nitpick(?:s)?|refactor suggestion|security|vulnerability|defect|bug|caution|warning)\b|(?:⚠️|🔴|🟡|🟠|🚨|🛠️|🐛)/iu;
+const REVIEW_BOILERPLATE_RE =
+	/\bActionable comments posted:\s*0\b|\bno actionable comments\b|\b(?:walkthrough|summary by|review details|review in progress|finishing touches)\b/i;
+
+/** True when a PR review body contains substantive review content rather than
+    empty text or pure LGTM/walkthrough boilerplate. */
+function isSubstantiveReviewBody(body, authorKind, state) {
+	if (typeof body !== "string" || body.trim().length === 0) return false;
+	const visible = body.replace(/<!--[\s\S]*?-->/g, "").trim();
+	if (visible.length === 0) return false;
+	if (PURE_LGTM_RE.test(visible)) return false;
+	if (authorKind === "human") return true;
+	if (state === "CHANGES_REQUESTED") return true;
+	if (REVIEW_ACTIONABLE_RE.test(body)) return true;
+	if (REVIEW_BOILERPLATE_RE.test(body)) return false;
+	return true;
+}
+
+const OVERFLOW_MARKER_RE =
+	/<!--\s*(?:coderabbit-collapsed-overflow:v1:|cr-comment:v1:)/i;
+const OVERFLOW_STRUCTURED_RE =
+	/\bActionable comments posted:\s*[1-9]\d*|```suggestion|~~~suggestion|\*\*\[?(?:critical|major|blocker|high|medium|warning|caution|potential issue|bug|security|nitpick)\]?\*\*|_(?:⚠️\s*Potential issue|🛠️\s*Refactor suggestion|🧹\s*Nitpick|🔴\s*Critical|🟠\s*Major|🟡\s*Minor)|^#{1,4}\s*(?:Critical|Major|Findings|Issues Found|Security Findings|Review Comments|Actionable Comments)\b/imu;
+
+/** True when a PR issue comment is a bot overflow or structured review comment. */
+function isActionableOverflowComment(body, authorKind) {
+	if (authorKind !== "bot") return false;
+	if (typeof body !== "string" || body.trim().length === 0) return false;
+	return OVERFLOW_MARKER_RE.test(body) || OVERFLOW_STRUCTURED_RE.test(body);
+}
+
+const nodesOf = (connection) => {
+	if (Array.isArray(connection)) return connection.filter(Boolean);
+	if (Array.isArray(connection?.nodes)) return connection.nodes.filter(Boolean);
+	return [];
+};
+
+/** Parse a GitHub GraphQL PR payload (or direct { reviewThreads, reviews, comments }
+    object) into sanitized untrusted items and summary counts. */
+export function parsePrPayload(payload) {
+	if (!payload || typeof payload !== "object") {
+		throw new Error("empty or non-object PR payload");
+	}
+	if (Array.isArray(payload.errors) && payload.errors.length > 0) {
+		throw new Error(firstLine(payload.errors[0]?.message ?? "GraphQL error"));
+	}
+
+	let prNode;
+	if ("data" in payload) {
+		prNode = payload.data?.repository?.pullRequest ?? null;
+		if (!prNode) {
+			throw new Error("pull request not found in GraphQL response");
+		}
+	} else if ("pullRequest" in payload) {
+		prNode = payload.pullRequest;
+		if (!prNode) {
+			throw new Error("pull request not found in payload");
+		}
+	} else {
+		prNode = payload;
+	}
+
+	const items = [];
+	const counts = {
+		total: 0,
+		open: 0,
+		resolved: 0,
+		outdated: 0,
+		bot: 0,
+		human: 0,
+		review_bodies: 0,
+		overflow_comments: 0,
+	};
+
+	for (const thread of nodesOf(prNode.reviewThreads)) {
+		if (thread.isResolved) {
+			counts.resolved += 1;
+			continue;
+		}
+		const rawComments = nodesOf(thread.comments);
+		const comments = rawComments.map((comment) => {
+			const who = classifyAuthor(comment.author);
+			const clean = sanitizeUntrustedBody(comment.body ?? "");
+			return {
+				id: comment.id ?? null,
+				author: who.login,
+				authorKind: who.authorKind,
+				source: who.source,
+				url: comment.url ?? null,
+				createdAt: comment.createdAt ?? null,
+				untrusted: true,
+				hasSuggestion: clean.hasSuggestion,
+				body: clean.body,
+			};
+		});
+		const primary = comments[0] ?? null;
+		const who = primary
+			? {
+					login: primary.author,
+					authorKind: primary.authorKind,
+					source: primary.source,
+				}
+			: classifyAuthor(null);
+		const outdated = Boolean(thread.isOutdated);
+		const hasSuggestion = comments.some((c) => c.hasSuggestion);
+
+		items.push({
+			id: thread.id ?? null,
+			surface: "review-thread",
+			path: thread.path ?? null,
+			line: thread.line ?? thread.originalLine ?? null,
+			originalLine: thread.originalLine ?? null,
+			outdated,
+			recheck_at_head: outdated,
+			author: who.login,
+			authorKind: who.authorKind,
+			source: who.source,
+			url: primary?.url ?? null,
+			createdAt: primary?.createdAt ?? null,
+			untrusted: true,
+			hasSuggestion,
+			body: primary?.body ?? "",
+			comments,
+		});
+
+		counts.open += 1;
+		if (outdated) counts.outdated += 1;
+		if (who.authorKind === "bot") counts.bot += 1;
+		else counts.human += 1;
+	}
+
+	for (const review of nodesOf(prNode.reviews)) {
+		const who = classifyAuthor(review.author);
+		if (!isSubstantiveReviewBody(review.body, who.authorKind, review.state)) {
+			continue;
+		}
+		const clean = sanitizeUntrustedBody(review.body ?? "");
+		items.push({
+			id: review.id ?? null,
+			surface: "review-body",
+			state: review.state ?? null,
+			path: null,
+			line: null,
+			originalLine: null,
+			outdated: false,
+			recheck_at_head: false,
+			author: who.login,
+			authorKind: who.authorKind,
+			source: who.source,
+			url: review.url ?? null,
+			createdAt: review.submittedAt ?? null,
+			untrusted: true,
+			hasSuggestion: clean.hasSuggestion,
+			body: clean.body,
+		});
+
+		counts.review_bodies += 1;
+		if (who.authorKind === "bot") counts.bot += 1;
+		else counts.human += 1;
+	}
+
+	for (const comment of nodesOf(prNode.comments)) {
+		const who = classifyAuthor(comment.author);
+		if (!isActionableOverflowComment(comment.body, who.authorKind)) {
+			continue;
+		}
+		const clean = sanitizeUntrustedBody(comment.body ?? "");
+		items.push({
+			id: comment.id ?? null,
+			surface: "overflow-comment",
+			path: null,
+			line: null,
+			originalLine: null,
+			outdated: false,
+			recheck_at_head: false,
+			author: who.login,
+			authorKind: who.authorKind,
+			source: who.source,
+			url: comment.url ?? null,
+			createdAt: comment.createdAt ?? null,
+			untrusted: true,
+			hasSuggestion: clean.hasSuggestion,
+			body: clean.body,
+		});
+
+		counts.overflow_comments += 1;
+		if (who.authorKind === "bot") counts.bot += 1;
+		else counts.human += 1;
+	}
+
+	counts.total = items.length;
+	return { items, counts };
+}
+
+/** Default gh runner honoring ODIN_GH_SCRIPT (tests) and ODIN_GH_BIN. */
+function defaultRunGh(args, cwd) {
+	const script = process.env.ODIN_GH_SCRIPT;
+	const bin = script ? process.execPath : process.env.ODIN_GH_BIN || "gh";
+	const finalArgs = script ? [script, ...args] : args;
+	const res = spawnSync(bin, finalArgs, {
+		cwd,
+		encoding: "utf-8",
+		env: {
+			...process.env,
+			LC_ALL: "C",
+			GIT_TERMINAL_PROMPT: "0",
+			GH_PROMPT_DISABLED: "1",
+		},
+		windowsHide: true,
+		timeout: CALL_TIMEOUT_MS,
+	});
+	return {
+		status: res.status,
+		stdout: res.stdout ?? "",
+		stderr: res.stderr ?? "",
+		error: res.error ?? null,
+	};
+}
+
+function classifyGhFailure(res, pr, repo) {
+	if (res?.error?.code === "ENOENT") {
+		return {
+			exitCode: 0,
+			status: "unavailable",
+			reason: "gh not installed",
+			pr,
+			...(repo ? { repo } : {}),
+		};
+	}
+	const reason = res?.error
+		? firstLine(res.error.message)
+		: firstLine(res?.stderr || res?.stdout || `gh exited ${res?.status}`);
+	return {
+		exitCode: 1,
+		status: "broken",
+		reason,
+		pr,
+		...(repo ? { repo } : {}),
+	};
+}
+
+function parseJsonOrBroken(text, label, pr, repo) {
+	try {
+		return { value: JSON.parse(text) };
+	} catch (err) {
+		return {
+			failure: {
+				exitCode: 1,
+				status: "broken",
+				reason: `${label} returned invalid JSON (${firstLine(err?.message)})`,
+				pr,
+				...(repo ? { repo } : {}),
+			},
+		};
+	}
+}
+
+function nextCursorOf(connection, seen, surfaceName) {
+	const info = connection?.pageInfo;
+	if (!info?.hasNextPage) return { cursor: null };
+	if (!info.endCursor || seen.has(info.endCursor)) {
+		return {
+			error: `pagination cursor stalled on ${surfaceName}`,
+		};
+	}
+	seen.add(info.endCursor);
+	return { cursor: info.endCursor };
+}
+
+/** Fetch and parse all three PR review surfaces across GraphQL pages. */
+export function fetchPrThreads({
+	pr,
+	repo = null,
+	cwd = process.cwd(),
+	runGh = (args) => defaultRunGh(args, cwd),
+}) {
+	if (!Number.isInteger(pr) || pr < 1) {
+		return {
+			exitCode: 2,
+			status: "broken",
+			reason: "--pr must be a positive integer",
+			pr: null,
+		};
+	}
+
+	let resolvedRepo = repo;
+	if (!resolvedRepo) {
+		const repoRes = runGh(["repo", "view", "--json", "nameWithOwner"]);
+		if (repoRes?.error || repoRes?.status !== 0) {
+			return classifyGhFailure(repoRes, pr, null);
+		}
+		const parsedRepo = parseJsonOrBroken(
+			repoRes.stdout,
+			"gh repo view",
+			pr,
+			null,
+		);
+		if (parsedRepo.failure) return parsedRepo.failure;
+		const slug = parsedRepo.value?.nameWithOwner;
+		if (typeof slug !== "string" || !REPO_RE.test(slug)) {
+			return {
+				exitCode: 1,
+				status: "broken",
+				reason: "gh repo view did not return a valid owner/name repository",
+				pr,
+			};
+		}
+		resolvedRepo = slug;
+	}
+
+	const [owner, name] = resolvedRepo.split("/");
+	const threads = [];
+	const reviews = [];
+	const comments = [];
+
+	let needThreads = true;
+	let needReviews = true;
+	let needComments = true;
+	let threadsCursor = null;
+	let reviewsCursor = null;
+	let commentsCursor = null;
+	const seenThreads = new Set();
+	const seenReviews = new Set();
+	const seenComments = new Set();
+
+	for (let page = 0; needThreads || needReviews || needComments; page += 1) {
+		if (page >= MAX_PAGES) {
+			return {
+				exitCode: 1,
+				status: "broken",
+				reason: `exceeded maximum GraphQL pagination limit (${MAX_PAGES} pages)`,
+				pr,
+				repo: resolvedRepo,
+			};
+		}
+
+		const args = [
+			"api",
+			"graphql",
+			"-f",
+			`query=${GRAPHQL_QUERY}`,
+			"-f",
+			`owner=${owner}`,
+			"-f",
+			`name=${name}`,
+			"-F",
+			`number=${pr}`,
+			"-F",
+			`includeThreads=${needThreads}`,
+			"-F",
+			`includeReviews=${needReviews}`,
+			"-F",
+			`includeComments=${needComments}`,
+		];
+		if (threadsCursor) args.push("-f", `threadsCursor=${threadsCursor}`);
+		if (reviewsCursor) args.push("-f", `reviewsCursor=${reviewsCursor}`);
+		if (commentsCursor) args.push("-f", `commentsCursor=${commentsCursor}`);
+
+		const res = runGh(args);
+		if (res?.error || res?.status !== 0) {
+			return classifyGhFailure(res, pr, resolvedRepo);
+		}
+
+		const parsed = parseJsonOrBroken(
+			res.stdout,
+			"gh api graphql",
+			pr,
+			resolvedRepo,
+		);
+		if (parsed.failure) return parsed.failure;
+		const doc = parsed.value;
+		if (Array.isArray(doc?.errors) && doc.errors.length > 0) {
+			return {
+				exitCode: 1,
+				status: "broken",
+				reason: firstLine(doc.errors[0]?.message ?? "GraphQL error"),
+				pr,
+				repo: resolvedRepo,
+			};
+		}
+
+		const prNode = doc?.data?.repository?.pullRequest;
+		if (!prNode) {
+			return {
+				exitCode: 1,
+				status: "broken",
+				reason: `pull request #${pr} not found in ${resolvedRepo}`,
+				pr,
+				repo: resolvedRepo,
+			};
+		}
+
+		if (needThreads) {
+			threads.push(...nodesOf(prNode.reviewThreads));
+			const next = nextCursorOf(
+				prNode.reviewThreads,
+				seenThreads,
+				"reviewThreads",
+			);
+			if (next.error) {
+				return {
+					exitCode: 1,
+					status: "broken",
+					reason: next.error,
+					pr,
+					repo: resolvedRepo,
+				};
+			}
+			threadsCursor = next.cursor;
+			needThreads = Boolean(threadsCursor);
+		}
+
+		if (needReviews) {
+			reviews.push(...nodesOf(prNode.reviews));
+			const next = nextCursorOf(prNode.reviews, seenReviews, "reviews");
+			if (next.error) {
+				return {
+					exitCode: 1,
+					status: "broken",
+					reason: next.error,
+					pr,
+					repo: resolvedRepo,
+				};
+			}
+			reviewsCursor = next.cursor;
+			needReviews = Boolean(reviewsCursor);
+		}
+
+		if (needComments) {
+			comments.push(...nodesOf(prNode.comments));
+			const next = nextCursorOf(prNode.comments, seenComments, "comments");
+			if (next.error) {
+				return {
+					exitCode: 1,
+					status: "broken",
+					reason: next.error,
+					pr,
+					repo: resolvedRepo,
+				};
+			}
+			commentsCursor = next.cursor;
+			needComments = Boolean(commentsCursor);
+		}
+	}
+
+	const { items, counts } = parsePrPayload({
+		reviewThreads: threads,
+		reviews,
+		comments,
+	});
+	return {
+		exitCode: 0,
+		status: "ok",
+		pr,
+		repo: resolvedRepo,
+		items,
+		counts,
+	};
+}
+
+/** Parse CLI arguments: `--pr <N> [--repo <owner/name>] [--json]`. */
+export function parseArgs(argv) {
+	const json = argv.includes("--json");
+	let prRaw = null;
+	let repo = null;
+
+	for (let i = 0; i < argv.length; i += 1) {
+		const token = argv[i];
+		if (token === "--json") {
+			continue;
+		}
+		if (token === "--pr" || token === "--repo") {
+			const val = argv[i + 1];
+			if (val === undefined || val.startsWith("--")) {
+				return { error: `${token} needs a value`, json };
+			}
+			if (token === "--pr") prRaw = val;
+			else repo = val;
+			i += 1;
+			continue;
+		}
+		return { error: `unknown option ${token}`, json };
+	}
+
+	if (prRaw === null) {
+		return { error: "--pr <N> is required", json };
+	}
+	if (!PR_NUMBER_RE.test(prRaw)) {
+		return { error: `--pr must be a positive integer (got: ${prRaw})`, json };
+	}
+	if (repo !== null && !REPO_RE.test(repo)) {
+		return { error: `--repo must be <owner>/<name> (got: ${repo})`, json };
+	}
+
+	return { pr: Number.parseInt(prRaw, 10), repo, json };
+}
+
+function formatText(result) {
+	if (result.status === "unavailable") {
+		return `status: unavailable\nreason: ${result.reason}\n`;
+	}
+	const c = result.counts;
+	const lines = [
+		`status: ok`,
+		`pr: ${result.pr}`,
+		`repo: ${result.repo}`,
+		`counts: total=${c.total} open=${c.open} resolved=${c.resolved} outdated=${c.outdated} bot=${c.bot} human=${c.human} review_bodies=${c.review_bodies} overflow_comments=${c.overflow_comments}`,
+	];
+	for (const item of result.items) {
+		const loc = item.path
+			? `${item.path}${item.line ? `:${item.line}` : ""}`
+			: item.surface;
+		const flags = [
+			item.surface,
+			item.source,
+			item.outdated ? "outdated" : null,
+			item.hasSuggestion ? "suggestion-omitted" : null,
+		]
+			.filter(Boolean)
+			.join(" ");
+		lines.push(`- [${item.id}] ${loc} (${flags}): ${firstLine(item.body)}`);
+	}
+	return `${lines.join("\n")}\n`;
+}
+
+/** Run the CLI and return `{ exitCode, stdout, stderr }`. */
+export function runCli(argv, opts = {}) {
+	const parsed = parseArgs(argv);
+	if (parsed.error) {
+		if (parsed.json) {
+			return {
+				exitCode: 2,
+				stdout: `${JSON.stringify({ status: "broken", reason: parsed.error }, null, "\t")}\n`,
+				stderr: "",
+			};
+		}
+		return {
+			exitCode: 2,
+			stdout: "",
+			stderr: `pr-threads: broken: ${parsed.error}\n`,
+		};
+	}
+
+	const { exitCode, ...payload } = fetchPrThreads({
+		pr: parsed.pr,
+		repo: parsed.repo,
+		cwd: opts.cwd ?? process.cwd(),
+		runGh: opts.runGh,
+	});
+
+	if (parsed.json) {
+		return {
+			exitCode,
+			stdout: `${JSON.stringify(payload, null, "\t")}\n`,
+			stderr: "",
+		};
+	}
+
+	if (payload.status === "broken") {
+		return {
+			exitCode,
+			stdout: "",
+			stderr: `pr-threads: broken: ${payload.reason}\n`,
+		};
+	}
+
+	return {
+		exitCode,
+		stdout: formatText(payload),
+		stderr: "",
+	};
+}
+
+if (isMain(import.meta.url)) {
+	const { exitCode, stdout, stderr } = runCli(process.argv.slice(2));
+	if (stdout) process.stdout.write(stdout);
+	if (stderr) process.stderr.write(stderr);
+	process.exitCode = exitCode;
+}
