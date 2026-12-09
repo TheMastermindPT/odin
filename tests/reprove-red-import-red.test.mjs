@@ -7,6 +7,11 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+	importErrorOf,
+	judgeLoadErrors,
+	sliceAddition,
+} from "../skills/_shared/import-red.mjs";
+import {
 	cleanup,
 	commitAll,
 	lastLine,
@@ -295,6 +300,220 @@ describe("reprove-red when a named test's module fails to collect (exit 4)", () 
 			expect
 				.soft(lastLine(result.lines))
 				.toBe("result: broken: exit 4 (pytest: usage error)");
+		},
+		TEST_TIMEOUT,
+	);
+});
+
+describe("issue #11: un-overlaid Python test-support files are not red (import)", () => {
+	const treesOf = ({ base = {}, commit = {}, notOverlaid } = {}) => ({
+		base: "base",
+		commit: "commit",
+		baseFiles: Object.keys(base),
+		commitFiles: Object.keys(commit),
+		textAt: (rev, path) => (rev === "base" ? base[path] : commit[path]),
+		...(notOverlaid === undefined ? {} : { notOverlaid }),
+	});
+
+	it("ignores a newly added support module in notOverlaid and points to --support", () => {
+		const errorText = "ModuleNotFoundError: No module named 'tests.helpers'";
+		const trees = treesOf({
+			base: { "tests/__init__.py": "" },
+			commit: {
+				"tests/__init__.py": "",
+				"tests/helpers.py": "def new_stub():\n    return 2\n",
+			},
+			notOverlaid: ["tests/helpers.py"],
+		});
+		expect(sliceAddition(importErrorOf(errorText), trees)).toBeUndefined();
+		expect(judgeLoadErrors([errorText], trees)).toEqual({
+			red: false,
+			lines: [
+				`load-error: ${errorText} (un-overlaid test-support file tests/helpers.py: re-run with --support tests/helpers.py)`,
+			],
+		});
+	});
+
+	it("ignores a newly added symbol in an existing support file in notOverlaid and points to --support", () => {
+		const reason =
+			"ImportError: cannot import name 'new_stub' from 'tests.helpers' (C:\\scratch\\tests\\helpers.py)";
+		const shortMessage =
+			"ImportError: cannot import name 'new_stub' from 'tests.helpers'";
+		const trees = treesOf({
+			base: {
+				"tests/__init__.py": "",
+				"tests/helpers.py": "def old():\n    return 0\n",
+			},
+			commit: {
+				"tests/__init__.py": "",
+				"tests/helpers.py":
+					"def old():\n    return 0\n\n\ndef new_stub():\n    return 2\n",
+			},
+			notOverlaid: ["tests/helpers.py"],
+		});
+		expect(sliceAddition(importErrorOf(reason), trees)).toBeUndefined();
+		expect(judgeLoadErrors([reason], trees)).toEqual({
+			red: false,
+			lines: [
+				`load-error: ${shortMessage} (un-overlaid test-support file tests/helpers.py: re-run with --support tests/helpers.py)`,
+			],
+		});
+	});
+
+	it("still evaluates normally when the file is not in notOverlaid or is production code", () => {
+		const helperError =
+			"ImportError: cannot import name 'new_stub' from 'tests.helpers'";
+		const helperTrees = treesOf({
+			base: { "tests/helpers.py": "def old():\n    return 0\n" },
+			commit: {
+				"tests/helpers.py":
+					"def old():\n    return 0\n\ndef new_stub():\n    return 2\n",
+			},
+			notOverlaid: [],
+		});
+		expect(sliceAddition(importErrorOf(helperError), helperTrees)).toBe(
+			"new_stub in tests/helpers.py",
+		);
+		expect(judgeLoadErrors([helperError], helperTrees)).toEqual({
+			red: true,
+			lines: [
+				`load-error: ${helperError} (the slice adds new_stub in tests/helpers.py)`,
+			],
+		});
+
+		const prodError = "ModuleNotFoundError: No module named 'pkg.mod'";
+		const prodTrees = treesOf({
+			base: { "tests/helpers.py": "def old():\n    return 0\n" },
+			commit: {
+				"tests/helpers.py":
+					"def old():\n    return 0\n\ndef new_stub():\n    return 2\n",
+				"src/pkg/mod.py": "def value():\n    return 2\n",
+			},
+			notOverlaid: ["tests/helpers.py"],
+		});
+		expect(sliceAddition(importErrorOf(prodError), prodTrees)).toBe(
+			"src/pkg/mod.py",
+		);
+		expect(judgeLoadErrors([prodError], prodTrees)).toEqual({
+			red: true,
+			lines: [`load-error: ${prodError} (the slice adds src/pkg/mod.py)`],
+		});
+	});
+
+	it("un-overlaid support file under src/ does not recommend --support", () => {
+		const errorText = "ModuleNotFoundError: No module named 'fixtures.helpers'";
+		const trees = treesOf({
+			base: { "src/fixtures/__init__.py": "" },
+			commit: {
+				"src/fixtures/__init__.py": "",
+				"src/fixtures/helpers.py": "def new_stub():\n    return 2\n",
+			},
+			notOverlaid: ["src/fixtures/helpers.py"],
+		});
+		expect(sliceAddition(importErrorOf(errorText), trees)).toBeUndefined();
+		const judged = judgeLoadErrors([errorText], trees);
+		expect(judged).toEqual({
+			red: false,
+			lines: [
+				`load-error: ${errorText} (un-overlaid test-support file src/fixtures/helpers.py (under src/, cannot be overlaid with --support))`,
+			],
+		});
+		expect(judged.lines[0]).not.toContain("re-run with --support");
+	});
+
+	it("same-named module collision treats shared symbol as non-red un-overlaid support while prod-only symbol stays red", () => {
+		const trees = treesOf({
+			base: {
+				"tests/helpers.py": "def old():\n    return 0\n",
+				"src/helpers.py": "def old():\n    return 0\n",
+			},
+			commit: {
+				"tests/helpers.py":
+					"def old():\n    return 0\n\ndef new_stub():\n    return 2\n",
+				"src/helpers.py":
+					"def old():\n    return 0\n\ndef new_stub():\n    return 2\n\ndef prod_only():\n    return 3\n",
+			},
+			notOverlaid: ["tests/helpers.py"],
+		});
+
+		const sharedError =
+			"ImportError: cannot import name 'new_stub' from 'helpers'";
+		expect(sliceAddition(importErrorOf(sharedError), trees)).toBeUndefined();
+		expect(judgeLoadErrors([sharedError], trees)).toEqual({
+			red: false,
+			lines: [
+				`load-error: ${sharedError} (un-overlaid test-support file tests/helpers.py: re-run with --support tests/helpers.py)`,
+			],
+		});
+
+		const prodOnlyError =
+			"ImportError: cannot import name 'prod_only' from 'helpers'";
+		expect(sliceAddition(importErrorOf(prodOnlyError), trees)).toBe(
+			"prod_only in src/helpers.py",
+		);
+		expect(judgeLoadErrors([prodOnlyError], trees)).toEqual({
+			red: true,
+			lines: [
+				`load-error: ${prodOnlyError} (the slice adds prod_only in src/helpers.py)`,
+			],
+		});
+	});
+
+	it(
+		"reprove-red without --support does not treat an un-overlaid support symbol import as red (import)",
+		() => {
+			const repo = newRepo();
+			put(repo, "rec.mjs", RECORDER);
+			put(repo, "tests/__init__.py", "");
+			put(repo, "tests/helpers.py", "def old():\n    return 0\n");
+			commitAll(repo, "base");
+			put(
+				repo,
+				"tests/helpers.py",
+				"def old():\n    return 0\n\n\ndef new_stub():\n    return 2\n",
+			);
+			put(
+				repo,
+				"tests/test_mod.py",
+				"from tests.helpers import new_stub\n\n\ndef test_mod():\n    assert new_stub() == 2\n",
+			);
+			const commit = commitAll(repo, "slice");
+			const error =
+				"ImportError: cannot import name 'new_stub' from 'tests.helpers'";
+			const reportFile = join(tempDir(), "report.xml");
+			writeFileSync(reportFile, collectionReport([["tests.test_mod", error]]));
+			const result = runHelper(
+				[
+					"--commit",
+					commit,
+					"--test",
+					"tests/test_mod.py::test_mod",
+					"--",
+					NODE,
+					join(repo, "rec.mjs"),
+					"--junitxml={report}",
+					"--copy",
+					reportFile,
+					"--code",
+					"2",
+				],
+				repo,
+			);
+			expect.soft(result.stderr).toBe("");
+			expect
+				.soft(linesOf(result, "load-error: "))
+				.toEqual([
+					`load-error: ${error} (un-overlaid test-support file tests/helpers.py: re-run with --support tests/helpers.py)`,
+				]);
+			expect
+				.soft(linesOf(result, "test-result: "))
+				.toEqual(["test-result: failed-to-load tests/test_mod.py::test_mod"]);
+			expect.soft(lastLine(result.lines)).not.toBe("result: red (import)");
+			expect
+				.soft(lastLine(result.lines))
+				.toBe(
+					"result: broken: exit 2 (pytest: collection error or interrupted)",
+				);
 		},
 		TEST_TIMEOUT,
 	);

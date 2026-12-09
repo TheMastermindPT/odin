@@ -256,7 +256,7 @@ const resultOf = (run, id) =>
 
 describe("real pytest: the new tests run against the base's support code (#17)", () => {
 	it(
-		"the issue's repro: a support package the slice adds reads failed-import, not passed",
+		"the issue's repro: a support package the slice adds reads failed-to-load (not passed or failed-import) without --support",
 		(ctx) => {
 			needPytest(ctx);
 			const id = "tests/pkg/test_impl.py::test_f";
@@ -272,22 +272,33 @@ describe("real pytest: the new tests run against the base's support code (#17)",
 			const run = pytestRun(s, id);
 			expect.soft(run.stderr).toBe("");
 			expect.soft(run.lines).toContain(NOT_OVERLAID("tests/pkg/impl.py"));
-			expect.soft(resultOf(run, id)).toBe(`test-result: failed-import ${id}`);
-			expect.soft(lastLine(run.lines)).toBe("result: red (import)");
+			expect.soft(resultOf(run, id)).toBe(`test-result: failed-to-load ${id}`);
+			expect
+				.soft(run.lines)
+				.toContain(
+					"load-error: ModuleNotFoundError: No module named 'tests.pkg.impl' (un-overlaid test-support file tests/pkg/impl.py: re-run with --support tests/pkg/impl.py)",
+				);
+			expect
+				.soft(lastLine(run.lines))
+				.toBe("result: broken: exit 4 (pytest: usage error)");
 
-			// `odin reprove-red` judges it acceptable, and lists the support module
-			// among its diagnostics, never among the files it copied.
+			// Without --support, `odin reprove-red` refuses to treat an un-overlaid
+			// support module as acceptable (#11), reporting broken and the not-overlaid
+			// diagnostic line.
 			const cli = odinIn(s.repo, ["reprove-red", ...pytestArgs(s.slice, id)]);
 			const envelope = cli.envelope();
-			expect.soft(cli.status).toBe(0);
-			expect.soft(envelope.verdict).toBe("acceptable");
+			expect.soft(cli.status).toBe(2);
+			expect.soft(envelope.verdict).toBe("broken");
 			expect
-				.soft(envelope.data?.copied)
-				.toEqual(["test: tests/pkg/test_impl.py"]);
+				.soft(envelope.diagnostics)
+				.toContain("test: tests/pkg/test_impl.py");
+			expect
+				.soft(envelope.diagnostics)
+				.toContain(NOT_OVERLAID("tests/pkg/impl.py"));
 			expect
 				.soft(envelope.diagnostics)
 				.toContain(
-					"not overlaid: tests/pkg/impl.py (not a test file: support code runs at its base version)",
+					"load-error: ModuleNotFoundError: No module named 'tests.pkg.impl' (un-overlaid test-support file tests/pkg/impl.py: re-run with --support tests/pkg/impl.py)",
 				);
 		},
 		TEST_TIMEOUT,

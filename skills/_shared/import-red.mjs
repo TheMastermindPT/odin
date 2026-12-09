@@ -59,55 +59,100 @@ const moduleFiles = (files, module) => {
 	);
 };
 
-/** The first file of `module` the slice adds: one at the commit while the base has none. */
-const addedModule = ({ baseFiles, commitFiles }, module) =>
+/** The first file of `module` matching `accept` that the slice adds: one at the commit
+    while the base has none. */
+const addedModuleIn = ({ baseFiles, commitFiles }, module, accept) =>
 	moduleTree(baseFiles, module).length === 0
-		? moduleTree(commitFiles, module)[0]
+		? moduleTree(commitFiles, module).find(accept)
 		: undefined;
 
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** `name in <file>` when the slice adds `name` to `module`: a word in a file of the
-    module at the commit, in none of the module's files at the base (which must exist). */
-const addedName = (trees, { module, name }) => {
+/** The commit file matching `accept` where the slice adds `name` to `module`: a word in
+    a file of the module at the commit, in none of the module's files at the base (which
+    must exist). */
+const addedNameFileIn = (trees, { module, name }, accept) => {
 	const before = moduleFiles(trees.baseFiles, module);
 	if (before.length === 0) return undefined;
 	const word = new RegExp(`(?<![\\w])${escapeRegExp(name)}(?![\\w])`);
 	if (before.some((file) => word.test(trees.textAt(trees.base, file)))) {
 		return undefined;
 	}
-	const file = moduleFiles(trees.commitFiles, module).find((path) =>
-		word.test(trees.textAt(trees.commit, path)),
-	);
-	return file && `${name} in ${file}`;
+	return moduleFiles(trees.commitFiles, module)
+		.filter(accept)
+		.find((path) => word.test(trees.textAt(trees.commit, path)));
 };
 
-/** What the slice adds that `error` names (a file, or `<name> in <file>`); undefined
-    when the error names nothing the slice adds. `trees` holds `baseFiles` and
-    `commitFiles` (paths at each revision), `base`, `commit` and `textAt(rev, path)`. */
-export const sliceAddition = (error, trees) => {
-	if (error.name === undefined) return addedModule(trees, error.module);
+const IN_SRC = /(^|\/)src\//;
+
+/** The non-red reason for an un-overlaid test-support file; paths under `src/` cannot be
+    overlaid with `--support` (reprove-support.mjs). */
+const unoverlaidWhy = (file) =>
+	IN_SRC.test(file)
+		? `un-overlaid test-support file ${file} (under src/, cannot be overlaid with --support)`
+		: `un-overlaid test-support file ${file}: re-run with --support ${file}`;
+
+/** The file in `excluded` (un-overlaid test-support paths) matching what `error` says
+    is missing from the base, or undefined. */
+const unoverlaidSupportFile = (error, trees, excluded) => {
+	if (excluded.size === 0) return undefined;
+	const isExcluded = (file) => excluded.has(file);
+	if (error.name === undefined) {
+		return addedModuleIn(trees, error.module, isExcluded);
+	}
 	return (
-		addedModule(trees, `${error.module}.${error.name}`) ??
-		addedName(trees, error)
+		addedModuleIn(trees, `${error.module}.${error.name}`, isExcluded) ??
+		addedNameFileIn(trees, error, isExcluded)
 	);
+};
+
+/** What the slice adds that `error` names (a file, or `<name> in <file>`), ignoring
+    un-overlaid test-support paths (`trees.notOverlaid`); undefined when `error` matches
+    an un-overlaid test-support file or names nothing the slice adds outside those paths.
+    `trees` holds `baseFiles` and `commitFiles` (paths at each revision), `base`,
+    `commit`, `textAt(rev, path)` and optional `notOverlaid` (repo-relative POSIX
+    paths). */
+export const sliceAddition = (error, trees) => {
+	const excluded = new Set(trees.notOverlaid ?? []);
+	if (unoverlaidSupportFile(error, trees, excluded)) return undefined;
+	const notExcluded = (file) => !excluded.has(file);
+	if (error.name === undefined) {
+		return addedModuleIn(trees, error.module, notExcluded);
+	}
+	const sub = addedModuleIn(
+		trees,
+		`${error.module}.${error.name}`,
+		notExcluded,
+	);
+	if (sub) return sub;
+	const file = addedNameFileIn(trees, error, notExcluded);
+	return file && `${error.name} in ${file}`;
 };
 
 /** One `load-error:` line per load failure and whether they all are the slice's import
     red: `{ red, lines }`. `reasons` are the failures' one-line reasons. */
 export const judgeLoadErrors = (reasons, trees) => {
+	const excluded = new Set(trees.notOverlaid ?? []);
 	const judged = [...new Set(reasons)].map((reason) => {
 		const error = importErrorOf(reason);
+		const supportFile = error && unoverlaidSupportFile(error, trees, excluded);
+		if (supportFile) {
+			return {
+				red: false,
+				line: `load-error: ${error.message} (${unoverlaidWhy(supportFile)})`,
+			};
+		}
 		const added = error && sliceAddition(error, trees);
-		return added
-			? {
-					red: true,
-					line: `load-error: ${error.message} (the slice adds ${added})`,
-				}
-			: {
-					red: false,
-					line: `load-error: ${reason} (not an import of something the slice adds)`,
-				};
+		if (added) {
+			return {
+				red: true,
+				line: `load-error: ${error.message} (the slice adds ${added})`,
+			};
+		}
+		return {
+			red: false,
+			line: `load-error: ${reason} (not an import of something the slice adds)`,
+		};
 	});
 	return {
 		red: judged.length > 0 && judged.every(({ red }) => red),
