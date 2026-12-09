@@ -60,8 +60,9 @@
 //          no word. A `cd` in it is text: it moves nothing, in it or after it.
 //   RUN    any other body (an interpreter's code, say), and any heredoc with a
 //          compound opener (`{`, `(`, `if`, `while`, `until`, `for`, `case`, `do`,
-//          `then`, a backtick) anywhere before it, or a `|`, `(` or backtick on the
-//          rest of its line (joined across backslash-newlines): judged by name, as
+//          `then`, a backtick) or a backslash-newline continuation anywhere before
+//          its body starts, or a `|`, `(` or backtick on the rest of its line
+//          (joined across backslash-newlines): judged by name, as
 //          the command line is, on the union of its line-by-line words and a flat
 //          reading of the whole body (one quote state across its lines, no
 //          comments), so neither reading hides a word the other sees. It may run in
@@ -276,11 +277,12 @@ const readBody = (heredoc, read) => {
 	};
 };
 
-/** Marks every word of `words` from `index` on as `moved`: the words after a heredoc
-    operator on its line run after its body, so a directory change in a body the
-    shell may run in place moves them. */
-const moveFrom = (words, index) => {
-	for (let at = index; at < words.length; at++)
+/** Marks every word of `words` from `index` to `end` as `moved`: the header words
+    after a heredoc operator on its line run after its body, so a directory change in a
+    body the shell may run in place moves them without retro-marking earlier bodies
+    already pushed onto `words`. */
+const moveFrom = (words, index, end) => {
+	for (let at = index; at < end; at++)
 		words[at] = { ...words[at], moved: true };
 };
 
@@ -291,6 +293,7 @@ const moveFrom = (words, index) => {
     before it (on the same line) has one. */
 const readBodies = (state) => {
 	let next = state.index;
+	const headerEnd = state.words.length;
 	for (const waiting of state.waiting) {
 		const heredoc = {
 			...waiting,
@@ -301,7 +304,7 @@ const readBodies = (state) => {
 		if (joinsLines(heredoc, read)) state.unsure = state.opened = true;
 		const { words, changed, sink } = readBody(heredoc, read);
 		if (sink && !heredoc.moved) state.masked.push([next + 1, read.end]);
-		if (changed) moveFrom(state.words, heredoc.wordIndex);
+		if (changed) moveFrom(state.words, heredoc.wordIndex, headerEnd);
 		state.words.push(...words);
 		state.moved ||= changed;
 		next = read.next;
@@ -514,10 +517,14 @@ const skipComment = (state) => {
 };
 
 /** In Bash, outside single quotes: steps over a backslash-newline, which joins two
-    lines into one, and says whether it did. */
+    lines into one, and says whether it did. Fail closed: any continuation before a
+    heredoc body starts marks `unsure` and `opened` so every waiting and later heredoc
+    of that command is forced to RUN, while a continuation on a later line leaves an
+    already-finished sink alone. */
 const skipsJoin = (state) => {
 	if (!state.syntax || state.quote === "'") return false;
 	const joined = joinedLineAt(state.text, state.index);
+	if (joined > 0) state.unsure = state.opened = true;
 	state.index += Math.max(joined - 1, 0);
 	return joined > 0;
 };

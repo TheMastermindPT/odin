@@ -525,6 +525,8 @@ const SHAPES = [
 	'cat ">"& bash <<M\n%\nM\n%',
 	"true || cat >out <<M\n%\nM\n%",
 	"cat \\>out <<M\n%\nM\n%",
+	"bash >\\\n& cat <<M\n%\nM\n%",
+	"cat <<M >\\\n& bash\n%\nM\n%",
 ];
 
 const shapeCorpus = () =>

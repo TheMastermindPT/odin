@@ -1250,6 +1250,14 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 					?.reason,
 			).toContain("the command changes directory first");
 		});
+
+		it("a cd in a later RUN body moves header words after it up to headerEnd: denied", () => {
+			expect(
+				decideIn(
+					"cat > notes <<'A'; bash <<'B'; cat .env\nplayer.key\nA\ncd sub\nB",
+				)?.reason,
+			).toContain("the command changes directory first");
+		});
 	});
 
 	it("a cd in one RUN body moves a later sink body on the same line: judged by name", () => {
@@ -1259,6 +1267,35 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 				empty,
 			),
 		).not.toBe(null);
+	});
+
+	describe("a cd in a later RUN body does not retro-mark an earlier completed sink body", () => {
+		it("earlier sink body before a later RUN body with cd stays unmoved: no decision", () => {
+			expect(
+				decideBash(
+					"cat > notes <<'A'; bash <<'B'\nplayer.key\nA\ncd sub\nB",
+					empty,
+				),
+			).toBe(null);
+		});
+
+		it("header words after the RUN body remain moved: denied", () => {
+			expect(
+				decideBash(
+					"cat > notes <<'A'; bash <<'B'; cat .env\nplayer.key\nA\ncd sub\nB",
+					empty,
+				),
+			).not.toBe(null);
+		});
+
+		it("later sink body after the RUN body with cd still inherits moved: denied", () => {
+			expect(
+				decideBash(
+					"cat > notes <<'A'; bash <<'B'; cat > notes2 <<'C'\nhello\nA\ncd sub\nB\nplayer.key\nC",
+					empty,
+				),
+			).not.toBe(null);
+		});
 	});
 
 	it("a later RUN body's words carry the moved state of an earlier body", async () => {
@@ -1597,6 +1634,39 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 			["${x:-a.md}", "cat > ${x:-a.md} <<'EOF'\nplayer.key\nEOF"],
 		])("a terminated sink, no decision: %s", (_name, command) => {
 			expect(decideBash(command, empty)).toBe(null);
+		});
+	});
+
+	// A backslash-newline outside single quotes before a heredoc body starts can join
+	// two operator characters (such as `>\n&` -> `>&`) or a pipe across lines, so any
+	// waiting or later heredoc of that command is forced to RUN. A continuation on a
+	// later line leaves an already-finished sink alone.
+	describe("backslash-newline continuations around heredoc headers", () => {
+		it.each([
+			[
+				"operator join before << with .env",
+				"bash >\\\n& cat <<'EOF'\n.env\nEOF",
+			],
+			[
+				"operator join before << with player.key",
+				"bash >\\\n& cat <<'EOF'\nplayer.key\nEOF",
+			],
+			[
+				"operator join after << on the same header line",
+				"cat <<'EOF' >\\\n& bash\nplayer.key\nEOF",
+			],
+			[
+				"continuation before redirect after << on the same header line",
+				"cat <<'EOF' \\\n>out\nplayer.key\nEOF",
+			],
+		])("forced to RUN, denied: %s", (_name, command) => {
+			expect(decideBash(command, empty)).not.toBe(null);
+		});
+
+		it("a continuation on a later line after a finished sink stays allowed", () => {
+			expect(
+				decideBash("cat > a.md <<'A'\nplayer.key\nA\necho foo\\\nbar", empty),
+			).toBe(null);
 		});
 	});
 

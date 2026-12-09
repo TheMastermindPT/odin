@@ -478,6 +478,33 @@ const checkoutBase = (top, scratch, parent) => {
 	);
 };
 
+/** True when `rel` is a symlink entry (mode 120000) in `parent`'s tree. Checked only
+    when `scratch` holds a regular file at a parent component, catching Windows
+    `core.symlinks=false` checkouts with zero overhead on normal directories. */
+const isBaseSymlink = (top, parent, rel) =>
+	gitIn(top, ["ls-tree", "-z", parent, "--", rel]).startsWith("120000 ");
+
+/** Refuses to overlay `path` through any existing parent folder component in `scratch`
+    that is a symlink in `parent` (a symlink on disk or a mode-120000 file checkout under
+    Windows `core.symlinks=false`). */
+const refuseSymlinkParents = (top, parent, scratch, path) => {
+	const parts = path.split("/");
+	for (let i = 0; i < parts.length - 1; i++) {
+		const prefix = parts.slice(0, i + 1);
+		const stat = lstatSafe(join(scratch, ...prefix));
+		if (stat === undefined) break;
+		const rel = prefix.join("/");
+		if (
+			stat.isSymbolicLink() ||
+			(stat.isFile() && isBaseSymlink(top, parent, rel))
+		) {
+			throw new Error(
+				`cannot overlay ${path}: parent folder ${rel} is a symlink in base`,
+			);
+		}
+	}
+};
+
 /** Checks the parent's tree out into the empty folder `scratch` (checkoutBase), removes
     the slice's deleted paths, then writes the slice's files over it from the commit. */
 const buildScratch = (top, scratch, { parent, commit, paths, removed }) => {
@@ -486,6 +513,7 @@ const buildScratch = (top, scratch, { parent, commit, paths, removed }) => {
 		rmSync(join(scratch, path), { recursive: true, force: true });
 	}
 	for (const path of paths) {
+		refuseSymlinkParents(top, parent, scratch, path);
 		const bytes = execFileSync(
 			"git",
 			["cat-file", "blob", `${commit}:${path}`],
@@ -501,6 +529,7 @@ const buildScratch = (top, scratch, { parent, commit, paths, removed }) => {
 		if (removed.length > 0 && lstatSafe(at)?.isDirectory()) {
 			rmSync(at, { recursive: true, force: true });
 		}
+		if (isLink(at)) unlinkSync(at);
 		writeFileSync(at, bytes);
 	}
 };
@@ -545,6 +574,26 @@ const refuseOverlaps = (links) => {
 			}
 		}
 	});
+};
+
+/** A link whose folder covers an overlaid test, fixture or `--support` path would
+    replace what buildScratch wrote when placeLinks runs, so it is broken. Case is folded
+    on Windows and macOS so mixed-case link arguments cannot bypass the check on
+    case-insensitive filesystems. */
+const refuseLinkShadowing = (links, paths) => {
+	const fold =
+		process.platform === "win32" || process.platform === "darwin"
+			? (s) => s.toLowerCase()
+			: (s) => s;
+	for (const { link, inside } of links) {
+		const dir = fold(inside.replace(/\\/g, "/").replace(/\/+$/, ""));
+		for (const at of paths) {
+			const folded = fold(at);
+			if (folded === dir || folded.startsWith(`${dir}/`)) {
+				throw new Error(`link target overlaps overlaid path ${at}: ${link}`);
+			}
+		}
+	}
 };
 
 /** The links to place, checked before anything is removed or created, so a link never
@@ -1318,6 +1367,7 @@ const prepare = (call, callerCwd) => {
 		python,
 		linkArgs: call.links,
 	});
+	refuseLinkShadowing(links, plan.paths);
 	return { top, cwd, commit, base, plan, output, python, place, links };
 };
 
