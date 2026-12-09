@@ -844,4 +844,31 @@ describe("the stop rule", () => {
 		expect(res.status, res.stdout).toBe(0);
 		expect(res.stdout.trim()).toBe("continue");
 	});
+
+	it("continues on the command line when --batch holds a file symlink alias to another trial", (ctx) => {
+		const batch = join(tmp, "stop-batch-symlink");
+		mkdirSync(batch, { recursive: true });
+		const t1 = join(batch, "t1.json");
+		const t2 = join(batch, "t2.json");
+		const alias = join(batch, "t1-alias.json");
+		writeFileSync(t1, JSON.stringify(result({ trial: 1 })));
+		writeFileSync(t2, JSON.stringify(result({ trial: 2 })));
+		try {
+			symlinkSync(t1, alias, "file");
+		} catch (error) {
+			if (
+				process.platform === "win32" &&
+				(error?.code === "EPERM" || error?.code === "EACCES")
+			)
+				return ctx.skip();
+			throw error;
+		}
+		const res = spawnSync(
+			process.execPath,
+			[SCRIPT, "--should-stop", t2, "--batch", batch],
+			{ encoding: "utf-8", env: { ...process.env, ODIN_PRIVATE_TERMS: "" } },
+		);
+		expect(res.status, res.stdout).toBe(0);
+		expect(res.stdout.trim()).toBe("continue");
+	});
 });

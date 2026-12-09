@@ -525,7 +525,7 @@ function stopMain(args) {
 		const batchFiles =
 			batchAt < 0
 				? []
-				: jsonFiles(args[batchAt + 1]).filter(
+				: uniqueFiles([args[batchAt + 1]]).filter(
 						(f) => realPath(f) !== realPath(file),
 					);
 		const others = batchFiles.map(readJson);
