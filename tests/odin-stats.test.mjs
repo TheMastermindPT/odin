@@ -7,7 +7,13 @@
 // repositories; the command runs in-process (runCli, what bin/odin calls), and the
 // schema and the help list go through the real bin/odin.
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	mkdirSync,
+	mkdtempSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -569,6 +575,62 @@ describe("odin stats: review yield and mechanism-scout triage", () => {
 				patch: 2,
 				mechanism_percent: 50,
 			});
+		},
+		TIMEOUT,
+	);
+
+	it.runIf(process.platform !== "win32" && process.getuid?.() !== 0)(
+		"continues reading primary reviews when a linked worktree .odin is unreadable",
+		() => {
+			const dir = repo();
+			putReview(dir, "evidence/main/s1-candidate-review-1.md", TRIAGED);
+			const wt = join(tempDir(), "wt-unreadable");
+			git(dir, "worktree", "add", "-q", "-b", "feat/unreadable", wt);
+			const linkedOdin = join(wt, ".odin");
+			mkdirSync(linkedOdin, { recursive: true });
+			chmodSync(linkedOdin, 0o000);
+			try {
+				const { exitCode, envelope } = stats(dir);
+				expect(exitCode).toBe(0);
+				expect(envelope.data.review_yield).toMatchObject({
+					status: "ok",
+					files: 1,
+					complete: false,
+				});
+				expect(envelope.data.review_yield.unreadable).toEqual([
+					expect.stringContaining(linkedOdin),
+				]);
+				expect(envelope.data.mechanism_scout.triage).toMatchObject({
+					status: "ok",
+					complete: false,
+					mechanism: 1,
+					patch: 2,
+				});
+				expect(envelope.diagnostics).toEqual(
+					expect.arrayContaining([
+						expect.stringMatching(/^review-yield: unreadable: /),
+					]),
+				);
+
+				// When only the unreadable .odin exists, report unreadable review folder.
+				rmSync(join(dir, ".odin"), { recursive: true, force: true });
+				const onlyBad = stats(dir);
+				expect(onlyBad.exitCode).toBe(0);
+				expect(onlyBad.envelope.data.review_yield.status).toBe("unavailable");
+				expect(onlyBad.envelope.data.review_yield.reason).toMatch(
+					/^unreadable review folder: /,
+				);
+				expect(onlyBad.envelope.data.mechanism_scout.triage).toEqual(
+					onlyBad.envelope.data.review_yield,
+				);
+				expect(onlyBad.envelope.diagnostics).toEqual(
+					expect.arrayContaining([
+						expect.stringMatching(/^review-yield: unreadable: /),
+					]),
+				);
+			} finally {
+				chmodSync(linkedOdin, 0o755);
+			}
 		},
 		TIMEOUT,
 	);

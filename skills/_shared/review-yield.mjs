@@ -32,13 +32,13 @@
 
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { basename, join, relative, resolve } from "node:path";
+import { basename, join, relative, resolve, sep } from "node:path";
 // A headless model of another provider (`odin cross`): `cross:<provider>/<model>`, kept
 // whole as its own source.
 import { CROSS_LENS, CROSS_SOURCE, crossSource } from "./cross-source.mjs";
 import { parseFences } from "./fences.mjs";
 import { isMain } from "./is-main.mjs";
-import { realPosix } from "./real-path.mjs";
+import { realPath } from "./real-path.mjs";
 
 const RESOLUTIONS = [
 	["acted", /^(fixed|fix|applied|apply)\b/],
@@ -236,10 +236,33 @@ const isReviewFile = (dir, name) =>
 	(/review/i.test(name) && name.endsWith(".md")) ||
 	(name.endsWith(".json") && basename(resolve(dir)) === "reviews");
 
-const reviewFiles = (root) => {
+const firstLine = (error) => String(error?.message ?? error).split(/\r?\n/)[0];
+
+const reviewFiles = (root, broken = null) => {
 	const out = [];
+	if (broken !== null) {
+		let stats;
+		try {
+			stats = statSync(root);
+		} catch (error) {
+			broken.push(`${root}: ${firstLine(error)}`);
+			return out;
+		}
+		if (!stats.isDirectory()) {
+			broken.push(`${root}: not a readable folder`);
+			return out;
+		}
+	}
 	const walk = (dir) => {
-		for (const entry of readdirSync(dir, { withFileTypes: true })) {
+		let dirents;
+		try {
+			dirents = readdirSync(dir, { withFileTypes: true });
+		} catch (error) {
+			if (broken === null) throw error;
+			broken.push(`${dir}: ${firstLine(error)}`);
+			return;
+		}
+		for (const entry of dirents) {
 			const path = join(dir, entry.name);
 			if (entry.isDirectory()) walk(path);
 			else if (isReviewFile(dir, entry.name)) out.push(path);
@@ -275,7 +298,7 @@ const collect = (entries, multiRoot, broken) => {
 	const findings = [];
 	let files = 0;
 	for (const { root, path } of entries) {
-		const canonical = realPosix(path);
+		const canonical = realPath(path);
 		if (seenCanonical.has(canonical)) continue;
 		seenCanonical.add(canonical);
 		let text;
@@ -283,11 +306,14 @@ const collect = (entries, multiRoot, broken) => {
 			text = readFileSync(path, "utf-8");
 		} catch (error) {
 			files++;
-			broken.push(`${path}: ${String(error?.message ?? error).split("\n")[0]}`);
+			broken.push(`${path}: ${firstLine(error)}`);
 			continue;
 		}
 		if (multiRoot) {
-			const rel = relative(root, path).replaceAll("\\", "/");
+			const rel =
+				sep === "\\"
+					? relative(root, path).replaceAll("\\", "/")
+					: relative(root, path);
 			// Normalize CRLF so identical committed files checked out with different
 			// line endings across worktrees on Windows hash identically.
 			const hash = createHash("sha256")
@@ -305,7 +331,7 @@ const collect = (entries, multiRoot, broken) => {
 					: markdownFindings(path, text, broken)),
 			);
 		} catch (error) {
-			broken.push(`${path}: ${String(error?.message ?? error).split("\n")[0]}`);
+			broken.push(`${path}: ${firstLine(error)}`);
 		}
 	}
 	return { files, findings };
@@ -336,15 +362,20 @@ const assertRoots = (roots) => {
 };
 
 /** Every review file under `roots`: `{ files, unreadable, findings }`, `files` their
-    count, `unreadable` the `<path>[:<line>]: <detail>` of each file or row that could not
-    be read, each finding `{ sources, bucket, triage }`. Throws when a root is not a
-    readable folder. */
-export const readReviews = (roots) => {
-	assertRoots(roots);
-	const entries = roots.flatMap((root) =>
-		reviewFiles(root).map((path) => ({ root, path })),
-	);
+    count, `unreadable` the `<path>[:<line>]: <detail>` of each root, folder, file or row
+    that could not be read, each finding `{ sources, bucket, triage }`. Throws when a root
+    is not a readable folder unless `tolerateUnreadableRoots` is true. */
+export const readReviews = (
+	roots,
+	{ tolerateUnreadableRoots = false } = {},
+) => {
+	if (!tolerateUnreadableRoots) assertRoots(roots);
 	const unreadable = [];
+	const entries = roots.flatMap((root) =>
+		reviewFiles(root, tolerateUnreadableRoots ? unreadable : null).map(
+			(path) => ({ root, path }),
+		),
+	);
 	const { files, findings } = collect(entries, roots.length > 1, unreadable);
 	return { files, unreadable, findings };
 };

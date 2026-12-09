@@ -94,6 +94,16 @@ const triageSection = ({ files, unreadable, findings }: Read) => {
 	};
 };
 
+const isExistingDir = (root: string): boolean => {
+	try {
+		return Boolean(statSync(root, { throwIfNoEntry: false })?.isDirectory());
+	} catch {
+		// Keep inaccessible paths so readReviews records them in unreadable
+		// instead of aborting odin stats.
+		return true;
+	}
+};
+
 /** The review sections for the review folder `root` (or ordered roots, primary first).
     A `--since` or `--branch` range makes both unavailable, naming the filter: review
     rows carry neither. */
@@ -105,19 +115,23 @@ export const reviewSections = (
 	if (narrowed) return both(narrowed);
 	const roots = typeof root === "string" ? [root] : root;
 	const primary = roots[0] ?? "";
-	const existingRoots = roots.filter((r) =>
-		statSync(r, { throwIfNoEntry: false })?.isDirectory(),
-	);
+	const existingRoots = roots.filter(isExistingDir);
 	if (existingRoots.length === 0)
 		return both(unavailable(`no review folder: ${primary}`));
-	const read = readReviews(existingRoots);
-	if (read.files === 0)
-		return both(unavailable(`no review file under ${primary}`));
+	const read = readReviews(existingRoots, { tolerateUnreadableRoots: true });
+	const diagnostics = read.unreadable.map(
+		(detail) => `review-yield: unreadable: ${detail}`,
+	);
+	if (read.files === 0) {
+		const gap =
+			read.unreadable.length > 0
+				? unavailable(`unreadable review folder: ${read.unreadable[0]}`)
+				: unavailable(`no review file under ${primary}`);
+		return { reviewYield: gap, triage: gap, diagnostics };
+	}
 	return {
 		reviewYield: yieldSection(read),
 		triage: triageSection(read),
-		diagnostics: read.unreadable.map(
-			(detail) => `review-yield: unreadable: ${detail}`,
-		),
+		diagnostics,
 	};
 };
