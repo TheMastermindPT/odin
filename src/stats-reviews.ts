@@ -9,7 +9,7 @@
 // resolution are each unavailable with why, never a zero. A file or row that could not
 // be read makes the sections incomplete (`complete: false`) and is named.
 
-import { statSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import {
 	countBySource,
 	readReviews,
@@ -94,12 +94,12 @@ const triageSection = ({ files, unreadable, findings }: Read) => {
 	};
 };
 
-const isExistingDir = (root: string): boolean => {
+const pathPresent = (root: string): boolean => {
 	try {
-		return Boolean(statSync(root, { throwIfNoEntry: false })?.isDirectory());
+		return lstatSync(root, { throwIfNoEntry: false }) !== undefined;
 	} catch {
 		// Keep inaccessible paths so readReviews records them in unreadable
-		// instead of aborting odin stats.
+		// instead of silently dropping them or aborting odin stats.
 		return true;
 	}
 };
@@ -115,10 +115,10 @@ export const reviewSections = (
 	if (narrowed) return both(narrowed);
 	const roots = typeof root === "string" ? [root] : root;
 	const primary = roots[0] ?? "";
-	const existingRoots = roots.filter(isExistingDir);
-	if (existingRoots.length === 0)
+	const presentRoots = roots.filter(pathPresent);
+	if (presentRoots.length === 0)
 		return both(unavailable(`no review folder: ${primary}`));
-	const read = readReviews(existingRoots, { tolerateUnreadableRoots: true });
+	const read = readReviews(presentRoots, { tolerateUnreadableRoots: true });
 	const diagnostics = read.unreadable.map(
 		(detail) => `review-yield: unreadable: ${detail}`,
 	);

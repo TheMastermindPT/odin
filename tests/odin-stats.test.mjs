@@ -579,6 +579,42 @@ describe("odin stats: review yield and mechanism-scout triage", () => {
 		TIMEOUT,
 	);
 
+	it(
+		"reports an existing non-directory .odin as unreadable while keeping linked-worktree reviews",
+		() => {
+			const dir = repo();
+			const primaryOdin = join(dir, ".odin");
+			writeFileSync(primaryOdin, "not a dir");
+			const wt = join(tempDir(), "wt-valid");
+			git(dir, "worktree", "add", "-q", "-b", "feat/valid-reviews", wt);
+			putReview(wt, "evidence/wt/s1-candidate-review-1.md", TRIAGED);
+
+			const { exitCode, envelope } = stats(dir);
+			expect(exitCode).toBe(0);
+			expect(envelope.data.review_yield).toMatchObject({
+				status: "ok",
+				files: 1,
+				complete: false,
+			});
+			expect(envelope.data.review_yield.unreadable).toEqual([
+				expect.stringContaining(".odin: not a readable folder"),
+			]);
+			expect(envelope.data.mechanism_scout.triage).toMatchObject({
+				status: "ok",
+				complete: false,
+				mechanism: 1,
+				patch: 2,
+				mechanism_percent: 33,
+			});
+			expect(envelope.diagnostics).toEqual(
+				expect.arrayContaining([
+					expect.stringMatching(/^review-yield: unreadable: /),
+				]),
+			);
+		},
+		TIMEOUT,
+	);
+
 	it.runIf(process.platform !== "win32" && process.getuid?.() !== 0)(
 		"continues reading primary reviews when a linked worktree .odin is unreadable",
 		() => {
