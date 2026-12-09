@@ -19,63 +19,10 @@ owns how each verdict is reported). `--repeat <n>` (1 to 5, placed before the
 line) runs it n times, each in a fresh scratch copy; a test red in some runs
 only is `flaky`, never proof either.
 When a slice adds or updates a shared test-support helper that its new tests import (reported as `not overlaid`), pass `--support <path>` (repeatable, changed test-support files only) to overlay that helper explicitly and record it in `data.support_overlaid`.
-Each line names its runner: pytest, vitest, or Playwright for a spec that the
-nearest `playwright.config.*` covers (inside its literal `testDir`, else its
-folder). Playwright runs from the config's folder and writes its JSON report
-through `--env PLAYWRIGHT_JSON_OUTPUT_FILE={report}`. When vitest could also run
-the spec and the config has no literal `testDir`, the line stops before `--` and
-a `runner ambiguous` diagnostic says why; no runner is guessed.
-An optional `.odin/config.json` at the repository root overrides detection:
-`{"version": 1, "runners": [{"match": "web/tests/e2e/**", "runner": "playwright", "root": "web"}]}`.
-The first entry whose `match` glob (`*`, `**`, `?`, from the root) matches a test
-names its runner (`vitest`, `playwright` or `pytest`) and the folder it runs
-from (`"."` for the root). It only picks a known runner, never a command. A
-file that is not valid JSON, has another `version`, an unknown key or a bad
-entry makes `odin preflight` and `odin reprove-red` broken, naming the problem.
-`odin doctor` checks the environment read-only: Node and type stripping, git
-and the repository, `core.longpaths` (Windows), `core.autocrlf` (information),
-the detected runners and their ambiguities, `.odin/config.json`, the Python
-`.venv` and editable installs pointing outside the repository, and
-`.odin-lanes.json`. Each `data.checks` entry is `ok`, `problem` or `unknown`
-(never read as ok): all ok is `acceptable`, an unknown is `uncertain`, any
-problem is `changes-required` (exit 1). A malformed config is a problem check,
-not a broken call; `data.lines` holds one readable line per check.
-`odin stats [--since <date>] [--branch <name>]` reports, read-only and without
-judging, the cycle log's stage, cycle and waiting minutes per branch, run minutes
-and brief sizes per agent, review yield per reviewer, and the mechanism-scout runs
-and triage outcome (`fixed — mechanism:` versus `fixed — patch:`). A section with
-no data is `unavailable` with its reason, never 0.
-`odin scan --range <A..B | A...B> | --all | --staged [--audit [--audit-timeout <seconds>]]`
-is the read-only secrets and supply-chain gate: secret and `lockfile-drift`
-findings report only `{ file, line, rule_id, suppressed }` and never print a
-matched value or line (`--range` and `--staged` check npm-family lockfile drift;
-`--audit` opts into a local vulnerability auditor over the current lockfiles and
-adds `advisory`, `severity` and `blocking`). Any unsuppressed blocking finding
-(`high`/`critical` advisories, secrets, drift) is `changes-required`; an
-`unreadable` or `too-large` (> 2 MiB) file or an `audit.status: "unknown"` run
-is `uncertain`, never clean; a bad `.odin/config.json`, bad `--audit-timeout` or
-unreadable `ODIN_PRIVATE_TERMS` is broken. `.odin/config.json`
-`"secrets": {"allow": [{"path", "rule_id", "reason"}]}` marks accepted findings
-suppressed (still listed); `unreadable` and `too-large` can never be allowed.
-`odin status` prints a resume card (`data.lines`) and writes nothing: the branch
-and HEAD, the current feature's intent and slices with their read-only approval
-state, active flat briefs, the last stage on this branch, a pending handoff,
-pending issue drafts and one `data.next` (`{ action, reason, target }`).
-Missing data is `unavailable`, an empty answer `none`. It is a report, never a
-gate: an ok run is always exit 0. A `next.action` of `reconcile` (something
-broken or contradictory) is resolved before anything else; `handoff` is the
-pending step the last stage handed on. `next` is a pointer, never proof; the
-gates above still decide.
 
-`odin status --all` prints a read-only fleet view across every worktree (`git --no-optional-locks worktree list --porcelain`), resolving `.odin/` from the main checkout when a linked worktree's `.odin/` is absent or gitignored while keeping unreadable, bare, or prunable worktrees visible as `unknown (<why>)`. Per worktree it reports `waiting_on` (`human (asked <age> ago)` when an open ask marker is newer than the worktree's latest dated cycle record, else `lead` on a pending handoff or a `reconcile`, `approve`, or `re-approve` targeting `.odin/artifacts/**`, `.odin/decisions/**`, `docs/maps/**`, `docs/spec/**`, or `docs/adr/**`, else `unknown`), offline `behind_base` against `@{upstream}`, else `origin/HEAD`, else `main` (always naming the compared ref, listing target-changed spec, brief, and decision paths since merge-base, and noting `fetch to see newer remote changes`), and `rebase` (`ready`, `blocked (<files>)` only when a dirty or untracked file also changed on target since merge-base, or `unknown`). Across the fleet it flags concrete write-set overlaps between branch-owned active slices (`current_by: "branch"`) and brief drift where distinct worktrees hold different `intent.md` hashes for the same feature. `odin status --brief` prints a deterministic 4-line summary for Lead and worker handoffs: (1) branch, short SHA, and dirty counts; (2) latest `preflight` and `reprove-red` verdicts from `<git-dir>/odin/verdicts.jsonl` (marked `stale` when `HEAD` moved past the recorded commit, `(pin)` for `--expect green`, `unavailable: no verdict recorded` when absent, or `broken: <why>` when unreadable); (3) committed touched-file count and top 3 paths since merge-base (or `unavailable` with no base ref or commit); and (4) `next` action, `decisions` count since the brief last changed (with a `(N unreadable)` suffix when corrupt log files were skipped, or `broken` when the log home cannot be read), and a warning when any approved file has `provenance: "none"`. Passing `--all` and `--brief` together is broken (exit 2).
+Runner detection, `.odin/config.json` runner overrides, `odin doctor`, `odin stats`, `odin scan`, `odin status` (`--all`, `--brief`), and `odin decide` live in `${CLAUDE_PLUGIN_ROOT}/skills/_shared/odin-commands.md`.
 
-`odin decide --target <artifact path> --choice "<text>" [--rejected "<text>"]... --owner human|lead --source "<where it was said>" [--cites <path:line>]...` records one durable feature or slice decision as an immutable dated file under `.odin/decisions/log/` (conflict-free across parallel worktrees, separate from standing decisions in `.odin/decisions/<key>.md`, so it never touches `CLAUDE.md`, never suppresses architectural-review findings, and never runs `regen-decisions-index.mjs`). When `.odin/decisions/log/` is gitignored in a linked worktree, `odin decide`, `odin packet`, and `odin status --brief` share one log home in the main checkout so decisions stay visible across worktrees. `--target` must name an existing file under `.odin/artifacts/**`, `docs/spec/**`, or `docs/adr/**`; `--cites` entries use `<repo-relative-path:line>`. It is a judging command: exit 0 (`acceptable`) writes the decision; exit 1 (`changes-required`, nothing written) blocks `--owner human` when no fresh human answer is recorded in this worktree (`last-answer.json` within 15 minutes) or when any field triggers the secret gate (including `ODIN_PRIVATE_TERMS`, reporting `{ field, rule_id }` only, never echoing matched text); exit 2 (`broken`, nothing written) reports bad arguments, missing or disallowed targets, malformed cites, or unreadable git state. Use `--owner human` only in the session and worktree where the human actually answered: a lead or coordinator relays human decisions or logs its own coordination choices with `--owner lead` and never fabricates `--owner human` on another agent's behalf. Logged decisions feed `odin packet` in `build`, `intent`, and `candidate` modes (Section 4 "Decisions touching this slice", which prints `- not available: unreadable decision log file(s)` rather than `- none` when corrupt files were skipped, and Section 6 "Already rejected" memory, matched by `--target` and `--cites`, even before code files are touched) and `odin status`; `odin packet --mode scout` never reads `.odin/decisions/log/` so mechanism scouts stay unanchored.
-
-`odin map check [<effort>]` validates tracked Wayfinder effort maps at `docs/maps/<effort>.md` (or every `docs/maps/*.md` when `<effort>` is omitted). Each map holds prose plus exactly one fenced ```` ```odin-map ```` JSON block (`schema_version: 1`, `effort` matching the filename, `title`, ISO `updated`, and `items` with `id`, `title`, `kind: epic|slice|task`, `status: todo|doing|review|blocked|done`, `depends_on`, and optional `ref`, `issue`, and `owner: human|lead|worker`). It is a judging command: exit 2 (`broken`) flags missing, duplicate, or unterminated blocks, invalid JSON or schema violations, unknown keys, duplicate ids or issue numbers, dependency cycles (named), missing or repo-escaping `ref` paths, or an unreadable `docs/maps/` folder; exit 0 with `uncertain` flags any `done` item that depends on a non-`done` item; exit 0 with `acceptable` means every checked map is valid. `odin board [--map <effort>] [--text]` composes `odin status --all`, the selected map, and per-worktree branch commits (`<base>..HEAD` via `git --no-optional-locks log`, or `null` with a diagnostic when no base ref exists, never borrowing `main`'s commits) deterministically inside a contract-1 JSON envelope (`data.board`, `data.lines`, `data.text`), never inventing fields and never overriding hand-set map statuses (slice or worktree disagreements surface as drift notes). With 0 maps it renders the feature and slice view, with 1 map it picks that map automatically, and with more than 1 map and no `--map` it lists them without guessing. When a map has linked GitHub `issue` numbers, it reads `.odin/maps/<effort>.snapshot.json` offline (`snapshot from <time>`), or notes `run odin map sync <effort>` when absent. By default `odin board` writes a self-contained, zero-JS, CSP-locked HTML board (`default-src 'none'; style-src 'unsafe-inline'`, `<details>` expandables, `--odin-*` theme variables with `color-scheme: light dark`) to `.odin/board.html` on explicit runs only; `--stdout` skips writing the file and returns the HTML in `data.html` (for inline T3 `html_render`), `--text` skips writing the file and returns plain text only, and `--open` opens `.odin/board.html` in the default browser (`--open`, `--stdout`, and `--text` are mutually exclusive, exit 2).
-
-`odin map sync <effort>` is read-only against GitHub: it fetches the current state of every linked `issue` in `docs/maps/<effort>.md` via `gh` and writes a timestamped offline snapshot to `.odin/maps/<effort>.snapshot.json`. `odin map publish <effort> [--apply]` is dry-run by default and never writes to GitHub without `--apply`: it validates the map, runs the pre-send secret and personal-path gate over every outgoing title and body (exit 2, zero echo on any hit), uses `<!-- odin-map:<effort>:<id> -->` markers so retries never create duplicate issues, writes created issue numbers back into the `odin-map` block while preserving outside prose, and re-checks the map before PATCHing any existing issue titles (stopping as `broken` with `no title updated:` if the re-check fails). Because `--apply` writes to GitHub, ask the developer first via `ask_user_question`; the outward-action approval hook also prompts on `odin map publish --apply`. `odin import-map --effort <slug> (--milestone <name> | --label <name> | --issues <n,n,...>) [--repo <owner/repo>] [--title "<text>"]` bootstraps a new `docs/maps/<effort>.md` from GitHub issues, validates it before writing, returns `uncertain` with nothing written when `gh` is unavailable or zero issues match, returns `broken` when more than 1000 issues match, and refuses to overwrite an existing map (exit 2).
-
-Living Guidance uses one engine (`/odin:annotate`) with two modes configured under `.odin/config.json` `guidance: { mode: "inline" | "shadow", stale_after: 20, root_stale_after: 5 }`. In default `inline` mode, each annotated folder holds `AGENTS.md` plus a 1-line `@AGENTS.md` `CLAUDE.md` shim (and root `AGENTS.md` indexes nested guides); `odin packet` lists `AGENTS.md`, `CLAUDE.md`, and `.odin/guidance/<folder>/architecture.md` while deduplicating exact `@AGENTS.md` shims, and both `odin packet` and `regen-decisions-index.mjs` read and write `## Standing Decisions` in root `AGENTS.md` whenever root `CLAUDE.md` is a shim. Guidance staleness is computed read-only from git (`--no-optional-locks`) with no state file: dirty or untracked guidance reads `uncommitted`, gitignored untracked guidance reads `unknown`, and committed guidance counts folder commits since its last commit (excluding the guide itself and guided subfolders; root counts manifest or top-level structural commits). Staleness surfaces in `odin status`, `odin doctor` (`guidance` check: always `ok` with stale details, or `unknown` only if git fails), and `odin packet`, and never blocks. Opt-in `shadow` mode (`.odin/guidance/<folder>/architecture.md`) activates the PostToolUse injector on `Read|Edit|Write|MultiEdit|NotebookEdit`, injecting unseen guides (4 KB per file, 16 KB per call, skipping `.odin/guidance/` and paths outside the repo, and refusing symlinked `.git`, `.odin`, or guidance folders) deduped per `(session_id, agent_id)` under `<git-common-dir>/odin/guidance-seen/<sha(session_id)>/<sha(agent_id || "main")>/`, reset on compaction and pruned after 7 days (deleting only real 32-hex session directories); when shadow mode is off, the hook exits without spawning git.
+Wayfinder effort maps (`odin map`, `odin board`, `odin import-map`) and Living Guidance (`/odin:annotate`, `inline` and `shadow` modes) live in `${CLAUDE_PLUGIN_ROOT}/skills/_shared/maps-and-guidance.md`.
 
 ## Intent And Brief
 
@@ -85,66 +32,14 @@ optional deeper explanation; a plan is an optional scheduling view. Neither is
 a second source tree. Implementation bodies live only in repository files.
 Use a short signature or consumer example only when it explains a decision.
 
-A new feature uses one folder, `.odin/artifacts/features/<slug>/`:
-`intent.md` is the brief (outcome, scenarios, non-goals, constraints, decisions,
-verification obligations, `## Deferred Work`), and each executable slice has its
-own file, `slices/<NN>-<id>.md` (`01-s1.md`), holding that slice's behaviors, its
-`### Test Contract: <id>`, Expected red, write-set (the files it may change),
-`## Developer Context` and `## TDD Evidence (implement)`. `design.md` and
-`plan.md` there are optional. A flat brief, `.odin/artifacts/designs/<name>.md`,
-holds all of this in one file and keeps working exactly as before.
+Feature folder layout (`.odin/artifacts/features/<slug>/`) and flat briefs (`.odin/artifacts/designs/<name>.md`) live in `${CLAUDE_PLUGIN_ROOT}/skills/_shared/briefs-and-approvals.md`.
 
 Give behaviors stable IDs. Read `test-contract-authoring.md` in this directory
 before authoring their expectations and exact examples.
 The human approves intended behavior before production implementation begins.
 Expected outcomes come from that agreement, not from the candidate's output.
 
-A contract has one authoritative location. Plans reference its path, section,
-behavior IDs, and content hash; reviewers resolve those links before reviewing.
-The contract identity is the `content_hash` of the whole document body, as
-`validate-artifact.mjs` computes it, plus the hash of every referenced contract
-or decision on which the slice depends; a document without `content_hash` is
-identified by the sha256 of its bytes. There is no hash per section. A feature
-slice's contract identity is its slice file's `content_hash` plus `intent.md`'s.
-
-Approvals go through one command, for flat briefs and feature files alike; nobody
-computes hashes or copies approved files by hand. Whoever records an approval runs
-`odin approve record <artifact> [--slice <id>]...`:
-it validates with `--finalizing`, stamps `content_hash`, and saves the exact file
-as the approved copy, `.odin/evidence/<artifact-stem>/approved-<content_hash>.md`
-(a feature file uses its feature-relative path instead:
-`.odin/evidence/features/<slug>/intent/` or
-`.odin/evidence/features/<slug>/slices/<NN>-<id>/`);
-the approval names that hash. The latest approved copy of a document governs;
-earlier copies stay history. "Latest" is when the copy was recorded: its sidecar
-`approved-<content_hash>.json` (commit it with the copy), else the commit that added
-the copy, never the file's time, which git does not keep.
-
-Approval records belong only to the session where the human actually answered: a lead or coordinator relays human decisions and never runs `odin approve record` on another agent's behalf. The sidecar records provenance from the latest human answer in that worktree within 15 minutes (option labels and question hashes only, never question or free-text content), or `provenance: null` with `provenance_note` when none is present.
-
-Before asking the developer to approve a later version, run
-`odin approve check <artifact>`. Its `data.decision`:
-`keep` (exit 0) means the approval holds: the command has re-stamped the
-artifact, and nobody is asked. `ask` (exit 1) lists each change in `data.changes`; ask about
-the decision in plain words and show those changed lines with the question, so
-the developer never approves a summary that differs from the text. Never put a
-hash in an approval question. `invalid` (exit 1) lists validation errors in
-`data.errors` to fix. A broken call (exit 2) is never a keep.
-A later version keeps the approval only when
-`git diff --no-index --ignore-cr-at-eol <approved copy> <artifact>`
-shows nothing but added lines inside `## Developer Context`,
-`## TDD Evidence (implement)` or `## Follow-up`, plus changed `status`,
-`last_updated`, `last_updated_by`, `last_updated_note` and `content_hash`
-frontmatter lines, and changed `lane` and `lane_reasons` lines that raise the
-lane with a `## Developer Context` entry recording the raise, while every
-unchanged line stays in its section: this is the append-only check.
-Any other change reopens approval. A missing approved copy fails the check; it
-never passes by default. Its one owner runs it:
-`node "${CLAUDE_PLUGIN_ROOT}/skills/_shared/append-only.mjs" <approved copy> <artifact>`.
-Exit 0 keeps the approval; exit 1 reopens it and names each offending line;
-exit 2, any other exit or an error message is a broken check, never a pass.
-An artifact's `content_hash` alone is not proof of code identity or of unchanged
-external references. Verify both when resuming or dispatching a reviewer.
+Contract identity, `odin approve record`, provenance, `odin approve check`, and the append-only check (`append-only.mjs`) live in `${CLAUDE_PLUGIN_ROOT}/skills/_shared/briefs-and-approvals.md`.
 
 Fully detail only the next executable slice. Keep later goals, dependencies,
 risks, and the question that unlocks each under `## Deferred Work`, outside
@@ -247,29 +142,8 @@ Run the deterministic checks (tests, types, lint, and CodeScene where available)
 before dispatching any candidate-mode review agent. These are the repository's
 normal checks, not its deepest pre-push gate; that one runs once, on the final
 candidate.
-Those checks include the slice preflight on a committed candidate, run from any
-folder of the repository (it resolves the contract's paths from the root), with
-`--base` the commit the slice started from, even when the slice spans several
-commits. For a feature slice:
-`odin preflight --slice-file <slice file> --base <base> --candidate <candidate> [--evidence <log>]...`;
-its `verdict` is `acceptable`, `uncertain` (some Test lines could not be read:
-`data.unchecked`), `changes-required` (exit 1, `data.findings`) or `broken`.
-For a feature slice, `odin preflight` also checks whether this slice's diff
-alters any test owned by an earlier approved slice (`data.earlier_proofs`): a
-deleted, renamed-away, or skipped/commented-out earlier test (`state: "lost"`)
-is always `changes-required` and routes to `/odin:revise` (or restoring the
-test); a modified earlier test (`state: "touched"`) is `changes-required` until
-you record why in `## TDD Evidence (implement)` (or a passed `--evidence` file)
-as `- Touches <slice-id>: <file> :: <test> — <reason>` (omit `:: <test>` for a
-whole-file test) and run its `rerun` command green. Once acknowledged, it reads
-`uncertain` so reviewers and validate can verify the green re-run.
-For a flat brief:
-`node "${CLAUDE_PLUGIN_ROOT}/skills/_shared/slice-preflight.mjs" --artifact <brief> --slice <slice-id> --base <base> --candidate <candidate> [--evidence <log>]...`.
-A deep-review fix round is checked the same way: its slice ID is `fix<N>` and its
-contract is the `#### Test Contract: fix<N>` that implement writes into the owning
-design's `## Developer Context` before the build, so `--artifact` is that design.
-For a feature, the owning file is the feature's last slice file; that file then
-holds two contracts, so pass `--slice fix<N>` to `odin preflight`.
+
+Slice preflight invocations (`odin preflight`, `data.earlier_proofs`, flat briefs, and `fix<N>` rounds) live in `${CLAUDE_PLUGIN_ROOT}/skills/_shared/review-and-integration.md`.
 Findings (exit 1, `changes-required`) are fixed before any reviewer runs (no fix
 round is spent), and exit 2 is a broken gate that blocks (`broken`): both stop
 before any reviewer is dispatched. A frozen snapshot has no slice commit,
@@ -339,57 +213,7 @@ unavailable, pending, or stale (**States And Evidence**).
 
 ## Candidate Identity
 
-Each review receives the same packet, containing references rather than copied
-source. Reuse this schema in `artifact-review-dispatch.md` and the three agents:
-
-- `mode`: `intent` or `candidate`.
-- `workflow_path`: parent-resolved absolute path to this shared workflow in the
-  installed plugin. Supply it to every reviewer; an agent prompt does not
-  establish its own filesystem location.
-- `artifact_path`: authoritative brief/plan, resolved contract hashes, and the
-  approved copy path.
-- `slice_id`: stable slice ID, or the explicitly scoped brief for intent review.
-- `repository_path`: the actual repository/worktree being inspected.
-- `base_commit`: exact predecessor commit; retain the original integration
-  target and starting SHA separately, not as a moving branch alias.
-- `candidate_revision`: immutable commit plus clean candidate state, or a
-  frozen snapshot as described below. Omit only in intent mode.
-- `patch_path`: the parent's read-only Git evidence, a file holding the actual
-  diff from `base_commit` to `candidate_revision` (for a frozen snapshot, its
-  complete patch). Required in candidate mode: the one frozen view every reviewer
-  shares, even though reviewers can also read Git through their read-only allowlist.
-- `requirements`: the acceptance criteria, Behaviors and oracles in scope, as
-  section references into `artifact_path` or the upstream FRD.
-- `evidence_paths`: observed commands/results and previous acceptance records.
-  Include the source revision to which each result belongs. Earlier review
-  reports stay out of the packet: each review forms its own view.
-
-For a feature slice, the packet is built, not hand-written (in candidate mode,
-only after the deterministic checks and the preflight):
-`odin packet --mode <intent|candidate> --slice-file <slice file> [--base <base_commit> --candidate <candidate_revision> --patch <patch_path>] [--evidence <path>]...`
-(the bracketed options are candidate mode's). Its `data.rendered`, verbatim, is
-the `review_packet`: the bindings above under the same names, the slice contract
-and only the intent the slice relies on. Record
-`data.packet_bytes` and `data.packet_sha256` with the review evidence. Never pass
-an earlier review report as `--evidence`: the command refuses it as broken.
-The command has three modes, `build|intent|candidate`: reviewers get `intent` or
-`candidate`, and the builder reads `odin packet --mode build --slice-file <slice file>`
-before its first edit (the write-set, rules, standing decisions, local checks and
-known impact; no evidence yet).
-An optional `GLOSSARY.md` at the repository root (the repository's own terms) is
-shown in every mode's guardrails, capped at 200 lines or 16384 bytes with a
-`glossary truncated` note; use its terms as defined. A `GLOSSARY.md` that is a link
-to a missing file, a folder or unreadable makes the packet broken.
-A flat brief keeps the field list above.
-
-If commits are authorized, pin a commit SHA and verify candidate files match it.
-Otherwise capture a frozen snapshot: base SHA, complete binary-capable patch,
-and a sorted manifest of every included path with content digest, mode, symlink
-target where relevant, and addition/deletion status. Include staged, unstaged,
-and untracked candidate files; record and preserve deliberate exclusions.
-Store new-file contents with the snapshot, not only their names. A tracked-only
-`git diff`, branch name, or timestamp is not an identity. Never stage changes
-just to obtain a snapshot without permission.
+The review packet schema, `odin packet` (`build|intent|candidate`, `GLOSSARY.md`), and commit/snapshot capture rules live in `${CLAUDE_PLUGIN_ROOT}/skills/_shared/review-and-integration.md`.
 
 Freeze writes while reviewers read. Compare the manifest/commit and contract
 hashes before and after review and again before acceptance. A mismatch makes
@@ -487,24 +311,7 @@ their required check. An optional unavailable tool is not a successful check.
 
 ## Integration
 
-Validate the composed candidate against the entire approved scope, not just
-the last slice. Check cross-slice interactions and whole-project gates. Report
-remaining Deferred Work and manual checks separately from accepted slice count.
-
-Before requesting Integration authorization, resolve the current target SHA,
-compare it to the recorded starting target, and inspect the complete candidate
-diff. If the target has changed, validate a separately prepared combined result
-against that new target before presenting it. Preparing that result also requires
-permission; never change the user's target worktree just to test a merge.
-Rebases, conflict resolution, or changed dependencies require fresh affected
-reviews and whole-result checks. Bind authorization to the accepted candidate,
-current target SHA, integration method, and validated result identity.
-
-Immediately before the authorized operation, recheck those identities. After
-integration, verify the resulting tree matches the validated result and run the
-required integration checks. A failed check means integration failed validation;
-report it and request remediation, never silently reset or claim completion.
-With no integration authorization, leave the accepted candidate isolated.
+Composed-candidate validation, target-SHA checks, and post-integration verification rules live in `${CLAUDE_PLUGIN_ROOT}/skills/_shared/review-and-integration.md`.
 
 ## States And Evidence
 
@@ -538,26 +345,7 @@ log and deterministic-check result go to the reviewers; reruns while working are
 not logged. Preserve prior results and decisions as history. Later fixes
 produce new evidence and reviews; do not rewrite earlier failures into passes.
 Validation reports facts and remediation needs without editing implementation.
+
 ## odin Problems
 
-When a problem lies in odin itself, not in the project being worked on, draft an
-issue for odin's own repository and carry on with the task:
-`node "${CLAUDE_PLUGIN_ROOT}/skills/_shared/odin-issue.mjs" draft --trigger <broken|rejected-prompt|contradiction|judgment> --component '<skill, helper or hook>' --title '<title>' --what '<what happened>' --repro '<minimal steps in a throwaway repository>' [--diagnostic '<diagnostic text>'] [--command '<the command line that broke>'] [--files '<repo-relative paths>']`.
-`--command` and `--files` go only with `broken`: they feed the draft's regression
-fixture skeleton, and what they leave out the skeleton marks TODO. A file named by
-`ODIN_PRIVATE_TERMS` (one term per line, `#` lines comments) lists more terms to redact; an unreadable
-one makes the draft broken.
-Single-quote each value: single quotes are literal in Bash and PowerShell, so a
-`$` or a backtick in the text never runs; write a single quote inside a value
-as `'\''` in Bash or `''` in PowerShell.
-Use `broken` for an odin helper's or hook's broken diagnostic, `rejected-prompt`
-when the developer rejects an odin approval-hook prompt as a false prompt (no
-hook sees a rejection, so record what the session showed), `contradiction` for
-two odin rules that cannot both hold, and `judgment` for any other odin problem
-you judge real (the draft says agent-judged).
-Drafting is local; filing happens only through `/odin:issue`, after the
-developer approves the exact text. A draft never carries project code: describe
-odin's behavior and a repro outside the
-project; the helper also replaces project paths, the branch, the project's
-remote and secret-like values with placeholders. A `odin-issue: broken:` answer
-is reported, never dropped. Name a new draft in the closing message.
+When a problem lies in odin itself (not the project), draft a local odin issue using the `odin-issue.mjs` command and trigger rules in `${CLAUDE_PLUGIN_ROOT}/skills/_shared/odin-commands.md`.

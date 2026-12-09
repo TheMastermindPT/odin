@@ -1,4 +1,38 @@
 {
+	"skills/_shared/briefs-and-approvals.md": {
+		"(preamble)": "5340ef35c5dff55f5b38b566abc71795fc34f9232999e4d195658390dc01a9bb",
+		"Feature Folder And Flat Brief Layout": "3635b738327d54190695e14e658f70476d9e4c15635f32e354c0ba2ad9141a26",
+		"Contract Identity And Approvals": "d627a2b79330c09e37c76ebb03de29b2d544eebcb43666b483c7939925256a4d"
+	},
+	"skills/_shared/candidate-workflow.md": {
+		"(preamble)": "9a38d4c47b8d1759e8ce221d41d01945e9ab4d98c643de215fce7c42ff22cfc0",
+		"The odin Command": "d70b56f6e0952d779e55177bff79c494baced335fb4274679156a6c788f822cf",
+		"Intent And Brief": "c780be1cfd8b060a22c9cf19ffd4f8e00059b11462694845dcb53e4770afdf7e",
+		"Workspace And Authority": "541c54e32d7f750f72a9e933255d3b5cd1c6996e32d765c8b3db13f5ac963471",
+		"Lanes": "358354e3426165d1a49ba9ccbe17c8446e6a58f238c66344a8c811c1242e76bc",
+		"Candidate Identity": "115d239cd56f6d1bc8507714626f53a9faf24158d03fa214aec74e167761a622",
+		"Slice Loop": "bec71217ce6eb3a0ef876d50d0c5c204a9618e5bf764812ccdd07d914042ed80",
+		"Integration": "11da6c79b1df878bc2156e5694be319545c798bf65d0fddf3d640909c06b6b49",
+		"States And Evidence": "7a457a1e4a7e1fcc4058af5ee2eb7bc8f5d669bf8288be4dcfa0c083ba5cf64f",
+		"odin Problems": "f3074cdc66b1cfbed1c69df71b10cabfa20409c9bc15abab18bb393a6fae4277"
+	},
+	"skills/_shared/maps-and-guidance.md": {
+		"(preamble)": "672d1c0e6185960e5bf32da7cbfeb4fc2d30de37b57669e76319685fc189ba92",
+		"Wayfinder Maps And Board": "584be2dd0c077d6d66002814c2c84a08a96d90b2bedb394de8972ff13c613bce",
+		"Living Guidance": "55397bbf57278238e94351b7402a534ea29ce5720df64dc4e3a0b13e50086f21"
+	},
+	"skills/_shared/odin-commands.md": {
+		"(preamble)": "94cd32033d8abe74db28c4bf5df93effe159152fdd84037dca9bba69a30aa61d",
+		"Runner Detection And Config": "1b7552f18581223b66cc3318a91e3e2c5e3d1f4da190e822dcbdbe5b74bc008a",
+		"Diagnostics, Status, And Decisions": "ea4dd9349ce32e56bd4f21c2ae659cab11c131413d8ed268e668f29c277a281f",
+		"odin Problems": "bfe2ee045c8041e6e27bd091400c8c730b5a9e78faa5f6748b689952383ae67a"
+	},
+	"skills/_shared/review-and-integration.md": {
+		"(preamble)": "874ef73e84c6692ab5dfdbc5f126930915159956961d0e7a368b301f5b142974",
+		"Slice Preflight": "a70b0505e4ba2b9155afa538b517ade30736d453275162eb5ddfcb380b27092a",
+		"Candidate Identity": "f6c4682b4aa37a66a8eafe889cf467741e415c8420c8bafeb3cfcf6e03447927",
+		"Integration": "69ca30871759c046eb6c2a1d509e2d45aaca49d041d72365f9265dafda02c3ba"
+	},
 	"skills/architectural-review/references/core-prompts.md": {
 		"(preamble)": "ff6e1bd891636dde358c14210faa4fde45c8430d9096f99eace1733b12f3bed5",
 		"Entity-mapper prompt (Step 2.7)": "a8ee71b7a3d66828f6cacca0edfa8d4da76eb4f0ac864123f11f8b550b703c4a",

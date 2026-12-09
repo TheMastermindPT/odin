@@ -1,0 +1,107 @@
+// tests/candidate-workflow-split.test.mjs: guards the Block #4 PR-B split of
+// skills/_shared/candidate-workflow.md under 24 KB, proving byte-for-byte
+// verbatim moves against c4cc8ea and section-hash coverage for all 5 files.
+
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { HASHED_FILES } from "../scripts/dev/section-hashes.mjs";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const BASE_COMMIT = "c4cc8ea";
+const CORE_PATH = "skills/_shared/candidate-workflow.md";
+const CORE_LIMIT_BYTES = 24 * 1024;
+
+const NEW_SHARED_FILES = [
+	"skills/_shared/odin-commands.md",
+	"skills/_shared/maps-and-guidance.md",
+	"skills/_shared/briefs-and-approvals.md",
+	"skills/_shared/review-and-integration.md",
+];
+
+const readLf = (rel) =>
+	readFileSync(join(ROOT, rel), "utf8").replace(/\r\n/g, "\n");
+
+const baseText = execFileSync("git", ["show", `${BASE_COMMIT}:${CORE_PATH}`], {
+	cwd: ROOT,
+	encoding: "utf8",
+}).replace(/\r\n/g, "\n");
+const baseLines = baseText.split("\n");
+const sliceLines = (start, end) => baseLines.slice(start - 1, end).join("\n");
+
+const MOVED_BLOCKS = [
+	["skills/_shared/odin-commands.md", 22, 34],
+	["skills/_shared/odin-commands.md", 35, 72],
+	["skills/_shared/odin-commands.md", 541, 563],
+	["skills/_shared/maps-and-guidance.md", 74, 76],
+	["skills/_shared/maps-and-guidance.md", 78, 78],
+	["skills/_shared/briefs-and-approvals.md", 88, 95],
+	["skills/_shared/briefs-and-approvals.md", 102, 147],
+	["skills/_shared/review-and-integration.md", 250, 272],
+	["skills/_shared/review-and-integration.md", 340, 392],
+	["skills/_shared/review-and-integration.md", 488, 507],
+];
+
+const KEPT_BLOCKS = [
+	[1, 21],
+	[80, 87],
+	[97, 101],
+	[149, 249],
+	[273, 341],
+	[394, 489],
+	[509, 540],
+];
+
+describe("candidate-workflow.md split guards", () => {
+	it("keeps skills/_shared/candidate-workflow.md at or under 24 KB", () => {
+		const bytes = Buffer.byteLength(readLf(CORE_PATH), "utf8");
+		expect(bytes).toBeLessThanOrEqual(CORE_LIMIT_BYTES);
+	});
+
+	it("moves every split block byte-for-byte verbatim from c4cc8ea into its target file", () => {
+		const cache = new Map();
+		for (const [target, start, end] of MOVED_BLOCKS) {
+			if (!cache.has(target)) cache.set(target, readLf(target));
+			const expected = sliceLines(start, end);
+			expect(
+				cache.get(target),
+				`${target} missing verbatim lines ${start}-${end}`,
+			).toContain(expected);
+		}
+	});
+
+	it("keeps every core block byte-for-byte verbatim in candidate-workflow.md with zero dropped non-blank lines", () => {
+		const core = readLf(CORE_PATH);
+		for (const [start, end] of KEPT_BLOCKS) {
+			const expected = sliceLines(start, end);
+			expect(
+				core,
+				`${CORE_PATH} missing verbatim lines ${start}-${end}`,
+			).toContain(expected);
+		}
+
+		const covered = new Set();
+		for (const [, start, end] of MOVED_BLOCKS) {
+			for (let n = start; n <= end; n++) covered.add(n);
+		}
+		for (const [start, end] of KEPT_BLOCKS) {
+			for (let n = start; n <= end; n++) covered.add(n);
+		}
+		for (let n = 1; n <= baseLines.length; n++) {
+			if (baseLines[n - 1].trim() !== "") {
+				expect(
+					covered.has(n),
+					`c4cc8ea line ${n} not accounted for in moved or kept blocks`,
+				).toBe(true);
+			}
+		}
+	});
+
+	it("registers candidate-workflow.md and all 4 new _shared files in HASHED_FILES", () => {
+		for (const rel of [CORE_PATH, ...NEW_SHARED_FILES]) {
+			expect(HASHED_FILES).toContain(rel);
+		}
+	});
+});

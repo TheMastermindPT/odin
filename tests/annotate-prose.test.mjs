@@ -23,24 +23,23 @@ const sha = (text) => createHash("sha256").update(text, "utf8").digest("hex");
 
 const SKILL = "skills/annotate/SKILL.md";
 const SKILL_SHA256 =
-	"1794649ce1c43c6b738db58865af4f8ee150778637d119fa4d60bef1d5c0e982";
-const WORKFLOW = "skills/_shared/candidate-workflow.md";
+	"42785cb7d7ff00c0000b413f70a62449de992caefeee3ffddb6dd2ee6bd4acbf";
+const WORKFLOW = "skills/_shared/maps-and-guidance.md";
 const S4C_END = "and refuses to overwrite an existing map (exit 2).";
-const INTENT = "\n\n## Intent And Brief";
+const LIVING_HEADING = "\n\n## Living Guidance\n\n";
 const PARAGRAPH_SHA256 =
 	"6fd2cbd044a304e1d841ac6289d6ca6fb0cdcca3c8b8d8cc31734543fedf1e2a";
 const SUPPORT_ROW_SHA256 =
 	"283c789b631fab6eaa5ec22d42ac7e15e08d7531a59cf2587a5c6dfebfd0b4a0";
 const RETIRED = ["annotate-inline", "annotate-guidance", "migrate-to-guidance"];
 
-/** The paragraph between the S4c one and `## Intent And Brief`. */
+/** The Living Guidance paragraph in maps-and-guidance.md, right after the S4c one. */
 const s5Paragraph = () => {
 	const text = read(WORKFLOW);
-	const start = text.indexOf(`${S4C_END}\n\n`);
-	const end = text.indexOf(INTENT);
+	const anchor = `${S4C_END}${LIVING_HEADING}`;
+	const start = text.indexOf(anchor);
 	expect(start).toBeGreaterThan(0);
-	expect(end).toBeGreaterThan(start);
-	return text.slice(start + S4C_END.length + 2, end);
+	return text.slice(start + anchor.length).replace(/\n$/, "");
 };
 
 const supportRows = () =>

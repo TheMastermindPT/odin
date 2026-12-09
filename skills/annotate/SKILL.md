@@ -10,7 +10,7 @@ shell-timeout: 15
 
 ## Read First
 
-READ `${CLAUDE_PLUGIN_ROOT}/skills/_shared/candidate-workflow.md` before starting. Check `.odin/config.json` (if present) for `guidance.mode` (`inline` default, `shadow` opt-in). An explicit `mode=inline` or `mode=shadow` in `$ARGUMENTS` overrides the default for this run. Never reference scripts or hooks that do not exist in the plugin.
+READ `${CLAUDE_PLUGIN_ROOT}/skills/_shared/candidate-workflow.md` and `${CLAUDE_PLUGIN_ROOT}/skills/_shared/maps-and-guidance.md` before starting. Check `.odin/config.json` (if present) for `guidance.mode` (`inline` default, `shadow` opt-in). An explicit `mode=inline` or `mode=shadow` in `$ARGUMENTS` overrides the default for this run. Never reference scripts or hooks that do not exist in the plugin.
 
 ## Output Modes
 

@@ -22,10 +22,12 @@ const BOARD_HTML =
 	"By default `odin board` writes a self-contained, zero-JS, CSP-locked HTML board (`default-src 'none'; style-src 'unsafe-inline'`, `<details>` expandables, `--odin-*` theme variables with `color-scheme: light dark`) to `.odin/board.html` on explicit runs only; `--stdout` skips writing the file and returns the HTML in `data.html` (for inline T3 `html_render`), `--text` skips writing the file and returns plain text only, and `--open` opens `.odin/board.html` in the default browser (`--open`, `--stdout`, and `--text` are mutually exclusive, exit 2).";
 
 describe("W3c Slice 4a prose, verbatim at its anchor", () => {
-	it("candidate-workflow.md: the map/board paragraph follows the odin decide paragraph, before Intent And Brief", () => {
-		const text = read("skills/_shared/candidate-workflow.md");
-		expect(text).toContain(`${DECIDE_END}\n\n${MAP_AND_BOARD}`);
-		expect(text.split(MAP_AND_BOARD)).toHaveLength(2);
+	it("odin-commands.md ends Diagnostics with odin decide, and maps-and-guidance.md starts Wayfinder with map/board", () => {
+		const commands = read("skills/_shared/odin-commands.md");
+		expect(commands).toContain(`${DECIDE_END}\n\n## odin Problems`);
+		const maps = read("skills/_shared/maps-and-guidance.md");
+		expect(maps).toContain(`## Wayfinder Maps And Board\n\n${MAP_AND_BOARD}`);
+		expect(maps.split(MAP_AND_BOARD)).toHaveLength(2);
 	});
 
 	it("the key rules are stated: judging exits, no guessing, drift never overrides, the offline snapshot", () => {
@@ -45,10 +47,10 @@ describe("W3c Slice 4a prose, verbatim at its anchor", () => {
 });
 
 describe("W3c Slice 4b prose, verbatim at its anchor", () => {
-	it("candidate-workflow.md: the HTML sentence ends the S4a map/board paragraph, one space after it (the S4c paragraph follows, map-github-prose.test.mjs)", () => {
-		const text = read("skills/_shared/candidate-workflow.md");
+	it("maps-and-guidance.md: the HTML sentence ends the S4a map/board paragraph, one space after it (the S4c paragraph follows, map-github-prose.test.mjs)", () => {
+		const text = read("skills/_shared/maps-and-guidance.md");
 		expect(text).toContain(
-			`${DECIDE_END}\n\n${MAP_AND_BOARD} ${BOARD_HTML}\n\n\`odin map sync <effort>\` is read-only`,
+			`## Wayfinder Maps And Board\n\n${MAP_AND_BOARD} ${BOARD_HTML}\n\n\`odin map sync <effort>\` is read-only`,
 		);
 		expect(text.split(BOARD_HTML)).toHaveLength(2);
 	});

@@ -122,11 +122,13 @@ describe("lane rules at the front of the chain", () => {
 				/discover estimates it, research confirms it/i,
 				/the higher of the feature lane and `lane\.mjs --paths`/i,
 				/missing `Lane:` line, a missing feature lane, or a broken lane call means `normal`, never `fast`/i,
-				/changed `lane` and `lane_reasons` lines that raise the lane/i,
 			]) {
 				expect(text).toMatch(rule);
 			}
 		}
+		expect(joined("skills/_shared/briefs-and-approvals.md")).toMatch(
+			/changed `lane` and `lane_reasons` lines that raise the lane/i,
+		);
 	});
 	it("discover estimates the lane and asks at most 3 questions in fast", () => {
 		const discover = joined("skills/discover/SKILL.md");

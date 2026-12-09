@@ -25,8 +25,13 @@ import { isMain } from "../../skills/_shared/is-main.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
-/** The files W4-T2 created or changed under references/ and templates/. */
+/** The files pinned under _shared/, references/, and templates/. */
 export const HASHED_FILES = Object.freeze([
+	"skills/_shared/briefs-and-approvals.md",
+	"skills/_shared/candidate-workflow.md",
+	"skills/_shared/maps-and-guidance.md",
+	"skills/_shared/odin-commands.md",
+	"skills/_shared/review-and-integration.md",
 	"skills/architectural-review/references/core-prompts.md",
 	"skills/architectural-review/references/drift-and-follow-ups.md",
 	"skills/architectural-review/references/likec4-model.md",

@@ -175,8 +175,8 @@ describe("AR C: the Step 12 handoff uses the feature layout", () => {
 		expect(corpusCount("on the resulting brief")).toBe(0);
 	});
 
-	it("the layout words match candidate-workflow.md", () => {
-		const layout = read("skills/_shared/candidate-workflow.md");
+	it("the layout words match briefs-and-approvals.md", () => {
+		const layout = read("skills/_shared/briefs-and-approvals.md");
 		expect(layout).toContain(
 			"A new feature uses one folder, `.odin/artifacts/features/<slug>/`:",
 		);

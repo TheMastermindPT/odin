@@ -14,12 +14,14 @@ const read = (path) =>
 		" ",
 	);
 const workflow = () => read("_shared/candidate-workflow.md");
+const briefs = () => read("_shared/briefs-and-approvals.md");
+const reviewRef = () => read("_shared/review-and-integration.md");
 const implement = () => read("implement/SKILL.md");
 const design = () => read("design/SKILL.md");
 
 describe("feature layout", () => {
 	it("the shared workflow names the feature folder, its files and their contents", () => {
-		const text = workflow();
+		const text = briefs();
 		for (const phrase of [
 			"`.odin/artifacts/features/<slug>/`",
 			"`intent.md` is the brief (outcome, scenarios, non-goals, constraints, decisions, verification obligations, `## Deferred Work`)",
@@ -100,10 +102,10 @@ describe("feature layout", () => {
 
 describe("odin commands in the prose", () => {
 	it("approvals go through odin approve in every skill that records or checks one", () => {
-		expect(workflow()).toContain(
+		expect(briefs()).toContain(
 			"`odin approve record <artifact> [--slice <id>]...`",
 		);
-		expect(workflow()).toContain("`odin approve check <artifact>`");
+		expect(briefs()).toContain("`odin approve check <artifact>`");
 		expect(design()).toContain(
 			"`odin approve record <design-path> --slice <slice-id>`",
 		);
@@ -113,6 +115,7 @@ describe("odin commands in the prose", () => {
 		);
 		for (const path of [
 			"_shared/candidate-workflow.md",
+			"_shared/briefs-and-approvals.md",
 			"design/SKILL.md",
 			"implement/SKILL.md",
 			"revise/SKILL.md",
@@ -122,7 +125,7 @@ describe("odin commands in the prose", () => {
 	});
 
 	it("keeps the approve decisions and their meaning", () => {
-		const text = workflow();
+		const text = briefs();
 		expect(text).toMatch(/`keep` \(exit 0\) means the approval holds/);
 		expect(text).toMatch(
 			/`ask` \(exit 1\) lists each change in `data\.changes`/,
@@ -132,7 +135,7 @@ describe("odin commands in the prose", () => {
 	});
 
 	it("runs odin preflight with its verdicts, and odin packet as the review packet", () => {
-		const text = workflow();
+		const text = reviewRef();
 		expect(text).toContain(
 			"`odin preflight --slice-file <slice file> --base <base> --candidate <candidate> [--evidence <log>]...`",
 		);
@@ -166,10 +169,10 @@ describe("odin commands in the prose", () => {
 	});
 
 	it("the builder reads odin packet --mode build before its first edit", () => {
-		expect(workflow()).toContain(
+		expect(reviewRef()).toContain(
 			"The command has three modes, `build|intent|candidate`",
 		);
-		expect(workflow()).toContain(
+		expect(reviewRef()).toContain(
 			"the builder reads `odin packet --mode build --slice-file <slice file>` before its first edit",
 		);
 		const text = implement();
@@ -249,14 +252,15 @@ describe("check order", () => {
 
 describe("flat briefs keep working", () => {
 	it("keeps the flat brief path, the helper preflight and the field-list packet", () => {
-		const text = workflow();
-		expect(text).toContain("`.odin/artifacts/designs/<name>.md`");
-		expect(text).toContain("keeps working exactly as before");
-		expect(text).toContain(
+		const briefsText = briefs();
+		const reviewText = reviewRef();
+		expect(briefsText).toContain("`.odin/artifacts/designs/<name>.md`");
+		expect(briefsText).toContain("keeps working exactly as before");
+		expect(reviewText).toContain(
 			'`node "${CLAUDE_PLUGIN_ROOT}/skills/_shared/slice-preflight.mjs" --artifact <brief> --slice <slice-id>',
 		);
-		expect(text).toContain("A flat brief keeps the field list above.");
-		expect(text).toContain(
+		expect(reviewText).toContain("A flat brief keeps the field list above.");
+		expect(briefsText).toContain(
 			"`.odin/evidence/<artifact-stem>/approved-<content_hash>.md`",
 		);
 		expect(implement()).toContain("`--artifact <design> --slice fix<N>`");

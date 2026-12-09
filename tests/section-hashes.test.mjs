@@ -41,10 +41,15 @@ const run = (...args) =>
 	});
 
 describe("the committed section-hash fixture", () => {
-	it("covers the 14 files W4-T2 created or changed, in all three skills", () => {
-		expect(HASHED_FILES).toHaveLength(14);
-		for (const skill of ["architectural-review", "research", "discover"])
-			expect(HASHED_FILES.some((f) => f.startsWith(`skills/${skill}/`))).toBe(
+	it("covers the 19 hashed files across _shared and all three skills", () => {
+		expect(HASHED_FILES).toHaveLength(19);
+		for (const group of [
+			"_shared",
+			"architectural-review",
+			"research",
+			"discover",
+		])
+			expect(HASHED_FILES.some((f) => f.startsWith(`skills/${group}/`))).toBe(
 				true,
 			);
 	});

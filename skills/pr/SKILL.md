@@ -10,7 +10,7 @@ shell-timeout: 10
 
 ## Read First
 
-READ `${CLAUDE_PLUGIN_ROOT}/skills/_shared/candidate-workflow.md` before starting. It owns the **Lanes** stops, integration consent and the rule that every GitHub write is asked first. This skill writes no source, test or artifact; its only files are the evidence card and PR body under the git dir.
+READ `${CLAUDE_PLUGIN_ROOT}/skills/_shared/candidate-workflow.md` before starting, plus `${CLAUDE_PLUGIN_ROOT}/skills/_shared/odin-commands.md` (for `odin scan`) and `${CLAUDE_PLUGIN_ROOT}/skills/_shared/review-and-integration.md` (for **Integration**). The core owns the **Lanes** stops, integration consent, and the rule that every GitHub write is asked first. This skill writes no source, test or artifact; its only files are the evidence card and PR body under the git dir.
 
 ## Input
 

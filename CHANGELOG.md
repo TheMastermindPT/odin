@@ -19,6 +19,7 @@ All notable changes to Odin are documented in this file.
 - **Relaxed `seam_fit` defaults (`odin seam-fit`):** raise default spread thresholds to `max_areas: 3` and `max_modules: 6`, exclude test paths from area counts (reported in `data.test_paths`), and clarify in `/odin:design` that a `seam-fit` trip only asks about a prep refactor slice without forcing a cohesive slice to split.
 - **Zero-blocker candidate review follow-up cap (`artifact-review-dispatch.md`, `candidate-workflow.md`, `validate/SKILL.md`):** default triage on a 0-blocker candidate round to `deferred` or `residual` (developer-confirmed) and cap any opted-in concern or test follow-up to 1 targeted pass instead of cascading into multiple full-panel rounds.
 - **Intent excerpt size budget (`odin packet`):** measure the rendered `intent.md` excerpt (excluding `Developer Context` and other omitted sections) against a 24 KB threshold instead of warning on raw file size over 16 KB, exposing both `bytes` and `excerpt_bytes` in `sections.intent`.
+- **Split `skills/_shared/candidate-workflow.md` under 24 KB:** move command details, Wayfinder and Living Guidance specs, brief and approval mechanics, and packet, preflight, and integration schemas verbatim into four companion references (`odin-commands.md`, `maps-and-guidance.md`, `briefs-and-approvals.md`, and `review-and-integration.md`), guarded by a 24 KB core size test, a verbatim-move proof test, and `section-hashes.mjs` baselines.
 
 ### Fixed
 

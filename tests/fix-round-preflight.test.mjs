@@ -260,10 +260,10 @@ describe("deep-review fix round preflight", () => {
 		expect(implement).toContain(
 			"For a feature, the owning design is the last slice file of the reviewed range, and the preflight is `odin preflight --slice-file <that slice file> --slice fix<N>`.",
 		);
-		expect(read("skills/_shared/candidate-workflow.md")).toContain(
+		expect(read("skills/_shared/review-and-integration.md")).toContain(
 			"its slice ID is `fix<N>` and its contract is the `#### Test Contract: fix<N>`",
 		);
-		expect(read("skills/_shared/candidate-workflow.md")).toContain(
+		expect(read("skills/_shared/review-and-integration.md")).toContain(
 			"For a feature, the owning file is the feature's last slice file; that file then holds two contracts, so pass `--slice fix<N>` to `odin preflight`.",
 		);
 	});

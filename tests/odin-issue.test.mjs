@@ -582,7 +582,7 @@ describe("odin issue prose (S20)", () => {
 			/never the project being worked in/i,
 		])
 			expect(skill, `${skillPath} ${phrase}`).toMatch(phrase);
-		const workflowPath = "skills/_shared/candidate-workflow.md";
+		const workflowPath = "skills/_shared/odin-commands.md";
 		const workflow = read(workflowPath);
 		for (const phrase of [
 			/odin-issue\.mjs" draft --trigger <broken\|rejected-prompt\|contradiction\|judgment>/,
@@ -600,13 +600,13 @@ describe("odin issue quoting and reach (S20 revision 1)", () => {
 	it("skills single-quote agent-written values", () => {
 		for (const path of [
 			"skills/issue/SKILL.md",
-			"skills/_shared/candidate-workflow.md",
+			"skills/_shared/odin-commands.md",
 		]) {
 			expect(text(path), path).toMatch(/single-quote each value/i);
 			expect(text(path), path).toMatch(/--title '<title>'/);
 			expect(text(path), path).not.toMatch(/--title "<title>"/);
 		}
-		for (const path of ["skills/_shared/candidate-workflow.md"]) {
+		for (const path of ["skills/_shared/odin-commands.md"]) {
 			expect(text(path), path).toMatch(/--what '<what happened>'/);
 			expect(text(path), path).toMatch(/--repro '<minimal steps/);
 		}
@@ -976,7 +976,7 @@ describe("odin issue regression skeleton (W2a S5c)", () => {
 		])
 			expect(skill, phrase.source).toMatch(phrase);
 		const workflow = readFileSync(
-			join(ROOT, "skills/_shared/candidate-workflow.md"),
+			join(ROOT, "skills/_shared/odin-commands.md"),
 			"utf8",
 		);
 		expect(workflow).toMatch(

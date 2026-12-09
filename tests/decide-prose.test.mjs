@@ -28,9 +28,9 @@ describe("W3c Slice 2 prose, verbatim at its anchors", () => {
 		expect(text.split(LEDGER)).toHaveLength(2);
 	});
 
-	it("candidate-workflow.md: the odin decide paragraph follows the status paragraphs (S3 put the status-modes one between), before the S4a map/board paragraph", () => {
-		const text = read("skills/_shared/candidate-workflow.md");
-		expect(text).toContain(`\n\n${WORKFLOW}\n\n\`odin map check [<effort>]\``);
+	it("odin-commands.md: the odin decide paragraph follows the status paragraphs, before odin Problems", () => {
+		const text = read("skills/_shared/odin-commands.md");
+		expect(text).toContain(`\n\n${WORKFLOW}\n\n## odin Problems`);
 		const status = text.indexOf("never proof; the\ngates above still decide.");
 		const modes = text.indexOf("\n\n`odin status --all` prints");
 		expect(status).toBeGreaterThan(-1);

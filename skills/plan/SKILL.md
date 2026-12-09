@@ -11,7 +11,7 @@ A plan is an optional scheduling projection, not a second specification or a sou
 
 ## Required Contract
 
-Read `${CLAUDE_PLUGIN_ROOT}/skills/_shared/candidate-workflow.md` before proceeding. Apply **Intent And Brief**, **Candidate Identity**, and **States And Evidence**; **Workspace And Authority** and **Integration** separate later build and merge consent from planning approval.
+Read `${CLAUDE_PLUGIN_ROOT}/skills/_shared/candidate-workflow.md` before proceeding, plus `${CLAUDE_PLUGIN_ROOT}/skills/_shared/briefs-and-approvals.md` and `${CLAUDE_PLUGIN_ROOT}/skills/_shared/review-and-integration.md` for brief layout, approvals, packet schema, and integration rules. Apply **Intent And Brief**, **Candidate Identity**, and **States And Evidence**; **Workspace And Authority** and **Integration** separate later build and merge consent from planning approval.
 
 This skill writes documents only. It never edits source; its `**Next step:**` names `/odin:implement`, which agrees the build with the developer before any source edit.
 

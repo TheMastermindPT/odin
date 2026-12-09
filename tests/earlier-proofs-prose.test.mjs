@@ -36,8 +36,8 @@ describe("the earlier-proofs prose", () => {
 		);
 	});
 
-	it("the candidate workflow states it after the feature-slice preflight verdicts", () => {
-		expect(read("skills/_shared/candidate-workflow.md")).toContain(
+	it("review-and-integration.md states it after the feature-slice preflight verdicts", () => {
+		expect(read("skills/_shared/review-and-integration.md")).toContain(
 			`\`data.unchecked\`), \`changes-required\` (exit 1, \`data.findings\`) or \`broken\`.\n${WORKFLOW}For a flat brief:`,
 		);
 	});

@@ -5,6 +5,10 @@ const workflow = new URL(
 	"../skills/_shared/candidate-workflow.md",
 	import.meta.url,
 );
+const reviewIntegration = new URL(
+	"../skills/_shared/review-and-integration.md",
+	import.meta.url,
+);
 
 describe("candidate workflow authority", () => {
 	it.each([
@@ -20,7 +24,7 @@ describe("candidate workflow authority", () => {
 			/block\s+readiness\s+or\s+acceptance/i,
 		],
 	])("preserves %s", (_name, ...obligations) => {
-		const text = readFileSync(workflow, "utf8");
+		const text = `${readFileSync(workflow, "utf8")}\n${readFileSync(reviewIntegration, "utf8")}`;
 		for (const obligation of obligations) {
 			expect(text).toMatch(obligation);
 		}
@@ -85,18 +89,19 @@ describe("lane rules", () => {
 			expect(text).toMatch(/`convergence: reopen`[^.]*first choice/i);
 			expect(text).toMatch(/`convergence: broken:`[^.]*never[^.]*keep/i);
 			expect(text).toMatch(/\| Approach check \| no \| yes \|/);
-			expect(text).toMatch(/skills\/_shared\/slice-preflight\.mjs/);
 			expect(text).toMatch(/exit 2 is a broken gate that blocks/i);
 			expect(text).toMatch(
 				/`preflight: not run \(no slice commit\)`, never a pass/i,
-			);
-			expect(text).toMatch(
-				/--artifact <brief> --slice <slice-id> --base <base> --candidate <candidate>/,
 			);
 			expect(text).toMatch(/That round includes its confirming rerun/i);
 			expect(text).toMatch(/Reopening the approach starts a new 2-round cap/i);
 			expect(text).toMatch(/`convergence: not run \(one candidate round\)`/);
 		}
+		const preflightRef = joined(readFileSync(reviewIntegration, "utf8"));
+		expect(preflightRef).toMatch(/skills\/_shared\/slice-preflight\.mjs/);
+		expect(preflightRef).toMatch(
+			/--artifact <brief> --slice <slice-id> --base <base> --candidate <candidate>/,
+		);
 		const revise = joined(
 			readFileSync(
 				new URL("../skills/revise/SKILL.md", import.meta.url),

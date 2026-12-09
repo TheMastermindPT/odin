@@ -12,7 +12,7 @@ const read = (path) =>
 		"\n",
 	);
 
-const WORKFLOW = "skills/_shared/candidate-workflow.md";
+const WORKFLOW = "skills/_shared/briefs-and-approvals.md";
 
 const P01 =
 	"Approval records belong only to the session where the human actually answered: a lead or coordinator relays human decisions and never runs `odin approve record` on another agent's behalf. The sidecar records provenance from the latest human answer in that worktree within 15 minutes (option labels and question hashes only, never question or free-text content), or `provenance: null` with `provenance_note` when none is present.";
