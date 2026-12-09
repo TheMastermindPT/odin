@@ -12,7 +12,7 @@
 // skips, naming why, and with ODIN_ZOO_REQUIRE_PYTHON=1 (CI) it fails instead.
 
 import { execFileSync } from "node:child_process";
-import { readFileSync, symlinkSync } from "node:fs";
+import { readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -711,8 +711,15 @@ describe("real pytest: the issue's repro", () => {
 			const without = runHelper(call([]), s.repo);
 			expect.soft(without.stderr).toBe("");
 			expect.soft(without.lines).toContain(NOT_OVERLAID("tests/helpers.py"));
-			expect.soft(without.lines).toContain(`test-result: failed-import ${ID}`);
-			expect.soft(lastLine(without.lines)).toBe("result: red (import)");
+			expect.soft(without.lines).toContain(`test-result: failed-to-load ${ID}`);
+			expect
+				.soft(without.lines)
+				.toContain(
+					"load-error: ImportError: cannot import name 'new_stub' from 'tests.helpers' (un-overlaid test-support file tests/helpers.py: re-run with --support tests/helpers.py)",
+				);
+			expect
+				.soft(lastLine(without.lines))
+				.toBe("result: broken: exit 4 (pytest: usage error)");
 
 			const run = runHelper(call(supports("tests/helpers.py")), s.repo);
 			expect.soft(run.stderr).toBe("");
@@ -736,6 +743,81 @@ describe("real pytest: the issue's repro", () => {
 			expect
 				.soft(validate(envelope, runOdin(["reprove-red", "--schema"]).json()))
 				.toEqual([]);
+		},
+		TEST_TIMEOUT,
+	);
+});
+
+describe("issue #11: JS/TS un-overlaid support export cannot masquerade as red (import)", () => {
+	it(
+		"fails to load without --support and turns green against base once --support overlays the helper",
+		() => {
+			const s = sliceRepo(
+				{
+					"src/mod.mjs": "export const value = () => 2;\n",
+					"tests/helpers.mjs": "export const old = () => 0;\n",
+				},
+				{
+					"tests/helpers.mjs":
+						"export const old = () => 0;\nexport const newStub = () => 2;\n",
+					"tests/mod.test.mjs": [
+						'import { value } from "../src/mod.mjs";',
+						'import { newStub } from "./helpers.mjs";',
+						"if (value() !== newStub()) process.exit(1);",
+						"",
+					].join("\n"),
+				},
+			);
+			const missingExport =
+				"SyntaxError: The requested module './helpers.mjs' does not provide an export named 'newStub'";
+			const reportFile = join(tempDir(), "report.xml");
+			writeFileSync(
+				reportFile,
+				`<?xml version="1.0" encoding="utf-8"?><testsuites><testsuite name="vitest"><testcase classname="tests/mod.test.mjs" name="tests/mod.test.mjs"><failure message="${missingExport}"/></testcase></testsuite></testsuites>`,
+			);
+			const withoutArgs = [
+				"--commit",
+				s.slice,
+				"--",
+				NODE,
+				join(s.repo, "rec.mjs"),
+				"--junitxml={report}",
+				"--copy",
+				reportFile,
+				"{tests}",
+				"--code",
+				"1",
+			];
+			const expectedLoadLine = `tests/mod.test.mjs: ${missingExport} (un-overlaid test-support file tests/helpers.mjs: re-run with --support tests/helpers.mjs)`;
+
+			const without = runHelper(withoutArgs, s.repo);
+			expect.soft(without.stderr).toBe("");
+			expect.soft(without.lines).toContain(NOT_OVERLAID("tests/helpers.mjs"));
+			expect.soft(without.lines).toContain(`load-error: ${expectedLoadLine}`);
+			expect.soft(lastLine(without.lines)).not.toBe("result: red (import)");
+			expect.soft(lastLine(without.lines)).toBe("result: failed-to-load");
+
+			const cliWithout = runOdin(["reprove-red", ...withoutArgs], s.repo);
+			const envWithout = cliWithout.json();
+			expect.soft(cliWithout.status).toBe(1);
+			expect.soft(envWithout.verdict).toBe("changes-required");
+			expect.soft(envWithout.data?.outcome).toBe("failed-to-load");
+			expect.soft(envWithout.data?.load_errors).toEqual([expectedLoadLine]);
+
+			const withSupport = runHelper(
+				[
+					"--commit",
+					s.slice,
+					...supports("tests/helpers.mjs"),
+					"--",
+					NODE,
+					"{tests}",
+				],
+				s.repo,
+			);
+			expect.soft(withSupport.stderr).toBe("");
+			expect.soft(withSupport.lines).toContain("support: tests/helpers.mjs");
+			expect.soft(lastLine(withSupport.lines)).toBe("result: green");
 		},
 		TEST_TIMEOUT,
 	);

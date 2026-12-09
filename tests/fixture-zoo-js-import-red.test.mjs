@@ -632,7 +632,7 @@ describe("W3a S1: JS support code runs at its base version; wiring and data are 
 	const STORE = "tests/fixtures/store.ts";
 
 	it(
-		"example 7: an added tests/fixtures/store.ts is not overlaid, so the test importing it is failed-import",
+		"example 7: an added tests/fixtures/store.ts is not overlaid, so the test importing it is failed-to-load with a --support hint (#11)",
 		() => {
 			const app = jsSlice({
 				slice: {
@@ -649,17 +649,19 @@ describe("W3a S1: JS support code runs at its base version; wiring and data are 
 				.soft(envelope.diagnostics, JSON.stringify(envelope))
 				.toContain(NOT_OVERLAID(STORE));
 			expect.soft(envelope.data?.copied).toEqual([`test: ${CART_TEST}`]);
-			expect.soft(envelope.data?.tests?.[0]?.bucket).toBe("failed-import");
+			expect.soft(envelope.data?.tests?.[0]?.bucket).toBe("failed-to-load");
 			expect
 				.soft(envelope.data?.load_errors?.[0])
-				.toMatch(/\(the slice adds tests\/fixtures\/store\.ts\)$/);
-			expect.soft(envelope.verdict).toBe("acceptable");
+				.toMatch(
+					/\(un-overlaid test-support file tests\/fixtures\/store\.ts: re-run with --support tests\/fixtures\/store\.ts\)$/,
+				);
+			expect.soft(envelope.verdict).toBe("changes-required");
 		},
 		ZOO_TIMEOUT,
 	);
 
 	it(
-		"odin#6: an added tests/helpers.ts is failed-import without --support; with it the spec fails on the behavior",
+		"odin#6: an added tests/helpers.ts is failed-to-load without --support; with it the spec fails on the behavior",
 		() => {
 			const HELPER = "tests/helpers.ts";
 			const app = jsSlice({
@@ -681,7 +683,13 @@ describe("W3a S1: JS support code runs at its base version; wiring and data are 
 			expect
 				.soft(without.diagnostics, JSON.stringify(without))
 				.toContain(NOT_OVERLAID(HELPER));
-			expect.soft(without.data?.tests?.[0]?.bucket).toBe("failed-import");
+			expect.soft(without.data?.tests?.[0]?.bucket).toBe("failed-to-load");
+			expect.soft(without.verdict).toBe("changes-required");
+			expect
+				.soft(without.data?.load_errors?.[0])
+				.toMatch(
+					/\(un-overlaid test-support file tests\/helpers\.ts: re-run with --support tests\/helpers\.ts\)$/,
+				);
 
 			const { envelope } = reprove(app, [CART_ID], { support: [HELPER] });
 			expect
@@ -872,7 +880,7 @@ describe("W3a S1: a real Playwright spec importing an added page object (example
 	const TITLE = "B1: the cart page counts";
 
 	it.skipIf(playwright.unavailable)(
-		`the page object is not overlaid and the spec is failed-import, red (import), acceptable ${playwright.unavailable ?? ""}`,
+		`the page object is not overlaid and the spec is failed-to-load, changes-required with a --support hint (#11) ${playwright.unavailable ?? ""}`,
 		() => {
 			const repo = zooRepo();
 			repo.put("package.json", '{ "name": "app", "private": true }\n');
@@ -911,20 +919,20 @@ describe("W3a S1: a real Playwright spec importing an added page object (example
 			expect
 				.soft(envelope.diagnostics, JSON.stringify(envelope))
 				.toContain(NOT_OVERLAID(PAGE));
-			expect.soft(envelope.data?.outcome).toBe("red (import)");
+			expect.soft(envelope.data?.outcome).toBe("red");
 			expect.soft(envelope.data?.tests).toEqual([
 				{
 					id: `${SPEC}::${TITLE}`,
-					bucket: "failed-import",
+					bucket: "failed-to-load",
 					reason: "Error: Cannot find module './pages/cart.page'",
 				},
 			]);
 			expect
 				.soft(envelope.data?.load_errors)
 				.toEqual([
-					"e2e/cart.spec.ts: Error: Cannot find module './pages/cart.page' (the slice adds e2e/pages/cart.page.ts)",
+					"e2e/cart.spec.ts: Error: Cannot find module './pages/cart.page' (un-overlaid test-support file e2e/pages/cart.page.ts: re-run with --support e2e/pages/cart.page.ts)",
 				]);
-			expect.soft(envelope.verdict).toBe("acceptable");
+			expect.soft(envelope.verdict).toBe("changes-required");
 		},
 		ZOO_TIMEOUT,
 	);
@@ -993,7 +1001,7 @@ describe("W3a S1b: a real Playwright ESM project's load errors stand in their im
 	const line = (...pieces) => new RegExp(`^${pieces.join("")}$`);
 
 	it.skipIf(playwright.unavailable)(
-		`a spec importing an added page object: failed-import, red (import), acceptable, the scratch-absolute form read ${playwright.unavailable ?? ""}`,
+		`a spec importing an added page object: failed-to-load, changes-required with a --support hint, the scratch-absolute form read (#11) ${playwright.unavailable ?? ""}`,
 		() => {
 			const app = esmSlice({
 				slice: {
@@ -1012,13 +1020,13 @@ describe("W3a S1b: a real Playwright ESM project's load errors stand in their im
 			);
 			expect
 				.soft(envelope.verdict, JSON.stringify(envelope))
-				.toBe("acceptable");
-			expect.soft(status).toBe(0);
-			expect.soft(envelope.data?.outcome).toBe("red (import)");
+				.toBe("changes-required");
+			expect.soft(status).toBe(1);
+			expect.soft(envelope.data?.outcome).toBe("red");
 			expect.soft(envelope.data?.tests).toEqual([
 				{
 					id: ID,
-					bucket: "failed-import",
+					bucket: "failed-to-load",
 					reason: expect.stringMatching(line(missing)),
 				},
 			]);
@@ -1029,7 +1037,9 @@ describe("W3a S1b: a real Playwright ESM project's load errors stand in their im
 						line(
 							escaped("e2e/cart.spec.ts: "),
 							missing,
-							escaped(" (the slice adds e2e/pages/cart.page.ts)"),
+							escaped(
+								" (un-overlaid test-support file e2e/pages/cart.page.ts: re-run with --support e2e/pages/cart.page.ts)",
+							),
 						),
 					),
 				]);
@@ -1042,7 +1052,7 @@ describe("W3a S1b: a real Playwright ESM project's load errors stand in their im
 	// export named 'CartPage'` (the specifier as written): it stands in the one target
 	// spec importing CartPage from that module.
 	it.skipIf(playwright.unavailable)(
-		`a spec importing a named export the slice adds to a local .mjs: failed-import, red (import), acceptable ${playwright.unavailable ?? ""}`,
+		`a spec importing a named export the slice adds to a local page-object .mjs: failed-to-load, changes-required with a --support hint (#11) ${playwright.unavailable ?? ""}`,
 		() => {
 			const app = esmSlice({
 				base: { "e2e/pages/cart.page.mjs": "export class Other {}\n" },
@@ -1060,15 +1070,17 @@ describe("W3a S1b: a real Playwright ESM project's load errors stand in their im
 				"SyntaxError: The requested module './pages/cart.page.mjs' does not provide an export named 'CartPage'";
 			expect
 				.soft(envelope.verdict, JSON.stringify(envelope))
-				.toBe("acceptable");
-			expect.soft(status).toBe(0);
-			expect.soft(envelope.data?.outcome).toBe("red (import)");
+				.toBe("changes-required");
+			expect.soft(status).toBe(1);
+			expect.soft(envelope.data?.outcome).toBe("red");
 			expect
 				.soft(envelope.data?.tests)
-				.toEqual([{ id: ID, bucket: "failed-import", reason: missing }]);
+				.toEqual([{ id: ID, bucket: "failed-to-load", reason: missing }]);
 			expect
 				.soft(envelope.data?.load_errors?.[0])
-				.toMatch(new RegExp(`^${escaped(`e2e/cart.spec.ts: ${missing}`)}`));
+				.toBe(
+					`e2e/cart.spec.ts: ${missing} (un-overlaid test-support file e2e/pages/cart.page.mjs: re-run with --support e2e/pages/cart.page.mjs)`,
+				);
 		},
 		ZOO_TIMEOUT,
 	);

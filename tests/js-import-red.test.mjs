@@ -426,3 +426,81 @@ describe("JS import red: a run of several load records (per-file judging)", () =
 		});
 	});
 });
+
+describe("issue #11: un-overlaid JS/TS test-support files are not import red", () => {
+	it("missing newly added support file in notOverlaid is not red and names --support", () => {
+		const trees = treesOf({
+			added: { "tests/helpers.ts": "export const newStub = () => 2;\n" },
+		});
+		const failure =
+			'Error: Failed to resolve import "./helpers.ts" from "tests/mod.test.ts". Does the file exist?';
+		const judged = judgeJsLoads([load("tests/mod.test.ts", failure)], {
+			trees,
+			scratch: SCRATCH,
+			runPrefix: "",
+			notOverlaid: ["tests/helpers.ts"],
+		});
+		expect(judged).toEqual({
+			red: false,
+			redFiles: new Set(),
+			lines: [
+				`load-error: tests/mod.test.ts: ${failure} (un-overlaid test-support file tests/helpers.ts: re-run with --support tests/helpers.ts)`,
+			],
+		});
+	});
+
+	it("missing newly added export in existing support file in notOverlaid is not red and names --support", () => {
+		const trees = treesOf({
+			base: { "tests/helpers.ts": "export const old = () => 0;\n" },
+			changed: {
+				"tests/helpers.ts":
+					"export const old = () => 0;\nexport const newStub = () => 2;\n",
+			},
+		});
+		const failure =
+			"SyntaxError: The requested module './helpers.ts' does not provide an export named 'newStub'";
+		const judged = judgeJsLoads([load("tests/mod.test.ts", failure)], {
+			trees,
+			scratch: SCRATCH,
+			runPrefix: "",
+			notOverlaid: ["tests/helpers.ts"],
+		});
+		expect(judged).toEqual({
+			red: false,
+			redFiles: new Set(),
+			lines: [
+				`load-error: tests/mod.test.ts: ${failure} (un-overlaid test-support file tests/helpers.ts: re-run with --support tests/helpers.ts)`,
+			],
+		});
+	});
+
+	it("missing production export from src/mod.ts still returns red: true when not in notOverlaid", () => {
+		const trees = treesOf({
+			base: {
+				"src/mod.ts": "export const old = () => 0;\n",
+				"tests/helpers.ts": "export const helper = () => 0;\n",
+			},
+			changed: {
+				"src/mod.ts":
+					"export const old = () => 0;\nexport const value = () => 2;\n",
+				"tests/helpers.ts":
+					"export const helper = () => 0;\nexport const newStub = () => 2;\n",
+			},
+		});
+		const failure =
+			"SyntaxError: The requested module '../src/mod.ts' does not provide an export named 'value'";
+		const judged = judgeJsLoads([load("tests/mod.test.ts", failure)], {
+			trees,
+			scratch: SCRATCH,
+			runPrefix: "",
+			notOverlaid: ["tests/helpers.ts"],
+		});
+		expect(judged).toEqual({
+			red: true,
+			redFiles: new Set(["tests/mod.test.ts"]),
+			lines: [
+				`load-error: tests/mod.test.ts: ${failure} (the slice adds value in src/mod.ts)`,
+			],
+		});
+	});
+});

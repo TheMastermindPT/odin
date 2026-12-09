@@ -178,23 +178,29 @@ const candidatesOf = (path) => {
 	return NO_EXTENSION.map((suffix) => `${path}${suffix}`);
 };
 
-/** A missing module at `path`: red when a candidate is a file the slice adds and none
-    exists at the base. */
-const judgeModule = (path, { files }) => {
+/** A missing module at `path`: red when a candidate is a file the slice adds, none
+    exists at the base, and it is not an un-overlaid test-support file. */
+const judgeModule = (path, { files, notOverlaid }) => {
 	const candidates = candidatesOf(path);
 	const atBase = candidates.find((file) => files.base.has(file));
 	if (atBase) return { red: false, why: `exists at the base: ${atBase}` };
 	const added = candidates.find((file) => files.commit.has(file));
-	return added
-		? { red: true, why: `the slice adds ${added}` }
-		: { red: false, why: `not a file the slice adds: ${path}` };
+	if (!added) return { red: false, why: `not a file the slice adds: ${path}` };
+	if (notOverlaid.has(added)) {
+		return {
+			red: false,
+			why: `un-overlaid test-support file ${added}: re-run with --support ${added}`,
+		};
+	}
+	return { red: true, why: `the slice adds ${added}` };
 };
 
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** A missing export `name` of the module at `path`: red when the module's file exists at
-    both revisions and `name` is a word in it at the commit only. */
-const judgeExport = (path, name, { files, trees }) => {
+    both revisions, `name` is a word in it at the commit only, and it is not an
+    un-overlaid test-support file. */
+const judgeExport = (path, name, { files, trees, notOverlaid }) => {
 	const file = candidatesOf(path).find(
 		(candidate) => files.base.has(candidate) && files.commit.has(candidate),
 	);
@@ -205,9 +211,14 @@ const judgeExport = (path, name, { files, trees }) => {
 	if (!file) return notAdded;
 	const word = new RegExp(`(?<![\\w$])${escapeRegExp(name)}(?![\\w$])`);
 	if (word.test(trees.textAt(trees.base, file))) return notAdded;
-	return word.test(trees.textAt(trees.commit, file))
-		? { red: true, why: `the slice adds ${name} in ${file}` }
-		: notAdded;
+	if (!word.test(trees.textAt(trees.commit, file))) return notAdded;
+	if (notOverlaid.has(file)) {
+		return {
+			red: false,
+			why: `un-overlaid test-support file ${file}: re-run with --support ${file}`,
+		};
+	}
+	return { red: true, why: `the slice adds ${name} in ${file}` };
 };
 
 /** One load record's `{ red, why }`. */
@@ -244,11 +255,15 @@ export const jsLoadRecords = (records, selected) =>
     file from the top folder). `trees` holds `baseFiles`, `commitFiles`, `base`, `commit`
     and `textAt(rev, path)` (import-red.mjs's); `scratch` is the copy's real path and
     `runPrefix` the run folder's place in it. */
-export const judgeJsLoads = (loads, { trees, scratch, runPrefix }) => {
+export const judgeJsLoads = (
+	loads,
+	{ trees, scratch, runPrefix, notOverlaid = [] },
+) => {
 	const context = {
 		trees,
 		scratch,
 		runPrefix,
+		notOverlaid: new Set(notOverlaid),
 		files: {
 			base: new Set(trees.baseFiles),
 			commit: new Set(trees.commitFiles),

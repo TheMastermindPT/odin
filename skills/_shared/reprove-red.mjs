@@ -63,8 +63,8 @@
 // `conftest.py` (`tests/pkg/impl.py`, `tests/fixtures/store.py`, a test package's
 // `__init__.py`) — is never written or removed: it keeps its base version and prints
 // `diagnostic: not overlaid: <path> (not a test file: support code runs at its base
-// version)` (#17). A support module the slice adds is then missing at the base, and a
-// test importing it reads `red (import)`. Test data (any file there that is not `.py`)
+// version)` (#17). A missing module or symbol from an un-overlaid support file is not
+// treated as `red (import)` (#11): pass `--support <path>` to overlay it. Test data (any file there that is not `.py`)
 // is written. In a Python run `{tests}` expands to the Python runner tests only: the
 // changed tests outside a test-data folder, plus any the call names. Its runner gets the
 // import guard (import-guard.mjs): a fresh guard folder outside the checkout first on
@@ -367,6 +367,7 @@ const jsCopyPlan = (
 		paths: [...tests, ...overlaid, ...overlay],
 		removed: [],
 		support: overlay,
+		notOverlaid: support.filter((path) => !overlay.includes(path)),
 		lines: [
 			...tests.map((path) => `test: ${path}`),
 			...overlaid.map((path) => `fixture: ${path}`),
@@ -402,6 +403,7 @@ const copyPlan = (
 		paths: [...written, ...overlay],
 		removed,
 		support: overlay,
+		notOverlaid: support.filter((path) => !overlay.includes(path)),
 		lines: [
 			...pythonRunners.map((path) => `test: ${path}`),
 			...written
@@ -1065,18 +1067,22 @@ const importRedOf = ({
 	cwd,
 	base,
 	commit,
+	notOverlaid,
 }) => {
 	if (!python || verdict !== undefined) return undefined;
 	const load = loadReasons(code, report, log);
 	if (!load) return undefined;
-	const judged = judgeLoadErrors(load.reasons, treesOf(cwd, base, commit));
+	const judged = judgeLoadErrors(load.reasons, {
+		...treesOf(cwd, base, commit),
+		notOverlaid,
+	});
 	return { ...judged, conftest: load.conftest };
 };
 
 /** The judged load records of a run that is not Python's and exited non-zero
     (js-import-red.mjs, W3a S1), or undefined when it has none. */
 const jsLoadsOf = (
-	{ code, cwd, base, commit, scratch, runDir, selected },
+	{ code, cwd, base, commit, scratch, runDir, selected, notOverlaid },
 	report,
 ) => {
 	const loads =
@@ -1086,6 +1092,7 @@ const jsLoadsOf = (
 		trees: treesOf(cwd, base, commit),
 		scratch,
 		runPrefix: relative(scratch, runDir).replace(/\\/g, "/"),
+		notOverlaid,
 	});
 };
 
@@ -1421,6 +1428,7 @@ const execute = (call, prepared, tag) => {
 		cwd,
 		base,
 		commit,
+		notOverlaid: plan.notOverlaid,
 	});
 	return { runner, exit: code, log, ...outcome };
 };
