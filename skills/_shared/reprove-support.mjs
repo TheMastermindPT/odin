@@ -9,8 +9,8 @@
 // Importable: topPathOf (a path from the run folder as a path from the top folder),
 // supportOverlay (the checked `--support` paths of a call).
 
-import { isAbsolute, posix, relative } from "node:path";
-import { realPath } from "./real-path.mjs";
+import { basename, dirname, isAbsolute, posix, relative } from "node:path";
+import { longPath, realPath } from "./real-path.mjs";
 import { isJsTestHelper, isPythonSupportCode } from "./source-vocab.mjs";
 
 /** `path` from the top folder: a path that starts with the run folder (`prefix`, from
@@ -23,17 +23,37 @@ export const topPathOf = (prefix, path) =>
 const leaves = (path) =>
 	path === ".." || path.startsWith("../") || isAbsolute(path);
 
+/** `full` (an absolute path) from `realTop` when an ancestor of `full` resolves to
+    `realTop` (macOS's `/var` symlink, Windows 8.3 short names, a symlink or junction to
+    the repository); picks the outermost such ancestor so symlinks inside the repository
+    are never followed. Undefined when no ancestor reaches `realTop`. */
+const fromRealTop = (full, realTop) => {
+	const parts = [];
+	let cur = full;
+	let found;
+	for (;;) {
+		if (relative(realTop, realPath(cur)) === "") found = [...parts];
+		const parent = dirname(cur);
+		if (parent === cur) break;
+		parts.unshift(basename(cur));
+		cur = parent;
+	}
+	return found?.join("/");
+};
+
 /** A `--support` path from the top folder: an absolute one placed from the top folder as
-    given or as its real path, any other by topPathOf; undefined when it leaves the
-    repository. */
-const fromTop = (path, { tops, prefix }) => {
+    given or through its real path (expanding Windows 8.3 short names and symlinked
+    parents), any other by topPathOf; undefined when it leaves the repository. */
+const fromTop = (path, { tops, realTop, prefix }) => {
 	if (!isAbsolute(path)) {
 		const at = posix.normalize(topPathOf(prefix, path));
 		return leaves(at) ? undefined : at;
 	}
-	return tops
-		.map((top) => relative(top, path).replace(/\\/g, "/"))
+	const full = longPath(path);
+	const direct = tops
+		.map((top) => relative(top, full).replace(/\\/g, "/"))
 		.find((at) => !leaves(at));
+	return direct ?? fromRealTop(full, realTop);
 };
 
 /** Why a change cannot be overlaid at all, or undefined. */
@@ -83,8 +103,9 @@ const checkSupport = (path, { changes, place, python }) => {
     `top`) from the top folder, checked against the commit's `changes` for a Python run or
     any other (`python`): sorted, each once. A path that fails a check throws. */
 export const supportOverlay = (supports, { top, cwd, changes, python }) => {
-	const prefix = relative(realPath(top), realPath(cwd)).replace(/\\/g, "/");
-	const place = { tops: [top, realPath(top)], prefix };
+	const realTop = realPath(top);
+	const prefix = relative(realTop, realPath(cwd)).replace(/\\/g, "/");
+	const place = { tops: [top, realTop], realTop, prefix };
 	const checked = supports.map((path) =>
 		checkSupport(path, { changes, place, python }),
 	);

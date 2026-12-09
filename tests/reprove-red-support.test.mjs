@@ -12,7 +12,7 @@
 // skips, naming why, and with ODIN_ZOO_REQUIRE_PYTHON=1 (CI) it fails instead.
 
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -400,6 +400,45 @@ describe("a --support path that is not a changed support file of the run is a br
 			const run = recRun(s, supports(join(s.repo, "tests/helpers.py")));
 			expect.soft(run.stderr).toBe("");
 			expect.soft(run.lines).toContain("support: tests/helpers.py");
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"an absolute path through an aliased repository root resolves from the top folder without following in-repo links",
+		() => {
+			const s = refusalRepo();
+			const via = join(tempDir(), "via");
+			symlinkSync(s.repo, via, "junction");
+			const run = recRun(s, supports(join(via, "tests/helpers.py")));
+			expect.soft(run.stderr).toBe("");
+			expect.soft(run.lines).toContain("support: tests/helpers.py");
+			expect
+				.soft(run.files?.["tests/helpers.py"])
+				.toBe(changed("tests/helpers.py"));
+
+			const deleted = join(via, "tests/old.py").replaceAll("\\", "/");
+			const gone = recRun(s, supports(deleted));
+			expect.soft(gone.status).toBe(2);
+			expect
+				.soft(gone.stderr)
+				.toBe(
+					`reprove-red: broken: --support ${deleted}: cannot overlay a deleted entry\n`,
+				);
+
+			symlinkSync(
+				join(s.repo, "tests"),
+				join(s.repo, "alias_tests"),
+				"junction",
+			);
+			const aliased = join(via, "alias_tests/helpers.py").replaceAll("\\", "/");
+			const inRepoLink = recRun(s, supports(aliased));
+			expect.soft(inRepoLink.status).toBe(2);
+			expect
+				.soft(inRepoLink.stderr)
+				.toBe(
+					`reprove-red: broken: --support ${aliased}: not changed by the commit\n`,
+				);
 		},
 		TEST_TIMEOUT,
 	);
