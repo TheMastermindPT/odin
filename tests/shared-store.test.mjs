@@ -2723,7 +2723,7 @@ describe("shared-store", () => {
 			);
 			assert.ok(
 				validateFinding({ ...DR_C, lens: "Z" }, new Map(), new Set()).includes(
-					"lens must be one of I/Q/S/G/X for kind:dr (got: Z)",
+					"lens must be one of I/Q/S/G/X/E for kind:dr (got: Z)",
 				),
 				"bad DR lens rejected",
 			);

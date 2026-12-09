@@ -59,16 +59,29 @@ const AGENT_BRIEFS = schema.object({
 	max_bytes: int(),
 });
 
-const SOURCE = schema.object({
-	source: schema.string(),
-	findings: int(),
-	acted: int(),
-	not_acted: int(),
-	deferred: int(),
-	pending: int(),
-	unknown: int(),
-	yield: schema.string(),
-});
+const SOURCE = schema.object(
+	{
+		source: schema.string(),
+		findings: int(),
+		acted: int(),
+		not_acted: int(),
+		deferred: int(),
+		pending: int(),
+		unknown: int(),
+		yield: schema.string(),
+		unique_catches: int(),
+	},
+	[
+		"source",
+		"findings",
+		"acted",
+		"not_acted",
+		"deferred",
+		"pending",
+		"unknown",
+		"yield",
+	],
+);
 
 export const STATS_DATA_SCHEMA = schema.object({
 	log: schema.string(),

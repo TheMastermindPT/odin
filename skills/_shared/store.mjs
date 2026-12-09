@@ -28,6 +28,7 @@ import {
 	resolveInIndex,
 } from "./citation-grammar.mjs";
 import { CROSS_LENS, CROSS_SOURCE } from "./cross-source.mjs";
+import { EXTERNAL_LENS, EXTERNAL_SOURCE } from "./external-source.mjs";
 import { splitFrontmatter } from "./frontmatter.mjs";
 import { isLine } from "./header-fields.mjs";
 import { isMain } from "./is-main.mjs";
@@ -65,11 +66,11 @@ export const LENSES = [
 	"IX",
 	"10dim",
 ];
-// DR lenses (Slice 8): interaction / quality / security / gap — validated in the kind:"dr" arm.
-// X (W3 F2) is a cross-model finding: it carries its `source: cross:<provider>/<model>`
-// (cross-source.mjs), which no other lens may carry. One letter, so fingerprints,
-// tallies and SARIF rule ids work unchanged.
-export const DR_LENSES = ["I", "Q", "S", "G", CROSS_LENS];
+// DR lenses (Slice 8): interaction / quality / security / gap, validated in the kind:"dr" arm.
+// X (W3 F2) is a cross-model finding (`source: cross:<provider>/<model>`, cross-source.mjs).
+// E is an external PR review bot finding (`source: external:<author>`, external-source.mjs).
+// One letter each, so fingerprints, tallies and SARIF rule ids work unchanged.
+export const DR_LENSES = ["I", "Q", "S", "G", CROSS_LENS, EXTERNAL_LENS];
 
 // How a cross answer's severity (cross-result.ts) lands on the DR scale: the one
 // table, applied on add by drSeverityOf, never by hand.
@@ -176,7 +177,8 @@ const KNOWN_KEYS = new Set([
 	"crossVerifyNote",
 	"fix",
 	"alt", // kind:"dr" only (Slice 8)
-	"source", // kind:"dr" lens X only (W3 F2)
+	"source", // kind:"dr" lens X or E only
+	"claimRoot", // kind:"dr" optional canonical root-cause key for dedup
 	"section", // kind:"dr" only: "hygiene" renders under ## Hygiene (W4b C)
 	"mechanizable", // either kind: the one-line check a rule could make (Graduate-to-Rule)
 ]);
@@ -186,6 +188,7 @@ const KNOWN_KEYS = new Set([
 // Added near :88 (after KNOWN_KEYS) — shared field predicates + DR tier-Sets.
 // Reused by later slices wherever the same compound-conditional shape appears.
 const isNonEmptyStr = (x) => typeof x === "string" && x.trim().length > 0;
+const isSingleLineStr = (x) => isNonEmptyStr(x) && !/[\r\n]/.test(x);
 const isNonEmptyStrArray = (x) =>
 	Array.isArray(x) && x.length > 0 && x.every(isNonEmptyStr);
 const isPositiveInt = (x) => Number.isInteger(x) && x >= 1;
@@ -312,6 +315,10 @@ function validateDrFields(f) {
 		errors.push(`kind:dr ${sev} finding requires a fix`);
 	if (invalidWhenPresent(f.alt, isNonEmptyStr))
 		errors.push("alt must be a non-empty string or null (kind:dr)");
+	if (invalidWhenPresent(f.claimRoot, isSingleLineStr))
+		errors.push(
+			"claimRoot must be a non-empty single-line string or null (kind:dr)",
+		);
 	errors.push(...verdictErrors(f), ...advisoryErrors(f));
 	return errors;
 }
@@ -467,27 +474,34 @@ export function validateFinding(f, counts, priorIds = new Set()) {
 	return errors;
 }
 
-/** `source` is a cross model's attribution: a kind:dr lens X finding must carry one
-    (`cross:<provider>/<model>`), and no other finding may. */
+/** `source` is an attribution for kind:dr lens X (`cross:<provider>/<model>`) or
+    lens E (`external:<author>`); no other finding may carry it. */
 function validateSource(f, kind) {
 	const cross = kind === "dr" && f.lens === CROSS_LENS;
-	if (cross && !CROSS_SOURCE.test(String(f.source ?? "")))
-		return [
-			`lens X needs a source: cross:<provider>/<model> (got: ${f.source})`,
-		];
-	if (!cross && f.source !== undefined)
-		return [`source is only for lens X (kind:dr) (got lens: ${f.lens})`];
+	if (cross) {
+		return CROSS_SOURCE.test(String(f.source ?? ""))
+			? []
+			: [`lens X needs a source: cross:<provider>/<model> (got: ${f.source})`];
+	}
+	const external = kind === "dr" && f.lens === EXTERNAL_LENS;
+	if (external) {
+		return EXTERNAL_SOURCE.test(String(f.source ?? ""))
+			? []
+			: [`lens E needs a source: external:<author> (got: ${f.source})`];
+	}
+	if (f.source !== undefined)
+		return [`source is only for lens X or E (kind:dr) (got lens: ${f.lens})`];
 	return [];
 }
 
-/** A finding with a lens X cross severity (blocker | major | minor | nit) put on the
-    DR scale by CROSS_SEVERITY_TO_DR; any other finding as given. Pure. */
+/** A finding with a lens X or E cross severity (blocker | major | minor | nit) put on
+    the DR scale by CROSS_SEVERITY_TO_DR; any other finding as given. Pure. */
 export function drSeverityOf(f) {
-	const cross =
+	const mapped =
 		f?.kind === "dr" &&
-		f.lens === CROSS_LENS &&
+		(f.lens === CROSS_LENS || f.lens === EXTERNAL_LENS) &&
 		Object.hasOwn(CROSS_SEVERITY_TO_DR, String(f.severity));
-	return cross ? { ...f, severity: CROSS_SEVERITY_TO_DR[f.severity] } : f;
+	return mapped ? { ...f, severity: CROSS_SEVERITY_TO_DR[f.severity] } : f;
 }
 
 // ---- evidence grounding (against the real repo at --root) --------------------
@@ -1253,6 +1267,7 @@ const PATCHABLE = [
 	"dependsOn",
 	"fix",
 	"alt",
+	"claimRoot",
 	"crossVerify",
 	"crossVerifyNote",
 ];
@@ -1750,7 +1765,7 @@ function drSection(name, f) {
  *   critical: Where + Code + Why + Fix + Alt?   important: Where + Code + Why + Fix
  *   suggestion: Where + Fix                      discuss: Where + Why
  * Code/Why/Fix persist for all tiers (fingerprint/validation) but only DISPLAY per tier.
- * A lens X (cross-model) finding shows its Source right after Where, in every tier.
+ * A lens X (cross-model) or lens E (external bot) finding shows its Source right after Where, in every tier.
  * Unknown severity → suggestion emoji (DR_TIERS[2]) + no sections (only Where), as before. */
 export function renderDrFinding(f) {
 	const tier = DR_TIERS.find((t) => t.sev === f.severity) ?? DR_TIERS[2];

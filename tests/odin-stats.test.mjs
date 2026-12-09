@@ -1035,4 +1035,85 @@ describe("odin stats: schema and help", () => {
 		},
 		TIMEOUT,
 	);
+
+	it(
+		"external:<author> sources report unique_catches and Falsified denominator, passing --schema alongside normal sources",
+		() => {
+			const schemaRun = runOdin(["stats", "--schema"]);
+			expect(schemaRun.status).toBe(0);
+			const schema = schemaRun.json();
+
+			const dir = repo();
+			putReview(dir, "evidence/feat-a/s1-candidate-review-1.md", TRIAGED);
+			putReview(
+				dir,
+				"artifacts/reviews/pr-review.json",
+				JSON.stringify({
+					schema: 1,
+					findings: [
+						{
+							kind: "dr",
+							id: "Q1",
+							lens: "Q",
+							title: "odin finding",
+							status: "accepted",
+							verify: "Verified",
+							evidence: [{ path: "src/a.ts", startLine: 10, quoted: ["x"] }],
+						},
+						{
+							kind: "dr",
+							id: "E1",
+							lens: "E",
+							source: "external:coderabbitai",
+							title: "unique bot catch",
+							status: "accepted",
+							verify: "Verified",
+							evidence: [{ path: "src/b.ts", startLine: 40, quoted: ["y"] }],
+						},
+						{
+							kind: "dr",
+							id: "E2",
+							lens: "E",
+							source: "external:coderabbitai",
+							title: "falsified bot claim",
+							status: "withdrawn",
+							verify: "Falsified",
+							evidence: [{ path: "src/b.ts", startLine: 60, quoted: ["z"] }],
+						},
+					],
+				}),
+			);
+
+			const { exitCode, envelope } = stats(dir);
+			expect(exitCode).toBe(0);
+			expect(validate(envelope, schema)).toEqual([]);
+
+			const bySource = Object.fromEntries(
+				envelope.data.review_yield.sources.map((s) => [s.source, s]),
+			);
+			expect(bySource["external:coderabbitai"]).toEqual({
+				source: "external:coderabbitai",
+				findings: 2,
+				acted: 1,
+				not_acted: 1,
+				deferred: 0,
+				pending: 0,
+				unknown: 0,
+				yield: "50%",
+				unique_catches: 1,
+			});
+			expect(bySource["deep-review:Q"]).toEqual({
+				source: "deep-review:Q",
+				findings: 1,
+				acted: 1,
+				not_acted: 0,
+				deferred: 0,
+				pending: 0,
+				unknown: 0,
+				yield: "100%",
+			});
+			expect(Object.hasOwn(bySource.code, "unique_catches")).toBe(false);
+		},
+		TIMEOUT,
+	);
 });

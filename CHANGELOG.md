@@ -6,6 +6,7 @@ All notable changes to Odin are documented in this file.
 
 ### Added
 
+- **External PR review bot hygiene and attribution (Phase 1A):** add advisory `.odin/` bot-ignore hygiene checks (Greptile `ignorePatterns` and CodeRabbit `path_filters`) in `odin doctor` when `.odin/` files are tracked, and support `external:<author>` deep-review findings (`lens: "E"`) with `claim-verifier`-rejected claims counted in the denominator and mechanical `unique_catches` reporting in `odin stats`.
 - **Graduate-to-Rule and Defect Memory (`/odin:graduate`):**
   - Mechanical AST rules in `odin ratchet`: new `{ id, rule, paths? }` ratchet entries validated fail-closed as JSON-formatted YAML (TypeScript, Tsx, JavaScript, Python; no `regex` keys anywhere; required `metadata.odin` header; reason-required `metadata.odin.allow` suppressions; cap of 15 rules running in one `ast-grep` scan over committed `HEAD` blobs via flat temp export with `ast-grep-ignore` neutralization; Evidence Card rule-change detection; `odin ratchet --selftest` for planted-violation rule tests).
   - Defect Memory in `.odin/lessons/<id>.md` and the new 23rd CLI command `odin lessons check|list`: required expiry dates (default 90 days, max 365 days), `<important if>` Living Guidance marker verification (`<!-- odin-lesson: <id> -->`) in both `inline` and `shadow` modes, mechanical 100-line non-conditional budget checks on subfolder guides, and `graduated_to` rule-ratchet cross-checking.

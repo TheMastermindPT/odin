@@ -44,6 +44,7 @@ export const CHECK_IDS = [
 	"python",
 	"lanes",
 	"guidance",
+	"odin_ignore",
 ] as const;
 export type CheckId = (typeof CHECK_IDS)[number];
 
@@ -355,5 +356,181 @@ export const lanesCheck = (root: string): Check => {
 		file === undefined
 			? `no lane config: the default limits, ${limits}`
 			: `${file}: ${limits}`,
+	);
+};
+
+// ---- .odin/ external PR review bot ignore hygiene ---------------------------------
+
+const GREPTILE_IGNORE_LINE = /^\s*\.odin(?:\/(?:\*\*|\*)?)?\s*$/;
+const CODERABBIT_EXCLUDE_ITEM =
+	/^(?:(['"])!\.odin\/(?:\*\*|\*)\1|!\.odin\/(?:\*\*|\*))$/;
+
+const GREPTILE_DETAIL =
+	'Greptile (greptile.json or .greptile/config.json): add ".odin/**" to ignorePatterns (newline-separated string)';
+const CODERABBIT_DETAIL =
+	'CodeRabbit (.coderabbit.yaml): add "!.odin/**" under reviews.path_filters (v2) or reviews.behavior.path_filters (v3)';
+
+type BotConfigSpec = {
+	readonly path: string;
+	readonly detail: string;
+	readonly excludesOdin: (text: string) => boolean;
+};
+
+const greptileExcludesOdin = (text: string): boolean => {
+	try {
+		const parsed: unknown = JSON.parse(text);
+		if (
+			typeof parsed !== "object" ||
+			parsed === null ||
+			Array.isArray(parsed) ||
+			typeof (parsed as { ignorePatterns?: unknown }).ignorePatterns !==
+				"string"
+		) {
+			return false;
+		}
+		return (parsed as { ignorePatterns: string }).ignorePatterns
+			.split(/\r?\n/)
+			.some((line) => GREPTILE_IGNORE_LINE.test(line));
+	} catch {
+		return false;
+	}
+};
+
+const stripYamlComment = (line: string): string => {
+	let quote: "'" | '"' | null = null;
+	for (let i = 0; i < line.length; i++) {
+		const ch = line[i];
+		if (quote !== null) {
+			if (ch === quote) quote = null;
+		} else if (ch === "'" || ch === '"') {
+			quote = ch;
+		} else if (ch === "#" && (i === 0 || /\s/.test(line[i - 1] ?? ""))) {
+			return line.slice(0, i);
+		}
+	}
+	return line;
+};
+
+const flowListHasOdinExclude = (chunk: string): boolean =>
+	chunk
+		.replace(/^\[/, "")
+		.replace(/\].*$/, "")
+		.split(",")
+		.some((item) => CODERABBIT_EXCLUDE_ITEM.test(item.trim()));
+
+const coderabbitExcludesOdin = (text: string): boolean => {
+	let blockIndent: number | null = null;
+	let inFlowList = false;
+	for (const rawLine of text.split(/\r?\n/)) {
+		const line = stripYamlComment(rawLine);
+		if (line.trim() === "") continue;
+		if (inFlowList) {
+			if (flowListHasOdinExclude(line)) return true;
+			if (line.includes("]")) inFlowList = false;
+			continue;
+		}
+		const keyMatch = /^([ \t]*)path_filters\s*:(.*)$/.exec(line);
+		if (keyMatch) {
+			const indent = keyMatch[1].length;
+			const rest = keyMatch[2].trim();
+			if (rest.startsWith("[")) {
+				if (flowListHasOdinExclude(rest)) return true;
+				inFlowList = !rest.includes("]");
+				blockIndent = null;
+			} else if (rest === "") {
+				blockIndent = indent;
+			} else {
+				blockIndent = null;
+			}
+			continue;
+		}
+		if (blockIndent !== null) {
+			const indent = /^([ \t]*)/.exec(line)?.[1].length ?? 0;
+			const itemMatch = /^[ \t]*-\s+(.*)$/.exec(line);
+			if (indent < blockIndent || (indent === blockIndent && !itemMatch)) {
+				blockIndent = null;
+				continue;
+			}
+			if (itemMatch && CODERABBIT_EXCLUDE_ITEM.test(itemMatch[1].trim())) {
+				return true;
+			}
+		}
+	}
+	return false;
+};
+
+const BOT_CONFIGS: readonly BotConfigSpec[] = [
+	{
+		path: "greptile.json",
+		detail: GREPTILE_DETAIL,
+		excludesOdin: greptileExcludesOdin,
+	},
+	{
+		path: ".greptile/config.json",
+		detail: GREPTILE_DETAIL,
+		excludesOdin: greptileExcludesOdin,
+	},
+	{
+		path: ".coderabbit.yaml",
+		detail: CODERABBIT_DETAIL,
+		excludesOdin: coderabbitExcludesOdin,
+	},
+	{
+		path: ".coderabbit.yml",
+		detail: CODERABBIT_DETAIL,
+		excludesOdin: coderabbitExcludesOdin,
+	},
+];
+
+const readBotConfigText = (path: string): string | undefined => {
+	try {
+		return readFileSync(path, "utf-8");
+	} catch {
+		return undefined;
+	}
+};
+
+/** Advisory check for tracked `.odin/` files against external PR review bot configs.
+    Never returns `problem`: only warns (as `ok` with detail) when `.odin/` files are
+    actually tracked in `files.paths`. */
+export const odinIgnoreCheck = (root: string, files: FileList): Check => {
+	if ("why" in files)
+		return check(
+			"odin_ignore",
+			"unknown",
+			`odin ignore unknown (${files.why})`,
+		);
+	const trackedCount = files.paths.filter((p) => p.startsWith(".odin/")).length;
+	if (trackedCount === 0)
+		return check("odin_ignore", "ok", "no tracked .odin/ files");
+	const present = BOT_CONFIGS.filter(
+		(spec) =>
+			lstatSync(join(root, spec.path), { throwIfNoEntry: false }) !== undefined,
+	);
+	if (present.length === 0) {
+		return check(
+			"odin_ignore",
+			"ok",
+			`${trackedCount} tracked .odin/ file(s); if using external PR review bots, exclude .odin/**`,
+			[GREPTILE_DETAIL, CODERABBIT_DETAIL],
+		);
+	}
+	const missing = present.filter((spec) => {
+		const text = readBotConfigText(join(root, spec.path));
+		return text === undefined || !spec.excludesOdin(text);
+	});
+	if (missing.length === 0) {
+		return check(
+			"odin_ignore",
+			"ok",
+			`${trackedCount} tracked .odin/ file(s); PR review bot configs exclude .odin/`,
+		);
+	}
+	const details = [...new Set(missing.map((spec) => spec.detail))];
+	return check(
+		"odin_ignore",
+		"ok",
+		`${trackedCount} tracked .odin/ file(s); warning: ${missing.map((spec) => spec.path).join(", ")} do not exclude .odin/**`,
+		details,
 	);
 };

@@ -528,3 +528,254 @@ describe("review-yield review round 2", () => {
 		},
 	);
 });
+
+describe("external PR review bot attribution, denominator, and unique_catches (Phase 1A)", () => {
+	it("normalizeSources keeps external:<author> whole (lowercase) while cr stays code", async () => {
+		const { normalizeSources } = await import(
+			"../skills/_shared/review-yield.mjs"
+		);
+		expect(normalizeSources("external:coderabbitai")).toEqual([
+			"external:coderabbitai",
+		]);
+		expect(normalizeSources("external:CodeRabbitAI")).toEqual([
+			"external:coderabbitai",
+		]);
+		expect(normalizeSources("external:greptile-apps, CR")).toEqual([
+			"external:greptile-apps",
+			"code",
+		]);
+		expect(normalizeSources("cr")).toEqual(["code"]);
+		expect(normalizeSources("external:")).toEqual(["other"]);
+		expect(normalizeSources("external:foo/bar")).toEqual(["other"]);
+	});
+
+	it("counts Falsified+withdrawn lens E claims as not-acted in denominator while excluding Resolved+withdrawn", async () => {
+		const { countBySource, yieldOf } = await import(
+			"../skills/_shared/review-yield.mjs"
+		);
+		const text = JSON.stringify({
+			schema: 1,
+			findings: [
+				{
+					kind: "dr",
+					id: "E1",
+					lens: "E",
+					source: "external:CodeRabbitAI",
+					title: "real bug",
+					status: "accepted",
+					verify: "Verified",
+					evidence: [{ path: "src/app.ts", startLine: 50, quoted: ["x"] }],
+				},
+				{
+					kind: "dr",
+					id: "E2",
+					lens: "E",
+					source: "external:coderabbitai",
+					title: "false alarm",
+					status: "withdrawn",
+					verify: "Falsified",
+					evidence: [{ path: "src/app.ts", startLine: 80, quoted: ["y"] }],
+				},
+				{
+					kind: "dr",
+					id: "E3",
+					lens: "E",
+					source: "external:coderabbitai",
+					title: "already fixed",
+					status: "withdrawn",
+					verify: "Resolved",
+					evidence: [{ path: "src/app.ts", startLine: 110, quoted: ["z"] }],
+				},
+				{
+					kind: "dr",
+					id: "Q1",
+					lens: "Q",
+					title: "odin falsified stays excluded",
+					status: "withdrawn",
+					verify: "Falsified",
+					evidence: [{ path: "src/app.ts", startLine: 50, quoted: ["x"] }],
+				},
+			],
+		});
+		const findings = storeFindings(text);
+		expect(findings).toEqual([
+			{
+				sources: ["external:coderabbitai"],
+				bucket: "acted",
+				triage: null,
+				uniqueCatch: true,
+			},
+			{
+				sources: ["external:coderabbitai"],
+				bucket: "not-acted",
+				triage: null,
+			},
+		]);
+		const counted = countBySource(findings);
+		expect(counted).toEqual([
+			[
+				"external:coderabbitai",
+				{
+					acted: 1,
+					"not-acted": 1,
+					deferred: 0,
+					pending: 0,
+					unknown: 0,
+					unique_catches: 1,
+				},
+			],
+		]);
+		expect(yieldOf(counted[0][1])).toBe("50%");
+	});
+
+	it("computes mechanical unique_catches requiring Verified+accepted, >10-line separation, and distinct root/subsumed", async () => {
+		const { countBySource } = await import(
+			"../skills/_shared/review-yield.mjs"
+		);
+		const text = JSON.stringify({
+			schema: 1,
+			findings: [
+				// Active Odin findings
+				{
+					kind: "dr",
+					id: "Q1",
+					lens: "Q",
+					title: "missing guard",
+					status: "accepted",
+					verify: "Verified",
+					claimRoot: "Missing-Auth-Guard",
+					evidence: [
+						{ path: "src/auth.ts", startLine: 20, endLine: 25, quoted: ["a"] },
+					],
+				},
+				// Withdrawn/Falsified Odin finding: must NOT block uniqueness
+				{
+					kind: "dr",
+					id: "Q2",
+					lens: "Q",
+					title: "falsified overlap",
+					status: "withdrawn",
+					verify: "Falsified",
+					claimRoot: "unique-root",
+					evidence: [{ path: "src/pay.ts", startLine: 100, quoted: ["b"] }],
+				},
+				// E1: fails (a) verify !== "Verified" (Weakened)
+				{
+					kind: "dr",
+					id: "E1",
+					lens: "E",
+					source: "external:greptile-apps",
+					title: "weakened claim",
+					status: "accepted",
+					verify: "Weakened",
+					evidence: [{ path: "src/other.ts", startLine: 10, quoted: ["c"] }],
+				},
+				// E2: fails (a) status !== "accepted"
+				{
+					kind: "dr",
+					id: "E2",
+					lens: "E",
+					source: "external:greptile-apps",
+					title: "deferred claim",
+					status: "deferred",
+					verify: "Verified",
+					evidence: [{ path: "src/other.ts", startLine: 40, quoted: ["d"] }],
+				},
+				// E3: fails (b) same file within 10 lines (25 + 10 = 35 overlaps 35)
+				{
+					kind: "dr",
+					id: "E3",
+					lens: "E",
+					source: "external:greptile-apps",
+					title: "within 10 lines of Q1",
+					status: "accepted",
+					verify: "Verified",
+					evidence: [{ path: "./src/auth.ts", startLine: 35, quoted: ["e"] }],
+				},
+				// E4: fails (c) same claimRoot (case-insensitive trimmed) in a different file
+				{
+					kind: "dr",
+					id: "E4",
+					lens: "E",
+					source: "external:greptile-apps",
+					title: "same root in different file",
+					status: "accepted",
+					verify: "Verified",
+					claimRoot: "  missing-auth-guard  ",
+					evidence: [
+						{ path: "src/elsewhere.ts", startLine: 10, quoted: ["f"] },
+					],
+				},
+				// E5: fails (c) [subsumed-by Q1] pointing to active Odin finding
+				{
+					kind: "dr",
+					id: "E5",
+					lens: "E",
+					source: "external:greptile-apps",
+					title: "duplicate issue [subsumed-by Q1]",
+					status: "accepted",
+					verify: "Verified",
+					evidence: [{ path: "src/far.ts", startLine: 200, quoted: ["g"] }],
+				},
+				// E6: PASSES all 3 conditions (distance 11 from Q1's endLine 25 -> startLine 36)
+				{
+					kind: "dr",
+					id: "E6",
+					lens: "E",
+					source: "external:greptile-apps",
+					title: "outside 10-line window",
+					status: "accepted",
+					verify: "Verified",
+					evidence: [{ path: "src/auth.ts", startLine: 36, quoted: ["h"] }],
+				},
+				// E7: PASSES all 3 conditions (overlapping Q2 is withdrawn/Falsified)
+				{
+					kind: "dr",
+					id: "E7",
+					lens: "E",
+					source: "external:greptile-apps",
+					title: "overlaps only withdrawn Q2",
+					status: "accepted",
+					verify: "Verified",
+					claimRoot: "unique-root",
+					evidence: [{ path: "src/pay.ts", startLine: 100, quoted: ["i"] }],
+				},
+			],
+		});
+		const findings = storeFindings(text);
+		const uniqueFlags = findings.map((f) => f.uniqueCatch === true);
+		expect(uniqueFlags).toEqual([
+			false, // Q1
+			false, // E1 (Weakened)
+			false, // E2 (deferred)
+			false, // E3 (within 10 lines)
+			false, // E4 (same claimRoot)
+			false, // E5 (subsumed-by Q1)
+			true, // E6 (11 lines away)
+			true, // E7 (overlaps withdrawn Q2 only)
+		]);
+		// Non-unique findings must not carry a uniqueCatch key.
+		expect(Object.hasOwn(findings[0], "uniqueCatch")).toBe(false);
+		expect(Object.hasOwn(findings[1], "uniqueCatch")).toBe(false);
+
+		const bySource = Object.fromEntries(countBySource(findings));
+		expect(bySource["deep-review:Q"]).toEqual({
+			acted: 1,
+			"not-acted": 0,
+			deferred: 0,
+			pending: 0,
+			unknown: 0,
+		});
+		expect(Object.hasOwn(bySource["deep-review:Q"], "unique_catches")).toBe(
+			false,
+		);
+		expect(bySource["external:greptile-apps"]).toEqual({
+			acted: 6,
+			"not-acted": 0,
+			deferred: 1,
+			pending: 0,
+			unknown: 0,
+			unique_catches: 2,
+		});
+	});
+});

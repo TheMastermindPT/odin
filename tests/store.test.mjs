@@ -2686,7 +2686,7 @@ it("P8.1 DR validation arm — I/Q/S/G lens, per-tier why/fix, capitalized verif
 	);
 	assert.ok(
 		validateFinding({ ...DR_C, lens: "Z" }, new Map(), new Set()).includes(
-			"lens must be one of I/Q/S/G/X for kind:dr (got: Z)",
+			"lens must be one of I/Q/S/G/X/E for kind:dr (got: Z)",
 		),
 		"bad DR lens rejected",
 	);
@@ -4535,7 +4535,7 @@ const ERR_REMEDIATION = [
 ];
 
 const ERR_DR_FIELDS = [
-	"lens must be one of I/Q/S/G/X for kind:dr (got: Z)",
+	"lens must be one of I/Q/S/G/X/E for kind:dr (got: Z)",
 	"kind:dr critical finding requires a why",
 	"kind:dr critical finding requires a fix",
 	"verify must be one of Verified | Weakened | Falsified | Resolved | Unverifiable (got: undefined)",
@@ -6036,13 +6036,13 @@ it("CX1. lens X needs a cross source, and no other lens may carry one", () => {
 	);
 	assert.ok(
 		errs({ ...DR_C, source: SOURCE }).some((e) =>
-			e.includes("source is only for lens X"),
+			e.includes("source is only for lens X or E"),
 		),
 		"a lens S record with a source is refused",
 	);
 	assert.ok(
 		errs({ ...VALID_FINDING, source: SOURCE }).some((e) =>
-			e.includes("source is only for lens X"),
+			e.includes("source is only for lens X or E"),
 		),
 		"an AR record with a source is refused",
 	);
@@ -6108,4 +6108,137 @@ it("CX4. a root file cited by its bare name is repo-relative; an unrooted basena
 		2,
 		"evidence and prose both refuse an unrooted basename",
 	);
+});
+
+// ---- External PR review bot findings in a deep-review store (Phase 1A) --------
+
+const EXT_SOURCE = "external:coderabbitai";
+const DR_E = { ...DR_C, id: "E1", lens: "E", source: EXT_SOURCE };
+
+it("EX1. external-source normalizes bot authors, strips [bot], and rejects invalid input", async () => {
+	const mod = await import("../skills/_shared/external-source.mjs");
+	assert.equal(mod.EXTERNAL_LENS, "E");
+	assert.equal(
+		mod.externalSource("coderabbitai[bot]"),
+		"external:coderabbitai",
+	);
+	assert.equal(
+		mod.externalSource("  Greptile-Apps[BOT]  "),
+		"external:greptile-apps",
+	);
+	assert.equal(mod.externalSource("cr"), "external:cr");
+	assert.ok(mod.EXTERNAL_SOURCE.test("external:coderabbitai"));
+	assert.ok(!mod.EXTERNAL_SOURCE.test("cr"));
+	for (const bad of ["", "   ", "[bot]", "bad/author", "@bot", null]) {
+		assert.throws(() => mod.externalSource(bad), /invalid external/i);
+	}
+});
+
+it("EX2. lens E requires external:<author> source and rejects bare cr", () => {
+	const errs = (f) => validateFinding(f, new Map(), new Set());
+	assert.deepEqual(errs(DR_E), [], "lens E with external:<author> is valid");
+	const { source: _gone, ...bare } = DR_E;
+	assert.ok(
+		errs(bare).some((e) =>
+			e.includes("lens E needs a source: external:<author>"),
+		),
+		"lens E without a source is refused",
+	);
+	assert.ok(
+		errs({ ...DR_E, source: "cr" }).some((e) =>
+			e.includes("lens E needs a source: external:<author>"),
+		),
+		"bare cr is refused on lens E",
+	);
+	assert.ok(
+		errs({ ...DR_E, source: SOURCE }).some((e) =>
+			e.includes("lens E needs a source: external:<author>"),
+		),
+		"cross source is refused on lens E",
+	);
+	assert.ok(
+		errs({ ...DR_C, source: EXT_SOURCE }).some((e) =>
+			e.includes("source is only for lens X or E (kind:dr)"),
+		),
+		"non-X/E lens cannot carry external source",
+	);
+});
+
+it("EX3. lens E accepts both CROSS_SEVERITY_TO_DR tokens and native DR severities", () => {
+	assert.equal(
+		store.drSeverityOf({ ...DR_E, severity: "blocker" }).severity,
+		"critical",
+	);
+	assert.equal(
+		store.drSeverityOf({ ...DR_E, severity: "major" }).severity,
+		"important",
+	);
+	assert.equal(
+		store.drSeverityOf({ ...DR_E, severity: "minor" }).severity,
+		"suggestion",
+	);
+	assert.equal(
+		store.drSeverityOf({ ...DR_E, severity: "nit" }).severity,
+		"discuss",
+	);
+	assert.equal(
+		store.drSeverityOf({ ...DR_E, severity: "important" }).severity,
+		"important",
+	);
+	const fx = mkDrFixture();
+	const [rec] = addFindings(fx.artifact, fx.root, [
+		{ ...DR_E, severity: "major" },
+	]);
+	assert.equal(rec.severity, "important", "major stored as important");
+	assert.equal(rec.source, EXT_SOURCE, "external source persisted");
+	rmSync(fx.tmp, { recursive: true, force: true });
+});
+
+it("EX4. optional claimRoot on kind:dr validates single-line string and persists", () => {
+	const errs = (f) => validateFinding(f, new Map(), new Set());
+	assert.deepEqual(
+		errs({ ...DR_E, claimRoot: "null-check-missing-in-auth" }),
+		[],
+		"single-line claimRoot is valid",
+	);
+	assert.deepEqual(
+		errs({ ...DR_E, claimRoot: null }),
+		[],
+		"null claimRoot is valid",
+	);
+	assert.ok(
+		errs({ ...DR_E, claimRoot: "   " }).some((e) => e.includes("claimRoot")),
+		"empty claimRoot is refused",
+	);
+	assert.ok(
+		errs({ ...DR_E, claimRoot: "line1\nline2" }).some((e) =>
+			e.includes("claimRoot"),
+		),
+		"multiline claimRoot is refused",
+	);
+	assert.ok(
+		errs({ ...DR_E, claimRoot: 42 }).some((e) => e.includes("claimRoot")),
+		"non-string claimRoot is refused",
+	);
+	const fx = mkDrFixture();
+	const [rec] = addFindings(fx.artifact, fx.root, [
+		{ ...DR_E, claimRoot: "missing-timeout-guard" },
+	]);
+	assert.equal(rec.claimRoot, "missing-timeout-guard");
+	const { store: loaded } = loadStore(fx.artifact);
+	assert.equal(loaded.findings[0].claimRoot, "missing-timeout-guard");
+	rmSync(fx.tmp, { recursive: true, force: true });
+});
+
+it("EX5. renderDrFinding renders Source right after Where for lens E, and SARIF preserves source", () => {
+	const rendered = renderDrFinding(DR_E);
+	const whereIdx = rendered.indexOf("**Where**");
+	const sourceIdx = rendered.indexOf(`**Source**\n${EXT_SOURCE}`);
+	const codeIdx = rendered.indexOf("**Code**");
+	assert.ok(whereIdx !== -1 && sourceIdx > whereIdx && sourceIdx < codeIdx);
+	const fp = "e".repeat(16);
+	const sarif = toSarif({ findings: [{ ...DR_E, fp }] });
+	const [result] = sarif.runs[0].results;
+	assert.equal(result.ruleId, "E");
+	assert.equal(result.properties.source, EXT_SOURCE);
 });
