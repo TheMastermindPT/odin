@@ -72,8 +72,8 @@ describe("W3 F4 settled prose, verbatim", () => {
 		]);
 	});
 
-	it("candidate-workflow.md: the shadow injector refuses symlinked folders and prunes only session directories", () => {
-		once("skills/_shared/candidate-workflow.md", [
+	it("maps-and-guidance.md: the shadow injector refuses symlinked folders and prunes only session directories", () => {
+		once("skills/_shared/maps-and-guidance.md", [
 			"and refusing symlinked `.git`, `.odin`, or guidance folders)",
 			"pruned after 7 days (deleting only real 32-hex session directories)",
 			"and re-checks the map before PATCHing any existing issue titles (stopping as `broken` with `no title updated:` if the re-check fails).",

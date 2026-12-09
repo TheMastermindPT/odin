@@ -10,7 +10,7 @@ shell-timeout: 10
 
 ## Read First
 
-READ `${CLAUDE_PLUGIN_ROOT}/skills/_shared/candidate-workflow.md` before starting. Its **odin Problems** section says when a draft is made; its **Workspace And Authority** section owns the rule that every GitHub write is asked first. This skill writes no source, test or artifact; it reads and closes drafts under the git common dir and runs `gh` only after the developer's answer.
+READ `${CLAUDE_PLUGIN_ROOT}/skills/_shared/candidate-workflow.md` and `${CLAUDE_PLUGIN_ROOT}/skills/_shared/odin-commands.md` before starting. The **odin Problems** section of `odin-commands.md` says when a draft is made; **Workspace And Authority** in `candidate-workflow.md` owns the rule that every GitHub write is asked first. This skill writes no source, test or artifact; it reads and closes drafts under the git common dir and runs `gh` only after the developer's answer.
 
 Issues go to odin's own repository, the one `show` prints from the plugin manifest — never the project being worked in.
 

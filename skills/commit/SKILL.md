@@ -67,7 +67,7 @@ node "${CLAUDE_PLUGIN_ROOT}/skills/_shared/skill-context.mjs" changes subjects
 - Do not include any "Generated with Claude" messages
 - Do not add "Co-Authored-By" lines
 - Write commit messages as if the user wrote them
-- If the developer rejects an odin approval-hook prompt for a commit as a false prompt, draft an odin issue as the **odin Problems** section of `${CLAUDE_PLUGIN_ROOT}/skills/_shared/candidate-workflow.md` says (`node "${CLAUDE_PLUGIN_ROOT}/skills/_shared/odin-issue.mjs" draft --trigger rejected-prompt …`); a rejected prompt is still a stop for the commit
+- If the developer rejects an odin approval-hook prompt for a commit as a false prompt, draft an odin issue as the **odin Problems** section of `${CLAUDE_PLUGIN_ROOT}/skills/_shared/odin-commands.md` says (`node "${CLAUDE_PLUGIN_ROOT}/skills/_shared/odin-issue.mjs" draft --trigger rejected-prompt …`); a rejected prompt is still a stop for the commit
 - To commit on main without prompts in this clone, only the developer can approve main once via `git config --local branch.main.odinApproved true` (either in their shell or by answering the hook's prompt when they ask you to set it; never set it unasked).
 
 ## Remember:

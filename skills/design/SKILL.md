@@ -11,7 +11,7 @@ Design records what must hold and where responsibilities belong. Implementation 
 
 ## Required Contract
 
-Read `${CLAUDE_PLUGIN_ROOT}/skills/_shared/candidate-workflow.md` before proceeding. Its **Intent And Brief**, **Candidate Identity**, and **States And Evidence** sections govern this skill; its workspace, build, acceptance, and integration rules govern any later execution.
+Read `${CLAUDE_PLUGIN_ROOT}/skills/_shared/candidate-workflow.md` before proceeding, plus `${CLAUDE_PLUGIN_ROOT}/skills/_shared/briefs-and-approvals.md` and `${CLAUDE_PLUGIN_ROOT}/skills/_shared/review-and-integration.md` for feature layout, approvals, and packet schema. Their **Intent And Brief**, **Candidate Identity**, and **States And Evidence** sections govern this skill; the core's workspace, build, acceptance, and integration rules govern any later execution.
 
 Design is document-only. Approval here approves architectural intent, not source writes, candidate acceptance, or integration.
 

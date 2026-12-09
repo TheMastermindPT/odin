@@ -1,0 +1,84 @@
+# Odin Commands Reference
+
+Companion command reference split verbatim from `${CLAUDE_PLUGIN_ROOT}/skills/_shared/candidate-workflow.md`.
+
+## Runner Detection And Config
+
+Each line names its runner: pytest, vitest, or Playwright for a spec that the
+nearest `playwright.config.*` covers (inside its literal `testDir`, else its
+folder). Playwright runs from the config's folder and writes its JSON report
+through `--env PLAYWRIGHT_JSON_OUTPUT_FILE={report}`. When vitest could also run
+the spec and the config has no literal `testDir`, the line stops before `--` and
+a `runner ambiguous` diagnostic says why; no runner is guessed.
+An optional `.odin/config.json` at the repository root overrides detection:
+`{"version": 1, "runners": [{"match": "web/tests/e2e/**", "runner": "playwright", "root": "web"}]}`.
+The first entry whose `match` glob (`*`, `**`, `?`, from the root) matches a test
+names its runner (`vitest`, `playwright` or `pytest`) and the folder it runs
+from (`"."` for the root). It only picks a known runner, never a command. A
+file that is not valid JSON, has another `version`, an unknown key or a bad
+entry makes `odin preflight` and `odin reprove-red` broken, naming the problem.
+
+## Diagnostics, Status, And Decisions
+
+`odin doctor` checks the environment read-only: Node and type stripping, git
+and the repository, `core.longpaths` (Windows), `core.autocrlf` (information),
+the detected runners and their ambiguities, `.odin/config.json`, the Python
+`.venv` and editable installs pointing outside the repository, and
+`.odin-lanes.json`. Each `data.checks` entry is `ok`, `problem` or `unknown`
+(never read as ok): all ok is `acceptable`, an unknown is `uncertain`, any
+problem is `changes-required` (exit 1). A malformed config is a problem check,
+not a broken call; `data.lines` holds one readable line per check.
+`odin stats [--since <date>] [--branch <name>]` reports, read-only and without
+judging, the cycle log's stage, cycle and waiting minutes per branch, run minutes
+and brief sizes per agent, review yield per reviewer, and the mechanism-scout runs
+and triage outcome (`fixed — mechanism:` versus `fixed — patch:`). A section with
+no data is `unavailable` with its reason, never 0.
+`odin scan --range <A..B | A...B> | --all | --staged [--audit [--audit-timeout <seconds>]]`
+is the read-only secrets and supply-chain gate: secret and `lockfile-drift`
+findings report only `{ file, line, rule_id, suppressed }` and never print a
+matched value or line (`--range` and `--staged` check npm-family lockfile drift;
+`--audit` opts into a local vulnerability auditor over the current lockfiles and
+adds `advisory`, `severity` and `blocking`). Any unsuppressed blocking finding
+(`high`/`critical` advisories, secrets, drift) is `changes-required`; an
+`unreadable` or `too-large` (> 2 MiB) file or an `audit.status: "unknown"` run
+is `uncertain`, never clean; a bad `.odin/config.json`, bad `--audit-timeout` or
+unreadable `ODIN_PRIVATE_TERMS` is broken. `.odin/config.json`
+`"secrets": {"allow": [{"path", "rule_id", "reason"}]}` marks accepted findings
+suppressed (still listed); `unreadable` and `too-large` can never be allowed.
+`odin status` prints a resume card (`data.lines`) and writes nothing: the branch
+and HEAD, the current feature's intent and slices with their read-only approval
+state, active flat briefs, the last stage on this branch, a pending handoff,
+pending issue drafts and one `data.next` (`{ action, reason, target }`).
+Missing data is `unavailable`, an empty answer `none`. It is a report, never a
+gate: an ok run is always exit 0. A `next.action` of `reconcile` (something
+broken or contradictory) is resolved before anything else; `handoff` is the
+pending step the last stage handed on. `next` is a pointer, never proof; the
+gates above still decide.
+
+`odin status --all` prints a read-only fleet view across every worktree (`git --no-optional-locks worktree list --porcelain`), resolving `.odin/` from the main checkout when a linked worktree's `.odin/` is absent or gitignored while keeping unreadable, bare, or prunable worktrees visible as `unknown (<why>)`. Per worktree it reports `waiting_on` (`human (asked <age> ago)` when an open ask marker is newer than the worktree's latest dated cycle record, else `lead` on a pending handoff or a `reconcile`, `approve`, or `re-approve` targeting `.odin/artifacts/**`, `.odin/decisions/**`, `docs/maps/**`, `docs/spec/**`, or `docs/adr/**`, else `unknown`), offline `behind_base` against `@{upstream}`, else `origin/HEAD`, else `main` (always naming the compared ref, listing target-changed spec, brief, and decision paths since merge-base, and noting `fetch to see newer remote changes`), and `rebase` (`ready`, `blocked (<files>)` only when a dirty or untracked file also changed on target since merge-base, or `unknown`). Across the fleet it flags concrete write-set overlaps between branch-owned active slices (`current_by: "branch"`) and brief drift where distinct worktrees hold different `intent.md` hashes for the same feature. `odin status --brief` prints a deterministic 4-line summary for Lead and worker handoffs: (1) branch, short SHA, and dirty counts; (2) latest `preflight` and `reprove-red` verdicts from `<git-dir>/odin/verdicts.jsonl` (marked `stale` when `HEAD` moved past the recorded commit, `(pin)` for `--expect green`, `unavailable: no verdict recorded` when absent, or `broken: <why>` when unreadable); (3) committed touched-file count and top 3 paths since merge-base (or `unavailable` with no base ref or commit); and (4) `next` action, `decisions` count since the brief last changed (with a `(N unreadable)` suffix when corrupt log files were skipped, or `broken` when the log home cannot be read), and a warning when any approved file has `provenance: "none"`. Passing `--all` and `--brief` together is broken (exit 2).
+
+`odin decide --target <artifact path> --choice "<text>" [--rejected "<text>"]... --owner human|lead --source "<where it was said>" [--cites <path:line>]...` records one durable feature or slice decision as an immutable dated file under `.odin/decisions/log/` (conflict-free across parallel worktrees, separate from standing decisions in `.odin/decisions/<key>.md`, so it never touches `CLAUDE.md`, never suppresses architectural-review findings, and never runs `regen-decisions-index.mjs`). When `.odin/decisions/log/` is gitignored in a linked worktree, `odin decide`, `odin packet`, and `odin status --brief` share one log home in the main checkout so decisions stay visible across worktrees. `--target` must name an existing file under `.odin/artifacts/**`, `docs/spec/**`, or `docs/adr/**`; `--cites` entries use `<repo-relative-path:line>`. It is a judging command: exit 0 (`acceptable`) writes the decision; exit 1 (`changes-required`, nothing written) blocks `--owner human` when no fresh human answer is recorded in this worktree (`last-answer.json` within 15 minutes) or when any field triggers the secret gate (including `ODIN_PRIVATE_TERMS`, reporting `{ field, rule_id }` only, never echoing matched text); exit 2 (`broken`, nothing written) reports bad arguments, missing or disallowed targets, malformed cites, or unreadable git state. Use `--owner human` only in the session and worktree where the human actually answered: a lead or coordinator relays human decisions or logs its own coordination choices with `--owner lead` and never fabricates `--owner human` on another agent's behalf. Logged decisions feed `odin packet` in `build`, `intent`, and `candidate` modes (Section 4 "Decisions touching this slice", which prints `- not available: unreadable decision log file(s)` rather than `- none` when corrupt files were skipped, and Section 6 "Already rejected" memory, matched by `--target` and `--cites`, even before code files are touched) and `odin status`; `odin packet --mode scout` never reads `.odin/decisions/log/` so mechanism scouts stay unanchored.
+
+## odin Problems
+
+When a problem lies in odin itself, not in the project being worked on, draft an
+issue for odin's own repository and carry on with the task:
+`node "${CLAUDE_PLUGIN_ROOT}/skills/_shared/odin-issue.mjs" draft --trigger <broken|rejected-prompt|contradiction|judgment> --component '<skill, helper or hook>' --title '<title>' --what '<what happened>' --repro '<minimal steps in a throwaway repository>' [--diagnostic '<diagnostic text>'] [--command '<the command line that broke>'] [--files '<repo-relative paths>']`.
+`--command` and `--files` go only with `broken`: they feed the draft's regression
+fixture skeleton, and what they leave out the skeleton marks TODO. A file named by
+`ODIN_PRIVATE_TERMS` (one term per line, `#` lines comments) lists more terms to redact; an unreadable
+one makes the draft broken.
+Single-quote each value: single quotes are literal in Bash and PowerShell, so a
+`$` or a backtick in the text never runs; write a single quote inside a value
+as `'\''` in Bash or `''` in PowerShell.
+Use `broken` for an odin helper's or hook's broken diagnostic, `rejected-prompt`
+when the developer rejects an odin approval-hook prompt as a false prompt (no
+hook sees a rejection, so record what the session showed), `contradiction` for
+two odin rules that cannot both hold, and `judgment` for any other odin problem
+you judge real (the draft says agent-judged).
+Drafting is local; filing happens only through `/odin:issue`, after the
+developer approves the exact text. A draft never carries project code: describe
+odin's behavior and a repro outside the
+project; the helper also replaces project paths, the branch, the project's
+remote and secret-like values with placeholders. A `odin-issue: broken:` answer
+is reported, never dropped. Name a new draft in the closing message.

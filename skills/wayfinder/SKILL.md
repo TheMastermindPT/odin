@@ -10,7 +10,7 @@ shell-timeout: 15
 
 ## Read First
 
-READ `${CLAUDE_PLUGIN_ROOT}/skills/_shared/candidate-workflow.md` before starting. Its **The odin Command** section defines `odin map`, `odin import-map`, and `odin board`; its **Workspace And Authority** section owns the rule that every GitHub write is asked first. This skill manages tracked effort maps under `docs/maps/<effort>.md` and reads live status and git state; it never edits application source code or fabricates approvals.
+READ `${CLAUDE_PLUGIN_ROOT}/skills/_shared/candidate-workflow.md` and `${CLAUDE_PLUGIN_ROOT}/skills/_shared/maps-and-guidance.md` before starting. `maps-and-guidance.md` defines `odin map`, `odin import-map`, and `odin board`; **Workspace And Authority** in `candidate-workflow.md` owns the rule that every GitHub write is asked first. This skill manages tracked effort maps under `docs/maps/<effort>.md` and reads live status and git state; it never edits application source code or fabricates approvals.
 
 ## 1. Choose the Mode
 

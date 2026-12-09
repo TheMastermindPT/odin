@@ -28,12 +28,13 @@ const PARAGRAPH_SHA256 =
 	"628e13d8600ffc9dec41f8c5a7c818fc7da58f4b777d52af769a48c3f0ac6357";
 const SKILL = "skills/wayfinder/SKILL.md";
 const SKILL_SHA256 =
-	"73019d291c856c277c43c7a738b31a7b9259a5b73f84c9a9dfb825364a783131";
+	"423426e8874f72999789fdabf9af0c3b780694018121ffe1d908bc395c971f03";
+const MAPS_REF = "skills/_shared/maps-and-guidance.md";
 
-/** The paragraph right after the S4a/S4b one (the S5 Living Guidance paragraph,
-    annotate-prose.test.mjs, now sits between it and `## Intent And Brief`). */
+/** The paragraph right after the S4a/S4b one in maps-and-guidance.md (before
+    `## Living Guidance`, annotate-prose.test.mjs). */
 const s4cParagraph = () => {
-	const text = read("skills/_shared/candidate-workflow.md");
+	const text = read(MAPS_REF);
 	const start = text.indexOf(`${BOARD_HTML_END}\n\n`);
 	const end = text.indexOf("\n\n", start + BOARD_HTML_END.length + 2);
 	expect(start).toBeGreaterThan(0);
@@ -42,11 +43,11 @@ const s4cParagraph = () => {
 };
 
 describe("W3c Slice 4c prose, verbatim at its anchor", () => {
-	it("candidate-workflow.md: the GitHub paragraph follows the map/board one, before the S5 Living Guidance one", () => {
+	it("maps-and-guidance.md: the GitHub paragraph follows the map/board one, before Living Guidance", () => {
 		const paragraph = s4cParagraph();
 		expect(paragraph).not.toContain("\n");
 		expect(sha(paragraph)).toBe(PARAGRAPH_SHA256);
-		const text = read("skills/_shared/candidate-workflow.md");
+		const text = read(MAPS_REF);
 		expect(text.split(paragraph)).toHaveLength(2);
 	});
 

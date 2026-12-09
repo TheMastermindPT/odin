@@ -1,0 +1,63 @@
+# Briefs, Feature Layout, And Approvals
+
+Companion reference split verbatim from `${CLAUDE_PLUGIN_ROOT}/skills/_shared/candidate-workflow.md`.
+
+## Feature Folder And Flat Brief Layout
+
+A new feature uses one folder, `.odin/artifacts/features/<slug>/`:
+`intent.md` is the brief (outcome, scenarios, non-goals, constraints, decisions,
+verification obligations, `## Deferred Work`), and each executable slice has its
+own file, `slices/<NN>-<id>.md` (`01-s1.md`), holding that slice's behaviors, its
+`### Test Contract: <id>`, Expected red, write-set (the files it may change),
+`## Developer Context` and `## TDD Evidence (implement)`. `design.md` and
+`plan.md` there are optional. A flat brief, `.odin/artifacts/designs/<name>.md`,
+holds all of this in one file and keeps working exactly as before.
+
+## Contract Identity And Approvals
+
+A contract has one authoritative location. Plans reference its path, section,
+behavior IDs, and content hash; reviewers resolve those links before reviewing.
+The contract identity is the `content_hash` of the whole document body, as
+`validate-artifact.mjs` computes it, plus the hash of every referenced contract
+or decision on which the slice depends; a document without `content_hash` is
+identified by the sha256 of its bytes. There is no hash per section. A feature
+slice's contract identity is its slice file's `content_hash` plus `intent.md`'s.
+
+Approvals go through one command, for flat briefs and feature files alike; nobody
+computes hashes or copies approved files by hand. Whoever records an approval runs
+`odin approve record <artifact> [--slice <id>]...`:
+it validates with `--finalizing`, stamps `content_hash`, and saves the exact file
+as the approved copy, `.odin/evidence/<artifact-stem>/approved-<content_hash>.md`
+(a feature file uses its feature-relative path instead:
+`.odin/evidence/features/<slug>/intent/` or
+`.odin/evidence/features/<slug>/slices/<NN>-<id>/`);
+the approval names that hash. The latest approved copy of a document governs;
+earlier copies stay history. "Latest" is when the copy was recorded: its sidecar
+`approved-<content_hash>.json` (commit it with the copy), else the commit that added
+the copy, never the file's time, which git does not keep.
+
+Approval records belong only to the session where the human actually answered: a lead or coordinator relays human decisions and never runs `odin approve record` on another agent's behalf. The sidecar records provenance from the latest human answer in that worktree within 15 minutes (option labels and question hashes only, never question or free-text content), or `provenance: null` with `provenance_note` when none is present.
+
+Before asking the developer to approve a later version, run
+`odin approve check <artifact>`. Its `data.decision`:
+`keep` (exit 0) means the approval holds: the command has re-stamped the
+artifact, and nobody is asked. `ask` (exit 1) lists each change in `data.changes`; ask about
+the decision in plain words and show those changed lines with the question, so
+the developer never approves a summary that differs from the text. Never put a
+hash in an approval question. `invalid` (exit 1) lists validation errors in
+`data.errors` to fix. A broken call (exit 2) is never a keep.
+A later version keeps the approval only when
+`git diff --no-index --ignore-cr-at-eol <approved copy> <artifact>`
+shows nothing but added lines inside `## Developer Context`,
+`## TDD Evidence (implement)` or `## Follow-up`, plus changed `status`,
+`last_updated`, `last_updated_by`, `last_updated_note` and `content_hash`
+frontmatter lines, and changed `lane` and `lane_reasons` lines that raise the
+lane with a `## Developer Context` entry recording the raise, while every
+unchanged line stays in its section: this is the append-only check.
+Any other change reopens approval. A missing approved copy fails the check; it
+never passes by default. Its one owner runs it:
+`node "${CLAUDE_PLUGIN_ROOT}/skills/_shared/append-only.mjs" <approved copy> <artifact>`.
+Exit 0 keeps the approval; exit 1 reopens it and names each offending line;
+exit 2, any other exit or an error message is a broken check, never a pass.
+An artifact's `content_hash` alone is not proof of code identity or of unchanged
+external references. Verify both when resuming or dispatching a reviewer.

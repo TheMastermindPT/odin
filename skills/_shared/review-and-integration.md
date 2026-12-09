@@ -1,0 +1,104 @@
+# Preflight, Candidate Identity, And Integration
+
+Companion reference split verbatim from `${CLAUDE_PLUGIN_ROOT}/skills/_shared/candidate-workflow.md`.
+
+## Slice Preflight
+
+Those checks include the slice preflight on a committed candidate, run from any
+folder of the repository (it resolves the contract's paths from the root), with
+`--base` the commit the slice started from, even when the slice spans several
+commits. For a feature slice:
+`odin preflight --slice-file <slice file> --base <base> --candidate <candidate> [--evidence <log>]...`;
+its `verdict` is `acceptable`, `uncertain` (some Test lines could not be read:
+`data.unchecked`), `changes-required` (exit 1, `data.findings`) or `broken`.
+For a feature slice, `odin preflight` also checks whether this slice's diff
+alters any test owned by an earlier approved slice (`data.earlier_proofs`): a
+deleted, renamed-away, or skipped/commented-out earlier test (`state: "lost"`)
+is always `changes-required` and routes to `/odin:revise` (or restoring the
+test); a modified earlier test (`state: "touched"`) is `changes-required` until
+you record why in `## TDD Evidence (implement)` (or a passed `--evidence` file)
+as `- Touches <slice-id>: <file> :: <test> — <reason>` (omit `:: <test>` for a
+whole-file test) and run its `rerun` command green. Once acknowledged, it reads
+`uncertain` so reviewers and validate can verify the green re-run.
+For a flat brief:
+`node "${CLAUDE_PLUGIN_ROOT}/skills/_shared/slice-preflight.mjs" --artifact <brief> --slice <slice-id> --base <base> --candidate <candidate> [--evidence <log>]...`.
+A deep-review fix round is checked the same way: its slice ID is `fix<N>` and its
+contract is the `#### Test Contract: fix<N>` that implement writes into the owning
+design's `## Developer Context` before the build, so `--artifact` is that design.
+For a feature, the owning file is the feature's last slice file; that file then
+holds two contracts, so pass `--slice fix<N>` to `odin preflight`.
+
+## Candidate Identity
+
+Each review receives the same packet, containing references rather than copied
+source. Reuse this schema in `artifact-review-dispatch.md` and the three agents:
+
+- `mode`: `intent` or `candidate`.
+- `workflow_path`: parent-resolved absolute path to this shared workflow in the
+  installed plugin. Supply it to every reviewer; an agent prompt does not
+  establish its own filesystem location.
+- `artifact_path`: authoritative brief/plan, resolved contract hashes, and the
+  approved copy path.
+- `slice_id`: stable slice ID, or the explicitly scoped brief for intent review.
+- `repository_path`: the actual repository/worktree being inspected.
+- `base_commit`: exact predecessor commit; retain the original integration
+  target and starting SHA separately, not as a moving branch alias.
+- `candidate_revision`: immutable commit plus clean candidate state, or a
+  frozen snapshot as described below. Omit only in intent mode.
+- `patch_path`: the parent's read-only Git evidence, a file holding the actual
+  diff from `base_commit` to `candidate_revision` (for a frozen snapshot, its
+  complete patch). Required in candidate mode: the one frozen view every reviewer
+  shares, even though reviewers can also read Git through their read-only allowlist.
+- `requirements`: the acceptance criteria, Behaviors and oracles in scope, as
+  section references into `artifact_path` or the upstream FRD.
+- `evidence_paths`: observed commands/results and previous acceptance records.
+  Include the source revision to which each result belongs. Earlier review
+  reports stay out of the packet: each review forms its own view.
+
+For a feature slice, the packet is built, not hand-written (in candidate mode,
+only after the deterministic checks and the preflight):
+`odin packet --mode <intent|candidate> --slice-file <slice file> [--base <base_commit> --candidate <candidate_revision> --patch <patch_path>] [--evidence <path>]...`
+(the bracketed options are candidate mode's). Its `data.rendered`, verbatim, is
+the `review_packet`: the bindings above under the same names, the slice contract
+and only the intent the slice relies on. Record
+`data.packet_bytes` and `data.packet_sha256` with the review evidence. Never pass
+an earlier review report as `--evidence`: the command refuses it as broken.
+The command has three modes, `build|intent|candidate`: reviewers get `intent` or
+`candidate`, and the builder reads `odin packet --mode build --slice-file <slice file>`
+before its first edit (the write-set, rules, standing decisions, local checks and
+known impact; no evidence yet).
+An optional `GLOSSARY.md` at the repository root (the repository's own terms) is
+shown in every mode's guardrails, capped at 200 lines or 16384 bytes with a
+`glossary truncated` note; use its terms as defined. A `GLOSSARY.md` that is a link
+to a missing file, a folder or unreadable makes the packet broken.
+A flat brief keeps the field list above.
+
+If commits are authorized, pin a commit SHA and verify candidate files match it.
+Otherwise capture a frozen snapshot: base SHA, complete binary-capable patch,
+and a sorted manifest of every included path with content digest, mode, symlink
+target where relevant, and addition/deletion status. Include staged, unstaged,
+and untracked candidate files; record and preserve deliberate exclusions.
+Store new-file contents with the snapshot, not only their names. A tracked-only
+`git diff`, branch name, or timestamp is not an identity. Never stage changes
+just to obtain a snapshot without permission.
+
+## Integration
+
+Validate the composed candidate against the entire approved scope, not just
+the last slice. Check cross-slice interactions and whole-project gates. Report
+remaining Deferred Work and manual checks separately from accepted slice count.
+
+Before requesting Integration authorization, resolve the current target SHA,
+compare it to the recorded starting target, and inspect the complete candidate
+diff. If the target has changed, validate a separately prepared combined result
+against that new target before presenting it. Preparing that result also requires
+permission; never change the user's target worktree just to test a merge.
+Rebases, conflict resolution, or changed dependencies require fresh affected
+reviews and whole-result checks. Bind authorization to the accepted candidate,
+current target SHA, integration method, and validated result identity.
+
+Immediately before the authorized operation, recheck those identities. After
+integration, verify the resulting tree matches the validated result and run the
+required integration checks. A failed check means integration failed validation;
+report it and request remediation, never silently reset or claim completion.
+With no integration authorization, leave the accepted candidate isolated.

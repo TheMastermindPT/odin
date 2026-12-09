@@ -18,7 +18,8 @@ describe("candidate execution instructions", () => {
 	});
 
 	it("defines contract identity as the whole-document hash with an approved copy", () => {
-		const source = read("_shared/candidate-workflow.md");
+		const core = read("_shared/candidate-workflow.md");
+		const approvals = read("_shared/briefs-and-approvals.md");
 		for (const phrase of [
 			/There is no hash per section/,
 			/approved copy/i,
@@ -27,29 +28,29 @@ describe("candidate execution instructions", () => {
 			/append-only check/i,
 			/Any other change reopens approval/,
 			/missing approved copy fails/i,
-			/stale(?:,| unless)[^.]*append-only check/i,
 		]) {
-			expect(source).toMatch(phrase);
+			expect(approvals).toMatch(phrase);
 		}
+		expect(core).toMatch(/stale(?:,| unless)[^.]*append-only check/i);
 		for (const heading of [
 			"## Developer Context",
 			"## TDD Evidence (implement)",
 			"## Follow-up",
 		]) {
-			expect(source).toContain(heading);
+			expect(approvals).toContain(heading);
 		}
-		const joined = joinWhitespace(source);
+		const joinedApprovals = joinWhitespace(approvals);
 		for (const phrase of [
 			/nothing but added lines/i,
 			/latest approved copy/i,
 			/--ignore-cr-at-eol/,
 			/broken check/i,
-			/candidate identity is unchanged/i,
 			/validates with `--finalizing`, stamps `content_hash`, and saves the exact file/,
 			/Never put a hash in an approval question/,
 		]) {
-			expect(joined).toMatch(phrase);
+			expect(joinedApprovals).toMatch(phrase);
 		}
+		expect(joinWhitespace(core)).toMatch(/candidate identity is unchanged/i);
 		for (const field of [
 			"status",
 			"last_updated",
@@ -57,11 +58,11 @@ describe("candidate execution instructions", () => {
 			"last_updated_note",
 			"content_hash",
 		]) {
-			expect(joined).toContain(`\`${field}\``);
+			expect(joinedApprovals).toContain(`\`${field}\``);
 		}
-		const slice = source.slice(
-			source.indexOf("## Slice Loop"),
-			source.indexOf("## Integration"),
+		const slice = core.slice(
+			core.indexOf("## Slice Loop"),
+			core.indexOf("## Integration"),
 		);
 		expect(slice).toMatch(/append-only check/i);
 	});
