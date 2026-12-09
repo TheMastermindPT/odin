@@ -1,6 +1,6 @@
 [
 	{
-		"file": "architectural-review/SKILL.md",
+		"file": "architectural-review/references/setup-and-model.md",
 		"mode": "Bash",
 		"command": "   node \"${CLAUDE_PLUGIN_ROOT}/skills/architectural-review/_helpers/metrics.mjs\" \".\"",
 		"reason": null
@@ -20,11 +20,17 @@
 	{
 		"file": "architectural-review/SKILL.md",
 		"mode": "Bash",
+		"command": "   node \"${CLAUDE_PLUGIN_ROOT}/skills/_shared/store.mjs\" prior --target \"<target>\" --root .",
+		"reason": null
+	},
+	{
+		"file": "architectural-review/references/setup-and-model.md",
+		"mode": "Bash",
 		"command": "   psql \"$<NAME>\" -c \"SELECT LEFT(query, 120), calls, ROUND(total_exec_time::numeric, 2) AS total_ms, shared_blks_read FROM pg_stat_statements WHERE query ~ 'table_name' ORDER BY total_exec_time DESC LIMIT 10;\"",
 		"reason": null
 	},
 	{
-		"file": "architectural-review/SKILL.md",
+		"file": "architectural-review/references/setup-and-model.md",
 		"mode": "Bash",
 		"command": "   node \"${CLAUDE_PLUGIN_ROOT}/skills/architectural-review/_helpers/layer-rules.mjs\" --layers=<scratchpad>/layers.json > <scratchpad>/layer-rules.dependency-cruiser.cjs",
 		"reason": null
@@ -32,7 +38,7 @@
 	{
 		"file": "architectural-review/SKILL.md",
 		"mode": "Bash",
-		"command": "node \"${CLAUDE_PLUGIN_ROOT}/skills/architectural-review/_helpers/warrant.mjs\" \\\n  --files={file_count} --knip-dead={knip_dead} --owner-none={owner_none} \\\n  --semantic=semantic_out.txt {--pre10 if pre-1.0} \\\n  < metrics_out.txt",
+		"command": "node \"${CLAUDE_PLUGIN_ROOT}/skills/architectural-review/_helpers/warrant.mjs\" \\\n  --knip=knip_out.json --dup-families=dup_families_out.txt --owner-none={owner_none} \\\n  --semantic=semantic_out.txt {--pre10 if pre-1.0} \\\n  < metrics_out.txt",
 		"reason": null
 	},
 	{
@@ -48,7 +54,7 @@
 		"reason": null
 	},
 	{
-		"file": "architectural-review/SKILL.md",
+		"file": "architectural-review/references/drift-and-follow-ups.md",
 		"mode": "Bash",
 		"command": "node \"${CLAUDE_PLUGIN_ROOT}/skills/_shared/store.mjs\" diff --artifact <artifact path> --prior <prior-review.json> --root .",
 		"reason": null
@@ -60,7 +66,7 @@
 		"reason": null
 	},
 	{
-		"file": "architectural-review/SKILL.md",
+		"file": "architectural-review/references/synthesis-and-plan.md",
 		"mode": "Bash",
 		"command": "     node \"${CLAUDE_PLUGIN_ROOT}/skills/architectural-review/_helpers/likec4-conformance-gate.mjs\" --model <export.json> --graph <depcruise.json> [--target <prefix>] --max-undocumented 0",
 		"reason": null

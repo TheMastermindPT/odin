@@ -15,7 +15,7 @@
 // synchronous hard failure, not a reactive hook warning.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -2037,6 +2037,167 @@ export function toSarif(store) {
 	};
 }
 
+// ---- prior review lookup (deterministic Step 2.3) ----------------------------
+
+const REVIEWS_DIR_REL = ".odin/artifacts/architecture-reviews";
+
+/** Normalize a target path to POSIX slashes without leading `./` or trailing `/`. */
+function normalizeTargetPath(raw) {
+	const posix = String(raw ?? "")
+		.trim()
+		.replaceAll("\\", "/");
+	const stripped = posix.replace(/^(?:\.\/)+/, "").replace(/\/+$/, "");
+	return stripped === "" && (posix === "." || /^\.\/+$/.test(posix))
+		? "."
+		: stripped;
+}
+
+/** Path-boundary containment between two normalized target paths. */
+function targetsOverlap(a, b) {
+	if (!a || !b) return false;
+	if (a === "." || b === ".") return true;
+	return a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+}
+
+/** True when `text` starts with a closed `---` frontmatter block. */
+function hasValidFrontmatterBlock(text) {
+	return /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.test(text);
+}
+
+/** Sort candidates newest-first by `last_updated || date`, tie-breaking by filename descending. */
+function comparePriorCandidates(a, b) {
+	const aMs = a.sortDate ? Date.parse(a.sortDate) : Number.NaN;
+	const bMs = b.sortDate ? Date.parse(b.sortDate) : Number.NaN;
+	if (Number.isFinite(aMs) && Number.isFinite(bMs) && aMs !== bMs) {
+		return bMs - aMs;
+	}
+	if (a.sortDate !== b.sortDate) return a.sortDate < b.sortDate ? 1 : -1;
+	return a.name === b.name ? 0 : a.name < b.name ? 1 : -1;
+}
+
+/** Read and validate a winning review's sibling `.json` store when present. */
+function readSiblingStore(fullMdPath, relStore) {
+	const jsonPath = fullMdPath.replace(/\.md$/, ".json");
+	if (!existsSync(jsonPath)) return { store: null, findingCount: null };
+	let raw;
+	try {
+		raw = readFileSync(jsonPath, "utf-8");
+	} catch (err) {
+		throw new Error(`${relStore}: unreadable store (${err?.message ?? err})`);
+	}
+	let parsed;
+	try {
+		parsed = JSON.parse(raw);
+	} catch (err) {
+		throw new Error(`${relStore}: invalid JSON (${err?.message ?? err})`);
+	}
+	if (!isPlainObject(parsed)) {
+		throw new Error(`${relStore}: invalid store JSON (expected object)`);
+	}
+	if (parsed.findings !== undefined && !Array.isArray(parsed.findings)) {
+		throw new Error(`${relStore}: invalid store JSON (findings must be array)`);
+	}
+	return { store: relStore, findingCount: parsed.findings?.length ?? 0 };
+}
+
+/** Locate the newest prior architecture review for `target` under `root`.
+ *  Fail-closed: any unreadable `.md`, invalid/missing frontmatter, missing
+ *  `target`, or corrupt sibling `.json` on the winner throws an Error. */
+export function findPriorReview(root, target, { exclude } = {}) {
+	if (!isNonEmptyStr(target)) {
+		throw new Error("target must be a non-empty string");
+	}
+	const resolvedRoot = resolve(root);
+	const normTarget = normalizeTargetPath(target);
+	const reviewsDir = join(resolvedRoot, ...REVIEWS_DIR_REL.split("/"));
+	if (!existsSync(reviewsDir)) {
+		return { found: false, prior: null, checked: 0, skippedInProgress: 0 };
+	}
+	const entries = readdirSync(reviewsDir, { withFileTypes: true })
+		.filter((e) => e.isFile() && e.name.endsWith(".md"))
+		.map((e) => e.name)
+		.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+	if (entries.length === 0) {
+		return { found: false, prior: null, checked: 0, skippedInProgress: 0 };
+	}
+	const excludedPaths = new Set();
+	if (exclude) {
+		excludedPaths.add(resolve(exclude));
+		excludedPaths.add(resolve(resolvedRoot, exclude));
+	}
+	let checked = 0;
+	let skippedInProgress = 0;
+	const exactMatches = [];
+	const containMatches = [];
+
+	for (const name of entries) {
+		const fullPath = join(reviewsDir, name);
+		if (excludedPaths.has(resolve(fullPath))) continue;
+		const relArtifact = `${REVIEWS_DIR_REL}/${name}`;
+		let raw;
+		try {
+			raw = readFileSync(fullPath, "utf-8");
+		} catch (err) {
+			throw new Error(
+				`${relArtifact}: unreadable review file (${err?.message ?? err})`,
+			);
+		}
+		const plain = raw.startsWith("\uFEFF") ? raw.slice(1) : raw;
+		const { fm } = splitFrontmatter(plain);
+		if (
+			!hasValidFrontmatterBlock(plain) ||
+			!isNonEmptyStr(fm.target) ||
+			/^["']/.test(fm.target.trim())
+		) {
+			throw new Error(
+				`${relArtifact}: invalid or missing frontmatter (requires --- block with non-empty target)`,
+			);
+		}
+		checked += 1;
+		if (fm.status === "in-progress") {
+			skippedInProgress += 1;
+			continue;
+		}
+		const fmTarget = normalizeTargetPath(fm.target);
+		const candidate = {
+			name,
+			fullPath,
+			relArtifact,
+			fm,
+			sortDate: fm.last_updated || fm.date || "",
+		};
+		if (fmTarget === normTarget) {
+			exactMatches.push(candidate);
+		} else if (targetsOverlap(fmTarget, normTarget)) {
+			containMatches.push(candidate);
+		}
+	}
+
+	const pool = exactMatches.length > 0 ? exactMatches : containMatches;
+	if (pool.length === 0) {
+		return { found: false, prior: null, checked, skippedInProgress };
+	}
+	pool.sort(comparePriorCandidates);
+	const winner = pool[0];
+	const { store, findingCount } = readSiblingStore(
+		winner.fullPath,
+		winner.relArtifact.replace(/\.md$/, ".json"),
+	);
+	return {
+		found: true,
+		checked,
+		skippedInProgress,
+		prior: {
+			artifact: winner.relArtifact,
+			store,
+			target: winner.fm.target,
+			date: winner.fm.date || winner.fm.last_updated || null,
+			status: winner.fm.status || null,
+			findingCount,
+		},
+	};
+}
+
 // ---- CLI ---------------------------------------------------------------------
 
 // ═══ Slice 7: dispatch(argv, io) importable routing + shim ═══
@@ -2058,6 +2219,7 @@ const USAGE = [
 	"       store.mjs render --artifact <review.md> --layer <n> [--tally]",
 	"       store.mjs finalize --artifact <review.md> --health-score <healthy|drifting|degraded> [--root <dir>]",
 	"       store.mjs export --sarif --artifact <review.md> [--out <path>]",
+	"       store.mjs prior --target <target> [--root <dir>] [--exclude <path>]",
 ].join("\n");
 
 /** Arg/usage error: print usage, signal exit 2. */
@@ -2243,6 +2405,15 @@ function cmdExport(ctx) {
 	return 0;
 }
 
+function cmdPrior(ctx) {
+	const target = ctx.flag("--target");
+	if (!isNonEmptyStr(target)) return usageExit(ctx);
+	const exclude = ctx.flag("--exclude");
+	const result = findPriorReview(ctx.root, target, exclude ? { exclude } : {});
+	ctx.stdout.write(`${JSON.stringify(result)}\n`);
+	return 0;
+}
+
 // Command table — dispatch is a lookup + a single try/catch (0 ok / 2 usage/arg / 1 thrown).
 const COMMANDS = {
 	init: cmdInit,
@@ -2254,6 +2425,7 @@ const COMMANDS = {
 	render: cmdRender,
 	finalize: cmdFinalize,
 	export: cmdExport,
+	prior: cmdPrior,
 };
 
 /** Importable CLI routing — the isMain tail extracted so vitest attributes its mutants.

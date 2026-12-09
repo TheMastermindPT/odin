@@ -89,7 +89,11 @@ const SETUP = `${REFS}/setup-and-model.md`;
 const SYNTH = `${REFS}/synthesis-and-plan.md`;
 const DRIFT = `${REFS}/drift-and-follow-ups.md`;
 const CROSS =
-	"When `review.cross` is enabled in `.odin/config.json`, the developer asks for a second model, or a cross-model run was attempted (any outcome, including `unavailable`, `broken`, or `changes-required`), read `references/optional-modes.md`";
+	"When the **Cross-model trigger** fires, read `references/optional-modes.md`";
+const CROSS_SWEEP =
+	"When the **Cross-model trigger** fires (unless Step 6.5 gate-skipped), read `references/optional-modes.md`";
+const CROSS_DEF =
+	"**Cross-model trigger:** whenever `review.cross` is enabled in `.odin/config.json`, the developer asks for a second model, or a cross-model run was attempted (any outcome, including `unavailable`, `broken`, or `changes-required`), follow the `references/optional-modes.md` pointer at Steps 6, 6.5, 7.4, 7.5, and 8.";
 
 /** `text` holds `piece` exactly once, and that once is inside `context`. */
 const pinned = (path, piece, context) => {
@@ -129,11 +133,12 @@ describe("the architectural-review cross and glossary prose", () => {
 	});
 
 	it("Step 6 offers the cross verify pass as its own paragraph, before Step 6.5", () => {
+		pinned(SKILL, CROSS_DEF, `\n\n${CROSS_DEF}\n\n## Steps\n`);
 		pinned(OPTIONAL, P03, `## Cross-model verify (Step 6)\n\n${P03}\n\n`);
 		pinned(
 			SKILL,
 			`${CROSS} §Cross-model verify `,
-			"Then read `references/triage-and-store.md` §Applying Step-6 verdicts and apply every verdict, ownership correction and standing-decision suppression in it.\n\n" +
+			"Read `references/triage-and-store.md` once in full now (hold all sections through Step 7; re-read only if lost after compaction) and apply §Applying Step-6 verdicts.\n\n" +
 				`${CROSS} §Cross-model verify now to offer the pass and handle its outcome.\n\n### Step 6.5: Full Interaction Sweep (re-join ALL waves)\n`,
 		);
 		pinned(
@@ -147,9 +152,9 @@ describe("the architectural-review cross and glossary prose", () => {
 		pinned(OPTIONAL, P04, `## Cross-model sweep (Step 6.5)\n\n${P04}\n\n`);
 		pinned(
 			SKILL,
-			`${CROSS} §Cross-model sweep `,
+			`${CROSS_SWEEP} §Cross-model sweep `,
 			"Then read `references/synthesis-and-plan.md` §Interaction compound provenance and collect, hold and record the returned `IX` compounds per it.\n\n" +
-				`${CROSS} §Cross-model sweep now (unless Step 6.5 gate-skipped) to offer the pass and handle its outcome.\n\n### Step 7: Per-Layer Review and Triage (Loop)\n`,
+				`${CROSS_SWEEP} §Cross-model sweep now to offer the pass and handle its outcome.\n\n### Step 7: Per-Layer Review and Triage (Loop)\n`,
 		);
 		pinned(
 			SYNTH,
@@ -172,7 +177,7 @@ describe("the architectural-review cross and glossary prose", () => {
 		pinned(
 			SKILL,
 			`${CROSS} §Disputed findings in triage`,
-			`- Before the first triage call, read \`references/triage-and-store.md\` §Triage options and apply every rule in it.\n- ${CROSS} §Disputed findings in triage before triaging any \`disputed\` finding.\n\n#### 7.5 Persist Each Triaged Finding\n`,
+			`- Before the first triage call, apply \`references/triage-and-store.md\` §Triage options and every rule in it.\n- ${CROSS} §Disputed findings in triage before triaging any \`disputed\` finding.\n\n#### 7.5 Persist Each Triaged Finding\n`,
 		);
 	});
 
@@ -190,7 +195,7 @@ describe("the architectural-review cross and glossary prose", () => {
 		pinned(
 			SKILL,
 			`${CROSS} §Cross-verify provenance`,
-			`§Verify verdicts and apply the finding's Step-6 verdict per it.\n\n   ${CROSS} §Cross-verify provenance before the first \`store add\`.\n\n   To fix a persisted finding's text or evidence, read \`references/triage-and-store.md\` §Content-field patches.`,
+			`§Verify verdicts to the finding's Step-6 verdict.\n\n   ${CROSS} §Cross-verify provenance before the first \`store add\`.\n\n   To fix a persisted finding's text or evidence, apply \`references/triage-and-store.md\` §Content-field patches.`,
 		);
 	});
 
@@ -212,8 +217,8 @@ describe("the architectural-review cross and glossary prose", () => {
 		);
 	});
 
-	it("Step 12's Verification line ends with the cross counts", () => {
-		pinned(SKILL, P07, `· {VR} resolved · {VU} unverifiable ${P07}\nDrift:`);
+	it("Step 12's Verification line ends with the cross counts (in references/synthesis-and-plan.md)", () => {
+		pinned(SYNTH, P07, `· {VR} resolved · {VU} unverifiable ${P07}\nDrift:`);
 	});
 
 	it("the Slop Map gains the Domain glossary row after Standing decisions", () => {

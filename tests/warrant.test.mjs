@@ -30,6 +30,20 @@ function warrant(metrics, opts = {}) {
 	const args = [];
 	if (opts.files != null) args.push(`--files=${opts.files}`);
 	if (opts.knipDead != null) args.push(`--knip-dead=${opts.knipDead}`);
+	if (opts.target != null) args.push(`--target=${opts.target}`);
+	if (opts.knip != null) {
+		const p = join(tmp, `knip-${Math.random().toString(36).slice(2)}.json`);
+		writeFileSync(
+			p,
+			typeof opts.knip === "string" ? opts.knip : JSON.stringify(opts.knip),
+		);
+		args.push(`--knip=${p}`);
+	}
+	if (opts.dupFamilies != null) {
+		const p = join(tmp, `dupfam-${Math.random().toString(36).slice(2)}.txt`);
+		writeFileSync(p, opts.dupFamilies);
+		args.push(`--dup-families=${p}`);
+	}
 	if (opts.ownerNone != null) args.push(`--owner-none=${opts.ownerNone}`);
 	if (opts.pre10) args.push("--pre10");
 	if (opts.coverageGaps != null)
@@ -789,6 +803,241 @@ describe("warrant", () => {
 				"string",
 				"still emits the JSON verdict on the regex path",
 			);
+		},
+		TEST_TIMEOUT,
+	);
+
+	// -- Speedup 3: --knip JSON parsing + target filtering + fail-closed fallback --
+	it(
+		"Speedup 3: --knip filters issues by target, counts exports + types, and drives A",
+		() => {
+			const baseMetrics = (targetLine) =>
+				`${targetLine}file_count: 15\n` +
+				empties(
+					"godfile-candidates",
+					"low-cohesion",
+					"dup-candidates",
+					"feature-envy-candidates",
+					"export-usage",
+					"write-sites",
+					"co-change-groups",
+					"test-density",
+				);
+			const knipJson = {
+				files: ["unused.ts"],
+				issues: [
+					{
+						file: "lib/db/types.ts",
+						exports: [{ name: "Foo" }],
+						types: [{ name: "Bar" }, { name: "Baz" }],
+					},
+					{
+						file: "lib/db-extra/other.ts",
+						exports: [{ name: "Leak" }],
+						types: [],
+					},
+					{
+						file: "lib/ui/button.ts",
+						exports: [{ name: "Btn" }],
+						types: [{ name: "BtnProps" }],
+					},
+				],
+			};
+
+			// Filters using headers.target from metrics stdin; lib/db-extra must NOT match lib/db
+			const rDb = warrant(baseMetrics("target: lib/db\n"), { knip: knipJson });
+			assert.equal(rDb.knip, "ran");
+			assert.equal(rDb.knipDead, 3);
+			assert.equal(rDb.lenses.A, true);
+
+			// Explicit --target overrides headers.target; matching target with 0 dead -> A false
+			const rClean = warrant(baseMetrics("target: lib/db\n"), {
+				target: "lib/clean/",
+				knip: knipJson,
+			});
+			assert.equal(rClean.knip, "ran");
+			assert.equal(rClean.knipDead, 0);
+			assert.equal(rClean.lenses.A, false);
+			assert.equal(rClean.band, "skip");
+
+			// Target "." (or absent target) counts all issues
+			const rAll = warrant(baseMetrics("target: .\n"), { knip: knipJson });
+			assert.equal(rAll.knip, "ran");
+			assert.equal(rAll.knipDead, 6);
+			assert.equal(rAll.lenses.A, true);
+
+			// Back-compat: --knip-dead takes precedence over --knip
+			const rOverride = warrant(baseMetrics("target: lib/db\n"), {
+				knip: knipJson,
+				knipDead: 0,
+			});
+			assert.equal(rOverride.knip, "ran");
+			assert.equal(rOverride.knipDead, 0);
+			assert.equal(rOverride.lenses.A, false);
+
+			// Neither --knip nor --knip-dead -> knip: "not-run", knipDead: null
+			const rNotRun = warrant(baseMetrics("target: lib/db\n"));
+			assert.equal(rNotRun.knip, "not-run");
+			assert.equal(rNotRun.knipDead, null);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"Speedup 3: unreadable or invalid --knip fails closed (stderr + fallback to export-usage, never 0)",
+		() => {
+			const metricsWithDeadExport =
+				"target: lib/db\nfile_count: 10\n" +
+				empties(
+					"godfile-candidates",
+					"low-cohesion",
+					"dup-candidates",
+					"feature-envy-candidates",
+					"write-sites",
+					"co-change-groups",
+					"test-density",
+				) +
+				block("export-usage", ["lib/db/old.ts\texports=3\tinbound=0"]);
+
+			// Missing file -> knip: "unreadable", knipDead: null, falls back to export-usage (A true)
+			const rMissing = spawnSync(
+				"node",
+				[W, `--knip=${join(tmp, "no-such-knip.json")}`],
+				{ input: metricsWithDeadExport, encoding: "utf-8" },
+			);
+			assert.equal(rMissing.status, 0);
+			assert.match(rMissing.stderr, /cannot read --knip file/);
+			const jMissing = JSON.parse(rMissing.stdout.trim());
+			assert.equal(jMissing.knip, "unreadable");
+			assert.equal(jMissing.knipDead, null);
+			assert.equal(jMissing.lenses.A, true);
+
+			// Malformed JSON -> knip: "invalid", knipDead: null, falls back to export-usage (A true)
+			const badJsonPath = join(tmp, "bad-knip.json");
+			writeFileSync(badJsonPath, "{ not json");
+			const rBad = spawnSync("node", [W, `--knip=${badJsonPath}`], {
+				input: metricsWithDeadExport,
+				encoding: "utf-8",
+			});
+			assert.equal(rBad.status, 0);
+			assert.match(rBad.stderr, /invalid --knip JSON/);
+			const jBad = JSON.parse(rBad.stdout.trim());
+			assert.equal(jBad.knip, "invalid");
+			assert.equal(jBad.knipDead, null);
+			assert.equal(jBad.lenses.A, true);
+
+			// Wrong JSON shape (missing issues array) -> knip: "invalid", knipDead: null
+			const wrongShapePath = join(tmp, "wrong-shape-knip.json");
+			writeFileSync(wrongShapePath, JSON.stringify({ error: "TOOL_FAILED" }));
+			const rShape = spawnSync("node", [W, `--knip=${wrongShapePath}`], {
+				input: metricsWithDeadExport,
+				encoding: "utf-8",
+			});
+			assert.equal(rShape.status, 0);
+			assert.match(rShape.stderr, /invalid --knip JSON/);
+			const jShape = JSON.parse(rShape.stdout.trim());
+			assert.equal(jShape.knip, "invalid");
+			assert.equal(jShape.knipDead, null);
+			assert.equal(jShape.lenses.A, true);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"Speedup 3: auto file_count triggers full at >= 100 without --files, and --files overrides",
+		() => {
+			const empt = empties(
+				"godfile-candidates",
+				"low-cohesion",
+				"dup-candidates",
+				"feature-envy-candidates",
+				"export-usage",
+				"write-sites",
+				"co-change-groups",
+				"test-density",
+			);
+			const rAuto = warrant(`file_count:   100\n${empt}`, { knipDead: 0 });
+			assert.equal(rAuto.fileCount, 100);
+			assert.equal(rAuto.band, "full");
+			assert.equal(rAuto.prompt, true);
+
+			const rOverride = warrant(`file_count:   100\n${empt}`, {
+				files: 20,
+				knipDead: 0,
+			});
+			assert.equal(rOverride.fileCount, 20);
+			assert.equal(rOverride.band, "skip");
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"Speedup 3: wave1Run and wave1Skip partition [G, Lc, D] across all combinations including --dup-families",
+		() => {
+			const otherEmpties = empties(
+				"feature-envy-candidates",
+				"export-usage",
+				"write-sites",
+				"co-change-groups",
+				"test-density",
+			);
+			const gRow = "g.ts\t500\t5x\tcats=2\tcoh=0.3\tsize";
+			const lcRow = "l.ts\tcoh=0.2\tsyms=8\tislands=6";
+			const dRow =
+				"a.ts | b.ts\trun=0\tshared=5\toverlap=0.1\ttokenSim=0.8\tvia=structural";
+			const famBlock = block("dup-families", [
+				"F1\tspread=3\tlines=18\tfiles=a.ts,b.ts,c.ts",
+			]);
+
+			for (const hasG of [false, true]) {
+				for (const hasLc of [false, true]) {
+					for (const dMode of [
+						"none",
+						"candidates",
+						"families-inline",
+						"families-flag",
+					]) {
+						const metrics =
+							"file_count: 15\n" +
+							otherEmpties +
+							block("godfile-candidates", hasG ? [gRow] : []) +
+							block("low-cohesion", hasLc ? [lcRow] : []) +
+							block("dup-candidates", dMode === "candidates" ? [dRow] : []) +
+							(dMode === "families-inline" ? famBlock : "");
+						const opts = {
+							knipDead: 0,
+							...(dMode === "families-flag" ? { dupFamilies: famBlock } : {}),
+						};
+						const r = warrant(metrics, opts);
+						const hasD = dMode !== "none";
+						const wantRun = [
+							...(hasG ? ["G"] : []),
+							...(hasLc ? ["Lc"] : []),
+							...(hasD ? ["D"] : []),
+						];
+						const wantSkip = ["G", "Lc", "D"].filter(
+							(l) => !wantRun.includes(l),
+						);
+						assert.deepEqual(r.wave1Run, wantRun);
+						assert.deepEqual(r.wave1Skip, wantSkip);
+					}
+				}
+			}
+
+			// Unreadable --dup-families degrades with stderr diagnostic and exit 0
+			const rBadFam = spawnSync(
+				"node",
+				[W, `--dup-families=${join(tmp, "missing-fam.txt")}`],
+				{
+					input: `file_count: 10\n${otherEmpties}${empties("godfile-candidates", "low-cohesion", "dup-candidates")}`,
+					encoding: "utf-8",
+				},
+			);
+			assert.equal(rBadFam.status, 0);
+			assert.match(rBadFam.stderr, /cannot read --dup-families file/);
+			const jBadFam = JSON.parse(rBadFam.stdout.trim());
+			assert.deepEqual(jBadFam.wave1Run, []);
+			assert.deepEqual(jBadFam.wave1Skip, ["G", "Lc", "D"]);
 		},
 		TEST_TIMEOUT,
 	);

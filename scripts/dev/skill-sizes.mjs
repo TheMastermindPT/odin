@@ -36,7 +36,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const SKILL_MD_LIMIT = 24 * 1024;
 
 /** The skills already over the limit when the baseline was taken. */
-export const KNOWN_OVER_LIMIT = Object.freeze(["architectural-review"]);
+export const KNOWN_OVER_LIMIT = Object.freeze([]);
 
 /** How much a SKILL.md may grow over its baseline before it fails. */
 const GROWTH = 0.05;

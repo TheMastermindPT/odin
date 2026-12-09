@@ -30,8 +30,9 @@ const read = (path) =>
 const SKILL = "skills/architectural-review/SKILL.md";
 // W4-T2 C3 moved the Wave-1 lens prompts, with the D pair check, here verbatim.
 const CORE = "skills/architectural-review/references/core-prompts.md";
-// W4-T2 C3 pass 2 moved the layer proposal and the DB evidence fold here verbatim.
+// W4-T2 C3 pass 2 + Block 4 PR-A moved the layer proposal, DB enrichment, and Step 12 template verbatim.
 const SETUP = "skills/architectural-review/references/setup-and-model.md";
+const SYNTH = "skills/architectural-review/references/synthesis-and-plan.md";
 
 /** `text` holds `piece` exactly once, and that once is inside `context`. */
 const pinned = (path, piece, context) => {
@@ -56,8 +57,13 @@ describe("AR A: the DB runtime enrichment is opt-in", () => {
 	it("Step 3.2 runs it only when architecture.postgres_stats_env is set, after the layer proposal", () => {
 		pinned(
 			SKILL,
+			"when `.odin/config.json` sets `architecture.postgres_stats_env`, read `references/setup-and-model.md` §DB runtime evidence",
+			"2. **Synthesize a layer proposal:** read `references/setup-and-model.md` §Layer proposal now and build the proposal per it.\n\n   **Database layer performance enrichment (opt-in):** when `.odin/config.json` sets `architecture.postgres_stats_env`, read `references/setup-and-model.md` §DB runtime evidence and follow its non-empty env check, `psql` query, and status recording rules (otherwise record `DB runtime: not configured`).\n",
+		);
+		pinned(
+			SETUP,
 			DB_OPT_IN,
-			`2. **Synthesize a layer proposal:** read \`references/setup-and-model.md\` §Layer proposal now and build the proposal per it.\n\n${DB_OPT_IN}\n   \`\`\`bash\n${DB_QUERY}\n   \`\`\`\n`,
+			`## DB runtime evidence (Step 3)\n\n${DB_OPT_IN}\n   \`\`\`bash\n${DB_QUERY}\n   \`\`\`\n`,
 		);
 		pinned(
 			SETUP,
@@ -68,24 +74,16 @@ describe("AR A: the DB runtime enrichment is opt-in", () => {
 
 	it("the paragraph ends with not configured and unavailable told apart, before the checkpoint", () => {
 		pinned(
-			SKILL,
-			DB_OUTCOMES,
-			`   \`\`\`\n   When psql succeeds, read \`references/setup-and-model.md\` §DB runtime evidence and fold its rows per it. ${DB_OUTCOMES}\n\n3. **Layer-split checkpoint.**`,
-		);
-		pinned(
 			SETUP,
-			DB_RISK,
-			`## DB runtime evidence (Step 3)\n\n   For each table in the target's schema layer, capture:`,
+			DB_OUTCOMES,
+			`   \`\`\`\n   When psql succeeds, read \`references/setup-and-model.md\` §DB runtime evidence and fold its rows per it. ${DB_OUTCOMES}\n\n   For each table in the target's schema layer, capture:`,
 		);
-		expect(read(SETUP)).toContain(
-			`${DB_RISK}\n\n## Layer rules validation (Step 3)`,
-		);
+		pinned(SETUP, DB_RISK, `${DB_RISK}\n\n## Layer rules validation (Step 3)`);
 	});
 
 	it("no fixed project paths or URL variable are left in the skill", () => {
-		const text = read(SKILL);
-		expect(text).not.toContain("SUPABASE_DB_URL");
-		expect(text).not.toContain("`lib/db/` or `supabase/migrations/`");
+		expect(corpusCount("SUPABASE_DB_URL")).toBe(0);
+		expect(corpusCount("`lib/db/` or `supabase/migrations/`")).toBe(0);
 	});
 });
 
@@ -166,6 +164,11 @@ describe("AR C: the Step 12 handoff uses the feature layout", () => {
 	it("Step 12 chains design into the feature folder, then implement on its slice file", () => {
 		pinned(
 			SKILL,
+			"Read `references/synthesis-and-plan.md` §Presentation template now",
+			"### Step 12: Present and Chain\n\nRead `references/synthesis-and-plan.md` §Presentation template now and present the review summary, top 3 fixes, and design/implement/graduate chain verbatim.\n",
+		);
+		pinned(
+			SYNTH,
 			CHAIN,
 			`3. {ID} — \`file:line\` — {headline}\n\n${CHAIN}\n${GRADUATE}\n\n> Tip: run \`/clear\``,
 		);

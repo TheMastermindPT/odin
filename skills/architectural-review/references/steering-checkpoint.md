@@ -18,3 +18,9 @@ The decision to run the expensive cross-cutting wave is driven by the **full det
 The warrant never overrides a developer choice — on the `full` band the developer still decides full / narrow / pause. It removes the reflexive prompt on the cheap bands and makes the skip decision **evidence-based**: it sees the cross-cutting seeds the old structural proxy could not.
 
 **Fallback:** if `warrant.mjs` is unavailable (missing node, etc.), degrade to the structural heuristic — skip only when Wave 1 found 0–1 findings AND file_count < 100 AND not pre-1.0; otherwise run full — and note "warrant unavailable — structural heuristic" in the artifact.
+
+## Warrant inputs (Step 5c)
+
+Compute the warrant deterministically. `metrics_out.txt` and `semantic_out.txt` are the Step 2 outputs; `{knip_dead}` is the count of knip dead exports+types whose path is under the target (from the Step 2 knip run — omit the flag when knip was absent); `{owner_none}` is the count of System-Model entities with `owner: NONE` (Step 2.7):
+
+It applies each lens's DEFECT PREDICATE — not raw row counts (`export-usage` and `write-sites` are dominated by non-defect rows; A is knip-primary) — and returns one JSON line: `band` (`skip` / `selective` / `full`), `liveLenses`, `selectiveWave2` (the exact Wave-2 lens set to dispatch), `prompt`, `reason`. Act on `band`:

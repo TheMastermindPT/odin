@@ -55,32 +55,17 @@ node "${CLAUDE_PLUGIN_ROOT}/skills/_shared/skill-context.mjs" now git
 
 Copy values verbatim (never reformat the timezone offset). `now.mjs` line 1 is `<iso>\t<slug>`.
 
-## Flow
+**References (progressive disclosure; read each at its pointer step, never earlier; paths resolve under `${CLAUDE_PLUGIN_ROOT}/skills/architectural-review/`):** `references/metrics-blocks.md` (2.1) · `references/tool-ingestion.md` (2.2) · `references/standing-decisions.md` (Step 2.4; 6, 7.4) · `references/setup-and-model.md` (1, 2.5, 2.7, 3, 4, Guidelines) · `references/likec4-model.md` (4.5, 11; gated) · `references/slop-map.md` (5a) · `references/core-prompts.md` (2.7, 5b, 5b2, 6, 6.5) · `references/steering-checkpoint.md` (5c, every band) · `references/wave2-lenses.md` (5d; gated) · `references/optional-modes.md` (6, 6.5, 7.4, 7.5, 8; cross-model gated) · `references/dimension-sweep.md` (7.2) · `references/triage-and-store.md` (6, 7.1, 7.3-7.6) · `references/drift-and-follow-ups.md` (8 when prior exists; 13) · `references/synthesis-and-plan.md` (6.5, 9, 9.5, 10, 11, 12) · `references/drift-fingerprints.md` (superseded by `store diff`, never read).
 
-- **A. Measure & detect (Steps 1-6.5):** target -> metrics, linters, prior review, decisions, glossary -> System Model -> layers & rules -> skeleton + LikeC4 -> Wave 1 (G, Lc, D + sweeper) -> steering checkpoint -> Wave 2 (cross-cutting) -> verify gate -> full interaction sweep.
-- **B. Per-layer review & triage (Step 7):** read -> 10-dim sweep -> merge -> triage -> persist -> tally.
-- **C. Synthesize (Steps 8-13):** drift delta -> methodology -> clusters -> themes -> polish plan & gates -> present & chain -> follow-ups.
-
-**References (progressive disclosure; read each at its pointer step, never earlier; paths resolve under `${CLAUDE_PLUGIN_ROOT}/skills/architectural-review/`):** `references/metrics-blocks.md` (2.1) · `references/tool-ingestion.md` (2.2) · `references/standing-decisions.md` (Step 2.4; 6, 7.4) · `references/setup-and-model.md` (2.5, 2.7, 3, 4) · `references/likec4-model.md` (4.5, 11; gated) · `references/slop-map.md` (5a) · `references/core-prompts.md` (2.7, 5b, 5b2, 6, 6.5) · `references/steering-checkpoint.md` (5c, every band) · `references/wave2-lenses.md` (5d; gated) · `references/optional-modes.md` (6, 6.5, 7.4, 7.5, 8; cross-model gated) · `references/dimension-sweep.md` (7.2) · `references/triage-and-store.md` (6, 7.1, 7.3-7.6) · `references/drift-and-follow-ups.md` (8 when prior exists; 13) · `references/synthesis-and-plan.md` (6.5, 9, 9.5, 10, 11) · `references/drift-fingerprints.md` (superseded by `store diff`, never read).
+**Cross-model trigger:** whenever `review.cross` is enabled in `.odin/config.json`, the developer asks for a second model, or a cross-model run was attempted (any outcome, including `unavailable`, `broken`, or `changes-required`), follow the `references/optional-modes.md` pointer at Steps 6, 6.5, 7.4, 7.5, and 8.
 
 ## Steps
 
 ### Step 1: Identify the Target
 
-1. **Argument is empty — auto-pick + confirm.** Run the metrics helper with no narrowing to rank source roots:
-
-   ```bash
-   node "${CLAUDE_PLUGIN_ROOT}/skills/architectural-review/_helpers/metrics.mjs" "."
-   ```
-
-   The `size-outliers` + `churn-hotspots` blocks reveal the densest, most-churned areas. Propose the densest source root (typically the largest top-level source dir, e.g. `lib`, `src`, or a heavy submodule like `lib/generation`) via the `ask_user_question` tool: "What should I review?". Header: "Target". Options: "{densest root} (Recommended)"; "{second candidate}"; "Whole repo"; "Specify a path". Re-run with the chosen target.
-
-2. **Argument is a path** — use it verbatim. Validate it exists with `ls` via the Bash tool; if missing, ask for a corrected path.
-
-3. **Capture target context** into main context:
-   - Read the target's manifest if one exists (`package.json`, `pom.xml`, `*.csproj`, `Cargo.toml`, `pyproject.toml`, `go.mod`, `build.gradle[.kts]`, `mix.exs`) — it names public exports, dependencies, ecosystem.
-   - Read any `README.md` or architecture doc at the target root.
-   - For a single file: read it FULLY (no limit/offset).
+1. **Argument is empty:** read `references/setup-and-model.md` §Target selection and context now to rank source roots and confirm the target.
+2. **Argument is a path:** use it verbatim; validate it exists with `ls` via Bash (ask for a corrected path if missing).
+3. **Capture target context:** read `references/setup-and-model.md` §Target selection and context and capture manifest, docs, or full single-file content.
 
 ### Step 2: Metrics, Linter Ground-Truth, and Prior Review
 
@@ -102,11 +87,13 @@ Copy values verbatim (never reformat the timezone offset). `now.mjs` line 1 is `
 
    **These outputs are GROUND TRUTH; findings must NOT re-report them.** Route every absent, unconfigured or timed-out tool through the degradation checkpoint in `references/tool-ingestion.md` (never silently skip): on **Proceed**, record "{lens} running unaided" and continue; on **Pause**, stop until the user sets it up.
 
-3. **Locate the prior review** for drift tracking. Dispatch the `artifacts-locator` agent:
+3. **Locate the prior review (deterministic)** for drift tracking:
 
-   **Agent — artifacts-locator:** "Find the most recent prior review in `.odin/artifacts/architecture-reviews/` whose frontmatter `target:` equals or contains `{target}`. Return its path, date, and the list of its finding IDs with their `file:line` evidence and severity. If none exists, say so."
+   ```bash
+   node "${CLAUDE_PLUGIN_ROOT}/skills/_shared/store.mjs" prior --target "<target>" --root .
+   ```
 
-   Hold the result: it is the drift baseline (Step 8). None -> this run is a baseline review.
+   Returns one JSON object (`found`, `prior: { artifact, store, target, date, status, findingCount } | null`, `checked`, `skippedInProgress`). Non-zero exit means corrupt frontmatter or unreadable review files (broken, never "no prior"). Hold `prior.store` for Step 8 `store diff --prior`; `found: false` means baseline review.
 
 4. **Load standing decisions.** Read `references/standing-decisions.md` NOW and load the accepted `.odin/decisions/` entries per its Load section. Hold them: they feed the Slop Map row, the Step 6 suppression, and the Step 7.4 record offer.
 
@@ -132,21 +119,11 @@ Layers mirror dependency direction. Higher layers consume lower-layer vocabulary
 
 2. **Synthesize a layer proposal:** read `references/setup-and-model.md` §Layer proposal now and build the proposal per it.
 
-   **Database layer performance enrichment (opt-in).** This runs only when `.odin/config.json` sets `architecture.postgres_stats_env`, the name of the environment variable that holds a Postgres connection URL. Read the name from the config, or from the `architecture db stats:` part of the `config` line `odin doctor` prints. It runs only on the target's schema or migration files: the files that define its tables, as the responsibility agent classified them. There are no fixed paths. With `<NAME>` the variable's name (never its value), query pg_stat_statements for runtime evidence on the tables these files define. First check that the variable is non-empty with `[ -n "$<NAME>" ]`. When it is empty or unset, record `DB runtime: unavailable` and do not run psql: given an empty URL, psql falls back to its default connection, which can be another database. Only when it is non-empty, run:
-   ```bash
-   psql "$<NAME>" -c "SELECT LEFT(query, 120), calls, ROUND(total_exec_time::numeric, 2) AS total_ms, shared_blks_read FROM pg_stat_statements WHERE query ~ 'table_name' ORDER BY total_exec_time DESC LIMIT 10;"
-   ```
-   When psql succeeds, read `references/setup-and-model.md` §DB runtime evidence and fold its rows per it. When `architecture.postgres_stats_env` is not set, record `DB runtime: not configured`. When it is set but psql or the DB fails (the variable missing from the environment included), record `DB runtime: unavailable`. The two are different, and neither blocks the review: the structural lenses remain the fallback.
+   **Database layer performance enrichment (opt-in):** when `.odin/config.json` sets `architecture.postgres_stats_env`, read `references/setup-and-model.md` §DB runtime evidence and follow its non-empty env check, `psql` query, and status recording rules (otherwise record `DB runtime: not configured`).
 
 3. **Layer-split checkpoint.** Use `ask_user_question`: "Proposed split: {N} top-level layers, {file count} files. L0 — {names/count}; L1 — ...; {sub-layers}. Approve?". Header: "Layers". Options: "Approve (Recommended)"; "Adjust split"; "Reduce scope"; "Specify manually". Loop until approved.
 
-4. **Turn the approved layers into an executable check (layer-rules.mjs).** Until now the layer model only ORDERS the review; this step makes it VALIDATE the code. Write the approved structure to `<scratchpad>/layers.json` — an ordered array `[{ "name": "Layer 0 — {name}", "paths": ["{dir prefix}", ...] }, ...]`, Layer 0 first, sub-layers folded into their parent, cross-cutting-utility files omitted. Then:
-
-   ```bash
-   node "${CLAUDE_PLUGIN_ROOT}/skills/architectural-review/_helpers/layer-rules.mjs" --layers=<scratchpad>/layers.json > <scratchpad>/layer-rules.dependency-cruiser.cjs
-   ```
-
-   Then read `references/setup-and-model.md` §Layer rules validation and run it on the generated config.
+4. **Turn the approved layers into an executable check (`layer-rules.mjs`):** read `references/setup-and-model.md` §Layer rules validation now to write `<scratchpad>/layers.json`, generate the config, and validate it.
 
 ### Step 4: Create Skeleton Artifact
 
@@ -154,20 +131,9 @@ Layers mirror dependency direction. Higher layers consume lower-layer vocabulary
 
 2. Read `references/setup-and-model.md` §Skeleton and path discipline now and apply all of it: the metadata, the frontmatter, System Model and Drift Delta skeleton fields, and the path rule for every cite.
 
-3. **Write the skeleton** with the Write tool, `status: in-progress`:
-   - **Methodology / Slop Inventory / themes / polish plan:** empty placeholders. The
-     per-layer skeleton is emitted by the store, not hand-written: keep the template's empty
-     `<!-- BEGIN store:layers -->`/`<!-- END store:layers -->` region in the skeleton Write, then
-     after the layers are approved run
-     `echo '{"target":"<target>","layers":[{"n":"0","name":"<name>"},...]}' | node "${CLAUDE_PLUGIN_ROOT}/skills/_shared/store.mjs" init --artifact <path.md> --root .`
-     — creates the sibling review.json envelope AND expands the `store:layers` region into one
-     `## Layer N` section per layer, each with EMPTY store:findings / store:tally sentinel pairs
-     (N = the layer number verbatim, sub-layers included; Step 7.5's store refuses to render into
-     a skeleton missing them).
+3. **Write the skeleton** (`status: in-progress`) and run `echo '{"target":"<target>","layers":[{"n":"0","name":"<name>"},...]}' | node "${CLAUDE_PLUGIN_ROOT}/skills/_shared/store.mjs" init --artifact <path.md> --root .` per `references/setup-and-model.md` §Skeleton and path discipline.
 
-4. **All subsequent writes use the Edit tool** — EXCEPT the store-managed sentinel regions (finding blocks + tallies, written only by `store.mjs` at 7.5/7.6) and the Step-11 ready flip (`store finalize`). Never re-Write the whole file — the artifact is the durable checkpoint between sessions — and never hand-Edit between sentinel markers.
-
-5. **Path discipline at write time (applies to EVERY section, every step).** Any `file:line` cite written into the artifact — finding rows, System Model stage cells, layer prose, IX evidence, phase plans, and especially CONDENSED or summarized agent output — carries the repo-relative path from the repository root.
+4. **Edit-only updates & path discipline:** follow `references/setup-and-model.md` §Skeleton and path discipline for Edit-only updates (never hand-Edit inside store sentinels) and repo-relative `file:line` paths everywhere.
 
 ### Step 4.5: Emit the LikeC4 Architecture Model (current state)
 
@@ -185,13 +151,11 @@ Read `references/slop-map.md` NOW and assemble the map exactly per its template 
 
 The **co-change pairs are the temporal-coupling (Tc) lens in full** — there is no Tc agent; the deterministic metric IS the lens. They ride in the Slop Map and are consumed by the full Interaction Sweep (Step 6.5).
 
-**Context isolation (load-bearing):** each lens agent receives EXACTLY the Slop Map + its specific file list. Do NOT paste raw agent dumps or another lens's output into a lens prompt. Citation contract: every `file:line` MUST carry the verbatim line in backticks; omit any finding you cannot quote. Paths are **repo-relative from the repository root** (`lib/generation/adaptive-context/validation.ts:311`), never bare basenames (`validation.ts:311`) or target-relative fragments — real codebases have many files named `service.ts`/`types.ts`, so a shorthand cite cannot be grepped to one location and the verify gate treats it as broken. Quotes are **character-exact**: never paraphrase, never normalize punctuation (a dropped apostrophe makes the quote un-greppable); when a line is too long, truncate with a trailing `...` so downstream matchers know it is a prefix. Include these rules verbatim in every lens dispatch.
+**Context isolation & citation contract (load-bearing):** apply `references/slop-map.md` §Context isolation and citation contract verbatim in every lens dispatch.
 
 #### 5b. Wave 1 — Structural lenses (G, Lc, D)
 
-Dispatch these three metric-gated lenses in a single multi-Agent message. Skip any whose metric block is empty (no godfile-candidates → skip G; no low-cohesion → skip Lc; no dup-candidates + no `---dup-families---` rows → skip D).
-
-Before dispatching, read `references/core-prompts.md` §Wave-1 lens prompts and send each prompt verbatim with its placeholders filled, together with the D pair check and the `integration-scanner` it holds.
+Run the Step 5c `warrant.mjs` command (omitting `--owner-none` if Step 2.7 was skipped, or reuse its output if already run) and use its `wave1Run` / `wave1Skip` arrays to dispatch only live Wave-1 lenses (G, Lc, D) in a single multi-Agent message (never hand-count metric blocks). Before dispatching, read `references/core-prompts.md` §Wave-1 lens prompts and send each prompt verbatim with its placeholders filled, together with the D pair check and the `integration-scanner` it holds.
 
 Wait for all Wave 1 agents. Collect their findings — these are structural findings (G, Lc, D) with provisional IDs, each keyed to a file and layer.
 
@@ -203,18 +167,16 @@ Read `references/core-prompts.md` §Wave-1 sweeper prompt now and send it verbat
 
 #### 5c. Steering Checkpoint (warrant-driven)
 
-Compute the warrant deterministically. `metrics_out.txt` and `semantic_out.txt` are the Step 2 outputs; `{knip_dead}` is the count of knip dead exports+types whose path is under the target (from the Step 2 knip run — omit the flag when knip was absent); `{owner_none}` is the count of System-Model entities with `owner: NONE` (Step 2.7):
+Compute the warrant deterministically (`warrant.mjs` reads `file_count` and `target` from `metrics_out.txt`, counts dead exports+types under `target` from `--knip`, reads `--dup-families` when `jscpd` ran, and emits `wave1Run`/`wave1Skip` alongside Wave-2 `band` and `selectiveWave2`; omit `--knip` or `--dup-families` when absent):
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/skills/architectural-review/_helpers/warrant.mjs" \
-  --files={file_count} --knip-dead={knip_dead} --owner-none={owner_none} \
+  --knip=knip_out.json --dup-families=dup_families_out.txt --owner-none={owner_none} \
   --semantic=semantic_out.txt {--pre10 if pre-1.0} \
   < metrics_out.txt
 ```
 
-It applies each lens's DEFECT PREDICATE — not raw row counts (`export-usage` and `write-sites` are dominated by non-defect rows; A is knip-primary) — and returns one JSON line: `band` (`skip` / `selective` / `full`), `liveLenses`, `selectiveWave2` (the exact Wave-2 lens set to dispatch), `prompt`, `reason`. Act on `band`:
-
-In short: `skip` skips Wave 2, the verify gate and the full sweeper and goes straight to Step 7, `selective` runs Step 5d on exactly `selectiveWave2`, and `full` is the only band that asks the developer. Read `references/steering-checkpoint.md` §Steering bands now, also when `warrant.mjs` is unavailable, and act on the band exactly per it.
+In short: `skip` skips Wave 2, the verify gate and the full sweeper and goes straight to Step 7, `selective` runs Step 5d on exactly `selectiveWave2`, and `full` is the only band that asks the developer. Read `references/steering-checkpoint.md` §Steering bands and §Warrant inputs now, also when `warrant.mjs` is unavailable, and act on the band exactly per them.
 
 #### 5d. Wave 2 — Cross-cutting lenses (C, A, T, L, Sec, M, S, Fe, Fp, P)
 
@@ -228,9 +190,9 @@ The slop-wave findings are agent-generated and prone to confident-but-unread ass
 
 Read `references/core-prompts.md` §Claim-verifier prompt now and send it verbatim with the candidate findings and ownership claims filled.
 
-Then read `references/triage-and-store.md` §Applying Step-6 verdicts and apply every verdict, ownership correction and standing-decision suppression in it.
+Read `references/triage-and-store.md` once in full now (hold all sections through Step 7; re-read only if lost after compaction) and apply §Applying Step-6 verdicts.
 
-When `review.cross` is enabled in `.odin/config.json`, the developer asks for a second model, or a cross-model run was attempted (any outcome, including `unavailable`, `broken`, or `changes-required`), read `references/optional-modes.md` §Cross-model verify now to offer the pass and handle its outcome.
+When the **Cross-model trigger** fires, read `references/optional-modes.md` §Cross-model verify now to offer the pass and handle its outcome.
 
 ### Step 6.5: Full Interaction Sweep (re-join ALL waves)
 
@@ -240,32 +202,34 @@ Read `references/core-prompts.md` §Interaction-sweeper prompt now and send it v
 
 Then read `references/synthesis-and-plan.md` §Interaction compound provenance and collect, hold and record the returned `IX` compounds per it.
 
-When `review.cross` is enabled in `.odin/config.json`, the developer asks for a second model, or a cross-model run was attempted (any outcome, including `unavailable`, `broken`, or `changes-required`), read `references/optional-modes.md` §Cross-model sweep now (unless Step 6.5 gate-skipped) to offer the pass and handle its outcome.
+When the **Cross-model trigger** fires (unless Step 6.5 gate-skipped), read `references/optional-modes.md` §Cross-model sweep now to offer the pass and handle its outcome.
 
 ### Step 7: Per-Layer Review and Triage (Loop)
 
 **For each layer (and sub-layer) in top-down order (L0, L0.1, L1, ...)**, run the sub-steps below. The `## Layer N` section fills progressively; the tally is the visible progress marker.
 
+If Step 6 did not load `references/triage-and-store.md` (for example after a `skip` band), read it once before Layer 0 and apply its sections below across every layer and batch without re-reading per layer.
+
 #### 7.1 Read Files
-Read `references/triage-and-store.md` §Reading a layer at every layer and follow it: it covers batching, full reads and call-graph help.
+Apply `references/triage-and-store.md` §Reading a layer at every layer: it covers batching, full reads and call-graph help.
 
 #### 7.2 Dimension Sweep (10 dimensions)
 Walk all ten across every file in the layer; hold candidates in memory (do NOT triage yet). These catch layer-local issues the slop lenses, which are file-targeted, do not. Read `references/dimension-sweep.md` at the FIRST layer (it applies to every layer) — it defines the ten dimensions and the exact candidate-list format (`L<layer>-<seq>`, lens `10dim`, Evidence, Quantified anchor, What/Why, provisional Severity / Effort / Blast radius / Class).
 
 #### 7.3 Merge Verified Slop Findings (+ single-layer interactions)
-Read `references/triage-and-store.md` §Merge into the layer now and apply it to this layer's candidates.
+Apply `references/triage-and-store.md` §Merge into the layer to this layer's candidates.
 
 #### 7.4 Triage Each Candidate
 Present each via `ask_user_question`: "L{X}-{YY} ({lens}) — {headline}. Evidence: `file:line` (`{quote}`). Anchor: {metric}. Why slop: {one sentence}. Pick an outcome.". Header: "L{X}-{YY}". Options: concrete action A; concrete action B; "Defer".
-- Before the first triage call, read `references/triage-and-store.md` §Triage options and apply every rule in it.
-- When `review.cross` is enabled in `.odin/config.json`, the developer asks for a second model, or a cross-model run was attempted (any outcome, including `unavailable`, `broken`, or `changes-required`), read `references/optional-modes.md` §Disputed findings in triage before triaging any `disputed` finding.
+- Before the first triage call, apply `references/triage-and-store.md` §Triage options and every rule in it.
+- When the **Cross-model trigger** fires, read `references/optional-modes.md` §Disputed findings in triage before triaging any `disputed` finding.
 
 #### 7.5 Persist Each Triaged Finding
 Persist through the findings store the instant an outcome is chosen — never hand-Edit inside the sentinel regions.
 
-   Before the first `store add`, read `references/triage-and-store.md` §Finding JSON and build each finding as one object per its field list, field shapes, seam rule and complete example.
+   Before the first `store add`, apply `references/triage-and-store.md` §Finding JSON and build each finding as one object per its field list, field shapes, seam rule and complete example.
 
-   Before the first `store add`, also read `references/triage-and-store.md` §Insert checks and rejections and apply it to every add. Then persist (heredoc keeps quotes/backticks intact):
+   Before the first `store add`, also apply `references/triage-and-store.md` §Insert checks and rejections to every add. Then persist (heredoc keeps quotes/backticks intact):
 
    ```bash
    node "${CLAUDE_PLUGIN_ROOT}/skills/_shared/store.mjs" add --artifact <artifact path> --root . <<'EOF'
@@ -273,14 +237,14 @@ Persist through the findings store the instant an outcome is chosen — never ha
    EOF
    ```
 
-   After each `store add`, read `references/triage-and-store.md` §Verify verdicts and apply the finding's Step-6 verdict per it.
+   After each `store add`, apply `references/triage-and-store.md` §Verify verdicts to the finding's Step-6 verdict.
 
-   When `review.cross` is enabled in `.odin/config.json`, the developer asks for a second model, or a cross-model run was attempted (any outcome, including `unavailable`, `broken`, or `changes-required`), read `references/optional-modes.md` §Cross-verify provenance before the first `store add`.
+   When the **Cross-model trigger** fires, read `references/optional-modes.md` §Cross-verify provenance before the first `store add`.
 
-   To fix a persisted finding's text or evidence, read `references/triage-and-store.md` §Content-field patches.
+   To fix a persisted finding's text or evidence, apply `references/triage-and-store.md` §Content-field patches.
 
 #### 7.6 Tally
-Read `references/triage-and-store.md` §Tally at every layer and every batch, then run:
+Apply `references/triage-and-store.md` §Tally at every layer and every batch, then run:
 
    ```bash
    node "${CLAUDE_PLUGIN_ROOT}/skills/_shared/store.mjs" render --artifact <artifact path> --layer <N> --tally
@@ -288,19 +252,11 @@ Read `references/triage-and-store.md` §Tally at every layer and every batch, th
 
 ### Step 8: Drift Delta (content-hash fingerprints)
 
-If Step 2 found no prior review: omit the Drift Delta section; the scorecard Composite already says "Baseline review".
+If Step 2 found no prior review: omit the Drift Delta section; the scorecard Composite already says "Baseline review". If a prior review exists but `prior.store` is `null` (legacy Markdown-only review): preserve the prior artifact reference, note "Drift comparison unavailable (prior review has no JSON store)", and skip `store diff`.
 
-Otherwise read `references/drift-and-follow-ups.md` §Drift delta now; it explains the fingerprint match, what `store diff` writes, and the model-drift line.
+Otherwise read `references/drift-and-follow-ups.md` §Drift delta now to run `store diff` (using `prior.store` from Step 2.3), write the drift counts and model-drift line, and dispatch `claim-verifier` over `store.drift.resolved`. Then read `references/drift-and-follow-ups.md` §Resolved re-verify verdicts and act on every returned row per it.
 
-Run once, when a prior review exists:
-
-```bash
-node "${CLAUDE_PLUGIN_ROOT}/skills/_shared/store.mjs" diff --artifact <artifact path> --prior <prior-review.json> --root .
-```
-
-**Re-verify Resolved rows at HEAD (STAYS an AR-skill dispatch).** After `store diff`, dispatch `claim-verifier` over `store.drift.resolved` to confirm each prior finding is genuinely fixed at HEAD — a falsely-claimed fix must not hide a regression. Then read `references/drift-and-follow-ups.md` §Resolved re-verify verdicts and act on every returned row per it.
-
-When `review.cross` is enabled in `.odin/config.json`, the developer asks for a second model, or a cross-model run was attempted (any outcome, including `unavailable`, `broken`, or `changes-required`), read `references/optional-modes.md` §Cross-model drift re-verify before reporting any Resolved row as fixed.
+When the **Cross-model trigger** fires, read `references/optional-modes.md` §Cross-model drift re-verify before reporting any Resolved row as fixed.
 
 ### Step 9: Capture Emergent Methodology Principles
 
@@ -329,12 +285,7 @@ Phases are agent-driven (handed to `design` -> `implement`); size by signals des
 
 7. **Citation-path gate (deterministic, before the flip).** Run `node "${CLAUDE_PLUGIN_ROOT}/skills/_shared/check-citations.mjs" <the artifact path> --root .`. Then read `references/synthesis-and-plan.md` §Citation-path gate and fix every cite it lists before the flip.
 
-7b. **LikeC4 conformance gate (deterministic, before the flip — gated).** Mirrors the citation gate above (a second pre-finalize block). SKIP the whole step when Step 2.7 was gate-skipped (no System Model → no `.c4` model). Otherwise:
-   - Read `references/synthesis-and-plan.md` §LikeC4 conformance gate now; it holds step (a), the end-state model update, and how to act on the gate's exit code.
-   - **(b) Run the standalone conformance gate** over the updated model vs the Step-2 import graph:
-     ```bash
-     node "${CLAUDE_PLUGIN_ROOT}/skills/architectural-review/_helpers/likec4-conformance-gate.mjs" --model <export.json> --graph <depcruise.json> [--target <prefix>] --max-undocumented 0
-     ```
+7b. **LikeC4 conformance gate (deterministic, before the flip, gated).** SKIP when Step 2.7 was gate-skipped (no System Model). Otherwise read `references/synthesis-and-plan.md` §LikeC4 conformance gate now and run its end-state update and standalone conformance gate before finalizing.
 
 8. **Confirm + flip status** via `ask_user_question` ("{N} phases ({F} findings, {Files} files). Approve?"; Approve / Adjust boundaries / Resequence / Other). On approve: rebuild the `phases:` frontmatter array from the `### Phase N — name` headings via Edit (one `{ n, title, depends_on, blast_radius, effort }` per heading, body order), then finalize through the store — never hand-Edit the flip:
 
@@ -346,55 +297,13 @@ Phases are agent-driven (handed to `design` -> `implement`); size by signals des
 
 ### Step 12: Present and Chain
 
-```
-Architectural review written to:
-`.odin/artifacts/architecture-reviews/{filename}.md`
-
-Health:       {health_score} — {file_count} files, median {loc_median} LOC, {outlier_count} outliers
-Slop:         {D} dup · {C} fragmentation · {G} god-file · {A} dead-abstraction · {T} test-theater · {L} leaky-boundary · {Sec} module-security · {M} missing-abstraction · {S} state-flow · {Lc} low-cohesion · {Fe} feature-envy · {Fp} failure-propagation · {Tc} hidden-coupling · {P} persistence
-Synthesis:    {IX} interaction compounds · {clusters_discovered} clusters discovered · {themes} root-caused themes
-Verification: {V} verified · {W} weakened · {F} falsified (dropped) · {VR} resolved · {VU} unverifiable · cross: {A} agreed, {D} disputed (omit cross when off)
-Drift:        Resolved {R} · Regressed {Rg} · Still-open {S} · NEW {N} · Net Δ {+/-Δ}   (or "Baseline review")
-Findings:     {F} reviewed — {A} accepted, {Rj} rejected, {D} deferred, {W} withdrawn
-Plan:         {P} phases across {Files} files
-Model:        {model-dir} — npx likec4 start "{model-dir}" (index = current · end-state · phase views)   (omit when no model emitted)
-
-Fix these first:
-1. {ID} — `file:line` — {headline}
-2. {ID} — `file:line` — {headline}
-3. {ID} — `file:line` — {headline}
-
-The artifact is design-consumable per phase:
-- `/odin:design .odin/artifacts/architecture-reviews/{filename}.md "Phase 1: {phase name}"` writes a feature folder, `.odin/artifacts/features/<slug>/`, with `intent.md` and the first slice file.
-- Then `/odin:implement .odin/artifacts/features/<slug>/slices/<NN>-<id>.md` builds that slice.
-- Repeat per phase.
-- Recurring findings tagged `mechanizable` or classified `Still-open` / `Regressed` can graduate via `/odin:graduate <fp or finding ID>`.
-
-> Tip: run `/clear` before each design invocation — chained skills work best with a clean context window.
-```
+Read `references/synthesis-and-plan.md` §Presentation template now and present the review summary, top 3 fixes, and design/implement/graduate chain verbatim.
 
 ### Step 13: Handle Follow-ups
 
 1. Read `references/drift-and-follow-ups.md` §Follow-ups first; it holds the append-only rule, the narrow re-dispatch and when to re-invoke instead.
 2. **Bump frontmatter** `last_updated` / `last_updated_by`; set `last_updated_note`. A follow-up edits the body of a stamped artifact, so re-stamp after the append: `node "${CLAUDE_PLUGIN_ROOT}/skills/_shared/validate-artifact.mjs" <artifact path> --stamp` — an unstamped follow-up reads as post-finalization tampering to the content-hash pin.
 
-## Guidelines
+## Guidelines And Notes
 
-1. **Quantified:** every severity cites a `metrics.mjs` number or linter ground-truth fact.
-2. **Complementary:** never re-report ground-truth linter violations as your own findings.
-3. **Grounded:** every finding carries `file:line` + a verbatim quote (citation contract).
-4. **Verified:** agent-found slop passes Step 6 `claim-verifier` before human triage; `Falsified` drops.
-5. **Top-down:** walk the facade (Layer 0) first, persistence last.
-6. **Structural:** every checkpoint uses `ask_user_question` with concrete options, never open prose.
-7. **Wise-decision lens:** deletion/dead-abstraction triage always offers a keep option; the developer judges abstraction value.
-
-## Subagent Usage
-
-Parallelize only distinct searches. Wave 1 lenses are context-isolated; Wave 2 lenses run cooperatively with Wave 1 findings and IX compounds; `interaction-sweeper` (5b2, 6.5) receives the full set to undo isolation.
-
-## Important Notes
-
-- **References are load-bearing:** read each `references/*.md` at its pointer step (see the References index after Flow), apply it verbatim (never paraphrase into a dispatch or artifact), and never read a gated reference when its gate did not fire (`likec4-model` requires a System Model; `wave2-lenses` requires a dispatching Wave-2 band; `optional-modes` requires cross-model review configured, requested or attempted; `drift-and-follow-ups` §Drift delta requires a prior review, while §Follow-ups applies to every follow-up), nor the superseded `drift-fingerprints`.
-- **Never edit source files** during the review; the artifact is the product, and `design` / `implement` own code changes.
-- **Portable linter ground truth:** detect scripts from the target manifest and degrade gracefully when absent; never assume repo-specific `npm run` names.
-- **Frontmatter consistency:** use snake_case multi-word keys and preserve `verification`, `drift`, `slop_by_lens` (including `missing_abstraction`, `state_flow`, `temporal_coupling`, `low_cohesion`, `feature_envy`, `failure_propagation`), `interactions`, and `clusters_discovered` verbatim (`artifacts-locator` greps them).
+Read `references/setup-and-model.md` §Review guidelines and notes for the standing review rules, subagent parallelism, and frontmatter keys. References are load-bearing: read each `references/*.md` at its pointer step, apply it verbatim, and never read a gated reference when its gate did not fire (`likec4-model`, `wave2-lenses`, `optional-modes`, `drift-and-follow-ups` §Drift delta) or the superseded `drift-fingerprints`. Never edit source files during the review.

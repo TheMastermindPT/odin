@@ -43,7 +43,7 @@
 	},
 	"skills/architectural-review/references/drift-and-follow-ups.md": {
 		"(preamble)": "06b3bfb527f9891fc6f79f3a3e96e2ac4d711ff50a45e7c37b165be5fa8a92ac",
-		"Drift delta (Step 8)": "db1b4089f4a2aa6e9a5c1522033f06ee61af04c3a668dfddfab6b1d1d22ccd9b",
+		"Drift delta (Step 8)": "19a3916944a8fbc4db4e74c46b4086692f0b6dbc1136ad6447a30ba8d2107bb4",
 		"Resolved re-verify verdicts (Step 8)": "38a4b484cbdf10f04d608dff623231fb32d4d29807f249d70a98a6214a24cf90",
 		"Follow-ups (Step 13)": "49fd30fd46c178dcdfcf0abed9333cc54e5c152dee3483834d97ee31d1b2aa93"
 	},
@@ -71,17 +71,27 @@
 	},
 	"skills/architectural-review/references/setup-and-model.md": {
 		"(preamble)": "2b541f444ff7927fba16910d0a3dc3563971463931cb43543be7ceaf38c8f3ec",
+		"Target selection and context (Step 1)": "bc26cc80828d90608d52b10f749c927f756be63103e8b0e57a23bb7f9845bb99",
 		"Domain glossary (Step 2.5)": "8ebdff721f5b2ed22b5465b1a67f489a2b660bd273e40981c7b68f5ff2634ea2",
 		"System model usage (Step 2.7)": "531fc7f44748a095ec50d5ec8bb2a61f58c473f786832989d5f6b7af0c464c28",
 		"Layer categorization (Step 3)": "720ca71b8f1bba191244c17d2d63a3c499f0b6314ab8c8abb975083575843292",
 		"Layer proposal (Step 3)": "821932ecba69896e06a237f11422d13f4fe83cce7b2599ec84dbd822765dda3b",
-		"DB runtime evidence (Step 3)": "0d58a43f96e7d4ebaf9cd960cdbcf1cc274166ba7b10e0be5e55da7515b37f3e",
-		"Layer rules validation (Step 3)": "58e669235a715f1ea2a995897d2b068721de2db0365288906af9c2a16816bf11",
-		"Skeleton and path discipline (Step 4)": "97546549f2110e094113c793a5f3461f71af9d379150693e3aa35f3aa05a4974"
+		"DB runtime evidence (Step 3)": "282d6c90759b804caabd57d292b0bf61fd05887d4c5f0f364718f2584dfd39a4",
+		"Layer rules validation (Step 3)": "e3ebedd3559fd613a3b6730e5d330283024ed2d14690654a2ade3a0bf6b98529",
+		"Skeleton and path discipline (Step 4)": "5b70f82558b86ec295819d241ad5ff3db0841a0d6a050acc0b1d21643cae3856",
+		"Review guidelines and notes": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+		"Guidelines": "a9f1d598d9d177ebf2769c6eb5964e92bb7e1cd5635ef1597b1b3b19432769f7",
+		"Subagent Usage": "f8ab9213730a366e8b54d0e91754e5cb9091ed03e15175017abd1e1f4fc13b41",
+		"Important Notes": "2bbd75178f2ef75553fa594093b0f75033e3c7fc1bf3b4eb05f32a1100c70508"
+	},
+	"skills/architectural-review/references/slop-map.md": {
+		"(preamble)": "d978e3572d30005813a412be7ba2ecc63aa8f6ac28398650b73925f8b05acfd5",
+		"Context isolation and citation contract (Step 5a)": "76d403bd6aa2b3629dba072b18c0066fc20fd3c346a8849c8b32d89953c0e488"
 	},
 	"skills/architectural-review/references/steering-checkpoint.md": {
 		"(preamble)": "c0a8ce5ee7f808b4da5057150f2fcaf4069edc9707132f558bb74bbb5a8d7152",
-		"Steering bands (Step 5c)": "734dbc8534e10685a41d0a8d0ed46107eda176695981de04fe794147010717d3"
+		"Steering bands (Step 5c)": "734dbc8534e10685a41d0a8d0ed46107eda176695981de04fe794147010717d3",
+		"Warrant inputs (Step 5c)": "d4c5ba757df24cdc971762d73a9acceffd728e7b2c8f802eb7e4b9ed4a958198"
 	},
 	"skills/architectural-review/references/synthesis-and-plan.md": {
 		"(preamble)": "0c60b85332180e71d30925c0494ebb77278af083e0584640a47366dc38b25ab1",
@@ -92,8 +102,9 @@
 		"Methodology principles (Step 9)": "e29a4a18eddf5354aa3a262c71896d9e894f83edd81408d256ebc953b9b3a0ab",
 		"Plan query output (Step 11, item 1)": "f00e1885caf1cd8044a5841e90be087e08f9a6123e136f678f1cf56e0cfb2c60",
 		"Citation-path gate (Step 11, item 7)": "08c24bc2125edc4a03f72e56c4a302d82752a1c8ef59c98ba3ccc81fd47fe5f1",
-		"LikeC4 conformance gate (Step 11, item 7b)": "4f5691f0031d11b3f310f8913c7257adfabf7d1b3695c2ca5de9cde4d6f86cf3",
-		"Finalize gates (Step 11, item 8)": "d652865f6385c92d7f96a04766ec5345f0fafb531cebfaf08d28422df3391de1"
+		"LikeC4 conformance gate (Step 11, item 7b)": "ca3ce438c8c6f24743ef856b1fff13b9c06caf09ded244c139f2f6eadc90a995",
+		"Finalize gates (Step 11, item 8)": "d652865f6385c92d7f96a04766ec5345f0fafb531cebfaf08d28422df3391de1",
+		"Presentation template (Step 12)": "b062acb6dea2403e27f64634fda1d2f8d4e23f515485b37e0dd1d163c019ffc9"
 	},
 	"skills/architectural-review/references/triage-and-store.md": {
 		"(preamble)": "681be26bd44313eea6174b124db732cf439b7d436799dfcbebd4d089c0c11322",
