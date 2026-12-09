@@ -86,6 +86,8 @@ export const zooRepo = (
 	git("config", "user.email", "zoo@example.invalid");
 	git("config", "user.name", "zoo");
 	git("config", "core.autocrlf", String(autocrlf));
+	git("config", "gc.auto", "0");
+	git("config", "maintenance.auto", "false");
 	if (longpaths) git("config", "core.longpaths", "true");
 	return repoHandles(dir);
 };
