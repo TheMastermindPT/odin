@@ -20,6 +20,8 @@ export function initRepo(dir, { unborn = false } = {}) {
 	git(dir, "init", "-q", "-b", "main");
 	git(dir, "config", "user.email", "fixture@example.invalid");
 	git(dir, "config", "user.name", "fixture");
+	git(dir, "config", "gc.auto", "0");
+	git(dir, "config", "maintenance.auto", "false");
 	if (!unborn) {
 		writeFileSync(join(dir, "f.txt"), "x");
 		git(dir, "add", "f.txt");
