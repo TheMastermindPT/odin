@@ -41,8 +41,11 @@ const run = (...args) =>
 	});
 
 describe("the committed section-hash fixture", () => {
-	it("covers the 19 hashed files across _shared and all three skills", () => {
-		expect(HASHED_FILES).toHaveLength(19);
+	it("covers the 20 hashed files across _shared and all three split skills", () => {
+		expect(HASHED_FILES).toHaveLength(20);
+		expect(HASHED_FILES).toContain(
+			"skills/architectural-review/references/slop-map.md",
+		);
 		for (const group of [
 			"_shared",
 			"architectural-review",

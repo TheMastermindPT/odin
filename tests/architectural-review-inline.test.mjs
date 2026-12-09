@@ -78,47 +78,42 @@ describe("architectural-review keeps its must-stay-inline anchors in SKILL.md", 
 	});
 
 	it.each([
-		// Step 5a context isolation and the citation contract
-		"**Context isolation (load-bearing):** each lens agent receives EXACTLY the Slop Map + its specific file list.",
-		"Citation contract: every `file:line` MUST carry the verbatim line in backticks; omit any finding you cannot quote.",
-		"Paths are **repo-relative from the repository root**",
-		"Quotes are **character-exact**",
-		"Include these rules verbatim in every lens dispatch.",
+		// Step 5a load-bearing pointer (moved verbatim to references/slop-map.md)
+		"**Context isolation & citation contract (load-bearing):** apply `references/slop-map.md` §Context isolation and citation contract verbatim in every lens dispatch.",
 		// Step 2.2 consent (W4-T2 C3 pass 1, Tech Lead wording)
 		"without running or installing anything**. External tools (such as `depcruise`, `knip` via `npx`, and `jscpd`) run only with developer consent. Then Read",
+		// Step 2.3 deterministic prior lookup (Speedup 2)
+		'Non-zero exit means corrupt frontmatter or unreadable review files (broken, never "no prior").',
 		// Step 2.7 gate, Step 3 checkpoint, Step 4 template read and write rule
 		"**Gate:** SKIP for a single-file target, or when `---co-change-groups---` is empty",
 		"3. **Layer-split checkpoint.** Use `ask_user_question`:",
 		"1. **Read the template** at `${CLAUDE_PLUGIN_ROOT}/skills/architectural-review/templates/architecture-review.md` FULLY.",
-		"4. **All subsequent writes use the Edit tool**",
-		"5. **Path discipline at write time (applies to EVERY section, every step).** Any `file:line` cite written into the artifact",
+		"4. **Edit-only updates & path discipline:** follow `references/setup-and-model.md` §Skeleton and path discipline for Edit-only updates (never hand-Edit inside store sentinels) and repo-relative `file:line` paths everywhere.",
 		// Step 4.5 gate and its non-blocking rule
 		"**Gate:** SKIP when Step 2.7 was gate-skipped (no System Model)",
 		"Emission is **additive and non-blocking**",
-		// Step 5c: the one-line band summary (W4-T2 C3 pass 2); the bands moved
+		// Step 5b/5c deterministic warrant and one-line band summary
+		"use its `wave1Run` / `wave1Skip` arrays to dispatch only live Wave-1 lenses (G, Lc, D) in a single multi-Agent message (never hand-count metric blocks).",
 		"In short: `skip` skips Wave 2, the verify gate and the full sweeper and goes straight to Step 7, `selective` runs Step 5d on exactly `selectiveWave2`, and `full` is the only band that asks the developer.",
-		"returns one JSON line: `band` (`skip` / `selective` / `full`)",
+		"emits `wave1Run`/`wave1Skip` alongside Wave-2 `band` and `selectiveWave2`",
 		// the mandatory verifier and sweeper
 		"Dispatch ONE `claim-verifier`:",
 		"**Gate:** SKIP only when fewer than 4 verified findings survived Step 6 OR they span fewer than 2 files — interactions need surface area. Otherwise dispatch ONE `interaction-sweeper`:",
 		// Step 7.5 persistence rule
 		"Persist through the findings store the instant an outcome is chosen — never hand-Edit inside the sentinel regions.",
 		"Then persist (heredoc keeps quotes/backticks intact):",
-		// Step 8 gate, run and resolved re-verify
+		// Step 8 gate, diff and resolved re-verify
 		"If Step 2 found no prior review: omit the Drift Delta section",
-		"Run once, when a prior review exists:",
-		"**Re-verify Resolved rows at HEAD (STAYS an AR-skill dispatch).** After `store diff`, dispatch `claim-verifier` over `store.drift.resolved`",
+		"dispatch `claim-verifier` over `store.drift.resolved`",
 		// Step 9 checkpoint
 		'Ask via `ask_user_question`: "Across {F} findings, did a methodology principle emerge worth naming?"',
 		// Step 11 closing gates
 		"7. **Citation-path gate (deterministic, before the flip).**",
-		"7b. **LikeC4 conformance gate (deterministic, before the flip — gated).**",
-		"SKIP the whole step when Step 2.7 was gate-skipped",
+		"7b. **LikeC4 conformance gate (deterministic, before the flip, gated).**",
+		"SKIP when Step 2.7 was gate-skipped (no System Model).",
 		"8. **Confirm + flip status** via `ask_user_question`",
-		// Step 12 presentation and chain
-		"Architectural review written to:",
-		"Fix these first:",
-		"The artifact is design-consumable per phase:",
+		// Step 12 presentation pointer
+		"Read `references/synthesis-and-plan.md` §Presentation template now and present the review summary, top 3 fixes, and design/implement/graduate chain verbatim.",
 		// Step 13 re-stamp
 		"2. **Bump frontmatter** `last_updated` / `last_updated_by`",
 	])("holds %s", (anchor) => {
@@ -142,7 +137,7 @@ describe("architectural-review's pinned helper snippets stay fenced", () => {
 	);
 
 	it("finds every architectural-review row", () => {
-		expect(ROWS.length).toBe(18);
+		expect(ROWS.length).toBe(19);
 	});
 
 	it.each(
@@ -283,6 +278,50 @@ describe("architectural-review's moved rules live in their reference, unweakened
 			"Skip silently when either side lacks a model.",
 		],
 		["references/drift-and-follow-ups.md", "1. **Append, never rewrite.**"],
+		// Block 4 PR-A: re-homed inline pins from SKILL.md, unweakened in their references
+		[
+			"references/slop-map.md",
+			"**Context isolation (load-bearing):** each lens agent receives EXACTLY the Slop Map + its specific file list.",
+		],
+		[
+			"references/slop-map.md",
+			"Citation contract: every `file:line` MUST carry the verbatim line in backticks; omit any finding you cannot quote.",
+		],
+		[
+			"references/slop-map.md",
+			"Paths are **repo-relative from the repository root**",
+		],
+		["references/slop-map.md", "Quotes are **character-exact**"],
+		[
+			"references/slop-map.md",
+			"Include these rules verbatim in every lens dispatch.",
+		],
+		[
+			"references/setup-and-model.md",
+			"4. **All subsequent writes use the Edit tool**",
+		],
+		[
+			"references/setup-and-model.md",
+			"5. **Path discipline at write time (applies to EVERY section, every step).** Any `file:line` cite written into the artifact",
+		],
+		[
+			"references/steering-checkpoint.md",
+			"returns one JSON line: `band` (`skip` / `selective` / `full`)",
+		],
+		[
+			"references/drift-and-follow-ups.md",
+			"Run once, when a prior review exists:",
+		],
+		[
+			"references/drift-and-follow-ups.md",
+			"**Re-verify Resolved rows at HEAD (STAYS an AR-skill dispatch).** After `store diff`, dispatch `claim-verifier` over `store.drift.resolved`",
+		],
+		["references/synthesis-and-plan.md", "Architectural review written to:"],
+		["references/synthesis-and-plan.md", "Fix these first:"],
+		[
+			"references/synthesis-and-plan.md",
+			"The artifact is design-consumable per phase:",
+		],
 	])("%s holds %s", (rel, text) => {
 		expect(skillFile("architectural-review", rel)).toContain(text);
 	});

@@ -8,10 +8,10 @@
 	},
 	{
 		"skill": "architectural-review",
-		"skill_md_bytes": 33535,
-		"references_bytes": 152872,
-		"total_bytes": 186407,
-		"est_tokens": 46602
+		"skill_md_bytes": 23920,
+		"references_bytes": 164399,
+		"total_bytes": 188319,
+		"est_tokens": 47080
 	},
 	{
 		"skill": "changelog",
@@ -43,10 +43,10 @@
 	},
 	{
 		"skill": "design",
-		"skill_md_bytes": 15283,
+		"skill_md_bytes": 15401,
 		"references_bytes": 0,
-		"total_bytes": 15283,
-		"est_tokens": 3821
+		"total_bytes": 15401,
+		"est_tokens": 3851
 	},
 	{
 		"skill": "diagnose",

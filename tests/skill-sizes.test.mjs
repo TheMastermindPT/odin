@@ -76,15 +76,14 @@ describe("the committed baseline", () => {
 	});
 });
 
-// W4-T2 C4: research and discover are held to the 24 KB limit itself, and
-// architectural-review to its ratcheted baseline.
+// W4-T2 C4 + Block 4 PR-A: research, discover, and architectural-review are all
+// held strictly to the 24 KB limit itself (KNOWN_OVER_LIMIT is empty).
 describe("the W4-T2 limits", () => {
 	const current = skillSizes(ROOT);
-	const baseline = () => JSON.parse(readFileSync(BASELINE, "utf-8"));
 	const sizeOf = (rows, skill) =>
 		rows.find((r) => r.skill === skill).skill_md_bytes;
 
-	it.each(["research", "discover"])(
+	it.each(["research", "discover", "architectural-review"])(
 		"enforces %s at or under 24,576 B",
 		(skill) => {
 			expect(SKILL_MD_LIMIT).toBe(24576);
@@ -97,24 +96,6 @@ describe("the W4-T2 limits", () => {
 			expect(failures[0]).toContain(`${skill}:`);
 		},
 	);
-
-	it("holds architectural-review to its ratcheted baseline", () => {
-		const base = sizeOf(baseline(), "architectural-review");
-		// Ratcheted to the size W4-T2 C3 landed, far below the 86,118 B it started at.
-		// A later trim may land under it before the next re-baseline.
-		expect(sizeOf(current, "architectural-review")).toBeLessThanOrEqual(base);
-		expect(base).toBeLessThan(34 * 1024);
-		const grown = current.map((r) =>
-			r.skill === "architectural-review"
-				? row(r.skill, Math.floor(base * 1.05) + 1, r.references_bytes)
-				: r,
-		);
-		const { failures, over_limit } = compareSizes(grown, baseline());
-		expect(failures).toHaveLength(1);
-		expect(failures[0]).toContain("architectural-review:");
-		expect(failures[0]).toContain(REBASELINE);
-		expect(over_limit).toEqual(["architectural-review"]);
-	});
 });
 
 describe("skillSizes", () => {
@@ -150,14 +131,10 @@ describe("compareSizes", () => {
 		expect(failures[0]).toContain(REBASELINE);
 	});
 
-	it("reports a known skill over 24 KB, and fails a new one", () => {
-		const known = KNOWN_OVER_LIMIT[0];
+	it("fails any skill over 24 KB and passes at the exact limit", () => {
 		const big = limit + 1;
-		const report = compareSizes(
-			[row(known, big), row("fresh", big)],
-			[row(known, big), row("fresh", big)],
-		);
-		expect(report.over_limit).toEqual([known, "fresh"]);
+		const report = compareSizes([row("fresh", big)], [row("fresh", big)]);
+		expect(report.over_limit).toEqual(["fresh"]);
 		expect(report.failures).toHaveLength(1);
 		expect(report.failures[0]).toContain("fresh:");
 		expect(compareSizes([row("fresh", limit)], [row("fresh", limit)])).toEqual({
@@ -166,13 +143,11 @@ describe("compareSizes", () => {
 		});
 	});
 
-	it("knows the one over-limit skill of today", () => {
+	it("has no known over-limit skills left", () => {
 		expect(SKILL_MD_LIMIT).toBe(24 * 1024);
-		// W4-T1 A: deep-review was split under the limit and left the list.
-		// W4-T2: research and discover left the list too. architectural-review's
-		// final cut below 24 KB follows data-driven lens pruning informed by the
-		// AR-1 yield data.
-		expect([...KNOWN_OVER_LIMIT]).toEqual(["architectural-review"]);
+		// Every skill (deep-review, research, discover, architectural-review)
+		// is now enforced at or under the 24 KB SKILL.md limit.
+		expect([...KNOWN_OVER_LIMIT]).toEqual([]);
 	});
 });
 

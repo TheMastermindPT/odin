@@ -46,9 +46,42 @@ Format captured principles into the Methodology Principles section (M{N} — nam
 ## LikeC4 conformance gate (Step 11, item 7b)
 
    - **(a) Update the declared model to the END STATE** (deliverable): the polish plan changes the target architecture, so add/rename the elements + relationships the plan introduces and drop what it removes, then re-export (`npx likec4 export json`) — this makes the model a living contract, not a snapshot.
+   - **(b) Run the standalone conformance gate** over the updated model vs the Step-2 import graph:
+     ```bash
+     node "${CLAUDE_PLUGIN_ROOT}/skills/architectural-review/_helpers/likec4-conformance-gate.mjs" --model <export.json> --graph <depcruise.json> [--target <prefix>] --max-undocumented 0
+     ```
 
      Exit 1 (undocumented edges exceed the threshold) BLOCKS the finalize: either document each undocumented edge as a declared relationship or record it as an accepted finding, then re-run. Exit 0 (pass) OR degraded (model/graph unavailable — additive/non-blocking) proceeds to `store finalize`. The gate stays a SEPARATE script (locked decision): the shared store never imports LikeC4 — conformance composes at the SKILL.md level exactly where check-citations sits.
 
 ## Finalize gates (Step 11, item 8)
 
    `store finalize` gates (every finding triaged; the verdict is a real enum value, never `pending`; no evidence citation went ambiguous since insert; the rebuilt `phases:` frontmatter n-set matches the body's `### Phase N —` headings and every entry carries `n` + `title` — a wrong hand-rebuild is refused, not shipped), writes `health_score:`, flips `status: ready` in both the artifact and review.json, and stamps `content_hash:` as the LAST frontmatter field — AR artifacts now carry the same staleness pin research/design stamp at their flips. Non-zero exit names the failed gate; resolve and re-run.
+
+## Presentation template (Step 12)
+
+```
+Architectural review written to:
+`.odin/artifacts/architecture-reviews/{filename}.md`
+
+Health:       {health_score} — {file_count} files, median {loc_median} LOC, {outlier_count} outliers
+Slop:         {D} dup · {C} fragmentation · {G} god-file · {A} dead-abstraction · {T} test-theater · {L} leaky-boundary · {Sec} module-security · {M} missing-abstraction · {S} state-flow · {Lc} low-cohesion · {Fe} feature-envy · {Fp} failure-propagation · {Tc} hidden-coupling · {P} persistence
+Synthesis:    {IX} interaction compounds · {clusters_discovered} clusters discovered · {themes} root-caused themes
+Verification: {V} verified · {W} weakened · {F} falsified (dropped) · {VR} resolved · {VU} unverifiable · cross: {A} agreed, {D} disputed (omit cross when off)
+Drift:        Resolved {R} · Regressed {Rg} · Still-open {S} · NEW {N} · Net Δ {+/-Δ}   (or "Baseline review")
+Findings:     {F} reviewed — {A} accepted, {Rj} rejected, {D} deferred, {W} withdrawn
+Plan:         {P} phases across {Files} files
+Model:        {model-dir} — npx likec4 start "{model-dir}" (index = current · end-state · phase views)   (omit when no model emitted)
+
+Fix these first:
+1. {ID} — `file:line` — {headline}
+2. {ID} — `file:line` — {headline}
+3. {ID} — `file:line` — {headline}
+
+The artifact is design-consumable per phase:
+- `/odin:design .odin/artifacts/architecture-reviews/{filename}.md "Phase 1: {phase name}"` writes a feature folder, `.odin/artifacts/features/<slug>/`, with `intent.md` and the first slice file.
+- Then `/odin:implement .odin/artifacts/features/<slug>/slices/<NN>-<id>.md` builds that slice.
+- Repeat per phase.
+- Recurring findings tagged `mechanizable` or classified `Still-open` / `Regressed` can graduate via `/odin:graduate <fp or finding ID>`.
+
+> Tip: run `/clear` before each design invocation — chained skills work best with a clean context window.
+```

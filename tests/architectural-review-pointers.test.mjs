@@ -24,8 +24,9 @@ const POINTERS = skillCorpus("architectural-review", {
 }).flatMap(pointersIn);
 const resolves = (pointer) => resolvesIn("architectural-review", pointer);
 
-const CROSS_TRIGGER =
-	"When `review.cross` is enabled in `.odin/config.json`, the developer asks for a second model, or a cross-model run was attempted (any outcome, including `unavailable`, `broken`, or `changes-required`), read `references/optional-modes.md`";
+const CROSS_DEF =
+	"**Cross-model trigger:** whenever `review.cross` is enabled in `.odin/config.json`, the developer asks for a second model, or a cross-model run was attempted (any outcome, including `unavailable`, `broken`, or `changes-required`), follow the `references/optional-modes.md` pointer at Steps 6, 6.5, 7.4, 7.5, and 8.";
+const CROSS_TRIGGER = "When the **Cross-model trigger** fires";
 
 describe("architectural-review pointer integrity (W4-T2 C3)", () => {
 	it("finds the pointers it is meant to check", () => {
@@ -45,30 +46,31 @@ describe("architectural-review pointer integrity (W4-T2 C3)", () => {
 
 	it.each([
 		["Read", "core-prompts.md", "Entity-mapper prompt"],
-		["Before dispatching, read", "core-prompts.md", "Wave-1 lens prompts"],
 		["Read", "core-prompts.md", "Wave-1 sweeper prompt"],
 		["Read", "core-prompts.md", "Claim-verifier prompt"],
 		["Read", "core-prompts.md", "Interaction-sweeper prompt"],
-		["Read", "triage-and-store.md", "Merge into the layer"],
+		["Apply", "triage-and-store.md", "Merge into the layer"],
 		[
-			"Before the first triage call, read",
+			"Before the first triage call, apply",
 			"triage-and-store.md",
 			"Triage options",
 		],
 		[
-			"Before the first `store add`, read",
+			"Before the first `store add`, apply",
 			"triage-and-store.md",
 			"Finding JSON",
 		],
-		["After each `store add`, read", "triage-and-store.md", "Verify verdicts"],
+		["After each `store add`, apply", "triage-and-store.md", "Verify verdicts"],
 		[
-			"To fix a persisted finding's text or evidence, read",
+			"To fix a persisted finding's text or evidence, apply",
 			"triage-and-store.md",
 			"Content-field patches",
 		],
 		["Then read", "synthesis-and-plan.md", "Cluster discovery"],
 		["Read", "synthesis-and-plan.md", "Root-caused themes"],
 		["Then read", "synthesis-and-plan.md", "Polish plan"],
+		["Read", "synthesis-and-plan.md", "Presentation template"],
+		["Read", "setup-and-model.md", "Review guidelines and notes"],
 	])("front-loads %s, pointing at %s §%s", (trigger, file, section) => {
 		const line = SKILL.split(/\r?\n/).find((l) =>
 			pointerTo(file, section).test(l),
@@ -85,9 +87,19 @@ describe("architectural-review pointer integrity (W4-T2 C3)", () => {
 		expect(hit.every(resolves)).toBe(true);
 	});
 
-	// W4-T2 C3 pass 2: these pointers open a sentence mid-line (after a kept
-	// part of a split line, or a list marker); the sentence starts with its trigger.
+	// W4-T2 C3 pass 2 + Block 4 PR-A: these pointers open a sentence mid-line
+	// (after a kept part of a split line, or a list marker); the sentence starts with its trigger.
 	it.each([
+		[
+			"1. **Argument is empty:** read",
+			"setup-and-model.md",
+			"Target selection and context",
+		],
+		[
+			"3. **Capture target context:** read",
+			"setup-and-model.md",
+			"Target selection and context",
+		],
 		["Then read", "setup-and-model.md", "Domain glossary"],
 		[
 			"After the `entity-mapper` returns, read",
@@ -100,25 +112,38 @@ describe("architectural-review pointer integrity (W4-T2 C3)", () => {
 			"setup-and-model.md",
 			"Layer proposal",
 		],
-		["When psql succeeds, read", "setup-and-model.md", "DB runtime evidence"],
-		["Then read", "setup-and-model.md", "Layer rules validation"],
+		[
+			"when `.odin/config.json` sets `architecture.postgres_stats_env`, read",
+			"setup-and-model.md",
+			"DB runtime evidence",
+		],
+		[
+			"4. **Turn the approved layers into an executable check (`layer-rules.mjs`):** read",
+			"setup-and-model.md",
+			"Layer rules validation",
+		],
 		["2. Read", "setup-and-model.md", "Skeleton and path discipline"],
 		[
 			"follow it exactly: start with",
 			"likec4-model.md",
 			"Current-state emission",
 		],
+		[
+			"**Context isolation & citation contract (load-bearing):** apply",
+			"slop-map.md",
+			"Context isolation and citation contract",
+		],
+		["Before dispatching, read", "core-prompts.md", "Wave-1 lens prompts"],
 		["Read", "steering-checkpoint.md", "Steering bands"],
 		["Then apply", "wave2-lenses.md", "Dispatch and collection"],
-		["Then read", "triage-and-store.md", "Applying Step-6 verdicts"],
 		["Then read", "synthesis-and-plan.md", "Interaction compound provenance"],
-		["Read", "triage-and-store.md", "Reading a layer"],
+		["Apply", "triage-and-store.md", "Reading a layer"],
 		[
-			"Before the first `store add`, also read",
+			"Before the first `store add`, also apply",
 			"triage-and-store.md",
 			"Insert checks and rejections",
 		],
-		["Read", "triage-and-store.md", "Tally"],
+		["Apply", "triage-and-store.md", "Tally"],
 		["Otherwise read", "drift-and-follow-ups.md", "Drift delta"],
 		["Then read", "drift-and-follow-ups.md", "Resolved re-verify verdicts"],
 		[
@@ -128,7 +153,7 @@ describe("architectural-review pointer integrity (W4-T2 C3)", () => {
 		],
 		["Read", "synthesis-and-plan.md", "Plan query output"],
 		["Then read", "synthesis-and-plan.md", "Citation-path gate"],
-		["- Read", "synthesis-and-plan.md", "LikeC4 conformance gate"],
+		["Otherwise read", "synthesis-and-plan.md", "LikeC4 conformance gate"],
 		["Then read", "synthesis-and-plan.md", "Finalize gates"],
 		["1. Read", "drift-and-follow-ups.md", "Follow-ups"],
 	])(
@@ -149,17 +174,34 @@ describe("architectural-review pointer integrity (W4-T2 C3)", () => {
 		},
 	);
 
+	// Speedup 1: Step 6 loads triage-and-store.md once unconditionally and applies §Applying Step-6 verdicts.
+	it("Step 6 loads triage-and-store.md once and applies §Applying Step-6 verdicts", () => {
+		const line =
+			"Read `references/triage-and-store.md` once in full now (hold all sections through Step 7; re-read only if lost after compaction) and apply §Applying Step-6 verdicts.";
+		expect(SKILL.split(/\r?\n/).filter((l) => l === line)).toHaveLength(1);
+		const hit = POINTERS.filter(
+			(p) =>
+				p.from === "SKILL.md" &&
+				p.file === "triage-and-store.md" &&
+				p.section?.startsWith("Applying Step-6 verdicts"),
+		);
+		expect(hit).toHaveLength(1);
+		expect(resolves(hit[0])).toBe(true);
+	});
+
 	// Mandatory behaviour moved in pass 2 sits behind pointers with no condition
-	// of their own: the band wording, the Step-6 verdicts, IX provenance, the
-	// tally and the pre-finalize gates. "also when" only widens a pointer.
+	// of their own: the band wording, IX provenance, the tally and the
+	// pre-finalize gates. "also when" only widens a pointer.
 	it.each([
+		["core-prompts.md", "Wave-1 lens prompts"],
 		["steering-checkpoint.md", "Steering bands"],
-		["triage-and-store.md", "Applying Step-6 verdicts"],
+		["slop-map.md", "Context isolation and citation contract"],
 		["synthesis-and-plan.md", "Interaction compound provenance"],
 		["triage-and-store.md", "Tally"],
 		["synthesis-and-plan.md", "Citation-path gate"],
 		["synthesis-and-plan.md", "LikeC4 conformance gate"],
 		["synthesis-and-plan.md", "Finalize gates"],
+		["synthesis-and-plan.md", "Presentation template"],
 	])("the pointer to %s §%s is unconditional", (file, section) => {
 		const line = SKILL.split(/\r?\n/).find((l) =>
 			pointerTo(file, section).test(l),
@@ -172,6 +214,10 @@ describe("architectural-review pointer integrity (W4-T2 C3)", () => {
 		expect(sentence).not.toMatch(/\b(?:if|only|unless)\b|(?<!also )\bwhen\b/i);
 	});
 
+	it("defines the widened Cross-model trigger once in SKILL.md (X3)", () => {
+		expect(SKILL.split(/\r?\n/).filter((l) => l === CROSS_DEF)).toHaveLength(1);
+	});
+
 	it.each([
 		"Cross-model verify",
 		"Cross-model sweep",
@@ -179,7 +225,7 @@ describe("architectural-review pointer integrity (W4-T2 C3)", () => {
 		"Cross-verify provenance",
 		"Cross-model drift re-verify",
 	])(
-		"the cross-model pointer to §%s fires on configured, requested or attempted",
+		"the cross-model pointer to §%s fires on the shared Cross-model trigger",
 		(section) => {
 			const lines = SKILL.split(/\r?\n/).filter((l) =>
 				pointerTo("optional-modes.md", section).test(l),
@@ -189,18 +235,18 @@ describe("architectural-review pointer integrity (W4-T2 C3)", () => {
 		},
 	);
 
-	// W4-T2 round 1 P1 (Tech Lead wording): Steps 6 and 6.5 read their cross
+	// W4-T2 round 1 P1 + Block 4 PR-A X3: Steps 6 and 6.5 read their cross
 	// section now, to offer the pass, never at a moment that may not come.
 	it.each([
-		`${CROSS_TRIGGER} §Cross-model verify now to offer the pass and handle its outcome.`,
-		`${CROSS_TRIGGER} §Cross-model sweep now (unless Step 6.5 gate-skipped) to offer the pass and handle its outcome.`,
+		`${CROSS_TRIGGER}, read \`references/optional-modes.md\` §Cross-model verify now to offer the pass and handle its outcome.`,
+		`${CROSS_TRIGGER} (unless Step 6.5 gate-skipped), read \`references/optional-modes.md\` §Cross-model sweep now to offer the pass and handle its outcome.`,
 	])("P1: SKILL.md holds the whole line %s", (line) => {
 		expect(SKILL.split(/\r?\n/).filter((l) => l === line)).toHaveLength(1);
 		expect(SKILL).not.toContain("before merging any cross verdict");
 		expect(SKILL).not.toContain("before any cross compound joins the report");
 	});
 
-	it("every optional-modes pointer in SKILL.md uses the widened trigger", () => {
+	it("every optional-modes pointer in SKILL.md uses the shared Cross-model trigger", () => {
 		const lines = SKILL.split(/\r?\n/).filter((l) =>
 			l.includes("`references/optional-modes.md` §"),
 		);

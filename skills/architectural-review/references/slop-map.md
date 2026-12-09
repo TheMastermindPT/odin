@@ -25,3 +25,7 @@ CodeScene (CS-): {file — score — smell} | omitted when MCP unavailable
 Standing decisions: {key — scope — rule, one per accepted `.odin/decisions/` entry from Step 2.4 — do NOT raise what a rule rules out for its scope} | omitted when none accepted
 Domain glossary: {built ({kept_lines} lines[, truncated: {truncated}]) | empty | none | broken ({summary}) — from Step 2.5 `odin glossary`; glossary text is passed to entity-mapper and the C lens only}
 ```
+
+## Context isolation and citation contract (Step 5a)
+
+**Context isolation (load-bearing):** each lens agent receives EXACTLY the Slop Map + its specific file list. Do NOT paste raw agent dumps or another lens's output into a lens prompt. Citation contract: every `file:line` MUST carry the verbatim line in backticks; omit any finding you cannot quote. Paths are **repo-relative from the repository root** (`lib/generation/adaptive-context/validation.ts:311`), never bare basenames (`validation.ts:311`) or target-relative fragments — real codebases have many files named `service.ts`/`types.ts`, so a shorthand cite cannot be grepped to one location and the verify gate treats it as broken. Quotes are **character-exact**: never paraphrase, never normalize punctuation (a dropped apostrophe makes the quote un-greppable); when a line is too long, truncate with a trailing `...` so downstream matchers know it is a prefix. Include these rules verbatim in every lens dispatch.

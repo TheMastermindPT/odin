@@ -29,20 +29,25 @@
  *   cat metrics.txt | node warrant.mjs --semantic=semantic.txt --knip-dead=4 --pre10
  *
  * Flags:
- *   --files=N          file count of the target (else read from metrics `file_count:` header)
- *   --knip-dead=N      knip's dead export+type count for the target (A is knip-primary when given)
- *   --semantic=PATH    semantic.mjs output file (supersedes regex seeds for C/S/Fe where present)
- *   --owner-none=N     count of System-Model entities with `owner: NONE` (the S lens's second seed)
- *   --coverage-gaps=N  count of coverage-gap regions (T signal), optional
- *   --pre10            treat as a pre-1.0 review (forces the full band)
+ *   --files=N              file count of the target (else read from metrics `file_count:` header)
+ *   --target=PREFIX        target path prefix for --knip filtering (else metrics `target:` header)
+ *   --knip=PATH            knip `--reporter json` output file (counts dead exports+types under target)
+ *   --knip-dead=N          knip's dead export+type count (overrides --knip when given)
+ *   --dup-families=PATH    dup-families.mjs output file (adds `dup-families` rows for Wave-1 D)
+ *   --semantic=PATH        semantic.mjs output file (supersedes regex seeds for C/S/Fe where present)
+ *   --owner-none=N         count of System-Model entities with `owner: NONE` (the S lens's second seed)
+ *   --coverage-gaps=N      count of coverage-gap regions (T signal), optional
+ *   --pre10                treat as a pre-1.0 review (forces the full band)
  *
  * Output (one JSON line): { fileCount, lenses, liveLenses, liveCount, unmeasured,
+ *                           semantic, knip, knipDead, wave1Run, wave1Skip,
  *                           band, prompt, selectiveWave2, reason }
  */
 
 import { readFileSync } from "node:fs";
 import { parseInto } from "./bounded-output.mjs";
 
+const WAVE1 = ["G", "Lc", "D"];
 // The canonical Wave-2 lens set — the SINGLE source of truth (dogfooding C). Exactly one
 // prompt per entry lives in references/wave2-lenses.md; SKILL.md's Wave-2 prose derives
 // from this list. Sec/P existed in the reference and the dispatch table but were never
@@ -64,7 +69,67 @@ for (const a of process.argv.slice(2)) {
 	if (m) flags[m[1]] = m[2] ?? true;
 }
 const pre10 = flags.pre10 === true || flags.pre10 === "true";
-const knipDead = flags["knip-dead"] != null ? Number(flags["knip-dead"]) : null;
+
+function normalizePrefix(raw) {
+	const posix = String(raw ?? "")
+		.trim()
+		.replaceAll("\\", "/");
+	const stripped = posix.replace(/^(?:\.\/)+/, "").replace(/\/+$/, "");
+	return stripped === "" || stripped === "." ? "" : stripped;
+}
+
+function underTarget(filePath, targetPrefix) {
+	if (!targetPrefix) return true;
+	const norm = normalizePrefix(filePath);
+	return norm === targetPrefix || norm.startsWith(`${targetPrefix}/`);
+}
+
+function resolveKnip(cliFlags, targetPrefix) {
+	if (cliFlags["knip-dead"] != null) {
+		return { knip: "ran", knipDead: Number(cliFlags["knip-dead"]) };
+	}
+	if (!cliFlags.knip) {
+		return { knip: "not-run", knipDead: null };
+	}
+	let raw;
+	try {
+		raw = readFileSync(cliFlags.knip, "utf8");
+	} catch (e) {
+		process.stderr.write(
+			`warrant: cannot read --knip file ${cliFlags.knip} (${e?.code ?? e?.message ?? e}): falling back to export-usage\n`,
+		);
+		return { knip: "unreadable", knipDead: null };
+	}
+	let parsed;
+	try {
+		parsed = JSON.parse(raw);
+	} catch (e) {
+		process.stderr.write(
+			`warrant: invalid --knip JSON in ${cliFlags.knip} (${e?.message ?? e}): falling back to export-usage\n`,
+		);
+		return { knip: "invalid", knipDead: null };
+	}
+	if (
+		!parsed ||
+		typeof parsed !== "object" ||
+		Array.isArray(parsed) ||
+		!Array.isArray(parsed.issues)
+	) {
+		process.stderr.write(
+			`warrant: invalid --knip JSON in ${cliFlags.knip} (expected object with issues array): falling back to export-usage\n`,
+		);
+		return { knip: "invalid", knipDead: null };
+	}
+	let count = 0;
+	for (const issue of parsed.issues) {
+		if (typeof issue?.file !== "string") continue;
+		if (!underTarget(issue.file, targetPrefix)) continue;
+		count +=
+			(Array.isArray(issue.exports) ? issue.exports.length : 0) +
+			(Array.isArray(issue.types) ? issue.types.length : 0);
+	}
+	return { knip: "ran", knipDead: count };
+}
 
 function readStdin() {
 	try {
@@ -78,6 +143,15 @@ const blocks = {};
 const headers = {};
 let semanticReadable = false;
 parseInto(readStdin(), blocks, headers);
+if (flags["dup-families"]) {
+	try {
+		parseInto(readFileSync(flags["dup-families"], "utf8"), blocks, {});
+	} catch (e) {
+		process.stderr.write(
+			`warrant: cannot read --dup-families file ${flags["dup-families"]} (${e?.code ?? e?.message ?? e}): proceeding on metrics blocks alone\n`,
+		);
+	}
+}
 if (flags.semantic) {
 	// An unreadable --semantic file degrades to "semantic didn't run" (regex
 	// fallbacks stay live) with a visible diagnostic — never an uncaught throw
@@ -91,6 +165,11 @@ if (flags.semantic) {
 		);
 	}
 }
+
+const targetPrefix = normalizePrefix(
+	flags.target != null ? flags.target : headers.target,
+);
+const { knip, knipDead } = resolveKnip(flags, targetPrefix);
 
 const rows = (label) => blocks[label] ?? [];
 const present = (label) => label in blocks; // header seen (even if the block is empty)
@@ -283,6 +362,14 @@ const selectiveWave2 =
 			? WAVE2.filter((l) => l !== "P" || lenses.P === true)
 			: [...liveLenses.filter((l) => CROSS_CUTTING.includes(l)), ...ALWAYS_ON];
 
+const wave1Live = {
+	G: rows("godfile-candidates").length >= 1,
+	Lc: rows("low-cohesion").length >= 1,
+	D: rows("dup-candidates").length >= 1 || rows("dup-families").length >= 1,
+};
+const wave1Run = WAVE1.filter((l) => wave1Live[l]);
+const wave1Skip = WAVE1.filter((l) => !wave1Live[l]);
+
 process.stdout.write(
 	`${JSON.stringify({
 		fileCount,
@@ -291,6 +378,10 @@ process.stdout.write(
 		liveCount,
 		unmeasured,
 		semantic: semanticOutcome(),
+		knip,
+		knipDead,
+		wave1Run,
+		wave1Skip,
 		band,
 		prompt: band === "full", // auto-run skip/selective; ask only before the expensive full sweep
 		selectiveWave2,

@@ -52,6 +52,30 @@ const LISTED = {
 			"a principle is recorded only when the developer captures one",
 		],
 		[
+			"`references/triage-and-store.md` once in full now",
+			1,
+			"mandatory",
+			'"only if" is in the compaction re-read parenthetical; Step 6 reads triage-and-store once unconditionally',
+		],
+		[
+			"`references/synthesis-and-plan.md` §LikeC4 conformance gate",
+			1,
+			"gated",
+			"Step 11 item 7b is skipped when Step 2.7 built no System Model",
+		],
+		[
+			"`references/setup-and-model.md` §Skeleton and path discipline for Edit-only",
+			1,
+			"mandatory",
+			'"only" is in the hyphenated phrase "Edit-only updates", not a condition on reading the pointer',
+		],
+		[
+			"`references/core-prompts.md` §Wave-1 lens prompts",
+			1,
+			"mandatory",
+			'"if" and "only" belong to the preceding warrant sentence; the pointer sentence itself is unconditional',
+		],
+		[
 			"`references/steering-checkpoint.md` §Steering bands",
 			1,
 			"mandatory",
@@ -64,10 +88,10 @@ const LISTED = {
 			'"when to re-invoke instead" names a rule the section holds, not a condition on reading it',
 		],
 		[
-			"`drift-and-follow-ups` §Drift delta requires a prior review",
+			"`drift-and-follow-ups` §Drift delta)",
 			1,
 			"gated",
-			"the Important Notes line names the gate of each gated reference (round 1 P2)",
+			"the Guidelines And Notes line names the gated references (never read when gate did not fire)",
 		],
 	],
 	research: [

@@ -26,7 +26,7 @@ describe("architectural-review instructions", () => {
 			/shallow \(deletion-test\) candidates/,
 		);
 		expect(read(`${skill}SKILL.md`)).toMatch(
-			/Before the first triage call, read `references\/triage-and-store\.md` §Triage options/,
+			/Before the first triage call, apply `references\/triage-and-store\.md` §Triage options/,
 		);
 	});
 
@@ -40,7 +40,7 @@ describe("architectural-review instructions", () => {
 			/every suppressed candidate is recorded, never silently dropped/,
 		);
 		expect(main).toMatch(
-			/Then read `references\/triage-and-store\.md` §Applying Step-6 verdicts and apply every verdict, ownership correction and standing-decision suppression in it\./,
+			/Read `references\/triage-and-store\.md` once in full now \(hold all sections through Step 7; re-read only if lost after compaction\) and apply §Applying Step-6 verdicts\./,
 		);
 		expect(read(`${skill}references/triage-and-store.md`)).toMatch(
 			/\*\*Durable rejection:\*\*/,
@@ -68,7 +68,7 @@ describe("architectural-review instructions", () => {
 			/one adapter is a hypothetical seam, two adapters make a real one/,
 		);
 		expect(read(`${skill}SKILL.md`)).toMatch(
-			/Before the first `store add`, read `references\/triage-and-store\.md` §Finding JSON/,
+			/Before the first `store add`, apply `references\/triage-and-store\.md` §Finding JSON/,
 		);
 	});
 });

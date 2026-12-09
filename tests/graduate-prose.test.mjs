@@ -130,7 +130,7 @@ describe("the skills that point at /odin:graduate", () => {
 			'- **Optional `mechanizable` field on store records:** when a reviewer flags a recurring structural check, persist it on the `add-many` JSON object as `"mechanizable":',
 		],
 		[
-			"skills/architectural-review/SKILL.md",
+			"skills/architectural-review/references/synthesis-and-plan.md",
 			"- Recurring findings tagged `mechanizable` or classified `Still-open` / `Regressed` can graduate via `/odin:graduate <fp or finding ID>`.",
 		],
 		[

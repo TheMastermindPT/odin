@@ -37,6 +37,7 @@ export const HASHED_FILES = Object.freeze([
 	"skills/architectural-review/references/likec4-model.md",
 	"skills/architectural-review/references/optional-modes.md",
 	"skills/architectural-review/references/setup-and-model.md",
+	"skills/architectural-review/references/slop-map.md",
 	"skills/architectural-review/references/steering-checkpoint.md",
 	"skills/architectural-review/references/synthesis-and-plan.md",
 	"skills/architectural-review/references/triage-and-store.md",

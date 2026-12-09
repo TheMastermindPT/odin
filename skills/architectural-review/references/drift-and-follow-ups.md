@@ -4,6 +4,14 @@
 
 ## Drift delta (Step 8)
 
+Run once, when a prior review exists:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/skills/_shared/store.mjs" diff --artifact <artifact path> --prior <prior-review.json> --root .
+```
+
+**Re-verify Resolved rows at HEAD (STAYS an AR-skill dispatch).** After `store diff`, dispatch `claim-verifier` over `store.drift.resolved` to confirm each prior finding is genuinely fixed at HEAD — a falsely-claimed fix must not hide a regression. Then read `references/drift-and-follow-ups.md` §Resolved re-verify verdicts and act on every returned row per it.
+
 When a prior review exists, match its findings against this run's using **content-hash fingerprints** that survive file renames and line-number drift — unlike the old `path#symbol@lens` pattern which breaks when files move.
 
 The drift computation is `store diff`, not a hand-Edit. Findings already carry stored fingerprints (computed at `store add`), so the store matches current vs prior on stored `fp` inline — the old 8a `fingerprint.mjs` recompute + count/no-null assertions are subsumed (fp validity is enforced at insert; a stored fp is never null).
