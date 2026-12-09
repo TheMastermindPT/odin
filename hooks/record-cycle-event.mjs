@@ -76,12 +76,17 @@ const askFile = (asks, toolUseId) =>
     decision's `wait_ms` is added once the repository is known (recordEvent). */
 function eventFields(event) {
 	const agentEvent = AGENT_EVENTS[event.hook_event_name];
-	if (agentEvent)
+	if (agentEvent) {
+		const agent = nameOrNull(event.agent_type);
+		// Ephemeral non-Odin background subagents fire SubagentStop with no
+		// agent_type and no matching SubagentStart; skip them (#9).
+		if (event.hook_event_name === "SubagentStop" && agent === null) return null;
 		return {
 			event: agentEvent,
-			agent: nameOrNull(event.agent_type),
+			agent,
 			agent_id: textOrNull(event.agent_id),
 		};
+	}
 	if (event.hook_event_name === "UserPromptExpansion")
 		return stageFields(event.command_name, "command");
 	if (event.hook_event_name === "PreToolUse") return briefFields(event);

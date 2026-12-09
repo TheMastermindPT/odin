@@ -116,12 +116,13 @@ function onStart(state, rec) {
 }
 
 /** A finish closes its agent's open start (a run, or a skewed one when it finishes
-    before it starts), or is an orphan. */
+    before it starts), or is an orphan when it names an agent. */
 function onFinish(state, rec) {
 	const id = agentIdOf(rec);
 	const start = id === null ? undefined : state.open.get(id);
 	if (start === undefined) {
-		state.orphans.push(rec);
+		if (typeof rec.agent === "string" && rec.agent !== "")
+			state.orphans.push(rec);
 		return;
 	}
 	state.open.delete(id);

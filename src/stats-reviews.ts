@@ -9,7 +9,7 @@
 // resolution are each unavailable with why, never a zero. A file or row that could not
 // be read makes the sections incomplete (`complete: false`) and is named.
 
-import { existsSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import {
 	countBySource,
 	readReviews,
@@ -94,20 +94,44 @@ const triageSection = ({ files, unreadable, findings }: Read) => {
 	};
 };
 
-/** The review sections for the review folder `root`. A `--since` or `--branch` range
-    makes both unavailable, naming the filter: review rows carry neither. */
-export const reviewSections = (root: string, range: ReviewRange): Sections => {
+const pathPresent = (root: string): boolean => {
+	try {
+		return lstatSync(root, { throwIfNoEntry: false }) !== undefined;
+	} catch {
+		// Keep inaccessible paths so readReviews records them in unreadable
+		// instead of silently dropping them or aborting odin stats.
+		return true;
+	}
+};
+
+/** The review sections for the review folder `root` (or ordered roots, primary first).
+    A `--since` or `--branch` range makes both unavailable, naming the filter: review
+    rows carry neither. */
+export const reviewSections = (
+	root: string | readonly string[],
+	range: ReviewRange,
+): Sections => {
 	const narrowed = unselectable(range);
 	if (narrowed) return both(narrowed);
-	if (!existsSync(root)) return both(unavailable(`no review folder: ${root}`));
-	const read = readReviews([root]);
-	if (read.files === 0)
-		return both(unavailable(`no review file under ${root}`));
+	const roots = typeof root === "string" ? [root] : root;
+	const primary = roots[0] ?? "";
+	const presentRoots = roots.filter(pathPresent);
+	if (presentRoots.length === 0)
+		return both(unavailable(`no review folder: ${primary}`));
+	const read = readReviews(presentRoots, { tolerateUnreadableRoots: true });
+	const diagnostics = read.unreadable.map(
+		(detail) => `review-yield: unreadable: ${detail}`,
+	);
+	if (read.files === 0) {
+		const gap =
+			read.unreadable.length > 0
+				? unavailable(`unreadable review folder: ${read.unreadable[0]}`)
+				: unavailable(`no review file under ${primary}`);
+		return { reviewYield: gap, triage: gap, diagnostics };
+	}
 	return {
 		reviewYield: yieldSection(read),
 		triage: triageSection(read),
-		diagnostics: read.unreadable.map(
-			(detail) => `review-yield: unreadable: ${detail}`,
-		),
+		diagnostics,
 	};
 };

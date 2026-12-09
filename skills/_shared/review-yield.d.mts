@@ -14,7 +14,14 @@ export declare const countBySource: (
 	findings: readonly ReviewFinding[],
 ) => [string, BucketCounts][];
 export declare const storeFindings: (text: string) => ReviewFinding[];
-export declare const readReviews: (roots: readonly string[]) => {
+export type ReadReviewsOptions = {
+	readonly tolerateUnreadableRoots?: boolean;
+};
+
+export declare const readReviews: (
+	roots: readonly string[],
+	options?: ReadReviewsOptions,
+) => {
 	readonly files: number;
 	readonly unreadable: string[];
 	readonly findings: ReviewFinding[];

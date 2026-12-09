@@ -845,19 +845,19 @@ describe("cycle timing", () => {
 	);
 
 	it(
-		"records an empty agent name as unknown and stores ask times only for questions",
+		"records an empty agent name as unknown on SubagentStart and stores ask times only for questions",
 		() => {
 			const repo = repoOn("feat/x");
 			expectSilent(
 				runHook({
-					hook_event_name: "SubagentStop",
+					hook_event_name: "SubagentStart",
 					agent_type: "",
 					agent_id: "a2",
 					cwd: repo,
 				}),
 			);
-			const [done] = logLines(repo).map((l) => JSON.parse(l));
-			expect(done).toMatchObject({ event: "agent-done", agent: null });
+			const [started] = logLines(repo).map((l) => JSON.parse(l));
+			expect(started).toMatchObject({ event: "dispatch", agent: null });
 
 			const asks = join(dirname(logPath(repo)), "asks");
 			expectSilent(
@@ -881,6 +881,46 @@ describe("cycle timing", () => {
 				`${NOT_RECORDED} AskUserQuestion event has no tool_use_id`,
 			);
 			expect(logLines(repo)).toHaveLength(1);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"ignores SubagentStop with empty or missing agent_type while keeping named SubagentStop (#9)",
+		() => {
+			const repo = repoOn("feat/x");
+			expectSilent(
+				runHook({
+					hook_event_name: "SubagentStop",
+					agent_type: "",
+					agent_id: "eph1",
+					cwd: repo,
+				}),
+			);
+			expectSilent(
+				runHook({
+					hook_event_name: "SubagentStop",
+					agent_id: "eph2",
+					cwd: repo,
+				}),
+			);
+			expect(logLines(repo)).toHaveLength(0);
+
+			expectSilent(
+				runHook({
+					hook_event_name: "SubagentStop",
+					agent_type: "odin:slice-verifier",
+					agent_id: "a3",
+					cwd: repo,
+				}),
+			);
+			const lines = logLines(repo).map((l) => JSON.parse(l));
+			expect(lines).toHaveLength(1);
+			expect(lines[0]).toMatchObject({
+				event: "agent-done",
+				agent: "odin:slice-verifier",
+				agent_id: "a3",
+			});
 		},
 		TEST_TIMEOUT,
 	);
@@ -1071,7 +1111,8 @@ describe("cycle timing", () => {
 					}),
 					start("2026-10-06T11:41:00.000Z", "odin:diff-auditor", "open"),
 					done("2026-10-06T11:42:00.000Z", "odin:diff-auditor", "orphan"),
-					done("2026-10-06T11:42:00.000Z", "", null),
+					done("2026-10-06T11:42:00.000Z", "odin:diff-auditor", null),
+					done("2026-10-06T11:42:00.000Z", null, "ephemeral"),
 				].join("\n")}\n`,
 			);
 			const res = spawnSync(process.execPath, [READER], {

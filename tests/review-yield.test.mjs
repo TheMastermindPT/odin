@@ -436,4 +436,95 @@ describe("review-yield review round 2", () => {
 		);
 		expect(classifyResolution("open")).toBe("pending");
 	});
+
+	it("readReviews deduplicates identical (relPath, content) files across roots while keeping distinct files (#8)", async () => {
+		const { readReviews } = await import("../skills/_shared/review-yield.mjs");
+		const rootA = tempDir();
+		const rootB = tempDir();
+		const shared =
+			"| source | resolution |\n| --- | --- |\n| code | fixed -- patch: shared |\n";
+		const modifiedA =
+			"| source | resolution |\n| --- | --- |\n| coverage | fixed -- patch: v1 |\n";
+		const modifiedB =
+			"| source | resolution |\n| --- | --- |\n| coverage | fixed -- mechanism: v2 |\n";
+		const uniqueB =
+			"| source | resolution |\n| --- | --- |\n| verifier | deferred |\n";
+
+		put(rootA, "evidence/shared/s1-review.md", shared);
+		put(rootB, "evidence/shared/s1-review.md", shared);
+		put(rootA, "evidence/diverged/s2-review.md", modifiedA);
+		put(rootB, "evidence/diverged/s2-review.md", modifiedB);
+		put(rootB, "evidence/only-b/s3-review.md", uniqueB);
+
+		const res = readReviews([rootA, rootB]);
+		expect(res.files).toBe(4);
+		expect(res.unreadable).toEqual([]);
+		expect(res.findings).toEqual([
+			{ sources: ["coverage"], bucket: "acted", triage: "patch" },
+			{ sources: ["code"], bucket: "acted", triage: "patch" },
+			{ sources: ["coverage"], bucket: "acted", triage: "mechanism" },
+			{ sources: ["verifier"], bucket: "deferred", triage: null },
+		]);
+
+		// Passing the same root twice deduplicates by canonical path.
+		const sameRoot = readReviews([rootA, rootA]);
+		expect(sameRoot.files).toBe(2);
+	});
+
+	it("tolerateUnreadableRoots preserves readable roots and deduplication while recording bad roots, and default mode still throws", async () => {
+		const { readReviews } = await import("../skills/_shared/review-yield.mjs");
+		const goodA = tempDir();
+		const goodB = tempDir();
+		const shared =
+			"| source | resolution |\n| --- | --- |\n| code | fixed -- patch: ok |\n";
+		put(goodA, "evidence/shared/s1-review.md", shared);
+		put(goodB, "evidence/shared/s1-review.md", shared);
+		const missingRoot = join(tempDir(), "does-not-exist");
+		const fileRoot = join(tempDir(), "not-a-dir.txt");
+		writeFileSync(fileRoot, "plain file");
+
+		// Default mode still throws on unreadable or non-directory roots.
+		expect(() => readReviews([missingRoot])).toThrow(
+			/root is not a readable folder/,
+		);
+		expect(() => readReviews([fileRoot])).toThrow(
+			/root is not a readable folder/,
+		);
+
+		// Tolerant mode keeps readable roots' findings and deduplication, and
+		// records each failed root in unreadable without throwing.
+		const res = readReviews([goodA, missingRoot, fileRoot, goodB], {
+			tolerateUnreadableRoots: true,
+		});
+		expect(res.files).toBe(1);
+		expect(res.findings).toEqual([
+			{ sources: ["code"], bucket: "acted", triage: "patch" },
+		]);
+		expect(res.unreadable).toHaveLength(2);
+		expect(res.unreadable[0]).toContain(missingRoot);
+		expect(res.unreadable[1]).toContain(fileRoot);
+	});
+
+	it.runIf(process.platform !== "win32")(
+		"does not collapse distinct POSIX filenames with literal backslashes in canonical dedup",
+		async () => {
+			const { readReviews } = await import(
+				"../skills/_shared/review-yield.mjs"
+			);
+			const dir = tempDir();
+			put(
+				dir,
+				"a/b-review.md",
+				"| source | resolution |\n| --- | --- |\n| code | fixed |\n",
+			);
+			put(
+				dir,
+				"a\\b-review.md",
+				"| source | resolution |\n| --- | --- |\n| coverage | fixed |\n",
+			);
+			const res = readReviews([dir]);
+			expect(res.files).toBe(2);
+			expect(res.findings).toHaveLength(2);
+		},
+	);
 });
