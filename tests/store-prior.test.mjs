@@ -360,4 +360,70 @@ describe("store.mjs prior (findPriorReview + CLI)", () => {
 			/store prior:.*2026-07-15-corrupt\.md.*frontmatter/i,
 		);
 	});
+
+	it("rejects unclosed quoted target values while allowing valid quoted and unquoted targets", () => {
+		const rootDouble = mkRepo();
+		writeReview(
+			rootDouble,
+			"2026-07-20-unclosed-double.md",
+			'---\ntarget: "src/auth\ndate: 2026-07-20\nstatus: ready\n---\n# Bad double quote\n',
+		);
+		const resDouble = runPriorCli([
+			"--target",
+			"src/auth",
+			"--root",
+			rootDouble,
+		]);
+		expect(resDouble.status).toBe(1);
+		expect(resDouble.stdout).toBe("");
+		expect(resDouble.stderr).toMatch(
+			/store prior:.*2026-07-20-unclosed-double\.md.*frontmatter/i,
+		);
+
+		const rootSingle = mkRepo();
+		writeReview(
+			rootSingle,
+			"2026-07-21-unclosed-single.md",
+			"---\ntarget: 'src/auth\ndate: 2026-07-21\nstatus: ready\n---\n# Bad single quote\n",
+		);
+		const resSingle = runPriorCli([
+			"--target",
+			"src/auth",
+			"--root",
+			rootSingle,
+		]);
+		expect(resSingle.status).toBe(1);
+		expect(resSingle.stdout).toBe("");
+		expect(resSingle.stderr).toMatch(
+			/store prior:.*2026-07-21-unclosed-single\.md.*frontmatter/i,
+		);
+
+		const rootValid = mkRepo();
+		writeReview(
+			rootValid,
+			"2026-07-22-quoted.md",
+			'---\ntarget: "src/auth"\ndate: 2026-07-22\nstatus: ready\n---\n# Quoted\n',
+			{ schema: 1, findings: [{ id: "L0-01" }] },
+		);
+		writeReview(
+			rootValid,
+			"2026-07-21-unquoted.md",
+			"---\ntarget: src/auth\ndate: 2026-07-21\nstatus: ready\n---\n# Unquoted\n",
+		);
+		const resValid = runPriorCli(["--target", "src/auth", "--root", rootValid]);
+		expect(resValid.status).toBe(0);
+		expect(JSON.parse(resValid.stdout)).toEqual({
+			found: true,
+			checked: 2,
+			skippedInProgress: 0,
+			prior: {
+				artifact: `${REVIEWS_REL}/2026-07-22-quoted.md`,
+				store: `${REVIEWS_REL}/2026-07-22-quoted.json`,
+				target: "src/auth",
+				date: "2026-07-22",
+				status: "ready",
+				findingCount: 1,
+			},
+		});
+	});
 });

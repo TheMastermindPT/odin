@@ -1,17 +1,17 @@
 [
 	{
 		"skill": "annotate",
-		"skill_md_bytes": 10779,
+		"skill_md_bytes": 10843,
 		"references_bytes": 0,
-		"total_bytes": 10779,
-		"est_tokens": 2695
+		"total_bytes": 10843,
+		"est_tokens": 2711
 	},
 	{
 		"skill": "architectural-review",
-		"skill_md_bytes": 23920,
+		"skill_md_bytes": 24226,
 		"references_bytes": 164399,
-		"total_bytes": 188319,
-		"est_tokens": 47080
+		"total_bytes": 188625,
+		"est_tokens": 47157
 	},
 	{
 		"skill": "changelog",
@@ -22,10 +22,10 @@
 	},
 	{
 		"skill": "commit",
-		"skill_md_bytes": 6768,
+		"skill_md_bytes": 6763,
 		"references_bytes": 0,
-		"total_bytes": 6768,
-		"est_tokens": 1692
+		"total_bytes": 6763,
+		"est_tokens": 1691
 	},
 	{
 		"skill": "create-handoff",
@@ -43,10 +43,10 @@
 	},
 	{
 		"skill": "design",
-		"skill_md_bytes": 15401,
+		"skill_md_bytes": 15597,
 		"references_bytes": 0,
-		"total_bytes": 15401,
-		"est_tokens": 3851
+		"total_bytes": 15597,
+		"est_tokens": 3900
 	},
 	{
 		"skill": "diagnose",
@@ -92,24 +92,24 @@
 	},
 	{
 		"skill": "issue",
-		"skill_md_bytes": 4777,
+		"skill_md_bytes": 4874,
 		"references_bytes": 0,
-		"total_bytes": 4777,
-		"est_tokens": 1195
+		"total_bytes": 4874,
+		"est_tokens": 1219
 	},
 	{
 		"skill": "plan",
-		"skill_md_bytes": 11462,
+		"skill_md_bytes": 11666,
 		"references_bytes": 0,
-		"total_bytes": 11462,
-		"est_tokens": 2866
+		"total_bytes": 11666,
+		"est_tokens": 2917
 	},
 	{
 		"skill": "pr",
-		"skill_md_bytes": 9784,
+		"skill_md_bytes": 9962,
 		"references_bytes": 0,
-		"total_bytes": 9784,
-		"est_tokens": 2446
+		"total_bytes": 9962,
+		"est_tokens": 2491
 	},
 	{
 		"skill": "research",
@@ -141,9 +141,9 @@
 	},
 	{
 		"skill": "wayfinder",
-		"skill_md_bytes": 6410,
+		"skill_md_bytes": 6479,
 		"references_bytes": 0,
-		"total_bytes": 6410,
-		"est_tokens": 1603
+		"total_bytes": 6479,
+		"est_tokens": 1620
 	}
 ]

@@ -167,11 +167,11 @@ Read `references/core-prompts.md` §Wave-1 sweeper prompt now and send it verbat
 
 #### 5c. Steering Checkpoint (warrant-driven)
 
-Compute the warrant deterministically (`warrant.mjs` reads `file_count` and `target` from `metrics_out.txt`, counts dead exports+types under `target` from `--knip`, and emits `wave1Run`/`wave1Skip` alongside Wave-2 `band` and `selectiveWave2`; omit `--knip` if knip was absent):
+Compute the warrant deterministically (`warrant.mjs` reads `file_count` and `target` from `metrics_out.txt`, counts dead exports+types under `target` from `--knip`, reads `--dup-families` when `jscpd` ran, and emits `wave1Run`/`wave1Skip` alongside Wave-2 `band` and `selectiveWave2`; omit `--knip` or `--dup-families` when absent):
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/skills/architectural-review/_helpers/warrant.mjs" \
-  --knip=knip_out.json --owner-none={owner_none} \
+  --knip=knip_out.json --dup-families=dup_families_out.txt --owner-none={owner_none} \
   --semantic=semantic_out.txt {--pre10 if pre-1.0} \
   < metrics_out.txt
 ```
@@ -252,7 +252,7 @@ Apply `references/triage-and-store.md` §Tally at every layer and every batch, t
 
 ### Step 8: Drift Delta (content-hash fingerprints)
 
-If Step 2 found no prior review: omit the Drift Delta section; the scorecard Composite already says "Baseline review".
+If Step 2 found no prior review: omit the Drift Delta section; the scorecard Composite already says "Baseline review". If a prior review exists but `prior.store` is `null` (legacy Markdown-only review): preserve the prior artifact reference, note "Drift comparison unavailable (prior review has no JSON store)", and skip `store diff`.
 
 Otherwise read `references/drift-and-follow-ups.md` §Drift delta now to run `store diff` (using `prior.store` from Step 2.3), write the drift counts and model-drift line, and dispatch `claim-verifier` over `store.drift.resolved`. Then read `references/drift-and-follow-ups.md` §Resolved re-verify verdicts and act on every returned row per it.
 

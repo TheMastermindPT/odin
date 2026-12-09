@@ -38,7 +38,7 @@
 	{
 		"file": "architectural-review/SKILL.md",
 		"mode": "Bash",
-		"command": "node \"${CLAUDE_PLUGIN_ROOT}/skills/architectural-review/_helpers/warrant.mjs\" \\\n  --knip=knip_out.json --owner-none={owner_none} \\\n  --semantic=semantic_out.txt {--pre10 if pre-1.0} \\\n  < metrics_out.txt",
+		"command": "node \"${CLAUDE_PLUGIN_ROOT}/skills/architectural-review/_helpers/warrant.mjs\" \\\n  --knip=knip_out.json --dup-families=dup_families_out.txt --owner-none={owner_none} \\\n  --semantic=semantic_out.txt {--pre10 if pre-1.0} \\\n  < metrics_out.txt",
 		"reason": null
 	},
 	{

@@ -2144,7 +2144,11 @@ export function findPriorReview(root, target, { exclude } = {}) {
 		}
 		const plain = raw.startsWith("\uFEFF") ? raw.slice(1) : raw;
 		const { fm } = splitFrontmatter(plain);
-		if (!hasValidFrontmatterBlock(plain) || !isNonEmptyStr(fm.target)) {
+		if (
+			!hasValidFrontmatterBlock(plain) ||
+			!isNonEmptyStr(fm.target) ||
+			/^["']/.test(fm.target.trim())
+		) {
 			throw new Error(
 				`${relArtifact}: invalid or missing frontmatter (requires --- block with non-empty target)`,
 			);
