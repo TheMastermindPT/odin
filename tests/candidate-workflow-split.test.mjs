@@ -1,8 +1,8 @@
 // tests/candidate-workflow-split.test.mjs: guards the Block #4 PR-B split of
 // skills/_shared/candidate-workflow.md under 24 KB, proving byte-for-byte
-// verbatim moves against c4cc8ea and section-hash coverage for all 5 files.
+// verbatim moves against the frozen pre-split fixture and section-hash
+// coverage for all 5 files.
 
-import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,7 +10,8 @@ import { describe, expect, it } from "vitest";
 import { HASHED_FILES } from "../scripts/dev/section-hashes.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const BASE_COMMIT = "c4cc8ea";
+const PRE_SPLIT_FIXTURE =
+	"tests/fixtures/history/candidate-workflow-before-block4-prb.md.txt";
 const CORE_PATH = "skills/_shared/candidate-workflow.md";
 const CORE_LIMIT_BYTES = 24 * 1024;
 
@@ -24,10 +25,7 @@ const NEW_SHARED_FILES = [
 const readLf = (rel) =>
 	readFileSync(join(ROOT, rel), "utf8").replace(/\r\n/g, "\n");
 
-const baseText = execFileSync("git", ["show", `${BASE_COMMIT}:${CORE_PATH}`], {
-	cwd: ROOT,
-	encoding: "utf8",
-}).replace(/\r\n/g, "\n");
+const baseText = readLf(PRE_SPLIT_FIXTURE);
 const baseLines = baseText.split("\n");
 const sliceLines = (start, end) => baseLines.slice(start - 1, end).join("\n");
 
@@ -60,7 +58,7 @@ describe("candidate-workflow.md split guards", () => {
 		expect(bytes).toBeLessThanOrEqual(CORE_LIMIT_BYTES);
 	});
 
-	it("moves every split block byte-for-byte verbatim from c4cc8ea into its target file", () => {
+	it("moves every split block byte-for-byte verbatim from the pre-split fixture into its target file", () => {
 		const cache = new Map();
 		for (const [target, start, end] of MOVED_BLOCKS) {
 			if (!cache.has(target)) cache.set(target, readLf(target));
@@ -93,7 +91,7 @@ describe("candidate-workflow.md split guards", () => {
 			if (baseLines[n - 1].trim() !== "") {
 				expect(
 					covered.has(n),
-					`c4cc8ea line ${n} not accounted for in moved or kept blocks`,
+					`pre-split line ${n} not accounted for in moved or kept blocks`,
 				).toBe(true);
 			}
 		}
