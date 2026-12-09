@@ -40,6 +40,7 @@
 				"log": "<tmp:0>/.git/odin/reprove-red/<commit>-65415bca.log",
 				"report": "<tmp:0>/.git/odin/reprove-red/<commit>-65415bca.report",
 				"copied": ["test: tests/a.test.mjs"],
+				"support_overlaid": [],
 				"tests": [
 					{
 						"id": "tests/a.test.mjs::b1 adds",
@@ -88,6 +89,7 @@
 				"log": "<tmp:0>/.git/odin/reprove-red/<commit>.log",
 				"report": null,
 				"copied": ["test: tests/a.test.mjs"],
+				"support_overlaid": [],
 				"tests": [],
 				"load_errors": [],
 				"rerun": []
@@ -123,6 +125,7 @@
 				"log": null,
 				"report": null,
 				"copied": [],
+				"support_overlaid": [],
 				"tests": [],
 				"load_errors": [],
 				"rerun": []
@@ -174,6 +177,7 @@
 				"log": "<tmp:0>/.git/odin/reprove-red/<commit>-a240b62e.log",
 				"report": "<tmp:0>/.git/odin/reprove-red/<commit>-a240b62e.report",
 				"copied": ["test: tests/test_x.py", "test: tests/test_y.py"],
+				"support_overlaid": [],
 				"tests": [
 					{
 						"id": "tests/test_x.py::test_b1_x",

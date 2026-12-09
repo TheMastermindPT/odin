@@ -13,9 +13,10 @@
 //
 // CLI, run only as the entry point:
 //   node reprove-red.mjs --commit <rev> [--base <rev>] [--test <path>::<name>]...
-//                        [--link <path>]... [--env <NAME>=<value>]... [--timeout <seconds>]
-//                        [--in <folder>] [--repeat <n>] [--expect red|green]
-//                        [--language python|other] -- <executable> [args...]
+//                        [--link <path>]... [--support <path>]... [--env <NAME>=<value>]...
+//                        [--timeout <seconds>] [--in <folder>] [--repeat <n>]
+//                        [--expect red|green] [--language python|other]
+//                        -- <executable> [args...]
 // One run has one runner (odin#3): the named tests pick its language (named tests in
 // Python and another language are a broken call), else `--language python|other` does
 // (broken when the slice changed runner tests but none in it, or when it disagrees with
@@ -88,7 +89,14 @@
 // code file under a fixture, e2e, testing or mock folder that is neither a test nor under
 // `__mocks__/`, such as `tests/fixtures/store.ts` or `e2e/pages/cart.page.ts`), which
 // keeps its base version, added, changed or deleted, and is named in the same
-// `diagnostic: not overlaid:` line as Python's support code.
+// `diagnostic: not overlaid:` line as Python's support code. So is any other JS/TS helper
+// under a test tree outside a `src` folder (isJsTestHelper, odin#6: `tests/helpers.ts`).
+// --support <path> (odin#6, repeatable, from the run folder like `--test`) writes one
+// such support file from the commit instead, printed as `support: <path>` and never in a
+// `not overlaid` line (reprove-support.mjs): a path that leaves the repository, that the
+// commit did not change, that is a deleted, symlink or submodule entry, or that is not
+// the run's support code (isPythonSupportCode in a Python run, isJsTestHelper in any
+// other) outside any `src` folder is a broken call. The result's `supportOverlaid` lists them, sorted.
 // A call that names tests (S3 report, issue draft 20261123-174308-8fd52ed1) keeps its
 // own log and report, named with a short hash of the named tests; in a Python run its
 // `{tests}` is only the named tests' pytest node ids. When the run is red while a named
@@ -174,10 +182,12 @@ import {
 import { otherRunners, runLanguage } from "./reprove-language.mjs";
 import { pinVerdict } from "./reprove-pin.mjs";
 import { noRuns, repeated, repeatLines } from "./reprove-repeat.mjs";
+import { supportOverlay, topPathOf } from "./reprove-support.mjs";
 import {
 	extOf,
 	isFixture,
 	isJsSupportCode,
+	isJsTestHelper,
 	isManifest,
 	isPythonSupportCode,
 	isPythonTest,
@@ -321,11 +331,7 @@ const runnerTestsOf = (tests, namedPaths) =>
     folder. Real paths, so a caller in a junction to the top folder places them too. */
 const namedTopPaths = (named, top, cwd) => {
 	const prefix = relative(realPath(top), realPath(cwd)).replace(/\\/g, "/");
-	return new Set(
-		named.map(({ path }) =>
-			!prefix || path.startsWith(`${prefix}/`) ? path : `${prefix}/${path}`,
-		),
-	);
+	return new Set(named.map(({ path }) => topPathOf(prefix, path)));
 };
 
 const NOT_OVERLAID = "(not a test file: support code runs at its base version)";
@@ -334,23 +340,37 @@ const NOT_OVERLAID = "(not a test file: support code runs at its base version)";
 const notOverlaid = (path) =>
 	`diagnostic: not overlaid: ${path} ${NOT_OVERLAID}`;
 
-/** A run's copy outside a Python run: its tests and fixtures, but its JS support code
-    (isJsSupportCode), which keeps its base version whether the slice adds, changes or
-    deletes it, each named (W3a S1). */
-const jsCopyPlan = (changes, { tests, fixtures }, dependencies) => {
+/** The header lines of a run's support code: a `support:` line per file the call
+    overlays (`overlay`, its `--support` paths), then a `not overlaid` line per other
+    changed one (`changed`) left at its base version (odin#6). */
+const supportLines = (changed, overlay) => [
+	...overlay.map((path) => `support: ${path}`),
+	...changed.filter((path) => !overlay.includes(path)).map(notOverlaid),
+];
+
+/** A run's copy outside a Python run: its tests and fixtures, but its JS test helpers
+    (isJsTestHelper: JS support code, W3a S1, or a helper such as `tests/helpers.ts`,
+    odin#6), which keep their base version whether the slice adds, changes or deletes
+    them, each named, but the ones the call overlays (`overlay`, written from the commit). */
+const jsCopyPlan = (
+	changes,
+	{ tests, fixtures },
+	{ dependencies, overlay },
+) => {
 	const overlaid = fixtures.filter((path) => !isJsSupportCode(path));
 	const support = changes
-		.filter(({ path }) => isJsSupportCode(path))
+		.filter(({ path }) => isJsTestHelper(path))
 		.map(({ path }) => path)
 		.sort();
 	return {
 		tests,
-		paths: [...tests, ...overlaid],
+		paths: [...tests, ...overlaid, ...overlay],
 		removed: [],
+		support: overlay,
 		lines: [
 			...tests.map((path) => `test: ${path}`),
 			...overlaid.map((path) => `fixture: ${path}`),
-			...support.map(notOverlaid),
+			...supportLines(support, overlay),
 			...dependencies,
 		],
 	};
@@ -360,12 +380,18 @@ const jsCopyPlan = (changes, { tests, fixtures }, dependencies) => {
     the tests and fixtures but JS support code outside a Python run (D13, jsCopyPlan); in
     one, the wider Python copy
     and only the Python runner tests (`runners`, runnerTestsOf) in `{tests}` (D14). Each
-    path is listed once. */
-const copyPlan = (changes, { tests, fixtures, manifests, runners }, python) => {
+    path is listed once. `overlay` (the call's checked `--support` paths) is written from
+    the commit in either (odin#6). */
+const copyPlan = (
+	changes,
+	{ tests, fixtures, manifests, runners },
+	{ python, overlay },
+) => {
 	const dependencies = manifests.map(
 		(path) => `diagnostic: dependencies changed: ${path}`,
 	);
-	if (!python) return jsCopyPlan(changes, { tests, fixtures }, dependencies);
+	if (!python)
+		return jsCopyPlan(changes, { tests, fixtures }, { dependencies, overlay });
 	const pythonRunners = runners.filter(isPythonTest);
 	const { written, removed, submodules, symlinks, support, production } =
 		pythonCopy(changes);
@@ -373,15 +399,16 @@ const copyPlan = (changes, { tests, fixtures, manifests, runners }, python) => {
 		list.map((path) => `diagnostic: ${what} not copied: ${path}`);
 	return {
 		tests: pythonRunners,
-		paths: written,
+		paths: [...written, ...overlay],
 		removed,
+		support: overlay,
 		lines: [
 			...pythonRunners.map((path) => `test: ${path}`),
 			...written
 				.filter((path) => !pythonRunners.includes(path))
 				.map((path) => `fixture: ${path}`),
 			...removed.map((path) => `removed: ${path}`),
-			...support.map(notOverlaid),
+			...supportLines(support, overlay),
 			...named("submodule", submodules),
 			...named("symlink", symlinks),
 			...named("production test folder", production),
@@ -392,8 +419,8 @@ const copyPlan = (changes, { tests, fixtures, manifests, runners }, python) => {
 
 /** The copy plan of a run in `language`: the slice's runner tests of the other language
     are left out of the copy and `{tests}`, each named in a `diagnostic: other runner, not
-    run:` line (odin#3). */
-const languagePlan = (changes, sliced, { runners, language }) => {
+    run:` line (odin#3). `overlay` is the call's checked `--support` paths. */
+const languagePlan = (changes, sliced, { runners, language, overlay }) => {
 	const dropped = new Set(otherRunners(runners, language));
 	const kept = (path) => !dropped.has(path);
 	const plan = copyPlan(
@@ -403,7 +430,7 @@ const languagePlan = (changes, sliced, { runners, language }) => {
 			tests: sliced.tests.filter(kept),
 			runners: runners.filter(kept),
 		},
-		language === "python",
+		{ python: language === "python", overlay },
 	);
 	const notRun = [...dropped].map(
 		(path) => `diagnostic: other runner, not run: ${path}`,
@@ -1281,7 +1308,8 @@ const prepare = (call, callerCwd) => {
 		chosen: call.language,
 	});
 	const python = language === "python";
-	const plan = languagePlan(changes, sliced, { runners, language });
+	const overlay = supportOverlay(call.supports, { top, cwd, changes, python });
+	const plan = languagePlan(changes, sliced, { runners, language, overlay });
 	const named = { commit, base, baseRev: call.base, named: call.tests };
 	const output = outputOf(cwd, named);
 	const { place, links } = checkedPlaces({
@@ -1363,7 +1391,14 @@ export const runReproveRed = ({ args, cwd }) => {
 	const call = parseArgs(args);
 	const prepared = prepare(call, cwdPath(cwd));
 	const { commit, base, plan } = prepared;
-	const result = { args: [...args], call, commit, base, header: plan.lines };
+	const result = {
+		args: [...args],
+		call,
+		commit,
+		base,
+		header: plan.lines,
+		supportOverlaid: plan.support,
+	};
 	// A refactor pin runs its named tests whether or not the slice changed them.
 	const pinRuns = call.expect === "green" && call.tests.length > 0;
 	if (plan.tests.length === 0 && !pinRuns) {

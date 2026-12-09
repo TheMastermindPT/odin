@@ -11,6 +11,7 @@ All notable changes to Odin are documented in this file.
   - Defect Memory in `.odin/lessons/<id>.md` and the new 23rd CLI command `odin lessons check|list`: required expiry dates (default 90 days, max 365 days), `<important if>` Living Guidance marker verification (`<!-- odin-lesson: <id> -->`) in both `inline` and `shadow` modes, mechanical 100-line non-conditional budget checks on subfolder guides, and `graduated_to` rule-ratchet cross-checking.
   - Optional one-line `mechanizable` field on review findings in `store.mjs` and graduation prompts in `/odin:deep-review` and `/odin:architectural-review`.
   - Team-mode `.gitignore` tracking for `.odin/rules/` and `.odin/lessons/` in `odin init` and `/odin:init`.
+- **Explicit test-support overlay in `odin reprove-red` (#6):** add repeatable `--support <path>` to overlay named, commit-changed test-support modules (for both Python and JS/TS runs, refusing production files, untouched files, symlinks, submodules, deleted entries, and repo-escaping paths as `broken`), reporting every overlaid file via `support:` and `data.support_overlaid` for TDD audit review.
 
 ### Changed
 
@@ -24,6 +25,7 @@ All notable changes to Odin are documented in this file.
 - **Per-command CLI help (`odin <command> --help` / `-h`):** handle single-argument `--help` and `-h` centrally (plus `odin help <command>`) instead of failing with `broken: unknown option: --help`, without intercepting `--help` flags passed after `--`.
 - **Mixed-language commits in `odin reprove-red` (#3):** derive the runner language from `--test` or the new `--language python|other` option and split mixed whole-file calls in `odin preflight`, reporting skipped other-language tests explicitly instead of refusing mixed Python and JS/TS commits.
 - **Whole-file JS/TS load errors in `odin reprove-red` (#1):** classify non-import load failures such as `SyntaxError` in whole-file runs (including alongside a valid import red, under `--repeat`, and on refactor pins) as `failed-to-load` (`changes-required`, exit 1) instead of `acceptable`.
+- **Silent test-helper omission in JS/TS `odin reprove-red` runs (#6):** report changed JS/TS helpers under non-`src/` test trees (such as `tests/helpers.ts`, outside `__mocks__/`) via `not overlaid:` diagnostics instead of leaving them at base silently.
 
 ## [0.2.0] - 2026-12-06
 

@@ -19,7 +19,7 @@
 // Importable-only: no CLI, no isMain.
 // Importable: SOURCE_EXT, CITE_EXT, extOf, isSource, isTest, isFixtureOrMock, isFixture,
 // isTestTree, isPythonTest, isTestData, isPythonTestSupport, isPythonSupportCode,
-// JS_CODE_EXTS, isJsSupportCode, TEST_EXCLUDE_RE, isManifest, isLockfile, isMigration, isCiConfig, isContainerFile, LANE_CONFIG_FILE,
+// JS_CODE_EXTS, isJsSupportCode, isJsTestHelper, TEST_EXCLUDE_RE, isManifest, isLockfile, isMigration, isCiConfig, isContainerFile, LANE_CONFIG_FILE,
 // LANE_CONFIG_FILES, isLaneConfig, isEnvFile, secretPathKind, isSecretPath, SCHEMA_KINDS, isGenerated, isMedia,
 // isToolConfig, isToolHome, COSMIC_SESSIONS.
 
@@ -196,6 +196,21 @@ export const isJsSupportCode = (p) =>
 	isFixture(p) &&
 	!isTest(p) &&
 	!/(^|\/)__mocks__\//.test(p);
+
+/**
+ * True for a JS TEST HELPER (odin#6): JS support code (isJsSupportCode), or a JS/TS code
+ * file under a test tree (isTestTree) outside a `src` folder that is not a test and not
+ * under `__mocks__/`, such as `tests/helpers.ts`. A run that is not Python's writes none
+ * of them from the slice: each keeps its base version and is named, unless the call
+ * overlays it with `--support`. Wider than isJsSupportCode, which a run copies by.
+ */
+export const isJsTestHelper = (p) =>
+	isJsSupportCode(p) ||
+	(JS_CODE_EXTS.includes(extOf(p)) &&
+		isTestTree(p) &&
+		!isTest(p) &&
+		!/(^|\/)src\//.test(p) &&
+		!/(^|\/)__mocks__\//.test(p));
 
 // Regex-source STRING for the generated .dependency-cruiser.cjs (layer-rules), kept
 // byte-identical to the prior inline literal so the generated CI config is unchanged.

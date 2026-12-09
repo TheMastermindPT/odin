@@ -348,3 +348,37 @@ describe("real pytest: the new tests run against the base's support code (#17)",
 		TEST_TIMEOUT,
 	);
 });
+
+describe("a JS run names every changed test helper it leaves at its base version", () => {
+	it(
+		"a changed helper under tests/ keeps its base version and is named, like a fixture folder's support code",
+		() => {
+			const repo = baseRepo({
+				"tests/helpers.ts": base("tests/helpers.ts"),
+				"e2e/pages/cart.page.ts": base("e2e/pages/cart.page.ts"),
+			});
+			for (const path of [
+				"tests/helpers.ts",
+				"e2e/pages/cart.page.ts",
+				"tests/cart.test.ts",
+			]) {
+				put(repo, path, changed(path));
+			}
+			const slice = commitAll(repo, "slice");
+			const run = recRun(repo, slice);
+			expect.soft(run.stderr).toBe("");
+			expect
+				.soft(headerBody(run.lines))
+				.toEqual([
+					"test: tests/cart.test.ts",
+					NOT_OVERLAID("e2e/pages/cart.page.ts"),
+					NOT_OVERLAID("tests/helpers.ts"),
+				]);
+			expect
+				.soft(run.seen?.files?.["tests/helpers.ts"])
+				.toBe(base("tests/helpers.ts"));
+			expect.soft(lastLine(run.lines)).toBe("result: red");
+		},
+		TEST_TIMEOUT,
+	);
+});

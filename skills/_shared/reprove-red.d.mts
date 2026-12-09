@@ -50,6 +50,9 @@ export type ReproveCall = {
 	readonly base?: string;
 	readonly tests: readonly { readonly id: string }[];
 	readonly links: readonly string[];
+	/** The `--support` values, `\` read as `/`, as given (from the run folder or the top
+	    folder). */
+	readonly supports: readonly string[];
 	/** The `--env` values as given, `<NAME>=<value>`. */
 	readonly env: readonly string[];
 	readonly timeout: number;
@@ -77,8 +80,11 @@ export type ReproveResult = {
 	readonly call: ReproveCall;
 	readonly commit: string;
 	readonly base: string;
-	/** The copy plan's lines: `test:`, `fixture:`, `removed:` and `diagnostic:`. */
+	/** The copy plan's lines: `test:`, `fixture:`, `removed:`, `support:` and
+	    `diagnostic:`. */
 	readonly header: readonly string[];
+	/** The support files `--support` overlays, from the top folder, sorted (odin#6). */
+	readonly supportOverlaid: readonly string[];
 	/** The report's path, `missing` or `broken: <why>`; absent when no test is named. */
 	readonly report?: string;
 	readonly tests: readonly NamedTest[];

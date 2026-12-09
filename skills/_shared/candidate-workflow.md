@@ -18,6 +18,7 @@ broken gate, never a pass: keep its `diagnostics` and stop.
 owns how each verdict is reported). `--repeat <n>` (1 to 5, placed before the
 line) runs it n times, each in a fresh scratch copy; a test red in some runs
 only is `flaky`, never proof either.
+When a slice adds or updates a shared test-support helper that its new tests import (reported as `not overlaid`), pass `--support <path>` (repeatable, changed test-support files only) to overlay that helper explicitly and record it in `data.support_overlaid`.
 Each line names its runner: pytest, vitest, or Playwright for a spec that the
 nearest `playwright.config.*` covers (inside its literal `testDir`, else its
 folder). Playwright runs from the config's folder and writes its JSON report

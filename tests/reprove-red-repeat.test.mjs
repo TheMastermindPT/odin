@@ -5,7 +5,8 @@
 // never proven (changes-required). The first broken run stops the loop. Without
 // `--repeat`, or with `--repeat 1`, both outputs are byte-identical to the ones before
 // the flag existed (tests/fixtures/reprove-red-baseline.json, captured before it was
-// built). A sequence runner stands in for the test runner: each run takes the next step
+// built, plus the `data.support_overlaid: []` every envelope carries since odin#6). A
+// sequence runner stands in for the test runner: each run takes the next step
 // of a plan kept outside the scratch copy, so no real runner is needed.
 
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
