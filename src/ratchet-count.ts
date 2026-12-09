@@ -154,7 +154,7 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 /** True when `text` holds a line break or any other control character, which a raise
     reason never may: it is shown on one card row. */
 export const hasControlCharacter = (text: string): boolean =>
-	/\p{Cc}/u.test(text);
+	/[\p{Cc}\p{Zl}\p{Zp}]/u.test(text);
 
 const isReason = (value: unknown): value is string =>
 	typeof value === "string" &&

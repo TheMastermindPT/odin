@@ -17,7 +17,7 @@ import {
 	policyGate,
 	ratchetGate,
 } from "../src/evidence-gates.ts";
-import { resolveRange } from "../src/evidence-range.ts";
+import { type Range, resolveRange } from "../src/evidence-range.ts";
 import { cleanupEvidenceFixtures, evidenceRepo } from "./helpers/evidence.ts";
 import { scaled } from "./helpers/timeout.mjs";
 
@@ -346,100 +346,121 @@ describe("broken against absent, at both ends", () => {
 		return r;
 	};
 
-	/** feat/x changes other code, then the merge-base's blob of `path` is deleted from
-	    `.git/objects`: listed there, but git cannot read it. */
-	const objectMissing = (path: string) => () => {
+	/** feat/x commits a distinct valid blob for `path`, then only the merge-base's
+	    blob of `path` is deleted from `.git/objects`: listed at main, unreadable
+	    there, while HEAD's blob stays intact. */
+	const objectMissing = (path: keyof typeof GOOD) => () => {
 		const r = evidenceRepo();
 		atBase(r, GOOD);
-		r.commit("feat: more\n", { "src/b.ts": "export {};\n" });
-		const oid = r.git("rev-parse", `main:${path}`).trim();
-		const file = join(r.dir, ".git", "objects", oid.slice(0, 2), oid.slice(2));
+		r.commit("feat: more\n", {
+			"src/b.ts": "export {};\n",
+			[path]: `${GOOD[path]}\n`,
+		});
+		const baseOid = r.git("rev-parse", `main:${path}`).trim();
+		const headOid = r.git("rev-parse", `HEAD:${path}`).trim();
+		expect(headOid).not.toBe(baseOid);
+		const range = rangeOf(r);
+		const file = join(
+			r.dir,
+			".git",
+			"objects",
+			baseOid.slice(0, 2),
+			baseOid.slice(2),
+		);
 		chmodSync(file, 0o644);
 		rmSync(file);
-		return r;
+		r.git("cat-file", "-e", `HEAD:${path}`);
+		return { r, range };
 	};
 
-	const cases: (readonly [string, () => Repo, boolean, string | undefined])[] =
+	type CaseFixture = Repo | { readonly r: Repo; readonly range: Range };
+
+	const cases: (readonly [
+		string,
+		() => CaseFixture,
+		boolean,
+		string | undefined,
+	])[] = [
 		[
-			[
-				"config object missing at the merge-base",
-				objectMissing(".odin/config.json"),
-				true,
-				"cannot read .odin/config.json",
-			],
-			[
-				"baseline object missing at the merge-base",
-				objectMissing(".odin/ratchets.json"),
-				false,
-				"cannot read .odin/ratchets.json",
-			],
-			[
-				"config invalid at the merge-base",
-				() => {
-					const r = evidenceRepo();
-					atBase(r, { ...GOOD, ".odin/config.json": "{" });
-					r.commit("feat: fix\n", GOOD);
-					return r;
-				},
-				true,
-				undefined,
-			],
-			[
-				"config invalid at the head",
-				() => {
-					const r = ratchetRepo();
-					r.commit("feat: break\n", { ".odin/config.json": "{" });
-					return r;
-				},
-				true,
-				undefined,
-			],
-			[
-				"baseline invalid at the merge-base",
-				() => {
-					const r = evidenceRepo();
-					atBase(r, { ...GOOD, ".odin/ratchets.json": "{" });
-					r.commit("feat: fix\n", GOOD);
-					return r;
-				},
-				false,
-				undefined,
-			],
-			[
-				"baseline invalid at the head",
-				() => {
-					const r = ratchetRepo();
-					r.commit("feat: break\n", { ".odin/ratchets.json": "{" });
-					return r;
-				},
-				false,
-				undefined,
-			],
-			[
-				".odin a file at the merge-base",
-				odinNotAFolder((r) => {
-					r.put(".odin", "not a folder\n");
-					r.git("add", ".odin");
-				}),
-				true,
-				"is not a folder",
-			],
-			[
-				".odin a link at the merge-base",
-				odinNotAFolder((r) => {
-					const blob = r.git("rev-parse", "HEAD:README.md");
-					r.git("update-index", "--add", "--cacheinfo", `120000,${blob},.odin`);
-				}),
-				true,
-				"is not a folder",
-			],
-		];
+			"config object missing at the merge-base",
+			objectMissing(".odin/config.json"),
+			true,
+			"cannot read .odin/config.json",
+		],
+		[
+			"baseline object missing at the merge-base",
+			objectMissing(".odin/ratchets.json"),
+			false,
+			"cannot read .odin/ratchets.json",
+		],
+		[
+			"config invalid at the merge-base",
+			() => {
+				const r = evidenceRepo();
+				atBase(r, { ...GOOD, ".odin/config.json": "{" });
+				r.commit("feat: fix\n", GOOD);
+				return r;
+			},
+			true,
+			undefined,
+		],
+		[
+			"config invalid at the head",
+			() => {
+				const r = ratchetRepo();
+				r.commit("feat: break\n", { ".odin/config.json": "{" });
+				return r;
+			},
+			true,
+			undefined,
+		],
+		[
+			"baseline invalid at the merge-base",
+			() => {
+				const r = evidenceRepo();
+				atBase(r, { ...GOOD, ".odin/ratchets.json": "{" });
+				r.commit("feat: fix\n", GOOD);
+				return r;
+			},
+			false,
+			undefined,
+		],
+		[
+			"baseline invalid at the head",
+			() => {
+				const r = ratchetRepo();
+				r.commit("feat: break\n", { ".odin/ratchets.json": "{" });
+				return r;
+			},
+			false,
+			undefined,
+		],
+		[
+			".odin a file at the merge-base",
+			odinNotAFolder((r) => {
+				r.put(".odin", "not a folder\n");
+				r.git("add", ".odin");
+			}),
+			true,
+			"is not a folder",
+		],
+		[
+			".odin a link at the merge-base",
+			odinNotAFolder((r) => {
+				const blob = r.git("rev-parse", "HEAD:README.md");
+				r.git("update-index", "--add", "--cacheinfo", `120000,${blob},.odin`);
+			}),
+			true,
+			"is not a folder",
+		],
+	];
 
 	it.each(cases)(
 		"%s: broken, never absent",
 		(_what, make, configBroken, why) => {
-			const r = make();
-			const range = rangeOf(r);
+			const built = make();
+			const r = "range" in built ? built.r : built;
+			const range = "range" in built ? built.range : rangeOf(r);
 			const gates = [ratchetGate(range), policyGate(range)];
 			if (configBroken) gates.push(migrationsGate(range));
 			for (const gate of gates) {

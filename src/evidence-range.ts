@@ -75,17 +75,28 @@ const branchOf = ({ root }: Repo): string | null => {
 	return process.env.GITHUB_HEAD_REF || null;
 };
 
-/** The range of `odin evidence --base <base> --head <head>` run in `cwd`. */
-export const resolveRange = (cwd: string, given: Ends): Range => {
+/** The resolved endpoints and merge-base of a range, without its diff or branch. */
+type RangeEnds = {
+	readonly root: string;
+	readonly base: string;
+	readonly head: string;
+	readonly mergeBase: string;
+};
+
+const resolveRangeEnds = (cwd: string, given: Ends): RangeEnds => {
 	const repo = topOf(cwd);
 	const ends = commitShas(repo, given);
 	const mergeBase = mergeBaseOf(repo, ends);
+	return { root: repo.root, ...ends, mergeBase };
+};
+
+/** The range of `odin evidence --base <base> --head <head>` run in `cwd`. */
+export const resolveRange = (cwd: string, given: Ends): Range => {
+	const ends = resolveRangeEnds(cwd, given);
 	return {
-		root: repo.root,
 		...ends,
-		mergeBase,
-		branch: branchOf(repo),
-		files: renamedRangeFiles(repo.root, `${mergeBase}..${ends.head}`),
+		branch: branchOf({ root: ends.root }),
+		files: renamedRangeFiles(ends.root, `${ends.mergeBase}..${ends.head}`),
 	};
 };
 
@@ -94,18 +105,28 @@ const required = (value: string | undefined, name: keyof Ends): string => {
 	return value;
 };
 
-/** The range of a `--base <rev> --head <rev>` call with nothing else, run in `cwd`. */
-export const rangeOfCall = (args: readonly string[], cwd: string): Range => {
+const parseEndsCall = (args: readonly string[]): Ends => {
 	const { values, positionals } = parseCall(args, {
 		base: { type: "string" },
 		head: { type: "string" },
 	});
 	requirePositionals(positionals, 0, "nothing");
-	return resolveRange(cwd, {
+	return {
 		base: required(values.base, "base"),
 		head: required(values.head, "head"),
-	});
+	};
 };
+
+/** The range of a `--base <rev> --head <rev>` call with nothing else, run in `cwd`. */
+export const rangeOfCall = (args: readonly string[], cwd: string): Range =>
+	resolveRange(cwd, parseEndsCall(args));
+
+/** The resolved endpoints and merge-base of a `--base <rev> --head <rev>` call with
+    nothing else, run in `cwd`, without reading the diff or branch. */
+export const rangeEndsOfCall = (
+	args: readonly string[],
+	cwd: string,
+): RangeEnds => resolveRangeEnds(cwd, parseEndsCall(args));
 
 /** True when `sha` is a commit of `mergeBase..head` (head itself included). */
 export const inRange = (range: Range, sha: string): boolean => {
