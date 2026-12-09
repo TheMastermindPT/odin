@@ -7,7 +7,7 @@
 //
 // Expected model ↔ effort alignment:
 //   effort: low     → haiku (or sonnet — sonnet is always acceptable)
-//   effort: medium  → sonnet (or haiku if the agent is simple enough)
+//   effort: medium  → haiku, sonnet, or opus (all silent)
 //   effort: high    → sonnet minimum (opus is acceptable, haiku is a warning)
 //   effort: xhigh   → sonnet minimum (opus is acceptable, haiku is a warning)
 //
@@ -47,9 +47,8 @@ function checkAlignment(agentType, model, effort) {
 	if (actualTier === null) return;
 
 	switch (effort) {
-		case "low":
-		case "medium": {
-			// Low/medium effort: haiku or sonnet expected. Opus is over-provisioned.
+		case "low": {
+			// Low effort: haiku or sonnet expected. Opus is over-provisioned.
 			if (actualTier >= 3) {
 				process.stderr.write(
 					`[odin-hook] NOTE: agent "${agentType}" has effort "${effort}" but model "${model}" ` +
@@ -58,6 +57,9 @@ function checkAlignment(agentType, model, effort) {
 			}
 			break;
 		}
+		case "medium":
+			// Medium effort: haiku, sonnet, or opus are all valid silently.
+			break;
 		case "high":
 		case "xhigh": {
 			// High/xhigh effort: sonnet minimum. Haiku is under-provisioned.
