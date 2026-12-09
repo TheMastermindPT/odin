@@ -577,12 +577,19 @@ const refuseOverlaps = (links) => {
 };
 
 /** A link whose folder covers an overlaid test, fixture or `--support` path would
-    replace what buildScratch wrote when placeLinks runs, so it is broken. */
+    replace what buildScratch wrote when placeLinks runs, so it is broken. Case is folded
+    on Windows and macOS so mixed-case link arguments cannot bypass the check on
+    case-insensitive filesystems. */
 const refuseLinkShadowing = (links, paths) => {
+	const fold =
+		process.platform === "win32" || process.platform === "darwin"
+			? (s) => s.toLowerCase()
+			: (s) => s;
 	for (const { link, inside } of links) {
-		const dir = inside.replace(/\\/g, "/").replace(/\/+$/, "");
+		const dir = fold(inside.replace(/\\/g, "/").replace(/\/+$/, ""));
 		for (const at of paths) {
-			if (at === dir || at.startsWith(`${dir}/`)) {
+			const folded = fold(at);
+			if (folded === dir || folded.startsWith(`${dir}/`)) {
 				throw new Error(`link target overlaps overlaid path ${at}: ${link}`);
 			}
 		}
