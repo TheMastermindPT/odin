@@ -42,14 +42,32 @@ export const CITE_RE = new RegExp(
 export const EXEMPT_RE =
 	/(^|\/)\.odin\/|^https?:|node_modules|\{|\}|^-|\*|^(metrics|semantic|mutation|coverage|fingerprint|warrant|now|review-range|validate-artifact|check-citations|git-context|store|citation-grammar)\.mjs$/;
 
+/** True when `tok` starts with an opening `(` that has no matching `)` inside `tok`. */
+function hasUnmatchedLeadingParen(tok) {
+	if (!tok.startsWith("(")) return false;
+	let depth = 0;
+	for (const ch of tok) {
+		if (ch === "(") depth += 1;
+		else if (ch === ")") depth -= 1;
+		if (depth === 0) return false;
+	}
+	return depth > 0;
+}
+
 /** Every non-exempt citation in a text chunk: { raw, tok, line, end }. */
 export function citesIn(chunk) {
 	const out = [];
 	for (const m of chunk.matchAll(CITE_RE)) {
-		if (EXEMPT_RE.test(m[1])) continue;
+		let raw = m[0];
+		let tok = m[1];
+		while (hasUnmatchedLeadingParen(tok)) {
+			tok = tok.slice(1);
+			raw = raw.slice(1);
+		}
+		if (EXEMPT_RE.test(tok)) continue;
 		out.push({
-			raw: m[0],
-			tok: m[1],
+			raw,
+			tok,
 			line: m[2] ? Number(m[2]) : null,
 			end: m[3] ? Number(m[3]) : null,
 		});

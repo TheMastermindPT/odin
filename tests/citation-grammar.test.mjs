@@ -183,6 +183,56 @@ describe("citation-grammar", () => {
 		}
 	});
 
+	// 5. Unmatched leading parentheses from prose-parenthesized citations are
+	//    stripped while balanced route-group segments stay intact, and exempt
+	//    tokens inside parentheses stay exempt.
+	it("strips unmatched leading parens in citesIn without breaking route groups or exemptions", () => {
+		assert.deepEqual(citesIn("see (lib/generation/foo.ts:21) for details"), [
+			{
+				raw: "lib/generation/foo.ts:21",
+				tok: "lib/generation/foo.ts",
+				line: 21,
+				end: null,
+			},
+		]);
+		assert.deepEqual(citesIn("see (app/(auth)/login.ts:10)"), [
+			{
+				raw: "app/(auth)/login.ts:10",
+				tok: "app/(auth)/login.ts",
+				line: 10,
+				end: null,
+			},
+		]);
+		assert.deepEqual(citesIn("nested ((lib/foo.ts:5-9)) cite"), [
+			{
+				raw: "lib/foo.ts:5-9",
+				tok: "lib/foo.ts",
+				line: 5,
+				end: 9,
+			},
+		]);
+		assert.deepEqual(citesIn("root route group (auth)/login.ts:10"), [
+			{
+				raw: "(auth)/login.ts:10",
+				tok: "(auth)/login.ts",
+				line: 10,
+				end: null,
+			},
+		]);
+		assert.deepEqual(citesIn("nested route group app/(auth)/login.ts:10"), [
+			{
+				raw: "app/(auth)/login.ts:10",
+				tok: "app/(auth)/login.ts",
+				line: 10,
+				end: null,
+			},
+		]);
+		assert.deepEqual(
+			citesIn("exempt (.odin/artifacts/plans/x.md) and (store.mjs)"),
+			[],
+		);
+	});
+
 	// Sanity: the shared regexes are the exported objects the consumers import.
 	it("Sanity: the shared regexes are the exported objects the consumers import", () => {
 		assert.ok(
