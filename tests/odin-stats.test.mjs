@@ -467,6 +467,111 @@ describe("odin stats: review yield and mechanism-scout triage", () => {
 		},
 		TIMEOUT,
 	);
+
+	it(
+		"discovers review files in linked worktrees when main checkout has no .odin or an empty .odin (#8)",
+		() => {
+			const dir = repo();
+			const wt = join(tempDir(), "wt-reviews");
+			git(dir, "worktree", "add", "-q", "-b", "feat/wt-reviews", wt);
+			putReview(wt, "evidence/feat-wt/s1-candidate-review-1.md", TRIAGED);
+
+			// Main checkout has no .odin folder at all.
+			const noFolder = stats(dir).envelope.data;
+			expect(noFolder.review_yield).toMatchObject({
+				status: "ok",
+				files: 1,
+				complete: true,
+			});
+			expect(noFolder.mechanism_scout.triage).toEqual({
+				status: "ok",
+				complete: true,
+				mechanism: 1,
+				patch: 2,
+				mechanism_percent: 33,
+			});
+
+			// Main checkout has an empty .odin folder.
+			mkdirSync(join(dir, ".odin"), { recursive: true });
+			const emptyFolder = stats(dir).envelope.data;
+			expect(emptyFolder.review_yield).toMatchObject({
+				status: "ok",
+				files: 1,
+				complete: true,
+			});
+			expect(emptyFolder.mechanism_scout.triage).toEqual({
+				status: "ok",
+				complete: true,
+				mechanism: 1,
+				patch: 2,
+				mechanism_percent: 33,
+			});
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"deduplicates identical committed review files across worktrees while counting branch-only files (#8)",
+		() => {
+			const dir = repo();
+			putReview(dir, "evidence/shared/s1-candidate-review-1.md", TRIAGED);
+			git(dir, "add", ".odin");
+			git(dir, "commit", "-q", "-m", "commit shared review");
+
+			const wt = join(tempDir(), "wt-branch");
+			git(dir, "worktree", "add", "-q", "-b", "feat/branch-only", wt);
+			putReview(
+				wt,
+				"evidence/branch-only/s2-review.md",
+				"| source | resolution |\n| --- | --- |\n| verifier | fixed -- mechanism: parser |\n",
+			);
+
+			const { review_yield, mechanism_scout } = stats(dir).envelope.data;
+			expect(review_yield.status).toBe("ok");
+			expect(review_yield.files).toBe(2);
+			expect(review_yield.complete).toBe(true);
+			expect(review_yield.sources).toEqual([
+				{
+					source: "code",
+					findings: 3,
+					acted: 2,
+					not_acted: 0,
+					deferred: 0,
+					pending: 1,
+					unknown: 0,
+					yield: "100%",
+				},
+				{
+					source: "coverage",
+					findings: 2,
+					acted: 1,
+					not_acted: 1,
+					deferred: 0,
+					pending: 0,
+					unknown: 0,
+					yield: "50%",
+				},
+				{
+					source: "verifier",
+					findings: 2,
+					acted: 1,
+					not_acted: 0,
+					deferred: 1,
+					pending: 0,
+					unknown: 0,
+					yield: "50%",
+				},
+			]);
+			expect(mechanism_scout.triage).toEqual({
+				status: "ok",
+				complete: true,
+				mechanism: 2,
+				patch: 2,
+				mechanism_percent: 50,
+			});
+		},
+		TIMEOUT,
+	);
 });
 
 describe("odin stats: scope", () => {
@@ -690,6 +795,35 @@ describe("odin stats: scope", () => {
 					"no finished agent run in range (1 unfinished, 1 finish without a start)",
 				),
 			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"ignores legacy orphan agent-done rows with agent: null while still counting named orphans (#9)",
+		() => {
+			const dir = repo();
+			writeLog(dir, [
+				start(0, VERIFIER, "v1"),
+				done(5, VERIFIER, "v1"),
+				done(6, null, "eph1"),
+				done(7, "", "eph2"),
+			]);
+			expect(stats(dir).envelope.data.agents).toMatchObject({
+				status: "ok",
+				finishes_without_start: 0,
+			});
+
+			writeLog(dir, [
+				start(0, VERIFIER, "v1"),
+				done(5, VERIFIER, "v1"),
+				done(6, null, "eph1"),
+				done(7, CODE, "real-orphan"),
+			]);
+			expect(stats(dir).envelope.data.agents).toMatchObject({
+				status: "ok",
+				finishes_without_start: 1,
+			});
 		},
 		TIMEOUT,
 	);

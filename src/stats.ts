@@ -22,13 +22,15 @@
 // `undated_records`, each with a diagnostic, never fatal. A bad argument, a cwd in no
 // repository or a log that cannot be read is a broken call (exit 2).
 
+import { statSync } from "node:fs";
 import { join } from "node:path";
 import {
 	cycleCommonAt,
 	cycleLogPath,
 	readAllCycleLogs,
 } from "../skills/_shared/cycles.mjs";
-import { realPath } from "../skills/_shared/real-path.mjs";
+import { realPath, realPosix } from "../skills/_shared/real-path.mjs";
+import { listWorktrees, type Worktree } from "../skills/_shared/worktrees.mjs";
 import { parseCall, requirePositionals } from "./args.ts";
 import { type Command, type CommandResult, UsageError } from "./contract.ts";
 import { gitProblem, runGit } from "./git.ts";
@@ -87,14 +89,43 @@ const parseRange = (args: readonly string[]): Range => {
 	};
 };
 
-/** The repository's review folder: `.odin` at its real top folder. */
-const reviewRootAt = (cwd: string): string => {
+type ReviewRoots = {
+	readonly primary: string;
+	readonly roots: readonly string[];
+	readonly diagnostics: readonly string[];
+};
+
+/** The repository's review folders: `.odin` at this checkout's real top folder first,
+    followed by every linked worktree's `.odin`, deduplicated by canonical path. */
+const reviewRootsAt = (cwd: string): ReviewRoots => {
 	const top = runGit(cwd, ["rev-parse", "--show-toplevel"]);
 	if (!top.ok)
 		throw new Error(
 			`cannot find the repository's top folder: ${gitProblem(top)}`,
 		);
-	return join(realPath(top.stdout.trim()), ".odin");
+	const primary = join(realPath(top.stdout.trim()), ".odin");
+	const roots = [primary];
+	const seen = new Set([realPosix(primary)]);
+	const diagnostics: string[] = [];
+	let worktrees: Worktree[] = [];
+	try {
+		worktrees = listWorktrees(cwd);
+	} catch (error) {
+		const detail = String(error instanceof Error ? error.message : error).split(
+			/\r?\n/,
+		)[0];
+		diagnostics.push(`worktree list unavailable: ${detail}`);
+	}
+	for (const wt of worktrees) {
+		if (wt.bare || wt.prunable) continue;
+		if (!statSync(wt.path, { throwIfNoEntry: false })?.isDirectory()) continue;
+		const root = join(realPath(wt.path), ".odin");
+		const key = realPosix(root);
+		if (seen.has(key)) continue;
+		seen.add(key);
+		roots.push(root);
+	}
+	return { primary, roots, diagnostics };
 };
 
 type LogRead = {
@@ -146,10 +177,10 @@ export const statsCommand: Command = {
 	run: (args, { cwd }): CommandResult => {
 		const range = parseRange(args);
 		const common = cycleCommonAt(cwd);
-		const reviewRoot = reviewRootAt(cwd);
+		const reviewRoots = reviewRootsAt(cwd);
 		const read = readCycleLog(common);
 		const fromLog = logSections(read.records, range);
-		const reviews = reviewSections(reviewRoot, {
+		const reviews = reviewSections(reviewRoots.roots, {
 			since: range.since !== null,
 			branch: range.branch !== null,
 		});
@@ -168,7 +199,7 @@ export const statsCommand: Command = {
 			data: {
 				log: cycleLogPath(common),
 				log_files: [...read.files],
-				review_root: reviewRoot,
+				review_root: reviewRoots.primary,
 				scope: {
 					since:
 						range.since === null ? null : new Date(range.since).toISOString(),
@@ -182,7 +213,11 @@ export const statsCommand: Command = {
 				review_yield: reviews.reviewYield,
 				mechanism_scout: { runs: fromLog.scoutRuns, triage: reviews.triage },
 			},
-			diagnostics: [...logDiagnostics(read), ...reviews.diagnostics],
+			diagnostics: [
+				...logDiagnostics(read),
+				...reviewRoots.diagnostics,
+				...reviews.diagnostics,
+			],
 		};
 	},
 };

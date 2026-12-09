@@ -72,3 +72,32 @@ describe("cycle-timing over skew and replaced starts (S5a-6)", () => {
 		]);
 	});
 });
+
+describe("cycle-timing orphan filtering (#9)", () => {
+	it("ignores unmatched agent-done rows with null, empty, or omitted agent while keeping named orphans and paired runs", () => {
+		const anonymousOrphans = [
+			{ event: "agent-done", agent: null, agent_id: "e1", time: at(1) },
+			{ event: "agent-done", agent: "", agent_id: "e2", time: at(2) },
+			{ event: "agent-done", agent_id: "e3", time: at(3) },
+		];
+		expect(agentRuns(anonymousOrphans).orphans).toEqual([]);
+
+		// Paired dispatch + agent-done still closes normally even when finish has agent: null.
+		const pairedWithNullFinish = [
+			start(0, "p1"),
+			{ event: "agent-done", agent: null, agent_id: "p1", time: at(4) },
+		];
+		const paired = agentRuns(pairedWithNullFinish);
+		expect(paired.runs).toEqual([{ agent: "x", ms: 4 * 60_000, time: at(0) }]);
+		expect(paired.orphans).toEqual([]);
+
+		// Unmatched agent-done with a real agent name still counts as an orphan.
+		const namedOrphan = {
+			event: "agent-done",
+			agent: "odin:slice-verifier",
+			agent_id: "n1",
+			time: at(5),
+		};
+		expect(agentRuns([namedOrphan]).orphans).toEqual([namedOrphan]);
+	});
+});

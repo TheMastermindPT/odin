@@ -30,13 +30,15 @@
 // countBySource, storeFindings (one store or cross file's text; pure); readReviews
 // (reads the files).
 
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { basename, join, relative, resolve } from "node:path";
 // A headless model of another provider (`odin cross`): `cross:<provider>/<model>`, kept
 // whole as its own source.
 import { CROSS_LENS, CROSS_SOURCE, crossSource } from "./cross-source.mjs";
 import { parseFences } from "./fences.mjs";
 import { isMain } from "./is-main.mjs";
+import { realPosix } from "./real-path.mjs";
 
 const RESOLUTIONS = [
 	["acted", /^(fixed|fix|applied|apply)\b/],
@@ -263,19 +265,51 @@ const parseArgs = (argv) => {
 	return roots;
 };
 
-/** Findings of every review file; a file that cannot be read goes to `broken`. */
-const collect = (files, broken) =>
-	files.flatMap((path) => {
+/** Findings and deduplicated file count across `{ root, path }` entries; a file that
+    cannot be read goes to `broken` and is still counted. When scanning multiple roots,
+    a later root's file with the same root-relative path and sha256 content as an
+    earlier root's file is skipped so shared worktree files are not double-counted. */
+const collect = (entries, multiRoot, broken) => {
+	const seenCanonical = new Set();
+	const seenContent = new Set();
+	const findings = [];
+	let files = 0;
+	for (const { root, path } of entries) {
+		const canonical = realPosix(path);
+		if (seenCanonical.has(canonical)) continue;
+		seenCanonical.add(canonical);
+		let text;
 		try {
-			const text = readFileSync(path, "utf-8");
-			return path.endsWith(".json")
-				? storeFindings(text)
-				: markdownFindings(path, text, broken);
+			text = readFileSync(path, "utf-8");
+		} catch (error) {
+			files++;
+			broken.push(`${path}: ${String(error?.message ?? error).split("\n")[0]}`);
+			continue;
+		}
+		if (multiRoot) {
+			const rel = relative(root, path).replaceAll("\\", "/");
+			// Normalize CRLF so identical committed files checked out with different
+			// line endings across worktrees on Windows hash identically.
+			const hash = createHash("sha256")
+				.update(text.replaceAll("\r\n", "\n"))
+				.digest("hex");
+			const key = `${rel}\0${hash}`;
+			if (seenContent.has(key)) continue;
+			seenContent.add(key);
+		}
+		files++;
+		try {
+			findings.push(
+				...(path.endsWith(".json")
+					? storeFindings(text)
+					: markdownFindings(path, text, broken)),
+			);
 		} catch (error) {
 			broken.push(`${path}: ${String(error?.message ?? error).split("\n")[0]}`);
-			return [];
 		}
-	});
+	}
+	return { files, findings };
+};
 
 /** Bucket counts per source, sorted by source; a multi-source finding counts once per
     source. */
@@ -307,10 +341,12 @@ const assertRoots = (roots) => {
     readable folder. */
 export const readReviews = (roots) => {
 	assertRoots(roots);
-	const files = roots.flatMap(reviewFiles);
+	const entries = roots.flatMap((root) =>
+		reviewFiles(root).map((path) => ({ root, path })),
+	);
 	const unreadable = [];
-	const findings = collect(files, unreadable);
-	return { files: files.length, unreadable, findings };
+	const { files, findings } = collect(entries, roots.length > 1, unreadable);
+	return { files, unreadable, findings };
 };
 
 /** The CLI's stdout, stderr lines and exit code for `argv`; throws on a broken call. */

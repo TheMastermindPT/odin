@@ -9,7 +9,7 @@
 // resolution are each unavailable with why, never a zero. A file or row that could not
 // be read makes the sections incomplete (`complete: false`) and is named.
 
-import { existsSync } from "node:fs";
+import { statSync } from "node:fs";
 import {
 	countBySource,
 	readReviews,
@@ -94,15 +94,25 @@ const triageSection = ({ files, unreadable, findings }: Read) => {
 	};
 };
 
-/** The review sections for the review folder `root`. A `--since` or `--branch` range
-    makes both unavailable, naming the filter: review rows carry neither. */
-export const reviewSections = (root: string, range: ReviewRange): Sections => {
+/** The review sections for the review folder `root` (or ordered roots, primary first).
+    A `--since` or `--branch` range makes both unavailable, naming the filter: review
+    rows carry neither. */
+export const reviewSections = (
+	root: string | readonly string[],
+	range: ReviewRange,
+): Sections => {
 	const narrowed = unselectable(range);
 	if (narrowed) return both(narrowed);
-	if (!existsSync(root)) return both(unavailable(`no review folder: ${root}`));
-	const read = readReviews([root]);
+	const roots = typeof root === "string" ? [root] : root;
+	const primary = roots[0] ?? "";
+	const existingRoots = roots.filter((r) =>
+		statSync(r, { throwIfNoEntry: false })?.isDirectory(),
+	);
+	if (existingRoots.length === 0)
+		return both(unavailable(`no review folder: ${primary}`));
+	const read = readReviews(existingRoots);
 	if (read.files === 0)
-		return both(unavailable(`no review file under ${root}`));
+		return both(unavailable(`no review file under ${primary}`));
 	return {
 		reviewYield: yieldSection(read),
 		triage: triageSection(read),

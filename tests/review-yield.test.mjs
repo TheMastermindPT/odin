@@ -436,4 +436,38 @@ describe("review-yield review round 2", () => {
 		);
 		expect(classifyResolution("open")).toBe("pending");
 	});
+
+	it("readReviews deduplicates identical (relPath, content) files across roots while keeping distinct files (#8)", async () => {
+		const { readReviews } = await import("../skills/_shared/review-yield.mjs");
+		const rootA = tempDir();
+		const rootB = tempDir();
+		const shared =
+			"| source | resolution |\n| --- | --- |\n| code | fixed -- patch: shared |\n";
+		const modifiedA =
+			"| source | resolution |\n| --- | --- |\n| coverage | fixed -- patch: v1 |\n";
+		const modifiedB =
+			"| source | resolution |\n| --- | --- |\n| coverage | fixed -- mechanism: v2 |\n";
+		const uniqueB =
+			"| source | resolution |\n| --- | --- |\n| verifier | deferred |\n";
+
+		put(rootA, "evidence/shared/s1-review.md", shared);
+		put(rootB, "evidence/shared/s1-review.md", shared);
+		put(rootA, "evidence/diverged/s2-review.md", modifiedA);
+		put(rootB, "evidence/diverged/s2-review.md", modifiedB);
+		put(rootB, "evidence/only-b/s3-review.md", uniqueB);
+
+		const res = readReviews([rootA, rootB]);
+		expect(res.files).toBe(4);
+		expect(res.unreadable).toEqual([]);
+		expect(res.findings).toEqual([
+			{ sources: ["coverage"], bucket: "acted", triage: "patch" },
+			{ sources: ["code"], bucket: "acted", triage: "patch" },
+			{ sources: ["coverage"], bucket: "acted", triage: "mechanism" },
+			{ sources: ["verifier"], bucket: "deferred", triage: null },
+		]);
+
+		// Passing the same root twice deduplicates by canonical path.
+		const sameRoot = readReviews([rootA, rootA]);
+		expect(sameRoot.files).toBe(2);
+	});
 });
