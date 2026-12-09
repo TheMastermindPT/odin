@@ -24,6 +24,7 @@ All notable changes to Odin are documented in this file.
 
 ### Fixed
 
+- **Ratchet line-separator rejection and eval-harness guards (#2):** reject Unicode line and paragraph separators (`U+2028`, `U+2029`) in ratchet raise reasons, run collection-level duplicate-trial and mixed-SHA validators in `compare-evals.mjs --should-stop`, and prevent collision-disambiguated case labels from colliding with singleton labels in `compare-evals.mjs`.
 - **Cross-worktree review discovery in `odin stats` (#8):** scan `.odin/` folders across linked git worktrees (deduplicating identical shared review files across worktrees) so running `odin stats` from the main checkout includes `review_yield` and `mechanism_scout.triage` from active linked worktrees.
 - **Ignore non-Odin `SubagentStop` events with no `agent_type` (#9):** skip writing `agent-done` cycle-log rows when `SubagentStop` carries no `agent_type`, and ignore legacy unmatched `agent: null` `agent-done` rows when counting `agents.finishes_without_start` in `cycle-timing.mjs` and `odin stats`.
 - **Un-overlaid test-support imports in `odin reprove-red` (#11):** do not classify missing modules or symbols from changed test-support files left at base (`not overlaid`) as `red (import)` / `acceptable` in Python (`import-red.mjs`) or JS/TS (`js-import-red.mjs`), emitting a `load-error:` pointing to `--support <path>` when overlayable (or explaining the `src/` restriction).

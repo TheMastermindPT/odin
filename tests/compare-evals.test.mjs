@@ -4,7 +4,7 @@
 // aborted runs listed apart, the bug list grouped and scrubbed, and each stop reason.
 
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import {
 	mkdirSync,
 	mkdtempSync,
@@ -300,6 +300,42 @@ describe("scrubbing every printed case_id and path", () => {
 		);
 		expect(out.comparisons).toHaveLength(1);
 		expect(out.comparisons[0].verdict).toMatch(/candidate ahead by 0\.80/);
+	});
+
+	it("disambiguated collision labels never collide with a singleton label and are order-independent", () => {
+		const terms = ["acme", "globex"];
+		const acmeHash8 = createHmac("sha256", "acme\nglobex")
+			.update("acme-login")
+			.digest("hex")
+			.slice(0, 8);
+		const globexHash8 = createHmac("sha256", "acme\nglobex")
+			.update("globex-login")
+			.digest("hex")
+			.slice(0, 8);
+		const singletonId = `<private>-login#${acmeHash8}`;
+		const rows = [
+			result({ case_id: "acme-login", grade: { checks: {}, score: 0.1 } }),
+			result({ case_id: "globex-login", grade: { checks: {}, score: 0.5 } }),
+			result({ case_id: singletonId, grade: { checks: {}, score: 0.9 } }),
+		];
+		const forward = card(rows, { terms });
+		const reversed = card([...rows].reverse(), { terms });
+		expect(forward.status).toBe("ok");
+		expect(reversed.status).toBe("ok");
+		expect(forward.arms.base.cases).toBe(3);
+		expect(Object.keys(forward.arms.base.per_case)).toHaveLength(3);
+		expect(forward.arms.base.per_case[singletonId]?.mean).toBe(0.9);
+		expect(
+			forward.arms.base.per_case[`<private>-login#${globexHash8}`]?.mean,
+		).toBe(0.5);
+		const acmeEntry = Object.entries(forward.arms.base.per_case).find(
+			([, stats]) => stats.mean === 0.1,
+		);
+		expect(acmeEntry?.[0]).toMatch(/^<private>-login#[0-9a-f]{9,}$/);
+		expect(acmeEntry?.[0]).not.toBe(singletonId);
+		expect(reversed.arms.base.per_case).toEqual(forward.arms.base.per_case);
+		expect(JSON.stringify(forward)).not.toMatch(/acme|globex/i);
+		expect(JSON.stringify(reversed)).not.toMatch(/acme|globex/i);
 	});
 
 	it("scrubs the file and case_id named in a broken reason", () => {
@@ -619,7 +655,10 @@ describe("the stop rule", () => {
 			},
 			odin_bugs: [{ kind: "bad-citation", detail: "x" }],
 		});
-		expect(shouldStop(miss, [miss])).toEqual({ stop: false, reason: null });
+		expect(shouldStop(miss, [{ ...miss, trial: 2 }])).toEqual({
+			stop: false,
+			reason: null,
+		});
 	});
 
 	it("exits 1 with the reason on the command line, 0 otherwise", () => {
@@ -723,5 +762,113 @@ describe("the stop rule", () => {
 		);
 		expect(res.status).toBe(1);
 		expect(res.stdout).toMatch(/stop: .*unreadable/);
+	});
+
+	it("stops when result and batch mix plugin_sha within one arm", () => {
+		const verdict = shouldStop(result({ trial: 2, plugin_sha: "ccc3333" }), [
+			result({ trial: 1, plugin_sha: "aaa1111" }),
+		]);
+		expect(verdict.stop).toBe(true);
+		expect(verdict.reason).toMatch(/^broken result: mixed plugin_sha/);
+		expect(verdict.reason).toContain("aaa1111");
+		expect(verdict.reason).toContain("ccc3333");
+	});
+
+	it("stops on the command line when --should-stop and --batch mix plugin_sha", () => {
+		const batch = join(tmp, "stop-mixed-sha");
+		mkdirSync(batch, { recursive: true });
+		const t1 = join(batch, "t1.json");
+		const t2 = join(batch, "t2.json");
+		writeFileSync(
+			t1,
+			JSON.stringify(result({ trial: 1, plugin_sha: "aaa1111" })),
+		);
+		writeFileSync(
+			t2,
+			JSON.stringify(result({ trial: 2, plugin_sha: "ccc3333" })),
+		);
+		const res = spawnSync(
+			process.execPath,
+			[SCRIPT, "--should-stop", t2, "--batch", batch],
+			{ encoding: "utf-8", env: { ...process.env, ODIN_PRIVATE_TERMS: "" } },
+		);
+		expect(res.status).toBe(1);
+		expect(res.stdout).toMatch(/^stop: broken result: mixed plugin_sha/);
+		expect(res.stdout).toContain("aaa1111");
+		expect(res.stdout).toContain("ccc3333");
+	});
+
+	it("stops on a duplicate (arm, case_id, trial) across result and batch", () => {
+		const verdict = shouldStop(result({ trial: 1 }), [result({ trial: 1 })]);
+		expect(verdict.stop).toBe(true);
+		expect(verdict.reason).toMatch(
+			/^broken result: duplicate trial base \/ C1 \/ 1/,
+		);
+	});
+
+	it("stops on a duplicate trial in two distinct files on the command line and scrubs private terms", () => {
+		const batch = join(tmp, "stop-dup-trial", "AcmeCorp");
+		mkdirSync(batch, { recursive: true });
+		const t1 = join(batch, "acmecorp-a.json");
+		const t2 = join(batch, "acmecorp-b.json");
+		const dup = result({ case_id: "acmecorp-7", trial: 1 });
+		writeFileSync(t1, JSON.stringify(dup));
+		writeFileSync(t2, JSON.stringify(dup));
+		const terms = join(tmp, "stop-dup-terms.txt");
+		writeFileSync(terms, "AcmeCorp\n");
+		const res = spawnSync(
+			process.execPath,
+			[SCRIPT, "--should-stop", t1, "--batch", batch],
+			{ encoding: "utf-8", env: { ...process.env, ODIN_PRIVATE_TERMS: terms } },
+		);
+		expect(res.status).toBe(1);
+		expect(res.stdout).toMatch(
+			/^stop: broken result: duplicate trial base \/ <private>-7 \/ 1/,
+		);
+		expect(res.stdout).toContain("<private>-a.json");
+		expect(res.stdout).toContain("<private>-b.json");
+		expect(res.stdout).not.toMatch(/acmecorp/i);
+	});
+
+	it("continues on the command line when --batch contains the same result file and another distinct trial", () => {
+		const batch = join(tmp, "stop-self-distinct");
+		mkdirSync(batch, { recursive: true });
+		const t1 = join(batch, "t1.json");
+		writeFileSync(t1, JSON.stringify(result({ trial: 1 })));
+		writeFileSync(join(batch, "t2.json"), JSON.stringify(result({ trial: 2 })));
+		const res = spawnSync(
+			process.execPath,
+			[SCRIPT, "--should-stop", t1, "--batch", batch],
+			{ encoding: "utf-8", env: { ...process.env, ODIN_PRIVATE_TERMS: "" } },
+		);
+		expect(res.status, res.stdout).toBe(0);
+		expect(res.stdout.trim()).toBe("continue");
+	});
+
+	it("continues on the command line when --batch holds a file symlink alias to another trial", (ctx) => {
+		const batch = join(tmp, "stop-batch-symlink");
+		mkdirSync(batch, { recursive: true });
+		const t1 = join(batch, "t1.json");
+		const t2 = join(batch, "t2.json");
+		const alias = join(batch, "t1-alias.json");
+		writeFileSync(t1, JSON.stringify(result({ trial: 1 })));
+		writeFileSync(t2, JSON.stringify(result({ trial: 2 })));
+		try {
+			symlinkSync(t1, alias, "file");
+		} catch (error) {
+			if (
+				process.platform === "win32" &&
+				(error?.code === "EPERM" || error?.code === "EACCES")
+			)
+				return ctx.skip();
+			throw error;
+		}
+		const res = spawnSync(
+			process.execPath,
+			[SCRIPT, "--should-stop", t2, "--batch", batch],
+			{ encoding: "utf-8", env: { ...process.env, ODIN_PRIVATE_TERMS: "" } },
+		);
+		expect(res.status, res.stdout).toBe(0);
+		expect(res.stdout.trim()).toBe("continue");
 	});
 });

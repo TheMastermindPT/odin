@@ -345,6 +345,8 @@ describe("odin ratchet --update", () => {
 		[{ count: 3, raised_by_reason: "r", raised_from: 1, x: 1 }],
 		[{ count: 3, raised_by_reason: "line one\nline two" }],
 		[{ count: 3, raised_by_reason: "tab\there", raised_from: 1 }],
+		[{ count: 3, raised_by_reason: "line one\u2028line two" }],
+		[{ count: 3, raised_by_reason: "para one\u2029para two", raised_from: 1 }],
 	])(
 		"a baseline entry %j is broken",
 		(entry) => {
@@ -408,6 +410,14 @@ describe("odin ratchet --update", () => {
 		],
 		[
 			["--update", "--allow-increase", "todo", "--reason", "a\u0007b"],
+			"--reason must not hold a newline or other control character",
+		],
+		[
+			["--update", "--allow-increase", "todo", "--reason", "a\u2028b"],
+			"--reason must not hold a newline or other control character",
+		],
+		[
+			["--update", "--allow-increase", "todo", "--reason", "a\u2029b"],
 			"--reason must not hold a newline or other control character",
 		],
 	])(

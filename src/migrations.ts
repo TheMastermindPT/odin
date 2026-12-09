@@ -40,7 +40,7 @@ import {
 	JS_CODE_EXTS,
 } from "../skills/_shared/source-vocab.mjs";
 import { type Command, type CommandResult, schema } from "./contract.ts";
-import { rangeOfCall } from "./evidence-range.ts";
+import { rangeEndsOfCall } from "./evidence-range.ts";
 import { changedPaths, textBlobAt } from "./git-rev.ts";
 import {
 	type Destructive,
@@ -325,7 +325,7 @@ const EXIT = {
 } as const satisfies { readonly [v in MigrationVerdict]: number };
 
 const run = (args: readonly string[], cwd: AbsPath): CommandResult => {
-	const range = rangeOfCall(args, cwd);
+	const range = rangeEndsOfCall(args, cwd);
 	const { maturity, lowered, note } = maturityAt(range.root, range);
 	const report = migrationReport({
 		root: range.root,

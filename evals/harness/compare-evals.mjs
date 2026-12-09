@@ -238,25 +238,50 @@ const scrub = (text, terms) =>
 	);
 
 /** The printed label of each raw case_id: scrubbed, and when two raw ids scrub to
-    one label, each of them gets `#` and the first 8 hex digits of its raw id's
-    HMAC-SHA256 keyed with the private terms, so the cases stay apart without naming
-    the raw id: a reader without the terms cannot test a guessed id against it. */
+    one label, each of them gets `#` and at least the first 8 hex digits of its raw
+    id's HMAC-SHA256 keyed with the private terms (extended or counter-salted if
+    already taken by a singleton or another label), so the cases stay apart without
+    naming the raw id: a reader without the terms cannot test a guessed id against it. */
 function caseLabels(ids, terms) {
 	const raw = [...new Set(ids)];
 	const byLabel = groupBy(raw, (id) => scrub(id, terms));
 	const key = terms.join("\n");
 	const labels = new Map();
-	for (const [label, group] of byLabel)
-		for (const id of group)
-			labels.set(
-				id,
-				group.length > 1 ? `${label}#${shortHash(key, id)}` : label,
-			);
+	const used = new Set();
+	for (const [label, group] of byLabel) {
+		if (group.length === 1) {
+			labels.set(group[0], label);
+			used.add(label);
+		}
+	}
+	const colliding = [...byLabel]
+		.filter(([, group]) => group.length > 1)
+		.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+	for (const [label, group] of colliding) {
+		for (const id of [...group].sort()) {
+			const chosen = uniqueLabel(key, label, id, used);
+			labels.set(id, chosen);
+			used.add(chosen);
+		}
+	}
 	return (id) => labels.get(id);
 }
 
-const shortHash = (key, text) =>
-	createHmac("sha256", key).update(text).digest("hex").slice(0, 8);
+const uniqueLabel = (key, label, id, used) => {
+	const full = createHmac("sha256", key).update(id).digest("hex");
+	for (let len = 8; len <= full.length; len++) {
+		const candidate = `${label}#${full.slice(0, len)}`;
+		if (!used.has(candidate)) return candidate;
+	}
+	for (let attempt = 1; ; attempt++) {
+		const digest = createHmac("sha256", key)
+			.update(`${id}\0${attempt}`)
+			.digest("hex")
+			.slice(0, 8);
+		const candidate = `${label}#${digest}`;
+		if (!used.has(candidate)) return candidate;
+	}
+};
 
 /** Every odin bug of every trial, grouped by kind, scrubbed. */
 function bugsByKind(results, terms, label) {
@@ -426,10 +451,10 @@ const ownReasons = (result) => {
 };
 
 /** Whether the runners stop after `result`, given the batch's earlier results
-    `batch`: { stop, reason }. A result or batch entry the scorecard would reject
-    stops with that reason; an ordinary miss never stops a run. */
-export function shouldStop(result, batch) {
-	const invalid = invalidInput(result, batch);
+    `batch`: { stop, reason }. A result, batch entry, or collection the scorecard
+    would reject stops with that reason; an ordinary miss never stops a run. */
+export function shouldStop(result, batch, options = {}) {
+	const invalid = invalidInput(result, batch, options);
 	if (invalid) return { stop: true, reason: invalid };
 	const reasons = ownReasons(result);
 	const broken = [result, ...batch].filter(hasBroken).length;
@@ -440,16 +465,29 @@ export function shouldStop(result, batch) {
 		: { stop: true, reason: reasons.join("; ") };
 }
 
-/** The first resultProblem of `result` or a `batch` entry (numbered from 1), as a
-    stop reason, or null. */
-function invalidInput(result, batch) {
+/** The first problem of `result`, a `batch` entry, or the collection (`duplicateTrial`
+    and `mixedShas`), as a stop reason, or null. */
+function invalidInput(
+	result,
+	batch,
+	{ file = "result", batchFiles = [] } = {},
+) {
 	const own = resultProblem(result);
 	if (own) return `broken result: ${own}`;
 	for (const [i, entry] of batch.entries()) {
 		const problem = resultProblem(entry);
-		if (problem) return `broken result: batch result ${i + 1}: ${problem}`;
+		if (problem)
+			return `broken result: ${batchFiles[i] ?? `batch result ${i + 1}`}: ${problem}`;
 	}
-	return null;
+	const read = [
+		{ file, data: result },
+		...batch.map((data, i) => ({
+			file: batchFiles[i] ?? `batch result ${i + 1}`,
+			data,
+		})),
+	];
+	const problem = duplicateTrial(read) ?? mixedShas([result, ...batch]);
+	return problem ? `broken result: ${problem}` : null;
 }
 
 /** The parsed JSON at `file`; throws naming it. */
@@ -484,13 +522,14 @@ function stopMain(args) {
 	let verdict;
 	try {
 		const result = readJson(file);
-		const others =
+		const batchFiles =
 			batchAt < 0
 				? []
-				: jsonFiles(args[batchAt + 1])
-						.filter((f) => realPath(f) !== realPath(file))
-						.map(readJson);
-		verdict = shouldStop(result, others);
+				: uniqueFiles([args[batchAt + 1]]).filter(
+						(f) => realPath(f) !== realPath(file),
+					);
+		const others = batchFiles.map(readJson);
+		verdict = shouldStop(result, others, { file, batchFiles });
 	} catch (error) {
 		verdict = { stop: true, reason: `broken runner: ${error.message}` };
 	}
