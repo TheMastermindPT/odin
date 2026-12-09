@@ -1177,3 +1177,92 @@ describe("Python scratch copy and import guard (S2-scratch-copy)", () => {
 		TEST_TIMEOUT,
 	);
 });
+
+describe("buildScratch symlink parent and leaf guards (R2)", () => {
+	/** Stages a mode-120000 symlink entry at `path` pointing to `target`. */
+	const stageSymlink = (repo, path, target) => {
+		const blob = execFileSync("git", ["hash-object", "-w", "--stdin"], {
+			cwd: repo,
+			input: target,
+			encoding: "utf-8",
+		}).trim();
+		git(repo, "update-index", "--add", "--cacheinfo", `120000,${blob},${path}`);
+	};
+
+	it(
+		"rejects overlaying through a relative symlink parent folder in base",
+		() => {
+			const { repo } = baseRepo({ "src/pkg/keep.txt": "keep\n" });
+			stageSymlink(repo, "tests/shared", "../src/pkg");
+			git(repo, "commit", "-q", "--amend", "--no-edit");
+
+			git(repo, "update-index", "--force-remove", "tests/shared");
+			put(repo, "tests/shared/helpers.test.mjs", "export const ok = true;\n");
+			const slice = commitAll(repo, "replace symlink dir with test");
+
+			const run = recRun(repo, slice, { runner: ["--code", "1"] });
+			expect.soft(run.status).toBe(2);
+			expect.soft(run.stdout).toBe("");
+			expect
+				.soft(run.stderr)
+				.toContain(
+					"cannot overlay tests/shared/helpers.test.mjs: parent folder tests/shared is a symlink in base",
+				);
+			expect.soft(run.seen).toBeUndefined();
+			expect.soft(readdirSync(join(repo, "src/pkg"))).toEqual(["keep.txt"]);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"rejects overlaying through an absolute symlink parent folder in base without writing outside",
+		() => {
+			const outside = tempDir();
+			const { repo } = baseRepo();
+			stageSymlink(repo, "tests/escape", outside);
+			git(repo, "commit", "-q", "--amend", "--no-edit");
+
+			git(repo, "update-index", "--force-remove", "tests/escape");
+			put(repo, "tests/escape/pwn.test.mjs", "export const pwn = true;\n");
+			const slice = commitAll(repo, "add test under symlinked dir");
+
+			const run = recRun(repo, slice, { runner: ["--code", "1"] });
+			expect.soft(run.status).toBe(2);
+			expect.soft(run.stdout).toBe("");
+			expect
+				.soft(run.stderr)
+				.toContain(
+					"cannot overlay tests/escape/pwn.test.mjs: parent folder tests/escape is a symlink in base",
+				);
+			expect.soft(run.seen).toBeUndefined();
+			expect.soft(existsSync(join(outside, "pwn.test.mjs"))).toBe(false);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"unlinks a base leaf symlink before writing a regular file so the symlink target is never overwritten",
+		() => {
+			const outside = tempDir();
+			const victim = join(outside, "victim.txt");
+			writeFileSync(victim, "KEEP\n");
+
+			const { repo } = baseRepo();
+			stageSymlink(repo, "tests/leaf.test.mjs", victim);
+			git(repo, "commit", "-q", "--amend", "--no-edit");
+
+			git(repo, "update-index", "--force-remove", "tests/leaf.test.mjs");
+			put(repo, "tests/leaf.test.mjs", "export const replaced = true;\n");
+			const slice = commitAll(repo, "replace leaf symlink with regular file");
+
+			const run = recRun(repo, slice, { runner: ["--code", "1"] });
+			expect.soft(run.status).toBe(0);
+			expect.soft(run.stderr).toBe("");
+			expect.soft(readFileSync(victim, "utf-8")).toBe("KEEP\n");
+			expect
+				.soft(run.seen?.files?.["tests/leaf.test.mjs"])
+				.toBe("export const replaced = true;\n");
+		},
+		TEST_TIMEOUT,
+	);
+});

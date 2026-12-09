@@ -24,6 +24,7 @@ All notable changes to Odin are documented in this file.
 
 ### Fixed
 
+- **Guard and `reprove-red` security hardening:** fail closed on Bash backslash-newline continuations before heredoc bodies in `hooks/_secret-read-targets.mjs`, bound `moveFrom` to header words so a later RUN heredoc's `cd` does not retro-mark an earlier completed sink body, reject base symlink parent folders (and prevent leaf-symlink overwrite) during `reprove-red` scratch overlays, and reject `--link` folders that overlap overlaid `--support` or test paths.
 - **Secret-read guard heredoc parsing (`hooks/guard-secret-reads.mjs`):** parse top-level Bash heredoc bodies with isolated quote state, closing an apostrophe quote-swallowing bypass inside heredoc bodies (where a quote in a heredoc hid a later `cat .env`) and stopping false-positive denials on non-existent literal tokens like `player.key` written through top-level `cat` or `tee` data sinks while keeping interpreter, compound, and piped heredocs strictly guarded.
 - **Per-command CLI help (`odin <command> --help` / `-h`):** handle single-argument `--help` and `-h` centrally (plus `odin help <command>`) instead of failing with `broken: unknown option: --help`, without intercepting `--help` flags passed after `--`.
 - **Mixed-language commits in `odin reprove-red` (#3):** derive the runner language from `--test` or the new `--language python|other` option and split mixed whole-file calls in `odin preflight`, reporting skipped other-language tests explicitly instead of refusing mixed Python and JS/TS commits.

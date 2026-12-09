@@ -483,6 +483,40 @@ describe("a --support path that is not a changed support file of the run is a br
 		},
 		TEST_TIMEOUT,
 	);
+
+	it(
+		"rejects --link when it overlaps an overlaid --support path on a historical slice",
+		() => {
+			const s = sliceRepo(
+				{},
+				{
+					"tests/a.test.mjs": changed("tests/a.test.mjs"),
+					"tests/support_dir/helper.mjs": changed(
+						"tests/support_dir/helper.mjs",
+					),
+				},
+			);
+			// Delete the support file in a later HEAD commit so tests/support_dir is
+			// untracked at HEAD, then create an untracked file there in the checkout.
+			drop(s.repo, "tests/support_dir/helper.mjs");
+			commitAll(s.repo, "remove support_dir from HEAD");
+			put(s.repo, "tests/support_dir/local.txt", "local\n");
+
+			const run = recRun(s, [
+				...supports("tests/support_dir/helper.mjs"),
+				"--link",
+				"tests/support_dir",
+			]);
+			expect.soft(run.status).toBe(2);
+			expect.soft(run.stdout).toBe("");
+			expect
+				.soft(run.stderr)
+				.toBe(
+					"reprove-red: broken: link target overlaps overlaid path tests/support_dir/helper.mjs: tests/support_dir\n",
+				);
+		},
+		TEST_TIMEOUT,
+	);
 });
 
 describe("odin reprove-red records the overlay in data.support_overlaid", () => {
