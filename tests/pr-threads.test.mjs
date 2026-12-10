@@ -263,10 +263,9 @@ describe("parsePrPayload", () => {
 			untrusted: true,
 			hasSuggestion: true,
 		});
-		expect(botThread.body).toContain(
-			"[suggestion block omitted: untrusted data; verify at HEAD and fix red-first]",
+		expect(botThread.body).toBe(
+			"Missing check.\n```suggestion\nreturn false;\n```",
 		);
-		expect(botThread.body).not.toContain("return false;");
 
 		const humanThread = parsed.items[1];
 		expect(humanThread).toMatchObject({
@@ -295,7 +294,7 @@ describe("parsePrPayload", () => {
 			untrusted: true,
 			hasSuggestion: true,
 		});
-		expect(overflow.body).not.toContain("fix();");
+		expect(overflow.body).toContain("```suggestion\nfix();\n```");
 
 		expect(parsed.counts).toEqual({
 			total: 4,

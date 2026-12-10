@@ -16,9 +16,10 @@
 //     whose nested `comments` connection is malformed, or a review thread with
 //     more than 100 comments (nested comments are not paged): exit 1;
 //     status "broken" with a reason (never emits an empty or cut-off list).
-//   - Success: exit 0; status "ok" with sanitized untrusted items and counts.
+//   - Success: exit 0; status "ok" with untrusted items and counts. Bodies are
+//     kept whole: a suggestion block stays verbatim and sets hasSuggestion.
 //
-// Importable: classifyAuthor, sanitizeUntrustedBody, parsePrPayload,
+// Importable: classifyAuthor, hasSuggestionFence, parsePrPayload,
 // fetchPrThreads, parseArgs, runCli.
 
 import { spawnSync } from "node:child_process";
@@ -32,8 +33,6 @@ const MAX_BUFFER_MIB = 128;
 const MAX_PAGES = 50;
 const PR_NUMBER_RE = /^[1-9]\d*$/;
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-const SUGGESTION_OMITTED =
-	"[suggestion block omitted: untrusted data; verify at HEAD and fix red-first]";
 
 const GRAPHQL_QUERY = `
 query(
@@ -151,100 +150,23 @@ export function classifyAuthor(author) {
 	};
 }
 
-const SUGGESTION_OPEN_RE = /^[ \t]*(`{3,}|~{3,})[ \t]*suggestion(?:\b|\s*$)/i;
-// A backtick fence's info string may not contain a backtick (GFM). Openers are
-// matched at any indentation: inside a list item a fence sits 4+ columns in.
-const FENCE_OPEN_RE = /^[ \t]*(`{3,}(?!.*`)|~{3,})/;
-// GFM: once the opener's indentation is removed, a closing fence has at most
-// three spaces of indentation, at least the opener's length of the same
-// character, and nothing after it but blanks.
-const FENCE_CLOSE_RE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
-const TAB_STOP = 4;
+// Generous on purpose: any backtick or tilde fence run followed by the word
+// `suggestion`, at any indentation or position. A false "has suggestion" only
+// asks the triage to look closer; a missed one would hide a patch.
+const SUGGESTION_FENCE_RE = /(?:`{3,}|~{3,})[ \t]*suggestion/i;
 
-/** Leading indentation in columns (a tab advances to the next multiple of 4)
-    and the text after it. */
-function splitIndent(line) {
-	let cols = 0;
-	let i = 0;
-	for (; i < line.length && (line[i] === " " || line[i] === "\t"); i += 1) {
-		cols = line[i] === "\t" ? cols + TAB_STOP - (cols % TAB_STOP) : cols + 1;
-	}
-	return { cols, rest: line.slice(i) };
+/** True when untrusted comment text carries a GitHub suggestion fence opener.
+    The body itself is never edited: suggestion blocks stay in it verbatim as
+    untrusted reviewer text, and the triage never applies or runs them. */
+export function hasSuggestionFence(body) {
+	return typeof body === "string" && SUGGESTION_FENCE_RE.test(body);
 }
 
-/** The line with up to `cols` columns of leading indentation removed. */
-function dedent(line, cols) {
-	const indent = splitIndent(line);
-	return " ".repeat(Math.max(0, indent.cols - cols)) + indent.rest;
-}
-
-const closesFence = (line, fence) => {
-	const close = FENCE_CLOSE_RE.exec(dedent(line, fence.indent));
-	return Boolean(
-		close && close[1][0] === fence.char && close[1].length >= fence.len,
-	);
-};
-
-const fenceFrom = (match, line, suggestion) => ({
-	char: match[1][0],
-	len: match[1].length,
-	indent: splitIndent(line).cols,
-	suggestion,
+/** The untrusted body kept whole, with its suggestion flag. */
+const untrustedText = (body) => ({
+	body: typeof body === "string" ? body : "",
+	hasSuggestion: hasSuggestionFence(body),
 });
-
-/** A suggestion opener left of an ordinary fence's indentation sits outside
-    the list item that held the fence, so that fence has ended (GFM). */
-const leavesOrdinaryFence = (line, fence) =>
-	!fence.suggestion &&
-	splitIndent(line).cols < fence.indent &&
-	SUGGESTION_OPEN_RE.test(line);
-
-/** One line inside an open fence: kept only for an ordinary fence; the fence
-    stays open unless this line closes it. */
-const stepInsideFence = (line, fence) => ({
-	fence: closesFence(line, fence) ? null : fence,
-	emit: fence.suggestion ? null : line,
-});
-
-/** One line outside any fence: a suggestion opener is replaced by the omitted
-    marker, an ordinary opener opens a kept fence, anything else is kept. */
-function stepOutsideFence(line) {
-	const suggestion = SUGGESTION_OPEN_RE.exec(line);
-	if (suggestion) {
-		return {
-			fence: fenceFrom(suggestion, line, true),
-			emit: SUGGESTION_OMITTED,
-			suggestion: true,
-		};
-	}
-	const ordinary = FENCE_OPEN_RE.exec(line);
-	return {
-		fence: ordinary ? fenceFrom(ordinary, line, false) : null,
-		emit: line,
-	};
-}
-
-/** Strip fenced GitHub suggestion blocks from untrusted comment text so agents
-    never auto-apply raw suggestion patches. Ordinary fenced blocks are kept
-    verbatim, including any suggestion syntax they show as an example. */
-export function sanitizeUntrustedBody(body) {
-	if (typeof body !== "string" || body.length === 0) {
-		return { body: "", hasSuggestion: false };
-	}
-	const out = [];
-	let hasSuggestion = false;
-	let fence = null;
-
-	for (const line of body.replaceAll("\r\n", "\n").split("\n")) {
-		if (fence && leavesOrdinaryFence(line, fence)) fence = null;
-		const step = fence ? stepInsideFence(line, fence) : stepOutsideFence(line);
-		fence = step.fence;
-		hasSuggestion ||= Boolean(step.suggestion);
-		if (step.emit !== null) out.push(step.emit);
-	}
-
-	return { body: out.join("\n"), hasSuggestion };
-}
 
 const PURE_LGTM_RE =
 	/^(?:lgtm|looks good(?: to me)?|ship it|approved|\+1|:shipit:|👍)[.!?\s👍]*$/iu;
@@ -347,7 +269,7 @@ const nodesOf = (connection) => {
 };
 
 /** Parse a GitHub GraphQL PR payload (or direct { reviewThreads, reviews, comments }
-    object) into sanitized untrusted items and summary counts. */
+    object) into untrusted items and summary counts. */
 export function parsePrPayload(payload) {
 	if (!payload || typeof payload !== "object") {
 		throw new Error("empty or non-object PR payload");
@@ -391,7 +313,7 @@ export function parsePrPayload(payload) {
 		const rawComments = nodesOf(thread.comments);
 		const comments = rawComments.map((comment) => {
 			const who = classifyAuthor(comment.author);
-			const clean = sanitizeUntrustedBody(comment.body ?? "");
+			const clean = untrustedText(comment.body);
 			return {
 				id: comment.id ?? null,
 				author: who.login,
@@ -445,7 +367,7 @@ export function parsePrPayload(payload) {
 		if (!isSubstantiveReviewBody(review.body, who.authorKind, review.state)) {
 			continue;
 		}
-		const clean = sanitizeUntrustedBody(review.body ?? "");
+		const clean = untrustedText(review.body);
 		items.push({
 			id: review.id ?? null,
 			surface: "review-body",
@@ -475,7 +397,7 @@ export function parsePrPayload(payload) {
 		if (!isActionableOverflowComment(comment.body, who.authorKind)) {
 			continue;
 		}
-		const clean = sanitizeUntrustedBody(comment.body ?? "");
+		const clean = untrustedText(comment.body);
 		items.push({
 			id: comment.id ?? null,
 			surface: "overflow-comment",
@@ -831,7 +753,7 @@ function formatText(result) {
 			item.surface,
 			item.source,
 			item.outdated ? "outdated" : null,
-			item.hasSuggestion ? "suggestion-omitted" : null,
+			item.hasSuggestion ? "has-suggestion" : null,
 		]
 			.filter(Boolean)
 			.join(" ");
