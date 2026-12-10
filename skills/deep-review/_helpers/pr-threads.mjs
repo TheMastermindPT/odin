@@ -527,15 +527,26 @@ function firstFile(paths) {
 	return unchecked ? { unchecked } : {};
 }
 
+// libuv's search path when PATH is unset on POSIX (_PATH_DEFPATH).
+const POSIX_DEFAULT_PATH = "/usr/bin:/bin";
+
+/** The folders spawn searches for a bare name, in order. Windows looks in
+    the cwd first and skips empty entries. POSIX reads an empty entry
+    (leading, trailing or doubled `:`, or an empty PATH) as the cwd, and an
+    unset PATH as libuv's default path. */
+function searchDirs(cwd) {
+	const path = process.env.PATH;
+	if (IS_WINDOWS) {
+		return [cwd, ...(path || "").split(delimiter).filter(Boolean)];
+	}
+	return (path ?? POSIX_DEFAULT_PATH).split(delimiter).map((d) => d || cwd);
+}
+
 /** Every path gh may live at before extensions: a path-like name resolved
-    against the spawn cwd, or a bare name in each PATH folder (Windows also
-    looks in the cwd first). */
+    against the spawn cwd, or a bare name in each folder spawn searches. */
 function ghBases(bin, cwd) {
 	if (/[\\/]/.test(bin)) return [resolve(cwd, bin)];
-	const dirs = (process.env.PATH || "").split(delimiter).filter(Boolean);
-	return (IS_WINDOWS ? [cwd, ...dirs] : dirs).map((dir) =>
-		resolve(cwd, dir, bin),
-	);
+	return searchDirs(cwd).map((dir) => resolve(cwd, dir, bin));
 }
 
 /** The files spawn itself tries for one base: on Windows the literal name

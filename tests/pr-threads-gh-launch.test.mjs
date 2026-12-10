@@ -176,6 +176,28 @@ describe("pr-threads gh launch failures", () => {
 		expect(out.items).toBeUndefined();
 	});
 
+	it.skipIf(IS_WIN).each([
+		["a leading colon", ":/nonexistent-odin-test"],
+		["a trailing colon", "/nonexistent-odin-test:"],
+		["a double colon", "/nonexistent-odin-test::/also-missing"],
+		["an empty PATH", ""],
+	])(
+		"reads %s on PATH as the working directory, as spawn does",
+		(_label, path) => {
+			const dir = tempDir();
+			const bin = unrunnableGh(dir);
+			vi.stubEnv("ODIN_GH_SCRIPT", "");
+			vi.stubEnv("ODIN_GH_BIN", "gh");
+			vi.stubEnv("PATH", path);
+			const res = runCli(ARGS, { cwd: dir });
+			expect(res.exitCode).toBe(1);
+			const out = JSON.parse(res.stdout);
+			expect(out.status).toBe("broken");
+			expect(out.reason).toMatch(/^gh could not start: /);
+			expect(out.reason).toContain(bin);
+		},
+	);
+
 	it.skipIf(!IS_WIN)(
 		"reports a lone gh.cmd on PATH as found but not runnable without a shell",
 		() => {
