@@ -100,6 +100,18 @@ describe("recon: folder counts", () => {
 	);
 
 	it(
+		"lists each folder right before its subfolders",
+		() => {
+			const dir = repoWith({ "a-b/x.ts": "x\n", "a/c/z.ts": "x\n" });
+			const res = recon(dir, ".");
+			expect(block(res.stdout, "folders").map((r) => r.split("\t")[0])).toEqual(
+				["./", "a-b/", "a/", "a/c/"],
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"leaves an ignored folder out, even when it holds files",
 		() => {
 			const dir = repoWith({

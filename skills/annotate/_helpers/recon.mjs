@@ -120,6 +120,16 @@ const parentOf = (path) => {
 const inside = (dir, rel) =>
 	rel === "." || dir === rel || dir.startsWith(`${rel}/`);
 
+const folderKey = (dir) => (dir === "." ? "" : `${dir}/`);
+
+/** Orders folders as `<dir>/` (the root first), so each folder sits right before its
+    subfolders. */
+const byFolderKey = (a, b) => {
+	const [x, y] = [folderKey(a), folderKey(b)];
+	if (x === y) return 0;
+	return x < y ? -1 : 1;
+};
+
 /** Per-folder `{ dir, total, direct }` for every folder under `rel` holding a file. */
 const countFolders = (files, rel) => {
 	const counts = new Map();
@@ -139,7 +149,7 @@ const countFolders = (files, rel) => {
 	}
 	return [...counts.values()]
 		.filter((row) => row.total > 0)
-		.sort((a, b) => (a.dir < b.dir ? -1 : a.dir > b.dir ? 1 : 0));
+		.sort((a, b) => byFolderKey(a.dir, b.dir));
 };
 
 /** Keeps the `cap` largest folders, in path order, and says so in `notes`. */
