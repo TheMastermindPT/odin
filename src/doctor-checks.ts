@@ -584,7 +584,10 @@ const BOT_CONFIGS: readonly BotConfigSpec[] = [
 	},
 ];
 
-type BotConfigProbe = "present" | "absent" | { readonly unreadable: string };
+type BotConfigProbe =
+	| { readonly text: string }
+	| "absent"
+	| { readonly unreadable: string };
 
 /** Why the config's parent folder cannot hold it, or undefined when it is a folder (or a
     link to one) or is simply absent. A link to a missing folder is broken, not absent. */
@@ -606,20 +609,12 @@ const probeBotConfig = (root: string, relPath: string): BotConfigProbe => {
 		parent === "." ? undefined : parentProblem(join(root, parent));
 	if (problem !== undefined) return { unreadable: problem };
 	try {
-		return lstatSync(join(root, relPath), { throwIfNoEntry: false }) !==
-			undefined
-			? "present"
-			: "absent";
+		const path = join(root, relPath);
+		if (lstatSync(path, { throwIfNoEntry: false }) === undefined)
+			return "absent";
+		return { text: readFileSync(path, "utf-8") };
 	} catch (error) {
 		return { unreadable: codeOf(error) ?? "unreadable" };
-	}
-};
-
-const readBotConfigText = (path: string): string | undefined => {
-	try {
-		return readFileSync(path, "utf-8");
-	} catch {
-		return undefined;
 	}
 };
 
@@ -636,14 +631,14 @@ export const odinIgnoreCheck = (root: string, files: FileList): Check => {
 	const trackedCount = files.paths.filter((p) => p.startsWith(".odin/")).length;
 	if (trackedCount === 0)
 		return check("odin_ignore", "ok", "no tracked .odin/ files");
-	const present: BotConfigSpec[] = [];
+	const present: { readonly spec: BotConfigSpec; readonly text: string }[] = [];
 	const unreadable: { readonly spec: BotConfigSpec; readonly code: string }[] =
 		[];
 	for (const spec of BOT_CONFIGS) {
 		const probe = probeBotConfig(root, spec.path);
-		if (probe === "present") present.push(spec);
-		else if (typeof probe === "object")
-			unreadable.push({ spec, code: probe.unreadable });
+		if (probe === "absent") continue;
+		if ("text" in probe) present.push({ spec, text: probe.text });
+		else unreadable.push({ spec, code: probe.unreadable });
 	}
 	if (present.length === 0 && unreadable.length === 0) {
 		return check(
@@ -653,10 +648,9 @@ export const odinIgnoreCheck = (root: string, files: FileList): Check => {
 			[GREPTILE_DETAIL, CODERABBIT_DETAIL],
 		);
 	}
-	const missing = present.filter((spec) => {
-		const text = readBotConfigText(join(root, spec.path));
-		return text === undefined || !spec.excludesOdin(text);
-	});
+	const missing = present
+		.filter(({ spec, text }) => !spec.excludesOdin(text))
+		.map(({ spec }) => spec);
 	if (missing.length === 0 && unreadable.length === 0) {
 		return check(
 			"odin_ignore",

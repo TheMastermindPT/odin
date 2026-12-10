@@ -551,6 +551,34 @@ describe("odin doctor: odin_ignore (information only)", () => {
 		}
 	});
 
+	it("a .coderabbit.yaml that is a dangling link or a folder is uninspectable, not missing the exclusion", (ctx) => {
+		const uninspectable = (code) => ({
+			id: "odin_ignore",
+			status: "ok",
+			summary: `1 tracked .odin/ file(s); warning: unable to inspect .coderabbit.yaml (${code})`,
+			detail: [
+				`.coderabbit.yaml: unable to inspect (${code})`,
+				CODERABBIT_HINT,
+			],
+		});
+		const folderRepo = healthyRepo();
+		folderRepo.put(".odin/config.json", '{ "version": 1 }\n');
+		folderRepo.commit("track odin");
+		mkdirSync(join(folderRepo.dir, ".coderabbit.yaml"));
+		expect(doctor(folderRepo.dir).check("odin_ignore")).toEqual(
+			uninspectable("EISDIR"),
+		);
+
+		const linkRepo = healthyRepo();
+		linkRepo.put(".odin/config.json", '{ "version": 1 }\n');
+		linkRepo.commit("track odin");
+		const why = danglingLink(join(linkRepo.dir, ".coderabbit.yaml"));
+		if (why) ctx.skip(why);
+		expect(doctor(linkRepo.dir).check("odin_ignore")).toEqual(
+			uninspectable("ENOENT"),
+		);
+	});
+
 	it("a .greptile link to a missing folder is uninspectable, never clean", (ctx) => {
 		const repo = healthyRepo();
 		repo.put(".odin/config.json", '{ "version": 1 }\n');
