@@ -199,6 +199,31 @@ const leavesOrdinaryFence = (line, fence) =>
 	splitIndent(line).cols < fence.indent &&
 	SUGGESTION_OPEN_RE.test(line);
 
+/** One line inside an open fence: kept only for an ordinary fence; the fence
+    stays open unless this line closes it. */
+const stepInsideFence = (line, fence) => ({
+	fence: closesFence(line, fence) ? null : fence,
+	emit: fence.suggestion ? null : line,
+});
+
+/** One line outside any fence: a suggestion opener is replaced by the omitted
+    marker, an ordinary opener opens a kept fence, anything else is kept. */
+function stepOutsideFence(line) {
+	const suggestion = SUGGESTION_OPEN_RE.exec(line);
+	if (suggestion) {
+		return {
+			fence: fenceFrom(suggestion, line, true),
+			emit: SUGGESTION_OMITTED,
+			suggestion: true,
+		};
+	}
+	const ordinary = FENCE_OPEN_RE.exec(line);
+	return {
+		fence: ordinary ? fenceFrom(ordinary, line, false) : null,
+		emit: line,
+	};
+}
+
 /** Strip fenced GitHub suggestion blocks from untrusted comment text so agents
     never auto-apply raw suggestion patches. Ordinary fenced blocks are kept
     verbatim, including any suggestion syntax they show as an example. */
@@ -206,29 +231,16 @@ export function sanitizeUntrustedBody(body) {
 	if (typeof body !== "string" || body.length === 0) {
 		return { body: "", hasSuggestion: false };
 	}
-	const lines = body.replaceAll("\r\n", "\n").split("\n");
 	const out = [];
 	let hasSuggestion = false;
 	let fence = null;
 
-	for (const line of lines) {
+	for (const line of body.replaceAll("\r\n", "\n").split("\n")) {
 		if (fence && leavesOrdinaryFence(line, fence)) fence = null;
-		if (fence) {
-			const inSuggestion = fence.suggestion;
-			if (closesFence(line, fence)) fence = null;
-			if (!inSuggestion) out.push(line);
-			continue;
-		}
-		const suggestion = SUGGESTION_OPEN_RE.exec(line);
-		if (suggestion) {
-			hasSuggestion = true;
-			fence = fenceFrom(suggestion, line, true);
-			out.push(SUGGESTION_OMITTED);
-			continue;
-		}
-		const ordinary = FENCE_OPEN_RE.exec(line);
-		if (ordinary) fence = fenceFrom(ordinary, line, false);
-		out.push(line);
+		const step = fence ? stepInsideFence(line, fence) : stepOutsideFence(line);
+		fence = step.fence;
+		hasSuggestion ||= Boolean(step.suggestion);
+		if (step.emit !== null) out.push(step.emit);
 	}
 
 	return { body: out.join("\n"), hasSuggestion };
