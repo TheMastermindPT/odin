@@ -36,10 +36,10 @@
 	},
 	{
 		"skill": "deep-review",
-		"skill_md_bytes": 23804,
-		"references_bytes": 97899,
-		"total_bytes": 121703,
-		"est_tokens": 30426
+		"skill_md_bytes": 23988,
+		"references_bytes": 100672,
+		"total_bytes": 124660,
+		"est_tokens": 31165
 	},
 	{
 		"skill": "design",
@@ -106,10 +106,10 @@
 	},
 	{
 		"skill": "pr",
-		"skill_md_bytes": 9962,
+		"skill_md_bytes": 10121,
 		"references_bytes": 0,
-		"total_bytes": 9962,
-		"est_tokens": 2491
+		"total_bytes": 10121,
+		"est_tokens": 2531
 	},
 	{
 		"skill": "research",
