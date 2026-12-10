@@ -148,25 +148,52 @@ export function classifyAuthor(author) {
 }
 
 const SUGGESTION_OPEN_RE = /^[ \t]*(`{3,}|~{3,})[ \t]*suggestion(?:\b|\s*$)/i;
-// GFM: an ordinary fence opens with at most three spaces of indentation, and a
-// backtick fence's info string may not contain a backtick.
-const FENCE_OPEN_RE = /^ {0,3}(`{3,}(?!.*`)|~{3,})/;
-// GFM: a closing fence has at most three spaces of indentation, at least the
-// opener's length of the same character, and nothing after it but blanks.
+// A backtick fence's info string may not contain a backtick (GFM). Openers are
+// matched at any indentation: inside a list item a fence sits 4+ columns in.
+const FENCE_OPEN_RE = /^[ \t]*(`{3,}(?!.*`)|~{3,})/;
+// GFM: once the opener's indentation is removed, a closing fence has at most
+// three spaces of indentation, at least the opener's length of the same
+// character, and nothing after it but blanks.
 const FENCE_CLOSE_RE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
+const TAB_STOP = 4;
+
+/** Leading indentation in columns (a tab advances to the next multiple of 4)
+    and the text after it. */
+function splitIndent(line) {
+	let cols = 0;
+	let i = 0;
+	for (; i < line.length && (line[i] === " " || line[i] === "\t"); i += 1) {
+		cols = line[i] === "\t" ? cols + TAB_STOP - (cols % TAB_STOP) : cols + 1;
+	}
+	return { cols, rest: line.slice(i) };
+}
+
+/** The line with up to `cols` columns of leading indentation removed. */
+function dedent(line, cols) {
+	const indent = splitIndent(line);
+	return " ".repeat(Math.max(0, indent.cols - cols)) + indent.rest;
+}
 
 const closesFence = (line, fence) => {
-	const close = FENCE_CLOSE_RE.exec(line);
+	const close = FENCE_CLOSE_RE.exec(dedent(line, fence.indent));
 	return Boolean(
 		close && close[1][0] === fence.char && close[1].length >= fence.len,
 	);
 };
 
-const fenceFrom = (match, suggestion) => ({
+const fenceFrom = (match, line, suggestion) => ({
 	char: match[1][0],
 	len: match[1].length,
+	indent: splitIndent(line).cols,
 	suggestion,
 });
+
+/** A suggestion opener left of an ordinary fence's indentation sits outside
+    the list item that held the fence, so that fence has ended (GFM). */
+const leavesOrdinaryFence = (line, fence) =>
+	!fence.suggestion &&
+	splitIndent(line).cols < fence.indent &&
+	SUGGESTION_OPEN_RE.test(line);
 
 /** Strip fenced GitHub suggestion blocks from untrusted comment text so agents
     never auto-apply raw suggestion patches. Ordinary fenced blocks are kept
@@ -181,6 +208,7 @@ export function sanitizeUntrustedBody(body) {
 	let fence = null;
 
 	for (const line of lines) {
+		if (fence && leavesOrdinaryFence(line, fence)) fence = null;
 		if (fence) {
 			const inSuggestion = fence.suggestion;
 			if (closesFence(line, fence)) fence = null;
@@ -190,12 +218,12 @@ export function sanitizeUntrustedBody(body) {
 		const suggestion = SUGGESTION_OPEN_RE.exec(line);
 		if (suggestion) {
 			hasSuggestion = true;
-			fence = fenceFrom(suggestion, true);
+			fence = fenceFrom(suggestion, line, true);
 			out.push(SUGGESTION_OMITTED);
 			continue;
 		}
 		const ordinary = FENCE_OPEN_RE.exec(line);
-		if (ordinary) fence = fenceFrom(ordinary, false);
+		if (ordinary) fence = fenceFrom(ordinary, line, false);
 		out.push(line);
 	}
 
