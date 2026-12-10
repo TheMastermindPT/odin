@@ -483,6 +483,49 @@ describe("odin doctor: odin_ignore (information only)", () => {
 		);
 	});
 
+	it("a CodeRabbit path_filters example inside a block scalar or another key does not count", () => {
+		const repo = healthyRepo();
+		repo.put(".odin/config.json", '{ "version": 1 }\n');
+		repo.put(
+			".coderabbit.yaml",
+			[
+				"reviews:",
+				'  path_filters: ["!dist/**"]',
+				"  path_instructions:",
+				'    - path: "**"',
+				"      instructions: |",
+				"        Example configuration:",
+				'        path_filters: ["!.odin/**"]',
+				"        path_filters:",
+				"          - '!.odin/**'",
+				"  tools:",
+				"    path_filters:",
+				"      - '!.odin/**'",
+				"path_filters:",
+				"  - '!.odin/**'",
+			].join("\n"),
+		);
+		repo.commit("track odin with an example-only coderabbit filter");
+		expect(doctor(repo.dir).check("odin_ignore")).toEqual({
+			id: "odin_ignore",
+			status: "ok",
+			summary:
+				"1 tracked .odin/ file(s); warning: .coderabbit.yaml do not exclude .odin/**",
+			detail: [CODERABBIT_HINT],
+		});
+
+		// The real filter after the instructions still counts, in either location.
+		for (const config of [
+			"reviews:\n  path_instructions:\n    - path: '**'\n      instructions: >-\n        path_filters: []\n  path_filters:\n  - '!.odin/**'\n",
+			'reviews:\n  behavior:\n    path_filters: [\n      "!dist/**",\n      "!.odin/**"\n    ]\n',
+		]) {
+			repo.put(".coderabbit.yaml", config);
+			expect(doctor(repo.dir).check("odin_ignore").summary).toBe(
+				"1 tracked .odin/ file(s); PR review bot configs exclude .odin/",
+			);
+		}
+	});
+
 	it("outside git returns unknown", () => {
 		const dir = zooFolder();
 		expect(odinIgnoreCheck(dir, { why: "not a git repository" })).toEqual({

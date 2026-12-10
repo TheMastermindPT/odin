@@ -415,52 +415,144 @@ const stripYamlComment = (line: string): string => {
 	return line;
 };
 
-const flowListHasOdinExclude = (chunk: string): boolean =>
-	chunk
+// A small indentation walker over the YAML structure (the repo has no YAML parser):
+// only the items of `reviews.path_filters` (v2) or `reviews.behavior.path_filters`
+// (v3) count. Text in block scalars (`|`, `>`) and under any other key is skipped, and
+// anything the walker does not understand reads as "not excluded", never as clean.
+const PATH_FILTER_PATHS = new Set([
+	"reviews.path_filters",
+	"reviews.behavior.path_filters",
+]);
+const YAML_MAPPING = /^("[^"]*"|'[^']*'|[^\s"'#:-][^:]*?)\s*:(?:\s+(.*))?$/;
+const YAML_ITEM = /^-(?:\s+(.*))?$/;
+const BLOCK_SCALAR = /^[|>][-+0-9]*$/;
+
+type YamlFrame = { readonly indent: number; readonly name: string };
+
+type PathFilterWalk = {
+	readonly frames: YamlFrame[];
+	readonly items: string[];
+	scalarIndent: number | null;
+	flowList: string | null;
+	filterIndent: number | null;
+};
+
+const indentOf = (line: string): number =>
+	/^[ \t]*/.exec(line)?.[0].length ?? 0;
+
+const unquoteName = (name: string): string =>
+	name.replace(/^(["'])(.*)\1$/, "$2");
+
+const flowItems = (list: string): string[] =>
+	list
 		.replace(/^\[/, "")
 		.replace(/\].*$/, "")
 		.split(",")
-		.some((item) => CODERABBIT_EXCLUDE_ITEM.test(item.trim()));
+		.map((item) => item.trim());
+
+/** True while `indent` is inside the open block scalar; closes it otherwise. */
+const insideBlockScalar = (walk: PathFilterWalk, indent: number): boolean => {
+	if (walk.scalarIndent === null) return false;
+	if (indent > walk.scalarIndent) return true;
+	walk.scalarIndent = null;
+	return false;
+};
+
+/** Add `line` to the open multi-line flow list; true when one was open. */
+const insideFlowList = (walk: PathFilterWalk, line: string): boolean => {
+	if (walk.flowList === null) return false;
+	walk.flowList += ` ${line.trim()}`;
+	if (line.includes("]")) {
+		walk.items.push(...flowItems(walk.flowList));
+		walk.flowList = null;
+	}
+	return true;
+};
+
+/** Take `line` as an item of the open path_filters block list; closes it otherwise. */
+const insideFilterList = (
+	walk: PathFilterWalk,
+	line: string,
+	indent: number,
+): boolean => {
+	if (walk.filterIndent === null) return false;
+	const item = YAML_ITEM.exec(line.trim());
+	if (item && indent >= walk.filterIndent) {
+		walk.items.push((item[1] ?? "").trim());
+		return true;
+	}
+	walk.filterIndent = null;
+	return false;
+};
+
+/** Consume a line inside a block scalar, a multi-line flow list or a path_filters
+    block list; false when the line belongs to the surrounding structure. */
+const continueOpenValue = (
+	walk: PathFilterWalk,
+	line: string,
+	indent: number,
+): boolean =>
+	insideBlockScalar(walk, indent) ||
+	insideFlowList(walk, line) ||
+	insideFilterList(walk, line, indent);
+
+/** Open the value after `name:` (`rest`): a block scalar to skip, or a path_filters list. */
+const openValue = (
+	walk: PathFilterWalk,
+	indent: number,
+	path: string,
+	rest: string,
+): void => {
+	if (BLOCK_SCALAR.test(rest)) walk.scalarIndent = indent;
+	else if (!PATH_FILTER_PATHS.has(path)) return;
+	else if (rest === "") walk.filterIndent = indent;
+	else if (rest.startsWith("[") && rest.includes("]"))
+		walk.items.push(...flowItems(rest));
+	else if (rest.startsWith("[")) walk.flowList = rest;
+};
+
+/** The content of `line` (at `indent`) and the column it starts at: a list item `- x`
+    opens a `-` frame and yields `x` at its own column. */
+const lineContent = (
+	walk: PathFilterWalk,
+	line: string,
+	indent: number,
+): { readonly body: string; readonly indent: number } => {
+	const item = YAML_ITEM.exec(line.trim());
+	if (!item) return { body: line.trim(), indent };
+	walk.frames.push({ indent, name: "-" });
+	const body = (item[1] ?? "").trim();
+	if (BLOCK_SCALAR.test(body)) walk.scalarIndent = indent;
+	return {
+		body,
+		indent: body === "" ? indent + 1 : line.indexOf(body, indent + 1),
+	};
+};
+
+const walkPathFilterLine = (walk: PathFilterWalk, rawLine: string): void => {
+	const line = stripYamlComment(rawLine);
+	if (line.trim() === "") return;
+	const lineIndent = indentOf(line);
+	if (continueOpenValue(walk, line, lineIndent)) return;
+	while ((walk.frames.at(-1)?.indent ?? -1) >= lineIndent) walk.frames.pop();
+	const { body, indent } = lineContent(walk, line, lineIndent);
+	const mapping = YAML_MAPPING.exec(body);
+	if (!mapping) return;
+	walk.frames.push({ indent, name: unquoteName(mapping[1]) });
+	const path = walk.frames.map((f) => f.name).join(".");
+	openValue(walk, indent, path, (mapping[2] ?? "").trim());
+};
 
 const coderabbitExcludesOdin = (text: string): boolean => {
-	let blockIndent: number | null = null;
-	let inFlowList = false;
-	for (const rawLine of text.split(/\r?\n/)) {
-		const line = stripYamlComment(rawLine);
-		if (line.trim() === "") continue;
-		if (inFlowList) {
-			if (flowListHasOdinExclude(line)) return true;
-			if (line.includes("]")) inFlowList = false;
-			continue;
-		}
-		const keyMatch = /^([ \t]*)path_filters\s*:(.*)$/.exec(line);
-		if (keyMatch) {
-			const indent = keyMatch[1].length;
-			const rest = keyMatch[2].trim();
-			if (rest.startsWith("[")) {
-				if (flowListHasOdinExclude(rest)) return true;
-				inFlowList = !rest.includes("]");
-				blockIndent = null;
-			} else if (rest === "") {
-				blockIndent = indent;
-			} else {
-				blockIndent = null;
-			}
-			continue;
-		}
-		if (blockIndent !== null) {
-			const indent = /^([ \t]*)/.exec(line)?.[1].length ?? 0;
-			const itemMatch = /^[ \t]*-\s+(.*)$/.exec(line);
-			if (indent < blockIndent || (indent === blockIndent && !itemMatch)) {
-				blockIndent = null;
-				continue;
-			}
-			if (itemMatch && CODERABBIT_EXCLUDE_ITEM.test(itemMatch[1].trim())) {
-				return true;
-			}
-		}
-	}
-	return false;
+	const walk: PathFilterWalk = {
+		frames: [],
+		items: [],
+		scalarIndent: null,
+		flowList: null,
+		filterIndent: null,
+	};
+	for (const rawLine of text.split(/\r?\n/)) walkPathFilterLine(walk, rawLine);
+	return walk.items.some((item) => CODERABBIT_EXCLUDE_ITEM.test(item));
 };
 
 const BOT_CONFIGS: readonly BotConfigSpec[] = [
