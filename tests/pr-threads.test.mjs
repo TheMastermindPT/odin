@@ -38,12 +38,20 @@ const makeTempStub = (code) => {
 	return file;
 };
 
-const runCliSubprocess = (args, env = {}) =>
-	spawnSync(process.execPath, [HELPER, ...args], {
+// Drop inherited gh overrides so a stub exported in the developer's shell can
+// never stand in for the binary a test names (or omits).
+const runCliSubprocess = (args, env = {}) => {
+	const {
+		ODIN_GH_SCRIPT: _script,
+		ODIN_GH_BIN: _bin,
+		...inherited
+	} = process.env;
+	return spawnSync(process.execPath, [HELPER, ...args], {
 		cwd: ROOT,
 		encoding: "utf-8",
-		env: { ...process.env, ...env },
+		env: { ...inherited, ...env },
 	});
+};
 
 describe("classifyAuthor", () => {
 	it("classifies bots by __typename, type, or [bot] suffix and prefixes external:", () => {
