@@ -706,6 +706,108 @@ describe("boundary-pairs: Python call pairs", () => {
 		);
 		expect(rows).toContain("call\tpkg/constants.py\tpkg/use_second.py\tSECOND");
 	});
+
+	it("scales linearly on Python files with thousands of repeated added lines", () => {
+		const repeated = Array.from({ length: 3_000 }, () => "    0,");
+		const contents = {
+			"pkg/generated.py": ["TABLE = [", ...repeated, "]", ""],
+			"pkg/reader.py": [
+				"from .generated import TABLE",
+				"",
+				"def total():",
+				"    return len(TABLE)",
+				"",
+			],
+		};
+		const files = new Map([
+			[
+				"pkg/generated.py",
+				{
+					path: "pkg/generated.py",
+					added: repeated,
+					removed: 0,
+					headers: [],
+				},
+			],
+			[
+				"pkg/reader.py",
+				{
+					path: "pkg/reader.py",
+					added: ["    return len(TABLE)"],
+					removed: 0,
+					headers: [],
+				},
+			],
+		]);
+		const read = (path) =>
+			contents[path] ? `${contents[path].join("\n")}\n` : null;
+
+		const start = performance.now();
+		const rows = rowsOf(
+			`${pairsReport({ files, unparsed: [] }, read, 40).join("\n")}\n`,
+		);
+		const elapsedMs = performance.now() - start;
+
+		expect(rows).toContain("call\tpkg/generated.py\tpkg/reader.py\tTABLE");
+		expect(
+			elapsedMs,
+			`expected O(N) enclosing scan under 500ms, got ${elapsedMs.toFixed(1)}ms`,
+		).toBeLessThan(500);
+	});
+
+	it("ignores __all__ examples inside Python docstrings while respecting real __all__", () => {
+		const contents = {
+			"pkg/documented.py": [
+				'"""Module example:',
+				'__all__ = ["_entry"]',
+				'"""',
+				"",
+				'__all__ = ["_entry"]',
+				"",
+				"def _entry():",
+				"    return 2",
+				"",
+				"def _hidden():",
+				"    return 3",
+				"",
+			],
+			"pkg/use_doc.py": [
+				"from .documented import _entry, _hidden",
+				"",
+				"def invoke():",
+				"    return (_entry(), _hidden())",
+				"",
+			],
+		};
+		const files = new Map([
+			[
+				"pkg/documented.py",
+				{
+					path: "pkg/documented.py",
+					added: ["    return 2", "    return 3"],
+					removed: 0,
+					headers: [],
+				},
+			],
+			[
+				"pkg/use_doc.py",
+				{
+					path: "pkg/use_doc.py",
+					added: ["    return (_entry(), _hidden())"],
+					removed: 0,
+					headers: [],
+				},
+			],
+		]);
+		const read = (path) =>
+			contents[path] ? `${contents[path].join("\n")}\n` : null;
+
+		const rows = rowsOf(
+			`${pairsReport({ files, unparsed: [] }, read, 40).join("\n")}\n`,
+		);
+		expect(rows).toContain("call\tpkg/documented.py\tpkg/use_doc.py\t_entry");
+		expect(rows.filter((r) => r.includes("_hidden"))).toEqual([]);
+	});
 });
 
 describe("boundary-pairs reads the net diff (I7, Q15)", () => {

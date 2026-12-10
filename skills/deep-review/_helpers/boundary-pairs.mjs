@@ -412,13 +412,77 @@ function stripPyComment(line) {
 	return line;
 }
 
+/** Replace Python triple-quoted string contents with newlines (preserving line
+    structure), while respecting `#` comments, single-line quotes, and `\` escapes. */
+function stripPyMultilineStrings(content) {
+	const out = [];
+	const len = content.length;
+	let i = 0;
+	while (i < len) {
+		const ch = content[i];
+		if (ch === "#") {
+			const nl = content.indexOf("\n", i);
+			if (nl < 0) {
+				out.push(content.slice(i));
+				break;
+			}
+			out.push(content.slice(i, nl + 1));
+			i = nl + 1;
+			continue;
+		}
+		if (ch === '"' || ch === "'") {
+			const q3 = ch.repeat(3);
+			if (content.startsWith(q3, i)) {
+				i += 3;
+				while (i < len) {
+					if (content[i] === "\\" && i + 1 < len) {
+						if (content[i + 1] === "\n") out.push("\n");
+						i += 2;
+						continue;
+					}
+					if (content.startsWith(q3, i)) {
+						if (content[i + 3] === ch) {
+							i += 1;
+							continue;
+						}
+						i += 3;
+						break;
+					}
+					if (content[i] === "\n") out.push("\n");
+					i += 1;
+				}
+				continue;
+			}
+			const start = i;
+			i += 1;
+			while (i < len && content[i] !== "\n") {
+				if (content[i] === "\\" && i + 1 < len) {
+					i += 2;
+					continue;
+				}
+				if (content[i] === ch) {
+					i += 1;
+					break;
+				}
+				i += 1;
+			}
+			out.push(content.slice(start, i));
+			continue;
+		}
+		out.push(ch);
+		i += 1;
+	}
+	return out.join("");
+}
+
 /** Static `__all__` list/tuple of string literals in a Python file, or null when absent,
     reassigned, mutated, or dynamic. */
 function pyAllNames(content) {
-	if (PY_ALL_MUTATION_RE.test(content)) return null;
-	const assigns = content.match(PY_ALL_ASSIGN_RE);
+	const stripped = stripPyMultilineStrings(content);
+	if (PY_ALL_MUTATION_RE.test(stripped)) return null;
+	const assigns = stripped.match(PY_ALL_ASSIGN_RE);
 	if (assigns?.length !== 1) return null;
-	const match = PY_ALL_RE.exec(content);
+	const match = PY_ALL_RE.exec(stripped);
 	if (!match) return null;
 	const body = (match[1] ?? match[2]).replace(/#[^\n]*/g, "").trim();
 	if (!body) return new Set();
@@ -453,31 +517,23 @@ function pyTopLevelNames(lines) {
 	return names;
 }
 
-/** The enclosing column-0 Python `def`/`class`/assignment at or above line `at`. */
-function pyDeclarationAbove(lines, at) {
-	for (let i = at; i >= 0; i--) {
-		const line = lines[i];
-		if (!line.trim() || /^\s*#/.test(line)) continue;
-		if (/^\s/.test(line) || /^[)\]}]/.test(line)) continue;
-		return pyTopDeclName(line);
-	}
-	return undefined;
-}
-
+/** Enclosing column-0 Python `def`/`class`/assignment names for every added line,
+    computed in one O(N) forward pass over `lines`. */
 function pyEnclosingNames(file, lines) {
-	const index = new Map();
-	lines.forEach((line, i) => {
-		const indices = index.get(line);
-		if (indices) indices.push(i);
-		else index.set(line, [i]);
-	});
+	const addedSet = new Set(file.added.filter((line) => line.trim()));
+	if (addedSet.size === 0) return [];
 	const names = new Set();
-	for (const added of file.added) {
-		if (!added.trim()) continue;
-		for (const idx of index.get(added) ?? []) {
-			const name = pyDeclarationAbove(lines, idx);
-			if (name) names.add(name);
+	let current;
+	for (const line of lines) {
+		if (
+			line.trim() &&
+			!/^\s*#/.test(line) &&
+			!/^\s/.test(line) &&
+			!/^[)\]}]/.test(line)
+		) {
+			current = pyTopDeclName(line);
 		}
+		if (current && addedSet.has(line)) names.add(current);
 	}
 	return [...names];
 }
