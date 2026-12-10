@@ -841,8 +841,8 @@ describe("boundary-pairs: Python call pairs", () => {
 		expect(rows).toContain("call\tpkg/generated.py\tpkg/reader.py\tTABLE");
 		expect(
 			elapsedMs,
-			`expected O(N) enclosing scan under 500ms, got ${elapsedMs.toFixed(1)}ms`,
-		).toBeLessThan(500);
+			`expected O(N) enclosing scan under ${scaled(500)}ms, got ${elapsedMs.toFixed(1)}ms`,
+		).toBeLessThan(scaled(500));
 	});
 
 	it("ignores __all__ examples inside Python docstrings while respecting real __all__", () => {
