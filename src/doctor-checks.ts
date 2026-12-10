@@ -418,13 +418,21 @@ const stripYamlComment = (line: string): string => {
 // A small indentation walker over the YAML structure (the repo has no YAML parser):
 // only the quoted items of `reviews.path_filters` (v2) or `reviews.behavior.path_filters`
 // (v3), as a block list or a closed flow list, count. Block scalars (`|`, `>`) and every
-// other key are skipped; tab indentation and an unclosed flow list read as "not
-// excluded". It does not model anchors, flow mappings, multi-line quoted strings or
+// other key are skipped; tab indentation outside block-scalar text and an unclosed flow
+// list read as "not excluded". It does not model anchors, flow mappings, multi-line quoted strings or
 // several documents in one file.
-const PATH_FILTER_PATHS = new Set([
-	"reviews.path_filters",
-	"reviews.behavior.path_filters",
-]);
+// Keys compare component by component: a literal `"reviews.path_filters":` key is one
+// component, not the nested path.
+const PATH_FILTER_PATHS: readonly (readonly string[])[] = [
+	["reviews", "path_filters"],
+	["reviews", "behavior", "path_filters"],
+];
+
+const isPathFilterPath = (keys: readonly string[]): boolean =>
+	PATH_FILTER_PATHS.some(
+		(path) =>
+			path.length === keys.length && path.every((key, i) => key === keys[i]),
+	);
 const YAML_MAPPING = /^("[^"]*"|'[^']*'|[^\s"'#:-][^:]*?)\s*:(?:\s+(.*))?$/;
 const YAML_ITEM = /^-(?:\s+(.*))?$/;
 const BLOCK_SCALAR = /^[|>][-+0-9]*$/;
@@ -435,12 +443,14 @@ type PathFilterWalk = {
 	readonly frames: YamlFrame[];
 	readonly items: string[];
 	scalarIndent: number | null;
+	scalarContentIndent: number | null;
 	flowList: string | null;
 	filterIndent: number | null;
+	tabIndent: boolean;
 };
 
-const indentOf = (line: string): number =>
-	/^[ \t]*/.exec(line)?.[0].length ?? 0;
+// Only spaces indent YAML; a tab after them is content (inside a block scalar).
+const indentOf = (line: string): number => /^ */.exec(line)?.[0].length ?? 0;
 
 const unquoteName = (name: string): string =>
 	name.replace(/^(["'])(.*)\1$/, "$2");
@@ -452,11 +462,16 @@ const flowItems = (list: string): string[] =>
 		.split(",")
 		.map((item) => item.trim());
 
-/** True while `indent` is inside the open block scalar; closes it otherwise. */
+/** True while `indent` is inside the open block scalar; closes it otherwise. As in
+    YAML, the first text line sets the scalar's indentation and a less indented line
+    ends it. */
 const insideBlockScalar = (walk: PathFilterWalk, indent: number): boolean => {
 	if (walk.scalarIndent === null) return false;
-	if (indent > walk.scalarIndent) return true;
+	walk.scalarContentIndent ??= indent > walk.scalarIndent ? indent : null;
+	const content = walk.scalarContentIndent;
+	if (content !== null && indent >= content) return true;
 	walk.scalarIndent = null;
+	walk.scalarContentIndent = null;
 	return false;
 };
 
@@ -487,26 +502,34 @@ const insideFilterList = (
 	return false;
 };
 
+// YAML forbids tabs in indentation: such a file cannot be read, so it excludes nothing.
+const TAB_INDENT = /^ *\t/;
+
 /** Consume a line inside a block scalar, a multi-line flow list or a path_filters
-    block list; false when the line belongs to the surrounding structure. */
+    block list; false when the line belongs to the surrounding structure. A tab in
+    the indentation of any line outside a block scalar marks the file unreadable. */
 const continueOpenValue = (
 	walk: PathFilterWalk,
 	line: string,
 	indent: number,
-): boolean =>
-	insideBlockScalar(walk, indent) ||
-	insideFlowList(walk, line) ||
-	insideFilterList(walk, line, indent);
+): boolean => {
+	if (insideBlockScalar(walk, indent)) return true;
+	if (TAB_INDENT.test(line)) {
+		walk.tabIndent = true;
+		return true;
+	}
+	return insideFlowList(walk, line) || insideFilterList(walk, line, indent);
+};
 
 /** Open the value after `name:` (`rest`): a block scalar to skip, or a path_filters list. */
 const openValue = (
 	walk: PathFilterWalk,
 	indent: number,
-	path: string,
+	keys: readonly string[],
 	rest: string,
 ): void => {
 	if (BLOCK_SCALAR.test(rest)) walk.scalarIndent = indent;
-	else if (!PATH_FILTER_PATHS.has(path)) return;
+	else if (!isPathFilterPath(keys)) return;
 	else if (rest === "") walk.filterIndent = indent;
 	else if (rest.startsWith("[") && rest.includes("]"))
 		walk.items.push(...flowItems(rest));
@@ -541,24 +564,25 @@ const walkPathFilterLine = (walk: PathFilterWalk, rawLine: string): void => {
 	const mapping = YAML_MAPPING.exec(body);
 	if (!mapping) return;
 	walk.frames.push({ indent, name: unquoteName(mapping[1]) });
-	const path = walk.frames.map((f) => f.name).join(".");
-	openValue(walk, indent, path, (mapping[2] ?? "").trim());
+	const keys = walk.frames.map((f) => f.name);
+	openValue(walk, indent, keys, (mapping[2] ?? "").trim());
 };
 
-// YAML forbids tabs in indentation: such a file cannot be read, so it excludes nothing.
-const TAB_INDENT = /^ *\t/m;
-
 const coderabbitExcludesOdin = (text: string): boolean => {
-	if (TAB_INDENT.test(text)) return false;
 	const walk: PathFilterWalk = {
 		frames: [],
 		items: [],
 		scalarIndent: null,
+		scalarContentIndent: null,
 		flowList: null,
 		filterIndent: null,
+		tabIndent: false,
 	};
 	for (const rawLine of text.split(/\r?\n/)) walkPathFilterLine(walk, rawLine);
-	return walk.items.some((item) => CODERABBIT_EXCLUDE_ITEM.test(item));
+	return (
+		!walk.tabIndent &&
+		walk.items.some((item) => CODERABBIT_EXCLUDE_ITEM.test(item))
+	);
 };
 
 const BOT_CONFIGS: readonly BotConfigSpec[] = [

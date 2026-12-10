@@ -545,6 +545,10 @@ describe("odin doctor: odin_ignore (information only)", () => {
 			"reviews:\n\tpath_filters:\n\t\t- '!.odin/**'\n",
 			'reviews:\n  path_filters:\n  \t- "!.odin/**"\n',
 			'reviews:\n  path_filters: ["!.odin/**",\n',
+			// A tab-indented line elsewhere still makes the whole file unreadable.
+			"reviews:\n  path_filters:\n    - '!.odin/**'\n\tother: x\n",
+			// A line less indented than the scalar's first text line ends the scalar.
+			"reviews:\n  path_filters:\n    - '!.odin/**'\n  x: |\n      content\n    \tmore\n",
 		]) {
 			repo.put(".coderabbit.yaml", config);
 			expect(doctor(repo.dir).check("odin_ignore"), config).toEqual({
@@ -555,6 +559,45 @@ describe("odin doctor: odin_ignore (information only)", () => {
 				detail: [CODERABBIT_HINT],
 			});
 		}
+	});
+
+	it("a literal dotted CodeRabbit key is not the nested reviews.path_filters", () => {
+		const repo = healthyRepo();
+		repo.put(".odin/config.json", '{ "version": 1 }\n');
+		repo.put(".coderabbit.yaml", "reviews:\n  path_filters: []\n");
+		repo.commit("track odin with a coderabbit config");
+		for (const config of [
+			'"reviews.path_filters": ["!.odin/**"]\n',
+			"reviews:\n  behavior.path_filters:\n    - '!.odin/**'\n",
+		]) {
+			repo.put(".coderabbit.yaml", config);
+			expect(doctor(repo.dir).check("odin_ignore").summary, config).toBe(
+				"1 tracked .odin/ file(s); warning: .coderabbit.yaml do not exclude .odin/**",
+			);
+		}
+	});
+
+	it("a tab inside block-scalar text is content, not indentation", () => {
+		const repo = healthyRepo();
+		repo.put(".odin/config.json", '{ "version": 1 }\n');
+		repo.put(
+			".coderabbit.yaml",
+			[
+				"reviews:",
+				"  path_filters:",
+				"    - '!.odin/**'",
+				"  path_instructions:",
+				'    - path: "**"',
+				"      instructions: |",
+				"        Keep\tthis aligned.",
+				"        \tIndented with a tab after spaces.",
+				"",
+			].join("\n"),
+		);
+		repo.commit("track odin with tabs inside coderabbit instructions");
+		expect(doctor(repo.dir).check("odin_ignore").summary).toBe(
+			"1 tracked .odin/ file(s); PR review bot configs exclude .odin/",
+		);
 	});
 
 	it("a .coderabbit.yaml that is a dangling link or a folder is uninspectable, not missing the exclusion", (ctx) => {
