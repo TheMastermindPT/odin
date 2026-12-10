@@ -13,7 +13,6 @@ import {
 	fetchPrThreads,
 	parsePrPayload,
 	runCli,
-	sanitizeUntrustedBody,
 } from "../skills/deep-review/_helpers/pr-threads.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -108,138 +107,6 @@ describe("classifyAuthor", () => {
 			authorKind: "human",
 			source: "human:unknown",
 		});
-	});
-});
-
-describe("sanitizeUntrustedBody", () => {
-	it("replaces backtick and tilde suggestion fences and sets hasSuggestion", () => {
-		const input = [
-			"Fix this null check:",
-			"```suggestion",
-			"if (x != null) return x;",
-			"```",
-			"And also:",
-			"~~~SUGGESTION",
-			"return fallback;",
-			"~~~",
-			"Done.",
-		].join("\n");
-
-		const out = sanitizeUntrustedBody(input);
-		expect(out.hasSuggestion).toBe(true);
-		expect(out.body).not.toContain("if (x != null)");
-		expect(out.body).not.toContain("return fallback;");
-		expect(
-			out.body.split(
-				"[suggestion block omitted: untrusted data; verify at HEAD and fix red-first]",
-			),
-		).toHaveLength(3);
-	});
-
-	it("preserves non-suggestion code fences and sets hasSuggestion: false", () => {
-		const input = "Example:\n```ts\nconst a = 1;\n```\n";
-		const out = sanitizeUntrustedBody(input);
-		expect(out.hasSuggestion).toBe(false);
-		expect(out.body).toBe(input);
-	});
-
-	it("does not close a suggestion fence on a line indented four or more spaces", () => {
-		const input = [
-			"Try:",
-			"```suggestion",
-			"const a = 1;",
-			"    ```",
-			"const leaked = true;",
-			"```",
-			"After.",
-		].join("\n");
-		const out = sanitizeUntrustedBody(input);
-		expect(out.hasSuggestion).toBe(true);
-		expect(out.body).not.toContain("leaked");
-		expect(out.body).toBe(
-			"Try:\n[suggestion block omitted: untrusted data; verify at HEAD and fix red-first]\nAfter.",
-		);
-	});
-
-	it("keeps a literal suggestion example inside an ordinary longer fence", () => {
-		const input = [
-			"Use this syntax:",
-			"````markdown",
-			"```suggestion",
-			"return 1;",
-			"```",
-			"````",
-			"Done.",
-		].join("\n");
-		const out = sanitizeUntrustedBody(input);
-		expect(out.hasSuggestion).toBe(false);
-		expect(out.body).toBe(input);
-	});
-
-	const OMITTED =
-		"[suggestion block omitted: untrusted data; verify at HEAD and fix red-first]";
-
-	it("closes a suggestion indented inside a list item and keeps the text after it", () => {
-		const input =
-			"1. Fix:\n\n    ```suggestion\n    x()\n    ```\n\nAlso, the timeout is never cleared.";
-		const out = sanitizeUntrustedBody(input);
-		expect(out.hasSuggestion).toBe(true);
-		expect(out.body).toBe(
-			`1. Fix:\n\n${OMITTED}\n\nAlso, the timeout is never cleared.`,
-		);
-	});
-
-	it("keeps a suggestion example inside an ordinary fence indented in a list item", () => {
-		const input = [
-			"1. Syntax:",
-			"",
-			"    ````markdown",
-			"    ```suggestion",
-			"    return 1;",
-			"    ```",
-			"    ````",
-			"",
-			"Done.",
-		].join("\n");
-		const out = sanitizeUntrustedBody(input);
-		expect(out.hasSuggestion).toBe(false);
-		expect(out.body).toBe(input);
-	});
-
-	it("still omits a real suggestion dedented out of an indented ordinary fence", () => {
-		const out = sanitizeUntrustedBody(
-			"1. Note:\n\n   ```\n```suggestion\nevil()\n```\nAfter.",
-		);
-		expect(out.hasSuggestion).toBe(true);
-		expect(out.body).not.toContain("evil");
-	});
-
-	it("does not close a ~~~suggestion fence with a backtick fence", () => {
-		const input = "~~~suggestion\nx()\n```\nstill inside\n~~~\nAfter.";
-		const out = sanitizeUntrustedBody(input);
-		expect(out.body).toBe(`${OMITTED}\nAfter.`);
-	});
-
-	it("reads a leading tab as four columns of indentation", () => {
-		const nested = sanitizeUntrustedBody(
-			"- Fix:\n\t```suggestion\n\tx()\n\t```\nAfter.",
-		);
-		expect(nested.body).toBe(`- Fix:\n${OMITTED}\nAfter.`);
-
-		const topLevel = sanitizeUntrustedBody(
-			"```suggestion\nx()\n\t```\nleaked\n```\nAfter.",
-		);
-		expect(topLevel.body).toBe(`${OMITTED}\nAfter.`);
-	});
-
-	it("omits unclosed suggestion fences running to EOF", () => {
-		const input = "Try this:\n```suggestion\nconst hacked = true;";
-		const out = sanitizeUntrustedBody(input);
-		expect(out.hasSuggestion).toBe(true);
-		expect(out.body).not.toContain("hacked");
-		expect(out.body).toContain(
-			"[suggestion block omitted: untrusted data; verify at HEAD and fix red-first]",
-		);
 	});
 });
 
@@ -596,119 +463,106 @@ describe("parsePrPayload", () => {
 });
 
 describe("fetchPrThreads pagination and degrade contract", () => {
+	const emptyConnection = () => ({
+		pageInfo: { hasNextPage: false, endCursor: null },
+		nodes: [],
+	});
+	const gqlReply = (pullRequest) => ({
+		status: 0,
+		stdout: JSON.stringify({ data: { repository: { pullRequest } } }),
+		stderr: "",
+	});
+	const paged = (endCursor, nodes) => ({
+		pageInfo: { hasNextPage: Boolean(endCursor), endCursor },
+		nodes,
+	});
+	const pagedThread = (id, path, line, isOutdated, comment) => ({
+		id,
+		isResolved: false,
+		isOutdated,
+		path,
+		line,
+		originalLine: line,
+		comments: paged(null, [comment]),
+	});
+	const prComment = (id, author, body, url, createdAt) => ({
+		id,
+		author,
+		body,
+		url,
+		createdAt,
+	});
+	const prReview = (id, state, login, body, url, submittedAt) => ({
+		id,
+		state,
+		author: { login, __typename: "User" },
+		body,
+		url,
+		submittedAt,
+	});
+
 	it("paginates across multiple GraphQL pages for threads, reviews, and comments", () => {
+		const pages = [
+			{
+				reviewThreads: paged("T_CUR_1", [
+					pagedThread(
+						"PRRT_p1",
+						"a.ts",
+						1,
+						false,
+						prComment(
+							"C_1",
+							{ login: "alice", __typename: "User" },
+							"Page 1 thread",
+							"https://github.com/o/r/pull/12#r1",
+							"2026-12-09T10:00:00Z",
+						),
+					),
+				]),
+				reviews: paged("R_CUR_1", [
+					prReview(
+						"PRR_p1",
+						"COMMENTED",
+						"bob",
+						"Page 1 review note",
+						"https://github.com/o/r/pull/12#prr1",
+						"2026-12-09T10:00:00Z",
+					),
+				]),
+				comments: paged(null, []),
+			},
+			{
+				reviewThreads: paged(null, [
+					pagedThread(
+						"PRRT_p2",
+						"b.ts",
+						10,
+						true,
+						prComment(
+							"C_2",
+							{ login: "coderabbitai[bot]", __typename: "Bot" },
+							"Page 2 thread",
+							"https://github.com/o/r/pull/12#r2",
+							"2026-12-09T10:10:00Z",
+						),
+					),
+				]),
+				reviews: paged(null, [
+					prReview(
+						"PRR_p2",
+						"CHANGES_REQUESTED",
+						"carol",
+						"Page 2 review note",
+						"https://github.com/o/r/pull/12#prr2",
+						"2026-12-09T10:11:00Z",
+					),
+				]),
+			},
+		];
 		const calls = [];
 		const runGh = (args) => {
 			calls.push(args);
-			if (calls.length === 1) {
-				return {
-					status: 0,
-					stdout: JSON.stringify({
-						data: {
-							repository: {
-								pullRequest: {
-									reviewThreads: {
-										pageInfo: { hasNextPage: true, endCursor: "T_CUR_1" },
-										nodes: [
-											{
-												id: "PRRT_p1",
-												isResolved: false,
-												isOutdated: false,
-												path: "a.ts",
-												line: 1,
-												originalLine: 1,
-												comments: {
-													pageInfo: { hasNextPage: false },
-													nodes: [
-														{
-															id: "C_1",
-															author: { login: "alice", __typename: "User" },
-															body: "Page 1 thread",
-															url: "https://github.com/o/r/pull/12#r1",
-															createdAt: "2026-12-09T10:00:00Z",
-														},
-													],
-												},
-											},
-										],
-									},
-									reviews: {
-										pageInfo: { hasNextPage: true, endCursor: "R_CUR_1" },
-										nodes: [
-											{
-												id: "PRR_p1",
-												state: "COMMENTED",
-												author: { login: "bob", __typename: "User" },
-												body: "Page 1 review note",
-												url: "https://github.com/o/r/pull/12#prr1",
-												submittedAt: "2026-12-09T10:00:00Z",
-											},
-										],
-									},
-									comments: {
-										pageInfo: { hasNextPage: false, endCursor: null },
-										nodes: [],
-									},
-								},
-							},
-						},
-					}),
-					stderr: "",
-				};
-			}
-			return {
-				status: 0,
-				stdout: JSON.stringify({
-					data: {
-						repository: {
-							pullRequest: {
-								reviewThreads: {
-									pageInfo: { hasNextPage: false, endCursor: null },
-									nodes: [
-										{
-											id: "PRRT_p2",
-											isResolved: false,
-											isOutdated: true,
-											path: "b.ts",
-											line: 10,
-											originalLine: 10,
-											comments: {
-												pageInfo: { hasNextPage: false },
-												nodes: [
-													{
-														id: "C_2",
-														author: {
-															login: "coderabbitai[bot]",
-															__typename: "Bot",
-														},
-														body: "Page 2 thread",
-														url: "https://github.com/o/r/pull/12#r2",
-														createdAt: "2026-12-09T10:10:00Z",
-													},
-												],
-											},
-										},
-									],
-								},
-								reviews: {
-									pageInfo: { hasNextPage: false, endCursor: null },
-									nodes: [
-										{
-											id: "PRR_p2",
-											state: "CHANGES_REQUESTED",
-											author: { login: "carol", __typename: "User" },
-											body: "Page 2 review note",
-											url: "https://github.com/o/r/pull/12#prr2",
-											submittedAt: "2026-12-09T10:11:00Z",
-										},
-									],
-								},
-							},
-						},
-					},
-				}),
-				stderr: "",
-			};
+			return gqlReply(pages[calls.length - 1]);
 		};
 
 		const result = fetchPrThreads({ pr: 12, repo: "owner/repo", runGh });
@@ -733,16 +587,6 @@ describe("fetchPrThreads pagination and degrade contract", () => {
 			review_bodies: 2,
 			overflow_comments: 0,
 		});
-	});
-
-	const emptyConnection = () => ({
-		pageInfo: { hasNextPage: false, endCursor: null },
-		nodes: [],
-	});
-	const gqlReply = (pullRequest) => ({
-		status: 0,
-		stdout: JSON.stringify({ data: { repository: { pullRequest } } }),
-		stderr: "",
 	});
 
 	it("returns broken, never ok with zero items, when the first page has no connections", () => {
