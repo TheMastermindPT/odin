@@ -15,6 +15,8 @@
 //     interpreter or a bad .exe): exit 1; status "broken", reason
 //     "gh could not start: <path> (...)". Only a gh.cmd-style script found
 //     (Windows): broken, "gh found at <path> but cannot run without a shell".
+//     A candidate whose metadata cannot be read (e.g. EACCES) keeps the spawn
+//     failure broken: "<spawn error> (could not check <path>: <code>)".
 //   - `gh` non-zero exit, auth error, GraphQL or JSON parse failure, output
 //     past the read buffer (ENOBUFS), a requested connection without a `nodes`
 //     array or boolean `pageInfo.hasNextPage` on any page, a non-object entry
@@ -499,8 +501,31 @@ const SPAWN_EXTS = [".com", ".exe"];
 // Spawn errors that say nothing about whether gh could start.
 const NON_LAUNCH_ERRORS = new Set(["ENOBUFS", "ETIMEDOUT"]);
 
-const isFile = (path) =>
-	statSync(path, { throwIfNoEntry: false })?.isFile() === true;
+/** "file", "absent", or `{ path, code }` when the metadata cannot be read
+    (e.g. EACCES in a folder without search permission): an unreadable
+    candidate is never proof that gh is absent. */
+function fileState(path) {
+	try {
+		return statSync(path, { throwIfNoEntry: false })?.isFile()
+			? "file"
+			: "absent";
+	} catch (err) {
+		if (err?.code === "ENOTDIR") return "absent";
+		return { path, code: err?.code ?? "unknown error" };
+	}
+}
+
+/** The first path that is a file, else the first one that could not be
+    checked, else nothing. */
+function firstFile(paths) {
+	let unchecked = null;
+	for (const path of paths) {
+		const state = fileState(path);
+		if (state === "file") return { found: path };
+		if (state !== "absent") unchecked ??= state;
+	}
+	return unchecked ? { unchecked } : {};
+}
 
 /** Every path gh may live at before extensions: a path-like name resolved
     against the spawn cwd, or a bare name in each PATH folder (Windows also
@@ -531,13 +556,16 @@ const shellOnlyCandidates = (base) =>
 		: [];
 
 /** What a failed launch found: a file spawn tried but could not start, a
-    file only a shell could run, or nothing (gh is not installed). */
+    file only a shell could run, a candidate that could not be checked, or
+    nothing (gh is not installed). */
 function locateGh(bin, cwd) {
 	const bases = ghBases(bin, cwd);
-	const runnable = bases.flatMap(spawnCandidates).find(isFile);
-	if (runnable) return { launchFailed: runnable };
-	const script = bases.flatMap(shellOnlyCandidates).find(isFile);
-	return script ? { shellOnly: script } : {};
+	const runnable = firstFile(bases.flatMap(spawnCandidates));
+	if (runnable.found) return { launchFailed: runnable.found };
+	const script = firstFile(bases.flatMap(shellOnlyCandidates));
+	if (script.found) return { shellOnly: script.found };
+	const unchecked = runnable.unchecked ?? script.unchecked;
+	return unchecked ? { uncheckedCandidate: unchecked } : {};
 }
 
 /** Why a spawn failed: a missing working directory, an existing gh that
@@ -589,8 +617,12 @@ function spawnErrorReason(res) {
 		return `gh found at ${res.shellOnly} but cannot run without a shell`;
 	}
 	const message = firstLine(res.error.message);
-	return res.launchFailed
-		? `gh could not start: ${res.launchFailed} (${message})`
+	if (res.launchFailed) {
+		return `gh could not start: ${res.launchFailed} (${message})`;
+	}
+	const unchecked = res.uncheckedCandidate;
+	return unchecked
+		? `${message} (could not check ${unchecked.path}: ${unchecked.code})`
 		: message;
 }
 
@@ -605,7 +637,8 @@ const isGhMissing = (res) =>
 	res.error?.code === "ENOENT" &&
 	!res.missingCwd &&
 	!res.launchFailed &&
-	!res.shellOnly;
+	!res.shellOnly &&
+	!res.uncheckedCandidate;
 
 function classifyGhFailure(ghRes, pr, repo) {
 	const res = ghRes ?? {};

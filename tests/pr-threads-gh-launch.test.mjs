@@ -28,9 +28,26 @@ const HELPER = join(
 const ARGS = ["--pr", "42", "--repo", "o/r", "--json"];
 const IS_WIN = process.platform === "win32";
 
+// Paths (by prefix) whose metadata read fails with the given code, standing in
+// for a folder without search permission on any OS.
+const statFailures = vi.hoisted(() => new Map());
+vi.mock("node:fs", async (importOriginal) => {
+	const real = await importOriginal();
+	const statSync = (path, ...rest) => {
+		for (const [prefix, code] of statFailures) {
+			if (String(path).startsWith(prefix)) {
+				throw Object.assign(new Error(`${code}: stat '${path}'`), { code });
+			}
+		}
+		return real.statSync(path, ...rest);
+	};
+	return { ...real, default: { ...real.default, statSync }, statSync };
+});
+
 const tempDirs = [];
 afterEach(() => {
 	vi.unstubAllEnvs();
+	statFailures.clear();
 	for (const dir of tempDirs.splice(0))
 		rmSync(dir, { recursive: true, force: true });
 });
@@ -142,6 +159,22 @@ describe("pr-threads gh launch failures", () => {
 			}
 		},
 	);
+
+	it("keeps the spawn failure broken when a gh candidate cannot be checked", () => {
+		const locked = join(tempDir(), "locked");
+		const bin = join(locked, "gh");
+		statFailures.set(locked, "EACCES");
+		vi.stubEnv("ODIN_GH_SCRIPT", "");
+		vi.stubEnv("ODIN_GH_BIN", bin);
+		const res = runCli(ARGS, { cwd: ROOT });
+		expect(res.exitCode).toBe(1);
+		const out = JSON.parse(res.stdout);
+		expect(out.status).toBe("broken");
+		expect(out.reason).toMatch(/ENOENT/);
+		expect(out.reason).toContain(`could not check ${bin}`);
+		expect(out.reason).toContain("EACCES");
+		expect(out.items).toBeUndefined();
+	});
 
 	it.skipIf(!IS_WIN)(
 		"reports a lone gh.cmd on PATH as found but not runnable without a shell",
