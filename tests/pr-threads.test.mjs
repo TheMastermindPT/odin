@@ -143,6 +143,39 @@ describe("sanitizeUntrustedBody", () => {
 		expect(out.body).toBe(input);
 	});
 
+	it("does not close a suggestion fence on a line indented four or more spaces", () => {
+		const input = [
+			"Try:",
+			"```suggestion",
+			"const a = 1;",
+			"    ```",
+			"const leaked = true;",
+			"```",
+			"After.",
+		].join("\n");
+		const out = sanitizeUntrustedBody(input);
+		expect(out.hasSuggestion).toBe(true);
+		expect(out.body).not.toContain("leaked");
+		expect(out.body).toBe(
+			"Try:\n[suggestion block omitted: untrusted data; verify at HEAD and fix red-first]\nAfter.",
+		);
+	});
+
+	it("keeps a literal suggestion example inside an ordinary longer fence", () => {
+		const input = [
+			"Use this syntax:",
+			"````markdown",
+			"```suggestion",
+			"return 1;",
+			"```",
+			"````",
+			"Done.",
+		].join("\n");
+		const out = sanitizeUntrustedBody(input);
+		expect(out.hasSuggestion).toBe(false);
+		expect(out.body).toBe(input);
+	});
+
 	it("omits unclosed suggestion fences running to EOF", () => {
 		const input = "Try this:\n```suggestion\nconst hacked = true;";
 		const out = sanitizeUntrustedBody(input);

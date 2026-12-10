@@ -148,9 +148,29 @@ export function classifyAuthor(author) {
 }
 
 const SUGGESTION_OPEN_RE = /^[ \t]*(`{3,}|~{3,})[ \t]*suggestion(?:\b|\s*$)/i;
+// GFM: an ordinary fence opens with at most three spaces of indentation, and a
+// backtick fence's info string may not contain a backtick.
+const FENCE_OPEN_RE = /^ {0,3}(`{3,}(?!.*`)|~{3,})/;
+// GFM: a closing fence has at most three spaces of indentation, at least the
+// opener's length of the same character, and nothing after it but blanks.
+const FENCE_CLOSE_RE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
+
+const closesFence = (line, fence) => {
+	const close = FENCE_CLOSE_RE.exec(line);
+	return Boolean(
+		close && close[1][0] === fence.char && close[1].length >= fence.len,
+	);
+};
+
+const fenceFrom = (match, suggestion) => ({
+	char: match[1][0],
+	len: match[1].length,
+	suggestion,
+});
 
 /** Strip fenced GitHub suggestion blocks from untrusted comment text so agents
-    never auto-apply raw suggestion patches. */
+    never auto-apply raw suggestion patches. Ordinary fenced blocks are kept
+    verbatim, including any suggestion syntax they show as an example. */
 export function sanitizeUntrustedBody(body) {
 	if (typeof body !== "string" || body.length === 0) {
 		return { body: "", hasSuggestion: false };
@@ -158,29 +178,24 @@ export function sanitizeUntrustedBody(body) {
 	const lines = body.replaceAll("\r\n", "\n").split("\n");
 	const out = [];
 	let hasSuggestion = false;
-	let fenceChar = "";
-	let fenceLen = 0;
+	let fence = null;
 
 	for (const line of lines) {
-		if (fenceChar) {
-			const trimmed = line.trim();
-			if (
-				trimmed.length >= fenceLen &&
-				trimmed === fenceChar.repeat(trimmed.length)
-			) {
-				fenceChar = "";
-				fenceLen = 0;
-			}
+		if (fence) {
+			const inSuggestion = fence.suggestion;
+			if (closesFence(line, fence)) fence = null;
+			if (!inSuggestion) out.push(line);
 			continue;
 		}
-		const open = SUGGESTION_OPEN_RE.exec(line);
-		if (open) {
+		const suggestion = SUGGESTION_OPEN_RE.exec(line);
+		if (suggestion) {
 			hasSuggestion = true;
-			fenceChar = open[1][0];
-			fenceLen = open[1].length;
+			fence = fenceFrom(suggestion, true);
 			out.push(SUGGESTION_OMITTED);
 			continue;
 		}
+		const ordinary = FENCE_OPEN_RE.exec(line);
+		if (ordinary) fence = fenceFrom(ordinary, false);
 		out.push(line);
 	}
 
