@@ -207,3 +207,206 @@ describe("recon: a target it cannot count is broken, never estimated", () => {
 		TIMEOUT,
 	);
 });
+
+const pkg = (fields) => `${JSON.stringify(fields, null, 2)}\n`;
+
+describe("recon: manifest facts", () => {
+	it(
+		"a broken package.json is reported as broken, never as a package with no dependencies",
+		() => {
+			const dir = repoWith({
+				"package.json": pkg({ name: "root", dependencies: { zod: "^3" } }),
+				"packages/bad/package.json": '{ "name": "bad", "dependencies": {\n',
+				"packages/bad/index.ts": "x\n",
+			});
+			const res = recon(dir, ".");
+			expect(res.status).toBe(1);
+			expect(header(res.stdout, "status")).toBe("broken");
+			expect(res.stderr).toMatch(
+				/^recon: broken: packages\/bad\/package\.json: invalid JSON \(.+\)\n$/,
+			);
+			const diagnostics = block(res.stdout, "diagnostics");
+			expect(diagnostics).toHaveLength(1);
+			expect(diagnostics[0]).toMatch(
+				/^broken\tpackages\/bad\/package\.json\tinvalid JSON \(/,
+			);
+			const listed = [
+				...block(res.stdout, "manifests"),
+				...block(res.stdout, "dependencies"),
+				...block(res.stdout, "workspaces"),
+			];
+			expect(listed.filter((row) => row.includes("packages/bad"))).toEqual([]);
+			// The counts and the readable manifests are still reported exactly.
+			expect(block(res.stdout, "folders")).toContain(
+				"packages/bad/\ttotal=2\tdirect=2",
+			);
+			expect(block(res.stdout, "dependencies")).toEqual([
+				"package.json\tdependencies\tzod",
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a package.json whose dependencies are not an object is broken too",
+		() => {
+			const dir = repoWith({
+				"package.json": pkg({ name: "root", devDependencies: ["vitest"] }),
+			});
+			const res = recon(dir, ".");
+			expect(res.status).toBe(1);
+			expect(res.stderr).toBe(
+				"recon: broken: package.json: devDependencies is not an object\n",
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a pnpm workspace lists its packages by folder and name",
+		() => {
+			const dir = repoWith({
+				"package.json": pkg({ name: "mono", private: true }),
+				"pnpm-workspace.yaml":
+					"packages:\n  - 'packages/*'\n  - \"apps/**\"\n  - '!apps/skip'\ncatalog:\n  zod: ^3\n",
+				"packages/core/package.json": pkg({ name: "@mono/core" }),
+				"apps/web/package.json": pkg({
+					name: "@mono/web",
+					dependencies: { "@mono/core": "workspace:*", react: "^19" },
+				}),
+				"apps/skip/package.json": pkg({ name: "@mono/skip" }),
+				"tools/x/package.json": pkg({ name: "not-a-member" }),
+			});
+			const res = recon(dir, ".");
+			expect(res.stderr).toBe("");
+			expect(res.status).toBe(0);
+			expect(block(res.stdout, "workspaces")).toEqual([
+				"apps/web\tname=@mono/web\tvia=pnpm-workspace.yaml",
+				"packages/core\tname=@mono/core\tvia=pnpm-workspace.yaml",
+			]);
+			expect(block(res.stdout, "manifests")).toContain(
+				"pnpm-workspace.yaml\tkind=pnpm-workspace",
+			);
+			expect(block(res.stdout, "dependencies")).toContain(
+				"apps/web/package.json\tdependencies\t@mono/core, react",
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"an npm workspace lists its packages by folder and name",
+		() => {
+			const dir = repoWith({
+				"package.json": pkg({
+					name: "mono",
+					workspaces: ["packages/*"],
+					devDependencies: { vitest: "^4", typescript: "^5" },
+				}),
+				"packages/a/package.json": pkg({ name: "a" }),
+				"packages/b/package.json": pkg({}),
+			});
+			const res = recon(dir, ".");
+			expect(res.status).toBe(0);
+			expect(block(res.stdout, "workspaces")).toEqual([
+				"packages/a\tname=a\tvia=package.json",
+				"packages/b\tname=(none)\tvia=package.json",
+			]);
+			expect(block(res.stdout, "manifests")).toContain(
+				"package.json\tkind=npm\tname=mono",
+			);
+			expect(block(res.stdout, "dependencies")).toEqual([
+				"package.json\tdevDependencies\tvitest, typescript",
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"names the known config files that exist, and no others",
+		() => {
+			const dir = repoWith({
+				"tsconfig.json": "{}\n",
+				"packages/a/tsconfig.build.json": "{}\n",
+				"biome.json": "{}\n",
+				".dependency-cruiser.cjs": "module.exports = {};\n",
+				"knip.jsonc": "{}\n",
+				"eslint.config.js": "export default [];\n",
+				"vitest.config.mjs": "export default {};\n",
+				"jest.config.ts": "export default {};\n",
+				"src/config.ts": "x\n",
+			});
+			const res = recon(dir, ".");
+			expect(res.status).toBe(0);
+			expect(block(res.stdout, "config-files")).toEqual([
+				".dependency-cruiser.cjs\tkind=dependency-cruiser",
+				"biome.json\tkind=biome",
+				"eslint.config.js\tkind=eslint",
+				"jest.config.ts\tkind=jest",
+				"knip.jsonc\tkind=knip",
+				"packages/a/tsconfig.build.json\tkind=tsconfig",
+				"tsconfig.json\tkind=tsconfig",
+				"vitest.config.mjs\tkind=vitest",
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"reads Cargo, pyproject and go.mod manifests, and a Cargo workspace",
+		() => {
+			const dir = repoWith({
+				"Cargo.toml":
+					'[workspace]\nmembers = [\n  "crates/*", # all crates\n]\n',
+				"crates/cli/Cargo.toml":
+					'[package]\nname = "cli"\nversion = "0.1.0"\n\n[dependencies]\nclap = { version = "4" }\nserde = "1"\n\n[dependencies.tokio]\nversion = "1"\n\n[dev-dependencies]\ninsta = "1"\n',
+				"py/pyproject.toml":
+					'[project]\nname = "svc"\ndependencies = [\n  "fastapi>=0.110",\n  "pydantic[email]",\n]\n\n[tool.poetry.dependencies]\npython = "^3.12"\nhttpx = "*"\n',
+				"go/go.mod":
+					"module example.com/svc\n\ngo 1.22\n\nrequire github.com/a/b v1.0.0\n\nrequire (\n\tgithub.com/c/d v1.2.0 // indirect\n\tgolang.org/x/e v0.1.0\n)\n",
+			});
+			const res = recon(dir, ".");
+			expect(res.stderr).toBe("");
+			expect(res.status).toBe(0);
+			expect(block(res.stdout, "workspaces")).toEqual([
+				"crates/cli\tname=cli\tvia=Cargo.toml",
+			]);
+			expect(block(res.stdout, "manifests")).toEqual([
+				"Cargo.toml\tkind=cargo",
+				"crates/cli/Cargo.toml\tkind=cargo\tname=cli",
+				"go/go.mod\tkind=go\tname=example.com/svc",
+				"py/pyproject.toml\tkind=pyproject\tname=svc",
+			]);
+			expect(block(res.stdout, "dependencies")).toEqual([
+				"crates/cli/Cargo.toml\tdependencies\tclap, serde, tokio",
+				"crates/cli/Cargo.toml\tdev-dependencies\tinsta",
+				"go/go.mod\trequire\tgithub.com/a/b, github.com/c/d, golang.org/x/e",
+				"py/pyproject.toml\tproject.dependencies\tfastapi, pydantic",
+				"py/pyproject.toml\ttool.poetry.dependencies\thttpx",
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a TOML or go.mod manifest that does not parse is broken, never empty",
+		() => {
+			const dir = repoWith({
+				"Cargo.toml": '[package]\nname = "x"\nthis is not toml\n',
+				"py/pyproject.toml": '[project]\ndependencies = [\n  "a",\n',
+				"go/go.mod": "go 1.22\n",
+				"ws/pnpm-workspace.yaml": "packages:\n  apps: true\n",
+			});
+			const res = recon(dir, ".");
+			expect(res.status).toBe(1);
+			expect(block(res.stdout, "diagnostics")).toEqual([
+				"broken\tCargo.toml\tline 3 is not a TOML table or key = value",
+				"broken\tgo/go.mod\tno module line",
+				"broken\tpy/pyproject.toml\tunterminated array from line 2",
+				"broken\tws/pnpm-workspace.yaml\tpackages: is not a list",
+			]);
+			expect(block(res.stdout, "manifests")).toEqual([]);
+		},
+		TIMEOUT,
+	);
+});

@@ -30,11 +30,13 @@
 // are never estimated. Exit 2 on a usage error.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, statSync } from "node:fs";
-import { relative } from "node:path";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
 import { realArg, useRealCwd } from "../../_shared/real-path.mjs";
+import { configKind, readManifest, workspaceRows } from "./recon-manifests.mjs";
 
 const FOLDER_ROW_CAP = 500;
+const ROW_CAP = 300;
 
 const GIT_MISSING = "git is not installed or not on PATH";
 
@@ -51,7 +53,12 @@ const runGit = (args, cwd) => {
 		encoding: "utf-8",
 		maxBuffer: 256 * 1024 * 1024,
 		windowsHide: true,
-		env: { ...process.env, LC_ALL: "C", GIT_OPTIONAL_LOCKS: "0" },
+		env: {
+			...process.env,
+			LC_ALL: "C",
+			GIT_OPTIONAL_LOCKS: "0",
+			GIT_LITERAL_PATHSPECS: "1",
+		},
 	});
 	if (res.error?.code === "ENOENT")
 		return { ok: false, missing: true, reason: GIT_MISSING };
@@ -147,6 +154,52 @@ const capFolders = (rows, notes) => {
 	return rows.filter((row) => kept.has(row));
 };
 
+const capRows = (label, rows, notes) => {
+	if (rows.length <= ROW_CAP) return rows;
+	notes.push(`${label}: showing ${ROW_CAP} of ${rows.length} rows`);
+	return rows.slice(0, ROW_CAP);
+};
+
+/** Manifest facts for the files under the target, and the manifests that broke. */
+const readManifests = (root, files) => {
+	const manifests = [];
+	const broken = [];
+	for (const path of files) {
+		if (/(^|\/)node_modules\//.test(path)) continue;
+		const read = readManifest(path, () =>
+			readFileSync(join(root, path), "utf-8"),
+		);
+		if (!read) continue;
+		if (read.broken) broken.push({ path, reason: read.broken });
+		else manifests.push({ path, ...read });
+	}
+	return { manifests, broken };
+};
+
+const manifestRow = (m) =>
+	`${m.path}\tkind=${m.kind}${m.name ? `\tname=${m.name}` : ""}`;
+
+const dependencyRows = (manifests) =>
+	manifests.flatMap((m) =>
+		Object.entries(m.dependencies)
+			.filter(([, names]) => names.length > 0)
+			.map(([section, names]) => `${m.path}\t${section}\t${names.join(", ")}`),
+	);
+
+/** The manifest blocks of the report. */
+const manifestBlocks = (manifests, files, notes) => {
+	const configs = files
+		.map((path) => ({ path, kind: configKind(path) }))
+		.filter((c) => c.kind)
+		.map((c) => `${c.path}\tkind=${c.kind}`);
+	return {
+		workspaces: capRows("workspaces", workspaceRows(manifests), notes),
+		manifests: capRows("manifests", manifests.map(manifestRow), notes),
+		dependencies: capRows("dependencies", dependencyRows(manifests), notes),
+		"config-files": capRows("config-files", configs, notes),
+	};
+};
+
 const folderRow = (row) =>
 	`${row.dir === "." ? "." : row.dir}/\ttotal=${row.total}\tdirect=${row.direct}`;
 
@@ -156,7 +209,7 @@ const reconTarget = ({ root, rel }) => {
 	if (listed.broken)
 		return { rel, broken: [{ path: "target", reason: listed.broken }] };
 	const notes = [];
-	const broken = [];
+	const { manifests, broken } = readManifests(root, listed.files);
 	return {
 		rel,
 		broken,
@@ -167,11 +220,18 @@ const reconTarget = ({ root, rel }) => {
 			folders: capFolders(countFolders(listed.files, rel), notes).map(
 				folderRow,
 			),
+			...manifestBlocks(manifests, listed.files, notes),
 		},
 	};
 };
 
-const BLOCK_ORDER = ["folders"];
+const BLOCK_ORDER = [
+	"folders",
+	"workspaces",
+	"manifests",
+	"dependencies",
+	"config-files",
+];
 
 /** The report text for a recon result. */
 const formatReport = (result) => {
