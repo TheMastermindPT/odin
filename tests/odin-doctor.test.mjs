@@ -526,6 +526,28 @@ describe("odin doctor: odin_ignore (information only)", () => {
 		}
 	});
 
+	it("a .greptile link to a missing folder is uninspectable, never clean", (ctx) => {
+		const repo = healthyRepo();
+		repo.put(".odin/config.json", '{ "version": 1 }\n');
+		repo.put("greptile.json", JSON.stringify({ ignorePatterns: ".odin/**" }));
+		repo.commit("track odin with an excluding greptile.json");
+		const why = danglingLink(join(repo.dir, ".greptile"));
+		if (why) ctx.skip(why);
+		const res = doctor(repo.dir);
+		expect(res.exitCode).toBe(0);
+		expect(res.envelope.verdict).toBe("acceptable");
+		expect(res.check("odin_ignore")).toEqual({
+			id: "odin_ignore",
+			status: "ok",
+			summary:
+				"1 tracked .odin/ file(s); warning: unable to inspect .greptile/config.json (link to a missing folder)",
+			detail: [
+				".greptile/config.json: unable to inspect (link to a missing folder)",
+				GREPTILE_HINT,
+			],
+		});
+	});
+
 	it("outside git returns unknown", () => {
 		const dir = zooFolder();
 		expect(odinIgnoreCheck(dir, { why: "not a git repository" })).toEqual({

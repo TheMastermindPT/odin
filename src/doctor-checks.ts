@@ -8,7 +8,7 @@
 // gathers (so a Windows-only or a missing-git case is testable anywhere); config and
 // lanes read the repository at `root`.
 
-import { lstatSync, readFileSync } from "node:fs";
+import { lstatSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { loadLaneThresholds } from "../skills/_shared/lane.mjs";
 import {
@@ -580,24 +580,25 @@ const BOT_CONFIGS: readonly BotConfigSpec[] = [
 
 type BotConfigProbe = "present" | "absent" | { readonly unreadable: string };
 
+/** Why the config's parent folder cannot hold it, or undefined when it is a folder (or a
+    link to one) or is simply absent. A link to a missing folder is broken, not absent. */
+const parentProblem = (path: string): string | undefined => {
+	try {
+		if (lstatSync(path, { throwIfNoEntry: false }) === undefined)
+			return undefined;
+		const target = statSync(path, { throwIfNoEntry: false });
+		if (target === undefined) return "link to a missing folder";
+		return target.isDirectory() ? undefined : "ENOTDIR";
+	} catch (error) {
+		return codeOf(error) ?? "unreadable";
+	}
+};
+
 const probeBotConfig = (root: string, relPath: string): BotConfigProbe => {
 	const parent = dirname(relPath);
-	if (parent !== ".") {
-		try {
-			const parentStat = lstatSync(join(root, parent), {
-				throwIfNoEntry: false,
-			});
-			if (
-				parentStat !== undefined &&
-				!parentStat.isDirectory() &&
-				!parentStat.isSymbolicLink()
-			) {
-				return { unreadable: "ENOTDIR" };
-			}
-		} catch (error) {
-			return { unreadable: codeOf(error) ?? "unreadable" };
-		}
-	}
+	const problem =
+		parent === "." ? undefined : parentProblem(join(root, parent));
+	if (problem !== undefined) return { unreadable: problem };
 	try {
 		return lstatSync(join(root, relPath), { throwIfNoEntry: false }) !==
 			undefined
