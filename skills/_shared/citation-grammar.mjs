@@ -42,14 +42,39 @@ export const CITE_RE = new RegExp(
 export const EXEMPT_RE =
 	/(^|\/)\.odin\/|^https?:|node_modules|\{|\}|^-|\*|^(metrics|semantic|mutation|coverage|fingerprint|warrant|now|review-range|validate-artifact|check-citations|git-context|store|citation-grammar)\.mjs$/;
 
+/** Number of leading `(` characters in `tok` with no matching `)` inside `tok`. */
+function unmatchedLeadingParenCount(tok) {
+	let lead = 0;
+	while (lead < tok.length && tok[lead] === "(") lead += 1;
+	if (lead === 0) return 0;
+	let unmatchedLead = lead;
+	let innerDepth = 0;
+	for (let i = lead; i < tok.length && unmatchedLead > 0; i++) {
+		const ch = tok[i];
+		if (ch === "(") innerDepth += 1;
+		else if (ch === ")") {
+			if (innerDepth > 0) innerDepth -= 1;
+			else unmatchedLead -= 1;
+		}
+	}
+	return unmatchedLead;
+}
+
 /** Every non-exempt citation in a text chunk: { raw, tok, line, end }. */
 export function citesIn(chunk) {
 	const out = [];
 	for (const m of chunk.matchAll(CITE_RE)) {
-		if (EXEMPT_RE.test(m[1])) continue;
+		let raw = m[0];
+		let tok = m[1];
+		const cut = unmatchedLeadingParenCount(tok);
+		if (cut > 0) {
+			tok = tok.slice(cut);
+			raw = raw.slice(cut);
+		}
+		if (EXEMPT_RE.test(tok)) continue;
 		out.push({
-			raw: m[0],
-			tok: m[1],
+			raw,
+			tok,
 			line: m[2] ? Number(m[2]) : null,
 			end: m[3] ? Number(m[3]) : null,
 		});

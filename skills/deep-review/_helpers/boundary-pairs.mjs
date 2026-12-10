@@ -33,8 +33,8 @@
 // kind, as one block per export, by caller count and then changed lines. An export
 // with more callers is a general helper: counted on `helpers:`, never listed. A
 // single-caller call pair keeps the call rank.
-// Every kind is a regex heuristic over added lines; call pairs read JS/TS import
-// statements only. Test files, and files under the tool's own folder, are never pair
+// Every kind is a regex heuristic over added lines; call pairs read JS/TS and Python
+// import statements. Test files, and files under the tool's own folder, are never pair
 // members.
 //
 // A manifest or git read that fails prints only
@@ -109,9 +109,10 @@ const MULTI_PART = /[a-z0-9][A-Z]|[A-Za-z0-9]_[A-Za-z0-9]/;
 // A name that is not called: `logPath` in `writeFileSync(logPath)`, never `writeFileSync`.
 const NAME_TOKEN = /[A-Za-z_$][\w$]*(?![\w$]|\s*\()/g;
 const COMMENT_LINE = /^\s*(?:\/\/|\/\*|\*|#)/;
-// An import or re-export line, including the `} from "…"` closing a multi-line import.
+// An import or re-export line, including Python `from ... import ...` and the
+// `} from "..."` closing a multi-line JS/TS import.
 const IMPORT_LINE =
-	/^\s*(?:import\b|export\b[^=]*\bfrom\s*["']|\}\s*from\s*["'])|\brequire\s*\(|\bimport\s*\(/;
+	/^\s*(?:import\b|from\s+[\w.]+\s+import\b|export\b[^=]*\bfrom\s*["']|\}\s*from\s*["'])|\brequire\s*\(|\bimport\s*\(/;
 // A property write (`f.crossVerify = …`); a local variable is not a cross-file key.
 const ASSIGNMENT = /\.([A-Za-z_$][\w$]*)\s*(?:\+|-|\|\||&&|\?\?)?=(?![=>])/g;
 const WRITE_CALL = /\bwriteFile\w*\s*\(|\.set\s*\(/;
@@ -121,6 +122,52 @@ const DECLARATION =
 const IMPORT_NAMED =
 	/import\s+(?:type\s+)?(?:[\w$]+\s*,\s*)?\{([^}]*)\}\s*from\s*["']([^"']+)["']/g;
 const SCRIPT_EXT = /\.(?:[mc]?[jt]sx?)$/;
+const PY_EXT = /\.py$/;
+const PY_TOP_DEF =
+	/^(?:async\s+)?def\s+([A-Za-z_]\w*)\b|^class\s+([A-Za-z_]\w*)\b/;
+const PY_TOP_ASSIGN = /^([A-Za-z_]\w*)(?:\s*:\s*[^=\n]+)?\s*=(?!=)/;
+const PY_ALL_ASSIGN_RE = /^__all__(?:\s*:\s*[^=\n]+)?\s*=(?!=)/gm;
+const PY_ALL_RE =
+	/^__all__(?:\s*:\s*[^=\n]+)?\s*=\s*(?:\[([^\]]*)\]|\(([^)]*)\))[ \t]*(?:#[^\n]*)?$/m;
+const PY_ALL_MUTATION_RE =
+	/^(?:__all__\s*(?:\+=|\.(?:append|extend|remove|pop|clear)\s*\()|del\s+__all__\b)/m;
+const PY_KEYWORDS = new Set([
+	"False",
+	"None",
+	"True",
+	"and",
+	"as",
+	"assert",
+	"async",
+	"await",
+	"break",
+	"class",
+	"continue",
+	"def",
+	"del",
+	"elif",
+	"else",
+	"except",
+	"finally",
+	"for",
+	"from",
+	"global",
+	"if",
+	"import",
+	"in",
+	"is",
+	"lambda",
+	"nonlocal",
+	"not",
+	"or",
+	"pass",
+	"raise",
+	"return",
+	"try",
+	"while",
+	"with",
+	"yield",
+]);
 
 /** A file that can be a pair member: source code, never a test or test support file,
     never the tool's folder. */
@@ -343,21 +390,388 @@ const importsFrom = (importer, name, own) =>
 		(i) => i.name === name && (i.target === own || `${i.target}/index` === own),
 	);
 
+// ---- Python exports and imports ----------------------------------------------------
+
+const isPy = (path) => PY_EXT.test(path);
+const pyStem = (path) => path.replace(PY_EXT, "");
+
+/** Strip a `#` comment outside single/double quotes on one Python line. */
+function stripPyComment(line) {
+	let quote = null;
+	for (let i = 0; i < line.length; i++) {
+		const ch = line[i];
+		if (quote) {
+			if (ch === "\\") i += 1;
+			else if (ch === quote) quote = null;
+		} else if (ch === "'" || ch === '"') {
+			quote = ch;
+		} else if (ch === "#") {
+			return line.slice(0, i);
+		}
+	}
+	return line;
+}
+
+/** Replace Python triple-quoted string contents with newlines (preserving line
+    structure), while respecting `#` comments, single-line quotes, and `\` escapes. */
+function stripPyMultilineStrings(content) {
+	const out = [];
+	const len = content.length;
+	let i = 0;
+	while (i < len) {
+		const ch = content[i];
+		if (ch === "#") {
+			const nl = content.indexOf("\n", i);
+			if (nl < 0) {
+				out.push(content.slice(i));
+				break;
+			}
+			out.push(content.slice(i, nl + 1));
+			i = nl + 1;
+			continue;
+		}
+		if (ch === '"' || ch === "'") {
+			const q3 = ch.repeat(3);
+			if (content.startsWith(q3, i)) {
+				i += 3;
+				while (i < len) {
+					if (content[i] === "\\" && i + 1 < len) {
+						if (content[i + 1] === "\n") out.push("\n");
+						i += 2;
+						continue;
+					}
+					if (content.startsWith(q3, i)) {
+						if (content[i + 3] === ch) {
+							i += 1;
+							continue;
+						}
+						i += 3;
+						break;
+					}
+					if (content[i] === "\n") out.push("\n");
+					i += 1;
+				}
+				continue;
+			}
+			const start = i;
+			i += 1;
+			while (i < len && content[i] !== "\n") {
+				if (content[i] === "\\" && i + 1 < len) {
+					i += 2;
+					continue;
+				}
+				if (content[i] === ch) {
+					i += 1;
+					break;
+				}
+				i += 1;
+			}
+			out.push(content.slice(start, i));
+			continue;
+		}
+		out.push(ch);
+		i += 1;
+	}
+	return out.join("");
+}
+
+/** Static `__all__` list/tuple of string literals in a Python file, or null when absent,
+    reassigned, mutated, or dynamic. */
+function pyAllNames(content) {
+	const stripped = stripPyMultilineStrings(content);
+	if (PY_ALL_MUTATION_RE.test(stripped)) return null;
+	const assigns = stripped.match(PY_ALL_ASSIGN_RE);
+	if (assigns?.length !== 1) return null;
+	const match = PY_ALL_RE.exec(stripped);
+	if (!match) return null;
+	const body = (match[1] ?? match[2]).replace(/#[^\n]*/g, "").trim();
+	if (!body) return new Set();
+	const trimmed = body.replace(/,\s*$/, "").trim();
+	if (!trimmed) return null;
+	const names = new Set();
+	for (const part of trimmed.split(",")) {
+		const item = /^(['"])([A-Za-z_]\w*)\1$/.exec(part.trim());
+		if (!item) return null;
+		names.add(item[2]);
+	}
+	return names;
+}
+
+/** Top-level Python declaration name on a column-0 line (`def`, `async def`, `class`,
+    or constant/variable assignment), or undefined. */
+function pyTopDeclName(line) {
+	const defMatch = PY_TOP_DEF.exec(line);
+	if (defMatch) return defMatch[1] ?? defMatch[2];
+	const assignMatch = PY_TOP_ASSIGN.exec(line);
+	if (assignMatch && !PY_KEYWORDS.has(assignMatch[1])) return assignMatch[1];
+	return undefined;
+}
+
+/** All top-level declaration names defined in a Python file. */
+function pyTopLevelNames(lines) {
+	const names = new Set();
+	for (const line of lines) {
+		const name = pyTopDeclName(line);
+		if (name) names.add(name);
+	}
+	return names;
+}
+
+/** Enclosing column-0 Python `def`/`class`/assignment names for every added line,
+    computed in one O(N) forward pass over `lines`. */
+function pyEnclosingNames(file, lines) {
+	const addedSet = new Set(file.added.filter((line) => line.trim()));
+	if (addedSet.size === 0) return [];
+	const names = new Set();
+	let current;
+	for (const line of lines) {
+		if (
+			line.trim() &&
+			!/^\s*#/.test(line) &&
+			!/^\s/.test(line) &&
+			!/^[)\]}]/.test(line)
+		) {
+			current = pyTopDeclName(line);
+		}
+		if (current && addedSet.has(line)) names.add(current);
+	}
+	return [...names];
+}
+
+/** Exported top-level Python names touched by `file`'s change, respecting `__all__`
+    when statically assigned or excluding leading-underscore names otherwise. */
+function pyChangedExports(file, content) {
+	const lines = content.split(/\r?\n/);
+	const topLevel = pyTopLevelNames(lines);
+	const allNames = pyAllNames(content);
+	const headerNames = file.headers
+		.map((line) => {
+			const m = PY_TOP_DEF.exec(line.trim());
+			return m ? (m[1] ?? m[2]) : undefined;
+		})
+		.filter(Boolean);
+	const candidates = new Set([
+		...file.added.map(pyTopDeclName).filter(Boolean),
+		...headerNames,
+		...pyEnclosingNames(file, lines),
+	]);
+	return [...candidates].filter(
+		(name) =>
+			topLevel.has(name) &&
+			(allNames ? allNames.has(name) : !name.startsWith("_")),
+	);
+}
+
+const matchesPyStem = (own, target) =>
+	target === ""
+		? own === "__init__"
+		: own === target || own === `${target}/__init__`;
+
+/** Resolve relative Python import dots and dotted module path against `fromPath`. */
+function resolveRelativePy(fromPath, dots, modPath) {
+	let dir = posix.dirname(fromPath);
+	for (let i = 1; i < dots; i++) {
+		if (dir === "." || dir === "" || dir.startsWith("..")) return null;
+		dir = posix.dirname(dir);
+	}
+	const rel = modPath ? modPath.replace(/\./g, "/") : "";
+	const joined = rel
+		? dir === "."
+			? rel
+			: posix.join(dir, rel)
+		: dir === "."
+			? ""
+			: dir;
+	return joined.startsWith("..") ? null : joined;
+}
+
+/** Resolve an intra-repo dotted Python module path against known changed `.py` stems
+    (exact match, or unambiguous `<root>/pkg/mod` suffix match). */
+function resolveAbsolutePy(modStem, pyStems) {
+	const exact = pyStems.filter((own) => matchesPyStem(own, modStem));
+	if (exact.length === 1) return modStem;
+	if (exact.length > 1) return null;
+	const suffix = pyStems.filter(
+		(own) =>
+			own.endsWith(`/${modStem}`) || own.endsWith(`/${modStem}/__init__`),
+	);
+	if (suffix.length === 1) {
+		return suffix[0].endsWith("/__init__")
+			? suffix[0].slice(0, -"/__init__".length)
+			: suffix[0];
+	}
+	return null;
+}
+
+/** Collect single-line, parenthesized multi-line, and backslash-continued Python import
+    statements, with inline `#` comments stripped. */
+function pyImportStatements(content) {
+	const lines = content.split(/\r?\n/);
+	const statements = [];
+	for (let i = 0; i < lines.length; i++) {
+		let line = stripPyComment(lines[i]).trim();
+		if (!/^(?:from\s+[\w.]+\s+import\b|import\s+)/.test(line)) continue;
+		if (line.includes("(") && !line.includes(")")) {
+			while (i + 1 < lines.length && !line.includes(")")) {
+				i += 1;
+				line += ` ${stripPyComment(lines[i]).trim()}`;
+			}
+		} else {
+			while (line.endsWith("\\") && i + 1 < lines.length) {
+				i += 1;
+				line = `${line.slice(0, -1).trim()} ${stripPyComment(lines[i]).trim()}`;
+			}
+		}
+		statements.push(line);
+	}
+	return statements;
+}
+
+/** Non-comment, non-import code text of a Python file, used to check `<mod>.<name>`
+    member references for module imports. */
+function pyCodeText(content) {
+	const lines = content.split(/\r?\n/);
+	const kept = [];
+	let inParensImport = false;
+	let inContImport = false;
+	for (const raw of lines) {
+		const line = stripPyComment(raw);
+		const trimmed = line.trim();
+		if (inParensImport) {
+			if (trimmed.includes(")")) inParensImport = false;
+			continue;
+		}
+		if (inContImport) {
+			if (!trimmed.endsWith("\\")) inContImport = false;
+			continue;
+		}
+		if (/^(?:from\s+[\w.]+\s+import\b|import\s+)/.test(trimmed)) {
+			if (trimmed.includes("(") && !trimmed.includes(")"))
+				inParensImport = true;
+			else if (trimmed.endsWith("\\")) inContImport = true;
+			continue;
+		}
+		kept.push(line);
+	}
+	return kept.join("\n");
+}
+
+/** Parse Python relative and intra-repo imports into `{ name, target }` (direct symbol
+    imports) and `{ moduleRef, target }` (module imports resolved via `<ref>.<name>`). */
+function pyImportsOf(path, content, pyStems) {
+	const entries = [];
+	for (const stmt of pyImportStatements(content)) {
+		const fromMatch = /^from\s+(\.*)([\w.]*)\s+import\s+(.+)$/.exec(stmt);
+		if (fromMatch) {
+			const dots = fromMatch[1].length;
+			const mod = fromMatch[2];
+			if (dots === 0 && !mod) continue;
+			const itemsRaw = fromMatch[3].trim().replace(/^\((.*)\)$/, "$1");
+			for (const part of itemsRaw.split(",")) {
+				const item = /^([A-Za-z_]\w*)(?:\s+as\s+([A-Za-z_]\w*))?$/.exec(
+					part.trim(),
+				);
+				if (!item) continue;
+				const orig = item[1];
+				const local = item[2] ?? orig;
+				if (dots > 0) {
+					const base = resolveRelativePy(path, dots, mod);
+					if (base == null) continue;
+					entries.push({ name: orig, target: base });
+					entries.push({
+						moduleRef: local,
+						target: base ? `${base}/${orig}` : orig,
+					});
+				} else {
+					const modStem = mod.replace(/\./g, "/");
+					const baseTarget = resolveAbsolutePy(modStem, pyStems);
+					if (baseTarget != null)
+						entries.push({ name: orig, target: baseTarget });
+					const subTarget = resolveAbsolutePy(`${modStem}/${orig}`, pyStems);
+					if (subTarget != null)
+						entries.push({ moduleRef: local, target: subTarget });
+				}
+			}
+			continue;
+		}
+		const impMatch = /^import\s+(.+)$/.exec(stmt);
+		if (impMatch) {
+			for (const part of impMatch[1].split(",")) {
+				const item = /^([A-Za-z_][\w.]*)(?:\s+as\s+([A-Za-z_]\w*))?$/.exec(
+					part.trim(),
+				);
+				if (!item) continue;
+				const mod = item[1];
+				const local = item[2] ?? mod;
+				const target = resolveAbsolutePy(mod.replace(/\./g, "/"), pyStems);
+				if (target != null) entries.push({ moduleRef: local, target });
+			}
+		}
+	}
+	return entries;
+}
+
+const referencesPyMember = (code, moduleRef, name) =>
+	new RegExp(
+		`(?<![A-Za-z0-9_.])${escapeRegex(moduleRef)}\\s*\\.\\s*${escapeRegex(name)}\\b`,
+	).test(code);
+
+const pyImportsFrom = (importer, name, own) =>
+	importer.imports.some((i) => {
+		if (!matchesPyStem(own, i.target)) return false;
+		if (i.name != null) return i.name === name;
+		return referencesPyMember(importer.code, i.moduleRef, name);
+	});
+
 function callPairs(members, contents) {
 	const readable = members.filter((file) => contents.get(file.path) != null);
-	const importers = readable.map((file) => ({
-		path: file.path,
-		imports: importsOf(file.path, contents.get(file.path)),
-	}));
-	return readable.flatMap((file) =>
-		changedExports(file, contents.get(file.path)).flatMap((name) =>
+	const pyStems = readable
+		.filter((file) => isPy(file.path))
+		.map((file) => pyStem(file.path));
+	const importers = readable.map((file) => {
+		const content = contents.get(file.path);
+		if (isPy(file.path)) {
+			return {
+				path: file.path,
+				py: true,
+				imports: pyImportsOf(file.path, content, pyStems),
+				code: pyCodeText(content),
+			};
+		}
+		return {
+			path: file.path,
+			py: false,
+			imports: importsOf(file.path, content),
+		};
+	});
+	return readable.flatMap((file) => {
+		const content = contents.get(file.path);
+		if (isPy(file.path)) {
+			const own = pyStem(file.path);
+			return pyChangedExports(file, content).flatMap((name) =>
+				importers
+					.filter(
+						(i) => i.py && i.path !== file.path && pyImportsFrom(i, name, own),
+					)
+					.map((i) => ({
+						kind: "call",
+						a: file.path,
+						b: i.path,
+						anchor: name,
+					})),
+			);
+		}
+		return changedExports(file, content).flatMap((name) =>
 			importers
 				.filter(
-					(i) => i.path !== file.path && importsFrom(i, name, stem(file.path)),
+					(i) =>
+						!i.py &&
+						i.path !== file.path &&
+						importsFrom(i, name, stem(file.path)),
 				)
 				.map((i) => ({ kind: "call", a: file.path, b: i.path, anchor: name })),
-		),
-	);
+		);
+	});
 }
 
 // ---- ranking and output ----------------------------------------------------------------
@@ -430,12 +844,35 @@ function rankPairs(pairs, files) {
 	});
 }
 
+/** Group ranked rows sharing `(kind, a, b)` at the position of their highest-ranked
+    anchor, joining distinct anchors in ranked order with ", ". */
+function groupPairs(ranked) {
+	const groups = [];
+	const byPair = new Map();
+	for (const pair of ranked) {
+		const key = `${pair.kind}\t${pair.a}\t${pair.b}`;
+		let group = byPair.get(key);
+		if (!group) {
+			group = { kind: pair.kind, a: pair.a, b: pair.b, anchors: [] };
+			byPair.set(key, group);
+			groups.push(group);
+		}
+		if (!group.anchors.includes(pair.anchor)) group.anchors.push(pair.anchor);
+	}
+	return groups.map(({ kind, a, b, anchors }) => ({
+		kind,
+		a,
+		b,
+		anchor: anchors.join(", "),
+	}));
+}
+
 /** The header and block lines for the ranked pairs under the cap. */
 function report(ranked, max, { common, helpers, unread }) {
 	const shown = ranked.slice(0, max);
 	return [
 		"---boundary-pairs-status--- ok",
-		"heuristic: regex over the net diff's added lines; call pairs read JS/TS import statements only",
+		"heuristic: regex over the net diff's added lines; call pairs read JS/TS and Python import statements",
 		`boundary_pairs: ${shown.length}`,
 		`dropped: ${ranked.length - shown.length} pair(s) over the cap`,
 		`common: ${common} key(s) on more than ${KEY_MAX_FILES} files left out`,
@@ -463,10 +900,11 @@ export function pairsReport({ files, unparsed }, read, max) {
 		[...writeRead.pairs, ...shared.pairs, ...calls.pairs],
 		files,
 	);
+	const grouped = groupPairs(ranked);
 	const common = shared.common + writeRead.common;
 	const unread =
 		[...contents.values()].filter((c) => c == null).length + unparsed.length;
-	return report(ranked, max, { common, helpers: calls.helpers, unread });
+	return report(grouped, max, { common, helpers: calls.helpers, unread });
 }
 
 /** The boundary pairs of the reviewed change, as the CLI's stdout. Throws on a broken read. */
