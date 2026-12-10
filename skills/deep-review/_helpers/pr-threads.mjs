@@ -482,41 +482,22 @@ function defaultRunGh(args, cwd) {
 	};
 }
 
-function classifyGhFailure(res, pr, repo) {
+/** The broken reason for a failed gh call, read from the spawn error first. */
+function ghFailureReason(res) {
 	if (res?.error?.code === "ENOBUFS") {
-		return {
-			exitCode: 1,
-			status: "broken",
-			reason: `gh output exceeded the ${MAX_BUFFER_MIB} MiB read buffer`,
-			pr,
-			...(repo ? { repo } : {}),
-		};
+		return `gh output exceeded the ${MAX_BUFFER_MIB} MiB read buffer`;
 	}
-	if (res?.missingCwd) {
-		return {
-			exitCode: 1,
-			status: "broken",
-			reason: `working directory not found: ${res.missingCwd}`,
-			pr,
-			...(repo ? { repo } : {}),
-		};
-	}
-	if (res?.error?.code === "ENOENT") {
-		return {
-			exitCode: 0,
-			status: "unavailable",
-			reason: "gh not installed",
-			pr,
-			...(repo ? { repo } : {}),
-		};
-	}
-	const reason = res?.error
-		? firstLine(res.error.message)
-		: firstLine(res?.stderr || res?.stdout || `gh exited ${res?.status}`);
+	if (res?.missingCwd) return `working directory not found: ${res.missingCwd}`;
+	if (res?.error) return firstLine(res.error.message);
+	return firstLine(res?.stderr || res?.stdout || `gh exited ${res?.status}`);
+}
+
+function classifyGhFailure(res, pr, repo) {
+	const ghMissing = res?.error?.code === "ENOENT" && !res?.missingCwd;
 	return {
-		exitCode: 1,
-		status: "broken",
-		reason,
+		exitCode: ghMissing ? 0 : 1,
+		status: ghMissing ? "unavailable" : "broken",
+		reason: ghMissing ? "gh not installed" : ghFailureReason(res),
 		pr,
 		...(repo ? { repo } : {}),
 	};
