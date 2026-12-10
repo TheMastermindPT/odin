@@ -577,7 +577,7 @@ describe("odin doctor: odin_ignore (information only)", () => {
 		}
 	});
 
-	it("a tab inside block-scalar text is content, not indentation", () => {
+	it("any line starting with a tab warns, even inside block-scalar text (false warning, never false clean)", () => {
 		const repo = healthyRepo();
 		repo.put(".odin/config.json", '{ "version": 1 }\n');
 		repo.put(
@@ -596,7 +596,7 @@ describe("odin doctor: odin_ignore (information only)", () => {
 		);
 		repo.commit("track odin with tabs inside coderabbit instructions");
 		expect(doctor(repo.dir).check("odin_ignore").summary).toBe(
-			"1 tracked .odin/ file(s); PR review bot configs exclude .odin/",
+			"1 tracked .odin/ file(s); warning: .coderabbit.yaml do not exclude .odin/**",
 		);
 	});
 
