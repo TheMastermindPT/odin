@@ -832,6 +832,8 @@ describe("external PR review bot attribution, denominator, and unique_catches (P
 		// Root `a.ts` and `lib/x/a.ts` both in the index: two files, two locations.
 		const both = ["a.ts", "lib/x/a.ts"];
 		expect(uniqueFor("lib/x/a.ts", "a.ts", { index: both })).toBe(1);
+		// An index holding neither path proves nothing either: no unproven merge.
+		expect(uniqueFor("lib/x/a.ts", "a.ts", { index: ["other.ts"] })).toBe(1);
 
 		// Through readReviews inside a repo layout, collect builds the index once and resolves suffixes.
 		const dir = tempDir();
