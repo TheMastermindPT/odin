@@ -46,6 +46,7 @@ import {
 	lanesCheck,
 	longpathsCheck,
 	nodeCheck,
+	odinIgnoreCheck,
 	readConfig,
 	worst,
 } from "./doctor-checks.ts";
@@ -57,7 +58,13 @@ import {
 	toolsLine,
 	toolsOf,
 } from "./doctor-tools.ts";
-import { type GitRun, listFiles, runGit } from "./git.ts";
+import {
+	type GitRun,
+	gitProblem,
+	listFiles,
+	nulFields,
+	runGit,
+} from "./git.ts";
 import { guidanceStaleness } from "./guidance-staleness.ts";
 
 const USAGE = "odin doctor [--tools]";
@@ -117,6 +124,14 @@ const repoOf = (cwd: string, version: GitRun, top: GitRun): Repo => {
 	return { root, files: { paths: listFiles(root) } };
 };
 
+/** Tracked repository files (`git ls-files -z`), or why they cannot be listed. */
+const trackedFilesOf = (root: string, files: FileList): FileList => {
+	if ("why" in files) return files;
+	const run = runGit(root, ["ls-files", "-z"]);
+	if (!run.ok) return { why: gitProblem(run) };
+	return { paths: nulFields(run.stdout) };
+};
+
 /** Every check, in CHECK_IDS order; the config check reads `env` for its DB stats part. */
 const runChecks = (
 	cwd: string,
@@ -125,6 +140,7 @@ const runChecks = (
 	const version = runGit(cwd, ["--version"]);
 	const top = runGit(cwd, ["rev-parse", "--show-toplevel"]);
 	const { root, files } = repoOf(cwd, version, top);
+	const trackedFiles = trackedFilesOf(root, files);
 	const config = readConfig(root);
 	const gitConfig = (...args: string[]) => runGit(root, ["config", ...args]);
 	return {
@@ -145,6 +161,7 @@ const runChecks = (
 			pythonCheck(root, files),
 			lanesCheck(root),
 			guidanceCheck(guidanceStaleness(root)),
+			odinIgnoreCheck(root, trackedFiles),
 		],
 	};
 };

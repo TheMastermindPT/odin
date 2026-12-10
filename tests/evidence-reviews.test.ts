@@ -69,6 +69,27 @@ describe("reviewsGate: deep-review blockers", () => {
 		b.store([dr("minor", "open")]);
 		expect(b.gate().state).toBe("passed");
 	});
+
+	it("counts a qualifying unique external finding once in sourcesDetail, not twice", () => {
+		const b = branch();
+		b.store([
+			{
+				kind: "dr",
+				id: "E1",
+				lens: "E",
+				source: "external:coderabbitai",
+				title: "unique catch",
+				severity: "important",
+				status: "accepted",
+				verify: "Verified",
+				evidence: [{ path: "src/a.ts", startLine: 10, quoted: ["x"] }],
+			},
+		]);
+		expect(b.gate()).toMatchObject({
+			state: "passed",
+			detail: "1 store(s), external:coderabbitai 1",
+		});
+	});
 });
 
 describe("reviewsGate: feature-folder cross reviews", () => {

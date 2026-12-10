@@ -73,6 +73,9 @@ const yieldSection = ({ files, unreadable, findings }: Read) => ({
 		pending: counts.pending,
 		unknown: counts.unknown,
 		yield: yieldOf(counts),
+		...(counts.unique_catches !== undefined
+			? { unique_catches: counts.unique_catches }
+			: {}),
 	})),
 });
 

@@ -20,6 +20,7 @@ import {
 	guidanceCheck,
 	longpathsCheck,
 	nodeCheck,
+	odinIgnoreCheck,
 } from "../src/doctor-checks.ts";
 import { linkVitest } from "./fixtures/zoo/node-runners.mjs";
 import { pythonToolchain, uvSlice } from "./fixtures/zoo/python.mjs";
@@ -45,6 +46,7 @@ const IDS = [
 	"python",
 	"lanes",
 	"guidance",
+	"odin_ignore",
 ];
 
 /** `odin doctor ...args` run in-process in `cwd`: exit code, envelope, one check. */
@@ -319,6 +321,195 @@ describe("odin doctor: guidance (information only)", () => {
 
 	it("outside git the guidance check is unknown", () => {
 		expect(doctor(zooFolder()).check("guidance").status).toBe("unknown");
+	});
+});
+
+describe("odin doctor: odin_ignore (information only)", () => {
+	const GREPTILE_HINT =
+		'Greptile (greptile.json or .greptile/config.json): add ".odin/**" to ignorePatterns (newline-separated string)';
+	const CODERABBIT_HINT =
+		'CodeRabbit (.coderabbit.yaml): add "!.odin/**" under reviews.path_filters (v2) or reviews.behavior.path_filters (v3)';
+
+	it("untracked .odin/ files produce no warning", () => {
+		const repo = healthyRepo();
+		repo.put(".odin/notes.md", "local only\n");
+		const untracked = doctor(repo.dir);
+		expect(untracked.check("odin_ignore")).toEqual({
+			id: "odin_ignore",
+			status: "ok",
+			summary: "no tracked .odin/ files",
+		});
+		expect(untracked.envelope.verdict).toBe("acceptable");
+
+		repo.put(".gitignore", ".odin/\n");
+		repo.commit("ignore odin");
+		repo.put(".odin/local.md", "ignored\n");
+		expect(doctor(repo.dir).check("odin_ignore")).toEqual({
+			id: "odin_ignore",
+			status: "ok",
+			summary: "no tracked .odin/ files",
+		});
+	});
+
+	it("tracked .odin/ with no bot config gives advisory detail for Greptile and CodeRabbit", () => {
+		const repo = healthyRepo();
+		repo.put(".odin/config.json", '{ "version": 1 }\n');
+		repo.put(".odin/lessons/example.md", "# lesson\n");
+		repo.commit("track odin");
+		const { exitCode, envelope, check } = doctor(repo.dir);
+		expect(exitCode).toBe(0);
+		expect(envelope.verdict).toBe("acceptable");
+		expect(check("odin_ignore")).toEqual({
+			id: "odin_ignore",
+			status: "ok",
+			summary:
+				"2 tracked .odin/ file(s); if using external PR review bots, exclude .odin/**",
+			detail: [GREPTILE_HINT, CODERABBIT_HINT],
+		});
+	});
+
+	it("tracked .odin/ with Greptile or CodeRabbit configs missing .odin/** warns without breaking verdict", () => {
+		const greptileRepo = healthyRepo();
+		greptileRepo.put(".odin/config.json", '{ "version": 1 }\n');
+		greptileRepo.put(
+			"greptile.json",
+			JSON.stringify({ ignorePatterns: "dist/**\nnode_modules/**\n" }),
+		);
+		greptileRepo.commit("track odin and greptile");
+		const g = doctor(greptileRepo.dir);
+		expect(g.exitCode).toBe(0);
+		expect(g.envelope.verdict).toBe("acceptable");
+		expect(g.check("odin_ignore")).toEqual({
+			id: "odin_ignore",
+			status: "ok",
+			summary:
+				"1 tracked .odin/ file(s); warning: greptile.json do not exclude .odin/**",
+			detail: [GREPTILE_HINT],
+		});
+
+		// Unparseable Greptile JSON counts as NOT excluding .odin/.
+		greptileRepo.put(".greptile/config.json", "{ not json");
+		const broken = doctor(greptileRepo.dir);
+		expect(broken.check("odin_ignore")).toEqual({
+			id: "odin_ignore",
+			status: "ok",
+			summary:
+				"1 tracked .odin/ file(s); warning: greptile.json, .greptile/config.json do not exclude .odin/**",
+			detail: [GREPTILE_HINT],
+		});
+
+		const crRepo = healthyRepo();
+		crRepo.put(".odin/config.json", '{ "version": 1 }\n');
+		crRepo.put(
+			".coderabbit.yaml",
+			[
+				"reviews:",
+				"  path_filters:",
+				"    # - '!.odin/**'",
+				"    - '!dist/**'",
+			].join("\n"),
+		);
+		crRepo.commit("track odin and coderabbit");
+		const cr = doctor(crRepo.dir);
+		expect(cr.exitCode).toBe(0);
+		expect(cr.envelope.verdict).toBe("acceptable");
+		expect(cr.check("odin_ignore")).toEqual({
+			id: "odin_ignore",
+			status: "ok",
+			summary:
+				"1 tracked .odin/ file(s); warning: .coderabbit.yaml do not exclude .odin/**",
+			detail: [CODERABBIT_HINT],
+		});
+	});
+
+	it("tracked .odin/ with Greptile and CodeRabbit v2/v3 configs excluding .odin/** is clean ok with no detail", () => {
+		const repoV2 = healthyRepo();
+		repoV2.put(".odin/config.json", '{ "version": 1 }\n');
+		repoV2.put(
+			"greptile.json",
+			JSON.stringify({ ignorePatterns: "dist/**\n.odin/**\n" }),
+		);
+		repoV2.put(
+			".coderabbit.yaml",
+			'reviews:\n  path_filters:\n    - "!.odin/**"\n',
+		);
+		repoV2.commit("track odin with v2 configs");
+		expect(doctor(repoV2.dir).check("odin_ignore")).toEqual({
+			id: "odin_ignore",
+			status: "ok",
+			summary: "1 tracked .odin/ file(s); PR review bot configs exclude .odin/",
+		});
+
+		const repoV3 = healthyRepo();
+		repoV3.put(".odin/config.json", '{ "version": 1 }\n');
+		repoV3.put(
+			".greptile/config.json",
+			JSON.stringify({ ignorePatterns: ".odin/*" }),
+		);
+		repoV3.put(
+			".coderabbit.yml",
+			"reviews:\n  behavior:\n    path_filters: ['!.odin/**']\n",
+		);
+		repoV3.commit("track odin with v3 configs");
+		expect(doctor(repoV3.dir).check("odin_ignore")).toEqual({
+			id: "odin_ignore",
+			status: "ok",
+			summary: "1 tracked .odin/ file(s); PR review bot configs exclude .odin/",
+		});
+	});
+
+	it("outside git returns unknown", () => {
+		const dir = zooFolder();
+		expect(odinIgnoreCheck(dir, { why: "not a git repository" })).toEqual({
+			id: "odin_ignore",
+			status: "unknown",
+			summary: "odin ignore unknown (not a git repository)",
+		});
+		expect(doctor(dir).check("odin_ignore")).toEqual({
+			id: "odin_ignore",
+			status: "unknown",
+			summary: "odin ignore unknown (not a git repository)",
+		});
+	});
+
+	it("uninspectable bot config parent (ENOTDIR when .greptile is a file) warns cleanly instead of crashing doctor", () => {
+		const repo = healthyRepo();
+		repo.put(".odin/config.json", '{ "version": 1 }\n');
+		repo.put(".greptile", "not a directory\n");
+		repo.commit("track odin with .greptile file");
+		const res = doctor(repo.dir);
+		expect(res.exitCode).toBe(0);
+		expect(res.envelope.status).toBe("ok");
+		expect(res.envelope.verdict).toBe("acceptable");
+		expect(res.check("odin_ignore")).toEqual({
+			id: "odin_ignore",
+			status: "ok",
+			summary:
+				"1 tracked .odin/ file(s); warning: unable to inspect .greptile/config.json (ENOTDIR)",
+			detail: [
+				".greptile/config.json: unable to inspect (ENOTDIR)",
+				GREPTILE_HINT,
+			],
+		});
+
+		// When another bot config is present and missing .odin/**, keep missing and uninspectable distinct.
+		repo.put(
+			".coderabbit.yaml",
+			"reviews:\n  path_filters:\n    - '!dist/**'\n",
+		);
+		const both = doctor(repo.dir);
+		expect(both.exitCode).toBe(0);
+		expect(both.check("odin_ignore")).toEqual({
+			id: "odin_ignore",
+			status: "ok",
+			summary:
+				"1 tracked .odin/ file(s); warning: .coderabbit.yaml do not exclude .odin/**; unable to inspect .greptile/config.json (ENOTDIR)",
+			detail: [
+				".greptile/config.json: unable to inspect (ENOTDIR)",
+				CODERABBIT_HINT,
+				GREPTILE_HINT,
+			],
+		});
 	});
 });
 

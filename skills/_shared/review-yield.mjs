@@ -32,10 +32,12 @@
 
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { basename, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { fileIndex, resolveInIndex } from "./citation-grammar.mjs";
 // A headless model of another provider (`odin cross`): `cross:<provider>/<model>`, kept
 // whole as its own source.
 import { CROSS_LENS, CROSS_SOURCE, crossSource } from "./cross-source.mjs";
+import { EXTERNAL_LENS, EXTERNAL_SOURCE } from "./external-source.mjs";
 import { parseFences } from "./fences.mjs";
 import { isMain } from "./is-main.mjs";
 import { realPath } from "./real-path.mjs";
@@ -89,7 +91,7 @@ const ALL_THREE = /^\s*all\b|\ball three\b/;
 
 /** The reviewer a single source word names, or `other`. */
 const sourceName = (part) =>
-	CROSS_SOURCE.test(part)
+	CROSS_SOURCE.test(part) || EXTERNAL_SOURCE.test(part)
 		? part
 		: (SOURCE_NAMES.find(([, re]) => re.test(part))?.[0] ?? "other");
 
@@ -192,12 +194,87 @@ const lensSource = (lens) =>
 		? String(lens).toLowerCase()
 		: `deep-review:${lens}`;
 
-/** The source of a deep-review store finding: a lens `X` (cross-model) finding's own
-    `source`, in lower case; else its lens's (lensSource). */
-const drSource = (f) =>
-	f.lens === CROSS_LENS && CROSS_SOURCE.test(String(f.source ?? ""))
-		? String(f.source).toLowerCase()
-		: lensSource(f.lens);
+/** The source of a deep-review store finding: a lens `X` (cross-model) or lens `E`
+    (external bot) finding's own `source`, in lower case; else its lens's (lensSource). */
+const drSource = (f) => {
+	if (f.lens === CROSS_LENS && CROSS_SOURCE.test(String(f.source ?? "")))
+		return String(f.source).toLowerCase();
+	if (f.lens === EXTERNAL_LENS && EXTERNAL_SOURCE.test(String(f.source ?? "")))
+		return String(f.source).toLowerCase();
+	return lensSource(f.lens);
+};
+
+const UNIQUE_LINE_WINDOW = 10;
+const SUBSUMED_BY = /\[subsumed-by\s+([^\s\]]+)\]/i;
+
+const normRepoPath = (p) =>
+	String(p ?? "")
+		.trim()
+		.replaceAll("\\", "/")
+		.replace(/^(?:\.\/)+/, "");
+
+const normClaimRoot = (v) =>
+	typeof v === "string" ? v.trim().toLowerCase() : "";
+
+const resolveUnique = (p, index) => {
+	const resolved = resolveInIndex(p, index);
+	if (resolved !== null) return { path: resolved, ambiguous: false };
+	const matches = index.filter((f) => f === p || f.endsWith(`/${p}`));
+	return { path: null, ambiguous: matches.length > 1 };
+};
+
+const sameCitedPath = (aRaw, bRaw, index) => {
+	const a = normRepoPath(aRaw);
+	const b = normRepoPath(bRaw);
+	if (!a || !b) return false;
+	if (a === b) return true;
+	if (Array.isArray(index)) {
+		const aRes = resolveUnique(a, index);
+		const bRes = resolveUnique(b, index);
+		if (aRes.path !== null && bRes.path !== null)
+			return aRes.path === bRes.path;
+		if (aRes.ambiguous || bRes.ambiguous) return false;
+		if (aRes.path !== null || bRes.path !== null) return false;
+	}
+	return a.endsWith(`/${b}`) || b.endsWith(`/${a}`);
+};
+
+const evidenceOverlaps = (ev, oev, index) => {
+	if (!sameCitedPath(ev?.path, oev?.path, index)) return false;
+	if (!Number.isInteger(ev?.startLine) || !Number.isInteger(oev?.startLine))
+		return false;
+	const aStart = ev.startLine - UNIQUE_LINE_WINDOW;
+	const aEnd = (ev.endLine ?? ev.startLine) + UNIQUE_LINE_WINDOW;
+	const bStart = oev.startLine;
+	const bEnd = oev.endLine ?? oev.startLine;
+	return aStart <= bEnd && bStart <= aEnd;
+};
+
+const sharesLocation = (f, odin, index) =>
+	Array.isArray(f.evidence) &&
+	Array.isArray(odin.evidence) &&
+	f.evidence.some((ev) =>
+		odin.evidence.some((oev) => evidenceOverlaps(ev, oev, index)),
+	);
+
+const isSubsumedByOdin = (f, odinIds) => {
+	const match = SUBSUMED_BY.exec(String(f.title ?? ""));
+	return match !== null && odinIds.has(match[1].toUpperCase());
+};
+
+const isUniqueExternalCatch = (f, odinActive, odinIds, odinRoots, index) => {
+	if (
+		f.lens !== EXTERNAL_LENS ||
+		f.status !== "accepted" ||
+		f.verify !== "Verified"
+	) {
+		return false;
+	}
+	const root = normClaimRoot(f.claimRoot);
+	if (root && odinRoots.has(root)) return false;
+	if (isSubsumedByOdin(f, odinIds)) return false;
+	return !odinActive.some((o) => sharesLocation(f, o, index));
+};
 
 /** The cross result a cross findings file holds (`odin cross` data, or its whole
     envelope), or null when it is none. */
@@ -216,19 +293,47 @@ const crossFindings = (cross) =>
 			triage: null,
 		}));
 
-/** Findings of a deep-review store (one source per lens; withdrawn findings left out),
-    or of a cross findings file; throws on text that is not JSON. */
-export const storeFindings = (text) => {
+/** Findings of a deep-review store (one source per lens; withdrawn findings left out
+    except Falsified external bot claims which count as not-acted), or of a cross
+    findings file; throws on text that is not JSON. */
+export const storeFindings = (text, { index } = {}) => {
 	const store = JSON.parse(text);
 	const cross = crossResultOf(store);
 	if (cross) return crossFindings(cross);
-	return (store.findings ?? [])
-		.filter((f) => f.kind === "dr" && f.status !== "withdrawn")
-		.map((f) => ({
+	const drFindings = (store.findings ?? []).filter((f) => f.kind === "dr");
+	const odinActive = drFindings.filter(
+		(f) => f.lens !== EXTERNAL_LENS && f.status !== "withdrawn",
+	);
+	const odinIds = new Set(
+		odinActive.map((f) => String(f.id ?? "").toUpperCase()).filter(Boolean),
+	);
+	const odinRoots = new Set(
+		odinActive.map((f) => normClaimRoot(f.claimRoot)).filter(Boolean),
+	);
+	const out = [];
+	for (const f of drFindings) {
+		const isExternal = f.lens === EXTERNAL_LENS;
+		let bucket;
+		if (f.status === "withdrawn") {
+			if (isExternal && f.verify === "Falsified") bucket = "not-acted";
+			else continue;
+		} else {
+			bucket = STORE_BUCKETS[f.status] ?? "unknown";
+		}
+		const finding = {
 			sources: [drSource(f)],
-			bucket: STORE_BUCKETS[f.status] ?? "unknown",
+			bucket,
 			triage: null,
-		}));
+		};
+		if (
+			isExternal &&
+			isUniqueExternalCatch(f, odinActive, odinIds, odinRoots, index)
+		) {
+			finding.uniqueCatch = true;
+		}
+		out.push(finding);
+	}
+	return out;
 };
 
 /** Review files under `root`: `*review*.md` anywhere, `*.json` under a `reviews` folder. */
@@ -288,6 +393,19 @@ const parseArgs = (argv) => {
 	return roots;
 };
 
+const repoRootFor = (filePath) => {
+	let dir = dirname(resolve(filePath));
+	for (;;) {
+		if (basename(dir) === ".odin") {
+			const parent = dirname(dir);
+			return parent !== dir ? parent : null;
+		}
+		const parent = dirname(dir);
+		if (parent === dir) return null;
+		dir = parent;
+	}
+};
+
 /** Findings and deduplicated file count across `{ root, path }` entries; a file that
     cannot be read goes to `broken` and is still counted. When scanning multiple roots,
     a later root's file with the same root-relative path and sha256 content as an
@@ -295,6 +413,14 @@ const parseArgs = (argv) => {
 const collect = (entries, multiRoot, broken) => {
 	const seenCanonical = new Set();
 	const seenContent = new Set();
+	const indexCache = new Map();
+	const indexFor = (filePath) => {
+		const repoRoot = repoRootFor(filePath);
+		if (repoRoot === null) return undefined;
+		if (!indexCache.has(repoRoot))
+			indexCache.set(repoRoot, fileIndex(repoRoot));
+		return indexCache.get(repoRoot);
+	};
 	const findings = [];
 	let files = 0;
 	for (const { root, path } of entries) {
@@ -327,7 +453,7 @@ const collect = (entries, multiRoot, broken) => {
 		try {
 			findings.push(
 				...(path.endsWith(".json")
-					? storeFindings(text)
+					? storeFindings(text, { index: indexFor(path) })
 					: markdownFindings(path, text, broken)),
 			);
 		} catch (error) {
@@ -338,14 +464,20 @@ const collect = (entries, multiRoot, broken) => {
 };
 
 /** Bucket counts per source, sorted by source; a multi-source finding counts once per
-    source. */
+    source. External sources also track mechanical unique_catches. */
 export const countBySource = (findings) => {
 	const bySource = new Map();
-	for (const { sources, bucket } of findings)
+	for (const { sources, bucket, uniqueCatch } of findings)
 		for (const source of sources) {
-			if (!bySource.has(source))
-				bySource.set(source, Object.fromEntries(BUCKETS.map((b) => [b, 0])));
-			bySource.get(source)[bucket]++;
+			if (!bySource.has(source)) {
+				const counts = Object.fromEntries(BUCKETS.map((b) => [b, 0]));
+				if (EXTERNAL_SOURCE.test(source)) counts.unique_catches = 0;
+				bySource.set(source, counts);
+			}
+			const entry = bySource.get(source);
+			entry[bucket]++;
+			if (uniqueCatch === true && Object.hasOwn(entry, "unique_catches"))
+				entry.unique_catches++;
 		}
 	return [...bySource].sort(([a], [b]) => a.localeCompare(b));
 };

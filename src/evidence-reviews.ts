@@ -40,6 +40,7 @@ import {
 import { join, resolve } from "node:path";
 import { parseFrontmatter } from "../skills/_shared/frontmatter.mjs";
 import {
+	type BucketCounts,
 	countBySource,
 	type ReviewFinding,
 	storeFindings,
@@ -376,8 +377,8 @@ const staleness = (store: Store, range: Range): Outcome => {
 
 const sourcesDetail = (stores: readonly Store[]): string => {
 	const counts = countBySource(stores.flatMap((s) => [...s.findings]));
-	const total = (c: { readonly [b: string]: number }) =>
-		Object.values(c).reduce((sum, n) => sum + n, 0);
+	const total = (c: BucketCounts) =>
+		c.acted + c["not-acted"] + c.deferred + c.pending + c.unknown;
 	const parts = counts.map(([source, c]) => `${source} ${total(c)}`);
 	return [`${stores.length} store(s)`, ...parts].join(", ");
 };
