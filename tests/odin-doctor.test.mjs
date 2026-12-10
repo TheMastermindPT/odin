@@ -8,7 +8,13 @@
 // The pure judges (node, git, longpaths, autocrlf) are called directly, so a Windows-only
 // or a missing-git case is pinned on every OS.
 
-import { existsSync, lstatSync, mkdirSync, readdirSync } from "node:fs";
+import {
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	readdirSync,
+	symlinkSync,
+} from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { realPath } from "../skills/_shared/real-path.mjs";
@@ -455,6 +461,234 @@ describe("odin doctor: odin_ignore (information only)", () => {
 			id: "odin_ignore",
 			status: "ok",
 			summary: "1 tracked .odin/ file(s); PR review bot configs exclude .odin/",
+		});
+	});
+
+	it("a CodeRabbit '!.odin/*' filter is not recursive, so it does not exclude .odin/", () => {
+		const repo = healthyRepo();
+		repo.put(".odin/lessons/example.md", "# lesson\n");
+		repo.put(
+			".coderabbit.yaml",
+			"reviews:\n  path_filters:\n    - '!.odin/*'\n",
+		);
+		repo.commit("track odin with a one-level coderabbit filter");
+		expect(doctor(repo.dir).check("odin_ignore")).toEqual({
+			id: "odin_ignore",
+			status: "ok",
+			summary:
+				"1 tracked .odin/ file(s); warning: .coderabbit.yaml do not exclude .odin/**",
+			detail: [CODERABBIT_HINT],
+		});
+
+		repo.put(
+			".coderabbit.yaml",
+			"reviews:\n  path_filters: ['!dist/**', \"!.odin/**/*\"]\n",
+		);
+		expect(doctor(repo.dir).check("odin_ignore").summary).toBe(
+			"1 tracked .odin/ file(s); PR review bot configs exclude .odin/",
+		);
+	});
+
+	it("a CodeRabbit path_filters example inside a block scalar or another key does not count", () => {
+		const repo = healthyRepo();
+		repo.put(".odin/config.json", '{ "version": 1 }\n');
+		repo.put(
+			".coderabbit.yaml",
+			[
+				"reviews:",
+				'  path_filters: ["!dist/**"]',
+				"  path_instructions:",
+				'    - path: "**"',
+				"      instructions: |",
+				"        Example configuration:",
+				'        path_filters: ["!.odin/**"]',
+				"        path_filters:",
+				"          - '!.odin/**'",
+				"  tools:",
+				"    path_filters:",
+				"      - '!.odin/**'",
+				"path_filters:",
+				"  - '!.odin/**'",
+			].join("\n"),
+		);
+		repo.commit("track odin with an example-only coderabbit filter");
+		expect(doctor(repo.dir).check("odin_ignore")).toEqual({
+			id: "odin_ignore",
+			status: "ok",
+			summary:
+				"1 tracked .odin/ file(s); warning: .coderabbit.yaml do not exclude .odin/**",
+			detail: [CODERABBIT_HINT],
+		});
+
+		// The real filter after the instructions still counts, in either location.
+		for (const config of [
+			"reviews:\n  path_instructions:\n    - path: '**'\n      instructions: >-\n        path_filters: []\n  path_filters:\n  - '!.odin/**'\n",
+			'reviews:\n  behavior:\n    path_filters: [\n      "!dist/**",\n      "!.odin/**"\n    ]\n',
+		]) {
+			repo.put(".coderabbit.yaml", config);
+			expect(doctor(repo.dir).check("odin_ignore").summary).toBe(
+				"1 tracked .odin/ file(s); PR review bot configs exclude .odin/",
+			);
+		}
+	});
+
+	it("an unquoted, tab-indented or unclosed CodeRabbit filter does not exclude .odin/", () => {
+		const repo = healthyRepo();
+		repo.put(".odin/config.json", '{ "version": 1 }\n');
+		repo.put(".coderabbit.yaml", "reviews:\n  path_filters: []\n");
+		repo.commit("track odin with a coderabbit config");
+		for (const config of [
+			// YAML reads `!.odin/**` unquoted as a `!` tag, not as that string.
+			"reviews:\n  path_filters:\n    - !.odin/**\n",
+			"reviews:\n  path_filters: [!.odin/**]\n",
+			// YAML forbids tabs in indentation: the file cannot be read.
+			"reviews:\n\tpath_filters:\n\t\t- '!.odin/**'\n",
+			'reviews:\n  path_filters:\n  \t- "!.odin/**"\n',
+			'reviews:\n  path_filters: ["!.odin/**",\n',
+			// A tab-indented line elsewhere still makes the whole file unreadable.
+			"reviews:\n  path_filters:\n    - '!.odin/**'\n\tother: x\n",
+			// A line less indented than the scalar's first text line ends the scalar.
+			"reviews:\n  path_filters:\n    - '!.odin/**'\n  x: |\n      content\n    \tmore\n",
+		]) {
+			repo.put(".coderabbit.yaml", config);
+			expect(doctor(repo.dir).check("odin_ignore"), config).toEqual({
+				id: "odin_ignore",
+				status: "ok",
+				summary:
+					"1 tracked .odin/ file(s); warning: .coderabbit.yaml do not exclude .odin/**",
+				detail: [CODERABBIT_HINT],
+			});
+		}
+	});
+
+	it("a literal dotted CodeRabbit key is not the nested reviews.path_filters", () => {
+		const repo = healthyRepo();
+		repo.put(".odin/config.json", '{ "version": 1 }\n');
+		repo.put(".coderabbit.yaml", "reviews:\n  path_filters: []\n");
+		repo.commit("track odin with a coderabbit config");
+		for (const config of [
+			'"reviews.path_filters": ["!.odin/**"]\n',
+			"reviews:\n  behavior.path_filters:\n    - '!.odin/**'\n",
+		]) {
+			repo.put(".coderabbit.yaml", config);
+			expect(doctor(repo.dir).check("odin_ignore").summary, config).toBe(
+				"1 tracked .odin/ file(s); warning: .coderabbit.yaml do not exclude .odin/**",
+			);
+		}
+	});
+
+	it("any line starting with a tab warns, even inside block-scalar text (false warning, never false clean)", () => {
+		const repo = healthyRepo();
+		repo.put(".odin/config.json", '{ "version": 1 }\n');
+		repo.put(
+			".coderabbit.yaml",
+			[
+				"reviews:",
+				"  path_filters:",
+				"    - '!.odin/**'",
+				"  path_instructions:",
+				'    - path: "**"',
+				"      instructions: |",
+				"        Keep\tthis aligned.",
+				"        \tIndented with a tab after spaces.",
+				"",
+			].join("\n"),
+		);
+		repo.commit("track odin with tabs inside coderabbit instructions");
+		expect(doctor(repo.dir).check("odin_ignore").summary).toBe(
+			"1 tracked .odin/ file(s); warning: .coderabbit.yaml do not exclude .odin/**",
+		);
+	});
+
+	it("a .coderabbit.yaml that is a dangling link or a folder is uninspectable, not missing the exclusion", (ctx) => {
+		const uninspectable = (code) => ({
+			id: "odin_ignore",
+			status: "ok",
+			summary: `1 tracked .odin/ file(s); warning: unable to inspect .coderabbit.yaml (${code})`,
+			detail: [
+				`.coderabbit.yaml: unable to inspect (${code})`,
+				CODERABBIT_HINT,
+			],
+		});
+		const folderRepo = healthyRepo();
+		folderRepo.put(".odin/config.json", '{ "version": 1 }\n');
+		folderRepo.commit("track odin");
+		mkdirSync(join(folderRepo.dir, ".coderabbit.yaml"));
+		expect(doctor(folderRepo.dir).check("odin_ignore")).toEqual(
+			uninspectable("EISDIR"),
+		);
+
+		const linkRepo = healthyRepo();
+		linkRepo.put(".odin/config.json", '{ "version": 1 }\n');
+		linkRepo.commit("track odin");
+		const why = danglingLink(join(linkRepo.dir, ".coderabbit.yaml"));
+		if (why) ctx.skip(why);
+		expect(doctor(linkRepo.dir).check("odin_ignore")).toEqual(
+			uninspectable("ENOENT"),
+		);
+	});
+
+	it("an empty .greptile folder, or a .greptile link to a real folder, still reads clean", (ctx) => {
+		const CLEAN =
+			"1 tracked .odin/ file(s); PR review bot configs exclude .odin/";
+		const emptyRepo = healthyRepo();
+		emptyRepo.put(".odin/config.json", '{ "version": 1 }\n');
+		emptyRepo.put(
+			"greptile.json",
+			JSON.stringify({ ignorePatterns: ".odin/**" }),
+		);
+		emptyRepo.commit("track odin with an excluding greptile.json");
+		mkdirSync(join(emptyRepo.dir, ".greptile"));
+		expect(doctor(emptyRepo.dir).check("odin_ignore")).toEqual({
+			id: "odin_ignore",
+			status: "ok",
+			summary: CLEAN,
+		});
+
+		const linkRepo = healthyRepo();
+		linkRepo.put(".odin/config.json", '{ "version": 1 }\n');
+		linkRepo.put(
+			"shared-greptile/config.json",
+			JSON.stringify({ ignorePatterns: ".odin/**" }),
+		);
+		linkRepo.commit("track odin with a shared greptile folder");
+		try {
+			symlinkSync(
+				join(linkRepo.dir, "shared-greptile"),
+				join(linkRepo.dir, ".greptile"),
+				"junction",
+			);
+		} catch (error) {
+			if (error?.code === "EPERM" || error?.code === "EACCES")
+				ctx.skip(`unavailable: cannot create a link here (${error.code})`);
+			throw error;
+		}
+		expect(doctor(linkRepo.dir).check("odin_ignore")).toEqual({
+			id: "odin_ignore",
+			status: "ok",
+			summary: CLEAN,
+		});
+	});
+
+	it("a .greptile link to a missing folder is uninspectable, never clean", (ctx) => {
+		const repo = healthyRepo();
+		repo.put(".odin/config.json", '{ "version": 1 }\n');
+		repo.put("greptile.json", JSON.stringify({ ignorePatterns: ".odin/**" }));
+		repo.commit("track odin with an excluding greptile.json");
+		const why = danglingLink(join(repo.dir, ".greptile"));
+		if (why) ctx.skip(why);
+		const res = doctor(repo.dir);
+		expect(res.exitCode).toBe(0);
+		expect(res.envelope.verdict).toBe("acceptable");
+		expect(res.check("odin_ignore")).toEqual({
+			id: "odin_ignore",
+			status: "ok",
+			summary:
+				"1 tracked .odin/ file(s); warning: unable to inspect .greptile/config.json (link to a missing folder)",
+			detail: [
+				".greptile/config.json: unable to inspect (link to a missing folder)",
+				GREPTILE_HINT,
+			],
 		});
 	});
 

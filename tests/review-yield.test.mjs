@@ -815,9 +815,11 @@ describe("external PR review bot attribution, denominator, and unique_catches (P
 			return counts["external:coderabbitai"].unique_catches;
 		};
 
-		// Suffix matches (both directions) collapse to unique_catches: 0.
-		expect(uniqueFor("lib/x/a.ts", "a.ts")).toBe(0);
-		expect(uniqueFor("a.ts", "lib/x/a.ts")).toBe(0);
+		// Without an index nothing proves a suffix names the same file (root `a.ts` and
+		// `lib/x/a.ts` may both exist), so different citation strings stay distinct.
+		expect(uniqueFor("lib/x/a.ts", "a.ts")).toBe(1);
+		expect(uniqueFor("a.ts", "lib/x/a.ts")).toBe(1);
+		expect(uniqueFor("./lib/x/a.ts", "lib\\x\\a.ts")).toBe(0);
 		// Negative controls: boundary mismatch and sibling folders remain distinct.
 		expect(uniqueFor("lib/foo_a.ts", "a.ts")).toBe(1);
 		expect(uniqueFor("src/a/x.ts", "src/b/x.ts")).toBe(1);
@@ -827,6 +829,11 @@ describe("external PR review bot attribution, denominator, and unique_catches (P
 		const index = ["lib/x/a.ts", "src/a/x.ts", "src/b/x.ts"];
 		expect(uniqueFor("lib/x/a.ts", "a.ts", { index })).toBe(0);
 		expect(uniqueFor("src/a/x.ts", "x.ts", { index })).toBe(1);
+		// Root `a.ts` and `lib/x/a.ts` both in the index: two files, two locations.
+		const both = ["a.ts", "lib/x/a.ts"];
+		expect(uniqueFor("lib/x/a.ts", "a.ts", { index: both })).toBe(1);
+		// An index holding neither path proves nothing either: no unproven merge.
+		expect(uniqueFor("lib/x/a.ts", "a.ts", { index: ["other.ts"] })).toBe(1);
 
 		// Through readReviews inside a repo layout, collect builds the index once and resolves suffixes.
 		const dir = tempDir();

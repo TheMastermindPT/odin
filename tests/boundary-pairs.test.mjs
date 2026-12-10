@@ -336,6 +336,47 @@ describe("boundary-pairs: the cap", () => {
 	);
 });
 
+describe("boundary-pairs: grouping many shared keys", () => {
+	it("groups tens of thousands of shared anchors in linear time, in ranked order", () => {
+		const count = 40_000;
+		const keys = Array.from(
+			{ length: count },
+			(_, i) => `"shared_key_${i}"`,
+		).join(", ");
+		const files = new Map(
+			["src/a.mjs", "src/b.mjs"].map((path) => [
+				path,
+				{
+					path,
+					added: [`export const table = [${keys}];`],
+					removed: 0,
+					headers: [],
+				},
+			]),
+		);
+
+		const start = performance.now();
+		const rows = rowsOf(
+			`${pairsReport({ files, unparsed: [] }, () => null, 40).join("\n")}\n`,
+		);
+		const elapsedMs = performance.now() - start;
+
+		expect(rows).toHaveLength(1);
+		const anchors = rows[0].split("\t")[3].split(", ");
+		expect(anchors).toHaveLength(count);
+		expect(new Set(anchors).size).toBe(count);
+		expect(anchors.slice(0, 3)).toEqual([
+			"shared_key_0",
+			"shared_key_1",
+			"shared_key_10",
+		]);
+		expect(
+			elapsedMs,
+			`expected linear anchor grouping under ${scaled(1500)}ms, got ${elapsedMs.toFixed(1)}ms`,
+		).toBeLessThan(scaled(1500));
+	});
+});
+
 describe("boundary-pairs: Python call pairs", () => {
 	it("links relative, parenthesized dotted, and module Python imports with __all__ and fan-out ranking", () => {
 		const pyFiles = {
@@ -659,6 +700,55 @@ describe("boundary-pairs: Python call pairs", () => {
 		);
 	});
 
+	it("reads triple-quoted __all__ names and keeps a real empty __all__ empty", () => {
+		const contents = {
+			"pkg/triple.py": [
+				"__all__ = [\"\"\"entry\"\"\", '''other''']",
+				"",
+				"def entry():",
+				"    return 1",
+				"",
+				"def hidden():",
+				"    return 2",
+				"",
+			],
+			"pkg/multiline.py": [
+				'__all__ = ["""multi',
+				'line"""]',
+				"",
+				"def fallback():",
+				"    return 3",
+				"",
+			],
+			"pkg/empty.py": ["__all__ = []", "", "def sealed():", "    return 4", ""],
+			"pkg/caller.py": [
+				"from .triple import entry, hidden",
+				"from .multiline import fallback",
+				"from .empty import sealed",
+				"",
+				"def run():",
+				"    return (entry(), hidden(), fallback(), sealed())",
+				"",
+			],
+		};
+		const files = new Map(
+			Object.entries(contents).map(([path, lines]) => [
+				path,
+				{ path, added: lines, removed: 0, headers: [] },
+			]),
+		);
+		const read = (path) =>
+			contents[path] ? `${contents[path].join("\n")}\n` : null;
+
+		const rows = rowsOf(
+			`${pairsReport({ files, unparsed: [] }, read, 40).join("\n")}\n`,
+		);
+		expect(rows).toContain("call\tpkg/triple.py\tpkg/caller.py\tentry");
+		expect(rows.filter((r) => r.includes("hidden"))).toEqual([]);
+		expect(rows).toContain("call\tpkg/multiline.py\tpkg/caller.py\tfallback");
+		expect(rows.filter((r) => r.includes("sealed"))).toEqual([]);
+	});
+
 	it("resolves enclosing Python declarations across duplicate added lines", () => {
 		const contents = {
 			"pkg/constants.py": [
@@ -751,8 +841,8 @@ describe("boundary-pairs: Python call pairs", () => {
 		expect(rows).toContain("call\tpkg/generated.py\tpkg/reader.py\tTABLE");
 		expect(
 			elapsedMs,
-			`expected O(N) enclosing scan under 500ms, got ${elapsedMs.toFixed(1)}ms`,
-		).toBeLessThan(500);
+			`expected O(N) enclosing scan under ${scaled(500)}ms, got ${elapsedMs.toFixed(1)}ms`,
+		).toBeLessThan(scaled(500));
 	});
 
 	it("ignores __all__ examples inside Python docstrings while respecting real __all__", () => {

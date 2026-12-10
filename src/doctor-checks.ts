@@ -8,7 +8,7 @@
 // gathers (so a Windows-only or a missing-git case is testable anywhere); config and
 // lanes read the repository at `root`.
 
-import { lstatSync, readFileSync } from "node:fs";
+import { lstatSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { loadLaneThresholds } from "../skills/_shared/lane.mjs";
 import {
@@ -362,8 +362,12 @@ export const lanesCheck = (root: string): Check => {
 // ---- .odin/ external PR review bot ignore hygiene ---------------------------------
 
 const GREPTILE_IGNORE_LINE = /^\s*\.odin(?:\/(?:\*\*|\*)?)?\s*$/;
-const CODERABBIT_EXCLUDE_ITEM =
-	/^(?:(['"])!\.odin\/(?:\*\*|\*)\1|!\.odin\/(?:\*\*|\*))$/;
+// CodeRabbit matches path_filters with minimatch against repo-relative paths, not with
+// gitignore directory rules: `!.odin/*` stops one level down (`.odin/lessons/x.md`
+// stays reviewed). Without minimatch here, only the clearly recursive `!.odin/**` and
+// `!.odin/**/*` count as excluding all of .odin/, and only quoted: YAML reads an
+// unquoted `!.odin/**` as a `!` tag, not as that string.
+const CODERABBIT_EXCLUDE_ITEM = /^(['"])!\.odin\/\*\*(?:\/\*)?\1$/;
 
 const GREPTILE_DETAIL =
 	'Greptile (greptile.json or .greptile/config.json): add ".odin/**" to ignorePatterns (newline-separated string)';
@@ -411,52 +415,160 @@ const stripYamlComment = (line: string): string => {
 	return line;
 };
 
-const flowListHasOdinExclude = (chunk: string): boolean =>
-	chunk
+// A small indentation walker over the YAML structure (the repo has no YAML parser):
+// only the quoted items of `reviews.path_filters` (v2) or `reviews.behavior.path_filters`
+// (v3), as a block list or a closed flow list, count. Block scalars (`|`, `>`) and every
+// other key are skipped; tab indentation and an unclosed flow list read as "not
+// excluded". It does not model anchors, flow mappings, multi-line quoted strings or
+// several documents in one file.
+// Keys compare component by component: a literal `"reviews.path_filters":` key is one
+// component, not the nested path.
+const PATH_FILTER_PATHS: readonly (readonly string[])[] = [
+	["reviews", "path_filters"],
+	["reviews", "behavior", "path_filters"],
+];
+
+const isPathFilterPath = (keys: readonly string[]): boolean =>
+	PATH_FILTER_PATHS.some(
+		(path) =>
+			path.length === keys.length && path.every((key, i) => key === keys[i]),
+	);
+const YAML_MAPPING = /^("[^"]*"|'[^']*'|[^\s"'#:-][^:]*?)\s*:(?:\s+(.*))?$/;
+const YAML_ITEM = /^-(?:\s+(.*))?$/;
+const BLOCK_SCALAR = /^[|>][-+0-9]*$/;
+
+type YamlFrame = { readonly indent: number; readonly name: string };
+
+type PathFilterWalk = {
+	readonly frames: YamlFrame[];
+	readonly items: string[];
+	scalarIndent: number | null;
+	flowList: string | null;
+	filterIndent: number | null;
+};
+
+const indentOf = (line: string): number =>
+	/^[ \t]*/.exec(line)?.[0].length ?? 0;
+
+const unquoteName = (name: string): string =>
+	name.replace(/^(["'])(.*)\1$/, "$2");
+
+const flowItems = (list: string): string[] =>
+	list
 		.replace(/^\[/, "")
 		.replace(/\].*$/, "")
 		.split(",")
-		.some((item) => CODERABBIT_EXCLUDE_ITEM.test(item.trim()));
+		.map((item) => item.trim());
+
+/** True while `indent` is inside the open block scalar; closes it otherwise. */
+const insideBlockScalar = (walk: PathFilterWalk, indent: number): boolean => {
+	if (walk.scalarIndent === null) return false;
+	if (indent > walk.scalarIndent) return true;
+	walk.scalarIndent = null;
+	return false;
+};
+
+/** Add `line` to the open multi-line flow list; true when one was open. */
+const insideFlowList = (walk: PathFilterWalk, line: string): boolean => {
+	if (walk.flowList === null) return false;
+	walk.flowList += ` ${line.trim()}`;
+	if (line.includes("]")) {
+		walk.items.push(...flowItems(walk.flowList));
+		walk.flowList = null;
+	}
+	return true;
+};
+
+/** Take `line` as an item of the open path_filters block list; closes it otherwise. */
+const insideFilterList = (
+	walk: PathFilterWalk,
+	line: string,
+	indent: number,
+): boolean => {
+	if (walk.filterIndent === null) return false;
+	const item = YAML_ITEM.exec(line.trim());
+	if (item && indent >= walk.filterIndent) {
+		walk.items.push((item[1] ?? "").trim());
+		return true;
+	}
+	walk.filterIndent = null;
+	return false;
+};
+
+/** Consume a line inside a block scalar, a multi-line flow list or a path_filters
+    block list; false when the line belongs to the surrounding structure. */
+const continueOpenValue = (
+	walk: PathFilterWalk,
+	line: string,
+	indent: number,
+): boolean =>
+	insideBlockScalar(walk, indent) ||
+	insideFlowList(walk, line) ||
+	insideFilterList(walk, line, indent);
+
+/** Open the value after `name:` (`rest`): a block scalar to skip, or a path_filters list. */
+const openValue = (
+	walk: PathFilterWalk,
+	indent: number,
+	keys: readonly string[],
+	rest: string,
+): void => {
+	if (BLOCK_SCALAR.test(rest)) walk.scalarIndent = indent;
+	else if (!isPathFilterPath(keys)) return;
+	else if (rest === "") walk.filterIndent = indent;
+	else if (rest.startsWith("[") && rest.includes("]"))
+		walk.items.push(...flowItems(rest));
+	else if (rest.startsWith("[")) walk.flowList = rest;
+};
+
+/** The content of `line` (at `indent`) and the column it starts at: a list item `- x`
+    opens a `-` frame and yields `x` at its own column. */
+const lineContent = (
+	walk: PathFilterWalk,
+	line: string,
+	indent: number,
+): { readonly body: string; readonly indent: number } => {
+	const item = YAML_ITEM.exec(line.trim());
+	if (!item) return { body: line.trim(), indent };
+	walk.frames.push({ indent, name: "-" });
+	const body = (item[1] ?? "").trim();
+	if (BLOCK_SCALAR.test(body)) walk.scalarIndent = indent;
+	return {
+		body,
+		indent: body === "" ? indent + 1 : line.indexOf(body, indent + 1),
+	};
+};
+
+const walkPathFilterLine = (walk: PathFilterWalk, rawLine: string): void => {
+	const line = stripYamlComment(rawLine);
+	if (line.trim() === "") return;
+	const lineIndent = indentOf(line);
+	if (continueOpenValue(walk, line, lineIndent)) return;
+	while ((walk.frames.at(-1)?.indent ?? -1) >= lineIndent) walk.frames.pop();
+	const { body, indent } = lineContent(walk, line, lineIndent);
+	const mapping = YAML_MAPPING.exec(body);
+	if (!mapping) return;
+	walk.frames.push({ indent, name: unquoteName(mapping[1]) });
+	const keys = walk.frames.map((f) => f.name);
+	openValue(walk, indent, keys, (mapping[2] ?? "").trim());
+};
+
+// YAML forbids tabs in indentation. Telling those from tabs inside block-scalar text
+// needs a full YAML parser, so any line starting with spaces then a tab reads as "not
+// excluded": a false warning, never a false clean.
+const TAB_INDENT = /^ *\t/m;
 
 const coderabbitExcludesOdin = (text: string): boolean => {
-	let blockIndent: number | null = null;
-	let inFlowList = false;
-	for (const rawLine of text.split(/\r?\n/)) {
-		const line = stripYamlComment(rawLine);
-		if (line.trim() === "") continue;
-		if (inFlowList) {
-			if (flowListHasOdinExclude(line)) return true;
-			if (line.includes("]")) inFlowList = false;
-			continue;
-		}
-		const keyMatch = /^([ \t]*)path_filters\s*:(.*)$/.exec(line);
-		if (keyMatch) {
-			const indent = keyMatch[1].length;
-			const rest = keyMatch[2].trim();
-			if (rest.startsWith("[")) {
-				if (flowListHasOdinExclude(rest)) return true;
-				inFlowList = !rest.includes("]");
-				blockIndent = null;
-			} else if (rest === "") {
-				blockIndent = indent;
-			} else {
-				blockIndent = null;
-			}
-			continue;
-		}
-		if (blockIndent !== null) {
-			const indent = /^([ \t]*)/.exec(line)?.[1].length ?? 0;
-			const itemMatch = /^[ \t]*-\s+(.*)$/.exec(line);
-			if (indent < blockIndent || (indent === blockIndent && !itemMatch)) {
-				blockIndent = null;
-				continue;
-			}
-			if (itemMatch && CODERABBIT_EXCLUDE_ITEM.test(itemMatch[1].trim())) {
-				return true;
-			}
-		}
-	}
-	return false;
+	if (TAB_INDENT.test(text)) return false;
+	const walk: PathFilterWalk = {
+		frames: [],
+		items: [],
+		scalarIndent: null,
+		flowList: null,
+		filterIndent: null,
+	};
+	for (const rawLine of text.split(/\r?\n/)) walkPathFilterLine(walk, rawLine);
+	return walk.items.some((item) => CODERABBIT_EXCLUDE_ITEM.test(item));
 };
 
 const BOT_CONFIGS: readonly BotConfigSpec[] = [
@@ -482,41 +594,37 @@ const BOT_CONFIGS: readonly BotConfigSpec[] = [
 	},
 ];
 
-type BotConfigProbe = "present" | "absent" | { readonly unreadable: string };
+type BotConfigProbe =
+	| { readonly text: string }
+	| "absent"
+	| { readonly unreadable: string };
 
-const probeBotConfig = (root: string, relPath: string): BotConfigProbe => {
-	const parent = dirname(relPath);
-	if (parent !== ".") {
-		try {
-			const parentStat = lstatSync(join(root, parent), {
-				throwIfNoEntry: false,
-			});
-			if (
-				parentStat !== undefined &&
-				!parentStat.isDirectory() &&
-				!parentStat.isSymbolicLink()
-			) {
-				return { unreadable: "ENOTDIR" };
-			}
-		} catch (error) {
-			return { unreadable: codeOf(error) ?? "unreadable" };
-		}
-	}
+/** Why the config's parent folder cannot hold it, or undefined when it is a folder (or a
+    link to one) or is simply absent. A link to a missing folder is broken, not absent. */
+const parentProblem = (path: string): string | undefined => {
 	try {
-		return lstatSync(join(root, relPath), { throwIfNoEntry: false }) !==
-			undefined
-			? "present"
-			: "absent";
+		if (lstatSync(path, { throwIfNoEntry: false }) === undefined)
+			return undefined;
+		const target = statSync(path, { throwIfNoEntry: false });
+		if (target === undefined) return "link to a missing folder";
+		return target.isDirectory() ? undefined : "ENOTDIR";
 	} catch (error) {
-		return { unreadable: codeOf(error) ?? "unreadable" };
+		return codeOf(error) ?? "unreadable";
 	}
 };
 
-const readBotConfigText = (path: string): string | undefined => {
+const probeBotConfig = (root: string, relPath: string): BotConfigProbe => {
+	const parent = dirname(relPath);
+	const problem =
+		parent === "." ? undefined : parentProblem(join(root, parent));
+	if (problem !== undefined) return { unreadable: problem };
 	try {
-		return readFileSync(path, "utf-8");
-	} catch {
-		return undefined;
+		const path = join(root, relPath);
+		if (lstatSync(path, { throwIfNoEntry: false }) === undefined)
+			return "absent";
+		return { text: readFileSync(path, "utf-8") };
+	} catch (error) {
+		return { unreadable: codeOf(error) ?? "unreadable" };
 	}
 };
 
@@ -533,14 +641,14 @@ export const odinIgnoreCheck = (root: string, files: FileList): Check => {
 	const trackedCount = files.paths.filter((p) => p.startsWith(".odin/")).length;
 	if (trackedCount === 0)
 		return check("odin_ignore", "ok", "no tracked .odin/ files");
-	const present: BotConfigSpec[] = [];
+	const present: { readonly spec: BotConfigSpec; readonly text: string }[] = [];
 	const unreadable: { readonly spec: BotConfigSpec; readonly code: string }[] =
 		[];
 	for (const spec of BOT_CONFIGS) {
 		const probe = probeBotConfig(root, spec.path);
-		if (probe === "present") present.push(spec);
-		else if (typeof probe === "object")
-			unreadable.push({ spec, code: probe.unreadable });
+		if (probe === "absent") continue;
+		if ("text" in probe) present.push({ spec, text: probe.text });
+		else unreadable.push({ spec, code: probe.unreadable });
 	}
 	if (present.length === 0 && unreadable.length === 0) {
 		return check(
@@ -550,10 +658,9 @@ export const odinIgnoreCheck = (root: string, files: FileList): Check => {
 			[GREPTILE_DETAIL, CODERABBIT_DETAIL],
 		);
 	}
-	const missing = present.filter((spec) => {
-		const text = readBotConfigText(join(root, spec.path));
-		return text === undefined || !spec.excludesOdin(text);
-	});
+	const missing = present
+		.filter(({ spec, text }) => !spec.excludesOdin(text))
+		.map(({ spec }) => spec);
 	if (missing.length === 0 && unreadable.length === 0) {
 		return check(
 			"odin_ignore",

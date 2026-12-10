@@ -216,27 +216,19 @@ const normRepoPath = (p) =>
 const normClaimRoot = (v) =>
 	typeof v === "string" ? v.trim().toLowerCase() : "";
 
-const resolveUnique = (p, index) => {
-	const resolved = resolveInIndex(p, index);
-	if (resolved !== null) return { path: resolved, ambiguous: false };
-	const matches = index.filter((f) => f === p || f.endsWith(`/${p}`));
-	return { path: null, ambiguous: matches.length > 1 };
-};
-
 const sameCitedPath = (aRaw, bRaw, index) => {
 	const a = normRepoPath(aRaw);
 	const b = normRepoPath(bRaw);
 	if (!a || !b) return false;
 	if (a === b) return true;
-	if (Array.isArray(index)) {
-		const aRes = resolveUnique(a, index);
-		const bRes = resolveUnique(b, index);
-		if (aRes.path !== null && bRes.path !== null)
-			return aRes.path === bRes.path;
-		if (aRes.ambiguous || bRes.ambiguous) return false;
-		if (aRes.path !== null || bRes.path !== null) return false;
-	}
-	return a.endsWith(`/${b}`) || b.endsWith(`/${a}`);
+	// Without an index nothing proves a suffix names the same file: root `a.ts` and
+	// `lib/x/a.ts` can both exist, so different strings stay different files.
+	if (!Array.isArray(index)) return false;
+	const resolved = resolveInIndex(a, index);
+	// Only an index that resolves both to one file merges them. One or neither in the
+	// index proves nothing (a moved or deleted file): resolving historical citations
+	// against the reviewed tree is the deferred CodeRabbit follow-up from PR 22.
+	return resolved !== null && resolved === resolveInIndex(b, index);
 };
 
 const evidenceOverlaps = (ev, oev, index) => {
