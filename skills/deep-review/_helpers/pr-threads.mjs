@@ -11,8 +11,10 @@
 //   - `gh` absent (ENOENT and the configured or PATH-located binary does not
 //     exist): exit 0; status "unavailable", reason "gh not installed" (never
 //     emits an empty thread list or 0 open threads).
-//   - `gh` exists but cannot start (ENOENT, e.g. a missing shebang
-//     interpreter): exit 1; status "broken", reason "gh could not start: ...".
+//   - `gh` exists where spawn looks but cannot start (e.g. a missing shebang
+//     interpreter or a bad .exe): exit 1; status "broken", reason
+//     "gh could not start: <path> (...)". Only a gh.cmd-style script found
+//     (Windows): broken, "gh found at <path> but cannot run without a shell".
 //   - `gh` non-zero exit, auth error, GraphQL or JSON parse failure, output
 //     past the read buffer (ENOBUFS), a requested connection without a `nodes`
 //     array or boolean `pageInfo.hasNextPage` on any page, a non-object entry
@@ -30,8 +32,8 @@
 // fetchPrThreads, parseArgs, runCli.
 
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { existsSync, statSync } from "node:fs";
+import { delimiter, extname, resolve } from "node:path";
 import { isMain } from "../../_shared/is-main.mjs";
 
 const CALL_TIMEOUT_MS = 30_000;
@@ -491,31 +493,61 @@ export function parsePrPayload(payload) {
 	return { items, counts };
 }
 
-/** True when `bin` names a file that exists: a path is checked as given, a
-    bare name is looked up on PATH (with PATHEXT extensions on Windows, where
-    a file without one cannot run). */
-function binaryExists(bin) {
-	if (/[\\/]/.test(bin)) return existsSync(bin);
-	const exts =
-		process.platform === "win32"
-			? (process.env.PATHEXT || ".COM;.EXE;.BAT;.CMD")
-					.split(";")
-					.filter(Boolean)
-			: [""];
-	return (process.env.PATH || "")
-		.split(delimiter)
-		.filter(Boolean)
-		.some((dir) => exts.some((ext) => existsSync(join(dir, bin + ext))));
+const IS_WINDOWS = process.platform === "win32";
+// The only extensions spawn (libuv) appends on Windows, in its order.
+const SPAWN_EXTS = [".com", ".exe"];
+// Spawn errors that say nothing about whether gh could start.
+const NON_LAUNCH_ERRORS = new Set(["ENOBUFS", "ETIMEDOUT"]);
+
+const isFile = (path) =>
+	statSync(path, { throwIfNoEntry: false })?.isFile() === true;
+
+/** Every path gh may live at before extensions: a path-like name resolved
+    against the spawn cwd, or a bare name in each PATH folder (Windows also
+    looks in the cwd first). */
+function ghBases(bin, cwd) {
+	if (/[\\/]/.test(bin)) return [resolve(cwd, bin)];
+	const dirs = (process.env.PATH || "").split(delimiter).filter(Boolean);
+	return (IS_WINDOWS ? [cwd, ...dirs] : dirs).map((dir) =>
+		resolve(cwd, dir, bin),
+	);
 }
 
-/** Why a spawn ENOENT happened: a missing working directory, an existing gh
-    that could not start (e.g. its shebang interpreter is missing), or else no
-    gh at all (left unflagged). */
-function enoentCause(res, bin, cwd) {
-	if (res.error?.code !== "ENOENT") return {};
-	if (!existsSync(cwd)) return { missingCwd: cwd };
-	if (binaryExists(bin)) return { launchFailed: true };
-	return {};
+/** The files spawn itself tries for one base: on Windows the literal name
+    only when it has an extension, then .com, then .exe. */
+const spawnCandidates = (base) =>
+	IS_WINDOWS
+		? [...(extname(base) ? [base] : []), ...SPAWN_EXTS.map((e) => base + e)]
+		: [base];
+
+/** Files Windows runs only through a shell (gh.cmd, gh.bat, gh.js, ...). */
+const shellOnlyCandidates = (base) =>
+	IS_WINDOWS
+		? (process.env.PATHEXT || ".COM;.EXE;.BAT;.CMD")
+				.split(";")
+				.map((ext) => ext.toLowerCase())
+				.filter((ext) => ext && !SPAWN_EXTS.includes(ext))
+				.map((ext) => base + ext)
+		: [];
+
+/** What a failed launch found: a file spawn tried but could not start, a
+    file only a shell could run, or nothing (gh is not installed). */
+function locateGh(bin, cwd) {
+	const bases = ghBases(bin, cwd);
+	const runnable = bases.flatMap(spawnCandidates).find(isFile);
+	if (runnable) return { launchFailed: runnable };
+	const script = bases.flatMap(shellOnlyCandidates).find(isFile);
+	return script ? { shellOnly: script } : {};
+}
+
+/** Why a spawn failed: a missing working directory, an existing gh that
+    could not start (e.g. its shebang interpreter is missing), a gh only a
+    shell can run, or else no gh at all (left unflagged). */
+function spawnCause(res, bin, cwd) {
+	const code = res.error?.code;
+	if (!code || NON_LAUNCH_ERRORS.has(code)) return {};
+	if (code === "ENOENT" && !existsSync(cwd)) return { missingCwd: cwd };
+	return locateGh(bin, cwd);
 }
 
 /** Default gh runner honoring ODIN_GH_SCRIPT (tests) and ODIN_GH_BIN. */
@@ -543,7 +575,7 @@ function defaultRunGh(args, cwd) {
 		stdout: res.stdout ?? "",
 		stderr: res.stderr ?? "",
 		error: res.error ?? null,
-		...enoentCause(res, bin, cwd),
+		...spawnCause(res, bin, cwd),
 	};
 }
 
@@ -553,8 +585,13 @@ function spawnErrorReason(res) {
 		return `gh output exceeded the ${MAX_BUFFER_MIB} MiB read buffer`;
 	}
 	if (res.missingCwd) return `working directory not found: ${res.missingCwd}`;
+	if (res.shellOnly) {
+		return `gh found at ${res.shellOnly} but cannot run without a shell`;
+	}
 	const message = firstLine(res.error.message);
-	return res.launchFailed ? `gh could not start: ${message}` : message;
+	return res.launchFailed
+		? `gh could not start: ${res.launchFailed} (${message})`
+		: message;
 }
 
 /** The broken reason for a failed gh call, read from the spawn error first. */
@@ -565,7 +602,10 @@ const ghFailureReason = (res) =>
 
 /** Only an ENOENT with no other cause means gh is not installed. */
 const isGhMissing = (res) =>
-	res.error?.code === "ENOENT" && !res.missingCwd && !res.launchFailed;
+	res.error?.code === "ENOENT" &&
+	!res.missingCwd &&
+	!res.launchFailed &&
+	!res.shellOnly;
 
 function classifyGhFailure(ghRes, pr, repo) {
 	const res = ghRes ?? {};
