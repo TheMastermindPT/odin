@@ -159,8 +159,10 @@ export function classifyAuthor(author) {
 
 // Generous on purpose: any backtick or tilde fence run followed by the word
 // `suggestion`, at any indentation or position. A false "has suggestion" only
-// asks the triage to look closer; a missed one would hide a patch.
-const SUGGESTION_FENCE_RE = /(?:`{3,}|~{3,})[ \t]*suggestion/i;
+// asks the triage to look closer; a missed one would hide a patch. Exactly
+// three fence characters match every longer run too (its last three), and
+// keep the scan linear: an open-ended run would be retried from every start.
+const SUGGESTION_FENCE_RE = /(?:`{3}|~{3})[ \t]*suggestion/i;
 
 /** True when untrusted comment text carries a GitHub suggestion fence opener.
     The body itself is never edited: suggestion blocks stay in it verbatim as

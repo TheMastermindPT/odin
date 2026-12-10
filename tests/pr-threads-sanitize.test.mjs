@@ -168,6 +168,8 @@ describe("template details boilerplate in bot review bodies", () => {
 		["unterminated angle brackets", "<".repeat(50_000)],
 		["unterminated comments", "<!--".repeat(20_000)],
 		["unclosed details summaries", "<details><summary>".repeat(20_000)],
+		["a long backtick run", "`".repeat(65_536)],
+		["a long tilde run", "~".repeat(65_536)],
 	])(
 		"reads a large review with %s in linear time and keeps it",
 		(_label, noise) => {
