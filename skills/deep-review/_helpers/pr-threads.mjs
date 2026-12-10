@@ -175,15 +175,70 @@ const REVIEW_ACTIONABLE_RE =
 // Template labels bots use for sections that never carry a finding.
 const BOILERPLATE_LABEL =
 	"(?:walkthrough|summary by [\\w.-]+|review details|review in progress|finishing touches)";
-const BOILERPLATE_SUMMARY_RE = new RegExp(
-	`^\\s*<details>\\s*<summary>[^<]*?${BOILERPLATE_LABEL}[^<]*</summary>`,
-	"i",
-);
+// A details summary is a template label only when it IS one once normalised,
+// never when it merely contains one ("Retry walkthroughs: ..." is a finding).
+const TEMPLATE_LABEL_RE = new RegExp(`^${BOILERPLATE_LABEL}$`);
 const BOILERPLATE_LINE_RE = new RegExp(
 	`^\\s*(?:#{1,6}\\s*)?[*_]*(?:${BOILERPLATE_LABEL}|actionable comments posted:\\s*0|no actionable comments were generated\\b.*)[*_:\\s]*$`,
 	"i",
 );
+const DETAILS_OPEN_RE = /<details>/gi;
 const DETAILS_TAG_RE = /<\/?details>/gi;
+const SUMMARY_HEAD_RE = /<details>\s*<summary>/iy;
+const SUMMARY_CLOSE_RE = /<\/summary>/gi;
+// A template label is a few words; a longer summary is never one.
+const MAX_LABEL_CHARS = 200;
+
+/** Remove every span opening with `open` and ending with `close`, in one pass.
+    An unterminated span is text: no later `close` exists, so the rest is kept
+    as it stands rather than rescanned from each later `open`. */
+function stripSpans(text, open, close) {
+	let out = "";
+	let pos = 0;
+	for (;;) {
+		const at = text.indexOf(open, pos);
+		if (at < 0) return out + text.slice(pos);
+		const end = text.indexOf(close, at + open.length);
+		if (end < 0) return out + text.slice(pos);
+		out += text.slice(pos, at);
+		pos = end + close.length;
+	}
+}
+
+const stripComments = (text) => stripSpans(text, "<!--", "-->");
+const stripTags = (text) => stripSpans(text, "<", ">");
+
+/** The summary text reduced to compare with a label: markup removed, trimmed,
+    lowercased, spaces collapsed, leading and trailing punctuation or emoji cut. */
+const normaliseLabel = (text) =>
+	stripTags(text)
+		.trim()
+		.toLowerCase()
+		.replace(/\s+/g, " ")
+		.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+
+/** A finder for the first match of global `re` at or after an offset that
+    only grows, so the text is searched once however many times it is asked. */
+function forwardFinder(text, re) {
+	let found = -2;
+	return (from) => {
+		if (found === -1 || found >= from) return found;
+		re.lastIndex = from;
+		found = re.exec(text)?.index ?? -1;
+		return found;
+	};
+}
+
+/** True when the `<details>` at `at` opens with a summary that is a template
+    label once normalised. */
+function opensTemplateSummary(text, at, summaryCloseAfter) {
+	SUMMARY_HEAD_RE.lastIndex = at;
+	if (!SUMMARY_HEAD_RE.test(text)) return false;
+	const from = SUMMARY_HEAD_RE.lastIndex;
+	const close = summaryCloseAfter(from);
+	if (close < 0 || close - from > MAX_LABEL_CHARS) return false;
+	return TEMPLATE_LABEL_RE.test(normaliseLabel(text.slice(from, close)));
+}
 
 /** Index just past the `</details>` that closes the block opening at `start`,
     or -1 when it never closes. */
@@ -205,19 +260,23 @@ function endOfDetails(text, start) {
     return null when a template block never closes: its extent is unknown, so
     nothing after it may be discarded as boilerplate. */
 function stripBoilerplateDetails(text) {
+	const summaryCloseAfter = forwardFinder(text, SUMMARY_CLOSE_RE);
 	let out = "";
-	let rest = text;
-	for (;;) {
-		const at = rest.search(/<details>/i);
-		if (at < 0) return out + rest;
-		const isBoilerplate = BOILERPLATE_SUMMARY_RE.test(rest.slice(at));
-		const end = isBoilerplate
-			? endOfDetails(rest, at)
-			: at + "<details>".length;
+	let pos = 0;
+	DETAILS_OPEN_RE.lastIndex = 0;
+	for (
+		let open = DETAILS_OPEN_RE.exec(text);
+		open;
+		open = DETAILS_OPEN_RE.exec(text)
+	) {
+		if (!opensTemplateSummary(text, open.index, summaryCloseAfter)) continue;
+		const end = endOfDetails(text, open.index);
 		if (end < 0) return null;
-		out += rest.slice(0, at) + (isBoilerplate ? "" : rest.slice(at, end));
-		rest = rest.slice(end);
+		out += text.slice(pos, open.index);
+		pos = end;
+		DETAILS_OPEN_RE.lastIndex = end;
 	}
+	return out + text.slice(pos);
 }
 
 /** True when text is left once template sections, template heading lines and
@@ -226,14 +285,11 @@ function stripBoilerplateDetails(text) {
 function hasTextBeyondBoilerplate(visible) {
 	const stripped = stripBoilerplateDetails(visible);
 	if (stripped === null) return true;
-	return (
-		stripped
-			.split("\n")
-			.filter((line) => !BOILERPLATE_LINE_RE.test(line))
-			.join("\n")
-			.replace(/<[^>]+>/g, "")
-			.replace(/[\s*_#>🎉-]/gu, "").length > 0
-	);
+	const lines = stripped
+		.split("\n")
+		.filter((line) => !BOILERPLATE_LINE_RE.test(line))
+		.join("\n");
+	return stripTags(lines).replace(/[\s*_#>🎉-]/gu, "").length > 0;
 }
 
 /** True when a PR review body contains substantive review content rather than
@@ -241,7 +297,7 @@ function hasTextBeyondBoilerplate(visible) {
     never discards the review: only text that is boilerplate as a whole does. */
 function isSubstantiveReviewBody(body, authorKind, state) {
 	if (typeof body !== "string" || body.trim().length === 0) return false;
-	const visible = body.replace(/<!--[\s\S]*?-->/g, "").trim();
+	const visible = stripComments(body).trim();
 	if (visible.length === 0) return false;
 	if (PURE_LGTM_RE.test(visible)) return false;
 	if (authorKind === "human") return true;
