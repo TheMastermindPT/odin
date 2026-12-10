@@ -336,6 +336,47 @@ describe("boundary-pairs: the cap", () => {
 	);
 });
 
+describe("boundary-pairs: grouping many shared keys", () => {
+	it("groups tens of thousands of shared anchors in linear time, in ranked order", () => {
+		const count = 40_000;
+		const keys = Array.from(
+			{ length: count },
+			(_, i) => `"shared_key_${i}"`,
+		).join(", ");
+		const files = new Map(
+			["src/a.mjs", "src/b.mjs"].map((path) => [
+				path,
+				{
+					path,
+					added: [`export const table = [${keys}];`],
+					removed: 0,
+					headers: [],
+				},
+			]),
+		);
+
+		const start = performance.now();
+		const rows = rowsOf(
+			`${pairsReport({ files, unparsed: [] }, () => null, 40).join("\n")}\n`,
+		);
+		const elapsedMs = performance.now() - start;
+
+		expect(rows).toHaveLength(1);
+		const anchors = rows[0].split("\t")[3].split(", ");
+		expect(anchors).toHaveLength(count);
+		expect(new Set(anchors).size).toBe(count);
+		expect(anchors.slice(0, 3)).toEqual([
+			"shared_key_0",
+			"shared_key_1",
+			"shared_key_10",
+		]);
+		expect(
+			elapsedMs,
+			`expected linear anchor grouping under ${scaled(1500)}ms, got ${elapsedMs.toFixed(1)}ms`,
+		).toBeLessThan(scaled(1500));
+	});
+});
+
 describe("boundary-pairs: Python call pairs", () => {
 	it("links relative, parenthesized dotted, and module Python imports with __all__ and fan-out ranking", () => {
 		const pyFiles = {

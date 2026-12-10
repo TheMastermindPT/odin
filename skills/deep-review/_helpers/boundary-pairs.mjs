@@ -865,17 +865,17 @@ function groupPairs(ranked) {
 		const key = `${pair.kind}\t${pair.a}\t${pair.b}`;
 		let group = byPair.get(key);
 		if (!group) {
-			group = { kind: pair.kind, a: pair.a, b: pair.b, anchors: [] };
+			group = { kind: pair.kind, a: pair.a, b: pair.b, anchors: new Set() };
 			byPair.set(key, group);
 			groups.push(group);
 		}
-		if (!group.anchors.includes(pair.anchor)) group.anchors.push(pair.anchor);
+		group.anchors.add(pair.anchor);
 	}
 	return groups.map(({ kind, a, b, anchors }) => ({
 		kind,
 		a,
 		b,
-		anchor: anchors.join(", "),
+		anchor: [...anchors].join(", "),
 	}));
 }
 
