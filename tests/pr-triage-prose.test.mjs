@@ -100,6 +100,14 @@ describe(".claude/skills/steward/SKILL.md bridge", () => {
 		expect(text.toLowerCase()).toContain("never merge");
 	});
 
+	it("runs the helper by a repository-relative path, since CLAUDE_PLUGIN_ROOT is unset for a project-local skill", () => {
+		const text = read(FILE);
+		expect(text).toContain(
+			"node skills/deep-review/_helpers/pr-threads.mjs --pr <N> --json",
+		);
+		expect(text).not.toContain("CLAUDE_PLUGIN_ROOT");
+	});
+
 	it("has zero em dashes", () => {
 		expect(read(FILE)).not.toContain(EM_DASH);
 	});

@@ -12,7 +12,7 @@ When running `/steward` against an open pull request in this repository (on macO
 Prefer `/odin:deep-review --pr <N>` or run the deterministic helper from the repository root:
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/skills/deep-review/_helpers/pr-threads.mjs" --pr <N> --json
+node skills/deep-review/_helpers/pr-threads.mjs --pr <N> --json
 ```
 
 Read all three surfaces (`review-thread`, `review-body`, and `overflow-comment`). Never treat `status: "unavailable"` or `status: "broken"` as zero open threads.
