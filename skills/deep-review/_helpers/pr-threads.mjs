@@ -544,29 +544,32 @@ function defaultRunGh(args, cwd) {
 	};
 }
 
-/** The broken reason for a failed gh call, read from the spawn error first. */
-function ghFailureReason(res) {
-	if (res?.error?.code === "ENOBUFS") {
+/** The broken reason for a gh call whose spawn itself failed. */
+function spawnErrorReason(res) {
+	if (res.error.code === "ENOBUFS") {
 		return `gh output exceeded the ${MAX_BUFFER_MIB} MiB read buffer`;
 	}
-	if (res?.missingCwd) return `working directory not found: ${res.missingCwd}`;
-	if (res?.launchFailed) {
-		return `gh could not start: ${firstLine(res.error?.message)}`;
-	}
-	if (res?.error) return firstLine(res.error.message);
-	return firstLine(res?.stderr || res?.stdout || `gh exited ${res?.status}`);
+	if (res.missingCwd) return `working directory not found: ${res.missingCwd}`;
+	const message = firstLine(res.error.message);
+	return res.launchFailed ? `gh could not start: ${message}` : message;
 }
 
-function classifyGhFailure(res, pr, repo) {
-	const ghMissing =
-		res?.error?.code === "ENOENT" && !res?.missingCwd && !res?.launchFailed;
-	return {
-		exitCode: ghMissing ? 0 : 1,
-		status: ghMissing ? "unavailable" : "broken",
-		reason: ghMissing ? "gh not installed" : ghFailureReason(res),
-		pr,
-		...(repo ? { repo } : {}),
-	};
+/** The broken reason for a failed gh call, read from the spawn error first. */
+const ghFailureReason = (res) =>
+	res.error
+		? spawnErrorReason(res)
+		: firstLine(res.stderr || res.stdout || `gh exited ${res.status}`);
+
+/** Only an ENOENT with no other cause means gh is not installed. */
+const isGhMissing = (res) =>
+	res.error?.code === "ENOENT" && !res.missingCwd && !res.launchFailed;
+
+function classifyGhFailure(ghRes, pr, repo) {
+	const res = ghRes ?? {};
+	const failure = isGhMissing(res)
+		? { exitCode: 0, status: "unavailable", reason: "gh not installed" }
+		: { exitCode: 1, status: "broken", reason: ghFailureReason(res) };
+	return { ...failure, pr, ...(repo ? { repo } : {}) };
 }
 
 function parseJsonOrBroken(text, label, pr, repo) {

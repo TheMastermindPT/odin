@@ -1,6 +1,7 @@
-// tests/pr-threads-sanitize.test.mjs: suggestion detection in deep-review's PR
-// thread helper (hasSuggestionFence and the bodies parsePrPayload returns), split
-// from tests/pr-threads.test.mjs. Bodies are kept whole: a suggestion block stays
+// tests/pr-threads-sanitize.test.mjs: body handling in deep-review's PR thread
+// helper, split from tests/pr-threads.test.mjs: suggestion detection
+// (hasSuggestionFence and the bodies parsePrPayload returns) and template
+// details boilerplate in bot review bodies. Bodies are kept whole: a suggestion block stays
 // in the text as untrusted reviewer data and only sets hasSuggestion. Pure
 // function inputs only; runs fully offline.
 
@@ -9,6 +10,7 @@ import {
 	hasSuggestionFence,
 	parsePrPayload,
 } from "../skills/deep-review/_helpers/pr-threads.mjs";
+import { scaled } from "./helpers/timeout.mjs";
 
 const threadBody = (body) => {
 	const { items } = parsePrPayload({
@@ -95,6 +97,92 @@ describe("suggestion blocks stay in the body and set hasSuggestion", () => {
 				body: "",
 				hasSuggestion: false,
 			});
+		},
+	);
+});
+
+describe("template details boilerplate in bot review bodies", () => {
+	const botReview = (id, body) => ({
+		id,
+		state: "COMMENTED",
+		author: { login: "coderabbitai[bot]", __typename: "Bot" },
+		body,
+	});
+
+	it("keeps a bot review whose details summary only contains a template label", () => {
+		const parsed = parsePrPayload({
+			reviewThreads: [],
+			reviews: [
+				botReview(
+					"PRR_summary_contains_label",
+					"<details><summary>Retry walkthroughs: requests wait forever</summary>See the client.</details>",
+				),
+				botReview(
+					"PRR_summary_prefix_label",
+					"<details><summary>Review details are wrong for retries</summary>x</details>",
+				),
+			],
+			comments: [],
+		});
+		expect(parsed.items.map((i) => i.id)).toEqual([
+			"PRR_summary_contains_label",
+			"PRR_summary_prefix_label",
+		]);
+	});
+
+	it.each([
+		[
+			"case and padding",
+			"<details>\n<summary>  WALKTHROUGH  </summary>Notes</details>",
+		],
+		["inner spaces", "<details><summary>Review   details</summary>x</details>"],
+		[
+			"a trailing colon",
+			"<details><summary>Review details:</summary>x</details>",
+		],
+		[
+			"emoji around the label",
+			"<details><summary>📝 Walkthrough 🎉</summary>x</details>",
+		],
+		[
+			"a named summary",
+			"<details><summary>Summary by CodeRabbit</summary>x</details>",
+		],
+		[
+			"inline markup",
+			"<details><summary><b>Finishing Touches</b></summary>x</details>",
+		],
+	])(
+		"drops a details block whose normalised summary equals a template label (%s)",
+		(_label, body) => {
+			const parsed = parsePrPayload({
+				reviewThreads: [],
+				reviews: [botReview("PRR_template", body)],
+				comments: [],
+			});
+			expect(parsed.items).toEqual([]);
+		},
+	);
+
+	it.each([
+		["unterminated angle brackets", "<".repeat(50_000)],
+		["unterminated comments", "<!--".repeat(20_000)],
+		["unclosed details summaries", "<details><summary>".repeat(20_000)],
+	])(
+		"reads a large review with %s in linear time and keeps it",
+		(_label, noise) => {
+			const start = performance.now();
+			const parsed = parsePrPayload({
+				reviewThreads: [],
+				reviews: [botReview("PRR_large", `Retry note ${noise}`)],
+				comments: [],
+			});
+			const elapsedMs = performance.now() - start;
+			expect(parsed.items.map((i) => i.id)).toEqual(["PRR_large"]);
+			expect(
+				elapsedMs,
+				`expected a linear scan under ${scaled(250)}ms, got ${elapsedMs.toFixed(1)}ms`,
+			).toBeLessThan(scaled(250));
 		},
 	);
 });
