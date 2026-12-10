@@ -49,6 +49,7 @@ const runCliSubprocess = (args, env = {}) => {
 	return spawnSync(process.execPath, [HELPER, ...args], {
 		cwd: ROOT,
 		encoding: "utf-8",
+		maxBuffer: 64 * 1024 * 1024,
 		env: { ...inherited, ...env },
 	});
 };
@@ -689,6 +690,21 @@ describe("fetchPrThreads pagination and degrade contract", () => {
 		expect(res.counts).toBeUndefined();
 	});
 
+	it("returns broken with a clear reason when gh output overflows the read buffer (ENOBUFS)", () => {
+		const err = Object.assign(new Error("spawnSync gh ENOBUFS"), {
+			code: "ENOBUFS",
+		});
+		const res = fetchPrThreads({
+			pr: 5,
+			repo: "owner/repo",
+			runGh: () => ({ status: null, stdout: "", stderr: "", error: err }),
+		});
+		expect(res.exitCode).toBe(1);
+		expect(res.status).toBe("broken");
+		expect(res.reason).toBe("gh output exceeded the 128 MiB read buffer");
+		expect(res.items).toBeUndefined();
+	});
+
 	it("returns status broken (exit 1) on gh auth failure or invalid JSON, never empty thread list", () => {
 		const authFail = fetchPrThreads({
 			pr: 5,
@@ -805,6 +821,40 @@ describe("pr-threads CLI", () => {
 		expect(out.status).toBe("unavailable");
 		expect(out.reason).toBe("gh not installed");
 		expect(out.items).toBeUndefined();
+	});
+
+	it("reads a GraphQL reply larger than the 1 MiB spawnSync default", () => {
+		const stub = makeTempStub(`
+			const empty = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] };
+			const payload = {
+				data: {
+					repository: {
+						pullRequest: {
+							reviewThreads: empty,
+							reviews: {
+								pageInfo: { hasNextPage: false, endCursor: null },
+								nodes: [{
+									id: "PRR_big",
+									state: "COMMENTED",
+									author: { login: "alice", __typename: "User" },
+									body: "Big note. " + "x".repeat(2 * 1024 * 1024),
+								}],
+							},
+							comments: empty,
+						},
+					},
+				},
+			};
+			process.stdout.write(JSON.stringify(payload));
+		`);
+		const res = runCliSubprocess(["--pr", "42", "--repo", "o/r", "--json"], {
+			ODIN_GH_SCRIPT: stub,
+		});
+		expect(res.stderr).toBe("");
+		expect(res.status).toBe(0);
+		const out = JSON.parse(res.stdout);
+		expect(out.status).toBe("ok");
+		expect(out.items.map((i) => i.id)).toEqual(["PRR_big"]);
 	});
 
 	it("exits 1 with status broken via CLI when gh returns non-zero", () => {

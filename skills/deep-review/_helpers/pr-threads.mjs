@@ -11,7 +11,8 @@
 //     (never emits an empty thread list or 0 open threads).
 //   - `gh` non-zero exit, auth error, GraphQL or JSON parse failure, or a
 //     requested connection without a `nodes` array or boolean
-//     `pageInfo.hasNextPage` on any page: exit 1;
+//     `pageInfo.hasNextPage` on any page, or output past the read buffer
+//     (ENOBUFS): exit 1;
 //     status "broken", reason "<first error line>" (never emits an empty list).
 //   - Success: exit 0; status "ok" with sanitized untrusted items and counts.
 //
@@ -22,6 +23,9 @@ import { spawnSync } from "node:child_process";
 import { isMain } from "../../_shared/is-main.mjs";
 
 const CALL_TIMEOUT_MS = 30_000;
+// One GraphQL page can carry 100 threads x 100 comments plus review bodies and
+// issue comments; Node's 1 MiB spawnSync default is far too small for that.
+const MAX_BUFFER_MIB = 128;
 const MAX_PAGES = 50;
 const PR_NUMBER_RE = /^[1-9]\d*$/;
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -393,6 +397,7 @@ function defaultRunGh(args, cwd) {
 		},
 		windowsHide: true,
 		timeout: CALL_TIMEOUT_MS,
+		maxBuffer: MAX_BUFFER_MIB * 1024 * 1024,
 	});
 	return {
 		status: res.status,
@@ -403,6 +408,15 @@ function defaultRunGh(args, cwd) {
 }
 
 function classifyGhFailure(res, pr, repo) {
+	if (res?.error?.code === "ENOBUFS") {
+		return {
+			exitCode: 1,
+			status: "broken",
+			reason: `gh output exceeded the ${MAX_BUFFER_MIB} MiB read buffer`,
+			pr,
+			...(repo ? { repo } : {}),
+		};
+	}
 	if (res?.error?.code === "ENOENT") {
 		return {
 			exitCode: 0,
