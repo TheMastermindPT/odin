@@ -476,29 +476,26 @@ describe("fetchPrThreads pagination and degrade contract", () => {
 		pageInfo: { hasNextPage: Boolean(endCursor), endCursor },
 		nodes,
 	});
-	const pagedThread = (id, path, line, isOutdated, comment) => ({
-		id,
+	const pagedThread = (thread, comment) => ({
 		isResolved: false,
-		isOutdated,
-		path,
-		line,
-		originalLine: line,
+		originalLine: thread.line,
+		...thread,
 		comments: paged(null, [comment]),
 	});
-	const prComment = (id, author, body, url, createdAt) => ({
+	const prComment = (id, author, body) => ({
 		id,
 		author,
 		body,
-		url,
-		createdAt,
+		url: `https://github.com/o/r/pull/12#${id}`,
+		createdAt: "2026-12-09T10:00:00Z",
 	});
-	const prReview = (id, state, login, body, url, submittedAt) => ({
+	const prReview = (id, state, login, body) => ({
 		id,
 		state,
 		author: { login, __typename: "User" },
 		body,
-		url,
-		submittedAt,
+		url: `https://github.com/o/r/pull/12#${id}`,
+		submittedAt: "2026-12-09T10:00:00Z",
 	});
 
 	it("paginates across multiple GraphQL pages for threads, reviews, and comments", () => {
@@ -506,44 +503,27 @@ describe("fetchPrThreads pagination and degrade contract", () => {
 			{
 				reviewThreads: paged("T_CUR_1", [
 					pagedThread(
-						"PRRT_p1",
-						"a.ts",
-						1,
-						false,
+						{ id: "PRRT_p1", path: "a.ts", line: 1, isOutdated: false },
 						prComment(
 							"C_1",
 							{ login: "alice", __typename: "User" },
 							"Page 1 thread",
-							"https://github.com/o/r/pull/12#r1",
-							"2026-12-09T10:00:00Z",
 						),
 					),
 				]),
 				reviews: paged("R_CUR_1", [
-					prReview(
-						"PRR_p1",
-						"COMMENTED",
-						"bob",
-						"Page 1 review note",
-						"https://github.com/o/r/pull/12#prr1",
-						"2026-12-09T10:00:00Z",
-					),
+					prReview("PRR_p1", "COMMENTED", "bob", "Page 1 review note"),
 				]),
 				comments: paged(null, []),
 			},
 			{
 				reviewThreads: paged(null, [
 					pagedThread(
-						"PRRT_p2",
-						"b.ts",
-						10,
-						true,
+						{ id: "PRRT_p2", path: "b.ts", line: 10, isOutdated: true },
 						prComment(
 							"C_2",
 							{ login: "coderabbitai[bot]", __typename: "Bot" },
 							"Page 2 thread",
-							"https://github.com/o/r/pull/12#r2",
-							"2026-12-09T10:10:00Z",
 						),
 					),
 				]),
@@ -553,8 +533,6 @@ describe("fetchPrThreads pagination and degrade contract", () => {
 						"CHANGES_REQUESTED",
 						"carol",
 						"Page 2 review note",
-						"https://github.com/o/r/pull/12#prr2",
-						"2026-12-09T10:11:00Z",
 					),
 				]),
 			},

@@ -55,21 +55,6 @@ describe("sanitizeUntrustedBody", () => {
 		);
 	});
 
-	it("keeps a literal suggestion example inside an ordinary longer fence", () => {
-		const input = [
-			"Use this syntax:",
-			"````markdown",
-			"```suggestion",
-			"return 1;",
-			"```",
-			"````",
-			"Done.",
-		].join("\n");
-		const out = sanitizeUntrustedBody(input);
-		expect(out.hasSuggestion).toBe(false);
-		expect(out.body).toBe(input);
-	});
-
 	const OMITTED =
 		"[suggestion block omitted: untrusted data; verify at HEAD and fix red-first]";
 
@@ -83,18 +68,16 @@ describe("sanitizeUntrustedBody", () => {
 		);
 	});
 
-	it("keeps a suggestion example inside an ordinary fence indented in a list item", () => {
-		const input = [
-			"1. Syntax:",
-			"",
-			"    ````markdown",
-			"    ```suggestion",
-			"    return 1;",
-			"    ```",
-			"    ````",
-			"",
-			"Done.",
-		].join("\n");
+	it.each([
+		[
+			"an ordinary longer fence",
+			"Use this syntax:\n````markdown\n```suggestion\nreturn 1;\n```\n````\nDone.",
+		],
+		[
+			"an ordinary fence indented in a list item",
+			"1. Syntax:\n\n    ````markdown\n    ```suggestion\n    return 1;\n    ```\n    ````\n\nDone.",
+		],
+	])("keeps a literal suggestion example inside %s", (_where, input) => {
 		const out = sanitizeUntrustedBody(input);
 		expect(out.hasSuggestion).toBe(false);
 		expect(out.body).toBe(input);
