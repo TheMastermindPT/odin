@@ -8,8 +8,11 @@
 //   - Bad CLI args: exit 2; stderr `pr-threads: broken: <detail>` (or JSON error
 //     when `--json` is passed).
 //   - Working directory missing: exit 1; status "broken" (never "gh not installed").
-//   - `gh` absent (ENOENT): exit 0; status "unavailable", reason "gh not installed"
-//     (never emits an empty thread list or 0 open threads).
+//   - `gh` absent (ENOENT and the configured or PATH-located binary does not
+//     exist): exit 0; status "unavailable", reason "gh not installed" (never
+//     emits an empty thread list or 0 open threads).
+//   - `gh` exists but cannot start (ENOENT, e.g. a missing shebang
+//     interpreter): exit 1; status "broken", reason "gh could not start: ...".
 //   - `gh` non-zero exit, auth error, GraphQL or JSON parse failure, output
 //     past the read buffer (ENOBUFS), a requested connection without a `nodes`
 //     array or boolean `pageInfo.hasNextPage` on any page, a non-object entry
@@ -25,6 +28,7 @@
 
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import { isMain } from "../../_shared/is-main.mjs";
 
 const CALL_TIMEOUT_MS = 30_000;
@@ -482,6 +486,33 @@ export function parsePrPayload(payload) {
 	return { items, counts };
 }
 
+/** True when `bin` names a file that exists: a path is checked as given, a
+    bare name is looked up on PATH (with PATHEXT extensions on Windows, where
+    a file without one cannot run). */
+function binaryExists(bin) {
+	if (/[\\/]/.test(bin)) return existsSync(bin);
+	const exts =
+		process.platform === "win32"
+			? (process.env.PATHEXT || ".COM;.EXE;.BAT;.CMD")
+					.split(";")
+					.filter(Boolean)
+			: [""];
+	return (process.env.PATH || "")
+		.split(delimiter)
+		.filter(Boolean)
+		.some((dir) => exts.some((ext) => existsSync(join(dir, bin + ext))));
+}
+
+/** Why a spawn ENOENT happened: a missing working directory, an existing gh
+    that could not start (e.g. its shebang interpreter is missing), or else no
+    gh at all (left unflagged). */
+function enoentCause(res, bin, cwd) {
+	if (res.error?.code !== "ENOENT") return {};
+	if (!existsSync(cwd)) return { missingCwd: cwd };
+	if (binaryExists(bin)) return { launchFailed: true };
+	return {};
+}
+
 /** Default gh runner honoring ODIN_GH_SCRIPT (tests) and ODIN_GH_BIN. */
 function defaultRunGh(args, cwd) {
 	const script = process.env.ODIN_GH_SCRIPT;
@@ -500,14 +531,14 @@ function defaultRunGh(args, cwd) {
 		timeout: CALL_TIMEOUT_MS,
 		maxBuffer: MAX_BUFFER_MIB * 1024 * 1024,
 	});
-	// spawn reports a missing cwd as ENOENT too; tell it apart from a missing gh.
-	const cwdMissing = res.error?.code === "ENOENT" && !existsSync(cwd);
+	// spawn reports a missing cwd, and an existing gh that cannot start, as
+	// ENOENT too; tell both apart from a missing gh.
 	return {
 		status: res.status,
 		stdout: res.stdout ?? "",
 		stderr: res.stderr ?? "",
 		error: res.error ?? null,
-		...(cwdMissing ? { missingCwd: cwd } : {}),
+		...enoentCause(res, bin, cwd),
 	};
 }
 
@@ -517,12 +548,16 @@ function ghFailureReason(res) {
 		return `gh output exceeded the ${MAX_BUFFER_MIB} MiB read buffer`;
 	}
 	if (res?.missingCwd) return `working directory not found: ${res.missingCwd}`;
+	if (res?.launchFailed) {
+		return `gh could not start: ${firstLine(res.error?.message)}`;
+	}
 	if (res?.error) return firstLine(res.error.message);
 	return firstLine(res?.stderr || res?.stdout || `gh exited ${res?.status}`);
 }
 
 function classifyGhFailure(res, pr, repo) {
-	const ghMissing = res?.error?.code === "ENOENT" && !res?.missingCwd;
+	const ghMissing =
+		res?.error?.code === "ENOENT" && !res?.missingCwd && !res?.launchFailed;
 	return {
 		exitCode: ghMissing ? 0 : 1,
 		status: ghMissing ? "unavailable" : "broken",

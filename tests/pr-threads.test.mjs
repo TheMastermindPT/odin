@@ -3,7 +3,7 @@
 // inputs, injectable gh runners, and stubbed CLI env overrides.
 
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1023,6 +1023,35 @@ describe("pr-threads CLI", () => {
 		expect(out.status).toBe("unavailable");
 		expect(out.reason).toBe("gh not installed");
 		expect(out.items).toBeUndefined();
+	});
+
+	it("reports an existing gh that cannot start as broken, not as gh not installed", () => {
+		const dir = mkdtempSync(join(tmpdir(), "odin-pr-threads-bin-"));
+		tempDirs.push(dir);
+		const bin = join(dir, "gh");
+		writeFileSync(bin, "#!/nonexistent/odin-test-interpreter\n", "utf-8");
+		chmodSync(bin, 0o755);
+		const res = runCliSubprocess(["--pr", "42", "--repo", "o/r", "--json"], {
+			ODIN_GH_BIN: bin,
+		});
+		expect(res.status).toBe(1);
+		const out = JSON.parse(res.stdout);
+		expect(out.status).toBe("broken");
+		expect(out.reason).toMatch(/^gh could not start: .*ENOENT/);
+		expect(out.reason).toContain(bin);
+		expect(out.items).toBeUndefined();
+	});
+
+	it("keeps unavailable when ODIN_GH_BIN names a path that does not exist", () => {
+		const dir = mkdtempSync(join(tmpdir(), "odin-pr-threads-bin-"));
+		tempDirs.push(dir);
+		const res = runCliSubprocess(["--pr", "42", "--repo", "o/r", "--json"], {
+			ODIN_GH_BIN: join(dir, "missing", "gh"),
+		});
+		expect(res.status).toBe(0);
+		const out = JSON.parse(res.stdout);
+		expect(out.status).toBe("unavailable");
+		expect(out.reason).toBe("gh not installed");
 	});
 
 	it("reads a GraphQL reply larger than the 1 MiB spawnSync default", () => {
