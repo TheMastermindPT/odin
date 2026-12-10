@@ -8,7 +8,13 @@
 // The pure judges (node, git, longpaths, autocrlf) are called directly, so a Windows-only
 // or a missing-git case is pinned on every OS.
 
-import { existsSync, lstatSync, mkdirSync, readdirSync } from "node:fs";
+import {
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	readdirSync,
+	symlinkSync,
+} from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { realPath } from "../skills/_shared/real-path.mjs";
@@ -577,6 +583,48 @@ describe("odin doctor: odin_ignore (information only)", () => {
 		expect(doctor(linkRepo.dir).check("odin_ignore")).toEqual(
 			uninspectable("ENOENT"),
 		);
+	});
+
+	it("an empty .greptile folder, or a .greptile link to a real folder, still reads clean", (ctx) => {
+		const CLEAN =
+			"1 tracked .odin/ file(s); PR review bot configs exclude .odin/";
+		const emptyRepo = healthyRepo();
+		emptyRepo.put(".odin/config.json", '{ "version": 1 }\n');
+		emptyRepo.put(
+			"greptile.json",
+			JSON.stringify({ ignorePatterns: ".odin/**" }),
+		);
+		emptyRepo.commit("track odin with an excluding greptile.json");
+		mkdirSync(join(emptyRepo.dir, ".greptile"));
+		expect(doctor(emptyRepo.dir).check("odin_ignore")).toEqual({
+			id: "odin_ignore",
+			status: "ok",
+			summary: CLEAN,
+		});
+
+		const linkRepo = healthyRepo();
+		linkRepo.put(".odin/config.json", '{ "version": 1 }\n');
+		linkRepo.put(
+			"shared-greptile/config.json",
+			JSON.stringify({ ignorePatterns: ".odin/**" }),
+		);
+		linkRepo.commit("track odin with a shared greptile folder");
+		try {
+			symlinkSync(
+				join(linkRepo.dir, "shared-greptile"),
+				join(linkRepo.dir, ".greptile"),
+				"junction",
+			);
+		} catch (error) {
+			if (error?.code === "EPERM" || error?.code === "EACCES")
+				ctx.skip(`unavailable: cannot create a link here (${error.code})`);
+			throw error;
+		}
+		expect(doctor(linkRepo.dir).check("odin_ignore")).toEqual({
+			id: "odin_ignore",
+			status: "ok",
+			summary: CLEAN,
+		});
 	});
 
 	it("a .greptile link to a missing folder is uninspectable, never clean", (ctx) => {
