@@ -412,8 +412,35 @@ function stripPyComment(line) {
 	return line;
 }
 
-/** Replace Python triple-quoted string contents with newlines (preserving line
-    structure), while respecting `#` comments, single-line quotes, and `\` escapes. */
+/** The triple-quoted string whose body starts at `start`: its raw body, the newlines it
+    spans (to keep line structure), and the index just past its closing quotes. */
+function scanTripleQuoted(content, start, q3) {
+	const len = content.length;
+	let newlines = "";
+	let i = start;
+	while (i < len) {
+		if (content[i] === "\\" && i + 1 < len) {
+			if (content[i + 1] === "\n") newlines += "\n";
+			i += 2;
+			continue;
+		}
+		if (content.startsWith(q3, i) && content[i + 3] !== q3[0]) {
+			return { body: content.slice(start, i), newlines, end: i + 3 };
+		}
+		if (content[i] === "\n") newlines += "\n";
+		i += 1;
+	}
+	return { body: content.slice(start), newlines, end: len };
+}
+
+/** A one-line stand-in for a triple-quoted string: an identifier body stays a quoted
+    name (`"""entry"""` reads as `"entry"`), anything else becomes `""` so a static
+    `__all__` holding it is unreadable, never empty. */
+const tripleQuotedStandIn = (body) =>
+	/^[A-Za-z_]\w*$/.test(body) ? `"${body}"` : '""';
+
+/** Replace Python triple-quoted strings with one-line stand-ins plus newlines (preserving
+    line structure), while respecting `#` comments, single-line quotes, and `\` escapes. */
 function stripPyMultilineStrings(content) {
 	const out = [];
 	const len = content.length;
@@ -433,24 +460,9 @@ function stripPyMultilineStrings(content) {
 		if (ch === '"' || ch === "'") {
 			const q3 = ch.repeat(3);
 			if (content.startsWith(q3, i)) {
-				i += 3;
-				while (i < len) {
-					if (content[i] === "\\" && i + 1 < len) {
-						if (content[i + 1] === "\n") out.push("\n");
-						i += 2;
-						continue;
-					}
-					if (content.startsWith(q3, i)) {
-						if (content[i + 3] === ch) {
-							i += 1;
-							continue;
-						}
-						i += 3;
-						break;
-					}
-					if (content[i] === "\n") out.push("\n");
-					i += 1;
-				}
+				const string = scanTripleQuoted(content, i + 3, q3);
+				out.push(tripleQuotedStandIn(string.body), string.newlines);
+				i = string.end;
 				continue;
 			}
 			const start = i;

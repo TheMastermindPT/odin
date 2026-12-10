@@ -659,6 +659,55 @@ describe("boundary-pairs: Python call pairs", () => {
 		);
 	});
 
+	it("reads triple-quoted __all__ names and keeps a real empty __all__ empty", () => {
+		const contents = {
+			"pkg/triple.py": [
+				"__all__ = [\"\"\"entry\"\"\", '''other''']",
+				"",
+				"def entry():",
+				"    return 1",
+				"",
+				"def hidden():",
+				"    return 2",
+				"",
+			],
+			"pkg/multiline.py": [
+				'__all__ = ["""multi',
+				'line"""]',
+				"",
+				"def fallback():",
+				"    return 3",
+				"",
+			],
+			"pkg/empty.py": ["__all__ = []", "", "def sealed():", "    return 4", ""],
+			"pkg/caller.py": [
+				"from .triple import entry, hidden",
+				"from .multiline import fallback",
+				"from .empty import sealed",
+				"",
+				"def run():",
+				"    return (entry(), hidden(), fallback(), sealed())",
+				"",
+			],
+		};
+		const files = new Map(
+			Object.entries(contents).map(([path, lines]) => [
+				path,
+				{ path, added: lines, removed: 0, headers: [] },
+			]),
+		);
+		const read = (path) =>
+			contents[path] ? `${contents[path].join("\n")}\n` : null;
+
+		const rows = rowsOf(
+			`${pairsReport({ files, unparsed: [] }, read, 40).join("\n")}\n`,
+		);
+		expect(rows).toContain("call\tpkg/triple.py\tpkg/caller.py\tentry");
+		expect(rows.filter((r) => r.includes("hidden"))).toEqual([]);
+		expect(rows).toContain("call\tpkg/multiline.py\tpkg/caller.py\tfallback");
+		expect(rows.filter((r) => r.includes("sealed"))).toEqual([]);
+	});
+
 	it("resolves enclosing Python declarations across duplicate added lines", () => {
 		const contents = {
 			"pkg/constants.py": [
