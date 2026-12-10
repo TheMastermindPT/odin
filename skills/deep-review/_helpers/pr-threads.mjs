@@ -9,7 +9,9 @@
 //     when `--json` is passed).
 //   - `gh` absent (ENOENT): exit 0; status "unavailable", reason "gh not installed"
 //     (never emits an empty thread list or 0 open threads).
-//   - `gh` non-zero exit, auth error, GraphQL or JSON parse failure: exit 1;
+//   - `gh` non-zero exit, auth error, GraphQL or JSON parse failure, or a
+//     requested connection without a `nodes` array or boolean
+//     `pageInfo.hasNextPage` on any page: exit 1;
 //     status "broken", reason "<first error line>" (never emits an empty list).
 //   - Success: exit 0; status "ok" with sanitized untrusted items and counts.
 //
@@ -438,9 +440,15 @@ function parseJsonOrBroken(text, label, pr, repo) {
 	}
 }
 
+/** A requested connection must carry a `nodes` array and a boolean
+    `pageInfo.hasNextPage`; anything else is a broken read, never an empty one. */
+const isWellFormedConnection = (connection) =>
+	Array.isArray(connection?.nodes) &&
+	typeof connection?.pageInfo?.hasNextPage === "boolean";
+
 function nextCursorOf(connection, seen, surfaceName) {
-	const info = connection?.pageInfo;
-	if (!info?.hasNextPage) return { cursor: null };
+	const info = connection.pageInfo;
+	if (!info.hasNextPage) return { cursor: null };
 	if (!info.endCursor || seen.has(info.endCursor)) {
 		return {
 			error: `pagination cursor stalled on ${surfaceName}`,
@@ -448,6 +456,66 @@ function nextCursorOf(connection, seen, surfaceName) {
 	}
 	seen.add(info.endCursor);
 	return { cursor: info.endCursor };
+}
+
+/** The three paged PR connections, in item order, with their query variables. */
+const PAGED_SURFACES = [
+	{
+		field: "reviewThreads",
+		includeVar: "includeThreads",
+		cursorVar: "threadsCursor",
+	},
+	{
+		field: "reviews",
+		includeVar: "includeReviews",
+		cursorVar: "reviewsCursor",
+	},
+	{
+		field: "comments",
+		includeVar: "includeComments",
+		cursorVar: "commentsCursor",
+	},
+];
+
+function buildGraphqlArgs(owner, name, pr, surfaces) {
+	const args = [
+		"api",
+		"graphql",
+		"-f",
+		`query=${GRAPHQL_QUERY}`,
+		"-f",
+		`owner=${owner}`,
+		"-f",
+		`name=${name}`,
+		"-F",
+		`number=${pr}`,
+	];
+	for (const surface of surfaces) {
+		args.push("-F", `${surface.includeVar}=${surface.need}`);
+	}
+	for (const surface of surfaces) {
+		if (surface.cursor)
+			args.push("-f", `${surface.cursorVar}=${surface.cursor}`);
+	}
+	return args;
+}
+
+/** Accumulate one page of every still-needed surface; return a broken reason
+    when a requested connection is malformed or its cursor stalls. */
+function takePage(prNode, surfaces) {
+	for (const surface of surfaces) {
+		if (!surface.need) continue;
+		const connection = prNode[surface.field];
+		if (!isWellFormedConnection(connection)) {
+			return `gh api graphql returned a malformed ${surface.field} connection`;
+		}
+		surface.nodes.push(...connection.nodes.filter(Boolean));
+		const next = nextCursorOf(connection, surface.seen, surface.field);
+		if (next.error) return next.error;
+		surface.cursor = next.cursor;
+		surface.need = Boolean(next.cursor);
+	}
+	return null;
 }
 
 /** Fetch and parse all three PR review surfaces across GraphQL pages. */
@@ -492,54 +560,29 @@ export function fetchPrThreads({
 	}
 
 	const [owner, name] = resolvedRepo.split("/");
-	const threads = [];
-	const reviews = [];
-	const comments = [];
+	const broken = (reason) => ({
+		exitCode: 1,
+		status: "broken",
+		reason,
+		pr,
+		repo: resolvedRepo,
+	});
+	const surfaces = PAGED_SURFACES.map((spec) => ({
+		...spec,
+		need: true,
+		cursor: null,
+		seen: new Set(),
+		nodes: [],
+	}));
 
-	let needThreads = true;
-	let needReviews = true;
-	let needComments = true;
-	let threadsCursor = null;
-	let reviewsCursor = null;
-	let commentsCursor = null;
-	const seenThreads = new Set();
-	const seenReviews = new Set();
-	const seenComments = new Set();
-
-	for (let page = 0; needThreads || needReviews || needComments; page += 1) {
+	for (let page = 0; surfaces.some((surface) => surface.need); page += 1) {
 		if (page >= MAX_PAGES) {
-			return {
-				exitCode: 1,
-				status: "broken",
-				reason: `exceeded maximum GraphQL pagination limit (${MAX_PAGES} pages)`,
-				pr,
-				repo: resolvedRepo,
-			};
+			return broken(
+				`exceeded maximum GraphQL pagination limit (${MAX_PAGES} pages)`,
+			);
 		}
 
-		const args = [
-			"api",
-			"graphql",
-			"-f",
-			`query=${GRAPHQL_QUERY}`,
-			"-f",
-			`owner=${owner}`,
-			"-f",
-			`name=${name}`,
-			"-F",
-			`number=${pr}`,
-			"-F",
-			`includeThreads=${needThreads}`,
-			"-F",
-			`includeReviews=${needReviews}`,
-			"-F",
-			`includeComments=${needComments}`,
-		];
-		if (threadsCursor) args.push("-f", `threadsCursor=${threadsCursor}`);
-		if (reviewsCursor) args.push("-f", `reviewsCursor=${reviewsCursor}`);
-		if (commentsCursor) args.push("-f", `commentsCursor=${commentsCursor}`);
-
-		const res = runGh(args);
+		const res = runGh(buildGraphqlArgs(owner, name, pr, surfaces));
 		if (res?.error || res?.status !== 0) {
 			return classifyGhFailure(res, pr, resolvedRepo);
 		}
@@ -553,78 +596,19 @@ export function fetchPrThreads({
 		if (parsed.failure) return parsed.failure;
 		const doc = parsed.value;
 		if (Array.isArray(doc?.errors) && doc.errors.length > 0) {
-			return {
-				exitCode: 1,
-				status: "broken",
-				reason: firstLine(doc.errors[0]?.message ?? "GraphQL error"),
-				pr,
-				repo: resolvedRepo,
-			};
+			return broken(firstLine(doc.errors[0]?.message ?? "GraphQL error"));
 		}
 
 		const prNode = doc?.data?.repository?.pullRequest;
 		if (!prNode) {
-			return {
-				exitCode: 1,
-				status: "broken",
-				reason: `pull request #${pr} not found in ${resolvedRepo}`,
-				pr,
-				repo: resolvedRepo,
-			};
+			return broken(`pull request #${pr} not found in ${resolvedRepo}`);
 		}
 
-		if (needThreads) {
-			threads.push(...nodesOf(prNode.reviewThreads));
-			const next = nextCursorOf(
-				prNode.reviewThreads,
-				seenThreads,
-				"reviewThreads",
-			);
-			if (next.error) {
-				return {
-					exitCode: 1,
-					status: "broken",
-					reason: next.error,
-					pr,
-					repo: resolvedRepo,
-				};
-			}
-			threadsCursor = next.cursor;
-			needThreads = Boolean(threadsCursor);
-		}
-
-		if (needReviews) {
-			reviews.push(...nodesOf(prNode.reviews));
-			const next = nextCursorOf(prNode.reviews, seenReviews, "reviews");
-			if (next.error) {
-				return {
-					exitCode: 1,
-					status: "broken",
-					reason: next.error,
-					pr,
-					repo: resolvedRepo,
-				};
-			}
-			reviewsCursor = next.cursor;
-			needReviews = Boolean(reviewsCursor);
-		}
-
-		if (needComments) {
-			comments.push(...nodesOf(prNode.comments));
-			const next = nextCursorOf(prNode.comments, seenComments, "comments");
-			if (next.error) {
-				return {
-					exitCode: 1,
-					status: "broken",
-					reason: next.error,
-					pr,
-					repo: resolvedRepo,
-				};
-			}
-			commentsCursor = next.cursor;
-			needComments = Boolean(commentsCursor);
-		}
+		const pageError = takePage(prNode, surfaces);
+		if (pageError) return broken(pageError);
 	}
+
+	const [threads, reviews, comments] = surfaces.map((surface) => surface.nodes);
 
 	const { items, counts } = parsePrPayload({
 		reviewThreads: threads,

@@ -566,6 +566,66 @@ describe("fetchPrThreads pagination and degrade contract", () => {
 		});
 	});
 
+	const emptyConnection = () => ({
+		pageInfo: { hasNextPage: false, endCursor: null },
+		nodes: [],
+	});
+	const gqlReply = (pullRequest) => ({
+		status: 0,
+		stdout: JSON.stringify({ data: { repository: { pullRequest } } }),
+		stderr: "",
+	});
+
+	it("returns broken, never ok with zero items, when the first page has no connections", () => {
+		const res = fetchPrThreads({
+			pr: 7,
+			repo: "owner/repo",
+			runGh: () => gqlReply({}),
+		});
+		expect(res.exitCode).toBe(1);
+		expect(res.status).toBe("broken");
+		expect(res.reason).toBe(
+			"gh api graphql returned a malformed reviewThreads connection",
+		);
+		expect(res.items).toBeUndefined();
+	});
+
+	it.each([
+		["nodes is not an array", { pageInfo: { hasNextPage: false }, nodes: {} }],
+		["pageInfo is missing", { nodes: [] }],
+		[
+			"hasNextPage is not a boolean",
+			{ pageInfo: { hasNextPage: "no" }, nodes: [] },
+		],
+	])("returns broken on a later page when %s", (_label, badReviews) => {
+		let call = 0;
+		const res = fetchPrThreads({
+			pr: 7,
+			repo: "owner/repo",
+			runGh: () => {
+				call += 1;
+				if (call === 1) {
+					return gqlReply({
+						reviewThreads: emptyConnection(),
+						reviews: {
+							pageInfo: { hasNextPage: true, endCursor: "R1" },
+							nodes: [],
+						},
+						comments: emptyConnection(),
+					});
+				}
+				return gqlReply({ reviews: badReviews });
+			},
+		});
+		expect(call).toBe(2);
+		expect(res.exitCode).toBe(1);
+		expect(res.status).toBe("broken");
+		expect(res.reason).toBe(
+			"gh api graphql returned a malformed reviews connection",
+		);
+		expect(res.items).toBeUndefined();
+	});
+
 	it("resolves owner/name via gh repo view when --repo is omitted", () => {
 		const calls = [];
 		const res = fetchPrThreads({
