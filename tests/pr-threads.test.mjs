@@ -829,6 +829,50 @@ describe("fetchPrThreads pagination and degrade contract", () => {
 		expect(res.items).toBeUndefined();
 	});
 
+	it.each([
+		["more than 100 comments", { pageInfo: { hasNextPage: true }, nodes: [] }],
+		["a malformed comments connection", {}],
+		[
+			"a non-object comment node",
+			{ pageInfo: { hasNextPage: false }, nodes: [null] },
+		],
+	])(
+		"counts a resolved thread with %s and returns the open thread",
+		(_label, comments) => {
+			const resolved = {
+				...threadWith(comments),
+				id: "PRRT_done",
+				isResolved: true,
+			};
+			const open = {
+				...threadWith(
+					paged(null, [
+						prComment(
+							"C_open",
+							{ login: "alice", __typename: "User" },
+							"The timeout is never cleared.",
+						),
+					]),
+				),
+				id: "PRRT_open",
+			};
+			const res = fetchPrThreads({
+				pr: 7,
+				repo: "owner/repo",
+				runGh: () =>
+					gqlReply({
+						reviewThreads: paged(null, [resolved, open]),
+						reviews: emptyConnection(),
+						comments: emptyConnection(),
+					}),
+			});
+			expect(res.status).toBe("ok");
+			expect(res.exitCode).toBe(0);
+			expect(res.items.map((i) => i.id)).toEqual(["PRRT_open"]);
+			expect(res.counts).toMatchObject({ open: 1, resolved: 1 });
+		},
+	);
+
 	it("resolves owner/name via gh repo view when --repo is omitted", () => {
 		const calls = [];
 		const res = fetchPrThreads({

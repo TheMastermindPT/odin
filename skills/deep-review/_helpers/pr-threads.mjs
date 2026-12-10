@@ -16,9 +16,11 @@
 //   - `gh` non-zero exit, auth error, GraphQL or JSON parse failure, output
 //     past the read buffer (ENOBUFS), a requested connection without a `nodes`
 //     array or boolean `pageInfo.hasNextPage` on any page, a non-object entry
-//     in any `nodes` array (an empty array is valid), a review thread
-//     whose nested `comments` connection is malformed, or a review thread with
-//     more than 100 comments (nested comments are not paged): exit 1;
+//     in any `nodes` array (an empty array is valid), an unresolved review
+//     thread whose nested `comments` connection is malformed, or an unresolved
+//     review thread with more than 100 comments (nested comments are not
+//     paged; resolved threads are only counted, so their comments are not
+//     checked): exit 1;
 //     status "broken" with a reason (never emits an empty or cut-off list).
 //   - Success: exit 0; status "ok" with untrusted items and counts. Bodies are
 //     kept whole: a suggestion block stays verbatim and sets hasSuggestion.
@@ -608,10 +610,13 @@ function nextCursorOf(connection, seen, surfaceName) {
 
 const THREAD_COMMENTS_LIMIT = 100;
 
-/** A thread's nested comments must be a well-formed connection that ends on
-    this page: pr-threads does not page nested comments, so a longer thread is
-    broken rather than silently cut off. */
+/** An open thread's nested comments must be a well-formed connection of
+    objects that ends on this page: pr-threads does not page nested comments,
+    so a longer thread is broken rather than silently cut off. A resolved
+    thread is only counted and its comments are never read, so none of these
+    checks apply to it. */
 function threadCommentsError(thread) {
+	if (thread.isResolved) return null;
 	const comments = thread.comments;
 	if (!isWellFormedConnection(comments)) {
 		return `gh api graphql returned a malformed comments connection on review thread ${thread.id}`;
