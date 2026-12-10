@@ -36,6 +36,8 @@ import { realArg, useRealCwd } from "../../_shared/real-path.mjs";
 
 const FOLDER_ROW_CAP = 500;
 
+const GIT_MISSING = "git is not installed or not on PATH";
+
 const toPosix = (p) => p.replaceAll("\\", "/");
 const firstLine = (text) =>
 	String(text ?? "")
@@ -52,7 +54,7 @@ const runGit = (args, cwd) => {
 		env: { ...process.env, LC_ALL: "C", GIT_OPTIONAL_LOCKS: "0" },
 	});
 	if (res.error?.code === "ENOENT")
-		return { ok: false, reason: "git is not installed or not on PATH" };
+		return { ok: false, missing: true, reason: GIT_MISSING };
 	if (res.error) return { ok: false, reason: firstLine(res.error.message) };
 	if (res.status !== 0)
 		return {
@@ -64,6 +66,14 @@ const runGit = (args, cwd) => {
 
 const zList = (stdout) => stdout.split("\0").filter(Boolean).map(toPosix);
 
+/** The distinct reason `git rev-parse --show-toplevel` failed. */
+const rootFailure = (res, targetArg) => {
+	if (res.missing) return res.reason;
+	if (/not a git repository/i.test(res.reason))
+		return `not a git repository: ${targetArg}`;
+	return `git rev-parse failed: ${res.reason}`;
+};
+
 /** The repository root and the target named from it, or a broken reason. */
 const locate = (targetArg) => {
 	const abs = realArg(targetArg);
@@ -71,12 +81,7 @@ const locate = (targetArg) => {
 	if (!statSync(abs).isDirectory())
 		return { broken: `target is not a folder: ${targetArg}` };
 	const top = runGit(["rev-parse", "--show-toplevel"], abs);
-	if (!top.ok)
-		return {
-			broken: /not a git repository/i.test(top.reason)
-				? `not a git repository: ${targetArg}`
-				: `git rev-parse failed: ${top.reason}`,
-		};
+	if (!top.ok) return { broken: rootFailure(top, targetArg) };
 	const root = toPosix(top.stdout.trim());
 	return { root, rel: toPosix(relative(root, abs)) || "." };
 };

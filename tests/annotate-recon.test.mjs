@@ -44,11 +44,14 @@ const repoWith = (files) => {
 	return dir;
 };
 
-const recon = (cwd, ...args) =>
+const reconWith = (extra, cwd, ...args) =>
 	spawnSync(process.execPath, [HELPER, ...args], {
 		cwd,
 		encoding: "utf-8",
+		// A temp folder must never be read as inside some enclosing repository.
+		env: { ...process.env, GIT_CEILING_DIRECTORIES: dirname(cwd), ...extra },
 	});
+const recon = (cwd, ...args) => reconWith({}, cwd, ...args);
 
 /** The rows of a `---<label>---` block. */
 const block = (stdout, label) => {
@@ -140,6 +143,66 @@ describe("recon: folder counts", () => {
 				"pkg/app/\ttotal=12\tdirect=0",
 				"pkg/app/src/\ttotal=12\tdirect=12",
 			]);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("recon: a target it cannot count is broken, never estimated", () => {
+	it(
+		"outside a git repository: a distinct diagnostic, exit 1, no folder rows",
+		() => {
+			const dir = tempDir();
+			put(dir, "src/a.ts");
+			const res = recon(dir, ".");
+			expect(res.status).toBe(1);
+			expect(res.stderr).toBe("recon: broken: not a git repository: .\n");
+			expect(header(res.stdout, "status")).toBe("broken");
+			expect(header(res.stdout, "files")).toBeUndefined();
+			expect(block(res.stdout, "folders")).toEqual([]);
+			expect(block(res.stdout, "diagnostics")).toEqual([
+				"broken\ttarget\tnot a git repository: .",
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"git that cannot run is its own diagnostic, not an empty repository",
+		() => {
+			const dir = repoWith({ "src/a.ts": "x\n" });
+			const res = reconWith({ PATH: "", Path: "" }, dir, ".");
+			expect(res.status).toBe(1);
+			expect(res.stderr).toBe(
+				"recon: broken: git is not installed or not on PATH\n",
+			);
+			expect(block(res.stdout, "folders")).toEqual([]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a missing target is its own diagnostic, not an empty count",
+		() => {
+			const dir = repoWith({ "src/a.ts": "x\n" });
+			const res = recon(dir, "nope");
+			expect(res.status).toBe(1);
+			expect(res.stderr).toBe("recon: broken: target not found: nope\n");
+			expect(block(res.stdout, "folders")).toEqual([]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"more than one target, or a flag, is a usage error (exit 2)",
+		() => {
+			const dir = repoWith({ "src/a.ts": "x\n" });
+			for (const args of [["src", "other"], ["--json"]]) {
+				const res = recon(dir, ...args);
+				expect(res.status).toBe(2);
+				expect(res.stderr).toMatch(/^recon: usage: /);
+				expect(res.stdout).toBe("");
+			}
 		},
 		TIMEOUT,
 	);
