@@ -228,14 +228,14 @@ const sameCitedPath = (aRaw, bRaw, index) => {
 	const b = normRepoPath(bRaw);
 	if (!a || !b) return false;
 	if (a === b) return true;
-	if (Array.isArray(index)) {
-		const aRes = resolveUnique(a, index);
-		const bRes = resolveUnique(b, index);
-		if (aRes.path !== null && bRes.path !== null)
-			return aRes.path === bRes.path;
-		if (aRes.ambiguous || bRes.ambiguous) return false;
-		if (aRes.path !== null || bRes.path !== null) return false;
-	}
+	// Without an index nothing proves a suffix names the same file: root `a.ts` and
+	// `lib/x/a.ts` can both exist, so different strings stay different files.
+	if (!Array.isArray(index)) return false;
+	const aRes = resolveUnique(a, index);
+	const bRes = resolveUnique(b, index);
+	if (aRes.path !== null && bRes.path !== null) return aRes.path === bRes.path;
+	if (aRes.ambiguous || bRes.ambiguous) return false;
+	if (aRes.path !== null || bRes.path !== null) return false;
 	return a.endsWith(`/${b}`) || b.endsWith(`/${a}`);
 };
 
