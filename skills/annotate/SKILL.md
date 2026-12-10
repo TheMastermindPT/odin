@@ -41,16 +41,17 @@ When `$ARGUMENTS` includes `refresh` (or when updating stale guidance reported b
    - Run quantified structure and churn metrics on the target path:
      `node "${CLAUDE_PLUGIN_ROOT}/skills/architectural-review/_helpers/metrics.mjs" "<target-directory>"`
      Extract `---churn-hotspots---`, `---co-change-candidates---`, and `---co-change-groups---` so target selection and developer questions are anchored in real history rather than guesswork. If `metrics.mjs` reports a degraded note or thin history, note it honestly and continue.
-3. Dispatch Pass 1 parallel `odin:codebase-locator` agents (in one message, respecting `.gitignore`):
-   - **Agent A (tree):** map directories and contents under `<target-directory>`, skipping gitignored/generated directories.
-   - **Agent B (architecture and layer candidates):** identify architecture pattern, top-level layers, frameworks from manifests, and sub-layers with distinct roles and file counts > 10 (path shape and manifests only; no deep file reading yet).
+   - Run exact structure recon on the target path:
+     `node "${CLAUDE_PLUGIN_ROOT}/skills/annotate/_helpers/recon.mjs" "<target-directory>"`
+     It prints exact per-folder file counts from git (`---folders---`, ignored files excluded) plus `---workspaces---`, `---manifests---`, `---dependencies---` and `---config-files---`. On exit 1, show the developer its `recon: broken:` lines; never estimate a count or treat a broken manifest as empty.
+3. Dispatch one Pass 1 `odin:codebase-locator` agent with the recon output in its prompt: classify the architecture pattern, top-level layers, frameworks, and sub-layers with distinct roles from that output and path shape only. Counts come from recon, never from the agent.
 
 ## Step 2: Confirm Target Folders
 
 Wait for Pass 1 to finish. Select targets in two passes:
 
 1. **Top-level pass:** apply the Depth Rules below to each architectural layer.
-2. **Decomposition pass (add, never replace):** promote distinct sub-layers with file counts > 10 as additional targets alongside their parent; never drop the parent.
+2. **Decomposition pass (add, never replace):** promote distinct sub-layers whose recon `total=` count is > 10 as additional targets alongside their parent; never drop the parent.
 
 **Depth Rules:**
 - Create a guide when a folder represents a distinct architectural layer, enforces unique patterns or boundaries not captured by its parent, owns a distinct concern (for example migrations or persistence adapters), or is a composite app/package root.
