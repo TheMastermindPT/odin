@@ -522,6 +522,20 @@ describe("parsePrPayload", () => {
 		expect(parsed.items[1].body).toContain(defect);
 	});
 
+	it("keeps a bot review whose text follows an unclosed template details block", () => {
+		const body =
+			"<details><summary>Walkthrough</summary>\nNotes\n\nThe retry loop never terminates on 503.";
+		const parsed = parsePrPayload({
+			reviewThreads: [],
+			reviews: [botReview("PRR_unclosed", body)],
+			comments: [],
+		});
+		expect(parsed.items.map((i) => i.id)).toEqual(["PRR_unclosed"]);
+		expect(parsed.items[0].body).toContain(
+			"The retry loop never terminates on 503.",
+		);
+	});
+
 	it("drops a bot review that is template boilerplate as a whole, nested details included", () => {
 		const parsed = parsePrPayload({
 			reviewThreads: [],

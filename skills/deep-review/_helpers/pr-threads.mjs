@@ -252,7 +252,7 @@ const BOILERPLATE_LINE_RE = new RegExp(
 const DETAILS_TAG_RE = /<\/?details>/gi;
 
 /** Index just past the `</details>` that closes the block opening at `start`,
-    or the end of `text` when it never closes. */
+    or -1 when it never closes. */
 function endOfDetails(text, start) {
 	DETAILS_TAG_RE.lastIndex = start;
 	let depth = 0;
@@ -264,10 +264,12 @@ function endOfDetails(text, start) {
 		depth += tag[0][1] === "/" ? -1 : 1;
 		if (depth === 0) return DETAILS_TAG_RE.lastIndex;
 	}
-	return text.length;
+	return -1;
 }
 
-/** Remove collapsed `<details>` blocks whose summary is a template label. */
+/** Remove collapsed `<details>` blocks whose summary is a template label, or
+    return null when a template block never closes: its extent is unknown, so
+    nothing after it may be discarded as boilerplate. */
 function stripBoilerplateDetails(text) {
 	let out = "";
 	let rest = text;
@@ -278,16 +280,20 @@ function stripBoilerplateDetails(text) {
 		const end = isBoilerplate
 			? endOfDetails(rest, at)
 			: at + "<details>".length;
+		if (end < 0) return null;
 		out += rest.slice(0, at) + (isBoilerplate ? "" : rest.slice(at, end));
 		rest = rest.slice(end);
 	}
 }
 
 /** True when text is left once template sections, template heading lines and
-    markup are removed: the review then carries something a bot actually said. */
+    markup are removed: the review then carries something a bot actually said.
+    An unclosed template block counts as substantive. */
 function hasTextBeyondBoilerplate(visible) {
+	const stripped = stripBoilerplateDetails(visible);
+	if (stripped === null) return true;
 	return (
-		stripBoilerplateDetails(visible)
+		stripped
 			.split("\n")
 			.filter((line) => !BOILERPLATE_LINE_RE.test(line))
 			.join("\n")
