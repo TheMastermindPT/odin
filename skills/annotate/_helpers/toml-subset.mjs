@@ -12,45 +12,58 @@ const OPENERS = { "[": "array", "{": "inline table" };
 /** Scans `text` from a value start; `{ clean, open }`: the text with comments removed,
     and the construct still open at its end ("array", "inline table", "string") or null. */
 const scan = (text) => {
-	let clean = "";
-	let quote = null;
-	const depth = [];
-	let i = 0;
-	while (i < text.length) {
-		const c = text[i];
-		if (quote) {
-			const step = quote.endsWith('"') && c === "\\" ? 2 : 1;
-			if (text.startsWith(quote, i)) {
-				clean += quote;
-				i += quote.length;
-				quote = null;
-				continue;
-			}
-			if (quote.length === 1 && c === "\n") return { clean, open: "string" };
-			clean += text.slice(i, i + step);
-			i += step;
-			continue;
-		}
-		const triple = text.slice(i, i + 3);
-		if (triple === '"""' || triple === "'''") quote = triple;
-		else if (c === '"' || c === "'") quote = c;
-		else if (c === "#") {
-			const end = text.indexOf("\n", i);
-			i = end < 0 ? text.length : end;
-			continue;
-		}
-		if (quote) {
-			clean += quote;
-			i += quote.length;
-			continue;
-		}
-		if (OPENERS[c]) depth.push(OPENERS[c]);
-		if (c === "]" || c === "}") depth.pop();
-		clean += c;
-		i += 1;
+	const s = { text, i: 0, clean: "", quote: null, depth: [], broken: false };
+	while (s.i < text.length && !s.broken) {
+		if (s.quote) stepInString(s);
+		else stepOutside(s);
 	}
-	const open = quote ? "string" : (depth.at(-1) ?? null);
-	return { clean, open };
+	const open = s.quote ? "string" : (s.depth.at(-1) ?? null);
+	return { clean: s.clean, open };
+};
+
+/** Copies `n` characters of the scanned text into the clean text. */
+const take = (s, n) => {
+	s.clean += s.text.slice(s.i, s.i + n);
+	s.i += n;
+};
+
+/** One step inside a string: its closing quote, an escape, or one character. A
+    one-line string that meets a line end stays open (the value is broken). */
+const stepInString = (s) => {
+	const c = s.text[s.i];
+	if (s.text.startsWith(s.quote, s.i)) {
+		take(s, s.quote.length);
+		s.quote = null;
+	} else if (s.quote.length === 1 && c === "\n") s.broken = true;
+	else take(s, s.quote.endsWith('"') && c === "\\" ? 2 : 1);
+};
+
+const QUOTE_START = /"""|'''|"|'/y;
+
+/** The string opener (one or three quotes) at `i`, or undefined. */
+const quoteAt = (text, i) => {
+	QUOTE_START.lastIndex = i;
+	return QUOTE_START.exec(text)?.[0];
+};
+
+/** One step outside strings: a string start, a comment (dropped), or one character
+    that may open or close an array or inline table. */
+const stepOutside = (s) => {
+	const c = s.text[s.i];
+	const quote = quoteAt(s.text, s.i);
+	if (quote) {
+		s.quote = quote;
+		take(s, quote.length);
+		return;
+	}
+	if (c === "#") {
+		const end = s.text.indexOf("\n", s.i);
+		s.i = end < 0 ? s.text.length : end;
+		return;
+	}
+	if (OPENERS[c]) s.depth.push(OPENERS[c]);
+	if (c === "]" || c === "}") s.depth.pop();
+	take(s, 1);
 };
 
 const HEADER = /^\[\[?\s*([^\]]+?)\s*\]\]?$/;
@@ -87,36 +100,33 @@ export const parseTomlSubset = (text) => {
 	const lines = text.replace(/\r\n/g, "\n").split("\n");
 	const tables = new Map([["", new Map()]]);
 	let current = tables.get("");
+	const openTable = (name) => {
+		current = tables.get(name) ?? new Map();
+		tables.set(name, current);
+	};
 	let at = 0;
 	while (at < lines.length) {
 		const line = scan(lines[at]).clean.trim();
 		const header = line.match(HEADER);
-		if (!line || header) {
-			if (header) {
-				const name = unquoteName(header[1]);
-				current = tables.get(name) ?? new Map();
-				tables.set(name, current);
-			}
-			at += 1;
-			continue;
-		}
-		const entry = readEntry(lines, at);
-		current.set(entry.key, entry.value);
-		at = entry.next;
+		if (header) openTable(unquoteName(header[1]));
+		const entry = line && !header ? readEntry(lines, at) : null;
+		if (entry) current.set(entry.key, entry.value);
+		at = entry ? entry.next : at + 1;
 	}
 	return tables;
 };
+
+/** The text a double- or single-quoted match captured. */
+const captured = (m) => m[1] ?? m[2];
 
 const STRING = /"((?:[^"\\]|\\.)*)"|'([^']*)'/g;
 
 /** The string a raw value holds, or undefined when it is not a plain string. */
 export const stringValue = (raw) => {
 	const m = raw?.match(/^(?:"((?:[^"\\]|\\.)*)"|'([^']*)')$/);
-	return m ? (m[1] ?? m[2]) : undefined;
+	return m && captured(m);
 };
 
 /** The strings in a raw array value; [] when the value is not an array. */
 export const stringArray = (raw) =>
-	raw?.startsWith("[")
-		? [...raw.matchAll(STRING)].map((m) => m[1] ?? m[2])
-		: [];
+	raw?.startsWith("[") ? [...raw.matchAll(STRING)].map(captured) : [];

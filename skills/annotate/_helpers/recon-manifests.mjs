@@ -41,7 +41,7 @@ const npmWorkspaces = (json) => {
 	return { patterns: list, memberKind: "npm" };
 };
 
-const readPackageJson = (text) => {
+const parseJsonObject = (text) => {
 	let json;
 	try {
 		json = JSON.parse(text);
@@ -49,13 +49,22 @@ const readPackageJson = (text) => {
 		throw new Error(`invalid JSON (${firstLine(err?.message)})`);
 	}
 	if (!isObject(json)) throw new Error("not a JSON object");
+	return json;
+};
+
+const npmDependencies = (json) => {
 	const dependencies = {};
-	for (const section of NPM_SECTIONS) {
-		if (json[section] === undefined) continue;
+	for (const section of NPM_SECTIONS.filter((s) => json[s] !== undefined)) {
 		if (!isObject(json[section]))
 			throw new Error(`${section} is not an object`);
 		dependencies[section] = Object.keys(json[section]);
 	}
+	return dependencies;
+};
+
+const readPackageJson = (text) => {
+	const json = parseJsonObject(text);
+	const dependencies = npmDependencies(json);
 	const name = typeof json.name === "string" ? json.name : undefined;
 	return { kind: "npm", name, dependencies, workspace: npmWorkspaces(json) };
 };
@@ -150,6 +159,22 @@ const readPyproject = (text) => {
 
 // --- go.mod -----------------------------------------------------------------
 
+/** The module paths of every `require` line and `require ( ... )` block. */
+const goRequires = (lines) => {
+	const requires = [];
+	let blockStart = -1;
+	lines.forEach((line, i) => {
+		if (blockStart < 0) {
+			if (/^require\s*\($/.test(line)) blockStart = i;
+			else if (/^require\s+\S/.test(line)) requires.push(line.split(/\s+/)[1]);
+		} else if (line === ")") blockStart = -1;
+		else if (line) requires.push(line.split(/\s+/)[0]);
+	});
+	if (blockStart >= 0)
+		throw new Error(`unterminated require block from line ${blockStart + 1}`);
+	return requires;
+};
+
 const readGoMod = (text) => {
 	const lines = text
 		.replace(/\r\n/g, "\n")
@@ -157,17 +182,7 @@ const readGoMod = (text) => {
 		.map((line) => withoutComment(line, "//"));
 	const module = lines.find((line) => /^module\s+\S/.test(line));
 	if (!module) throw new Error("no module line");
-	const requires = [];
-	let blockStart = -1;
-	lines.forEach((line, i) => {
-		if (blockStart >= 0) {
-			if (line === ")") blockStart = -1;
-			else if (line) requires.push(line.split(/\s+/)[0]);
-		} else if (/^require\s*\($/.test(line)) blockStart = i;
-		else if (/^require\s+\S/.test(line)) requires.push(line.split(/\s+/)[1]);
-	});
-	if (blockStart >= 0)
-		throw new Error(`unterminated require block from line ${blockStart + 1}`);
+	const requires = goRequires(lines);
 	return {
 		kind: "go",
 		name: unquote(module.replace(/^module\s+/, "")),
