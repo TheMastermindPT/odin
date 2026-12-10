@@ -12,7 +12,8 @@
 //     (never emits an empty thread list or 0 open threads).
 //   - `gh` non-zero exit, auth error, GraphQL or JSON parse failure, output
 //     past the read buffer (ENOBUFS), a requested connection without a `nodes`
-//     array or boolean `pageInfo.hasNextPage` on any page, a review thread
+//     array or boolean `pageInfo.hasNextPage` on any page, a non-object entry
+//     in any `nodes` array (an empty array is valid), a review thread
 //     whose nested `comments` connection is malformed, or a review thread with
 //     more than 100 comments (nested comments are not paged): exit 1;
 //     status "broken" with a reason (never emits an empty or cut-off list).
@@ -553,6 +554,11 @@ const isWellFormedConnection = (connection) =>
 	Array.isArray(connection?.nodes) &&
 	typeof connection?.pageInfo?.hasNextPage === "boolean";
 
+/** A node must be a plain object; `false`, `null`, a string, a number or an
+    array in `nodes` is a broken read, never a skipped entry. */
+const isNodeObject = (node) =>
+	typeof node === "object" && node !== null && !Array.isArray(node);
+
 function nextCursorOf(connection, seen, surfaceName) {
 	const info = connection.pageInfo;
 	if (!info.hasNextPage) return { cursor: null };
@@ -574,6 +580,9 @@ function threadCommentsError(thread) {
 	const comments = thread.comments;
 	if (!isWellFormedConnection(comments)) {
 		return `gh api graphql returned a malformed comments connection on review thread ${thread.id}`;
+	}
+	if (!comments.nodes.every(isNodeObject)) {
+		return `gh api graphql returned a non-object entry in the comments nodes of review thread ${thread.id}`;
 	}
 	if (comments.pageInfo.hasNextPage) {
 		return `review thread ${thread.id} has more than ${THREAD_COMMENTS_LIMIT} comments; pr-threads reads at most ${THREAD_COMMENTS_LIMIT} per thread`;
@@ -634,7 +643,10 @@ function takePage(prNode, surfaces) {
 		if (!isWellFormedConnection(connection)) {
 			return `gh api graphql returned a malformed ${surface.field} connection`;
 		}
-		const nodes = connection.nodes.filter(Boolean);
+		const nodes = connection.nodes;
+		if (!nodes.every(isNodeObject)) {
+			return `gh api graphql returned a non-object entry in the ${surface.field} nodes`;
+		}
 		const nodeError = nodes.map((n) => surface.nodeError?.(n)).find(Boolean);
 		if (nodeError) return nodeError;
 		surface.nodes.push(...nodes);

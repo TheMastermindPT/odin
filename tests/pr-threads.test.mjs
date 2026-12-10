@@ -694,6 +694,46 @@ describe("fetchPrThreads pagination and degrade contract", () => {
 		expect(res.items).toBeUndefined();
 	});
 
+	it.each([
+		["false", false],
+		["null", null],
+		["a string", "PRR_1"],
+		["a number", 7],
+		["an array", []],
+	])("returns broken when a reviews node is %s", (_label, entry) => {
+		const res = fetchPrThreads({
+			pr: 7,
+			repo: "owner/repo",
+			runGh: () =>
+				gqlReply({
+					reviewThreads: emptyConnection(),
+					reviews: { pageInfo: { hasNextPage: false }, nodes: [entry] },
+					comments: emptyConnection(),
+				}),
+		});
+		expect(res.exitCode).toBe(1);
+		expect(res.status).toBe("broken");
+		expect(res.reason).toBe(
+			"gh api graphql returned a non-object entry in the reviews nodes",
+		);
+		expect(res.items).toBeUndefined();
+	});
+
+	it("keeps an explicit empty nodes array valid", () => {
+		const res = fetchPrThreads({
+			pr: 7,
+			repo: "owner/repo",
+			runGh: () =>
+				gqlReply({
+					reviewThreads: emptyConnection(),
+					reviews: emptyConnection(),
+					comments: emptyConnection(),
+				}),
+		});
+		expect(res.status).toBe("ok");
+		expect(res.items).toEqual([]);
+	});
+
 	const threadWith = (comments) => ({
 		id: "PRRT_x",
 		isResolved: false,
@@ -749,6 +789,29 @@ describe("fetchPrThreads pagination and degrade contract", () => {
 		);
 		expect(res.items).toBeUndefined();
 	});
+
+	it.each([
+		["false", false],
+		["null", null],
+		["a string", "PRRC_1"],
+	])(
+		"returns broken when an open thread's comment node is %s",
+		(_label, entry) => {
+			const res = fetchPrThreads({
+				pr: 7,
+				repo: "owner/repo",
+				runGh: onePage(
+					threadWith({ pageInfo: { hasNextPage: false }, nodes: [entry] }),
+				),
+			});
+			expect(res.exitCode).toBe(1);
+			expect(res.status).toBe("broken");
+			expect(res.reason).toBe(
+				"gh api graphql returned a non-object entry in the comments nodes of review thread PRRT_x",
+			);
+			expect(res.items).toBeUndefined();
+		},
+	);
 
 	it("returns broken, never a cut-off thread, when a thread has more than 100 comments", () => {
 		const res = fetchPrThreads({
