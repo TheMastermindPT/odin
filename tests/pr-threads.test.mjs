@@ -7,11 +7,12 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	classifyAuthor,
 	fetchPrThreads,
 	parsePrPayload,
+	runCli,
 	sanitizeUntrustedBody,
 } from "../skills/deep-review/_helpers/pr-threads.mjs";
 
@@ -26,6 +27,7 @@ const HELPER = join(
 
 const tempDirs = [];
 afterEach(() => {
+	vi.unstubAllEnvs();
 	for (const dir of tempDirs.splice(0))
 		rmSync(dir, { recursive: true, force: true });
 });
@@ -855,6 +857,23 @@ describe("pr-threads CLI", () => {
 		const out = JSON.parse(res.stdout);
 		expect(out.status).toBe("ok");
 		expect(out.items.map((i) => i.id)).toEqual(["PRR_big"]);
+	});
+
+	it("reports a missing working directory as broken, not as gh not installed", () => {
+		const stub = makeTempStub(`process.stdout.write("{}");`);
+		vi.stubEnv("ODIN_GH_SCRIPT", stub);
+		vi.stubEnv("ODIN_GH_BIN", "");
+		const gone = mkdtempSync(join(tmpdir(), "odin-pr-threads-cwd-"));
+		rmSync(gone, { recursive: true, force: true });
+
+		const res = runCli(["--pr", "42", "--repo", "o/r", "--json"], {
+			cwd: gone,
+		});
+		expect(res.exitCode).toBe(1);
+		const out = JSON.parse(res.stdout);
+		expect(out.status).toBe("broken");
+		expect(out.reason).toBe(`working directory not found: ${gone}`);
+		expect(out.items).toBeUndefined();
 	});
 
 	it("exits 1 with status broken via CLI when gh returns non-zero", () => {

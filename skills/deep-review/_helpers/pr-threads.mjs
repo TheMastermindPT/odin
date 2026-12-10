@@ -7,6 +7,7 @@
 // Status contract (degrade-distinguishes-broken):
 //   - Bad CLI args: exit 2; stderr `pr-threads: broken: <detail>` (or JSON error
 //     when `--json` is passed).
+//   - Working directory missing: exit 1; status "broken" (never "gh not installed").
 //   - `gh` absent (ENOENT): exit 0; status "unavailable", reason "gh not installed"
 //     (never emits an empty thread list or 0 open threads).
 //   - `gh` non-zero exit, auth error, GraphQL or JSON parse failure, or a
@@ -20,6 +21,7 @@
 // fetchPrThreads, parseArgs, runCli.
 
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { isMain } from "../../_shared/is-main.mjs";
 
 const CALL_TIMEOUT_MS = 30_000;
@@ -399,11 +401,14 @@ function defaultRunGh(args, cwd) {
 		timeout: CALL_TIMEOUT_MS,
 		maxBuffer: MAX_BUFFER_MIB * 1024 * 1024,
 	});
+	// spawn reports a missing cwd as ENOENT too; tell it apart from a missing gh.
+	const cwdMissing = res.error?.code === "ENOENT" && !existsSync(cwd);
 	return {
 		status: res.status,
 		stdout: res.stdout ?? "",
 		stderr: res.stderr ?? "",
 		error: res.error ?? null,
+		...(cwdMissing ? { missingCwd: cwd } : {}),
 	};
 }
 
@@ -413,6 +418,15 @@ function classifyGhFailure(res, pr, repo) {
 			exitCode: 1,
 			status: "broken",
 			reason: `gh output exceeded the ${MAX_BUFFER_MIB} MiB read buffer`,
+			pr,
+			...(repo ? { repo } : {}),
+		};
+	}
+	if (res?.missingCwd) {
+		return {
+			exitCode: 1,
+			status: "broken",
+			reason: `working directory not found: ${res.missingCwd}`,
 			pr,
 			...(repo ? { repo } : {}),
 		};
