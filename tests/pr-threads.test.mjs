@@ -752,6 +752,28 @@ describe("fetchPrThreads pagination and degrade contract", () => {
 	});
 
 	it.each([
+		["the string false", "false"],
+		["the number 1", 1],
+		["an object", {}],
+		["missing", undefined],
+	])(
+		"returns broken when a thread's isResolved is %s",
+		(_label, isResolved) => {
+			const res = fetchPrThreads({
+				pr: 7,
+				repo: "owner/repo",
+				runGh: onePage({ ...threadWith(emptyConnection()), isResolved }),
+			});
+			expect(res.exitCode).toBe(1);
+			expect(res.status).toBe("broken");
+			expect(res.reason).toBe(
+				"gh api graphql returned a non-boolean isResolved on review thread PRRT_x",
+			);
+			expect(res.items).toBeUndefined();
+		},
+	);
+
+	it.each([
 		["more than 100 comments", { pageInfo: { hasNextPage: true }, nodes: [] }],
 		["a malformed comments connection", {}],
 		[

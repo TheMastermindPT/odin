@@ -16,7 +16,8 @@
 //   - `gh` non-zero exit, auth error, GraphQL or JSON parse failure, output
 //     past the read buffer (ENOBUFS), a requested connection without a `nodes`
 //     array or boolean `pageInfo.hasNextPage` on any page, a non-object entry
-//     in any `nodes` array (an empty array is valid), an unresolved review
+//     in any `nodes` array (an empty array is valid), a review thread whose
+//     `isResolved` is not a boolean, an unresolved review
 //     thread whose nested `comments` connection is malformed, or an unresolved
 //     review thread with more than 100 comments (nested comments are not
 //     paged; resolved threads are only counted, so their comments are not
@@ -619,8 +620,12 @@ const THREAD_COMMENTS_LIMIT = 100;
     objects that ends on this page: pr-threads does not page nested comments,
     so a longer thread is broken rather than silently cut off. A resolved
     thread is only counted and its comments are never read, so none of these
-    checks apply to it. */
+    checks apply to it; an isResolved that is not a boolean is itself broken,
+    since it cannot tell which threads are open. */
 function threadCommentsError(thread) {
+	if (typeof thread.isResolved !== "boolean") {
+		return `gh api graphql returned a non-boolean isResolved on review thread ${thread.id}`;
+	}
 	if (thread.isResolved) return null;
 	const comments = thread.comments;
 	if (!isWellFormedConnection(comments)) {
