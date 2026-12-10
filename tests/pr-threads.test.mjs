@@ -604,6 +604,7 @@ describe("fetchPrThreads pagination and degrade contract", () => {
 												line: 1,
 												originalLine: 1,
 												comments: {
+													pageInfo: { hasNextPage: false },
 													nodes: [
 														{
 															id: "C_1",
@@ -658,6 +659,7 @@ describe("fetchPrThreads pagination and degrade contract", () => {
 											line: 10,
 											originalLine: 10,
 											comments: {
+												pageInfo: { hasNextPage: false },
 												nodes: [
 													{
 														id: "C_2",
@@ -775,6 +777,78 @@ describe("fetchPrThreads pagination and degrade contract", () => {
 		expect(res.status).toBe("broken");
 		expect(res.reason).toBe(
 			"gh api graphql returned a malformed reviews connection",
+		);
+		expect(res.items).toBeUndefined();
+	});
+
+	const threadWith = (comments) => ({
+		id: "PRRT_x",
+		isResolved: false,
+		isOutdated: false,
+		path: "a.ts",
+		line: 1,
+		originalLine: 1,
+		comments,
+	});
+	const onePage = (thread) => () =>
+		gqlReply({
+			reviewThreads: {
+				pageInfo: { hasNextPage: false, endCursor: null },
+				nodes: [thread],
+			},
+			reviews: emptyConnection(),
+			comments: emptyConnection(),
+		});
+
+	it("asks GraphQL for pageInfo on each thread's comments", () => {
+		const calls = [];
+		fetchPrThreads({
+			pr: 7,
+			repo: "owner/repo",
+			runGh: (args) => {
+				calls.push(args);
+				return onePage(threadWith(emptyConnection()))();
+			},
+		});
+		const query = calls[0].find((a) => a.startsWith("query="));
+		expect(query).toMatch(
+			/comments\(first: 100\) \{\s*pageInfo \{\s*hasNextPage\s*\}\s*nodes \{/,
+		);
+	});
+
+	it.each([
+		["an empty object", {}],
+		["null", null],
+		[
+			"nodes that are not an array",
+			{ pageInfo: { hasNextPage: false }, nodes: {} },
+		],
+	])("returns broken when a thread's comments are %s", (_label, comments) => {
+		const res = fetchPrThreads({
+			pr: 7,
+			repo: "owner/repo",
+			runGh: onePage(threadWith(comments)),
+		});
+		expect(res.exitCode).toBe(1);
+		expect(res.status).toBe("broken");
+		expect(res.reason).toBe(
+			"gh api graphql returned a malformed comments connection on review thread PRRT_x",
+		);
+		expect(res.items).toBeUndefined();
+	});
+
+	it("returns broken, never a cut-off thread, when a thread has more than 100 comments", () => {
+		const res = fetchPrThreads({
+			pr: 7,
+			repo: "owner/repo",
+			runGh: onePage(
+				threadWith({ pageInfo: { hasNextPage: true }, nodes: [] }),
+			),
+		});
+		expect(res.exitCode).toBe(1);
+		expect(res.status).toBe("broken");
+		expect(res.reason).toBe(
+			"review thread PRRT_x has more than 100 comments; pr-threads reads at most 100 per thread",
 		);
 		expect(res.items).toBeUndefined();
 	});

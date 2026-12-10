@@ -10,11 +10,12 @@
 //   - Working directory missing: exit 1; status "broken" (never "gh not installed").
 //   - `gh` absent (ENOENT): exit 0; status "unavailable", reason "gh not installed"
 //     (never emits an empty thread list or 0 open threads).
-//   - `gh` non-zero exit, auth error, GraphQL or JSON parse failure, or a
-//     requested connection without a `nodes` array or boolean
-//     `pageInfo.hasNextPage` on any page, or output past the read buffer
-//     (ENOBUFS): exit 1;
-//     status "broken", reason "<first error line>" (never emits an empty list).
+//   - `gh` non-zero exit, auth error, GraphQL or JSON parse failure, output
+//     past the read buffer (ENOBUFS), a requested connection without a `nodes`
+//     array or boolean `pageInfo.hasNextPage` on any page, a review thread
+//     whose nested `comments` connection is malformed, or a review thread with
+//     more than 100 comments (nested comments are not paged): exit 1;
+//     status "broken" with a reason (never emits an empty or cut-off list).
 //   - Success: exit 0; status "ok" with sanitized untrusted items and counts.
 //
 // Importable: classifyAuthor, sanitizeUntrustedBody, parsePrPayload,
@@ -61,6 +62,9 @@ query(
           line
           originalLine
           comments(first: 100) {
+            pageInfo {
+              hasNextPage
+            }
             nodes {
               id
               author {
@@ -565,12 +569,30 @@ function nextCursorOf(connection, seen, surfaceName) {
 	return { cursor: info.endCursor };
 }
 
-/** The three paged PR connections, in item order, with their query variables. */
+const THREAD_COMMENTS_LIMIT = 100;
+
+/** A thread's nested comments must be a well-formed connection that ends on
+    this page: pr-threads does not page nested comments, so a longer thread is
+    broken rather than silently cut off. */
+function threadCommentsError(thread) {
+	const comments = thread.comments;
+	if (!isWellFormedConnection(comments)) {
+		return `gh api graphql returned a malformed comments connection on review thread ${thread.id}`;
+	}
+	if (comments.pageInfo.hasNextPage) {
+		return `review thread ${thread.id} has more than ${THREAD_COMMENTS_LIMIT} comments; pr-threads reads at most ${THREAD_COMMENTS_LIMIT} per thread`;
+	}
+	return null;
+}
+
+/** The three paged PR connections, in item order, with their query variables;
+    `nodeError` vets each node of a surface whose nodes carry a nested connection. */
 const PAGED_SURFACES = [
 	{
 		field: "reviewThreads",
 		includeVar: "includeThreads",
 		cursorVar: "threadsCursor",
+		nodeError: threadCommentsError,
 	},
 	{
 		field: "reviews",
@@ -616,7 +638,10 @@ function takePage(prNode, surfaces) {
 		if (!isWellFormedConnection(connection)) {
 			return `gh api graphql returned a malformed ${surface.field} connection`;
 		}
-		surface.nodes.push(...connection.nodes.filter(Boolean));
+		const nodes = connection.nodes.filter(Boolean);
+		const nodeError = nodes.map((n) => surface.nodeError?.(n)).find(Boolean);
+		if (nodeError) return nodeError;
+		surface.nodes.push(...nodes);
 		const next = nextCursorOf(connection, surface.seen, surface.field);
 		if (next.error) return next.error;
 		surface.cursor = next.cursor;
