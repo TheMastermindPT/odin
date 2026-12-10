@@ -23,7 +23,7 @@ describe("skills/deep-review/SKILL.md --pr <N> pointer", () => {
 		expect(fm["argument-hint"]).toContain("[--pr <N>]");
 
 		const inputLine =
-			"When `$ARGUMENTS` carries `--pr <N>`, read `references/pr-triage.md` to fetch and triage open PR threads and bot review comments.";
+			"When `$ARGUMENTS` carries `--pr <N>`, remove `--pr <N>` before scope resolution and read `references/pr-triage.md` to fetch and triage open PR threads and bot review comments.";
 		expect(text.split(inputLine)).toHaveLength(2);
 		expect(inputLine).not.toContain(EM_DASH);
 

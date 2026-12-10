@@ -36,7 +36,7 @@ Review changes across **Quality**, **Security**, **Dependencies** lenses. Valid 
 
 `$ARGUMENTS` — scope: `commit` | `staged` | `working` | a commit hash | `A..B` range | PR branch name. Empty defaults to feature-branch-vs-default-branch (first-parent). Deep-review and validate run once over the whole feature's range after its last authorized slice (normal: after that slice's human acceptance). When `$ARGUMENTS` carries `lane=`, `signal=`, `design=`, `peers=on`, or `boundary=on`, read `references/scope-and-lanes.md` §Argument tokens.
 
-When `$ARGUMENTS` carries `--pr <N>`, read `references/pr-triage.md` to fetch and triage open PR threads and bot review comments.
+When `$ARGUMENTS` carries `--pr <N>`, remove `--pr <N>` before scope resolution and read `references/pr-triage.md` to fetch and triage open PR threads and bot review comments.
 
 ## Metadata
 
