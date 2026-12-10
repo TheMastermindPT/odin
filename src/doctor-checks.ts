@@ -362,8 +362,12 @@ export const lanesCheck = (root: string): Check => {
 // ---- .odin/ external PR review bot ignore hygiene ---------------------------------
 
 const GREPTILE_IGNORE_LINE = /^\s*\.odin(?:\/(?:\*\*|\*)?)?\s*$/;
+// CodeRabbit matches path_filters with minimatch against repo-relative paths, not with
+// gitignore directory rules: `!.odin/*` stops one level down (`.odin/lessons/x.md`
+// stays reviewed). Without minimatch here, only the clearly recursive `!.odin/**` and
+// `!.odin/**/*` count as excluding all of .odin/.
 const CODERABBIT_EXCLUDE_ITEM =
-	/^(?:(['"])!\.odin\/(?:\*\*|\*)\1|!\.odin\/(?:\*\*|\*))$/;
+	/^(?:(['"])!\.odin\/\*\*(?:\/\*)?\1|!\.odin\/\*\*(?:\/\*)?)$/;
 
 const GREPTILE_DETAIL =
 	'Greptile (greptile.json or .greptile/config.json): add ".odin/**" to ignorePatterns (newline-separated string)';
