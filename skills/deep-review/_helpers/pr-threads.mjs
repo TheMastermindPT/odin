@@ -206,11 +206,67 @@ const PURE_LGTM_RE =
 	/^(?:lgtm|looks good(?: to me)?|ship it|approved|\+1|:shipit:|👍)[.!?\s👍]*$/iu;
 const REVIEW_ACTIONABLE_RE =
 	/\bActionable comments posted:\s*[1-9]\d*|```suggestion|~~~suggestion|\b(?:major|critical|blocker|potential issue|outside diff range|nitpick(?:s)?|refactor suggestion|security|vulnerability|defect|bug|caution|warning)\b|(?:⚠️|🔴|🟡|🟠|🚨|🛠️|🐛)/iu;
-const REVIEW_BOILERPLATE_RE =
-	/\bActionable comments posted:\s*0\b|\bno actionable comments\b|\b(?:walkthrough|summary by|review details|review in progress|finishing touches)\b/i;
+// Template labels bots use for sections that never carry a finding.
+const BOILERPLATE_LABEL =
+	"(?:walkthrough|summary by [\\w.-]+|review details|review in progress|finishing touches)";
+const BOILERPLATE_SUMMARY_RE = new RegExp(
+	`^\\s*<details>\\s*<summary>[^<]*?${BOILERPLATE_LABEL}[^<]*</summary>`,
+	"i",
+);
+const BOILERPLATE_LINE_RE = new RegExp(
+	`^\\s*(?:#{1,6}\\s*)?[*_]*(?:${BOILERPLATE_LABEL}|actionable comments posted:\\s*0|no actionable comments were generated\\b.*)[*_:\\s]*$`,
+	"i",
+);
+const DETAILS_TAG_RE = /<\/?details>/gi;
+
+/** Index just past the `</details>` that closes the block opening at `start`,
+    or the end of `text` when it never closes. */
+function endOfDetails(text, start) {
+	DETAILS_TAG_RE.lastIndex = start;
+	let depth = 0;
+	for (
+		let tag = DETAILS_TAG_RE.exec(text);
+		tag;
+		tag = DETAILS_TAG_RE.exec(text)
+	) {
+		depth += tag[0][1] === "/" ? -1 : 1;
+		if (depth === 0) return DETAILS_TAG_RE.lastIndex;
+	}
+	return text.length;
+}
+
+/** Remove collapsed `<details>` blocks whose summary is a template label. */
+function stripBoilerplateDetails(text) {
+	let out = "";
+	let rest = text;
+	for (;;) {
+		const at = rest.search(/<details>/i);
+		if (at < 0) return out + rest;
+		const isBoilerplate = BOILERPLATE_SUMMARY_RE.test(rest.slice(at));
+		const end = isBoilerplate
+			? endOfDetails(rest, at)
+			: at + "<details>".length;
+		out += rest.slice(0, at) + (isBoilerplate ? "" : rest.slice(at, end));
+		rest = rest.slice(end);
+	}
+}
+
+/** True when text is left once template sections, template heading lines and
+    markup are removed: the review then carries something a bot actually said. */
+function hasTextBeyondBoilerplate(visible) {
+	return (
+		stripBoilerplateDetails(visible)
+			.split("\n")
+			.filter((line) => !BOILERPLATE_LINE_RE.test(line))
+			.join("\n")
+			.replace(/<[^>]+>/g, "")
+			.replace(/[\s*_#>🎉-]/gu, "").length > 0
+	);
+}
 
 /** True when a PR review body contains substantive review content rather than
-    empty text or pure LGTM/walkthrough boilerplate. */
+    empty text or pure LGTM/walkthrough boilerplate. A template heading alone
+    never discards the review: only text that is boilerplate as a whole does. */
 function isSubstantiveReviewBody(body, authorKind, state) {
 	if (typeof body !== "string" || body.trim().length === 0) return false;
 	const visible = body.replace(/<!--[\s\S]*?-->/g, "").trim();
@@ -219,8 +275,7 @@ function isSubstantiveReviewBody(body, authorKind, state) {
 	if (authorKind === "human") return true;
 	if (state === "CHANGES_REQUESTED") return true;
 	if (REVIEW_ACTIONABLE_RE.test(body)) return true;
-	if (REVIEW_BOILERPLATE_RE.test(body)) return false;
-	return true;
+	return hasTextBeyondBoilerplate(visible);
 }
 
 const OVERFLOW_MARKER_RE =

@@ -430,6 +430,67 @@ describe("parsePrPayload", () => {
 		});
 	});
 
+	const botReview = (id, body) => ({
+		id,
+		state: "COMMENTED",
+		author: { login: "coderabbitai[bot]", __typename: "Bot" },
+		body,
+		url: `https://github.com/o/r/pull/11#${id}`,
+		submittedAt: "2026-12-09T12:00:00Z",
+	});
+
+	it("keeps a bot review whose template heading is followed by real defect text", () => {
+		const defect =
+			"The request can wait forever when the server does not respond.";
+		const parsed = parsePrPayload({
+			reviewThreads: [],
+			reviews: [
+				botReview("PRR_heading", `## Review details\n${defect}`),
+				botReview(
+					"PRR_details_then_text",
+					`<details><summary>Review details</summary>Config.</details>\n\n${defect}`,
+				),
+				botReview(
+					"PRR_label_prefix",
+					"Summary by the retry loop: it never stops on a 500.",
+				),
+			],
+			comments: [],
+		});
+		expect(parsed.items.map((i) => i.id)).toEqual([
+			"PRR_heading",
+			"PRR_details_then_text",
+			"PRR_label_prefix",
+		]);
+		expect(parsed.items[0].body).toContain(defect);
+		expect(parsed.items[1].body).toContain(defect);
+	});
+
+	it("drops a bot review that is template boilerplate as a whole, nested details included", () => {
+		const parsed = parsePrPayload({
+			reviewThreads: [],
+			reviews: [
+				botReview(
+					"PRR_nested",
+					[
+						"**Actionable comments posted: 0**",
+						"<details>",
+						"<summary>Review details</summary>",
+						"<details><summary>Configuration used</summary>Profile: chill</details>",
+						"Files selected for processing (2)",
+						"</details>",
+					].join("\n"),
+				),
+				botReview(
+					"PRR_no_actionable",
+					"No actionable comments were generated in the recent review. 🎉",
+				),
+			],
+			comments: [],
+		});
+		expect(parsed.items).toEqual([]);
+	});
+
 	it("keeps substantive human review bodies while skipping LGTM boilerplate", () => {
 		const parsed = parsePrPayload({
 			reviewThreads: [],
