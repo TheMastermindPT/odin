@@ -1,0 +1,223 @@
+// recon.mjs: deterministic structure recon for the annotate skill. It replaces the
+// counts and framework guesses a Grep/Glob-only agent could only estimate.
+//
+//   node "${CLAUDE_PLUGIN_ROOT}/skills/annotate/_helpers/recon.mjs" "<target-directory>"
+//
+// Files are the ones git sees under the target: tracked files plus untracked files
+// that no ignore rule (.gitignore, .git/info/exclude, the global excludes file) hides,
+// minus tracked files already deleted from disk. Untracked files count because a guide
+// is written for the working tree the developer is about to commit; ignored files never
+// count. Paths are named from the repository root.
+//
+// Output (labeled lines, then `---<block>---` sections, tab-separated rows):
+//
+//   target:     <repo-relative folder, "." for the root>
+//   status:     ok | broken
+//   files:      <N files under the target>
+//   untracked:  <how many of those are untracked>
+//   note:       <reason>              (only when a block was capped)
+//   ---folders---       <folder>/ \t total=N \t direct=M   (total counts every subfolder)
+//   ---workspaces---    <folder> \t name=<package name> \t via=<declaring manifest>
+//   ---manifests---     <path> \t kind=<npm|pnpm-workspace|cargo|pyproject|go> \t name=<name>
+//   ---dependencies---  <manifest> \t <section> \t <name>, <name>, ...
+//   ---config-files---  <path> \t kind=<kind>
+//   ---diagnostics---   broken \t <path or "target"> \t <reason>
+//
+// Exit 0 when everything was read. Exit 1 (status: broken) when the target is not in a
+// git repository, git fails, or a manifest cannot be parsed; each broken case is a
+// `---diagnostics---` row and a `recon: broken: <path>: <reason>` line on stderr. A
+// manifest that does not parse is never listed as having no dependencies, and counts
+// are never estimated. Exit 2 on a usage error.
+
+import { spawnSync } from "node:child_process";
+import { existsSync, statSync } from "node:fs";
+import { relative } from "node:path";
+import { realArg, useRealCwd } from "../../_shared/real-path.mjs";
+
+const FOLDER_ROW_CAP = 500;
+
+const toPosix = (p) => p.replaceAll("\\", "/");
+const firstLine = (text) =>
+	String(text ?? "")
+		.trim()
+		.split("\n")[0] ?? "";
+
+/** Runs git in `cwd`; `{ ok, stdout }` or `{ ok: false, reason }`. */
+const runGit = (args, cwd) => {
+	const res = spawnSync("git", args, {
+		cwd,
+		encoding: "utf-8",
+		maxBuffer: 256 * 1024 * 1024,
+		windowsHide: true,
+		env: { ...process.env, LC_ALL: "C", GIT_OPTIONAL_LOCKS: "0" },
+	});
+	if (res.error?.code === "ENOENT")
+		return { ok: false, reason: "git is not installed or not on PATH" };
+	if (res.error) return { ok: false, reason: firstLine(res.error.message) };
+	if (res.status !== 0)
+		return {
+			ok: false,
+			reason: firstLine(res.stderr) || `git exited ${res.status}`,
+		};
+	return { ok: true, stdout: res.stdout };
+};
+
+const zList = (stdout) => stdout.split("\0").filter(Boolean).map(toPosix);
+
+/** The repository root and the target named from it, or a broken reason. */
+const locate = (targetArg) => {
+	const abs = realArg(targetArg);
+	if (!existsSync(abs)) return { broken: `target not found: ${targetArg}` };
+	if (!statSync(abs).isDirectory())
+		return { broken: `target is not a folder: ${targetArg}` };
+	const top = runGit(["rev-parse", "--show-toplevel"], abs);
+	if (!top.ok)
+		return {
+			broken: /not a git repository/i.test(top.reason)
+				? `not a git repository: ${targetArg}`
+				: `git rev-parse failed: ${top.reason}`,
+		};
+	const root = toPosix(top.stdout.trim());
+	return { root, rel: toPosix(relative(root, abs)) || "." };
+};
+
+/** Files git sees under `rel` (see the header), or a broken reason. */
+const listFiles = (root, rel) => {
+	const calls = {
+		seen: ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+		untracked: ["ls-files", "-z", "--others", "--exclude-standard"],
+		deleted: ["ls-files", "-z", "--deleted"],
+	};
+	const lists = {};
+	for (const [key, args] of Object.entries(calls)) {
+		const res = runGit([...args, "--", rel], root);
+		if (!res.ok) return { broken: `git ls-files failed: ${res.reason}` };
+		lists[key] = zList(res.stdout);
+	}
+	const deleted = new Set(lists.deleted);
+	const files = [...new Set(lists.seen)].filter((f) => !deleted.has(f)).sort();
+	const untracked = lists.untracked.filter((f) => !deleted.has(f)).length;
+	return { files, untracked };
+};
+
+const parentOf = (path) => {
+	const cut = path.lastIndexOf("/");
+	return cut < 0 ? "." : path.slice(0, cut);
+};
+
+const inside = (dir, rel) =>
+	rel === "." || dir === rel || dir.startsWith(`${rel}/`);
+
+/** Per-folder `{ dir, total, direct }` for every folder under `rel` holding a file. */
+const countFolders = (files, rel) => {
+	const counts = new Map();
+	const bump = (dir, key) => {
+		const row = counts.get(dir) ?? { dir, total: 0, direct: 0 };
+		row[key] += 1;
+		counts.set(dir, row);
+	};
+	for (const file of files) {
+		let dir = parentOf(file);
+		bump(dir, "direct");
+		while (inside(dir, rel)) {
+			bump(dir, "total");
+			if (dir === rel || dir === ".") break;
+			dir = parentOf(dir);
+		}
+	}
+	return [...counts.values()]
+		.filter((row) => row.total > 0)
+		.sort((a, b) => (a.dir < b.dir ? -1 : a.dir > b.dir ? 1 : 0));
+};
+
+/** Keeps the `cap` largest folders, in path order, and says so in `notes`. */
+const capFolders = (rows, notes) => {
+	if (rows.length <= FOLDER_ROW_CAP) return rows;
+	notes.push(
+		`folders: showing the ${FOLDER_ROW_CAP} largest of ${rows.length}; run recon on a subfolder for the rest`,
+	);
+	const kept = new Set(
+		[...rows].sort((a, b) => b.total - a.total).slice(0, FOLDER_ROW_CAP),
+	);
+	return rows.filter((row) => kept.has(row));
+};
+
+const folderRow = (row) =>
+	`${row.dir === "." ? "." : row.dir}/\ttotal=${row.total}\tdirect=${row.direct}`;
+
+/** Everything recon learned about one located target. */
+const reconTarget = ({ root, rel }) => {
+	const listed = listFiles(root, rel);
+	if (listed.broken)
+		return { rel, broken: [{ path: "target", reason: listed.broken }] };
+	const notes = [];
+	const broken = [];
+	return {
+		rel,
+		broken,
+		notes,
+		files: listed.files.length,
+		untracked: listed.untracked,
+		blocks: {
+			folders: capFolders(countFolders(listed.files, rel), notes).map(
+				folderRow,
+			),
+		},
+	};
+};
+
+const BLOCK_ORDER = ["folders"];
+
+/** The report text for a recon result. */
+const formatReport = (result) => {
+	const status = result.broken.length ? "broken" : "ok";
+	const lines = [`target:     ${result.rel}`, `status:     ${status}`];
+	if (result.blocks) {
+		lines.push(`files:      ${result.files}`);
+		lines.push(`untracked:  ${result.untracked}`);
+	}
+	for (const note of result.notes ?? []) lines.push(`note:       ${note}`);
+	for (const label of BLOCK_ORDER) {
+		lines.push(`---${label}---`);
+		lines.push(...(result.blocks?.[label] ?? []));
+	}
+	lines.push("---diagnostics---");
+	lines.push(...result.broken.map((b) => `broken\t${b.path}\t${b.reason}`));
+	return `${lines.join("\n")}\n`;
+};
+
+const USAGE =
+	'usage: recon.mjs "<target-directory>"   (one folder; defaults to the current folder)';
+
+/** Runs the CLI on `argv`; `{ exitCode, stdout, stderr }`. */
+const runCli = (argv) => {
+	const args = argv.map((a) => a.trim()).filter(Boolean);
+	if (args.length > 1 || args.some((a) => a.startsWith("--")))
+		return { exitCode: 2, stdout: "", stderr: `recon: ${USAGE}\n` };
+	const targetArg = args[0] ?? ".";
+	useRealCwd();
+	const located = locate(targetArg);
+	const result = located.broken
+		? {
+				rel: toPosix(targetArg),
+				broken: [{ path: "target", reason: located.broken }],
+			}
+		: reconTarget(located);
+	const stderr = result.broken
+		.map((b) =>
+			b.path === "target"
+				? `recon: broken: ${b.reason}\n`
+				: `recon: broken: ${b.path}: ${b.reason}\n`,
+		)
+		.join("");
+	return {
+		exitCode: result.broken.length ? 1 : 0,
+		stdout: formatReport(result),
+		stderr,
+	};
+};
+
+const { exitCode, stdout, stderr } = runCli(process.argv.slice(2));
+process.stdout.write(stdout);
+if (stderr) process.stderr.write(stderr);
+process.exitCode = exitCode;
