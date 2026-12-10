@@ -124,6 +124,40 @@ describe("pr-threads gh launch failures", () => {
 		}
 	});
 
+	it("reports a bare gh found on PATH that cannot start as broken", () => {
+		const dir = tempDir();
+		const bin = unrunnableGh(dir);
+		const { exitCode, out } = runCliSubprocess({
+			ODIN_GH_BIN: "gh",
+			PATH: dir,
+		});
+		expect(exitCode).toBe(1);
+		expect(out.status).toBe("broken");
+		expect(out.reason).toMatch(/^gh could not start: /);
+		expect(out.reason).toContain(bin);
+	});
+
+	it("never counts a folder named gh on PATH as an installed gh", () => {
+		const dir = tempDir();
+		mkdirSync(join(dir, "gh"));
+		const { exitCode, out } = runCliSubprocess({
+			ODIN_GH_BIN: "gh",
+			PATH: dir,
+		});
+		expect(out.reason).not.toMatch(/^gh could not start/);
+		if (IS_WIN) {
+			expect(exitCode).toBe(0);
+			expect(out).toMatchObject({
+				status: "unavailable",
+				reason: "gh not installed",
+			});
+		} else {
+			// POSIX spawn reports a folder on PATH as EACCES: broken, not ok.
+			expect(exitCode).toBe(1);
+			expect(out.status).toBe("broken");
+		}
+	});
+
 	it.skipIf(!IS_WIN)(
 		"reports a lone gh.cmd on PATH as found but not runnable without a shell",
 		() => {
