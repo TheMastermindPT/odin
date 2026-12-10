@@ -526,6 +526,31 @@ describe("odin doctor: odin_ignore (information only)", () => {
 		}
 	});
 
+	it("an unquoted, tab-indented or unclosed CodeRabbit filter does not exclude .odin/", () => {
+		const repo = healthyRepo();
+		repo.put(".odin/config.json", '{ "version": 1 }\n');
+		repo.put(".coderabbit.yaml", "reviews:\n  path_filters: []\n");
+		repo.commit("track odin with a coderabbit config");
+		for (const config of [
+			// YAML reads `!.odin/**` unquoted as a `!` tag, not as that string.
+			"reviews:\n  path_filters:\n    - !.odin/**\n",
+			"reviews:\n  path_filters: [!.odin/**]\n",
+			// YAML forbids tabs in indentation: the file cannot be read.
+			"reviews:\n\tpath_filters:\n\t\t- '!.odin/**'\n",
+			'reviews:\n  path_filters:\n  \t- "!.odin/**"\n',
+			'reviews:\n  path_filters: ["!.odin/**",\n',
+		]) {
+			repo.put(".coderabbit.yaml", config);
+			expect(doctor(repo.dir).check("odin_ignore"), config).toEqual({
+				id: "odin_ignore",
+				status: "ok",
+				summary:
+					"1 tracked .odin/ file(s); warning: .coderabbit.yaml do not exclude .odin/**",
+				detail: [CODERABBIT_HINT],
+			});
+		}
+	});
+
 	it("a .greptile link to a missing folder is uninspectable, never clean", (ctx) => {
 		const repo = healthyRepo();
 		repo.put(".odin/config.json", '{ "version": 1 }\n');

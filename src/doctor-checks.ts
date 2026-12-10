@@ -365,9 +365,9 @@ const GREPTILE_IGNORE_LINE = /^\s*\.odin(?:\/(?:\*\*|\*)?)?\s*$/;
 // CodeRabbit matches path_filters with minimatch against repo-relative paths, not with
 // gitignore directory rules: `!.odin/*` stops one level down (`.odin/lessons/x.md`
 // stays reviewed). Without minimatch here, only the clearly recursive `!.odin/**` and
-// `!.odin/**/*` count as excluding all of .odin/.
-const CODERABBIT_EXCLUDE_ITEM =
-	/^(?:(['"])!\.odin\/\*\*(?:\/\*)?\1|!\.odin\/\*\*(?:\/\*)?)$/;
+// `!.odin/**/*` count as excluding all of .odin/, and only quoted: YAML reads an
+// unquoted `!.odin/**` as a `!` tag, not as that string.
+const CODERABBIT_EXCLUDE_ITEM = /^(['"])!\.odin\/\*\*(?:\/\*)?\1$/;
 
 const GREPTILE_DETAIL =
 	'Greptile (greptile.json or .greptile/config.json): add ".odin/**" to ignorePatterns (newline-separated string)';
@@ -416,9 +416,11 @@ const stripYamlComment = (line: string): string => {
 };
 
 // A small indentation walker over the YAML structure (the repo has no YAML parser):
-// only the items of `reviews.path_filters` (v2) or `reviews.behavior.path_filters`
-// (v3) count. Text in block scalars (`|`, `>`) and under any other key is skipped, and
-// anything the walker does not understand reads as "not excluded", never as clean.
+// only the quoted items of `reviews.path_filters` (v2) or `reviews.behavior.path_filters`
+// (v3), as a block list or a closed flow list, count. Block scalars (`|`, `>`) and every
+// other key are skipped; tab indentation and an unclosed flow list read as "not
+// excluded". It does not model anchors, flow mappings, multi-line quoted strings or
+// several documents in one file.
 const PATH_FILTER_PATHS = new Set([
 	"reviews.path_filters",
 	"reviews.behavior.path_filters",
@@ -543,7 +545,11 @@ const walkPathFilterLine = (walk: PathFilterWalk, rawLine: string): void => {
 	openValue(walk, indent, path, (mapping[2] ?? "").trim());
 };
 
+// YAML forbids tabs in indentation: such a file cannot be read, so it excludes nothing.
+const TAB_INDENT = /^ *\t/m;
+
 const coderabbitExcludesOdin = (text: string): boolean => {
+	if (TAB_INDENT.test(text)) return false;
 	const walk: PathFilterWalk = {
 		frames: [],
 		items: [],
