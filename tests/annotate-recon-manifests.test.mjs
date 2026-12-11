@@ -205,7 +205,7 @@ describe("recon: manifest facts", () => {
 			const res = recon(dir, ".");
 			expect(res.status).toBe(1);
 			expect(block(res.stdout, "diagnostics")).toEqual([
-				"broken\tCargo.toml\tline 3 is not a TOML table or key = value",
+				"broken\tCargo.toml\tline 3: expected = after the key",
 				"broken\tgo/go.mod\tno module line",
 				"broken\tpy/pyproject.toml\tunterminated array from line 2",
 				"broken\tws/pnpm-workspace.yaml\tpackages: is not a list",
@@ -249,6 +249,82 @@ describe("recon: pnpm-workspace.yaml packages lists", () => {
 			expect(res.status).toBe(1);
 			expect(block(res.stdout, "diagnostics")).toEqual([
 				"broken\tpnpm-workspace.yaml\tpackages: has no entries",
+			]);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("recon: TOML manifests", () => {
+	it(
+		"a dotted key names its first part, and an inline table is read as a table",
+		() => {
+			const dir = repoWith({
+				"pyproject.toml":
+					'[project]\nname = "root"\n\n[tool.uv]\nworkspace = { members = ["packages/*"], exclude = ["packages/old"] }\n',
+				"packages/a/pyproject.toml": '[project]\nname = "a"\n',
+				"packages/old/pyproject.toml": '[project]\nname = "old"\n',
+				"crate/Cargo.toml":
+					'[package]\nname = "c"\n\n[dependencies]\nserde.workspace = true\nclap = { version = "4", features = ["derive"] }\n"quoted-dep" = "1"\n',
+			});
+			const res = recon(dir, ".");
+			expect(res.stderr).toBe("");
+			expect(res.status).toBe(0);
+			expect(block(res.stdout, "workspaces")).toEqual([
+				"packages/a\tname=a\tvia=pyproject.toml",
+			]);
+			expect(block(res.stdout, "dependencies")).toEqual([
+				"crate/Cargo.toml\tdependencies\tserde, clap, quoted-dep",
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		["an empty value", "[dependencies]\nserde =\n", "line 2: missing value"],
+		[
+			"text after a value",
+			'[dependencies]\nserde = "1" junk\n',
+			"line 2: unexpected text after the value",
+		],
+		[
+			"an unclosed array-table header",
+			'[[bin]\nname = "x"\n',
+			"line 1: expected ]] to close the table header",
+		],
+		[
+			"an extra closing bracket on a header",
+			"[package]]\n",
+			"line 1: unexpected text after the table header",
+		],
+		[
+			"a mismatched closer",
+			"x = [1}\n",
+			"line 1: expected , or ] in the array",
+		],
+		[
+			"a line that is not a key = value",
+			'[package]\nname = "x"\nthis is not toml\n',
+			"line 3: expected = after the key",
+		],
+		[
+			"an array open at the end of the file",
+			'[package]\nkeywords = [\n  "a",\n',
+			"unterminated array from line 2",
+		],
+		[
+			"a one-line string that runs past the line end",
+			'[package]\nname = "x\n',
+			"line 2: unterminated string",
+		],
+	])(
+		"%s is broken",
+		(_, text, reason) => {
+			const dir = repoWith({ "Cargo.toml": text });
+			const res = recon(dir, ".");
+			expect(res.status).toBe(1);
+			expect(block(res.stdout, "diagnostics")).toEqual([
+				`broken\tCargo.toml\t${reason}`,
 			]);
 		},
 		TIMEOUT,

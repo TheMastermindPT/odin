@@ -6,7 +6,7 @@
 //
 // Importable: readManifest, workspaceRows, configKind.
 
-import { parseTomlSubset, stringArray, stringValue } from "./toml-subset.mjs";
+import { isTable, parseTomlSubset } from "./toml-subset.mjs";
 
 const baseOf = (path) => path.slice(path.lastIndexOf("/") + 1);
 const dirOf = (path) => {
@@ -105,36 +105,54 @@ const readPnpmWorkspace = (text) => {
 
 // --- Cargo.toml and pyproject.toml ------------------------------------------
 
-/** Keys of `[section]` plus the X of every `[section.X]` table. */
-const tableKeys = (tables, section) => {
-	const keys = [...(tables.get(section)?.keys() ?? [])];
-	for (const name of tables.keys())
-		if (name.startsWith(`${section}.`))
-			keys.push(name.slice(section.length + 1));
-	return [...new Set(keys)];
+/** `value` as a table ({} when absent); anything else is broken. */
+const tableAt = (value, label) => {
+	if (value === undefined) return {};
+	if (!isTable(value)) throw new Error(`${label} is not a table`);
+	return value;
 };
 
-const tomlWorkspace = (table, memberKind) => {
-	const members = stringArray(table?.get("members"));
+/** The strings of array `value` ([] when absent); a non-array is broken. */
+const stringsAt = (value, label) => {
+	if (value === undefined) return [];
+	if (!Array.isArray(value)) throw new Error(`${label} is not an array`);
+	return value.filter((v) => typeof v === "string");
+};
+
+const stringOf = (value) => (typeof value === "string" ? value : undefined);
+
+const keysAt = (value, label) => Object.keys(tableAt(value, label));
+
+/** A `members` / `exclude` workspace table as patterns, or undefined without members. */
+const tomlWorkspace = (table, label, memberKind) => {
+	const members = stringsAt(table.members, `${label}.members`);
 	if (members.length === 0) return undefined;
-	const excluded = stringArray(table?.get("exclude")).map((p) => `!${p}`);
+	const excluded = stringsAt(table.exclude, `${label}.exclude`).map(
+		(p) => `!${p}`,
+	);
 	return { patterns: [...members, ...excluded], memberKind };
 };
 
+const CARGO_SECTIONS = [
+	"dependencies",
+	"dev-dependencies",
+	"build-dependencies",
+];
+
 const readCargo = (text) => {
-	const tables = parseTomlSubset(text);
+	const doc = parseTomlSubset(text);
 	const dependencies = {};
-	for (const section of [
-		"dependencies",
-		"dev-dependencies",
-		"build-dependencies",
-	])
-		dependencies[section] = tableKeys(tables, section);
+	for (const section of CARGO_SECTIONS)
+		dependencies[section] = keysAt(doc[section], section);
 	return {
 		kind: "cargo",
-		name: stringValue(tables.get("package")?.get("name")),
+		name: stringOf(tableAt(doc.package, "package").name),
 		dependencies,
-		workspace: tomlWorkspace(tables.get("workspace"), "cargo"),
+		workspace: tomlWorkspace(
+			tableAt(doc.workspace, "workspace"),
+			"workspace",
+			"cargo",
+		),
 	};
 };
 
@@ -142,21 +160,31 @@ const requirementName = (spec) =>
 	spec.match(/^\s*([A-Za-z0-9][A-Za-z0-9._-]*)/)?.[1];
 
 const readPyproject = (text) => {
-	const tables = parseTomlSubset(text);
-	const project = tables.get("project");
-	const poetry = "tool.poetry.dependencies";
+	const doc = parseTomlSubset(text);
+	const project = tableAt(doc.project, "project");
+	const tool = tableAt(doc.tool, "tool");
+	const poetry = tableAt(tool.poetry, "tool.poetry");
+	const uv = tableAt(tool.uv, "tool.uv");
 	return {
 		kind: "pyproject",
-		name:
-			stringValue(project?.get("name")) ??
-			stringValue(tables.get("tool.poetry")?.get("name")),
+		name: stringOf(project.name) ?? stringOf(poetry.name),
 		dependencies: {
-			"project.dependencies": stringArray(project?.get("dependencies"))
+			"project.dependencies": stringsAt(
+				project.dependencies,
+				"project.dependencies",
+			)
 				.map(requirementName)
 				.filter(Boolean),
-			[poetry]: tableKeys(tables, poetry).filter((k) => k !== "python"),
+			"tool.poetry.dependencies": keysAt(
+				poetry.dependencies,
+				"tool.poetry.dependencies",
+			).filter((k) => k !== "python"),
 		},
-		workspace: tomlWorkspace(tables.get("tool.uv.workspace"), "pyproject"),
+		workspace: tomlWorkspace(
+			tableAt(uv.workspace, "tool.uv.workspace"),
+			"tool.uv.workspace",
+			"pyproject",
+		),
 	};
 };
 
