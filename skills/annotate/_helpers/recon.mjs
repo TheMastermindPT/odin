@@ -93,23 +93,52 @@ const locate = (targetArg) => {
 	return { root, rel: toPosix(relative(root, abs)) || "." };
 };
 
-/** Files git sees under `rel` (see the header), or a broken reason. */
-const listFiles = (root, rel) => {
-	const calls = {
-		seen: ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-		untracked: ["ls-files", "-z", "--others", "--exclude-standard"],
-		deleted: ["ls-files", "-z", "--deleted"],
-	};
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** Runs each git call in `calls` (name -> args) under `rel`; the -z lists by name, or
+    `{ broken }` on the first failure. */
+const gitLists = (root, rel, calls) => {
 	const lists = {};
 	for (const [key, args] of Object.entries(calls)) {
 		const res = runGit([...args, "--", rel], root);
 		if (!res.ok) return { broken: `git ls-files failed: ${res.reason}` };
 		lists[key] = zList(res.stdout);
 	}
+	return lists;
+};
+
+/** Files git sees under `rel` (see the header) with the notes on what was left out, or
+    a broken reason. `ls-files -t` tags each entry: S is outside a sparse checkout, ? is
+    untracked. */
+const listFiles = (root, rel) => {
+	const lists = gitLists(root, rel, {
+		tagged: [
+			"ls-files",
+			"-z",
+			"-t",
+			"--cached",
+			"--others",
+			"--exclude-standard",
+		],
+		deleted: ["ls-files", "-z", "--deleted"],
+	});
+	if (lists.broken) return lists;
 	const deleted = new Set(lists.deleted);
-	const files = [...new Set(lists.seen)].filter((f) => !deleted.has(f)).sort();
-	const untracked = lists.untracked.filter((f) => !deleted.has(f)).length;
-	return { files, untracked };
+	const seen = new Map();
+	let sparse = 0;
+	for (const entry of lists.tagged) {
+		const [tag, path] = [entry[0], entry.slice(2)];
+		if (tag === "S") sparse += 1;
+		else if (!deleted.has(path)) seen.set(path, tag);
+	}
+	const notes = [];
+	if (sparse)
+		notes.push(
+			`sparse checkout: ${plural(sparse, "file")} outside the checkout ${sparse === 1 ? "is" : "are"} not counted`,
+		);
+	const files = [...seen.keys()].sort();
+	const untracked = [...seen.values()].filter((tag) => tag === "?").length;
+	return { files, untracked, notes };
 };
 
 const parentOf = (path) => {
@@ -218,7 +247,7 @@ const reconTarget = ({ root, rel }) => {
 	const listed = listFiles(root, rel);
 	if (listed.broken)
 		return { rel, broken: [{ path: "target", reason: listed.broken }] };
-	const notes = [];
+	const notes = [...listed.notes];
 	const { manifests, broken } = readManifests(root, listed.files);
 	return {
 		rel,

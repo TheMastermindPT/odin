@@ -9,7 +9,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
 	block,
 	cleanRecon,
+	git,
 	header,
+	headers,
 	many,
 	put,
 	recon,
@@ -155,6 +157,32 @@ describe("recon: a target it cannot count is broken, never estimated", () => {
 				expect(res.stderr).toMatch(/^recon: usage: /);
 				expect(res.stdout).toBe("");
 			}
+		},
+		TIMEOUT,
+	);
+});
+
+describe("recon: files git lists but the working tree does not hold", () => {
+	it(
+		"leaves files outside a sparse checkout out of the counts and the manifests, with a note",
+		() => {
+			const dir = repoWith({
+				"a/package.json": '{ "name": "a" }\n',
+				"b/package.json": '{ "name": "b" }\n',
+				"b/x.ts": "x\n",
+			});
+			git(dir, "sparse-checkout", "set", "a");
+			const res = recon(dir, ".");
+			expect(res.stderr).toBe("");
+			expect(res.status).toBe(0);
+			expect(headers(res.stdout, "note")).toEqual([
+				"sparse checkout: 2 files outside the checkout are not counted",
+			]);
+			const folders = block(res.stdout, "folders");
+			expect(folders.filter((row) => row.startsWith("b/"))).toEqual([]);
+			expect(block(res.stdout, "manifests")).toEqual([
+				"a/package.json\tkind=npm\tname=a",
+			]);
 		},
 		TIMEOUT,
 	);
