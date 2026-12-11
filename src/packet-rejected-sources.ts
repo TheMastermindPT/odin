@@ -9,9 +9,11 @@
 // What counts: a store finding `rejected`, or `withdrawn` with verify `Falsified` (a
 // `Resolved` one was a real bug, fixed); an options row not chosen, with a `fails at:`
 // location (`n/a` names no seam: ignored). A store that is not JSON or not store-shaped,
-// and an options file with several `chosen:` lines, an unknown choice or a row that does
-// not parse, is corrupt: skipped with a diagnostic and never guessed at. An options file
-// with no `chosen:` line is still being decided: skipped with a diagnostic, not corrupt.
+// and an options file with several `chosen:` lines, an unknown choice, no row (unless it
+// says `options: 0`), a count that differs from its rows or a row that does not parse, is
+// corrupt: skipped with a diagnostic and never guessed at. An options file whose rows
+// have no `chosen:` line is still being decided: skipped with a diagnostic, not corrupt.
+// Either diagnostic of an options file ends with the format it must have.
 // A folder that cannot be listed or read is corrupt too, with a diagnostic, never a throw.
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -226,8 +228,8 @@ type Item = Omit<SourceItem, "store">;
 
 type Read =
 	| { readonly items: readonly Item[] }
-	| { readonly corrupt: string }
-	| { readonly skipped: string };
+	| { readonly corrupt: string; readonly expected?: string }
+	| { readonly skipped: string; readonly expected?: string };
 
 /** The rejected findings of the store `text`, or why it is corrupt. */
 const readStore = (text: string, source: string): Read => {
@@ -263,6 +265,11 @@ const readStore = (text: string, source: string): Read => {
 
 const OPTION_ROW =
 	/^OPTION (\d+) \| (.+?) \| fails when: (.*?) \| fails at: (.*?) \| switch cost: .*? \| grounding: .*$/;
+/** What an options file must hold, and the guide that shows it. */
+const OPTIONS_FORMAT =
+	"expected the scout's `OPTION <n> | <mechanism> | fails when: ... | fails at: <path:line or n/a> | switch cost: ... | grounding: ...` rows unchanged, then `options: <k>`, then one last line `chosen: OPTION <n>` or `chosen: author`, and no free prose; see Mechanism Options in skills/_shared/dimension-sweep-and-checkpoint.md";
+const OPTION_START = /^\W*OPTION\s+\d+\b/;
+const OPTION_COUNT = /^options:\s*(\d+)$/;
 const CHOSEN = /^chosen:\s*(.*?)\s*$/;
 const LOCATION = /^`?(.+?):(\d+)(?:-(\d+))?`?$/;
 
@@ -281,8 +288,10 @@ const parseRow = (line: string): OptionRow | string => {
 	const [, n = "", mechanism = "", failsWhen = "", failsAt = ""] = m;
 	if (failsAt.trim() === "n/a") return { n, mechanism, failsWhen, at: null };
 	const loc = LOCATION.exec(failsAt.trim());
-	if (!loc) return `OPTION ${n} has no fails at: path:line`;
-	const [, path = "", start = "", end] = loc;
+	const [, path = "", start = "", end] = loc ?? [];
+	// A path that still holds `:<line>` is two locations read as one.
+	if (!loc || /:\d/.test(path))
+		return `OPTION ${n} has no single fails at: path:line`;
 	const at = {
 		path: repoForm(path),
 		line: Number(start),
@@ -304,24 +313,41 @@ const notChosen = (
 	return rows.filter((r) => r.n !== n);
 };
 
+/** The rows of the options file `lines`, or why they are malformed. */
+const rowsOf = (lines: readonly string[]): OptionRow[] | string => {
+	const parsed = lines.filter((l) => OPTION_START.test(l)).map(parseRow);
+	const broken = parsed.find((r) => typeof r === "string");
+	if (typeof broken === "string") return broken;
+	const rows = parsed as OptionRow[];
+	if (new Set(rows.map((r) => r.n)).size !== rows.length)
+		return "an OPTION number repeats";
+	const counts = lines.flatMap((l) => OPTION_COUNT.exec(l)?.[1] ?? []);
+	if (rows.length === 0 && counts.length === 0) return "it has no OPTION row";
+	const wrong = counts.find((k) => Number(k) !== rows.length);
+	return wrong === undefined
+		? rows
+		: `\`options: ${wrong}\` but ${rows.length} OPTION row(s)`;
+};
+
+const malformed = (why: string): Read => ({
+	corrupt: `malformed: ${why}`,
+	expected: OPTIONS_FORMAT,
+});
+
 /** The options not chosen of the options file `text`. */
 const readOptions = (text: string, source: string): Read => {
 	const lines = text
 		.replace(/\r\n/g, "\n")
 		.split("\n")
 		.map((l) => l.trim());
+	const rows = rowsOf(lines);
+	if (typeof rows === "string") return malformed(rows);
 	const chosen = lines.flatMap((l) => CHOSEN.exec(l)?.[1] ?? []);
-	if (chosen.length === 0) return { skipped: "has no `chosen:` line" };
-	if (chosen.length > 1)
-		return { corrupt: `malformed: ${chosen.length} \`chosen:\` lines` };
-	const parsed = lines.filter((l) => /^OPTION \d+ /.test(l)).map(parseRow);
-	const broken = parsed.find((r) => typeof r === "string");
-	if (typeof broken === "string") return { corrupt: `malformed: ${broken}` };
-	const rows = parsed as OptionRow[];
-	if (new Set(rows.map((r) => r.n)).size !== rows.length)
-		return { corrupt: "malformed: an OPTION number repeats" };
+	if (chosen.length === 0)
+		return { skipped: "has no `chosen:` line", expected: OPTIONS_FORMAT };
+	if (chosen.length > 1) return malformed(`${chosen.length} \`chosen:\` lines`);
 	const left = notChosen(rows, chosen[0] ?? "");
-	if (typeof left === "string") return { corrupt: `malformed: ${left}` };
+	if (typeof left === "string") return malformed(left);
 	return {
 		items: left.flatMap((r): Item[] =>
 			r.at
@@ -374,11 +400,12 @@ export const readSources = (
 		const read = readOne(found, reader);
 		if ("items" in read)
 			items.push(...read.items.map((item) => ({ ...item, store: found.abs })));
-		else if ("corrupt" in read) {
-			corrupt.push(found.shown);
-			notes.push(`already rejected: ${found.shown} skipped: ${read.corrupt}`);
-		} else
-			notes.push(`already rejected: ${found.shown} skipped: ${read.skipped}`);
+		else {
+			const why = "corrupt" in read ? read.corrupt : read.skipped;
+			if ("corrupt" in read) corrupt.push(found.shown);
+			const expected = read.expected ? `; ${read.expected}` : "";
+			notes.push(`already rejected: ${found.shown} skipped: ${why}${expected}`);
+		}
 	}
 	return { items, corrupt };
 };

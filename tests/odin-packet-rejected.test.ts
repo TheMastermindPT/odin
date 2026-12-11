@@ -5,7 +5,13 @@
 // A source file that cannot be read is never a clean `none` (degrade-distinguishes-broken).
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -538,6 +544,98 @@ describe("odin packet: Already rejected from mechanism options", () => {
 			expect(
 				env.diagnostics.some((d) => d.includes(OPT) && d.includes("malformed")),
 			).toBe(true);
+		},
+		TEST_TIMEOUT,
+	);
+
+	const NEEDS_FORMAT =
+		/expected .*`OPTION <n> \| .*`options: <k>`.*`chosen: OPTION <n>` or `chosen: author`.*Mechanism Options in skills\/_shared\/dimension-sweep-and-checkpoint\.md/;
+
+	it.each([
+		[
+			"free prose",
+			"# Options\n\nWe compared a lock file with a queue. The queue was chosen.\n",
+		],
+		[
+			"free prose with a `chosen:` line and no row",
+			"We compared a lock file with a queue.\n\nchosen: author\n",
+		],
+		[
+			"a choice explained on its line",
+			optionsFile(
+				[optionRow(1, "lock file", "src/a.ts:5")],
+				["chosen: OPTION 1 because it is simpler"],
+			),
+		],
+		[
+			"an OPTION written as a list item",
+			optionsFile(
+				["- OPTION 1: a lock file, fails at src/a.ts:5"],
+				["chosen: author"],
+			),
+		],
+		[
+			"an `options:` count that differs from the rows",
+			`${optionRow(1, "lock file", "src/a.ts:5")}\noptions: 2\nchosen: author\n`,
+		],
+		[
+			"two locations in one `fails at:`",
+			optionsFile(
+				[optionRow(1, "lock file", "src/a.ts:5, src/b.ts:7")],
+				["chosen: author"],
+			),
+		],
+	])(
+		"11c. %s is refused with the expected format and the guide that shows it",
+		(_, text) => {
+			const r = repo();
+			r.put(OPT, text);
+			const env = r.packet();
+			expect(rejected(env).status).toBe("not-available");
+			const said = env.diagnostics.filter((d) => d.includes(OPT));
+			expect(said).toHaveLength(1);
+			expect(said[0]).toContain("malformed");
+			expect(said[0]).toMatch(NEEDS_FORMAT);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"11d. a run that found no real option (`options: 0`, `chosen: author`) is not malformed",
+		() => {
+			const r = repo();
+			r.put(
+				OPT,
+				"fewer than two real options: one way only\noptions: 0\nchosen: author\n",
+			);
+			const env = r.packet();
+			expect(rejected(env).status).toBe("none");
+			expect(env.diagnostics.some((d) => d.includes(OPT))).toBe(false);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"11e. the guide's example file is one the packet accepts",
+		() => {
+			const guide = readFileSync(
+				new URL(
+					"../skills/_shared/dimension-sweep-and-checkpoint.md",
+					import.meta.url,
+				),
+				"utf-8",
+			).replace(/\r\n/g, "\n");
+			const example = [...guide.matchAll(/^ *```text\n([\s\S]*?)^ *```$/gm)]
+				.map((m) => (m[1] ?? "").replace(/^ {3}/gm, ""))
+				.find((block) => block.startsWith("OPTION 1 |"));
+			expect(example).toBeDefined();
+			const r = repo({ writeSet: ["src/cart.ts"] });
+			r.put(OPT, example ?? "");
+			const env = r.packet();
+			expect(rejected(env).entries).toEqual([
+				expect.objectContaining({ kind: "option", path: "src/cart.ts" }),
+			]);
+			expect(env.diagnostics.some((d) => d.includes(OPT))).toBe(false);
 		},
 		TEST_TIMEOUT,
 	);
