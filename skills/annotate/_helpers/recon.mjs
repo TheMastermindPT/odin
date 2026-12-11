@@ -125,26 +125,30 @@ const locate = (targetArg) => {
 
 const sameLetters = (a, b) => a.toLowerCase() === b.toLowerCase();
 
-/** Why the target's letter case is wrong, or null: it was typed in another case than
-    `rel`, its spelling on disk, or the disk's is not git's. Only the part below the
-    repository root counts, so how the repository itself was reached does not matter. */
+/** Why the target's letter case is wrong, or null: `rel`, its spelling on disk, is not
+    git's, or it was typed in another case than git's. Only the tracked folders below the
+    repository root count, so how the repository itself was reached does not matter, and
+    an untracked folder has no git spelling to differ from. */
 const caseMismatch = (root, rel, targetArg) => {
 	if (rel === ".") return null;
 	const depth = rel.split("/").length;
 	const typed = resolve(targetArg).split(sep).slice(-depth).join("/");
 	const asked = sameLetters(typed, rel) ? typed : rel;
-	const { spelling, broken } = gitSpelling(root, rel);
+	const { tracked, broken } = trackedFolder(root, rel);
 	if (broken) return broken;
-	return asked === spelling
-		? null
-		: `target case does not match git: ${asked}, git tracks ${spelling}`;
+	const inGitCase = (path) =>
+		[...tracked, ...path.split("/").slice(tracked.length)].join("/");
+	const wrong = [rel, asked].find((path) => path !== inGitCase(path));
+	if (!wrong) return null;
+	const shown = wrong === asked ? asked : `${wrong} on disk`;
+	return `target case does not match git: ${shown}, git tracks ${inGitCase(wrong)}`;
 };
 
-/** `{ spelling }`: `rel` with its deepest tracked folder spelled as git does (`rel`
-    itself when git tracks none); or `{ broken }`. A tracked folder in another case
-    counts only when the disk reads both as one, so it is none on a case-sensitive
+/** `{ tracked }`: the parts of the deepest tracked folder on the way to `rel`, spelled
+    as git does ([] when git tracks none); or `{ broken }`. A tracked folder in another
+    case counts only when the disk reads both as one, so it is none on a case-sensitive
     file system. */
-const gitSpelling = (root, rel) => {
+const trackedFolder = (root, rel) => {
 	const lists = gitLists(root, ".", { all: ["ls-files", "-z", "--cached"] });
 	if (lists.broken) return lists;
 	const parts = rel.split("/");
@@ -157,12 +161,12 @@ const gitSpelling = (root, rel) => {
 				.map((path) => path.slice(0, n).join("/"))
 				.filter((tracked) => sameLetters(tracked, dir)),
 		);
-		if (hits.has(dir)) return { spelling: rel };
+		if (hits.has(dir)) return { tracked: parts.slice(0, n) };
 		const onDisk = realPath(join(root, dir));
 		const hit = [...hits].find((path) => realPath(join(root, path)) === onDisk);
-		if (hit) return { spelling: [hit, ...parts.slice(n)].join("/") };
+		if (hit) return { tracked: hit.split("/") };
 	}
-	return { spelling: rel };
+	return { tracked: [] };
 };
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
