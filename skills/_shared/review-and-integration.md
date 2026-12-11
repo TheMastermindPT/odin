@@ -82,6 +82,10 @@ Store new-file contents with the snapshot, not only their names. A tracked-only
 `git diff`, branch name, or timestamp is not an identity. Never stage changes
 just to obtain a snapshot without permission.
 
+The packet reaches the reviewers inline or, when it is large, as a file whose bytes
+and SHA-256 the parent checks before and after: `artifact-review-dispatch.md`,
+section 1.
+
 ## Integration
 
 Validate the composed candidate against the entire approved scope, not just

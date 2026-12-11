@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
+import { keepsBashAllowlist } from "../hooks/_shared.mjs";
 
 const root = new URL("../", import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), "utf8");
@@ -96,6 +97,45 @@ describe("Claude frozen review dispatch", () => {
 				"odin:artifact-coverage-reviewer",
 			]);
 			expect(calls.map((call) => call.prompt)).toEqual([packet, packet]);
+		},
+	);
+
+	it("a large packet may be handed over as a file, whose bytes and hash the parent checks before dispatch and after the reviews", () => {
+		const dispatch = read("skills/_shared/artifact-review-dispatch.md");
+		const rule = dispatch.match(/^\*\*A large packet\.\*\*.*$/m)?.[0] ?? "";
+		expect(rule).toMatch(/16384 bytes.*smaller packet stays inline/);
+		for (const name of ["packet_path", "packet_bytes", "packet_sha256"])
+			expect(rule).toContain(`\`${name}\``);
+		expect(rule).toMatch(/cannot compute a SHA-256/);
+		expect(rule).toMatch(
+			/right before dispatch and again after the last reviewer returns/,
+		);
+		expect(rule).toMatch(/missing, unreadable or different.*is `broken`/);
+	});
+
+	it.each([
+		"agents/artifact-code-reviewer.md",
+		"agents/artifact-coverage-reviewer.md",
+		"agents/slice-verifier.md",
+	])(
+		"%s reads the whole packet file, checks its size, and calls anything less broken",
+		(path) => {
+			const text = read(path);
+			expect(text).toMatch(
+				/`packet_path`.*`wc -c <packet_path>`.*`packet_bytes`/,
+			);
+			expect(text).toMatch(/to its last line/);
+			expect(text).toMatch(/the review is `broken`/);
+			// The commands it names are ones its Bash allowlist lets through.
+			const agent = path.slice("agents/".length, -".md".length);
+			for (const command of [
+				"wc -c C:/repo/packet.md",
+				'rg -n "^## " C:/repo/packet.md',
+			])
+				expect(keepsBashAllowlist(agent, command)).toBe(true);
+			expect(keepsBashAllowlist(agent, "sha256sum C:/repo/packet.md")).toBe(
+				false,
+			);
 		},
 	);
 
