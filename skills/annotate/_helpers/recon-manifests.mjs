@@ -6,6 +6,7 @@
 //
 // Importable: readManifest, workspaceRows, configKind.
 
+import { byFolder } from "./folder-order.mjs";
 import { isTable, parseTomlSubset } from "./toml-subset.mjs";
 
 const baseOf = (path) => path.slice(path.lastIndexOf("/") + 1);
@@ -420,7 +421,7 @@ export const workspaceRows = (manifests) => {
 					`${dir}\tname=${member.name ?? "(none)"}\tvia=${declaring.path}`,
 				);
 		}
-	return [...rows.keys()].sort().map((dir) => rows.get(dir));
+	return [...rows.keys()].sort(byFolder).map((dir) => rows.get(dir));
 };
 
 // --- config files -----------------------------------------------------------

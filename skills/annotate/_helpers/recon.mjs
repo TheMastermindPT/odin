@@ -37,6 +37,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { realArg, useRealCwd } from "../../_shared/real-path.mjs";
+import { byFolder } from "./folder-order.mjs";
 import { configKind, readManifest, workspaceRows } from "./recon-manifests.mjs";
 
 const FOLDER_ROW_CAP = 500;
@@ -203,16 +204,6 @@ const parentOf = (path) => {
 const inside = (dir, rel) =>
 	rel === "." || dir === rel || dir.startsWith(`${rel}/`);
 
-const folderKey = (dir) => (dir === "." ? "" : `${dir}/`);
-
-/** Orders folders as `<dir>/` (the root first), so each folder sits right before its
-    subfolders. */
-const byFolderKey = (a, b) => {
-	const [x, y] = [folderKey(a), folderKey(b)];
-	if (x === y) return 0;
-	return x < y ? -1 : 1;
-};
-
 /** Per-folder `{ dir, total, direct }` for every folder under `rel` holding a file. */
 const countFolders = (files, rel) => {
 	const counts = new Map();
@@ -232,7 +223,7 @@ const countFolders = (files, rel) => {
 	}
 	return [...counts.values()]
 		.filter((row) => row.total > 0)
-		.sort((a, b) => byFolderKey(a.dir, b.dir));
+		.sort((a, b) => byFolder(a.dir, b.dir));
 };
 
 /** Keeps the `cap` largest folders, in path order, and says so in `notes`. */

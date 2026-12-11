@@ -506,6 +506,24 @@ describe("recon: a manifest entry it cannot use is broken, never dropped", () =>
 
 describe("recon: more manifest shapes", () => {
 	it(
+		"lists workspace members in the order of the folder rows",
+		() => {
+			const dir = repoWith({
+				"package.json": pkg({ workspaces: ["a", "a/c", "a-b"] }),
+				"a/package.json": pkg({ name: "a" }),
+				"a/c/package.json": pkg({ name: "c" }),
+				"a-b/package.json": pkg({ name: "b" }),
+			});
+			const { stdout } = recon(dir, ".");
+			const members = block(stdout, "workspaces").map((r) => r.split("\t")[0]);
+			const folders = block(stdout, "folders").map((r) => r.split("/\t")[0]);
+			expect(members).toEqual(["a-b", "a", "a/c"]);
+			expect(folders.slice(1)).toEqual(members);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"caps the config-files block at 300 rows with a note",
 		() => {
 			const files = {};
