@@ -284,3 +284,19 @@ describe("recon: a target with no files says why", () => {
 		TIMEOUT,
 	);
 });
+
+describe("recon: names git prints", () => {
+	it.skipIf(process.platform === "win32")(
+		"a backslash in a file name stays part of the name, never a folder separator",
+		() => {
+			const dir = repoWith({ "src/a\\b.ts": "x\n" });
+			const res = recon(dir, ".");
+			expect(res.status).toBe(0);
+			expect(block(res.stdout, "folders")).toEqual([
+				"./\ttotal=2\tdirect=1",
+				"src/\ttotal=1\tdirect=1",
+			]);
+		},
+		TIMEOUT,
+	);
+});

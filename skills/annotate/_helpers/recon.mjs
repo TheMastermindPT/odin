@@ -31,7 +31,7 @@
 
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { realArg, useRealCwd } from "../../_shared/real-path.mjs";
 import { configKind, readManifest, workspaceRows } from "./recon-manifests.mjs";
 
@@ -40,7 +40,10 @@ const ROW_CAP = 300;
 
 const GIT_MISSING = "git is not installed or not on PATH";
 
-const toPosix = (p) => p.replaceAll("\\", "/");
+// git prints paths with `/` on every platform, so its output is used as is: on POSIX a
+// backslash is an ordinary file-name character. Only paths built by Node (path.relative
+// on Windows) are turned from the platform separator into `/`.
+const toSlashes = (p) => p.split(sep).join("/");
 const firstLine = (text) =>
 	String(text ?? "")
 		.trim()
@@ -73,7 +76,7 @@ const runGit = (args, cwd, extraEnv = {}) => {
 	return { ok: true, stdout: res.stdout };
 };
 
-const zList = (stdout) => stdout.split("\0").filter(Boolean).map(toPosix);
+const zList = (stdout) => stdout.split("\0").filter(Boolean);
 
 /** The distinct reason `git rev-parse --show-toplevel` failed. */
 const rootFailure = (res, targetArg) => {
@@ -103,8 +106,8 @@ const locate = (targetArg) => {
 		return { broken: `target is not a folder: ${targetArg}` };
 	const top = runGit(["rev-parse", "--show-toplevel"], abs);
 	if (!top.ok) return { broken: rootFailure(top, targetArg) };
-	const root = toPosix(top.stdout.trim());
-	return { root, rel: toPosix(relative(root, abs)) || "." };
+	const root = top.stdout.trim();
+	return { root, rel: toSlashes(relative(root, abs)) || "." };
 };
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -393,7 +396,7 @@ const runCli = (argv) => {
 	const located = locate(targetArg);
 	const result = located.broken
 		? {
-				rel: toPosix(targetArg),
+				rel: toSlashes(targetArg),
 				broken: [{ path: "target", reason: located.broken }],
 			}
 		: reconTarget(located);
