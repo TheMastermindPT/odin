@@ -36,7 +36,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
-import { realArg, useRealCwd } from "../../_shared/real-path.mjs";
+import { realPath, useRealCwd } from "../../_shared/real-path.mjs";
 import { byFolder } from "./folder-order.mjs";
 import { configKind, readManifest, workspaceRows } from "./recon-manifests.mjs";
 
@@ -91,7 +91,6 @@ const rootFailure = (res, targetArg) => {
 	return `git rev-parse failed: ${res.reason}`;
 };
 
-/** The repository root and the target named from it, or a broken reason. */
 const isSymlink = (path) => {
 	try {
 		return lstatSync(path).isSymbolicLink();
@@ -100,19 +99,65 @@ const isSymlink = (path) => {
 	}
 };
 
+/** The repository root and the target named from it as the disk spells both (links and
+    8.3 short names resolved), or a broken reason. */
 const locate = (targetArg) => {
 	if (isSymlink(resolve(targetArg)))
 		return {
 			broken: `target is a symlink: ${targetArg}; run recon on the folder it points to`,
 		};
-	const abs = realArg(targetArg);
+	const abs = realPath(targetArg);
 	if (!existsSync(abs)) return { broken: `target not found: ${targetArg}` };
 	if (!statSync(abs).isDirectory())
 		return { broken: `target is not a folder: ${targetArg}` };
 	const top = runGit(["rev-parse", "--show-toplevel"], abs);
 	if (!top.ok) return { broken: rootFailure(top, targetArg) };
-	const root = top.stdout.trim();
-	return { root, rel: toSlashes(relative(root, abs)) || "." };
+	const root = realPath(top.stdout.trim());
+	const rel = toSlashes(relative(root, abs)) || ".";
+	const wrongCase = caseMismatch(root, rel, targetArg);
+	return wrongCase ? { broken: wrongCase } : { root, rel };
+};
+
+const sameLetters = (a, b) => a.toLowerCase() === b.toLowerCase();
+
+/** Why the target's letter case is wrong, or null: it was typed in another case than
+    `rel`, its spelling on disk, or the disk's is not git's. Only the part below the
+    repository root counts, so how the repository itself was reached does not matter. */
+const caseMismatch = (root, rel, targetArg) => {
+	if (rel === ".") return null;
+	const depth = rel.split("/").length;
+	const typed = resolve(targetArg).split(sep).slice(-depth).join("/");
+	const asked = sameLetters(typed, rel) ? typed : rel;
+	const { spelling, broken } = gitSpelling(root, rel);
+	if (broken) return broken;
+	return asked === spelling
+		? null
+		: `target case does not match git: ${asked}, git tracks ${spelling}`;
+};
+
+/** `{ spelling }`: `rel` with its deepest tracked folder spelled as git does (`rel`
+    itself when git tracks none); or `{ broken }`. A tracked folder in another case
+    counts only when the disk reads both as one, so it is none on a case-sensitive
+    file system. */
+const gitSpelling = (root, rel) => {
+	const lists = gitLists(root, ".", { all: ["ls-files", "-z", "--cached"] });
+	if (lists.broken) return lists;
+	const parts = rel.split("/");
+	for (let n = parts.length; n > 0; n -= 1) {
+		const dir = parts.slice(0, n).join("/");
+		const hits = new Set(
+			lists.all
+				.map((path) => path.split("/").slice(0, n + 1))
+				.filter((path) => path.length > n)
+				.map((path) => path.slice(0, n).join("/"))
+				.filter((tracked) => sameLetters(tracked, dir)),
+		);
+		if (hits.has(dir)) return { spelling: rel };
+		const onDisk = realPath(join(root, dir));
+		const hit = [...hits].find((path) => realPath(join(root, path)) === onDisk);
+		if (hit) return { spelling: [hit, ...parts.slice(n)].join("/") };
+	}
+	return { spelling: rel };
 };
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -299,31 +344,13 @@ const ignoredByGit = (root, rel) => {
 	return { broken: `git check-ignore failed: ${res.reason}` };
 };
 
-/** `{ spelling }`: how git spells `rel` on a case-insensitive file system (Windows,
-    macOS), undefined when git tracks nothing there; or `{ broken }`. */
-const gitSpelling = (root, rel) => {
-	if (!["win32", "darwin"].includes(process.platform)) return {};
-	const lists = gitLists(root, ".", { all: ["ls-files", "-z", "--cached"] });
-	if (lists.broken) return lists;
-	const prefix = `${rel.toLowerCase()}/`;
-	const hit = lists.all.find((p) => p.toLowerCase().startsWith(prefix));
-	return { spelling: hit?.slice(0, rel.length) };
-};
-
 /** Why a target holds no files: `{ broken }` when the 0 is not the folder's real
-    content (git ignores it, or tracks it under another letter case), else `{ note }`
-    (an empty folder: the 0 is exact). */
+    content (git ignores it), else `{ note }` (an empty folder: the 0 is exact). */
 const whyEmpty = (root, rel) => {
 	if (rel === ".") return { note: EMPTY_NOTE };
 	const ignored = ignoredByGit(root, rel);
 	if (ignored.broken) return ignored;
 	if (ignored.ignored) return { broken: `target is ignored by git: ${rel}` };
-	const { spelling = rel, broken } = gitSpelling(root, rel);
-	if (broken) return { broken };
-	if (spelling !== rel)
-		return {
-			broken: `target case does not match git: ${rel}, git tracks ${spelling}`,
-		};
 	return { note: EMPTY_NOTE };
 };
 

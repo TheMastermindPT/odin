@@ -3,8 +3,15 @@
 // asks an agent to estimate counts. Every case it cannot count (no repository, git
 // failing) is a distinct diagnostic and a non-zero exit, never an empty answer.
 
-import { mkdirSync, renameSync, rmSync, symlinkSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	renameSync,
+	rmSync,
+	symlinkSync,
+} from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { initRepo } from "./helpers/git-fixtures.mjs";
 import {
@@ -253,21 +260,6 @@ describe("recon: a target with no files says why", () => {
 		TIMEOUT,
 	);
 
-	it.skipIf(process.platform === "linux")(
-		"a target whose case differs from what git tracks is broken and names git's spelling",
-		() => {
-			const dir = repoWith({ "src/a.ts": "x\n" });
-			renameSync(join(dir, "src"), join(dir, "tmp"));
-			renameSync(join(dir, "tmp"), join(dir, "SRC"));
-			const res = recon(dir, "SRC");
-			expect(res.status).toBe(1);
-			expect(res.stderr).toBe(
-				"recon: broken: target case does not match git: SRC, git tracks src\n",
-			);
-		},
-		TIMEOUT,
-	);
-
 	it(
 		"an empty folder is an exact 0 with a note, not broken",
 		() => {
@@ -280,6 +272,76 @@ describe("recon: a target with no files says why", () => {
 			expect(headers(res.stdout, "note")).toEqual([
 				"no files git sees under the target",
 			]);
+		},
+		TIMEOUT,
+	);
+});
+
+// True where a path in another letter case names the same file (Windows, macOS).
+const CASE_BLIND = existsSync(fileURLToPath(import.meta.url).toUpperCase());
+
+describe("recon: the letter case of the target", () => {
+	const mismatch = (asked, tracked) =>
+		`recon: broken: target case does not match git: ${asked}, git tracks ${tracked}\n`;
+	const renameOnDisk = (dir, from, to) => {
+		renameSync(join(dir, from), join(dir, "renaming"));
+		renameSync(join(dir, "renaming"), join(dir, to));
+	};
+
+	it.skipIf(!CASE_BLIND)(
+		"a target typed in another case is broken, nested, absolute or untracked",
+		() => {
+			const dir = repoWith({ "src/app/a.ts": "x\n" });
+			put(dir, "new/b.ts");
+			for (const [arg, asked, tracked] of [
+				["SRC/app", "SRC/app", "src/app"],
+				["src/App", "src/App", "src/app"],
+				[join(dir, "SRC", "app"), "SRC/app", "src/app"],
+				["NEW", "NEW", "new"],
+			]) {
+				const res = recon(dir, arg);
+				expect(res.stderr).toBe(mismatch(asked, tracked));
+				expect(res.status).toBe(1);
+				expect(block(res.stdout, "folders")).toEqual([]);
+			}
+		},
+		TIMEOUT,
+	);
+
+	it.skipIf(!CASE_BLIND)(
+		"a folder renamed on disk to another case is broken, even holding an untracked file",
+		() => {
+			const dir = repoWith({ "src/a.ts": "x\n" });
+			renameOnDisk(dir, "src", "SRC");
+			expect(recon(dir, "SRC").stderr).toBe(mismatch("SRC", "src"));
+			put(dir, "SRC/sub/new.ts");
+			expect(recon(dir, "SRC").stderr).toBe(mismatch("SRC", "src"));
+			expect(recon(dir, "SRC/sub").stderr).toBe(mismatch("SRC/sub", "src/sub"));
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a repository reached through a link or another drive-letter case is no mismatch",
+		() => {
+			const dir = repoWith({ "src/a.ts": "x\n" });
+			const outer = tempDir();
+			const link = join(outer, "LINK");
+			const type = process.platform === "win32" ? "junction" : "dir";
+			symlinkSync(dir, link, type);
+			const flipped = dir.replace(/^[A-Z]:/, (drive) => drive.toLowerCase());
+			for (const [cwd, arg] of [
+				[link, "src"],
+				[outer, "LINK/src"],
+				[outer, join(link, "src")],
+				[outer, join(flipped, "src")],
+				[dir, "src"],
+			]) {
+				const res = recon(cwd, arg);
+				expect(res.stderr, arg).toBe("");
+				expect(header(res.stdout, "target")).toBe("src");
+				expect(header(res.stdout, "untracked")).toBe("0");
+			}
 		},
 		TIMEOUT,
 	);
