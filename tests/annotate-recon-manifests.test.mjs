@@ -2,6 +2,8 @@
 // reports (workspaces, declared dependencies, known config files). A manifest that does
 // not parse is a distinct diagnostic and exit 1, never a manifest with no dependencies.
 
+import { mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	block,
@@ -578,6 +580,76 @@ describe("recon: what it does not read is named in a note", () => {
 });
 
 describe("recon: more manifest shapes", () => {
+	it(
+		"a manifest that cannot be opened is broken, never missing",
+		() => {
+			const dir = repoWith({
+				"package.json": pkg({ name: "root" }),
+				"lib/package.json": pkg({ name: "lib" }),
+			});
+			rmSync(join(dir, "lib", "package.json"));
+			mkdirSync(join(dir, "lib", "package.json"));
+			const res = recon(dir, ".");
+			expect(res.status).toBe(1);
+			expect(res.stderr).toBe(
+				"recon: broken: lib/package.json: unreadable (EISDIR)\n",
+			);
+			expect(block(res.stdout, "manifests")).toEqual([
+				"package.json\tkind=npm\tname=root",
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"valid TOML dates, floats, CRLF line ends and literal multi-line strings",
+		() => {
+			const toml = [
+				"[package]",
+				'name = "c" # the name',
+				"day = 1979-05-27",
+				"at = 1979-05-27T07:32:00.999-07:00",
+				"spaced = 1979-05-27 07:32:00Z",
+				"time = 07:32:00",
+				"floats = [3.14, -0.01, 6.02e23, 9_000.5, +inf, nan]",
+				"text = '''",
+				"[not.a.table]",
+				"C:\\raw \"quoted\" 'text' # kept'''",
+				"",
+				"[dependencies]",
+				'serde = "1"',
+			].join("\r\n");
+			const dir = repoWith({ "Cargo.toml": toml });
+			const res = recon(dir, ".");
+			expect(res.stderr).toBe("");
+			expect(res.status).toBe(0);
+			expect(block(res.stdout, "manifests")).toEqual([
+				"Cargo.toml\tkind=cargo\tname=c",
+			]);
+			expect(block(res.stdout, "dependencies")).toEqual([
+				"Cargo.toml\tdependencies\tserde",
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"valid go.mod single-line replace, retract and exclude directives",
+		() => {
+			const dir = repoWith({
+				"go.mod":
+					"module example.com/x\n\ngo 1.22\n\nrequire a.com/y v1.0.0\nreplace a.com/y => ../y\nreplace a.com/z v1.2.0 => b.com/z v1.2.1\nexclude a.com/y v0.9.0\nretract v0.1.0 // published by mistake\nretract [v0.2.0, v0.3.0]\n",
+			});
+			const res = recon(dir, ".");
+			expect(res.stderr).toBe("");
+			expect(res.status).toBe(0);
+			expect(block(res.stdout, "dependencies")).toEqual([
+				"go.mod\trequire\ta.com/y",
+			]);
+		},
+		TIMEOUT,
+	);
+
 	it(
 		"lists workspace members in the order of the folder rows",
 		() => {
