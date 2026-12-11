@@ -330,3 +330,44 @@ describe("recon: TOML manifests", () => {
 		TIMEOUT,
 	);
 });
+
+describe("recon: every dependency section is its own row", () => {
+	it(
+		"Cargo target-specific and workspace dependency tables",
+		() => {
+			const dir = repoWith({
+				"Cargo.toml":
+					'[package]\nname = "c"\n\n[dependencies]\nanyhow = "1"\n\n[target.\'cfg(unix)\'.dependencies]\nlibc = "0.2"\n\n[target.x86_64-pc-windows-msvc.dev-dependencies]\nwinapi = "0.3"\n\n[workspace.dependencies]\nserde = "1"\n',
+			});
+			const res = recon(dir, ".");
+			expect(res.stderr).toBe("");
+			expect(block(res.stdout, "dependencies")).toEqual([
+				"Cargo.toml\tdependencies\tanyhow",
+				"Cargo.toml\ttarget.'cfg(unix)'.dependencies\tlibc",
+				"Cargo.toml\ttarget.x86_64-pc-windows-msvc.dev-dependencies\twinapi",
+				"Cargo.toml\tworkspace.dependencies\tserde",
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"pyproject optional dependencies, dependency groups and poetry groups",
+		() => {
+			const dir = repoWith({
+				"pyproject.toml":
+					'[project]\nname = "p"\ndependencies = ["httpx>=0.27"]\n\n[project.optional-dependencies]\ndev = ["pytest>=8", "mypy"]\n\n[dependency-groups]\nlint = ["ruff", { include-group = "dev" }]\n\n[tool.poetry.dev-dependencies]\nblack = "*"\n\n[tool.poetry.group.docs.dependencies]\nmkdocs = "*"\n',
+			});
+			const res = recon(dir, ".");
+			expect(res.stderr).toBe("");
+			expect(block(res.stdout, "dependencies")).toEqual([
+				"pyproject.toml\tproject.dependencies\thttpx",
+				"pyproject.toml\tproject.optional-dependencies.dev\tpytest, mypy",
+				"pyproject.toml\tdependency-groups.lint\truff",
+				"pyproject.toml\ttool.poetry.dev-dependencies\tblack",
+				"pyproject.toml\ttool.poetry.group.docs.dependencies\tmkdocs",
+			]);
+		},
+		TIMEOUT,
+	);
+});

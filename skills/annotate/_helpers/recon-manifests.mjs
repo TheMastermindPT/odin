@@ -139,11 +139,31 @@ const CARGO_SECTIONS = [
 	"build-dependencies",
 ];
 
-const readCargo = (text) => {
-	const doc = parseTomlSubset(text);
+/** A TOML key part as written in a dotted name: bare when it can be, else quoted. */
+const keyPart = (key) => (/^[A-Za-z0-9_-]+$/.test(key) ? key : `'${key}'`);
+
+/** The Cargo dependency tables: the plain ones, each `[target.<t>.<section>]`, and
+    `[workspace.dependencies]`, each under its own dotted name. */
+const cargoDependencies = (doc) => {
 	const dependencies = {};
 	for (const section of CARGO_SECTIONS)
 		dependencies[section] = keysAt(doc[section], section);
+	for (const [target, table] of Object.entries(tableAt(doc.target, "target")))
+		for (const section of CARGO_SECTIONS) {
+			const name = `target.${keyPart(target)}.${section}`;
+			dependencies[name] = keysAt(tableAt(table, name)[section], name);
+		}
+	const workspace = tableAt(doc.workspace, "workspace");
+	dependencies["workspace.dependencies"] = keysAt(
+		workspace.dependencies,
+		"workspace.dependencies",
+	);
+	return dependencies;
+};
+
+const readCargo = (text) => {
+	const doc = parseTomlSubset(text);
+	const dependencies = cargoDependencies(doc);
 	return {
 		kind: "cargo",
 		name: stringOf(tableAt(doc.package, "package").name),
@@ -159,6 +179,54 @@ const readCargo = (text) => {
 const requirementName = (spec) =>
 	spec.match(/^\s*([A-Za-z0-9][A-Za-z0-9._-]*)/)?.[1];
 
+const requirementNames = (value, label) =>
+	stringsAt(value, label).map(requirementName).filter(Boolean);
+
+/** Each named list of requirement strings in a table, as `<label>.<name>`. */
+const requirementGroups = (value, label, into) => {
+	for (const [group, list] of Object.entries(tableAt(value, label))) {
+		const name = `${label}.${keyPart(group)}`;
+		into[name] = requirementNames(list, name);
+	}
+};
+
+/** Poetry's dependency tables (`python` is the interpreter, not a dependency). */
+const poetryDependencies = (poetry, into) => {
+	const keys = (value, label) =>
+		keysAt(value, label).filter((k) => k !== "python");
+	for (const section of ["dependencies", "dev-dependencies"]) {
+		const name = `tool.poetry.${section}`;
+		into[name] = keys(poetry[section], name);
+	}
+	const groups = tableAt(poetry.group, "tool.poetry.group");
+	for (const [group, table] of Object.entries(groups)) {
+		const name = `tool.poetry.group.${keyPart(group)}.dependencies`;
+		into[name] = keys(tableAt(table, name).dependencies, name);
+	}
+};
+
+/** Every pyproject dependency list, each under its own dotted name. */
+const pyprojectDependencies = (doc, project, poetry) => {
+	const dependencies = {
+		"project.dependencies": requirementNames(
+			project.dependencies,
+			"project.dependencies",
+		),
+	};
+	requirementGroups(
+		project["optional-dependencies"],
+		"project.optional-dependencies",
+		dependencies,
+	);
+	requirementGroups(
+		doc["dependency-groups"],
+		"dependency-groups",
+		dependencies,
+	);
+	poetryDependencies(poetry, dependencies);
+	return dependencies;
+};
+
 const readPyproject = (text) => {
 	const doc = parseTomlSubset(text);
 	const project = tableAt(doc.project, "project");
@@ -168,18 +236,7 @@ const readPyproject = (text) => {
 	return {
 		kind: "pyproject",
 		name: stringOf(project.name) ?? stringOf(poetry.name),
-		dependencies: {
-			"project.dependencies": stringsAt(
-				project.dependencies,
-				"project.dependencies",
-			)
-				.map(requirementName)
-				.filter(Boolean),
-			"tool.poetry.dependencies": keysAt(
-				poetry.dependencies,
-				"tool.poetry.dependencies",
-			).filter((k) => k !== "python"),
-		},
+		dependencies: pyprojectDependencies(doc, project, poetry),
 		workspace: tomlWorkspace(
 			tableAt(uv.workspace, "tool.uv.workspace"),
 			"tool.uv.workspace",
