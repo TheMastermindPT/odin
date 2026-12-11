@@ -332,17 +332,29 @@ const manifestBlocks = (manifests, files, notes) => {
 const folderRow = (row) =>
 	`${row.dir === "." ? "." : row.dir}/\ttotal=${row.total}\tdirect=${row.direct}`;
 
-/** Whether git ignores `rel`: `{ ignored }` or `{ broken }`. check-ignore exits 0
-    when the path is ignored and 1 when it is not. */
+/** Whether git ignores `rel`, or the files in it: `{ ignored }` or `{ broken }`.
+    check-ignore exits 0 when the path is ignored and 1 when it is not. */
 const ignoredByGit = (root, rel) => {
 	// check-ignore takes paths, not pathspecs, and refuses the literal-pathspec switch.
 	const res = runGit(["check-ignore", "-q", "--", rel], root, {
 		GIT_LITERAL_PATHSPECS: "0",
 	});
 	if (res.ok) return { ignored: true };
-	if (res.status === 1) return { ignored: false };
-	return { broken: `git check-ignore failed: ${res.reason}` };
+	if (res.status !== 1)
+		return { broken: `git check-ignore failed: ${res.reason}` };
+	const lists = gitLists(root, rel, { ignored: IGNORED_FILES });
+	return lists.broken ? lists : { ignored: lists.ignored.length > 0 };
 };
+
+const IGNORED_FILES = [
+	"ls-files",
+	"-z",
+	"--others",
+	"--ignored",
+	"--exclude-standard",
+	"--directory",
+	"--no-empty-directory",
+];
 
 /** Why a target holds no files: `{ broken }` when the 0 is not the folder's real
     content (git ignores it), else `{ note }` (an empty folder: the 0 is exact). */

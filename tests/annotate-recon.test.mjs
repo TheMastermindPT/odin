@@ -243,6 +243,20 @@ describe("recon: a target with no files says why", () => {
 	);
 
 	it(
+		"a target whose files are all ignored is broken, even when the folder is not",
+		() => {
+			const dir = repoWith({ ".gitignore": "dist/*\n" });
+			put(dir, "dist/a.js");
+			const res = recon(dir, "dist");
+			expect(res.stderr).toBe(
+				"recon: broken: target is ignored by git: dist\n",
+			);
+			expect(res.status).toBe(1);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"a symlinked target is broken, because git does not follow links",
 		() => {
 			const dir = repoWith({ "src/a.ts": "x\n" });
