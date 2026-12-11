@@ -300,3 +300,52 @@ describe("recon: names git prints", () => {
 		TIMEOUT,
 	);
 });
+
+describe("recon: more shapes of a repository", () => {
+	it(
+		"reads a name with spaces and non-ASCII letters exactly, with core.quotePath on",
+		() => {
+			const dir = repoWith({ "src/my dir/ä ñ.ts": "x\n" });
+			git(dir, "config", "core.quotePath", "true");
+			const res = recon(dir, "src");
+			expect(res.status).toBe(0);
+			expect(block(res.stdout, "folders")).toEqual([
+				"src/\ttotal=1\tdirect=0",
+				"src/my dir/\ttotal=1\tdirect=1",
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"keeps the 500 largest of 502 folders and says so in a note",
+		() => {
+			const files = {};
+			for (let i = 0; i < 501; i += 1)
+				files[`d${String(i).padStart(3, "0")}/a.ts`] = "x\n";
+			const dir = repoWith(files);
+			const res = recon(dir, ".");
+			expect(res.status).toBe(0);
+			expect(headers(res.stdout, "note")).toEqual([
+				"folders: showing the 500 largest of 502; run recon on a subfolder for the rest",
+			]);
+			const folders = block(res.stdout, "folders");
+			expect(folders).toHaveLength(500);
+			expect(folders[0]).toBe("./\ttotal=502\tdirect=1");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a git ls-files failure is broken, never an empty count",
+		() => {
+			const dir = repoWith({ "src/a.ts": "x\n" });
+			put(dir, ".git/index", "not an index\n");
+			const res = recon(dir, ".");
+			expect(res.status).toBe(1);
+			expect(res.stderr).toMatch(/^recon: broken: git ls-files failed: .+\n$/);
+			expect(block(res.stdout, "folders")).toEqual([]);
+		},
+		TIMEOUT,
+	);
+});

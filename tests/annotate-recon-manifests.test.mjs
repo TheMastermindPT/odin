@@ -7,6 +7,7 @@ import {
 	block,
 	cleanRecon,
 	header,
+	headers,
 	pkg,
 	recon,
 	repoWith,
@@ -425,6 +426,83 @@ describe("recon: go.mod", () => {
 			expect(res.status).toBe(1);
 			expect(block(res.stdout, "diagnostics")).toEqual([
 				`broken\tgo.mod\t${reason}`,
+			]);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("recon: more manifest shapes", () => {
+	it(
+		"caps the config-files block at 300 rows with a note",
+		() => {
+			const files = {};
+			for (let i = 0; i < 301; i += 1)
+				files[`c${String(i).padStart(3, "0")}/tsconfig.json`] = "{}\n";
+			const dir = repoWith(files);
+			const res = recon(dir, ".");
+			expect(res.status).toBe(0);
+			expect(headers(res.stdout, "note")).toEqual([
+				"config-files: showing 300 of 301 rows",
+			]);
+			expect(block(res.stdout, "config-files")).toHaveLength(300);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a folder named package.json is a folder, not a manifest",
+		() => {
+			const dir = repoWith({
+				"package.json": pkg({ name: "root" }),
+				"lib/package.json/index.ts": "x\n",
+			});
+			const res = recon(dir, ".");
+			expect(res.stderr).toBe("");
+			expect(res.status).toBe(0);
+			expect(block(res.stdout, "manifests")).toEqual([
+				"package.json\tkind=npm\tname=root",
+			]);
+			expect(block(res.stdout, "folders")).toContain(
+				"lib/package.json/\ttotal=1\tdirect=1",
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a uv workspace lists its members",
+		() => {
+			const dir = repoWith({
+				"pyproject.toml":
+					'[project]\nname = "root"\n\n[tool.uv.workspace]\nmembers = ["libs/*"]\n',
+				"libs/a/pyproject.toml": '[project]\nname = "a"\n',
+				"libs/b/pyproject.toml": '[tool.poetry]\nname = "b"\n',
+			});
+			const res = recon(dir, ".");
+			expect(res.stderr).toBe("");
+			expect(block(res.stdout, "workspaces")).toEqual([
+				"libs/a\tname=a\tvia=pyproject.toml",
+				"libs/b\tname=b\tvia=pyproject.toml",
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a yarn object-form workspaces field lists its packages",
+		() => {
+			const dir = repoWith({
+				"package.json": pkg({
+					name: "mono",
+					workspaces: { packages: ["packages/*"], nohoist: ["**/x"] },
+				}),
+				"packages/a/package.json": pkg({ name: "a" }),
+			});
+			const res = recon(dir, ".");
+			expect(res.stderr).toBe("");
+			expect(block(res.stdout, "workspaces")).toEqual([
+				"packages/a\tname=a\tvia=package.json",
 			]);
 		},
 		TIMEOUT,
