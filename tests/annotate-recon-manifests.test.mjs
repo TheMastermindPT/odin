@@ -504,6 +504,57 @@ describe("recon: a manifest entry it cannot use is broken, never dropped", () =>
 	);
 });
 
+describe("recon: what it does not read is named in a note", () => {
+	const unread = (pattern, path) =>
+		`workspace pattern not read: ${pattern} in ${path} (braces, brackets and extglobs are not supported)`;
+
+	it(
+		"workspace patterns with braces, brackets or extglobs, next to the members it reads",
+		() => {
+			const dir = repoWith({
+				"package.json": pkg({
+					workspaces: ["libs/*", "packages/{a,b}", "+(x|y)/*"],
+				}),
+				"libs/one/package.json": pkg({ name: "one" }),
+				"packages/a/package.json": pkg({ name: "a" }),
+				"rust/Cargo.toml": '[workspace]\nmembers = ["crates/[ab]*"]\n',
+			});
+			const res = recon(dir, ".");
+			expect(res.status).toBe(0);
+			expect(headers(res.stdout, "note")).toEqual([
+				unread("packages/{a,b}", "package.json"),
+				unread("+(x|y)/*", "package.json"),
+				unread("crates/[ab]*", "rust/Cargo.toml"),
+			]);
+			expect(block(res.stdout, "workspaces")).toEqual([
+				"libs/one\tname=one\tvia=package.json",
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a pnpm flow list splits only on commas outside quotes",
+		() => {
+			const dir = repoWith({
+				"pnpm-workspace.yaml":
+					"packages: ['{apps,libs}/*', \"packages/*\", tools/*]\n",
+				"packages/a/package.json": pkg({ name: "a" }),
+				"tools/t/package.json": pkg({ name: "t" }),
+			});
+			const res = recon(dir, ".");
+			expect(headers(res.stdout, "note")).toEqual([
+				unread("{apps,libs}/*", "pnpm-workspace.yaml"),
+			]);
+			expect(block(res.stdout, "workspaces")).toEqual([
+				"packages/a\tname=a\tvia=pnpm-workspace.yaml",
+				"tools/t\tname=t\tvia=pnpm-workspace.yaml",
+			]);
+		},
+		TIMEOUT,
+	);
+});
+
 describe("recon: more manifest shapes", () => {
 	it(
 		"lists workspace members in the order of the folder rows",

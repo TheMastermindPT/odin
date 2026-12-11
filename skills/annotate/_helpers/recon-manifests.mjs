@@ -4,7 +4,7 @@
 // kind without reading them. A manifest that does not parse comes back as
 // `{ broken: <reason> }`, never as a manifest with no dependencies.
 //
-// Importable: readManifest, workspaceRows, configKind.
+// Importable: readManifest, workspaceRows, unreadNotes, configKind.
 
 import { byFolder } from "./folder-order.mjs";
 import { isTable, parseTomlSubset } from "./toml-subset.mjs";
@@ -75,7 +75,9 @@ const readPackageJson = (text) => {
 const flowList = (rest) => {
 	const m = rest.match(/^\[(.*)\]$/);
 	if (!m) throw new Error("packages: is not a list");
-	return m[1].split(",").map(unquote).filter(Boolean);
+	// Items are split on commas, but a quoted part keeps its own.
+	const items = m[1].match(/(?:"[^"]*"|'[^']*'|[^,])+/g) ?? [];
+	return items.map(unquote).filter(Boolean);
 };
 
 /** The `- item` lines after `packages:`, indented or at column zero (both are valid
@@ -384,6 +386,19 @@ const globRe = (glob) => {
 		.join("");
 	return new RegExp(`^${body}$`);
 };
+
+const UNREAD_GLOB = /[{}[\]]|[!?*+@]\(/;
+
+/** One note per thing the manifests declare that recon does not read. */
+export const unreadNotes = (manifests) =>
+	manifests.flatMap((m) =>
+		(m.workspace?.patterns ?? [])
+			.filter((pattern) => UNREAD_GLOB.test(pattern))
+			.map(
+				(pattern) =>
+					`workspace pattern not read: ${pattern} in ${m.path} (braces, brackets and extglobs are not supported)`,
+			),
+	);
 
 const relativeTo = (base, dir) => {
 	if (base === ".") return dir;

@@ -15,8 +15,8 @@
 //   status:     ok | broken
 //   files:      <N files under the target>
 //   untracked:  <how many of those are untracked>
-//   note:       <reason>              (a block was capped, or files were left out:
-//                                     sparse checkout, submodules, nested repositories)
+//   note:       <reason>              (a block was capped, files were left out, or a
+//                                     manifest declares something recon does not read)
 //   ---folders---       <folder>/ \t total=N \t direct=M   (total counts every subfolder)
 //   ---workspaces---    <folder> \t name=<package name> \t via=<declaring manifest>
 //   ---manifests---     <path> \t kind=<npm|pnpm-workspace|cargo|pyproject|go> \t name=<name>
@@ -38,7 +38,12 @@ import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { realPath, useRealCwd } from "../../_shared/real-path.mjs";
 import { byFolder } from "./folder-order.mjs";
-import { configKind, readManifest, workspaceRows } from "./recon-manifests.mjs";
+import {
+	configKind,
+	readManifest,
+	unreadNotes,
+	workspaceRows,
+} from "./recon-manifests.mjs";
 
 const FOLDER_ROW_CAP = 500;
 const ROW_CAP = 300;
@@ -378,6 +383,7 @@ const reconTarget = ({ root, rel }) => {
 		return { rel, broken: [{ path: "target", reason: empty.broken }] };
 	const notes = [...listed.notes, ...(empty.note ? [empty.note] : [])];
 	const { manifests, broken } = readManifests(root, listed.files);
+	notes.push(...unreadNotes(manifests));
 	return {
 		rel,
 		broken,
