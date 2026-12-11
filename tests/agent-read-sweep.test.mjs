@@ -157,6 +157,16 @@ describe("agents without a Read tool are never asked to read files", () => {
 			"7. Dispatch `odin:codebase-locator` to find the tests.",
 			"",
 			"Load the fixtures it names yourself.",
+			"```",
+			'subagent_type: "odin:codebase-locator",',
+			'prompt: "read every handler",',
+			"```",
+			"Parse its answer.",
+			"```",
+			'subagent_type: "odin:codebase-locator",',
+			'prompt: "list every handler",',
+			"```",
+			"Parse its answer.",
 		].join("\n");
 		expect(readAsks("planted.md", planted, agents)).toEqual([
 			"planted.md:1: codebase-locator",
@@ -164,6 +174,7 @@ describe("agents without a Read tool are never asked to read files", () => {
 			"planted.md:3: codebase-locator",
 			"planted.md:4: codebase-locator",
 			"planted.md:5: codebase-locator",
+			"planted.md:15: codebase-locator",
 		]);
 	});
 });
