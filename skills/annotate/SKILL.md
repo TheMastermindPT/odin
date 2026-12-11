@@ -43,7 +43,7 @@ When `$ARGUMENTS` includes `refresh` (or when updating stale guidance reported b
      Extract `---churn-hotspots---`, `---co-change-candidates---`, and `---co-change-groups---` so target selection and developer questions are anchored in real history rather than guesswork. If `metrics.mjs` reports a degraded note or thin history, note it honestly and continue.
    - Run exact structure recon on the target path:
      `node "${CLAUDE_PLUGIN_ROOT}/skills/annotate/_helpers/recon.mjs" "<target-directory>"`
-     It prints exact per-folder file counts from git (`---folders---`, ignored files excluded) plus `---workspaces---`, `---manifests---`, `---dependencies---` and `---config-files---`. On exit 1, show the developer its `recon: broken:` lines; never estimate a count or treat a broken manifest as empty.
+     It prints exact per-folder file counts from git (`---folders---`, ignored files excluded) plus `---workspaces---`, `---manifests---`, `---dependencies---` and `---config-files---`. On exit 1 with a `broken` `target` row, show its `recon: broken:` line and stop. With only manifest rows, keep the counts, show the lines and ask the developer how to go on. Never estimate a count or treat a broken manifest as empty. When a `note:` says `showing` (a cap), rerun recon on the largest subfolders listed before Step 2.
 3. Dispatch one Pass 1 `odin:codebase-locator` agent with the recon output in its prompt: classify the architecture pattern, top-level layers, frameworks, and sub-layers with distinct roles from that output and path shape only. Counts come from recon, never from the agent.
 
 ## Step 2: Confirm Target Folders

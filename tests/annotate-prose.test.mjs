@@ -23,7 +23,7 @@ const sha = (text) => createHash("sha256").update(text, "utf8").digest("hex");
 
 const SKILL = "skills/annotate/SKILL.md";
 const SKILL_SHA256 =
-	"c905968de18975c8fb9bc102f7121741b39daf655ef4bfb66fddd89288ebe207";
+	"511c3a164f791e1faff57c1efb7878c2987f4dd928513df8b41b2c89f5f56ab2";
 const WORKFLOW = "skills/_shared/maps-and-guidance.md";
 const S4C_END = "and refuses to overwrite an existing map (exit 2).";
 const LIVING_HEADING = "\n\n## Living Guidance\n\n";
@@ -90,7 +90,10 @@ describe("W3c Slice 5c prose, verbatim at its anchors", () => {
 			"never silently overwrite custom rules",
 			"Never dispatch Pass 2 without confirmation.",
 			'`node "${CLAUDE_PLUGIN_ROOT}/skills/annotate/_helpers/recon.mjs" "<target-directory>"`',
-			"never estimate a count or treat a broken manifest as empty.",
+			"On exit 1 with a `broken` `target` row, show its `recon: broken:` line and stop.",
+			"With only manifest rows, keep the counts, show the lines and ask the developer how to go on.",
+			"Never estimate a count or treat a broken manifest as empty.",
+			"When a `note:` says `showing` (a cap), rerun recon on the largest subfolders listed before Step 2.",
 			"Counts come from recon, never from the agent.",
 			"whose recon `total=` count is > 10",
 		])
