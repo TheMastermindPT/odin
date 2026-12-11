@@ -28,11 +28,7 @@ import {
 	notAvailable,
 	type PacketModel,
 } from "./packet-model.ts";
-import {
-	alreadyRejected,
-	entryLine,
-	nothingToMatch,
-} from "./packet-rejected.ts";
+import { alreadyRejected, entryLine } from "./packet-rejected.ts";
 import {
 	checkScripts,
 	NO_RULE_FILES,
@@ -297,37 +293,29 @@ const tddEvidence = (model: PacketModel, notes: Notes): string[] => {
 	];
 };
 
-/** The Already rejected status: entries built; none only when no source was corrupt. */
-const rejectedStatus = (entries: number, corrupt: readonly string[]) => {
+/** The Already rejected status: entries built; none only when nothing is missing. */
+const rejectedStatus = (entries: number, gaps: readonly string[]) => {
 	if (entries) return "built";
-	return corrupt.length ? "not-available" : "none";
+	return gaps.length ? "not-available" : "none";
 };
 
 /** Section 6: what earlier reviews and mechanism options already rejected on the
-    touched files (packet-rejected.ts). */
+    touched files (packet-rejected.ts), and why some of it is missing. */
 export const rejectedSection = (model: PacketModel, notes: Notes) => {
-	const title = "6. Already rejected";
-	if (nothingToMatch(model))
-		return {
-			title,
-			body: "no touched files",
-			status: "none",
-			data: { entries: [], more: 0 },
-		} satisfies BuiltSection;
-	const { entries, more, corrupt } = alreadyRejected(model, notes);
-	const status = rejectedStatus(entries.length, corrupt);
+	const { entries, more, gaps } = alreadyRejected(model, notes);
 	const lines = [
 		...entries.map((e) => `- ${entryLine(e)}`),
 		...(more ? [`- … ${more} more`] : []),
+		...gaps.map((gap) => `- ${notAvailable(gap)}`),
 	];
-	const empty =
-		status === "none"
-			? "nothing rejected touches these paths"
-			: notAvailable(`unreadable source file(s): ${corrupt.join(", ")}`);
+	const nothing = model.touched.length
+		? "nothing rejected touches these paths"
+		: "no touched files";
+	const empty = gaps.length ? notAvailable(gaps.join("; ")) : nothing;
 	return {
-		title,
-		body: lines.length ? lines.join("\n") : empty,
-		status,
+		title: "6. Already rejected",
+		body: entries.length ? lines.join("\n") : empty,
+		status: rejectedStatus(entries.length, gaps),
 		data: { entries: [...entries], more },
 	} satisfies BuiltSection;
 };

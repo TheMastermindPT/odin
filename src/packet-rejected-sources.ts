@@ -12,7 +12,7 @@
 // and an options file with several `chosen:` lines, an unknown choice, no row (unless it
 // says `options: 0`), a count that differs from its rows or a row that does not parse, is
 // corrupt: skipped with a diagnostic and never guessed at. An options file whose rows
-// have no `chosen:` line is still being decided: skipped with a diagnostic, not corrupt.
+// have no `chosen:` line is still being decided: undecided, with a diagnostic, not corrupt.
 // Either diagnostic of an options file ends with the format it must have.
 // A folder that cannot be listed or read is corrupt too, with a diagnostic, never a throw.
 
@@ -52,6 +52,14 @@ export type Sources = {
 	readonly items: readonly SourceItem[];
 	/** The corrupt source files, as shown. */
 	readonly corrupt: readonly string[];
+	/** The options files with no `chosen:` line yet. */
+	readonly undecided: readonly Undecided[];
+};
+
+/** An options file still being decided: as shown, and the locations its rows name. */
+export type Undecided = {
+	readonly source: string;
+	readonly citations: readonly Citation[];
 };
 
 const STORE_DIRS = [
@@ -229,7 +237,11 @@ type Item = Omit<SourceItem, "store">;
 type Read =
 	| { readonly items: readonly Item[] }
 	| { readonly corrupt: string; readonly expected?: string }
-	| { readonly skipped: string; readonly expected?: string };
+	| {
+			readonly skipped: string;
+			readonly expected: string;
+			readonly citations: readonly Citation[];
+	  };
 
 /** The rejected findings of the store `text`, or why it is corrupt. */
 const readStore = (text: string, source: string): Read => {
@@ -344,7 +356,11 @@ const readOptions = (text: string, source: string): Read => {
 	if (typeof rows === "string") return malformed(rows);
 	const chosen = lines.flatMap((l) => CHOSEN.exec(l)?.[1] ?? []);
 	if (chosen.length === 0)
-		return { skipped: "has no `chosen:` line", expected: OPTIONS_FORMAT };
+		return {
+			skipped: "has no `chosen:` line",
+			expected: OPTIONS_FORMAT,
+			citations: rows.flatMap((r) => r.at ?? []),
+		};
 	if (chosen.length > 1) return malformed(`${chosen.length} \`chosen:\` lines`);
 	const left = notChosen(rows, chosen[0] ?? "");
 	if (typeof left === "string") return malformed(left);
@@ -386,6 +402,7 @@ export const readSources = (
 ): Sources => {
 	const items: SourceItem[] = [];
 	const corrupt: string[] = [];
+	const undecided: Undecided[] = [];
 	const stores = findFiles(bases, STORE_DIRS, /\.json$/, true);
 	const options = findFiles(bases, [EVIDENCE_DIR], OPTIONS_FILE, false);
 	for (const { shown, why } of [...stores.unreadable, ...options.unreadable]) {
@@ -403,9 +420,10 @@ export const readSources = (
 		else {
 			const why = "corrupt" in read ? read.corrupt : read.skipped;
 			if ("corrupt" in read) corrupt.push(found.shown);
+			else undecided.push({ source: found.shown, citations: read.citations });
 			const expected = read.expected ? `; ${read.expected}` : "";
 			notes.push(`already rejected: ${found.shown} skipped: ${why}${expected}`);
 		}
 	}
-	return { items, corrupt };
+	return { items, corrupt, undecided };
 };

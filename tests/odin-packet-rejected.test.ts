@@ -309,6 +309,9 @@ describe("odin packet: Already rejected from review stores", () => {
 			const env = r.packet();
 			expect(rejected(env).status).toBe("built");
 			expect(rejected(env).entries).toHaveLength(1);
+			expect(sectionText(env)).toContain(
+				`- not available: unreadable or malformed source file(s): ${REVIEWS}/review-a.json`,
+			);
 			expect(
 				env.diagnostics.filter((d) => d.includes(`${REVIEWS}/review-a.json`)),
 			).toHaveLength(1);
@@ -410,10 +413,23 @@ describe("odin packet: Already rejected from review stores", () => {
 	);
 
 	it(
-		"17. zero touched files: none, `no touched files`",
+		"17. no touched files while a rejection exists: not available, saying why, never none",
 		() => {
 			const r = repo({ writeSet: [] });
 			r.put(SRC, store([finding()]));
+			const env = r.packet();
+			expect(rejected(env).status).toBe("not-available");
+			expect(sectionText(env)).toBe(
+				"## 6. Already rejected\n\nnot available: no touched files (the write-set names no single file), so 1 earlier rejection(s) could not be matched\n",
+			);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"17b. no touched files and nothing rejected anywhere: none, `no touched files`",
+		() => {
+			const r = repo({ writeSet: [] });
 			const env = r.packet();
 			expect(rejected(env)).toEqual({ status: "none", entries: [], more: 0 });
 			expect(sectionText(env)).toBe(
@@ -506,12 +522,15 @@ describe("odin packet: Already rejected from mechanism options", () => {
 	);
 
 	it(
-		"11. no `chosen:` line is skipped with a diagnostic",
+		"11. no `chosen:` line: not available, naming the file, with a diagnostic",
 		() => {
 			const r = repo();
 			r.put(OPT, optionsFile([optionRow(1, "lock file", "src/a.ts:5")], []));
 			const env = r.packet();
-			expect(rejected(env).status).toBe("none");
+			expect(rejected(env).status).toBe("not-available");
+			expect(sectionText(env)).toContain(
+				`not available: no \`chosen:\` line yet in ${OPT}`,
+			);
 			expect(
 				env.diagnostics.some(
 					(d) => d.includes(OPT) && d.includes("no `chosen:` line"),
@@ -544,6 +563,53 @@ describe("odin packet: Already rejected from mechanism options", () => {
 			expect(
 				env.diagnostics.some((d) => d.includes(OPT) && d.includes("malformed")),
 			).toBe(true);
+		},
+		TEST_TIMEOUT,
+	);
+
+	const OTHER =
+		".odin/evidence/features/beta/slices/01-s1/mechanism-options-1.md";
+
+	it(
+		"11f. another slice's file with no `chosen:` line counts only when a row names a touched file",
+		() => {
+			const r = repo();
+			r.put(OTHER, optionsFile([optionRow(1, "lock file", "src/z.ts:5")], []));
+			const apart = r.packet();
+			expect(rejected(apart).status).toBe("none");
+			r.put(OTHER, optionsFile([optionRow(1, "lock file", "src/a.ts:5")], []));
+			const env = r.packet();
+			expect(rejected(env).status).toBe("not-available");
+			expect(sectionText(env)).toContain(OTHER);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it.each([
+		["outside its write-set", ["src/a.ts"]],
+		["with no write-set yet", []],
+		["with only a folder in its write-set", ["src/"]],
+	])(
+		"11g. intent mode: the slice's own options not chosen are shown %s",
+		(_, writeSet) => {
+			const r = repo({ writeSet });
+			const file = optionsFile(
+				[
+					optionRow(1, "lock file", "src/caller.ts:5"),
+					optionRow(2, "queue", "src/a.ts:7"),
+				],
+				["chosen: OPTION 2"],
+			);
+			r.put(OPT, file);
+			r.put(OTHER, file);
+			const env = r.packet(r.dir, "--mode", "intent", "--slice-file", SLICE);
+			expect(rejected(env).entries).toEqual([
+				expect.objectContaining({
+					kind: "option",
+					path: "src/caller.ts",
+					source: OPT,
+				}),
+			]);
 		},
 		TEST_TIMEOUT,
 	);
@@ -592,6 +658,9 @@ describe("odin packet: Already rejected from mechanism options", () => {
 			r.put(OPT, text);
 			const env = r.packet();
 			expect(rejected(env).status).toBe("not-available");
+			expect(sectionText(env)).toContain(
+				`not available: unreadable or malformed source file(s): ${OPT}`,
+			);
 			const said = env.diagnostics.filter((d) => d.includes(OPT));
 			expect(said).toHaveLength(1);
 			expect(said[0]).toContain("malformed");
