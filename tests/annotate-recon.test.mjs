@@ -3,7 +3,7 @@
 // asks an agent to estimate counts. Every case it cannot count (no repository, git
 // failing) is a distinct diagnostic and a non-zero exit, never an empty answer.
 
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { initRepo } from "./helpers/git-fixtures.mjs";
@@ -214,6 +214,71 @@ describe("recon: files git lists but the working tree does not hold", () => {
 			expect(block(res.stdout, "folders")).toEqual([
 				"./\ttotal=2\tdirect=1",
 				"src/\ttotal=1\tdirect=1",
+			]);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("recon: a target with no files says why", () => {
+	it(
+		"an ignored target is broken, never an empty count",
+		() => {
+			const dir = repoWith({ ".gitignore": "dist/\n" });
+			put(dir, "dist/a.js");
+			const res = recon(dir, "dist");
+			expect(res.status).toBe(1);
+			expect(res.stderr).toBe(
+				"recon: broken: target is ignored by git: dist\n",
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a symlinked target is broken, because git does not follow links",
+		() => {
+			const dir = repoWith({ "src/a.ts": "x\n" });
+			symlinkSync(
+				join(dir, "src"),
+				join(dir, "link"),
+				process.platform === "win32" ? "junction" : "dir",
+			);
+			const res = recon(dir, "link");
+			expect(res.status).toBe(1);
+			expect(res.stderr).toBe(
+				"recon: broken: target is a symlink: link; run recon on the folder it points to\n",
+			);
+		},
+		TIMEOUT,
+	);
+
+	it.skipIf(process.platform === "linux")(
+		"a target whose case differs from what git tracks is broken and names git's spelling",
+		() => {
+			const dir = repoWith({ "src/a.ts": "x\n" });
+			renameSync(join(dir, "src"), join(dir, "tmp"));
+			renameSync(join(dir, "tmp"), join(dir, "SRC"));
+			const res = recon(dir, "SRC");
+			expect(res.status).toBe(1);
+			expect(res.stderr).toBe(
+				"recon: broken: target case does not match git: SRC, git tracks src\n",
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"an empty folder is an exact 0 with a note, not broken",
+		() => {
+			const dir = repoWith({ "src/a.ts": "x\n" });
+			mkdirSync(join(dir, "empty"));
+			const res = recon(dir, "empty");
+			expect(res.stderr).toBe("");
+			expect(res.status).toBe(0);
+			expect(header(res.stdout, "files")).toBe("0");
+			expect(headers(res.stdout, "note")).toEqual([
+				"no files git sees under the target",
 			]);
 		},
 		TIMEOUT,

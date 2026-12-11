@@ -30,8 +30,8 @@
 // are never estimated. Exit 2 on a usage error.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
 import { realArg, useRealCwd } from "../../_shared/real-path.mjs";
 import { configKind, readManifest, workspaceRows } from "./recon-manifests.mjs";
 
@@ -47,7 +47,7 @@ const firstLine = (text) =>
 		.split("\n")[0] ?? "";
 
 /** Runs git in `cwd`; `{ ok, stdout }` or `{ ok: false, reason }`. */
-const runGit = (args, cwd) => {
+const runGit = (args, cwd, extraEnv = {}) => {
 	const res = spawnSync("git", args, {
 		cwd,
 		encoding: "utf-8",
@@ -58,6 +58,7 @@ const runGit = (args, cwd) => {
 			LC_ALL: "C",
 			GIT_OPTIONAL_LOCKS: "0",
 			GIT_LITERAL_PATHSPECS: "1",
+			...extraEnv,
 		},
 	});
 	if (res.error?.code === "ENOENT")
@@ -66,6 +67,7 @@ const runGit = (args, cwd) => {
 	if (res.status !== 0)
 		return {
 			ok: false,
+			status: res.status,
 			reason: firstLine(res.stderr) || `git exited ${res.status}`,
 		};
 	return { ok: true, stdout: res.stdout };
@@ -82,7 +84,19 @@ const rootFailure = (res, targetArg) => {
 };
 
 /** The repository root and the target named from it, or a broken reason. */
+const isSymlink = (path) => {
+	try {
+		return lstatSync(path).isSymbolicLink();
+	} catch {
+		return false;
+	}
+};
+
 const locate = (targetArg) => {
+	if (isSymlink(resolve(targetArg)))
+		return {
+			broken: `target is a symlink: ${targetArg}; run recon on the folder it points to`,
+		};
 	const abs = realArg(targetArg);
 	if (!existsSync(abs)) return { broken: `target not found: ${targetArg}` };
 	if (!statSync(abs).isDirectory())
@@ -275,11 +289,55 @@ const folderRow = (row) =>
 	`${row.dir === "." ? "." : row.dir}/\ttotal=${row.total}\tdirect=${row.direct}`;
 
 /** Everything recon learned about one located target. */
+/** Whether git ignores `rel`: `{ ignored }` or `{ broken }`. check-ignore exits 0
+    when the path is ignored and 1 when it is not. */
+const ignoredByGit = (root, rel) => {
+	// check-ignore takes paths, not pathspecs, and refuses the literal-pathspec switch.
+	const res = runGit(["check-ignore", "-q", "--", rel], root, {
+		GIT_LITERAL_PATHSPECS: "0",
+	});
+	if (res.ok) return { ignored: true };
+	if (res.status === 1) return { ignored: false };
+	return { broken: `git check-ignore failed: ${res.reason}` };
+};
+
+/** How git spells `rel` when only the letter case differs, on case-insensitive file
+    systems (Windows, macOS); undefined when it does not. */
+const gitSpelling = (root, rel) => {
+	if (process.platform !== "win32" && process.platform !== "darwin") return;
+	const res = runGit(["ls-files", "-z", "--cached"], root);
+	if (!res.ok) return;
+	const prefix = `${rel.toLowerCase()}/`;
+	const hit = zList(res.stdout).find((p) => p.toLowerCase().startsWith(prefix));
+	return hit?.slice(0, rel.length);
+};
+
+/** Why a target holds no files: `{ broken }` when the 0 is not the folder's real
+    content (git ignores it, or tracks it under another letter case), else `{ note }`
+    (an empty folder: the 0 is exact). */
+const whyEmpty = (root, rel) => {
+	if (rel === ".") return { note: EMPTY_NOTE };
+	const ignored = ignoredByGit(root, rel);
+	if (ignored.broken) return ignored;
+	if (ignored.ignored) return { broken: `target is ignored by git: ${rel}` };
+	const spelling = gitSpelling(root, rel);
+	if (spelling && spelling !== rel)
+		return {
+			broken: `target case does not match git: ${rel}, git tracks ${spelling}`,
+		};
+	return { note: EMPTY_NOTE };
+};
+
+const EMPTY_NOTE = "no files git sees under the target";
+
 const reconTarget = ({ root, rel }) => {
 	const listed = listFiles(root, rel);
 	if (listed.broken)
 		return { rel, broken: [{ path: "target", reason: listed.broken }] };
-	const notes = [...listed.notes];
+	const empty = listed.files.length === 0 ? whyEmpty(root, rel) : {};
+	if (empty.broken)
+		return { rel, broken: [{ path: "target", reason: empty.broken }] };
+	const notes = [...listed.notes, ...(empty.note ? [empty.note] : [])];
 	const { manifests, broken } = readManifests(root, listed.files);
 	return {
 		rel,
