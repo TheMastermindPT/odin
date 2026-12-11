@@ -394,6 +394,16 @@ const readOne = (
 	}
 };
 
+/** The diagnostic for a source file that was not read. */
+const skippedNote = (
+	shown: string,
+	read: Exclude<Read, { readonly items: readonly Item[] }>,
+): string => {
+	const why = "corrupt" in read ? read.corrupt : read.skipped;
+	const expected = read.expected ? `; ${read.expected}` : "";
+	return `already rejected: ${shown} skipped: ${why}${expected}`;
+};
+
 /** Every rejected item of the stores and options files under `bases` (the feature's
     home first); each corrupt or skipped file adds a diagnostic to `notes`. */
 export const readSources = (
@@ -415,15 +425,13 @@ export const readSources = (
 	];
 	for (const [found, reader] of files) {
 		const read = readOne(found, reader);
-		if ("items" in read)
+		if ("items" in read) {
 			items.push(...read.items.map((item) => ({ ...item, store: found.abs })));
-		else {
-			const why = "corrupt" in read ? read.corrupt : read.skipped;
-			if ("corrupt" in read) corrupt.push(found.shown);
-			else undecided.push({ source: found.shown, citations: read.citations });
-			const expected = read.expected ? `; ${read.expected}` : "";
-			notes.push(`already rejected: ${found.shown} skipped: ${why}${expected}`);
+			continue;
 		}
+		notes.push(skippedNote(found.shown, read));
+		if ("corrupt" in read) corrupt.push(found.shown);
+		else undecided.push({ source: found.shown, citations: read.citations });
 	}
 	return { items, corrupt, undecided };
 };
