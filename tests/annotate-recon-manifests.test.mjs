@@ -553,6 +553,28 @@ describe("recon: what it does not read is named in a note", () => {
 		},
 		TIMEOUT,
 	);
+
+	it(
+		"dynamic pyproject dependencies, while uv and pdm dev dependencies are read",
+		() => {
+			const dir = repoWith({
+				"pyproject.toml":
+					'[project]\nname = "p"\ndynamic = ["version", "dependencies", "optional-dependencies"]\n\n[tool.uv]\ndev-dependencies = ["pytest>=8"]\n\n[tool.pdm.dev-dependencies]\nlint = ["ruff", "-e file:///x/sub#egg=sub"]\n',
+				"other/pyproject.toml":
+					'[project]\nname = "o"\ndynamic = ["version"]\n',
+			});
+			const res = recon(dir, ".");
+			expect(res.stderr).toBe("");
+			expect(headers(res.stdout, "note")).toEqual([
+				"dynamic dependencies not read: dependencies, optional-dependencies in pyproject.toml",
+			]);
+			expect(block(res.stdout, "dependencies")).toEqual([
+				"pyproject.toml\ttool.uv.dev-dependencies\tpytest",
+				"pyproject.toml\ttool.pdm.dev-dependencies.lint\truff, sub",
+			]);
+		},
+		TIMEOUT,
+	);
 });
 
 describe("recon: more manifest shapes", () => {

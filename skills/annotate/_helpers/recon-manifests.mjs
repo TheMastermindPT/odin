@@ -185,7 +185,10 @@ const readCargo = (text) => {
 
 const requirementNames = (value, label) =>
 	stringsAt(value, label).map((spec) => {
-		const name = spec.match(/^\s*([A-Za-z0-9][A-Za-z0-9._-]*)/)?.[1];
+		// `name >= 1`, or pdm's editable `-e file:///path#egg=name`.
+		const name = spec.match(
+			/^\s*(?:-e\s.*#egg=)?([A-Za-z0-9][A-Za-z0-9._-]*)/,
+		)?.[1];
 		if (name) return name;
 		throw new Error(`${label} holds an entry with no package name: ${spec}`);
 	});
@@ -220,6 +223,19 @@ const poetryDependencies = (poetry, into) => {
 	}
 };
 
+/** The older dev-dependency tables of uv (one list) and pdm (named lists). */
+const toolDevDependencies = (uv, pdm, into) => {
+	const name = "tool.uv.dev-dependencies";
+	into[name] = requirementNames(uv["dev-dependencies"], name);
+	requirementGroups(pdm["dev-dependencies"], "tool.pdm.dev-dependencies", into);
+};
+
+/** The dependency lists `project.dynamic` leaves to the build tool to fill in. */
+const dynamicDependencies = (project) =>
+	stringsAt(project.dynamic, "project.dynamic").filter((field) =>
+		["dependencies", "optional-dependencies"].includes(field),
+	);
+
 /** Every pyproject dependency list, each under its own dotted name. */
 const pyprojectDependencies = (doc, project, poetry) => {
 	const dependencies = {
@@ -248,10 +264,13 @@ const readPyproject = (text) => {
 	const tool = tableAt(doc.tool, "tool");
 	const poetry = tableAt(tool.poetry, "tool.poetry");
 	const uv = tableAt(tool.uv, "tool.uv");
+	const dependencies = pyprojectDependencies(doc, project, poetry);
+	toolDevDependencies(uv, tableAt(tool.pdm, "tool.pdm"), dependencies);
 	return {
 		kind: "pyproject",
 		name: stringOf(project.name) ?? stringOf(poetry.name),
-		dependencies: pyprojectDependencies(doc, project, poetry),
+		dependencies,
+		dynamic: dynamicDependencies(project),
 		workspace: tomlWorkspace(
 			tableAt(uv.workspace, "tool.uv.workspace"),
 			"tool.uv.workspace",
@@ -391,14 +410,19 @@ const UNREAD_GLOB = /[{}[\]]|[!?*+@]\(/;
 
 /** One note per thing the manifests declare that recon does not read. */
 export const unreadNotes = (manifests) =>
-	manifests.flatMap((m) =>
-		(m.workspace?.patterns ?? [])
+	manifests.flatMap((m) => {
+		const notes = (m.workspace?.patterns ?? [])
 			.filter((pattern) => UNREAD_GLOB.test(pattern))
 			.map(
 				(pattern) =>
 					`workspace pattern not read: ${pattern} in ${m.path} (braces, brackets and extglobs are not supported)`,
-			),
-	);
+			);
+		if (m.dynamic?.length)
+			notes.push(
+				`dynamic dependencies not read: ${m.dynamic.join(", ")} in ${m.path}`,
+			);
+		return notes;
+	});
 
 const relativeTo = (base, dir) => {
 	if (base === ".") return dir;
