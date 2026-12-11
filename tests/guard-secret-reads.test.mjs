@@ -697,6 +697,72 @@ describe("guard-secret-reads: the deny reason says how to fix it", () => {
 	);
 });
 
+describe("guard-secret-reads: the deny reason for a shell word says how to write code text", () => {
+	const ADVICE =
+		"If the command only writes this text and nothing in it reads that file, use the Write or Edit tool instead. Never split, encode or rebuild the text, or move it into a script, to get past this check. If this is a false alarm, tell the developer.";
+	const reasonFor = (tool, input, options) => {
+		const run = runHook(tool, input, options);
+		expect(decisionOf(run), JSON.stringify(input)).toBe("deny");
+		return reasonOf(run);
+	};
+
+	it(
+		"a word after a directory change: the note, then the advice",
+		() => {
+			for (const [tool, command] of [
+				["Bash", "cd sub && cat .env"],
+				["PowerShell", "Set-Location sub; Get-Content .env"],
+			])
+				expect(reasonFor(tool, { command })).toBe(
+					`odin: .env is a secret file (env file); reading it would put its contents in context (the command changes directory first, so the path cannot be checked against read_allow). ${ADVICE}`,
+				);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"an unlisted word, inside and outside the repository: the usual text, then the advice",
+		() => {
+			for (const tool of ["Bash", "PowerShell"]) {
+				expect(reasonFor(tool, { command: "cat .env" })).toBe(
+					`${insideReason(".env", "env file", ".env")} ${ADVICE}`,
+				);
+				expect(
+					reasonFor(tool, { command: "cat .env" }, { cwd: outside }),
+				).toMatch(
+					/yourself outside this session\. If the command only writes this text/,
+				);
+			}
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"an unlisted quoted word holding a space gets the advice too",
+		() => {
+			put(repo, { "a b/.env": "X=1\n" });
+			expect(reasonFor("Bash", { command: 'cat "a b/.env"' })).toBe(
+				`${insideReason("a b/.env", "env file", "a b/.env")} ${ADVICE}`,
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a Read, Edit or Grep hit keeps its text, with no advice",
+		() => {
+			const inside = insideReason(".env", "env file", ".env");
+			expect(reasonFor("Read", { file_path: ".env" })).toBe(inside);
+			expect(reasonFor("Edit", { file_path: ".env" })).toBe(inside);
+			expect(reasonFor("Grep", { pattern: "A", path: ".env" })).toBe(inside);
+			expect(reasonFor("Grep", { pattern: "A", glob: "*.pem" })).toBe(
+				"odin: this Grep glob (*.pem) targets key or certificate files; searching them would put their contents in context. Search a named file instead, or narrow the glob to non-secret files.",
+			);
+		},
+		TIMEOUT,
+	);
+});
+
 describe("guard-secret-reads: degrade and seams", () => {
 	it(
 		"bad hook input is exit 0 with no decision",

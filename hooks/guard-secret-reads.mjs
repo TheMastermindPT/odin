@@ -111,10 +111,11 @@ const absoluteOf = (cwd, path) =>
 	resolve(cwd, HOME_PREFIX.test(path) ? join(homedir(), path.slice(1)) : path);
 
 /** The hit of `shown` (absolute `abs`) by `named`, else by its real path; null for
-    none. `moved` marks a relative shell word after a directory change. */
-const pathHit = ({ shown, named, abs, moved }) => {
+    none. `moved` marks a relative shell word after a directory change, `shell` any
+    shell word. */
+const pathHit = ({ shown, named, abs, moved, shell = false }) => {
 	const kind = secretPathKind(named) ?? secretPathKind(realPath(abs));
-	return kind === null ? null : { shown, kind, abs, moved };
+	return kind === null ? null : { shown, kind, abs, moved, shell };
 };
 
 /** The hit of one opened file, by its absolute path; null for none. */
@@ -131,6 +132,7 @@ const wordHit = (cwd, { word, moved }) =>
 		named: word,
 		abs: absoluteOf(cwd, word),
 		moved: moved && !isAbsolute(word) && !HOME_PREFIX.test(word),
+		shell: true,
 	});
 
 /** The hit of one quoted shell word holding whitespace: by name first (no disk
@@ -153,7 +155,7 @@ const globHit = (glob) => {
 	return kind === null ? null : { shown: glob, kind, abs: null, moved: false };
 };
 
-/** Every secret a call would read: `{ shown, kind, abs }`, in target order. */
+/** Every secret a call would read (hits, see pathHit), in target order. */
 const hitsOf = (cwd, targets) =>
 	[
 		...targets.files.map((path) => fileHit(cwd, path)),
@@ -250,8 +252,20 @@ const REASON_TEXT = {
 		`odin: ${hit.shown} is a secret file (${hit.kind}) that git does not track; a committed .odin/config.json cannot allow it. If you need it, read it yourself outside this session.`,
 };
 
-const reasonOf = (hit, root, why) =>
-	sanitizeForContext(REASON_TEXT[why](hit, root), REASON_MAX_LEN);
+// A shell word may be text the command only writes (source code, a message), so its deny
+// text says how to write it instead of how to slip it past the guard.
+const SHELL_ADVICE =
+	"If the command only writes this text and nothing in it reads that file, use the Write or Edit tool instead. Never split, encode or rebuild the text, or move it into a script, to get past this check. If this is a false alarm, tell the developer.";
+const ADVISED = new Set(["moved", "unlisted"]);
+
+const reasonOf = (hit, root, why) => {
+	const text = REASON_TEXT[why](hit, root);
+	const advised = hit.shell && ADVISED.has(why);
+	return sanitizeForContext(
+		advised ? `${text} ${SHELL_ADVICE}` : text,
+		REASON_MAX_LEN,
+	);
+};
 
 const isObject = (value) => typeof value === "object" && value !== null;
 
