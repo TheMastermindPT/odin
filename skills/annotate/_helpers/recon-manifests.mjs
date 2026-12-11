@@ -247,19 +247,72 @@ const readPyproject = (text) => {
 
 // --- go.mod -----------------------------------------------------------------
 
-/** The module paths of every `require` line and `require ( ... )` block. */
+const GO_DIRECTIVES = new Set([
+	"module",
+	"go",
+	"toolchain",
+	"godebug",
+	"require",
+	"replace",
+	"exclude",
+	"retract",
+	"tool",
+	"ignore",
+]);
+const CONFLICT_MARKER = /^(?:<{7}|={7}|>{7})(?:\s|$)/;
+const MODULE_PATH = /^[A-Za-z0-9][A-Za-z0-9._~-]*(?:\/[A-Za-z0-9._~-]+)*$/;
+
+const goFail = (n, message) => {
+	throw new Error(`line ${n}: ${message}`);
+};
+
+const isModuleSpec = (path, version, extra) =>
+	MODULE_PATH.test(path) && /^v[0-9]/.test(version) && extra === undefined;
+
+/** The module path of one require spec (`path version`), checked. */
+const requirePath = (spec, n) => {
+	const [path = "", version = "", extra] = spec.split(/\s+/);
+	const bare = unquote(path);
+	if (!isModuleSpec(bare, version, extra))
+		goFail(n, `not a module path and version: ${spec}`);
+	return bare;
+};
+
+/** One line inside a `<directive> ( ... )` block; returns the block, or null at `)`. */
+const goBlockLine = (block, line, n, requires) => {
+	if (line !== ")") {
+		block.count += 1;
+		if (block.directive === "require") requires.push(requirePath(line, n));
+		return block;
+	}
+	if (block.count === 0) goFail(block.start, `empty ${block.directive} block`);
+	return null;
+};
+
+/** One top-level directive line; returns the block it opens, or null. */
+const goDirectiveLine = (line, n, requires) => {
+	const [, directive, rest] = line.match(/^(\S+)\s*(.*)$/);
+	if (!GO_DIRECTIVES.has(directive))
+		goFail(n, `unknown directive ${directive}`);
+	if (rest === "(") return { directive, start: n, count: 0 };
+	if (/^\(\s*\)$/.test(rest)) goFail(n, `empty ${directive} block`);
+	if (directive === "require") requires.push(requirePath(rest, n));
+	return null;
+};
+
+/** The module paths of every `require` line and block, checking each line's syntax. */
 const goRequires = (lines) => {
 	const requires = [];
-	let blockStart = -1;
+	let block = null;
 	lines.forEach((line, i) => {
-		if (blockStart < 0) {
-			if (/^require\s*\($/.test(line)) blockStart = i;
-			else if (/^require\s+\S/.test(line)) requires.push(line.split(/\s+/)[1]);
-		} else if (line === ")") blockStart = -1;
-		else if (line) requires.push(line.split(/\s+/)[0]);
+		const n = i + 1;
+		if (CONFLICT_MARKER.test(line)) goFail(n, "merge conflict marker");
+		if (!line) return;
+		block = block
+			? goBlockLine(block, line, n, requires)
+			: goDirectiveLine(line, n, requires);
 	});
-	if (blockStart >= 0)
-		throw new Error(`unterminated require block from line ${blockStart + 1}`);
+	if (block) goFail(block.start, `unterminated ${block.directive} block`);
 	return requires;
 };
 
@@ -268,9 +321,9 @@ const readGoMod = (text) => {
 		.replace(/\r\n/g, "\n")
 		.split("\n")
 		.map((line) => withoutComment(line, "//"));
+	const requires = goRequires(lines);
 	const module = lines.find((line) => /^module\s+\S/.test(line));
 	if (!module) throw new Error("no module line");
-	const requires = goRequires(lines);
 	return {
 		kind: "go",
 		name: unquote(module.replace(/^module\s+/, "")),

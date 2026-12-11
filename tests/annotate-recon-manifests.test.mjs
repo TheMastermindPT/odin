@@ -371,3 +371,62 @@ describe("recon: every dependency section is its own row", () => {
 		TIMEOUT,
 	);
 });
+
+describe("recon: go.mod", () => {
+	const head = "module example.com/svc\n\n";
+
+	it(
+		"reads requires next to replace and tool blocks",
+		() => {
+			const dir = repoWith({
+				"go.mod": `${head}go 1.22\n\nrequire (\n\tgithub.com/a/b v1.0.0\n\t"golang.org/x/c" v0.1.0 // indirect\n)\n\nreplace (\n\tgithub.com/a/b => ../b\n)\n\ntool example.com/gen\n`,
+			});
+			const res = recon(dir, ".");
+			expect(res.stderr).toBe("");
+			expect(block(res.stdout, "dependencies")).toEqual([
+				"go.mod\trequire\tgithub.com/a/b, golang.org/x/c",
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		[
+			"an empty one-line require block",
+			"require ()\n",
+			"line 3: empty require block",
+		],
+		["an empty require block", "require (\n)\n", "line 3: empty require block"],
+		[
+			"merge conflict markers",
+			"<<<<<<< HEAD\nrequire a.com/x v1.0.0\n=======\nrequire a.com/x v1.1.0\n>>>>>>> other\n",
+			"line 3: merge conflict marker",
+		],
+		[
+			"a require path that is not a module path",
+			"require ../local v1.0.0\n",
+			"line 3: not a module path and version: ../local v1.0.0",
+		],
+		[
+			"a require line with no version",
+			"require (\n\tgithub.com/a/b\n)\n",
+			"line 4: not a module path and version: github.com/a/b",
+		],
+		[
+			"an unknown directive",
+			"requires a.com/x v1.0.0\n",
+			"line 3: unknown directive requires",
+		],
+	])(
+		"%s is broken",
+		(_, tail, reason) => {
+			const dir = repoWith({ "go.mod": `${head}${tail}` });
+			const res = recon(dir, ".");
+			expect(res.status).toBe(1);
+			expect(block(res.stdout, "diagnostics")).toEqual([
+				`broken\tgo.mod\t${reason}`,
+			]);
+		},
+		TIMEOUT,
+	);
+});
