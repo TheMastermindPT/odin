@@ -242,7 +242,7 @@ describe("recon: pnpm-workspace.yaml packages lists", () => {
 
 	it.each([
 		["a block list with no items", "packages:\nonlyBuiltDependencies: []\n"],
-		["an empty flow list", "packages: []\n"],
+		["a flow list of empty items", "packages: ['']\n"],
 		["a key at the end of the file", "packages:\n"],
 	])(
 		"%s is broken, never an empty workspace",
@@ -252,6 +252,45 @@ describe("recon: pnpm-workspace.yaml packages lists", () => {
 			expect(res.status).toBe(1);
 			expect(block(res.stdout, "diagnostics")).toEqual([
 				"broken\tpnpm-workspace.yaml\tpackages: has no entries",
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		["at the end of the file", "packages: []\n"],
+		[
+			"with a comment, before another key",
+			"packages: [ ] # none yet\n\n# more\nonlyBuiltDependencies:\n  - esbuild\n",
+		],
+	])(
+		"an explicit empty flow list %s is a workspace with no members",
+		(_, text) => {
+			const dir = repoWith({
+				"pnpm-workspace.yaml": text,
+				"packages/a/package.json": pkg({ name: "a" }),
+			});
+			const res = recon(dir, ".");
+			expect(res.stderr).toBe("");
+			expect(res.status).toBe(0);
+			expect(block(res.stdout, "manifests")).toContain(
+				"pnpm-workspace.yaml\tkind=pnpm-workspace",
+			);
+			expect(block(res.stdout, "workspaces")).toEqual([]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"list items under an empty flow list are broken, never dropped",
+		() => {
+			const dir = repoWith({
+				"pnpm-workspace.yaml": "packages: []\n  - packages/*\n",
+			});
+			const res = recon(dir, ".");
+			expect(res.status).toBe(1);
+			expect(block(res.stdout, "diagnostics")).toEqual([
+				"broken\tpnpm-workspace.yaml\tpackages: is not a list",
 			]);
 		},
 		TIMEOUT,

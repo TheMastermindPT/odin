@@ -95,6 +95,13 @@ const blockList = (lines) => {
 	return items;
 };
 
+/** A `packages:` with no entries is broken, unless it is an explicit `[]` with no list
+    items in the lines `below` it. */
+const checkEmptyList = (rest, below) => {
+	if (!/^\[\s*\]$/.test(rest)) throw new Error("packages: has no entries");
+	if (blockList(below).length > 0) throw new Error("packages: is not a list");
+};
+
 const PACKAGES_KEY = /^(["']?)packages\1\s*:/;
 
 const readPnpmWorkspace = (text) => {
@@ -103,8 +110,9 @@ const readPnpmWorkspace = (text) => {
 	const base = { kind: "pnpm-workspace", dependencies: {} };
 	if (at < 0) return base;
 	const rest = withoutComment(lines[at].replace(PACKAGES_KEY, ""), " #");
-	const patterns = rest ? flowList(rest) : blockList(lines.slice(at + 1));
-	if (patterns.length === 0) throw new Error("packages: has no entries");
+	const below = lines.slice(at + 1);
+	const patterns = rest ? flowList(rest) : blockList(below);
+	if (patterns.length === 0) checkEmptyList(rest, below);
 	return { ...base, workspace: { patterns, memberKind: "npm" } };
 };
 
