@@ -3,20 +3,23 @@
 //   - every test path the slice's `Test Contract: <id>` names (test-contract.mjs reads
 //     them), except a pin's: a pin's file must already pass and is not the slice's to
 //     change;
-//   - every path in backticks inside a write-set section (a heading titled `Write set`,
-//     `Write-set`, `Files`, `Changes Required`, `Affected paths`, `Affected source/test
-//     paths`, `Affected files` or `Allowed paths`), or on a list item labelled that way
-//     (`- **Write set**: \`src/a.ts\`, \`src/b.ts\``); a `\` in a path is read as `/`.
+//   - every path in backticks inside every write-set section (a heading of HEADINGS), or
+//     on a list item labelled that way (`- **Write set**: \`src/a.ts\`, \`src/b.ts\``); a
+//     `\` in a path is read as `/`. In a section's prose, off its lists and tables, a
+//     token with no folder counts only when it looks like a file (a known extension, a
+//     dotfile, a glob): `config.load` is code. The write-set bounds what a slice may
+//     change, so a doubtful token counts, and one left out is reported.
 // An entry ending in `/` allows that folder; one holding `*` is a glob (`**` crosses
 // folders); a bare name or a plugin-relative path allows any path that ends with it.
 
 import { splitFrontmatter } from "../skills/_shared/frontmatter.mjs";
+import { CITE_EXT, extOf, isMedia } from "../skills/_shared/source-vocab.mjs";
 import {
 	type ContractBehavior,
 	parseTestContract,
 } from "../skills/_shared/test-contract.mjs";
 import { gitProblem, nulFields, runGit } from "./git.ts";
-import { dropSections, findSection } from "./markdown.ts";
+import { dropSections, findSections, headingTitles } from "./markdown.ts";
 import type {
 	AbsPath,
 	Markdown,
@@ -30,7 +33,25 @@ import type {
 // the design's Next Slice "affected source/test paths", and the older names.
 const WRITE_SET_NAME =
 	"write[- ]?set|files|changes required|affected(?: (?:source|test)(?:/test| and test)?)? (?:paths|files)|allowed (?:paths|files|writes)";
-const WRITE_SET_TITLE = new RegExp(`^(?:${WRITE_SET_NAME})\\b`, "i");
+// `Paths` and its kin are everyday words, so they must be the whole title.
+const WRITE_SET_TITLE = new RegExp(
+	`^(?:(?:${WRITE_SET_NAME})\\b|(?:(?:changed )?paths|changed files)\\s*(?:$|[:(]))`,
+	"i",
+);
+const HEADINGS = [
+	"Write set",
+	"Files",
+	"Paths",
+	"Changed paths",
+	"Changed files",
+	"Changes Required",
+	"Affected paths",
+	"Affected files",
+	"Affected source/test paths",
+	"Allowed paths",
+	"Allowed files",
+	"Allowed writes",
+];
 const LABEL_LINE = new RegExp(
 	`^\\s*[-*]\\s+(?:\\*\\*)?(?:${WRITE_SET_NAME})(?:\\*\\*)?\\s*:(?:\\*\\*)?(.*)$`,
 	"i",
@@ -48,6 +69,40 @@ const ticked = (text: Markdown): string[] =>
 		const token = m[1]?.replaceAll("\\", "/");
 		return token !== undefined && isPathToken(token) ? [token] : [];
 	});
+
+// The file extensions a slice names besides CITE_EXT's: no word that is also a common
+// method or property (`log`, `map`, `env`).
+const MORE_FILE_EXT = new Set(
+	"mdx txt html htm xml svg vue svelte astro less sass jsonc json5 ini cfg conf csv sh bash ps1 cmd bat c h cc cpp hpp ex exs dart lua graphql proto prisma tf gradle lock ipynb snap patch c4".split(
+		" ",
+	),
+);
+// A call on a web handler's argument, though `json` is a file extension.
+const HANDLER_CALL = /^(?:req|res)\.json$/;
+
+/** True for a token in prose that is a path and not a dotted name in code. */
+const isFileToken = (token: string): boolean => {
+	if (/^\.|[/*]/.test(token)) return true;
+	if (HANDLER_CALL.test(token)) return false;
+	const ext = extOf(token);
+	return CITE_EXT.has(ext) || MORE_FILE_EXT.has(ext) || isMedia(token);
+};
+
+const LISTED = /^\s*(?:[-*+]\s|\d+[.)]\s|\|)/;
+
+/** The path tokens of a write-set section's `lines`, each with whether it counts. */
+const sectionTokens = (lines: readonly string[]) => {
+	let listed = false;
+	return lines.flatMap((line) => {
+		if (LISTED.test(line)) listed = true;
+		// An indented or blank line keeps the list open.
+		else if (/^\S/.test(line)) listed = false;
+		return ticked(line).map((token) => ({
+			token,
+			counts: listed || isFileToken(token),
+		}));
+	});
+};
 
 /** The contract's non-pin test paths, or [] (and why) when it has no such section. */
 export const contractOf = (
@@ -75,20 +130,58 @@ export const normativeOf = (text: Markdown): Markdown =>
 		/^(?:developer context|tdd evidence)\b/i.test(t),
 	);
 
+const sortedUnique = (paths: readonly string[]): string[] =>
+	[...new Set(paths)].sort();
+
+/** The write-set the slice's normative text lists, and the tokens of its write-set
+    prose left out as code; both sorted and unique. */
+export const listedWriteSet = (
+	normative: Markdown,
+): { readonly paths: string[]; readonly ignored: string[] } => {
+	const tokens = findSections(normative, (t) =>
+		WRITE_SET_TITLE.test(t),
+	).flatMap((section) => sectionTokens(section.lines.slice(1)));
+	const labelled = normative
+		.split("\n")
+		.flatMap((line) => ticked(LABEL_LINE.exec(line)?.[1] ?? ""));
+	const paths = sortedUnique([
+		...tokens.filter((t) => t.counts).map((t) => t.token),
+		...labelled,
+	]);
+	const left = tokens.filter((t) => !t.counts).map((t) => t.token);
+	return {
+		paths,
+		ignored: sortedUnique(left).filter((t) => !paths.includes(t)),
+	};
+};
+
 /** The declared write-set of a slice's normative text, sorted and unique. */
 export const declaredWriteSet = (
 	normative: Markdown,
 	behaviors: readonly ContractBehavior[],
-): string[] => {
-	const fromContract = behaviors
-		.filter((b) => !b.pin)
-		.flatMap((b) => b.tests.map((t) => t.path));
-	const section = findSection(normative, (t) => WRITE_SET_TITLE.test(t));
-	const fromSection = ticked((section?.lines ?? []).slice(1).join("\n"));
-	const fromLabels = normative
-		.split("\n")
-		.flatMap((line) => ticked(LABEL_LINE.exec(line)?.[1] ?? ""));
-	return [...new Set([...fromContract, ...fromSection, ...fromLabels])].sort();
+): string[] =>
+	sortedUnique([
+		...behaviors
+			.filter((b) => !b.pin)
+			.flatMap((b) => b.tests.map((t) => t.path)),
+		...listedWriteSet(normative).paths,
+	]);
+
+const ticks = (names: readonly string[]): string =>
+	names.map((name) => `\`${name}\``).join(", ");
+
+/** The headings that open a write-set, and those the slice has. */
+export const headingsHint = (normative: Markdown): string =>
+	`accepted headings: ${ticks(HEADINGS)}; headings in the slice: ${ticks(headingTitles(normative)) || "none"}`;
+
+/** The diagnostic for prose tokens left out of the write-set, or none. */
+export const ignoredNotes = (normative: Markdown): string[] => {
+	const { ignored } = listedWriteSet(normative);
+	return ignored.length
+		? [
+				`write-set: not read as a file, since it is in prose: ${ticks(ignored)} (a file belongs on a list item)`,
+			]
+		: [];
 };
 
 const globRegExp = (glob: RepoPath): RegExp => {

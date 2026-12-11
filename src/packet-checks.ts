@@ -37,10 +37,27 @@ import {
 	standingDecisions,
 } from "./packet-rules.ts";
 import type { Notes } from "./packet-types.ts";
-import { isFeatureOwn, outsideWriteSet } from "./packet-writeset.ts";
+import {
+	headingsHint,
+	ignoredNotes,
+	isFeatureOwn,
+	listedWriteSet,
+	outsideWriteSet,
+} from "./packet-writeset.ts";
 
 const NO_WRITE_SET =
 	"the slice declares no write-set (no Test Contract test paths, no `Write set` list)";
+
+/** The diagnostics on how the write-set was read: no file listed (the headings it accepts
+    and those the slice has), and the prose tokens left out of it. */
+const writeSetNotes = ({ normative, writeSet }: PacketModel): string[] => {
+	const ignored = ignoredNotes(normative);
+	if (listedWriteSet(normative).paths.length) return ignored;
+	const why = writeSet.length
+		? "the slice lists no file under a write-set heading: only its Test Contract paths count"
+		: NO_WRITE_SET;
+	return [`${why}; ${headingsHint(normative)}`, ...ignored];
+};
 
 /** The candidate's changed files outside the write-set, or null outside candidate mode. */
 const outOfScope = (model: PacketModel): string[] | null => {
@@ -95,7 +112,7 @@ const ruleLines = (
 /** Section 4: guardrails. */
 export const guardrailsSection = (model: PacketModel, notes: Notes) => {
 	const { root } = model.located;
-	if (!model.writeSet.length) notes.push(NO_WRITE_SET);
+	notes.push(...writeSetNotes(model));
 	const outside = outOfScope(model);
 	const decisions = standingDecisions(root);
 	const ruled = model.changed

@@ -83,21 +83,28 @@ export const sectionsOf = (text: Markdown, level = 2): Section[] => {
 	return sections;
 };
 
+/** Every section (at any level) whose title `matches`, each with its sub-sections: one
+    nested in another is also listed on its own. */
+export const findSections = (
+	text: Markdown,
+	matches: (title: string) => boolean,
+): Section[] => {
+	const lines = readLines(text);
+	return lines.flatMap(({ heading }, start) => {
+		if (!heading || !matches(heading.title)) return [];
+		const after = lines
+			.slice(start + 1)
+			.findIndex((l) => closes(l, heading.level));
+		const end = after === -1 ? lines.length : start + 1 + after;
+		return [{ ...heading, lines: lines.slice(start, end).map((l) => l.text) }];
+	});
+};
+
 /** The first section (at any level) whose title `matches`, with its sub-sections. */
 export const findSection = (
 	text: Markdown,
 	matches: (title: string) => boolean,
-): Section | undefined => {
-	const lines = readLines(text);
-	const start = lines.findIndex((l) => l.heading && matches(l.heading.title));
-	const heading = lines[start]?.heading;
-	if (!heading) return undefined;
-	const after = lines
-		.slice(start + 1)
-		.findIndex((l) => closes(l, heading.level));
-	const end = after === -1 ? lines.length : start + 1 + after;
-	return { ...heading, lines: lines.slice(start, end).map((l) => l.text) };
-};
+): Section | undefined => findSections(text, matches)[0];
 
 /** The level of the section being dropped after `line`: 0 while keeping. */
 const dropLevel = (

@@ -833,6 +833,31 @@ describe("odin packet review fixes", () => {
 	);
 
 	it(
+		"says when the slice has no write-set section, and which prose tokens it left out",
+		() => {
+			const r = repo();
+			const read = (text: string) => {
+				r.put(SLICE, SLICE_TEXT.replace("## Write set", text));
+				return r.packet("--mode", "build", "--slice-file", SLICE).env;
+			};
+			expect(read("## Touched").diagnostics).toContainEqual(
+				expect.stringMatching(
+					/^the slice lists no file under a write-set heading: only its Test Contract paths count; accepted headings: .*headings in the slice: .*`Touched`/,
+				),
+			);
+			const prose = read("## Write set\n\nIt calls `config.load`.");
+			expect(prose.data.sections.guardrails?.write_set).toEqual([
+				"src/cart.ts",
+				"tests/cart.test.ts",
+			]);
+			expect(prose.diagnostics).toContain(
+				"write-set: not read as a file, since it is in prose: `config.load` (a file belongs on a list item)",
+			);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
 		"shows a fix round's Test Contract from Developer Context in section 2",
 		() => {
 			const r = repo();

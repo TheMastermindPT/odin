@@ -43,6 +43,8 @@ import type { Markdown, Notes, RepoPath, Rev } from "./packet-types.ts";
 import {
 	contractOf,
 	declaredWriteSet,
+	headingsHint,
+	ignoredNotes,
 	isConcrete,
 	normativeOf,
 } from "./packet-writeset.ts";
@@ -153,16 +155,19 @@ const seamQuote = (root: string, base: Rev, path: RepoPath, notes: Notes) => {
 const seamPart = (
 	root: string,
 	base: Rev | null,
-	sources: readonly RepoPath[],
+	slice: { readonly sources: readonly RepoPath[]; readonly text: Markdown },
 	notes: Notes,
 ): string => {
+	const { sources } = slice;
 	if (base === null) {
 		notes.push("no base revision: the seam is not quoted");
 		return notAvailable("no base revision (a repository with no commit)");
 	}
 	const head = `At the base revision ${code(base)}:`;
 	if (!sources.length) {
-		notes.push("the write-set names no source file: no seam quoted");
+		notes.push(
+			`the write-set names no source file: no seam quoted; ${headingsHint(slice.text)}`,
+		);
 		return `${head}\n\n- ${notAvailable("the write-set names no source file")}`;
 	}
 	return [head, ...sources.map((p) => seamQuote(root, base, p, notes))].join(
@@ -198,11 +203,12 @@ export const scoutPacket = (
 		normative,
 		contractOf(located.slice.text, sliceId).behaviors,
 	).filter((p) => isConcrete(p) && !isTest(p));
+	notes.push(...ignoredNotes(normative));
 	const parts = [
 		["1. Problem", problemPart(located, notes)],
 		["2. Behaviours", behavioursPart(normative, sliceId, notes)],
 		["3. Guardrails", guardrailsPart(located, notes)],
-		["4. Seam", seamPart(root, base, sources, notes)],
+		["4. Seam", seamPart(root, base, { sources, text: normative }, notes)],
 		["5. This request", requestPart(options)],
 	];
 	const head = `# Scout packet: ${located.feature} / ${sliceId}`;
