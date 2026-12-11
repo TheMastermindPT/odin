@@ -766,6 +766,29 @@ describe("odin packet review fixes", () => {
 	);
 
 	it(
+		"a decision range in the slice cites every decision between its ends",
+		() => {
+			const intent = INTENT.replace(
+				"- **D2**: SECRET-UNCITED-DECISION.",
+				"- **D2**: the MIDDLE-MARK.\n- **D3**: the END-MARK.\n- **D4**: the PAST-MARK.",
+			);
+			const r = repo({ intent });
+			const read = (cite: string) => {
+				r.put(SLICE, SLICE_TEXT.replace("Follows D1.", `Follows ${cite}.`));
+				return r.packet("--mode", "intent", "--slice-file", SLICE).env;
+			};
+			const excerpt = sectionText(read("D1 to D3").data.rendered, 3);
+			expect(excerpt).toContain("MIDDLE-MARK");
+			expect(excerpt).toContain("END-MARK");
+			expect(excerpt).not.toContain("PAST-MARK");
+			expect(read("D1 to D900").diagnostics).toContain(
+				"decision range not expanded (descending or over 100 ids): D1 to D900",
+			);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
 		"keeps ID-less decisions and a `Cross-slice` section; drops uncited IDs and the slice list",
 		() => {
 			const intent = INTENT.replace(
