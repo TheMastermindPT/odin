@@ -3,9 +3,10 @@
 // asks an agent to estimate counts. Every case it cannot count (no repository, git
 // failing) is a distinct diagnostic and a non-zero exit, never an empty answer.
 
-import { rmSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { initRepo } from "./helpers/git-fixtures.mjs";
 import {
 	block,
 	cleanRecon,
@@ -182,6 +183,37 @@ describe("recon: files git lists but the working tree does not hold", () => {
 			expect(folders.filter((row) => row.startsWith("b/"))).toEqual([]);
 			expect(block(res.stdout, "manifests")).toEqual([
 				"a/package.json\tkind=npm\tname=a",
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"counts neither a submodule nor a nested repository as a file, and names both",
+		() => {
+			const dir = repoWith({ "src/a.ts": "x\n" });
+			const head = git(dir, "rev-parse", "HEAD");
+			mkdirSync(join(dir, "libs", "sub"), { recursive: true });
+			git(
+				dir,
+				"update-index",
+				"--add",
+				"--cacheinfo",
+				`160000,${head},libs/sub`,
+			);
+			git(dir, "commit", "-q", "-m", "gitlink");
+			initRepo(join(dir, "tools", "nested"));
+			const res = recon(dir, ".");
+			expect(res.stderr).toBe("");
+			expect(res.status).toBe(0);
+			expect(header(res.stdout, "files")).toBe("2");
+			expect(headers(res.stdout, "note")).toEqual([
+				"submodules not counted: libs/sub",
+				"nested repositories not counted: tools/nested",
+			]);
+			expect(block(res.stdout, "folders")).toEqual([
+				"./\ttotal=2\tdirect=1",
+				"src/\ttotal=1\tdirect=1",
 			]);
 		},
 		TIMEOUT,

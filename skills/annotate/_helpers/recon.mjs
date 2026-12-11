@@ -121,24 +121,56 @@ const listFiles = (root, rel) => {
 			"--exclude-standard",
 		],
 		deleted: ["ls-files", "-z", "--deleted"],
+		staged: ["ls-files", "-z", "--stage"],
 	});
 	if (lists.broken) return lists;
+	const sorted = sortEntries(lists);
+	const files = [...sorted.seen.keys()].sort();
+	const untracked = [...sorted.seen.values()].filter((t) => t === "?").length;
+	return { files, untracked, notes: leftOutNotes(sorted) };
+};
+
+/** Splits the tagged entries into files, sparse (S) entries, submodules (gitlinks,
+    mode 160000) and nested repositories (untracked folders git lists with a `/`). */
+const sortEntries = (lists) => {
 	const deleted = new Set(lists.deleted);
-	const seen = new Map();
-	let sparse = 0;
+	const gitlinks = new Set(
+		lists.staged
+			.filter((line) => line.startsWith("160000 "))
+			.map((line) => line.slice(line.indexOf("\t") + 1)),
+	);
+	const sorted = { seen: new Map(), sparse: 0, submodules: [], nested: [] };
 	for (const entry of lists.tagged) {
 		const [tag, path] = [entry[0], entry.slice(2)];
-		if (tag === "S") sparse += 1;
-		else if (!deleted.has(path)) seen.set(path, tag);
+		if (tag === "S") sorted.sparse += 1;
+		else if (gitlinks.has(path)) sorted.submodules.push(path);
+		else if (path.endsWith("/")) sorted.nested.push(path.slice(0, -1));
+		else if (!deleted.has(path)) sorted.seen.set(path, tag);
 	}
+	return sorted;
+};
+
+const NAMED_CAP = 20;
+
+const nameList = (paths) => {
+	const named = [...new Set(paths)].sort();
+	const more = named.length - NAMED_CAP;
+	const shown = named.slice(0, NAMED_CAP).join(", ");
+	return more > 0 ? `${shown} and ${more} more` : shown;
+};
+
+/** The notes on what the counts leave out. */
+const leftOutNotes = ({ sparse, submodules, nested }) => {
 	const notes = [];
 	if (sparse)
 		notes.push(
 			`sparse checkout: ${plural(sparse, "file")} outside the checkout ${sparse === 1 ? "is" : "are"} not counted`,
 		);
-	const files = [...seen.keys()].sort();
-	const untracked = [...seen.values()].filter((tag) => tag === "?").length;
-	return { files, untracked, notes };
+	if (submodules.length)
+		notes.push(`submodules not counted: ${nameList(submodules)}`);
+	if (nested.length)
+		notes.push(`nested repositories not counted: ${nameList(nested)}`);
+	return notes;
 };
 
 const parentOf = (path) => {
