@@ -77,15 +77,17 @@ const flowList = (rest) => {
 	return m[1].split(",").map(unquote).filter(Boolean);
 };
 
+/** The `- item` lines after `packages:`, indented or at column zero (both are valid
+    YAML); the list ends at the next key at column zero. */
 const blockList = (lines) => {
 	const items = [];
 	for (const line of lines) {
 		const text = withoutComment(line, " #");
 		if (!text || text.startsWith("#")) continue;
-		if (/^\S/.test(line)) break;
-		const item = text.match(/^-\s*(.+)$/);
-		if (!item) throw new Error("packages: is not a list");
-		items.push(unquote(item[1]));
+		const item = text.match(/^-\s+(.+)$/);
+		if (item) items.push(unquote(item[1]));
+		else if (/^\S/.test(line)) break;
+		else throw new Error("packages: is not a list");
 	}
 	return items;
 };
@@ -97,6 +99,7 @@ const readPnpmWorkspace = (text) => {
 	if (at < 0) return base;
 	const rest = withoutComment(lines[at].replace(/^packages\s*:/, ""), " #");
 	const patterns = rest ? flowList(rest) : blockList(lines.slice(at + 1));
+	if (patterns.length === 0) throw new Error("packages: has no entries");
 	return { ...base, workspace: { patterns, memberKind: "npm" } };
 };
 

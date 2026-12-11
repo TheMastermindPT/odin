@@ -215,3 +215,42 @@ describe("recon: manifest facts", () => {
 		TIMEOUT,
 	);
 });
+
+describe("recon: pnpm-workspace.yaml packages lists", () => {
+	it(
+		"reads list items written at column zero",
+		() => {
+			const dir = repoWith({
+				"pnpm-workspace.yaml":
+					"packages:\n- 'packages/*'\n# a comment\n- apps/*\nonlyBuiltDependencies:\n  - esbuild\n",
+				"packages/core/package.json": pkg({ name: "core" }),
+				"apps/web/package.json": pkg({ name: "web" }),
+			});
+			const res = recon(dir, ".");
+			expect(res.stderr).toBe("");
+			expect(res.status).toBe(0);
+			expect(block(res.stdout, "workspaces")).toEqual([
+				"apps/web\tname=web\tvia=pnpm-workspace.yaml",
+				"packages/core\tname=core\tvia=pnpm-workspace.yaml",
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		["a block list with no items", "packages:\nonlyBuiltDependencies: []\n"],
+		["an empty flow list", "packages: []\n"],
+		["a key at the end of the file", "packages:\n"],
+	])(
+		"%s is broken, never an empty workspace",
+		(_, text) => {
+			const dir = repoWith({ "pnpm-workspace.yaml": text });
+			const res = recon(dir, ".");
+			expect(res.status).toBe(1);
+			expect(block(res.stdout, "diagnostics")).toEqual([
+				"broken\tpnpm-workspace.yaml\tpackages: has no entries",
+			]);
+		},
+		TIMEOUT,
+	);
+});
