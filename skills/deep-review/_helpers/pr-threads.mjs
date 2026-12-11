@@ -8,21 +8,34 @@
 //   - Bad CLI args: exit 2; stderr `pr-threads: broken: <detail>` (or JSON error
 //     when `--json` is passed).
 //   - Working directory missing: exit 1; status "broken" (never "gh not installed").
-//   - `gh` absent (ENOENT): exit 0; status "unavailable", reason "gh not installed"
-//     (never emits an empty thread list or 0 open threads).
+//   - `gh` absent (ENOENT and the configured or PATH-located binary does not
+//     exist): exit 0; status "unavailable", reason "gh not installed" (never
+//     emits an empty thread list or 0 open threads).
+//   - `gh` exists where spawn looks but cannot start (e.g. a missing shebang
+//     interpreter or a bad .exe): exit 1; status "broken", reason
+//     "gh could not start: <path> (...)". Only a gh.cmd-style script found
+//     (Windows): broken, "gh found at <path> but cannot run without a shell".
+//     A candidate whose metadata cannot be read (e.g. EACCES) keeps the spawn
+//     failure broken: "<spawn error> (could not check <path>: <code>)".
 //   - `gh` non-zero exit, auth error, GraphQL or JSON parse failure, output
 //     past the read buffer (ENOBUFS), a requested connection without a `nodes`
-//     array or boolean `pageInfo.hasNextPage` on any page, a review thread
-//     whose nested `comments` connection is malformed, or a review thread with
-//     more than 100 comments (nested comments are not paged): exit 1;
+//     array or boolean `pageInfo.hasNextPage` on any page, a non-object entry
+//     in any `nodes` array (an empty array is valid), a review thread whose
+//     `isResolved` is not a boolean, an unresolved review
+//     thread whose nested `comments` connection is malformed, or an unresolved
+//     review thread with more than 100 comments (nested comments are not
+//     paged; resolved threads are only counted, so their comments are not
+//     checked): exit 1;
 //     status "broken" with a reason (never emits an empty or cut-off list).
-//   - Success: exit 0; status "ok" with sanitized untrusted items and counts.
+//   - Success: exit 0; status "ok" with untrusted items and counts. Bodies are
+//     kept whole: a suggestion block stays verbatim and sets hasSuggestion.
 //
-// Importable: classifyAuthor, sanitizeUntrustedBody, parsePrPayload,
+// Importable: classifyAuthor, hasSuggestionFence, parsePrPayload,
 // fetchPrThreads, parseArgs, runCli.
 
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
+import { delimiter, extname, resolve } from "node:path";
 import { isMain } from "../../_shared/is-main.mjs";
 
 const CALL_TIMEOUT_MS = 30_000;
@@ -32,8 +45,6 @@ const MAX_BUFFER_MIB = 128;
 const MAX_PAGES = 50;
 const PR_NUMBER_RE = /^[1-9]\d*$/;
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-const SUGGESTION_OMITTED =
-	"[suggestion block omitted: untrusted data; verify at HEAD and fix red-first]";
 
 const GRAPHQL_QUERY = `
 query(
@@ -151,100 +162,25 @@ export function classifyAuthor(author) {
 	};
 }
 
-const SUGGESTION_OPEN_RE = /^[ \t]*(`{3,}|~{3,})[ \t]*suggestion(?:\b|\s*$)/i;
-// A backtick fence's info string may not contain a backtick (GFM). Openers are
-// matched at any indentation: inside a list item a fence sits 4+ columns in.
-const FENCE_OPEN_RE = /^[ \t]*(`{3,}(?!.*`)|~{3,})/;
-// GFM: once the opener's indentation is removed, a closing fence has at most
-// three spaces of indentation, at least the opener's length of the same
-// character, and nothing after it but blanks.
-const FENCE_CLOSE_RE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
-const TAB_STOP = 4;
+// Generous on purpose: any backtick or tilde fence run followed by the word
+// `suggestion`, at any indentation or position. A false "has suggestion" only
+// asks the triage to look closer; a missed one would hide a patch. Exactly
+// three fence characters match every longer run too (its last three), and
+// keep the scan linear: an open-ended run would be retried from every start.
+const SUGGESTION_FENCE_RE = /(?:`{3}|~{3})[ \t]*suggestion/i;
 
-/** Leading indentation in columns (a tab advances to the next multiple of 4)
-    and the text after it. */
-function splitIndent(line) {
-	let cols = 0;
-	let i = 0;
-	for (; i < line.length && (line[i] === " " || line[i] === "\t"); i += 1) {
-		cols = line[i] === "\t" ? cols + TAB_STOP - (cols % TAB_STOP) : cols + 1;
-	}
-	return { cols, rest: line.slice(i) };
+/** True when untrusted comment text carries a GitHub suggestion fence opener.
+    The body itself is never edited: suggestion blocks stay in it verbatim as
+    untrusted reviewer text, and the triage never applies or runs them. */
+export function hasSuggestionFence(body) {
+	return typeof body === "string" && SUGGESTION_FENCE_RE.test(body);
 }
 
-/** The line with up to `cols` columns of leading indentation removed. */
-function dedent(line, cols) {
-	const indent = splitIndent(line);
-	return " ".repeat(Math.max(0, indent.cols - cols)) + indent.rest;
-}
-
-const closesFence = (line, fence) => {
-	const close = FENCE_CLOSE_RE.exec(dedent(line, fence.indent));
-	return Boolean(
-		close && close[1][0] === fence.char && close[1].length >= fence.len,
-	);
-};
-
-const fenceFrom = (match, line, suggestion) => ({
-	char: match[1][0],
-	len: match[1].length,
-	indent: splitIndent(line).cols,
-	suggestion,
+/** The untrusted body kept whole, with its suggestion flag. */
+const untrustedText = (body) => ({
+	body: typeof body === "string" ? body : "",
+	hasSuggestion: hasSuggestionFence(body),
 });
-
-/** A suggestion opener left of an ordinary fence's indentation sits outside
-    the list item that held the fence, so that fence has ended (GFM). */
-const leavesOrdinaryFence = (line, fence) =>
-	!fence.suggestion &&
-	splitIndent(line).cols < fence.indent &&
-	SUGGESTION_OPEN_RE.test(line);
-
-/** One line inside an open fence: kept only for an ordinary fence; the fence
-    stays open unless this line closes it. */
-const stepInsideFence = (line, fence) => ({
-	fence: closesFence(line, fence) ? null : fence,
-	emit: fence.suggestion ? null : line,
-});
-
-/** One line outside any fence: a suggestion opener is replaced by the omitted
-    marker, an ordinary opener opens a kept fence, anything else is kept. */
-function stepOutsideFence(line) {
-	const suggestion = SUGGESTION_OPEN_RE.exec(line);
-	if (suggestion) {
-		return {
-			fence: fenceFrom(suggestion, line, true),
-			emit: SUGGESTION_OMITTED,
-			suggestion: true,
-		};
-	}
-	const ordinary = FENCE_OPEN_RE.exec(line);
-	return {
-		fence: ordinary ? fenceFrom(ordinary, line, false) : null,
-		emit: line,
-	};
-}
-
-/** Strip fenced GitHub suggestion blocks from untrusted comment text so agents
-    never auto-apply raw suggestion patches. Ordinary fenced blocks are kept
-    verbatim, including any suggestion syntax they show as an example. */
-export function sanitizeUntrustedBody(body) {
-	if (typeof body !== "string" || body.length === 0) {
-		return { body: "", hasSuggestion: false };
-	}
-	const out = [];
-	let hasSuggestion = false;
-	let fence = null;
-
-	for (const line of body.replaceAll("\r\n", "\n").split("\n")) {
-		if (fence && leavesOrdinaryFence(line, fence)) fence = null;
-		const step = fence ? stepInsideFence(line, fence) : stepOutsideFence(line);
-		fence = step.fence;
-		hasSuggestion ||= Boolean(step.suggestion);
-		if (step.emit !== null) out.push(step.emit);
-	}
-
-	return { body: out.join("\n"), hasSuggestion };
-}
 
 const PURE_LGTM_RE =
 	/^(?:lgtm|looks good(?: to me)?|ship it|approved|\+1|:shipit:|👍)[.!?\s👍]*$/iu;
@@ -253,15 +189,70 @@ const REVIEW_ACTIONABLE_RE =
 // Template labels bots use for sections that never carry a finding.
 const BOILERPLATE_LABEL =
 	"(?:walkthrough|summary by [\\w.-]+|review details|review in progress|finishing touches)";
-const BOILERPLATE_SUMMARY_RE = new RegExp(
-	`^\\s*<details>\\s*<summary>[^<]*?${BOILERPLATE_LABEL}[^<]*</summary>`,
-	"i",
-);
+// A details summary is a template label only when it IS one once normalised,
+// never when it merely contains one ("Retry walkthroughs: ..." is a finding).
+const TEMPLATE_LABEL_RE = new RegExp(`^${BOILERPLATE_LABEL}$`);
 const BOILERPLATE_LINE_RE = new RegExp(
 	`^\\s*(?:#{1,6}\\s*)?[*_]*(?:${BOILERPLATE_LABEL}|actionable comments posted:\\s*0|no actionable comments were generated\\b.*)[*_:\\s]*$`,
 	"i",
 );
+const DETAILS_OPEN_RE = /<details>/gi;
 const DETAILS_TAG_RE = /<\/?details>/gi;
+const SUMMARY_HEAD_RE = /<details>\s*<summary>/iy;
+const SUMMARY_CLOSE_RE = /<\/summary>/gi;
+// A template label is a few words; a longer summary is never one.
+const MAX_LABEL_CHARS = 200;
+
+/** Remove every span opening with `open` and ending with `close`, in one pass.
+    An unterminated span is text: no later `close` exists, so the rest is kept
+    as it stands rather than rescanned from each later `open`. */
+function stripSpans(text, open, close) {
+	let out = "";
+	let pos = 0;
+	for (;;) {
+		const at = text.indexOf(open, pos);
+		if (at < 0) return out + text.slice(pos);
+		const end = text.indexOf(close, at + open.length);
+		if (end < 0) return out + text.slice(pos);
+		out += text.slice(pos, at);
+		pos = end + close.length;
+	}
+}
+
+const stripComments = (text) => stripSpans(text, "<!--", "-->");
+const stripTags = (text) => stripSpans(text, "<", ">");
+
+/** The summary text reduced to compare with a label: markup removed, trimmed,
+    lowercased, spaces collapsed, leading and trailing punctuation or emoji cut. */
+const normaliseLabel = (text) =>
+	stripTags(text)
+		.trim()
+		.toLowerCase()
+		.replace(/\s+/g, " ")
+		.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+
+/** A finder for the first match of global `re` at or after an offset that
+    only grows, so the text is searched once however many times it is asked. */
+function forwardFinder(text, re) {
+	let found = -2;
+	return (from) => {
+		if (found === -1 || found >= from) return found;
+		re.lastIndex = from;
+		found = re.exec(text)?.index ?? -1;
+		return found;
+	};
+}
+
+/** True when the `<details>` at `at` opens with a summary that is a template
+    label once normalised. */
+function opensTemplateSummary(text, at, summaryCloseAfter) {
+	SUMMARY_HEAD_RE.lastIndex = at;
+	if (!SUMMARY_HEAD_RE.test(text)) return false;
+	const from = SUMMARY_HEAD_RE.lastIndex;
+	const close = summaryCloseAfter(from);
+	if (close < 0 || close - from > MAX_LABEL_CHARS) return false;
+	return TEMPLATE_LABEL_RE.test(normaliseLabel(text.slice(from, close)));
+}
 
 /** Index just past the `</details>` that closes the block opening at `start`,
     or -1 when it never closes. */
@@ -283,19 +274,23 @@ function endOfDetails(text, start) {
     return null when a template block never closes: its extent is unknown, so
     nothing after it may be discarded as boilerplate. */
 function stripBoilerplateDetails(text) {
+	const summaryCloseAfter = forwardFinder(text, SUMMARY_CLOSE_RE);
 	let out = "";
-	let rest = text;
-	for (;;) {
-		const at = rest.search(/<details>/i);
-		if (at < 0) return out + rest;
-		const isBoilerplate = BOILERPLATE_SUMMARY_RE.test(rest.slice(at));
-		const end = isBoilerplate
-			? endOfDetails(rest, at)
-			: at + "<details>".length;
+	let pos = 0;
+	DETAILS_OPEN_RE.lastIndex = 0;
+	for (
+		let open = DETAILS_OPEN_RE.exec(text);
+		open;
+		open = DETAILS_OPEN_RE.exec(text)
+	) {
+		if (!opensTemplateSummary(text, open.index, summaryCloseAfter)) continue;
+		const end = endOfDetails(text, open.index);
 		if (end < 0) return null;
-		out += rest.slice(0, at) + (isBoilerplate ? "" : rest.slice(at, end));
-		rest = rest.slice(end);
+		out += text.slice(pos, open.index);
+		pos = end;
+		DETAILS_OPEN_RE.lastIndex = end;
 	}
+	return out + text.slice(pos);
 }
 
 /** True when text is left once template sections, template heading lines and
@@ -304,14 +299,11 @@ function stripBoilerplateDetails(text) {
 function hasTextBeyondBoilerplate(visible) {
 	const stripped = stripBoilerplateDetails(visible);
 	if (stripped === null) return true;
-	return (
-		stripped
-			.split("\n")
-			.filter((line) => !BOILERPLATE_LINE_RE.test(line))
-			.join("\n")
-			.replace(/<[^>]+>/g, "")
-			.replace(/[\s*_#>🎉-]/gu, "").length > 0
-	);
+	const lines = stripped
+		.split("\n")
+		.filter((line) => !BOILERPLATE_LINE_RE.test(line))
+		.join("\n");
+	return stripTags(lines).replace(/[\s*_#>🎉-]/gu, "").length > 0;
 }
 
 /** True when a PR review body contains substantive review content rather than
@@ -319,7 +311,7 @@ function hasTextBeyondBoilerplate(visible) {
     never discards the review: only text that is boilerplate as a whole does. */
 function isSubstantiveReviewBody(body, authorKind, state) {
 	if (typeof body !== "string" || body.trim().length === 0) return false;
-	const visible = body.replace(/<!--[\s\S]*?-->/g, "").trim();
+	const visible = stripComments(body).trim();
 	if (visible.length === 0) return false;
 	if (PURE_LGTM_RE.test(visible)) return false;
 	if (authorKind === "human") return true;
@@ -347,7 +339,7 @@ const nodesOf = (connection) => {
 };
 
 /** Parse a GitHub GraphQL PR payload (or direct { reviewThreads, reviews, comments }
-    object) into sanitized untrusted items and summary counts. */
+    object) into untrusted items and summary counts. */
 export function parsePrPayload(payload) {
 	if (!payload || typeof payload !== "object") {
 		throw new Error("empty or non-object PR payload");
@@ -391,7 +383,7 @@ export function parsePrPayload(payload) {
 		const rawComments = nodesOf(thread.comments);
 		const comments = rawComments.map((comment) => {
 			const who = classifyAuthor(comment.author);
-			const clean = sanitizeUntrustedBody(comment.body ?? "");
+			const clean = untrustedText(comment.body);
 			return {
 				id: comment.id ?? null,
 				author: who.login,
@@ -445,7 +437,7 @@ export function parsePrPayload(payload) {
 		if (!isSubstantiveReviewBody(review.body, who.authorKind, review.state)) {
 			continue;
 		}
-		const clean = sanitizeUntrustedBody(review.body ?? "");
+		const clean = untrustedText(review.body);
 		items.push({
 			id: review.id ?? null,
 			surface: "review-body",
@@ -475,7 +467,7 @@ export function parsePrPayload(payload) {
 		if (!isActionableOverflowComment(comment.body, who.authorKind)) {
 			continue;
 		}
-		const clean = sanitizeUntrustedBody(comment.body ?? "");
+		const clean = untrustedText(comment.body);
 		items.push({
 			id: comment.id ?? null,
 			surface: "overflow-comment",
@@ -503,6 +495,100 @@ export function parsePrPayload(payload) {
 	return { items, counts };
 }
 
+const IS_WINDOWS = process.platform === "win32";
+// The only extensions spawn (libuv) appends on Windows, in its order.
+const SPAWN_EXTS = [".com", ".exe"];
+// Spawn errors that say nothing about whether gh could start.
+const NON_LAUNCH_ERRORS = new Set(["ENOBUFS", "ETIMEDOUT"]);
+
+/** "file", "absent", or `{ path, code }` when the metadata cannot be read
+    (e.g. EACCES in a folder without search permission): an unreadable
+    candidate is never proof that gh is absent. */
+function fileState(path) {
+	try {
+		return statSync(path, { throwIfNoEntry: false })?.isFile()
+			? "file"
+			: "absent";
+	} catch (err) {
+		if (err?.code === "ENOTDIR") return "absent";
+		return { path, code: err?.code ?? "unknown error" };
+	}
+}
+
+/** The first path that is a file, else the first one that could not be
+    checked, else nothing. */
+function firstFile(paths) {
+	let unchecked = null;
+	for (const path of paths) {
+		const state = fileState(path);
+		if (state === "file") return { found: path };
+		if (state !== "absent") unchecked ??= state;
+	}
+	return unchecked ? { unchecked } : {};
+}
+
+// libuv's search path when PATH is unset on POSIX (_PATH_DEFPATH).
+const POSIX_DEFAULT_PATH = "/usr/bin:/bin";
+
+/** The folders spawn searches for a bare name, in order. Windows looks in
+    the cwd first and skips empty entries. POSIX reads an empty entry
+    (leading, trailing or doubled `:`, or an empty PATH) as the cwd, and an
+    unset PATH as libuv's default path. */
+function searchDirs(cwd) {
+	const path = process.env.PATH;
+	if (IS_WINDOWS) {
+		return [cwd, ...(path || "").split(delimiter).filter(Boolean)];
+	}
+	return (path ?? POSIX_DEFAULT_PATH).split(delimiter).map((d) => d || cwd);
+}
+
+/** Every path gh may live at before extensions: a path-like name resolved
+    against the spawn cwd, or a bare name in each folder spawn searches. */
+function ghBases(bin, cwd) {
+	if (/[\\/]/.test(bin)) return [resolve(cwd, bin)];
+	return searchDirs(cwd).map((dir) => resolve(cwd, dir, bin));
+}
+
+/** The files spawn itself tries for one base: on Windows the literal name
+    only when it has an extension, then .com, then .exe. */
+const spawnCandidates = (base) =>
+	IS_WINDOWS
+		? [...(extname(base) ? [base] : []), ...SPAWN_EXTS.map((e) => base + e)]
+		: [base];
+
+/** Files Windows runs only through a shell (gh.cmd, gh.bat, gh.js, ...). */
+const shellOnlyCandidates = (base) =>
+	IS_WINDOWS
+		? (process.env.PATHEXT || ".COM;.EXE;.BAT;.CMD")
+				.split(";")
+				.map((ext) => ext.toLowerCase())
+				.filter((ext) => ext && !SPAWN_EXTS.includes(ext))
+				.map((ext) => base + ext)
+		: [];
+
+/** What a failed launch found: a file spawn tried but could not start, a
+    file only a shell could run, a candidate that could not be checked, or
+    nothing (gh is not installed). */
+function locateGh(bin, cwd) {
+	const bases = ghBases(bin, cwd);
+	const runnable = firstFile(bases.flatMap(spawnCandidates));
+	if (runnable.found) return { launchFailed: runnable.found };
+	const script = firstFile(bases.flatMap(shellOnlyCandidates));
+	if (script.found) return { shellOnly: script.found };
+	const unchecked = runnable.unchecked ?? script.unchecked;
+	return unchecked ? { uncheckedCandidate: unchecked } : {};
+}
+
+/** Why a spawn failed: a missing working directory, an existing gh that
+    could not start (e.g. its shebang interpreter is missing), a gh only a
+    shell can run, or else no gh at all (left unflagged). */
+function spawnCause(res, bin, cwd) {
+	const code = res.error?.code;
+	if (!code || NON_LAUNCH_ERRORS.has(code)) return {};
+	if (code === "ENOENT" && !existsSync(cwd)) return { missingCwd: cwd };
+	return locateGh(bin, cwd);
+}
+
 /** Default gh runner honoring ODIN_GH_SCRIPT (tests) and ODIN_GH_BIN. */
 function defaultRunGh(args, cwd) {
 	const script = process.env.ODIN_GH_SCRIPT;
@@ -521,36 +607,56 @@ function defaultRunGh(args, cwd) {
 		timeout: CALL_TIMEOUT_MS,
 		maxBuffer: MAX_BUFFER_MIB * 1024 * 1024,
 	});
-	// spawn reports a missing cwd as ENOENT too; tell it apart from a missing gh.
-	const cwdMissing = res.error?.code === "ENOENT" && !existsSync(cwd);
+	// spawn reports a missing cwd, and an existing gh that cannot start, as
+	// ENOENT too; tell both apart from a missing gh.
 	return {
 		status: res.status,
 		stdout: res.stdout ?? "",
 		stderr: res.stderr ?? "",
 		error: res.error ?? null,
-		...(cwdMissing ? { missingCwd: cwd } : {}),
+		...spawnCause(res, bin, cwd),
 	};
+}
+
+/** The broken reason for a gh call whose spawn itself failed. */
+function spawnErrorReason(res) {
+	if (res.error.code === "ENOBUFS") {
+		return `gh output exceeded the ${MAX_BUFFER_MIB} MiB read buffer`;
+	}
+	if (res.missingCwd) return `working directory not found: ${res.missingCwd}`;
+	if (res.shellOnly) {
+		return `gh found at ${res.shellOnly} but cannot run without a shell`;
+	}
+	const message = firstLine(res.error.message);
+	if (res.launchFailed) {
+		return `gh could not start: ${res.launchFailed} (${message})`;
+	}
+	const unchecked = res.uncheckedCandidate;
+	return unchecked
+		? `${message} (could not check ${unchecked.path}: ${unchecked.code})`
+		: message;
 }
 
 /** The broken reason for a failed gh call, read from the spawn error first. */
-function ghFailureReason(res) {
-	if (res?.error?.code === "ENOBUFS") {
-		return `gh output exceeded the ${MAX_BUFFER_MIB} MiB read buffer`;
-	}
-	if (res?.missingCwd) return `working directory not found: ${res.missingCwd}`;
-	if (res?.error) return firstLine(res.error.message);
-	return firstLine(res?.stderr || res?.stdout || `gh exited ${res?.status}`);
-}
+const ghFailureReason = (res) =>
+	res.error
+		? spawnErrorReason(res)
+		: firstLine(res.stderr || res.stdout || `gh exited ${res.status}`);
 
-function classifyGhFailure(res, pr, repo) {
-	const ghMissing = res?.error?.code === "ENOENT" && !res?.missingCwd;
-	return {
-		exitCode: ghMissing ? 0 : 1,
-		status: ghMissing ? "unavailable" : "broken",
-		reason: ghMissing ? "gh not installed" : ghFailureReason(res),
-		pr,
-		...(repo ? { repo } : {}),
-	};
+/** Only an ENOENT with no other cause means gh is not installed. */
+const isGhMissing = (res) =>
+	res.error?.code === "ENOENT" &&
+	!res.missingCwd &&
+	!res.launchFailed &&
+	!res.shellOnly &&
+	!res.uncheckedCandidate;
+
+function classifyGhFailure(ghRes, pr, repo) {
+	const res = ghRes ?? {};
+	const failure = isGhMissing(res)
+		? { exitCode: 0, status: "unavailable", reason: "gh not installed" }
+		: { exitCode: 1, status: "broken", reason: ghFailureReason(res) };
+	return { ...failure, pr, ...(repo ? { repo } : {}) };
 }
 
 function parseJsonOrBroken(text, label, pr, repo) {
@@ -575,6 +681,11 @@ const isWellFormedConnection = (connection) =>
 	Array.isArray(connection?.nodes) &&
 	typeof connection?.pageInfo?.hasNextPage === "boolean";
 
+/** A node must be a plain object; `false`, `null`, a string, a number or an
+    array in `nodes` is a broken read, never a skipped entry. */
+const isNodeObject = (node) =>
+	typeof node === "object" && node !== null && !Array.isArray(node);
+
 function nextCursorOf(connection, seen, surfaceName) {
 	const info = connection.pageInfo;
 	if (!info.hasNextPage) return { cursor: null };
@@ -589,13 +700,23 @@ function nextCursorOf(connection, seen, surfaceName) {
 
 const THREAD_COMMENTS_LIMIT = 100;
 
-/** A thread's nested comments must be a well-formed connection that ends on
-    this page: pr-threads does not page nested comments, so a longer thread is
-    broken rather than silently cut off. */
+/** An open thread's nested comments must be a well-formed connection of
+    objects that ends on this page: pr-threads does not page nested comments,
+    so a longer thread is broken rather than silently cut off. A resolved
+    thread is only counted and its comments are never read, so none of these
+    checks apply to it; an isResolved that is not a boolean is itself broken,
+    since it cannot tell which threads are open. */
 function threadCommentsError(thread) {
+	if (typeof thread.isResolved !== "boolean") {
+		return `gh api graphql returned a non-boolean isResolved on review thread ${thread.id}`;
+	}
+	if (thread.isResolved) return null;
 	const comments = thread.comments;
 	if (!isWellFormedConnection(comments)) {
 		return `gh api graphql returned a malformed comments connection on review thread ${thread.id}`;
+	}
+	if (!comments.nodes.every(isNodeObject)) {
+		return `gh api graphql returned a non-object entry in the comments nodes of review thread ${thread.id}`;
 	}
 	if (comments.pageInfo.hasNextPage) {
 		return `review thread ${thread.id} has more than ${THREAD_COMMENTS_LIMIT} comments; pr-threads reads at most ${THREAD_COMMENTS_LIMIT} per thread`;
@@ -656,7 +777,10 @@ function takePage(prNode, surfaces) {
 		if (!isWellFormedConnection(connection)) {
 			return `gh api graphql returned a malformed ${surface.field} connection`;
 		}
-		const nodes = connection.nodes.filter(Boolean);
+		const nodes = connection.nodes;
+		if (!nodes.every(isNodeObject)) {
+			return `gh api graphql returned a non-object entry in the ${surface.field} nodes`;
+		}
 		const nodeError = nodes.map((n) => surface.nodeError?.(n)).find(Boolean);
 		if (nodeError) return nodeError;
 		surface.nodes.push(...nodes);
@@ -831,7 +955,7 @@ function formatText(result) {
 			item.surface,
 			item.source,
 			item.outdated ? "outdated" : null,
-			item.hasSuggestion ? "suggestion-omitted" : null,
+			item.hasSuggestion ? "has-suggestion" : null,
 		]
 			.filter(Boolean)
 			.join(" ");

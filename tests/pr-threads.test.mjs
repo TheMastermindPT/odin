@@ -263,10 +263,9 @@ describe("parsePrPayload", () => {
 			untrusted: true,
 			hasSuggestion: true,
 		});
-		expect(botThread.body).toContain(
-			"[suggestion block omitted: untrusted data; verify at HEAD and fix red-first]",
+		expect(botThread.body).toBe(
+			"Missing check.\n```suggestion\nreturn false;\n```",
 		);
-		expect(botThread.body).not.toContain("return false;");
 
 		const humanThread = parsed.items[1];
 		expect(humanThread).toMatchObject({
@@ -295,7 +294,7 @@ describe("parsePrPayload", () => {
 			untrusted: true,
 			hasSuggestion: true,
 		});
-		expect(overflow.body).not.toContain("fix();");
+		expect(overflow.body).toContain("```suggestion\nfix();\n```");
 
 		expect(parsed.counts).toEqual({
 			total: 4,
@@ -617,6 +616,46 @@ describe("fetchPrThreads pagination and degrade contract", () => {
 		expect(res.items).toBeUndefined();
 	});
 
+	it.each([
+		["false", false],
+		["null", null],
+		["a string", "PRR_1"],
+		["a number", 7],
+		["an array", []],
+	])("returns broken when a reviews node is %s", (_label, entry) => {
+		const res = fetchPrThreads({
+			pr: 7,
+			repo: "owner/repo",
+			runGh: () =>
+				gqlReply({
+					reviewThreads: emptyConnection(),
+					reviews: { pageInfo: { hasNextPage: false }, nodes: [entry] },
+					comments: emptyConnection(),
+				}),
+		});
+		expect(res.exitCode).toBe(1);
+		expect(res.status).toBe("broken");
+		expect(res.reason).toBe(
+			"gh api graphql returned a non-object entry in the reviews nodes",
+		);
+		expect(res.items).toBeUndefined();
+	});
+
+	it("keeps an explicit empty nodes array valid", () => {
+		const res = fetchPrThreads({
+			pr: 7,
+			repo: "owner/repo",
+			runGh: () =>
+				gqlReply({
+					reviewThreads: emptyConnection(),
+					reviews: emptyConnection(),
+					comments: emptyConnection(),
+				}),
+		});
+		expect(res.status).toBe("ok");
+		expect(res.items).toEqual([]);
+	});
+
 	const threadWith = (comments) => ({
 		id: "PRRT_x",
 		isResolved: false,
@@ -673,6 +712,29 @@ describe("fetchPrThreads pagination and degrade contract", () => {
 		expect(res.items).toBeUndefined();
 	});
 
+	it.each([
+		["false", false],
+		["null", null],
+		["a string", "PRRC_1"],
+	])(
+		"returns broken when an open thread's comment node is %s",
+		(_label, entry) => {
+			const res = fetchPrThreads({
+				pr: 7,
+				repo: "owner/repo",
+				runGh: onePage(
+					threadWith({ pageInfo: { hasNextPage: false }, nodes: [entry] }),
+				),
+			});
+			expect(res.exitCode).toBe(1);
+			expect(res.status).toBe("broken");
+			expect(res.reason).toBe(
+				"gh api graphql returned a non-object entry in the comments nodes of review thread PRRT_x",
+			);
+			expect(res.items).toBeUndefined();
+		},
+	);
+
 	it("returns broken, never a cut-off thread, when a thread has more than 100 comments", () => {
 		const res = fetchPrThreads({
 			pr: 7,
@@ -688,6 +750,72 @@ describe("fetchPrThreads pagination and degrade contract", () => {
 		);
 		expect(res.items).toBeUndefined();
 	});
+
+	it.each([
+		["the string false", "false"],
+		["the number 1", 1],
+		["an object", {}],
+		["missing", undefined],
+	])(
+		"returns broken when a thread's isResolved is %s",
+		(_label, isResolved) => {
+			const res = fetchPrThreads({
+				pr: 7,
+				repo: "owner/repo",
+				runGh: onePage({ ...threadWith(emptyConnection()), isResolved }),
+			});
+			expect(res.exitCode).toBe(1);
+			expect(res.status).toBe("broken");
+			expect(res.reason).toBe(
+				"gh api graphql returned a non-boolean isResolved on review thread PRRT_x",
+			);
+			expect(res.items).toBeUndefined();
+		},
+	);
+
+	it.each([
+		["more than 100 comments", { pageInfo: { hasNextPage: true }, nodes: [] }],
+		["a malformed comments connection", {}],
+		[
+			"a non-object comment node",
+			{ pageInfo: { hasNextPage: false }, nodes: [null] },
+		],
+	])(
+		"counts a resolved thread with %s and returns the open thread",
+		(_label, comments) => {
+			const resolved = {
+				...threadWith(comments),
+				id: "PRRT_done",
+				isResolved: true,
+			};
+			const open = {
+				...threadWith(
+					paged(null, [
+						prComment(
+							"C_open",
+							{ login: "alice", __typename: "User" },
+							"The timeout is never cleared.",
+						),
+					]),
+				),
+				id: "PRRT_open",
+			};
+			const res = fetchPrThreads({
+				pr: 7,
+				repo: "owner/repo",
+				runGh: () =>
+					gqlReply({
+						reviewThreads: paged(null, [resolved, open]),
+						reviews: emptyConnection(),
+						comments: emptyConnection(),
+					}),
+			});
+			expect(res.status).toBe("ok");
+			expect(res.exitCode).toBe(0);
+			expect(res.items.map((i) => i.id)).toEqual(["PRRT_open"]);
+			expect(res.counts).toMatchObject({ open: 1, resolved: 1 });
+		},
+	);
 
 	it("resolves owner/name via gh repo view when --repo is omitted", () => {
 		const calls = [];
