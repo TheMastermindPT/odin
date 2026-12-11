@@ -397,7 +397,6 @@ describe("recon: go.mod", () => {
 			"require ()\n",
 			"line 3: empty require block",
 		],
-		["an empty require block", "require (\n)\n", "line 3: empty require block"],
 		[
 			"merge conflict markers",
 			"<<<<<<< HEAD\nrequire a.com/x v1.0.0\n=======\nrequire a.com/x v1.1.0\n>>>>>>> other\n",
@@ -426,6 +425,79 @@ describe("recon: go.mod", () => {
 			expect(res.status).toBe(1);
 			expect(block(res.stdout, "diagnostics")).toEqual([
 				`broken\tgo.mod\t${reason}`,
+			]);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("recon: valid but unusual manifests are read, not called broken", () => {
+	it(
+		"TOML keys named like object members, and quotes that end a multi-line string",
+		() => {
+			const dir = repoWith({
+				"Cargo.toml":
+					'[package]\nname = "c"\ndescription = """say "hi""""\n\n[dependencies]\nconstructor = "1"\n\n[dependencies.toString]\nversion = "1"\n',
+			});
+			const res = recon(dir, ".");
+			expect(res.stderr).toBe("");
+			expect(block(res.stdout, "dependencies")).toEqual([
+				"Cargo.toml\tdependencies\tconstructor, toString",
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a byte order mark, a quoted packages key and an empty go.mod block",
+		() => {
+			const dir = repoWith({
+				"go.mod":
+					"module example.com/x\n\nrequire (\n)\n\nrequire(\n\ta.com/y v1.0.0\n)\n",
+				"package.json": `\uFEFF${pkg({ name: "root" })}`,
+				constructor: "a file named like an object member\n",
+				"packages/a/package.json": pkg({ name: "a" }),
+				"pnpm-workspace.yaml": '"packages":\n  - packages/*\n',
+			});
+			const res = recon(dir, ".");
+			expect(res.stderr).toBe("");
+			expect(block(res.stdout, "workspaces")).toEqual([
+				"packages/a\tname=a\tvia=pnpm-workspace.yaml",
+			]);
+			expect(block(res.stdout, "dependencies")).toEqual([
+				"go.mod\trequire\ta.com/y",
+			]);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("recon: a manifest entry it cannot use is broken, never dropped", () => {
+	it.each([
+		["a key defined twice", 'a = "1"\na = "2"\n', "line 2: a is defined twice"],
+		[
+			"an unknown string escape",
+			'a = "C:\\dir"\n',
+			"line 1: invalid escape in a string",
+		],
+		[
+			"a dependency that is not a string",
+			'[project]\ndependencies = ["a", 1]\n',
+			"project.dependencies holds an entry that is not a string",
+		],
+		[
+			"a requirement with no package name",
+			'[project]\ndependencies = [">=1"]\n',
+			"project.dependencies holds an entry with no package name: >=1",
+		],
+	])(
+		"%s",
+		(_, text, reason) => {
+			const dir = repoWith({ "pyproject.toml": text });
+			const res = recon(dir, ".");
+			expect(res.status).toBe(1);
+			expect(block(res.stdout, "diagnostics")).toEqual([
+				`broken\tpyproject.toml\t${reason}`,
 			]);
 		},
 		TIMEOUT,

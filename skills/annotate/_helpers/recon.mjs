@@ -15,7 +15,8 @@
 //   status:     ok | broken
 //   files:      <N files under the target>
 //   untracked:  <how many of those are untracked>
-//   note:       <reason>              (only when a block was capped)
+//   note:       <reason>              (a block was capped, or files were left out:
+//                                     sparse checkout, submodules, nested repositories)
 //   ---folders---       <folder>/ \t total=N \t direct=M   (total counts every subfolder)
 //   ---workspaces---    <folder> \t name=<package name> \t via=<declaring manifest>
 //   ---manifests---     <path> \t kind=<npm|pnpm-workspace|cargo|pyproject|go> \t name=<name>
@@ -23,11 +24,14 @@
 //   ---config-files---  <path> \t kind=<kind>
 //   ---diagnostics---   broken \t <path or "target"> \t <reason>
 //
-// Exit 0 when everything was read. Exit 1 (status: broken) when the target is not in a
-// git repository, git fails, or a manifest cannot be parsed; each broken case is a
-// `---diagnostics---` row and a `recon: broken: <path>: <reason>` line on stderr. A
-// manifest that does not parse is never listed as having no dependencies, and counts
-// are never estimated. Exit 2 on a usage error.
+// Exit 0 when everything was read. Exit 1 (status: broken) when the target cannot be
+// counted (missing, not a folder, a symlink, ignored by git, spelled in another letter
+// case than git's, outside a git repository, or git fails), or when a manifest cannot
+// be read or parsed. Each broken case is a `---diagnostics---` row and a stderr line:
+// `recon: broken: <reason>` for the target, `recon: broken: <path>: <reason>` for a
+// manifest. A broken manifest is never listed as having no dependencies, and counts are
+// never estimated. An empty folder is an exact 0: a note, exit 0. Exit 2 on a usage
+// error.
 
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
@@ -141,15 +145,16 @@ const listFiles = (root, rel) => {
 		staged: ["ls-files", "-z", "--stage"],
 	});
 	if (lists.broken) return lists;
-	const sorted = sortEntries(lists);
+	const sorted = sortEntries(root, lists);
 	const files = [...sorted.seen.keys()].sort();
 	const untracked = [...sorted.seen.values()].filter((t) => t === "?").length;
 	return { files, untracked, notes: leftOutNotes(sorted) };
 };
 
-/** Splits the tagged entries into files, sparse (S) entries, submodules (gitlinks,
+/** Splits the tagged entries into files, sparse entries (S and not on disk: the
+    skip-worktree bit alone does not remove a file), submodules (gitlinks,
     mode 160000) and nested repositories (untracked folders git lists with a `/`). */
-const sortEntries = (lists) => {
+const sortEntries = (root, lists) => {
 	const deleted = new Set(lists.deleted);
 	const gitlinks = new Set(
 		lists.staged
@@ -159,7 +164,7 @@ const sortEntries = (lists) => {
 	const sorted = { seen: new Map(), sparse: 0, submodules: [], nested: [] };
 	for (const entry of lists.tagged) {
 		const [tag, path] = [entry[0], entry.slice(2)];
-		if (tag === "S") sorted.sparse += 1;
+		if (tag === "S" && !existsSync(join(root, path))) sorted.sparse += 1;
 		else if (gitlinks.has(path)) sorted.submodules.push(path);
 		else if (path.endsWith("/")) sorted.nested.push(path.slice(0, -1));
 		else if (!deleted.has(path)) sorted.seen.set(path, tag);
@@ -291,7 +296,6 @@ const manifestBlocks = (manifests, files, notes) => {
 const folderRow = (row) =>
 	`${row.dir === "." ? "." : row.dir}/\ttotal=${row.total}\tdirect=${row.direct}`;
 
-/** Everything recon learned about one located target. */
 /** Whether git ignores `rel`: `{ ignored }` or `{ broken }`. check-ignore exits 0
     when the path is ignored and 1 when it is not. */
 const ignoredByGit = (root, rel) => {
@@ -304,15 +308,15 @@ const ignoredByGit = (root, rel) => {
 	return { broken: `git check-ignore failed: ${res.reason}` };
 };
 
-/** How git spells `rel` when only the letter case differs, on case-insensitive file
-    systems (Windows, macOS); undefined when it does not. */
+/** `{ spelling }`: how git spells `rel` on a case-insensitive file system (Windows,
+    macOS), undefined when git tracks nothing there; or `{ broken }`. */
 const gitSpelling = (root, rel) => {
-	if (process.platform !== "win32" && process.platform !== "darwin") return;
-	const res = runGit(["ls-files", "-z", "--cached"], root);
-	if (!res.ok) return;
+	if (!["win32", "darwin"].includes(process.platform)) return {};
+	const lists = gitLists(root, ".", { all: ["ls-files", "-z", "--cached"] });
+	if (lists.broken) return lists;
 	const prefix = `${rel.toLowerCase()}/`;
-	const hit = zList(res.stdout).find((p) => p.toLowerCase().startsWith(prefix));
-	return hit?.slice(0, rel.length);
+	const hit = lists.all.find((p) => p.toLowerCase().startsWith(prefix));
+	return { spelling: hit?.slice(0, rel.length) };
 };
 
 /** Why a target holds no files: `{ broken }` when the 0 is not the folder's real
@@ -323,8 +327,9 @@ const whyEmpty = (root, rel) => {
 	const ignored = ignoredByGit(root, rel);
 	if (ignored.broken) return ignored;
 	if (ignored.ignored) return { broken: `target is ignored by git: ${rel}` };
-	const spelling = gitSpelling(root, rel);
-	if (spelling && spelling !== rel)
+	const { spelling = rel, broken } = gitSpelling(root, rel);
+	if (broken) return { broken };
+	if (spelling !== rel)
 		return {
 			broken: `target case does not match git: ${rel}, git tracks ${spelling}`,
 		};
@@ -333,6 +338,7 @@ const whyEmpty = (root, rel) => {
 
 const EMPTY_NOTE = "no files git sees under the target";
 
+/** Everything recon learned about one located target. */
 const reconTarget = ({ root, rel }) => {
 	const listed = listFiles(root, rel);
 	if (listed.broken)

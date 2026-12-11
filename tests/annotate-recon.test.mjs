@@ -303,6 +303,18 @@ describe("recon: names git prints", () => {
 
 describe("recon: more shapes of a repository", () => {
 	it(
+		"counts a skip-worktree file that is on disk",
+		() => {
+			const dir = repoWith({ "src/a.ts": "x\n" });
+			git(dir, "update-index", "--skip-worktree", "src/a.ts");
+			const res = recon(dir, "src");
+			expect(header(res.stdout, "files")).toBe("1");
+			expect(headers(res.stdout, "note")).toEqual([]);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"reads a name with spaces and non-ASCII letters exactly, with core.quotePath on",
 		() => {
 			const dir = repoWith({ "src/my dir/ä ñ.ts": "x\n" });

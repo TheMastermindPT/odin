@@ -92,12 +92,14 @@ const blockList = (lines) => {
 	return items;
 };
 
+const PACKAGES_KEY = /^(["']?)packages\1\s*:/;
+
 const readPnpmWorkspace = (text) => {
 	const lines = text.replace(/\r\n/g, "\n").split("\n");
-	const at = lines.findIndex((line) => /^packages\s*:/.test(line));
+	const at = lines.findIndex((line) => PACKAGES_KEY.test(line));
 	const base = { kind: "pnpm-workspace", dependencies: {} };
 	if (at < 0) return base;
-	const rest = withoutComment(lines[at].replace(/^packages\s*:/, ""), " #");
+	const rest = withoutComment(lines[at].replace(PACKAGES_KEY, ""), " #");
 	const patterns = rest ? flowList(rest) : blockList(lines.slice(at + 1));
 	if (patterns.length === 0) throw new Error("packages: has no entries");
 	return { ...base, workspace: { patterns, memberKind: "npm" } };
@@ -112,11 +114,13 @@ const tableAt = (value, label) => {
 	return value;
 };
 
-/** The strings of array `value` ([] when absent); a non-array is broken. */
+/** The strings of array `value` ([] when absent); anything else is broken. */
 const stringsAt = (value, label) => {
 	if (value === undefined) return [];
 	if (!Array.isArray(value)) throw new Error(`${label} is not an array`);
-	return value.filter((v) => typeof v === "string");
+	if (value.some((v) => typeof v !== "string"))
+		throw new Error(`${label} holds an entry that is not a string`);
+	return value;
 };
 
 const stringOf = (value) => (typeof value === "string" ? value : undefined);
@@ -176,17 +180,25 @@ const readCargo = (text) => {
 	};
 };
 
-const requirementName = (spec) =>
-	spec.match(/^\s*([A-Za-z0-9][A-Za-z0-9._-]*)/)?.[1];
-
 const requirementNames = (value, label) =>
-	stringsAt(value, label).map(requirementName).filter(Boolean);
+	stringsAt(value, label).map((spec) => {
+		const name = spec.match(/^\s*([A-Za-z0-9][A-Za-z0-9._-]*)/)?.[1];
+		if (name) return name;
+		throw new Error(`${label} holds an entry with no package name: ${spec}`);
+	});
+
+/** A dependency group without its `{ include-group = ... }` entries: they name another
+    group, whose own row lists the packages. */
+const withoutIncludes = (list) =>
+	Array.isArray(list)
+		? list.filter((v) => !(isTable(v) && "include-group" in v))
+		: list;
 
 /** Each named list of requirement strings in a table, as `<label>.<name>`. */
 const requirementGroups = (value, label, into) => {
 	for (const [group, list] of Object.entries(tableAt(value, label))) {
 		const name = `${label}.${keyPart(group)}`;
-		into[name] = requirementNames(list, name);
+		into[name] = requirementNames(withoutIncludes(list), name);
 	}
 };
 
@@ -280,21 +292,17 @@ const requirePath = (spec, n) => {
 
 /** One line inside a `<directive> ( ... )` block; returns the block, or null at `)`. */
 const goBlockLine = (block, line, n, requires) => {
-	if (line !== ")") {
-		block.count += 1;
-		if (block.directive === "require") requires.push(requirePath(line, n));
-		return block;
-	}
-	if (block.count === 0) goFail(block.start, `empty ${block.directive} block`);
-	return null;
+	if (line === ")") return null;
+	if (block.directive === "require") requires.push(requirePath(line, n));
+	return block;
 };
 
 /** One top-level directive line; returns the block it opens, or null. */
 const goDirectiveLine = (line, n, requires) => {
-	const [, directive, rest] = line.match(/^(\S+)\s*(.*)$/);
+	const [, directive, rest] = line.match(/^([^\s(]*)\s*(.*)$/);
 	if (!GO_DIRECTIVES.has(directive))
 		goFail(n, `unknown directive ${directive}`);
-	if (rest === "(") return { directive, start: n, count: 0 };
+	if (rest === "(") return { directive, start: n };
 	if (/^\(\s*\)$/.test(rest)) goFail(n, `empty ${directive} block`);
 	if (directive === "require") requires.push(requirePath(rest, n));
 	return null;
@@ -342,11 +350,11 @@ const READERS = {
 /** The facts of the manifest at `path` (text from `load()`), `{ broken }` when it cannot
     be read or parsed, or null when `path` is not a manifest recon reads. */
 export const readManifest = (path, load) => {
+	if (!Object.hasOwn(READERS, baseOf(path))) return null;
 	const reader = READERS[baseOf(path)];
-	if (!reader) return null;
 	let text;
 	try {
-		text = load();
+		text = load().replace(/^\uFEFF/, "");
 	} catch (err) {
 		return { broken: `unreadable (${err?.code ?? firstLine(err?.message)})` };
 	}

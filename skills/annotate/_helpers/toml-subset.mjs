@@ -1,9 +1,10 @@
 // toml-subset.mjs: a strict reader for the part of TOML that Cargo.toml and
 // pyproject.toml use: table and array-of-tables headers, dotted keys, basic and literal
 // strings (one-line and multi-line), arrays, inline tables, and bare scalars (numbers,
-// booleans, dates). It builds nested plain objects; a bare scalar is a Bare value. Any
-// text outside that grammar throws an Error naming its line: a manifest recon cannot
-// read is broken, never empty. It does not reject duplicate keys.
+// booleans, dates). It builds nested objects without a prototype (a key may be named
+// `constructor`); a bare scalar is a Bare value. Any text outside that grammar, or a
+// key set twice, throws an Error naming its line: a manifest recon cannot read is
+// broken, never empty.
 //
 // Importable: parseTomlSubset, isTable.
 
@@ -13,9 +14,11 @@ class Bare {
 	}
 }
 
-/** True for a TOML table (a plain object), false for arrays, strings and Bare. */
+const newTable = () => Object.create(null);
+
+/** True for a TOML table, false for arrays, strings and Bare. */
 export const isTable = (value) =>
-	value !== null && typeof value === "object" && value.constructor === Object;
+	typeof value === "object" && Object.getPrototypeOf(value) === null;
 
 const lineOf = (p, at = p.i) => p.text.slice(0, at).split("\n").length;
 const fail = (p, message, at) => {
@@ -56,18 +59,29 @@ const endLine = (p, after) => {
 
 // --- strings ----------------------------------------------------------------
 
-const ESCAPES = { b: "\b", t: "\t", n: "\n", f: "\f", r: "\r", e: "\x1b" };
+const ESCAPES = new Map([
+	["b", "\b"],
+	["t", "\t"],
+	["n", "\n"],
+	["f", "\f"],
+	["r", "\r"],
+	["e", "\x1b"],
+	['"', '"'],
+	["\\", "\\"],
+]);
+const HEX_ESCAPE =
+	/\\(?:u[0-9A-Fa-f]{4}|U00(?:0[0-9A-Fa-f]|10)[0-9A-Fa-f]{4})/y;
+// A backslash at a line end of a multi-line string joins the lines.
+const LINE_JOIN = /\\[ \t]*\n\s*/y;
 
-const readEscape = (p) => {
-	const c = p.text[p.i + 1];
-	const hex = { u: 4, U: 8 }[c];
-	if (hex) {
-		const code = p.text.slice(p.i + 2, p.i + 2 + hex);
-		p.i += 2 + hex;
-		return String.fromCodePoint(Number.parseInt(code, 16));
-	}
+const readEscape = (p, multi) => {
+	const hex = eat(p, HEX_ESCAPE);
+	if (hex) return String.fromCodePoint(Number.parseInt(hex.slice(2), 16));
+	if (multi && eat(p, LINE_JOIN)) return "";
+	const char = ESCAPES.get(p.text[p.i + 1]);
+	if (char === undefined) fail(p, "invalid escape in a string");
 	p.i += 2;
-	return ESCAPES[c] ?? c;
+	return char;
 };
 
 /** A string between `quote` delimiters; escapes only in basic (") strings. */
@@ -80,7 +94,12 @@ const readString = (p, quote) => {
 	let out = "";
 	while (!peek(p, quote)) {
 		checkStringGoesOn(p, multi, start);
-		out += readStringChar(p, basic);
+		out += readStringChar(p, basic, multi);
+	}
+	// Up to two quotes may end a multi-line string's text, right before its closer.
+	while (multi && p.text[p.i + quote.length] === quote[0]) {
+		out += quote[0];
+		p.i += 1;
 	}
 	p.i += quote.length;
 	return out;
@@ -94,8 +113,8 @@ const checkStringGoesOn = (p, multi, start) => {
 };
 
 /** One character of a string, an escape sequence read as one in a basic string. */
-const readStringChar = (p, basic) => {
-	if (basic && peek(p, "\\")) return readEscape(p);
+const readStringChar = (p, basic, multi) => {
+	if (basic && peek(p, "\\")) return readEscape(p, multi);
 	p.i += 1;
 	return p.text[p.i - 1];
 };
@@ -129,7 +148,7 @@ const readKey = (p) => {
 const descend = (p, table, parts) => {
 	let at = table;
 	for (const part of parts) {
-		at[part] ??= {};
+		at[part] ??= newTable();
 		at = Array.isArray(at[part]) ? at[part].at(-1) : at[part];
 		if (!isTable(at)) fail(p, `${parts.join(".")} is not a table`);
 	}
@@ -142,7 +161,9 @@ const readPair = (p, table) => {
 	if (!peek(p, "=")) fail(p, "expected = after the key");
 	p.i += 1;
 	eat(p, SPACES);
-	descend(p, table, key.slice(0, -1))[key.at(-1)] = readValue(p);
+	const into = descend(p, table, key.slice(0, -1));
+	if (key.at(-1) in into) fail(p, `${key.join(".")} is defined twice`);
+	into[key.at(-1)] = readValue(p);
 };
 
 // --- values -----------------------------------------------------------------
@@ -172,7 +193,7 @@ const readArray = (p) => {
 };
 
 const readInlineTable = (p) => {
-	const table = {};
+	const table = newTable();
 	readItems(p, "}", "inline table", () => readPair(p, table));
 	return table;
 };
@@ -207,16 +228,16 @@ const readHeader = (p, root) => {
 	parent[last] ??= [];
 	if (!Array.isArray(parent[last]))
 		fail(p, `${key.join(".")} is not an array of tables`);
-	const table = {};
+	const table = newTable();
 	parent[last].push(table);
 	return table;
 };
 
-/** The document as nested plain objects. Throws an Error naming the line on anything
+/** The document as nested tables. Throws an Error naming the line on anything
     outside the subset. */
 export const parseTomlSubset = (text) => {
 	const p = { text: text.replace(/\r\n/g, "\n"), i: 0 };
-	const root = {};
+	const root = newTable();
 	let current = root;
 	for (;;) {
 		eat(p, BLANK);
