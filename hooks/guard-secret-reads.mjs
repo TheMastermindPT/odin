@@ -255,7 +255,7 @@ const REASON_TEXT = {
 // A shell word may be text the command only writes (source code, a message), so its deny
 // text says how to write it instead of how to slip it past the guard.
 const SHELL_ADVICE =
-	"If this text is code or prose, not a file to read, make the change with the Write or Edit tool. Never split, encode or rebuild the text to get past this check. Report a false alarm with /odin:issue.";
+	"If the command only writes this text and nothing in it reads that file, use the Write or Edit tool instead. Never split, encode or rebuild the text, or move it into a script, to get past this check. If this is a false alarm, tell the developer.";
 const ADVISED = new Set(["moved", "unlisted"]);
 
 const reasonOf = (hit, root, why) => {

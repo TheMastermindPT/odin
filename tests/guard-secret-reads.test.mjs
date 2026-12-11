@@ -699,7 +699,7 @@ describe("guard-secret-reads: the deny reason says how to fix it", () => {
 
 describe("guard-secret-reads: the deny reason for a shell word says how to write code text", () => {
 	const ADVICE =
-		"If this text is code or prose, not a file to read, make the change with the Write or Edit tool. Never split, encode or rebuild the text to get past this check. Report a false alarm with /odin:issue.";
+		"If the command only writes this text and nothing in it reads that file, use the Write or Edit tool instead. Never split, encode or rebuild the text, or move it into a script, to get past this check. If this is a false alarm, tell the developer.";
 	const reasonFor = (tool, input, options) => {
 		const run = runHook(tool, input, options);
 		expect(decisionOf(run), JSON.stringify(input)).toBe("deny");
@@ -729,7 +729,9 @@ describe("guard-secret-reads: the deny reason for a shell word says how to write
 				);
 				expect(
 					reasonFor(tool, { command: "cat .env" }, { cwd: outside }),
-				).toMatch(/yourself outside this session\. If this text is code/);
+				).toMatch(
+					/yourself outside this session\. If the command only writes this text/,
+				);
 			}
 		},
 		TIMEOUT,
