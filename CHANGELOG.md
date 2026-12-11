@@ -40,6 +40,7 @@ All notable changes to Odin are documented in this file.
 - **Mixed-language commits in `odin reprove-red` (#3):** derive the runner language from `--test` or the new `--language python|other` option and split mixed whole-file calls in `odin preflight`, reporting skipped other-language tests explicitly instead of refusing mixed Python and JS/TS commits.
 - **Whole-file JS/TS load errors in `odin reprove-red` (#1):** classify non-import load failures such as `SyntaxError` in whole-file runs (including alongside a valid import red, under `--repeat`, and on refactor pins) as `failed-to-load` (`changes-required`, exit 1) instead of `acceptable`.
 - **Silent test-helper omission in JS/TS `odin reprove-red` runs (#6):** report changed JS/TS helpers under non-`src/` test trees (such as `tests/helpers.ts`, outside `__mocks__/`) via `not overlaid:` diagnostics instead of leaving them at base silently.
+- **Secret-read guard advice on a blocked shell word (`hooks/guard-secret-reads.mjs`):** the deny text for a Bash or PowerShell word now says what to do when it is a false alarm: write code or prose with the Write or Edit tool, never split, encode or rebuild the text to get past the check, and report it with `/odin:issue`. What is denied does not change.
 
 ## [0.2.0] - 2026-12-06
 
