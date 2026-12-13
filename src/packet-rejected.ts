@@ -7,9 +7,14 @@
 // logged (packet-decisions.ts) gives one entry per rejected option: on its target when
 // that is the slice file or intent.md (`current`, no line), else on a touched file it
 // cites (no quote: possibly stale). One entry per source file and finding (option,
-// rejected option of a decision); exact path before an earlier name, current before
-// stale, rejected before falsified before decision before option, newest source file
-// first; at most MAX_ENTRIES.
+// rejected option of a decision). The slice's own mechanism options (in its evidence
+// folder) count whatever file they name: a reviewer could re-raise them, and before the
+// build the write-set may not hold that file yet; one that names no location shows on the
+// slice file, with no line. Before the build a write-set's folder or glob reaches every
+// path it allows, by its name as cited. What could not be read or matched is a gap, named
+// in the section. The slice's own options come first, then exact path before an earlier
+// name, current before stale, rejected before falsified before decision before option,
+// newest source file first; at most MAX_ENTRIES.
 
 import { lineRuleIds } from "../skills/_shared/secret-rules.mjs";
 import type { DecisionEntry } from "./decision-log.ts";
@@ -22,8 +27,10 @@ import {
 	type RejectedKind,
 	readSources,
 	type SourceItem,
+	type Undecided,
 } from "./packet-rejected-sources.ts";
 import type { AbsPath, Notes, RepoPath, Rev } from "./packet-types.ts";
+import { allows, isConcrete } from "./packet-writeset.ts";
 
 const MAX_ENTRIES = 5;
 const MAX_FOLLOWED = 30;
@@ -34,7 +41,8 @@ const UNREADABLE = "possibly stale (file not readable at the checked commit)";
 
 export type RejectedEntry = {
 	readonly path: RepoPath;
-	/** Null for a decision matched by its target: it names a file, not a line. */
+	/** Null for a decision matched by its target and for an option that names no code
+	    location: each names a file, not a line. */
 	readonly line: number | null;
 	readonly kind: RejectedKind;
 	readonly claim: string;
@@ -46,7 +54,8 @@ export type RejectedEntry = {
 export type Rejected = {
 	readonly entries: readonly RejectedEntry[];
 	readonly more: number;
-	readonly corrupt: readonly string[];
+	/** Why some rejections are not among the entries, one reason each. */
+	readonly gaps: readonly string[];
 };
 
 /** How a cited path reaches a touched file. */
@@ -89,6 +98,7 @@ const lookupOf = (
 	const lookup = new Map<string, Hit[]>();
 	for (const touched of model.touched)
 		addHit(lookup, touched, { touched, exact: true });
+	if (model.touched.length === 0) return lookup;
 	if (rev === null) {
 		notes.push(
 			"already rejected: no commit to follow renames: exact paths only",
@@ -184,6 +194,8 @@ type Ranked = RejectedEntry & {
 	readonly id: string;
 	readonly exact: boolean;
 	readonly store: string;
+	/** An option of the slice's own evidence: it leads, being the slice's latest. */
+	readonly own: boolean;
 };
 
 const isCurrent = (e: Ranked) => e.freshness === "current";
@@ -197,25 +209,61 @@ const byPreference = (a: Ranked, b: Ranked) =>
 	Number(b.exact) - Number(a.exact) ||
 	Number(isCurrent(b)) - Number(isCurrent(a));
 
-const byOrder = (a: Ranked, b: Ranked) =>
-	byPreference(a, b) ||
-	KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) ||
+const byPlace = (a: Ranked, b: Ranked) =>
+	Number(a.line === null) - Number(b.line === null) ||
 	baseName(b.source).localeCompare(baseName(a.source)) ||
 	b.source.localeCompare(a.source) ||
 	a.path.localeCompare(b.path) ||
 	(a.line ?? 0) - (b.line ?? 0) ||
 	a.id.localeCompare(b.id);
 
+const byOrder = (a: Ranked, b: Ranked) =>
+	Number(b.own) - Number(a.own) ||
+	byPreference(a, b) ||
+	KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) ||
+	byPlace(a, b);
+
+/** The touched files a cited path of `source` reaches; a path the slice's own options
+    name counts as it stands. */
+type Reach = (path: RepoPath, source: string) => readonly Hit[];
+
+/** True for a file of the slice's own evidence folder, as shown. */
+const isOwn = (model: PacketModel, source: string): boolean => {
+	const { feature, slice } = model.located;
+	const folder = baseName(slice.abs).replace(/\.md$/, "");
+	return source.startsWith(
+		`.odin/evidence/features/${feature}/slices/${folder}/`,
+	);
+};
+
+/** Before the build, a write-set's folder, glob or bare name reaches what it allows. */
+const isPlanned = (model: PacketModel, path: RepoPath): boolean =>
+	model.changed === null && model.writeSet.some((e) => allows(e, path));
+
+const reachOf =
+	(model: PacketModel, lookup: ReadonlyMap<string, readonly Hit[]>): Reach =>
+	(path, source) =>
+		lookup.get(path) ??
+		(isOwn(model, source) || isPlanned(model, path)
+			? [{ touched: path, exact: true }]
+			: []);
+
+type Matching = {
+	readonly reach: Reach;
+	readonly rev: Rev | null;
+	readonly read: Reader;
+	readonly isOwn: (source: string) => boolean;
+};
+
 /** Every match of `item`'s citations. */
 const matchesOf = (
 	item: SourceItem,
-	lookup: ReadonlyMap<string, readonly Hit[]>,
-	rev: Rev | null,
-	read: Reader,
+	{ reach, rev, read, isOwn: owns }: Matching,
 ): Ranked[] => {
 	const text = shownText(item);
+	const own = owns(item.source);
 	return item.citations.flatMap((c) =>
-		(lookup.get(c.path) ?? []).map((hit) => ({
+		reach(c.path, item.source).map((hit) => ({
 			path: hit.touched,
 			line: c.line,
 			kind: item.kind,
@@ -225,9 +273,33 @@ const matchesOf = (
 			id: item.id,
 			exact: hit.exact,
 			store: item.store,
+			own,
 		})),
 	);
 };
+
+/** The slice's own options that name no code location, on the slice file. */
+const unplacedOptions = (
+	model: PacketModel,
+	items: readonly SourceItem[],
+): Ranked[] =>
+	items
+		.filter((i) => i.citations.length === 0 && isOwn(model, i.source))
+		.map((item) => ({
+			path: model.located.slice.rel,
+			line: null,
+			kind: item.kind,
+			...shownText(item),
+			source: item.source,
+			freshness: "possibly stale (no code location)",
+			id: item.id,
+			exact: true,
+			store: item.store,
+			own: true,
+		}));
+
+const keyOf = (m: { readonly store: string; readonly id: string }): string =>
+	`${m.store}\0${m.id}`;
 
 /** One entry per (store, id): the preferred match. The store is the canonical file, not
     the shown `source`, so two stores shown alike (one in a linked worktree, one in the
@@ -235,7 +307,7 @@ const matchesOf = (
 const bestPerItem = (matches: readonly Ranked[]): Ranked[] => {
 	const best = new Map<string, Ranked>();
 	for (const m of matches) {
-		const key = `${m.store}\0${m.id}`;
+		const key = keyOf(m);
 		const kept = best.get(key);
 		if (!kept || byPreference(m, kept) < 0) best.set(key, m);
 	}
@@ -246,6 +318,7 @@ const plain = ({
 	id: _id,
 	exact: _exact,
 	store: _store,
+	own: _own,
 	...entry
 }: Ranked): RejectedEntry => entry;
 
@@ -283,40 +356,102 @@ const targetMatches = (decisions: SliceDecisions): Ranked[] =>
 				id: item.id,
 				exact: true,
 				store: item.store,
+				own: false,
 			})),
 		);
 
-/** True when nothing can match: no touched file and no logged decision targeting the
-    slice file or intent.md. */
-export const nothingToMatch = (model: PacketModel): boolean =>
-	!model.touched.length &&
-	!model.decisions.entries.some((e) => targetsSlice(model.decisions, e));
+/** Why some rejections are missing from the entries: source files that could not be
+    read, options nobody chose between yet that this slice's files or folder hold, and
+    rejections a write-set that names no file leaves unmatched. */
+const gapsOf = (
+	model: PacketModel,
+	reach: Reach,
+	sources: {
+		readonly corrupt: readonly string[];
+		readonly undecided: readonly Undecided[];
+		readonly unread: readonly string[];
+		readonly unmatched: number;
+	},
+): string[] => {
+	const undecided = sources.undecided
+		.filter(
+			(u) =>
+				isOwn(model, u.source) ||
+				u.citations.some((c) => reach(c.path, u.source).length > 0),
+		)
+		.map((u) => u.source);
+	const unplanned = model.changed === null && model.writeSet.length === 0;
+	return [
+		...(sources.corrupt.length
+			? [
+					`unreadable or malformed source file(s): ${sources.corrupt.join(", ")}`,
+				]
+			: []),
+		...(undecided.length
+			? [`no \`chosen:\` line yet in ${undecided.join(", ")}`]
+			: []),
+		...(sources.unread.length
+			? [`unread option row(s) in ${sources.unread.join(", ")}`]
+			: []),
+		...(unplanned && sources.unmatched > 0
+			? [
+					`no touched files (the slice names no file), so ${sources.unmatched} earlier rejection(s) could not be matched`,
+				]
+			: []),
+	];
+};
+
+/** The diagnostic for a planned folder or glob, whose files' earlier names git is not
+    asked for, when some rejection matched nothing. */
+const unfollowedNote = (model: PacketModel, unmatched: number): string[] => {
+	const planned = model.changed === null ? model.writeSet : [];
+	const wide = planned.filter((e) => !isConcrete(e));
+	if (wide.length === 0 || unmatched === 0) return [];
+	return [
+		`already rejected: renames are not followed under ${wide.map((e) => `\`${e}\``).join(", ")}: ${unmatched} earlier rejection(s) on other paths not shown`,
+	];
+};
 
 /** The Already rejected entries of the model's touched files and of the decisions on
     the slice. */
 export const alreadyRejected = (model: PacketModel, notes: Notes): Rejected => {
 	const { root, home } = model.located;
 	const found = readSources([...new Set([home, root])], notes);
-	const sources = {
-		items: [...found.items, ...model.decisions.entries.flatMap(itemsOf)],
-		corrupt: [...found.corrupt, ...model.decisions.corrupt],
-	};
+	const items = [...found.items, ...model.decisions.entries.flatMap(itemsOf)];
 	const rev = model.revisions?.candidate ?? model.historyRev;
-	const lookup = lookupOf(model, rev, notes);
+	const reach = reachOf(model, lookupOf(model, rev, notes));
 	const cache = new Map<RepoPath, string[] | null>();
 	const readAt: Reader = (path) => {
 		if (!cache.has(path) && rev !== null)
 			cache.set(path, fileLines(root, rev, path));
 		return cache.get(path) ?? null;
 	};
-	const ranked = bestPerItem([
+	const matching = {
+		reach,
+		rev,
+		read: readAt,
+		isOwn: (source: string) => isOwn(model, source),
+	};
+	const matches = [
 		...targetMatches(model.decisions),
-		...sources.items.flatMap((item) => matchesOf(item, lookup, rev, readAt)),
-	]).sort(byOrder);
+		...unplacedOptions(model, items),
+		...items.flatMap((item) => matchesOf(item, matching)),
+	];
+	const shown = new Set(matches.map(keyOf));
+	const ranked = bestPerItem(matches).sort(byOrder);
+	const unmatched = items.filter(
+		(i) => i.citations.length > 0 && !shown.has(keyOf(i)),
+	).length;
+	notes.push(...unfollowedNote(model, unmatched));
 	return {
 		entries: ranked.slice(0, MAX_ENTRIES).map(plain),
 		more: Math.max(0, ranked.length - MAX_ENTRIES),
-		corrupt: sources.corrupt,
+		gaps: gapsOf(model, reach, {
+			corrupt: [...found.corrupt, ...model.decisions.corrupt],
+			undecided: found.undecided,
+			unread: found.unread,
+			unmatched,
+		}),
 	};
 };
 

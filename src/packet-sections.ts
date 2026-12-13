@@ -20,6 +20,7 @@ import {
 	trimBlank,
 	unfencedLines,
 } from "./markdown.ts";
+import { type CitedIds, citedIds } from "./packet-cites.ts";
 import {
 	insidePath,
 	type Located,
@@ -319,10 +320,12 @@ const decisionItems = (lines: readonly string[]) => {
 
 /** The Decisions section without the ID-bearing items the slice does not cite: an item
     with no ID cannot be cited, so it is kept. */
-const citedDecisions = (lines: readonly string[], slice: Markdown): string => {
+const citedDecisions = (
+	lines: readonly string[],
+	cites: CitedIds["cites"],
+): string => {
 	const [heading = "", ...rest] = lines;
 	const { intro, items } = decisionItems(rest);
-	const cites = (id: string) => new RegExp(`\\b${id}\\b`).test(slice);
 	const kept = items.filter((item) => {
 		const id = DECISION_ID.exec(item[0] ?? "")?.[1];
 		return id === undefined || cites(id);
@@ -371,12 +374,16 @@ export const intentSection = (model: PacketModel, notes: Notes) => {
 			data: { bytes: null, excerpt_bytes: null },
 		} satisfies BuiltSection;
 	}
-	const sliceBody = splitFrontmatter(slice.text).body;
+	const cited = citedIds(splitFrontmatter(slice.text).body);
+	for (const range of cited.skipped)
+		notes.push(
+			`decision range not expanded (descending or over 100 ids): ${range}`,
+		);
 	const kept = sectionsOf(splitFrontmatter(intent.text).body)
 		.filter((s) => !LEFT_OUT.test(s.title))
 		.map((s) =>
 			DECISIONS.test(s.title)
-				? citedDecisions(s.lines, sliceBody)
+				? citedDecisions(s.lines, cited.cites)
 				: s.lines.join("\n"),
 		);
 	const excerpt = trimBlank(

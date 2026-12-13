@@ -57,10 +57,11 @@ source. Reuse this schema in `artifact-review-dispatch.md` and the three agents:
 
 For a feature slice, the packet is built, not hand-written (in candidate mode,
 only after the deterministic checks and the preflight):
-`odin packet --mode <intent|candidate> --slice-file <slice file> [--base <base_commit> --candidate <candidate_revision> --patch <patch_path>] [--evidence <path>]...`
-(the bracketed options are candidate mode's). Its `data.rendered`, verbatim, is
+`odin packet --mode <intent|candidate> --slice-file <slice file> [--base <base_commit> --candidate <candidate_revision> --patch <patch_path>] [--evidence <path>]... [--out <path>]`
+(the bracketed options but `--out` are candidate mode's). Its `data.rendered`, verbatim, is
 the `review_packet`: the bindings above under the same names, the slice contract
-and only the intent the slice relies on. Record
+and only the intent the slice relies on; a large one goes as its `--out` file
+(`artifact-review-dispatch.md`, section 1). Record
 `data.packet_bytes` and `data.packet_sha256` with the review evidence. Never pass
 an earlier review report as `--evidence`: the command refuses it as broken.
 The command has three modes, `build|intent|candidate`: reviewers get `intent` or
@@ -81,6 +82,10 @@ and untracked candidate files; record and preserve deliberate exclusions.
 Store new-file contents with the snapshot, not only their names. A tracked-only
 `git diff`, branch name, or timestamp is not an identity. Never stage changes
 just to obtain a snapshot without permission.
+
+The packet reaches the reviewers inline or, when it is large, as a file whose bytes
+and SHA-256 the parent checks before and after: `artifact-review-dispatch.md`,
+section 1.
 
 ## Integration
 

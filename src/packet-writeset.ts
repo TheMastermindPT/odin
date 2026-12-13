@@ -3,10 +3,7 @@
 //   - every test path the slice's `Test Contract: <id>` names (test-contract.mjs reads
 //     them), except a pin's: a pin's file must already pass and is not the slice's to
 //     change;
-//   - every path in backticks inside a write-set section (a heading titled `Write set`,
-//     `Write-set`, `Files`, `Changes Required`, `Affected paths`, `Affected source/test
-//     paths`, `Affected files` or `Allowed paths`), or on a list item labelled that way
-//     (`- **Write set**: \`src/a.ts\`, \`src/b.ts\``); a `\` in a path is read as `/`.
+//   - every path its write-set sections and labels list (packet-writeset-text.ts).
 // An entry ending in `/` allows that folder; one holding `*` is a glob (`**` crosses
 // folders); a bare name or a plugin-relative path allows any path that ends with it.
 
@@ -16,38 +13,22 @@ import {
 	parseTestContract,
 } from "../skills/_shared/test-contract.mjs";
 import { gitProblem, nulFields, runGit } from "./git.ts";
-import { dropSections, findSection } from "./markdown.ts";
+import { dropSections } from "./markdown.ts";
+import { trackedFiles } from "./packet-impact.ts";
 import type {
 	AbsPath,
 	Markdown,
+	Notes,
 	RepoPath,
 	Rev,
 	SliceId,
 	Slug,
 } from "./packet-types.ts";
-
-// The write-set names the skills write: `Write set`, a plan phase's `Changes Required`,
-// the design's Next Slice "affected source/test paths", and the older names.
-const WRITE_SET_NAME =
-	"write[- ]?set|files|changes required|affected(?: (?:source|test)(?:/test| and test)?)? (?:paths|files)|allowed (?:paths|files|writes)";
-const WRITE_SET_TITLE = new RegExp(`^(?:${WRITE_SET_NAME})\\b`, "i");
-const LABEL_LINE = new RegExp(
-	`^\\s*[-*]\\s+(?:\\*\\*)?(?:${WRITE_SET_NAME})(?:\\*\\*)?\\s*:(?:\\*\\*)?(.*)$`,
-	"i",
-);
-const PATH_TOKEN = /^[\w.@~+*/-]+$/;
-
-/** True for a backticked token that names a path: no spaces, and a folder or an
-    extension. */
-const isPathToken = (token: string): boolean =>
-	PATH_TOKEN.test(token) && (token.includes("/") || /\.\w+$/.test(token));
-
-/** The backticked path tokens of `text`, `\` read as `/` (a Windows-typed path). */
-const ticked = (text: Markdown): string[] =>
-	[...text.matchAll(/`([^`]+)`/g)].flatMap((m) => {
-		const token = m[1]?.replaceAll("\\", "/");
-		return token !== undefined && isPathToken(token) ? [token] : [];
-	});
+import {
+	type IsTracked,
+	type ListedWriteSet,
+	listedWriteSet,
+} from "./packet-writeset-text.ts";
 
 /** The contract's non-pin test paths, or [] (and why) when it has no such section. */
 export const contractOf = (
@@ -75,20 +56,64 @@ export const normativeOf = (text: Markdown): Markdown =>
 		/^(?:developer context|tdd evidence)\b/i.test(t),
 	);
 
-/** The declared write-set of a slice's normative text, sorted and unique. */
+/** The whole write-set: what the slice lists, and the contract's non-pin test paths. */
+export type WriteSet = ListedWriteSet & {
+	/** True when the slice lists a file itself, beside its Test Contract's. */
+	readonly listsFiles: boolean;
+};
+
+/** The declared write-set of a slice's normative text, its paths sorted and unique. */
 export const declaredWriteSet = (
 	normative: Markdown,
 	behaviors: readonly ContractBehavior[],
-): string[] => {
-	const fromContract = behaviors
+	isTracked: IsTracked,
+): WriteSet => {
+	const listed = listedWriteSet(normative, isTracked);
+	const tests = behaviors
 		.filter((b) => !b.pin)
 		.flatMap((b) => b.tests.map((t) => t.path));
-	const section = findSection(normative, (t) => WRITE_SET_TITLE.test(t));
-	const fromSection = ticked((section?.lines ?? []).slice(1).join("\n"));
-	const fromLabels = normative
-		.split("\n")
-		.flatMap((line) => ticked(LABEL_LINE.exec(line)?.[1] ?? ""));
-	return [...new Set([...fromContract, ...fromSection, ...fromLabels])].sort();
+	return {
+		...listed,
+		paths: [...new Set([...tests, ...listed.paths])].sort(),
+		listsFiles: listed.paths.length > 0,
+	};
+};
+
+/** Whether git tracks a token at one of `revs` (null: in the index), read once and only
+    when asked. A revision git cannot list is a note: the token then stays left out, and
+    named. */
+export const trackedAt = (
+	root: AbsPath,
+	revs: readonly (Rev | null)[],
+	notes: Notes,
+): IsTracked => {
+	let files: ReadonlySet<string> | undefined;
+	const read = (): ReadonlySet<string> => {
+		const found = new Set<string>();
+		for (const rev of new Set(revs))
+			try {
+				for (const path of trackedFiles(root, rev)) addEnds(found, path);
+			} catch (error) {
+				notes.push(
+					`write-set: files git tracks not checked: ${error instanceof Error ? error.message : String(error)}`,
+				);
+			}
+		return found;
+	};
+	return (token) => {
+		files ??= read();
+		return files.has(token.replace(/^\.\//, ""));
+	};
+};
+
+/** Adds `path` and every shorter end of it (`a/b/c`, `b/c`, `c`) to `found`: a
+    write-set entry allows any path that ends with it. */
+const addEnds = (found: Set<string>, path: RepoPath) => {
+	for (let at = 0; at !== -1; ) {
+		found.add(path.slice(at));
+		const next = path.indexOf("/", at);
+		at = next === -1 ? -1 : next + 1;
+	}
 };
 
 const globRegExp = (glob: RepoPath): RegExp => {
@@ -102,7 +127,7 @@ const globRegExp = (glob: RepoPath): RegExp => {
 };
 
 /** True when `path` (repository-relative) is allowed by the write-set entry `entry`. */
-const allows = (entry: RepoPath, path: RepoPath): boolean => {
+export const allows = (entry: RepoPath, path: RepoPath): boolean => {
 	const clean = entry.replace(/^\.\//, "");
 	if (clean.includes("*")) return globRegExp(clean).test(path);
 	if (clean.endsWith("/"))

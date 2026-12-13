@@ -28,11 +28,7 @@ import {
 	notAvailable,
 	type PacketModel,
 } from "./packet-model.ts";
-import {
-	alreadyRejected,
-	entryLine,
-	nothingToMatch,
-} from "./packet-rejected.ts";
+import { alreadyRejected, entryLine } from "./packet-rejected.ts";
 import {
 	checkScripts,
 	NO_RULE_FILES,
@@ -42,9 +38,29 @@ import {
 } from "./packet-rules.ts";
 import type { Notes } from "./packet-types.ts";
 import { isFeatureOwn, outsideWriteSet } from "./packet-writeset.ts";
+import { headingsHint, leftOutNote } from "./packet-writeset-text.ts";
 
 const NO_WRITE_SET =
 	"the slice declares no write-set (no Test Contract test paths, no `Write set` list)";
+
+/** The diagnostics on how the write-set was read: no file listed (the headings it accepts
+    and those the slice has), and what it names that was left out. */
+const writeSetNotes = (model: PacketModel): string[] => {
+	const { normative, writeSet, writeSetRead } = model;
+	const left = leftOutNote(writeSetRead);
+	const noted = left ? [`write-set: ${left}`] : [];
+	if (writeSetRead.listsFiles) return noted;
+	const why = writeSet.length
+		? "the slice lists no file under a write-set heading: only its Test Contract paths count"
+		: NO_WRITE_SET;
+	return [`${why}; ${headingsHint(normative)}`, ...noted];
+};
+
+/** The line under the write-set on what it names that was left out, or nothing. */
+const leftOutBlock = (model: PacketModel): string[] => {
+	const left = leftOutNote(model.writeSetRead);
+	return left ? [`In the write-set, ${left}`, ""] : [];
+};
 
 /** The candidate's changed files outside the write-set, or null outside candidate mode. */
 const outOfScope = (model: PacketModel): string[] | null => {
@@ -99,7 +115,7 @@ const ruleLines = (
 /** Section 4: guardrails. */
 export const guardrailsSection = (model: PacketModel, notes: Notes) => {
 	const { root } = model.located;
-	if (!model.writeSet.length) notes.push(NO_WRITE_SET);
+	notes.push(...writeSetNotes(model));
 	const outside = outOfScope(model);
 	const decisions = standingDecisions(root);
 	const ruled = model.changed
@@ -110,6 +126,7 @@ export const guardrailsSection = (model: PacketModel, notes: Notes) => {
 		"",
 		bullets(model.writeSet.map(code), notAvailable(NO_WRITE_SET)),
 		"",
+		...leftOutBlock(model),
 		...outOfScopeBlock(model, outside, notes),
 		...(outside === null ? [] : [""]),
 		"Rules that apply to the touched paths (read them):",
@@ -297,37 +314,31 @@ const tddEvidence = (model: PacketModel, notes: Notes): string[] => {
 	];
 };
 
-/** The Already rejected status: entries built; none only when no source was corrupt. */
-const rejectedStatus = (entries: number, corrupt: readonly string[]) => {
+/** The Already rejected status: entries built; none only when nothing is missing. */
+const rejectedStatus = (entries: number, gaps: readonly string[]) => {
 	if (entries) return "built";
-	return corrupt.length ? "not-available" : "none";
+	return gaps.length ? "not-available" : "none";
 };
 
 /** Section 6: what earlier reviews and mechanism options already rejected on the
-    touched files (packet-rejected.ts). */
+    touched files (packet-rejected.ts), and why some of it is missing. */
 export const rejectedSection = (model: PacketModel, notes: Notes) => {
-	const title = "6. Already rejected";
-	if (nothingToMatch(model))
-		return {
-			title,
-			body: "no touched files",
-			status: "none",
-			data: { entries: [], more: 0 },
-		} satisfies BuiltSection;
-	const { entries, more, corrupt } = alreadyRejected(model, notes);
-	const status = rejectedStatus(entries.length, corrupt);
+	const { entries, more, gaps } = alreadyRejected(model, notes);
 	const lines = [
 		...entries.map((e) => `- ${entryLine(e)}`),
 		...(more ? [`- … ${more} more`] : []),
+		...gaps.map((gap) => `- ${notAvailable(gap)}`),
 	];
-	const empty =
-		status === "none"
+	const planned = model.changed === null && model.writeSet.length > 0;
+	const nothing =
+		model.touched.length || planned
 			? "nothing rejected touches these paths"
-			: notAvailable(`unreadable source file(s): ${corrupt.join(", ")}`);
+			: "no touched files";
+	const empty = gaps.length ? notAvailable(gaps.join("; ")) : nothing;
 	return {
-		title,
-		body: lines.length ? lines.join("\n") : empty,
-		status,
+		title: "6. Already rejected",
+		body: entries.length ? lines.join("\n") : empty,
+		status: rejectedStatus(entries.length, gaps),
 		data: { entries: [...entries], more },
 	} satisfies BuiltSection;
 };
