@@ -1219,6 +1219,53 @@ describe("earlier proofs: what a later slice does to an earlier slice's tests", 
 		TEST_TIMEOUT,
 	);
 
+	it.each([
+		[
+			"a JSX line added to another test leaves the earlier test alone",
+			[
+				"render(<Panel />);",
+				"render(<Panel />);\n\trender(<Row name={name} />);",
+			],
+			[],
+		],
+		[
+			"a JSX line changed in the earlier test touches it alone",
+			["<Cart items={items} />", "<Cart items={none} />"],
+			[
+				expect.objectContaining({
+					file: "tests/cart.test.tsx",
+					test: "B3: shows the cart",
+					state: "touched",
+				}),
+			],
+		],
+	])(
+		"%s",
+		(_name, change, touched) => {
+			const f = feature({
+				mutate: (repo) => edit(repo, "tests/cart.test.tsx", ...change),
+				slices: {
+					"02-s2.md": sliceFile(
+						"S2",
+						"S2 adds the cart suite.",
+						"- **Behavior B3**: shows the cart.\n  - Test: `B3: shows the cart` -> `tests/cart.test.tsx`\n  - Expected red: none — pin\n- **Behavior B4**: empties the cart.\n  - Test: `B4: empties it` -> `tests/cart.test.tsx`\n  - Expected red: none — pin\n",
+					),
+					"03-s3.md": S3_CONTRACT,
+				},
+				approve: ["02-s2.md"],
+				extraBase: {
+					"tests/cart.test.tsx":
+						'it("B3: shows the cart", () => {\n\trender(<Cart items={items} />);\n});\n\nit("B4: empties it", () => {\n\trender(<p>it\'s empty</p>);\n});\n\nit("shows a panel", () => {\n\trender(<Panel />);\n});\n',
+				},
+			});
+			const r = f.preflight();
+			expect(r.earlierProofs).toEqual(touched);
+			expect(r.findings).toHaveLength(touched.length);
+			expect(r.diagnostics.join("\n")).not.toContain("cannot be scanned");
+		},
+		TEST_TIMEOUT,
+	);
+
 	it(
 		"a rerun of a title with quotes and spaces is quoted for a POSIX shell",
 		() => {
