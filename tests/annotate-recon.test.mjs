@@ -10,7 +10,7 @@ import {
 	rmSync,
 	symlinkSync,
 } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { initRepo } from "./helpers/git-fixtures.mjs";
@@ -28,6 +28,7 @@ import {
 	TIMEOUT,
 	tempDir,
 } from "./helpers/recon-fixtures.mjs";
+import { shortAliasOf } from "./helpers/short-alias.mjs";
 
 afterEach(cleanRecon);
 
@@ -303,15 +304,13 @@ describe("recon: the letter case of the target", () => {
 	};
 
 	it.skipIf(!CASE_BLIND)(
-		"a target typed in another case is broken, nested, absolute or untracked",
+		"a target typed in another case is broken, nested or absolute",
 		() => {
 			const dir = repoWith({ "src/app/a.ts": "x\n" });
-			put(dir, "new/b.ts");
 			for (const [arg, asked, tracked] of [
 				["SRC/app", "SRC/app", "src/app"],
 				["src/App", "src/App", "src/app"],
 				[join(dir, "SRC", "app"), "SRC/app", "src/app"],
-				["NEW", "NEW", "new"],
 			]) {
 				const res = recon(dir, arg);
 				expect(res.stderr).toBe(mismatch(asked, tracked));
@@ -331,6 +330,47 @@ describe("recon: the letter case of the target", () => {
 			put(dir, "SRC/sub/new.ts");
 			expect(recon(dir, "SRC").stderr).toBe(mismatch("SRC", "src"));
 			expect(recon(dir, "SRC/sub").stderr).toBe(mismatch("SRC/sub", "src/sub"));
+		},
+		TIMEOUT,
+	);
+
+	it.skipIf(!CASE_BLIND)(
+		"a folder renamed on disk is broken even when the target is typed as git spells it",
+		() => {
+			const dir = repoWith({ "src/app/a.ts": "x\n" });
+			renameOnDisk(dir, "src", "SRC");
+			for (const [arg, onDisk, tracked] of [
+				["src", "SRC", "src"],
+				["Src", "SRC", "src"],
+				[join(dir, "src"), "SRC", "src"],
+				["src/app", "SRC/app", "src/app"],
+				["src/APP", "SRC/app", "src/app"],
+			]) {
+				const res = recon(dir, arg);
+				expect(res.stderr).toBe(mismatch(`${onDisk} on disk`, tracked));
+				expect(res.status).toBe(1);
+				expect(block(res.stdout, "folders")).toEqual([]);
+			}
+		},
+		TIMEOUT,
+	);
+
+	it.skipIf(!CASE_BLIND)(
+		"an untracked folder typed in another case is no mismatch, unless a tracked parent is",
+		() => {
+			const dir = repoWith({ "src/a.ts": "x\n" });
+			put(dir, "new/b.ts");
+			put(dir, "src/new/b.ts");
+			for (const [arg, target] of [
+				["NEW", "new"],
+				["src/New", "src/new"],
+			]) {
+				const res = recon(dir, arg);
+				expect(res.stderr).toBe("");
+				expect(header(res.stdout, "target")).toBe(target);
+				expect(header(res.stdout, "files")).toBe("1");
+			}
+			expect(recon(dir, "SRC/New").stderr).toBe(mismatch("SRC/New", "src/New"));
 		},
 		TIMEOUT,
 	);
@@ -355,6 +395,25 @@ describe("recon: the letter case of the target", () => {
 				expect(res.stderr, arg).toBe("");
 				expect(header(res.stdout, "target")).toBe("src");
 				expect(header(res.stdout, "untracked")).toBe("0");
+			}
+		},
+		TIMEOUT,
+	);
+
+	// The alias is the long path itself on a volume that makes no short names.
+	it.skipIf(process.platform !== "win32")(
+		"a repository or folder reached through a Windows short name is no mismatch",
+		() => {
+			const dir = repoWith({ "long folder name/a.ts": "x\n" });
+			const target = shortAliasOf(join(dir, "long folder name"));
+			for (const [cwd, arg] of [
+				[dir, target],
+				[dir, basename(target)],
+				[shortAliasOf(dir), "long folder name"],
+			]) {
+				const res = recon(cwd, arg);
+				expect(res.stderr, arg).toBe("");
+				expect(header(res.stdout, "target")).toBe("long folder name");
 			}
 		},
 		TIMEOUT,

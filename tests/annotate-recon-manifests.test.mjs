@@ -242,7 +242,7 @@ describe("recon: pnpm-workspace.yaml packages lists", () => {
 
 	it.each([
 		["a block list with no items", "packages:\nonlyBuiltDependencies: []\n"],
-		["an empty flow list", "packages: []\n"],
+		["a flow list of empty items", "packages: ['']\n"],
 		["a key at the end of the file", "packages:\n"],
 	])(
 		"%s is broken, never an empty workspace",
@@ -252,6 +252,45 @@ describe("recon: pnpm-workspace.yaml packages lists", () => {
 			expect(res.status).toBe(1);
 			expect(block(res.stdout, "diagnostics")).toEqual([
 				"broken\tpnpm-workspace.yaml\tpackages: has no entries",
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		["at the end of the file", "packages: []\n"],
+		[
+			"with a comment, before another key",
+			"packages: [ ] # none yet\n\n# more\nonlyBuiltDependencies:\n  - esbuild\n",
+		],
+	])(
+		"an explicit empty flow list %s is a workspace with no members",
+		(_, text) => {
+			const dir = repoWith({
+				"pnpm-workspace.yaml": text,
+				"packages/a/package.json": pkg({ name: "a" }),
+			});
+			const res = recon(dir, ".");
+			expect(res.stderr).toBe("");
+			expect(res.status).toBe(0);
+			expect(block(res.stdout, "manifests")).toContain(
+				"pnpm-workspace.yaml\tkind=pnpm-workspace",
+			);
+			expect(block(res.stdout, "workspaces")).toEqual([]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"list items under an empty flow list are broken, never dropped",
+		() => {
+			const dir = repoWith({
+				"pnpm-workspace.yaml": "packages: []\n  - packages/*\n",
+			});
+			const res = recon(dir, ".");
+			expect(res.status).toBe(1);
+			expect(block(res.stdout, "diagnostics")).toEqual([
+				"broken\tpnpm-workspace.yaml\tpackages: is not a list",
 			]);
 		},
 		TIMEOUT,
@@ -388,6 +427,92 @@ describe("recon: go.mod", () => {
 			expect(res.stderr).toBe("");
 			expect(block(res.stdout, "dependencies")).toEqual([
 				"go.mod\trequire\tgithub.com/a/b, golang.org/x/c",
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		["a block", "module (\n\texample.com/root\n)\n"],
+		[
+			"a block with comments",
+			"module( // why\n\t// the path\n\texample.com/root // here\n) // end\n",
+		],
+		["a quoted path", 'module "example.com/root" // why\n'],
+		["a raw quoted path in a block", "module (\n\t`example.com/root`\n)\n"],
+		["a line with a trailing comment", "module example.com/root // why\n"],
+	])(
+		"reads the module name from %s",
+		(_, text) => {
+			const dir = repoWith({ "go.mod": `${text}\ngo 1.22\n` });
+			const res = recon(dir, ".");
+			expect(res.stderr).toBe("");
+			expect(res.status).toBe(0);
+			expect(block(res.stdout, "manifests")).toEqual([
+				"go.mod\tkind=go\tname=example.com/root",
+			]);
+		},
+		TIMEOUT,
+	);
+
+	const notOnePath = (n, spec) => `line ${n}: not one module path: ${spec}`;
+
+	it.each([
+		[
+			"text after the module path",
+			"module example.com/root extra\n",
+			notOnePath(1, "example.com/root extra"),
+		],
+		[
+			"text after a quoted module path",
+			'module "example.com/root" extra\n',
+			notOnePath(1, '"example.com/root" extra'),
+		],
+		[
+			"an unclosed quote",
+			'module "example.com/root\n',
+			notOnePath(1, '"example.com/root'),
+		],
+		[
+			"a block opened after the path",
+			"module example.com/root (\n)\n",
+			notOnePath(1, "example.com/root ("),
+		],
+		["no path", "module\n", notOnePath(1, "(none)")],
+		[
+			"text after the path in a block",
+			"module (\n\texample.com/root extra\n)\n",
+			notOnePath(2, "example.com/root extra"),
+		],
+		["an empty module block", "module (\n)\n", "no module line"],
+		[
+			"a module block left open",
+			"module (\n\texample.com/root\n",
+			"line 1: unterminated module block",
+		],
+		[
+			"a repeated module line",
+			"module example.com/root\n\nmodule example.com/root\n",
+			"line 3: module is declared twice",
+		],
+		[
+			"a module line after a block",
+			"module (\n\texample.com/a\n)\nmodule example.com/b\n",
+			"line 4: module is declared twice",
+		],
+		[
+			"two paths in a module block",
+			"module (\n\texample.com/a\n\texample.com/b\n)\n",
+			"line 3: module is declared twice",
+		],
+	])(
+		"a module declaration with %s is broken",
+		(_, text, reason) => {
+			const dir = repoWith({ "go.mod": text });
+			const res = recon(dir, ".");
+			expect(res.status).toBe(1);
+			expect(block(res.stdout, "diagnostics")).toEqual([
+				`broken\tgo.mod\t${reason}`,
 			]);
 		},
 		TIMEOUT,
