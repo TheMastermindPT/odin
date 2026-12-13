@@ -1,14 +1,57 @@
 # Odin
 
-**An end-to-end, verification-first engineering system for Claude Code.**
+![Two black birds flying past a full moon. Make your agent prove its work.](./docs/assets/odin.jpg)
 
-Turn rough ideas into proof-carrying pull requests without losing architectural rigor. Odin combines structured discovery, codebase-grounded design, slice-by-slice red-to-green verification, isolated multi-lens reviews, adversarial claim checking, a standalone JSON CLI, and mechanical safety hooks in one zero-dependency plugin.
+**Odin is a free plugin for Claude Code. It gives your agent a way of working: ask first, build in small pieces, prove each one, then get it reviewed.**
 
-> **v0.2.0:** Runs on **Windows, macOS, and Linux** (zero npm runtime dependencies, 6,000+ automated tests). Every workflow works standalone or chained end to end.
+```text
+/plugin marketplace add TheMastermindPT/odin
+/plugin install odin@odin
+```
+
+Run the two lines one at a time in Claude Code, then restart it. You need [Node.js 24 or newer](https://nodejs.org) and Git. Works on Windows, macOS and Linux.
+
+## What it helps with
+
+| You have seen this | What Odin does |
+| --- | --- |
+| The agent built the wrong thing | Interviews you first, one question at a time, then repeats the idea back so you can correct it |
+| The tests pass, but they test nothing | Runs each new test on your **old** code first. If it passes there too, it proves nothing |
+| The agent reviewed its own work and loved it | Sends separate reviewers that can read your code but not change it, then checks their claims against the code |
+| It pushed before you were ready | Asks before your agent pushes or writes to GitHub |
+
+The test verdicts come from an ordinary program, not from the agent.
+
+## Try it on the branch you are on
+
+You do not have to take on the whole way of working. Start with one command:
+
+```text
+/odin:deep-review
+```
+
+It reads what your branch adds and writes you a report.
+
+## One change, start to finish
+
+Each stage is its own command. It writes its result into your project, stops, and gives you the next command. Nothing moves on without you.
+
+1. **`/odin:discover`** asks what you want and agrees it with you.
+2. **`/odin:research`** reads how your code works today and comes back with exact files and lines.
+3. **`/odin:design`** cuts the change into small pieces and says what must be true when each one is done.
+4. **`/odin:implement`** builds one piece, proves it, and waits for you to accept it or send it back.
+5. **`/odin:deep-review`** has separate reviewers look for bugs, security problems and risky dependencies.
+6. **`/odin:validate`**, then **`/odin:pr`**, check the result against what you agreed and open the pull request once you approve its text. Odin never merges.
+
+Small changes stay small: when you agree that one is, Odin asks at most three questions about the idea and skips the design stage.
+
+Odin is young (v0.2.0). If something breaks or confuses you, [open an issue](https://github.com/TheMastermindPT/odin/issues).
 
 ---
 
-## Why Odin
+The rest of this page is the detailed reference.
+
+## How it works, in detail
 
 Coding agents make writing code cheap, which means **building the wrong thing, shipping fake-green tests, accumulating quiet architectural rot, and rubber-stamping AI reviews** happen ten times faster too.
 
@@ -22,7 +65,7 @@ Most prompt packs answer that with longer instructions. Odin pairs **21 composab
    - `/odin:implement` executes one slice at a time with `odin preflight` and **`odin reprove-red`**, which rebuilds the base commit in an isolated scratch copy, overlays only the slice's tests, and proves they genuinely fail before your fix makes them pass (including `--repeat 2` flake checks, JS/TS import-red handling, Python editable-install guards, and Windows path canonicalization).
 3. **Adversarial, isolated reviews (no self-grading echo chambers)**
    - `/odin:deep-review` and `/odin:architectural-review` spawn mechanically **read-only** specialist reviewers across focused lenses (Quality, Security, Dependencies, Entity Boundaries, Cross-Module Interactions, Code Health, Drift, and LikeC4 conformance) so lenses never anchor on each other's stories.
-   - Every candidate finding passes through an adversarial **`claim-verifier`** that checks quotes, lines, and counter-evidence and drops unverified noise before triage.
+   - Every candidate finding passes through an adversarial **`claim-verifier`** that checks quotes, lines, and counter-evidence, drops what the code proves wrong, and marks what it could not confirm before triage.
    - Optional human-approved cross-model review (`odin cross`) lets a second model family independently verify findings or scout alternatives through a pre-send-gated packet.
 4. **Proof-carrying PRs, visibility, and living guidance**
    - `odin evidence` builds a machine-verified **PR Evidence Card** directly from `reprove-red`, `preflight`, `scan`, risk lane, public-surface diff (`odin surface`), ratchet baselines (`odin ratchet`), and migration checks (`odin migrations`), with optional CI re-verification (`docs/ci-evidence-card.md`).
@@ -34,16 +77,9 @@ Most prompt packs answer that with longer instructions. Odin pairs **21 composab
 
 ---
 
-## Quick Start (Use One Skill or the Whole Loop)
+## More Ways to Start
 
-Install Odin directly from GitHub inside Claude Code:
-
-```text
-/plugin marketplace add TheMastermindPT/odin
-/plugin install odin@odin
-```
-
-Restart Claude Code. Odin works with zero config out of the box, or run `/odin:init` to configure `.odin/config.json` (solo `.git/info/exclude` or shared team `.gitignore`) with a dry-run diff preview and zero lock-in:
+Odin works with zero config. Run `/odin:init` if you want to choose how `.odin/` is git-ignored (solo `.git/info/exclude` or shared team `.gitignore`), with a dry-run diff preview first:
 
 ```text
 # Inspect your repo setup and optional tools
@@ -161,4 +197,4 @@ All checks target Windows, Ubuntu, and macOS (and run in GitHub Actions CI).
 
 ## License & Credits
 
-Released under the [MIT License](./LICENSE). See [NOTICE](./NOTICE) for third-party attributions.
+Released under the [MIT License](./LICENSE). See [NOTICE](./NOTICE) for third-party attributions. The birds are from a print by Ohara Koson (1877 to 1945), in the public domain.
