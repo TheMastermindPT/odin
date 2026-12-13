@@ -69,7 +69,42 @@ export type SliceView = FileView & {
 	/** The `build_branch:` its frontmatter records (the branch the slice is built on);
 	    absent when it records none. */
 	readonly build_branch?: string;
+	/** Whether the developer accepted it as built (acceptance-state.ts, which status
+	    adds); absent when there is nothing to say. */
+	readonly acceptance?: Acceptance;
 };
+
+export const ACCEPTANCE_STATES = [
+	"accepted",
+	"awaiting",
+	"void",
+	"broken",
+] as const;
+
+/** A slice's human acceptance: the commit accepted, and why it is void, broken or
+    settled. */
+export type Acceptance =
+	| {
+			readonly state: "accepted";
+			readonly commit: string;
+			/** Null unless the slice is settled (its build branch is gone). */
+			readonly reason: string | null;
+	  }
+	| {
+			readonly state: "awaiting";
+			readonly commit: null;
+			readonly reason: null;
+	  }
+	| {
+			readonly state: "void";
+			readonly commit: string;
+			readonly reason: string;
+	  }
+	| {
+			readonly state: "broken";
+			readonly commit: null;
+			readonly reason: string;
+	  };
 
 export type FeatureView = {
 	readonly slug: Slug;

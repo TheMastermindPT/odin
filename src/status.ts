@@ -6,7 +6,8 @@
 //   home          where `.odin/` is read: the worktree, else the main checkout of a
 //                 linked worktree whose `.odin/` is gitignored (status-home.ts);
 //   features      each feature's intent and slices, with their status and read-only
-//                 approval state, and the active flat briefs (status-artifacts.ts);
+//                 approval state, and the active flat briefs (status-artifacts.ts),
+//                 and each built slice's human acceptance (acceptance-state.ts);
 //   activity      the latest stage on this branch, a pending chain handoff, the saved
 //                 session state and the pending odin issue drafts (status-activity.ts);
 //   next          one action by a fixed precedence over what was read (status-next.ts).

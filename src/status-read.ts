@@ -1,6 +1,7 @@
 // status-read.ts — the pipeline every `odin status` mode runs for one worktree: the git
 // facts (status-git.ts), the home of its `.odin/` (status-home.ts), the features and
-// briefs read there (status-artifacts.ts), the activity, handoff, session state and
+// briefs read there (status-artifacts.ts), whether the developer accepted each built
+// slice (acceptance-state.ts), the activity, handoff, session state and
 // issue drafts (status-activity.ts), the current feature and the next step
 // (status-next.ts). Plain status prints its card; `--all` runs it per worktree
 // (status-fleet.ts), `--brief` reads its parts (status-brief.ts) and `--resolve`
@@ -13,6 +14,7 @@
 // so "slices not all done" cannot pick it; the branch is the developer's own statement of
 // what they are on. When several name the branch, a diagnostic lists them.
 
+import { withAcceptances } from "./acceptance-state.ts";
 import type { Unavailable } from "./stats-log.ts";
 import { readSide } from "./status-activity.ts";
 import {
@@ -79,7 +81,7 @@ export const pickFeature = (
 export const readStatus = (cwd: string) => {
 	const repo = readRepo(cwd);
 	const home = homeOf(repo);
-	const artifacts = readArtifacts(home.root);
+	const artifacts = withAcceptances(readArtifacts(home.root), repo, home.root);
 	const side = readSide(repo, home.root);
 	const picked = pickFeature(artifacts.features, repo.facts.branch);
 	const observed = {

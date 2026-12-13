@@ -5,7 +5,8 @@
 //   worktree: clean | <n> changed, <m> untracked
 //   feature: <slug> (<why it is current>[; <n> features name it]) | none | unavailable: <reason>
 //   [intent: <approval> (<status>)]
-//   [slices: <NN-id> <approval> (<status>) · ...]
+//   [slices: <NN-id> <approval> (<status>)[, accepted @ <sha> | awaiting acceptance |
+//     acceptance void: <why> | acceptance broken] · ...]
 //   [other features: <slug>, ...]
 //   briefs: <kind/name> <state> · ...; <n> settled | none
 //   last activity: <stage> at <time> on <branch> | none (<why>) | unavailable: <reason>
@@ -89,6 +90,21 @@ const approvalLabel = (approval: Approval): string =>
 const fileLabel = (view: FileView): string =>
 	`${approvalLabel(view.approval)} (${statusLabel(view.status)})`;
 
+const acceptanceLabel = ({ acceptance }: SliceView): string => {
+	switch (acceptance?.state) {
+		case undefined:
+			return "";
+		case "accepted":
+			return `, accepted @ ${acceptance.commit.slice(0, 7)}`;
+		case "awaiting":
+			return ", awaiting acceptance";
+		case "void":
+			return `, acceptance void: ${acceptance.reason}`;
+		case "broken":
+			return ", acceptance broken";
+	}
+};
+
 const sliceName = (slice: SliceView): string =>
 	(slice.file.split("/").at(-1) ?? slice.file).replace(/\.md$/, "");
 
@@ -128,7 +144,9 @@ const featureLines = (
 	const others = features.filter((f) => !f.current);
 	if (current === undefined) return ["feature: none"];
 	const why = pickedWhy(current, features, picked, branch);
-	const slices = current.slices.map((s) => `${sliceName(s)} ${fileLabel(s)}`);
+	const slices = current.slices.map(
+		(s) => `${sliceName(s)} ${fileLabel(s)}${acceptanceLabel(s)}`,
+	);
 	return [
 		`feature: ${current.slug}${why}`,
 		`intent: ${current.intent ? fileLabel(current.intent) : "none"}`,
