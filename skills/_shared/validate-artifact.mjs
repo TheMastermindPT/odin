@@ -235,16 +235,19 @@ function evidenceHome(artifactPath) {
 const evidenceDir = (home, evidence) =>
 	resolve(home, ".odin", "evidence", ...evidence.split("/"));
 
-/** The approved copies of `artifactPath`: `approved-*.md` in its evidence folder
-    (evidenceHome) beside the `.odin/artifacts/` folder that holds it, and at the same
-    place in the main worktree (candidate-workflow.md). */
-export function approvedCopies(artifactPath) {
+/** The evidence folders of `artifactPath` (evidenceHome), there or not: beside the
+    `.odin/artifacts/` folder that holds it, and at the same place in the main worktree
+    (candidate-workflow.md). */
+export function evidenceDirs(artifactPath) {
 	const where = evidenceHome(artifactPath);
 	if (!where) return [];
 	const homes = [where.home, mainWorktreeTwin(where.home)].filter(Boolean);
-	const dirs = new Set(homes.map((h) => evidenceDir(h, where.evidence)));
-	return [...dirs].flatMap(listApproved);
+	return [...new Set(homes.map((h) => evidenceDir(h, where.evidence)))];
 }
+
+/** The approved copies of `artifactPath`: `approved-*.md` in its evidence folders. */
+export const approvedCopies = (artifactPath) =>
+	evidenceDirs(artifactPath).flatMap(listApproved);
 
 /** Where a new approved copy of `artifactPath` goes: its evidence folder (evidenceHome)
     beside the artifact's own `.odin/`, unless that folder is gitignored in a linked

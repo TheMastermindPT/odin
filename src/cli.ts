@@ -12,6 +12,7 @@
 // Importable: runCli (pure: argv and cwd in, text and exit code out), main.
 
 import { useRealCwd } from "../skills/_shared/real-path.mjs";
+import { acceptCommand } from "./accept.ts";
 import { approveCommand } from "./approve.ts";
 import { boardCommand } from "./board.ts";
 import { cleanCommand } from "./clean.ts";
@@ -52,6 +53,7 @@ const COMMANDS: readonly Command[] = [
 	HELP,
 	versionCommand,
 	approveCommand,
+	acceptCommand,
 	preflightCommand,
 	reproveRedCommand,
 	packetCommand,

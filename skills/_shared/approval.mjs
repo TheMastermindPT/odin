@@ -41,9 +41,10 @@
 // `approval: broken: <detail>` on stderr and exits 2, never a verdict.
 //
 // Importable: checkApproval, inspectApproval (read-only: no validation, no stamp),
-// recordApproval, approvalFile (structured results; they throw on a broken call), and
-// the human-answer rule `odin decide` shares (src/decide.ts): approvalPlaceOf,
-// readLastAnswer, isFreshHere, ANSWER_WINDOW_MS, CLOCK_AHEAD_MS.
+// recordApproval, approvalFile (structured results; they throw on a broken call), the
+// human-answer rule `odin decide` shares (src/decide.ts): approvalPlaceOf,
+// readLastAnswer, isFreshHere, ANSWER_WINDOW_MS, CLOCK_AHEAD_MS, and the record rules
+// acceptance.mjs shares: latestOf, nextRecordedAt, provenanceFor.
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -138,21 +139,28 @@ const datedCopies = (artifact) =>
 		name: basename(path),
 	}));
 
+/** The latest of `records` (`{ path, at, name }`, `name` standing for the content; the
+    one tie rule, shared with acceptance.mjs): `{ path }`, `{ tied: [paths] }` when
+    records of different content are equally newest, or `{}` for none. */
+export const latestOf = (records) => {
+	const [first, ...rest] = records.toSorted((a, b) => b.at - a.at);
+	if (!first) return {};
+	const tied = rest.filter((r) => r.at === first.at && r.name !== first.name);
+	return tied.length
+		? { tied: [first, ...tied].map((r) => r.path) }
+		: { path: first.path };
+};
+
 /** The newest approved copy of `artifact` (the latest approval governs): `{ path }`,
-    `{ tied: [paths] }` when copies of different content are equally newest,
-    `{ undated: [paths] }` when several copies exist and some have no recorded time
-    (no sidecar, never committed), or `{}`. A lone copy needs no date. */
+    `{ tied: [paths] }` (latestOf), `{ undated: [paths] }` when several copies exist
+    and some have no recorded time (no sidecar, never committed), or `{}`. A lone copy
+    needs no date. */
 const newestApprovedCopy = (artifact) => {
 	const copies = datedCopies(artifact);
 	if (copies.length === 1) return { path: copies[0].path };
 	const undated = copies.filter((c) => c.at === undefined);
 	if (undated.length) return { undated: undated.map((c) => c.path) };
-	const [first, ...rest] = copies.sort((a, b) => b.at - a.at);
-	if (!first) return {};
-	const tied = rest.filter((c) => c.at === first.at && c.name !== first.name);
-	return tied.length
-		? { tied: [first, ...tied].map((c) => c.path) }
-		: { path: first.path };
+	return latestOf(copies);
 };
 
 /** Validate (without the old hash, which is about to change) and stamp. */
@@ -350,12 +358,14 @@ export const isFreshHere = (last, worktree, { now, windowMs }) => {
 
 const noProvenance = (note) => ({ provenance: null, note });
 
-/** Where the approval of `artifact` came from: `{ provenance: { asked_at, session_id,
-    questions }, note: null }` from the latest human answer of its worktree
-    (`<git-dir>/odin/last-answer.json`, which the cycle hook writes and this keeps),
-    when that answer is from this worktree and at most `windowMs` old (5 s ahead
-    allowed); else `{ provenance: null, note }` with why. Never throws. */
-const provenanceFor = (artifact, root, { now, windowMs }) => {
+/** Where the approval (or acceptance, acceptance.mjs) of `artifact` came from:
+    `{ provenance: { asked_at, session_id, questions }, note: null }` from the latest
+    human answer of its worktree (`<git-dir>/odin/last-answer.json`, which the cycle
+    hook writes and this keeps), when that answer is from this worktree and at most
+    `windowMs` old (5 s ahead allowed); else `{ provenance: null, note }` with why.
+    Never throws. `clock` sets `now` (ms) and `windowMs` for tests. */
+export const provenanceFor = (artifact, root, clock = {}) => {
+	const { now = Date.now(), windowMs = ANSWER_WINDOW_MS } = clock;
 	const place = approvalPlaceOf(artifact, root);
 	if (place.outside) return noProvenance("outside git repository");
 	if (place.problem) return noProvenance(place.problem);
@@ -369,12 +379,11 @@ const provenanceFor = (artifact, root, { now, windowMs }) => {
 	return { provenance: { asked_at: at, session_id, questions }, note: null };
 };
 
-/** The `recorded_at` of a new copy: now, or 1 ms after the newest existing copy when
-    that is not earlier (a clock step back, or two records within one ms). */
-const nextRecordedAt = (artifact) => {
-	const times = datedCopies(artifact)
-		.map((c) => c.at)
-		.filter((at) => at !== undefined);
+/** The `recorded_at` of a new record beside `records`: now, or 1 ms after the newest
+    existing one when that is not earlier (a clock step back, or two records within one
+    ms). */
+export const nextRecordedAt = (records) => {
+	const times = records.map((r) => r.at).filter((at) => at !== undefined);
 	return new Date(Math.max(Date.now(), ...times.map((at) => at + 1)));
 };
 
@@ -391,16 +400,13 @@ export const recordApproval = (
 ) => {
 	const dir = approvedCopyDir(artifact);
 	if (!dir) throw new Error(`not under .odin/artifacts/: ${artifact}`);
-	const at = nextRecordedAt(artifact);
+	const at = nextRecordedAt(datedCopies(artifact));
 	const { errors, hash } = validateAndStamp(artifact, root, {
 		finalizing: true,
 		slices,
 	});
 	if (errors) return { decision: "invalid", errors };
-	const { provenance, note } = provenanceFor(artifact, root, {
-		now: clock.now ?? Date.now(),
-		windowMs: clock.windowMs ?? ANSWER_WINDOW_MS,
-	});
+	const { provenance, note } = provenanceFor(artifact, root, clock);
 	mkdirSync(dir, { recursive: true });
 	const copy = join(dir, `approved-${hash}.md`);
 	copyFileSync(artifact, copy);
