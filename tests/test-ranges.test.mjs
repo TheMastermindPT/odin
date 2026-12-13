@@ -269,6 +269,113 @@ describe("locateTest: JSX the scan cannot read is never guessed at", () => {
 	});
 });
 
+describe("locateTest: a test call with type arguments", () => {
+	const TYPED = ["a.test.ts", "a.test.mts", "a.test.tsx"];
+
+	it.each([
+		["a name", "it<Ctx>", false],
+		["a modifier", "it.skip<Ctx>", "unconditional"],
+		["an each table", "it.each<Row>([[1]])", false],
+		[
+			"an object type",
+			"it.each<{ a: number; b?: A<B>; c: (d?: E) => F }>([{ a: 1 }])",
+			false,
+		],
+		["a list after the each table", "it.each([[1]])<Ctx>", false],
+		["a list on both calls", "it.each<Row>([[1]])<Ctx>", false],
+		["a conditional run", "it.skipIf(a > b)<Ctx>", "conditional"],
+		["a plain table", "it.each<Row>`a\n1`", false],
+		["a table with values", "it.each<Row>`a | b\n${1} | ${'>'}`", false],
+		["an untyped table with values", "it.each`a | b\n${1} | ${2}`", false],
+		["nested generics", "it<Map<string, Array<Row>>>", false],
+		["function types", "it<(a: A<B>) => void, () => C>", false],
+		["string types", "it<'<' | \">\" | '(' | `>`>", false],
+		["indexed and array types", "it<Parameters<typeof f>[0][]>", false],
+		["comments", "it</* > */ Ctx // <\n>", false],
+		["spaces and line breaks", "it.each < \n\tRow,\n\tCol\n> ([[1]]) ", false],
+	])("%s", (_name, callee, skipped) => {
+		const call = `${callee}(${q}, () => {})`;
+		for (const path of TYPED)
+			expect(locateTest(`f(a < b);\n${call};\n`, TITLE, path)).toEqual({
+				ok: true,
+				found: true,
+				lines: [2, call.split("\n").length + 1],
+				text: call,
+				skipped,
+			});
+	});
+
+	it.each([
+		["describe.skip<Ctx>", "unconditional"],
+		["describe.skip<A<(a: B) => C>>", "unconditional"],
+		["describe.runIf(a)<Ctx>", "conditional"],
+		["describe<Ctx>", false],
+	])("inside a typed %s call", (outer, skipped) => {
+		const source = `${outer}("group", () => {\n\tit(${q}, () => {});\n});\n`;
+		for (const path of TYPED)
+			expect(locateTest(source, TITLE, path)).toMatchObject({
+				lines: [2, 2],
+				skipped,
+			});
+	});
+
+	it.each([
+		["a greater-than", `x > (${q});`],
+		["an arrow", `const f = () => (${q});`],
+		["a shift", `it < a >> (${q});`],
+		["comparisons joined by an operator", `f(it < 3 && x > (${q}));`],
+		["comparisons in two statements", `const a = it < 3; b = x > (${q});`],
+		["comparisons in two calls", `f(it < 3), x > (${q});`],
+		["type arguments of another call", `g<Ctx>(${q});`],
+	])("%s before the title is no test call", (_name, code) => {
+		for (const path of TYPED)
+			expect(locateTest(`${code}\n`, TITLE, path)).toEqual({
+				ok: true,
+				found: false,
+				commented: false,
+			});
+	});
+
+	it("a test call compared with a value is read from its own name", () => {
+		for (const path of TYPED)
+			expect(
+				locateTest(`a < it(${q}, () => {});\n`, TITLE, path),
+			).toMatchObject({ found: true, text: `it(${q}, () => {})` });
+	});
+
+	it.each([
+		["a call between the brackets", `it < f(a) > (${q});`, TYPED],
+		["a choice between the brackets", `it < a ? b : c > (${q});`, TYPED],
+		["a generic function type", `it<<T>(a: T) => T>(${q}, () => {});`, TYPED],
+		["a typed call between the brackets", `it < f<A>(a) > (${q});`, TYPED],
+		["a non-null value between the brackets", `it < a! > (${q});`, TYPED],
+		[
+			"a nested comparison between the brackets",
+			`it < (a < b) > (${q});`,
+			TYPED,
+		],
+		["a nested negation between the brackets", `it < (!a) > (${q});`, TYPED],
+		["a nested call between the brackets", `it < [f(a)] > (${q});`, TYPED],
+		["a regex between the brackets", `it < [/a/] > (${q});`, TYPED],
+		["an assertion between the brackets", `it < (a as B) > (${q});`, TYPED],
+		["a tagged template between the brackets", `it < f\`a\` > (${q});`, TYPED],
+		["a difference between the brackets", `it < a - b > (${q});`, TYPED],
+		[
+			"an unsure outer skip",
+			`describe.skip < f(a) > (() => { it(${q}, () => {}); });`,
+			TYPED,
+		],
+		[
+			"a JavaScript file",
+			`it<Ctx>(${q}, () => {});`,
+			["a.test.js", "a.test.jsx"],
+		],
+	])("%s is never guessed at", (_name, code, paths) => {
+		for (const path of paths)
+			expect(locateTest(`${code}\n`, TITLE, path)).toEqual({ ok: false });
+	});
+});
+
 describe("locateTest: a slash is told from a regular expression", () => {
 	const PATHS = ["a.test.ts", "a.test.js", "a.test.mjs", "a.test.tsx"];
 
