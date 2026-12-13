@@ -35,12 +35,14 @@ export const put = (dir, rel, text) => {
 	return path;
 };
 
-/** A feature document: frontmatter naming `branch`, a title and one Test Contract,
-    plus a `Write set` section listing `writes`. */
+/** A feature document: frontmatter naming `branch` (and `buildBranch`, when given, as
+    its `build_branch`), a title and one Test Contract, plus a `Write set` section
+    listing `writes`. */
 export const docText = ({
 	id,
 	status = "in-progress",
 	branch = "main",
+	buildBranch = "",
 	writes = [],
 }) => `---
 date: d
@@ -48,7 +50,7 @@ author: a
 commit: c
 branch: ${branch}
 repository: r
-status: ${status}
+${buildBranch && `build_branch: ${buildBranch}\n`}status: ${status}
 ---
 
 # Slice ${id}

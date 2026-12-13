@@ -33,7 +33,11 @@ const FILE = {
 	provenance: nullable(schema.oneOfValues(["recorded", "none", "legacy"])),
 };
 
-const SLICE = schema.object({ id: str(), ...FILE });
+// `build_branch` only when the slice records one.
+const SLICE = schema.object({ id: str(), ...FILE, build_branch: str() }, [
+	"id",
+	...Object.keys(FILE),
+]);
 
 const FEATURE = schema.object({
 	slug: str(),

@@ -64,7 +64,12 @@ export type FileView = {
     from before provenance was kept). */
 type Provenance = ProvenanceState;
 
-export type SliceView = FileView & { readonly id: string };
+export type SliceView = FileView & {
+	readonly id: string;
+	/** The `build_branch:` its frontmatter records (the branch the slice is built on);
+	    absent when it records none. */
+	readonly build_branch?: string;
+};
 
 export type FeatureView = {
 	readonly slug: Slug;
@@ -119,6 +124,12 @@ const approvalProblem = (approval: Approval): string | null => {
 		: null;
 };
 
+/** True when `feature` names `branch`: its intent's `branch:`, or the `build_branch:` of
+    one of its slices. The one rule for which feature a checked-out branch is on. */
+export const namesBranch = (feature: FeatureView, branch: string): boolean =>
+	feature.branch === branch ||
+	feature.slices.some((slice) => slice.build_branch === branch);
+
 /** An approval that holds: the file is the approved copy, or only allowed additions. */
 export const isApproved = (approval: Approval | undefined): boolean =>
 	approval === "matches" || approval === "append-only";
@@ -159,14 +170,15 @@ const approvalOf = (abs: AbsPath): ApprovalRead => {
 	}
 };
 
-/** One file read: its status, title, the `branch:` it names and when it changed; or
-    why it could not be read. */
+/** One file read: its status, title, the `branch:` and `build_branch:` it names and when
+    it changed; or why it could not be read. */
 type Read =
 	| {
 			readonly ok: true;
 			readonly status: DocStatus;
 			readonly title: string | null;
 			readonly branch: string | null;
+			readonly buildBranch: string | null;
 			readonly mtime: number;
 	  }
 	| { readonly ok: false; readonly status: Unavailable; readonly why: string };
@@ -183,6 +195,7 @@ const readArtifact = (abs: AbsPath): Read => {
 			status: fm.status ? fm.status : unavailable("no status field"),
 			title: titleOf(body),
 			branch: fm.branch ? fm.branch : null,
+			buildBranch: fm.build_branch ? fm.build_branch : null,
 			mtime: statSync(abs).mtimeMs,
 		};
 	} catch (error) {
@@ -267,7 +280,9 @@ const readFeature = (scan: Scan, folder: AbsPath, slug: Slug): FeatureView => {
 	const slicesDir = join(folder, "slices");
 	const slices = sliceFiles(scan.list(slicesDir) ?? []).map((file) => {
 		const { view, read } = scan.approvable(join(slicesDir, file.name));
-		return { view: { id: file.id, ...view }, read };
+		const built = read.ok ? read.buildBranch : null;
+		const recorded = built === null ? {} : { build_branch: built };
+		return { view: { id: file.id, ...view, ...recorded }, read };
 	});
 	return {
 		slug,

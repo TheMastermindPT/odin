@@ -7,8 +7,8 @@
 // Compares the two with `git diff --no-index --ignore-cr-at-eol` and allows only:
 //   - added lines inside `## Developer Context`, `## TDD Evidence (implement)` or
 //     `## Follow-up` (a `## Follow-up <suffix>` heading counts as Follow-up);
-//   - changed `status`, `last_updated`, `last_updated_by`, `last_updated_note` and
-//     `content_hash` frontmatter lines;
+//   - changed `status`, `last_updated`, `last_updated_by`, `last_updated_note`,
+//     `content_hash` and `build_branch` frontmatter lines;
 //   - changed `lane` and `lane_reasons` lines that raise the lane (fast < normal;
 //     an older `rigorous` ranks as normal; an absent approved lane is `normal`), with an added
 //     `## Developer Context` line naming the lane and the raised value.
@@ -32,6 +32,8 @@ const BOOKKEEPING_KEYS = new Set([
 	"last_updated_by",
 	"last_updated_note",
 	"content_hash",
+	// The branch a slice is built on, recorded after its approval.
+	"build_branch",
 ]);
 const LANE_KEYS = new Set(["lane", "lane_reasons"]);
 // An older artifact's `rigorous` ranks as `normal` (lane.mjs laneOf).

@@ -6,15 +6,20 @@
 // (status-fleet.ts), `--brief` reads its parts (status-brief.ts) and `--resolve`
 // names the one feature on the branch from its pick (status-resolve.ts).
 //
-// The current feature is the one whose `intent.md` names the checked-out branch in its
-// `branch:` field; with several, or with none naming it, the one whose files changed
+// The current feature is the one that names the checked-out branch: in the `branch:` field
+// of its `intent.md`, or in the `build_branch:` of a slice file (a slice built on a branch
+// of its own); with several, or with none naming it, the one whose files changed
 // most recently (then by name). Whether a slice is finished is not recorded in any file,
 // so "slices not all done" cannot pick it; the branch is the developer's own statement of
 // what they are on. When several name the branch, a diagnostic lists them.
 
 import type { Unavailable } from "./stats-log.ts";
 import { readSide } from "./status-activity.ts";
-import { type FeatureView, readArtifacts } from "./status-artifacts.ts";
+import {
+	type FeatureView,
+	namesBranch,
+	readArtifacts,
+} from "./status-artifacts.ts";
 import type { CardInput, CurrentBy, Features } from "./status-card.ts";
 import { readRepo } from "./status-git.ts";
 import { homeOf } from "./status-home.ts";
@@ -56,7 +61,7 @@ export const pickFeature = (
 ): Picked => {
 	if ("status" in all) return { features: all, ...NONE_PICKED };
 	const sorted = [...all].sort(latestFirst);
-	const onBranch = sorted.filter((feature) => feature.branch === branch);
+	const onBranch = sorted.filter((feature) => namesBranch(feature, branch));
 	const picked = onBranch[0] ?? sorted[0];
 	if (picked === undefined) return { features: [], ...NONE_PICKED };
 	const current = { ...picked, current: true };
