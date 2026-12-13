@@ -11,12 +11,14 @@
 // JS/TS: the test is the test-registration call (`it`/`test`/`xit`/`xtest`/`fit`/`ftest`/
 // `specify` with only test modifiers after it; never `describe`, a hook or `expect`) whose
 // first argument is the title as a whole string, from
-// its callee (`it`, `test.only`, or the `it.each(…)` table before it) to its closing
-// parenthesis, found by a scan that knows strings, comments, template literals and
-// regular expressions. It is skipped when its callee or an enclosing call's is `.skip`,
+// its callee (`it`, `test.only`, or the `it.each(…)` table before it, each maybe with type
+// arguments, type-arguments.mjs) to its closing parenthesis, found by a scan that knows
+// strings, comments, template literals, regular expressions and, outside `.ts` files, JSX
+// (jsx-scan.mjs). It is skipped when its callee or an enclosing call's is `.skip`,
 // `.todo`, `.fixme`, `.skipIf(…)` or `.runIf(…)`, or `xit` / `xtest` / `xdescribe`. A
-// title found only inside a comment is `commented`. A file the scan cannot balance is
-// `{ ok: false }`, never a test that is absent.
+// title found only inside a comment is `commented`. A file the scan cannot balance, or
+// where a test's name may be a compared value, is `{ ok: false }`, never a test that is
+// absent.
 //
 // `skipped` is false, `"conditional"` (`skipIf`, `runIf`, `mark.skipif`) or
 // `"unconditional"` (every other skip, `mark.xfail` included).
@@ -24,12 +26,26 @@
 // Importable (pure): locateTest.
 
 import {
+	openElement,
+	opensElement,
+	readsJsx,
+	tagStep,
+	textStep,
+	typeArgumentStep,
+} from "./jsx-scan.mjs";
+import {
 	enclosingClasses,
 	enclosingClassLines,
 	indentOf,
 	isPython,
 	PY_DEF,
 } from "./test-titles.mjs";
+import {
+	noteTypeMark,
+	noteValue,
+	typeArgumentsBefore,
+} from "./type-arguments.mjs";
+import { expectsValue, VALUE } from "./value-position.mjs";
 
 // ---- Python ----
 
@@ -174,22 +190,6 @@ const locatePython = (source, nodeId) => {
 
 const OPEN = { "(": ")", "[": "]", "{": "}" };
 const CLOSE = new Set([")", "]", "}"]);
-const REGEX_AFTER = new Set([..."(,=:[!&|?{};+-*%<>~^"]);
-const REGEX_WORDS = new Set([
-	"return",
-	"typeof",
-	"case",
-	"do",
-	"else",
-	"in",
-	"of",
-	"new",
-	"delete",
-	"void",
-	"throw",
-	"yield",
-	"await",
-]);
 
 class Unbalanced extends Error {}
 
@@ -207,16 +207,6 @@ const matchEnd = (sticky, source, i) => {
 	return sticky.lastIndex;
 };
 
-/** True when a `/` at `i` starts a regular expression, by what code came before it. */
-const startsRegex = (scan, source, i) => {
-	if (scan.prev === "") return true;
-	if (REGEX_AFTER.has(scan.prev)) return true;
-	const word = /([A-Za-z_$][\w$]*)\s*$/.exec(source.slice(0, i));
-	return (
-		word !== null && REGEX_WORDS.has(word[1]) && scan.prev === word[1].at(-1)
-	);
-};
-
 /** The end of the comment at `i` (`//` or a block), recording it in `scan`. */
 const commentEnd = (scan, source, i) => {
 	const block = source[i + 1] === "*";
@@ -225,6 +215,12 @@ const commentEnd = (scan, source, i) => {
 	const end = stop < 0 ? source.length : stop + (block ? 2 : 0);
 	scan.comments.push(source.slice(i, end));
 	return end;
+};
+
+/** Note the code character `ch` (or VALUE), ending at `end`, as the last one read. */
+const sawCode = (scan, ch, end) => {
+	scan.prev = ch;
+	scan.prevEnd = end;
 };
 
 const record = (scan, start, end, source) => {
@@ -241,8 +237,9 @@ const record = (scan, start, end, source) => {
 const endTemplate = (scan, source, j) => {
 	const start = scan.template.pop();
 	if (start.plain) record(scan, start.at, j + 1, source);
-	scan.prev = "`";
-	return { end: j + 1, inTemplate: false };
+	scan.templates.set(j + 1, start.at);
+	sawCode(scan, "`", j + 1);
+	return { end: j + 1, mode: "code" };
 };
 
 /** Read a template literal from `i` (just past its backtick) to its end or a `${`. */
@@ -252,17 +249,22 @@ const templatePart = (scan, source, i) => {
 	if (source[j] === "`") return endTemplate(scan, source, j);
 	scan.template.at(-1).plain = false;
 	scan.stack.push({ ch: "${", at: j });
-	return { end: j + 2, inTemplate: false };
+	scan.prevEnd = j + 2;
+	return { end: j + 2, mode: "code" };
 };
 
-/** Handle a closing bracket at `i`; returns true when it reopens a template. */
+/** Handle a closing bracket at `i`; returns the mode it goes back to: a template for the
+    end of a `${`, the tag or text around a JSX container, else code. */
 const closeBracket = (scan, source, i) => {
 	const top = scan.stack.pop();
 	if (top === undefined) throw new Unbalanced();
-	if (top.ch === "${" && source[i] === "}") return true;
+	if (top.ch === "${" && source[i] === "}") return "template";
 	if (OPEN[top.ch] !== source[i]) throw new Unbalanced();
-	if (top.ch === "(") scan.parens.set(top.at, i);
-	return false;
+	if (top.ch === "(") {
+		scan.parens.set(top.at, i);
+		scan.parenAt = top.at;
+	}
+	return top.mode ?? "code";
 };
 
 const isCommentStart = (source, i) =>
@@ -273,59 +275,87 @@ const QUOTES = new Set(["'", '"']);
 /** The step for a literal or comment starting at `i`, or null for plain code. */
 const literalStep = (scan, source, i) => {
 	const ch = source[i];
-	if (isCommentStart(source, i)) return { end: commentEnd(scan, source, i) };
+	if (isCommentStart(source, i))
+		return { end: commentEnd(scan, source, i), mode: "code" };
 	if (QUOTES.has(ch)) {
 		const end = matchEnd(STRING, source, i);
 		record(scan, i, end, source);
-		scan.prev = ch;
-		return { end };
+		sawCode(scan, ch, end);
+		return { end, mode: "code" };
 	}
 	if (ch === "`") {
+		noteTypeMark(scan, source, i);
 		scan.template.push({ at: i, plain: true });
-		return { end: i + 1, inTemplate: true };
+		return { end: i + 1, mode: "template" };
 	}
-	if (ch !== "/" || !startsRegex(scan, source, i)) return null;
-	scan.prev = "/";
-	return { end: matchEnd(REGEX, source, i) };
+	if (ch !== "/" || !expectsValue(scan, source)) return null;
+	const end = matchEnd(REGEX, source, i);
+	noteValue(scan, i);
+	sawCode(scan, VALUE, end);
+	return { end, mode: "code" };
 };
 
 /** The step for one character of plain code: brackets are matched. */
 const plainStep = (scan, source, i) => {
 	const ch = source[i];
+	noteTypeMark(scan, source, i);
 	if (OPEN[ch]) scan.stack.push({ ch, at: i });
-	const resumes = CLOSE.has(ch) && closeBracket(scan, source, i);
-	if (!/\s/.test(ch)) scan.prev = ch;
-	return { end: i + 1, inTemplate: resumes };
+	const mode = CLOSE.has(ch) ? closeBracket(scan, source, i) : "code";
+	if (!/\s/.test(ch)) sawCode(scan, ch, i + 1);
+	return { end: i + 1, mode };
 };
 
-/** One step of code at `i`: the index after it, and whether a template resumes. */
-const codeStep = (scan, source, i) =>
-	literalStep(scan, source, i) ?? plainStep(scan, source, i);
+/** The step for JSX in code at `i`, or null for any other code. */
+const jsxStep = (scan, source, i) => {
+	if (!scan.jsx || !opensElement(scan, source, i)) return null;
+	noteValue(scan, i);
+	const step = openElement(scan, source, i, "code");
+	if (step === null) throw new Unbalanced();
+	return step;
+};
 
-const unfinished = (scan, inTemplate) =>
-	inTemplate || scan.stack.length > 0 || scan.template.length > 0;
+// One step from `i` in each mode: the index after it, and the mode it leaves.
+const STEPS = {
+	code: (scan, source, i) =>
+		literalStep(scan, source, i) ??
+		typeArgumentStep(scan, source, i) ??
+		jsxStep(scan, source, i) ??
+		plainStep(scan, source, i),
+	template: templatePart,
+	tag: (scan, source, i) =>
+		isCommentStart(source, i)
+			? { end: commentEnd(scan, source, i), mode: "tag" }
+			: tagStep(scan, source, i),
+	text: textStep,
+};
+
+const unfinished = (scan, mode) =>
+	mode !== "code" || scan.stack.length > 0 || scan.template.length > 0;
 
 /** The scan of JS/TS `source`: its strings (with the calls they sit in), comments and
-    matched parentheses; throws Unbalanced when it cannot be read to a balanced end. */
-const scanJs = (source) => {
+    matched parentheses; `path` tells whether it may hold JSX or types. Throws Unbalanced
+    when it cannot be read to a balanced end. */
+const scanJs = (source, path) => {
 	const scan = {
 		strings: [],
 		comments: [],
 		parens: new Map(),
+		templates: new Map(),
+		typeMarks: [],
 		stack: [],
 		template: [],
 		prev: "",
+		prevEnd: 0,
+		parenAt: 0,
+		jsx: readsJsx(path),
+		typed: /\.[mc]?tsx?$/i.test(path),
 	};
-	let i = 0;
-	let inTemplate = false;
-	while (i < source.length) {
-		const step = inTemplate
-			? templatePart(scan, source, i)
-			: codeStep(scan, source, i);
-		i = step.end;
-		inTemplate = step.inTemplate;
+	let at = { end: 0, mode: "code" };
+	while (at.end < source.length) {
+		at = STEPS[at.mode](scan, source, at.end);
+		if (at === null) throw new Unbalanced();
 	}
-	if (unfinished(scan, inTemplate)) throw new Unbalanced();
+	if (unfinished(scan, at.mode)) throw new Unbalanced();
 	return scan;
 };
 
@@ -336,17 +366,40 @@ const CALLEE = /([A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)\s*$/;
 const tableStart = (scan, source, at) => {
 	if (source[at - 1] === ")")
 		return [...scan.parens].find(([, close]) => close === at - 1)?.[0] ?? at;
-	if (source[at - 1] === "`")
-		return scan.strings.find((s) => s.end === at)?.start ?? at;
+	if (source[at - 1] === "`") return scan.templates.get(at) ?? at;
 	return at;
 };
 
+/** Where the code before `end` ends once white space and a type argument list are stepped
+    back over, and whether that list is surely one (there are none in JavaScript). */
+const beforeTypes = (scan, source, end) => {
+	const at = source.slice(0, end).trimEnd().length;
+	const list = typeArgumentsBefore(scan, source, at);
+	return list === null
+		? { at, sure: true }
+		: { at: list.start, sure: list.sure && scan.typed };
+};
+
+/** True when reading `callee` wrongly could hide a test, invent one or change its skip. */
+const mattersToTests = (callee) =>
+	registersTest(callee) || skipKind(callee) !== false;
+
 /** The callee of the call whose `(` is at `open`: `{ name, start }`, stepping over an
-    `.each(…)` table or tagged template before the parenthesis; null when none. */
+    `.each(…)` table or tagged template before the parenthesis and the type arguments of
+    either call; null when none. Throws Unbalanced when a test's or a skip's name may be
+    either a callee with type arguments or a compared value. */
 const calleeOf = (scan, source, open) => {
-	const at = tableStart(scan, source, source.slice(0, open).trimEnd().length);
-	const m = CALLEE.exec(source.slice(0, at));
-	return m ? { name: m[1].replace(/\s+/g, ""), start: at - m[0].length } : null;
+	const call = beforeTypes(scan, source, open);
+	const table = beforeTypes(scan, source, tableStart(scan, source, call.at));
+	const m = CALLEE.exec(source.slice(0, table.at));
+	if (m === null) return null;
+	const callee = {
+		name: m[1].replace(/\s+/g, ""),
+		start: table.at - m[0].length,
+	};
+	const sure = call.sure && table.sure;
+	if (!sure && mattersToTests(callee)) throw new Unbalanced();
+	return callee;
 };
 
 // `runIf` turns the test off when its condition is false, so any conditional run counts.
@@ -422,14 +475,8 @@ const callOf = (scan, source, str) => {
 const escapedFor = (title, quote) =>
 	title.replaceAll("\\", "\\\\").replaceAll(quote, `\\${quote}`);
 
-const locateJs = (source, title) => {
-	let scan;
-	try {
-		scan = scanJs(source);
-	} catch (error) {
-		if (error instanceof Unbalanced) return { ok: false };
-		throw error;
-	}
+const findJs = (source, title, path) => {
+	const scan = scanJs(source, path);
 	const calls = scan.strings
 		.filter((s) => s.raw === escapedFor(title, s.quote) || s.raw === title)
 		.map((s) => callOf(scan, source, s))
@@ -440,9 +487,18 @@ const locateJs = (source, title) => {
 	return { ok: true, found: false, commented };
 };
 
+const locateJs = (source, title, path) => {
+	try {
+		return findJs(source, title, path);
+	} catch (error) {
+		if (error instanceof Unbalanced) return { ok: false };
+		throw error;
+	}
+};
+
 /** Where the test `title` (a pytest node id in a `.py` file) sits in `source` of the file
     at `path`: `{ ok: true, found: true, lines: [first, last], text, skipped }`,
     `{ ok: true, found: false, commented? }`, or `{ ok: false }` when a JS/TS file cannot
     be scanned to a balanced end. Lines are 1-based. */
 export const locateTest = (source, title, path) =>
-	isPython(path) ? locatePython(source, title) : locateJs(source, title);
+	isPython(path) ? locatePython(source, title) : locateJs(source, title, path);
