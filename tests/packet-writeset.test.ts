@@ -1,4 +1,4 @@
-// packet-writeset.test.ts — the write-set a slice's text declares
+// packet-writeset.test.ts: the write-set a slice's text declares
 // (src/packet-writeset-text.ts): which headings open one, and which backticked tokens
 // under them are paths. The write-set bounds what a slice may change, so a doubtful
 // token stays a path and one left out is named, never dropped silently.

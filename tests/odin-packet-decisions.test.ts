@@ -210,6 +210,31 @@ describe("odin packet: decisions in Already rejected and Guardrails", () => {
 	);
 
 	it(
+		"7d. a decision shown by its target is not counted again as one that could not be matched",
+		() => {
+			const r = repo();
+			r.decide({
+				target: SLICE,
+				choice: "Keep the queue in memory",
+				rejected: ["A database table"],
+				cites: ["src/a.ts:3"],
+			});
+			expect(six(r.packet())).toContain("A database table");
+			expect(six(r.packet())).not.toContain("could not be matched");
+			r.decide({
+				target: ".odin/artifacts/elsewhere.md",
+				choice: "Elsewhere",
+				rejected: ["One", "Two"],
+				cites: ["src/a.ts:4"],
+			});
+			expect(six(r.packet())).toContain(
+				"so 2 earlier rejection(s) could not be matched",
+			);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
 		"7c. a decision citing a touched file matches by its cite: no quote, so possibly stale",
 		() => {
 			const r = repo(["src/a.ts"]);

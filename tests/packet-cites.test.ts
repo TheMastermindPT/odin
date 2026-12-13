@@ -1,4 +1,4 @@
-// packet-cites.test.ts — which decision ids a slice's text cites (src/packet-cites.ts):
+// packet-cites.test.ts: which decision ids a slice's text cites (src/packet-cites.ts):
 // each id it names, and every id between the two ends of a range (`D11 to D19`). What
 // only looks like a range (a list, an id with a letter, two prefixes) cites its own ids
 // and nothing between them.

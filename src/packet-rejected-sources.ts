@@ -8,18 +8,21 @@
 //
 // What counts: a store finding `rejected`, or `withdrawn` with verify `Falsified` (a
 // `Resolved` one was a real bug, fixed); an options row not chosen, with a `fails at:`
-// location (`n/a` names no seam: ignored). A store that is not JSON or not store-shaped,
-// and an options file with several `chosen:` lines, an unknown choice, no row (unless it
-// says `options: 0`), a count that differs from its rows or a row that does not parse, is
-// corrupt: skipped with a diagnostic and never guessed at. An options file whose rows
-// have no `chosen:` line is still being decided: undecided, with a diagnostic, not corrupt.
-// Either diagnostic of an options file ends with the format it must have.
+// location, or none for `n/a`. A store that is not JSON or not store-shaped, and an
+// options file with several `chosen:` lines, an unknown choice, no row that parses (unless
+// it says `options: 0`) or a count its rows do not explain, is corrupt: skipped with a
+// diagnostic and never guessed at. An options file whose rows have no `chosen:` line is
+// still being decided: undecided, with a diagnostic, not corrupt.
+// Rows that parse are never lost to what stands beside them: a missing count, a line that
+// looks like a row but is none, and any other text are diagnostics. Each diagnostic of an
+// options file ends with the format it must have.
 // A folder that cannot be listed or read is corrupt too, with a diagnostic, never a throw.
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
+import { lineRuleIds } from "../skills/_shared/secret-rules.mjs";
 import { SHARED_ENUMS } from "../skills/_shared/store.mjs";
-import type { AbsPath, Notes, RepoPath } from "./packet-types.ts";
+import type { AbsPath, Markdown, Notes, RepoPath } from "./packet-types.ts";
 
 /** Every kind of Already rejected entry, in the order the section ranks them: a
     `decision` is a rejected option `odin decide` logged (packet-decisions.ts). */
@@ -54,6 +57,8 @@ export type Sources = {
 	readonly corrupt: readonly string[];
 	/** The options files with no `chosen:` line yet. */
 	readonly undecided: readonly Undecided[];
+	/** The options files with a line that looks like a row and was not read. */
+	readonly unread: readonly string[];
 };
 
 /** An options file still being decided: as shown, and the locations its rows name. */
@@ -234,17 +239,21 @@ const citationOf = (ev: Record<string, unknown>): Citation => ({
 /** A source item as a reader makes it, before its file's canonical path is added. */
 type Item = Omit<SourceItem, "store">;
 
+/** What makes a file that was read doubtful, and whether a row of it was not read. */
+type Doubts = { readonly reasons: readonly string[]; readonly unread: boolean };
+
 type Read =
-	| { readonly items: readonly Item[] }
+	| { readonly items: readonly Item[]; readonly doubts?: Doubts }
 	| { readonly corrupt: string; readonly expected?: string }
 	| {
 			readonly skipped: string;
 			readonly expected: string;
 			readonly citations: readonly Citation[];
+			readonly doubts: Doubts;
 	  };
 
 /** The rejected findings of the store `text`, or why it is corrupt. */
-const readStore = (text: string, source: string): Read => {
+const readStore = (text: string, source: RepoPath): Read => {
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(text);
@@ -281,9 +290,16 @@ const OPTION_ROW =
 const OPTIONS_FORMAT =
 	"expected the scout's `OPTION <n> | <mechanism> | fails when: ... | fails at: <path:line or n/a> | switch cost: ... | grounding: ...` rows unchanged, then `options: <k>`, then one last line `chosen: OPTION <n>` or `chosen: author`, and no free prose; see Mechanism Options in skills/_shared/dimension-sweep-and-checkpoint.md";
 const OPTION_START = /^\W*OPTION\s+\d+\b/;
+// A misspelled row: a row's own fields, or a word like `OPTION` with a number.
+const ROW_LIKE = /\|\s*fails (?:when|at):|^\W*opt\w*\s*#?\d+\s*[|:.)-]/i;
+// The lines the scout may write after its rows.
+const TRAILER = /^(?:anchored|fewer than two real options):/;
 const OPTION_COUNT = /^options:\s*(\d+)$/;
 const CHOSEN = /^chosen:\s*(.*?)\s*$/;
 const LOCATION = /^`?(.+?):(\d+)(?:-(\d+))?`?$/;
+
+/** One line of an options file, trimmed. */
+type Line = string;
 
 type OptionRow = {
 	readonly n: string;
@@ -294,7 +310,7 @@ type OptionRow = {
 };
 
 /** The row `line` parsed, or why it does not parse. */
-const parseRow = (line: string): OptionRow | string => {
+const parseRow = (line: Line): OptionRow | string => {
 	const m = OPTION_ROW.exec(line);
 	if (!m) return `a row does not parse: ${line.slice(0, 40)}`;
 	const [, n = "", mechanism = "", failsWhen = "", failsAt = ""] = m;
@@ -325,19 +341,54 @@ const notChosen = (
 	return rows.filter((r) => r.n !== n);
 };
 
-/** The rows of the options file `lines`, or why they are malformed. */
-const rowsOf = (lines: readonly string[]): OptionRow[] | string => {
-	const parsed = lines.filter((l) => OPTION_START.test(l)).map(parseRow);
-	const broken = parsed.find((r) => typeof r === "string");
-	if (typeof broken === "string") return broken;
-	const rows = parsed as OptionRow[];
+type Lines = {
+	readonly rows: readonly OptionRow[];
+	/** The lines that look like a row and do not parse as one. */
+	readonly suspects: readonly Line[];
+	readonly others: readonly Line[];
+};
+
+const sortLines = (lines: readonly Line[]): Lines => {
+	const rows: OptionRow[] = [];
+	const suspects: Line[] = [];
+	const others: Line[] = [];
+	for (const line of lines) {
+		const row = OPTION_START.test(line) ? parseRow(line) : null;
+		if (row !== null && typeof row !== "string") rows.push(row);
+		else if (row !== null || ROW_LIKE.test(line)) suspects.push(line);
+		else others.push(line);
+	}
+	return { rows, suspects, others };
+};
+
+/** Why an options file without a row that parses is malformed, or null. */
+const noRowProblem = (
+	[suspect]: readonly Line[],
+	counts: readonly number[],
+): string | null => {
+	if (suspect !== undefined) {
+		const why = parseRow(suspect);
+		return typeof why === "string" ? why : "it has no OPTION row";
+	}
+	if (counts.length === 0) return "it has no OPTION row";
+	const wrong = counts.find((k) => k !== 0);
+	return wrong === undefined ? null : `\`options: ${wrong}\` but no OPTION row`;
+};
+
+/** Why the rows of an options file are malformed, or null: a count is right when it is
+    the rows read, with or without the lines that only look like one. */
+const rowsProblem = (
+	{ rows, suspects }: Lines,
+	counts: readonly number[],
+): string | null => {
+	if (rows.length === 0) return noRowProblem(suspects, counts);
 	if (new Set(rows.map((r) => r.n)).size !== rows.length)
 		return "an OPTION number repeats";
-	const counts = lines.flatMap((l) => OPTION_COUNT.exec(l)?.[1] ?? []);
-	if (rows.length === 0 && counts.length === 0) return "it has no OPTION row";
-	const wrong = counts.find((k) => Number(k) !== rows.length);
+	const wrong = counts.find(
+		(k) => k < rows.length || k > rows.length + suspects.length,
+	);
 	return wrong === undefined
-		? rows
+		? null
 		: `\`options: ${wrong}\` but ${rows.length} OPTION row(s)`;
 };
 
@@ -346,46 +397,74 @@ const malformed = (why: string): Read => ({
 	expected: OPTIONS_FORMAT,
 });
 
+/** `line` as a diagnostic quotes it: its start, or the secret rule it hits. */
+const quoted = (line: Line): string => {
+	const rule = lineRuleIds(line)[0];
+	return rule ? `[redacted: ${rule}]` : `\`${line.slice(0, 40)}\``;
+};
+
+const isExpected = (line: Line): boolean =>
+	[/^$/, OPTION_COUNT, CHOSEN, TRAILER].some((re) => re.test(line));
+
+/** What the guide does not allow in an options file whose rows were read anyway. */
+const doubtsOf = ({ suspects, others }: Lines, counted: boolean): Doubts => ({
+	reasons: [
+		...(counted
+			? []
+			: ["has no `options: <k>` line, so a lost row would not show"]),
+		...suspects.map(
+			(l) => `a line looks like an option row but is none: ${quoted(l)}`,
+		),
+		...others
+			.filter((l) => !isExpected(l))
+			.slice(0, 1)
+			.map((l) => `holds more than the scout's reply, first: ${quoted(l)}`),
+	],
+	unread: suspects.length > 0,
+});
+
 /** The options not chosen of the options file `text`. */
-const readOptions = (text: string, source: string): Read => {
+const readOptions = (text: Markdown, source: RepoPath): Read => {
 	const lines = text
 		.replace(/\r\n/g, "\n")
 		.split("\n")
 		.map((l) => l.trim());
-	const rows = rowsOf(lines);
-	if (typeof rows === "string") return malformed(rows);
+	const sorted = sortLines(lines);
+	const counts = lines.flatMap((l) => OPTION_COUNT.exec(l)?.[1] ?? []);
+	const problem = rowsProblem(sorted, counts.map(Number));
+	if (problem !== null) return malformed(problem);
+	const { rows } = sorted;
+	const doubts = doubtsOf(sorted, counts.length > 0);
 	const chosen = lines.flatMap((l) => CHOSEN.exec(l)?.[1] ?? []);
 	if (chosen.length === 0)
 		return {
 			skipped: "has no `chosen:` line",
 			expected: OPTIONS_FORMAT,
 			citations: rows.flatMap((r) => r.at ?? []),
+			doubts,
 		};
 	if (chosen.length > 1) return malformed(`${chosen.length} \`chosen:\` lines`);
 	const left = notChosen(rows, chosen[0] ?? "");
 	if (typeof left === "string") return malformed(left);
 	return {
-		items: left.flatMap((r): Item[] =>
-			r.at
-				? [
-						{
-							kind: "option",
-							id: `OPTION ${r.n}`,
-							source,
-							claim: r.mechanism,
-							reason: r.failsWhen,
-							citations: [r.at],
-						},
-					]
-				: [],
+		items: left.map(
+			(r): Item => ({
+				kind: "option",
+				id: `OPTION ${r.n}`,
+				source,
+				claim: r.mechanism,
+				reason: r.failsWhen,
+				citations: r.at ? [r.at] : [],
+			}),
 		),
+		doubts,
 	};
 };
 
 /** Reads one found file with `reader`; a file that cannot be read is corrupt. */
 const readOne = (
 	found: Found,
-	reader: (text: string, source: string) => Read,
+	reader: (text: string, source: RepoPath) => Read,
 ): Read => {
 	try {
 		return reader(readFileSync(found.abs, "utf-8"), found.shown);
@@ -394,14 +473,20 @@ const readOne = (
 	}
 };
 
-/** The diagnostic for a source file that was not read. */
-const skippedNote = (
-	shown: string,
-	read: Exclude<Read, { readonly items: readonly Item[] }>,
-): string => {
+/** The diagnostic for a source file not read, or read with doubts; else none. */
+const noteOfRead = (shown: RepoPath, read: Read): string[] => {
+	const doubts = "corrupt" in read ? [] : (read.doubts?.reasons ?? []);
+	const expected = `; ${OPTIONS_FORMAT}`;
+	if ("items" in read)
+		return doubts.length
+			? [
+					`already rejected: ${shown} read, but: ${doubts.join("; ")}${expected}`,
+				]
+			: [];
 	const why = "corrupt" in read ? read.corrupt : read.skipped;
-	const expected = read.expected ? `; ${read.expected}` : "";
-	return `already rejected: ${shown} skipped: ${why}${expected}`;
+	return [
+		`already rejected: ${shown} skipped: ${[why, ...doubts].join("; ")}${read.expected ? `; ${read.expected}` : ""}`,
+	];
 };
 
 /** Every rejected item of the stores and options files under `bases` (the feature's
@@ -413,6 +498,7 @@ export const readSources = (
 	const items: SourceItem[] = [];
 	const corrupt: string[] = [];
 	const undecided: Undecided[] = [];
+	const unread: string[] = [];
 	const stores = findFiles(bases, STORE_DIRS, /\.json$/, true);
 	const options = findFiles(bases, [EVIDENCE_DIR], OPTIONS_FILE, false);
 	for (const { shown, why } of [...stores.unreadable, ...options.unreadable]) {
@@ -425,13 +511,14 @@ export const readSources = (
 	];
 	for (const [found, reader] of files) {
 		const read = readOne(found, reader);
+		if (!("corrupt" in read) && read.doubts?.unread) unread.push(found.shown);
+		notes.push(...noteOfRead(found.shown, read));
 		if ("items" in read) {
 			items.push(...read.items.map((item) => ({ ...item, store: found.abs })));
 			continue;
 		}
-		notes.push(skippedNote(found.shown, read));
 		if ("corrupt" in read) corrupt.push(found.shown);
 		else undecided.push({ source: found.shown, citations: read.citations });
 	}
-	return { items, corrupt, undecided };
+	return { items, corrupt, undecided, unread };
 };

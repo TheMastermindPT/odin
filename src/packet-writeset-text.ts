@@ -1,4 +1,4 @@
-// packet-writeset-text.ts — the write-set a slice's normative text lists: every path in
+// packet-writeset-text.ts: the write-set a slice's normative text lists: every path in
 // backticks inside its write-set sections, or on a list item labelled that way
 // (`- **Write set**: \`src/a.ts\`, \`src/b.ts\``); a `\` in a path is read as `/`.
 //

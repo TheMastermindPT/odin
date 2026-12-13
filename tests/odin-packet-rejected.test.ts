@@ -420,7 +420,7 @@ describe("odin packet: Already rejected from review stores", () => {
 			const env = r.packet();
 			expect(rejected(env).status).toBe("not-available");
 			expect(sectionText(env)).toBe(
-				"## 6. Already rejected\n\nnot available: no touched files (the write-set names no single file), so 1 earlier rejection(s) could not be matched\n",
+				"## 6. Already rejected\n\nnot available: no touched files (the slice names no file), so 1 earlier rejection(s) could not be matched\n",
 			);
 		},
 		TEST_TIMEOUT,
@@ -444,17 +444,7 @@ const optionRow = (n: number, mechanism: string, failsAt: string) =>
 	`OPTION ${n} | ${mechanism} | fails when: input ${n} -> wrong ${n} | fails at: ${failsAt} | switch cost: cost ${n} | grounding: src/a.ts:1`;
 
 const optionsFile = (rows: readonly string[], chosen: readonly string[]) =>
-	[
-		"# Mechanism options",
-		"",
-		"```text",
-		...rows,
-		`options: ${rows.length}`,
-		"```",
-		"",
-		...chosen,
-		"",
-	].join("\n");
+	[...rows, `options: ${rows.length}`, "", ...chosen, ""].join("\n");
 
 const OPT = `${OPTIONS_DIR}/mechanism-options-1.md`;
 
@@ -585,10 +575,154 @@ describe("odin packet: Already rejected from mechanism options", () => {
 		TEST_TIMEOUT,
 	);
 
+	it(
+		"11h. the slice's own file with no `chosen:` line is a gap whatever its rows name",
+		() => {
+			const r = repo();
+			for (const at of ["n/a", "lib/far.ts:3"]) {
+				r.put(OPT, optionsFile([optionRow(1, "lock file", at)], []));
+				const env = r.packet();
+				expect(rejected(env).status).toBe("not-available");
+				expect(sectionText(env)).toContain(`no \`chosen:\` line yet in ${OPT}`);
+			}
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"11i. the slice's own option leads, before five earlier findings",
+		() => {
+			const r = repo();
+			r.put(
+				SRC,
+				store(
+					Array.from({ length: 5 }, (_, i) => finding({ id: `F${i + 1}` })),
+				),
+			);
+			r.put(
+				OPT,
+				optionsFile(
+					[optionRow(1, "lock file", "lib/far.ts:3")],
+					["chosen: author"],
+				),
+			);
+			const { entries, more } = rejected(r.packet());
+			expect(entries.map((e) => e.kind)).toEqual([
+				"option",
+				"rejected",
+				"rejected",
+				"rejected",
+				"rejected",
+			]);
+			expect(more).toBe(1);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it.each([
+		[
+			"no `options:` line and a misspelled row",
+			`${optionRow(1, "lock file", "src/a.ts:5")}\n${optionRow(2, "queue", "src/a.ts:7").replace("OPTION", "OPTOIN")}\nchosen: author\n`,
+			[
+				"has no `options: <k>` line, so a lost row would not show",
+				"a line looks like an option row but is none: `OPTOIN 2 | queue",
+			],
+			true,
+		],
+		[
+			"no `options:` line",
+			`${optionRow(1, "lock file", "src/a.ts:5")}\nchosen: author\n`,
+			["has no `options: <k>` line, so a lost row would not show"],
+			false,
+		],
+		[
+			"prose beside its rows",
+			`# Options\n\nWe compared two.\n\n${optionsFile([optionRow(1, "lock file", "src/a.ts:5")], ["chosen: author"])}`,
+			["holds more than the scout's reply, first: `# Options`"],
+			false,
+		],
+	])(
+		"11j. a file with %s is still read, with a diagnostic",
+		(_, text, reasons, gap) => {
+			const r = repo();
+			r.put(OPT, text);
+			const env = r.packet();
+			expect(rejected(env).entries).toEqual([
+				expect.objectContaining({ kind: "option", line: 5 }),
+			]);
+			const said = env.diagnostics.filter((d) => d.includes(OPT));
+			expect(said).toHaveLength(1);
+			for (const reason of reasons) expect(said[0]).toContain(reason);
+			expect(said[0]).toMatch(NEEDS_FORMAT);
+			expect(
+				sectionText(env).includes(
+					`- not available: unread option row(s) in ${OPT}`,
+				),
+			).toBe(gap);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"11k. the scout's documented trailers are not prose, and a quoted line is redacted",
+		() => {
+			const r = repo();
+			const rows = [optionRow(1, "lock file", "src/a.ts:5")];
+			const file = optionsFile(rows, ["chosen: author"]);
+			r.put(
+				OPT,
+				`anchored: the packet named it\nfewer than two real options: one way\n${file}`,
+			);
+			expect(r.packet().diagnostics.some((d) => d.includes(OPT))).toBe(false);
+			const token = ["gh", "p_", "x".repeat(36)].join("");
+			r.put(OPT, `${token} pasted\n${file}`);
+			const said = r.packet().diagnostics.filter((d) => d.includes(OPT));
+			expect(said[0]).toContain("first: [redacted: github-token]");
+		},
+		TEST_TIMEOUT,
+	);
+
+	it.each(["src/", "src/*.ts"])(
+		"21. an earlier rejection on a file under the planned `%s` is shown",
+		(entry) => {
+			const r = repo({ writeSet: [entry] });
+			r.put(SRC, store([finding()]));
+			const env = r.packet();
+			expect(rejected(env).entries).toEqual([
+				expect.objectContaining({
+					path: "src/a.ts",
+					line: 10,
+					freshness: "current",
+				}),
+			]);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"22. a rejection a planned folder does not reach is a diagnostic, since renames are not followed there",
+		() => {
+			const NOTE =
+				"already rejected: renames are not followed under `src/`: 1 earlier rejection(s) on other paths not shown";
+			const r = repo({ writeSet: ["src/"] });
+			r.put(
+				OTHER,
+				optionsFile([optionRow(1, "x", "old/a.ts:3")], ["chosen: author"]),
+			);
+			expect(r.packet().diagnostics).toContain(NOTE);
+			r.put(
+				OTHER,
+				optionsFile([optionRow(1, "x", "src/a.ts:3")], ["chosen: author"]),
+			);
+			expect(r.packet().diagnostics).not.toContain(NOTE);
+		},
+		TEST_TIMEOUT,
+	);
+
 	it.each([
 		["outside its write-set", ["src/a.ts"]],
 		["with no write-set yet", []],
-		["with only a folder in its write-set", ["src/"]],
+		["with only a folder in its write-set", ["lib/"]],
 	])(
 		"11g. intent mode: the slice's own options not chosen are shown %s",
 		(_, writeSet) => {
@@ -710,7 +844,7 @@ describe("odin packet: Already rejected from mechanism options", () => {
 	);
 
 	it(
-		"18. a row with `fails at: n/a` is silently ignored",
+		"18. the slice's own row with `fails at: n/a` shows without a line; another slice's stays out",
 		() => {
 			const r = repo();
 			r.put(
@@ -723,11 +857,21 @@ describe("odin packet: Already rejected from mechanism options", () => {
 					["chosen: author"],
 				),
 			);
+			r.put(
+				OTHER,
+				optionsFile([optionRow(1, "other slice", "n/a")], ["chosen: author"]),
+			);
 			const env = r.packet();
 			expect(rejected(env).entries).toEqual([
 				expect.objectContaining({ line: 7 }),
+				expect.objectContaining({ path: SLICE, line: null, source: OPT }),
 			]);
+			expect(sectionText(env)).toContain(
+				`- ${SLICE} — option not chosen (lock file): input 1 -> wrong 1 (${OPT}) [possibly stale (no code location)]`,
+			);
 			expect(env.diagnostics.some((d) => d.includes(OPT))).toBe(false);
+			const schema = runOdin(["packet", "--schema"], r.dir).json();
+			expect(validate(env, schema)).toEqual([]);
 		},
 		TEST_TIMEOUT,
 	);

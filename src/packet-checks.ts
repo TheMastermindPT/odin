@@ -329,9 +329,11 @@ export const rejectedSection = (model: PacketModel, notes: Notes) => {
 		...(more ? [`- … ${more} more`] : []),
 		...gaps.map((gap) => `- ${notAvailable(gap)}`),
 	];
-	const nothing = model.touched.length
-		? "nothing rejected touches these paths"
-		: "no touched files";
+	const planned = model.changed === null && model.writeSet.length > 0;
+	const nothing =
+		model.touched.length || planned
+			? "nothing rejected touches these paths"
+			: "no touched files";
 	const empty = gaps.length ? notAvailable(gaps.join("; ")) : nothing;
 	return {
 		title: "6. Already rejected",

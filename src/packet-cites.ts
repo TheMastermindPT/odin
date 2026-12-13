@@ -1,4 +1,4 @@
-// packet-cites.ts — the decision ids a slice's text cites: each id it names, and every
+// packet-cites.ts: the decision ids a slice's text cites: each id it names, and every
 // id a range covers. A range has two ends with one prefix (`D1 to D3`, `D1 through D3`,
 // `D1-D3`, `D1..D3`, an en dash for the hyphen, each end in backticks or bold or not),
 // or a bare number as its end when no space is in it (`D1-3`). An end with a letter
