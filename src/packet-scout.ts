@@ -45,7 +45,9 @@ import {
 	declaredWriteSet,
 	isConcrete,
 	normativeOf,
+	trackedAt,
 } from "./packet-writeset.ts";
+import { headingsHint, leftOutNote } from "./packet-writeset-text.ts";
 
 const PROBLEM_TITLE =
 	/^(?:intent|problem(?: statement)?|goals?|non-goals?|constraints?|requirements?|success criteria|out of scope)$/i;
@@ -153,16 +155,19 @@ const seamQuote = (root: string, base: Rev, path: RepoPath, notes: Notes) => {
 const seamPart = (
 	root: string,
 	base: Rev | null,
-	sources: readonly RepoPath[],
+	slice: { readonly sources: readonly RepoPath[]; readonly text: Markdown },
 	notes: Notes,
 ): string => {
+	const { sources } = slice;
 	if (base === null) {
 		notes.push("no base revision: the seam is not quoted");
 		return notAvailable("no base revision (a repository with no commit)");
 	}
 	const head = `At the base revision ${code(base)}:`;
 	if (!sources.length) {
-		notes.push("the write-set names no source file: no seam quoted");
+		notes.push(
+			`the write-set names no source file: no seam quoted; ${headingsHint(slice.text)}`,
+		);
 		return `${head}\n\n- ${notAvailable("the write-set names no source file")}`;
 	}
 	return [head, ...sources.map((p) => seamQuote(root, base, p, notes))].join(
@@ -194,15 +199,20 @@ export const scoutPacket = (
 		? verifyCommit(root, options.base, "base")
 		: runGitHead(root);
 	const normative = normativeOf(located.slice.text);
-	const sources = declaredWriteSet(
+	const writeSet = declaredWriteSet(
 		normative,
 		contractOf(located.slice.text, sliceId).behaviors,
-	).filter((p) => isConcrete(p) && !isTest(p));
+		trackedAt(root, [base], notes),
+	);
+	const sources = writeSet.paths.filter((p) => isConcrete(p) && !isTest(p));
+	// A diagnostic only: the scout must not read the slice's own words.
+	const left = leftOutNote(writeSet);
+	if (left) notes.push(`write-set: ${left}`);
 	const parts = [
 		["1. Problem", problemPart(located, notes)],
 		["2. Behaviours", behavioursPart(normative, sliceId, notes)],
 		["3. Guardrails", guardrailsPart(located, notes)],
-		["4. Seam", seamPart(root, base, sources, notes)],
+		["4. Seam", seamPart(root, base, { sources, text: normative }, notes)],
 		["5. This request", requestPart(options)],
 	];
 	const head = `# Scout packet: ${located.feature} / ${sliceId}`;

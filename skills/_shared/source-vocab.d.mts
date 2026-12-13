@@ -6,6 +6,8 @@ export declare const isTest: (path: string) => boolean;
 export declare const isTestTree: (path: string) => boolean;
 /** Lower-cased extension of a path ("" when none). */
 export declare const extOf: (path: string) => string;
+/** The extensions a `file.ext:line` citation can point at. */
+export declare const CITE_EXT: ReadonlySet<string>;
 /** The JS/TS code extensions, in a module resolver's order. */
 export declare const JS_CODE_EXTS: readonly string[];
 /** JS support code, or a JS/TS helper under a test tree outside `src/` (odin#6). */

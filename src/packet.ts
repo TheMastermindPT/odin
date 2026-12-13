@@ -100,6 +100,7 @@ import {
 	isConcrete,
 	isFeatureOwn,
 	normativeOf,
+	trackedAt,
 } from "./packet-writeset.ts";
 
 const USAGE =
@@ -240,8 +241,14 @@ const buildModel = (
 	const sliceId = options.slice ?? located.fileSliceId;
 	const normative = normativeOf(located.slice.text);
 	const contract = contractOf(located.slice.text, sliceId);
-	const writeSet = declaredWriteSet(normative, contract.behaviors);
 	const { revisions, patch, changed } = candidateInputs(options, root, cwd);
+	const historyRev = revisions ? revisions.base : historyRevOf(options, root);
+	const writeSetRead = declaredWriteSet(
+		normative,
+		contract.behaviors,
+		trackedAt(root, [historyRev, revisions?.candidate ?? historyRev], notes),
+	);
+	const writeSet = writeSetRead.paths;
 	const graphAbs = options.graph && absolutePath(options.graph, cwd);
 	return {
 		options,
@@ -250,7 +257,7 @@ const buildModel = (
 		normative,
 		contract,
 		revisions,
-		historyRev: revisions ? revisions.base : historyRevOf(options, root),
+		historyRev,
 		patch,
 		evidence: readEvidenceFiles(root, options.evidence, cwd, options.forCross),
 		graph: graphAbs
@@ -265,6 +272,7 @@ const buildModel = (
 				}
 			: null,
 		writeSet,
+		writeSetRead,
 		changed,
 		touched: changed
 			? changed

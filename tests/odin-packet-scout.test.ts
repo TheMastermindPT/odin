@@ -142,6 +142,32 @@ type Env = {
 
 describe("odin packet --mode scout", () => {
 	it(
+		"reads a `Paths` write-set; with no write-set heading it names those it accepts and those it saw",
+		() => {
+			const r = repo();
+			const scout = (heading: string) => {
+				writeFileSync(
+					join(r.dir, ...SLICE.split("/")),
+					SLICE_TEXT.replace("## Write set", `## ${heading}`),
+				);
+				return runOdin(
+					["packet", "--mode", "scout", "--slice-file", SLICE],
+					r.dir,
+				).json() as unknown as Env;
+			};
+			expect(scout("Paths").data.seam).toEqual(["src/cart.ts", "src/new.ts"]);
+			const none = scout("Touched");
+			expect(none.data.seam).toEqual([]);
+			expect(none.diagnostics).toContainEqual(
+				expect.stringMatching(
+					/^the write-set names no source file: .*accepted headings: `Write set`.*headings in the slice: .*`Touched`/,
+				),
+			);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
 		"carries the problem and never the chosen mechanism",
 		() => {
 			const r = repo();

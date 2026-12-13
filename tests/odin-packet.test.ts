@@ -766,6 +766,29 @@ describe("odin packet review fixes", () => {
 	);
 
 	it(
+		"a decision range in the slice cites every decision between its ends",
+		() => {
+			const intent = INTENT.replace(
+				"- **D2**: SECRET-UNCITED-DECISION.",
+				"- **D2**: the MIDDLE-MARK.\n- **D3**: the END-MARK.\n- **D4**: the PAST-MARK.",
+			);
+			const r = repo({ intent });
+			const read = (cite: string) => {
+				r.put(SLICE, SLICE_TEXT.replace("Follows D1.", `Follows ${cite}.`));
+				return r.packet("--mode", "intent", "--slice-file", SLICE).env;
+			};
+			const excerpt = sectionText(read("D1 to D3").data.rendered, 3);
+			expect(excerpt).toContain("MIDDLE-MARK");
+			expect(excerpt).toContain("END-MARK");
+			expect(excerpt).not.toContain("PAST-MARK");
+			expect(read("D1 to D900").diagnostics).toContain(
+				"decision range not expanded (descending or over 100 ids): D1 to D900",
+			);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
 		"keeps ID-less decisions and a `Cross-slice` section; drops uncited IDs and the slice list",
 		() => {
 			const intent = INTENT.replace(
@@ -805,6 +828,41 @@ describe("odin packet review fixes", () => {
 				"tests/cart.test.ts",
 				"tests/extra.test.ts",
 			]);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"says when the slice has no write-set section, and which prose tokens it left out",
+		() => {
+			const r = repo();
+			const read = (text: string) => {
+				r.put(SLICE, SLICE_TEXT.replace("## Write set", text));
+				return r.packet("--mode", "build", "--slice-file", SLICE).env;
+			};
+			expect(read("## Touched").diagnostics).toContainEqual(
+				expect.stringMatching(
+					/^the slice lists no file under a write-set heading: only its Test Contract paths count; accepted headings: .*headings in the slice: .*`Touched`/,
+				),
+			);
+			const prose = read("## Write set\n\nIt calls `config.load`.");
+			expect(prose.data.sections.guardrails?.write_set).toEqual([
+				"src/cart.ts",
+				"tests/cart.test.ts",
+			]);
+			const left =
+				"not read as a file: `config.load` (put each file on its own list item)";
+			expect(prose.diagnostics).toContain(`write-set: ${left}`);
+			expect(sectionText(prose.data.rendered, 4)).toContain(
+				`\n\nIn the write-set, ${left}\n`,
+			);
+			r.put("tools/config.load", "x\n");
+			r.commit("a tracked file with a code-like name");
+			const tracked = read("## Write set\n\nIt changes `config.load`.");
+			expect(tracked.data.sections.guardrails?.write_set).toContain(
+				"config.load",
+			);
+			expect(tracked.data.rendered).not.toContain("In the write-set, not read");
 		},
 		TEST_TIMEOUT,
 	);

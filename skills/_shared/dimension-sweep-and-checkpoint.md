@@ -155,7 +155,7 @@ Otherwise record `mechanism options: not run (no load-bearing mechanism)`. A cho
    `Mechanism options:` line and to the intent review beside the Approach check rows.
    It never blocks by itself; `unavailable`, `broken` and `anchored` are open
    questions there, never a clean result.
-7. **Save each run on its own.** Write the packet and the raw rows to the slice's
+7. **Save each run on its own.** Write the raw rows to the slice's
    evidence folder (the layout in `candidate-workflow.md`): for a feature slice
    (`.odin/artifacts/features/<slug>/slices/<NN>-<id>.md`),
    `.odin/evidence/features/<slug>/slices/<NN>-<id>/mechanism-options-<n>.md`; for a flat
@@ -163,6 +163,25 @@ Otherwise record `mechanism options: not run (no load-bearing mechanism)`. A cho
    `.odin/evidence/<design-slug>_<topic>/mechanism-options-<slice-id>-<n>.md`. `<n>`
    counts this slice's runs; reference that path from Developer Context. A later run
    never overwrites an earlier one. Once the developer picks a mechanism, append one final line to that file: `chosen: OPTION <n>` when a scout option was picked, or `chosen: author` when the author's mechanism was kept. `odin packet` surfaces the unchosen rows as already-rejected memory for future slices touching their `fails at:` paths.
+
+   **The exact file layout.** The scout's reply goes in unchanged, its rows and the
+   lines after them, then a blank line and the `chosen:` line. No heading, no free
+   prose and no reason after the choice: a reason belongs in the decision's
+   `D<n>.R<n>`. `odin packet` still reads the rows that parse, names anything else in a
+   diagnostic, and flags any other layout as malformed in `Already rejected`. Each
+   `fails at:` is one `path:line` or `n/a`. A reply of `options: 0` goes with
+   `chosen: author`. For example:
+
+   ```text
+   OPTION 1 | lock file per cart | fails when: two requests add at once -> the second add is lost | fails at: src/cart.ts:42 | switch cost: one new module | grounding: src/queue.ts:10
+   OPTION 2 | compare-and-set on a version field | fails when: an old client sends no version -> every add is refused | fails at: src/api.ts:18 | switch cost: a schema change | grounding: optimistic locking
+   options: 2
+
+   chosen: OPTION 2
+   ```
+
+   Save the scout's packet beside it as `scout-packet-<n>.md` (for a flat brief,
+   `scout-packet-<slice-id>-<n>.md`), never inside it.
 
 ## Approach Check (design, normal lane)
 

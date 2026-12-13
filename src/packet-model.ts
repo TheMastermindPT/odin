@@ -13,7 +13,7 @@ import type {
 	Revisions,
 } from "./packet-input.ts";
 import type { Glossary } from "./packet-types.ts";
-import type { ChangedFile } from "./packet-writeset.ts";
+import type { ChangedFile, WriteSet } from "./packet-writeset.ts";
 
 export type PacketModel = {
 	readonly options: PacketOptions;
@@ -35,6 +35,8 @@ export type PacketModel = {
 	/** The --graph file, canonical, and as the packet shows it. */
 	readonly graph: { readonly abs: string; readonly display: string } | null;
 	readonly writeSet: readonly string[];
+	/** How the write-set was read: what it names that was left out, for section 4. */
+	readonly writeSetRead: WriteSet;
 	/** Candidate mode only: every file base..candidate changes. */
 	readonly changed: readonly ChangedFile[] | null;
 	/** The touched files: planned (concrete write-set entries) or changed (minus the

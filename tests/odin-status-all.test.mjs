@@ -352,6 +352,22 @@ describe("odin status --all: fleet checks", () => {
 	);
 
 	it(
+		"a write-set token not read as a file is named on its row's path",
+		() => {
+			const { main, a } = fleet();
+			featureFile(main, "alpha", "slices/01-s1.md", {
+				id: "s1",
+				branch: "feat/a",
+				writes: ["src/shared.ts", "load()"],
+			});
+			expect(all(main).envelope.diagnostics).toContain(
+				`${a}: write-set of .odin/artifacts/features/alpha/slices/01-s1.md: not read as a file: \`load()\` (put each file on its own list item)`,
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"two worktrees with their own intent.md of one feature, different, is brief drift",
 		() => {
 			const dir = temp();
