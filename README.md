@@ -145,7 +145,7 @@ Parts of it come from [rpiv-mono](https://github.com/juicesharp/rpiv-mono) by ju
 
 ## Your work stays yours
 
-Odin has no server, no analytics and no telemetry. Nothing is pushed or posted to GitHub without your yes. One optional command can send code to a second AI model. It is off by default and asks you first.
+Odin has no server, no analytics and no telemetry. Odin asks before your agent pushes or writes to GitHub. One optional command can send code to a second AI model. It is off by default and asks you first.
 
 ## Reference
 

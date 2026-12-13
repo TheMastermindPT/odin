@@ -48,6 +48,13 @@ const CO_INSTALL_FILES = [
 /** Phrases that may say rpiv: `files` (all files when absent) and the phrases. */
 const ALLOWED_PHRASES = [
 	{
+		why: "the README credits the project Odin was derived from, once",
+		files: ["README.md"],
+		phrases: [
+			/\[rpiv-mono\]\(https:\/\/github\.com\/juicesharp\/rpiv-mono\) by juicesharp/g,
+		],
+	},
+	{
 		why: "rpiv state folders stay ignored",
 		files: [".gitignore"],
 		phrases: [/^\.rpiv\/$/g],
