@@ -12,17 +12,26 @@
 // `specify` with only test modifiers after it; never `describe`, a hook or `expect`) whose
 // first argument is the title as a whole string, from
 // its callee (`it`, `test.only`, or the `it.each(…)` table before it) to its closing
-// parenthesis, found by a scan that knows strings, comments, template literals and
-// regular expressions. It is skipped when its callee or an enclosing call's is `.skip`,
-// `.todo`, `.fixme`, `.skipIf(…)` or `.runIf(…)`, or `xit` / `xtest` / `xdescribe`. A
-// title found only inside a comment is `commented`. A file the scan cannot balance is
-// `{ ok: false }`, never a test that is absent.
+// parenthesis, found by a scan that knows strings, comments, template literals, regular
+// expressions and, outside `.ts` files, JSX (jsx-scan.mjs). It is skipped when its
+// callee or an enclosing call's is `.skip`, `.todo`, `.fixme`, `.skipIf(…)` or
+// `.runIf(…)`, or `xit` / `xtest` / `xdescribe`. A title found only inside a comment is
+// `commented`. A file the scan cannot balance is `{ ok: false }`, never a test that is
+// absent.
 //
 // `skipped` is false, `"conditional"` (`skipIf`, `runIf`, `mark.skipif`) or
 // `"unconditional"` (every other skip, `mark.xfail` included).
 //
 // Importable (pure): locateTest.
 
+import {
+	openElement,
+	opensElement,
+	readsJsx,
+	tagStep,
+	textStep,
+	typeArgumentStep,
+} from "./jsx-scan.mjs";
 import {
 	enclosingClasses,
 	enclosingClassLines,
@@ -227,6 +236,12 @@ const commentEnd = (scan, source, i) => {
 	return end;
 };
 
+/** Note the code character `ch`, ending at `end`, as the last one read. */
+const sawCode = (scan, ch, end) => {
+	scan.prev = ch;
+	scan.prevEnd = end;
+};
+
 const record = (scan, start, end, source) => {
 	scan.strings.push({
 		start,
@@ -241,8 +256,8 @@ const record = (scan, start, end, source) => {
 const endTemplate = (scan, source, j) => {
 	const start = scan.template.pop();
 	if (start.plain) record(scan, start.at, j + 1, source);
-	scan.prev = "`";
-	return { end: j + 1, inTemplate: false };
+	sawCode(scan, "`", j + 1);
+	return { end: j + 1, mode: "code" };
 };
 
 /** Read a template literal from `i` (just past its backtick) to its end or a `${`. */
@@ -252,17 +267,22 @@ const templatePart = (scan, source, i) => {
 	if (source[j] === "`") return endTemplate(scan, source, j);
 	scan.template.at(-1).plain = false;
 	scan.stack.push({ ch: "${", at: j });
-	return { end: j + 2, inTemplate: false };
+	scan.prevEnd = j + 2;
+	return { end: j + 2, mode: "code" };
 };
 
-/** Handle a closing bracket at `i`; returns true when it reopens a template. */
+/** Handle a closing bracket at `i`; returns the mode it goes back to: a template for the
+    end of a `${`, the tag or text around a JSX container, else code. */
 const closeBracket = (scan, source, i) => {
 	const top = scan.stack.pop();
 	if (top === undefined) throw new Unbalanced();
-	if (top.ch === "${" && source[i] === "}") return true;
+	if (top.ch === "${" && source[i] === "}") return "template";
 	if (OPEN[top.ch] !== source[i]) throw new Unbalanced();
-	if (top.ch === "(") scan.parens.set(top.at, i);
-	return false;
+	if (top.ch === "(") {
+		scan.parens.set(top.at, i);
+		scan.parenAt = top.at;
+	}
+	return top.mode ?? "code";
 };
 
 const isCommentStart = (source, i) =>
@@ -273,41 +293,61 @@ const QUOTES = new Set(["'", '"']);
 /** The step for a literal or comment starting at `i`, or null for plain code. */
 const literalStep = (scan, source, i) => {
 	const ch = source[i];
-	if (isCommentStart(source, i)) return { end: commentEnd(scan, source, i) };
+	if (isCommentStart(source, i))
+		return { end: commentEnd(scan, source, i), mode: "code" };
 	if (QUOTES.has(ch)) {
 		const end = matchEnd(STRING, source, i);
 		record(scan, i, end, source);
-		scan.prev = ch;
-		return { end };
+		sawCode(scan, ch, end);
+		return { end, mode: "code" };
 	}
 	if (ch === "`") {
 		scan.template.push({ at: i, plain: true });
-		return { end: i + 1, inTemplate: true };
+		return { end: i + 1, mode: "template" };
 	}
 	if (ch !== "/" || !startsRegex(scan, source, i)) return null;
-	scan.prev = "/";
-	return { end: matchEnd(REGEX, source, i) };
+	const end = matchEnd(REGEX, source, i);
+	sawCode(scan, "/", end);
+	return { end, mode: "code" };
 };
 
 /** The step for one character of plain code: brackets are matched. */
 const plainStep = (scan, source, i) => {
 	const ch = source[i];
 	if (OPEN[ch]) scan.stack.push({ ch, at: i });
-	const resumes = CLOSE.has(ch) && closeBracket(scan, source, i);
-	if (!/\s/.test(ch)) scan.prev = ch;
-	return { end: i + 1, inTemplate: resumes };
+	const mode = CLOSE.has(ch) ? closeBracket(scan, source, i) : "code";
+	if (!/\s/.test(ch)) sawCode(scan, ch, i + 1);
+	return { end: i + 1, mode };
 };
 
-/** One step of code at `i`: the index after it, and whether a template resumes. */
-const codeStep = (scan, source, i) =>
-	literalStep(scan, source, i) ?? plainStep(scan, source, i);
+/** The step for JSX in code at `i`, or null for any other code. */
+const jsxStep = (scan, source, i) =>
+	scan.jsx && opensElement(scan, source, i)
+		? openElement(scan, source, i, "code")
+		: null;
 
-const unfinished = (scan, inTemplate) =>
-	inTemplate || scan.stack.length > 0 || scan.template.length > 0;
+// One step from `i` in each mode: the index after it, and the mode it leaves.
+const STEPS = {
+	code: (scan, source, i) =>
+		literalStep(scan, source, i) ??
+		typeArgumentStep(scan, source, i) ??
+		jsxStep(scan, source, i) ??
+		plainStep(scan, source, i),
+	template: templatePart,
+	tag: (scan, source, i) =>
+		isCommentStart(source, i)
+			? { end: commentEnd(scan, source, i), mode: "tag" }
+			: tagStep(scan, source, i),
+	text: textStep,
+};
+
+const unfinished = (scan, mode) =>
+	mode !== "code" || scan.stack.length > 0 || scan.template.length > 0;
 
 /** The scan of JS/TS `source`: its strings (with the calls they sit in), comments and
-    matched parentheses; throws Unbalanced when it cannot be read to a balanced end. */
-const scanJs = (source) => {
+    matched parentheses; `jsx` tells whether it may hold JSX. Throws Unbalanced when it
+    cannot be read to a balanced end. */
+const scanJs = (source, jsx) => {
 	const scan = {
 		strings: [],
 		comments: [],
@@ -315,17 +355,16 @@ const scanJs = (source) => {
 		stack: [],
 		template: [],
 		prev: "",
+		prevEnd: 0,
+		parenAt: 0,
+		jsx,
 	};
-	let i = 0;
-	let inTemplate = false;
-	while (i < source.length) {
-		const step = inTemplate
-			? templatePart(scan, source, i)
-			: codeStep(scan, source, i);
-		i = step.end;
-		inTemplate = step.inTemplate;
+	let at = { end: 0, mode: "code" };
+	while (at.end < source.length) {
+		at = STEPS[at.mode](scan, source, at.end);
+		if (at === null) throw new Unbalanced();
 	}
-	if (unfinished(scan, inTemplate)) throw new Unbalanced();
+	if (unfinished(scan, at.mode)) throw new Unbalanced();
 	return scan;
 };
 
@@ -422,10 +461,10 @@ const callOf = (scan, source, str) => {
 const escapedFor = (title, quote) =>
 	title.replaceAll("\\", "\\\\").replaceAll(quote, `\\${quote}`);
 
-const locateJs = (source, title) => {
+const locateJs = (source, title, path) => {
 	let scan;
 	try {
-		scan = scanJs(source);
+		scan = scanJs(source, readsJsx(path));
 	} catch (error) {
 		if (error instanceof Unbalanced) return { ok: false };
 		throw error;
@@ -445,4 +484,4 @@ const locateJs = (source, title) => {
     `{ ok: true, found: false, commented? }`, or `{ ok: false }` when a JS/TS file cannot
     be scanned to a balanced end. Lines are 1-based. */
 export const locateTest = (source, title, path) =>
-	isPython(path) ? locatePython(source, title) : locateJs(source, title);
+	isPython(path) ? locatePython(source, title) : locateJs(source, title, path);
