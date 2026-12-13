@@ -1,0 +1,359 @@
+// acceptance.mjs: the record that the developer accepted a built slice at one commit.
+// approval.mjs keeps what a slice must do; this keeps which built revision of it was
+// accepted. `odin accept` writes it, `odin status` and the slice preflight
+// (slice-order.mjs) read it.
+//
+// Each record is `accepted-<commit, 12 digits>-<time>.json` in the slice's evidence
+// folder (validate-artifact.mjs approvedCopyDir, where its approved copies are), never
+// overwritten:
+//   { commit, contract_hash, build_branch, recorded_at, provenance[, provenance_note] }
+// `commit` is the full id accepted, `contract_hash` the content_hash of the approved copy
+// that governed then, `build_branch` the local branch that held the commit then (the
+// slice's `build_branch:`, which must be one, else the checked-out branch, else the only one that has it;
+// null when none can be told). `recorded_at` and `provenance` follow approval.mjs's rules:
+// the latest record governs, two different ones equally late are a tie. A record made
+// later from written evidence (`--evidence <path:line>`) has no provenance and says where
+// the developer's acceptance is written.
+//
+// A record that cannot be read, has another shape, or ties with another throws: it is
+// broken, never read as no record (degrade-distinguishes-broken).
+//
+// Importable: recordAcceptance, acceptancesOf, governingContract, hasPreflightLog,
+// isAncestor (git answers through commit-marks.mjs's git).
+
+import {
+	lstatSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+import {
+	approvalPlaceOf,
+	inspectApproval,
+	isProvenance,
+	latestOf,
+	nextRecordedAt,
+	provenanceFor,
+	sidecarTime,
+} from "./approval.mjs";
+import { git } from "./commit-marks.mjs";
+import { parseFrontmatter } from "./frontmatter.mjs";
+import { contractSections } from "./test-contract.mjs";
+import { approvedCopyDir, evidenceDirs } from "./validate-artifact.mjs";
+
+const RECORD_FILE = /^accepted-.*\.json$/;
+const COMMIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const CONTRACT_HASH = /^[0-9a-f]{64}$/;
+
+// ---- reading ----
+
+const isPlainObject = (value) =>
+	value !== null && typeof value === "object" && !Array.isArray(value);
+
+const matches = (pattern, value) =>
+	typeof value === "string" && pattern.test(value);
+
+/** What is wrong with the shape of a record, or null. */
+const shapeProblem = (record) => {
+	if (!isPlainObject(record)) return "not an object";
+	if (!matches(COMMIT_ID, record.commit)) return "no full commit id";
+	if (!matches(CONTRACT_HASH, record.contract_hash)) return "no contract_hash";
+	if (Number.isNaN(Date.parse(record.recorded_at))) return "no recorded_at";
+	const branch = record.build_branch ?? null;
+	if (branch !== null && typeof branch !== "string")
+		return "a build_branch that is no text";
+	const { provenance } = record;
+	return provenance === null || isProvenance(provenance)
+		? null
+		: "no valid provenance";
+};
+
+/** The record at `path` as `{ path, at, name, record }` (latestOf's shape, `name` its
+    content); throws when it cannot be read or is malformed. */
+const readRecord = (path) => {
+	let record;
+	try {
+		record = JSON.parse(readFileSync(path, "utf-8"));
+	} catch (error) {
+		throw new Error(
+			`unreadable acceptance record: ${path} (${error.code ?? "not JSON"})`,
+		);
+	}
+	const problem = shapeProblem(record);
+	if (problem)
+		throw new Error(`malformed acceptance record: ${path} (${problem})`);
+	return {
+		path,
+		at: Date.parse(record.recorded_at),
+		name: JSON.stringify(record),
+		record,
+	};
+};
+
+/** The file names in `dir`, [] when nothing is there; any other failure throws. */
+const namesIn = (dir) => {
+	if (lstatSync(dir, { throwIfNoEntry: false }) === undefined) return [];
+	try {
+		return readdirSync(dir);
+	} catch (error) {
+		throw new Error(`cannot list the evidence folder: ${dir} (${error.code})`);
+	}
+};
+
+const recordsOf = (artifact) =>
+	evidenceDirs(artifact).flatMap((dir) =>
+		namesIn(dir)
+			.filter((name) => RECORD_FILE.test(name))
+			.map((name) => readRecord(join(dir, name))),
+	);
+
+/** The acceptance records of the slice file `artifact`: `{ latest, all }`, the governing
+    (latest) one or null, and every one, the latest first. Throws when one is broken or
+    the latest are tied. */
+export const acceptancesOf = (artifact) => {
+	const records = recordsOf(artifact).sort((a, b) => b.at - a.at);
+	const { tied } = latestOf(records);
+	if (tied)
+		throw new Error(
+			`cannot tell which acceptance record is the latest: ${tied.join(", ")}`,
+		);
+	const all = records.map((r) => r.record);
+	return { latest: all[0] ?? null, all };
+};
+
+const APPROVED_NAME = /^approved-([0-9a-f]{64})\.md$/;
+
+/** The contract of `artifact` that holds now: `{ hash, at }`, the content_hash of its
+    governing approved copy and when that approval was recorded (ms; undefined for a copy
+    with no sidecar, whose commit may be far later than its approval), or `{ problem, changes }` when no approval holds (none yet,
+    or the file changed beyond the append-only rule). Throws when that cannot be told. */
+export const governingContract = (artifact) => {
+	const seen = inspectApproval(artifact);
+	if (seen.state === "unknown") throw new Error(seen.reason);
+	if (seen.state === "none")
+		return { problem: "its contract has no approval", changes: [] };
+	if (seen.state === "reopens")
+		return {
+			problem: "its contract changed since it was approved",
+			changes: seen.changes,
+		};
+	const hash = APPROVED_NAME.exec(basename(seen.copy))?.[1];
+	if (hash === undefined)
+		throw new Error(`approved copy without a content hash: ${seen.copy}`);
+	return { hash, at: sidecarTime(seen.copy) };
+};
+
+// ---- evidence of a build ----
+
+const logsIn = (dir) =>
+	namesIn(dir)
+		.map((name) => name.toLowerCase())
+		.filter((name) => name.endsWith(".log"));
+
+/** True when a preflight log of the slice file `artifact` is kept, the sign that a
+    candidate of it was built (candidate-workflow.md has implement save one):
+    `<slice-id>-preflight*.log` in the feature's evidence folder, the id being a Test
+    Contract's, the file name or its part after the number, or any `*preflight*.log` in
+    the slice's own folder. */
+export const hasPreflightLog = (artifact) => {
+	const stem = basename(artifact, ".md");
+	const contracts = contractSections(readFileSync(artifact, "utf-8"));
+	const heads = [
+		stem,
+		stem.replace(/^\d+-/, ""),
+		...contracts.map((c) => c.id),
+	].map((id) => `${id.toLowerCase()}-preflight`);
+	return evidenceDirs(artifact).some(
+		(own) =>
+			logsIn(own).some((name) => name.includes("preflight")) ||
+			logsIn(dirname(dirname(own))).some((name) =>
+				heads.some((head) => name.startsWith(head)),
+			),
+	);
+};
+
+// ---- git ----
+
+const firstLine = (text) => text.split(/\r?\n/)[0];
+
+/** The full id of the commit `rev` names in the repository at `root`, or null when it
+    names none (git's exit 1); any other failure throws. */
+const commitAt = (root, rev) => {
+	const res = git(root, [
+		"rev-parse",
+		"--verify",
+		"--quiet",
+		"--end-of-options",
+		`${rev}^{commit}`,
+	]);
+	if (res.status === 0) return res.out.trim();
+	if (res.status === 1) return null;
+	throw new Error(`git rev-parse failed: ${firstLine(res.err)}`);
+};
+
+const isShallow = (root) => {
+	const res = git(root, ["rev-parse", "--is-shallow-repository"]);
+	if (res.status !== 0)
+		throw new Error(`git rev-parse failed: ${firstLine(res.err)}`);
+	return res.out.trim() === "true";
+};
+
+/** True when the commit `commit` is `tip` or an ancestor of it; false too when a whole
+    repository does not have `commit` (amended away and pruned). Throws when a shallow one
+    does not have it, since the history that would tell is cut, and when git fails. */
+export const isAncestor = (root, commit, tip) => {
+	const res = git(root, ["merge-base", "--is-ancestor", commit, tip]);
+	if (res.status === 0) return true;
+	if (res.status === 1) return false;
+	if (commitAt(root, commit) !== null)
+		throw new Error(`git merge-base failed: ${firstLine(res.err)}`);
+	if (isShallow(root))
+		throw new Error(
+			`commit ${commit.slice(0, 7)} is not here and the history is shallow: run git fetch --unshallow`,
+		);
+	return false;
+};
+
+/** The checked-out branch of `root`, or null when HEAD is detached. */
+const headBranch = (root) => {
+	const res = git(root, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
+	return res.status === 0 ? res.out.trim() : null;
+};
+
+/** The local branches of `root` that hold `commit`. */
+const branchesWith = (root, commit) => {
+	const res = git(root, [
+		"for-each-ref",
+		"--format=%(refname:lstrip=2)",
+		"--contains",
+		commit,
+		"refs/heads",
+	]);
+	if (res.status !== 0)
+		throw new Error(`git for-each-ref failed: ${firstLine(res.err)}`);
+	return res.out.split("\n").filter(Boolean);
+};
+
+/** The branch `commit` was built on (see the header): `{ branch }`, null when it cannot be
+    told, or `{ problem }` when the slice names one that is not there or lacks `commit`. */
+const buildBranchOf = (artifact, root, commit) => {
+	const { build_branch: named } = parseFrontmatter(
+		readFileSync(artifact, "utf-8"),
+	);
+	const holding = branchesWith(root, commit);
+	if (named) {
+		if (holding.includes(named)) return { branch: named };
+		const ref = `refs/heads/${named}`;
+		return commitAt(root, ref) === null
+			? { problem: `its build_branch ${named} is not a local branch` }
+			: {
+					problem: `its build_branch ${named} does not hold the commit ${commit.slice(0, 7)}`,
+				};
+	}
+	const head = headBranch(root);
+	if (head !== null && holding.includes(head)) return { branch: head };
+	return { branch: holding.length === 1 ? holding[0] : null };
+};
+
+// ---- recording ----
+
+const SLICE_FILE =
+	/\/\.odin\/artifacts\/features\/[^/]+\/slices\/\d+-[^/]+\.md$/;
+
+/** `2026-01-02T03:04:05.006Z` as a file name part. */
+const stamp = (iso) => iso.replace(/[-:.]/g, "");
+
+/** The worktree `artifact` is accepted from (approvalPlaceOf) and the full commit `rev`
+    names there; throws when there is none. */
+const candidateOf = (artifact, rev, root) => {
+	const place = approvalPlaceOf(artifact, root);
+	if (place.outside) throw new Error("not a git repository");
+	if (place.problem) throw new Error(place.problem);
+	const commit = commitAt(place.worktree, rev);
+	if (commit === null)
+		throw new Error(`--commit ${rev} does not name a commit`);
+	return { worktree: place.worktree, commit };
+};
+
+const WRITTEN_LINE = /^(.+):([1-9]\d*)$/;
+
+/** True when `place` (`<path:line>`, the path from `root`) is a line with text. */
+const isWrittenLine = (place, root) => {
+	const [, path, line] = WRITTEN_LINE.exec(place) ?? [];
+	if (path === undefined) return false;
+	const file = resolve(root, path);
+	if (!statSync(file, { throwIfNoEntry: false })?.isFile()) return false;
+	const text = readFileSync(file, "utf-8").split("\n")[Number(line) - 1];
+	return (text ?? "").trim() !== "";
+};
+
+/** Where the acceptance came from: the human answer of this worktree (provenanceFor), or,
+    with `evidence` (`<path:line>`), what was written down when the developer accepted.
+    That one never claims a human answer, however fresh the last one is: it was to another
+    question. */
+const originOf = (artifact, root, { evidence, ...clock }) => {
+	if (evidence === undefined) return provenanceFor(artifact, root, clock);
+	if (!isWrittenLine(evidence, root))
+		throw new Error(
+			`--evidence ${evidence} is not <path:line> of a written line`,
+		);
+	return {
+		provenance: null,
+		note: `no human answer claimed: the developer's acceptance is written at ${evidence}`,
+	};
+};
+
+const refused = (reason, changes = []) => ({
+	decision: "refused",
+	reason,
+	changes,
+});
+
+/** Record that the developer accepted the slice file `artifact` (absolute) as built at
+    `rev`: `{ decision: "recorded", path, record }`, or `{ decision: "refused", reason,
+    changes }` when no approval of its contract holds, or the `build_branch` it names is no
+    local branch that holds the commit. Throws on a broken call: no feature slice file, no
+    repository, a `rev` git cannot resolve, an earlier record that cannot be read.
+    `root` is the caller's folder; `options` holds `evidence` (originOf) and, for tests,
+    provenanceFor's clock. */
+export const recordAcceptance = (
+	artifact,
+	rev,
+	root = process.cwd(),
+	options = {},
+) => {
+	if (!SLICE_FILE.test(artifact.replaceAll("\\", "/")))
+		throw new Error(
+			`not a feature's slice file (.odin/artifacts/features/<slug>/slices/<NN>-<id>.md): ${artifact}`,
+		);
+	const contract = governingContract(artifact);
+	if (contract.problem) return refused(contract.problem, contract.changes);
+	const { worktree, commit } = candidateOf(artifact, rev, root);
+	const built = buildBranchOf(artifact, worktree, commit);
+	if (built.problem) return refused(built.problem);
+	// Later than the approval too, so a clock step back never voids it at once.
+	const recordedAt = nextRecordedAt([
+		...recordsOf(artifact),
+		contract,
+	]).toISOString();
+	const { provenance, note } = originOf(artifact, root, options);
+	const record = {
+		commit,
+		contract_hash: contract.hash,
+		build_branch: built.branch,
+		recorded_at: recordedAt,
+		provenance,
+		...(provenance === null ? { provenance_note: note } : {}),
+	};
+	const path = join(
+		approvedCopyDir(artifact),
+		`accepted-${commit.slice(0, 12)}-${stamp(recordedAt)}.json`,
+	);
+	mkdirSync(dirname(path), { recursive: true });
+	// `wx`: a record is history, never overwritten.
+	writeFileSync(path, `${JSON.stringify(record, null, 2)}\n`, { flag: "wx" });
+	return { decision: "recorded", path, record };
+};

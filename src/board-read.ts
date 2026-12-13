@@ -32,7 +32,7 @@ type Commit = { readonly sha: string; readonly subject: string };
 export type BoardRow = FleetRow & {
 	readonly name: string;
 	readonly commits: readonly Commit[] | null;
-	/** Why its feature is current (`branch`: its intent names the branch), null for a
+	/** Why its feature is current (`branch`: its intent or a slice names it), null for a
 	    row that cannot be read or has no current feature. */
 	readonly current_by: CurrentBy | null;
 	/** The latest stage the cycle log records on its branch, else null. */

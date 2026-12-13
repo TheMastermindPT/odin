@@ -5,7 +5,8 @@
 //   worktree: clean | <n> changed, <m> untracked
 //   feature: <slug> (<why it is current>[; <n> features name it]) | none | unavailable: <reason>
 //   [intent: <approval> (<status>)]
-//   [slices: <NN-id> <approval> (<status>) · ...]
+//   [slices: <NN-id> <approval> (<status>)[, accepted @ <sha> | awaiting acceptance |
+//     acceptance void: <why> | acceptance broken] · ...]
 //   [other features: <slug>, ...]
 //   briefs: <kind/name> <state> · ...; <n> settled | none
 //   last activity: <stage> at <time> on <branch> | none (<why>) | unavailable: <reason>
@@ -33,6 +34,7 @@ import {
 	type DocStatus,
 	type FeatureView,
 	type FileView,
+	namesBranch,
 	type SliceView,
 } from "./status-artifacts.ts";
 import type { GitFacts } from "./status-git.ts";
@@ -65,10 +67,17 @@ const APPROVAL_LABEL = {
 	broken: "approval broken",
 } as const satisfies Record<ReturnType<typeof approvalState>, string>;
 
-const PICKED_LABEL = {
-	branch: "its intent names this branch",
-	"latest-change": "the most recently changed",
-} as const satisfies Record<CurrentBy, string>;
+/** Why `current` was picked on `branch`, in words. */
+const pickedLabel = (
+	current: FeatureView,
+	picked: CurrentBy,
+	branch: string,
+): string => {
+	if (picked === "latest-change") return "the most recently changed";
+	return current.branch === branch
+		? "its intent names this branch"
+		: "one of its slices is built on this branch";
+};
 
 const gap = (u: Unavailable): string => `unavailable: ${u.reason}`;
 
@@ -80,6 +89,21 @@ const approvalLabel = (approval: Approval): string =>
 
 const fileLabel = (view: FileView): string =>
 	`${approvalLabel(view.approval)} (${statusLabel(view.status)})`;
+
+const acceptanceLabel = ({ acceptance }: SliceView): string => {
+	switch (acceptance?.state) {
+		case undefined:
+			return "";
+		case "accepted":
+			return `, accepted @ ${acceptance.commit.slice(0, 7)}`;
+		case "awaiting":
+			return ", awaiting acceptance";
+		case "void":
+			return `, acceptance void: ${acceptance.reason}`;
+		case "broken":
+			return ", acceptance broken";
+	}
+};
 
 const sliceName = (slice: SliceView): string =>
 	(slice.file.split("/").at(-1) ?? slice.file).replace(/\.md$/, "");
@@ -99,26 +123,30 @@ const pickedWhy = (
 	current: FeatureView,
 	features: readonly FeatureView[],
 	picked: CurrentBy | null,
+	branch: string,
 ): string => {
 	if (picked === null) return "";
 	const tied =
 		picked === "branch"
-			? features.filter((f) => f.branch === current.branch).length
+			? features.filter((f) => namesBranch(f, branch)).length
 			: 1;
 	const many = tied > 1 ? `; ${tied} features name it` : "";
-	return ` (${PICKED_LABEL[picked]}${many})`;
+	return ` (${pickedLabel(current, picked, branch)}${many})`;
 };
 
 const featureLines = (
 	features: Features,
 	picked: CurrentBy | null,
+	branch: string,
 ): string[] => {
 	if ("status" in features) return [`feature: ${gap(features)}`];
 	const current = features.find((f) => f.current);
 	const others = features.filter((f) => !f.current);
 	if (current === undefined) return ["feature: none"];
-	const why = pickedWhy(current, features, picked);
-	const slices = current.slices.map((s) => `${sliceName(s)} ${fileLabel(s)}`);
+	const why = pickedWhy(current, features, picked, branch);
+	const slices = current.slices.map(
+		(s) => `${sliceName(s)} ${fileLabel(s)}${acceptanceLabel(s)}`,
+	);
 	return [
 		`feature: ${current.slug}${why}`,
 		`intent: ${current.intent ? fileLabel(current.intent) : "none"}`,
@@ -199,7 +227,7 @@ export const cardLines = (
 	`repo: ${input.root}`,
 	headLine(input.git),
 	worktreeLine(input.git),
-	...featureLines(input.features, input.current_by),
+	...featureLines(input.features, input.current_by, input.git.branch),
 	briefsLine(input.briefs),
 	activityLine(input.activity),
 	`handoff: ${handoffText(input.handoff)}; session state: ${sessionText(input.session_state)}`,

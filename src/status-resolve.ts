@@ -2,7 +2,8 @@
 // skill called with no artifact path works on, or one line saying why there is none.
 // It reads through readStatus (status-read.ts), so the home, feature and branch rules
 // are plain status's. It resolves only when all of these hold:
-//   1. HEAD is on a branch, and exactly one feature's `intent.md` names that branch;
+//   1. HEAD is on a branch, and exactly one feature names that branch, in its `intent.md`
+//      (`branch:`) or in a slice file (`build_branch:`);
 //   2. no reconcile is pending (`parts.next.action` is not `reconcile`);
 //   3. with a `<slice>` argument, exactly one slice file of that feature matches it:
 //      an exact slice id first, else `s<N>` or `<N>` for slice number N (the `<NN>-`

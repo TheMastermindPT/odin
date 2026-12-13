@@ -2,12 +2,13 @@
 	"skills/_shared/briefs-and-approvals.md": {
 		"(preamble)": "5340ef35c5dff55f5b38b566abc71795fc34f9232999e4d195658390dc01a9bb",
 		"Feature Folder And Flat Brief Layout": "3635b738327d54190695e14e658f70476d9e4c15635f32e354c0ba2ad9141a26",
-		"Contract Identity And Approvals": "d627a2b79330c09e37c76ebb03de29b2d544eebcb43666b483c7939925256a4d"
+		"Contract Identity And Approvals": "d627a2b79330c09e37c76ebb03de29b2d544eebcb43666b483c7939925256a4d",
+		"Slice Candidate Acceptance": "1d1584b5f38a2336f45945c580f1af44ef1262f0279aab61e48afa3ca534e382"
 	},
 	"skills/_shared/candidate-workflow.md": {
 		"(preamble)": "9a38d4c47b8d1759e8ce221d41d01945e9ab4d98c643de215fce7c42ff22cfc0",
 		"The odin Command": "d70b56f6e0952d779e55177bff79c494baced335fb4274679156a6c788f822cf",
-		"Intent And Brief": "c780be1cfd8b060a22c9cf19ffd4f8e00059b11462694845dcb53e4770afdf7e",
+		"Intent And Brief": "bf3e5d28693dfb65fd4b1550a48561a33a9fa82e7473a5099c1b91e57796ada8",
 		"Workspace And Authority": "541c54e32d7f750f72a9e933255d3b5cd1c6996e32d765c8b3db13f5ac963471",
 		"Lanes": "358354e3426165d1a49ba9ccbe17c8446e6a58f238c66344a8c811c1242e76bc",
 		"Candidate Identity": "115d239cd56f6d1bc8507714626f53a9faf24158d03fa214aec74e167761a622",
@@ -25,11 +26,12 @@
 		"(preamble)": "94cd32033d8abe74db28c4bf5df93effe159152fdd84037dca9bba69a30aa61d",
 		"Runner Detection And Config": "1b7552f18581223b66cc3318a91e3e2c5e3d1f4da190e822dcbdbe5b74bc008a",
 		"Diagnostics, Status, And Decisions": "ea4dd9349ce32e56bd4f21c2ae659cab11c131413d8ed268e668f29c277a281f",
-		"odin Problems": "bfe2ee045c8041e6e27bd091400c8c730b5a9e78faa5f6748b689952383ae67a"
+		"odin Problems": "bfe2ee045c8041e6e27bd091400c8c730b5a9e78faa5f6748b689952383ae67a",
+		"Slice Acceptance": "c9d70d34235a51f3a463f02a48b6a663206c93a4d5c61d6296dcdd4a74ec9bea"
 	},
 	"skills/_shared/review-and-integration.md": {
 		"(preamble)": "874ef73e84c6692ab5dfdbc5f126930915159956961d0e7a368b301f5b142974",
-		"Slice Preflight": "a70b0505e4ba2b9155afa538b517ade30736d453275162eb5ddfcb380b27092a",
+		"Slice Preflight": "1674575821f9f4e21c58c38e953e5c83c4da8853b0ec16b45d857c441549cb27",
 		"Candidate Identity": "56de2445eeb6bc34b9cefd00020c7c10559ffed1b340a64143c5076aa552eb37",
 		"Integration": "69ca30871759c046eb6c2a1d509e2d45aaca49d041d72365f9265dafda02c3ba"
 	},

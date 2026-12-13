@@ -16,6 +16,12 @@ export declare function git(
 	readonly out: string;
 	readonly err: string;
 };
+export declare function commitsIn(
+	cwd: string,
+	base: string,
+	head?: string,
+	options?: readonly string[],
+): RangeCommit[];
 export declare function commitsSince(
 	cwd: string,
 	base: string,

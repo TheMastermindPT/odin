@@ -41,7 +41,8 @@ const COPY = { copy: schema.string(), content_hash: schema.string() };
 const LIST = schema.array(schema.string());
 const nullable = (item: JsonSchema) => schema.oneOf(item, schema.null());
 
-const PROVENANCE = schema.object({
+/** A human answer as a record keeps it (also `odin accept`). */
+export const PROVENANCE = schema.object({
 	asked_at: schema.string(),
 	session_id: nullable(schema.string()),
 	questions: schema.array(

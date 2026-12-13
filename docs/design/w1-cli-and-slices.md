@@ -72,6 +72,8 @@ Changes to `approval.mjs`:
     `slice-preflight.mjs` unchanged: clean → `acceptable`, findings → `changes-required`,
     partial → `uncertain`, broken → `broken`. Its lines go into `data`. W2 makes the helper
     emit JSON itself.
+  - `odin accept <slice-file> --commit <sha>` records that the developer accepted a
+    built slice (`skills/_shared/acceptance.mjs`); `odin status` shows it.
   - `odin approve check|record <path>` wraps `approval.mjs`: keep → ok, ask → exit 1 with
     the `change:` lines, invalid → exit 1, broken → 2.
   - `odin packet --slice-file <path> --base <rev> --candidate <rev>` (section 4).

@@ -12,7 +12,7 @@ Turn rough ideas into proof-carrying pull requests without losing architectural 
 
 Coding agents make writing code cheap, which means **building the wrong thing, shipping fake-green tests, accumulating quiet architectural rot, and rubber-stamping AI reviews** happen ten times faster too.
 
-Most prompt packs answer that with longer instructions. Odin pairs **21 composable slash workflows, 20 read-only specialist subagents, 23 standalone `odin` CLI commands, and Claude Code lifecycle hooks** to enforce five real checks across the loop:
+Most prompt packs answer that with longer instructions. Odin pairs **21 composable slash workflows, 20 read-only specialist subagents, 24 standalone `odin` CLI commands, and Claude Code lifecycle hooks** to enforce five real checks across the loop:
 
 1. **Alignment before code, not after a 2,000-line diff**
    - `/odin:discover` interviews you one question at a time in your own vocabulary and ends with a teach-back consensus check before a single file is touched.
@@ -86,8 +86,8 @@ Every stage is optional and composable:
 
 Odin ships a standalone, zero-dependency CLI (`bin/odin`, plus `bin/odin.cmd` when placed on Windows `PATH`) so you can run the same deterministic checks outside Claude Code or inside CI. Every command emits one strict JSON envelope and supports `--schema`:
 
-- **Setup & hygiene:** `odin init`, `odin doctor` (plus `odin doctor --tools`), `odin config --schema`, `odin clean` (dry-run by default), `odin status` (`--all`, `--brief`), `odin stats`
-- **Slice verification:** `odin approve`, `odin preflight`, `odin reprove-red` (`--repeat 2`, `-- <cmd>` escape hatch), `odin packet`, `odin glossary`, `odin seam-fit`, `odin decide`
+- **Setup & hygiene:** `odin init`, `odin doctor` (plus `odin doctor --tools`), `odin config --schema`, `odin clean` (dry-run by default), `odin status` (`--all`, `--brief`, `--resolve`), `odin stats`
+- **Slice verification:** `odin approve`, `odin accept`, `odin preflight`, `odin reprove-red` (`--repeat 2`, `-- <cmd>` escape hatch), `odin packet`, `odin glossary`, `odin seam-fit`, `odin decide`
 - **PR & quality gates:** `odin scan` (`--range`, `--all`, `--staged`, opt-in `--audit`), `odin evidence` (`--post`, `--reprove`), `odin surface`, `odin ratchet` (`--update`, `--selftest`), `odin lessons` (`check`, `list`), `odin migrations`
 - **Planning & cross-model:** `odin map`, `odin import-map`, `odin board` (`--stdout`, `--text`, `--open`), `odin cross` (`packet`, `schema`, `run`, `ingest`)
 

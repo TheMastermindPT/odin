@@ -27,6 +27,12 @@ contract is the `#### Test Contract: fix<N>` that implement writes into the owni
 design's `## Developer Context` before the build, so `--artifact` is that design.
 For a feature, the owning file is the feature's last slice file; that file then
 holds two contracts, so pass `--slice fix<N>` to `odin preflight`.
+For `data.earlier_proofs`, a slice is earlier when its file number is lower or when
+a commit it was accepted at (`odin accept`) is `--base` or an ancestor of it, so a slice
+inserted later with a lower number still has to keep the tests of the slices it is
+built on. Either is enough. `data.diagnostics` names a lower slice that is not built
+or accepted yet, a higher slice that is built but not accepted, and an accepted slice
+whose commit `--base` does not hold: their tests are not guarded. An acceptance record that cannot be read makes the preflight `broken`.
 
 ## Candidate Identity
 

@@ -7,7 +7,7 @@
 // diagnostics (plain status's) are kept, prefixed with its path. Then the fleet checks:
 //   overlaps  two worktrees whose current feature is picked by their branch
 //             (`current_by: "branch"`) and whose active slices (the pending handoff's
-//             slice, else the last) declare one concrete file in both write-sets
+//             slice, else the one built on that branch, else the last) declare one concrete file in both write-sets
 //             (packet-writeset.ts declaredWriteSet + isConcrete);
 //   drift     a feature whose `intent.md` differs (contentHashOf) between worktrees that
 //             each hold their OWN `<root>/.odin/artifacts/features/<slug>/intent.md`.
@@ -146,16 +146,22 @@ const rowOf = (entry: Worktree, diagnostics: string[]): Read => {
 	}
 };
 
-/** The active slice of a branch-owned feature: the pending handoff's, else the last. */
+/** The active slice of a branch-owned feature: the pending handoff's, else the last one
+    built on this branch, else the last when it records no build branch (one built on
+    another branch is that worktree's, never compared with itself here). */
 const activeSlice = (read: StatusRead) => {
 	const feature = read.picked.current;
 	if (feature === null || read.picked.currentBy !== "branch") return null;
-	const { handoff } = read.parts;
+	const { handoff, git } = read.parts;
 	const handed =
 		handoff.status === "pending" && handoff.slice !== null
 			? feature.slices.find((s) => s.id === handoff.slice)
 			: undefined;
-	return handed ?? feature.slices.at(-1) ?? null;
+	if (handed) return handed;
+	const here = feature.slices.findLast((s) => s.build_branch === git.branch);
+	if (here) return here;
+	const last = feature.slices.at(-1);
+	return last?.build_branch === undefined ? (last ?? null) : null;
 };
 
 type WriteSet = {

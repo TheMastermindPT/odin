@@ -45,13 +45,19 @@ const MOVED_BLOCKS = [
 
 // Moved, then reworded on purpose: the `odin packet` command line and the sentence on
 // its output name `--out` and the packet file (feature-layout-skills.test.mjs pins them).
-const REWORDED_BLOCKS = [[369, 372]];
+// Kept, then reworded on purpose: the no-path paragraph also matches a slice's
+// `build_branch` (zero-path-prose.test.mjs pins it).
+const REWORDED_BLOCKS = [
+	[369, 372],
+	[162, 162],
+];
 
 const KEPT_BLOCKS = [
 	[1, 21],
 	[80, 87],
 	[97, 101],
-	[149, 249],
+	[149, 161],
+	[163, 249],
 	[273, 341],
 	[394, 489],
 	[509, 540],

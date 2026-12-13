@@ -8,7 +8,7 @@
 // evidence paragraphs a slice commit's message may carry start with one of LABELS
 // (S12/S13 commits use TDD:/Gates:, S14/S15 Red:/Green:).
 //
-// Importable: LABELS, git, commitsSince, reviewOf, evidenceOf.
+// Importable: LABELS, git, commitsIn, commitsSince, reviewOf, evidenceOf.
 
 import { spawnSync } from "node:child_process";
 
@@ -51,23 +51,30 @@ const entryOf = (entry) => {
 };
 
 /** `[{ sha, short, message, reviews }]` for the non-merge commits of `base..head`
-    (head defaults to HEAD), oldest first; `reviews` holds the values of the commit's
-    `Review:` trailers, as git parses them. Throws when git fails or the range is empty. */
-export function commitsSince(cwd, base, head = "HEAD") {
+    (head defaults to HEAD), oldest first, [] for an empty range; `reviews` holds the
+    values of the commit's `Review:` trailers, as git parses them. `options` are more
+    `git log` options. Throws when git fails. */
+export function commitsIn(cwd, base, head = "HEAD", options = []) {
 	const res = git(cwd, [
 		"log",
 		"--reverse",
 		"--no-merges",
+		...options,
 		"--format=%H%x00%h%x00%B%x00%(trailers:key=Review,valueonly)%x1e",
 		`${base}..${head}`,
 	]);
 	if (res.status !== 0)
 		throw new Error(`git log failed: ${res.err.split("\n")[0]}`);
-	const commits = res.out
+	return res.out
 		.split("\x1e")
 		.map((entry) => entry.replace(/^\n+/, ""))
 		.filter(Boolean)
 		.map(entryOf);
+}
+
+/** commitsIn, throwing on an empty range. */
+export function commitsSince(cwd, base, head = "HEAD") {
+	const commits = commitsIn(cwd, base, head);
 	if (commits.length === 0) throw new Error(`no commits in ${base}..${head}`);
 	return commits;
 }

@@ -82,3 +82,7 @@ odin's behavior and a repro outside the
 project; the helper also replaces project paths, the branch, the project's
 remote and secret-like values with placeholders. A `odin-issue: broken:` answer
 is reported, never dropped. Name a new draft in the closing message.
+
+## Slice Acceptance
+
+`odin accept <slice-file> --commit <sha> [--evidence <path:line>]` records that the developer accepted a built slice at that commit, right after the human checkpoint (`briefs-and-approvals.md`, **Slice Candidate Acceptance**): exit 0 `recorded`, exit 1 `refused` (no approval of the slice's contract holds, or its `build_branch` is no local branch that holds the commit), exit 2 broken. `--evidence` is only for an acceptance given before records existed: it names the written line that shows it. `odin status` then shows each slice as `accepted`, `awaiting`, `void` or `broken`, or with no acceptance state when there is none to show; a `broken` one makes `data.next` a `reconcile`. `odin status --resolve` matches the current branch against each feature's `intent.md` and its slices' `build_branch`.

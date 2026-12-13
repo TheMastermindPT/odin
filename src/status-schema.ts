@@ -5,6 +5,7 @@
 
 import { type JsonSchema, schema } from "./contract.ts";
 
+import { ACCEPTANCE_STATES } from "./status-artifacts.ts";
 import { NEXT_ACTIONS } from "./status-next.ts";
 
 const str = schema.string;
@@ -33,7 +34,19 @@ const FILE = {
 	provenance: nullable(schema.oneOfValues(["recorded", "none", "legacy"])),
 };
 
-const SLICE = schema.object({ id: str(), ...FILE });
+// The full commit accepted, and why it is void, broken or settled.
+const ACCEPTANCE = schema.object({
+	state: schema.oneOfValues(ACCEPTANCE_STATES),
+	commit: nullable(str()),
+	reason: nullable(str()),
+});
+
+// `build_branch` only when the slice records one, `acceptance` only when there is a state
+// to show.
+const SLICE = schema.object(
+	{ id: str(), ...FILE, build_branch: str(), acceptance: ACCEPTANCE },
+	["id", ...Object.keys(FILE)],
+);
 
 const FEATURE = schema.object({
 	slug: str(),

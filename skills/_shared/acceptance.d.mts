@@ -1,0 +1,65 @@
+// Types of acceptance.mjs, for src/ and the TypeScript tests (allowJs is off).
+
+import type { Provenance } from "./approval.mjs";
+
+/** One acceptance as it is kept on disk. */
+export type AcceptanceRecord = {
+	/** The full id of the accepted commit. */
+	readonly commit: string;
+	/** The content_hash of the approved copy that governed then. */
+	readonly contract_hash: string;
+	/** The local branch that held the commit then, or null when it could not be told. */
+	readonly build_branch?: string | null;
+	readonly recorded_at: string;
+	readonly provenance: Provenance | null;
+	/** Why there is no provenance; only beside a null one. */
+	readonly provenance_note?: string;
+};
+
+export type AcceptanceResult =
+	| {
+			readonly decision: "recorded";
+			readonly path: string;
+			readonly record: AcceptanceRecord;
+	  }
+	| {
+			readonly decision: "refused";
+			readonly reason: string;
+			readonly changes: readonly string[];
+	  };
+
+export declare const recordAcceptance: (
+	artifact: string,
+	rev: string,
+	root?: string,
+	options?: {
+		/** `<path:line>` where the acceptance is written; then no human answer is claimed. */
+		readonly evidence?: string | undefined;
+		readonly now?: number;
+		readonly windowMs?: number;
+	},
+) => AcceptanceResult;
+export declare const acceptancesOf: (artifact: string) => {
+	/** The governing record, or null when there is none. */
+	readonly latest: AcceptanceRecord | null;
+	/** Every record, the latest first. */
+	readonly all: readonly AcceptanceRecord[];
+};
+export declare const governingContract: (artifact: string) =>
+	| {
+			readonly hash: string;
+			/** When the approval was recorded (ms); undefined with no sidecar. */
+			readonly at: number | undefined;
+			readonly problem?: undefined;
+	  }
+	| {
+			readonly problem: string;
+			readonly changes: readonly string[];
+			readonly hash?: undefined;
+	  };
+export declare const hasPreflightLog: (artifact: string) => boolean;
+export declare const isAncestor: (
+	root: string,
+	commit: string,
+	tip: string,
+) => boolean;
