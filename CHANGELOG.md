@@ -4,6 +4,8 @@ All notable changes to Odin are documented in this file.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-13
+
 ### Added
 
 - **Per-slice acceptance (`odin accept`, `odin status`, `odin preflight`, #28, #29, #39):** `odin accept <slice-file> --commit <sha>` records that the developer accepted a built slice, and `odin status` shows each slice as `accepted`, `awaiting`, `void` (amended, rebased, reopened, or touched by a later deep-review fix commit of the same feature) or `broken`; a squash merge never voids one. `odin status --resolve` also finds a feature by a slice's `build_branch`, so it works from a linked worktree. `odin preflight` now guards the tests of every slice ever accepted at or before `--base` as well as those with a lower file number, and only notes a lower slice that is not built yet.
