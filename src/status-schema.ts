@@ -183,8 +183,11 @@ const REBASE = schema.oneOf(
 
 const WAITING = schema.oneOf(
 	schema.object({ who: schema.constant("human"), asked_at: str() }),
-	schema.object({ who: schema.constant("lead"), reason: str() }),
-	schema.object({ who: schema.constant("unknown"), reason: str() }),
+	// A `human` with a `reason` has a slice to accept (`--all` only, as `agent`, `none`).
+	schema.object({
+		who: schema.oneOfValues(["human", "lead", "agent", "none", "unknown"]),
+		reason: str(),
+	}),
 );
 
 /** One `--all` row's properties (`odin board` adds its commits to them). */
@@ -203,8 +206,7 @@ export const ROW_PROPERTIES = {
 
 const ROW = schema.object(ROW_PROPERTIES);
 
-/** The fleet checks of `--all` (also carried by `odin board`, board-schema.ts). */
-export const FLEET = schema.object({
+const FLEET_PROPERTIES = {
 	overlaps: schema.array(
 		schema.object({
 			worktrees: schema.array(str()),
@@ -215,12 +217,18 @@ export const FLEET = schema.object({
 	drift: schema.array(
 		schema.object({ feature: str(), worktrees: schema.array(str()) }),
 	),
-});
+};
+
+/** The fleet checks `odin board` carries (board-schema.ts). */
+export const FLEET = schema.object(FLEET_PROPERTIES);
 
 const ALL = schema.object({
 	mode: schema.constant("all"),
 	worktrees: schema.array(ROW),
-	fleet: FLEET,
+	fleet: schema.object({
+		...FLEET_PROPERTIES,
+		untied: schema.array(schema.object({ feature: str(), hint: str() })),
+	}),
 	lines: schema.array(str()),
 });
 

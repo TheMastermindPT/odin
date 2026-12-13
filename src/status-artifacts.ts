@@ -225,7 +225,13 @@ const titleOf = (body: string): string | null =>
 
 const readArtifact = (abs: AbsPath): Read => {
 	try {
-		const { fm, body } = splitFrontmatter(readFileSync(abs, "utf-8"));
+		const text = readFileSync(abs, "utf-8").replace(/^\uFEFF/, "");
+		const { fm, body } = splitFrontmatter(text);
+		// No block was read, yet the file opens with one: its fields are lost.
+		if (body === text && /^\s*---\s*\n/.test(text))
+			throw new Error(
+				"its frontmatter must open with --- on the first line and close with another ---",
+			);
 		return {
 			ok: true,
 			status: fm.status ? fm.status : unavailable("no status field"),

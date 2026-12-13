@@ -1,5 +1,5 @@
-// status-waiting.ts — who a worktree waits on, for `odin status --all`, the first that
-// holds:
+// status-waiting.ts: who a worktree waits on. `odin board` reads (waitingOn), the first
+// that holds:
 //   human    an open question: the newest ask marker the cycle hook stored in
 //            `<git-common-dir>/odin/asks/*.json` (a PreToolUse of AskUserQuestion; its
 //            PostToolUse removes it) whose `worktree` is this one (realPosix, any letter
@@ -12,19 +12,34 @@
 //            `docs/maps/**`, `docs/spec/**`, `docs/adr/**`);
 //   unknown  neither, or an ask whose cycle log cannot be read (it may be answered or
 //            not: never shown as waiting on a human), with a diagnostic.
+// `odin status --all` also says who moves next when no question is open (moverOf):
+//   human    a slice of the row's feature is `awaiting` acceptance;
+//   lead     as above;
+//   human    a slice's acceptance is `void`: the developer has to accept it again;
+//   unknown  what decides it cannot be read: its feature, an ask marker, or a next step
+//            to reconcile outside the lead's files;
+//   none     nothing in progress in this worktree;
+//   agent    any other next step (implement, draft), which is the reason.
 
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { DETACHED, readWorktreeCycles } from "../skills/_shared/cycles.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import type { Handoff } from "./status-activity.ts";
+import type { SliceView } from "./status-artifacts.ts";
 import { isLeadPath } from "./status-base.ts";
 import type { Next } from "./status-next.ts";
+import { relative } from "./status-read.ts";
 
 export type Waiting =
 	| { readonly who: "human"; readonly asked_at: string }
 	| { readonly who: "lead"; readonly reason: string }
 	| { readonly who: "unknown"; readonly reason: string };
+
+/** Who moves next in an `--all` row: a `human` with a `reason` has a slice to accept. */
+export type Mover =
+	| Waiting
+	| { readonly who: "human" | "agent" | "none"; readonly reason: string };
 
 export type WaitingInput = {
 	/** The worktree's realPosix top folder. */
@@ -32,7 +47,7 @@ export type WaitingInput = {
 	readonly branch: string;
 	readonly commonDir: string;
 	readonly handoff: Handoff;
-	readonly next: Next;
+	readonly next: Next | null;
 };
 
 const LEAD_ACTIONS: ReadonlySet<string> = new Set([
@@ -99,7 +114,9 @@ const newestAsk = (input: WaitingInput): Asks => {
 		const marker = readMarker(file);
 		if (marker === null) continue;
 		if ("problem" in marker)
-			diagnostics.push(`ask marker ${file} unreadable: ${marker.problem}`);
+			diagnostics.push(
+				`ask marker ${basename(file)} unreadable: ${marker.problem}`,
+			);
 		else if (sameWorktree(marker.worktree, input.worktree))
 			times.push(marker.at);
 	}
@@ -124,12 +141,16 @@ const newestCycle = (input: WaitingInput): number | null => {
 };
 
 /** True for a next step that is the lead's: on a lead-reviewed file. */
-const isLeadStep = (next: Next): boolean =>
+const isLeadStep = (next: Next | null): next is Next =>
+	next !== null &&
 	LEAD_ACTIONS.has(next.action) &&
 	next.target !== null &&
 	isLeadPath(next.target);
 
-const leadReason = ({ handoff, next }: WaitingInput): string | null => {
+const leadReason = ({
+	handoff,
+	next,
+}: Pick<WaitingInput, "handoff" | "next">): string | null => {
 	if (handoff.status === "pending") return `pending handoff: ${handoff.next}`;
 	return isLeadStep(next) ? `${next.action} ${next.target}` : null;
 };
@@ -148,22 +169,29 @@ const openState = (
 	}
 };
 
+type WaitingRead = {
+	readonly waiting: Waiting;
+	/** True when a question decides it: one is open, or may be. */
+	readonly isAsk: boolean;
+	readonly diagnostics: readonly string[];
+};
+
 /** Who the worktree waits on (see the header), and what could not be read. */
-export const waitingOn = (
-	input: WaitingInput,
-): { waiting: Waiting; diagnostics: readonly string[] } => {
+export const waitingOn = (input: WaitingInput): WaitingRead => {
 	const { newest, diagnostics } = newestAsk(input);
 	const open = newest === null ? false : openState(input, newest);
 	if (typeof open === "object") {
 		diagnostics.push(open.unreadable);
 		return {
 			waiting: { who: "unknown", reason: `open ask: ${open.unreadable}` },
+			isAsk: true,
 			diagnostics,
 		};
 	}
 	if (newest !== null && open)
 		return {
 			waiting: { who: "human", asked_at: new Date(newest).toISOString() },
+			isAsk: true,
 			diagnostics,
 		};
 	const lead = leadReason(input);
@@ -172,8 +200,67 @@ export const waitingOn = (
 			lead === null
 				? { who: "unknown", reason: "no open question or lead step" }
 				: { who: "lead", reason: lead },
+		isAsk: false,
 		diagnostics,
 	};
+};
+
+type MoverInput = {
+	readonly asked: WaitingRead;
+	readonly handoff: Handoff;
+	/** The slices of the row's feature that may be built here. */
+	readonly slices: readonly SliceView[];
+	/** Null when the row's feature cannot be told, with `untold` saying why. */
+	readonly next: Next | null;
+	readonly untold: readonly string[];
+};
+
+/** Steps that leave nothing in progress: a fresh start, and filing odin's own issues. */
+const IDLE_ACTIONS: ReadonlySet<string> = new Set(["start", "issue"]);
+
+/** The first of `slices` whose acceptance is `state`, as what the human does. */
+const toAccept = (
+	slices: readonly SliceView[],
+	state: "awaiting" | "void",
+): Mover | null => {
+	const slice = slices.find((s) => s.acceptance?.state === state);
+	if (slice === undefined) return null;
+	const why = slice.acceptance?.reason;
+	const again = why ? ` again: ${why}` : "";
+	return { who: "human", reason: `accept ${slice.file}${again}` };
+};
+
+/** Who moves by the next step alone. */
+const byStep = ({ asked, next, untold }: MoverInput): Mover => {
+	if (next === null)
+		return {
+			who: "unknown",
+			reason: `cannot tell its feature: ${untold.join("; ")}`,
+		};
+	if (next.action === "reconcile")
+		return { who: "unknown", reason: relative(next.reason) };
+	const [unread] = asked.diagnostics;
+	if (unread !== undefined) return { who: "unknown", reason: relative(unread) };
+	if (IDLE_ACTIONS.has(next.action))
+		return { who: "none", reason: "nothing in progress in this worktree" };
+	const on = next.target === null ? "" : ` ${next.target}`;
+	return { who: "agent", reason: `${next.action}${on}` };
+};
+
+/** Who moves next in an `--all` row (see the header). */
+export const moverOf = (input: MoverInput): Mover => {
+	const { asked, handoff, slices, next } = input;
+	if (asked.isAsk) {
+		const { waiting } = asked;
+		return waiting.who === "unknown"
+			? { ...waiting, reason: relative(waiting.reason) }
+			: waiting;
+	}
+	const awaiting = toAccept(slices, "awaiting");
+	if (awaiting !== null) return awaiting;
+	const lead = leadReason({ handoff, next });
+	if (lead !== null) return { who: "lead", reason: lead };
+	return toAccept(slices, "void") ?? byStep(input);
 };
 
 /** How long ago `at` (ISO) was at `now`: `<n>s`, `<n>m`, `<n>h` or `<n>d`, + ` ago`. */
@@ -187,7 +274,10 @@ export const agoText = (at: string, now: number = Date.now()): string => {
 };
 
 /** The card text of `waiting`. */
-export const waitingText = (waiting: Waiting, now?: number): string =>
-	waiting.who === "human"
-		? `human (asked ${agoText(waiting.asked_at, now)})`
-		: waiting.who;
+export const waitingText = (waiting: Mover, now?: number): string => {
+	if ("asked_at" in waiting)
+		return `human (asked ${agoText(waiting.asked_at, now)})`;
+	return waiting.who === "lead" || waiting.who === "none"
+		? waiting.who
+		: `${waiting.who} (${waiting.reason})`;
+};
