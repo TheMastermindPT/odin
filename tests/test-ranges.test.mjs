@@ -149,6 +149,12 @@ describe("locateTest: JSX in a test body leaves every test at its exact lines", 
 		],
 		["a ternary of elements", "render(a ? <A>'</A> : <B>'</B>);"],
 		["elements in an array", "render([<A key='1' />, <p>'</p>]);"],
+		["JSX after else", "if (a) b(); else <p>it's</p>;"],
+		["JSX after case", "switch (a) { case <p>'</p>: b(); }"],
+		["JSX after yield", "const F = function* () { yield <p>it's</p>; };"],
+		["JSX after await", "const F = async () => { await <p>it's</p>; };"],
+		["JSX after while", "while (a) <p>it's</p>;"],
+		["JSX after for", "for (const a of b) <p>it's</p>;"],
 		["JSX after a condition", "if (a) <p>it's</p>;"],
 		["a division after a braced value", "render(<A b={(a) / 2} c={d / 2} />);"],
 		["a regex in a container", "render(<A b={/['<{]/g}>{/'/.test(a)}</A>);"],
@@ -253,10 +259,83 @@ describe("locateTest: JSX the scan cannot read is never guessed at", () => {
 		["a raw brace in text", "render(<p>a } b</p>);"],
 		["a raw angle bracket in text", "render(<p>a => b</p>);"],
 		["a loose character in a tag", "render(<A b; />);"],
+		[
+			"a comment before a tag name",
+			`render(</* c */ div>it(${q}, () => {})<b></b></div>);`,
+		],
 	])("%s is ok: false", (_name, body) => {
 		const { source } = around(body);
 		expect(locateTest(source, TITLE, "a.test.tsx")).toEqual({ ok: false });
 	});
+});
+
+describe("locateTest: a slash is told from a regular expression", () => {
+	const PATHS = ["a.test.ts", "a.test.js", "a.test.mjs", "a.test.tsx"];
+
+	it.each([
+		["a postfix increment", "n++ / 2"],
+		["a postfix decrement", "n-- / 2"],
+		["a property named as a keyword", "a.in / 2"],
+		["an optional property named as a keyword", "a?.default / 2"],
+		["a regex literal", "/x/ / 2"],
+	])(
+		"a division after %s leaves a commented-out test commented out",
+		(_name, division) => {
+			const source = `const h = ${division}; // it(${q}, () => {});\n`;
+			for (const path of PATHS)
+				expect(locateTest(source, TITLE, path)).toEqual({
+					ok: true,
+					found: false,
+					commented: true,
+				});
+		},
+	);
+
+	it.each(["a.test.ts", "a.test.tsx"])(
+		"a division after a non-null value in %s leaves a commented-out test commented out",
+		(path) => {
+			for (const value of ["n!", "f()!", "a[0]!"])
+				expect(
+					locateTest(`const h = ${value} / 2; // it(${q});\n`, TITLE, path),
+				).toEqual({ ok: true, found: false, commented: true });
+		},
+	);
+
+	it("a division after a non-null value inside JSX braces", () => {
+		expectExact("render(<A w={size! / 2} />);", "a.test.tsx");
+	});
+
+	it.each([
+		["at the start of an interpolation", "const a = f`${/'/.exec(b)}`;"],
+		["in a later interpolation", "const a = `${b}${/`/.exec(b)}`;"],
+		["after a spread", "f(.../'/.exec(b));"],
+		["after a condition", "if (a) /'/.exec(b);"],
+		["after a negated condition without spaces", "if(a)!/'/.test(b);"],
+		["after a keyword and a comment", "() => { return /* c */ /'/; };"],
+		["after a negated return without spaces", "() => { return!/'/.test(a); };"],
+		["after a division", "const a = b / /'/;"],
+	])("a regular expression %s", (_name, body) => {
+		for (const path of PATHS) expectExact(body, path);
+	});
+});
+
+describe("locateTest: JSX and type parameters at the top level", () => {
+	it("export default of an element keeps its text out of the tests", () => {
+		const source = `export default <p>it(${q}) it's</p>;\n`;
+		for (const path of ["a.test.tsx", "a.test.js"])
+			expect(locateTest(source, TITLE, path)).toEqual({
+				ok: true,
+				found: false,
+				commented: false,
+			});
+	});
+
+	it.each(["  ", "\n", " \n\t"])(
+		"an attribute named extends with %j before its equals sign is no type bound",
+		(space) => {
+			expectExact(`render(<T extends${space}='a'>it's</T>);`, "a.test.tsx");
+		},
+	);
 });
 
 describe("locateTest: a Python test's decorators and body", () => {

@@ -39,6 +39,7 @@ import {
 	isPython,
 	PY_DEF,
 } from "./test-titles.mjs";
+import { expectsValue, VALUE } from "./value-position.mjs";
 
 // ---- Python ----
 
@@ -183,22 +184,6 @@ const locatePython = (source, nodeId) => {
 
 const OPEN = { "(": ")", "[": "]", "{": "}" };
 const CLOSE = new Set([")", "]", "}"]);
-const REGEX_AFTER = new Set([..."(,=:[!&|?{};+-*%<>~^"]);
-const REGEX_WORDS = new Set([
-	"return",
-	"typeof",
-	"case",
-	"do",
-	"else",
-	"in",
-	"of",
-	"new",
-	"delete",
-	"void",
-	"throw",
-	"yield",
-	"await",
-]);
 
 class Unbalanced extends Error {}
 
@@ -216,16 +201,6 @@ const matchEnd = (sticky, source, i) => {
 	return sticky.lastIndex;
 };
 
-/** True when a `/` at `i` starts a regular expression, by what code came before it. */
-const startsRegex = (scan, source, i) => {
-	if (scan.prev === "") return true;
-	if (REGEX_AFTER.has(scan.prev)) return true;
-	const word = /([A-Za-z_$][\w$]*)\s*$/.exec(source.slice(0, i));
-	return (
-		word !== null && REGEX_WORDS.has(word[1]) && scan.prev === word[1].at(-1)
-	);
-};
-
 /** The end of the comment at `i` (`//` or a block), recording it in `scan`. */
 const commentEnd = (scan, source, i) => {
 	const block = source[i + 1] === "*";
@@ -236,7 +211,7 @@ const commentEnd = (scan, source, i) => {
 	return end;
 };
 
-/** Note the code character `ch`, ending at `end`, as the last one read. */
+/** Note the code character `ch` (or VALUE), ending at `end`, as the last one read. */
 const sawCode = (scan, ch, end) => {
 	scan.prev = ch;
 	scan.prevEnd = end;
@@ -305,9 +280,9 @@ const literalStep = (scan, source, i) => {
 		scan.template.push({ at: i, plain: true });
 		return { end: i + 1, mode: "template" };
 	}
-	if (ch !== "/" || !startsRegex(scan, source, i)) return null;
+	if (ch !== "/" || !expectsValue(scan, source)) return null;
 	const end = matchEnd(REGEX, source, i);
-	sawCode(scan, "/", end);
+	sawCode(scan, VALUE, end);
 	return { end, mode: "code" };
 };
 
@@ -321,10 +296,12 @@ const plainStep = (scan, source, i) => {
 };
 
 /** The step for JSX in code at `i`, or null for any other code. */
-const jsxStep = (scan, source, i) =>
-	scan.jsx && opensElement(scan, source, i)
-		? openElement(scan, source, i, "code")
-		: null;
+const jsxStep = (scan, source, i) => {
+	if (!scan.jsx || !opensElement(scan, source, i)) return null;
+	const step = openElement(scan, source, i, "code");
+	if (step === null) throw new Unbalanced();
+	return step;
+};
 
 // One step from `i` in each mode: the index after it, and the mode it leaves.
 const STEPS = {

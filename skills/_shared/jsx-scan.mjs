@@ -17,6 +17,8 @@
 // Importable (pure): readsJsx, opensElement, openElement, tagStep, textStep,
 // typeArgumentStep.
 
+import { expectsValue, VALUE } from "./value-position.mjs";
+
 /** True when the file at `path` may hold JSX: every script but `.ts`, `.mts` and `.cts`,
     where `<T>x` is a type assertion. Plain `.js` counts, since Babel and Vite setups
     write JSX there and JavaScript gives `<` no other meaning where a value can start. */
@@ -41,7 +43,7 @@ const IN_TAG = sticky(
 // the `}` of its type or class comes before any slash or quote: with no slash no tag has
 // closed, so in JSX that `>` or `}` would stand raw in text.
 const TYPE_PARAMETERS = sticky(
-	String.raw`<\s*(?:const\s+)?${IDENT}\s*(?:[,=]|extends\s+(?![=>/]))`,
+	String.raw`<\s*(?:const\s+)?${IDENT}\s*(?:[,=]|extends\s+(?![\s=>/]))`,
 );
 const GENERIC_SIGNATURE = sticky(
 	String.raw`<\s*${IDENT}\s*>\s*\((?:[^{}'"\x60/]|\{[^{}'"\x60/]*\})*(?:\)\s*=>|\})`,
@@ -53,32 +55,12 @@ const matchAt = (pattern, source, i) => {
 	return pattern.exec(source);
 };
 
-const VALUE_AFTER = new Set([..."(,=:[!&|?{};+-*/%>~^"]);
-// A keyword a value follows; after a single `.` it is a property name.
-const VALUE_WORD =
-	/(?<![\p{L}\p{N}_$#]|(?<!\.\.)\.)(?:return|default|case|do|else|in|of|instanceof|typeof|delete|void|throw|yield|await)$/u;
-const SPREAD_OR_INTERPOLATION = /(?:\.\.\.|\$\{)$/;
-const CONDITION = /(?<![\p{L}\p{N}_$.#])(?:if|while|for|with)\s*$/u;
-// An operator written right after a value: `i++`, `i--`, or TypeScript's `value!`.
-const POSTFIX = /(?:\+\+|--|[\p{L}\p{N}_$)\]]!)$/u;
-
-/** The last characters of `source` before `end`: enough for any pattern above. */
-const tailAt = (source, end) => source.slice(Math.max(0, end - 24), end);
-
-/** True when a value can start after the code read so far, so a `<` is no operator. */
-const expectsValue = (scan, source) => {
-	const before = tailAt(source, scan.prevEnd);
-	if (SPREAD_OR_INTERPOLATION.test(before)) return true;
-	if (scan.prev === ")") return CONDITION.test(tailAt(source, scan.parenAt));
-	if (VALUE_AFTER.has(scan.prev)) return !POSTFIX.test(before);
-	return scan.prev === "" || VALUE_WORD.test(before);
-};
-
-/** True when the `<` at `i` opens a JSX element or fragment. */
+/** True when the `<` at `i` can only open a JSX element or fragment: a value starts there
+    and it is no type parameter list. One openElement cannot read is then not well-formed,
+    never an operator. */
 export const opensElement = (scan, source, i) =>
 	source[i] === "<" &&
 	source[i - 1] !== "<" &&
-	matchAt(OPENING, source, i) !== null &&
 	expectsValue(scan, source) &&
 	matchAt(TYPE_PARAMETERS, source, i) === null &&
 	matchAt(GENERIC_SIGNATURE, source, i) === null;
@@ -97,8 +79,7 @@ export const openElement = (scan, source, i, mode) => {
 /** Close the innermost element, whose last tag ends at `end`. */
 const endElement = (scan, end) => {
 	const { mode } = scan.stack.pop();
-	// An element is a value, as an index expression is: a `/` or `<` after it is an operator.
-	scan.prev = "]";
+	scan.prev = VALUE;
 	scan.prevEnd = end;
 	return { end, mode };
 };
