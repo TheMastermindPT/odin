@@ -47,7 +47,7 @@ Each stage is its own command. It writes its result into your project, stops, an
 
 Small changes stay small: when you agree that one is, Odin asks at most three questions about the idea and skips the design stage.
 
-Odin is young (v0.2.0). If something breaks or confuses you, [open an issue](https://github.com/TheMastermindPT/odin/issues).
+Odin is young (v0.3.0). If something breaks or confuses you, [open an issue](https://github.com/TheMastermindPT/odin/issues).
 
 ---
 
