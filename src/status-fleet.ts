@@ -23,7 +23,9 @@ import {
 	declaredWriteSet,
 	isConcrete,
 	normativeOf,
+	trackedAt,
 } from "./packet-writeset.ts";
+import { leftOutNote } from "./packet-writeset-text.ts";
 import {
 	BASE_NOTE,
 	type Behind,
@@ -173,9 +175,17 @@ const writeSetOf = (
 	try {
 		const text = readFileSync(join(status.home, slice.file), "utf-8");
 		const { behaviors } = contractOf(text, slice.id);
-		const files = declaredWriteSet(normativeOf(text), behaviors).filter(
-			isConcrete,
+		const name = `${row.path}: write-set of ${slice.file}`;
+		const tracked: string[] = [];
+		const read = declaredWriteSet(
+			normativeOf(text),
+			behaviors,
+			trackedAt(status.repo.root, [null], tracked),
 		);
+		const left = leftOutNote(read);
+		if (left) diagnostics.push(`${name}: ${left}`);
+		diagnostics.push(...tracked.map((note) => `${name}: ${note}`));
+		const files = read.paths.filter(isConcrete);
 		return { path: row.path, slice: slice.file, files: new Set(files) };
 	} catch (error) {
 		diagnostics.push(

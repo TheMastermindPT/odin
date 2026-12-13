@@ -1,16 +1,18 @@
 // packet-writeset.test.ts — the write-set a slice's text declares
-// (src/packet-writeset.ts): which headings open one, and which backticked tokens under
-// them are paths. The write-set bounds what a slice may change, so a doubtful token
-// stays a path and one left out is named, never dropped silently.
+// (src/packet-writeset-text.ts): which headings open one, and which backticked tokens
+// under them are paths. The write-set bounds what a slice may change, so a doubtful
+// token stays a path and one left out is named, never dropped silently.
 
 import { describe, expect, it } from "vitest";
+import { contractOf, declaredWriteSet } from "../src/packet-writeset.ts";
 import {
-	declaredWriteSet,
 	headingsHint,
+	leftOutNote,
 	listedWriteSet,
-} from "../src/packet-writeset.ts";
+} from "../src/packet-writeset-text.ts";
 
-const of = (text: string) => declaredWriteSet(text, []);
+const none = () => false;
+const of = (text: string) => listedWriteSet(text, none).paths;
 
 describe("write-set headings", () => {
 	it.each([
@@ -39,6 +41,35 @@ describe("write-set headings", () => {
 		).toEqual(["src/a.ts", "src/b.ts"]);
 	});
 
+	it.each([
+		"Files that must not change",
+		"Files to read first",
+		"Allowed paths elsewhere",
+	])(
+		"`## %s` adds nothing beside a real write-set, before or after it, and is named",
+		(title) => {
+			const loose = `## ${title}\n\n- \`src/no.ts\`\n`;
+			const real = "## Write set\n\n- `src/a.ts`\n";
+			for (const text of [`${real}\n${loose}`, `${loose}\n${real}`]) {
+				const read = listedWriteSet(text, none);
+				expect(read.paths).toEqual(["src/a.ts"]);
+				expect(read.skipped).toEqual([title]);
+				expect(leftOutNote(read)).toBe(
+					`not read as a write-set section: \`${title}\``,
+				);
+			}
+		},
+	);
+
+	it("a longer title alone is still read, as the only write-set there is", () => {
+		const read = listedWriteSet(
+			"## Files this slice changes\n\n- `src/a.ts`\n\n## Files to read first\n\n- `src/no.ts`\n",
+			none,
+		);
+		expect(read.paths).toEqual(["src/a.ts"]);
+		expect(read.skipped).toEqual(["Files to read first"]);
+	});
+
 	it("the hint lists the accepted headings and those the slice has", () => {
 		const hint = headingsHint(
 			"# Slice s1\n\n## Touched\n\n- `src/a.ts`\n\n```md\n## Fenced\n```\n",
@@ -53,34 +84,76 @@ describe("write-set headings", () => {
 });
 
 describe("write-set tokens", () => {
-	const section = (body: string) => listedWriteSet(`## Write set\n\n${body}\n`);
+	const section = (body: string, tracked: readonly string[] = []) =>
+		listedWriteSet(`## Write set\n\n${body}\n`, (t) => tracked.includes(t));
 
-	it("a dotted identifier in prose is left out, and named", () => {
-		const { paths, ignored } = section(
+	it("code in prose is left out, and named", () => {
+		const read = section(
 			"The rule calls `config.load`, `res.json` and `registerProject`.\n\n- `src/a.ts`",
 		);
-		expect(paths).toEqual(["src/a.ts"]);
-		expect(ignored).toEqual(["config.load", "res.json"]);
+		expect(read.paths).toEqual(["src/a.ts"]);
+		expect(read.left).toEqual(["config.load", "registerProject", "res.json"]);
+		expect(leftOutNote(read)).toBe(
+			"not read as a file: `config.load`, `registerProject`, `res.json` (put each file on its own list item)",
+		);
 	});
 
 	it.each([
-		[
-			"a root file in prose",
-			"Also edit `package.json` and `README.md`.",
-			["README.md", "package.json"],
-		],
-		["a dotfile in prose", "Also `.gitignore`.", [".gitignore"]],
-		[
-			"a path in prose",
-			"Edit `src/a.ts` or `src/lib/`.",
-			["src/a.ts", "src/lib/"],
-		],
-		["a glob in prose", "Every `*.snapshot` file.", ["*.snapshot"]],
-		[
-			"a list item, whatever its extension",
-			"- `app.weird`\n1. `b.odd`",
-			["app.weird", "b.odd"],
-		],
+		"go.mod",
+		"go.sum",
+		"build.gradle.kts",
+		"App.csproj",
+		"schema.gql",
+		"main.zig",
+		"package.json",
+		"README.md",
+		"Dockerfile",
+		"Makefile",
+		".gitignore",
+		"src/a.ts",
+		"src/lib/",
+		"*.snapshot",
+	])("the file `%s` in prose is kept", (path) => {
+		const read = section(`Also edit \`${path}\` here.`);
+		expect(read.paths).toEqual([path]);
+		expect(read.left).toEqual([]);
+		expect(leftOutNote(read)).toBe("");
+	});
+
+	it.each(["data.weird", "config.load", "res.json", "runner"])(
+		"`%s` in prose is kept when git tracks it, else named",
+		(path) => {
+			const text = `Also edit \`${path}\` here.`;
+			expect(section(text, [path])).toMatchObject({ paths: [path], left: [] });
+			expect(section(text)).toMatchObject({ paths: [], left: [path] });
+		},
+	);
+
+	it.each([
+		"Dockerfile",
+		"Makefile",
+		"src/app/[id]/page.tsx",
+		"src/app/[...slug]/page.tsx",
+		"src/app/(group)/page.tsx",
+		"src/routes/$id/index.tsx",
+		"src/routes/post.$id.tsx",
+		"app.weird",
+	])("a list item's `%s` is kept", (path) => {
+		expect(section(`- \`${path}\`: the change`)).toMatchObject({
+			paths: [path],
+			left: [],
+		});
+	});
+
+	it("what a list item names and is no file is named, not dropped", () => {
+		expect(section("- `src/a.ts`: `load()` calls `pnpm test`")).toMatchObject({
+			paths: ["src/a.ts"],
+			left: ["load()", "pnpm test"],
+		});
+	});
+
+	it.each([
+		["two list markers", "- `app.weird`\n1. `b.odd`", ["app.weird", "b.odd"]],
 		["a wrapped list item", "- the file\n  `app.weird`", ["app.weird"]],
 		[
 			"a second paragraph of a list item",
@@ -92,21 +165,36 @@ describe("write-set tokens", () => {
 			"| File | Change |\n| --- | --- |\n| `app.weird` | edit |",
 			["app.weird"],
 		],
-	])("%s is kept", (_, body, want) => {
-		const { paths, ignored } = section(body);
-		expect(paths).toEqual(want);
-		expect(ignored).toEqual([]);
+	])("%s keeps a token whatever its extension", (_, body, want) => {
+		expect(section(body)).toMatchObject({ paths: want, left: [] });
 	});
 
 	it("prose after a list is prose again", () => {
-		expect(section("- `src/a.ts`\n\nIt calls `config.load`.").ignored).toEqual([
+		expect(section("- `src/a.ts`\n\nIt calls `config.load`.").left).toEqual([
 			"config.load",
 		]);
 	});
 
 	it("a token left out in prose but listed elsewhere is not named", () => {
-		const { paths, ignored } = section("See `app.weird`.\n\n- `app.weird`");
-		expect(paths).toEqual(["app.weird"]);
-		expect(ignored).toEqual([]);
+		expect(section("See `app.weird`.\n\n- `app.weird`")).toMatchObject({
+			paths: ["app.weird"],
+			left: [],
+		});
+	});
+
+	it("a Test Contract inside the section lists nothing: its pin file stays out of the write-set", () => {
+		const text =
+			"## Paths\n\n- `src/a.ts`\n\n### Test Contract: s1\n\n- **Behavior B1**: At capacity, an item is rejected.\n  - Example: capacity 2, add C -> failure.\n  - Test: `B1: rejects` -> `tests/a.test.ts`\n- **Behavior P1**: The old order is kept.\n  - Example: [A, B] -> [A, B].\n  - Expected red: none - pin\n  - Test: `P1: keeps order` -> `tests/pin.test.ts`\n\n## Notes\n";
+		expect(listedWriteSet(text, none)).toEqual({
+			paths: ["src/a.ts"],
+			left: [],
+			skipped: [],
+		});
+		const { behaviors, problem } = contractOf(text, "s1");
+		expect(problem).toBeUndefined();
+		expect(declaredWriteSet(text, behaviors, none).paths).toEqual([
+			"src/a.ts",
+			"tests/a.test.ts",
+		]);
 	});
 });

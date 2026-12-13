@@ -37,26 +37,29 @@ import {
 	standingDecisions,
 } from "./packet-rules.ts";
 import type { Notes } from "./packet-types.ts";
-import {
-	headingsHint,
-	ignoredNotes,
-	isFeatureOwn,
-	listedWriteSet,
-	outsideWriteSet,
-} from "./packet-writeset.ts";
+import { isFeatureOwn, outsideWriteSet } from "./packet-writeset.ts";
+import { headingsHint, leftOutNote } from "./packet-writeset-text.ts";
 
 const NO_WRITE_SET =
 	"the slice declares no write-set (no Test Contract test paths, no `Write set` list)";
 
 /** The diagnostics on how the write-set was read: no file listed (the headings it accepts
-    and those the slice has), and the prose tokens left out of it. */
-const writeSetNotes = ({ normative, writeSet }: PacketModel): string[] => {
-	const ignored = ignoredNotes(normative);
-	if (listedWriteSet(normative).paths.length) return ignored;
+    and those the slice has), and what it names that was left out. */
+const writeSetNotes = (model: PacketModel): string[] => {
+	const { normative, writeSet, writeSetRead } = model;
+	const left = leftOutNote(writeSetRead);
+	const noted = left ? [`write-set: ${left}`] : [];
+	if (writeSetRead.listsFiles) return noted;
 	const why = writeSet.length
 		? "the slice lists no file under a write-set heading: only its Test Contract paths count"
 		: NO_WRITE_SET;
-	return [`${why}; ${headingsHint(normative)}`, ...ignored];
+	return [`${why}; ${headingsHint(normative)}`, ...noted];
+};
+
+/** The line under the write-set on what it names that was left out, or nothing. */
+const leftOutBlock = (model: PacketModel): string[] => {
+	const left = leftOutNote(model.writeSetRead);
+	return left ? [`In the write-set, ${left}`, ""] : [];
 };
 
 /** The candidate's changed files outside the write-set, or null outside candidate mode. */
@@ -123,6 +126,7 @@ export const guardrailsSection = (model: PacketModel, notes: Notes) => {
 		"",
 		bullets(model.writeSet.map(code), notAvailable(NO_WRITE_SET)),
 		"",
+		...leftOutBlock(model),
 		...outOfScopeBlock(model, outside, notes),
 		...(outside === null ? [] : [""]),
 		"Rules that apply to the touched paths (read them):",

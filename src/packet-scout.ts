@@ -43,11 +43,11 @@ import type { Markdown, Notes, RepoPath, Rev } from "./packet-types.ts";
 import {
 	contractOf,
 	declaredWriteSet,
-	headingsHint,
-	ignoredNotes,
 	isConcrete,
 	normativeOf,
+	trackedAt,
 } from "./packet-writeset.ts";
+import { headingsHint, leftOutNote } from "./packet-writeset-text.ts";
 
 const PROBLEM_TITLE =
 	/^(?:intent|problem(?: statement)?|goals?|non-goals?|constraints?|requirements?|success criteria|out of scope)$/i;
@@ -199,11 +199,15 @@ export const scoutPacket = (
 		? verifyCommit(root, options.base, "base")
 		: runGitHead(root);
 	const normative = normativeOf(located.slice.text);
-	const sources = declaredWriteSet(
+	const writeSet = declaredWriteSet(
 		normative,
 		contractOf(located.slice.text, sliceId).behaviors,
-	).filter((p) => isConcrete(p) && !isTest(p));
-	notes.push(...ignoredNotes(normative));
+		trackedAt(root, [base], notes),
+	);
+	const sources = writeSet.paths.filter((p) => isConcrete(p) && !isTest(p));
+	// A diagnostic only: the scout must not read the slice's own words.
+	const left = leftOutNote(writeSet);
+	if (left) notes.push(`write-set: ${left}`);
 	const parts = [
 		["1. Problem", problemPart(located, notes)],
 		["2. Behaviours", behavioursPart(normative, sliceId, notes)],

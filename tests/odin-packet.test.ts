@@ -850,9 +850,19 @@ describe("odin packet review fixes", () => {
 				"src/cart.ts",
 				"tests/cart.test.ts",
 			]);
-			expect(prose.diagnostics).toContain(
-				"write-set: not read as a file, since it is in prose: `config.load` (a file belongs on a list item)",
+			const left =
+				"not read as a file: `config.load` (put each file on its own list item)";
+			expect(prose.diagnostics).toContain(`write-set: ${left}`);
+			expect(sectionText(prose.data.rendered, 4)).toContain(
+				`\n\nIn the write-set, ${left}\n`,
 			);
+			r.put("tools/config.load", "x\n");
+			r.commit("a tracked file with a code-like name");
+			const tracked = read("## Write set\n\nIt changes `config.load`.");
+			expect(tracked.data.sections.guardrails?.write_set).toContain(
+				"config.load",
+			);
+			expect(tracked.data.rendered).not.toContain("In the write-set, not read");
 		},
 		TEST_TIMEOUT,
 	);
