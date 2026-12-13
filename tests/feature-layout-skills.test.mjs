@@ -152,6 +152,10 @@ describe("odin commands in the prose", () => {
 		expect(text).toContain(
 			"`data.rendered`, verbatim, is the `review_packet`: the bindings above under the same names",
 		);
+		expect(text).toContain("[--evidence <path>]... [--out <path>]`");
+		expect(text).toContain(
+			"a large one goes as its `--out` file (`artifact-review-dispatch.md`, section 1)",
+		);
 		expect(text).toContain(
 			"Record `data.packet_bytes` and `data.packet_sha256` with the review evidence.",
 		);

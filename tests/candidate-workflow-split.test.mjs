@@ -38,9 +38,14 @@ const MOVED_BLOCKS = [
 	["skills/_shared/briefs-and-approvals.md", 88, 95],
 	["skills/_shared/briefs-and-approvals.md", 102, 147],
 	["skills/_shared/review-and-integration.md", 250, 272],
-	["skills/_shared/review-and-integration.md", 340, 392],
+	["skills/_shared/review-and-integration.md", 340, 368],
+	["skills/_shared/review-and-integration.md", 373, 392],
 	["skills/_shared/review-and-integration.md", 488, 507],
 ];
+
+// Moved, then reworded on purpose: the `odin packet` command line and the sentence on
+// its output name `--out` and the packet file (feature-layout-skills.test.mjs pins them).
+const REWORDED_BLOCKS = [[369, 372]];
 
 const KEPT_BLOCKS = [
 	[1, 21],
@@ -84,7 +89,7 @@ describe("candidate-workflow.md split guards", () => {
 		for (const [, start, end] of MOVED_BLOCKS) {
 			for (let n = start; n <= end; n++) covered.add(n);
 		}
-		for (const [start, end] of KEPT_BLOCKS) {
+		for (const [start, end] of [...KEPT_BLOCKS, ...REWORDED_BLOCKS]) {
 			for (let n = start; n <= end; n++) covered.add(n);
 		}
 		for (let n = 1; n <= baseLines.length; n++) {

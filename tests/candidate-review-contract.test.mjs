@@ -111,6 +111,29 @@ describe("Claude frozen review dispatch", () => {
 			/right before dispatch and again after the last reviewer returns/,
 		);
 		expect(rule).toMatch(/missing, unreadable or different.*is `broken`/);
+		expect(rule).toMatch(
+			/for a feature slice, `odin packet \.\.\. --out <path>`/,
+		);
+		expect(rule).toMatch(
+			/flat brief.*write the serialized `review_packet` to the file yourself/,
+		);
+		expect(rule).toMatch(/new file name each round/);
+		expect(rule).toContain(' "<packet_path>"`');
+		expect(rule).toMatch(/Developer Context section last/);
+	});
+
+	it("a review of a packet file proves the full read: line count, last line and echoed hash, or it is broken", () => {
+		const dispatch = read("skills/_shared/artifact-review-dispatch.md");
+		const proof =
+			dispatch.match(/^\*\*Proof of a full read\.\*\*.*$/m)?.[0] ?? "";
+		expect(proof).toMatch(/line count/);
+		expect(proof).toMatch(/last non-empty line/);
+		expect(proof).toContain("`packet_sha256`");
+		expect(proof).toMatch(/missing or wrong value makes that review `broken`/);
+		// Otherwise a reviewer could repeat them without opening the file.
+		expect(proof).toMatch(
+			/Never put the line count or that line in the prompt/,
+		);
 	});
 
 	it.each([
@@ -121,18 +144,44 @@ describe("Claude frozen review dispatch", () => {
 		"%s reads the whole packet file, checks its size, and calls anything less broken",
 		(path) => {
 			const text = read(path);
-			expect(text).toMatch(
-				/`packet_path`.*`wc -c <packet_path>`.*`packet_bytes`/,
+			const rule = text.match(/^A large packet comes as a file.*$/m)?.[0] ?? "";
+			// Size, headings, sections 1 to 7, hypotheses, then Developer Context.
+			expect(rule).toMatch(
+				/`wc -c "<packet_path>"`.*`packet_bytes`.*`rg -n '\^## ' "<packet_path>"`.*sections 1 to 7.*hypotheses.*Developer Context to its last line before you conclude/,
 			);
-			expect(text).toMatch(/to its last line/);
-			expect(text).toMatch(/the review is `broken`/);
+			expect(rule).toMatch(
+				/`wc -l "<packet_path>"`.*last non-empty line.*`packet_sha256`/,
+			);
+			expect(rule).toMatch(/the review is `broken`/);
 			// The commands it names are ones its Bash allowlist lets through.
 			const agent = path.slice("agents/".length, -".md".length);
 			for (const command of [
-				"wc -c C:/repo/packet.md",
-				'rg -n "^## " C:/repo/packet.md',
+				'wc -c "C:/my repo/packet.md"',
+				'wc -l "C:/my repo/packet.md"',
+				"rg -n '^## ' \"C:/my repo/packet.md\"",
+				"git ls-tree HEAD",
+				"git grep -n x",
+				"git cat-file -p HEAD",
+				"cd src",
+				"git log --oneline | head -5",
+				"git log; tail -3 a.md && wc -l a.md",
 			])
-				expect(keepsBashAllowlist(agent, command)).toBe(true);
+				expect([command, keepsBashAllowlist(agent, command)]).toEqual([
+					command,
+					true,
+				]);
+			const allowed = text.match(/^You inspect with Read.*$/m)?.[0] ?? "";
+			for (const name of [
+				"git ls-tree",
+				"git grep",
+				"git cat-file",
+				"wc",
+				"head",
+				"tail",
+				"cd",
+			])
+				expect(allowed).toContain(`\`${name}\``);
+			expect(allowed).not.toContain("any chained command");
 			expect(keepsBashAllowlist(agent, "sha256sum C:/repo/packet.md")).toBe(
 				false,
 			);

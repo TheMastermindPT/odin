@@ -167,8 +167,10 @@ Otherwise record `mechanism options: not run (no load-bearing mechanism)`. A cho
    **The exact file layout.** The scout's reply goes in unchanged, its rows and the
    lines after them, then a blank line and the `chosen:` line. No heading, no free
    prose and no reason after the choice: a reason belongs in the decision's
-   `D<n>.R<n>`. `odin packet` skips a file it cannot read this way. Each `fails at:` is one
-   `path:line` or `n/a`. For example:
+   `D<n>.R<n>`. `odin packet` still reads the rows that parse, names anything else in a
+   diagnostic, and flags any other layout as malformed in `Already rejected`. Each
+   `fails at:` is one `path:line` or `n/a`. A reply of `options: 0` goes with
+   `chosen: author`. For example:
 
    ```text
    OPTION 1 | lock file per cart | fails when: two requests add at once -> the second add is lost | fails at: src/cart.ts:42 | switch cost: one new module | grounding: src/queue.ts:10
