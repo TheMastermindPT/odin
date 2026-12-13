@@ -31,7 +31,8 @@ const sliceLines = (start, end) => baseLines.slice(start - 1, end).join("\n");
 
 const MOVED_BLOCKS = [
 	["skills/_shared/odin-commands.md", 22, 34],
-	["skills/_shared/odin-commands.md", 35, 72],
+	["skills/_shared/odin-commands.md", 35, 69],
+	["skills/_shared/odin-commands.md", 71, 72],
 	["skills/_shared/odin-commands.md", 541, 563],
 	["skills/_shared/maps-and-guidance.md", 74, 76],
 	["skills/_shared/maps-and-guidance.md", 78, 78],
@@ -47,7 +48,10 @@ const MOVED_BLOCKS = [
 // its output name `--out` and the packet file (feature-layout-skills.test.mjs pins them).
 // Kept, then reworded on purpose: the no-path paragraph also matches a slice's
 // `build_branch` (zero-path-prose.test.mjs pins it).
+// Moved, then reworded on purpose: the `odin status --all` paragraph says which feature a
+// row shows and who moves next (status-modes-prose.test.mjs pins it).
 const REWORDED_BLOCKS = [
+	[70, 70],
 	[369, 372],
 	[162, 162],
 ];

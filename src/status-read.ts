@@ -13,11 +13,18 @@
 // most recently (then by name). Whether a slice is finished is not recorded in any file,
 // so "slices not all done" cannot pick it; the branch is the developer's own statement of
 // what they are on. When several name the branch, a diagnostic lists them.
+// `--all` has no such fallback (pickNamed): a row shows a feature only when its branch is
+// named, there or in a slice's acceptance record.
 
+import { join } from "node:path";
+import { acceptancesOf } from "../skills/_shared/acceptance.mjs";
+import { DETACHED } from "../skills/_shared/cycles.mjs";
 import { withAcceptances } from "./acceptance-state.ts";
+import type { AbsPath } from "./packet-types.ts";
 import type { Unavailable } from "./stats-log.ts";
 import { readSide } from "./status-activity.ts";
 import {
+	type Broken,
 	type FeatureView,
 	namesBranch,
 	readArtifacts,
@@ -41,6 +48,8 @@ type Picked = {
 	readonly currentBy: CurrentBy | null;
 	/** Every feature naming the branch, latest changed first (empty when none). */
 	readonly onBranch: readonly FeatureView[];
+	/** With no current feature: why one that may name the branch cannot be read. */
+	readonly untold?: readonly string[];
 };
 
 const NONE_PICKED = { current: null, currentBy: null, onBranch: [] } as const;
@@ -60,10 +69,11 @@ const tieDiagnostics = (picked: Picked, branch: string): string[] => {
 export const pickFeature = (
 	all: readonly FeatureView[] | Unavailable,
 	branch: string,
+	names: (feature: FeatureView) => boolean = (f) => namesBranch(f, branch),
 ): Picked => {
 	if ("status" in all) return { features: all, ...NONE_PICKED };
 	const sorted = [...all].sort(latestFirst);
-	const onBranch = sorted.filter((feature) => namesBranch(feature, branch));
+	const onBranch = sorted.filter(names);
 	const picked = onBranch[0] ?? sorted[0];
 	if (picked === undefined) return { features: [], ...NONE_PICKED };
 	const current = { ...picked, current: true };
@@ -75,15 +85,79 @@ export const pickFeature = (
 	};
 };
 
+const messageOf = (error: unknown): string =>
+	error instanceof Error ? error.message : String(error);
+
+/** `text` with every path into an `.odin/` or `.git/` folder told from that folder. */
+export const relative = (text: string): string =>
+	text.replace(/(?:[A-Za-z]:)?[\\/][^:*?"<>|\n]*?(?=\.(?:odin|git)[\\/])/g, "");
+
+/** Why `feature` may name a branch nobody can read: its folder or one of its files. */
+const unreadable = (feature: FeatureView, broken: readonly Broken[]) => {
+	const { path, intent, slices } = feature;
+	const files = [...(intent ? [intent] : []), ...slices]
+		.filter((view) => view.approval.startsWith("broken: cannot read"))
+		.map((view) => view.file);
+	const targets = new Set([path, `${path}/slices`, ...files]);
+	return broken
+		.filter(({ target }) => targets.has(target))
+		.map(({ target, reason }) => `${target}: ${relative(reason)}`);
+};
+
+type PickPlace = {
+	readonly home: AbsPath;
+	readonly broken: readonly Broken[];
+};
+
+/** The feature that names `branch`, also by the acceptance record of a slice, else none:
+    with why, when something that may name it cannot be read. */
+export const pickNamed = (
+	all: readonly FeatureView[] | Unavailable,
+	branch: string,
+	{ home, broken }: PickPlace,
+): Picked => {
+	if ("status" in all)
+		return { features: all, ...NONE_PICKED, untold: [all.reason] };
+	if (branch === DETACHED) return { features: all, ...NONE_PICKED };
+	const untold = all.flatMap((feature) => unreadable(feature, broken));
+	const isRecorded = (file: string): boolean => {
+		try {
+			return acceptancesOf(join(home, file)).latest?.build_branch === branch;
+		} catch (error) {
+			untold.push(`acceptance of ${file}: ${relative(messageOf(error))}`);
+			return false;
+		}
+	};
+	const picked = pickFeature(
+		all,
+		branch,
+		(f) => namesBranch(f, branch) || f.slices.some((s) => isRecorded(s.file)),
+	);
+	return picked.currentBy === "branch"
+		? picked
+		: { features: all, ...NONE_PICKED, untold };
+};
+
+type Pick = (
+	all: readonly FeatureView[] | Unavailable,
+	branch: string,
+	place: PickPlace,
+) => Picked;
+
+const pickLatest: Pick = (all, branch) => pickFeature(all, branch);
+
 /** What status reads for the worktree at `cwd`: the card's parts, the repo, the home
-    of its `.odin/`, the pick, what is left to reconcile and the diagnostics. Throws
-    outside a repository. */
-export const readStatus = (cwd: string) => {
+    of its `.odin/`, the pick (by `pick`), what the next step came from, what is left to
+    reconcile and the diagnostics. Throws outside a repository. */
+export const readStatus = (cwd: string, pick: Pick = pickLatest) => {
 	const repo = readRepo(cwd);
 	const home = homeOf(repo);
 	const artifacts = withAcceptances(readArtifacts(home.root), repo, home.root);
 	const side = readSide(repo, home.root);
-	const picked = pickFeature(artifacts.features, repo.facts.branch);
+	const picked = pick(artifacts.features, repo.facts.branch, {
+		home: home.root,
+		broken: artifacts.broken,
+	});
 	const observed = {
 		branch: repo.facts.branch,
 		broken: [...artifacts.broken, ...side.broken],
@@ -109,10 +183,19 @@ export const readStatus = (cwd: string) => {
 	const diagnostics = [
 		...reconcile.map((b) => `${b.target}: ${b.reason}`),
 		...tieDiagnostics(picked, repo.facts.branch),
+		...(picked.untold ?? []).map((why) => `cannot tell its feature: ${why}`),
 		...side.diagnostics,
 		...home.diagnostics,
 	];
-	return { repo, home: home.root, picked, parts, reconcile, diagnostics };
+	return {
+		repo,
+		home: home.root,
+		picked,
+		observed,
+		parts,
+		reconcile,
+		diagnostics,
+	};
 };
 
 export type StatusRead = ReturnType<typeof readStatus>;

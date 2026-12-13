@@ -311,6 +311,9 @@ describe("odin board: traceability", () => {
 				status(main).envelope.data,
 				// each row's current_by and last_stage: that worktree's own plain status
 				status(a).envelope.data,
+				// who waits, as the board reads it (status-waiting.ts waitingOn): `--all`
+				// says who moves next there instead
+				{ who: "unknown", reason: "no open question or lead step" },
 				map,
 				[main, a].map((wt) =>
 					git(wt, "log", "-n", "5", "--format=%H%x09%s")

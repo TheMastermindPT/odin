@@ -10,7 +10,12 @@
 //             slice, else the one built on that branch, else the last) declare one concrete file in both write-sets
 //             (packet-writeset.ts declaredWriteSet + isConcrete);
 //   drift     a feature whose `intent.md` differs (contentHashOf) between worktrees that
-//             each hold their OWN `<root>/.odin/artifacts/features/<slug>/intent.md`.
+//             each hold their OWN `<root>/.odin/artifacts/features/<slug>/intent.md`;
+//   untied    a feature that no row shows, unless every slice is accepted or done.
+// A row shows a feature only when its branch is named (status-read.ts pickNamed). A row
+// without one names only a step of its own: its handoff, or, when the `.odin/` it reads
+// is its own, a flat brief or the issue drafts. `odin board` (fleetOf) keeps plain
+// status's pick, with its latest-change fallback, and who waits without the next step.
 // The card is one line per worktree and a fleet line. It writes nothing.
 
 import { existsSync, readFileSync } from "node:fs";
@@ -18,6 +23,7 @@ import { join } from "node:path";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import { contentHashOf } from "../skills/_shared/validate-artifact.mjs";
 import { listWorktrees, type Worktree } from "../skills/_shared/worktrees.mjs";
+import type { AbsPath, Slug } from "./packet-types.ts";
 import {
 	contractOf,
 	declaredWriteSet,
@@ -26,6 +32,7 @@ import {
 	trackedAt,
 } from "./packet-writeset.ts";
 import { leftOutNote } from "./packet-writeset-text.ts";
+import { ARTIFACTS, type FeatureView } from "./status-artifacts.ts";
 import {
 	BASE_NOTE,
 	type Behind,
@@ -33,9 +40,15 @@ import {
 	readBase,
 	readRebase,
 } from "./status-base.ts";
-import type { Next } from "./status-next.ts";
-import { readStatus, type StatusRead } from "./status-read.ts";
-import { type Waiting, waitingOn, waitingText } from "./status-waiting.ts";
+import { type Next, nextStep } from "./status-next.ts";
+import { pickNamed, readStatus, type StatusRead } from "./status-read.ts";
+import {
+	type Mover,
+	moverOf,
+	type Waiting,
+	waitingOn,
+	waitingText,
+} from "./status-waiting.ts";
 
 type Row = {
 	readonly path: string;
@@ -65,18 +78,32 @@ type Drift = {
 	readonly worktrees: readonly string[];
 };
 
-export type FleetData = {
+/** A feature no row shows, and how to tie it to its worktree. */
+type Untied = { readonly feature: string; readonly hint: string };
+
+type Checks = {
+	readonly overlaps: readonly Overlap[];
+	readonly drift: readonly Drift[];
+};
+
+type AllRow = Omit<Row, "waiting_on"> & { readonly waiting_on: Mover | null };
+
+type AllData = {
 	readonly mode: "all";
-	readonly worktrees: readonly Row[];
-	readonly fleet: {
-		readonly overlaps: readonly Overlap[];
-		readonly drift: readonly Drift[];
-	};
+	readonly worktrees: readonly AllRow[];
+	readonly fleet: Checks & { readonly untied: readonly Untied[] };
 	readonly lines: readonly string[];
 };
 
-/** A row and the read it came from (null for an unknown row). */
-type Read = { readonly row: Row; readonly status: StatusRead | null };
+/** What `odin board` reads of the fleet checks. */
+export type FleetData = { readonly fleet: Checks };
+
+/** A row, the read it came from and its open question (both null for an unknown row). */
+type Read = {
+	readonly row: Row;
+	readonly status: StatusRead | null;
+	readonly asked: ReturnType<typeof waitingOn> | null;
+};
 export type FleetRead = Read;
 export type FleetRow = Row;
 
@@ -97,6 +124,7 @@ const unknownRow = (entry: Worktree, why: string): Read => ({
 		state: `unknown (${why})`,
 	},
 	status: null,
+	asked: null,
 });
 
 const okRow = (
@@ -133,14 +161,17 @@ const okRow = (
 			state: "ok",
 		},
 		status: read,
+		asked: waiting,
 	};
 };
 
-const rowOf = (entry: Worktree, diagnostics: string[]): Read => {
+type Pick = Parameters<typeof readStatus>[1];
+
+const rowOf = (entry: Worktree, pick: Pick, diagnostics: string[]): Read => {
 	if (entry.bare) return unknownRow(entry, "bare");
 	if (entry.prunable) return unknownRow(entry, "prunable");
 	try {
-		return okRow(entry, readStatus(entry.path), diagnostics);
+		return okRow(entry, readStatus(entry.path, pick), diagnostics);
 	} catch (error) {
 		return unknownRow(entry, messageOf(error).split("\n")[0] ?? "unreadable");
 	}
@@ -217,17 +248,20 @@ const overlapsOf = (sets: readonly WriteSet[]): Overlap[] =>
 		}),
 	);
 
-const ownIntent = (root: string, slug: string): string =>
+const ownIntent = (root: AbsPath, slug: Slug): string =>
 	join(root, ".odin", "artifacts", "features", slug, "intent.md");
 
 /** The features whose own intent.md differs between worktrees. */
-const driftOf = (reads: readonly Read[], diagnostics: string[]): Drift[] => {
+const driftOf = (
+	reads: readonly Read[],
+	untied: readonly Untied[],
+	diagnostics: string[],
+): Drift[] => {
 	const slugs = [
-		...new Set(
-			reads.flatMap(({ status }) =>
-				status?.picked.current ? [status.picked.current.slug] : [],
-			),
-		),
+		...new Set([
+			...reads.flatMap(({ row }) => row.feature ?? []),
+			...untied.map((u) => u.feature),
+		]),
 	].sort();
 	return slugs.flatMap((slug): Drift[] => {
 		const hashes = new Map<string, string>();
@@ -261,7 +295,7 @@ const rebaseText = (rebase: Rebase | null): string => {
 	return ` · rebase ${rebase.status}`;
 };
 
-const rowLine = (row: Row): string => {
+const rowLine = (row: AllRow): string => {
 	const at = `${row.branch ?? "(no branch)"} @ ${row.head ?? "no commit"}`;
 	if (row.state !== "ok") return `${row.path}: ${at} · ${row.state}`;
 	const dirty = row.dirty
@@ -279,10 +313,21 @@ const rowLine = (row: Row): string => {
 	].join("");
 };
 
+/** How many untied features the card names; `fleet.untied` has them all. */
+const MAX_UNTIED = 5;
+const TIE_HINT = "record `build_branch` in its slice";
+
+const untiedText = (untied: readonly Untied[]): string => {
+	if (untied.length === 0) return "";
+	const names = untied.slice(0, MAX_UNTIED).map((u) => u.feature);
+	const more = untied.length - names.length;
+	const rest = more > 0 ? ` and ${more} more` : "";
+	return ` · features on no row: ${names.join(", ")}${rest} (${TIE_HINT})`;
+};
+
 const fleetLine = (
-	rows: readonly Row[],
-	overlaps: readonly Overlap[],
-	drift: readonly Drift[],
+	rows: readonly AllRow[],
+	{ overlaps, drift, untied }: AllData["fleet"],
 ): string => {
 	const over =
 		overlaps.length === 0
@@ -299,45 +344,102 @@ const fleetLine = (
 			: drift
 					.map((d) => `${d.feature} (${d.worktrees.length} worktrees)`)
 					.join(", ");
-	return `fleet: ${rows.length} worktrees · write-set overlaps: ${over} · brief drift: ${drifted} · ${BASE_NOTE}`;
+	return `fleet: ${rows.length} worktrees · write-set overlaps: ${over} · brief drift: ${drifted}${untiedText(untied)} · ${BASE_NOTE}`;
 };
 
-/** `odin status --all` from the worktree at `cwd`: its data and diagnostics, and each
-    row's read (null for an unknown row), for `odin board` (board-read.ts). */
+/** Every slice accepted, or marked done: nothing is left to tie to a worktree. */
+const isFinished = ({ slices }: FeatureView): boolean =>
+	slices.length > 0 &&
+	slices.every(
+		(s) => s.acceptance?.state === "accepted" || s.status === "done",
+	);
+
+/** The features no row shows, by name; a copy any worktree sees unfinished counts. */
+const untiedOf = (reads: readonly Read[]): Untied[] => {
+	const shown = new Set(reads.map(({ row }) => row.feature));
+	const slugs = reads.flatMap(({ status }) => {
+		const features = status?.picked.features ?? [];
+		return "status" in features
+			? []
+			: features.filter((f) => !isFinished(f)).map((f) => f.slug);
+	});
+	return [...new Set(slugs)]
+		.filter((slug) => !shown.has(slug))
+		.sort()
+		.map((feature) => ({ feature, hint: TIE_HINT }));
+};
+
+/** A row's next step: its feature's, else one of its own (see the header); null when its
+    feature cannot be told. */
+const nextOf = ({ picked, parts, observed, home, repo }: StatusRead) => {
+	if (picked.current !== null) return parts.next;
+	if (picked.untold?.length) return null;
+	const isHome = home === repo.root;
+	const others = isHome ? `${ARTIFACTS}/features/` : ARTIFACTS;
+	return nextStep({
+		...observed,
+		broken: observed.broken.filter((b) => !b.target.startsWith(others)),
+		...(isHome ? {} : { briefs: [], drafts: 0 }),
+	});
+};
+
+const allRowOf = ({ row, status, asked }: Read): AllRow => {
+	if (status === null || asked === null) return row;
+	const { picked, parts } = status;
+	const next = nextOf(status);
+	const waiting_on = moverOf({
+		asked,
+		handoff: parts.handoff,
+		feature: picked.current,
+		next,
+		untold: picked.untold ?? [],
+	});
+	return { ...row, next, waiting_on };
+};
+
+/** Every worktree of the repository at `cwd`, its feature picked by `pick`. */
+const readsOf = (cwd: AbsPath, diagnostics: string[], pick?: Pick): Read[] =>
+	listWorktrees(realPosix(cwd)).map((entry) => rowOf(entry, pick, diagnostics));
+
+const checksOf = (
+	reads: readonly Read[],
+	untied: readonly Untied[],
+	diagnostics: string[],
+): Checks => {
+	const sets = reads.flatMap((read) => writeSetOf(read, diagnostics) ?? []);
+	return {
+		overlaps: overlapsOf(sets),
+		drift: driftOf(reads, untied, diagnostics),
+	};
+};
+
+/** The fleet as `odin board` reads it (board-read.ts): each row and its read (null for
+    an unknown row), the fleet checks and the diagnostics. */
 export const fleetOf = (
-	cwd: string,
+	cwd: AbsPath,
 ): {
 	data: FleetData;
 	diagnostics: readonly string[];
 	reads: readonly FleetRead[];
 } => {
 	const diagnostics: string[] = [];
-	const reads = listWorktrees(realPosix(cwd)).map((entry) =>
-		rowOf(entry, diagnostics),
-	);
-	const sets = reads.flatMap((read) => {
-		const set = writeSetOf(read, diagnostics);
-		return set ? [set] : [];
-	});
-	const overlaps = overlapsOf(sets);
-	const drift = driftOf(reads, diagnostics);
-	const rows = reads.map((r) => r.row);
-	return {
-		data: {
-			mode: "all",
-			worktrees: rows,
-			fleet: { overlaps, drift },
-			lines: [...rows.map(rowLine), fleetLine(rows, overlaps, drift)],
-		},
-		diagnostics: [...new Set(diagnostics)],
-		reads,
-	};
+	const reads = readsOf(cwd, diagnostics);
+	const fleet = checksOf(reads, [], diagnostics);
+	return { data: { fleet }, diagnostics: [...new Set(diagnostics)], reads };
 };
 
 /** `odin status --all` from the worktree at `cwd`: its data and diagnostics. */
 export const readFleet = (
-	cwd: string,
-): { data: FleetData; diagnostics: readonly string[] } => {
-	const { data, diagnostics } = fleetOf(cwd);
-	return { data, diagnostics };
+	cwd: AbsPath,
+): { data: AllData; diagnostics: readonly string[] } => {
+	const diagnostics: string[] = [];
+	const reads = readsOf(cwd, diagnostics, pickNamed);
+	const untied = untiedOf(reads);
+	const fleet = { ...checksOf(reads, untied, diagnostics), untied };
+	const worktrees = reads.map(allRowOf);
+	const lines = [...worktrees.map(rowLine), fleetLine(worktrees, fleet)];
+	return {
+		data: { mode: "all", worktrees, fleet, lines },
+		diagnostics: [...new Set(diagnostics)],
+	};
 };
