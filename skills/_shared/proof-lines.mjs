@@ -8,7 +8,7 @@
 // `--` or `::`, so nothing here picks one split: every reading is returned, and the caller
 // keeps the ones that name real tests.
 //
-// Importable (pure): proofLines, titleReadings, renameReadings, isRetirement.
+// Importable (pure): proofLines, titleReadings, renameReadings, isRename, isRetirement.
 
 const REASON = / (?:\u2014|--) /g;
 const FILE_END = / :: | (?:\u2014|--) /;
@@ -17,7 +17,7 @@ const FILE_END = / :: | (?:\u2014|--) /;
 export const isRetirement = (line) => line.startsWith("- Retires ");
 
 /** What `line` (trimmed) says about the slice known by `names`, for `verb` (`Touches` or
-    `Retires`): `[{ line, file, text? }]`, `text` the rest after the file's ` :: `, absent
+    `Retires`): `[{ line, name, file, text? }]`, `name` the one it uses and `text` the rest after the file's ` :: `, absent
     for a whole-file line. Empty for any other line. */
 export const proofLines = (line, verb, names) =>
 	[...new Set(names)].flatMap((name) => {
@@ -31,8 +31,8 @@ export const proofLines = (line, verb, names) =>
 			.replaceAll("\\", "/")
 			.replace(/^\.\//, "");
 		return end[0] === " :: "
-			? [{ line, file, text: rest.slice(end.index + end[0].length) }]
-			: [{ line, file }];
+			? [{ line, name, file, text: rest.slice(end.index + end[0].length) }]
+			: [{ line, name, file }];
 	});
 
 /** Every title `text` (`<title> -- <reason>`) may name, the shortest first. */
@@ -47,3 +47,14 @@ export const renameReadings = (text) =>
 			to: title.slice(m.index + 4),
 		})),
 	);
+
+/** True when `line` (trimmed) is a Touches line that may name a rename, whatever slice and
+    file it names. */
+export const isRename = (line) => {
+	const end = FILE_END.exec(line);
+	return (
+		line.startsWith("- Touches ") &&
+		end?.[0] === " :: " &&
+		renameReadings(line.slice(end.index + end[0].length)).length > 0
+	);
+};

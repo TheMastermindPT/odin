@@ -16,20 +16,26 @@ const WORKFLOW = `For a feature slice, \`odin preflight\` also checks whether th
 alters any test owned by an earlier approved slice (\`data.earlier_proofs\`): a
 deleted, renamed-away, or skipped/commented-out earlier test (\`state: "lost"\`)
 is \`changes-required\` and routes to \`/odin:revise\` (or restoring the test),
-except when renamed to a live test or retired by the approved contract below. A
+except when renamed to a new live test or retired by the approved contract below. A
 modified earlier test (\`state: "touched"\`) is \`changes-required\` until you
 record why in \`## TDD Evidence (implement)\` (or a passed \`--evidence\` file) as
 \`- Touches <slice-id>: <file> :: <test> -- <reason>\` (omit \`:: <test>\` for a
 whole-file test; for an intentional title rename, write
-\`- Touches <slice-id>: <file> :: <old-test> -> <new-test> -- <reason>\`, valid
-only when \`<new-test>\` exists and is live at the candidate) and run its \`rerun\`
-command green. An intentional deletion or removal of an earlier test is
-acknowledged only when the developer-approved contract of this slice names
-\`- Retires <slice-id>: <file> :: <test> -- <reason>\` (omit \`:: <test>\` for a
-whole-file test) outside append-only sections: a retirement written only in TDD
-evidence or Developer Context never qualifies. Once acknowledged, a touched,
+\`- Touches <slice-id>: <file> :: <old-test> -> <new-test> -- <reason>\` in
+\`## TDD Evidence (implement)\`, since an \`--evidence\` file counts only for this
+preflight and later slices do not see it; valid only when \`<new-test>\` exists,
+is live at the candidate, is new (not already at the base), and stands for one
+lost test only) and run its \`rerun\` command green. An intentional deletion or
+removal of an earlier test is acknowledged only when the developer-approved
+contract of this slice names \`- Retires <slice-id>: <file> :: <test> -- <reason>\`
+(omit \`:: <test>\` for a whole-file test) outside append-only sections: a
+retirement written only in TDD evidence, Developer Context, or a \`fix<N>\`
+contract never qualifies (put it in the slice's approved contract through
+\`/odin:revise\` and accept the slice again). Once acknowledged, a touched,
 renamed, or retired earlier proof reads \`uncertain\` so reviewers and validate
 can verify the green re-run or approved retirement.
+A retirement counts only while its approval has the developer's answer on record:
+with none, ask the developer, then run \`odin approve record\` again.
 `;
 
 const AUTHORING = `When a slice intentionally retires a test owned by an earlier approved slice (for
@@ -37,15 +43,16 @@ example, by removing a state that test depended on), name the retirement inside 
 contract text approved by the developer as
 \`- Retires <slice-id>: <file> :: <test> -- <reason>\` (omit \`:: <test>\` for a
 whole-file test). Because \`odin preflight\` reads retirements only from the approved
-contract copy, a retirement added later in \`## Developer Context\` or
-\`## TDD Evidence (implement)\` never qualifies.
+contract copy, a retirement in \`## Developer Context\` (including a \`fix<N>\`
+contract) or \`## TDD Evidence (implement)\` never qualifies: add it to the slice's
+approved contract through \`/odin:revise\` and accept the slice again.
 `;
 
 const VALIDATE =
-	"Check cross-slice proof preservation from `odin preflight`'s `data.earlier_proofs` (for a feature slice, and across every accepted slice in final combined validation): run every `touched` (including renamed `T -> T2`) test's `rerun` command against the candidate or integrated tree and confirm it passes green with a recorded `- Touches <slice-id>: <file> [:: <test>[ -> <new-test>]] -- <reason>` entry in TDD evidence, and verify any `retired` earlier proof is named as `- Retires <slice-id>: <file> [:: <test>] -- <reason>` in the slice's approved contract copy. Any `lost` earlier proof, unacknowledged `touched` proof, retirement missing from the approved contract, or failing/unrun `rerun` command blocks validation (`verdict: fail`); an unapproved lost proof routes to `/odin:revise`, never to a waiver.";
+	"Check cross-slice proof preservation from `odin preflight`'s `data.earlier_proofs` (for a feature slice, and across every accepted slice in final combined validation): run every `touched` (including renamed `T -> T2`) test's `rerun` command against the candidate or integrated tree and confirm it passes green with a recorded `- Touches <slice-id>: <file> [:: <test>[ -> <new-test>]] -- <reason>` entry in TDD evidence, and verify any `retired` earlier proof is named as `- Retires <slice-id>: <file> [:: <test>] -- <reason>` in the slice's approved contract copy (when re-running an older preflight through a newer commit, a rename or retirement may also come from a later slice approved and accepted between `--base` and `--candidate`). Any `lost` earlier proof, unacknowledged `touched` proof, retirement missing from an approved contract, or failing/unrun `rerun` command blocks validation (`verdict: fail`); an unapproved lost proof routes to `/odin:revise`, never to a waiver.";
 
 const IMPLEMENT =
-	"When `data.earlier_proofs` reports a `lost` earlier test, restore it, acknowledge an intentional rename as `- Touches <slice-id>: <file> :: <old-test> -> <new-test> -- <reason>` (valid only when `<new-test>` is live at the candidate) in `## TDD Evidence (implement)` or an evidence file, or route an unapproved deletion to `/odin:revise` (an intentional retirement counts only when the approved slice contract names `- Retires <slice-id>: <file> :: <test> -- <reason>`); when it reports an unacknowledged `touched` test, record `- Touches <slice-id>: <file> :: <test> -- <reason>` (omit `:: <test>` for a whole-file test), run every `touched` or renamed test's `rerun` command (`rerun-earlier:` in CLI output) green, and rerun preflight.";
+	"When `data.earlier_proofs` reports a `lost` earlier test, restore it, acknowledge an intentional rename as `- Touches <slice-id>: <file> :: <old-test> -> <new-test> -- <reason>` in `## TDD Evidence (implement)` (valid only when `<new-test>` is new, live at the candidate, not at the base, and stands for one lost test only), or route an unapproved deletion to `/odin:revise` (an intentional retirement counts only when the approved slice contract names `- Retires <slice-id>: <file> :: <test> -- <reason>`); when it reports an unacknowledged `touched` test, record `- Touches <slice-id>: <file> :: <test> -- <reason>` (omit `:: <test>` for a whole-file test), run every `touched` or renamed test's `rerun` command (`rerun-earlier:` in CLI output) green, and rerun preflight.";
 
 describe("the earlier-proofs prose", () => {
 	it("implement states it at the end of Section 3 step 1, on the same line", () => {

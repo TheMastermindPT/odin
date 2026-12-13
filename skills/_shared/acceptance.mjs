@@ -19,7 +19,7 @@
 // broken, never read as no record (degrade-distinguishes-broken).
 //
 // Importable: recordAcceptance, acceptancesOf, governingContract, hasPreflightLog,
-// isAncestor (git answers through commit-marks.mjs's git).
+// preflightLogs, isAncestor (git answers through commit-marks.mjs's git).
 
 import {
 	lstatSync,
@@ -150,15 +150,14 @@ export const governingContract = (artifact) => {
 
 const logsIn = (dir) =>
 	namesIn(dir)
-		.map((name) => name.toLowerCase())
-		.filter((name) => name.endsWith(".log"));
+		.filter((name) => name.toLowerCase().endsWith(".log"))
+		.map((name) => join(dir, name));
 
-/** True when a preflight log of the slice file `artifact` is kept, the sign that a
-    candidate of it was built (candidate-workflow.md has implement save one):
-    `<slice-id>-preflight*.log` in the feature's evidence folder, the id being a Test
-    Contract's, the file name or its part after the number, or any `*preflight*.log` in
-    the slice's own folder. */
-export const hasPreflightLog = (artifact) => {
+/** The preflight logs kept for the slice file `artifact`, the sign that a candidate of it
+    was built (candidate-workflow.md has implement save one): `<slice-id>-preflight*.log`
+    in the feature's evidence folder, the id being a Test Contract's, the file name or its
+    part after the number, or any `*preflight*.log` in the slice's own folder. */
+export const preflightLogs = (artifact) => {
 	const stem = basename(artifact, ".md");
 	const contracts = contractSections(readFileSync(artifact, "utf-8"));
 	const heads = [
@@ -166,14 +165,18 @@ export const hasPreflightLog = (artifact) => {
 		stem.replace(/^\d+-/, ""),
 		...contracts.map((c) => c.id),
 	].map((id) => `${id.toLowerCase()}-preflight`);
-	return evidenceDirs(artifact).some(
-		(own) =>
-			logsIn(own).some((name) => name.includes("preflight")) ||
-			logsIn(dirname(dirname(own))).some((name) =>
-				heads.some((head) => name.startsWith(head)),
-			),
-	);
+	const isNamed = (name) =>
+		heads.some((head) => name.toLowerCase().startsWith(head));
+	return evidenceDirs(artifact).flatMap((own) => [
+		...logsIn(own).filter((path) =>
+			basename(path).toLowerCase().includes("preflight"),
+		),
+		...logsIn(dirname(dirname(own))).filter((path) => isNamed(basename(path))),
+	]);
 };
+
+/** True when a preflight log of the slice file `artifact` is kept. */
+export const hasPreflightLog = (artifact) => preflightLogs(artifact).length > 0;
 
 // ---- git ----
 

@@ -73,42 +73,56 @@ const fencedIndexes = (lines, from) => {
 	);
 };
 
-/** The section label of every line: `frontmatter`, the enclosing `## ` heading's
-    text, or "" before the first heading. Headings inside code fences do not count;
-    frontmatter lines are never read for fences. */
-const sectionsOf = (lines) => {
-	const end = frontmatterEnd(lines);
-	const fenced = fencedIndexes(lines.slice(end + 1), end + 1);
-	let section = "";
-	return lines.map((line, index) => {
-		if (index <= end) return FRONTMATTER;
-		if (!fenced.has(index) && line.startsWith("## "))
-			section = line.slice(3).trim();
-		return section;
-	});
-};
+// A code span on one line, or an HTML comment (an unclosed one runs to the end): whichever
+// starts first wins, so a `<!--` inside a code span opens no comment.
+const SPAN_OR_COMMENT =
+	/(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)|<!--[\s\S]*?(?:-->|$)/g;
 
-/** `text` with its HTML comments blanked, line by line (an unclosed one to the end). */
+/** `text` with its HTML comments blanked, line by line. */
 const withoutComments = (text) =>
-	text.replace(/<!--[\s\S]*?(?:-->|$)/g, (comment) =>
-		comment.replace(/[^\n]/g, ""),
+	text.replace(SPAN_OR_COMMENT, (part) =>
+		part.startsWith("<!--") ? part.replace(/[^\n]/g, "") : part,
 	);
 
-/** The lines of an approved document's `text` by what a change to them asks: `contract`,
-    whose change reopens approval, and `appended`, the sections that may grow without one.
-    The frontmatter, code fences and HTML comments are in neither. */
-export const linesByApproval = (text) => {
-	const lines = text.replace(/\r\n/g, "\n").split("\n");
-	const sections = sectionsOf(lines);
+/** Where each line of a document is: `section`, `frontmatter`, the enclosing `## `
+    heading's text or "" before the first; and `hidden`, why it is no text of it
+    (`frontmatter`, a code `fence`, or an HTML `comment` over any part of it), else
+    undefined. A heading in a fence or a comment starts no section; frontmatter lines are
+    never read for either. */
+const layoutOf = (lines) => {
 	const from = frontmatterEnd(lines) + 1;
 	const fenced = fencedIndexes(lines.slice(from), from);
 	const shown = withoutComments(
-		lines.map((line, i) => (i < from || fenced.has(i) ? "" : line)).join("\n"),
+		lines.map((l, i) => (i < from || fenced.has(i) ? "" : l)).join("\n"),
 	).split("\n");
-	return {
-		contract: shown.filter((_, i) => !isAllowedSection(sections[i])),
-		appended: shown.filter((_, i) => isAllowedSection(sections[i])),
+	const hiddenBy = (line, i) => {
+		if (i < from) return FRONTMATTER;
+		if (fenced.has(i)) return "fence";
+		return shown[i] === line ? undefined : "comment";
 	};
+	let section = "";
+	return lines.map((line, i) => {
+		if (i >= from && shown[i].startsWith("## ")) section = line.slice(3).trim();
+		return {
+			section: i < from ? FRONTMATTER : section,
+			hidden: hiddenBy(line, i),
+		};
+	});
+};
+
+/** The section label of every line (layoutOf). */
+const sectionsOf = (lines) => layoutOf(lines).map(({ section }) => section);
+
+/** Every line of an approved document's `text` as `{ line, place }`, by what a change to it
+    asks: `contract` reopens approval; `appended` is in a section that may grow without
+    one; a line in the `frontmatter`, a code `fence` or an HTML `comment` is no text of
+    either. */
+export const linesByApproval = (text) => {
+	const lines = text.replace(/\r\n/g, "\n").split("\n");
+	return layoutOf(lines).map(({ section, hidden }, i) => ({
+		line: lines[i],
+		place: hidden ?? (isAllowedSection(section) ? "appended" : "contract"),
+	}));
 };
 
 const keyOf = (line) => line.match(/^([A-Za-z0-9_-]+):/)?.[1];

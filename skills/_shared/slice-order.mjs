@@ -24,10 +24,6 @@
 //   - a higher slice that shows such a sign but has no acceptance record.
 // Any file that is no slice is a flat brief: one diagnostic, nothing owned.
 //
-// A slice accepted at a commit the candidate holds and --base does not was built inside
-// the checked range (`later`): an old preflight run again through a newer commit reads its
-// lines about earlier tests (proof-acks.mjs, later-slices.mjs).
-//
 // Importable: earlierSlices, evidenceSection, once, sliceNames.
 
 import { readdirSync, readFileSync } from "node:fs";
@@ -140,25 +136,12 @@ export const once = (make) => {
 	};
 };
 
-/** The slices other than `artifact` accepted at a commit `candidate` holds and `base` does
-    not. */
-const acceptedBetween = (slices, { artifact, root, base, candidate }) =>
-	slices.filter(
-		(s) =>
-			s.path !== artifact &&
-			s.commits.some(
-				(commit) =>
-					isAncestor(root, commit, candidate) &&
-					!isAncestor(root, commit, base),
-			),
-	);
-
 /** The slice files that come before `artifact` and own proofs: `{ owners: [path],
-    diagnostics, files, later }`. `slice` is the preflight's --slice, `base` and
-    `candidate` its commits. `files` is every slice file of the feature, and `later()` the
-    slices built between the two commits (see the header), each `{ path, shown }`, read on
-    first use: only an altered test needs them. */
-export const earlierSlices = ({ artifact, slice, root, base, candidate }) => {
+    diagnostics, slices, isFixRound }`. `slice` is the preflight's --slice and `base` its
+    commit. `slices` is every slice file of the feature by number (`{ path, shown, number,
+    commits }`, `commits` the ones it was accepted at, the latest first), and `isFixRound`
+    tells a deep-review fix round of `artifact`. */
+export const earlierSlices = ({ artifact, slice, root, base }) => {
 	const current = SLICE_NAME.exec(basename(artifact));
 	if (!current || basename(dirname(artifact)) !== "slices")
 		return {
@@ -166,10 +149,11 @@ export const earlierSlices = ({ artifact, slice, root, base, candidate }) => {
 			diagnostics: [
 				"earlier proofs: no feature slices (not a slices/NN-*.md file)",
 			],
-			files: [],
-			later: () => [],
+			slices: [],
+			isFixRound: false,
 		};
-	const limit = Number(current[1]) + (FIX_ROUND.test(slice) ? 1 : 0);
+	const isFixRound = FIX_ROUND.test(slice);
+	const limit = Number(current[1]) + (isFixRound ? 1 : 0);
 	const slices = slicesIn(dirname(artifact), root);
 	const judged = slices.map((s) => {
 		if (s.number < limit) return byNumber(s, artifact);
@@ -178,9 +162,7 @@ export const earlierSlices = ({ artifact, slice, root, base, candidate }) => {
 	return {
 		owners: judged.filter((j) => j.owner).map((j) => j.owner),
 		diagnostics: judged.filter((j) => j.diagnostic).map((j) => j.diagnostic),
-		files: slices.map((s) => s.path),
-		later: once(() =>
-			acceptedBetween(slices, { artifact, root, base, candidate }),
-		),
+		slices,
+		isFixRound,
 	};
 };

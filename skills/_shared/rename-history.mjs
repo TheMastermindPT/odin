@@ -5,7 +5,19 @@
 
 import { spawnSync } from "node:child_process";
 
-/** The renames in the history of `rev`, oldest first (`{ renames: [{ from, to }] }`), or
+/** True when a commit in the history of `rev` touched the exact root path `path`. */
+const everHeld = (root, rev, path) => {
+	const args = ["log", "-1", "--format=%H", rev, "--", `:(top,literal)${path}`];
+	const res = spawnSync("git", args, { cwd: root, encoding: "utf-8" });
+	if (res.error || res.status !== 0)
+		throw new Error(
+			`git log failed: ${res.error?.message ?? res.stderr.trim().split("\n")[0]}`,
+		);
+	return res.stdout.trim() !== "";
+};
+
+/** The renames in the history of `rev`, oldest first (`{ renames: [{ from, to }],
+    everHeld }`, `everHeld(path)` true when the history ever had that exact root path), or
     `{ error }` when git cannot read it. */
 export const renameHistory = (root, rev) => {
 	const res = spawnSync(
@@ -35,17 +47,24 @@ export const renameHistory = (root, rev) => {
 			const [, from, to] = line.split("\t");
 			return { from, to };
 		});
-	return { renames: renames.reverse() };
+	return {
+		renames: renames.reverse(),
+		everHeld: (path) => everHeld(root, rev, path),
+	};
 };
 
-/** The path in `tree` the path `written` was renamed to by `renames` (old to new, then on
-    from new); null when no chain ends at a file of `tree`. */
-export const lastName = (renames, tree, written) => {
+/** The path in `tree` the path `written` was renamed to in `history` (old to new, then on
+    from new); null when no chain ends at a file of `tree`. A path the history ever had at
+    the root is that file only; any other is a short form, the end of a renamed path. */
+export const lastName = ({ renames, everHeld }, tree, written) => {
 	const wanted = written.replaceAll("\\", "/").replace(/^\.\//, "");
-	let name = null;
-	for (const { from, to } of renames) {
-		const first = name === null && from.endsWith(`/${wanted}`);
-		if (from === (name ?? wanted) || first) name = to;
-	}
-	return name !== null && tree.has(name) ? name : null;
+	const starts = renames.filter(
+		({ from }) => from === wanted || from.endsWith(`/${wanted}`),
+	);
+	if (starts.length === 0) return null;
+	const isExact =
+		starts.some(({ from }) => from === wanted) || everHeld(wanted);
+	let name = isExact ? wanted : starts[0].from;
+	for (const { from, to } of renames) if (from === name) name = to;
+	return tree.has(name) ? name : null;
 };

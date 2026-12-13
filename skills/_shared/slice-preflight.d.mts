@@ -45,6 +45,8 @@ export type PreflightResult = {
 	/** The refactor pins' plain green commands at the candidate. */
 	readonly rerunPin: readonly string[];
 	readonly earlierProofs: readonly EarlierProof[];
+	/** How many behaviors have an own test a later slice renamed or retired. */
+	readonly ownSettled: number;
 };
 
 export declare const runPreflight: (

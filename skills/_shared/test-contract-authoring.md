@@ -80,8 +80,9 @@ example, by removing a state that test depended on), name the retirement inside 
 contract text approved by the developer as
 `- Retires <slice-id>: <file> :: <test> -- <reason>` (omit `:: <test>` for a
 whole-file test). Because `odin preflight` reads retirements only from the approved
-contract copy, a retirement added later in `## Developer Context` or
-`## TDD Evidence (implement)` never qualifies.
+contract copy, a retirement in `## Developer Context` (including a `fix<N>`
+contract) or `## TDD Evidence (implement)` never qualifies: add it to the slice's
+approved contract through `/odin:revise` and accept the slice again.
 
 The `Test:` and `Expected red:` lines below stay valid and optional. Use them
 for a pin (a test that must already pass, whose file the slice does not change)

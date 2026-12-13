@@ -26,7 +26,7 @@
 // with (earlier-proofs.mjs): a lost one, or a touched one without a `- Touches` line, is
 // a finding; an acknowledged touch, a rename to a live test and a retirement the approved
 // contract names make the outcome partial. A test of its own that a later accepted slice
-// renamed or retired is settled the same way (later-slices.mjs). Each touched test's plain
+// renamed or retired is settled the same way (proof-lineage.mjs). Each touched test's plain
 // green re-run command is printed as a `rerun-earlier:` line, never as a `reprove:` line
 // (reprove-red expects a test to fail at the base).
 //
@@ -57,19 +57,19 @@
 // Importable: parseTestContract, pythonNodeIds (pure); runPreflight (the checks as data,
 // the same result the CLI prints; throws on a broken call).
 
-import { spawnSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { earlierProofs } from "./earlier-proofs.mjs";
 import { isMain } from "./is-main.mjs";
-import { laterSettlement } from "./later-slices.mjs";
 import { loadOdinConfig } from "./odin-config.mjs";
+import { proofLineage } from "./proof-lineage.mjs";
 import {
 	missingPinFile,
 	noRefactorDiagnostic,
 	refactorPinOutcome,
 	rerunPinLines,
 } from "./refactor-pins.mjs";
+import { git, repoViews, resolveTestPath } from "./repo-view.mjs";
 import { languageOfPath } from "./reprove-language.mjs";
 import { runnerTail } from "./runners.mjs";
 import { shellLine } from "./shell-word.mjs";
@@ -87,9 +87,6 @@ import {
 // The parser lives in test-contract.mjs, which owns the Test line grammar.
 export { parseTestContract, pythonNodeIds };
 
-const git = (root, args) =>
-	spawnSync("git", args, { cwd: root, encoding: "utf-8" });
-
 /** The full SHA of `rev` as a commit, or null when it does not name one. */
 const commitOf = (root, rev) => {
 	const res = git(root, [
@@ -100,50 +97,6 @@ const commitOf = (root, rev) => {
 		`${rev}^{commit}`,
 	]);
 	return res.status === 0 ? res.stdout.trim() : null;
-};
-
-/** git's NUL-separated path list for `args` run at `root`; throws when git fails. */
-const pathList = (root, args) => {
-	const res = git(root, args);
-	if (res.status !== 0)
-		throw new Error(
-			`git ${args[0]} failed: ${res.stderr.trim().split("\n")[0]}`,
-		);
-	return res.stdout.split("\0").filter(Boolean);
-};
-
-/** The text of root-relative `path` at `commit` (a file the tree listing holds). */
-const fileAt = (root, commit, path) => {
-	const res = git(root, ["show", `${commit}:${path}`]);
-	return res.status === 0 ? res.stdout : null;
-};
-
-const depth = (path) => path.split("/").length;
-
-/** The shallowest of `paths` when exactly one is shallowest, else null. */
-const shallowest = (paths) => {
-	const least = Math.min(...paths.map(depth));
-	const top = paths.filter((p) => depth(p) === least);
-	return top.length === 1 ? top[0] : null;
-};
-
-/** Where a contract path lives at the candidate, the same from any folder: the exact
-    root-relative file; else the one file whose path ends with it (a contract written
-    inside a plugin folder, or a bare file name); among several, the ones the slice
-    changed, then the single shallowest (a generated mirror sits deeper). Returns
-    `{ path, also }`, `{ missing }` or `{ ambiguous: [paths] }`. The run folder is never
-    used. */
-const resolveTestPath = (repo, written) => {
-	const wanted = written.replaceAll("\\", "/").replace(/^\.\//, "");
-	if (repo.tree.has(wanted)) return { path: wanted, also: [] };
-	const matches = [...repo.tree].filter((f) => f.endsWith(`/${wanted}`));
-	if (matches.length === 0) return { missing: true };
-	if (matches.length === 1) return { path: matches[0], also: [] };
-	const touched = matches.filter((f) => repo.changed.has(f));
-	const pool = touched.length ? touched : matches;
-	const path = pool.length === 1 ? pool[0] : shallowest(pool);
-	if (path === null) return { ambiguous: pool.sort() };
-	return { path, also: matches.filter((f) => f !== path).sort() };
 };
 
 const OPTIONS = {
@@ -257,8 +210,8 @@ const withTests = (repo, b) => {
 	return { ...b, tests: tests.flatMap((test) => qualified(repo, test)) };
 };
 
-/** True when a behavior has no test, and no later slice retired the one it had. */
-const hasNoTest = (b) => b.tests.length === 0 && !b.settled;
+/** True when a behavior has no test, and not because later slices retired it. */
+const hasNoTest = (b) => b.tests.length === 0 && !b.isSettled;
 
 /** The finding and diagnostic outcomes for one behavior at the candidate. A behavior
     with neither a Test line nor a changed test titled by its ID has no test. The tests
@@ -267,43 +220,78 @@ const behaviorOutcomes = (repo, b) => {
 	const checked = () => b.tests.map((test) => testOutcome(repo, b, test));
 	if (b.hasTest) return checked();
 	if (hasNoTest(b)) return [{ finding: `no-test-line: ${b.id}` }];
-	return b.refactorPin ? checked() : [];
+	if (b.refactorPin) return checked();
+	return (b.lost ?? []).map(({ path, title }) => ({
+		finding: `missing-test-title: ${b.id} ${path} :: ${title}`,
+	}));
 };
 
-/** The behavior with each test the candidate fails replaced by what a later slice made of
-    it (`settle`, later-slices.mjs): renamed, checked under its new title; retired, dropped.
-    `settled` holds the diagnostics, absent when nothing changed. */
-const withSettled = (repo, b, settle) => {
-	if (behaviorOutcomes(repo, b).every((o) => !o.finding)) return b;
-	const settled = [];
-	const after = (wanted) => {
-		const said = settle(wanted);
-		if (said) settled.push(said.note);
-		return said;
+const shownTest = ({ file, test }) =>
+	[file, test].filter((part) => part !== undefined).join(" :: ");
+
+/** What each line of a later slice (`hops`) did to an own test, told. */
+const settledNotes = (hops) =>
+	hops
+		.filter(({ kind }) => kind !== "touch")
+		.map(({ kind, from, to, by }) =>
+			kind === "retire"
+				? `own test retired by the later slice ${by.shown}: ${shownTest(from)}`
+				: `own test renamed by the later slice ${by.shown}: ${shownTest(from)} -> ${to.test}`,
+		);
+
+/** One own test of `b` that `own.start` holds (proof-lineage.mjs ownTests), at the
+    candidate: `{ tests, notes, isLost }`, the test when it passes or no line settles it,
+    its renamed one, or none when it is retired. */
+const settledTest = (repo, own, b, test) => {
+	const { path } = resolveTestPath(own.start, test.path);
+	const kept = { tests: [test], notes: [], isLost: false };
+	if (!testOutcome(repo, b, test).finding) return kept;
+	const end =
+		path === undefined
+			? null
+			: own.settle({
+					file: path,
+					...(test.title === undefined ? {} : { test: test.title }),
+				});
+	if (end === null) return { ...kept, isLost: true };
+	return {
+		tests: end.retired ? [] : [{ title: end.test.test, path: end.test.file }],
+		notes: settledNotes(end.hops),
+		isLost: false,
 	};
-	const kept = (said, otherwise) => {
-		if (!said) return otherwise;
-		return said.test ? [said.test] : [];
+};
+
+/** The behavior with its tests at the candidate after the slices built since (`own`). The
+    tests are read from the view that still holds them all, each settled on its own. Those
+    of a behavior with no Test line may be gone while one of them still passes, as without
+    later slices; `lost` holds them when none does. */
+const withSettled = (repo, own, b) => {
+	const before = withTests(own.start, b);
+	if (before.tests.length === 0) return withTests(repo, b);
+	const settled = before.tests.map((test) => settledTest(repo, own, b, test));
+	const isHeld = settled.some((s) => !s.isLost && s.notes.length === 0);
+	const isByTitle = b.hasTest || b.refactorPin;
+	const lost = settled.filter((s) => s.isLost).flatMap((s) => s.tests);
+	return {
+		...b,
+		tests: settled
+			.filter((s) => isByTitle || !s.isLost)
+			.flatMap((s) => s.tests),
+		lost: isByTitle || isHeld ? [] : lost,
+		isSettled: settled.some((s) => s.notes.length > 0),
+		notes: settled.flatMap((s) => s.notes),
 	};
-	const tests = b.tests.length
-		? b.tests.flatMap((test) =>
-				testOutcome(repo, b, test).finding
-					? kept(after({ test, own: b.tests }), [test])
-					: [test],
-			)
-		: kept(after({ id: b.id }), []);
-	return settled.length ? { ...b, tests, settled } : b;
 };
 
 /** Findings and diagnostics for the contract's tests at the candidate, plus the
     behaviors with the tests found by ID filled in (the re-proof plan needs them). */
-const testChecks = (repo, behaviors, settle) => {
+const testChecks = (repo, behaviors, own) => {
 	const resolved = behaviors.map((b) =>
-		withSettled(repo, withTests(repo, b), settle),
+		own ? withSettled(repo, own, b) : withTests(repo, b),
 	);
 	const outcomes = resolved.flatMap((b) => [
 		...behaviorOutcomes(repo, b),
-		{ diagnostic: b.settled },
+		{ diagnostic: b.notes },
 	]);
 	const unique = (key) => [
 		...new Set(outcomes.flatMap((o) => [o[key]].flat()).filter(Boolean)),
@@ -312,46 +300,7 @@ const testChecks = (repo, behaviors, settle) => {
 		findings: unique("finding"),
 		diagnostics: unique("diagnostic"),
 		behaviors: resolved,
-	};
-};
-
-/** The file tree at `commit` (root-relative) and a reader of its files. */
-const treeAt = (root, commit) => {
-	const files = new Map();
-	return {
-		tree: new Set(
-			pathList(root, [
-				"ls-tree",
-				"-r",
-				"-z",
-				"--name-only",
-				"--full-tree",
-				commit,
-			]),
-		),
-		sourceOf: (path) => {
-			if (!files.has(path)) files.set(path, fileAt(root, commit, path));
-			return files.get(path);
-		},
-	};
-};
-
-/** The candidate's and the base's trees, each with the files the slice changed,
-    root-relative: `{ candidate, base }`, each `{ tree, changed, sourceOf }`. */
-const repoViews = (root, base, candidate) => {
-	const changed = new Set(
-		pathList(root, [
-			"diff",
-			"--name-only",
-			"-z",
-			"--no-renames",
-			base,
-			candidate,
-		]),
-	);
-	return {
-		candidate: { ...treeAt(root, candidate), changed },
-		base: { ...treeAt(root, base), changed },
+		settled: resolved.filter((b) => b.isSettled).length,
 	};
 };
 
@@ -533,7 +482,8 @@ const loadBehaviors = (options, cwd) => {
 };
 
 /** findings, else partial when anything stays to be checked by hand (an unreadable Test
-    line, an acknowledged touch of an earlier proof), else clean. */
+    line, an acknowledged touch of an earlier proof, an own test a later slice settled), else
+    clean. */
 const headline = (findings, pending) => {
 	if (findings.length) return "findings";
 	return pending ? "partial" : "clean";
@@ -550,36 +500,24 @@ const preflight = (options, cwd) => {
 	const { behaviors, diagnostics } = loadBehaviors(options, cwd);
 	const views = repoViews(root, base, candidate);
 	const artifact = resolve(cwd, options.artifact);
-	const order = earlierSlices({
-		artifact,
-		slice: options.slice,
-		root,
-		base,
-		candidate,
-	});
-	const tests = testChecks(
-		views.candidate,
-		behaviors,
-		laterSettlement({
-			root,
-			candidate,
-			view: views.candidate,
-			names: sliceNames(options.slice, artifact),
-			later: order.later,
-		}),
-	);
-	const earlier = earlierProofs({
+	const order = earlierSlices({ artifact, slice: options.slice, root, base });
+	const call = {
 		...options,
 		artifact,
-		order,
 		root,
 		base,
 		candidate,
 		cwd,
-		config,
 		views,
-		resolve: (written) => resolveTestPath(views.base, written),
-	});
+		order,
+	};
+	const lineage = proofLineage(call);
+	const tests = testChecks(
+		views.candidate,
+		behaviors,
+		lineage.ownTests(sliceNames(options.slice, artifact)),
+	);
+	const earlier = earlierProofs({ ...call, config, lineage });
 	const findings = [
 		...tests.findings,
 		...redFindings(root, behaviors),
@@ -602,7 +540,11 @@ const preflight = (options, cwd) => {
 		resolveTestPath(views.candidate, written),
 	);
 	return {
-		outcome: headline(findings, unchecked.length + earlier.acknowledged),
+		outcome: headline(
+			findings,
+			unchecked.length + earlier.acknowledged + tests.settled,
+		),
+		ownSettled: tests.settled,
 		base,
 		candidate,
 		findings,
@@ -623,9 +565,10 @@ const preflight = (options, cwd) => {
 
 /** The preflight of one slice as data: `{ outcome: "clean" | "partial" | "findings",
     base, candidate (full SHAs), findings, unchecked, diagnostics, reprove, reprovePin,
-    rerunPin, earlierProofs }`, each list without its CLI prefix (`finding: `,
+    rerunPin, earlierProofs, ownSettled }`, each list without its CLI prefix (`finding: `,
     `unchecked: `, `diagnostic: `, `reprove: `, `reprove-pin: `, `rerun-pin: `);
-    `earlierProofs` is earlier-proofs.mjs's entries.
+    `earlierProofs` is earlier-proofs.mjs's entries, and
+    `ownSettled` counts the behaviors whose own tests a later slice renamed or retired.
     `artifact` and `evidence` paths resolve from `cwd` and are named as given. The
     optional absolute `runnerRoot` is where the re-proof lines' runners are looked
     up (default: the repository root of `cwd`). Throws on a broken call (a missing
