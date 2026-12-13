@@ -4,8 +4,8 @@
 // functions `test_<id>` or `test_<id>_<more>` (D30, D31 of the Python-support design). In
 // any other file a title is a whole string literal in any quote style.
 //
-// Importable (pure): escapeRegExp, isPython, hasTitle, pythonNodeIds, titlesStartingWith,
-// enclosingClasses, enclosingClassLines, PY_DEF, indentOf.
+// Importable (pure): escapeRegExp, isPython, hasTitle, pythonNodeIds, testIds,
+// titlesStartingWith, isTitledBy, enclosingClasses, enclosingClassLines, PY_DEF, indentOf.
 
 export const escapeRegExp = (text) =>
 	text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -83,6 +83,11 @@ export const pythonNodeIds = (source, title) => {
 	return ids.length ? [...new Set(ids)] : [title];
 };
 
+/** The test ids a written `title` names in `source` of the file at `path`: its pytest node
+    ids in a `.py` file, else the title itself. */
+export const testIds = (source, title, path) =>
+	isPython(path) ? pythonNodeIds(source, title) : [title];
+
 /** True when `source` holds `title` as a whole string literal in any quote style
     (its own quote escaped), so a shorter title never matches a longer test name. */
 const hasQuoted = (source, title) =>
@@ -110,6 +115,14 @@ const functionsNamedFor = (source, id) => {
 	);
 	return [...source.matchAll(defined)].map((m) => m[1]);
 };
+
+/** True when the title `title` of a test in the file at `path` is named by the behavior
+    `id` (titlesStartingWith's rule, for one title). */
+export const isTitledBy = (title, id, path) =>
+	isPython(path)
+		? functionsNamedFor(`def ${title.split("::").at(-1).split("[")[0]}(`, id)
+				.length > 0
+		: title.startsWith(`${id}:`);
 
 /** Every test title in `source` that starts with `<id>:` (`'B3: rejects …'`), as written;
     in a `.py` file, the functions named after the ID instead. A title runs to the next

@@ -24,7 +24,9 @@
 //
 // For a feature slice it also checks the tests earlier approved slices proved themselves
 // with (earlier-proofs.mjs): a lost one, or a touched one without a `- Touches` line, is
-// a finding; an acknowledged touch makes the outcome partial. Each touched test's plain
+// a finding; an acknowledged touch, a rename to a live test and a retirement the approved
+// contract names make the outcome partial. A test of its own that a later accepted slice
+// renamed or retired is settled the same way (later-slices.mjs). Each touched test's plain
 // green re-run command is printed as a `rerun-earlier:` line, never as a `reprove:` line
 // (reprove-red expects a test to fail at the base).
 //
@@ -60,6 +62,7 @@ import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { earlierProofs } from "./earlier-proofs.mjs";
 import { isMain } from "./is-main.mjs";
+import { laterSettlement } from "./later-slices.mjs";
 import { loadOdinConfig } from "./odin-config.mjs";
 import {
 	missingPinFile,
@@ -70,6 +73,7 @@ import {
 import { languageOfPath } from "./reprove-language.mjs";
 import { runnerTail } from "./runners.mjs";
 import { shellLine } from "./shell-word.mjs";
+import { earlierSlices, sliceNames } from "./slice-order.mjs";
 import { isTest } from "./source-vocab.mjs";
 import { spikeMarkerFindings } from "./spike-markers.mjs";
 import { parseTestContract } from "./test-contract.mjs";
@@ -253,21 +257,54 @@ const withTests = (repo, b) => {
 	return { ...b, tests: tests.flatMap((test) => qualified(repo, test)) };
 };
 
+/** True when a behavior has no test, and no later slice retired the one it had. */
+const hasNoTest = (b) => b.tests.length === 0 && !b.settled;
+
 /** The finding and diagnostic outcomes for one behavior at the candidate. A behavior
     with neither a Test line nor a changed test titled by its ID has no test. The tests
     found by ID of a refactor pin get its own checks, so a skipped one is lost. */
 const behaviorOutcomes = (repo, b) => {
-	if (!b.hasTest && b.tests.length === 0)
-		return [{ finding: `no-test-line: ${b.id}` }];
-	if (!b.hasTest && !b.refactorPin) return [];
-	return b.tests.map((test) => testOutcome(repo, b, test));
+	const checked = () => b.tests.map((test) => testOutcome(repo, b, test));
+	if (b.hasTest) return checked();
+	if (hasNoTest(b)) return [{ finding: `no-test-line: ${b.id}` }];
+	return b.refactorPin ? checked() : [];
+};
+
+/** The behavior with each test the candidate fails replaced by what a later slice made of
+    it (`settle`, later-slices.mjs): renamed, checked under its new title; retired, dropped.
+    `settled` holds the diagnostics, absent when nothing changed. */
+const withSettled = (repo, b, settle) => {
+	if (behaviorOutcomes(repo, b).every((o) => !o.finding)) return b;
+	const settled = [];
+	const after = (wanted) => {
+		const said = settle(wanted);
+		if (said) settled.push(said.note);
+		return said;
+	};
+	const kept = (said, otherwise) => {
+		if (!said) return otherwise;
+		return said.test ? [said.test] : [];
+	};
+	const tests = b.tests.length
+		? b.tests.flatMap((test) =>
+				testOutcome(repo, b, test).finding
+					? kept(after({ test, own: b.tests }), [test])
+					: [test],
+			)
+		: kept(after({ id: b.id }), []);
+	return settled.length ? { ...b, tests, settled } : b;
 };
 
 /** Findings and diagnostics for the contract's tests at the candidate, plus the
     behaviors with the tests found by ID filled in (the re-proof plan needs them). */
-const testChecks = (repo, behaviors) => {
-	const resolved = behaviors.map((b) => withTests(repo, b));
-	const outcomes = resolved.flatMap((b) => behaviorOutcomes(repo, b));
+const testChecks = (repo, behaviors, settle) => {
+	const resolved = behaviors.map((b) =>
+		withSettled(repo, withTests(repo, b), settle),
+	);
+	const outcomes = resolved.flatMap((b) => [
+		...behaviorOutcomes(repo, b),
+		{ diagnostic: b.settled },
+	]);
 	const unique = (key) => [
 		...new Set(outcomes.flatMap((o) => [o[key]].flat()).filter(Boolean)),
 	];
@@ -512,10 +549,29 @@ const preflight = (options, cwd) => {
 	const config = loadOdinConfig(root);
 	const { behaviors, diagnostics } = loadBehaviors(options, cwd);
 	const views = repoViews(root, base, candidate);
-	const tests = testChecks(views.candidate, behaviors);
+	const artifact = resolve(cwd, options.artifact);
+	const order = earlierSlices({
+		artifact,
+		slice: options.slice,
+		root,
+		base,
+		candidate,
+	});
+	const tests = testChecks(
+		views.candidate,
+		behaviors,
+		laterSettlement({
+			root,
+			candidate,
+			view: views.candidate,
+			names: sliceNames(options.slice, artifact),
+			later: order.later,
+		}),
+	);
 	const earlier = earlierProofs({
 		...options,
-		artifact: resolve(cwd, options.artifact),
+		artifact,
+		order,
 		root,
 		base,
 		candidate,

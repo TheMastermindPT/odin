@@ -24,15 +24,26 @@
 //   - a higher slice that shows such a sign but has no acceptance record.
 // Any file that is no slice is a flat brief: one diagnostic, nothing owned.
 //
-// Importable: earlierSlices, evidenceSection, SLICE_NAME.
+// A slice accepted at a commit the candidate holds and --base does not was built inside
+// the checked range (`later`): an old preflight run again through a newer commit reads its
+// lines about earlier tests (proof-acks.mjs, later-slices.mjs).
+//
+// Importable: earlierSlices, evidenceSection, once, sliceNames.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { acceptancesOf, hasPreflightLog, isAncestor } from "./acceptance.mjs";
 import { inspectApproval } from "./approval.mjs";
 
-export const SLICE_NAME = /^(\d+)-(.*)\.md$/;
+const SLICE_NAME = /^(\d+)-(.*)\.md$/;
 const FIX_ROUND = /^fix\d+$/;
+
+/** The names a written line may use for the contract `id` of the slice file at `path`: the
+    id, the file name, and the file name after its number. */
+export const sliceNames = (id, path) => {
+	const stem = basename(path, ".md");
+	return [id, stem, stem.replace(/^\d+-/, "")];
+};
 
 /** The lines of the `## TDD Evidence (implement)` section of `text`. */
 export const evidenceSection = (text) => {
@@ -119,9 +130,35 @@ const slicesIn = (dir, root) =>
 		})
 		.sort((a, b) => a.number - b.number);
 
+/** `make`, called on first use only, its value kept. */
+export const once = (make) => {
+	let value;
+	let made = false;
+	return () => {
+		if (!made) [value, made] = [make(), true];
+		return value;
+	};
+};
+
+/** The slices other than `artifact` accepted at a commit `candidate` holds and `base` does
+    not. */
+const acceptedBetween = (slices, { artifact, root, base, candidate }) =>
+	slices.filter(
+		(s) =>
+			s.path !== artifact &&
+			s.commits.some(
+				(commit) =>
+					isAncestor(root, commit, candidate) &&
+					!isAncestor(root, commit, base),
+			),
+	);
+
 /** The slice files that come before `artifact` and own proofs: `{ owners: [path],
-    diagnostics }`. `slice` is the preflight's --slice, `base` its base commit. */
-export const earlierSlices = ({ artifact, slice, root, base }) => {
+    diagnostics, files, later }`. `slice` is the preflight's --slice, `base` and
+    `candidate` its commits. `files` is every slice file of the feature, and `later()` the
+    slices built between the two commits (see the header), each `{ path, shown }`, read on
+    first use: only an altered test needs them. */
+export const earlierSlices = ({ artifact, slice, root, base, candidate }) => {
 	const current = SLICE_NAME.exec(basename(artifact));
 	if (!current || basename(dirname(artifact)) !== "slices")
 		return {
@@ -129,14 +166,21 @@ export const earlierSlices = ({ artifact, slice, root, base }) => {
 			diagnostics: [
 				"earlier proofs: no feature slices (not a slices/NN-*.md file)",
 			],
+			files: [],
+			later: () => [],
 		};
 	const limit = Number(current[1]) + (FIX_ROUND.test(slice) ? 1 : 0);
-	const judged = slicesIn(dirname(artifact), root).map((s) => {
+	const slices = slicesIn(dirname(artifact), root);
+	const judged = slices.map((s) => {
 		if (s.number < limit) return byNumber(s, artifact);
 		return s.path === artifact ? {} : byAcceptance(s, root, base);
 	});
 	return {
 		owners: judged.filter((j) => j.owner).map((j) => j.owner),
 		diagnostics: judged.filter((j) => j.diagnostic).map((j) => j.diagnostic),
+		files: slices.map((s) => s.path),
+		later: once(() =>
+			acceptedBetween(slices, { artifact, root, base, candidate }),
+		),
 	};
 };

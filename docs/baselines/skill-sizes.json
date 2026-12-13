@@ -1,10 +1,10 @@
 [
 	{
 		"skill": "annotate",
-		"skill_md_bytes": 10843,
+		"skill_md_bytes": 11320,
 		"references_bytes": 0,
-		"total_bytes": 10843,
-		"est_tokens": 2711
+		"total_bytes": 11320,
+		"est_tokens": 2830
 	},
 	{
 		"skill": "architectural-review",
@@ -36,17 +36,17 @@
 	},
 	{
 		"skill": "deep-review",
-		"skill_md_bytes": 23988,
-		"references_bytes": 100672,
-		"total_bytes": 124660,
-		"est_tokens": 31165
+		"skill_md_bytes": 24034,
+		"references_bytes": 100805,
+		"total_bytes": 124839,
+		"est_tokens": 31210
 	},
 	{
 		"skill": "design",
-		"skill_md_bytes": 15597,
+		"skill_md_bytes": 15653,
 		"references_bytes": 0,
-		"total_bytes": 15597,
-		"est_tokens": 3900
+		"total_bytes": 15653,
+		"est_tokens": 3914
 	},
 	{
 		"skill": "diagnose",
@@ -78,10 +78,10 @@
 	},
 	{
 		"skill": "implement",
-		"skill_md_bytes": 17194,
+		"skill_md_bytes": 17544,
 		"references_bytes": 0,
-		"total_bytes": 17194,
-		"est_tokens": 4299
+		"total_bytes": 17544,
+		"est_tokens": 4386
 	},
 	{
 		"skill": "init",
@@ -134,10 +134,10 @@
 	},
 	{
 		"skill": "validate",
-		"skill_md_bytes": 18992,
+		"skill_md_bytes": 19241,
 		"references_bytes": 4724,
-		"total_bytes": 23716,
-		"est_tokens": 5929
+		"total_bytes": 23965,
+		"est_tokens": 5992
 	},
 	{
 		"skill": "wayfinder",

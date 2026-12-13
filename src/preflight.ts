@@ -4,7 +4,8 @@
 // Test lines could not be read and are listed in `unchecked`, never reported clean),
 // findings -> changes-required (exit 1). A test of an earlier approved slice of the
 // feature that this slice lost or touched is in `earlier_proofs` (earlier-proofs.mjs):
-// lost, or touched without a Touches line, is a finding; an acknowledged touch is partial.
+// lost, or touched without a Touches line, is a finding; an acknowledged touch, a rename
+// to a live test (`new_test`) and a retirement the approved contract names are partial.
 // `data.reprove` holds the red re-proof calls only; a refactor pin (`Expected red: none —
 // refactor pin`) gets `data.reprove_pin` (`odin reprove-red --expect green` calls at the
 // base) and `data.rerun_pin` (plain green runs at the candidate), and one lost at the
@@ -57,8 +58,9 @@ const DATA_SCHEMA = schema.object({
 				slice: schema.string(),
 				file: schema.string(),
 				test: schema.string(),
-				state: schema.oneOfValues(["lost", "touched"]),
+				state: schema.oneOfValues(["lost", "touched", "retired"]),
 				new_file: schema.string(),
+				new_test: schema.string(),
 				acknowledged: schema.boolean(),
 				rerun: schema.string(),
 			},

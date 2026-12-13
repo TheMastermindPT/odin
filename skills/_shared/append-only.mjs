@@ -17,6 +17,7 @@
 //
 // Prints `append-only: keep` and exits 0, or `append-only: reopen` plus one line per
 // offending change and exits 1. A missing approved copy is a reopen, never a keep.
+// Importable: appendOnlyProblems, linesByApproval.
 // A broken call (usage, an unreadable artifact, git failing to run or to diff) prints
 // `append-only: broken: <detail>` on stderr and exits 2, never a result.
 
@@ -85,6 +86,29 @@ const sectionsOf = (lines) => {
 			section = line.slice(3).trim();
 		return section;
 	});
+};
+
+/** `text` with its HTML comments blanked, line by line (an unclosed one to the end). */
+const withoutComments = (text) =>
+	text.replace(/<!--[\s\S]*?(?:-->|$)/g, (comment) =>
+		comment.replace(/[^\n]/g, ""),
+	);
+
+/** The lines of an approved document's `text` by what a change to them asks: `contract`,
+    whose change reopens approval, and `appended`, the sections that may grow without one.
+    The frontmatter, code fences and HTML comments are in neither. */
+export const linesByApproval = (text) => {
+	const lines = text.replace(/\r\n/g, "\n").split("\n");
+	const sections = sectionsOf(lines);
+	const from = frontmatterEnd(lines) + 1;
+	const fenced = fencedIndexes(lines.slice(from), from);
+	const shown = withoutComments(
+		lines.map((line, i) => (i < from || fenced.has(i) ? "" : line)).join("\n"),
+	).split("\n");
+	return {
+		contract: shown.filter((_, i) => !isAllowedSection(sections[i])),
+		appended: shown.filter((_, i) => isAllowedSection(sections[i])),
+	};
 };
 
 const keyOf = (line) => line.match(/^([A-Za-z0-9_-]+):/)?.[1];

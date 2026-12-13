@@ -14,12 +14,21 @@ its `verdict` is `acceptable`, `uncertain` (some Test lines could not be read:
 For a feature slice, `odin preflight` also checks whether this slice's diff
 alters any test owned by an earlier approved slice (`data.earlier_proofs`): a
 deleted, renamed-away, or skipped/commented-out earlier test (`state: "lost"`)
-is always `changes-required` and routes to `/odin:revise` (or restoring the
-test); a modified earlier test (`state: "touched"`) is `changes-required` until
-you record why in `## TDD Evidence (implement)` (or a passed `--evidence` file)
-as `- Touches <slice-id>: <file> :: <test> — <reason>` (omit `:: <test>` for a
-whole-file test) and run its `rerun` command green. Once acknowledged, it reads
-`uncertain` so reviewers and validate can verify the green re-run.
+is `changes-required` and routes to `/odin:revise` (or restoring the test),
+except when renamed to a live test or retired by the approved contract below. A
+modified earlier test (`state: "touched"`) is `changes-required` until you
+record why in `## TDD Evidence (implement)` (or a passed `--evidence` file) as
+`- Touches <slice-id>: <file> :: <test> -- <reason>` (omit `:: <test>` for a
+whole-file test; for an intentional title rename, write
+`- Touches <slice-id>: <file> :: <old-test> -> <new-test> -- <reason>`, valid
+only when `<new-test>` exists and is live at the candidate) and run its `rerun`
+command green. An intentional deletion or removal of an earlier test is
+acknowledged only when the developer-approved contract of this slice names
+`- Retires <slice-id>: <file> :: <test> -- <reason>` (omit `:: <test>` for a
+whole-file test) outside append-only sections: a retirement written only in TDD
+evidence or Developer Context never qualifies. Once acknowledged, a touched,
+renamed, or retired earlier proof reads `uncertain` so reviewers and validate
+can verify the green re-run or approved retirement.
 For a flat brief:
 `node "${CLAUDE_PLUGIN_ROOT}/skills/_shared/slice-preflight.mjs" --artifact <brief> --slice <slice-id> --base <base> --candidate <candidate> [--evidence <log>]...`.
 A deep-review fix round is checked the same way: its slice ID is `fix<N>` and its

@@ -20,10 +20,13 @@ export type EarlierProof = {
 	readonly file: string;
 	/** Absent for a whole-file test. */
 	readonly test?: string;
-	readonly state: "lost" | "touched";
+	readonly state: "lost" | "touched" | "retired";
 	/** Where a renamed file is at the candidate. */
 	readonly new_file?: string;
-	/** Touched only: a `- Touches` line acknowledges it. */
+	/** Touched only: the live test a `- Touches ... <old> -> <new>` line renames it to. */
+	readonly new_test?: string;
+	/** Touched: a `- Touches` line acknowledges it. Retired: always true, an approved
+	    contract names it. */
 	readonly acknowledged?: boolean;
 	/** Touched only: the plain command that runs it green at the candidate. */
 	readonly rerun?: string;

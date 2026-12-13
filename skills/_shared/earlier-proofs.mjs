@@ -19,32 +19,39 @@
 // skipped outright; test-ranges.mjs tells the kind) is `lost`; a test whose text
 // changed (a hunk on its base lines, then its text compared, so a test that only moved
 // is not) is `touched`, as is any change to a whole-file test. A JS/TS file that cannot
-// be scanned is read as touched whole, with a diagnostic. A touched test is acknowledged
-// by `- Touches <slice-id>: <file> :: <test> — <reason>` (`<file> — <reason>` for a whole
-// file; ` -- ` also separates) in the slice file's `## TDD Evidence (implement)` or an
-// evidence file; `<slice-id>` is the earlier slice's Test Contract id or its file name
-// (`02-s2`, or `s2` after the number). Each touched test carries `rerun`: the plain
-// runner command that runs it green at the candidate (runners.mjs picks the runner).
+// be scanned is read as touched whole, with a diagnostic. What the slice wrote then
+// settles each one (proof-acks.mjs): a `- Touches` line acknowledges a touched test, or a
+// lost one whose new title it names and the candidate runs; a `- Retires` line of the
+// approved contract makes a lost one `retired`. `<slice-id>` there is the earlier slice's
+// Test Contract id or its file name (`02-s2`, or `s2` after the number). Each touched test
+// carries `rerun`: the plain runner command that runs it green at the candidate
+// (runners.mjs picks the runner).
+//
+// A test a later slice renamed before the base is followed to its new title
+// (past-renames.mjs); one the base no longer holds is a diagnostic, never lost again.
 //
 // Importable: earlierProofs; rerunCommand (that plain green command for any test, which
 // the preflight's refactor pins reuse).
 
 import { spawnSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
-import { basename, posix, resolve } from "node:path";
-import { parseFences } from "./fences.mjs";
+import { posix, resolve } from "node:path";
+import { writtenRetirements } from "./approved-retirements.mjs";
+import { followedRenames } from "./past-renames.mjs";
+import {
+	recordedTouches,
+	settleAltered,
+	unfencedLines,
+} from "./proof-acks.mjs";
+import { isRetirement } from "./proof-lines.mjs";
+import { lastName, renameHistory } from "./rename-history.mjs";
 import { runnerFor } from "./runners.mjs";
 import { shellLine } from "./shell-word.mjs";
-import { earlierSlices, evidenceSection, SLICE_NAME } from "./slice-order.mjs";
+import { once, sliceNames } from "./slice-order.mjs";
 import { isTest } from "./source-vocab.mjs";
 import { contractSections, parseTestContract } from "./test-contract.mjs";
 import { locateTest } from "./test-ranges.mjs";
-import {
-	escapeRegExp,
-	isPython,
-	pythonNodeIds,
-	titlesStartingWith,
-} from "./test-titles.mjs";
+import { escapeRegExp, testIds, titlesStartingWith } from "./test-titles.mjs";
 
 const git = (root, args) => {
 	const res = spawnSync("git", args, { cwd: root, encoding: "utf-8" });
@@ -64,42 +71,8 @@ const namedTestFiles = (text) => [
 	...new Set((text.match(PATH_TOKEN) ?? []).filter((p) => isTest(p))),
 ];
 
-/** The renames in the history of `base`, oldest first (`[{ from, to }]`), or
-    `{ error }` when git cannot read it. */
-const renameHistory = (root, base) => {
-	const res = spawnSync(
-		"git",
-		[
-			"-c",
-			"core.quotepath=false",
-			"log",
-			"-M",
-			"--diff-filter=R",
-			"--name-status",
-			"--format=%H",
-			"-n",
-			"500",
-			base,
-		],
-		{ cwd: root, encoding: "utf-8", maxBuffer: 64 * 1024 * 1024 },
-	);
-	if (res.error || res.status !== 0)
-		return {
-			error: `git log failed: ${res.error?.message ?? res.stderr.trim().split("\n")[0]}`,
-		};
-	const renames = res.stdout
-		.split(/\r?\n/)
-		.filter((line) => /^R\d*\t/.test(line))
-		.map((line) => {
-			const [, from, to] = line.split("\t");
-			return { from, to };
-		});
-	return { renames: renames.reverse() };
-};
-
-/** The base path the contract path `written` was renamed to, replaying the base's
-    renames oldest first (old → new, then on from new); null when no chain ends at a
-    file the base holds, or when the history cannot be read (a diagnostic). */
+/** The base path the contract path `written` was renamed to (rename-history.mjs); null when
+    there is none, or when the history cannot be read (a diagnostic). */
 const renamedTo = (ctx, written) => {
 	const history = ctx.renames();
 	if (history.error) {
@@ -108,13 +81,7 @@ const renamedTo = (ctx, written) => {
 		);
 		return null;
 	}
-	const wanted = written.replaceAll("\\", "/").replace(/^\.\//, "");
-	let name = null;
-	for (const { from, to } of history.renames) {
-		const first = name === null && from.endsWith(`/${wanted}`);
-		if (from === (name ?? wanted) || first) name = to;
-	}
-	return name !== null && ctx.base.tree.has(name) ? name : null;
+	return lastName(history.renames, ctx.base.tree, written);
 };
 
 /** A contract path missing at the base: the file it was renamed to, with a diagnostic,
@@ -148,14 +115,12 @@ const trackedTests = (ctx, owner, test) => {
 	const diagnostics = where.diagnostic ? [where.diagnostic] : [];
 	const { path } = where;
 	if (path === undefined) return { diagnostics, tests: [] };
-	if (test.title === undefined)
-		return { diagnostics, tests: [{ ...owner, file: path }] };
-	const titles = isPython(path)
-		? pythonNodeIds(ctx.base.sourceOf(path) ?? "", test.title)
-		: [test.title];
+	const tracked = { ...owner, file: path, written: test.path };
+	if (test.title === undefined) return { diagnostics, tests: [tracked] };
+	const titles = testIds(ctx.base.sourceOf(path) ?? "", test.title, path);
 	return {
 		diagnostics,
-		tests: titles.map((title) => ({ ...owner, file: path, test: title })),
+		tests: titles.map((title) => ({ ...tracked, test: title })),
 	};
 };
 
@@ -174,9 +139,7 @@ const testsByIdIn = (ctx, owner, b, files) => {
 		.flatMap(({ path }) => {
 			const source = ctx.base.sourceOf(path) ?? "";
 			return titlesStartingWith(source, b.id, path)
-				.flatMap((title) =>
-					isPython(path) ? pythonNodeIds(source, title) : [title],
-				)
+				.flatMap((title) => testIds(source, title, path))
 				.map((title) => ({ ...owner, file: path, test: title }));
 		});
 	return {
@@ -190,22 +153,43 @@ const behaviorTests = (ctx, owner, b, files) => {
 	return b.tests.map((test) => trackedTests(ctx, owner, test));
 };
 
+/** The tests of `parts` (one owner's) with the titles later slices gave them in place of
+    the old ones (past-renames.mjs). */
+const withRenames = (ctx, owner, parts) => {
+	const followed = followedRenames(
+		{
+			files: ctx.files,
+			view: ctx.base,
+			resolve: (written) =>
+				ctx.resolve(written).path ?? renamedTo(ctx, written) ?? undefined,
+		},
+		owner,
+	);
+	const isOld = (t) =>
+		followed.replaced.some(
+			(old) =>
+				old.file === t.file &&
+				old.test.split("::").at(-1) === t.test?.split("::").at(-1),
+		);
+	return [
+		...parts.map((p) => ({ ...p, tests: p.tests.filter((t) => !isOld(t)) })),
+		followed,
+	];
+};
+
 /** Every test the earlier slice file at `path` proves, with the ids that name it. */
 const ownedTests = (ctx, path) => {
 	const text = readFileSync(path, "utf-8");
-	const stem = basename(path, ".md");
 	const files = namedTestFiles(text);
 	const ids = contractSections(text)
 		.map((s) => s.id)
 		.filter((id) => !(path === ctx.artifact && id === ctx.slice));
 	const parts = ids.flatMap((id) => {
-		const owner = {
-			slice: id,
-			names: [id, stem, SLICE_NAME.exec(`${stem}.md`)[2]],
-		};
-		return parseTestContract(text, id).behaviors.flatMap((b) =>
+		const owner = { slice: id, names: sliceNames(id, path) };
+		const tests = parseTestContract(text, id).behaviors.flatMap((b) =>
 			behaviorTests(ctx, owner, b, files),
 		);
+		return withRenames(ctx, owner, tests);
 	});
 	return {
 		tests: parts.flatMap((p) => p.tests),
@@ -268,6 +252,11 @@ const overlaps = (spans, [first, last]) =>
 
 // ---- judging one tracked test ----
 
+/** True when a test file is deleted, or renamed to a path no runner reads as a test, so its
+    tests no longer run even with the content unchanged. */
+const isGone = (change) =>
+	change.status === "D" || (change.status === "R" && !isTest(change.path));
+
 const touchedAt = (change) =>
 	change.status === "R"
 		? { state: "touched", new_file: change.path }
@@ -291,6 +280,14 @@ const comparedState = (ctx, tracked, change, [before, after]) => {
 	return hit && before.text !== after.text ? touchedAt(change) : null;
 };
 
+/** A diagnostic for a tracked test the base does not hold: this slice did not lose it. */
+const absentAtBase = (ctx, { slice, file, test }) => {
+	ctx.diagnostics.add(
+		`earlier proof already absent at base: ${slice} ${file} :: ${test}`,
+	);
+	return null;
+};
+
 /** The state of a titled test in a file the diff changed, or null when it holds. */
 const titledState = (ctx, tracked, change) => {
 	const before = locateTest(
@@ -298,84 +295,58 @@ const titledState = (ctx, tracked, change) => {
 		tracked.test,
 		tracked.file,
 	);
+	if (before.ok && !before.found) return absentAtBase(ctx, tracked);
+	if (isGone(change)) return { state: "lost" };
 	const after = locateTest(
-		ctx.sourceAt(change.path) ?? "",
+		ctx.candidate.sourceOf(change.path) ?? "",
 		tracked.test,
 		change.path,
 	);
-	if (!before.ok || !after.ok) {
-		const side = before.ok ? "candidate" : "base";
-		ctx.diagnostics.add(
-			`earlier proof file cannot be scanned at ${side}, read as touched whole: ${tracked.file}`,
-		);
-		return touchedAt(change);
-	}
-	if (before.found) return comparedState(ctx, tracked, change, [before, after]);
+	if (before.ok && after.ok)
+		return comparedState(ctx, tracked, change, [before, after]);
+	const side = before.ok ? "candidate" : "base";
 	ctx.diagnostics.add(
-		`earlier proof already absent at base: ${tracked.slice} ${tracked.file} :: ${tracked.test}`,
+		`earlier proof file cannot be scanned at ${side}, read as touched whole: ${tracked.file}`,
 	);
-	return null;
+	return touchedAt(change);
 };
-
-/** True when a test file was renamed to a path no runner reads as a test, so its tests no
-    longer run even with the content unchanged. */
-const renamedOutOfTests = (change) =>
-	change.status === "R" && !isTest(change.path);
 
 /** The state of one tracked test, or null when this slice left it alone. */
-const stateOf = (ctx, tracked) => {
-	const change = ctx.changes.get(tracked.file);
+const stateOf = (ctx, tracked, change) => {
 	if (change === undefined) return null;
-	if (change.status === "D" || renamedOutOfTests(change))
-		return { state: "lost" };
-	if (tracked.test === undefined) return change.same ? null : touchedAt(change);
-	return titledState(ctx, tracked, change);
+	if (tracked.test !== undefined) return titledState(ctx, tracked, change);
+	if (isGone(change)) return { state: "lost" };
+	return change.same ? null : touchedAt(change);
 };
 
-// ---- acknowledgement and rerun ----
+// ---- the written lines ----
 
-/** The text of `path` with every line inside a code fence blanked (fences.mjs), so a
-    fenced example never acknowledges a touch. */
-const unfencedText = (path) => {
-	const text = readFileSync(path, "utf-8");
-	const { fences, unterminated } = parseFences(text);
-	const lines = text.split(/\r?\n/);
-	const spans = fences.map((f) => [f.start, f.end]);
-	if (unterminated) spans.push([unterminated.start, lines.length]);
-	for (const [start, end] of spans) lines.fill("", start - 1, end);
-	return lines.join("\n");
-};
-
-/** Every line that may acknowledge a touch: the slice file's TDD Evidence section and
-    each evidence file that exists (a missing one is the preflight's own finding), lines
-    inside code fences left out. */
-const ackLines = (artifact, evidence, cwd) => {
-	const files = evidence
+/** What this slice wrote about earlier tests, for proof-acks.mjs: `touches`, the lines of
+    its TDD Evidence and of each evidence file that exists (a missing one is the
+    preflight's own finding); `evidenceOnly`, the ones only an evidence file holds; and
+    `written`, the retirements its slice file holds. A retirement in a place no approval
+    covers is a diagnostic. */
+const writtenLines = (ctx, evidence, cwd) => {
+	const recorded = recordedTouches(ctx.artifact);
+	const logged = evidence
 		.map((path) => resolve(cwd, path))
-		.filter((path) => statSync(path, { throwIfNoEntry: false })?.isFile());
-	return [
-		...evidenceSection(unfencedText(artifact)),
-		...files.flatMap((path) => unfencedText(path).split("\n")),
-	].map((line) => line.trim());
+		.filter((path) => statSync(path, { throwIfNoEntry: false })?.isFile())
+		.flatMap((path) => unfencedLines(path).map((line) => line.trim()));
+	const written = writtenRetirements(ctx.artifact);
+	const unapproved = [...written.appended, ...logged.filter(isRetirement)];
+	for (const line of unapproved)
+		if (!written.contract.includes(line))
+			ctx.diagnostics.add(
+				`retirement does not count (only the approved contract of the slice can retire a test, never TDD evidence, Developer Context or Follow-up): ${line}`,
+			);
+	return {
+		touches: [...recorded, ...logged],
+		evidenceOnly: new Set(logged.filter((line) => !recorded.includes(line))),
+		written,
+	};
 };
 
-/** True when one of `lines` acknowledges `entry` with a reason. */
-const acknowledged = (lines, tracked, entry) => {
-	const files = [tracked.file, entry.new_file].filter(Boolean);
-	const targets = files.map((f) =>
-		tracked.test === undefined ? f : `${f} :: ${tracked.test}`,
-	);
-	const heads = tracked.names.flatMap((id) =>
-		targets.map((t) => `- Touches ${id}: ${t}`),
-	);
-	return lines.some((line) =>
-		heads.some((head) => {
-			if (!line.startsWith(head)) return false;
-			const rest = /^ (?:—|--) (.*)$/.exec(line.slice(head.length));
-			return Boolean(rest?.[1].trim());
-		}),
-	);
-};
+// ---- rerun ----
 
 // The parts of an `it.each` title vitest fills in per case: `%%` (a literal `%`), a
 // printf placeholder (`%s`, `%d`, `%#`, …) or a `$name.path` of an object row.
@@ -452,14 +423,17 @@ const rerunOf = (ctx, path, test) => {
 const describeTest = ({ slice, file, test }) =>
 	test === undefined ? `${slice} ${file}` : `${slice} ${file} :: ${test}`;
 
-/** The reported entry for a tracked test in `state`. */
+/** The reported entry for a tracked test in its settled `state`. */
 const entryOf = (ctx, tracked, state) => {
 	const entry = { slice: tracked.slice, file: tracked.file };
 	if (tracked.test !== undefined) entry.test = tracked.test;
 	Object.assign(entry, state);
-	if (state.state !== "touched") return entry;
-	entry.acknowledged = acknowledged(ctx.ackLines, tracked, entry);
-	entry.rerun = rerunOf(ctx, entry.new_file ?? tracked.file, tracked.test);
+	if (state.state === "touched")
+		entry.rerun = rerunOf(
+			ctx,
+			entry.new_file ?? tracked.file,
+			entry.new_test ?? tracked.test,
+		);
 	return entry;
 };
 
@@ -471,16 +445,6 @@ const findingOf = (entry) => {
 		: `earlier-proof-touched: ${describeTest(entry)} (no Touches line)`;
 };
 
-/** `make`, called on first use only, its value kept. */
-const once = (make) => {
-	let value;
-	let made = false;
-	return () => {
-		if (!made) [value, made] = [make(), true];
-		return value;
-	};
-};
-
 const unique = (tests) => {
 	const seen = new Set();
 	return tests.filter((t) => {
@@ -489,11 +453,19 @@ const unique = (tests) => {
 	});
 };
 
+/** The altered tests of `tests`: `[{ tracked, change, state }]`. */
+const alteredTests = (ctx, changes) =>
+	ctx.tests.flatMap((tracked) => {
+		const change = changes.get(tracked.file);
+		const state = stateOf(ctx, tracked, change);
+		return state ? [{ tracked, change, state }] : [];
+	});
+
 /** The cross-slice check of one preflight call: `{ entries, findings, diagnostics,
-    acknowledged }` (the count of acknowledged touches, which make the outcome partial).
-    `views.base` is the preflight's view of the base tree (`sourceOf`), `resolve` finds a
-    contract path there. Throws on a broken call (an approval or an acceptance that cannot
-    be told). */
+    acknowledged }` (the count of acknowledged touches, renames and retirements, which make
+    the outcome partial). `order` is slice-order.mjs's earlierSlices, `views` the
+    preflight's views of the base and candidate trees, `resolve` finds a contract path at
+    the base. Throws on a broken call (an approval or an acceptance that cannot be told). */
 export const earlierProofs = ({
 	root,
 	base,
@@ -504,24 +476,22 @@ export const earlierProofs = ({
 	cwd,
 	config,
 	views,
+	order,
 	resolve: resolvePath,
 }) => {
-	const { owners, diagnostics } = earlierSlices({
-		artifact,
-		slice,
-		root,
-		base,
-	});
+	const { owners, diagnostics, files, later } = order;
 	const ctx = {
 		root,
 		config,
 		artifact,
 		slice,
+		files,
+		later,
 		base: views.base,
+		candidate: views.candidate,
 		resolve: resolvePath,
 		renames: once(() => renameHistory(root, base)),
 		diagnostics: new Set(diagnostics),
-		sourceAt: views.candidate.sourceOf,
 	};
 	if (owners.length === 0)
 		return {
@@ -532,17 +502,17 @@ export const earlierProofs = ({
 		};
 	const owned = owners.map((path) => ownedTests(ctx, path));
 	for (const d of owned.flatMap((o) => o.diagnostics)) ctx.diagnostics.add(d);
-	ctx.changes = rawDiff(root, base, candidate);
+	ctx.tests = unique(owned.flatMap((o) => o.tests));
 	const spans = new Map();
 	ctx.hunksOf = (path) => {
 		if (!spans.has(path)) spans.set(path, hunks(root, base, candidate, path));
 		return spans.get(path);
 	};
-	ctx.ackLines = ackLines(artifact, evidence, cwd);
-	const entries = unique(owned.flatMap((o) => o.tests)).flatMap((tracked) => {
-		const state = stateOf(ctx, tracked);
-		return state ? [entryOf(ctx, tracked, state)] : [];
-	});
+	Object.assign(ctx, writtenLines(ctx, evidence, cwd));
+	const altered = alteredTests(ctx, rawDiff(root, base, candidate));
+	const entries = settleAltered(ctx, altered).map((state, i) =>
+		entryOf(ctx, altered[i].tracked, state),
+	);
 	return {
 		entries,
 		findings: entries.map(findingOf).filter(Boolean),
