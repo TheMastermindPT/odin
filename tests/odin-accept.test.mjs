@@ -12,6 +12,7 @@ import {
 	mkdirSync,
 	readdirSync,
 	readFileSync,
+	rmSync,
 	writeFileSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -353,6 +354,10 @@ describe("reading acceptance records", () => {
 		() => {
 			const { dir, slice, commit } = built();
 			expect(acceptancesOf(slice).latest).toBeNull();
+			answer(dir);
+			const human = recordAcceptance(slice, commit, dir).record.provenance;
+			const [question] = human.questions;
+			rmSync(join(dir, ".git/odin/last-answer.json"));
 			const { path, record } = recordAcceptance(slice, commit, dir);
 			const beside = (name, text) =>
 				writeFileSync(join(dirname(path), name), text);
@@ -378,6 +383,14 @@ describe("reading acceptance records", () => {
 				{ ...record, recorded_at: "soon" },
 				{ ...record, provenance: undefined },
 				{ ...record, build_branch: 1 },
+				...[
+					{},
+					{ ...human, asked_at: "soon" },
+					{ ...human, session_id: 1 },
+					{ ...human, questions: {} },
+					{ ...human, questions: [{}] },
+					{ ...human, questions: [{ ...question, question_sha256: "q" }] },
+				].map((provenance) => ({ ...record, provenance })),
 			]) {
 				beside("accepted-bad.json", JSON.stringify(bad));
 				expect(() => acceptancesOf(slice).latest).toThrow(

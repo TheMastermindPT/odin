@@ -102,16 +102,21 @@ and changes nothing:
 - `accepted`: the latest record names the contract that governs now, and its commit is
   in the history of the slice's build branch. Committing the next slice on top keeps
   it. The slice's own branch decides first; only once it is gone does another build
-  branch of the feature count (a renamed branch is followed). When none holds the
-  commit the slice is settled and stays `accepted`, so a squash merge never voids it.
-  What else is checked out never counts: another feature's commits change nothing here.
+  branch of the feature count (a renamed branch is followed), then `HEAD`. When none
+  holds the commit the slice is settled and stays `accepted`, so a squash merge never
+  voids it. Another feature's commits change nothing: on `HEAD` a fix commit counts only
+  when a fix contract of this feature names its review, or the review file's `branch:`
+  is a build branch of this feature. A fix commit whose review tells neither is named in
+  the slice's `reason`.
 - `awaiting`: no record yet, but the slice's `build_branch` exists and a preflight log
   shows a built candidate.
-- `void`: the contract was reopened or approved again; or the commit left the history
+- `void`: the contract was reopened, or approved again after the acceptance (a new
+  `approve record`; what `approve check` keeps never voids); or the commit left the history
   of its live build branch (amended, rebased, reset); or a later deep-review fix commit
   (`Review:` trailer) on a build branch of the feature changed a path in the slice's
   write-set, or came after a slice whose write-set lists no file or cannot be read. A
-  fix commit that touches no slice's write-set voids the slice that owns its `fix<N>`
+  fix commit that touches no slice's write-set voids the slice whose `fix<N>` contract
+  names its review (`Review: <review-path>`), else the one with the last `fix<N>`
   contract. Other slices stay accepted. Verify the new revision, ask the developer to accept it, then
   run `odin accept` again.
 - `broken`: a record cannot be read, is malformed or ties with another. It is never

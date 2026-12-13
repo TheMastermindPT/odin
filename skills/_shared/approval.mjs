@@ -44,7 +44,8 @@
 // recordApproval, approvalFile (structured results; they throw on a broken call), the
 // human-answer rule `odin decide` shares (src/decide.ts): approvalPlaceOf,
 // readLastAnswer, isFreshHere, ANSWER_WINDOW_MS, CLOCK_AHEAD_MS, and the record rules
-// acceptance.mjs shares: latestOf, nextRecordedAt, provenanceFor.
+// acceptance.mjs shares: latestOf, nextRecordedAt, provenanceFor, isProvenance,
+// sidecarTime.
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -101,7 +102,7 @@ const verifyCopy = (copy, side) => {
 
 /** When the sidecar of `copy` says it was recorded (ms), or undefined without a sidecar.
     A sidecar that cannot be read, or a copy that no longer matches it, is broken. */
-const sidecarTime = (copy) => {
+export const sidecarTime = (copy) => {
 	const side = readSidecar(copy);
 	if (side === undefined) return undefined;
 	const at = Date.parse(side?.recorded_at);
@@ -303,6 +304,15 @@ const isAnswerRecord = (q) =>
 	isTextOrNull(q.header) &&
 	/^[0-9a-f]{64}$/.test(q.question_sha256) &&
 	isTextOrNull(q.answer);
+
+/** True when `value` is a provenance as provenanceFor writes it. */
+export const isProvenance = (value) =>
+	isPlainObject(value) &&
+	typeof value.asked_at === "string" &&
+	!Number.isNaN(Date.parse(value.asked_at)) &&
+	isTextOrNull(value.session_id) &&
+	Array.isArray(value.questions) &&
+	value.questions.every(isAnswerRecord);
 
 /** True when `last` has the shape the cycle hook writes. */
 const isLastAnswer = (last) =>

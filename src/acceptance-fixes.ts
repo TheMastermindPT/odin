@@ -6,18 +6,24 @@
 //   - a slice whose write-set or Test Contract cannot be read, or whose write-set lists no
 //     file: it may have changed that slice, and nothing here can tell;
 //   - when no slice's write-set allows a changed path, the slice that owns the round: the
-//     file holding its `Test Contract: fix<N>`. A commit does not say its N, so the
-//     feature's fix commits, oldest first from its first accepted commit, are paired with
-//     its fix contracts in number order (a commit past the last contract goes to the last
-//     one). With no fix contract at all it is the last slice file, where the workflow puts
-//     them.
+//     file whose `Test Contract: fix<N>` names the commit's review (`Review: <path>` on a
+//     line of its own, as implement writes it). When none names it the round cannot be
+//     told, and the last fix contract counts, or with none the last slice file, where the
+//     workflow puts them; the reason says so.
 // So a fix commit always reaches some slice: it is never dropped in silence, and neither
-// is a write-set entry that was not read as a file (`note`). The caller names the branch
-// tips to read; only the commits made on them count, not what a merge brought in.
+// is a write-set entry that was not read as a file (`note`). Only the commits made on a
+// tip's own line count, not what a merge brought in.
+//
+// On a build branch of the feature every fix commit is the feature's. On HEAD (its
+// branches are gone) another feature's may stand too, so one counts only when it is known
+// to be this feature's: a fix contract of the feature names its review, or the review file
+// says (`branch:`) that it reviewed a branch of the feature. One whose review says another
+// branch is another feature's; one that tells neither is a note, never a void.
 
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { reviewOf } from "../skills/_shared/commit-marks.mjs";
+import { type RangeCommit, reviewOf } from "../skills/_shared/commit-marks.mjs";
+import { parseFrontmatter } from "../skills/_shared/frontmatter.mjs";
 import { contractSections } from "../skills/_shared/test-contract.mjs";
 import { type History, kept, once } from "./acceptance-history.ts";
 import type { AbsPath, RepoPath, Rev, Slug } from "./packet-types.ts";
@@ -33,8 +39,8 @@ import {
 import { leftOutNote } from "./packet-writeset-text.ts";
 
 type FixCommit = {
-	readonly sha: string;
 	readonly short: string;
+	readonly review: string;
 	readonly paths: readonly RepoPath[];
 };
 
@@ -46,11 +52,21 @@ type SliceScope = {
 	readonly unsure: string | null;
 	/** What the write-set names that was not read as a file, or "". */
 	readonly leftOut: string;
-	/** The numbers of the fix rounds it holds contracts for. */
-	readonly rounds: readonly number[];
+	/** The fix rounds it holds contracts for, with the review each one names. */
+	readonly rounds: readonly {
+		readonly round: number;
+		readonly review: string | undefined;
+	}[];
+};
+
+/** The tips that hold an accepted commit: build branches of the feature, or HEAD. */
+export type Held = {
+	readonly tips: readonly Rev[];
+	readonly on: "build" | "head";
 };
 
 const FIX_ID = /^fix(\d+)$/;
+const REVIEW_LINE = /^\s*Review:\s*`?([^\s`]+)`?\s*$/;
 
 /** What the fix commits of one feature are judged with. */
 export type FixContext = {
@@ -60,13 +76,16 @@ export type FixContext = {
 	readonly feature: Slug;
 	/** The feature's slice files, in order. */
 	readonly files: readonly RepoPath[];
-	/** Every commit an acceptance record of the feature names. */
-	readonly accepted: readonly Rev[];
+	/** The names of the feature's branches. */
+	readonly branches: () => readonly string[];
 };
 
 /** What the fix commits after an acceptance do to it: why one reaches the slice, or what
     to say about its write-set when none does. Empty with nothing to say. */
 export type FixVerdict = { readonly reached?: string; readonly note?: string };
+
+/** The fix commits to judge, oldest first, and what to say about another. */
+type Fixes = { readonly fixes: readonly FixCommit[]; readonly note?: string };
 
 const messageOf = (error: unknown): string =>
 	error instanceof Error ? error.message : String(error);
@@ -102,9 +121,13 @@ const scopeOf = (
 ): SliceScope => {
 	try {
 		const text = readFileSync(join(home, file), "utf-8");
-		const rounds = contractSections(text).flatMap(({ id }) => {
+		const rounds = contractSections(text).flatMap(({ id, body }) => {
 			const round = FIX_ID.exec(id);
-			return round ? [Number(round[1])] : [];
+			if (!round) return [];
+			const review = body
+				.map(({ line }) => REVIEW_LINE.exec(line)?.[1])
+				.find((path) => path !== undefined);
+			return [{ round: Number(round[1]), review }];
 		});
 		return { file, rounds, ...writeSetOf(text, isTracked) };
 	} catch (error) {
@@ -137,62 +160,124 @@ export const fixReader = (context: FixContext) => {
 				.filter((path) => !isFeatureOwn(feature, path)),
 		);
 
-	/** The fix commits after `commit` on the line of `tip`, oldest first. */
-	const fixesAfter = (commit: Rev, tip: Rev): readonly FixCommit[] =>
-		history
-			.after(tip, commit)
-			.filter((c) => reviewOf(c) !== null)
-			.map(({ sha, short }) => ({ sha, short, paths: pathsOf(sha) }));
+	const rounds = once(() =>
+		scopes()
+			.flatMap((scope) =>
+				scope.rounds.map((round) => ({ file: scope.file, ...round })),
+			)
+			.sort((a, b) => a.round - b.round),
+	);
 
-	/** The slice file that owns the round `fix` ended, on the line of `tip`. */
-	const ownerOf = (fix: FixCommit, tip: Rev): RepoPath | undefined => {
-		const owners = scopes()
-			.flatMap(({ file, rounds }) => rounds.map((round) => ({ file, round })))
-			.sort((a, b) => a.round - b.round);
-		const rounds = context.accepted
-			.filter((commit) => history.holds(tip, commit))
-			.map((commit) => fixesAfter(commit, tip))
-			.reduce((a, b) => (b.length > a.length ? b : a), []);
-		const at = rounds.findIndex(({ sha }) => sha === fix.sha);
-		return (owners[at] ?? owners.at(-1))?.file ?? files.at(-1);
+	/** The branch the review file `review` says it reviewed, or null when it tells none. */
+	const reviewedBranch = (review: string): string | null => {
+		const path = join(home, review);
+		if (!statSync(path, { throwIfNoEntry: false })?.isFile()) return null;
+		const { branch } = parseFrontmatter(readFileSync(path, "utf-8"));
+		return !branch || branch === "no-branch" ? null : branch;
 	};
 
-	/** Why `fix`, on the line of `tip`, reaches the slice of `scope`, or null. */
-	const reachedBy = (
-		fix: FixCommit,
-		scope: SliceScope,
-		tip: Rev,
-	): string | null => {
+	/** Whether a commit on HEAD that names `review` is a fix of this feature; null when
+	    nothing tells. */
+	const isOurs = (review: string): boolean | null => {
+		if (rounds().some((r) => r.review === review)) return true;
+		const branch = reviewedBranch(review);
+		return branch === null ? null : context.branches().includes(branch);
+	};
+
+	const fixOf = ({ sha, short }: RangeCommit, review: string): FixCommit => ({
+		short,
+		review,
+		paths: pathsOf(sha),
+	});
+
+	/** The fix commits among `commits`, all made on a build branch of the feature. */
+	const onBuildBranch = (commits: readonly RangeCommit[]): Fixes => ({
+		fixes: commits.flatMap((c) => {
+			const review = reviewOf(c);
+			return review === null ? [] : [fixOf(c, review)];
+		}),
+	});
+
+	/** The fix commits of this feature among `commits` of HEAD, and a note on the first
+	    that does not tell whose it is (a trailer that is no review path tells nothing). */
+	const onHead = (commits: readonly RangeCommit[]): Fixes => {
+		const marked = commits.flatMap((c) => {
+			const [review] = c.reviews;
+			return review === undefined ? [] : [{ c, review, ours: isOurs(review) }];
+		});
+		const untold = marked.find(({ ours }) => ours === null);
+		const fixes = marked
+			.filter(({ ours }) => ours === true)
+			.map(({ c, review }) => fixOf(c, review));
+		return untold === undefined
+			? { fixes }
+			: {
+					fixes,
+					note: `fix commit ${untold.c.short} came after it was accepted, and its review ${untold.review} does not tell which feature it fixed`,
+				};
+	};
+
+	/** The slice file that owns the round `fix` ended, and how that is known. */
+	const ownerOf = ({ review }: FixCommit) => {
+		const named = rounds().findLast((r) => r.review === review);
+		if (named !== undefined)
+			return {
+				file: named.file,
+				why: `, and this slice owns that fix round (fix${named.round})`,
+			};
+		const last = rounds().at(-1);
+		const loose = ", in no slice's write-set; ";
+		return last === undefined
+			? {
+					file: files.at(-1),
+					why: `${loose}no slice has a fix contract, so the last slice counts as its owner`,
+				}
+			: {
+					file: last.file,
+					why: `${loose}no fix contract names its review, so the last one (fix${last.round}) counts as its round`,
+				};
+	};
+
+	/** Why `fix` reaches the slice of `scope`, or null. */
+	const reachedBy = (fix: FixCommit, scope: SliceScope): string | null => {
 		const path = touchedBy(fix, scope);
 		if (path !== undefined)
 			return `fix commit ${fix.short} changed ${path} after it was accepted`;
 		if (scope.unsure !== null)
 			return `fix commit ${fix.short} came after it was accepted and may have changed it: ${scope.unsure}`;
 		const isLoose = scopes().every((s) => touchedBy(fix, s) === undefined);
-		return isLoose && ownerOf(fix, tip) === scope.file
-			? `fix commit ${fix.short} came after it was accepted, and this slice owns that fix round`
+		const owner = ownerOf(fix);
+		return isLoose && owner.file === scope.file
+			? `fix commit ${fix.short} came after it was accepted${owner.why}`
 			: null;
 	};
 
 	/** What the fix commits after `commit` on the line of `tip` do to the slice `file`. */
-	const verdictAt = (file: RepoPath, commit: Rev, tip: Rev): FixVerdict => {
-		const fixes = fixesAfter(commit, tip);
+	const verdictAt = (
+		file: RepoPath,
+		commit: Rev,
+		tip: Rev,
+		on: Held["on"],
+	): FixVerdict => {
+		const marked = history.after(tip, commit).filter((c) => c.reviews.length);
+		if (marked.length === 0) return {};
+		const { fixes, note } = (on === "build" ? onBuildBranch : onHead)(marked);
+		const scope = scopes().find((s) => s.file === file);
 		const last = fixes.at(-1);
-		const scope = last && scopes().find((s) => s.file === file);
-		if (scope === undefined) return {};
-		for (const fix of fixes) {
-			const reached = reachedBy(fix, scope, tip);
-			if (reached !== null) return { reached };
-		}
-		return scope.leftOut === ""
-			? {}
-			: {
-					note: `fix commit ${last?.short} touched no file of its write-set; ${scope.leftOut}`,
-				};
+		if (scope === undefined || last === undefined) return note ? { note } : {};
+		const reached = fixes
+			.map((fix) => reachedBy(fix, scope))
+			.find((why) => why !== null);
+		if (reached) return { reached };
+		const leftOut = scope.leftOut
+			? `fix commit ${last.short} touched no file of its write-set; ${scope.leftOut}`
+			: undefined;
+		const said = note ?? leftOut;
+		return said ? { note: said } : {};
 	};
 
-	return (file: RepoPath, commit: Rev, tips: readonly Rev[]): FixVerdict => {
-		const verdicts = tips.map((tip) => verdictAt(file, commit, tip));
+	return (file: RepoPath, commit: Rev, { tips, on }: Held): FixVerdict => {
+		const verdicts = tips.map((tip) => verdictAt(file, commit, tip, on));
 		return (
 			verdicts.find((v) => v.reached !== undefined) ??
 			verdicts.find((v) => v.note !== undefined) ??

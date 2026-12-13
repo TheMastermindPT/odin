@@ -36,6 +36,10 @@ describe("the acceptance prose", () => {
 		expect(implement).toContain("run `odin accept` for each `void` slice.");
 	});
 
+	it("implement names the review in the fix contract, as status reads it", () => {
+		expect(implement).toContain("its first line `Review: <review-path>`");
+	});
+
 	it("the shared section explains every state status can show", () => {
 		const rules = section(
 			read("skills/_shared/briefs-and-approvals.md"),

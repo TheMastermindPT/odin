@@ -5,6 +5,7 @@
 // contract, linked worktrees, the fast lane's combined acceptance.
 
 import {
+	appendFileSync,
 	cpSync,
 	readdirSync,
 	readFileSync,
@@ -12,9 +13,9 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
-import { recordApproval } from "../skills/_shared/approval.mjs";
+import { checkApproval, recordApproval } from "../skills/_shared/approval.mjs";
 import { envelopeSchema } from "../src/contract.ts";
 import { statusCommand } from "../src/status.ts";
 import { validate } from "./helpers/json-schema.ts";
@@ -35,7 +36,9 @@ const { temp, clean } = temps("odin-acceptance-");
 afterEach(clean);
 
 const BUILD = "feat/x";
-const REVIEW = "Review: .odin/artifacts/reviews/r.md";
+const reviewPath = (name) => `.odin/artifacts/reviews/${name}.md`;
+const reviewLine = (name) => `Review: ${reviewPath(name)}`;
+const REVIEW = reviewLine("r");
 const evidence = (slice) => `.odin/evidence/features/alpha/slices/${slice}`;
 
 /** A feature `alpha` with approved slices s1 (writes src/a.ts) and s2 (src/b.ts), in a
@@ -65,7 +68,8 @@ const feature = ({ buildBranch = BUILD } = {}) => {
 		commit,
 		s1: slice(1, ["src/a.ts"]),
 		s2: slice(2, ["src/b.ts"]),
-		fix: (path, text) => commit(path, text, "fix round", REVIEW),
+		fix: (path, text, review = "r") =>
+			commit(path, text, "fix round", reviewLine(review)),
 	};
 };
 
@@ -301,10 +305,11 @@ describe("void: the history no longer holds the commit", () => {
 });
 
 describe("void: a deep-review fix commit came after it", () => {
-	const ownRound = (path, n) =>
+	/** Adds the contract of round `n` to a slice file, naming its `review` if given. */
+	const ownRound = (path, n, review) =>
 		writeFileSync(
 			path,
-			`${readFileSync(path, "utf-8")}\n#### Test Contract: fix${n}\n\n- **Behavior F${n}**: fixed.\n  - Test: \`tests/fix${n}.test.ts\`\n`,
+			`${readFileSync(path, "utf-8")}\n#### Test Contract: fix${n}\n\n${review ? `${reviewLine(review)}\n\n` : ""}- **Behavior F${n}**: fixed.\n  - Test: \`tests/fix${n}.test.ts\`\n`,
 		);
 
 	it(
@@ -336,15 +341,15 @@ describe("void: a deep-review fix commit came after it", () => {
 	);
 
 	it(
-		"when it touches no write-set, the slice owning the round; with no owner, the last",
+		"when it touches no write-set, the slice whose fix contract names its review",
 		() => {
 			const f = accepted();
-			f.fix("src/shared.ts", "1\n");
-			expect(states(f.dir)).toEqual(["accepted", "void"]);
-			ownRound(f.s1, 1);
+			ownRound(f.s1, 1, "one");
+			ownRound(f.s2, 2, "two");
+			f.fix("src/shared.ts", "1\n", "one");
 			const { s1, s2 } = read(f.dir);
 			expect(s1.reason).toMatch(
-				/^fix commit [0-9a-f]+ came after it was accepted, and this slice owns that fix round$/,
+				/^fix commit [0-9a-f]+ came after it was accepted, and this slice owns that fix round \(fix1\)$/,
 			);
 			expect(s2.state).toBe("accepted");
 		},
@@ -352,16 +357,40 @@ describe("void: a deep-review fix commit came after it", () => {
 	);
 
 	it(
-		"two rounds with two owners are told apart, even after the first is accepted again",
+		"after a rebase and a renewed acceptance, round 2 still voids its own owner",
 		() => {
 			const f = accepted();
-			ownRound(f.s1, 1);
-			ownRound(f.s2, 2);
-			const first = f.fix("src/shared.ts", "1\n");
-			expect(states(f.dir)).toEqual(["void", "accepted"]);
-			recordAcceptance(f.s1, first, f.dir);
-			f.fix("src/shared.ts", "2\n");
+			ownRound(f.s1, 1, "one");
+			ownRound(f.s2, 2, "two");
+			f.fix("src/shared.ts", "1\n", "one");
+			git(f.dir, "switch", "-q", "main");
+			f.commit("README.md", "main moved\n", "main");
+			git(f.dir, "switch", "-q", BUILD);
+			git(f.dir, "rebase", "-q", "main");
+			for (const slice of [f.s1, f.s2]) recordAcceptance(slice, "HEAD", f.dir);
+			f.fix("src/shared.ts", "2\n", "two");
 			expect(states(f.dir)).toEqual(["accepted", "void"]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a round that cannot be told goes to the last fix contract, else the last slice",
+		() => {
+			const f = accepted();
+			f.fix("src/shared.ts", "1\n");
+			const none = read(f.dir);
+			expect(none.s1.state).toBe("accepted");
+			expect(none.s2.reason).toMatch(
+				/^fix commit [0-9a-f]+ came after it was accepted, in no slice's write-set; no slice has a fix contract, so the last slice counts as its owner$/,
+			);
+			ownRound(f.s2, 1);
+			ownRound(f.s1, 2);
+			const last = read(f.dir);
+			expect(last.s1.reason).toMatch(
+				/^fix commit [0-9a-f]+ came after it was accepted, in no slice's write-set; no fix contract names its review, so the last one \(fix2\) counts as its round$/,
+			);
+			expect(last.s2.state).toBe("accepted");
 		},
 		TIMEOUT,
 	);
@@ -416,6 +445,47 @@ describe("void: the contract is another one", () => {
 				reason: "its contract was approved again after it was accepted",
 			});
 			expect(states(dir)[1]).toBe("accepted");
+		},
+		TIMEOUT,
+	);
+});
+
+describe("void: the same contract approved again after it", () => {
+	it(
+		"a frontmatter change voids, even though the body hash is the same",
+		() => {
+			const { dir, s1, c1 } = accepted();
+			const text = readFileSync(s1, "utf-8");
+			writeFileSync(s1, text.replace("repository: r", "repository: other"));
+			expect(read(dir).s1.state).toBe("void");
+			recordApproval(s1, ["s1"], dir);
+			expect(read(dir).s1).toMatchObject({
+				state: "void",
+				reason: "its contract was approved again after it was accepted",
+			});
+			recordAcceptance(s1, c1, dir);
+			expect(states(dir)).toEqual(["accepted", "accepted"]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"an approval that check keeps, or one whose time only a later commit tells, does not",
+		() => {
+			const { dir, s1 } = accepted();
+			appendFileSync(s1, "- 2026-11-22: a note.\n");
+			expect(checkApproval(s1, dir).decision).toBe("keep");
+			expect(states(dir)).toEqual(["accepted", "accepted"]);
+			const folder = join(dir, evidence("01-s1"));
+			const [side] = readdirSync(folder).filter((n) =>
+				/^approved-.*\.json$/.test(n),
+			);
+			rmSync(join(folder, side));
+			git(dir, "add", "-f", evidence("01-s1"));
+			vi.stubEnv("GIT_COMMITTER_DATE", "2099-01-01T00:00:00Z");
+			git(dir, "commit", "-q", "-m", "evidence");
+			vi.unstubAllEnvs();
+			expect(states(dir)).toEqual(["accepted", "accepted"]);
 		},
 		TIMEOUT,
 	);
@@ -506,6 +576,68 @@ describe("another feature's work on top", () => {
 			git(dir, "switch", "-q", "-c", "feat/beta");
 			commit("src/b.ts", "beta\n", "fix of beta", REVIEW);
 			both(dir);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("the build branch deleted after a fast-forward merge", () => {
+	/** Both slices accepted, merged into main, feat/x deleted, then a fix on main. */
+	const merged = (review) => {
+		const f = accepted();
+		git(f.dir, "switch", "-q", "main");
+		git(f.dir, "merge", "-q", "--ff-only", BUILD);
+		git(f.dir, "branch", "-q", "-D", BUILD);
+		expect(read(f.dir).s1).toMatchObject({ state: "accepted", reason: null });
+		if (review)
+			put(f.dir, reviewPath("r"), `---\nbranch: ${review}\n---\n\n# Review\n`);
+		f.fix("src/a.ts", "2\n");
+		return f;
+	};
+
+	it(
+		"a fix whose review was of the feature's branch voids the slice it touches",
+		() => {
+			const { s1, s2 } = read(merged(BUILD).dir);
+			expect(s1.reason).toMatch(/^fix commit [0-9a-f]+ changed src\/a\.ts/);
+			expect(s2.state).toBe("accepted");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"so does one that a fix contract of the feature names, with no review file",
+		() => {
+			const f = merged();
+			writeFileSync(
+				f.s2,
+				`${readFileSync(f.s2, "utf-8")}\n#### Test Contract: fix1\n\n${REVIEW}\n\n- **Behavior F1**: fixed.\n  - Test: \`tests/fix1.test.ts\`\n`,
+			);
+			expect(states(f.dir)).toEqual(["void", "accepted"]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a fix whose review was of another branch changes nothing",
+		() => {
+			expect(read(merged("feat/other").dir).s1).toMatchObject({
+				state: "accepted",
+				reason: null,
+			});
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a fix that names no readable review stays accepted and says it cannot be told",
+		() => {
+			expect(read(merged().dir).s1).toMatchObject({
+				state: "accepted",
+				reason: expect.stringMatching(
+					/^fix commit [0-9a-f]+ came after it was accepted, and its review \.odin\/artifacts\/reviews\/r\.md does not tell which feature it fixed$/,
+				),
+			});
 		},
 		TIMEOUT,
 	);

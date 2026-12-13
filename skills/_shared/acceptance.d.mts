@@ -46,7 +46,12 @@ export declare const acceptancesOf: (artifact: string) => {
 	readonly all: readonly AcceptanceRecord[];
 };
 export declare const governingContract: (artifact: string) =>
-	| { readonly hash: string; readonly problem?: undefined }
+	| {
+			readonly hash: string;
+			/** When the approval was recorded (ms); undefined with no sidecar. */
+			readonly at: number | undefined;
+			readonly problem?: undefined;
+	  }
 	| {
 			readonly problem: string;
 			readonly changes: readonly string[];

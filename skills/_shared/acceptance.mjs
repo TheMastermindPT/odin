@@ -33,9 +33,11 @@ import { basename, dirname, join, resolve } from "node:path";
 import {
 	approvalPlaceOf,
 	inspectApproval,
+	isProvenance,
 	latestOf,
 	nextRecordedAt,
 	provenanceFor,
+	sidecarTime,
 } from "./approval.mjs";
 import { git } from "./commit-marks.mjs";
 import { parseFrontmatter } from "./frontmatter.mjs";
@@ -64,8 +66,9 @@ const shapeProblem = (record) => {
 	if (branch !== null && typeof branch !== "string")
 		return "a build_branch that is no text";
 	const { provenance } = record;
-	if (provenance !== null && !isPlainObject(provenance)) return "no provenance";
-	return null;
+	return provenance === null || isProvenance(provenance)
+		? null
+		: "no valid provenance";
 };
 
 /** The record at `path` as `{ path, at, name, record }` (latestOf's shape, `name` its
@@ -123,8 +126,9 @@ export const acceptancesOf = (artifact) => {
 
 const APPROVED_NAME = /^approved-([0-9a-f]{64})\.md$/;
 
-/** The contract of `artifact` that holds now: `{ hash }`, the content_hash of its
-    governing approved copy, or `{ problem, changes }` when no approval holds (none yet,
+/** The contract of `artifact` that holds now: `{ hash, at }`, the content_hash of its
+    governing approved copy and when that approval was recorded (ms; undefined for a copy
+    with no sidecar, whose commit may be far later than its approval), or `{ problem, changes }` when no approval holds (none yet,
     or the file changed beyond the append-only rule). Throws when that cannot be told. */
 export const governingContract = (artifact) => {
 	const seen = inspectApproval(artifact);
@@ -139,7 +143,7 @@ export const governingContract = (artifact) => {
 	const hash = APPROVED_NAME.exec(basename(seen.copy))?.[1];
 	if (hash === undefined)
 		throw new Error(`approved copy without a content hash: ${seen.copy}`);
-	return { hash };
+	return { hash, at: sidecarTime(seen.copy) };
 };
 
 // ---- evidence of a build ----
@@ -330,7 +334,11 @@ export const recordAcceptance = (
 	const { worktree, commit } = candidateOf(artifact, rev, root);
 	const built = buildBranchOf(artifact, worktree, commit);
 	if (built.problem) return refused(built.problem);
-	const recordedAt = nextRecordedAt(recordsOf(artifact)).toISOString();
+	// Later than the approval too, so a clock step back never voids it at once.
+	const recordedAt = nextRecordedAt([
+		...recordsOf(artifact),
+		contract,
+	]).toISOString();
 	const { provenance, note } = originOf(artifact, root, options);
 	const record = {
 		commit,

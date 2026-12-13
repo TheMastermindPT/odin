@@ -3,8 +3,8 @@
 //   accepted  the latest record holds: it names the contract that governs now, its commit
 //             is in the history of the slice's build branch, and no deep-review fix commit
 //             that reaches the slice (acceptance-fixes.ts) came after it. Also a settled
-//             slice: its build branch is gone and no other build branch of the feature
-//             holds its commit, so a squash merge never takes an acceptance back;
+//             slice: its build branch is gone and neither another build branch of the
+//             feature nor HEAD holds its commit, so a squash merge never takes an acceptance back;
 //   void      the contract changed or was approved again, the build branch lives on
 //             without the commit (amended, rebased, reset), or such a fix commit came
 //             after it;
@@ -18,9 +18,9 @@
 // followed when it was renamed (acceptance-history.ts). While it lives it alone decides
 // whether the commit is still there; once it is gone, another build branch of the feature
 // may hold it. A fix may land on a later slice's branch, so fix commits are read on every
-// build branch of the feature that holds the commit. HEAD counts only for a feature that
-// names no build branch: whatever else is checked out is other work, and its commits say
-// nothing about this feature.
+// build branch of the feature that holds the commit. Only when none does is HEAD looked at
+// (a fast-forward merge with the branch deleted): other work lands there too, so only the
+// fix commits known to be this feature's count (acceptance-fixes.ts).
 
 import { join } from "node:path";
 import {
@@ -29,7 +29,7 @@ import {
 	governingContract,
 	hasPreflightLog,
 } from "../skills/_shared/acceptance.mjs";
-import { fixReader } from "./acceptance-fixes.ts";
+import { fixReader, type Held } from "./acceptance-fixes.ts";
 import { History, once } from "./acceptance-history.ts";
 import type { AbsPath, Rev } from "./packet-types.ts";
 import {
@@ -80,37 +80,36 @@ const contractProblem = (
 ): string | null => {
 	const contract = governingContract(abs);
 	if (contract.problem !== undefined) return contract.problem;
-	return contract.hash === record.contract_hash
+	// The same hash can be approved again: it leaves the frontmatter out.
+	const isSame =
+		contract.hash === record.contract_hash &&
+		(contract.at ?? 0) <= Date.parse(record.recorded_at);
+	return isSame
 		? null
 		: "its contract was approved again after it was accepted";
 };
 
 type Place =
-	/** In the history of the tips whose fix commits count. */
-	| { readonly held: readonly Rev[] }
-	| { readonly settled: string }
-	| { readonly lost: string };
+	/** In the history of the tips whose fix commits are read. */
+	Held | { readonly settled: string } | { readonly lost: string };
 
 /** Where a commit that no build branch of the feature holds stands. `names` are its
-    slice's, all gone; `isFeatureNamed` is false when the feature names none at all, and
-    only then does HEAD count. */
+    slice's, all gone; `isNamed` is false when the whole feature names none. */
 const unheldPlace = (
 	commit: Rev,
 	names: readonly string[],
-	isFeatureNamed: boolean,
+	isNamed: boolean,
 	history: History,
 ): Place => {
+	const head = history.head();
+	if (head !== undefined && history.holds(head, commit))
+		return { tips: [head], on: "head" };
 	const [name] = names;
 	if (name !== undefined)
 		return { settled: `settled: its build branch ${name} no longer exists` };
-	const elsewhere = "settled: built on no branch, and HEAD is elsewhere";
-	if (isFeatureNamed) return { settled: elsewhere };
-	const head = history.head();
-	if (head !== undefined && history.holds(head, commit))
-		return { held: [head] };
-	return history.branch === null
+	return history.branch === null && !isNamed
 		? { lost: "its commit is not in the history of HEAD" }
-		: { settled: elsewhere };
+		: { settled: "settled: built on no branch, and HEAD is elsewhere" };
 };
 
 /** Where the accepted commit of `judged` stands (see the header). `family` holds the tips
@@ -130,7 +129,7 @@ const placeOf = (
 		};
 	const held = family.filter((other) => history.holds(other, commit));
 	return held.length > 0
-		? { held }
+		? { tips: held, on: "build" }
 		: unheldPlace(commit, names, family.length > 0, history);
 };
 
@@ -156,21 +155,30 @@ const featureReader = (
 ) => {
 	const read = feature.slices.map((slice) => judgedOf(slice, home));
 	const judgedSlices = read.flatMap((r) => ("problem" in r ? [] : [r]));
-	const family = once(() => {
-		const live = judgedSlices.flatMap((judged) => [
-			...namesOf(judged),
-			history.liveOf(namesOf(judged), judged.record?.commit),
-		]);
-		return unique(
-			live.map((name) => (isText(name) ? history.tipOf(name) : undefined)),
-		).filter(isText);
-	});
+	const branches = once(() =>
+		unique(
+			judgedSlices
+				.flatMap((judged) => [
+					...namesOf(judged),
+					history.liveOf(namesOf(judged), judged.record?.commit),
+				])
+				.filter(isText),
+		),
+	);
+	const family = once(() =>
+		unique(
+			branches()
+				.map((name) => history.tipOf(name))
+				.filter(isText),
+		),
+	);
 	const fixesOn = fixReader({
 		history,
 		home,
 		feature: feature.slug,
 		files: feature.slices.map((s) => s.file),
-		accepted: unique(judgedSlices.flatMap((judged) => judged.commits)),
+		branches: () =>
+			branches().length > 0 ? branches() : [feature.branch].filter(isText),
 	});
 
 	const recorded = (judged: Judged, record: AcceptanceRecord): Acceptance => {
@@ -190,7 +198,7 @@ const featureReader = (
 		const place = placeOf(judged, commit, family(), history);
 		if ("lost" in place) return voided(place.lost);
 		if ("settled" in place) return accepted(place.settled);
-		const { reached, note } = fixesOn(judged.slice.file, commit, place.held);
+		const { reached, note } = fixesOn(judged.slice.file, commit, place);
 		return reached === undefined ? accepted(note ?? null) : voided(reached);
 	};
 
