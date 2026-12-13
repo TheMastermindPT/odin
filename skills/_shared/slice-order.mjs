@@ -5,7 +5,8 @@
 //   - its number is lower (MM < NN; MM <= NN in a deep-review fix round, `--slice fix<N>`,
 //     so the owning slice's own tests are kept);
 //   - the developer accepted it (acceptance.mjs) at a commit that is --base or an ancestor
-//     of it: a slice inserted later, with a lower number, is built on top of it.
+//     of it: a slice inserted later, with a lower number, is built on top of it. Any of
+//     its records counts: accepted again after a fix, it still came first.
 // Either is enough on purpose: a rebase or a squash loses the accepted commit, and the
 // fast lane records no acceptance before the combined one, but the number still counts.
 // Except in a fix round, a slice never comes before itself.
@@ -16,21 +17,18 @@
 // approval that cannot be told (`unknown`), a tampered copy, or a broken acceptance
 // record of any slice of the feature throws: the preflight is broken.
 //
-// Two cases own nothing and say so in a diagnostic, never in silence:
+// Three cases own nothing and say so in a diagnostic, never in silence:
 //   - a lower slice that shows no sign of being built: no acceptance record, no line in
 //     its TDD Evidence, no preflight log;
-//   - a higher slice accepted at a commit --base does not hold.
+//   - a higher slice accepted only at commits --base does not hold;
+//   - a higher slice that shows such a sign but has no acceptance record.
 // Any file that is no slice is a flat brief: one diagnostic, nothing owned.
 //
 // Importable: earlierSlices, evidenceSection, SLICE_NAME.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
-import {
-	hasPreflightLog,
-	isAncestor,
-	latestAcceptance,
-} from "./acceptance.mjs";
+import { acceptancesOf, hasPreflightLog, isAncestor } from "./acceptance.mjs";
 import { inspectApproval } from "./approval.mjs";
 
 export const SLICE_NAME = /^(\d+)-(.*)\.md$/;
@@ -59,8 +57,8 @@ const OWNERSHIP = {
 	reopens: ({ shown }) => ({
 		diagnostic: `earlier slice ${shown} skipped (reopens)`,
 	}),
-	none: ({ shown, record }) =>
-		record === null
+	none: ({ shown, commits }) =>
+		commits.length === 0
 			? {}
 			: {
 					diagnostic: `earlier slice ${shown} skipped (accepted, but its contract has no approval)`,
@@ -79,7 +77,7 @@ const ownership = (s) => {
 /** The slice `s` with a lower number: an owner unless nothing shows it was built. */
 const byNumber = (s, artifact) => {
 	const judged = ownership(s);
-	const isAccepted = s.record !== null;
+	const isAccepted = s.commits.length > 0;
 	if (!judged.owner || isAccepted) return judged;
 	if (s.path === artifact || showsBuild(s.path)) return judged;
 	return {
@@ -87,17 +85,25 @@ const byNumber = (s, artifact) => {
 	};
 };
 
-/** The slice `s` with no lower number: an owner when --base holds its accepted commit. */
+/** The slice `s` with no lower number: an owner when --base holds a commit it was accepted
+    at. */
 const byAcceptance = (s, root, base) => {
-	if (s.record === null) return {};
-	if (isAncestor(root, s.record.commit, base)) return ownership(s);
+	const [latest] = s.commits;
+	if (latest === undefined)
+		return showsBuild(s.path)
+			? {
+					diagnostic: `slice ${s.shown} is built but not accepted yet: its tests are not guarded`,
+				}
+			: {};
+	if (s.commits.some((commit) => isAncestor(root, commit, base)))
+		return ownership(s);
 	return {
-		diagnostic: `slice ${s.shown} was accepted at ${s.record.commit.slice(0, 7)}, which is not in the history of --base: its tests are not guarded`,
+		diagnostic: `slice ${s.shown} was accepted at ${latest.slice(0, 7)}, which is not in the history of --base: its tests are not guarded`,
 	};
 };
 
-/** The slice files of `dir` by number, each with its acceptance record (null for none);
-    throws when one is broken. */
+/** The slice files of `dir` by number, each with the commits it was accepted at, the
+    latest first; throws when a record is broken. */
 const slicesIn = (dir, root) =>
 	readdirSync(dir)
 		.map((name) => ({ path: join(dir, name), m: SLICE_NAME.exec(name) }))
@@ -105,8 +111,8 @@ const slicesIn = (dir, root) =>
 		.map(({ path, m }) => {
 			const shown = relative(root, path).replaceAll("\\", "/");
 			try {
-				const record = latestAcceptance(path);
-				return { path, shown, number: Number(m[1]), record };
+				const commits = acceptancesOf(path).all.map((r) => r.commit);
+				return { path, shown, number: Number(m[1]), commits };
 			} catch (error) {
 				throw new Error(`slice ${shown}: ${error.message}`);
 			}

@@ -4,7 +4,13 @@
 // rebase, a squash merge with the branch deleted, deep-review fix commits, a reopened
 // contract, linked worktrees, the fast lane's combined acceptance.
 
-import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	cpSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
@@ -449,6 +455,199 @@ describe("broken: the record cannot be told", () => {
 			}
 			rmSync(join(folder, "accepted-z.json"));
 			expect(states(dir)).toEqual(["accepted", "accepted"]);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("another feature's work on top", () => {
+	/** alpha built and accepted on feat/x, then feature beta on feat/beta from it. */
+	const stacked = () => {
+		const f = accepted();
+		git(f.dir, "switch", "-q", "-c", "feat/beta");
+		return f;
+	};
+	const both = (dir) => expect(states(dir)).toEqual(["accepted", "accepted"]);
+
+	it.each([
+		["a file of a slice", "src/a.ts", REVIEW],
+		["no file of a slice", "src/beta.ts", REVIEW],
+		["a malformed Review trailer", "src/a.ts", "Review: later"],
+	])(
+		"its fix commit with %s changes nothing, before or after a fast-forward merge",
+		(_name, path, trailer) => {
+			const { dir, commit } = stacked();
+			commit(path, "beta\n", "fix of beta", trailer);
+			both(dir);
+			git(dir, "switch", "-q", "main");
+			git(dir, "merge", "-q", "--ff-only", "feat/beta");
+			both(dir);
+			git(dir, "branch", "-q", "-D", BUILD);
+			both(dir);
+			git(dir, "switch", "-q", "feat/beta");
+			both(dir);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a slice with no known build branch is not judged by a branch of another feature",
+		() => {
+			const { dir, s2, commit } = accepted();
+			const folder = join(dir, evidence("02-s2"));
+			const [name] = readdirSync(folder).filter((n) => /^accepted-/.test(n));
+			const record = JSON.parse(readFileSync(join(folder, name), "utf-8"));
+			writeFileSync(
+				join(folder, name),
+				JSON.stringify({ ...record, build_branch: null }),
+			);
+			const text = readFileSync(s2, "utf-8");
+			writeFileSync(s2, text.replace(`build_branch: ${BUILD}\n`, ""));
+			git(dir, "switch", "-q", "-c", "feat/beta");
+			commit("src/b.ts", "beta\n", "fix of beta", REVIEW);
+			both(dir);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("a build branch that is no longer there by that name", () => {
+	it(
+		"a renamed branch is followed: an amend and a fix commit still void",
+		() => {
+			const f = accepted();
+			git(f.dir, "branch", "-m", BUILD, "feat/renamed");
+			expect(states(f.dir)).toEqual(["accepted", "accepted"]);
+			f.fix("src/a.ts", "2\n");
+			expect(states(f.dir)).toEqual(["void", "accepted"]);
+			git(f.dir, "reset", "-q", "--hard", f.c1);
+			const { s1, s2 } = read(f.dir);
+			expect(s1.state).toBe("accepted");
+			expect(s2.reason).toBe(
+				"its commit is no longer in the history of feat/renamed (amended, rebased or reset)",
+			);
+			// The same from another worktree's branch.
+			git(f.dir, "switch", "-q", "main");
+			expect(states(f.dir)).toEqual(["accepted", "void"]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a wrong name with no other trace is followed to the branch the commit was made on",
+		() => {
+			const f = accepted();
+			const folder = join(f.dir, evidence("02-s2"));
+			const [name] = readdirSync(folder).filter((n) => /^accepted-/.test(n));
+			const record = JSON.parse(readFileSync(join(folder, name), "utf-8"));
+			writeFileSync(
+				join(folder, name),
+				JSON.stringify({ ...record, build_branch: "feat/typo" }),
+			);
+			const text = readFileSync(f.s2, "utf-8");
+			writeFileSync(f.s2, text.replace(BUILD, "feat/typo"));
+			expect(states(f.dir)).toEqual(["accepted", "accepted"]);
+			git(f.dir, "commit", "-q", "--amend", "-m", "s2 again");
+			expect(states(f.dir)).toEqual(["accepted", "void"]);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("a slice's own branch decides first", () => {
+	it(
+		"slice 2 on its own worktree branch, then slice 1 amended on its branch: void",
+		() => {
+			const f = feature();
+			const c1 = f.commit("src/a.ts", "1\n", "s1");
+			recordAcceptance(f.s1, c1, f.dir);
+			const worktree = `${f.root}/wt`;
+			git(f.dir, "worktree", "add", "-q", "-b", "feat/y", worktree);
+			const text = readFileSync(f.s2, "utf-8");
+			writeFileSync(f.s2, text.replace(BUILD, "feat/y"));
+			put(worktree, "src/b.ts", "1\n");
+			git(worktree, "add", "-A");
+			git(worktree, "commit", "-q", "-m", "s2");
+			recordAcceptance(f.s2, "HEAD", worktree);
+			for (const dir of [f.dir, worktree])
+				expect(states(dir)).toEqual(["accepted", "accepted"]);
+			git(f.dir, "commit", "-q", "--amend", "-m", "s1 again");
+			for (const dir of [f.dir, worktree])
+				expect(states(dir)).toEqual(["void", "accepted"]);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("a write-set that cannot be trusted", () => {
+	/** s1's file rewritten by `change`, approved and accepted, then a fix commit. */
+	const fixedAfter = (change) => {
+		const f = feature();
+		writeFileSync(f.s1, change(readFileSync(f.s1, "utf-8")));
+		recordApproval(f.s1, ["s1"], f.dir);
+		const c1 = f.commit("src/a.ts", "1\n", "s1");
+		recordAcceptance(f.s1, c1, f.dir);
+		expect(states(f.dir)[0]).toBe("accepted");
+		const sha = f.fix("src/b.ts", "2\n");
+		return {
+			...read(f.dir),
+			short: git(f.dir, "rev-parse", "--short", sha),
+		};
+	};
+
+	it(
+		"one that lists no file counts as reached, and says why",
+		() => {
+			const { s1, short } = fixedAfter((text) =>
+				text.replace("- `src/a.ts`", "- the module A"),
+			);
+			expect(s1).toMatchObject({
+				state: "void",
+				reason: `fix commit ${short} came after it was accepted and may have changed it: its write-set lists no file`,
+			});
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"one with a name not read as a file stays accepted, and says what was left out",
+		() => {
+			const { s1, short } = fixedAfter((text) =>
+				text.replace("- `src/a.ts`", "- `src/a.ts`\n- `the parser`"),
+			);
+			expect(s1.state).toBe("accepted");
+			expect(s1.reason).toBe(
+				`fix commit ${short} touched no file of its write-set; not read as a file: \`the parser\` (put each file on its own list item)`,
+			);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("a history cut short", () => {
+	it(
+		"a commit a shallow clone does not have is broken, never void",
+		() => {
+			const f = accepted();
+			f.commit("src/c.ts", "1\n", "more");
+			const clone = `${f.root}/clone`;
+			git(
+				f.root,
+				"clone",
+				"-q",
+				"--depth",
+				"1",
+				"-b",
+				BUILD,
+				`file://${f.dir}`,
+				clone,
+			);
+			cpSync(join(f.dir, ".odin"), join(clone, ".odin"), { recursive: true });
+			const { s1 } = read(clone);
+			expect(s1.state).toBe("broken");
+			expect(s1.reason).toBe(
+				`commit ${f.c1.slice(0, 7)} is not here and the history is shallow: run git fetch --unshallow`,
+			);
 		},
 		TIMEOUT,
 	);

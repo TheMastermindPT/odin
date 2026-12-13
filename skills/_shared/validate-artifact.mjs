@@ -288,8 +288,12 @@ const listApproved = (dir) =>
 
 /** The folder at the same place in the main worktree when `dir` sits in a linked one:
     .odin/evidence is gitignored, so approved copies live only in the main checkout.
-    `dir` itself in the main worktree; null outside a git repository. */
+    `dir` itself in the main worktree; null outside a git repository. Kept per folder for
+    the run once known: `odin status` asks it several times for every slice. */
+const twins = new Map();
 function mainWorktreeTwin(dir) {
+	const known = twins.get(dir);
+	if (known !== undefined) return known;
 	const git = (args) => spawnSync("git", args, { cwd: dir, encoding: "utf-8" });
 	const top = git(["rev-parse", "--show-toplevel"]);
 	const common = git([
@@ -298,7 +302,12 @@ function mainWorktreeTwin(dir) {
 		"--git-common-dir",
 	]);
 	if (top.status !== 0 || common.status !== 0) return null;
-	return join(dirname(common.stdout.trim()), relative(top.stdout.trim(), dir));
+	const twin = join(
+		dirname(common.stdout.trim()),
+		relative(top.stdout.trim(), dir),
+	);
+	twins.set(dir, twin);
+	return twin;
 }
 
 /** The Test Contract sections of `text`, or the error that hides them: an unterminated

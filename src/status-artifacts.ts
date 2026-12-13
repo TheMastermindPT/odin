@@ -87,7 +87,8 @@ export type Acceptance =
 	| {
 			readonly state: "accepted";
 			readonly commit: string;
-			/** Null unless the slice is settled (its build branch is gone). */
+			/** Null unless the slice is settled (its build branch is gone) or a fix commit
+			    came after it and its write-set names what could not be read as a file. */
 			readonly reason: string | null;
 	  }
 	| {

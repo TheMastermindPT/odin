@@ -17,7 +17,7 @@ import {
 import { basename, dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-	latestAcceptance,
+	acceptancesOf,
 	recordAcceptance,
 } from "../skills/_shared/acceptance.mjs";
 import { recordApproval } from "../skills/_shared/approval.mjs";
@@ -147,7 +147,7 @@ describe("odin accept: recording", () => {
 			expect(Date.parse(second.recorded_at)).toBeGreaterThan(
 				Date.parse(first.recorded_at),
 			);
-			expect(latestAcceptance(slice).recorded_at).toBe(second.recorded_at);
+			expect(acceptancesOf(slice).latest.recorded_at).toBe(second.recorded_at);
 		},
 		TIMEOUT,
 	);
@@ -190,7 +190,94 @@ describe("odin accept: recording", () => {
 	);
 });
 
+/** The number of the line `text` of `file`. */
+const lineOf = (file, text) =>
+	readFileSync(file, "utf-8").split("\n").indexOf(text) + 1;
+
+describe("odin accept: from written evidence", () => {
+	it(
+		"never claims a human answer, even a fresh one, and names where it is written",
+		() => {
+			const { dir, slice, commit } = built();
+			answer(dir);
+			const where = `${slice}:${lineOf(slice, "## Developer Context") + 2}`;
+			const { exitCode, envelope } = accept(
+				dir,
+				slice,
+				"--commit",
+				commit,
+				"--evidence",
+				where,
+			);
+			expect(exitCode).toBe(0);
+			expect(envelope.data.provenance).toBeNull();
+			expect(envelope.data.provenance_note).toBe(
+				`no human answer claimed: the developer's acceptance is written at ${where}`,
+			);
+			expect(acceptancesOf(slice).latest.provenance).toBeNull();
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		["no line number", (slice) => slice],
+		["a line past its end", (slice) => `${slice}:9999`],
+		["a blank line", (slice) => `${slice}:${lineOf(slice, "# Slice s1") - 1}`],
+		["a missing file", (slice) => `${slice}.gone:1`],
+	])(
+		"a place with %s is broken, nothing written",
+		(_name, place) => {
+			const { dir, slice, commit } = built();
+			const { exitCode, envelope } = accept(
+				dir,
+				slice,
+				"--commit",
+				commit,
+				"--evidence",
+				place(slice),
+			);
+			expect(exitCode).toBe(2);
+			expect(envelope.summary).toMatch(
+				/^--evidence .* is not <path:line> of a written line$/,
+			);
+			expect(recordsIn(dir)).toEqual([]);
+		},
+		TIMEOUT,
+	);
+});
+
 describe("odin accept: refused, nothing written", () => {
+	it.each([
+		["feat/typo", "is not a local branch"],
+		["origin/main", "is not a local branch"],
+		["feat/other", "does not hold the commit"],
+	])(
+		"a slice whose build_branch is %s",
+		(name, why) => {
+			const { dir, slice, commit } = built();
+			git(dir, "branch", "feat/other", "HEAD~1");
+			git(dir, "update-ref", "refs/remotes/origin/main", commit);
+			const text = readFileSync(slice, "utf-8");
+			const naming = (branch) =>
+				writeFileSync(
+					slice,
+					text.replace("status:", `build_branch: ${branch}\nstatus:`),
+				);
+			naming(name);
+			const { exitCode, envelope } = accept(dir, slice, "--commit", commit);
+			expect(exitCode).toBe(1);
+			expect(envelope.data).toMatchObject({
+				decision: "refused",
+				reason: `its build_branch ${name} ${why}${why.startsWith("does") ? ` ${commit.slice(0, 7)}` : ""}`,
+				changes: [],
+			});
+			expect(recordsIn(dir)).toEqual([]);
+			naming("main");
+			expect(accept(dir, slice, "--commit", commit).exitCode).toBe(0);
+		},
+		TIMEOUT,
+	);
+
 	it(
 		"a slice never approved, and one changed beyond its approval",
 		() => {
@@ -265,24 +352,24 @@ describe("reading acceptance records", () => {
 		"no record is null; a malformed, unreadable or tied one throws",
 		() => {
 			const { dir, slice, commit } = built();
-			expect(latestAcceptance(slice)).toBeNull();
+			expect(acceptancesOf(slice).latest).toBeNull();
 			const { path, record } = recordAcceptance(slice, commit, dir);
 			const beside = (name, text) =>
 				writeFileSync(join(dirname(path), name), text);
-			expect(latestAcceptance(slice)).toEqual(record);
+			expect(acceptancesOf(slice).latest).toEqual(record);
 
 			// The same record under another name is one answer, not a tie.
 			beside("accepted-copy.json", JSON.stringify(record));
-			expect(latestAcceptance(slice)).toEqual(record);
+			expect(acceptancesOf(slice).latest).toEqual(record);
 
 			const other = { ...record, contract_hash: "0".repeat(64) };
 			beside("accepted-copy.json", JSON.stringify(other));
-			expect(() => latestAcceptance(slice)).toThrow(
+			expect(() => acceptancesOf(slice).latest).toThrow(
 				/^cannot tell which acceptance record is the latest: /,
 			);
 			// Accepting again settles a tie.
 			recordAcceptance(slice, commit, dir);
-			expect(latestAcceptance(slice)).toMatchObject({ commit });
+			expect(acceptancesOf(slice).latest).toMatchObject({ commit });
 
 			for (const bad of [
 				null,
@@ -293,13 +380,13 @@ describe("reading acceptance records", () => {
 				{ ...record, build_branch: 1 },
 			]) {
 				beside("accepted-bad.json", JSON.stringify(bad));
-				expect(() => latestAcceptance(slice)).toThrow(
+				expect(() => acceptancesOf(slice).latest).toThrow(
 					/^malformed acceptance record: /,
 				);
 			}
 			mkdirSync(join(dirname(path), "accepted-dir.json"));
 			beside("accepted-bad.json", JSON.stringify(record));
-			expect(() => latestAcceptance(slice)).toThrow(
+			expect(() => acceptancesOf(slice).latest).toThrow(
 				/^unreadable acceptance record: /,
 			);
 		},

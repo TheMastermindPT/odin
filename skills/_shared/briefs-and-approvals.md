@@ -76,10 +76,22 @@ copies: the full commit, the contract's `content_hash`, the branch that held the
 commit, `recorded_at` and the same human-answer provenance as `odin approve record`
 (never run it on another session's behalf). Records are history and never
 overwritten; the latest one governs. Exit 0 (`recorded`) is the only success: exit 1
-(`refused`) means no approval of the contract holds, exit 2 is a broken call. It takes
-a feature's slice files only; a flat brief keeps its acceptance in
-`## Developer Context`. In the fast lane slices still chain without a stop: run it once
-per covered slice at the combined checkpoint, each with the accepted combined commit.
+(`refused`) means no approval of the contract holds, or `build_branch` is no local
+branch that holds the commit; exit 2 is a broken call. In the fast lane slices still
+chain without a stop: run it once per covered slice at the combined checkpoint, each
+with the accepted combined commit.
+
+It takes a feature's slice files and commits only. A flat brief, and a candidate kept as
+a frozen snapshot, have no record: write the acceptance (who, when, which candidate and
+contract) in `## Developer Context` and do not run `odin accept`.
+
+A slice accepted before these records existed has only that written evidence. When it
+shows that the developer accepted this exact commit under the contract that governs now,
+add the record without asking again:
+`odin accept <slice-file> --commit <accepted commit> --evidence <path:line>`, the line
+being the one that shows it. The record then claims no human answer (`provenance` is
+null and its note names the line). When the evidence is missing, or names another commit
+or contract, ask the developer.
 
 The slice frontmatter's `build_branch` names the branch the slice is built on. It is
 bookkeeping like `status`: adding or changing it keeps the approval.
@@ -88,16 +100,19 @@ bookkeeping like `status`: adding or changing it keeps the approval.
 and changes nothing:
 
 - `accepted`: the latest record names the contract that governs now, and its commit is
-  in the history of `HEAD` or of a branch the feature was built on. Committing the
-  next slice on top keeps it. Once the build branch is gone and `HEAD` is elsewhere
-  the slice is settled and stays `accepted`, so a squash merge never voids it.
+  in the history of the slice's build branch. Committing the next slice on top keeps
+  it. The slice's own branch decides first; only once it is gone does another build
+  branch of the feature count (a renamed branch is followed). When none holds the
+  commit the slice is settled and stays `accepted`, so a squash merge never voids it.
+  What else is checked out never counts: another feature's commits change nothing here.
 - `awaiting`: no record yet, but the slice's `build_branch` exists and a preflight log
   shows a built candidate.
 - `void`: the contract was reopened or approved again; or the commit left the history
   of its live build branch (amended, rebased, reset); or a later deep-review fix commit
-  (`Review:` trailer) changed a path in the slice's write-set. A fix commit that
-  touches no slice's write-set voids the slice that owns its `fix<N>` contract. Other
-  slices stay accepted. Verify the new revision, ask the developer to accept it, then
+  (`Review:` trailer) on a build branch of the feature changed a path in the slice's
+  write-set, or came after a slice whose write-set lists no file or cannot be read. A
+  fix commit that touches no slice's write-set voids the slice that owns its `fix<N>`
+  contract. Other slices stay accepted. Verify the new revision, ask the developer to accept it, then
   run `odin accept` again.
 - `broken`: a record cannot be read, is malformed or ties with another. It is never
   read as another state; `data.next` is `reconcile`.

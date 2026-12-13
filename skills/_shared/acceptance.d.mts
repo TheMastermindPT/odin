@@ -32,14 +32,19 @@ export declare const recordAcceptance: (
 	artifact: string,
 	rev: string,
 	root?: string,
-	clock?: { readonly now?: number; readonly windowMs?: number },
+	options?: {
+		/** `<path:line>` where the acceptance is written; then no human answer is claimed. */
+		readonly evidence?: string | undefined;
+		readonly now?: number;
+		readonly windowMs?: number;
+	},
 ) => AcceptanceResult;
-export declare const acceptanceRecords: (
-	artifact: string,
-) => readonly AcceptanceRecord[];
-export declare const latestAcceptance: (
-	artifact: string,
-) => AcceptanceRecord | null;
+export declare const acceptancesOf: (artifact: string) => {
+	/** The governing record, or null when there is none. */
+	readonly latest: AcceptanceRecord | null;
+	/** Every record, the latest first. */
+	readonly all: readonly AcceptanceRecord[];
+};
 export declare const governingContract: (artifact: string) =>
 	| { readonly hash: string; readonly problem?: undefined }
 	| {

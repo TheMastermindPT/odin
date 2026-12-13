@@ -48,8 +48,29 @@ describe("the acceptance prose", () => {
 
 	it("validate lets a normal slice advance only when it shows accepted", () => {
 		expect(read("skills/validate/SKILL.md")).toContain(
-			"`odin status` must show it `accepted`, and `awaiting`, `void`, `broken` or no acceptance state all block",
+			"for a feature slice with a committed candidate, `odin status` must show it `accepted`, and `awaiting`, `void`, `broken` or no acceptance state all block",
 		);
+	});
+
+	it.each(["implement", "validate"])(
+		"%s keeps a flat brief and a snapshot out of the record",
+		(skill) => {
+			expect(read(`skills/${skill}/SKILL.md`)).toMatch(
+				/flat brief or a frozen snapshot[^.]*`## Developer Context`[^.]*`odin accept` is not run/,
+			);
+		},
+	);
+
+	it("an acceptance from before the records is added from written evidence, or asked for", () => {
+		expect(read("skills/validate/SKILL.md")).toContain(
+			"run `odin accept <slice-file> --commit <accepted commit> --evidence <path:line>` without asking again; with no such evidence, ask.",
+		);
+		expect(
+			section(
+				read("skills/_shared/briefs-and-approvals.md"),
+				"Slice Candidate Acceptance",
+			),
+		).toContain("The record then claims no human answer");
 	});
 
 	it("the preflight text states the union rule for earlier slices", () => {
@@ -59,7 +80,7 @@ describe("the acceptance prose", () => {
 				"Slice Preflight",
 			),
 		).toContain(
-			"a slice is earlier when its file number is lower or when\nits accepted commit (`odin accept`) is `--base` or an ancestor of it",
+			"a slice is earlier when its file number is lower or when\na commit it was accepted at (`odin accept`) is `--base` or an ancestor of it",
 		);
 	});
 });

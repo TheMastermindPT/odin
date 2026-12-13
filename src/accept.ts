@@ -3,7 +3,10 @@
 // `data.decision` is recorded (exit 0, with the new `record` file, the full `commit`,
 // the `contract_hash` it was accepted under and the `provenance` the record keeps, or
 // null with `provenance_note` saying why) or refused (exit 1, nothing written: no
-// approval of the slice's contract holds, with the `changes` since the approved copy). A
+// approval of the slice's contract holds, with the `changes` since the approved copy, or
+// its `build_branch` is no local branch that holds the commit). `--evidence <path:line>`
+// is for an acceptance given before records existed: it names the written line that shows
+// it, and the record then claims no human answer. A
 // broken call (a file that is no feature slice, a commit git cannot resolve, an earlier
 // record that cannot be read) is exit 2.
 
@@ -21,7 +24,8 @@ import {
 	UsageError,
 } from "./contract.ts";
 
-const USAGE = "odin accept <slice-file> --commit <sha>";
+const USAGE =
+	"odin accept <slice-file> --commit <sha> [--evidence <path:line>]";
 
 const str = schema.string;
 
@@ -90,6 +94,7 @@ export const acceptCommand: Command = {
 	run: (args, { cwd }) => {
 		const { values, positionals } = parseCall(args, {
 			commit: { type: "string" },
+			evidence: { type: "string" },
 		});
 		requirePositionals(positionals, 1, "<slice-file>");
 		const [file = ""] = positionals;
@@ -97,7 +102,9 @@ export const acceptCommand: Command = {
 		const sliceFile = approvalFile(file, cwd);
 		return resultFor(
 			sliceFile,
-			recordAcceptance(sliceFile, values.commit, cwd),
+			recordAcceptance(sliceFile, values.commit, cwd, {
+				evidence: values.evidence,
+			}),
 		);
 	},
 };

@@ -204,6 +204,29 @@ describe("an accepted slice with a higher number", () => {
 	);
 
 	it(
+		"is still earlier after it is accepted again at a later commit",
+		() => {
+			const { f, one } = inserted();
+			f.accept(2, f.commit({ "src/s2.js": "fixed\n" }, "s2 fixed"));
+			expect(f.preflight(1, one).findings).toEqual([touched(2)]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"built but not accepted, its tests are said not to be guarded",
+		() => {
+			const f = feature();
+			for (const n of [1, 2, 3]) f.approve(n);
+			f.build(2);
+			expect(about(f.preflight(1, f.build(1)).diagnostics)).toEqual([
+				`slice ${SLICES}/02-s2.md is built but not accepted yet: its tests are not guarded`,
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"a contract reopened since is told, never read as approved",
 		() => {
 			const { f, one } = inserted();

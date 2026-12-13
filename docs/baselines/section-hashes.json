@@ -3,7 +3,7 @@
 		"(preamble)": "5340ef35c5dff55f5b38b566abc71795fc34f9232999e4d195658390dc01a9bb",
 		"Feature Folder And Flat Brief Layout": "3635b738327d54190695e14e658f70476d9e4c15635f32e354c0ba2ad9141a26",
 		"Contract Identity And Approvals": "d627a2b79330c09e37c76ebb03de29b2d544eebcb43666b483c7939925256a4d",
-		"Slice Candidate Acceptance": "a5154a409a0c5d00a62bd6057777ecaec10ddcafcecca6ef8d566ac8c1899428"
+		"Slice Candidate Acceptance": "ddccdd33c196b5764c79ed9dcd2d678a31b5bfb0f36f6fdc1181ffd7f9a464db"
 	},
 	"skills/_shared/candidate-workflow.md": {
 		"(preamble)": "9a38d4c47b8d1759e8ce221d41d01945e9ab4d98c643de215fce7c42ff22cfc0",
@@ -27,11 +27,11 @@
 		"Runner Detection And Config": "1b7552f18581223b66cc3318a91e3e2c5e3d1f4da190e822dcbdbe5b74bc008a",
 		"Diagnostics, Status, And Decisions": "ea4dd9349ce32e56bd4f21c2ae659cab11c131413d8ed268e668f29c277a281f",
 		"odin Problems": "bfe2ee045c8041e6e27bd091400c8c730b5a9e78faa5f6748b689952383ae67a",
-		"Slice Acceptance": "0f28238ba2e05814f54885e2884813bedda54f4a4079f1ee7a692ee3626456d0"
+		"Slice Acceptance": "c9d70d34235a51f3a463f02a48b6a663206c93a4d5c61d6296dcdd4a74ec9bea"
 	},
 	"skills/_shared/review-and-integration.md": {
 		"(preamble)": "874ef73e84c6692ab5dfdbc5f126930915159956961d0e7a368b301f5b142974",
-		"Slice Preflight": "93bf16125da69de68293d7d76e88aaa65549f34678bbbd07c54321b4c1895eee",
+		"Slice Preflight": "1674575821f9f4e21c58c38e953e5c83c4da8853b0ec16b45d857c441549cb27",
 		"Candidate Identity": "56de2445eeb6bc34b9cefd00020c7c10559ffed1b340a64143c5076aa552eb37",
 		"Integration": "69ca30871759c046eb6c2a1d509e2d45aaca49d041d72365f9265dafda02c3ba"
 	},

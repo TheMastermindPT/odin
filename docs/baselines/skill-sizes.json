@@ -78,10 +78,10 @@
 	},
 	{
 		"skill": "implement",
-		"skill_md_bytes": 16953,
+		"skill_md_bytes": 17068,
 		"references_bytes": 0,
-		"total_bytes": 16953,
-		"est_tokens": 4239
+		"total_bytes": 17068,
+		"est_tokens": 4267
 	},
 	{
 		"skill": "init",
@@ -134,10 +134,10 @@
 	},
 	{
 		"skill": "validate",
-		"skill_md_bytes": 18540,
+		"skill_md_bytes": 18992,
 		"references_bytes": 4724,
-		"total_bytes": 23264,
-		"est_tokens": 5816
+		"total_bytes": 23716,
+		"est_tokens": 5929
 	},
 	{
 		"skill": "wayfinder",
