@@ -186,6 +186,18 @@ describe("locateTest: JSX in a test body leaves every test at its exact lines", 
 			"type F = <T>(x: T, y: { a: T }) => T; f('x');",
 		],
 		[
+			"a nested generic in a function type",
+			"type F = <T>(x: A<B<T>>) => T; f('x');",
+		],
+		[
+			"a generic call signature",
+			"interface F { a: 1; <T>(x: A<T>): T }; f('x');",
+		],
+		[
+			"a generic method named as a keyword",
+			"class F { delete<T>(x: T) {} }; f('x');",
+		],
+		[
 			"type arguments on a tag",
 			"render(<A<B<'x'>, { c: () => D }> e={1}>'</A>);",
 		],

@@ -37,13 +37,14 @@ const IN_TAG = sticky(
 );
 
 // What only a type parameter list can be, the rule TypeScript applies in a `.tsx` file:
-// `<T,`, `<T =` or `<T extends X`. A bare `<T>(…) =>` is a function type: read as JSX, its
-// arrow would be a raw `>` in text.
+// `<T,`, `<T =` or `<T extends X`. A bare `<T>(` is a generic signature when an arrow or
+// the `}` of its type or class comes before any slash or quote: with no slash no tag has
+// closed, so in JSX that `>` or `}` would stand raw in text.
 const TYPE_PARAMETERS = sticky(
 	String.raw`<\s*(?:const\s+)?${IDENT}\s*(?:[,=]|extends\s+(?![=>/]))`,
 );
-const FUNCTION_TYPE = sticky(
-	String.raw`<\s*${IDENT}\s*>\s*\((?:[^<>{}'"\x60/]|\{[^<>{}'"\x60/]*\})*\)\s*=>`,
+const GENERIC_SIGNATURE = sticky(
+	String.raw`<\s*${IDENT}\s*>\s*\((?:[^{}'"\x60/]|\{[^{}'"\x60/]*\})*(?:\)\s*=>|\})`,
 );
 
 /** The match of the sticky `pattern` at `i`, or null. */
@@ -80,7 +81,7 @@ export const opensElement = (scan, source, i) =>
 	matchAt(OPENING, source, i) !== null &&
 	expectsValue(scan, source) &&
 	matchAt(TYPE_PARAMETERS, source, i) === null &&
-	matchAt(FUNCTION_TYPE, source, i) === null;
+	matchAt(GENERIC_SIGNATURE, source, i) === null;
 
 /** Open the element at `i`; `mode` is the one to go back to once it is closed. */
 export const openElement = (scan, source, i, mode) => {
