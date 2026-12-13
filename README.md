@@ -4,6 +4,8 @@
 
 **Odin is a free plugin for Claude Code. It gives your agent a way of working: ask first, build in small pieces, prove each one, then get it reviewed.**
 
+See how it works at **[useodin.pages.dev](https://useodin.pages.dev)**.
+
 ```text
 /plugin marketplace add TheMastermindPT/odin
 /plugin install odin@odin
