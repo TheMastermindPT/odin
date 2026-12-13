@@ -2,12 +2,8 @@
 // this slice's diff alter a test an earlier approved slice of the same feature proved
 // itself with?
 //
-// Owners: for the slice file `slices/NN-*.md`, every `slices/MM-*.md` beside it with
-// MM < NN as numbers (MM <= NN in a deep-review fix round, `--slice fix<N>`, so the
-// owning slice's own tests are kept), whose approval (approval.mjs inspectApproval)
-// `matches` or is `append-only`. `none` owns nothing; `reopens` is a diagnostic; an
-// approval that cannot be told (`unknown`) or a tampered copy is a broken call. Any other
-// file is a flat brief: one diagnostic, nothing owned.
+// Owners: the earlier slice files slice-order.mjs finds: a lower number, or accepted at a
+// commit --base holds.
 //
 // What an owner tracks, read at the base: each Test line's tests; for a behavior with no
 // Test line, the titles starting with its ID in the test files its slice file names (only
@@ -34,12 +30,12 @@
 // the preflight's refactor pins reuse).
 
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { basename, dirname, join, posix, relative, resolve } from "node:path";
-import { inspectApproval } from "./approval.mjs";
+import { readFileSync, statSync } from "node:fs";
+import { basename, posix, resolve } from "node:path";
 import { parseFences } from "./fences.mjs";
 import { runnerFor } from "./runners.mjs";
 import { shellLine } from "./shell-word.mjs";
+import { earlierSlices, evidenceSection, SLICE_NAME } from "./slice-order.mjs";
 import { isTest } from "./source-vocab.mjs";
 import { contractSections, parseTestContract } from "./test-contract.mjs";
 import { locateTest } from "./test-ranges.mjs";
@@ -50,9 +46,6 @@ import {
 	titlesStartingWith,
 } from "./test-titles.mjs";
 
-const SLICE_NAME = /^(\d+)-(.*)\.md$/;
-const FIX_ROUND = /^fix\d+$/;
-
 const git = (root, args) => {
 	const res = spawnSync("git", args, { cwd: root, encoding: "utf-8" });
 	if (res.status !== 0)
@@ -60,46 +53,6 @@ const git = (root, args) => {
 			`git ${args[0]} failed: ${res.stderr.trim().split("\n")[0]}`,
 		);
 	return res.stdout;
-};
-
-// ---- owners ----
-
-const OWNING = new Set(["matches", "append-only"]);
-
-/** Whether the earlier slice file at `path` owns proofs: `{ owner: path }`,
-    `{ diagnostic }` (reopens) or `{}` (never approved); throws when its approval
-    cannot be told or its approved copy was tampered with. */
-const ownership = (path, root) => {
-	const shown = relative(root, path).replaceAll("\\", "/");
-	const seen = inspectApproval(path);
-	if (seen.state === "unknown")
-		throw new Error(`earlier slice ${shown}: ${seen.reason}`);
-	if (seen.state === "reopens")
-		return { diagnostic: `earlier slice ${shown} skipped (reopens)` };
-	return OWNING.has(seen.state) ? { owner: path } : {};
-};
-
-/** The earlier slice files that own proofs: `{ owners: [path], diagnostics }`. */
-const ownerFiles = (artifact, slice, root) => {
-	const current = SLICE_NAME.exec(basename(artifact));
-	if (!current || basename(dirname(artifact)) !== "slices")
-		return {
-			owners: [],
-			diagnostics: [
-				"earlier proofs: no feature slices (not a slices/NN-*.md file)",
-			],
-		};
-	const limit = Number(current[1]) + (FIX_ROUND.test(slice) ? 1 : 0);
-	const dir = dirname(artifact);
-	const judged = readdirSync(dir)
-		.map((name) => ({ name, m: SLICE_NAME.exec(name) }))
-		.filter(({ m }) => m && Number(m[1]) < limit)
-		.sort((a, b) => Number(a.m[1]) - Number(b.m[1]))
-		.map(({ name }) => ownership(join(dir, name), root));
-	return {
-		owners: judged.filter((j) => j.owner).map((j) => j.owner),
-		diagnostics: judged.filter((j) => j.diagnostic).map((j) => j.diagnostic),
-	};
 };
 
 // ---- what an owner tracks ----
@@ -381,17 +334,6 @@ const stateOf = (ctx, tracked) => {
 
 // ---- acknowledgement and rerun ----
 
-/** The lines of the `## TDD Evidence (implement)` section of `text`. */
-const evidenceSection = (text) => {
-	const lines = text.split(/\r?\n/);
-	const at = lines.findIndex((l) =>
-		/^##\s+TDD Evidence \(implement\)\s*$/.test(l),
-	);
-	if (at < 0) return [];
-	const end = lines.findIndex((l, i) => i > at && /^#{1,2}\s/.test(l));
-	return lines.slice(at + 1, end < 0 ? lines.length : end);
-};
-
 /** The text of `path` with every line inside a code fence blanked (fences.mjs), so a
     fenced example never acknowledges a touch. */
 const unfencedText = (path) => {
@@ -550,7 +492,8 @@ const unique = (tests) => {
 /** The cross-slice check of one preflight call: `{ entries, findings, diagnostics,
     acknowledged }` (the count of acknowledged touches, which make the outcome partial).
     `views.base` is the preflight's view of the base tree (`sourceOf`), `resolve` finds a
-    contract path there. Throws on a broken call (an approval that cannot be told). */
+    contract path there. Throws on a broken call (an approval or an acceptance that cannot
+    be told). */
 export const earlierProofs = ({
 	root,
 	base,
@@ -563,7 +506,12 @@ export const earlierProofs = ({
 	views,
 	resolve: resolvePath,
 }) => {
-	const { owners, diagnostics } = ownerFiles(artifact, slice, root);
+	const { owners, diagnostics } = earlierSlices({
+		artifact,
+		slice,
+		root,
+		base,
+	});
 	const ctx = {
 		root,
 		config,

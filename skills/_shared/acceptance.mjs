@@ -17,7 +17,7 @@
 // broken, never read as no record (degrade-distinguishes-broken).
 //
 // Importable: recordAcceptance, acceptanceRecords, latestAcceptance, governingContract,
-// isAncestor (git answers through commit-marks.mjs's git).
+// hasPreflightLog, isAncestor (git answers through commit-marks.mjs's git).
 
 import {
 	lstatSync,
@@ -26,7 +26,7 @@ import {
 	readFileSync,
 	writeFileSync,
 } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import {
 	approvalPlaceOf,
 	inspectApproval,
@@ -36,6 +36,7 @@ import {
 } from "./approval.mjs";
 import { git } from "./commit-marks.mjs";
 import { parseFrontmatter } from "./frontmatter.mjs";
+import { contractSections } from "./test-contract.mjs";
 import { approvedCopyDir, evidenceDirs } from "./validate-artifact.mjs";
 
 const RECORD_FILE = /^accepted-.*\.json$/;
@@ -138,6 +139,35 @@ export const governingContract = (artifact) => {
 	if (hash === undefined)
 		throw new Error(`approved copy without a content hash: ${seen.copy}`);
 	return { hash };
+};
+
+// ---- evidence of a build ----
+
+const logsIn = (dir) =>
+	namesIn(dir)
+		.map((name) => name.toLowerCase())
+		.filter((name) => name.endsWith(".log"));
+
+/** True when a preflight log of the slice file `artifact` is kept, the sign that a
+    candidate of it was built (candidate-workflow.md has implement save one):
+    `<slice-id>-preflight*.log` in the feature's evidence folder, the id being a Test
+    Contract's, the file name or its part after the number, or any `*preflight*.log` in
+    the slice's own folder. */
+export const hasPreflightLog = (artifact) => {
+	const stem = basename(artifact, ".md");
+	const contracts = contractSections(readFileSync(artifact, "utf-8"));
+	const heads = [
+		stem,
+		stem.replace(/^\d+-/, ""),
+		...contracts.map((c) => c.id),
+	].map((id) => `${id.toLowerCase()}-preflight`);
+	return evidenceDirs(artifact).some(
+		(own) =>
+			logsIn(own).some((name) => name.includes("preflight")) ||
+			logsIn(dirname(dirname(own))).some((name) =>
+				heads.some((head) => name.startsWith(head)),
+			),
+	);
 };
 
 // ---- git ----

@@ -74,6 +74,8 @@ ${contract}
 - 2026-11-24: the developer approved ${id}.
 
 ## TDD Evidence (implement)
+
+- ${id}: red, then green.
 `;
 
 const S1 = sliceFile(

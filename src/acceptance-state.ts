@@ -19,18 +19,16 @@
 // fix commits are read, on every build branch of the feature and on HEAD. A slice with
 // none known is settled once HEAD is on a branch, and void while HEAD is still detached.
 
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import {
 	type AcceptanceRecord,
 	acceptanceRecords,
 	governingContract,
+	hasPreflightLog,
 	isAncestor,
 	latestAcceptance,
 } from "../skills/_shared/acceptance.mjs";
 import { DETACHED } from "../skills/_shared/cycles.mjs";
-import { contractSections } from "../skills/_shared/test-contract.mjs";
-import { evidenceDirs } from "../skills/_shared/validate-artifact.mjs";
 import { fixReader } from "./acceptance-fixes.ts";
 import { gitProblem } from "./git.ts";
 import type { AbsPath, Rev } from "./packet-types.ts";
@@ -109,27 +107,6 @@ const buildBranchesOf = ({ slice, record }: Judged): string[] =>
 
 const unique = <T>(items: readonly T[]): T[] => [...new Set(items)];
 
-/** True when a preflight log of the slice is kept (candidate-workflow.md has implement
-    save it once a candidate is built): `<id>-preflight*.log` in the feature's evidence
-    folder, or any `*preflight*.log` in the slice's own. */
-const hasPreflightLog = ({ slice, abs }: Judged): boolean => {
-	const ids = [
-		slice.id,
-		...contractSections(readFileSync(abs, "utf-8")).map(({ id }) => id),
-	].map((id) => `${id.toLowerCase()}-preflight`);
-	const logs = (dir: string) =>
-		(existsSync(dir) ? readdirSync(dir) : [])
-			.map((name) => name.toLowerCase())
-			.filter((name) => name.endsWith(".log"));
-	return evidenceDirs(abs).some(
-		(own) =>
-			logs(own).some((name) => name.includes("preflight")) ||
-			logs(dirname(dirname(own))).some((name) =>
-				ids.some((id) => name.startsWith(id)),
-			),
-	);
-};
-
 const AWAITING: Acceptance = { state: "awaiting", commit: null, reason: null };
 
 /** The acceptance of one slice with no record: awaiting, or none to show. */
@@ -137,7 +114,7 @@ const unrecorded = (judged: Judged, tips: Tips): Acceptance | null => {
 	const { slice } = judged;
 	if (!isApproved(slice.approval) || !isText(slice.build_branch)) return null;
 	if (tips.of(slice.build_branch) === undefined) return null;
-	return hasPreflightLog(judged) ? AWAITING : null;
+	return hasPreflightLog(judged.abs) ? AWAITING : null;
 };
 
 /** Why the contract `record` was accepted under no longer governs, or null. */
