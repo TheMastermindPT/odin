@@ -64,9 +64,24 @@ describe("citedIds: not a range", () => {
 	it.each([
 		["descending", "D3 to D1", ["D1", "D3"]],
 		["over 100 ids", "D1 to D900", ["D1"]],
+		["in short form, descending", "D3-1", ["D1", "D3"]],
 	])("a range %s is reported, not expanded", (_, text, want) => {
 		expect(cited(text)).toEqual(want);
 		expect(citedIds(text).skipped).toEqual([text]);
+	});
+
+	it("both ends of a range not expanded are cited, in short form too", () => {
+		for (const text of ["D1-900", "D1 to D900", "D900..1", "D900\u2013D1"]) {
+			const { cites } = citedIds(text);
+			expect([text, cites("D1"), cites("D900"), cites("D2")]).toEqual([
+				text,
+				true,
+				true,
+				false,
+			]);
+		}
+		const hyphened = citedIds("D-3-1").cites;
+		expect([hyphened("D-1"), hyphened("D1")]).toEqual([true, false]);
 	});
 
 	it("a range read normally reports nothing", () => {

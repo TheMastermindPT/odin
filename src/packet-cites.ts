@@ -37,6 +37,12 @@ const rangesOf = (text: Markdown): Range[] =>
 const isSane = ({ from, to }: Range): boolean =>
 	to >= from && to - from < MAX_RANGE;
 
+/** True for either end of the range, and for what lies between them in a sane one. */
+const covers = (range: Range, n: number): boolean => {
+	const { from, to } = range;
+	return n === from || n === to || (isSane(range) && from < n && n < to);
+};
+
 export type CitedIds = {
 	readonly cites: (id: string) => boolean;
 	/** The ranges not expanded, as written. */
@@ -46,11 +52,10 @@ export type CitedIds = {
 /** The decision ids `text` cites. */
 export const citedIds = (text: Markdown): CitedIds => {
 	const ranges = rangesOf(text);
-	const sane = ranges.filter(isSane);
 	const inRange = (id: string): boolean => {
 		const [, prefix, digits] = /^([A-Z]+-?)(\d+)$/.exec(id) ?? [];
 		const n = Number(digits);
-		return sane.some((r) => r.prefix === prefix && r.from <= n && n <= r.to);
+		return ranges.some((r) => r.prefix === prefix && covers(r, n));
 	};
 	return {
 		cites: (id) => new RegExp(`\\b${id}\\b`).test(text) || inRange(id),
