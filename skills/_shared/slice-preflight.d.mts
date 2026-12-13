@@ -20,10 +20,13 @@ export type EarlierProof = {
 	readonly file: string;
 	/** Absent for a whole-file test. */
 	readonly test?: string;
-	readonly state: "lost" | "touched";
+	readonly state: "lost" | "touched" | "retired";
 	/** Where a renamed file is at the candidate. */
 	readonly new_file?: string;
-	/** Touched only: a `- Touches` line acknowledges it. */
+	/** Touched only: the live test a `- Touches ... <old> -> <new>` line renames it to. */
+	readonly new_test?: string;
+	/** Touched: a `- Touches` line acknowledges it. Retired: always true, an approved
+	    contract names it. */
 	readonly acknowledged?: boolean;
 	/** Touched only: the plain command that runs it green at the candidate. */
 	readonly rerun?: string;
@@ -42,6 +45,8 @@ export type PreflightResult = {
 	/** The refactor pins' plain green commands at the candidate. */
 	readonly rerunPin: readonly string[];
 	readonly earlierProofs: readonly EarlierProof[];
+	/** How many behaviors have an own test a later slice renamed or retired. */
+	readonly ownSettled: number;
 };
 
 export declare const runPreflight: (

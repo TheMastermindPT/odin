@@ -38,7 +38,8 @@ const MOVED_BLOCKS = [
 	["skills/_shared/maps-and-guidance.md", 78, 78],
 	["skills/_shared/briefs-and-approvals.md", 88, 95],
 	["skills/_shared/briefs-and-approvals.md", 102, 147],
-	["skills/_shared/review-and-integration.md", 250, 272],
+	["skills/_shared/review-and-integration.md", 250, 256],
+	["skills/_shared/review-and-integration.md", 266, 272],
 	["skills/_shared/review-and-integration.md", 340, 368],
 	["skills/_shared/review-and-integration.md", 373, 392],
 	["skills/_shared/review-and-integration.md", 488, 507],
@@ -51,9 +52,12 @@ const MOVED_BLOCKS = [
 // Moved, then reworded on purpose: the `odin status --all` paragraph says which feature a
 // row shows and who moves next (status-modes-prose.test.mjs pins it), and the `odin board`
 // paragraph says it reads plain status (map-board-prose.test.mjs pins it).
+// Moved, then reworded on purpose: how an earlier proof is renamed or retired
+// (earlier-proofs-prose.test.mjs pins it).
 const REWORDED_BLOCKS = [
 	[70, 70],
 	[74, 74],
+	[257, 265],
 	[369, 372],
 	[162, 162],
 ];
