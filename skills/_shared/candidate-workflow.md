@@ -39,7 +39,7 @@ before authoring their expectations and exact examples.
 The human approves intended behavior before production implementation begins.
 Expected outcomes come from that agreement, not from the candidate's output.
 
-Contract identity, `odin approve record`, provenance, `odin approve check`, and the append-only check (`append-only.mjs`) live in `${CLAUDE_PLUGIN_ROOT}/skills/_shared/briefs-and-approvals.md`.
+Contract identity, `odin approve record`, provenance, `odin approve check`, the append-only check (`append-only.mjs`), and per-slice candidate acceptance (`odin accept`) live in `${CLAUDE_PLUGIN_ROOT}/skills/_shared/briefs-and-approvals.md`.
 
 Fully detail only the next executable slice. Keep later goals, dependencies,
 risks, and the question that unlocks each under `## Deferred Work`, outside
@@ -54,7 +54,7 @@ These counters do not measure implementation, review, acceptance, or deferred
 scope. `ready` means the stated intent passed its document gates, not that every
 future goal is executable. A next-slice approval never authorizes deferred work.
 
-When `$ARGUMENTS` names no artifact path, a skill that points here runs `odin status --resolve`, with the slice token when one was given (`odin status --resolve s2`). When `data.resolved` names a feature, say in one line which feature and slice it picked, and use its `slice_file`, else its `intent`; /odin:pr always uses its `intent`, since a PR's design is the feature's `intent.md`. When `data.resolved` is null, show `data.why` and ask for the path; never pick one yourself. The command resolves only when exactly one feature's `intent.md` names the current branch and no reconcile is pending, and a slice token must match exactly one slice file: an exact slice id, else `s<N>` or `<N>` for the `<NN>-` file prefix, never a partial match. It never chooses by file time.
+When `$ARGUMENTS` names no artifact path, a skill that points here runs `odin status --resolve`, with the slice token when one was given (`odin status --resolve s2`). When `data.resolved` names a feature, say in one line which feature and slice it picked, and use its `slice_file`, else its `intent`; /odin:pr always uses its `intent`, since a PR's design is the feature's `intent.md`. When `data.resolved` is null, show `data.why` and ask for the path; never pick one yourself. The command resolves only when exactly one feature names the current branch, in its `intent.md` or in a slice's `build_branch`, and no reconcile is pending, and a slice token must match exactly one slice file: an exact slice id, else `s<N>` or `<N>` for the `<NN>-` file prefix, never a partial match. It never chooses by file time.
 
 ## Workspace And Authority
 

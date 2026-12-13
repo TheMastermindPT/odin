@@ -1,0 +1,65 @@
+// tests/acceptance-prose.test.mjs: the skill text that makes the acceptance record real:
+// implement writes the build branch and runs `odin accept` on the answer it already asks
+// for, in both lanes; validate reads the state; one shared section owns the rules.
+
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { ACCEPTANCE_STATES } from "../src/status-artifacts.ts";
+
+const read = (path) =>
+	readFileSync(new URL(`../${path}`, import.meta.url), "utf8").replace(
+		/\r\n/g,
+		"\n",
+	);
+
+/** The text of the `## <title>` section of `text`. */
+const section = (text, title) =>
+	text.split(`\n## ${title}\n`)[1].split("\n## ")[0];
+
+const implement = read("skills/implement/SKILL.md");
+
+describe("the acceptance prose", () => {
+	it("implement records the build branch in every lane, before any edit", () => {
+		expect(section(implement, "1. Verify and Prepare")).toContain(
+			"In every lane, write the branch the slice is built on as `build_branch: <branch>` in the slice file's frontmatter",
+		);
+	});
+
+	it("implement runs odin accept on the existing answer, once per slice in fast", () => {
+		expect(implement).toContain(
+			"On that answer, with no further question, run `odin accept <slice-file> --commit <candidate_revision>`",
+		);
+		expect(implement).toContain("any result but `recorded` stops here.");
+		expect(implement).toContain(
+			"on that answer run `odin accept` once per covered slice, each with the accepted combined commit.",
+		);
+		expect(implement).toContain("run `odin accept` for each `void` slice.");
+	});
+
+	it("the shared section explains every state status can show", () => {
+		const rules = section(
+			read("skills/_shared/briefs-and-approvals.md"),
+			"Slice Candidate Acceptance",
+		);
+		for (const state of ACCEPTANCE_STATES)
+			expect(rules).toContain(`\n- \`${state}\`: `);
+		expect(rules).not.toContain("—");
+	});
+
+	it("validate lets a normal slice advance only when it shows accepted", () => {
+		expect(read("skills/validate/SKILL.md")).toContain(
+			"`odin status` must show it `accepted`, and `awaiting`, `void`, `broken` or no acceptance state all block",
+		);
+	});
+
+	it("the preflight text states the union rule for earlier slices", () => {
+		expect(
+			section(
+				read("skills/_shared/review-and-integration.md"),
+				"Slice Preflight",
+			),
+		).toContain(
+			"a slice is earlier when its file number is lower or when\nits accepted commit (`odin accept`) is `--base` or an ancestor of it",
+		);
+	});
+});

@@ -61,3 +61,46 @@ Exit 0 keeps the approval; exit 1 reopens it and names each offending line;
 exit 2, any other exit or an error message is a broken check, never a pass.
 An artifact's `content_hash` alone is not proof of code identity or of unchanged
 external references. Verify both when resuming or dispatching a reviewer.
+
+## Slice Candidate Acceptance
+
+`odin approve record` approves what a slice must do; `odin accept` records that the
+developer accepted the built revision at the human checkpoint. Keep the two apart.
+
+Right after the developer accepts a candidate (the existing checkpoint question: ask
+nothing more, show no hash), run
+`odin accept <slice-file> --commit <candidate_revision>`. It needs a holding approval
+of the slice's contract and a commit git can resolve, and writes a new
+`accepted-<commit>-<time>.json` in the slice's evidence folder, beside its approved
+copies: the full commit, the contract's `content_hash`, the branch that held the
+commit, `recorded_at` and the same human-answer provenance as `odin approve record`
+(never run it on another session's behalf). Records are history and never
+overwritten; the latest one governs. Exit 0 (`recorded`) is the only success: exit 1
+(`refused`) means no approval of the contract holds, exit 2 is a broken call. It takes
+a feature's slice files only; a flat brief keeps its acceptance in
+`## Developer Context`. In the fast lane slices still chain without a stop: run it once
+per covered slice at the combined checkpoint, each with the accepted combined commit.
+
+The slice frontmatter's `build_branch` names the branch the slice is built on. It is
+bookkeeping like `status`: adding or changing it keeps the approval.
+
+`odin status` shows the acceptance of each slice (`data.features[].slices[].acceptance`)
+and changes nothing:
+
+- `accepted`: the latest record names the contract that governs now, and its commit is
+  in the history of `HEAD` or of a branch the feature was built on. Committing the
+  next slice on top keeps it. Once the build branch is gone and `HEAD` is elsewhere
+  the slice is settled and stays `accepted`, so a squash merge never voids it.
+- `awaiting`: no record yet, but the slice's `build_branch` exists and a preflight log
+  shows a built candidate.
+- `void`: the contract was reopened or approved again; or the commit left the history
+  of its live build branch (amended, rebased, reset); or a later deep-review fix commit
+  (`Review:` trailer) changed a path in the slice's write-set. A fix commit that
+  touches no slice's write-set voids the slice that owns its `fix<N>` contract. Other
+  slices stay accepted. Verify the new revision, ask the developer to accept it, then
+  run `odin accept` again.
+- `broken`: a record cannot be read, is malformed or ties with another. It is never
+  read as another state; `data.next` is `reconcile`.
+
+A slice with no `acceptance` at all is not built yet, or was finished before
+acceptances were recorded. Acceptance never grants integration authorization.
