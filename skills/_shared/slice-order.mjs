@@ -24,15 +24,22 @@
 //   - a higher slice that shows such a sign but has no acceptance record.
 // Any file that is no slice is a flat brief: one diagnostic, nothing owned.
 //
-// Importable: earlierSlices, evidenceSection, SLICE_NAME.
+// Importable: earlierSlices, evidenceSection, once, sliceNames.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { acceptancesOf, hasPreflightLog, isAncestor } from "./acceptance.mjs";
 import { inspectApproval } from "./approval.mjs";
 
-export const SLICE_NAME = /^(\d+)-(.*)\.md$/;
+const SLICE_NAME = /^(\d+)-(.*)\.md$/;
 const FIX_ROUND = /^fix\d+$/;
+
+/** The names a written line may use for the contract `id` of the slice file at `path`: the
+    id, the file name, and the file name after its number. */
+export const sliceNames = (id, path) => {
+	const stem = basename(path, ".md");
+	return [id, stem, stem.replace(/^\d+-/, "")];
+};
 
 /** The lines of the `## TDD Evidence (implement)` section of `text`. */
 export const evidenceSection = (text) => {
@@ -119,8 +126,21 @@ const slicesIn = (dir, root) =>
 		})
 		.sort((a, b) => a.number - b.number);
 
+/** `make`, called on first use only, its value kept. */
+export const once = (make) => {
+	let value;
+	let made = false;
+	return () => {
+		if (!made) [value, made] = [make(), true];
+		return value;
+	};
+};
+
 /** The slice files that come before `artifact` and own proofs: `{ owners: [path],
-    diagnostics }`. `slice` is the preflight's --slice, `base` its base commit. */
+    diagnostics, slices, isFixRound }`. `slice` is the preflight's --slice and `base` its
+    commit. `slices` is every slice file of the feature by number (`{ path, shown, number,
+    commits }`, `commits` the ones it was accepted at, the latest first), and `isFixRound`
+    tells a deep-review fix round of `artifact`. */
 export const earlierSlices = ({ artifact, slice, root, base }) => {
 	const current = SLICE_NAME.exec(basename(artifact));
 	if (!current || basename(dirname(artifact)) !== "slices")
@@ -129,14 +149,20 @@ export const earlierSlices = ({ artifact, slice, root, base }) => {
 			diagnostics: [
 				"earlier proofs: no feature slices (not a slices/NN-*.md file)",
 			],
+			slices: [],
+			isFixRound: false,
 		};
-	const limit = Number(current[1]) + (FIX_ROUND.test(slice) ? 1 : 0);
-	const judged = slicesIn(dirname(artifact), root).map((s) => {
+	const isFixRound = FIX_ROUND.test(slice);
+	const limit = Number(current[1]) + (isFixRound ? 1 : 0);
+	const slices = slicesIn(dirname(artifact), root);
+	const judged = slices.map((s) => {
 		if (s.number < limit) return byNumber(s, artifact);
 		return s.path === artifact ? {} : byAcceptance(s, root, base);
 	});
 	return {
 		owners: judged.filter((j) => j.owner).map((j) => j.owner),
 		diagnostics: judged.filter((j) => j.diagnostic).map((j) => j.diagnostic),
+		slices,
+		isFixRound,
 	};
 };

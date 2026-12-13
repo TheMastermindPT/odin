@@ -58,6 +58,7 @@ export declare const governingContract: (artifact: string) =>
 			readonly hash?: undefined;
 	  };
 export declare const hasPreflightLog: (artifact: string) => boolean;
+export declare const preflightLogs: (artifact: string) => string[];
 export declare const isAncestor: (
 	root: string,
 	commit: string,

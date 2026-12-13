@@ -853,6 +853,50 @@ describe("odin evidence: the gates tell broken apart", () => {
 		},
 		TEST_TIMEOUT,
 	);
+
+	it(
+		"an own test an accepted later slice renamed is uncertain through head, never passed",
+		() => {
+			const r = sliceRepo();
+			const renamed = "asks before each git push";
+			const later = SLICE_FILE.replace("01-s1", "02-s2");
+			const c2 = r.commit("feat: rename (s2)\n", {
+				[later]: `### Test Contract: s2
+
+- **Behavior B1**: It logs.
+  - Test: \`logs\` -> \`tests/log.test.mjs\`
+
+## TDD Evidence (implement)
+
+- Touches s1: tests/hook.test.mjs :: asks before any git push -> ${renamed} -- clearer
+`,
+				"tests/log.test.mjs": 'it("logs", () => {});\n',
+				"tests/hook.test.mjs": HOOK_TEST.replace("any", "each"),
+			});
+			const accepted = (file: string, commit: string) => ({
+				[`${file.replace("/artifacts/", "/evidence/").replace(/\.md$/, "")}/accepted-${commit.slice(0, 12)}-1.json`]:
+					JSON.stringify({
+						commit,
+						contract_hash: "0".repeat(64),
+						build_branch: null,
+						recorded_at: "2026-12-01T00:00:00.000Z",
+						provenance: null,
+					}),
+			});
+			r.commit("chore: accept\n", {
+				...accepted(SLICE_FILE, r.c1),
+				...accepted(later, c2),
+			});
+			const { card } = okCard(
+				evidence(r.dir, ["--base", "main", "--head", "HEAD"]),
+			);
+			expect(card.slices[0]).toMatchObject({
+				candidate: r.c1,
+				preflight: "uncertain (own tests renamed or retired through head)",
+			});
+		},
+		TEST_TIMEOUT,
+	);
 });
 
 describe("odin evidence --reprove: runners of the caller's checkout (W3 F6 B4)", () => {

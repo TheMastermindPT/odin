@@ -166,11 +166,16 @@ const throughHead = (
 		later.earlierProofs.length > 0
 			? [outcome("uncertain", "earlier proofs touched through head")]
 			: [];
+	const settled =
+		later.ownSettled > 0
+			? [outcome("uncertain", "own tests renamed or retired through head")]
+			: [];
 	return worstOf(
 		[
 			...failing(altered.length, "earlier proof(s) altered"),
 			...failing(added, "new preflight finding(s)"),
 			...touched,
+			...settled,
 		],
 		PASSED,
 	);
@@ -182,7 +187,7 @@ const preflightOutcome = (result: PreflightResult): Outcome => {
 	const why =
 		state === "failed"
 			? `${result.findings.length} finding(s)`
-			: `${result.unchecked.length + result.earlierProofs.length} line(s) to check by hand`;
+			: `${result.unchecked.length + result.earlierProofs.length + result.ownSettled} line(s) to check by hand`;
 	return outcome(state, why);
 };
 
