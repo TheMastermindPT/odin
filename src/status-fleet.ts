@@ -13,8 +13,9 @@
 //             each hold their OWN `<root>/.odin/artifacts/features/<slug>/intent.md`;
 //   untied    a feature that no row shows, unless every slice is accepted or done.
 // A row shows a feature only when its branch is named (status-read.ts pickNamed). A row
-// without one names only a step of its own: its handoff, or, when the `.odin/` it reads
-// is its own, a flat brief or the issue drafts. `odin board` (fleetOf) keeps plain
+// names only a step of its own: its feature's, leaving out finished slices and those
+// built on another branch, its handoff, or, when the `.odin/` it reads is its own, a
+// flat brief or the issue drafts. `odin board` (fleetOf) keeps plain
 // status's pick, with its latest-change fallback, and who waits without the next step.
 // The card is one line per worktree and a fleet line. It writes nothing.
 
@@ -32,7 +33,12 @@ import {
 	trackedAt,
 } from "./packet-writeset.ts";
 import { leftOutNote } from "./packet-writeset-text.ts";
-import { ARTIFACTS, type FeatureView } from "./status-artifacts.ts";
+import {
+	ARTIFACTS,
+	type FeatureView,
+	isApproved,
+	type SliceView,
+} from "./status-artifacts.ts";
 import {
 	BASE_NOTE,
 	type Behind,
@@ -41,7 +47,13 @@ import {
 	readRebase,
 } from "./status-base.ts";
 import { type Next, nextStep } from "./status-next.ts";
-import { pickNamed, readStatus, type StatusRead } from "./status-read.ts";
+import {
+	isFinished,
+	isSliceFinished,
+	pickNamed,
+	readStatus,
+	type StatusRead,
+} from "./status-read.ts";
 import {
 	type Mover,
 	moverOf,
@@ -347,13 +359,6 @@ const fleetLine = (
 	return `fleet: ${rows.length} worktrees · write-set overlaps: ${over} · brief drift: ${drifted}${untiedText(untied)} · ${BASE_NOTE}`;
 };
 
-/** Every slice accepted, or marked done: nothing is left to tie to a worktree. */
-const isFinished = ({ slices }: FeatureView): boolean =>
-	slices.length > 0 &&
-	slices.every(
-		(s) => s.acceptance?.state === "accepted" || s.status === "done",
-	);
-
 /** The features no row shows, by name; a copy any worktree sees unfinished counts. */
 const untiedOf = (reads: readonly Read[]): Untied[] => {
 	const shown = new Set(reads.map(({ row }) => row.feature));
@@ -369,30 +374,56 @@ const untiedOf = (reads: readonly Read[]): Untied[] => {
 		.map((feature) => ({ feature, hint: TIE_HINT }));
 };
 
-/** A row's next step: its feature's, else one of its own (see the header); null when its
-    feature cannot be told. */
-const nextOf = ({ picked, parts, observed, home, repo }: StatusRead) => {
-	if (picked.current !== null) return parts.next;
+/** The slices of the row's feature that may be built here: none that names another
+    branch. */
+const slicesHere = ({ picked, repo }: StatusRead): readonly SliceView[] =>
+	(picked.current?.slices ?? []).filter(
+		({ build_branch: on }) => on === undefined || on === repo.facts.branch,
+	);
+
+/** The row's feature with only the slices left to do here; null when its intent is
+    approved and it has slices, none of them left. */
+const featureLeft = (read: StatusRead): FeatureView | null => {
+	const feature = read.picked.current;
+	if (feature === null || feature.intent === null) return feature;
+	const slices = slicesHere(read).filter((s) => !isSliceFinished(s));
+	const isDone = feature.slices.length > 0 && slices.length === 0;
+	return isDone && isApproved(feature.intent.approval)
+		? null
+		: { ...feature, slices };
+};
+
+/** A row's next step, its own only (see the header); null when its feature cannot be
+    told. */
+const nextOf = (read: StatusRead): Next | null => {
+	const { picked, observed, home, repo } = read;
 	if (picked.untold?.length) return null;
 	const isHome = home === repo.root;
 	const others = isHome ? `${ARTIFACTS}/features/` : ARTIFACTS;
+	const own = picked.current?.path;
 	return nextStep({
 		...observed,
-		broken: observed.broken.filter((b) => !b.target.startsWith(others)),
+		feature: featureLeft(read),
+		broken: observed.broken.filter(
+			({ target }) =>
+				!target.startsWith(others) ||
+				target === own ||
+				target.startsWith(`${own}/`),
+		),
 		...(isHome ? {} : { briefs: [], drafts: 0 }),
 	});
 };
 
-const allRowOf = ({ row, status, asked }: Read): AllRow => {
+const allRowOf = (read: Read): AllRow => {
+	const { row, status, asked } = read;
 	if (status === null || asked === null) return row;
-	const { picked, parts } = status;
 	const next = nextOf(status);
 	const waiting_on = moverOf({
 		asked,
-		handoff: parts.handoff,
-		feature: picked.current,
+		handoff: status.parts.handoff,
+		slices: slicesHere(status),
 		next,
-		untold: picked.untold ?? [],
+		untold: status.picked.untold ?? [],
 	});
 	return { ...row, next, waiting_on };
 };

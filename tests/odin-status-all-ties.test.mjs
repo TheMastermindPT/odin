@@ -4,12 +4,14 @@
 // shows is named once in the fleet part. Real repositories whose linked worktrees share
 // the main checkout's gitignored `.odin/`.
 
-import { writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { recordApproval } from "../skills/_shared/approval.mjs";
+import { cycleShardPath } from "../skills/_shared/cycles.mjs";
 import { envelopeSchema } from "../src/contract.ts";
 import { statusCommand } from "../src/status.ts";
+import { relative } from "../src/status-read.ts";
 import { validate } from "./helpers/json-schema.ts";
 import { board } from "./helpers/maps.mjs";
 import {
@@ -145,7 +147,13 @@ describe("odin status --all: a row's feature", () => {
 			const sha = git(c, "rev-parse", "HEAD");
 			const { decision, record } = recordAcceptance(slice, sha, c);
 			expect([decision, record.build_branch]).toEqual(["recorded", "feat/c"]);
-			expect(features(all(main))).toEqual([null, null, null, "alpha"]);
+			const finished = all(main);
+			expect(features(finished)).toEqual([null, null, null, "alpha"]);
+			expect(finished.row(c).next).toMatchObject({
+				action: "start",
+				target: null,
+			});
+			expect(finished.row(c).waiting_on).toEqual(NONE);
 			git(c, "switch", "-q", "--detach");
 			const detached = all(main);
 			expect(features(detached)).toEqual([null, null, null, null]);
@@ -303,6 +311,176 @@ describe("odin status --all: who moves next", () => {
 	);
 });
 
+/** Approves the slice `s<n>` of `slug` built on `buildBranch`; returns its file. */
+const addSlice = (main, slug, n, buildBranch) => {
+	const path = put(
+		main,
+		`${FEATURES}/${slug}/slices/0${n}-s${n}.md`,
+		docText({ id: `s${n}`, branch: ELSEWHERE, buildBranch }),
+	);
+	expect(recordApproval(path, [`s${n}`], main).decision).toBe("recorded");
+	return path;
+};
+
+describe("odin status --all: a tied row's steps are its own", () => {
+	it(
+		"two slices built in two worktrees: each row names the step of its own slice",
+		() => {
+			const { main, a, b } = repo();
+			const s1 = approved(main, "alpha", { buildBranch: "feat/a" });
+			addSlice(main, "alpha", 2, "feat/b");
+			const log = ".odin/evidence/features/alpha/s1-preflight.log";
+			put(main, log, "{}");
+			const S2 = S1.replace("01-s1", "02-s2");
+			const awaiting = all(main);
+			expect(features(awaiting)).toEqual([null, "alpha", "alpha", null]);
+			expect(awaiting.row(a).next.target).toBe(S1);
+			expect(awaiting.row(a).waiting_on).toEqual({
+				who: "human",
+				reason: `accept ${S1}`,
+			});
+			expect(awaiting.row(b).next.target).toBe(S2);
+			expect(awaiting.row(b).waiting_on).toEqual({
+				who: "agent",
+				reason: `implement ${S2}`,
+			});
+			// s1 accepted: nothing is left on a, whatever b still builds.
+			const sha = git(a, "rev-parse", "HEAD");
+			expect(recordAcceptance(s1, sha, a).decision).toBe("recorded");
+			const accepted = all(main);
+			expect(accepted.row(a).next.action).toBe("start");
+			expect(accepted.row(a).waiting_on).toEqual(NONE);
+			expect(accepted.row(b).next.target).toBe(S2);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"the branch intent.md names, with every slice built elsewhere, has no step",
+		() => {
+			const { main, a, b } = repo();
+			const intent = put(
+				main,
+				`${FEATURES}/alpha/intent.md`,
+				docText({ id: "alpha", branch: "feat/a" }),
+			);
+			recordApproval(intent, ["alpha"], main);
+			addSlice(main, "alpha", 1, "feat/b");
+			const read = all(main);
+			expect(features(read)).toEqual([null, "alpha", "alpha", null]);
+			expect(read.row(a).next.action).toBe("start");
+			expect(read.row(a).waiting_on).toEqual(NONE);
+			expect(read.row(b).next.action).toBe("implement");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a shared flat brief in review is the main checkout's step, not a tied row's",
+		() => {
+			const { main, b } = repo();
+			approved(main, "alpha", { buildBranch: "feat/b" });
+			const brief = ".odin/artifacts/designs/flat.md";
+			put(main, brief, docText({ id: "flat", status: "in-review" }));
+			const read = all(main);
+			expect(read.row(b).next).toMatchObject({
+				action: "implement",
+				target: S1,
+			});
+			expect(read.row(main).next).toMatchObject({
+				action: "approve",
+				target: brief,
+			});
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a corrupt file of another feature is not a tied row's step, its own is",
+		() => {
+			const { main, a, b } = repo();
+			approved(main, "alpha", { buildBranch: "feat/a" });
+			approved(main, "beta", { buildBranch: "feat/b" });
+			const record = "01-s1/accepted-000000000000-x.json";
+			put(main, `.odin/evidence/features/beta/slices/${record}`, "{");
+			const read = all(main);
+			expect(read.row(a).next).toMatchObject({
+				action: "implement",
+				target: S1,
+			});
+			expect(read.row(b).next).toMatchObject({
+				action: "reconcile",
+				target: S1.replace("alpha", "beta"),
+			});
+			expect(read.diagnostics.join("\n")).toContain(record.slice(6));
+		},
+		TIMEOUT,
+	);
+});
+
+describe("odin status --all: finished features", () => {
+	/** Marks the slice file `path` done. */
+	const done = (path) =>
+		writeFileSync(
+			path,
+			readFileSync(path, "utf-8").replace("in-progress", "done"),
+		);
+
+	it(
+		"an unfinished feature on the branch wins over a finished one changed later",
+		() => {
+			const { main, b } = repo();
+			approved(main, "alpha", { buildBranch: "feat/b" });
+			const old = approved(main, "beta", { buildBranch: "feat/b" });
+			done(old);
+			const later = new Date(Date.now() + 60_000);
+			utimesSync(old, later, later);
+			const read = all(main);
+			expect(read.row(b).feature).toBe("alpha");
+			expect(read.diagnostics).toContain(
+				`${b}: 2 features name branch feat/b (alpha, beta): showing alpha, the most recently changed one in progress`,
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"done does not finish a slice that still awaits acceptance",
+		() => {
+			const { main } = repo();
+			git(main, "branch", "-q", ELSEWHERE);
+			done(approved(main, "alpha", { buildBranch: ELSEWHERE }));
+			expect(all(main).data.fleet.untied).toEqual([]);
+			const log = ".odin/evidence/features/alpha/s1-preflight.log";
+			put(main, log, "{}");
+			expect(all(main).data.fleet.untied).toEqual([
+				{ feature: "alpha", hint: HINT },
+			]);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("relative", () => {
+	it.each([
+		[
+			"tied: /x y/r/.odin/e/a.json, /x y/r/.odin/e/b.json",
+			"tied: .odin/e/a.json, .odin/e/b.json",
+		],
+		[
+			String.raw`tied: C:\x\.odin\a.json, C:\x\.odin\b.json`,
+			String.raw`tied: .odin\a.json, .odin\b.json`,
+		],
+		[
+			"cannot read /tmp/a.txt, /r/.git/odin/b.json",
+			"cannot read /tmp/a.txt, .git/odin/b.json",
+		],
+		["reconcile .odin/a/b.md: why", "reconcile .odin/a/b.md: why"],
+	])("%s", (text, shown) => {
+		expect(relative(text)).toBe(shown);
+	});
+});
+
 describe("odin status --all: a broken handoff", () => {
 	it(
 		"is unknown for its own row, told from the git folder, and none elsewhere",
@@ -363,6 +541,61 @@ describe("odin status --all: what may name a branch cannot be read", () => {
 			expect(read.data.fleet.untied).toEqual([
 				{ feature: "alpha", hint: HINT },
 			]);
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		["a missing closing line", (text) => text.replace("\n---\n\n#", "\n\n#")],
+		["a blank first line", (text) => `\n${text}`],
+	])(
+		"a frontmatter with %s, in an intent.md or a slice file",
+		(_, spoil) => {
+			const { main, a } = repo();
+			const intent = featureFile(main, "alpha", "intent.md", {
+				id: "alpha",
+				branch: "feat/a",
+			});
+			const text = readFileSync(intent, "utf-8");
+			writeFileSync(intent, spoil(text));
+			unknownRow(all(main), a, /alpha\/intent\.md: .*frontmatter/);
+			writeFileSync(intent, text.replace("feat/a", ELSEWHERE));
+			const slice = featureFile(main, "alpha", "slices/01-s1.md", {
+				id: "s1",
+				buildBranch: "feat/a",
+			});
+			writeFileSync(slice, spoil(readFileSync(slice, "utf-8")));
+			unknownRow(all(main), a, /slices\/01-s1\.md: .*frontmatter/);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a byte order mark is read past: the branch still names the row's feature",
+		() => {
+			const { main, a } = repo();
+			const intent = featureFile(main, "alpha", "intent.md", {
+				id: "alpha",
+				branch: "feat/a",
+			});
+			writeFileSync(intent, `\uFEFF${readFileSync(intent, "utf-8")}`);
+			expect(all(main).row(a).feature).toBe("alpha");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"the cycle log an open question needs is told from the git folder",
+		() => {
+			const { dir, main, b } = repo();
+			const common = commonDirOf(main);
+			const marker = { at: Date.now() - 60_000, worktree: b };
+			put(common, "odin/asks/toolu_1.json", JSON.stringify(marker));
+			mkdirSync(cycleShardPath(common, b), { recursive: true });
+			const { who, reason } = all(main).row(b).waiting_on;
+			expect(who).toBe("unknown");
+			expect(reason).toMatch(/^open ask: cycle log unreadable/);
+			expect(reason.replaceAll("\\", "/")).not.toContain(dir);
 		},
 		TIMEOUT,
 	);

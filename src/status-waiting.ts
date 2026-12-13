@@ -26,7 +26,7 @@ import { basename, join } from "node:path";
 import { DETACHED, readWorktreeCycles } from "../skills/_shared/cycles.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import type { Handoff } from "./status-activity.ts";
-import type { FeatureView } from "./status-artifacts.ts";
+import type { SliceView } from "./status-artifacts.ts";
 import { isLeadPath } from "./status-base.ts";
 import type { Next } from "./status-next.ts";
 import { relative } from "./status-read.ts";
@@ -208,7 +208,8 @@ export const waitingOn = (input: WaitingInput): WaitingRead => {
 type MoverInput = {
 	readonly asked: WaitingRead;
 	readonly handoff: Handoff;
-	readonly feature: FeatureView | null;
+	/** The slices of the row's feature that may be built here. */
+	readonly slices: readonly SliceView[];
 	/** Null when the row's feature cannot be told, with `untold` saying why. */
 	readonly next: Next | null;
 	readonly untold: readonly string[];
@@ -217,12 +218,12 @@ type MoverInput = {
 /** Steps that leave nothing in progress: a fresh start, and filing odin's own issues. */
 const IDLE_ACTIONS: ReadonlySet<string> = new Set(["start", "issue"]);
 
-/** The first slice of `feature` whose acceptance is `state`, as what the human does. */
+/** The first of `slices` whose acceptance is `state`, as what the human does. */
 const toAccept = (
-	feature: FeatureView | null,
+	slices: readonly SliceView[],
 	state: "awaiting" | "void",
 ): Mover | null => {
-	const slice = feature?.slices.find((s) => s.acceptance?.state === state);
+	const slice = slices.find((s) => s.acceptance?.state === state);
 	if (slice === undefined) return null;
 	const why = slice.acceptance?.reason;
 	const again = why ? ` again: ${why}` : "";
@@ -248,13 +249,18 @@ const byStep = ({ asked, next, untold }: MoverInput): Mover => {
 
 /** Who moves next in an `--all` row (see the header). */
 export const moverOf = (input: MoverInput): Mover => {
-	const { asked, handoff, feature, next } = input;
-	if (asked.isAsk) return asked.waiting;
-	const awaiting = toAccept(feature, "awaiting");
+	const { asked, handoff, slices, next } = input;
+	if (asked.isAsk) {
+		const { waiting } = asked;
+		return waiting.who === "unknown"
+			? { ...waiting, reason: relative(waiting.reason) }
+			: waiting;
+	}
+	const awaiting = toAccept(slices, "awaiting");
 	if (awaiting !== null) return awaiting;
 	const lead = leadReason({ handoff, next });
 	if (lead !== null) return { who: "lead", reason: lead };
-	return toAccept(feature, "void") ?? byStep(input);
+	return toAccept(slices, "void") ?? byStep(input);
 };
 
 /** How long ago `at` (ISO) was at `now`: `<n>s`, `<n>m`, `<n>h` or `<n>d`, + ` ago`. */

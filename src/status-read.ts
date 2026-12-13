@@ -28,6 +28,7 @@ import {
 	type FeatureView,
 	namesBranch,
 	readArtifacts,
+	type SliceView,
 } from "./status-artifacts.ts";
 import type { CardInput, CurrentBy, Features } from "./status-card.ts";
 import { readRepo } from "./status-git.ts";
@@ -59,8 +60,11 @@ const tieDiagnostics = (picked: Picked, branch: string): string[] => {
 	const [shown, ...rest] = picked.onBranch;
 	if (shown === undefined || rest.length === 0) return [];
 	const slugs = picked.onBranch.map((f) => f.slug).join(", ");
+	// `--all` puts a feature in progress before a finished one (pickNamed).
+	const isLatest = rest.every((f) => latestFirst(shown, f) <= 0);
+	const why = isLatest ? "" : " one in progress";
 	return [
-		`${picked.onBranch.length} features name branch ${branch} (${slugs}): showing ${shown.slug}, the most recently changed`,
+		`${picked.onBranch.length} features name branch ${branch} (${slugs}): showing ${shown.slug}, the most recently changed${why}`,
 	];
 };
 
@@ -88,9 +92,21 @@ export const pickFeature = (
 const messageOf = (error: unknown): string =>
 	error instanceof Error ? error.message : String(error);
 
+/** Accepted, or marked done with no acceptance state that says otherwise. */
+export const isSliceFinished = ({ acceptance, status }: SliceView): boolean =>
+	acceptance === undefined
+		? status === "done"
+		: acceptance.state === "accepted";
+
+export const isFinished = ({ slices }: FeatureView): boolean =>
+	slices.length > 0 && slices.every(isSliceFinished);
+
 /** `text` with every path into an `.odin/` or `.git/` folder told from that folder. */
 export const relative = (text: string): string =>
-	text.replace(/(?:[A-Za-z]:)?[\\/][^:*?"<>|\n]*?(?=\.(?:odin|git)[\\/])/g, "");
+	text.replace(
+		/(?<![^\s'"(`])(?:[A-Za-z]:)?[\\/](?:(?!, )[^:*?"<>|\n])*?(?=\.(?:odin|git)[\\/])/g,
+		"",
+	);
 
 /** Why `feature` may name a branch nobody can read: its folder or one of its files. */
 const unreadable = (feature: FeatureView, broken: readonly Broken[]) => {
@@ -109,7 +125,8 @@ type PickPlace = {
 	readonly broken: readonly Broken[];
 };
 
-/** The feature that names `branch`, also by the acceptance record of a slice, else none:
+/** The feature that names `branch`, also by the acceptance record of a slice, one in
+    progress before a finished one, else none:
     with why, when something that may name it cannot be read. */
 export const pickNamed = (
 	all: readonly FeatureView[] | Unavailable,
@@ -133,9 +150,13 @@ export const pickNamed = (
 		branch,
 		(f) => namesBranch(f, branch) || f.slices.some((s) => isRecorded(s.file)),
 	);
-	return picked.currentBy === "branch"
-		? picked
-		: { features: all, ...NONE_PICKED, untold };
+	if (picked.currentBy !== "branch")
+		return { features: all, ...NONE_PICKED, untold };
+	const onBranch = [
+		...picked.onBranch.filter((f) => !isFinished(f)),
+		...picked.onBranch.filter(isFinished),
+	];
+	return { ...picked, current: onBranch[0] ?? null, onBranch };
 };
 
 type Pick = (
