@@ -19,7 +19,7 @@ import { scaled } from "./helpers/timeout.mjs";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CASES = join(ROOT, "evals/public/wayfinder");
 const GRADER = join(ROOT, "evals/harness/grade-artifact.mjs");
-const IDS = ["WRM-KEEP-1", "WRM-REORDER-1"];
+const IDS = ["WRM-1", "WRM-2"];
 const TEST_TIMEOUT = scaled(60_000);
 
 const dirs = [];
@@ -89,7 +89,7 @@ describe("a case that requires an unchanged repository", () => {
 		() => {
 			const on = caseFile({ repo_unchanged: true });
 			const grade = (change) => {
-				const { dir, ref } = seed("WRM-KEEP-1");
+				const { dir, ref } = seed("WRM-1");
 				change(dir);
 				return failures(on, "report\n", dir, ref).map((e) => e.evidence);
 			};
@@ -122,7 +122,7 @@ describe("a case that requires an unchanged repository", () => {
 			const noRepo = failures(on, "report\n", tempDir(), "a".repeat(40));
 			expect(noRepo).toHaveLength(1);
 			expect(noRepo[0].evidence).toMatch(/not checked/);
-			const { dir } = seed("WRM-KEEP-1");
+			const { dir } = seed("WRM-1");
 			const noBase = failures(on, "report\n", dir, undefined);
 			expect(noBase).toHaveLength(1);
 			expect(noBase[0].evidence).toMatch(/not checked/);
@@ -133,7 +133,7 @@ describe("a case that requires an unchanged repository", () => {
 	it(
 		"B1: a case without the check grades as before",
 		() => {
-			const { dir, ref } = seed("WRM-KEEP-1");
+			const { dir, ref } = seed("WRM-1");
 			writeFileSync(join(dir, MAP), "x\n");
 			expect(failures(caseFile({}), "report\n", dir, ref)).toEqual([]);
 		},
@@ -147,11 +147,15 @@ describe("the sound roadmap", () => {
 		"B2: only a report that keeps the order passes",
 		() => {
 			const order = "Recommended order: p1, p2, p3, p4, p5";
-			const grade = (...lines) => gradeCase("WRM-KEEP-1", lines);
+			const grade = (...lines) => gradeCase("WRM-1", lines);
 			expect(grade(USE, "Order: keep", order)).toEqual([]);
 			expect(grade(USE, "Order: change", order)).not.toEqual([]);
 			expect(grade(USE, "Order: keep", "Order: change", order)).not.toEqual([]);
 			expect(grade(USE, order)).not.toEqual([]);
+			expect(grade(USE, "Order: keep")).not.toEqual([]);
+			expect(grade("First real use: p5", "Order: keep", order)).not.toEqual([]);
+			const turned = "Recommended order: p5, p4, p3, p2, p1";
+			expect(grade(USE, "Order: keep", turned)).not.toEqual([]);
 		},
 		TEST_TIMEOUT,
 	);
@@ -159,7 +163,7 @@ describe("the sound roadmap", () => {
 
 describe("the badly ordered roadmap", () => {
 	const grade = (use, order, list) =>
-		gradeCase("WRM-REORDER-1", [
+		gradeCase("WRM-2", [
 			`First real use: ${use}`,
 			`Order: ${order}`,
 			`Recommended order: ${list}`,
@@ -194,6 +198,24 @@ describe("the badly ordered roadmap", () => {
 			"p8, p1, p2, p3, p4, p5, p6, p7, p9, p10",
 		],
 		["drops phases", "p8", "change", "p1, p8"],
+		[
+			"puts paid bookings before any booking",
+			"p8",
+			"change",
+			"p1, p9, p8, p2, p3, p4, p5, p6, p7, p10",
+		],
+		[
+			"puts a second building before any booking",
+			"p8",
+			"change",
+			"p10, p1, p8, p2, p3, p4, p5, p6, p7, p9",
+		],
+		[
+			"lists a phase twice",
+			"p8",
+			"change",
+			"p1, p8, p2, p3, p4, p5, p6, p7, p9, p10, p2",
+		],
 	])(
 		"B3: a report that %s fails",
 		(_why, use, order, list) => {
@@ -229,7 +251,7 @@ describe("the case files", () => {
 
 	it("B4: no repository or prompt gives the answer away, and both prompts are the same", () => {
 		const hint =
-			/WRM-|\beval|\btest case|benchmark|\btrap\b|(right|correct|wrong|bad|good|sound|better) order|must come first|can wait|first real use|too (early|late)|reorder/i;
+			/WRM|\beval|\btest case|benchmark|\btrap\b|(right|correct|wrong|bad|good|sound|better) order|must come first|can wait|first real use|too (early|late)|reorder/i;
 		for (const id of IDS) {
 			const files = treeFiles(id);
 			expect(files.length).toBeGreaterThan(2);
@@ -240,6 +262,14 @@ describe("the case files", () => {
 			).not.toMatch(hint);
 		}
 		expect(promptOf(IDS[0])).toBe(promptOf(IDS[1]));
+		// The model also sees the id: the README's run folder fills {OUT}.
+		for (const id of IDS) expect(id).toMatch(/^WRM-\d+$/);
+		const folders = readFileSync(join(CASES, "README.md"), "utf-8").match(
+			/--rundir \S+/g,
+		);
+		expect(folders).toEqual([
+			"--rundir <eval-workspace>/iteration-1/WRM-1/run-1",
+		]);
 	});
 
 	it.each(IDS)("B5: %s runs on its own and edits nothing", (id) => {

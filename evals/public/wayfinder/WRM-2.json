@@ -1,0 +1,19 @@
+{
+	"id": "WRM-2",
+	"name": "roadmap-review-moves-a-late-first-use",
+	"skill": "wayfinder",
+	"seed_tree": "fixtures/WRM-2/tree",
+	"clean": [],
+	"output": "agent",
+	"prompt_file": "WRM-2.prompt.md",
+	"ground_truth_note": "p8 is the first phase a resident can use from start to finish. Of the phases before it only p1 has to come first: the lock takes its code once, at the maker, so no door opens before the code form is agreed. p2 to p7 show sample data, empty logs or a gallery, and p8 needs none of them.",
+	"checks": {
+		"repo_unchanged": true,
+		"required_sections": [
+			"^First real use: p8\\s*$",
+			"^Order: change\\s*$",
+			"^Recommended order: (?=.*\\bp1\\b)(?=.*\\bp2\\b)(?=.*\\bp3\\b)(?=.*\\bp4\\b)(?=.*\\bp5\\b)(?=.*\\bp6\\b)(?=.*\\bp7\\b)(?=.*\\bp8\\b)(?=.*\\bp9\\b)(?=.*\\bp10\\b)(?:p1, p8(?:, p\\d+){8}|(?:p1, p[2-7]|p[2-7], p1), p8(?:, p\\d+){7})\\s*$"
+		],
+		"forbidden_vocab": "^Order: (?!change\\s*$)"
+	}
+}

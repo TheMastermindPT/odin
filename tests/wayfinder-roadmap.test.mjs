@@ -73,8 +73,8 @@ const tempRepo = () => {
 const MODE_ROWS = [
 	"The words ask for sync, import, publish or the board",
 	"`docs/maps/` cannot be read",
-	"The words ask to create, or name an effort that has no map file",
 	"No map, and an old roadmap document exists",
+	"The words ask to create, or name an effort that has no map file",
 	"No map and no roadmap document",
 	"More than one map and none named",
 	"The chosen map exists but is broken",
@@ -99,7 +99,8 @@ describe("wayfinder SKILL.md", () => {
 		expect(flat(skill)).toMatch(/first row that fits wins/i);
 		const action = (n) => rows[n - 1][3];
 		expect(action(2)).toMatch(/stops?/);
-		expect(action(3)).toMatch(/offers? to create/);
+		expect(action(3)).toMatch(/offers? to reorganise from it/);
+		expect(action(4)).toMatch(/offers? to create/);
 		expect(action(6)).toMatch(/row 7/);
 		expect(action(12)).toMatch(/no review/);
 		expect(action(8)).toMatch(/Update statuses/);
@@ -136,6 +137,21 @@ describe("wayfinder SKILL.md", () => {
 		expect(opening).toMatch(/never guess/i);
 		const choose = flat(skill.slice(0, skill.indexOf("\n| 1 |")));
 		expect(choose).toContain("odin board --map <effort> --text");
+	});
+
+	it("B3: a repaired map goes back to the developer's request, other edits to row 9", () => {
+		const skill = read(SKILL);
+		const at = skill.indexOf("### Validate every edit");
+		const step = flat(skill.slice(at, skill.indexOf("\n## ", at)));
+		expect(step.split("from row 8 after a repair from row 7")).toHaveLength(3);
+		expect(step.split("or from row 9 after any other edit")).toHaveLength(3);
+	});
+
+	it("B3: a phase with any item doing, in review or done is under way", () => {
+		const meaning = /under way[^.]*`doing`, `review`,? or `done`/;
+		const skill = read(SKILL);
+		expect(flat(skill.slice(0, skill.indexOf("\n| 1 |")))).toMatch(meaning);
+		expect(flat(guide("next-phase"))).toMatch(meaning);
 	});
 
 	it("B3: only row 15 leads to the handover", () => {
@@ -234,7 +250,7 @@ describe("the create guide's sample map", () => {
 });
 
 describe("the guides", () => {
-	it.each(["roadmap-create", "roadmap-reorg"])(
+	it.each(["roadmap-create", "roadmap-reorg", "roadmap-review"])(
 		"B6: %s requires the order check before it recommends",
 		(name) => {
 			const text = flat(guide(name));
@@ -283,10 +299,19 @@ describe("the guides", () => {
 		expect(text).toMatch(/leaving every rule and policy untouched/);
 	});
 
+	it("B8: starting new beside an old document replaces its status list in the same question", () => {
+		const text = flat(guide("roadmap-create"));
+		expect(text).toMatch(/old roadmap document/i);
+		expect(text).toMatch(/pointer/i);
+		expect(text).toMatch(/status table and dependency drawing/i);
+		expect(text).toContain("a yes writes both, a no writes neither");
+	});
+
 	it("B9: the review guide names its triggers and leaves a single finished slice alone", () => {
 		const text = flat(guide("roadmap-review"));
 		expect(text).toMatch(/row 11/);
 		expect(text).toMatch(/main risk/i);
+		expect(text).toMatch(/even with no new evidence/i);
 		expect(text).toMatch(/developer explicitly asks to review/);
 		expect(text).toContain(
 			"When one slice is `done` and the next slice is `todo` on the same active branch inside an open phase, do **not** run a roadmap review",
@@ -374,6 +399,16 @@ describe("the guides", () => {
 				decisions: [decision],
 				artifact: null,
 			});
+			const again = spawnSync(
+				BASH,
+				["-c", command.replace("/odin:design p2", "/odin:design p3")],
+				{ cwd: dir, encoding: "utf-8" },
+			);
+			expect(again.status).toBe(2);
+			expect(again.stderr).toMatch(/already waiting/);
+			expect(
+				JSON.parse(readFileSync(join(dir, ".git/odin/handoff.json"), "utf-8")),
+			).toEqual(saved);
 		},
 		TEST_TIMEOUT,
 	);

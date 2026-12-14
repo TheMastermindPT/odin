@@ -19,7 +19,7 @@ Apply these rules in every mode:
 - **No silent edits:** Creating, updating, reorganising, and reviewing edit nothing without an answer from the developer. Show the proposed map (and any old-document edit) and ask via `ask_user_question` before writing.
 - **Branch and commit honesty:** Before writing a map on a branch other than the default branch, warn that the map change will live only on that branch. When the default branch is unknown or no branch is checked out, say so and name where the change lands. After writing, run `odin map check <effort>` and state that the change is not committed.
 - **Hard limits:** Never invent dates or effort estimates; write `unknown` when nobody gave them. Agreeing on a roadmap order never permits code changes. Status lives only in the map; never keep a second status table beside it.
-- **Phase shape (`schema_version: 1`):** A phase is an `epic` whose `depends_on` lists the items that must finish before it can close (optional items stay out of `depends_on` and are named in the map's prose). The first items of a later phase depend on the earlier `epic`. The next phase is the first open `epic` in map order that waits for no other open `epic`, directly or through its items. Each phase's outcome, open decisions, and decision history live in the map's prose outside the `odin-map` block, one heading per phase.
+- **Phase shape (`schema_version: 1`):** A phase is an `epic` whose `depends_on` lists the items that must finish before it can close (optional items stay out of `depends_on` and are named in the map's prose). The first items of a later phase depend on the earlier `epic`. The next phase is the first open `epic` in map order that waits for no other open `epic`, directly or through its items. A phase is `under way` when the phase or any of its items is `doing`, `review`, or `done`. Each phase's outcome, open decisions, and decision history live in the map's prose outside the `odin-map` block, one heading per phase.
 
 ## 1. Choose the Mode
 
@@ -31,8 +31,8 @@ Read this table from the top; the first row that fits wins. Each reading must en
 | --- | --- | --- |
 | 1 | The words ask for sync, import, publish or the board | that mode, as today (Section 4 for GitHub, Section 5 for the board) |
 | 2 | `docs/maps/` cannot be read | reports the error and stops |
-| 3 | The words ask to create, or name an effort that has no map file | names the existing maps, if any, and offers to create the new one (Section 2, Create) |
-| 4 | No map, and an old roadmap document exists | offers to reorganise from it (Section 2, Reorganise) or to start new (Section 2, Create) |
+| 3 | No map, and an old roadmap document exists | offers to reorganise from it (Section 2, Reorganise) or to start new (Section 2, Create) |
+| 4 | The words ask to create, or name an effort that has no map file | names the existing maps, if any, and offers to create the new one (Section 2, Create) |
 | 5 | No map and no roadmap document | says so and offers to create one (Section 2, Create) |
 | 6 | More than one map and none named | asks which one via `ask_user_question`, then goes on with row 7 |
 | 7 | The chosen map exists but is broken | reports the errors and fixes them with the developer first |
@@ -47,8 +47,8 @@ Read this table from the top; the first row that fits wins. Each reading must en
 
 Edge cases fixed by this order:
 
-- Two maps and `create`, or two maps and an unused effort name, hit row 3 before row 6.
-- No map and `review` hits row 4 or row 5.
+- Two maps and `create`, or two maps and an unused effort name, hit row 4 before row 6.
+- No map and `review`, `launch reorg`, or `create launch` hit row 3 when an old roadmap document exists, else row 4 or row 5.
 - A map imported from GitHub with only tasks hits row 10.
 - A phase with no items yet never triggers row 11.
 - Row 11 passes over any `uncertain` note recorded as accepted in `## Decision History`, so the next phase can still be handed over.
@@ -82,8 +82,8 @@ After creating, reorganising, reviewing, or updating a map, always run:
 
 `odin map check <effort>`
 
-- `acceptable` (exit 0): remind the developer that the change is not committed, then read the mode table again from row 9 (entering Section 3 only from row 15; or report completion).
-- `uncertain` (exit 0): surface every diagnostic (such as a `done` item depending on a non-`done` item) and ask whether to adjust the map or keep it as noted. If kept as noted, record the accepted note in `## Decision History` (so row 11 passes over it) and read the mode table again from row 9. Remind the developer that the change is not committed.
+- `acceptable` (exit 0): remind the developer that the change is not committed, then read the mode table again from row 8 after a repair from row 7 (so the developer's request still runs), or from row 9 after any other edit (entering Section 3 only from row 15; or report completion).
+- `uncertain` (exit 0): surface every diagnostic (such as a `done` item depending on a non-`done` item) and ask whether to adjust the map or keep it as noted. If kept as noted, record the accepted note in `## Decision History` (so row 11 passes over it) and read the mode table again from row 8 after a repair from row 7, or from row 9 after any other edit. Remind the developer that the change is not committed.
 - `broken` (exit 2): fix every reported error (syntax, unknown key, cycle, duplicate id or issue, missing or escaping `ref`) and re-run `odin map check <effort>` until it clears.
 
 ## 3. Hand Over the Next Phase

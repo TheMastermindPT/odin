@@ -10,7 +10,7 @@ A roadmap review runs only when at least one of these triggers holds:
 2. **Risk shift:** A test, spike, or new decision changed the project's main risk or invalidated an assumption in the remaining order.
 3. **Developer request:** The developer explicitly asks to review the roadmap order.
 
-When one slice is `done` and the next slice is `todo` on the same active branch inside an open phase, do **not** run a roadmap review; use the status update step (mode-table row 12) instead.
+When one slice is `done` and the next slice is `todo` on the same active branch inside an open phase, do **not** run a roadmap review; use mode-table row 12 or row 14 instead.
 
 ## 2. Inspect What Changed
 
@@ -25,8 +25,8 @@ When one slice is `done` and the next slice is `todo` on the same active branch 
 ## 3. Keep or Adjust the Remaining Order
 
 1. Evaluate the remaining open phases against what was learned:
-   - If the current order still addresses the main risk and reaches real end-to-end use cleanly, **recommend keeping the current order** and show only the status closures (closing the finished `epic`) and the next phase to detail.
-   - If new evidence shifted the main risk or made an earlier end-to-end test possible, offer **two or three concrete orders**, stating what each **gains** and what it **costs**, and recommend one (including keeping the current order as an option).
+   - When the developer asked for the review, run the full order check over the unfinished phases even with no new evidence. When the review was triggered by row 11, run this order check only when the main risk or an assumption in the remaining order changed.
+   - **Order check:** Name the **first phase where a person uses the product from start to finish** in real use, and mark each earlier unfinished phase as **`must come first`** or **`can wait`** with its reason. When the check fails (deferrable work sits before real end-to-end use, or the main risk shifted), offer **two or three concrete orders**, stating plainly what each order **gains** and what it **costs**, and recommend one (including keeping the current order as an option). **Recommend keeping the current order when it is sound.** When keeping the current order (whether after the check passes or in a row-11 review with no risk or assumption shift), show only the status closures (closing any finished `epic`) and the next phase to detail.
 2. Ask the developer via `ask_user_question` whether to keep the order or switch to one of the alternatives. The developer decides; agreeing on an order never permits code changes.
 3. Detail only the next open phase that is about to start (breaking it into required items listed in its `epic`'s `depends_on`, with optional items named in prose). Keep later phases lean (outcome, dependencies, open decisions, trigger to detail). Never invent dates or effort estimates; write `unknown` when nobody gave them.
 4. Append any ordering change and its reason to `## Decision History` in the map's prose without deleting prior entries.

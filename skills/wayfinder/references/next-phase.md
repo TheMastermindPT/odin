@@ -4,7 +4,7 @@ Use this guide only from mode-table row 15.
 
 ## 1. Pick the Next Phase
 
-Identify the **next phase**: the first open `epic` in map order in `docs/maps/<effort>.md` that waits for no other open `epic`, directly or through its items. If no open `epic` is left, stop and do what row 13 says. If the phase is blocked, or it or one of its items is already under way, stop and do what row 14 says.
+Identify the **next phase**: the first open `epic` in map order in `docs/maps/<effort>.md` that waits for no other open `epic`, directly or through its items. If no open `epic` is left, stop and do what row 13 says. If the phase is blocked, or it or one of its items is already under way (the phase or any of its items is `doing`, `review`, or `done`), stop and do what row 14 says.
 
 Read that phase's prose heading in `docs/maps/<effort>.md` to get its **outcome** and its **open decisions**.
 
@@ -36,8 +36,10 @@ Run `odin status` (read-only) and inspect `data.handoff`:
     - If **accepted**: run this command, filling `<next command>` and repeating `--decision` once per open decision (or omitting `--decision` when the phase has none). Put each filled value in single quotes and write a single quote inside it as `'\''`, because double quotes let the shell run or drop text from the map:
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/skills/_shared/handoff.mjs" write --next '<next command>' --decision '<open decision>'
+node "${CLAUDE_PLUGIN_ROOT}/skills/_shared/handoff.mjs" write --if-absent --next '<next command>' --decision '<open decision>'
 ```
+
+`--if-absent` refuses (exit 2) when another session saved a handoff in the meantime. Then print the next command, name the waiting handoff, and save nothing.
 
 Never pass `--artifact` for `docs/maps/<effort>.md`. A later edit to another phase on the map would otherwise make the saved handoff read as changed.
 

@@ -4,7 +4,7 @@ Goal: residents get parcels without waiting at home.
 
 ## p1: Settle the locker codes
 
-- **Outcome:** The form of a locker code is agreed with the lock maker, and the labels are ordered.
+- **Outcome:** The form of a locker code is agreed with the lock maker, and the first lock hangs in the hall with its code and label.
 - **Open decisions:** Letters, digits or both.
 - **Effort:** unknown
 

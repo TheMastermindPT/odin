@@ -2,10 +2,12 @@
 // that ends its stage runs it so the next session, started fresh after `/clear`,
 // sees the pending step: hooks/chain-handoff-restore.mjs reads the file once.
 //
-// CLI: `node handoff.mjs write --next "<command>" [--artifact <path>] [--slice <id>]
-// [--lane <lane>] [--decision "<text>"]...` writes `<git-dir>/odin/handoff.json` of
+// CLI: `node handoff.mjs write [--if-absent] --next "<command>" [--artifact <path>]
+// [--slice <id>] [--lane <lane>] [--decision "<text>"]...` writes `<git-dir>/odin/handoff.json` of
 // the worktree it runs in (per worktree, never committed), replacing any earlier
-// one, and prints `handoff: written <path>`. A bad call prints
+// one, and prints `handoff: written <path>`. With `--if-absent` an earlier one still
+// waiting is kept instead: the write itself refuses (broken, exit 2), so two sessions
+// cannot overwrite each other. A bad call prints
 // `handoff: broken: <detail>` on stderr and exits 2, writing nothing.
 //
 // It also owns how a written record is read back: parseHandoff (the shape a reader may
@@ -102,14 +104,15 @@ const gitOut = (cwd, args) => git(cwd, args).out;
 
 const REPEATED = new Set(["--decision"]);
 const SINGLE = new Set(["--next", "--artifact", "--slice", "--lane"]);
+const IF_ABSENT = "--if-absent";
 
-/** `{ next, artifact, slice, lane, decisions }` from the `write` arguments; a
+/** `{ next, artifact, slice, lane, decisions, ifAbsent }` from the `write` arguments; a
     bad call throws, so nothing is written. */
 function parseArgs(argv) {
 	if (argv[0] !== "write")
 		throw new Error(`usage: handoff.mjs write --next "<command>" …`);
-	const opts = { decisions: [] };
-	for (let i = 1; i < argv.length; i += 2)
+	const opts = { decisions: [], ifAbsent: argv[1] === IF_ABSENT };
+	for (let i = opts.ifAbsent ? 2 : 1; i < argv.length; i += 2)
 		readOption(argv[i], argv[i + 1], opts);
 	checkOptions(opts);
 	return opts;
@@ -162,13 +165,23 @@ function record(opts, cwd) {
 	};
 }
 
+/** Writes `text` to `path`; with `ifAbsent` a file already there is kept and it throws. */
+function save(path, text, ifAbsent) {
+	try {
+		writeFileSync(path, text, { flag: ifAbsent ? "wx" : "w" });
+	} catch (error) {
+		if (!ifAbsent || error.code !== "EEXIST") throw error;
+		throw new Error(`a handoff is already waiting at ${path}`);
+	}
+}
+
 /** The writer's stdout for `argv` run in `cwd`; throws a broken detail. */
 export function runCli(argv, cwd) {
 	const opts = parseArgs(argv);
 	const rec = record(opts, cwd);
 	const path = `${gitOut(cwd, ["rev-parse", "--path-format=absolute", "--git-dir"])}/${HANDOFF_FILE}`;
 	mkdirSync(dirname(path), { recursive: true });
-	writeFileSync(path, `${JSON.stringify(rec, null, 2)}\n`);
+	save(path, `${JSON.stringify(rec, null, 2)}\n`, opts.ifAbsent);
 	return `handoff: written ${path}\n`;
 }
 

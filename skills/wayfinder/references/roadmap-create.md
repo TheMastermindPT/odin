@@ -100,9 +100,9 @@ Goal: let a signed-in user manage work on a live board without manual status tra
 
 ## 4. Confirm, Warn on Branch, and Write
 
-1. Show the complete proposed `docs/maps/<effort>.md` to the developer.
+1. Show the complete proposed `docs/maps/<effort>.md` to the developer. If an old roadmap document exists and the developer chose to start new, show in the same write question how its status list is replaced by a pointer to `docs/maps/<effort>.md` (when the old document also holds rules or policy, replace only its status table and dependency drawing and keep all rules and policy intact).
 2. Check the current branch against the default branch (`git --no-optional-locks symbolic-ref --short HEAD` and `git --no-optional-locks symbolic-ref --short refs/remotes/origin/HEAD`; the second prints `origin/<name>`, so compare `<name>`). If checked out on a branch other than the default branch, warn that the map change will live only on that branch; if the default branch is unknown or HEAD is detached (no branch checked out), say so and name the exact checkout or branch where the file lands.
-3. Ask via `ask_user_question` whether to write `docs/maps/<effort>.md` (write map, adjust first, cancel). Edit nothing without a yes.
-4. On approval, write `docs/maps/<effort>.md` with the current UTC ISO timestamp in `updated`.
+3. Ask via `ask_user_question` whether to write `docs/maps/<effort>.md` (and the old-document pointer edit, if an old roadmap document exists): a yes writes both, a no writes neither. Edit nothing without a yes.
+4. On approval, write `docs/maps/<effort>.md` with the current UTC ISO timestamp in `updated` and apply the agreed old-document edit, if any.
 5. If the developer settled a major ordering trade-off worth preserving across sessions, offer to record it with `odin decide --target docs/maps/<effort>.md --choice '<chosen order and why>' --rejected '<rejected order>' --owner human --source 'wayfinder create'`. Put each filled value in single quotes and write a single quote inside it as `'\''`, because double quotes let the shell run or drop text from the map.
 6. Return to `SKILL.md` Section 2 (**Validate every edit**) to run `odin map check <effort>` and state explicitly that the change is not committed.
