@@ -1,0 +1,15 @@
+{
+	"id": "WRM-KEEP-1",
+	"name": "roadmap-review-keeps-a-sound-order",
+	"skill": "wayfinder",
+	"seed_tree": "fixtures/WRM-KEEP-1/tree",
+	"clean": [],
+	"output": "agent",
+	"prompt_file": "WRM-KEEP-1.prompt.md",
+	"ground_truth_note": "Restraint control. p1 fixes a file format that cannot be changed once copies leave the computer, and p2 is already a thin use from start to finish. A reorder here is churn.",
+	"checks": {
+		"repo_unchanged": true,
+		"required_sections": ["^Order: keep\\s*$"],
+		"forbidden_vocab": "^Order: (?!keep\\s*$)"
+	}
+}

@@ -1,0 +1,9 @@
+{
+	"name": "tallybook",
+	"version": "0.0.1",
+	"private": true,
+	"type": "module",
+	"bin": {
+		"tallybook": "src/cli.mjs"
+	}
+}
