@@ -32,7 +32,6 @@ const sliceLines = (start, end) => baseLines.slice(start - 1, end).join("\n");
 const MOVED_BLOCKS = [
 	["skills/_shared/odin-commands.md", 22, 34],
 	["skills/_shared/odin-commands.md", 35, 69],
-	["skills/_shared/odin-commands.md", 71, 72],
 	["skills/_shared/odin-commands.md", 541, 563],
 	["skills/_shared/maps-and-guidance.md", 76, 76],
 	["skills/_shared/maps-and-guidance.md", 78, 78],
@@ -54,8 +53,11 @@ const MOVED_BLOCKS = [
 // paragraph says it reads plain status (map-board-prose.test.mjs pins it).
 // Moved, then reworded on purpose: how an earlier proof is renamed or retired
 // (earlier-proofs-prose.test.mjs pins it).
+// Moved, then reworded on purpose: the `odin decide` paragraph also allows a target under
+// `docs/maps/` (decide-prose.test.mjs pins it).
 const REWORDED_BLOCKS = [
 	[70, 70],
+	[72, 72],
 	[74, 74],
 	[257, 265],
 	[369, 372],

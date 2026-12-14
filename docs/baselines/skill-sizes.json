@@ -141,9 +141,9 @@
 	},
 	{
 		"skill": "wayfinder",
-		"skill_md_bytes": 6479,
-		"references_bytes": 0,
-		"total_bytes": 6479,
-		"est_tokens": 1620
+		"skill_md_bytes": 11107,
+		"references_bytes": 19820,
+		"total_bytes": 30927,
+		"est_tokens": 7732
 	}
 ]

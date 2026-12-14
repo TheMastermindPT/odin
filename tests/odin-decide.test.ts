@@ -384,6 +384,44 @@ describe("odin decide: bad input is broken, nothing written", () => {
 	);
 
 	it(
+		"B1: a decision can be recorded about a map file",
+		() => {
+			const r = repo();
+			r.put("docs/maps/launch.md", "x\n");
+			const { status, env } = r.decide(
+				argsOf({ target: "docs/maps/launch.md" }),
+			);
+			expect(status, env.summary).toBe(0);
+			expect(env.data).toMatchObject({
+				decision: "recorded",
+				target: "docs/maps/launch.md",
+			});
+			expect(decisionsFor(r.dir).entries.map((e) => e.target)).toEqual([
+				"docs/maps/launch.md",
+			]);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"B2: a folder with a similar name is refused, naming every allowed folder",
+		() => {
+			const r = repo();
+			r.put("docs/maps-old/a.md", "x\n");
+			const { status, env } = r.decide(
+				argsOf({ target: "docs/maps-old/a.md" }),
+			);
+			expect(status).toBe(2);
+			expect(env).toMatchObject({ verdict: "broken", data: null });
+			expect(JSON.stringify(env)).toContain(
+				"--target must be under .odin/artifacts/, docs/spec/, docs/adr/ or docs/maps/: docs/maps-old/a.md",
+			);
+			expect(r.logFiles()).toEqual([]);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
 		"5c. a blank choice, source or rejected, a bad or missing owner and a bad or escaping cite are broken",
 		() => {
 			const r = repo();

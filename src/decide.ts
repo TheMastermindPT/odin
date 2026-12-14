@@ -7,8 +7,9 @@
 //                              answer of this worktree, or a secret in a field
 //   broken (exit 2)            bad input (a blank text, a bad owner, a target that is
 //                              missing, a folder, a dangling link or outside
-//                              `.odin/artifacts/**`, `docs/spec/**`, `docs/adr/**`, a
-//                              malformed or escaping cite) or git failing
+//                              `.odin/artifacts/**`, `docs/spec/**`, `docs/adr/**`,
+//                              `docs/maps/**`, a malformed or escaping cite) or git
+//                              failing
 //
 // The human-answer rule is the approvals' (approval.mjs): the answer of the worktree the
 // call is made from (approvalPlaceOf, so a linked worktree whose `.odin/` lives in the
@@ -56,7 +57,7 @@ import type { AbsPath, RepoPath } from "./packet-types.ts";
 const USAGE =
 	'odin decide --target <artifact path> --choice "<text>" [--rejected "<text>"]... --owner human|lead --source "<text>" [--cites <path:line>]...';
 
-const ALLOWED = [".odin/artifacts/", "docs/spec/", "docs/adr/"];
+const ALLOWED = [".odin/artifacts/", "docs/spec/", "docs/adr/", "docs/maps/"];
 const CITE = /^(.+):([1-9]\d*)$/;
 const ASK_FIRST = "ask the developer first, or record it as --owner lead";
 const NO_ANSWER = `odin: ${NO_ANSWER_REASON}; ${ASK_FIRST}`;
@@ -152,7 +153,7 @@ const allowedRel = (given: string, cwd: AbsPath, where: Where): RepoPath => {
 		throw new Error(`--target is outside the repository: ${given}`);
 	if (!isAllowed(rel))
 		throw new Error(
-			`--target must be under .odin/artifacts/, docs/spec/ or docs/adr/: ${rel}`,
+			`--target must be under .odin/artifacts/, docs/spec/, docs/adr/ or docs/maps/: ${rel}`,
 		);
 	return rel;
 };
