@@ -118,6 +118,25 @@ describe("chain handoff writer (S17)", () => {
 	);
 
 	it(
+		"handoff write --if-absent saves when nothing waits and never replaces what does",
+		() => {
+			const { wt } = fixture();
+			const first = write(wt, "--if-absent", "--next", "/odin:design p1");
+			expect(first.stderr).toBe("");
+			expect(first.status).toBe(0);
+			const before = readFileSync(handoffPath(wt), "utf8");
+			const second = write(wt, "--if-absent", "--next", "/odin:design p2");
+			expect(second.status).toBe(2);
+			expect(second.stdout).toBe("");
+			expect(second.stderr).toBe(
+				`handoff: broken: a handoff is already waiting at ${handoffPath(wt)}\n`,
+			);
+			expect(readFileSync(handoffPath(wt), "utf8")).toBe(before);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
 		"handoff write refuses broken input",
 		() => {
 			const { wt } = fixture();

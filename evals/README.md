@@ -22,6 +22,7 @@ The harness scripts:
 | `harness/run-eval.mjs` | sets up a case's worktree, runs `claude -p` headless, records timing and tokens, and grades the artifact |
 | `harness/grade-artifact.mjs` | the mechanical grader (every check executable) |
 | `harness/table-rows.mjs` | per-row recall, restraint and citation checks over a six-column findings table |
+| `harness/repo-unchanged.mjs` | did a run leave its repository as it was seeded |
 | `harness/recall-anchors.mjs` | the one recall-anchor rule both recall checks use |
 | `harness/grade-semantic.mjs` | the Gate 2 semantic grader harness: calibration, pinned prompt, blind input |
 | `harness/compare-evals.mjs` | the scorecard from run results, and the stop rule the runners call between trials |
@@ -36,7 +37,7 @@ The harness scripts:
 `evals/public/` holds self-contained cases anyone can run using checked-in
 snapshots of Odin's own seam files, with no external checkouts or archive
 history required. See `public/artifact-coverage-reviewer/README.md` for the
-situation-sweep cases.
+situation-sweep cases and `public/wayfinder/README.md` for the roadmap review cases.
 
 `evals/trigger-sets/` holds one JSON list of `{ query, should_trigger }` per skill,
 for `trigger-eval.mjs`.
@@ -142,6 +143,9 @@ and complete role output. A header alone, a missing summary row, or an unavailab
 broken, pending, stale or incomplete report fails integrity and earns no restraint,
 absence, vocabulary or ceiling credit. Completed inspection with findings
 (`outcome: failed`) is distinct from broken execution.
+
+`checks.repo_unchanged` fails a run that edited, added or deleted a file or made a commit in
+its repository. Ignored paths do not count, and a repository git cannot read fails.
 
 Semantic (a grader model, second stage): does the matched finding actually describe
 the known defect. Semantic grades never override mechanical fails.

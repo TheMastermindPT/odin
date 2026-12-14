@@ -39,6 +39,7 @@ import {
 	recallMark,
 	withoutCites,
 } from "./recall-anchors.mjs";
+import { repoUnchanged } from "./repo-unchanged.mjs";
 import { findingRows, gradeTableRows } from "./table-rows.mjs";
 
 // ---------- CLI ----------
@@ -559,6 +560,12 @@ if (checks.frontmatter) {
 			ok ? "present" : "missing",
 		);
 	}
+}
+
+// ---------- the run left its repository alone ----------
+if (checks.repo_unchanged) {
+	const { passed, evidence } = repoUnchanged(repo, caseRef);
+	expect("the run left its repository unchanged", passed, evidence);
 }
 
 // ---------- 6. agent-output contract checks ----------
