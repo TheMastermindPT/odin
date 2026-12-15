@@ -1,7 +1,9 @@
 // cross-result.ts — the one definition of what a cross model answers and what `odin
-// cross` makes of it. The answer schema is what a driver is handed (`--json-schema
-// <file>`) and what every answer is checked against (json-schema-check.ts), so the two
-// cannot drift; the data schema is the normalised result in `odin cross`'s envelope.
+// cross` makes of it. The answer schema is what every answer is checked against
+// (json-schema-check.ts); the driver schema file (`--json-schema <file>`) adds the
+// `fails_at` pattern for scout so the model knows the format while per-option ingest
+// rejects only a bad option instead of discarding the whole answer. The data schema is
+// the normalised result in `odin cross`'s envelope.
 //
 //   review answer  { findings: [{ id, title, severity, claim,
 //                                 evidence: [{ path, startLine, endLine, quoted[] }] }] }
@@ -14,9 +16,9 @@
 //
 // The scout's fields are agents/mechanism-scout.md's OPTION row, one field per column.
 // Normalised, each carries `{ role, driver, provider, model, rev, schema_version: 1,
-// rejected_count }`; each review finding, verify row and sweep compound adds
-// `ingest_status` (`ok` or `rejected-by-ingest`) and, when rejected, `ingest_note`; a
-// verify result adds `unanswered`, the input ids no accepted row answers.
+// rejected_count }`; each review finding, scout option, verify row and sweep compound
+// adds `ingest_status` (`ok` or `rejected-by-ingest`) and, when rejected, `ingest_note`;
+// a verify result adds `unanswered`, the input ids no accepted row answers.
 
 import { type JsonSchema, SCHEMA_DIALECT, schema } from "./contract.ts";
 
@@ -69,7 +71,7 @@ export type Finding = {
 	readonly evidence: readonly Evidence[];
 };
 
-type ScoutOption = {
+export type ScoutOption = {
 	readonly n: number;
 	readonly mechanism: string;
 	readonly fails_when: string;
@@ -122,13 +124,26 @@ const FINDING_FIELDS = {
 	evidence: schema.array(EVIDENCE),
 };
 
-const OPTION = schema.object({
+/** The `fails_at` format a scout driver is asked for: `n/a`, `path:line`, or
+    `path:start-end` (accepted as its first line). */
+const FAILS_AT_PATTERN = "^(n/a|[^:\\r\\n]+:[1-9][0-9]*(-[1-9][0-9]*)?)$";
+const FAILS_AT_DESCRIPTION =
+	'Where the failure shows: "n/a", or a repository-relative "path:line" (e.g. "src/cart.ts:4"; a line range "path:start-end" is accepted as its first line).';
+
+const OPTION_FIELDS = {
 	n: schema.integer(),
 	mechanism: text(),
 	fails_when: text(),
-	fails_at: text(),
+	fails_at: { ...text(), description: FAILS_AT_DESCRIPTION },
 	switch_cost: text(),
 	grounding: text(),
+};
+
+const OPTION = schema.object(OPTION_FIELDS);
+
+const DRIVER_OPTION = schema.object({
+	...OPTION_FIELDS,
+	fails_at: { ...OPTION_FIELDS.fails_at, pattern: FAILS_AT_PATTERN },
 });
 
 const SCOUT_EXTRAS = { anchored: text(), fewer_than_two_reason: text() };
@@ -167,6 +182,14 @@ const ANSWERS: { readonly [role in Role]: JsonSchema } = {
 	}),
 };
 
+const DRIVER_ANSWERS: { readonly [role in Role]: JsonSchema } = {
+	...ANSWERS,
+	scout: schema.object(
+		{ options: schema.array(DRIVER_OPTION), ...SCOUT_EXTRAS },
+		["options"],
+	),
+};
+
 /** The schema a cross model's answer for `role` must match. */
 export const answerSchema = (role: Role): JsonSchema => ANSWERS[role];
 
@@ -174,7 +197,7 @@ export const answerSchema = (role: Role): JsonSchema => ANSWERS[role];
 export const answerSchemaFile = (role: Role): JsonSchema => ({
 	$schema: SCHEMA_DIALECT,
 	title: `odin cross ${role} answer (schema 1)`,
-	...ANSWERS[role],
+	...DRIVER_ANSWERS[role],
 });
 
 export const SCHEMA_VERSION = 1;
@@ -229,7 +252,11 @@ export const crossDataSchema = (drivers: readonly string[]): JsonSchema => {
 			[...Object.keys(reviewHead), "findings"],
 		),
 		schema.object(
-			{ ...scoutHead, options: schema.array(OPTION), ...SCOUT_EXTRAS },
+			{
+				...scoutHead,
+				options: schema.array(normal(OPTION_FIELDS)),
+				...SCOUT_EXTRAS,
+			},
 			[...Object.keys(scoutHead), "options"],
 		),
 		schema.object({
