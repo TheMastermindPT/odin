@@ -13,16 +13,17 @@
 //   5. handoff     a pending handoff written on this branch whose artifact is as it was:
 //                  the step the last stage handed on (its skill and its artifact);
 //   6. draft or    the current feature's approved intent has no slice file yet (draft
-//      implement   its first slice), or its last slice is approved (implement it);
+//      implement   its first slice), or an unfinished slice is approved (implement the
+//                  last unfinished slice);
 //   7. draft       an active flat brief nobody approves (an unfinished discover or
 //                  research brief), or an approved one whose status is not ready yet;
 //   8. issue       pending odin issue drafts;
 //   9. start       nothing in progress: the plugin's entry skills.
 // Steps 2-4 look at the current feature (intent, then slices in order) and then the
 // active flat briefs. A drifted handoff, or one from another branch, is a reconcile
-// (step 1), never a handoff. A slice's completion is not recorded in any file status
-// reads, so an approved last slice is named to implement, never reported as done; the
-// handoff that implement writes on to /odin:validate is what moves past it.
+// (step 1), never a handoff. Slices that are already accepted (or marked done with no
+// acceptance state saying otherwise) are skipped, and when every slice is finished step 6
+// yields nothing so status moves on to flat briefs, issue drafts or start.
 // `data.next` is `{ action, reason, target }`: the step above, one readable line, and the
 // file or feature folder it names (null when none).
 
@@ -35,6 +36,7 @@ import {
 	type FeatureView,
 	type FileView,
 	isApproved,
+	isSliceFinished,
 } from "./status-artifacts.ts";
 
 export const NEXT_ACTIONS = [
@@ -176,8 +178,7 @@ const approvalStep = (files: readonly Approvable[]): Next | null => {
 
 const featureStep = (feature: FeatureView | null): Next | null => {
 	if (feature === null || !isApproved(feature.intent?.approval)) return null;
-	const last = feature.slices.at(-1);
-	if (last === undefined) {
+	if (feature.slices.length === 0) {
 		const folder = feature.path;
 		return step(
 			"draft",
@@ -185,8 +186,10 @@ const featureStep = (feature: FeatureView | null): Next | null => {
 			folder,
 		);
 	}
-	return isApproved(last.approval)
-		? step("implement", `/odin:implement ${last.file}`, last.file)
+	const next = feature.slices.filter((s) => !isSliceFinished(s)).at(-1);
+	if (next === undefined) return null;
+	return isApproved(next.approval)
+		? step("implement", `/odin:implement ${next.file}`, next.file)
 		: null;
 };
 

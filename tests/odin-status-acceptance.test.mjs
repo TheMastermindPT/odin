@@ -179,6 +179,47 @@ describe("accepted", () => {
 		},
 		TIMEOUT,
 	);
+
+	it(
+		"data.next skips accepted slices, names an earlier unbuilt slice, and moves past implement when every slice is accepted",
+		() => {
+			const f = feature();
+			const c2 = f.commit("src/b.ts", "1\n", "s2");
+			recordAcceptance(f.s2, c2, f.dir);
+			const first = read(f.dir);
+			expect([first.s1, first.s2?.state]).toEqual([undefined, "accepted"]);
+			expect(first.next).toEqual({
+				action: "implement",
+				reason: `/odin:implement ${FEATURES}/alpha/slices/01-s1.md`,
+				target: `${FEATURES}/alpha/slices/01-s1.md`,
+			});
+
+			// Once every slice is accepted, data.next does not say implement.
+			const c1 = f.commit("src/a.ts", "1\n", "s1");
+			recordAcceptance(f.s1, c1, f.dir);
+			const done = read(f.dir);
+			expect([done.s1?.state, done.s2?.state]).toEqual([
+				"accepted",
+				"accepted",
+			]);
+			expect(done.next.action).toBe("start");
+			expect(done.next.action).not.toBe("implement");
+
+			// A voided slice comes back as the next slice to implement.
+			f.fix("src/a.ts", "2\n");
+			const voided = read(f.dir);
+			expect([voided.s1?.state, voided.s2?.state]).toEqual([
+				"void",
+				"accepted",
+			]);
+			expect(voided.next).toEqual({
+				action: "implement",
+				reason: `/odin:implement ${FEATURES}/alpha/slices/01-s1.md`,
+				target: `${FEATURES}/alpha/slices/01-s1.md`,
+			});
+		},
+		TIMEOUT,
+	);
 });
 
 describe("awaiting", () => {
