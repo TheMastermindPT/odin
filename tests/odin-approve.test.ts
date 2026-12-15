@@ -388,6 +388,66 @@ describe("odin approve", () => {
 		for (const env of seen) expect.soft(validate(env, printed)).toEqual([]);
 	});
 
+	it("resolves a relative parent from the checkout holding the artifact when called from a linked worktree", () => {
+		const parent = realPath(mkdtempSync(join(tmpdir(), "odin-approve-wt-")));
+		dirs.push(parent);
+		const main = join(parent, "main");
+		const linked = join(parent, "linked");
+		mkdirSync(main);
+		const git = (...args: string[]) => {
+			const res = spawnSync("git", args, { cwd: main, encoding: "utf-8" });
+			if (res.status !== 0) throw new Error(res.stderr);
+		};
+		git("init", "-q", "-b", "main");
+		git("config", "user.email", "a@example.invalid");
+		git("config", "user.name", "a");
+		writeFileSync(join(main, ".gitignore"), ".odin/\n");
+		git("add", "-A");
+		git("commit", "-q", "-m", "base");
+		git("worktree", "add", "-q", "-b", "feat/wt", linked);
+
+		const sliceRel = ".odin/artifacts/features/alpha/slices/01-a.md";
+		const slice1 = join(main, ...sliceRel.split("/"));
+		const slice2 = join(
+			main,
+			".odin",
+			"artifacts",
+			"features",
+			"alpha",
+			"slices",
+			"02-b.md",
+		);
+		mkdirSync(dirname(slice1), { recursive: true });
+		writeFileSync(slice1, docText({ slice: "a" }));
+		writeFileSync(
+			slice2,
+			docText({ slice: "b" }).replace(
+				"status: in-progress",
+				`status: in-progress\nparent: ${sliceRel}`,
+			),
+		);
+
+		const rec1 = runOdin(["approve", "record", slice1], main);
+		expect(rec1.status).toBe(0);
+		// Both record and check from the linked worktree on the absolute path find parent in main.
+		const rec2FromWt = runOdin(["approve", "record", slice2], linked);
+		expect(rec2FromWt.status).toBe(0);
+		expect((rec2FromWt.json().data as Record<string, unknown>).decision).toBe(
+			"recorded",
+		);
+
+		const checkMain = runOdin(["approve", "check", slice2], main);
+		const checkWt = runOdin(["approve", "check", slice2], linked);
+		expect(checkMain.status).toBe(0);
+		expect(checkWt.status).toBe(0);
+		expect((checkMain.json().data as Record<string, unknown>).decision).toBe(
+			"keep",
+		);
+		expect((checkWt.json().data as Record<string, unknown>).decision).toBe(
+			"keep",
+		);
+	});
+
 	it.each([
 		[["check", "missing.md"], /artifact is not a readable file/],
 		[["check"], /missing check\|record and <path>/],

@@ -235,6 +235,12 @@ function evidenceHome(artifactPath) {
 const evidenceDir = (home, evidence) =>
 	resolve(home, ".odin", "evidence", ...evidence.split("/"));
 
+/** The folder holding `.odin/` for `artifactPath`, or null outside `.odin/artifacts/`. */
+export function artifactHome(artifactPath) {
+	const where = evidenceHome(artifactPath);
+	return where ? resolve(where.home || "/") : null;
+}
+
 /** The evidence folders of `artifactPath` (evidenceHome), there or not: beside the
     `.odin/artifacts/` folder that holds it, and at the same place in the main worktree
     (candidate-workflow.md). */

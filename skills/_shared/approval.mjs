@@ -58,13 +58,14 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { appendOnlyProblems } from "./append-only.mjs";
 import { isMain } from "./is-main.mjs";
 import { realArg, realPosix, useRealCwd } from "./real-path.mjs";
 import {
 	approvedCopies,
 	approvedCopyDir,
+	artifactHome,
 	contentHashOf,
 	stampArtifact,
 	validateArtifact,
@@ -164,9 +165,12 @@ const newestApprovedCopy = (artifact) => {
 	return latestOf(copies);
 };
 
-/** Validate (without the old hash, which is about to change) and stamp. */
+/** Validate (without the old hash, which is about to change) and stamp. A relative
+    `parent:` is resolved from the repository folder holding `artifact` (artifactHome),
+    falling back to `root` outside `.odin/artifacts/`. */
 const validateAndStamp = (artifact, root, options) => {
-	const { errors } = validateArtifact(artifact, root, {
+	const parentRoot = artifactHome(resolve(root, artifact)) ?? root;
+	const { errors } = validateArtifact(artifact, parentRoot, {
 		verifyHash: false,
 		...options,
 	});
@@ -186,7 +190,8 @@ const unknownLatest = ({ tied, undated }) => {
 
 /** Does `artifact` keep its approval? `{ decision: "keep", copy, contentHash }`,
     `{ decision: "ask", reason, changes }` or `{ decision: "invalid", errors }`; throws
-    on a broken call. `root` resolves a `parent:` (validate-artifact.mjs). */
+    on a broken call. A relative `parent:` resolves from the folder holding `artifact`'s
+    `.odin/`, falling back to `root` outside `.odin/artifacts/`. */
 export const checkApproval = (artifact, root = process.cwd()) => {
 	const newest = newestApprovedCopy(artifact);
 	const unknown = unknownLatest(newest);
