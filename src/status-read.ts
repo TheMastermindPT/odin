@@ -26,9 +26,9 @@ import { readSide } from "./status-activity.ts";
 import {
 	type Broken,
 	type FeatureView,
+	isFinished,
 	namesBranch,
 	readArtifacts,
-	type SliceView,
 } from "./status-artifacts.ts";
 import type { CardInput, CurrentBy, Features } from "./status-card.ts";
 import { readRepo } from "./status-git.ts";
@@ -91,15 +91,6 @@ export const pickFeature = (
 
 const messageOf = (error: unknown): string =>
 	error instanceof Error ? error.message : String(error);
-
-/** Accepted, or marked done with no acceptance state that says otherwise. */
-export const isSliceFinished = ({ acceptance, status }: SliceView): boolean =>
-	acceptance === undefined
-		? status === "done"
-		: acceptance.state === "accepted";
-
-export const isFinished = ({ slices }: FeatureView): boolean =>
-	slices.length > 0 && slices.every(isSliceFinished);
 
 /** `text` with every path into an `.odin/` or `.git/` folder told from that folder. */
 export const relative = (text: string): string =>

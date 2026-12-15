@@ -1,10 +1,10 @@
 // json-schema-check.ts — a minimal JSON Schema (draft 2020-12) validator: the keywords
-// src/contract.ts emits (type, const, enum, properties, required, additionalProperties:
-// false or a schema every unnamed property is checked against, items, oneOf) and
-// nothing else. An unknown keyword is an error, so a schema that
-// grows past this subset fails instead of passing unchecked. `odin cross` checks the other
-// model's output with it against the very schema it hands that model (cross-result.ts); the
-// envelope tests check every envelope with it (tests/helpers/json-schema.ts).
+// src/contract.ts and cross-result.ts emit (type, const, enum, pattern, description,
+// properties, required, additionalProperties: false or a schema every unnamed property is
+// checked against, items, oneOf) and nothing else. An unknown keyword is an error, so a
+// schema that grows past this subset fails instead of passing unchecked. `odin cross`
+// checks the other model's output with it against the role's schema (cross-result.ts);
+// the envelope tests check every envelope with it (tests/helpers/json-schema.ts).
 
 import type { JsonSchema } from "./contract.ts";
 
@@ -12,9 +12,11 @@ const KNOWN = new Set([
 	"$schema",
 	"$id",
 	"title",
+	"description",
 	"type",
 	"const",
 	"enum",
+	"pattern",
 	"properties",
 	"required",
 	"additionalProperties",
@@ -67,6 +69,17 @@ const oneOfErrors = (value: unknown, branches: JsonSchema[], at: string) => {
 const itemErrors = (value: unknown[], items: JsonSchema, at: string) =>
 	value.flatMap((item, i) => validate(item, items, `${at}[${i}]`));
 
+const patternErrors = (
+	value: unknown,
+	pattern: unknown,
+	at: string,
+): string[] => {
+	if (typeof pattern !== "string") return [`${at}: pattern must be a string`];
+	return typeof value === "string" && !new RegExp(pattern).test(value)
+		? [`${at}: does not match ${JSON.stringify(pattern)}`]
+		: [];
+};
+
 type Check = (value: unknown, schema: JsonSchema, at: string) => string[];
 
 /** One check per keyword family, each empty when its keyword is absent. */
@@ -79,6 +92,8 @@ const CHECKS: readonly Check[] = [
 		"enum" in schema && !(schema.enum as unknown[]).includes(value)
 			? [`${at}: not one of ${JSON.stringify(schema.enum)}`]
 			: [],
+	(value, schema, at) =>
+		"pattern" in schema ? patternErrors(value, schema.pattern, at) : [],
 	(value, schema, at) =>
 		isRecord(value) ? objectErrors(value, schema, at) : [],
 	(value, schema, at) =>

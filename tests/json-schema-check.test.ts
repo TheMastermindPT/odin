@@ -24,4 +24,20 @@ describe("json-schema-check: additionalProperties", () => {
 		expect(validate({ a: 1 }, closed)).toEqual(["$: unexpected property a"]);
 		expect(validate({ a: 1 }, { type: "object" })).toEqual([]);
 	});
+
+	it("accepts description as metadata and validates string pattern", () => {
+		const schema = {
+			type: "string",
+			description: "n/a or path:line",
+			pattern: "^(n/a|[^:\\r\\n]+:[1-9][0-9]*)$",
+		};
+		expect(validate("n/a", schema)).toEqual([]);
+		expect(validate("src/cart.ts:4", schema)).toEqual([]);
+		expect(validate("src/cart.ts", schema)).toEqual([
+			`$: does not match ${JSON.stringify(schema.pattern)}`,
+		]);
+		expect(validate("ok", { type: "string", pattern: 42 })).toEqual([
+			"$: pattern must be a string",
+		]);
+	});
 });

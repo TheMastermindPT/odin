@@ -11,6 +11,8 @@
 import { chmodSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { answerSchemaFile } from "../src/cross-result.ts";
+import { validate } from "../src/json-schema-check.ts";
 import {
 	CART,
 	callCross,
@@ -286,7 +288,10 @@ describe("odin cross ingest of a scout", () => {
 			expect(two.env.data).toMatchObject({
 				role: "scout",
 				driver: "t3",
-				options: [OPTION, { ...OPTION, n: 2, fails_at: "n/a" }],
+				options: [
+					{ ...OPTION, ingest_status: "ok" },
+					{ ...OPTION, n: 2, fails_at: "n/a", ingest_status: "ok" },
+				],
 				rejected_count: 0,
 			});
 			const one = ingest(r, "scout", {
@@ -327,18 +332,200 @@ describe("odin cross ingest of a scout", () => {
 		TEST_TIMEOUT,
 	);
 
+	it(
+		"the scout driver schema states the fails_at format with description and pattern",
+		() => {
+			const driverSchema = answerSchemaFile("scout");
+			const failsAt = (
+				(
+					(driverSchema.properties as Record<string, Record<string, unknown>>)
+						.options.items as Record<string, Record<string, unknown>>
+				).properties as Record<string, Record<string, unknown>>
+			).fails_at;
+			expect(typeof failsAt.description).toBe("string");
+			expect(failsAt.description).toContain("n/a");
+			expect(failsAt.description).toContain("path:line");
+			expect(typeof failsAt.pattern).toBe("string");
+			expect(
+				validate(
+					{ options: [OPTION, { ...OPTION, n: 2, fails_at: "n/a" }] },
+					driverSchema,
+				),
+			).toEqual([]);
+			expect(
+				validate(
+					{ options: [{ ...OPTION, fails_at: "src/cart.ts:12-20" }] },
+					driverSchema,
+				),
+			).toEqual([]);
+			expect(
+				validate(
+					{ options: [{ ...OPTION, fails_at: "src/cart.ts" }] },
+					driverSchema,
+				).length,
+			).toBeGreaterThan(0);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"a line range in fails_at is accepted as its first line; a reversed range rejects only that option",
+		() => {
+			const r = crossRepo();
+			const range = ingest(r, "scout", {
+				options: [
+					{ ...OPTION, n: 1, fails_at: "src/cart.ts:12-20" },
+					{ ...OPTION, n: 2, fails_at: "n/a" },
+				],
+			});
+			expect(range.status).toBe(0);
+			expect(range.env.verdict).toBe("acceptable");
+			expect(range.env.data).toMatchObject({
+				rejected_count: 0,
+				options: [
+					{ ...OPTION, n: 1, fails_at: "src/cart.ts:12", ingest_status: "ok" },
+					{ ...OPTION, n: 2, fails_at: "n/a", ingest_status: "ok" },
+				],
+			});
+
+			const reversed = ingest(r, "scout", {
+				options: [
+					OPTION,
+					{ ...OPTION, n: 2, fails_at: "n/a" },
+					{ ...OPTION, n: 3, fails_at: "src/cart.ts:20-12" },
+				],
+			});
+			expect(reversed.status).toBe(0);
+			expect(reversed.env.verdict).toBe("acceptable");
+			const options = (reversed.env.data?.options ?? []) as Record<
+				string,
+				unknown
+			>[];
+			expect(options.map((o) => o.ingest_status)).toEqual([
+				"ok",
+				"ok",
+				"rejected-by-ingest",
+			]);
+			expect(options[2]?.ingest_note).toContain('"src/cart.ts:20-12"');
+			expect(reversed.env.diagnostics.join("\n")).toContain(
+				'option 3: rejected by ingest: fails_at has reversed line range: "src/cart.ts:20-12"',
+			);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"one bad fails_at rejects only that option, keeps the good options and shows the refused value",
+		() => {
+			const r = crossRepo();
+			const oneGoodOneBad = ingest(r, "scout", {
+				options: [OPTION, { ...OPTION, n: 2, fails_at: "src/cart.ts" }],
+			});
+			expect(oneGoodOneBad.status).toBe(0);
+			// Only 1 valid option remains with no fewer_than_two_reason -> uncertain, never broken.
+			expect(oneGoodOneBad.env.verdict).toBe("uncertain");
+			expect(oneGoodOneBad.env.data).toMatchObject({
+				rejected_count: 1,
+				options: [
+					{ ...OPTION, ingest_status: "ok" },
+					{
+						...OPTION,
+						n: 2,
+						fails_at: "src/cart.ts",
+						ingest_status: "rejected-by-ingest",
+						ingest_note: 'fails_at is neither n/a nor path:line: "src/cart.ts"',
+					},
+				],
+			});
+			expect(oneGoodOneBad.env.diagnostics).toContain(
+				'option 2: rejected by ingest: fails_at is neither n/a nor path:line: "src/cart.ts"',
+			);
+
+			// Two good options + one bad -> acceptable with rejected_count 1.
+			const twoGoodOneBad = ingest(r, "scout", {
+				options: [
+					OPTION,
+					{ ...OPTION, n: 2, fails_at: "n/a" },
+					{ ...OPTION, n: 3, fails_at: "when the queue overflows" },
+				],
+			});
+			expect(twoGoodOneBad.status).toBe(0);
+			expect(twoGoodOneBad.env.verdict).toBe("acceptable");
+			expect(twoGoodOneBad.env.data?.rejected_count).toBe(1);
+			expect(twoGoodOneBad.env.diagnostics).toContain(
+				'option 3: rejected by ingest: fails_at is neither n/a nor path:line: "when the queue overflows"',
+			);
+
+			// Every option rejected -> uncertain even if fewer_than_two_reason is set.
+			const allBad = ingest(r, "scout", {
+				options: [{ ...OPTION, n: 1, fails_at: "src/cart.ts" }],
+				fewer_than_two_reason: "one seam",
+			});
+			expect(allBad.status).toBe(0);
+			expect(allBad.env.verdict).toBe("uncertain");
+			expect(allBad.env.summary).toMatch(/every option was rejected/);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"a refused fails_at that trips the pre-send gate is withheld from diagnostics and ingest_note",
+		() => {
+			const r = crossRepo();
+			const token = ["ghp", "_".concat("a".repeat(36))].join("");
+			const privateFile = join(r.io, "private-terms.txt");
+			writeFileSync(privateFile, "ProjectSecretCodename\n");
+			const file = join(r.io, "scout-gated.json");
+			writeFileSync(
+				file,
+				JSON.stringify({
+					options: [
+						OPTION,
+						{ ...OPTION, n: 2, fails_at: token },
+						{ ...OPTION, n: 3, fails_at: ".env" },
+						{ ...OPTION, n: 4, fails_at: "ProjectSecretCodename" },
+					],
+				}),
+			);
+			const { status, env } = callCross(
+				["ingest", "--role", "scout", "--file", file, "--rev", r.rev],
+				r.dir,
+				r.env({ ODIN_PRIVATE_TERMS: privateFile }),
+			);
+			expect(status).toBe(0);
+			const diagnosticsText = env.diagnostics.join("\n");
+			expect(diagnosticsText).not.toContain(token);
+			expect(diagnosticsText).not.toContain(".env");
+			expect(diagnosticsText).not.toContain("ProjectSecretCodename");
+			const options = (env.data?.options ?? []) as Record<string, unknown>[];
+			for (const opt of options.slice(1)) {
+				expect(opt.ingest_status).toBe("rejected-by-ingest");
+				expect(opt.ingest_note).toBe(
+					"fails_at is neither n/a nor path:line: <value withheld: it holds a gate hit>",
+				);
+			}
+			expect(env.diagnostics).toEqual([
+				"option 2: rejected by ingest: fails_at is neither n/a nor path:line: <value withheld: it holds a gate hit>",
+				"option 3: rejected by ingest: fails_at is neither n/a nor path:line: <value withheld: it holds a gate hit>",
+				"option 4: rejected by ingest: fails_at is neither n/a nor path:line: <value withheld: it holds a gate hit>",
+			]);
+		},
+		TEST_TIMEOUT,
+	);
+
 	it.each([
 		["an absolute fails_at", "/src/cart.ts:4"],
 		["a .. fails_at", "../cart.ts:4"],
-		["a fails_at with no line", "src/cart.ts"],
+		["a Windows drive fails_at", "C:/x/cart.ts:4"],
 	])(
 		"%s breaks the whole result",
 		(_, failsAt) => {
 			const r = crossRepo();
-			const { status } = ingest(r, "scout", {
+			const { status, env } = ingest(r, "scout", {
 				options: [OPTION, { ...OPTION, n: 2, fails_at: failsAt }],
 			});
 			expect(status).toBe(2);
+			expect(env.verdict).toBe("broken");
 		},
 		TEST_TIMEOUT,
 	);

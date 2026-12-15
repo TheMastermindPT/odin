@@ -37,6 +37,8 @@ import {
 	ARTIFACTS,
 	type FeatureView,
 	isApproved,
+	isFinished,
+	isSliceFinished,
 	type SliceView,
 } from "./status-artifacts.ts";
 import {
@@ -47,13 +49,7 @@ import {
 	readRebase,
 } from "./status-base.ts";
 import { type Next, nextStep } from "./status-next.ts";
-import {
-	isFinished,
-	isSliceFinished,
-	pickNamed,
-	readStatus,
-	type StatusRead,
-} from "./status-read.ts";
+import { pickNamed, readStatus, type StatusRead } from "./status-read.ts";
 import {
 	type Mover,
 	moverOf,

@@ -170,6 +170,15 @@ export const namesBranch = (feature: FeatureView, branch: string): boolean =>
 export const isApproved = (approval: Approval | undefined): boolean =>
 	approval === "matches" || approval === "append-only";
 
+/** Accepted, or marked done with no acceptance state that says otherwise. */
+export const isSliceFinished = ({ acceptance, status }: SliceView): boolean =>
+	acceptance === undefined
+		? status === "done"
+		: acceptance.state === "accepted";
+
+export const isFinished = ({ slices }: FeatureView): boolean =>
+	slices.length > 0 && slices.every(isSliceFinished);
+
 const messageOf = (error: unknown): string =>
 	error instanceof Error ? error.message : String(error);
 

@@ -43,6 +43,9 @@ export type GateHit = {
 
 /** The `source` shown for a path that itself trips a content rule. */
 const WITHHELD_SOURCE = "<path withheld: it holds a gate hit>";
+/** The text shown for a diagnostic value that trips any pre-send gate rule. */
+const WITHHELD_VALUE = "<value withheld: it holds a gate hit>";
+const SHOWN_VALUE_MAX = 120;
 
 // A cited path: a backticked token without spaces, or a `path:line` word.
 const TICKED = /`([^`\s]+)`/g;
@@ -89,6 +92,23 @@ export const gatePacket = (file: string, text: string): GateHit[] => {
 		.flatMap((line, i) =>
 			lineHits(line, terms).map((rule_id) => ({ file, line: i + 1, rule_id })),
 		);
+};
+
+/** `value` as a diagnostic may show it: JSON-quoted on one line, at most SHOWN_VALUE_MAX
+    chars, or WITHHELD_VALUE when the text or its path trips any pre-send gate rule
+    (content rules, ODIN_PRIVATE_TERMS or path rules). */
+export const showGatedValue = (value: string): string => {
+	const terms = privateTerms().map(privateTermPattern);
+	const lines = value.replace(/\r\n/g, "\n").split("\n");
+	const pathHit = pathRuleIds(value.trim().replaceAll("\\", "/")).length > 0;
+	const hit = pathHit || lines.some((line) => lineHits(line, terms).length > 0);
+	if (hit) return WITHHELD_VALUE;
+	const oneLine = value.replace(/\r?\n/g, "\\n");
+	const shown =
+		oneLine.length > SHOWN_VALUE_MAX
+			? `${oneLine.slice(0, SHOWN_VALUE_MAX)}...`
+			: oneLine;
+	return JSON.stringify(shown);
 };
 
 /** The hits a `secrets.allow` entry accepted, per (source, rule_id): never the text. */
