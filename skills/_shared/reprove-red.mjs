@@ -1040,8 +1040,10 @@ const loadReasons = (code, report, log) => {
 };
 
 /** The paths at the base and at the slice commit (from the top folder, also from a
-    `--in` run folder), and a reader of a file's text. */
+    `--in` run folder), the paths the slice changes (from the top folder whatever
+    `diff.relative` says), and a reader of a file's text that reads each file once. */
 const treesOf = (cwd, base, commit) => {
+	const texts = new Map();
 	const filesAt = (rev) =>
 		gitIn(cwd, ["ls-tree", "-r", "-z", "--full-tree", "--name-only", rev])
 			.split("\0")
@@ -1051,7 +1053,21 @@ const treesOf = (cwd, base, commit) => {
 		commit,
 		baseFiles: filesAt(base),
 		commitFiles: filesAt(commit),
-		textAt: (rev, path) => gitIn(cwd, ["show", `${rev}:${path}`]),
+		changedFiles: gitIn(cwd, [
+			"diff",
+			"-z",
+			"--no-relative",
+			"--name-only",
+			base,
+			commit,
+		])
+			.split("\0")
+			.filter(Boolean),
+		textAt: (rev, path) => {
+			const key = `${rev}:${path}`;
+			if (!texts.has(key)) texts.set(key, gitIn(cwd, ["show", key]));
+			return texts.get(key);
+		},
 	};
 };
 

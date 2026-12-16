@@ -10,6 +10,10 @@ All notable changes to Odin are documented in this file.
 - **Roadmap decisions in `odin decide`:** `--target` also accepts a file under `docs/maps/`.
 - **Roadmap review eval cases:** two public cases check that a review keeps a sound order and moves a late first real use forward, with a new `checks.repo_unchanged` grader check.
 
+### Fixed
+
+- **Keyword arguments the slice adds in `odin reprove-red` (#56):** a Python test module that fails to load with `TypeError: <Class>.__init__() got an unexpected keyword argument '<name>'` (or `<Class>.__new__()` for a `NamedTuple`, or the same error from a function or method) is `red (import)` when a file the slice changes declares that keyword as a field or parameter of that class or function and did not at the base, instead of a broken run. A method counts only inside its own class; a word in a comment, docstring or body never counts. Any other `TypeError` stays broken.
+
 ## [0.3.0] - 2026-12-13
 
 ### Added

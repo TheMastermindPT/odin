@@ -4,8 +4,14 @@
 // with exit 2 (a test module) or exit 4 (a conftest) before any test runs. Such a failure
 // is red only when the error names a module or a name the slice adds: the module has a
 // file at the slice commit and none at the base, or the name is in the module's file at
-// the slice commit and not at the base. Anything else (a missing dependency, a syntax
-// error) stays broken (degrade-distinguishes-broken).
+// the slice commit and not at the base. A module that calls a class or a function with a
+// keyword argument the slice adds (a new dataclass field, a new parameter; odin#56) fails
+// the same way with a TypeError: red only when a file the slice changes declares that
+// keyword on that class or function and did not at the base (keyword-red.mjs). Anything
+// else (a missing dependency, a syntax error) stays broken
+// (degrade-distinguishes-broken).
+
+import { addedKeywordFileIn, keywordOwner } from "./keyword-red.mjs";
 
 const IMPORT_ERRORS = [
 	{
@@ -20,14 +26,22 @@ const IMPORT_ERRORS = [
 		re: /^AttributeError: module '([^']+)' has no attribute '([^']+)'/,
 		of: (m) => ({ module: m[1], name: m[2] }),
 	},
+	{
+		// Python 3.10+ names the callable by its qualified name (keyword-red.mjs).
+		re: /^TypeError: ((?:[\w<>]+\.)*[\w<>]+)\(\) got an unexpected keyword argument '(\w+)'/,
+		of: (m) => keywordOwner(m[1], m[2]),
+	},
 ];
 
-/** The import error a load failure's reason states: `{ message, module, name? }`, with
-    the message cut before the file path an `ImportError` adds; undefined otherwise. */
+/** The import error a load failure's reason states: `{ message, module, name? }`, or
+    `{ message, keyword, owner, kind, within? }` for an unexpected keyword argument
+    (keyword-red.mjs), with the message cut
+    before the file path an `ImportError` adds; undefined otherwise. */
 export const importErrorOf = (reason) => {
 	for (const { re, of } of IMPORT_ERRORS) {
 		const match = re.exec(reason);
-		if (match) return { message: match[0], ...of(match) };
+		const read = match && of(match);
+		if (read) return { message: match[0], ...read };
 	}
 	return undefined;
 };
@@ -97,6 +111,9 @@ const unoverlaidWhy = (file) =>
 const unoverlaidSupportFile = (error, trees, excluded) => {
 	if (excluded.size === 0) return undefined;
 	const isExcluded = (file) => excluded.has(file);
+	if (error.keyword !== undefined) {
+		return addedKeywordFileIn(trees, error, isExcluded);
+	}
 	if (error.name === undefined) {
 		return addedModuleIn(trees, error.module, isExcluded);
 	}
@@ -106,16 +123,21 @@ const unoverlaidSupportFile = (error, trees, excluded) => {
 	);
 };
 
-/** What the slice adds that `error` names (a file, or `<name> in <file>`), ignoring
-    un-overlaid test-support paths (`trees.notOverlaid`); undefined when `error` matches
-    an un-overlaid test-support file or names nothing the slice adds outside those paths.
+/** What the slice adds that `error` names (a file, `<name> in <file>`, or `<keyword> to
+    <owner> in <file>`), ignoring un-overlaid test-support paths (`trees.notOverlaid`);
+    undefined when `error` matches an un-overlaid test-support file or names nothing the
+    slice adds outside those paths.
     `trees` holds `baseFiles` and `commitFiles` (paths at each revision), `base`,
-    `commit`, `textAt(rev, path)` and optional `notOverlaid` (repo-relative POSIX
-    paths). */
+    `commit`, `textAt(rev, path)`, optional `changedFiles` (paths the slice changes)
+    and optional `notOverlaid` (repo-relative POSIX paths). */
 export const sliceAddition = (error, trees) => {
 	const excluded = new Set(trees.notOverlaid ?? []);
 	if (unoverlaidSupportFile(error, trees, excluded)) return undefined;
 	const notExcluded = (file) => !excluded.has(file);
+	if (error.keyword !== undefined) {
+		const file = addedKeywordFileIn(trees, error, notExcluded);
+		return file && `${error.keyword} to ${error.owner} in ${file}`;
+	}
 	if (error.name === undefined) {
 		return addedModuleIn(trees, error.module, notExcluded);
 	}
