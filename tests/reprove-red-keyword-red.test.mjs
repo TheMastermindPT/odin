@@ -270,6 +270,90 @@ describe("judgeLoadErrors on an unexpected keyword argument", () => {
 		expect(judgeLoadErrors([error], trees).red).toBe(false);
 	});
 
+	it("stays broken when a one-line function is followed by a new function with the keyword", () => {
+		const error = "TypeError: make() got an unexpected keyword argument 'b'";
+		const base = "def make(a): return a\n";
+		const trees = treesOf({
+			base: { "src/mk.py": base },
+			commit: { "src/mk.py": `${base}\n\ndef other(b):\n    return b\n` },
+		});
+		expect(judgeLoadErrors([error], trees).red).toBe(false);
+	});
+
+	it("is red for a field the slice adds to a one-line class", () => {
+		const trees = treesOf({
+			base: { "src/facts.py": "class Facts: a: int\n" },
+			commit: { "src/facts.py": "class Facts: a: int; b: int = 0\n" },
+		});
+		expect(judgeLoadErrors([INIT_ERROR], trees).red).toBe(true);
+	});
+
+	it("stays broken when the keyword only appears in a default value", () => {
+		const error = "TypeError: make() got an unexpected keyword argument 'b'";
+		const trees = treesOf({
+			base: { "src/mk.py": "b = 2\n\n\ndef make(a=(1,)):\n    return a\n" },
+			commit: {
+				"src/mk.py": "b = 2\n\n\ndef make(a=(1, b)):\n    return a\n",
+			},
+		});
+		expect(judgeLoadErrors([error], trees).red).toBe(false);
+	});
+
+	it("stays broken when a field-like line is inside a new multi-line docstring", () => {
+		const cls = (doc) =>
+			`class Facts:\n${doc}    def __init__(self, a):\n        pass\n`;
+		const trees = treesOf({
+			base: { "src/facts.py": cls("") },
+			commit: {
+				"src/facts.py": cls('    """Example:\n    b: int\n    """\n'),
+			},
+		});
+		expect(judgeLoadErrors([INIT_ERROR], trees).red).toBe(false);
+	});
+
+	it("stays broken when the slice adds the parameter to a nested class's same-named method", () => {
+		const error = "TypeError: C.m() got an unexpected keyword argument 'b'";
+		const base = "class C:\n    def m(self, a):\n        pass\n";
+		const trees = treesOf({
+			base: { "src/c.py": base },
+			commit: {
+				"src/c.py": `${base}\n    class D:\n        def m(self, a, b=0):\n            pass\n`,
+			},
+		});
+		expect(judgeLoadErrors([error], trees).red).toBe(false);
+	});
+
+	it("stays broken when only a nested class of the same name gets the field", () => {
+		const trees = treesOf({
+			base: { "src/facts.py": `${FACTS_BASE}\n\nclass Box:\n    pass\n` },
+			commit: {
+				"src/facts.py": `${FACTS_BASE}\n\nclass Box:\n    class Facts:\n        b: int = 0\n`,
+			},
+		});
+		expect(judgeLoadErrors([INIT_ERROR], trees).red).toBe(false);
+	});
+
+	it("is red for a class defined inside a function", () => {
+		const error =
+			"TypeError: build.<locals>.Facts.__init__() got an unexpected keyword argument 'b'";
+		const fn = (fields) =>
+			`def build():\n    class Facts:\n${fields}    return Facts\n`;
+		const trees = treesOf({
+			base: { "src/b.py": fn("        a: int\n") },
+			commit: { "src/b.py": fn("        a: int\n        b: int = 0\n") },
+		});
+		expect(judgeLoadErrors([error], trees).red).toBe(true);
+	});
+
+	it("is red when a string default holds brackets and colons", () => {
+		const error = "TypeError: make() got an unexpected keyword argument 'b'";
+		const trees = treesOf({
+			base: { "src/mk.py": 'def make(a="(:"):\n    return a\n' },
+			commit: { "src/mk.py": 'def make(a="(:", b=0):\n    return a\n' },
+		});
+		expect(judgeLoadErrors([error], trees).red).toBe(true);
+	});
+
 	it("stays broken when no file defines the class", () => {
 		const trees = treesOf({
 			base: { "src/x.py": "x = 1\n" },
