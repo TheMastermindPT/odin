@@ -19,18 +19,22 @@ const NAME = /^\w+$/;
     Python). `build.<locals>.Facts.__init__` is class `Facts`. */
 export const keywordOwner = (qualname, keyword) => {
 	const parts = qualname.split(".");
-	const last = parts.at(-1);
-	if (CONSTRUCTORS.has(last)) {
-		const owner = parts.at(-2);
-		return owner && NAME.test(owner) && !owner.startsWith("<")
-			? { keyword, owner, kind: "class" }
-			: undefined;
-	}
-	if (!NAME.test(last) || last.startsWith("__")) return undefined;
-	const parent = parts.at(-2);
-	return parent && NAME.test(parent)
-		? { keyword, owner: last, kind: "def", within: parent }
-		: { keyword, owner: last, kind: "def" };
+	return CONSTRUCTORS.has(parts.at(-1))
+		? classOwner(parts.at(-2), keyword)
+		: functionOwner(parts.at(-1), parts.at(-2), keyword);
+};
+
+/** A plain name (letters, digits, `_`), never a `<locals>` marker. */
+const isName = (part) => part !== undefined && NAME.test(part);
+
+const classOwner = (owner, keyword) =>
+	isName(owner) ? { keyword, owner, kind: "class" } : undefined;
+
+const functionOwner = (owner, parent, keyword) => {
+	if (!isName(owner) || owner.startsWith("__")) return undefined;
+	return isName(parent)
+		? { keyword, owner, kind: "def", within: parent }
+		: { keyword, owner, kind: "def" };
 };
 
 const indentOf = (line) => line.length - line.trimStart().length;
@@ -52,10 +56,15 @@ const headerEnd = (lines, at) => {
 	return lines.length - 1;
 };
 
-/** Each `class <name>` (kind `class`) or `def <name>` (kind `def`) between `from` and
-    `to`: `{ header, body }`, the header its text up to the closing `:` and the body its
-    lines below, up to the next code line indented no deeper than the header. */
-const blocksOf = (lines, kind, name, from = 0, to = lines.length) => {
+/** True while `line` still belongs to the body of a header indented `indent`. */
+const inBody = (line, indent) => isBlank(line) || indentOf(line) > indent;
+
+/** Each `class <name>` (kind `class`) or `def <name>` (kind `def`) in `range` (lines
+    `bodyFrom` to `bodyTo`, all by default): `{ header, bodyFrom, bodyTo }`, the header
+    its text up to the closing `:` and the body its lines below, up to the next code
+    line indented no deeper than the header. */
+const blocksOf = (lines, kind, name, range = wholeOf(lines)) => {
+	const { bodyFrom: from, bodyTo: to } = range;
 	const keyword = kind === "class" ? "class" : "(?:async[ \\t]+)?def";
 	const re = new RegExp(
 		`^([ \\t]*)${keyword}[ \\t]+${escapeRegExp(name)}(?![\\w])`,
@@ -66,12 +75,7 @@ const blocksOf = (lines, kind, name, from = 0, to = lines.length) => {
 		if (!found) continue;
 		const end = headerEnd(lines, at);
 		let stop = end + 1;
-		while (
-			stop < to &&
-			(isBlank(lines[stop]) || indentOf(lines[stop]) > found[1].length)
-		) {
-			stop++;
-		}
+		while (stop < to && inBody(lines[stop], found[1].length)) stop++;
 		blocks.push({
 			header: lines.slice(at, end + 1).join("\n"),
 			bodyFrom: end + 1,
@@ -81,6 +85,9 @@ const blocksOf = (lines, kind, name, from = 0, to = lines.length) => {
 	return blocks;
 };
 
+/** All of `lines`, as a block range. */
+const wholeOf = (lines) => ({ bodyFrom: 0, bodyTo: lines.length });
+
 /** True when a def header declares `keyword` as a parameter. */
 const declaresParam = (header, keyword) =>
 	new RegExp(
@@ -89,26 +96,22 @@ const declaresParam = (header, keyword) =>
 
 /** True when the class block declares `keyword`: a field line (`b: int`, `b = 0`) at
     the body's own indent, or a parameter of its `__init__` or `__new__`. */
-const classDeclares = (lines, block, keyword) => {
-	const body = lines.slice(block.bodyFrom, block.bodyTo);
-	const first = body.find((line) => !isBlank(line));
-	if (first === undefined) return false;
-	const level = indentOf(first);
-	const field = new RegExp(`^${escapeRegExp(keyword)}[ \\t]*(?::|=(?!=))`);
-	if (
-		body.some(
-			(line) =>
-				!isBlank(line) &&
-				indentOf(line) === level &&
-				field.test(line.trimStart()),
-		)
-	) {
-		return true;
-	}
-	return [...CONSTRUCTORS].some((ctor) =>
-		blocksOf(lines, "def", ctor, block.bodyFrom, block.bodyTo).some((b) =>
+const classDeclares = (lines, block, keyword) =>
+	hasField(lines.slice(block.bodyFrom, block.bodyTo), keyword) ||
+	[...CONSTRUCTORS].some((ctor) =>
+		blocksOf(lines, "def", ctor, block).some((b) =>
 			declaresParam(b.header, keyword),
 		),
+	);
+
+/** True when a class body holds a field line for `keyword` at its own indent. */
+const hasField = (body, keyword) => {
+	const code = body.filter((line) => !isBlank(line));
+	if (code.length === 0) return false;
+	const level = indentOf(code[0]);
+	const field = new RegExp(`^${escapeRegExp(keyword)}[ \\t]*(?::|=(?!=))`);
+	return code.some(
+		(line) => indentOf(line) === level && field.test(line.trimStart()),
 	);
 };
 
@@ -122,11 +125,9 @@ const declares = (text, { keyword, owner, kind, within }) => {
 		);
 	}
 	const ranges =
-		within === undefined
-			? [{ bodyFrom: 0, bodyTo: lines.length }]
-			: blocksOf(lines, "class", within);
-	return ranges.some(({ bodyFrom, bodyTo }) =>
-		blocksOf(lines, "def", owner, bodyFrom, bodyTo).some((b) =>
+		within === undefined ? [wholeOf(lines)] : blocksOf(lines, "class", within);
+	return ranges.some((range) =>
+		blocksOf(lines, "def", owner, range).some((b) =>
 			declaresParam(b.header, keyword),
 		),
 	);
