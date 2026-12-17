@@ -418,8 +418,13 @@ describe("guard-secret-reads: shells", () => {
 				expect(reasonOf(run), command).toContain("(credentials file)");
 			}
 			expect(
-				decisionOf(runHook("Grep", { pattern: "x", glob: "*.tfvars" })),
+				decisionOf(runHook("Grep", { pattern: "x", glob: "*.tfstate" })),
 			).toBe("deny");
+			for (const command of [
+				"terraform plan -var-file=prod.tfvars",
+				"cat prod.tfvars",
+			])
+				expect(outputOf(runHook("Bash", { command })), command).toBe(null);
 		},
 		TIMEOUT,
 	);

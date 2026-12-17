@@ -714,8 +714,9 @@ const SECRET_GLOBS = [
 			".git-credentials",
 			".credentials.json",
 			"application_default_credentials.json",
-			"*.tfvars",
-			"*.tfvars.json",
+			"credentials.tfrc.json",
+			"*.tfstate",
+			"*.tfstate.backup",
 		],
 	],
 ];

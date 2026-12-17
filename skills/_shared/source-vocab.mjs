@@ -308,9 +308,11 @@ const CREDENTIAL_NAMES = new Set([
 	".git-credentials",
 	".credentials.json",
 	"application_default_credentials.json",
+	"credentials.tfrc.json",
 ]);
-// Terraform variable files (`*.tfvars`, `*.tfvars.json`) usually hold provider keys.
-const TFVARS_RE = /\.tfvars(\.json)?$/;
+// Terraform state (`*.tfstate`, its `.backup`) holds every secret its resources
+// were given.
+const TFSTATE_RE = /\.tfstate(\.backup)?$/;
 // Credential files whose own name is too common to judge alone (`credentials`,
 // `config`, `hosts.yml`, `secrets.json`): only the tool's own folder makes one a
 // secret. Matched on the lower-cased `/` path.
@@ -320,6 +322,8 @@ const CREDENTIAL_PATH_RES = [
 	/(^|\/)\.docker\/config\.json$/,
 	/(^|\/)\.kube\/config$/,
 	/(^|\/)usersecrets\/[^/]+\/secrets\.json$/,
+	/(^|\/)gcloud\/(credentials|access_tokens)\.db$/,
+	/(^|\/)\.azure\/msal_token_cache\.json$/,
 ];
 // npm's user config holds registry tokens; a project's `.npmrc` usually holds only
 // settings, so only the one in the home folder counts.
@@ -329,7 +333,7 @@ const homeNpmrcs = () => [
 ];
 const isCredentialFile = (base, path) =>
 	CREDENTIAL_NAMES.has(base) ||
-	TFVARS_RE.test(base) ||
+	TFSTATE_RE.test(base) ||
 	CREDENTIAL_PATH_RES.some((re) => re.test(path)) ||
 	(base === ".npmrc" && homeNpmrcs().includes(path));
 const SECRET_KINDS = [
