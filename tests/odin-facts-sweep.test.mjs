@@ -388,6 +388,22 @@ describe("without Python, and which files are swept", () => {
 	);
 });
 
+describe("--get reads the JSON envelope, never the readable text", () => {
+	it(
+		"--get verdict prints one value with the command's exit code",
+		() => {
+			const dir = repo({ "tests/test_a.py": AGREES });
+			const plain = sweep(dir);
+			const got = sweep(dir, "--get", "verdict");
+			expect(got.status).toBe(plain.status);
+			expect(got.stdout.trim()).toMatch(
+				/^(acceptable|uncertain|changes-required)$/,
+			);
+		},
+		TIMEOUT,
+	);
+});
+
 describe("--out never writes into the swept repository or over a file", () => {
 	const outRepo = () => repo({ "tests/test_a.py": AGREES });
 
