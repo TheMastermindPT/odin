@@ -23,6 +23,8 @@
 // LANE_CONFIG_FILES, isLaneConfig, isEnvFile, secretPathKind, isSecretPath, SCHEMA_KINDS, isGenerated, isMedia,
 // isToolConfig, isToolHome, COSMIC_SESSIONS.
 
+import { homedir } from "node:os";
+
 /** Extensions that count as reviewable source code (metrics, mutation, semantic). */
 export const SOURCE_EXT = new Set([
 	"ts",
@@ -304,20 +306,51 @@ const CREDENTIAL_NAMES = new Set([
 	"_netrc",
 	".pypirc",
 	".git-credentials",
+	".credentials.json",
+	"application_default_credentials.json",
+	"credentials.tfrc.json",
 ]);
+// Terraform state (`*.tfstate`, its `.backup`) holds every secret its resources
+// were given.
+const TFSTATE_RE = /\.tfstate(\.backup)?$/;
+// Credential files whose own name is too common to judge alone (`credentials`,
+// `config`, `hosts.yml`, `secrets.json`): only the tool's own folder makes one a
+// secret. Matched on the lower-cased `/` path.
+const CREDENTIAL_PATH_RES = [
+	/(^|\/)\.aws\/credentials$/,
+	/(^|\/)(gh|github cli)\/hosts\.yml$/,
+	/(^|\/)\.docker\/config\.json$/,
+	/(^|\/)\.kube\/config$/,
+	/(^|\/)usersecrets\/[^/]+\/secrets\.json$/,
+	/(^|\/)gcloud\/(credentials|access_tokens)\.db$/,
+	/(^|\/)\.azure\/msal_token_cache\.json$/,
+];
+// npm's user config holds registry tokens; a project's `.npmrc` usually holds only
+// settings, so only the one in the home folder counts.
+const homeNpmrcs = () => [
+	"~/.npmrc",
+	`${slashed(homedir()).toLowerCase()}/.npmrc`,
+];
+const isCredentialFile = (base, path) =>
+	CREDENTIAL_NAMES.has(base) ||
+	TFSTATE_RE.test(base) ||
+	CREDENTIAL_PATH_RES.some((re) => re.test(path)) ||
+	(base === ".npmrc" && homeNpmrcs().includes(path));
 const SECRET_KINDS = [
 	["env file", isEnvFile],
 	["SSH private key", (base) => SSH_KEY_NAMES.has(base)],
 	["key or certificate file", (base) => KEY_STORE_EXTS.has(extOf(base))],
-	["credentials file", (base) => CREDENTIAL_NAMES.has(base)],
+	["credentials file", isCredentialFile],
 ];
 
 /** The kind of secret file `p` is ("env file", "SSH private key", "key or certificate
     file", "credentials file"), or null when it is none. Either separator, any case. */
 export const secretPathKind = (p) => {
-	const base = baseOf(String(p)).toLowerCase();
+	const path = slashed(String(p)).toLowerCase();
+	const base = baseOf(path);
 	return (
-		SECRET_KINDS.find(([, test]) => base !== "" && test(base))?.[0] ?? null
+		SECRET_KINDS.find(([, test]) => base !== "" && test(base, path))?.[0] ??
+		null
 	);
 };
 

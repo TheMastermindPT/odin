@@ -7,7 +7,10 @@
 // and `clone`. They are best effort: only a value pointing into a git folder
 // asks, so a computed `--work-tree "$W"` stays a read.
 //
-// Importable: gitPathValues.
+// `checkout <ref> -- <paths>` and `restore` overwrite their paths in the work
+// tree: gitOverwrites names them, for the protected-path guard.
+//
+// Importable: gitPathValues, gitOverwrites.
 
 // Global options that take the next word as their value.
 const GLOBAL_VALUES = new Set([
@@ -118,3 +121,24 @@ export function gitPathValues(args) {
 		...targetOperand(sub, rest).map((word) => ({ word, value: word.value })),
 	].filter(({ word }) => word !== undefined);
 }
+
+// restore's options that take the next word as their value.
+const RESTORE_VALUES = new Set(["-s", "--source", "--pathspec-from-file"]);
+
+/** The words naming the paths a `checkout ... -- <paths>` or a `restore`
+    overwrites in the work tree. */
+export function gitOverwrites(args) {
+	const at = subcommandAt(args);
+	const read = OVERWRITERS.get(args[at]?.value);
+	return read === undefined ? [] : read(args.slice(at + 1));
+}
+
+/** The words after a `--`, or none. */
+const afterDashes = (rest) =>
+	rest.slice(rest.findIndex((w) => w.value === "--") + 1 || rest.length);
+
+// The subcommands that overwrite work tree paths, and how to find them.
+const OVERWRITERS = new Map([
+	["restore", (rest) => operands(rest, RESTORE_VALUES)],
+	["checkout", afterDashes],
+]);

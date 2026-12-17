@@ -7,6 +7,15 @@
 // by xargs/parallel, are broken input), and GitHub MCP
 // tools that are not reads. Runs for the main session and every subagent (D2).
 //
+// Secret reads: a command that prints or stores a saved credential asks
+// (`secret read:`): `git credential`, a `git credential-<helper>`, `gh auth
+// token`, `gh auth status -t/--show-token` and PowerShell Get-StoredCredential.
+// git settings: a `-c <key>=<value>` outside a small safe set (user.name,
+// user.email, color.*, advice.*, core.quotepath, init.defaultBranch,
+// commit.gpgsign; inline alias.* is expanded and judged) asks (`git setting:`),
+// since a setting such as core.pager or core.sshCommand runs a command.
+// `--config-env` and GIT_CONFIG_* variables ask for any key.
+//
 // Developer-only state (W4 fix 1): any command naming the approval marker asks
 // (`approval marker:`), then any `git config` call that can write, in any mode
 // (`git config write:`, _git-config-modes.mjs); only reads stay unasked. Then a
@@ -24,7 +33,10 @@
 // literal `cd`s and `cd "$(git rev-parse --show-toplevel)"`; a launcher's
 // directory option (`env -C`, `sudo -D`, Start-Process -WorkingDirectory) or an
 // option it does not know, `cd -`, `pushd ±N` and `popd` leave it unknown.
-// Writes into odin's own `<git folder>/odin/` state are no ask. An Edit, Write,
+// Writes into odin's own `<git folder>/odin/` state are no ask. The same walk
+// asks before a write to a protected path (`protected write:`,
+// _protected-paths.mjs): Claude Code configuration, the plugin's own
+// folder, the user's git configuration and git hooks folders. An Edit, Write,
 // MultiEdit or NotebookEdit into a git folder asks the same way; its missing path
 // asks broken.
 //
@@ -53,7 +65,6 @@
 // when a second consumer of this outward list appears.
 
 import { readFileSync, realpathSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -61,6 +72,11 @@ import {
 	OUTSIDE_ODIN,
 	writeBeforeNote,
 } from "./_branch-creations.mjs";
+import {
+	isCredentialPrinter,
+	printsCredential,
+	SHOW_TOKEN,
+} from "./_credential-printers.mjs";
 import {
 	approval,
 	branchNames,
@@ -83,6 +99,7 @@ import {
 } from "./_git-folder.mjs";
 import { withLiteralVariables } from "./_literal-variables.mjs";
 import { odinPresence } from "./_odin-presence.mjs";
+import { spelledPath, spelledVariableWord } from "./_path-spelling.mjs";
 import { netFileTargetsIn } from "./_ps-paths.mjs";
 import {
 	argumentTargets,
@@ -1385,12 +1402,28 @@ function decisiveArgComputed(sub, words, from) {
 	return any(words, from, "computed", isComputed);
 }
 
+// `git credential` and its helpers (`git credential-manager get`) print or store a
+// saved credential.
+const isCredentialCommand = (sub) =>
+	sub === "credential" || sub.startsWith("credential-");
+
 function gitSubcommandReason(sub, words, from) {
-	// Every git commit the analysis meets, aliases and wrapper strings included,
-	// is gated once the command has no other reason (D14); so is every git config
-	// call that can write (W4 fix 1 B).
+	if (isCredentialCommand(sub))
+		return secretRead(`git ${sub} prints or stores a saved credential`);
+	noteGatedCall(sub, words, from);
+	return gitOutwardReason(sub, words, from);
+}
+
+/** Every git commit the analysis meets, aliases and wrapper strings included,
+    is gated once the command has no other reason (D14); so is every git config
+    call that can write (W4 fix 1 B). */
+function noteGatedCall(sub, words, from) {
 	if (sub === "commit") decision.commits++;
 	if (sub === "config") noteConfigCall(words, from);
+}
+
+/** The outward reason of git subcommand `sub` (GIT_OUTWARD), or null. */
+function gitOutwardReason(sub, words, from) {
 	if (!Object.hasOwn(GIT_OUTWARD, sub)) return null;
 	if (decisiveArgComputed(sub, words, from))
 		return broken(`an argument that decides what git ${sub} does is computed`);
@@ -1535,6 +1568,38 @@ const PS_ARGUMENT_LIST =
 	/^-(args|a(r(g(u(m(e(n(t(l(i(s(t)?)?)?)?)?)?)?)?)?)?)?)$/i;
 const RUNTIME_CONFIG = "git configuration is supplied at run time";
 
+// The `-c` settings that run unasked: each only changes how output looks, the
+// author's name and email, or a local behaviour, and none names a program, a
+// path, a URL or a hook git would run or load. Inline aliases (`alias.*`) are not
+// asked for here: the hook expands them and judges what they run.
+const SAFE_GIT_SETTINGS = new Set([
+	"user.name",
+	"user.email",
+	"core.quotepath",
+	"core.autocrlf",
+	"core.longpaths",
+	"core.abbrev",
+	"init.defaultbranch",
+	"commit.gpgsign",
+	"diff.noprefix",
+	"merge.conflictstyle",
+	"rebase.autostash",
+]);
+const SAFE_GIT_SECTIONS = ["color.", "advice.", "alias."];
+// Settings that name a program: safe only with a value that runs nothing new.
+const SAFE_PAGERS = new Set(["", "cat", "less", "more", "false"]);
+const SAFE_EDITORS = new Set(["true", ":"]);
+const isPagerKey = (key) => key === "core.pager" || key.startsWith("pager.");
+function isSafeGitSetting(key, value) {
+	const plain = value.trim().toLowerCase();
+	if (isPagerKey(key)) return SAFE_PAGERS.has(plain);
+	if (key === "core.editor") return SAFE_EDITORS.has(plain);
+	return (
+		SAFE_GIT_SETTINGS.has(key) ||
+		SAFE_GIT_SECTIONS.some((section) => key.startsWith(section))
+	);
+}
+
 /** A `-c` setting's `[lower-case key, value]`. */
 function configSetting(word) {
 	const [, rawKey, value] = /^([^=]*)=?(.*)$/s.exec(word.value);
@@ -1545,9 +1610,12 @@ function configSetting(word) {
 function readGitConfigOption(valueWord) {
 	if (valueWord === undefined) return 1;
 	if (isComputed(valueWord)) return broken("git -c setting is computed");
-	const [key] = configSetting(valueWord);
+	const [key, value] = configSetting(valueWord);
 	if (key === "include.path" || key.startsWith("includeif."))
 		return broken(RUNTIME_CONFIG);
+	// Noted, not returned: the walk goes on, so a push, the approval marker or
+	// the commit gate still gives its own, more telling reason first.
+	if (!isSafeGitSetting(key, value)) decision.unsafeSetting ??= `-c ${key}`;
 	return 2;
 }
 
@@ -1565,7 +1633,14 @@ function gitOptionWidth(words, j) {
 	const pathValue = joined && GIT_PATH_OPTIONS.has(name);
 	if (isComputed(word) && !pathValue) return broken("a git option is computed");
 	if (name === "-c") return readGitConfigOption(words[j + 1]);
+	noteExecPath(name, joined);
 	return GIT_PATH_OPTIONS.has(name) && !joined ? 2 : 1;
+}
+
+/** `--exec-path=<dir>` runs git's commands from that folder: an unsafe setting. */
+function noteExecPath(name, joined) {
+	if (name === "--exec-path" && joined)
+		decision.unsafeSetting ??= "--exec-path";
 }
 
 /** Skips git's own options from `start`: `{ sub, aliases }` with the index of the
@@ -1653,13 +1728,22 @@ function expandGitAlias(sub, args, mode, { aliases, seen = new Set() }) {
 	const problem = aliasChainProblem(sub, seen) ?? aliasBudgetProblem();
 	if (problem) return problem;
 	const alias = aliases.get(sub);
-	if (alias.startsWith("!")) return analyzeCommand(alias.slice(1), "bash");
+	if (alias.startsWith("!")) return shellAliasReason(sub, alias);
 	const expanded = tokenize(alias, "bash")[0]?.words ?? [];
 	const { words, from } = args;
 	return gitInvocationReason([...expanded, ...words.slice(from)], 0, mode, {
 		aliases,
 		seen: new Set([...seen, sub]),
 	});
+}
+
+/** A `!` alias runs a shell command with the words after it as its arguments,
+    which the hook cannot pair with it: its own outward action is named, and any
+    other asks as a git setting. */
+function shellAliasReason(sub, alias) {
+	const reason = analyzeCommand(alias.slice(1), "bash");
+	if (isOutward(reason)) return reason;
+	return `git setting: inline alias ${sub} runs a shell command`;
 }
 
 /** Each expansion copies the rest of its segment, so one decision may expand
@@ -1875,6 +1959,22 @@ function ghIsRead(top, second) {
 	return reads === "*" || second === undefined || reads.includes(second);
 }
 
+// `gh auth status` shows the token with `-t` or `--show-token` (alone, joined to
+// a value other than false, or in a short-option cluster).
+
+/** Does `gh <top> <second> …` print the GitHub token? `at` is the index of the
+    second word. */
+function ghPrintsToken(top, second, words, at) {
+	if (top !== "auth") return false;
+	if (second === "token") return true;
+	return (
+		second === "status" &&
+		anyFrom(words, at + 1, "gh-show-token", ({ value }) =>
+			SHOW_TOKEN.test(value),
+		)
+	);
+}
+
 /** The gh invocation whose words start at `start` (just after `gh`). */
 function ghInvocationReason(words, start) {
 	const { first, second, unknown } = ghPositionals(words, start);
@@ -1889,7 +1989,16 @@ function ghInvocationReason(words, start) {
 	if (top.toLowerCase() === "api") return ghApiReason(words, first + 1);
 	const sub = words[second];
 	if (sub !== undefined && ghWordProblem(sub)) return ghWordProblem(sub);
-	if (ghIsRead(top.toLowerCase(), sub?.value.toLowerCase())) return null;
+	return ghCommandReason(top, words, second);
+}
+
+/** The reason for gh command `top` with its subcommand at `second`, if any. */
+function ghCommandReason(top, words, second) {
+	const sub = words[second];
+	const lowerSub = sub?.value.toLowerCase();
+	if (ghPrintsToken(top.toLowerCase(), lowerSub, words, second))
+		return secretRead(`gh auth ${sub.value} prints the GitHub token`);
+	if (ghIsRead(top.toLowerCase(), lowerSub)) return null;
 	return outward(`gh ${top}${sub ? ` ${sub.value}` : ""}`);
 }
 
@@ -1934,6 +2043,8 @@ function classifyMcp(toolName) {
 const OUTWARD_PREFIX = "outward action: ";
 const outward = (kind) => (kind ? `${OUTWARD_PREFIX}${kind}` : null);
 const broken = (why) => `broken input: ${why}`;
+// A command that prints a saved credential puts it in Claude's context.
+const secretRead = (what) => `secret read: ${what}`;
 const isOutward = (reason) => reason?.startsWith(OUTWARD_PREFIX) ?? false;
 
 /** Command-word normalisation: drop path qualifiers and `.exe`, ignore case. */
@@ -2862,6 +2973,14 @@ const isArgumentListAt = (words, from, mode) =>
 	words[from + 1] !== undefined &&
 	PS_ARGUMENT_LIST.test(words[from].value);
 
+/** A secret-read reason when the command `name` at `i` prints a credential. */
+function credentialPrinterReason(name, words, i) {
+	const args = words.slice(i + 1).map((w) => w.value.toLowerCase());
+	return printsCredential(name, args)
+		? secretRead(`${name} prints a saved credential`)
+		: null;
+}
+
 /** The check for a git, gh, odin, runner or alias-defining word, or undefined. */
 function commandCheck(name, mode) {
 	if (name === "git")
@@ -2873,6 +2992,15 @@ function commandCheck(name, mode) {
 	if (RUNNERS.has(name)) return (words, i) => runnerReason(words, i + 1, name);
 	if (ALIAS_DEFINERS[mode].has(name))
 		return (words, i) => aliasDefinitionReason(words, i + 1, mode);
+	return credentialCheck(name, mode);
+}
+
+/** The check for a command that prints a saved credential, or undefined. */
+function credentialCheck(name, mode) {
+	if (mode === "ps" && name === "get-storedcredential")
+		return () => secretRead("Get-StoredCredential reads a saved credential");
+	if (isCredentialPrinter(name))
+		return (words, i) => credentialPrinterReason(name, words, i);
 	return undefined;
 }
 
@@ -3234,13 +3362,19 @@ function noteGitFolderWrites(segment, mode, place, launched) {
 
 /** A write target as noteWrite takes it (_git-folder.mjs); a piece of a
     PowerShell comma list knows its own `computed` (round 3 T3). */
-function noteableTarget({ word, value, keepsOdin, firm, computed }) {
+function noteableTarget({ word, value, keepsOdin, firm, computed, reach }) {
 	const tail = gitFolderTail(word);
+	const spelled =
+		(computed ?? isComputed(word)) && value === word.value
+			? spelledVariableWord(word)
+			: null;
 	return {
-		value: tail === undefined ? value : `${GIT_FOLDER_SHOWN}${tail}`,
-		computed: computed ?? isComputed(word),
+		value:
+			tail === undefined ? (spelled ?? value) : `${GIT_FOLDER_SHOWN}${tail}`,
+		computed: spelled === null ? (computed ?? isComputed(word)) : false,
 		keepsOdin,
 		firm,
+		reach,
 		gitFolderTail: tail,
 	};
 }
@@ -3303,13 +3437,16 @@ function launchedPlace(segment, mode, place) {
 function gitWriteReason(verdict) {
 	if (verdict === null) return null;
 	if (verdict.broken !== undefined) return broken(verdict.broken);
+	if (verdict.what !== undefined)
+		return `protected write: ${verdict.path} is in ${verdict.what}`;
 	return `write into .git: ${verdict.path} is inside a git folder`;
 }
 
-// Env-supplied git configuration (it can define aliases or includes); other
-// GIT_CONFIG_* such as GIT_CONFIG_NOSYSTEM do not count.
+// Env-supplied git configuration (it can define aliases or includes) and
+// GIT_EXEC_PATH (where git finds its commands); other GIT_CONFIG_* such as
+// GIT_CONFIG_NOSYSTEM do not count.
 const CONFIG_VARIABLE =
-	"GIT_CONFIG_(COUNT|KEY_\\d+|VALUE_\\d+|PARAMETERS|GLOBAL|SYSTEM)";
+	"(GIT_CONFIG_(COUNT|KEY_\\d+|VALUE_\\d+|PARAMETERS|GLOBAL|SYSTEM)|GIT_EXEC_PATH)";
 const CONFIG_ASSIGNMENT = new RegExp(`^${CONFIG_VARIABLE}=`);
 const CONFIG_ENV_VARIABLE = new RegExp(`^env:${CONFIG_VARIABLE}$`, "i");
 const CONFIG_NAME = new RegExp(`^${CONFIG_VARIABLE}$`, "i");
@@ -3393,12 +3530,21 @@ function decide(input) {
 	if (!Object.hasOwn(SHELL_MODES, toolName)) return null;
 	const mode = SHELL_MODES[toolName];
 	const command = input.tool_input?.command;
+	const reason = shellCommandReason(command, mode, input.cwd);
+	const setting = decision.unsafeSetting;
 	return (
-		shellCommandReason(command, mode, input.cwd) ??
+		reason ??
 		creationGateReason(command, mode, input.cwd) ??
-		commitGateReason(command, mode, input.cwd)
+		commitGateReason(command, mode, input.cwd) ??
+		settingReason(setting)
 	);
 }
+
+/** A `-c` setting outside the safe set asks once nothing else does. */
+const settingReason = (key) =>
+	key === undefined
+		? null
+		: `git setting: ${key} is outside the safe settings, and a git setting can make git run a command or load a file`;
 
 /** State shared by every analysis of one hook decision, including literal
     wrapper strings analysed in nested calls (D5 rev. 3). */
@@ -3411,6 +3557,8 @@ const newDecision = () => ({
 	configWrite: false,
 	// A git config call that can write ("write") or has a computed argument.
 	configCall: null,
+	// The first `-c` key outside the safe git settings.
+	unsafeSetting: undefined,
 	// Where the segment being analysed runs, and its writes into a git folder.
 	place: { problem: "the event has no cwd" },
 	gitWrites: newGitWrites(),
@@ -3895,12 +4043,10 @@ const setsGitLocation = (word) =>
 	(word.vars ?? []).some((v) => GIT_LOCATION_ENV.test(v)) ||
 	setsEnvironmentVariable(word, LOCATION_NAME);
 
-/** `~`, Git Bash drive paths (`/c/Users/…`) and relative paths, from `base`. */
+/** A path in any home, app-data or drive spelling (_path-spelling.mjs), or a
+    relative one, from `base`. */
 function resolveDir(base, path) {
-	let target = path.replace(/^~(?=\/|\\|$)/, homedir());
-	if (process.platform === "win32")
-		target = target.replace(/^\/([a-zA-Z])(?=\/|$)/, "$1:");
-	return resolve(base, target);
+	return resolve(base, spelledPath(path));
 }
 
 /** `{ dir }`: where a directory change to `path` from `base` leads, or

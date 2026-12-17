@@ -18,7 +18,11 @@
 // The hook notes each write target as it walks a command (noteWrite), then asks
 // for the verdict once (gitWriteVerdict); a file tool's path has its own
 // (fileWriteVerdict). A verdict is null (no opinion), `{ path }` (a write into a
-// git folder) or `{ broken }` (a target the hook cannot place).
+// git folder), `{ path, what }` (a write to a protected path, _protected-paths.mjs:
+// Claude Code configuration, the plugin's own folder, the user's git
+// configuration, a git hooks folder) or `{ broken }` (a target the hook cannot
+// place). The protected paths go through this same walk, so every write position
+// the git-folder guard reads guards them too.
 //
 // Importable: newGitWrites, noteWrite, gitWriteVerdict, fileWriteVerdict.
 
@@ -27,6 +31,13 @@ import { dirname, join, posix, resolve } from "node:path";
 import { realPath } from "../skills/_shared/real-path.mjs";
 import { runGit } from "./_git-branch.mjs";
 import { globCanMatch, isGlobPart } from "./_glob-part.mjs";
+import { spelledPath } from "./_path-spelling.mjs";
+import {
+	protectedInsideKind,
+	protectedNameKind,
+	protectedPartsKind,
+	protectedPlaceKind,
+} from "./_protected-paths.mjs";
 
 const isWindows = process.platform === "win32";
 
@@ -173,6 +184,7 @@ const asks = (rest, keepsOdin) => !keepsOdin || !isOdinState(rest);
 /** The writes of one hook decision, noted by noteWrite. */
 export const newGitWrites = () => ({
 	path: undefined,
+	what: undefined,
 	candidates: [],
 	broken: undefined,
 });
@@ -191,7 +203,12 @@ export function noteWrite(writes, target, place, toPath) {
 		noteBelow(writes, value, partsOf(gitFolderTail), keepsOdin);
 	else if (computed) noteComputed(writes, value, keepsOdin, firm);
 	else if (!isDevice(value))
-		notePlaced(writes, { value, keepsOdin, firm }, place, toPath);
+		notePlaced(
+			writes,
+			{ value, keepsOdin, firm, reach: target.reach },
+			place,
+			toPath,
+		);
 }
 
 /** Notes `value` as a write below a git folder (`rest`) when that asks. */
@@ -199,15 +216,69 @@ function noteBelow(writes, value, rest, keepsOdin) {
 	if (asks(rest, keepsOdin)) writes.path ??= value;
 }
 
+/** Notes `value` as a write to a protected path (`what` it is), unless a write
+    is already noted. */
+function noteProtected(writes, value, what) {
+	if (writes.path !== undefined) return;
+	writes.path = value;
+	writes.what = what;
+}
+
+/** What protected path `path` is (_protected-paths.mjs), or null: by its parts;
+    for a sure write (`reach` set, or a firm target, with a known place) by the
+    folder it is in; and for a removal, rename or extraction (`reach` "holds")
+    by what the folder holds. */
+function protectedKind(path, { firm, reach, known }) {
+	const byParts = protectedPartsKind(path);
+	if (byParts !== null || !known) return byParts;
+	if (!firm && reach === undefined) return null;
+	// A link or a short name may lead where the path's own parts do not.
+	const real = realPath(path);
+	const byPlace = protectedPartsKind(real) ?? protectedPlaceKind(path);
+	if (byPlace !== null || reach !== "holds") return byPlace;
+	return protectedInsideKind(path);
+}
+
+// A Windows short (8.3) name part, such as `CLAUDE~1`.
+const SHORT_NAME = /~\d/;
+
+/** For a sure write, why its path cannot be judged: a short name part that does
+    not resolve to a long one (the folder is not there yet); else null. */
+function unresolvedShortName(path, value) {
+	const names = realPath(path).split(/[\\/]/);
+	return names.some((name) => SHORT_NAME.test(name))
+		? `${value} holds a short name that cannot be resolved`
+		: null;
+}
+
 /** A literal target: inside a git folder by its parts, a candidate where its
     place is known, else broken when firm. */
-function notePlaced(writes, { value, keepsOdin, firm }, place, toPath) {
+function notePlaced(writes, { value, keepsOdin, firm, reach }, place, toPath) {
 	const { path, known } = placed(value, place, toPath);
 	const rest = gitPartRest(path);
-	if (rest !== null) noteBelow(writes, value, rest, keepsOdin);
-	else if (known) writes.candidates.push({ path, keepsOdin, shown: value });
+	if (rest !== null) {
+		noteBelow(writes, value, rest, keepsOdin);
+		return;
+	}
+	if (noteGuarded(writes, { path, value, firm, reach, known })) return;
+	if (known) writes.candidates.push({ path, keepsOdin, shown: value });
 	else if (firm)
 		writes.broken ??= `${place.problem}, so a write target is unknown`;
+}
+
+/** Notes a write to a protected path, or a sure write whose short name cannot
+    be resolved; says whether. Only a sure write is judged by its place: a
+    best-effort argument may be a script that is only run (`node <plugin>/x.mjs`). */
+function noteGuarded(writes, { path, value, firm, reach, known }) {
+	const what = protectedKind(path, { firm, reach, known });
+	if (what !== null) {
+		noteProtected(writes, value, what);
+		return true;
+	}
+	const sure = known && (firm || reach !== undefined);
+	const short = sure ? unresolvedShortName(path, value) : null;
+	if (short !== null) writes.broken ??= short;
+	return short !== null;
 }
 
 /** The top of the work tree `dir` is in, as git finds it without
@@ -225,6 +296,11 @@ export function repositoryTop(dir) {
     lead into a git folder, broken if firm. */
 function noteComputed(writes, value, keepsOdin, firm) {
 	if (notePartsOnly(writes, value, keepsOdin)) return;
+	const what = protectedNameKind(value);
+	if (what !== null) {
+		noteProtected(writes, value, what);
+		return;
+	}
 	if (firm) writes.broken ??= "a write target is computed";
 }
 
@@ -245,7 +321,7 @@ export function noteUnknownWrite(writes, why) {
 /** `{ path, known }`: `value` resolved where it is written, when that is known
     (a known place, or an absolute path); else `value` as written. */
 function placed(value, place, toPath) {
-	const known = place.dir !== undefined || ABSOLUTE.test(value);
+	const known = place.dir !== undefined || ABSOLUTE.test(spelledPath(value));
 	return { path: known ? toPath(place.dir ?? ".", value) : value, known };
 }
 
@@ -267,7 +343,10 @@ function resolvedHit(candidates, cwd) {
 /** The verdict on the writes noted for a command run from `cwd`. A definite
     `.git` write wins; then a git that cannot answer; then other doubts. */
 export function gitWriteVerdict(writes, cwd) {
-	if (writes.path !== undefined) return { path: writes.path };
+	if (writes.path !== undefined)
+		return writes.what === undefined
+			? { path: writes.path }
+			: { path: writes.path, what: writes.what };
 	const hit = resolvedHit(writes.candidates, cwd);
 	if (hit.path !== undefined) return { path: hit.path };
 	const broken = writes.broken ?? hit.problem;

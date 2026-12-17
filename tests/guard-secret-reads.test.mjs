@@ -403,6 +403,33 @@ describe("guard-secret-reads: shells", () => {
 	);
 
 	it(
+		"the credential files of common developer tools are denied by path",
+		() => {
+			for (const command of [
+				"cat ~/.aws/credentials",
+				"cat ~/.config/gh/hosts.yml",
+				"cat ~/.docker/config.json",
+				"cat ~/.npmrc",
+				"cat ~/.kube/config",
+				"cat ~/.claude/.credentials.json",
+			]) {
+				const run = runHook("Bash", { command });
+				expect(decisionOf(run), command).toBe("deny");
+				expect(reasonOf(run), command).toContain("(credentials file)");
+			}
+			expect(
+				decisionOf(runHook("Grep", { pattern: "x", glob: "*.tfstate" })),
+			).toBe("deny");
+			for (const command of [
+				"terraform plan -var-file=prod.tfvars",
+				"cat prod.tfvars",
+			])
+				expect(outputOf(runHook("Bash", { command })), command).toBe(null);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"pin 13: Bash cp .env.example .env is denied (accepted false positive)",
 		() => {
 			expect(
@@ -1773,6 +1800,50 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 	);
 });
 
+// A command substitution runs inside double quotes too, so the words of its command
+// are read like any other command's.
+describe("guard-secret-reads: a command substitution inside double quotes", () => {
+	const deps = {
+		repoRoot: () => null,
+		loadConfig: vi.fn(),
+		isTracked: vi.fn(() => false),
+	};
+	let decide;
+	let withEnv;
+	beforeAll(async () => {
+		({ decide } = await import(pathToFileURL(HOOK).href));
+		withEnv = join(base, "substitution-env");
+		put(withEnv, { ".env": "A=1\n" });
+	});
+	const decideIn = (tool_name, command, cwd) =>
+		decide({ tool_name, tool_input: { command }, cwd }, deps);
+
+	it.each([
+		["Bash", 'echo "$(<.env)"'],
+		["Bash", 'echo "$(< .env)"'],
+		["Bash", 'echo "$(cat .env)"'],
+		["Bash", 'echo "a $(<.env) b"'],
+		["Bash", 'echo "`cat .env`"'],
+		["Bash", 'echo "$(echo "$(<.env)")"'],
+		["Bash", 'x="$(<~/.ssh/id_rsa)"'],
+		["PowerShell", 'echo "$(gc .env)"'],
+	])("%s %s is denied by name", (tool, command) => {
+		expect(decideIn(tool, command, base)).not.toBe(null);
+	});
+
+	it("a commit message heredoc that names a secret file is no decision", () => {
+		for (const marker of ["'EOF'", "EOF"])
+			expect(
+				decideIn(
+					"Bash",
+					`git commit -m "$(cat <<${marker}\nfix(guard): read .env and id_rsa (1) safely\n\nCo-Authored-By: x\n${marker.replaceAll("'", "")}\n)"`,
+					withEnv,
+				),
+				marker,
+			).toBe(null);
+	});
+});
+
 // PowerShell reads a command exactly as the guard did at v0.2.0, the flat base reading
 // (_base-shell-words.mjs): Bash's redirect, escape, comment and heredoc rules never reach
 // it. Each expected reading below is what the v0.2.0 reader returned, a `^` marking a
@@ -1795,5 +1866,84 @@ describe("PowerShell parity with the v0.2.0 reader", () => {
 		const { targetsOf } = await import(pathToFileURL(TARGETS).href);
 		const read = targetsOf("PowerShell", { command });
 		expect([shown(read.words), shown(read.spaced)]).toEqual([words, spaced]);
+	});
+});
+
+// Home folder spellings, a directory change before a relative name, and a quote
+// inside a command substitution. Spawned with a made-up home folder, so no real
+// file is ever looked at.
+describe("guard-secret-reads: home spellings, cd and quotes in a substitution", () => {
+	const appData = () => join(home, "AppData", "Roaming");
+	const run = (command, tool = "Bash") =>
+		runHook(tool, { command }, { cwd: outside, env: { APPDATA: appData() } });
+	const homeSlash = () => home.replaceAll("\\", "/");
+
+	it(
+		"denies a credential file named through any spelling of the home folder",
+		() => {
+			put(home, {
+				".npmrc": "t\n",
+				".aws/credentials": "k\n",
+				"AppData/Roaming/GitHub CLI/hosts.yml": "t\n",
+			});
+			const user = homeSlash().split("/").pop();
+			const gitBash = homeSlash().replace(
+				/^([A-Za-z]):/,
+				(_, d) => `/${d.toLowerCase()}`,
+			);
+			const cases = [
+				"cat $HOME/.npmrc",
+				"cat ${HOME}/.npmrc",
+				`cat ~${user}/.npmrc`,
+				"cat $X/.npmrc",
+				'cat "$APPDATA/GitHub CLI/hosts.yml"',
+				'cd "$APPDATA/GitHub CLI" && cat hosts.yml',
+				"cd ~/.aws && cat credentials",
+				"cd ~ && cd .aws && cat credentials",
+				'echo "$(cd ~/.aws && cat credentials)"',
+			];
+			if (process.platform === "win32") cases.push(`cat ${gitBash}/.npmrc`);
+			expect(cases.filter((c) => decisionOf(run(c)) !== "deny")).toEqual([]);
+			expect(
+				[
+					"Get-Content $env:USERPROFILE\\.npmrc",
+					"gc $HOME\\.npmrc",
+					"type %USERPROFILE%\\.npmrc",
+					"gc $env:APPDATA\\'GitHub CLI'\\hosts.yml",
+				].filter((c) => decisionOf(run(c, "PowerShell")) !== "deny"),
+			).toEqual([]);
+			expect(
+				["cat src/credentials", "cd docs && cat config.json"].filter(
+					(c) => decisionOf(run(c)) !== null,
+				),
+			).toEqual([]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"reads a quote inside a command substitution as the substitution's own",
+		() => {
+			expect(
+				[
+					'echo "$(echo ")" ; cat .env)"',
+					"echo \"$(echo ')' ; cat .env)\"",
+				].filter((c) => decisionOf(run(c)) !== "deny"),
+			).toEqual([]);
+			expect(
+				[
+					`git commit -m "$(cat <<'EOF'\nfix(guard): say "done" about .env\nEOF\n)"`,
+					'echo "$(date) wrote .env.example"',
+				].filter((c) => decisionOf(runHook("Bash", { command: c })) !== null),
+			).toEqual([]);
+		},
+		TIMEOUT,
+	);
+
+	it("a quoted substitution still keeps its command's heredoc from being data", async () => {
+		const { maskedSpansOf } = await import(
+			pathToFileURL(join(ROOT, "hooks", "_secret-read-targets.mjs")).href
+		);
+		expect(maskedSpansOf('cat > "$(echo o)" <<A\nx\nA\n')).toEqual([]);
 	});
 });
