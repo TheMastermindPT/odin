@@ -57,7 +57,7 @@ describe("lane rules", () => {
 				/the developer confirms it/i,
 				/\| Workspace \| branch in the main working tree \| linked worktree \|/,
 				/\| Intent review \| no \| yes \|/,
-				/\| slice-verifier \| yes \| yes \|/,
+				/\| slice-verifier \| yes \| intent: yes; candidate: when `odin drift` says run \|/,
 				/\| Code\/coverage reviewer pair \| no \| yes \|/,
 				/\| Per-slice human acceptance \| no \| yes \|/,
 				/\| Deep-review depth \| light \| full \|/,

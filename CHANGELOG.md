@@ -11,6 +11,10 @@ All notable changes to Odin are documented in this file.
 - **Roadmap review eval cases:** two public cases check that a review keeps a sound order and moves a late first real use forward, with a new `checks.repo_unchanged` grader check.
 - **`odin drift`:** says whether a candidate review round must run slice-verifier. It says run when the patch touches a file outside the slice's write-set, a file an earlier slice's write-set holds, or changes a name a code module exported at the base. When it cannot decide (an unreadable brief or contract, a write-set that lists no file, a revision git cannot read) it is broken and its summary says to run the verifier, never to skip it.
 
+### Changed
+
+- **Candidate review rounds in the normal lane:** the code and coverage reviewers run every round; slice-verifier runs at the candidate only when `odin drift` says run or cannot decide. The coverage reviewer now also checks, at the candidate, that base guarantees and joins with earlier slices are still proven by a test. Intent review still runs slice-verifier.
+
 ### Fixed
 
 - **Keyword arguments the slice adds in `odin reprove-red` (#56):** a Python test module that fails to load with `TypeError: <Class>.__init__() got an unexpected keyword argument '<name>'` (or `<Class>.__new__()` for a `NamedTuple`, or the same error from a function or method) is `red (import)` when a file the slice changes declares that keyword as a field or parameter of that class or function and did not at the base, instead of a broken run. Strings and comments are blanked first, parameters are read one by one from the signature, and only the callable's own scope counts (a method only as a direct member of its own class), so a word in a comment, docstring, default value or body never counts. Any other `TypeError` stays broken.
