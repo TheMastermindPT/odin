@@ -21,7 +21,7 @@
 // (read through its own handle) is not one, so a torn line never swallows the next.
 // appendProof returns null, or the diagnostic of a failed append; it never throws.
 //
-// Importable: appendProof, sliceOfCommit, sliceIdOf, ProofPlace.
+// Importable: appendProof, sliceIdOf, ProofPlace.
 
 import {
 	closeSync,
@@ -117,10 +117,29 @@ type ShadowData = {
 const messageOf = (error: unknown): string =>
 	error instanceof Error ? error.message : String(error);
 
-const gitOut = (cwd: string, args: readonly string[]): string | null => {
-	const run = runGit(cwd, ["--no-optional-locks", ...args]);
-	return run.ok ? run.stdout.trim() : null;
+/** Git in one folder: a command's trimmed output, or null when it failed. */
+type Git = {
+	readonly cwd: string;
+	readonly out: (args: readonly string[]) => string | null;
+	/** The commit `ref` names, or null. */
+	readonly commit: (ref: string) => string | null;
 };
+
+const gitAt = (cwd: string): Git => {
+	const out = (args: readonly string[]) => {
+		const run = runGit(cwd, ["--no-optional-locks", ...args]);
+		return run.ok ? run.stdout.trim() : null;
+	};
+	return {
+		cwd,
+		out,
+		commit: (ref) =>
+			out(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]),
+	};
+};
+
+/** A commit judged in a repository. */
+type CommitAt = { readonly git: Git; readonly sha: string };
 
 /** plugin.json's version, or "unknown". */
 const odinVersion = (path: string): string => {
@@ -132,24 +151,20 @@ const odinVersion = (path: string): string => {
 	}
 };
 
-/** The commit `ref` names, or null. */
-const commitOf = (cwd: string, ref: string): string | null =>
-	gitOut(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
-
-const sliceMatches = (cwd: string, slice: SliceView, sha: string): boolean =>
+const sliceMatches = ({ git, sha }: CommitAt, slice: SliceView): boolean =>
 	slice.acceptance?.commit === sha ||
 	(slice.build_branch !== undefined &&
-		commitOf(cwd, `refs/heads/${slice.build_branch}`) === sha);
+		git.commit(`refs/heads/${slice.build_branch}`) === sha);
 
-/** The one slice whose `build_branch` head or acceptance commit is `sha`, as status
-    reads it in `cwd`; null for none, several, or a status that cannot be read. */
-export const sliceOfCommit = (cwd: string, sha: string): SliceRef | null => {
+/** The one slice whose `build_branch` head or acceptance commit is the commit, as
+    status reads it; null for none, several, or a status that cannot be read. */
+const sliceOfCommit = (at: CommitAt): SliceRef | null => {
 	try {
-		const read = readStatus(cwd);
+		const read = readStatus(at.git.cwd);
 		const { features } = read.parts;
 		if (!Array.isArray(features)) return null;
 		const found = features.flatMap((feature) =>
-			feature.slices.filter((s: SliceView) => sliceMatches(cwd, s, sha)),
+			feature.slices.filter((s: SliceView) => sliceMatches(at, s)),
 		);
 		const [only] = found;
 		return found.length === 1 && only !== undefined
@@ -172,8 +187,9 @@ export const sliceIdOf = (file: string): string | null => {
 };
 
 /** The feature folder above `slices/`, or null. */
-const featureOf = (file: string): string | null => {
-	const folder = dirname(file);
+const featureOf = (slice: SliceRef | null): string | null => {
+	if (slice === null) return null;
+	const folder = dirname(slice.file);
 	return basename(folder) === "slices" ? basename(dirname(folder)) : null;
 };
 
@@ -188,19 +204,34 @@ const contractIds = (slice: SliceRef | null): readonly string[] => {
 	}
 };
 
-/** The one contract ID titling the test `id`, else `unmapped`. */
-const behaviourOf = (id: string, ids: readonly string[]): string => {
+/** A named test: its id, and the file and title in it (none for a whole file). */
+type TestId = {
+	readonly id: string;
+	readonly path: string;
+	readonly title: string | null;
+};
+
+const testIdOf = (id: string): TestId => {
 	const at = id.indexOf("::");
-	if (at === -1) return "unmapped";
-	const [path, title] = [id.slice(0, at), id.slice(at + 2)];
+	return at === -1
+		? { id, path: id, title: null }
+		: { id, path: id.slice(0, at), title: id.slice(at + 2) };
+};
+
+/** The one contract ID titling `test`, else `unmapped`. */
+const behaviourOf = (
+	{ path, title }: TestId,
+	ids: readonly string[],
+): string => {
+	if (title === null) return "unmapped";
 	const named = ids.filter((b) => isTitledBy(title, b, path));
 	return named.length === 1 ? (named[0] ?? "unmapped") : "unmapped";
 };
 
-/** One shadow's word and why for the test `id`: its unit's, else the run's. */
+/** One shadow's word and why for `test`: its unit's, else the run's. */
 const shadowFor = (
 	shadow: ShadowData,
-	id: string,
+	{ id }: TestId,
 ): { word: ShadowWord; why: string | null } => {
 	const unit = shadow.units.find((u) => u.unit === id);
 	const word = unit?.two_sided ?? shadow.verdict;
@@ -208,12 +239,12 @@ const shadowFor = (
 	return { word, why: unit !== undefined && word !== "broken" ? null : why };
 };
 
-/** The worst two-sided word for `id` across the run's shadows (null with none). */
+/** The worst two-sided word for `test` across the run's shadows (null with none). */
 const twoSidedOf = (
 	shadows: readonly ShadowData[] | undefined,
-	id: string,
+	test: TestId,
 ): Pick<TestLine, "two_sided" | "two_sided_why"> => {
-	const all = (shadows ?? []).map((s) => shadowFor(s, id));
+	const all = (shadows ?? []).map((s) => shadowFor(s, test));
 	const worst = RANK.map((word) => all.find((s) => s.word === word)).find(
 		(s) => s !== undefined,
 	);
@@ -228,18 +259,18 @@ const dataOf = (result: CommandResult): Data | null =>
 		: null;
 
 const testLines = (
-	tests: readonly string[],
+	tests: readonly TestId[],
 	ids: readonly string[],
 	data: Data | null,
 ): TestLine[] =>
-	tests.map((id) => {
-		const ran = data?.tests?.find((t) => t.id === id);
+	tests.map((test) => {
+		const ran = data?.tests?.find((t) => t.id === test.id);
 		return {
-			id,
-			behaviour: behaviourOf(id, ids),
+			id: test.id,
+			behaviour: behaviourOf(test, ids),
 			bucket: ran?.bucket ?? null,
 			reason: ran?.reason ?? null,
-			...twoSidedOf(data?.shadow, id),
+			...twoSidedOf(data?.shadow, test),
 		};
 	});
 
@@ -251,32 +282,35 @@ const preflightOf = (kind: ProofPlace["kind"], data: Data | null) =>
 			}
 		: null;
 
-/** The worktree's top level and git common dir, or why not. */
-const whereOf = (
-	cwd: string,
-): { top: string; common: string } | { why: string } => {
-	const out = gitOut(cwd, [
+/** Where a worktree's proof lands: its top level and its shard. */
+type Where = { readonly top: string; readonly shard: string };
+
+/** The worktree's top level and shard, or why they cannot be told. */
+const whereOf = (git: Git): Where | { why: string } => {
+	const out = git.out([
 		"rev-parse",
 		"--path-format=absolute",
 		"--show-toplevel",
 		"--git-common-dir",
 	]);
 	const [top, common] = (out ?? "").split(/\r?\n/);
-	return top && common
-		? { top, common }
-		: { why: "no worktree or git common dir" };
+	if (!top || !common) return { why: "no worktree or git common dir" };
+	const shard = join(common, "odin", "proof", `${cycleShardId(top)}.jsonl`);
+	return { top, shard };
 };
 
 /** The slice of the run, its place's or (by commit) the one the commit is. */
-const sliceAt = (input: AppendInput): SliceRef | null => {
+const sliceAt = (input: AppendInput, git: Git): SliceRef | null => {
 	const { slice } = input.proof;
-	return slice === "by-commit" ? sliceOfCommit(input.cwd, input.commit) : slice;
+	return slice === "by-commit"
+		? sliceOfCommit({ git, sha: input.commit })
+		: slice;
 };
 
-const recordOf = (input: AppendInput, top: string) => {
-	const slice = sliceAt(input);
+const recordOf = (input: AppendInput, git: Git, where: Where) => {
+	const slice = sliceAt(input, git);
 	const data = dataOf(input.result);
-	const { proof, cwd } = input;
+	const { proof } = input;
 	return {
 		schema: SCHEMA,
 		odin: odinVersion(input.pluginJson ?? PLUGIN_JSON),
@@ -284,27 +318,32 @@ const recordOf = (input: AppendInput, top: string) => {
 		kind: proof.kind,
 		verdict: input.verdict,
 		summary: input.result.summary,
-		worktree: top,
-		branch: gitOut(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"]),
-		feature: slice === null ? null : featureOf(slice.file),
+		worktree: where.top,
+		branch: git.out(["symbolic-ref", "--quiet", "--short", "HEAD"]),
+		feature: featureOf(slice),
 		slice: slice?.id ?? null,
-		base: input.base === null ? null : commitOf(cwd, input.base),
+		base: input.base === null ? null : git.commit(input.base),
 		commit: input.commit,
 		outcome: typeof data?.outcome === "string" ? data.outcome : null,
-		tests: testLines(proof.tests, contractIds(slice), data),
+		tests: testLines(proof.tests.map(testIdOf), contractIds(slice), data),
 		preflight: preflightOf(proof.kind, data),
 	};
 };
 
-/** True when the file at `path` exists, is not empty and its last byte is not `\n`. */
-const endsTorn = (path: string): boolean => {
-	let fd: number;
+/** The handle of `where`'s shard opened to read, or null when it does not exist. */
+const openToRead = ({ shard }: Where): number | null => {
 	try {
-		fd = openSync(path, "r");
+		return openSync(shard, "r");
 	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
 		throw error;
 	}
+};
+
+/** True when the shard exists, is not empty and its last byte is not `\n`. */
+const endsTorn = (where: Where): boolean => {
+	const fd = openToRead(where);
+	if (fd === null) return false;
 	try {
 		const { size } = fstatSync(fd);
 		if (size === 0) return false;
@@ -316,11 +355,12 @@ const endsTorn = (path: string): boolean => {
 	}
 };
 
-/** Appends `line` (and its `\n`) to `path` in one write. */
-const appendLine = (path: string, line: string): void => {
-	const lead = endsTorn(path) ? "\n" : "";
-	const bytes = Buffer.from(`${lead}${line}\n`, "utf-8");
-	const fd = openSync(path, "a");
+/** Appends `record` as one line to the shard, in one write. */
+const appendLine = (where: Where, record: object): void => {
+	mkdirSync(dirname(where.shard), { recursive: true });
+	const lead = endsTorn(where) ? "\n" : "";
+	const bytes = Buffer.from(`${lead}${JSON.stringify(record)}\n`, "utf-8");
+	const fd = openSync(where.shard, "a");
 	try {
 		const written = writeSync(fd, bytes);
 		if (written !== bytes.length)
@@ -332,17 +372,14 @@ const appendLine = (path: string, line: string): void => {
 
 /** Appends the proof line of a judged run (see the header): null, or why it could not. */
 export const appendProof = (input: AppendInput): string | null => {
-	const where = whereOf(input.cwd);
+	const git = gitAt(input.cwd);
+	const where = whereOf(git);
 	if ("why" in where)
 		return `proof not recorded: cannot write <git-common-dir>/odin/proof (${where.why})`;
-	const folder = join(where.common, "odin", "proof");
-	const shard = join(folder, `${cycleShardId(where.top)}.jsonl`);
 	try {
-		const line = JSON.stringify(recordOf(input, where.top));
-		mkdirSync(folder, { recursive: true });
-		appendLine(shard, line);
+		appendLine(where, recordOf(input, git, where));
 		return null;
 	} catch (error) {
-		return `proof not recorded: cannot write ${shard} (${messageOf(error)})`;
+		return `proof not recorded: cannot write ${where.shard} (${messageOf(error)})`;
 	}
 };
