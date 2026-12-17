@@ -21,7 +21,18 @@ Odin registers Claude Code lifecycle hooks in `hooks/hooks.json`:
 - **Shadow guidance (`hooks/inject-guidance.mjs`, `hooks/guidance-reset.mjs`):** Inactive unless `.odin/config.json` turns shadow mode on. Then it adds the matching `.odin/guidance/` text to Claude's context when a file is read or edited, never from outside the repository and never through a link that leads out of it, and it clears its seen-marks after a compaction so the guidance is given again.
 - **Safe Windows tool launching (`skills/_shared/spawn-tool.mjs`):** Launches external tools using Node built-ins only, never searches the scanned repository's working directory for executables, double-escapes `cmd.exe` metacharacters for `.cmd`/`.bat` shims, and refuses newline-bearing arguments through `cmd.exe`.
 
-**Honest boundary:** Claude Code hooks are guardrails against eager or accidental agent behavior, not a hardened OS sandbox against malicious code. Always keep server-side **GitHub branch protection** enabled on `main` and review commands before approving them.
+## What the hooks are, and what they are not
+
+Odin's hooks are a guard against mistakes. They are not a security boundary. They read the text of a command before it runs, so a determined or creative command can get past them: there are many ways to write the same action, and the hooks cannot know them all. They catch the common slip, such as an agent reading `.env` or pushing without asking. They do not stop code that is trying to hide what it does.
+
+The real boundary is something the command cannot talk its way out of: an OS sandbox, or a separate machine or user account that holds no secrets you care about. Claude Code's own sandbox is one such option, but it is not available on native Windows; there, use WSL, a container, a virtual machine or a separate user account. Always keep server-side **GitHub branch protection** enabled on `main`, and read commands before you approve them.
+
+Known gaps, outside what the hooks try to catch:
+
+- A secret read inside a nested shell or interpreter call (`bash -c 'cat .env'`, `node -e`, `python -c`, or a script file) is not seen.
+- A git alias saved in a git config file is not expanded; only aliases set inline with `-c` are read.
+- Code that an interpreter runs is not inspected, so a write or a network call made from inside a program is not seen.
+- Shell indirection the hooks cannot expand (a variable whose value is set elsewhere, a path built at run time) is judged by its text alone or asks as broken input.
 
 ## Reporting a Vulnerability
 
