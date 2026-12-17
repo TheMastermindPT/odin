@@ -245,6 +245,28 @@ describe("B4: the safety rules hold for every venv candidate", () => {
 		expect(found.why).toMatch(/\.venv is committed to the repository/);
 	});
 
+	it("a committed venv named in another letter case is still committed", () => {
+		const dir = repo();
+		put(dir, "v/pyvenv.cfg", "home = /nowhere\n");
+		put(dir, "v/Scripts/python.exe", MZ);
+		put(dir, "v/bin/python", ELF);
+		execFileSync("git", ["add", "-f", "v"], { cwd: dir });
+		const found = find(dir, "tests", {}, "V/Scripts/python.exe");
+		expect(found.python).toBeUndefined();
+		if (WINDOWS)
+			expect(found.why).toBe(
+				"facts.python V/Scripts/python.exe is inside the repository and not an untracked venv",
+			);
+	});
+
+	it("a venv whose committed state cannot be told is refused", () => {
+		const dir = temp("no-git");
+		venvAt(dir, ".venv");
+		const found = find(dir, "tests", {});
+		expect(found.python).toBeUndefined();
+		expect(found.why).toMatch(/cannot tell whether \.venv is committed/);
+	});
+
 	it("a venv python that is a script, or a venv with no pyvenv.cfg, is skipped", () => {
 		const dir = repo();
 		put(dir, ".venv/Scripts/python.exe", "#!/bin/sh\n");

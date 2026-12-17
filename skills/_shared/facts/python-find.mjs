@@ -114,13 +114,30 @@ const insideAny = (folders, real) =>
 		.map(realOrNull)
 		.some((folder) => folder !== null && isInside(folder, real));
 
+/** The real path of `path` in the case the file system stores it, or null. */
+const trueCase = (path) => {
+	try {
+		return realpathSync.native(path);
+	} catch {
+		return null;
+	}
+};
+
 /** Why the venv at `dir` must not be trusted as committed, or null (one outside the
-    repository is never committed to it). */
+    repository is never committed to it). Git is asked about its real path from the real
+    root in any letter case (`:(icase,literal)`), so `V` cannot hide a committed `v`; a
+    question git cannot answer is a reason too. */
 const committedWhy = (root, dir) => {
-	if (!isInside(root, dir)) return null;
+	const realRoot = trueCase(root) ?? root;
+	const real = trueCase(dir) ?? dir;
+	if (!isInside(realRoot, real) && !isInside(root, dir)) return null;
 	const name = shown(root, dir);
-	const tracked = spawnSync("git", ["ls-files", "-z", "--", name], {
-		cwd: root,
+	const rel = isInside(realRoot, real)
+		? relative(realRoot, real)
+		: relative(root, dir);
+	const spec = `:(icase,literal)${rel.split("\\").join("/")}`;
+	const tracked = spawnSync("git", ["ls-files", "-z", "--", spec], {
+		cwd: realRoot,
 		encoding: "utf-8",
 	});
 	if (tracked.status !== 0) return `cannot tell whether ${name} is committed`;
