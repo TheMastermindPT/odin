@@ -234,7 +234,9 @@ const feature = ({
 			candidate,
 			evidence,
 			cwd: repo,
-			facts,
+			// Python files are read by a session answered from the text scanner, so no
+			// outcome here turns on whether this machine has Python.
+			facts: facts ?? scannerFacts(repo, tempDir()).facts,
 		});
 	return { repo, base, candidate, path, preflight };
 };

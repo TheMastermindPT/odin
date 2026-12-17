@@ -49,10 +49,13 @@ const scannerSpawn = (calls) => (_python, _args, options) => {
 	};
 };
 
-/** A facts session over the repository at `root` answered by the scanner: `{ facts,
-    calls, remove() }`. */
-export const scannerFacts = (root) => {
-	const dir = mkdtempSync(join(tmpdir(), "odin-fake-python-"));
+/** A facts session over the repository at `root` answered by the scanner, its fake
+    interpreter in `dir` (a new temporary folder when left out, outside the repository):
+    `{ facts, calls, remove() }`. */
+export const scannerFacts = (
+	root,
+	dir = mkdtempSync(join(tmpdir(), "odin-fake-python-")),
+) => {
 	const python = join(dir, "python.exe");
 	writeFileSync(python, Buffer.from([0x4d, 0x5a, 0x90, 0]));
 	const calls = [];
