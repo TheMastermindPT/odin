@@ -111,6 +111,26 @@ describe("a labelled write-set list item (odin#70)", () => {
 	});
 });
 
+describe("a labelled write-set item's edges (odin#70)", () => {
+	it("a tab indents to the next multiple of 4 columns", () => {
+		expect(of("  - **Write set**:\n\t- `a.py`\n  - `sibling.py`\n")).toEqual([
+			"a.py",
+		]);
+	});
+
+	it("skips what a code fence inside the item holds", () => {
+		const text =
+			"- **Write set**: `a.py`\n  ```text\n  `fenced.py`\n  ```\n  - `b.py`\n";
+		expect(of(text)).toEqual(["a.py", "b.py"]);
+	});
+
+	it("stops at a heading, even an indented one", () => {
+		expect(of("- **Write set**: `a.py`\n  ## Notes\n  `b.py`\n")).toEqual([
+			"a.py",
+		]);
+	});
+});
+
 describe("write-set tokens", () => {
 	const section = (body: string, tracked: readonly string[] = []) =>
 		listedWriteSet(`## Write set\n\n${body}\n`, (t) => tracked.includes(t));
