@@ -25,7 +25,7 @@
 // at the candidate (runners.mjs picks the runner).
 //
 // Importable: earlierProofs; rerunCommand (that plain green command for any test, which
-// the preflight's refactor pins reuse).
+// the preflight's refactor pins reuse); testFilesNamed.
 
 import { readFileSync } from "node:fs";
 import { posix } from "node:path";
@@ -46,6 +46,14 @@ const PATH_TOKEN = /[\w.@~+/-]+\.[A-Za-z0-9]+/g;
 /** The test files a slice file names anywhere in its text. */
 const namedTestFiles = (text) => [
 	...new Set((text.match(PATH_TOKEN) ?? []).filter((p) => isTest(p))),
+];
+
+/** Every test file the slice files at `paths` name, as written: all a preflight's
+    contracts and earlier proofs can ask about beyond the files the slice changed. */
+export const testFilesNamed = (paths) => [
+	...new Set(
+		paths.flatMap((path) => namedTestFiles(readFileSync(path, "utf-8"))),
+	),
 ];
 
 /** A written path without `./`, with `/`. */

@@ -249,9 +249,11 @@ describe("B6: one interpreter call for every Python file the preflight asks abou
 			"- **Behavior B1**: s3 does its thing.\n  - Test: `test_b1_s3` in `tests/test_s3.py`\n  - Expected red: none — pin\n",
 		);
 		const OWN_PY = "def test_b1_s3():\n    assert True\n";
+		const UNRELATED = "def test_elsewhere():\n    assert 'unrelated'\n";
 		const f = feature({
 			mutate: (r) => put(r, "tests/test_s3.py", OWN_PY),
 			slices: { ...THREE_SLICES, "03-s3.md": S3_PY },
+			extraBase: { "lib/tests/test_unrelated.py": UNRELATED },
 		});
 		const scanner = scannerFacts(f.repo);
 		try {
@@ -259,6 +261,8 @@ describe("B6: one interpreter call for every Python file the preflight asks abou
 			expect(r.findings).toEqual([]);
 			expect(scanner.calls).toHaveLength(1);
 			expect(scanner.calls[0]).toEqual(expect.arrayContaining([OWN_PY, S2_PY]));
+			// A test file no slice names and the slice did not change is never sent.
+			expect(scanner.calls[0]).not.toContain(UNRELATED);
 		} finally {
 			scanner.remove();
 		}

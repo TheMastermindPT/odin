@@ -62,7 +62,7 @@
 
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
-import { earlierProofs } from "./earlier-proofs.mjs";
+import { earlierProofs, testFilesNamed } from "./earlier-proofs.mjs";
 import { pythonFacts } from "./facts/python-session.mjs";
 import { locatedTests, runFactsShadow } from "./facts/shadow.mjs";
 import { isMain } from "./is-main.mjs";
@@ -78,6 +78,7 @@ import {
 	git,
 	holdsIn,
 	idsIn,
+	queueTests,
 	repoViews,
 	resolveTestPath,
 	titlesIn,
@@ -538,6 +539,9 @@ const checks = (options, cwd, { root, candidate, base, config, views }) => {
 	const { behaviors, diagnostics } = loadBehaviors(options, cwd);
 	const artifact = resolve(cwd, options.artifact);
 	const order = earlierSlices({ artifact, slice: options.slice, root, base });
+	// Every Python test file this run asks about goes in the facts' first call: the
+	// changed ones (repoViews) and the ones its own and the earlier slices' files name.
+	queueTests(views, testFilesNamed([artifact, ...order.owners]));
 	const call = {
 		...options,
 		artifact,

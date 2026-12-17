@@ -339,8 +339,8 @@ describe("B6: one interpreter call per venv per run", () => {
 	});
 });
 
-describe("B6: every Python test file of both sides goes in the first call", () => {
-	it("read in one batch per side, each text exactly as git holds it", () => {
+describe("B6: the changed test files of both sides go in the first call", () => {
+	it("read in one batch per side; every text exactly as git holds it", () => {
 		const dir = repo();
 		const texts = {
 			"tests/test_a.py": "def test_a():\r\n    assert 'é' != '日本'\r\n",

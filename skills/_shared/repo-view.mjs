@@ -9,11 +9,12 @@
 // (facts/python-session.mjs): for a `.py` file, where a test is (locateIn), whether the
 // file holds it (holdsIn), the ids a title names (idsIn) and the tests named after a
 // behavior (titlesIn) are the ast facts' answers, the text scanner only a marked fallback
-// (facts/python-tests.mjs). Every Python test file of both sides is queued (read in one
-// git call per side) for the session's next call, so one call holds them all.
+// (facts/python-tests.mjs). The slice's changed test files of both sides are queued (read
+// in one git call per side) for the session's next call; queueTests adds the ones a
+// contract names, so one call holds every file a run asks about and no other.
 //
 // Importable: git, pathList, repoViews, resolveTestPath, locateIn, holdsIn, idsIn,
-// titlesIn.
+// titlesIn, queueTests.
 
 import { spawnSync } from "node:child_process";
 import { pythonFacts } from "./facts/python-session.mjs";
@@ -182,14 +183,25 @@ const treeAt = (root, commit) => {
 	};
 };
 
-/** Every Python test file of `views`, with each side's text: what a run may ask the
-    facts about (its own tests, the earlier slices' and the pins'), so the first
-    interpreter call holds them all. A file the same on both sides is parsed once. */
-const pythonTests = (views) =>
+/** The Python files among `paths` (root-relative) in each of `views`, with that side's
+    text, each side read in one git call. A file the same on both sides is parsed once. */
+const pythonFiles = (views, paths) =>
 	views.flatMap((view) => {
-		const paths = [...view.tree].filter((p) => isPython(p) && isTest(p));
-		view.prime(paths);
-		return paths.map((path) => ({ path, source: view.sourceOf(path) ?? "" }));
+		const held = paths.filter((p) => isPython(p) && view.tree.has(p));
+		view.prime(held);
+		return held.map((path) => ({ path, source: view.sourceOf(path) ?? "" }));
+	});
+
+/** Queue for the facts' next call the Python test files the contract paths `written`
+    resolve to (resolveTestPath) on each side of `views`: the files a run will ask
+    about beyond the ones its slice changed. */
+export const queueTests = (views, written) =>
+	views.base.facts.queue(() => {
+		const sides = [views.base, views.candidate];
+		const paths = sides.flatMap((view) =>
+			written.map((w) => resolveTestPath(view, w).path).filter(Boolean),
+		);
+		return pythonFiles(sides, [...new Set(paths)]);
 	});
 
 /** The candidate's and the base's trees, each with the files the slice changed,
@@ -215,6 +227,11 @@ export const repoViews = (
 		candidate: { ...treeAt(root, candidate), changed, facts },
 		base: { ...treeAt(root, base), changed, facts },
 	};
-	facts.queue(() => pythonTests([views.base, views.candidate]));
+	facts.queue(() =>
+		pythonFiles(
+			[views.base, views.candidate],
+			[...changed].filter((path) => isTest(path)),
+		),
+	);
 	return views;
 };
