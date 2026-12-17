@@ -57,10 +57,16 @@ const VITEST = [
 ];
 
 /** `odin reprove-red` on the slice with the real Vitest, naming `tests` and overlaying
-    `support` (odin#6): its exit code and envelope. */
-const reprove = ({ repo, candidate }, tests, { folder, support = [] } = {}) => {
+    `support` (odin#6), with `--shadow two-sided` when `shadow`: its exit code and
+    envelope. */
+const reprove = (
+	{ repo, candidate },
+	tests,
+	{ folder, support = [], shadow = false } = {},
+) => {
 	const res = odinIn(repo.dir, [
 		"reprove-red",
+		...(shadow ? ["--shadow", "two-sided"] : []),
 		"--commit",
 		candidate,
 		...tests.flatMap((id) => ["--test", id]),
@@ -151,6 +157,35 @@ describe("W3a S1: a Vitest spec importing a module the slice adds is red (import
 						/^tests\/cart\.test\.ts: Cannot find module '\.\.\/src\/cart' imported from .+ \(the slice adds src\/cart\.ts\)$/,
 					),
 				]);
+		},
+		ZOO_TIMEOUT,
+	);
+
+	it(
+		"example 1 with --shadow two-sided: the real commit-side run passes, so both judges say red",
+		() => {
+			const { status, envelope } = reprove(cartSlice(), [CART_ID], {
+				shadow: true,
+			});
+			expect
+				.soft(envelope.verdict, JSON.stringify(envelope))
+				.toBe("acceptable");
+			expect.soft(status).toBe(0);
+			expect.soft(envelope.data?.outcome).toBe("red (import)");
+			expect.soft(envelope.data?.shadow).toEqual([
+				{
+					verdict: "red",
+					broken: null,
+					reason: null,
+					source: "flag",
+					commit_exit: 0,
+					commit_log: expect.stringMatching(/\.commit\.log$/),
+					units: [
+						{ unit: CART_ID, today: "red", two_sided: "red" },
+						{ unit: CART_TEST, today: "red", two_sided: "red" },
+					],
+				},
+			]);
 		},
 		ZOO_TIMEOUT,
 	);

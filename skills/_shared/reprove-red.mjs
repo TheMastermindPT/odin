@@ -16,7 +16,7 @@
 //                        [--link <path>]... [--support <path>]... [--env <NAME>=<value>]...
 //                        [--timeout <seconds>] [--in <folder>] [--repeat <n>]
 //                        [--expect red|green] [--language python|other]
-//                        -- <executable> [args...]
+//                        [--shadow two-sided] -- <executable> [args...]
 // One run has one runner (odin#3): the named tests pick its language (named tests in
 // Python and another language are a broken call), else `--language python|other` does
 // (broken when the slice changed runner tests but none in it, or when it disagrees with
@@ -131,6 +131,13 @@
 // red`, the default, prints exactly what no flag does; a second `--expect`, or any other
 // value, is a broken call.
 //
+// --shadow two-sided (reprove-shadow.mjs) also runs each run's command on the commit
+// itself, its log and report tagged `.commit`, and judges the two sides without reading
+// error text. The run line stays today's; a `shadow:` line per run and a
+// `shadow-disagree:` line per unit the two judgements differ on come before it, and the
+// result's `shadow` holds each run's. Without the flag nothing changes. With `--expect
+// green` it is a broken call.
+//
 // Importable: exitCodeOf; runReproveRed (a call as data, the one source of the CLI text,
 // throwing on a broken call, ReproveUsageError for one the parser rejects) and
 // formatReproveRed (that data as the CLI prints it); GIT_LOCATION (the variables that
@@ -167,7 +174,6 @@ import { jsLoadRecords, judgeJsLoads } from "./js-import-red.mjs";
 import { loadOdinConfig } from "./odin-config.mjs";
 import { TEMP_PREFIX } from "./odin-temp.mjs";
 import {
-	firstLine,
 	isJsonReport,
 	parsePlaywrightReport,
 	stoppedOutsideTargets,
@@ -179,12 +185,18 @@ import {
 	parseArgs,
 	ReproveUsageError,
 } from "./reprove-args.mjs";
+import { bucketOf, parseJunit, pytestFaultReason } from "./reprove-junit.mjs";
 import { otherRunners, runLanguage } from "./reprove-language.mjs";
 import { pinVerdict } from "./reprove-pin.mjs";
 import { noRuns, repeated, repeatLines } from "./reprove-repeat.mjs";
+import {
+	NO_RUN_SHADOW,
+	shadowLines,
+	shadowOf,
+	shadowSetting,
+} from "./reprove-shadow.mjs";
 import { supportOverlay, topPathOf } from "./reprove-support.mjs";
 import {
-	extOf,
 	isFixture,
 	isJsSupportCode,
 	isJsTestHelper,
@@ -679,202 +691,7 @@ const runCommand = ({ args, log, timeout }, runDir, env) => {
 	}
 };
 
-// ---- JUnit report (mechanical per-test buckets; no judgment of failure reasons) ----
-
-const ENTITIES = { lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" };
-
-/** Text with XML character and entity references decoded. */
-const decode = (text) =>
-	text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, ref) => {
-		if (ref[0] !== "#") return ENTITIES[ref] ?? whole;
-		const hex = ref[1].toLowerCase() === "x";
-		return String.fromCodePoint(
-			Number.parseInt(ref.slice(hex ? 2 : 1), hex ? 16 : 10),
-		);
-	});
-
-/** The attributes of one start tag's text, decoded. */
-const attributes = (text) =>
-	Object.fromEntries(
-		[...text.matchAll(/([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)].map((m) => [
-			m[1],
-			decode(m[2] ?? m[3]),
-		]),
-	);
-
-const CASE_RE = /<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/g;
-const FAULT_RE = /<(failure|error)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1>)/;
-
-/** The reason of a `<failure>`/`<error>`, its colours removed: its message's first line,
-    else (a blank message) its decoded text's; undefined when both are blank (S1-8). */
-const faultMessage = ([, , attrText, inner = ""]) =>
-	firstLine(attributes(attrText).message) ||
-	firstLine(decode(inner)) ||
-	undefined;
-
-/** The `<testcase>` records of a JUnit report; a text with no suite element is broken.
-    `failed` is whether a `<failure>`/`<error>` is there, never whether it has text (an
-    empty `<failure message=""/>` is a failed test); `failure` is its reason, absent when
-    blank. `fault` keeps the element's message attribute and decoded body. */
-const parseJunit = (text) => {
-	if (!/<testsuites?\b/.test(text))
-		throw new Error("no <testsuites> or <testsuite> element");
-	if (!/<\/testsuites?>\s*$/.test(text)) throw new Error("unterminated report");
-	return [...text.matchAll(CASE_RE)].map(([, attrText, body = ""]) => {
-		const { classname = "", name = "" } = attributes(attrText);
-		const fault = body.match(FAULT_RE);
-		return {
-			classname: classname.replace(/\\/g, "/"),
-			name,
-			failed: fault !== null,
-			failure: fault ? faultMessage(fault) : undefined,
-			fault: fault && {
-				message: attributes(fault[2]).message ?? "",
-				body: decode(fault[3] ?? ""),
-			},
-			skipped: /<skipped\b/.test(body),
-		};
-	});
-};
-
-// A pytest traceback marker line: `E` then whitespace or nothing, never `E:\…` (D9).
-const PYTEST_MARKER = /^E(\s|$)/;
-
-/** A pytest load failure's reason (D9): the last marker line with text after the
-    marker, else the body's first non-blank line, else the fault's message's first
-    line, so a reason is always one stdout line. */
-const pytestFaultReason = ({ message, body }) => {
-	const bodyLines = body.split("\n").map((line) => line.replace(/\r$/, ""));
-	const marked = bodyLines
-		.filter((line) => PYTEST_MARKER.test(line))
-		.map((line) => line.slice(1).replace(/^\s+/, ""))
-		.filter((text) => text.trim() !== "");
-	if (marked.length > 0) return marked.at(-1);
-	const first = bodyLines.find((line) => line.trim() !== "");
-	return (first ?? message).trim().split(/\r?\n/)[0].trim();
-};
-
-const outcomeOf = (record) =>
-	record.failed ? "failed" : record.skipped ? "skipped" : "passed";
-
-// A test runner's title placeholders (vitest/jest `it.each`): printf-style and
-// `$name` / `$a.b` interpolation; `%%` is a literal percent (S19, D39).
-const PLACEHOLDER = /%%|%[sdifjoOp#]|\$[A-Za-z_][\w.]*/g;
-const REGEXP_SPECIAL = /[.*+?^${}()|[\]\\]/g;
-const escapeRegExp = (text) => text.replace(REGEXP_SPECIAL, (ch) => `\\${ch}`);
-
-// One placeholder's value: one or more characters, never across a ` > ` nesting
-// (S19 revision 1).
-const PLACEHOLDER_VALUE = "(?:(?! > ).)+";
-
-/** Whether a report case's name, in the file `path`, is the test `wanted` names: the
-    whole name or the part after a ` > `; each placeholder in `wanted` stands for one
-    or more characters, and never matches the file-level load record (name = path),
-    so a load failure stays `failed-to-load` (S19 revision 1). */
-const nameMatcher = (wanted, path) => {
-	const found = [...wanted.matchAll(PLACEHOLDER)];
-	if (found.length === 0) {
-		return (name) => name === wanted || name.endsWith(` > ${wanted}`);
-	}
-	let pattern = "";
-	let last = 0;
-	for (const match of found) {
-		pattern += escapeRegExp(wanted.slice(last, match.index));
-		pattern += match[0] === "%%" ? "%" : PLACEHOLDER_VALUE;
-		last = match.index + match[0].length;
-	}
-	pattern += escapeRegExp(wanted.slice(last));
-	const title = new RegExp(`^(?:.* > )?${pattern}$`, "s");
-	return (name) => name !== path && title.test(name);
-};
-
-/** A vitest/jest record of the test: its classname is the file path. */
-const pathRecordMatcher = ({ path, name }) => {
-	const isNamed = nameMatcher(name, path);
-	return (r) => r.classname === path && isNamed(r.name);
-};
-
-/** A `.py` test path's dotted form: `src/pkg/test_mod.py` → `src.pkg.test_mod`. */
-const dottedOf = (path) => path.slice(0, -".py".length).replaceAll("/", ".");
-
-/** A pytest record of the test, matched forward from the `--test` path (D1): the
-    classname is the path's dotted form, plus the classes when the name gives them; the
-    function's name may carry a `[…]` case id unless the wanted name has its own. */
-const pytestRecordMatcher = ({ path, name }) => {
-	const dotted = dottedOf(path);
-	// Split on `::` only before the first `[`: a case id may hold `::` itself.
-	const bracket = name.indexOf("[");
-	const head = bracket < 0 ? name : name.slice(0, bracket);
-	const parts = head.split("::");
-	const fn = parts.at(-1) + name.slice(head.length);
-	const classes = parts.slice(0, -1);
-	const inClass =
-		classes.length === 0
-			? (c) => c === dotted || c.startsWith(`${dotted}.`)
-			: (c) => c === [dotted, ...classes].join(".");
-	const isNamed = fn.includes("[")
-		? (n) => n === fn
-		: (n) => n === fn || (n.startsWith(`${fn}[`) && n.endsWith("]"));
-	return (r) => inClass(r.classname) && isNamed(r.name);
-};
-
-/** A vitest file's load failure, `{ reason? }`: a failed record named after the file,
-    whose classname is the file too; undefined when the file loaded. */
-const pathLoad = (records, { path }) => {
-	const load = records.find(
-		(r) => r.failed && r.classname === path && r.name === path,
-	);
-	return load && { reason: load.failure };
-};
-
-/** A pytest file's load failure, `{ reason? }`: a record with an empty classname, named
-    after the file's dotted form, holding a fault (D9); undefined when the file loaded. */
-const pytestLoad = (records, { path }) => {
-	const dotted = dottedOf(path);
-	const load = records.find(
-		(r) => r.fault && r.classname === "" && r.name === dotted,
-	);
-	return load && { reason: pytestFaultReason(load.fault) || undefined };
-};
-
-// How a named test is found in the report, chosen by its path's extension (D2).
-const PYTEST_DIALECT = { matcher: pytestRecordMatcher, loadOf: pytestLoad };
-const PATH_DIALECT = { matcher: pathRecordMatcher, loadOf: pathLoad };
-const dialectOf = (test) =>
-	extOf(test.path) === "py" ? PYTEST_DIALECT : PATH_DIALECT;
-
-/** The bucket of one named test, found by its path from the run folder, else by its path
-    from the top folder (`topPath`, when they differ): a runner may write report paths
-    from either (vitest from its root, pytest from its rootdir). */
-const bucketOf = (records, test) => {
-	const found = bucketAt(records, test);
-	if (found.bucket !== "not-found" || test.topPath === undefined) return found;
-	return bucketAt(records, { ...test, path: test.topPath });
-};
-
-/** The bucket of one named test at its `path`: its matching records agree, disagree
-    (`mixed`), or none exists — then the file's load failure, if any, is
-    `failed-to-load`. */
-const bucketAt = (records, test) => {
-	const dialect = dialectOf(test);
-	const matches = records.filter(dialect.matcher(test));
-	if (matches.length === 0) {
-		const load = dialect.loadOf(records, test);
-		return load === undefined
-			? { bucket: "not-found" }
-			: withReason("failed-to-load", load.reason);
-	}
-	const outcomes = new Set(matches.map(outcomeOf));
-	if (outcomes.size > 1) return { bucket: "mixed" };
-	const [bucket] = outcomes;
-	return bucket === "failed"
-		? withReason(bucket, matches[0].failure)
-		: { bucket };
-};
-
-/** A bucket with its reason, the reason left out when there is none (never blank). */
-const withReason = (bucket, reason) =>
-	reason === undefined ? { bucket } : { bucket, reason };
+// The JUnit report and its per-test buckets live in reprove-junit.mjs.
 
 /** The named test files of `run` (paths from its run folder), each read at the commit
     whose tests ran (the scratch copy is gone by now): `{ targets, sourceOf }`. */
@@ -1177,15 +994,21 @@ const runLineOf = ({ outcome, broken }) =>
     the run's outcome. The guard's line wins over pytest's in a Python run
     (S2-scratch-copy); an import red wins over pytest's exit 2 or 4. An unfinished child
     record never changes the run line or a bucket (odin#22): it sets
-    `childRecordsIncomplete`, which the verdicts read (reprove-pin.mjs, src/reprove-red.ts). */
+    `childRecordsIncomplete`, which the verdicts read (reprove-pin.mjs, src/reprove-red.ts).
+    Returns `{ outcome, report, loads }`: the report read and the judged loads too, for
+    the shadow (reprove-shadow.mjs). */
 const runOutcome = (run) => {
-	const report = readReport(
-		run.reportFile,
-		run.runDir,
-		run.scratch,
-		namedSources(run),
-	);
+	const report = reportOf(run);
 	const loads = judgedLoads(run, report);
+	return { outcome: judgedOutcome(run, report, loads), report, loads };
+};
+
+/** A run's report, read once (readReport). */
+const reportOf = (run) =>
+	readReport(run.reportFile, run.runDir, run.scratch, namedSources(run));
+
+/** The run's outcome from its report and judged loads (see runOutcome). */
+const judgedOutcome = (run, report, loads) => {
 	const runLine = run.verdict ?? reportRunLine(run, report, loads);
 	const broken = runLine.startsWith(BROKEN_RUN);
 	const results =
@@ -1359,7 +1182,8 @@ const prepare = (call, callerCwd) => {
 		callerCwd,
 		gitIn(callerCwd, ["rev-parse", "--show-toplevel"]).trim(),
 	);
-	loadOdinConfig(top); // a bad .odin/config.json breaks this gate too, never ignored
+	// A bad .odin/config.json breaks this gate too, never ignored.
+	const config = loadOdinConfig(top);
 	const cwd = runFolderOf(top, callerCwd, call.in);
 	const { commit, parent } = resolveCommit(cwd, call.commit);
 	const base =
@@ -1391,13 +1215,78 @@ const prepare = (call, callerCwd) => {
 		linkArgs: call.links,
 	});
 	refuseLinkShadowing(links, plan.paths);
-	return { top, cwd, commit, base, plan, output, python, place, links };
+	const shadow = shadowSetting(call, config);
+	return { top, cwd, commit, base, plan, output, python, place, links, shadow };
 };
 
 /** Runs a prepared call's command in the scratch copy: the expanded command (`runner`),
     its exit code and log, then the run's outcome (runOutcome). `tag` (`.r<i>` for run i
     of a `--repeat`) names the run's own log and report. */
-const execute = (call, prepared, tag) => {
+const execute = (call, prepared, tag) => executed(call, prepared, tag).result;
+
+/** execute's run (launch), its report and judged loads (runOutcome) and its `result`. */
+const executed = (call, prepared, tag) => {
+	const { base, commit, plan } = prepared;
+	const build = {
+		parent: base,
+		commit,
+		paths: plan.paths,
+		removed: plan.removed,
+	};
+	const run = launch(call, prepared, { tag, build });
+	const { outcome, report, loads } = runOutcome(run);
+	const result = {
+		runner: run.runner,
+		exit: run.code,
+		log: run.log,
+		...outcome,
+	};
+	return { run, report, loads, result };
+};
+
+/** The commit side of `--shadow two-sided` (reprove-shadow.mjs): the same command in a
+    scratch copy of the commit itself, its log and report tagged `.commit`. */
+const commitSide = (call, prepared, tag) => {
+	const { commit } = prepared;
+	const build = { parent: commit, commit, paths: [], removed: [] };
+	const run = launch(call, prepared, { tag: `${tag}.commit`, build });
+	const report = reportOf(run);
+	return {
+		code: run.code,
+		verdict: run.verdict,
+		log: run.log,
+		records: report.records,
+		reportLine: report.line,
+		reportBroken: report.broken,
+	};
+};
+
+/** One run of a `--shadow two-sided` call: the base run's result as execute gives it,
+    its shadow (reprove-shadow.mjs) pushed onto `shadows`. */
+const shadowedRun = (call, prepared, shadows) => (tag) => {
+	const { run, report, loads, result } = executed(call, prepared, tag);
+	shadows.push({
+		...shadowOf({
+			base: {
+				code: run.code,
+				verdict: run.verdict,
+				records: report.records,
+				reportLine: report.line,
+				reportBroken: report.broken,
+			},
+			today: result,
+			loads,
+			runCommit: () => commitSide(call, prepared, tag),
+			run,
+		}),
+		source: prepared.shadow.source,
+	});
+	return result;
+};
+
+/** Builds the scratch copy (`build`) and runs a prepared call's command there: the run
+    (see rerun) with its expanded command, named tests, selection, log and report. */
+const launch = (call, prepared, { tag, build }) => {
 	const { top, cwd, commit, base, plan, output, python, place, links } =
 		prepared;
 	const named = fromRunFolder(call.tests, place);
@@ -1423,12 +1312,13 @@ const execute = (call, prepared, tag) => {
 	const { code, verdict, diagnostics, runDir, scratch } = rerun({
 		top,
 		place,
-		build: { parent: base, commit, paths: plan.paths, removed: plan.removed },
+		build,
 		links,
 		python,
 		run: { args: runner, env, log, timeout: call.timeout },
 	});
-	const outcome = runOutcome({
+	return {
+		runner,
 		code,
 		verdict,
 		diagnostics,
@@ -1445,8 +1335,7 @@ const execute = (call, prepared, tag) => {
 		base,
 		commit,
 		notOverlaid: plan.notOverlaid,
-	});
-	return { runner, exit: code, log, ...outcome };
+	};
 };
 
 /** The re-proof of one call as data, the one source of its CLI text (formatReproveRed):
@@ -1472,6 +1361,8 @@ export const runReproveRed = ({ args, cwd }) => {
 		base,
 		header: plan.lines,
 		supportOverlaid: plan.support,
+		// `--shadow two-sided` only: each run's shadow (reprove-shadow.mjs), filled below.
+		...(prepared.shadow === undefined ? {} : { shadow: [] }),
 	};
 	// A refactor pin runs its named tests whether or not the slice changed them.
 	const pinRuns = call.expect === "green" && call.tests.length > 0;
@@ -1485,9 +1376,14 @@ export const runReproveRed = ({ args, cwd }) => {
 			childRecordsIncomplete: false,
 			outcome: "no-tests",
 			...noRuns(call.repeat ?? 1),
+			...(result.shadow
+				? { shadow: [{ ...NO_RUN_SHADOW, source: prepared.shadow.source }] }
+				: {}),
 		};
 	}
-	const runOnce = (tag) => execute(call, prepared, tag);
+	const runOnce = result.shadow
+		? shadowedRun(call, prepared, result.shadow)
+		: (tag) => execute(call, prepared, tag);
 	return { ...result, ...repeated(call.repeat ?? 1, runOnce) };
 };
 
@@ -1518,6 +1414,7 @@ export const formatReproveRed = (result) => {
 		...result.loadErrors,
 		...result.diagnostics,
 		...repeatLines(result),
+		...shadowLines(result),
 		...pin.pin,
 		runLineOf(result),
 	]);

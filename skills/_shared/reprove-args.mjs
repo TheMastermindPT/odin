@@ -115,8 +115,21 @@ const parseLanguage = (parsed, value) => {
 	return value;
 };
 
+/** A `--shadow` value, `two-sided` (reprove-shadow.mjs); anything else, or a second
+    `--shadow`, is broken. */
+const parseShadow = (parsed, value) => {
+	if (parsed.shadow !== undefined)
+		throw new ReproveUsageError("--shadow given more than once");
+	if (value !== "two-sided")
+		throw new ReproveUsageError(`--shadow needs two-sided, got: ${value}`);
+	return value;
+};
+
 /** How each option stores its value. */
 const OPTIONS = {
+	"--shadow": (parsed, value) => {
+		parsed.shadow = parseShadow(parsed, value);
+	},
 	"--expect": (parsed, value) => {
 		parsed.expect = parseExpect(parsed, value);
 	},
@@ -150,6 +163,14 @@ const OPTIONS = {
 	"--repeat": (parsed, value) => {
 		parsed.repeat = parseRepeat(parsed, value);
 	},
+};
+
+/** A call that shadows a refactor pin is broken: the shadow judges a red. */
+const refuseShadowedPin = ({ shadow, expect }) => {
+	if (shadow !== undefined && expect === "green")
+		throw new ReproveUsageError(
+			"--shadow two-sided re-proves a red, not with --expect green",
+		);
 };
 
 /** A parsed call missing its commit or command, or naming tests with no report, is broken. */
@@ -190,5 +211,6 @@ export const parseArgs = (argv) => {
 	// run's exit 1 is red only when it is kept (D8).
 	parsed.promisesReport = [...parsed.command, ...parsed.env].some(namesReport);
 	requireComplete(parsed);
+	refuseShadowedPin(parsed);
 	return parsed;
 };
