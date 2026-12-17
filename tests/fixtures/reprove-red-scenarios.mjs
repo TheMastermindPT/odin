@@ -219,18 +219,16 @@ export const pyUncertain = () =>
 	});
 
 /** pyUncertain where pytest, given only test_y's file, runs it: exit `code` with
-    `cases` (odin#69). */
+    `cases`, or no report when `cases` is undefined (odin#69). */
 export const pyApart = (code, cases) => {
 	const scenario = pyUncertain();
 	const at = scenario.args.indexOf("--code");
-	scenario.args.splice(
-		at,
-		0,
-		"--apart",
-		"test_x.py",
-		tempFile("apart.xml", junit(cases)),
-		String(code),
-	);
+	// No cases: the runner writes no report at all.
+	const report =
+		cases === undefined
+			? join(tempDir(), "absent.xml")
+			: tempFile("apart.xml", junit(cases));
+	scenario.args.splice(at, 0, "--apart", "test_x.py", report, String(code));
 	return scenario;
 };
 export const PY_Y_CASE = (body = "") =>

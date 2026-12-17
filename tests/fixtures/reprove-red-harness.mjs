@@ -128,7 +128,7 @@ const report = args.find((arg) => arg.startsWith("--junitxml="))?.slice(11);
 const at = args.indexOf("--apart");
 const apart = at >= 0 && !args.some((arg, i) => i !== at + 1 && arg.includes(args[at + 1]));
 const copy = apart ? args[at + 2] : opt("--copy");
-if (copy && report) copyFileSync(copy, report);
+if (copy && report && existsSync(copy)) copyFileSync(copy, report);
 if (opt("--fill-copy") && report) writeFileSync(report, fill(readFileSync(opt("--fill-copy"), "utf-8")));
 if (opt("--print")) process.stdout.write(readFileSync(opt("--print"), "utf-8"));
 const walk = (dir) =>

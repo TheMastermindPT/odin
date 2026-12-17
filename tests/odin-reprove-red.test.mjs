@@ -243,6 +243,17 @@ describe("odin reprove-red: a file pytest never reached runs on its own (odin#69
 	);
 
 	it(
+		"a follow-up run with no readable report is broken, never uncertain",
+		() => {
+			const { status, env } = judged(pyApart(1, undefined));
+			expect(status).toBe(2);
+			expect(env.verdict).toBe("broken");
+			expect(env.summary).toMatch(/tests\/test_y\.py.*no readable report/);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
 		"a broken run of the other file is broken, never red",
 		() => {
 			const { status, env } = judged(pyApart(3, ""));

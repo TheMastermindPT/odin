@@ -78,10 +78,12 @@ import { type ProofPlace, sliceIdOf } from "./proof-log.ts";
 import {
 	brokenFollowUp,
 	type FollowUp,
+	type FollowUpPlan,
 	followUpData,
 	followUpLines,
 	followUpsOf,
 	rerunWords,
+	runDiagnostics,
 	withFollowUps,
 } from "./reprove-follow-up.ts";
 import { recordRun } from "./verdict-log.ts";
@@ -153,7 +155,7 @@ const judgePin = (result: ReproveResult): Summed => {
 };
 
 /** The verdict on one red re-proof (see the header). */
-const judge = (result: ReproveResult): Judgement => {
+export const judge = (result: ReproveResult): Judgement => {
 	if (result.outcome === "broken")
 		return { broken: `run broken: ${result.broken}` };
 	if (NOT_RED_RUNS.has(result.outcome)) return CHANGES;
@@ -172,7 +174,6 @@ const judge = (result: ReproveResult): Judgement => {
 const rerunCall = (result: ReproveResult, id: string): string =>
 	shellLine(rerunWords(result, [id]));
 
-const DIAGNOSTIC = "diagnostic: ";
 const LOAD_ERROR = "load-error: ";
 
 const withoutPrefix = (line: string, prefix: string): string =>
@@ -205,7 +206,7 @@ const dataOf = (result: ReproveResult, followUps: readonly FollowUp[]) => ({
 	exit: result.exit ?? null,
 	log: result.log ?? null,
 	report: result.report ?? null,
-	copied: result.header.filter((line) => !line.startsWith(DIAGNOSTIC)),
+	copied: result.header.filter((line) => !line.startsWith("diagnostic: ")),
 	support_overlaid: [...result.supportOverlaid],
 	tests: result.tests.map(({ id, bucket, reason, runs }) => ({
 		id,
@@ -224,12 +225,6 @@ const dataOf = (result: ReproveResult, followUps: readonly FollowUp[]) => ({
 	// Only under `--shadow two-sided`, so a call without it has the data it had before.
 	...shadowData(result),
 });
-
-/** The run's `diagnostic:` lines: the copy plan's, then the run's. */
-const diagnosticsOf = (result: ReproveResult): string[] =>
-	[...result.header, ...result.diagnostics]
-		.filter((line) => line.startsWith(DIAGNOSTIC))
-		.map((line) => withoutPrefix(line, DIAGNOSTIC));
 
 /** Why a `flaky` re-proof is not proven: each flaky test's red runs, else the whole
     run's. */
@@ -368,9 +363,9 @@ export const reproveRedCommand: Command = {
 			{ cwd, place: placeOf(args, sliceFile), usage: USAGE },
 			() => {
 				const run = reproveOf(args, cwd);
-				const followUps = followUpsOf(run, (words) => reproveOf(words, cwd));
+				const plan = followUpsOf(run, (words) => reproveOf(words, cwd));
 				return {
-					result: resultOf(run, followUps),
+					result: resultOf(run, plan),
 					facts: { base: run.base, candidate: run.commit },
 				};
 			},
@@ -478,10 +473,11 @@ const placeOf = (args: readonly string[], sliceFile: string | undefined) => {
 /** The envelope result of one re-proof and its follow-up runs (see the header). */
 const resultOf = (
 	first: ReproveResult,
-	followUps: readonly FollowUp[] = [],
+	plan: FollowUpPlan = { runs: [], skipped: [] },
 ): CommandResult => {
+	const followUps = plan.runs;
 	const result = withFollowUps(first, followUps);
-	const broken = brokenFollowUp(followUps);
+	const broken = brokenFollowUp(followUps, judge);
 	const judgement: Summed = broken
 		? { broken }
 		: isPin(result)
@@ -502,6 +498,6 @@ const resultOf = (
 		exitCode,
 		summary,
 		data: dataOf(result, followUps),
-		diagnostics: [...diagnosticsOf(result), ...followUpLines(followUps)],
+		diagnostics: [...runDiagnostics(result), ...followUpLines(plan)],
 	};
 };

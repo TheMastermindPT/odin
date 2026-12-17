@@ -4,10 +4,13 @@
 // of each other file are re-proved in a run of their own: the call `data.rerun` would
 // list, made for every unavailable test of that file at once. One round only, and never
 // for a refactor pin (`--expect green`): its `data.rerun` calls stay for the caller.
+// At most FOLLOW_UP_CAP files run; the rest keep their `data.rerun` calls and are named.
 //
 // Each test keeps the bucket its own run gave it, so no test reads red without having
 // run; a test still `unavailable` after its own run keeps its `data.rerun` call. A
-// follow-up run that is broken makes the whole re-proof broken, never red.
+// follow-up run the command would judge broken on its own (a broken run, or a red run
+// whose promised report is unreadable) makes the whole re-proof broken, never red. Each
+// run's own `diagnostic:` lines are carried through under its file.
 
 import type { ReproveResult } from "../skills/_shared/reprove-red.mjs";
 
@@ -49,27 +52,47 @@ export const rerunWords = (
 /** The file of a named test `<path>::<name>`. */
 const fileOf = (id: string): string => id.split("::")[0] ?? id;
 
+/** The most files a re-proof re-runs on their own. */
+export const FOLLOW_UP_CAP = 10;
+
+/** The follow-up runs of a re-proof, and the files left past the cap. */
+export type FollowUpPlan = {
+	readonly runs: readonly FollowUp[];
+	readonly skipped: readonly string[];
+};
+
 /** The follow-up runs of `result`, each through `run` (the helper with these words). */
 export const followUpsOf = (
 	result: ReproveResult,
 	run: (args: readonly string[]) => ReproveResult,
-): FollowUp[] => {
+): FollowUpPlan => {
 	if (result.outcome !== "red (import)" || result.call.expect === "green")
-		return [];
+		return { runs: [], skipped: [] };
 	const left = result.tests
 		.filter(({ bucket }) => bucket === "unavailable")
 		.map(({ id }) => id);
 	const files = [...new Set(left.map(fileOf))];
-	return files.map((file) => ({
-		file,
-		result: run(
-			rerunWords(
-				result,
-				left.filter((id) => fileOf(id) === file),
+	return {
+		runs: files.slice(0, FOLLOW_UP_CAP).map((file) => ({
+			file,
+			result: run(
+				rerunWords(
+					result,
+					left.filter((id) => fileOf(id) === file),
+				),
 			),
-		),
-	}));
+		})),
+		skipped: files.slice(FOLLOW_UP_CAP),
+	};
 };
+
+const DIAGNOSTIC = "diagnostic: ";
+
+/** A run's `diagnostic:` lines, without the prefix: the copy plan's, then the run's. */
+export const runDiagnostics = (result: ReproveResult): string[] =>
+	[...result.header, ...result.diagnostics]
+		.filter((line) => line.startsWith(DIAGNOSTIC))
+		.map((line) => line.slice(DIAGNOSTIC.length));
 
 /** `result` with each unavailable test as its follow-up run read it; an incomplete
     child import record in any run counts (odin#22). */
@@ -92,22 +115,33 @@ export const withFollowUps = (
 	};
 };
 
-/** Why the re-proof is broken: the first follow-up run that is, or undefined. */
+/** Why the re-proof is broken: the first follow-up run `judge` calls broken, or
+    undefined. */
 export const brokenFollowUp = (
 	followUps: readonly FollowUp[],
+	judge: (result: ReproveResult) => object,
 ): string | undefined => {
-	const broken = followUps.find((f) => f.result.outcome === "broken");
-	return broken?.result.outcome === "broken"
-		? `follow-up run of ${broken.file} broken: ${broken.result.broken}`
-		: undefined;
+	for (const { file, result } of followUps) {
+		const judged = judge(result);
+		if ("broken" in judged)
+			return `follow-up run of ${file} broken: ${String(judged.broken)}`;
+	}
+	return undefined;
 };
 
-/** The `diagnostic:` line of each follow-up run. */
-export const followUpLines = (followUps: readonly FollowUp[]): string[] =>
-	followUps.map(
-		({ file, result }) =>
-			`the runner stopped before ${file}; re-proved it in its own run: ${result.outcome}`,
-	);
+/** The `diagnostic:` lines of the follow-up runs: one per run, then its own, under its
+    file; last, the files the cap left out. */
+export const followUpLines = ({ runs, skipped }: FollowUpPlan): string[] => [
+	...runs.flatMap(({ file, result }) => [
+		`the runner stopped before ${file}; re-proved it in its own run: ${result.outcome}`,
+		...runDiagnostics(result).map((line) => `${file}: ${line}`),
+	]),
+	...(skipped.length === 0
+		? []
+		: [
+				`follow-up runs capped at ${FOLLOW_UP_CAP} files; these keep their data.rerun calls: ${skipped.join(", ")}`,
+			]),
+];
 
 /** `data.follow_ups`: each run's tests, outcome, exit code, log and report. */
 export const followUpData = (followUps: readonly FollowUp[]) =>
