@@ -299,6 +299,7 @@ const SHADOW_VERDICT = schema.oneOfValues([
 const SHADOW = schema.object({
 	verdict: SHADOW_VERDICT,
 	broken: OR_NULL(schema.string()),
+	reason: OR_NULL(schema.string()),
 	commit_exit: schema.oneOf(schema.integer(), schema.null()),
 	commit_log: OR_NULL(schema.string()),
 	units: schema.array(

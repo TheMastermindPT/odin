@@ -6,6 +6,7 @@ import type { ReproveResult, ShadowVerdict } from "./reprove-red.mjs";
 export type ShadowDatum = {
 	readonly verdict: ShadowVerdict;
 	readonly broken: string | null;
+	readonly reason: string | null;
 	readonly commit_exit: number | null;
 	readonly commit_log: string | null;
 	readonly units: readonly {

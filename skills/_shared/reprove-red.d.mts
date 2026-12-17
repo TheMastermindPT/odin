@@ -51,12 +51,16 @@ export type ShadowVerdict = "red" | "broken" | "passes-on-base" | "unknown";
 export type Shadow = {
 	readonly verdict: ShadowVerdict;
 	readonly broken?: string;
+	/** Why an `unknown` shadow is unknown, when it ran nothing. */
+	readonly reason?: string;
 	readonly commitExit?: number;
 	readonly commitLog?: string;
 	readonly units: readonly {
 		readonly unit: string;
 		readonly today: ShadowVerdict;
 		readonly twoSided: ShadowVerdict;
+		/** Why a `broken` unit is broken when the commit side did something else. */
+		readonly why?: string;
 	}[];
 };
 

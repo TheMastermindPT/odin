@@ -8,6 +8,7 @@
 // in, so the base and the commit each give their own report and exit code.
 
 import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	formatReproveRed,
@@ -21,6 +22,7 @@ import {
 	newRepo,
 	put,
 	TEST_TIMEOUT,
+	tempDir,
 } from "./fixtures/reprove-red-harness.mjs";
 import {
 	collectionReport,
@@ -39,23 +41,30 @@ afterEach(cleanup);
 // The stand-in runner: `side.json` (in the folder it runs in) says its exit code and the
 // report it writes (`{cwd}` filled in, none when null). In a Python run it also writes
 // the import guard's one clean record, as the harness recorder does, unless `guard` is
-// false.
+// false. With `breakFrom` and `counter` (a file outside the copy), it counts its runs
+// there and, from run `breakFrom` on, writes no report and exits 1.
 const SIDE = `import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 const spec = JSON.parse(readFileSync("side.json", "utf-8"));
+let broken = false;
+if (spec.counter) {
+	const count = (existsSync(spec.counter) ? Number(readFileSync(spec.counter, "utf-8")) : 0) + 1;
+	writeFileSync(spec.counter, String(count));
+	broken = count >= spec.breakFrom;
+}
 const report = process.argv.slice(2).find((arg) => arg.startsWith("--junitxml="))?.slice(11);
-if (report && spec.report !== null) writeFileSync(report, spec.report.replaceAll("{cwd}", process.cwd()));
+if (report && spec.report !== null && !broken) writeFileSync(report, spec.report.replaceAll("{cwd}", process.cwd()));
 const guard = (process.env.PYTHONPATH ?? "").split(delimiter)[0];
 const records = guard ? join(guard, "records") : "";
 if (spec.guard && records && existsSync(records)) {
 	writeFileSync(join(guard, "root"), "10");
 	writeFileSync(join(records, "clean"), "start: 10\\nrole: root\\nppid: 1\\npackage: " + guard + "\\nmodule: " + process.cwd() + "/side.mjs\\nend: 10\\n");
 }
-process.exit(spec.code);
+process.exit(broken ? 1 : spec.code);
 `;
 
-const sideJson = ({ code, report = null, guard = true }) =>
-	JSON.stringify({ code, report, guard });
+const sideJson = ({ code, report = null, guard = true, ...rest }) =>
+	JSON.stringify({ code, report, guard, ...rest });
 
 /** A repository whose base runs as `baseRun` and whose slice commit (adding `slice`)
     runs as `commitRun`; `base` files are committed first. */
@@ -282,7 +291,164 @@ describe("--shadow two-sided when the judges differ or cannot judge", () => {
 	);
 });
 
+const JS_FAILED = jsCase(
+	"b1 adds",
+	'<failure message="expected 5, got 0">trace</failure>',
+);
+
+/** A JS slice whose named test fails on the base, the commit writing `commitReport`. */
+const jsFailsOnBase = (commitRun) =>
+	twoSidedRepo({
+		slice: { [JS_TEST]: 'it("b1 adds", () => {});\n' },
+		baseRun: { code: 1, report: junit(JS_FAILED) },
+		commitRun,
+	});
+
+describe("--shadow two-sided never blames a test for what the commit side did", () => {
+	const DISAGREE = [`shadow-disagree: ${JS_ID} today=red two-sided=broken`];
+	it.each([
+		{
+			commitSide: "passed",
+			run: { code: 0, report: junit(jsCase("b1 adds")) },
+			expected: ["shadow: two-sided red"],
+		},
+		{
+			commitSide: "skipped",
+			run: { code: 0, report: junit(jsCase("b1 adds", "<skipped/>")) },
+			expected: [
+				`shadow: two-sided broken: commit side: ${JS_ID} skipped`,
+				...DISAGREE,
+			],
+		},
+		{
+			commitSide: "missing",
+			run: { code: 0, report: junit(jsCase("b9 other")) },
+			expected: [
+				`shadow: two-sided broken: commit side: ${JS_ID} not found`,
+				...DISAGREE,
+			],
+		},
+		{
+			commitSide: "mixed",
+			run: { code: 1, report: junit(JS_FAILED + jsCase("b1 adds")) },
+			expected: [
+				`shadow: two-sided broken: commit side: ${JS_ID} mixed`,
+				...DISAGREE,
+			],
+		},
+	])(
+		"a named test $commitSide on the commit side",
+		({ run, expected }) => {
+			const { repo, commit } = jsFailsOnBase(run);
+			const { lines } = reprove(repo, argsOf(commit, [JS_ID]));
+			expect(lines.at(-1)).toBe("result: red");
+			expect(shadowLines(lines)).toEqual(expected);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"a commit-side report that says its run is broken is broken with that reason",
+		() => {
+			const { repo, commit } = jsFailsOnBase({
+				code: 1,
+				report: JSON.stringify({ testResults: [] }),
+			});
+			const { lines } = reprove(repo, argsOf(commit, [JS_ID]));
+			expect(lines.at(-1)).toBe("result: red");
+			expect(shadowLines(lines)).toEqual([
+				"shadow: two-sided broken: commit side: jest ran no test file",
+			]);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"a base report that says its run is broken makes the shadow broken on the base side",
+		() => {
+			const { repo, commit } = twoSidedRepo({
+				slice: { [JS_TEST]: 'it("b1 adds", () => {});\n' },
+				baseRun: { code: 1, report: JSON.stringify({ testResults: [] }) },
+				commitRun: { code: 0, report: junit(jsCase("b1 adds")) },
+			});
+			const { lines } = reprove(repo, argsOf(commit, [JS_ID]));
+			expect(lines.at(-1)).toBe("result: broken: jest ran no test file");
+			expect(shadowLines(lines)).toEqual([
+				"shadow: two-sided broken: base side: jest ran no test file",
+			]);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"a base run that wrote no report but exited non-zero fails on the base, so a passing commit reads red",
+		() => {
+			const { repo, commit } = twoSidedRepo({
+				slice: { [JS_TEST]: 'it("b1 adds", () => {});\n' },
+				baseRun: { code: 1 },
+				commitRun: { code: 0, report: junit(jsCase("b1 adds")) },
+			});
+			const { lines } = reprove(repo, argsOf(commit, [JS_ID]));
+			expect(lines.at(-1)).toBe("result: red");
+			expect(shadowLines(lines)).toEqual([
+				"shadow: two-sided red",
+				`shadow-disagree: ${JS_ID} today=unknown two-sided=red`,
+			]);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"a slice with no runner test says so, never an empty shadow",
+		() => {
+			const { repo, commit } = twoSidedRepo({
+				slice: { "src/sum.mjs": "export const x = 1;\n" },
+				baseRun: { code: 0 },
+				commitRun: { code: 0 },
+			});
+			const { result, lines } = reprove(repo, argsOf(commit, []));
+			expect(lines.at(-1)).toBe("result: no-tests");
+			expect(shadowLines(lines)).toEqual([
+				"shadow: two-sided unknown: no runner tests",
+			]);
+			expect(result.shadow).toEqual([
+				{ verdict: "unknown", reason: "no runner tests", units: [] },
+			]);
+			const env = runOdin(["reprove-red", ...argsOf(commit, [])], repo).json();
+			expect(env.data.shadow).toEqual([
+				{
+					verdict: "unknown",
+					broken: null,
+					reason: "no runner tests",
+					commit_exit: null,
+					commit_log: null,
+					units: [],
+				},
+			]);
+		},
+		TEST_TIMEOUT,
+	);
+});
+
 describe("--shadow two-sided on a whole run", () => {
+	it(
+		"a Python whole run that found no tests (exit 5) is unknown on both judges",
+		() => {
+			const { repo, commit } = twoSidedRepo({
+				slice: { [PY_FILE]: "def test_b1_x():\n    pass\n" },
+				baseRun: { code: 5, report: junit("") },
+				commitRun: { code: 0, report: PY_PASS },
+			});
+			const { result, lines } = reprove(repo, argsOf(commit, []));
+			expect(lines.at(-1)).toBe("result: no-tests");
+			expect(shadowLines(lines)).toEqual(["shadow: two-sided unknown"]);
+			expect(result.shadow[0].units).toEqual([
+				{ unit: "(whole run)", today: "unknown", twoSided: "unknown" },
+			]);
+		},
+		TEST_TIMEOUT,
+	);
+
 	it(
 		"with no named test and no load failure, judges the whole run by its exit codes",
 		() => {
@@ -307,6 +473,25 @@ describe("--shadow two-sided on a whole run", () => {
 });
 
 describe("--shadow two-sided with --repeat", () => {
+	it(
+		"a commit side that breaks only in run 2 gives a tagged broken line for run 2",
+		() => {
+			const { repo, commit } = pyImportSlice({
+				code: 0,
+				report: PY_PASS,
+				counter: join(tempDir(), "count"),
+				breakFrom: 2,
+			});
+			const { lines } = reprove(repo, argsOf(commit, [PY_X], { repeat: 2 }));
+			expect(shadowLines(lines)).toEqual([
+				"shadow: repeat 1/2: two-sided red",
+				"shadow: repeat 2/2: two-sided broken: commit side: report missing",
+			]);
+			expect(lines.at(-1)).toBe("result: red (import)");
+		},
+		TEST_TIMEOUT,
+	);
+
 	it(
 		"prints one shadow line per run, tagged like the runs",
 		() => {
@@ -361,6 +546,7 @@ describe("without --shadow two-sided", () => {
 				{
 					verdict: "red",
 					broken: null,
+					reason: null,
 					commit_exit: 0,
 					commit_log: expect.stringMatching(/\.commit\.log$/),
 					units: [

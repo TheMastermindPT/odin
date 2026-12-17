@@ -189,7 +189,7 @@ import { bucketOf, parseJunit, pytestFaultReason } from "./reprove-junit.mjs";
 import { otherRunners, runLanguage } from "./reprove-language.mjs";
 import { pinVerdict } from "./reprove-pin.mjs";
 import { noRuns, repeated, repeatLines } from "./reprove-repeat.mjs";
-import { shadowLines, shadowOf } from "./reprove-shadow.mjs";
+import { NO_RUN_SHADOW, shadowLines, shadowOf } from "./reprove-shadow.mjs";
 import { supportOverlay, topPathOf } from "./reprove-support.mjs";
 import {
 	isFixture,
@@ -1250,6 +1250,7 @@ const commitSide = (call, prepared, tag) => {
 		log: run.log,
 		records: report.records,
 		reportLine: report.line,
+		reportBroken: report.broken,
 	};
 };
 
@@ -1264,6 +1265,7 @@ const shadowedRun = (call, prepared, shadows) => (tag) => {
 				verdict: run.verdict,
 				records: report.records,
 				reportLine: report.line,
+				reportBroken: report.broken,
 			},
 			today: result,
 			loads,
@@ -1366,6 +1368,7 @@ export const runReproveRed = ({ args, cwd }) => {
 			childRecordsIncomplete: false,
 			outcome: "no-tests",
 			...noRuns(call.repeat ?? 1),
+			...(result.shadow ? { shadow: [NO_RUN_SHADOW] } : {}),
 		};
 	}
 	const runOnce = result.shadow
