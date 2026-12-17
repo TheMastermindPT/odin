@@ -83,6 +83,34 @@ describe("write-set headings", () => {
 	});
 });
 
+describe("a labelled write-set list item (odin#70)", () => {
+	it("reads the label's wrapped lines and nested bullets, not only its first line", () => {
+		const text =
+			"## Next Slice\n\n- **Write set**: `a1.py`, `a2.py`, `a3.py`\n  - `a.py`, `b.py`\n    `c.py` (note)\n  - `d.py`\n\n## Notes\n";
+		expect(of(text)).toEqual([
+			"a.py",
+			"a1.py",
+			"a2.py",
+			"a3.py",
+			"b.py",
+			"c.py",
+			"d.py",
+		]);
+	});
+
+	it("reads a label with nothing after its colon, across a blank line", () => {
+		const text =
+			"- **Write set**:\n  - `a.py`\n    `b.py`\n\n  - `c.py`\n- **Risk**: `no.py`\n";
+		expect(of(text)).toEqual(["a.py", "b.py", "c.py"]);
+	});
+
+	it("stops at the next item, a line as far left as the label, or prose after a blank", () => {
+		const text =
+			"  - **Write set**: `a.py`\n  - `sibling.py`\n- **Write set**: `b.py`\nAfter `prose.py`\n- **Files**: `c.py`\n\nLater `later.py`\n";
+		expect(of(text)).toEqual(["a.py", "b.py", "c.py"]);
+	});
+});
+
 describe("write-set tokens", () => {
 	const section = (body: string, tracked: readonly string[] = []) =>
 		listedWriteSet(`## Write set\n\n${body}\n`, (t) => tracked.includes(t));

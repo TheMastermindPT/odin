@@ -1,6 +1,7 @@
 // packet-writeset-text.ts: the write-set a slice's normative text lists: every path in
 // backticks inside its write-set sections, or on a list item labelled that way
-// (`- **Write set**: \`src/a.ts\`, \`src/b.ts\``); a `\` in a path is read as `/`.
+// (`- **Write set**: \`src/a.ts\`, \`src/b.ts\``) with its wrapped lines and nested
+// bullets; a `\` in a path is read as `/`.
 //
 // A section is a heading that is one of HEADINGS in full (`Write set`, `Files:`,
 // `Paths (planned)`): all of them count. With none, the first heading that only starts
@@ -151,6 +152,31 @@ const sectionsOfWriteSet = (
 
 const isContract = (title: string) => /^test contract\b/i.test(title);
 
+const indentOf = (line: string): number => /^\s*/.exec(line)?.[0].length ?? 0;
+
+/** The lines after a labelled item at `lines[at]` that still belong to it: each one
+    indented past the label's marker (a wrapped line, a nested bullet), up to the first
+    line as far left as the marker; blank lines between them hold no token. */
+const labelTail = (lines: readonly string[], at: number): string[] => {
+	const marker = indentOf(lines[at] ?? "");
+	const filled = lines.slice(at + 1).filter((line) => /\S/.test(line));
+	const end = filled.findIndex((line) => indentOf(line) <= marker);
+	return end === -1 ? filled : filled.slice(0, end);
+};
+
+/** The tokens of every list item labelled as a write-set (`- **Write set**: ...`), its
+    wrapped lines and nested bullets included (odin#70). */
+const labelledTokens = (normative: Markdown): Token[] => {
+	const lines = normative.split("\n");
+	return lines.flatMap((line, at) => {
+		const first = LABEL_LINE.exec(line)?.[1];
+		if (first === undefined) return [];
+		return [first, ...labelTail(lines, at)]
+			.flatMap(ticked)
+			.map((text) => ({ text, listed: true }));
+	});
+};
+
 const sortedUnique = (texts: readonly string[]): string[] =>
 	[...new Set(texts)].sort();
 
@@ -164,11 +190,7 @@ export const listedWriteSet = (
 	const listed = sections.flatMap((s) =>
 		tokensOf(dropSections(s.lines.slice(1).join("\n"), isContract).split("\n")),
 	);
-	const labelled = normative
-		.split("\n")
-		.flatMap((line) => ticked(LABEL_LINE.exec(line)?.[1] ?? ""))
-		.map((text) => ({ text, listed: true }));
-	const tokens = [...listed, ...labelled];
+	const tokens = [...listed, ...labelledTokens(normative)];
 	const paths = sortedUnique(
 		tokens.filter((t) => isFile(t, isTracked)).map((t) => t.text),
 	);
