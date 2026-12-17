@@ -60,6 +60,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { earlierProofs } from "./earlier-proofs.mjs";
+import { withFactsShadow } from "./facts/shadow.mjs";
 import { isMain } from "./is-main.mjs";
 import { loadOdinConfig } from "./odin-config.mjs";
 import { proofLineage } from "./proof-lineage.mjs";
@@ -495,8 +496,18 @@ const REQUIRED_OPTIONS = ["artifact", "slice", "base", "candidate", "cwd"];
     the tests' (`checks`) before the re-proof plan, the runner's (`runner`) after it.
     Throws on a broken call. */
 const preflight = (options, cwd) => {
-	const { root, candidate, base } = resolveRepo(cwd, options);
-	const config = loadOdinConfig(root);
+	const repo = resolveRepo(cwd, options);
+	const config = loadOdinConfig(repo.root);
+	const shadow = {
+		enabled: config.facts.shadow,
+		root: repo.root,
+		venvRoot: options.runnerRoot ?? repo.root,
+	};
+	return withFactsShadow(shadow, () => checks(options, cwd, repo, config));
+};
+
+/** The checks of one call in the resolved `repo` under `config` (preflight). */
+const checks = (options, cwd, { root, candidate, base }, config) => {
 	const { behaviors, diagnostics } = loadBehaviors(options, cwd);
 	const views = repoViews(root, base, candidate);
 	const artifact = resolve(cwd, options.artifact);
