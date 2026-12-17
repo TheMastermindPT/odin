@@ -218,6 +218,24 @@ export const pyUncertain = () =>
 		report: collectionReport(["tests.test_x"], MISSING_TOOLS),
 	});
 
+/** pyUncertain where pytest, given only test_y's file, runs it: exit `code` with
+    `cases` (odin#69). */
+export const pyApart = (code, cases) => {
+	const scenario = pyUncertain();
+	const at = scenario.args.indexOf("--code");
+	scenario.args.splice(
+		at,
+		0,
+		"--apart",
+		"test_x.py",
+		tempFile("apart.xml", junit(cases)),
+		String(code),
+	);
+	return scenario;
+};
+export const PY_Y_CASE = (body = "") =>
+	`<testcase classname="tests.test_y" name="test_b2_y" file="tests/test_y.py">${body}</testcase>`;
+
 /** pyUncertain on a slice that also adds the support file `tests/helpers.py`, which the
     call overlays with `--support` (odin#6). */
 export const pyUncertainSupport = () => {

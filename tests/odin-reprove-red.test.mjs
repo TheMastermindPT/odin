@@ -33,6 +33,8 @@ import {
 	noTests,
 	PY_X,
 	PY_Y,
+	PY_Y_CASE,
+	pyApart,
 	pyConftestRed,
 	pyImportRed,
 	pyInternalError,
@@ -194,6 +196,59 @@ describe("odin reprove-red verdicts", () => {
 			const again = odin({ repo: s.repo, args: words });
 			expect(again.env.status).toBe("ok");
 			expect(again.data.tests.map((t) => t.id)).toEqual([PY_Y]);
+		},
+		TEST_TIMEOUT,
+	);
+});
+
+describe("odin reprove-red: a file pytest never reached runs on its own (odin#69)", () => {
+	const FAILED = '<failure message="assert False">trace</failure>';
+
+	it(
+		"the other file's test is judged in its own run: red, acceptable, nothing left to rerun",
+		() => {
+			const { status, env, data } = judged(pyApart(1, PY_Y_CASE(FAILED)));
+			expect(status).toBe(0);
+			expect(env.verdict).toBe("acceptable");
+			expect(data.outcome).toBe("red (import)");
+			expect(data.tests.map((t) => [t.id, t.bucket])).toEqual([
+				[PY_X, "failed-import"],
+				[PY_Y, "failed"],
+			]);
+			expect(data.rerun).toEqual([]);
+			expect(data.follow_ups).toEqual([
+				expect.objectContaining({ tests: [PY_Y], outcome: "red", exit: 1 }),
+			]);
+			expect(env.diagnostics).toContainEqual(
+				expect.stringMatching(
+					/the runner stopped before tests\/test_y\.py; re-proved it in its own run: red/,
+				),
+			);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"a test that passes in its own run is not red: changes-required",
+		() => {
+			const { status, env, data } = judged(pyApart(0, PY_Y_CASE()));
+			expect(status).toBe(1);
+			expect(env.verdict).toBe("changes-required");
+			expect(data.tests.map((t) => t.bucket)).toEqual([
+				"failed-import",
+				"passed",
+			]);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"a broken run of the other file is broken, never red",
+		() => {
+			const { status, env } = judged(pyApart(3, ""));
+			expect(status).toBe(2);
+			expect(env.verdict).toBe("broken");
+			expect(env.summary).toMatch(/tests\/test_y\.py.*exit 3/);
 		},
 		TEST_TIMEOUT,
 	);

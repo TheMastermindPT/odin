@@ -5,7 +5,8 @@
 // never proven (changes-required). The first broken run stops the loop. Without
 // `--repeat`, or with `--repeat 1`, both outputs are byte-identical to the ones before
 // the flag existed (tests/fixtures/reprove-red-baseline.json, captured before it was
-// built, plus the `data.support_overlaid: []` every envelope carries since odin#6). A
+// built, plus the `data.support_overlaid: []` every envelope carries since odin#6, and
+// pyUncertain's follow-up run and its diagnostic since odin#69). A
 // sequence runner stands in for the test runner: each run takes the next step
 // of a plan kept outside the scratch copy, so no real runner is needed.
 
@@ -377,15 +378,9 @@ describe("--repeat: each named test's runs combine into one bucket", () => {
 	);
 });
 
-/** The words of a POSIX shell line (single quotes and backslash escapes). */
-const shellWords = (line) =>
-	[...line.matchAll(/(?:'[^']*'|\\.|[^\s'\\])+/g)].map(([word]) =>
-		word.replace(/'([^']*)'|\\(.)/g, (_, quoted, escaped) => quoted ?? escaped),
-	);
-
 describe("--repeat: pytest stopping collection in one run only", () => {
 	it(
-		"keeps red (import) so the unavailable test is uncertain, and its rerun call repeats too",
+		"keeps red (import), and the unavailable test's own follow-up run repeats too (odin#69)",
 		() => {
 			const s = seqCall({
 				slice: PY_SLICE,
@@ -394,25 +389,17 @@ describe("--repeat: pytest stopping collection in one run only", () => {
 				repeat: 2,
 			});
 			const { status, env, data } = judged(s);
-			expect(env.verdict, env.summary).toBe("uncertain");
+			expect(env.verdict, env.summary).toBe("acceptable");
 			expect(status).toBe(0);
 			expect(data.outcome).toBe("red (import)");
 			expect(bucketsOf(data.tests)).toEqual([
 				[PY_X, "failed"],
-				[PY_Y, "unavailable"],
+				[PY_Y, "failed"],
 			]);
-			expect(data.rerun).toHaveLength(1);
-			const words = shellWords(data.rerun[0]);
-			expect(words.slice(0, 2)).toEqual(["--repeat", "2"]);
-			expect(words.indexOf("--repeat")).toBeLessThan(words.indexOf("--"));
-			const again = judged({ repo: s.repo, args: words });
-			expect(again.env.verdict).toBe("acceptable");
-			expect(again.data.tests).toEqual([
-				expect.objectContaining({
-					id: PY_Y,
-					bucket: "failed",
-					runs: ["failed", "failed"],
-				}),
+			expect(data.tests[1]).toMatchObject({ runs: ["failed", "failed"] });
+			expect(data.rerun).toEqual([]);
+			expect(data.follow_ups).toEqual([
+				expect.objectContaining({ tests: [PY_Y], outcome: "red" }),
 			]);
 		},
 		TEST_TIMEOUT,
