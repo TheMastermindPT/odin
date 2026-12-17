@@ -107,6 +107,32 @@ is reported, never dropped. Name a new draft in the closing message.
 
 `odin accept <slice-file> --commit <sha> [--evidence <path:line>]` records that the developer accepted a built slice at that commit, right after the human checkpoint (`briefs-and-approvals.md`, **Slice Candidate Acceptance**): exit 0 `recorded`, exit 1 `refused` (no approval of the slice's contract holds, or its `build_branch` is no local branch that holds the commit), exit 2 broken. `--evidence` is only for an acceptance given before records existed: it names the written line that shows it. `odin status` then shows each slice as `accepted`, `awaiting`, `void` or `broken`, or with no acceptance state when there is none to show; a `broken` one makes `data.next` a `reconcile`. `odin status --resolve` matches the current branch against each feature's `intent.md` and its slices' `build_branch`.
 
+## Proof Record
+
+Each judged `odin reprove-red` and `odin preflight` run, including the re-proofs
+`odin evidence --reprove` runs, appends one line to its worktree's file under
+`<git-common-dir>/odin/proof/`. The line names the slice and, for each named
+test, its behaviour, bucket and two-sided result. The files sit in the shared git
+folder, so they survive `git worktree remove`, and `odin clean` never sweeps
+them. They are local only. Only these commands write them; an agent never edits
+them. A failed append adds a `proof not recorded:` diagnostic and never changes
+the verdict.
+`odin proof show [--feature <name>] [--slice <id>]` prints one row per
+behaviour, from the newest line that names it. A red row is `red proven` when
+its test is `failed` or `failed-import`, `unsure (unavailable)` when it never
+ran, and `not-red (<bucket>)` otherwise; a refactor pin row is `pin proven` when
+its test passed, else `not-green (<bucket>)`. A broken run reads
+`broken (<summary>)` and an uncertain one `unsure (uncertain)`. A proven red row
+adds `green green` when the two-sided shadow judged it red (it passed on the
+slice commit), `green owed` when no shadow ran, and `green unsure` otherwise. A
+test no contract ID titles is its own `unmapped <test>` row, always unsure.
+Exit 0 only when every row is proven, every red row is green and nothing is
+unmapped. Exit 1 for any other row, or `proof: none recorded` when nothing is
+recorded yet or nothing matches the filter. A line that cannot be read or comes
+from a newer Odin, a file or folder that cannot be read, or a link in their
+place is broken (exit 2), never `none recorded`. Odin never rewrites a line, so
+a torn line stays until a person repairs the file.
+
 ## Worked-Out Arguments, --get And NEXT
 
 `odin preflight`, `odin packet`, `odin reprove-red` and `odin accept` work out
