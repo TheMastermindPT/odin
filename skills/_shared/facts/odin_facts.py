@@ -1,0 +1,140 @@
+# odin_facts.py: the Python facts adapter's one interpreter call (facts/python.mjs).
+# Run as `<project python> -I -B odin_facts.py`: it reads
+#   {"sources": [{"key": "...", "text": "..."}]}
+# as UTF-8 JSON on stdin and prints one JSON line on stdout:
+#   {"status": "ok", "python": "3.12.1", "files": {key: facts}}
+# Each facts entry is {"status": "ok", "defs": [...], "classes": [...], "module_marks": [...]}
+# or {"status": "broken", "why": "SyntaxError line 7 (Python 3.12)"}.
+# It only parses text with `ast`: it never imports, runs or reads project code.
+
+import ast
+import json
+import sys
+
+KINDS = ("skip", "skipif", "xfail", "parametrize")
+SKIPS = ("skip", "skipif", "xfail")
+
+
+def dotted(node):
+    """The dotted name of a Name/Attribute chain (`pytest.mark.skip`), or None."""
+    parts = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if not isinstance(node, ast.Name):
+        return None
+    parts.append(node.id)
+    return ".".join(reversed(parts))
+
+
+def mark_of(name):
+    """The mark kind a dotted name `...mark.<kind>` names, or None."""
+    if name is None:
+        return None
+    parts = name.split(".")
+    if len(parts) >= 2 and parts[-2] == "mark" and parts[-1] in KINDS:
+        return parts[-1]
+    return None
+
+
+def decorator_facts(decorators, aliases):
+    """The mark kinds of a decorator list, and whether one is an aliased mark."""
+    marks, aliased = [], False
+    for decorator in decorators:
+        target = decorator.func if isinstance(decorator, ast.Call) else decorator
+        kind = mark_of(dotted(target))
+        if kind is not None:
+            marks.append(kind)
+        elif isinstance(target, ast.Name) and target.id in aliases:
+            aliased = True
+    return marks, aliased
+
+
+def pytestmark_kinds(body):
+    """The skip kinds of the `pytestmark = ...` statements directly in `body`."""
+    kinds = []
+    for statement in body:
+        if not isinstance(statement, ast.Assign):
+            continue
+        if not any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in statement.targets):
+            continue
+        for node in ast.walk(statement.value):
+            kind = mark_of(dotted(node)) if isinstance(node, ast.Attribute) else None
+            if kind in SKIPS:
+                kinds.append(kind)
+    return kinds
+
+
+def mark_aliases(tree):
+    """Module-level names bound to a pytest mark (`skip = pytest.mark.skip`)."""
+    names = set()
+    for statement in tree.body:
+        if not isinstance(statement, ast.Assign):
+            continue
+        value = statement.value.func if isinstance(statement.value, ast.Call) else statement.value
+        if mark_of(dotted(value)) is None:
+            continue
+        names.update(t.id for t in statement.targets if isinstance(t, ast.Name))
+    return names
+
+
+def first_line(node):
+    return min([node.lineno] + [d.lineno for d in node.decorator_list])
+
+
+def entry(node, chain, aliases):
+    marks, aliased = decorator_facts(node.decorator_list, aliases)
+    return {
+        "chain": chain,
+        "name": node.name,
+        "start": first_line(node),
+        "end": node.end_lineno,
+        "marks": marks,
+        "aliased": aliased,
+    }
+
+
+def collect(nodes, chain, aliases, out):
+    """Every def and class pytest could collect: module and class bodies, and the
+    blocks (if, try, with, ...) inside them; never inside a function."""
+    for node in nodes:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            out["defs"].append(entry(node, chain, aliases))
+        elif isinstance(node, ast.ClassDef):
+            found = entry(node, chain, aliases)
+            found["pytestmark"] = pytestmark_kinds(node.body)
+            out["classes"].append(found)
+            collect(node.body, chain + [node.name], aliases, out)
+        elif isinstance(node, ast.stmt):
+            collect(ast.iter_child_nodes(node), chain, aliases, out)
+
+
+def version():
+    return "%d.%d" % sys.version_info[:2]
+
+
+def facts_of(text):
+    try:
+        tree = ast.parse(text)
+    except SyntaxError as error:
+        return {
+            "status": "broken",
+            "why": "SyntaxError line %s (Python %s)" % (error.lineno, version()),
+        }
+    except ValueError as error:
+        return {"status": "broken", "why": "%s (Python %s)" % (error, version())}
+    out = {"status": "ok", "defs": [], "classes": []}
+    collect(tree.body, [], mark_aliases(tree), out)
+    out["module_marks"] = pytestmark_kinds(tree.body)
+    return out
+
+
+def main():
+    request = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+    files = {source["key"]: facts_of(source["text"]) for source in request["sources"]}
+    answer = {"status": "ok", "python": sys.version.split()[0], "files": files}
+    sys.stdout.buffer.write(json.dumps(answer).encode("ascii") + b"\n")
+
+
+if __name__ == "__main__":
+    main()
