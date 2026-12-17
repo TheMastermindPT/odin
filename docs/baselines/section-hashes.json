@@ -7,7 +7,7 @@
 	},
 	"skills/_shared/candidate-workflow.md": {
 		"(preamble)": "9a38d4c47b8d1759e8ce221d41d01945e9ab4d98c643de215fce7c42ff22cfc0",
-		"The odin Command": "d70b56f6e0952d779e55177bff79c494baced335fb4274679156a6c788f822cf",
+		"The odin Command": "c6351db82a09e5b611aaa5c2a9e2647b69794eaf555a1deff7234afaccf40cf1",
 		"Intent And Brief": "bf3e5d28693dfb65fd4b1550a48561a33a9fa82e7473a5099c1b91e57796ada8",
 		"Workspace And Authority": "541c54e32d7f750f72a9e933255d3b5cd1c6996e32d765c8b3db13f5ac963471",
 		"Lanes": "358354e3426165d1a49ba9ccbe17c8446e6a58f238c66344a8c811c1242e76bc",
@@ -24,7 +24,7 @@
 	},
 	"skills/_shared/odin-commands.md": {
 		"(preamble)": "94cd32033d8abe74db28c4bf5df93effe159152fdd84037dca9bba69a30aa61d",
-		"Runner Detection And Config": "1b7552f18581223b66cc3318a91e3e2c5e3d1f4da190e822dcbdbe5b74bc008a",
+		"Runner Detection And Config": "5c3635ff4264b0b9e45eefdb1af14ac00857664edffe8d898fc13aa68cb62268",
 		"Diagnostics, Status, And Decisions": "429ffef2a125cfb80f787b0624f68d9acd8634967477edcafab6cf0136abc7a5",
 		"odin Problems": "bfe2ee045c8041e6e27bd091400c8c730b5a9e78faa5f6748b689952383ae67a",
 		"Slice Acceptance": "c9d70d34235a51f3a463f02a48b6a663206c93a4d5c61d6296dcdd4a74ec9bea"

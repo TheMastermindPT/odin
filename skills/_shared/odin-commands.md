@@ -17,6 +17,11 @@ names its runner (`vitest`, `playwright` or `pytest`) and the folder it runs
 from (`"."` for the root). It only picks a known runner, never a command. A
 file that is not valid JSON, has another `version`, an unknown key or a bad
 entry makes `odin preflight` and `odin reprove-red` broken, naming the problem.
+`"reprove": {"shadow": "two-sided"}` runs every `odin reprove-red` red re-proof
+as if `--shadow two-sided` were given; its `shadow:` lines end `(from config)`.
+An explicit `--shadow` flag wins over it, a refactor pin is never shadowed, and
+any other value is a bad entry. How to read the shadow lines is in
+`candidate-workflow.md`, **The odin Command**.
 
 ## Diagnostics, Status, And Decisions
 
