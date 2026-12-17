@@ -129,7 +129,7 @@ predecessor; the normal lane means the human-accepted one.
 | --- | --- | --- |
 | Workspace | branch in the main working tree | linked worktree |
 | Intent review | no | yes |
-| slice-verifier | yes | intent: yes; candidate: when `odin drift` says run |
+| slice-verifier | yes | yes |
 | Code/coverage reviewer pair | no | yes |
 | Per-slice human acceptance | no | yes |
 | Deep-review depth | light | full |
@@ -258,14 +258,10 @@ branch name. Preserve the chain so final validation can inspect the whole change
 4. Enter a **separate independent review/refactor gate** after green. Capture
    the candidate identity. Run the deterministic checks and the preflight
    (**Lanes**) first; a `changes-required` or `broken` preflight stops here.
-   Then build the review packet (**Candidate Identity**) and dispatch, in
-   `candidate` mode, against actual source, tests, and evidence: in fast,
-   `slice-verifier`; in normal, the independent code and coverage reviewers, plus
-   `slice-verifier` when `odin drift --slice-file <path> --base <base> --candidate
-   <candidate>` says so. Exit 1 (`verifier: run`) or exit 2 (broken: it cannot
-   decide) means run it; only exit 0 (`verifier: skip`) skips it. Save the drift
-   envelope as `drift-<round>.json` in the slice's evidence folder, and record a
-   skip and its reason with the round's review. Keep reviewers read-only. Triage findings per the shared dispatch.
+   Then build the review packet (**Candidate Identity**) and dispatch
+   `slice-verifier` in `candidate` mode in every lane, and the independent code
+   and coverage reviewers in `candidate` mode in the normal lane, against actual
+   source, tests, and evidence. Keep reviewers read-only. Triage findings per the shared dispatch.
    Refactor only in this separate gate; rerun checks and obtain fresh candidate
    reviews after any source, test, contract, or relevant configuration change;
    a contract change that keeps reviews valid under the append-only check

@@ -55,12 +55,7 @@ const MOVED_BLOCKS = [
 // (earlier-proofs-prose.test.mjs pins it).
 // Moved, then reworded on purpose: the `odin decide` paragraph also allows a target under
 // `docs/maps/` (decide-prose.test.mjs pins it).
-// Kept, then reworded on purpose: the Lanes table's slice-verifier row and Slice Loop
-// step 4 run the verifier at a candidate only when `odin drift` says so
-// (lighter-reviews-prose.test.mjs pins them).
 const REWORDED_BLOCKS = [
-	[237, 237],
-	[437, 440],
 	[70, 70],
 	[72, 72],
 	[74, 74],
@@ -74,11 +69,9 @@ const KEPT_BLOCKS = [
 	[80, 87],
 	[97, 101],
 	[149, 161],
-	[163, 236],
-	[238, 249],
+	[163, 249],
 	[273, 341],
-	[394, 436],
-	[441, 489],
+	[394, 489],
 	[509, 540],
 ];
 

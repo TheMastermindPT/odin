@@ -29,7 +29,6 @@ import {
 import { crossCommand } from "./cross.ts";
 import { decideCommand } from "./decide.ts";
 import { doctorCommand } from "./doctor.ts";
-import { driftCommand } from "./drift.ts";
 import { evidenceCommand } from "./evidence.ts";
 import { fixPacketCommand } from "./fix-packet.ts";
 import { glossaryCommand } from "./glossary.ts";
@@ -59,7 +58,6 @@ const COMMANDS: readonly Command[] = [
 	preflightCommand,
 	reproveRedCommand,
 	packetCommand,
-	driftCommand,
 	fixPacketCommand,
 	glossaryCommand,
 	doctorCommand,

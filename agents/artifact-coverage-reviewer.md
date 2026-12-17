@@ -40,8 +40,6 @@ For each traced obligation, record one working-note line: `obligation (quoted, w
 
 - **Predecessors count.** A test or record from the accepted predecessor covers an obligation only if the candidate left that path unchanged; read the predecessor's evidence, including its frozen patch when it was not committed.
 
-- **Composition (candidate mode).** slice-verifier may not run this round, so also check two things. Base guarantees: name each behavior the base already gave that the patch touches, and find the test that still proves it. Predecessor joins: where the patch calls or changes code an earlier slice added, check that a test crosses that join. A guarantee or join nothing proves is a finding like any other.
-
 Write `NONE` when nothing would catch the wrong implementation. Every `NONE` on a traced obligation becomes a finding. A required contract that is missing (a scoped Behavior without its Test Contract, or a referenced section you cannot read) is an inspection gap, not an empty trace. Proof you could not read (a missing log, an unreadable file) is different: report it as `incomplete` in the outcome, not as a coverage gap, and still keep the gaps you did confirm.
 
 When mutation results are supplied, use surviving mutants as leads for wrong implementations. Do not predict mutant counts or survivor numbers; the run settles those.
