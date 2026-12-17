@@ -5,7 +5,8 @@
 // any other file a title is a whole string literal in any quote style.
 //
 // Importable (pure): escapeRegExp, isPython, hasTitle, pythonNodeIds, testIds,
-// titlesStartingWith, isTitledBy, enclosingClasses, enclosingClassLines, PY_DEF, indentOf.
+// titlesStartingWith, isTitledBy, enclosingClasses, enclosingClassLines, PY_DEF, indentOf,
+// pythonDefIds.
 
 export const escapeRegExp = (text) =>
 	text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -81,6 +82,19 @@ export const pythonNodeIds = (source, title) => {
 		return chain ? [[...chain, fn].join("::") + suffix] : [];
 	});
 	return ids.length ? [...new Set(ids)] : [title];
+};
+
+/** The node id (`Class::…::fn`) of every `def` in Python `source` that pytest could
+    collect, the way pythonNodeIds places one: each once, in file order; a `def` nested
+    in another function is left out. */
+export const pythonDefIds = (source) => {
+	const lines = source.split(/\r?\n/);
+	const ids = lines.flatMap((line, i) => {
+		const def = PY_DEF.exec(line);
+		const chain = def ? enclosingClasses(lines, i) : null;
+		return chain ? [[...chain, def[2]].join("::")] : [];
+	});
+	return [...new Set(ids)];
 };
 
 /** The test ids a written `title` names in `source` of the file at `path`: its pytest node

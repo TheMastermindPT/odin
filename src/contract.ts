@@ -6,7 +6,9 @@
 //
 // Exit 0 is ok with nothing to act on, 1 is ok with findings or a question, 2 is broken
 // (never 0). A broken envelope always has `data: null`, and its first diagnostic is
-// `broken: <summary>`, so a broken call is never silent. `verdict` appears only on a
+// `broken: <summary>`, so a broken call is never silent. An ok result may carry
+// readable `text`, printed in place of its envelope with the same exit code; a broken
+// result is always the envelope. `verdict` appears only on a
 // command that judges something, and a broken judging command says `verdict: "broken"`.
 // A command that worked out an argument it was not given says so in one `context: `
 // diagnostic, first after any `broken:` line. A command that names its next step puts
@@ -49,6 +51,9 @@ export type CommandResult<D = unknown> = Guidance &
 				readonly summary: string;
 				readonly data: D;
 				readonly diagnostics?: readonly string[];
+				/** Readable text the dispatcher prints instead of the envelope, for a
+				    command a person runs and asked for no JSON (odin facts-sweep). */
+				readonly text?: string;
 		  }
 		| {
 				readonly status: "broken";
