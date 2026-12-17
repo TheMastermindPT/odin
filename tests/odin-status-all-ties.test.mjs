@@ -116,7 +116,7 @@ describe("odin status --all: a row's feature", () => {
 			expect(read.fleetLine).toContain(
 				` · features on no row: f1, f2, f3, f4, f5 and 1 more (${HINT})`,
 			);
-			expect(read.data.lines.filter((l) => l.includes("f1"))).toHaveLength(1);
+			expect(read.data.lines.filter((l) => /\bf1\b/.test(l))).toHaveLength(1);
 		},
 		TIMEOUT,
 	);
