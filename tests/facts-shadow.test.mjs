@@ -1,10 +1,12 @@
 // tests/facts-shadow.test.mjs: the Python facts adapter in shadow beside the test scanner
-// (skills/_shared/facts/shadow.mjs). With `facts.shadow` on, every Python test the
-// scanner places during a run (locateTest) is asked of the adapter once at the end of the
-// run, in one interpreter call; each disagreement, unsure or broken answer is one line of
-// `<git-common-dir>/odin/facts-shadow.jsonl`, followed by one summary line. The scanner
-// stays the verdict: the run's result and output never change. Off, nothing is spawned
-// and nothing is written. Cases that need a real Python skip, naming why, without one.
+// (skills/_shared/facts/shadow.mjs). With `facts.shadow` on, the slice preflight hands
+// the shadow every Python test it located (file, test, text); the shadow places each with
+// locateTest and asks the adapter, one interpreter call per `.venv`, the venv looked up
+// from each test file's folder. Each disagreement, unsure or broken answer is one line of
+// `<git-common-dir>/odin/facts-shadow.jsonl`, followed by one summary line naming the
+// venvs used. The scanner stays the verdict: the preflight's output never changes. Off,
+// nothing is spawned and nothing is written. Cases that need a real Python skip, naming
+// why, without one.
 
 import { execFileSync, spawnSync } from "node:child_process";
 import {
@@ -20,9 +22,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { withFactsShadow } from "../skills/_shared/facts/shadow.mjs";
+import { runFactsShadow } from "../skills/_shared/facts/shadow.mjs";
 import { realPath } from "../skills/_shared/real-path.mjs";
-import { locateTest } from "../skills/_shared/test-ranges.mjs";
 import { bareVenv, itPython, REAL_PYTHON } from "./helpers/real-python.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
@@ -66,10 +67,34 @@ const repo = ({ python = false } = {}) => {
 	return dir;
 };
 
-/** A `.venv` whose python is an empty file: found, never run (the spawn is faked). */
-const fakeVenv = (dir) => {
-	put(dir, ".venv/Scripts/python.exe", "");
-	put(dir, ".venv/bin/python", "");
+/** A `.venv` under `folder` whose pythons start like binaries and pass the trust checks;
+    never run (the spawn is faked). */
+const fakeVenv = (dir, folder = "") => {
+	const at = (path) => (folder ? `${folder}/${path}` : path);
+	put(dir, at(".venv/Scripts/python.exe"), Buffer.from([0x4d, 0x5a, 0, 0]));
+	put(dir, at(".venv/bin/python"), Buffer.from([0x7f, 0x45, 0x4c, 0x46]));
+	put(dir, at(".venv/pyvenv.cfg"), "home = /nowhere\n");
+};
+
+/** A spawn that answers every source it is sent with empty facts, counting its calls. */
+const emptyFacts = () => {
+	const calls = [];
+	const spawn = (python, _args, options) => {
+		calls.push(python);
+		const { sources } = JSON.parse(options.input);
+		const files = Object.fromEntries(
+			sources.map(({ key }) => [
+				key,
+				{ status: "ok", defs: [], classes: [], module_marks: [] },
+			]),
+		);
+		return {
+			status: 0,
+			stdout: `${JSON.stringify({ status: "ok", python: "3.12.0", files })}\n`,
+			stderr: "",
+		};
+	};
+	return { spawn, calls };
 };
 
 const LOG = (dir) => join(dir, ".git", "odin", "facts-shadow.jsonl");
@@ -102,10 +127,11 @@ const COLUMN_ZERO = [
 
 const BROKEN = ["def test_ok():", "    pass", "def test_bad(:", ""].join("\n");
 
-/** Runs `locateTest` over `asks` (`[path, text, title]`) inside the shadow. */
+/** Hands the shadow the located tests `asks` (`[path, text, title]`). */
 const shadowRun = (dir, asks, options = {}) =>
-	withFactsShadow({ enabled: true, root: dir, ...options }, () =>
-		asks.map(([path, text, title]) => locateTest(text, title, path)),
+	runFactsShadow(
+		{ root: dir, ...options },
+		asks.map(([path, source, title]) => ({ path, source, title })),
 	);
 
 describe("the adapter beside the scanner (real Python)", () => {
@@ -113,10 +139,7 @@ describe("the adapter beside the scanner (real Python)", () => {
 		"B1: a test both place alike adds no disagreement, only the summary",
 		() => {
 			const dir = repo({ python: true });
-			const [at] = shadowRun(dir, [
-				["tests/test_a.py", SKIPPED_CLASS, "TestA::test_a"],
-			]);
-			expect(at).toMatchObject({ lines: [5, 8], skipped: "unconditional" });
+			shadowRun(dir, [["tests/test_a.py", SKIPPED_CLASS, "TestA::test_a"]]);
 			const log = logOf(dir);
 			expect(log).toHaveLength(1);
 			expect(log[0]).toMatchObject({
@@ -127,6 +150,9 @@ describe("the adapter beside the scanner (real Python)", () => {
 				compared: 1,
 				agreed: 1,
 				disagreed: 0,
+				venvs: [
+					expect.objectContaining({ venv: ".venv", status: "ok", calls: 1 }),
+				],
 			});
 		},
 		TIMEOUT,
@@ -136,8 +162,7 @@ describe("the adapter beside the scanner (real Python)", () => {
 		"B2: a test the scanner ends early is one disagreement line; the scanner still decides",
 		() => {
 			const dir = repo({ python: true });
-			const [at] = shadowRun(dir, [["tests/test_x.py", COLUMN_ZERO, "test_b"]]);
-			expect(at.lines).toEqual([1, 2]);
+			shadowRun(dir, [["tests/test_x.py", COLUMN_ZERO, "test_b"]]);
 			const [line, summary] = logOf(dir);
 			expect(line).toMatchObject({
 				kind: "disagreement",
@@ -215,7 +240,8 @@ describe("unsure is never agreement", () => {
 			kind: "summary",
 			status: "unavailable",
 			calls: 0,
-			compared: 1,
+			sources: 1,
+			compared: 0,
 			agreed: 0,
 		});
 		expect(summary.why).toMatch(/^no Python interpreter: /);
@@ -232,6 +258,7 @@ describe("unsure is never agreement", () => {
 			status: "broken",
 			why: "python exited 1: Segmentation fault",
 			calls: 1,
+			compared: 0,
 			agreed: 0,
 		});
 	});
@@ -249,6 +276,25 @@ describe("unsure is never agreement", () => {
 		});
 	});
 
+	it("a file the answer leaves out is a broken line for that file; the summary is still written", () => {
+		const dir = repo();
+		fakeVenv(dir);
+		shadowRun(dir, [["tests/test_a.py", SKIPPED_CLASS, "TestA::test_a"]], {
+			spawn: () => ({
+				status: 0,
+				stdout: '{"status":"ok","python":"3.12.0","files":{}}\n',
+				stderr: "",
+			}),
+		});
+		const [line, summary] = logOf(dir);
+		expect(line).toMatchObject({
+			kind: "broken",
+			path: "tests/test_a.py",
+			adapter: { status: "broken", why: "the answer left this file out" },
+		});
+		expect(summary).toMatchObject({ kind: "summary", agreed: 0, broken: 1 });
+	});
+
 	it("a run that places no Python test writes nothing", () => {
 		const dir = repo();
 		shadowRun(dir, [["tests/a.test.mjs", 'it("t", () => {});\n', "t"]]);
@@ -256,25 +302,46 @@ describe("unsure is never agreement", () => {
 	});
 });
 
-describe("B6: off, the shadow does nothing", () => {
-	it("no spawn, no log, the run's own result", () => {
+describe("one call per .venv, each looked up from the test file's folder", () => {
+	it("two projects with their own venvs make two calls; a test with no venv is unavailable, never agreed", () => {
 		const dir = repo();
-		fakeVenv(dir);
-		let spawned = 0;
-		const result = withFactsShadow(
-			{
-				enabled: false,
-				root: dir,
-				spawn: () => {
-					spawned++;
-					return { status: 0 };
-				},
-			},
-			() => locateTest(SKIPPED_CLASS, "TestA::test_a", "tests/test_a.py"),
+		fakeVenv(dir, "api");
+		fakeVenv(dir, "web");
+		const { spawn, calls } = emptyFacts();
+		shadowRun(
+			dir,
+			[
+				["api/tests/test_a.py", "def test_a():\n    pass\n", "test_a"],
+				["api/tests/test_b.py", "def test_b():\n    pass\n", "test_b"],
+				["web/tests/test_c.py", "def test_c():\n    pass\n", "test_c"],
+				["tools/test_d.py", "def test_d():\n    pass\n", "test_d"],
+			],
+			{ spawn },
 		);
-		expect(result.lines).toEqual([5, 8]);
-		expect(spawned).toBe(0);
-		expect(existsSync(LOG(dir))).toBe(false);
+		expect(calls).toHaveLength(2);
+		expect(calls.map((c) => c.replaceAll("\\", "/"))).toEqual([
+			expect.stringContaining("api/.venv/"),
+			expect.stringContaining("web/.venv/"),
+		]);
+		const summary = logOf(dir).at(-1);
+		expect(summary).toMatchObject({
+			kind: "summary",
+			status: "unavailable",
+			calls: 2,
+			sources: 4,
+			compared: 3,
+			agreed: 0,
+		});
+		expect(summary.venvs).toEqual([
+			expect.objectContaining({ venv: "api/.venv", status: "ok", sources: 2 }),
+			expect.objectContaining({ venv: "web/.venv", status: "ok", sources: 1 }),
+			expect.objectContaining({
+				venv: null,
+				status: "unavailable",
+				sources: 1,
+				compared: 0,
+			}),
+		]);
 	});
 });
 
@@ -366,7 +433,11 @@ describe("B6: the preflight's output is the same, shadow on or off", () => {
 			const off = r.run(shadow(false));
 			expect(r.run(shadow(true))).toEqual(off);
 			const log = logOf(r.dir);
-			expect(log.at(-1)).toMatchObject({ status: "ok", calls: 1 });
+			expect(log.at(-1)).toMatchObject({
+				status: "ok",
+				calls: 1,
+				venvs: [expect.objectContaining({ venv: ".venv" })],
+			});
 			expect(log[0]).toMatchObject({
 				kind: "disagreement",
 				path: "tests/test_x.py",

@@ -16,8 +16,8 @@
 // Importable: refactorPinOutcome, missingPinFile, rerunPinLines, noRefactorDiagnostic.
 
 import { rerunCommand } from "./earlier-proofs.mjs";
+import { locateIn } from "./repo-view.mjs";
 import { isSource, isTestTree } from "./source-vocab.mjs";
-import { locateTest } from "./test-ranges.mjs";
 import { hasTitle } from "./test-titles.mjs";
 
 const lost = (b, what) => ({ finding: `refactor-pin-lost: ${b.id} ${what}` });
@@ -41,7 +41,7 @@ export const refactorPinOutcome = (repo, b, test, path) => {
 		return {
 			diagnostic: `refactor pin ${b.id} ${test.path} names no test title: its reprove-pin line runs the tests the slice changed, not this file; name its tests`,
 		};
-	const at = locateTest(repo.sourceOf(path) ?? "", test.title, path);
+	const at = locateIn(repo, path, test.title);
 	if (!at.ok) return unscanned(repo, b, test, path);
 	const named = `${test.path} :: ${test.title}`;
 	if (!at.found) return lost(b, `${named} (title missing at candidate)`);

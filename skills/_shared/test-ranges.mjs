@@ -23,8 +23,7 @@
 // `skipped` is false, `"conditional"` (`skipIf`, `runIf`, `mark.skipif`) or
 // `"unconditional"` (every other skip, `mark.xfail` included).
 //
-// Importable (pure): locateTest. observeLocate runs a function with an observer that sees
-// every locateTest answer (facts/shadow.mjs); it never changes an answer.
+// Importable (pure): locateTest.
 
 import {
 	openElement,
@@ -497,29 +496,9 @@ const locateJs = (source, title, path) => {
 	}
 };
 
-// The observer observeLocate set, or null: what sees every locateTest answer.
-let observer = null;
-
 /** Where the test `title` (a pytest node id in a `.py` file) sits in `source` of the file
     at `path`: `{ ok: true, found: true, lines: [first, last], text, skipped }`,
     `{ ok: true, found: false, commented? }`, or `{ ok: false }` when a JS/TS file cannot
     be scanned to a balanced end. Lines are 1-based. */
-export const locateTest = (source, title, path) => {
-	const at = isPython(path)
-		? locatePython(source, title)
-		: locateJs(source, title, path);
-	observer?.({ source, title, path, at });
-	return at;
-};
-
-/** `run()`, with `seen({ source, title, path, at })` called after each locateTest it makes.
-    The observer before it is back when `run` returns or throws. */
-export const observeLocate = (seen, run) => {
-	const before = observer;
-	observer = seen;
-	try {
-		return run();
-	} finally {
-		observer = before;
-	}
-};
+export const locateTest = (source, title, path) =>
+	isPython(path) ? locatePython(source, title) : locateJs(source, title, path);
