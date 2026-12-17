@@ -3907,7 +3907,7 @@ function resolveDir(base, path) {
     `{ problem }` when a `..` in it follows a link, where the shell (by the path
     text) and git (by the real path) may land in different folders. */
 function followedDir(base, path) {
-	const parts = path.split(/[\\/]/);
+	const parts = pathParts(path);
 	for (let i = 0; i < parts.length; i++) {
 		if (parts[i] !== "..") continue;
 		const from = resolveDir(base, parts.slice(0, i).join("/") || ".");
@@ -3917,6 +3917,12 @@ function followedDir(base, path) {
 			};
 	}
 	return { dir: resolveDir(base, path) };
+}
+
+/** The parts of `path` as the shell on `platform` reads it: `\\` separates only
+    on Windows; elsewhere it is an ordinary filename character. */
+function pathParts(path, platform = process.platform) {
+	return path.split(platform === "win32" ? /[\\/]/ : "/");
 }
 
 /** Does `..` from `dir` lead elsewhere by its real path than by its text? */
@@ -4016,14 +4022,17 @@ function noteBranchesBefore(input) {
 	if (dirs.size === 0 || dirs.size > MAX_COMMIT_DIRS) return;
 	limitGitTime(NOTE_BUDGET_MS);
 	const note = {};
-	for (const dir of dirs) note[dir] = branchesBefore(dir);
+	for (const [dir, asksEverywhere] of dirs)
+		note[dir] = branchesBefore(dir, asksEverywhere);
 	writeBeforeNote(input.tool_use_id, note);
 }
 
-/** The branch names in `dir` before the command, or OUTSIDE_ODIN where the
-    creation did not ask, so the recorder marks nothing there. */
-function branchesBefore(dir) {
-	if (odinPresence(dir).present === false) return OUTSIDE_ODIN;
+/** The branch names in `dir` before the command, or OUTSIDE_ODIN where no
+    creation there asked, so the recorder marks nothing there. A creation that
+    asks in every repository (`git worktree add -b`) is always noted. */
+function branchesBefore(dir, asksEverywhere) {
+	if (!asksEverywhere && odinPresence(dir).present === false)
+		return OUTSIDE_ODIN;
 	return branchNames(dir).names ?? null;
 }
 
@@ -4038,11 +4047,15 @@ function noteableShellCommand(input) {
 	return { command, mode: SHELL_MODES[tool], cwd: input.cwd };
 }
 
-/** The directories where `segments` create branches by literal names. */
+/** The directories where `segments` create branches by literal names, each
+    mapped to whether a creation there asks in every repository (any kind but
+    the branch creation the odin gate covers). */
 function creationDirs(segments, mode, cwd) {
-	const dirs = new Set();
+	const dirs = new Map();
 	forEachGitInvocation(segments, mode, cwd, (git) => {
-		if (createsLiteralBranch(git) && git.place.dir) dirs.add(git.place.dir);
+		const { dir } = git.place;
+		if (!dir || !createsLiteralBranch(git)) return;
+		dirs.set(dir, dirs.get(dir) === true || !createsBranch(git));
 	});
 	return dirs;
 }
@@ -4111,4 +4124,4 @@ function isEntryPoint() {
 // (D13). Nothing else keeps the event loop alive, so the process exits with 0.
 if (isEntryPoint()) main();
 
-export { forEachGitInvocation, isComputed, safeDecide, tokenize };
+export { forEachGitInvocation, isComputed, pathParts, safeDecide, tokenize };

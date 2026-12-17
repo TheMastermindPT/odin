@@ -7,15 +7,16 @@
 // Importable: odinPresence.
 
 import { existsSync, lstatSync, realpathSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
+import { runGit } from "./_git-branch.mjs";
 import { repositoryTop } from "./_git-folder.mjs";
 import { commonDirOf } from "./_guidance-seen.mjs";
 
 /** `{ present }` for the repository `dir` is in, or `{ problem }` when that cannot
     be told; an unsure case is never read as absent (degrade-distinguishes-broken).
     A directory in no repository is absent. The directory is read by its real
-    path, as git reads it: a link into an odin repository leads there. No git
-    runs. */
+    path, as git reads it: a link into an odin repository leads there. git runs
+    only to read the config of a common dir not named `.git`. */
 export function odinPresence(dir) {
 	if (process.env.GIT_DIR || process.env.GIT_WORK_TREE)
 		return { problem: "GIT_DIR or GIT_WORK_TREE is set" };
@@ -33,9 +34,43 @@ function presenceAt(dir) {
 	if (hasOdinFolder(top)) return { present: true };
 	const shared = commonDirOf(top);
 	if (shared.problem) return { problem: shared.problem };
-	// A common dir not named `.git` belongs to a bare repository: no main worktree.
-	if (basename(shared.common) !== ".git") return { present: false };
-	return { present: hasOdinFolder(dirname(shared.common)) };
+	const main = mainWorktreeOf(shared.common);
+	if (main.problem) return main;
+	return { present: main.top !== null && hasOdinFolder(main.top) };
+}
+
+/** `{ top }`: the main worktree of the repository whose common dir is `common`;
+    null only for a repository git says is bare. `{ problem }` for any other
+    layout it cannot place (a `--separate-git-dir` store with no
+    `core.worktree`, a lost `commondir` file). */
+function mainWorktreeOf(common) {
+	if (basename(common) === ".git") return { top: dirname(common) };
+	const bare = configValue(common, ["--type=bool", "core.bare"]);
+	if (bare.problem) return bare;
+	if (bare.value === "true") return { top: null };
+	const worktree = configValue(common, ["--path", "core.worktree"]);
+	if (worktree.problem) return worktree;
+	if (worktree.value !== null) return { top: resolve(common, worktree.value) };
+	return { problem: `cannot find the main worktree of ${common}` };
+}
+
+/** `{ value }` of a key in the config file of `common` (null when unset), or
+    `{ problem }` when git could not read it. */
+function configValue(common, args) {
+	const file = join(common, "config");
+	const key = args.at(-1);
+	const res = runGit(common, [
+		"config",
+		"--file",
+		file,
+		...args.slice(0, -1),
+		"--get",
+		key,
+	]);
+	if (res.error) return { problem: `git could not run (${res.error})` };
+	if (res.status === 0) return { value: res.out };
+	if (res.status === 1) return { value: null };
+	return { problem: `cannot read ${file}` };
 }
 
 /** Any `.odin` entry counts, so a link or an odd file keeps the gate on. */

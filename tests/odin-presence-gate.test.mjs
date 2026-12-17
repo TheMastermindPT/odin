@@ -5,10 +5,17 @@
 // metadata call. Seam: the hook process, event JSON on stdin.
 
 import { spawnSync } from "node:child_process";
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	readdirSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
+import { pathParts } from "../hooks/approve-outward-actions.mjs";
 import { git, initRepo, makeFixtures } from "./helpers/git-fixtures.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
@@ -48,6 +55,39 @@ const linkSkip = (() => {
 		return `cannot create a link here (${error?.code})`;
 	}
 })();
+
+// A repository made with `--separate-git-dir`, with `.odin/` in its main worktree:
+// its common dir is not named `.git`, so its linked worktree cannot find the main one.
+const separateMain = `${FX.root}/sep-main`;
+git(
+	FX.root,
+	"init",
+	"-q",
+	"--separate-git-dir",
+	`${FX.root}/sep-store`,
+	separateMain,
+);
+mkdirSync(`${separateMain}/.odin`);
+git(
+	separateMain,
+	"-c",
+	"user.name=f",
+	"-c",
+	"user.email=f@example.invalid",
+	"commit",
+	"-q",
+	"--allow-empty",
+	"-m",
+	"init",
+);
+git(separateMain, "worktree", "add", "-q", "-b", "sep", "../sep-linked");
+const separateLinked = `${FX.root}/sep-linked`;
+// A linked worktree whose gitdir lost its `commondir` file.
+const lostMain = initRepo(`${FX.root}/lost-main`, { odin: true });
+git(lostMain, "worktree", "add", "-q", "-b", "lost", "../lost-linked");
+const lostLinked = `${FX.root}/lost-linked`;
+for (const id of readdirSync(`${lostMain}/.git/worktrees`))
+	rmSync(`${lostMain}/.git/worktrees/${id}/commondir`);
 
 /** The hook's reason for `command` run in `cwd`, or "" for no opinion. */
 function reasonFor(command, cwd = plainRepo, tool = "Bash") {
@@ -149,6 +189,19 @@ describe("a repository without .odin/", () => {
 	);
 
 	it(
+		"asks when a linked worktree's main worktree cannot be found",
+		() => {
+			for (const cwd of [separateLinked, lostLinked])
+				expectAsks(
+					["git commit -m x", "git checkout -b z"],
+					"[odin-hook] ",
+					cwd,
+				);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"keeps asking, as broken, when it cannot tell whether .odin/ exists",
 		() => {
 			expectAsks(["git commit -m x", "git checkout -b z"], BROKEN, unsure);
@@ -211,6 +264,13 @@ describe("a link from a repository without .odin/ into one with it", () => {
 		},
 		TIMEOUT,
 	);
+});
+
+describe("path parts as the platform's shell reads them", () => {
+	it("splits on a backslash only on Windows", () => {
+		expect(pathParts("link\\name/..", "linux")).toEqual(["link\\name", ".."]);
+		expect(pathParts("link\\name/..", "win32")).toEqual(["link", "name", ".."]);
+	});
 });
 
 describe("the skills' own metadata call", () => {

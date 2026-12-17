@@ -449,6 +449,15 @@ describe("record-approved-branch hook", () => {
 				}),
 			);
 			expect.soft(failures).toEqual([]);
+			// `git worktree add -b` asks in every repository, so its branch is recorded.
+			const worktree = recordFailures({
+				command: literal("git worktree add -b feat/w ../wt-no-odin"),
+				branches: ["feat/w"],
+				odin: false,
+				want: "true",
+				label: "worktree add without odin",
+			});
+			expect.soft(worktree).toEqual([]);
 		},
 		TEST_TIMEOUT,
 	);
