@@ -33,7 +33,7 @@ export type ResolveData =
 	| { readonly mode: "resolve"; readonly resolved: Resolved }
 	| { readonly mode: "resolve"; readonly resolved: null; readonly why: string };
 
-type Found<T> = { readonly ok: T } | { readonly why: string };
+export type Found<T> = { readonly ok: T } | { readonly why: string };
 
 const SHORT_ID = /^s?(\d+)$/;
 
@@ -64,7 +64,7 @@ const namedSlice = (feature: FeatureView, arg: string): Found<SliceView> => {
 };
 
 /** The slice the next step names, or none. */
-const currentSlice = (
+export const currentSlice = (
 	feature: FeatureView,
 	read: StatusRead,
 ): Found<SliceView | null> => ({
@@ -74,7 +74,7 @@ const currentSlice = (
 });
 
 /** The one feature naming the branch, or why there is not exactly one. */
-const branchFeature = (read: StatusRead): Found<FeatureView> => {
+export const branchFeature = (read: StatusRead): Found<FeatureView> => {
 	const { branch } = read.repo.facts;
 	if (branch === DETACHED) return { why: "HEAD is detached" };
 	const first = read.reconcile[0];
@@ -92,7 +92,7 @@ const branchFeature = (read: StatusRead): Found<FeatureView> => {
 
 /** A home-relative path as the caller opens it: unchanged when home is the worktree,
     else absolute under the home (a linked worktree reading the main checkout). */
-const openerOf =
+export const openerOf =
 	(read: StatusRead) =>
 	(file: string): string =>
 		read.home === read.repo.root

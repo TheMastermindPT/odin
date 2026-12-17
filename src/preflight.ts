@@ -13,6 +13,9 @@
 // `Test Contract` section; none or several is broken. Any broken call is exit 2 with
 // verdict broken and data null. Each judged run is appended to
 // `<git-dir>/odin/verdicts.jsonl` (verdict-log.ts recordRun; a usage error is not).
+// A slice file, base or candidate not given is worked out from the branch and the
+// feature's slices (call-context.ts), told in the `context:` diagnostic; `next` names the
+// next step (next-step.ts).
 
 import { readFileSync } from "node:fs";
 import { realArg } from "../skills/_shared/real-path.mjs";
@@ -22,12 +25,14 @@ import {
 } from "../skills/_shared/slice-preflight.mjs";
 import { contractSections } from "../skills/_shared/test-contract.mjs";
 import { parseCall, requirePositionals } from "./args.ts";
+import { fillContext } from "./call-context.ts";
 import {
 	type Command,
 	type CommandResult,
 	schema,
-	UsageError,
+	withGuidance,
 } from "./contract.ts";
+import { preflightNext } from "./next-step.ts";
 import { recordRun } from "./verdict-log.ts";
 
 const USAGE =
@@ -80,13 +85,8 @@ const soleSliceId = (path: string): string => {
 	);
 };
 
-/** The required option `name`, or a UsageError. */
-const required = (value: string | undefined, name: string): string => {
-	if (value === undefined) throw new UsageError(`--${name} is required`);
-	return value;
-};
-
-const parse = (args: readonly string[]) => {
+/** The call's options, with what it did not give worked out (call-context.ts). */
+const parse = (args: readonly string[], cwd: string) => {
 	const { values, positionals } = parseCall(args, {
 		"slice-file": { type: "string" },
 		slice: { type: "string" },
@@ -95,12 +95,23 @@ const parse = (args: readonly string[]) => {
 		evidence: { type: "string", multiple: true },
 	});
 	requirePositionals(positionals, 0, "nothing");
+	const filled = fillContext(
+		cwd,
+		{
+			"slice-file": values["slice-file"],
+			base: values.base,
+			candidate: values.candidate,
+		},
+		["slice-file", "base", "candidate"],
+	);
+	const { values: got } = filled;
 	return {
-		sliceFile: required(values["slice-file"], "slice-file"),
+		sliceFile: got["slice-file"] ?? "",
 		slice: values.slice,
-		base: required(values.base, "base"),
-		candidate: required(values.candidate, "candidate"),
+		base: got.base ?? "",
+		candidate: got.candidate ?? "",
 		evidence: values.evidence ?? [],
+		filled,
 	};
 };
 
@@ -121,7 +132,7 @@ export const preflightCommand: Command = {
 	judges: true,
 	dataSchema: DATA_SCHEMA,
 	run: (args, { cwd }): CommandResult => {
-		const options = parse(args);
+		const options = parse(args, cwd);
 		const place = {
 			command: "preflight",
 			slice: options.slice ?? null,
@@ -129,7 +140,15 @@ export const preflightCommand: Command = {
 			candidate: options.candidate,
 			expect: null,
 		} as const;
-		return recordRun({ cwd, place, usage: USAGE }, () => judge(options, cwd));
+		const result = recordRun({ cwd, place, usage: USAGE }, () =>
+			judge(options, cwd),
+		);
+		return withGuidance(result, {
+			...(options.filled.context === undefined
+				? {}
+				: { context: options.filled.context }),
+			next: preflightNext(result, options.filled),
+		});
 	},
 };
 

@@ -1,4 +1,4 @@
-// reprove-red.ts — `odin reprove-red --commit <rev> [--base <rev>] [--test <path>::<name>]...
+// reprove-red.ts — `odin reprove-red [--commit <rev>] [--base <rev>] [--test <path>::<name>]...
 // [--link <path>]... [--support <path>]... [--env <NAME>=<value>]... [--timeout <seconds>]
 // [--in <folder>] [--repeat <n>] [--expect red|green] [--language python|other]
 // [--shadow two-sided] -- <executable> [args...]`:
@@ -45,6 +45,10 @@
 // one every odin command runs in (cli.ts), so a caller in a junction to the repository
 // runs as if inside it. Each judged run is appended to `<git-dir>/odin/verdicts.jsonl`
 // (verdict-log.ts recordRun; a usage error is not).
+// With no `--commit` (before `--`), the head of the slice built on the branch is re-proved
+// against the slice's base, both worked out (call-context.ts) unless `--base` is given,
+// and told in the `context:` diagnostic. A call with `--commit` keeps the helper's own
+// default base. `next` names the next step (next-step.ts).
 
 import { pinVerdict } from "../skills/_shared/reprove-pin.mjs";
 import {
@@ -56,16 +60,19 @@ import {
 } from "../skills/_shared/reprove-red.mjs";
 import { shadowData } from "../skills/_shared/reprove-shadow.mjs";
 import { shellLine } from "../skills/_shared/shell-word.mjs";
+import { fillContext } from "./call-context.ts";
 import {
 	type Command,
 	type CommandResult,
 	schema,
 	UsageError,
+	withGuidance,
 } from "./contract.ts";
+import { reproveNext } from "./next-step.ts";
 import { recordRun } from "./verdict-log.ts";
 
 const USAGE =
-	"odin reprove-red --commit <rev> [--base <rev>] [--test <path>::<name>]... [--link <path>]... [--support <path>]... [--env <NAME>=<value>]... [--timeout <seconds>] [--in <folder>] [--repeat <n>] [--expect red|green] [--language python|other] [--shadow two-sided] -- <executable> [args...]";
+	"odin reprove-red [--commit <rev>] [--base <rev>] [--test <path>::<name>]... [--link <path>]... [--support <path>]... [--env <NAME>=<value>]... [--timeout <seconds>] [--in <folder>] [--repeat <n>] [--expect red|green] [--language python|other] [--shadow two-sided] -- <executable> [args...]";
 
 /** What a named test's bucket says about the slice's red. */
 const BUCKETS = {
@@ -346,23 +353,79 @@ export const reproveRedCommand: Command = {
 	usage: USAGE,
 	judges: true,
 	dataSchema: DATA_SCHEMA,
-	run: (args, { cwd }): CommandResult =>
-		recordRun({ cwd, place: placeOf(args), usage: USAGE }, () => {
-			const result = reproveOf(args, cwd);
-			return {
-				result: resultOf(result),
-				facts: { base: result.base, candidate: result.commit },
-			};
-		}),
+	run: (given, { cwd }): CommandResult => {
+		const { args, context } = withRevisions(given, cwd);
+		const result = recordRun(
+			{ cwd, place: placeOf(args), usage: USAGE },
+			() => {
+				const run = reproveOf(args, cwd);
+				return {
+					result: resultOf(run),
+					facts: { base: run.base, candidate: run.commit },
+				};
+			},
+		);
+		return withGuidance(result, {
+			...(context === undefined ? {} : { context }),
+			next: reproveNext(result, givenRevisions(given)),
+		});
+	},
 };
+
+/** `args` with `--commit` and `--base` worked out when `--commit` is not given, and the
+    context line telling them. */
+const withRevisions = (
+	args: readonly string[],
+	cwd: string,
+): { readonly args: readonly string[]; readonly context?: string } => {
+	// A flag given, even with no value, is the caller's: the helper's parser judges it.
+	const base = optionOf(args, "--base");
+	const baseFlagOnly = hasOption(args, "--base") && base === undefined;
+	if (hasOption(args, "--commit") || baseFlagOnly) return { args };
+	const filled = fillContext(cwd, { base }, ["base", "candidate"], {
+		candidate: "--commit <rev>",
+	});
+	const { candidate = "" } = filled.values;
+	const words = [
+		"--commit",
+		candidate,
+		...(base === undefined ? ["--base", filled.values.base ?? ""] : []),
+	];
+	return {
+		args: [...words, ...args],
+		...(filled.context === undefined ? {} : { context: filled.context }),
+	};
+};
+
+/** The `--base` and `--candidate` words for a packet call from the caller's own
+    `--base` and `--commit`. */
+const givenRevisions = (args: readonly string[]): string[] =>
+	(
+		[
+			["--base", "--base"],
+			["--commit", "--candidate"],
+		] as const
+	).flatMap(([own, packet]) => {
+		const value = optionOf(args, own);
+		return value === undefined ? [] : [packet, value];
+	});
+
+/** The helper's arguments before `--`. */
+const ownArgs = (args: readonly string[]): readonly string[] => {
+	const end = args.indexOf("--");
+	return end === -1 ? args : args.slice(0, end);
+};
+
+/** True when the helper's option `name` is given (before `--`), with a value or not. */
+const hasOption = (args: readonly string[], name: string): boolean =>
+	ownArgs(args).includes(name);
 
 /** The value of the helper's option `name` (before `--`), or undefined. */
 const optionOf = (
 	args: readonly string[],
 	name: string,
 ): string | undefined => {
-	const end = args.indexOf("--");
-	const own = end === -1 ? args : args.slice(0, end);
+	const own = ownArgs(args);
 	const at = own.lastIndexOf(name);
 	return at === -1 ? undefined : own[at + 1];
 };

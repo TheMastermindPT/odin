@@ -1,5 +1,6 @@
 // cli.ts — the `odin` dispatcher: `odin <command> [args]`, `odin <command> --schema`,
-// `odin <command> --help` (or `-h`), `odin --help`, `odin --version`. Run by bin/odin
+// `odin <command> --help` (or `-h`), `odin --help`, `odin --version`, and on any of them
+// `--get <dotted.field>` to print one value instead of the whole JSON (cli-get.ts). Run by bin/odin
 // (Node 24 strips the types). `--schema` and `--help` are taken only as a command's
 // one argument, so a `--help` for a wrapped runner after `--` reaches the command.
 //
@@ -16,10 +17,12 @@ import { acceptCommand } from "./accept.ts";
 import { approveCommand } from "./approve.ts";
 import { boardCommand } from "./board.ts";
 import { cleanCommand } from "./clean.ts";
+import { pickField, takeGet } from "./cli-get.ts";
 import { configCommand } from "./config.ts";
 import {
 	brokenResult,
 	type Command,
+	type CommandResult,
 	type Context,
 	type ExitCode,
 	envelopeSchema,
@@ -107,20 +110,25 @@ const dispatchBroken = (message: string): CliOutput => {
 	return { text: json(envelope), exitCode };
 };
 
+/** The printed envelope of `command`'s `result`. */
+const outputOf = (command: Command, result: CommandResult): CliOutput => {
+	const { envelope, exitCode } = toEnvelope(command, result);
+	return { text: json(envelope), exitCode };
+};
+
 /** Run `command` on `args`; anything it throws is its broken envelope. */
 const runCommand = (
 	command: Command,
 	args: readonly string[],
 	context: Context,
 ): CliOutput => {
-	let result: ReturnType<Command["run"]>;
+	let result: CommandResult;
 	try {
 		result = command.run(args, context);
 	} catch (error) {
 		result = brokenResult(error, command.usage);
 	}
-	const { envelope, exitCode } = toEnvelope(command, result);
-	return { text: json(envelope), exitCode };
+	return outputOf(command, result);
 };
 
 /** The output of a call the dispatcher answers itself, `--schema`, `--help` or `-h`
@@ -138,6 +146,23 @@ const dispatcherOutput = (
 	return undefined;
 };
 
+/** The output of `--get field` on `output`: a broken envelope whole, else the field's
+    value with the command's exit code, or a broken envelope when it has no such field. */
+const picked = (
+	command: Command,
+	output: CliOutput,
+	field: string,
+): CliOutput => {
+	if (output.exitCode === 2) return output;
+	const pick = pickField(JSON.parse(output.text), field);
+	if (pick.ok) return { text: pick.text, exitCode: output.exitCode };
+	return outputOf(command, {
+		status: "broken",
+		summary: pick.why,
+		diagnostics: [`fields there: ${pick.fields.join(", ") || "none"}`],
+	});
+};
+
 /** The stdout text and exit code of `odin ...argv` run in `cwd`. */
 export const runCli = (
 	argv: readonly string[],
@@ -148,10 +173,18 @@ export const runCli = (
 	const command = lookup(name);
 	if (command === undefined)
 		return dispatchBroken(`unknown command: ${name} (see odin --help)`);
-	return (
-		dispatcherOutput(command, args, context) ??
-		runCommand(command, args, context)
-	);
+	let call: ReturnType<typeof takeGet>;
+	try {
+		call = takeGet(args);
+	} catch (error) {
+		return outputOf(command, brokenResult(error, command.usage));
+	}
+	const output =
+		dispatcherOutput(command, call.args, context) ??
+		runCommand(command, call.args, context);
+	return call.field === undefined
+		? output
+		: picked(command, output, call.field);
 };
 
 /** The entry point bin/odin calls: canonical cwd, run, print, set the exit code. */

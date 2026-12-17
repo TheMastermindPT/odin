@@ -12,7 +12,8 @@
 //                 session state and the pending odin issue drafts (status-activity.ts);
 //   next          one action by a fixed precedence over what was read (status-next.ts).
 // Plain `odin status` prints the resume card (`data.lines`, status-card.ts, 6-12
-// lines) and the parts it is built from. `--all` prints one row per worktree and the
+// lines, then a `NEXT:` line derived from the envelope's `next`, next-step.ts) and the
+// parts it is built from. `--all` prints one row per worktree and the
 // fleet checks (status-fleet.ts); `--brief` prints four lines for a handoff
 // (status-brief.ts); `--resolve` names the one feature and slice on the branch, or
 // says why not. `data.mode` tells `--all`, `--brief` and `--resolve` apart; plain
@@ -30,6 +31,7 @@
 import { parseCall, requirePositionals } from "./args.ts";
 import { type Command, type CommandResult, UsageError } from "./contract.ts";
 import { guidanceStaleness } from "./guidance-staleness.ts";
+import { statusNext } from "./next-step.ts";
 import { readBrief } from "./status-brief.ts";
 import { cardLines, showsGuidance } from "./status-card.ts";
 import { readFleet } from "./status-fleet.ts";
@@ -43,6 +45,7 @@ const plain = (cwd: string): CommandResult => {
 	const read = readStatus(cwd);
 	const { parts } = read;
 	const guidance = guidanceStaleness(read.repo.root);
+	const next = statusNext(parts.next);
 	return {
 		status: "ok",
 		exitCode: 0,
@@ -50,9 +53,10 @@ const plain = (cwd: string): CommandResult => {
 		data: {
 			...parts,
 			...(showsGuidance(guidance) ? { guidance } : {}),
-			lines: cardLines(parts, guidance),
+			lines: [...cardLines(parts, guidance), `NEXT: ${next}`],
 		},
 		diagnostics: read.diagnostics,
+		next,
 	};
 };
 

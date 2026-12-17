@@ -51,7 +51,10 @@
 				"load_errors": [],
 				"rerun": []
 			},
-			"diagnostics": []
+			"diagnostics": [
+				"NEXT: odin packet --mode candidate --candidate <commit>"
+			],
+			"next": "odin packet --mode candidate --candidate <commit>"
 		}
 	},
 	"jsWholeRed": {
@@ -94,7 +97,10 @@
 				"load_errors": [],
 				"rerun": []
 			},
-			"diagnostics": []
+			"diagnostics": [
+				"NEXT: odin packet --mode candidate --candidate <commit>"
+			],
+			"next": "odin packet --mode candidate --candidate <commit>"
 		}
 	},
 	"noTests": {
@@ -130,7 +136,10 @@
 				"load_errors": [],
 				"rerun": []
 			},
-			"diagnostics": []
+			"diagnostics": [
+				"NEXT: none (not proven, a person decides how to go on: reprove-red no-tests at <short>: no named test)"
+			],
+			"next": "none (not proven, a person decides how to go on: reprove-red no-tests at <short>: no named test)"
 		}
 	},
 	"pyUncertain": {
@@ -197,7 +206,10 @@
 					"--commit <commit> --test tests/test_y.py::test_b2_y --timeout 600 -- <node> <tmp:0>/rec.mjs --junitxml={report} {tests} --copy <tmp:1>/report.xml --code 2"
 				]
 			},
-			"diagnostics": []
+			"diagnostics": [
+				"NEXT: odin reprove-red --commit <commit> --test tests/test_y.py::test_b2_y --timeout 600 -- <node> <tmp:0>/rec.mjs --junitxml={report} {tests} --copy <tmp:1>/report.xml --code 2"
+			],
+			"next": "odin reprove-red --commit <commit> --test tests/test_y.py::test_b2_y --timeout 600 -- <node> <tmp:0>/rec.mjs --junitxml={report} {tests} --copy <tmp:1>/report.xml --code 2"
 		}
 	}
 }

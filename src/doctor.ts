@@ -27,7 +27,8 @@
 // (its own `--version` run with a timeout, a project linter's package.json, agy never
 // run) and each absent one `install`, a hint for this OS that Odin never runs.
 // `data.lines` holds one readable line per check, then one `info` line for the tools,
-// then with `--tools` one `info` line per tool (`odin doctor | jq -r '.data.lines[]'`).
+// then with `--tools` one `info` line per tool, then the `NEXT:` line derived from the
+// envelope's `next` (next-step.ts) (`odin doctor --get data.lines`).
 
 import { readdirSync } from "node:fs";
 import { realPath } from "../skills/_shared/real-path.mjs";
@@ -66,6 +67,7 @@ import {
 	runGit,
 } from "./git.ts";
 import { guidanceStaleness } from "./guidance-staleness.ts";
+import { doctorNext } from "./next-step.ts";
 
 const USAGE = "odin doctor [--tools]";
 
@@ -202,6 +204,7 @@ export const runDoctor = ({
 	const { root, checks } = runChecks(cwd, env);
 	const { verdict, exitCode } = VERDICT[worst(checks.map((c) => c.status))];
 	const tools = toolsOf(root, env, probe);
+	const next = doctorNext(checks);
 	return {
 		status: "ok",
 		exitCode,
@@ -211,8 +214,14 @@ export const runDoctor = ({
 			root,
 			checks,
 			tools,
-			lines: [...checks.map(lineOf), toolsLine(tools), ...toolLines(tools)],
+			lines: [
+				...checks.map(lineOf),
+				toolsLine(tools),
+				...toolLines(tools),
+				`NEXT: ${next}`,
+			],
 		},
+		next,
 	};
 };
 

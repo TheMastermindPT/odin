@@ -159,11 +159,12 @@ describe("odin doctor: the verdict", () => {
 		expect(gone.envelope.verdict).toBe("broken");
 	});
 
-	it("data.lines holds one readable line per check, then the tools line", () => {
+	it("data.lines holds one readable line per check, then the tools line, then NEXT", () => {
 		const { envelope } = doctor(healthyRepo().dir);
-		expect(envelope.data.lines).toHaveLength(IDS.length + 1);
-		expect(envelope.data.lines.at(-1)).toMatch(/^info {4}tools: present /);
-		for (const [i, line] of envelope.data.lines.slice(0, -1).entries()) {
+		expect(envelope.data.lines).toHaveLength(IDS.length + 2);
+		expect(envelope.data.lines.at(-2)).toMatch(/^info {4}tools: present /);
+		expect(envelope.data.lines.at(-1)).toBe(`NEXT: ${envelope.next}`);
+		for (const [i, line] of envelope.data.lines.slice(0, -2).entries()) {
 			expect(line).not.toContain("\n");
 			expect(line).toMatch(new RegExp(`^ok +${IDS[i]}: `));
 		}
