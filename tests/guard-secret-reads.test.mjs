@@ -1795,6 +1795,50 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 	);
 });
 
+// A command substitution runs inside double quotes too, so the words of its command
+// are read like any other command's.
+describe("guard-secret-reads: a command substitution inside double quotes", () => {
+	const deps = {
+		repoRoot: () => null,
+		loadConfig: vi.fn(),
+		isTracked: vi.fn(() => false),
+	};
+	let decide;
+	let withEnv;
+	beforeAll(async () => {
+		({ decide } = await import(pathToFileURL(HOOK).href));
+		withEnv = join(base, "substitution-env");
+		put(withEnv, { ".env": "A=1\n" });
+	});
+	const decideIn = (tool_name, command, cwd) =>
+		decide({ tool_name, tool_input: { command }, cwd }, deps);
+
+	it.each([
+		["Bash", 'echo "$(<.env)"'],
+		["Bash", 'echo "$(< .env)"'],
+		["Bash", 'echo "$(cat .env)"'],
+		["Bash", 'echo "a $(<.env) b"'],
+		["Bash", 'echo "`cat .env`"'],
+		["Bash", 'echo "$(echo "$(<.env)")"'],
+		["Bash", 'x="$(<~/.ssh/id_rsa)"'],
+		["PowerShell", 'echo "$(gc .env)"'],
+	])("%s %s is denied by name", (tool, command) => {
+		expect(decideIn(tool, command, base)).not.toBe(null);
+	});
+
+	it("a commit message heredoc that names a secret file is no decision", () => {
+		for (const marker of ["'EOF'", "EOF"])
+			expect(
+				decideIn(
+					"Bash",
+					`git commit -m "$(cat <<${marker}\nfix(guard): read .env and id_rsa (1) safely\n\nCo-Authored-By: x\n${marker.replaceAll("'", "")}\n)"`,
+					withEnv,
+				),
+				marker,
+			).toBe(null);
+	});
+});
+
 // PowerShell reads a command exactly as the guard did at v0.2.0, the flat base reading
 // (_base-shell-words.mjs): Bash's redirect, escape, comment and heredoc rules never reach
 // it. Each expected reading below is what the v0.2.0 reader returned, a `^` marking a

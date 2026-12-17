@@ -78,6 +78,13 @@
 // sink or RUN guess costs a false positive, never a missed read by name.
 // PowerShell here-strings are not parsed (a known gap).
 //
+// A command substitution runs inside double quotes too (`echo "$(<.env)"`): a word
+// holding `$(`, or in Bash a backtick, is also read as the command that starts
+// there, in both shells. A sink heredoc body in it is data (a commit message
+// written with `git commit -m "$(cat <<'EOF' ...)"`), so its literals add nothing
+// there; the whole word was already judged as one spaced word. A single-quoted
+// `'$(cat .env)'` is read the same way: a false positive, never a missed read.
+//
 // Importable: targetsOf, globSecretKind, maskedSpansOf.
 
 import {
@@ -621,16 +628,74 @@ const outsideWordsOf = (command, spans, blanked) => {
     bodies (outsideWordsOf): the heredoc-aware reading can only add words, except
     those sink body literals. In PowerShell it is the flat base reading alone, as
     the guard read it at v0.2.0. */
-const shellPaths = (command, bash) => {
+const commandPaths = (command, bash, { keepSink = true } = {}) => {
 	if (!bash) return pathsOf(baseShellWords(command));
 	const state = readShell(command, { bash });
-	const read = pathsOf(state.words);
+	const words = keepSink ? state.words : state.words.filter((w) => !w.sink);
+	const read = pathsOf(words);
 	const blanked = baseShellWordsAt(maskSpans(command, state.masked));
 	const base = pathsOf(blanked);
 	const outside = pathsOf(outsideWordsOf(command, state.masked, blanked));
 	return {
 		plain: unionOf(read.plain, base.plain, outside.plain),
 		spaced: unionOf(read.spaced, base.spaced, outside.spaced),
+	};
+};
+
+// Past this many nested substitutions, a body is read flat (_base-shell-words.mjs):
+// it still adds every word, at a bounded cost.
+const MAX_SUBSTITUTION_DEPTH = 8;
+
+/** Where the first command substitution in a word starts its command (after `$(`,
+    or in Bash after a backtick), or -1 when it has none. */
+const substitutionStart = (word, bash) => {
+	const starts = [word.indexOf("$(")]
+		.filter((at) => at !== -1)
+		.map((at) => at + 2);
+	const tick = bash ? word.indexOf(BACKTICK) : -1;
+	if (tick !== -1) starts.push(tick + 1);
+	return starts.length === 0 ? -1 : Math.min(...starts);
+};
+
+/** The words of the command substitutions inside quoted words (`"$(<.env)"`): a word
+    that holds one runs the rest of the word from its opener as a command (its closer
+    is an operator there, and a later substitution in it is read by the same rule).
+    A sink heredoc body in it is data (a commit message), so its literals are not
+    read; the word itself was already judged as a whole. Each word keeps its own
+    `moved` and adds the word's. */
+const substitutionPaths = (items, bash, depth) => {
+	const nested = items.flatMap((item) => {
+		const start = substitutionStart(item.word, bash);
+		if (start === -1) return [];
+		const body = item.word.slice(start);
+		const read =
+			depth >= MAX_SUBSTITUTION_DEPTH
+				? pathsOf(baseShellWords(body))
+				: shellPaths(body, bash, depth + 1);
+		const move = (list) =>
+			list.map(({ word, moved }) => ({ word, moved: moved || item.moved }));
+		return [{ plain: move(read.plain), spaced: move(read.spaced) }];
+	});
+	return {
+		plain: nested.flatMap((read) => read.plain),
+		spaced: nested.flatMap((read) => read.spaced),
+	};
+};
+
+/** The words of `command` (commandPaths), with those of the command substitutions
+    inside its quoted words (substitutionPaths). `depth` counts the substitutions
+    this command is nested in. */
+const shellPaths = (command, bash, depth = 0) => {
+	const words = commandPaths(command, bash, { keepSink: depth === 0 });
+	const nested = substitutionPaths(
+		[...words.plain, ...words.spaced],
+		bash,
+		depth,
+	);
+	// Appended, not merged: the command's own reading stays exactly as it was.
+	return {
+		plain: [...words.plain, ...nested.plain],
+		spaced: [...words.spaced, ...nested.spaced],
 	};
 };
 

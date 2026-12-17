@@ -41,8 +41,9 @@
 // change before it, so a misread comment, escape or marker never hides a word.
 //
 // Gaps (it reduces exposure, it does not guarantee it): a Grep with no path or glob
-// searches the whole repository; shell indirection (`$VAR`, `$(…)`, a script that
-// reads the file) is not seen. A quoted argument holding a space counts only when
+// searches the whole repository; shell indirection (`$VAR`, a script that reads the
+// file) is not seen. A command substitution (`$(…)`) is read as a command, inside
+// double quotes too. A quoted argument holding a space counts only when
 // that secret file really exists, so a commit message naming one never does.
 // PowerShell here-strings (`@'…'@`) are not parsed: their lines are read as
 // ordinary words, so a quote inside one can merge the words after it into one quoted
