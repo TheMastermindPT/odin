@@ -79,3 +79,27 @@ describe("round 2 and later give the code reviewer a fix packet", () => {
 		expect(text).toContain("Read the prior findings last");
 	});
 });
+
+describe("cross-model review runs once per feature at deep-review", () => {
+	it("implement runs no per-slice cross review unless the developer asks", () => {
+		const text = read("skills/implement/SKILL.md");
+		expect(text).toContain(
+			"Cross-model review runs once per feature, at deep-review, not per slice. Only when the developer explicitly asks for a second model on this slice",
+		);
+		expect(text).not.toContain(
+			"When `.odin/config.json` sets `review.cross` (or the developer asks for a second model), also offer",
+		);
+	});
+
+	it("the dispatch says review.cross does not turn on slice cross review", () => {
+		expect(read(DISPATCH)).toContain(
+			"`review.cross` in `.odin/config.json` does not turn it on here: it runs the cross-model review once per feature, at deep-review.",
+		);
+	});
+
+	it("deep-review names its range run as the feature's one cross-model review", () => {
+		expect(read("skills/deep-review/SKILL.md")).toContain(
+			"With `review.cross` on, this range run is the feature's one cross-model review",
+		);
+	});
+});

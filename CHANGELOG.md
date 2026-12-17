@@ -16,6 +16,7 @@ All notable changes to Odin are documented in this file.
 
 - **Candidate review rounds in the normal lane:** the code and coverage reviewers run every round; slice-verifier runs at the candidate only when `odin drift` says run or cannot decide. The coverage reviewer now also checks, at the candidate, that base guarantees and joins with earlier slices are still proven by a test. Intent review still runs slice-verifier.
 - **Repeat review rounds:** from round 2 of a review stage, the code reviewer may get a fix packet from `odin fix-packet` and reads the prior findings last. The coverage reviewer, and slice-verifier when it runs, still read the full packet blind. Round 1 stays blind for everyone.
+- **Cross-model review once per feature:** with `review.cross` on, the second-model review runs once, on the feature's range at deep-review, instead of in every slice review. A slice review still runs it when the developer asks for a second model for that review.
 
 ### Fixed
 
