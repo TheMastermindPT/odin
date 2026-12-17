@@ -206,6 +206,25 @@ describe("jsExports: regex literals (M8, N7)", () => {
 		expect(readNames(text)).toEqual(["kept5"]);
 	});
 
+	it("lists both a default regex export and a later named export", () => {
+		expect(readNames("export default /re/;\nexport const x = 1;\n")).toEqual([
+			"default",
+			"x",
+		]);
+	});
+
+	it("a quote in a regex after an `if (...)` condition hides no export after it", () => {
+		const text = ['if (x) /"/.test(s);', "export const y = 1;"].join("\n");
+		expect(readNames(text)).toEqual(["y"]);
+	});
+
+	it("a backtick in a regex after a commented `if /* c */ (...)` hides no export after it", () => {
+		const text = ["if /* c */ (x) /`/.test(s);", "export const z = 1;"].join(
+			"\n",
+		);
+		expect(readNames(text)).toEqual(["z"]);
+	});
+
 	it("a division after `a++` never hides an export as a regex body", () => {
 		const text = [
 			"export const half = a++ / 2; // `",

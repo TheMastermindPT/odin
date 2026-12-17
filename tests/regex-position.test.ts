@@ -71,6 +71,56 @@ const CASES: readonly Case[] = [
 		regex: false,
 	},
 	{
+		name: "after a `for (...)` head",
+		before: "for (;;) ",
+		after: REGEX,
+		regex: true,
+	},
+	{
+		name: "after a `with (...)` head",
+		before: "with (o) ",
+		after: REGEX,
+		regex: true,
+	},
+	{
+		name: "after a call inside an `if (...)` condition",
+		before: "if (f(a) ",
+		after: "/ b / c)",
+		regex: false,
+	},
+	{
+		name: "after an optional-chained property named like a keyword",
+		before: "x?.return ",
+		after: DIVISION,
+		regex: false,
+	},
+	{ name: "after `return!`", before: "return!", after: REGEX, regex: true },
+	{ name: "after `if(a)!`", before: "if(a)!", after: REGEX, regex: true },
+	{
+		name: "after `$` and a keyword",
+		before: "a$if ",
+		after: DIVISION,
+		regex: false,
+	},
+	{
+		name: "after a digit and a keyword",
+		before: "x1in ",
+		after: DIVISION,
+		regex: false,
+	},
+	{
+		name: "a comment between `if` and its `(`",
+		before: "if /* c */ (ok) ",
+		after: REGEX,
+		regex: true,
+	},
+	{
+		name: "a long comment between `while` and its `(`",
+		before: "while /* a comment longer than the look-back */ (ok) ",
+		after: REGEX,
+		regex: true,
+	},
+	{
 		name: "after `export default`",
 		before: "export default ",
 		after: "/re/",
@@ -164,6 +214,59 @@ describe("regex or division: one table", () => {
 	});
 
 	it.each(CASES)("surface-js: $name", (c) => {
+		expect(surfaceJsSaysRegex(c)).toBe(c.regex);
+	});
+});
+
+/** Cases whose parentheses only surface-js's own scan can match: a `(` or `)` inside a
+    string, template, comment or regex never counts. */
+const PAREN_CASES: readonly Case[] = [
+	{
+		name: "a `)` in a string",
+		before: 'if (s === ")") ',
+		after: REGEX,
+		regex: true,
+	},
+	{
+		name: "a `(` in a string",
+		before: 'f("(") ',
+		after: DIVISION,
+		regex: false,
+	},
+	{
+		name: "a `)` in a template",
+		before: "if (s === `)`) ",
+		after: REGEX,
+		regex: true,
+	},
+	{
+		name: "a `)` in a comment",
+		before: "if (ok /* ) */) ",
+		after: REGEX,
+		regex: true,
+	},
+	{
+		name: "a `)` in a regex",
+		before: "if (/\\)/.test(s)) ",
+		after: REGEX,
+		regex: true,
+	},
+	{
+		name: "a `(` in a regex",
+		before: "f(/\\(/) ",
+		after: DIVISION,
+		regex: false,
+	},
+	{
+		name: "a condition closed before a later call",
+		before: "if (ok) f(a) ",
+		after: DIVISION,
+		regex: false,
+	},
+];
+
+describe("surface-js: parentheses read from code only", () => {
+	it.each(PAREN_CASES)("$name", (c) => {
 		expect(surfaceJsSaysRegex(c)).toBe(c.regex);
 	});
 });
