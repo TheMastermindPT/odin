@@ -3,7 +3,8 @@
 // clean, partial and broken runs match tests/fixtures/preflight-baseline.json byte for
 // byte (the envelope, and for clean and partial the slice-preflight helper's text too),
 // captured before any proof writer existed. The `verdicts.jsonl` keys keep their order.
-// The four reprove-red scenarios are pinned in reprove-red-repeat.test.mjs.
+// The four reprove-red scenarios match tests/fixtures/reprove-red-baseline.json too (also
+// pinned, with `--repeat 1`, in reprove-red-repeat.test.mjs), each writing one line.
 //
 // To capture the fixture again (only on a revision with no proof writer), run this file
 // with ODIN_CAPTURE_PREFLIGHT_BASELINE=1: it writes the fixture instead of comparing.
@@ -13,13 +14,25 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { cleanup } from "./fixtures/reprove-red-harness.mjs";
+import {
+	jsBucket,
+	jsWhole,
+	noTests,
+	pyUncertain,
+} from "./fixtures/reprove-red-scenarios.mjs";
 import { runOdin } from "./helpers/odin.ts";
+import { records } from "./helpers/proof-fixtures.mjs";
+import { normalizerFor as reproveNormalizer } from "./helpers/reprove-normalize.mjs";
 import { git, gitDirOf, initRepo, put, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
 const TIMEOUT = scaled(120_000);
 const { temp, clean } = temps("odin-proof-baseline-");
-afterEach(clean);
+afterEach(() => {
+	clean();
+	cleanup();
+});
 
 const FIXTURE = fileURLToPath(
 	new URL("./fixtures/preflight-baseline.json", import.meta.url),
@@ -150,11 +163,18 @@ describe("B3: odin preflight output stays byte-identical", () => {
 		"%s: the envelope (and the helper's text) match the baseline byte for byte",
 		(name) => {
 			const baseline = JSON.parse(readFileSync(FIXTURE, "utf-8"))[name];
-			const { out } = outputsOf(SCENARIOS[name]);
+			const { r, out } = outputsOf(SCENARIOS[name]);
 			expect(out.exit).toBe(baseline.exit);
 			// Compared as text, so the keys' order counts too.
 			expect(JSON.stringify(out.odin)).toBe(JSON.stringify(baseline.odin));
 			expect(out.text).toBe(baseline.text);
+			// Each judged run also writes its one proof line.
+			expect(records(r.dir)).toEqual([
+				expect.objectContaining({
+					kind: "preflight",
+					verdict: out.odin.verdict,
+				}),
+			]);
 		},
 		TIMEOUT,
 	);
@@ -177,6 +197,37 @@ describe("B3: odin preflight output stays byte-identical", () => {
 				"base",
 				"candidate",
 				"expect",
+			]);
+		},
+		TIMEOUT,
+	);
+});
+
+const REPROVE_BASELINE = JSON.parse(
+	readFileSync(
+		new URL("./fixtures/reprove-red-baseline.json", import.meta.url),
+		"utf-8",
+	),
+);
+
+describe("B3: odin reprove-red output stays byte-identical", () => {
+	it.skipIf(CAPTURE).each([
+		["jsFailed", () => jsBucket("failed")],
+		["jsWholeRed", () => jsWhole(1)],
+		["noTests", noTests],
+		["pyUncertain", pyUncertain],
+	])(
+		"%s: the odin JSON matches the baseline byte for byte and one proof line is written",
+		(name, scenario) => {
+			const s = scenario();
+			const commit = s.args[s.args.indexOf("--commit") + 1];
+			const norm = reproveNormalizer(s.repo, commit);
+			const run = runOdin(["reprove-red", ...s.args], s.repo);
+			expect(JSON.stringify(norm(JSON.parse(run.stdout)))).toBe(
+				JSON.stringify(REPROVE_BASELINE[name].odin),
+			);
+			expect(records(s.repo)).toEqual([
+				expect.objectContaining({ kind: "red", slice: null }),
 			]);
 		},
 		TIMEOUT,
