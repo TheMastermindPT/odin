@@ -30,7 +30,7 @@
 // detection would say; a test it matches outside that folder is an OdinConfigError.
 //
 // Importable: runnerTail, runnerFor, detectRunners, readTestDir, runnerAt,
-// isPythonManifest.
+// isPythonManifest, VENV_PYTHONS.
 
 import { existsSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
@@ -38,11 +38,14 @@ import { matchesGlob, OdinConfigError } from "./odin-config.mjs";
 
 const isPython = (path) => path.toLowerCase().endsWith(".py");
 
+/** Where a venv keeps its python, from the venv's folder: Windows, then POSIX. */
+export const VENV_PYTHONS = ["Scripts/python.exe", "bin/python"];
+
 // The runners a re-proof line can name: the executables (the first found wins), the
 // folder to link, the variables to set and the arguments.
 const RUNNERS = {
 	pytest: {
-		exes: [".venv/Scripts/python.exe", ".venv/bin/python"],
+		exes: VENV_PYTHONS.map((exe) => `.venv/${exe}`),
 		link: ".venv",
 		args: ["-m", "pytest", "--junitxml={report}", "{tests}"],
 		missing: "no .venv/Scripts/python.exe or .venv/bin/python",
