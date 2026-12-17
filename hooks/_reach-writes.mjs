@@ -83,6 +83,10 @@ const OUTPUT_OPTIONS = {
 	wget: { short: "-O", long: "--output-document" },
 };
 
+/** Does `v` start with the short option `short` and hold its value too (`-ofile`)? */
+const joinsShort = (v, short) =>
+	v.startsWith(short) && v.length > short.length && !v.startsWith("--");
+
 /** The `{ word, value }` an option `short`/`long` gives at `k`, or null. */
 function optionAt(args, k, { short, long }) {
 	const v = args[k].value;
@@ -90,7 +94,7 @@ function optionAt(args, k, { short, long }) {
 		return { word: args[k + 1], value: args[k + 1]?.value };
 	if (long !== undefined && v.startsWith(`${long}=`))
 		return { word: args[k], value: v.slice(long.length + 1) };
-	if (v.startsWith(short) && v.length > short.length && !v.startsWith("--"))
+	if (joinsShort(v, short))
 		return { word: args[k], value: v.slice(short.length) };
 	return null;
 }

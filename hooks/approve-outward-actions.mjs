@@ -65,7 +65,6 @@
 // when a second consumer of this outward list appears.
 
 import { readFileSync, realpathSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -73,6 +72,11 @@ import {
 	OUTSIDE_ODIN,
 	writeBeforeNote,
 } from "./_branch-creations.mjs";
+import {
+	isCredentialPrinter,
+	printsCredential,
+	SHOW_TOKEN,
+} from "./_credential-printers.mjs";
 import {
 	approval,
 	branchNames,
@@ -95,6 +99,7 @@ import {
 } from "./_git-folder.mjs";
 import { withLiteralVariables } from "./_literal-variables.mjs";
 import { odinPresence } from "./_odin-presence.mjs";
+import { spelledPath, spelledVariableWord } from "./_path-spelling.mjs";
 import { netFileTargetsIn } from "./_ps-paths.mjs";
 import {
 	argumentTargets,
@@ -1628,10 +1633,14 @@ function gitOptionWidth(words, j) {
 	const pathValue = joined && GIT_PATH_OPTIONS.has(name);
 	if (isComputed(word) && !pathValue) return broken("a git option is computed");
 	if (name === "-c") return readGitConfigOption(words[j + 1]);
-	// `--exec-path=<dir>` runs git's commands from that folder.
+	noteExecPath(name, joined);
+	return GIT_PATH_OPTIONS.has(name) && !joined ? 2 : 1;
+}
+
+/** `--exec-path=<dir>` runs git's commands from that folder: an unsafe setting. */
+function noteExecPath(name, joined) {
 	if (name === "--exec-path" && joined)
 		decision.unsafeSetting ??= "--exec-path";
-	return GIT_PATH_OPTIONS.has(name) && !joined ? 2 : 1;
 }
 
 /** Skips git's own options from `start`: `{ sub, aliases }` with the index of the
@@ -1952,7 +1961,6 @@ function ghIsRead(top, second) {
 
 // `gh auth status` shows the token with `-t` or `--show-token` (alone, joined to
 // a value other than false, or in a short-option cluster).
-const SHOW_TOKEN = /^(--show-token(=(?!false$).*)?|-[A-Za-z]*t[A-Za-z]*)$/;
 
 /** Does `gh <top> <second> …` print the GitHub token? `at` is the index of the
     second word. */
@@ -2965,30 +2973,12 @@ const isArgumentListAt = (words, from, mode) =>
 	words[from + 1] !== undefined &&
 	PS_ARGUMENT_LIST.test(words[from].value);
 
-// Cloud and system CLIs that print a saved token or password: each test reads
-// the words after the command word (lower-cased values).
-const hasWord = (args, ...names) => args.some((v) => names.includes(v));
-const CREDENTIAL_PRINTERS = {
-	aws: (args) => args[0] === "configure" && args[1] === "export-credentials",
-	gcloud: (args) => hasWord(args, "print-access-token", "print-identity-token"),
-	az: (args) => args[0] === "account" && args[1] === "get-access-token",
-	kubectl: (args) =>
-		args[0] === "config" && args[1] === "view" && hasWord(args, "--raw"),
-	security: (args) =>
-		/^find-(generic|internet)-password$/.test(args[0] ?? "") &&
-		hasWord(args, "-w", "-g"),
-	glab: (args) =>
-		args[0] === "auth" &&
-		args[1] === "status" &&
-		args.some((v) => SHOW_TOKEN.test(v)),
-};
-const isDockerHelper = (name) => name.startsWith("docker-credential-");
-
 /** A secret-read reason when the command `name` at `i` prints a credential. */
 function credentialPrinterReason(name, words, i) {
 	const args = words.slice(i + 1).map((w) => w.value.toLowerCase());
-	const prints = isDockerHelper(name) || CREDENTIAL_PRINTERS[name](args);
-	return prints ? secretRead(`${name} prints a saved credential`) : null;
+	return printsCredential(name, args)
+		? secretRead(`${name} prints a saved credential`)
+		: null;
 }
 
 /** The check for a git, gh, odin, runner or alias-defining word, or undefined. */
@@ -3002,9 +2992,14 @@ function commandCheck(name, mode) {
 	if (RUNNERS.has(name)) return (words, i) => runnerReason(words, i + 1, name);
 	if (ALIAS_DEFINERS[mode].has(name))
 		return (words, i) => aliasDefinitionReason(words, i + 1, mode);
+	return credentialCheck(name, mode);
+}
+
+/** The check for a command that prints a saved credential, or undefined. */
+function credentialCheck(name, mode) {
 	if (mode === "ps" && name === "get-storedcredential")
 		return () => secretRead("Get-StoredCredential reads a saved credential");
-	if (Object.hasOwn(CREDENTIAL_PRINTERS, name) || isDockerHelper(name))
+	if (isCredentialPrinter(name))
 		return (words, i) => credentialPrinterReason(name, words, i);
 	return undefined;
 }
@@ -3369,9 +3364,14 @@ function noteGitFolderWrites(segment, mode, place, launched) {
     PowerShell comma list knows its own `computed` (round 3 T3). */
 function noteableTarget({ word, value, keepsOdin, firm, computed, reach }) {
 	const tail = gitFolderTail(word);
+	const spelled =
+		(computed ?? isComputed(word)) && value === word.value
+			? spelledVariableWord(word)
+			: null;
 	return {
-		value: tail === undefined ? value : `${GIT_FOLDER_SHOWN}${tail}`,
-		computed: computed ?? isComputed(word),
+		value:
+			tail === undefined ? (spelled ?? value) : `${GIT_FOLDER_SHOWN}${tail}`,
+		computed: spelled === null ? (computed ?? isComputed(word)) : false,
 		keepsOdin,
 		firm,
 		reach,
@@ -4043,12 +4043,10 @@ const setsGitLocation = (word) =>
 	(word.vars ?? []).some((v) => GIT_LOCATION_ENV.test(v)) ||
 	setsEnvironmentVariable(word, LOCATION_NAME);
 
-/** `~`, Git Bash drive paths (`/c/Users/…`) and relative paths, from `base`. */
+/** A path in any home, app-data or drive spelling (_path-spelling.mjs), or a
+    relative one, from `base`. */
 function resolveDir(base, path) {
-	let target = path.replace(/^~(?=\/|\\|$)/, homedir());
-	if (process.platform === "win32")
-		target = target.replace(/^\/([a-zA-Z])(?=\/|$)/, "$1:");
-	return resolve(base, target);
+	return resolve(base, spelledPath(path));
 }
 
 /** `{ dir }`: where a directory change to `path` from `base` leads, or

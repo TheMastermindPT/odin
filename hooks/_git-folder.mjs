@@ -31,8 +31,10 @@ import { dirname, join, posix, resolve } from "node:path";
 import { realPath } from "../skills/_shared/real-path.mjs";
 import { runGit } from "./_git-branch.mjs";
 import { globCanMatch, isGlobPart } from "./_glob-part.mjs";
+import { spelledPath } from "./_path-spelling.mjs";
 import {
 	protectedInsideKind,
+	protectedNameKind,
 	protectedPartsKind,
 	protectedPlaceKind,
 } from "./_protected-paths.mjs";
@@ -229,10 +231,24 @@ function noteProtected(writes, value, what) {
 function protectedKind(path, { firm, reach, known }) {
 	const byParts = protectedPartsKind(path);
 	if (byParts !== null || !known) return byParts;
-	const sure = firm || reach !== undefined;
-	const byPlace = sure ? protectedPlaceKind(path) : null;
+	if (!firm && reach === undefined) return null;
+	// A link or a short name may lead where the path's own parts do not.
+	const real = realPath(path);
+	const byPlace = protectedPartsKind(real) ?? protectedPlaceKind(path);
 	if (byPlace !== null || reach !== "holds") return byPlace;
 	return protectedInsideKind(path);
+}
+
+// A Windows short (8.3) name part, such as `CLAUDE~1`.
+const SHORT_NAME = /~\d/;
+
+/** For a sure write, why its path cannot be judged: a short name part that does
+    not resolve to a long one (the folder is not there yet); else null. */
+function unresolvedShortName(path, value) {
+	const names = realPath(path).split(/[\\/]/);
+	return names.some((name) => SHORT_NAME.test(name))
+		? `${value} holds a short name that cannot be resolved`
+		: null;
 }
 
 /** A literal target: inside a git folder by its parts, a candidate where its
@@ -240,15 +256,29 @@ function protectedKind(path, { firm, reach, known }) {
 function notePlaced(writes, { value, keepsOdin, firm, reach }, place, toPath) {
 	const { path, known } = placed(value, place, toPath);
 	const rest = gitPartRest(path);
-	// Only a sure write is judged by its place: a best-effort argument may be a
-	// script that is only run (`node <plugin>/x.mjs`).
-	const what =
-		rest === null ? protectedKind(path, { firm, reach, known }) : null;
-	if (rest !== null) noteBelow(writes, value, rest, keepsOdin);
-	else if (what !== null) noteProtected(writes, value, what);
-	else if (known) writes.candidates.push({ path, keepsOdin, shown: value });
+	if (rest !== null) {
+		noteBelow(writes, value, rest, keepsOdin);
+		return;
+	}
+	if (noteGuarded(writes, { path, value, firm, reach, known })) return;
+	if (known) writes.candidates.push({ path, keepsOdin, shown: value });
 	else if (firm)
 		writes.broken ??= `${place.problem}, so a write target is unknown`;
+}
+
+/** Notes a write to a protected path, or a sure write whose short name cannot
+    be resolved; says whether. Only a sure write is judged by its place: a
+    best-effort argument may be a script that is only run (`node <plugin>/x.mjs`). */
+function noteGuarded(writes, { path, value, firm, reach, known }) {
+	const what = protectedKind(path, { firm, reach, known });
+	if (what !== null) {
+		noteProtected(writes, value, what);
+		return true;
+	}
+	const sure = known && (firm || reach !== undefined);
+	const short = sure ? unresolvedShortName(path, value) : null;
+	if (short !== null) writes.broken ??= short;
+	return short !== null;
 }
 
 /** The top of the work tree `dir` is in, as git finds it without
@@ -266,7 +296,7 @@ export function repositoryTop(dir) {
     lead into a git folder, broken if firm. */
 function noteComputed(writes, value, keepsOdin, firm) {
 	if (notePartsOnly(writes, value, keepsOdin)) return;
-	const what = protectedPartsKind(value);
+	const what = protectedNameKind(value);
 	if (what !== null) {
 		noteProtected(writes, value, what);
 		return;
@@ -291,7 +321,7 @@ export function noteUnknownWrite(writes, why) {
 /** `{ path, known }`: `value` resolved where it is written, when that is known
     (a known place, or an absolute path); else `value` as written. */
 function placed(value, place, toPath) {
-	const known = place.dir !== undefined || ABSOLUTE.test(value);
+	const known = place.dir !== undefined || ABSOLUTE.test(spelledPath(value));
 	return { path: known ? toPath(place.dir ?? ".", value) : value, known };
 }
 

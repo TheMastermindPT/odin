@@ -129,10 +129,16 @@ const RESTORE_VALUES = new Set(["-s", "--source", "--pathspec-from-file"]);
     overwrites in the work tree. */
 export function gitOverwrites(args) {
 	const at = subcommandAt(args);
-	const sub = args[at]?.value;
-	const rest = args.slice(at + 1);
-	if (sub === "restore") return operands(rest, RESTORE_VALUES);
-	if (sub !== "checkout") return [];
-	const dashes = rest.findIndex((w) => w.value === "--");
-	return dashes === -1 ? [] : rest.slice(dashes + 1);
+	const read = OVERWRITERS.get(args[at]?.value);
+	return read === undefined ? [] : read(args.slice(at + 1));
 }
+
+/** The words after a `--`, or none. */
+const afterDashes = (rest) =>
+	rest.slice(rest.findIndex((w) => w.value === "--") + 1 || rest.length);
+
+// The subcommands that overwrite work tree paths, and how to find them.
+const OVERWRITERS = new Map([
+	["restore", (rest) => operands(rest, RESTORE_VALUES)],
+	["checkout", afterDashes],
+]);

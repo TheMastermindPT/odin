@@ -520,7 +520,10 @@ function judge(name, args, isComputed) {
 function reachTargets(name, args) {
 	if (REMOVERS.has(name))
 		return everyArgument(args).map((t) => ({ ...t, reach: "holds" }));
-	if (name === "mv") return moveTargets(args);
+	// Every mv operand stays firm, an option's joined value best effort
+	// (`-t.git/hooks`), as for the other operand writers.
+	if (name === "mv")
+		return [...moveTargets(args), ...operandTargets(args, isOperand)];
 	const extra =
 		name === "rsync"
 			? rsyncTargets(args)

@@ -8,7 +8,7 @@
 //   npx vitest run tests/approve-outward-protections.test.mjs
 
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -31,10 +31,11 @@ mkdirSync(`${holder}/.claude`, { recursive: true });
 const plugin = ROOT.replaceAll("\\", "/");
 
 /** The hook's reason for one tool call, or null when it has no opinion. */
-function reasonOf(tool_name, tool_input, cwd = repo) {
+function reasonOf(tool_name, tool_input, cwd = repo, env = process.env) {
 	const res = spawnSync(process.execPath, [HOOK], {
 		input: JSON.stringify({ tool_name, tool_input, cwd }),
 		encoding: "utf-8",
+		env,
 		timeout: scaled(10_000),
 	});
 	expect(res.status).toBe(0);
@@ -401,6 +402,61 @@ describe("writes to protected paths", () => {
 			const psInBase = (command) => reasonOf("PowerShell", { command }, base);
 			expect(
 				notAsking(["Remove-Item -Recurse holder"], psInBase, PROTECTED),
+			).toEqual([]);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("protected paths in other spellings", () => {
+	// A made-up home folder, so no real file is ever looked at.
+	const home = `${base}/home`;
+	mkdirSync(`${home}/.claude`, { recursive: true });
+	const env = { ...process.env, HOME: home, USERPROFILE: home };
+	const inHome = (tool) => (command) => reasonOf(tool, { command }, repo, env);
+	// A link that leads into a folder of Claude Code configuration.
+	symlinkSync(`${holder}/.claude`, `${base}/link`, "junction");
+	const ASKS = "[odin-hook] ";
+
+	it(
+		"asks when a home spelling, a link or a short name reaches a protected path",
+		() => {
+			const user = home.split("/").pop();
+			expect(
+				notAsking(
+					[
+						"rm $HOME/.gitconfig",
+						"rm ${HOME}/.gitconfig",
+						`rm ~${user}/.gitconfig`,
+						`cp x ~${user}/.gitconfig`,
+						"rm -rf $HOME",
+						"rm $X/.gitconfig",
+						"rm $X/.mcp.json",
+						`cp x ${base}/link/settings.json`,
+					],
+					inHome("Bash"),
+					ASKS,
+				),
+			).toEqual([]);
+			expect(
+				notAsking(
+					[
+						"Remove-Item $env:USERPROFILE\\.gitconfig",
+						"Remove-Item -Recurse $HOME",
+					],
+					inHome("PowerShell"),
+					ASKS,
+				),
+			).toEqual([]);
+			const inHooked = (command) => reasonOf("Bash", { command }, hooked, env);
+			expect(
+				notAsking(["cp pre-commit tools/HOOKS~1/pre-commit"], inHooked, ASKS),
+			).toEqual([]);
+			expect(
+				notSilent(
+					["rm $HOME/notes.txt", "cp x ./notes~draft.txt", "git log HEAD~1"],
+					inHome("Bash"),
+				),
 			).toEqual([]);
 		},
 		TIMEOUT,

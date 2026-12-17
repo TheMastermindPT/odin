@@ -23,7 +23,10 @@
 // protectedInsideKind judges a folder that a removal, rename or extraction
 // reaches: it asks when the folder holds a protected path.
 //
-// Importable: protectedPartsKind, protectedPlaceKind, protectedInsideKind.
+// protectedNameKind judges a path whose folder is a variable by its last part.
+//
+// Importable: protectedPartsKind, protectedPlaceKind, protectedInsideKind,
+// protectedNameKind.
 
 import { lstatSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -152,6 +155,14 @@ export function protectedPlaceKind(path) {
 	if (configs.some((file) => isInside(path, file))) return GIT_CONFIG;
 	const hooks = repositoryHooksPath(path);
 	return hooks !== null && isInside(path, hooks) ? GIT_HOOKS : null;
+}
+
+/** What a path whose folder is unknown (a variable left unexpanded) is by its
+    last part alone (`$X/.gitconfig`), or null. */
+export function protectedNameKind(path) {
+	const last = namesOf(path).at(-1) ?? "";
+	if (last === ".gitconfig") return GIT_CONFIG;
+	return protectedPartsKind(path);
 }
 
 // The names whose presence in a folder makes removing, renaming or extracting
