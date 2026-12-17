@@ -15,10 +15,9 @@
 //
 // Importable: openStep, alteredState, testKey, presence, resolveId, textOf, pathAfter.
 
-import { git, repoViews } from "./repo-view.mjs";
+import { git, locateIn, repoViews } from "./repo-view.mjs";
 import { once } from "./slice-order.mjs";
 import { isTest } from "./source-vocab.mjs";
-import { locateTest } from "./test-ranges.mjs";
 import { hasTitle, isPython, pythonNodeIds } from "./test-titles.mjs";
 
 /** The output of one git call at `root`; throws when git fails. */
@@ -137,15 +136,11 @@ const untitledState = (step, { file, test }, change, before) => {
 /** The state of a titled test in a file the range changed. */
 const titledState = (step, tracked, change) => {
 	const { file, test } = tracked;
-	const before = locateTest(step.base.sourceOf(file) ?? "", test, file);
+	const before = locateIn(step.base, file, test);
 	if (before.ok && !before.found)
 		return untitledState(step, tracked, change, before);
 	if (isGone(change)) return { state: "lost" };
-	const after = locateTest(
-		step.candidate.sourceOf(change.path) ?? "",
-		test,
-		change.path,
-	);
+	const after = locateIn(step.candidate, change.path, test);
 	if (before.ok && after.ok)
 		return comparedState(step, tracked, change, [before, after]);
 	return { ...touchedAt(change), unscanned: before.ok ? "candidate" : "base" };
@@ -191,7 +186,7 @@ export const openStep = ({ root, base, candidate, views }) => {
 export const presence = (view, { file, test }) => {
 	const source = view.sourceOf(file);
 	if (source === null) return view.tree.has(file) ? "unreadable" : "absent";
-	const at = locateTest(source, test, file);
+	const at = locateIn(view, file, test);
 	if (at.ok && at.found) return "found";
 	if (!isQuoted(source, test, file)) return "absent";
 	return at.ok ? "titled" : "unreadable";
@@ -202,7 +197,7 @@ export const presence = (view, { file, test }) => {
 export const textOf = (view, { file, test }) => {
 	const source = view.sourceOf(file) ?? "";
 	if (test === undefined) return source;
-	const at = locateTest(source, test, file);
+	const at = locateIn(view, file, test);
 	return at.ok && at.found ? at.text : source;
 };
 

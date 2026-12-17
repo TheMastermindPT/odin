@@ -49,6 +49,7 @@ const DEFAULTS = {
 	reprove: { shadow: null },
 	guidance: { mode: "inline", stale_after: 20, root_stale_after: 5 },
 	architecture: { postgres_stats_env: null },
+	facts: { shadow: false },
 	ratchets: [],
 	maturity: "standard",
 };
@@ -781,6 +782,38 @@ describe("parseOdinConfig architecture", () => {
 		expect(errorOf(json({ version: 1, architectur: {} }))).toBe(
 			'.odin/config.json: unknown key "architectur"; did you mean "architecture"?',
 		);
+	});
+});
+
+// `facts.shadow` runs the Python facts adapter beside the scanner (facts/shadow.mjs):
+// off when left out, so the run and its output stay as they were.
+describe("parseOdinConfig facts", () => {
+	const FACTS_EXAMPLE = ' — example: {"shadow":true}';
+	const withFacts = (facts) => json({ version: 1, facts });
+
+	it("shadow is false when left out or null, and read when given", () => {
+		expect(parseOdinConfig(json({ version: 1 })).facts).toEqual({
+			shadow: false,
+		});
+		expect(parseOdinConfig(withFacts(null)).facts).toEqual({ shadow: false });
+		expect(parseOdinConfig(withFacts({})).facts).toEqual({ shadow: false });
+		expect(parseOdinConfig(withFacts({ shadow: true })).facts).toEqual({
+			shadow: true,
+		});
+	});
+
+	it.each([
+		[withFacts([]), `facts must be an object${FACTS_EXAMPLE}`],
+		[
+			withFacts({ shadw: true }),
+			`facts: unknown key "shadw"; did you mean "shadow"?${FACTS_EXAMPLE}`,
+		],
+		...["yes", 1, null].map((value) => [
+			withFacts({ shadow: value }),
+			`facts.shadow must be true or false, got ${JSON.stringify(value)}${FACTS_EXAMPLE}`,
+		]),
+	])("%s is an error with the fixed example", (text, problem) => {
+		expect(errorOf(text)).toBe(`.odin/config.json: ${problem}`);
 	});
 });
 

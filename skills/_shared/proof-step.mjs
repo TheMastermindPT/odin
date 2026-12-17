@@ -31,9 +31,8 @@ import {
 	testKey,
 } from "./proof-state.mjs";
 import { lastName, renameHistory } from "./rename-history.mjs";
-import { resolveTestPath } from "./repo-view.mjs";
+import { locateIn, resolveTestPath } from "./repo-view.mjs";
 import { isTest } from "./source-vocab.mjs";
-import { locateTest } from "./test-ranges.mjs";
 import { isPython, pythonNodeIds } from "./test-titles.mjs";
 
 // ---- which test of the base a line names ----
@@ -104,7 +103,7 @@ export const liveTest = (view, path, title) => {
 		return {
 			why: `"${title}" names ${hit.many.length} tests in ${path}: ${hit.many.join(", ")}`,
 		};
-	const at = locateTest(source, hit?.id ?? title, path);
+	const at = locateIn(view, path, hit?.id ?? title);
 	if (!at.ok) return { why: `${path} cannot be scanned` };
 	if (at.commented)
 		return { why: `"${title}" is only in a comment in ${path}` };

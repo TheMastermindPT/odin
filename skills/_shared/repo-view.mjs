@@ -1,9 +1,14 @@
 // repo-view.mjs: a commit's files as the slice preflight reads them: its tree, the text of
 // any file in it, and where a path written in a contract lives there.
 //
-// Importable: git, pathList, repoViews, resolveTestPath.
+// Each view keeps `located`, the tests locateIn placed in it (`{ path, title }` by
+// `[path, title]`): the slice preflight hands them to the Python facts shadow
+// (facts/shadow.mjs).
+//
+// Importable: git, pathList, repoViews, resolveTestPath, locateIn.
 
 import { spawnSync } from "node:child_process";
+import { locateTest } from "./test-ranges.mjs";
 
 /** One git call at `root`, its result as spawnSync gives it. */
 export const git = (root, args) =>
@@ -57,10 +62,18 @@ export const resolveTestPath = (repo, written) => {
 	return { path, also: matches.filter((f) => f !== path).sort() };
 };
 
+/** locateTest on the text of `path` in `view` (none read as empty), noted in the view's
+    `located` when it keeps one. */
+export const locateIn = (view, path, title) => {
+	view.located?.set(JSON.stringify([path, title]), { path, title });
+	return locateTest(view.sourceOf(path) ?? "", title, path);
+};
+
 /** The file tree at `commit` (root-relative) and a reader of its files. */
 const treeAt = (root, commit) => {
 	const files = new Map();
 	return {
+		located: new Map(),
 		tree: new Set(
 			pathList(root, [
 				"ls-tree",

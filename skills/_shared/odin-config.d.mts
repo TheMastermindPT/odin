@@ -35,6 +35,7 @@ export type OdinConfig = {
 	readonly reprove: { readonly shadow: "two-sided" | null };
 	readonly guidance: GuidanceConfig;
 	readonly architecture: ArchitectureConfig;
+	readonly facts: FactsConfig;
 	readonly ratchets: readonly RatchetEntry[];
 	readonly maturity: Maturity;
 };
@@ -74,6 +75,10 @@ export type ArchitectureConfig = {
 	    connection URL; null when not configured. */
 	readonly postgres_stats_env: string | null;
 };
+
+/** `.odin/config.json` "facts": `shadow` runs the Python facts adapter beside the test
+    scanner; false when left out. */
+export type FactsConfig = { readonly shadow: boolean };
 
 export type GuidanceMode = "inline" | "shadow";
 
@@ -116,6 +121,7 @@ export declare const REPROVE_SHADOWS: readonly string[];
 export declare const CROSS_KEYS: readonly (keyof CrossConfig)[];
 export declare const GUIDANCE_KEYS: readonly (keyof GuidanceConfig)[];
 export declare const ARCHITECTURE_KEYS: readonly (keyof ArchitectureConfig)[];
+export declare const FACTS_KEYS: readonly (keyof FactsConfig)[];
 /** One `ratchets` pattern entry. */
 export declare const RATCHET_KEYS: readonly (keyof PatternRatchetEntry)[];
 /** One `ratchets` rule entry. */
