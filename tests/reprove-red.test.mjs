@@ -330,7 +330,7 @@ if (got !== 5) throw new Error(\`got \${got} readme \${readme}\`);
 	);
 
 	it(
-		"links dependency folders, keeps them after cleanup, and warns on manifest changes",
+		"links dependency folders, keeps them after cleanup, refuses a link at changed manifests and warns without one",
 		() => {
 			const repo = newRepo();
 			put(repo, "run.mjs", RUNNER);
@@ -382,7 +382,9 @@ if (answer !== 41) throw new Error(\`got \${answer}\`);
 			put(repo, "package.json", '{"name":"t","version":"2.0.0"}\n');
 			put(repo, "tests/dep2.test.mjs", "export {};\n");
 			const manifest = commitAll(repo, "manifest change");
-			const warned = runHelper(
+			// odin#67: a linked folder installed from other manifests than the base's is
+			// unsafe, so the call is broken; without --link the diagnostic stays.
+			const refused = runHelper(
 				[
 					"--commit",
 					manifest,
@@ -393,6 +395,14 @@ if (answer !== 41) throw new Error(\`got \${answer}\`);
 					"run.mjs",
 					"{tests}",
 				],
+				repo,
+			);
+			expect(refused.status).toBe(2);
+			expect(refused.stderr).toMatch(
+				/^reprove-red: broken: dependencies changed: package\.json; --link node_modules is unsafe at this base/,
+			);
+			const warned = runHelper(
+				["--commit", manifest, "--", NODE, "run.mjs", "{tests}"],
 				repo,
 			);
 			const diagnostic = warned.lines.indexOf(

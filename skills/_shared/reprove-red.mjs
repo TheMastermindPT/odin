@@ -29,6 +29,9 @@
 // `diagnostic: other runner, not run: <path>` line.
 // --in runs the command from that folder (from the repository's top folder: a package in
 // a subfolder) instead of the caller's folder; `--link` paths are from the run folder.
+// A link is never changed by the run (odin#67, reprove-links.mjs): a call whose scratch
+// copy holds other dependency manifests in a linked folder's package than the working
+// tree is broken before anything is built, and so is a run that changed a linked folder.
 // A `--test` path is from the run folder, or from the top folder when it starts with the
 // run folder (as Test Contracts write it); outside a Python run a call that names tests
 // gives `{tests}` only the named tests' files (issue draft 20261124-123428-d6faf9de).
@@ -187,6 +190,11 @@ import {
 } from "./reprove-args.mjs";
 import { bucketOf, parseJunit, pytestFaultReason } from "./reprove-junit.mjs";
 import { otherRunners, runLanguage } from "./reprove-language.mjs";
+import {
+	changedLinkError,
+	linkSnapshot,
+	unsafeLinkError,
+} from "./reprove-links.mjs";
 import { pinVerdict } from "./reprove-pin.mjs";
 import { noRuns, repeated, repeatLines } from "./reprove-repeat.mjs";
 import {
@@ -1063,7 +1071,7 @@ const rerun = ({ top, place, build, links, python, run }) => {
 					)
 				: callerEnv,
 		);
-		const code = runCommand(run, runDir, env);
+		const code = guardedRun(links, () => runCommand(run, runDir, env));
 		const judged = guard
 			? importJudgement({
 					recordsDir: join(guard, "records"),
@@ -1079,6 +1087,45 @@ const rerun = ({ top, place, build, links, python, run }) => {
 		} finally {
 			if (guard) rmSync(guard, { recursive: true, force: true });
 		}
+	}
+};
+
+/** Runs `command`, then checks that it left every linked folder as it was (odin#67):
+    a change is broken, even when the command itself threw. */
+const guardedRun = (links, command) => {
+	const before = links.map(({ target }) => linkSnapshot(target));
+	const refuseChanged = () => {
+		const changed = changedLinkError(links, before);
+		if (changed) throw new Error(changed);
+	};
+	let code;
+	try {
+		code = command();
+	} catch (error) {
+		refuseChanged();
+		throw error;
+	}
+	refuseChanged();
+	return code;
+};
+
+/** A link is unsafe when the scratch copy holds other dependency manifests in its
+    package than the working tree it was installed from (odin#67): the base's, and with
+    `--shadow` the commit's too. Broken before anything is built. */
+const refuseUnsafeLinks = ({ top, links, base, commit, plan, shadow }) => {
+	if (links.length === 0) return;
+	const sides = [
+		[
+			{ parent: base, commit, paths: plan.paths, removed: plan.removed },
+			"this base",
+		],
+		...(shadow === undefined
+			? []
+			: [[{ parent: commit, commit, paths: [], removed: [] }, "the commit"]]),
+	];
+	for (const [build, at] of sides) {
+		const unsafe = unsafeLinkError(top, links, build, at);
+		if (unsafe) throw new Error(unsafe);
 	}
 };
 
@@ -1381,6 +1428,7 @@ export const runReproveRed = ({ args, cwd }) => {
 				: {}),
 		};
 	}
+	refuseUnsafeLinks(prepared);
 	const runOnce = result.shadow
 		? shadowedRun(call, prepared, result.shadow)
 		: (tag) => execute(call, prepared, tag);
