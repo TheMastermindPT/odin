@@ -130,7 +130,7 @@ const jsDeclaration = (lines: readonly string[], name: string) => {
 
 /** The declaration text of `name` in a module's `text`, its whitespace folded, or null
     when no line declares it (a re-export, a name bound some other way). */
-export const declarationOf = (
+const declarationOf = (
 	text: string,
 	name: string,
 	python: boolean,
@@ -144,7 +144,7 @@ export const declarationOf = (
 
 /** What changed in the exports of a module read as `before` and `after` (undefined
     where it is not), or null when nothing a caller relies on changed. */
-export const exportChange = (
+const exportChange = (
 	path: RepoPath,
 	before: string | undefined,
 	after: string | undefined,
