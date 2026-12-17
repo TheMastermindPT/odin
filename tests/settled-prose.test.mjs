@@ -37,7 +37,7 @@ describe("W3 F4 settled prose, verbatim", () => {
 
 	it("README.md: the local state and hooks bullets name the shadow guidance seen-marks", () => {
 		once("README.md", [
-			"  - `<git-common-dir>/odin/` (local cycle timing shards under `cycles/`, prompt byte counts without prompt text, opt-in shadow guidance seen-marks under `guidance-seen/` pruned after 7 days, and pending `/odin:issue` drafts; never committed).",
+			"  - `<git-common-dir>/odin/` (local cycle timing shards under `cycles/`, prompt byte counts without prompt text, opt-in shadow guidance seen-marks under `guidance-seen/` pruned after 7 days, pending `/odin:issue` drafts, and the opt-in Python facts shadow log `facts-shadow.jsonl`; never committed).",
 			"opt-in shadow guidance seen-mark reset after compaction, and pending `/odin:issue` drafts.",
 			"  - `PreToolUse`: read-only rules for Odin's reviewer subagents, denial of secret-file reads, explicit confirmation before outward actions",
 			"computed `odin` subcommands, and `xargs odin`, plus, only in a repository with an `.odin/` folder or a worktree of one, branch creation and commits on a branch you have not approved), and local cycle timing.",

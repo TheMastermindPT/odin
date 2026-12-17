@@ -22,6 +22,12 @@ as if `--shadow two-sided` were given; its `shadow:` lines end `(from config)`.
 An explicit `--shadow` flag wins over it, a refactor pin is never shadowed, and
 any other value is a bad entry. How to read the shadow lines is in
 `candidate-workflow.md`, **The odin Command**.
+`"facts": {"shadow": true}` (off when left out) runs a second test locator
+for Python beside the scanner in the slice preflight. It asks the project's own
+`.venv` Python where each located test sits and whether it is skipped, and logs
+every disagreement, every unsure or broken answer and one summary line to
+`<git-common-dir>/odin/facts-shadow.jsonl`. The scanner still decides, and the
+preflight's output does not change.
 
 ## Diagnostics, Status, And Decisions
 
