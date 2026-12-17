@@ -74,6 +74,7 @@ import {
 	refactorPinOutcome,
 	rerunPinLines,
 } from "./refactor-pins.mjs";
+import { lastName, renameHistory } from "./rename-history.mjs";
 import {
 	git,
 	holdsIn,
@@ -86,7 +87,7 @@ import {
 import { languageOfPath } from "./reprove-language.mjs";
 import { runnerTail } from "./runners.mjs";
 import { shellLine } from "./shell-word.mjs";
-import { earlierSlices, sliceNames } from "./slice-order.mjs";
+import { earlierSlices, once, sliceNames } from "./slice-order.mjs";
 import { isTest } from "./source-vocab.mjs";
 import { spikeMarkerFindings } from "./spike-markers.mjs";
 import { parseTestContract } from "./test-contract.mjs";
@@ -490,6 +491,14 @@ const loadBehaviors = (options, cwd) => {
 	};
 };
 
+/** Where a contract path missing in a view was renamed to by the history of `base`
+    (rename-history.mjs lastName), or null; the history is read once, when first asked. */
+const renamedIn = (root, base) => {
+	const history = once(() => renameHistory(root, base));
+	return (view, written) =>
+		history().error ? null : lastName(history(), view.tree, written);
+};
+
 /** findings, else partial when anything stays to be checked by hand (an unreadable Test
     line, an acknowledged touch of an earlier proof, an own test a later slice settled), else
     clean. */
@@ -540,8 +549,13 @@ const checks = (options, cwd, { root, candidate, base, config, views }) => {
 	const artifact = resolve(cwd, options.artifact);
 	const order = earlierSlices({ artifact, slice: options.slice, root, base });
 	// Every Python test file this run asks about goes in the facts' first call: the
-	// changed ones (repoViews) and the ones its own and the earlier slices' files name.
-	queueTests(views, testFilesNamed([artifact, ...order.owners]));
+	// changed ones (repoViews) and the ones its own and the earlier slices' files name,
+	// followed to where a later commit renamed them (earlier-proofs.mjs follows them too).
+	queueTests(
+		views,
+		testFilesNamed([artifact, ...order.owners]),
+		renamedIn(root, base),
+	);
 	const call = {
 		...options,
 		artifact,

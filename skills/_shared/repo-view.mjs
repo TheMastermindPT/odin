@@ -193,13 +193,18 @@ const pythonFiles = (views, paths) =>
 	});
 
 /** Queue for the facts' next call the Python test files the contract paths `written`
-    resolve to (resolveTestPath) on each side of `views`: the files a run will ask
-    about beyond the ones its slice changed. */
-export const queueTests = (views, written) =>
+    resolve to (resolveTestPath) on each side of `views`, or, for one missing on a side,
+    the path `renamed(view, written)` gives (where a later commit renamed it, or null):
+    the files a run will ask about beyond the ones its slice changed. */
+export const queueTests = (views, written, renamed = () => null) =>
 	views.base.facts.queue(() => {
 		const sides = [views.base, views.candidate];
+		const pathIn = (view, w) => {
+			const where = resolveTestPath(view, w);
+			return where.missing ? renamed(view, w) : where.path;
+		};
 		const paths = sides.flatMap((view) =>
-			written.map((w) => resolveTestPath(view, w).path).filter(Boolean),
+			written.map((w) => pathIn(view, w)).filter(Boolean),
 		);
 		return pythonFiles(sides, [...new Set(paths)]);
 	});

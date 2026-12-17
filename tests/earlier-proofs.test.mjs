@@ -199,6 +199,7 @@ const feature = ({
 	approve = ["01-s1.md", "02-s2.md"],
 	current = "03-s3.md",
 	extraBase = {},
+	beforeBase,
 } = {}) => {
 	const repo = tempDir();
 	const git = (...args) => gitIn(repo, ...args);
@@ -211,6 +212,10 @@ const feature = ({
 		put(repo, path, text);
 	git("add", "-A");
 	git("commit", "-q", "-m", "earlier slices");
+	if (beforeBase) {
+		beforeBase(git);
+		git("commit", "-q", "-m", "a later slice");
+	}
 	const base = git("rev-parse", "HEAD");
 	put(repo, "tests/s3.test.mjs", 'it("B1: s3 thing", () => {});\n');
 	mutate(repo);
@@ -263,6 +268,32 @@ describe("B6: one interpreter call for every Python file the preflight asks abou
 			expect(scanner.calls[0]).toEqual(expect.arrayContaining([OWN_PY, S2_PY]));
 			// A test file no slice names and the slice did not change is never sent.
 			expect(scanner.calls[0]).not.toContain(UNRELATED);
+		} finally {
+			scanner.remove();
+		}
+	});
+
+	it("an earlier test file a later slice renamed, unedited, is in that one call too", () => {
+		const S3_PY = sliceFile(
+			"S3",
+			"S3 adds its Python suite.",
+			"- **Behavior B1**: s3 does its thing.\n  - Test: `test_b1_s3` in `tests/test_s3.py`\n  - Expected red: none — pin\n",
+		);
+		const OWN_PY = "def test_b1_s3():\n    assert True\n";
+		const f = feature({
+			beforeBase: (git) =>
+				git("mv", "tests/test_s2.py", "tests/test_s2_moved.py"),
+			mutate: (r) => put(r, "tests/test_s3.py", OWN_PY),
+			slices: { ...THREE_SLICES, "03-s3.md": S3_PY },
+		});
+		const scanner = scannerFacts(f.repo);
+		try {
+			const r = f.preflight({ facts: scanner.facts });
+			expect(r.diagnostics).toContain(
+				"earlier proof followed rename: tests/test_s2.py → tests/test_s2_moved.py",
+			);
+			expect(scanner.calls).toHaveLength(1);
+			expect(scanner.calls[0]).toEqual(expect.arrayContaining([OWN_PY, S2_PY]));
 		} finally {
 			scanner.remove();
 		}
