@@ -35,6 +35,7 @@ import {
 	holdsIn,
 	idsIn,
 	locateIn,
+	repoViews,
 	titlesIn,
 } from "../skills/_shared/repo-view.mjs";
 import { locateTest } from "../skills/_shared/test-ranges.mjs";
@@ -335,6 +336,33 @@ describe("B6: one interpreter call per venv per run", () => {
 		);
 		expect(calls).toHaveLength(1);
 		expect(calls[0].args.slice(0, 3)).toEqual(["-I", "-S", "-B"]);
+	});
+});
+
+describe("B6: every Python test file of both sides goes in the first call", () => {
+	it("read in one batch per side, each text exactly as git holds it", () => {
+		const dir = repo();
+		const texts = {
+			"tests/test_a.py": "def test_a():\r\n    assert 'é' != '日本'\r\n",
+			"tests/sub dir/test_b.py": "def test_b():\n    pass\n",
+			"tests/test_c.py": "def test_c():\n    pass\n",
+		};
+		for (const [path, text] of Object.entries(texts)) put(dir, path, text);
+		git(dir, "add", "-A");
+		git(dir, "commit", "-q", "-m", "base");
+		const base = git(dir, "rev-parse", "HEAD");
+		put(dir, "tests/test_c.py", "def test_c():\n    assert 2\n");
+		git(dir, "commit", "-qam", "slice");
+		const candidate = git(dir, "rev-parse", "HEAD");
+		const { spawn, calls } = fakeSpawn(() => okFile([]));
+		const views = repoViews(dir, base, candidate, fakeSession(dir, spawn));
+		locateIn(views.candidate, "tests/test_c.py", "test_c");
+		expect(calls).toHaveLength(1);
+		for (const [path, text] of Object.entries(texts))
+			expect(views.base.sourceOf(path)).toBe(text);
+		expect(views.candidate.sourceOf("tests/test_c.py")).toBe(
+			"def test_c():\n    assert 2\n",
+		);
 	});
 });
 

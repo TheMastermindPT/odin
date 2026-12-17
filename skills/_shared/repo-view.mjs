@@ -9,8 +9,8 @@
 // (facts/python-session.mjs): for a `.py` file, where a test is (locateIn), whether the
 // file holds it (holdsIn), the ids a title names (idsIn) and the tests named after a
 // behavior (titlesIn) are the ast facts' answers, the text scanner only a marked fallback
-// (facts/python-tests.mjs). The slice's changed test files of both sides are queued for
-// the session's first call.
+// (facts/python-tests.mjs). Every Python test file of both sides is queued (read in one
+// git call per side) for the session's next call, so one call holds them all.
 //
 // Importable: git, pathList, repoViews, resolveTestPath, locateIn, holdsIn, idsIn,
 // titlesIn.
@@ -125,10 +125,45 @@ export const titlesIn = (view, path, id) => {
 		: titlesStartingWith(source, id, path);
 };
 
-/** The file tree at `commit` (root-relative) and a reader of its files. */
+/** The texts of the root-relative `paths` at `commit`, read by one `git cat-file
+    --batch`: a Map(path -> text), a path that is no blob left out (a name holding a line
+    break cannot be asked this way, and is left out too). */
+const filesAt = (root, commit, paths) => {
+	const asked = paths.filter((path) => !/[\r\n]/.test(path));
+	const texts = new Map();
+	if (asked.length === 0) return texts;
+	const res = spawnSync("git", ["cat-file", "--batch"], {
+		cwd: root,
+		input: asked.map((path) => `${commit}:${path}\n`).join(""),
+		maxBuffer: 256 * 1024 * 1024,
+	});
+	if (res.status !== 0) return texts;
+	const out = res.stdout;
+	let at = 0;
+	for (const path of asked) {
+		const end = out.indexOf(10, at);
+		if (end < 0) break;
+		const [, type, size] = out.subarray(at, end).toString("utf-8").split(" ");
+		at = end + 1;
+		if (size === undefined) continue;
+		const bytes = Number(size);
+		if (type === "blob")
+			texts.set(path, out.subarray(at, at + bytes).toString("utf-8"));
+		at += bytes + 1;
+	}
+	return texts;
+};
+
+/** The file tree at `commit` (root-relative), a reader of its files and `prime(paths)`,
+    which reads every one of `paths` not read yet in one git call. */
 const treeAt = (root, commit) => {
 	const files = new Map();
 	return {
+		prime: (paths) => {
+			const unread = paths.filter((path) => !files.has(path));
+			for (const [path, text] of filesAt(root, commit, unread))
+				files.set(path, text);
+		},
 		located: new Map(),
 		tree: new Set(
 			pathList(root, [
@@ -147,15 +182,15 @@ const treeAt = (root, commit) => {
 	};
 };
 
-/** The changed Python test files of `views`, each side's text that holds it. */
-const changedTests = (changed, views) =>
-	[...changed]
-		.filter((path) => isPython(path) && isTest(path))
-		.flatMap((path) =>
-			views
-				.filter((view) => view.tree.has(path))
-				.map((view) => ({ path, source: view.sourceOf(path) ?? "" })),
-		);
+/** Every Python test file of `views`, with each side's text: what a run may ask the
+    facts about (its own tests, the earlier slices' and the pins'), so the first
+    interpreter call holds them all. A file the same on both sides is parsed once. */
+const pythonTests = (views) =>
+	views.flatMap((view) => {
+		const paths = [...view.tree].filter((p) => isPython(p) && isTest(p));
+		view.prime(paths);
+		return paths.map((path) => ({ path, source: view.sourceOf(path) ?? "" }));
+	});
 
 /** The candidate's and the base's trees, each with the files the slice changed,
     root-relative: `{ candidate, base }`, each `{ tree, changed, sourceOf, facts }`.
@@ -180,6 +215,6 @@ export const repoViews = (
 		candidate: { ...treeAt(root, candidate), changed, facts },
 		base: { ...treeAt(root, base), changed, facts },
 	};
-	facts.queue(() => changedTests(changed, [views.base, views.candidate]));
+	facts.queue(() => pythonTests([views.base, views.candidate]));
 	return views;
 };

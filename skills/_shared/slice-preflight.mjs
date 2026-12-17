@@ -518,11 +518,13 @@ const withFactsNotes = (result, facts) => {
 const preflight = (options, cwd) => {
 	const repo = resolveRepo(cwd, options);
 	const config = loadOdinConfig(repo.root);
-	const facts = pythonFacts({
-		root: repo.root,
-		venvRoot: options.runnerRoot ?? repo.root,
-		configured: config.facts.python,
-	});
+	const facts =
+		options.facts ??
+		pythonFacts({
+			root: repo.root,
+			venvRoot: options.runnerRoot ?? repo.root,
+			configured: config.facts.python,
+		});
 	const views = repoViews(repo.root, repo.base, repo.candidate, facts);
 	const result = checks(options, cwd, { ...repo, config, views });
 	if (config.facts.shadow)
@@ -606,7 +608,9 @@ const checks = (options, cwd, { root, candidate, base, config, views }) => {
     `ownSettled` counts the behaviors whose own tests a later slice renamed or retired.
     `artifact` and `evidence` paths resolve from `cwd` and are named as given. The
     optional absolute `runnerRoot` is where the re-proof lines' runners are looked
-    up (default: the repository root of `cwd`). Throws on a broken call (a missing
+    up (default: the repository root of `cwd`). The optional `facts` is the Python facts
+    session to read Python tests with (facts/python-session.mjs; default: a new one over
+    the repository, its venvs looked up where the runners are). Throws on a broken call (a missing
     option, no repository, an unknown revision, a contract that cannot be read); it
     never returns a result for one. */
 export const runPreflight = ({ evidence = [], ...options }) => {

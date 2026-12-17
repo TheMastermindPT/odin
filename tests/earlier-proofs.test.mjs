@@ -26,6 +26,7 @@ import { rerunCommand } from "../skills/_shared/earlier-proofs.mjs";
 import { realPath } from "../skills/_shared/real-path.mjs";
 import { runPreflight } from "../skills/_shared/slice-preflight.mjs";
 import { validate } from "./helpers/json-schema.ts";
+import { scannerFacts } from "./helpers/scanner-facts.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -225,7 +226,7 @@ const feature = ({
 			throw new Error(`fixture: ${name} not approved: ${r.errors}`);
 	}
 	const path = join(repo, FEATURE, current);
-	const preflight = ({ slice, evidence } = {}) =>
+	const preflight = ({ slice, evidence, facts } = {}) =>
 		runPreflight({
 			artifact: path,
 			slice: slice ?? /^\d+-(.*)\.md$/.exec(current)[1].toUpperCase(),
@@ -233,9 +234,34 @@ const feature = ({
 			candidate,
 			evidence,
 			cwd: repo,
+			facts,
 		});
 	return { repo, base, candidate, path, preflight };
 };
+
+describe("B6: one interpreter call for every Python file the preflight asks about", () => {
+	it("the slice's own changed test and an earlier slice's unchanged one share one call", () => {
+		const S3_PY = sliceFile(
+			"S3",
+			"S3 adds its Python suite.",
+			"- **Behavior B1**: s3 does its thing.\n  - Test: `test_b1_s3` in `tests/test_s3.py`\n  - Expected red: none — pin\n",
+		);
+		const OWN_PY = "def test_b1_s3():\n    assert True\n";
+		const f = feature({
+			mutate: (r) => put(r, "tests/test_s3.py", OWN_PY),
+			slices: { ...THREE_SLICES, "03-s3.md": S3_PY },
+		});
+		const scanner = scannerFacts(f.repo);
+		try {
+			const r = f.preflight({ facts: scanner.facts });
+			expect(r.findings).toEqual([]);
+			expect(scanner.calls).toHaveLength(1);
+			expect(scanner.calls[0]).toEqual(expect.arrayContaining([OWN_PY, S2_PY]));
+		} finally {
+			scanner.remove();
+		}
+	});
+});
 
 // A4: a Slice 0 pin-first prep refactor whose characterization test is a refactor pin,
 // and the Slice 1 that builds on it.
