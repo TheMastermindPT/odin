@@ -1,6 +1,6 @@
 // tests/approve-outward-protections.test.mjs — the outward-action hook
 // (hooks/approve-outward-actions.mjs) asks before a command prints a stored
-// credential.
+// credential, and before a git setting outside the safe set.
 // Seam: the hook process — event JSON on stdin, decision JSON on stdout.
 //
 //   npx vitest run tests/approve-outward-protections.test.mjs
@@ -81,6 +81,50 @@ describe("commands that print a stored credential", () => {
 						"gh auth status --show-token=false",
 						"git config credential.helper",
 						'git commit -m "fix git credential fill docs"',
+					],
+					bash,
+				),
+			).toEqual([]);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("git settings on the command line", () => {
+	const SETTING = "[odin-hook] git setting:";
+	it(
+		"asks before a git setting outside the safe set; safe settings stay silent",
+		() => {
+			expect(
+				notAsking(
+					[
+						"git -c core.pager='sh -c x' log",
+						"git -c core.fsmonitor=x status",
+						"git -c core.sshCommand='sh -c id' fetch",
+						"git -c credential.helper='!cat x' fetch",
+						"git -c core.hooksPath=/tmp/h status",
+						"git -c diff.external=x diff",
+						"git -c CORE.PAGER=x log",
+						"git -c core.editor=x status",
+						"git -c user.name=x -c core.pager=x log",
+						"git -c core.fsmonitor status",
+					],
+					bash,
+					SETTING,
+				),
+			).toEqual([]);
+			expect(notAsking(["git -c core.pager=x log"], ps, SETTING)).toEqual([]);
+			expect(
+				notSilent(
+					[
+						"git -c color.ui=always log",
+						"git -c color.diff.meta=blue diff",
+						'git -c user.name="A B" -c user.email=a@b.invalid log',
+						"git -c core.quotepath=off status",
+						"git -c init.defaultBranch=main status",
+						"git -c advice.detachedHead=false status",
+						"git -c commit.gpgsign=false status",
+						"git -c alias.st=status st",
 					],
 					bash,
 				),

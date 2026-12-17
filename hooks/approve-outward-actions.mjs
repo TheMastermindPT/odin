@@ -7,6 +7,15 @@
 // by xargs/parallel, are broken input), and GitHub MCP
 // tools that are not reads. Runs for the main session and every subagent (D2).
 //
+// Secret reads: a command that prints or stores a saved credential asks
+// (`secret read:`): `git credential`, a `git credential-<helper>`, `gh auth
+// token`, `gh auth status -t/--show-token` and PowerShell Get-StoredCredential.
+// git settings: a `-c <key>=<value>` outside a small safe set (user.name,
+// user.email, color.*, advice.*, core.quotepath, init.defaultBranch,
+// commit.gpgsign; inline alias.* is expanded and judged) asks (`git setting:`),
+// since a setting such as core.pager or core.sshCommand runs a command.
+// `--config-env` and GIT_CONFIG_* variables ask for any key.
+//
 // Developer-only state (W4 fix 1): any command naming the approval marker asks
 // (`approval marker:`), then any `git config` call that can write, in any mode
 // (`git config write:`, _git-config-modes.mjs); only reads stay unasked. Then a
@@ -1551,6 +1560,22 @@ const PS_ARGUMENT_LIST =
 	/^-(args|a(r(g(u(m(e(n(t(l(i(s(t)?)?)?)?)?)?)?)?)?)?)?)$/i;
 const RUNTIME_CONFIG = "git configuration is supplied at run time";
 
+// The `-c` settings that run unasked: each only changes how output looks, the
+// author's name and email, or turns off a feature, and none names a program, a
+// path, a URL or a hook git would run or load. Inline aliases (`alias.*`) are not
+// asked for here: the hook expands them and judges what they run.
+const SAFE_GIT_SETTINGS = new Set([
+	"user.name",
+	"user.email",
+	"core.quotepath",
+	"init.defaultbranch",
+	"commit.gpgsign",
+]);
+const SAFE_GIT_SECTIONS = ["color.", "advice.", "alias."];
+const isSafeGitSetting = (key) =>
+	SAFE_GIT_SETTINGS.has(key) ||
+	SAFE_GIT_SECTIONS.some((section) => key.startsWith(section));
+
 /** A `-c` setting's `[lower-case key, value]`. */
 function configSetting(word) {
 	const [, rawKey, value] = /^([^=]*)=?(.*)$/s.exec(word.value);
@@ -1564,6 +1589,9 @@ function readGitConfigOption(valueWord) {
 	const [key] = configSetting(valueWord);
 	if (key === "include.path" || key.startsWith("includeif."))
 		return broken(RUNTIME_CONFIG);
+	// Noted, not returned: the walk goes on, so a push, the approval marker or
+	// the commit gate still gives its own, more telling reason first.
+	if (!isSafeGitSetting(key)) decision.unsafeSetting ??= key;
 	return 2;
 }
 
@@ -3439,12 +3467,21 @@ function decide(input) {
 	if (!Object.hasOwn(SHELL_MODES, toolName)) return null;
 	const mode = SHELL_MODES[toolName];
 	const command = input.tool_input?.command;
+	const reason = shellCommandReason(command, mode, input.cwd);
+	const setting = decision.unsafeSetting;
 	return (
-		shellCommandReason(command, mode, input.cwd) ??
+		reason ??
 		creationGateReason(command, mode, input.cwd) ??
-		commitGateReason(command, mode, input.cwd)
+		commitGateReason(command, mode, input.cwd) ??
+		settingReason(setting)
 	);
 }
+
+/** A `-c` setting outside the safe set asks once nothing else does. */
+const settingReason = (key) =>
+	key === undefined
+		? null
+		: `git setting: -c ${key} is outside the safe settings, and a git setting can make git run a command or load a file`;
 
 /** State shared by every analysis of one hook decision, including literal
     wrapper strings analysed in nested calls (D5 rev. 3). */
@@ -3457,6 +3494,8 @@ const newDecision = () => ({
 	configWrite: false,
 	// A git config call that can write ("write") or has a computed argument.
 	configCall: null,
+	// The first `-c` key outside the safe git settings.
+	unsafeSetting: undefined,
 	// Where the segment being analysed runs, and its writes into a git folder.
 	place: { problem: "the event has no cwd" },
 	gitWrites: newGitWrites(),
