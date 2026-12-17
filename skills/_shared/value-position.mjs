@@ -1,6 +1,10 @@
 // value-position.mjs — whether a value can start after the code read so far: the one
 // question that tells a regular expression from a division and a JSX tag from a
-// comparison. The JS/TS scan in test-ranges.mjs asks it at a `/`, jsx-scan.mjs at a `<`.
+// comparison. The JS/TS scan in test-ranges.mjs asks it at a `/`, jsx-scan.mjs at a `<`,
+// and src/surface-js.ts at a `/`: this is the one owner of the regex-or-division rule.
+// surface-js once kept its own copy. Where only that copy said regex (`a++ /`, `a! /`,
+// `x.return /`, `this.#in /`, `café /`) the `/` is a division, so nothing of it was kept;
+// tests/regex-position.test.ts holds both answers on one table.
 //
 // It reads the scan's `prev` (the last code character, or VALUE), `prevEnd` (the index
 // just past it) and `parenAt` (the `(` of the last closed parentheses).
@@ -23,6 +27,20 @@ const ATTACHED_BANG = /[\p{L}\p{N}_$)\]]!$/u;
 /** The last characters of `source` before `end`: enough for any pattern above. */
 const tailAt = (source, end) => source.slice(Math.max(0, end - 24), end);
 
+/** The index `end` moved back over the spaces and block comments just before it, so a
+    block comment between `if` and its `(` still leaves the code ending at the `if`. */
+const codeEnd = (source, end) => {
+	let at = end;
+	for (;;) {
+		while (at > 0 && /\s/.test(source[at - 1])) at -= 1;
+		const open = source.endsWith("*/", at)
+			? source.lastIndexOf("/*", at - 4)
+			: -1;
+		if (open < 0) return at;
+		at = open;
+	}
+};
+
 /** True when the code `before` ends with TypeScript's `value!`: a `!` written right after
     a value, not after a keyword (`return!a`) or a condition (`if(a)!b`). */
 const isNonNull = (before, afterCondition) => {
@@ -37,7 +55,9 @@ export const expectsValue = (scan, source) => {
 	if (scan.prev === VALUE) return false;
 	const before = tailAt(source, scan.prevEnd);
 	if (SPREAD_OR_INTERPOLATION.test(before)) return true;
-	const afterCondition = CONDITION.test(tailAt(source, scan.parenAt));
+	const afterCondition = CONDITION.test(
+		tailAt(source, codeEnd(source, scan.parenAt)),
+	);
 	if (scan.prev === ")") return afterCondition;
 	if (OPERATORS.has(scan.prev))
 		return !INCREMENT.test(before) && !isNonNull(before, afterCondition);

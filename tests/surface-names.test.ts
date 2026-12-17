@@ -191,6 +191,47 @@ describe("jsExports: regex literals (M8, N7)", () => {
 		].join("\n");
 		expect(readNames(text)).toEqual(["CLS2", "T", "kept3"]);
 	});
+
+	it("a regex after `export default` holding a backtick hides no export after it", () => {
+		const text = ["export default /`/;", "export function kept4() {}"].join(
+			"\n",
+		);
+		expect(readNames(text)).toEqual(["default", "kept4"]);
+	});
+
+	it("a regex after an `if (...)` condition holding a backtick hides no export after it", () => {
+		const text = ["if (ok) /`/.test(s);", "export function kept5() {}"].join(
+			"\n",
+		);
+		expect(readNames(text)).toEqual(["kept5"]);
+	});
+
+	it("lists both a default regex export and a later named export", () => {
+		expect(readNames("export default /re/;\nexport const x = 1;\n")).toEqual([
+			"default",
+			"x",
+		]);
+	});
+
+	it("a quote in a regex after an `if (...)` condition hides no export after it", () => {
+		const text = ['if (x) /"/.test(s);', "export const y = 1;"].join("\n");
+		expect(readNames(text)).toEqual(["y"]);
+	});
+
+	it("a backtick in a regex after a commented `if /* c */ (...)` hides no export after it", () => {
+		const text = ["if /* c */ (x) /`/.test(s);", "export const z = 1;"].join(
+			"\n",
+		);
+		expect(readNames(text)).toEqual(["z"]);
+	});
+
+	it("a division after `a++` never hides an export as a regex body", () => {
+		const text = [
+			"export const half = a++ / 2; // `",
+			"export const b = 1;",
+		].join("\n");
+		expect(readNames(text)).toEqual(["b", "half"]);
+	});
 });
 
 describe("jsExports: export forms it cannot read are guessed (M5)", () => {
