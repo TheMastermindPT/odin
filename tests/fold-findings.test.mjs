@@ -18,7 +18,7 @@ const SCRIPT = fileURLToPath(
 const HEADER =
 	"| source | plan-loc | codebase-loc | severity | dimension | finding | recommendation | resolution |\n| --- | --- | --- | --- | --- | --- | --- | --- |";
 
-const row = (source, plan, loc, finding, severity = "concern") =>
+const row = ([source, plan, loc, finding], severity = "concern") =>
 	`| ${source} | ${plan} | ${loc} | ${severity} | d | ${finding} | r | |`;
 
 const table = (...rows) =>
@@ -28,9 +28,9 @@ describe("foldTable", () => {
 	it("folds rows of two sources on the same file within 10 lines and keeps both", () => {
 		const out = foldTable(
 			table(
-				row("code", "s1", "`src/a.ts:10`", "ROW-ONE"),
-				row("coverage", "s1", "`src/a.ts:18-20`", "ROW-TWO"),
-				row("code", "s1", "`src/b.ts:3`", "ROW-THREE"),
+				row(["code", "s1", "`src/a.ts:10`", "ROW-ONE"]),
+				row(["coverage", "s1", "`src/a.ts:18-20`", "ROW-TWO"]),
+				row(["code", "s1", "`src/b.ts:3`", "ROW-THREE"]),
 			),
 		);
 		expect(out.rows).toBe(3);
@@ -51,8 +51,8 @@ describe("foldTable", () => {
 	it("keeps rows apart when their lines are more than 10 apart", () => {
 		const out = foldTable(
 			table(
-				row("code", "s1", "`src/a.ts:10`", "ROW-ONE"),
-				row("coverage", "s1", "`src/a.ts:40`", "ROW-TWO"),
+				row(["code", "s1", "`src/a.ts:10`", "ROW-ONE"]),
+				row(["coverage", "s1", "`src/a.ts:40`", "ROW-TWO"]),
 			),
 		);
 		expect(out.groups).toBe(2);
@@ -62,8 +62,8 @@ describe("foldTable", () => {
 	it("folds rows of two sources that name the same behavior id, wherever they point", () => {
 		const out = foldTable(
 			table(
-				row("verifier", "s1 B3", "`src/a.ts:10`", "ROW-ONE"),
-				row("code", "s1 B3 example 2", "`src/z.ts:90`", "ROW-TWO"),
+				row(["verifier", "s1 B3", "`src/a.ts:10`", "ROW-ONE"]),
+				row(["code", "s1 B3 example 2", "`src/z.ts:90`", "ROW-TWO"]),
 			),
 		);
 		expect(out.groups).toBe(1);
@@ -73,8 +73,8 @@ describe("foldTable", () => {
 	it("never folds two rows of one source: a reviewer does not repeat itself", () => {
 		const out = foldTable(
 			table(
-				row("code", "s1 B3", "`src/a.ts:10`", "ROW-ONE"),
-				row("code", "s1 B3", "`src/a.ts:12`", "ROW-TWO"),
+				row(["code", "s1 B3", "`src/a.ts:10`", "ROW-ONE"]),
+				row(["code", "s1 B3", "`src/a.ts:12`", "ROW-TWO"]),
 			),
 		);
 		expect(out.groups).toBe(2);
@@ -83,9 +83,9 @@ describe("foldTable", () => {
 	it("puts a folded group at its most severe row's place", () => {
 		const out = foldTable(
 			table(
-				row("code", "s1", "`src/b.ts:1`", "ROW-B", "concern"),
-				row("code", "s1", "`src/a.ts:10`", "ROW-A1", "suggestion"),
-				row("coverage", "s1", "`src/a.ts:11`", "ROW-A2", "blocker"),
+				row(["code", "s1", "`src/b.ts:1`", "ROW-B"], "concern"),
+				row(["code", "s1", "`src/a.ts:10`", "ROW-A1"], "suggestion"),
+				row(["coverage", "s1", "`src/a.ts:11`", "ROW-A2"], "blocker"),
 			),
 		);
 		const lines = out.text.split("\n").filter((l) => l.startsWith("| G"));
@@ -117,8 +117,8 @@ describe("fold-findings.mjs CLI", () => {
 		const res = run(
 			file(
 				table(
-					row("code", "s1", "`src/a.ts:10`", "ROW-ONE"),
-					row("coverage", "s1", "`src/a.ts:12`", "ROW-TWO"),
+					row(["code", "s1", "`src/a.ts:10`", "ROW-ONE"]),
+					row(["coverage", "s1", "`src/a.ts:12`", "ROW-TWO"]),
 				),
 			),
 		);
@@ -141,7 +141,7 @@ describe("fold-findings.mjs CLI", () => {
 	it("is broken when a row has the wrong number of cells", () => {
 		const res = run(
 			file(
-				`${table(row("code", "s1", "`src/a.ts:1`", "X"))}| code | short |\n`,
+				`${table(row(["code", "s1", "`src/a.ts:1`", "X"]))}| code | short |\n`,
 			),
 		);
 		expect(res.status).toBe(2);

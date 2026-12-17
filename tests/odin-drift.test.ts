@@ -171,39 +171,26 @@ describe("odin drift: when slice-verifier must run", () => {
 		TIMEOUT,
 	);
 
-	it(
-		"runs the verifier when an exported name the base had is removed",
-		() => {
+	it.each([
+		[
+			"an exported name the base had is removed",
+			"def walk(x):\n    return x\n",
+			"removed: run",
+		],
+		[
+			"the signature of a kept exported name changes",
+			"def run(x, zone):\n    return x\n",
+			"declaration changed: run",
+		],
+	])(
+		"runs the verifier when %s",
+		(_, text, detail) => {
 			const r = twoSlices();
-			const candidate = r.commit({
-				"src/step.py": "def walk(x):\n    return x\n",
-			});
-			const { env } = r.drift("02-s2.md", r.base, candidate);
-			expect(env.data.verifier).toBe("run");
-			expect(env.data.reasons).toContainEqual({
-				kind: "export-changed",
-				path: "src/step.py",
-				detail: "removed: run",
-			});
-		},
-		TIMEOUT,
-	);
-
-	it(
-		"runs the verifier when the signature of a kept exported name changes",
-		() => {
-			const r = twoSlices();
-			const candidate = r.commit({
-				"src/step.py": "def run(x, zone):\n    return x\n",
-			});
+			const candidate = r.commit({ "src/step.py": text });
 			const { env } = r.drift("02-s2.md", r.base, candidate);
 			expect(env.data.verifier).toBe("run");
 			expect(env.data.reasons).toEqual([
-				{
-					kind: "export-changed",
-					path: "src/step.py",
-					detail: "declaration changed: run",
-				},
+				{ kind: "export-changed", path: "src/step.py", detail },
 			]);
 		},
 		TIMEOUT,
