@@ -310,6 +310,11 @@ describe("without Python, and which files are swept", () => {
 			const dir = repo({
 				"tests/test_gen.py": "def test_x[T]():\n    assert 0\n",
 			});
+			put(
+				dir,
+				".odin/config.json",
+				JSON.stringify({ version: 1, facts: { python: "no/such/python" } }),
+			);
 			const { status, env } = sweepJson(dir);
 			expect(status).toBe(0);
 			expect(env.verdict).toBe("uncertain");
