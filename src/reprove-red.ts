@@ -44,7 +44,8 @@
 // an unreadable report under a red run is exit 2. The caller's folder is the canonical
 // one every odin command runs in (cli.ts), so a caller in a junction to the repository
 // runs as if inside it. Each judged run is appended to `<git-dir>/odin/verdicts.jsonl`
-// (verdict-log.ts recordRun; a usage error is not).
+// (verdict-log.ts recordRun; a usage error is not) and to the proof record
+// (proof-log.ts), its slice the slice file worked out, else the one `--commit` is.
 // With no `--commit` (before `--`), the head of the slice built on the branch is re-proved
 // against the slice's base, both worked out (call-context.ts) unless `--base` is given,
 // and told in the `context:` diagnostic. A call with `--commit` keeps the helper's own
@@ -69,6 +70,7 @@ import {
 	withGuidance,
 } from "./contract.ts";
 import { reproveNext } from "./next-step.ts";
+import { type ProofPlace, sliceIdOf } from "./proof-log.ts";
 import { recordRun } from "./verdict-log.ts";
 
 const USAGE =
@@ -354,9 +356,9 @@ export const reproveRedCommand: Command = {
 	judges: true,
 	dataSchema: DATA_SCHEMA,
 	run: (given, { cwd }): CommandResult => {
-		const { args, context } = withRevisions(given, cwd);
+		const { args, context, sliceFile } = withRevisions(given, cwd);
 		const result = recordRun(
-			{ cwd, place: placeOf(args), usage: USAGE },
+			{ cwd, place: placeOf(args, sliceFile), usage: USAGE },
 			() => {
 				const run = reproveOf(args, cwd);
 				return {
@@ -372,12 +374,16 @@ export const reproveRedCommand: Command = {
 	},
 };
 
-/** `args` with `--commit` and `--base` worked out when `--commit` is not given, and the
-    context line telling them. */
+/** `args` with `--commit` and `--base` worked out when `--commit` is not given, the
+    context line telling them, and the slice file they were worked out from. */
 const withRevisions = (
 	args: readonly string[],
 	cwd: string,
-): { readonly args: readonly string[]; readonly context?: string } => {
+): {
+	readonly args: readonly string[];
+	readonly context?: string;
+	readonly sliceFile?: string;
+} => {
 	// A flag given, even with no value, is the caller's: the helper's parser judges it.
 	const base = optionOf(args, "--base");
 	const baseFlagOnly = hasOption(args, "--base") && base === undefined;
@@ -391,9 +397,11 @@ const withRevisions = (
 		candidate,
 		...(base === undefined ? ["--base", filled.values.base ?? ""] : []),
 	];
+	const sliceFile = filled.values["slice-file"];
 	return {
 		args: [...words, ...args],
 		...(filled.context === undefined ? {} : { context: filled.context }),
+		...(sliceFile === undefined ? {} : { sliceFile }),
 	};
 };
 
@@ -430,15 +438,32 @@ const optionOf = (
 	return at === -1 ? undefined : own[at + 1];
 };
 
-/** What a re-proof call is about, for the verdict log (verdict-log.ts). */
-const placeOf = (args: readonly string[]) => {
+/** Every value of the helper's option `name` (before `--`). */
+const optionsOf = (args: readonly string[], name: string): string[] =>
+	ownArgs(args).flatMap((word, at, own) =>
+		word === name && own[at + 1] !== undefined ? [own[at + 1] ?? ""] : [],
+	);
+
+/** What a re-proof call is about, for the verdict log (verdict-log.ts) and the proof
+    record (proof-log.ts): its slice is the slice file its revisions were worked out
+    from, else the one the commit is (`by-commit`). */
+const placeOf = (args: readonly string[], sliceFile: string | undefined) => {
 	const expect = optionOf(args, "--expect");
+	const proof: ProofPlace = {
+		kind: expect === "green" ? "pin" : "red",
+		slice:
+			sliceFile === undefined
+				? "by-commit"
+				: { file: sliceFile, id: sliceIdOf(sliceFile) },
+		tests: optionsOf(args, "--test"),
+	};
 	return {
 		command: "reprove-red",
 		slice: null,
 		base: optionOf(args, "--base") ?? null,
 		candidate: optionOf(args, "--commit") ?? "",
 		expect: expect === "red" || expect === "green" ? expect : null,
+		proof,
 	} as const;
 };
 
