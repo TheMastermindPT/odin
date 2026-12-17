@@ -23,7 +23,7 @@
 // comment lines it keeps at a test's end (its `text` leaves them out too). A log that
 // cannot be written is one `facts-shadow: broken:` line on stderr.
 //
-// Importable: locatedTests, runFactsShadow.
+// Importable: locatedTests, runFactsShadow, compareFiles (odin facts-sweep).
 
 import { createHash } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
@@ -64,24 +64,30 @@ const scannerValue = (at) => {
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-/** The located Python tests, each `(path, text, title)` once, placed by the scanner. */
-const notedOnce = (asks) => {
+/** The Python files of the located tests `asks`, each `(path, text)` once with the titles
+    asked of it, in the order first met. */
+const askedFiles = (asks) => {
 	const byKey = new Map();
 	for (const { path, title, source } of asks) {
 		if (!isPython(path)) continue;
 		const blob = blobOf(source);
-		const at = locateTest(source, title, path);
-		if (at.ok)
-			byKey.set(JSON.stringify([path, blob, title]), {
-				path,
-				blob,
-				title,
-				source,
-				at,
-			});
+		const key = JSON.stringify([path, blob]);
+		if (!byKey.has(key)) byKey.set(key, { path, source, titles: new Set() });
+		byKey.get(key).titles.add(title);
 	}
-	return [...byKey.values()];
+	return [...byKey.values()].map(({ path, source, titles }) => ({
+		path,
+		source,
+		titles: () => [...titles],
+	}));
 };
+
+/** The tests of `file` its `titles` name, each placed by the scanner. */
+const placed = (file, facts) =>
+	file.titles(facts).flatMap((title) => {
+		const at = locateTest(file.source, title, file.path);
+		return at.ok ? [{ ...file, title, at }] : [];
+	});
 
 /** The log line of one compared test, or null when the two agree. */
 const compared = (note, answer, odin) => {
@@ -105,35 +111,55 @@ const count = (lines, kind) => lines.filter((l) => l.kind === kind).length;
 
 const MISSING = { status: "broken", why: "the answer left this file out" };
 
-/** The notes grouped by the venv each one's folder finds: `{ found, notes }`, in the
+/** The files grouped by the venv each one's folder finds: `{ found, files }`, in the
     order first met. */
-const byVenv = (notes, venvRoot) => {
+const byVenv = (files, venvRoot) => {
 	const groups = new Map();
-	for (const note of notes) {
-		const folder = posix.dirname(note.path).replace(/^\.$/, "");
+	for (const file of files) {
+		const folder = posix.dirname(file.path).replace(/^\.$/, "");
 		const found = findPython(venvRoot, folder);
 		const key = found.python ?? `${found.venv}:${found.why}`;
-		if (!groups.has(key)) groups.set(key, { found, notes: [] });
-		groups.get(key).notes.push(note);
+		if (!groups.has(key)) groups.set(key, { found, files: [] });
+		groups.get(key).files.push(file);
 	}
 	return [...groups.values()];
 };
 
+/** The lines of one file the adapter answered: one per test that does not agree, or one
+    broken line for a file with no test to compare that Python could not read. */
+const fileLines = (file, facts, odin) => {
+	const notes = placed(file, facts);
+	if (notes.length === 0 && facts.status !== "ok")
+		return {
+			tests: 0,
+			lines: [
+				compared({ ...file, title: null, at: { found: false } }, facts, odin),
+			],
+		};
+	const lines = notes
+		.map((n) => compared(n, pythonAnswer(facts, n.title), odin))
+		.filter(Boolean);
+	return { tests: notes.length, lines };
+};
+
 /** One venv's lines and its summary entry. */
-const askVenv = ({ found, notes }, options, odin) => {
-	const sources = new Map(notes.map((n) => [n.blob, n.source]));
+const askVenv = ({ found, files }, options, odin) => {
+	const sources = new Map(files.map((f) => [f.blob, f.source]));
 	const entry = {
 		venv: found.venv ?? null,
 		calls: 0,
+		files: files.length,
 		sources: sources.size,
 		compared: 0,
 		agreed: 0,
 	};
-	if (found.python === undefined)
+	if (found.python === undefined) {
+		const tests = files.reduce((n, f) => n + placed(f, undefined).length, 0);
 		return {
 			lines: [],
-			entry: { ...entry, status: "unavailable", why: found.why },
+			entry: { ...entry, tests, status: "unavailable", why: found.why },
 		};
+	}
 	const started = performance.now();
 	const facts = runPythonFacts({
 		python: found.python,
@@ -146,18 +172,20 @@ const askVenv = ({ found, notes }, options, odin) => {
 		calls: 1,
 		ms: Math.round(performance.now() - started),
 	};
-	if (facts.status !== "ok") return { lines: [], entry: { ...ran, ...facts } };
-	const lines = notes
-		.map((n) =>
-			compared(
-				n,
-				pythonAnswer(facts.files.get(n.blob) ?? MISSING, n.title),
-				odin,
-			),
-		)
-		.filter(Boolean);
-	const agreed = notes.length - lines.length;
-	const counts = { compared: notes.length, agreed };
+	if (facts.status !== "ok") {
+		const tests = files.reduce((n, f) => n + placed(f, undefined).length, 0);
+		const lines = options.crashLines
+			? files.flatMap((f) => fileLines(f, facts, odin).lines)
+			: [];
+		return { lines, entry: { ...ran, tests, ...facts } };
+	}
+	const answered = files.map((f) =>
+		fileLines(f, facts.files.get(f.blob) ?? MISSING, odin),
+	);
+	const lines = answered.flatMap((a) => a.lines);
+	const tests = sum(answered, "tests");
+	const agreed = tests - lines.filter((l) => l.test !== null).length;
+	const counts = { compared: tests, agreed, tests };
 	return {
 		lines,
 		entry: { ...ran, ...counts, status: "ok", python: facts.python },
@@ -171,11 +199,16 @@ const statusOf = (entries) =>
 	["broken", "unavailable"].find((s) => entries.some((e) => e.status === s)) ??
 	"ok";
 
-/** The adapter's answers for `notes`, as log lines with the summary last. */
-const shadowLines = (notes, options) => {
+/** The adapter's answers for `files` (each `{ path, source, titles(facts) }`: the tests
+    to compare in it, `facts` its adapter facts, undefined when there are none), as log
+    lines with the summary last (see the header). Options as runFactsShadow's, and
+    `crashLines`: a call that crashed also gives its files' broken lines (off in the
+    shadow, whose log keeps one summary for it). */
+export const compareFiles = (files, options) => {
 	const odin = odinVersion();
-	const asked = byVenv(notes, options.venvRoot ?? options.root).map((group) =>
-		askVenv(group, options, odin),
+	const withBlobs = files.map((f) => ({ ...f, blob: blobOf(f.source) }));
+	const asked = byVenv(withBlobs, options.venvRoot ?? options.root).map(
+		(group) => askVenv(group, options, odin),
 	);
 	const lines = asked.flatMap((a) => a.lines);
 	const entries = asked.map((a) => a.entry);
@@ -229,10 +262,10 @@ export const locatedTests = (views) =>
     `root` is the repository, `venvRoot` where `.venv`s are looked up (default `root`),
     `spawn` stands in for spawnSync in tests. Writes nothing when no Python test is asked. */
 export const runFactsShadow = (options, asks) => {
-	const notes = notedOnce(asks);
-	if (notes.length === 0) return;
+	const files = askedFiles(asks);
+	if (files.length === 0) return;
 	try {
-		const lines = shadowLines(notes, options);
+		const lines = compareFiles(files, options);
 		const path = logPath(options.root);
 		mkdirSync(dirname(path), { recursive: true });
 		appendFileSync(path, lines.map((l) => `${JSON.stringify(l)}\n`).join(""));

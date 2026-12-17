@@ -6,11 +6,12 @@
 //
 // Every call prints exactly one JSON value on stdout: the command's envelope
 // (contract.ts), or for `--schema` that command's envelope schema (exit 0, no
-// repository needed). A call that cannot run (no command, unknown command, bad
+// repository needed); only an ok result that carries readable `text` prints that
+// instead. A call that cannot run (no command, unknown command, bad
 // arguments, a command that throws) is a broken envelope with exit 2, never 0. A
 // dispatcher-level failure, before any command is known, names the command `odin`.
 //
-// Importable: runCli (pure: argv and cwd in, text and exit code out), main.
+// Importable: runCli (pure: argv and cwd in, text and exit code out), commandOutput, main.
 
 import { useRealCwd } from "../skills/_shared/real-path.mjs";
 import { acceptCommand } from "./accept.ts";
@@ -33,6 +34,7 @@ import { crossCommand } from "./cross.ts";
 import { decideCommand } from "./decide.ts";
 import { doctorCommand } from "./doctor.ts";
 import { evidenceCommand } from "./evidence.ts";
+import { factsSweepCommand } from "./facts-sweep.ts";
 import { fixPacketCommand } from "./fix-packet.ts";
 import { glossaryCommand } from "./glossary.ts";
 import { importMapCommand } from "./import-map.ts";
@@ -81,6 +83,7 @@ const COMMANDS: readonly Command[] = [
 	ratchetCommand,
 	migrationsCommand,
 	lessonsCommand,
+	factsSweepCommand,
 ];
 
 const ALIASES: { readonly [flag: string]: string } = {
@@ -110,17 +113,29 @@ const dispatchBroken = (message: string): CliOutput => {
 	return { text: json(envelope), exitCode };
 };
 
-/** The printed envelope of `command`'s `result`. */
-const outputOf = (command: Command, result: CommandResult): CliOutput => {
+/** The printed output of `result`: its readable `text` when `allowText` and the final
+    envelope is ok, else the envelope as JSON (always JSON under `--get`). */
+const outputOf = (
+	command: Command,
+	result: CommandResult,
+	allowText = false,
+): CliOutput => {
 	const { envelope, exitCode } = toEnvelope(command, result);
-	return { text: json(envelope), exitCode };
+	const text =
+		allowText && envelope.status === "ok" && result.status === "ok"
+			? result.text
+			: undefined;
+	return { text: text ?? json(envelope), exitCode };
 };
 
-/** Run `command` on `args`; anything it throws is its broken envelope. */
-const runCommand = (
+/** Run `command` on `args`; anything it throws is its broken envelope. Readable text
+    is printed only when `allowText` (no `--get`) and the final envelope is ok, so
+    whatever ends broken prints the envelope. */
+export const commandOutput = (
 	command: Command,
 	args: readonly string[],
 	context: Context,
+	allowText = true,
 ): CliOutput => {
 	let result: CommandResult;
 	try {
@@ -128,7 +143,7 @@ const runCommand = (
 	} catch (error) {
 		result = brokenResult(error, command.usage);
 	}
-	return outputOf(command, result);
+	return outputOf(command, result, allowText);
 };
 
 /** The output of a call the dispatcher answers itself, `--schema`, `--help` or `-h`
@@ -142,7 +157,7 @@ const dispatcherOutput = (
 	if (args.length !== 1 || only === undefined) return undefined;
 	if (only === "--schema")
 		return { text: json(envelopeSchema(command)), exitCode: 0 };
-	if (HELP_FLAGS.has(only)) return runCommand(HELP, [command.name], context);
+	if (HELP_FLAGS.has(only)) return commandOutput(HELP, [command.name], context);
 	return undefined;
 };
 
@@ -181,7 +196,7 @@ export const runCli = (
 	}
 	const output =
 		dispatcherOutput(command, call.args, context) ??
-		runCommand(command, call.args, context);
+		commandOutput(command, call.args, context, call.field === undefined);
 	return call.field === undefined
 		? output
 		: picked(command, output, call.field);

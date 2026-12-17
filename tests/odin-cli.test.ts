@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
-import { runCli } from "../src/cli.ts";
+import { commandOutput, runCli } from "../src/cli.ts";
 import {
 	brokenResult,
 	type Command,
@@ -101,6 +101,27 @@ describe("odin envelope", () => {
 		});
 		expect(judged.exitCode).toBe(2);
 		expect(judged.envelope.verdict).toBe("broken");
+	});
+
+	it("readable text is printed only when the final envelope is ok; one that ends broken prints the envelope", () => {
+		const texty = (verdict?: "acceptable"): Command => ({
+			...judge,
+			run: () => ({
+				status: "ok",
+				exitCode: 0,
+				...(verdict ? { verdict } : {}),
+				summary: "s",
+				data: { findings: [] },
+				text: "readable\n",
+			}),
+		});
+		expect(commandOutput(texty("acceptable"), [], context)).toEqual({
+			text: "readable\n",
+			exitCode: 0,
+		});
+		const broken = commandOutput(texty(), [], context);
+		expect(broken.exitCode).toBe(2);
+		expect(parse(broken.text)).toMatchObject({ status: "broken", data: null });
 	});
 
 	it("a judging command that returns no verdict is broken, not ok", () => {
