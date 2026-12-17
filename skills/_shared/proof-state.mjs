@@ -15,10 +15,10 @@
 //
 // Importable: openStep, alteredState, testKey, presence, resolveId, textOf, pathAfter.
 
-import { git, locateIn, repoViews } from "./repo-view.mjs";
+import { git, idsIn, locateIn, repoViews } from "./repo-view.mjs";
 import { once } from "./slice-order.mjs";
 import { isTest } from "./source-vocab.mjs";
-import { hasTitle, isPython, pythonNodeIds } from "./test-titles.mjs";
+import { hasTitle, isPython } from "./test-titles.mjs";
 
 /** The output of one git call at `root`; throws when git fails. */
 const read = (root, args) => {
@@ -162,14 +162,15 @@ export const pathAfter = (step, file) => step.changes().get(file)?.path ?? file;
 
 // ---- one range ----
 
-/** The range `base`..`candidate` opened: `base` and `candidate` its views, `changes()`
-    rawDiff's and `hunksOf(path)` the base lines it changed. */
-export const openStep = ({ root, base, candidate, views }) => {
+/** The range `base`..`candidate` opened: `base` and `candidate` its views (`views`, else
+    new ones sharing the run's Python facts session `facts`), `changes()` rawDiff's and
+    `hunksOf(path)` the base lines it changed. */
+export const openStep = ({ root, base, candidate, views, facts }) => {
 	const spans = new Map();
 	return {
 		root,
 		revision: base,
-		...(views ?? repoViews(root, base, candidate)),
+		...(views ?? repoViews(root, base, candidate, facts)),
 		changes: once(() => rawDiff(root, base, candidate)),
 		hunksOf: (path) => {
 			if (!spans.has(path)) spans.set(path, hunks(root, base, candidate, path));
@@ -181,13 +182,14 @@ export const openStep = ({ root, base, candidate, views }) => {
 // ---- how a view holds a test ----
 
 /** How `view` holds the test: `found` (a test call or definition), `titled` (its title
-    stands elsewhere), `absent`, or `unreadable` when the file cannot be read, or holds the
-    title and cannot be scanned. */
+    stands elsewhere), `absent`, or `unreadable` when the file cannot be read, is a Python
+    file Python cannot parse, or holds the title and cannot be scanned. */
 export const presence = (view, { file, test }) => {
 	const source = view.sourceOf(file);
 	if (source === null) return view.tree.has(file) ? "unreadable" : "absent";
 	const at = locateIn(view, file, test);
 	if (at.ok && at.found) return "found";
+	if (at.broken !== undefined) return "unreadable";
 	if (!isQuoted(source, test, file)) return "absent";
 	return at.ok ? "titled" : "unreadable";
 };
@@ -205,9 +207,7 @@ export const textOf = (view, { file, test }) => {
     (`unsure` when the file cannot be read), `{ many: [ids] }`, or null for none. An exact id
     wins; a bare Python function name counts only when one test has it. */
 export const resolveId = (view, file, title) => {
-	const ids = isPython(file)
-		? pythonNodeIds(view.sourceOf(file) ?? "", title)
-		: [title];
+	const ids = idsIn(view, file, title);
 	const id = ids.includes(title) ? title : ids[0];
 	if (id !== title && ids.length > 1) return { many: ids };
 	const held = presence(view, { file, test: id });

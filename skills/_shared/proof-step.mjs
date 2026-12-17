@@ -31,9 +31,9 @@ import {
 	testKey,
 } from "./proof-state.mjs";
 import { lastName, renameHistory } from "./rename-history.mjs";
-import { locateIn, resolveTestPath } from "./repo-view.mjs";
+import { idsIn, locateIn, resolveTestPath } from "./repo-view.mjs";
 import { isTest } from "./source-vocab.mjs";
-import { isPython, pythonNodeIds } from "./test-titles.mjs";
+import { isPython } from "./test-titles.mjs";
 
 // ---- which test of the base a line names ----
 
@@ -129,7 +129,7 @@ const oldIds = (step, to, file) => {
 	const bare = to.test.split("::").at(-1);
 	return [
 		to.test,
-		...pythonNodeIds(step.base.sourceOf(file) ?? "", bare).filter(
+		...idsIn(step.base, file, bare).filter(
 			(test) => presence(step.candidate, { file, test }) !== "found",
 		),
 	];

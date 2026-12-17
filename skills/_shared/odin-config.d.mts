@@ -76,9 +76,13 @@ export type ArchitectureConfig = {
 	readonly postgres_stats_env: string | null;
 };
 
-/** `.odin/config.json` "facts": `shadow` runs the Python facts adapter beside the test
-    scanner; false when left out. */
-export type FactsConfig = { readonly shadow: boolean };
+/** `.odin/config.json` "facts": `shadow` runs the text scanner beside the Python facts
+    adapter, which decides; false when left out. `python` is the adapter's interpreter, a
+    path from the repository root; looked up when left out. */
+export type FactsConfig = {
+	readonly shadow: boolean;
+	readonly python?: string;
+};
 
 export type GuidanceMode = "inline" | "shadow";
 

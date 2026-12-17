@@ -3,7 +3,8 @@
 // `test_*.py` and `*_test.py`), lists the tests in each the way the scanner places a named
 // test (test-titles.mjs pythonDefIds) together with the tests only the adapter's facts
 // hold, and compares them exactly as the shadow does (shadow.mjs compareFiles): one
-// adapter call per `.venv`, the same safety rules, the same lines. Only names pytest
+// adapter call per interpreter, found the same way (facts/python-find.mjs, the
+// `.odin/config.json` `facts.python` entry first), the same safety rules, the same lines. Only names pytest
 // collects by default count: a function `test*`, in classes `Test*` if any.
 //
 // Read-only: it reads the working tree's files and writes nothing (the shadow log is
@@ -14,6 +15,7 @@
 
 import { readFileSync } from "node:fs";
 import { join, posix, relative } from "node:path";
+import { loadOdinConfig } from "../odin-config.mjs";
 import { pathList } from "../repo-view.mjs";
 import { pythonDefIds } from "../test-titles.mjs";
 import { compareFiles } from "./shadow.mjs";
@@ -141,7 +143,13 @@ const brokenFiles = (lines) => {
 export const sweepFacts = ({ top, folder = top, spawn }) => {
 	const { files, unreadable } = testFiles(top, folder);
 	const asked = files.map((f) => ({ ...f, titles: titlesOf(f.source) }));
-	const logged = compareFiles(asked, { root: top, spawn, crashLines: true });
+	const configured = loadOdinConfig(top).facts.python;
+	const logged = compareFiles(asked, {
+		root: top,
+		spawn,
+		configured,
+		crashLines: true,
+	});
 	const shadow = logged.pop();
 	const lines = logged.map((l) =>
 		l.kind === "disagreement" ? { ...l, differs: differenceOf(l) } : l,

@@ -34,6 +34,12 @@ const unscanned = (repo, b, test, path) => ({
 	diagnostic: `refactor pin file cannot be scanned at candidate, its title read as text: ${path}`,
 });
 
+/** A Python pin file the facts cannot read (facts/python-tests.mjs): never lost, never
+    read as text; the run lists it as unchecked. */
+const broken = (path, why) => ({
+	diagnostic: `refactor pin file is broken at candidate, its tests cannot be told: ${path}: ${why}`,
+});
+
 /** The finding and diagnostic of one refactor-pin test found at the candidate's `path`
     (`repo` is the candidate's view): `{ finding?, diagnostic? }`. */
 export const refactorPinOutcome = (repo, b, test, path) => {
@@ -42,6 +48,7 @@ export const refactorPinOutcome = (repo, b, test, path) => {
 			diagnostic: `refactor pin ${b.id} ${test.path} names no test title: its reprove-pin line runs the tests the slice changed, not this file; name its tests`,
 		};
 	const at = locateIn(repo, path, test.title);
+	if (at.broken !== undefined) return broken(path, at.broken);
 	if (!at.ok) return unscanned(repo, b, test, path);
 	const named = `${test.path} :: ${test.title}`;
 	if (!at.found) return lost(b, `${named} (title missing at candidate)`);
