@@ -19,7 +19,7 @@
 // for the verdict once (gitWriteVerdict); a file tool's path has its own
 // (fileWriteVerdict). A verdict is null (no opinion), `{ path }` (a write into a
 // git folder), `{ path, what }` (a write to a protected path, _protected-paths.mjs:
-// Claude Code settings and hooks, the plugin's own folder, the user's git
+// Claude Code configuration, the plugin's own folder, the user's git
 // configuration, a git hooks folder) or `{ broken }` (a target the hook cannot
 // place). The protected paths go through this same walk, so every write position
 // the git-folder guard reads guards them too.
@@ -31,7 +31,11 @@ import { dirname, join, posix, resolve } from "node:path";
 import { realPath } from "../skills/_shared/real-path.mjs";
 import { runGit } from "./_git-branch.mjs";
 import { globCanMatch, isGlobPart } from "./_glob-part.mjs";
-import { protectedPartsKind, protectedPlaceKind } from "./_protected-paths.mjs";
+import {
+	protectedInsideKind,
+	protectedPartsKind,
+	protectedPlaceKind,
+} from "./_protected-paths.mjs";
 
 const isWindows = process.platform === "win32";
 
@@ -199,7 +203,7 @@ export function noteWrite(writes, target, place, toPath) {
 	else if (!isDevice(value))
 		notePlaced(
 			writes,
-			{ value, keepsOdin, firm, removes: target.removes === true },
+			{ value, keepsOdin, firm, reach: target.reach },
 			place,
 			toPath,
 		);
@@ -218,26 +222,28 @@ function noteProtected(writes, value, what) {
 	writes.what = what;
 }
 
-/** What protected path `path` is: by its parts, and for a `sure` write (a firm or
-    removed target with a known place) by the folder it is in
-    (_protected-paths.mjs); or null. */
-const protectedKind = (path, sure) =>
-	protectedPartsKind(path) ?? (sure ? protectedPlaceKind(path) : null);
+/** What protected path `path` is (_protected-paths.mjs), or null: by its parts;
+    for a sure write (`reach` set, or a firm target, with a known place) by the
+    folder it is in; and for a removal, rename or extraction (`reach` "holds")
+    by what the folder holds. */
+function protectedKind(path, { firm, reach, known }) {
+	const byParts = protectedPartsKind(path);
+	if (byParts !== null || !known) return byParts;
+	const sure = firm || reach !== undefined;
+	const byPlace = sure ? protectedPlaceKind(path) : null;
+	if (byPlace !== null || reach !== "holds") return byPlace;
+	return protectedInsideKind(path);
+}
 
 /** A literal target: inside a git folder by its parts, a candidate where its
     place is known, else broken when firm. */
-function notePlaced(
-	writes,
-	{ value, keepsOdin, firm, removes },
-	place,
-	toPath,
-) {
+function notePlaced(writes, { value, keepsOdin, firm, reach }, place, toPath) {
 	const { path, known } = placed(value, place, toPath);
 	const rest = gitPartRest(path);
 	// Only a sure write is judged by its place: a best-effort argument may be a
 	// script that is only run (`node <plugin>/x.mjs`).
-	const sure = known && (firm || removes);
-	const what = rest === null ? protectedKind(path, sure) : null;
+	const what =
+		rest === null ? protectedKind(path, { firm, reach, known }) : null;
 	if (rest !== null) noteBelow(writes, value, rest, keepsOdin);
 	else if (what !== null) noteProtected(writes, value, what);
 	else if (known) writes.candidates.push({ path, keepsOdin, shown: value });

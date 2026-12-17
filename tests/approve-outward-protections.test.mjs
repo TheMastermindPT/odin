@@ -1,14 +1,14 @@
 // tests/approve-outward-protections.test.mjs — the outward-action hook
 // (hooks/approve-outward-actions.mjs) asks before a command prints a stored
 // credential, before a git setting outside the safe set, and before a write to a
-// protected path (Claude Code settings and hooks, the plugin's own folder, the
+// protected path (Claude Code configuration, the plugin's own folder, the
 // user's git config, a repository's git hooks folders).
 // Seam: the hook process — event JSON on stdin, decision JSON on stdout.
 //
 //   npx vitest run tests/approve-outward-protections.test.mjs
 
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,6 +25,9 @@ afterAll(() => rmSync(base, { recursive: true, force: true }));
 const repo = initRepo(`${base}/repo`);
 const hooked = initRepo(`${base}/hooked`);
 git(hooked, "config", "core.hooksPath", "tools/hooks");
+// A folder that holds Claude Code configuration, for removals and extractions.
+const holder = `${base}/holder`;
+mkdirSync(`${holder}/.claude`, { recursive: true });
 const plugin = ROOT.replaceAll("\\", "/");
 
 /** The hook's reason for one tool call, or null when it has no opinion. */
@@ -205,7 +208,7 @@ describe("writes to protected paths", () => {
 	const PROTECTED = "[odin-hook] protected write:";
 	const write = (file_path) => reasonOf("Write", { file_path, content: "x" });
 	it(
-		"asks before a shell command writes Claude Code settings or hooks, the plugin, git config or git hooks",
+		"asks before a shell command writes Claude Code configuration, the plugin, git config or git hooks",
 		() => {
 			expect(
 				notAsking(
@@ -270,7 +273,7 @@ describe("writes to protected paths", () => {
 					new_string: "b",
 				}),
 			).toMatch(
-				/^\[odin-hook\] protected write: .* is in Claude Code settings or hooks$/,
+				/^\[odin-hook\] protected write: .* is in Claude Code configuration$/,
 			);
 		},
 		TIMEOUT,
@@ -285,8 +288,16 @@ describe("writes to protected paths", () => {
 						"echo x > notes.md",
 						"echo x > src/settings.json",
 						"cat .claude/settings.json",
-						"echo x > .claude/agents/a.md",
 						"echo x > ~/.claude/projects/p/memory/m.md",
+						"cp a.txt b.txt",
+						"cp x ~",
+						"mv a.txt b.txt",
+						"rm -rf build",
+						"tar xf a.tar",
+						"unzip a.zip -d out",
+						"curl -o out.json https://example.invalid",
+						"git checkout main -- src/a.ts",
+						"git restore --source=main src/a.ts",
 						"echo x > tools/hooks/pre-commit",
 						`node "${plugin}/skills/_shared/store.mjs" diff --root .`,
 						`node ${plugin}/bin/odin status > out.json`,
@@ -295,9 +306,101 @@ describe("writes to protected paths", () => {
 				),
 			).toEqual([]);
 			expect(
-				[`${repo}/src/a.ts`, `${repo}/.claude/commands/c.md`].filter(
-					(path) => write(path) !== null,
+				[
+					`${repo}/src/a.ts`,
+					`${repo}/.claude.md`,
+					"~/.claude/projects/p/memory/MEMORY.md",
+				].filter((path) => write(path) !== null),
+			).toEqual([]);
+		},
+		TIMEOUT,
+	);
+	it(
+		"asks before Claude Code configuration anywhere under .claude, .mcp.json or ~/.claude.json changes",
+		() => {
+			expect(
+				notAsking(
+					[
+						"echo x > .claude/agents/a.md",
+						"echo x > ~/.claude/CLAUDE.md",
+						"echo x > ~/.claude/plugins/installed_plugins.json",
+						"echo x > .claude/settings.json.bak",
+						"echo '{}' > .mcp.json",
+						"echo '{}' > ~/.claude.json",
+					],
+					bash,
+					PROTECTED,
 				),
+			).toEqual([]);
+			expect(
+				[
+					`${repo}/.claude/commands/c.md`,
+					`${repo}/.claude/skills/x/SKILL.md`,
+				].filter((path) => !(write(path) ?? "").startsWith(PROTECTED)),
+			).toEqual([]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"asks when a copy, download, extraction, checkout, removal or rename reaches a protected path",
+		() => {
+			expect(
+				notAsking(
+					[
+						"cp -r src/.claude .",
+						"cp settings.json .claude",
+						"cp -t .claude settings.json",
+						"cp --target-directory=.claude settings.json",
+						"cp .gitconfig ~",
+						"cp .gitconfig ~/",
+						"mv settings.json .claude",
+						"mv .claude x",
+						"install -m 644 x .husky/pre-commit",
+						"rsync -a cfg/ ~/.claude",
+						"rsync -a src/.claude .",
+						"curl -o ~/.gitconfig https://example.invalid",
+						"curl --output=.mcp.json https://example.invalid",
+						"wget -O ~/.gitconfig https://example.invalid",
+						`curl -o ${plugin}/hooks/x.mjs https://example.invalid`,
+						"unzip a.zip -d .claude",
+						"tar -xf a.tar -C ~/.claude",
+						"git checkout evil -- .claude/settings.json",
+						"git restore --source=evil .claude/settings.json",
+						"rm -rf .claude",
+						"rm -rf ~/.claude",
+						`rm -rf ${dirname(plugin)}`,
+					],
+					bash,
+					PROTECTED,
+				),
+			).toEqual([]);
+			expect(
+				notAsking(
+					["Remove-Item -Recurse .claude", "Rename-Item .claude x"],
+					ps,
+					PROTECTED,
+				),
+			).toEqual([]);
+			const inBase = (command) => reasonOf("Bash", { command }, base);
+			expect(
+				notAsking(["rm -rf holder", "mv holder elsewhere"], inBase, PROTECTED),
+			).toEqual([]);
+			const inHolder = (command) => reasonOf("Bash", { command }, holder);
+			expect(
+				notAsking(["tar xf a.tar", "unzip a.zip"], inHolder, PROTECTED),
+			).toEqual([]);
+			const inHooked = (command) => reasonOf("Bash", { command }, hooked);
+			expect(
+				notAsking(
+					["rm -rf tools", "cp pre-commit tools/hooks"],
+					inHooked,
+					PROTECTED,
+				),
+			).toEqual([]);
+			const psInBase = (command) => reasonOf("PowerShell", { command }, base);
+			expect(
+				notAsking(["Remove-Item -Recurse holder"], psInBase, PROTECTED),
 			).toEqual([]);
 		},
 		TIMEOUT,

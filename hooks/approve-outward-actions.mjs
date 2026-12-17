@@ -35,7 +35,7 @@
 // option it does not know, `cd -`, `pushd ±N` and `popd` leave it unknown.
 // Writes into odin's own `<git folder>/odin/` state are no ask. The same walk
 // asks before a write to a protected path (`protected write:`,
-// _protected-paths.mjs): Claude Code settings and hooks, the plugin's own
+// _protected-paths.mjs): Claude Code configuration, the plugin's own
 // folder, the user's git configuration and git hooks folders. An Edit, Write,
 // MultiEdit or NotebookEdit into a git folder asks the same way; its missing path
 // asks broken.
@@ -3367,14 +3367,14 @@ function noteGitFolderWrites(segment, mode, place, launched) {
 
 /** A write target as noteWrite takes it (_git-folder.mjs); a piece of a
     PowerShell comma list knows its own `computed` (round 3 T3). */
-function noteableTarget({ word, value, keepsOdin, firm, computed, removes }) {
+function noteableTarget({ word, value, keepsOdin, firm, computed, reach }) {
 	const tail = gitFolderTail(word);
 	return {
 		value: tail === undefined ? value : `${GIT_FOLDER_SHOWN}${tail}`,
 		computed: computed ?? isComputed(word),
 		keepsOdin,
 		firm,
-		removes,
+		reach,
 		gitFolderTail: tail,
 	};
 }

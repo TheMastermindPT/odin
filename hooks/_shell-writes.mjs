@@ -28,12 +28,13 @@
 // (_inplace-editors.mjs), every argument of a link maker, and PowerShell path
 // positions. Any other argument is best effort: it asks only when its literal
 // or glob parts point into a git folder. An operand of rm, rmdir, unlink or
-// shred is best effort too, marked `removes`.
+// shred is best effort too, with a `reach` (_reach-writes.mjs), as are the
+// targets of mv, rsync, downloads and extractions.
 //
 // Words are the hook tokenizer's (`value`, `expression`); `isComputed` is the
 // hook's. Importable: argumentTargets, isKnownReader, commandBase.
 
-import { gitPathValues } from "./_git-path-options.mjs";
+import { gitOverwrites, gitPathValues } from "./_git-path-options.mjs";
 import { inplaceFiles } from "./_inplace-editors.mjs";
 import {
 	isNetFileCall,
@@ -41,6 +42,14 @@ import {
 	pathPieces,
 	withoutProvider,
 } from "./_ps-paths.mjs";
+import {
+	createdTargets,
+	downloadTargets,
+	extractTargets,
+	isDownloader,
+	moveTargets,
+	rsyncTargets,
+} from "./_reach-writes.mjs";
 
 /** A command word's name: its last path part, lowercase, without `.exe`,
     `.cmd` or `.bat`. */
@@ -307,15 +316,19 @@ function copyTargets(args, spec) {
 }
 
 /** The one destination of a copy: `-t <dir>`, else the last of two or more
-    operands. */
+    operands; with the paths its sources make there (_reach-writes.mjs). */
 function destinationTargets(state) {
 	const last = state.operands.length > 1 ? state.operands.at(-1) : undefined;
 	const dest =
 		state.target ??
 		(last === undefined ? undefined : { word: last, value: last.value });
-	return dest?.word === undefined
-		? []
-		: [target(dest.word, dest.value, true, true)];
+	if (dest?.word === undefined) return [];
+	const sources =
+		state.target === undefined ? state.operands.slice(0, -1) : state.operands;
+	return [
+		target(dest.word, dest.value, true, true),
+		...createdTargets(dest, sources),
+	];
 }
 
 // ---- known operand writers ----------------------------------------------------------
@@ -323,7 +336,6 @@ function destinationTargets(state) {
 const FIRM_ARGUMENTS = new Map([
 	["tee", isOperand],
 	["truncate", isOperand],
-	["mv", isOperand],
 	["dd", (w) => w.value.startsWith("of=")],
 ]);
 
@@ -371,6 +383,8 @@ const PS_CMDLETS = new Map([
 	["copy-item", [1]],
 ]);
 const LINK_ITEM_TYPE = /^(symboliclink|junction|hardlink)$/i;
+// The cmdlets that remove or rename their path: it may hold a protected one.
+const PS_REMOVERS = new Set(["remove-item", "rename-item"]);
 
 const abbreviates = (name) => (full) => name !== "" && full.startsWith(name);
 
@@ -455,7 +469,10 @@ function psTargets(cmdlet, args, isComputed) {
 	);
 	if (newItem && read.name?.word !== undefined)
 		return newItemTargets(paths[0], read.name, isComputed);
-	return paths.flatMap((path) => pieceTargets(path, isComputed));
+	const pieces = paths.flatMap((path) => pieceTargets(path, isComputed));
+	return PS_REMOVERS.has(cmdlet)
+		? pieces.map((t) => ({ ...t, reach: "holds" }))
+		: pieces;
 }
 
 // ---- dispatch -----------------------------------------------------------------------
@@ -475,8 +492,8 @@ function runName(value, mode) {
 }
 
 // Commands that delete their operands: still best effort for a git folder, but
-// `removes` lets the protected-path guard judge them by their place too
-// (_protected-paths.mjs), as it judges firm targets.
+// their `reach` lets the protected-path guard judge them by their place and by
+// what they hold (_protected-paths.mjs).
 const REMOVERS = new Set(["rm", "rmdir", "unlink", "shred"]);
 
 /** `ln`, `mklink` or `fsutil hardlink`. */
@@ -494,10 +511,36 @@ function judge(name, args, isComputed) {
 	const edited = inplaceFiles(name, args);
 	if (edited !== null) return operandTargets(args, (w) => edited.has(w));
 	if (PS_CMDLETS.has(name)) return psTargets(name, args, isComputed);
-	if (REMOVERS.has(name))
-		return everyArgument(args).map((t) => ({ ...t, removes: true }));
-	return everyArgument(args);
+	return reachTargets(name, args) ?? everyArgument(args);
 }
+
+/** The targets of a remover, mv, rsync, a download or an extraction, with
+    their reach (_reach-writes.mjs); null for any other command. Every other
+    argument stays a best-effort target too. */
+function reachTargets(name, args) {
+	if (REMOVERS.has(name))
+		return everyArgument(args).map((t) => ({ ...t, reach: "holds" }));
+	if (name === "mv") return moveTargets(args);
+	const extra =
+		name === "rsync"
+			? rsyncTargets(args)
+			: isDownloader(name)
+				? downloadTargets(name, args)
+				: extractTargets(name, args);
+	return extra === null ? null : [...extra, ...everyArgument(args)];
+}
+
+/** git's own path values, best effort, and the paths a checkout or restore
+    overwrites, sure writes (_git-path-options.mjs). */
+const gitTargets = (args) => [
+	...gitPathValues(args).map(({ word, value }) =>
+		target(word, value, true, false),
+	),
+	...gitOverwrites(args).map((word) => ({
+		...target(word, word.value, true, false),
+		reach: "place",
+	})),
+];
 
 /** A target worth noting: one with a value, or a computed word (whose value is
     only known at run time). */
@@ -512,10 +555,7 @@ const kept = (isComputed) => (t) =>
 export function argumentTargets(words, at, { mode, isComputed }) {
 	const name = runName(words[at].value, mode);
 	// Best effort: only a value pointing into a git folder asks (round 3 T4).
-	if (name === "git")
-		return gitPathValues(argumentsOf(words, at)).map(({ word, value }) =>
-			target(word, value, true, false),
-		);
+	if (name === "git") return gitTargets(argumentsOf(words, at));
 	if (STRING_EVALUATORS.has(name) || isKnownReader(name, words, at)) return [];
 	if (isNetFileCall(words[at])) return netFileTargets(words[at], isComputed);
 	return judge(name, argumentsOf(words, at), isComputed)

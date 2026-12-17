@@ -3,8 +3,10 @@
 // mechanism: every shell, PowerShell and file-tool write target goes through it). A
 // write to one of these can turn a guard off or make a tool run a command later:
 //
-//   Claude Code settings and hooks   `.claude/settings*.json`, `.claude/hooks/`, in a
-//                                    project or the home folder
+//   Claude Code configuration        everything under `.claude/` but
+//                                    `.claude/projects/` (memory, transcripts), in a
+//                                    project or the home folder; `.mcp.json`,
+//                                    `~/.claude.json`
 //   the plugin's own folder          the folder this hook runs from (its parent), so
 //                                    its hooks and the modules they load
 //   the user's git configuration     `~/.gitconfig`, `~/.config/git/config` (or
@@ -18,7 +20,10 @@
 // resolved absolute path against the folders above. Each returns what the path is,
 // or null.
 //
-// Importable: protectedPartsKind, protectedPlaceKind.
+// protectedInsideKind judges a folder that a removal, rename or extraction
+// reaches: it asks when the folder holds a protected path.
+//
+// Importable: protectedPartsKind, protectedPlaceKind, protectedInsideKind.
 
 import { lstatSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -29,7 +34,7 @@ import { realPath } from "../skills/_shared/real-path.mjs";
 const isWindows = process.platform === "win32";
 const PLUGIN_ROOT = fileURLToPath(new URL("..", import.meta.url));
 
-const CLAUDE_FILES = "Claude Code settings or hooks";
+const CLAUDE_FILES = "Claude Code configuration";
 const PLUGIN_FILES = "the odin plugin's own folder";
 const GIT_CONFIG = "the user's git configuration";
 const GIT_HOOKS = "a git hooks folder";
@@ -46,22 +51,23 @@ const namesOf = (path) =>
 		);
 
 const HOOK_FOLDERS = new Set([".husky", ".githooks"]);
-const SETTINGS_FILE = /^settings.*\.json$/i;
+// Claude Code's own config files, wherever they are.
+const CLAUDE_CONFIG_FILES = new Set([".mcp.json", ".claude.json"]);
 
-/** Is the part after a `.claude` part a settings file or the hooks folder? */
-const isClaudeControl = (names, at) =>
-	names[at] === ".claude" &&
-	(names[at + 1] === "hooks" ||
-		(at + 2 === names.length && SETTINGS_FILE.test(names[at + 1] ?? "")));
+/** Is the part at `at` a `.claude` folder whose content is configuration? Only
+    `.claude/projects/` (session memory and transcripts) is not. */
+const isClaudeConfig = (names, at) =>
+	names[at] === ".claude" && names[at + 1] !== "projects";
 
-/** What `path` is by its own parts (a `.husky` or `.githooks` folder, Claude Code's
-    settings or hooks), or null. */
+/** What `path` is by its own parts (a `.husky` or `.githooks` folder, Claude Code
+    configuration), or null. */
 export function protectedPartsKind(path) {
 	const names = namesOf(path);
 	if (names.some((name) => HOOK_FOLDERS.has(name))) return GIT_HOOKS;
-	return names.some((_, at) => isClaudeControl(names, at))
-		? CLAUDE_FILES
-		: null;
+	const claude =
+		CLAUDE_CONFIG_FILES.has(names.at(-1) ?? "") ||
+		names.some((_, at) => isClaudeConfig(names, at));
+	return claude ? CLAUDE_FILES : null;
 }
 
 /** Is `path` the folder `dir` or inside it, as written or by real paths? */
@@ -146,4 +152,41 @@ export function protectedPlaceKind(path) {
 	if (configs.some((file) => isInside(path, file))) return GIT_CONFIG;
 	const hooks = repositoryHooksPath(path);
 	return hooks !== null && isInside(path, hooks) ? GIT_HOOKS : null;
+}
+
+// The names whose presence in a folder makes removing, renaming or extracting
+// into that folder reach a protected path.
+const PROTECTED_CHILDREN = [
+	".claude",
+	".husky",
+	".githooks",
+	".mcp.json",
+	".claude.json",
+	".gitconfig",
+];
+
+/** The protected locations that are not judged by their parts alone. */
+function placedLocations(dir) {
+	const hooks = repositoryHooksPath(join(dir, "x"));
+	return [
+		[PLUGIN_ROOT, PLUGIN_FILES],
+		...userGitConfigs().map((file) => [file, GIT_CONFIG]),
+		[join(homedir(), ".claude"), CLAUDE_FILES],
+		...(hooks === null ? [] : [[hooks, GIT_HOOKS]]),
+	];
+}
+
+/** What protected path the folder `dir` holds (a protected child, or a protected
+    location inside it), for a removal, rename or extraction there; or null. */
+export function protectedInsideKind(dir) {
+	for (const name of PROTECTED_CHILDREN) {
+		const child = join(dir, name);
+		if (!lstatSync(child, { throwIfNoEntry: false })) continue;
+		const kind = protectedPartsKind(child) ?? protectedPlaceKind(child);
+		if (kind !== null) return kind;
+	}
+	const found = placedLocations(dir).find(([location]) =>
+		isInside(location, dir),
+	);
+	return found?.[1] ?? null;
 }
