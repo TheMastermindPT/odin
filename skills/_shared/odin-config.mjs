@@ -48,8 +48,10 @@
 // environment variable holding the Postgres URL of architectural-review's DB runtime
 // evidence; null (not configured) when left out.
 //
-// `facts` holds `{ shadow? }`: `shadow` true runs the Python facts adapter beside the
-// test scanner and logs where they disagree (facts/shadow.mjs); false when left out.
+// `facts` holds `{ shadow?, python? }`: `shadow` true runs the text scanner beside the
+// Python facts adapter and logs where they disagree (facts/shadow.mjs); false when left
+// out. `python` is the interpreter the adapter runs (a path from the repository root),
+// before any it would look for (facts/python-find.mjs); looked up when left out.
 //
 // `ratchets` lists the counts `odin ratchet` keeps from rising, each `{ id, pattern,
 // paths, direction? }` or `{ id, rule, paths?, direction? }` (see ratchetOf below);
@@ -461,10 +463,11 @@ const architectureOf = (section) => {
 	return { ...ARCHITECTURE_DEFAULTS, ...section };
 };
 
-// `facts`: `shadow` true runs the Python facts adapter beside the test scanner, which
-// stays the verdict (facts/shadow.mjs). Off when left out.
+// `facts`: `shadow` true runs the text scanner beside the Python facts adapter, which
+// decides (facts/shadow.mjs). Off when left out. `python`: the adapter's interpreter, a
+// path from the repository root; looked up (facts/python-find.mjs) when left out.
 const FACTS_DEFAULTS = { shadow: false };
-export const FACTS_KEYS = Object.keys(FACTS_DEFAULTS);
+export const FACTS_KEYS = [...Object.keys(FACTS_DEFAULTS), "python"];
 const FACTS_EXAMPLE = ` — example: ${JSON.stringify({ shadow: true })}`;
 
 const FACTS_FIELDS = [
@@ -472,6 +475,12 @@ const FACTS_FIELDS = [
 		"shadow",
 		(value) => typeof value === "boolean",
 		(value) => `must be true or false, got ${JSON.stringify(value)}`,
+	],
+	[
+		"python",
+		(value) => typeof value === "string" && value.trim() !== "",
+		(value) =>
+			`must be a path to a Python interpreter, got ${JSON.stringify(value)}`,
 	],
 ];
 

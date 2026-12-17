@@ -134,7 +134,10 @@ const ARCHITECTURE = closed("architecture", ARCHITECTURE_KEYS, {
 	postgres_stats_env: text(),
 });
 
-const FACTS = closed("facts", FACTS_KEYS, { shadow: schema.boolean() });
+const FACTS = closed("facts", FACTS_KEYS, {
+	shadow: schema.boolean(),
+	python: text(),
+});
 
 // The id's shape, a pattern that compiles, a glob's shape, a rule path under
 // .odin/rules/, unique ids and the rule-entry cap are the parser's alone. A ratchet is
