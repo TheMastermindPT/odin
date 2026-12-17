@@ -48,6 +48,9 @@ inserted later with a lower number still has to keep the tests of the slices it 
 built on. Either is enough. `data.diagnostics` names a lower slice that is not built
 or accepted yet, a higher slice that is built but not accepted, and an accepted slice
 whose commit `--base` does not hold: their tests are not guarded. An acceptance record that cannot be read makes the preflight `broken`.
+On the slice's `build_branch`, a bare `odin preflight` works out the slice file,
+base and candidate (`odin-commands.md`, **Worked-Out Arguments, --get And NEXT**);
+an argument given always wins.
 
 ## Candidate Identity
 
@@ -103,6 +106,10 @@ and untracked candidate files; record and preserve deliberate exclusions.
 Store new-file contents with the snapshot, not only their names. A tracked-only
 `git diff`, branch name, or timestamp is not an identity. Never stage changes
 just to obtain a snapshot without permission.
+
+For a feature slice, `odin packet` left without its slice file (and in candidate
+mode its base, candidate and patch) works them out from the branch as the preflight does,
+and `--get data.rendered` prints the packet text alone.
 
 The packet reaches the reviewers inline or, when it is large, as a file whose bytes
 and SHA-256 the parent checks before and after: `artifact-review-dispatch.md`,

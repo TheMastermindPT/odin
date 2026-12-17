@@ -69,7 +69,9 @@ developer accepted the built revision at the human checkpoint. Keep the two apar
 
 Right after the developer accepts a candidate (the existing checkpoint question: ask
 nothing more, show no hash), run
-`odin accept <slice-file> --commit <candidate_revision>`. It needs a holding approval
+`odin accept <slice-file> --commit <candidate_revision>` (a bare `odin accept` on
+the slice's `build_branch` works both out, but only when the newest passing
+preflight judged the branch head; `odin-commands.md`). It needs a holding approval
 of the slice's contract and a commit git can resolve, and writes a new
 `accepted-<commit>-<time>.json` in the slice's evidence folder, beside its approved
 copies: the full commit, the contract's `content_hash`, the branch that held the

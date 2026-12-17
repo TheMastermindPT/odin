@@ -97,3 +97,34 @@ is reported, never dropped. Name a new draft in the closing message.
 ## Slice Acceptance
 
 `odin accept <slice-file> --commit <sha> [--evidence <path:line>]` records that the developer accepted a built slice at that commit, right after the human checkpoint (`briefs-and-approvals.md`, **Slice Candidate Acceptance**): exit 0 `recorded`, exit 1 `refused` (no approval of the slice's contract holds, or its `build_branch` is no local branch that holds the commit), exit 2 broken. `--evidence` is only for an acceptance given before records existed: it names the written line that shows it. `odin status` then shows each slice as `accepted`, `awaiting`, `void` or `broken`, or with no acceptance state when there is none to show; a `broken` one makes `data.next` a `reconcile`. `odin status --resolve` matches the current branch against each feature's `intent.md` and its slices' `build_branch`.
+
+## Worked-Out Arguments, --get And NEXT
+
+`odin preflight`, `odin packet`, `odin reprove-red` and `odin accept` work out
+the arguments you leave out from the branch and the feature's slices, finding the
+feature as `odin status --resolve` does. `preflight` works out the slice file,
+base and candidate; `packet` the slice file, and in candidate mode also the base,
+candidate and patch; `reprove-red` its `--commit` and `--base`; `accept` the
+slice file and `--commit`. The slice is the unfinished one whose `build_branch`
+is this branch, the candidate is that branch's head, and the base is the earlier
+slice's accepted commit (for the first slice, the merge-base with `origin/HEAD`
+and `main`). A worked-out patch is a `git diff` under
+`<git-common-dir>/odin/patches/`, which `odin clean` sweeps. A bare `odin accept`
+takes the branch head only when the newest passing preflight judged that very
+commit. The first diagnostic, a `context:` line, says what was chosen and from
+where. An argument you give always wins. When there is no candidate or more than
+one, an earlier slice has no accepted commit, the slice has no `build_branch`,
+or `origin/HEAD` and `main` give different merge-bases, the call stops as broken
+(exit 2) with the candidates and the flag to pass. Pass that flag; never guess.
+
+Every command takes `--get <dotted.field>` and prints only that value, such as
+`--get data.slice_file` or `--get next` (a number picks an array item): a string
+raw, anything else as JSON. The exit code stays the command's. A field the output does
+not have is broken (exit 2), and a broken envelope is printed whole. `--get` is
+read only before `--`, so a wrapped runner keeps its own arguments.
+
+`preflight`, `reprove-red`, `accept`, `packet`, `doctor` and plain `status` name
+their most likely next step in `next` and end with a `NEXT:` line: a command, or
+`NEXT: none (<why>)` when a person decides or the work is not a command (fixing
+findings). The command carries only the arguments you gave; the next call works
+the rest out again. `NEXT:` is a pointer, never proof: the gates still decide.
