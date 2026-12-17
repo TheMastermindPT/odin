@@ -56,7 +56,7 @@
 import { spawnSync } from "node:child_process";
 import { lstatSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { isMain } from "../skills/_shared/is-main.mjs";
 import {
 	loadOdinConfig,
@@ -65,6 +65,7 @@ import {
 } from "../skills/_shared/odin-config.mjs";
 import { realPath } from "../skills/_shared/real-path.mjs";
 import { secretPathKind } from "../skills/_shared/source-vocab.mjs";
+import { hasVariable, spelledPath } from "./_path-spelling.mjs";
 import { globSecretKind, targetsOf } from "./_secret-read-targets.mjs";
 import { sanitizeForContext } from "./_shared.mjs";
 
@@ -105,17 +106,28 @@ const DEFAULT_DEPS = {
 	isTracked: gitIsTracked,
 };
 
-const HOME_PREFIX = /^~(?=$|[\\/])/;
+// A word that starts at the home folder, a variable or a drive is judged on its
+// own path, never as relative to a directory change.
+const ANCHORED = /^(~|\$|%)/;
 
-/** `path` with a leading `~` read as the home folder, made absolute on `cwd`. */
-const absoluteOf = (cwd, path) =>
-	resolve(cwd, HOME_PREFIX.test(path) ? join(homedir(), path.slice(1)) : path);
+/** `path` with a leading home, app-data or drive spelling read as the folder it
+    names (_path-spelling.mjs), made absolute on `cwd`. */
+const absoluteOf = (cwd, path) => resolve(cwd, spelledPath(path));
+
+/** What secret `named` is by name: as spelled, or, when a variable in it is left
+    unexpanded (`$X/.npmrc`), by its last part as if in the home folder. */
+const namedKind = (named) => {
+	const spelled = spelledPath(named);
+	const kind = secretPathKind(spelled);
+	if (kind !== null || !hasVariable(spelled)) return kind;
+	return secretPathKind(join(homedir(), basename(spelled)));
+};
 
 /** The hit of `shown` (absolute `abs`) by `named`, else by its real path; null for
     none. `moved` marks a relative shell word after a directory change, `shell` any
     shell word. */
 const pathHit = ({ shown, named, abs, moved, shell = false }) => {
-	const kind = secretPathKind(named) ?? secretPathKind(realPath(abs));
+	const kind = namedKind(named) ?? secretPathKind(realPath(abs));
 	return kind === null ? null : { shown, kind, abs, moved, shell };
 };
 
@@ -125,30 +137,38 @@ const fileHit = (cwd, path) => {
 	return pathHit({ shown: path, named: abs, abs, moved: false });
 };
 
-/** The hit of one shell word ({ word, moved }), by the word as written; null for none.
-    An absolute word is judged on its own path, so only a relative one is `moved`. */
-const wordHit = (cwd, { word, moved }) =>
-	pathHit({
-		shown: word,
-		named: word,
-		abs: absoluteOf(cwd, word),
-		moved: moved && !isAbsolute(word) && !HOME_PREFIX.test(word),
-		shell: true,
-	});
+/** The hits of one shell word ({ word, moved, dir }), by the word as written, in
+    order. An absolute word is judged on its own path, so only a relative one is
+    `moved`; that one is judged first in the folder its directory change names
+    (`cd ~/.aws && cat credentials`). */
+const wordHits = (cwd, { word, moved, dir = null }) => {
+	const relativeWord = !isAbsolute(word) && !ANCHORED.test(word);
+	const names =
+		moved && relativeWord && dir !== null ? [`${dir}/${word}`, word] : [word];
+	return names
+		.map((named) =>
+			pathHit({
+				shown: word,
+				named,
+				abs: absoluteOf(cwd, named),
+				moved: moved && relativeWord,
+				shell: true,
+			}),
+		)
+		.filter((hit) => hit !== null);
+};
+
+/** The first hit of one shell word (wordHits); null for none. */
+const wordHit = (cwd, item) => wordHits(cwd, item)[0] ?? null;
+
+/** Is a file or link really at `abs`? */
+const exists = (abs) => lstatSync(abs, { throwIfNoEntry: false }) !== undefined;
 
 /** The hit of one quoted shell word holding whitespace: by name first (no disk
     access for an ordinary message), then only if that file or link is really there,
     so `cat "a b/.env"` is caught and `-m "fix config/.env"` is not. */
-const spacedHit = (cwd, word) => {
-	const hit = wordHit(cwd, word);
-	if (hit === null) return null;
-	try {
-		lstatSync(hit.abs);
-		return hit;
-	} catch {
-		return null;
-	}
-};
+const spacedHit = (cwd, word) =>
+	wordHits(cwd, word).find((hit) => exists(hit.abs)) ?? null;
 
 /** The hit of one Grep glob; a glob names no single file, so it has no `abs`. */
 const globHit = (glob) => {

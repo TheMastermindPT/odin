@@ -1868,3 +1868,75 @@ describe("PowerShell parity with the v0.2.0 reader", () => {
 		expect([shown(read.words), shown(read.spaced)]).toEqual([words, spaced]);
 	});
 });
+
+// Home folder spellings, a directory change before a relative name, and a quote
+// inside a command substitution. Spawned with a made-up home folder, so no real
+// file is ever looked at.
+describe("guard-secret-reads: home spellings, cd and quotes in a substitution", () => {
+	const appData = () => join(home, "AppData", "Roaming");
+	const run = (command, tool = "Bash") =>
+		runHook(tool, { command }, { cwd: outside, env: { APPDATA: appData() } });
+	const homeSlash = () => home.replaceAll("\\", "/");
+
+	it(
+		"denies a credential file named through any spelling of the home folder",
+		() => {
+			put(home, {
+				".npmrc": "t\n",
+				".aws/credentials": "k\n",
+				"AppData/Roaming/GitHub CLI/hosts.yml": "t\n",
+			});
+			const user = homeSlash().split("/").pop();
+			const gitBash = homeSlash().replace(
+				/^([A-Za-z]):/,
+				(_, d) => `/${d.toLowerCase()}`,
+			);
+			const cases = [
+				"cat $HOME/.npmrc",
+				"cat ${HOME}/.npmrc",
+				`cat ~${user}/.npmrc`,
+				"cat $X/.npmrc",
+				'cat "$APPDATA/GitHub CLI/hosts.yml"',
+				'cd "$APPDATA/GitHub CLI" && cat hosts.yml',
+				"cd ~/.aws && cat credentials",
+				"cd ~ && cd .aws && cat credentials",
+				'echo "$(cd ~/.aws && cat credentials)"',
+			];
+			if (process.platform === "win32") cases.push(`cat ${gitBash}/.npmrc`);
+			expect(cases.filter((c) => decisionOf(run(c)) !== "deny")).toEqual([]);
+			expect(
+				[
+					"Get-Content $env:USERPROFILE\\.npmrc",
+					"gc $HOME\\.npmrc",
+					"type %USERPROFILE%\\.npmrc",
+					"gc $env:APPDATA\\'GitHub CLI'\\hosts.yml",
+				].filter((c) => decisionOf(run(c, "PowerShell")) !== "deny"),
+			).toEqual([]);
+			expect(
+				["cat src/credentials", "cd docs && cat config.json"].filter(
+					(c) => decisionOf(run(c)) !== null,
+				),
+			).toEqual([]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"reads a quote inside a command substitution as the substitution's own",
+		() => {
+			expect(
+				[
+					'echo "$(echo ")" ; cat .env)"',
+					"echo \"$(echo ')' ; cat .env)\"",
+				].filter((c) => decisionOf(run(c)) !== "deny"),
+			).toEqual([]);
+			expect(
+				[
+					`git commit -m "$(cat <<'EOF'\nfix(guard): say "done" about .env\nEOF\n)"`,
+					'echo "$(date) wrote .env.example"',
+				].filter((c) => decisionOf(runHook("Bash", { command: c })) !== null),
+			).toEqual([]);
+		},
+		TIMEOUT,
+	);
+});

@@ -111,6 +111,7 @@ import {
 	pipedOnLine,
 	redirectsStdin,
 } from "./_heredoc.mjs";
+import { substitutionEnd } from "./_substitution-end.mjs";
 
 const FILE_TOOLS = new Set(["Read", "Edit", "MultiEdit", "NotebookEdit"]);
 const SHELL_TOOLS = new Set(["Bash", "PowerShell"]);
@@ -164,6 +165,8 @@ const newState = (
 	unsure: false,
 	atCommand: true,
 	moved,
+	dir: null,
+	cdNext: false,
 	changed: false,
 	opened: false,
 	command: newCommand(),
@@ -180,15 +183,32 @@ const newState = (
     word after it is in command position if the target was. */
 const pushWord = (state) => {
 	const { word, atCommand } = state;
-	state.words.push({ word, moved: state.moved, sink: false });
+	state.words.push({ word, moved: state.moved, dir: state.dir, sink: false });
 	if (state.redirect) {
 		state.redirect = false;
 		return;
 	}
-	if (atCommand && CWD_CHANGE.test(word)) state.moved = state.changed = true;
+	noteDirectory(state, word);
+	if (atCommand && CWD_CHANGE.test(word)) {
+		state.moved = state.changed = true;
+		state.cdNext = true;
+	}
 	if (atCommand && !COMMAND_PREFIXES.has(word)) state.command.name ??= word;
 	if (OPENERS.has(word)) state.opened = true;
 	state.atCommand = atCommand && COMMAND_PREFIXES.has(word);
+};
+
+// A path that starts at a root, a drive, the home folder or a variable.
+const ROOTED = /^([\\/]|[A-Za-z]:|~|\$|%)/;
+
+/** After a directory change's name, its first operand is the folder the words
+    after it are relative to (`dir`), joined to the one before when relative
+    (`cd ~ && cd .aws`). The guard judges a moved word in that folder too. */
+const noteDirectory = (state, word) => {
+	if (!state.cdNext || word.startsWith("-")) return;
+	state.cdNext = false;
+	state.dir =
+		state.dir === null || ROOTED.test(word) ? word : `${state.dir}/${word}`;
 };
 
 /** Records the word just read as a heredoc's delimiter: the heredoc joins its simple
@@ -402,6 +422,7 @@ const readOperator = (state, ch) => {
 	if (COMMAND_STARTS.has(ch) || ch === BACKTICK) {
 		state.atCommand = true;
 		state.redirect = false;
+		state.cdNext = false;
 	}
 	commandEffect(state, ch, or);
 };
@@ -419,7 +440,27 @@ const readQuoted = (state, ch) => {
 	else if (escapesInQuotes(state, ch)) state.word += state.text[++state.index];
 	else if (state.quote === '"' && startsExpansion(state, ch))
 		readExpansion(state);
+	else if (state.quote === '"' && startsSubstitution(state, ch))
+		readSubstitution(state);
 	else state.word += ch;
+};
+
+/** True when `ch` is the `$` of a Bash `$(...)` command substitution. */
+const startsSubstitution = (state, ch) =>
+	state.bash && ch === "$" && state.text[state.index + 1] === "(";
+
+/** A `$(...)` inside double quotes: its quotes are its own (`"$(echo ")")"`), so
+    the whole substitution joins the word, to be read as a command
+    (substitutionPaths). One with no closer is read as before, character by
+    character. */
+const readSubstitution = (state) => {
+	const end = substitutionEnd(state.text, state.index + 2);
+	if (end === -1) {
+		state.word += "$";
+		return;
+	}
+	state.word += state.text.slice(state.index, end + 1);
+	state.index = end;
 };
 
 // The closer of a `${...}` or `$[...]` expansion, by its opener.
@@ -570,7 +611,8 @@ const FLAG_VALUE = /^--?[^=\s]+=(.+)$/;
 const isSpaced = (item) => SPACE.test(item.word) || (item.sink && !item.moved);
 
 /** A shell word as the guard reads it. */
-const targetWord = ({ word, moved }) => ({ word, moved });
+const targetWord = ({ word, moved, dir = null }) =>
+	dir === null ? { word, moved } : { word, moved, dir };
 
 /** Shell words (`{ word, moved, sink? }`) as `{ plain, spaced }` targets: each word,
     and the value of a `--flag=` or `-flag=` word, split by whether it is spaced. A
@@ -673,7 +715,11 @@ const substitutionPaths = (items, bash, depth) => {
 				? pathsOf(baseShellWords(body))
 				: shellPaths(body, bash, depth + 1);
 		const move = (list) =>
-			list.map(({ word, moved }) => ({ word, moved: moved || item.moved }));
+			list.map(({ word, moved, dir }) => ({
+				word,
+				moved: moved || item.moved,
+				dir: dir ?? item.dir,
+			}));
 		return [{ plain: move(read.plain), spaced: move(read.spaced) }];
 	});
 	return {
