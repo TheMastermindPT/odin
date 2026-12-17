@@ -5,7 +5,7 @@
 // metadata call. Seam: the hook process, event JSON on stdin.
 
 import { spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
@@ -33,6 +33,21 @@ const linked = `${FX.root}/odin-linked`;
 const unsure = `${FX.root}/unsure`;
 mkdirSync(unsure);
 writeFileSync(`${unsure}/.git`, "not a gitdir line\n");
+
+// A repository without odin holding links (junctions; directory symlinks off
+// Windows) into an odin repository with an unapproved branch: `link` to its top,
+// `deep` to its `sub/` folder, whose path text never passes the `.git` above it.
+const linkHost = initRepo(`${FX.root}/link-host`);
+mkdirSync(`${FX.x}/sub`);
+const linkSkip = (() => {
+	try {
+		symlinkSync(FX.x, `${linkHost}/link`, "junction");
+		symlinkSync(`${FX.x}/sub`, `${linkHost}/deep`, "junction");
+		return undefined;
+	} catch (error) {
+		return `cannot create a link here (${error?.code})`;
+	}
+})();
 
 /** The hook's reason for `command` run in `cwd`, or "" for no opinion. */
 function reasonFor(command, cwd = plainRepo, tool = "Bash") {
@@ -152,6 +167,46 @@ describe("a repository without .odin/", () => {
 					"source env.sh && git checkout -b z",
 				],
 				OUTWARD,
+			);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("a link from a repository without .odin/ into one with it", () => {
+	it.skipIf(linkSkip !== undefined)(
+		"gates the odin repository the link leads to",
+		() => {
+			expectAsks(
+				["cd link && git commit -m x", "cd deep && git commit -m x"],
+				COMMIT_GATE,
+				linkHost,
+			);
+			expectAsks(
+				[
+					"git -C link switch -c feat",
+					"cd link/sub && git branch feat2",
+					"git -C deep switch -c feat",
+					"cd deep && git branch feat2",
+				],
+				CREATION,
+				linkHost,
+			);
+		},
+		TIMEOUT,
+	);
+
+	it.skipIf(linkSkip !== undefined)(
+		"asks when `..` follows the link, where the shell and git may disagree",
+		() => {
+			expectAsks(
+				[
+					"cd link/.. && git commit -m x",
+					"git -C link/.. switch -c feat",
+					"cd link/sub/../.. && git branch feat2",
+				],
+				"[odin-hook] ",
+				linkHost,
 			);
 		},
 		TIMEOUT,

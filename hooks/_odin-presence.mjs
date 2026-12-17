@@ -6,14 +6,16 @@
 //
 // Importable: odinPresence.
 
-import { existsSync, lstatSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { repositoryTop } from "./_git-folder.mjs";
 import { commonDirOf } from "./_guidance-seen.mjs";
 
 /** `{ present }` for the repository `dir` is in, or `{ problem }` when that cannot
     be told; an unsure case is never read as absent (degrade-distinguishes-broken).
-    A directory in no repository is absent. No git runs. */
+    A directory in no repository is absent. The directory is read by its real
+    path, as git reads it: a link into an odin repository leads there. No git
+    runs. */
 export function odinPresence(dir) {
 	if (process.env.GIT_DIR || process.env.GIT_WORK_TREE)
 		return { problem: "GIT_DIR or GIT_WORK_TREE is set" };
@@ -26,7 +28,7 @@ export function odinPresence(dir) {
 
 function presenceAt(dir) {
 	if (!existsSync(dir)) return { problem: `${dir} does not exist yet` };
-	const top = repositoryTop(dir);
+	const top = repositoryTop(realpathSync.native(dir));
 	if (top === null) return { present: false };
 	if (hasOdinFolder(top)) return { present: true };
 	const shared = commonDirOf(top);

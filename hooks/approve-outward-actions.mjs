@@ -54,7 +54,7 @@
 
 import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
 	createdNameWord,
@@ -3874,7 +3874,7 @@ function targetPlace(target, name, place) {
 	if (isComputed(target)) return { problem: "the directory is computed" };
 	if (UNFOLLOWED_DIRECTORY.test(target.value))
 		return { problem: `${name} ${target.value} leaves the directory unknown` };
-	return { dir: resolveDir(place.dir, target.value) };
+	return followedDir(place.dir, target.value);
 }
 
 /** `"$(git rev-parse --show-toplevel)"`, or PowerShell's
@@ -3903,6 +3903,32 @@ function resolveDir(base, path) {
 	return resolve(base, target);
 }
 
+/** `{ dir }`: where a directory change to `path` from `base` leads, or
+    `{ problem }` when a `..` in it follows a link, where the shell (by the path
+    text) and git (by the real path) may land in different folders. */
+function followedDir(base, path) {
+	const parts = path.split(/[\\/]/);
+	for (let i = 0; i < parts.length; i++) {
+		if (parts[i] !== "..") continue;
+		const from = resolveDir(base, parts.slice(0, i).join("/") || ".");
+		if (parentDiverges(from))
+			return {
+				problem: `${path} goes up out of a link, or a folder it cannot read`,
+			};
+	}
+	return { dir: resolveDir(base, path) };
+}
+
+/** Does `..` from `dir` lead elsewhere by its real path than by its text? */
+function parentDiverges(dir) {
+	try {
+		const real = realpathSync.native(dir);
+		return dirname(real) !== realpathSync.native(dirname(dir));
+	} catch {
+		return true;
+	}
+}
+
 /** Where the git invocation at `i` runs: `-C` moves it; `--git-dir` and
     `--work-tree` make it unknown. */
 function gitPlace(words, i, mode, place) {
@@ -3921,7 +3947,7 @@ function gitPlace(words, i, mode, place) {
 
 function gitDirectoryOption(place, word) {
 	if (isComputed(word)) return { problem: "git -C names a computed directory" };
-	return place.problem ? place : { dir: resolveDir(place.dir, word.value) };
+	return place.problem ? place : followedDir(place.dir, word.value);
 }
 
 /** The subcommand the git word at `i` runs, through inline aliases; null for a
