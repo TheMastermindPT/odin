@@ -36,7 +36,7 @@ import {
 import { presence, testKey, textOf } from "./proof-state.mjs";
 import { liveTest, refusalText } from "./proof-step.mjs";
 import { lastName, renameHistory } from "./rename-history.mjs";
-import { repoViews, resolveTestPath } from "./repo-view.mjs";
+import { idsIn, repoViews, resolveTestPath } from "./repo-view.mjs";
 import {
 	isTouches,
 	lineReader,
@@ -45,7 +45,6 @@ import {
 	unfencedLines,
 } from "./slice-lines.mjs";
 import { once } from "./slice-order.mjs";
-import { testIds } from "./test-titles.mjs";
 
 // ---- one path per file ----
 
@@ -77,7 +76,7 @@ const NOTHING = { counted: [], loose: [] };
 /** The tests `title` names in `file` at the base. */
 const testsAtBase = (view, file, title) => {
 	const path = resolveTestPath(view, file).path ?? file;
-	return testIds(view.sourceOf(path) ?? "", title, path)
+	return idsIn(view, path, title)
 		.map((test) => ({ file: path, test }))
 		.filter((test) => presence(view, test) !== "absent");
 };
@@ -462,7 +461,7 @@ export const proofLineage = ({ order, views, ...call }) => {
 		if (first === undefined) return null;
 		const end = ownSpans(ctx)[0]?.candidate ?? first.since;
 		return {
-			start: repoViews(root, base, end).candidate,
+			start: repoViews(root, base, end, views.candidate.facts).candidate,
 			settle: (test) => {
 				const settled = settledBy(ctx, test, names, counted);
 				return settled?.why ? null : settled;

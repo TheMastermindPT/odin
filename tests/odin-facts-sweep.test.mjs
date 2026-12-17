@@ -280,10 +280,17 @@ describe("without Python, and which files are swept", () => {
 		"no usable Python is uncertain, every test unavailable and none agreed",
 		() => {
 			const dir = repo({ "tests/test_a.py": AGREES });
+			put(
+				dir,
+				".odin/config.json",
+				JSON.stringify({ version: 1, facts: { python: "no/such/python" } }),
+			);
 			const text = sweep(dir);
 			expect(text.status).toBe(0);
 			expect(text.stdout).toMatch(/^facts-sweep: uncertain/);
-			expect(text.stdout).toMatch(/venv \(none\): unavailable: no Python/);
+			expect(text.stdout).toMatch(
+				/venv \(none\): unavailable: facts\.python no\/such\/python not run/,
+			);
 			const { env } = sweepJson(dir);
 			expect(env).toMatchObject({ status: "ok", verdict: "uncertain" });
 			expect(env.data.summary).toMatchObject({

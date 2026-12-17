@@ -1,12 +1,12 @@
-// tests/facts-shadow.test.mjs: the Python facts adapter in shadow beside the test scanner
-// (skills/_shared/facts/shadow.mjs). With `facts.shadow` on, the slice preflight hands
-// the shadow every Python test it located (file, test, text); the shadow places each with
-// locateTest and asks the adapter, one interpreter call per `.venv`, the venv looked up
-// from each test file's folder. Each disagreement, unsure or broken answer is one line of
+// tests/facts-shadow.test.mjs: the text scanner in shadow beside the Python facts
+// adapter, which decides (skills/_shared/facts/shadow.mjs). With `facts.shadow` on, the
+// slice preflight hands the shadow every Python test it located (file, test, text); the
+// shadow places each with locateTest and compares it with the adapter's facts, one
+// interpreter call per venv, the interpreter looked up from each test file's folder. Each
+// disagreement, unsure or broken answer is one line of
 // `<git-common-dir>/odin/facts-shadow.jsonl`, followed by one summary line naming the
-// venvs used. The scanner stays the verdict: the preflight's output never changes. Off,
-// nothing is spawned and nothing is written. Cases that need a real Python skip, naming
-// why, without one.
+// interpreters used. The preflight's output never changes with it. Off, nothing is
+// written. Cases that need a real Python skip, naming why, without one.
 
 import { execFileSync, spawnSync } from "node:child_process";
 import {
@@ -96,6 +96,9 @@ const emptyFacts = () => {
 	};
 	return { spawn, calls };
 };
+
+// An environment with no Python on PATH and no active venv.
+const NO_PATH = { PATH: "" };
 
 const LOG = (dir) => join(dir, ".git", "odin", "facts-shadow.jsonl");
 const logOf = (dir) =>
@@ -229,6 +232,7 @@ describe("unsure is never agreement", () => {
 		const dir = repo();
 		let spawned = 0;
 		shadowRun(dir, [["tests/test_a.py", SKIPPED_CLASS, "TestA::test_a"]], {
+			env: NO_PATH,
 			spawn: () => {
 				spawned++;
 				return { status: 0 };
@@ -316,7 +320,7 @@ describe("one call per .venv, each looked up from the test file's folder", () =>
 				["web/tests/test_c.py", "def test_c():\n    pass\n", "test_c"],
 				["tools/test_d.py", "def test_d():\n    pass\n", "test_d"],
 			],
-			{ spawn },
+			{ spawn, env: NO_PATH },
 		);
 		expect(calls).toHaveLength(2);
 		expect(calls.map((c) => c.replaceAll("\\", "/"))).toEqual([
@@ -400,20 +404,25 @@ const preflightRepo = ({ python = false } = {}) => {
 };
 
 const shadow = (on) => ({ version: 1, facts: { shadow: on } });
+const NO_PYTHON = "no/such/python";
+const noPython = (facts) => ({
+	version: 1,
+	facts: { ...facts, python: NO_PYTHON },
+});
 
 describe("B6: the preflight's output is the same, shadow on or off", () => {
 	it(
-		"off or left out: byte-identical output and no log; on without Python: the same output, an unavailable summary",
+		"off or left out: byte-identical output and no log; on: the same output, an unavailable summary (no Python)",
 		() => {
 			const r = preflightRepo();
-			const none = r.run();
+			const none = r.run(noPython({}));
 			expect(none.status).toBe(0);
 			expect(none.stdout).toContain(
 				"rerun-pin: pytest tests/test_x.py::test_b",
 			);
-			expect(r.run(shadow(false))).toEqual(none);
+			expect(r.run(noPython({ shadow: false }))).toEqual(none);
 			expect(existsSync(LOG(r.dir))).toBe(false);
-			expect(r.run(shadow(true))).toEqual(none);
+			expect(r.run(noPython({ shadow: true }))).toEqual(none);
 			expect(logOf(r.dir)).toEqual([
 				expect.objectContaining({
 					kind: "summary",

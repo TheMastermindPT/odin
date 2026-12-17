@@ -31,19 +31,13 @@ import { readFileSync } from "node:fs";
 import { posix } from "node:path";
 import { alteredState, openStep, testKey } from "./proof-state.mjs";
 import { lastName, renameHistory } from "./rename-history.mjs";
-import { resolveTestPath } from "./repo-view.mjs";
+import { idsIn, resolveTestPath, titlesIn } from "./repo-view.mjs";
 import { runnerFor } from "./runners.mjs";
 import { shellLine } from "./shell-word.mjs";
 import { once, sliceNames } from "./slice-order.mjs";
 import { isTest } from "./source-vocab.mjs";
 import { contractSections, parseTestContract } from "./test-contract.mjs";
-import {
-	escapeRegExp,
-	isPython,
-	isTitledBy,
-	testIds,
-	titlesStartingWith,
-} from "./test-titles.mjs";
+import { escapeRegExp, isPython, isTitledBy } from "./test-titles.mjs";
 
 // ---- what an owner tracks ----
 
@@ -128,13 +122,16 @@ const followed = (ctx, owner, { where, seeds, isWanted }) => {
 	return past.tests.map((test) => ({ ...owner, ...test }));
 };
 
+/** The test ids `title` names in the base file `path` (the title itself when there is
+    none). */
+const idsAtBase = (ctx, path, title) =>
+	path === undefined ? [title] : idsIn(ctx.base, path, title);
+
 /** One contract test of an earlier slice as tracked tests (one per pytest node id). */
 const trackedTests = (ctx, owner, { path: written, title }) => {
 	const where = atBase(ctx, owner.slice, written);
 	const { path } = where;
-	const source = path === undefined ? "" : (ctx.base.sourceOf(path) ?? "");
-	const ids =
-		title === undefined ? [undefined] : testIds(source, title, path ?? written);
+	const ids = title === undefined ? [undefined] : idsAtBase(ctx, path, title);
 	const seeds =
 		path === undefined
 			? []
@@ -153,9 +150,8 @@ const trackedTests = (ctx, owner, { path: written, title }) => {
 const testsByIdIn = (ctx, owner, b, written) => {
 	const where = atBase(ctx, owner.slice, written);
 	const { path } = where;
-	const source = path === undefined ? "" : (ctx.base.sourceOf(path) ?? "");
-	const seeds = titlesStartingWith(source, b.id, path ?? written)
-		.flatMap((title) => testIds(source, title, path))
+	const seeds = (path === undefined ? [] : titlesIn(ctx.base, path, b.id))
+		.flatMap((title) => idsIn(ctx.base, path, title))
 		.map((test) => ({ file: path, test }));
 	const isFile = isFileOf(written, path);
 	const isOfId = ({ file, test }) =>

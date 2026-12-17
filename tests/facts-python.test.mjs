@@ -2,23 +2,15 @@
 // One interpreter call (`-I -S -B`, `ast` only, no `site`) answers for every source of a run: each
 // test function and class with its lines, its skip/xfail/parametrize marks and its class
 // nesting. A file Python cannot parse is `broken` with the version, never "test absent";
-// a crashed interpreter or unreadable output is `broken` for the whole call. A `.venv`
-// python is run only when it is a real interpreter binary of an uncommitted venv, inside
-// it or its `pyvenv.cfg` home. Cases that need a real Python skip, naming why, without one.
+// a crashed interpreter or unreadable output is `broken` for the whole call. Which python
+// runs is tests/facts-python-find.test.mjs's. Cases that need a real Python skip, naming
+// why, without one.
 
 import { execFileSync, spawnSync } from "node:child_process";
-import {
-	existsSync,
-	mkdirSync,
-	mkdtempSync,
-	rmSync,
-	writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-	findPython,
 	pythonAnswer,
 	runPythonFacts,
 } from "../skills/_shared/facts/python.mjs";
@@ -282,78 +274,6 @@ describe("a failed call is broken, never an answer", () => {
 			why: "spawn py ENOENT",
 		});
 	});
-});
-
-describe("findPython: the project's own .venv python, run only when it is real", () => {
-	const ELF = Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0, 0, 0, 0]);
-	const MZ = Buffer.from([0x4d, 0x5a, 0x90, 0, 0, 0, 0, 0]);
-	const put = (dir, path, body) => {
-		mkdirSync(dirname(join(dir, path)), { recursive: true });
-		writeFileSync(join(dir, path), body);
-	};
-	/** A git repository with a `.venv` whose pythons hold `body`; `cfg` is its pyvenv.cfg
-	    text, none when null. */
-	const venvRepo = ({ body = null, cfg = "home = /nowhere\n" } = {}) => {
-		const dir = mkdtempSync(join(tmpdir(), "odin-facts-venv-"));
-		dirs.push(dir);
-		execFileSync("git", ["init", "-q"], { cwd: dir });
-		put(dir, ".venv/Scripts/python.exe", body ?? MZ);
-		put(dir, ".venv/bin/python", body ?? ELF);
-		if (cfg !== null) put(dir, ".venv/pyvenv.cfg", cfg);
-		return dir;
-	};
-
-	it("B3: a folder with no .venv has no interpreter, with the reason", () => {
-		const dir = mkdtempSync(join(tmpdir(), "odin-facts-none-"));
-		dirs.push(dir);
-		const found = findPython(dir, "tests");
-		expect(found.python).toBeUndefined();
-		expect(found.why).toMatch(/^no Python interpreter: no \.venv/);
-	});
-
-	it("an interpreter binary inside an uncommitted venv is run", () => {
-		const dir = venvRepo();
-		expect(findPython(dir, "tests")).toEqual({
-			python: expect.stringContaining(".venv"),
-			venv: ".venv",
-		});
-	});
-
-	it("a script in place of the python is not run", () => {
-		const dir = venvRepo({ body: "#!/bin/sh\necho pwned\n" });
-		expect(findPython(dir, "tests").why).toMatch(
-			/^python not run: \.venv\/.*python(\.exe)? is not an interpreter binary$/,
-		);
-	});
-
-	it("a venv without pyvenv.cfg is not run", () => {
-		const dir = venvRepo({ cfg: null });
-		expect(findPython(dir, "tests").why).toBe(
-			"python not run: no pyvenv.cfg in .venv",
-		);
-	});
-
-	it("a venv committed to the repository is not run", () => {
-		const dir = venvRepo();
-		execFileSync("git", ["add", "-f", ".venv"], { cwd: dir });
-		expect(findPython(dir, "tests").why).toBe(
-			"python not run: .venv is committed to the repository",
-		);
-	});
-
-	itPython(
-		"a real venv's python, maybe a link to its base interpreter, is run",
-		() => {
-			const venv = bareVenv();
-			try {
-				execFileSync("git", ["init", "-q"], { cwd: venv.dir });
-				expect(findPython(venv.dir, "").python).toBeDefined();
-			} finally {
-				venv.remove();
-			}
-		},
-		TIMEOUT,
-	);
 });
 
 describe("pythonAnswer reads the facts of one file", () => {

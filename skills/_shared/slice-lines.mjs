@@ -23,10 +23,10 @@ import { parseFences } from "./fences.mjs";
 import { isRename, isRetirement } from "./proof-lines.mjs";
 import { openStep, textOf } from "./proof-state.mjs";
 import { judgeRetirements, judgeTouches } from "./proof-step.mjs";
-import { resolveTestPath } from "./repo-view.mjs";
+import { idsIn, resolveTestPath } from "./repo-view.mjs";
 import { evidenceSection, once, sliceNames } from "./slice-order.mjs";
 import { contractSections, parseTestContract } from "./test-contract.mjs";
-import { isTitledBy, testIds } from "./test-titles.mjs";
+import { isTitledBy } from "./test-titles.mjs";
 
 // ---- the ranges ----
 
@@ -153,7 +153,7 @@ export const recordedTouches = (path) =>
 const isTestLineOf = (view, { file, test }, t) =>
 	t.title !== undefined &&
 	resolveTestPath(view, t.path).path === file &&
-	testIds(view.sourceOf(file) ?? "", t.title, file).includes(test);
+	idsIn(view, file, t.title).includes(test);
 
 /** Whether a contract of the slice file at `path` names a test of a view as its own: by a
     Test line, or by its ID for a behavior with none. */
@@ -245,6 +245,7 @@ export const lineReader = ({ root, base, candidate, views, slices }) => {
 					root,
 					...span,
 					views: isWhole(span) ? views : undefined,
+					facts: views?.candidate.facts,
 				}),
 				isOwn,
 			})),

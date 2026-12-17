@@ -46,7 +46,10 @@
 //   node slice-preflight.mjs --artifact <brief.md> --slice <slice-id>
 //                            --base <rev> --candidate <rev> [--evidence <path>]...
 // Prints `preflight: clean` (exit 0), `preflight: partial` (exit 0: some Test lines
-// could not be read and are listed as `unchecked:`, never reported clean) or
+// could not be read and are listed as `unchecked:`, never reported clean; so is each
+// Python file the ast facts could not decide for, `<path>: python unavailable: <why>;
+// text scanner used`, `<path>: unsure: <why>; text scanner used` or `<path>: broken:
+// <why>`, facts/python-tests.mjs) or
 // `preflight: findings` (exit 1), then `finding:`, `unchecked:`, `diagnostic:`,
 // `reprove:`, `reprove-pin:`, `rerun-earlier:` and `rerun-pin:` lines. A broken call prints `slice-preflight: broken: <detail>` on stderr
 // and exits 2, never a result; a `.odin/config.json` that cannot be used (odin-config.mjs)
@@ -60,6 +63,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { earlierProofs } from "./earlier-proofs.mjs";
+import { pythonFacts } from "./facts/python-session.mjs";
 import { locatedTests, runFactsShadow } from "./facts/shadow.mjs";
 import { isMain } from "./is-main.mjs";
 import { loadOdinConfig } from "./odin-config.mjs";
@@ -70,7 +74,14 @@ import {
 	refactorPinOutcome,
 	rerunPinLines,
 } from "./refactor-pins.mjs";
-import { git, repoViews, resolveTestPath } from "./repo-view.mjs";
+import {
+	git,
+	holdsIn,
+	idsIn,
+	repoViews,
+	resolveTestPath,
+	titlesIn,
+} from "./repo-view.mjs";
 import { languageOfPath } from "./reprove-language.mjs";
 import { runnerTail } from "./runners.mjs";
 import { shellLine } from "./shell-word.mjs";
@@ -78,12 +89,7 @@ import { earlierSlices, sliceNames } from "./slice-order.mjs";
 import { isTest } from "./source-vocab.mjs";
 import { spikeMarkerFindings } from "./spike-markers.mjs";
 import { parseTestContract } from "./test-contract.mjs";
-import {
-	hasTitle,
-	isPython,
-	pythonNodeIds,
-	titlesStartingWith,
-} from "./test-titles.mjs";
+import { isPython, pythonNodeIds } from "./test-titles.mjs";
 
 // The parser lives in test-contract.mjs, which owns the Test line grammar.
 export { parseTestContract, pythonNodeIds };
@@ -131,16 +137,17 @@ const parseArgs = (argv) => {
 };
 
 /** The finding for one test at its resolved file, or null when it holds. A titled test
-    needs its title in the file; a whole-file test of a non-pin behavior needs the slice
+    needs its title in the file (a Python file whose facts are broken cannot tell, and is
+    listed as unchecked instead); a whole-file test of a non-pin behavior needs the slice
     to have changed the file, since no title says what the slice wrote. */
 const resolvedFinding = (repo, b, { title, path: written }, path) => {
 	if (title === undefined)
 		return b.pin || repo.changed.has(path)
 			? null
 			: `untouched-test-file: ${b.id} ${written}`;
-	return hasTitle(repo.sourceOf(path), title, path)
-		? null
-		: `missing-test-title: ${b.id} ${written} :: ${title}`;
+	return holdsIn(repo, path, title) === false
+		? `missing-test-title: ${b.id} ${written} :: ${title}`
+		: null;
 };
 
 /** The finding and diagnostic of a test found at `path`: a refactor pin's own checks
@@ -182,27 +189,27 @@ const testsById = (repo, b) =>
 	[...repo.changed]
 		.filter((path) => isTest(path) && repo.tree.has(path))
 		.flatMap((path) =>
-			titlesStartingWith(repo.sourceOf(path) ?? "", b.id, path).map(
-				(title) => ({
-					title,
-					path,
-				}),
-			),
+			titlesIn(repo, path, b.id).map((title) => ({
+				title,
+				path,
+			})),
 		);
 
-/** The text of the file a contract path resolves to at the candidate, or "". */
-const resolvedSource = (repo, written) => {
+/** The pytest node ids a Python title names in the file a contract path resolves to at
+    the candidate, the title itself when it resolves to none. */
+const resolvedIds = (repo, written, title) => {
 	const { path } = resolveTestPath(repo, written);
-	return path === undefined ? "" : (repo.sourceOf(path) ?? "");
+	return path === undefined ? [title] : idsIn(repo, path, title);
 };
 
 /** A test with its Python title made a full pytest node id: one test per id, read from
     the file its path resolves to (a bare file name finds `tests/test_x.py`). */
 const qualified = (repo, test) =>
 	test.title !== undefined && isPython(test.path)
-		? pythonNodeIds(resolvedSource(repo, test.path), test.title).map(
-				(title) => ({ ...test, title }),
-			)
+		? resolvedIds(repo, test.path, test.title).map((title) => ({
+				...test,
+				title,
+			}))
 		: [test];
 
 /** The behavior with its tests: the contract's, or else the ones found by ID. */
@@ -492,20 +499,35 @@ const headline = (findings, pending) => {
 
 const REQUIRED_OPTIONS = ["artifact", "slice", "base", "candidate", "cwd"];
 
+/** The result with what the Python facts session `facts` noted (a text scanner answer
+    used, a file Python cannot parse) listed as unchecked: such a run is never clean. */
+const withFactsNotes = (result, facts) => {
+	const notes = facts.notes().map(({ path, why }) => `${path}: ${why}`);
+	if (notes.length === 0) return result;
+	return {
+		...result,
+		outcome: result.outcome === "clean" ? "partial" : result.outcome,
+		unchecked: [...result.unchecked, ...notes],
+	};
+};
+
 /** The checks of one call, with the diagnostics in their print order: the contract's and
     the tests' (`checks`) before the re-proof plan, the runner's (`runner`) after it.
-    Throws on a broken call. */
+    Python tests are read through one facts session (facts/python-session.mjs), its
+    venvs looked up where the runners are. Throws on a broken call. */
 const preflight = (options, cwd) => {
 	const repo = resolveRepo(cwd, options);
 	const config = loadOdinConfig(repo.root);
-	const views = repoViews(repo.root, repo.base, repo.candidate);
+	const facts = pythonFacts({
+		root: repo.root,
+		venvRoot: options.runnerRoot ?? repo.root,
+		configured: config.facts.python,
+	});
+	const views = repoViews(repo.root, repo.base, repo.candidate, facts);
 	const result = checks(options, cwd, { ...repo, config, views });
 	if (config.facts.shadow)
-		runFactsShadow(
-			{ root: repo.root, venvRoot: options.runnerRoot ?? repo.root },
-			locatedTests(views),
-		);
-	return result;
+		runFactsShadow({ root: repo.root, facts }, locatedTests(views));
+	return withFactsNotes(result, facts);
 };
 
 /** The checks of one call in the resolved repository, under its `config`, reading
