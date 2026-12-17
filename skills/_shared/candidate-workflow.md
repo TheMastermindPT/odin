@@ -147,6 +147,8 @@ Run the deterministic checks (tests, types, lint, and CodeScene where available)
 before dispatching any candidate-mode review agent. These are the repository's
 normal checks, not its deepest pre-push gate; that one runs once, on the final
 candidate.
+CodeScene among them is advisory (**Available Quality Checks**): a score below
+its target never stops review on its own.
 
 Slice preflight invocations (`odin preflight`, `data.earlier_proofs`, flat briefs, and `fix<N>` rounds) live in `${CLAUDE_PLUGIN_ROOT}/skills/_shared/review-and-integration.md`.
 Findings (exit 1, `changes-required`) are fixed before any reviewer runs (no fix

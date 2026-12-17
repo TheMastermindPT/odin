@@ -31,7 +31,7 @@ contract:
 
 READ `${CLAUDE_PLUGIN_ROOT}/skills/_shared/candidate-workflow.md` before validation or resume. It owns the brief/test contract, workspace preservation, candidate and contract identity, exact review input and dispatch, project gates, human acceptance, and integration consent. Audit those rules rather than inventing a second workflow.
 
-Validate is read-only for source, tests, plans, approval records, and existing evidence. Its only authored document is a fresh validation report and that report's hash stamp; the re-prove helper's log and report under the git dir are scratch output, not documents. Run checks in a way that preserves the candidate; report fixes for implement instead of editing tests or source, including during mutation analysis. Reviewers are read-only too.
+Validate is read-only for source, tests, plans, approval records, and existing evidence. Its only authored document is a fresh validation report and that report's hash stamp; the re-prove helper's log and report under the git dir are scratch output, not documents. The one record it may add is an `odin accept --evidence` record for an acceptance given before records existed (see the acceptance rules below): a new file that changes no existing evidence. Run checks in a way that preserves the candidate; report fixes for implement instead of editing tests or source, including during mutation analysis. Reviewers are read-only too.
 
 ## Input and Metadata
 
