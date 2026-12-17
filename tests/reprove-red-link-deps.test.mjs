@@ -30,7 +30,8 @@ afterEach(cleanup);
 // The package-manager stand-in, committed as `pm.mjs`. `--swap <entry>` replaces
 // `node_modules/<entry>` (through the link) with a link into the run folder, as a
 // reinstall from another manifest does; `--escape <dir>` leaves a link to `dir` in the
-// run folder; `--mark <file>` writes that file, so a test sees it ran. Exits 1 (red).
+// run folder; `--mark <file>` writes that file, so a test sees it ran; each `--write
+// <path>` rewrites that file of the run folder. Exits 1 (red).
 const PM = `import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 const args = process.argv.slice(2);
@@ -48,6 +49,12 @@ if (swap) {
 	rmSync(at, { recursive: true, force: true });
 	mkdirSync(dirname(at), { recursive: true });
 	symlinkSync(store, at, "junction");
+}
+for (const [at, arg] of args.entries()) {
+	if (arg !== "--write") continue;
+	const file = join(process.cwd(), args[at + 1]);
+	mkdirSync(dirname(file), { recursive: true });
+	writeFileSync(file, "rewritten\\n");
 }
 if (opt("--escape")) symlinkSync(opt("--escape"), join(process.cwd(), "out-link"), "junction");
 process.exit(1);
@@ -278,6 +285,178 @@ describe("scratch removal and links (odin#67)", () => {
 				.soft(readlinkSync(join(repo, "node_modules", "other")))
 				.toContain(".store");
 			expect(realEntry(repo)).toEqual(INTACT);
+		},
+		TEST_TIMEOUT,
+	);
+});
+
+/** The helper on `commit` with `--link node_modules` and `before` ahead of `--`, the
+    stand-in given `pm` as its arguments. */
+const pmRun = (repo, commit, { before = [], pm = [] } = {}) =>
+	runHelper(
+		[
+			"--commit",
+			commit,
+			...before,
+			"--link",
+			"node_modules",
+			"--",
+			NODE,
+			"pm.mjs",
+			...pm,
+			"{tests}",
+		],
+		repo,
+	);
+
+const UNSAFE =
+	/^reprove-red: broken: dependencies changed: (.+); --link node_modules is unsafe at (this base|the commit)/;
+
+describe("install inputs beyond manifests (odin#67 review)", () => {
+	it.each([
+		".npmrc",
+		"pnpm-workspace.yaml",
+		".yarnrc.yml",
+		".yarnrc",
+		".pnp.cjs",
+		".pnp.loader.mjs",
+		".pnpmfile.cjs",
+		"bunfig.toml",
+		"patches/dep@1.0.0.patch",
+		".python-version",
+	])(
+		"a slice that changes %s is broken before the command runs",
+		(input) => {
+			const { repo } = depRepo("", { [input]: "a\n" });
+			put(repo, input, "b\n");
+			put(repo, "tests/a.test.mjs", "export {};\n");
+			const slice = commitAll(repo, "slice");
+			const mark = join(tempDir(), "ran");
+			const run = pmRun(repo, slice, { pm: ["--mark", mark] });
+			expect.soft(run.status).toBe(2);
+			expect.soft(run.stderr.match(UNSAFE)?.[1]).toBe(input);
+			expect(existsSync(mark), "the command never ran").toBe(false);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"a lockfile git ignores is never a reason to refuse",
+		() => {
+			const { repo } = depRepo("", {
+				".gitignore": "node_modules/\npackage-lock.json\n",
+			});
+			put(repo, "package-lock.json", '{"lockfileVersion":3}\n');
+			put(repo, "tests/a.test.mjs", "export {};\n");
+			const slice = commitAll(repo, "slice");
+			const run = pmRun(repo, slice);
+			expect.soft(run.stderr).toBe("");
+			expect(run.lines.at(-1)).toBe("result: red");
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"with --shadow two-sided, a commit whose manifest differs from the working tree is broken at the commit",
+		() => {
+			const { repo } = depRepo();
+			put(repo, "package.json", '{"name":"t","version":"2.0.0"}\n');
+			put(repo, "tests/a.test.mjs", "export {};\n");
+			const slice = commitAll(repo, "slice");
+			// The working tree is back at the base's manifest: only the commit side differs.
+			put(repo, "package.json", '{"name":"t"}\n');
+			const mark = join(tempDir(), "ran");
+			const shadowed = pmRun(repo, slice, {
+				before: ["--shadow", "two-sided"],
+				pm: ["--mark", mark],
+			});
+			expect.soft(shadowed.status).toBe(2);
+			expect
+				.soft(shadowed.stderr.match(UNSAFE)?.slice(1))
+				.toEqual(["package.json", "the commit"]);
+			expect.soft(existsSync(mark), "the command never ran").toBe(false);
+			const plain = pmRun(repo, slice);
+			expect(plain.lines.at(-1)).toBe("result: red");
+		},
+		TEST_TIMEOUT,
+	);
+});
+
+describe("a reinstall below the top level is caught (odin#67 review)", () => {
+	/** A pnpm-like installed folder: state file, store and bin entries. */
+	const pnpmRepo = () => {
+		const made = depRepo();
+		put(made.repo, "node_modules/.modules.yaml", "layoutVersion: 5\n");
+		put(made.repo, "node_modules/.pnpm/lock.yaml", "lockfileVersion: 9\n");
+		put(made.repo, "node_modules/.pnpm/dep@1/node_modules/dep/i.js", "real\n");
+		put(made.repo, "node_modules/.bin/dep", "real\n");
+		put(made.repo, "tests/a.test.mjs", "export {};\n");
+		return { ...made, slice: commitAll(made.repo, "slice") };
+	};
+
+	it.each([
+		["node_modules/.modules.yaml", ".modules.yaml"],
+		["node_modules/.pnpm/lock.yaml", ".pnpm/lock.yaml"],
+		["node_modules/.pnpm/dep@2/node_modules/dep/i.js", ".pnpm"],
+		["node_modules/.bin/other", ".bin"],
+		["node_modules/.package-lock.json", ".package-lock.json"],
+	])(
+		"a run that writes %s is broken",
+		(path, named) => {
+			const { repo, slice } = pnpmRepo();
+			const run = pmRun(repo, slice, { pm: ["--write", path] });
+			expect.soft(run.status).toBe(2);
+			expect.soft(run.stdout).toBe("");
+			expect(run.stderr).toMatch(
+				/^reprove-red: broken: linked folder changed by the run: node_modules \(/,
+			);
+			expect(run.stderr).toContain(named);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it.each([
+		"node_modules/.vite/vitest/results.json",
+		"node_modules/.cache/tool/state.json",
+		"node_modules/.vite-temp/vite.config.ts.timestamp-1.mjs",
+	])(
+		"a tool cache the run creates (%s) is not a change",
+		(path) => {
+			const { repo, slice } = pnpmRepo();
+			const run = pmRun(repo, slice, { pm: ["--write", path] });
+			expect.soft(run.stderr).toBe("");
+			expect(run.lines.at(-1)).toBe("result: red");
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"a tool cache beside a reinstall still leaves the run broken",
+		() => {
+			const { repo, slice } = pnpmRepo();
+			const run = pmRun(repo, slice, {
+				pm: [
+					"--write",
+					"node_modules/.vite/vitest/results.json",
+					"--write",
+					"node_modules/.modules.yaml",
+				],
+			});
+			expect.soft(run.status).toBe(2);
+			expect(run.stderr).toMatch(
+				/^reprove-red: broken: linked folder changed by the run: node_modules \(\.modules\.yaml \(content\)\)/,
+			);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"a run that reads the installed folder only keeps its output",
+		() => {
+			const { repo, slice } = pnpmRepo();
+			const run = pmRun(repo, slice);
+			expect.soft(run.stderr).toBe("");
+			expect(run.lines.at(-1)).toBe("result: red");
 		},
 		TEST_TIMEOUT,
 	);

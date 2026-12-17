@@ -11,7 +11,9 @@
 // keep their import path.
 //
 // It also owns the RISK vocabulary (D15 of the risk-lanes design, S3): dependency
-// manifests and lockfiles (the union of review-range.mjs's two former regexes),
+// manifests and lockfiles (the union of review-range.mjs's two former regexes), the
+// install inputs a linked dependency folder was installed from (their union with
+// package-manager config, odin#67),
 // migrations, CI config, container files and env files —
 // so the lane classifier and review-range read one list instead of copies — and the
 // schema and API-surface kinds the lane classifier reports (SCHEMA_KINDS, W2a S5b).
@@ -19,7 +21,7 @@
 // Importable-only: no CLI, no isMain.
 // Importable: SOURCE_EXT, CITE_EXT, extOf, isSource, isTest, isFixtureOrMock, isFixture,
 // isTestTree, isPythonTest, isTestData, isPythonTestSupport, isPythonSupportCode,
-// JS_CODE_EXTS, isJsSupportCode, isJsTestHelper, TEST_EXCLUDE_RE, isManifest, isLockfile, isMigration, isCiConfig, isContainerFile, LANE_CONFIG_FILE,
+// JS_CODE_EXTS, isJsSupportCode, isJsTestHelper, TEST_EXCLUDE_RE, isManifest, isLockfile, isInstallInput, isMigration, isCiConfig, isContainerFile, LANE_CONFIG_FILE,
 // LANE_CONFIG_FILES, isLaneConfig, isEnvFile, secretPathKind, isSecretPath, SCHEMA_KINDS, isGenerated, isMedia,
 // isToolConfig, isToolHome, COSMIC_SESSIONS.
 
@@ -241,6 +243,21 @@ const LOCKFILE_NAME_RE =
 export const isManifest = (p) => MANIFEST_NAME_RE.test(baseOf(p));
 /** True for a dependency lockfile (a subset of isManifest). */
 export const isLockfile = (p) => LOCKFILE_NAME_RE.test(baseOf(p));
+
+// Package-manager configuration that drives an install besides the manifests and
+// lockfiles (odin#67): npm, pnpm, Yarn (Berry's Plug'n'Play files too) and Bun settings,
+// and the Python version uv or pyenv pick a `.venv`'s interpreter from.
+const INSTALL_CONFIG_NAME_RE =
+	/^(\.npmrc|pnpm-workspace\.yaml|\.pnpmfile\.cjs|\.yarnrc(\.yml)?|\.pnp\.(cjs|loader\.mjs)|bunfig\.toml|\.python-version)$/i;
+
+/** True for an install input: what a package manager reads when it installs a
+    dependency folder. The union of the manifests and lockfiles (isManifest), the
+    package-manager configuration above, and any file under a `patches/` folder (pnpm's
+    patched dependencies). */
+export const isInstallInput = (p) =>
+	isManifest(p) ||
+	INSTALL_CONFIG_NAME_RE.test(baseOf(p)) ||
+	/(^|\/)patches\//i.test(slashed(p));
 
 /** A migration: a `migration(s)` directory or a `.sql` file — the one rule
     review-range.mjs imports. */
