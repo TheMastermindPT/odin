@@ -245,6 +245,7 @@ export const REQUIRED_COMMANDS = [
 	"ratchet",
 	"migrations",
 	"lessons",
+	"proof",
 ];
 
 /** The REQUIRED_COMMANDS that `names` (the commands `odin --help` lists) lacks. */
