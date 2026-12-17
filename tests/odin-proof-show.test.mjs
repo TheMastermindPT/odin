@@ -198,15 +198,18 @@ describe("B6: green comes only from the commit side", () => {
 		TIMEOUT,
 	);
 
-	it(
-		"--repeat 2 with only the second run's shadow broken is green unsure (two-sided broken: ...)",
-		() => {
+	it.each([
+		["first", [2]],
+		["second", [4]],
+	])(
+		"--repeat 2 with only the %s run's shadow broken is green unsure (two-sided broken: ...)",
+		(_, breakOn) => {
 			const runs = redRuns(["B1: adds"]);
-			// Runs 1 and 3 are the base sides, 2 and 4 the commit sides: run 4 breaks.
+			// Runs 1 and 3 are the base sides, 2 and 4 the commit sides: `breakOn` breaks.
 			const counter = join(temp(), "count.txt");
 			const r = sliceRepo(temp(), {
-				baseRun: { ...runs.baseRun, counter, breakFrom: 99 },
-				commitRun: { ...runs.commitRun, counter, breakFrom: 4 },
+				baseRun: { ...runs.baseRun, counter, breakOn: [] },
+				commitRun: { ...runs.commitRun, counter, breakOn },
 			});
 			reprove(
 				r.dir,
@@ -362,6 +365,16 @@ describe("B9: unreadable records are broken; absent records are none recorded", 
 		}
 	});
 
+	it("<git-common-dir>/odin as a file is cannot read <path> (ENOTDIR), exit 2, never none recorded", () => {
+		const dir = initRepo(`${temp()}/repo`);
+		writeFileSync(dirname(proofDir(dir)), "");
+		const run = show(dir);
+		expect(run.exitCode).toBe(2);
+		expect(run.envelope.diagnostics).toContain(
+			`cannot read ${proofDir(dir)} (ENOTDIR)`,
+		);
+	});
+
 	it("proof as a file is cannot read <path> (ENOTDIR), exit 2", () => {
 		const dir = initRepo(`${temp()}/repo`);
 		mkdirSync(dirname(proofDir(dir)), { recursive: true });
@@ -393,5 +406,14 @@ describe("B9: unreadable records are broken; absent records are none recorded", 
 		const file = show(other);
 		expect(file.exitCode).toBe(2);
 		expect(file.envelope.diagnostics).toContain(`${shard} is a link`);
+	});
+});
+
+describe("odin proof --help", () => {
+	it("says a torn line stays unsure until a person repairs the shard file", () => {
+		const help = odin(".", ["proof", "--help"]);
+		expect(help.envelope.summary).toContain(
+			"A torn line stays unsure until a person repairs the shard file.",
+		);
 	});
 });

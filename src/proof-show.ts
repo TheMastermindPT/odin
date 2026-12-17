@@ -18,14 +18,15 @@
 // for any other row, a filter matching nothing (`proof: none recorded for <filter>`) or
 // no `proof/` folder yet (`proof: none recorded`). Broken (exit 2, data null, the rows
 // in diagnostics): an unreadable or newer-schema line (every row of its shard unsure),
-// a `proof/` that is not a readable folder, a folder or shard that is a link, a shard
-// that cannot be read. None of these reads `none recorded`
+// a `proof/` that is not a readable folder (also under a plain-file `odin`), a folder or
+// shard that is a link, a shard that cannot be read. A torn line stays unsure until a
+// person repairs the shard file: the writer never rewrites a line. None of these reads `none recorded`
 // (degrade-distinguishes-broken).
 //
 // Importable: proofCommand, showProof (with a reader seam for tests).
 
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { parseCall } from "./args.ts";
 import {
 	type Command,
@@ -150,10 +151,35 @@ const readShard = (file: string, io: Io): Shard | string => {
 	}
 };
 
+/** True when the folder above `folder` exists but is no folder: Windows says ENOENT
+    for a path under a file, so a plain-file `odin` would otherwise read as none. */
+const underFile = (folder: string): boolean => {
+	const parent = lstatSync(dirname(folder), { throwIfNoEntry: false });
+	return parent !== undefined && !parent.isDirectory();
+};
+
+const brokenRead = (problem: string): Read => ({
+	problems: [problem],
+	shards: [],
+});
+
+/** `none` when the proof folder does not exist yet, broken when it cannot be told
+    (Linux says ENOTDIR under a plain-file `odin`, Windows ENOENT), null when it exists. */
+const folderAbsence = (folder: string): Read | null => {
+	try {
+		if (lstatSync(folder, { throwIfNoEntry: false }) !== undefined) return null;
+	} catch (error) {
+		return brokenRead(`cannot read ${folder} (${codeOf(error)})`);
+	}
+	return underFile(folder)
+		? brokenRead(`cannot read ${folder} (ENOTDIR)`)
+		: { none: true };
+};
+
 /** Every shard of the proof folder `folder` (see the header). */
 const readFolder = (folder: string, io: Io): Read => {
-	if (lstatSync(folder, { throwIfNoEntry: false }) === undefined)
-		return { none: true };
+	const absent = folderAbsence(folder);
+	if (absent !== null) return absent;
 	if (isLink(folder)) return { problems: [`${folder} is a link`], shards: [] };
 	let names: string[];
 	try {
@@ -444,7 +470,7 @@ const DATA_SCHEMA = schema.object({
 export const proofCommand: Command = {
 	name: "proof",
 	summary:
-		"Show the proof record: per behaviour, the newest red or pin proof and its green.",
+		"Show the proof record: per behaviour, the newest red or pin proof and its green. A torn line stays unsure until a person repairs the shard file.",
 	usage: USAGE,
 	judges: true,
 	dataSchema: DATA_SCHEMA,

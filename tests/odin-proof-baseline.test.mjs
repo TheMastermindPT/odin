@@ -14,7 +14,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { cleanup } from "./fixtures/reprove-red-harness.mjs";
+import { cleanup, runHelper } from "./fixtures/reprove-red-harness.mjs";
 import {
 	jsBucket,
 	jsWhole,
@@ -203,6 +203,15 @@ describe("B3: odin preflight output stays byte-identical", () => {
 	);
 });
 
+// The exit code each baseline verdict carries (reprove-red.ts header): the fixture
+// holds no exit code of its own.
+const EXIT = {
+	acceptable: 0,
+	uncertain: 0,
+	"changes-required": 1,
+	broken: 2,
+};
+
 const REPROVE_BASELINE = JSON.parse(
 	readFileSync(
 		new URL("./fixtures/reprove-red-baseline.json", import.meta.url),
@@ -217,14 +226,17 @@ describe("B3: odin reprove-red output stays byte-identical", () => {
 		["noTests", noTests],
 		["pyUncertain", pyUncertain],
 	])(
-		"%s: the odin JSON matches the baseline byte for byte and one proof line is written",
+		"%s: the helper text, exit code and odin JSON match the baseline byte for byte, and one proof line is written",
 		(name, scenario) => {
 			const s = scenario();
 			const commit = s.args[s.args.indexOf("--commit") + 1];
 			const norm = reproveNormalizer(s.repo, commit);
+			const baseline = REPROVE_BASELINE[name];
+			expect(norm(runHelper(s.args, s.repo).stdout)).toBe(baseline.text);
 			const run = runOdin(["reprove-red", ...s.args], s.repo);
+			expect(run.status).toBe(EXIT[baseline.odin.verdict]);
 			expect(JSON.stringify(norm(JSON.parse(run.stdout)))).toBe(
-				JSON.stringify(REPROVE_BASELINE[name].odin),
+				JSON.stringify(baseline.odin),
 			);
 			expect(records(s.repo)).toEqual([
 				expect.objectContaining({ kind: "red", slice: null }),
