@@ -8,11 +8,12 @@
 // test keeps its own two-sided word.
 
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
-import { appendProof } from "../src/proof-log.ts";
+import { appendProof, appendShardLine } from "../src/proof-log.ts";
+import { showProof } from "../src/proof-show.ts";
 import {
 	clean as cleanEarlier,
 	feature,
@@ -33,7 +34,7 @@ import {
 	sliceRepo,
 	TEST_FILE,
 } from "./helpers/proof-fixtures.mjs";
-import { git, gitDirOf, put, temps } from "./helpers/status.mjs";
+import { git, gitDirOf, initRepo, put, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
 const TIMEOUT = scaled(120_000);
@@ -340,7 +341,15 @@ describe("B10: concurrent appends stay whole", () => {
 			expect(shards(r.dir)).toEqual([`${cycleShardId(r.dir)}.jsonl`]);
 			const lines = readFileSync(shard, "utf-8").split("\n");
 			expect(lines.at(-1)).toBe("");
-			const parsed = lines.slice(0, -1).map((line) => JSON.parse(line));
+			// Each record is written as `\n<json>\n`: every line is that JSON whole, or
+			// the empty line before it.
+			const written = lines.slice(0, -1);
+			expect(written.filter((line) => line === "")).toHaveLength(
+				written.length / 2,
+			);
+			const parsed = written
+				.filter((line) => line !== "")
+				.map((line) => JSON.parse(line));
 			expect(parsed).toHaveLength(CHILDREN * (LOOP + 1));
 			expect(parsed.every((record) => record.schema === 1)).toBe(true);
 			const looped = new Set(
@@ -468,4 +477,125 @@ describe("B6: two-sided per test", () => {
 		},
 		TIMEOUT,
 	);
+});
+
+/** A whole schema-1 record of alpha s1 naming the test `B<n>: t`, failed. */
+const recordOf = (n) => ({
+	schema: 1,
+	odin: "0.3.0",
+	at: "2026-12-17T10:00:00.000Z",
+	kind: "red",
+	verdict: "acceptable",
+	summary: `record ${n}`,
+	worktree: "/w",
+	branch: null,
+	feature: "alpha",
+	slice: "s1",
+	base: null,
+	commit: "c".repeat(40),
+	outcome: "red",
+	tests: [
+		{
+			id: idOf(`B${n}: t`),
+			behaviour: `B${n}`,
+			bucket: "failed",
+			reason: null,
+			two_sided: null,
+			two_sided_why: null,
+		},
+	],
+	preflight: null,
+});
+
+/** One shard file as POSIX O_APPEND keeps it: each write reserves its range at the
+    end at once, but its bytes may still be copying in while another writer looks at
+    the file (a read is not ordered with a concurrent write). `inFlight(text)`
+    reserves a write and returns the call that finishes copying it. */
+const appendFile = () => {
+	let bytes = Buffer.alloc(0);
+	const writes = [];
+	const reserve = (data) => {
+		const at = bytes.length;
+		bytes = Buffer.concat([bytes, Buffer.alloc(data.length)]);
+		return () => data.copy(bytes, at);
+	};
+	let beforeWrite = () => {};
+	return {
+		writes,
+		text: () => bytes.toString("utf-8"),
+		inFlight: (text) => reserve(Buffer.from(text, "utf-8")),
+		append: (text) => reserve(Buffer.from(text, "utf-8"))(),
+		/** Runs `run` after the writer opens the shard and before it writes. */
+		beforeWrite: (run) => {
+			beforeWrite = run;
+		},
+		fs: {
+			mkdir: () => {},
+			lastByte: () => (bytes.length === 0 ? null : bytes[bytes.length - 1]),
+			openAppend: () => {
+				beforeWrite();
+				return 7;
+			},
+			write: (_fd, data) => {
+				writes.push(data.length);
+				reserve(data)();
+				return data.length;
+			},
+			close: () => {},
+		},
+	};
+};
+
+/** `odin proof show` over a shard holding `text`. */
+const showText = (text) => {
+	const dir = initRepo(`${temp()}/repo`);
+	const shard = join(proofDir(dir), "wt-00000000.jsonl");
+	mkdirSync(dirname(shard), { recursive: true });
+	writeFileSync(shard, text);
+	return showProof(dir, ["show"]);
+};
+
+describe("B10: the append is safe under POSIX O_APPEND interleavings", () => {
+	it("a writer that looks while another write is still copying leaves both records readable", () => {
+		const file = appendFile();
+		file.append(`${JSON.stringify(recordOf(1))}\n`);
+		const finish = file.inFlight(`\n${JSON.stringify(recordOf(2))}\n`);
+		appendShardLine("/shard.jsonl", recordOf(3), file.fs);
+		finish();
+		const result = showText(file.text());
+		expect(result.status).toBe("ok");
+		expect(result.data.lines).toEqual([
+			`alpha s1 B1: red proven at ${"c".repeat(12)}; green owed`,
+			`alpha s1 B2: red proven at ${"c".repeat(12)}; green owed`,
+			`alpha s1 B3: red proven at ${"c".repeat(12)}; green owed`,
+		]);
+	});
+
+	it("a crashed writer's torn line landing between the look and the write never swallows the record", () => {
+		const file = appendFile();
+		file.append(`${JSON.stringify(recordOf(1))}\n`);
+		file.beforeWrite(() => file.append('{"schema":1,"kind":"red","sli'));
+		appendShardLine("/shard.jsonl", recordOf(3), file.fs);
+		const whole = file
+			.text()
+			.split("\n")
+			.filter((line) => line.startsWith('{"schema":1,"odin"'))
+			.map((line) => JSON.parse(line).summary);
+		expect(whole).toEqual(["record 1", "record 3"]);
+	});
+
+	it("a short write is an error and is never followed by a second write", () => {
+		const file = appendFile();
+		const fs = {
+			...file.fs,
+			write: (_fd, data) => {
+				file.writes.push(data.length);
+				return 10;
+			},
+		};
+		expect(() => appendShardLine("/shard.jsonl", recordOf(1), fs)).toThrow(
+			/^wrote 10 of \d+ bytes$/,
+		);
+		expect(file.writes).toHaveLength(1);
+	});
 });

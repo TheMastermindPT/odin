@@ -14,6 +14,9 @@
 // not-red/not-green > proven). A proven red row is green when its two-sided word is
 // `red`, owed with none, unsure otherwise.
 //
+// Empty lines separate records (each is written as `\n<json>\n`) and are skipped;
+// line numbers count every line of the file.
+//
 // Exit 0 only when every row is proven, every red row green and nothing unmapped; exit 1
 // for any other row, a filter matching nothing (`proof: none recorded for <filter>`) or
 // no `proof/` folder yet (`proof: none recorded`). Broken (exit 2, data null, the rows
@@ -119,6 +122,8 @@ const shardOf = (file: string, text: string): Shard => {
 	const lines: ProofRecord[] = [];
 	let bad: string | null = null;
 	for (const [i, part] of parts.entries()) {
+		// Each record starts with its own `\n` (proof-log.ts): an empty line is no line.
+		if (part === "") continue;
 		const read = parseLine(part);
 		if (read !== null && "record" in read) lines.push(read.record);
 		else

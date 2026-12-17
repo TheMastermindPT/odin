@@ -17,20 +17,23 @@
 // (null for a broken run) and `two_sided` from `data.shadow` (null without one), the
 // worst across repeats.
 //
-// The append is one `writeSync` on an append-mode handle, never read-modify-write, so
-// concurrent writers each add whole lines; a leading `\n` is added when the last byte
-// (read through its own handle) is not one, so a torn line never swallows the next.
+// The append is one `writeSync` of `\n<json>\n` on an append-mode handle, never
+// read-modify-write and never a read at all. Under O_APPEND each write's range is
+// reserved at the end at once, so concurrent writers never split each other's bytes;
+// the leading `\n` closes off a line torn by a crashed writer, so it never swallows the
+// record. Looking at the last byte first would race (a read can see another write
+// still copying in, and a torn line can land between the look and the write), so no
+// writer looks. The cost is an empty line between records, which the reader skips. A
+// short write is an error, never followed by a second write that could interleave.
 // appendProof returns null, or the diagnostic of a failed append; it never throws.
 //
 // Importable: appendProof, appendShardLine, sliceIdOf, ProofPlace.
 
 import {
 	closeSync,
-	fstatSync,
 	mkdirSync,
 	openSync,
 	readFileSync,
-	readSync,
 	writeSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -337,43 +340,37 @@ const recordOf = (input: AppendInput, git: Git, where: Where) => {
 	};
 };
 
-/** The handle of `shard` opened to read, or null when it does not exist. */
-const openToRead = (shard: string): number | null => {
-	try {
-		return openSync(shard, "r");
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-		throw error;
-	}
+/** The file calls a shard append makes: a seam, so tests can replay a race. */
+export type AppendFs = {
+	readonly mkdir: (dir: string) => void;
+	readonly openAppend: (shard: string) => number;
+	readonly write: (fd: number, bytes: Buffer) => number;
+	readonly close: (fd: number) => void;
 };
 
-/** True when `shard` exists, is not empty and its last byte is not `\n`. */
-const endsTorn = (shard: string): boolean => {
-	const fd = openToRead(shard);
-	if (fd === null) return false;
-	try {
-		const { size } = fstatSync(fd);
-		if (size === 0) return false;
-		const last = Buffer.alloc(1);
-		readSync(fd, last, 0, 1, size - 1);
-		return last[0] !== 0x0a;
-	} finally {
-		closeSync(fd);
-	}
+const DISK: AppendFs = {
+	mkdir: (dir) => mkdirSync(dir, { recursive: true }),
+	openAppend: (shard) => openSync(shard, "a"),
+	write: (fd, bytes) => writeSync(fd, bytes),
+	close: closeSync,
 };
 
-/** Appends `record` as one line to `shard` in one append-mode write (see the header). */
-export const appendShardLine = (shard: string, record: object): void => {
-	mkdirSync(dirname(shard), { recursive: true });
-	const lead = endsTorn(shard) ? "\n" : "";
-	const bytes = Buffer.from(`${lead}${JSON.stringify(record)}\n`, "utf-8");
-	const fd = openSync(shard, "a");
+/** Appends `record` to `shard` as `\n<json>\n` in one append-mode write that never
+    reads the file first (see the header); a short write throws, never writes again. */
+export const appendShardLine = (
+	shard: string,
+	record: object,
+	fs: AppendFs = DISK,
+): void => {
+	fs.mkdir(dirname(shard));
+	const bytes = Buffer.from(`\n${JSON.stringify(record)}\n`, "utf-8");
+	const fd = fs.openAppend(shard);
 	try {
-		const written = writeSync(fd, bytes);
+		const written = fs.write(fd, bytes);
 		if (written !== bytes.length)
 			throw new Error(`wrote ${written} of ${bytes.length} bytes`);
 	} finally {
-		closeSync(fd);
+		fs.close(fd);
 	}
 };
 
