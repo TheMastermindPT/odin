@@ -107,6 +107,34 @@ describe("one interpreter call for every source (real Python)", () => {
 	);
 
 	itPython(
+		"module and class pytestmark lists are read; an aliased mark is unsure",
+		(python) => {
+			const text = [
+				"import pytest",
+				"pytestmark = [pytest.mark.skipif(True, reason='x')]",
+				"skip = pytest.mark.skip",
+				"class TestC:",
+				"    pytestmark = pytest.mark.xfail",
+				"    def test_c(self):",
+				"        pass",
+				"@skip",
+				"def test_d():",
+				"    pass",
+				"",
+			].join("\n");
+			const facts = runPythonFacts({ python, sources: [{ key: "k", text }] });
+			const file = facts.files.get("k");
+			expect(file.module_marks).toEqual(["skipif"]);
+			expect(file.classes[0].pytestmark).toEqual(["xfail"]);
+			expect(pythonAnswer(file, "TestC::test_c").value.skipped).toBe(
+				"unconditional",
+			);
+			expect(pythonAnswer(file, "test_d").status).toBe("unsure");
+		},
+		TIMEOUT,
+	);
+
+	itPython(
 		"B5: a file Python cannot parse is broken with its line and version, never absent",
 		(python) => {
 			const facts = runPythonFacts({

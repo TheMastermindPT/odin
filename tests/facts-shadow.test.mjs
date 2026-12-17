@@ -287,7 +287,7 @@ const BRIEF = [
 	"",
 	"- **Behavior B1**: b does a thing.",
 	"  - Test: `test_b` in `tests/test_x.py`",
-	"  - Expected red: none — refactor pin",
+	"  - Expected red: none - refactor pin",
 	"",
 ].join("\n");
 

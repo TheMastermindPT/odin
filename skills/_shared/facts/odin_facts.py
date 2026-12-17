@@ -31,10 +31,9 @@ def mark_of(name):
     """The mark kind a dotted name `...mark.<kind>` names, or None."""
     if name is None:
         return None
-    parts = name.split(".")
-    if len(parts) >= 2 and parts[-2] == "mark" and parts[-1] in KINDS:
-        return parts[-1]
-    return None
+    owner, _, kind = name.rpartition(".")
+    is_mark = owner == "mark" or owner.endswith(".mark")
+    return kind if is_mark and kind in KINDS else None
 
 
 def decorator_facts(decorators, aliases):
@@ -50,19 +49,22 @@ def decorator_facts(decorators, aliases):
     return marks, aliased
 
 
+def is_pytestmark(statement):
+    """True for a `pytestmark = ...` assignment."""
+    return isinstance(statement, ast.Assign) and any(
+        isinstance(t, ast.Name) and t.id == "pytestmark" for t in statement.targets
+    )
+
+
+def skip_kinds(value):
+    """The skip kinds of the `...mark.<kind>` names anywhere in the expression `value`."""
+    kinds = (mark_of(dotted(n)) for n in ast.walk(value) if isinstance(n, ast.Attribute))
+    return [kind for kind in kinds if kind in SKIPS]
+
+
 def pytestmark_kinds(body):
     """The skip kinds of the `pytestmark = ...` statements directly in `body`."""
-    kinds = []
-    for statement in body:
-        if not isinstance(statement, ast.Assign):
-            continue
-        if not any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in statement.targets):
-            continue
-        for node in ast.walk(statement.value):
-            kind = mark_of(dotted(node)) if isinstance(node, ast.Attribute) else None
-            if kind in SKIPS:
-                kinds.append(kind)
-    return kinds
+    return [kind for s in body if is_pytestmark(s) for kind in skip_kinds(s.value)]
 
 
 def mark_aliases(tree):
