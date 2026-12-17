@@ -22,6 +22,7 @@ import {
 	CROSS_EFFORTS,
 	CROSS_KEYS,
 	ENTRY_KEYS,
+	FACTS_KEYS,
 	GUIDANCE_KEYS,
 	GUIDANCE_MODES,
 	MATURITY_LEVELS,
@@ -133,6 +134,8 @@ const ARCHITECTURE = closed("architecture", ARCHITECTURE_KEYS, {
 	postgres_stats_env: text(),
 });
 
+const FACTS = closed("facts", FACTS_KEYS, { shadow: schema.boolean() });
+
 // The id's shape, a pattern that compiles, a glob's shape, a rule path under
 // .odin/rules/, unique ids and the rule-entry cap are the parser's alone. A ratchet is
 // a pattern entry or a rule entry: each closed, so one with both matches neither.
@@ -179,6 +182,7 @@ export const configSchema = (): JsonSchema => ({
 			reprove: orNull(REPROVE),
 			guidance: orNull(GUIDANCE),
 			architecture: orNull(ARCHITECTURE),
+			facts: orNull(FACTS),
 			ratchets: orNull(schema.array(RATCHET_ENTRY)),
 			maturity: orNull(schema.oneOfValues(MATURITY_LEVELS)),
 		},

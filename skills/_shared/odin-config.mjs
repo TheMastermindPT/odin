@@ -48,6 +48,9 @@
 // environment variable holding the Postgres URL of architectural-review's DB runtime
 // evidence; null (not configured) when left out.
 //
+// `facts` holds `{ shadow? }`: `shadow` true runs the Python facts adapter beside the
+// test scanner and logs where they disagree (facts/shadow.mjs); false when left out.
+//
 // `ratchets` lists the counts `odin ratchet` keeps from rising, each `{ id, pattern,
 // paths, direction? }` or `{ id, rule, paths?, direction? }` (see ratchetOf below);
 // empty when left out. At most 15 entries name a rule.
@@ -81,6 +84,7 @@ export const TOP_KEYS = [
 	"reprove",
 	"guidance",
 	"architecture",
+	"facts",
 	"ratchets",
 	"maturity",
 ];
@@ -457,6 +461,28 @@ const architectureOf = (section) => {
 	return { ...ARCHITECTURE_DEFAULTS, ...section };
 };
 
+// `facts`: `shadow` true runs the Python facts adapter beside the test scanner, which
+// stays the verdict (facts/shadow.mjs). Off when left out.
+const FACTS_DEFAULTS = { shadow: false };
+export const FACTS_KEYS = Object.keys(FACTS_DEFAULTS);
+const FACTS_EXAMPLE = ` — example: ${JSON.stringify({ shadow: true })}`;
+
+const FACTS_FIELDS = [
+	[
+		"shadow",
+		(value) => typeof value === "boolean",
+		(value) => `must be true or false, got ${JSON.stringify(value)}`,
+	],
+];
+
+/** The checked `facts` section, each key left out at its default. */
+const factsOf = (section) => {
+	if (!isObject(section)) throw new OdinConfigError("facts must be an object");
+	rejectUnknownKey("facts", section, FACTS_KEYS);
+	rejectBadField("facts", section, FACTS_FIELDS);
+	return { ...FACTS_DEFAULTS, ...section };
+};
+
 // `ratchets`: numbers that may only get better (src/ratchet.ts). Each entry `{ id,
 // pattern, paths, direction? }`: `id` a short name, unique; `pattern` a literal text or
 // `re:<regex>`, counted with plain text search in the committed files `paths` (globs as
@@ -701,6 +727,7 @@ export const parseOdinConfig = (text) => {
 			architectureOf,
 			ARCHITECTURE_EXAMPLE,
 		)(config.architecture ?? {}),
+		facts: withExample(factsOf, FACTS_EXAMPLE)(config.facts ?? {}),
 		ratchets: ratchetsOf(config.ratchets ?? []),
 		maturity: maturityOf(config.maturity),
 	};
@@ -753,6 +780,7 @@ export const loadOdinConfig = (root) => {
 			reprove: { shadow: null },
 			guidance: { ...GUIDANCE_DEFAULTS },
 			architecture: { ...ARCHITECTURE_DEFAULTS },
+			facts: { ...FACTS_DEFAULTS },
 			ratchets: [],
 			maturity: DEFAULT_MATURITY,
 		};
