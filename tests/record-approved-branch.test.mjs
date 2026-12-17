@@ -44,9 +44,10 @@ const FX = makeFixtures();
 afterAll(() => FX.cleanup());
 
 let repoCount = 0;
-/** A fresh repository on `main` with the given branches already created. */
-function freshRepo(branches = []) {
-	const dir = initRepo(`${FX.root}/rec-${repoCount++}`);
+/** A fresh repository on `main` with the given branches already created; an
+    odin repository (`.odin/` at its top) unless `odin` is false. */
+function freshRepo(branches = [], odin = true) {
+	const dir = initRepo(`${FX.root}/rec-${repoCount++}`, { odin });
 	for (const branch of branches) git(dir, "branch", branch);
 	return dir;
 }
@@ -96,8 +97,9 @@ function toolCall({
 	before = [],
 	effect = () => {},
 	extra = {},
+	odin = true,
 }) {
-	const repo = freshRepo(before);
+	const repo = freshRepo(before, odin);
 	const where = cwd ?? repo;
 	const text = command(repo);
 	const id = { tool_use_id: `toolu_test_${toolUseCount++}` };
@@ -126,12 +128,14 @@ function recordFailures({
 	created = branches,
 	cwd,
 	extra,
+	odin,
 	want,
 }) {
 	const effect = (repo) => {
 		for (const branch of created) git(repo, "branch", "-f", branch);
 	};
-	const { repo, res } = toolCall({ command, cwd, before, effect, extra });
+	const call = { command, cwd, before, effect, extra, odin };
+	const { repo, res } = toolCall(call);
 	const problems = [quietProblem(label, res)];
 	for (const branch of branches) {
 		const got = approvalOf(repo, branch);
@@ -306,10 +310,6 @@ function revisionOneReports() {
 function revisionTwoReports() {
 	const call = (command, branch) =>
 		toolCall({ command: literal(command), effect: creates(branch) }).res;
-	const notRepository = toolCall({
-		command: literal("git switch -c feat/z"),
-		cwd: FX.plain,
-	}).res;
 	return [
 		[
 			"! alias",
@@ -317,7 +317,6 @@ function revisionTwoReports() {
 			"",
 		],
 		["branch --", call("git branch -- feat/x2", "feat/x2"), ""],
-		["not a repository", notRepository, "not a readable git repository"],
 	];
 }
 
@@ -433,6 +432,34 @@ describe("record-approved-branch hook", () => {
 			expect.soft(revisionTwo).toEqual([]);
 		},
 		UNRECORDED_TIMEOUT,
+	);
+
+	it(
+		"records nothing, quietly, for a branch created in a repository without .odin/",
+		() => {
+			const failures = [
+				...RECORDED.slice(0, 4),
+				{ command: literal("git switch -c feat/h"), branches: ["feat/h"] },
+			].flatMap((c, n) =>
+				recordFailures({
+					...c,
+					odin: false,
+					want: "",
+					label: `no odin #${n}`,
+				}),
+			);
+			expect.soft(failures).toEqual([]);
+			// `git worktree add -b` asks in every repository, so its branch is recorded.
+			const worktree = recordFailures({
+				command: literal("git worktree add -b feat/w ../wt-no-odin"),
+				branches: ["feat/w"],
+				odin: false,
+				want: "true",
+				label: "worktree add without odin",
+			});
+			expect.soft(worktree).toEqual([]);
+		},
+		TEST_TIMEOUT,
 	);
 
 	it("registers the approval recorder for Bash and PowerShell", () => {

@@ -14,9 +14,11 @@ export function git(cwd, ...args) {
 	return res.stdout.trim();
 }
 
-/** A new repository at `dir` on `main`, with one commit unless `unborn`. */
-export function initRepo(dir, { unborn = false } = {}) {
+/** A new repository at `dir` on `main`, with one commit unless `unborn`, and an
+    empty `.odin/` folder (as `odin init` leaves) when `odin`. */
+export function initRepo(dir, { unborn = false, odin = false } = {}) {
 	mkdirSync(dir, { recursive: true });
+	if (odin) mkdirSync(join(dir, ".odin"));
 	git(dir, "init", "-q", "-b", "main");
 	git(dir, "config", "user.email", "fixture@example.invalid");
 	git(dir, "config", "user.name", "fixture");
@@ -40,14 +42,15 @@ export function approvalOf(dir, branch) {
 	return res.stdout.trim();
 }
 
-/** A temp root with the D14 fixtures: main, ok (approved, with sub/), x, y
+/** A temp root with the D14 fixtures, each an odin repository (`.odin/` at its
+    top): main, ok (approved, with sub/), x, y
     (marker false), det, unborn, plain (no repository) and missing (absent);
     S2 revision 1 adds tagged (approved branch with a same-named tag), yes
     (marker `yes`), cdp/sub (a CDPATH target) and d0…d8. */
 export function makeFixtures() {
 	const root = mkdtempSync(join(tmpdir(), "odin-s2-")).replaceAll("\\", "/");
 	const repo = (name, setup, options) => {
-		const dir = initRepo(`${root}/${name}`, options);
+		const dir = initRepo(`${root}/${name}`, { odin: true, ...options });
 		setup?.(dir);
 		return dir;
 	};

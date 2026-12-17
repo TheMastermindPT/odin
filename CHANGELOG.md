@@ -20,6 +20,7 @@ All notable changes to Odin are documented in this file.
 
 ### Fixed
 
+- **Quiet hooks outside Odin repositories:** commits and new branches ask for approval only in a repository with an `.odin/` folder (or a worktree of one), and the skills' own metadata call no longer asks at all; pushes, `gh` writes and secret-file reads still ask or are blocked everywhere.
 - **Keyword arguments the slice adds in `odin reprove-red` (#56):** a Python test module that fails to load with `TypeError: <Class>.__init__() got an unexpected keyword argument '<name>'` (or `<Class>.__new__()` for a `NamedTuple`, or the same error from a function or method) is `red (import)` when a file the slice changes declares that keyword as a field or parameter of that class or function and did not at the base, instead of a broken run. Strings and comments are blanked first, parameters are read one by one from the signature, and only the callable's own scope counts (a method only as a direct member of its own class), so a word in a comment, docstring, default value or body never counts. Any other `TypeError` stays broken.
 
 ## [0.3.0] - 2026-12-13

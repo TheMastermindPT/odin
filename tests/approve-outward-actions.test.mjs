@@ -1184,7 +1184,7 @@ function gitBranchCall(fn, dir, budget) {
 // marker as any branch.
 const SOLO = (() => {
 	const repo = (name, setup, options) => {
-		const dir = initRepo(`${FX.root}/${name}`, options);
+		const dir = initRepo(`${FX.root}/${name}`, { odin: true, ...options });
 		setup(dir);
 		return dir;
 	};
@@ -3071,7 +3071,9 @@ describe("approve-outward-actions hook", () => {
 	it(
 		"fails closed when the commit branch cannot be read",
 		() => {
-			const repos = [FX.plain, FX.missing];
+			// A folder in no repository uses no odin: a commit there runs unasked.
+			expectSilent(["git commit -m x"], in_(FX.plain));
+			const repos = [FX.missing];
 			expectAsksInEach(repos, "git commit -m x", BROKEN);
 			const slow = repos.filter((cwd) => {
 				const started = Date.now();
