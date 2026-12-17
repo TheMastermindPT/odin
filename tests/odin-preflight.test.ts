@@ -248,8 +248,15 @@ describe("odin preflight broken calls", () => {
 	);
 
 	it.each([
-		[["--base", "a", "--candidate", "b"], /--slice-file is required/],
-		[["--slice-file", "x.md", "--candidate", "b"], /--base is required/],
+		// Outside a repository nothing can be worked out: the flag to pass is named.
+		[
+			["--base", "a", "--candidate", "b"],
+			/^cannot work out --slice-file: .*; pass --slice-file <path>$/,
+		],
+		[
+			["--slice-file", "x.md", "--candidate", "b"],
+			/^cannot work out --base: .*; pass --base <rev>$/,
+		],
 		[
 			["--slice-file", "x.md", "--base", "a", "--bogus", "1"],
 			/Unknown option '--bogus'/,

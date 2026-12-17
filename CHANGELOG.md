@@ -15,6 +15,10 @@ All notable changes to Odin are documented in this file.
 - **`fold-findings.mjs`:** groups the rows of a merged review table that two reviewers raised on the same file within 10 lines, or on the same behavior or decision id, so triage can decide once per group. Every row stays visible and each group names every source; a broken table exits 2.
 - **Review escapes in `odin stats` and `review-yield.mjs`:** a new `review_escapes` section counts, per feature, deep-review, validate and external bot findings rated important or critical on a file of a slice where the code reviewer read a fix packet. It also shows how many fix packets there were and the average fix packet size next to the full packet. A record it cannot read is named, never counted as none.
 
+- **Context lookup in `odin preflight`, `packet`, `reprove-red` and `accept`:** a slice file, base, candidate or patch left out is worked out from the branch and the feature's slices (the slice built on the branch, the head of its `build_branch`, the earlier slice's accepted commit or the merge-base with `origin/HEAD` or `main`, and a `git diff` patch under the git dir). Given arguments always win. A `context:` diagnostic says what was chosen and from where; none or several candidates stop the call with the list and the flag to pass.
+- **`--get <dotted.field>` on every command:** prints one value of the JSON output, a string raw and anything else as JSON; a missing field is a broken call.
+- **Next step in the envelope:** `preflight`, `reprove-red`, `accept`, `packet`, `doctor` and plain `status` put their most likely next command in `next` (or `none (<why>)` when a person decides) and end with a `NEXT:` line, in `diagnostics` and in `data.lines` for `status` and `doctor`.
+
 ### Changed
 
 - **Repeat review rounds:** from round 2 of a review stage, the code reviewer may get a fix packet from `odin fix-packet` and reads the prior findings last. The coverage reviewer, and slice-verifier when it runs, still read the full packet blind. Round 1 stays blind for everyone.

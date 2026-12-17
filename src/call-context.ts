@@ -1,0 +1,393 @@
+// call-context.ts: the slice file, base, candidate and patch a call to `odin preflight`,
+// `packet`, `reprove-red` or `accept` did not give, worked out from the branch and the
+// feature's slices as `odin status` reads them (status-read.ts, and the feature rule of
+// `odin status --resolve`, status-resolve.ts). An argument given always wins; nothing is
+// read when every needed one is given. What was worked out is told in one `context` line
+// (contract.ts prints it as the first diagnostic), each part with where it came from:
+//   slice      the feature naming the branch (no pending reconcile, as --resolve), then
+//              its one unfinished slice whose `build_branch` is the branch, else the
+//              slice the status next step names;
+//   candidate  the head of the slice's `build_branch`;
+//   base       the accepted commit of the slice before it in the feature, or for the
+//              first slice the merge-base of the candidate with `origin/HEAD`, else
+//              `main` (never `@{upstream}`: a pushed feature branch's upstream is itself);
+//   patch      `git diff` base..candidate, written to
+//              `<git-dir>/odin/patches/<feature>-<slice>-<base>-<candidate>.patch`.
+// None or several candidates, an earlier slice with no accepted commit, a slice with no
+// `build_branch`: the call stops as a broken usage result naming the candidates, the flag
+// to pass and `next: none (...)`, never a guess (degrade-distinguishes-broken).
+//
+// Importable: fillContext.
+
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { realArg, realPosix } from "../skills/_shared/real-path.mjs";
+import { UsageError } from "./contract.ts";
+import { gitProblem, runGit } from "./git.ts";
+import {
+	type FeatureView,
+	isSliceFinished,
+	type SliceView,
+} from "./status-artifacts.ts";
+import { readStatus, type StatusRead } from "./status-read.ts";
+import { branchFeature, currentSlice, openerOf } from "./status-resolve.ts";
+
+export type Need = "slice-file" | "base" | "candidate" | "patch";
+type Values = { readonly [N in Need]?: string | undefined };
+
+export type Filled = {
+	/** Every needed value, given or worked out. */
+	readonly values: { readonly [N in Need]?: string };
+	/** The context line (without its prefix), absent when nothing was worked out. */
+	readonly context?: string;
+	/** The needs that were worked out, not given. */
+	readonly inferred: ReadonlySet<Need>;
+};
+
+type Place = {
+	readonly feature: FeatureView;
+	readonly slice: SliceView;
+};
+
+type Choice = { readonly value: string; readonly part: string };
+
+const short = (sha: string): string => sha.slice(0, 7);
+
+/** A stop: why the value cannot be worked out, the flag to pass instead, and the
+    candidates to choose from. */
+type Stop = {
+	readonly why: string;
+	readonly flag: string;
+	readonly detail?: readonly string[];
+};
+
+const stop = ({ why, flag, detail = [] }: Stop) =>
+	new UsageError(`${why}; pass ${flag}`, {
+		detail,
+		next: `none (pass ${flag}, or settle what is above first)`,
+	});
+
+const listed = (files: readonly string[]): string[] =>
+	files.length === 0
+		? ["candidate: none"]
+		: files.map((file) => `candidate: ${file}`);
+
+const unfinished = (slices: readonly SliceView[]): SliceView[] =>
+	slices.filter((s) => !isSliceFinished(s));
+
+/** The unfinished slices of every feature status reads, as the caller opens them. */
+const unfinishedEverywhere = (read: StatusRead): string[] => {
+	const { features } = read.parts;
+	if (!Array.isArray(features)) return [];
+	const open = openerOf(read);
+	return features.flatMap((feature: FeatureView) =>
+		unfinished(feature.slices).map((s) => open(s.file)),
+	);
+};
+
+type Chosen = Place & { readonly part: string };
+
+/** The one unfinished slice of `feature` built on the branch, the next step's slice
+    when none is, or a stop listing the candidates. */
+const sliceOf = (
+	read: StatusRead,
+	feature: FeatureView,
+	flag: string,
+): Chosen => {
+	const open = openerOf(read);
+	const { branch } = read.repo.facts;
+	const building = unfinished(feature.slices).filter(
+		(s) => s.build_branch === branch,
+	);
+	const why = "cannot work out the slice file";
+	if (building.length > 1)
+		throw stop({
+			why: `${why}: ${building.length} unfinished slices of ${feature.slug} are built on ${branch}`,
+			flag,
+			detail: listed(building.map((s) => open(s.file))),
+		});
+	const [only] = building;
+	if (only !== undefined)
+		return {
+			feature,
+			slice: only,
+			part: `slice ${open(only.file)} (from branch ${branch} build_branch)`,
+		};
+	const current = currentSlice(feature, read);
+	if ("ok" in current && current.ok !== null)
+		return {
+			feature,
+			slice: current.ok,
+			part: `slice ${open(current.ok.file)} (from odin status next step)`,
+		};
+	throw stop({
+		why: `${why}: no unfinished slice of ${feature.slug} is built on ${branch} or named by the next step`,
+		flag,
+		detail: listed(unfinished(feature.slices).map((s) => open(s.file))),
+	});
+};
+
+/** The slice this branch works on, or a stop listing the candidates. */
+const chooseSlice = (read: StatusRead, flag: string): Chosen => {
+	const found = branchFeature(read);
+	if ("why" in found)
+		throw stop({
+			why: `cannot work out the slice file: ${found.why}`,
+			flag,
+			detail: listed(unfinishedEverywhere(read)),
+		});
+	return sliceOf(read, found.ok, flag);
+};
+
+/** A slice file as the caller gave it, and the folder it was given from. */
+type GivenFile = { readonly file: string; readonly cwd: string };
+
+/** The feature slice the given file is, or a stop naming `flag`. */
+const placeOfFile = (
+	read: StatusRead,
+	{ file, cwd }: GivenFile,
+	flag: string,
+): Place => {
+	const abs = realPosix(realArg(file, cwd));
+	const { features } = read.parts;
+	for (const feature of Array.isArray(features) ? features : []) {
+		const slice = feature.slices.find(
+			(s: SliceView) => realPosix(join(read.home, s.file)) === abs,
+		);
+		if (slice) return { feature, slice };
+	}
+	throw stop({
+		why: `cannot work out ${flag.split(" ")[0]}: ${file} is no slice of a feature odin status reads`,
+		flag,
+	});
+};
+
+/** One value to work out: what status read, the slice, and the flag to pass instead. */
+type Step = {
+	readonly read: StatusRead;
+	readonly place: Place;
+	readonly flag: string;
+};
+
+const git = (read: StatusRead, args: readonly string[]) =>
+	runGit(read.repo.root, args);
+
+/** The commit `ref` names, or null. */
+const commitOf = (read: StatusRead, ref: string): string | null => {
+	const run = git(read, ["rev-parse", "--verify", "-q", `${ref}^{commit}`]);
+	return run.ok ? run.stdout.trim() : null;
+};
+
+const candidateOf = ({ read, place: { slice }, flag }: Step): Choice => {
+	const branch = slice.build_branch;
+	const why = "cannot work out the candidate";
+	if (branch === undefined)
+		throw stop({
+			why: `${why}: slice ${slice.id} records no build_branch`,
+			flag,
+		});
+	const sha = commitOf(read, `refs/heads/${branch}`);
+	if (sha === null)
+		throw stop({
+			why: `${why}: build_branch ${branch} of slice ${slice.id} is no local branch`,
+			flag,
+		});
+	return {
+		value: sha,
+		part: `candidate ${short(sha)} (from branch ${branch})`,
+	};
+};
+
+/** The ref a first slice branched from: `origin/HEAD`, else `main`, or null. */
+const integrationRef = (read: StatusRead): string | null =>
+	(["origin/HEAD", "main"] as const).find(
+		(ref) => commitOf(read, ref) !== null,
+	) ?? null;
+
+const firstBase = ({ read, flag }: Step, candidate: string): Choice => {
+	const why = "cannot work out the base";
+	const ref = integrationRef(read);
+	if (ref === null) throw stop({ why: `${why}: no origin/HEAD or main`, flag });
+	const run = git(read, ["merge-base", candidate, ref]);
+	if (!run.ok)
+		throw stop({
+			why: `${why}: git merge-base with ${ref} failed: ${gitProblem(run)}`,
+			flag,
+		});
+	const sha = run.stdout.trim();
+	if (sha === candidate)
+		throw stop({
+			why: `${why}: the merge-base with ${ref} is the candidate itself`,
+			flag,
+		});
+	return {
+		value: sha,
+		part: `base ${short(sha)} (from merge-base with ${ref})`,
+	};
+};
+
+const baseOf = (step: Step, candidate: string): Choice => {
+	const { slices } = step.place.feature;
+	const earlier = slices[slices.indexOf(step.place.slice) - 1];
+	if (earlier === undefined) return firstBase(step, candidate);
+	const { acceptance } = earlier;
+	if (acceptance?.state === "accepted")
+		return {
+			value: acceptance.commit,
+			part: `base ${short(acceptance.commit)} (from slice ${earlier.id} acceptance)`,
+		};
+	const state = acceptance?.state ?? "no acceptance record";
+	throw new UsageError(
+		`cannot work out the base: the earlier slice ${earlier.id} has no accepted commit (${state}); pass ${step.flag}`,
+		{
+			next: `none (the developer accepts slice ${earlier.id} first, or pass ${step.flag.split(" ")[0]} <its gate-passed commit>)`,
+		},
+	);
+};
+
+type Revisions = { readonly base: string; readonly candidate: string };
+
+/** The patch base..candidate, written under the git dir. */
+const patchOf = ({ read, place, flag }: Step, revisions: Revisions): Choice => {
+	const { base, candidate } = revisions;
+	if (commitOf(read, base) === commitOf(read, candidate))
+		throw stop({
+			why: `cannot write the patch: base ${base} and candidate ${candidate} are one commit`,
+			flag,
+		});
+	const dir = git(read, ["rev-parse", "--path-format=absolute", "--git-dir"]);
+	const diff = git(read, [
+		"diff",
+		"--no-color",
+		"--no-ext-diff",
+		"--binary",
+		base,
+		candidate,
+	]);
+	if (!dir.ok || !diff.ok)
+		throw stop({
+			why: `cannot write the patch: git failed: ${gitProblem(dir.ok ? diff : dir)}`,
+			flag,
+		});
+	const name = `${place.feature.slug}-${place.slice.id}-${base.slice(0, 12)}-${candidate.slice(0, 12)}.patch`;
+	const path = realPosix(join(dir.stdout.trim(), "odin", "patches", name));
+	mkdirSync(dirname(path), { recursive: true });
+	writeFileSync(path, diff.stdout);
+	return {
+		value: path,
+		part: `patch ${path} (written from git diff ${short(base)}..${short(candidate)})`,
+	};
+};
+
+const FLAGS: { readonly [N in Need]: string } = {
+	"slice-file": "--slice-file <path>",
+	base: "--base <rev>",
+	candidate: "--candidate <rev>",
+	patch: "--patch <path>",
+};
+
+export type Flags = { readonly [N in Need]?: string };
+
+/** Works the missing values out in order, each from those before it. */
+class Lookup {
+	readonly parts: string[] = [];
+	readonly inferred = new Set<Need>();
+	readonly values: { [N in Need]?: string };
+	readonly place: Place;
+	readonly read: StatusRead;
+	readonly flags: { readonly [N in Need]: string };
+
+	constructor(
+		read: StatusRead,
+		given: Values,
+		flags: { readonly [N in Need]: string },
+		cwd: string,
+	) {
+		this.read = read;
+		this.flags = flags;
+		this.values = { ...given };
+		const file = given["slice-file"];
+		if (file !== undefined) {
+			const first = (Object.keys(FLAGS) as Need[]).find(
+				(need) => given[need] === undefined,
+			);
+			this.place = placeOfFile(read, { file, cwd }, flags[first ?? "base"]);
+			return;
+		}
+		const chosen = chooseSlice(read, flags["slice-file"]);
+		this.place = chosen;
+		this.told(
+			"slice-file",
+			realPosix(join(read.home, chosen.slice.file)),
+			chosen.part,
+		);
+	}
+
+	told(need: Need, value: string, part: string): void {
+		this.parts.push(part);
+		this.inferred.add(need);
+		this.values[need] = value;
+	}
+
+	/** The value of `need`: given, else `work`'s, told and kept. */
+	take(need: Need, work: (step: Step) => Choice): string {
+		const given = this.values[need];
+		if (given !== undefined) return given;
+		const step = { read: this.read, place: this.place, flag: this.flags[need] };
+		const { value, part } = work(step);
+		this.told(need, value, part);
+		return value;
+	}
+}
+
+/** Fills the revisions and patch `wants` asks for, in their order. */
+const fillRevisions = (lookup: Lookup, wants: ReadonlySet<Need>): void => {
+	const needsBase = wants.has("base") || wants.has("patch");
+	if (!needsBase && !wants.has("candidate")) return;
+	const candidate = lookup.take("candidate", candidateOf);
+	if (!needsBase) return;
+	const base = lookup.take("base", (step) => baseOf(step, candidate));
+	if (wants.has("patch"))
+		lookup.take("patch", (step) => patchOf(step, { base, candidate }));
+};
+
+/** What status reads in `cwd`; a folder it cannot read (no repository) is a stop
+    naming the flag of the first value missing. */
+const statusOf = (
+	cwd: string,
+	flags: { readonly [N in Need]: string },
+	needs: readonly Need[],
+	given: Values,
+): StatusRead => {
+	try {
+		return readStatus(cwd);
+	} catch (error) {
+		const need = needs.find((n) => given[n] === undefined) ?? "slice-file";
+		const why = error instanceof Error ? error.message : String(error);
+		throw stop({
+			why: `cannot work out ${flags[need].split(" ")[0]}: ${why.split("\n")[0]}`,
+			flag: flags[need],
+		});
+	}
+};
+
+/** The `needs` of a call that gave `given` (from `cwd`), the missing ones worked out;
+    throws a UsageError naming the flag to pass (`flags` renames a command's own) when one
+    cannot be. */
+export const fillContext = (
+	cwd: string,
+	given: Values,
+	needs: readonly Need[],
+	flags: Flags = {},
+): Filled => {
+	if (needs.every((need) => given[need] !== undefined))
+		return { values: given, inferred: new Set() };
+	const all = { ...FLAGS, ...flags };
+	const lookup = new Lookup(statusOf(cwd, all, needs, given), given, all, cwd);
+	fillRevisions(lookup, new Set(needs));
+	return {
+		values: lookup.values,
+		inferred: lookup.inferred,
+		...(lookup.parts.length > 0 ? { context: lookup.parts.join("; ") } : {}),
+	};
+};

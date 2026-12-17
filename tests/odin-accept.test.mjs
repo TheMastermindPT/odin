@@ -320,8 +320,16 @@ describe("odin accept: broken calls", () => {
 				accept(dir, slice, "--commit", "0123456789"),
 				/^--commit 0123456789 does not name a commit$/,
 			);
-			broken(accept(dir, slice), /--commit is required/);
-			broken(accept(dir, "--commit", commit), /missing <slice-file>/);
+			// Neither can be worked out here: the slice records no build_branch, and with
+			// no intent.md a reconcile is pending, so the call names the flag to pass.
+			broken(
+				accept(dir, slice),
+				/^cannot work out the candidate: .*; pass --commit <sha>$/,
+			);
+			broken(
+				accept(dir, "--commit", commit),
+				/^cannot work out the slice file: .*; pass <slice-file>$/,
+			);
 			const intent = featureFile(dir, "alpha", "intent.md", { id: "alpha" });
 			recordApproval(intent, [], dir);
 			broken(

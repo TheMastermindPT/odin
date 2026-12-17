@@ -336,12 +336,13 @@ describe("doctor tools: never the verdict", () => {
 			expect(probed.exitCode).toBe(plain.exitCode);
 			expect(probed.envelope.verdict).toBe(plain.envelope.verdict);
 			expect(probed.envelope.data.checks).toEqual(plain.envelope.data.checks);
-			const extra = probed.envelope.data.lines.slice(
-				plain.envelope.data.lines.length,
+			// Both end with the same NEXT line; the tool lines come just before it.
+			const card = plain.envelope.data.lines.slice(0, -1);
+			const extra = probed.envelope.data.lines.slice(card.length, -1);
+			expect(probed.envelope.data.lines.slice(0, card.length)).toEqual(card);
+			expect(probed.envelope.data.lines.at(-1)).toBe(
+				plain.envelope.data.lines.at(-1),
 			);
-			expect(
-				probed.envelope.data.lines.slice(0, plain.envelope.data.lines.length),
-			).toEqual(plain.envelope.data.lines);
 			expect(extra).toHaveLength(ON_PATH.length + LINTERS.length);
 			expect(extra[0]).toBe(
 				"info    rg: absent; install: sudo apt-get install ripgrep",
@@ -388,10 +389,10 @@ describe("doctor tools: never the verdict", () => {
 			expect(all.envelope.data.checks).toEqual(none.envelope.data.checks);
 			expect(none.envelope.data.tools.every((t) => !t.present)).toBe(true);
 			expect(all.envelope.data.tools.every((t) => t.present)).toBe(true);
-			expect(all.envelope.data.lines.at(-1)).toMatch(
+			expect(all.envelope.data.lines.at(-2)).toMatch(
 				/^info {4}tools: present rg, gh, /,
 			);
-			expect(none.envelope.data.lines.at(-1)).toMatch(
+			expect(none.envelope.data.lines.at(-2)).toMatch(
 				/^info {4}tools: present none; absent rg, gh, /,
 			);
 			for (const { envelope } of [none, all])

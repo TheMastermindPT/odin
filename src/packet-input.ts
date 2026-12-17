@@ -2,6 +2,8 @@
 // options, the feature folder the slice file sits in, the slice and intent texts, and in
 // candidate mode the verified revisions and the patch. Everything here that cannot be
 // read as asked throws: a packet is never built on a guess (degrade-distinguishes-broken).
+// A slice file not given, and in candidate mode a base, candidate or patch not given, is
+// left undefined here: packet.ts works it out (call-context.ts) or stops.
 //
 // Layout (docs/design/w1-cli-and-slices.md section 1): the slice file is
 // `<repo>/.odin/artifacts/features/<slug>/slices/<NN>-<id>.md` and its intent is
@@ -42,10 +44,11 @@ export type PacketOptions = {
 	readonly out: string | undefined;
 	/** The packet goes to a model elsewhere: repository-relative paths only. */
 	readonly forCross: boolean;
+	/** What was worked out and not given (call-context.ts), or undefined. */
+	readonly context?: string;
 };
 
 const CANDIDATE_ONLY = ["candidate", "patch", "evidence"] as const;
-const CANDIDATE_REQUIRED = ["base", "candidate", "patch"] as const;
 const SCOUT_ONLY = ["trigger", "seam-fit", "do-not-read"] as const;
 
 const OPTIONS = {
@@ -91,32 +94,29 @@ const checkOwned = (
 	if (extra) throw new UsageError(`--${extra} is for ${owner} mode only`);
 };
 
-/** Throws a UsageError for a candidate option missing, a candidate or scout option
-    given in another mode, or `--graph` in scout mode (the scout packet has no graph). */
+/** Throws a UsageError for a candidate or scout option given in another mode, or
+    `--graph` in scout mode (the scout packet has no graph). */
 const checkModeOptions = (mode: Mode, values: Values): void => {
-	const missing =
-		mode === "candidate"
-			? CANDIDATE_REQUIRED.find((name) => values[name] === undefined)
-			: undefined;
-	if (missing)
-		throw new UsageError(`--${missing} is required in candidate mode`);
 	checkOwned(mode, "candidate", CANDIDATE_ONLY, values);
 	checkOwned(mode, "scout", SCOUT_ONLY, values);
 	if (mode === "scout" && values.graph !== undefined)
 		throw new UsageError("--graph is not for scout mode");
 };
 
+/** A call's options as given: the slice file may be left out. */
+export type PacketCall = Omit<PacketOptions, "sliceFile"> & {
+	readonly sliceFile: string | undefined;
+};
+
 /** The options of an `odin packet` call; throws a UsageError for a wrong one. */
-export const parsePacketArgs = (args: readonly string[]): PacketOptions => {
+export const parsePacketArgs = (args: readonly string[]): PacketCall => {
 	const { values, positionals } = parseCall(args, OPTIONS);
 	requirePositionals(positionals, 0, "nothing");
 	const mode = modeOf(values.mode);
-	const sliceFile = values["slice-file"];
-	if (sliceFile === undefined) throw new UsageError("--slice-file is required");
 	checkModeOptions(mode, values);
 	return {
 		mode,
-		sliceFile,
+		sliceFile: values["slice-file"],
 		slice: values.slice,
 		base: values.base,
 		candidate: values.candidate,

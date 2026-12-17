@@ -587,7 +587,7 @@ describe("odin packet broken calls", () => {
 				"--candidate",
 				"HEAD",
 			],
-			/--patch is required in candidate mode/,
+			/^cannot write the patch: base HEAD and candidate HEAD are one commit; pass --patch <path>$/,
 		],
 		[["--mode", "review", "--slice-file", SLICE], /unknown mode: review/],
 	])(

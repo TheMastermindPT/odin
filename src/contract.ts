@@ -1,12 +1,17 @@
 // contract.ts — the one shape every `odin` command prints (docs/design/w1-cli-and-slices.md
 // section 3): a JSON envelope on stdout, whatever the exit code.
 //
-//   { contract: 1, command, status: "ok" | "broken", verdict?, summary, data, diagnostics }
+//   { contract: 1, command, status: "ok" | "broken", verdict?, summary, data, diagnostics,
+//     next? }
 //
 // Exit 0 is ok with nothing to act on, 1 is ok with findings or a question, 2 is broken
 // (never 0). A broken envelope always has `data: null`, and its first diagnostic is
 // `broken: <summary>`, so a broken call is never silent. `verdict` appears only on a
 // command that judges something, and a broken judging command says `verdict: "broken"`.
+// A command that worked out an argument it was not given says so in one `context: `
+// diagnostic, first after any `broken:` line. A command that names its next step puts
+// it in `next` (an exact command, or `none (<why>)` when a person decides) and ends
+// `diagnostics` with the same text as a `NEXT: ` line, derived from `next`.
 // Each command's envelope is described by a JSON Schema (draft 2020-12) built here, so
 // `odin <command> --schema` and the envelopes can never drift apart.
 //
@@ -27,21 +32,30 @@ type OkVerdict = Exclude<Verdict, "broken">;
 export type ExitCode = 0 | 1 | 2;
 
 /** What a command's run returns: ok with its data, or broken with why. */
-export type CommandResult<D = unknown> =
-	| {
-			readonly status: "ok";
-			/** 0: nothing to act on; 1: findings or a question. */
-			readonly exitCode: 0 | 1;
-			readonly verdict?: OkVerdict;
-			readonly summary: string;
-			readonly data: D;
-			readonly diagnostics?: readonly string[];
-	  }
-	| {
-			readonly status: "broken";
-			readonly summary: string;
-			readonly diagnostics?: readonly string[];
-	  };
+/** What any result may add: the one `context` line (without its prefix) and the next
+    step. */
+type Guidance = {
+	readonly context?: string;
+	readonly next?: string;
+};
+
+export type CommandResult<D = unknown> = Guidance &
+	(
+		| {
+				readonly status: "ok";
+				/** 0: nothing to act on; 1: findings or a question. */
+				readonly exitCode: 0 | 1;
+				readonly verdict?: OkVerdict;
+				readonly summary: string;
+				readonly data: D;
+				readonly diagnostics?: readonly string[];
+		  }
+		| {
+				readonly status: "broken";
+				readonly summary: string;
+				readonly diagnostics?: readonly string[];
+		  }
+	);
 
 export type Envelope = {
 	readonly contract: typeof CONTRACT_VERSION;
@@ -51,6 +65,7 @@ export type Envelope = {
 	readonly summary: string;
 	readonly data: unknown;
 	readonly diagnostics: readonly string[];
+	readonly next?: string;
 };
 
 export type JsonSchema = { readonly [keyword: string]: unknown };
@@ -73,19 +88,59 @@ export interface Command {
 	readonly run: (args: readonly string[], context: Context) => CommandResult;
 }
 
-/** A call the command cannot run as given (unknown option, missing value): broken. */
+/** A call the command cannot run as given (unknown option, missing value, an argument
+    the context lookup could not work out): broken. `detail` lines follow the usage line
+    and `next` says what the caller does instead. */
 export class UsageError extends Error {
 	override name = "UsageError";
+	readonly detail: readonly string[];
+	readonly next: string | undefined;
+	constructor(
+		message: string,
+		options: { detail?: readonly string[]; next?: string } = {},
+	) {
+		super(message);
+		this.detail = options.detail ?? [];
+		this.next = options.next;
+	}
 }
 
 /** The broken result for `error`, with the usage when the call itself was wrong. */
 export const brokenResult = (error: unknown, usage?: string): CommandResult => {
 	const message = error instanceof Error ? error.message : String(error);
 	const summary = message.split("\n")[0] ?? "broken";
-	const usageLine =
-		error instanceof UsageError && usage ? [`usage: ${usage}`] : [];
-	return { status: "broken", summary, diagnostics: usageLine };
+	if (!(error instanceof UsageError))
+		return { status: "broken", summary, diagnostics: [] };
+	const usageLine = usage ? [`usage: ${usage}`] : [];
+	return {
+		status: "broken",
+		summary,
+		diagnostics: [...usageLine, ...error.detail],
+		...(error.next === undefined ? {} : { next: error.next }),
+	};
 };
+
+/** `result` with the context line and the next step of `guidance`, which replace its
+    own when given. */
+export const withGuidance = (
+	result: CommandResult,
+	guidance: Guidance,
+): CommandResult => ({
+	...result,
+	...(guidance.context === undefined ? {} : { context: guidance.context }),
+	...(guidance.next === undefined ? {} : { next: guidance.next }),
+});
+
+/** The diagnostics of `result` around its own: the context line first, the NEXT line
+    last; `next` is the envelope field the NEXT line is derived from. */
+const guided = (result: CommandResult) => ({
+	lines: (own: readonly string[]): string[] => [
+		...(result.context === undefined ? [] : [`context: ${result.context}`]),
+		...own,
+		...(result.next === undefined ? [] : [`NEXT: ${result.next}`]),
+	],
+	field: result.next === undefined ? {} : { next: result.next },
+});
 
 /** The envelope and exit code for one command's result. */
 export const toEnvelope = (
@@ -97,7 +152,8 @@ export const toEnvelope = (
 		command: command.name,
 		status: result.status,
 	} as const;
-	const diagnostics = [...(result.diagnostics ?? [])];
+	const guide = guided(result);
+	const diagnostics = guide.lines(result.diagnostics ?? []);
 	if (result.status === "broken") {
 		const verdict = command.judges ? { verdict: "broken" as const } : {};
 		return {
@@ -107,6 +163,7 @@ export const toEnvelope = (
 				summary: result.summary,
 				data: null,
 				diagnostics: [`broken: ${result.summary}`, ...diagnostics],
+				...guide.field,
 			},
 			exitCode: 2,
 		};
@@ -124,6 +181,7 @@ export const toEnvelope = (
 			summary: result.summary,
 			data: result.data,
 			diagnostics,
+			...guide.field,
 		},
 		exitCode: result.exitCode,
 	};
@@ -174,7 +232,7 @@ const branch = (
 	const verdict: { [name: string]: JsonSchema } = command.judges
 		? { verdict: verdictSchema }
 		: {};
-	return schema.object({
+	const properties = {
 		contract: schema.constant(CONTRACT_VERSION),
 		command: schema.constant(command.name),
 		status: schema.constant(status),
@@ -182,7 +240,12 @@ const branch = (
 		summary: schema.string(),
 		data,
 		diagnostics: schema.array(schema.string()),
-	});
+	};
+	// `next` only when the command names its next step.
+	return schema.object(
+		{ ...properties, next: schema.string() },
+		Object.keys(properties),
+	);
 };
 
 /** The JSON Schema of `command`'s envelope: its ok branch or its broken branch. */

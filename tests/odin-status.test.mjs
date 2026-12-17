@@ -134,10 +134,12 @@ const sliceStates = (feature) => feature.slices.map((s) => [s.id, s.approval]);
 /** The feature status names current. */
 const currentOf = (data) => data.features.find((f) => f.current);
 
+/** The card (6-12 lines, ending with next), then the NEXT line derived from `next`. */
 const expectCard = (lines) => {
-	expect(lines.length).toBeGreaterThanOrEqual(6);
-	expect(lines.length).toBeLessThanOrEqual(12);
-	expect(lines.at(-1)).toMatch(/^next: /);
+	expect(lines.length).toBeGreaterThanOrEqual(7);
+	expect(lines.length).toBeLessThanOrEqual(13);
+	expect(lines.at(-2)).toMatch(/^next: /);
+	expect(lines.at(-1)).toMatch(/^NEXT: /);
 };
 
 describe("odin status: an empty repository", () => {
@@ -968,7 +970,7 @@ describe("odin status: guidance", () => {
 			git(dir, "add", "-A");
 			git(dir, "commit", "-q", "-m", "guide");
 			const { envelope } = status(dir);
-			expect(envelope.data.lines.at(-2)).toBe("guidance: fresh");
+			expect(envelope.data.lines.at(-3)).toBe("guidance: fresh");
 			expect(
 				validate(envelope, runOdin(["status", "--schema"], dir).json()),
 			).toEqual([]);

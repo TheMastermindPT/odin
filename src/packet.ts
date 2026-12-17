@@ -48,6 +48,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { fillContext, type Need } from "./call-context.ts";
 import {
 	type Command,
 	type CommandResult,
@@ -69,6 +70,7 @@ import {
 	displayPath,
 	locate,
 	MODES,
+	type PacketCall,
 	type PacketOptions,
 	type Patch,
 	parsePacketArgs,
@@ -366,8 +368,39 @@ const crossGateResult = (
 	};
 };
 
+const CANDIDATE_NEEDS: readonly Need[] = [
+	"slice-file",
+	"base",
+	"candidate",
+	"patch",
+];
+
+/** `options` with the slice file, and in candidate mode the base, candidate and patch,
+    worked out when not given (call-context.ts); throws when one cannot be. */
+const withContext = (options: PacketCall, cwd: AbsPath): PacketOptions => {
+	const filled = fillContext(
+		cwd,
+		{
+			"slice-file": options.sliceFile,
+			base: options.base,
+			candidate: options.candidate,
+			patch: options.patch,
+		},
+		options.mode === "candidate" ? CANDIDATE_NEEDS : ["slice-file"],
+	);
+	const got = filled.values;
+	return {
+		...options,
+		sliceFile: got["slice-file"] ?? "",
+		base: got.base,
+		candidate: got.candidate,
+		patch: got.patch,
+		...(filled.context === undefined ? {} : { context: filled.context }),
+	};
+};
+
 const run = (args: readonly string[], cwd: AbsPath): CommandResult => {
-	const options = parsePacketArgs(args);
+	const options = withContext(parsePacketArgs(args), cwd);
 	const notes: string[] = [];
 	const { rendered, data } =
 		options.mode === "scout"
@@ -391,8 +424,14 @@ const run = (args: readonly string[], cwd: AbsPath): CommandResult => {
 			rendered,
 		},
 		diagnostics: notes,
+		...(options.context === undefined ? {} : { context: options.context }),
+		next: packetNext(options.mode, packetPath.packet_path),
 	};
 };
+
+/** The next step after a packet: handing it on, which no odin command does. */
+const packetNext = (mode: string, path: string | undefined): string =>
+	`none (hand ${path ?? "data.rendered"} to the ${mode === "scout" ? "mechanism scout" : "reviewers"})`;
 
 export const packetCommand: Command = {
 	name: "packet",
