@@ -4,10 +4,10 @@
 //            blanked to spaces (newlines kept, so every offset and line stays put).
 //            Strings ('...', "...") and regex literals are skipped whole, so a `/*`,
 //            `//` or quote inside one never opens anything; a quote no other closes
-//            before its line ends is text (JSX `don't`). A `/` is a regex when the
-//            code before it cannot end an operand (an operator, an opening bracket,
-//            the start, or a keyword such as `return`) and it is no JSX tag's slash
-//            (`</p>`, `{x} />`); else a division.
+//            before its line ends is text (JSX `don't`). A `/` is a regex when a
+//            value can start there (skills/_shared/value-position.mjs, the one owner
+//            of that rule) and it is no JSX tag's slash (`</p>`, `{x} />`); else a
+//            division.
 //   lexJs    maskJs, and the bare text (string bodies blanked too, and each regex
 //            literal written as `"` and spaces, so its delimiters never read as a
 //            division joining two lines), and whether the scan was unsure: an
@@ -17,39 +17,24 @@
 //            can start (JSX text such as `src/*.ts`).
 // It never runs or imports the module.
 
-const OPERAND_KEYWORDS = new Set([
-	"return",
-	"typeof",
-	"case",
-	"do",
-	"else",
-	"in",
-	"of",
-	"new",
-	"delete",
-	"void",
-	"throw",
-	"instanceof",
-	"yield",
-	"await",
-]);
+import { expectsValue } from "../skills/_shared/value-position.mjs";
 
 const WORD = /^[\w$]$/;
 const SPACE = /^\s$/;
-/** A character that ends an operand, so a `/` after it divides. */
-const OPERAND_END = /^[)\]"'`]$/;
 /** A character a block comment may follow in code; after any other (`src/*`, `**\/*`)
     the `/*` is more likely JSX text than a comment, so the read is unsure. */
 const COMMENT_AFTER = /^[\s([{},;=:)\]]?$/;
 
 /** The scan of one module's text: where it is, the output characters, the brace
-    depth at each open template hole (`${`), innermost last, and whether any of it
-    could not be read for sure (an unterminated comment, string or template, or a
+    depth at each open template hole (`${`), innermost last, the open parentheses and
+    the `(` of the last closed ones, and whether any of it could not be read for sure (an unterminated comment, string or template, or a
     `/*` where no comment can start). */
 type Scan = {
 	readonly text: string;
 	readonly out: string[];
 	readonly holes: number[];
+	readonly parens: number[];
+	parenAt: number;
 	/** True to blank string and regex bodies too. */
 	readonly bare: boolean;
 	depth: number;
@@ -114,17 +99,18 @@ const regexClose = (scan: Scan): number => {
 	return -1;
 };
 
-/** True when the `/` at the cursor starts a regex: the code before it cannot end an
-    operand, and it is no JSX tag's slash (`</p>`, `{x} />`). */
+/** True when the `/` at the cursor starts a regex: a value can start there
+    (value-position.mjs), and it is no JSX tag's slash (`</p>`, `{x} />`). */
 const startsRegex = (scan: Scan): boolean => {
-	const code = scan.out;
 	let i = scan.at - 1;
-	while (i >= 0 && SPACE.test(code[i] ?? "")) i -= 1;
-	const before = code[i] ?? "";
-	if (before === "") return true;
-	if (isTagSlash(scan, i)) return false;
-	if (!WORD.test(before)) return !OPERAND_END.test(before);
-	return OPERAND_KEYWORDS.has(wordEndingAt(code, i));
+	while (i >= 0 && SPACE.test(scan.out[i] ?? "")) i -= 1;
+	if (i >= 0 && isTagSlash(scan, i)) return false;
+	const prev = {
+		prev: scan.out[i] ?? "",
+		prevEnd: i + 1,
+		parenAt: scan.parenAt,
+	};
+	return expectsValue(prev, scan.text);
 };
 
 /** True when the `/` at the cursor, with the last code before it at `i`, is a JSX
@@ -133,13 +119,6 @@ const isTagSlash = (scan: Scan, i: number): boolean => {
 	const before = scan.out[i] ?? "";
 	if (before === "<") return i === scan.at - 1;
 	return before === "}" && charAt(scan, scan.at + 1) === ">";
-};
-
-/** The word whose last character is at `end`. */
-const wordEndingAt = (code: readonly string[], end: number): string => {
-	let start = end;
-	while (start > 0 && WORD.test(code[start - 1] ?? "")) start -= 1;
-	return code.slice(start, end + 1).join("");
 };
 
 /** A line of blanked template text that starts with `export`: more likely a backtick
@@ -232,16 +211,36 @@ const quoteOut = (scan: Scan, span: Span): void => {
 	scan.out[span.to - 1] = '"';
 };
 
+/** Moves past a parenthesis at the cursor, noting the `(` of one that closes. */
+const onParen = (scan: Scan): void => {
+	if (charAt(scan, scan.at) === "(") scan.parens.push(scan.at);
+	else scan.parenAt = scan.parens.pop() ?? scan.parenAt;
+	scan.at += 1;
+};
+
+/** Moves past a template literal's opening backtick and its text. */
+const onBacktick = (scan: Scan): void => {
+	scan.at += 1;
+	runTemplate(scan);
+};
+
+/** What to do at each character that can open or close something. */
+const ON_CHAR: { readonly [ch: string]: (scan: Scan) => void } = {
+	"'": stringLiteral,
+	'"': stringLiteral,
+	"`": onBacktick,
+	"{": onBrace,
+	"}": onBrace,
+	"(": onParen,
+	")": onParen,
+	"/": onSlash,
+};
+
 /** Moves past the token at the cursor, blanking a comment or template text on the way. */
 const step = (scan: Scan): void => {
 	if (skipComment(scan)) return;
-	const ch = charAt(scan, scan.at);
-	if (ch === "'" || ch === '"') stringLiteral(scan);
-	else if (ch === "`") {
-		scan.at += 1;
-		runTemplate(scan);
-	} else if (ch === "{" || ch === "}") onBrace(scan);
-	else if (ch === "/") onSlash(scan);
+	const on = ON_CHAR[charAt(scan, scan.at)];
+	if (on) on(scan);
 	else scan.at += 1;
 };
 
@@ -251,6 +250,8 @@ const scanned = (source: { readonly text: string; readonly bare: boolean }) => {
 		text,
 		out: text.split(""),
 		holes: [],
+		parens: [],
+		parenAt: 0,
 		bare,
 		depth: 0,
 		at: 0,

@@ -1,6 +1,10 @@
 // value-position.mjs — whether a value can start after the code read so far: the one
 // question that tells a regular expression from a division and a JSX tag from a
-// comparison. The JS/TS scan in test-ranges.mjs asks it at a `/`, jsx-scan.mjs at a `<`.
+// comparison. The JS/TS scan in test-ranges.mjs asks it at a `/`, jsx-scan.mjs at a `<`,
+// and src/surface-js.ts at a `/`: this is the one owner of the regex-or-division rule.
+// surface-js once kept its own copy. Where only that copy said regex (`a++ /`, `a! /`,
+// `x.return /`, `this.#in /`, `café /`) the `/` is a division, so nothing of it was kept;
+// tests/regex-position.test.ts holds both answers on one table.
 //
 // It reads the scan's `prev` (the last code character, or VALUE), `prevEnd` (the index
 // just past it) and `parenAt` (the `(` of the last closed parentheses).

@@ -1,6 +1,7 @@
 // regex-position.test.ts: one table for the question "is this `/` a regular expression
 // or a division?". skills/_shared/value-position.mjs owns the answer; src/surface-js.ts
-// asks it too. Each case is the code before the `/` and the code from it on.
+// asks it too, and once kept its own copy: the last nine cases are where that copy
+// answered the other way. Each case is the code before the `/` and the code from it on.
 
 import { describe, expect, it } from "vitest";
 import { expectsValue } from "../skills/_shared/value-position.mjs";
@@ -12,8 +13,6 @@ type Case = {
 	readonly after: string;
 	/** True when the `/` opens a regular expression. */
 	readonly regex: boolean;
-	/** surface-js's answer, where it is not `regex`. */
-	readonly surfaceJs?: boolean;
 };
 
 const REGEX = "/x/.test(s)";
@@ -76,63 +75,54 @@ const CASES: readonly Case[] = [
 		before: "export default ",
 		after: "/re/",
 		regex: true,
-		surfaceJs: false,
 	},
 	{
 		name: "after an `if (...)` condition",
 		before: "if (ok) ",
 		after: REGEX,
 		regex: true,
-		surfaceJs: false,
 	},
 	{
 		name: "after a `while (...)` condition",
 		before: "while (ok) ",
 		after: REGEX,
 		regex: true,
-		surfaceJs: false,
 	},
 	{
 		name: "after `a++`",
 		before: "a++ ",
 		after: DIVISION,
 		regex: false,
-		surfaceJs: true,
 	},
 	{
 		name: "after `a--`",
 		before: "a-- ",
 		after: DIVISION,
 		regex: false,
-		surfaceJs: true,
 	},
 	{
 		name: "after TypeScript's `a!`",
 		before: "a! ",
 		after: DIVISION,
 		regex: false,
-		surfaceJs: true,
 	},
 	{
 		name: "after a property named like a keyword",
 		before: "x.return ",
 		after: DIVISION,
 		regex: false,
-		surfaceJs: true,
 	},
 	{
 		name: "after a private field named like a keyword",
 		before: "this.#in ",
 		after: DIVISION,
 		regex: false,
-		surfaceJs: true,
 	},
 	{
 		name: "after a non-ASCII name",
 		before: "café ",
 		after: DIVISION,
 		regex: false,
-		surfaceJs: true,
 	},
 ];
 
@@ -174,6 +164,6 @@ describe("regex or division: one table", () => {
 	});
 
 	it.each(CASES)("surface-js: $name", (c) => {
-		expect(surfaceJsSaysRegex(c)).toBe(c.surfaceJs ?? c.regex);
+		expect(surfaceJsSaysRegex(c)).toBe(c.regex);
 	});
 });
