@@ -13,6 +13,7 @@ export type ReviewFinding = {
 };
 
 export declare const yieldOf: (counts: BucketCounts) => string;
+export declare const classifyResolution: (cell: unknown) => Bucket;
 export declare const countBySource: (
 	findings: readonly ReviewFinding[],
 ) => [string, BucketCounts][];
@@ -35,4 +36,25 @@ export declare const readReviews: (
 	readonly files: number;
 	readonly unreadable: string[];
 	readonly findings: ReviewFinding[];
+};
+
+export type Escape = {
+	readonly feature: string;
+	readonly slice: string;
+	readonly reduced: "fix-packet";
+	readonly path: string;
+	readonly severity: "critical" | "important";
+	readonly source: string;
+};
+
+export declare const readEscapes: (roots: readonly string[]) => {
+	readonly fix_packets: number;
+	readonly fix_packet_ratio: number | null;
+	readonly features: readonly {
+		readonly feature: string;
+		readonly critical: number;
+		readonly important: number;
+	}[];
+	readonly escapes: readonly Escape[];
+	readonly unreadable: readonly string[];
 };

@@ -26,7 +26,8 @@
 // `fixed — mechanism: <option>` (artifact-review-dispatch.md section 4): triageOf reads
 // it, and each finding readReviews returns carries it (null when the row has none).
 //
-// Importable: classifyResolution, normalizeSources, yieldOf, triageOf,
+// Importable: classifyResolution, normalizeSources, yieldOf, triageOf, sharesLocation
+// and evidenceOverlaps (two findings cite the same file within 10 lines; fold-findings.mjs),
 // countBySource, storeFindings (one store or cross file's text; pure); readReviews
 // (reads the files).
 
@@ -231,7 +232,7 @@ const sameCitedPath = (aRaw, bRaw, index) => {
 	return resolved !== null && resolved === resolveInIndex(b, index);
 };
 
-const evidenceOverlaps = (ev, oev, index) => {
+export const evidenceOverlaps = (ev, oev, index) => {
 	if (!sameCitedPath(ev?.path, oev?.path, index)) return false;
 	if (!Number.isInteger(ev?.startLine) || !Number.isInteger(oev?.startLine))
 		return false;
@@ -242,7 +243,7 @@ const evidenceOverlaps = (ev, oev, index) => {
 	return aStart <= bEnd && bStart <= aEnd;
 };
 
-const sharesLocation = (f, odin, index) =>
+export const sharesLocation = (f, odin, index) =>
 	Array.isArray(f.evidence) &&
 	Array.isArray(odin.evidence) &&
 	f.evidence.some((ev) =>
@@ -335,39 +336,49 @@ const isReviewFile = (dir, name) =>
 
 const firstLine = (error) => String(error?.message ?? error).split(/\r?\n/)[0];
 
-const reviewFiles = (root, broken = null) => {
-	const out = [];
-	if (broken !== null) {
-		let stats;
-		try {
-			stats = statSync(root);
-		} catch (error) {
-			broken.push(`${root}: ${firstLine(error)}`);
-			return out;
-		}
-		if (!stats.isDirectory()) {
-			broken.push(`${root}: not a readable folder`);
-			return out;
-		}
+/** True when `root` is a readable folder; else why goes to `broken`. */
+const isReadableRoot = (root, broken) => {
+	let stats;
+	try {
+		stats = statSync(root);
+	} catch (error) {
+		broken.push(`${root}: ${firstLine(error)}`);
+		return false;
 	}
+	if (stats.isDirectory()) return true;
+	broken.push(`${root}: not a readable folder`);
+	return false;
+};
+
+/** The entries of `dir`; one that cannot be read goes to `broken` (thrown when null). */
+const entriesOf = (dir, broken) => {
+	try {
+		return readdirSync(dir, { withFileTypes: true });
+	} catch (error) {
+		if (broken === null) throw error;
+		broken.push(`${dir}: ${firstLine(error)}`);
+		return [];
+	}
+};
+
+/** The files under `root` that `keep(dir, name)` keeps, sorted; a folder that cannot be
+    read goes to `broken` (thrown when `broken` is null). */
+const filesUnder = (root, keep, broken = null) => {
+	if (broken !== null && !isReadableRoot(root, broken)) return [];
+	const out = [];
 	const walk = (dir) => {
-		let dirents;
-		try {
-			dirents = readdirSync(dir, { withFileTypes: true });
-		} catch (error) {
-			if (broken === null) throw error;
-			broken.push(`${dir}: ${firstLine(error)}`);
-			return;
-		}
-		for (const entry of dirents) {
+		for (const entry of entriesOf(dir, broken)) {
 			const path = join(dir, entry.name);
 			if (entry.isDirectory()) walk(path);
-			else if (isReviewFile(dir, entry.name)) out.push(path);
+			else if (keep(dir, entry.name)) out.push(path);
 		}
 	};
 	walk(root);
 	return out.sort();
 };
+
+const reviewFiles = (root, broken = null) =>
+	filesUnder(root, isReviewFile, broken);
 
 const BUCKETS = ["acted", "not-acted", "deferred", "pending", "unknown"];
 
@@ -504,15 +515,206 @@ export const readReviews = (
 	return { files, unreadable, findings };
 };
 
+// ---- Escapes: late findings on the files of a reduced review run -----------------------
+
+// A reduced run's record, saved in a slice's evidence folder: `odin fix-packet`'s
+// envelope (`fix-packet-<mode>-<round>.json`), reduced when it built a fix packet.
+const REDUCED_FILE = /^fix-packet-.*\.json$/;
+const SLICE_DIR =
+	/evidence[\\/]features[\\/]([^\\/]+)[\\/]slices[\\/]([^\\/]+)[\\/]/;
+const LATE = new Set(["critical", "important"]);
+const TABLE_LATE = {
+	blocker: "critical",
+	critical: "critical",
+	concern: "important",
+	important: "important",
+};
+const CITED_PATH = /([\w./-]+\.[A-Za-z0-9]+)(?::\d+)?/g;
+
+const isEscapeFile = (dir, name) =>
+	REDUCED_FILE.test(name) ||
+	isReviewFile(dir, name) ||
+	(name.endsWith(".md") && basename(resolve(dir)) === "validation");
+
+/** True when an `odin fix-packet` envelope records a fix packet (a reduced run). */
+const isReduced = (envelope) =>
+	envelope?.command === "fix-packet" && envelope?.data?.packet === "fix";
+
+/** The feature and slice of a record: its evidence folder's, else what it says. */
+const placeOf = (path, data) => {
+	const at = SLICE_DIR.exec(path);
+	if (at) return { feature: at[1], slice: at[2] };
+	return {
+		feature: String(data.feature ?? "unknown"),
+		slice: String(data.slice_id ?? "unknown"),
+	};
+};
+
+/** What a reduced-run record says, or null when it ran the full review. */
+const reducedOf = (path, text) => {
+	const envelope = JSON.parse(text);
+	if (!isReduced(envelope)) return null;
+	const { data } = envelope;
+	return {
+		kind: "fix-packet",
+		...placeOf(path, data),
+		paths: (data.changed ?? []).map(normRepoPath),
+		ratio: typeof data.ratio === "number" ? data.ratio : null,
+	};
+};
+
+/** The important and critical findings a deep-review store holds (external bot and
+    cross-model findings included), withdrawn ones left out. */
+const storeLate = (text) => {
+	const store = JSON.parse(text);
+	if (crossResultOf(store)) return [];
+	return (store.findings ?? [])
+		.filter((f) => f.kind === "dr" && f.status !== "withdrawn")
+		.filter((f) => LATE.has(f.severity))
+		.map((f) => ({
+			severity: f.severity,
+			source: drSource(f),
+			paths: (Array.isArray(f.evidence) ? f.evidence : [])
+				.map((ev) => normRepoPath(ev?.path))
+				.filter(Boolean),
+		}));
+};
+
+/** The `validate` rows rated blocker or concern (critical or important) of the table
+    whose header is at line `i`. */
+const validateRows = (lines, i) => {
+	const header = cellsOf(lines[i]).map((h) => h.toLowerCase());
+	const [source, severity, loc] = ["source", "severity", "codebase-loc"].map(
+		(name) => header.indexOf(name),
+	);
+	if (Math.min(source, severity, loc) === -1) return [];
+	const out = [];
+	for (let j = i + 2; j < lines.length && lines[j].startsWith("|"); j++) {
+		const cells = cellsOf(lines[j]);
+		const rated = TABLE_LATE[String(cells[severity] ?? "").toLowerCase()];
+		if (!rated || !/^validate\b/i.test(cells[source] ?? "")) continue;
+		const paths = [...String(cells[loc]).matchAll(CITED_PATH)];
+		out.push({
+			severity: rated,
+			source: "validate",
+			paths: paths.map((m) => normRepoPath(m[1])),
+		});
+	}
+	return out;
+};
+
+/** Adds what one file under a root says to `found`. Throws on text it cannot parse. */
+const readEscapeFile = (path, text, found) => {
+	const name = basename(path);
+	if (REDUCED_FILE.test(name)) {
+		const reduced = reducedOf(path, text);
+		if (reduced) found.reduced.push(reduced);
+	} else if (name.endsWith(".json")) found.late.push(...storeLate(text));
+	else {
+		const lines = tableLines(path, text, found.unreadable);
+		found.late.push(
+			...lines.flatMap((_, i) =>
+				opensTable(lines, i) ? validateRows(lines, i) : [],
+			),
+		);
+	}
+};
+
+/** Each late finding on a file of a reduced run, once per feature. */
+const escapesOf = ({ reduced, late }) =>
+	late.flatMap((f) => {
+		const seen = new Set();
+		return reduced.flatMap((r) => {
+			const path = f.paths.find((p) => r.paths.includes(p));
+			if (path === undefined || seen.has(r.feature)) return [];
+			seen.add(r.feature);
+			return [
+				{
+					feature: r.feature,
+					slice: r.slice,
+					reduced: r.kind,
+					path,
+					severity: f.severity,
+					source: f.source,
+				},
+			];
+		});
+	});
+
+const perFeature = (escapes) =>
+	[...new Set(escapes.map((e) => e.feature))].sort().map((feature) => {
+		const of = escapes.filter((e) => e.feature === feature);
+		const count = (severity) =>
+			of.filter((e) => e.severity === severity).length;
+		return {
+			feature,
+			critical: count("critical"),
+			important: count("important"),
+		};
+	});
+
+const averageRatio = (reduced) => {
+	const ratios = reduced.map((r) => r.ratio).filter((r) => r !== null);
+	if (!ratios.length) return null;
+	const sum = ratios.reduce((a, b) => a + b, 0);
+	return Math.round((sum / ratios.length) * 100) / 100;
+};
+
+/** The escapes under `roots`: `{ fix_packets, fix_packet_ratio,
+    features, escapes, unreadable }`. An escape is a deep-review, validate or external
+    bot finding rated important or critical that cites a file a reduced run covered; it
+    is a lead to judge (did the skipped lens own its cause?), not a verdict. A record or
+    file that cannot be read is named in `unreadable`, never counted as none. */
+export const readEscapes = (roots) => {
+	const found = { reduced: [], late: [], unreadable: [] };
+	const seen = new Set();
+	for (const root of roots)
+		for (const path of filesUnder(root, isEscapeFile, found.unreadable)) {
+			const canonical = realPath(path);
+			if (seen.has(canonical)) continue;
+			seen.add(canonical);
+			try {
+				readEscapeFile(path, readFileSync(path, "utf-8"), found);
+			} catch (error) {
+				found.unreadable.push(`${path}: ${firstLine(error)}`);
+			}
+		}
+	const escapes = escapesOf(found);
+	return {
+		fix_packets: found.reduced.length,
+		fix_packet_ratio: averageRatio(found.reduced),
+		features: perFeature(escapes),
+		escapes,
+		unreadable: found.unreadable,
+	};
+};
+
+/** The escape lines the CLI prints after the yield table; none without a reduced run. */
+const escapeLines = (read) => {
+	if (read.fix_packets === 0) return [];
+	const ratio = read.fix_packet_ratio ?? "n/a";
+	return [
+		`reduced runs: ${read.fix_packets} fix packets (average ${ratio} of full)`,
+		...read.features.map(
+			(f) =>
+				`escapes: ${f.feature} | critical ${f.critical} | important ${f.important}`,
+		),
+	];
+};
+
 /** The CLI's stdout, stderr lines and exit code for `argv`; throws on a broken call. */
 const runCli = (argv) => {
-	const { files, unreadable: broken, findings } = readReviews(parseArgs(argv));
+	const roots = parseArgs(argv);
+	const { files, unreadable, findings } = readReviews(roots);
 	if (!files) return { text: "records: none\n", errors: [], exitCode: 0 };
+	const escapes = readEscapes(roots);
+	const broken = [...new Set([...unreadable, ...escapes.unreadable])];
 	const rows = countBySource(findings).map(tableRow);
 	const lines = [
 		`review-yield: ${broken.length ? "partial" : "complete"}`,
 		"source | findings | acted | not-acted | deferred | pending | unknown | yield",
 		...rows,
+		...escapeLines(escapes),
 	];
 	return {
 		text: lines.map((l) => `${l}\n`).join(""),

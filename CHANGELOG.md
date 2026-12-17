@@ -9,6 +9,14 @@ All notable changes to Odin are documented in this file.
 - **Roadmap guidance in `/odin:wayfinder`:** create, reorganise or review a project roadmap in `docs/maps/<effort>.md`, with or without arguments. Wayfinder reads the repository first, offers two or three orders with what each gains and costs, recommends keeping a sound order, asks before any edit, and hands the next phase to `/odin:discover`, `/odin:research`, `/odin:explore` or `/odin:design`. Maps keep the same format, so Odin 0.3.0 still reads them.
 - **Roadmap decisions in `odin decide`:** `--target` also accepts a file under `docs/maps/`.
 - **Roadmap review eval cases:** two public cases check that a review keeps a sound order and moves a late first real use forward, with a new `checks.repo_unchanged` grader check.
+- **`odin fix-packet`:** builds the code reviewer's packet for round 2 or later of a review stage: the fix patch, the lines outside it that name what it changed, the path of the round's full packet, and last the prior findings the fix claims to address. It says to send the full packet instead when no prior finding was fixed, when the fix touches a file no fixed finding cites, or when the fix packet would be over 60% of the full one. It records both sizes.
+- **`fold-findings.mjs`:** groups the rows of a merged review table that two reviewers raised on the same file within 10 lines, or on the same behavior or decision id, so triage can decide once per group. Every row stays visible and each group names every source; a broken table exits 2.
+- **Review escapes in `odin stats` and `review-yield.mjs`:** a new `review_escapes` section counts, per feature, deep-review, validate and external bot findings rated important or critical on a file of a slice where the code reviewer read a fix packet. It also shows how many fix packets there were and the average fix packet size next to the full packet. A record it cannot read is named, never counted as none.
+
+### Changed
+
+- **Repeat review rounds:** from round 2 of a review stage, the code reviewer may get a fix packet from `odin fix-packet` and reads the prior findings last. The coverage reviewer, and slice-verifier when it runs, still read the full packet blind. Round 1 stays blind for everyone.
+- **Cross-model review once per feature:** with `review.cross` on, the second-model review runs once, on the feature's range at deep-review, instead of in every slice review. A slice review still runs it when the developer asks for a second model for that review.
 
 ### Fixed
 
