@@ -103,3 +103,16 @@ describe("cross-model review runs once per feature at deep-review", () => {
 		);
 	});
 });
+
+describe("duplicate findings fold before triage", () => {
+	it("the dispatch runs fold-findings.mjs before triage and keeps every row", () => {
+		const text = read(DISPATCH);
+		expect(text).toContain(
+			'Before triage, run `node "${CLAUDE_PLUGIN_ROOT}/skills/_shared/fold-findings.mjs" <review file>`',
+		);
+		expect(text).toContain(
+			"Every row stays, and each group names every source.",
+		);
+		expect(text).toContain("A broken run (exit 2) means triage row by row.");
+	});
+});

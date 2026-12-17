@@ -11,6 +11,7 @@ All notable changes to Odin are documented in this file.
 - **Roadmap review eval cases:** two public cases check that a review keeps a sound order and moves a late first real use forward, with a new `checks.repo_unchanged` grader check.
 - **`odin drift`:** says whether a candidate review round must run slice-verifier. It says run when the patch touches a file outside the slice's write-set, a file an earlier slice's write-set holds, or changes a name a code module exported at the base. When it cannot decide (an unreadable brief or contract, a write-set that lists no file, a revision git cannot read) it is broken and its summary says to run the verifier, never to skip it.
 - **`odin fix-packet`:** builds the code reviewer's packet for round 2 or later of a review stage: the fix patch, the lines outside it that name what it changed, the path of the round's full packet, and last the prior findings the fix claims to address. It says to send the full packet instead when no prior finding was fixed, when the fix touches a file no fixed finding cites, or when the fix packet would be over 60% of the full one. It records both sizes.
+- **`fold-findings.mjs`:** groups the rows of a merged review table that two reviewers raised on the same file within 10 lines, or on the same behavior or decision id, so triage can decide once per group. Every row stays visible and each group names every source; a broken table exits 2.
 
 ### Changed
 

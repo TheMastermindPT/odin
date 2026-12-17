@@ -26,7 +26,8 @@
 // `fixed — mechanism: <option>` (artifact-review-dispatch.md section 4): triageOf reads
 // it, and each finding readReviews returns carries it (null when the row has none).
 //
-// Importable: classifyResolution, normalizeSources, yieldOf, triageOf,
+// Importable: classifyResolution, normalizeSources, yieldOf, triageOf, sharesLocation
+// and evidenceOverlaps (two findings cite the same file within 10 lines; fold-findings.mjs),
 // countBySource, storeFindings (one store or cross file's text; pure); readReviews
 // (reads the files).
 
@@ -231,7 +232,7 @@ const sameCitedPath = (aRaw, bRaw, index) => {
 	return resolved !== null && resolved === resolveInIndex(b, index);
 };
 
-const evidenceOverlaps = (ev, oev, index) => {
+export const evidenceOverlaps = (ev, oev, index) => {
 	if (!sameCitedPath(ev?.path, oev?.path, index)) return false;
 	if (!Number.isInteger(ev?.startLine) || !Number.isInteger(oev?.startLine))
 		return false;
@@ -242,7 +243,7 @@ const evidenceOverlaps = (ev, oev, index) => {
 	return aStart <= bEnd && bStart <= aEnd;
 };
 
-const sharesLocation = (f, odin, index) =>
+export const sharesLocation = (f, odin, index) =>
 	Array.isArray(f.evidence) &&
 	Array.isArray(odin.evidence) &&
 	f.evidence.some((ev) =>
