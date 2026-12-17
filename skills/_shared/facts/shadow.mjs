@@ -148,6 +148,7 @@ const askVenv = ({ found, files }, options, odin) => {
 	const entry = {
 		venv: found.venv ?? null,
 		calls: 0,
+		files: files.length,
 		sources: sources.size,
 		compared: 0,
 		agreed: 0,
@@ -173,7 +174,10 @@ const askVenv = ({ found, files }, options, odin) => {
 	};
 	if (facts.status !== "ok") {
 		const tests = files.reduce((n, f) => n + placed(f, undefined).length, 0);
-		return { lines: [], entry: { ...ran, tests, ...facts } };
+		const lines = options.crashLines
+			? files.flatMap((f) => fileLines(f, facts, odin).lines)
+			: [];
+		return { lines, entry: { ...ran, tests, ...facts } };
 	}
 	const answered = files.map((f) =>
 		fileLines(f, facts.files.get(f.blob) ?? MISSING, odin),
@@ -197,7 +201,9 @@ const statusOf = (entries) =>
 
 /** The adapter's answers for `files` (each `{ path, source, titles(facts) }`: the tests
     to compare in it, `facts` its adapter facts, undefined when there are none), as log
-    lines with the summary last (see the header). Options as runFactsShadow's. */
+    lines with the summary last (see the header). Options as runFactsShadow's, and
+    `crashLines`: a call that crashed also gives its files' broken lines (off in the
+    shadow, whose log keeps one summary for it). */
 export const compareFiles = (files, options) => {
 	const odin = odinVersion();
 	const withBlobs = files.map((f) => ({ ...f, blob: blobOf(f.source) }));

@@ -124,7 +124,7 @@ describe("the comparison (real Python)", () => {
 			expect(run.status).toBe(0);
 			expect(run.stdout).toMatch(/^facts-sweep: acceptable/);
 			expect(run.stdout).toContain(
-				"1 file, 1 test: 1 compared, 1 agreed, 0 disagreed, 0 unsure, 0 broken, 0 unavailable",
+				"1 file, 1 test: 1 compared, 1 agreed, 0 disagreed, 0 unsure, 0 broken tests in 0 files, 0 unavailable tests in 0 files",
 			);
 			expect(run.stdout).toMatch(/venv \.venv: ok \(Python 3\.\d+/);
 			expect(run.stdout).toContain("no disagreements");
@@ -159,8 +159,10 @@ describe("the comparison (real Python)", () => {
 						agreed: 0,
 						disagreed: 1,
 						unsure: 0,
-						broken: 0,
-						unavailable: 0,
+						broken_files: 0,
+						broken_tests: 0,
+						unavailable_files: 0,
+						unavailable_tests: 0,
 						venvs: [expect.objectContaining({ venv: ".venv", status: "ok" })],
 					},
 					disagreements: [
@@ -226,19 +228,23 @@ describe("the comparison (real Python)", () => {
 			const { status, env } = sweepJson(dir);
 			expect(status).toBe(0);
 			expect(env.verdict).toBe("uncertain");
-			expect(env.data.summary).toMatchObject({ agreed: 0, broken: 3 });
-			expect(env.data.broken).toEqual(
-				expect.arrayContaining([
-					expect.objectContaining({ path: "tests/test_worse.py", test: null }),
-					expect.objectContaining({
-						path: "tests/test_bad.py",
-						test: "test_ok",
-					}),
-				]),
-			);
-			expect(env.data.broken[0].why).toMatch(
-				/^SyntaxError line \d+ \(Python 3/,
-			);
+			expect(env.data.summary).toMatchObject({
+				agreed: 0,
+				broken_files: 2,
+				broken_tests: 2,
+			});
+			expect(env.data.broken).toEqual([
+				{
+					path: "tests/test_bad.py",
+					tests: 2,
+					why: expect.stringMatching(/^SyntaxError line 3 \(Python 3/),
+				},
+				{
+					path: "tests/test_worse.py",
+					tests: 0,
+					why: expect.stringMatching(/^SyntaxError line \d+ \(Python 3/),
+				},
+			]);
 		},
 		TIMEOUT,
 	);
@@ -284,8 +290,57 @@ describe("without Python, and which files are swept", () => {
 				tests: 1,
 				compared: 0,
 				agreed: 0,
-				unavailable: 1,
+				unavailable_files: 1,
+				unavailable_tests: 1,
 			});
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"no usable Python over a file the scanner finds no test in is still uncertain, never acceptable",
+		() => {
+			const dir = repo({
+				"tests/test_gen.py": "def test_x[T]():\n    assert 0\n",
+			});
+			const { status, env } = sweepJson(dir);
+			expect(status).toBe(0);
+			expect(env.verdict).toBe("uncertain");
+			expect(env.data.summary).toMatchObject({
+				files: 1,
+				tests: 0,
+				unavailable_files: 1,
+				unavailable_tests: 0,
+			});
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a venv python that cannot run is broken: each of its files listed, the counts adding up, uncertain",
+		() => {
+			const dir = repo({
+				"tests/test_a.py": AGREES,
+				"tests/test_b.py": "x = 1\n",
+			});
+			const fake = ".venv";
+			put(dir, `${fake}/Scripts/python.exe`, Buffer.from([0x4d, 0x5a, 0, 0]));
+			put(dir, `${fake}/bin/python`, Buffer.from([0x7f, 0x45, 0x4c, 0x46]));
+			put(dir, `${fake}/pyvenv.cfg`, "home = /nowhere\n");
+			const { status, env } = sweepJson(dir);
+			expect(status).toBe(0);
+			expect(env.verdict).toBe("uncertain");
+			expect(env.data.summary).toMatchObject({
+				compared: 0,
+				agreed: 0,
+				broken_files: 2,
+				broken_tests: 1,
+				venvs: [expect.objectContaining({ venv: fake, status: "broken" })],
+			});
+			expect(env.data.broken.map((b) => [b.path, b.tests])).toEqual([
+				["tests/test_a.py", 1],
+				["tests/test_b.py", 0],
+			]);
 		},
 		TIMEOUT,
 	);
@@ -313,6 +368,11 @@ describe("without Python, and which files are swept", () => {
 			);
 			const api = sweepJson(dir, "--root", join(dir, "api")).env;
 			expect(api.data.summary.files).toBe(2);
+			put(dir, "a b[1]/tests/test_a.py", AGREES);
+			put(dir, "a b1/tests/test_z.py", AGREES);
+			git(dir, "add", "-A");
+			const literal = sweepJson(dir, "--root", join(dir, "a b[1]")).env;
+			expect(literal.data.summary.files).toBe(1);
 		},
 		TIMEOUT,
 	);
@@ -323,6 +383,52 @@ describe("without Python, and which files are swept", () => {
 			const run = sweep(tempDir("odin-facts-sweep-none-"), "--json");
 			expect(run.status).toBe(2);
 			expect(run.json()).toMatchObject({ status: "broken", data: null });
+		},
+		TIMEOUT,
+	);
+});
+
+describe("--out never writes into the swept repository or over a file", () => {
+	const outRepo = () => repo({ "tests/test_a.py": AGREES });
+
+	it(
+		"a path in the working tree is refused, naming it; the tracked file is unchanged",
+		() => {
+			const dir = outRepo();
+			const target = join(dir, "tests", "test_a.py");
+			const run = sweep(dir, "--json", "--out", target);
+			expect(run.status).toBe(2);
+			expect(run.json().summary).toContain(target);
+			expect(readFileSync(target, "utf-8")).toBe(AGREES);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a path in the git dir is refused",
+		() => {
+			const dir = outRepo();
+			const target = join(dir, ".git", "sweep.jsonl");
+			const run = sweep(dir, "--json", "--out", target);
+			expect(run.status).toBe(2);
+			expect(existsSync(target)).toBe(false);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"an existing file is refused unless --force",
+		() => {
+			const dir = outRepo();
+			const out = join(tempDir("odin-facts-sweep-out-"), "kept.jsonl");
+			writeFileSync(out, "keep\n");
+			const refused = sweep(dir, "--json", "--out", out);
+			expect(refused.status).toBe(2);
+			expect(refused.json().summary).toContain("--force");
+			expect(readFileSync(out, "utf-8")).toBe("keep\n");
+			const forced = sweep(dir, "--json", "--out", out, "--force");
+			expect(forced.status).toBe(0);
+			expect(readFileSync(out, "utf-8")).toContain('"kind":"summary"');
 		},
 		TIMEOUT,
 	);

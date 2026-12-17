@@ -11,7 +11,7 @@
 // arguments, a command that throws) is a broken envelope with exit 2, never 0. A
 // dispatcher-level failure, before any command is known, names the command `odin`.
 //
-// Importable: runCli (pure: argv and cwd in, text and exit code out), main.
+// Importable: runCli (pure: argv and cwd in, text and exit code out), commandOutput, main.
 
 import { useRealCwd } from "../skills/_shared/real-path.mjs";
 import { acceptCommand } from "./accept.ts";
@@ -113,7 +113,6 @@ const dispatchBroken = (message: string): CliOutput => {
 	return { text: json(envelope), exitCode };
 };
 
-/** The printed envelope of `command`'s `result`. */
 /** The printed output of `result`: its readable `text` when `allowText` and the final
     envelope is ok, else the envelope as JSON (always JSON under `--get`). */
 const outputOf = (
@@ -129,12 +128,14 @@ const outputOf = (
 	return { text: text ?? json(envelope), exitCode };
 };
 
-/** Run `command` on `args`; anything it throws is its broken envelope. */
-const runCommand = (
+/** Run `command` on `args`; anything it throws is its broken envelope. Readable text
+    is printed only when `allowText` (no `--get`) and the final envelope is ok, so
+    whatever ends broken prints the envelope. */
+export const commandOutput = (
 	command: Command,
 	args: readonly string[],
 	context: Context,
-	allowText = false,
+	allowText = true,
 ): CliOutput => {
 	let result: CommandResult;
 	try {
@@ -156,7 +157,7 @@ const dispatcherOutput = (
 	if (args.length !== 1 || only === undefined) return undefined;
 	if (only === "--schema")
 		return { text: json(envelopeSchema(command)), exitCode: 0 };
-	if (HELP_FLAGS.has(only)) return runCommand(HELP, [command.name], context);
+	if (HELP_FLAGS.has(only)) return commandOutput(HELP, [command.name], context);
 	return undefined;
 };
 
@@ -195,7 +196,7 @@ export const runCli = (
 	}
 	const output =
 		dispatcherOutput(command, call.args, context) ??
-		runCommand(command, call.args, context, call.field === undefined);
+		commandOutput(command, call.args, context, call.field === undefined);
 	return call.field === undefined
 		? output
 		: picked(command, output, call.field);

@@ -36,8 +36,10 @@ export type SweepSummary = {
 	readonly agreed: number;
 	readonly disagreed: number;
 	readonly unsure: number;
-	readonly broken: number;
-	readonly unavailable: number;
+	readonly broken_files: number;
+	readonly broken_tests: number;
+	readonly unavailable_files: number;
+	readonly unavailable_tests: number;
 	readonly unreadable: number;
 	readonly venvs: readonly SweepVenv[];
 };
@@ -57,11 +59,18 @@ export type Reason = {
 	readonly why: string;
 };
 
+/** A file whose facts are broken whole: `tests` of its tests could not be compared. */
+export type BrokenFile = {
+	readonly path: string;
+	readonly tests: number;
+	readonly why: string;
+};
+
 export type Sweep = {
 	readonly summary: SweepSummary;
 	readonly disagreements: readonly Disagreement[];
 	readonly unsure: readonly Reason[];
-	readonly broken: readonly Reason[];
+	readonly broken: readonly BrokenFile[];
 	readonly unreadable: readonly {
 		readonly path: string;
 		readonly why: string;

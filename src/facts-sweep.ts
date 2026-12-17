@@ -5,18 +5,30 @@
 // tests compared, agreed, disagreed, unsure, broken and unavailable, and the venvs used)
 // and every disagreement with what each engine said; `--json` prints the envelope
 // instead, `--out` also writes the JSONL lines (each answer that is not agreement, then
-// the summary) to a file. Nothing in the repository is written.
+// the summary) to a file. Nothing in the swept repository is written: an `--out` inside
+// its working tree, its git dir or its common git dir is refused, and so is an existing
+// file unless `--force` is given. Broken and unavailable are counted in files and in
+// tests, separately; the `broken` list has one entry per broken file.
 //
 // A judging command:
-//   any disagreement                                      -> changes-required, exit 1
-//   else any unsure, broken, unavailable or unreadable    -> uncertain, exit 0 (never ok)
-//   else                                                  -> acceptable, exit 0
-// Outside a repository, a missing --root, bad arguments or an --out that cannot be
-// written is broken, exit 2.
+//   any disagreement                                       -> changes-required, exit 1
+//   else any venv not ok, or anything unsure, broken,
+//   unavailable or unreadable                              -> uncertain, exit 0 (never ok)
+//   else                                                   -> acceptable, exit 0
+// Outside a repository, a missing --root, bad arguments or a refused or unwritable
+// --out is broken, exit 2.
 
-import { writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, writeFileSync } from "node:fs";
+import {
+	basename,
+	dirname,
+	isAbsolute,
+	join,
+	relative,
+	resolve,
+} from "node:path";
 import type {
+	BrokenFile,
 	Placement,
 	Reason,
 	Sweep,
@@ -31,10 +43,12 @@ import {
 	type CommandResult,
 	type JsonSchema,
 	schema,
+	UsageError,
 } from "./contract.ts";
-import { gitTop } from "./git.ts";
+import { gitProblem, gitTop, runGit } from "./git.ts";
 
-const USAGE = "odin facts-sweep [--root <dir>] [--json] [--out <file>]";
+const USAGE =
+	"odin facts-sweep [--root <dir>] [--json] [--out <file> [--force]]";
 
 const count = schema.integer;
 const nullable = (of: JsonSchema): JsonSchema =>
@@ -66,8 +80,10 @@ const DATA_SCHEMA = schema.object({
 		agreed: count(),
 		disagreed: count(),
 		unsure: count(),
-		broken: count(),
-		unavailable: count(),
+		broken_files: count(),
+		broken_tests: count(),
+		unavailable_files: count(),
+		unavailable_tests: count(),
 		unreadable: count(),
 		venvs: schema.array(
 			schema.object({
@@ -99,7 +115,13 @@ const DATA_SCHEMA = schema.object({
 		}),
 	),
 	unsure: schema.array(REASON),
-	broken: schema.array(REASON),
+	broken: schema.array(
+		schema.object({
+			path: schema.string(),
+			tests: count(),
+			why: schema.string(),
+		}),
+	),
 	unreadable: schema.array(
 		schema.object({ path: schema.string(), why: schema.string() }),
 	),
@@ -110,7 +132,7 @@ const plural = (n: number, word: string): string =>
 	`${n} ${word}${n === 1 ? "" : "s"}`;
 
 const countsLine = (s: SweepSummary): string =>
-	`${plural(s.files, "file")}, ${plural(s.tests, "test")}: ${s.compared} compared, ${s.agreed} agreed, ${s.disagreed} disagreed, ${s.unsure} unsure, ${s.broken} broken, ${s.unavailable} unavailable`;
+	`${plural(s.files, "file")}, ${plural(s.tests, "test")}: ${s.compared} compared, ${s.agreed} agreed, ${s.disagreed} disagreed, ${s.unsure} unsure, ${s.broken_tests} broken tests in ${plural(s.broken_files, "file")}, ${s.unavailable_tests} unavailable tests in ${plural(s.unavailable_files, "file")}`;
 
 const venvLine = (v: SweepVenv): string => {
 	const python = v.python === null ? "" : ` (Python ${v.python})`;
@@ -126,6 +148,9 @@ const placementText = (p: Placement): string => {
 
 const reasonLine = (r: Omit<Reason, "test"> & Partial<Reason>): string =>
 	`  ${r.path}${r.test ? `::${r.test}` : ""}  ${r.why}`;
+
+const brokenLine = (b: BrokenFile): string =>
+	`  ${b.path} (${plural(b.tests, "test")})  ${b.why}`;
 
 /** A titled section of `items`, or nothing when there are none. */
 const section = (title: string, items: readonly string[]): string[] =>
@@ -145,7 +170,7 @@ const textOf = (verdict: string, sweep: Sweep): string => {
 		...(disagreements.length ? [] : ["", "no disagreements"]),
 		...section("disagreements", disagreements),
 		...section("unsure", sweep.unsure.map(reasonLine)),
-		...section("broken", sweep.broken.map(reasonLine)),
+		...section("broken files", sweep.broken.map(brokenLine)),
 		...section("unreadable", sweep.unreadable.map(reasonLine)),
 	];
 	return `${lines.join("\n")}\n`;
@@ -155,9 +180,55 @@ const textOf = (verdict: string, sweep: Sweep): string => {
 const judge = (s: SweepSummary) => {
 	if (s.disagreed > 0)
 		return { verdict: "changes-required", exitCode: 1 } as const;
-	if (s.unsure + s.broken + s.unavailable + s.unreadable > 0)
+	const unsettled =
+		s.unsure + s.broken_files + s.unavailable_files + s.unreadable;
+	if (unsettled > 0 || s.venvs.some((v) => v.status !== "ok"))
 		return { verdict: "uncertain", exitCode: 0 } as const;
 	return { verdict: "acceptable", exitCode: 0 } as const;
+};
+
+/** Where `--out` asks to write, for the repository at `top`. */
+type OutCall = {
+	readonly out: string;
+	readonly top: string;
+	readonly force: boolean;
+};
+
+/** The real path `--out` names: the file's own when it exists, else its folder's. */
+const realOut = ({ out }: OutCall): string =>
+	existsSync(out) ? realPath(out) : join(realPath(dirname(out)), basename(out));
+
+/** The real folders of the repository an `--out` must stay out of. */
+const repoFolders = ({ top }: OutCall): string[] => {
+	const run = runGit(top, [
+		"rev-parse",
+		"--path-format=absolute",
+		"--absolute-git-dir",
+		"--git-common-dir",
+	]);
+	if (!run.ok) throw new Error(`cannot find the git dir: ${gitProblem(run)}`);
+	const dirs = run.stdout.split("\n").filter((line) => line.trim() !== "");
+	return [top, ...dirs].map((dir) => realPath(dir.trim()));
+};
+
+/** The `--out` path, refused (a UsageError naming it) inside the repository at `top`,
+    or when it exists and `force` is not given. */
+const checkedOut = (call: OutCall): string => {
+	const { out, force } = call;
+	const real = realOut(call);
+	const inside = repoFolders(call).find((folder) => {
+		const rel = relative(folder, real);
+		return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+	});
+	if (inside !== undefined)
+		throw new UsageError(
+			`--out ${out} is inside the swept repository (${inside}): choose a path outside it`,
+		);
+	if (!force && existsSync(out))
+		throw new UsageError(
+			`--out ${out} already exists: pass --force to replace it`,
+		);
+	return out;
 };
 
 const run = (args: readonly string[], cwd: string): CommandResult => {
@@ -165,15 +236,24 @@ const run = (args: readonly string[], cwd: string): CommandResult => {
 		root: { type: "string" },
 		json: { type: "boolean" },
 		out: { type: "string" },
+		force: { type: "boolean" },
 	});
 	requirePositionals(positionals, 0, "nothing");
+	const force = values.force === true;
+	if (force && values.out === undefined)
+		throw new UsageError("--force only goes with --out");
 	const folder = realPath(resolve(cwd, values.root ?? "."));
-	const sweep = sweepFacts({ top: gitTop(folder), folder });
-	const out = values.out === undefined ? null : resolve(cwd, values.out);
+	const top = gitTop(folder);
+	const out =
+		values.out === undefined
+			? null
+			: checkedOut({ out: resolve(cwd, values.out), top, force });
+	const sweep = sweepFacts({ top, folder });
 	if (out !== null)
 		writeFileSync(
 			out,
 			sweep.lines.map((line) => `${JSON.stringify(line)}\n`).join(""),
+			{ flag: force ? "w" : "wx" },
 		);
 	const { verdict, exitCode } = judge(sweep.summary);
 	const { summary, disagreements, unsure, broken, unreadable, notes } = sweep;

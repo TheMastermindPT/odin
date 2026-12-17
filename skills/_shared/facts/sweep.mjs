@@ -74,7 +74,7 @@ const testFiles = (top, folder) => {
 		"-z",
 		"--cached",
 		"--",
-		rel === "" ? "." : rel,
+		`:(literal)${rel === "" ? "." : rel}`,
 	]).filter((path) => TEST_FILE.test(posix.basename(path)));
 	const files = [];
 	const unreadable = [];
@@ -100,7 +100,7 @@ const venvOf = (entry) => ({
 	python: entry.python ?? null,
 	why: entry.why ?? null,
 	calls: entry.calls,
-	files: entry.sources,
+	files: entry.files,
 	tests: entry.tests,
 	compared: entry.compared,
 	agreed: entry.agreed,
@@ -109,11 +109,30 @@ const venvOf = (entry) => ({
 const testsIn = (entries, status) =>
 	entries.filter((e) => e.status === status).reduce((n, e) => n + e.tests, 0);
 
+const filesIn = (entries, status) =>
+	entries.filter((e) => e.status === status).reduce((n, e) => n + e.files, 0);
+
 const reasonOf = (line) => ({
 	path: line.path,
 	test: line.test,
 	why: line.adapter.why,
 });
+
+/** The broken lines as one entry per file, `{ path, tests, why }`: a file's facts are
+    broken whole, so each of its tests is broken for the same reason. */
+const brokenFiles = (lines) => {
+	const byPath = new Map();
+	for (const line of lines) {
+		const at = byPath.get(line.path) ?? {
+			path: line.path,
+			tests: 0,
+			why: line.adapter.why,
+		};
+		if (line.test !== null) at.tests++;
+		byPath.set(line.path, at);
+	}
+	return [...byPath.values()];
+};
 
 /** The sweep of the repository at `top` under `folder` (default `top`): `{ summary,
     disagreements, unsure, broken, unreadable, notes, lines }`. `lines` are the shadow's
@@ -122,11 +141,13 @@ const reasonOf = (line) => ({
 export const sweepFacts = ({ top, folder = top, spawn }) => {
 	const { files, unreadable } = testFiles(top, folder);
 	const asked = files.map((f) => ({ ...f, titles: titlesOf(f.source) }));
-	const logged = compareFiles(asked, { root: top, spawn });
+	const logged = compareFiles(asked, { root: top, spawn, crashLines: true });
 	const shadow = logged.pop();
 	const lines = logged.map((l) =>
 		l.kind === "disagreement" ? { ...l, differs: differenceOf(l) } : l,
 	);
+	const of = (kind) => lines.filter((l) => l.kind === kind);
+	const broken = brokenFiles(of("broken"));
 	const entries = shadow.venvs;
 	const summary = {
 		files: files.length,
@@ -135,12 +156,13 @@ export const sweepFacts = ({ top, folder = top, spawn }) => {
 		agreed: shadow.agreed,
 		disagreed: shadow.disagreed,
 		unsure: shadow.unsure,
-		broken: shadow.broken + testsIn(entries, "broken"),
-		unavailable: testsIn(entries, "unavailable"),
+		broken_files: broken.length,
+		broken_tests: broken.reduce((n, b) => n + b.tests, 0),
+		unavailable_files: filesIn(entries, "unavailable"),
+		unavailable_tests: testsIn(entries, "unavailable"),
 		unreadable: unreadable.length,
 		venvs: entries.map(venvOf),
 	};
-	const of = (kind) => lines.filter((l) => l.kind === kind);
 	return {
 		summary,
 		disagreements: of("disagreement").map((l) => ({
@@ -151,7 +173,7 @@ export const sweepFacts = ({ top, folder = top, spawn }) => {
 			ast: l.adapter.value,
 		})),
 		unsure: of("unsure").map(reasonOf),
-		broken: of("broken").map(reasonOf),
+		broken,
 		unreadable,
 		notes: settingNotes(top),
 		lines: [...lines, { ...shadow, ...summary, venvs: shadow.venvs }],
