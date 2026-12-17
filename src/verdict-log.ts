@@ -8,7 +8,8 @@
 // broken one); a run that throws after git and the candidate commit resolve is recorded
 // `broken`, then returned as the same broken result the dispatcher would print. A
 // UsageError, or a run outside git, records nothing. A failed append adds a diagnostic
-// and never changes the verdict. readVerdicts gives the newest entry per command; a
+// and never changes the verdict. A call whose place carries `proof` also gets its line in
+// the proof record (proof-log.ts appendProof), after the verdict log's. readVerdicts gives the newest entry per command; a
 // corrupt line, an unreadable file or a link to a missing file is broken, never none
 // (degrade-distinguishes-broken).
 
@@ -22,6 +23,7 @@ import {
 import { dirname, join } from "node:path";
 import { brokenResult, type CommandResult, UsageError } from "./contract.ts";
 import { runGit } from "./git.ts";
+import { appendProof, type ProofPlace } from "./proof-log.ts";
 
 const SHOWN = "<git-dir>/odin/verdicts.jsonl";
 const FILE = ["odin", "verdicts.jsonl"] as const;
@@ -57,6 +59,8 @@ type RunPlace = {
 	/** The candidate as given; resolved to a sha only for a broken run. */
 	readonly candidate: string;
 	readonly expect: Expect | null;
+	/** What the proof record needs (proof-log.ts); none writes no proof line. */
+	readonly proof?: ProofPlace;
 };
 
 /** What an ok or broken result says about the run. */
@@ -111,29 +115,49 @@ const append = (gitDir: string, entry: VerdictEntry): string | null => {
 const verdictOf = (result: CommandResult): string =>
 	result.status === "ok" ? (result.verdict ?? "broken") : "broken";
 
-const withDiagnostic = (
+const withDiagnostics = (
 	result: CommandResult,
-	diagnostic: string | null,
-): CommandResult =>
-	diagnostic === null
+	diagnostics: readonly (string | null)[],
+): CommandResult => {
+	const added = diagnostics.filter((d): d is string => d !== null);
+	return added.length === 0
 		? result
-		: { ...result, diagnostics: [...(result.diagnostics ?? []), diagnostic] };
+		: { ...result, diagnostics: [...(result.diagnostics ?? []), ...added] };
+};
 
-/** Records `outcome` of `call`; null, or the diagnostic of a failed append. */
-const record = (call: RunCall, outcome: Outcome): string | null => {
+/** Records `outcome` of `call` (and its proof line) for `result`; `result` with the
+    diagnostics of any failed append. */
+const record = (
+	call: RunCall,
+	outcome: Outcome,
+	result: CommandResult,
+): CommandResult => {
 	const at = resolvePlace(call, outcome);
-	if (at === null) return null;
+	if (at === null) return result;
 	const { place } = call;
 	const { facts } = outcome;
-	return append(at.gitDir, {
+	const base = facts.base ?? place.base;
+	const logged = append(at.gitDir, {
 		at: new Date().toISOString(),
 		command: place.command,
 		verdict: outcome.verdict,
 		slice: facts.slice ?? place.slice,
-		base: facts.base ?? place.base,
+		base,
 		candidate: at.sha,
 		expect: place.expect,
 	});
+	const proved =
+		place.proof === undefined
+			? null
+			: appendProof({
+					cwd: call.cwd,
+					proof: place.proof,
+					verdict: outcome.verdict,
+					commit: at.sha,
+					base,
+					result,
+				});
+	return withDiagnostics(result, [logged, proved]);
 };
 
 /** `run()`'s result, recorded in the verdict log (see the header); `run` also returns
@@ -148,14 +172,10 @@ export const recordRun = (
 	} catch (error) {
 		if (error instanceof UsageError) throw error;
 		const broken = brokenResult(error, call.usage);
-		return withDiagnostic(
-			broken,
-			record(call, { verdict: "broken", facts: {} }),
-		);
+		return record(call, { verdict: "broken", facts: {} }, broken);
 	}
 	const { result, facts } = done;
-	const outcome = { verdict: verdictOf(result), facts };
-	return withDiagnostic(result, record(call, outcome));
+	return record(call, { verdict: verdictOf(result), facts }, result);
 };
 
 const isText = (value: unknown): value is string => typeof value === "string";

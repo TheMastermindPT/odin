@@ -12,7 +12,8 @@
 // candidate is a `refactor-pin-lost:` finding. The slice id defaults to the slice file's one
 // `Test Contract` section; none or several is broken. Any broken call is exit 2 with
 // verdict broken and data null. Each judged run is appended to
-// `<git-dir>/odin/verdicts.jsonl` (verdict-log.ts recordRun; a usage error is not).
+// `<git-dir>/odin/verdicts.jsonl` (verdict-log.ts recordRun; a usage error is not), and
+// to the proof record (proof-log.ts) with its slice file and id.
 // A slice file, base or candidate not given is worked out from the branch and the
 // feature's slices (call-context.ts), told in the `context:` diagnostic; `next` names the
 // next step (next-step.ts).
@@ -33,6 +34,7 @@ import {
 	withGuidance,
 } from "./contract.ts";
 import { preflightNext } from "./next-step.ts";
+import { type ProofPlace, sliceIdOf } from "./proof-log.ts";
 import { recordRun } from "./verdict-log.ts";
 
 const USAGE =
@@ -139,6 +141,7 @@ export const preflightCommand: Command = {
 			base: options.base,
 			candidate: options.candidate,
 			expect: null,
+			proof: proofPlaceOf(options, cwd),
 		} as const;
 		const result = recordRun({ cwd, place, usage: USAGE }, () =>
 			judge(options, cwd),
@@ -150,6 +153,19 @@ export const preflightCommand: Command = {
 			next: preflightNext(result, options.filled),
 		});
 	},
+};
+
+/** The proof record's place: the slice file given or worked out, and its id. */
+const proofPlaceOf = (
+	options: ReturnType<typeof parse>,
+	cwd: string,
+): ProofPlace => {
+	const file = realArg(options.sliceFile, cwd);
+	return {
+		kind: "preflight",
+		slice: { file, id: options.slice ?? sliceIdOf(file) },
+		tests: [],
+	};
 };
 
 /** The preflight run itself, and what its result says for the verdict log. */

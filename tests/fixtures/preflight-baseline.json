@@ -1,0 +1,80 @@
+{
+	"clean": {
+		"exit": 0,
+		"odin": {
+			"contract": 1,
+			"command": "preflight",
+			"status": "ok",
+			"verdict": "acceptable",
+			"summary": "preflight clean for s1: 0 finding(s), 0 unchecked, 0 earlier proof(s) altered",
+			"data": {
+				"outcome": "clean",
+				"slice_file": "<repo>/.odin/artifacts/features/alpha/slices/01-s1.md",
+				"slice": "s1",
+				"base": "<base>",
+				"candidate": "<candidate>",
+				"findings": [],
+				"unchecked": [],
+				"reprove": [
+					"--commit <candidate> --base <base> --test 'tests/hook.test.mjs::asks before any git push'"
+				],
+				"reprove_pin": [],
+				"rerun_pin": [],
+				"earlier_proofs": []
+			},
+			"diagnostics": [
+				"reprove lines need a runner: append -- <runner> with {report} and {tests} (no node_modules/vitest/vitest.mjs at the repository root)",
+				"NEXT: odin reprove-red --commit <candidate> --base <base> --test 'tests/hook.test.mjs::asks before any git push'"
+			],
+			"next": "odin reprove-red --commit <candidate> --base <base> --test 'tests/hook.test.mjs::asks before any git push'"
+		},
+		"text": "preflight: clean\nreprove: --commit <candidate> --base <base> --test 'tests/hook.test.mjs::asks before any git push'\ndiagnostic: reprove lines need a runner: append -- <runner> with {report} and {tests} (no node_modules/vitest/vitest.mjs at the repository root)\n"
+	},
+	"partial": {
+		"exit": 0,
+		"odin": {
+			"contract": 1,
+			"command": "preflight",
+			"status": "ok",
+			"verdict": "uncertain",
+			"summary": "preflight partial for s1: 0 finding(s), 1 unchecked, 0 earlier proof(s) altered",
+			"data": {
+				"outcome": "partial",
+				"slice_file": "<repo>/.odin/artifacts/features/alpha/slices/01-s1.md",
+				"slice": "s1",
+				"base": "<base>",
+				"candidate": "<candidate>",
+				"findings": [],
+				"unchecked": [
+					"B2 line 6: every existing title in `tests/hook.test.mjs`, run unchanged."
+				],
+				"reprove": [
+					"--commit <candidate> --base <base> --test 'tests/hook.test.mjs::asks before any git push'"
+				],
+				"reprove_pin": [],
+				"rerun_pin": [],
+				"earlier_proofs": []
+			},
+			"diagnostics": [
+				"reprove lines need a runner: append -- <runner> with {report} and {tests} (no node_modules/vitest/vitest.mjs at the repository root)",
+				"NEXT: odin reprove-red --commit <candidate> --base <base> --test 'tests/hook.test.mjs::asks before any git push'"
+			],
+			"next": "odin reprove-red --commit <candidate> --base <base> --test 'tests/hook.test.mjs::asks before any git push'"
+		},
+		"text": "preflight: partial\nunchecked: B2 line 6: every existing title in `tests/hook.test.mjs`, run unchanged.\nreprove: --commit <candidate> --base <base> --test 'tests/hook.test.mjs::asks before any git push'\ndiagnostic: reprove lines need a runner: append -- <runner> with {report} and {tests} (no node_modules/vitest/vitest.mjs at the repository root)\n"
+	},
+	"broken": {
+		"exit": 2,
+		"odin": {
+			"contract": 1,
+			"command": "preflight",
+			"status": "broken",
+			"verdict": "broken",
+			"summary": "ENOENT: no such file or directory, open '<repo>/no/such.md'",
+			"data": null,
+			"diagnostics": [
+				"broken: ENOENT: no such file or directory, open '<repo>/no/such.md'"
+			]
+		}
+	}
+}
