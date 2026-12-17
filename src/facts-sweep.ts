@@ -211,6 +211,10 @@ const repoFolders = ({ top }: OutCall): string[] => {
 	return [top, ...dirs].map((dir) => realPath(dir.trim()));
 };
 
+/** True when a relative path climbs out of its base (`..`, `../x`, `..\\x`), not a name like `..cache`. */
+const isAbove = (rel: string): boolean =>
+	rel === ".." || rel.startsWith("../") || rel.startsWith("..\\");
+
 /** The `--out` path, refused (a UsageError naming it) inside the repository at `top`,
     or when it exists and `force` is not given. */
 const checkedOut = (call: OutCall): string => {
@@ -218,7 +222,7 @@ const checkedOut = (call: OutCall): string => {
 	const real = realOut(call);
 	const inside = repoFolders(call).find((folder) => {
 		const rel = relative(folder, real);
-		return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+		return rel === "" || (!isAbove(rel) && !isAbsolute(rel));
 	});
 	if (inside !== undefined)
 		throw new UsageError(

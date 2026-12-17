@@ -417,6 +417,19 @@ describe("--out never writes into the swept repository or over a file", () => {
 	);
 
 	it(
+		"a folder in the working tree whose name starts with two dots is still inside it",
+		() => {
+			const dir = outRepo();
+			mkdirSync(join(dir, "..cache"));
+			const target = join(dir, "..cache", "o.jsonl");
+			const run = sweep(dir, "--json", "--out", target);
+			expect(run.status).toBe(2);
+			expect(existsSync(target)).toBe(false);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"an existing file is refused unless --force",
 		() => {
 			const dir = outRepo();
