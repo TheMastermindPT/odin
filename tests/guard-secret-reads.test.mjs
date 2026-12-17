@@ -1939,4 +1939,11 @@ describe("guard-secret-reads: home spellings, cd and quotes in a substitution", 
 		},
 		TIMEOUT,
 	);
+
+	it("a quoted substitution still keeps its command's heredoc from being data", async () => {
+		const { maskedSpansOf } = await import(
+			pathToFileURL(join(ROOT, "hooks", "_secret-read-targets.mjs")).href
+		);
+		expect(maskedSpansOf('cat > "$(echo o)" <<A\nx\nA\n')).toEqual([]);
+	});
 });

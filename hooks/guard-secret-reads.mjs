@@ -162,7 +162,14 @@ const wordHits = (cwd, { word, moved, dir = null }) => {
 const wordHit = (cwd, item) => wordHits(cwd, item)[0] ?? null;
 
 /** Is a file or link really at `abs`? */
-const exists = (abs) => lstatSync(abs, { throwIfNoEntry: false }) !== undefined;
+const exists = (abs) => {
+	try {
+		return lstatSync(abs, { throwIfNoEntry: false }) !== undefined;
+	} catch {
+		// A path through a file (ENOTDIR) or an unreadable folder.
+		return false;
+	}
+};
 
 /** The hit of one quoted shell word holding whitespace: by name first (no disk
     access for an ordinary message), then only if that file or link is really there,

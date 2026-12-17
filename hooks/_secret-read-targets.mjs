@@ -451,9 +451,11 @@ const startsSubstitution = (state, ch) =>
 
 /** A `$(...)` inside double quotes: its quotes are its own (`"$(echo ")")"`), so
     the whole substitution joins the word, to be read as a command
-    (substitutionPaths). One with no closer is read as before, character by
+    (substitutionPaths). Its `(` still marks the command unsafe, as a quoted `(`
+    does (markUnsafe). One with no closer is read as before, character by
     character. */
 const readSubstitution = (state) => {
+	markUnsafe(state);
 	const end = substitutionEnd(state.text, state.index + 2);
 	if (end === -1) {
 		state.word += "$";

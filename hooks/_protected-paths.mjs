@@ -63,9 +63,11 @@ const isClaudeConfig = (names, at) =>
 	names[at] === ".claude" && names[at + 1] !== "projects";
 
 /** What `path` is by its own parts (a `.husky` or `.githooks` folder, Claude Code
-    configuration), or null. */
+    configuration), or null. Matched in any case on every system: on a
+    case-sensitive one `.CLAUDE` is another folder, but asking there costs only a
+    rare false alarm, while missing it on a case-insensitive volume is a gap. */
 export function protectedPartsKind(path) {
-	const names = namesOf(path);
+	const names = namesOf(path).map((name) => name.toLowerCase());
 	if (names.some((name) => HOOK_FOLDERS.has(name))) return GIT_HOOKS;
 	const claude =
 		CLAUDE_CONFIG_FILES.has(names.at(-1) ?? "") ||
@@ -104,10 +106,21 @@ function hooksPathIn(text) {
 	return null;
 }
 
+/** The entry at `path` (lstat), or undefined when there is none or it cannot be
+    read: a path through a file (ENOTDIR) or an unreadable folder ends the walk
+    there, never throws. */
+function entryAt(path) {
+	try {
+		return lstatSync(path, { throwIfNoEntry: false });
+	} catch {
+		return undefined;
+	}
+}
+
 /** The git dir of the repository whose top is `top`, or null. */
 function gitDirOf(top) {
 	const dot = join(top, ".git");
-	const info = lstatSync(dot, { throwIfNoEntry: false });
+	const info = entryAt(dot);
 	if (info?.isDirectory()) return dot;
 	try {
 		const line = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(dot, "utf-8"));
@@ -125,7 +138,7 @@ function gitDirOf(top) {
 /** The nearest folder above `dir` holding a `.git`, or null. */
 function topOf(dir) {
 	for (let at = resolve(dir); ; at = dirname(at)) {
-		if (lstatSync(join(at, ".git"), { throwIfNoEntry: false })) return at;
+		if (entryAt(join(at, ".git"))) return at;
 		if (dirname(at) === at) return null;
 	}
 }
@@ -192,7 +205,7 @@ function placedLocations(dir) {
 export function protectedInsideKind(dir) {
 	for (const name of PROTECTED_CHILDREN) {
 		const child = join(dir, name);
-		if (!lstatSync(child, { throwIfNoEntry: false })) continue;
+		if (!entryAt(child)) continue;
 		const kind = protectedPartsKind(child) ?? protectedPlaceKind(child);
 		if (kind !== null) return kind;
 	}

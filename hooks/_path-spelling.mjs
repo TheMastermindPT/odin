@@ -37,21 +37,29 @@ const DRIVE_PATH = /^(?:\/mnt)?\/([a-zA-Z])(?=$|\/)/;
 
 /** `word` with a leading home, app-data or user spelling (and, on Windows, a
     Git Bash or WSL drive) read as the folder it names; the word itself when it
-    has none. */
-export function spelledPath(word) {
-	for (const [pattern, folder] of LEADING_VARIABLES) {
-		const match = pattern.exec(word);
-		if (match) return folder() + word.slice(match[0].length);
-	}
-	const tilde = TILDE_USER.exec(word);
-	if (tilde) {
-		const user = tilde[1];
-		const folder = user === "" ? homedir() : join(dirname(homedir()), user);
-		return folder + word.slice(tilde[0].length);
-	}
-	if (process.platform === "win32")
+    has none. After a spelling, a backslash separates folders on every system
+    (PowerShell reads `$env:APPDATA\x` so on Linux and macOS too). `platform` is
+    for tests. */
+export function spelledPath(word, platform = process.platform) {
+	const lead = leadingFolder(word);
+	if (lead !== null)
+		return lead.folder + word.slice(lead.length).replaceAll("\\", "/");
+	if (platform === "win32")
 		return word.replace(DRIVE_PATH, (_, drive) => `${drive.toUpperCase()}:`);
 	return word;
+}
+
+/** `{ folder, length }` of a leading home, app-data or `~user` spelling, or null. */
+function leadingFolder(word) {
+	for (const [pattern, folder] of LEADING_VARIABLES) {
+		const match = pattern.exec(word);
+		if (match) return { folder: folder(), length: match[0].length };
+	}
+	const tilde = TILDE_USER.exec(word);
+	if (tilde === null) return null;
+	const user = tilde[1];
+	const folder = user === "" ? homedir() : join(dirname(homedir()), user);
+	return { folder, length: tilde[0].length };
 }
 
 /** Does a path still hold a shell or environment variable? */
