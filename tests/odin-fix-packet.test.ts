@@ -164,6 +164,28 @@ describe("odin fix-packet: candidate rounds", () => {
 	);
 
 	it(
+		"answers full when a fixed finding names the file only by its bare name, not its repository path",
+		() => {
+			const r = candidateRound();
+			r.put({
+				".odin/out/review-1.md": REVIEW.replace(
+					"`src/calc.py:2`",
+					"`calc.py:2`",
+				),
+			});
+			const candidate = r.commit({
+				"src/calc.py": "def total(items):\n    return sum(items)\n",
+			});
+			const { env } = r.fixPacket(...candidateArgs(r.prior, candidate));
+			expect(env.data.packet).toBe("full");
+			expect(env.data.why).toBe(
+				"the fix touches files no fixed prior finding cites: src/calc.py",
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"answers full when the fix packet would be over 60% of the full packet",
 		() => {
 			const r = candidateRound("a small full packet\n");

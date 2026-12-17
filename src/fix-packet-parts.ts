@@ -56,16 +56,19 @@ export const fixedFindings = (text: string): Fixed => {
 
 const PATH_TOKEN = /[\w.-]+(?:\/[\w.-]+)*\.[A-Za-z0-9]+/g;
 
-/** The file paths a text cites (`src/a.ts:12` cites `src/a.ts`), each once. */
+/** The file paths a text cites (`src/a.ts:12` cites `src/a.ts`; a leading `./` is
+    dropped), each once. */
 export const citedPaths = (text: string): string[] => [
-	...new Set(text.match(PATH_TOKEN) ?? []),
+	...new Set(
+		(text.match(PATH_TOKEN) ?? []).map((p) => p.replace(/^(?:\.\/)+/, "")),
+	),
 ];
 
-/** True when `path` is one of `cited`, either naming the other by its end. */
+/** True when `cited` names `path` by its full repository-relative path. A bare file
+    name (`index.ts`) never counts: it could be any `…/index.ts`, so the fix touches a
+    file no finding pins down and the full packet is sent. */
 export const isCited = (path: RepoPath, cited: readonly string[]): boolean =>
-	cited.some(
-		(c) => c === path || path.endsWith(`/${c}`) || c.endsWith(`/${path}`),
-	);
+	cited.includes(path);
 
 const isFeatureFile = (path: string): boolean => path.startsWith(".odin/");
 
