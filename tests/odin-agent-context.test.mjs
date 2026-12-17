@@ -450,7 +450,7 @@ describe("next step derivation", () => {
 				reason: "reconcile a: b",
 				target: "a",
 			}),
-		).toBe("none (a person reconciles a: b)");
+		).toBe("none (a person reconciles a; see the diagnostics)");
 		expect(
 			statusNext({
 				action: "start",

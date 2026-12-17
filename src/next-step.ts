@@ -91,8 +91,9 @@ const BY_ACTION: {
 		`none (the developer approves ${target}; then odin approve record ${target})`,
 	"re-approve": (target) =>
 		`none (the developer re-approves or revises ${target})`,
-	reconcile: (_, reason) =>
-		`none (a person reconciles ${reason.replace(/^reconcile /, "")})`,
+	// What is broken is already a diagnostic: the next step names only where to look.
+	reconcile: (target) =>
+		`none (a person reconciles ${target || "what the diagnostics name"}; see the diagnostics)`,
 	start: (_, reason) => `none (the developer chooses what to start: ${reason})`,
 };
 
