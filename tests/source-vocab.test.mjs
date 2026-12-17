@@ -3,6 +3,7 @@
 //
 //   npx vitest run tests/source-vocab.test.mjs
 import assert from "node:assert/strict";
+import { homedir } from "node:os";
 import { describe, it } from "vitest";
 import {
 	CITE_EXT,
@@ -181,6 +182,43 @@ describe("source-vocab", () => {
 		]) {
 			assert.equal(secretPathKind(p), null, p);
 			assert.ok(!isSecretPath(p), `not secret: ${p}`);
+		}
+	});
+
+	it("isSecretPath names the credential files of common developer tools", () => {
+		const home = homedir().replaceAll("\\", "/");
+		for (const p of [
+			"~/.aws/credentials",
+			"C:\\Users\\x\\.aws\\credentials",
+			"/home/x/.config/gh/hosts.yml",
+			"C:/Users/x/AppData/Roaming/GitHub CLI/hosts.yml",
+			"~/.docker/config.json",
+			"/home/x/.kube/config",
+			"~/.claude/.credentials.json",
+			"infra/prod.tfvars",
+			"infra/prod.auto.tfvars.json",
+			"~/.config/gcloud/application_default_credentials.json",
+			"C:/Users/x/AppData/Roaming/Microsoft/UserSecrets/abc-123/secrets.json",
+			"~/.npmrc",
+			`${home}/.npmrc`,
+		]) {
+			assert.equal(secretPathKind(p), "credentials file", p);
+		}
+		for (const p of [
+			"src/credentials",
+			"docs/credentials.md",
+			"config.json",
+			"src/docker/config.json",
+			"kube/config",
+			"hosts.yml",
+			"src/gh/hosts.yaml",
+			"config/secrets.json",
+			"prod.tfvars.example",
+			"main.tf",
+			"project/.npmrc",
+			".npmrc",
+		]) {
+			assert.equal(secretPathKind(p), null, p);
 		}
 	});
 

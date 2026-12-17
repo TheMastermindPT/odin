@@ -640,7 +640,19 @@ const SECRET_GLOBS = [
 	["env file", [".env*", "*.env"]],
 	["key or certificate file", ["*.pem", "*.key", "*.p12", "*.pfx", "*.jks"]],
 	["SSH private key", ["id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*"]],
-	["credentials file", [".netrc", "_netrc", ".pypirc", ".git-credentials"]],
+	[
+		"credentials file",
+		[
+			".netrc",
+			"_netrc",
+			".pypirc",
+			".git-credentials",
+			".credentials.json",
+			"application_default_credentials.json",
+			"*.tfvars",
+			"*.tfvars.json",
+		],
+	],
 ];
 // The same templates isEnvFile exempts (source-vocab.mjs ENV_TEMPLATE_RE), in both
 // the `.env*.<ext>` and the `*.env.<ext>` shapes.

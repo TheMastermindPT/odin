@@ -403,6 +403,28 @@ describe("guard-secret-reads: shells", () => {
 	);
 
 	it(
+		"the credential files of common developer tools are denied by path",
+		() => {
+			for (const command of [
+				"cat ~/.aws/credentials",
+				"cat ~/.config/gh/hosts.yml",
+				"cat ~/.docker/config.json",
+				"cat ~/.npmrc",
+				"cat ~/.kube/config",
+				"cat ~/.claude/.credentials.json",
+			]) {
+				const run = runHook("Bash", { command });
+				expect(decisionOf(run), command).toBe("deny");
+				expect(reasonOf(run), command).toContain("(credentials file)");
+			}
+			expect(
+				decisionOf(runHook("Grep", { pattern: "x", glob: "*.tfvars" })),
+			).toBe("deny");
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"pin 13: Bash cp .env.example .env is denied (accepted false positive)",
 		() => {
 			expect(
