@@ -1385,12 +1385,28 @@ function decisiveArgComputed(sub, words, from) {
 	return any(words, from, "computed", isComputed);
 }
 
+// `git credential` and its helpers (`git credential-manager get`) print or store a
+// saved credential.
+const isCredentialCommand = (sub) =>
+	sub === "credential" || sub.startsWith("credential-");
+
 function gitSubcommandReason(sub, words, from) {
-	// Every git commit the analysis meets, aliases and wrapper strings included,
-	// is gated once the command has no other reason (D14); so is every git config
-	// call that can write (W4 fix 1 B).
+	if (isCredentialCommand(sub))
+		return secretRead(`git ${sub} prints or stores a saved credential`);
+	noteGatedCall(sub, words, from);
+	return gitOutwardReason(sub, words, from);
+}
+
+/** Every git commit the analysis meets, aliases and wrapper strings included,
+    is gated once the command has no other reason (D14); so is every git config
+    call that can write (W4 fix 1 B). */
+function noteGatedCall(sub, words, from) {
 	if (sub === "commit") decision.commits++;
 	if (sub === "config") noteConfigCall(words, from);
+}
+
+/** The outward reason of git subcommand `sub` (GIT_OUTWARD), or null. */
+function gitOutwardReason(sub, words, from) {
 	if (!Object.hasOwn(GIT_OUTWARD, sub)) return null;
 	if (decisiveArgComputed(sub, words, from))
 		return broken(`an argument that decides what git ${sub} does is computed`);
@@ -1875,6 +1891,23 @@ function ghIsRead(top, second) {
 	return reads === "*" || second === undefined || reads.includes(second);
 }
 
+// `gh auth status` shows the token with `-t` or `--show-token` (alone, joined to
+// a value other than false, or in a short-option cluster).
+const SHOW_TOKEN = /^(--show-token(=(?!false$).*)?|-[A-Za-z]*t[A-Za-z]*)$/;
+
+/** Does `gh <top> <second> …` print the GitHub token? `at` is the index of the
+    second word. */
+function ghPrintsToken(top, second, words, at) {
+	if (top !== "auth") return false;
+	if (second === "token") return true;
+	return (
+		second === "status" &&
+		anyFrom(words, at + 1, "gh-show-token", ({ value }) =>
+			SHOW_TOKEN.test(value),
+		)
+	);
+}
+
 /** The gh invocation whose words start at `start` (just after `gh`). */
 function ghInvocationReason(words, start) {
 	const { first, second, unknown } = ghPositionals(words, start);
@@ -1889,7 +1922,16 @@ function ghInvocationReason(words, start) {
 	if (top.toLowerCase() === "api") return ghApiReason(words, first + 1);
 	const sub = words[second];
 	if (sub !== undefined && ghWordProblem(sub)) return ghWordProblem(sub);
-	if (ghIsRead(top.toLowerCase(), sub?.value.toLowerCase())) return null;
+	return ghCommandReason(top, words, second);
+}
+
+/** The reason for gh command `top` with its subcommand at `second`, if any. */
+function ghCommandReason(top, words, second) {
+	const sub = words[second];
+	const lowerSub = sub?.value.toLowerCase();
+	if (ghPrintsToken(top.toLowerCase(), lowerSub, words, second))
+		return secretRead(`gh auth ${sub.value} prints the GitHub token`);
+	if (ghIsRead(top.toLowerCase(), lowerSub)) return null;
 	return outward(`gh ${top}${sub ? ` ${sub.value}` : ""}`);
 }
 
@@ -1934,6 +1976,8 @@ function classifyMcp(toolName) {
 const OUTWARD_PREFIX = "outward action: ";
 const outward = (kind) => (kind ? `${OUTWARD_PREFIX}${kind}` : null);
 const broken = (why) => `broken input: ${why}`;
+// A command that prints a saved credential puts it in Claude's context.
+const secretRead = (what) => `secret read: ${what}`;
 const isOutward = (reason) => reason?.startsWith(OUTWARD_PREFIX) ?? false;
 
 /** Command-word normalisation: drop path qualifiers and `.exe`, ignore case. */
@@ -2873,6 +2917,8 @@ function commandCheck(name, mode) {
 	if (RUNNERS.has(name)) return (words, i) => runnerReason(words, i + 1, name);
 	if (ALIAS_DEFINERS[mode].has(name))
 		return (words, i) => aliasDefinitionReason(words, i + 1, mode);
+	if (mode === "ps" && name === "get-storedcredential")
+		return () => secretRead("Get-StoredCredential reads a saved credential");
 	return undefined;
 }
 
