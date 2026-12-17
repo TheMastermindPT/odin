@@ -517,10 +517,9 @@ export const readReviews = (
 
 // ---- Escapes: late findings on the files of a reduced review run -----------------------
 
-// A reduced run's record, saved in a slice's evidence folder: `odin drift`'s envelope
-// (`drift-<round>.json`, reduced when it said `verifier: skip`) or `odin fix-packet`'s
-// (`fix-packet-<mode>-<round>.json`, reduced when it built a fix packet).
-const REDUCED_FILE = /^(?:drift|fix-packet)-.*\.json$/;
+// A reduced run's record, saved in a slice's evidence folder: `odin fix-packet`'s
+// envelope (`fix-packet-<mode>-<round>.json`), reduced when it built a fix packet.
+const REDUCED_FILE = /^fix-packet-.*\.json$/;
 const SLICE_DIR =
 	/evidence[\\/]features[\\/]([^\\/]+)[\\/]slices[\\/]([^\\/]+)[\\/]/;
 const LATE = new Set(["critical", "important"]);
@@ -537,16 +536,9 @@ const isEscapeFile = (dir, name) =>
 	isReviewFile(dir, name) ||
 	(name.endsWith(".md") && basename(resolve(dir)) === "validation");
 
-/** The kind of reduced run an `odin drift` or `odin fix-packet` envelope records, or
-    null when it ran the full review. */
-const reducedKind = (envelope) => {
-	const data = envelope?.data ?? {};
-	if (envelope?.command === "drift" && data.verifier === "skip")
-		return "verifier-skipped";
-	if (envelope?.command === "fix-packet" && data.packet === "fix")
-		return "fix-packet";
-	return null;
-};
+/** True when an `odin fix-packet` envelope records a fix packet (a reduced run). */
+const isReduced = (envelope) =>
+	envelope?.command === "fix-packet" && envelope?.data?.packet === "fix";
 
 /** The feature and slice of a record: its evidence folder's, else what it says. */
 const placeOf = (path, data) => {
@@ -561,11 +553,10 @@ const placeOf = (path, data) => {
 /** What a reduced-run record says, or null when it ran the full review. */
 const reducedOf = (path, text) => {
 	const envelope = JSON.parse(text);
-	const kind = reducedKind(envelope);
-	if (kind === null) return null;
+	if (!isReduced(envelope)) return null;
 	const { data } = envelope;
 	return {
-		kind,
+		kind: "fix-packet",
 		...placeOf(path, data),
 		paths: (data.changed ?? []).map(normRepoPath),
 		ratio: typeof data.ratio === "number" ? data.ratio : null,
@@ -669,7 +660,7 @@ const averageRatio = (reduced) => {
 	return Math.round((sum / ratios.length) * 100) / 100;
 };
 
-/** The escapes under `roots`: `{ verifier_skipped, fix_packets, fix_packet_ratio,
+/** The escapes under `roots`: `{ fix_packets, fix_packet_ratio,
     features, escapes, unreadable }`. An escape is a deep-review, validate or external
     bot finding rated important or critical that cites a file a reduced run covered; it
     is a lead to judge (did the skipped lens own its cause?), not a verdict. A record or
@@ -690,12 +681,8 @@ export const readEscapes = (roots) => {
 		}
 	const escapes = escapesOf(found);
 	return {
-		verifier_skipped: found.reduced.filter((r) => r.kind === "verifier-skipped")
-			.length,
-		fix_packets: found.reduced.filter((r) => r.kind === "fix-packet").length,
-		fix_packet_ratio: averageRatio(
-			found.reduced.filter((r) => r.kind === "fix-packet"),
-		),
+		fix_packets: found.reduced.length,
+		fix_packet_ratio: averageRatio(found.reduced),
 		features: perFeature(escapes),
 		escapes,
 		unreadable: found.unreadable,
@@ -704,10 +691,10 @@ export const readEscapes = (roots) => {
 
 /** The escape lines the CLI prints after the yield table; none without a reduced run. */
 const escapeLines = (read) => {
-	if (read.verifier_skipped + read.fix_packets === 0) return [];
+	if (read.fix_packets === 0) return [];
 	const ratio = read.fix_packet_ratio ?? "n/a";
 	return [
-		`reduced runs: ${read.verifier_skipped} verifier skipped, ${read.fix_packets} fix packets (average ${ratio} of full)`,
+		`reduced runs: ${read.fix_packets} fix packets (average ${ratio} of full)`,
 		...read.features.map(
 			(f) =>
 				`escapes: ${f.feature} | critical ${f.critical} | important ${f.important}`,

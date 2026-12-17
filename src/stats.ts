@@ -12,7 +12,7 @@
 //   briefs            per agent: briefs, median and max bytes; briefs without size
 //   review_yield      per reviewer source: findings by resolution bucket and yield
 //   review_escapes    late important/critical findings on files of a reduced review run
-//                     (verifier skipped on drift, or a fix packet), per feature
+//                     (the code reviewer read a fix packet), per feature
 //   mechanism_scout   runs (the odin:mechanism-scout agent runs) and triage (fixed —
 //                     mechanism: versus fixed — patch:)
 //

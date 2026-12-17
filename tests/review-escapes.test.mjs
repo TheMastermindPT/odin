@@ -1,9 +1,8 @@
 // review-escapes.test.mjs: an escape is a deep-review, validate or external bot
-// (CodeRabbit) finding rated important or critical on a file of a slice where a reduced
-// review ran: slice-verifier skipped on `odin drift`'s word, or the code reviewer read a
-// fix packet. review-yield.mjs readEscapes counts them per feature, with how many
-// reduced runs there were and how large fix packets were next to full ones; `odin stats`
-// shows them as `review_escapes`.
+// (CodeRabbit) finding rated important or critical on a file of a slice where the code
+// reviewer read a fix packet. review-yield.mjs readEscapes counts them per feature, with
+// how many fix packets there were and how large they were next to full ones; `odin
+// stats` shows them as `review_escapes`.
 
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -41,13 +40,6 @@ const odinDir = (files) => {
 
 const SLICES = "evidence/features/feat-a/slices";
 
-const drift = (verifier, changed) => ({
-	contract: 1,
-	command: "drift",
-	status: "ok",
-	data: { verifier, feature: "feat-a", slice_id: "s2", changed },
-});
-
 const fixPacket = (packet, changed, ratio) => ({
 	contract: 1,
 	command: "fix-packet",
@@ -83,11 +75,11 @@ const VALIDATION = `## Findings
 `;
 
 const FILES = {
-	[`${SLICES}/02-s2/drift-1.json`]: drift("skip", [
-		"src/a.ts",
-		"tests/a.test.ts",
-	]),
-	[`${SLICES}/03-s3/drift-1.json`]: drift("run", ["src/c.ts"]),
+	[`${SLICES}/02-s2/fix-packet-candidate-2.json`]: fixPacket(
+		"fix",
+		["src/a.ts", "tests/a.test.ts"],
+		0.5,
+	),
 	[`${SLICES}/03-s3/fix-packet-candidate-2.json`]: fixPacket(
 		"fix",
 		["src/b.ts"],
@@ -106,9 +98,9 @@ describe("readEscapes", () => {
 	it("counts important and critical late findings on the files of reduced runs, per feature", () => {
 		const out = readEscapes([odinDir(FILES)]);
 		expect(out.unreadable).toEqual([]);
-		expect(out.verifier_skipped).toBe(1);
-		expect(out.fix_packets).toBe(1);
-		expect(out.fix_packet_ratio).toBe(0.4);
+		expect(out).not.toHaveProperty("verifier_skipped");
+		expect(out.fix_packets).toBe(2);
+		expect(out.fix_packet_ratio).toBe(0.45);
 		expect(out.features).toEqual([
 			{ feature: "feat-a", critical: 2, important: 1 },
 		]);
@@ -116,7 +108,7 @@ describe("readEscapes", () => {
 			{
 				feature: "feat-a",
 				slice: "02-s2",
-				reduced: "verifier-skipped",
+				reduced: "fix-packet",
 				path: "src/a.ts",
 				severity: "important",
 				source: "deep-review:Q",
@@ -132,7 +124,7 @@ describe("readEscapes", () => {
 			{
 				feature: "feat-a",
 				slice: "02-s2",
-				reduced: "verifier-skipped",
+				reduced: "fix-packet",
 				path: "tests/a.test.ts",
 				severity: "critical",
 				source: "validate",
@@ -142,10 +134,15 @@ describe("readEscapes", () => {
 
 	it("names a reduced-run record it cannot read, never counting it as none", () => {
 		const out = readEscapes([
-			odinDir({ ...FILES, [`${SLICES}/05-s5/drift-1.json`]: "{not json" }),
+			odinDir({
+				...FILES,
+				[`${SLICES}/05-s5/fix-packet-candidate-2.json`]: "{not json",
+			}),
 		]);
 		expect(out.unreadable).toHaveLength(1);
-		expect(out.unreadable[0]).toMatch(/05-s5[\\/]drift-1\.json: /);
+		expect(out.unreadable[0]).toMatch(
+			/05-s5[\\/]fix-packet-candidate-2\.json: /,
+		);
 	});
 });
 
@@ -155,7 +152,7 @@ describe("odin stats review_escapes", () => {
 		const { escapes } = reviewSections([root], { since: false, branch: false });
 		expect(escapes).toEqual({
 			status: "unavailable",
-			reason: `no reduced review run (drift skip or fix packet) recorded under ${root}`,
+			reason: `no reduced review run (fix packet) recorded under ${root}`,
 		});
 	});
 
@@ -165,9 +162,8 @@ describe("odin stats review_escapes", () => {
 		expect(escapes).toMatchObject({
 			status: "ok",
 			complete: true,
-			verifier_skipped: 1,
-			fix_packets: 1,
-			fix_packet_ratio: 0.4,
+			fix_packets: 2,
+			fix_packet_ratio: 0.45,
 			features: [{ feature: "feat-a", critical: 2, important: 1 }],
 		});
 	});
@@ -183,7 +179,7 @@ describe("review-yield.mjs CLI", () => {
 			},
 		);
 		expect(res.stdout).toContain(
-			"reduced runs: 1 verifier skipped, 1 fix packets (average 0.4 of full)\n",
+			"reduced runs: 2 fix packets (average 0.45 of full)\n",
 		);
 		expect(res.stdout).toContain(
 			"escapes: feat-a | critical 2 | important 1\n",

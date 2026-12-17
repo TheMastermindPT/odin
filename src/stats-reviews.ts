@@ -58,15 +58,14 @@ const both = (gap: Unavailable): Sections => ({
     recorded. */
 const escapesSection = (roots: readonly string[], primary: string) => {
 	const read = readEscapes(roots);
-	if (read.verifier_skipped + read.fix_packets === 0)
+	if (read.fix_packets === 0)
 		return unavailable(
-			`no reduced review run (drift skip or fix packet) recorded under ${primary}`,
+			`no reduced review run (fix packet) recorded under ${primary}`,
 		);
 	return {
 		status: "ok" as const,
 		complete: read.unreadable.length === 0,
 		unreadable: [...read.unreadable],
-		verifier_skipped: read.verifier_skipped,
 		fix_packets: read.fix_packets,
 		fix_packet_ratio: read.fix_packet_ratio,
 		features: [...read.features],
