@@ -33,7 +33,10 @@
 // literal `cd`s and `cd "$(git rev-parse --show-toplevel)"`; a launcher's
 // directory option (`env -C`, `sudo -D`, Start-Process -WorkingDirectory) or an
 // option it does not know, `cd -`, `pushd ±N` and `popd` leave it unknown.
-// Writes into odin's own `<git folder>/odin/` state are no ask. An Edit, Write,
+// Writes into odin's own `<git folder>/odin/` state are no ask. The same walk
+// asks before a write to a protected path (`protected write:`,
+// _protected-paths.mjs): Claude Code settings and hooks, the plugin's own
+// folder, the user's git configuration and git hooks folders. An Edit, Write,
 // MultiEdit or NotebookEdit into a git folder asks the same way; its missing path
 // asks broken.
 //
@@ -3308,13 +3311,14 @@ function noteGitFolderWrites(segment, mode, place, launched) {
 
 /** A write target as noteWrite takes it (_git-folder.mjs); a piece of a
     PowerShell comma list knows its own `computed` (round 3 T3). */
-function noteableTarget({ word, value, keepsOdin, firm, computed }) {
+function noteableTarget({ word, value, keepsOdin, firm, computed, removes }) {
 	const tail = gitFolderTail(word);
 	return {
 		value: tail === undefined ? value : `${GIT_FOLDER_SHOWN}${tail}`,
 		computed: computed ?? isComputed(word),
 		keepsOdin,
 		firm,
+		removes,
 		gitFolderTail: tail,
 	};
 }
@@ -3377,6 +3381,8 @@ function launchedPlace(segment, mode, place) {
 function gitWriteReason(verdict) {
 	if (verdict === null) return null;
 	if (verdict.broken !== undefined) return broken(verdict.broken);
+	if (verdict.what !== undefined)
+		return `protected write: ${verdict.path} is in ${verdict.what}`;
 	return `write into .git: ${verdict.path} is inside a git folder`;
 }
 

@@ -18,7 +18,11 @@
 // The hook notes each write target as it walks a command (noteWrite), then asks
 // for the verdict once (gitWriteVerdict); a file tool's path has its own
 // (fileWriteVerdict). A verdict is null (no opinion), `{ path }` (a write into a
-// git folder) or `{ broken }` (a target the hook cannot place).
+// git folder), `{ path, what }` (a write to a protected path, _protected-paths.mjs:
+// Claude Code settings and hooks, the plugin's own folder, the user's git
+// configuration, a git hooks folder) or `{ broken }` (a target the hook cannot
+// place). The protected paths go through this same walk, so every write position
+// the git-folder guard reads guards them too.
 //
 // Importable: newGitWrites, noteWrite, gitWriteVerdict, fileWriteVerdict.
 
@@ -27,6 +31,7 @@ import { dirname, join, posix, resolve } from "node:path";
 import { realPath } from "../skills/_shared/real-path.mjs";
 import { runGit } from "./_git-branch.mjs";
 import { globCanMatch, isGlobPart } from "./_glob-part.mjs";
+import { protectedPartsKind, protectedPlaceKind } from "./_protected-paths.mjs";
 
 const isWindows = process.platform === "win32";
 
@@ -173,6 +178,7 @@ const asks = (rest, keepsOdin) => !keepsOdin || !isOdinState(rest);
 /** The writes of one hook decision, noted by noteWrite. */
 export const newGitWrites = () => ({
 	path: undefined,
+	what: undefined,
 	candidates: [],
 	broken: undefined,
 });
@@ -191,7 +197,12 @@ export function noteWrite(writes, target, place, toPath) {
 		noteBelow(writes, value, partsOf(gitFolderTail), keepsOdin);
 	else if (computed) noteComputed(writes, value, keepsOdin, firm);
 	else if (!isDevice(value))
-		notePlaced(writes, { value, keepsOdin, firm }, place, toPath);
+		notePlaced(
+			writes,
+			{ value, keepsOdin, firm, removes: target.removes === true },
+			place,
+			toPath,
+		);
 }
 
 /** Notes `value` as a write below a git folder (`rest`) when that asks. */
@@ -199,12 +210,36 @@ function noteBelow(writes, value, rest, keepsOdin) {
 	if (asks(rest, keepsOdin)) writes.path ??= value;
 }
 
+/** Notes `value` as a write to a protected path (`what` it is), unless a write
+    is already noted. */
+function noteProtected(writes, value, what) {
+	if (writes.path !== undefined) return;
+	writes.path = value;
+	writes.what = what;
+}
+
+/** What protected path `path` is: by its parts, and for a `sure` write (a firm or
+    removed target with a known place) by the folder it is in
+    (_protected-paths.mjs); or null. */
+const protectedKind = (path, sure) =>
+	protectedPartsKind(path) ?? (sure ? protectedPlaceKind(path) : null);
+
 /** A literal target: inside a git folder by its parts, a candidate where its
     place is known, else broken when firm. */
-function notePlaced(writes, { value, keepsOdin, firm }, place, toPath) {
+function notePlaced(
+	writes,
+	{ value, keepsOdin, firm, removes },
+	place,
+	toPath,
+) {
 	const { path, known } = placed(value, place, toPath);
 	const rest = gitPartRest(path);
+	// Only a sure write is judged by its place: a best-effort argument may be a
+	// script that is only run (`node <plugin>/x.mjs`).
+	const sure = known && (firm || removes);
+	const what = rest === null ? protectedKind(path, sure) : null;
 	if (rest !== null) noteBelow(writes, value, rest, keepsOdin);
+	else if (what !== null) noteProtected(writes, value, what);
 	else if (known) writes.candidates.push({ path, keepsOdin, shown: value });
 	else if (firm)
 		writes.broken ??= `${place.problem}, so a write target is unknown`;
@@ -225,6 +260,11 @@ export function repositoryTop(dir) {
     lead into a git folder, broken if firm. */
 function noteComputed(writes, value, keepsOdin, firm) {
 	if (notePartsOnly(writes, value, keepsOdin)) return;
+	const what = protectedPartsKind(value);
+	if (what !== null) {
+		noteProtected(writes, value, what);
+		return;
+	}
 	if (firm) writes.broken ??= "a write target is computed";
 }
 
@@ -267,7 +307,10 @@ function resolvedHit(candidates, cwd) {
 /** The verdict on the writes noted for a command run from `cwd`. A definite
     `.git` write wins; then a git that cannot answer; then other doubts. */
 export function gitWriteVerdict(writes, cwd) {
-	if (writes.path !== undefined) return { path: writes.path };
+	if (writes.path !== undefined)
+		return writes.what === undefined
+			? { path: writes.path }
+			: { path: writes.path, what: writes.what };
 	const hit = resolvedHit(writes.candidates, cwd);
 	if (hit.path !== undefined) return { path: hit.path };
 	const broken = writes.broken ?? hit.problem;

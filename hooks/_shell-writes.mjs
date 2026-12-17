@@ -27,7 +27,8 @@
 // truncate and mv, dd's `of=`, the files of an in-place editor
 // (_inplace-editors.mjs), every argument of a link maker, and PowerShell path
 // positions. Any other argument is best effort: it asks only when its literal
-// or glob parts point into a git folder.
+// or glob parts point into a git folder. An operand of rm, rmdir, unlink or
+// shred is best effort too, marked `removes`.
 //
 // Words are the hook tokenizer's (`value`, `expression`); `isComputed` is the
 // hook's. Importable: argumentTargets, isKnownReader, commandBase.
@@ -473,6 +474,11 @@ function runName(value, mode) {
 	return mode === "ps" ? (PS_ALIASES.get(base) ?? base) : base;
 }
 
+// Commands that delete their operands: still best effort for a git folder, but
+// `removes` lets the protected-path guard judge them by their place too
+// (_protected-paths.mjs), as it judges firm targets.
+const REMOVERS = new Set(["rm", "rmdir", "unlink", "shred"]);
+
 /** `ln`, `mklink` or `fsutil hardlink`. */
 const isLinkMaker = (name, args) =>
 	name === "ln" ||
@@ -488,6 +494,8 @@ function judge(name, args, isComputed) {
 	const edited = inplaceFiles(name, args);
 	if (edited !== null) return operandTargets(args, (w) => edited.has(w));
 	if (PS_CMDLETS.has(name)) return psTargets(name, args, isComputed);
+	if (REMOVERS.has(name))
+		return everyArgument(args).map((t) => ({ ...t, removes: true }));
 	return everyArgument(args);
 }
 
