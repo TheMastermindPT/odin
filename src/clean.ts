@@ -6,6 +6,7 @@
 //   cross-run      <git-common-dir>/odin/cross/<id>/       (cross-worktree.ts)
 //   evidence-run   <git-common-dir>/odin/evidence/<id>/    (cross-worktree.ts)
 //   seen-session   <git-common-dir>/odin/guidance-seen/<32 hex>/  (hooks/_guidance-seen.mjs)
+//   patch          <git-common-dir>/odin/patches/<12 hex>-<12 hex>/  (call-context.ts)
 //   temp           folders directly in the temporary folder named by an Odin prefix
 //                  (skills/_shared/odin-temp.mjs)
 // Anything else (the worktree's .odin/, the cycle log, the last answer, issue drafts, a
@@ -57,7 +58,13 @@ import { odinRoot, removeRuns, runIsLive } from "./cross-worktree.ts";
 import { gitTop } from "./git.ts";
 
 const USAGE = "odin clean [--apply] [--older-than <hours>]";
-const KINDS = ["cross-run", "evidence-run", "seen-session", "temp"] as const;
+const KINDS = [
+	"cross-run",
+	"evidence-run",
+	"seen-session",
+	"patch",
+	"temp",
+] as const;
 type Kind = (typeof KINDS)[number];
 const KEPT_REASONS = [
 	"link",
@@ -72,6 +79,7 @@ type KeptReason = (typeof KEPT_REASONS)[number];
 const HOUR_MS = 3_600_000;
 const DEFAULT_HOURS = 24;
 const SESSION_NAME = /^[0-9a-f]{32}$/;
+const PATCH_NAME = /^[0-9a-f]{12}-[0-9a-f]{12}$/;
 const WHOLE = /^\d+$/;
 
 const DATA_SCHEMA = schema.object({
@@ -139,6 +147,12 @@ const places = (odin: string, tempRoot: string): Place[] => [
 		kind: "seen-session",
 		named: (name) => SESSION_NAME.test(name),
 		guarded: [odin, `${odin}/guidance-seen`],
+	},
+	{
+		root: `${odin}/patches`,
+		kind: "patch",
+		named: (name) => PATCH_NAME.test(name),
+		guarded: [odin, `${odin}/patches`],
 	},
 	{ root: tempRoot, kind: "temp", named: isOdinTempName, guarded: [] },
 ];

@@ -9,6 +9,7 @@
 import { existsSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { recordApproval } from "../skills/_shared/approval.mjs";
+import { runPreflight } from "../skills/_shared/slice-preflight.mjs";
 import { runCli } from "../src/cli.ts";
 import {
 	doctorNext,
@@ -31,23 +32,61 @@ const odin = (cwd, ...argv) => {
 const BRANCH = "feat/x";
 const SLICES = ".odin/artifacts/features/alpha/slices";
 
+/** A slice whose one Test line names a test the candidate adds, built on the branch. */
+const cleanSlice = (id) => `---
+date: d
+author: a
+commit: c
+branch: ${BRANCH}
+repository: r
+build_branch: ${BRANCH}
+status: in-progress
+---
+
+# Slice ${id}
+
+### Test Contract: ${id}
+
+- **Behavior B1**: Any git push asks.
+  - Test: \`asks before any git push\` -> \`tests/hook.test.mjs\`
+
+## Write set
+
+- \`tests/hook.test.mjs\`
+
+## Developer Context
+
+- 2026-11-20: intent agreed.
+`;
+
 /** A repository on `feat/x` with feature alpha (its intent naming the branch) and
-    slices `ids`, each built on the branch, all committed; `base` is main's commit. */
-const featureRepo = (ids = ["s1"]) => {
+    slices `ids`, each built on the branch (`buildBranch`), all committed; `base` is
+    main's commit. `beforeBranch` runs on main first; `clean` writes slices whose
+    preflight passes once the candidate adds tests/hook.test.mjs. */
+const featureRepo = (
+	ids = ["s1"],
+	{ beforeBranch = () => {}, clean = false, buildBranch = BRANCH } = {},
+) => {
 	const dir = initRepo(`${temp()}/repo`);
+	beforeBranch(dir);
 	const base = git(dir, "rev-parse", "HEAD");
 	git(dir, "switch", "-q", "-c", BRANCH);
 	const intent = featureFile(dir, "alpha", "intent.md", {
 		id: "alpha",
 		branch: BRANCH,
 	});
-	const slices = ids.map((id, i) =>
-		featureFile(dir, "alpha", `slices/0${i + 1}-${id}.md`, {
-			id,
-			branch: BRANCH,
-			buildBranch: BRANCH,
-		}),
-	);
+	const slices = ids.map((id, i) => {
+		const rel = `slices/0${i + 1}-${id}.md`;
+		return clean
+			? put(dir, `${SLICES.replace("/slices", "")}/${rel}`, cleanSlice(id))
+			: featureFile(dir, "alpha", rel, { id, branch: BRANCH, buildBranch });
+	});
+	if (clean)
+		put(
+			dir,
+			"tests/hook.test.mjs",
+			'it("asks before any git push", () => {});\n',
+		);
 	const commit = (name) => {
 		put(dir, `src/${name}.ts`, `export const ${name} = 1;\n`);
 		git(dir, "add", "-A");
@@ -199,20 +238,46 @@ describe("context lookup", () => {
 	);
 
 	it(
-		"accept with no arguments records the slice built on the branch at its head",
+		"accept with no arguments records the branch head only when the last passing preflight judged that commit",
 		() => {
-			const repo = featureRepo();
+			const repo = featureRepo(["s1"], { clean: true });
 			repo.approve();
 			const candidate = repo.commit("a");
+			const none = odin(repo.dir, "accept");
+			expect(none.exitCode).toBe(2);
+			expect(none.envelope().summary).toContain("--commit <sha>");
+			const gate = odin(repo.dir, "preflight").envelope();
+			expect(["acceptable", "uncertain"]).toContain(gate.verdict);
 			const out = odin(repo.dir, "accept");
-			expect(out.exitCode).toBe(0);
 			const env = out.envelope();
+			expect(env.summary).toMatch(/^acceptance recorded/);
+			expect(out.exitCode).toBe(0);
 			expect(env.data).toMatchObject({
 				decision: "recorded",
 				commit: candidate,
 			});
 			expect(env.diagnostics[0]).toMatch(/^context: slice .*01-s1\.md/);
 			expectNextLast(env, env.diagnostics);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a branch that moved after the gate passed stops a bare accept, naming both commits",
+		() => {
+			const repo = featureRepo(["s1"], { clean: true });
+			repo.approve();
+			const judged = repo.commit("a");
+			expect(odin(repo.dir, "preflight").exitCode).not.toBe(2);
+			const moved = repo.commit("b");
+			const out = odin(repo.dir, "accept");
+			expect(out.exitCode).toBe(2);
+			const env = out.envelope();
+			expect(env.summary).toContain("pass --commit <sha>");
+			const text = env.diagnostics.join("\n");
+			expect(text).toContain(moved);
+			expect(text).toContain(judged);
+			expect(env.next).toMatch(/^none \(/);
 		},
 		TIMEOUT,
 	);
@@ -407,4 +472,193 @@ describe("next step derivation", () => {
 		);
 		expect(doctorNext([{ id: "git", status: "ok" }])).toBe("odin status");
 	});
+});
+
+describe("lookup edges", () => {
+	const patchOf = (env) =>
+		/patch (\S+) \(written from git diff/.exec(
+			env.diagnostics.find((d) => d.startsWith("context:")) ?? "",
+		)?.[1];
+
+	it(
+		"patch files are named by resolved commits: HEAD refs at two commits give two files, a ref with / stays in the patches folder",
+		() => {
+			const repo = featureRepo();
+			repo.approve();
+			repo.commit("a");
+			const call = (...args) =>
+				odin(repo.dir, "packet", "--mode", "candidate", ...args).envelope();
+			const first = patchOf(call("--base", "HEAD~1", "--candidate", "HEAD"));
+			repo.commit("b");
+			const second = patchOf(call("--base", "HEAD~1", "--candidate", "HEAD"));
+			expect(first).toBeDefined();
+			expect(second).toBeDefined();
+			expect(second).not.toBe(first);
+			expect(existsSync(first)).toBe(true);
+			git(repo.dir, "branch", "x/base", repo.base);
+			const slashed = patchOf(call("--base", "x/base"));
+			const folder = `${git(repo.dir, "rev-parse", "--path-format=absolute", "--git-common-dir").replaceAll("\\", "/")}/odin/patches/`;
+			expect(slashed?.startsWith(folder)).toBe(true);
+			expect(slashed?.slice(folder.length)).toMatch(
+				/^[0-9a-f]{12}-[0-9a-f]{12}\/[^/]+\.patch$/,
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"reprove-red with a --commit that has no value stops as before, never looked up",
+		() => {
+			// No feature names main here, so a lookup would stop with another message.
+			const dir = initRepo(`${temp()}/repo`);
+			const out = odin(dir, "reprove-red", "--commit", "--", "node", "-e", "0");
+			expect(out.exitCode).toBe(2);
+			expect(out.envelope().summary).toBe("--commit needs a value");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a first slice whose merge-base with origin/HEAD and with main differ stops, naming both",
+		() => {
+			let old = "";
+			const repo = featureRepo(["s1"], {
+				beforeBranch: (dir) => {
+					old = git(dir, "rev-parse", "HEAD");
+					put(dir, "m.txt", "m");
+					git(dir, "add", "-A");
+					git(dir, "commit", "-q", "-m", "m");
+					git(dir, "update-ref", "refs/remotes/origin/main", old);
+					git(
+						dir,
+						"symbolic-ref",
+						"refs/remotes/origin/HEAD",
+						"refs/remotes/origin/main",
+					);
+				},
+			});
+			repo.commit("a");
+			const out = odin(repo.dir, "preflight");
+			expect(out.exitCode).toBe(2);
+			const env = out.envelope();
+			expect(env.summary).toContain("pass --base <rev>");
+			const text = [env.summary, ...env.diagnostics].join("\n");
+			expect(text).toContain(short(old));
+			expect(text).toContain(short(repo.base));
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"no origin/HEAD and no main stops the base",
+		() => {
+			const repo = featureRepo(["s1"], {
+				beforeBranch: (dir) => git(dir, "branch", "-m", "main", "trunk"),
+			});
+			repo.commit("a");
+			const out = odin(repo.dir, "preflight");
+			expect(out.exitCode).toBe(2);
+			expect(out.envelope().summary).toBe(
+				"cannot work out the base: no origin/HEAD or main; pass --base <rev>",
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"two features in progress on the branch stop the slice, naming both",
+		() => {
+			const repo = featureRepo();
+			featureFile(repo.dir, "beta", "intent.md", {
+				id: "beta",
+				branch: BRANCH,
+			});
+			repo.commit("a");
+			const env = odin(repo.dir, "preflight").envelope();
+			expect(env.summary).toContain(
+				"2 features name branch feat/x: alpha, beta",
+			);
+			expect(env.summary).toContain("pass --slice-file <path>");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a build_branch that is no local branch stops the candidate",
+		() => {
+			const repo = featureRepo(["s1"], { buildBranch: "feat/gone" });
+			repo.commit("a");
+			const [slice = ""] = repo.slices;
+			const env = odin(repo.dir, "preflight", "--slice-file", slice).envelope();
+			expect(env.summary).toBe(
+				"cannot work out the candidate: build_branch feat/gone of slice s1 is no local branch; pass --candidate <rev>",
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"an explicit --base is kept and only the rest is told; an explicit --slice-file is never told",
+		() => {
+			const repo = featureRepo();
+			const first = repo.commit("a");
+			const candidate = repo.commit("b");
+			const based = odin(repo.dir, "preflight", "--base", first).envelope();
+			expect(based.data).toMatchObject({ base: first, candidate });
+			expect(based.diagnostics[0]).toMatch(
+				/^context: slice .*; candidate [0-9a-f]{7} \(from branch feat\/x\)$/,
+			);
+			const [slice = ""] = repo.slices;
+			const sliced = odin(
+				repo.dir,
+				"preflight",
+				"--slice-file",
+				slice,
+			).envelope();
+			expect(sliced.data).toMatchObject({ base: repo.base, candidate });
+			expect(sliced.diagnostics[0]).toMatch(
+				/^context: candidate [0-9a-f]{7} .*; base [0-9a-f]{7} \(from merge-base with main\)$/,
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a full-argument preflight prints what it printed before, plus only the next step",
+		() => {
+			const repo = featureRepo();
+			const candidate = repo.commit("a");
+			const [slice = ""] = repo.slices;
+			const args = [
+				"--slice-file",
+				slice,
+				"--base",
+				repo.base,
+				"--candidate",
+				candidate,
+			];
+			const env = odin(repo.dir, "preflight", ...args).envelope();
+			const before = runPreflight({
+				artifact: slice,
+				slice: "s1",
+				base: repo.base,
+				candidate,
+				evidence: [],
+				cwd: repo.dir,
+			});
+			expect(env.diagnostics.slice(0, -1)).toEqual(before.diagnostics);
+			expect(env.diagnostics.at(-1)).toBe(`NEXT: ${env.next}`);
+			expect(Object.keys(env).sort()).toEqual([
+				"command",
+				"contract",
+				"data",
+				"diagnostics",
+				"next",
+				"status",
+				"summary",
+				"verdict",
+			]);
+		},
+		TIMEOUT,
+	);
 });

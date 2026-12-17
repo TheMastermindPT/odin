@@ -378,18 +378,18 @@ const withRevisions = (
 	args: readonly string[],
 	cwd: string,
 ): { readonly args: readonly string[]; readonly context?: string } => {
-	if (optionOf(args, "--commit") !== undefined) return { args };
-	const filled = fillContext(
-		cwd,
-		{ base: optionOf(args, "--base") },
-		["base", "candidate"],
-		{ candidate: "--commit <rev>" },
-	);
-	const { base = "", candidate = "" } = filled.values;
+	// A flag given, even with no value, is the caller's: the helper's parser judges it.
+	const base = optionOf(args, "--base");
+	const baseFlagOnly = hasOption(args, "--base") && base === undefined;
+	if (hasOption(args, "--commit") || baseFlagOnly) return { args };
+	const filled = fillContext(cwd, { base }, ["base", "candidate"], {
+		candidate: "--commit <rev>",
+	});
+	const { candidate = "" } = filled.values;
 	const words = [
 		"--commit",
 		candidate,
-		...(optionOf(args, "--base") === undefined ? ["--base", base] : []),
+		...(base === undefined ? ["--base", filled.values.base ?? ""] : []),
 	];
 	return {
 		args: [...words, ...args],
@@ -410,13 +410,22 @@ const givenRevisions = (args: readonly string[]): string[] =>
 		return value === undefined ? [] : [packet, value];
 	});
 
+/** The helper's arguments before `--`. */
+const ownArgs = (args: readonly string[]): readonly string[] => {
+	const end = args.indexOf("--");
+	return end === -1 ? args : args.slice(0, end);
+};
+
+/** True when the helper's option `name` is given (before `--`), with a value or not. */
+const hasOption = (args: readonly string[], name: string): boolean =>
+	ownArgs(args).includes(name);
+
 /** The value of the helper's option `name` (before `--`), or undefined. */
 const optionOf = (
 	args: readonly string[],
 	name: string,
 ): string | undefined => {
-	const end = args.indexOf("--");
-	const own = end === -1 ? args : args.slice(0, end);
+	const own = ownArgs(args);
 	const at = own.lastIndexOf(name);
 	return at === -1 ? undefined : own[at + 1];
 };

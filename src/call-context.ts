@@ -9,10 +9,12 @@
 //              slice the status next step names;
 //   candidate  the head of the slice's `build_branch`;
 //   base       the accepted commit of the slice before it in the feature, or for the
-//              first slice the merge-base of the candidate with `origin/HEAD`, else
-//              `main` (never `@{upstream}`: a pushed feature branch's upstream is itself);
-//   patch      `git diff` base..candidate, written to
-//              `<git-dir>/odin/patches/<feature>-<slice>-<base>-<candidate>.patch`.
+//              first slice the merge-base of the candidate with `origin/HEAD` and
+//              `main`, those that exist, a stop when they differ (never `@{upstream}`:
+//              a pushed feature branch's upstream is itself);
+//   patch      `git diff` base..candidate, written to `<git-common-dir>/odin/patches/
+//              <base12>-<candidate12>/<feature>-<slice>.patch` (resolved commits only;
+//              `odin clean` sweeps old ones).
 // None or several candidates, an earlier slice with no accepted commit, a slice with no
 // `build_branch`: the call stops as a broken usage result naming the candidates, the flag
 // to pass and `next: none (...)`, never a guess (degrade-distinguishes-broken).
@@ -198,31 +200,49 @@ const candidateOf = ({ read, place: { slice }, flag }: Step): Choice => {
 	};
 };
 
-/** The ref a first slice branched from: `origin/HEAD`, else `main`, or null. */
-const integrationRef = (read: StatusRead): string | null =>
-	(["origin/HEAD", "main"] as const).find(
-		(ref) => commitOf(read, ref) !== null,
-	) ?? null;
+const INTEGRATION_REFS = ["origin/HEAD", "main"] as const;
 
-const firstBase = ({ read, flag }: Step, candidate: string): Choice => {
-	const why = "cannot work out the base";
-	const ref = integrationRef(read);
-	if (ref === null) throw stop({ why: `${why}: no origin/HEAD or main`, flag });
+/** The merge-base of the candidate with `ref`, or a stop naming the flag. */
+const mergeBaseWith = (
+	{ read, flag }: Step,
+	{ candidate, ref }: { readonly candidate: string; readonly ref: string },
+): string => {
 	const run = git(read, ["merge-base", candidate, ref]);
 	if (!run.ok)
 		throw stop({
-			why: `${why}: git merge-base with ${ref} failed: ${gitProblem(run)}`,
+			why: `cannot work out the base: git merge-base with ${ref} failed: ${gitProblem(run)}`,
 			flag,
 		});
-	const sha = run.stdout.trim();
-	if (sha === candidate)
+	return run.stdout.trim();
+};
+
+/** The base of a first slice: the merge-base of the candidate with `origin/HEAD` and
+    with `main`, those that exist; two that differ are a stop naming both. */
+const firstBase = (step: Step, candidate: string): Choice => {
+	const { read, flag } = step;
+	const why = "cannot work out the base";
+	const bases = INTEGRATION_REFS.filter(
+		(ref) => commitOf(read, ref) !== null,
+	).map((ref) => ({ ref, sha: mergeBaseWith(step, { candidate, ref }) }));
+	const [first] = bases;
+	if (first === undefined)
+		throw stop({ why: `${why}: no origin/HEAD or main`, flag });
+	if (bases.some(({ sha }) => sha !== first.sha))
 		throw stop({
-			why: `${why}: the merge-base with ${ref} is the candidate itself`,
+			why: `${why}: the merge-bases with ${bases.map(({ ref, sha }) => `${ref} (${short(sha)})`).join(" and ")} differ`,
+			flag,
+			detail: listed(
+				bases.map(({ ref, sha }) => `${sha} (merge-base with ${ref})`),
+			),
+		});
+	if (first.sha === candidate)
+		throw stop({
+			why: `${why}: the merge-base with ${first.ref} is the candidate itself`,
 			flag,
 		});
 	return {
-		value: sha,
-		part: `base ${short(sha)} (from merge-base with ${ref})`,
+		value: first.sha,
+		part: `base ${short(first.sha)} (from merge-base with ${bases.map(({ ref }) => ref).join(" and ")})`,
 	};
 };
 
@@ -247,15 +267,40 @@ const baseOf = (step: Step, candidate: string): Choice => {
 
 type Revisions = { readonly base: string; readonly candidate: string };
 
-/** The patch base..candidate, written under the git dir. */
-const patchOf = ({ read, place, flag }: Step, revisions: Revisions): Choice => {
-	const { base, candidate } = revisions;
-	if (commitOf(read, base) === commitOf(read, candidate))
+/** A name part safe in a file name: anything but letters, digits, `.`, `_` and `-`
+    becomes `_`. */
+const safeName = (text: string): string => text.replace(/[^\w.-]/g, "_");
+
+/** Both revisions as full commits, or a stop naming the flag. */
+const resolved = ({ read, flag }: Step, revisions: Revisions): Revisions => {
+	const [base, candidate] = [revisions.base, revisions.candidate].map((rev) => {
+		const sha = commitOf(read, rev);
+		if (sha === null)
+			throw stop({
+				why: `cannot write the patch: ${rev} names no commit`,
+				flag,
+			});
+		return sha;
+	});
+	return { base: base ?? "", candidate: candidate ?? "" };
+};
+
+/** The patch base..candidate, written to
+    `<git-common-dir>/odin/patches/<base12>-<candidate12>/<feature>-<slice>.patch`: the
+    folder is named by the resolved commits only, so no ref can name another path. */
+const patchOf = (step: Step, revisions: Revisions): Choice => {
+	const { read, place, flag } = step;
+	const { base, candidate } = resolved(step, revisions);
+	if (base === candidate)
 		throw stop({
-			why: `cannot write the patch: base ${base} and candidate ${candidate} are one commit`,
+			why: `cannot write the patch: base ${revisions.base} and candidate ${revisions.candidate} are one commit`,
 			flag,
 		});
-	const dir = git(read, ["rev-parse", "--path-format=absolute", "--git-dir"]);
+	const common = git(read, [
+		"rev-parse",
+		"--path-format=absolute",
+		"--git-common-dir",
+	]);
 	const diff = git(read, [
 		"diff",
 		"--no-color",
@@ -264,13 +309,16 @@ const patchOf = ({ read, place, flag }: Step, revisions: Revisions): Choice => {
 		base,
 		candidate,
 	]);
-	if (!dir.ok || !diff.ok)
+	if (!common.ok || !diff.ok)
 		throw stop({
-			why: `cannot write the patch: git failed: ${gitProblem(dir.ok ? diff : dir)}`,
+			why: `cannot write the patch: git failed: ${gitProblem(common.ok ? diff : common)}`,
 			flag,
 		});
-	const name = `${place.feature.slug}-${place.slice.id}-${base.slice(0, 12)}-${candidate.slice(0, 12)}.patch`;
-	const path = realPosix(join(dir.stdout.trim(), "odin", "patches", name));
+	const folder = `${base.slice(0, 12)}-${candidate.slice(0, 12)}`;
+	const name = `${safeName(place.feature.slug)}-${safeName(place.slice.id)}.patch`;
+	const path = realPosix(
+		join(common.stdout.trim(), "odin", "patches", folder, name),
+	);
 	mkdirSync(dirname(path), { recursive: true });
 	writeFileSync(path, diff.stdout);
 	return {

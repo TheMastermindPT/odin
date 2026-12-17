@@ -112,6 +112,26 @@ describe("odin clean: a dry run that lists orphaned Odin clutter", () => {
 	);
 
 	it(
+		"lists an old patch folder of the context lookup, never a young one or another name there",
+		() => {
+			const fx = setup();
+			const old = folder(`${fx.odin}/patches/0123456789ab-ba9876543210`, 30);
+			writeFileSync(`${old}/alpha-s1.patch`, "diff\n");
+			age(old, 30);
+			folder(`${fx.odin}/patches/aaaaaaaaaaaa-bbbbbbbbbbbb`, 1);
+			folder(`${fx.odin}/patches/not-a-patch`, 30);
+			const { envelope } = toEnvelope(cleanCommand, runClean([], fx.at));
+			expect(validate(envelope, envelopeSchema(cleanCommand))).toEqual([]);
+			expect(
+				envelope.data.items.filter((item) => item.path.includes("/patches/")),
+			).toEqual([
+				{ path: old, kind: "patch", age_hours: 30, reason: "older than 24h" },
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"never lists the worktree's .odin/, cycles, last-answer, issue drafts or a name of no kind",
 		() => {
 			const fx = setup();
