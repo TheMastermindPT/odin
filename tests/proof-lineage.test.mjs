@@ -25,6 +25,7 @@ import {
 	testLine,
 	twoSlices,
 } from "./helpers/earlier-slices.mjs";
+import { put } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
 const TIMEOUT = scaled(120_000);
@@ -171,6 +172,25 @@ describe("one line names one full test id (1, 2)", () => {
 					{ files: { [FILE]: jsFile(NEW_A, KEEPS_A) } },
 				],
 			});
+			expect(statesOf(next({ [FILE]: null }))).toEqual([[NEW_A, "lost"]]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"an earlier slice's rename kept in the record its TDD Evidence links is followed (odin#71)",
+		() => {
+			const { f, next } = history({
+				files: { [FILE]: jsFile(KEEPS_A) },
+				contract: testLine("B1", KEEPS_A, FILE),
+				steps: [
+					{
+						files: { [FILE]: jsFile(NEW_A) },
+						notes: ["- Evidence: [s4 record](evidence/s4.md)"],
+					},
+				],
+			});
+			put(f.dir, `${SLICES}/evidence/s4.md`, `${touches(KEEPS_A, NEW_A)}\n`);
 			expect(statesOf(next({ [FILE]: null }))).toEqual([[NEW_A, "lost"]]);
 		},
 		TIMEOUT,

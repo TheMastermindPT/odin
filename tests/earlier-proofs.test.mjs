@@ -25,6 +25,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { recordApproval } from "../skills/_shared/approval.mjs";
 import { rerunCommand } from "../skills/_shared/earlier-proofs.mjs";
 import { realPath } from "../skills/_shared/real-path.mjs";
+import { recordedTouches } from "../skills/_shared/slice-lines.mjs";
 import { runPreflight } from "../skills/_shared/slice-preflight.mjs";
 import { validate } from "./helpers/json-schema.ts";
 import { scannerFacts } from "./helpers/scanner-facts.mjs";
@@ -1545,6 +1546,91 @@ describe("a record linked from TDD Evidence (odin#71)", () => {
 		},
 		TEST_TIMEOUT,
 	);
+
+	it.each([
+		["the slice file itself", "03-s3.md"],
+		["another slice file", "04-s4.md"],
+	])(
+		"a link to %s reads only its TDD Evidence, never its design text",
+		(_name, target) => {
+			const f = linked(target);
+			const other = join(f.repo, FEATURE, "04-s4.md");
+			writeFileSync(other, sliceFile("S4", "S4 waits.", ""));
+			for (const path of [f.path, other])
+				writeFileSync(
+					path,
+					readFileSync(path, "utf-8").replace(
+						"## Next Slice\n",
+						`## Next Slice\n\n${ACK}`,
+					),
+				);
+			expect(f.preflight().earlierProofs[0]).toMatchObject({
+				acknowledged: false,
+			});
+		},
+		TEST_TIMEOUT,
+	);
+
+	it.each([
+		[
+			"an angle-bracket target with a space",
+			"<evidence/my s3.md>",
+			"evidence/my s3.md",
+		],
+		["a reference-style link", "", "evidence/s3.md"],
+	])(
+		"%s is followed",
+		(_name, target, file) => {
+			const f = target ? linked(target) : feature({ mutate: editB3 });
+			if (!target)
+				appendFileSync(
+					f.path,
+					"\n- Evidence: [s3 record][rec]\n\n[rec]: evidence/s3.md\n",
+				);
+			put(f.repo, `.odin/artifacts/features/demo/slices/${file}`, ACK);
+			expect(f.preflight().earlierProofs[0]).toMatchObject({
+				acknowledged: true,
+			});
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"a file: link to a record is broken, never read as no Touches line",
+		() => {
+			const f = linked("file:///records/s3.md");
+			expect(() => f.preflight()).toThrow(
+				/TDD Evidence link is not a relative path: file:\/\/\/records\/s3\.md/,
+			);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"a link shown as inline code is no link",
+		() => {
+			const f = feature({ mutate: editB3 });
+			appendFileSync(f.path, "\n- Wrote `[e](missing.md)` as an example.\n");
+			expect(f.preflight().earlierProofs[0]).toMatchObject({
+				acknowledged: false,
+			});
+		},
+		TEST_TIMEOUT,
+	);
+
+	it("a line both the section and its record hold is read once", () => {
+		const repo = tempDir();
+		gitIn(repo, "init", "-q");
+		put(
+			repo,
+			"slices/01-s1.md",
+			`## TDD Evidence (implement)\n\n${ACK}[r](ev.md)\n`,
+		);
+		put(repo, "slices/ev.md", `${ACK}${ACK}`);
+		expect(recordedTouches(join(repo, "slices/01-s1.md"), repo)).toEqual([
+			ACK.trim(),
+		]);
+	});
 
 	it(
 		"a link to a web page or to a file that is no Markdown is not followed",

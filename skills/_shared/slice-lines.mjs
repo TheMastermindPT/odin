@@ -2,7 +2,8 @@
 // (proof-step.mjs) against the commits its slice was built between.
 //
 // Touches lines come from a slice file's `## TDD Evidence (implement)` and from each
-// Markdown record that section links by a relative path (odin#71), fenced ones left out;
+// Markdown record that section links by a relative path (odin#71; of a linked slice file
+// only its TDD Evidence), fenced ones left out;
 // retirements from its approved contract (approved-retirements.mjs). A linked record is
 // read only inside the repository, a symbolic link resolved first; one that leaves it or
 // cannot be read throws, so the preflight is broken rather than short of a Touches line.
@@ -150,28 +151,63 @@ export const unfencedLines = (path) => {
 
 export const isTouches = (line) => line.startsWith("- Touches ");
 
-// A Markdown link's target, `<...>` or bare, before an optional title.
-const LINK = /\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g;
-const SCHEME = /^[a-z][a-z\d+.-]+:/i;
+// A Markdown link's target, `<...>` (spaces allowed) or bare, before an optional title;
+// and a reference-style link's definition (`[id]: target`).
+const LINK = /\[[^\]]*\]\(\s*(?:<([^>]+)>|([^)\s]+))(?:\s+"[^"]*")?\s*\)/g;
+const DEFINITION = /^\s{0,3}\[[^\]]+\]:\s*(?:<([^>]+)>|(\S+))/;
+const SCHEME = /^([a-z][a-z\d+.-]+):/i;
+const INLINE_CODE = /`[^`]*`/g;
 
-/** The Markdown records `lines` link by a relative path, each once, `#part` dropped: a
-    web address or a file of another kind is no record. */
-const linkedRecords = (lines) => [
-	...new Set(
-		lines.flatMap((line) =>
-			[...line.matchAll(LINK)]
-				.map((m) => (m[1] ?? "").split("#")[0] ?? "")
-				.filter((t) => !SCHEME.test(t) && /\.(?:md|markdown)$/i.test(t)),
-		),
-	),
-];
+const decoded = (target) => {
+	try {
+		return decodeURI(target);
+	} catch {
+		return target;
+	}
+};
+
+/** Every link target of `line` (inline code left out), `#part` dropped. */
+const targetsOf = (line) => {
+	const text = line.replace(INLINE_CODE, "");
+	const found = [...text.matchAll(LINK)];
+	const definition = DEFINITION.exec(text);
+	if (definition) found.push(definition);
+	return found.map((m) => decoded((m[1] ?? m[2] ?? "").split("#")[0] ?? ""));
+};
+
+/** The Markdown records `lines` link by a relative path, each once. A web address or a
+    file of another kind is no record; a `file:` link to a Markdown file is one Odin will
+    not follow, so it throws rather than read as no Touches line. */
+const linkedRecords = (lines, path) => {
+	const records = lines
+		.flatMap(targetsOf)
+		.filter((t) => /\.(?:md|markdown)$/i.test(t));
+	const local = records.find(
+		(t) => SCHEME.exec(t)?.[1]?.toLowerCase() === "file",
+	);
+	if (local !== undefined)
+		throw new Error(
+			`TDD Evidence link is not a relative path: ${local} (in ${path}); link the record by a path relative to the slice file`,
+		);
+	return [...new Set(records.filter((t) => !SCHEME.test(t)))];
+};
 
 const isInside = (root, path) => {
 	const rel = relative(root, path);
 	return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
 };
 
-/** The unfenced lines of the record `target` the slice file at `path` links, read only
+const EVIDENCE_HEADING = /^##\s+TDD Evidence \(implement\)\s*$/m;
+
+/** The lines of the record at `at` that count: a slice file's TDD Evidence only, never
+    its design text; any other record whole. */
+const countedLines = (at) => {
+	const lines = unfencedLines(at);
+	const text = lines.join("\n");
+	return EVIDENCE_HEADING.test(text) ? evidenceSection(text) : lines;
+};
+
+/** The counted lines of the record `target` the slice file at `path` links, read only
     inside the repository at `root`; throws when it leaves it or cannot be read. */
 const recordLines = (path, root, target) => {
 	const home = realPath(root);
@@ -181,7 +217,7 @@ const recordLines = (path, root, target) => {
 			`TDD Evidence link leaves the repository: ${target} (in ${path}); link a record inside it`,
 		);
 	try {
-		return unfencedLines(at);
+		return countedLines(at);
 	} catch (error) {
 		throw new Error(
 			`TDD Evidence link cannot be read: ${target} (in ${path}): ${error.code ?? error.message}`,
@@ -190,13 +226,15 @@ const recordLines = (path, root, target) => {
 };
 
 /** The Touches lines of a slice file's TDD Evidence and of each record it links, in the
-    repository at `root`. */
+    repository at `root`; a linked line the section already holds, or another record,
+    is read once. */
 export const recordedTouches = (path, root) => {
 	const section = evidenceSection(unfencedLines(path).join("\n"));
-	const linked = linkedRecords(section).flatMap((target) =>
-		recordLines(path, root, target),
-	);
-	return [...section, ...linked].filter(isTouches);
+	const own = section.filter(isTouches);
+	const linked = linkedRecords(section, path)
+		.flatMap((target) => recordLines(path, root, target))
+		.filter(isTouches);
+	return [...own, ...new Set(linked.filter((line) => !own.includes(line)))];
 };
 
 /** True when the Test line `t` names the test of `view`. */
