@@ -133,11 +133,16 @@ const fakeSpawn = (factsOf) => {
 	return { spawn, calls };
 };
 
-/** A session over `dir` whose configured python is a fake binary and whose calls `spawn`
-    answers. */
+/** A session over `dir` whose configured python is a fake binary outside it and whose
+    calls `spawn` answers. */
 const fakeSession = (dir, spawn) => {
-	put(dir, "py/python.exe", MZ);
-	return pythonFacts({ root: dir, configured: "py/python.exe", spawn });
+	const python = join(
+		realPath(mkdtempSync(join(tmpdir(), "odin-fake-python-"))),
+		"python.exe",
+	);
+	dirs.push(dirname(python));
+	writeFileSync(python, MZ);
+	return pythonFacts({ root: dir, configured: python, spawn });
 };
 
 /** A view of `files` (path -> text) holding the facts session `facts`. */

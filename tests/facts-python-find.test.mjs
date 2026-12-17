@@ -11,6 +11,7 @@
 // the pythons are files that start like binaries.
 
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -78,11 +79,12 @@ const find = (root, folder, env, configured) =>
 const slash = (path) => path.replaceAll("\\", "/");
 
 describe("B4: the order a Python is looked up in", () => {
-	it("an explicit facts.python entry comes first, and is final when it cannot run", () => {
+	it("an explicit facts.python entry outside the repository comes first, and is final when it cannot run", () => {
 		const dir = repo();
 		venvAt(dir, ".venv");
-		put(dir, "tools/py/python.exe", MZ);
-		expect(find(dir, "tests", {}, "tools/py/python.exe")).toMatchObject({
+		const outside = join(temp("tools"), "python.exe");
+		writeFileSync(outside, MZ);
+		expect(find(dir, "tests", {}, outside)).toMatchObject({
 			how: "config",
 			venv: null,
 			args: [],
@@ -93,6 +95,25 @@ describe("B4: the order a Python is looked up in", () => {
 		expect(missing.why).toMatch(
 			/^facts\.python tools\/none\/python\.exe not run: /,
 		);
+	});
+
+	it("a facts.python binary inside the repository runs only from an untracked venv", () => {
+		const dir = repo();
+		put(dir, "tools/python.exe", MZ);
+		const loose = find(dir, "tests", {}, "tools/python.exe");
+		expect(loose).toEqual({
+			why: "facts.python tools/python.exe is inside the repository and not an untracked venv",
+		});
+		execFileSync("git", ["add", "-f", "tools"], { cwd: dir });
+		expect(find(dir, "tests", {}, "tools/python.exe").python).toBeUndefined();
+		venvAt(dir, "envs/a");
+		expect(find(dir, "tests", {}, "envs/a/Scripts/python.exe")).toMatchObject({
+			how: "config",
+		});
+		execFileSync("git", ["add", "-f", "envs/a"], { cwd: dir });
+		expect(find(dir, "tests", {}, "envs/a/Scripts/python.exe")).toEqual({
+			why: "facts.python envs/a/Scripts/python.exe is inside the repository and not an untracked venv",
+		});
 	});
 
 	it("VIRTUAL_ENV comes before a .venv in the folders", () => {
@@ -118,18 +139,50 @@ describe("B4: the order a Python is looked up in", () => {
 		expect(find(dir, "web", {})).toMatchObject({ venv: ".venv" });
 	});
 
-	it("a Poetry project's venv in POETRY_VIRTUALENVS_PATH is used", () => {
+	// Poetry names a venv `<name>-<the first 8 characters of the URL-safe base64 of the
+	// SHA-256 of the project folder (normcase: lower case on Windows)>-py<X.Y>`.
+	const poetryHash = (dir) =>
+		createHash("sha256")
+			.update(WINDOWS ? dir.toLowerCase() : dir)
+			.digest("base64url")
+			.slice(0, 8);
+
+	it("a Poetry project's own venv in POETRY_VIRTUALENVS_PATH is used", () => {
 		const dir = repo();
 		put(dir, "pyproject.toml", '[tool.poetry]\nname = "Demo_App"\n');
 		const store = temp("poetry");
-		venvAt(store, "demo-app-AbCdEfGh-py3.12");
-		venvAt(store, "other-XyXyXyXy-py3.12");
+		const own = `demo-app-${poetryHash(dir)}-py3.12`;
+		venvAt(store, own);
+		venvAt(store, "demo-app-XyXyXyXy-py3.13");
 		const found = find(dir, "tests", { POETRY_VIRTUALENVS_PATH: store });
 		expect(found).toMatchObject({ how: "poetry" });
-		expect(slash(found.python)).toContain("/demo-app-AbCdEfGh-py3.12/");
+		expect(slash(found.python)).toContain(`/${own}/`);
 	});
 
-	it("uv's UV_PROJECT_ENVIRONMENT, relative to the project, is used", () => {
+	it("a Poetry venv of the same name but another folder's hash is never used", () => {
+		const dir = repo();
+		put(dir, "pyproject.toml", '[tool.poetry]\nname = "demo"\n');
+		const store = temp("poetry");
+		venvAt(store, "demo-XyXyXyXy-py3.12");
+		const found = find(dir, "tests", { POETRY_VIRTUALENVS_PATH: store });
+		expect(found.python).toBeUndefined();
+		expect(found.why).toContain(
+			`no Poetry venv demo-${poetryHash(dir)}-py* in ${store}`,
+		);
+	});
+
+	it("uv's relative UV_PROJECT_ENVIRONMENT is resolved from the workspace root", () => {
+		const dir = repo();
+		put(dir, "pyproject.toml", '[tool.uv.workspace]\nmembers = ["svc"]\n');
+		put(dir, "svc/pyproject.toml", '[project]\nname = "svc"\n');
+		venvAt(dir, "envs/uv");
+		venvAt(dir, "svc/envs/uv");
+		expect(
+			find(dir, "svc/tests", { UV_PROJECT_ENVIRONMENT: "envs/uv" }),
+		).toMatchObject({ how: "uv", venv: "envs/uv" });
+	});
+
+	it("with no uv workspace, from the nearest project", () => {
 		const dir = repo();
 		put(dir, "svc/pyproject.toml", '[project]\nname = "svc"\n');
 		venvAt(dir, "svc/envs/uv");
@@ -151,6 +204,27 @@ describe("B4: the order a Python is looked up in", () => {
 			how: "PATH",
 			args: ["-3"],
 		});
+	});
+
+	it("a PATH python inside the repository is skipped and named", () => {
+		const dir = repo();
+		put(dir, WINDOWS ? "bin/python.exe" : "bin/python", MZ);
+		const found = find(dir, "tests", { PATH: join(dir, "bin") });
+		expect(found.python).toBeUndefined();
+		expect(found.why).toMatch(/python on PATH \(.*\) is inside the repository/);
+	});
+
+	it("a Microsoft Store alias on PATH is named as one and skipped", () => {
+		const store = join(temp("apps"), "Microsoft", "WindowsApps");
+		put(store, WINDOWS ? "python3.exe" : "python3", MZ);
+		const found = find(repo(), "tests", {
+			PATH: [store, pathFolder(["python"])].join(WINDOWS ? ";" : ":"),
+		});
+		expect(found.how).toBe("PATH");
+		expect(found.why).toMatch(/^python on PATH/);
+		expect(found.why).toContain(
+			"python3 on PATH is a Microsoft Store alias, not supported",
+		);
 	});
 
 	it("none anywhere: no interpreter, with every reason", () => {

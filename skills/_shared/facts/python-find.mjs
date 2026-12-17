@@ -93,6 +93,13 @@ const readOrNull = (path) => {
 	}
 };
 
+/** True when `path` (or what it resolves to) is inside the repository at `root`. */
+const inRepository = (root, path) => {
+	const real = realOrNull(path);
+	const realRoot = realOrNull(root) ?? root;
+	return isInside(root, path) || (real !== null && isInside(realRoot, real));
+};
+
 /** `path` as the reasons show it: from the root with `/` when inside it, else as is. */
 const shown = (root, path) =>
 	isInside(root, path) ? relative(root, path).split("\\").join("/") : path;
@@ -223,7 +230,7 @@ const poetryPrefix = (name, dir) => {
 	const real = realOrNull(dir) ?? dir;
 	const folder = process.platform === "win32" ? real.toLowerCase() : real;
 	const hash = createHash("sha256").update(folder).digest("base64url");
-	return { safe, exact: `${safe}-${hash.slice(0, 8)}-py` };
+	return `${safe}-${hash.slice(0, 8)}-py`;
 };
 
 const versionOf = (name) =>
@@ -234,24 +241,16 @@ const newestFirst = (a, b) => {
 	return y[0] - x[0] || y[1] - x[1];
 };
 
-/** The venv names of `store` for the project: its exact `<name>-<hash>-py*` ones, else
-    every `<name>-<8 characters>-py*` one when they all share one hash. Newest first. */
-const poetryNames = (store, { safe, exact }) => {
-	let names;
+/** The project's own venv names in `store`, exactly `<name>-<hash>-py*`, newest first:
+    a venv of the same name made for another folder is never the project's. */
+const poetryNames = (store, exact) => {
 	try {
-		names = readdirSync(store);
+		return readdirSync(store)
+			.filter((n) => n.startsWith(exact))
+			.sort(newestFirst);
 	} catch {
 		return [];
 	}
-	const own = names.filter((n) => n.startsWith(exact));
-	if (own.length) return own.sort(newestFirst);
-	const named = names.filter((n) =>
-		new RegExp(
-			`^${safe.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}-[\\w-]{8}-py\\d`,
-		).test(n),
-	);
-	const hashes = new Set(named.map((n) => n.slice(0, safe.length + 10)));
-	return hashes.size === 1 ? named.sort(newestFirst) : [];
 };
 
 const fromPoetry = (ctx) => {
@@ -264,7 +263,11 @@ const fromPoetry = (ctx) => {
 	const store =
 		ctx.env.POETRY_VIRTUALENVS_PATH ??
 		join(poetryCache(ctx.env), "virtualenvs");
-	return poetryNames(store, poetryPrefix(name, project.dir)).map((venv) => {
+	const exact = poetryPrefix(name, project.dir);
+	const names = poetryNames(store, exact);
+	if (names.length === 0)
+		return [{ skip: `no Poetry venv ${exact}* in ${store}` }];
+	return names.map((venv) => {
 		const found = venvAt(ctx.root, join(store, venv));
 		return found.skip
 			? found
@@ -272,30 +275,47 @@ const fromPoetry = (ctx) => {
 	});
 };
 
+/** uv's workspace root for a test in `folder`: the nearest folder above holding a
+    `pyproject.toml` with a `[tool.uv.workspace]` table, else the nearest project's. */
+const uvWorkspace = (ctx) => {
+	for (const dir of foldersUp(ctx.root, ctx.folder)) {
+		const text = readOrNull(join(dir, "pyproject.toml"));
+		if (text !== null && /^\s*\[tool\.uv\.workspace\]/m.test(text)) return dir;
+	}
+	return projectOf(ctx)?.dir ?? null;
+};
+
+/** uv's `UV_PROJECT_ENVIRONMENT`: a relative path is from the workspace root (uv's
+    project configuration docs). */
 const fromUv = (ctx) => {
 	const wanted = ctx.env.UV_PROJECT_ENVIRONMENT;
-	const project = wanted ? projectOf(ctx) : null;
-	if (project === null) return [];
-	const found = venvAt(ctx.root, resolve(project.dir, wanted));
+	const workspace = wanted ? uvWorkspace(ctx) : null;
+	if (workspace === null) return [];
+	const found = venvAt(ctx.root, resolve(workspace, wanted));
 	return found.skip
 		? [{ skip: `UV_PROJECT_ENVIRONMENT ${wanted}: ${found.skip}` }]
 		: [{ ...found, how: "uv", why: `UV_PROJECT_ENVIRONMENT ${wanted}` }];
 };
 
-/** Where the program `name` is on PATH, or null (Windows: with a PATHEXT extension). */
+/** Every place the program `name` is on PATH, in PATH order (Windows: with a PATHEXT
+    extension). */
 const onPath = (env, name) => {
 	const folders = (env.PATH ?? env.Path ?? "").split(delimiter).filter(Boolean);
 	const exts =
 		process.platform === "win32"
 			? (env.PATHEXT ?? ".EXE").split(";").filter(Boolean)
 			: [""];
-	for (const folder of folders)
-		for (const ext of exts) {
-			const path = join(folder, `${name}${ext.toLowerCase()}`);
-			if (existsSync(path)) return path;
-		}
-	return null;
+	return folders.flatMap((folder) =>
+		exts
+			.map((ext) => join(folder, `${name}${ext.toLowerCase()}`))
+			.filter(existsSync)
+			.slice(0, 1),
+	);
 };
+
+// Windows' app execution aliases: stubs that open the Microsoft Store or forward to a
+// Store Python, never an interpreter Odin can check.
+const STORE_ALIAS = /[\\/]Microsoft[\\/]WindowsApps[\\/]/i;
 
 const PATH_PROGRAMS = [
 	["python3", []],
@@ -303,34 +323,60 @@ const PATH_PROGRAMS = [
 	["py", ["-3"]],
 ];
 
-const fromPath = ({ env }) => {
-	const found = PATH_PROGRAMS.map(([name, args]) => ({
-		name,
-		args,
-		path: onPath(env, name),
-	})).filter((p) => p.path !== null);
+/** One PATH program found at `path`, or why it is skipped: a Store alias, one inside the
+    repository (anyone's code), or no binary. */
+const pathCandidate = (root, { name, args, path }) => {
+	const program = [name, ...args].join(" ");
+	const label = `${program} on PATH (${path})`;
+	if (STORE_ALIAS.test(path))
+		return {
+			skip: `${program} on PATH is a Microsoft Store alias, not supported`,
+		};
+	if (inRepository(root, path))
+		return { skip: `${label} is inside the repository` };
+	return isBinary(realOrNull(path) ?? path)
+		? { python: path, args, venv: null, how: "PATH", why: label }
+		: { skip: `${label} is not an interpreter binary` };
+};
+
+const fromPath = ({ root, env }) => {
+	const found = PATH_PROGRAMS.flatMap(([name, args]) =>
+		onPath(env, name).map((path) => ({ name, args, path })),
+	);
 	if (found.length === 0) return [{ skip: "no python3, python or py on PATH" }];
-	return found.map(({ name, args, path }) => {
-		const label = `${[name, ...args].join(" ")} on PATH (${path})`;
-		return isBinary(realOrNull(path) ?? path)
-			? { python: path, args, venv: null, how: "PATH", why: label }
-			: { skip: `${label} is not an interpreter binary` };
-	});
+	return found.map((program) => pathCandidate(root, program));
 };
 
 const STEPS = [fromVirtualEnv, fromFolders, fromPoetry, fromUv, fromPath];
 
-/** The configured interpreter: a venv's when its folder's parent holds a `pyvenv.cfg`. */
+/** True when `dir` is an untracked venv inside the repository: a folder below the root
+    holding a `pyvenv.cfg`, none of it committed. */
+const isUntrackedVenv = (root, dir) =>
+	isInside(root, dir) &&
+	existsSync(join(dir, "pyvenv.cfg")) &&
+	committedWhy(root, dir) === null;
+
+/** Why the configured `exe` must not run, or null: inside the repository only from an
+    untracked venv (its checks), outside it a venv's checks or a binary. */
+const configDistrust = (root, configured, exe) => {
+	const dir = dirname(dirname(exe));
+	if (inRepository(root, exe) && !isUntrackedVenv(root, dir))
+		return {
+			final: `facts.python ${configured} is inside the repository and not an untracked venv`,
+		};
+	if (existsSync(join(dir, "pyvenv.cfg"))) return venvDistrust(root, dir, exe);
+	return isBinary(realOrNull(exe) ?? exe)
+		? null
+		: `${configured} is not an interpreter binary`;
+};
+
+/** The configured interpreter (see configDistrust); final when it cannot run. */
 const fromConfig = (root, configured) => {
 	const exe = resolve(root, configured);
-	const dir = dirname(dirname(exe));
 	if (!existsSync(exe))
 		return { why: `facts.python ${configured} not run: it does not exist` };
-	const distrust = existsSync(join(dir, "pyvenv.cfg"))
-		? venvDistrust(root, dir, exe)
-		: isBinary(realOrNull(exe) ?? exe)
-			? null
-			: `${configured} is not an interpreter binary`;
+	const distrust = configDistrust(root, configured, exe);
+	if (distrust?.final) return { why: distrust.final };
 	if (distrust !== null)
 		return { why: `facts.python ${configured} not run: ${distrust}` };
 	return {
