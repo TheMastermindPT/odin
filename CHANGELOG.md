@@ -10,10 +10,12 @@ All notable changes to Odin are documented in this file.
 - **Roadmap decisions in `odin decide`:** `--target` also accepts a file under `docs/maps/`.
 - **Roadmap review eval cases:** two public cases check that a review keeps a sound order and moves a late first real use forward, with a new `checks.repo_unchanged` grader check.
 - **`odin drift`:** says whether a candidate review round must run slice-verifier. It says run when the patch touches a file outside the slice's write-set, a file an earlier slice's write-set holds, or changes a name a code module exported at the base. When it cannot decide (an unreadable brief or contract, a write-set that lists no file, a revision git cannot read) it is broken and its summary says to run the verifier, never to skip it.
+- **`odin fix-packet`:** builds the code reviewer's packet for round 2 or later of a review stage: the fix patch, the lines outside it that name what it changed, the path of the round's full packet, and last the prior findings the fix claims to address. It says to send the full packet instead when no prior finding was fixed, when the fix touches a file no fixed finding cites, or when the fix packet would be over 60% of the full one. It records both sizes.
 
 ### Changed
 
 - **Candidate review rounds in the normal lane:** the code and coverage reviewers run every round; slice-verifier runs at the candidate only when `odin drift` says run or cannot decide. The coverage reviewer now also checks, at the candidate, that base guarantees and joins with earlier slices are still proven by a test. Intent review still runs slice-verifier.
+- **Repeat review rounds:** from round 2 of a review stage, the code reviewer may get a fix packet from `odin fix-packet` and reads the prior findings last. The coverage reviewer, and slice-verifier when it runs, still read the full packet blind. Round 1 stays blind for everyone.
 
 ### Fixed
 

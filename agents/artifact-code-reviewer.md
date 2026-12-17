@@ -25,6 +25,8 @@ You inspect with Read, Grep and Glob, plus read-only git and `rg` through Bash: 
 
 Your findings come from your own reading of the code, so earlier review records (`review-*.md`, `## Plan Review` tables) stay outside what you read. Read the packet's `Already rejected` section only after forming your hypotheses: treat a `current` entry as settled unless you have new evidence that its reason no longer holds (state what is new), and treat a `possibly stale` entry as context only.
 
+A fix packet comes in round 2 or later of a stage. It is a file like a large packet, with the same full-read proof, and its sections run: the fix patch, its callers, the full packet's path, and the prior findings the fix claims to address. Read the patch and its callers first and write your hypotheses about what the fix breaks. Open the full packet only for what the fix raises. Read the prior findings last: they are the one earlier review record you read. Check that each is fixed, and report any other defect the fix brings.
+
 ## Hunt
 
 For each changed public entry point (function, handler, command, component), choose concrete inputs and walk them through the actual code:

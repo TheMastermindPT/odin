@@ -46,3 +46,36 @@ describe("candidate rounds run slice-verifier only when odin drift says so", () 
 		expect(text).toContain("Predecessor joins:");
 	});
 });
+
+const CODE = "agents/artifact-code-reviewer.md";
+
+describe("round 2 and later give the code reviewer a fix packet", () => {
+	it("the dispatch keeps round 1 blind and names the one exception to the no-prior-reports rule", () => {
+		const text = read(DISPATCH);
+		expect(text).toContain(
+			"The one exception is the code reviewer's fix packet in round 2 or later of a stage",
+		);
+		expect(text).toContain(
+			"Round 1 of every stage (intent and candidate) sends the full packet to every reviewer.",
+		);
+		expect(text).toContain("`odin fix-packet --mode <mode> --full <that file>");
+		expect(text).toContain(
+			"artifact-coverage-reviewer, and slice-verifier when it runs, still get the full packet.",
+		);
+		expect(text).toContain(
+			"When it answers `full`, or is broken (exit 2), every reviewer gets the full packet.",
+		);
+		expect(text).toContain("`fix-packet-<mode>-<round>.json`");
+		expect(text).toContain(
+			"with no prior review rows passed in, except the code reviewer's fix packet",
+		);
+	});
+
+	it("the code reviewer reads the fix first and the prior findings last", () => {
+		const text = read(CODE);
+		expect(text).toContain(
+			"Read the patch and its callers first and write your hypotheses about what the fix breaks.",
+		);
+		expect(text).toContain("Read the prior findings last");
+	});
+});

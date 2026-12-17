@@ -215,7 +215,7 @@ describe("lane rules", () => {
 			/For test-only follow-up edits, re-run `artifact-coverage-reviewer`; for production-code edits, re-run `artifact-code-reviewer` \(plus `artifact-coverage-reviewer` if coverage rows were also fixed\)\./,
 		);
 		expect(dispatch).toMatch(
-			/In either case, also re-run `slice-verifier` whenever the write-set or contract-bound files changed\. Every re-run reviewer gets the same new frozen packet for the new candidate only, with no prior review rows passed in\./,
+			/In either case, also re-run `slice-verifier` whenever the write-set or contract-bound files changed\. Every re-run reviewer gets the same new frozen packet for the new candidate only, with no prior review rows passed in, except the code reviewer's fix packet \(section 1, \*\*Round 2 and later\*\*\)\./,
 		);
 		expect(dispatch).not.toMatch(/and the fixed rows/);
 		expect(dispatch).not.toMatch(/and `slice-verifier` if the write-set/);

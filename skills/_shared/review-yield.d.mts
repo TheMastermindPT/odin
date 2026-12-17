@@ -13,6 +13,7 @@ export type ReviewFinding = {
 };
 
 export declare const yieldOf: (counts: BucketCounts) => string;
+export declare const classifyResolution: (cell: unknown) => Bucket;
 export declare const countBySource: (
 	findings: readonly ReviewFinding[],
 ) => [string, BucketCounts][];
