@@ -27,7 +27,12 @@
 // nothing is `unknown: no runner tests`: it never agrees silently
 // (degrade-distinguishes-broken).
 //
-// Importable: shadowOf (one run's shadow), NO_RUN_SHADOW, shadowLines (a result's `shadow:` and
+// The shadow is on under `--shadow two-sided`, or, without the flag, when
+// `.odin/config.json` says `reprove.shadow: "two-sided"` (never for a refactor pin):
+// each run's shadow records its `source` (`flag` or `config`), and a `shadow:` line from
+// the config ends `(from config)` (shadowSetting).
+//
+// Importable: shadowSetting, shadowOf (one run's shadow), NO_RUN_SHADOW, shadowLines (a result's `shadow:` and
 // `shadow-disagree:` lines), shadowData (the `shadow` key of `odin reprove-red`'s data).
 
 import { jsLoadRecords } from "./js-import-red.mjs";
@@ -242,6 +247,16 @@ export const shadowOf = ({
 	return { ...verdictOf(units), ...ran, units };
 };
 
+/** Whether and why a call is shadowed: `{ mode, source }` from its `--shadow` flag
+    (`source` flag), else from `.odin/config.json`'s `reprove.shadow` (`source` config)
+    unless the call is a refactor pin (`--expect green`), else undefined (no shadow). */
+export const shadowSetting = (call, config) => {
+	if (call.shadow !== undefined) return { mode: call.shadow, source: "flag" };
+	const configured = config.reprove.shadow;
+	if (configured === null || call.expect === "green") return undefined;
+	return { mode: configured, source: "config" };
+};
+
 /** The shadow of a call that ran nothing (the slice changed no runner test): unknown,
     saying so, never an empty shadow. */
 export const NO_RUN_SHADOW = Object.freeze({
@@ -265,8 +280,9 @@ export const shadowLines = (result) => {
 	return (result.shadow ?? []).flatMap((shadow, at) => {
 		const tag = tagged ? `repeat ${at + 1}/${n}: ` : "";
 		const verdict = verdictText(shadow);
+		const from = shadow.source === "config" ? " (from config)" : "";
 		return [
-			`shadow: ${tag}two-sided ${verdict}`,
+			`shadow: ${tag}two-sided ${verdict}${from}`,
 			...shadow.units
 				.filter(({ today, twoSided }) => today !== twoSided)
 				.map(
@@ -286,6 +302,7 @@ export const shadowData = (result) =>
 					verdict: shadow.verdict,
 					broken: shadow.broken ?? null,
 					reason: shadow.reason ?? null,
+					source: shadow.source,
 					commit_exit: shadow.commitExit ?? null,
 					commit_log: shadow.commitLog ?? null,
 					units: shadow.units.map(({ unit, today, twoSided }) => ({

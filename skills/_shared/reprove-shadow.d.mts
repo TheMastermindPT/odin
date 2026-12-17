@@ -7,6 +7,8 @@ export type ShadowDatum = {
 	readonly verdict: ShadowVerdict;
 	readonly broken: string | null;
 	readonly reason: string | null;
+	/** Where the shadow was turned on: the `--shadow` flag or `.odin/config.json`. */
+	readonly source: "flag" | "config";
 	readonly commit_exit: number | null;
 	readonly commit_log: string | null;
 	readonly units: readonly {

@@ -31,6 +31,8 @@ export type OdinConfig = {
 	};
 	readonly seam_fit: SeamFitThresholds;
 	readonly review: { readonly cross: CrossConfig | null };
+	/** `reprove.shadow`: every red re-proof shadowed (`two-sided`), or null (off). */
+	readonly reprove: { readonly shadow: "two-sided" | null };
 	readonly guidance: GuidanceConfig;
 	readonly architecture: ArchitectureConfig;
 	readonly ratchets: readonly RatchetEntry[];
@@ -109,6 +111,8 @@ export declare const ALLOW_KEYS: readonly string[];
 export declare const READ_ALLOW_KEYS: readonly string[];
 export declare const SEAM_FIT_KEYS: readonly (keyof SeamFitThresholds)[];
 export declare const REVIEW_KEYS: readonly string[];
+export declare const REPROVE_KEYS: readonly string[];
+export declare const REPROVE_SHADOWS: readonly string[];
 export declare const CROSS_KEYS: readonly (keyof CrossConfig)[];
 export declare const GUIDANCE_KEYS: readonly (keyof GuidanceConfig)[];
 export declare const ARCHITECTURE_KEYS: readonly (keyof ArchitectureConfig)[];

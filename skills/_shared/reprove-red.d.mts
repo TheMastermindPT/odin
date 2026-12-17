@@ -53,6 +53,8 @@ export type Shadow = {
 	readonly broken?: string;
 	/** Why an `unknown` shadow is unknown, when it ran nothing. */
 	readonly reason?: string;
+	/** Where the shadow was turned on: the `--shadow` flag or `.odin/config.json`. */
+	readonly source: "flag" | "config";
 	readonly commitExit?: number;
 	readonly commitLog?: string;
 	readonly units: readonly {

@@ -412,7 +412,12 @@ describe("--shadow two-sided never blames a test for what the commit side did", 
 				"shadow: two-sided unknown: no runner tests",
 			]);
 			expect(result.shadow).toEqual([
-				{ verdict: "unknown", reason: "no runner tests", units: [] },
+				{
+					verdict: "unknown",
+					reason: "no runner tests",
+					source: "flag",
+					units: [],
+				},
 			]);
 			const env = runOdin(["reprove-red", ...argsOf(commit, [])], repo).json();
 			expect(env.data.shadow).toEqual([
@@ -420,6 +425,7 @@ describe("--shadow two-sided never blames a test for what the commit side did", 
 					verdict: "unknown",
 					broken: null,
 					reason: "no runner tests",
+					source: "flag",
 					commit_exit: null,
 					commit_log: null,
 					units: [],
@@ -547,6 +553,7 @@ describe("without --shadow two-sided", () => {
 					verdict: "red",
 					broken: null,
 					reason: null,
+					source: "flag",
 					commit_exit: 0,
 					commit_log: expect.stringMatching(/\.commit\.log$/),
 					units: [
@@ -574,4 +581,80 @@ describe("--shadow usage", () => {
 		expect(call).toThrow(ReproveUsageError);
 		expect(call).toThrow(message);
 	});
+});
+
+describe("reprove.shadow in .odin/config.json", () => {
+	/** The Python import-red slice with `.odin/config.json` holding `reprove`. */
+	const configured = (reprove) => {
+		const slice = pyImportSlice({ code: 0, report: PY_PASS });
+		put(
+			slice.repo,
+			".odin/config.json",
+			JSON.stringify({ version: 1, reprove }),
+		);
+		return slice;
+	};
+
+	it(
+		"two-sided turns the shadow on without the flag, its lines saying so",
+		() => {
+			const { repo, commit } = configured({ shadow: "two-sided" });
+			const args = argsOf(commit, [PY_X], { shadow: false });
+			const { result, lines } = reprove(repo, args);
+			expect(lines.at(-1)).toBe("result: red (import)");
+			expect(shadowLines(lines)).toEqual([
+				"shadow: two-sided red (from config)",
+			]);
+			expect(result.shadow[0]).toMatchObject({
+				verdict: "red",
+				source: "config",
+			});
+			const env = runOdin(["reprove-red", ...args], repo).json();
+			expect(
+				validate(env, runOdin(["reprove-red", "--schema"]).json()),
+			).toEqual([]);
+			expect(env.data.shadow[0]).toMatchObject({
+				verdict: "red",
+				source: "config",
+			});
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"an explicit flag wins over the key: its lines carry no config note",
+		() => {
+			const { repo, commit } = configured({ shadow: "two-sided" });
+			const { result, lines } = reprove(repo, argsOf(commit, [PY_X]));
+			expect(shadowLines(lines)).toEqual(["shadow: two-sided red"]);
+			expect(result.shadow[0].source).toBe("flag");
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"an unknown value is a broken call, never silently off",
+		() => {
+			const { repo, commit } = configured({ shadow: "on" });
+			expect(() =>
+				reprove(repo, argsOf(commit, [PY_X], { shadow: false })),
+			).toThrow('reprove.shadow must be two-sided, got "on"');
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"a refactor pin (--expect green) is never shadowed by the key",
+		() => {
+			const { repo, commit } = configured({ shadow: "two-sided" });
+			const { result, lines } = reprove(repo, [
+				"--expect",
+				"green",
+				...argsOf(commit, [PY_X], { shadow: false }),
+			]);
+			expect(shadowLines(lines)).toEqual([]);
+			expect(result).not.toHaveProperty("shadow");
+		},
+		TEST_TIMEOUT,
+	);
 });

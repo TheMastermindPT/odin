@@ -9,6 +9,7 @@ All notable changes to Odin are documented in this file.
 - **Roadmap guidance in `/odin:wayfinder`:** create, reorganise or review a project roadmap in `docs/maps/<effort>.md`, with or without arguments. Wayfinder reads the repository first, offers two or three orders with what each gains and costs, recommends keeping a sound order, asks before any edit, and hands the next phase to `/odin:discover`, `/odin:research`, `/odin:explore` or `/odin:design`. Maps keep the same format, so Odin 0.3.0 still reads them.
 - **Roadmap decisions in `odin decide`:** `--target` also accepts a file under `docs/maps/`.
 - **Two-sided shadow in `odin reprove-red`:** `--shadow two-sided` also runs the named tests on the slice commit and judges red without reading error text (fails on the base and passes on the commit is red, fails on both is broken). Today's verdict stays in charge; the shadow adds `shadow:` and `shadow-disagree:` lines and a `shadow` key in the JSON data. Without the flag nothing changes.
+- **`reprove.shadow` in `.odin/config.json`:** set it to `"two-sided"` to shadow every red re-proof without passing the flag. Its `shadow:` lines end `(from config)`, an explicit flag wins over it, a refactor pin is never shadowed, and any other value is an error.
 - **Roadmap review eval cases:** two public cases check that a review keeps a sound order and moves a late first real use forward, with a new `checks.repo_unchanged` grader check.
 
 ### Fixed

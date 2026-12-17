@@ -189,7 +189,12 @@ import { bucketOf, parseJunit, pytestFaultReason } from "./reprove-junit.mjs";
 import { otherRunners, runLanguage } from "./reprove-language.mjs";
 import { pinVerdict } from "./reprove-pin.mjs";
 import { noRuns, repeated, repeatLines } from "./reprove-repeat.mjs";
-import { NO_RUN_SHADOW, shadowLines, shadowOf } from "./reprove-shadow.mjs";
+import {
+	NO_RUN_SHADOW,
+	shadowLines,
+	shadowOf,
+	shadowSetting,
+} from "./reprove-shadow.mjs";
 import { supportOverlay, topPathOf } from "./reprove-support.mjs";
 import {
 	isFixture,
@@ -1177,7 +1182,8 @@ const prepare = (call, callerCwd) => {
 		callerCwd,
 		gitIn(callerCwd, ["rev-parse", "--show-toplevel"]).trim(),
 	);
-	loadOdinConfig(top); // a bad .odin/config.json breaks this gate too, never ignored
+	// A bad .odin/config.json breaks this gate too, never ignored.
+	const config = loadOdinConfig(top);
 	const cwd = runFolderOf(top, callerCwd, call.in);
 	const { commit, parent } = resolveCommit(cwd, call.commit);
 	const base =
@@ -1209,7 +1215,8 @@ const prepare = (call, callerCwd) => {
 		linkArgs: call.links,
 	});
 	refuseLinkShadowing(links, plan.paths);
-	return { top, cwd, commit, base, plan, output, python, place, links };
+	const shadow = shadowSetting(call, config);
+	return { top, cwd, commit, base, plan, output, python, place, links, shadow };
 };
 
 /** Runs a prepared call's command in the scratch copy: the expanded command (`runner`),
@@ -1258,8 +1265,8 @@ const commitSide = (call, prepared, tag) => {
     its shadow (reprove-shadow.mjs) pushed onto `shadows`. */
 const shadowedRun = (call, prepared, shadows) => (tag) => {
 	const { run, report, loads, result } = executed(call, prepared, tag);
-	shadows.push(
-		shadowOf({
+	shadows.push({
+		...shadowOf({
 			base: {
 				code: run.code,
 				verdict: run.verdict,
@@ -1272,7 +1279,8 @@ const shadowedRun = (call, prepared, shadows) => (tag) => {
 			runCommit: () => commitSide(call, prepared, tag),
 			run,
 		}),
-	);
+		source: prepared.shadow.source,
+	});
 	return result;
 };
 
@@ -1354,7 +1362,7 @@ export const runReproveRed = ({ args, cwd }) => {
 		header: plan.lines,
 		supportOverlaid: plan.support,
 		// `--shadow two-sided` only: each run's shadow (reprove-shadow.mjs), filled below.
-		...(call.shadow === undefined ? {} : { shadow: [] }),
+		...(prepared.shadow === undefined ? {} : { shadow: [] }),
 	};
 	// A refactor pin runs its named tests whether or not the slice changed them.
 	const pinRuns = call.expect === "green" && call.tests.length > 0;
@@ -1368,7 +1376,9 @@ export const runReproveRed = ({ args, cwd }) => {
 			childRecordsIncomplete: false,
 			outcome: "no-tests",
 			...noRuns(call.repeat ?? 1),
-			...(result.shadow ? { shadow: [NO_RUN_SHADOW] } : {}),
+			...(result.shadow
+				? { shadow: [{ ...NO_RUN_SHADOW, source: prepared.shadow.source }] }
+				: {}),
 		};
 	}
 	const runOnce = result.shadow

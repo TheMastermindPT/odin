@@ -36,6 +36,10 @@
 // effort? }`, `driver` `auto` or `agy`, `effort` one of low, medium, high, xhigh, max.
 // Left out, cross-model review is off (`review.cross` null).
 //
+// `reprove.shadow` is `two-sided` to run every `odin reprove-red` red re-proof as if
+// `--shadow two-sided` were given (reprove-shadow.mjs); left out, it is off (null). An
+// explicit `--shadow` flag wins over it, and a refactor pin is never shadowed.
+//
 // `guidance` holds `{ mode?, stale_after?, root_stale_after? }`: `mode` inline or shadow
 // (default inline), each threshold an integer of 1 or more (defaults 20 and 5); a
 // guidance file is stale past its threshold (src/guidance-staleness.ts).
@@ -74,6 +78,7 @@ export const TOP_KEYS = [
 	"secrets",
 	"seam_fit",
 	"review",
+	"reprove",
 	"guidance",
 	"architecture",
 	"ratchets",
@@ -352,6 +357,27 @@ const reviewOf = (section) => {
 	return {
 		cross: section.cross === undefined ? null : crossOf(section.cross),
 	};
+};
+
+// `reprove.shadow`: the shadow judgement every red re-proof adds (reprove-shadow.mjs).
+// Left out, there is none; any value but `two-sided` is an error, never off.
+export const REPROVE_KEYS = ["shadow"];
+export const REPROVE_SHADOWS = ["two-sided"];
+const REPROVE_EXAMPLE = ` — example: ${JSON.stringify({ shadow: "two-sided" })}`;
+
+/** The checked `reprove` section: `{ shadow }`, shadow null (off) when left out. */
+const reproveOf = (section) => {
+	if (!isObject(section))
+		throw new OdinConfigError("reprove must be an object");
+	const extra = Object.keys(section).find((key) => !REPROVE_KEYS.includes(key));
+	if (extra !== undefined) throw unknownKey("reprove: ", extra, REPROVE_KEYS);
+	const { shadow } = section;
+	if (shadow === undefined) return { shadow: null };
+	if (!REPROVE_SHADOWS.includes(shadow))
+		throw new OdinConfigError(
+			`reprove.shadow must be ${REPROVE_SHADOWS.join(", ")}, got ${JSON.stringify(shadow)}`,
+		);
+	return { shadow };
 };
 
 // `guidance`: how guidance files are written (`mode`) and when one reads as stale
@@ -669,6 +695,7 @@ export const parseOdinConfig = (text) => {
 		secrets: secretsOf(config.secrets ?? {}),
 		seam_fit: withExample(seamFitOf, SEAM_FIT_EXAMPLE)(config.seam_fit ?? {}),
 		review: withExample(reviewOf, REVIEW_EXAMPLE)(config.review ?? {}),
+		reprove: withExample(reproveOf, REPROVE_EXAMPLE)(config.reprove ?? {}),
 		guidance: withExample(guidanceOf, GUIDANCE_EXAMPLE)(config.guidance ?? {}),
 		architecture: withExample(
 			architectureOf,
@@ -723,6 +750,7 @@ export const loadOdinConfig = (root) => {
 			secrets: { allow: [], read_allow: [] },
 			seam_fit: { ...SEAM_FIT_DEFAULTS },
 			review: { cross: null },
+			reprove: { shadow: null },
 			guidance: { ...GUIDANCE_DEFAULTS },
 			architecture: { ...ARCHITECTURE_DEFAULTS },
 			ratchets: [],

@@ -46,6 +46,7 @@ const DEFAULTS = {
 		max_layers: 2,
 	},
 	review: { cross: null },
+	reprove: { shadow: null },
 	guidance: { mode: "inline", stale_after: 20, root_stale_after: 5 },
 	architecture: { postgres_stats_env: null },
 	ratchets: [],
@@ -614,6 +615,39 @@ describe("parseOdinConfig guidance", () => {
 		expect(errorOf(json({ version: 1, guidence: {} }))).toBe(
 			'.odin/config.json: unknown key "guidence"; did you mean "guidance"?',
 		);
+	});
+});
+
+describe("parseOdinConfig reprove", () => {
+	const REPROVE_EXAMPLE = ' — example: {"shadow":"two-sided"}';
+	const withReprove = (reprove) => json({ version: 1, reprove });
+
+	it("reprove.shadow is off (null) when left out, and two-sided when given", () => {
+		expect(parseOdinConfig(json({ version: 1 })).reprove).toEqual({
+			shadow: null,
+		});
+		expect(parseOdinConfig(withReprove({})).reprove).toEqual({ shadow: null });
+		expect(
+			parseOdinConfig(withReprove({ shadow: "two-sided" })).reprove,
+		).toEqual({ shadow: "two-sided" });
+	});
+
+	it.each([
+		[withReprove([]), `reprove must be an object${REPROVE_EXAMPLE}`],
+		[
+			withReprove({ shadow: "on" }),
+			`reprove.shadow must be two-sided, got "on"${REPROVE_EXAMPLE}`,
+		],
+		[
+			withReprove({ shadow: true }),
+			`reprove.shadow must be two-sided, got true${REPROVE_EXAMPLE}`,
+		],
+		[
+			withReprove({ shadw: "two-sided" }),
+			`reprove: unknown key "shadw"; did you mean "shadow"?${REPROVE_EXAMPLE}`,
+		],
+	])("%s is an error, never silently off", (text, problem) => {
+		expect(errorOf(text)).toBe(`.odin/config.json: ${problem}`);
 	});
 });
 

@@ -177,6 +177,7 @@ describe("W3a S1: a Vitest spec importing a module the slice adds is red (import
 					verdict: "red",
 					broken: null,
 					reason: null,
+					source: "flag",
 					commit_exit: 0,
 					commit_log: expect.stringMatching(/\.commit\.log$/),
 					units: [

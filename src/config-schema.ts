@@ -28,6 +28,8 @@ import {
 	RATCHET_DIRECTIONS,
 	RATCHET_KEYS,
 	READ_ALLOW_KEYS,
+	REPROVE_KEYS,
+	REPROVE_SHADOWS,
 	REVIEW_KEYS,
 	RULE_RATCHET_KEYS,
 	RUNNER_NAMES,
@@ -116,6 +118,10 @@ const CROSS = closed(
 
 const REVIEW = closed("review", REVIEW_KEYS, { cross: CROSS });
 
+const REPROVE = closed("reprove", REPROVE_KEYS, {
+	shadow: schema.oneOfValues(REPROVE_SHADOWS),
+});
+
 const GUIDANCE = closed("guidance", GUIDANCE_KEYS, {
 	mode: schema.oneOfValues(GUIDANCE_MODES),
 	stale_after: integer(),
@@ -170,6 +176,7 @@ export const configSchema = (): JsonSchema => ({
 			secrets: orNull(SECRETS),
 			seam_fit: orNull(SEAM_FIT),
 			review: orNull(REVIEW),
+			reprove: orNull(REPROVE),
 			guidance: orNull(GUIDANCE),
 			architecture: orNull(ARCHITECTURE),
 			ratchets: orNull(schema.array(RATCHET_ENTRY)),
