@@ -1,7 +1,7 @@
 // reprove-red.ts — `odin reprove-red --commit <rev> [--base <rev>] [--test <path>::<name>]...
 // [--link <path>]... [--support <path>]... [--env <NAME>=<value>]... [--timeout <seconds>]
-// [--in <folder>] [--repeat <n>] [--expect red|green] [--language python|other] --
-// <executable> [args...]`:
+// [--in <folder>] [--repeat <n>] [--expect red|green] [--language python|other]
+// [--shadow two-sided] -- <executable> [args...]`:
 // reprove-red.mjs's re-proof in-process, as a judging command. The flags are the helper's
 // own (its parser reads them), so a `data.reprove` line of `odin preflight` runs unchanged.
 //
@@ -37,6 +37,8 @@
 // calls carrying `--expect green`; a broken run -> broken. `data.expect` echoes an
 // `--expect` given, and is absent without one. `data.support_overlaid` lists the
 // support files the call overlays with `--support` (odin#6), sorted, `[]` for none.
+// `--shadow two-sided` never changes the verdict: `data.shadow` (absent without it) holds
+// each run's two-sided judgement (reprove-shadow.mjs), and a re-run call carries the flag.
 // Intended differences from the helper's CLI, which exits 0 for every run it reports and
 // 2 only for a broken call: here a green or no-tests run is exit 1, and a broken run or
 // an unreadable report under a red run is exit 2. The caller's folder is the canonical
@@ -52,6 +54,7 @@ import {
 	ReproveUsageError,
 	runReproveRed,
 } from "../skills/_shared/reprove-red.mjs";
+import { shadowData } from "../skills/_shared/reprove-shadow.mjs";
 import { shellLine } from "../skills/_shared/shell-word.mjs";
 import {
 	type Command,
@@ -62,7 +65,7 @@ import {
 import { recordRun } from "./verdict-log.ts";
 
 const USAGE =
-	"odin reprove-red --commit <rev> [--base <rev>] [--test <path>::<name>]... [--link <path>]... [--support <path>]... [--env <NAME>=<value>]... [--timeout <seconds>] [--in <folder>] [--repeat <n>] [--expect red|green] [--language python|other] -- <executable> [args...]";
+	"odin reprove-red --commit <rev> [--base <rev>] [--test <path>::<name>]... [--link <path>]... [--support <path>]... [--env <NAME>=<value>]... [--timeout <seconds>] [--in <folder>] [--repeat <n>] [--expect red|green] [--language python|other] [--shadow two-sided] -- <executable> [args...]";
 
 /** What a named test's bucket says about the slice's red. */
 const BUCKETS = {
@@ -152,6 +155,7 @@ const rerunCall = (result: ReproveResult, id: string): string => {
 		// First, so they stay ahead of `--`.
 		...(isPin(result) ? ["--expect", "green"] : []),
 		...(repeat > 1 ? ["--repeat", String(repeat)] : []),
+		...(call.shadow === undefined ? [] : ["--shadow", call.shadow]),
 		"--commit",
 		result.commit,
 		...(call.base === undefined ? [] : ["--base", result.base]),
@@ -216,6 +220,8 @@ const dataOf = (result: ReproveResult) => ({
 	...repeatsOf(result),
 	// Only when `--expect` is given, so a call without it has the data it had before.
 	...(result.call.expect === undefined ? {} : { expect: result.call.expect }),
+	// Only under `--shadow two-sided`, so a call without it has the data it had before.
+	...shadowData(result),
 });
 
 /** The run's `diagnostic:` lines: the copy plan's, then the run's. */
@@ -284,6 +290,26 @@ const REPEAT = schema.object({
 	duration_ms: schema.integer(),
 });
 
+const SHADOW_VERDICT = schema.oneOfValues([
+	"red",
+	"broken",
+	"passes-on-base",
+	"unknown",
+]);
+const SHADOW = schema.object({
+	verdict: SHADOW_VERDICT,
+	broken: OR_NULL(schema.string()),
+	commit_exit: schema.oneOf(schema.integer(), schema.null()),
+	commit_log: OR_NULL(schema.string()),
+	units: schema.array(
+		schema.object({
+			unit: schema.string(),
+			today: SHADOW_VERDICT,
+			two_sided: SHADOW_VERDICT,
+		}),
+	),
+});
+
 const DATA_PROPERTIES = {
 	outcome: schema.oneOfValues(OUTCOMES),
 	commit: schema.string(),
@@ -301,9 +327,11 @@ const DATA_PROPERTIES = {
 	repeats: schema.array(REPEAT),
 	duration_ms: schema.integer(),
 	expect: schema.oneOfValues(["red", "green"]),
+	shadow: schema.array(SHADOW),
 };
-// `repeats` and `duration_ms` only under a `--repeat` above 1, `expect` only when given.
-const OPTIONAL = new Set(["repeats", "duration_ms", "expect"]);
+// `repeats` and `duration_ms` only under a `--repeat` above 1, `expect` and `shadow`
+// only when given.
+const OPTIONAL = new Set(["repeats", "duration_ms", "expect", "shadow"]);
 const DATA_SCHEMA = schema.object(
 	DATA_PROPERTIES,
 	Object.keys(DATA_PROPERTIES).filter((name) => !OPTIONAL.has(name)),

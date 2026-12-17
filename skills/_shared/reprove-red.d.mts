@@ -44,6 +44,22 @@ export type Repeat = {
 	readonly durationMs: number;
 };
 
+/** One unit's verdict under `--shadow two-sided`, today's or the two-sided one. */
+export type ShadowVerdict = "red" | "broken" | "passes-on-base" | "unknown";
+
+/** One run's `--shadow two-sided` judgement, beside today's (reprove-shadow.mjs). */
+export type Shadow = {
+	readonly verdict: ShadowVerdict;
+	readonly broken?: string;
+	readonly commitExit?: number;
+	readonly commitLog?: string;
+	readonly units: readonly {
+		readonly unit: string;
+		readonly today: ShadowVerdict;
+		readonly twoSided: ShadowVerdict;
+	}[];
+};
+
 /** A call as parsed: the options before `--` and the command after it. */
 export type ReproveCall = {
 	readonly commit: string;
@@ -63,6 +79,8 @@ export type ReproveCall = {
 	readonly expect?: "red" | "green";
 	/** `--language python|other`, absent when not given (the named or changed tests pick). */
 	readonly language?: "python" | "other";
+	/** `--shadow two-sided`, absent when not given. */
+	readonly shadow?: "two-sided";
 	readonly command: readonly string[];
 };
 
@@ -99,6 +117,8 @@ export type ReproveResult = {
 	readonly repeats?: readonly Repeat[];
 	/** Under `--repeat` above 1: the time every run took, in milliseconds. */
 	readonly durationMs?: number;
+	/** Under `--shadow two-sided` only: each run's two-sided shadow (reprove-shadow.mjs). */
+	readonly shadow?: readonly Shadow[];
 } & (
 	| Ran
 	| {
