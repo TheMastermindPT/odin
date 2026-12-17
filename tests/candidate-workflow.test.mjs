@@ -209,7 +209,7 @@ describe("lane rules", () => {
 			/\*\*Zero-blocker candidate round\.\*\* When a completed candidate review returns 0 blockers \(0 `blocker` rows from the reviewer pair and 0 `VIOLATION` entries from `slice-verifier`\), propose `deferred` or `residual` as the default disposition for each concern and suggestion; the developer still confirms every row \(never invent a decision\)\./,
 		);
 		expect(dispatch).toMatch(
-			/allow at most 1 follow-up pass: if no earlier round was spent, it counts toward the 2-round cap; if any earlier round \(intent or candidate\) was already spent, ask the developer explicitly for one more round before starting \(never start a third round unasked\)\./,
+			/allow at most 1 follow-up pass: if no earlier fix round was spent, it counts toward the 2-round cap; if one was already spent \(an intent review that needed fixes, or an earlier candidate round; a clean intent review spends none\), ask the developer explicitly for one more round before starting \(never start a third round unasked\)\./,
 		);
 		expect(dispatch).toMatch(
 			/For test-only follow-up edits, re-run `artifact-coverage-reviewer`; for production-code edits, re-run `artifact-code-reviewer` \(plus `artifact-coverage-reviewer` if coverage rows were also fixed\)\./,

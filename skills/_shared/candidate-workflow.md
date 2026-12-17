@@ -19,8 +19,13 @@ owns how each verdict is reported). `--repeat <n>` (1 to 5, placed before the
 line) runs it n times, each in a fresh scratch copy; a test red in some runs
 only is `flaky`, never proof either.
 When a slice adds or updates a shared test-support helper that its new tests import (reported as `not overlaid`), pass `--support <path>` (repeatable, changed test-support files only) to overlay that helper explicitly and record it in `data.support_overlaid`.
+With `--shadow two-sided` (or `reprove.shadow` in `.odin/config.json`,
+`odin-commands.md`), `odin reprove-red` also prints `shadow:` and `shadow-disagree:` lines, a
+second judgement that runs the tests on the slice commit too. They are
+information only: they never change the verdict and are never a blocker. Note a
+`shadow-disagree:` line in the slice's TDD evidence (validate: its TDD audit).
 
-Runner detection, `.odin/config.json` runner overrides, `odin doctor`, `odin stats`, `odin scan`, `odin status` (`--all`, `--brief`), and `odin decide` live in `${CLAUDE_PLUGIN_ROOT}/skills/_shared/odin-commands.md`.
+Runner detection, `.odin/config.json` runner overrides, `odin doctor`, `odin stats`, `odin scan`, `odin status` (`--all`, `--brief`), `odin decide`, worked-out arguments, `--get` and `NEXT:` live in `${CLAUDE_PLUGIN_ROOT}/skills/_shared/odin-commands.md`.
 
 Wayfinder effort maps (`odin map`, `odin board`, `odin import-map`) and Living Guidance (`/odin:annotate`, `inline` and `shadow` modes) live in `${CLAUDE_PLUGIN_ROOT}/skills/_shared/maps-and-guidance.md`.
 
@@ -142,6 +147,8 @@ Run the deterministic checks (tests, types, lint, and CodeScene where available)
 before dispatching any candidate-mode review agent. These are the repository's
 normal checks, not its deepest pre-push gate; that one runs once, on the final
 candidate.
+CodeScene among them is advisory (**Available Quality Checks**): a score below
+its target never stops review on its own.
 
 Slice preflight invocations (`odin preflight`, `data.earlier_proofs`, flat briefs, and `fix<N>` rounds) live in `${CLAUDE_PLUGIN_ROOT}/skills/_shared/review-and-integration.md`.
 Findings (exit 1, `changes-required`) are fixed before any reviewer runs (no fix

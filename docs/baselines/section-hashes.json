@@ -3,14 +3,14 @@
 		"(preamble)": "5340ef35c5dff55f5b38b566abc71795fc34f9232999e4d195658390dc01a9bb",
 		"Feature Folder And Flat Brief Layout": "3635b738327d54190695e14e658f70476d9e4c15635f32e354c0ba2ad9141a26",
 		"Contract Identity And Approvals": "d627a2b79330c09e37c76ebb03de29b2d544eebcb43666b483c7939925256a4d",
-		"Slice Candidate Acceptance": "1d1584b5f38a2336f45945c580f1af44ef1262f0279aab61e48afa3ca534e382"
+		"Slice Candidate Acceptance": "f48bf476aa932271267bc8a34f5e701bccde14f222fa09889290a6804bf7cc7e"
 	},
 	"skills/_shared/candidate-workflow.md": {
 		"(preamble)": "9a38d4c47b8d1759e8ce221d41d01945e9ab4d98c643de215fce7c42ff22cfc0",
-		"The odin Command": "d70b56f6e0952d779e55177bff79c494baced335fb4274679156a6c788f822cf",
+		"The odin Command": "6d33c3d98d94e19399bdeb0a8b781003caf554811196539d55eb1f2fd007316e",
 		"Intent And Brief": "bf3e5d28693dfb65fd4b1550a48561a33a9fa82e7473a5099c1b91e57796ada8",
 		"Workspace And Authority": "541c54e32d7f750f72a9e933255d3b5cd1c6996e32d765c8b3db13f5ac963471",
-		"Lanes": "358354e3426165d1a49ba9ccbe17c8446e6a58f238c66344a8c811c1242e76bc",
+		"Lanes": "03ffb0d3f3eeabdb8769173ee12c29a7f4cd8feb701f184694d2fa200271470e",
 		"Candidate Identity": "115d239cd56f6d1bc8507714626f53a9faf24158d03fa214aec74e167761a622",
 		"Slice Loop": "bec71217ce6eb3a0ef876d50d0c5c204a9618e5bf764812ccdd07d914042ed80",
 		"Integration": "11da6c79b1df878bc2156e5694be319545c798bf65d0fddf3d640909c06b6b49",
@@ -24,15 +24,16 @@
 	},
 	"skills/_shared/odin-commands.md": {
 		"(preamble)": "94cd32033d8abe74db28c4bf5df93effe159152fdd84037dca9bba69a30aa61d",
-		"Runner Detection And Config": "1b7552f18581223b66cc3318a91e3e2c5e3d1f4da190e822dcbdbe5b74bc008a",
+		"Runner Detection And Config": "a6871c8942b8381b3d505437019ec5d8f86ba6d03cf5760feb1a1c2a1eabb919",
 		"Diagnostics, Status, And Decisions": "429ffef2a125cfb80f787b0624f68d9acd8634967477edcafab6cf0136abc7a5",
 		"odin Problems": "bfe2ee045c8041e6e27bd091400c8c730b5a9e78faa5f6748b689952383ae67a",
-		"Slice Acceptance": "c9d70d34235a51f3a463f02a48b6a663206c93a4d5c61d6296dcdd4a74ec9bea"
+		"Slice Acceptance": "c9d70d34235a51f3a463f02a48b6a663206c93a4d5c61d6296dcdd4a74ec9bea",
+		"Worked-Out Arguments, --get And NEXT": "89bdac4de9de592f3e07c66610dc8208f5bbeb77e2c3729683c82b7eac0df66d"
 	},
 	"skills/_shared/review-and-integration.md": {
 		"(preamble)": "874ef73e84c6692ab5dfdbc5f126930915159956961d0e7a368b301f5b142974",
-		"Slice Preflight": "fbf4162edce2203a70dc85b65e518e9ea0f09029a953e74980d69901e59f5316",
-		"Candidate Identity": "56de2445eeb6bc34b9cefd00020c7c10559ffed1b340a64143c5076aa552eb37",
+		"Slice Preflight": "eded49374665bbc886a8d6d71817795e877e1250cab85e7b07018c308e7245ea",
+		"Candidate Identity": "6d69ea2f282a58ccf546202ab286afcce68f01a8b503bebb3f672d3781f63efa",
 		"Integration": "69ca30871759c046eb6c2a1d509e2d45aaca49d041d72365f9265dafda02c3ba"
 	},
 	"skills/architectural-review/references/core-prompts.md": {

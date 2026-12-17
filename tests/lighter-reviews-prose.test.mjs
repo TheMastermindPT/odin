@@ -29,7 +29,7 @@ describe("round 2 and later give the code reviewer a fix packet", () => {
 			"artifact-coverage-reviewer, and slice-verifier when it runs, still get the full packet.",
 		);
 		expect(text).toContain(
-			"When it answers `full`, or is broken (exit 2), every reviewer gets the full packet.",
+			"When `data.packet` is `full`, or the call is broken (exit 2), every reviewer gets the full packet.",
 		);
 		expect(text).toContain("`fix-packet-<mode>-<round>.json`");
 		expect(text).toContain(
@@ -50,7 +50,7 @@ describe("cross-model review runs once per feature at deep-review", () => {
 	it("implement runs no per-slice cross review unless the developer asks", () => {
 		const text = read("skills/implement/SKILL.md");
 		expect(text).toContain(
-			"Cross-model review runs once per feature, at deep-review, not per slice. Only when the developer explicitly asks for a second model on this slice",
+			"With `review.cross` on, cross-model review runs once per feature, at deep-review, not per slice. Only when the developer explicitly asks for a second model on this slice",
 		);
 		expect(text).not.toContain(
 			"When `.odin/config.json` sets `review.cross` (or the developer asks for a second model), also offer",
