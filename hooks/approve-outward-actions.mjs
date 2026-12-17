@@ -1564,20 +1564,36 @@ const PS_ARGUMENT_LIST =
 const RUNTIME_CONFIG = "git configuration is supplied at run time";
 
 // The `-c` settings that run unasked: each only changes how output looks, the
-// author's name and email, or turns off a feature, and none names a program, a
+// author's name and email, or a local behaviour, and none names a program, a
 // path, a URL or a hook git would run or load. Inline aliases (`alias.*`) are not
 // asked for here: the hook expands them and judges what they run.
 const SAFE_GIT_SETTINGS = new Set([
 	"user.name",
 	"user.email",
 	"core.quotepath",
+	"core.autocrlf",
+	"core.longpaths",
+	"core.abbrev",
 	"init.defaultbranch",
 	"commit.gpgsign",
+	"diff.noprefix",
+	"merge.conflictstyle",
+	"rebase.autostash",
 ]);
 const SAFE_GIT_SECTIONS = ["color.", "advice.", "alias."];
-const isSafeGitSetting = (key) =>
-	SAFE_GIT_SETTINGS.has(key) ||
-	SAFE_GIT_SECTIONS.some((section) => key.startsWith(section));
+// Settings that name a program: safe only with a value that runs nothing new.
+const SAFE_PAGERS = new Set(["", "cat", "less", "more", "false"]);
+const SAFE_EDITORS = new Set(["true", ":"]);
+const isPagerKey = (key) => key === "core.pager" || key.startsWith("pager.");
+function isSafeGitSetting(key, value) {
+	const plain = value.trim().toLowerCase();
+	if (isPagerKey(key)) return SAFE_PAGERS.has(plain);
+	if (key === "core.editor") return SAFE_EDITORS.has(plain);
+	return (
+		SAFE_GIT_SETTINGS.has(key) ||
+		SAFE_GIT_SECTIONS.some((section) => key.startsWith(section))
+	);
+}
 
 /** A `-c` setting's `[lower-case key, value]`. */
 function configSetting(word) {
@@ -1589,12 +1605,12 @@ function configSetting(word) {
 function readGitConfigOption(valueWord) {
 	if (valueWord === undefined) return 1;
 	if (isComputed(valueWord)) return broken("git -c setting is computed");
-	const [key] = configSetting(valueWord);
+	const [key, value] = configSetting(valueWord);
 	if (key === "include.path" || key.startsWith("includeif."))
 		return broken(RUNTIME_CONFIG);
 	// Noted, not returned: the walk goes on, so a push, the approval marker or
 	// the commit gate still gives its own, more telling reason first.
-	if (!isSafeGitSetting(key)) decision.unsafeSetting ??= key;
+	if (!isSafeGitSetting(key, value)) decision.unsafeSetting ??= `-c ${key}`;
 	return 2;
 }
 
@@ -1612,6 +1628,9 @@ function gitOptionWidth(words, j) {
 	const pathValue = joined && GIT_PATH_OPTIONS.has(name);
 	if (isComputed(word) && !pathValue) return broken("a git option is computed");
 	if (name === "-c") return readGitConfigOption(words[j + 1]);
+	// `--exec-path=<dir>` runs git's commands from that folder.
+	if (name === "--exec-path" && joined)
+		decision.unsafeSetting ??= "--exec-path";
 	return GIT_PATH_OPTIONS.has(name) && !joined ? 2 : 1;
 }
 
@@ -1700,13 +1719,22 @@ function expandGitAlias(sub, args, mode, { aliases, seen = new Set() }) {
 	const problem = aliasChainProblem(sub, seen) ?? aliasBudgetProblem();
 	if (problem) return problem;
 	const alias = aliases.get(sub);
-	if (alias.startsWith("!")) return analyzeCommand(alias.slice(1), "bash");
+	if (alias.startsWith("!")) return shellAliasReason(sub, alias);
 	const expanded = tokenize(alias, "bash")[0]?.words ?? [];
 	const { words, from } = args;
 	return gitInvocationReason([...expanded, ...words.slice(from)], 0, mode, {
 		aliases,
 		seen: new Set([...seen, sub]),
 	});
+}
+
+/** A `!` alias runs a shell command with the words after it as its arguments,
+    which the hook cannot pair with it: its own outward action is named, and any
+    other asks as a git setting. */
+function shellAliasReason(sub, alias) {
+	const reason = analyzeCommand(alias.slice(1), "bash");
+	if (isOutward(reason)) return reason;
+	return `git setting: inline alias ${sub} runs a shell command`;
 }
 
 /** Each expansion copies the rest of its segment, so one decision may expand
@@ -2937,6 +2965,32 @@ const isArgumentListAt = (words, from, mode) =>
 	words[from + 1] !== undefined &&
 	PS_ARGUMENT_LIST.test(words[from].value);
 
+// Cloud and system CLIs that print a saved token or password: each test reads
+// the words after the command word (lower-cased values).
+const hasWord = (args, ...names) => args.some((v) => names.includes(v));
+const CREDENTIAL_PRINTERS = {
+	aws: (args) => args[0] === "configure" && args[1] === "export-credentials",
+	gcloud: (args) => hasWord(args, "print-access-token", "print-identity-token"),
+	az: (args) => args[0] === "account" && args[1] === "get-access-token",
+	kubectl: (args) =>
+		args[0] === "config" && args[1] === "view" && hasWord(args, "--raw"),
+	security: (args) =>
+		/^find-(generic|internet)-password$/.test(args[0] ?? "") &&
+		hasWord(args, "-w", "-g"),
+	glab: (args) =>
+		args[0] === "auth" &&
+		args[1] === "status" &&
+		args.some((v) => SHOW_TOKEN.test(v)),
+};
+const isDockerHelper = (name) => name.startsWith("docker-credential-");
+
+/** A secret-read reason when the command `name` at `i` prints a credential. */
+function credentialPrinterReason(name, words, i) {
+	const args = words.slice(i + 1).map((w) => w.value.toLowerCase());
+	const prints = isDockerHelper(name) || CREDENTIAL_PRINTERS[name](args);
+	return prints ? secretRead(`${name} prints a saved credential`) : null;
+}
+
 /** The check for a git, gh, odin, runner or alias-defining word, or undefined. */
 function commandCheck(name, mode) {
 	if (name === "git")
@@ -2950,6 +3004,8 @@ function commandCheck(name, mode) {
 		return (words, i) => aliasDefinitionReason(words, i + 1, mode);
 	if (mode === "ps" && name === "get-storedcredential")
 		return () => secretRead("Get-StoredCredential reads a saved credential");
+	if (Object.hasOwn(CREDENTIAL_PRINTERS, name) || isDockerHelper(name))
+		return (words, i) => credentialPrinterReason(name, words, i);
 	return undefined;
 }
 
@@ -3386,10 +3442,11 @@ function gitWriteReason(verdict) {
 	return `write into .git: ${verdict.path} is inside a git folder`;
 }
 
-// Env-supplied git configuration (it can define aliases or includes); other
-// GIT_CONFIG_* such as GIT_CONFIG_NOSYSTEM do not count.
+// Env-supplied git configuration (it can define aliases or includes) and
+// GIT_EXEC_PATH (where git finds its commands); other GIT_CONFIG_* such as
+// GIT_CONFIG_NOSYSTEM do not count.
 const CONFIG_VARIABLE =
-	"GIT_CONFIG_(COUNT|KEY_\\d+|VALUE_\\d+|PARAMETERS|GLOBAL|SYSTEM)";
+	"(GIT_CONFIG_(COUNT|KEY_\\d+|VALUE_\\d+|PARAMETERS|GLOBAL|SYSTEM)|GIT_EXEC_PATH)";
 const CONFIG_ASSIGNMENT = new RegExp(`^${CONFIG_VARIABLE}=`);
 const CONFIG_ENV_VARIABLE = new RegExp(`^env:${CONFIG_VARIABLE}$`, "i");
 const CONFIG_NAME = new RegExp(`^${CONFIG_VARIABLE}$`, "i");
@@ -3487,7 +3544,7 @@ function decide(input) {
 const settingReason = (key) =>
 	key === undefined
 		? null
-		: `git setting: -c ${key} is outside the safe settings, and a git setting can make git run a command or load a file`;
+		: `git setting: ${key} is outside the safe settings, and a git setting can make git run a command or load a file`;
 
 /** State shared by every analysis of one hook decision, including literal
     wrapper strings analysed in nested calls (D5 rev. 3). */
