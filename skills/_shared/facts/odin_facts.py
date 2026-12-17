@@ -1,10 +1,13 @@
 # odin_facts.py: the Python facts adapter's one interpreter call (facts/python.mjs).
-# Run as `<project python> -I -B odin_facts.py`: it reads
+# Run as `<project python> -I -S -B odin_facts.py` (-S: no `site`, so no `.pth` file or
+# `sitecustomize` of the venv runs): it reads
 #   {"sources": [{"key": "...", "text": "..."}]}
 # as UTF-8 JSON on stdin and prints one JSON line on stdout:
 #   {"status": "ok", "python": "3.12.1", "files": {key: facts}}
 # Each facts entry is {"status": "ok", "defs": [...], "classes": [...], "module_marks": [...]}
-# or {"status": "broken", "why": "SyntaxError line 7 (Python 3.12)"}.
+# or {"status": "broken", "why": "SyntaxError line 7 (Python 3.12)"}: a file the parser
+# cannot read (a syntax error, a null byte, a nesting too deep: MemoryError or
+# RecursionError) is broken alone. A leading UTF-8 BOM is dropped.
 # It only parses text with `ast`: it never imports, runs or reads project code.
 
 import ast
@@ -115,20 +118,25 @@ def version():
     return "%d.%d" % sys.version_info[:2]
 
 
-def facts_of(text):
-    try:
-        tree = ast.parse(text)
-    except SyntaxError as error:
-        return {
-            "status": "broken",
-            "why": "SyntaxError line %s (Python %s)" % (error.lineno, version()),
-        }
-    except ValueError as error:
-        return {"status": "broken", "why": "%s (Python %s)" % (error, version())}
+def read_facts(text):
+    tree = ast.parse(text[1:] if text.startswith("\ufeff") else text)
     out = {"status": "ok", "defs": [], "classes": []}
     collect(tree.body, [], mark_aliases(tree), out)
     out["module_marks"] = pytestmark_kinds(tree.body)
     return out
+
+
+def broken(why):
+    return {"status": "broken", "why": "%s (Python %s)" % (why, version())}
+
+
+def facts_of(text):
+    try:
+        return read_facts(text)
+    except SyntaxError as error:
+        return broken("SyntaxError line %s" % error.lineno)
+    except (ValueError, MemoryError, RecursionError) as error:
+        return broken("%s: %s" % (type(error).__name__, error))
 
 
 def main():
