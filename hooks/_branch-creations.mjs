@@ -83,8 +83,12 @@ const notePath = (toolUseId) =>
 		? join(NOTES_DIR, `${toolUseId}.json`)
 		: null;
 
-/** Saves `{ <dir>: <branch names> | null }` for the tool call; false when the
-    id is unusable or the note cannot be written. */
+// A note's value for a directory where odin is not used: no creation there asked,
+// so the recorder marks nothing there.
+export const OUTSIDE_ODIN = "outside-odin";
+
+/** Saves `{ <dir>: <branch names> | null | OUTSIDE_ODIN }` for the tool call;
+    false when the id is unusable or the note cannot be written. */
 export function writeBeforeNote(toolUseId, branchesByDir) {
 	const path = notePath(toolUseId);
 	if (path === null) return false;

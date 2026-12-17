@@ -56,7 +56,11 @@ import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createdNameWord, writeBeforeNote } from "./_branch-creations.mjs";
+import {
+	createdNameWord,
+	OUTSIDE_ODIN,
+	writeBeforeNote,
+} from "./_branch-creations.mjs";
 import {
 	approval,
 	branchNames,
@@ -78,6 +82,7 @@ import {
 	repositoryTop,
 } from "./_git-folder.mjs";
 import { withLiteralVariables } from "./_literal-variables.mjs";
+import { odinPresence } from "./_odin-presence.mjs";
 import { netFileTargetsIn } from "./_ps-paths.mjs";
 import {
 	argumentTargets,
@@ -1392,6 +1397,11 @@ function gitSubcommandReason(sub, words, from) {
 	const [kind, acts] = GIT_OUTWARD[sub];
 	const answer = acts(words, from);
 	if (!answer) return null;
+	// A branch creation asks only where odin is used, once its place is known.
+	if (answer === true && kind === BRANCH) {
+		decision.creations++;
+		return null;
+	}
 	return outward(typeof answer === "string" ? answer : kind);
 }
 
@@ -3385,6 +3395,7 @@ function decide(input) {
 	const command = input.tool_input?.command;
 	return (
 		shellCommandReason(command, mode, input.cwd) ??
+		creationGateReason(command, mode, input.cwd) ??
 		commitGateReason(command, mode, input.cwd)
 	);
 }
@@ -3393,6 +3404,7 @@ function decide(input) {
     wrapper strings analysed in nested calls (D5 rev. 3). */
 const newDecision = () => ({
 	commits: 0,
+	creations: 0,
 	aliasExpansions: 0,
 	gitWords: 0,
 	configSet: false,
@@ -3411,6 +3423,7 @@ function shellCommandReason(command, mode, cwd) {
 	if (command.length > MAX_COMMAND_LENGTH)
 		return broken(`command longer than ${MAX_COMMAND_LENGTH} characters`);
 	decision = newDecision();
+	if (SKILL_CONTEXT_CALL.test(command)) return null;
 	if (typeof cwd === "string") decision.place = { dir: cwd };
 	return (
 		analyzeCommand(resolvedCommand(command, mode), mode) ??
@@ -3419,6 +3432,12 @@ function shellCommandReason(command, mode, cwd) {
 		gitWriteReason(gitWriteVerdict(decision.gitWrites, cwd))
 	);
 }
+
+// The metadata call in the skills' SKILL.md, exactly as written there: Claude Code
+// may run it with `${CLAUDE_PLUGIN_ROOT}` unexpanded, which the general rule cannot
+// place. Its arguments are plain words, so nothing else can run.
+const SKILL_CONTEXT_CALL =
+	/^node "\$\{CLAUDE_PLUGIN_ROOT\}\/skills\/_shared\/skill-context\.mjs"( [\w./-]+)+$/;
 
 /** A Bash command with its literally known variables read as their values
     (_literal-variables.mjs); the command itself when it cannot be tokenized, so
@@ -3485,18 +3504,85 @@ function commitGateReason(command, mode, cwd) {
 	if (decision.commits === 0) return null;
 	// The commit's directory starts at the event's cwd; without one it is unknown.
 	if (typeof cwd !== "string") return broken("the event has no cwd");
+	const walk = walkInvocations(
+		command,
+		mode,
+		cwd,
+		(git) => git.sub === "commit",
+	);
+	if (walk.problem) return broken(walk.problem);
+	const { found, makesRepository } = walk;
+	return (
+		placementReason(found, makesRepository) ??
+		approvedDirsReason(found, makesRepository)
+	);
+}
+
+/** `{ found, makesRepository }`: the git invocations `wanted` picks, each with
+    the places it may run in, and whether the command may make a repository; or
+    `{ problem }` when a directory change the walk cannot follow comes first. */
+function walkInvocations(command, mode, cwd, wanted) {
 	const segments = tokenize(command, mode);
-	const stateProblem = shellStateProblem(segments, mode);
-	if (stateProblem) return broken(stateProblem);
-	const commits = [];
+	const problem = shellStateProblem(segments, mode);
+	if (problem) return { problem };
+	const found = [];
 	let makesRepository = false;
 	forEachGitInvocation(segments, mode, cwd, (git) => {
-		if (git.sub === "commit") commits.push(git);
+		if (wanted(git)) found.push(git);
 		if (REPOSITORY_MAKERS.has(git.sub)) makesRepository = true;
 	});
-	return (
-		placementReason(commits) ?? approvedDirsReason(commits, makesRepository)
+	return { found, makesRepository };
+}
+
+const BRANCH_ASK = outward(BRANCH);
+
+/** A branch creation asks where odin is used, or where its place or odin's
+    presence is unknown; elsewhere it runs without asking. A creation the
+    analysis met but the walk cannot place asks. */
+function creationGateReason(command, mode, cwd) {
+	if (decision.creations === 0) return null;
+	if (typeof cwd !== "string") return BRANCH_ASK;
+	const walk = walkInvocations(command, mode, cwd, createsBranch);
+	if (walk.problem || walk.found.length < decision.creations) return BRANCH_ASK;
+	for (const creation of walk.found) {
+		const reason = creationPlaceReason(creation, walk.makesRepository);
+		if (reason) return reason;
+	}
+	return null;
+}
+
+/** Does the git invocation create a branch, as the analysis counts one? */
+function createsBranch({ sub, args }) {
+	if (args.aliased || !Object.hasOwn(GIT_OUTWARD, sub)) return false;
+	const [kind, acts] = GIT_OUTWARD[sub];
+	return kind === BRANCH && acts(args.words, args.from) === true;
+}
+
+function creationPlaceReason({ place, alternates }, makesRepository) {
+	const places = [place, ...alternates];
+	if (places.some((one) => one.problem)) return BRANCH_ASK;
+	const gate = odinGate(
+		places.map((one) => one.dir),
+		makesRepository,
 	);
+	return gate.reason ?? (gate.gated ? BRANCH_ASK : null);
+}
+
+/** `{ gated }`: does any of `dirs` lie in a repository that uses odin? Or
+    `{ reason }`, a broken ask, when that cannot be told. A command that may
+    make a repository (`git init`, `git clone`) is always gated: the repository
+    it reaches may not exist yet, nor its `.odin/`. */
+function odinGate(dirs, makesRepository) {
+	if (makesRepository) return { gated: true };
+	for (const dir of dirs) {
+		const odin = odinPresence(dir);
+		if (odin.problem)
+			return {
+				reason: broken(`cannot tell whether odin is used: ${odin.problem}`),
+			};
+		if (odin.present) return { gated: true };
+	}
+	return { gated: false };
 }
 
 // Subcommands that may make a repository where there was none.
@@ -3504,18 +3590,31 @@ const REPOSITORY_MAKERS = new Set(["init", "clone"]);
 
 /** A commit the hook cannot place, in any place it may run, or whose HEAD may
     move first, asks. */
-function placementReason(commits) {
+function placementReason(commits, makesRepository) {
 	if (commits.length < decision.commits)
 		return commitGate("a commit runs inside a string the hook cannot place");
-	for (const { place, alternates, headMoved } of commits) {
-		const unknown = [place, ...alternates].find((one) => one.problem);
-		if (unknown) return broken(unknown.problem);
-		if (headMoved)
-			return commitGate(
-				"git switch, checkout, symbolic-ref or bisect runs before the commit",
-			);
+	for (const commit of commits) {
+		const reason = commitPlaceReason(commit, makesRepository);
+		if (reason) return reason;
 	}
 	return null;
+}
+
+/** A commit in an unknown place asks broken; one after a HEAD move asks where
+    odin is used. */
+function commitPlaceReason({ place, alternates, headMoved }, makesRepository) {
+	const places = [place, ...alternates];
+	const unknown = places.find((one) => one.problem);
+	if (unknown) return broken(unknown.problem);
+	if (!headMoved) return null;
+	const gate = odinGate(
+		places.map((one) => one.dir),
+		makesRepository,
+	);
+	if (!gate.gated) return gate.reason ?? null;
+	return commitGate(
+		"git switch, checkout, symbolic-ref or bisect runs before the commit",
+	);
 }
 
 /** Each directory a commit may run in is read once, and only a few: every
@@ -3536,7 +3635,7 @@ function approvedDirsReason(commits, makesRepository) {
 	const skipped = (dir) =>
 		fallbacks.has(dir) && !makesRepository && isOutsideRepository(dir);
 	for (const dir of [...dirs, ...fallbacks]) {
-		const reason = skipped(dir) ? null : branchGateReason(dir);
+		const reason = skipped(dir) ? null : branchGateReason(dir, makesRepository);
 		if (reason) return reason;
 	}
 	return null;
@@ -3857,8 +3956,11 @@ function gitArguments(words, i, mode) {
 }
 
 /** The commit gate for a commit running in `dir`: a branch is approved only by
-    its marker, the default branch included (W4 fix 1 A). */
-function branchGateReason(dir) {
+    its marker, the default branch included (W4 fix 1 A). A repository that does
+    not use odin is not gated. */
+function branchGateReason(dir, makesRepository) {
+	const gate = odinGate([dir], makesRepository);
+	if (!gate.gated) return gate.reason ?? null;
 	const head = headState(dir);
 	// Fail closed (D13): an unreadable branch is never an approved one.
 	if (head.problem)
@@ -3888,8 +3990,15 @@ function noteBranchesBefore(input) {
 	if (dirs.size === 0 || dirs.size > MAX_COMMIT_DIRS) return;
 	limitGitTime(NOTE_BUDGET_MS);
 	const note = {};
-	for (const dir of dirs) note[dir] = branchNames(dir).names ?? null;
+	for (const dir of dirs) note[dir] = branchesBefore(dir);
 	writeBeforeNote(input.tool_use_id, note);
+}
+
+/** The branch names in `dir` before the command, or OUTSIDE_ODIN where the
+    creation did not ask, so the recorder marks nothing there. */
+function branchesBefore(dir) {
+	if (odinPresence(dir).present === false) return OUTSIDE_ODIN;
+	return branchNames(dir).names ?? null;
 }
 
 /** `{ command, mode, cwd }` of a Bash/PowerShell event worth a note, or null. */

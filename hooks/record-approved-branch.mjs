@@ -3,10 +3,16 @@
 // every branch it created by a literal name is marked approved with
 // `branch.<name>.odinApproved = true`. The outward-action hook asked before each
 // such creation, so a recorded branch is one the developer approved creating.
+// Where odin is not used the hook did not ask, and its note says so: nothing is
+// marked there.
 // The commit gate in approve-outward-actions.mjs reads the marker.
 
 import { readFileSync } from "node:fs";
-import { createdNameWord, takeBeforeNote } from "./_branch-creations.mjs";
+import {
+	createdNameWord,
+	OUTSIDE_ODIN,
+	takeBeforeNote,
+} from "./_branch-creations.mjs";
 import {
 	branchExists,
 	gitTimeLeft,
@@ -26,11 +32,15 @@ const SHELL_MODES = { Bash: "bash", PowerShell: "ps" };
     it was not in the PreToolUse note and exists now (D14 S2 rev. 1). A note
     when it cannot tell, null otherwise. */
 function recordCreation(name, place, before) {
+	if (isOutsideOdin(place, before)) return null;
 	const why = cannotRecord(place, before);
 	if (why) return `${name}: ${why}`;
 	if (before[place.dir].includes(name)) return null;
 	return markIfCreated(name, place.dir);
 }
+
+/** Did the before-note find odin unused where the creation ran (no ask)? */
+const isOutsideOdin = (place, before) => before?.[place.dir] === OUTSIDE_ODIN;
 
 /** Why nothing can be recorded at `place`, or null. */
 function cannotRecord(place, before) {
