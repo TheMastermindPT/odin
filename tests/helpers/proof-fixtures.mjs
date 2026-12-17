@@ -37,16 +37,16 @@ status: in-progress
   - Example: 1 + 1 + 1 -> 3.
 `;
 
-// `side.json`: `{ code, report, sleep?, counter?, breakFrom? }`. With `counter` (a file
-// outside the copy) it counts its runs there and, from run `breakFrom` on, writes no
-// report and exits 1.
-const SIDE = `import { existsSync, readFileSync, writeFileSync } from "node:fs";
+// `side.json`: `{ code, report, sleep?, counter?, breakFrom?, breakOn? }`. With
+// `counter` (a file outside the copy) it counts its runs there and, on the runs
+// `breakOn` lists (else from run `breakFrom` on), writes no report and exits 1.
+export const SIDE = `import { existsSync, readFileSync, writeFileSync } from "node:fs";
 const spec = JSON.parse(readFileSync("side.json", "utf-8"));
 let broken = false;
 if (spec.counter) {
 	const count = (existsSync(spec.counter) ? Number(readFileSync(spec.counter, "utf-8")) : 0) + 1;
 	writeFileSync(spec.counter, String(count));
-	broken = count >= spec.breakFrom;
+	broken = spec.breakOn ? spec.breakOn.includes(count) : count >= spec.breakFrom;
 }
 if (spec.sleep) await new Promise((done) => setTimeout(done, spec.sleep * 1000));
 const report = process.argv.slice(2).find((arg) => arg.startsWith("--junitxml="))?.slice(11);

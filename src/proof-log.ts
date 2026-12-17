@@ -9,8 +9,9 @@
 // feature, slice, base, commit, outcome, tests, preflight }`. `odin` is
 // .claude-plugin/plugin.json's version, or "unknown". The slice is known before the run
 // (`ProofPlace`): a slice file given or worked out, or for a reprove-red call with
-// `--commit`, the one slice whose `build_branch` head or acceptance commit is that commit
-// (sliceOfCommit; none or several is null, never a guess). `feature` is the folder above
+// `--commit`, the one slice whose acceptance record names that commit, or with no
+// acceptance record whose `build_branch` head it is (sliceOfCommit; none or several is
+// null, never a guess). `feature` is the folder above
 // `slices/`. Each named test's behaviour is the one contract ID that titles it
 // (isTitledBy, whole ID token), else `unmapped`; its bucket comes from the result's data
 // (null for a broken run) and `two_sided` from `data.shadow` (null without one), the
@@ -21,7 +22,7 @@
 // (read through its own handle) is not one, so a torn line never swallows the next.
 // appendProof returns null, or the diagnostic of a failed append; it never throws.
 //
-// Importable: appendProof, sliceIdOf, ProofPlace.
+// Importable: appendProof, appendShardLine, sliceIdOf, ProofPlace.
 
 import {
 	closeSync,
@@ -151,10 +152,16 @@ const odinVersion = (path: string): string => {
 	}
 };
 
-const sliceMatches = ({ git, sha }: CommitAt, slice: SliceView): boolean =>
-	slice.acceptance?.commit === sha ||
-	(slice.build_branch !== undefined &&
-		git.commit(`refs/heads/${slice.build_branch}`) === sha);
+/** True when the slice is the commit's: its acceptance record names the commit, or, with
+    no acceptance record (none, or only awaiting one), its build branch head is it. A
+    slice accepted earlier never matches the head of a build branch a later slice
+    stacks on. */
+const sliceMatches = ({ git, sha }: CommitAt, slice: SliceView): boolean => {
+	const { acceptance, build_branch: branch } = slice;
+	if (acceptance !== undefined && acceptance.state !== "awaiting")
+		return acceptance.commit === sha;
+	return branch !== undefined && git.commit(`refs/heads/${branch}`) === sha;
+};
 
 /** The one slice whose `build_branch` head or acceptance commit is the commit, as
     status reads it; null for none, several, or a status that cannot be read. */
@@ -330,8 +337,8 @@ const recordOf = (input: AppendInput, git: Git, where: Where) => {
 	};
 };
 
-/** The handle of `where`'s shard opened to read, or null when it does not exist. */
-const openToRead = ({ shard }: Where): number | null => {
+/** The handle of `shard` opened to read, or null when it does not exist. */
+const openToRead = (shard: string): number | null => {
 	try {
 		return openSync(shard, "r");
 	} catch (error) {
@@ -340,9 +347,9 @@ const openToRead = ({ shard }: Where): number | null => {
 	}
 };
 
-/** True when the shard exists, is not empty and its last byte is not `\n`. */
-const endsTorn = (where: Where): boolean => {
-	const fd = openToRead(where);
+/** True when `shard` exists, is not empty and its last byte is not `\n`. */
+const endsTorn = (shard: string): boolean => {
+	const fd = openToRead(shard);
 	if (fd === null) return false;
 	try {
 		const { size } = fstatSync(fd);
@@ -355,12 +362,12 @@ const endsTorn = (where: Where): boolean => {
 	}
 };
 
-/** Appends `record` as one line to the shard, in one write. */
-const appendLine = (where: Where, record: object): void => {
-	mkdirSync(dirname(where.shard), { recursive: true });
-	const lead = endsTorn(where) ? "\n" : "";
+/** Appends `record` as one line to `shard` in one append-mode write (see the header). */
+export const appendShardLine = (shard: string, record: object): void => {
+	mkdirSync(dirname(shard), { recursive: true });
+	const lead = endsTorn(shard) ? "\n" : "";
 	const bytes = Buffer.from(`${lead}${JSON.stringify(record)}\n`, "utf-8");
-	const fd = openSync(where.shard, "a");
+	const fd = openSync(shard, "a");
 	try {
 		const written = writeSync(fd, bytes);
 		if (written !== bytes.length)
@@ -377,7 +384,7 @@ export const appendProof = (input: AppendInput): string | null => {
 	if ("why" in where)
 		return `proof not recorded: cannot write <git-common-dir>/odin/proof (${where.why})`;
 	try {
-		appendLine(where, recordOf(input, git, where));
+		appendShardLine(where.shard, recordOf(input, git, where));
 		return null;
 	} catch (error) {
 		return `proof not recorded: cannot write ${where.shard} (${messageOf(error)})`;

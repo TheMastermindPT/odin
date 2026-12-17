@@ -3,7 +3,9 @@
 // `<git-common-dir>/odin/proof/<cycleShardId>.jsonl`, naming its slice and each named
 // test's exact behaviour (B1). A broken run keeps its slice and tests; a usage error
 // writes nothing; a failed append never changes a verdict (B2). Concurrent appends stay
-// whole lines (B10).
+// whole lines (B10). A commit's slice is the one its acceptance record names, or the
+// one whose build branch head it is with no acceptance record (stacked slices), and each
+// test keeps its own two-sided word.
 
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -12,6 +14,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import { appendProof } from "../src/proof-log.ts";
 import {
+	clean as cleanEarlier,
+	feature,
+	sliceText,
+	testLine,
+} from "./helpers/earlier-slices.mjs";
+import {
 	idOf,
 	odin,
 	proofDir,
@@ -19,9 +27,11 @@ import {
 	redRuns,
 	report,
 	reprove,
+	SIDE,
 	SLICE_FILE,
 	shards,
 	sliceRepo,
+	TEST_FILE,
 } from "./helpers/proof-fixtures.mjs";
 import { git, gitDirOf, put, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
@@ -260,13 +270,19 @@ describe("B2: a broken run keeps its slice and tests; a write failure never chan
 	);
 });
 
-// Each child imports appendProof, says `ready`, then waits for `go` on stdin before
-// appending once: all 20 append together, with no timing sleep.
+// Each child imports the writer, says `ready`, then waits for `go` on stdin; then it
+// appends LOOP lines in a tight loop through the shard writer appendProof uses, and one
+// through appendProof itself. With no timing sleep, every child writes at once, so a
+// read-modify-write writer loses lines on every run.
+const CHILDREN = 24;
+const LOOP = 150;
 const CHILD = String.raw`
-import { appendProof } from ${JSON.stringify(new URL("../src/proof-log.ts", import.meta.url).href)};
-const [cwd, sliceFile, commit, n] = process.argv.slice(1);
+import { appendProof, appendShardLine } from ${JSON.stringify(new URL("../src/proof-log.ts", import.meta.url).href)};
+const [cwd, sliceFile, commit, n, shard, loop] = process.argv.slice(1);
+const record = (i) => ({ schema: 1, n: Number(n), i, pad: "x".repeat(2000) });
 process.stdout.write("ready\n");
 process.stdin.once("data", () => {
+	for (let i = 0; i < Number(loop); i++) appendShardLine(shard, record(i));
 	const diagnostic = appendProof({
 		cwd,
 		proof: { kind: "red", slice: { file: sliceFile, id: "s1" }, tests: ["tests/a.test.mjs::B1: adds " + n] },
@@ -308,32 +324,114 @@ const finished = ({ child, output }) =>
 
 describe("B10: concurrent appends stay whole", () => {
 	it(
-		"20 child processes appending at once leave exactly 20 schema-1 lines",
+		`${CHILDREN} child processes appending at once leave every line whole, none lost`,
 		async () => {
 			const r = sliceRepo(temp(), redRuns(["B1: adds"]));
 			const sliceFile = join(r.dir, SLICE_FILE());
+			const shard = join(proofDir(r.dir), `${cycleShardId(r.dir)}.jsonl`);
 			const children = await Promise.all(
-				Array.from({ length: 20 }, (_, n) =>
-					startChild([r.dir, sliceFile, r.Y, String(n)]),
+				Array.from({ length: CHILDREN }, (_, n) =>
+					startChild([r.dir, sliceFile, r.Y, String(n), shard, String(LOOP)]),
 				),
 			);
 			for (const { child } of children) child.stdin.end("go\n");
 			const outputs = await Promise.all(children.map(finished));
 			expect(outputs.every((o) => o.endsWith("done\n"))).toBe(true);
-			expect(shards(r.dir)).toHaveLength(1);
-			const text = readFileSync(
-				join(proofDir(r.dir), shards(r.dir)[0]),
-				"utf-8",
-			);
-			const lines = text.split("\n");
+			expect(shards(r.dir)).toEqual([`${cycleShardId(r.dir)}.jsonl`]);
+			const lines = readFileSync(shard, "utf-8").split("\n");
 			expect(lines.at(-1)).toBe("");
-			expect(lines.slice(0, -1)).toHaveLength(20);
-			const tests = lines.slice(0, -1).map((line) => {
-				const record = JSON.parse(line);
-				expect(record.schema).toBe(1);
-				return record.tests[0].id;
+			const parsed = lines.slice(0, -1).map((line) => JSON.parse(line));
+			expect(parsed).toHaveLength(CHILDREN * (LOOP + 1));
+			expect(parsed.every((record) => record.schema === 1)).toBe(true);
+			const looped = new Set(
+				parsed.filter((p) => p.n !== undefined).map((p) => `${p.n}/${p.i}`),
+			);
+			expect(looped.size).toBe(CHILDREN * LOOP);
+			const proved = new Set(
+				parsed.filter((p) => p.tests).map((p) => p.tests[0].id),
+			);
+			expect(proved.size).toBe(CHILDREN);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("B1 and B11: a commit's slice comes from real acceptance records", () => {
+	afterEach(cleanEarlier);
+
+	/** s1 approved, built at Y and accepted there; s2 on the same build_branch, built on
+	    top at Y2 with no acceptance. Both name B1 in tests/a.test.mjs. */
+	const stacked = () => {
+		const f = feature();
+		const runs = redRuns(["B1: adds"]);
+		put(f.dir, "side.mjs", SIDE);
+		put(f.dir, "side.json", JSON.stringify(runs.baseRun));
+		git(f.dir, "add", "-A");
+		git(f.dir, "commit", "-q", "-m", "runner");
+		const X = f.head();
+		const line = testLine("B1", "B1: adds", TEST_FILE);
+		const front = "build_branch: feat/demo\n";
+		f.approve(1, sliceText(1, line, { front }));
+		const Y = f.build(1, {
+			"side.json": JSON.stringify(runs.commitRun),
+			[TEST_FILE]: 'it("B1: adds", () => {});\n',
+		}).candidate;
+		f.accept(1, Y);
+		f.approve(2, sliceText(2, line, { front }));
+		const Y2 = f.build(2, { "more.txt": "s2\n" }).candidate;
+		return { dir: f.dir, X, Y, Y2 };
+	};
+
+	it(
+		"a run on the stacked slice's head records s2, not null, while the accepted commit stays s1",
+		() => {
+			const r = stacked();
+			reprove(r.dir, { X: r.Y, Y: r.Y2 }, ["B1: adds"]);
+			reprove(r.dir, { X: r.X, Y: r.Y }, ["B1: adds"]);
+			const [onTop, accepted] = records(r.dir);
+			expect(onTop).toMatchObject({
+				feature: "demo",
+				slice: "s2",
+				commit: r.Y2,
 			});
-			expect(new Set(tests).size).toBe(20);
+			expect(onTop.tests[0].behaviour).toBe("B1");
+			// Only its acceptance record names Y: its build branch head is Y2 now.
+			expect(accepted).toMatchObject({
+				feature: "demo",
+				slice: "s1",
+				commit: r.Y,
+			});
+			expect(accepted.tests[0].behaviour).toBe("B1");
+		},
+		TIMEOUT,
+	);
+});
+
+describe("B6: two-sided per test", () => {
+	it(
+		"each test keeps its own unit's word when it differs from the run's",
+		() => {
+			const r = sliceRepo(temp(), {
+				baseRun: {
+					code: 1,
+					report: report({ "B1: adds": false, "B2: subtracts": false }),
+				},
+				commitRun: {
+					code: 1,
+					report: report({ "B1: adds": true, "B2: subtracts": false }),
+				},
+			});
+			reprove(
+				r.dir,
+				r,
+				["B1: adds", "B2: subtracts"],
+				["--shadow", "two-sided"],
+			);
+			const [line] = records(r.dir);
+			expect(line.tests.map((t) => [t.behaviour, t.two_sided])).toEqual([
+				["B1", "red"],
+				["B2", "broken"],
+			]);
 		},
 		TIMEOUT,
 	);
