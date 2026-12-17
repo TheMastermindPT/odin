@@ -1,6 +1,7 @@
 // stats-reviews.ts — the `odin stats` sections read from the triaged review tables under
-// `.odin/`: review yield per reviewer source and the mechanism-scout triage outcome
-// (how many fixed blockers read `fixed — mechanism:` versus `fixed — patch:`). The
+// `.odin/`: review yield per reviewer source, the mechanism-scout triage outcome
+// (how many fixed blockers read `fixed — mechanism:` versus `fixed — patch:`), and the
+// escapes of reduced review runs (review-yield.mjs readEscapes). The
 // files, rows and resolutions are read by review-yield.mjs (readReviews); nothing is
 // parsed here.
 //
@@ -12,6 +13,7 @@
 import { lstatSync } from "node:fs";
 import {
 	countBySource,
+	readEscapes,
 	readReviews,
 	yieldOf,
 } from "../skills/_shared/review-yield.mjs";
@@ -40,14 +42,37 @@ type ReviewRange = { readonly since: boolean; readonly branch: boolean };
 type Sections = {
 	readonly reviewYield: object;
 	readonly triage: object;
+	readonly escapes: object;
 	readonly diagnostics: readonly string[];
 };
 
 const both = (gap: Unavailable): Sections => ({
 	reviewYield: gap,
 	triage: gap,
+	escapes: gap,
 	diagnostics: [],
 });
+
+/** The escapes section: late important or critical findings on the files of a reduced
+    review run (review-yield.mjs readEscapes), unavailable when no reduced run was
+    recorded. */
+const escapesSection = (roots: readonly string[], primary: string) => {
+	const read = readEscapes(roots);
+	if (read.verifier_skipped + read.fix_packets === 0)
+		return unavailable(
+			`no reduced review run (drift skip or fix packet) recorded under ${primary}`,
+		);
+	return {
+		status: "ok" as const,
+		complete: read.unreadable.length === 0,
+		unreadable: [...read.unreadable],
+		verifier_skipped: read.verifier_skipped,
+		fix_packets: read.fix_packets,
+		fix_packet_ratio: read.fix_packet_ratio,
+		features: [...read.features],
+		escapes: [...read.escapes],
+	};
+};
 
 const plural = (n: number, word: string): string =>
 	`${n} ${word}${n === 1 ? "" : "s"}`;
@@ -130,11 +155,12 @@ export const reviewSections = (
 			read.unreadable.length > 0
 				? unavailable(`unreadable review folder: ${read.unreadable[0]}`)
 				: unavailable(`no review file under ${primary}`);
-		return { reviewYield: gap, triage: gap, diagnostics };
+		return { reviewYield: gap, triage: gap, escapes: gap, diagnostics };
 	}
 	return {
 		reviewYield: yieldSection(read),
 		triage: triageSection(read),
+		escapes: escapesSection(presentRoots, primary),
 		diagnostics,
 	};
 };

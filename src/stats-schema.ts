@@ -110,6 +110,30 @@ export const STATS_DATA_SCHEMA = schema.object({
 		unreadable: schema.array(schema.string()),
 		sources: schema.array(SOURCE),
 	}),
+	review_escapes: section({
+		complete: schema.boolean(),
+		unreadable: schema.array(schema.string()),
+		verifier_skipped: int(),
+		fix_packets: int(),
+		fix_packet_ratio: nullable(schema.number()),
+		features: schema.array(
+			schema.object({
+				feature: schema.string(),
+				critical: int(),
+				important: int(),
+			}),
+		),
+		escapes: schema.array(
+			schema.object({
+				feature: schema.string(),
+				slice: schema.string(),
+				reduced: schema.oneOfValues(["verifier-skipped", "fix-packet"]),
+				path: schema.string(),
+				severity: schema.oneOfValues(["critical", "important"]),
+				source: schema.string(),
+			}),
+		),
+	}),
 	mechanism_scout: schema.object({
 		runs: section({
 			runs: int(),

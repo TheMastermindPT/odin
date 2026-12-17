@@ -11,6 +11,8 @@
 //   agents            per agent: runs, median and max minutes (dispatch → agent-done)
 //   briefs            per agent: briefs, median and max bytes; briefs without size
 //   review_yield      per reviewer source: findings by resolution bucket and yield
+//   review_escapes    late important/critical findings on files of a reduced review run
+//                     (verifier skipped on drift, or a fix packet), per feature
 //   mechanism_scout   runs (the odin:mechanism-scout agent runs) and triage (fixed —
 //                     mechanism: versus fixed — patch:)
 //
@@ -189,6 +191,7 @@ export const statsCommand: Command = {
 			agents: fromLog.agents,
 			briefs: fromLog.briefs,
 			review_yield: reviews.reviewYield,
+			review_escapes: reviews.escapes,
 			"mechanism_scout.runs": fromLog.scoutRuns,
 			"mechanism_scout.triage": reviews.triage,
 		};
@@ -211,6 +214,7 @@ export const statsCommand: Command = {
 				agents: fromLog.agents,
 				briefs: fromLog.briefs,
 				review_yield: reviews.reviewYield,
+				review_escapes: reviews.escapes,
 				mechanism_scout: { runs: fromLog.scoutRuns, triage: reviews.triage },
 			},
 			diagnostics: [
