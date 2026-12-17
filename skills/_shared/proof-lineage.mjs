@@ -129,7 +129,7 @@ const pastOf = (ctx, slice) => {
 	const spans = ctx.ranges.past(slice);
 	const isFirstBuild = isCurrent && !ctx.isFixRound;
 	if (isFirstBuild && spans.length === 0) return NOTHING;
-	const renames = recordedTouches(slice.path).filter(isRename);
+	const renames = recordedTouches(slice.path, ctx.root).filter(isRename);
 	const { counted, refused } = ctx.reader.touches(slice.path, spans, renames);
 	const loose = notFollowed(ctx, refused);
 	if (!isCurrent)
@@ -224,8 +224,8 @@ const pastLineage = (ctx) => {
     the base already holds the result of; `evidenceOnly`, the ones only an evidence file
     holds; `retires`, the retirements its contract holds. A retirement written anywhere else
     is a diagnostic. */
-const readWritten = ({ artifact, evidence, cwd, past, diagnostics }) => {
-	const recorded = recordedTouches(artifact);
+const readWritten = ({ artifact, root, evidence, cwd, past, diagnostics }) => {
+	const recorded = recordedTouches(artifact, root);
 	const logged = evidence
 		.map((path) => resolve(cwd, path))
 		.filter((path) => statSync(path, { throwIfNoEntry: false })?.isFile())
@@ -297,7 +297,7 @@ const ownLines = (ctx) => {
 // ---- the slices accepted in between ----
 
 /** The lines of one later slice: `{ counted, refused }`, each with `by`, the slice. */
-const readLater = ({ reader, diagnostics }, { slice, ranges }) => {
+const readLater = ({ root, reader, diagnostics }, { slice, ranges }) => {
 	const { lines, problem } = reader.approved(slice);
 	if (problem)
 		diagnostics.add(
@@ -306,7 +306,7 @@ const readLater = ({ reader, diagnostics }, { slice, ranges }) => {
 	const touches = reader.touches(
 		slice.path,
 		ranges,
-		recordedTouches(slice.path),
+		recordedTouches(slice.path, root),
 	);
 	const gone = reader.retires(slice.path, ranges, lines);
 	const by = (said) => said.map((s) => ({ ...s, by: slice }));

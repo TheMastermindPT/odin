@@ -15,6 +15,7 @@ import {
 	readFileSync,
 	renameSync,
 	rmSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1463,4 +1464,97 @@ describe("rerunCommand: a vitest -t pattern for an it.each title", () => {
 			String.raw`vitest run tests/x.test.mjs -t 'B3: a \(b\) \$5'`,
 		);
 	});
+});
+
+describe("a record linked from TDD Evidence (odin#71)", () => {
+	const ACK =
+		"- Touches S2: tests/s2.test.mjs :: B3: rejects bad input -- split in two.\n";
+	const RECORD = ".odin/artifacts/features/demo/slices/evidence/s3.md";
+	const linked = (target) => {
+		const f = feature({ mutate: editB3 });
+		appendFileSync(f.path, `\n- Evidence: [s3 record](${target})\n`);
+		return f;
+	};
+
+	it(
+		"a Touches line in the linked record acknowledges the touch",
+		() => {
+			const f = linked("evidence/s3.md");
+			put(f.repo, RECORD, `# S3 evidence\n\n${ACK}`);
+			const r = f.preflight();
+			expect(r.earlierProofs[0]).toMatchObject({ acknowledged: true });
+			expect(r.outcome).toBe("partial");
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"a fenced Touches line in the linked record acknowledges nothing",
+		() => {
+			const f = linked("evidence/s3.md");
+			put(f.repo, RECORD, `\`\`\`text\n${ACK}\`\`\`\n`);
+			expect(f.preflight().earlierProofs[0]).toMatchObject({
+				acknowledged: false,
+			});
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"a linked record that is missing is broken, never `no Touches line`",
+		() => {
+			const f = linked("evidence/missing.md");
+			expect(() => f.preflight()).toThrow(
+				/TDD Evidence link cannot be read: evidence\/missing\.md/,
+			);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"a link that leaves the repository is broken, and the file is never read",
+		() => {
+			const outside = tempDir();
+			put(outside, "s3.md", ACK);
+			const f = linked(
+				`${"../".repeat(6)}${outside.split(/[\\/]/).pop()}/s3.md`,
+			);
+			expect(() => f.preflight()).toThrow(
+				/TDD Evidence link leaves the repository/,
+			);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"a link through a symbolic link (a junction on Windows) out of the repository is broken",
+		(ctx) => {
+			const outside = tempDir();
+			put(outside, "s3.md", ACK);
+			const f = linked("evidence/s3.md");
+			const folder = dirname(join(f.repo, RECORD));
+			mkdirSync(dirname(folder), { recursive: true });
+			try {
+				symlinkSync(outside, folder, "junction");
+			} catch {
+				ctx.skip("this host cannot make a folder link");
+			}
+			expect(() => f.preflight()).toThrow(
+				/TDD Evidence link leaves the repository/,
+			);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"a link to a web page or to a file that is no Markdown is not followed",
+		() => {
+			const f = linked("https://example.invalid/s3.md");
+			appendFileSync(f.path, "- Log: [run](evidence/run.log)\n");
+			expect(f.preflight().earlierProofs[0]).toMatchObject({
+				acknowledged: false,
+			});
+		},
+		TEST_TIMEOUT,
+	);
 });
