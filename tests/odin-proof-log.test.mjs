@@ -383,6 +383,39 @@ describe("B1 and B11: a commit's slice comes from real acceptance records", () =
 	};
 
 	it(
+		"a reworked slice whose acceptance went void after an amend still matches its build branch head",
+		() => {
+			const f = feature();
+			const runs = redRuns(["B1: adds"]);
+			put(f.dir, "side.mjs", SIDE);
+			put(f.dir, "side.json", JSON.stringify(runs.baseRun));
+			git(f.dir, "add", "-A");
+			git(f.dir, "commit", "-q", "-m", "runner");
+			const X = f.head();
+			const line = testLine("B1", "B1: adds", TEST_FILE);
+			f.approve(1, sliceText(1, line, { front: "build_branch: feat/demo\n" }));
+			const Y = f.build(1, {
+				"side.json": JSON.stringify(runs.commitRun),
+				[TEST_FILE]: 'it("B1: adds", () => {});\n',
+			}).candidate;
+			f.accept(1, Y);
+			put(f.dir, "more.txt", "rework\n");
+			git(f.dir, "add", "-A");
+			git(f.dir, "commit", "-q", "--amend", "--no-edit");
+			const amended = f.head();
+			reprove(f.dir, { X, Y: amended }, ["B1: adds"]);
+			expect(records(f.dir)).toEqual([
+				expect.objectContaining({
+					feature: "demo",
+					slice: "s1",
+					commit: amended,
+				}),
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"a run on the stacked slice's head records s2, not null, while the accepted commit stays s1",
 		() => {
 			const r = stacked();

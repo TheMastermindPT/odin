@@ -9,8 +9,8 @@
 // feature, slice, base, commit, outcome, tests, preflight }`. `odin` is
 // .claude-plugin/plugin.json's version, or "unknown". The slice is known before the run
 // (`ProofPlace`): a slice file given or worked out, or for a reprove-red call with
-// `--commit`, the one slice whose acceptance record names that commit, or with no
-// acceptance record whose `build_branch` head it is (sliceOfCommit; none or several is
+// `--commit`, the one slice whose acceptance record names that commit, or, unless it is
+// accepted, whose `build_branch` head it is (sliceOfCommit; none or several is
 // null, never a guess). `feature` is the folder above
 // `slices/`. Each named test's behaviour is the one contract ID that titles it
 // (isTitledBy, whole ID token), else `unmapped`; its bucket comes from the result's data
@@ -152,14 +152,14 @@ const odinVersion = (path: string): string => {
 	}
 };
 
-/** True when the slice is the commit's: its acceptance record names the commit, or, with
-    no acceptance record (none, or only awaiting one), its build branch head is it. A
-    slice accepted earlier never matches the head of a build branch a later slice
-    stacks on. */
+/** True when the slice is the commit's: an accepted slice only by its accepted commit
+    (never the head of a build branch a later slice stacks on); any other slice (no
+    record, awaiting, or a void or broken acceptance after rework) by its acceptance
+    commit or its build branch head. */
 const sliceMatches = ({ git, sha }: CommitAt, slice: SliceView): boolean => {
 	const { acceptance, build_branch: branch } = slice;
-	if (acceptance !== undefined && acceptance.state !== "awaiting")
-		return acceptance.commit === sha;
+	if (acceptance?.commit === sha) return true;
+	if (acceptance?.state === "accepted") return false;
 	return branch !== undefined && git.commit(`refs/heads/${branch}`) === sha;
 };
 
