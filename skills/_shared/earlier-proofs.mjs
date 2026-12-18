@@ -276,9 +276,10 @@ const RERUN = {
 		path,
 		...(test === undefined ? [] : ["-t", vitestPattern(test)]),
 	],
-	playwright: (path, test) => [
+	playwright: (path, test, config) => [
 		"playwright",
 		"test",
+		...(config === undefined ? [] : ["-c", config]),
 		path,
 		...(test === undefined ? [] : ["-g", escapeRegExp(test)]),
 	],
@@ -305,6 +306,7 @@ export const rerunCommand = (root, config, path, test) => {
 	const words = RERUN[runner](
 		folder ? posix.relative(folder, path) : path,
 		test,
+		chosen.config,
 	);
 	const command = folder
 		? `${shellLine(["cd", folder])} && ${shellLine(words)}`

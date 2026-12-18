@@ -5,14 +5,18 @@
 // slice-preflight.mjs prints the tail after each re-proof line; detectRunners lists what
 // a repository holds, with the evidence, for a report.
 //
-// A test file belongs to Playwright when the nearest `playwright.config.{ts,js,mjs,cjs,
-// mts,cts}` above it (up to the repository root) covers it: the file is inside the
-// config's `testDir` when that is one plain string, else inside the config's folder.
-// When vitest could also run the file and the config gives no plain `testDir` string
-// (none, or one built in code), the file is ambiguous: no runner is guessed and the
-// reason is returned as `{ ambiguous }`. Playwright runs from the config's folder with
-// its JSON report written to `{report}` (PLAYWRIGHT_JSON_OUTPUT_FILE), since its JUnit
-// report leaves out a spec that fails to load.
+// A test file belongs to Playwright when a Playwright config (playwright-configs.mjs: one
+// named `playwright*.config.*`, or a `*.config.*` importing Playwright) in the nearest
+// folder above it holding any (up to the repository root) covers it: the file is inside
+// the config's `testDir` when that is one plain string, else inside the config's folder.
+// Of several covering it, the one claiming the deepest folder wins; two equally deep are
+// ambiguous (odin#68). When vitest could also run the file and the config gives no plain
+// `testDir` string (none, or one built in code), the file is ambiguous: no runner is
+// guessed and the reason is returned as `{ ambiguous }`. Playwright runs from the
+// config's folder with its JSON report written to `{report}` (PLAYWRIGHT_JSON_OUTPUT_FILE),
+// since its JUnit report leaves out a spec that fails to load; a config not named
+// `playwright.config.*` is passed with `--config <name>`, and tests of two configs never
+// share a call.
 //
 // Any other test: pytest from `.venv`, or vitest from `node_modules`, or Jest from
 // `node_modules` when the test's project folder (its nearest package.json) shows Jest (a
@@ -35,6 +39,12 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { matchesGlob, OdinConfigError } from "./odin-config.mjs";
+import {
+	configsIn,
+	isDefaultName,
+	isPlaywrightConfig,
+	withoutComments,
+} from "./playwright-configs.mjs";
 
 const isPython = (path) => path.toLowerCase().endsWith(".py");
 
@@ -90,10 +100,6 @@ const MANIFESTS = {
 // Jest's config files (its Configuration docs).
 const JEST_CONFIGS = ["js", "ts", "mjs", "cjs", "mts", "cts", "json"].map(
 	(ext) => `jest.config.${ext}`,
-);
-
-const PLAYWRIGHT_CONFIGS = ["ts", "js", "mjs", "cjs", "mts", "cts"].map(
-	(ext) => `playwright.config.${ext}`,
 );
 
 const parentOf = (path) => path.split("/").slice(0, -1).join("/");
@@ -181,8 +187,15 @@ const manifestPlace = (root, paths, name) => {
 	return placeOn(root, at < 0 ? [""] : up.slice(at), RUNNERS[name]);
 };
 
+/** The runner's arguments, with `--config <config>` after its first (Playwright's
+    `test`) when a config of another name is given. */
+const argsOf = (runner, config) =>
+	config === undefined
+		? runner.args
+		: [runner.args[0], "--config", config, ...runner.args.slice(1)];
+
 /** The tail for `runner` placed at `place`, or the reason it cannot be named. */
-const tailOf = (runner, { folder, exe, links }) => {
+const tailOf = (runner, { folder, exe, links }, config) => {
 	if (exe === undefined) return { why: missingWhy(runner, folder) };
 	const command = fromFolder(folder, exe);
 	return {
@@ -192,20 +205,12 @@ const tailOf = (runner, { folder, exe, links }) => {
 			...(runner.env ?? []).flatMap((pair) => ["--env", pair]),
 			"--",
 			...(runner.node ? ["node", command] : [command]),
-			...runner.args,
+			...argsOf(runner, config),
 		],
 	};
 };
 
 // ---- Playwright configs, read without running them ----
-
-/** `source` with its comments blanked and its string literals kept, so a `testDir` in a
-    comment never counts and a `//` inside a string (a URL) is never a comment. */
-const withoutComments = (source) => {
-	const pattern =
-		/(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|('(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`)/g;
-	return source.replace(pattern, (whole, comment) => (comment ? " " : whole));
-};
 
 const TEST_DIR_LITERAL =
 	/\btestDir\s*:\s*(?:'((?:\\.|[^'\\\n])*)'|"((?:\\.|[^"\\\n])*)"|`((?:\\.|[^`\\$])*)`)/g;
@@ -285,28 +290,37 @@ export const readTestDir = (source) => {
 	return { kind: "literal", value: values[0] };
 };
 
-/** The nearest Playwright config above the test at `path`, or undefined: `{ config, dir,
-    testDir, covers }`, where `testDir` is the folder it claims (from the root; undefined
-    for a literal that leaves the repository or is absolute) and `covers` whether it
-    claims `path`. */
+/** The config `name` in `dir`, read: `{ config, name, dir, read, testDir }`, where
+    `testDir` is the folder it claims (from the root; undefined for a literal that leaves
+    the repository or is absolute). */
+const readConfig = (root, dir, name) => {
+	const config = under(dir, name);
+	const read = readTestDir(readFileSync(join(root, config), "utf-8"));
+	return { config, name, dir, read, testDir: claimedFolder(dir, read) };
+};
+
+const depth = (folder) => (folder ? folder.split("/").length : 0);
+
+/** The Playwright config claiming the test at `path`, from the nearest folder above it
+    holding any (playwright-configs.mjs): of those whose claimed folder holds the test,
+    the one claiming the deepest folder; `{ ambiguous }` when two claim it equally deep;
+    undefined when none does. */
 const playwrightConfigOf = (root, path) => {
-	for (const dir of chainFrom(parentOf(path))) {
-		const name = PLAYWRIGHT_CONFIGS.find((file) =>
-			existsSync(join(root, under(dir, file))),
-		);
-		if (name === undefined) continue;
-		const config = under(dir, name);
-		const read = readTestDir(readFileSync(join(root, config), "utf-8"));
-		const testDir = claimedFolder(dir, read);
+	const dir = chainFrom(parentOf(path)).find(
+		(folder) => configsIn(root, folder).length > 0,
+	);
+	if (dir === undefined) return undefined;
+	const covering = configsIn(root, dir)
+		.map((name) => readConfig(root, dir, name))
+		.filter((c) => c.testDir !== undefined && inside(c.testDir, path));
+	const deepest = Math.max(...covering.map((c) => depth(c.testDir)));
+	const best = covering.filter((c) => depth(c.testDir) === deepest);
+	if (best.length > 1)
 		return {
-			config,
-			dir,
-			read,
-			testDir,
-			covers: testDir !== undefined && inside(testDir, path),
+			ambiguous: `${path}: ${best.map((c) => c.config).join(" and ")} both claim it`,
+			fix: "two Playwright configs claim this file: pass the one you mean",
 		};
-	}
-	return undefined;
+	return best[0];
 };
 
 /** The folder (from the root) a config in `dir` claims, by what its `testDir` reads. */
@@ -377,15 +391,21 @@ const entryClaim = (config, path) => {
 };
 
 /** Which runner claims the test at `path`: a config entry's, `{ runner: "playwright",
-    folder }`, the language default `{ runner: "pytest" | "vitest" | "jest" }` (placed
-    by its manifests, jsDefault), or `{ ambiguous }` with the reason. */
+    folder, config? }` (`config` the config's name when it is not the default one), the
+    language default `{ runner: "pytest" | "vitest" | "jest" }` (placed by its manifests,
+    jsDefault), or `{ ambiguous }` with the reason. */
 const claimOf = (root, path, config) => {
 	const named = entryClaim(config, path);
 	if (named) return named;
 	if (isPython(path)) return { runner: "pytest" };
 	const pw = playwrightConfigOf(root, path);
-	if (!pw?.covers) return jsDefault(root, path);
-	const playwright = { runner: "playwright", folder: pw.dir };
+	if (pw === undefined) return jsDefault(root, path);
+	if (pw.ambiguous) return pw;
+	const playwright = {
+		runner: "playwright",
+		folder: pw.dir,
+		...(isDefaultName(pw.name) ? {} : { config: pw.name }),
+	};
 	if (pw.read.kind === "literal") return playwright;
 	const unit = unitRunnerOf(root, path);
 	if (unit === undefined) return playwright;
@@ -406,26 +426,38 @@ const unitRunnerOf = (root, path) => {
 	return jestEvidence(root, folder) === undefined ? undefined : "jest";
 };
 
-const labelOf = ({ runner, folder, fixed }) =>
-	fixed || runner === "playwright" ? `${runner} (${folder || "."})` : runner;
+const labelOf = ({ runner, folder, fixed, config }) => {
+	if (!fixed && runner !== "playwright") return runner;
+	const where = [folder || ".", config].filter(Boolean).join(", ");
+	return `${runner} (${where})`;
+};
 
 const NO_CONFIG = { runners: [] };
 
 /** The runner tail of a re-proof line for tests at `paths` (from the repository root
-    `root`), as words: `{ tail }`, `{ why }` when none can be named, or `{ ambiguous }`
-    when the runner of a test cannot be told; `config` is the checked
+    `root`), as words: `{ tail }`, `{ why }` when none can be named, or `{ ambiguous,
+    fix? }` when the runner of a test cannot be told (`fix` the advice when this kind of
+    ambiguity has its own: two configs claiming it equally deep); `config` is the checked
     `.odin/config.json` (loadOdinConfig). A project in a subfolder runs from it
     (`--in <folder>`), so its report paths match (issue draft 20261124-123428-d6faf9de). */
 export const runnerTail = (root, paths, { config = NO_CONFIG } = {}) => {
 	const claims = paths.map((path) => claimOf(root, path, config));
 	const unsure = claims.find((claim) => claim.ambiguous);
-	if (unsure) return { ambiguous: unsure.ambiguous };
+	if (unsure)
+		return {
+			ambiguous: unsure.ambiguous,
+			...(unsure.fix ? { fix: unsure.fix } : {}),
+		};
 	const labels = [...new Set(claims.map(labelOf))];
 	if (claims.some((claim) => claim.folder !== undefined)) {
 		if (labels.length > 1)
 			return { why: `tests for more than one runner: ${labels.join(", ")}` };
 		const runner = RUNNERS[claims[0].runner];
-		return tailOf(runner, placeOn(root, chainFrom(claims[0].folder), runner));
+		return tailOf(
+			runner,
+			placeOn(root, chainFrom(claims[0].folder), runner),
+			claims[0].config,
+		);
 	}
 	if (labels.length > 1)
 		return {
@@ -439,13 +471,18 @@ export const runnerTail = (root, paths, { config = NO_CONFIG } = {}) => {
 
 /** Which runner runs the one test file at `path` and from which folder (from the root,
     `""` for the root), chosen as runnerTail chooses: `{ runner, folder }`, or
-    `{ ambiguous }`. For a plain command line, so no executable need be installed. */
+    `{ ambiguous }`, with `config`, the Playwright config's name, when it is not the
+    default one. For a plain command line, so no executable need be installed. */
 export const runnerFor = (root, path, { config = NO_CONFIG } = {}) => {
 	const claim = claimOf(root, path, config);
 	if (claim.ambiguous) return { ambiguous: claim.ambiguous };
 	const folder =
 		claim.folder ?? manifestPlace(root, [path], claim.runner).folder;
-	return { runner: claim.runner, folder };
+	return {
+		runner: claim.runner,
+		folder,
+		...(claim.config ? { config: claim.config } : {}),
+	};
 };
 
 // ---- what a repository holds (odin doctor) ----
@@ -507,7 +544,7 @@ export const detectRunners = (root, files, { config = NO_CONFIG } = {}) => {
 		),
 	);
 	const found = files
-		.filter((path) => PLAYWRIGHT_CONFIGS.includes(baseName(path)))
+		.filter((path) => isPlaywrightConfig(root, path))
 		.map((config) => playwrightEntry(root, config));
 	for (const name of ["vitest", "pytest"]) {
 		const folders = new Set(

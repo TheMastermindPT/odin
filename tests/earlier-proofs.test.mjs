@@ -1261,6 +1261,26 @@ describe("rerunCommand: a vitest -t pattern for an it.each title", () => {
 		);
 	});
 
+	it("B9: a spec of a Playwright config of another name reruns with -c (odin#68)", () => {
+		const dir = tempDir();
+		put(dir, "web/package.json", "{}\n");
+		put(
+			dir,
+			"web/playwright.proofs.config.ts",
+			'import { defineConfig } from "@playwright/test";\nexport default defineConfig({ testDir: "tests/proofs" });\n',
+		);
+		const { command, diagnostic } = rerunCommand(
+			dir,
+			undefined,
+			"web/tests/proofs/startup.spec.ts",
+			"B1: x",
+		);
+		expect(diagnostic).toBeUndefined();
+		expect(command).toBe(
+			"cd web && playwright test -c playwright.proofs.config.ts tests/proofs/startup.spec.ts -g 'B1: x'",
+		);
+	});
+
 	it("a title with no placeholder stays a literal pattern", () => {
 		const { command } = rerunCommand(
 			ROOT,

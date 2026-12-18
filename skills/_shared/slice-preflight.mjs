@@ -76,6 +76,7 @@ import {
 } from "./refactor-pins.mjs";
 import { lastName, renameHistory } from "./rename-history.mjs";
 import {
+	describeTitlesIn,
 	git,
 	holdsIn,
 	idsIn,
@@ -197,6 +198,20 @@ const testsById = (repo, b) =>
 			})),
 		);
 
+/** A diagnostic per describe titled by a behavior's ID in the test files the slice
+    changed, when the behavior has no Test line: such a title is no test (odin#68). */
+const describeNotes = (repo, b) =>
+	b.hasTest
+		? []
+		: [...repo.changed]
+				.filter((path) => isTest(path) && repo.tree.has(path))
+				.flatMap((path) =>
+					describeTitlesIn(repo, path, b.id).map(
+						(title) =>
+							`${b.id}: describe title "${title}" in ${path} is not a test; title the tests inside it "${b.id}: ..." to re-prove them`,
+					),
+				);
+
 /** The pytest node ids a Python title names in the file a contract path resolves to at
     the candidate, the title itself when it resolves to none. */
 const resolvedIds = (repo, written, title) => {
@@ -301,7 +316,7 @@ const testChecks = (repo, behaviors, own) => {
 	);
 	const outcomes = resolved.flatMap((b) => [
 		...behaviorOutcomes(repo, b),
-		{ diagnostic: b.notes },
+		{ diagnostic: [...(b.notes ?? []), ...describeNotes(repo, b)] },
 	]);
 	const unique = (key) => [
 		...new Set(outcomes.flatMap((o) => [o[key]].flat()).filter(Boolean)),
@@ -404,13 +419,18 @@ const reprovePlan = (
 	const lines = new Set();
 	const whys = new Set();
 	for (const { words, paths } of calls) {
-		const { tail = [], why, ambiguous } = runnerTail(root, paths, { config });
+		const {
+			tail = [],
+			why,
+			ambiguous,
+			fix = AMBIGUOUS_FIX,
+		} = runnerTail(root, paths, { config });
 		lines.add(shellLine([...lead, ...words, ...tail]));
 		if (why)
 			whys.add(
 				`reprove lines need a runner: append -- <runner> with {report} and {tests} (${why})`,
 			);
-		if (ambiguous) whys.add(`runner ambiguous: ${ambiguous}; ${AMBIGUOUS_FIX}`);
+		if (ambiguous) whys.add(`runner ambiguous: ${ambiguous}; ${fix}`);
 	}
 	return { reprove: [...lines], runner: [...whys] };
 };

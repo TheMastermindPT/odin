@@ -37,6 +37,15 @@ logs where it disagrees with `ast`, every unsure or broken answer and one
 summary line naming the Python used and why to
 `<git-common-dir>/odin/facts-shadow.jsonl`. The preflight's output does not
 change.
+A Playwright config is not only `playwright.config.*`: any `*.config.*` file
+named `playwright*.config.*`, or importing `@playwright/test` or
+`@playwright/experimental-ct-*` for a value (`import type`, import text inside
+a string, and `vite.config.*` or `vitest.config.*` never count), counts. Of the
+configs in the nearest folder holding one, the one whose claimed folder holds
+the spec deepest wins; two equally deep make the line ambiguous. A
+config not named `playwright.config.*` is passed as `--config <name>` (`-c` on a
+rerun line). A `describe("B1: ...")` title is never a test of B1: preflight
+gives a `describe title ... is not a test` diagnostic instead.
 
 ## Diagnostics, Status, And Decisions
 
