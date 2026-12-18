@@ -14,7 +14,9 @@
 // `.pnpm` and of each package entry at the root and in an `@scope` folder. Any change
 // is broken, but a tool cache (`.vite`, `.vite-temp`, `.cache`) a test runner creates
 // at the root on its first run, with the root's new modification time it explains: a
-// package swapped in the same run still changes that package's own time. Detection only: the real folder is not restored, the
+// package swapped in the same run still changes that package's own time. Not seen: a
+// same-version swap inside pnpm's `.pnpm/<pkg>/node_modules` (no time recorded there),
+// and a swap by a copy that keeps modification times (`cp -a`). Detection only: the real folder is not restored, the
 // message says to reinstall it.
 //
 // Importable: unsafeLinkError, linkSnapshot, changedLinkError.
