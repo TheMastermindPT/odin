@@ -58,13 +58,13 @@ const nameOf = (part) =>
     `GIT~1:stream`) cut at the first `:` (round 2 R5). A drive prefix (`C:`)
     cuts to an empty name, so it never matches. A glob or brace part counts
     when it can match `.git`, or `git~1` when it writes the `~` (round 3 T2,
-    _glob-part.mjs). */
-function isGitPart(part) {
+    _glob-part.mjs), unless `literalGlobs`: every glob character was quoted. */
+function isGitPart(part, literalGlobs = false) {
 	const name = part
 		.replace(/:.*$/, "")
 		.replace(/[. ]+$/, "")
 		.toLowerCase();
-	if (isGlobPart(name))
+	if (!literalGlobs && isGlobPart(name))
 		return (
 			globCanMatch(name, ".git") ||
 			(name.includes("~") && globCanMatch(name, "git~1"))
@@ -72,10 +72,11 @@ function isGitPart(part) {
 	return name === ".git" || /^git~\d+$/.test(name);
 }
 
-/** The parts of `path` after its innermost `.git` part, or null when it has none. */
-function gitPartRest(path) {
+/** The parts of `path` after its innermost `.git` part, or null when it has none.
+    `literalGlobs`: its glob characters were quoted, so they match only themselves. */
+function gitPartRest(path, literalGlobs = false) {
 	const parts = partsOf(path);
-	const at = parts.findLastIndex(isGitPart);
+	const at = parts.findLastIndex((part) => isGitPart(part, literalGlobs));
 	return at === -1 ? null : parts.slice(at + 1);
 }
 
@@ -191,25 +192,43 @@ export const newGitWrites = () => ({
 
 /** Notes one write target `{ value, computed, keepsOdin, firm }` written where
     `place` (`{ dir }` or `{ problem }`) is; `toPath(dir, value)` resolves it. A
+    place known only to be `gitTail` below a git folder notes no relative write
+    there into odin's own state. A
     target inside a git folder by its parts is noted at once; any other with a
     known place waits for the real git folders. Two tiers (round 3 T1): a firm
     target (the default) that is computed, or whose place is unknown, is broken;
     any other is best effort, judged by its literal parts alone (`rm .git/*`),
     and never broken. `gitFolderTail`: the target is that text below a git
-    folder, such as after `$(git rev-parse --git-dir)` (round 3 T2). */
+    folder, such as after `$(git rev-parse --git-dir)` (round 3 T2).
+    `literalGlobs`: every glob character in `value` was quoted (a sed script),
+    so none of them can match `.git`. */
 export function noteWrite(writes, target, place, toPath) {
 	const { value, computed, keepsOdin, firm = true, gitFolderTail } = target;
+	const literalGlobs = target.literalGlobs === true;
 	if (gitFolderTail !== undefined)
 		noteBelow(writes, value, partsOf(gitFolderTail), keepsOdin);
-	else if (computed) noteComputed(writes, value, keepsOdin, firm);
+	else if (isOdinStateBelow(value, computed, place, keepsOdin)) return;
+	else if (computed)
+		noteComputed(writes, { value, keepsOdin, firm, literalGlobs });
 	else if (!isDevice(value))
 		notePlaced(
 			writes,
-			{ value, keepsOdin, firm, reach: target.reach },
+			{ value, keepsOdin, firm, reach: target.reach, literalGlobs },
 			place,
 			toPath,
 		);
 }
+
+/** Is a literal relative `value`, written where the place is only known to be
+    `place.gitTail` below a git folder, odin's own state there? Any other write
+    there stays unknown. */
+const isOdinStateBelow = (value, computed, place, keepsOdin) =>
+	place.gitTail !== undefined &&
+	!computed &&
+	!ABSOLUTE.test(spelledPath(value)) &&
+	gitPartRest(value) === null &&
+	protectedNameKind(value) === null &&
+	!asks(partsOf(`${place.gitTail}/${value}`), keepsOdin);
 
 /** Notes `value` as a write below a git folder (`rest`) when that asks. */
 function noteBelow(writes, value, rest, keepsOdin) {
@@ -253,9 +272,10 @@ function unresolvedShortName(path, value) {
 
 /** A literal target: inside a git folder by its parts, a candidate where its
     place is known, else broken when firm. */
-function notePlaced(writes, { value, keepsOdin, firm, reach }, place, toPath) {
+function notePlaced(writes, target, place, toPath) {
+	const { value, keepsOdin, firm, reach, literalGlobs } = target;
 	const { path, known } = placed(value, place, toPath);
-	const rest = gitPartRest(path);
+	const rest = gitPartRest(path, literalGlobs);
 	if (rest !== null) {
 		noteBelow(writes, value, rest, keepsOdin);
 		return;
@@ -294,8 +314,8 @@ export function repositoryTop(dir) {
 
 /** A computed target: judged by its literal and glob parts; when they do not
     lead into a git folder, broken if firm. */
-function noteComputed(writes, value, keepsOdin, firm) {
-	if (notePartsOnly(writes, value, keepsOdin)) return;
+function noteComputed(writes, { value, keepsOdin, firm, literalGlobs }) {
+	if (notePartsOnly(writes, value, keepsOdin, literalGlobs)) return;
 	const what = protectedNameKind(value);
 	if (what !== null) {
 		noteProtected(writes, value, what);
@@ -305,8 +325,8 @@ function noteComputed(writes, value, keepsOdin, firm) {
 }
 
 /** Notes `value` when its own parts lead into a git folder; says whether. */
-function notePartsOnly(writes, value, keepsOdin) {
-	const rest = gitPartRest(value);
+function notePartsOnly(writes, value, keepsOdin, literalGlobs) {
+	const rest = gitPartRest(value, literalGlobs);
 	if (rest === null || !asks(rest, keepsOdin)) return false;
 	writes.path ??= value;
 	return true;

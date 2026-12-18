@@ -97,7 +97,7 @@ import {
 	noteWrite,
 	repositoryTop,
 } from "./_git-folder.mjs";
-import { withLiteralVariables } from "./_literal-variables.mjs";
+import { literalCommand, literalReadings } from "./_literal-variables.mjs";
 import { odinPresence } from "./_odin-presence.mjs";
 import { spelledPath, spelledVariableWord } from "./_path-spelling.mjs";
 import { netFileTargetsIn } from "./_ps-paths.mjs";
@@ -126,12 +126,15 @@ function tokenize(src, mode) {
 		mode,
 		segments: [],
 		heredocs: [],
+		// Quoted heredoc bodies `{ start, end }` in `src`: data, never expanded.
+		quotedBodies: [],
 		depth: 0,
 		// Open double quotes around the current word (expansions there do not split).
 		quoted: 0,
 		arithmeticFailed: new Set(),
 	};
 	parseList(p, null);
+	p.segments.quotedBodies = p.quotedBodies;
 	return p.segments;
 }
 
@@ -290,6 +293,8 @@ function newSegmentBuilder(p, options = {}) {
 					ending,
 					joiner,
 					depth: p.depth,
+					// Where the segment ends in `src` (its separator).
+					end: p.i,
 				});
 			words = [];
 			outputs = [];
@@ -1006,6 +1011,7 @@ function scanExpandingBody(p, body) {
 		src: body,
 		i: 0,
 		heredocs: [],
+		quotedBodies: [],
 		arithmeticFailed: new Set(),
 	};
 	const sink = newSegmentBuilder(q);
@@ -1077,7 +1083,8 @@ function consumeHeredocs(p) {
 				break;
 			}
 		}
-		if (!quoted) scanExpandingBody(p, p.src.slice(start, bodyEnd));
+		if (quoted) p.quotedBodies.push({ start, end: bodyEnd });
+		else scanExpandingBody(p, p.src.slice(start, bodyEnd));
 	}
 	p.heredocs = [];
 }
@@ -2931,13 +2938,31 @@ const ODIN_WRITES = [
     broken. */
 function odinReason(rawWords, rawFrom, mode) {
 	const { words, from } = psArgumentListWords(rawWords, rawFrom, mode);
-	if (words.slice(from, from + 2).some(isComputed))
+	if (odinCommandWords(words, from).some(isComputed))
 		return broken("odin runs a computed subcommand");
 	const write = ODIN_WRITES.find(({ command }) =>
 		command.every((value, k) => words[from + k]?.value === value),
 	);
 	if (write === undefined) return null;
 	return odinWriteReason(write, words.slice(from + write.command.length));
+}
+
+// The first command words of the outward calls that take a second one (`map`
+// in `odin map publish`, `cross` in `odin cross run`).
+const ODIN_TWO_WORD = new Set(
+	ODIN_WRITES.filter(({ command }) => command.length > 1).map(
+		({ command }) => command[0],
+	),
+);
+
+/** The words that name odin's command: the first, and the second only after a
+    first word that starts a two-word outward call. A later word is an
+    argument (`odin accept $F/s1.md`), judged by odinWriteReason. */
+function odinCommandWords(words, from) {
+	const first = words[from];
+	if (first === undefined) return [];
+	const named = !isComputed(first) && ODIN_TWO_WORD.has(first.value);
+	return words.slice(from, from + (named ? 2 : 1));
 }
 
 /** One ODIN_WRITES entry's reason given the words after its command words. */
@@ -3368,15 +3393,26 @@ function noteableTarget({ word, value, keepsOdin, firm, computed, reach }) {
 		(computed ?? isComputed(word)) && value === word.value
 			? spelledVariableWord(word)
 			: null;
+	const shown =
+		tail === undefined ? (spelled ?? value) : `${GIT_FOLDER_SHOWN}${tail}`;
 	return {
-		value:
-			tail === undefined ? (spelled ?? value) : `${GIT_FOLDER_SHOWN}${tail}`,
+		value: shown,
 		computed: spelled === null ? (computed ?? isComputed(word)) : false,
 		keepsOdin,
 		firm,
 		reach,
 		gitFolderTail: tail,
+		literalGlobs: shown === word.value && globsAllQuoted(word),
 	};
+}
+
+const GLOB_CHARACTER = /[*?[{]/g;
+
+/** Does the word hold glob characters, every one of them quoted (a sed script)?
+    A quoted glob character matches only itself. */
+function globsAllQuoted({ value, raw }) {
+	const at = [...value.matchAll(GLOB_CHARACTER)].map((m) => m.index);
+	return at.length > 0 && at.every((i) => raw?.[i] === "\0");
 }
 
 // `git rev-parse` options that print a git folder (round 3 T2).
@@ -3391,11 +3427,42 @@ const printsGitFolder = ({ words }) =>
 	words.some((w) => GIT_FOLDER_QUERY.test(w.value));
 
 /** The text after a word's only substitution when that prints a git folder
-    (`"$(git rev-parse --git-dir)/config"` gives `/config`), else undefined. */
+    (`"$(git rev-parse --git-dir)/config"` gives `/config`), else undefined. A
+    literal `--git-path <p>` prints `<p>` below the folder, so it leads the tail
+    (`"$(git rev-parse --git-path odin/card.md)"` gives `/odin/card.md`). */
 function gitFolderTail(word) {
 	if (word.dynamicParts !== 1 || !word.expression?.some(printsGitFolder))
 		return undefined;
-	return word.value.slice(word.tailStart ?? 0);
+	return `${gitPathOf(word)}${word.value.slice(word.tailStart ?? 0)}`;
+}
+
+// The whole of a substitution that prints one git folder and nothing else.
+const PLAIN_FOLDER_QUERY =
+	/^git rev-parse (--git-dir|--git-common-dir|--absolute-git-dir)$/;
+const PLAIN_PATH_QUERY = /^git rev-parse --git-path[= ]([A-Za-z0-9_./-]+)$/;
+
+/** The text of a word's substitution when it is one plain command, else null. */
+function plainQuery(word) {
+	const expression = word.expression ?? [];
+	if (expression.length !== 1) return null;
+	const { words } = expression[0];
+	return words.some(isComputed) ? null : words.map((w) => w.value).join(" ");
+}
+
+/** `/<p>` for a substitution that is only `git rev-parse --git-path <p>` with a
+    plain literal `<p>`, which prints `<p>` below the folder; else "". */
+function gitPathOf(word) {
+	const path = PLAIN_PATH_QUERY.exec(plainQuery(word) ?? "")?.[1];
+	return path === undefined ? "" : `/${path}`;
+}
+
+/** The tail below a git folder of a directory word that is only a plain
+    git-folder query and literal text (`"$(git rev-parse --git-dir)/odin/x"`),
+    else undefined. */
+function plainGitFolderTail(word) {
+	const query = plainQuery(word) ?? "";
+	const plain = PLAIN_FOLDER_QUERY.test(query) || PLAIN_PATH_QUERY.test(query);
+	return plain ? gitFolderTail(word) : undefined;
 }
 
 // Launcher options that start the command in another directory (round 2 R4):
@@ -3559,6 +3626,8 @@ const newDecision = () => ({
 	configCall: null,
 	// The first `-c` key outside the safe git settings.
 	unsafeSetting: undefined,
+	// May a `cd` into a git folder be followed below it (followsGitTail)?
+	followsGitTail: false,
 	// Where the segment being analysed runs, and its writes into a git folder.
 	place: { problem: "the event has no cwd" },
 	gitWrites: newGitWrites(),
@@ -3570,15 +3639,59 @@ function shellCommandReason(command, mode, cwd) {
 		return broken("tool_input.command is missing");
 	if (command.length > MAX_COMMAND_LENGTH)
 		return broken(`command longer than ${MAX_COMMAND_LENGTH} characters`);
-	decision = newDecision();
 	if (SKILL_CONTEXT_CALL.test(command)) return null;
+	const resolved = resolvedCommand(command, mode);
+	const reason = judgedReason(command, resolved, mode, cwd);
+	if (reason !== COMPUTED_TARGET) return reason;
+	// The only doubt is a computed write target. A variable set in an `&&`
+	// chain, or by a loop over literal words, may hold one of a few values:
+	// judge every reading, and ask if any one asks.
+	const readings = readingsOf(command, mode);
+	if (readings === null || readings.every((r) => r === resolved)) return reason;
+	for (const reading of readings) {
+		const why = judgedReason(command, reading, mode, cwd);
+		if (why !== null) return why;
+	}
+	return null;
+}
+
+const COMPUTED_TARGET = broken("a write target is computed");
+
+/** followsGitTail of a command; false when it cannot be tokenized. */
+function followsGitTailOf(command, mode) {
+	try {
+		return followsGitTail(tokenize(command, mode));
+	} catch (err) {
+		if (err instanceof Unparseable) return false;
+		throw err;
+	}
+}
+
+/** The reason for `command` analysed as `resolved` (its literal variables read,
+    _literal-variables.mjs); the marker check reads the command as written. */
+function judgedReason(command, resolved, mode, cwd) {
+	decision = newDecision();
 	if (typeof cwd === "string") decision.place = { dir: cwd };
+	decision.followsGitTail = followsGitTailOf(resolved, mode);
 	return (
-		analyzeCommand(resolvedCommand(command, mode), mode) ??
+		analyzeCommand(resolved, mode) ??
 		markerReason(command, mode) ??
 		configCallReason() ??
 		gitWriteReason(gitWriteVerdict(decision.gitWrites, cwd))
 	);
+}
+
+/** literalReadings of a Bash command, or null (none, or too many). */
+function readingsOf(command, mode) {
+	if (mode !== "bash") return null;
+	try {
+		return literalReadings(command, (text) => tokenize(text, mode), {
+			env: process.env,
+		});
+	} catch (err) {
+		if (err instanceof Unparseable) return null;
+		throw err;
+	}
 }
 
 // The metadata call in the skills' SKILL.md, exactly as written there: Claude Code
@@ -3593,7 +3706,9 @@ const SKILL_CONTEXT_CALL =
 function resolvedCommand(command, mode) {
 	if (mode !== "bash") return command;
 	try {
-		return withLiteralVariables(command, tokenize(command, mode));
+		return literalCommand(command, (text) => tokenize(text, mode), {
+			env: process.env,
+		});
 	} catch (err) {
 		if (err instanceof Unparseable) return command;
 		throw err;
@@ -3930,7 +4045,9 @@ function onePlaceAfter(segment, mode, place) {
 	const name = commandName(words[run]?.value ?? "");
 	if (DIR_RESTORERS.has(name))
 		return { problem: `${name} leaves the directory unknown` };
-	if (!DIR_CHANGERS[mode].has(name) || place.problem) return place;
+	if (!DIR_CHANGERS[mode].has(name)) return place;
+	// Another change from below a git folder is not followed there.
+	if (place.problem) return { problem: place.problem };
 	if (!isPlainCommand(segment, mode))
 		return { problem: `${name} runs where it cannot move the shell` };
 	return changedPlace(segment, run, name, place);
@@ -4019,10 +4136,66 @@ function targetPlace(target, name, place) {
 			? { problem: "no repository top to follow" }
 			: { dir: top };
 	}
-	if (isComputed(target)) return { problem: "the directory is computed" };
+	if (isComputed(target)) return computedPlace(target);
 	if (UNFOLLOWED_DIRECTORY.test(target.value))
 		return { problem: `${name} ${target.value} leaves the directory unknown` };
 	return followedDir(place.dir, target.value);
+}
+
+/** A computed directory: unknown, but below a git folder at `gitTail` when the
+    word is a git-folder query and literal text after it
+    (`cd "$(git rev-parse --git-common-dir)/odin/spikes"`), so a relative write
+    there is judged by its parts below the folder (_git-folder.mjs). */
+function computedPlace(target) {
+	const problem = "the directory is computed";
+	if (!decision.followsGitTail) return { problem };
+	const gitTail = plainGitFolderTail(target);
+	return gitTail === undefined ? { problem } : { problem, gitTail };
+}
+
+// Words that change, or may change, the shell's directory.
+const DIRECTORY_WORDS = new Set([
+	...DIR_CHANGERS.bash,
+	...DIR_CHANGERS.ps,
+	...DIR_RESTORERS,
+	...SHELL_STATE_WORDS,
+	"command",
+	"trap",
+]);
+
+// Shells, interpreters and launchers that may run inline code, whose own `cd`
+// the hook does not read (`sh -c 'cd ..; …'`, `node -e`, `xargs sh`).
+const INLINE_RUNNERS = new Set([
+	"sh",
+	"bash",
+	"zsh",
+	"dash",
+	"ksh",
+	"fish",
+	"pwsh",
+	"powershell",
+	"cmd",
+	"node",
+	"python",
+	"python3",
+	"py",
+	"perl",
+	"ruby",
+	"xargs",
+	"env",
+]);
+
+/** May a git-folder `cd` be followed below the folder? Only when it is the one
+    word in the whole command that can change the directory: no other `cd`, no
+    function or `eval` that may hide one, and no shell or interpreter that may
+    run inline code. */
+function followsGitTail(segments) {
+	const words = segments.flatMap((s) => s.words);
+	const runsInline = words.some((w) =>
+		INLINE_RUNNERS.has(commandBase(w.value)),
+	);
+	const changers = words.filter((w) => DIRECTORY_WORDS.has(w.value));
+	return !runsInline && changers.length <= 1;
 }
 
 /** `"$(git rev-parse --show-toplevel)"`, or PowerShell's
