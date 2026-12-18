@@ -322,7 +322,7 @@ describe("validate asks about a child import record diagnostic (odin#22)", () =>
 			"utf-8",
 		).replace(/\s+/g, " ");
 		expect(text).toContain(
-			"`uncertain` is never proven: when `data.rerun` is non-empty, pytest or Playwright stopped before running those tests, so re-prove each listed call separately and count only those calls' verdicts for them; when `data.rerun` is empty and diagnostics report `child import record incomplete`, a Python child process exited without `atexit` (partial module list, with no checkout leak seen in recorded lines), so keep it in the slice's developer question for the developer to judge whether the child could have imported checkout code.",
+			"`uncertain` is never proven: a `data.rerun` line is a test that never ran, even after the follow-up runs (`data.follow_ups`, same section), so re-prove each listed call separately and count only those calls' verdicts for them; when `data.rerun` is empty and diagnostics report `child import record incomplete`, a Python child process exited without `atexit` (partial module list, with no checkout leak seen in recorded lines), so keep it in the slice's developer question for the developer to judge whether the child could have imported checkout code.",
 		);
 	});
 });
