@@ -1,0 +1,343 @@
+// next-scope.ts: the scope `odin next` answers for (odin-next-v1), the current branch
+// only: the feature naming it (`--feature` picks among several, never another branch's;
+// next-walk.ts walks it), else the one flat design in `.odin/artifacts/designs/` whose
+// `branch:` is it, else the discover, research and solutions briefs on it; `--brief`
+// names a design or stage brief. Several at one level is an Unsure naming the flag.
+// An open developer question in this worktree comes before any step.
+//
+// A flat design: its approval stop in status's words, then its one contract built from
+// the integration base to HEAD and judged like a slice; a flat brief's acceptance is
+// prose, so after its gates the reviews and reports decide (next-state.ts postBuild).
+// The stage briefs: research unfinished is resumed; a solutions brief, else a complete
+// research brief, owes a design (or, `lane: fast` research, the build); a discover brief
+// unfinished is the developer's interview, complete it owes research; nothing is start.
+// Explore is never named: only a person picks it.
+//
+// Importable: nextOf, Outcome.
+
+import { DETACHED } from "../skills/_shared/cycles.mjs";
+import { realPosix } from "../skills/_shared/real-path.mjs";
+import {
+	buildOwed,
+	type Call,
+	firstBase,
+	type Placed,
+	placed,
+	preflightCall,
+	statusStop,
+	type Where,
+} from "./next-parts.ts";
+import type { Lane, NextReads } from "./next-read.ts";
+import {
+	type Built,
+	judgeBuilt,
+	postBuild,
+	type Step,
+	short,
+	step,
+	Unsure,
+	unsure,
+} from "./next-state.ts";
+import { statusNext } from "./next-step.ts";
+import { featureOutcome } from "./next-walk.ts";
+import {
+	approvalOf,
+	approvalState,
+	type FeatureView,
+} from "./status-artifacts.ts";
+import { waitingOn } from "./status-waiting.ts";
+
+export type Outcome = Placed & { readonly context: string };
+
+/** A flat design's own approval stop, in status's words. */
+const designApproval = (r: NextReads, file: string): Step | null => {
+	const { approval } = approvalOf(r.abs(file));
+	const state = approvalState(approval);
+	if (state === "unknown" || state === "broken")
+		throw new Unsure(
+			`${file}: ${approval}`,
+			statusNext({ action: "reconcile", target: file, reason: approval }),
+		);
+	if (state !== "reopens" && state !== "none") return null;
+	const status = r.docAt(file)?.fm.status ?? "no status";
+	return statusStop(r, null, [
+		{ kind: "designs", file, title: null, status, approval },
+	]);
+};
+
+/** The flat design's one contract: `--slice`, else its only Test Contract. */
+const designContract = (r: NextReads, file: string, call: Call): string => {
+	const contract = call.slice ?? r.contractOf(r.abs(file));
+	if (contract !== null) return contract;
+	throw unsure(
+		`cannot tell the contract of ${r.open(file)}: one ### Test Contract, or pass --slice <id>`,
+		"pass --slice <contract id>",
+	);
+};
+
+const headOf = (r: NextReads): string => {
+	if (r.head !== null) return r.head;
+	throw unsure("HEAD names no commit", "commit the design's work first");
+};
+
+const designOutcome = (r: NextReads, file: string, call: Call): Placed => {
+	const shown = r.open(file);
+	const stop = designApproval(r, file);
+	if (stop !== null)
+		return {
+			step: stop,
+			where: placed({ scope: "design", slice_file: shown }),
+		};
+	const contract = designContract(r, file, call);
+	const doc = r.docAt(file);
+	const head = headOf(r);
+	const base = firstBase(r, head);
+	const where = (lane: Lane): Where =>
+		placed(
+			{ scope: "design", contract, slice: contract, slice_file: shown },
+			lane,
+		);
+	if (base === head)
+		return {
+			where: where(r.laneOf(doc, doc, null)),
+			step: buildOwed(
+				shown,
+				`${r.branch} has no commit past its base ${short(base)}`,
+			),
+		};
+	const range = { base, candidate: head };
+	const lane = r.laneOf(doc, doc, range);
+	const built: Built = {
+		file: shown,
+		abs: r.abs(file),
+		feature: null,
+		contract,
+		...range,
+		preflight: preflightCall(shown, range),
+	};
+	const owed = judgeBuilt(r.sliceLook, built);
+	if (owed !== null) return { where: where(lane), step: owed };
+	const end = {
+		kind: "design",
+		doc: shown,
+		folder: shown,
+		base,
+		head,
+		fast: lane.fast,
+		toAccept: [],
+	} as const;
+	return { where: where(lane), step: postBuild(r.chainLook, end) };
+};
+
+type Brief = {
+	readonly kind: string;
+	readonly file: string;
+	readonly status: string;
+	readonly fast: boolean;
+};
+
+const STAGE_KINDS = ["discover", "research", "solutions"] as const;
+
+const briefsOn = (r: NextReads, only: string | null): Brief[] =>
+	STAGE_KINDS.flatMap((kind) =>
+		r.markdownIn(`.odin/artifacts/${kind}`).flatMap((file) => {
+			const doc = r.docAt(file);
+			const picked =
+				only === null ? doc?.fm.branch === r.branch : file === only;
+			if (!picked) return [];
+			const status = doc?.fm.status ?? "no status";
+			return [
+				{ kind, file: r.open(file), status, fast: doc?.fm.lane === "fast" },
+			];
+		}),
+	);
+
+const one = (briefs: readonly Brief[], kind: string): Brief | null => {
+	const found = briefs.filter((b) => b.kind === kind);
+	if (found.length > 1)
+		throw unsure(
+			`${found.length} ${kind} briefs name the branch: ${found.map((b) => b.file).join(", ")}`,
+			"pass --brief <path>",
+		);
+	return found[0] ?? null;
+};
+
+/** The step a research or solutions brief owes, or null with neither. */
+const designStep = (
+	research: Brief | null,
+	solutions: Brief | null,
+): Step | null => {
+	if (research !== null && research.status !== "complete")
+		return step({
+			state: "brief-unfinished",
+			stage: "research",
+			next: `/odin:research ${research.file}`,
+			reason: `${research.file} is ${research.status}`,
+			gate: null,
+		});
+	const from = solutions ?? research;
+	if (from === null) return null;
+	const fast = solutions === null && from.fast;
+	return step({
+		state: "design-owed",
+		stage: fast ? "implement" : "design",
+		next: `${fast ? "/odin:implement" : "/odin:design"} ${from.file}`,
+		reason: `${from.file} is done and no feature or design names the branch`,
+		gate: null,
+	});
+};
+
+const discoverStep = (discover: Brief | null): Step => {
+	if (discover === null)
+		return step({
+			state: "start",
+			stage: "start",
+			next: "none (the developer names the work: /odin:discover)",
+			reason: "nothing on this branch is in progress",
+			gate: null,
+		});
+	if (discover.status !== "complete")
+		return step({
+			state: "brief-unfinished",
+			stage: "discover",
+			next: `none (finish the interview in ${discover.file})`,
+			reason: "discover is an interview with the developer",
+			gate: null,
+		});
+	return step({
+		state: "research-owed",
+		stage: "research",
+		next: `/odin:research ${discover.file}`,
+		reason: `${discover.file} is complete and no research names the branch`,
+		gate: null,
+	});
+};
+
+const briefStep = (briefs: readonly Brief[]): Step =>
+	designStep(one(briefs, "research"), one(briefs, "solutions")) ??
+	discoverStep(one(briefs, "discover"));
+
+/** The flat designs whose `branch:` is the branch, or `only`. */
+const designsOn = (r: NextReads, only: string | null): string[] =>
+	r
+		.markdownIn(".odin/artifacts/designs")
+		.filter((file) =>
+			only === null ? r.docAt(file)?.fm.branch === r.branch : file === only,
+		);
+
+/** `path` as a home-relative name with `/`. */
+const homeFile = (r: NextReads, path: string): string => {
+	const plain = path.replaceAll("\\", "/");
+	const abs = realPosix(r.abs(plain));
+	const home = realPosix(r.home);
+	return abs.startsWith(`${home}/`) ? abs.slice(home.length + 1) : plain;
+};
+
+/** The feature the call is about, or null for none on the branch. */
+const featureOf = (r: NextReads, call: Call): FeatureView | null => {
+	const named = r.read.picked.onBranch;
+	if (call.feature === undefined) {
+		if (named.length <= 1) return named[0] ?? null;
+		const slugs = named.map((f) => f.slug).sort();
+		throw unsure(
+			`${named.length} features name branch ${r.branch}: ${slugs.join(", ")}`,
+			"pass --feature <slug>",
+		);
+	}
+	const found = named.find((f) => f.slug === call.feature);
+	if (found !== undefined) return found;
+	throw unsure(
+		`feature ${call.feature} does not name branch ${r.branch}`,
+		`pass --feature <slug> of a feature on ${r.branch}`,
+	);
+};
+
+type Scoped = Placed & { readonly why: string };
+
+const briefsOutcome = (r: NextReads, brief: string | null): Scoped => {
+	const briefs = briefsOn(r, brief);
+	if (brief !== null && briefs.length === 0)
+		throw unsure(
+			`${brief} is no design or stage brief`,
+			"pass --brief <path> of a design, discover, research or solutions brief",
+		);
+	const research = briefs.filter((b) => b.kind === "research");
+	const lane: Lane = {
+		fast: research.some((b) => b.fast),
+		from: research.map((b) => `research lane: ${b.fast ? "fast" : "normal"}`),
+	};
+	const scope = briefs.length === 0 ? "none" : "briefs";
+	const why = `the briefs on branch ${r.branch}`;
+	return { step: briefStep(briefs), where: placed({ scope }, lane), why };
+};
+
+const designOrBriefs = (
+	r: NextReads,
+	call: Call,
+	brief: string | null,
+): Scoped => {
+	const designs = designsOn(r, brief);
+	if (designs.length > 1)
+		throw unsure(
+			`${designs.length} flat designs name branch ${r.branch}: ${designs.join(", ")}`,
+			"pass --brief <path>",
+		);
+	const [design] = designs;
+	if (design === undefined) return briefsOutcome(r, brief);
+	return { ...designOutcome(r, design, call), why: `design ${design}` };
+};
+
+const scopedStep = (r: NextReads, call: Call): Scoped => {
+	if (call.brief !== undefined)
+		return designOrBriefs(r, call, homeFile(r, call.brief));
+	const feature = featureOf(r, call);
+	if (feature === null) return designOrBriefs(r, call, null);
+	const why = `feature ${feature.slug} (it names branch ${r.branch})`;
+	return { ...featureOutcome(r, feature, call), why };
+};
+
+/** Why the ask markers cannot be told, or null when they can. */
+const unreadAsk = (asked: ReturnType<typeof waitingOn>): string | null => {
+	const [unread] = asked.diagnostics;
+	if (unread !== undefined) return unread;
+	const { waiting } = asked;
+	return asked.isAsk && "reason" in waiting ? waiting.reason : null;
+};
+
+/** The open question of this worktree, or null; what cannot be read is an Unsure. */
+const questionOpen = (r: NextReads): Step | null => {
+	const asked = waitingOn({
+		worktree: realPosix(r.root),
+		branch: r.branch,
+		commonDir: r.commonDir,
+		handoff: { status: "none" },
+		next: null,
+	});
+	const unread = unreadAsk(asked);
+	if (unread !== null)
+		throw unsure(
+			`cannot tell whether a question is open: ${unread}`,
+			"a person settles the ask markers, then runs odin next again",
+		);
+	if (!asked.isAsk) return null;
+	return step({
+		state: "question-open",
+		stage: "implement",
+		next: `none (answer the open question in ${r.root})`,
+		reason: "a question to the developer is open in this worktree",
+		gate: null,
+	});
+};
+
+/** The one next step for the call, from what was read. */
+export const nextOf = (r: NextReads, call: Call): Outcome => {
+	if (r.branch === DETACHED)
+		throw unsure("HEAD is detached", "check out the feature's branch");
+	const scoped = scopedStep(r, call);
+	const question = questionOpen(r);
+	return {
+		where: scoped.where,
+		step: question ?? scoped.step,
+		context: `scope ${scoped.why}`,
+	};
+};

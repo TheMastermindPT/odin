@@ -1,0 +1,195 @@
+// tests/helpers/next-fixtures.mjs: throwaway repositories for the `odin next` tests
+// (odin-next-v1). A repository on `main` (its `.odin/` gitignored) holds feature
+// `alpha`: an approved `intent.md` and slice file `01-s1.md` (file id `s1`) whose one
+// Test Contract is `parse-v1` (B1, B2), built on `feat/s1`: base X (main), candidate
+// Y. Proof lines are written straight into `<git-common-dir>/odin/proof/t.jsonl`, in
+// the shape proof-log.ts appends.
+
+import { appendFileSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { recordApproval } from "../../skills/_shared/approval.mjs";
+import { runCli } from "../../src/cli.ts";
+import { commonDirOf, git, ignoredOdinRepo, put } from "./status.mjs";
+
+export const FEATURE = ".odin/artifacts/features/alpha";
+export const S1 = `${FEATURE}/slices/01-s1.md`;
+export const S2 = `${FEATURE}/slices/02-s2.md`;
+export const INTENT = `${FEATURE}/intent.md`;
+
+const front = (fields) =>
+	`---\ndate: d\nauthor: a\ncommit: c\nrepository: r\n${Object.entries(fields)
+		.filter(([, value]) => value !== undefined)
+		.map(([key, value]) => `${key}: ${value}`)
+		.join("\n")}\n---\n`;
+
+const behaviours = (ids) =>
+	ids
+		.map((id) => `- **Behavior ${id}**: It works.\n  - Example: 1 -> 1.\n`)
+		.join("");
+
+/** A slice (or design) document: frontmatter, a `Lane:` line unless null, and one
+    Test Contract per entry of `contracts`. */
+export const sliceText = ({
+	contracts = ["parse-v1"],
+	buildBranch = "feat/s1",
+	branch = "feat/alpha",
+	status = "in-progress",
+	lane = "normal",
+	ids = ["B1", "B2"],
+} = {}) => `${front({ branch, build_branch: buildBranch || undefined, status })}
+# Slice
+
+${lane === null ? "" : `Lane: ${lane}\n`}
+${contracts.map((c) => `### Test Contract: ${c}\n\n${behaviours(ids)}`).join("\n")}
+## Write set
+
+- \`src/a.mjs\`
+
+## Developer Context
+
+- 2026-11-20: agreed.
+`;
+
+export const intentText = ({ branch = "feat/alpha", lane = "normal" } = {}) =>
+	`${front({ branch, status: "ready", lane, lane_reasons: '["fixture"]' })}
+# Alpha
+
+### Test Contract: alpha
+
+${behaviours(["B1"])}
+## Developer Context
+
+- 2026-11-20: agreed.
+`;
+
+/** Writes `text` at `rel` and records its approval of `ids`; returns the path. */
+export const approved = (dir, rel, text, ids) => {
+	const path = put(dir, rel, text);
+	const { decision } = recordApproval(path, ids, dir);
+	if (decision !== "recorded")
+		throw new Error(`approval of ${rel}: ${decision}`);
+	return path;
+};
+
+/** Commits `text` at `rel` with `message` lines; returns the new HEAD. */
+export const commit = (dir, rel, text, ...message) => {
+	put(dir, rel, text);
+	git(dir, "add", "-A");
+	git(dir, "commit", "-q", ...message.flatMap((m) => ["-m", m]));
+	return git(dir, "rev-parse", "HEAD");
+};
+
+/** Feature alpha with slice s1 approved; on `feat/s1` with candidate Y unless
+    `build` is false. `intent` and `slice` override their documents. */
+export const world = (root, { intent = {}, slice = {}, build = true } = {}) => {
+	const dir = ignoredOdinRepo(root);
+	const X = git(dir, "rev-parse", "HEAD");
+	approved(dir, INTENT, intentText(intent), ["alpha"]);
+	const s1 = approved(
+		dir,
+		S1,
+		sliceText(slice),
+		slice.contracts ?? ["parse-v1"],
+	);
+	// No build_branch: work on the intent's branch, which names the feature.
+	const branch =
+		slice.buildBranch === undefined
+			? "feat/s1"
+			: slice.buildBranch || "feat/alpha";
+	git(dir, "switch", "-q", "-c", branch);
+	const Y = build
+		? commit(
+				dir,
+				"tests/a.test.mjs",
+				'it("B1: adds", () => {});\nit("B2: subtracts", () => {});\n',
+				"s1",
+			)
+		: X;
+	return { dir, X, Y, s1 };
+};
+
+const proofFile = (dir) => {
+	const folder = join(commonDirOf(dir), "odin", "proof");
+	mkdirSync(folder, { recursive: true });
+	return join(folder, "t.jsonl");
+};
+
+/** Appends one proof record line, `fields` over a schema-1 red line of alpha
+    parse-v1. */
+export const proofLine = (dir, fields) =>
+	appendFileSync(
+		proofFile(dir),
+		`\n${JSON.stringify({
+			schema: 1,
+			odin: "0.3.0",
+			at: new Date().toISOString(),
+			kind: "red",
+			verdict: "acceptable",
+			summary: "s",
+			worktree: dir,
+			branch: "feat/s1",
+			feature: "alpha",
+			slice: "parse-v1",
+			base: null,
+			outcome: null,
+			tests: [],
+			preflight: null,
+			...fields,
+		})}\n`,
+	);
+
+export const preflightAt = (dir, commit, verdict = "acceptable", fields = {}) =>
+	proofLine(dir, {
+		kind: "preflight",
+		verdict,
+		commit,
+		preflight: { findings: 0, unchecked: 0 },
+		...fields,
+	});
+
+export const redAt = (dir, commit, behaviour, fields = {}) =>
+	proofLine(dir, {
+		commit,
+		tests: [
+			{
+				id: `tests/a.test.mjs::${behaviour}: x`,
+				behaviour,
+				bucket: "failed",
+				two_sided: null,
+				two_sided_why: null,
+			},
+		],
+		...fields,
+	});
+
+/** Preflight acceptable and B1, B2 red at `commit` (gate-passed). */
+export const passedAt = (dir, commit, fields = {}) => {
+	preflightAt(dir, commit, "acceptable", fields);
+	for (const b of ["B1", "B2"]) redAt(dir, commit, b, fields);
+};
+
+/** A deep-review file `name` on `branch` at `commit`. */
+export const review = (dir, name, { branch, commit: at, status = "clear" }) =>
+	put(
+		dir,
+		`.odin/artifacts/reviews/${name}.md`,
+		`${front({ branch, commit: at, status: "ready", merge_status: status })}\n# Code Review\n`,
+	);
+
+/** A validation report `name` of `parent`. */
+export const validation = (dir, name, { parent, verdict }) =>
+	put(
+		dir,
+		`.odin/artifacts/validation/${name}.md`,
+		`${front({ status: "ready", verdict, parent: `"${parent}"` })}\n## Validation Report\n`,
+	);
+
+/** `odin ...args` in-process in `cwd`: its exit code and envelope. */
+export const odin = (cwd, args) => {
+	const { text, exitCode } = runCli(args, { cwd });
+	return { exitCode, envelope: JSON.parse(text) };
+};
+
+export const next = (cwd, args = []) => odin(cwd, ["next", ...args]);
+
+export const short = (sha) => sha.slice(0, 7);
