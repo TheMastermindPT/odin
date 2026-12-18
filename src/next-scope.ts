@@ -360,10 +360,13 @@ const unreadAsk = (asked: ReturnType<typeof waitingOn>): string | null => {
 	return asked.isAsk && "reason" in waiting ? waiting.reason : null;
 };
 
-const askerOf = ({ session }: OpenAsk): string =>
-	session === null
-		? "a session its marker does not name"
-		: `session ${session}`;
+const askerOf = ({ session, agent }: OpenAsk): string => {
+	const of =
+		session === null
+			? "a session its marker does not name"
+			: `session ${session}`;
+	return agent === null ? of : `subagent ${agent} of ${of}`;
+};
 
 const ageOf = ({ at }: OpenAsk): string => agoText(new Date(at).toISOString());
 
@@ -389,7 +392,7 @@ const questionOpen = (r: NextReads): Step | null => {
 		state: "question-open",
 		stage: "implement",
 		next: `none (answer the open question of ${who} in ${r.root})`,
-		reason: `${who} asked a question ${ageOf(newest)} and nothing shows it ended; if that session is gone, delete its marker ${newest.marker}`,
+		reason: `${who} asked a question ${ageOf(newest)} and nothing shows it ended; if that ${newest.agent === null ? "session" : "subagent"} is gone, delete its marker ${newest.marker}`,
 		gate: {
 			name: "question",
 			state: "awaiting",

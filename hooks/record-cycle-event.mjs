@@ -14,9 +14,9 @@
 //     `kind` of the file, `source`, `test`, `artifact` (in `.odin/`) or `other`
 //     (source-vocab.mjs owns each word). The path itself is never kept, and an edit of
 //     a file outside the worktree records nothing.
-// A line of an event from inside a subagent also carries its `agent_id`: the session's
-// own work shows that a question it asked has ended (skills/_shared/asks.mjs), an
-// agent's does not.
+// A line or a stored question of an event from inside a subagent also carries its
+// `agent_id`: only the asker's own work, the main conversation's or that subagent's,
+// shows that its question has ended (skills/_shared/asks.mjs).
 // A decision line also carries `wait_ms`, how long the developer took to answer: the
 // time from the question's PreToolUse (which stores when it was asked, by which
 // session, in which worktree and on which branch, by tool_use_id, under
@@ -69,6 +69,12 @@ const textOrNull = (value) => (typeof value === "string" ? value : null);
 /** A name, or null when the event gives none or an empty one ("unknown", never ""). */
 const nameOrNull = (value) =>
 	typeof value === "string" && value !== "" ? value : null;
+
+/** `{ agent_id }` for an event from inside a subagent, else `{}`. */
+const agentField = (event) => {
+	const agentId = nameOrNull(event.agent_id);
+	return agentId === null ? {} : { agent_id: agentId };
+};
 
 const askFile = (asks, toolUseId) =>
 	join(asks, `${toolUseId.replace(/[^\w.-]/g, "_")}.json`);
@@ -144,6 +150,7 @@ function storeAskTime(place, event) {
 	const marker = {
 		at: Date.now(),
 		session_id: textOrNull(event.session_id),
+		...agentField(event),
 		worktree: place.worktree,
 		branch: place.branch,
 	};
@@ -322,13 +329,12 @@ function appendLine(place, event, fields) {
 		fields.event === "decision"
 			? waitField(takeAskTime(place.asks, event.tool_use_id))
 			: {};
-	const agentId = nameOrNull(event.agent_id);
 	const line = {
 		v: 1,
 		time: new Date().toISOString(),
 		branch: place.branch,
 		session: textOrNull(event.session_id),
-		...(agentId === null ? {} : { agent_id: agentId }),
+		...agentField(event),
 		...fields,
 		...wait,
 	};

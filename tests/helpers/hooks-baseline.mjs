@@ -95,6 +95,7 @@ const ADDED_ENTRIES = [
 		},
 	],
 	// The end of a question: tests/open-question.test.mjs.
+	["SubagentStop", { matcher: "", hooks: [END_ASKS] }],
 	["Stop", { matcher: "", hooks: [END_ASKS] }],
 	["SessionEnd", { matcher: "clear", hooks: [END_ASKS] }],
 ];

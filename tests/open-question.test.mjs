@@ -1,9 +1,9 @@
 // tests/open-question.test.mjs: when a question to the developer is still open
 // (status-waiting.ts waitingOn), read the same by `odin next`, `odin status --all` and
-// `odin board`. Only the session that asked can show that its question ended, by what it
-// does itself after it: an edit, a stage, the end of its turn or a `/clear`. Another
-// session in the worktree, or the asking session's own agents (which run on while the
-// question waits), never close it, and neither does age.
+// `odin board`. Only the asker can show that its question ended, by what it does itself
+// after it: an edit, a stage, the end of its turn or, for the main session, a `/clear`.
+// Another session in the worktree, the agents of the session that asked, or the main
+// session when a fork of it asked, never close it, and neither does age.
 // Seams: the cycle hook and hooks/end-asks.mjs on stdin, the cycle shard, the ask marker
 // and the CLI.
 
@@ -97,8 +97,9 @@ const hookEdit = (dir, session, fields = {}) =>
 		}),
 	);
 
-/** The cycle hook on a question asked in `dir` by another session, now. */
-const hookAsk = (dir) =>
+/** The cycle hook on a question asked in `dir`, now: by another session, unless
+    `fields` say who. */
+const hookAsk = (dir, fields = {}) =>
 	runHook(
 		HOOK,
 		JSON.stringify({
@@ -108,6 +109,7 @@ const hookAsk = (dir) =>
 			session_id: "other",
 			cwd: dir,
 			tool_input: { questions: [] },
+			...fields,
 		}),
 	);
 
@@ -301,7 +303,7 @@ describe("the asking session ends its turn or is cleared (hooks/end-asks.mjs)", 
 		TIMEOUT,
 	);
 
-	it("is registered on the end of a turn, and on no end of a session but a clear", () => {
+	it("is registered on the end of a turn, of a subagent too, and on no end of a session but a clear", () => {
 		const { hooks } = JSON.parse(readFileSync(hookFile("hooks.json"), "utf-8"));
 		const registered = Object.entries(hooks).flatMap(([event, entries]) =>
 			entries
@@ -311,10 +313,140 @@ describe("the asking session ends its turn or is cleared (hooks/end-asks.mjs)", 
 				.map(({ matcher }) => [event, matcher]),
 		);
 		expect(registered).toEqual([
+			["SubagentStop", ""],
 			["Stop", ""],
 			["SessionEnd", "clear"],
 		]);
 	});
+});
+
+describe("a question a fork of the session asked", () => {
+	const FORK = { session_id: "asker", agent_id: "f1" };
+	/** A question of the fork in a repository whose next step is an agent's (exit 0). */
+	const forkAsked = () => {
+		const dir = ignoredOdinRepo(temp());
+		put(
+			dir,
+			".odin/artifacts/discover/d.md",
+			"---\nbranch: main\nstatus: complete\n---\n# Brief\n",
+		);
+		hookAsk(dir, FORK);
+		return dir;
+	};
+
+	it.each([
+		["the main session ends its turn", (dir) => endHook(dir, "Stop")],
+		["the main session edits a file", (dir) => hookEdit(dir, "asker")],
+		[
+			"the main session is cleared",
+			(dir) => endHook(dir, "SessionEnd", { reason: "clear" }),
+		],
+		[
+			"another agent of the session edits a file",
+			(dir) => hookEdit(dir, "asker", { agent_id: "f2" }),
+		],
+		[
+			"another agent of the session stops",
+			(dir) => endHook(dir, "SubagentStop", { agent_id: "f2" }),
+		],
+		[
+			"an agent of another session with the same id stops",
+			(dir) =>
+				endHook(dir, "SubagentStop", { session_id: "other", agent_id: "f1" }),
+		],
+	])(
+		"stays open when %s",
+		(_, act) => {
+			const dir = forkAsked();
+			act(dir);
+			expect(next(dir).exitCode).toBe(1);
+			expect(readers(dir)).toEqual(OPEN);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"stays open when the main session starts a stage",
+		() => {
+			const dir = forkAsked();
+			record(dir, "asker", -1, {
+				event: "stage",
+				stage: "design",
+				via: "skill",
+			});
+			expect(readers(dir)).toEqual(OPEN);
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		["edits a file", (dir) => hookEdit(dir, "asker", { agent_id: "f1" })],
+		[
+			"stops",
+			(dir) =>
+				expect(endHook(dir, "SubagentStop", { agent_id: "f1" })).toBe(""),
+		],
+	])(
+		"ends once that fork %s",
+		(_, act) => {
+			const dir = forkAsked();
+			act(dir);
+			expect(next(dir).exitCode).toBe(0);
+			expect(readers(dir)).toEqual(ENDED);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"does not end with the main session's own question",
+		() => {
+			const dir = forkAsked();
+			ask(dir, "a", 5);
+			endHook(dir, "Stop");
+			expect(markers(dir)).toEqual(["now"]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"odin next says that a subagent asked, and which",
+		() => {
+			const { envelope } = next(forkAsked());
+			expect(envelope.next).toContain(
+				"the open question of subagent f1 of session asker in ",
+			);
+			expect(envelope.data.reason).toMatch(
+				/^subagent f1 of session asker asked a question .* if that subagent is gone, delete its marker /,
+			);
+			expect(envelope.data.gate.evidence).toEqual([
+				expect.stringMatching(/: subagent f1 of session asker, asked /),
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a marker whose agent_id is no text is broken, never the session's own",
+		() => {
+			const dir = ignoredOdinRepo(temp());
+			ask(dir, "a", 5, { agent_id: 7 });
+			const { exitCode, envelope } = next(dir);
+			expect(exitCode).toBe(2);
+			expect(envelope.summary).toMatch(/a\.json unreadable: .*agent_id/);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a subagent's stop that names no agent ends nothing, and says so",
+		() => {
+			const dir = ignoredOdinRepo(temp());
+			ask(dir, "a", 5);
+			expect(endHook(dir, "SubagentStop")).toMatch(/no agent_id/);
+			expect(markers(dir)).toEqual(["a"]);
+		},
+		TIMEOUT,
+	);
 });
 
 describe("a new question never deletes an old one that is open", () => {

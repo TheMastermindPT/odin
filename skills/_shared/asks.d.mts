@@ -12,6 +12,8 @@ export type OpenAsk = {
 	readonly at: number;
 	/** The session that asked, or null when its marker names none. */
 	readonly session: string | null;
+	/** The subagent of that session that asked, or null for its main conversation. */
+	readonly agent: string | null;
 	/** The marker file, absolute, with `/`. */
 	readonly marker: string;
 };
