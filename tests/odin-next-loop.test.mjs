@@ -84,6 +84,21 @@ describe("every exit-0 step moves the records", () => {
 	);
 
 	it(
+		"s1 preflighted at its own commit, then s2 stacked on top: s1's reds are proven at that commit",
+		() => {
+			const w = builtWorld();
+			expect(perform(w.dir, next(w.dir).envelope.next).exitCode).toBe(0);
+			approved(w.dir, S2, sliceText({ contracts: ["s2-v1"] }), ["s2-v1"]);
+			commit(w.dir, "src/b.mjs", "b\n", "s2");
+			const { steps, stop } = walk(w.dir);
+			expect(steps.map((s) => s.state)).toEqual(["red-owed", "red-owed"]);
+			expect(steps[0].next).toContain(`--commit ${w.Y2}`);
+			expect(stop).toMatchObject({ exitCode: 1, state: "review-or-accept" });
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"a flat design with two contracts walks the one --slice names",
 		() => {
 			const dir = ignoredOdinRepo(temp());

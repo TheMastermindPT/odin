@@ -555,7 +555,7 @@ describe("a commit's slice in the record is its Test Contract id, as every other
 			);
 			expect(run.exitCode).toBe(2);
 			expect(run.envelope.summary).toBe(
-				`--commit ${Z} is not slice s1's: neither its accepted commit nor the head of its build branch feat/s1`,
+				`--commit ${Z} is not slice s1's: neither its accepted commit nor its candidate (its candidate is ${r.Y})`,
 			);
 			expect(shards(r.dir)).toEqual([]);
 		},

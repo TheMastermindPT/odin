@@ -79,7 +79,7 @@ import {
 	withGuidance,
 } from "./contract.ts";
 import { reproveNext } from "./next-step.ts";
-import { type ProofPlace, placeProblem, sliceIdOf } from "./proof-log.ts";
+import { type ProofPlace, sliceIdOf } from "./proof-log.ts";
 import {
 	brokenFollowUp,
 	type FollowUp,
@@ -91,6 +91,7 @@ import {
 	runDiagnostics,
 	withFollowUps,
 } from "./reprove-follow-up.ts";
+import { placeProblem } from "./slice-place.ts";
 import { recordRun } from "./verdict-log.ts";
 
 const USAGE =

@@ -38,6 +38,7 @@ import {
 	step,
 	unsure,
 } from "./next-state.ts";
+import { sliceCandidate } from "./slice-candidate.ts";
 import type { FeatureView, SliceView } from "./status-artifacts.ts";
 import { namedSlice } from "./status-resolve.ts";
 
@@ -147,35 +148,21 @@ class FeatureWalk {
 		);
 	}
 
-	/** True when a later unfinished slice than `i` sharing its branch has a preflight
-	    line while slice `i` has none. */
-	laterHasPreflight(sharing: readonly SliceView[]): boolean {
-		return sharing.some((s) => {
-			const id = this.contractOf(s);
-			return (
-				id !== null && this.r.preflightsOf(this.feature.slug, id).length > 0
-			);
-		});
-	}
-
-	/** The candidate of slice `i` built on `head`: the head, or, while later unfinished
-	    slices share its branch, its newest preflight line in the branch's history. */
+	/** The candidate of slice `i` built on `head`, by the one rule (slice-candidate.ts)
+	    reprove-red checks a named slice's commit against. */
 	candidate(i: number, head: string, contract: string): string {
+		const reads = {
+			feature: this.feature.slug,
+			slices: this.slices,
+			contractOf: (s: SliceView) => this.contractOf(s),
+			preflightsOf: this.r.preflightsOf,
+			reaches: this.r.reaches,
+		};
+		const found = sliceCandidate(reads, { index: i, head, contract });
+		if ("sha" in found) return found.sha;
 		const slice = this.slices[i] as SliceView;
-		const sharing = this.slices
-			.slice(i + 1)
-			.filter(
-				(s) =>
-					s.build_branch === slice.build_branch && acceptedCommit(s) === null,
-			);
-		if (sharing.length === 0) return head;
-		const own = this.r
-			.preflightsOf(this.feature.slug, contract)
-			.find((p) => this.r.reaches(p.commit, head));
-		if (own !== undefined) return own.commit;
-		if (!this.laterHasPreflight(sharing)) return head;
 		throw unsure(
-			`cannot tell which commit of ${slice.build_branch} is slice ${slice.id}'s: a later slice has a preflight line and ${slice.id} has none`,
+			found.why,
 			`run odin preflight for slice ${slice.id} at its own commit, then odin next again`,
 		);
 	}
