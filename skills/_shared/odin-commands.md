@@ -212,6 +212,20 @@ because a raised lane can be prose it does not read. An `/odin:implement` run
 already authorized for the next fast slice follows **Lanes** and does not need
 `odin next` there.
 
+## Running The Steps
+
+`odin run [--feature <slug>] [--max-steps <n>] [--dry-run]` does those steps for the
+developer, from their own terminal, in a linked worktree: each odin command there, each
+skill in a fresh background Claude session, until a person acts. It never approves,
+accepts, answers, pushes or opens a pull request. Never start it from a session: it
+blocks until it stops, and it may start the stage you are in a second time. In a
+session it started, work as always: ask what your skill asks, and the developer
+answers with `claude attach`. `--dry-run` only names the first step.
+
+- **Exit 1:** a person decides, the last step recorded nothing (`nothing changed`), or
+  `--max-steps` (10) ran.
+- **Exit 2:** it cannot tell, or a session failed. Nothing is started again by itself.
+
 ## Removing A Worktree
 
 Remove a linked worktree with `odin preserve --worktree <path> --remove`, never

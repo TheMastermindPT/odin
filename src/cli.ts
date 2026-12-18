@@ -50,6 +50,7 @@ import { preserveCommand } from "./preserve.ts";
 import { proofCommand } from "./proof-show.ts";
 import { ratchetCommand } from "./ratchet.ts";
 import { reproveRedCommand } from "./reprove-red.ts";
+import { runCommand } from "./run.ts";
 import { scanCommand } from "./scan.ts";
 import { seamFitCommand } from "./seam-fit.ts";
 import { statsCommand } from "./stats.ts";
@@ -74,6 +75,7 @@ const COMMANDS: readonly Command[] = [
 	statsCommand,
 	statusCommand,
 	nextCommand,
+	runCommand,
 	scanCommand,
 	seamFitCommand,
 	crossCommand,

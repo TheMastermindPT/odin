@@ -1,4 +1,5 @@
-// preserve-lock.ts: one `odin preserve` run at a time per store (preserve-store.ts).
+// preserve-lock.ts: one `odin preserve` run at a time per store (preserve-store.ts),
+// and one `odin run` per worktree (run.ts).
 // `<store>/lock/` is made with mkdir (atomic) and holds `owner.json` (`{ pid, host,
 // started_at }`). A lock whose pid is alive on this host, one owned on another host, or
 // one with no readable owner under 60 minutes old means another run is in progress:
@@ -66,14 +67,14 @@ const pidAlive = (pid: number): boolean => {
 };
 
 /** Makes the lock folder and its owner; false when it is already there. */
-const lockMade = (dir: string): boolean => {
+const lockMade = (dir: string, name: string): boolean => {
 	try {
 		mkdirSync(dir);
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException | null)?.code === "EEXIST")
 			return false;
 		throw new Error(
-			`preserve: cannot take the lock ${dir}: ${messageOf(error)}`,
+			`${name}: cannot take the lock ${dir}: ${messageOf(error)}`,
 		);
 	}
 	const owner = { pid: process.pid, host: hostname(), started_at: new Date() };
@@ -81,11 +82,12 @@ const lockMade = (dir: string): boolean => {
 	return true;
 };
 
-/** Takes the store's lock, clearing a stale one once: its release and the
-    diagnostics; a live holder is thrown broken. */
+/** Takes the store's lock for the command `name`, clearing a stale one once: its
+    release and the diagnostics; a live holder is thrown broken. */
 export const takeLock = (
-	store: Store,
+	store: Pick<Store, "root">,
 	now: Date,
+	name = "preserve",
 ): {
 	readonly release: () => void;
 	readonly diagnostics: readonly string[];
@@ -94,7 +96,7 @@ export const takeLock = (
 	mkdirSync(store.root, { recursive: true });
 	const diagnostics: string[] = [];
 	for (let attempt = 0; attempt < 2; attempt++) {
-		if (lockMade(dir))
+		if (lockMade(dir, name))
 			return {
 				release: () => rmSync(dir, { recursive: true, force: true }),
 				diagnostics,
@@ -102,10 +104,10 @@ export const takeLock = (
 		const holder = holderOf(dir, now);
 		if (holder.live) break;
 		rmSync(dir, { recursive: true, force: true });
-		diagnostics.push(`preserve: cleared a stale lock of pid ${holder.pid}`);
+		diagnostics.push(`${name}: cleared a stale lock of pid ${holder.pid}`);
 	}
 	const holder = holderOf(dir, now);
 	throw new Error(
-		`preserve: another preserve run is in progress (pid ${holder.pid}); run again when it ends`,
+		`${name}: another ${name} run is in progress (pid ${holder.pid}); run again when it ends`,
 	);
 };

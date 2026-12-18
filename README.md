@@ -156,7 +156,7 @@ Everything above, in full detail.
 
 Coding agents make writing code cheap, which means **building the wrong thing, shipping fake-green tests, accumulating quiet architectural rot, and rubber-stamping AI reviews** happen ten times faster too.
 
-Most prompt packs answer that with longer instructions. Odin pairs **21 composable slash workflows, 20 read-only specialist subagents, 29 standalone `odin` CLI commands, and Claude Code lifecycle hooks** to enforce five real checks across the loop:
+Most prompt packs answer that with longer instructions. Odin pairs **21 composable slash workflows, 20 read-only specialist subagents, 30 standalone `odin` CLI commands, and Claude Code lifecycle hooks** to enforce five real checks across the loop:
 
 1. **Alignment before code, not after a 2,000-line diff**
    - `/odin:discover` interviews you one question at a time in your own vocabulary and ends with a teach-back consensus check before a single file is touched.
@@ -227,6 +227,7 @@ Every stage is optional and composable:
 Odin ships a standalone, zero-dependency CLI (`bin/odin`, plus `bin/odin.cmd` when placed on Windows `PATH`) so you can run the same deterministic checks outside Claude Code or inside CI. Every command emits one strict JSON envelope and supports `--schema`:
 
 - **Setup & hygiene:** `odin init`, `odin doctor` (plus `odin doctor --tools`), `odin config --schema`, `odin clean` (dry-run by default), `odin preserve` (`--worktree`, `--remove`), `odin status` (`--all`, `--brief`, `--resolve`), `odin stats`
+- **Step by step:** `odin next` names the one next step and its reason; `odin run` (`--feature`, `--max-steps`, `--dry-run`) does those steps from a linked worktree, each skill in a fresh background Claude session, and stops when you decide: it never approves, accepts, pushes or opens a pull request
 - **Slice verification:** `odin approve`, `odin accept`, `odin preflight`, `odin reprove-red` (`--repeat 2`, `-- <cmd>` escape hatch), `odin proof` (`show`), `odin packet`, `odin fix-packet`, `odin glossary`, `odin seam-fit`, `odin decide`
 - **PR & quality gates:** `odin scan` (`--range`, `--all`, `--staged`, opt-in `--audit`), `odin evidence` (`--post`, `--reprove`), `odin surface`, `odin ratchet` (`--update`, `--selftest`), `odin lessons` (`check`, `list`), `odin migrations`, `odin facts-sweep` (`--json`, `--out`)
 - **Planning & cross-model:** `odin map`, `odin import-map`, `odin board` (`--stdout`, `--text`, `--open`), `odin cross` (`packet`, `schema`, `run`, `ingest`)
@@ -259,7 +260,7 @@ Because Odin installs lifecycle hooks in Claude Code, here is everything it runs
 - **Local by default:** Odin has no backend, no analytics, and no remote telemetry endpoints. Outbound actions are strictly opt-in and human-confirmed (`odin cross run`, `odin map publish --apply`, `odin evidence --post`, and `/odin:pr`).
 - **Local state written:**
   - `.odin/` in your repository (artifacts, config, decisions, evidence, guidance, ratchet rules, and Defect Memory lessons). Odin does not commit it; `/odin:init` lets you choose solo-only `.git/info/exclude` or shared team `.gitignore`.
-  - `<git-common-dir>/odin/` (local cycle timing shards under `cycles/`, prompt byte counts without prompt text, opt-in shadow guidance seen-marks under `guidance-seen/` pruned after 7 days, pending `/odin:issue` drafts, and the opt-in Python facts shadow log `facts-shadow.jsonl`; never committed).
+  - `<git-common-dir>/odin/` (local cycle timing shards under `cycles/`, what `odin run` started under `run/`, prompt byte counts without prompt text, opt-in shadow guidance seen-marks under `guidance-seen/` pruned after 7 days, pending `/odin:issue` drafts, and the opt-in Python facts shadow log `facts-shadow.jsonl`; never committed).
 - **Hooks (`hooks/hooks.json`):**
   - `SessionStart`: timestamp and git context, a Node 24+ check, a warning if another plugin with the same hooks is enabled, session state and pending handoff restore, opt-in shadow guidance seen-mark reset after compaction, and pending `/odin:issue` drafts.
   - `PreToolUse`: read-only rules for Odin's reviewer subagents, denial of secret-file reads, explicit confirmation before outward actions (`git push`, worktree creation, GitHub writes including `odin map publish --apply` and `odin evidence --post`, cross-model sends with `odin cross run`, computed `odin` subcommands, and `xargs odin`, plus, only in a repository with an `.odin/` folder or a worktree of one, branch creation and commits on a branch you have not approved), and local cycle timing.
