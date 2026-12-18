@@ -14,7 +14,7 @@ export declare function findCommand(
 	bin: string,
 	options?: { env?: NodeJS.ProcessEnv; cwd?: string },
 ): string;
-/** The stop of a timed call's process tree (taskkill on Windows, a process-group kill
+/** The stop of a timed call's process tree (taskkill on Windows, a process-table walk
     elsewhere) after a timeout or output over maxBuffer: `detail` null when it worked,
     else why not. */
 export type KillTree = {

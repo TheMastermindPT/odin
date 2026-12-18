@@ -7,12 +7,15 @@
 // Why a launcher: spawnSync's own timeout (and its maxBuffer limit) kills only the
 // direct child, so a tool's children (a test runner's web server, pnpm's node) kept
 // running and writing after the call returned.
-//   - Linux/macOS: the launcher stays in the caller's process group, so a Ctrl-C reaches
-//     it; the tool starts in a group of its own. On a timeout the launcher kills that
-//     group (SIGKILL); on SIGINT, SIGTERM or SIGHUP it sends the group SIGTERM, then
-//     SIGKILL once the tool is gone or after a short grace, and ends by the same signal.
-//     A tool's child that starts a process group of its own is out of reach: it relies
-//     on the tool's own cleanup.
+//   - Linux/macOS: the tool stays in the caller's process group (never detached), so a
+//     Ctrl-C, SIGTERM or SIGKILL to that group reaches the tool and everything under it
+//     directly, even with the launcher gone. On a timeout or output over `maxBuffer` the
+//     launcher walks the process table (process-tree.mjs) for the tool's descendants and
+//     sends them SIGTERM, then SIGKILL after a short grace; a table it cannot read is a
+//     failed kill, never a quiet kill of the tool alone. A SIGINT, SIGTERM or SIGHUP to
+//     the launcher alone goes on to the tool's tree, and the launcher ends by the same
+//     signal. Limit: a process that daemonises (double-forks to init) before the walk is
+//     out of reach.
 //   - Windows: Node puts a child in a job that dies with its parent, but the tool under a
 //     shim's cmd.exe breaks away, and once the tool is gone `taskkill /T` can no longer
 //     find its children. So on a timeout the launcher runs `taskkill /PID <tool> /T /F`
@@ -28,110 +31,14 @@
 
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { stopTree } from "./process-tree.mjs";
 
 const windows = () => process.platform === "win32";
 
-// The launchers' shared start. argv: the timeout in ms, the output limit in bytes, "1"
-// for each of stdout and stderr the caller reads through a pipe, then the launcher's
-// own arguments. `report` writes one JSON line on fd 3.
-const HEAD = [
-	'const { spawn, spawnSync } = require("node:child_process");',
-	'const { writeSync } = require("node:fs");',
-	'const { constants } = require("node:os");',
-	"const [ms, limit, out, err, ...rest] = process.argv.slice(1);",
-	"const report = (fields) => writeSync(3, `${JSON.stringify(fields)}\n`);",
-	"const wait = Math.min(Number(ms), 2147483647);",
-	'const stdio = ["inherit", out === "1" ? "pipe" : "inherit", err === "1" ? "pipe" : "inherit"];',
-];
-
-// The launchers' shared end, once `child`, `killTree` and `exitLike` exist. A piped
-// stream is relayed and counted here (stdout and stderr together, as spawnSync counts
-// them): past the limit the launcher stops the tree itself. On Windows a launcher the
-// caller's spawnSync killed would take the tool's job down with it while the tool's
-// children (broken away from that job) keep running.
-const TAIL = [
-	"const pid = child.pid ?? null;",
-	"if (pid !== null) report({ pid });",
-	"let ended = false;",
-	"const finish = (fields) => {",
-	"\tif (ended) return false;",
-	"\tended = true;",
-	"\tclearTimeout(timer);",
-	"\treport(fields);",
-	"\treturn true;",
-	"};",
-	"const timer = setTimeout(() => { if (finish({ timedOut: true, ...killTree() })) process.exit(1); }, wait);",
-	"let size = 0;",
-	"const relay = (stream, fd) => {",
-	'\tstream?.on("data", (chunk) => {',
-	"\t\tif (ended) return;",
-	"\t\tconst room = Number(limit) - size;",
-	"\t\tsize += chunk.length;",
-	"\t\tif (size <= Number(limit)) return writeSync(fd, chunk);",
-	"\t\tif (room > 0) writeSync(fd, chunk.subarray(0, room));",
-	"\t\tif (finish({ timedOut: false, overflow: true, ...killTree() })) process.exit(1);",
-	"\t});",
-	"};",
-	"relay(child.stdout, 1);",
-	"relay(child.stderr, 2);",
-	'child.on("error", (error) => { if (finish({ timedOut: false, spawnError: error.code ?? "error", errno: error.errno ?? null })) process.exit(1); });',
-	'child.on("close", (code, signal) => { if (finish({ timedOut: false })) exitLike(code, signal); });',
-];
-
-// POSIX. Own arguments: the file and its arguments. The tool gets a process group of
-// its own; SIGINT, SIGTERM or SIGHUP to the launcher (a Ctrl-C reaches it in the
-// caller's group) sends that group SIGTERM, then SIGKILL once the tool is gone or after
-// a short grace, and the launcher ends by the same signal.
-const POSIX_LAUNCHER = [
-	...HEAD,
-	"const [file, ...args] = rest;",
-	"const child = spawn(file, args, { stdio, detached: true });",
-	"const signalGroup = (signal) => {",
-	"\ttry { process.kill(-child.pid, signal); return null; }",
-	'\tcatch (error) { return error.code === "ESRCH" ? null : (error.code ?? "error"); }',
-	"};",
-	"const killTree = () => {",
-	'\tconst error = signalGroup("SIGKILL");',
-	"\treturn { pid: child.pid, status: error ? null : 0, error };",
-	"};",
-	// Ends this launcher by `signal`; a signal Node ignores (SIGPIPE) falls back to the
-	// shell's 128 + n.
-	"const raise = (signal) => {",
-	"\tprocess.removeAllListeners(signal);",
-	"\tprocess.kill(process.pid, signal);",
-	"\tsetTimeout(() => process.exit(128 + (constants.signals[signal] ?? 0)), 1000);",
-	"};",
-	"let stopping = null;",
-	"const exitLike = (code, signal) => {",
-	"\tif (stopping) { killTree(); return raise(stopping); }",
-	"\tif (signal) return raise(signal);",
-	"\tprocess.exit(code ?? 1);",
-	"};",
-	"const stop = (signal) => {",
-	"\tif (stopping) return;",
-	"\tstopping = signal;",
-	"\tclearTimeout(timer);",
-	'\tsignalGroup("SIGTERM");',
-	"\tsetTimeout(() => { killTree(); raise(signal); }, 2000);",
-	"};",
-	'for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, stop);',
-	...TAIL,
-].join("\n");
-
-// Windows. Own arguments: taskkill's path, "1" for a verbatim command line (cmd.exe's
-// /c line), the file and its arguments.
-const WINDOWS_LAUNCHER = [
-	...HEAD,
-	"const [taskkill, verbatim, file, ...args] = rest;",
-	'const child = spawn(file, args, { stdio, windowsVerbatimArguments: verbatim === "1", windowsHide: true });',
-	"const killTree = () => {",
-	"\tconst pid = child.pid ?? null;",
-	'\tconst res = pid === null ? { status: null, error: { code: "ENOPID" } } : spawnSync(taskkill, ["/PID", String(pid), "/T", "/F"], { timeout: 10000, windowsHide: true, stdio: "ignore" });',
-	"\treturn { pid, status: res.status, error: res.error?.code ?? null };",
-	"};",
-	"const exitLike = (code) => process.exit(code ?? 1);",
-	...TAIL,
-].join("\n");
+const LAUNCHER = fileURLToPath(
+	new URL("./spawn-tree-launcher.mjs", import.meta.url),
+);
 
 // The outer spawnSync's own timeout: only a net for a launcher that never answers.
 const LAUNCHER_GRACE_MS = 20_000;
@@ -179,52 +86,35 @@ const treeResult = (pid, status, error) => ({
 	detail:
 		status === 0
 			? null
-			: `${windows() ? "taskkill" : "kill of the process group"} failed (${error ?? `exit ${String(status)}`})`,
+			: `${windows() ? "taskkill" : "stopping the process tree"} failed (${error ?? `exit ${String(status)}`})`,
 });
 
 /** Stops the tree of the tool at `pid` from the caller, once its launcher is gone. */
 const killTreeAt = (pid) => {
-	if (windows()) {
-		const res = spawnSync(taskkillPath(), ["/PID", String(pid), "/T", "/F"], {
-			timeout: 10_000,
-			windowsHide: true,
-			stdio: "ignore",
-		});
-		return treeResult(pid, res.status, res.error?.code ?? null);
+	if (!windows()) {
+		const { status, error } = stopTree(pid);
+		return treeResult(pid, status, error);
 	}
-	try {
-		process.kill(-pid, "SIGKILL");
-		return treeResult(pid, 0, null);
-	} catch (error) {
-		return treeResult(
-			pid,
-			error.code === "ESRCH" ? 0 : null,
-			error.code ?? "error",
-		);
-	}
+	const res = spawnSync(taskkillPath(), ["/PID", String(pid), "/T", "/F"], {
+		timeout: 10_000,
+		windowsHide: true,
+		stdio: "ignore",
+	});
+	return treeResult(pid, res.status, res.error?.code ?? null);
 };
 
-/** The launcher's argv (after `node -e <script>`) for `file args`. */
-const launcherArgv = (file, args, options, verbatim) => {
-	const head = [
-		String(options.timeout),
-		String(options.maxBuffer ?? DEFAULT_MAX_BUFFER),
-		...firstThreeStdio(options.stdio)
-			.slice(1)
-			.map((entry) => (entry === "pipe" ? "1" : "0")),
-	];
-	return windows()
-		? [
-				"-e",
-				WINDOWS_LAUNCHER,
-				...head,
-				taskkillPath(),
-				verbatim ? "1" : "0",
-				file,
-				...args,
-			]
-		: ["-e", POSIX_LAUNCHER, ...head, file, ...args];
-};
+/** The launcher's argv for `file args`. */
+const launcherArgv = (file, args, options, verbatim) => [
+	LAUNCHER,
+	String(options.timeout),
+	String(options.maxBuffer ?? DEFAULT_MAX_BUFFER),
+	...firstThreeStdio(options.stdio)
+		.slice(1)
+		.map((entry) => (entry === "pipe" ? "1" : "0")),
+	...(windows() ? [taskkillPath(), verbatim ? "1" : "0"] : []),
+	file,
+	...args,
+];
 
 /** The result of a launcher that could not start the tool: spawnSync's error shape. */
 const notStarted = (result, end, name, args) => ({

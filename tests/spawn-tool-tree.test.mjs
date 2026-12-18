@@ -9,6 +9,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import {
+	descendantsOf,
+	processTable,
+	stopTree,
+} from "../skills/_shared/process-tree.mjs";
 import { spawnToolSync } from "../skills/_shared/spawn-tool.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 import { treeRunner } from "./helpers/tree-runner.mjs";
@@ -86,7 +91,47 @@ describe("spawn-tool: a timed call relays its tool unchanged", () => {
 	);
 });
 
+/** A caller in a process group of its own (as a terminal starts a command) whose
+    spawnToolSync runs `sh` that writes `marker` after 3 s; resolves once it runs. */
+const startCaller = async (timeout) => {
+	const dir = tempDir("odin-spawn-ctrlc-");
+	const marker = join(dir, "late.txt");
+	const started = join(dir, "started");
+	const parent = join(dir, "parent.mjs");
+	writeFileSync(
+		parent,
+		[
+			`import { writeFileSync } from "node:fs";`,
+			`import { spawnToolSync } from ${JSON.stringify(SPAWN_TOOL)};`,
+			`const options = { stdio: "inherit"${timeout ? `, timeout: ${timeout}` : ""} };`,
+			`writeFileSync(${JSON.stringify(started)}, "");`,
+			`spawnToolSync("sh", ["-c", ${JSON.stringify(`sleep 3; echo late > ${marker}`)}], options);`,
+		].join("\n"),
+	);
+	const caller = spawn(NODE, [parent], { detached: true, stdio: "ignore" });
+	await until(started, scaled(10_000));
+	await pause(1_000);
+	return { caller, marker };
+};
+
 describe.skipIf(windows)("spawn-tool on POSIX: signals", () => {
+	it(
+		"SIGTERM to the launcher alone goes on to the tool's tree",
+		async () => {
+			const { caller, marker } = await startCaller(20_000);
+			const [launcher] = descendantsOf(caller.pid, processTable());
+			process.kill(launcher, "SIGTERM");
+			await pause(4_000);
+			expect(existsSync(marker), "the tool wrote after SIGTERM").toBe(false);
+			try {
+				process.kill(-caller.pid, "SIGKILL");
+			} catch {
+				/* the caller ended with its call */
+			}
+		},
+		TEST_TIMEOUT,
+	);
+
 	it.each([
 		["exit 3", { status: 3, signal: null }],
 		["kill -TERM $$", { status: null, signal: "SIGTERM" }],
@@ -105,31 +150,50 @@ describe.skipIf(windows)("spawn-tool on POSIX: signals", () => {
 		TEST_TIMEOUT,
 	);
 
-	it.each([0, 20_000])(
-		"a Ctrl-C to the caller's process group stops the tool (timeout %i)",
-		async (timeout) => {
-			const dir = tempDir("odin-spawn-ctrlc-");
-			const marker = join(dir, "late.txt");
-			const started = join(dir, "started");
-			const parent = join(dir, "parent.mjs");
-			writeFileSync(
-				parent,
-				[
-					`import { writeFileSync } from "node:fs";`,
-					`import { spawnToolSync } from ${JSON.stringify(SPAWN_TOOL)};`,
-					`const options = { stdio: "inherit"${timeout ? `, timeout: ${timeout}` : ""} };`,
-					`writeFileSync(${JSON.stringify(started)}, "");`,
-					`spawnToolSync("sh", ["-c", ${JSON.stringify(`sleep 3; echo late > ${marker}`)}], options);`,
-				].join("\n"),
-			);
-			// The caller in a process group of its own, as a terminal starts a command.
-			const caller = spawn(NODE, [parent], { detached: true, stdio: "ignore" });
-			await until(started, scaled(10_000));
-			await pause(1_000);
-			process.kill(-caller.pid, "SIGINT");
+	// A signal to the whole group, as a terminal's Ctrl-C or a supervisor's kill of the
+	// command sends it; SIGKILL leaves the launcher no say, so the tool must share the
+	// caller's group to die with it.
+	it.each(
+		["SIGINT", "SIGTERM", "SIGHUP", "SIGKILL"].flatMap((signal) =>
+			[0, 20_000].map((timeout) => [signal, timeout]),
+		),
+	)(
+		"%s to the caller's process group stops the tool (timeout %i)",
+		async (signal, timeout) => {
+			const { caller, marker } = await startCaller(timeout);
+			process.kill(-caller.pid, signal);
 			await pause(4_000);
-			expect(existsSync(marker), "the tool wrote after Ctrl-C").toBe(false);
+			expect(existsSync(marker), `the tool wrote after ${signal}`).toBe(false);
 		},
 		TEST_TIMEOUT,
 	);
+});
+
+describe("process-tree: the walk behind a POSIX tree kill", () => {
+	it("finds every descendant, not the process itself or its parent", () => {
+		const table = new Map([
+			[1, 0],
+			[10, 1],
+			[11, 10],
+			[12, 10],
+			[13, 12],
+			[20, 1],
+		]);
+		expect(descendantsOf(10, table).sort()).toEqual([11, 12, 13]);
+		expect(descendantsOf(13, table)).toEqual([]);
+	});
+
+	it("a process table it cannot read is a failed stop, never a quiet one", () => {
+		const res = stopTree(2_147_483_000, {
+			table: () => {
+				throw new Error("/bin/ps failed (ENOENT)");
+			},
+			sleep: () => {},
+		});
+		expect(res).toEqual({
+			pid: 2_147_483_000,
+			status: null,
+			error: "/bin/ps failed (ENOENT)",
+		});
+	});
 });
