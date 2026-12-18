@@ -1146,7 +1146,7 @@ describe("validate asks about re-prove outcomes (S19)", () => {
 				/leave those tests out of the call on the slice's parent/i,
 				/`not re-proved: no slice commit`[^.]*joins the developer question/i,
 				// W2a: odin reprove-red's uncertain verdict is never proof.
-				/`uncertain` is never proven: when `data\.rerun` is non-empty, [^.]*so re-prove each listed call separately/,
+				/`uncertain` is never proven: a `data\.rerun` line is a test that never ran, [^;]*so re-prove each listed call separately/,
 				// W3a: --repeat by default; a flaky red is never proof.
 				/Use `--repeat 1` \(or leave it out\) only for a genuinely expensive suite, and record that reason in the TDD evidence/,
 				/A `flaky` test or outcome is never proven either: the test was red in some runs only .*?its verdict is `changes-required`/,
