@@ -22,7 +22,8 @@
 // "unknown" (left as written), "literal" (the value) or "unset" (empty, and only
 // for a name the hook's environment does not hold; else left as written).
 // A value built from a variable read earlier (`R=$E/reviews`) qualifies on the
-// next pass.
+// next pass. `$TEMP`, `$TMP` and `$TMPDIR` are read from the hook's environment
+// when the command never names them except as `$NAME`/`${NAME}`.
 //
 // literalReadings gives every such reading, and also reads a `for` loop over plain
 // words with its variable as each word in turn, inside the loop's body only.
@@ -70,6 +71,8 @@ const KEYWORDS = new Set([
 	"do",
 	"!",
 ]);
+// Variables the hook reads from its own environment (the OS temp folder).
+const ENVIRONMENT_NAMES = ["TEMP", "TMP", "TMPDIR"];
 // Passes that read a value built from an earlier variable (`R=$E/r`).
 const MAX_PASSES = 8;
 // A use: `$NAME` or `${NAME}`, not after `$` (`$$NAME` is the PID) or `\`.
@@ -211,6 +214,24 @@ function literalBindings(segments, length, { after, env }) {
 	});
 }
 
+/** The environment variables of ENVIRONMENT_NAMES that qualify: set to a
+    path-safe value, never assigned, and named in the (masked) command text only
+    as `$NAME` or `${NAME}`. */
+function environmentBindings(segments, scan, env) {
+	if (segments.some(changesVariables)) return [];
+	const held = heldUnexpanded(segments);
+	return ENVIRONMENT_NAMES.flatMap((name) => {
+		const value = env[name]?.replaceAll("\\", "/");
+		const named = new RegExp(`(?<![A-Za-z0-9_$\\{])${name}(?![A-Za-z0-9_])`);
+		const qualifies =
+			value !== undefined &&
+			SAFE_VALUE.test(value) &&
+			!named.test(scan) &&
+			!held.has(name);
+		return qualifies ? [{ name, value, from: 0, to: scan.length }] : [];
+	});
+}
+
 /** The loop at the head of `segment`: `{ name, list }` for `for NAME in w…`
     after shell keywords only, else null. */
 function loopAt(segment) {
@@ -327,6 +348,7 @@ function onePass(command, segments, { env, after, loops }, names) {
 				(names === undefined || names.has(b.name)) &&
 				usedOnlyAfterAssignment(scan, b.name),
 		),
+		...environmentBindings(segments, scan, env),
 	];
 	return substituted(command, bindings, bodies);
 }

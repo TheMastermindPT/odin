@@ -167,4 +167,34 @@ describe("approve-outward-actions false alarms", () => {
 		},
 		TEST_TIMEOUT,
 	);
+
+	it(
+		"reads $TEMP, $TMP and $TMPDIR from the hook's environment",
+		() => {
+			expectSilent([
+				'echo hi > "$TEMP/p32.txt"; wc -l "$TEMP/p32.txt"',
+				"cat > $TMP/fix.py <<'EOF'\nprint(1)\nEOF",
+				'echo hi > "${TMPDIR}/p.json"',
+			]);
+			expectAsks(
+				[
+					"true && TEMP=x; echo hi > ${TEMP}.git/hooks/pre-commit",
+					"export TEMP=x; echo hi > ${TEMP}.git/hooks/pre-commit",
+					"read TEMP; echo hi > ${TEMP}/hooks/pre-commit",
+					"bash -c 'TEMP=x; echo hi > ${TEMP}.git/hooks/pre-commit'",
+					"echo hi > ${TEMP:-.git}/hooks/pre-commit",
+					'printf -v "TE""MP" %s .git; echo hi > $TEMP/hooks/pre-commit',
+				],
+				ASK,
+			);
+			expectAsks(
+				["echo hi > $TEMP/.git/hooks/pre-commit"],
+				GIT_WRITE,
+				tempEnv(FX.ok),
+			);
+			// Windows always passes TEMP to a child process; TMPDIR it can drop.
+			expectAsks(["echo hi > $TMPDIR/x.txt"], BROKEN, tempEnv(undefined));
+		},
+		TEST_TIMEOUT,
+	);
 });

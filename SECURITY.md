@@ -32,7 +32,7 @@ Known gaps, outside what the hooks try to catch:
 - A secret read inside a nested shell or interpreter call (`bash -c 'cat .env'`, `node -e`, `python -c`, or a script file) is not seen.
 - A git alias saved in a git config file is not expanded; only aliases set inline with `-c` are read.
 - Code that an interpreter runs is not inspected, so a write or a network call made from inside a program is not seen.
-- Shell indirection the hooks cannot expand (a variable whose value is set elsewhere, a path built at run time) is judged by its text alone or asks as broken input.
+- Shell indirection the hooks cannot expand (a variable whose value is set elsewhere, a path built at run time) is judged by its text alone or asks as broken input. A variable set literally in the same command is read as its value, and `$TEMP`, `$TMP` and `$TMPDIR` as the hook's own environment holds them; the hook assumes the shell sees the same temp folder.
 
 ## Reporting a Vulnerability
 
