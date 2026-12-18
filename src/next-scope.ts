@@ -2,7 +2,8 @@
 // only: the feature naming it (`--feature` picks among several, never another branch's;
 // next-walk.ts walks it), else the one flat design in `.odin/artifacts/designs/` whose
 // `branch:` is it, else the discover, research and solutions briefs on it; `--brief`
-// names a design or stage brief. Several at one level is an Unsure naming the flag.
+// names a design or stage brief. Several at one level is an Unsure naming the flag. A
+// finished feature on the integration branch is left out and told (next-finished.ts).
 // An open developer question in this worktree comes before any step.
 //
 // A flat design: its approval stop in status's words, then its one contract built from
@@ -17,6 +18,7 @@
 
 import { DETACHED } from "../skills/_shared/cycles.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
+import { openFeatures } from "./next-finished.ts";
 import {
 	buildOwed,
 	type Call,
@@ -40,14 +42,19 @@ import {
 } from "./next-state.ts";
 import { statusNext } from "./next-step.ts";
 import { featureOutcome } from "./next-walk.ts";
+import type { OpenAsk } from "./open-asks.ts";
 import {
 	approvalOf,
 	approvalState,
 	type FeatureView,
 } from "./status-artifacts.ts";
-import { waitingOn } from "./status-waiting.ts";
+import { agoText, waitingOn } from "./status-waiting.ts";
 
-export type Outcome = Placed & { readonly context: string };
+export type Outcome = Placed & {
+	readonly context: string;
+	/** One line for each finished feature that was left out. */
+	readonly leftOut: readonly string[];
+};
 
 /** A flat design's own approval stop, in status's words. */
 const designApproval = (r: NextReads, file: string): Step | null => {
@@ -246,8 +253,11 @@ const homeFile = (r: NextReads, path: string): string => {
 };
 
 /** The feature the call is about, or null for none on the branch. */
-const featureOf = (r: NextReads, call: Call): FeatureView | null => {
-	const named = r.read.picked.onBranch;
+const featureOf = (
+	r: NextReads,
+	call: Call,
+	named: readonly FeatureView[],
+): FeatureView | null => {
 	if (call.feature === undefined) {
 		if (named.length <= 1) return named[0] ?? null;
 		const slugs = named.map((f) => f.slug).sort();
@@ -299,10 +309,14 @@ const designOrBriefs = (
 	return { ...designOutcome(r, design, call), why: `design ${design}` };
 };
 
-const scopedStep = (r: NextReads, call: Call): Scoped => {
+const scopedStep = (
+	r: NextReads,
+	call: Call,
+	features: readonly FeatureView[],
+): Scoped => {
 	if (call.brief !== undefined)
 		return designOrBriefs(r, call, homeFile(r, call.brief));
-	const feature = featureOf(r, call);
+	const feature = featureOf(r, call, features);
 	if (feature === null) return designOrBriefs(r, call, null);
 	const why = `feature ${feature.slug} (it names branch ${r.branch})`;
 	return { ...featureOutcome(r, feature, call), why };
@@ -315,6 +329,13 @@ const unreadAsk = (asked: ReturnType<typeof waitingOn>): string | null => {
 	const { waiting } = asked;
 	return asked.isAsk && "reason" in waiting ? waiting.reason : null;
 };
+
+const askerOf = ({ session }: OpenAsk): string =>
+	session === null
+		? "a session its marker does not name"
+		: `session ${session}`;
+
+const ageOf = ({ at }: OpenAsk): string => agoText(new Date(at).toISOString());
 
 /** The open question of this worktree, or null; what cannot be read is an Unsure. */
 const questionOpen = (r: NextReads): Step | null => {
@@ -331,25 +352,50 @@ const questionOpen = (r: NextReads): Step | null => {
 			`cannot tell whether a question is open: ${unread}`,
 			"a person settles the ask markers, then runs odin next again",
 		);
-	if (!asked.isAsk) return null;
+	const [newest] = asked.asks;
+	if (newest === undefined) return null;
+	const who = askerOf(newest);
 	return step({
 		state: "question-open",
 		stage: "implement",
-		next: `none (answer the open question in ${r.root})`,
-		reason: "a question to the developer is open in this worktree",
-		gate: null,
+		next: `none (answer the open question of ${who} in ${r.root})`,
+		reason: `${who} asked a question ${ageOf(newest)} and nothing shows it ended; if that session is gone, delete its marker ${newest.marker}`,
+		gate: {
+			name: "question",
+			state: "awaiting",
+			evidence: asked.asks.map(
+				(ask) => `${ask.marker}: ${askerOf(ask)}, asked ${ageOf(ask)}`,
+			),
+		},
 	});
 };
 
-/** The one next step for the call, from what was read. */
+/** The features the call chooses from, and what was left out (next-finished.ts). A
+    call that names a feature, slice or brief reads what it names, finished or not. */
+const candidatesOf = (r: NextReads, call: Call) => {
+	const named = r.read.picked.onBranch;
+	const isNamed = [call.feature, call.slice, call.brief].some(
+		(value) => value !== undefined,
+	);
+	return isNamed ? { open: named, leftOut: [] } : openFeatures(r, named);
+};
+
+/** The one next step for the call, from what was read. What was left out is told with
+    the step, and with what could not be told. */
 export const nextOf = (r: NextReads, call: Call): Outcome => {
 	if (r.branch === DETACHED)
 		throw unsure("HEAD is detached", "check out the feature's branch");
-	const scoped = scopedStep(r, call);
-	const question = questionOpen(r);
-	return {
-		where: scoped.where,
-		step: question ?? scoped.step,
-		context: `scope ${scoped.why}`,
-	};
+	const { open, leftOut } = candidatesOf(r, call);
+	try {
+		const scoped = scopedStep(r, call, open);
+		return {
+			where: scoped.where,
+			step: questionOpen(r) ?? scoped.step,
+			context: `scope ${scoped.why}`,
+			leftOut,
+		};
+	} catch (error) {
+		if (!(error instanceof Unsure)) throw error;
+		throw new Unsure(error.message, error.next, [...error.detail, ...leftOut]);
+	}
 };

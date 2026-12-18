@@ -14,6 +14,9 @@
 //     `kind` of the file, `source`, `test`, `artifact` (in `.odin/`) or `other`
 //     (source-vocab.mjs owns each word). The path itself is never kept, and an edit of
 //     a file outside the worktree records nothing.
+// A line of an event from inside a subagent also carries its `agent_id`: the session's
+// own work shows that a question it asked has ended (src/open-asks.ts), an agent's
+// does not.
 // A decision line also carries `wait_ms`, how long the developer took to answer: the
 // time from the question's PreToolUse (which stores when it was asked, by which
 // session, in which worktree and on which branch, by tool_use_id, under
@@ -334,11 +337,13 @@ function appendLine(place, event, fields) {
 		fields.event === "decision"
 			? waitField(takeAskTime(place.asks, event.tool_use_id))
 			: {};
+	const agentId = nameOrNull(event.agent_id);
 	const line = {
 		v: 1,
 		time: new Date().toISOString(),
 		branch: place.branch,
 		session: textOrNull(event.session_id),
+		...(agentId === null ? {} : { agent_id: agentId }),
 		...fields,
 		...wait,
 	};
