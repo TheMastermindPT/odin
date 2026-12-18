@@ -28,6 +28,7 @@ All notable changes to Odin are documented in this file.
 
 ### Changed
 
+- **The skills use `odin next` and `odin preserve`:** the shared command reference says who acts at each `odin next` exit code (exit 1 is a stop for the developer, never permission), when `odin reprove-red` needs `--slice-file`, and how to remove a worktree. `/odin:pr` now runs `odin preserve` without `--remove` before it asks to clean up, and shows the files it skipped, because removing the worktree deletes them. `/odin:resume-handoff` checks the handoff against `odin next`.
 - **Post-merge cleanup preserves the worktree's evidence:** `merge-cleanup.mjs` now plans `odin preserve --worktree <path> --remove` where it planned `git worktree remove <path>`.
 - **Repeat review rounds:** from round 2 of a review stage, the code reviewer may get a fix packet from `odin fix-packet` and reads the prior findings last. The coverage reviewer, and slice-verifier when it runs, still read the full packet blind. Round 1 stays blind for everyone.
 - **Cross-model review once per feature:** with `review.cross` on, the second-model review runs once, on the feature's range at deep-review, instead of in every slice review. A slice review still runs it when the developer asks for a second model for that review.
