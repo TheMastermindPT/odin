@@ -1,4 +1,4 @@
-// tests/approve-outward-false-alarms.test.mjs — false approval prompts of the
+// tests/approve-outward-false-alarms.test.mjs: false approval prompts of the
 // outward-action hook (hooks/approve-outward-actions.mjs) taken out, each with the
 // asks next to it that must stay. Seam: the hook process, event JSON on stdin,
 // decision JSON on stdout ("asks": one PreToolUse ask object; "silent": empty).
