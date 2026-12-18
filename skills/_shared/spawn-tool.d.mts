@@ -14,8 +14,9 @@ export declare function findCommand(
 	bin: string,
 	options?: { env?: NodeJS.ProcessEnv; cwd?: string },
 ): string;
-/** The taskkill of a timed-out (or killed) Windows shim's process tree: `detail` null
-    when it worked, else why not. */
+/** The stop of a timed call's process tree (taskkill on Windows, a process-group kill
+    elsewhere) after a timeout or output over maxBuffer: `detail` null when it worked,
+    else why not. */
 export type KillTree = {
 	readonly pid: number;
 	readonly ok: boolean;

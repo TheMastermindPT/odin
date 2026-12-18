@@ -1,7 +1,8 @@
 // tests/helpers/tree-runner.mjs — a fake runner with a grandchild, for the tests that a
 // timeout takes a runner's whole process tree down.
 //
-// The grandchild writes `marker` `delayMs` after it starts. The runner waits on it
+// The grandchild writes `marker` `delayMs` after it starts; with `flood` it first prints
+// that many bytes to the stdout it shares with the runner. The runner waits on it
 // forever. On Windows the runner is cmd.exe, not node: a node process puts its children
 // in a job that dies with it, so a node runner would hide a missing tree kill there.
 
@@ -9,12 +10,13 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** `{ command, args, env }` of a runner in `dir` whose grandchild writes `marker`. */
-export function treeRunner(dir, marker, delayMs) {
+export function treeRunner(dir, marker, delayMs, { flood = 0 } = {}) {
 	const grandchild = join(dir, "grandchild.cjs");
 	writeFileSync(
 		grandchild,
 		[
 			'const { writeFileSync } = require("node:fs");',
+			`if (${flood} > 0) writeFileSync(1, "x".repeat(${flood}));`,
 			`setTimeout(() => writeFileSync(${JSON.stringify(marker)}, "late"), ${delayMs});`,
 		].join("\n"),
 	);
@@ -35,7 +37,7 @@ export function treeRunner(dir, marker, delayMs) {
 		runner,
 		[
 			'const { spawn } = require("node:child_process");',
-			`spawn(process.execPath, [${JSON.stringify(grandchild)}], { stdio: "ignore" });`,
+			`spawn(process.execPath, [${JSON.stringify(grandchild)}], { stdio: ${flood > 0 ? '"inherit"' : '"ignore"'} });`,
 			"setInterval(() => {}, 1000);",
 		].join("\n"),
 	);
