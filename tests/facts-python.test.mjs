@@ -7,7 +7,7 @@
 // why, without one.
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -170,29 +170,27 @@ describe("one interpreter call for every source (real Python)", () => {
 					join(purelib, "odin_probe.pth"),
 					`import os; ${touch(pth)}\n`,
 				);
-				// sitecustomize goes on PYTHONPATH, ahead of the standard library: a distro's
-				// own sitecustomize there (Debian, Ubuntu) would otherwise be found first and
-				// a planted one in site-packages would never run, not even in the control.
-				const early = join(venv.dir, "early");
-				mkdirSync(early);
-				writeFileSync(join(early, "sitecustomize.py"), `${touch(custom)}\n`);
-				const withEarly = (options = {}) => ({
-					...options,
-					env: { ...process.env, PYTHONPATH: early },
-				});
-				// The plant works: a plain start runs both.
-				execFileSync(python, ["-c", "pass"], withEarly());
+				// sitecustomize sits in site-packages too, where only -S stops it (-I does
+				// not). A distro's own sitecustomize in the standard library (Debian,
+				// Ubuntu) is found first, so a .pth line puts site-packages ahead of it:
+				// `site` handles every .pth file before it imports sitecustomize.
+				writeFileSync(
+					join(purelib, "odin_order.pth"),
+					`import sys; sys.path.insert(0, ${JSON.stringify(purelib)})\n`,
+				);
+				writeFileSync(join(purelib, "sitecustomize.py"), `${touch(custom)}\n`);
+				// The plant works: a start with Odin's flags but -S runs both.
+				execFileSync(python, ["-I", "-B", "-c", "pass"]);
 				expect([existsSync(pth), existsSync(custom)]).toEqual([true, true]);
 				rmSync(pth);
 				rmSync(custom);
 				const facts = runPythonFacts({
 					python,
 					sources: [{ key: "k", text: "def test_x():\n    pass\n" }],
-					spawn: (file, args, options) =>
-						spawnSync(file, args, withEarly(options)),
 				});
 				expect(facts.status).toBe("ok");
-				expect([existsSync(pth), existsSync(custom)]).toEqual([false, false]);
+				expect.soft(existsSync(pth), "the .pth file ran").toBe(false);
+				expect.soft(existsSync(custom), "sitecustomize.py ran").toBe(false);
 			} finally {
 				venv.remove();
 			}
