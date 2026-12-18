@@ -4,13 +4,14 @@
 //
 //   walkTree     every entry under a folder, by directory entry type (a Windows
 //                junction is a symbolic link there), never descending into a link
-//   unlinkEach   removes each link itself, never its target: unlinkSync, which on
-//                Windows removes a directory junction and on POSIX a symlink; rmdirSync
-//                when unlink is refused for a directory link
+//   deleteTree   deletes a folder tree itself, never through a link: each link removed
+//                itself (unlinkSync, which on Windows removes a directory junction and
+//                on POSIX a symlink; rmdirSync when unlink is refused for a directory
+//                link), each file unlinked, each emptied folder rmdir'd
 //
 // A walk that cannot read a folder throws; the caller turns that into broken.
 //
-// Importable: walkTree, unlinkEach, Walk.
+// Importable: walkTree, deleteTree, Walk.
 
 import {
 	type Dirent,
@@ -100,15 +101,54 @@ const unlinkOne = (abs: string): void => {
 	}
 };
 
-/** Removes each link of `links` (absolute paths) itself, in order; the first that
-    cannot be removed stops the rest and is returned with why, else null. */
-export const unlinkEach = (links: readonly string[]): string | null => {
-	for (const abs of links) {
-		try {
-			unlinkOne(abs);
-		} catch (error) {
-			return `${abs}: ${error instanceof Error ? error.message : String(error)}`;
-		}
+/** Removes the entry at `spot` that was not a folder: a link itself, or a file. */
+const removeLeaf = (spot: Spot, isLink: boolean): void => {
+	if (isLink) unlinkOne(absOf(spot));
+	else unlinkSync(absOf(spot));
+};
+
+/** Deletes the folder at `spot` and everything under it, in name order, depth first:
+    each link itself (named in `links`), each file, then the emptied folder. A folder
+    is looked at again with lstat right before it is read, so one turned into a link is
+    unlinked, never entered. `beforeRmdir` (a test seam) runs right before each rmdir. */
+const deleteFolder = (
+	spot: Spot,
+	at: {
+		readonly links: string[];
+		readonly beforeRmdir?: (rel: string) => void;
+	},
+): void => {
+	if (lstatSync(absOf(spot)).isSymbolicLink()) {
+		removeLeaf(spot, true);
+		at.links.push(spot.rel);
+		return;
 	}
-	return null;
+	const entries = readdirSync(absOf(spot), { withFileTypes: true }).sort(
+		(a, b) => (a.name < b.name ? -1 : Number(a.name > b.name)),
+	);
+	for (const entry of entries) {
+		const child = { root: spot.root, rel: relOf(spot, entry) };
+		const kind = kindOf(entry);
+		if (kind === "dirs") deleteFolder(child, at);
+		else removeLeaf(child, kind === "links");
+		if (kind === "links") at.links.push(child.rel);
+	}
+	at.beforeRmdir?.(spot.rel);
+	rmdirSync(absOf(spot));
+};
+
+/** Deletes the folder `root` and everything under it without ever following a link
+    (no `rmSync({ recursive })`); the links it removed, as paths under `root`. The first
+    entry that cannot be removed (a link made in an emptied folder leaves it not empty)
+    stops the walk and is thrown: nothing is retried or followed. */
+export const deleteTree = (
+	root: string,
+	beforeRmdir?: (rel: string) => void,
+): string[] => {
+	const links: string[] = [];
+	deleteFolder(
+		{ root, rel: "" },
+		beforeRmdir === undefined ? { links } : { links, beforeRmdir },
+	);
+	return links;
 };

@@ -1,65 +1,58 @@
 // preserve-remove.ts: how `odin preserve --remove` (preserve.ts) removes a linked
-// worktree once its evidence is copied and read back. It removes links before deleting
-// a worktree so their targets are never touched (pnpm's node_modules is full of them):
+// worktree once its evidence is copied and read back. No folder that might hold a link
+// is ever handed to a recursive delete, git's or Node's: Odin deletes the tree itself.
 //
-//   1. the refusals git would give are checked first, so no link is removed for a
-//      worktree git then keeps: a lock (`<git-dir>/locked`), a submodule (a gitlink in
-//      the index or `<git-dir>/modules`), modified or untracked files (`git status
-//      --porcelain --ignore-submodules=none`)
-//   2. the whole worktree and its git dir are walked with lstat, never entering a link
-//      (preserve-walk.ts); a link git tracks is left to git, which checks it out and
-//      removes it as a link
-//   3. each other link is removed itself, never its target
-//   4. `git worktree remove <top>` runs (never --force)
+//   refusalOf     the refusals git would give, checked before anything is deleted (and
+//                 again right before the delete): a lock (`<git-dir>/locked`), a
+//                 submodule (a gitlink in the index or `<git-dir>/modules`), modified or
+//                 untracked files (`git status --porcelain --ignore-submodules=none`)
+//   deleteWorktree
+//                 deletes the worktree folder, then its git dir, with preserve-walk.ts
+//                 deleteTree (a link removed itself, a file unlinked, an emptied folder
+//                 rmdir'd, never following a link), then runs `git worktree prune` so
+//                 git drops any record left
 //
-// A walk that fails, or a link that cannot be removed, stops before git runs. A refusal
-// git still gives after step 3 names the links already removed.
+// A link made in a folder the walk already emptied leaves that folder not empty: the
+// delete stops there, broken, naming what remains; nothing is retried or followed. A
+// failed prune is broken too; the evidence is already preserved by then.
 //
-// Importable: removeWorktree, Removal.
+// Importable: refusalOf, deleteWorktree, Removal.
 
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { gitProblem, runGit } from "./git.ts";
 import type { Worktree } from "./preserve-sources.ts";
-import { unlinkEach, walkTree } from "./preserve-walk.ts";
+import { deleteTree } from "./preserve-walk.ts";
 
-/** The outcome: removed, with the links removed first (worktree paths, and git-dir
-    ones as `<git-dir>/...`), or why not and whether git itself refused. */
+/** The outcome: removed, with the links removed itself on the way (worktree paths,
+    and git-dir ones as `<git-dir>/...`), or why not. */
 export type Removal =
 	| { readonly removed: true; readonly links: readonly string[] }
-	| {
-			readonly removed: false;
-			readonly refused: boolean;
-			readonly why: string;
-	  };
+	| { readonly removed: false; readonly why: string };
 
-const LINK_MODE = "120000";
 const GITLINK_MODE = "160000";
 
-/** The index's entries as `[mode, path]`; a failed listing is thrown. */
-const indexEntries = (wt: Worktree): [string, string][] => {
+const messageOf = (error: unknown): string =>
+	error instanceof Error ? error.message : String(error);
+
+/** True when the index holds a gitlink (a submodule); a failed listing is thrown. */
+const hasGitlink = (wt: Worktree): boolean => {
 	const run = runGit(wt.top, ["ls-files", "-s", "-z"]);
 	if (!run.ok) throw new Error(`git ls-files failed: ${gitProblem(run)}`);
 	return run.stdout
 		.split("\0")
-		.filter(Boolean)
-		.map((line) => {
-			const tab = line.indexOf("\t");
-			return [line.slice(0, line.indexOf(" ")), line.slice(tab + 1)];
-		});
+		.some((line) => line.startsWith(`${GITLINK_MODE} `));
 };
 
-/** Why git would refuse to remove `wt`, or null. */
-const refusalOf = (
-	wt: Worktree,
-	entries: readonly [string, string][],
-): string | null => {
+/** Why git would refuse to remove `wt`, or null; a git call that fails is a reason. */
+export const refusalOf = (wt: Worktree): string | null => {
 	if (existsSync(join(wt.gitDir, "locked"))) return "the worktree is locked";
-	if (
-		entries.some(([mode]) => mode === GITLINK_MODE) ||
-		existsSync(join(wt.gitDir, "modules"))
-	)
-		return "working trees containing submodules cannot be removed";
+	try {
+		if (hasGitlink(wt) || existsSync(join(wt.gitDir, "modules")))
+			return "working trees containing submodules cannot be removed";
+	} catch (error) {
+		return messageOf(error);
+	}
 	const status = runGit(wt.top, [
 		"status",
 		"--porcelain",
@@ -71,57 +64,34 @@ const refusalOf = (
 	return null;
 };
 
-/** Every link to remove: the worktree's untracked ones, then the git dir's. */
-const linksOf = (
+/** Deletes `wt` and its git dir as the header says, then prunes git's record from
+    `cwd`; never throws. `beforeRmdir` is the test seam deleteTree runs. */
+export const deleteWorktree = (
 	wt: Worktree,
-	entries: readonly [string, string][],
-): { readonly shown: string[]; readonly abs: string[] } => {
-	const tracked = new Set(
-		entries.filter(([mode]) => mode === LINK_MODE).map(([, path]) => path),
-	);
-	const inTree = walkTree(wt.top).links.filter((path) => !tracked.has(path));
-	const inGitDir = walkTree(wt.gitDir).links;
-	return {
-		shown: [...inTree, ...inGitDir.map((path) => `<git-dir>/${path}`)],
-		abs: [
-			...inTree.map((path) => join(wt.top, ...path.split("/"))),
-			...inGitDir.map((path) => join(wt.gitDir, ...path.split("/"))),
-		],
-	};
-};
-
-const messageOf = (error: unknown): string =>
-	error instanceof Error ? error.message : String(error);
-
-/** Removes `wt` from `cwd` as the header says; never throws. */
-export const removeWorktree = (wt: Worktree, cwd: string): Removal => {
-	let links: { readonly shown: string[]; readonly abs: string[] };
+	at: { readonly cwd: string; readonly beforeRmdir?: (rel: string) => void },
+): Removal => {
+	const links: string[] = [];
 	try {
-		const entries = indexEntries(wt);
-		const refusal = refusalOf(wt, entries);
-		if (refusal !== null)
-			return { removed: false, refused: true, why: refusal };
-		links = linksOf(wt, entries);
+		links.push(...deleteTree(wt.top, at.beforeRmdir));
 	} catch (error) {
 		return {
 			removed: false,
-			refused: false,
-			why: `cannot walk the worktree for links: ${messageOf(error)}`,
+			why: `the worktree was only partly deleted (${messageOf(error)}); nothing was followed; what remains is under ${wt.top}`,
 		};
 	}
-	const stuck = unlinkEach(links.abs);
-	if (stuck !== null)
+	try {
+		links.push(...deleteTree(wt.gitDir).map((path) => `<git-dir>/${path}`));
+	} catch (error) {
 		return {
 			removed: false,
-			refused: false,
-			why: `cannot remove the link ${stuck}`,
+			why: `the worktree is deleted but its git record was only partly deleted (${messageOf(error)}); nothing was followed; what remains is under ${wt.gitDir}`,
 		};
-	const run = runGit(cwd, ["worktree", "remove", wt.top]);
-	if (!run.ok)
+	}
+	const prune = runGit(at.cwd, ["worktree", "prune"]);
+	if (!prune.ok)
 		return {
 			removed: false,
-			refused: true,
-			why: `${gitProblem(run)} (after removing the links ${links.shown.join(", ") || "none"})`,
+			why: `the worktree is deleted but git worktree prune failed: ${gitProblem(prune)}`,
 		};
-	return { removed: true, links: links.shown };
+	return { removed: true, links };
 };

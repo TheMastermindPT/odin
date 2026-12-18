@@ -256,6 +256,62 @@ describe("B6: --remove removes only after the copies verify and the sources matc
 	);
 
 	it(
+		"a link made in a folder the delete walk already emptied: broken, partly deleted, the outside intact",
+		() => {
+			const { dir, main, wt } = setup();
+			const outside = `${dir}/race-target`;
+			put(outside, "sub/keep.txt", "keep\n");
+			put(wt, ".gitignore", ".odin/*\n!.odin/config.json\nbuild/\n");
+			git(wt, "commit", "-q", "-am", "ignore build");
+			mkdirSync(`${wt}/build`);
+			const result = runPreserve(["--worktree", wt, "--remove"], {
+				cwd: main,
+				now: Date.now,
+				beforeRmdir: (rel) => {
+					if (rel === "build")
+						symlinkSync(outside, join(wt, "build", "late"), "junction");
+				},
+			});
+			expect(result.status).toBe("broken");
+			expect(result.summary).toMatch(
+				/^preserve: the worktree was only partly deleted \(.*build.*\); nothing was followed; what remains is under .*wt-a and the preserved snapshot .+\.json is kept$/,
+			);
+			expect(readFileSync(`${outside}/sub/keep.txt`, "utf-8")).toBe("keep\n");
+			expect(git(main, "worktree", "list")).toContain("wt-a");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a link that appears in a folder not yet walked is removed itself; the outside is intact",
+		() => {
+			const { dir, main, wt } = setup();
+			const outside = `${dir}/early-target`;
+			put(outside, "sub/keep.txt", "keep\n");
+			put(wt, ".gitignore", ".odin/*\n!.odin/config.json\nzz/\n");
+			git(wt, "commit", "-q", "-am", "ignore zz");
+			mkdirSync(`${wt}/zz`);
+			const early = join(wt, "zz", "early");
+			const result = runPreserve(["--worktree", wt, "--remove"], {
+				cwd: main,
+				now: Date.now,
+				// The walk goes in name order, so `.odin` is emptied before `zz` is read.
+				beforeRmdir: (rel) => {
+					if (rel === ".odin") symlinkSync(outside, early, "junction");
+				},
+			});
+			expect(result.status).toBe("ok");
+			expect(result.data.links_removed).toContain("zz/early");
+			expect(readFileSync(`${outside}/sub/keep.txt`, "utf-8")).toBe("keep\n");
+			expect(existsSync(wt)).toBe(false);
+			expect(git(main, "worktree", "list", "--porcelain")).not.toContain(
+				"wt-a",
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"a link that appears under .odin after the snapshot is broken and nothing is removed",
 		() => {
 			const { dir, main, wt } = setup();
@@ -414,7 +470,7 @@ describe("B7: links are never followed", () => {
 	);
 
 	it.skipIf(process.platform === "win32")(
-		"a tracked symlink is left to git: the worktree is removed and its target survives",
+		"a tracked symlink is removed itself: the worktree goes and its target survives",
 		() => {
 			const { dir, main, wt } = setup();
 			const outside = put(dir, "tracked-target.txt", "keep\n");
@@ -423,7 +479,7 @@ describe("B7: links are never followed", () => {
 			git(wt, "commit", "-q", "-m", "tracked link");
 			const { env } = preserve(main, ["--worktree", wt, "--remove"]);
 			expect(env.verdict).toBe("acceptable");
-			expect(env.data.links_removed).toEqual([]);
+			expect(env.data.links_removed).toEqual(["tracked-link"]);
 			expect(existsSync(wt)).toBe(false);
 			expect(readFileSync(outside, "utf-8")).toBe("keep\n");
 		},

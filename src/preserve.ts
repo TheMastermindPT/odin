@@ -11,14 +11,15 @@
 // copied bytes are held to a budget (`--max-mb`, default 200): over it is broken, never
 // a partial copy. Sizes are checked before a byte is read, a secret file by name counts
 // toward nothing, and one file over 2 GiB gets the budget message. One run at a time per
-// store (preserve-store.ts takeLock).
+// store (preserve-lock.ts takeLock).
 //
 // `--remove` then removes the worktree, only when all of these hold, else it is broken
 // and the snapshot stays: the verdict is acceptable (no snapshot was unreadable), the
-// sources read again equal the snapshot, the worktree is not the current directory, and
-// preserve-remove.ts succeeds: git's refusals checked first, every untracked link in the
-// worktree and its git dir removed itself (never its target), then `git worktree remove
-// <top>` (never --force).
+// sources read again equal the snapshot, the worktree is not the current directory,
+// git's refusals (lock, submodule, modified or untracked files) hold neither before nor
+// after that second read, and preserve-remove.ts deletes the worktree and its git dir
+// itself, never following a link (each link removed itself, never its target), then
+// runs `git worktree prune`. A delete stopped part way is broken and says what remains.
 //
 //   acceptable   copied (or unchanged) and read back; removed when asked
 //   uncertain    a snapshot that does not parse was set aside (exit 0, never removes)
@@ -41,7 +42,7 @@ import {
 } from "./contract.ts";
 import { gitProblem, runGit } from "./git.ts";
 import { takeLock } from "./preserve-lock.ts";
-import { removeWorktree } from "./preserve-remove.ts";
+import { deleteWorktree, refusalOf } from "./preserve-remove.ts";
 import {
 	type Collected,
 	collectSources,
@@ -100,6 +101,7 @@ export type PreserveAt = {
 	readonly now: () => number;
 	readonly afterCopies?: () => void;
 	readonly beforeRecheck?: () => void;
+	readonly beforeRmdir?: (rel: string) => void;
 	readonly maxFileBytes?: number;
 };
 
@@ -239,31 +241,46 @@ const isInside = (cwd: string, wt: Worktree): boolean => {
 	return here === root || here.startsWith(`${root}/`);
 };
 
+/** Why the removal stops before anything is deleted: an unreadable snapshot, one of
+    git's refusals, or a source changed since the snapshot (git's refusals checked
+    again after that second read); null when the delete may go ahead. */
+const stopBefore = (
+	wt: Worktree,
+	stored: Stored,
+	at: PreserveAt,
+): string | null => {
+	if (stored.uncertain)
+		return "preserve: a snapshot was unreadable and set aside; run again before removing";
+	const refusedBy = (why: string): string =>
+		`preserve: git worktree remove refused: ${why}; the preserved snapshot ${stored.name} is kept`;
+	const first = refusalOf(wt);
+	if (first !== null) return refusedBy(first);
+	at.beforeRecheck?.();
+	const changed = differingPath(stored.snapshot, collectSources(wt));
+	if (changed !== null)
+		return `preserve: ${changed.slice(changed.indexOf(":") + 1)} changed after it was preserved; run again`;
+	const again = refusalOf(wt);
+	return again === null ? null : refusedBy(again);
+};
+
 /** Removes the worktree once every condition holds (see the header): the links
-    removed first, or why not. */
+    removed on the way, or why not. */
 const removeAfter = (
 	wt: Worktree,
 	stored: Stored,
 	at: PreserveAt,
 ): { readonly links: readonly string[] } | { readonly refused: string } => {
-	if (stored.uncertain)
-		return {
-			refused:
-				"preserve: a snapshot was unreadable and set aside; run again before removing",
-		};
-	at.beforeRecheck?.();
-	const changed = differingPath(stored.snapshot, collectSources(wt));
-	if (changed !== null)
-		return {
-			refused: `preserve: ${changed.slice(changed.indexOf(":") + 1)} changed after it was preserved; run again`,
-		};
-	const removal = removeWorktree(wt, at.cwd);
+	const stop = stopBefore(wt, stored, at);
+	if (stop !== null) return { refused: stop };
+	const removal = deleteWorktree(
+		wt,
+		at.beforeRmdir === undefined
+			? { cwd: at.cwd }
+			: { cwd: at.cwd, beforeRmdir: at.beforeRmdir },
+	);
 	if (removal.removed) return { links: removal.links };
-	const kept = `the preserved snapshot ${stored.name} is kept`;
 	return {
-		refused: removal.refused
-			? `preserve: git worktree remove refused: ${removal.why}; ${kept}`
-			: `preserve: ${removal.why}; the worktree was not removed and ${kept}`,
+		refused: `preserve: ${removal.why} and the preserved snapshot ${stored.name} is kept`,
 	};
 };
 
