@@ -201,7 +201,7 @@ type ApprovalRead = {
 	readonly provenance: Provenance | null;
 };
 
-const approvalOf = (abs: AbsPath): ApprovalRead => {
+export const approvalOf = (abs: AbsPath): ApprovalRead => {
 	try {
 		const found = inspectApproval(abs);
 		if (found.state === "unknown")

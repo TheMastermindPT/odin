@@ -26,10 +26,13 @@
 // person repairs the shard file: the writer never rewrites a line. None of these reads `none recorded`
 // (degrade-distinguishes-broken).
 //
-// Importable: proofCommand, showProof (with a reader seam for tests).
+// readProof gives `odin next` the same rows unfiltered and the preflight lines (newest
+// by the same order), or every problem when anything cannot be read.
+//
+// Importable: proofCommand, showProof (with a reader seam for tests), readProof.
 
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { parseCall } from "./args.ts";
 import {
 	type Command,
@@ -64,12 +67,19 @@ type ProofRecord = {
 	readonly slice: string | null;
 	readonly commit: string;
 	readonly tests: readonly TestRecord[];
+	/** A preflight line's counts (proof-log.ts preflightOf); null on any other. */
+	readonly preflight?: {
+		readonly findings: number;
+		readonly unchecked: number;
+	} | null;
 };
 
-/** One shard as read: its good lines in order and why its first bad line is bad. */
+/** One shard as read: its good lines in order, the line number of each, and why its
+    first bad line is bad. */
 type Shard = {
 	readonly file: string;
 	readonly lines: readonly ProofRecord[];
+	readonly numbers: readonly number[];
 	readonly bad: string | null;
 };
 
@@ -120,19 +130,22 @@ const shardOf = (file: string, text: string): Shard => {
 	const parts = text.split("\n");
 	if (parts.at(-1) === "") parts.pop();
 	const lines: ProofRecord[] = [];
+	const numbers: number[] = [];
 	let bad: string | null = null;
 	for (const [i, part] of parts.entries()) {
 		// Each record starts with its own `\n` (proof-log.ts): an empty line is no line.
 		if (part === "") continue;
 		const read = parseLine(part);
-		if (read !== null && "record" in read) lines.push(read.record);
-		else
+		if (read !== null && "record" in read) {
+			lines.push(read.record);
+			numbers.push(i + 1);
+		} else
 			bad ??=
 				read === null
 					? `unreadable line ${i + 1} of ${file}`
 					: `schema ${read.newer} is newer than this odin`;
 	}
-	return { file, lines, bad };
+	return { file, lines, numbers, bad };
 };
 
 const codeOf = (error: unknown): string =>
@@ -437,6 +450,114 @@ const parse = (args: readonly string[]): Filter => {
 	return {
 		...(values.feature === undefined ? {} : { feature: values.feature }),
 		...(values.slice === undefined ? {} : { slice: values.slice }),
+	};
+};
+
+/** One preflight line, as `odin next` reads it: what it judged, where it is. */
+export type PreflightLine = {
+	readonly feature: string | null;
+	readonly slice: string | null;
+	readonly commit: string;
+	readonly verdict: string;
+	readonly summary: string;
+	readonly findings: number | null;
+	/** `<shard file name> line <n>`. */
+	readonly where: string;
+};
+
+export type ProofRead =
+	| { readonly broken: readonly string[] }
+	| {
+			readonly rows: readonly ReturnType<typeof publicRow>[];
+			/** The newest preflight line naming (feature, slice, commit), else null. */
+			readonly preflightAt: (
+				feature: string | null,
+				slice: string,
+				commit: string,
+			) => PreflightLine | null;
+			/** Every preflight line naming (feature, slice), newest first. */
+			readonly preflightsOf: (
+				feature: string | null,
+				slice: string,
+			) => readonly PreflightLine[];
+	  };
+
+type Placed = PreflightLine & {
+	readonly at: string;
+	readonly file: string;
+	readonly no: number;
+};
+
+/** True when `a` is newer than `b`: line order inside a shard, else `at` then file. */
+const newerPlaced = (a: Placed, b: Placed): boolean => {
+	if (a.file === b.file) return a.no > b.no;
+	const [at, bt] = [Date.parse(a.at), Date.parse(b.at)];
+	return at !== bt ? at > bt : a.file > b.file;
+};
+
+const placedOf = (shard: Shard): Placed[] =>
+	shard.lines.flatMap((line, i) => {
+		if (line.kind !== "preflight") return [];
+		const no = shard.numbers[i] ?? 0;
+		return [
+			{
+				feature: line.feature,
+				slice: line.slice,
+				commit: line.commit,
+				verdict: line.verdict,
+				summary: line.summary,
+				findings: line.preflight?.findings ?? null,
+				where: `${basename(shard.file)} line ${no}`,
+				at: line.at,
+				file: shard.file,
+				no,
+			},
+		];
+	});
+
+const plain = ({
+	at: _at,
+	file: _file,
+	no: _no,
+	...line
+}: Placed): PreflightLine => line;
+
+/** The proof record of `cwd` for `odin next`: every row (unfiltered) and its preflight
+    lines; broken, with every problem, when any shard or the folder cannot be read
+    (a torn line included). No folder yet reads as no rows and no lines. */
+const newestFirst = (a: Placed, b: Placed): number => {
+	if (newerPlaced(a, b)) return -1;
+	return newerPlaced(b, a) ? 1 : 0;
+};
+
+/** Every problem of a read folder: its own and each shard's torn line. */
+const problemsOf = (read: {
+	problems: readonly string[];
+	shards: readonly Shard[];
+}) => [
+	...read.problems,
+	...read.shards.flatMap((s) => (s.bad === null ? [] : [s.bad])),
+];
+
+export const readProof = (cwd: string, io: Io = DISK): ProofRead => {
+	const read = readFolder(join(commonDirOf(cwd), "odin", "proof"), io);
+	if ("none" in read)
+		return { rows: [], preflightAt: () => null, preflightsOf: () => [] };
+	const problems = problemsOf(read);
+	if (problems.length > 0) return { broken: problems };
+	const { shards } = read;
+	const placed = shards.flatMap(placedOf);
+	const of = (feature: string | null, slice: string) =>
+		placed
+			.filter((p) => p.feature === feature && p.slice === slice)
+			.sort(newestFirst);
+	return {
+		rows: rowsOf(shards, {}).map(publicRow),
+		preflightAt: (feature, slice, commit) => {
+			const [newest] = of(feature, slice).filter((p) => p.commit === commit);
+			return newest === undefined ? null : plain(newest);
+		},
+		preflightsOf: (feature, slice) => of(feature, slice).map(plain),
 	};
 };
 

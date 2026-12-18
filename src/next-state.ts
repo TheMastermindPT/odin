@@ -1,0 +1,498 @@
+// next-state.ts: the rows of `odin next` (odin-next-v1) that judge one built slice and
+// what follows the slices: each a function of what was read (the Look, next-read.ts),
+// never of agent prose. A row is a Step: its state, stage, who moves, the exact `next`
+// (a command or skill call, or `none (<who decides what>)`), one reason line and the
+// gate that decides it with its evidence. What cannot be read or told is an Unsure,
+// thrown: the command prints it as a broken envelope (exit 2), never as a step.
+//
+// Within a slice, broken or unsure comes before failed, and failed before missing:
+//   gate-broken     a preflight line `broken`, or a proof row `broken`/`unsure`, at the
+//                   candidate (a person reads it, exit 1);
+//   proof-failed    a row `not-red`/`not-green` at the candidate (exit 1);
+//   preflight-owed  no preflight line for the contract at the candidate (a command);
+//   preflight-failed  that line says `changes-required` (agent work);
+//   red-owed        a behaviour with no proven red or pin at the candidate (a proven
+//                   one at another commit is `stale`): the reprove-red line preflight's
+//                   own check prints, else agent work when no runner is known.
+// After the slices (postBuild), by the review whose `commit:` is in the last slice's
+// range (its base, exclusive, to the head), then the validation reports of the scope's
+// document: more-or-finish or flat-decision, deep-review-owed, review-cap or
+// review-blocked (fix commits counted after the newest slice commit only),
+// accept-before-validate (a flat design: always asked until a validation report on it
+// exists), validate-owed, then the newest report by `date:` decides: validation-failed
+// or pr-confirm (newest reports that disagree are an Unsure). `/odin:pr` is never an
+// exit-0 step: the commit a report validated is prose.
+//
+// Importable: Unsure, unsure, judgeBuilt, postBuild, step, short, Step, Built, Owed,
+// Review, Ending, SliceLook, ChainLook.
+
+import type { PreflightLine } from "./proof-show.ts";
+
+export type Who = "command" | "agent" | "human";
+
+type Stage =
+	| "start"
+	| "discover"
+	| "research"
+	| "design"
+	| "implement"
+	| "deep-review"
+	| "validate"
+	| "pr";
+
+type GateState =
+	| "pending"
+	| "passed"
+	| "failed"
+	| "broken"
+	| "stale"
+	| "awaiting"
+	| "void"
+	| "unknown";
+
+type Gate = {
+	readonly name: string;
+	readonly state: GateState;
+	readonly evidence: readonly string[];
+};
+
+export type Step = {
+	readonly state: string;
+	readonly stage: Stage;
+	readonly who: Who;
+	readonly next: string;
+	readonly reason: string;
+	readonly gate: Gate | null;
+};
+
+/** What odin next cannot read or tell: why, and the `next` that says what to settle. */
+export class Unsure extends Error {
+	override name = "Unsure";
+	readonly next: string;
+	readonly detail: readonly string[];
+	constructor(why: string, next: string, detail: readonly string[] = []) {
+		super(why);
+		this.next = next;
+		this.detail = detail;
+	}
+}
+
+/** An Unsure whose next step is `none (<settle>)`. */
+export const unsure = (
+	why: string,
+	settle: string,
+	detail: readonly string[] = [],
+): Unsure => new Unsure(why, `none (${settle})`, detail);
+
+export const short = (sha: string): string => sha.slice(0, 7);
+
+/** Who moves for `next`: a person for `none (...)`, else `command` for an odin
+    command and `agent` for a skill call. */
+const whoOf = (next: string): Who => {
+	if (next.startsWith("none (")) return "human";
+	return next.startsWith("odin ") ? "command" : "agent";
+};
+
+type StepFields = Omit<Step, "who"> & { readonly who?: Who };
+
+export const step = (fields: StepFields): Step => ({
+	...fields,
+	who: fields.who ?? whoOf(fields.next),
+});
+
+/** A proof row as `odin proof show` gives it (proof-show.ts). */
+type ProofRow = {
+	readonly feature: string | null;
+	readonly slice: string | null;
+	readonly behaviour: string;
+	readonly test: string | null;
+	readonly kind: string;
+	readonly state: string;
+	readonly commit: string;
+};
+
+/** A behaviour of the contract and the proof it owes: a red, a pin, or none. */
+export type Owed = {
+	readonly id: string;
+	readonly kind: "red" | "pin" | "none";
+};
+
+/** A built slice (or flat design) to judge at its candidate. */
+export type Built = {
+	/** As the caller opens it, and absolute. */
+	readonly file: string;
+	readonly abs: string;
+	readonly feature: string | null;
+	readonly contract: string;
+	readonly base: string;
+	readonly candidate: string;
+	/** The preflight call that works these out again, or that names them. */
+	readonly preflight: string;
+};
+
+/** The reads judgeBuilt needs. */
+export type SliceLook = {
+	readonly preflightAt: (
+		feature: string | null,
+		contract: string,
+		commit: string,
+	) => PreflightLine | null;
+	/** The proof rows of the built contract, at any commit. */
+	readonly rows: (built: Built) => readonly ProofRow[];
+	readonly behaviours: (built: Built) => readonly Owed[];
+	/** The reprove-red line for `behaviour` that preflight's own check prints, or null
+	    when it names none with a runner. */
+	readonly reproveLine: (built: Built, behaviour: string) => string | null;
+};
+
+const implement = (file: string): string => `/odin:implement ${file}`;
+
+const gateBroken = (what: string, evidence: readonly string[]): Step =>
+	step({
+		state: "gate-broken",
+		stage: "implement",
+		next: `none (a person reads ${what})`,
+		reason: `a recorded gate is broken or unsure: ${what}`,
+		gate: { name: "proof", state: "broken", evidence },
+	});
+
+const isProven = (row: ProofRow): boolean => row.state === "proven";
+
+/** The broken or failed rows of the contract at the candidate, worst first. */
+const badRow = (
+	rows: readonly ProofRow[],
+	pattern: RegExp,
+): ProofRow | undefined => rows.find((row) => pattern.test(row.state));
+
+/** The first behaviour not proven at the candidate, and the step it owes. */
+/** A proven row of `owed`'s behaviour, at any commit. */
+const provenAnywhere = (rows: readonly ProofRow[], owed: Owed) =>
+	rows.find((r) => r.behaviour === owed.id && isProven(r));
+
+/** True when `owed` is proven, as its kind, at the built candidate. */
+const isProvenAt = (rows: readonly ProofRow[], owed: Owed, built: Built) =>
+	rows.some(
+		(r) =>
+			r.behaviour === owed.id &&
+			r.commit === built.candidate &&
+			r.kind === owed.kind &&
+			isProven(r),
+	);
+
+const owedLine = (rows: readonly ProofRow[], owed: Owed, built: Built) => {
+	const c7 = short(built.candidate);
+	const older = provenAnywhere(rows, owed);
+	return older === undefined
+		? `${owed.id}: no ${owed.kind} at ${c7}`
+		: `${owed.id}: ${owed.kind} proven at ${short(older.commit)}, not at ${c7}`;
+};
+
+const owedStep = (look: SliceLook, built: Built, rows: readonly ProofRow[]) => {
+	const c7 = short(built.candidate);
+	const owed = look
+		.behaviours(built)
+		.filter((b) => b.kind !== "none" && !isProvenAt(rows, b, built));
+	const [first] = owed;
+	if (first === undefined) return null;
+	const evidence = owed.map((b) => owedLine(rows, b, built));
+	const stale = owed.some((b) => provenAnywhere(rows, b) !== undefined);
+	const line = look.reproveLine(built, first.id);
+	return step({
+		state: "red-owed",
+		stage: "implement",
+		next: line === null ? implement(built.file) : `odin reprove-red ${line}`,
+		reason: `${first.id} owes its ${first.kind} at ${c7}`,
+		gate: { name: "proof", state: stale ? "stale" : "pending", evidence },
+	});
+};
+
+const preflightStep = (
+	built: Built,
+	line: PreflightLine | null,
+): Step | null => {
+	const c7 = short(built.candidate);
+	if (line === null)
+		return step({
+			state: "preflight-owed",
+			stage: "implement",
+			next: built.preflight,
+			reason: `the candidate ${c7} has no preflight yet`,
+			gate: {
+				name: "preflight",
+				state: "pending",
+				evidence: [
+					`proof: no preflight line for ${built.feature ?? "-"} ${built.contract} at ${c7}`,
+				],
+			},
+		});
+	if (line.verdict !== "changes-required") return null;
+	return step({
+		state: "preflight-failed",
+		stage: "implement",
+		next: implement(built.file),
+		reason: `the preflight at ${c7} found what to fix`,
+		gate: {
+			name: "preflight",
+			state: "failed",
+			evidence: [
+				`proof ${line.where}: preflight changes-required, ${line.findings ?? "unknown"} findings at ${c7}`,
+			],
+		},
+	});
+};
+
+/** The step a built slice owes at its candidate, or null when its gates pass. */
+export const judgeBuilt = (look: SliceLook, built: Built): Step | null => {
+	const c7 = short(built.candidate);
+	const rows = look.rows(built);
+	const here = rows.filter((r) => r.commit === built.candidate);
+	const unmapped = here.find((r) => r.behaviour === "unmapped");
+	if (unmapped !== undefined)
+		throw unsure(
+			`cannot tell the proof of ${built.contract}: test ${unmapped.test} is named by no behaviour`,
+			`name the test after its behaviour, then run odin next again`,
+		);
+	const line = look.preflightAt(built.feature, built.contract, built.candidate);
+	if (line?.verdict === "broken")
+		return gateBroken(`the broken preflight at ${c7}: ${line.summary}`, [
+			`proof ${line.where}: preflight broken: ${line.summary}`,
+		]);
+	const broken = badRow(here, /^(broken|unsure)/);
+	if (broken !== undefined)
+		return gateBroken(`${broken.behaviour} at ${c7}: ${broken.state}`, [
+			`proof: ${broken.behaviour} ${broken.state}`,
+		]);
+	const failed = badRow(here, /^not-(red|green)/);
+	if (failed !== undefined)
+		return step({
+			state: "proof-failed",
+			stage: "implement",
+			next: `none (a person decides on ${failed.behaviour}: ${failed.state})`,
+			reason: `${failed.behaviour} did not prove at ${c7}`,
+			gate: {
+				name: "proof",
+				state: "failed",
+				evidence: [`proof: ${failed.behaviour} ${failed.state} at ${c7}`],
+			},
+		});
+	return preflightStep(built, line) ?? owedStep(look, built, rows);
+};
+
+/** A deep-review file: its path, the full commit it names, and its merge status. */
+export type Review = {
+	readonly file: string;
+	readonly sha: string;
+	readonly status: string;
+};
+
+/** The reads postBuild needs. */
+export type ChainLook = {
+	/** The reviews whose `branch:` is the branch; an unresolvable commit throws. */
+	readonly reviews: () => readonly Review[];
+	/** The verdicts and `date:` of the validation reports whose `parent` is `doc`. */
+	readonly validations: (doc: string) => readonly {
+		readonly file: string;
+		readonly verdict: string;
+		readonly date: string;
+	}[];
+	/** True when `commit` is `tip` or in its history. */
+	readonly reaches: (commit: string, tip: string) => boolean;
+	/** The fix commits (a `Review:` trailer) at the top of base..head, newest first. */
+	readonly fixesSinceSliceCommit: (range: {
+		readonly base: string;
+		readonly head: string;
+	}) => number;
+};
+
+/** Where the slices ended: the scope's document, the last slice's range, the lane,
+    and the slices a person has still to accept (none for a flat design). */
+export type Ending = {
+	readonly kind: "feature" | "design";
+	/** The intent (or flat design), as `/odin:validate` takes it. */
+	readonly doc: string;
+	readonly folder: string;
+	readonly base: string;
+	readonly head: string;
+	readonly fast: boolean;
+	readonly toAccept: readonly string[];
+};
+
+const moreOrFinish = (end: Ending): Step =>
+	step({
+		state: "more-or-finish",
+		stage: "deep-review",
+		next: end.fast
+			? `none (the developer accepts the combined result at ${short(end.head)}, or drafts another slice)`
+			: `none (the developer decides: another slice with /odin:design ${end.folder}, or /odin:deep-review)`,
+		reason: "every slice is finished; whether more slices come is not recorded",
+		gate: null,
+	});
+
+const flatDecision = (): Step =>
+	step({
+		state: "flat-decision",
+		stage: "deep-review",
+		next: "none (flat brief: next step is a developer decision: record the acceptance in Developer Context, then /odin:deep-review)",
+		reason: "a flat brief's acceptance is prose: odin accept takes none",
+		gate: null,
+	});
+
+const reviewedStep = (
+	look: ChainLook,
+	end: Ending,
+	atHead: readonly Review[],
+): Step | null => {
+	const states = [...new Set(atHead.map((r) => r.status))];
+	const only = states.length === 1 ? states[0] : undefined;
+	if (only !== "clear" && only !== "blocked")
+		throw unsure(
+			`cannot tell the review of ${short(end.head)}: merge_status ${states.join(" and ") || "none"}`,
+			"a person settles which review holds, then runs odin next again",
+			atHead.map((r) => `${r.file}: ${r.status}`),
+		);
+	if (only === "clear") return null;
+	const [first] = atHead;
+	const evidence = atHead.map((r) => `${r.file}: merge_status blocked`);
+	if (look.fixesSinceSliceCommit(end) > 0)
+		return step({
+			state: "review-cap",
+			stage: "deep-review",
+			next: "none (the developer decides: one more fix round, accept as residual risk, pause, or reopen)",
+			reason: "deep-review allows one fix round, and it ran",
+			gate: { name: "deep-review", state: "failed", evidence },
+		});
+	return step({
+		state: "review-blocked",
+		stage: "deep-review",
+		next: implement(first?.file ?? ""),
+		reason: `the review of ${short(end.head)} is blocked: one fix round`,
+		gate: { name: "deep-review", state: "failed", evidence },
+	});
+};
+
+type Report = ReturnType<ChainLook["validations"]>[number];
+
+/** The newest report by its `date:` (ties by file name never decide: reports of the
+    newest date that disagree are an Unsure), and every report, newest first. */
+const newestReport = (reports: readonly Report[]) => {
+	const sorted = [...reports].sort(
+		(a, b) => b.date.localeCompare(a.date) || a.file.localeCompare(b.file),
+	);
+	const [newest] = sorted;
+	const tied = sorted.filter((r) => r.date === newest?.date);
+	const evidence = sorted.map(
+		(r) =>
+			`${r.file}: verdict ${r.verdict} (${r.date === newest?.date ? "newest" : "older"})`,
+	);
+	if (new Set(tied.map((r) => r.verdict)).size > 1)
+		throw unsure(
+			`cannot tell the validation: the newest reports (date ${newest?.date || "none"}) disagree`,
+			"a person settles which validation holds, then runs odin next again",
+			evidence,
+		);
+	return { newest, evidence };
+};
+
+const validateOwed = (end: Ending): Step =>
+	step({
+		state: "validate-owed",
+		stage: "validate",
+		next: `/odin:validate ${end.doc}`,
+		reason: `the review at ${short(end.head)} is clear and nothing validated it`,
+		gate: { name: "validation", state: "pending", evidence: [] },
+	});
+
+const validationStep = (look: ChainLook, end: Ending): Step => {
+	const reports = look.validations(end.doc);
+	if (reports.length === 0) return validateOwed(end);
+	const { newest, evidence } = newestReport(reports);
+	if (newest?.verdict === "pass")
+		return step({
+			state: "pr-confirm",
+			stage: "pr",
+			next: `none (${newest.file} says pass, but which commit it validated is prose (candidate_revision); the developer confirms it is ${end.head.slice(0, 12)}, then /odin:pr ${end.doc})`,
+			reason:
+				"the newest validation says pass; the commit it checked is not a record",
+			gate: { name: "validation", state: "unknown", evidence },
+		});
+	if (newest?.verdict === "fail")
+		return step({
+			state: "validation-failed",
+			stage: "validate",
+			next: `none (the developer settles the failed validation ${newest.file})`,
+			reason: "the newest validation failed",
+			gate: { name: "validation", state: "failed", evidence },
+		});
+	throw unsure(
+		"cannot tell the validation: the newest report's verdict is neither pass nor fail",
+		"a person fixes the report's verdict, then runs odin next again",
+		evidence,
+	);
+};
+
+const deepReviewOwed = (end: Ending, inRange: readonly Review[]): Step =>
+	step({
+		state: "deep-review-owed",
+		stage: "deep-review",
+		next: "/odin:deep-review",
+		reason: `no review names the head ${short(end.head)}`,
+		gate: {
+			name: "deep-review",
+			state: inRange.length > 0 ? "stale" : "pending",
+			evidence: inRange.map((r) => `${r.file}: at ${short(r.sha)}`),
+		},
+	});
+
+const acceptBeforeValidate = (end: Ending): Step =>
+	step({
+		state: "accept-before-validate",
+		stage: "validate",
+		next: `none (the developer accepts ${end.toAccept.join(", ")} at ${short(end.head)}, then odin accept for each)`,
+		reason: "the review is clear but not every slice is accepted",
+		gate: {
+			name: "acceptance",
+			state: "awaiting",
+			evidence: [...end.toAccept],
+		},
+	});
+
+/** A flat design's acceptance is prose odin accept never records: with a clear review
+    at the head it is asked, until a validation report on the design exists (row 24). */
+const acceptFlat = (end: Ending): Step =>
+	step({
+		state: "accept-before-validate",
+		stage: "validate",
+		next: `none (the developer records the acceptance of ${end.doc} at ${short(end.head)} in its Developer Context, then /odin:validate ${end.doc})`,
+		reason: "the review is clear; a flat design's acceptance is not a record",
+		gate: { name: "acceptance", state: "awaiting", evidence: [end.doc] },
+	});
+
+/** The step when no review is in the range: a question, or a review owed. */
+const unreviewedStep = (look: ChainLook, end: Ending): Step => {
+	if (end.kind === "feature") return moreOrFinish(end);
+	if (look.validations(end.doc).length === 0) return flatDecision();
+	return deepReviewOwed(end, []);
+};
+
+/** The reviews of commits in the range: past `base`, reaching `head`. */
+const reviewsIn = (look: ChainLook, end: Ending): Review[] =>
+	look
+		.reviews()
+		.filter(
+			(r) => look.reaches(r.sha, end.head) && !look.reaches(r.sha, end.base),
+		);
+
+/** The step after the slices: by the reviews in the last slice's range, then the
+    validation reports of the scope's document. */
+export const postBuild = (look: ChainLook, end: Ending): Step => {
+	const inRange = reviewsIn(look, end);
+	if (inRange.length === 0) return unreviewedStep(look, end);
+	const atHead = inRange.filter((r) => r.sha === end.head);
+	if (atHead.length === 0) return deepReviewOwed(end, inRange);
+	const blocked = reviewedStep(look, end, atHead);
+	if (blocked !== null) return blocked;
+	if (end.toAccept.length > 0) return acceptBeforeValidate(end);
+	if (end.kind === "design" && look.validations(end.doc).length === 0)
+		return acceptFlat(end);
+	return validationStep(look, end);
+};

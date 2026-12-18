@@ -52,7 +52,10 @@ const matching = (feature: FeatureView, arg: string): readonly SliceView[] => {
 	return feature.slices.filter((slice) => numberOf(slice) === n);
 };
 
-const namedSlice = (feature: FeatureView, arg: string): Found<SliceView> => {
+export const namedSlice = (
+	feature: FeatureView,
+	arg: string,
+): Found<SliceView> => {
 	const found = matching(feature, arg);
 	const [only, ...rest] = found;
 	if (only === undefined) return { why: `no slice ${arg} in ${feature.slug}` };

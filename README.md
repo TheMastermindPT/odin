@@ -156,7 +156,7 @@ Everything above, in full detail.
 
 Coding agents make writing code cheap, which means **building the wrong thing, shipping fake-green tests, accumulating quiet architectural rot, and rubber-stamping AI reviews** happen ten times faster too.
 
-Most prompt packs answer that with longer instructions. Odin pairs **21 composable slash workflows, 20 read-only specialist subagents, 28 standalone `odin` CLI commands, and Claude Code lifecycle hooks** to enforce five real checks across the loop:
+Most prompt packs answer that with longer instructions. Odin pairs **21 composable slash workflows, 20 read-only specialist subagents, 29 standalone `odin` CLI commands, and Claude Code lifecycle hooks** to enforce five real checks across the loop:
 
 1. **Alignment before code, not after a 2,000-line diff**
    - `/odin:discover` interviews you one question at a time in your own vocabulary and ends with a teach-back consensus check before a single file is touched.

@@ -10,8 +10,9 @@
 // .claude-plugin/plugin.json's version, or "unknown". The slice is known before the run
 // (`ProofPlace`): a slice file given or worked out, or for a reprove-red call with
 // `--commit`, the one slice whose acceptance record names that commit, or, unless it is
-// accepted, whose `build_branch` head it is (sliceOfCommit; none or several is
-// null, never a guess). `feature` is the folder above
+// accepted, whose `build_branch` head it is, else the one flat design whose `branch:`
+// head it is (sliceOfCommit; none or several is null, never a guess). `slice` is always
+// the file's one Test Contract id (sliceIdOf), never its file id. `feature` is the folder above
 // `slices/`. Each named test's behaviour is the one contract ID that titles it
 // (isTitledBy, whole ID token), else `unmapped`; its bucket comes from the result's data
 // (null for a broken run) and `two_sided` from `data.shadow` (null without one), the
@@ -33,12 +34,14 @@ import {
 	closeSync,
 	mkdirSync,
 	openSync,
+	readdirSync,
 	readFileSync,
 	writeSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
+import { splitFrontmatter } from "../skills/_shared/frontmatter.mjs";
 import {
 	contractSections,
 	parseTestContract,
@@ -170,19 +173,50 @@ const sliceMatches = ({ git, sha }: CommitAt, slice: SliceView): boolean => {
 	return branch !== undefined && git.commit(`refs/heads/${branch}`) === sha;
 };
 
-/** The one slice whose `build_branch` head or acceptance commit is the commit, as
-    status reads it; null for none, several, or a status that cannot be read. */
+const DESIGNS = ".odin/artifacts/designs";
+
+/** The flat designs (no feature) whose `branch:` head is the commit. */
+const designsAt = ({ git, sha }: CommitAt, home: string): string[] => {
+	let names: string[];
+	try {
+		names = readdirSync(join(home, DESIGNS)).filter((n) => n.endsWith(".md"));
+	} catch {
+		return [];
+	}
+	return names
+		.map((name) => join(home, DESIGNS, name))
+		.filter((file) => {
+			const branch = frontmatterOf(file).branch;
+			return branch !== undefined && git.commit(`refs/heads/${branch}`) === sha;
+		});
+};
+
+const frontmatterOf = (file: string): { readonly [k: string]: string } => {
+	try {
+		return splitFrontmatter(readFileSync(file, "utf-8")).fm;
+	} catch {
+		return {};
+	}
+};
+
+/** The one slice file whose `build_branch` head or acceptance commit is the commit, as
+    status reads it, else the one flat design whose `branch:` head it is; its id is
+    its one Test Contract id (null for none or several), as every other line records.
+    Null for none, several, or a status that cannot be read. */
 const sliceOfCommit = (at: CommitAt): SliceRef | null => {
 	try {
 		const read = readStatus(at.git.cwd);
 		const { features } = read.parts;
 		if (!Array.isArray(features)) return null;
-		const found = features.flatMap((feature) =>
-			feature.slices.filter((s: SliceView) => sliceMatches(at, s)),
-		);
+		const slices = features
+			.flatMap((feature) =>
+				feature.slices.filter((s: SliceView) => sliceMatches(at, s)),
+			)
+			.map((s: SliceView) => join(read.home, s.file));
+		const found = slices.length > 0 ? slices : designsAt(at, read.home);
 		const [only] = found;
 		return found.length === 1 && only !== undefined
-			? { file: join(read.home, only.file), id: only.id }
+			? { file: only, id: sliceIdOf(only) }
 			: null;
 	} catch {
 		return null;
