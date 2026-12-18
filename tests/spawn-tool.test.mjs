@@ -20,6 +20,7 @@ import {
 	spawnToolSync,
 } from "../skills/_shared/spawn-tool.mjs";
 import { scaled } from "./helpers/timeout.mjs";
+import { treeRunner } from "./helpers/tree-runner.mjs";
 
 const windows = process.platform === "win32";
 const TEST_TIMEOUT = scaled(60_000);
@@ -105,6 +106,32 @@ describe("spawn-tool — on every system", () => {
 		expect(res.error?.code).toBe("ENOENT");
 		expect(res.status).toBeNull();
 	});
+
+	it(
+		"a timed-out binary takes its whole process tree down before the call returns",
+		async () => {
+			const dir = tempDir("odin-spawn-direct-tree-");
+			const late = join(dir, "late.txt");
+			const timeout = scaled(1_000);
+			// The grandchild writes after the timeout, then leaves: a red run leaks
+			// nothing for long.
+			const runner = treeRunner(dir, late, timeout + 1_500);
+			const res = spawnToolSync(runner.command, runner.args, {
+				encoding: "utf-8",
+				env: { ...process.env, ...runner.env },
+				timeout,
+			});
+			expect(res.error?.code).toBe("ETIMEDOUT");
+			expect(res.status).toBeNull();
+			// The caller lives on (as reprove-red does for its after-run checks).
+			await new Promise((done) => setTimeout(done, 3_000));
+			expect(existsSync(late), "the grandchild wrote after the call").toBe(
+				false,
+			);
+			expect(res.killTree).toMatchObject({ ok: true });
+		},
+		TEST_TIMEOUT,
+	);
 });
 
 /** A PATH environment holding only `dir` in front of the current PATH, under one key. */

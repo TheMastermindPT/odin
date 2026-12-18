@@ -11,9 +11,11 @@
 //     `cmd.exe /d /s /c "<line>"` with every argument quoted and caret-escaped TWICE: once
 //     for the cmd.exe that starts the shim, once for the shim's own `%*` re-parse. Without
 //     that a `>` in a pattern becomes a redirect that writes a file into the scanned repo.
-//     With a `timeout`, the shim runs under a small node launcher, so a timeout (or any
-//     kill) can take the whole tree down with taskkill (spawnShimTree); the result then
-//     carries `killTree: { pid, ok, detail }`.
+//     With a `timeout`, the tool (a .exe, or a shim's cmd.exe) runs under a small node
+//     launcher, so a timeout can take the whole tree down with taskkill (spawnTree).
+//   - With a `timeout` on Linux/macOS the tool runs in its own process group, killed
+//     whole on a timeout (spawnPosix).
+//   Either way a timed-out result carries `killTree: { pid, ok, detail }`.
 //
 // Two things cannot be launched and come back as `error` (never a silent success):
 //   - no such tool: error.code "ENOENT", like spawnSync;
@@ -166,8 +168,7 @@ const launchError = (message, fields) =>
 
 /** spawnSync for an external tool; see the file header for the Windows rules. */
 export function spawnToolSync(bin, args = [], options = {}) {
-	if (process.platform !== "win32")
-		return spawnSync(bin, args, { ...options, shell: false });
+	if (process.platform !== "win32") return spawnPosix(bin, args, options);
 	const file = resolveCommand(bin, options);
 	if (!file)
 		return notLaunched(
@@ -181,7 +182,9 @@ export function spawnToolSync(bin, args = [], options = {}) {
 			options,
 		);
 	if (DIRECT.test(file))
-		return spawnSync(file, args, { ...options, shell: false });
+		return options.timeout > 0
+			? spawnTree(file, args, false, options)
+			: spawnSync(file, args, { ...options, shell: false });
 	if (args.some((a) => /[\r\n]/.test(String(a))))
 		return notLaunched(
 			launchError(
@@ -192,7 +195,8 @@ export function spawnToolSync(bin, args = [], options = {}) {
 		);
 	const comspec = process.env.ComSpec || "cmd.exe";
 	const line = `"${shimCommandLine(file, args)}"`;
-	if (options.timeout > 0) return spawnShimTree(comspec, line, options);
+	if (options.timeout > 0)
+		return spawnTree(comspec, ["/d", "/s", "/c", line], true, options);
 	return spawnSync(comspec, ["/d", "/s", "/c", line], {
 		...options,
 		shell: false,
@@ -200,19 +204,52 @@ export function spawnToolSync(bin, args = [], options = {}) {
 	});
 }
 
-// A timed-out cmd.exe dies alone: the tool under it (pnpm, npm, node) keeps running, and
-// once cmd.exe is gone `taskkill /T` can no longer find its children. Nor can a parent
-// that is killed hand the job on: Node puts cmd.exe in its own job, which kills cmd.exe
-// with it, while the tool under cmd.exe breaks away. So a shim with a timeout runs under
-// this launcher, which owns the timer: on time-out it runs `taskkill /PID <cmd.exe> /T
-// /F` while cmd.exe is still alive, reports on fd 3 and exits. Otherwise it exits with
-// cmd.exe's code. argv: the timeout in ms, ComSpec, the /c line, taskkill's path.
+// POSIX: with a timeout the tool starts in its own process group (detached), and a
+// time-out kills that whole group, so the tool's own children (a test runner's web
+// server, pnpm's node) never outlive the call. The price: a group of its own no longer
+// gets the terminal's Ctrl-C, so the caller's timeout is what ends it.
+const spawnPosix = (bin, args, options) => {
+	if (!(options.timeout > 0))
+		return spawnSync(bin, args, { ...options, shell: false });
+	const res = spawnSync(bin, args, {
+		...options,
+		shell: false,
+		detached: true,
+	});
+	if (res.error?.code !== "ETIMEDOUT" || !res.pid) return res;
+	return { ...res, killTree: killGroup(res.pid) };
+};
+
+/** `{ pid, ok, detail }` of a SIGKILL to process group `pid`; a group already gone is
+    ok, any other failure is not. */
+const killGroup = (pid) => {
+	try {
+		process.kill(-pid, "SIGKILL");
+		return { pid, ok: true, detail: null };
+	} catch (error) {
+		if (error.code === "ESRCH") return { pid, ok: true, detail: null };
+		return {
+			pid,
+			ok: false,
+			detail: `kill of process group failed (${error.code ?? error.message})`,
+		};
+	}
+};
+
+// Windows: a timed-out tool dies alone: the tool under it (pnpm, npm, node) keeps
+// running, and once it is gone `taskkill /T` can no longer find its children. Nor can a
+// parent that is killed hand the job on: Node puts cmd.exe in its own job, which kills
+// cmd.exe with it, while the tool under cmd.exe breaks away. So a tool with a timeout (a
+// .exe, or a shim's cmd.exe) runs under this launcher, which owns the timer: on time-out
+// it runs `taskkill /PID <tool> /T /F` while the tool is still alive, reports on fd 3 and
+// exits. Otherwise it exits with the tool's code. argv: the timeout in ms, taskkill's
+// path, "1" for a verbatim command line (cmd.exe's /c line), the file and its arguments.
 const TREE_LAUNCHER = [
 	'const { spawn, spawnSync } = require("node:child_process");',
 	'const { writeSync } = require("node:fs");',
-	"const [ms, comspec, line, taskkill] = process.argv.slice(1);",
+	"const [ms, taskkill, verbatim, file, ...args] = process.argv.slice(1);",
 	"const report = (fields) => writeSync(3, JSON.stringify(fields));",
-	'const child = spawn(comspec, ["/d", "/s", "/c", line], { stdio: "inherit", windowsVerbatimArguments: true, windowsHide: true });',
+	'const child = spawn(file, args, { stdio: "inherit", windowsVerbatimArguments: verbatim === "1", windowsHide: true });',
 	"const timer = setTimeout(() => {",
 	"\tconst pid = child.pid ?? null;",
 	'\tconst res = pid === null ? { status: null, error: { code: "ENOPID" } } : spawnSync(taskkill, ["/PID", String(pid), "/T", "/F"], { timeout: 10000, windowsHide: true, stdio: "ignore" });',
@@ -254,30 +291,34 @@ const killTreeOf = (report) => ({
 			: `taskkill failed (${report.error ?? `exit ${String(report.status)}`})`,
 });
 
-/** spawnSync of a shim through TREE_LAUNCHER: spawnSync's own result shape, with a
+/** spawnSync of `file` through TREE_LAUNCHER: spawnSync's own result shape, with a
     time-out as spawnSync reports one (status null, the kill signal, an ETIMEDOUT error)
     plus `killTree`. Never throws for a failed taskkill. */
-const spawnShimTree = (comspec, line, options) => {
+const spawnTree = (file, args, verbatim, options) => {
 	const taskkill = join(
 		process.env.SystemRoot || "C:\\Windows",
 		"System32",
 		"taskkill.exe",
 	);
-	const argv = ["-e", TREE_LAUNCHER, String(options.timeout), comspec, line];
-	const res = spawnSync(process.execPath, [...argv, taskkill], {
-		...options,
-		timeout: options.timeout + LAUNCHER_GRACE_MS,
-		stdio: [...firstThreeStdio(options.stdio), "pipe"],
-		shell: false,
-	});
+	const argv = ["-e", TREE_LAUNCHER, String(options.timeout), taskkill];
+	const res = spawnSync(
+		process.execPath,
+		[...argv, verbatim ? "1" : "0", file, ...args],
+		{
+			...options,
+			timeout: options.timeout + LAUNCHER_GRACE_MS,
+			stdio: [...firstThreeStdio(options.stdio), "pipe"],
+			shell: false,
+		},
+	);
 	const result = { ...res, output: res.output?.slice(0, 3) ?? null };
 	const report = res.error ? null : launcherReport(res);
 	if (report?.spawnError)
 		return {
 			...result,
-			error: launchError(`spawnSync ${comspec} ${report.spawnError}`, {
+			error: launchError(`spawnSync ${file} ${report.spawnError}`, {
 				code: report.spawnError,
-				path: comspec,
+				path: file,
 			}),
 		};
 	if (!report?.timedOut) return result;
@@ -285,11 +326,11 @@ const spawnShimTree = (comspec, line, options) => {
 		...result,
 		status: null,
 		signal: options.killSignal ?? "SIGTERM",
-		error: launchError(`spawnSync ${comspec} ETIMEDOUT`, {
+		error: launchError(`spawnSync ${file} ETIMEDOUT`, {
 			code: "ETIMEDOUT",
 			errno: UV_ETIMEDOUT,
-			syscall: `spawnSync ${comspec}`,
-			path: comspec,
+			syscall: `spawnSync ${file}`,
+			path: file,
 		}),
 		killTree: killTreeOf(report),
 	};
