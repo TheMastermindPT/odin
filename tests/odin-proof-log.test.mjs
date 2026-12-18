@@ -515,6 +515,53 @@ describe("a commit's slice in the record is its Test Contract id, as every other
 		TIMEOUT,
 	);
 
+	it.each([
+		{
+			title: "--slice naming no contract of the file",
+			extra: ["--slice-file", SLICE_FILE(), "--slice", "bogus"],
+			summary: /^--slice bogus is no Test Contract of .*01-s1\.md: it has s1$/,
+		},
+		{
+			title: "--slice without --slice-file",
+			extra: ["--slice", "s1"],
+			summary: /^--slice needs --slice-file/,
+		},
+	])(
+		"$title is a usage error, exit 2, nothing run or recorded",
+		({ extra, summary }) => {
+			const r = sliceRepo(temp(), redRuns(["B1: adds"]));
+			const run = reprove(r.dir, r, ["B1: adds"], extra);
+			expect(run.exitCode).toBe(2);
+			expect(run.envelope.summary).toMatch(summary);
+			expect(shards(r.dir)).toEqual([]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"--slice-file naming a slice the commit is not is exit 2, nothing recorded",
+		() => {
+			const r = sliceRepo(temp(), redRuns(["B1: adds"]));
+			git(r.dir, "switch", "-q", "-c", "other");
+			put(r.dir, "more.txt", "z\n");
+			git(r.dir, "add", "-A");
+			git(r.dir, "commit", "-q", "-m", "z");
+			const Z = git(r.dir, "rev-parse", "HEAD");
+			const run = reprove(
+				r.dir,
+				{ X: r.X, Y: Z },
+				["B1: adds"],
+				["--slice-file", SLICE_FILE()],
+			);
+			expect(run.exitCode).toBe(2);
+			expect(run.envelope.summary).toBe(
+				`--commit ${Z} is not slice s1's: neither its accepted commit nor the head of its build branch feat/s1`,
+			);
+			expect(shards(r.dir)).toEqual([]);
+		},
+		TIMEOUT,
+	);
+
 	it(
 		"a flat design whose branch head is the commit records its contract, feature null",
 		() => {

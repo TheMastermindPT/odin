@@ -28,7 +28,10 @@
 // short write is an error, never followed by a second write that could interleave.
 // appendProof returns null, or the diagnostic of a failed append; it never throws.
 //
-// Importable: appendProof, appendShardLine, pluginVersion, sliceIdOf, ProofPlace.
+// placeProblem checks a caller-named slice file against the commit by the same rule.
+//
+// Importable: appendProof, appendShardLine, pluginVersion, sliceIdOf, placeProblem,
+// ProofPlace.
 
 import {
 	closeSync,
@@ -42,6 +45,7 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import { splitFrontmatter } from "../skills/_shared/frontmatter.mjs";
+import { realPosix } from "../skills/_shared/real-path.mjs";
 import {
 	contractSections,
 	parseTestContract,
@@ -221,6 +225,43 @@ const sliceOfCommit = (at: CommitAt): SliceRef | null => {
 	} catch {
 		return null;
 	}
+};
+
+/** A named slice file (`--slice-file`) and the commit a run judges. */
+type Named = {
+	readonly cwd: string;
+	readonly file: string;
+	readonly commit: string;
+};
+
+/** The slice view of the named file, by its real path; undefined when it is none. */
+const viewOf = (read: ReturnType<typeof readStatus>, named: Named) => {
+	const wanted = realPosix(named.file);
+	const { features } = read.parts;
+	if (!Array.isArray(features)) return undefined;
+	return features
+		.flatMap((feature) => feature.slices as SliceView[])
+		.find((s) => realPosix(join(read.home, s.file)) === wanted);
+};
+
+/** Why `commit` is not the named slice file's, by sliceOfCommit's own rule (a slice:
+    its accepted commit, or unless accepted its build branch head; a flat design: its
+    `branch:` head), or null when it is. A record under another slice is never written. */
+export const placeProblem = (named: Named): string | null => {
+	const { cwd, file, commit } = named;
+	const git = gitAt(cwd);
+	const sha = git.commit(commit);
+	if (sha === null) return `--commit ${commit} names no commit`;
+	const at = { git, sha };
+	const view = viewOf(readStatus(cwd), named);
+	if (view !== undefined)
+		return sliceMatches(at, view)
+			? null
+			: `--commit ${commit} is not slice ${view.id}'s: neither its accepted commit nor the head of its build branch ${view.build_branch ?? "(none)"}`;
+	const { branch } = frontmatterOf(file);
+	if (branch !== undefined && git.commit(`refs/heads/${branch}`) === sha)
+		return null;
+	return `--commit ${commit} is not ${file}'s: not the head of its branch ${branch ?? "(none)"}`;
 };
 
 /** The one Test Contract id of the slice file at `file`; null for none, several, or a

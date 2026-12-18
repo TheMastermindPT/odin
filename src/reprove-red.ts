@@ -57,6 +57,7 @@
 // and told in the `context:` diagnostic. A call with `--commit` keeps the helper's own
 // default base. `next` names the next step (next-step.ts).
 
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pinVerdict } from "../skills/_shared/reprove-pin.mjs";
 import {
@@ -68,6 +69,7 @@ import {
 } from "../skills/_shared/reprove-red.mjs";
 import { shadowData } from "../skills/_shared/reprove-shadow.mjs";
 import { shellLine } from "../skills/_shared/shell-word.mjs";
+import { contractSections } from "../skills/_shared/test-contract.mjs";
 import { fillContext } from "./call-context.ts";
 import {
 	type Command,
@@ -77,7 +79,7 @@ import {
 	withGuidance,
 } from "./contract.ts";
 import { reproveNext } from "./next-step.ts";
-import { type ProofPlace, sliceIdOf } from "./proof-log.ts";
+import { type ProofPlace, placeProblem, sliceIdOf } from "./proof-log.ts";
 import {
 	brokenFollowUp,
 	type FollowUp,
@@ -363,6 +365,7 @@ export const reproveRedCommand: Command = {
 	run: (all, { cwd }): CommandResult => {
 		const { named, given } = namedPlace(all, cwd);
 		const { args, context, sliceFile } = withRevisions(given, cwd);
+		if (named !== undefined) checkPlace({ cwd, place: named, args });
 		const place = named ?? placeFileOf(sliceFile);
 		const result = recordRun(
 			{ cwd, place: placeOf(args, place), usage: USAGE },
@@ -471,15 +474,52 @@ const namedPlace = (
 	const end = all.indexOf("--");
 	const own = end === -1 ? all : all.slice(0, end);
 	const named = optionOf(own, "--slice-file");
-	const file = named === undefined ? undefined : resolve(cwd, named);
-	// Without --slice-file nothing is taken: the helper's parser judges the words.
-	if (file === undefined) return { named: undefined, given: all };
+	if (named === undefined) {
+		if (own.includes("--slice"))
+			throw new UsageError("--slice needs --slice-file <path>");
+		// No place flag: the words go to the helper's parser unchanged.
+		return { named: undefined, given: all };
+	}
+	const file = resolve(cwd, named);
 	const kept = own.filter(
 		(word, at) => !PLACE_FLAGS.has(word) && !PLACE_FLAGS.has(own[at - 1] ?? ""),
 	);
 	const given = end === -1 ? kept : [...kept, ...all.slice(end)];
-	const id = optionOf(own, "--slice") ?? sliceIdOf(file);
+	const slice = optionOf(own, "--slice");
+	const id =
+		slice === undefined ? sliceIdOf(file) : contractIn({ file, id: slice });
 	return { named: { file, id }, given };
+};
+
+/** `id` when it is a Test Contract of `file`, else a usage error naming them. */
+const contractIn = ({ file, id }: { file: string; id: string }): string => {
+	let ids: string[];
+	try {
+		ids = contractSections(readFileSync(file, "utf-8")).map((s) => s.id);
+	} catch (error) {
+		throw new UsageError(
+			`--slice-file ${file} cannot be read: ${String(error)}`,
+		);
+	}
+	if (ids.includes(id)) return id;
+	throw new UsageError(
+		`--slice ${id} is no Test Contract of ${file}: it has ${ids.join(", ") || "none"}`,
+	);
+};
+
+/** A usage error unless the named slice file is the commit's (proof-log.ts rule). */
+const checkPlace = (call: {
+	readonly cwd: string;
+	readonly place: Place;
+	readonly args: readonly string[];
+}) => {
+	const commit = optionOf(call.args, "--commit") ?? "";
+	const problem = placeProblem({
+		cwd: call.cwd,
+		file: call.place.file,
+		commit,
+	});
+	if (problem !== null) throw new UsageError(problem);
 };
 
 /** What a re-proof call is about, for the verdict log (verdict-log.ts) and the proof
