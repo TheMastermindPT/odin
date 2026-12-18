@@ -519,7 +519,7 @@ describe("odin packet: Already rejected from mechanism options", () => {
 			const env = r.packet();
 			expect(rejected(env).status).toBe("not-available");
 			expect(sectionText(env)).toContain(
-				`not available: no \`chosen:\` line yet in ${OPT}`,
+				`not available: no \`chosen:\` line in ${OPT}`,
 			);
 			expect(
 				env.diagnostics.some(
@@ -583,7 +583,7 @@ describe("odin packet: Already rejected from mechanism options", () => {
 				r.put(OPT, optionsFile([optionRow(1, "lock file", at)], []));
 				const env = r.packet();
 				expect(rejected(env).status).toBe("not-available");
-				expect(sectionText(env)).toContain(`no \`chosen:\` line yet in ${OPT}`);
+				expect(sectionText(env)).toContain(`no \`chosen:\` line in ${OPT}`);
 			}
 		},
 		TEST_TIMEOUT,
@@ -678,6 +678,45 @@ describe("odin packet: Already rejected from mechanism options", () => {
 			r.put(OPT, `${token} pasted\n${file}`);
 			const said = r.packet().diagnostics.filter((d) => d.includes(OPT));
 			expect(said[0]).toContain("first: [redacted: github-token]");
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"11l. the author's mechanism before the run and the outcome are read; another outcome is named",
+		() => {
+			const r = repo();
+			const file = (outcome: string) =>
+				`author before: a queue per cart\n\n${optionsFile([optionRow(1, "lock file", "src/a.ts:5")], ["chosen: author"])}outcome: ${outcome}\n`;
+			const said = (outcome: string) => {
+				r.put(OPT, file(outcome));
+				return r.packet().diagnostics.filter((d) => d.includes(OPT));
+			};
+			for (const outcome of [
+				"kept",
+				"improved: a timeout from OPTION 1",
+				"switched",
+				"first choice",
+			])
+				expect(said(outcome), outcome).toEqual([]);
+			expect(said("improved")[0]).toContain("first: `outcome: improved`");
+			expect(said("better")[0]).toContain("first: `outcome: better`");
+		},
+		TEST_TIMEOUT,
+	);
+
+	it.each(["a queue per cart", "none"])(
+		"11m. a run with no scout reply (author before: %s) is named, never a bad file",
+		(before) => {
+			const r = repo();
+			r.put(OPT, `author before: ${before}\n`);
+			const env = r.packet();
+			expect(env.diagnostics.filter((d) => d.includes(OPT))).toEqual([
+				`already rejected: ${OPT} skipped: holds only the author's mechanism, so that run has no scout reply`,
+			]);
+			expect(sectionText(env)).not.toContain("malformed");
+			r.put(OPT, `author before: ${before}\nchosen: author\n`);
+			expect(sectionText(r.packet())).toContain("malformed");
 		},
 		TEST_TIMEOUT,
 	);
@@ -830,7 +869,7 @@ describe("odin packet: Already rejected from mechanism options", () => {
 			).replace(/\r\n/g, "\n");
 			const example = [...guide.matchAll(/^ *```text\n([\s\S]*?)^ *```$/gm)]
 				.map((m) => (m[1] ?? "").replace(/^ {3}/gm, ""))
-				.find((block) => block.startsWith("OPTION 1 |"));
+				.find((block) => block.startsWith("author before: "));
 			expect(example).toBeDefined();
 			const r = repo({ writeSet: ["src/cart.ts"] });
 			r.put(OPT, example ?? "");

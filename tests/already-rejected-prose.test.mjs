@@ -10,7 +10,7 @@ const read = (path) =>
 	readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
 const CHOSEN_RULE =
-	"Once the developer picks a mechanism, append one final line to that file: `chosen: OPTION <n>` when a scout option was picked, or `chosen: author` when the author's mechanism was kept. `odin packet` surfaces the unchosen rows as already-rejected memory for future slices touching their `fails at:` paths.";
+	"Once the developer picks a mechanism, append two lines to that file. First `chosen: OPTION <n>` when the mechanism picked is one of the rows, the author's own included, or `chosen: author` when it is none of them. Then write what the run changed, as `outcome: kept`, `outcome: improved: <what the scout brought>`, `outcome: switched` (the author's mechanism was dropped) or `outcome: first choice` (`author before: none`). An option that is the author's own mechanism is `kept` or `improved`, never `switched`, and still gets `chosen: OPTION <n>`: with `chosen: author` every row reads as rejected, the mechanism in use too. `odin packet` surfaces the unchosen rows as already-rejected memory for future slices touching their `fails at:` paths.";
 
 const REVIEWER_RULE =
 	"Read the packet's `Already rejected` section only after forming your hypotheses: treat a `current` entry as settled unless you have new evidence that its reason no longer holds (state what is new), and treat a `possibly stale` entry as context only.";

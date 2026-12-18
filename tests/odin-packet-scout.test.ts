@@ -234,6 +234,78 @@ describe("odin packet --mode scout", () => {
 		TEST_TIMEOUT,
 	);
 
+	it.each([
+		{
+			name: "before the contract: the outcomes, with no diagnostic about them",
+			text: SLICE_TEXT.replace(
+				/### Test Contract: s1[\s\S]*?(?=## TDD)/,
+				"## Outcomes\n\n- A full cart refuses one more item.\n\n### Approach\n\n- OUTCOME-MARK a lock.\n\n",
+			),
+			shows: "A full cart refuses one more item.",
+			hides: /OUTCOME-MARK|not available: no/,
+			says: [],
+		},
+		{
+			name: "beside a contract: the outcomes, never the contract",
+			text: SLICE_TEXT.replace(
+				"### Test Contract",
+				"## Outcomes\n\n- A full cart refuses one more item.\n\n### Test Contract",
+			),
+			shows: "A full cart refuses one more item.",
+			hides: /capacity 2, \[A, B\]/,
+			says: [/^slice s1: it has Outcomes and a Test Contract, and the scout/],
+		},
+		{
+			name: "an empty Outcomes is said, and the contract is not shown in its place",
+			text: SLICE_TEXT.replace(
+				"### Test Contract",
+				"## Outcomes\n\n### Test Contract",
+			),
+			shows: "not available: the Outcomes section is empty",
+			hides: /capacity 2, \[A, B\]/,
+			says: [
+				/^slice s1: it has Outcomes and a Test Contract, and the scout/,
+				/^slice s1: the Outcomes section is empty$/,
+			],
+		},
+		{
+			name: "two Outcomes sections are both shown, and said",
+			text: SLICE_TEXT.replace(
+				/### Test Contract: s1[\s\S]*?(?=## TDD)/,
+				"## Outcomes:\n\n- A full cart refuses one more item.\n\n## Outcomes\n\n- Another slice's.\n\n",
+			),
+			shows: "A full cart refuses one more item.",
+			hides: /not available: no/,
+			says: [
+				/^slice s1: 2 Outcomes sections, all shown; keep only this slice's$/,
+			],
+		},
+		{
+			name: "only a contract: it is shown, and said to be able to anchor",
+			text: SLICE_TEXT,
+			shows: "capacity 2, [A, B], add C",
+			hides: /## 2\. Outcomes/,
+			says: [
+				/^slice s1: no Outcomes section, so the scout sees the Test Contract, which can give the mechanism away$/,
+			],
+		},
+	])(
+		"the outcomes a scout gets, $name",
+		({ text, shows, hides, says }) => {
+			const r = repo();
+			writeFileSync(join(r.dir, ...SLICE.split("/")), text);
+			const env = runOdin(
+				["packet", "--mode", "scout", "--slice-file", SLICE],
+				r.dir,
+			).json() as unknown as Env;
+			expect(env.data.rendered).toContain(shows);
+			expect(env.data.rendered).not.toMatch(hides);
+			const said = env.diagnostics.filter((d) => d.startsWith("slice s1:"));
+			expect(said).toEqual(says.map((re) => expect.stringMatching(re)));
+		},
+		TEST_TIMEOUT,
+	);
+
 	it(
 		"--for-cross is accepted in scout mode as a no-op: the same bytes",
 		() => {
