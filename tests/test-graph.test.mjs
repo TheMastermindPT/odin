@@ -40,7 +40,7 @@ describe("edits that a name match missed, on this repository", () => {
 		expect(reason(test, edited(path))).toMatch(/^reads /);
 	});
 
-	it.each(["w4h-prose.test.mjs", "no-rpiv-leftovers.test.mjs"])(
+	it.each(["w4h-prose.test.mjs", "skill-script-promises.test.mjs"])(
 		"a root file read through a list or a scan: %s runs for README.md",
 		(test) => {
 			expect(reason(test, edited("README.md"))).toMatch(/^reads /);
