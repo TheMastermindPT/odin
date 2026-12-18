@@ -22,7 +22,7 @@ Explanations and status updates must be in plain English. The user sometimes can
 - Use best-practices and other skills related to the files you will work on/review BEFORE writing/reviewing a single line of code or proposing solutions/architecture (e.g. TypeScript work → load `typescript-best-practices` first, for astro use the astro-docs mcp server, cloudflare or stripe skills) Cross-check.
 - Before writing/modyfing/designing tests use the /vitest skill.
 - Prefer `rg` over `grep` in the shell.
-- Write and edit source and test files with `Write` and `Edit` rather than shell heredocs (Git Bash on Windows drops backslashes and corrupts regexes/escapes).
+- Change every file (source, tests, skills, docs, CHANGELOG, config) with `Write` and `Edit`, never with shell heredocs, redirects, `sed -i` or ad-hoc `node -e` scripts. Git Bash on Windows drops backslashes and corrupts regexes and escapes, and Odin's own hooks guard `Write`/`Edit` targets exactly but shell writes only best-effort. The shell is for running commands and the repo's own generator scripts (e.g. `scripts/dev/section-hashes.mjs --write`). The same rule applies to every subagent; say it in their briefs.
 
 ## CodeScene
 
