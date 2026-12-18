@@ -107,25 +107,34 @@ const removeLeaf = (spot: Spot, isLink: boolean): void => {
 	else unlinkSync(absOf(spot));
 };
 
+/** How one delete runs: the links removed so far, the test seam run right before each
+    rmdir, and the top-level entry to delete only after every other one is gone. */
+type DeleteAt = {
+	readonly links: string[];
+	readonly beforeRmdir?: ((rel: string) => void) | undefined;
+	readonly last?: string | undefined;
+};
+
+/** The entries of the folder at `spot` in name order, with the entry `last` names
+    moved to the end. */
+const deleteOrderOf = (spot: Spot, last: string | undefined): Dirent[] =>
+	readdirSync(absOf(spot), { withFileTypes: true }).sort(
+		(a, b) =>
+			Number(a.name === last) - Number(b.name === last) ||
+			(a.name < b.name ? -1 : Number(a.name > b.name)),
+	);
+
 /** Deletes the folder at `spot` and everything under it, in name order, depth first:
     each link itself (named in `links`), each file, then the emptied folder. A folder
     is looked at again with lstat right before it is read, so one turned into a link is
     unlinked, never entered. `beforeRmdir` (a test seam) runs right before each rmdir. */
-const deleteFolder = (
-	spot: Spot,
-	at: {
-		readonly links: string[];
-		readonly beforeRmdir?: (rel: string) => void;
-	},
-): void => {
+const deleteFolder = (spot: Spot, at: DeleteAt): void => {
 	if (lstatSync(absOf(spot)).isSymbolicLink()) {
 		removeLeaf(spot, true);
 		at.links.push(spot.rel);
 		return;
 	}
-	const entries = readdirSync(absOf(spot), { withFileTypes: true }).sort(
-		(a, b) => (a.name < b.name ? -1 : Number(a.name > b.name)),
-	);
+	const entries = deleteOrderOf(spot, spot.rel === "" ? at.last : undefined);
 	for (const entry of entries) {
 		const child = { root: spot.root, rel: relOf(spot, entry) };
 		const kind = kindOf(entry);
@@ -138,17 +147,19 @@ const deleteFolder = (
 };
 
 /** Deletes the folder `root` and everything under it without ever following a link
-    (no `rmSync({ recursive })`); the links it removed, as paths under `root`. The first
-    entry that cannot be removed (a link made in an emptied folder leaves it not empty)
-    stops the walk and is thrown: nothing is retried or followed. */
+    (no `rmSync({ recursive })`); the links it removed, as paths under `root`. The
+    top-level entry `last` names (a worktree's `.git` file) goes only after every other
+    entry is gone, so a stopped delete leaves a worktree git still knows. The first
+    entry that cannot be removed (a busy file, or a link made in an emptied folder that
+    leaves it not empty) stops the walk and is thrown: nothing is retried or followed. */
 export const deleteTree = (
 	root: string,
-	beforeRmdir?: (rel: string) => void,
+	options: {
+		readonly beforeRmdir?: ((rel: string) => void) | undefined;
+		readonly last?: string | undefined;
+	} = {},
 ): string[] => {
 	const links: string[] = [];
-	deleteFolder(
-		{ root, rel: "" },
-		beforeRmdir === undefined ? { links } : { links, beforeRmdir },
-	);
+	deleteFolder({ root, rel: "" }, { links, ...options });
 	return links;
 };

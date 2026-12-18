@@ -274,7 +274,7 @@ describe("B6: --remove removes only after the copies verify and the sources matc
 			});
 			expect(result.status).toBe("broken");
 			expect(result.summary).toMatch(
-				/^preserve: the worktree was only partly deleted \(.*build.*\); nothing was followed; what remains is under .*wt-a and the preserved snapshot .+\.json is kept$/,
+				/^preserve: the worktree was only partly deleted \(.*build.*\); nothing was followed; what remains is under .*wt-a; run the same command again to finish and the preserved snapshot .+\.json is kept$/,
 			);
 			expect(readFileSync(`${outside}/sub/keep.txt`, "utf-8")).toBe("keep\n");
 			expect(git(main, "worktree", "list")).toContain("wt-a");
@@ -904,6 +904,115 @@ describe("B16: the output says what the secret scan does not recognise", () => {
 			const { data } = preserve(wt).env;
 			expect(data.not_recognised).toBe(
 				"tokens wrapped across lines, URL-encoded, base64 or HTML-entity tokens, and secrets in files renamed from .env",
+			);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("B17: a delete stopped part way is finished by running again", () => {
+	const busy = (where, at) => (rel, side) => {
+		if (side === where && rel === at)
+			throw Object.assign(new Error(`EBUSY: resource busy, rmdir '${rel}'`), {
+				code: "EBUSY",
+			});
+	};
+	const interrupted = (where, at) => {
+		const fx = setup();
+		put(fx.wt, ".gitignore", ".odin/*\n!.odin/config.json\nbuild/\n");
+		git(fx.wt, "commit", "-q", "-am", "ignore build");
+		put(fx.wt, "build/z.bin", "z");
+		const first = runPreserve(["--worktree", fx.wt, "--remove"], {
+			cwd: fx.main,
+			now: Date.now,
+			beforeRmdir: busy(where, at),
+		});
+		expect(first.status).toBe("broken");
+		return fx;
+	};
+	const finished = ({ main }) => {
+		expect(git(main, "worktree", "list", "--porcelain")).not.toContain("wt-a");
+		git(main, "branch", "-D", "feat/a");
+		expect(git(main, "branch", "--list", "feat/a")).toBe("");
+	};
+
+	it(
+		"a busy folder keeps the .git file; the re-run re-verifies the snapshot and finishes",
+		() => {
+			const fx = interrupted("worktree", "build");
+			expect(existsSync(`${fx.wt}/.git`)).toBe(true);
+			const { env } = preserve(fx.main, ["--worktree", fx.wt, "--remove"]);
+			expect(env.verdict).toBe("acceptable");
+			expect(env.data.status).toBe("resumed");
+			expect(env.summary).toMatch(
+				/^preserve: finished removing .*wt-a after an interrupted run; the preserved snapshot .+\.json was read back$/,
+			);
+			expect(existsSync(fx.wt)).toBe(false);
+			finished(fx);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a git record stopped part way: the .git file is gone, the re-run deletes the rest and prunes",
+		() => {
+			const fx = interrupted("git-dir", "");
+			expect(existsSync(fx.wt)).toBe(false);
+			const { env } = preserve(fx.main, ["--worktree", fx.wt, "--remove"]);
+			expect(env.verdict).toBe("acceptable");
+			expect(env.summary).toMatch(
+				/; its \.git file was already gone, so what remained was deleted and git worktree prune ran$/,
+			);
+			finished(fx);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a copy damaged since the interrupted run is broken and nothing more is deleted",
+		() => {
+			const fx = interrupted("worktree", "build");
+			truncateSync(`${fx.store}/objects/${sha("red\n")}`, 1);
+			const { exitCode, env } = preserve(fx.main, [
+				"--worktree",
+				fx.wt,
+				"--remove",
+			]);
+			expect(exitCode).toBe(2);
+			expect(env.summary).toBe(
+				`preserve: the copy of ${RED_LOG} does not match its snapshot`,
+			);
+			expect(existsSync(`${fx.wt}/.git`)).toBe(true);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a new worktree made at the same path is preserved afresh, never taken for the interrupted one",
+		() => {
+			const fx = interrupted("worktree", "build");
+			git(fx.main, "worktree", "remove", "--force", fx.wt);
+			git(fx.main, "worktree", "add", "-q", fx.wt, "-b", "feat/b");
+			put(fx.wt, RED_LOG, "new red\n");
+			const { env } = preserve(fx.main, ["--worktree", fx.wt, "--remove"]);
+			expect(env.verdict).toBe("acceptable");
+			expect(env.data.status).toBe("written");
+			expect(existsSync(`${fx.store}/objects/${sha("new red\n")}`)).toBe(true);
+			expect(git(fx.main, "worktree", "list", "--porcelain")).not.toContain(
+				"wt-a",
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"without --remove an interrupted removal is broken and says how to finish it",
+		() => {
+			const fx = interrupted("worktree", "build");
+			const { exitCode, env } = preserve(fx.main, ["--worktree", fx.wt]);
+			expect(exitCode).toBe(2);
+			expect(env.summary).toMatch(
+				/^preserve: a removal of .*wt-a was interrupted; run odin preserve --worktree <path> --remove to finish it$/,
 			);
 		},
 		TIMEOUT,

@@ -44,6 +44,13 @@ import { gitProblem, runGit } from "./git.ts";
 import { takeLock } from "./preserve-lock.ts";
 import { deleteWorktree, refusalOf } from "./preserve-remove.ts";
 import {
+	clearRemoval,
+	markRemoval,
+	type Removing,
+	readSnapshot,
+	removalOf,
+} from "./preserve-resume.ts";
+import {
 	type Collected,
 	collectSources,
 	differingPath,
@@ -76,7 +83,7 @@ const SECRET_NOTE = "secret files are never copied when a rule recognises them";
 
 const SIDES = ["worktree", "git-dir"] as const;
 const DATA_SCHEMA = schema.object({
-	status: schema.oneOfValues(["written", "unchanged"]),
+	status: schema.oneOfValues(["written", "unchanged", "resumed"]),
 	worktree: schema.string(),
 	snapshot: schema.string(),
 	files: schema.integer(),
@@ -101,7 +108,7 @@ export type PreserveAt = {
 	readonly now: () => number;
 	readonly afterCopies?: () => void;
 	readonly beforeRecheck?: () => void;
-	readonly beforeRmdir?: (rel: string) => void;
+	readonly beforeRmdir?: (rel: string, side: "worktree" | "git-dir") => void;
 	readonly maxFileBytes?: number;
 };
 
@@ -266,22 +273,33 @@ const stopBefore = (
 /** Removes the worktree once every condition holds (see the header): the links
     removed on the way, or why not. */
 const removeAfter = (
-	wt: Worktree,
+	{ wt, place }: { readonly wt: Worktree; readonly place: Store },
 	stored: Stored,
 	at: PreserveAt,
 ): { readonly links: readonly string[] } | { readonly refused: string } => {
 	const stop = stopBefore(wt, stored, at);
 	if (stop !== null) return { refused: stop };
-	const removal = deleteWorktree(
-		wt,
-		at.beforeRmdir === undefined
-			? { cwd: at.cwd }
-			: { cwd: at.cwd, beforeRmdir: at.beforeRmdir },
-	);
-	if (removal.removed) return { links: removal.links };
-	return {
-		refused: `preserve: ${removal.why} and the preserved snapshot ${stored.name} is kept`,
-	};
+	markRemoval(place, { wt, snapshot: stored.name });
+	return deleted({ wt, place }, stored.name, at);
+};
+
+/** Runs the delete (preserve-remove.ts) and clears the removal marker once git has
+    pruned the worktree: the links removed, or why it stopped. */
+const deleted = (
+	{ wt, place }: { readonly wt: Worktree; readonly place: Store },
+	snapshot: string,
+	at: PreserveAt,
+): { readonly links: readonly string[] } | { readonly refused: string } => {
+	const removal = deleteWorktree(wt, {
+		cwd: at.cwd,
+		beforeRmdir: at.beforeRmdir,
+	});
+	if (!removal.removed)
+		return {
+			refused: `preserve: ${removal.why} and the preserved snapshot ${snapshot} is kept`,
+		};
+	clearRemoval(place);
+	return { links: removal.links };
 };
 
 const isSecret = (skip: Skip): boolean => skip.reason.startsWith("secret: ");
@@ -307,23 +325,59 @@ type Call = {
 	readonly remove: boolean;
 };
 
-/** The call `args` make at `at`; a bad call, or a removal of the current directory,
-    is thrown broken before anything is read or written. */
-const callOf = (args: readonly string[], at: PreserveAt): Call => {
+/** What `args` ask for: the path, the byte budget, and whether to remove. */
+type Asked = {
+	readonly target: string;
+	readonly budget: number;
+	readonly remove: boolean;
+};
+
+/** The call `args` make at `at`; a bad call is a thrown usage error. */
+const askedOf = (args: readonly string[], at: PreserveAt): Asked => {
 	const { positionals, values } = parseCall(args, {
 		worktree: { type: "string" },
 		"max-mb": { type: "string" },
 		remove: { type: "boolean" },
 	});
 	requirePositionals(positionals, 0, "nothing");
-	const budget = mbOf(values);
-	const wt = resolveWorktree(values.worktree ?? at.cwd);
-	const remove = values.remove === true;
-	if (remove && isInside(at.cwd, wt))
+	return {
+		target: values.worktree ?? at.cwd,
+		budget: mbOf(values),
+		remove: values.remove === true,
+	};
+};
+
+/** A removal of the current directory is thrown broken before anything is touched. */
+const refuseHere = (asked: Asked, wt: Worktree, at: PreserveAt): void => {
+	if (asked.remove && isInside(at.cwd, wt))
 		throw new Error(
 			"preserve: the worktree is the current directory; run from another checkout",
 		);
-	return { wt, budget, remove };
+};
+
+/** The common git dir of the repository at `cwd`, or null outside one. */
+const commonAt = (cwd: string): string | null => {
+	const run = runGit(cwd, [
+		"rev-parse",
+		"--path-format=absolute",
+		"--git-common-dir",
+	]);
+	return run.ok ? realPosix(run.stdout.trim()) : null;
+};
+
+/** The interrupted removal of the worktree at `target` the store of `cwd`'s
+    repository records, with its store, or null. */
+const interruptedAt = (
+	target: string,
+	cwd: string,
+): { readonly removing: Removing; readonly place: Store } | null => {
+	const common = commonAt(cwd);
+	if (common === null) return null;
+	const place = openStore({ common, wtId: cycleShardId(target) });
+	const removing = removalOf(place);
+	return removing !== null && keyOf(removing.wt.top) === keyOf(target)
+		? { removing, place }
+		: null;
 };
 
 const mib = (bytes: number): string => `${(bytes / MIB).toFixed(1)} MiB`;
@@ -362,7 +416,9 @@ const preserveLocked = (
 		const work = { wt, place, collected, afterCopies: at.afterCopies };
 		const stored = store(work, when);
 		const diagnostics = [...lock.diagnostics, ...stored.diagnostics];
-		const done = remove ? removeAfter(wt, stored, at) : { links: [] };
+		const done = remove
+			? removeAfter({ wt, place }, stored, at)
+			: { links: [] };
 		if ("refused" in done)
 			return { status: "broken", summary: done.refused, diagnostics };
 		const path = `${place.snapshots}/${stored.name}`;
@@ -389,13 +445,75 @@ const preserveLocked = (
 	}
 };
 
+/** Finishes an interrupted removal (preserve-resume.ts): the named snapshot's copies
+    read back, a lock refused, then the same delete and prune. */
+const finishRemoval = (
+	found: { readonly removing: Removing; readonly place: Store },
+	at: PreserveAt,
+): CommandResult => {
+	const { removing, place } = found;
+	const { wt } = removing;
+	const gone = !existsSync(`${wt.top}/.git`);
+	const lock = takeLock(place, new Date(at.now()));
+	try {
+		const snapshot = readSnapshot(place, removing.snapshot);
+		verifyCopies(place, snapshot.files);
+		const why = existsSync(`${wt.gitDir}/locked`)
+			? `preserve: git worktree remove refused: the worktree is locked; the preserved snapshot ${removing.snapshot} is kept`
+			: null;
+		const done =
+			why === null
+				? deleted({ wt, place }, removing.snapshot, at)
+				: { refused: why };
+		if ("refused" in done)
+			return {
+				status: "broken",
+				summary: done.refused,
+				diagnostics: lock.diagnostics,
+			};
+		const path = `${place.snapshots}/${removing.snapshot}`;
+		return {
+			status: "ok",
+			exitCode: 0,
+			verdict: "acceptable",
+			summary: `preserve: finished removing ${wt.top} after an interrupted run; the preserved snapshot ${removing.snapshot} was read back${gone ? "; its .git file was already gone, so what remained was deleted and git worktree prune ran" : ""}`,
+			data: {
+				status: "resumed",
+				worktree: wt.top,
+				snapshot: path,
+				files: snapshot.files.length,
+				bytes: snapshot.files.reduce((sum, f) => sum + f.size, 0),
+				skipped: snapshot.skipped,
+				removed: true,
+				links_removed: done.links,
+				not_recognised: NOT_RECOGNISED,
+			},
+			diagnostics: lock.diagnostics,
+		};
+	} finally {
+		lock.release();
+	}
+};
+
 const preserve = (args: readonly string[], at: PreserveAt): CommandResult => {
-	const call = callOf(args, at);
-	const place = openStore({
-		common: call.wt.common,
-		wtId: cycleShardId(call.wt.top),
-	});
-	return preserveLocked(call, place, at);
+	const asked = askedOf(args, at);
+	const interrupted = interruptedAt(asked.target, at.cwd);
+	if (interrupted !== null) {
+		if (!asked.remove)
+			throw new Error(
+				`preserve: a removal of ${interrupted.removing.wt.top} was interrupted; run odin preserve --worktree <path> --remove to finish it`,
+			);
+		refuseHere(asked, interrupted.removing.wt, at);
+		return finishRemoval(interrupted, at);
+	}
+	const wt = resolveWorktree(asked.target);
+	refuseHere(asked, wt, at);
+	const place = openStore({ common: wt.common, wtId: cycleShardId(wt.top) });
+	return preserveLocked(
+		{ wt, budget: asked.budget, remove: asked.remove },
+		place,
+		at,
+	);
 };
 
 /** `odin preserve ...args` at `at`: the result; never throws. */

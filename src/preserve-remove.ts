@@ -64,27 +64,52 @@ export const refusalOf = (wt: Worktree): string | null => {
 	return null;
 };
 
-/** Deletes `wt` and its git dir as the header says, then prunes git's record from
-    `cwd`; never throws. `beforeRmdir` is the test seam deleteTree runs. */
-export const deleteWorktree = (
-	wt: Worktree,
-	at: { readonly cwd: string; readonly beforeRmdir?: (rel: string) => void },
-): Removal => {
+/** Which side a delete step is on, for the test seam. */
+type Side = "worktree" | "git-dir";
+
+/** Where a removal runs: the folder git prunes from, and the test seam run right before
+    each rmdir. */
+export type RemoveAt = {
+	readonly cwd: string;
+	readonly beforeRmdir?: ((rel: string, side: Side) => void) | undefined;
+};
+
+/** The seam for one side, or undefined. */
+const seamOf = (at: RemoveAt, side: Side) =>
+	at.beforeRmdir === undefined
+		? undefined
+		: (rel: string) => at.beforeRmdir?.(rel, side);
+
+/** Deletes `wt` (its `.git` file last) and then its git dir as the header says, each
+    only when it is still there, then prunes git's record from `cwd`; never throws.
+    Running it again on what a stopped run left finishes the job. */
+export const deleteWorktree = (wt: Worktree, at: RemoveAt): Removal => {
 	const links: string[] = [];
 	try {
-		links.push(...deleteTree(wt.top, at.beforeRmdir));
+		if (existsSync(wt.top))
+			links.push(
+				...deleteTree(wt.top, {
+					beforeRmdir: seamOf(at, "worktree"),
+					last: ".git",
+				}),
+			);
 	} catch (error) {
 		return {
 			removed: false,
-			why: `the worktree was only partly deleted (${messageOf(error)}); nothing was followed; what remains is under ${wt.top}`,
+			why: `the worktree was only partly deleted (${messageOf(error)}); nothing was followed; what remains is under ${wt.top}; run the same command again to finish`,
 		};
 	}
 	try {
-		links.push(...deleteTree(wt.gitDir).map((path) => `<git-dir>/${path}`));
+		if (existsSync(wt.gitDir))
+			links.push(
+				...deleteTree(wt.gitDir, { beforeRmdir: seamOf(at, "git-dir") }).map(
+					(path) => `<git-dir>/${path}`,
+				),
+			);
 	} catch (error) {
 		return {
 			removed: false,
-			why: `the worktree is deleted but its git record was only partly deleted (${messageOf(error)}); nothing was followed; what remains is under ${wt.gitDir}`,
+			why: `the worktree is deleted but its git record was only partly deleted (${messageOf(error)}); nothing was followed; what remains is under ${wt.gitDir}; run the same command again to finish`,
 		};
 	}
 	const prune = runGit(at.cwd, ["worktree", "prune"]);
