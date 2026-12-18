@@ -241,4 +241,43 @@ describe("approve-outward-actions false alarms", () => {
 		},
 		TEST_TIMEOUT,
 	);
+
+	it(
+		"places a write below a git folder query by its literal tail, so odin's own state is not asked",
+		() => {
+			const spike = 'cd "$(git rev-parse --git-common-dir)/odin/spikes/a"';
+			expectSilent([
+				'node tool.mjs --evidence "$(git rev-parse --git-path odin/evidence-card.md)"',
+				`${spike} && cat > bind.py <<'EOF'\nprint(1)\nEOF`,
+				`${spike}; echo hi > out.txt`,
+			]);
+			expectAsks(
+				[
+					'cp x "$(git rev-parse --git-path hooks)/pre-commit"',
+					'cp x "$(git rev-parse --git-path odin/../hooks/pre-commit)"',
+				],
+				GIT_WRITE,
+			);
+			expectAsks(
+				[
+					`${spike} && echo hi > ../../../hooks/pre-commit`,
+					'cd "$(git rev-parse --git-dir)" && echo hi > config',
+					`${spike} && ln -s x y`,
+					`${spike} && cd ../../.. && echo hi > hooks/pre-commit`,
+					`${spike} && builtin cd ../../.. && echo hi > hooks/pre-commit`,
+					`${spike}; if true; then cd ../../..; fi; echo hi > hooks/pre-commit`,
+					'cd "$(git rev-parse --git-common-dir | sed s/x/y/)/odin" && echo hi > pre-commit',
+				],
+				BROKEN,
+			);
+			expectAsks(
+				[
+					'echo hi > "$(git rev-parse --git-path odin/x | sed s/odin.x/hooks/)/pre-commit"',
+					`${spike} && echo hi > y/.git/hooks/pre-commit`,
+				],
+				GIT_WRITE,
+			);
+		},
+		TEST_TIMEOUT,
+	);
 });

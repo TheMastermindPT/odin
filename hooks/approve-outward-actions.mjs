@@ -3427,11 +3427,42 @@ const printsGitFolder = ({ words }) =>
 	words.some((w) => GIT_FOLDER_QUERY.test(w.value));
 
 /** The text after a word's only substitution when that prints a git folder
-    (`"$(git rev-parse --git-dir)/config"` gives `/config`), else undefined. */
+    (`"$(git rev-parse --git-dir)/config"` gives `/config`), else undefined. A
+    literal `--git-path <p>` prints `<p>` below the folder, so it leads the tail
+    (`"$(git rev-parse --git-path odin/card.md)"` gives `/odin/card.md`). */
 function gitFolderTail(word) {
 	if (word.dynamicParts !== 1 || !word.expression?.some(printsGitFolder))
 		return undefined;
-	return word.value.slice(word.tailStart ?? 0);
+	return `${gitPathOf(word)}${word.value.slice(word.tailStart ?? 0)}`;
+}
+
+// The whole of a substitution that prints one git folder and nothing else.
+const PLAIN_FOLDER_QUERY =
+	/^git rev-parse (--git-dir|--git-common-dir|--absolute-git-dir)$/;
+const PLAIN_PATH_QUERY = /^git rev-parse --git-path[= ]([A-Za-z0-9_./-]+)$/;
+
+/** The text of a word's substitution when it is one plain command, else null. */
+function plainQuery(word) {
+	const expression = word.expression ?? [];
+	if (expression.length !== 1) return null;
+	const { words } = expression[0];
+	return words.some(isComputed) ? null : words.map((w) => w.value).join(" ");
+}
+
+/** `/<p>` for a substitution that is only `git rev-parse --git-path <p>` with a
+    plain literal `<p>`, which prints `<p>` below the folder; else "". */
+function gitPathOf(word) {
+	const path = PLAIN_PATH_QUERY.exec(plainQuery(word) ?? "")?.[1];
+	return path === undefined ? "" : `/${path}`;
+}
+
+/** The tail below a git folder of a directory word that is only a plain
+    git-folder query and literal text (`"$(git rev-parse --git-dir)/odin/x"`),
+    else undefined. */
+function plainGitFolderTail(word) {
+	const query = plainQuery(word) ?? "";
+	const plain = PLAIN_FOLDER_QUERY.test(query) || PLAIN_PATH_QUERY.test(query);
+	return plain ? gitFolderTail(word) : undefined;
 }
 
 // Launcher options that start the command in another directory (round 2 R4):
@@ -3595,6 +3626,8 @@ const newDecision = () => ({
 	configCall: null,
 	// The first `-c` key outside the safe git settings.
 	unsafeSetting: undefined,
+	// May a `cd` into a git folder be followed below it (followsGitTail)?
+	followsGitTail: false,
 	// Where the segment being analysed runs, and its writes into a git folder.
 	place: { problem: "the event has no cwd" },
 	gitWrites: newGitWrites(),
@@ -3624,11 +3657,22 @@ function shellCommandReason(command, mode, cwd) {
 
 const COMPUTED_TARGET = broken("a write target is computed");
 
+/** followsGitTail of a command; false when it cannot be tokenized. */
+function followsGitTailOf(command, mode) {
+	try {
+		return followsGitTail(tokenize(command, mode));
+	} catch (err) {
+		if (err instanceof Unparseable) return false;
+		throw err;
+	}
+}
+
 /** The reason for `command` analysed as `resolved` (its literal variables read,
     _literal-variables.mjs); the marker check reads the command as written. */
 function judgedReason(command, resolved, mode, cwd) {
 	decision = newDecision();
 	if (typeof cwd === "string") decision.place = { dir: cwd };
+	decision.followsGitTail = followsGitTailOf(resolved, mode);
 	return (
 		analyzeCommand(resolved, mode) ??
 		markerReason(command, mode) ??
@@ -4001,7 +4045,9 @@ function onePlaceAfter(segment, mode, place) {
 	const name = commandName(words[run]?.value ?? "");
 	if (DIR_RESTORERS.has(name))
 		return { problem: `${name} leaves the directory unknown` };
-	if (!DIR_CHANGERS[mode].has(name) || place.problem) return place;
+	if (!DIR_CHANGERS[mode].has(name)) return place;
+	// Another change from below a git folder is not followed there.
+	if (place.problem) return { problem: place.problem };
 	if (!isPlainCommand(segment, mode))
 		return { problem: `${name} runs where it cannot move the shell` };
 	return changedPlace(segment, run, name, place);
@@ -4090,11 +4136,39 @@ function targetPlace(target, name, place) {
 			? { problem: "no repository top to follow" }
 			: { dir: top };
 	}
-	if (isComputed(target)) return { problem: "the directory is computed" };
+	if (isComputed(target)) return computedPlace(target);
 	if (UNFOLLOWED_DIRECTORY.test(target.value))
 		return { problem: `${name} ${target.value} leaves the directory unknown` };
 	return followedDir(place.dir, target.value);
 }
+
+/** A computed directory: unknown, but below a git folder at `gitTail` when the
+    word is a git-folder query and literal text after it
+    (`cd "$(git rev-parse --git-common-dir)/odin/spikes"`), so a relative write
+    there is judged by its parts below the folder (_git-folder.mjs). */
+function computedPlace(target) {
+	const problem = "the directory is computed";
+	if (!decision.followsGitTail) return { problem };
+	const gitTail = plainGitFolderTail(target);
+	return gitTail === undefined ? { problem } : { problem, gitTail };
+}
+
+// Words that change, or may change, the shell's directory.
+const DIRECTORY_WORDS = new Set([
+	...DIR_CHANGERS.bash,
+	...DIR_CHANGERS.ps,
+	...DIR_RESTORERS,
+	...SHELL_STATE_WORDS,
+	"command",
+	"trap",
+]);
+
+/** May a git-folder `cd` be followed below the folder? Only when it is the one
+    word in the whole command that can change the directory: no other `cd`, no
+    function or `eval` that may hide one. */
+const followsGitTail = (segments) =>
+	segments.flatMap((s) => s.words).filter((w) => DIRECTORY_WORDS.has(w.value))
+		.length <= 1;
 
 /** `"$(git rev-parse --show-toplevel)"`, or PowerShell's
     `(git rev-parse --show-toplevel)`, as the whole word: no literal text and

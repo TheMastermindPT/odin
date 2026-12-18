@@ -192,6 +192,8 @@ export const newGitWrites = () => ({
 
 /** Notes one write target `{ value, computed, keepsOdin, firm }` written where
     `place` (`{ dir }` or `{ problem }`) is; `toPath(dir, value)` resolves it. A
+    place known only to be `gitTail` below a git folder notes no relative write
+    there into odin's own state. A
     target inside a git folder by its parts is noted at once; any other with a
     known place waits for the real git folders. Two tiers (round 3 T1): a firm
     target (the default) that is computed, or whose place is unknown, is broken;
@@ -205,6 +207,7 @@ export function noteWrite(writes, target, place, toPath) {
 	const literalGlobs = target.literalGlobs === true;
 	if (gitFolderTail !== undefined)
 		noteBelow(writes, value, partsOf(gitFolderTail), keepsOdin);
+	else if (isOdinStateBelow(value, computed, place, keepsOdin)) return;
 	else if (computed)
 		noteComputed(writes, { value, keepsOdin, firm, literalGlobs });
 	else if (!isDevice(value))
@@ -215,6 +218,17 @@ export function noteWrite(writes, target, place, toPath) {
 			toPath,
 		);
 }
+
+/** Is a literal relative `value`, written where the place is only known to be
+    `place.gitTail` below a git folder, odin's own state there? Any other write
+    there stays unknown. */
+const isOdinStateBelow = (value, computed, place, keepsOdin) =>
+	place.gitTail !== undefined &&
+	!computed &&
+	!ABSOLUTE.test(spelledPath(value)) &&
+	gitPartRest(value) === null &&
+	protectedNameKind(value) === null &&
+	!asks(partsOf(`${place.gitTail}/${value}`), keepsOdin);
 
 /** Notes `value` as a write below a git folder (`rest`) when that asks. */
 function noteBelow(writes, value, rest, keepsOdin) {
