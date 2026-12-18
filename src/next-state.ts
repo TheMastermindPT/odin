@@ -430,18 +430,60 @@ const validationStep = (look: ChainLook, end: Ending): Step => {
 	);
 };
 
-const deepReviewOwed = (end: Ending, inRange: readonly Review[]): Step =>
-	step({
+/** The choice a passing validation report opens, or "": which commit it checked is prose,
+    and it may be older than the fixes, so the developer is asked and never told. */
+const validatedChoice = (look: ChainLook, end: Ending): string => {
+	const reports = look.validations(end.doc);
+	// The pull request comes after every acceptance.
+	if (reports.length === 0 || end.toAccept.length > 0) return "";
+	const { newest } = newestReport(reports);
+	return newest?.verdict === "pass"
+		? `, or /odin:pr ${end.doc} if ${newest.file} already validated ${end.head.slice(0, 12)}`
+		: "";
+};
+
+/** The question when fix rounds ran past what an unasked review covers. */
+const reviewCapStep = (
+	look: ChainLook,
+	end: Ending,
+	{ fixes, gate }: { readonly fixes: number; readonly gate: Step["gate"] },
+): Step => {
+	const accepts =
+		end.toAccept.length > 0
+			? `accept ${end.toAccept.join(", ")} at ${short(end.head)} and `
+			: "";
+	return step({
+		state: "review-cap",
+		stage: "deep-review",
+		next: `none (the developer decides: /odin:deep-review once more, or ${accepts}/odin:validate ${end.doc} with the last fix round recorded as unreviewed${validatedChoice(look, end)})`,
+		reason: `${fixes} fix round${fixes > 1 ? "s" : ""} ran and no review names the head ${short(end.head)}`,
+		gate,
+	});
+};
+
+/** The head has no review. Only the developer starts another one after a second fix round,
+    or after fixes picked from a clear review (candidate-workflow.md **Lanes**). */
+const deepReviewOwed = (
+	look: ChainLook,
+	end: Ending,
+	inRange: readonly Review[],
+): Step => {
+	const gate = {
+		name: "deep-review",
+		state: inRange.length > 0 ? "stale" : "pending",
+		evidence: inRange.map((r) => `${r.file}: at ${short(r.sha)}`),
+	} as const;
+	const fixes = look.fixesSinceSliceCommit(end);
+	const unasked = inRange.some((r) => r.status === "clear") ? 0 : 1;
+	if (fixes > unasked) return reviewCapStep(look, end, { fixes, gate });
+	return step({
 		state: "deep-review-owed",
 		stage: "deep-review",
 		next: "/odin:deep-review",
 		reason: `no review names the head ${short(end.head)}`,
-		gate: {
-			name: "deep-review",
-			state: inRange.length > 0 ? "stale" : "pending",
-			evidence: inRange.map((r) => `${r.file}: at ${short(r.sha)}`),
-		},
+		gate,
 	});
+};
 
 const acceptBeforeValidate = (end: Ending): Step =>
 	step({
@@ -471,7 +513,7 @@ const acceptFlat = (end: Ending): Step =>
 const unreviewedStep = (look: ChainLook, end: Ending): Step => {
 	if (end.kind === "feature") return moreOrFinish(end);
 	if (look.validations(end.doc).length === 0) return flatDecision();
-	return deepReviewOwed(end, []);
+	return deepReviewOwed(look, end, []);
 };
 
 /** The reviews of commits in the range: past `base`, reaching `head`. */
@@ -488,7 +530,7 @@ export const postBuild = (look: ChainLook, end: Ending): Step => {
 	const inRange = reviewsIn(look, end);
 	if (inRange.length === 0) return unreviewedStep(look, end);
 	const atHead = inRange.filter((r) => r.sha === end.head);
-	if (atHead.length === 0) return deepReviewOwed(end, inRange);
+	if (atHead.length === 0) return deepReviewOwed(look, end, inRange);
 	const blocked = reviewedStep(look, end, atHead);
 	if (blocked !== null) return blocked;
 	if (end.toAccept.length > 0) return acceptBeforeValidate(end);

@@ -31,6 +31,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { gitProblem, runGit } from "./git.ts";
+import { ID_FILE } from "./preserve-resume.ts";
 import type { Worktree } from "./preserve-sources.ts";
 import { deleteTree, walkTree } from "./preserve-walk.ts";
 
@@ -142,9 +143,10 @@ export const deleteWorktree = (wt: Worktree, at: RemoveAt): Removal => {
 	try {
 		if (existsSync(wt.gitDir))
 			links.push(
-				...deleteTree(wt.gitDir, { beforeRmdir: seamOf(at, "git-dir") }).map(
-					(path) => `<git-dir>/${path}`,
-				),
+				...deleteTree(wt.gitDir, {
+					beforeRmdir: seamOf(at, "git-dir"),
+					last: [ID_FILE],
+				}).map((path) => `<git-dir>/${path}`),
 			);
 	} catch (error) {
 		return {

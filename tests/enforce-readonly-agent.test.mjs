@@ -12,7 +12,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, it } from "vitest";
+import { describe, expect, it } from "vitest";
+import { bashAllowlistViolation } from "../hooks/_shared.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
 // Spawns node/git child processes; give each case room under a parallel run.
@@ -588,6 +589,50 @@ describe("enforce-readonly-agent", () => {
 		},
 		TEST_TIMEOUT,
 	);
+
+	// --- Reading files: what reviewers were refused most, and the writes next door ------
+	it.each([
+		'P="docs/a b.md"; wc -c "$P"; wc -l "$P"; rg -n "^## " "$P"',
+		"P=docs/packet.md && cat $P | head -40",
+		"cd C:/repo && P=docs/reviews; ls $P; tail -n 5 ${P}/one.md",
+		"cd \"C:/my repo\" && sed -n '10,40p;90p' src/a.ts 2>/dev/null",
+		"sed -n 100,175p src/a.ts || git show HEAD:src/a.ts | cut -c1-200",
+		"git status --short 2>&1 | head -5",
+		"cat -n a.sql | head -45; echo ---; ls -la tests",
+		"rg -o name src | sort -rn | uniq -c",
+		'rg -n "codes|= .*$" src | head',
+	])("a reviewer may read: %s", (command) => {
+		expect(bashAllowlistViolation("odin:slice-verifier", command)).toBeNull();
+	});
+
+	it.each([
+		"cat a.txt > b.txt",
+		"cat a.txt 2>errors.txt",
+		"cat a.txt >/dev/nullx",
+		"cat a.txt 2>&1 > b.txt",
+		"sed -i s/a/b/ a.txt",
+		"sed -n '1,5w out.txt' a.txt",
+		"sed -n '1e touch x' a.txt",
+		"sed -n 1p -i a.txt",
+		"sed -n '1p\nw out.txt' a.txt",
+		"sed -n '1p\n1e touch x' a.txt",
+		"sort a.txt -o b.txt",
+		"sort -uo b.txt a.txt",
+		"sort --compress-program=sh a.txt",
+		"uniq a.txt b.txt",
+		"P=re; rg --p$P=sh x .",
+		'P="x --pre=sh"; rg $P .',
+		"PATH=./evil; git status",
+		"P=a; Q=$(id); cat $Q",
+		"P=a rm b",
+		"cat a.txt; rm a.txt",
+		"git branch new-name",
+		"catalog-tool a.txt",
+	])("a reviewer may not run: %s", (command) => {
+		expect(bashAllowlistViolation("slice-verifier", command)).toMatch(
+			/read-only git/,
+		);
+	});
 
 	// --- Test 18: an allowed prefix never smuggles a write through a redirection ----
 	it(

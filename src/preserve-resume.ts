@@ -12,22 +12,27 @@
 //     change), then deletes the same link-safe way and prunes
 //   - without `--remove`, preserves and says a removal is unfinished
 //
-// The git dir gets a file holding the same random id as the marker. A live worktree whose
-// git dir lacks that id is a new one at the same path (a disk may give a new folder the
-// old one's inode, so the folder's own number cannot tell). Its marker is stale: it is
-// cleared, and the new worktree is treated as never started.
+// The git dir gets a file holding the marker's random id, deleted last (preserve-remove.ts).
+// So what a stopped removal left is known by it, or by a git dir already empty or gone. Any
+// other git dir, or a `.git` file that points elsewhere, is another worktree made since
+// (git reuses a free name, and a disk may reuse a folder's inode). The marker is then
+// stale: it is cleared, and nothing of the other worktree is touched.
 //
-// Importable: markRemoval, clearRemoval, removalOf, Removing.
+// Importable: markRemoval, clearRemoval, removalOf, Removing, ID_FILE.
 
 import { randomBytes } from "node:crypto";
 import {
 	existsSync,
+	lstatSync,
 	mkdirSync,
+	readdirSync,
 	readFileSync,
 	renameSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
+import { resolve } from "node:path";
+import { realPosix } from "../skills/_shared/real-path.mjs";
 import type { Worktree } from "./preserve-sources.ts";
 import type { Store } from "./preserve-store.ts";
 
@@ -36,8 +41,11 @@ export type Removing = { readonly wt: Worktree; readonly snapshot: string };
 
 const markerOf = (store: Store): string => `${store.root}/removing.json`;
 
+/** The name of the id file in a git dir; its delete leaves this one for last. */
+export const ID_FILE = "odin-removing";
+
 /** The file in a git dir that ties it to the marker of its removal. */
-const idFileOf = (gitDir: string): string => `${gitDir}/odin-removing`;
+const idFileOf = (gitDir: string): string => `${gitDir}/${ID_FILE}`;
 
 /** The id the git dir holds, written first when it has none; a re-run keeps the old one,
     so its marker still matches if it stops between the two writes. */
@@ -49,11 +57,23 @@ const tiedId = (gitDir: string): string => {
 	return id;
 };
 
-/** True when a live worktree stands at `top` whose git dir does not hold `id`: another
-    one, made since. Without its `.git` file it is what a stopped delete left, and that
-    delete may have taken the id file already. */
+/** True when `top` has a `.git` file that names another git dir than `gitDir`. */
+const pointsElsewhere = (top: string, gitDir: string): boolean => {
+	const file = `${top}/.git`;
+	const stat = lstatSync(file, { throwIfNoEntry: false });
+	if (stat === undefined) return false;
+	// A folder is a clone's own git dir, never a linked worktree's `.git` file.
+	if (!stat.isFile()) return true;
+	const [, named = ""] =
+		/^gitdir: (.+?)\s*$/m.exec(readFileSync(file, "utf-8")) ?? [];
+	return realPosix(resolve(top, named)) !== realPosix(gitDir);
+};
+
+/** True when the git dir or the `.git` file belongs to a worktree made since the removal
+    that `id` marks. */
 const isAnother = (top: string, gitDir: string, id: string): boolean => {
-	if (!existsSync(`${top}/.git`)) return false;
+	if (pointsElsewhere(top, gitDir)) return true;
+	if (!existsSync(gitDir) || readdirSync(gitDir).length === 0) return false;
 	const file = idFileOf(gitDir);
 	return !existsSync(file) || readFileSync(file, "utf-8") !== id;
 };

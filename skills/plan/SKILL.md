@@ -86,10 +86,10 @@ Plan reads the lane from the brief or design frontmatter (`normal` when absent).
 
 1. Dispatch `slice-verifier` with `mode=intent`, the exact `artifact_path` identity, and each active `slice_id` (for a feature slice, its `odin packet --mode intent` packet, shared **Candidate Identity**). Review the projection against the canonical commitments and predecessor constraints.
 2. Dispatch independent `artifact-code-reviewer` and `artifact-coverage-reviewer` agents in parallel on the same stabilized intent. Read `${CLAUDE_PLUGIN_ROOT}/skills/_shared/artifact-review-dispatch.md` for dispatch and persistence.
-3. Present verified findings for user triage. Fix scheduling faults here; change a contract only at its owner after explicitly reopening it. Re-record the body hash after changes. Rerun intent review only when the projection splits, merges or reorders slices (the old-to-new mapping changes); other scheduling edits that pass the shared append-only check keep the current review, as **Candidate Identity** allows. The rerun stays inside the slice's one intent round (**Lanes**), even when design or revise ran the first review; if the rerun still finds a blocker, stop with the cap choices instead of starting another intent round.
+3. Present verified findings for user triage. Fix scheduling faults here; change a contract only at its owner after explicitly reopening it. Re-record the body hash after changes. Rerun intent review only when the projection splits, merges or reorders slices (the old-to-new mapping changes) or the review returned a blocker; other scheduling edits that pass the shared append-only check keep the current review, as **Candidate Identity** allows. The rerun stays inside the slice's one intent round (**Lanes**), even when design or revise ran the first review; if the rerun still finds a blocker, stop with the cap choices instead of starting another intent round.
 4. Preserve distinct unavailable, broken, failed, and passed states. Filling a `resolution` cell does not waive missing review or a failed gate; apply **States And Evidence** before finalization.
 
-Done when required intent reviews pass on the current projection and authoritative references. This is not candidate-mode review or acceptance of code.
+Done when required intent reviews pass on the current projection (a review with 0 blockers stays valid under **Zero-blocker round**) and authoritative references. This is not candidate-mode review or acceptance of code.
 
 ## 5. Finalize And Hand Off
 

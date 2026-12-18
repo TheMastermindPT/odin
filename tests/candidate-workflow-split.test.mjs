@@ -55,6 +55,8 @@ const MOVED_BLOCKS = [
 // (earlier-proofs-prose.test.mjs pins it).
 // Moved, then reworded on purpose: the `odin decide` paragraph also allows a target under
 // `docs/maps/` (decide-prose.test.mjs pins it).
+// Kept, then reworded on purpose: only a blocker starts a new review round, and who starts
+// another deep-review (candidate-workflow.test.mjs pins the three sentences).
 const REWORDED_BLOCKS = [
 	[70, 70],
 	[72, 72],
@@ -62,6 +64,9 @@ const REWORDED_BLOCKS = [
 	[257, 265],
 	[369, 372],
 	[162, 162],
+	[314, 314],
+	[320, 320],
+	[329, 329],
 ];
 
 const KEPT_BLOCKS = [
@@ -70,7 +75,10 @@ const KEPT_BLOCKS = [
 	[97, 101],
 	[149, 161],
 	[163, 249],
-	[273, 341],
+	[273, 313],
+	[315, 319],
+	[321, 328],
+	[330, 341],
 	[394, 489],
 	[509, 540],
 ];

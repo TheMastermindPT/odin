@@ -264,7 +264,7 @@ Ask follow-ups, or chain forward.
 
 💬 Follow-up: describe the question in chat to append a timestamped Follow-up section. Retired IDs stay retired; re-run `/odin:deep-review` for a fresh review.
 
-**Fix step:** when `Merge: blocked`, run `/clear`, then `/odin:implement <review-path>` — implement turns the verified 🔴 and 🟡 findings into fix commits on the branch, then deep-review runs again on the branch. After 1 fix round with the review still `Merge: blocked`, stop and ask the developer with `ask_user_question` (open findings and choices); never start a second fix round unasked.
+**Fix step:** when `Merge: blocked`, run `/clear`, then `/odin:implement <review-path>` — implement turns the verified 🔴 and 🟡 findings into fix commits on the branch, then deep-review runs again on the branch. After 1 fix round with the review still `Merge: blocked`, stop and ask the developer with `ask_user_question` (open findings and choices); never start a second fix round unasked. When the developer allows one, ask in the same question whether deep-review runs again after it; a third deep-review, even a targeted one, never starts unasked. Without it, record that round's fixes as an unreviewed delta in the design's Developer Context, with the developer's words, and go to validate.
 
 **Next step:** `/odin:validate <design-path> <reviewed-range>` — once the review is `Merge: clear`, validate certifies the final code against the approved contract (`<design-path>` from the `design=` token; without a `design=` token, validate asks for the contract). Run `/clear` first, then this command, so the next stage starts in a fresh session; stop here instead if a developer decision or any other **Lanes** stop is pending.
 
