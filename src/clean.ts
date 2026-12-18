@@ -9,8 +9,9 @@
 //   patch          <git-common-dir>/odin/patches/<12 hex>-<12 hex>/  (call-context.ts)
 //   temp           folders directly in the temporary folder named by an Odin prefix
 //                  (skills/_shared/odin-temp.mjs)
-// Anything else (the worktree's .odin/, the cycle log, the last answer, issue drafts, a
-// name of no kind) is never read past its name. An entry is orphaned when the newest
+// Anything else (the worktree's .odin/, the cycle log, the last answer, issue drafts,
+// `odin preserve`'s copies under `odin/preserved/`, a name of no kind) is never read
+// past its name. An entry is orphaned when the newest
 // mtime of the folder and its direct children is older than `--older-than` hours
 // (default 24, at least 1, so nothing touched within the last hour). A run folder whose
 // owner.json names a live pid on this host (cross-worktree.ts runIsLive) is never

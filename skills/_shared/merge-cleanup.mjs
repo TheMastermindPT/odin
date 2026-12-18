@@ -5,8 +5,9 @@
 // developer once, and only then runs the commands (the approval hook asks again).
 //
 // CLI: `node merge-cleanup.mjs --branch <name>` prints `merge-cleanup: <name>`,
-// `merged: yes (<mergedAt>)` and then, in order, `command: git worktree remove
-// <path>` (or `blocked: …` when that worktree is the current directory),
+// `merged: yes (<mergedAt>)` and then, in order, `command: odin preserve --worktree
+// <path> --remove` (it copies the worktree's evidence to the common git dir, then
+// removes the worktree; `blocked: …` when that worktree is the current directory),
 // `command: git branch -D <name>` (or `blocked: …` when the local tip is not in
 // the pull request's head, or that head is not in the repository),
 // `command: git push <remote> --delete <name>` and `archive: <n> cycle line(s)` —
@@ -251,7 +252,7 @@ function planLines(cwd, branch, head, common) {
 		lines.push(
 			normal(here) === normal(worktree)
 				? "blocked: the branch's worktree is the current directory"
-				: `command: git worktree remove ${shellWord(worktree)}`,
+				: `command: odin preserve --worktree ${shellWord(worktree)} --remove`,
 		);
 	}
 	lines.push(...deleteLines(cwd, branch, head));

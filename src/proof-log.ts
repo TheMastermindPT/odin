@@ -27,7 +27,7 @@
 // short write is an error, never followed by a second write that could interleave.
 // appendProof returns null, or the diagnostic of a failed append; it never throws.
 //
-// Importable: appendProof, appendShardLine, sliceIdOf, ProofPlace.
+// Importable: appendProof, appendShardLine, pluginVersion, sliceIdOf, ProofPlace.
 
 import {
 	closeSync,
@@ -154,6 +154,10 @@ const odinVersion = (path: string): string => {
 		return "unknown";
 	}
 };
+
+/** The running Odin's plugin.json version, or "unknown" (also for `odin preserve`'s
+    snapshots). */
+export const pluginVersion = (): string => odinVersion(PLUGIN_JSON);
 
 /** True when the slice is the commit's: an accepted slice only by its accepted commit
     (never the head of a build branch a later slice stacks on); any other slice (no

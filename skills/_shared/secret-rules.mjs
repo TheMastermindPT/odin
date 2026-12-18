@@ -13,7 +13,7 @@
 // allow entry can ever suppress them (UNCHECKED_RULE_IDS).
 //
 // Importable: SECRET_RULE_IDS, UNCHECKED_RULE_IDS, SPIKE_MARKER, lineRuleIds,
-// pathRuleIds, hasSpikeMarker.
+// pathRuleIds, hasSpikeMarker, tokenRuleIds.
 
 import { hasPersonalPath } from "./home-path.mjs";
 import { isEnvFile } from "./source-vocab.mjs";
@@ -96,11 +96,20 @@ const anyIn = (line, patterns) =>
 /** The ids of the content rules that hit `line`, each once, in rule order;
     `privatePatterns` are the private terms' patterns (privateTermPattern). */
 export const lineRuleIds = (line, privatePatterns = []) => [
-	...TOKEN_RULES.filter(([, pattern]) => pattern.test(line)).map(([id]) => id),
+	...tokenRuleIds(line),
 	...(hasPersonalPath(line) ? [PERSONAL_PATH] : []),
 	...(anyIn(line, privatePatterns) ? [PRIVATE_TERM] : []),
 	...(SPIKE_PATTERN.test(line) ? [SPIKE_MARKER] : []),
 ];
+
+/** The ids of the token rules alone that hit `line` (private keys, cloud and service
+    tokens), each once, in rule order: for `odin preserve`, which must not skip a log
+    for a personal path or a private term. */
+export function tokenRuleIds(line) {
+	return TOKEN_RULES.filter(([, pattern]) => pattern.test(line)).map(
+		([id]) => id,
+	);
+}
 
 /** True when `line` holds a spike marker after a comment opener: the spike-marker rule
     alone, for slice-preflight.mjs. */

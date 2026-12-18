@@ -1,0 +1,349 @@
+// preserve.ts: `odin preserve [--worktree <path>] [--max-mb <n>] [--remove]`, which
+// copies a linked worktree's evidence where `git worktree remove` cannot reach it: its
+// untracked `.odin/` files and its git-dir `odin/` files (preserve-sources.ts), into
+// `<git-common-dir>/odin/preserved/<wt-id>/` (preserve-store.ts, `<wt-id>` the
+// cycleShardId of its top level, as the cycle and proof shards). A judging command.
+//
+// Each run writes the copies a good one is missing for, then a new snapshot unless the
+// newest one already names the same files, content and skips (`unchanged`), then reads
+// every copy the snapshot names back from disk. Secret files are never copied when a
+// rule recognises them; binary files are skipped too; links are never followed. The
+// copied bytes are held to a budget (`--max-mb`, default 200): over it is broken, never
+// a partial copy.
+//
+// `--remove` then removes the worktree, only when all of these hold, else it is broken
+// and the snapshot stays: the verdict is acceptable (no snapshot was unreadable), no
+// link was skipped (Git for Windows' `git worktree remove` deletes what a junction
+// points to), the sources read again equal the snapshot, the worktree is not the
+// current directory, and `git worktree remove <top>` (never --force) succeeds: an
+// untracked file that is not ignored, a lock or a submodule makes git refuse.
+//
+//   acceptable   copied (or unchanged) and read back; removed when asked
+//   uncertain    a snapshot that does not parse was set aside (exit 0, never removes)
+//   broken       exit 2: a bad call, not a linked worktree, the main worktree, a link on
+//                the store's path, a nested repository, an unreadable source, over the
+//                budget, a copy that cannot be written or read back, or a refused removal
+//
+// Importable: preserveCommand, runPreserve, PreserveAt.
+
+import { existsSync } from "node:fs";
+import { cycleShardId } from "../skills/_shared/cycles.mjs";
+import { realPosix } from "../skills/_shared/real-path.mjs";
+import { parseCall, requirePositionals } from "./args.ts";
+import {
+	brokenResult,
+	type Command,
+	type CommandResult,
+	schema,
+	UsageError,
+} from "./contract.ts";
+import { gitProblem, runGit } from "./git.ts";
+import {
+	type Collected,
+	collectSources,
+	differingPath,
+	type Skip,
+	type Worktree,
+} from "./preserve-sources.ts";
+import {
+	newestSnapshot,
+	openStore,
+	type Snapshot,
+	type Store,
+	sweepLeftovers,
+	verifyCopies,
+	writeCopies,
+	writeSnapshot,
+} from "./preserve-store.ts";
+import { pluginVersion } from "./proof-log.ts";
+
+const USAGE = "odin preserve [--worktree <path>] [--max-mb <n>] [--remove]";
+const DEFAULT_MB = 200;
+const MIB = 1_048_576;
+const WHOLE = /^\d+$/;
+const SECRET_NOTE = "secret files are never copied when a rule recognises them";
+
+const SIDES = ["worktree", "git-dir"] as const;
+const DATA_SCHEMA = schema.object({
+	status: schema.oneOfValues(["written", "unchanged"]),
+	worktree: schema.string(),
+	snapshot: schema.string(),
+	files: schema.integer(),
+	bytes: schema.integer(),
+	skipped: schema.array(
+		schema.object({
+			side: schema.oneOfValues(SIDES),
+			path: schema.string(),
+			reason: schema.string(),
+		}),
+	),
+	removed: schema.boolean(),
+});
+
+/** Where `odin preserve` runs: the folder, the clock, and a seam the tests use to
+    change a source between the snapshot and the removal's second read. */
+export type PreserveAt = {
+	readonly cwd: string;
+	readonly now: () => number;
+	readonly beforeRecheck?: () => void;
+};
+
+/** The parsed options of one call. */
+type Options = {
+	readonly worktree?: string | undefined;
+	readonly "max-mb"?: string | undefined;
+	readonly remove?: boolean | undefined;
+};
+
+const mbOf = (options: Options): number => {
+	const value = options["max-mb"];
+	if (value === undefined) return DEFAULT_MB;
+	if (!WHOLE.test(value) || Number(value) < 1)
+		throw new UsageError(
+			`--max-mb takes a whole number of MiB, at least 1: ${value}`,
+		);
+	return Number(value);
+};
+
+/** A path as compared: `/`-separated, lower-cased on win32 (one folder there). */
+const keyOf = (path: string): string => {
+	const real = realPosix(path);
+	return process.platform === "win32" ? real.toLowerCase() : real;
+};
+
+/** git's top level, git dir and common git dir for `target`, or a thrown broken
+    detail. */
+const gitPlaces = (target: string): Worktree => {
+	const run = runGit(target, [
+		"rev-parse",
+		"--path-format=absolute",
+		"--show-toplevel",
+		"--git-dir",
+		"--git-common-dir",
+	]);
+	const lines = run.stdout.trim().split(/\r?\n/);
+	if (!run.ok || lines.length !== 3)
+		throw new Error(
+			`preserve: ${target} is not a worktree: ${gitProblem(run)}`,
+		);
+	const [top, gitDir, common] = lines.map((line) => realPosix(line.trim()));
+	return { top, gitDir, common } as Worktree;
+};
+
+/** The linked worktree at `target`; anything else is a thrown broken detail. */
+const resolveWorktree = (target: string): Worktree => {
+	if (!existsSync(target))
+		throw new Error(`preserve: ${target} is not a worktree (no such folder)`);
+	const wt = gitPlaces(target);
+	if (keyOf(wt.gitDir) === keyOf(wt.common))
+		throw new Error(
+			"preserve: the main worktree is never preserved or removed",
+		);
+	return wt;
+};
+
+/** The worktree's branch and HEAD commit, each null when git has none. */
+const branchAndHead = (
+	wt: Worktree,
+): { readonly branch: string | null; readonly head: string | null } => {
+	const value = (run: ReturnType<typeof runGit>): string | null =>
+		run.ok && run.stdout.trim() !== "" ? run.stdout.trim() : null;
+	return {
+		branch: value(runGit(wt.top, ["symbolic-ref", "--short", "-q", "HEAD"])),
+		head: value(runGit(wt.top, ["rev-parse", "-q", "--verify", "HEAD"])),
+	};
+};
+
+const snapshotOf = (
+	wt: Worktree,
+	collected: Collected,
+	when: Date,
+): Snapshot => ({
+	schema: 1,
+	odin: pluginVersion(),
+	at: when.toISOString(),
+	worktree: wt.top,
+	...branchAndHead(wt),
+	git_dir: wt.gitDir,
+	files: collected.files.map(({ side, path, size, sha256 }) => ({
+		side,
+		path,
+		size,
+		sha256,
+	})),
+	skipped: collected.skipped,
+});
+
+/** What one run stored: the snapshot standing for the current state, read back. */
+type Stored = {
+	readonly name: string;
+	readonly snapshot: Snapshot;
+	readonly written: boolean;
+	readonly uncertain: boolean;
+	readonly diagnostics: readonly string[];
+};
+
+/** What one run works on: the worktree, its store, and its sources read once. */
+type Work = {
+	readonly wt: Worktree;
+	readonly place: Store;
+	readonly collected: Collected;
+};
+
+/** Copies, the snapshot (new or unchanged), and every copy it names read back. */
+const store = ({ wt, place, collected }: Work, when: Date): Stored => {
+	const swept = sweepLeftovers(place, when);
+	const rewritten = writeCopies(place, collected);
+	const newest = newestSnapshot(place);
+	const fresh = snapshotOf(wt, collected, when);
+	const kept =
+		newest.found !== null &&
+		differingPath(newest.found.snapshot, fresh) === null
+			? newest.found
+			: null;
+	const name = kept?.name ?? writeSnapshot(place, fresh);
+	const snapshot = kept?.snapshot ?? fresh;
+	verifyCopies(place, snapshot.files);
+	return {
+		name,
+		snapshot,
+		written: kept === null,
+		uncertain: newest.diagnostics.length > 0,
+		diagnostics: [...swept, ...rewritten, ...newest.diagnostics],
+	};
+};
+
+/** True when `cwd` is the top level of `wt` or inside it. */
+const isInside = (cwd: string, wt: Worktree): boolean => {
+	const here = keyOf(cwd);
+	const root = keyOf(wt.top);
+	return here === root || here.startsWith(`${root}/`);
+};
+
+/** Removes the worktree once every condition holds (see the header); else why not. */
+const removeAfter = (
+	wt: Worktree,
+	stored: Stored,
+	at: PreserveAt,
+): string | null => {
+	if (stored.uncertain)
+		return "preserve: a snapshot was unreadable and set aside; run again before removing";
+	const link = stored.snapshot.skipped.find((s) => s.reason === "link");
+	if (link !== undefined)
+		return `preserve: ${link.path} is a link; git worktree remove can delete what a junction points to, so remove the link first`;
+	at.beforeRecheck?.();
+	const changed = differingPath(stored.snapshot, collectSources(wt));
+	if (changed !== null)
+		return `preserve: ${changed.slice(changed.indexOf(":") + 1)} changed after it was preserved; run again`;
+	const run = runGit(at.cwd, ["worktree", "remove", wt.top]);
+	if (!run.ok)
+		return `preserve: git worktree remove refused: ${gitProblem(run)}; the preserved snapshot ${stored.name} is kept`;
+	return null;
+};
+
+const isSecret = (skip: Skip): boolean => skip.reason.startsWith("secret: ");
+
+/** Where the snapshot is and whether the worktree was removed. */
+type Done = { readonly path: string; readonly removed: boolean };
+
+const summaryOf = (stored: Stored, done: Done): string => {
+	const { files, skipped } = stored.snapshot;
+	const verb = stored.written ? "to" : "unchanged in";
+	return [
+		`preserve: ${files.length} files ${verb} ${done.path}`,
+		...(done.removed ? ["worktree removed"] : []),
+		...(skipped.length ? [`${skipped.length} skipped`] : []),
+		...(skipped.some(isSecret) ? [SECRET_NOTE] : []),
+	].join("; ");
+};
+
+/** One call: the worktree, the byte budget, and whether to remove it after. */
+type Call = {
+	readonly wt: Worktree;
+	readonly budget: number;
+	readonly remove: boolean;
+};
+
+/** The call `args` make at `at`; a bad call, or a removal of the current directory,
+    is thrown broken before anything is read or written. */
+const callOf = (args: readonly string[], at: PreserveAt): Call => {
+	const { positionals, values } = parseCall(args, {
+		worktree: { type: "string" },
+		"max-mb": { type: "string" },
+		remove: { type: "boolean" },
+	});
+	requirePositionals(positionals, 0, "nothing");
+	const budget = mbOf(values);
+	const wt = resolveWorktree(values.worktree ?? at.cwd);
+	const remove = values.remove === true;
+	if (remove && isInside(at.cwd, wt))
+		throw new Error(
+			"preserve: the worktree is the current directory; run from another checkout",
+		);
+	return { wt, budget, remove };
+};
+
+/** The bytes `collected` would copy; over the call's budget is thrown broken. */
+const withinBudget = (collected: Collected, call: Call): number => {
+	const bytes = collected.files.reduce((sum, f) => sum + f.size, 0);
+	if (bytes > call.budget * MIB)
+		throw new Error(
+			`preserve: ${(bytes / MIB).toFixed(1)} MiB is over the ${call.budget} MiB budget; pass --max-mb to raise it`,
+		);
+	return bytes;
+};
+
+const preserve = (args: readonly string[], at: PreserveAt): CommandResult => {
+	const call = callOf(args, at);
+	const { wt, remove } = call;
+	const place = openStore({ common: wt.common, wtId: cycleShardId(wt.top) });
+	const collected = collectSources(wt);
+	const bytes = withinBudget(collected, call);
+	const stored = store({ wt, place, collected }, new Date(at.now()));
+	const refused = remove ? removeAfter(wt, stored, at) : null;
+	if (refused !== null)
+		return {
+			status: "broken",
+			summary: refused,
+			diagnostics: stored.diagnostics,
+		};
+	const path = `${place.snapshots}/${stored.name}`;
+	return {
+		status: "ok",
+		exitCode: 0,
+		verdict: stored.uncertain ? "uncertain" : "acceptable",
+		summary: summaryOf(stored, { path, removed: remove }),
+		data: {
+			status: stored.written ? "written" : "unchanged",
+			worktree: wt.top,
+			snapshot: path,
+			files: stored.snapshot.files.length,
+			bytes,
+			skipped: stored.snapshot.skipped,
+			removed: remove,
+		},
+		diagnostics: stored.diagnostics,
+	};
+};
+
+/** `odin preserve ...args` at `at`: the result; never throws. */
+export const runPreserve = (
+	args: readonly string[],
+	at: PreserveAt,
+): CommandResult => {
+	try {
+		return preserve(args, at);
+	} catch (error) {
+		return brokenResult(error, USAGE);
+	}
+};
+
+export const preserveCommand: Command = {
+	name: "preserve",
+	summary:
+		"Copy a linked worktree's untracked .odin files and git-dir odin files to the common git dir (never secret files a rule recognises, never through a link), read the copies back, and with --remove then remove the worktree.",
+	usage: USAGE,
+	judges: true,
+	dataSchema: DATA_SCHEMA,
+	run: (args, { cwd }) => runPreserve(args, { cwd, now: Date.now }),
+};

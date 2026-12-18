@@ -19,6 +19,9 @@ export declare const isToolHome: (path: string) => boolean;
 export declare const isToolConfig: (path: string) => boolean;
 export declare const isMigration: (path: string) => boolean;
 export declare const isEnvFile: (path: string) => boolean;
+/** The kind of secret file `path` is ("env file", "SSH private key", "key or
+    certificate file", "credentials file"), or null when it is none. */
+export declare const secretPathKind: (path: string) => string | null;
 export declare const isCiConfig: (path: string) => boolean;
 export declare const isContainerFile: (path: string) => boolean;
 export declare const isManifest: (path: string) => boolean;
