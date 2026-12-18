@@ -7,7 +7,7 @@
 // why, without one.
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -170,15 +170,26 @@ describe("one interpreter call for every source (real Python)", () => {
 					join(purelib, "odin_probe.pth"),
 					`import os; ${touch(pth)}\n`,
 				);
-				writeFileSync(join(purelib, "sitecustomize.py"), `${touch(custom)}\n`);
+				// sitecustomize goes on PYTHONPATH, ahead of the standard library: a distro's
+				// own sitecustomize there (Debian, Ubuntu) would otherwise be found first and
+				// a planted one in site-packages would never run, not even in the control.
+				const early = join(venv.dir, "early");
+				mkdirSync(early);
+				writeFileSync(join(early, "sitecustomize.py"), `${touch(custom)}\n`);
+				const withEarly = (options = {}) => ({
+					...options,
+					env: { ...process.env, PYTHONPATH: early },
+				});
 				// The plant works: a plain start runs both.
-				execFileSync(python, ["-c", "pass"]);
+				execFileSync(python, ["-c", "pass"], withEarly());
 				expect([existsSync(pth), existsSync(custom)]).toEqual([true, true]);
 				rmSync(pth);
 				rmSync(custom);
 				const facts = runPythonFacts({
 					python,
 					sources: [{ key: "k", text: "def test_x():\n    pass\n" }],
+					spawn: (file, args, options) =>
+						spawnSync(file, args, withEarly(options)),
 				});
 				expect(facts.status).toBe("ok");
 				expect([existsSync(pth), existsSync(custom)]).toEqual([false, false]);
