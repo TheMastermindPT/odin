@@ -16,6 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { startProcess } from "../scripts/dev/budgeted-tests.mjs";
 import {
 	changedFiles,
 	checkPush,
@@ -74,13 +75,15 @@ function fakeExec(answer = () => ({ status: 0 })) {
 /** The text of a call, for matching: command and args joined. */
 const line = (call) => [call.command, ...call.args].join(" ");
 
-/** A checkPush run in `cwd`, collecting its output. */
+/** A checkPush run in `cwd`, collecting its output. Budgeted test files go through the
+    same fake as the other commands unless `start` is given. */
 async function run(cwd, options = {}) {
 	const out = [];
 	const err = [];
 	const status = await checkPush({
 		cwd,
 		args: [],
+		start: async (...call) => options.exec(...call),
 		tempCandidates: [TMP],
 		above: () => null,
 		out: (text) => out.push(text),
@@ -95,13 +98,18 @@ const sorted = (changes) =>
 
 describe("parseArgs", () => {
 	it("defaults to origin/main and running the checks", () => {
-		expect(parseArgs([])).toEqual({ base: "origin/main", list: false });
+		expect(parseArgs([])).toEqual({
+			base: "origin/main",
+			list: false,
+			full: false,
+		});
 	});
 
-	it("takes --base <ref> and --list", () => {
-		expect(parseArgs(["--list", "--base", "main"])).toEqual({
+	it("takes --base <ref>, --list and --full", () => {
+		expect(parseArgs(["--list", "--base", "main", "--full"])).toEqual({
 			base: "main",
 			list: true,
+			full: true,
 		});
 	});
 
@@ -204,6 +212,28 @@ describe("selectTests", () => {
 				file: "tests/y.test.mjs",
 				reasons: ["reaches src/b.mjs (from tests/y.test.mjs)"],
 			},
+		]);
+	});
+
+	it("puts the changed tests first, then those that import a changed file directly, then the rest", () => {
+		const { picks } = select(
+			[change("src/a.mjs"), change("tests/z.test.mjs")],
+			{
+				"src/a.mjs": "export {};\n",
+				"src/b.mjs": 'import "./a.mjs";\n',
+				"tests/a.test.mjs": 'import "../src/b.mjs";\n',
+				"tests/b.test.mjs": 'execFileSync("git", ["ls-files"]);\n',
+				"tests/c.test.mjs": 'import "../src/b.mjs";\nimport "../src/a.mjs";\n',
+				"tests/d.test.mjs": 'import "../src/a.mjs";\n',
+				"tests/z.test.mjs": "",
+			},
+		);
+		expect(picks.map((pick) => pick.file)).toEqual([
+			"tests/z.test.mjs",
+			"tests/c.test.mjs",
+			"tests/d.test.mjs",
+			"tests/a.test.mjs",
+			"tests/b.test.mjs",
 		]);
 	});
 
@@ -356,7 +386,7 @@ describe("checkPush", () => {
 			);
 			expect(names[6]).toMatch(/smoke-copied-plugin\.mjs --in /);
 			expect(names[7]).toMatch(
-				/vitest\.mjs run --maxWorkers=2 tests\/pin\.test\.mjs$/,
+				/vitest\.mjs run --maxWorkers=1 tests\/pin\.test\.mjs$/,
 			);
 			expect(calls[7].options.cwd).toBe(dir);
 			expect(res.out).toMatch(/check:push: passed/);
@@ -509,4 +539,198 @@ describe("checkPush", () => {
 		},
 		TEST_TIMEOUT,
 	);
+});
+
+describe("the time budget of the test step", () => {
+	const MINUTE = 60_000;
+	const FILES = ["a", "b", "c", "d", "e"].map((x) => `tests/${x}.test.mjs`);
+	const ALL_PASS = () => ({ status: 0 });
+
+	/** A committed change that picks FILES, in that order. */
+	const changed = () => {
+		const dir = repoWith({ "a.md": "a\n" });
+		put(dir, { "a.md": "b\n" });
+		commitAll(dir);
+		return dir;
+	};
+
+	/** A run of `dir` in which each test file takes `minutes[file]` (default 2) on a fake
+	    clock and ends as `answer(file)`. `started` holds `[file, minute]` in order, and
+	    `most` is the most files that ran at once. */
+	async function timed(dir, { minutes = {}, answer = ALL_PASS, args = [] }) {
+		const { exec, calls } = fakeExec();
+		const running = [];
+		const seen = { started: [], most: 0 };
+		let clock = 0;
+		/** Ends the running file that is due first. */
+		const endNext = () => {
+			running.sort((a, b) => a.due - b.due);
+			const next = running.shift();
+			clock = Math.max(clock, next.due);
+			next.resolve(answer(next.file));
+		};
+		const start = (_command, argv) =>
+			new Promise((resolve) => {
+				const file = argv.at(-1);
+				seen.started.push([file, clock / MINUTE]);
+				running.push({
+					file,
+					due: clock + (minutes[file] ?? 2) * MINUTE,
+					resolve,
+				});
+				seen.most = Math.max(seen.most, running.length);
+				setImmediate(endNext);
+			});
+		const res = await run(dir, {
+			args,
+			exec,
+			start,
+			now: () => clock,
+			select: async (changes) => ({
+				picks: FILES.map((file) => ({ file, reasons: ["r"] })),
+				coverage: changes.map(({ path }) => ({ path, tests: 5, scans: 0 })),
+			}),
+		});
+		return { ...res, ...seen, calls };
+	}
+
+	const lastLine = (out) => out.trimEnd().split("\n").at(-1);
+
+	it(
+		"runs two files at a time in the picked order, starts none after 5 minutes, and lets a running one finish",
+		async () => {
+			const res = await timed(changed(), {
+				minutes: { [FILES[0]]: 4, [FILES[1]]: 5, [FILES[2]]: 9 },
+			});
+			expect(res.started).toEqual([
+				[FILES[0], 0],
+				[FILES[1], 0],
+				[FILES[2], 4],
+			]);
+			expect(res.most).toBe(2);
+			expect(res.out).toContain(`${FILES[2]}: passed`);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"names each file not run and ends by saying the push is only PARTLY checked",
+		async () => {
+			const res = await timed(changed(), {
+				minutes: { [FILES[0]]: 5, [FILES[1]]: 5 },
+			});
+			expect(res.status).toBe(0);
+			for (const file of FILES.slice(2))
+				expect(res.out).toContain(`check:push: not run: ${file}\n`);
+			expect(res.out).not.toContain(`not run: ${FILES[0]}`);
+			expect(lastLine(res.out)).toMatch(
+				/^check:push: the push is only PARTLY checked \(\S+\): 3 of 5 test file\(s\) not run; CI runs the rest$/,
+			);
+			expect(res.out).not.toMatch(/check:push: (tests: )?passed/);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"keeps the uncommitted and uncovered notes on the PARTLY line",
+		async () => {
+			const dir = changed();
+			put(dir, { "a.md": "c\n" });
+			const res = await timed(dir, {
+				minutes: { [FILES[0]]: 5, [FILES[1]]: 5 },
+			});
+			expect(lastLine(res.out)).toMatch(
+				/PARTLY checked.*CI runs the rest; the commits were not checked on their own: commit, then run it again$/,
+			);
+			expect(res.out).not.toContain("the working tree passed");
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"reports a full pass when every file ran, even past the budget",
+		async () => {
+			const res = await timed(changed(), { minutes: { [FILES[4]]: 9 } });
+			expect(res.status).toBe(0);
+			expect(res.started).toHaveLength(5);
+			expect(lastLine(res.out)).toMatch(/^check:push: passed in \S+$/);
+			expect(res.out).not.toContain("PARTLY");
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"exits 1 on a failed file, shows its output, and still names the files not run",
+		async () => {
+			const res = await timed(changed(), {
+				minutes: { [FILES[0]]: 5, [FILES[1]]: 5 },
+				answer: (file) =>
+					file === FILES[1]
+						? { status: 1, output: "expected 1 to be 2\n" }
+						: { status: 0, output: "noise\n" },
+			});
+			expect(res.status).toBe(1);
+			expect(res.err).toContain("expected 1 to be 2");
+			expect(res.err).toContain(`${FILES[1]}: failed`);
+			expect(res.err).toMatch(/check:push: tests failed/);
+			expect(res.out).toContain(`not run: ${FILES[2]}`);
+			expect(res.out).not.toContain("noise");
+			expect(res.out).not.toMatch(/PARTLY|check:push: passed/);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"is broken (exit 2) when Vitest cannot start or is killed, but a failed file still exits 1",
+		async () => {
+			const answers = {
+				[FILES[0]]: { status: null, signal: "SIGKILL" },
+				[FILES[1]]: { status: null, error: new Error("no node") },
+			};
+			const broken = await timed(changed(), {
+				answer: (file) => answers[file] ?? { status: 0 },
+			});
+			expect(broken.status).toBe(2);
+			expect(broken.err).toMatch(/broken: tests: .*a\.test\.mjs.*SIGKILL/);
+			expect(broken.err).toContain("no node");
+			const both = await timed(changed(), {
+				answer: (file) => answers[file] ?? { status: 1 },
+			});
+			expect(both.status).toBe(1);
+			expect(both.err).toContain("SIGKILL");
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"--full runs every file in one Vitest run with no budget",
+		async () => {
+			const res = await timed(changed(), { args: ["--full"] });
+			expect(res.status).toBe(0);
+			expect(res.started).toEqual([]);
+			expect(line(res.calls.at(-1))).toMatch(
+				new RegExp(`vitest\\.mjs run --maxWorkers=2 ${FILES.join(" ")}$`),
+			);
+			expect(lastLine(res.out)).toMatch(/^check:push: passed in \S+$/);
+		},
+		TEST_TIMEOUT,
+	);
+});
+
+describe("startProcess", () => {
+	it("resolves to the exit status and the joined output", async () => {
+		const res = await startProcess(
+			process.execPath,
+			["-e", 'console.log("out"); console.error("err"); process.exitCode = 3;'],
+			{},
+		);
+		expect(res.status).toBe(3);
+		expect(res.output).toContain("out");
+		expect(res.output).toContain("err");
+	});
+
+	it("resolves to the error of a command that cannot start", async () => {
+		const res = await startProcess(join(TMP, "no-such-command"), [], {});
+		expect(res.error.message).toMatch(/ENOENT/);
+	});
 });

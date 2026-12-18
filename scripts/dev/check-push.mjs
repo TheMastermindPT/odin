@@ -11,23 +11,28 @@
 //   3. smoke-copied-plugin.mjs --in <a fresh temp folder with no node_modules in any
 //      folder above it>: the OS temp folder, else the root of its drive; the folder is
 //      removed afterwards;
-//   4. Vitest (`run --maxWorkers=2`, ODIN_TEST_TIMEOUT_SCALE as test:local sets it) on the
-//      tests that reach a changed file by importing, spawning, scanning or reading it;
+//   4. Vitest (two test files at a time, ODIN_TEST_TIMEOUT_SCALE as test:local sets it) on
+//      the tests that reach a changed file by importing, spawning, scanning or reading it;
 //      test-graph.mjs traces that and lists its narrowings. Each is printed with its
 //      reasons, and each changed file with the number of tests it picked. A file no test
 //      covers, or that only whole-repository scans cover, is named, and the last line
 //      repeats the count: no test picked is never just a pass.
 //
+// The test step has 5 minutes. The changed tests run first, then those whose own code
+// imports, spawns or reads a changed file, then the rest. Once the time is spent no new
+// file starts, a running one finishes, each file not run is named, and the last line says
+// the push is only PARTLY checked (exit 0: CI runs the rest). `--full` has no budget.
+//
 // The checks run on the working tree, and a push sends the commits. With uncommitted or
 // untracked files it warns, and the last line does not say the push passed. The smoke
 // copies tracked files only, so untracked ones get their own warning.
 //
-// Exit 0 all passed; 1 a check failed (named); 2 broken: a bad option, git or the base
+// Exit 0 all that ran passed; 1 a check failed (named); 2 broken: a bad option, git or the base
 // ref unreadable, pnpm or Vitest missing, tests that cannot be traced, no usable temp
 // folder, or a check that exits 2 itself. A check that did not run is never reported as
 // passed. `--list` prints the plan and the picked tests and runs no check.
 //
-//   node scripts/dev/check-push.mjs [--base <ref>] [--list]
+//   node scripts/dev/check-push.mjs [--base <ref>] [--list] [--full]
 
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -35,6 +40,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, parse } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMain } from "../../skills/_shared/is-main.mjs";
+import { runWithinBudget, startProcess } from "./budgeted-tests.mjs";
 import { REBASELINE } from "./section-hashes.mjs";
 import { nodeModulesAbove } from "./smoke-copied-plugin.mjs";
 import { localEnv } from "./test-local.mjs";
@@ -47,19 +53,26 @@ const BASELINE = "docs/baselines/section-hashes.json";
 const CI_SCRIPTS = ["lint", "typecheck", "deps", "knip"];
 /** The most reasons printed for one test; the rest are counted. */
 const MAX_REASONS = 3;
+/** How long the test step may start new test files without --full, in ms. */
+const TEST_BUDGET = 5 * 60_000;
+const FLAGS = ["--list", "--full"];
 
-/** `{ base, list }` from the command line, or `{ error }`. */
+/** `{ base, list, full }` from the command line, or `{ error }`. */
 export function parseArgs(args) {
 	const at = args.indexOf("--base");
 	const ref = at >= 0 ? args[at + 1] : "origin/main";
 	if (!ref || ref.startsWith("-")) return { error: "--base needs a ref" };
 	const rest = at >= 0 ? args.toSpliced(at, 2) : args;
-	const unknown = rest.find((arg) => arg !== "--list");
+	const unknown = rest.find((arg) => !FLAGS.includes(arg));
 	if (unknown !== undefined)
 		return {
-			error: `unknown option: ${unknown} (only --base <ref> and --list)`,
+			error: `unknown option: ${unknown} (only --base <ref>, --list and --full)`,
 		};
-	return { base: ref, list: rest.includes("--list") };
+	return {
+		base: ref,
+		list: rest.includes("--list"),
+		full: rest.includes("--full"),
+	};
 }
 
 /** Why a spawnSync-shaped result failed, in one line. */
@@ -131,8 +144,11 @@ export function pickTempParent(candidates, above = nodeModulesAbove) {
 
 const defaultTempCandidates = () => [tmpdir(), parse(tmpdir()).root];
 
-/** The checks to run, in order, for the picked tests. */
-export function planPush(selection) {
+/** The checks to run, in order, for the picked tests; `full` lifts the test budget. */
+export function planPush(selection, full) {
+	const limit = full
+		? "no time budget"
+		: `no new file after ${TEST_BUDGET / 60_000} minutes`;
 	return [
 		...CI_SCRIPTS.map((name) => ({ name, kind: "pnpm", show: `pnpm ${name}` })),
 		{
@@ -150,9 +166,9 @@ export function planPush(selection) {
 		},
 		{
 			name: "tests",
-			kind: "tests",
+			kind: full ? "allTests" : "tests",
 			files: selection.map((pick) => pick.file),
-			show: `vitest run --maxWorkers=2 <${selection.length} selected test file(s)>`,
+			show: `vitest run <${selection.length} selected test file(s)>, two at a time, ${limit}`,
 		},
 	];
 }
@@ -176,7 +192,7 @@ async function buildPlan(options, { cwd, exec, select }) {
 			base: options.base,
 			selection: picks,
 			coverage,
-			steps: planPush(picks),
+			steps: planPush(picks, options.full),
 		};
 	} catch (error) {
 		return {
@@ -282,7 +298,10 @@ function runSmoke(ctx) {
 	}
 }
 
-function runTests(step, ctx) {
+const seconds = (ms) => `${(ms / 1000).toFixed(1)}s`;
+
+/** Every picked test in one Vitest run (--full). */
+function runAllTests(step, ctx) {
 	if (step.files.length === 0) return { status: "empty" };
 	const res = ctx.exec(
 		process.execPath,
@@ -290,6 +309,50 @@ function runTests(step, ctx) {
 		{ cwd: ctx.cwd, stdio: "inherit", env: localEnv(process.env) },
 	);
 	return outcomeOf(res);
+}
+
+/** Runs one test file and reports it; its own output is printed only when it did not
+    pass. Resolves to its outcome. */
+async function runTestFile(file, ctx) {
+	const at = ctx.now();
+	const res = await ctx.start(
+		process.execPath,
+		[VITEST, "run", "--maxWorkers=1", file],
+		{ cwd: ctx.cwd, env: localEnv(process.env) },
+	);
+	const outcome = outcomeOf(res);
+	const took = seconds(ctx.now() - at);
+	if (outcome.status === "passed") {
+		ctx.out(`  ${file}: passed (${took})\n`);
+		return outcome;
+	}
+	const why = outcome.detail ? `: ${outcome.detail}` : "";
+	ctx.err(`${res.output ?? ""}  ${file}: ${outcome.status} (${took})${why}\n`);
+	return { ...outcome, detail: `${file}${why}` };
+}
+
+/** The picked tests within the budget. A failed file outranks a broken one, and either
+    outranks `partial`: all that ran passed, but `notRun` files never started. */
+async function runTests(step, ctx) {
+	if (step.files.length === 0) return { status: "empty" };
+	const { results, notRun } = await runWithinBudget({
+		files: step.files,
+		budget: TEST_BUDGET,
+		now: ctx.now,
+		run: (file) => runTestFile(file, ctx),
+	});
+	for (const file of notRun) ctx.out(`check:push: not run: ${file}\n`);
+	if (results.some(({ status }) => status === "failed"))
+		return { status: "failed" };
+	const broken = results.filter(({ status }) => status === "broken");
+	if (broken.length > 0)
+		return {
+			status: "broken",
+			detail: broken.map(({ detail }) => detail).join("; "),
+		};
+	return notRun.length > 0
+		? { status: "partial", notRun: notRun.length, of: step.files.length }
+		: { status: "passed" };
 }
 
 const RUNNERS = {
@@ -311,53 +374,72 @@ const RUNNERS = {
 		),
 	smoke: (_step, ctx) => runSmoke(ctx),
 	tests: runTests,
+	allTests: runAllTests,
 };
 
-const seconds = (ms) => `${(ms / 1000).toFixed(1)}s`;
-
-/** The last line of a run whose checks all passed. It vouches for the push only when
-    the working tree is what the push sends. */
-function verdict(plan, took) {
+/** The last line of a run in which nothing failed. It vouches for the push only when
+    every picked test ran (no `partial` step result) and the working tree is what the
+    push sends. */
+function verdict(plan, took, partial) {
 	const gaps = uncovered(plan).length;
-	const note = gaps > 0 ? `; no test covers ${gaps} changed file(s)` : "";
-	return plan.uncommitted.length + plan.untracked.length > 0
-		? `check:push: the working tree passed in ${took}${note}; the commits were not checked on their own: commit, then run it again\n`
-		: `check:push: passed in ${took}${note}\n`;
+	const isDirty = plan.uncommitted.length + plan.untracked.length > 0;
+	const notes = [
+		gaps > 0 && `no test covers ${gaps} changed file(s)`,
+		isDirty &&
+			"the commits were not checked on their own: commit, then run it again",
+	].filter(Boolean);
+	const passed = `${isDirty ? "the working tree " : ""}passed in ${took}`;
+	const claim = partial
+		? `the push is only PARTLY checked (${took}): ${partial.notRun} of ${partial.of} test file(s) not run; CI runs the rest`
+		: passed;
+	return `check:push: ${[claim, ...notes].join("; ")}\n`;
+}
+
+/** Prints how `step` ended; the exit code when the run stops there, else null. */
+function reportStep(step, result, took, { out, err }) {
+	switch (result.status) {
+		case "failed":
+			err(`check:push: ${step.name} failed (${took})\n`);
+			if (step.fix) err(`check:push: to re-baseline on purpose: ${step.fix}\n`);
+			return 1;
+		case "broken":
+			err(`check:push: broken: ${step.name}: ${result.detail}\n`);
+			return 2;
+		case "empty":
+			out(`check:push: ${step.name}: no tests selected, none ran\n`);
+			return null;
+		case "partial":
+			out(`check:push: ${step.name}: time budget spent (${took})\n`);
+			return null;
+		default:
+			out(`check:push: ${step.name}: passed (${took})\n`);
+			return null;
+	}
 }
 
 /** Runs the plan's steps in order; the exit code of the first that does not pass, else 0. */
-function runSteps(plan, ctx) {
+async function runSteps(plan, ctx) {
 	const started = ctx.now();
+	let partial = null;
 	for (const step of plan.steps) {
 		const at = ctx.now();
-		const result = RUNNERS[step.kind](step, ctx);
-		const took = seconds(ctx.now() - at);
-		if (result.status === "failed") {
-			ctx.err(`check:push: ${step.name} failed (${took})\n`);
-			if (step.fix)
-				ctx.err(`check:push: to re-baseline on purpose: ${step.fix}\n`);
-			return 1;
-		}
-		if (result.status === "broken") {
-			ctx.err(`check:push: broken: ${step.name}: ${result.detail}\n`);
-			return 2;
-		}
-		if (result.status === "empty") {
-			ctx.out(`check:push: ${step.name}: no tests selected, none ran\n`);
-		} else {
-			ctx.out(`check:push: ${step.name}: passed (${took})\n`);
-		}
+		const result = await RUNNERS[step.kind](step, ctx);
+		const code = reportStep(step, result, seconds(ctx.now() - at), ctx);
+		if (code !== null) return code;
+		if (result.status === "partial") partial = result;
 	}
-	ctx.out(verdict(plan, seconds(ctx.now() - started)));
+	ctx.out(verdict(plan, seconds(ctx.now() - started), partial));
 	return 0;
 }
 
 /** The `check:push` run: returns the exit code, writing through `out`/`err`. `exec` is
-    spawnSync-shaped and `select` is selectTests-shaped; tests pass fakes. */
+    spawnSync-shaped, `start` startProcess-shaped and `select` selectTests-shaped; tests
+    pass fakes. */
 export async function checkPush({
 	args,
 	cwd = ROOT,
 	exec = spawnSync,
+	start = startProcess,
 	select = traceTests,
 	tempCandidates = defaultTempCandidates(),
 	above = nodeModulesAbove,
@@ -386,6 +468,7 @@ export async function checkPush({
 	return runSteps(plan, {
 		cwd,
 		exec,
+		start,
 		tempCandidates,
 		above,
 		now,

@@ -181,23 +181,35 @@ const coverageOf = (changed, reasons) =>
 		return { path, tests: given.length - scans, scans };
 	});
 
+/** How far the test `file` is from the change: 0 it changed itself, 1 its own code
+    imports, spawns or reads a changed file, 2 anything further. */
+const distanceOf = (file, reach, changed) =>
+	Math.min(
+		...changed.map(({ path }) => {
+			if (path === file) return 0;
+			return reach.files.get(path) === file ? 1 : 2;
+		}),
+	);
+
 /** The tests to run at `cwd` for `changed` (`{ path, added, deleted }` each): `picks`,
-    `{ file, reasons }` with one reason per changed file, and `coverage`, one
-    `{ path, tests, scans }` per changed file. */
+    `{ file, reasons }` with one reason per changed file, the closest to the change first
+    (then by name), and `coverage`, one `{ path, tests, scans }` per changed file. */
 export function selectTests(changed, cwd) {
 	const facts = moduleFacts(cwd);
-	const files = testFiles(cwd);
-	const reasons = files.map((file) => {
+	const tests = testFiles(cwd).map((file) => {
 		const reach = reachOf(facts, file);
-		return changed.map((change) =>
+		const reasons = changed.map((change) =>
 			change.path === file ? "changed test file" : reachReason(reach, change),
 		);
+		return { file, reasons, distance: distanceOf(file, reach, changed) };
 	});
-	const picks = files
-		.map((file, index) => ({
+	const picks = tests
+		.toSorted((a, b) => a.distance - b.distance)
+		.map(({ file, reasons }) => ({
 			file,
-			reasons: [...new Set(reasons[index].filter(Boolean))],
+			reasons: [...new Set(reasons.filter(Boolean))],
 		}))
 		.filter((pick) => pick.reasons.length > 0);
-	return { picks, coverage: coverageOf(changed, reasons) };
+	const allReasons = tests.map((test) => test.reasons);
+	return { picks, coverage: coverageOf(changed, allReasons) };
 }
