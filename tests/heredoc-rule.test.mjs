@@ -29,7 +29,7 @@ describe("the edit-tools-not-heredocs rule", () => {
 
 	it("the repository's CLAUDE.md states it under Environment", () => {
 		expect(read("CLAUDE.md")).toContain(
-			"- Prefer `rg` over `grep` in the shell.\n- Write and edit source and test files with `Write` and `Edit` rather than shell heredocs (Git Bash on Windows drops backslashes and corrupts regexes/escapes).",
+			"- Prefer `rg` over `grep` in the shell.\n- Change every file (source, tests, skills, docs, CHANGELOG, config) with `Write` and `Edit`, never with shell heredocs, redirects, `sed -i` or ad-hoc `node -e` scripts.",
 		);
 	});
 });
