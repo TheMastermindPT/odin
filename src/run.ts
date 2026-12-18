@@ -1,29 +1,30 @@
-// run.ts: `odin run [--feature <slug>] [--max-steps <n>] [--dry-run]`, which moves this
-// worktree's feature from step to step until a person is needed. It asks `odin next` what
-// comes, does that one step, and asks again; run-step.ts says what may start at all:
+// run.ts: `odin run [--feature <slug>] [--answer <text>] [--max-steps <n>] [--dry-run]`,
+// which moves this worktree's feature from step to step until a person is needed. It asks
+// `odin next` what comes, does that one step, and asks again; run-step.ts says what may
+// start at all:
 //   command   the odin command runs here, in this process;
-//   agent     one background Claude session gets the skill call as its prompt
-//             (run-host.ts), and the run waits until it finished (run-watch.ts);
+//   agent     a Claude session without a window gets the skill call (run-host.ts), and
+//             the run says what it does until it ended (run-watch.ts);
 //   person    it stops and says the decision.
+// A session that has a question ends its turn with it: the run stops and shows it, and
+// `odin run --answer <text>` gives the answer to that same session and goes on. So
+// everything a person sees or says is in the window that runs `odin run`.
 // It never approves, accepts, answers, pushes or opens a pull request, and it never judges
 // a step by what a session says: only `odin next` reads the records again. The same answer
 // twice means the step recorded nothing, so it stops (`nothing changed`).
 //
-// One run per worktree (the lock), and one session: what it started is in run-log.ts, and
-// before every start it looks at the newest one. If that still works, or works again
-// because the developer opened it, it is watched, and no second one starts. Ctrl+C ends only the run: its session is
-// Claude Code's, and goes on; how to open or stop it is printed when it starts.
-//
-// A session starts only in a linked worktree: Claude Code moves a background session of a
-// main checkout into a new worktree before its first edit, where its work would not be on
-// this branch.
+// One run per worktree (the lock), and one session: run-log.ts says what the newest one
+// did. Ending the run does not end its session, so the next run first follows a session
+// with no end, or shows a question that has no answer yet, before anything starts.
 //
 // The lines of a run go to stderr as they happen; stdout gets one `STOP: ` line at the
-// end, or the envelope with --get or when it is broken. Exit 0: a dry run that could go on.
-// Exit 1: a person decides, nothing changed, or --max-steps. Exit 2: broken.
+// end (and the questions, if any), or the envelope with --get or when it is broken.
+// Exit 0: a dry run that could go on. Exit 1: a person decides or answers, nothing
+// changed, or --max-steps. Exit 2: broken.
 //
 // Importable: runCommand, runFeature, RunAt.
 
+import { randomUUID } from "node:crypto";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import { parseCall, requirePositionals } from "./args.ts";
 import {
@@ -36,13 +37,15 @@ import {
 } from "./contract.ts";
 import { nextCommand } from "./next.ts";
 import { takeLock } from "./preserve-lock.ts";
-import { Host, NotStarted } from "./run-host.ts";
-import { type Newest, type Pending, RunLog } from "./run-log.ts";
+import { Host, plain } from "./run-host.ts";
+import { type Newest, RunLog, type Step } from "./run-log.ts";
+import { ANSWER_WITH, answerPrompt, questionText } from "./run-question.ts";
 import { type Plan, planOf, Stopped, type Work } from "./run-step.ts";
-import { isAtWork, POLL_MS, Watch } from "./run-watch.ts";
+import { watchTurn } from "./run-watch.ts";
 import { type Repo, readRepo } from "./status-git.ts";
 
-const USAGE = "odin run [--feature <slug>] [--max-steps <n>] [--dry-run]";
+const USAGE =
+	"odin run [--feature <slug>] [--answer <text>] [--max-steps <n>] [--dry-run]";
 const MAX_STEPS = 10;
 
 /** Where a run happens, and the seams the tests use. */
@@ -52,30 +55,40 @@ export type RunAt = {
 	/** Prints one line as it happens. */
 	readonly say: (line: string) => void;
 	readonly sleep: (ms: number) => void;
-	/** How long `claude --bg` may take, when not the default (run-host.ts). */
-	readonly startMs?: number | undefined;
+	readonly now: () => number;
 };
 
 type Call = {
 	readonly next: readonly string[];
+	readonly answer: string | null;
 	readonly maxSteps: number;
 	readonly isDry: boolean;
+};
+
+const answerOf = (text: string | undefined, isDry: boolean): string | null => {
+	if (text === undefined) return null;
+	if (text.trim() === "") throw new UsageError("--answer takes the answer");
+	if (isDry) throw new UsageError("--answer does not go with --dry-run");
+	return text.trim();
 };
 
 const parse = (args: readonly string[]): Call => {
 	const { values, positionals } = parseCall(args, {
 		feature: { type: "string" },
+		answer: { type: "string" },
 		"max-steps": { type: "string" },
 		"dry-run": { type: "boolean" },
 	});
 	requirePositionals(positionals, 0, "nothing");
-	const { feature, "max-steps": max = String(MAX_STEPS) } = values;
+	const { feature, answer, "max-steps": max = String(MAX_STEPS) } = values;
 	if (!/^[1-9]\d{0,3}$/.test(max))
 		throw new UsageError(`--max-steps takes a whole number from 1: ${max}`);
+	const isDry = values["dry-run"] === true;
 	return {
 		next: feature === undefined ? [] : ["--feature", feature],
+		answer: answerOf(answer, isDry),
 		maxSteps: Number(max),
-		isDry: values["dry-run"] === true,
+		isDry,
 	};
 };
 
@@ -83,19 +96,23 @@ type Done = {
 	readonly label: string;
 	readonly next: string;
 	readonly outcome: string;
-	/** The short id of its session, or null for a command. */
+	/** The id of its session, or null for a command. */
 	readonly session: string | null;
 };
 
-type Ending = "person" | "nothing-changed" | "max-steps" | "dry-run";
+type Ending =
+	| "person"
+	| "question"
+	| "nothing-changed"
+	| "max-steps"
+	| "dry-run";
 
 const COLUMN = 12;
 
-/** `42 s`, or `3 min` from two minutes on; "" when the start is not known. */
-const tookText = (startedAt: number): string => {
-	const seconds = Math.max(0, Math.round((Date.now() - startedAt) / 1000));
-	if (Number.isNaN(seconds)) return "";
-	return seconds < 120 ? `, ${seconds} s` : `, ${Math.round(seconds / 60)} min`;
+/** `42 s`, or `3 min` from two minutes on. */
+const tookText = (ms: number): string => {
+	const seconds = Math.max(0, Math.round(ms / 1000));
+	return seconds < 120 ? `${seconds} s` : `${Math.round(seconds / 60)} min`;
 };
 
 const isMainCheckout = ({ gitDir, commonDir }: Repo): boolean =>
@@ -115,9 +132,9 @@ class Run {
 		this.#at = at;
 		this.#call = call;
 		this.#repo = readRepo(at.cwd);
-		const { env, sleep, startMs } = at;
-		this.#host = new Host({ cwd: this.#repo.root, env, sleep, startMs });
 		this.#log = new RunLog(this.#repo);
+		const { env } = at;
+		this.#host = new Host({ cwd: this.#repo.root, env, dir: this.#log.turns });
 	}
 
 	#plan(): Plan {
@@ -125,80 +142,94 @@ class Run {
 		return planOf(toEnvelope(nextCommand, result));
 	}
 
-	/** Prints a line about the part `what` (a stage or command) of the work `label`. */
-	#say(label: string, what: string, text: string): void {
-		this.#at.say(`${label}: ${what.padEnd(COLUMN)} ${text}`);
+	/** Prints a line about the stage (or command) of the work `label`. */
+	#say({ label, stage }: Pick<Step, "label" | "stage">, text: string): void {
+		this.#at.say(`${label}: ${stage.padEnd(COLUMN)} ${text}`);
 	}
 
 	#stop(
 		stopped: Ending,
 		{ state, next }: Pick<Plan, "state" | "next">,
 		line: string,
+		asked: string | null = null,
 	): CommandResult {
 		return {
 			status: "ok",
 			exitCode: stopped === "dry-run" ? 0 : 1,
 			summary: line,
-			data: { stopped, state, next, steps: [...this.#steps] },
-			text: `${stopped === "dry-run" ? "DRY RUN" : "STOP"}: ${line}\n`,
+			data: { stopped, state, next, asked, steps: [...this.#steps] },
+			text: `${stopped === "dry-run" ? "DRY RUN" : "STOP"}: ${line}\n${asked === null ? "" : questionText(asked)}`,
 			next,
 		};
 	}
 
-	/** Waits for the session of `step` and notes how it ended. */
-	#watch(step: Pending & { readonly id: string }): void {
-		const { id, label, stage, next } = step;
-		const session = new Watch({
-			host: this.#host,
-			id,
-			commonDir: this.#repo.commonDir,
-			say: (text) => this.#say(label, stage, text),
-			sleep: this.#at.sleep,
-			ended: (outcome) => this.#log.add({ event: "ended", id, outcome }),
-		}).run();
-		this.#say(label, stage, `finished${tookText(session.startedAt)}`);
-		this.#steps.push({ label, next, outcome: "finished", session: id });
-		this.#last = {
-			key: step.key,
-			look: `read what happened with claude attach ${id}`,
-		};
+	/** The stop that shows the questions of a session. */
+	#ask({ label, stage }: Step, asked: string): CommandResult {
+		const line = `${label} ${stage} has a question for you; nothing goes on until it is answered`;
+		const at = { state: "asked", next: ANSWER_WITH };
+		return this.#stop("question", at, line, asked);
 	}
 
-	#startSession(plan: Plan & { readonly kind: "agent" }): void {
-		if (isMainCheckout(this.#repo))
-			throw new Stopped(
-				`odin run needs a linked worktree: Claude Code moves a background session of a main checkout into a worktree of its own before it edits, so its work would not be on ${this.#repo.facts.branch}. Make one with git worktree add, and run odin run there`,
-			);
-		const { label, stage, key, next } = plan;
-		const name = `odin ${label} ${stage}`;
-		const step = { since: Date.now(), name, label, stage, next, key };
-		this.#say(label, stage, "starting a session");
-		this.#log.add({ event: "starting", ...step });
-		const id = this.#started(name, next);
-		const started = { ...step, id };
-		this.#log.add({ event: "started", ...started });
-		this.#say(label, stage, `started (claude attach ${id})`);
-		this.#at.say(
-			`Ctrl+C ends only odin run; the session goes on: claude attach ${id} opens it, claude stop ${id} stops it`,
-		);
-		this.#at.sleep(POLL_MS);
-		this.#watch(started);
-	}
-
-	/** The id of a new session; only a start that surely made none is noted as such. */
-	#started(name: string, prompt: string): string {
+	/** Follows the turn of `step` to its end, and notes it: the stop when it asked. */
+	#follow(step: Step): CommandResult | null {
+		const { id, label, next, key, since } = step;
+		const { sleep, now } = this.#at;
+		let ended: ReturnType<typeof watchTurn>;
 		try {
-			return this.#host.start({ name, prompt, log: this.#log.startLog });
+			ended = watchTurn({
+				host: this.#host,
+				turn: step,
+				since,
+				say: (text) => this.#say(step, text),
+				sleep,
+				now,
+			});
 		} catch (error) {
-			if (error instanceof NotStarted)
-				this.#log.add({ event: "ended", outcome: "not started" });
+			if (error instanceof Stopped)
+				this.#log.add({ event: "ended", id, outcome: error.message });
 			throw error;
 		}
+		const { asked, text } = ended;
+		const took = tookText(now() - since);
+		const outcome = asked === null ? "finished" : "asked";
+		this.#steps.push({ label, next, outcome, session: id });
+		this.#say(step, `${outcome}, ${took}`);
+		if (asked !== null) {
+			this.#log.add({ event: "asked", id, asked });
+			return this.#ask(step, asked);
+		}
+		this.#log.add({ event: "ended", id, outcome });
+		this.#last = {
+			key,
+			look: `the session ended with "${plain(text)}". To answer it: ${ANSWER_WITH}`,
+		};
+		return null;
 	}
 
-	#runCommand(plan: Plan & { readonly kind: "command" }): void {
+	/** Starts the turn of `step` with `prompt`, and follows it. */
+	#turn(step: Step, prompt: string): CommandResult | null {
+		const { label, stage } = step;
+		this.#log.add({ event: "starting", ...step });
+		this.#host.start(step, { name: `odin ${label} ${stage}`, prompt });
+		return this.#follow(step);
+	}
+
+	#startSession(plan: Plan & { readonly kind: "agent" }): CommandResult | null {
+		if (isMainCheckout(this.#repo))
+			throw new Stopped(
+				"odin run needs a linked worktree, so that its sessions do not edit the files you work on in the main checkout. Make one with git worktree add, and run odin run there",
+			);
+		const { label, stage, key, next } = plan;
+		const since = this.#at.now();
+		const step = { id: randomUUID(), turn: 1, since, label, stage, next, key };
+		this.#say(step, "started");
+		return this.#turn(step, next);
+	}
+
+	#runCommand(plan: Plan & { readonly kind: "command" }): null {
 		const { label, name, command, args, key, next } = plan;
-		this.#say(label, name, "running");
+		const part = { label, stage: name };
+		this.#say(part, "running");
 		let result: CommandResult;
 		try {
 			result = command.run(args, { cwd: this.#repo.root });
@@ -211,66 +242,45 @@ class Run {
 				? "ok"
 				: `${exitCode === 2 ? "broken: " : ""}${envelope.summary}`;
 		this.#log.add({ event: "command", next, outcome });
-		this.#say(label, name, outcome);
+		this.#say(part, outcome);
 		this.#steps.push({ label, next, outcome, session: null });
 		this.#last = {
 			key,
 			look: "the command above recorded nothing that moves it on",
 		};
+		return null;
 	}
 
-	#do(plan: Plan & Work): void {
-		if (plan.kind === "agent") this.#startSession(plan);
-		else this.#runCommand(plan);
+	#do(plan: Plan & Work): CommandResult | null {
+		return plan.kind === "agent"
+			? this.#startSession(plan)
+			: this.#runCommand(plan);
 	}
 
-	/** The newest session of this worktree, its id null when it is not listed. One no run
-	    saw end is at work as long as it is listed. */
-	#look(): {
-		readonly step: Newest;
-		readonly id: string | null;
-		readonly isAtWork: boolean;
-	} | null {
-		const step = this.#log.newest();
-		if (step === null) return null;
-		const id = step.id ?? this.#host.named(step);
-		const session = id === null ? null : this.#host.read(id);
-		if (session === null) return { step, id: null, isAtWork: false };
-		const isOpen = step.ended === null;
-		return {
-			step,
-			id,
-			isAtWork: isOpen || isAtWork(session, this.#repo.commonDir),
-		};
+	/** Gives the answer to the newest session, and follows it. */
+	#answer(newest: Newest | null, answer: string): CommandResult | null {
+		if (newest === null)
+			throw new Stopped("there is no session to answer: run odin run first");
+		if (newest.ended === null && newest.asked === null)
+			throw new Stopped(
+				"the session still works and has asked nothing: run odin run to follow it",
+			);
+		const { ended: _, asked: __, ...step } = newest;
+		this.#say(step, "goes on with your answer");
+		const turn = { ...step, turn: step.turn + 1, since: this.#at.now() };
+		return this.#turn(turn, answerPrompt(answer));
 	}
 
-	/** Watches the newest session when it is at work; true when it did. */
-	#takeUp(): boolean {
-		const found = this.#look();
-		if (found === null) return false;
-		const { ended, ...step } = found.step;
-		const { id } = found;
-		if (found.isAtWork && id !== null) {
-			this.#say(step.label, step.stage, `watching again (claude attach ${id})`);
-			this.#log.add({ event: "started", ...step, id });
-			this.#watch({ ...step, id });
-			return true;
-		}
-		if (ended === null) this.#noteGone(step);
-		return false;
-	}
-
-	/** Notes a session that no run saw end and that is not listed: the records decide; if
-	    they did not move either, this run stops, and only a further one starts the step
-	    again, once the developer was told to look. */
-	#noteGone({ id, name, label, stage, key }: Pending): void {
-		const missing = `session ${id ?? `"${name}"`} is not listed`;
-		this.#log.add({ event: "ended", id: id ?? name, outcome: "gone" });
-		this.#say(label, stage, `${missing}; going by the records`);
-		this.#last = {
-			key,
-			look: `${missing}. Check with claude agents that none works on it, then run odin run again to start the step anew`,
-		};
+	/** What the newest session needs before anything may start: the answer it gets, the
+	    question it has, or to be followed to its end. */
+	#takeUp(): CommandResult | null {
+		const newest = this.#log.newest();
+		const { answer } = this.#call;
+		if (answer !== null) return this.#answer(newest, answer);
+		if (newest === null || newest.ended !== null) return null;
+		if (newest.asked !== null) return this.#ask(newest, newest.asked);
+		this.#say(newest, "following it again");
+		return this.#follow(newest);
 	}
 
 	/** The stop before `plan`, or null when the run goes on with it. */
@@ -295,14 +305,16 @@ class Run {
 
 	/** What a run would do first. */
 	dry(): CommandResult {
-		const found = this.#look();
-		const plan = this.#plan();
-		if (found?.isAtWork)
+		const newest = this.#log.newest();
+		if (newest !== null && newest.ended === null) {
+			if (newest.asked !== null) return this.#ask(newest, newest.asked);
 			return this.#stop(
 				"dry-run",
-				plan,
-				`would watch session ${found.id} of ${found.step.label} ${found.step.stage} again`,
+				{ state: "at-work", next: newest.next },
+				`would follow the session of ${newest.label} ${newest.stage} again`,
 			);
+		}
+		const plan = this.#plan();
 		const stop = this.#stopBefore(plan);
 		if (stop !== null) return stop;
 		const how =
@@ -310,16 +322,15 @@ class Run {
 		return this.#stop("dry-run", plan, `${how} ${plan.next}`);
 	}
 
-	/** Goes from step to step, once the newest session is not at work. */
+	/** Goes from step to step until one of them stops it. */
 	#walk(): CommandResult {
-		this.#takeUp();
-		for (;;) {
+		let stop = this.#takeUp();
+		while (stop === null) {
 			const plan = this.#plan();
-			const stop = this.#stopBefore(plan);
-			if (stop !== null) return stop;
-			if (plan.kind === "agent" && this.#takeUp()) continue;
-			if (plan.kind !== "person") this.#do(plan);
+			stop = this.#stopBefore(plan);
+			if (stop === null && plan.kind !== "person") stop = this.#do(plan);
 		}
+		return stop;
 	}
 
 	/** The run, under the worktree's lock. */
@@ -357,6 +368,10 @@ export const runFeature = (
 ): CommandResult => {
 	try {
 		const call = parse(args);
+		if (at.env.ODIN_RUN === "1")
+			throw new Stopped(
+				"this session was started by odin run, which goes on by itself when the session ends: do not start another one here",
+			);
 		const run = new Run(at, call);
 		return call.isDry ? run.dry() : run.live();
 	} catch (error) {
@@ -380,18 +395,21 @@ const TEXT = schema.string();
 export const runCommand: Command = {
 	name: "run",
 	summary:
-		"Move this worktree's feature from step to step, each in a fresh Claude session, until a person decides.",
+		"Move this worktree's feature from step to step, each in a fresh Claude session, and show what it does and asks here.",
 	usage: USAGE,
 	judges: false,
 	dataSchema: schema.object({
 		stopped: schema.oneOfValues([
 			"person",
+			"question",
 			"nothing-changed",
 			"max-steps",
 			"dry-run",
 		]),
 		state: TEXT,
 		next: TEXT,
+		/** What a session asks: the input of AskUserQuestion as JSON. */
+		asked: schema.oneOf(TEXT, schema.null()),
 		steps: schema.array(
 			schema.object({
 				label: TEXT,
@@ -407,5 +425,6 @@ export const runCommand: Command = {
 			env: process.env,
 			say: (line) => process.stderr.write(`${line}\n`),
 			sleep,
+			now: Date.now,
 		}),
 };

@@ -1,172 +1,188 @@
-// run-watch.ts: waits for one background session of `odin run` (run.ts) to finish its
-// step. Every POLL_MS it reads the session (run-host.ts) and the ask markers it left
-// (skills/_shared/asks.mjs):
-//   waits for the developer   the session is `blocked` or its process `waiting`, or a
-//       question of the session or of one of its subagents is open, whatever its state
-//       says: one line with `claude attach`, until it works on. A question that shows
-//       only as a marker is told from the second reading on, since the hook that clears
-//       it runs while the session already reads `done`;
-//   finished                  `done`, its process not busy, and none of that;
-//   a Stopped (run-step.ts)   `failed` or `stopped` and idle, no longer listed, done with no
-//       session id, or a marker that cannot be read. Nothing is started again.
-// How long a session may take is not limited: it may wait for the developer for days. It
-// is not silent either: a line every ten minutes while it works, and one to look when it
-// reads as working and nothing runs.
+// run-watch.ts: follows one turn of a session of `odin run` (run.ts) until its process
+// ends, and says meanwhile what it does. Every POLL_MS it reads the new events
+// (run-host.ts):
+//   asked      the turn ended with a QUESTION line;
+//   finished   it ended well without one;
+//   a Stopped  it ended any other way, or its process is gone. Nothing is started again.
+// How long a turn may take is not limited, and it is never silent: what the session says,
+// at most every two minutes; every command that was refused; and when nothing was printed
+// for five minutes, that, with the last thing it did.
 //
-// Importable: Watch, isAtWork, POLL_MS.
+// Importable: watchTurn, Ended.
 
-import { sessionAsks } from "../skills/_shared/asks.mjs";
-import type { Host, Session } from "./run-host.ts";
+import {
+	type Event,
+	type Host,
+	isRunning,
+	plain,
+	QUESTION,
+	Stream,
+	type Turn,
+} from "./run-host.ts";
 import { Stopped } from "./run-step.ts";
 
-export const POLL_MS = 5_000;
-const POLLS_PER_MIN = 60_000 / POLL_MS;
-/** After how many minutes a session with nothing running is told, and how often one
-    that works is. */
-const IDLE_MIN = 3;
-const STILL_MIN = 10;
+const POLL_MS = 2_000;
+const MIN_MS = 60_000;
+const NEWS_MS = 2 * MIN_MS;
+const QUIET_MS = 5 * MIN_MS;
+/** How long a turn may take to print its first line. */
+const START_MS = MIN_MS;
+const LINE = 200;
+
+/** How a turn ended: its last message, and its questions (the input of AskUserQuestion as
+    JSON, or the text as it came when it is none). */
+export type Ended = { readonly text: string; readonly asked: string | null };
 
 type Watched = {
 	readonly host: Host;
-	readonly id: string;
-	readonly commonDir: string;
-	/** Prints a line about the step. */
+	readonly turn: Turn;
+	/** When the turn started (ms). */
+	readonly since: number;
 	readonly say: (text: string) => void;
 	readonly sleep: (ms: number) => void;
-	/** Notes how the session ended, for the next run. */
-	readonly ended: (outcome: string) => void;
+	readonly now: () => number;
 };
 
-const attach = (id: string): string => `claude attach ${id}`;
+type Part = { readonly [field: string]: unknown };
 
-/** True while its process works or waits: it may have been opened again since its state
-    was written. */
-const isRunning = ({ status }: Session): boolean =>
-	status === "busy" || status === "waiting";
-
-/** True when a question of the session `id`, whose full ids are `sessions`, or of its
-    subagents is open. */
-const hasQuestion = (
-	{ commonDir, id }: Pick<Watched, "commonDir" | "id">,
-	sessions: ReadonlySet<string>,
-): boolean => {
-	const { asks, untold } = sessionAsks(commonDir, sessions);
-	if (untold !== null)
-		throw new Stopped(
-			`cannot tell whether session ${id} has an open question: ${untold}`,
-		);
-	return asks.length > 0;
+const cut = (text: string): string => {
+	const line = plain(text);
+	return line.length > LINE ? `${line.slice(0, LINE - 1)}…` : line;
 };
 
-/** True when a session that was seen to end works again, or waits for an answer. A
-    failed or stopped one that is idle does not, even with a question open: nobody is
-    there to hear the answer, and `odin next` asks about it. */
-export const isAtWork = (session: Session, commonDir: string): boolean => {
-	if (isRunning(session)) return true;
-	const { id, state, sessionId } = session;
-	if (state === "done")
-		return hasQuestion({ commonDir, id }, new Set([sessionId ?? ""]));
-	return state === "working" || state === "blocked";
+/** The parts of a message of the main conversation; none for any other event. */
+const partsOf = ({
+	type,
+	parent_tool_use_id,
+	message,
+}: Event): readonly Part[] => {
+	if (type !== "assistant" || (parent_tool_use_id ?? null) !== null) return [];
+	const content = (message as { content?: unknown } | undefined)?.content;
+	return Array.isArray(content) ? content.map((part) => Object(part)) : [];
 };
 
-const ENDINGS: readonly string[] = ["failed", "stopped"];
+const DETAILS = ["description", "file_path", "command", "pattern", "skill"];
 
-/** Throws for a session that ended without finishing. */
-const refuseEnded = (session: Session, { id, ended }: Watched): void => {
-	const { state } = session;
-	if (!ENDINGS.includes(state) || isRunning(session)) return;
-	ended(state);
-	const how = state === "failed" ? "failed" : "was stopped";
-	throw new Stopped(
-		`session ${id} ${how} before its step was done: open it with ${attach(id)}, or run odin run again to go on from the records`,
+/** `Bash: Run the tests`. */
+const actionOf = ({ name, input }: Part): string => {
+	const given = Object(input) as Part;
+	const detail = DETAILS.map((field) => given[field]).find(
+		(value) => typeof value === "string" && value !== "",
 	);
+	return cut(detail === undefined ? String(name) : `${name}: ${detail}`);
 };
 
-const isBlocked = ({ state, status }: Session): boolean =>
-	state === "blocked" || status === "waiting";
+const ASKED = new RegExp(`^[\\s>*\`]*${QUESTION}[:\\s]*(.+)$`, "gm");
 
-/** The wait for one session. */
-export class Watch {
+/** What follows the last QUESTION in `text`, or null. */
+const askedIn = (text: string): string | null =>
+	[...text.matchAll(ASKED)]
+		.at(-1)?.[1]
+		?.replace(/`+\s*$/, "")
+		.trim() ?? null;
+
+class Watcher {
 	readonly #w: Watched;
-	/** Every full id the session had: a `/clear` in it gives it a new one. */
-	readonly #sessionIds = new Set<string>();
-	#isTold = false;
-	#markerReads = 0;
-	#polls = 0;
-	#idlePolls = 0;
+	readonly #stream: Stream;
+	#pid: number | null = null;
+	#text = "";
+	#asked: string | null = null;
+	#failure: string | null = "it was cut off";
+	#exit: Event | null = null;
+	#action = "nothing yet";
+	#news: string | null = null;
+	#newsAt: number;
+	#quietAt: number;
 
 	constructor(watched: Watched) {
 		this.#w = watched;
+		this.#stream = new Stream(watched.host.base(watched.turn));
+		this.#newsAt = watched.now() - NEWS_MS;
+		this.#quietAt = watched.now();
 	}
 
-	#read(): Session {
-		const { host, id } = this.#w;
-		const session = host.read(id);
-		if (session === null)
-			throw new Stopped(
-				`session ${id} is no longer listed by claude agents: run odin run again to go on from the records`,
-			);
-		refuseEnded(session, this.#w);
-		if (session.sessionId !== null) this.#sessionIds.add(session.sessionId);
-		else if (session.state === "done")
-			throw new Stopped(
-				`session ${id} is done, but the list gives no sessionId, so its open questions cannot be told; look with ${attach(id)}`,
-			);
-		return session;
+	#onPart(part: Part): void {
+		if (part.type === "tool_use") this.#action = actionOf(part);
+		if (part.type !== "text" || typeof part.text !== "string") return;
+		this.#asked = askedIn(part.text) ?? this.#asked;
+		const [said = ""] = part.text.split(QUESTION);
+		if (said.trim() !== "") this.#news = cut(said);
 	}
 
-	/** What the session waits for, or null; "" for a question not yet told. */
-	#waitsFor(session: Session): string | null {
-		const isAsking = hasQuestion(this.#w, this.#sessionIds);
-		this.#markerReads = isAsking ? this.#markerReads + 1 : 0;
-		if (isBlocked(session))
-			return session.waitingFor ?? "open it to see what it needs";
-		if (!isAsking) return null;
-		return this.#markerReads > 1 ? "an open question" : "";
+	#onResult({ is_error, result, subtype }: Event): void {
+		this.#text = typeof result === "string" ? result.trim() : "";
+		this.#asked = askedIn(this.#text) ?? this.#asked;
+		const isGood = is_error === false && subtype === "success";
+		this.#failure = isGood ? null : cut(this.#text) || String(subtype);
 	}
 
-	#tell(what: string): void {
-		if (this.#isTold || what === "") return;
-		this.#isTold = true;
-		this.#w.say(`waiting for you: ${what}   -> ${attach(this.#w.id)}`);
+	#on(event: Event): void {
+		if (event.type === "odin_start") this.#pid = Number(event.pid);
+		if (event.type === "odin_exit") this.#exit = event;
+		if (event.type === "result") this.#onResult(event);
+		if (event.subtype === "permission_denied")
+			this.#w.say(`refused: ${cut(String(event.message ?? this.#action))}`);
+		for (const part of partsOf(event)) this.#onPart(part);
 	}
 
-	/** Reads the session once: true when its step is finished. */
-	#isFinished(session: Session): boolean {
-		const what = this.#waitsFor(session);
-		if (what !== null) {
-			this.#tell(what);
-			return false;
+	#tell(hasNew: boolean): void {
+		const { now, say } = this.#w;
+		if (hasNew) this.#quietAt = now();
+		if (this.#news !== null && now() - this.#newsAt >= NEWS_MS) {
+			say(`· ${this.#news}`);
+			this.#news = null;
+			this.#newsAt = now();
 		}
-		this.#isTold = false;
-		if (session.state === "done" && session.status !== "busy") return true;
-		this.#tellTime(session);
-		return false;
+		if (now() - this.#quietAt < QUIET_MS) return;
+		this.#quietAt = now();
+		say(`no sign of it for 5 min; the last thing it did: ${this.#action}`);
 	}
 
-	/** Says now and then that the session works, or once that nothing seems to run. */
-	#tellTime({ status }: Session): void {
-		const { say, id } = this.#w;
-		this.#idlePolls = status === "busy" ? 0 : this.#idlePolls + 1;
-		if (this.#idlePolls === IDLE_MIN * POLLS_PER_MIN)
-			say(
-				`nothing runs for ${IDLE_MIN} min, though it reads as working   -> ${attach(id)}`,
+	#stopped(why: string): Stopped {
+		const { host, turn } = this.#w;
+		const errors = host.errors(turn);
+		return new Stopped(
+			`the session stopped before its step was done: ${why}${errors === "" ? "" : ` (${errors})`}; run odin run again to start the step anew, or odin run --answer "go on" to let the same session go on`,
+			[`session: claude --resume ${turn.id}`],
+		);
+	}
+
+	/** Throws when the turn never started, or its process is gone without its last line. */
+	#refuseGone(): void {
+		const { since, now } = this.#w;
+		const { changedAt } = this.#stream;
+		if (changedAt === null || this.#pid === null) {
+			if (now() - since < START_MS) return;
+			throw this.#stopped("it did not start");
+		}
+		// What it started may outlive it, so a file that still grows is not gone.
+		if (isRunning(this.#pid, since) || now() - changedAt < MIN_MS) return;
+		throw this.#stopped("its process is gone");
+	}
+
+	#ended({ status, code, message, signal }: Event): Ended {
+		if (code === "ENOENT")
+			throw new Stopped(
+				"there is no claude command on PATH: install Claude Code, or add it to PATH, then run odin run again",
 			);
-		const isTime = this.#polls % (STILL_MIN * POLLS_PER_MIN) === 0;
-		if (isTime && status === "busy")
-			say(`still working, ${this.#polls / POLLS_PER_MIN} min`);
+		const why = String(message ?? signal ?? `exit ${status}`);
+		if (status !== 0 || this.#failure !== null)
+			throw this.#stopped([this.#failure, why].filter(Boolean).join(", "));
+		return { text: this.#text, asked: this.#asked };
 	}
 
-	/** Waits until the session finished its step; returns it. */
-	run(): Session {
+	run(): Ended {
 		for (;;) {
-			const session = this.#read();
-			this.#polls += 1;
-			if (this.#isFinished(session)) {
-				this.#w.ended("finished");
-				return session;
-			}
+			const events = this.#stream.read();
+			for (const event of events) this.#on(event);
+			if (this.#exit !== null) return this.#ended(this.#exit);
+			this.#tell(events.length > 0);
+			this.#refuseGone();
 			this.#w.sleep(POLL_MS);
 		}
 	}
 }
+
+/** Waits until the turn ended (see the header). */
+export const watchTurn = (watched: Watched): Ended =>
+	new Watcher(watched).run();
