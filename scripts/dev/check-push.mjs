@@ -19,7 +19,7 @@
 //      repeats the count: no test picked is never just a pass.
 //
 // The test step has 5 minutes. The changed tests run first, then those whose own code
-// imports, spawns or reads a changed file, then the rest. Once the time is spent no new
+// imports, spawns or reads a changed file or names a changed command, then the rest. Once the time is spent no new
 // file starts, a running one finishes, each file not run is named, and the last line says
 // the push is only PARTLY checked (exit 0: CI runs the rest). `--full` has no budget.
 //

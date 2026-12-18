@@ -237,6 +237,27 @@ describe("selectTests", () => {
 		]);
 	});
 
+	it("puts a test that names the changed command beside the direct imports, before one that only reaches it", () => {
+		const viaCli = (args) =>
+			`const ODIN = fileURLToPath(new URL("../bin/odin", import.meta.url));\nspawnSync(ODIN, ${args});\n`;
+		const { picks } = select([change("src/alpha.ts")], {
+			"bin/odin": 'await import("../src/cli.ts");\n',
+			"src/cli.ts": 'import { a } from "./alpha.ts";\n',
+			"src/alpha.ts": 'export const a = { name: "alpha" };\n',
+			"tests/helpers/alpha.mjs": 'export const ARGS = ["alpha"];\n',
+			"tests/a-help.test.mjs": viaCli('["--help"]'),
+			"tests/b-helper.test.mjs": `import { ARGS } from "./helpers/alpha.mjs";\n${viaCli("ARGS")}`,
+			"tests/c-names.test.mjs": viaCli('["alpha"]'),
+			"tests/d-direct.test.mjs": 'import "../src/alpha.ts";\n',
+		});
+		expect(picks.map((pick) => pick.file)).toEqual([
+			"tests/c-names.test.mjs",
+			"tests/d-direct.test.mjs",
+			"tests/a-help.test.mjs",
+			"tests/b-helper.test.mjs",
+		]);
+	});
+
 	it("counts the tests that only scan the whole repository apart", () => {
 		const { coverage } = select([change("LICENSE"), change("src/a.mjs")], {
 			"tests/scan.test.mjs": 'execFileSync("git", ["ls-files"]);\n',

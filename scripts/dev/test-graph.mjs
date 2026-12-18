@@ -37,12 +37,16 @@ const commandNames = (facts, file) =>
 		(match) => match[1],
 	);
 
-/** N1: the command modules src/cli.ts imports that a test with these strings never runs. */
-function unnamedCommands(facts, strings) {
-	if (strings.has(EVERY_COMMAND)) return new Set();
-	const commands = (facts(CLI)?.imports ?? [])
+/** The command modules src/cli.ts imports, as `{ file, names }`. */
+const commandModules = (facts) =>
+	(facts(CLI)?.imports ?? [])
 		.map((file) => ({ file, names: commandNames(facts, file) }))
 		.filter(({ names }) => names.length > 0);
+
+/** N1: the command modules that a test with these strings never runs. */
+function unnamedCommands(facts, strings) {
+	if (strings.has(EVERY_COMMAND)) return new Set();
+	const commands = commandModules(facts);
 	const isNamed = ({ names }) => names.some((name) => strings.has(name));
 	if (!commands.some(isNamed)) return new Set();
 	return new Set(commands.filter((c) => !isNamed(c)).map((c) => c.file));
@@ -181,27 +185,37 @@ const coverageOf = (changed, reasons) =>
 		return { path, tests: given.length - scans, scans };
 	});
 
-/** How far the test `file` is from the change: 0 it changed itself, 1 its own code
-    imports, spawns or reads a changed file, 2 anything further. */
-const distanceOf = (file, reach, changed) =>
-	Math.min(
-		...changed.map(({ path }) => {
-			if (path === file) return 0;
-			return reach.files.get(path) === file ? 1 : 2;
-		}),
-	);
+/** How far the test `file` is from the change: 0 it changed itself; 1 its own code, not a
+    helper's, imports, spawns or reads a changed file or names one of the changed
+    `commands`; 2 anything further. */
+function distanceOf(facts, file, { reach, changed, commands }) {
+	if (changed.some(({ path }) => path === file)) return 0;
+	const own = facts(file)?.strings ?? new Set();
+	const isClose =
+		changed.some(({ path }) => reach.files.get(path) === file) ||
+		commands.some((name) => own.has(name));
+	return isClose ? 1 : 2;
+}
+
+/** The names of the commands whose own module changed. */
+const changedCommands = (facts, changed) =>
+	commandModules(facts)
+		.filter(({ file }) => changed.some(({ path }) => path === file))
+		.flatMap(({ names }) => names);
 
 /** The tests to run at `cwd` for `changed` (`{ path, added, deleted }` each): `picks`,
     `{ file, reasons }` with one reason per changed file, the closest to the change first
     (then by name), and `coverage`, one `{ path, tests, scans }` per changed file. */
 export function selectTests(changed, cwd) {
 	const facts = moduleFacts(cwd);
+	const commands = changedCommands(facts, changed);
 	const tests = testFiles(cwd).map((file) => {
 		const reach = reachOf(facts, file);
 		const reasons = changed.map((change) =>
 			change.path === file ? "changed test file" : reachReason(reach, change),
 		);
-		return { file, reasons, distance: distanceOf(file, reach, changed) };
+		const distance = distanceOf(facts, file, { reach, changed, commands });
+		return { file, reasons, distance };
 	});
 	const picks = tests
 		.toSorted((a, b) => a.distance - b.distance)
