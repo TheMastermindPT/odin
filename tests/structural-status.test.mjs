@@ -314,7 +314,14 @@ describe("structural.mjs — review round 1 regressions", () => {
 			dirs.push(dir);
 			copyFileSync(HELPER, join(dir, "structural.mjs"));
 			// Its local imports, laid out as in the plugin.
-			for (const f of ["ast-grep-langs.mjs", "real-path.mjs", "spawn-tool.mjs"])
+			for (const f of [
+				"ast-grep-langs.mjs",
+				"real-path.mjs",
+				"spawn-tool.mjs",
+				"spawn-tree.mjs",
+				"spawn-tree-launcher.mjs",
+				"process-tree.mjs",
+			])
 				copyFileSync(join(ROOT, "skills/_shared", f), join(dir, f));
 			const r = spawnSync(
 				process.execPath,
