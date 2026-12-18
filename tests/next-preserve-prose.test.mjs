@@ -22,20 +22,38 @@ const section = (heading) => {
 };
 
 describe("odin next in the skills", () => {
-	it("says who acts at each exit code, and that exit 1 is never permission", () => {
-		const text = section("Next Step");
-		expect(text).toContain("**Exit 0:** the work can go on.");
-		expect(text).toContain("**Exit 1:** a person acts.");
-		expect(text).toContain(
+	it.each([
+		["exit 0 goes on", "**Exit 0:** the work can go on."],
+		[
+			"exit 1 shows the question, asks and stops",
+			"**Exit 1:** a person acts. `next` is `none (<what to decide>)`: show it with `data.reason`, ask, and stop.",
+		],
+		[
+			"exit 1 is never permission",
 			"It is never permission to go on, and an agent never accepts, approves or decides in the developer's place to clear it.",
-		);
-		expect(text).toContain("**Exit 2:** it cannot tell.");
-	});
-
-	it("stops on a step that repeats after it succeeded", () => {
-		expect(section("Next Step")).toContain(
+		],
+		[
+			"exit 2 is never guessed past",
+			"**Exit 2:** it cannot tell. Show the diagnostics; `next` says what to settle. Never pick a step yourself instead.",
+		],
+		[
+			"a step that repeats after it succeeded is reported",
 			"stop and report it (**odin Problems**); do not repeat the step.",
-		);
+		],
+		[
+			"a handoff to other work is the developer's choice",
+			"When they name different stages or different work, show the developer both and ask.",
+		],
+		[
+			"a handoff never clears a stop",
+			"On exit 1 the stop above holds, whatever the handoff says.",
+		],
+		[
+			"pr-confirm waits for the developer",
+			"once the developer confirms, `/odin:pr` still checks that commit itself",
+		],
+	])("%s", (_rule, text) => {
+		expect(section("Next Step")).toContain(text);
 	});
 
 	it("is named in the core contract with its stop", () => {
@@ -44,34 +62,47 @@ describe("odin next in the skills", () => {
 		);
 	});
 
-	it("is checked against a handoff when work resumes", () => {
-		expect(flat("skills/resume-handoff/SKILL.md")).toContain(
-			"When it names another step than the handoff, show both in Step 3 and let the developer choose",
+	it("is read, not acted on, when a handoff is resumed", () => {
+		const text = flat("skills/resume-handoff/SKILL.md");
+		expect(text).toContain(
+			"do not act on it before the developer agrees in Step 3.",
+		);
+		expect(text).toContain(
+			"When it names another step than the handoff, show both there and let the developer choose",
 		);
 	});
 });
 
 describe("odin preserve in the skills", () => {
-	it("shows the skipped files before the removal, since the removal deletes them", () => {
+	it("copies, lists what the removal deletes, asks, and only then removes", () => {
 		const text = section("Removing A Worktree");
-		expect(text).toContain(
-			"is not copied, and the removal deletes it. 3. Once the developer agrees, run it again with `--remove`",
-		);
+		const steps = [
+			"1. Run `odin preserve --worktree <path>` first. It makes the copies and removes nothing.",
+			"2. Run `git -C <path> status --short --branch --ignored`.",
+			"3. Show the developer every `data.skipped` row (`path`, `reason`) and every `!!` row outside `.odin/`. None of them is copied, and the removal deletes them all.",
+			"4. Once the developer agrees, run it again with `--remove`",
+		].map((step) => text.indexOf(step));
+		expect(steps).not.toContain(-1);
+		expect(steps).toEqual([...steps].sort((a, b) => a - b));
 	});
 
-	it("never falls back to git worktree remove", () => {
-		expect(section("Removing A Worktree")).toContain(
-			"never fall back to `git worktree remove` or a forced delete.",
-		);
+	it.each([
+		["commits on no branch are kept", "put the commits on a branch before"],
+		[
+			"a refusal never falls back to git",
+			"Report it and stop; never fall back to `git worktree remove` or a forced delete.",
+		],
+	])("%s", (_rule, text) => {
+		expect(section("Removing A Worktree")).toContain(text);
 	});
 
-	it("is run without --remove before /odin:pr asks to clean up", () => {
+	it("shows what will be deleted before /odin:pr asks to clean up", () => {
 		const text = flat("skills/pr/SKILL.md");
 		expect(text).toContain(
 			"Before you ask, when the plan has an `odin preserve` line, run that line without `--remove`",
 		);
 		expect(text).toContain(
-			"the question also lists every `data.skipped` file of that run",
+			"a broken answer or a failed command is reported and stops the cleanup, and the question also lists every `data.skipped` file and every `!!` row outside `.odin/`",
 		);
 	});
 });
@@ -81,6 +112,9 @@ describe("odin reprove-red's slice flags in the skills", () => {
 		const text = section("Re-proof Links And Follow-Up Runs");
 		expect(text).toContain(
 			"`odin reprove-red --slice-file <path> <preflight line>`",
+		);
+		expect(text).toContain(
+			"(for a flat design, not the head of its `branch:`)",
 		);
 		expect(text).toContain("never drop the flag to get past it.");
 	});

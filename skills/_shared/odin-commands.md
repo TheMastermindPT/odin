@@ -177,8 +177,9 @@ the commit alone cannot say which slice a run proves. Put `--slice-file <path>`
 (and `--slice <contract id>` when the file holds several) before the preflight
 line: `odin reprove-red --slice-file <path> <preflight line>`. The call stops as
 broken before it runs when the file does not hold that contract, or when the
-commit is neither the slice's accepted commit nor its candidate. Fix the flag or
-the commit it names; never drop the flag to get past it.
+commit is neither the slice's accepted commit nor its candidate (for a flat
+design, not the head of its `branch:`). Fix the flag or the commit it names; never
+drop the flag to get past it.
 
 ## Next Step
 
@@ -197,15 +198,19 @@ exit code says who acts:
 - **Exit 2:** it cannot tell. Show the diagnostics; `next` says what to settle.
   Never pick a step yourself instead.
 
-After a step, run it again. If it names the same step although that step
+After a step, run it again. If `next` is the exact same text although that step
 succeeded, stop and report it (**odin Problems**); do not repeat the step.
-A `handoff: says <x>; records say <y>` diagnostic means the last stage handed on
-another step: show the developer both and ask.
+A `handoff: says <x>; records say <y>` diagnostic compares the text only. When both
+name the same stage for the same work, take the handoff's call, which carries more
+arguments. When they name different stages or different work, show the developer
+both and ask. On exit 1 the stop above holds, whatever the handoff says.
 It asks about what no record shows: whether a candidate review ran, whether more
-slices come, a flat design's acceptance, and which commit a validation checked.
-For that last one (`data.state` `pr-confirm`), `/odin:pr` compares the report's
-`candidate_revision` with the branch head itself.
-`odin status` shows the whole picture; `odin next` answers only what comes next.
+slices come, a flat design's acceptance, and which commit a validation checked
+(`data.state` `pr-confirm`; once the developer confirms, `/odin:pr` still checks
+that commit itself). It also asks between fast slices (`continue-or-accept`),
+because a raised lane can be prose it does not read. An `/odin:implement` run
+already authorized for the next fast slice follows **Lanes** and does not need
+`odin next` there.
 
 ## Removing A Worktree
 
@@ -216,10 +221,15 @@ folder link into the folder it points to. `odin preserve` copies those files to
 `<git-common-dir>/odin/preserved/`, reads the copies back, and only then removes
 the worktree, unlinking links without following them.
 
-1. Run `odin preserve --worktree <path>` first. It copies and deletes nothing.
-2. Show the developer every `data.skipped` row (`path`, `reason`). A skipped file,
-   such as a secret or a binary file, is not copied, and the removal deletes it.
-3. Once the developer agrees, run it again with `--remove`, from another checkout.
+1. Run `odin preserve --worktree <path>` first. It makes the copies and removes
+   nothing.
+2. Run `git -C <path> status --short --branch --ignored`. Its `!!` rows are ignored
+   files and folders, such as a local database; `odin preserve` copies only Odin's
+   own files, so the removal deletes the rest without naming them. If the first
+   line says `HEAD (no branch)`, put the commits on a branch before you go on.
+3. Show the developer every `data.skipped` row (`path`, `reason`) and every `!!`
+   row outside `.odin/`. None of them is copied, and the removal deletes them all.
+4. Once the developer agrees, run it again with `--remove`, from another checkout.
 
 Exit 2 is broken: the diagnostic says why, such as uncommitted work in the
 worktree, a locked worktree, or more than 200 MiB to copy (`--max-mb <n>` raises
