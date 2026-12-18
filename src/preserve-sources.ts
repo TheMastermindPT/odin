@@ -1,30 +1,33 @@
 // preserve-sources.ts: the files `odin preserve` (preserve.ts) copies from one linked
-// worktree, read once and judged.
+// worktree, in two steps: listSources names them with their sizes (so the budget is
+// checked before a byte is read), readSources reads and judges each once.
 //
 //   worktree side   every file under `<top>/.odin/` git does not track
 //                   (`git ls-files -z --others -- .odin`, ignored files included)
 //   git-dir side    every file under `<git-dir>/odin/` (verdicts.jsonl, handoff.json,
 //                   last-answer.json, reprove-red/)
 //
-// A link is never followed: on the worktree side every part of every listed path is
-// checked (Git for Windows lists the files behind a junction), on the git-dir side the
-// walk never enters one. Each link is skipped once, with the reason `link`. A secret
-// file by name (secretPathKind, the secret-read guard's rules) or by content
-// (preserve-text.ts) is skipped with its rule. Everything is sorted by side, then path.
+// Links come from the lstat walk (preserve-walk.ts), never from git's listing: Git
+// for Windows lists the files behind a junction, and nothing behind one whose target
+// holds only empty folders. The walk never enters a link; each is skipped with the
+// reason `link`. A secret file by name (secretPathKind, the secret-read guard's rules)
+// is skipped before it is read; by content (preserve-text.ts) after. Everything is
+// sorted by side, then path.
 //
 // Broken (a thrown Error): git cannot list, a listed entry ending in `/` (a nested
-// repository: git does not list its files), a file that cannot be read or vanished
-// while read, or something on the git-dir side that is no file, folder or link.
+// repository: git does not list its files), a folder that cannot be walked, a file that
+// cannot be read or vanished while read, or something that is no file, folder or link.
 //
-// Importable: collectSources, differingPath, Collected, Entry, Skip, Worktree.
+// Importable: listSources, readSources, collectSources, differingPath, Collected,
+// Entry, Listed, Skip, Worktree.
 
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { linkProblem } from "../skills/_shared/link-check.mjs";
 import { secretPathKind } from "../skills/_shared/source-vocab.mjs";
 import { gitProblem, runGit } from "./git.ts";
 import { contentSkip } from "./preserve-text.ts";
+import { type Walk, walkTree } from "./preserve-walk.ts";
 
 type Side = "worktree" | "git-dir";
 export type Entry = {
@@ -52,16 +55,23 @@ export type Worktree = {
 	readonly common: string;
 };
 
-const messageOf = (error: unknown): string =>
-	error instanceof Error ? error.message : String(error);
-
-/** A file on disk: where it is (`abs`), which side it is on, and the path shown for it
-    (repo-relative on the worktree side, `odin/...` on the git-dir side). */
+/** A file on disk to read: its side, where it is (`abs`), the path shown for it
+    (repo-relative on the worktree side, `odin/...` on the git-dir side) and its size. */
 type Found = {
 	readonly side: Side;
 	readonly abs: string;
 	readonly path: string;
+	readonly size: number;
 };
+
+/** The files to read and what was skipped without reading. */
+export type Listed = {
+	readonly found: readonly Found[];
+	readonly skipped: readonly Skip[];
+};
+
+const messageOf = (error: unknown): string =>
+	error instanceof Error ? error.message : String(error);
 
 /** The bytes of `found`; a failed read is a thrown broken detail. */
 const readBytes = (found: Found): Buffer => {
@@ -80,29 +90,17 @@ const readBytes = (found: Found): Buffer => {
 const sha256 = (bytes: Uint8Array): string =>
 	createHash("sha256").update(bytes).digest("hex");
 
-/** `found` read and judged: copied, or skipped as a secret or as binary. */
+/** `found` read and judged by content: copied, or skipped as a secret or as binary. */
 const judged = (found: Found): Source | Skip => {
 	const { side, path } = found;
 	const bytes = readBytes(found);
-	const kind = secretPathKind(path);
-	const reason = kind === null ? contentSkip(bytes) : `secret: ${kind}`;
+	const reason = contentSkip(bytes);
 	if (reason !== null) return { side, path, reason };
 	return { side, path, size: bytes.length, sha256: sha256(bytes), bytes };
 };
 
-/** The first part of `found`'s path, from the top level of `wt` down, that is a link,
-    or null. */
-const linkedPart = (wt: Worktree, found: Found): string | null => {
-	const parts = found.path.split("/");
-	for (let end = 1; end <= parts.length; end++) {
-		if (linkProblem(join(wt.top, ...parts.slice(0, end))) !== null)
-			return parts.slice(0, end).join("/");
-	}
-	return null;
-};
-
 /** The paths git lists under `.odin/` that it does not track. */
-const untrackedOdin = (wt: Worktree): Found[] => {
+const untrackedOdin = (wt: Worktree): Set<string> => {
 	const run = runGit(wt.top, ["ls-files", "-z", "--others", "--", ".odin"]);
 	if (!run.ok)
 		throw new Error(`preserve: git ls-files failed: ${gitProblem(run)}`);
@@ -112,48 +110,43 @@ const untrackedOdin = (wt: Worktree): Found[] => {
 		throw new Error(
 			`preserve: ${nested} is a nested repository; its files are not listed`,
 		);
-	return listed.map((path) => ({
-		side: "worktree",
-		abs: join(wt.top, ...path.split("/")),
-		path,
-	}));
+	return new Set(listed);
 };
 
-/** The worktree side: each untracked `.odin` file judged, each link skipped once. */
-const worktreeSide = (wt: Worktree): (Source | Skip)[] => {
-	const links = new Set<string>();
-	const out: (Source | Skip)[] = [];
-	for (const found of untrackedOdin(wt)) {
-		const link = linkedPart(wt, found);
-		if (link === null) out.push(judged(found));
-		else links.add(link);
+/** The walk of `start` under `root`; a folder that cannot be read is thrown broken. */
+const walked = (root: string, start: string): Walk => {
+	try {
+		return walkTree(root, start);
+	} catch (error) {
+		throw new Error(`preserve: cannot walk ${start}: ${messageOf(error)}`);
 	}
-	const skippedLinks = [...links].map((path) => ({
-		side: "worktree" as const,
+};
+
+/** One side's walk, kept to the paths `keep` allows: files found or skipped by name,
+    links skipped; anything else is thrown broken. */
+const sideOf = (
+	side: Side,
+	where: { readonly root: string; readonly walk: Walk },
+	keep: (path: string) => boolean,
+): Listed => {
+	const other = where.walk.others.find(keep);
+	if (other !== undefined)
+		throw new Error(`preserve: ${other} is not a regular file`);
+	const found: Found[] = [];
+	const skipped: Skip[] = where.walk.links.map((path) => ({
+		side,
 		path,
 		reason: "link",
 	}));
-	return [...out, ...skippedLinks];
-};
-
-/** The git-dir side at `found`, never entering a link. */
-const walkGitDir = (found: Found): (Source | Skip)[] => {
-	const stat = lstatSync(found.abs, { throwIfNoEntry: false });
-	if (stat === undefined) return [];
-	if (stat.isSymbolicLink())
-		return [{ side: "git-dir", path: found.path, reason: "link" }];
-	if (stat.isFile()) return [judged(found)];
-	if (!stat.isDirectory())
-		throw new Error(`preserve: ${found.path} is not a regular file`);
-	return readdirSync(found.abs)
-		.sort()
-		.flatMap((name) =>
-			walkGitDir({
-				side: "git-dir",
-				abs: join(found.abs, name),
-				path: `${found.path}/${name}`,
-			}),
-		);
+	for (const path of where.walk.files.filter(keep)) {
+		const kind = secretPathKind(path);
+		if (kind !== null) skipped.push({ side, path, reason: `secret: ${kind}` });
+		else {
+			const abs = join(where.root, ...path.split("/"));
+			found.push({ side, abs, path, size: lstatSync(abs).size });
+		}
+	}
+	return { found, skipped };
 };
 
 const order = (a: { side: Side; path: string }, b: typeof a): number =>
@@ -165,23 +158,39 @@ const order = (a: { side: Side; path: string }, b: typeof a): number =>
 			? -1
 			: 1;
 
-const isSkip = (entry: Source | Skip): entry is Skip => "reason" in entry;
-
-/** Both sides of `wt`, read and judged, sorted by side then path. */
-export const collectSources = (wt: Worktree): Collected => {
-	const all = [
-		...walkGitDir({
-			side: "git-dir",
-			abs: join(wt.gitDir, "odin"),
-			path: "odin",
-		}),
-		...worktreeSide(wt),
+/** Both sides of `wt`, named with their sizes, nothing read yet. */
+export const listSources = (wt: Worktree): Listed => {
+	const untracked = untrackedOdin(wt);
+	const sides = [
+		sideOf(
+			"git-dir",
+			{ root: wt.gitDir, walk: walked(wt.gitDir, "odin") },
+			() => true,
+		),
+		sideOf("worktree", { root: wt.top, walk: walked(wt.top, ".odin") }, (p) =>
+			untracked.has(p),
+		),
 	];
 	return {
-		files: all.filter((e): e is Source => !isSkip(e)).sort(order),
-		skipped: all.filter(isSkip).sort(order),
+		found: sides.flatMap((s) => s.found).sort(order),
+		skipped: sides.flatMap((s) => s.skipped).sort(order),
 	};
 };
+
+const isSkip = (entry: Source | Skip): entry is Skip => "reason" in entry;
+
+/** Each listed file read and judged once, sorted by side then path. */
+export const readSources = (listed: Listed): Collected => {
+	const judgedAll = listed.found.map(judged);
+	return {
+		files: judgedAll.filter((e): e is Source => !isSkip(e)).sort(order),
+		skipped: [...listed.skipped, ...judgedAll.filter(isSkip)].sort(order),
+	};
+};
+
+/** Both sides of `wt`, listed, read and judged. */
+export const collectSources = (wt: Worktree): Collected =>
+	readSources(listSources(wt));
 
 type Listing = {
 	readonly files: readonly Entry[];

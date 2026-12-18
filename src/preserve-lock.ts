@@ -1,0 +1,111 @@
+// preserve-lock.ts: one `odin preserve` run at a time per store (preserve-store.ts).
+// `<store>/lock/` is made with mkdir (atomic) and holds `owner.json` (`{ pid, host,
+// started_at }`). A lock whose pid is alive on this host, one owned on another host, or
+// one with no readable owner under 60 minutes old means another run is in progress:
+// broken, with that message, never a raw file error. Any other lock is stale: cleared,
+// with a diagnostic, and taken. The run releases it when it ends.
+//
+// Importable: takeLock.
+
+import {
+	lstatSync,
+	mkdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { hostname } from "node:os";
+import { LEFTOVER_MS, type Store } from "./preserve-store.ts";
+
+const messageOf = (error: unknown): string =>
+	error instanceof Error ? error.message : String(error);
+
+/** The pid and host a lock folder's owner.json names, or null when it cannot be
+    read (not written yet, or torn). */
+const ownerOf = (
+	dir: string,
+): { readonly pid: number; readonly host: unknown } | null => {
+	try {
+		const owner = JSON.parse(readFileSync(`${dir}/owner.json`, "utf-8")) as {
+			pid?: unknown;
+			host?: unknown;
+		} | null;
+		const pid = owner?.pid;
+		return Number.isInteger(pid) && (pid as number) > 0
+			? { pid: pid as number, host: owner?.host }
+			: null;
+	} catch {
+		return null;
+	}
+};
+
+/** Who holds a lock folder: its pid (or "unknown") and whether it still runs. An
+    owner on another host is taken as running; with no owner, the age decides. */
+const holderOf = (
+	dir: string,
+	now: Date,
+): { readonly pid: string; readonly live: boolean } => {
+	const owner = ownerOf(dir);
+	if (owner !== null)
+		return {
+			pid: String(owner.pid),
+			live: owner.host !== hostname() || pidAlive(owner.pid),
+		};
+	const made = lstatSync(dir, { throwIfNoEntry: false })?.mtimeMs ?? 0;
+	return { pid: "unknown", live: now.getTime() - made <= LEFTOVER_MS };
+};
+
+/** True when `pid` answers signal 0; EPERM (another user's process) is alive. */
+const pidAlive = (pid: number): boolean => {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		return (error as NodeJS.ErrnoException | null)?.code === "EPERM";
+	}
+};
+
+/** Makes the lock folder and its owner; false when it is already there. */
+const lockMade = (dir: string): boolean => {
+	try {
+		mkdirSync(dir);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException | null)?.code === "EEXIST")
+			return false;
+		throw new Error(
+			`preserve: cannot take the lock ${dir}: ${messageOf(error)}`,
+		);
+	}
+	const owner = { pid: process.pid, host: hostname(), started_at: new Date() };
+	writeFileSync(`${dir}/owner.json`, `${JSON.stringify(owner)}\n`);
+	return true;
+};
+
+/** Takes the store's lock, clearing a stale one once: its release and the
+    diagnostics; a live holder is thrown broken. */
+export const takeLock = (
+	store: Store,
+	now: Date,
+): {
+	readonly release: () => void;
+	readonly diagnostics: readonly string[];
+} => {
+	const dir = `${store.root}/lock`;
+	mkdirSync(store.root, { recursive: true });
+	const diagnostics: string[] = [];
+	for (let attempt = 0; attempt < 2; attempt++) {
+		if (lockMade(dir))
+			return {
+				release: () => rmSync(dir, { recursive: true, force: true }),
+				diagnostics,
+			};
+		const holder = holderOf(dir, now);
+		if (holder.live) break;
+		rmSync(dir, { recursive: true, force: true });
+		diagnostics.push(`preserve: cleared a stale lock of pid ${holder.pid}`);
+	}
+	const holder = holderOf(dir, now);
+	throw new Error(
+		`preserve: another preserve run is in progress (pid ${holder.pid}); run again when it ends`,
+	);
+};

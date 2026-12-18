@@ -19,6 +19,7 @@ import {
 	utimesSync,
 	writeFileSync,
 } from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
@@ -217,6 +218,26 @@ describe("B5: a damaged copy is never trusted", () => {
 	);
 });
 
+describe("B5b: every copy is read back after it is written", () => {
+	it(
+		"a copy damaged after it was written is broken and nothing is removed",
+		() => {
+			const { main, wt, store } = setup();
+			const result = runPreserve(["--worktree", wt, "--remove"], {
+				cwd: main,
+				now: Date.now,
+				afterCopies: () => truncateSync(`${store}/objects/${sha("red\n")}`, 1),
+			});
+			expect(result.status).toBe("broken");
+			expect(result.summary).toBe(
+				`preserve: the copy of ${RED_LOG} does not match its snapshot`,
+			);
+			expect(existsSync(wt)).toBe(true);
+		},
+		TIMEOUT,
+	);
+});
+
 describe("B6: --remove removes only after the copies verify and the sources match", () => {
 	it(
 		"from the main checkout, the worktree is removed and its evidence stays",
@@ -230,6 +251,28 @@ describe("B6: --remove removes only after the copies verify and the sources matc
 			expect(readFileSync(`${store}/objects/${sha("red\n")}`, "utf-8")).toBe(
 				"red\n",
 			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a link that appears under .odin after the snapshot is broken and nothing is removed",
+		() => {
+			const { dir, main, wt } = setup();
+			const outside = `${dir}/late-target`;
+			put(outside, "keep.txt", "keep\n");
+			const result = runPreserve(["--worktree", wt, "--remove"], {
+				cwd: main,
+				now: Date.now,
+				beforeRecheck: () =>
+					symlinkSync(outside, join(wt, ".odin", "late"), "junction"),
+			});
+			expect(result.status).toBe("broken");
+			expect(result.summary).toBe(
+				"preserve: .odin/late changed after it was preserved; run again",
+			);
+			expect(existsSync(wt)).toBe(true);
+			expect(readFileSync(`${outside}/keep.txt`, "utf-8")).toBe("keep\n");
 		},
 		TIMEOUT,
 	);
@@ -281,16 +324,127 @@ describe("B7: links are never followed", () => {
 	);
 
 	it(
-		"--remove refuses while a link is there, and the link's target survives",
+		"--remove removes the junction itself first: the target survives and the worktree goes",
 		() => {
 			const { main, wt, outside } = withJunction();
-			const { exitCode, env } = preserve(main, ["--worktree", wt, "--remove"]);
-			expect(exitCode).toBe(2);
-			expect(env.summary).toBe(
-				"preserve: .odin/artifacts/j is a link; git worktree remove can delete what a junction points to, so remove the link first",
-			);
-			expect(existsSync(wt)).toBe(true);
+			const { env } = preserve(main, ["--worktree", wt, "--remove"]);
+			expect(env.verdict).toBe("acceptable");
+			expect(env.data.removed).toBe(true);
+			expect(env.data.links_removed).toEqual([".odin/artifacts/j"]);
+			expect(existsSync(wt)).toBe(false);
 			expect(readFileSync(`${outside}/deep/x.txt`, "utf-8")).toBe("keep me\n");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a junction in node_modules pointing outside: the outside files survive",
+		() => {
+			const { dir, main, wt } = setup();
+			const outside = `${dir}/store-pkg`;
+			put(outside, "lib/index.js", "module.exports = 1;\n");
+			mkdirSync(`${wt}/node_modules`);
+			put(wt, ".gitignore", ".odin/*\n!.odin/config.json\nnode_modules/\n");
+			git(wt, "commit", "-q", "-am", "ignore node_modules");
+			symlinkSync(outside, `${wt}/node_modules/pkg`, "junction");
+			const { env } = preserve(main, ["--worktree", wt, "--remove"]);
+			expect(env.verdict).toBe("acceptable");
+			expect(env.data.links_removed).toEqual(["node_modules/pkg"]);
+			expect(existsSync(wt)).toBe(false);
+			expect(readFileSync(`${outside}/lib/index.js`, "utf-8")).toBe(
+				"module.exports = 1;\n",
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a junction under .odin whose target holds only empty folders: git lists nothing, the walk finds it, the folders survive",
+		() => {
+			const { dir, main, wt, store } = setup();
+			const outside = `${dir}/empty-target`;
+			mkdirSync(`${outside}/a/b`, { recursive: true });
+			symlinkSync(outside, join(wt, ".odin", "artifacts", "e"), "junction");
+			const { env } = preserve(main, ["--worktree", wt, "--remove"]);
+			expect(env.verdict).toBe("acceptable");
+			const snap = snapshotOf(store, snapshots(store)[0]);
+			expect(snap.skipped).toEqual([
+				{ side: "worktree", path: ".odin/artifacts/e", reason: "link" },
+			]);
+			expect(existsSync(wt)).toBe(false);
+			expect(existsSync(`${outside}/a/b`)).toBe(true);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a junction on the git-dir side is skipped, removed itself, and its target survives",
+		() => {
+			const { dir, main, wt, gitDir, store } = setup();
+			const outside = `${dir}/gd-target`;
+			put(outside, "keep.txt", "keep\n");
+			symlinkSync(outside, `${gitDir}/odin/j`, "junction");
+			const { env } = preserve(main, ["--worktree", wt, "--remove"]);
+			expect(env.verdict).toBe("acceptable");
+			const snap = snapshotOf(store, snapshots(store)[0]);
+			expect(snap.skipped).toEqual([
+				{ side: "git-dir", path: "odin/j", reason: "link" },
+			]);
+			expect(env.data.links_removed).toEqual(["<git-dir>/odin/j"]);
+			expect(existsSync(wt)).toBe(false);
+			expect(readFileSync(`${outside}/keep.txt`, "utf-8")).toBe("keep\n");
+		},
+		TIMEOUT,
+	);
+
+	it.skipIf(process.platform === "win32")(
+		"a POSIX symlink to an outside file is removed itself and the file survives",
+		() => {
+			const { dir, main, wt } = setup();
+			const outside = put(dir, "outside-file.txt", "keep\n");
+			put(wt, ".gitignore", ".odin/*\n!.odin/config.json\nlinked.txt\n");
+			git(wt, "commit", "-q", "-am", "ignore linked");
+			symlinkSync(outside, `${wt}/linked.txt`);
+			const { env } = preserve(main, ["--worktree", wt, "--remove"]);
+			expect(env.verdict).toBe("acceptable");
+			expect(env.data.links_removed).toEqual(["linked.txt"]);
+			expect(readFileSync(outside, "utf-8")).toBe("keep\n");
+		},
+		TIMEOUT,
+	);
+
+	it.skipIf(process.platform === "win32")(
+		"a tracked symlink is left to git: the worktree is removed and its target survives",
+		() => {
+			const { dir, main, wt } = setup();
+			const outside = put(dir, "tracked-target.txt", "keep\n");
+			symlinkSync(outside, `${wt}/tracked-link`);
+			git(wt, "add", "tracked-link");
+			git(wt, "commit", "-q", "-m", "tracked link");
+			const { env } = preserve(main, ["--worktree", wt, "--remove"]);
+			expect(env.verdict).toBe("acceptable");
+			expect(env.data.links_removed).toEqual([]);
+			expect(existsSync(wt)).toBe(false);
+			expect(readFileSync(outside, "utf-8")).toBe("keep\n");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"the removal walk over 5,000 entries stays fast",
+		() => {
+			const { main, wt } = setup();
+			put(wt, ".gitignore", ".odin/*\n!.odin/config.json\nnode_modules/\n");
+			git(wt, "commit", "-q", "-am", "ignore node_modules");
+			for (let d = 0; d < 50; d++)
+				for (let f = 0; f < 99; f++)
+					put(wt, `node_modules/.pnpm/p${d}/f${f}.js`, "x");
+			const started = performance.now();
+			const { env } = preserve(main, ["--worktree", wt, "--remove"]);
+			const ms = performance.now() - started;
+			expect(env.verdict).toBe("acceptable");
+			expect(existsSync(wt)).toBe(false);
+			expect(ms).toBeLessThan(scaled(20_000));
 		},
 		TIMEOUT,
 	);
@@ -376,6 +530,7 @@ describe("B9: the scan reads what a person would see", () => {
 		["ANSI codes", `\x1b[31m${half}\x1b[0m${rest}\n`],
 		["a JSON \\u escape", `{"n":"ghp_\\u0041${"A".repeat(35)}"}\n`],
 		["a JSON \\n inside a string", `{"n":"x\\n${TOKEN}"}\n`],
+		["an escaped ANSI code", `{"n":"\\u001b[32m${TOKEN}"}\n`],
 		["UTF-16LE with a BOM", Buffer.from(`\ufeffok ${TOKEN}\n`, "utf16le")],
 		["UTF-16LE without a BOM", Buffer.from(`ok ${TOKEN}\n`, "utf16le")],
 	])(
@@ -419,8 +574,16 @@ describe("B10: each refusal from git is broken and the snapshot is kept", () => 
 	};
 
 	it(
-		"an untracked file that is not ignored",
-		() => refused(setup(), ({ wt }) => put(wt, "notes.txt", "n\n")),
+		"an untracked file that is not ignored, and no link is removed first",
+		() => {
+			const fx = setup();
+			const outside = `${fx.dir}/kept-target`;
+			mkdirSync(outside);
+			const link = join(fx.wt, ".odin", "artifacts", "j");
+			symlinkSync(outside, link, "junction");
+			refused(fx, ({ wt }) => put(wt, "notes.txt", "n\n"));
+			expect(existsSync(link)).toBe(true);
+		},
 		TIMEOUT,
 	);
 
@@ -477,6 +640,35 @@ describe("B11: a size budget, never truncation", () => {
 				"preserve: 1.5 MiB is over the 1 MiB budget; pass --max-mb to raise it",
 			);
 			expect(existsSync(store)).toBe(false);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a secret file by name counts toward nothing",
+		() => {
+			const { wt } = setup();
+			put(wt, ".odin/artifacts/.env", "x".repeat(1572864));
+			const { env } = preserve(wt, ["--max-mb", "1"]);
+			expect(env.verdict).toBe("acceptable");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a file over the one-file limit gets the budget message, never a read error",
+		() => {
+			const { main, wt } = setup();
+			put(wt, ".odin/artifacts/huge.log", "y".repeat(40));
+			const result = runPreserve(["--worktree", wt], {
+				cwd: main,
+				now: Date.now,
+				maxFileBytes: 32,
+			});
+			expect(result.status).toBe("broken");
+			expect(result.summary).toBe(
+				"preserve: .odin/artifacts/huge.log is 0.0 MiB, over the one-file limit of 0.0 MiB; it cannot be copied",
+			);
 		},
 		TIMEOUT,
 	);
@@ -602,6 +794,61 @@ describe("B14: odin clean never sweeps the preserved store", () => {
 			);
 			expect(named.filter((p) => p.includes("preserved"))).toEqual([]);
 			expect(snapshots(store)).toHaveLength(1);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("B15: one run at a time", () => {
+	it(
+		"a live run's lock gives a clear message and writes nothing",
+		() => {
+			const { wt, store } = setup();
+			put(
+				store,
+				"lock/owner.json",
+				JSON.stringify({ pid: process.pid, host: hostname() }),
+			);
+			const { exitCode, env } = preserve(wt);
+			expect(exitCode).toBe(2);
+			expect(env.summary).toBe(
+				`preserve: another preserve run is in progress (pid ${process.pid}); run again when it ends`,
+			);
+			expect(snapshots(store)).toEqual([]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a dead run's lock is cleared and the run goes on",
+		() => {
+			const { wt, store } = setup();
+			const dead = 2 ** 31 - 2;
+			put(
+				store,
+				"lock/owner.json",
+				JSON.stringify({ pid: dead, host: hostname() }),
+			);
+			const { env } = preserve(wt);
+			expect(env.verdict).toBe("acceptable");
+			expect(env.diagnostics).toContain(
+				`preserve: cleared a stale lock of pid ${dead}`,
+			);
+			expect(existsSync(`${store}/lock`)).toBe(false);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("B16: the output says what the secret scan does not recognise", () => {
+	it(
+		"the data names wrapped, URL-encoded, base64 and renamed-env secrets",
+		() => {
+			const { wt } = setup();
+			const { data } = preserve(wt).env;
+			expect(data.not_recognised).toBe(
+				"tokens wrapped across lines, URL-encoded, base64 or HTML-entity tokens, and secrets in files renamed from .env",
+			);
 		},
 		TIMEOUT,
 	);

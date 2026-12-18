@@ -1,14 +1,19 @@
 // preserve-text.ts: what `odin preserve` (preserve.ts) will not copy by its content. A
 // file is read the way a person would see it: UTF-8, or UTF-16 told by its byte-order
 // mark or by NUL bytes on one side of each pair; ANSI colour codes are taken out; JSON
-// string escapes (`\n`, `\u0041`) are decoded, up to three layers deep. Each line of
-// each view is checked against the token rules of secret-rules.mjs (tokenRuleIds: not
-// personal-path or private-term, which nearly every log hits).
+// string escapes (`\n`, `\u0041`) are decoded, up to three layers deep, and ANSI codes
+// are taken out of each decoded layer too. Each line of each view is checked against
+// the token rules of secret-rules.mjs (tokenRuleIds: not personal-path or private-term,
+// which nearly every log hits).
 //
 // A file that is none of those encodings, or that decodes to text holding NUL, is
 // binary or undecodable: it is never copied blind (contentSkip says why).
 //
-// Importable: contentSkip.
+// Not recognised (NOT_RECOGNISED, said in every preserve result): a token wrapped
+// across lines, a URL-encoded, base64 or HTML-entity token, and a secret without a
+// token shape in a file renamed from an env file.
+//
+// Importable: contentSkip, NOT_RECOGNISED.
 
 import { tokenRuleIds } from "../skills/_shared/secret-rules.mjs";
 
@@ -75,17 +80,23 @@ const unescapeJson = (text: string): string =>
 			: (SIMPLE_ESCAPES[code] ?? code),
 	);
 
-/** The text with ANSI codes out, then each JSON-unescaped layer that changes it. */
+/** The text with ANSI codes out, then each JSON-unescaped layer that changes it, with
+    ANSI codes taken out again (an escaped `\u001b[32m` shows up only once decoded). */
 const viewsOf = (text: string): string[] => {
 	const views = [text.replace(ANSI, "")];
+	let last = text;
 	for (let layer = 0; layer < JSON_LAYERS; layer++) {
-		const last = views[views.length - 1] as string;
 		const next = unescapeJson(last);
 		if (next === last) break;
-		views.push(next);
+		views.push(next.replace(ANSI, ""));
+		last = next;
 	}
 	return views;
 };
+
+/** What the scan does not recognise, said in every `odin preserve` result. */
+export const NOT_RECOGNISED =
+	"tokens wrapped across lines, URL-encoded, base64 or HTML-entity tokens, and secrets in files renamed from .env";
 
 /** The first token rule any line of any view of `text` hits, or null. */
 const tokenRuleOf = (text: string): string | null => {

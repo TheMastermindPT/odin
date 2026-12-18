@@ -54,7 +54,7 @@ export type Snapshot = {
 };
 
 const LEFTOVER = /\.tmp-\d+-[0-9a-f]+$/;
-const LEFTOVER_MS = 60 * 60_000;
+export const LEFTOVER_MS = 60 * 60_000;
 
 const messageOf = (error: unknown): string =>
 	error instanceof Error ? error.message : String(error);
@@ -82,6 +82,7 @@ export const openStore = ({ common, wtId }: StoreKey): Store => {
 		...parts.map((_, at) => join(common, ...parts.slice(0, at + 1))),
 		store.objects,
 		store.snapshots,
+		`${root}/lock`,
 	];
 	for (const path of guarded) {
 		const problem = linkProblem(path);
