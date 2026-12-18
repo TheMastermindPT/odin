@@ -27,6 +27,7 @@ import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import { runClean } from "../src/clean.ts";
 import { runCli } from "../src/cli.ts";
 import { runPreserve } from "../src/preserve.ts";
+import { takeLock } from "../src/preserve-lock.ts";
 import {
 	commonDirOf,
 	git,
@@ -896,6 +897,70 @@ describe("B15: one run at a time", () => {
 		},
 		TIMEOUT,
 	);
+
+	// A lock with no owner is judged by its age, which reads the clock: the second run
+	// comes in at that very moment, after the first one read the lock and before it acts.
+	it.each([1, 2])(
+		"two runs that find the same stale lock: one holder (the second comes at look %i)",
+		(at) => {
+			const root = temp();
+			const lock = `${root}/lock`;
+			mkdirSync(lock);
+			utimesSync(lock, 0, 0);
+			const held = [];
+			const take = (now) => {
+				try {
+					held.push(takeLock({ root }, now));
+				} catch (error) {
+					expect(error.message).toMatch(/another preserve run is /);
+				}
+			};
+			let looks = 0;
+			const clock = new Date();
+			clock.getTime = () => {
+				looks += 1;
+				if (looks === at) take(new Date());
+				return Date.now();
+			};
+			take(clock);
+			expect(looks).toBeGreaterThan(0);
+			expect(held).toHaveLength(1);
+			expect(existsSync(`${lock}/owner.json`)).toBe(true);
+			held[0].release();
+			expect(readdirSync(root)).toEqual([]);
+		},
+		TIMEOUT,
+	);
+
+	it("a lock that is gone at the second look is not deleted: another run may be making its own", () => {
+		const root = temp();
+		mkdirSync(`${root}/lock`);
+		utimesSync(`${root}/lock`, 0, 0);
+		const held = [];
+		let looks = 0;
+		const clock = new Date();
+		clock.getTime = () => {
+			looks += 1;
+			if (looks === 1) rmSync(`${root}/lock`, { recursive: true });
+			if (looks === 2) held.push(takeLock({ root }, new Date()));
+			return Date.now();
+		};
+		expect(() => held.push(takeLock({ root }, clock))).toThrow(
+			/another preserve run is in progress/,
+		);
+		expect(held).toHaveLength(1);
+	});
+
+	it("a run that died while it cleared a lock refuses the next, and names the folder", () => {
+		const root = temp();
+		mkdirSync(`${root}/lock`);
+		utimesSync(`${root}/lock`, 0, 0);
+		mkdirSync(`${root}/lock.clearing`);
+		expect(() => takeLock({ root }, new Date())).toThrow(
+			/another preserve run is clearing a stale lock.*lock\.clearing/,
+		);
+		expect(existsSync(`${root}/lock`)).toBe(true);
+	});
 });
 
 describe("B16: the output says what the secret scan does not recognise", () => {

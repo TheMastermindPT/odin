@@ -25,15 +25,20 @@ const state = JSON.parse(readFileSync(file, "utf-8"));
 const args = process.argv.slice(2);
 appendFileSync(join(here, "calls.jsonl"), JSON.stringify({ args, cwd: process.cwd() }) + "\\n");
 const fail = (text) => { process.stderr.write(text + "\\n"); process.exit(1); };
-if (args.join(" ") === "agents --json --all")
+if (args.join(" ") === "agents --json --all") {
+	const [count, fields] = state.later ?? [];
+	if (count === 1) state.sessions.push({ ...state.sessions.pop(), ...fields });
+	if (count > 0) writeFileSync(file, JSON.stringify({ ...state, later: [count - 1, fields] }));
 	process.stdout.write(state.raw ?? JSON.stringify(state.sessions));
-else if (args[0] === "--bg" && args[1] === "--name" && args.length === 4) {
+} else if (args[0] === "--bg" && args[1] === "--name" && args.length === 4) {
 	if (state.refuse) fail(state.refuse);
 	const n = state.sessions.length + 1;
 	const id = "aaaa000" + n;
 	state.sessions.push({ id, sessionId: "session-" + n, name: args[2], cwd: process.cwd(),
 		kind: "background", startedAt: Date.now(), pid: 1, state: "working", status: "busy" });
 	writeFileSync(file, JSON.stringify(state));
+	if (state.hang) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, state.hang);
+	if (state.failAfter) fail(state.failAfter);
 	process.stdout.write("Starting background service…\\n" +
 		(state.said ?? "backgrounded · " + id + " · " + args[2]) + "\\n  claude attach " + id + "\\n");
 } else fail("fake claude: unexpected call " + JSON.stringify(args));
@@ -74,7 +79,11 @@ export const fakeClaude = (dir) => {
 		},
 		/** Forgets every session. */
 		drop: () => change({ sessions: [] }),
-		/** Lays `fields` over how it answers: `refuse`, `raw`, `said`. */
+		/** Lays `fields` over how it answers: `refuse` (no session, exit 1), `failAfter`
+		    (a session, and exit 1 all the same), `hang` (a session, then this many ms
+		    before it answers), `raw`, `said`,
+		    `later` (`[n, fields]`: lays `fields` over the newest session at the nth list
+		    call). */
 		answer: change,
 	};
 };
@@ -83,6 +92,12 @@ export const DONE = { state: "done", status: "idle", waitingFor: undefined };
 export const WORKING = {
 	state: "working",
 	status: "busy",
+	waitingFor: undefined,
+};
+/** At work, as the list says, with no process behind it. */
+export const NO_PROCESS = {
+	state: "working",
+	status: undefined,
 	waitingFor: undefined,
 };
 export const BLOCKED = {

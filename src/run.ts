@@ -9,8 +9,9 @@
 // a step by what a session says: only `odin next` reads the records again. The same answer
 // twice means the step recorded nothing, so it stops (`nothing changed`).
 //
-// One run per worktree (the lock). What it started is in run-log.ts, so after a kill the
-// next run takes up the session that still works. Ctrl+C ends only the run: its session is
+// One run per worktree (the lock), and one session: what it started is in run-log.ts, and
+// before every start it looks at the newest one. If that still works, or works again
+// because the developer opened it, it is watched, and no second one starts. Ctrl+C ends only the run: its session is
 // Claude Code's, and goes on; how to open or stop it is printed when it starts.
 //
 // A session starts only in a linked worktree: Claude Code moves a background session of a
@@ -36,9 +37,9 @@ import {
 import { nextCommand } from "./next.ts";
 import { takeLock } from "./preserve-lock.ts";
 import { Host, NotStarted } from "./run-host.ts";
-import { type Pending, RunLog } from "./run-log.ts";
+import { type Newest, type Pending, RunLog } from "./run-log.ts";
 import { type Plan, planOf, Stopped, type Work } from "./run-step.ts";
-import { POLL_MS, Watch } from "./run-watch.ts";
+import { isAtWork, POLL_MS, Watch } from "./run-watch.ts";
 import { type Repo, readRepo } from "./status-git.ts";
 
 const USAGE = "odin run [--feature <slug>] [--max-steps <n>] [--dry-run]";
@@ -51,6 +52,8 @@ export type RunAt = {
 	/** Prints one line as it happens. */
 	readonly say: (line: string) => void;
 	readonly sleep: (ms: number) => void;
+	/** How long `claude --bg` may take, when not the default (run-host.ts). */
+	readonly startMs?: number | undefined;
 };
 
 type Call = {
@@ -112,7 +115,8 @@ class Run {
 		this.#at = at;
 		this.#call = call;
 		this.#repo = readRepo(at.cwd);
-		this.#host = new Host({ cwd: this.#repo.root, env: at.env });
+		const { env, sleep, startMs } = at;
+		this.#host = new Host({ cwd: this.#repo.root, env, sleep, startMs });
 		this.#log = new RunLog(this.#repo);
 	}
 
@@ -168,6 +172,7 @@ class Run {
 		const { label, stage, key, next } = plan;
 		const name = `odin ${label} ${stage}`;
 		const step = { since: Date.now(), name, label, stage, next, key };
+		this.#say(label, stage, "starting a session");
 		this.#log.add({ event: "starting", ...step });
 		const id = this.#started(name, next);
 		const started = { ...step, id };
@@ -180,7 +185,7 @@ class Run {
 		this.#watch(started);
 	}
 
-	/** The id of a new session; a start that `claude` refused is noted as such. */
+	/** The id of a new session; only a start that surely made none is noted as such. */
 	#started(name: string, prompt: string): string {
 		try {
 			return this.#host.start({ name, prompt, log: this.#log.startLog });
@@ -193,6 +198,7 @@ class Run {
 
 	#runCommand(plan: Plan & { readonly kind: "command" }): void {
 		const { label, name, command, args, key, next } = plan;
+		this.#say(label, name, "running");
 		let result: CommandResult;
 		try {
 			result = command.run(args, { cwd: this.#repo.root });
@@ -218,26 +224,53 @@ class Run {
 		else this.#runCommand(plan);
 	}
 
-	/** Takes up the session a killed run left. When it is not listed, the records decide;
-	    if they did not move either, this run stops, and only a further one starts the
-	    step again, once the developer was told to look. */
-	#resume(): void {
-		const pending = this.#log.pending();
-		if (pending === null) return;
-		const { name, since, label, stage, key } = pending;
-		const id = pending.id ?? this.#host.named({ name, since });
-		if (id === null || this.#host.read(id) === null) {
-			const missing = `session ${id ?? `"${name}"`} is not listed`;
-			this.#log.add({ event: "ended", id: id ?? name, outcome: "gone" });
-			this.#say(label, stage, `${missing}; going by the records`);
-			this.#last = {
-				key,
-				look: `${missing}. Check with claude agents that none works on it, then run odin run again to start the step anew`,
-			};
-			return;
+	/** The newest session of this worktree, its id null when it is not listed. One no run
+	    saw end is at work as long as it is listed. */
+	#look(): {
+		readonly step: Newest;
+		readonly id: string | null;
+		readonly isAtWork: boolean;
+	} | null {
+		const step = this.#log.newest();
+		if (step === null) return null;
+		const id = step.id ?? this.#host.named(step);
+		const session = id === null ? null : this.#host.read(id);
+		if (session === null) return { step, id: null, isAtWork: false };
+		const isOpen = step.ended === null;
+		return {
+			step,
+			id,
+			isAtWork: isOpen || isAtWork(session, this.#repo.commonDir),
+		};
+	}
+
+	/** Watches the newest session when it is at work; true when it did. */
+	#takeUp(): boolean {
+		const found = this.#look();
+		if (found === null) return false;
+		const { ended, ...step } = found.step;
+		const { id } = found;
+		if (found.isAtWork && id !== null) {
+			this.#say(step.label, step.stage, `watching again (claude attach ${id})`);
+			this.#log.add({ event: "started", ...step, id });
+			this.#watch({ ...step, id });
+			return true;
 		}
-		this.#say(label, stage, `watching again (claude attach ${id})`);
-		this.#watch({ ...pending, id });
+		if (ended === null) this.#noteGone(step);
+		return false;
+	}
+
+	/** Notes a session that no run saw end and that is not listed: the records decide; if
+	    they did not move either, this run stops, and only a further one starts the step
+	    again, once the developer was told to look. */
+	#noteGone({ id, name, label, stage, key }: Pending): void {
+		const missing = `session ${id ?? `"${name}"`} is not listed`;
+		this.#log.add({ event: "ended", id: id ?? name, outcome: "gone" });
+		this.#say(label, stage, `${missing}; going by the records`);
+		this.#last = {
+			key,
+			look: `${missing}. Check with claude agents that none works on it, then run odin run again to start the step anew`,
+		};
 	}
 
 	/** The stop before `plan`, or null when the run goes on with it. */
@@ -262,13 +295,13 @@ class Run {
 
 	/** What a run would do first. */
 	dry(): CommandResult {
-		const pending = this.#log.pending();
+		const found = this.#look();
 		const plan = this.#plan();
-		if (pending !== null)
+		if (found?.isAtWork)
 			return this.#stop(
 				"dry-run",
 				plan,
-				`would look for session ${pending.id ?? pending.name} of ${pending.label} ${pending.stage} again`,
+				`would watch session ${found.id} of ${found.step.label} ${found.step.stage} again`,
 			);
 		const stop = this.#stopBefore(plan);
 		if (stop !== null) return stop;
@@ -277,13 +310,14 @@ class Run {
 		return this.#stop("dry-run", plan, `${how} ${plan.next}`);
 	}
 
-	/** Takes up what a killed run left, then goes from step to step. */
+	/** Goes from step to step, once the newest session is not at work. */
 	#walk(): CommandResult {
-		this.#resume();
+		this.#takeUp();
 		for (;;) {
 			const plan = this.#plan();
 			const stop = this.#stopBefore(plan);
 			if (stop !== null) return stop;
+			if (plan.kind === "agent" && this.#takeUp()) continue;
 			if (plan.kind !== "person") this.#do(plan);
 		}
 	}

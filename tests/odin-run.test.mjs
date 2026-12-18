@@ -10,6 +10,7 @@ import {
 	existsSync,
 	mkdirSync,
 	readFileSync,
+	rmSync,
 	writeFileSync,
 } from "node:fs";
 import { hostname } from "node:os";
@@ -20,7 +21,13 @@ import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import { toEnvelope } from "../src/contract.ts";
 import { validate } from "../src/json-schema-check.ts";
 import { runCommand, runFeature } from "../src/run.ts";
-import { BLOCKED, DONE, fakeClaude, WORKING } from "./helpers/fake-claude.mjs";
+import {
+	BLOCKED,
+	DONE,
+	fakeClaude,
+	NO_PROCESS,
+	WORKING,
+} from "./helpers/fake-claude.mjs";
 import {
 	approved,
 	commit,
@@ -71,12 +78,13 @@ const build = (w) => {
 };
 
 /** `odin run ...args` in the world's worktree: exit code, envelope and printed lines. */
-const run = (w, { args = [], during = [], dir = w.dir } = {}) => {
+const run = (w, { args = [], during = [], dir = w.dir, startMs } = {}) => {
 	const said = [];
 	const left = [...during];
 	const result = runFeature(args, {
 		cwd: dir,
 		env: w.claude.env,
+		startMs,
 		say: (line) => said.push(line),
 		sleep: () => {
 			const act = left.shift();
@@ -139,13 +147,17 @@ describe("a whole slice", () => {
 				},
 			]);
 			expect(said).toEqual([
+				"alpha s1: implement    starting a session",
 				"alpha s1: implement    started (claude attach aaaa0001)",
 				expect.stringMatching(
 					/^Ctrl\+C ends only odin run; .*claude stop aaaa0001/,
 				),
 				expect.stringMatching(/^alpha s1: implement {4}finished, \d+ s$/),
+				"alpha s1: preflight    running",
 				"alpha s1: preflight    ok",
+				"alpha s1: reprove-red  running",
 				"alpha s1: reprove-red  ok",
+				"alpha s1: reprove-red  running",
 				"alpha s1: reprove-red  ok",
 			]);
 			expect(text).toMatch(
@@ -387,12 +399,6 @@ describe("R6 what is not a known good answer is never finished", () => {
 			(c) => c.set({ ...DONE, sessionId: undefined }),
 			/no sessionId/,
 		],
-		[
-			"text that is no JSON",
-			(c) => c.answer({ raw: "Sessions: 1" }),
-			/printed no JSON/,
-		],
-		["JSON that is no list", (c) => c.answer({ raw: "{}" }), /printed no list/],
 	];
 
 	it.each(odd)(
@@ -406,6 +412,49 @@ describe("R6 what is not a known good answer is never finished", () => {
 			expect(envelope.summary).toMatch(message);
 			expect(said.join("\n")).not.toContain("finished");
 			expect(started(w)).toHaveLength(1);
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		["text that is no JSON", "Sessions: 1", /printed no JSON/],
+		["JSON that is no list", "{}", /printed no list/],
+	])(
+		"%s: asked again a few times, then a stop that says the session goes on",
+		(_, raw, message) => {
+			const w = toBuild();
+			const pause = () => {};
+			const { exitCode, envelope, left } = run(w, {
+				during: [() => w.claude.answer({ raw }), pause, pause, pause],
+			});
+			expect(exitCode).toBe(2);
+			expect(left).toEqual([]);
+			expect(envelope.summary).toMatch(message);
+			expect(envelope.summary).toMatch(/run odin run again/);
+			expect(envelope.summary).toMatch(/a session that works goes on/);
+			w.claude.answer({ raw: undefined });
+			expect(run(w, { during: [() => w.claude.set(DONE)] }).said[0]).toContain(
+				"watching again (claude attach aaaa0001)",
+			);
+			expect(started(w)).toHaveLength(1);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"one bad answer of the list does not end the run",
+		() => {
+			const w = toBuild();
+			const { said } = run(w, {
+				during: [
+					() => w.claude.answer({ raw: "busy, try later" }),
+					() => {
+						w.claude.answer({ raw: undefined });
+						w.claude.set(DONE);
+					},
+				],
+			});
+			expect(said.at(-1)).toMatch(/finished/);
 		},
 		TIMEOUT,
 	);
@@ -467,6 +516,204 @@ describe("R7 one run per worktree", () => {
 			expect(exitCode).toBe(1);
 			expect(envelope.diagnostics.join("\n")).toMatch(/cleared a stale lock/);
 			expect(existsSync(lock)).toBe(false);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("a session that takes long is not waited on in silence", () => {
+	const MIN = 12;
+	const quiet = (count) => Array.from({ length: count }, () => () => {});
+
+	it(
+		"at work with no process: one line to look, after a few minutes",
+		() => {
+			const w = toBuild();
+			const { said } = run(w, {
+				during: [
+					() => w.claude.set(NO_PROCESS),
+					...quiet(3 * MIN - 1),
+					() => {},
+					...quiet(MIN),
+					() => w.claude.set(DONE),
+				],
+			});
+			expect(said.filter((line) => line.includes("nothing runs"))).toEqual([
+				"alpha s1: implement    nothing runs for 3 min, though it reads as working   -> claude attach aaaa0001",
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"busy: a line every ten minutes",
+		() => {
+			const w = toBuild();
+			const { said } = run(w, {
+				during: [...quiet(21 * MIN), () => w.claude.set(DONE)],
+			});
+			expect(said.filter((line) => line.includes("still"))).toEqual([
+				"alpha s1: implement    still working, 10 min",
+				"alpha s1: implement    still working, 20 min",
+			]);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("a session that works again is never joined by a second one", () => {
+	/** A run that ended, its session started and with nothing recorded. */
+	const ended = (how = DONE) => {
+		const w = toBuild();
+		run(w, { during: [() => w.claude.set(how)] });
+		expect(logOf(w).at(-1).event).toBe("ended");
+		return w;
+	};
+	const FAILED = { state: "failed", status: undefined };
+	const STOPPED = { state: "stopped", status: undefined };
+
+	it.each([
+		["done, then working", DONE, WORKING],
+		["done, then working with no process", DONE, NO_PROCESS],
+		["done, then blocked", DONE, BLOCKED],
+		["done, with its process busy", DONE, { ...DONE, status: "busy" }],
+		["failed, then working", FAILED, WORKING],
+		["failed, with its process busy", FAILED, { ...FAILED, status: "busy" }],
+		["stopped, then waiting", STOPPED, { ...STOPPED, status: "waiting" }],
+	])(
+		"%s: the next run watches it",
+		(_, how, again) => {
+			const w = ended(how);
+			w.claude.set(again);
+			expect(run(w, { args: ["--dry-run"] }).text).toMatch(
+				/^DRY RUN: would watch session aaaa0001 /,
+			);
+			const { said, envelope } = run(w, {
+				during: [() => w.claude.set(DONE)],
+			});
+			expect(said[0]).toContain("watching again (claude attach aaaa0001)");
+			expect(envelope.data.stopped).toBe("nothing-changed");
+			expect(started(w)).toHaveLength(1);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"done with a question still open: the next run watches it",
+		() => {
+			const w = ended();
+			const other = `${w.dir}/../elsewhere`;
+			mkdirSync(other);
+			const marker = ask(w, { worktree: other });
+			const { said } = run(w, { during: [() => rmSync(marker)] });
+			expect(said[0]).toContain("watching again (claude attach aaaa0001)");
+			expect(started(w)).toHaveLength(1);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"killed while it watched it again: the next run still knows it was at work",
+		() => {
+			const w = ended();
+			w.claude.set(WORKING);
+			expect(() => run(w)).toThrow("still waiting");
+			w.claude.set(DONE);
+			expect(run(w).envelope.data.stopped).toBe("nothing-changed");
+			expect(started(w)).toHaveLength(1);
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		["done and idle", (c) => c.set(DONE)],
+		["failed", (c) => c.set(FAILED)],
+		["stopped", (c) => c.set(STOPPED)],
+		["gone", (c) => c.drop()],
+	])(
+		"%s: the next run starts a new one",
+		(_, change) => {
+			const w = ended();
+			change(w.claude);
+			expect(() => run(w)).toThrow("still waiting");
+			expect(started(w)).toHaveLength(2);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a refused start does not hide the session before it",
+		() => {
+			const w = ended();
+			w.claude.answer({ refuse: "Error: Workspace not trusted." });
+			expect(run(w).exitCode).toBe(2);
+			w.claude.answer({ refuse: undefined });
+			w.claude.set(WORKING);
+			expect(() => run(w)).toThrow("still waiting");
+			expect(w.claude.sessions()).toHaveLength(1);
+			expect(started(w)).toHaveLength(2);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"opened again while a later step ran: it is watched before the next session starts",
+		() => {
+			const w = toBuild();
+			const { left } = run(w, {
+				args: ["--max-steps", "3"],
+				during: [
+					() => {
+						commit(w.dir, "src/a.mjs", "export const a = 1;\n", "s1");
+						w.claude.set(DONE);
+						// The first list call after this one finishes the step; the next one
+						// is the look before another start.
+						w.claude.answer({ later: [2, WORKING] });
+					},
+					() => w.claude.set(DONE),
+				],
+			});
+			expect(left).toEqual([]);
+			expect(started(w)).toHaveLength(1);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("a start that did not say how it went", () => {
+	const lastEvent = (w) => logOf(w).at(-1).event;
+
+	it(
+		"exit 1 although the session was made: the next run finds it by its name",
+		() => {
+			const w = toBuild();
+			w.claude.answer({ failAfter: "lost the connection" });
+			const { exitCode, envelope } = run(w);
+			expect(exitCode).toBe(2);
+			expect(envelope.summary).toMatch(
+				/lost the connection.*may be at work all the same/,
+			);
+			expect(lastEvent(w)).toBe("starting");
+			const { said } = run(w, { during: [() => w.claude.set(DONE)] });
+			expect(said[0]).toContain("watching again (claude attach aaaa0001)");
+			expect(started(w)).toHaveLength(1);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"no answer in time is unknown, never not started",
+		() => {
+			const w = toBuild();
+			w.claude.answer({ hang: 120_000 });
+			const { exitCode, envelope, said } = run(w, { startMs: scaled(8_000) });
+			expect(exitCode).toBe(2);
+			expect(said).toEqual(["alpha s1: implement    starting a session"]);
+			expect(envelope.summary).toMatch(/may be at work all the same/);
+			expect(lastEvent(w)).toBe("starting");
+			const next = run(w, { during: [() => w.claude.set(DONE)] });
+			expect(next.said[0]).toContain("watching again (claude attach aaaa0001)");
+			expect(started(w)).toHaveLength(1);
 		},
 		TIMEOUT,
 	);
@@ -679,11 +926,12 @@ describe("R9 a host that cannot start says the fix, exit 2", () => {
 		() => {
 			const w = toBuild();
 			w.claude.answer({ refuse: "boom" });
-			expect(run(w).envelope.summary).toBe(
-				"claude could not start a session: boom",
+			expect(run(w).envelope.summary).toMatch(
+				/^claude could not start a session: boom; /,
 			);
-			w.claude.answer({ refuse: undefined, said: "started something" });
-			expect(run(w).envelope.summary).toMatch(/named no session/);
+			const other = toBuild();
+			other.claude.answer({ said: "started something" });
+			expect(run(other).envelope.summary).toMatch(/named no session/);
 		},
 		TIMEOUT,
 	);

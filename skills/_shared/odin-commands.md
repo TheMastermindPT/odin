@@ -224,7 +224,11 @@ answers with `claude attach`. `--dry-run` only names the first step.
 
 - **Exit 1:** a person decides, the last step recorded nothing (`nothing changed`), or
   `--max-steps` (10) ran.
-- **Exit 2:** it cannot tell, or a session failed. Nothing is started again by itself.
+- **Exit 2:** it cannot tell, or a session failed. Say what it printed.
+
+To go on, the developer runs it again. It first looks at the last session it started:
+one that still works, or works again because the developer opened it, is watched. A new
+one starts only when that one is gone, or is done, failed or stopped and idle.
 
 ## Removing A Worktree
 

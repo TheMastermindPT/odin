@@ -7,17 +7,24 @@
 //       only as a marker is told from the second reading on, since the hook that clears
 //       it runs while the session already reads `done`;
 //   finished                  `done`, its process not busy, and none of that;
-//   a Stopped (run-step.ts)   `failed`, `stopped`, no longer listed, done with no
+//   a Stopped (run-step.ts)   `failed` or `stopped` and idle, no longer listed, done with no
 //       session id, or a marker that cannot be read. Nothing is started again.
-// How long a session may take is not limited: it may wait for the developer for days.
+// How long a session may take is not limited: it may wait for the developer for days. It
+// is not silent either: a line every ten minutes while it works, and one to look when it
+// reads as working and nothing runs.
 //
-// Importable: Watch, POLL_MS.
+// Importable: Watch, isAtWork, POLL_MS.
 
 import { sessionAsks } from "../skills/_shared/asks.mjs";
 import type { Host, Session } from "./run-host.ts";
 import { Stopped } from "./run-step.ts";
 
 export const POLL_MS = 5_000;
+const POLLS_PER_MIN = 60_000 / POLL_MS;
+/** After how many minutes a session with nothing running is told, and how often one
+    that works is. */
+const IDLE_MIN = 3;
+const STILL_MIN = 10;
 
 type Watched = {
 	readonly host: Host;
@@ -32,10 +39,42 @@ type Watched = {
 
 const attach = (id: string): string => `claude attach ${id}`;
 
+/** True while its process works or waits: it may have been opened again since its state
+    was written. */
+const isRunning = ({ status }: Session): boolean =>
+	status === "busy" || status === "waiting";
+
+/** True when a question of the session `id`, whose full ids are `sessions`, or of its
+    subagents is open. */
+const hasQuestion = (
+	{ commonDir, id }: Pick<Watched, "commonDir" | "id">,
+	sessions: ReadonlySet<string>,
+): boolean => {
+	const { asks, untold } = sessionAsks(commonDir, sessions);
+	if (untold !== null)
+		throw new Stopped(
+			`cannot tell whether session ${id} has an open question: ${untold}`,
+		);
+	return asks.length > 0;
+};
+
+/** True when a session that was seen to end works again, or waits for an answer. A
+    failed or stopped one that is idle does not, even with a question open: nobody is
+    there to hear the answer, and `odin next` asks about it. */
+export const isAtWork = (session: Session, commonDir: string): boolean => {
+	if (isRunning(session)) return true;
+	const { id, state, sessionId } = session;
+	if (state === "done")
+		return hasQuestion({ commonDir, id }, new Set([sessionId ?? ""]));
+	return state === "working" || state === "blocked";
+};
+
+const ENDINGS: readonly string[] = ["failed", "stopped"];
+
 /** Throws for a session that ended without finishing. */
 const refuseEnded = (session: Session, { id, ended }: Watched): void => {
 	const { state } = session;
-	if (state !== "failed" && state !== "stopped") return;
+	if (!ENDINGS.includes(state) || isRunning(session)) return;
 	ended(state);
 	const how = state === "failed" ? "failed" : "was stopped";
 	throw new Stopped(
@@ -53,6 +92,8 @@ export class Watch {
 	readonly #sessionIds = new Set<string>();
 	#isTold = false;
 	#markerReads = 0;
+	#polls = 0;
+	#idlePolls = 0;
 
 	constructor(watched: Watched) {
 		this.#w = watched;
@@ -74,24 +115,13 @@ export class Watch {
 		return session;
 	}
 
-	/** True when a question of the session, or of its subagents, is open. */
-	#hasQuestion(): boolean {
-		const { commonDir, id } = this.#w;
-		const { asks, untold } = sessionAsks(commonDir, this.#sessionIds);
-		if (untold !== null)
-			throw new Stopped(
-				`cannot tell whether session ${id} has an open question: ${untold}`,
-			);
-		return asks.length > 0;
-	}
-
 	/** What the session waits for, or null; "" for a question not yet told. */
 	#waitsFor(session: Session): string | null {
-		const hasQuestion = this.#hasQuestion();
-		this.#markerReads = hasQuestion ? this.#markerReads + 1 : 0;
+		const isAsking = hasQuestion(this.#w, this.#sessionIds);
+		this.#markerReads = isAsking ? this.#markerReads + 1 : 0;
 		if (isBlocked(session))
 			return session.waitingFor ?? "open it to see what it needs";
-		if (!hasQuestion) return null;
+		if (!isAsking) return null;
 		return this.#markerReads > 1 ? "an open question" : "";
 	}
 
@@ -109,13 +139,29 @@ export class Watch {
 			return false;
 		}
 		this.#isTold = false;
-		return session.state === "done" && session.status !== "busy";
+		if (session.state === "done" && session.status !== "busy") return true;
+		this.#tellTime(session);
+		return false;
+	}
+
+	/** Says now and then that the session works, or once that nothing seems to run. */
+	#tellTime({ status }: Session): void {
+		const { say, id } = this.#w;
+		this.#idlePolls = status === "busy" ? 0 : this.#idlePolls + 1;
+		if (this.#idlePolls === IDLE_MIN * POLLS_PER_MIN)
+			say(
+				`nothing runs for ${IDLE_MIN} min, though it reads as working   -> ${attach(id)}`,
+			);
+		const isTime = this.#polls % (STILL_MIN * POLLS_PER_MIN) === 0;
+		if (isTime && status === "busy")
+			say(`still working, ${this.#polls / POLLS_PER_MIN} min`);
 	}
 
 	/** Waits until the session finished its step; returns it. */
 	run(): Session {
 		for (;;) {
 			const session = this.#read();
+			this.#polls += 1;
 			if (this.#isFinished(session)) {
 				this.#w.ended("finished");
 				return session;
