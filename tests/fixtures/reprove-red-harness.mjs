@@ -123,7 +123,12 @@ const guard = (process.env.PYTHONPATH ?? "").split(delimiter)[0];
 const records = guard ? join(guard, "records") : "";
 const fill = (text) => text.replaceAll("{cwd}", process.cwd()).replaceAll("{guard}", guard);
 const report = args.find((arg) => arg.startsWith("--junitxml="))?.slice(11);
-if (opt("--copy") && report) copyFileSync(opt("--copy"), report);
+// --apart <name> <report> <code>: a run whose words never hold <name> (a run of other
+// test files only) copies <report> and exits <code>, as a real runner would.
+const at = args.indexOf("--apart");
+const apart = at >= 0 && !args.some((arg, i) => i !== at + 1 && arg.includes(args[at + 1]));
+const copy = apart ? args[at + 2] : opt("--copy");
+if (copy && report && existsSync(copy)) copyFileSync(copy, report);
 if (opt("--fill-copy") && report) writeFileSync(report, fill(readFileSync(opt("--fill-copy"), "utf-8")));
 if (opt("--print")) process.stdout.write(readFileSync(opt("--print"), "utf-8"));
 const walk = (dir) =>
@@ -167,5 +172,5 @@ if (opt("--linger")) {
 	}).unref();
 }
 if (opt("--sleep")) await new Promise((done) => setTimeout(done, Number(opt("--sleep")) * 1000));
-process.exit(Number(opt("--code") ?? 0));
+process.exit(Number((apart ? args[at + 3] : opt("--code")) ?? 0));
 `;

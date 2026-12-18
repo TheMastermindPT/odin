@@ -204,9 +204,19 @@
 				],
 				"rerun": [
 					"--commit <commit> --test tests/test_y.py::test_b2_y --timeout 600 -- <node> <tmp:0>/rec.mjs --junitxml={report} {tests} --copy <tmp:1>/report.xml --code 2"
+				],
+				"follow_ups": [
+					{
+						"tests": ["tests/test_y.py::test_b2_y"],
+						"outcome": "red (import)",
+						"exit": 2,
+						"log": "<tmp:0>/.git/odin/reprove-red/<commit>-d7fda2af.log",
+						"report": "<tmp:0>/.git/odin/reprove-red/<commit>-d7fda2af.report"
+					}
 				]
 			},
 			"diagnostics": [
+				"the runner stopped before tests/test_y.py; re-proved it in its own run: red (import)",
 				"NEXT: odin reprove-red --commit <commit> --test tests/test_y.py::test_b2_y --timeout 600 -- <node> <tmp:0>/rec.mjs --junitxml={report} {tests} --copy <tmp:1>/report.xml --code 2"
 			],
 			"next": "odin reprove-red --commit <commit> --test tests/test_y.py::test_b2_y --timeout 600 -- <node> <tmp:0>/rec.mjs --junitxml={report} {tests} --copy <tmp:1>/report.xml --code 2"

@@ -16,9 +16,13 @@
 //     flaky one (`--repeat`: red in some runs only) is never proven, its summary
 //     `flaky red: <test> red in k/n runs`;
 //   - a `red (import)` run that left named tests `unavailable` (pytest stopped collecting,
-//     or Playwright stopped on a spec's import red before any test)
-//     -> uncertain, exit 0, never proven: `data.rerun` holds a ready call per
-//     unavailable test, to re-prove it separately;
+//     or Playwright stopped on a spec's import red before any test): first each other
+//     file's unavailable tests run on their own (reprove-follow-up.ts, odin#69; not for
+//     a refactor pin), each test then judged by the bucket its own run gave it, the
+//     runs in `data.follow_ups` and one `diagnostic:` line each, a broken one making
+//     the re-proof broken. A test still unavailable -> uncertain, exit 0, never
+//     proven: `data.rerun` holds a ready call per unavailable test, to re-prove it
+//     separately;
 //   - a broken call (bad arguments, an unknown revision, a timeout, ...), a `result:
 //     broken: <why>` run (an import leak, a missing import record, pytest's exit 2/4 that
 //     is not the slice's import, ...) or a `red` run whose promised report is unreadable
@@ -71,6 +75,17 @@ import {
 } from "./contract.ts";
 import { reproveNext } from "./next-step.ts";
 import { type ProofPlace, sliceIdOf } from "./proof-log.ts";
+import {
+	brokenFollowUp,
+	type FollowUp,
+	type FollowUpPlan,
+	followUpData,
+	followUpLines,
+	followUpsOf,
+	rerunWords,
+	runDiagnostics,
+	withFollowUps,
+} from "./reprove-follow-up.ts";
 import { recordRun } from "./verdict-log.ts";
 
 const USAGE =
@@ -140,7 +155,7 @@ const judgePin = (result: ReproveResult): Summed => {
 };
 
 /** The verdict on one red re-proof (see the header). */
-const judge = (result: ReproveResult): Judgement => {
+export const judge = (result: ReproveResult): Judgement => {
 	if (result.outcome === "broken")
 		return { broken: `run broken: ${result.broken}` };
 	if (NOT_RED_RUNS.has(result.outcome)) return CHANGES;
@@ -154,35 +169,11 @@ const judge = (result: ReproveResult): Judgement => {
 	};
 };
 
-/** The call that re-proves the named test `id` alone: this call's revisions (as full
-    SHAs), links, support overlays, timeout, run folder and command, ready to append to `odin reprove-red`
-    in a POSIX shell (quoted by shell-word.mjs). */
-const rerunCall = (result: ReproveResult, id: string): string => {
-	const { call } = result;
-	const repeat = call.repeat ?? 1;
-	const words = [
-		// First, so they stay ahead of `--`.
-		...(isPin(result) ? ["--expect", "green"] : []),
-		...(repeat > 1 ? ["--repeat", String(repeat)] : []),
-		...(call.shadow === undefined ? [] : ["--shadow", call.shadow]),
-		"--commit",
-		result.commit,
-		...(call.base === undefined ? [] : ["--base", result.base]),
-		"--test",
-		id,
-		...call.links.flatMap((link) => ["--link", link]),
-		...call.supports.flatMap((path) => ["--support", path]),
-		...call.env.flatMap((pair) => ["--env", pair]),
-		"--timeout",
-		String(call.timeout),
-		...(call.in === undefined ? [] : ["--in", call.in]),
-		"--",
-		...call.command,
-	];
-	return shellLine(words);
-};
+/** The call that re-proves the named test `id` alone, ready to append to `odin
+    reprove-red` in a POSIX shell (quoted by shell-word.mjs). */
+const rerunCall = (result: ReproveResult, id: string): string =>
+	shellLine(rerunWords(result, [id]));
 
-const DIAGNOSTIC = "diagnostic: ";
 const LOAD_ERROR = "load-error: ";
 
 const withoutPrefix = (line: string, prefix: string): string =>
@@ -204,8 +195,9 @@ const repeatsOf = ({ repeats, durationMs }: ReproveResult) =>
 				duration_ms: durationMs,
 			};
 
-/** The `data` of an ok envelope. */
-const dataOf = (result: ReproveResult) => ({
+/** The `data` of an ok envelope; `follow_ups` only when a follow-up ran, so a call
+    without one has the data it had before. */
+const dataOf = (result: ReproveResult, followUps: readonly FollowUp[]) => ({
 	outcome: result.outcome,
 	commit: result.commit,
 	base: result.base,
@@ -214,7 +206,7 @@ const dataOf = (result: ReproveResult) => ({
 	exit: result.exit ?? null,
 	log: result.log ?? null,
 	report: result.report ?? null,
-	copied: result.header.filter((line) => !line.startsWith(DIAGNOSTIC)),
+	copied: result.header.filter((line) => !line.startsWith("diagnostic: ")),
 	support_overlaid: [...result.supportOverlaid],
 	tests: result.tests.map(({ id, bucket, reason, runs }) => ({
 		id,
@@ -227,17 +219,12 @@ const dataOf = (result: ReproveResult) => ({
 		.filter(({ bucket }) => bucket === "unavailable")
 		.map(({ id }) => rerunCall(result, id)),
 	...repeatsOf(result),
+	...(followUps.length === 0 ? {} : { follow_ups: followUpData(followUps) }),
 	// Only when `--expect` is given, so a call without it has the data it had before.
 	...(result.call.expect === undefined ? {} : { expect: result.call.expect }),
 	// Only under `--shadow two-sided`, so a call without it has the data it had before.
 	...shadowData(result),
 });
-
-/** The run's `diagnostic:` lines: the copy plan's, then the run's. */
-const diagnosticsOf = (result: ReproveResult): string[] =>
-	[...result.header, ...result.diagnostics]
-		.filter((line) => line.startsWith(DIAGNOSTIC))
-		.map((line) => withoutPrefix(line, DIAGNOSTIC));
 
 /** Why a `flaky` re-proof is not proven: each flaky test's red runs, else the whole
     run's. */
@@ -321,6 +308,14 @@ const SHADOW = schema.object({
 	),
 });
 
+const FOLLOW_UP = schema.object({
+	tests: LIST,
+	outcome: schema.oneOfValues([...OUTCOMES, "broken"]),
+	exit: schema.oneOf(schema.integer(), schema.null()),
+	log: OR_NULL(schema.string()),
+	report: OR_NULL(schema.string()),
+});
+
 const DATA_PROPERTIES = {
 	outcome: schema.oneOfValues(OUTCOMES),
 	commit: schema.string(),
@@ -339,10 +334,17 @@ const DATA_PROPERTIES = {
 	duration_ms: schema.integer(),
 	expect: schema.oneOfValues(["red", "green"]),
 	shadow: schema.array(SHADOW),
+	follow_ups: schema.array(FOLLOW_UP),
 };
 // `repeats` and `duration_ms` only under a `--repeat` above 1, `expect` and `shadow`
-// only when given.
-const OPTIONAL = new Set(["repeats", "duration_ms", "expect", "shadow"]);
+// only when given, `follow_ups` only when one ran (odin#69).
+const OPTIONAL = new Set([
+	"repeats",
+	"duration_ms",
+	"expect",
+	"shadow",
+	"follow_ups",
+]);
 const DATA_SCHEMA = schema.object(
 	DATA_PROPERTIES,
 	Object.keys(DATA_PROPERTIES).filter((name) => !OPTIONAL.has(name)),
@@ -361,8 +363,9 @@ export const reproveRedCommand: Command = {
 			{ cwd, place: placeOf(args, sliceFile), usage: USAGE },
 			() => {
 				const run = reproveOf(args, cwd);
+				const plan = followUpsOf(run, (words) => reproveOf(words, cwd));
 				return {
-					result: resultOf(run),
+					result: resultOf(run, plan),
 					facts: { base: run.base, candidate: run.commit },
 				};
 			},
@@ -467,14 +470,26 @@ const placeOf = (args: readonly string[], sliceFile: string | undefined) => {
 	} as const;
 };
 
-/** The envelope result of one re-proof (see the header). */
-const resultOf = (result: ReproveResult): CommandResult => {
-	const judgement: Summed = isPin(result) ? judgePin(result) : judge(result);
+/** The envelope result of one re-proof and its follow-up runs (see the header). */
+const resultOf = (
+	first: ReproveResult,
+	plan: FollowUpPlan = { runs: [], skipped: [] },
+): CommandResult => {
+	const followUps = plan.runs;
+	const result = withFollowUps(first, followUps);
+	const broken = brokenFollowUp(followUps, judge);
+	const judgement: Summed = broken
+		? { broken }
+		: isPin(result)
+			? judgePin(result)
+			: judge(result);
 	if ("broken" in judgement)
 		return {
 			status: "broken",
 			summary: judgement.broken,
-			diagnostics: formatReproveRed(result).trimEnd().split("\n"),
+			diagnostics: [first, ...followUps.map((f) => f.result)].flatMap((r) =>
+				formatReproveRed(r).trimEnd().split("\n"),
+			),
 		};
 	const { verdict, exitCode, summary = summaryOf(result) } = judgement;
 	return {
@@ -482,7 +497,7 @@ const resultOf = (result: ReproveResult): CommandResult => {
 		verdict,
 		exitCode,
 		summary,
-		data: dataOf(result),
-		diagnostics: diagnosticsOf(result),
+		data: dataOf(result, followUps),
+		diagnostics: [...runDiagnostics(result), ...followUpLines(plan)],
 	};
 };

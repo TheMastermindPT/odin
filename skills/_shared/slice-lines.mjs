@@ -1,8 +1,12 @@
 // slice-lines.mjs: the lines every slice of a feature wrote about earlier tests, each read
 // (proof-step.mjs) against the commits its slice was built between.
 //
-// Touches lines come from a slice file's `## TDD Evidence (implement)`, fenced ones left
-// out; retirements from its approved contract (approved-retirements.mjs).
+// Touches lines come from a slice file's `## TDD Evidence (implement)` and from each
+// Markdown record that section links by a relative path (odin#71; of a linked slice file
+// only its TDD Evidence), fenced ones left out;
+// retirements from its approved contract (approved-retirements.mjs). A linked record is
+// read only inside the repository, a symbolic link resolved first; one that leaves it or
+// cannot be read throws, so the preflight is broken rather than short of a Touches line.
 //
 // A range `{ base, candidate }` ends at a commit the slice was accepted at, or at the
 // candidate of a preflight envelope kept for it (acceptance.mjs preflightLogs). It starts
@@ -17,12 +21,14 @@
 // Importable: unfencedLines, isTouches, recordedTouches, sliceRanges, lineReader.
 
 import { readFileSync } from "node:fs";
+import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { isAncestor, preflightLogs } from "./acceptance.mjs";
 import { approvedRetirements } from "./approved-retirements.mjs";
 import { parseFences } from "./fences.mjs";
 import { isRename, isRetirement } from "./proof-lines.mjs";
 import { openStep, textOf } from "./proof-state.mjs";
 import { judgeRetirements, judgeTouches } from "./proof-step.mjs";
+import { realPath } from "./real-path.mjs";
 import { idsIn, resolveTestPath } from "./repo-view.mjs";
 import { evidenceSection, once, sliceNames } from "./slice-order.mjs";
 import { contractSections, parseTestContract } from "./test-contract.mjs";
@@ -145,9 +151,91 @@ export const unfencedLines = (path) => {
 
 export const isTouches = (line) => line.startsWith("- Touches ");
 
-/** The Touches lines of a slice file's TDD Evidence. */
-export const recordedTouches = (path) =>
-	evidenceSection(unfencedLines(path).join("\n")).filter(isTouches);
+// A Markdown link's target, `<...>` (spaces allowed) or bare, before an optional title;
+// and a reference-style link's definition (`[id]: target`).
+const LINK = /\[[^\]]*\]\(\s*(?:<([^>]+)>|([^)\s]+))(?:\s+"[^"]*")?\s*\)/g;
+const DEFINITION = /^\s{0,3}\[[^\]]+\]:\s*(?:<([^>]+)>|(\S+))/;
+const SCHEME = /^([a-z][a-z\d+.-]+):/i;
+const INLINE_CODE = /`[^`]*`/g;
+
+const decoded = (target) => {
+	try {
+		return decodeURI(target);
+	} catch {
+		return target;
+	}
+};
+
+/** Every link target of `line` (inline code left out), `#part` dropped. */
+const targetsOf = (line) => {
+	const text = line.replace(INLINE_CODE, "");
+	const found = [...text.matchAll(LINK)];
+	const definition = DEFINITION.exec(text);
+	if (definition) found.push(definition);
+	return found.map((m) => decoded((m[1] ?? m[2] ?? "").split("#")[0] ?? ""));
+};
+
+/** The Markdown records `lines` link by a relative path, each once. A web address or a
+    file of another kind is no record; a `file:` link to a Markdown file is one Odin will
+    not follow, so it throws rather than read as no Touches line. */
+const linkedRecords = (lines, path) => {
+	const records = lines
+		.flatMap(targetsOf)
+		.filter((t) => /\.(?:md|markdown)$/i.test(t));
+	const local = records.find(
+		(t) => SCHEME.exec(t)?.[1]?.toLowerCase() === "file",
+	);
+	if (local !== undefined)
+		throw new Error(
+			`TDD Evidence link is not a relative path: ${local} (in ${path}); link the record by a path relative to the slice file`,
+		);
+	return [...new Set(records.filter((t) => !SCHEME.test(t)))];
+};
+
+const isInside = (root, path) => {
+	const rel = relative(root, path);
+	return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
+};
+
+const EVIDENCE_HEADING = /^##\s+TDD Evidence \(implement\)\s*$/m;
+
+/** The lines of the record at `at` that count: a slice file's TDD Evidence only, never
+    its design text; any other record whole. */
+const countedLines = (at) => {
+	const lines = unfencedLines(at);
+	const text = lines.join("\n");
+	return EVIDENCE_HEADING.test(text) ? evidenceSection(text) : lines;
+};
+
+/** The counted lines of the record `target` the slice file at `path` links, read only
+    inside the repository at `root`; throws when it leaves it or cannot be read. */
+const recordLines = (path, root, target) => {
+	const home = realPath(root);
+	const at = resolve(dirname(realPath(path)), target);
+	if (!isInside(home, at) || !isInside(home, realPath(at)))
+		throw new Error(
+			`TDD Evidence link leaves the repository: ${target} (in ${path}); link a record inside it`,
+		);
+	try {
+		return countedLines(at);
+	} catch (error) {
+		throw new Error(
+			`TDD Evidence link cannot be read: ${target} (in ${path}): ${error.code ?? error.message}`,
+		);
+	}
+};
+
+/** The Touches lines of a slice file's TDD Evidence and of each record it links, in the
+    repository at `root`; a linked line the section already holds, or another record,
+    is read once. */
+export const recordedTouches = (path, root) => {
+	const section = evidenceSection(unfencedLines(path).join("\n"));
+	const own = section.filter(isTouches);
+	const linked = linkedRecords(section, path)
+		.flatMap((target) => recordLines(path, root, target))
+		.filter(isTouches);
+	return [...own, ...new Set(linked.filter((line) => !own.includes(line)))];
+};
 
 /** True when the Test line `t` names the test of `view`. */
 const isTestLineOf = (view, { file, test }, t) =>
