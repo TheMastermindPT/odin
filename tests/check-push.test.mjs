@@ -1,8 +1,9 @@
 // tests/check-push.test.mjs — `pnpm check:push` (scripts/dev/check-push.mjs): the change
-// against the merge base with origin/main, the targeted test selection (changed tests,
-// vitest related, tests that name a changed file), the fixed check order, and the
-// broken cases (unreadable base, no usable temp folder). Git is real (temp repositories);
-// pnpm, node and Vitest are faked through `exec` and `related`.
+// against the merge base with origin/main, the test selection and what it leaves
+// uncovered (what a test reaches is tests/test-graph.test.mjs), the fixed check order,
+// the warnings for files a push would not send, and the broken cases (unreadable base,
+// no usable temp folder). Git is real (temp repositories); pnpm, node and Vitest are
+// faked through `exec`.
 
 import { spawnSync } from "node:child_process";
 import {
@@ -20,9 +21,9 @@ import {
 	checkPush,
 	parseArgs,
 	pickTempParent,
-	selectTests,
 } from "../scripts/dev/check-push.mjs";
 import { REBASELINE } from "../scripts/dev/section-hashes.mjs";
+import { selectTests } from "../scripts/dev/test-graph.mjs";
 import { git, initRepo } from "./helpers/git-fixtures.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
@@ -80,7 +81,6 @@ async function run(cwd, options = {}) {
 	const status = await checkPush({
 		cwd,
 		args: [],
-		related: async () => new Map(),
 		tempCandidates: [TMP],
 		above: () => null,
 		out: (text) => out.push(text),
@@ -127,6 +127,11 @@ describe("changedFiles", () => {
 				"c.md (deleted)",
 				"new.md",
 			]);
+			expect(changes.files.filter((f) => f.added).map((f) => f.path)).toEqual([
+				"new.md",
+			]);
+			expect(changes.uncommitted).toEqual(["b.md", "c.md"]);
+			expect(changes.untracked).toEqual(["new.md"]);
 		},
 		TEST_TIMEOUT,
 	);
@@ -155,121 +160,69 @@ describe("changedFiles", () => {
 });
 
 describe("selectTests", () => {
-	const changed = (...paths) =>
-		paths.map((path) => ({
-			path: path.replace(/ \(deleted\)$/, ""),
-			deleted: path.endsWith(" (deleted)"),
-		}));
-	const pick = (paths, tests, related = new Map()) =>
-		selectTests({
-			changed: changed(...paths),
-			tests: new Map(Object.entries(tests)),
-			related,
-		});
+	const change = (path, kind) => ({
+		path,
+		added: kind === "added",
+		deleted: kind === "deleted",
+	});
+	/** The selection for `changed` in a folder holding `files`. */
+	const select = (changed, files) => {
+		repoCount += 1;
+		const dir = join(TMP, `s${repoCount}`);
+		put(dir, files);
+		return selectTests(changed, dir);
+	};
 
-	it("picks a changed test file", () => {
-		expect(pick(["tests/a.test.mjs"], { "tests/a.test.mjs": "" })).toEqual([
+	it("picks a changed test file, and counts a deleted one as uncovered", () => {
+		const { picks, coverage } = select(
+			[change("tests/a.test.mjs"), change("tests/b.test.mjs", "deleted")],
+			{ "tests/a.test.mjs": "" },
+		);
+		expect(picks).toEqual([
 			{ file: "tests/a.test.mjs", reasons: ["changed test file"] },
 		]);
-	});
-
-	it("never picks a deleted test file, which cannot run", () => {
-		expect(pick(["tests/a.test.mjs (deleted)"], {})).toEqual([]);
-	});
-
-	it("picks the tests vitest relates to a changed module", () => {
-		const related = new Map([["src/m.ts", ["tests/m.test.ts"]]]);
-		expect(pick(["src/m.ts"], { "tests/m.test.ts": "" }, related)).toEqual([
-			{
-				file: "tests/m.test.ts",
-				reasons: ["imports src/m.ts (vitest related)"],
-			},
+		expect(coverage).toEqual([
+			{ path: "tests/a.test.mjs", tests: 1, scans: 0 },
+			{ path: "tests/b.test.mjs", tests: 0, scans: 0 },
 		]);
 	});
 
-	it("picks a test that reads a changed root file, not one that only writes a file of that name", () => {
-		const tests = {
-			"tests/pin.test.mjs": 'const readme = read("README.md");\n',
-			"tests/url.test.mjs":
-				'readFileSync(new URL("../README.md", import.meta.url), "utf8");\n',
-			"tests/fixture.test.mjs": 'put(repo, "README.md", "old\\n");\n',
-		};
-		expect(pick(["README.md"], tests)).toEqual([
-			{ file: "tests/pin.test.mjs", reasons: ["reads README.md"] },
-			{ file: "tests/url.test.mjs", reasons: ["reads README.md"] },
-		]);
-	});
-
-	it("picks a test naming a changed file's repo-relative path, deleted ones included", () => {
-		const tests = {
-			"tests/a.test.mjs": 'read("skills/implement/SKILL.md")\n',
-			"tests/b.test.mjs": 'const F = "skills/old/ref.md";\n',
-			"tests/c.test.mjs": 'read("skills/other/SKILL.md")\n',
-		};
-		expect(
-			pick(["skills/implement/SKILL.md", "skills/old/ref.md (deleted)"], tests),
-		).toEqual([
+	it("gives one reason per changed file a test reaches", () => {
+		const { picks } = select([change("src/a.mjs"), change("src/b.mjs")], {
+			"tests/x.test.mjs": 'import "../src/a.mjs";\nimport "../src/b.mjs";\n',
+			"tests/y.test.mjs": 'import "../src/b.mjs";\n',
+		});
+		expect(picks).toEqual([
 			{
-				file: "tests/a.test.mjs",
-				reasons: ["names skills/implement/SKILL.md"],
-			},
-			{
-				file: "tests/b.test.mjs",
-				reasons: ["names skills/old/ref.md (deleted)"],
-			},
-		]);
-	});
-
-	it("matches a distinctive basename but never a generic one like SKILL.md", () => {
-		const tests = {
-			"tests/a.test.mjs":
-				'join(ROOT, "skills", "_shared", "odin-commands.md")\n',
-			"tests/b.test.mjs": 'join(ROOT, "skills", name, "SKILL.md")\n',
-		};
-		expect(
-			pick(["skills/_shared/odin-commands.md", "skills/x/SKILL.md"], tests),
-		).toEqual([
-			{
-				file: "tests/a.test.mjs",
+				file: "tests/x.test.mjs",
 				reasons: [
-					"names odin-commands.md (basename of skills/_shared/odin-commands.md)",
+					"reaches src/a.mjs (from tests/x.test.mjs)",
+					"reaches src/b.mjs (from tests/x.test.mjs)",
 				],
 			},
+			{
+				file: "tests/y.test.mjs",
+				reasons: ["reaches src/b.mjs (from tests/y.test.mjs)"],
+			},
 		]);
 	});
 
-	it("does not match a path inside a longer name", () => {
-		const tests = { "tests/a.test.mjs": 'read("docs/x/a.md.bak")\n' };
-		expect(pick(["docs/x/a.md"], tests)).toEqual([]);
-	});
-
-	it("only reads the text of files outside tests/; a changed helper relies on vitest related", () => {
-		const tests = { "tests/a.test.mjs": 'import "./helpers/h.mjs";\n' };
-		expect(pick(["tests/helpers/h.mjs"], tests)).toEqual([]);
-	});
-
-	it("gives one line per reason when several apply", () => {
-		const related = new Map([["scripts/x.mjs", ["tests/x.test.mjs"]]]);
-		const tests = { "tests/x.test.mjs": 'import "../scripts/x.mjs";\n' };
-		expect(pick(["scripts/x.mjs", "tests/x.test.mjs"], tests, related)).toEqual(
-			[
-				{
-					file: "tests/x.test.mjs",
-					reasons: [
-						"changed test file",
-						"imports scripts/x.mjs (vitest related)",
-						"names scripts/x.mjs",
-					],
-				},
-			],
-		);
+	it("counts the tests that only scan the whole repository apart", () => {
+		const { coverage } = select([change("LICENSE"), change("src/a.mjs")], {
+			"tests/scan.test.mjs": 'execFileSync("git", ["ls-files"]);\n',
+			"tests/a.test.mjs": 'import "../src/a.mjs";\n',
+		});
+		expect(coverage).toEqual([
+			{ path: "LICENSE", tests: 0, scans: 1 },
+			{ path: "src/a.mjs", tests: 1, scans: 1 },
+		]);
 	});
 });
 
 describe("pickTempParent", () => {
 	it("takes the first candidate with no node_modules in any folder above it", () => {
-		const above = (dir) => (dir === "/home/u/tmp" ? "/home/u" : null);
-		expect(pickTempParent(["/home/u/tmp", "/"], above)).toEqual({
+		const above = (dir) => (dir === TMP ? "/up" : null);
+		expect(pickTempParent([TMP, "/"], above)).toEqual({
 			parent: "/",
 		});
 	});
@@ -290,7 +243,78 @@ describe("pickTempParent", () => {
 });
 
 describe("checkPush", () => {
-	const PIN = 'const readme = read("README.md");\n';
+	const PIN = 'const readme = readFileSync("README.md");\n';
+
+	it(
+		"counts the picked tests per changed file and names each file no test covers",
+		async () => {
+			const dir = repoWith({
+				"README.md": "r\n",
+				"docs/a.md": "a\n",
+				"tests/pin.test.mjs": PIN,
+			});
+			put(dir, { "README.md": "r2\n", "docs/a.md": "b\n" });
+			commitAll(dir);
+			const res = await run(dir, { exec: fakeExec().exec });
+			expect(res.status).toBe(0);
+			expect(res.out).toContain("README.md: 1 test file(s)");
+			expect(res.out).toContain("check:push: no test covers docs/a.md\n");
+			expect(res.out).toMatch(
+				/check:push: passed in \S+; no test covers 1 changed file\(s\)\n$/,
+			);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"says when only whole-repository scans cover a changed file",
+		async () => {
+			const dir = repoWith({
+				LICENSE: "a\n",
+				"tests/scan.test.mjs": 'execFileSync("git", ["ls-files"]);\n',
+			});
+			put(dir, { LICENSE: "b\n" });
+			const res = await run(dir, { args: ["--list"], exec: fakeExec().exec });
+			expect(res.out).toContain(
+				"check:push: only whole-repository scans cover LICENSE\n",
+			);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"says the push is not proven when files are uncommitted or untracked",
+		async () => {
+			const dir = repoWith({ "README.md": "r\n", "tests/pin.test.mjs": PIN });
+			put(dir, { "README.md": "r2\n", "new.mjs": "\n" });
+			const res = await run(dir, { exec: fakeExec().exec });
+			expect(res.status).toBe(0);
+			expect(res.err).toMatch(
+				/warning: 1 uncommitted and 1 untracked file\(s\).*a push sends only the commits/,
+			);
+			expect(res.err).toMatch(
+				/warning: smoke:copied copies tracked files only.*new\.mjs/,
+			);
+			expect(res.out).not.toMatch(/check:push: passed/);
+			expect(res.out).toMatch(
+				/check:push: the working tree passed in .*; the commits were not checked on their own: commit, then run it again\n$/,
+			);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"gives no warning for a committed tree",
+		async () => {
+			const dir = repoWith({ "README.md": "r\n", "tests/pin.test.mjs": PIN });
+			put(dir, { "README.md": "r2\n" });
+			commitAll(dir);
+			const res = await run(dir, { exec: fakeExec().exec });
+			expect(res.err).toBe("");
+			expect(res.out).toMatch(/check:push: passed in \S+\n$/);
+		},
+		TEST_TIMEOUT,
+	);
 
 	it(
 		"--list prints the plan and the picked tests, and runs no check",
@@ -301,7 +325,7 @@ describe("checkPush", () => {
 			const res = await run(dir, { args: ["--list"], exec });
 			expect(res.status).toBe(0);
 			expect(calls).toEqual([]);
-			expect(res.out).toContain("tests/pin.test.mjs: reads README.md");
+			expect(res.out).toContain("tests/pin.test.mjs: reaches README.md");
 			for (const step of ["lint", "typecheck", "deps", "knip"])
 				expect(res.out).toContain(`pnpm ${step}`);
 			expect(res.out).toContain("section-hashes");
@@ -315,6 +339,7 @@ describe("checkPush", () => {
 		async () => {
 			const dir = repoWith({ "README.md": "r\n", "tests/pin.test.mjs": PIN });
 			put(dir, { "README.md": "r2\n" });
+			commitAll(dir);
 			const { exec, calls } = fakeExec();
 			const res = await run(dir, { exec });
 			expect(res.status).toBe(0);
@@ -348,6 +373,7 @@ describe("checkPush", () => {
 			const res = await run(dir, { exec });
 			expect(res.status).toBe(0);
 			expect(res.out).toContain("no tests selected");
+			expect(res.out).toContain("check:push: no test covers docs/a.md\n");
 			expect(calls.some((call) => line(call).includes("vitest"))).toBe(false);
 			expect(res.out).not.toMatch(/tests: passed/);
 		},
@@ -397,18 +423,18 @@ describe("checkPush", () => {
 	);
 
 	it(
-		"is broken (exit 2) when vitest related cannot run, never an empty selection",
+		"is broken (exit 2) when the tests cannot be traced, never an empty selection",
 		async () => {
 			const dir = repoWith({ "src/m.mjs": "export {};\n" });
 			put(dir, { "src/m.mjs": "export const a = 1;\n" });
 			const res = await run(dir, {
 				exec: fakeExec().exec,
-				related: async () => {
-					throw new Error("vite exploded");
+				select: async () => {
+					throw new Error("no parser");
 				},
 			});
 			expect(res.status).toBe(2);
-			expect(res.err).toMatch(/broken: .*vite exploded/);
+			expect(res.err).toMatch(/broken: .*no parser/);
 		},
 		TEST_TIMEOUT,
 	);
@@ -432,7 +458,7 @@ describe("checkPush", () => {
 			const dir = repoWith({ "README.md": "r\n", "tests/pin.test.mjs": PIN });
 			put(dir, { "README.md": "r2\n" });
 			const { exec, calls } = fakeExec();
-			const res = await run(dir, { exec, above: () => "C:/Users/u" });
+			const res = await run(dir, { exec, above: () => "/up" });
 			expect(res.status).toBe(2);
 			expect(res.err).toMatch(/check:push: broken: .*node_modules/);
 			expect(calls.some((call) => line(call).includes("smoke-copied"))).toBe(

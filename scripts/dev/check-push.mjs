@@ -12,36 +12,27 @@
 //      folder above it>: the OS temp folder, else the root of its drive; the folder is
 //      removed afterwards;
 //   4. Vitest (`run --maxWorkers=2`, ODIN_TEST_TIMEOUT_SCALE as test:local sets it) on the
-//      tests picked for the change, each printed with one line per reason:
-//      - a changed test file (a deleted one cannot run);
-//      - a test Vitest relates to a changed module (it imports it, directly or not);
-//      - for a changed file outside tests/, deleted ones included: a test whose text
-//        names its repo-relative path (nested files), or its basename when that is
-//        distinctive. A root file (README.md, CLAUDE.md, CHANGELOG.md, package.json)
-//        has no folder to tell it apart, and many tests write a fixture file of the same
-//        name, so it counts only where a test reads it: `../<name>`, or the quoted name
-//        on a line that calls read...(). Generic basenames (GENERIC_BASENAMES) never
-//        match on their own: a changed skills/x/SKILL.md picks tests that name that path.
-//      No test picked is said plainly and is not a failure.
+//      tests that reach a changed file by importing, spawning, scanning or reading it;
+//      test-graph.mjs traces that and lists its narrowings. Each is printed with its
+//      reasons, and each changed file with the number of tests it picked. A file no test
+//      covers, or that only whole-repository scans cover, is named, and the last line
+//      repeats the count: no test picked is never just a pass.
+//
+// The checks run on the working tree, and a push sends the commits. With uncommitted or
+// untracked files it warns, and the last line does not say the push passed. The smoke
+// copies tracked files only, so untracked ones get their own warning.
 //
 // Exit 0 all passed; 1 a check failed (named); 2 broken: a bad option, git or the base
-// ref unreadable, pnpm or Vitest missing, vitest related failing, no usable temp folder,
-// or a check that exits 2 itself. A check that did not run is never reported as passed.
-// `--list` prints the plan and the picked tests and runs no check.
+// ref unreadable, pnpm or Vitest missing, tests that cannot be traced, no usable temp
+// folder, or a check that exits 2 itself. A check that did not run is never reported as
+// passed. `--list` prints the plan and the picked tests and runs no check.
 //
 //   node scripts/dev/check-push.mjs [--base <ref>] [--list]
 
 import { spawnSync } from "node:child_process";
-import {
-	existsSync,
-	mkdtempSync,
-	readdirSync,
-	readFileSync,
-	rmSync,
-} from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, parse, posix, relative, resolve } from "node:path";
-import { Writable } from "node:stream";
+import { dirname, join, parse } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMain } from "../../skills/_shared/is-main.mjs";
 import { REBASELINE } from "./section-hashes.mjs";
@@ -54,25 +45,8 @@ const SMOKE = join(ROOT, "scripts", "dev", "smoke-copied-plugin.mjs");
 const VITEST = join(ROOT, "node_modules", "vitest", "vitest.mjs");
 const BASELINE = "docs/baselines/section-hashes.json";
 const CI_SCRIPTS = ["lint", "typecheck", "deps", "knip"];
-const TEST_FILE = /^tests\/(?:.*\/)?[^/]+\.(?:test|spec)\.(?:mjs|ts)$/;
-const MODULE = /\.(?:mjs|cjs|js|ts|mts|cts|json)$/;
-
-/** Basenames too common to pick a test by themselves; only their full path counts. */
-export const GENERIC_BASENAMES = new Set([
-	"SKILL.md",
-	"README.md",
-	"AGENTS.md",
-	"CLAUDE.md",
-	"CHANGELOG.md",
-	"index.mjs",
-	"index.js",
-	"index.ts",
-	"package.json",
-]);
-
-const isTestFile = (path) => TEST_FILE.test(path);
-const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const toPosix = (path) => path.replaceAll("\\", "/");
+/** The most reasons printed for one test; the rest are counted. */
+const MAX_REASONS = 3;
 
 /** `{ base, list }` from the command line, or `{ error }`. */
 export function parseArgs(args) {
@@ -95,17 +69,24 @@ const whyFailed = (res) =>
 
 const failedRun = (res) => Boolean(res.error) || res.status !== 0;
 
-/** `{ path, deleted }` per entry of `git diff --name-status --no-renames -z`. */
+const zList = (stdout) => stdout.split("\0").filter(Boolean);
+
+/** `{ path, added, deleted }` per entry of `git diff --name-status --no-renames -z`. */
 const parseNameStatus = (stdout) => {
-	const tokens = stdout.split("\0").filter(Boolean);
+	const tokens = zList(stdout);
 	const files = [];
 	for (let at = 0; at + 1 < tokens.length; at += 2)
-		files.push({ path: tokens[at + 1], deleted: tokens[at] === "D" });
+		files.push({
+			path: tokens[at + 1],
+			added: tokens[at] === "A",
+			deleted: tokens[at] === "D",
+		});
 	return files;
 };
 
-/** The change at `cwd` against the merge base of `base` and HEAD: `{ mergeBase, files }`
-    with `files` as `{ path, deleted }` (repo-relative, `/`-separated), or `{ broken }`. */
+/** The change at `cwd` against the merge base of `base` and HEAD: `{ mergeBase, files,
+    uncommitted, untracked }` with `files` as `{ path, added, deleted }` and the last two
+    as paths (repo-relative, `/`-separated), or `{ broken }`. */
 export function changedFiles(exec, cwd, base) {
 	const git = (...args) => exec("git", args, { cwd, encoding: "utf-8" });
 	const mergeBase = git("merge-base", "--end-of-options", base, "HEAD");
@@ -115,102 +96,28 @@ export function changedFiles(exec, cwd, base) {
 		};
 	const sha = mergeBase.stdout.trim();
 	const diff = git("diff", "--name-status", "--no-renames", "-z", sha);
-	const untracked = git(
+	const uncommitted = git("diff", "--name-only", "--no-renames", "-z", "HEAD");
+	const others = git(
 		"ls-files",
 		"--others",
 		"--exclude-standard",
 		"--full-name",
 		"-z",
 	);
-	const failed = [diff, untracked].find(failedRun);
+	const failed = [diff, uncommitted, others].find(failedRun);
 	if (failed)
 		return { broken: `git could not list the change: ${whyFailed(failed)}` };
+	const untracked = zList(others.stdout);
 	const files = parseNameStatus(diff.stdout);
-	for (const path of untracked.stdout.split("\0").filter(Boolean))
-		files.push({ path, deleted: false });
-	return { mergeBase: sha, files };
+	for (const path of untracked)
+		files.push({ path, added: true, deleted: false });
+	return {
+		mergeBase: sha,
+		files,
+		uncommitted: zList(uncommitted.stdout),
+		untracked,
+	};
 }
-
-/** True when `text` names `needle` as a whole name (not inside a longer one). */
-const mentions = (text, needle) =>
-	new RegExp(`(?<![\\w.-])${literal(needle)}(?!\\.?[\\w-])`).test(text);
-
-/** True when `text` reads the root file `name`: `../<name>`, or the quoted name on a
-    line that calls read...(). */
-const readsRootFile = (text, name) => {
-	const upward = new RegExp(`\\.\\./${literal(name)}(?!\\.?[\\w-])`);
-	const quoted = new RegExp(`["'\`]${literal(name)}["'\`]`);
-	return text
-		.split("\n")
-		.some(
-			(line) =>
-				upward.test(line) || (/\bread\w*\(/i.test(line) && quoted.test(line)),
-		);
-};
-
-/** The reason a test's `text` names the changed file outside tests/, or null. */
-const nameReason = ({ path, deleted }, text) => {
-	const gone = deleted ? " (deleted)" : "";
-	if (!path.includes("/"))
-		return readsRootFile(text, path) ? `reads ${path}${gone}` : null;
-	if (mentions(text, path)) return `names ${path}${gone}`;
-	const name = posix.basename(path);
-	if (!GENERIC_BASENAMES.has(name) && mentions(text, name))
-		return `names ${name} (basename of ${path})${gone}`;
-	return null;
-};
-
-/** `[test, reason]` for each changed test file that still exists. */
-const changedTestReasons = (changed) =>
-	changed
-		.filter((change) => !change.deleted && isTestFile(change.path))
-		.map((change) => [change.path, "changed test file"]);
-
-/** `[test, reason]` for each test Vitest relates to a changed module. */
-const relatedReasons = (changed, related) =>
-	changed.flatMap((change) =>
-		(related.get(change.path) ?? []).map((test) => [
-			test,
-			`imports ${change.path} (vitest related)`,
-		]),
-	);
-
-/** `[test, reason]` for each test whose text names a changed file outside tests/. */
-const namedReasons = (changed, tests) =>
-	changed
-		.filter((change) => !change.path.startsWith("tests/"))
-		.flatMap((change) =>
-			[...tests]
-				.map(([file, text]) => [file, nameReason(change, text)])
-				.filter(([, reason]) => reason),
-		);
-
-/** The tests to run for `changed` (`{ path, deleted }`): `{ file, reasons }` sorted by
-    file. `tests` maps each test file to its text; `related` maps a changed module to the
-    tests Vitest relates to it. */
-export function selectTests({ changed, tests, related }) {
-	const picks = new Map();
-	const candidates = [
-		...changedTestReasons(changed),
-		...relatedReasons(changed, related),
-		...namedReasons(changed, tests),
-	];
-	for (const [file, reason] of candidates) {
-		if (!tests.has(file)) continue;
-		const reasons = picks.get(file) ?? [];
-		if (!reasons.includes(reason)) reasons.push(reason);
-		picks.set(file, reasons);
-	}
-	return [...picks]
-		.map(([file, reasons]) => ({ file, reasons }))
-		.sort((a, b) => a.file.localeCompare(b.file));
-}
-
-/** The changed files Vitest's module graph can relate tests to. */
-const relatedSources = (files) =>
-	files
-		.filter((f) => !f.deleted && !isTestFile(f.path) && MODULE.test(f.path))
-		.map((f) => f.path);
 
 /** The first of `candidates` with no node_modules in it or any folder above it:
     `{ parent }`, or `{ broken }` when there is none. */
@@ -250,70 +157,60 @@ export function planPush(selection) {
 	];
 }
 
-/** Every test file under `cwd`/tests, mapped to its text. */
-function readTests(cwd) {
-	const dir = join(cwd, "tests");
-	const tests = new Map();
-	if (!existsSync(dir)) return tests;
-	for (const entry of readdirSync(dir, { recursive: true })) {
-		const path = `tests/${toPosix(String(entry))}`;
-		if (isTestFile(path) && !path.includes("/node_modules/"))
-			tests.set(path, readFileSync(join(cwd, path), "utf-8"));
-	}
-	return tests;
-}
+/** selectTests, loaded only here: a parser that is not installed is then a broken run
+    (exit 2) that says so, not a crash. */
+const traceTests = async (changed, cwd) => {
+	const { selectTests } = await import("./test-graph.mjs");
+	return selectTests(changed, cwd);
+};
 
-/** Maps each of `sources` (repo-relative) to the tests Vitest relates to it, through
-    Vitest's own module graph. Throws when Vitest cannot start. */
-export async function vitestRelated(cwd, sources) {
-	const { createVitest } = await import("vitest/node");
-	const sink = new Writable({ write: (_chunk, _encoding, done) => done() });
-	const vitest = await createVitest(
-		"test",
-		{ root: cwd, watch: false, run: true, forceRerunTriggers: [] },
-		{},
-		{ stdout: sink, stderr: sink },
-	);
-	const related = new Map();
-	try {
-		for (const source of sources) {
-			vitest.config.related = [toPosix(resolve(cwd, source))];
-			const specs = await vitest.getRelevantTestSpecifications();
-			related.set(
-				source,
-				specs.map((spec) => toPosix(relative(cwd, spec.moduleId))),
-			);
-		}
-	} finally {
-		await vitest.close();
-	}
-	return related;
-}
-
-/** The plan for `options`: the change, the picked tests and the steps, or `{ broken }`. */
-async function buildPlan(options, { cwd, exec, related }) {
+/** The plan for `options`: the change, the picked tests, what each changed file has
+    (`coverage`) and the steps, or `{ broken }`. */
+async function buildPlan(options, { cwd, exec, select }) {
 	const changes = changedFiles(exec, cwd, options.base);
 	if (changes.broken) return changes;
-	const sources = relatedSources(changes.files);
-	let relatedMap = new Map();
 	try {
-		if (sources.length > 0) relatedMap = await related(cwd, sources);
+		const { picks, coverage } = await select(changes.files, cwd);
+		return {
+			...changes,
+			base: options.base,
+			selection: picks,
+			coverage,
+			steps: planPush(picks),
+		};
 	} catch (error) {
 		return {
-			broken: `vitest related could not run: ${error?.message ?? error}`,
+			broken: `the tests could not be traced: ${error?.message ?? error}`,
 		};
 	}
-	const selection = selectTests({
-		changed: changes.files,
-		tests: readTests(cwd),
-		related: relatedMap,
-	});
-	return {
-		...changes,
-		base: options.base,
-		selection,
-		steps: planPush(selection),
-	};
+}
+
+const uncovered = (plan) =>
+	plan.coverage.filter(({ tests, scans }) => tests + scans === 0);
+
+/** How many tests each changed file picked, then the files with none of their own. */
+function printCoverage(plan, out) {
+	for (const { path, tests, scans } of plan.coverage)
+		out(
+			`  ${path}: ${tests} test file(s)${scans ? `, ${scans} whole-repository scan(s)` : ""}\n`,
+		);
+	for (const { path } of uncovered(plan))
+		out(`check:push: no test covers ${path}\n`);
+	for (const { path, tests, scans } of plan.coverage)
+		if (tests === 0 && scans > 0)
+			out(`check:push: only whole-repository scans cover ${path}\n`);
+}
+
+/** Warns about what a push would not send, or a check would not see. */
+function printWarnings({ uncommitted, untracked }, err) {
+	if (uncommitted.length + untracked.length > 0)
+		err(
+			`check:push: warning: ${uncommitted.length} uncommitted and ${untracked.length} untracked file(s): the checks run on the working tree, but a push sends only the commits\n`,
+		);
+	if (untracked.length > 0)
+		err(
+			`check:push: warning: smoke:copied copies tracked files only, so it does not see ${untracked.join(", ")}\n`,
+		);
 }
 
 function printPlan(plan, out) {
@@ -323,13 +220,17 @@ function printPlan(plan, out) {
 	plan.steps.forEach((step, at) => {
 		out(`  ${at + 1}. ${step.name}: ${step.show}\n`);
 	});
-	if (plan.selection.length === 0) {
+	if (plan.selection.length === 0)
 		out("check:push: no tests selected for this change\n");
-		return;
+	else out(`check:push: ${plan.selection.length} test file(s) selected:\n`);
+	for (const { file, reasons } of plan.selection) {
+		for (const reason of reasons.slice(0, MAX_REASONS))
+			out(`  ${file}: ${reason}\n`);
+		const more = reasons.length - MAX_REASONS;
+		if (more > 0) out(`  ${file}: and ${more} more changed file(s)\n`);
 	}
-	out(`check:push: ${plan.selection.length} test file(s) selected:\n`);
-	for (const { file, reasons } of plan.selection)
-		for (const reason of reasons) out(`  ${file}: ${reason}\n`);
+	out("check:push: tests per changed file:\n");
+	printCoverage(plan, out);
 }
 
 /** What stops the checks from starting at all (pnpm or Vitest missing), or null. */
@@ -414,11 +315,20 @@ const RUNNERS = {
 
 const seconds = (ms) => `${(ms / 1000).toFixed(1)}s`;
 
-/** Runs `steps` in order; the exit code of the first that does not pass, else 0. */
-function runSteps(steps, ctx) {
+/** The last line of a run whose checks all passed. It vouches for the push only when
+    the working tree is what the push sends. */
+function verdict(plan, took) {
+	const gaps = uncovered(plan).length;
+	const note = gaps > 0 ? `; no test covers ${gaps} changed file(s)` : "";
+	return plan.uncommitted.length + plan.untracked.length > 0
+		? `check:push: the working tree passed in ${took}${note}; the commits were not checked on their own: commit, then run it again\n`
+		: `check:push: passed in ${took}${note}\n`;
+}
+
+/** Runs the plan's steps in order; the exit code of the first that does not pass, else 0. */
+function runSteps(plan, ctx) {
 	const started = ctx.now();
-	let ranTests = true;
-	for (const step of steps) {
+	for (const step of plan.steps) {
 		const at = ctx.now();
 		const result = RUNNERS[step.kind](step, ctx);
 		const took = seconds(ctx.now() - at);
@@ -433,24 +343,22 @@ function runSteps(steps, ctx) {
 			return 2;
 		}
 		if (result.status === "empty") {
-			ranTests = false;
 			ctx.out(`check:push: ${step.name}: no tests selected, none ran\n`);
 		} else {
 			ctx.out(`check:push: ${step.name}: passed (${took})\n`);
 		}
 	}
-	const note = ranTests ? "" : "; no tests were selected";
-	ctx.out(`check:push: passed in ${seconds(ctx.now() - started)}${note}\n`);
+	ctx.out(verdict(plan, seconds(ctx.now() - started)));
 	return 0;
 }
 
 /** The `check:push` run: returns the exit code, writing through `out`/`err`. `exec` is
-    spawnSync-shaped and `related` stands in for vitestRelated; tests pass fakes. */
+    spawnSync-shaped and `select` is selectTests-shaped; tests pass fakes. */
 export async function checkPush({
 	args,
 	cwd = ROOT,
 	exec = spawnSync,
-	related = vitestRelated,
+	select = traceTests,
 	tempCandidates = defaultTempCandidates(),
 	above = nodeModulesAbove,
 	now = Date.now,
@@ -462,19 +370,20 @@ export async function checkPush({
 		err(`check:push: broken: ${options.error}\n`);
 		return 2;
 	}
-	const plan = await buildPlan(options, { cwd, exec, related });
+	const plan = await buildPlan(options, { cwd, exec, select });
 	if (plan.broken) {
 		err(`check:push: broken: ${plan.broken}\n`);
 		return 2;
 	}
 	printPlan(plan, out);
+	printWarnings(plan, err);
 	if (options.list) return 0;
 	const problem = toolProblem(exec, cwd);
 	if (problem) {
 		err(`check:push: broken: ${problem}\n`);
 		return 2;
 	}
-	return runSteps(plan.steps, {
+	return runSteps(plan, {
 		cwd,
 		exec,
 		tempCandidates,
