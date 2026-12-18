@@ -1229,6 +1229,13 @@ describe("earlier proofs in the CLI and the odin envelope", () => {
 });
 
 describe("rerunCommand: a vitest -t pattern for an it.each title", () => {
+	/** A temporary project whose package.json names vitest. */
+	const vitestProject = () => {
+		const dir = tempDir();
+		put(dir, "package.json", '{ "devDependencies": { "vitest": "^4" } }');
+		return dir;
+	};
+
 	it.each([
 		["adds (%s)", "adds (1)", "adds (%s)x"],
 		["sums $a and $b.c", "sums 1 and 2", "sums  and 2x"],
@@ -1236,7 +1243,7 @@ describe("rerunCommand: a vitest -t pattern for an it.each title", () => {
 		["case %#: %o", "case 0: {}", "case : {}"],
 	])("the title %s runs %s", (title, expanded, other) => {
 		const { command } = rerunCommand(
-			ROOT,
+			vitestProject(),
 			undefined,
 			"tests/x.test.mjs",
 			title,
@@ -1283,7 +1290,7 @@ describe("rerunCommand: a vitest -t pattern for an it.each title", () => {
 
 	it("a title with no placeholder stays a literal pattern", () => {
 		const { command } = rerunCommand(
-			ROOT,
+			vitestProject(),
 			undefined,
 			"tests/x.test.mjs",
 			"B3: a (b) $5",
