@@ -1003,6 +1003,41 @@ describe("B17: a delete stopped part way is finished by running again", () => {
 	);
 
 	it(
+		"the .git file gone and a file outside .odin arrived since: broken, it is named and survives, nothing is deleted",
+		() => {
+			const fx = interrupted("worktree", "");
+			expect(existsSync(`${fx.wt}/.git`)).toBe(false);
+			put(fx.wt, ".odin/late-evidence.log", "late\n");
+			put(fx.wt, "my-work.ts", "work\n");
+			const { exitCode, env } = rerun(fx);
+			expect(exitCode).toBe(2);
+			expect(env.summary).toMatch(
+				/^preserve: my-work\.ts arrived after the removal started; nothing is deleted; move it out of .*wt-a and run again; the preserved snapshot .+\.json is kept$/,
+			);
+			expect(readFileSync(`${fx.wt}/my-work.ts`, "utf-8")).toBe("work\n");
+			expect(readFileSync(`${fx.wt}/.odin/late-evidence.log`, "utf-8")).toBe(
+				"late\n",
+			);
+			expect(
+				readFileSync(`${fx.store}/objects/${sha("late\n")}`, "utf-8"),
+			).toBe("late\n");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"the .git file gone and only empty folders left outside .odin: the re-run finishes",
+		() => {
+			const fx = interrupted("worktree", "");
+			mkdirSync(`${fx.wt}/build/empty`, { recursive: true });
+			const { env } = rerun(fx);
+			expect(env.verdict).toBe("acceptable");
+			finished(fx);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"a copy damaged since the stop is written again from the sources and the re-run finishes",
 		() => {
 			const fx = interrupted("worktree", "build");

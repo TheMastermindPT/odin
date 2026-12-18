@@ -8,6 +8,9 @@
 //                 untracked files (`git status --porcelain --ignore-submodules=none`;
 //                 once a removal was started, a tracked file it deleted is not one).
 //                 With the `.git` file gone only the lock can be checked
+//   arrivedOf     with the `.git` file gone, every entry outside `.odin/` that remains:
+//                 it arrived after the removal started (`.git` is deleted last), so
+//                 the removal is refused, naming them
 //   deleteWorktree
 //                 deletes the worktree folder, then its git dir. In the worktree
 //                 `.odin`, then the top `.gitignore`, then the `.git` file go last, and
@@ -23,13 +26,13 @@
 // delete stops there, broken, naming what remains; nothing is retried or followed. A
 // failed prune is broken too; the evidence is already preserved by then.
 //
-// Importable: refusalOf, deleteWorktree, Removal.
+// Importable: refusalOf, arrivedOf, deleteWorktree, Removal.
 
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { gitProblem, runGit } from "./git.ts";
 import type { Worktree } from "./preserve-sources.ts";
-import { deleteTree } from "./preserve-walk.ts";
+import { deleteTree, walkTree } from "./preserve-walk.ts";
 
 /** The outcome: removed, with the links removed itself on the way (worktree paths,
     and git-dir ones as `<git-dir>/...`), or why not. */
@@ -86,6 +89,18 @@ export const refusalOf = (wt: Worktree, started: boolean): string | null => {
 	} catch (error) {
 		return messageOf(error);
 	}
+};
+
+/** The entries outside `.odin/` that remain in `wt` once its `.git` file is gone, or
+    none while it exists. The delete leaves `.git` for last, so by then every other
+    entry was already deleted: a file, link or other entry there now (an empty folder
+    holds nothing) arrived after the removal started, and must not be deleted. */
+export const arrivedOf = (wt: Worktree): string[] => {
+	if (!existsSync(wt.top) || existsSync(join(wt.top, ".git"))) return [];
+	const walk = walkTree(wt.top);
+	return [...walk.files, ...walk.links, ...walk.others]
+		.filter((path) => path !== ".odin" && !path.startsWith(".odin/"))
+		.sort();
 };
 
 /** Which side a delete step is on, for the test seam. */

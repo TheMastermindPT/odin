@@ -43,7 +43,7 @@ import {
 } from "./contract.ts";
 import { gitProblem, runGit } from "./git.ts";
 import { takeLock } from "./preserve-lock.ts";
-import { deleteWorktree, refusalOf } from "./preserve-remove.ts";
+import { arrivedOf, deleteWorktree, refusalOf } from "./preserve-remove.ts";
 import {
 	clearRemoval,
 	markRemoval,
@@ -251,6 +251,22 @@ const isInside = (cwd: string, wt: Worktree): boolean => {
 /** Why the removal stops before anything is deleted: an unreadable snapshot, one of
     git's refusals, or a source changed since the snapshot (git's refusals checked
     again after that second read); null when the delete may go ahead. */
+/** Why `wt` must not be deleted now, or null: git's refusals, or, once its `.git`
+    file is gone, entries outside `.odin/` that arrived after the removal started. */
+const refusedNow = (
+	{ wt, started }: { readonly wt: Worktree; readonly started: boolean },
+	stored: Stored,
+): string | null => {
+	const kept = `the preserved snapshot ${stored.name} is kept`;
+	const why = refusalOf(wt, started);
+	if (why !== null)
+		return `preserve: git worktree remove refused: ${why}; ${kept}`;
+	const arrived = arrivedOf(wt);
+	return arrived.length > 0
+		? `preserve: ${arrived.join(", ")} arrived after the removal started; nothing is deleted; move ${arrived.length > 1 ? "them" : "it"} out of ${wt.top} and run again; ${kept}`
+		: null;
+};
+
 const stopBefore = (
 	{ wt, started }: { readonly wt: Worktree; readonly started: boolean },
 	stored: Stored,
@@ -258,16 +274,13 @@ const stopBefore = (
 ): string | null => {
 	if (stored.uncertain)
 		return "preserve: a snapshot was unreadable and set aside; run again before removing";
-	const refusedBy = (why: string): string =>
-		`preserve: git worktree remove refused: ${why}; the preserved snapshot ${stored.name} is kept`;
-	const first = refusalOf(wt, started);
-	if (first !== null) return refusedBy(first);
+	const first = refusedNow({ wt, started }, stored);
+	if (first !== null) return first;
 	at.beforeRecheck?.();
 	const changed = differingPath(stored.snapshot, collectSources(wt));
 	if (changed !== null)
 		return `preserve: ${changed.slice(changed.indexOf(":") + 1)} changed after it was preserved; run again`;
-	const again = refusalOf(wt, started);
-	return again === null ? null : refusedBy(again);
+	return refusedNow({ wt, started }, stored);
 };
 
 /** Removes the worktree once every condition holds (see the header): the links
