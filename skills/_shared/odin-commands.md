@@ -148,8 +148,9 @@ is broken before anything is built, with `dependencies changed: <path>; --link
 `--shadow`). Drop that `--link` from the preflight line and install in the
 command. The runner runs without a shell, so wrap it:
 `-- sh -c '<install> && <runner> <args> "$@"' sh {tests}`. `{report}` is filled
-in inside the quoted string; `{tests}` expands only as its own word, so it goes
-after `sh` and reaches the runner as `"$@"`.
+in inside the quoted string; put it in double quotes there (`"{report}"`), or a
+Windows path loses its backslashes. `{tests}` expands only as its own word, so
+it goes after `sh` and reaches the runner as `"$@"`.
 A run that changed a linked folder is broken too, naming what changed; the
 folder is not restored. Reinstall it in the working tree, then re-run that call
 without `--link`, as above.
