@@ -226,7 +226,8 @@ the worktree, unlinking links without following them.
 2. Run `git -C <path> status --short --branch --ignored`. Its `!!` rows are ignored
    files and folders, such as a local database; `odin preserve` copies only Odin's
    own files, so the removal deletes the rest without naming them. If the first
-   line says `HEAD (no branch)`, put the commits on a branch before you go on.
+   line says `HEAD (no branch)`, show the developer its commits and ask which branch
+   should keep them before you go on.
 3. Show the developer every `data.skipped` row (`path`, `reason`) and every `!!`
    row outside `.odin/`. None of them is copied, and the removal deletes them all.
 4. Once the developer agrees, run it again with `--remove`, from another checkout.

@@ -87,7 +87,10 @@ describe("odin preserve in the skills", () => {
 	});
 
 	it.each([
-		["commits on no branch are kept", "put the commits on a branch before"],
+		[
+			"commits on no branch are the developer's choice",
+			"show the developer its commits and ask which branch should keep them before you go on.",
+		],
 		[
 			"a refusal never falls back to git",
 			"Report it and stop; never fall back to `git worktree remove` or a forced delete.",
