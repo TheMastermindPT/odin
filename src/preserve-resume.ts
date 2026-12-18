@@ -12,8 +12,10 @@
 //     change), then deletes the same link-safe way and prunes
 //   - without `--remove`, preserves and says a removal is unfinished
 //
-// A marker whose git dir is now a different folder (a new worktree at the same path)
-// is stale: it is cleared, and the new worktree is treated as never started.
+// The git dir gets a file holding the same random id as the marker. A live worktree whose
+// git dir lacks that id is a new one at the same path (a disk may give a new folder the
+// old one's inode, so the folder's own number cannot tell). Its marker is stale: it is
+// cleared, and the new worktree is treated as never started.
 //
 // Importable: markRemoval, clearRemoval, removalOf, Removing.
 
@@ -24,7 +26,6 @@ import {
 	readFileSync,
 	renameSync,
 	rmSync,
-	statSync,
 	writeFileSync,
 } from "node:fs";
 import type { Worktree } from "./preserve-sources.ts";
@@ -35,14 +36,26 @@ export type Removing = { readonly wt: Worktree; readonly snapshot: string };
 
 const markerOf = (store: Store): string => `${store.root}/removing.json`;
 
-/** The identity of the folder at `path` (device and inode), or "" once it is gone. */
-const idOf = (path: string): string => {
-	try {
-		const { dev, ino } = statSync(path, { bigint: true });
-		return `${dev}:${ino}`;
-	} catch {
-		return "";
-	}
+/** The file in a git dir that ties it to the marker of its removal. */
+const idFileOf = (gitDir: string): string => `${gitDir}/odin-removing`;
+
+/** The id the git dir holds, written first when it has none; a re-run keeps the old one,
+    so its marker still matches if it stops between the two writes. */
+const tiedId = (gitDir: string): string => {
+	const file = idFileOf(gitDir);
+	if (existsSync(file)) return readFileSync(file, "utf-8");
+	const id = randomBytes(8).toString("hex");
+	if (existsSync(gitDir)) writeFileSync(file, id);
+	return id;
+};
+
+/** True when a live worktree stands at `top` whose git dir does not hold `id`: another
+    one, made since. Without its `.git` file it is what a stopped delete left, and that
+    delete may have taken the id file already. */
+const isAnother = (top: string, gitDir: string, id: string): boolean => {
+	if (!existsSync(`${top}/.git`)) return false;
+	const file = idFileOf(gitDir);
+	return !existsSync(file) || readFileSync(file, "utf-8") !== id;
 };
 
 /** Writes the marker of a removal about to start, through a temp file and a rename. */
@@ -50,13 +63,14 @@ export const markRemoval = (store: Store, removing: Removing): void => {
 	mkdirSync(store.root, { recursive: true });
 	const path = markerOf(store);
 	const temp = `${path}.tmp-${process.pid}-${randomBytes(2).toString("hex")}`;
+	const id = tiedId(removing.wt.gitDir);
 	const marker = {
 		schema: 1,
 		worktree: removing.wt.top,
 		git_dir: removing.wt.gitDir,
 		common: removing.wt.common,
 		snapshot: removing.snapshot,
-		git_dir_id: idOf(removing.wt.gitDir),
+		git_dir_id: id,
 	};
 	writeFileSync(temp, `${JSON.stringify(marker, null, "\t")}\n`);
 	renameSync(temp, path);
@@ -90,8 +104,7 @@ export const removalOf = (store: Store): Removing | null => {
 		throw new Error(
 			`preserve: the removal marker ${path} is unreadable; a person must look at it`,
 		);
-	const now = idOf(git_dir as string);
-	if (now !== "" && now !== git_dir_id) {
+	if (isAnother(worktree as string, git_dir as string, git_dir_id)) {
 		clearRemoval(store);
 		return null;
 	}

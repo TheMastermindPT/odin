@@ -1097,6 +1097,12 @@ describe("B17: a delete stopped part way is finished by running again", () => {
 			git(fx.main, "worktree", "remove", "--force", fx.wt);
 			git(fx.main, "worktree", "add", "-q", fx.wt, "-b", "feat/b");
 			put(fx.wt, RED_LOG, "new red\n");
+			// A disk may give the new git dir the old one's inode: the marker must not
+			// rest on it, so it holds no number of the folder.
+			const marker = JSON.parse(
+				readFileSync(`${fx.store}/removing.json`, "utf-8"),
+			);
+			expect(marker.git_dir_id).toMatch(/^[0-9a-f]{16}$/);
 			const { env } = rerun(fx);
 			expect(env.verdict).toBe("acceptable");
 			expect(env.data.status).toBe("written");
