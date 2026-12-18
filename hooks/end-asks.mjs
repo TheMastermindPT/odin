@@ -26,23 +26,30 @@ const codeOf = (error) => error?.code ?? error?.message ?? error;
 
 const isName = (value) => typeof value === "string" && value !== "";
 
-/** True for an event that ends the main conversation's turn: one with any `agent_id`
-    is not the main conversation's. */
-const endsMain = ({ hook_event_name: name, reason, agent_id: agent }) =>
-	(agent ?? "") === "" &&
-	(name === "Stop" || (name === "SessionEnd" && reason === "clear"));
+const hasNoAgent = ({ agent_id: agent }) => (agent ?? "") === "";
+
+/** True for an event that ends somebody's questions: a Stop or `/clear` of the main
+    conversation (one with any `agent_id` is not its own), or a SubagentStop that names
+    its subagent. Claude Code's internal agents may send one that names none after every
+    turn: it ends nothing, in silence. */
+const endsAsks = (event) => {
+	const { hook_event_name: name, reason } = event;
+	if (name === "SubagentStop") return !hasNoAgent(event);
+	const isMainEnd =
+		name === "Stop" || (name === "SessionEnd" && reason === "clear");
+	return isMainEnd && hasNoAgent(event);
+};
 
 /** Whose questions the event ends, `{ session, agent }` (`agent` null for the main
     conversation), `{ problem }`, or null for an event that ends none. */
 const askerOf = (event) => {
-	const { session_id: session, agent_id: agent } = event ?? {};
-	const isAgents = event?.hook_event_name === "SubagentStop";
-	if (!isAgents && !endsMain(event ?? {})) return null;
+	if (!endsAsks(event ?? {})) return null;
+	const { session_id: session, agent_id: agent } = event;
 	if (!isName(session)) return { problem: "the hook event has no session_id" };
-	if (!isAgents) return { session, agent: null };
+	if (hasNoAgent(event)) return { session, agent: null };
 	return isName(agent)
 		? { session, agent }
-		: { problem: "the hook event has no agent_id" };
+		: { problem: "the hook event's agent_id is no text" };
 };
 
 /** Removes the asker's markers under `common`: what could not be read or removed. */

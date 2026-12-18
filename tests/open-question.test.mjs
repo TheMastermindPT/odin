@@ -438,11 +438,15 @@ describe("a question a fork of the session asked", () => {
 	);
 
 	it(
-		"a subagent's stop that names no agent ends nothing, and says so",
+		"a subagent's stop that names no agent ends nothing, in silence; one that names it wrong is told",
 		() => {
 			const dir = ignoredOdinRepo(temp());
 			ask(dir, "a", 5);
-			expect(endHook(dir, "SubagentStop")).toMatch(/no agent_id/);
+			expect(endHook(dir, "SubagentStop")).toBe("");
+			expect(endHook(dir, "SubagentStop", { agent_id: "" })).toBe("");
+			expect(endHook(dir, "SubagentStop", { agent_id: 7 })).toMatch(
+				/agent_id is no text/,
+			);
 			expect(markers(dir)).toEqual(["a"]);
 		},
 		TIMEOUT,
