@@ -59,7 +59,10 @@ const inScopeOf =
 	(feature: FeatureView | null, briefs: readonly BriefView[]) =>
 	(target: string): boolean => {
 		if (feature === null) return briefs.some((b) => b.file === target);
-		return target.startsWith(feature.path) || ARTIFACT_ROOTS.has(target);
+		// A whole path segment: `alpha2/...` is never inside `alpha`.
+		const inside =
+			target === feature.path || target.startsWith(`${feature.path}/`);
+		return inside || ARTIFACT_ROOTS.has(target);
 	};
 
 const statusStep = (next: Next): Step => {
@@ -121,16 +124,22 @@ export const firstBase = (r: NextReads, candidate: string): string => {
 	return found.sha;
 };
 
-/** The preflight call naming `file` at base..candidate. */
+/** The preflight call naming `file` (and its contract `slice`, when the caller named
+    one) at base..candidate. */
 export const preflightCall = (
 	file: string,
-	range: { readonly base: string; readonly candidate: string },
+	range: {
+		readonly base: string;
+		readonly candidate: string;
+		readonly slice?: string | undefined;
+	},
 ): string =>
 	shellLine([
 		"odin",
 		"preflight",
 		"--slice-file",
 		file,
+		...(range.slice === undefined ? [] : ["--slice", range.slice]),
 		"--base",
 		range.base,
 		"--candidate",

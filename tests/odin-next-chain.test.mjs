@@ -86,7 +86,7 @@ describe("B8: a flat design is a scope of its own", () => {
 	);
 
 	it(
-		"gate-passed asks once, and a clear review moves it on to validate",
+		"gate-passed asks once, and a clear review asks for the acceptance before validate",
 		() => {
 			const d = designWorld();
 			passedAt(d.dir, d.H, { feature: null, slice: "x-v1" });
@@ -98,8 +98,9 @@ describe("B8: a flat design is a scope of its own", () => {
 			);
 			review(d.dir, "r", { branch: "feat/x", commit: d.H });
 			const after = next(d.dir);
-			expect(after.exitCode).toBe(0);
-			expect(after.envelope.next).toBe(`/odin:validate ${DESIGN}`);
+			expect(after.exitCode).toBe(1);
+			expect(after.envelope.data.state).toBe("accept-before-validate");
+			expect(after.envelope.next).toMatch(/then \/odin:validate /);
 		},
 		TIMEOUT,
 	);

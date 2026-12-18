@@ -18,8 +18,10 @@
 // range (its base, exclusive, to the head), then the validation reports of the scope's
 // document: more-or-finish or flat-decision, deep-review-owed, review-cap or
 // review-blocked (fix commits counted after the newest slice commit only),
-// accept-before-validate, validate-owed, validation-failed, pr-confirm. `/odin:pr` is
-// never an exit-0 step: the commit a report validated is prose.
+// accept-before-validate (a flat design: always asked until a validation report on it
+// exists), validate-owed, then the newest report by `date:` decides: validation-failed
+// or pr-confirm (newest reports that disagree are an Unsure). `/odin:pr` is never an
+// exit-0 step: the commit a report validated is prose.
 //
 // Importable: Unsure, unsure, judgeBuilt, postBuild, step, short, Step, Built, Owed,
 // Review, Ending, SliceLook, ChainLook.
@@ -287,15 +289,15 @@ export type Review = {
 export type ChainLook = {
 	/** The reviews whose `branch:` is the branch; an unresolvable commit throws. */
 	readonly reviews: () => readonly Review[];
-	/** The verdicts of the validation reports whose `parent` is `doc`. */
+	/** The verdicts and `date:` of the validation reports whose `parent` is `doc`. */
 	readonly validations: (doc: string) => readonly {
 		readonly file: string;
 		readonly verdict: string;
+		readonly date: string;
 	}[];
 	/** True when `commit` is `tip` or in its history. */
 	readonly reaches: (commit: string, tip: string) => boolean;
-	/** The fix commits (`Review:` trailer) after the newest slice commit of base..head. */
-	/** The fix commits (a `Review:` trailer) at the top of the range, newest first. */
+	/** The fix commits (a `Review:` trailer) at the top of base..head, newest first. */
 	readonly fixesSinceSliceCommit: (range: {
 		readonly base: string;
 		readonly head: string;
@@ -368,36 +370,61 @@ const reviewedStep = (
 	});
 };
 
+type Report = ReturnType<ChainLook["validations"]>[number];
+
+/** The newest report by its `date:` (ties by file name never decide: reports of the
+    newest date that disagree are an Unsure), and every report, newest first. */
+const newestReport = (reports: readonly Report[]) => {
+	const sorted = [...reports].sort(
+		(a, b) => b.date.localeCompare(a.date) || a.file.localeCompare(b.file),
+	);
+	const [newest] = sorted;
+	const tied = sorted.filter((r) => r.date === newest?.date);
+	const evidence = sorted.map(
+		(r) =>
+			`${r.file}: verdict ${r.verdict} (${r.date === newest?.date ? "newest" : "older"})`,
+	);
+	if (new Set(tied.map((r) => r.verdict)).size > 1)
+		throw unsure(
+			`cannot tell the validation: the newest reports (date ${newest?.date || "none"}) disagree`,
+			"a person settles which validation holds, then runs odin next again",
+			evidence,
+		);
+	return { newest, evidence };
+};
+
+const validateOwed = (end: Ending): Step =>
+	step({
+		state: "validate-owed",
+		stage: "validate",
+		next: `/odin:validate ${end.doc}`,
+		reason: `the review at ${short(end.head)} is clear and nothing validated it`,
+		gate: { name: "validation", state: "pending", evidence: [] },
+	});
+
 const validationStep = (look: ChainLook, end: Ending): Step => {
 	const reports = look.validations(end.doc);
-	const evidence = reports.map((r) => `${r.file}: verdict ${r.verdict}`);
-	if (reports.length === 0)
-		return step({
-			state: "validate-owed",
-			stage: "validate",
-			next: `/odin:validate ${end.doc}`,
-			reason: `the review at ${short(end.head)} is clear and nothing validated it`,
-			gate: { name: "validation", state: "pending", evidence: [] },
-		});
-	const pass = reports.find((r) => r.verdict === "pass");
-	if (pass !== undefined)
+	if (reports.length === 0) return validateOwed(end);
+	const { newest, evidence } = newestReport(reports);
+	if (newest?.verdict === "pass")
 		return step({
 			state: "pr-confirm",
 			stage: "pr",
-			next: `none (${pass.file} says pass, but which commit it validated is prose (candidate_revision); the developer confirms it is ${end.head.slice(0, 12)}, then /odin:pr ${end.doc})`,
-			reason: "a validation says pass; the commit it checked is not a record",
+			next: `none (${newest.file} says pass, but which commit it validated is prose (candidate_revision); the developer confirms it is ${end.head.slice(0, 12)}, then /odin:pr ${end.doc})`,
+			reason:
+				"the newest validation says pass; the commit it checked is not a record",
 			gate: { name: "validation", state: "unknown", evidence },
 		});
-	if (reports.every((r) => r.verdict === "fail"))
+	if (newest?.verdict === "fail")
 		return step({
 			state: "validation-failed",
 			stage: "validate",
-			next: `none (the developer settles the failed validation ${reports.map((r) => r.file).join(", ")})`,
-			reason: "every validation of the feature failed",
+			next: `none (the developer settles the failed validation ${newest.file})`,
+			reason: "the newest validation failed",
 			gate: { name: "validation", state: "failed", evidence },
 		});
 	throw unsure(
-		"cannot tell the validation: a report's verdict is neither pass nor fail",
+		"cannot tell the validation: the newest report's verdict is neither pass nor fail",
 		"a person fixes the report's verdict, then runs odin next again",
 		evidence,
 	);
@@ -429,6 +456,17 @@ const acceptBeforeValidate = (end: Ending): Step =>
 		},
 	});
 
+/** A flat design's acceptance is prose odin accept never records: with a clear review
+    at the head it is asked, until a validation report on the design exists (row 24). */
+const acceptFlat = (end: Ending): Step =>
+	step({
+		state: "accept-before-validate",
+		stage: "validate",
+		next: `none (the developer records the acceptance of ${end.doc} at ${short(end.head)} in its Developer Context, then /odin:validate ${end.doc})`,
+		reason: "the review is clear; a flat design's acceptance is not a record",
+		gate: { name: "acceptance", state: "awaiting", evidence: [end.doc] },
+	});
+
 /** The step when no review is in the range: a question, or a review owed. */
 const unreviewedStep = (look: ChainLook, end: Ending): Step => {
 	if (end.kind === "feature") return moreOrFinish(end);
@@ -454,5 +492,7 @@ export const postBuild = (look: ChainLook, end: Ending): Step => {
 	const blocked = reviewedStep(look, end, atHead);
 	if (blocked !== null) return blocked;
 	if (end.toAccept.length > 0) return acceptBeforeValidate(end);
+	if (end.kind === "design" && look.validations(end.doc).length === 0)
+		return acceptFlat(end);
 	return validationStep(look, end);
 };

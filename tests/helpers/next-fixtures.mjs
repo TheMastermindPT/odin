@@ -8,6 +8,7 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { recordApproval } from "../../skills/_shared/approval.mjs";
+import { shellWords } from "../../skills/_shared/shell-word.mjs";
 import { runCli } from "../../src/cli.ts";
 import { commonDirOf, git, ignoredOdinRepo, put } from "./status.mjs";
 
@@ -17,7 +18,13 @@ export const S2 = `${FEATURE}/slices/02-s2.md`;
 export const INTENT = `${FEATURE}/intent.md`;
 
 const front = (fields) =>
-	`---\ndate: d\nauthor: a\ncommit: c\nrepository: r\n${Object.entries(fields)
+	`---\n${Object.entries({
+		date: "d",
+		author: "a",
+		commit: "c",
+		repository: "r",
+		...fields,
+	})
 		.filter(([, value]) => value !== undefined)
 		.map(([key, value]) => `${key}: ${value}`)
 		.join("\n")}\n---\n`;
@@ -176,12 +183,12 @@ export const review = (dir, name, { branch, commit: at, status = "clear" }) =>
 		`${front({ branch, commit: at, status: "ready", merge_status: status })}\n# Code Review\n`,
 	);
 
-/** A validation report `name` of `parent`. */
-export const validation = (dir, name, { parent, verdict }) =>
+/** A validation report `name` of `parent`, dated `date`. */
+export const validation = (dir, name, { parent, verdict, date = "d" }) =>
 	put(
 		dir,
 		`.odin/artifacts/validation/${name}.md`,
-		`${front({ status: "ready", verdict, parent: `"${parent}"` })}\n## Validation Report\n`,
+		`${front({ date, status: "ready", verdict, parent: `"${parent}"` })}\n## Validation Report\n`,
 	);
 
 /** `odin ...args` in-process in `cwd`: its exit code and envelope. */
@@ -191,5 +198,31 @@ export const odin = (cwd, args) => {
 };
 
 export const next = (cwd, args = []) => odin(cwd, ["next", ...args]);
+
+// A vitest stand-in the runner detection finds (kept out of git): it writes a JUnit
+// report where B1 and B2 pass only when `src/a.mjs` exists, so a commit adding it is
+// red against a base without it.
+const FAKE_VITEST = `import { existsSync, writeFileSync } from "node:fs";
+const out = process.argv.find((a) => a.startsWith("--outputFile="))?.slice(13);
+const pass = existsSync("src/a.mjs");
+const fail = pass ? "" : '<failure message="no src/a.mjs">t</failure>';
+const cases = ["B1: adds", "B2: subtracts"]
+	.map((n) => \`<testcase classname="tests/a.test.mjs" name="\${n}">\${fail}</testcase>\`)
+	.join("");
+if (out) writeFileSync(out, \`<?xml version="1.0"?><testsuites><testsuite name="t">\${cases}</testsuite></testsuites>\`);
+process.exit(pass ? 0 : 1);
+`;
+
+/** Installs the vitest stand-in in `dir`, ignored by git. */
+export const withRunner = (dir) => {
+	put(dir, "node_modules/vitest/vitest.mjs", FAKE_VITEST);
+	appendFileSync(join(dir, ".git", "info", "exclude"), "node_modules/\n");
+};
+
+/** Runs the `odin ...` command step `line` in `dir`: its exit code and envelope. */
+export const perform = (dir, line) => {
+	if (!line.startsWith("odin ")) throw new Error(`not a command step: ${line}`);
+	return odin(dir, shellWords(line).slice(1));
+};
 
 export const short = (sha) => sha.slice(0, 7);

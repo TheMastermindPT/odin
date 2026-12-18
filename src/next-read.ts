@@ -24,8 +24,12 @@ import {
 	loadLaneThresholds,
 	renamedRangeFiles,
 } from "../skills/_shared/lane.mjs";
+import { shellLine } from "../skills/_shared/shell-word.mjs";
 import { runPreflight } from "../skills/_shared/slice-preflight.mjs";
-import { parseTestContract } from "../skills/_shared/test-contract.mjs";
+import {
+	contractSections,
+	parseTestContract,
+} from "../skills/_shared/test-contract.mjs";
 import type {
 	Built,
 	ChainLook,
@@ -120,26 +124,29 @@ export const readNext = (cwd: string) => {
 		isAncestor(root, commit, tip);
 	const open = openerOf(read);
 
-	const plans = new Map<string, ReturnType<typeof runPreflight> | null>();
+	const plans = new Map<string, ReturnType<typeof runPreflight>>();
+	/** Preflight's own check of the built slice, in-process. A check that throws is an
+	    Unsure: only a plan whose lines lack a runner reads as no runner. */
 	const planOf = (built: Built) => {
 		const key = `${built.abs}\0${built.contract}\0${built.base}\0${built.candidate}`;
-		if (!plans.has(key)) {
-			try {
-				plans.set(
-					key,
-					runPreflight({
-						artifact: built.abs,
-						slice: built.contract,
-						base: built.base,
-						candidate: built.candidate,
-						cwd: root,
-					}),
-				);
-			} catch {
-				plans.set(key, null);
-			}
+		const known = plans.get(key);
+		if (known !== undefined) return known;
+		try {
+			const plan = runPreflight({
+				artifact: built.abs,
+				slice: built.contract,
+				base: built.base,
+				candidate: built.candidate,
+				cwd: root,
+			});
+			plans.set(key, plan);
+			return plan;
+		} catch (error) {
+			throw unsure(
+				`cannot tell the reprove-red lines: preflight's check failed: ${messageOf(error)}`,
+				"a person fixes what the check names, then runs odin next again",
+			);
 		}
-		return plans.get(key) ?? null;
 	};
 
 	const sliceLook: SliceLook = {
@@ -157,13 +164,15 @@ export const readNext = (cwd: string) => {
 		},
 		reproveLine: (built, behaviour) => {
 			const plan = planOf(built);
-			if (plan === null) return null;
 			const named = new RegExp(`::${behaviour}(?![\\w])`);
-			return (
-				[...plan.reprove, ...plan.reprovePin].find(
-					(line) => named.test(line) && line.includes(" -- "),
-				) ?? null
+			const line = [...plan.reprove, ...plan.reprovePin].find(
+				(l) => named.test(l) && l.includes(" -- "),
 			);
+			if (line === undefined) return null;
+			// The place, so the proof line names this contract even when the commit is
+			// shared by stacked slices or the file holds several contracts.
+			const place = ["--slice-file", built.file, "--slice", built.contract];
+			return `${shellLine(place)} ${line}`;
 		},
 	};
 
@@ -204,7 +213,13 @@ export const readNext = (cwd: string) => {
 						homePath({ home, dir: parent }) !== wanted
 					)
 						return [];
-					return [{ file: open(file), verdict: report?.fm.verdict ?? "" }];
+					return [
+						{
+							file: open(file),
+							verdict: report?.fm.verdict ?? "",
+							date: report?.fm.date ?? "",
+						},
+					];
 				},
 			);
 		},
@@ -258,6 +273,14 @@ export const readNext = (cwd: string) => {
 		commitOf,
 		reaches,
 		contractOf: (abs: string) => sliceIdOf(abs),
+		/** Every Test Contract id of the file at `abs`; none when it cannot be read. */
+		contractsOf: (abs: string): string[] => {
+			try {
+				return contractSections(readFileSync(abs, "utf-8")).map((s) => s.id);
+			} catch {
+				return [];
+			}
+		},
 		docAt: (file: string) => docAt(join(home, file)),
 		markdownIn: (dir: string) => markdownIn({ home, dir }),
 		sliceLook,

@@ -199,7 +199,16 @@ class FeatureWalk {
 		candidate: string,
 	): boolean {
 		const earlier = this.slices[i - 1];
-		const onBranch = slice.build_branch === this.r.branch && candidate === head;
+		const sharing = this.slices.filter(
+			(s) =>
+				s !== slice &&
+				s.build_branch === slice.build_branch &&
+				acceptedCommit(s) === null,
+		);
+		const onBranch =
+			slice.build_branch === this.r.branch &&
+			candidate === head &&
+			sharing.length === 0;
 		return (
 			onBranch && (earlier === undefined || acceptedCommit(earlier) !== null)
 		);

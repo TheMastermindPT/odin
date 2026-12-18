@@ -3,7 +3,6 @@
 // owed or stale red, the review-or-accept question, the workflow stops a context
 // lookup would have refused, and the fast lane's records.
 
-import { appendFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { runPreflight } from "../skills/_shared/slice-preflight.mjs";
@@ -17,6 +16,7 @@ import {
 	INTENT,
 	next,
 	passedAt,
+	perform,
 	preflightAt,
 	redAt,
 	review,
@@ -24,9 +24,10 @@ import {
 	S2,
 	short,
 	sliceText,
+	withRunner,
 	world,
 } from "./helpers/next-fixtures.mjs";
-import { put, temps } from "./helpers/status.mjs";
+import { temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
 const TIMEOUT = scaled(120_000);
@@ -161,12 +162,33 @@ describe("B4: an owed or stale red names the line preflight would", () => {
 	};
 
 	it(
-		"with a runner, the step is preflight's own reprove-red line for B2",
+		"a real reprove-red run of preflight's own line proves B1, then B2 is owed",
+		() => {
+			const w = world(temp());
+			withRunner(w.dir);
+			const Y2 = commit(w.dir, "src/a.mjs", "export const a = 1;\n", "impl");
+			expect(perform(w.dir, run(w.dir).envelope.next).exitCode).toBe(0);
+			const first = run(w.dir);
+			expect(first.data).toMatchObject({ state: "red-owed", who: "command" });
+			expect(first.envelope.next).toMatch(/^odin reprove-red .*B1: adds/);
+			expect(first.data.gate.evidence).toEqual([
+				`B1: no red at ${short(Y2)}`,
+				`B2: no red at ${short(Y2)}`,
+			]);
+			const ran = perform(w.dir, first.envelope.next);
+			expect(ran.envelope.verdict).toBe("acceptable");
+			const second = run(w.dir);
+			expect(second.envelope.next).toMatch(/^odin reprove-red .*B2: subtracts/);
+			expect(second.data.gate.evidence).toEqual([`B2: no red at ${short(Y2)}`]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"with a runner, a red proven only at an older commit is stale: preflight's line for B2",
 		() => {
 			const w = staleWorld();
-			// A vitest install the runner detection finds, kept out of git.
-			put(w.dir, "node_modules/vitest/vitest.mjs", "");
-			appendFileSync(`${w.dir}/.git/info/exclude`, "node_modules/\n");
+			withRunner(w.dir);
 			const plan = runPreflight({
 				artifact: `${w.dir}/${S1}`,
 				slice: "parse-v1",
@@ -183,7 +205,9 @@ describe("B4: an owed or stale red names the line preflight would", () => {
 			expect(data.gate.evidence).toEqual([
 				`B2: red proven at ${short(w.X)}, not at ${short(w.Y)}`,
 			]);
-			expect(envelope.next).toBe(`odin reprove-red ${line}`);
+			expect(envelope.next).toBe(
+				`odin reprove-red --slice-file ${S1} --slice parse-v1 ${line}`,
+			);
 		},
 		TIMEOUT,
 	);

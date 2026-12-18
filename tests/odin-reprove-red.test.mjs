@@ -314,7 +314,9 @@ describe("odin reprove-red broken", () => {
 			expect(status).toBe(2);
 			expect(env.summary).toBe("unknown option: --bogus");
 			expect(env.diagnostics).toContainEqual(
-				expect.stringMatching(/^usage: odin reprove-red \[--commit <rev>\] /),
+				expect.stringMatching(
+					/^usage: odin reprove-red \[--slice-file <path> \[--slice <id>\]\] \[--commit <rev>\] /,
+				),
 			);
 		},
 		TEST_TIMEOUT,

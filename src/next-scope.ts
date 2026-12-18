@@ -65,9 +65,21 @@ const designApproval = (r: NextReads, file: string): Step | null => {
 	]);
 };
 
-/** The flat design's one contract: `--slice`, else its only Test Contract. */
+/** `id` when it is one of the design's Test Contracts, else an Unsure naming them. */
+const namedContract = (r: NextReads, file: string, id: string): string => {
+	const ids = r.contractsOf(r.abs(file));
+	if (ids.includes(id)) return id;
+	throw unsure(
+		`${r.open(file)} has no Test Contract ${id}: it has ${ids.join(", ") || "none"}`,
+		`pass --slice <id> of one of ${r.open(file)}'s contracts`,
+	);
+};
+
+/** The flat design's one contract: `--slice` when it names one of its Test Contracts
+    (else an Unsure), else its only Test Contract. */
 const designContract = (r: NextReads, file: string, call: Call): string => {
-	const contract = call.slice ?? r.contractOf(r.abs(file));
+	if (call.slice !== undefined) return namedContract(r, file, call.slice);
+	const contract = r.contractOf(r.abs(file));
 	if (contract !== null) return contract;
 	throw unsure(
 		`cannot tell the contract of ${r.open(file)}: one ### Test Contract, or pass --slice <id>`,
@@ -113,7 +125,7 @@ const designOutcome = (r: NextReads, file: string, call: Call): Placed => {
 		feature: null,
 		contract,
 		...range,
-		preflight: preflightCall(shown, range),
+		preflight: preflightCall(shown, { ...range, slice: call.slice }),
 	};
 	const owed = judgeBuilt(r.sliceLook, built);
 	if (owed !== null) return { where: where(lane), step: owed };

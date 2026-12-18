@@ -49,12 +49,15 @@
 // one every odin command runs in (cli.ts), so a caller in a junction to the repository
 // runs as if inside it. Each judged run is appended to `<git-dir>/odin/verdicts.jsonl`
 // (verdict-log.ts recordRun; a usage error is not) and to the proof record
-// (proof-log.ts), its slice the slice file worked out, else the one `--commit` is.
+// (proof-log.ts), its slice the one `--slice-file <path>` names (with `--slice <id>` for
+// a file holding several contracts; both are taken before the helper's parser sees the
+// words), else the slice file worked out, else the one `--commit` is.
 // With no `--commit` (before `--`), the head of the slice built on the branch is re-proved
 // against the slice's base, both worked out (call-context.ts) unless `--base` is given,
 // and told in the `context:` diagnostic. A call with `--commit` keeps the helper's own
 // default base. `next` names the next step (next-step.ts).
 
+import { resolve } from "node:path";
 import { pinVerdict } from "../skills/_shared/reprove-pin.mjs";
 import {
 	type Bucket,
@@ -89,7 +92,7 @@ import {
 import { recordRun } from "./verdict-log.ts";
 
 const USAGE =
-	"odin reprove-red [--commit <rev>] [--base <rev>] [--test <path>::<name>]... [--link <path>]... [--support <path>]... [--env <NAME>=<value>]... [--timeout <seconds>] [--in <folder>] [--repeat <n>] [--expect red|green] [--language python|other] [--shadow two-sided] -- <executable> [args...]";
+	"odin reprove-red [--slice-file <path> [--slice <id>]] [--commit <rev>] [--base <rev>] [--test <path>::<name>]... [--link <path>]... [--support <path>]... [--env <NAME>=<value>]... [--timeout <seconds>] [--in <folder>] [--repeat <n>] [--expect red|green] [--language python|other] [--shadow two-sided] -- <executable> [args...]";
 
 /** What a named test's bucket says about the slice's red. */
 const BUCKETS = {
@@ -357,10 +360,12 @@ export const reproveRedCommand: Command = {
 	usage: USAGE,
 	judges: true,
 	dataSchema: DATA_SCHEMA,
-	run: (given, { cwd }): CommandResult => {
+	run: (all, { cwd }): CommandResult => {
+		const { named, given } = namedPlace(all, cwd);
 		const { args, context, sliceFile } = withRevisions(given, cwd);
+		const place = named ?? placeFileOf(sliceFile);
 		const result = recordRun(
-			{ cwd, place: placeOf(args, sliceFile), usage: USAGE },
+			{ cwd, place: placeOf(args, place), usage: USAGE },
 			() => {
 				const run = reproveOf(args, cwd);
 				const plan = followUpsOf(run, (words) => reproveOf(words, cwd));
@@ -447,17 +452,44 @@ const optionsOf = (args: readonly string[], name: string): string[] =>
 		word === name && own[at + 1] !== undefined ? [own[at + 1] ?? ""] : [],
 	);
 
+/** A slice file and the Test Contract a re-proof is recorded under. */
+type Place = { readonly file: string; readonly id: string | null };
+
+const placeFileOf = (file: string | undefined): Place | undefined =>
+	file === undefined ? undefined : { file, id: sliceIdOf(file) };
+
+const PLACE_FLAGS = new Set(["--slice-file", "--slice"]);
+
+/** The place the caller names with `--slice-file <path>` (and `--slice <id>` for a
+    file with several contracts), before `--`, and the arguments without them: the
+    helper never sees them. A commit several slices or contracts share is told by them,
+    never guessed. */
+const namedPlace = (
+	all: readonly string[],
+	cwd: string,
+): { named: Place | undefined; given: readonly string[] } => {
+	const end = all.indexOf("--");
+	const own = end === -1 ? all : all.slice(0, end);
+	const named = optionOf(own, "--slice-file");
+	const file = named === undefined ? undefined : resolve(cwd, named);
+	// Without --slice-file nothing is taken: the helper's parser judges the words.
+	if (file === undefined) return { named: undefined, given: all };
+	const kept = own.filter(
+		(word, at) => !PLACE_FLAGS.has(word) && !PLACE_FLAGS.has(own[at - 1] ?? ""),
+	);
+	const given = end === -1 ? kept : [...kept, ...all.slice(end)];
+	const id = optionOf(own, "--slice") ?? sliceIdOf(file);
+	return { named: { file, id }, given };
+};
+
 /** What a re-proof call is about, for the verdict log (verdict-log.ts) and the proof
-    record (proof-log.ts): its slice is the slice file its revisions were worked out
-    from, else the one the commit is (`by-commit`). */
-const placeOf = (args: readonly string[], sliceFile: string | undefined) => {
+    record (proof-log.ts): its slice is the slice file named or its revisions were
+    worked out from, else the one the commit is (`by-commit`). */
+const placeOf = (args: readonly string[], place: Place | undefined) => {
 	const expect = optionOf(args, "--expect");
 	const proof: ProofPlace = {
 		kind: expect === "green" ? "pin" : "red",
-		slice:
-			sliceFile === undefined
-				? "by-commit"
-				: { file: sliceFile, id: sliceIdOf(sliceFile) },
+		slice: place ?? "by-commit",
 		tests: optionsOf(args, "--test"),
 	};
 	return {

@@ -449,6 +449,89 @@ describe("B1 and B11: a commit's slice comes from real acceptance records", () =
 	);
 });
 
+/** Rewrites the Test Contract heading of the file at `rel` to name `ids`. */
+const contractsAs = (dir, rel, ids) => {
+	const file = join(dir, rel);
+	const text = readFileSync(file, "utf-8");
+	const [head, rest] = text.split("### Test Contract: s1\n");
+	const extra = ids
+		.slice(1)
+		.map((id) => `\n### Test Contract: ${id}\n\n- **Behavior B9**: Other.\n`)
+		.join("");
+	writeFileSync(file, `${head}### Test Contract: ${ids[0]}\n${rest}${extra}`);
+};
+
+describe("a commit's slice in the record is its Test Contract id, as every other line's", () => {
+	it(
+		"a run by commit names the contract, not the slice file id, and maps its tests",
+		() => {
+			const r = sliceRepo(temp(), redRuns(["B1: adds"]));
+			contractsAs(r.dir, SLICE_FILE(), ["parse-v1"]);
+			reprove(r.dir, r, ["B1: adds"]);
+			const [line] = records(r.dir);
+			expect(line).toMatchObject({ feature: "alpha", slice: "parse-v1" });
+			expect(line.tests[0].behaviour).toBe("B1");
+			const shown = odin(r.dir, ["proof", "show", "--slice", "parse-v1"]);
+			expect(shown.envelope.data.rows).toEqual([
+				expect.objectContaining({
+					feature: "alpha",
+					slice: "parse-v1",
+					behaviour: "B1",
+				}),
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a slice file with two contracts records slice null, never its file id",
+		() => {
+			const r = sliceRepo(temp(), redRuns(["B1: adds"]));
+			contractsAs(r.dir, SLICE_FILE(), ["parse-v1", "parse-v2"]);
+			reprove(r.dir, r, ["B1: adds"]);
+			const [line] = records(r.dir);
+			expect(line).toMatchObject({ feature: "alpha", slice: null });
+			expect(line.tests[0].behaviour).toBe("unmapped");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"--slice-file and --slice name the place a shared commit cannot tell",
+		() => {
+			const r = sliceRepo(temp(), redRuns(["B1: adds"]));
+			contractsAs(r.dir, SLICE_FILE(), ["parse-v1", "parse-v2"]);
+			const run = reprove(
+				r.dir,
+				r,
+				["B1: adds"],
+				["--slice-file", SLICE_FILE(), "--slice", "parse-v1"],
+			);
+			expect(run.envelope.verdict).toBe("acceptable");
+			const [line] = records(r.dir);
+			expect(line).toMatchObject({ feature: "alpha", slice: "parse-v1" });
+			expect(line.tests[0].behaviour).toBe("B1");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a flat design whose branch head is the commit records its contract, feature null",
+		() => {
+			const r = sliceRepo(temp(), redRuns(["B1: adds"]));
+			const design = ".odin/artifacts/designs/x.md";
+			put(r.dir, design, readFileSync(join(r.dir, SLICE_FILE()), "utf-8"));
+			git(r.dir, "rm", "-q", SLICE_FILE());
+			contractsAs(r.dir, design, ["x-v1"]);
+			reprove(r.dir, r, ["B1: adds"]);
+			const [line] = records(r.dir);
+			expect(line).toMatchObject({ feature: null, slice: "x-v1" });
+			expect(line.tests[0].behaviour).toBe("B1");
+		},
+		TIMEOUT,
+	);
+});
+
 describe("B6: two-sided per test", () => {
 	it(
 		"each test keeps its own unit's word when it differs from the run's",
