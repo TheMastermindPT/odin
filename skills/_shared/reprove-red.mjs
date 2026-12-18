@@ -146,7 +146,7 @@
 // formatReproveRed (that data as the CLI prints it); GIT_LOCATION (the variables that
 // point git at a repository, which the runner never gets, in any case).
 
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
 	closeSync,
@@ -216,6 +216,7 @@ import {
 	isTestData,
 	isTestTree,
 } from "./source-vocab.mjs";
+import { spawnToolSync } from "./spawn-tool.mjs";
 
 // The call parser lives in reprove-args.mjs; its error and git list stay importable here.
 export { GIT_LOCATION, ReproveUsageError };
@@ -657,12 +658,19 @@ const lstatSafe = (path) => {
 
 const isLink = (path) => lstatSafe(path)?.isSymbolicLink() ?? false;
 
+/** The note on a timed-out runner whose process tree could not be stopped (its
+    children may still write), else "". */
+const strayTree = (killTree) =>
+	killTree && !killTree.ok
+		? `; its child processes may still be running: ${killTree.detail}`
+		: "";
+
 /** The exit code of a `spawnSync` result. A command that cannot start or outlives
     `timeout` seconds is broken. */
 export const exitCodeOf = (result, command, timeout) => {
 	if (result.error?.code === "ETIMEDOUT")
 		throw new Error(
-			`timed out after ${timeout}s (the machine may be busy: re-run, or raise --timeout)`,
+			`timed out after ${timeout}s (the machine may be busy: re-run, or raise --timeout)${strayTree(result.killTree)}`,
 		);
 	if (result.error)
 		throw new Error(
@@ -686,7 +694,7 @@ const runnerEnv = (env) =>
 const runCommand = ({ args, log, timeout }, runDir, env) => {
 	const fd = openSync(log, "w");
 	try {
-		const result = spawnSync(args[0], args.slice(1), {
+		const result = spawnToolSync(args[0], args.slice(1), {
 			cwd: runDir,
 			env,
 			stdio: ["ignore", fd, fd],

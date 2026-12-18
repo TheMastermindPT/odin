@@ -170,9 +170,17 @@ describe("one interpreter call for every source (real Python)", () => {
 					join(purelib, "odin_probe.pth"),
 					`import os; ${touch(pth)}\n`,
 				);
+				// sitecustomize sits in site-packages too, where only -S stops it (-I does
+				// not). A distro's own sitecustomize in the standard library (Debian,
+				// Ubuntu) is found first, so a .pth line puts site-packages ahead of it:
+				// `site` handles every .pth file before it imports sitecustomize.
+				writeFileSync(
+					join(purelib, "odin_order.pth"),
+					`import sys; sys.path.insert(0, ${JSON.stringify(purelib)})\n`,
+				);
 				writeFileSync(join(purelib, "sitecustomize.py"), `${touch(custom)}\n`);
-				// The plant works: a plain start runs both.
-				execFileSync(python, ["-c", "pass"]);
+				// The plant works: a start with Odin's flags but -S runs both.
+				execFileSync(python, ["-I", "-B", "-c", "pass"]);
 				expect([existsSync(pth), existsSync(custom)]).toEqual([true, true]);
 				rmSync(pth);
 				rmSync(custom);
@@ -181,7 +189,8 @@ describe("one interpreter call for every source (real Python)", () => {
 					sources: [{ key: "k", text: "def test_x():\n    pass\n" }],
 				});
 				expect(facts.status).toBe("ok");
-				expect([existsSync(pth), existsSync(custom)]).toEqual([false, false]);
+				expect.soft(existsSync(pth), "the .pth file ran").toBe(false);
+				expect.soft(existsSync(custom), "sitecustomize.py ran").toBe(false);
 			} finally {
 				venv.remove();
 			}

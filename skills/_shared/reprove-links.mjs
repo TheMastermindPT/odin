@@ -10,10 +10,13 @@
 // A run that writes through a link anyway is caught after it (linkSnapshot,
 // changedLinkError), without hashing the whole folder: its top-level entries and those
 // of its `@scope`, `.pnpm` and `.bin` folders (name, kind, link target), the content of
-// the package managers' state files and the modification time of the folder and of
-// `.pnpm`. Any change is broken, but a tool cache (`.vite`, `.vite-temp`, `.cache`) a test runner
-// creates at the root on its first run, with the root's new modification time it
-// explains. Detection only: the real folder is not restored, the
+// the package managers' state files and the modification time of the folder, of
+// `.pnpm` and of each package entry at the root and in an `@scope` folder. Any change
+// is broken, but a tool cache (`.vite`, `.vite-temp`, `.cache`) a test runner creates
+// at the root on its first run, with the root's new modification time it explains: a
+// package swapped in the same run still changes that package's own time. Not seen: a
+// same-version swap inside pnpm's `.pnpm/<pkg>/node_modules` (no time recorded there),
+// and a swap by a copy that keeps modification times (`cp -a`). Detection only: the real folder is not restored, the
 // message says to reinstall it.
 //
 // Importable: unsafeLinkError, linkSnapshot, changedLinkError.
@@ -190,20 +193,39 @@ const contentOf = (path) => {
 const isRootScope = (at, name, kind) =>
 	at === "" && kind === "dir" && name.startsWith("@");
 
+/** True when `at` is the root or one of its `@scope` folders: where packages live. */
+const holdsPackages = (at) =>
+	at === "" || (at.startsWith("@") && !at.includes("/"));
+
+/** True for a package entry (a folder or link where packages live) whose own
+    modification time a swap changes; a tool cache is left out, as a run may write it. */
+const isTimedPackage = (at, name, kind) =>
+	holdsPackages(at) &&
+	!(at === "" && TOOL_CACHES.has(name)) &&
+	(kind === "dir" || kind.startsWith("link:"));
+
 /** The entries of `folder` (`at` its name in the snapshot, "" for the root) as
-    `name → kind`, set into `kinds`; an `@scope` folder of the root is listed too. */
+    `name → kind`, set into `kinds`; an `@scope` folder of the root is listed too, and
+    each package entry's modification time is set as `<name> (modified)`. */
 const listInto = (kinds, folder, at) => {
 	for (const name of namesIn(folder)) {
 		const key = at ? `${at}/${name}` : name;
 		const kind = kindOf(join(folder, name));
 		kinds.set(key, kind);
+		if (isTimedPackage(at, name, kind)) {
+			kinds.set(`${key} (modified)`, modifiedOf(join(folder, name)));
+		}
 		if (isRootScope(at, name, kind)) listInto(kinds, join(folder, name), key);
 	}
 };
 
+/** The modification time of `path` itself (a link's own, not its target's). */
+const modifiedOf = (path) => String(lstatSafe(path)?.mtimeMs ?? "missing");
+
 /** What a linked folder looks like, cheaply, as `label → value`: the entries of its
     root, `@scope`, `.pnpm` and `.bin` folders, its state files' content and the
-    modification time of the root and `.pnpm`. */
+    modification time of the root, `.pnpm` and each package entry (root and `@scope`,
+    tool caches left out). */
 export const linkSnapshot = (target) => {
 	const kinds = new Map();
 	listInto(kinds, target, "");
@@ -212,11 +234,7 @@ export const linkSnapshot = (target) => {
 		kinds.set(`${file} (content)`, contentOf(join(target, file)));
 	}
 	for (const folder of TIMED) {
-		const stat = lstatSafe(join(target, folder));
-		kinds.set(
-			`${folder || "."} (modified)`,
-			String(stat?.mtimeMs ?? "missing"),
-		);
+		kinds.set(`${folder || "."} (modified)`, modifiedOf(join(target, folder)));
 	}
 	return kinds;
 };
@@ -225,10 +243,12 @@ export const linkSnapshot = (target) => {
     `.vite`, Vite's bundled-config `.vite-temp`, the common `.cache`): never an install. */
 const TOOL_CACHES = new Set([".vite", ".vite-temp", ".cache"]);
 const ROOT_MODIFIED = ". (modified)";
+const MODIFIED = / \(modified\)$/;
 
 /** The labels whose value the run changed, added or removed, sorted. A tool cache the
     run created is not a change, and it explains the root's new modification time; any
-    other change still is. */
+    other change still is, a package swap among them: each package entry's own
+    modification time is in the snapshot, so the root's is not needed to see one. */
 const changedEntries = (before, after) => {
 	const changed = [...new Set([...before.keys(), ...after.keys()])].filter(
 		(label) => before.get(label) !== after.get(label),
@@ -239,6 +259,12 @@ const changedEntries = (before, after) => {
 	const explained = new Set(
 		caches.length > 0 ? [...caches, ROOT_MODIFIED] : [],
 	);
+	// An entry named as changed needs no second label for its new time.
+	const named = new Set(changed);
+	for (const label of changed) {
+		if (MODIFIED.test(label) && named.has(label.replace(MODIFIED, "")))
+			explained.add(label);
+	}
 	return changed.filter((label) => !explained.has(label)).sort();
 };
 

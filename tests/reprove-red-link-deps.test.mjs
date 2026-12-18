@@ -27,11 +27,16 @@ import {
 
 afterEach(cleanup);
 
+const ENTRY = "@fake/pkg";
+const DEP = "export const from = 'real';\n";
+
 // The package-manager stand-in, committed as `pm.mjs`. `--swap <entry>` replaces
 // `node_modules/<entry>` (through the link) with a link into the run folder, as a
 // reinstall from another manifest does; `--escape <dir>` leaves a link to `dir` in the
 // run folder; `--mark <file>` writes that file, so a test sees it ran; each `--write
-// <path>` rewrites that file of the run folder. Exits 1 (red).
+// <path>` rewrites that file of the run folder; `--replace <entry>` removes the folder
+// `node_modules/<entry>` and makes a new one with the same `index.mjs` (a package swap
+// that keeps every name and kind). Exits 1 (red).
 const PM = `import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 const args = process.argv.slice(2);
@@ -50,6 +55,13 @@ if (swap) {
 	mkdirSync(dirname(at), { recursive: true });
 	symlinkSync(store, at, "junction");
 }
+const replace = opt("--replace");
+if (replace) {
+	const at = join(process.cwd(), "node_modules", replace);
+	rmSync(at, { recursive: true, force: true });
+	mkdirSync(at, { recursive: true });
+	writeFileSync(join(at, "index.mjs"), ${JSON.stringify(DEP)});
+}
 for (const [at, arg] of args.entries()) {
 	if (arg !== "--write") continue;
 	const file = join(process.cwd(), args[at + 1]);
@@ -59,9 +71,6 @@ for (const [at, arg] of args.entries()) {
 if (opt("--escape")) symlinkSync(opt("--escape"), join(process.cwd(), "out-link"), "junction");
 process.exit(1);
 `;
-
-const ENTRY = "@fake/pkg";
-const DEP = "export const from = 'real';\n";
 
 /** A repository whose base holds the stand-in and `files` at `pkg` (the run folder,
     "" for the top), with an installed `node_modules/@fake/pkg` there in the working
@@ -211,7 +220,7 @@ describe("--link and changed dependencies (odin#67)", () => {
 			expect
 				.soft(run.stderr)
 				.toMatch(
-					/^reprove-red: broken: linked folder changed by the run: node_modules \(@fake\/pkg\)/,
+					/^reprove-red: broken: linked folder changed by the run: node_modules \(@fake \(modified\), @fake\/pkg\)/,
 				);
 		},
 		TEST_TIMEOUT,
@@ -446,6 +455,46 @@ describe("a reinstall below the top level is caught (odin#67 review)", () => {
 			expect(run.stderr).toMatch(
 				/^reprove-red: broken: linked folder changed by the run: node_modules \(\.modules\.yaml \(content\)\)/,
 			);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it.each([ENTRY, "plain"])(
+		"a package swap (%s) beside a new tool cache still leaves the run broken",
+		(entry) => {
+			const { repo } = depRepo();
+			put(repo, `node_modules/plain/index.mjs`, DEP);
+			put(repo, "tests/a.test.mjs", "export {};\n");
+			const slice = commitAll(repo, "slice");
+			const run = pmRun(repo, slice, {
+				pm: [
+					"--replace",
+					entry,
+					"--write",
+					"node_modules/.cache/tool/state.json",
+				],
+			});
+			expect.soft(run.status).toBe(2);
+			expect(run.stderr).toMatch(
+				/^reprove-red: broken: linked folder changed by the run: node_modules \(/,
+			);
+			expect(run.stderr).toContain(`${entry} (modified)`);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"a new tool cache beside installed packages the run leaves alone is not a change",
+		() => {
+			const { repo } = depRepo();
+			put(repo, `node_modules/plain/index.mjs`, DEP);
+			put(repo, "tests/a.test.mjs", "export {};\n");
+			const slice = commitAll(repo, "slice");
+			const run = pmRun(repo, slice, {
+				pm: ["--write", "node_modules/.cache/tool/state.json"],
+			});
+			expect.soft(run.stderr).toBe("");
+			expect(run.lines.at(-1)).toBe("result: red");
 		},
 		TEST_TIMEOUT,
 	);
