@@ -91,17 +91,30 @@ export const AGENT_MODELS = [...Object.keys(MODEL_TIER), "inherit"];
 
 // Read-only git and search: what a reviewer needs to read diffs, base files and history.
 const READ_ONLY_GIT = [
-	/^git (diff|show|log|rev-parse|merge-base|ls-files|ls-tree|blame|grep|cat-file)\b/,
+	/^git (diff|show|log|status|rev-parse|merge-base|ls-files|ls-tree|blame|grep|cat-file)\b/,
 	/^rg\b/,
 ];
 const READ_ONLY_GIT_LABEL =
-	"read-only git (diff/show/log/rev-parse/merge-base/ls-files/ls-tree/blame/grep/cat-file) and rg";
+	"read-only git (diff/show/log/status/rev-parse/merge-base/ls-files/ls-tree/blame/grep/cat-file) and rg";
 
-// Allowed for every agent with an allowlist: changing directory and trimming output
-// (`cd <dir> && git …`, `… | head`). None of them writes or runs another program.
-const COMMON_HELPERS = [/^cd\s+\S+$/, /^(head|tail|wc)\b/];
+// Allowed for every agent with an allowlist: changing directory, reading files and
+// trimming output. None of them writes or runs another program in the forms let through:
+// `sed` only as `sed -n` with line numbers to print (its scripts can write and run),
+// `sort` without `-o` or long options (they write or run a program), and `uniq` without
+// operands (its second one is an output file).
+const SED_PRINT = String.raw`\d+(?:,(?:\d+|\$))?[pq]`;
+const COMMON_HELPERS = [
+	/^cd\s+\S/,
+	/^(head|tail|wc|cat|nl|ls|cut|tr|grep|echo)(?=\s|$)/,
+	/^(true|pwd)$/,
+	new RegExp(
+		String.raw`^sed[ \t]+-n[ \t]+${SED_PRINT}(?:;\s*${SED_PRINT})*;?(?:[ \t]+(?!-)\S+)*$`,
+	),
+	/^sort(?:\s+(?!-\S*o|--)\S+)*$/,
+	/^uniq(?:\s+-[cdui]+)*$/,
+];
 const HELPERS_LABEL =
-	"plus `git -C <dir>`, `cd <dir> &&` and `head`/`tail`/`wc`";
+	"plus `git -C <dir>`, `cd <dir> &&`, `cat`/`nl`/`ls`/`head`/`tail`/`wc`/`cut`/`tr`/`grep`/`sort`/`uniq`/`echo`, `sed -n '<from>,<to>p'`, a leading `P=<path>;` and `2>/dev/null`";
 
 const spec = (allowed, label) => ({
 	allowed: [...allowed, ...COMMON_HELPERS],
@@ -117,8 +130,8 @@ export const BASH_ALLOWLIST = {
 		"`git show`, `rg`, and the read-only structural.mjs helper",
 	),
 	"precedent-locator": spec(
-		[/^git (rev-parse|log|show|diff)\b/, /^grep\b/, /^rg\b/],
-		"read-only git (rev-parse/log/show/diff) + grep/rg",
+		[/^git (rev-parse|log|show|diff|grep)\b/, /^rg\b/],
+		"read-only git (rev-parse/log/show/diff/grep) and rg",
 	),
 	"artifact-code-reviewer": spec(READ_ONLY_GIT, READ_ONLY_GIT_LABEL),
 	"artifact-coverage-reviewer": spec(READ_ONLY_GIT, READ_ONLY_GIT_LABEL),
@@ -144,7 +157,9 @@ const SINGLE_QUOTED = /'[^']*'/g;
 const maskQuoted = (command) =>
 	command.replace(QUOTED, (m) => "_".repeat(m.length));
 const FORBIDDEN_OUTSIDE_QUOTES = [/>/, /</, /(?<!&)&(?!&)/];
-const FORBIDDEN_OUTSIDE_SINGLE_QUOTES = [/\$/, /`/];
+// A `$` before a space, `|`, `)` or a closing quote is a plain dollar sign to bash, the
+// end-of-line anchor of a search pattern.
+const FORBIDDEN_OUTSIDE_SINGLE_QUOTES = [/\$(?![\s|)]|"(?:\s|$))/, /`/];
 const FORBIDDEN_OPTIONS = [
 	/--output\b/,
 	/--ext-diff\b/,
@@ -159,7 +174,46 @@ const FORBIDDEN_OPTIONS = [
 const GIT_DIR_PREFIX = /^git\s+-C\s+\S+\s+/;
 const SEPARATOR = /\|\||&&|[;|\r\n]/g;
 
-/** True when `command` holds something an allowlisted agent may never run. */
+// Output thrown away or joined to stdout writes no file. The lookahead keeps
+// `>/dev/nullx` a redirection to a real file.
+const QUIET_REDIRECTION = /(?:[12&]?>\s*\/dev\/null|2>&1)(?=[\s;|&]|$)/g;
+// `P=<literal>;` at the start of a command, or right after its first `cd <dir>`. Only a one-letter name, so it can never
+// be a variable a program reads (PATH, GIT_EXTERNAL_DIFF, RIPGREP_CONFIG_PATH).
+const LEADING_ASSIGNMENT =
+	/^(\s*cd\s+(?:"[^"$`]*"|[^\s;&|$`"']+)\s*(?:&&|;|\n))?\s*([A-Za-z])=(?:"([\w./:@~+, -]*)"|'([\w./:@~+, -]*)'|([\w./:@~+,-]*))\s*(?:;|&&|\n)/;
+
+/** `command` with its leading one-letter assignments written out where they are used, and
+    its quiet redirections outside quotes removed. The checks then read the values bash
+    will use, so a value cannot carry a forbidden option past them. */
+const plainCommand = (command) => {
+	let text = command;
+	for (
+		let m = LEADING_ASSIGNMENT.exec(text);
+		m;
+		m = LEADING_ASSIGNMENT.exec(text)
+	) {
+		const [whole, cd = "", name, ...values] = m;
+		const value = values.find((v) => v !== undefined);
+		text =
+			cd +
+			text
+				.slice(whole.length)
+				.replace(
+					new RegExp(`\\$(?:\\{${name}\\}|${name}(?!\\w))`, "g"),
+					() => value,
+				);
+	}
+	let plain = "";
+	let end = 0;
+	for (const m of maskQuoted(text).matchAll(QUIET_REDIRECTION)) {
+		plain += `${text.slice(end, m.index)} `;
+		end = m.index + m[0].length;
+	}
+	return plain + text.slice(end);
+};
+
+/** True when `command` holds something an allowlisted agent may never run.
+    `command` is the text plainCommand returns. */
 const hasForbidden = (command) =>
 	FORBIDDEN_OUTSIDE_QUOTES.some((re) => re.test(maskQuoted(command))) ||
 	FORBIDDEN_OUTSIDE_SINGLE_QUOTES.some((re) =>
@@ -195,9 +249,10 @@ const segmentsOf = (command) => {
 export function bashAllowlistViolation(agentType, command) {
 	const spec = BASH_ALLOWLIST[bareAgentName(agentType)];
 	if (!spec) return null;
-	if (hasForbidden(command))
-		return `${spec.label}; the command holds a redirection, \`&\`, \`$\`, a backtick or an option that writes or runs a program (use the Grep tool for patterns with these characters)`;
-	const segments = segmentsOf(command);
+	const plain = plainCommand(command);
+	if (hasForbidden(plain))
+		return `${spec.label}; the command holds a redirection to a file, \`&\`, \`$\`, a backtick or an option that writes or runs a program (use the Grep tool for patterns with these characters)`;
+	const segments = segmentsOf(plain);
 	if (segments.length === 0) return spec.label;
 	return segments.every((seg) => spec.allowed.some((re) => re.test(seg)))
 		? null

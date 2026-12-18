@@ -12,21 +12,27 @@
 //     change), then deletes the same link-safe way and prunes
 //   - without `--remove`, preserves and says a removal is unfinished
 //
-// A marker whose git dir is now a different folder (a new worktree at the same path)
-// is stale: it is cleared, and the new worktree is treated as never started.
+// The git dir gets a file holding the marker's random id, deleted last (preserve-remove.ts).
+// So what a stopped removal left is known by it, or by a git dir already empty or gone. Any
+// other git dir, or a `.git` file that points elsewhere, is another worktree made since
+// (git reuses a free name, and a disk may reuse a folder's inode). The marker is then
+// stale: it is cleared, and nothing of the other worktree is touched.
 //
-// Importable: markRemoval, clearRemoval, removalOf, Removing.
+// Importable: markRemoval, clearRemoval, removalOf, Removing, ID_FILE.
 
 import { randomBytes } from "node:crypto";
 import {
 	existsSync,
+	lstatSync,
 	mkdirSync,
+	readdirSync,
 	readFileSync,
 	renameSync,
 	rmSync,
-	statSync,
 	writeFileSync,
 } from "node:fs";
+import { resolve } from "node:path";
+import { realPosix } from "../skills/_shared/real-path.mjs";
 import type { Worktree } from "./preserve-sources.ts";
 import type { Store } from "./preserve-store.ts";
 
@@ -35,14 +41,41 @@ export type Removing = { readonly wt: Worktree; readonly snapshot: string };
 
 const markerOf = (store: Store): string => `${store.root}/removing.json`;
 
-/** The identity of the folder at `path` (device and inode), or "" once it is gone. */
-const idOf = (path: string): string => {
-	try {
-		const { dev, ino } = statSync(path, { bigint: true });
-		return `${dev}:${ino}`;
-	} catch {
-		return "";
-	}
+/** The name of the id file in a git dir; its delete leaves this one for last. */
+export const ID_FILE = "odin-removing";
+
+/** The file in a git dir that ties it to the marker of its removal. */
+const idFileOf = (gitDir: string): string => `${gitDir}/${ID_FILE}`;
+
+/** The id the git dir holds, written first when it has none; a re-run keeps the old one,
+    so its marker still matches if it stops between the two writes. */
+const tiedId = (gitDir: string): string => {
+	const file = idFileOf(gitDir);
+	if (existsSync(file)) return readFileSync(file, "utf-8");
+	const id = randomBytes(8).toString("hex");
+	if (existsSync(gitDir)) writeFileSync(file, id);
+	return id;
+};
+
+/** True when `top` has a `.git` file that names another git dir than `gitDir`. */
+const pointsElsewhere = (top: string, gitDir: string): boolean => {
+	const file = `${top}/.git`;
+	const stat = lstatSync(file, { throwIfNoEntry: false });
+	if (stat === undefined) return false;
+	// A folder is a clone's own git dir, never a linked worktree's `.git` file.
+	if (!stat.isFile()) return true;
+	const [, named = ""] =
+		/^gitdir: (.+?)\s*$/m.exec(readFileSync(file, "utf-8")) ?? [];
+	return realPosix(resolve(top, named)) !== realPosix(gitDir);
+};
+
+/** True when the git dir or the `.git` file belongs to a worktree made since the removal
+    that `id` marks. */
+const isAnother = (top: string, gitDir: string, id: string): boolean => {
+	if (pointsElsewhere(top, gitDir)) return true;
+	if (!existsSync(gitDir) || readdirSync(gitDir).length === 0) return false;
+	const file = idFileOf(gitDir);
+	return !existsSync(file) || readFileSync(file, "utf-8") !== id;
 };
 
 /** Writes the marker of a removal about to start, through a temp file and a rename. */
@@ -50,13 +83,14 @@ export const markRemoval = (store: Store, removing: Removing): void => {
 	mkdirSync(store.root, { recursive: true });
 	const path = markerOf(store);
 	const temp = `${path}.tmp-${process.pid}-${randomBytes(2).toString("hex")}`;
+	const id = tiedId(removing.wt.gitDir);
 	const marker = {
 		schema: 1,
 		worktree: removing.wt.top,
 		git_dir: removing.wt.gitDir,
 		common: removing.wt.common,
 		snapshot: removing.snapshot,
-		git_dir_id: idOf(removing.wt.gitDir),
+		git_dir_id: id,
 	};
 	writeFileSync(temp, `${JSON.stringify(marker, null, "\t")}\n`);
 	renameSync(temp, path);
@@ -90,8 +124,7 @@ export const removalOf = (store: Store): Removing | null => {
 		throw new Error(
 			`preserve: the removal marker ${path} is unreadable; a person must look at it`,
 		);
-	const now = idOf(git_dir as string);
-	if (now !== "" && now !== git_dir_id) {
+	if (isAnother(worktree as string, git_dir as string, git_dir_id)) {
 		clearRemoval(store);
 		return null;
 	}

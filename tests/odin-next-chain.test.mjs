@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
+import { postBuild } from "../src/next-state.ts";
 import {
 	approved,
 	commit,
@@ -259,9 +260,80 @@ describe("B10: the post-build chain reads full commits, one fix cycle per slice 
 			const cap = next(b.dir);
 			expect(cap.exitCode).toBe(1);
 			expect(cap.envelope.data.state).toBe("review-cap");
+			// A second fix round, allowed by the developer, never leads to a third review.
+			const F2 = commit(
+				b.dir,
+				"docs/n.md",
+				"n2\n",
+				"fix 2",
+				"Review: .odin/artifacts/reviews/r2.md",
+			);
+			recordAcceptance(`${b.dir}/${S1}`, F2, b.dir);
+			const after = next(b.dir);
+			expect(after.exitCode).toBe(1);
+			expect(after.envelope.data.state).toBe("review-cap");
+			expect(after.envelope.next).toMatch(
+				/the developer decides: \/odin:deep-review once more, or \/odin:validate/,
+			);
+			// A report names no commit and may be older than the fix: it only adds a choice.
+			validation(b.dir, "v", { parent: INTENT, verdict: "pass" });
+			const told = next(b.dir).envelope;
+			expect(told.data.state).toBe("review-cap");
+			expect(told.next).toContain("recorded as unreviewed, or /odin:pr ");
+			expect(told.next).toContain(`v.md already validated ${F2.slice(0, 12)})`);
 		},
 		TIMEOUT,
 	);
+
+	it(
+		"fixes picked from a clear review ask before another review",
+		() => {
+			const b = built();
+			review(b.dir, "r1", { branch: "feat/s1", commit: b.Y });
+			validation(b.dir, "old", { parent: INTENT, verdict: "fail" });
+			const F = commit(
+				b.dir,
+				"docs/n.md",
+				"n\n",
+				"fix",
+				"Review: .odin/artifacts/reviews/r1.md",
+			);
+			recordAcceptance(`${b.dir}/${S1}`, F, b.dir);
+			const { envelope } = next(b.dir);
+			expect(envelope.data.state).toBe("review-cap");
+			expect(envelope.next).toMatch(
+				/^none \(the developer decides: \/odin:deep-review/,
+			);
+		},
+		TIMEOUT,
+	);
+
+	it("the cap question offers the pull request only once every slice is accepted", () => {
+		const head = "b".repeat(40);
+		const look = {
+			reviews: () => [{ file: "r1.md", sha: "a".repeat(40), status: "clear" }],
+			validations: () => [
+				{ file: "v.md", verdict: "pass", date: "2026-01-01" },
+			],
+			reaches: (_sha, to) => to === head,
+			fixesSinceSliceCommit: () => 1,
+		};
+		const asked = (toAccept) =>
+			postBuild(look, {
+				kind: "feature",
+				doc: INTENT,
+				folder: "alpha",
+				base: "c".repeat(40),
+				head,
+				lane: "normal",
+				toAccept,
+			}).next;
+		expect(asked(["s1"])).toMatch(
+			/or accept s1 at bbbbbbb and \/odin:validate/,
+		);
+		expect(asked(["s1"])).not.toContain("/odin:pr");
+		expect(asked([])).toContain("/odin:pr");
+	});
 
 	it(
 		"a review commit that names nothing is broken, exit 2",

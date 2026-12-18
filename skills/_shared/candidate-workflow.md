@@ -192,13 +192,15 @@ The cap never turns unresolved findings or an incomplete inspection into
 acceptance. At that stop the developer may accept fixes made after the last round
 without a further review; record the unreviewed delta as residual risk.
 
-When a completed candidate round returns 0 blockers (0 pair `blocker` rows and 0 `slice-verifier` `VIOLATION` entries), default triage proposes `deferred` or `residual` for each concern and suggestion (developer-confirmed) and caps any opted-in follow-up to 1 targeted pass without starting a third round unasked; see `artifact-review-dispatch.md` for the exact zero-blocker candidate pass and reviewer re-run rules.
+When a completed review returns 0 blockers (0 pair `blocker` rows and 0 `slice-verifier` `VIOLATION` entries), that stage's reviews end: triage proposes `deferred` or `residual` for each concern and suggestion (developer-confirmed), and fixes the developer picks start no new review; `artifact-review-dispatch.md` (**Zero-blocker round**) has the checks and the exception.
 
 The chain is implement → deep-review → validate: deep-review runs before validate,
 at the depth the table names, so validate certifies the final code once.
 Deep-review fixes are separate fix commits, one per fix round, that never amend
 a slice commit. Deep-review has its own cap: after 1 fix round with the review
-still blocked, stop and ask the developer with `ask_user_question`.
+still blocked, stop and ask the developer with `ask_user_question`; a third
+deep-review, even a targeted one, never starts unasked, nor one after fixes
+picked from a clear review.
 
 When commits are authorized, each slice ends as exactly one commit on the
 feature branch. Without commit authority, the slice ends as one frozen snapshot
@@ -207,7 +209,7 @@ intermediate states; an uncommitted red or green state is identified by its
 parent commit plus a digest of its complete working-tree patch, untracked files
 included, recorded in its log. Commit once the slice is green; review fixes
 amend that commit while it is unpushed, which gives a new candidate identity
-whose checks and reviews re-run. Never amend a pushed commit: a fix after the
+whose checks re-run, and its reviews after a blocker. Never amend a pushed commit: a fix after the
 slice commit was pushed is a stop, and the developer decides whether a follow-up
 commit is allowed. The commit message carries the red and green evidence summary.
 

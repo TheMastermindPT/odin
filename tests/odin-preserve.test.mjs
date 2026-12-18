@@ -14,6 +14,7 @@ import {
 	mkdirSync,
 	readdirSync,
 	readFileSync,
+	rmSync,
 	symlinkSync,
 	truncateSync,
 	utimesSync,
@@ -1091,12 +1092,68 @@ describe("B17: a delete stopped part way is finished by running again", () => {
 	);
 
 	it(
+		"another worktree that took the freed git name is never touched",
+		() => {
+			const fx = interrupted("git-dir", "logs");
+			rmSync(fx.wt, { recursive: true, force: true });
+			rmSync(`${fx.main}/.git/worktrees/wt-a`, { recursive: true });
+			const other = `${fx.main}-other/wt-a`;
+			git(fx.main, "worktree", "add", "-q", other, "-b", "feat/other");
+			put(other, "staged.txt", "staged\n");
+			git(other, "add", "staged.txt");
+			const { env } = rerun(fx);
+			expect(env.verdict).toBe("broken");
+			expect(env.summary).toMatch(/is not a worktree/);
+			expect(git(other, "status", "--porcelain")).toMatch(/^A {2}staged\.txt/);
+			rmSync(`${fx.main}-other`, { recursive: true, force: true });
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a clone made at the old path is not touched",
+		() => {
+			const fx = interrupted("git-dir", "logs");
+			rmSync(fx.wt, { recursive: true, force: true });
+			git(fx.main, "clone", "-q", fx.main, fx.wt);
+			const { env } = rerun(fx);
+			expect(env.verdict).toBe("broken");
+			expect(env.summary).not.toMatch(/EISDIR/);
+			expect(existsSync(`${fx.wt}/.git/HEAD`)).toBe(true);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a new worktree whose git name differs is not the one whose git dir is half deleted",
+		() => {
+			const fx = interrupted("git-dir", "logs");
+			expect(existsSync(`${fx.main}/.git/worktrees/wt-a/odin-removing`)).toBe(
+				true,
+			);
+			rmSync(fx.wt, { recursive: true, force: true });
+			git(fx.main, "worktree", "add", "-q", "-f", fx.wt, "-b", "feat/c");
+			rmSync(`${fx.wt}/a.txt`, { force: true });
+			const { env } = preserve(fx.main, ["--worktree", fx.wt]);
+			expect(env.verdict).toBe("acceptable");
+			expect(env.diagnostics.join("\n")).not.toMatch(/removal of .* started/);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"a new worktree made at the same path is preserved afresh, never taken for the interrupted one",
 		() => {
 			const fx = interrupted("worktree", "build");
 			git(fx.main, "worktree", "remove", "--force", fx.wt);
 			git(fx.main, "worktree", "add", "-q", fx.wt, "-b", "feat/b");
 			put(fx.wt, RED_LOG, "new red\n");
+			// A disk may give the new git dir the old one's inode: the marker must not
+			// rest on it, so it holds no number of the folder.
+			const marker = JSON.parse(
+				readFileSync(`${fx.store}/removing.json`, "utf-8"),
+			);
+			expect(marker.git_dir_id).toMatch(/^[0-9a-f]{16}$/);
 			const { env } = rerun(fx);
 			expect(env.verdict).toBe("acceptable");
 			expect(env.data.status).toBe("written");
