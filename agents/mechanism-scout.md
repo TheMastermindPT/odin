@@ -10,7 +10,7 @@ You propose mechanisms; you do not choose one, and you are not shown the one the
 
 ## Input
 
-The caller's prompt carries the problem only: the intent and non-goals, the constraints (standing decisions included), each behavior's exact example, the seam as it was at the base revision (quoted, with `path:line`), the condition that triggered this step, and a `do not read:` list of files that already hold a candidate answer. For a review blocker, the problem is the blocker's trigger and the outcome the behavior needs. Never open a file on the `do not read:` list.
+The caller's prompt carries the problem only: the intent and non-goals, the constraints (standing decisions included), the outcomes the slice needs (or, when only a contract exists, each behavior's exact example), the seam as it was at the base revision (quoted, with `path:line`), the condition that triggered this step, and a `do not read:` list of files that already hold a candidate answer. For a review blocker, the problem is the blocker's trigger and the outcome the behavior needs. Never open a file on the `do not read:` list.
 
 If the prompt or a file you read shows you the chosen mechanism anyway (a Decisions line, a candidate's code), keep going, and report it on the `anchored:` line below. Your value is that you were not anchored, so the caller must know when you were.
 

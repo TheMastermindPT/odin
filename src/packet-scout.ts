@@ -5,7 +5,10 @@
 //   1. Problem        the intent's Intent, Problem, Goals, Non-goals, Constraints,
 //                     Requirements, Success criteria and Out of scope sections, nothing
 //                     else of intent.md
-//   2. Behaviours     the slice's `Test Contract: <id>` section, each behaviour's example
+//   2. Outcomes       the slice's `Outcomes` section, written before its contract: what
+//                     must be true, never how. With no such section, 2. Behaviours: its
+//                     `Test Contract: <id>` section, each behaviour's example, with a
+//                     diagnostic, because examples can give the mechanism away
 //   3. Guardrails     the root CLAUDE.md standing decisions and GLOSSARY.md
 //   4. Seam           each write-set source file (no test file, no folder or glob) as it
 //                     is at the base revision (--base, else HEAD), quoted with
@@ -26,6 +29,7 @@ import { gitProblem, runGit } from "./git.ts";
 import {
 	demoteHeadings,
 	dropSections,
+	findSections,
 	sectionsOf,
 	trimBlank,
 } from "./markdown.ts";
@@ -89,12 +93,41 @@ const problemPart = (located: Located, notes: Notes): string => {
 	);
 };
 
+/** The slice's `Outcomes`, without a contract nested under it; null with no such section. */
+const outcomesOf = (normative: Markdown): string | null => {
+	const found = findSections(normative, (t) => /^outcomes$/i.test(t.trim()));
+	if (!found.length) return null;
+	const text = found.map((s) => s.lines.slice(1).join("\n")).join("\n\n");
+	return shown(dropSections(text, (t) => /^test contract\b/i.test(t)));
+};
+
+/** Part 2 with its title: the outcomes, else the contract's behaviours. */
+const neededPart = (
+	normative: Markdown,
+	sliceId: string,
+	notes: Notes,
+): readonly [title: string, text: string] => {
+	const outcomes = outcomesOf(normative);
+	if (outcomes === null)
+		return ["2. Behaviours", behavioursPart(normative, sliceId, notes)];
+	if (!outcomes) notes.push(`slice ${sliceId}: the Outcomes section is empty`);
+	return [
+		"2. Outcomes",
+		outcomes || notAvailable("the Outcomes section is empty"),
+	];
+};
+
 const behavioursPart = (normative: Markdown, sliceId: string, notes: Notes) => {
 	const section = contractSections(normative).find((s) => s.id === sliceId);
 	if (!section) {
-		notes.push(`slice ${sliceId}: no Test Contract section`);
-		return notAvailable(`no \`Test Contract: ${sliceId}\` section`);
+		notes.push(`slice ${sliceId}: no Outcomes or Test Contract section`);
+		return notAvailable(
+			`no \`Outcomes\` or \`Test Contract: ${sliceId}\` section`,
+		);
 	}
+	notes.push(
+		`slice ${sliceId}: no Outcomes section, so the scout sees the Test Contract, which can give the mechanism away`,
+	);
 	const body = section.body.map((entry) => entry.line).join("\n");
 	return shown(body) || notAvailable("the Test Contract section is empty");
 };
@@ -210,7 +243,7 @@ export const scoutPacket = (
 	if (left) notes.push(`write-set: ${left}`);
 	const parts = [
 		["1. Problem", problemPart(located, notes)],
-		["2. Behaviours", behavioursPart(normative, sliceId, notes)],
+		neededPart(normative, sliceId, notes),
 		["3. Guardrails", guardrailsPart(located, notes)],
 		["4. Seam", seamPart(root, base, { sources, text: normative }, notes)],
 		["5. This request", requestPart(options)],

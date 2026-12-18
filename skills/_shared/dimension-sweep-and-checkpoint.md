@@ -112,15 +112,30 @@ Otherwise record `mechanism options: not run (no load-bearing mechanism)`. A cho
 `explore` solutions document already compared records `mechanism options: not run
 (explored: <path>)`. Not in the fast lane.
 
+**When.** Run it before the slice's Test Contract is written, and before the mechanism
+is written anywhere the scout can read. A contract's tables and examples describe the
+author's mechanism, so a scout that reads them mostly hands it back. In a revision the
+contract exists already; the order below still holds for the part that changes.
+
 1. **One scout per slice.** Pick the slice's most load-bearing triggering mechanism (the
    one whose failure the most behaviors would show); record each other one as
    `mechanism options: not run (covered by <mechanism>)`.
-2. **Build the problem packet, never the answer.** The intent and non-goals; the
-   constraints and standing decisions; each affected behavior's exact example; the seam
+2. **Write the outcomes, then build the problem packet, never the answer.** Save the
+   slice file with its affected paths and a short `## Outcomes` section: what must be
+   true for the user or the caller, each with one concrete input and the result they
+   see, and the cases that must not go wrong. Leave out how: no file format, table,
+   state, order of steps or name that only one mechanism has. Check the intent's
+   constraints the same way: a limit belongs there, a chosen mechanism does not. Once the
+   Test Contract is written, delete `## Outcomes`, because the contract then owns it.
+   Then write down your own mechanism before the run: start the run's file (step 7) with
+   `author before: <one line>`, or `author before: none` when you lean towards nothing
+   yet, and pass that file as `--do-not-read`. It stays out of Decisions until the run is
+   compared. The packet holds the intent
+   and non-goals; the constraints and standing decisions; the outcomes; the seam
    as it is at the slice's base revision (quote it, with `path:line` at that revision);
    which trigger fired; and a `do not read:` list of the files the candidate or the
    draft changed. The packet never names the chosen mechanism or quotes Decisions, so
-   `odin:mechanism-scout` never sees the chosen mechanism. For a feature slice, build this packet mechanically with `odin packet --mode scout --slice-file <slice file> [--base <rev>] [--trigger "<reason>"] [--seam-fit "<line>"] [--do-not-read <path>]... [--for-cross] --out <path>`; it drops `Architecture`, `Decisions`, `Approach`, `Chosen mechanism`, `Developer Context`, `TDD Evidence`, and `Already rejected` at every heading level, emits repo-relative paths only, and with `--for-cross` runs the pre-send secret, personal-path, and `ODIN_PRIVATE_TERMS` gate before writing anything (exit `2`, `{ file, line, rule_id }` only on any hit).
+   `odin:mechanism-scout` never sees the chosen mechanism. For a feature slice, build this packet mechanically with `odin packet --mode scout --slice-file <slice file> [--base <rev>] [--trigger "<reason>"] [--seam-fit "<line>"] [--do-not-read <path>]... [--for-cross] --out <path>`; it shows `Outcomes` in place of the Test Contract, warns when it has only a contract to show, drops `Architecture`, `Decisions`, `Approach`, `Chosen mechanism`, `Developer Context`, `TDD Evidence`, and `Already rejected` at every heading level, emits repo-relative paths only, and with `--for-cross` runs the pre-send secret, personal-path, and `ODIN_PRIVATE_TERMS` gate before writing anything (exit `2`, `{ file, line, rule_id }` only on any hit).
 3. **Dispatch one `odin:mechanism-scout`** with that packet. It returns `OPTION` rows
    and `options: <k>`, with `fewer than two real options: <why>` when that is the honest
    answer, and `anchored: <what it saw>` when the packet or the code showed it the
@@ -133,7 +148,8 @@ Otherwise record `mechanism options: not run (no load-bearing mechanism)`. A cho
 5. **Record the options not taken as rejections.** Each becomes `D<n>.R<n>` under its
    decision, with the reason and its failure case; its citation is the option's
    `fails at:` location, the place the failing input shows the risk. The `grounding:` is
-   context only, because it shows the option working, not the risk. A row with
+   context only, because it shows the option working, not the risk. When the author's own
+   mechanism is dropped, it becomes a rejection the same way. A row with
    `fails at: n/a` gets one of two labels, decided by its `fails when:` scenario. When the
    scenario names no seam in this repository (a concrete operational or external failure,
    such as two parallel git merges conflicting), the rejection is `structural: no code
@@ -162,10 +178,11 @@ Otherwise record `mechanism options: not run (no load-bearing mechanism)`. A cho
    design brief,
    `.odin/evidence/<design-slug>_<topic>/mechanism-options-<slice-id>-<n>.md`. `<n>`
    counts this slice's runs; reference that path from Developer Context. A later run
-   never overwrites an earlier one. Once the developer picks a mechanism, append one final line to that file: `chosen: OPTION <n>` when a scout option was picked, or `chosen: author` when the author's mechanism was kept. `odin packet` surfaces the unchosen rows as already-rejected memory for future slices touching their `fails at:` paths.
+   never overwrites an earlier one. Once the developer picks a mechanism, append one final line to that file: `chosen: OPTION <n>` when a scout option was picked, or `chosen: author` when the author's mechanism was kept. Under it write what the run changed, as `outcome: kept`, `outcome: improved: <what the scout brought>`, `outcome: switched` (the author's mechanism was dropped) or `outcome: first choice` (`author before: none`). An option that is the author's own mechanism is `kept` or `improved`, never `switched`. `odin packet` surfaces the unchosen rows as already-rejected memory for future slices touching their `fails at:` paths.
 
-   **The exact file layout.** The scout's reply goes in unchanged, its rows and the
-   lines after them, then a blank line and the `chosen:` line. No heading, no free
+   **The exact file layout.** The `author before:` line and a blank line come first. The
+   scout's reply goes in unchanged, its rows and the lines after them, then a blank line,
+   the `chosen:` line and the `outcome:` line. No heading, no other
    prose and no reason after the choice: a reason belongs in the decision's
    `D<n>.R<n>`. `odin packet` still reads the rows that parse, names anything else in a
    diagnostic, and flags any other layout as malformed in `Already rejected`. Each
@@ -173,11 +190,14 @@ Otherwise record `mechanism options: not run (no load-bearing mechanism)`. A cho
    `chosen: author`. For example:
 
    ```text
+   author before: a lock file per cart
+
    OPTION 1 | lock file per cart | fails when: two requests add at once -> the second add is lost | fails at: src/cart.ts:42 | switch cost: one new module | grounding: src/queue.ts:10
    OPTION 2 | compare-and-set on a version field | fails when: an old client sends no version -> every add is refused | fails at: src/api.ts:18 | switch cost: a schema change | grounding: optimistic locking
    options: 2
 
    chosen: OPTION 2
+   outcome: switched
    ```
 
    Save the scout's packet beside it as `scout-packet-<n>.md` (for a flat brief,
@@ -233,7 +253,7 @@ Decisions:
 Scope: {what's in} | Not building: {what's out}
 Files: {N} new, {M} modified
 
-Mechanism options (advisory): {OPTION rows with the author's mechanism beside them, or not run (…) / unavailable / broken: … / anchored: …}
+Mechanism options (advisory): {OPTION rows with the author's mechanism beside them and the outcome, or not run (…) / unavailable / broken: … / anchored: …}
 Approach check (advisory): {rows like "D2.R1 Verified — research §5 still shows barging (path:line)", or the not-run / unavailable / broken state}
 ```
 

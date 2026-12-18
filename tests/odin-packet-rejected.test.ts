@@ -682,6 +682,29 @@ describe("odin packet: Already rejected from mechanism options", () => {
 		TEST_TIMEOUT,
 	);
 
+	it(
+		"11l. the author's mechanism before the run and the outcome are read; another outcome is named",
+		() => {
+			const r = repo();
+			const file = (outcome: string) =>
+				`author before: a queue per cart\n\n${optionsFile([optionRow(1, "lock file", "src/a.ts:5")], ["chosen: author"])}outcome: ${outcome}\n`;
+			const said = (outcome: string) => {
+				r.put(OPT, file(outcome));
+				return r.packet().diagnostics.filter((d) => d.includes(OPT));
+			};
+			for (const outcome of [
+				"kept",
+				"improved: a timeout from OPTION 1",
+				"switched",
+				"first choice",
+			])
+				expect(said(outcome), outcome).toEqual([]);
+			expect(said("improved")[0]).toContain("first: `outcome: improved`");
+			expect(said("better")[0]).toContain("first: `outcome: better`");
+		},
+		TEST_TIMEOUT,
+	);
+
 	it.each(["src/", "src/*.ts"])(
 		"21. an earlier rejection on a file under the planned `%s` is shown",
 		(entry) => {
@@ -830,7 +853,7 @@ describe("odin packet: Already rejected from mechanism options", () => {
 			).replace(/\r\n/g, "\n");
 			const example = [...guide.matchAll(/^ *```text\n([\s\S]*?)^ *```$/gm)]
 				.map((m) => (m[1] ?? "").replace(/^ {3}/gm, ""))
-				.find((block) => block.startsWith("OPTION 1 |"));
+				.find((block) => block.startsWith("author before: "));
 			expect(example).toBeDefined();
 			const r = repo({ writeSet: ["src/cart.ts"] });
 			r.put(OPT, example ?? "");
