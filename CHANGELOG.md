@@ -26,6 +26,8 @@ All notable changes to Odin are documented in this file.
 - **`--get <dotted.field>` on every command:** prints one value of the JSON output, a string raw and anything else as JSON; a missing field is a broken call.
 - **Next step in the envelope:** `preflight`, `reprove-red`, `accept`, `packet`, `doctor` and plain `status` put their most likely next command in `next` (or `none (<why>)` when a person decides) and end with a `NEXT:` line, in `diagnostics` and in `data.lines` for `status` and `doctor`.
 
+- **`pnpm check:push [--base <ref>] [--list]` (development):** a local check before a push. Against the merge base with `origin/main`, uncommitted changes included, it runs `pnpm lint`, `typecheck`, `deps` and `knip`, the section-hash check (printing the `--write` command when stale), the copied-plugin smoke in a fresh temp folder with no `node_modules` above it, then Vitest with two workers on only the tests the change touches: changed tests, tests Vitest relates to a changed module, and tests that name a changed file or read a changed root file such as `README.md` or `CLAUDE.md`. Each picked test is listed with its reasons. It stops at the first failure (exit 1, named); a bad base ref, a missing tool or no usable temp folder is broken (exit 2), never a pass.
+
 ### Changed
 
 - **The skills use `odin next` and `odin preserve`:** the shared command reference says who acts at each `odin next` exit code (exit 1 is a stop for the developer, never permission), when `odin reprove-red` needs `--slice-file`, and how to remove a worktree. `/odin:pr` now runs `odin preserve` without `--remove` before it asks to clean up, and shows the files it skipped, because removing the worktree deletes them. `/odin:resume-handoff` checks the handoff against `odin next`.

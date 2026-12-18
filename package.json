@@ -25,6 +25,7 @@
 		"mutate:plan": "stryker run --incremental",
 		"check": "pnpm lint && pnpm typecheck && pnpm deps && pnpm knip && pnpm test",
 		"check:linux": "node scripts/dev/check-linux.mjs",
+		"check:push": "node scripts/dev/check-push.mjs",
 		"smoke:copied": "node scripts/dev/smoke-copied-plugin.mjs"
 	},
 	"devDependencies": {

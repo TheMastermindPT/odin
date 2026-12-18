@@ -23,6 +23,7 @@ Explanations and status updates must be in plain English. The user sometimes can
 - Before writing/modyfing/designing tests use the /vitest skill.
 - Prefer `rg` over `grep` in the shell.
 - Change every file (source, tests, skills, docs, CHANGELOG, config) with `Write` and `Edit`, never with shell heredocs, redirects, `sed -i` or ad-hoc `node -e` scripts. Git Bash on Windows drops backslashes and corrupts regexes and escapes, and Odin's own hooks guard `Write`/`Edit` targets exactly but shell writes only best-effort. The shell is for running commands and the repo's own generator scripts (e.g. `scripts/dev/section-hashes.mjs --write`). The same rule applies to every subagent; say it in their briefs.
+- Before every push, run `pnpm check:push`: CI's lint, typecheck, deps and knip, the section hashes, the copied-plugin smoke, and only the tests the branch's change touches (`--list` shows the plan). Never the full suite on this shared machine.
 
 ## CodeScene
 
