@@ -243,7 +243,7 @@ describe("odin packet --mode scout", () => {
 			),
 			shows: "A full cart refuses one more item.",
 			hides: /OUTCOME-MARK|not available: no/,
-			says: null,
+			says: [],
 		},
 		{
 			name: "beside a contract: the outcomes, never the contract",
@@ -253,7 +253,7 @@ describe("odin packet --mode scout", () => {
 			),
 			shows: "A full cart refuses one more item.",
 			hides: /capacity 2, \[A, B\]/,
-			says: /^slice s1: it has Outcomes and a Test Contract, and the scout sees only the Outcomes; check they are not left over/,
+			says: [/^slice s1: it has Outcomes and a Test Contract, and the scout/],
 		},
 		{
 			name: "an empty Outcomes is said, and the contract is not shown in its place",
@@ -263,7 +263,10 @@ describe("odin packet --mode scout", () => {
 			),
 			shows: "not available: the Outcomes section is empty",
 			hides: /capacity 2, \[A, B\]/,
-			says: /^slice s1: the Outcomes section is empty$/,
+			says: [
+				/^slice s1: it has Outcomes and a Test Contract, and the scout/,
+				/^slice s1: the Outcomes section is empty$/,
+			],
 		},
 		{
 			name: "two Outcomes sections are both shown, and said",
@@ -273,14 +276,18 @@ describe("odin packet --mode scout", () => {
 			),
 			shows: "A full cart refuses one more item.",
 			hides: /not available: no/,
-			says: /^slice s1: 2 Outcomes sections, all shown; keep only this slice's$/,
+			says: [
+				/^slice s1: 2 Outcomes sections, all shown; keep only this slice's$/,
+			],
 		},
 		{
 			name: "only a contract: it is shown, and said to be able to anchor",
 			text: SLICE_TEXT,
 			shows: "capacity 2, [A, B], add C",
 			hides: /## 2\. Outcomes/,
-			says: /^slice s1: no Outcomes section, so the scout sees the Test Contract, which can give the mechanism away$/,
+			says: [
+				/^slice s1: no Outcomes section, so the scout sees the Test Contract, which can give the mechanism away$/,
+			],
 		},
 	])(
 		"the outcomes a scout gets, $name",
@@ -294,8 +301,7 @@ describe("odin packet --mode scout", () => {
 			expect(env.data.rendered).toContain(shows);
 			expect(env.data.rendered).not.toMatch(hides);
 			const said = env.diagnostics.filter((d) => d.startsWith("slice s1:"));
-			if (says === null) expect(said).toEqual([]);
-			else expect(said).toContainEqual(expect.stringMatching(says));
+			expect(said).toEqual(says.map((re) => expect.stringMatching(re)));
 		},
 		TEST_TIMEOUT,
 	);

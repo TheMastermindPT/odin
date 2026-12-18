@@ -86,7 +86,7 @@ describe("alternative mechanisms in odin's workflow (S11-odin-alternatives)", ()
 				/a short `## Outcomes` section: what must be true for the user or the caller/,
 				/Leave out how: no file format, table, state, order of steps or name that only one mechanism has/,
 				/In a new feature, first save `intent\.md` with its Intent, Non-goals and Constraints/,
-				/Once the Test Contract is written \(in a revision, the revised one\), delete `## Outcomes`/,
+				/Once the Test Contract is written \(in a revision, the revised one\), delete `## Outcomes`, because the contract then owns it, and replace any folder that stood in for a new file with that file's path/,
 				/Leave that run's file with only its `author before:` line/,
 				/leaves the approved slice as it is/,
 				/with `chosen: author` every row reads as rejected, the mechanism in use too/,

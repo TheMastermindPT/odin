@@ -388,7 +388,7 @@ const gapsOf = (
 				]
 			: []),
 		...(undecided.length
-			? [`no \`chosen:\` line yet in ${undecided.join(", ")}`]
+			? [`no \`chosen:\` line in ${undecided.join(", ")}`]
 			: []),
 		...(sources.unread.length
 			? [`unread option row(s) in ${sources.unread.join(", ")}`]

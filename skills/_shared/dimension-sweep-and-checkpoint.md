@@ -152,9 +152,7 @@ contract exists already; the order below still holds for the part that changes.
    decision, with the reason and its failure case; its citation is the option's
    `fails at:` location, the place the failing input shows the risk. The `grounding:` is
    context only, because it shows the option working, not the risk. When the author's own
-   mechanism is dropped, it becomes a rejection the same way. Once the Test Contract is
-   written (in a revision, the revised one), delete `## Outcomes`: the contract then
-   owns it. A row with
+   mechanism is dropped, it becomes a rejection the same way. A row with
    `fails at: n/a` gets one of two labels, decided by its `fails when:` scenario. When the
    scenario names no seam in this repository (a concrete operational or external failure,
    such as two parallel git merges conflicting), the rejection is `structural: no code
@@ -165,11 +163,14 @@ contract exists already; the order below still holds for the part that changes.
    candidate review. In design, the Approach Check verifies the other rejections;
    elsewhere they go to the next intent or candidate review as open questions, never as
    verified facts.
+   Once the Test Contract is written (in a revision, the revised one), delete
+   `## Outcomes`, because the contract then owns it, and replace any folder that stood in
+   for a new file with that file's path.
 6. **Keep the states distinct, and show them.** No dispatch possible: `mechanism options:
    unavailable`. When the agent type is not found, the session most likely started before
    the agent was added (agents load at session start): write `mechanism options:
-   unavailable: restart the session to load new agents` and tell the developer so. Leave that run's file with only its `author before:` line:
-   it reads as a run with no reply. No parseable `options:` line, a count that differs from the `OPTION`
+   unavailable: restart the session to load new agents` and tell the developer so.
+   Leave that run's file with only its `author before:` line: it reads as a run with no reply. No parseable `options:` line, a count that differs from the `OPTION`
    rows, or a row without its failure case, `fails at:`, switch cost or grounding:
    `mechanism options: broken: <what is missing>` — never read as "no alternatives". An
    `anchored:` line: `mechanism options: anchored: <what it saw>`; its rows are shown

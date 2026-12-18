@@ -519,7 +519,7 @@ describe("odin packet: Already rejected from mechanism options", () => {
 			const env = r.packet();
 			expect(rejected(env).status).toBe("not-available");
 			expect(sectionText(env)).toContain(
-				`not available: no \`chosen:\` line yet in ${OPT}`,
+				`not available: no \`chosen:\` line in ${OPT}`,
 			);
 			expect(
 				env.diagnostics.some(
@@ -583,7 +583,7 @@ describe("odin packet: Already rejected from mechanism options", () => {
 				r.put(OPT, optionsFile([optionRow(1, "lock file", at)], []));
 				const env = r.packet();
 				expect(rejected(env).status).toBe("not-available");
-				expect(sectionText(env)).toContain(`no \`chosen:\` line yet in ${OPT}`);
+				expect(sectionText(env)).toContain(`no \`chosen:\` line in ${OPT}`);
 			}
 		},
 		TEST_TIMEOUT,
