@@ -172,6 +172,71 @@ follow-up run makes the whole re-proof broken. A refactor pin gets no follow-up
 runs. A `data.rerun` line left is a test still unavailable after its own run,
 one past the 10-file limit, or any unavailable test of a refactor pin.
 
+When slices are stacked on one branch, or a slice file holds several contracts,
+the commit alone cannot say which slice a run proves. Put `--slice-file <path>`
+(and `--slice <contract id>` when the file holds several) before the preflight
+line: `odin reprove-red --slice-file <path> <preflight line>`. The call stops as
+broken before it runs when the file does not hold that contract, or when the
+commit is neither the slice's accepted commit nor its candidate (for a flat
+design, not the head of its `branch:`). Fix the flag or the commit it names; never
+drop the flag to get past it.
+
+## Next Step
+
+`odin next [--feature <slug>] [--slice <id>] [--brief <path>]` names the one next
+step for the work on this branch, with the record that decides it
+(`data.reason`, `data.gate`). It reads files and records only and writes nothing.
+Run it when you pick up work, or when you are unsure which stage comes next. The
+exit code says who acts:
+
+- **Exit 0:** the work can go on. With `data.who` `command`, run the odin command
+  in `next`. With `agent`, `next` is the skill that comes next: start it as its
+  stage's closing message would, and keep every question that skill asks.
+- **Exit 1:** a person acts. `next` is `none (<what to decide>)`: show it with
+  `data.reason`, ask, and stop. It is never permission to go on, and an agent
+  never accepts, approves or decides in the developer's place to clear it.
+- **Exit 2:** it cannot tell. Show the diagnostics; `next` says what to settle.
+  Never pick a step yourself instead.
+
+After a step, run it again. If `next` is the exact same text although that step
+succeeded, stop and report it (**odin Problems**); do not repeat the step.
+A `handoff: says <x>; records say <y>` diagnostic compares the text only. When both
+name the same stage for the same work, take the handoff's call, which carries more
+arguments. When they name different stages or different work, show the developer
+both and ask. On exit 1 the stop above holds, whatever the handoff says.
+It asks about what no record shows: whether a candidate review ran, whether more
+slices come, a flat design's acceptance, and which commit a validation checked
+(`data.state` `pr-confirm`; once the developer confirms, `/odin:pr` still checks
+that commit itself). It also asks between fast slices (`continue-or-accept`),
+because a raised lane can be prose it does not read. An `/odin:implement` run
+already authorized for the next fast slice follows **Lanes** and does not need
+`odin next` there.
+
+## Removing A Worktree
+
+Remove a linked worktree with `odin preserve --worktree <path> --remove`, never
+with `git worktree remove`: untracked `.odin/` files and the records in the
+worktree's git dir go with the worktree, and on Windows git can delete through a
+folder link into the folder it points to. `odin preserve` copies those files to
+`<git-common-dir>/odin/preserved/`, reads the copies back, and only then removes
+the worktree, unlinking links without following them.
+
+1. Run `odin preserve --worktree <path>` first. It makes the copies and removes
+   nothing.
+2. Run `git -C <path> status --short --branch --ignored`. Its `!!` rows are ignored
+   files and folders, such as a local database; `odin preserve` copies only Odin's
+   own files, so the removal deletes the rest without naming them. If the first
+   line says `HEAD (no branch)`, show the developer its commits and ask which branch
+   should keep them before you go on.
+3. Show the developer every `data.skipped` row (`path`, `reason`) and every `!!`
+   row outside `.odin/`. None of them is copied, and the removal deletes them all.
+4. Once the developer agrees, run it again with `--remove`, from another checkout.
+
+Exit 2 is broken: the diagnostic says why, such as uncommitted work in the
+worktree, a locked worktree, or more than 200 MiB to copy (`--max-mb <n>` raises
+that). Report it and stop; never fall back to `git worktree remove` or a forced
+delete. A removal that stopped part way is finished by the same call.
+
 ## Worked-Out Arguments, --get And NEXT
 
 `odin preflight`, `odin packet`, `odin reprove-red` and `odin accept` work out

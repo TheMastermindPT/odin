@@ -25,7 +25,7 @@ second judgement that runs the tests on the slice commit too. They are
 information only: they never change the verdict and are never a blocker. Note a
 `shadow-disagree:` line in the slice's TDD evidence (validate: its TDD audit).
 
-Runner detection, `.odin/config.json` runner overrides, `odin doctor`, `odin stats`, `odin scan`, `odin status` (`--all`, `--brief`), `odin decide`, the proof record (`odin proof show`), worked-out arguments, `--get` and `NEXT:` live in `${CLAUDE_PLUGIN_ROOT}/skills/_shared/odin-commands.md`.
+Runner detection, `.odin/config.json` runner overrides, `odin doctor`, `odin stats`, `odin scan`, `odin status` (`--all`, `--brief`), `odin decide`, the proof record (`odin proof show`), `odin next`, `odin preserve`, worked-out arguments, `--get` and `NEXT:` live in `${CLAUDE_PLUGIN_ROOT}/skills/_shared/odin-commands.md`. Unsure which stage comes next? Run `odin next`: exit 1 is a stop for the developer, never permission.
 
 Wayfinder effort maps (`odin map`, `odin board`, `odin import-map`) and Living Guidance (`/odin:annotate`, `inline` and `shadow` modes) live in `${CLAUDE_PLUGIN_ROOT}/skills/_shared/maps-and-guidance.md`.
 

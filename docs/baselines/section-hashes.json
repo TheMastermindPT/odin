@@ -7,7 +7,7 @@
 	},
 	"skills/_shared/candidate-workflow.md": {
 		"(preamble)": "9a38d4c47b8d1759e8ce221d41d01945e9ab4d98c643de215fce7c42ff22cfc0",
-		"The odin Command": "2d564ded32397b48a62814d78fd5f8b812810fccc7a1392308cd9efed24b7593",
+		"The odin Command": "df677f065ede08d2babbaa34c8145a6cbc44a43aab2bb27f118a84a1762698ad",
 		"Intent And Brief": "bf3e5d28693dfb65fd4b1550a48561a33a9fa82e7473a5099c1b91e57796ada8",
 		"Workspace And Authority": "541c54e32d7f750f72a9e933255d3b5cd1c6996e32d765c8b3db13f5ac963471",
 		"Lanes": "03ffb0d3f3eeabdb8769173ee12c29a7f4cd8feb701f184694d2fa200271470e",
@@ -29,7 +29,9 @@
 		"odin Problems": "bfe2ee045c8041e6e27bd091400c8c730b5a9e78faa5f6748b689952383ae67a",
 		"Slice Acceptance": "c9d70d34235a51f3a463f02a48b6a663206c93a4d5c61d6296dcdd4a74ec9bea",
 		"Proof Record": "53f2398839ea08d6353c1e0dad1ddbf80b52722f732dd84f3c2231b545571e5a",
-		"Re-proof Links And Follow-Up Runs": "d248d11f835955f8bd03f1772c0e7894b1ca6d2c7e912f25ac73a8cd59bc96d3",
+		"Re-proof Links And Follow-Up Runs": "716233ef35c913b46a53825e9d5ec3743f5112c538ba34f6632b537f520eb99c",
+		"Next Step": "cd2288be807e3a5afbb76f867f84e11beba4c512d6edbdd524e2ba270c41f445",
+		"Removing A Worktree": "4dde81506682b9233e9955ffdead3b7b9adc70d77772b70626905128a9e85e38",
 		"Worked-Out Arguments, --get And NEXT": "89bdac4de9de592f3e07c66610dc8208f5bbeb77e2c3729683c82b7eac0df66d"
 	},
 	"skills/_shared/review-and-integration.md": {

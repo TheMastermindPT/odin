@@ -77,6 +77,7 @@ When this command is invoked:
    - Use git log or git diff if needed to check commit history since handoff
    - Re-read implementation files mentioned to confirm current state matches handoff expectations
    - Read any new related files discovered during research
+   - When the handoff's work is an Odin feature or design, run `odin next` on its branch and read its answer by **Next Step** in `${CLAUDE_PLUGIN_ROOT}/skills/_shared/odin-commands.md`, but do not act on it before the developer agrees in Step 3. When it names another step than the handoff, show both there and let the developer choose
 
 ### Step 3: Synthesize and Present Analysis
 
