@@ -1,7 +1,7 @@
 {
 	"skills/_shared/briefs-and-approvals.md": {
 		"(preamble)": "5340ef35c5dff55f5b38b566abc71795fc34f9232999e4d195658390dc01a9bb",
-		"Feature Folder And Flat Brief Layout": "5e6b1063bf0682626d34e9e9c746d734c53e1cd8813feb5a3305dc19c77413a9",
+		"Feature Folder And Flat Brief Layout": "2772884fc6bcd8aaecd5349a6a46e618181a271a66948d95b5c925682c402b79",
 		"Contract Identity And Approvals": "d627a2b79330c09e37c76ebb03de29b2d544eebcb43666b483c7939925256a4d",
 		"Slice Candidate Acceptance": "f48bf476aa932271267bc8a34f5e701bccde14f222fa09889290a6804bf7cc7e"
 	},
@@ -28,7 +28,8 @@
 		"Diagnostics, Status, And Decisions": "429ffef2a125cfb80f787b0624f68d9acd8634967477edcafab6cf0136abc7a5",
 		"odin Problems": "bfe2ee045c8041e6e27bd091400c8c730b5a9e78faa5f6748b689952383ae67a",
 		"Slice Acceptance": "c9d70d34235a51f3a463f02a48b6a663206c93a4d5c61d6296dcdd4a74ec9bea",
-		"Proof Record": "969bf9be4438b8dadb7c8d0a081f14339d852c4fd8982d9865332df3b0e9f9f3",
+		"Proof Record": "53f2398839ea08d6353c1e0dad1ddbf80b52722f732dd84f3c2231b545571e5a",
+		"Re-proof Links And Follow-Up Runs": "0ab8146f5e1166e6cef839ce7ae9b2bad3af93da3a498cac577327b30eea78c6",
 		"Worked-Out Arguments, --get And NEXT": "89bdac4de9de592f3e07c66610dc8208f5bbeb77e2c3729683c82b7eac0df66d"
 	},
 	"skills/_shared/review-and-integration.md": {

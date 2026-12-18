@@ -122,9 +122,11 @@ behaviour, from the newest line that names it. A red row is `red proven` when
 its test is `failed` or `failed-import`, `unsure (unavailable)` when it never
 ran, and `not-red (<bucket>)` otherwise; a refactor pin row is `pin proven` when
 its test passed, else `not-green (<bucket>)`. A broken run reads
-`broken (<summary>)` and an uncertain one `unsure (uncertain)`. A proven red row
-adds `green green` when the two-sided shadow judged it red (it passed on the
-slice commit), `green owed` when no shadow ran, and `green unsure` otherwise. A
+`broken (<summary>)`, an uncertain one `unsure (uncertain)`, a line written by
+an Odin of unknown version `unsure (odin version unknown)` and a test with no
+bucket `unsure (no bucket)`. A proven red row
+adds `green green` when the two-sided shadow judged it red (it failed on the
+base and passed on the slice commit), `green owed` when no shadow ran, and `green unsure` otherwise. A
 test no contract ID titles is its own `unmapped <test>` row, always unsure.
 Exit 0 only when every row is proven, every red row is green and nothing is
 unmapped. Exit 1 for any other row, or `proof: none recorded` when nothing is
@@ -132,6 +134,33 @@ recorded yet or nothing matches the filter. A line that cannot be read or comes
 from a newer Odin, a file or folder that cannot be read, or a link in their
 place is broken (exit 2), never `none recorded`. Odin never rewrites a line, so
 a torn line stays until a person repairs the file.
+Exit 1 is information: report the rows; `green owed` clears only with
+`--shadow two-sided`. On exit 2, show the diagnostic to the developer and never
+edit the file.
+
+## Re-proof Links And Follow-Up Runs
+
+`odin reprove-red` refuses a `--link` folder whose package holds a tracked
+install input (manifest, lockfile, package manager config, `patches/`,
+`.python-version`) that differs between the base and the working tree. The call
+is broken before anything is built, with `dependencies changed: <path>; --link
+<folder> is unsafe at this base` (`at the commit` for the commit side under
+`--shadow`). Drop that `--link` from the preflight line and install in the
+command. The runner runs without a shell, so wrap it:
+`-- sh -c '<install> && <runner> <args> "$@"' sh {tests}`. `{report}` is filled
+in inside the quoted string; `{tests}` expands only as its own word, so it goes
+after `sh` and reaches the runner as `"$@"`.
+A run that changed a linked folder is broken too, naming what changed; the
+folder is not restored. Reinstall it in the working tree, then re-run that call
+without `--link`, as above.
+
+When a `red (import)` run stops before other files' named tests, `odin
+reprove-red` re-runs each such file's tests in a run of its own (at most 10
+files; a diagnostic names the rest), lists them in `data.follow_ups`, keeps each
+run's diagnostics under its file and judges each test by its own run. A broken
+follow-up run makes the whole re-proof broken. A refactor pin gets no follow-up
+runs. A `data.rerun` line left is a test still unavailable after its own run,
+one past the 10-file limit, or any unavailable test of a refactor pin.
 
 ## Worked-Out Arguments, --get And NEXT
 

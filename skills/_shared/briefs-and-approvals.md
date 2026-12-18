@@ -12,8 +12,10 @@ own file, `slices/<NN>-<id>.md` (`01-s1.md`), holding that slice's behaviors, it
 `## Developer Context` and `## TDD Evidence (implement)`. `design.md` and
 `plan.md` there are optional. A flat brief, `.odin/artifacts/designs/<name>.md`,
 holds all of this in one file and keeps working exactly as before.
-A `- **Write set**:` list item counts in full: its wrapped lines and nested
-bullets too, up to the next line as far left as the label or a heading; a code fence inside it adds nothing.
+A `- **Write set**:` list item counts in full toward the slice's write set (the
+files `odin packet` allows): its wrapped lines and nested bullets too, up to the
+next line as far left as its `-` marker or a heading; a code fence inside it
+adds nothing.
 
 ## Contract Identity And Approvals
 
