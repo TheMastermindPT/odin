@@ -705,6 +705,22 @@ describe("odin packet: Already rejected from mechanism options", () => {
 		TEST_TIMEOUT,
 	);
 
+	it.each(["a queue per cart", "none"])(
+		"11m. a run with no scout reply (author before: %s) is named, never a bad file",
+		(before) => {
+			const r = repo();
+			r.put(OPT, `author before: ${before}\n`);
+			const env = r.packet();
+			expect(env.diagnostics.filter((d) => d.includes(OPT))).toEqual([
+				`already rejected: ${OPT} skipped: holds only the author's mechanism, so that run has no scout reply`,
+			]);
+			expect(sectionText(env)).not.toContain("malformed");
+			r.put(OPT, `author before: ${before}\nchosen: author\n`);
+			expect(sectionText(r.packet())).toContain("malformed");
+		},
+		TEST_TIMEOUT,
+	);
+
 	it.each(["src/", "src/*.ts"])(
 		"21. an earlier rejection on a file under the planned `%s` is shown",
 		(entry) => {

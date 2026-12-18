@@ -253,7 +253,7 @@ describe("odin packet --mode scout", () => {
 			),
 			shows: "A full cart refuses one more item.",
 			hides: /capacity 2, \[A, B\]/,
-			says: null,
+			says: /^slice s1: it has Outcomes and a Test Contract, and the scout sees only the Outcomes; check they are not left over/,
 		},
 		{
 			name: "an empty Outcomes is said, and the contract is not shown in its place",
@@ -264,6 +264,16 @@ describe("odin packet --mode scout", () => {
 			shows: "not available: the Outcomes section is empty",
 			hides: /capacity 2, \[A, B\]/,
 			says: /^slice s1: the Outcomes section is empty$/,
+		},
+		{
+			name: "two Outcomes sections are both shown, and said",
+			text: SLICE_TEXT.replace(
+				/### Test Contract: s1[\s\S]*?(?=## TDD)/,
+				"## Outcomes:\n\n- A full cart refuses one more item.\n\n## Outcomes\n\n- Another slice's.\n\n",
+			),
+			shows: "A full cart refuses one more item.",
+			hides: /not available: no/,
+			says: /^slice s1: 2 Outcomes sections, all shown; keep only this slice's$/,
 		},
 		{
 			name: "only a contract: it is shown, and said to be able to anchor",
@@ -285,7 +295,7 @@ describe("odin packet --mode scout", () => {
 			expect(env.data.rendered).not.toMatch(hides);
 			const said = env.diagnostics.filter((d) => d.startsWith("slice s1:"));
 			if (says === null) expect(said).toEqual([]);
-			else expect(said).toEqual([expect.stringMatching(says)]);
+			else expect(said).toContainEqual(expect.stringMatching(says));
 		},
 		TEST_TIMEOUT,
 	);

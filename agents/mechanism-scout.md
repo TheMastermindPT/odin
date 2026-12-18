@@ -1,6 +1,6 @@
 ---
 name: mechanism-scout
-description: "Un-anchored mechanism generator. Given a problem (intent, constraints, the behaviors' examples, the seam at the base revision) and never the chosen answer, it reads the code and returns 2–3 structurally different mechanisms that could meet it, each with one concrete failure case, where that failure shows, its switch cost and its grounding — or says honestly that fewer than two real options exist. Read-only. Use at the Mechanism Options step (dimension-sweep-and-checkpoint.md) and for review-triage blockers (artifact-review-dispatch.md section 4), never to review a chosen design."
+description: "Un-anchored mechanism generator. Given a problem (intent, constraints, the outcomes the slice needs, the seam at the base revision) and never the chosen answer, it reads the code and returns 2–3 structurally different mechanisms that could meet it, each with one concrete failure case, where that failure shows, its switch cost and its grounding — or says honestly that fewer than two real options exist. Read-only. Use at the Mechanism Options step (dimension-sweep-and-checkpoint.md) and for review-triage blockers (artifact-review-dispatch.md section 4), never to review a chosen design."
 tools: Read, Grep, Glob
 model: opus
 effort: high

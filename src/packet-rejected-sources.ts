@@ -428,12 +428,22 @@ const doubtsOf = ({ suspects, others }: Lines, counted: boolean): Doubts => ({
 	unread: suspects.length > 0,
 });
 
-/** The options not chosen of the options file `text`. */
-const readOptions = (text: Markdown, source: RepoPath): Read => {
-	const lines = text
-		.replace(/\r\n/g, "\n")
-		.split("\n")
-		.map((l) => l.trim());
+/** A run that got no reply: its file was started with the author's own line, and the
+    scout never answered (or has not yet). Nothing in it was lost, so it is no bad file. */
+const hasNoReply = (lines: readonly Line[]): boolean => {
+	const written = lines.filter((l) => l !== "");
+	return written.length > 0 && written.every((l) => AUTHOR_BEFORE.test(l));
+};
+
+const NO_REPLY: Read = {
+	skipped: "holds only the author's mechanism, so that run has no scout reply",
+	expected: "",
+	citations: [],
+	doubts: { reasons: [], unread: false },
+};
+
+/** The options not chosen in the `lines` of a run the scout answered. */
+const readReply = (lines: readonly Line[], source: RepoPath): Read => {
 	const sorted = sortLines(lines);
 	const counts = lines.flatMap((l) => OPTION_COUNT.exec(l)?.[1] ?? []);
 	const problem = rowsProblem(sorted, counts.map(Number));
@@ -464,6 +474,15 @@ const readOptions = (text: Markdown, source: RepoPath): Read => {
 		),
 		doubts,
 	};
+};
+
+/** The options not chosen of the options file `text`. */
+const readOptions = (text: Markdown, source: RepoPath): Read => {
+	const lines = text
+		.replace(/\r\n/g, "\n")
+		.split("\n")
+		.map((l) => l.trim());
+	return hasNoReply(lines) ? NO_REPLY : readReply(lines, source);
 };
 
 /** Reads one found file with `reader`; a file that cannot be read is corrupt. */

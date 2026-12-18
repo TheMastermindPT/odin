@@ -85,7 +85,11 @@ describe("alternative mechanisms in odin's workflow (S11-odin-alternatives)", ()
 				/Run it before the slice's Test Contract is written, and before the mechanism is written anywhere the scout can read/,
 				/a short `## Outcomes` section: what must be true for the user or the caller/,
 				/Leave out how: no file format, table, state, order of steps or name that only one mechanism has/,
-				/Once the Test Contract is written, delete `## Outcomes`/,
+				/In a new feature, first save `intent\.md` with its Intent, Non-goals and Constraints/,
+				/Once the Test Contract is written \(in a revision, the revised one\), delete `## Outcomes`/,
+				/Leave that run's file with only its `author before:` line/,
+				/leaves the approved slice as it is/,
+				/with `chosen: author` every row reads as rejected, the mechanism in use too/,
 				/write down your own mechanism before the run/,
 				/`author before: none` when you lean towards nothing yet, and pass that file as `--do-not-read`/,
 				/`outcome: kept`, `outcome: improved: <what the scout brought>`, `outcome: switched` \(the author's mechanism was dropped\) or `outcome: first choice`/,
@@ -94,7 +98,7 @@ describe("alternative mechanisms in odin's workflow (S11-odin-alternatives)", ()
 		);
 		check(
 			rows(DESIGN, [
-				/run \*\*Mechanism Options\*\* there before you write that slice's Test Contract and before confirming the approach, from a slice file that holds only its affected paths and `## Outcomes`/,
+				/run \*\*Mechanism Options\*\* there before you write that slice's Test Contract and before confirming the approach, with `intent\.md` saved first \(Intent, Non-goals, Constraints\) and a slice file that holds only its affected paths and `## Outcomes`/,
 			]),
 		);
 		check(

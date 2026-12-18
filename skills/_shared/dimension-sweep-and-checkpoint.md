@@ -120,18 +120,21 @@ contract exists already; the order below still holds for the part that changes.
 1. **One scout per slice.** Pick the slice's most load-bearing triggering mechanism (the
    one whose failure the most behaviors would show); record each other one as
    `mechanism options: not run (covered by <mechanism>)`.
-2. **Write the outcomes, then build the problem packet, never the answer.** Save the
-   slice file with its affected paths and a short `## Outcomes` section: what must be
-   true for the user or the caller, each with one concrete input and the result they
-   see, and the cases that must not go wrong. Leave out how: no file format, table,
-   state, order of steps or name that only one mechanism has. Check the intent's
-   constraints the same way: a limit belongs there, a chosen mechanism does not. Once the
-   Test Contract is written, delete `## Outcomes`, because the contract then owns it.
-   Then write down your own mechanism before the run: start the run's file (step 7) with
-   `author before: <one line>`, or `author before: none` when you lean towards nothing
-   yet, and pass that file as `--do-not-read`. It stays out of Decisions until the run is
-   compared. The packet holds the intent
-   and non-goals; the constraints and standing decisions; the outcomes; the seam
+2. **Write the outcomes, then build the problem packet, never the answer.** In a new
+   feature, first save `intent.md` with its Intent, Non-goals and Constraints: the
+   packet reads them from there. Save the slice file with its affected paths and a short
+   `## Outcomes` section: what must be true for the user or the caller, each with one
+   concrete input and the result they see, and the cases that must not go wrong. Leave
+   out how: no file format, table, state, order of steps or name that only one mechanism
+   has; list a new file by its folder when its name gives the mechanism away. Check the
+   intent's constraints the same way: a limit belongs there, a chosen mechanism does
+   not. A triage scout (`artifact-review-dispatch.md` section 4) writes its packet by
+   hand instead and leaves the approved slice as it is. Then write down your own
+   mechanism before the run: start the run's file (step 7) with `author before: <one
+   line>`, or `author before: none` when you lean towards nothing yet, and pass that
+   file as `--do-not-read`. It stays out of Decisions until the run is compared. The
+   packet holds the intent and non-goals; the constraints and standing decisions; the
+   outcomes; the seam
    as it is at the slice's base revision (quote it, with `path:line` at that revision);
    which trigger fired; and a `do not read:` list of the files the candidate or the
    draft changed. The packet never names the chosen mechanism or quotes Decisions, so
@@ -149,7 +152,9 @@ contract exists already; the order below still holds for the part that changes.
    decision, with the reason and its failure case; its citation is the option's
    `fails at:` location, the place the failing input shows the risk. The `grounding:` is
    context only, because it shows the option working, not the risk. When the author's own
-   mechanism is dropped, it becomes a rejection the same way. A row with
+   mechanism is dropped, it becomes a rejection the same way. Once the Test Contract is
+   written (in a revision, the revised one), delete `## Outcomes`: the contract then
+   owns it. A row with
    `fails at: n/a` gets one of two labels, decided by its `fails when:` scenario. When the
    scenario names no seam in this repository (a concrete operational or external failure,
    such as two parallel git merges conflicting), the rejection is `structural: no code
@@ -163,7 +168,8 @@ contract exists already; the order below still holds for the part that changes.
 6. **Keep the states distinct, and show them.** No dispatch possible: `mechanism options:
    unavailable`. When the agent type is not found, the session most likely started before
    the agent was added (agents load at session start): write `mechanism options:
-   unavailable: restart the session to load new agents` and tell the developer so. No parseable `options:` line, a count that differs from the `OPTION`
+   unavailable: restart the session to load new agents` and tell the developer so. Leave that run's file with only its `author before:` line:
+   it reads as a run with no reply. No parseable `options:` line, a count that differs from the `OPTION`
    rows, or a row without its failure case, `fails at:`, switch cost or grounding:
    `mechanism options: broken: <what is missing>` — never read as "no alternatives". An
    `anchored:` line: `mechanism options: anchored: <what it saw>`; its rows are shown
@@ -178,7 +184,7 @@ contract exists already; the order below still holds for the part that changes.
    design brief,
    `.odin/evidence/<design-slug>_<topic>/mechanism-options-<slice-id>-<n>.md`. `<n>`
    counts this slice's runs; reference that path from Developer Context. A later run
-   never overwrites an earlier one. Once the developer picks a mechanism, append one final line to that file: `chosen: OPTION <n>` when a scout option was picked, or `chosen: author` when the author's mechanism was kept. Under it write what the run changed, as `outcome: kept`, `outcome: improved: <what the scout brought>`, `outcome: switched` (the author's mechanism was dropped) or `outcome: first choice` (`author before: none`). An option that is the author's own mechanism is `kept` or `improved`, never `switched`. `odin packet` surfaces the unchosen rows as already-rejected memory for future slices touching their `fails at:` paths.
+   never overwrites an earlier one. Once the developer picks a mechanism, append two lines to that file. First `chosen: OPTION <n>` when the mechanism picked is one of the rows, the author's own included, or `chosen: author` when it is none of them. Then write what the run changed, as `outcome: kept`, `outcome: improved: <what the scout brought>`, `outcome: switched` (the author's mechanism was dropped) or `outcome: first choice` (`author before: none`). An option that is the author's own mechanism is `kept` or `improved`, never `switched`, and still gets `chosen: OPTION <n>`: with `chosen: author` every row reads as rejected, the mechanism in use too. `odin packet` surfaces the unchosen rows as already-rejected memory for future slices touching their `fails at:` paths.
 
    **The exact file layout.** The `author before:` line and a blank line come first. The
    scout's reply goes in unchanged, its rows and the lines after them, then a blank line,

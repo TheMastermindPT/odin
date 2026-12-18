@@ -94,9 +94,21 @@ const problemPart = (located: Located, notes: Notes): string => {
 };
 
 /** The slice's `Outcomes`, without a contract nested under it; null with no such section. */
-const outcomesOf = (normative: Markdown): string | null => {
-	const found = findSections(normative, (t) => /^outcomes$/i.test(t.trim()));
+const outcomesOf = (
+	normative: Markdown,
+	sliceId: string,
+	notes: Notes,
+): string | null => {
+	const found = findSections(normative, (t) => /^outcomes:?$/i.test(t.trim()));
 	if (!found.length) return null;
+	if (found.length > 1)
+		notes.push(
+			`slice ${sliceId}: ${found.length} Outcomes sections, all shown; keep only this slice's`,
+		);
+	if (contractSections(normative).some((s) => s.id === sliceId))
+		notes.push(
+			`slice ${sliceId}: it has Outcomes and a Test Contract, and the scout sees only the Outcomes; check they are not left over from an earlier run`,
+		);
 	const text = found.map((s) => s.lines.slice(1).join("\n")).join("\n\n");
 	return shown(dropSections(text, (t) => /^test contract\b/i.test(t)));
 };
@@ -107,7 +119,7 @@ const neededPart = (
 	sliceId: string,
 	notes: Notes,
 ): readonly [title: string, text: string] => {
-	const outcomes = outcomesOf(normative);
+	const outcomes = outcomesOf(normative, sliceId, notes);
 	if (outcomes === null)
 		return ["2. Behaviours", behavioursPart(normative, sliceId, notes)];
 	if (!outcomes) notes.push(`slice ${sliceId}: the Outcomes section is empty`);
