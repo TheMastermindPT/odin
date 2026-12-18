@@ -1,23 +1,21 @@
-// preserve-resume.ts: how an `odin preserve --remove` stopped part way (a busy file, a
-// link made in an emptied folder) is finished by running the same command again.
+// preserve-resume.ts: the removal marker of `odin preserve --remove` (preserve.ts).
+// It says only that a removal was started and not finished; it never skips a step.
 //
 // Right before the delete starts, the store gets `removing.json`: `{ schema, worktree,
-// git_dir, snapshot }`, the worktree's paths and the snapshot that holds its evidence.
-// It is cleared once git has pruned the worktree. While it is there:
+// git_dir, common, snapshot, git_dir_id }`. It is cleared once git has pruned the
+// worktree. While it is there, a run on the same path:
 //
-//   - a run with `--remove` reads the named snapshot, reads every copy it names back
-//     (a damaged one is broken, and nothing more is deleted), refuses a locked worktree,
-//     then goes on with the same link-safe delete and `git worktree prune`
-//     (preserve-remove.ts); the worktree's own files are not compared again, since the
-//     stopped run already deleted some of them
-//   - a run without `--remove` is broken: it says how to finish the removal
-//   - a marker whose git dir is now a different folder (a new worktree at the same
-//     path) is stale and cleared, so the new worktree is preserved afresh
-//   - when the worktree's `.git` file is already gone (the stop came while deleting the
-//     git record), git no longer answers for the path: the marker found by the path's
-//     id stands in, and the output says what remained was deleted and pruned
+//   - finds the worktree from it when the `.git` file is already gone (git no longer
+//     answers for the path), and walks what remains of `.odin/` directly
+//   - still lists, copies and reads back every source, runs git's refusal checks
+//     while the `.git` file exists (a tracked file the stopped delete removed is not a
+//     change), then deletes the same link-safe way and prunes
+//   - without `--remove`, preserves and says a removal is unfinished
 //
-// Importable: markRemoval, clearRemoval, removalOf, readSnapshot, Removing.
+// A marker whose git dir is now a different folder (a new worktree at the same path)
+// is stale: it is cleared, and the new worktree is treated as never started.
+//
+// Importable: markRemoval, clearRemoval, removalOf, Removing.
 
 import { randomBytes } from "node:crypto";
 import {
@@ -30,7 +28,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import type { Worktree } from "./preserve-sources.ts";
-import { parseSnapshot, type Snapshot, type Store } from "./preserve-store.ts";
+import type { Store } from "./preserve-store.ts";
 
 /** An interrupted removal: the worktree and the snapshot its evidence is in. */
 export type Removing = { readonly wt: Worktree; readonly snapshot: string };
@@ -105,18 +103,4 @@ export const removalOf = (store: Store): Removing | null => {
 		},
 		snapshot: snapshot as string,
 	};
-};
-
-/** The snapshot `name` of `store`; one missing or not whole is a thrown broken
-    detail. */
-export const readSnapshot = (store: Store, name: string): Snapshot => {
-	const path = `${store.snapshots}/${name}`;
-	const snapshot = existsSync(path)
-		? parseSnapshot(readFileSync(path, "utf-8"))
-		: null;
-	if (snapshot === null)
-		throw new Error(
-			`preserve: the snapshot ${name} an interrupted removal names cannot be read`,
-		);
-	return snapshot;
 };

@@ -288,16 +288,17 @@ describe("B6: --remove removes only after the copies verify and the sources matc
 			const { dir, main, wt } = setup();
 			const outside = `${dir}/early-target`;
 			put(outside, "sub/keep.txt", "keep\n");
-			put(wt, ".gitignore", ".odin/*\n!.odin/config.json\nzz/\n");
-			git(wt, "commit", "-q", "-am", "ignore zz");
+			put(wt, ".gitignore", ".odin/*\n!.odin/config.json\naa/\nzz/\n");
+			git(wt, "commit", "-q", "-am", "ignore aa and zz");
+			put(wt, "aa/a.txt", "a\n");
 			mkdirSync(`${wt}/zz`);
 			const early = join(wt, "zz", "early");
 			const result = runPreserve(["--worktree", wt, "--remove"], {
 				cwd: main,
 				now: Date.now,
-				// The walk goes in name order, so `.odin` is emptied before `zz` is read.
+				// The walk goes in name order, so `aa` is emptied before `zz` is read.
 				beforeRmdir: (rel) => {
-					if (rel === ".odin") symlinkSync(outside, early, "junction");
+					if (rel === "aa") symlinkSync(outside, early, "junction");
 				},
 			});
 			expect(result.status).toBe("ok");
@@ -930,38 +931,71 @@ describe("B17: a delete stopped part way is finished by running again", () => {
 		expect(first.status).toBe("broken");
 		return fx;
 	};
-	const finished = ({ main }) => {
+	const newest = (store) => snapshotOf(store, snapshots(store).at(-1));
+	const rerun = (fx) => preserve(fx.main, ["--worktree", fx.wt, "--remove"]);
+	const finished = ({ main, wt }) => {
+		expect(existsSync(wt)).toBe(false);
 		expect(git(main, "worktree", "list", "--porcelain")).not.toContain("wt-a");
 		git(main, "branch", "-D", "feat/a");
 		expect(git(main, "branch", "--list", "feat/a")).toBe("");
 	};
 
 	it(
-		"a busy folder keeps the .git file; the re-run re-verifies the snapshot and finishes",
+		"a busy folder keeps .odin and the .git file; the re-run runs every step and finishes",
 		() => {
 			const fx = interrupted("worktree", "build");
 			expect(existsSync(`${fx.wt}/.git`)).toBe(true);
-			const { env } = preserve(fx.main, ["--worktree", fx.wt, "--remove"]);
+			expect(readFileSync(`${fx.wt}/${RED_LOG}`, "utf-8")).toBe("red\n");
+			const { env } = rerun(fx);
 			expect(env.verdict).toBe("acceptable");
-			expect(env.data.status).toBe("resumed");
+			expect(env.data.status).toBe("unchanged");
 			expect(env.summary).toMatch(
-				/^preserve: finished removing .*wt-a after an interrupted run; the preserved snapshot .+\.json was read back$/,
+				/; worktree removed; a removal started earlier is finished$/,
 			);
-			expect(existsSync(fx.wt)).toBe(false);
 			finished(fx);
 		},
 		TIMEOUT,
 	);
 
 	it(
-		"a git record stopped part way: the .git file is gone, the re-run deletes the rest and prunes",
+		"work added after the stop: an untracked file makes the re-run refuse, and nothing is deleted",
+		() => {
+			const fx = interrupted("worktree", "build");
+			put(fx.wt, ".odin/new-evidence.log", "new\n");
+			put(fx.wt, "untracked-work.ts", "export {};\n");
+			const { exitCode, env } = rerun(fx);
+			expect(exitCode).toBe(2);
+			expect(env.summary).toMatch(
+				/^preserve: git worktree remove refused: the worktree has modified or untracked files; the preserved snapshot .+\.json is kept$/,
+			);
+			expect(readFileSync(`${fx.wt}/untracked-work.ts`, "utf-8")).toBe(
+				"export {};\n",
+			);
+			expect(newest(fx.store).files.map((f) => f.path)).toContain(
+				".odin/new-evidence.log",
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"the .git file already gone: evidence added since is copied into a new snapshot before what remains is deleted and pruned",
 		() => {
 			const fx = interrupted("git-dir", "");
 			expect(existsSync(fx.wt)).toBe(false);
-			const { env } = preserve(fx.main, ["--worktree", fx.wt, "--remove"]);
+			put(fx.wt, ".odin/new-evidence.log", "new\n");
+			const { env } = rerun(fx);
 			expect(env.verdict).toBe("acceptable");
+			expect(env.data.status).toBe("written");
 			expect(env.summary).toMatch(
 				/; its \.git file was already gone, so what remained was deleted and git worktree prune ran$/,
+			);
+			const copied = newest(fx.store).files.find(
+				(f) => f.path === ".odin/new-evidence.log",
+			);
+			expect(copied?.sha256).toBe(sha("new\n"));
+			expect(readFileSync(`${fx.store}/objects/${sha("new\n")}`, "utf-8")).toBe(
+				"new\n",
 			);
 			finished(fx);
 		},
@@ -969,20 +1003,54 @@ describe("B17: a delete stopped part way is finished by running again", () => {
 	);
 
 	it(
-		"a copy damaged since the interrupted run is broken and nothing more is deleted",
+		"a copy damaged since the stop is written again from the sources and the re-run finishes",
 		() => {
 			const fx = interrupted("worktree", "build");
 			truncateSync(`${fx.store}/objects/${sha("red\n")}`, 1);
-			const { exitCode, env } = preserve(fx.main, [
-				"--worktree",
-				fx.wt,
-				"--remove",
-			]);
-			expect(exitCode).toBe(2);
-			expect(env.summary).toBe(
-				`preserve: the copy of ${RED_LOG} does not match its snapshot`,
+			const { env } = rerun(fx);
+			expect(env.verdict).toBe("acceptable");
+			expect(env.diagnostics).toContain(
+				`preserve: the copy of ${RED_LOG} did not match; written again`,
 			);
-			expect(existsSync(`${fx.wt}/.git`)).toBe(true);
+			expect(readFileSync(`${fx.store}/objects/${sha("red\n")}`, "utf-8")).toBe(
+				"red\n",
+			);
+			finished(fx);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"an unreadable snapshot is set aside and a fresh one taken; the next run finishes",
+		() => {
+			const fx = interrupted("worktree", "build");
+			const [name] = snapshots(fx.store);
+			writeFileSync(`${fx.store}/snapshots/${name}`, "{ not json");
+			const first = rerun(fx);
+			expect(first.exitCode).toBe(2);
+			expect(first.env.summary).toBe(
+				"preserve: a snapshot was unreadable and set aside; run again before removing",
+			);
+			const [fresh] = snapshots(fx.store);
+			expect(fresh).not.toBe(name);
+			expect(existsSync(`${fx.store}/snapshots/${name}.unreadable`)).toBe(true);
+			const { env } = rerun(fx);
+			expect(env.verdict).toBe("acceptable");
+			expect(env.data.snapshot).toMatch(new RegExp(`${fresh}$`));
+			finished(fx);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"without --remove the re-run preserves and says a removal is unfinished",
+		() => {
+			const fx = interrupted("worktree", "build");
+			const { env } = preserve(fx.main, ["--worktree", fx.wt]);
+			expect(env.verdict).toBe("acceptable");
+			expect(env.diagnostics.join("\n")).toMatch(
+				/preserve: a removal of .*wt-a was started and not finished; run with --remove to finish it/,
+			);
 		},
 		TIMEOUT,
 	);
@@ -994,25 +1062,13 @@ describe("B17: a delete stopped part way is finished by running again", () => {
 			git(fx.main, "worktree", "remove", "--force", fx.wt);
 			git(fx.main, "worktree", "add", "-q", fx.wt, "-b", "feat/b");
 			put(fx.wt, RED_LOG, "new red\n");
-			const { env } = preserve(fx.main, ["--worktree", fx.wt, "--remove"]);
+			const { env } = rerun(fx);
 			expect(env.verdict).toBe("acceptable");
 			expect(env.data.status).toBe("written");
+			expect(env.summary).not.toMatch(/started earlier/);
 			expect(existsSync(`${fx.store}/objects/${sha("new red\n")}`)).toBe(true);
 			expect(git(fx.main, "worktree", "list", "--porcelain")).not.toContain(
 				"wt-a",
-			);
-		},
-		TIMEOUT,
-	);
-
-	it(
-		"without --remove an interrupted removal is broken and says how to finish it",
-		() => {
-			const fx = interrupted("worktree", "build");
-			const { exitCode, env } = preserve(fx.main, ["--worktree", fx.wt]);
-			expect(exitCode).toBe(2);
-			expect(env.summary).toMatch(
-				/^preserve: a removal of .*wt-a was interrupted; run odin preserve --worktree <path> --remove to finish it$/,
 			);
 		},
 		TIMEOUT,

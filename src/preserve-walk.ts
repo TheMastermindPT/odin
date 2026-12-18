@@ -112,15 +112,23 @@ const removeLeaf = (spot: Spot, isLink: boolean): void => {
 type DeleteAt = {
 	readonly links: string[];
 	readonly beforeRmdir?: ((rel: string) => void) | undefined;
-	readonly last?: string | undefined;
+	readonly last?: readonly string[] | undefined;
+	readonly lastInEach?: string | undefined;
 };
 
-/** The entries of the folder at `spot` in name order, with the entry `last` names
-    moved to the end. */
-const deleteOrderOf = (spot: Spot, last: string | undefined): Dirent[] =>
+/** The entries of the folder at `spot` to delete last, in order: at the top those
+    `at.last` names, in every other folder the one `at.lastInEach` names. */
+const lastOf = (spot: Spot, at: DeleteAt): readonly string[] => {
+	if (spot.rel === "") return at.last ?? [];
+	return at.lastInEach === undefined ? [] : [at.lastInEach];
+};
+
+/** The entries of the folder at `spot` in name order, with those `last` names moved
+    to the end in its order. */
+const deleteOrderOf = (spot: Spot, last: readonly string[]): Dirent[] =>
 	readdirSync(absOf(spot), { withFileTypes: true }).sort(
 		(a, b) =>
-			Number(a.name === last) - Number(b.name === last) ||
+			last.indexOf(a.name) - last.indexOf(b.name) ||
 			(a.name < b.name ? -1 : Number(a.name > b.name)),
 	);
 
@@ -134,7 +142,7 @@ const deleteFolder = (spot: Spot, at: DeleteAt): void => {
 		at.links.push(spot.rel);
 		return;
 	}
-	const entries = deleteOrderOf(spot, spot.rel === "" ? at.last : undefined);
+	const entries = deleteOrderOf(spot, lastOf(spot, at));
 	for (const entry of entries) {
 		const child = { root: spot.root, rel: relOf(spot, entry) };
 		const kind = kindOf(entry);
@@ -148,15 +156,17 @@ const deleteFolder = (spot: Spot, at: DeleteAt): void => {
 
 /** Deletes the folder `root` and everything under it without ever following a link
     (no `rmSync({ recursive })`); the links it removed, as paths under `root`. The
-    top-level entry `last` names (a worktree's `.git` file) goes only after every other
-    entry is gone, so a stopped delete leaves a worktree git still knows. The first
+    top-level entries `last` names go only after every other entry is gone, in that
+    order, and in every other folder the entry `lastInEach` names goes last (see
+    preserve-remove.ts for why). The first
     entry that cannot be removed (a busy file, or a link made in an emptied folder that
     leaves it not empty) stops the walk and is thrown: nothing is retried or followed. */
 export const deleteTree = (
 	root: string,
 	options: {
 		readonly beforeRmdir?: ((rel: string) => void) | undefined;
-		readonly last?: string | undefined;
+		readonly last?: readonly string[] | undefined;
+		readonly lastInEach?: string | undefined;
 	} = {},
 ): string[] => {
 	const links: string[] = [];

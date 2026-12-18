@@ -4,6 +4,8 @@
 //
 //   worktree side   every file under `<top>/.odin/` git does not track
 //                   (`git ls-files -z --others -- .odin`, ignored files included)
+//                   or, once the `.git` file is gone (a removal stopped part
+//                   way), every file that remains there
 //   git-dir side    every file under `<git-dir>/odin/` (verdicts.jsonl, handoff.json,
 //                   last-answer.json, reprove-red/)
 //
@@ -22,7 +24,7 @@
 // Entry, Listed, Skip, Worktree.
 
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { secretPathKind } from "../skills/_shared/source-vocab.mjs";
 import { gitProblem, runGit } from "./git.ts";
@@ -99,8 +101,11 @@ const judged = (found: Found): Source | Skip => {
 	return { side, path, size: bytes.length, sha256: sha256(bytes), bytes };
 };
 
-/** The paths git lists under `.odin/` that it does not track. */
-const untrackedOdin = (wt: Worktree): Set<string> => {
+/** Whether `path` under `.odin/` is one to copy: what git lists there as untracked,
+    or, once the worktree's `.git` file is gone (a removal stopped part way), every
+    file that remains, since git no longer answers for the path. */
+const untrackedOdin = (wt: Worktree): ((path: string) => boolean) => {
+	if (!existsSync(join(wt.top, ".git"))) return () => true;
 	const run = runGit(wt.top, ["ls-files", "-z", "--others", "--", ".odin"]);
 	if (!run.ok)
 		throw new Error(`preserve: git ls-files failed: ${gitProblem(run)}`);
@@ -110,7 +115,8 @@ const untrackedOdin = (wt: Worktree): Set<string> => {
 		throw new Error(
 			`preserve: ${nested} is a nested repository; its files are not listed`,
 		);
-	return new Set(listed);
+	const untracked = new Set(listed);
+	return (path) => untracked.has(path);
 };
 
 /** The walk of `start` under `root`; a folder that cannot be read is thrown broken. */
@@ -167,8 +173,10 @@ export const listSources = (wt: Worktree): Listed => {
 			{ root: wt.gitDir, walk: walked(wt.gitDir, "odin") },
 			() => true,
 		),
-		sideOf("worktree", { root: wt.top, walk: walked(wt.top, ".odin") }, (p) =>
-			untracked.has(p),
+		sideOf(
+			"worktree",
+			{ root: wt.top, walk: walked(wt.top, ".odin") },
+			untracked,
 		),
 	];
 	return {

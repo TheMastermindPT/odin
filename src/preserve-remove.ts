@@ -5,11 +5,18 @@
 //   refusalOf     the refusals git would give, checked before anything is deleted (and
 //                 again right before the delete): a lock (`<git-dir>/locked`), a
 //                 submodule (a gitlink in the index or `<git-dir>/modules`), modified or
-//                 untracked files (`git status --porcelain --ignore-submodules=none`)
+//                 untracked files (`git status --porcelain --ignore-submodules=none`;
+//                 once a removal was started, a tracked file it deleted is not one).
+//                 With the `.git` file gone only the lock can be checked
 //   deleteWorktree
-//                 deletes the worktree folder, then its git dir, with preserve-walk.ts
+//                 deletes the worktree folder, then its git dir. In the worktree
+//                 `.odin`, then the top `.gitignore`, then the `.git` file go last, and
+//                 in every folder its `.gitignore` goes after the rest: a stopped
+//                 delete leaves the evidence, git's link to the worktree, and every
+//                 ignore rule for what remains, so a re-run sees no file turn untracked.
+//                 Each part is skipped once gone. Both go through preserve-walk.ts
 //                 deleteTree (a link removed itself, a file unlinked, an emptied folder
-//                 rmdir'd, never following a link), then runs `git worktree prune` so
+//                 rmdir'd, never following a link), then `git worktree prune` runs so
 //                 git drops any record left
 //
 // A link made in a folder the walk already emptied leaves that folder not empty: the
@@ -44,24 +51,41 @@ const hasGitlink = (wt: Worktree): boolean => {
 		.some((line) => line.startsWith(`${GITLINK_MODE} `));
 };
 
-/** Why git would refuse to remove `wt`, or null; a git call that fails is a reason. */
-export const refusalOf = (wt: Worktree): string | null => {
-	if (existsSync(join(wt.gitDir, "locked"))) return "the worktree is locked";
-	try {
-		if (hasGitlink(wt) || existsSync(join(wt.gitDir, "modules")))
-			return "working trees containing submodules cannot be removed";
-	} catch (error) {
-		return messageOf(error);
-	}
+/** The worktree status lines git reports; once a removal was started (`started`), a
+    tracked file it already deleted (` D <path>`, unchanged in the index) is not one:
+    its content is in a commit. */
+const changedLines = (wt: Worktree, started: boolean): string[] => {
 	const status = runGit(wt.top, [
 		"status",
 		"--porcelain",
 		"--ignore-submodules=none",
 	]);
-	if (!status.ok) return `git status failed: ${gitProblem(status)}`;
-	if (status.stdout.trim() !== "")
-		return "the worktree has modified or untracked files";
-	return null;
+	if (!status.ok) throw new Error(`git status failed: ${gitProblem(status)}`);
+	return status.stdout
+		.split("\n")
+		.filter((line) => line !== "" && !(started && line.startsWith(" D ")));
+};
+
+/** The refusals only git can answer for `wt`: a submodule, or changed files. */
+const gitRefusal = (wt: Worktree, started: boolean): string | null => {
+	if (hasGitlink(wt) || existsSync(join(wt.gitDir, "modules")))
+		return "working trees containing submodules cannot be removed";
+	return changedLines(wt, started).length > 0
+		? "the worktree has modified or untracked files"
+		: null;
+};
+
+/** Why git would refuse to remove `wt`, or null; a git call that fails is a reason.
+    Once the worktree's `.git` file is gone git no longer answers for the path, so
+    only the lock is checked. */
+export const refusalOf = (wt: Worktree, started: boolean): string | null => {
+	if (existsSync(join(wt.gitDir, "locked"))) return "the worktree is locked";
+	if (!existsSync(join(wt.top, ".git"))) return null;
+	try {
+		return gitRefusal(wt, started);
+	} catch (error) {
+		return messageOf(error);
+	}
 };
 
 /** Which side a delete step is on, for the test seam. */
@@ -90,7 +114,8 @@ export const deleteWorktree = (wt: Worktree, at: RemoveAt): Removal => {
 			links.push(
 				...deleteTree(wt.top, {
 					beforeRmdir: seamOf(at, "worktree"),
-					last: ".git",
+					last: [".odin", ".gitignore", ".git"],
+					lastInEach: ".gitignore",
 				}),
 			);
 	} catch (error) {

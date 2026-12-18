@@ -30,6 +30,7 @@
 // Importable: preserveCommand, runPreserve, PreserveAt.
 
 import { existsSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import { parseCall, requirePositionals } from "./args.ts";
@@ -47,7 +48,6 @@ import {
 	clearRemoval,
 	markRemoval,
 	type Removing,
-	readSnapshot,
 	removalOf,
 } from "./preserve-resume.ts";
 import {
@@ -83,7 +83,7 @@ const SECRET_NOTE = "secret files are never copied when a rule recognises them";
 
 const SIDES = ["worktree", "git-dir"] as const;
 const DATA_SCHEMA = schema.object({
-	status: schema.oneOfValues(["written", "unchanged", "resumed"]),
+	status: schema.oneOfValues(["written", "unchanged"]),
 	worktree: schema.string(),
 	snapshot: schema.string(),
 	files: schema.integer(),
@@ -252,7 +252,7 @@ const isInside = (cwd: string, wt: Worktree): boolean => {
     git's refusals, or a source changed since the snapshot (git's refusals checked
     again after that second read); null when the delete may go ahead. */
 const stopBefore = (
-	wt: Worktree,
+	{ wt, started }: { readonly wt: Worktree; readonly started: boolean },
 	stored: Stored,
 	at: PreserveAt,
 ): string | null => {
@@ -260,24 +260,32 @@ const stopBefore = (
 		return "preserve: a snapshot was unreadable and set aside; run again before removing";
 	const refusedBy = (why: string): string =>
 		`preserve: git worktree remove refused: ${why}; the preserved snapshot ${stored.name} is kept`;
-	const first = refusalOf(wt);
+	const first = refusalOf(wt, started);
 	if (first !== null) return refusedBy(first);
 	at.beforeRecheck?.();
 	const changed = differingPath(stored.snapshot, collectSources(wt));
 	if (changed !== null)
 		return `preserve: ${changed.slice(changed.indexOf(":") + 1)} changed after it was preserved; run again`;
-	const again = refusalOf(wt);
+	const again = refusalOf(wt, started);
 	return again === null ? null : refusedBy(again);
 };
 
 /** Removes the worktree once every condition holds (see the header): the links
     removed on the way, or why not. */
 const removeAfter = (
-	{ wt, place }: { readonly wt: Worktree; readonly place: Store },
+	{
+		wt,
+		place,
+		started,
+	}: {
+		readonly wt: Worktree;
+		readonly place: Store;
+		readonly started: boolean;
+	},
 	stored: Stored,
 	at: PreserveAt,
 ): { readonly links: readonly string[] } | { readonly refused: string } => {
-	const stop = stopBefore(wt, stored, at);
+	const stop = stopBefore({ wt, started }, stored, at);
 	if (stop !== null) return { refused: stop };
 	markRemoval(place, { wt, snapshot: stored.name });
 	return deleted({ wt, place }, stored.name, at);
@@ -304,8 +312,14 @@ const deleted = (
 
 const isSecret = (skip: Skip): boolean => skip.reason.startsWith("secret: ");
 
-/** Where the snapshot is and whether the worktree was removed. */
-type Done = { readonly path: string; readonly removed: boolean };
+/** Where the snapshot is, whether the worktree was removed, whether that finished a
+    removal started earlier, and whether its `.git` file was already gone. */
+type Done = {
+	readonly path: string;
+	readonly removed: boolean;
+	readonly finished: boolean;
+	readonly gone: boolean;
+};
 
 const summaryOf = (stored: Stored, done: Done): string => {
 	const { files, skipped } = stored.snapshot;
@@ -315,6 +329,12 @@ const summaryOf = (stored: Stored, done: Done): string => {
 		...(done.removed ? ["worktree removed"] : []),
 		...(skipped.length ? [`${skipped.length} skipped`] : []),
 		...(skipped.some(isSecret) ? [SECRET_NOTE] : []),
+		...(done.finished ? ["a removal started earlier is finished"] : []),
+		...(done.gone
+			? [
+					"its .git file was already gone, so what remained was deleted and git worktree prune ran",
+				]
+			: []),
 	].join("; ");
 };
 
@@ -323,6 +343,7 @@ type Call = {
 	readonly wt: Worktree;
 	readonly budget: number;
 	readonly remove: boolean;
+	readonly started: boolean;
 };
 
 /** What `args` ask for: the path, the byte budget, and whether to remove. */
@@ -365,18 +386,14 @@ const commonAt = (cwd: string): string | null => {
 	return run.ok ? realPosix(run.stdout.trim()) : null;
 };
 
-/** The interrupted removal of the worktree at `target` the store of `cwd`'s
-    repository records, with its store, or null. */
-const interruptedAt = (
-	target: string,
-	cwd: string,
-): { readonly removing: Removing; readonly place: Store } | null => {
+/** The removal of the worktree at `target` that the store of `cwd`'s repository
+    records as started and not finished, or null. */
+const interruptedAt = (target: string, cwd: string): Removing | null => {
 	const common = commonAt(cwd);
 	if (common === null) return null;
-	const place = openStore({ common, wtId: cycleShardId(target) });
-	const removing = removalOf(place);
+	const removing = removalOf(openStore({ common, wtId: cycleShardId(target) }));
 	return removing !== null && keyOf(removing.wt.top) === keyOf(target)
-		? { removing, place }
+		? removing
 		: null;
 };
 
@@ -399,6 +416,30 @@ const withinBudget = (listed: Listed, call: Call, at: PreserveAt): number => {
 	return bytes;
 };
 
+/** The note a run without `--remove` gives when a removal was started earlier. */
+const unfinishedNote = (call: Call): string[] =>
+	call.started && !call.remove
+		? [
+				`preserve: a removal of ${call.wt.top} was started and not finished; run with --remove to finish it`,
+			]
+		: [];
+
+/** The result data of one finished call. */
+const dataOf = (
+	run: { readonly call: Call; readonly stored: Stored; readonly ended: Done },
+	moved: { readonly bytes: number; readonly links: readonly string[] },
+) => ({
+	status: run.stored.written ? "written" : "unchanged",
+	worktree: run.call.wt.top,
+	snapshot: run.ended.path,
+	files: run.stored.snapshot.files.length,
+	bytes: moved.bytes,
+	skipped: run.stored.snapshot.skipped,
+	removed: run.call.remove,
+	links_removed: moved.links,
+	not_recognised: NOT_RECOGNISED,
+});
+
 /** The copies and snapshot of one call, under the store's lock, then the removal
     when asked. */
 const preserveLocked = (
@@ -406,7 +447,8 @@ const preserveLocked = (
 	place: Store,
 	at: PreserveAt,
 ): CommandResult => {
-	const { wt, remove } = call;
+	const { wt, remove, started } = call;
+	const gone = !existsSync(join(wt.top, ".git"));
 	const listed = listSources(wt);
 	const bytes = withinBudget(listed, call, at);
 	const when = new Date(at.now());
@@ -415,29 +457,29 @@ const preserveLocked = (
 		const collected = readSources(listed);
 		const work = { wt, place, collected, afterCopies: at.afterCopies };
 		const stored = store(work, when);
-		const diagnostics = [...lock.diagnostics, ...stored.diagnostics];
+		const diagnostics = [
+			...lock.diagnostics,
+			...stored.diagnostics,
+			...unfinishedNote(call),
+		];
 		const done = remove
-			? removeAfter({ wt, place }, stored, at)
+			? removeAfter({ wt, place, started }, stored, at)
 			: { links: [] };
 		if ("refused" in done)
 			return { status: "broken", summary: done.refused, diagnostics };
 		const path = `${place.snapshots}/${stored.name}`;
+		const ended = {
+			path,
+			removed: remove,
+			finished: remove && started,
+			gone: remove && gone,
+		};
 		return {
 			status: "ok",
 			exitCode: 0,
 			verdict: stored.uncertain ? "uncertain" : "acceptable",
-			summary: summaryOf(stored, { path, removed: remove }),
-			data: {
-				status: stored.written ? "written" : "unchanged",
-				worktree: wt.top,
-				snapshot: path,
-				files: stored.snapshot.files.length,
-				bytes,
-				skipped: stored.snapshot.skipped,
-				removed: remove,
-				links_removed: done.links,
-				not_recognised: NOT_RECOGNISED,
-			},
+			summary: summaryOf(stored, ended),
+			data: dataOf({ call, stored, ended }, { bytes, links: done.links }),
 			diagnostics,
 		};
 	} finally {
@@ -445,72 +487,28 @@ const preserveLocked = (
 	}
 };
 
-/** Finishes an interrupted removal (preserve-resume.ts): the named snapshot's copies
-    read back, a lock refused, then the same delete and prune. */
-const finishRemoval = (
-	found: { readonly removing: Removing; readonly place: Store },
+/** The worktree a call names: git's answer while its `.git` file exists, or, once
+    a removal stopped after deleting that file, the paths the removal marker kept
+    (preserve-resume.ts); with whether a removal was started. The marker never skips
+    a step: every run lists, copies, reads back, checks and deletes the same way. */
+const locate = (
+	asked: Asked,
 	at: PreserveAt,
-): CommandResult => {
-	const { removing, place } = found;
-	const { wt } = removing;
-	const gone = !existsSync(`${wt.top}/.git`);
-	const lock = takeLock(place, new Date(at.now()));
-	try {
-		const snapshot = readSnapshot(place, removing.snapshot);
-		verifyCopies(place, snapshot.files);
-		const why = existsSync(`${wt.gitDir}/locked`)
-			? `preserve: git worktree remove refused: the worktree is locked; the preserved snapshot ${removing.snapshot} is kept`
-			: null;
-		const done =
-			why === null
-				? deleted({ wt, place }, removing.snapshot, at)
-				: { refused: why };
-		if ("refused" in done)
-			return {
-				status: "broken",
-				summary: done.refused,
-				diagnostics: lock.diagnostics,
-			};
-		const path = `${place.snapshots}/${removing.snapshot}`;
-		return {
-			status: "ok",
-			exitCode: 0,
-			verdict: "acceptable",
-			summary: `preserve: finished removing ${wt.top} after an interrupted run; the preserved snapshot ${removing.snapshot} was read back${gone ? "; its .git file was already gone, so what remained was deleted and git worktree prune ran" : ""}`,
-			data: {
-				status: "resumed",
-				worktree: wt.top,
-				snapshot: path,
-				files: snapshot.files.length,
-				bytes: snapshot.files.reduce((sum, f) => sum + f.size, 0),
-				skipped: snapshot.skipped,
-				removed: true,
-				links_removed: done.links,
-				not_recognised: NOT_RECOGNISED,
-			},
-			diagnostics: lock.diagnostics,
-		};
-	} finally {
-		lock.release();
-	}
+): { readonly wt: Worktree; readonly started: boolean } => {
+	const target = realPosix(resolve(at.cwd, asked.target));
+	const started = interruptedAt(target, at.cwd);
+	if (started !== null && !existsSync(join(started.wt.top, ".git")))
+		return { wt: started.wt, started: true };
+	return { wt: resolveWorktree(asked.target), started: started !== null };
 };
 
 const preserve = (args: readonly string[], at: PreserveAt): CommandResult => {
 	const asked = askedOf(args, at);
-	const interrupted = interruptedAt(asked.target, at.cwd);
-	if (interrupted !== null) {
-		if (!asked.remove)
-			throw new Error(
-				`preserve: a removal of ${interrupted.removing.wt.top} was interrupted; run odin preserve --worktree <path> --remove to finish it`,
-			);
-		refuseHere(asked, interrupted.removing.wt, at);
-		return finishRemoval(interrupted, at);
-	}
-	const wt = resolveWorktree(asked.target);
+	const { wt, started } = locate(asked, at);
 	refuseHere(asked, wt, at);
 	const place = openStore({ common: wt.common, wtId: cycleShardId(wt.top) });
 	return preserveLocked(
-		{ wt, budget: asked.budget, remove: asked.remove },
+		{ wt, budget: asked.budget, remove: asked.remove, started },
 		place,
 		at,
 	);

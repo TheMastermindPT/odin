@@ -17,7 +17,6 @@
 // reported. No folder on the way, from `odin` down, may be a link.
 //
 // Importable: openStore, sweepLeftovers, writeCopies, verifyCopies, newestSnapshot,
-// parseSnapshot,
 // writeSnapshot, Store, Snapshot.
 
 import { createHash, randomBytes } from "node:crypto";
@@ -200,7 +199,7 @@ const isSkip = (value: unknown): value is Skip =>
 	typeof value.reason === "string";
 
 /** The snapshot in `text`, or null when it is not a whole schema-1 snapshot. */
-export const parseSnapshot = (text: string): Snapshot | null => {
+const parseSnapshot = (text: string): Snapshot | null => {
 	try {
 		const value: unknown = JSON.parse(text);
 		if (!isRecord(value) || value.schema !== 1) return null;
