@@ -4163,12 +4163,40 @@ const DIRECTORY_WORDS = new Set([
 	"trap",
 ]);
 
+// Shells, interpreters and launchers that may run inline code, whose own `cd`
+// the hook does not read (`sh -c 'cd ..; …'`, `node -e`, `xargs sh`).
+const INLINE_RUNNERS = new Set([
+	"sh",
+	"bash",
+	"zsh",
+	"dash",
+	"ksh",
+	"fish",
+	"pwsh",
+	"powershell",
+	"cmd",
+	"node",
+	"python",
+	"python3",
+	"py",
+	"perl",
+	"ruby",
+	"xargs",
+	"env",
+]);
+
 /** May a git-folder `cd` be followed below the folder? Only when it is the one
     word in the whole command that can change the directory: no other `cd`, no
-    function or `eval` that may hide one. */
-const followsGitTail = (segments) =>
-	segments.flatMap((s) => s.words).filter((w) => DIRECTORY_WORDS.has(w.value))
-		.length <= 1;
+    function or `eval` that may hide one, and no shell or interpreter that may
+    run inline code. */
+function followsGitTail(segments) {
+	const words = segments.flatMap((s) => s.words);
+	const runsInline = words.some((w) =>
+		INLINE_RUNNERS.has(commandBase(w.value)),
+	);
+	const changers = words.filter((w) => DIRECTORY_WORDS.has(w.value));
+	return !runsInline && changers.length <= 1;
+}
 
 /** `"$(git rev-parse --show-toplevel)"`, or PowerShell's
     `(git rev-parse --show-toplevel)`, as the whole word: no literal text and

@@ -270,6 +270,19 @@ describe("approve-outward-actions false alarms", () => {
 				],
 				BROKEN,
 			);
+			// A shell or interpreter running inline code may change directory
+			// where the hook cannot see it: the place below the folder is dropped.
+			const deep = 'cd "$(git rev-parse --git-dir)/odin/x"';
+			expectAsks(
+				[
+					`${deep} && sh -c 'cd ../..; echo hi > config'`,
+					`${deep} && bash -c 'cd ../../hooks; cp /tmp/x pre-commit'`,
+					`${deep}; sh -c 'cd ../..; echo hi > config'`,
+					`${deep}\nbash -c 'cd ../../hooks; cp /tmp/x pre-commit'`,
+					`${deep} && bash -c 'cd /; echo hi > config'`,
+				],
+				ASK,
+			);
 			expectAsks(
 				[
 					'echo hi > "$(git rev-parse --git-path odin/x | sed s/odin.x/hooks/)/pre-commit"',
