@@ -76,7 +76,8 @@ const NONE: Found = { step: null, before: null, isTorn: false };
 
 const withEnd = (found: Found, outcome: unknown): Found => {
 	const { step, before } = found;
-	if (outcome === "not started") return { ...found, step: before };
+	const neverSeen = outcome === "gone" && step?.id === null && before !== null;
+	if (outcome === "not started" || neverSeen) return { ...found, step: before };
 	return { ...found, step: step && { ...step, ended: String(outcome) } };
 };
 

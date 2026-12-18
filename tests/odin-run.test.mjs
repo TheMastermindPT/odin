@@ -657,6 +657,22 @@ describe("a session that works again is never joined by a second one", () => {
 	);
 
 	it(
+		"a start that made no session does not hide the one before it",
+		() => {
+			const w = ended();
+			w.claude.answer({ refuse: "lost the connection" });
+			expect(run(w).exitCode).toBe(2);
+			w.claude.answer({ refuse: undefined });
+			expect(run(w).envelope.summary).toMatch(/is not listed/);
+			w.claude.set(WORKING);
+			expect(() => run(w)).toThrow("still waiting");
+			expect(w.claude.sessions()).toHaveLength(1);
+			expect(started(w)).toHaveLength(2);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"opened again while a later step ran: it is watched before the next session starts",
 		() => {
 			const w = toBuild();
@@ -709,7 +725,9 @@ describe("a start that did not say how it went", () => {
 			const { exitCode, envelope, said } = run(w, { startMs: scaled(8_000) });
 			expect(exitCode).toBe(2);
 			expect(said).toEqual(["alpha s1: implement    starting a session"]);
-			expect(envelope.summary).toMatch(/may be at work all the same/);
+			expect(envelope.summary).toMatch(
+				/no answer in time.*background service.*may be at work all the same/,
+			);
 			expect(lastEvent(w)).toBe("starting");
 			const next = run(w, { during: [() => w.claude.set(DONE)] });
 			expect(next.said[0]).toContain("watching again (claude attach aaaa0001)");

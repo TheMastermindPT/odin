@@ -136,7 +136,7 @@ const fixOf = ({
 /** Why a call of `claude` failed, in its own words when it gave any. */
 const whyOf = ({ run, said }: Ran): string =>
 	codeOf(run) === "ETIMEDOUT"
-		? "no answer in time"
+		? "no answer in time, so the call was stopped, and Claude's background service may have stopped with it (claude agents shows what still works)"
 		: plain(said) || run.error?.message || `exit ${run.status}`;
 
 const STARTED = /^backgrounded\W+([\w-]+)/m;
