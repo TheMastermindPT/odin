@@ -18,6 +18,15 @@ export type OpenAsk = {
 	readonly marker: string;
 };
 
+export declare const sessionAsks: (
+	commonDir: string,
+	sessions: ReadonlySet<string>,
+) => {
+	readonly asks: readonly OpenAsk[];
+	/** Why the open ones cannot be told, or null. */
+	readonly untold: string | null;
+};
+
 export declare const openAsks: (place: AskPlace) => {
 	/** Newest first. */
 	readonly asks: readonly OpenAsk[];

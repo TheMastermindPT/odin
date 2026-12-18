@@ -21,7 +21,7 @@
 // question and all), so an abandoned question stays open: the age, the asker and the
 // marker's path let a person tell.
 //
-// Importable: openAsks, endedMarkers, askerMarkers.
+// Importable: openAsks, sessionAsks, endedMarkers, askerMarkers.
 
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, parse } from "node:path";
@@ -169,17 +169,39 @@ const isRemoved = (worktree) => {
 	}
 };
 
-/** True when the question has ended, or its worktree is gone. A question that cannot be
-    told is not over: openAsks says why, and nothing is deleted. */
-const isOver = (commonDir, ask) => {
+/** True when the question has ended, or its worktree is gone; throws when its cycle log
+    cannot be read. */
+const isOverOrThrow = (commonDir, ask) => {
 	if (ask.worktree === null) return false;
 	if (isRemoved(ask.worktree)) return true;
+	const worktree = realPosix(ask.worktree);
+	const { records } = readWorktreeCycles(commonDir, worktree, ask.branch);
+	return isEnded(ask, records);
+};
+
+/** The same, where a question that cannot be told is not over: openAsks says why, and
+    nothing is deleted. */
+const isOver = (commonDir, ask) => {
 	try {
-		const worktree = realPosix(ask.worktree);
-		const { records } = readWorktreeCycles(commonDir, worktree, ask.branch);
-		return isEnded(ask, records);
+		return isOverOrThrow(commonDir, ask);
 	} catch {
 		return false;
+	}
+};
+
+/** `{ asks, untold }`: the open questions of a session and of its subagents, in every
+    worktree; `sessions` holds every id it had. `untold` says why they cannot be told
+    (any marker that cannot be read may be one of them), or is null. */
+export const sessionAsks = (commonDir, sessions) => {
+	const { markers, diagnostics } = readMarkers(commonDir);
+	const own = markers.filter((ask) => sessions.has(ask.session));
+	const [unread] = diagnostics;
+	if (unread !== undefined) return { asks: own, untold: unread };
+	try {
+		const asks = own.filter((ask) => !isOverOrThrow(commonDir, ask));
+		return { asks, untold: null };
+	} catch (error) {
+		return { asks: own, untold: `cycle log unreadable: ${messageOf(error)}` };
 	}
 };
 

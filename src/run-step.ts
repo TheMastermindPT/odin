@@ -1,0 +1,192 @@
+// run-step.ts: what `odin run` (run.ts) does for one answer of `odin next`. Only an
+// answer it knows whole may start anything: the closed shape next.ts gives, a state of
+// the list below, who that state is for, the exit code that goes with it, and then
+//   command   `odin preflight` or `odin reprove-red`, its words read into a list of
+//             arguments (never a shell);
+//   agent     one call of the five skills below, the whole text, as a session's prompt;
+//   person    the decision, which starts nothing.
+// Everything else is a Stopped (exit 2): an unknown state, who, field, command or skill.
+// So no approval, acceptance, push, merge or pull request can start here, whatever
+// `odin next` says.
+//
+// Importable: planOf, STATES, Stopped, Plan, Work, Answer.
+
+import { shellWords } from "../skills/_shared/shell-word.mjs";
+import type { Command, Envelope, ExitCode } from "./contract.ts";
+import { validate } from "./json-schema-check.ts";
+import { nextCommand } from "./next.ts";
+import type { Where } from "./next-parts.ts";
+import type { Step } from "./next-state.ts";
+import { preflightCommand } from "./preflight.ts";
+import { reproveRedCommand } from "./reprove-red.ts";
+
+/** Why `odin run` cannot go on (exit 2), and what to do about it. */
+export class Stopped extends Error {
+	override name = "Stopped";
+	readonly detail: readonly string[];
+	constructor(why: string, detail: readonly string[] = []) {
+		super(why);
+		this.detail = detail;
+	}
+}
+
+type Starter = "command" | "agent";
+
+const AGENT: readonly Starter[] = ["agent"];
+const PERSON: readonly Starter[] = [];
+
+/** Every state `odin next` gives, with who may be started for it; each of them may also
+    be a person's step, which starts nothing. */
+export const STATES: { readonly [state: string]: readonly Starter[] } = {
+	"accept-again": PERSON,
+	"accept-before-validate": PERSON,
+	approve: PERSON,
+	"brief-unfinished": AGENT,
+	"build-owed": AGENT,
+	"continue-or-accept": PERSON,
+	"deep-review-owed": AGENT,
+	"design-owed": AGENT,
+	draft: PERSON,
+	"flat-decision": PERSON,
+	"gate-broken": PERSON,
+	"more-or-finish": PERSON,
+	"new-or-old-work": PERSON,
+	"pr-confirm": PERSON,
+	"preflight-failed": AGENT,
+	"preflight-owed": ["command"],
+	"proof-failed": PERSON,
+	"question-open": PERSON,
+	"re-approve": PERSON,
+	"red-owed": ["command", "agent"],
+	"research-owed": AGENT,
+	"review-blocked": AGENT,
+	"review-cap": PERSON,
+	"review-or-accept": PERSON,
+	"slice-owed": AGENT,
+	start: PERSON,
+	"validate-owed": AGENT,
+	"validation-failed": PERSON,
+};
+
+const COMMANDS: { readonly [name: string]: Command } = {
+	preflight: preflightCommand,
+	"reprove-red": reproveRedCommand,
+};
+
+const SKILL_CALL =
+	/^\/odin:(?:design|research|implement|deep-review|validate)(?: [^\r\n]+)?$/;
+
+export type Answer = {
+	readonly envelope: Envelope;
+	readonly exitCode: ExitCode;
+};
+
+/** A step that starts something. */
+export type Work = (
+	| {
+			readonly kind: "command";
+			readonly name: string;
+			readonly command: Command;
+			readonly args: readonly string[];
+	  }
+	| { readonly kind: "agent"; readonly stage: string }
+) & { readonly next: string };
+
+export type Plan = (
+	| Work
+	| {
+			readonly kind: "person";
+			readonly decision: string;
+			readonly next: string;
+	  }
+) & {
+	readonly state: string;
+	/** The feature and slice, or the scope, as the printed lines name the work. */
+	readonly label: string;
+	/** The same for two answers that are the same step. */
+	readonly key: string;
+};
+
+/** A checked answer: its data, with its `next`. */
+type Data = Where & Step;
+
+const unknown = (why: string): Stopped =>
+	new Stopped(`odin run does not know this answer of odin next: ${why}`);
+
+/** Throws unless the state is known and its exit code fits who acts. */
+const checkStarter = (
+	{ state, who }: Pick<Data, "state" | "who">,
+	exitCode: ExitCode,
+): void => {
+	if (!Object.hasOwn(STATES, state))
+		throw unknown(`state ${JSON.stringify(state)}`);
+	if ((who === "human") !== (exitCode === 1))
+		throw unknown(`who ${who} with exit ${exitCode}`);
+};
+
+/** The step of a checked answer, its fields known to have the types next.ts gives. */
+const readData = ({ envelope, exitCode }: Answer): Data => {
+	if (exitCode === 2 || envelope.status === "broken")
+		throw new Stopped(
+			`odin next: ${envelope.summary}`,
+			envelope.diagnostics.slice(1),
+		);
+	const [error] = validate(envelope.data, nextCommand.dataSchema, "data");
+	if (error !== undefined) throw unknown(error);
+	const data = envelope.data as Omit<Data, "next">;
+	checkStarter(data, exitCode);
+	return { ...data, next: envelope.next ?? "" };
+};
+
+const refused = ({ next, state, who }: Data): Stopped =>
+	new Stopped(
+		`odin next says ${JSON.stringify(next)} for a ${who} at ${state}, which odin run never starts`,
+	);
+
+const commandOf = (data: Data): Work => {
+	const { next } = data;
+	const [odin, name = "", ...args] = shellWords(next);
+	const command = Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined;
+	if (odin !== "odin" || command === undefined) throw refused(data);
+	return { kind: "command", next, name, command, args };
+};
+
+const workOf = (data: Data): Work => {
+	const { who, next } = data;
+	if (who === "human" || !STATES[data.state]?.includes(who))
+		throw refused(data);
+	if (who === "command") return commandOf(data);
+	if (!SKILL_CALL.test(next)) throw refused(data);
+	return { kind: "agent", next, stage: data.stage };
+};
+
+const PERSON_NEXT = /^none \((.+)\)$/s;
+
+const personOf = (data: Data) => {
+	const { next } = data;
+	const decision = PERSON_NEXT.exec(next)?.[1];
+	if (decision === undefined) throw refused(data);
+	return { kind: "person", next, decision } as const;
+};
+
+/** A flat design names no place where it was built, so one that is merged can read as
+    owed: not taken in this version. */
+const refuseFlat = (data: Data): void => {
+	if (data.scope !== "design" || data.state === "new-or-old-work") return;
+	throw new Stopped(
+		`odin run does not take a flat design (${data.slice_file}): follow odin next by hand, or plan the work as a feature with /odin:design`,
+	);
+};
+
+/** What to do for `odin next`'s answer (see the header). */
+export const planOf = (answer: Answer): Plan => {
+	const data = readData(answer);
+	refuseFlat(data);
+	const { next, feature, slice, scope, state, gate, reason } = data;
+	return {
+		...(data.who === "human" ? personOf(data) : workOf(data)),
+		state,
+		label: [feature ?? scope, slice].filter((part) => part !== null).join(" "),
+		key: JSON.stringify([state, feature, slice, next, reason, gate?.evidence]),
+	};
+};
