@@ -229,6 +229,153 @@ describe("runnerTail for Playwright (issue #3)", () => {
 	});
 });
 
+// odin#68: a second Playwright config (`playwright.proofs.config.ts`) was invisible, so its
+// spec got the vitest runner. A config is found by its name or by a non-type import of
+// Playwright, and one not named playwright.config.* is passed with --config.
+const PROOFS = `import { defineConfig } from "@playwright/test";
+export default defineConfig({ testDir: "tests/proofs" });
+`;
+const withConfig = (name) => [
+	...PW_TAIL.slice(0, 6),
+	"--config",
+	name,
+	...PW_TAIL.slice(6),
+];
+
+describe("runnerTail for a Playwright config of another name (odin#68)", () => {
+	it("B4: a spec under playwright.proofs.config.ts's testDir runs with Playwright and --config", () => {
+		const root = webApp(undefined, {
+			"web/playwright.proofs.config.ts": PROOFS,
+		});
+		expect(runnerTail(root, ["web/tests/proofs/startup.spec.ts"])).toEqual({
+			tail: [
+				"--in",
+				"web",
+				"--link",
+				"node_modules",
+				...withConfig("playwright.proofs.config.ts"),
+			],
+		});
+	});
+
+	it("B5: a config of any name counts when it imports Playwright, never by a type-only import", () => {
+		const typeOnly = [
+			'import type { PlaywrightTestConfig } from "@playwright/test";',
+			'import { type Project } from "@playwright/test";',
+			"// import { defineConfig } from '@playwright/test';",
+			"export default { testDir: 'tests/proofs' };",
+			"",
+		].join("\n");
+		for (const [config, imports] of [
+			[PROOFS, true],
+			[
+				"const { defineConfig } = require('@playwright/test');\nmodule.exports = defineConfig({ testDir: 'tests/proofs' });\n",
+				true,
+			],
+			[
+				'import { defineConfig, type Project } from "@playwright/experimental-ct-react";\nexport default defineConfig({ testDir: "tests/proofs" });\n',
+				true,
+			],
+			[typeOnly, false],
+		]) {
+			const root = webApp(undefined, { "web/e2e.config.ts": config });
+			const { tail } = runnerTail(root, ["web/tests/proofs/a.spec.ts"]);
+			expect(tail.includes("--config")).toBe(imports);
+			expect(tail.includes("node_modules/vitest/vitest.mjs")).toBe(!imports);
+		}
+	});
+
+	it("B6: the config whose testDir holds the spec deepest wins; the default name needs no --config", () => {
+		const root = webApp(
+			'export default defineConfig({ testDir: "tests" });\n',
+			{ "web/playwright.proofs.config.ts": PROOFS },
+		);
+		expect(runnerTail(root, ["web/tests/proofs/a.spec.ts"]).tail).toEqual([
+			"--in",
+			"web",
+			"--link",
+			"node_modules",
+			...withConfig("playwright.proofs.config.ts"),
+		]);
+		expect(runnerTail(root, ["web/tests/e2e/b.spec.ts"]).tail).toEqual([
+			"--in",
+			"web",
+			"--link",
+			"node_modules",
+			...PW_TAIL,
+		]);
+	});
+
+	it("B6: specs of two configs in one folder never share a call", () => {
+		const root = webApp(
+			'export default defineConfig({ testDir: "tests" });\n',
+			{ "web/playwright.proofs.config.ts": PROOFS },
+		);
+		expect(
+			runnerTail(root, [
+				"web/tests/proofs/a.spec.ts",
+				"web/tests/e2e/b.spec.ts",
+			]),
+		).toEqual({
+			why: "tests for more than one runner: playwright (web, playwright.proofs.config.ts), playwright (web)",
+		});
+	});
+
+	it("B7: two configs claiming the same folder are ambiguous and both are named", () => {
+		const root = webApp(
+			'export default defineConfig({ testDir: "tests" });\n',
+			{
+				"web/playwright.ci.config.ts":
+					'export default defineConfig({ testDir: "tests" });\n',
+			},
+		);
+		expect(runnerTail(root, ["web/tests/a.spec.ts"])).toEqual({
+			ambiguous:
+				"web/tests/a.spec.ts: web/playwright.ci.config.ts and web/playwright.config.ts both claim it",
+		});
+	});
+
+	it("B8: a named config with its testDir built in code claims its own folder", () => {
+		const root = folderWith({
+			"web/package.json": "{}\n",
+			"web/node_modules/@playwright/test/cli.js": "",
+			"web/playwright.proofs.config.ts":
+				"export default { testDir: path.join(__dirname, 'proofs') };\n",
+		});
+		expect(runnerTail(root, ["web/proofs/a.spec.ts"]).tail).toEqual([
+			"--in",
+			"web",
+			"--link",
+			"node_modules",
+			...withConfig("playwright.proofs.config.ts"),
+		]);
+	});
+
+	it("detectRunners lists a config of another name with its evidence", () => {
+		const root = webApp(undefined, {
+			"web/playwright.proofs.config.ts": PROOFS,
+			"web/vite.config.ts": 'import { defineConfig } from "vite";\n',
+		});
+		expect(
+			detectRunners(root, [
+				"web/package.json",
+				"web/playwright.proofs.config.ts",
+				"web/vite.config.ts",
+			]).filter((entry) => entry.runner === "playwright"),
+		).toEqual([
+			{
+				runner: "playwright",
+				root: "web",
+				evidence: [
+					"web/playwright.proofs.config.ts",
+					"testDir web/tests/proofs",
+					"web/node_modules/@playwright/test/cli.js",
+				],
+			},
+		]);
+	});
+});
+
 describe("readTestDir", () => {
 	it.each([
 		[

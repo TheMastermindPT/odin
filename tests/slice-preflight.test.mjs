@@ -1220,6 +1220,70 @@ describe("slice-preflight on pytest tests (S3-preflight-python)", () => {
 			TEST_TIMEOUT,
 		);
 
+		// odin#68: the repro of the issue, end to end.
+		it(
+			"odin#68: a spec under a second Playwright config gets Playwright with --config, and a describe title is no test",
+			() => {
+				const r = pyRepo(
+					{ "web/package.json": "{}\n" },
+					{
+						"web/playwright.proofs.config.ts":
+							'import { defineConfig } from "@playwright/test";\nexport default defineConfig({ testDir: "tests/proofs" });\n',
+						"web/tests/proofs/startup.spec.ts":
+							'import { test } from "@playwright/test";\ntest("B1: x", async () => {});\n',
+						"web/tests/unit/g.test.ts":
+							'describe("B1: group", () => {\n\tit("B1: y", () => {});\n});\n',
+					},
+				);
+				put(r.repo, "web/node_modules/vitest/vitest.mjs", "");
+				put(r.repo, "web/node_modules/@playwright/test/cli.js", "");
+				const res = preflightOn(r, ["- **Behavior B1**: x"]);
+				expect(reproves(res)).toEqual([
+					`reprove: --commit ${r.candidate} --base ${r.base} --test 'web/tests/proofs/startup.spec.ts::B1: x' --in web --link node_modules --env PLAYWRIGHT_JSON_OUTPUT_FILE={report} -- node node_modules/@playwright/test/cli.js test --config playwright.proofs.config.ts --reporter=json {tests}`,
+					`reprove: --commit ${r.candidate} --base ${r.base} --test 'web/tests/unit/g.test.ts::B1: y' --in web --link node_modules -- node node_modules/vitest/vitest.mjs ${JS_TAIL}`,
+				]);
+				expect(res.lines).toContain(
+					'diagnostic: B1: describe title "B1: group" in web/tests/unit/g.test.ts is not a test; title the tests inside it "B1: ..." to re-prove them',
+				);
+			},
+			TEST_TIMEOUT,
+		);
+
+		it(
+			"B2: a describe titled by the ID with no test titled by it is no test, and says why",
+			() => {
+				const r = pyRepo(
+					{},
+					{
+						"tests/g.test.mjs":
+							'describe("B2: g", () => {\n\tit("works", () => {});\n});\n',
+					},
+				);
+				const res = preflightOn(r, ["- **Behavior B2**: g"]);
+				expect(findings(res)).toEqual(["finding: no-test-line: B2"]);
+				expect(res.lines).toContain(
+					'diagnostic: B2: describe title "B2: g" in tests/g.test.mjs is not a test; title the tests inside it "B2: ..." to re-prove them',
+				);
+			},
+			TEST_TIMEOUT,
+		);
+
+		it(
+			"B3: a title in a file the scanner cannot read stays a test, as before",
+			() => {
+				const r = pyRepo(
+					{},
+					{
+						// An unclosed element: test-ranges answers { ok: false } for the file.
+						"tests/u.test.tsx": 'it("B3: u", () => {\n\trender(<p>a);\n});\n',
+					},
+				);
+				const res = preflightOn(r, ["- **Behavior B3**: u"]);
+				expect(reproves(res)[0]).toContain("--test 'tests/u.test.tsx::B3: u'");
+			},
+			TEST_TIMEOUT,
+		);
+
 		it(
 			"a Playwright config with no literal testDir next to vitest is ambiguous: the line stops before -- and a diagnostic says why",
 			() => {

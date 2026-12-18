@@ -33,6 +33,38 @@ describe("locateTest: only a test-registration call holds a JS/TS title", () => 
 	);
 
 	it.each([
+		["describe", `describe(${q}, () => {});`],
+		["xdescribe", `xdescribe(${q}, () => {});`],
+		["describe.each table", `describe.each([[1]])(${q}, () => {});`],
+		["suite.skip", `suite.skip(${q}, () => {});`],
+		["context", `context(${q}, () => {});`],
+		["test.describe.serial", `test.describe.serial(${q}, () => {});`],
+		[
+			"test.describe.parallel.only",
+			`test.describe.parallel.only(${q}, () => {});`,
+		],
+	])("a %s title is a describe's, never a test (odin#68)", (_name, code) => {
+		expect(locateTest(`${code}\n`, TITLE, "a.test.ts")).toEqual({
+			ok: true,
+			found: false,
+			commented: false,
+			describe: true,
+		});
+	});
+
+	it.each([
+		["expect().toBe", `expect(x).toBe(${q});`],
+		["test.step", `test.step(${q}, async () => {});`],
+		["describe.retry", `describe.retry(${q}, () => {});`],
+	])("a %s title is neither a test nor a describe's", (_name, code) => {
+		expect(locateTest(`${code}\n`, TITLE, "a.test.ts")).toEqual({
+			ok: true,
+			found: false,
+			commented: false,
+		});
+	});
+
+	it.each([
 		["it", `it(${q}, () => {});`, false],
 		["test.only", `test.only(${q}, () => {});`, false],
 		[

@@ -14,7 +14,7 @@
 // contract names, so one call holds every file a run asks about and no other.
 //
 // Importable: git, pathList, repoViews, resolveTestPath, locateIn, holdsIn, idsIn,
-// titlesIn, queueTests.
+// titlesIn, describeTitlesIn, queueTests.
 
 import { spawnSync } from "node:child_process";
 import { pythonFacts } from "./facts/python-session.mjs";
@@ -117,14 +117,39 @@ export const idsIn = (view, path, title) => {
 		: testIds(source, title, path);
 };
 
-/** The titles named after the behavior `id` in the file at `path` of `view`
-    (test-titles.mjs titlesStartingWith); for a `.py` file from the facts. */
-export const titlesIn = (view, path, id) => {
+/** The strings starting `<id>:` in the JS/TS file at `path` of `view`, each with where
+    locateTest places it. */
+const placedTitles = (view, path, id) => {
 	const source = view.sourceOf(path) ?? "";
-	return byFacts(view, path)
-		? pythonTitlesFor(view.facts, path, source, id)
-		: titlesStartingWith(source, id, path);
+	return titlesStartingWith(source, id, path).map((title) => ({
+		title,
+		at: locateTest(source, title, path),
+	}));
 };
+
+/** The titles named after the behavior `id` in the file at `path` of `view`
+    (test-titles.mjs titlesStartingWith); for a `.py` file from the facts. In any other
+    file only the strings locateTest places as a test, finds only in a comment (a test
+    commented out, which the checks report as lost) or cannot read (`ok: false`, kept as a
+    test rather than lost): a describe's title or a string elsewhere is none (odin#68). */
+export const titlesIn = (view, path, id) => {
+	if (byFacts(view, path))
+		return pythonTitlesFor(view.facts, path, view.sourceOf(path) ?? "", id);
+	if (isPython(path))
+		return titlesStartingWith(view.sourceOf(path) ?? "", id, path);
+	return placedTitles(view, path, id)
+		.filter(({ at }) => !at.ok || at.found || at.commented)
+		.map(({ title }) => title);
+};
+
+/** The describe titles starting `<id>:` in the JS/TS file at `path` of `view` that title
+    no test (locateTest's `describe`), which titlesIn leaves out; none in a `.py` file. */
+export const describeTitlesIn = (view, path, id) =>
+	isPython(path)
+		? []
+		: placedTitles(view, path, id)
+				.filter(({ at }) => at.describe === true)
+				.map(({ title }) => title);
 
 /** The texts of the root-relative `paths` at `commit`, read by one `git cat-file
     --batch`: a Map(path -> text), a path that is no blob left out (a name holding a line

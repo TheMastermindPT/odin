@@ -16,7 +16,9 @@
 // strings, comments, template literals, regular expressions and, outside `.ts` files, JSX
 // (jsx-scan.mjs). It is skipped when its callee or an enclosing call's is `.skip`,
 // `.todo`, `.fixme`, `.skipIf(…)` or `.runIf(…)`, or `xit` / `xtest` / `xdescribe`. A
-// title found only inside a comment is `commented`. A file the scan cannot balance, or
+// title found only inside a comment is `commented`; one that only titles a describe
+// (`describe`, `xdescribe`, `fdescribe`, `suite`, `context`, `test.describe`, with their
+// modifiers) is `describe: true`, never a test (odin#68). A file the scan cannot balance, or
 // where a test's name may be a compared value, is `{ ok: false }`, never a test that is
 // absent.
 //
@@ -453,14 +455,52 @@ const registersTest = (callee) => {
 	return TEST_HEADS.has(head) && modifiers.every((m) => TEST_MODIFIERS.has(m));
 };
 
-/** The test call that `str` is the title of, or null when it is no test call's first
-    argument. */
-const callOf = (scan, source, str) => {
+// A call groups tests (never is one) through these names, or `test.describe`, each
+// modifier after it one of TEST_MODIFIERS or DESCRIBE_MODIFIERS.
+const DESCRIBE_HEADS = new Set([
+	"describe",
+	"xdescribe",
+	"fdescribe",
+	"suite",
+	"context",
+]);
+const DESCRIBE_MODIFIERS = new Set(["parallel", "serial", "shuffle"]);
+
+/** True when `callee` groups tests (`describe`, `describe.skip`, `test.describe.serial`,
+    …). */
+const groupsTests = (callee) => {
+	const parts = callee.name.split(".");
+	const at = parts[0] === "test" && parts[1] === "describe" ? 2 : 1;
+	const head = at === 2 || DESCRIBE_HEADS.has(parts[0]);
+	return (
+		head &&
+		parts
+			.slice(at)
+			.every((m) => TEST_MODIFIERS.has(m) || DESCRIBE_MODIFIERS.has(m))
+	);
+};
+
+/** The callee of the call that `str` is the first argument of, or null. */
+const titledCallee = (scan, source, str) => {
 	const open = str.parents.at(-1);
 	if (open === undefined || source.slice(open + 1, str.start).trim() !== "")
 		return null;
 	const callee = calleeOf(scan, source, open);
-	if (callee === null || !registersTest(callee)) return null;
+	return callee === null ? null : { callee, open };
+};
+
+/** True when `str` is the title of a call that groups tests (a describe). */
+const isGroupTitle = (scan, source, str) => {
+	const titled = titledCallee(scan, source, str);
+	return titled !== null && groupsTests(titled.callee);
+};
+
+/** The test call that `str` is the title of, or null when it is no test call's first
+    argument. */
+const callOf = (scan, source, str) => {
+	const titled = titledCallee(scan, source, str);
+	if (titled === null || !registersTest(titled.callee)) return null;
+	const { callee, open } = titled;
 	const end = scan.parens.get(open) + 1;
 	const outer = str.parents.slice(0, -1).map((p) => calleeOf(scan, source, p));
 	return {
@@ -477,14 +517,20 @@ const escapedFor = (title, quote) =>
 
 const findJs = (source, title, path) => {
 	const scan = scanJs(source, path);
-	const calls = scan.strings
-		.filter((s) => s.raw === escapedFor(title, s.quote) || s.raw === title)
-		.map((s) => callOf(scan, source, s))
-		.filter(Boolean);
+	const titles = scan.strings.filter(
+		(s) => s.raw === escapedFor(title, s.quote) || s.raw === title,
+	);
+	const calls = titles.map((s) => callOf(scan, source, s)).filter(Boolean);
 	const live = calls.find((c) => !c.skipped) ?? calls[0];
 	if (live) return live;
 	const commented = scan.comments.some((c) => c.includes(title));
-	return { ok: true, found: false, commented };
+	const group = titles.some((s) => isGroupTitle(scan, source, s));
+	return {
+		ok: true,
+		found: false,
+		commented,
+		...(group ? { describe: true } : {}),
+	};
 };
 
 const locateJs = (source, title, path) => {
@@ -498,7 +544,7 @@ const locateJs = (source, title, path) => {
 
 /** Where the test `title` (a pytest node id in a `.py` file) sits in `source` of the file
     at `path`: `{ ok: true, found: true, lines: [first, last], text, skipped }`,
-    `{ ok: true, found: false, commented? }`, or `{ ok: false }` when a JS/TS file cannot
+    `{ ok: true, found: false, commented?, describe? }`, or `{ ok: false }` when a JS/TS file cannot
     be scanned to a balanced end. Lines are 1-based. */
 export const locateTest = (source, title, path) =>
 	isPython(path) ? locatePython(source, title) : locateJs(source, title, path);
