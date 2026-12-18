@@ -127,18 +127,22 @@ const placedTitles = (view, path, id) => {
 	}));
 };
 
+/** True when locateTest read a title only as a describe's: no test holds it, and no
+    comment does (a test commented out is kept, so the checks report it lost). */
+const isOnlyDescribe = (at) => at.describe === true && !at.commented;
+
 /** The titles named after the behavior `id` in the file at `path` of `view`
     (test-titles.mjs titlesStartingWith); for a `.py` file from the facts. In any other
-    file only the strings locateTest places as a test, finds only in a comment (a test
-    commented out, which the checks report as lost) or cannot read (`ok: false`, kept as a
-    test rather than lost): a describe's title or a string elsewhere is none (odin#68). */
+    file every such string except one locateTest positively reads as a describe's title
+    (odin#68): a title it cannot place (a fixture's `adminTest(...)`, a variable, a
+    wrapper, `bench`) stays a test, so it is re-proved or reported, never dropped. */
 export const titlesIn = (view, path, id) => {
 	if (byFacts(view, path))
 		return pythonTitlesFor(view.facts, path, view.sourceOf(path) ?? "", id);
 	if (isPython(path))
 		return titlesStartingWith(view.sourceOf(path) ?? "", id, path);
 	return placedTitles(view, path, id)
-		.filter(({ at }) => !at.ok || at.found || at.commented)
+		.filter(({ at }) => !isOnlyDescribe(at))
 		.map(({ title }) => title);
 };
 
@@ -148,7 +152,7 @@ export const describeTitlesIn = (view, path, id) =>
 	isPython(path)
 		? []
 		: placedTitles(view, path, id)
-				.filter(({ at }) => at.describe === true)
+				.filter(({ at }) => isOnlyDescribe(at))
 				.map(({ title }) => title);
 
 /** The texts of the root-relative `paths` at `commit`, read by one `git cat-file

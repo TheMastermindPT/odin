@@ -318,6 +318,7 @@ const playwrightConfigOf = (root, path) => {
 	if (best.length > 1)
 		return {
 			ambiguous: `${path}: ${best.map((c) => c.config).join(" and ")} both claim it`,
+			fix: "two Playwright configs claim this file: pass the one you mean",
 		};
 	return best[0];
 };
@@ -434,14 +435,19 @@ const labelOf = ({ runner, folder, fixed, config }) => {
 const NO_CONFIG = { runners: [] };
 
 /** The runner tail of a re-proof line for tests at `paths` (from the repository root
-    `root`), as words: `{ tail }`, `{ why }` when none can be named, or `{ ambiguous }`
-    when the runner of a test cannot be told; `config` is the checked
+    `root`), as words: `{ tail }`, `{ why }` when none can be named, or `{ ambiguous,
+    fix? }` when the runner of a test cannot be told (`fix` the advice when this kind of
+    ambiguity has its own: two configs claiming it equally deep); `config` is the checked
     `.odin/config.json` (loadOdinConfig). A project in a subfolder runs from it
     (`--in <folder>`), so its report paths match (issue draft 20261124-123428-d6faf9de). */
 export const runnerTail = (root, paths, { config = NO_CONFIG } = {}) => {
 	const claims = paths.map((path) => claimOf(root, path, config));
 	const unsure = claims.find((claim) => claim.ambiguous);
-	if (unsure) return { ambiguous: unsure.ambiguous };
+	if (unsure)
+		return {
+			ambiguous: unsure.ambiguous,
+			...(unsure.fix ? { fix: unsure.fix } : {}),
+		};
 	const labels = [...new Set(claims.map(labelOf))];
 	if (claims.some((claim) => claim.folder !== undefined)) {
 		if (labels.length > 1)

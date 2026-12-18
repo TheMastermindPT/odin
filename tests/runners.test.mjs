@@ -277,6 +277,15 @@ describe("runnerTail for a Playwright config of another name (odin#68)", () => {
 				true,
 			],
 			[typeOnly, false],
+			[
+				[
+					`const note = "import { defineConfig } from '@playwright/test'";`,
+					"const tip = `const { test } = require('@playwright/experimental-ct-react')`;",
+					"export default { testDir: 'tests/proofs' };",
+					"",
+				].join("\n"),
+				false,
+			],
 		]) {
 			const root = webApp(undefined, { "web/e2e.config.ts": config });
 			const { tail } = runnerTail(root, ["web/tests/proofs/a.spec.ts"]);
@@ -332,7 +341,23 @@ describe("runnerTail for a Playwright config of another name (odin#68)", () => {
 		expect(runnerTail(root, ["web/tests/a.spec.ts"])).toEqual({
 			ambiguous:
 				"web/tests/a.spec.ts: web/playwright.ci.config.ts and web/playwright.config.ts both claim it",
+			fix: "two Playwright configs claim this file: pass the one you mean",
 		});
+	});
+
+	it("a vitest or vite config importing from Playwright is never a Playwright config", () => {
+		for (const name of ["vitest.config.ts", "vite.config.mts"]) {
+			const root = webApp(undefined, {
+				[`web/${name}`]: [
+					'import { devices } from "@playwright/test";',
+					'export default { test: { browser: { name: devices["Desktop Chrome"] } }, testDir: "tests/proofs" };',
+					"",
+				].join("\n"),
+			});
+			expect(runnerTail(root, ["web/tests/proofs/a.spec.ts"]).tail).toContain(
+				"node_modules/vitest/vitest.mjs",
+			);
+		}
 	});
 
 	it("B8: a named config with its testDir built in code claims its own folder", () => {

@@ -1285,6 +1285,82 @@ describe("slice-preflight on pytest tests (S3-preflight-python)", () => {
 		);
 
 		it(
+			"odin#68 fix round: a title test-ranges cannot place is still a test (a fixture, a variable, a wrapper, bench)",
+			() => {
+				const r = pyRepo(
+					{},
+					{
+						"tests/forms.test.ts": [
+							"const adminTest = base.extend({});",
+							'adminTest("B1: cf", async () => {});',
+							'const t = "B1: v";',
+							"it(t, () => {});",
+							'withDb("B1: w", () => {});',
+							'bench("B1: b", () => {});',
+							"",
+						].join("\n"),
+					},
+				);
+				const tests = reproves(preflightOn(r, ["- **Behavior B1**: x"])).map(
+					(line) => /--test '([^']+)'/.exec(line)?.[1],
+				);
+				expect(tests).toEqual([
+					"tests/forms.test.ts::B1: cf",
+					"tests/forms.test.ts::B1: v",
+					"tests/forms.test.ts::B1: w",
+					"tests/forms.test.ts::B1: b",
+				]);
+			},
+			TEST_TIMEOUT,
+		);
+
+		it(
+			"odin#68 fix round: no describe diagnostic for a behavior with a Test line, even when its describe carries the ID",
+			() => {
+				const r = pyRepo(
+					{},
+					{
+						"tests/g.test.mjs":
+							'describe("B1: group", () => {\n\tit("B1: y", () => {});\n});\n',
+					},
+				);
+				const res = preflightOn(r, [
+					"- **Behavior B1**: y",
+					"  - Test: `B1: y` in `tests/g.test.mjs`",
+				]);
+				expect(
+					res.lines.filter((line) => line.includes("describe title")),
+				).toEqual([]);
+			},
+			TEST_TIMEOUT,
+		);
+
+		it(
+			"odin#68 fix round: two Playwright configs claiming a spec equally deep get their own advice",
+			() => {
+				const r = pyRepo(
+					{
+						"web/package.json": "{}\n",
+						"web/playwright.config.ts":
+							'export default defineConfig({ testDir: "tests" });\n',
+						"web/playwright.ci.config.ts":
+							'export default defineConfig({ testDir: "tests" });\n',
+					},
+					{ "web/tests/a.spec.ts": 'test("B1: x", async () => {});\n' },
+				);
+				put(r.repo, "web/node_modules/@playwright/test/cli.js", "");
+				expect(
+					preflightOn(r, ["- **Behavior B1**: x"]).lines.filter((l) =>
+						l.startsWith("diagnostic: runner ambiguous"),
+					),
+				).toEqual([
+					"diagnostic: runner ambiguous: web/tests/a.spec.ts: web/playwright.ci.config.ts and web/playwright.config.ts both claim it; two Playwright configs claim this file: pass the one you mean",
+				]);
+			},
+			TEST_TIMEOUT,
+		);
+
+		it(
 			"a Playwright config with no literal testDir next to vitest is ambiguous: the line stops before -- and a diagnostic says why",
 			() => {
 				const r = webApp("export default defineConfig({});\n");

@@ -419,13 +419,18 @@ const reprovePlan = (
 	const lines = new Set();
 	const whys = new Set();
 	for (const { words, paths } of calls) {
-		const { tail = [], why, ambiguous } = runnerTail(root, paths, { config });
+		const {
+			tail = [],
+			why,
+			ambiguous,
+			fix = AMBIGUOUS_FIX,
+		} = runnerTail(root, paths, { config });
 		lines.add(shellLine([...lead, ...words, ...tail]));
 		if (why)
 			whys.add(
 				`reprove lines need a runner: append -- <runner> with {report} and {tests} (${why})`,
 			);
-		if (ambiguous) whys.add(`runner ambiguous: ${ambiguous}; ${AMBIGUOUS_FIX}`);
+		if (ambiguous) whys.add(`runner ambiguous: ${ambiguous}; ${fix}`);
 	}
 	return { reprove: [...lines], runner: [...whys] };
 };

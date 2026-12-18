@@ -9,7 +9,11 @@ export type RunnerOptions = { readonly config?: OdinConfig };
 export type RunnerTail =
 	| { readonly tail: readonly string[] }
 	| { readonly why: string }
-	| { readonly ambiguous: string };
+	| {
+			readonly ambiguous: string;
+			/** The advice for this kind of ambiguity, when it has its own. */
+			readonly fix?: string;
+	  };
 
 export type RunnerName = "vitest" | "playwright" | "pytest" | "jest";
 
