@@ -926,18 +926,18 @@ describe("cycle timing", () => {
 	);
 
 	it(
-		"stores the ask time first; clearing stale asks skips files that vanish",
+		"stores the ask time first; clearing ended asks skips files that cannot be read and never goes by age",
 		() => {
 			const repo = repoOn("feat/x");
 			const asks = join(dirname(logPath(repo)), "asks");
 			mkdirSync(asks, { recursive: true });
-			const stale = join(asks, "toolu_old.json");
-			writeFileSync(stale, JSON.stringify({ at: 1 }));
+			const old = join(asks, "toolu_old.json");
+			writeFileSync(old, JSON.stringify({ at: 1 }));
 			const longAgo = new Date("2020-01-01T00:00:00Z");
-			utimesSync(stale, longAgo, longAgo);
-			// A link to a missing target fails stat with ENOENT, like a file another
-			// worktree's PostToolUse removed between listing and stat.
-			symlinkSync(join(asks, "gone"), join(asks, "vanished"), "junction");
+			utimesSync(old, longAgo, longAgo);
+			// A link to a missing target fails a read with ENOENT, like a file another
+			// worktree's PostToolUse removed between listing and reading.
+			symlinkSync(join(asks, "gone"), join(asks, "vanished.json"), "junction");
 			const fresh = join(asks, "toolu_fresh.json");
 			writeFileSync(fresh, JSON.stringify({ at: Date.now() }));
 			expectSilent(
@@ -948,7 +948,7 @@ describe("cycle timing", () => {
 				}),
 			);
 			expect(existsSync(join(asks, "toolu_now.json"))).toBe(true);
-			expect(existsSync(stale)).toBe(false);
+			expect(existsSync(old)).toBe(true);
 			expect(existsSync(fresh)).toBe(true);
 		},
 		TEST_TIMEOUT,

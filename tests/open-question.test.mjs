@@ -1,27 +1,44 @@
 // tests/open-question.test.mjs: when a question to the developer is still open
 // (status-waiting.ts waitingOn), read the same by `odin next`, `odin status --all` and
 // `odin board`. Only the session that asked can show that its question ended, by what it
-// does itself after it: an edit or a stage. Another session in the worktree, or the
-// asking session's own agents (which run on while the question waits), never close it.
-// Seams: the cycle hook on stdin, the cycle shard, the ask marker and the CLI.
+// does itself after it: an edit, a stage, the end of its turn or a `/clear`. Another
+// session in the worktree, or the asking session's own agents (which run on while the
+// question waits), never close it, and neither does age.
+// Seams: the cycle hook and hooks/end-asks.mjs on stdin, the cycle shard, the ask marker
+// and the CLI.
 
 import { spawnSync } from "node:child_process";
-import { appendFileSync, mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import {
+	appendFileSync,
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	utimesSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { cycleShardPath } from "../skills/_shared/cycles.mjs";
 import { next, odin } from "./helpers/next-fixtures.mjs";
-import { commonDirOf, ignoredOdinRepo, put, temps } from "./helpers/status.mjs";
+import {
+	commonDirOf,
+	git,
+	ignoredOdinRepo,
+	put,
+	temps,
+} from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
 const TIMEOUT = scaled(120_000);
 const { temp, clean } = temps("odin-question-");
 afterEach(clean);
 
-const HOOK = fileURLToPath(
-	new URL("../hooks/record-cycle-event.mjs", import.meta.url),
-);
+const hookFile = (name) =>
+	fileURLToPath(new URL(`../hooks/${name}`, import.meta.url));
+const HOOK = hookFile("record-cycle-event.mjs");
+const END_HOOK = hookFile("end-asks.mjs");
 const MINUTE = 60_000;
 const ago = (minutes) => Date.now() - minutes * MINUTE;
 
@@ -52,10 +69,24 @@ const record = (dir, session, minutes, fields) => {
 
 const EDIT = { event: "edit", kind: "source" };
 
+/** Runs the hook `file` with `input` on stdin: it exits 0 and prints nothing; returns
+    its stderr. */
+const runHook = (file, input) => {
+	const res = spawnSync(process.execPath, [file], {
+		input,
+		encoding: "utf-8",
+		timeout: scaled(10_000),
+	});
+	expect(res.status).toBe(0);
+	expect(res.stdout).toBe("");
+	return res.stderr;
+};
+
 /** The cycle hook on an edit in `dir` by `session`, now. */
-const hookEdit = (dir, session, fields = {}) => {
-	const res = spawnSync(process.execPath, [HOOK], {
-		input: JSON.stringify({
+const hookEdit = (dir, session, fields = {}) =>
+	runHook(
+		HOOK,
+		JSON.stringify({
 			hook_event_name: "PostToolUse",
 			tool_name: "Write",
 			session_id: session,
@@ -64,11 +95,39 @@ const hookEdit = (dir, session, fields = {}) => {
 			tool_response: {},
 			...fields,
 		}),
-		encoding: "utf-8",
-		timeout: scaled(10_000),
-	});
-	expect(res.stdout).toBe("");
-};
+	);
+
+/** The cycle hook on a question asked in `dir` by another session, now. */
+const hookAsk = (dir) =>
+	runHook(
+		HOOK,
+		JSON.stringify({
+			hook_event_name: "PreToolUse",
+			tool_name: "AskUserQuestion",
+			tool_use_id: "now",
+			session_id: "other",
+			cwd: dir,
+			tool_input: { questions: [] },
+		}),
+	);
+
+/** hooks/end-asks.mjs on the event `name` of the session `asker` in `dir`. */
+const endHook = (dir, name, fields = {}) =>
+	runHook(
+		END_HOOK,
+		JSON.stringify({
+			hook_event_name: name,
+			session_id: "asker",
+			cwd: dir,
+			...fields,
+		}),
+	);
+
+/** The names of the stored markers, without `.json`. */
+const markers = (dir) =>
+	readdirSync(join(commonDirOf(dir), "odin", "asks"))
+		.map((name) => name.replace(/\.json$/, ""))
+		.sort();
 
 /** Whether each of the three commands says a question is open in `dir`. */
 const readers = (dir) => {
@@ -167,6 +226,126 @@ describe("a question has ended", () => {
 				via: "skill",
 			});
 			expect(readers(dir)).toEqual(ENDED);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("the asking session ends its turn or is cleared (hooks/end-asks.mjs)", () => {
+	it(
+		"the end of its turn ends its question, from any worktree, and no other session's",
+		() => {
+			const dir = ignoredOdinRepo(temp());
+			const linked = `${dir}-linked`;
+			git(dir, "worktree", "add", "-q", "-b", "feat/l", linked);
+			ask(dir, "a", 5);
+			ask(dir, "b", 5, { session_id: "other" });
+			ask(dir, "c", 5, { session_id: null });
+			expect(endHook(linked, "Stop")).toBe("");
+			expect(markers(dir)).toEqual(["b", "c"]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a /clear ends its question",
+		() => {
+			const dir = ignoredOdinRepo(temp());
+			ask(dir, "a", 5);
+			expect(endHook(dir, "SessionEnd", { reason: "clear" })).toBe("");
+			expect(readers(dir)).toEqual(ENDED);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"any other end of the session, a prompt it may have been sent, and an agent's stop leave it open",
+		() => {
+			const dir = ignoredOdinRepo(temp());
+			ask(dir, "a", 5);
+			for (const reason of ["resume", "logout", "prompt_input_exit", "other"])
+				endHook(dir, "SessionEnd", { reason });
+			endHook(dir, "SessionEnd");
+			endHook(dir, "UserPromptSubmit", { prompt: "go on" });
+			endHook(dir, "SubagentStop", { agent_id: "1" });
+			endHook(dir, "Stop", { agent_id: "1" });
+			expect(readers(dir)).toEqual(OPEN);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"says on stderr only what it could not read, and leaves the question open",
+		() => {
+			const dir = ignoredOdinRepo(temp());
+			ask(dir, "a", 5);
+			const marker = put(commonDirOf(dir), "odin/asks/bad.json", "{");
+			expect(runHook(END_HOOK, "{")).toMatch(/not valid JSON/);
+			expect(endHook(dir, "Stop", { session_id: null })).toMatch(
+				/no session_id/,
+			);
+			expect(markers(dir)).toEqual(["a", "bad"]);
+			expect(endHook(dir, "Stop")).toMatch(/bad\.json unreadable/);
+			expect(existsSync(marker)).toBe(true);
+			expect(markers(dir)).toEqual(["bad"]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"has nothing to do, and says nothing, outside a repository or with no question",
+		() => {
+			expect(endHook(temp(), "Stop")).toBe("");
+			expect(endHook(ignoredOdinRepo(temp()), "Stop")).toBe("");
+		},
+		TIMEOUT,
+	);
+
+	it("is registered on the end of a turn, and on no end of a session but a clear", () => {
+		const { hooks } = JSON.parse(readFileSync(hookFile("hooks.json"), "utf-8"));
+		const registered = Object.entries(hooks).flatMap(([event, entries]) =>
+			entries
+				.filter((entry) =>
+					entry.hooks.some((h) => h.command.includes("/hooks/end-asks.mjs")),
+				)
+				.map(({ matcher }) => [event, matcher]),
+		);
+		expect(registered).toEqual([
+			["Stop", ""],
+			["SessionEnd", "clear"],
+		]);
+	});
+});
+
+describe("a new question never deletes an old one that is open", () => {
+	it(
+		"a question left for days stays; ended ones and those of a removed worktree go",
+		() => {
+			const dir = ignoredOdinRepo(temp());
+			const gone = `${dir}-gone`;
+			git(dir, "worktree", "add", "-q", "-b", "feat/g", gone);
+			const old = ask(dir, "old", 4 * 24 * 60);
+			const days = new Date(ago(4 * 24 * 60));
+			utimesSync(old, days, days);
+			ask(dir, "ended", 5, { session_id: "busy" });
+			record(dir, "busy", 1, EDIT);
+			ask(dir, "gone", 5, { worktree: gone });
+			rmSync(gone, { recursive: true, force: true });
+			hookAsk(dir);
+			expect(markers(dir)).toEqual(["now", "old"]);
+			expect(next(dir).envelope.data.gate.evidence).toHaveLength(2);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a worktree on a drive or system this one cannot see counts as there",
+		() => {
+			const dir = ignoredOdinRepo(temp());
+			ask(dir, "far", 5, { worktree: `${dir}-no/such/place` });
+			ask(dir, "nowhere", 5, { worktree: null });
+			hookAsk(dir);
+			expect(markers(dir)).toEqual(["far", "now", "nowhere"]);
 		},
 		TIMEOUT,
 	);

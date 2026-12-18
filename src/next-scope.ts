@@ -3,8 +3,9 @@
 // next-walk.ts walks it), else the one flat design in `.odin/artifacts/designs/` whose
 // `branch:` is it, else the discover, research and solutions briefs on it; `--brief`
 // names a design or stage brief. Several at one level is an Unsure naming the flag. A
-// finished feature on the integration branch is left out and told (next-finished.ts).
-// An open developer question in this worktree comes before any step.
+// finished feature on the integration branch is left out and told (next-finished.ts); with
+// no other feature there, a design or brief found after it is a person's step, since it
+// may be as old. An open developer question in this worktree comes before any step.
 //
 // A flat design: its approval stop in status's words, then its one contract built from
 // the integration base to HEAD and judged like a slice; a flat brief's acceptance is
@@ -16,6 +17,7 @@
 //
 // Importable: nextOf, Outcome.
 
+import type { OpenAsk } from "../skills/_shared/asks.mjs";
 import { DETACHED } from "../skills/_shared/cycles.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import { openFeatures } from "./next-finished.ts";
@@ -42,7 +44,6 @@ import {
 } from "./next-state.ts";
 import { statusNext } from "./next-step.ts";
 import { featureOutcome } from "./next-walk.ts";
-import type { OpenAsk } from "./open-asks.ts";
 import {
 	approvalOf,
 	approvalState,
@@ -275,6 +276,7 @@ const featureOf = (
 };
 
 type Scoped = Placed & { readonly why: string };
+type Candidates = ReturnType<typeof openFeatures>;
 
 const briefsOutcome = (r: NextReads, brief: string | null): Scoped => {
 	const briefs = briefsOn(r, brief);
@@ -309,15 +311,43 @@ const designOrBriefs = (
 	return { ...designOutcome(r, design, call), why: `design ${design}` };
 };
 
+/** A person's step for the flat designs and briefs on the branch when a finished feature
+    was left out: nothing tells whether they are new work or belong to what is finished
+    too. Null when there are none. */
+const newOrOld = (r: NextReads): Scoped | null => {
+	const designs = designsOn(r, null).map((file) => r.open(file));
+	const files = [...designs, ...briefsOn(r, null).map((b) => b.file)];
+	const [file] = files;
+	if (file === undefined) return null;
+	const go =
+		files.length === 1
+			? `whether ${file} is new work: if it is, go on with odin next --brief ${file}`
+			: `whether ${files.join(" or ")} is new work: if one is, go on with odin next --brief <path>`;
+	return {
+		step: step({
+			state: "new-or-old-work",
+			stage: "start",
+			next: `none (the developer says ${go})`,
+			reason: `a finished feature was left out, and nothing says whether ${files.join(", ")} on branch ${r.branch} is new work or finished too`,
+			gate: null,
+		}),
+		where: placed({ scope: designs.length > 0 ? "design" : "briefs" }),
+		why: `the designs and briefs on branch ${r.branch}`,
+	};
+};
+
 const scopedStep = (
 	r: NextReads,
 	call: Call,
-	features: readonly FeatureView[],
+	{ open, leftOut }: Candidates,
 ): Scoped => {
 	if (call.brief !== undefined)
 		return designOrBriefs(r, call, homeFile(r, call.brief));
-	const feature = featureOf(r, call, features);
-	if (feature === null) return designOrBriefs(r, call, null);
+	const feature = featureOf(r, call, open);
+	if (feature === null)
+		return (
+			(leftOut.length > 0 ? newOrOld(r) : null) ?? designOrBriefs(r, call, null)
+		);
 	const why = `feature ${feature.slug} (it names branch ${r.branch})`;
 	return { ...featureOutcome(r, feature, call), why };
 };
@@ -372,7 +402,7 @@ const questionOpen = (r: NextReads): Step | null => {
 
 /** The features the call chooses from, and what was left out (next-finished.ts). A
     call that names a feature, slice or brief reads what it names, finished or not. */
-const candidatesOf = (r: NextReads, call: Call) => {
+const candidatesOf = (r: NextReads, call: Call): Candidates => {
 	const named = r.read.picked.onBranch;
 	const isNamed = [call.feature, call.slice, call.brief].some(
 		(value) => value !== undefined,
@@ -385,9 +415,10 @@ const candidatesOf = (r: NextReads, call: Call) => {
 export const nextOf = (r: NextReads, call: Call): Outcome => {
 	if (r.branch === DETACHED)
 		throw unsure("HEAD is detached", "check out the feature's branch");
-	const { open, leftOut } = candidatesOf(r, call);
+	const candidates = candidatesOf(r, call);
+	const { leftOut } = candidates;
 	try {
-		const scoped = scopedStep(r, call, open);
+		const scoped = scopedStep(r, call, candidates);
 		return {
 			where: scoped.where,
 			step: questionOpen(r) ?? scoped.step,

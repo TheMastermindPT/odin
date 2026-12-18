@@ -54,6 +54,10 @@ const finished = () => {
 const leftOut = (envelope) =>
 	envelope.diagnostics.filter((d) => d.includes("left out"));
 
+/** A remote-tracking branch `name` of origin at `commit`. */
+const tracking = (w, name, commit) =>
+	git(w.dir, "update-ref", `refs/remotes/origin/${name}`, commit);
+
 describe("a feature whose work is merged and whose build branches are gone", () => {
 	it(
 		"is not the step although its acceptance is void, and a diagnostic says why",
@@ -64,8 +68,60 @@ describe("a feature whose work is merged and whose build branches are gone", () 
 			expect(exitCode).toBe(1);
 			expect(envelope.data).toMatchObject({ scope: "none", state: "start" });
 			expect(leftOut(envelope)).toEqual([
-				`feature alpha left out: its work is already in main and its build branches are gone (s1 at ${short(w.Y)}, acceptance void: its contract was approved again after it was accepted); pass --feature alpha to read it anyway`,
+				`feature alpha left out: its accepted commits are in the history of main and their build branches are gone (s1 at ${short(w.Y)}, acceptance void: its contract was approved again after it was accepted); pass --feature alpha to read it anyway`,
 			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"says so when its intent lists Deferred Work, and not when that says none",
+		() => {
+			const w = finished();
+			const deferred = (text) => {
+				approved(
+					w.dir,
+					INTENT,
+					`${intentText({ branch: "main" })}\n## Deferred Work\n\n${text}\n`,
+					["alpha"],
+				);
+				return leftOut(next(w.dir).envelope)[0];
+			};
+			expect(deferred("- a second format")).toMatch(
+				/; its intent lists Deferred Work; pass --feature alpha /,
+			);
+			expect(deferred("None.")).not.toMatch(/Deferred/);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"is left out on a default branch that is not called main, as origin/HEAD names it",
+		() => {
+			const w = accepted({ branch: "trunk" });
+			merge(w);
+			dropBranch(w);
+			expect(leftOut(next(w.dir).envelope)).toEqual([]);
+			tracking(w, "trunk", "trunk");
+			git(
+				w.dir,
+				"symbolic-ref",
+				"refs/remotes/origin/HEAD",
+				"refs/remotes/origin/trunk",
+			);
+			const { envelope } = next(w.dir);
+			expect(envelope.data.state).toBe("start");
+			expect(leftOut(envelope)[0]).toMatch(/in the history of trunk /);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"is left out while a remote still keeps the merged build branch",
+		() => {
+			const w = finished();
+			tracking(w, "feat/s1", w.Y);
+			expect(leftOut(next(w.dir).envelope)).toHaveLength(1);
 		},
 		TIMEOUT,
 	);
@@ -117,6 +173,60 @@ describe("a feature whose work is merged and whose build branches are gone", () 
 			const broken = next(w.dir);
 			expect(broken.exitCode).toBe(2);
 			expect(leftOut(broken.envelope)).toHaveLength(1);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("what else names the branch is no step while a finished feature was left out", () => {
+	const brief = (status) =>
+		`---\nbranch: main\nstatus: ${status}\n---\n# Brief\n`;
+
+	it.each([
+		["a complete research brief", "research", "/odin:design"],
+		["a complete discover brief", "discover", "/odin:research"],
+		["an approved flat design", "designs", "/odin:implement"],
+	])(
+		"%s asks a person, and --brief goes on with it",
+		(_, kind, skill) => {
+			const w = finished();
+			const file = `.odin/artifacts/${kind}/old.md`;
+			if (kind === "designs")
+				approved(
+					w.dir,
+					file,
+					sliceText({ branch: "main", buildBranch: "", contracts: ["old-v1"] }),
+					["old-v1"],
+				);
+			else put(w.dir, file, brief("complete"));
+			const asked = next(w.dir);
+			expect(asked.exitCode).toBe(1);
+			expect(asked.envelope.data).toMatchObject({
+				state: "new-or-old-work",
+				who: "human",
+			});
+			expect(asked.envelope.next).toBe(
+				`none (the developer says whether ${file} is new work: if it is, go on with odin next --brief ${file})`,
+			);
+			expect(leftOut(asked.envelope)).toHaveLength(1);
+			const named = next(w.dir, ["--brief", file]);
+			expect(named.exitCode).toBe(0);
+			expect(named.envelope.next).toBe(`${skill} ${file}`);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"several briefs are all named",
+		() => {
+			const w = finished();
+			put(w.dir, ".odin/artifacts/discover/a.md", brief("complete"));
+			put(w.dir, ".odin/artifacts/research/b.md", brief("in-progress"));
+			const { exitCode, envelope } = next(w.dir);
+			expect(exitCode).toBe(1);
+			expect(envelope.next).toBe(
+				"none (the developer says whether .odin/artifacts/discover/a.md or .odin/artifacts/research/b.md is new work: if one is, go on with odin next --brief <path>)",
+			);
 		},
 		TIMEOUT,
 	);
@@ -185,6 +295,31 @@ describe("a feature that is not proven finished stays the step", () => {
 			const w = accepted();
 			merge(w);
 			git(w.dir, "branch", "-m", "feat/s1", "feat/renamed");
+			approveAgain(w);
+			stays(w, "accept-again");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"its slice was built on the checked-out branch itself, which is not gone",
+		() => {
+			const w = finished();
+			approved(w.dir, S1, sliceText({ branch: "main", buildBranch: "main" }), [
+				"parse-v1",
+			]);
+			stays(w, "accept-again");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a remote keeps its build branch with a commit that is not in the history",
+		() => {
+			const w = finished();
+			const tree = git(w.dir, "rev-parse", "HEAD^{tree}");
+			const more = git(w.dir, "commit-tree", tree, "-p", w.Y, "-m", "more");
+			tracking(w, "feat/s1", more);
 			approveAgain(w);
 			stays(w, "accept-again");
 		},

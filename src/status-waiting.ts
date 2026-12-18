@@ -1,6 +1,6 @@
 // status-waiting.ts: who a worktree waits on. `odin board` reads (waitingOn), the first
 // that holds:
-//   human    an open question of any session in this worktree (open-asks.ts owns when
+//   human    an open question of any session in this worktree (asks.mjs owns when
 //            one is open), with the newest one's ask time. A marker that names no
 //            worktree is not this worktree's; one that cannot be read is a
 //            diagnostic, never skipped quietly;
@@ -18,7 +18,11 @@
 //   none     nothing in progress in this worktree;
 //   agent    any other next step (implement, draft), which is the reason.
 
-import { type AskPlace, type OpenAsk, openAsks } from "./open-asks.ts";
+import {
+	type AskPlace,
+	type OpenAsk,
+	openAsks,
+} from "../skills/_shared/asks.mjs";
 import type { Handoff } from "./status-activity.ts";
 import type { SliceView } from "./status-artifacts.ts";
 import { isLeadPath } from "./status-base.ts";
