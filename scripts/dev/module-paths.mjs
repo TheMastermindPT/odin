@@ -351,13 +351,34 @@ class PathReader {
 	}
 }
 
-/** The specifier node of an import, export-from, import() or require(). */
-const specifierOf = (node) => {
+const isRequireMaker = (node) =>
+	node !== undefined &&
+	ts.isCallExpression(node) &&
+	calleeName(node) === "createRequire";
+
+/** The names `source` loads modules with: `require`, and each `const x = createRequire(...)`. */
+function loaderNames(source) {
+	const names = new Set(["require"]);
+	const visit = (node) => {
+		if (ts.isVariableDeclaration(node) && isRequireMaker(node.initializer))
+			names.add(node.name.getText());
+		ts.forEachChild(node, visit);
+	};
+	visit(source);
+	return names;
+}
+
+/** The specifier node of an import, export-from, import(), createRequire(...)() or a call
+    of one of the `loaders`. */
+const specifierOf = (node, loaders) => {
 	if (ts.isImportDeclaration(node))
 		return node.importClause?.isTypeOnly ? null : node.moduleSpecifier;
 	if (ts.isExportDeclaration(node)) return node.moduleSpecifier;
 	if (!ts.isCallExpression(node)) return null;
-	const isLoad = isImportCall(node) || node.expression.getText() === "require";
+	const isLoad =
+		isImportCall(node) ||
+		isRequireMaker(node.expression) ||
+		loaders.has(node.expression.getText());
 	return isLoad ? node.arguments[0] : null;
 };
 
@@ -379,8 +400,9 @@ const asksEveryCommand = (node) => {
 function scanSource(file, source) {
 	const imports = [];
 	const strings = new Set();
+	const loaders = loaderNames(source);
 	const visit = (node) => {
-		const spec = textOf(specifierOf(node));
+		const spec = textOf(specifierOf(node, loaders));
 		if (spec?.startsWith("."))
 			imports.push(posix.join(posix.dirname(file), spec));
 		if (asksEveryCommand(node)) strings.add(EVERY_COMMAND);

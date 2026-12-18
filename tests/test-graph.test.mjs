@@ -95,6 +95,32 @@ describe("reachReason", () => {
 		);
 	});
 
+	it.each([
+		['const c = createRequire(import.meta.url)("../config.cjs");\n'],
+		[
+			'const load = createRequire(import.meta.url);\nconst c = load("../config.cjs");\n',
+		],
+	])("follows a file a createRequire call loads: %s", (code) => {
+		const files = { [TEST]: code, "config.cjs": "module.exports = {};\n" };
+		expect(why(files, edited("config.cjs"))).toMatch(/^reaches config\.cjs/);
+		expect(why(files, edited("other.cjs"))).toBeNull();
+	});
+
+	it("follows the scripts a test names when it runs them through a variable", () => {
+		const names = 'for (const s of ["hooks/a.mjs"]) use(s);\n';
+		const hooks = {
+			"hooks/a.mjs": 'import { s } from "./shared.mjs";\n',
+			"hooks/shared.mjs": "export const s = 1;\n",
+		};
+		const run = `${ROOT}const use = (s) => spawnSync(process.execPath, [join(ROOT, s)]);\n${names}`;
+		const read = `${ROOT}const use = (s) => readFileSync(join(ROOT, s));\n${names}`;
+		const shared = edited("hooks/shared.mjs");
+		expect(why({ ...hooks, [TEST]: run }, shared)).toBe(
+			"reaches hooks/shared.mjs (from hooks/a.mjs)",
+		);
+		expect(why({ ...hooks, [TEST]: read }, shared)).toBeNull();
+	});
+
 	it("takes a scanned folder whole, and nothing beside it", () => {
 		const files = {
 			[TEST]: `${ROOT}const AGENTS = join(ROOT, "agents");\nreaddirSync(AGENTS);\n`,

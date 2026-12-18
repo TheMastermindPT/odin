@@ -81,6 +81,19 @@ const areasOf = (facts, file) =>
 		.filter((use) => use.path !== "" || isTestCode(file))
 		.map((use) => ({ ...use, by: file }));
 
+const REPO_PATH = /^[\w.-]+(?:\/[\w.-]+)+$/;
+/** The modules the test code `files` names by path while it also runs a path nothing is
+    known of: `spawnSync(node, [join(ROOT, script)])` runs one of those it names. */
+function namedScripts(facts, files) {
+	const runsUnknown = ({ path, open, tail, isFile, exists }) =>
+		open && path === "" && !tail && !isFile && !exists;
+	const runs = files.some((file) => facts(file)?.uses.some(runsUnknown));
+	if (!runs) return [];
+	return [...wordsOf(facts, files)].filter(
+		(word) => REPO_PATH.test(word) && facts(word) !== null,
+	);
+}
+
 /** What `test` reaches: `files`, a Map from a file to the module that reaches it;
     `areas`, the uses that stand for more than a file, each with that module as `by`;
     `strings`, the words its tests/ code holds; `spelled`, those plus the words of the
@@ -90,7 +103,10 @@ export function reachOf(facts, test) {
 	// Test code first: the commands it names decide what cli.ts brings in.
 	follow(facts, files, isTestCode);
 	const direct = [...files.keys()];
-	const strings = wordsOf(facts, direct.filter(isTestCode));
+	const testCode = direct.filter(isTestCode);
+	const strings = wordsOf(facts, testCode);
+	for (const script of namedScripts(facts, testCode))
+		if (!files.has(script)) files.set(script, test);
 	follow(facts, files, () => true, unnamedCommands(facts, strings));
 	return {
 		files,
