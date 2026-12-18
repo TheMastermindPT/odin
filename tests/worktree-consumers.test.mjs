@@ -134,7 +134,7 @@ describe("worktree readers: pinned on a real repository", () => {
 				["feat/gone", wt.gone],
 			])
 				expect(cleanupPlan(wt.main, branch), branch).toContain(
-					`\ncommand: git worktree remove ${path}\n`,
+					`\ncommand: odin preserve --worktree ${path} --remove\n`,
 				);
 			git(wt.main, "branch", "feat/free");
 			expect(cleanupPlan(wt.main, "feat/free")).not.toContain("worktree");

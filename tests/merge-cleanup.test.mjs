@@ -132,7 +132,7 @@ describe("merge-cleanup planner (S26)", () => {
 				lines(
 					"merge-cleanup: feat/x",
 					"merged: yes (2026-10-07T10:00:00Z)",
-					`command: git worktree remove ${wt}`,
+					`command: odin preserve --worktree ${wt} --remove`,
 					"command: git branch -D feat/x",
 					"command: git push origin --delete feat/x",
 					"archive: 2 cycle line(s)",
@@ -339,7 +339,7 @@ describe("merge-cleanup planner (S26)", () => {
 			git(repo, "worktree", "add", "-q", spaced, "feat/x");
 			expect(
 				plan(repo, ["--branch", "feat/x"], { out: merged(repo) }).stdout,
-			).toContain(`command: git worktree remove "${spaced}"\n`);
+			).toContain(`command: odin preserve --worktree "${spaced}" --remove\n`);
 		},
 		TEST_TIMEOUT,
 	);

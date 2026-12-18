@@ -15,3 +15,5 @@ export declare const SPIKE_MARKER: "spike-marker";
 export declare const hasSpikeMarker: (line: string) => boolean;
 /** The ids of the path rules that hit `path`. */
 export declare const pathRuleIds: (path: string) => string[];
+/** The ids of the token rules alone that hit `line`, each once, in rule order. */
+export declare const tokenRuleIds: (line: string) => string[];

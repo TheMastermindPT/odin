@@ -45,6 +45,7 @@ import { helpCommand, ODIN_USAGE, versionCommand } from "./meta.ts";
 import { migrationsCommand } from "./migrations.ts";
 import { packetCommand } from "./packet.ts";
 import { preflightCommand } from "./preflight.ts";
+import { preserveCommand } from "./preserve.ts";
 import { proofCommand } from "./proof-show.ts";
 import { ratchetCommand } from "./ratchet.ts";
 import { reproveRedCommand } from "./reprove-red.ts";
@@ -64,6 +65,7 @@ const COMMANDS: readonly Command[] = [
 	preflightCommand,
 	reproveRedCommand,
 	proofCommand,
+	preserveCommand,
 	packetCommand,
 	fixPacketCommand,
 	glossaryCommand,
