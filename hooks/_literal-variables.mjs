@@ -131,22 +131,39 @@ function compoundDepths(top) {
 const insideCompound = (top) =>
 	compoundDepths(top).map(({ before, after }) => before > 0 || after > 0);
 
+/** The name a `for`/`select` loop at `i` of `words` sets: its plain variable,
+    or null when it names none (`for ((…))`), which may assign anything. */
+function loopVariableAt(words, i) {
+	const word = words[i + 1];
+	const plain = word !== undefined && !word.dynamic && NAME.test(word.value);
+	return plain ? word.value : null;
+}
+
+/** The names each word of `words` sets, a loop variable twice; null when a
+    loop names no plain variable. */
+function namesSet(words) {
+	const names = [];
+	for (const [i, word] of words.entries()) {
+		const name = SETS_NAME.exec(word.value)?.[1];
+		if (name) names.push(name);
+		if (!LOOPS.has(word.value)) continue;
+		const loopVariable = loopVariableAt(words, i);
+		if (loopVariable === null) return null;
+		names.push(loopVariable, loopVariable);
+	}
+	return names;
+}
+
 /** How many words, anywhere in the command, set each name (`x=`, `x+=`,
-    `x[0]=`); a `for`/`select` loop variable counts as assigned twice. Null when a loop names no plain
-    variable (`for ((…))`), which may assign anything. */
+    `x[0]=`); a `for`/`select` loop variable counts as assigned twice. Null when
+    a loop names no plain variable. */
 function assignmentCounts(segments) {
 	const counts = new Map();
-	const add = (name, n) => counts.set(name, (counts.get(name) ?? 0) + n);
-	for (const segment of segments)
-		for (const [i, word] of segment.words.entries()) {
-			const name = SETS_NAME.exec(word.value)?.[1];
-			if (name) add(name, 1);
-			if (!LOOPS.has(word.value)) continue;
-			const loopVariable = segment.words[i + 1];
-			if (loopVariable?.dynamic || !NAME.test(loopVariable?.value ?? ""))
-				return null;
-			add(loopVariable.value, 2);
-		}
+	for (const segment of segments) {
+		const names = namesSet(segment.words);
+		if (names === null) return null;
+		for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
+	}
 	return counts;
 }
 
@@ -266,17 +283,22 @@ function literalLoops(segments, scan) {
 	if (counts === null) return [];
 	const top = segments.filter((s) => s.depth === 1);
 	const held = heldUnexpanded(segments);
+	const setOnlyByLoop = (name) =>
+		counts.get(name) === 2 && !held.has(name) && usedOnlyAfterLoop(scan, name);
 	return top.flatMap((segment, index) => {
-		const loop = loopAt(segment);
-		if (loop === null || segment.group !== null || !plainList(loop.list))
-			return [];
-		const { name } = loop;
-		const once = counts.get(name) === 2 && !held.has(name);
+		const loop = plainLoopAt(segment);
+		if (loop === null || !setOnlyByLoop(loop.name)) return [];
 		const to = bodyEnd(top, index);
-		if (!once || to === null || !usedOnlyAfterLoop(scan, name)) return [];
+		if (to === null) return [];
 		const values = loop.list.map((w) => w.value);
-		return [{ name, values, from: segment.end, to }];
+		return [{ name: loop.name, values, from: segment.end, to }];
 	});
+}
+
+/** loopAt for a loop outside any group over plain path-safe words, else null. */
+function plainLoopAt(segment) {
+	const loop = segment.group === null ? loopAt(segment) : null;
+	return loop !== null && plainList(loop.list) ? loop : null;
 }
 
 const plainList = (list) =>
@@ -327,17 +349,23 @@ function substituted(command, bindings, bodies) {
 	const byName = new Map(bindings.map((b) => [b.name, b]));
 	return command.replace(USE, (use, braced, bare, index) => {
 		const binding = byName.get(braced ?? bare);
-		if (binding === undefined || index < binding.from || inSpan(index, bodies))
-			return use;
-		return index < binding.to ? binding.value : (binding.rest ?? use);
+		const reads = binding !== undefined && !inSpan(index, bodies);
+		return reads ? (readAt(binding, index) ?? use) : use;
 	});
+}
+
+/** What a use at `index` reads as under `binding`: its value inside
+    [from, to), its `rest` after, nothing before. */
+function readAt(binding, index) {
+	if (index < binding.from) return undefined;
+	return index < binding.to ? binding.value : binding.rest;
 }
 
 /** `command` with each qualifying `$NAME` / `${NAME}` replaced by its literal
     value, or `command` itself when nothing qualifies. `segments` are the hook's
     tokenizer segments of `command` (Bash); `env` holds the hook's environment.
-    `names`: when given, only these names may qualify (a later pass must not read an assignment the shell never makes,
-    such as `X${E}=y`). */
+    `names`: when given, only these names may qualify (a later pass must not
+    read an assignment the shell never makes, such as `X${E}=y`). */
 function onePass(command, segments, { env, after, loops }, names) {
 	const bodies = segments.quotedBodies ?? [];
 	const scan = masked(command, bodies);
