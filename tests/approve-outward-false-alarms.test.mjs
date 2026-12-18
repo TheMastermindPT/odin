@@ -21,6 +21,7 @@ afterAll(() => FX.cleanup());
 const ASK = "[odin-hook] ";
 const BROKEN = "[odin-hook] broken input:";
 const GIT_WRITE = "[odin-hook] write into .git:";
+const OUTWARD = "[odin-hook] outward action:";
 
 // The OS temp folder variables, as the hook's own environment holds them.
 const TEMP_NAMES = ["TEMP", "TMP", "TMPDIR"];
@@ -216,6 +217,27 @@ describe("approve-outward-actions false alarms", () => {
 				],
 				GIT_WRITE,
 			);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"reads odin's second word as its command only after map or cross",
+		() => {
+			expectSilent([
+				"odin accept $X/s1.md --commit abc",
+				"odin packet $COMMON",
+			]);
+			expectAsks(
+				[
+					"odin $CMD",
+					"odin map $S roadmap",
+					"odin cross $X",
+					"odin $(echo cross) run",
+				],
+				`${BROKEN} odin runs a computed subcommand`,
+			);
+			expectAsks(["odin cross run --rev $R"], `${OUTWARD} odin cross run`);
 		},
 		TEST_TIMEOUT,
 	);

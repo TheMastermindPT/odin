@@ -2938,13 +2938,31 @@ const ODIN_WRITES = [
     broken. */
 function odinReason(rawWords, rawFrom, mode) {
 	const { words, from } = psArgumentListWords(rawWords, rawFrom, mode);
-	if (words.slice(from, from + 2).some(isComputed))
+	if (odinCommandWords(words, from).some(isComputed))
 		return broken("odin runs a computed subcommand");
 	const write = ODIN_WRITES.find(({ command }) =>
 		command.every((value, k) => words[from + k]?.value === value),
 	);
 	if (write === undefined) return null;
 	return odinWriteReason(write, words.slice(from + write.command.length));
+}
+
+// The first command words of the outward calls that take a second one (`map`
+// in `odin map publish`, `cross` in `odin cross run`).
+const ODIN_TWO_WORD = new Set(
+	ODIN_WRITES.filter(({ command }) => command.length > 1).map(
+		({ command }) => command[0],
+	),
+);
+
+/** The words that name odin's command: the first, and the second only after a
+    first word that starts a two-word outward call. A later word is an
+    argument (`odin accept $F/s1.md`), judged by odinWriteReason. */
+function odinCommandWords(words, from) {
+	const first = words[from];
+	if (first === undefined) return [];
+	const named = !isComputed(first) && ODIN_TWO_WORD.has(first.value);
+	return words.slice(from, from + (named ? 2 : 1));
 }
 
 /** One ODIN_WRITES entry's reason given the words after its command words. */
