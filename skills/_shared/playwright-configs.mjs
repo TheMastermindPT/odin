@@ -31,8 +31,9 @@ const VITE_NAME = /^(?:vite|vitest)\.config\./;
 const COMMENT_OR_LITERAL =
 	/(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|('(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`)/g;
 
-// In code whose literals are `\0<n>\0` placeholders: `import <clause> from "m"`,
-// `export <clause> from "m"`, `import "m"`, `require("m")`, `import("m")`, with the
+// In code whose literals are `\0<n>\0` placeholders: an import with a clause and a
+// module, an export of a clause from a module, a bare import, a require call or a
+// dynamic import call (module names written as quoted strings), with the
 // clause (undefined when there is none) and the module's placeholder number.
 const MODULE_REF =
 	/\b(?:import|export)\s+([^\0;]*?)\s*from\s*\0(\d+)\0|\bimport\s*\0(\d+)\0|\b(?:require|import)\s*\(\s*\0(\d+)\0\s*\)/g;
