@@ -96,7 +96,7 @@ const run = (args: readonly string[], cwd: string): CommandResult => {
 	const call = parse(args);
 	try {
 		const reads = readNext(cwd);
-		const { where, step, context } = nextOf(reads, call);
+		const { where, step, context, leftOut } = nextOf(reads, call);
 		// `next` is the envelope's own field: data carries the rest of the step.
 		const { next: _next, ...told } = step;
 		return {
@@ -104,7 +104,10 @@ const run = (args: readonly string[], cwd: string): CommandResult => {
 			exitCode: step.who === "human" ? 1 : 0,
 			summary: `next: ${step.state}: ${step.reason}`,
 			data: { ...where, ...told },
-			diagnostics: handoffLine(reads.read.observed.handoff, step.next),
+			diagnostics: [
+				...leftOut,
+				...handoffLine(reads.read.observed.handoff, step.next),
+			],
 			context,
 			next: step.next,
 		};

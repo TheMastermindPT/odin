@@ -57,6 +57,12 @@ const withoutRemoved = (entries) =>
 		.map(withWidenedGuard)
 		.filter((entry) => entry.hooks.length > 0);
 
+const END_ASKS = {
+	type: "command",
+	command: 'node "${CLAUDE_PLUGIN_ROOT}/hooks/end-asks.mjs"',
+	timeout: 10,
+};
+
 // Entries added on purpose since the pinned commits, each exactly as registered and
 // pinned by its own tests (W3a S3b: tests/guard-secret-reads.test.mjs). Only an entry
 // equal to one of these is left out of a comparison, so any change to it still fails.
@@ -88,6 +94,10 @@ const ADDED_ENTRIES = [
 			],
 		},
 	],
+	// The end of a question: tests/open-question.test.mjs.
+	["SubagentStop", { matcher: "", hooks: [END_ASKS] }],
+	["Stop", { matcher: "", hooks: [END_ASKS] }],
+	["SessionEnd", { matcher: "clear", hooks: [END_ASKS] }],
 ];
 
 // Commands appended on purpose to an existing entry (`[event, matcher, hook]`), each

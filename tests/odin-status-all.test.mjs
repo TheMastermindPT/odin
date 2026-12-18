@@ -77,13 +77,13 @@ const fleet = () => {
 const ask = (common, name, marker) =>
 	put(common, `odin/asks/${name}.json`, JSON.stringify(marker));
 
-/** One dated cycle record in the shard of `worktree`. */
+/** One dated cycle record of session `s` in the shard of `worktree`. */
 const cycleAt = (common, worktree, branch, time) => {
 	const file = cycleShardPath(common, worktree);
 	mkdirSync(dirname(file), { recursive: true });
 	appendFileSync(
 		file,
-		`${JSON.stringify({ v: 1, time, branch, event: "stage", stage: "implement" })}\n`,
+		`${JSON.stringify({ v: 1, time, branch, session: "s", event: "stage", stage: "implement" })}\n`,
 	);
 };
 
@@ -223,7 +223,7 @@ describe("odin status --all: rows", () => {
 
 describe("odin status --all: waiting on", () => {
 	it(
-		"pin 2: an open ask in b, newer than b's last cycle record, is human; elsewhere it is not",
+		"pin 2: an open ask in b, newer than its session's last record, is human; elsewhere it is not",
 		() => {
 			const { main, a, b } = fleet();
 			const common = commonDirOf(main);
@@ -236,7 +236,11 @@ describe("odin status --all: waiting on", () => {
 				worktree: b,
 				branch: "feat/b",
 			});
-			ask(common, "toolu_old", { at: Date.now() - 7_200_000, worktree: a });
+			ask(common, "toolu_old", {
+				at: Date.now() - 7_200_000,
+				session_id: "s",
+				worktree: a,
+			});
 			ask(common, "toolu_none", { at: Date.now() });
 			const { data } = all(main).envelope;
 			expect(rowAt(data, b).waiting_on).toMatchObject({ who: "human" });
@@ -250,7 +254,7 @@ describe("odin status --all: waiting on", () => {
 	);
 
 	it(
-		"W4e A: an edit the cycle hook records after an open ask is activity, so the ask is answered",
+		"W4e A: an edit the cycle hook records for the asking session after its ask is activity, so the ask is answered",
 		() => {
 			const { main, b } = fleet();
 			const common = commonDirOf(main);
@@ -260,7 +264,11 @@ describe("odin status --all: waiting on", () => {
 				"feat/b",
 				new Date(Date.now() - 3_600_000).toISOString(),
 			);
-			ask(common, "toolu_1", { at: Date.now() - 120_000, worktree: b });
+			ask(common, "toolu_1", {
+				at: Date.now() - 120_000,
+				session_id: "s",
+				worktree: b,
+			});
 			expect(rowAt(all(main).envelope.data, b).waiting_on.who).toBe("human");
 			put(b, "src/b.ts", "export const b = 1;\n");
 			const hook = spawnSync(process.execPath, [CYCLE_HOOK], {
@@ -284,12 +292,16 @@ describe("odin status --all: waiting on", () => {
 	);
 
 	it(
-		"an ask older than the worktree's last cycle record is answered; a corrupt marker is a diagnostic",
+		"an ask older than its session's last stage is answered; a corrupt marker is a diagnostic",
 		() => {
 			const { main, b } = fleet();
 			const common = commonDirOf(main);
 			cycleAt(common, b, "feat/b", new Date().toISOString());
-			ask(common, "toolu_1", { at: Date.now() - 600_000, worktree: b });
+			ask(common, "toolu_1", {
+				at: Date.now() - 600_000,
+				session_id: "s",
+				worktree: b,
+			});
 			put(common, "odin/asks/toolu_bad.json", "{not json");
 			const { envelope } = all(main);
 			expect(rowAt(envelope.data, b).waiting_on.who).not.toBe("human");

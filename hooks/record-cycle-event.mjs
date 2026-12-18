@@ -14,6 +14,9 @@
 //     `kind` of the file, `source`, `test`, `artifact` (in `.odin/`) or `other`
 //     (source-vocab.mjs owns each word). The path itself is never kept, and an edit of
 //     a file outside the worktree records nothing.
+// A line or a stored question of an event from inside a subagent also carries its
+// `agent_id`: only the asker's own work, the main conversation's or that subagent's,
+// shows that its question has ended (skills/_shared/asks.mjs).
 // A decision line also carries `wait_ms`, how long the developer took to answer: the
 // time from the question's PreToolUse (which stores when it was asked, by which
 // session, in which worktree and on which branch, by tool_use_id, under
@@ -37,14 +40,13 @@ import {
 	appendFileSync,
 	existsSync,
 	mkdirSync,
-	readdirSync,
 	readFileSync,
 	renameSync,
 	rmSync,
-	statSync,
 	writeFileSync,
 } from "node:fs";
 import { dirname, join, posix, resolve } from "node:path";
+import { endedMarkers } from "../skills/_shared/asks.mjs";
 import {
 	cycleLogPath,
 	cycleShardPath,
@@ -68,7 +70,12 @@ const textOrNull = (value) => (typeof value === "string" ? value : null);
 const nameOrNull = (value) =>
 	typeof value === "string" && value !== "" ? value : null;
 
-const ASK_STALE_MS = 24 * 60 * 60 * 1000;
+/** `{ agent_id }` for an event from inside a subagent, else `{}`. */
+const agentField = (event) => {
+	const agentId = nameOrNull(event.agent_id);
+	return agentId === null ? {} : { agent_id: agentId };
+};
+
 const askFile = (asks, toolUseId) =>
 	join(asks, `${toolUseId.replace(/[^\w.-]/g, "_")}.json`);
 
@@ -131,9 +138,9 @@ function takeAskTime(asks, toolUseId) {
 const errorText = (err) => err?.code ?? err?.message ?? err;
 
 /** Stores when the question `toolUseId` was asked, by which session, in which
-    worktree and on which branch (W3c P1), then drops ask files older than a day
-    (questions that never got a PostToolUse). Null, or why it could not. The marker
-    is stored first: the cleanup can never cost the current question its time. */
+    worktree and on which branch (W3c P1), then drops the ask files of questions that
+    are over. Null, or why it could not. The marker is stored first: the cleanup can
+    never cost the current question its time. */
 function storeAskTime(place, event) {
 	const { asks } = place;
 	const toolUseId = event.tool_use_id;
@@ -143,6 +150,7 @@ function storeAskTime(place, event) {
 	const marker = {
 		at: Date.now(),
 		session_id: textOrNull(event.session_id),
+		...agentField(event),
 		worktree: place.worktree,
 		branch: place.branch,
 	};
@@ -152,33 +160,20 @@ function storeAskTime(place, event) {
 	} catch (err) {
 		return `cannot store the ask time in ${asks} (${errorText(err)})`;
 	}
-	return dropStaleAsks(asks, current);
+	return dropEndedAsks(place);
 }
 
-/** Removes ask files older than a day, except `keep`. The folder is shared by every
-    worktree, so a file another worktree took meanwhile (ENOENT) is skipped; any other
-    failure is reported after the current time is already stored. */
-function dropStaleAsks(asks, keep) {
-	const now = Date.now();
+/** Removes the ask files of questions that ended by the shared rule, or whose worktree
+    is gone (asks.mjs endedMarkers), never by age: a question left for days may still be
+    open. One that cannot be read stays, and its readers say so. A failed removal is
+    reported after the current time is already stored. */
+function dropEndedAsks({ asks, common }) {
 	try {
-		for (const name of readdirSync(asks)) {
-			const old = join(asks, name);
-			if (old !== keep && isStale(old, now)) rmSync(old, { force: true });
-		}
+		for (const file of endedMarkers(common)) rmSync(file, { force: true });
 	} catch (err) {
-		return `ask time stored, but stale asks could not be cleared in ${asks} (${errorText(err)})`;
+		return `ask time stored, but ended asks could not be cleared in ${asks} (${errorText(err)})`;
 	}
 	return null;
-}
-
-/** Whether the file at `path` is older than a day; a vanished file is not. */
-function isStale(path, now) {
-	try {
-		return now - statSync(path).mtimeMs > ASK_STALE_MS;
-	} catch (err) {
-		if (err?.code === "ENOENT") return false;
-		throw err;
-	}
 }
 
 const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
@@ -339,6 +334,7 @@ function appendLine(place, event, fields) {
 		time: new Date().toISOString(),
 		branch: place.branch,
 		session: textOrNull(event.session_id),
+		...agentField(event),
 		...fields,
 		...wait,
 	};
