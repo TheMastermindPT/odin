@@ -97,7 +97,7 @@ import {
 	noteWrite,
 	repositoryTop,
 } from "./_git-folder.mjs";
-import { withLiteralVariables } from "./_literal-variables.mjs";
+import { literalCommand, literalReadings } from "./_literal-variables.mjs";
 import { odinPresence } from "./_odin-presence.mjs";
 import { spelledPath, spelledVariableWord } from "./_path-spelling.mjs";
 import { netFileTargetsIn } from "./_ps-paths.mjs";
@@ -126,12 +126,15 @@ function tokenize(src, mode) {
 		mode,
 		segments: [],
 		heredocs: [],
+		// Quoted heredoc bodies `{ start, end }` in `src`: data, never expanded.
+		quotedBodies: [],
 		depth: 0,
 		// Open double quotes around the current word (expansions there do not split).
 		quoted: 0,
 		arithmeticFailed: new Set(),
 	};
 	parseList(p, null);
+	p.segments.quotedBodies = p.quotedBodies;
 	return p.segments;
 }
 
@@ -290,6 +293,8 @@ function newSegmentBuilder(p, options = {}) {
 					ending,
 					joiner,
 					depth: p.depth,
+					// Where the segment ends in `src` (its separator).
+					end: p.i,
 				});
 			words = [];
 			outputs = [];
@@ -1006,6 +1011,7 @@ function scanExpandingBody(p, body) {
 		src: body,
 		i: 0,
 		heredocs: [],
+		quotedBodies: [],
 		arithmeticFailed: new Set(),
 	};
 	const sink = newSegmentBuilder(q);
@@ -1077,7 +1083,8 @@ function consumeHeredocs(p) {
 				break;
 			}
 		}
-		if (!quoted) scanExpandingBody(p, p.src.slice(start, bodyEnd));
+		if (quoted) p.quotedBodies.push({ start, end: bodyEnd });
+		else scanExpandingBody(p, p.src.slice(start, bodyEnd));
 	}
 	p.heredocs = [];
 }
@@ -3570,15 +3577,48 @@ function shellCommandReason(command, mode, cwd) {
 		return broken("tool_input.command is missing");
 	if (command.length > MAX_COMMAND_LENGTH)
 		return broken(`command longer than ${MAX_COMMAND_LENGTH} characters`);
-	decision = newDecision();
 	if (SKILL_CONTEXT_CALL.test(command)) return null;
+	const resolved = resolvedCommand(command, mode);
+	const reason = judgedReason(command, resolved, mode, cwd);
+	if (reason !== COMPUTED_TARGET) return reason;
+	// The only doubt is a computed write target. A variable set in an `&&`
+	// chain, or by a loop over literal words, may hold one of a few values:
+	// judge every reading, and ask if any one asks.
+	const readings = readingsOf(command, mode);
+	if (readings === null || readings.every((r) => r === resolved)) return reason;
+	for (const reading of readings) {
+		const why = judgedReason(command, reading, mode, cwd);
+		if (why !== null) return why;
+	}
+	return null;
+}
+
+const COMPUTED_TARGET = broken("a write target is computed");
+
+/** The reason for `command` analysed as `resolved` (its literal variables read,
+    _literal-variables.mjs); the marker check reads the command as written. */
+function judgedReason(command, resolved, mode, cwd) {
+	decision = newDecision();
 	if (typeof cwd === "string") decision.place = { dir: cwd };
 	return (
-		analyzeCommand(resolvedCommand(command, mode), mode) ??
+		analyzeCommand(resolved, mode) ??
 		markerReason(command, mode) ??
 		configCallReason() ??
 		gitWriteReason(gitWriteVerdict(decision.gitWrites, cwd))
 	);
+}
+
+/** literalReadings of a Bash command, or null (none, or too many). */
+function readingsOf(command, mode) {
+	if (mode !== "bash") return null;
+	try {
+		return literalReadings(command, (text) => tokenize(text, mode), {
+			env: process.env,
+		});
+	} catch (err) {
+		if (err instanceof Unparseable) return null;
+		throw err;
+	}
 }
 
 // The metadata call in the skills' SKILL.md, exactly as written there: Claude Code
@@ -3593,7 +3633,9 @@ const SKILL_CONTEXT_CALL =
 function resolvedCommand(command, mode) {
 	if (mode !== "bash") return command;
 	try {
-		return withLiteralVariables(command, tokenize(command, mode));
+		return literalCommand(command, (text) => tokenize(text, mode), {
+			env: process.env,
+		});
 	} catch (err) {
 		if (err instanceof Unparseable) return command;
 		throw err;
