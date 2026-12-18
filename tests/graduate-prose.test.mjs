@@ -151,7 +151,7 @@ describe("README.md and CHANGELOG.md", () => {
 		const commands = standaloneCommands().length;
 		expect(readme).toContain(`**${skills} composable slash workflows,`);
 		expect(readme).toContain(`${commands} standalone \`odin\` CLI commands`);
-		expect([skills, commands]).toEqual([21, 28]);
+		expect([skills, commands]).toEqual([21, 29]);
 	});
 
 	it("the README names /odin:graduate in the Support row and `odin lessons` among the gates", () => {
