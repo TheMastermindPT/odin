@@ -7,14 +7,26 @@
 // search) elsewhere. A table that cannot be read throws: a caller never falls back to a
 // kill of the direct child alone without saying so. Limit: a process that daemonises
 // (double-forks to init) before the walk is no longer a descendant and is not found.
+// Each process is known by its pid and start time, so a pid the system reused in the
+// meantime is never signalled as the old process.
 
 import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 
 const PS = "/bin/ps";
 const GRACE_MS = 500;
+// How long processes get to go once SIGKILL is sent, before one still seen is reported.
+const KILL_SETTLE_MS = 1000;
+const POLL_MS = 100;
 
-/** `pid → ppid` from /proc, skipping a process that ends while it is read. */
+/** A process table entry: its parent, its start time and whether it is a zombie. */
+const entry = (ppid, start, state) => ({
+	ppid,
+	start,
+	zombie: state.startsWith("Z"),
+});
+
+/** `pid → entry` from /proc, skipping a process that ends while it is read. */
 const procTable = () => {
 	const table = new Map();
 	for (const name of readdirSync("/proc")) {
@@ -25,16 +37,17 @@ const procTable = () => {
 		} catch {
 			continue;
 		}
-		// After the command name (which may hold spaces and parentheses): state, ppid.
+		// After the command name (which may hold spaces and parentheses) come field 3
+		// (state), 4 (ppid) ... 22 (start time).
 		const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-		table.set(Number(name), Number(fields[1]));
+		table.set(Number(name), entry(Number(fields[1]), fields[19], fields[0]));
 	}
 	return table;
 };
 
-/** `pid → ppid` from /bin/ps; throws when it cannot run or fails. */
+/** `pid → entry` from /bin/ps; throws when it cannot run or fails. */
 const psTable = () => {
-	const res = spawnSync(PS, ["-A", "-o", "pid=,ppid="], {
+	const res = spawnSync(PS, ["-A", "-o", "pid=,ppid=,stat=,lstart="], {
 		encoding: "utf-8",
 		timeout: 10_000,
 	});
@@ -44,26 +57,28 @@ const psTable = () => {
 		);
 	const table = new Map();
 	for (const line of res.stdout.split("\n")) {
-		const [pid, ppid] = line.trim().split(/\s+/).map(Number);
-		if (Number.isInteger(pid) && Number.isInteger(ppid)) table.set(pid, ppid);
+		const [pid, ppid, state = "", ...start] = line.trim().split(/\s+/);
+		if (/^\d+$/.test(pid) && /^\d+$/.test(ppid))
+			table.set(Number(pid), entry(Number(ppid), start.join(" "), state));
 	}
 	return table;
 };
 
-/** Every process as `pid → ppid`; throws when the table cannot be read. */
+/** Every process as `pid → { ppid, start, zombie }`; throws when the table cannot be
+    read. */
 export const processTable = () =>
 	process.platform === "linux" ? procTable() : psTable();
 
-/** `parent → [children]` of `table` (`pid → ppid`). */
+/** `parent → [children]` of `table`. */
 const childrenOf = (table) => {
 	const children = new Map();
-	for (const [child, parent] of table) {
-		children.set(parent, [...(children.get(parent) ?? []), child]);
+	for (const [child, { ppid }] of table) {
+		children.set(ppid, [...(children.get(ppid) ?? []), child]);
 	}
 	return children;
 };
 
-/** The descendants of `pid` in `table` (`pid → ppid`), nearest first. */
+/** The descendants of `pid` in `table`, nearest first. */
 export const descendantsOf = (pid, table) => {
 	const children = childrenOf(table);
 	const found = new Set();
@@ -79,7 +94,7 @@ export const descendantsOf = (pid, table) => {
 };
 
 /** Sends `signal` to each of `pids`; one already gone is skipped. */
-export const signalAll = (pids, signal) => {
+const signalAll = (pids, signal) => {
 	for (const pid of pids) {
 		try {
 			process.kill(pid, signal);
@@ -92,48 +107,73 @@ export const signalAll = (pids, signal) => {
 const sleepSync = (ms) =>
 	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
-/** `pid` and its descendants, as a Set; throws when the table cannot be read. */
-const treeOf = (pid, table) => new Set([pid, ...descendantsOf(pid, table())]);
+/** `pid` and its descendants in `table` that are in it, as `pid → start`. */
+const treeIn = (pid, table) =>
+	new Map(
+		[pid, ...descendantsOf(pid, table)]
+			.filter((member) => table.has(member))
+			.map((member) => [member, table.get(member).start]),
+	);
 
-/** Sends `signal` to `pid` and its descendants; returns them (empty when the table
-    cannot be read, `pid` alone then signalled). */
-export const forwardSignal = (pid, signal, { table = processTable } = {}) => {
-	let tree;
-	try {
-		tree = treeOf(pid, table);
-	} catch {
-		tree = new Set([pid]);
+/** The pids of `known` (`pid → start`) that `table` still holds as the same process
+    (same start time). */
+const stillThere = (known, table) =>
+	[...known].filter(([pid, start]) => table.get(pid)?.start === start);
+
+/** Members of `known` still the same process in a fresh walk, and their descendants
+    in it: the ones a SIGKILL may go to. */
+const killable = (known, table) => {
+	const kill = new Map();
+	for (const [pid] of stillThere(known, table)) {
+		for (const [member, start] of treeIn(pid, table)) kill.set(member, start);
 	}
-	signalAll(tree, signal);
-	return tree;
+	return kill;
 };
 
-/** Stops `pid` and its descendants: SIGTERM, a short grace, a second walk for any
-    started meanwhile, then SIGKILL. `{ pid, status, error }`: status 0 when it worked,
-    null with the reason when the table could not be read (`pid` itself is then still
-    killed). */
+/** The pids of `killed` still running (not zombies) after SIGKILL, polled for a short
+    while. */
+const survivors = (killed, table, sleep) => {
+	let left = [];
+	for (let waited = 0; waited <= KILL_SETTLE_MS; waited += POLL_MS) {
+		const now = table();
+		left = stillThere(killed, now)
+			.map(([pid]) => pid)
+			.filter((pid) => !now.get(pid).zombie);
+		if (left.length === 0) return left;
+		sleep(POLL_MS);
+	}
+	return left;
+};
+
+const failed = (pid, error) => ({ pid, status: null, error });
+
+/** Stops `pid` and its descendants: SIGTERM, a short grace, a fresh walk, then SIGKILL
+    to each process of the first walk still the same process (pid and start time) and
+    its descendants now. `{ pid, status, error }`: status 0 when every one is gone; null
+    with the reason when the table could not be read (`pid` itself is then still
+    killed) or a process was still running after SIGKILL. `send` stands in for the
+    signals in tests. */
 export const stopTree = (
 	pid,
-	{ table = processTable, graceMs = GRACE_MS, sleep = sleepSync } = {},
+	{
+		table = processTable,
+		graceMs = GRACE_MS,
+		sleep = sleepSync,
+		send = signalAll,
+	} = {},
 ) => {
-	let tree;
 	try {
-		tree = treeOf(pid, table);
+		const tree = treeIn(pid, table());
+		send(tree.keys(), "SIGTERM");
+		sleep(graceMs);
+		const kill = killable(tree, table());
+		send(kill.keys(), "SIGKILL");
+		const left = survivors(kill, table, sleep);
+		return left.length === 0
+			? { pid, status: 0, error: null }
+			: failed(pid, `still running after SIGKILL: ${left.join(", ")}`);
 	} catch (error) {
-		signalAll([pid], "SIGKILL");
-		return { pid, status: null, error: error.message };
+		send([pid], "SIGKILL");
+		return failed(pid, error.message);
 	}
-	signalAll(tree, "SIGTERM");
-	sleep(graceMs);
-	let error = null;
-	try {
-		const now = table();
-		for (const member of [...tree]) {
-			for (const child of descendantsOf(member, now)) tree.add(child);
-		}
-	} catch (walkError) {
-		error = walkError.message;
-	}
-	signalAll(tree, "SIGKILL");
-	return { pid, status: error ? null : 0, error };
 };

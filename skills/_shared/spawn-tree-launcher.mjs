@@ -9,7 +9,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { writeSync } from "node:fs";
 import { constants } from "node:os";
-import { forwardSignal, signalAll, stopTree } from "./process-tree.mjs";
+import { stopTree } from "./process-tree.mjs";
 
 const windows = process.platform === "win32";
 const [ms, limit, out, err, ...rest] = process.argv.slice(2);
@@ -17,7 +17,14 @@ const [taskkill, verbatim, file, ...args] = windows
 	? rest
 	: [null, "0", ...rest];
 
-const report = (fields) => writeSync(3, `${JSON.stringify(fields)}\n`);
+/** Writes one report line on fd 3; a caller already gone (EPIPE) gets none. */
+const report = (fields) => {
+	try {
+		writeSync(3, `${JSON.stringify(fields)}\n`);
+	} catch {
+		/* nobody left to read it */
+	}
+};
 const wait = Math.min(Number(ms), 2_147_483_647);
 const stdio = [
 	"inherit",
@@ -49,8 +56,18 @@ const taskkillTree = () => {
     elsewhere. */
 const killTree = () => {
 	if (pid === null) return { pid, status: null, error: "ENOPID" };
+	if (toolEnded) return { pid, status: null, error: ORPHANS };
 	return windows ? taskkillTree() : stopTree(pid);
 };
+
+// The tool has ended but its output is still open: processes it left behind hold it,
+// and with the tool gone no walk can find them.
+const ORPHANS =
+	"the tool had ended; processes it left holding its output are out of reach";
+let toolEnded = false;
+child.on("exit", () => {
+	toolEnded = true;
+});
 
 /** Ends this launcher by `signal`; a signal Node ignores (SIGPIPE) falls back to the
     shell's 128 + n. */
@@ -73,20 +90,20 @@ const timer = setTimeout(() => {
 	if (finish({ timedOut: true, ...killTree() })) process.exit(1);
 }, wait);
 
-// A signal sent to this launcher alone (a group signal reaches the tool anyway) goes on
-// to the tool's tree; the tool gets a short grace, then the tree is stopped, and the
-// launcher ends by the same signal.
+// A signal to the launcher is not passed on: a group signal (a Ctrl-C) reaches the tool
+// directly, and a second SIGINT makes vitest, jest or npm quit without cleanup. The
+// tool gets a grace to end on its own; still running then (the launcher was signalled
+// alone), its tree is stopped. Either way the launcher ends by the same signal.
+const STOP_GRACE_MS = 2000;
 let stopping = null;
-let signalled = new Set();
 const stop = (signal) => {
 	if (stopping || pid === null) return;
 	stopping = signal;
 	clearTimeout(timer);
-	signalled = forwardSignal(pid, signal);
 	setTimeout(() => {
 		killTree();
 		raise(signal);
-	}, 2000);
+	}, STOP_GRACE_MS);
 };
 if (!windows) {
 	for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"])
@@ -94,10 +111,7 @@ if (!windows) {
 }
 
 const exitLike = (code, signal) => {
-	if (stopping) {
-		signalAll(signalled, "SIGKILL");
-		return raise(stopping);
-	}
+	if (stopping) return raise(stopping);
 	if (signal) return raise(signal);
 	process.exit(code ?? 1);
 };

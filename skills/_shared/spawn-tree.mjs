@@ -12,9 +12,11 @@
 //     directly, even with the launcher gone. On a timeout or output over `maxBuffer` the
 //     launcher walks the process table (process-tree.mjs) for the tool's descendants and
 //     sends them SIGTERM, then SIGKILL after a short grace; a table it cannot read is a
-//     failed kill, never a quiet kill of the tool alone. A SIGINT, SIGTERM or SIGHUP to
-//     the launcher alone goes on to the tool's tree, and the launcher ends by the same
-//     signal. Limit: a process that daemonises (double-forks to init) before the walk is
+//     failed kill, never a quiet kill of the tool alone, and so is a process still seen
+//     after SIGKILL. A SIGINT, SIGTERM or SIGHUP to the launcher is not passed on (a
+//     group Ctrl-C already reached the tool, and a second one means "quit now" to
+//     vitest, jest or npm): the tool gets 2 s to end, then its tree is stopped, and the
+//     launcher ends by the same signal. Limit: a process that daemonises (double-forks to init) before the walk is
 //     out of reach.
 //   - Windows: Node puts a child in a job that dies with its parent, but the tool under a
 //     shim's cmd.exe breaks away, and once the tool is gone `taskkill /T` can no longer

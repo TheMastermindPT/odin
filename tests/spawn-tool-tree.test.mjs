@@ -4,7 +4,15 @@
 // signals unchanged.
 
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	closeSync,
+	existsSync,
+	mkdtempSync,
+	openSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -92,10 +100,19 @@ describe("spawn-tool: a timed call relays its tool unchanged", () => {
 });
 
 /** A caller in a process group of its own (as a terminal starts a command) whose
-    spawnToolSync runs `sh` that writes `marker` after 3 s; resolves once it runs. */
-const startCaller = async (timeout) => {
+    spawnToolSync runs `sh` that writes `marker` after `delay` seconds (or `tool`'s
+    `[bin, args]` instead); resolves once it runs. `stderr` is the caller's (and so the
+    launcher's) stderr. */
+const startCaller = async (
+	timeout,
+	{ delay = 3, tool, stderr = "ignore" } = {},
+) => {
 	const dir = tempDir("odin-spawn-ctrlc-");
 	const marker = join(dir, "late.txt");
+	const [bin, args] = tool ?? [
+		"sh",
+		["-c", `sleep ${delay}; echo late > ${marker}`],
+	];
 	const started = join(dir, "started");
 	const parent = join(dir, "parent.mjs");
 	writeFileSync(
@@ -105,10 +122,13 @@ const startCaller = async (timeout) => {
 			`import { spawnToolSync } from ${JSON.stringify(SPAWN_TOOL)};`,
 			`const options = { stdio: "inherit"${timeout ? `, timeout: ${timeout}` : ""} };`,
 			`writeFileSync(${JSON.stringify(started)}, "");`,
-			`spawnToolSync("sh", ["-c", ${JSON.stringify(`sleep 3; echo late > ${marker}`)}], options);`,
+			`spawnToolSync(${JSON.stringify(bin)}, ${JSON.stringify(args)}, options);`,
 		].join("\n"),
 	);
-	const caller = spawn(NODE, [parent], { detached: true, stdio: "ignore" });
+	const caller = spawn(NODE, [parent], {
+		detached: true,
+		stdio: ["ignore", "ignore", stderr],
+	});
 	await until(started, scaled(10_000));
 	await pause(1_000);
 	return { caller, marker };
@@ -116,12 +136,12 @@ const startCaller = async (timeout) => {
 
 describe.skipIf(windows)("spawn-tool on POSIX: signals", () => {
 	it(
-		"SIGTERM to the launcher alone goes on to the tool's tree",
+		"SIGTERM to the launcher alone stops the tool's tree after the grace",
 		async () => {
-			const { caller, marker } = await startCaller(20_000);
+			const { caller, marker } = await startCaller(20_000, { delay: 6 });
 			const [launcher] = descendantsOf(caller.pid, processTable());
 			process.kill(launcher, "SIGTERM");
-			await pause(4_000);
+			await pause(7_000);
 			expect(existsSync(marker), "the tool wrote after SIGTERM").toBe(false);
 			try {
 				process.kill(-caller.pid, "SIGKILL");
@@ -150,6 +170,64 @@ describe.skipIf(windows)("spawn-tool on POSIX: signals", () => {
 		TEST_TIMEOUT,
 	);
 
+	it(
+		"a timeout after the tool ended, its leftover holding the output, is never a clean stop",
+		() => {
+			const res = spawnToolSync("sh", ["-c", "(sleep 3) & exit 0"], {
+				encoding: "utf-8",
+				timeout: 1_000,
+			});
+			expect(res.error?.code).toBe("ETIMEDOUT");
+			expect(res.killTree).toMatchObject({ ok: false });
+			expect(res.killTree.detail).toMatch(/out of reach/);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"a Ctrl-C to the caller's group reaches the tool once, never twice",
+		async () => {
+			const dir = tempDir("odin-spawn-count-");
+			const log = join(dir, "sigints");
+			const counter = join(dir, "count.cjs");
+			writeFileSync(
+				counter,
+				[
+					'const { writeFileSync } = require("node:fs");',
+					"let n = 0;",
+					'process.on("SIGINT", () => {',
+					`\twriteFileSync(${JSON.stringify(log)}, String(++n));`,
+					"\tsetTimeout(() => process.exit(0), 1500);",
+					"});",
+					"setInterval(() => {}, 1000);",
+				].join("\n"),
+			);
+			const { caller } = await startCaller(20_000, {
+				tool: [NODE, [counter]],
+			});
+			process.kill(-caller.pid, "SIGINT");
+			await pause(4_000);
+			expect(readFileSync(log, "utf-8")).toBe("1");
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"a launcher whose caller is gone reports nothing and prints no stack",
+		async () => {
+			const dir = tempDir("odin-spawn-epipe-");
+			const errors = join(dir, "stderr.txt");
+			const fd = openSync(errors, "w");
+			const { caller } = await startCaller(1_500, { delay: 5, stderr: fd });
+			closeSync(fd);
+			process.kill(caller.pid, "SIGKILL");
+			// The launcher times the tool out and reports to a caller that is gone.
+			await pause(3_000);
+			expect(readFileSync(errors, "utf-8")).toBe("");
+		},
+		TEST_TIMEOUT,
+	);
+
 	// A signal to the whole group, as a terminal's Ctrl-C or a supervisor's kill of the
 	// command sends it; SIGKILL leaves the launcher no say, so the tool must share the
 	// caller's group to die with it.
@@ -170,8 +248,28 @@ describe.skipIf(windows)("spawn-tool on POSIX: signals", () => {
 });
 
 describe("process-tree: the walk behind a POSIX tree kill", () => {
+	/** A process table from `[pid, ppid, start, state]` rows. */
+	const tableOf = (rows) =>
+		new Map(
+			rows.map(([pid, ppid, start = "1", state = "S"]) => [
+				pid,
+				{ ppid, start, zombie: state === "Z" },
+			]),
+		);
+
+	/** stopTree on a run of tables (the last one repeats) with the signals it sent. */
+	const stopOn = (tables) => {
+		const sent = [];
+		const res = stopTree(10, {
+			table: () => (tables.length > 1 ? tables.shift() : tables[0]),
+			sleep: () => {},
+			send: (pids, signal) => sent.push([signal, [...pids].sort()]),
+		});
+		return { res, sent };
+	};
+
 	it("finds every descendant, not the process itself or its parent", () => {
-		const table = new Map([
+		const table = tableOf([
 			[1, 0],
 			[10, 1],
 			[11, 10],
@@ -181,6 +279,44 @@ describe("process-tree: the walk behind a POSIX tree kill", () => {
 		]);
 		expect(descendantsOf(10, table).sort()).toEqual([11, 12, 13]);
 		expect(descendantsOf(13, table)).toEqual([]);
+	});
+
+	it("SIGKILL goes to the same processes only, never to a reused pid", () => {
+		const first = tableOf([
+			[10, 1, "100"],
+			[11, 10, "101"],
+			[12, 11, "102"],
+		]);
+		// 10 is gone; 11 was orphaned to init but is the same process; 12 is a new
+		// process under a reused pid; 13 is new under 11.
+		const fresh = tableOf([
+			[11, 1, "101"],
+			[12, 1, "999"],
+			[13, 11, "103"],
+		]);
+		const { res, sent } = stopOn([first, fresh, tableOf([])]);
+		expect(sent).toEqual([
+			["SIGTERM", [10, 11, 12]],
+			["SIGKILL", [11, 13]],
+		]);
+		expect(res).toEqual({ pid: 10, status: 0, error: null });
+	});
+
+	it("a process still running after SIGKILL is a failed stop; a zombie is not", () => {
+		const first = tableOf([
+			[10, 1, "100"],
+			[11, 10, "101"],
+		]);
+		expect(stopOn([first, first, tableOf([[10, 1, "100", "Z"]])]).res).toEqual({
+			pid: 10,
+			status: 0,
+			error: null,
+		});
+		expect(stopOn([first, first, first]).res).toEqual({
+			pid: 10,
+			status: null,
+			error: "still running after SIGKILL: 10, 11",
+		});
 	});
 
 	it("a process table it cannot read is a failed stop, never a quiet one", () => {
