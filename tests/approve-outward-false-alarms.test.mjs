@@ -197,4 +197,26 @@ describe("approve-outward-actions false alarms", () => {
 		},
 		TEST_TIMEOUT,
 	);
+
+	it(
+		"reads a quoted glob character as itself, so a sed script is no git folder",
+		() => {
+			expectSilent([
+				"sed -i '1s/.*/x/' f.txt",
+				"grep x f.txt | sed -E 's/.*\\] - //' | sort",
+				'T=$(date); sed -i "13s/.*/at: $T/" f.txt',
+				"rm '.gi?/x'",
+			]);
+			expectAsks(
+				[
+					"rm .gi?/x",
+					'rm ".g"*/hooks/x',
+					"sed -i 's/x/y/' .git/config",
+					"sed -i '1s/.*/x/' .g*/config",
+				],
+				GIT_WRITE,
+			);
+		},
+		TEST_TIMEOUT,
+	);
 });

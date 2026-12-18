@@ -3375,15 +3375,26 @@ function noteableTarget({ word, value, keepsOdin, firm, computed, reach }) {
 		(computed ?? isComputed(word)) && value === word.value
 			? spelledVariableWord(word)
 			: null;
+	const shown =
+		tail === undefined ? (spelled ?? value) : `${GIT_FOLDER_SHOWN}${tail}`;
 	return {
-		value:
-			tail === undefined ? (spelled ?? value) : `${GIT_FOLDER_SHOWN}${tail}`,
+		value: shown,
 		computed: spelled === null ? (computed ?? isComputed(word)) : false,
 		keepsOdin,
 		firm,
 		reach,
 		gitFolderTail: tail,
+		literalGlobs: shown === word.value && globsAllQuoted(word),
 	};
+}
+
+const GLOB_CHARACTER = /[*?[{]/g;
+
+/** Does the word hold glob characters, every one of them quoted (a sed script)?
+    A quoted glob character matches only itself. */
+function globsAllQuoted({ value, raw }) {
+	const at = [...value.matchAll(GLOB_CHARACTER)].map((m) => m.index);
+	return at.length > 0 && at.every((i) => raw?.[i] === "\0");
 }
 
 // `git rev-parse` options that print a git folder (round 3 T2).
