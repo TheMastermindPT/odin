@@ -77,3 +77,17 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+The page `odin board` makes embeds these files of src/board-assets/:
+
+odin.webp: Odin after Arthur Rackham, "Mime and the Wanderer", 1911, the plate at
+page 24 of "Siegfried & The Twilight of the Gods"
+(https://commons.wikimedia.org/wiki/File:Siegfried_and_the_Twilight_of_the_Gods_p_024.jpg).
+Public domain. Cut out, recoloured and made smaller.
+
+shippori-mincho-400.woff2: Shippori Mincho
+Copyright 2021 The Shippori Mincho Project Authors (https://github.com/fontdasu/ShipporiMincho)
+zen-kaku-gothic-new-400.woff2 and zen-kaku-gothic-new-500.woff2: Zen Kaku Gothic New
+Copyright 2022 The Zen Kaku Gothic Project Authors (https://github.com/googlefonts/zen-kakugothic)
+Both fonts are reduced to the Latin letters and licensed under the SIL Open Font
+License, Version 1.1: its text is in src/board-assets/OFL.txt.
