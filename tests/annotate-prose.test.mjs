@@ -3,8 +3,9 @@
 // (the one Living Guidance engine that replaces annotate-inline, annotate-guidance and
 // migrate-to-guidance); the Living Guidance paragraph of skills/_shared/candidate-workflow.md,
 // a blank-line-separated block right after the S4c `odin map sync` / `publish` /
-// `import-map` paragraph and right before `## Intent And Brief`; and the README's
-// `| **Support** |` row. The three retired skill names are gone from skills/ and README.md.
+// `import-map` paragraph and right before `## Intent And Brief`; and
+// docs/reference.md's `| **Support** |` row. The three retired skill names are gone from
+// skills/, README.md and docs/reference.md.
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -43,7 +44,7 @@ const s5Paragraph = () => {
 };
 
 const supportRows = () =>
-	read("README.md")
+	read("docs/reference.md")
 		.split("\n")
 		.filter((line) => line.startsWith("| **Support** |"));
 
@@ -67,7 +68,7 @@ describe("W3c Slice 5c prose, verbatim at its anchors", () => {
 		expect(read(WORKFLOW).split(paragraph)).toHaveLength(2);
 	});
 
-	it("README.md: the Support row is the prose owner's row, exactly once", () => {
+	it("docs/reference.md: the Support row is the prose owner's row, exactly once", () => {
 		const rows = supportRows();
 		expect(rows).toHaveLength(1);
 		expect(sha(rows[0])).toBe(SUPPORT_ROW_SHA256);
@@ -112,10 +113,14 @@ describe("W3c Slice 5c prose, verbatim at its anchors", () => {
 			expect(piece).not.toContain("—");
 	});
 
-	it("the retired skills are gone: no folder, and no mention in skills/ or README.md", () => {
+	it("the retired skills are gone: no folder, and no mention in skills/, README.md or docs/reference.md", () => {
 		for (const name of RETIRED)
 			expect(existsSync(join(ROOT, "skills", name)), name).toBe(false);
-		const mentions = [...filesUnder("skills"), "README.md"].flatMap((rel) =>
+		const mentions = [
+			...filesUnder("skills"),
+			"README.md",
+			"docs/reference.md",
+		].flatMap((rel) =>
 			RETIRED.filter((name) => read(rel).includes(name)).map(
 				(name) => `${rel}: ${name}`,
 			),

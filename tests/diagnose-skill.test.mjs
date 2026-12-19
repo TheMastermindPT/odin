@@ -207,8 +207,8 @@ describe("diagnosis artifact", () => {
 });
 
 describe("diagnose is listed and validated", () => {
-	it("appears in the README workflow table", () => {
-		const rows = readFileSync(join(repo, "README.md"), "utf8")
+	it("appears in the workflow table of docs/reference.md", () => {
+		const rows = readFileSync(join(repo, "docs/reference.md"), "utf8")
 			.split(/\r?\n/)
 			.filter(
 				(line) => line.startsWith("|") && line.includes("`/odin:diagnose`"),

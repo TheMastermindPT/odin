@@ -1,12 +1,14 @@
-// readme-links.test.mjs: the root README points only at things that exist.
+// readme-links.test.mjs: the root README and docs/reference.md (its long half) point only
+// at things that exist.
 //
-// Every relative Markdown link resolves to a tracked file, every repository path the
-// README names in code (`docs/...`, `hooks/...`, `bin/...` and the other top folders
-// except src/, which the README uses for example paths in a user's project)
-// is tracked, every `odin <command>` it names is a command `odin --help` lists, every
-// flag or subcommand it gives a command is in that command's usage line, and every
-// `/odin:<name>` is a tracked skill.
-// The README also carries no em dash, and keeps the documented subagent-model override.
+// Every relative Markdown link and every picture resolves, from the file's own folder, to
+// a tracked file, every repository path they name in code (`docs/...`, `hooks/...`,
+// `bin/...` and the other top folders except src/ and docs/maps/, which name places in a
+// user's project) is tracked, every `odin <command>` they name is a command `odin --help`
+// lists, every flag or subcommand they give a command is in that command's usage line, and
+// every `/odin:<name>` is a tracked skill.
+// Neither carries an em dash, and the reference keeps the documented subagent-model
+// override.
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -15,7 +17,15 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const README = readFileSync(join(ROOT, "README.md"), "utf-8");
+const read = (rel) => readFileSync(join(ROOT, rel), "utf-8");
+const REFERENCE = read("docs/reference.md");
+/** The two files, each with the folder its relative links start from. */
+const DOCS = [
+	{ name: "README.md", folder: ".", text: read("README.md") },
+	{ name: "docs/reference.md", folder: "docs", text: REFERENCE },
+];
+/** Both files as one text, for what only has to be named somewhere in them. */
+const BOTH = DOCS.map(({ text }) => text).join("\n");
 const TRACKED = new Set(
 	execFileSync("git", ["ls-files"], { cwd: ROOT, encoding: "utf-8" })
 		.split("\n")
@@ -28,12 +38,16 @@ const codeOf = (markdown) =>
 		(m) => m[1] ?? m[2],
 	);
 
-/** The relative link targets in `markdown`, without `#anchor`, as repo paths. */
-const relativeLinks = (markdown) =>
-	[...markdown.matchAll(/\]\(([^)\s]+)\)/g)]
-		.map((m) => m[1])
+/** The relative link and picture targets in `markdown`, without `#anchor`, as repo paths;
+    the file they are in lies in `folder`. */
+const relativeLinks = (markdown, folder = ".") =>
+	[...markdown.matchAll(/\]\(([^)\s]+)\)|<img [^>]*\bsrc="([^"]+)"/g)]
+		.map((m) => m[1] ?? m[2])
 		.filter((target) => !/^([a-z]+:|#)/i.test(target))
-		.map((target) => posix.normalize(target.replace(/#.*$/, "")));
+		.map((target) => posix.join(folder, target.replace(/#.*$/, "")));
+
+/** Where `/odin:wayfinder` writes a map in the user's project: no path of this one. */
+const USER_MAPS = "docs/maps";
 
 /** Repository paths named in code: under a top folder of this repository. */
 const repoPaths = (markdown) => [
@@ -43,7 +57,9 @@ const repoPaths = (markdown) => [
 				...code.matchAll(
 					/(?:^|[\s(`])((?:docs|hooks|bin|skills|agents|scripts|evals)\/[\w./-]*[\w])/g,
 				),
-			].map((m) => m[1]),
+			]
+				.map((m) => m[1])
+				.filter((path) => path !== USER_MAPS),
 		),
 	),
 ];
@@ -145,15 +161,21 @@ const unknownSkills = (markdown) => [
 	),
 ];
 
-describe("README.md", () => {
-	it("every relative link resolves to a tracked file", () => {
-		const links = relativeLinks(README);
+describe.each(DOCS)("$name", ({ text, folder }) => {
+	it("every relative link and picture resolves to a tracked file", () => {
+		const links = relativeLinks(text, folder);
 		expect(links.length).toBeGreaterThan(0);
 		expect(links.filter((link) => !TRACKED.has(link))).toEqual([]);
 	});
 
-	it("every repository path it names in code is tracked", () => {
-		const paths = repoPaths(README);
+	it("has no em dash", () => {
+		expect(text).not.toContain(String.fromCodePoint(0x2014));
+	});
+});
+
+describe("README.md and docs/reference.md together", () => {
+	it("every repository path they name in code is tracked", () => {
+		const paths = repoPaths(BOTH);
 		expect(paths.length).toBeGreaterThan(0);
 		expect(
 			paths.filter(
@@ -164,25 +186,24 @@ describe("README.md", () => {
 		).toEqual([]);
 	});
 
-	it("every `odin <command>` it names is one `odin --help` lists", () => {
-		const named = odinCommands(README);
+	it("every `odin <command>` they name is one `odin --help` lists", () => {
+		const named = odinCommands(BOTH);
 		expect(named.length).toBeGreaterThan(15);
 		const listed = listedCommands();
 		expect(named.filter((name) => !listed.includes(name))).toEqual([]);
 	});
 
-	it("every flag and subcommand it gives an `odin` command is in that command's usage", () => {
-		expect(commandWords(README).length).toBeGreaterThan(15);
-		expect(usageProblems(README, USAGES)).toEqual([]);
+	it("every flag and subcommand they give an `odin` command is in that command's usage", () => {
+		expect(commandWords(BOTH).length).toBeGreaterThan(15);
+		expect(usageProblems(BOTH, USAGES)).toEqual([]);
 	});
 
-	it("every `/odin:<name>` it names is a shipped skill", () => {
-		expect(unknownSkills(README)).toEqual([]);
+	it("every `/odin:<name>` they name is a shipped skill", () => {
+		expect(unknownSkills(BOTH)).toEqual([]);
 	});
 
-	it("has no em dash and documents the subagent model override", () => {
-		expect(README).not.toContain(String.fromCodePoint(0x2014));
-		expect(README).toContain("`CLAUDE_CODE_SUBAGENT_MODEL_FORCE`");
+	it("the reference documents the subagent model override", () => {
+		expect(REFERENCE).toContain("`CLAUDE_CODE_SUBAGENT_MODEL_FORCE`");
 	});
 });
 
@@ -213,5 +234,20 @@ describe("the README checks themselves", () => {
 		]);
 		expect(odinCommands(broken)).toEqual(["frobnicate", "doctor"]);
 		expect(repoPaths(broken)).toEqual(["hooks/nope.json"]);
+	});
+
+	it("read a link and a picture from the file's own folder", () => {
+		const text = '[s](./SECURITY.md) [up](../SECURITY.md) <img src="./a.webp">';
+		expect(relativeLinks(text, "docs")).toEqual([
+			"docs/SECURITY.md",
+			"SECURITY.md",
+			"docs/a.webp",
+		]);
+	});
+
+	it("leave out only the user's own maps folder", () => {
+		expect(repoPaths("`docs/maps/` and `docs/mapz/x.md`")).toEqual([
+			"docs/mapz/x.md",
+		]);
 	});
 });

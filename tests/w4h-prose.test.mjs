@@ -76,6 +76,7 @@ describe("W4h B and D: maturity in the skills", () => {
 			"skills/implement/SKILL.md",
 			"skills/commit/SKILL.md",
 			"README.md",
+			"docs/reference.md",
 			"SECURITY.md",
 			"hooks/hooks.json",
 		];
@@ -84,7 +85,12 @@ describe("W4h B and D: maturity in the skills", () => {
 	});
 
 	it("W4 fix 1 round 2 CV8: the hooks file and the public docs never say prototype", () => {
-		const paths = ["hooks/hooks.json", "README.md", "SECURITY.md"];
+		const paths = [
+			"hooks/hooks.json",
+			"README.md",
+			"docs/reference.md",
+			"SECURITY.md",
+		];
 		expect(paths.filter((path) => /prototype/i.test(read(path)))).toEqual([]);
 	});
 });
