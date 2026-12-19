@@ -11,6 +11,9 @@
 // arguments, a command that throws) is a broken envelope with exit 2, never 0. A
 // dispatcher-level failure, before any command is known, names the command `odin`.
 //
+// A live command (contract.ts `live`, odin queue) is the one exception: stdout and the
+// exit code belong to the program it runs, and an envelope comes only when it is broken.
+//
 // Importable: runCli (pure: argv and cwd in, text and exit code out), commandOutput, main.
 
 import { useRealCwd } from "../skills/_shared/real-path.mjs";
@@ -25,8 +28,8 @@ import {
 	type Command,
 	type CommandResult,
 	type Context,
-	type ExitCode,
 	envelopeSchema,
+	type LiveResult,
 	toEnvelope,
 	UsageError,
 } from "./contract.ts";
@@ -48,6 +51,7 @@ import { packetCommand } from "./packet.ts";
 import { preflightCommand } from "./preflight.ts";
 import { preserveCommand } from "./preserve.ts";
 import { proofCommand } from "./proof-show.ts";
+import { queueCommand } from "./queue.ts";
 import { ratchetCommand } from "./ratchet.ts";
 import { reproveRedCommand } from "./reprove-red.ts";
 import { runCommand } from "./run.ts";
@@ -76,6 +80,7 @@ const COMMANDS: readonly Command[] = [
 	statusCommand,
 	nextCommand,
 	runCommand,
+	queueCommand,
 	scanCommand,
 	seamFitCommand,
 	crossCommand,
@@ -108,7 +113,8 @@ const lookup = (name: string): Command | undefined =>
 
 const DISPATCHER = { name: "odin", judges: false } as const;
 
-export type CliOutput = { readonly text: string; readonly exitCode: ExitCode };
+/** An envelope's ExitCode, or any code of the program a live command ran. */
+export type CliOutput = { readonly text: string; readonly exitCode: number };
 
 const json = (value: unknown): string => `${JSON.stringify(value)}\n`;
 
@@ -169,6 +175,16 @@ const dispatcherOutput = (
 	return undefined;
 };
 
+/** The output of a live command that ended: nothing but its exit code, or its broken
+    envelope. */
+const liveOutput = (
+	command: Command,
+	{ exitCode, broken }: LiveResult,
+): CliOutput => ({
+	text: broken === null ? "" : outputOf(command, broken).text,
+	exitCode,
+});
+
 /** The output of `--get field` on `output`: a broken envelope whole, else the field's
     value with the command's exit code, or a broken envelope when it has no such field. */
 const picked = (
@@ -196,6 +212,11 @@ export const runCli = (
 	const command = lookup(name);
 	if (command === undefined)
 		return dispatchBroken(`unknown command: ${name} (see odin --help)`);
+	if (command.live !== undefined)
+		return (
+			dispatcherOutput(command, args, context) ??
+			liveOutput(command, command.live(args, context))
+		);
 	let call: ReturnType<typeof takeGet>;
 	try {
 		call = takeGet(args);

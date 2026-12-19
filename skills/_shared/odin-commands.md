@@ -257,6 +257,28 @@ Ending `odin run` does not end its session: the next run follows it again, or sh
 question it left, before anything new starts. Inside a session that `odin run` started
 (`ODIN_RUN=1`), never start it again: do your step, and ask as that session was told.
 
+## Heavy Commands Take Turns
+
+`odin queue [--slots <n>] [--max-wait <minutes>] [--label <text>] -- <command> [args...]`
+runs a command when no other `odin queue` on this computer runs one, in any repository.
+
+- **Use it for** a full test suite, a mutation run or a build: several at once slow the
+  computer down until tests fail only by timeout.
+- **Not for** a focused test, a lint, `odin preflight` or `odin reprove-red`.
+
+Example: `odin queue --label "full suite" -- pnpm test`. The command is one program with
+its arguments; for a shell line use `-- bash -c "<line>"`.
+
+While it waits it prints who runs (label, folder, since when) to stderr, again every
+minute. That is waiting, not a hang: do not stop it and do not start the command without
+the queue. The wait can be long, so start it as a background Bash call, or give
+`--max-wait`.
+
+The exit code is the command's own. The queue's own failures print `odin queue: broken:`
+on stderr, and none of them is a test result: 124 gave up after `--max-wait` (the command
+did not run), 125 the queue cannot be used or the command was stopped, 126 the command
+cannot start, 127 no such command.
+
 ## Removing A Worktree
 
 Remove a linked worktree with `odin preserve --worktree <path> --remove`, never

@@ -21,6 +21,7 @@ import {
 } from "node:fs";
 import { hostname } from "node:os";
 import { LEFTOVER_MS, type Store } from "./preserve-store.ts";
+import { isPidAlive, pidOf } from "./process-alive.ts";
 
 const messageOf = (error: unknown): string =>
 	error instanceof Error ? error.message : String(error);
@@ -35,10 +36,8 @@ const ownerOf = (
 			pid?: unknown;
 			host?: unknown;
 		} | null;
-		const pid = owner?.pid;
-		return Number.isInteger(pid) && (pid as number) > 0
-			? { pid: pid as number, host: owner?.host }
-			: null;
+		const pid = pidOf(owner?.pid);
+		return pid === null ? null : { pid, host: owner?.host };
 	} catch {
 		return null;
 	}
@@ -58,7 +57,7 @@ const holderOf = (
 	if (owner !== null)
 		return {
 			pid: String(owner.pid),
-			live: owner.host !== hostname() || pidAlive(owner.pid),
+			live: owner.host !== hostname() || isPidAlive(owner.pid),
 			isThere: true,
 		};
 	const found = lstatSync(dir, { throwIfNoEntry: false });
@@ -68,16 +67,6 @@ const holderOf = (
 		live: age <= LEFTOVER_MS,
 		isThere: found !== undefined,
 	};
-};
-
-/** True when `pid` answers signal 0; EPERM (another user's process) is alive. */
-const pidAlive = (pid: number): boolean => {
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch (error) {
-		return (error as NodeJS.ErrnoException | null)?.code === "EPERM";
-	}
 };
 
 /** A lock's folder, and the command that takes it. */
