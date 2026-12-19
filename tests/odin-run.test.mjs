@@ -247,7 +247,10 @@ describe("a whole slice", () => {
 					"PowerShell(git push *)",
 					"Bash(gh pr create *)",
 					"Bash(gh pr merge *)",
+					"Bash(git -C * push)",
 					"Bash(git -C * push *)",
+					"Bash(gh api * -XP*)",
+					"Bash(gh api * --method=*)",
 					"Bash(gh api * -f *)",
 					"mcp__github",
 				]),
@@ -436,10 +439,13 @@ describe("R4 a question of a session is shown and answered where odin run runs",
 	it(
 		"what the session says before and after the question is shown too",
 		() => {
-			const { first } = asked(`${asking("A or\nB.")}\nNo browser here.`);
-			expect(first.said.slice(-4, -1)).toEqual([
+			const { first } = asked(
+				`A or\nB.\n\nODIN-QUESTION (for the tech lead) ${ASKED}\nNo browser here.`,
+			);
+			expect(first.said.slice(-5, -1)).toEqual([
 				" | A or",
 				" | B.",
+				" |  (for the tech lead)",
 				" | No browser here.",
 			]);
 		},
@@ -493,6 +499,9 @@ describe("R4 a question of a session is shown and answered where odin run runs",
 		["Which games?: Recent", "Recent"],
 		["- keep\n- drop", "other"],
 		["Recent, not Old", "other"],
+		["not Old", "other"],
+		["Which games?: neither, drop Recent", "other"],
+		["Old", "Old"],
 	])(
 		"the answer %j is kept as the human answer of the worktree: %s",
 		(answer, label) => {
@@ -507,6 +516,27 @@ describe("R4 a question of a session is shown and answered where odin run runs",
 				{ header: "Games", answer: label },
 			]);
 			expect(found.last.session_id).toBe(w.claude.calls()[0].id);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"with two questions, a bare label is nobody's answer, and a named one is its own",
+		() => {
+			const pair = (question) => ({ question, options: [{ label: "Yes" }] });
+			const questions = JSON.stringify({ questions: [pair("A?"), pair("B?")] });
+			for (const [answer, kept] of [
+				["Yes", ["other", "other"]],
+				["A?: Yes\nB?: no", ["Yes", "other"]],
+			]) {
+				const { w } = asked(`ODIN-QUESTION ${questions}`);
+				run(w, {
+					args: [`--answer=${answer}`],
+					during: [() => w.claude.called(2), () => w.claude.end()],
+				});
+				const { last } = humanAnswerAt(slicePath(w), w.dir, Date.now());
+				expect(last.questions.map((q) => q.answer)).toEqual(kept);
+			}
 		},
 		TIMEOUT,
 	);
@@ -913,7 +943,7 @@ describe("R8 after the run was killed during a step", () => {
 			const dir = join(temp(), "turns");
 			const host = new Host({ cwd: w.dir, env: w.claude.env, dir });
 			const turn = { id: "00000000-0000-4000-8000-000000000000", turn: 1 };
-			mkdirSync(dir);
+			expect(host.claim({ ...turn, turn: 2 })).toBe(true);
 			writeFileSync(
 				`${host.base(turn)}.json`,
 				JSON.stringify({ args: ["-p"], prompt: "", cwd: w.dir }),
@@ -1024,6 +1054,83 @@ describe("the approval hook in a session of odin run", () => {
 			expect(
 				JSON.parse(outside.stdout).hookSpecificOutput.permissionDecision,
 			).toBe("ask");
+		},
+		TIMEOUT,
+	);
+});
+
+describe("the tech lead a session may ask", () => {
+	/** What a session is told, and what the run says, with these sessions open. */
+	const toldWith = (sessions) => {
+		const w = toBuild();
+		const file = join(dirname(w.dir), "bin", "agents.txt");
+		const rows = sessions?.(w);
+		writeFileSync(file, rows === undefined ? "not JSON" : JSON.stringify(rows));
+		const { said } = run(w, {
+			during: [() => w.claude.called(1), () => w.claude.end()],
+		});
+		const [{ args }] = w.claude.calls();
+		return {
+			told: args[args.indexOf("--append-system-prompt") + 1],
+			said: said.filter((line) => line.includes("tech lead")),
+		};
+	};
+	const other = () => ignoredOdinRepo(temp());
+
+	it(
+		"is the open session of this repository with that name, not another project's",
+		() => {
+			const { told, said } = toldWith((w) => [
+				{ name: "beta tech lead", cwd: other() },
+				{ name: "alpha Tech Lead", cwd: w.main },
+				{ name: "odin tech-lead s1 implement", cwd: w.dir },
+				{ name: "a worker", cwd: w.dir },
+				{},
+			]);
+			expect(told).toContain('the open session named "alpha Tech Lead"');
+			expect(said).toEqual([
+				"alpha s1: implement    its tech lead is alpha Tech Lead",
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		[
+			"none is open",
+			() => [
+				{ name: "tech lead", cwd: other() },
+				{ name: "x", cwd: "/no/where" },
+			],
+			/no open session of this project/,
+			0,
+		],
+		[
+			"two are",
+			(w) => [
+				{ name: "tech lead", cwd: w.main },
+				{ name: "old tech lead", cwd: w.dir },
+			],
+			/2 open sessions of this project/,
+			1,
+		],
+		[
+			"another project's has the same name",
+			(w) => [
+				{ name: "tech lead", cwd: w.main },
+				{ name: "tech lead", cwd: other() },
+			],
+			/2 open sessions are named tech lead/,
+			1,
+		],
+		["claude agents does not say", undefined, /does not say which/, 1],
+	])(
+		"is nobody when %s: the question is the developer's",
+		(_, sessions, why, lines) => {
+			const { told, said } = toldWith(sessions);
+			expect(told).toMatch(/No tech lead's session can be asked now/);
+			expect(told).toMatch(why);
+			expect(said).toHaveLength(lines);
 		},
 		TIMEOUT,
 	);

@@ -238,10 +238,12 @@ first step.
    without being asked.
 5. On exit 2, or `nothing changed`, show what it printed and what you would do.
 
-A question that the project gives to another agent, such as a tech lead, is no work
-for the developer or for you: the session asks that agent's session itself and waits up
-to ten minutes. That session must be open, in the same permission mode. When no answer
-comes, the question stops the run like any other and says whom it was for.
+A question that the project gives to its tech lead is no work
+for the developer or for you: the session asks the lead's session itself and waits up to
+ten minutes. `odin run` finds it: the one open session in this repository, in any of its
+worktrees, with "tech lead" in its name (`/rename <project> tech lead`, once), in the
+same permission mode. With none or two, or with no answer, the question stops the run
+like any other and says whom it was for.
 
 **Exit 1:** a person decides or answers, the last step recorded nothing (`nothing
 changed`), or `--max-steps` (10) ran. **Exit 2:** it cannot tell, or a session failed.

@@ -24,21 +24,35 @@ type Given = {
 
 type Asked = { readonly [field: string]: unknown };
 
-/** The one label of `options` that `answer` names, else `other`. */
-const labelIn = (options: unknown, answer: string): string => {
+type Answer = { readonly answer: string; readonly isOnly: boolean };
+
+/** The label of `options` that a line of `answer` is, after the question's text, or alone
+    when it is the only question; else `other`. A label inside other words is none: "not
+    Old" is no "Old". */
+const labelIn = (
+	{ question, options }: Asked,
+	{ answer, isOnly }: Answer,
+): string => {
+	const lines = answer.split("\n").map((line) => line.trim());
 	const labels = (Array.isArray(options) ? options : [])
-		.map((option) => Object(option).label)
-		.filter((label) => typeof label === "string" && answer.includes(label));
+		.map((option) => String(Object(option).label ?? ""))
+		.filter((label) => label !== "")
+		.filter((label) =>
+			[`${question}: ${label}`, ...(isOnly ? [label] : [])].some((whole) =>
+				lines.includes(whole),
+			),
+		);
 	return labels.length === 1 ? String(labels[0]) : "other";
 };
 
-const recordOf = (asked: unknown, answer: string) => {
-	const { question, header, options } = Object(asked) as Asked;
+const recordOf = (asked: unknown, answer: Answer) => {
+	const fields = Object(asked) as Asked;
+	const { question, header } = fields;
 	const text = typeof question === "string" ? question : "";
 	return {
 		header: typeof header === "string" ? header : null,
 		question_sha256: createHash("sha256").update(text).digest("hex"),
-		answer: labelIn(options, answer),
+		answer: labelIn(fields, answer),
 	};
 };
 
@@ -53,7 +67,9 @@ export const keepAnswer = (
 		at: new Date(now).toISOString(),
 		session_id: id,
 		worktree: root,
-		questions: questions.map((question) => recordOf(question, answer)),
+		questions: questions.map((question) =>
+			recordOf(question, { answer, isOnly: questions.length === 1 }),
+		),
 	};
 	mkdirSync(dir, { recursive: true });
 	const next = join(dir, `last-answer.json.${process.pid}.tmp`);

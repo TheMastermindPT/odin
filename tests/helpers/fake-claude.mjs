@@ -26,7 +26,8 @@ if (args.join(" ") === "agents --json") {
 	const broken = join(here, "agents.txt");
 	if (existsSync(broken)) { process.stdout.write(readFileSync(broken, "utf-8")); process.exit(0); }
 	const isAlive = ({ pid }) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-	const all = readFileSync(join(here, "calls.jsonl"), "utf-8").trim().split("\\n").map((line) => JSON.parse(line));
+	const kept = join(here, "calls.jsonl");
+	const all = existsSync(kept) ? readFileSync(kept, "utf-8").trim().split("\\n").map((line) => JSON.parse(line)) : [];
 	process.stdout.write(JSON.stringify(all.filter(isAlive).map(({ id, pid }) => ({ sessionId: id, pid }))));
 	process.exit(0);
 }

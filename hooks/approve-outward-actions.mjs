@@ -48,7 +48,7 @@
 // best-effort argument.
 //
 // In a session that `odin run` started (ODIN_RUN=1) it never asks: nobody sees that
-// session, so the prompt would wait for ever.
+// session, so a prompt could reach no one.
 //
 // Output: one `permissionDecision: "ask"` object, reason prefixed
 // `[odin-hook] outward action: ` or `[odin-hook] broken input: `; no output means

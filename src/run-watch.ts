@@ -203,10 +203,10 @@ class Watcher {
 	/** How a turn ended whose process is gone without a last line; null while the session
 	    may still work. What it started may outlive it, so Claude Code is asked too. */
 	#gone(changedAt: number): Ended | null {
-		const { host, turn, now } = this.#w;
+		const { host, turn, since, now } = this.#w;
 		if (this.#hasSign(changedAt)) return null;
 		this.#lookedAt = now();
-		const isAtWork = host.isAtWork(turn);
+		const isAtWork = host.isAtWork(turn, since);
 		if (isAtWork === null)
 			throw new Unsure(
 				`the process behind the session is gone, and claude agents does not say whether the session still works; look with claude agents for ${turn.id}, then run odin run again`,

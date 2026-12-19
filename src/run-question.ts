@@ -22,9 +22,13 @@ export const listOf = (json: string): readonly unknown[] | null => {
 	}
 };
 
-type Found = { readonly json: string; readonly rest: string };
+type Found = {
+	readonly json: string;
+	/** What stands around it. */
+	readonly rest: string;
+};
 
-/** The first questions in `text` as one line of JSON, and what comes after them. */
+/** The first questions in `text` as one line of JSON, and the words around them. */
 const jsonAt = (text: string): Found | null => {
 	const start = text.indexOf("{");
 	for (let end = text.indexOf("}", start); end > start; ) {
@@ -32,7 +36,7 @@ const jsonAt = (text: string): Found | null => {
 		if (listOf(json) !== null)
 			return {
 				json: JSON.stringify(JSON.parse(json)),
-				rest: text.slice(end + 1),
+				rest: `${text.slice(0, start)}\n${text.slice(end + 1)}`,
 			};
 		end = text.indexOf("}", end + 1);
 	}
@@ -62,11 +66,12 @@ export const joined = (asked: readonly string[]): string | null => {
 		: JSON.stringify({ questions: lists.flat() });
 };
 
-/** `text` without its questions: what stands before the first one, and after each. */
+/** `text` without its questions: every word that is in no question. */
 export const wordsOf = (text: string): string => {
 	const [first = "", ...others] = text.split(QUESTION);
 	return [first, ...others.map((other) => jsonAt(other)?.rest ?? "")]
-		.map((part) => part.replace(/^[\s`]+|[\s`*>-]+$/g, ""))
-		.filter((part) => part !== "")
+		.flatMap((part) => part.split(/\r?\n/))
+		.map((line) => line.trimEnd())
+		.filter((line) => !/^[\s`*>:-]*(?:json)?$/.test(line))
 		.join("\n");
 };

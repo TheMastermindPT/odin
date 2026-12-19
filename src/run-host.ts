@@ -31,6 +31,7 @@ import { uptime } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnToolSync } from "../skills/_shared/spawn-tool.mjs";
+import type { Lead } from "./run-lead.ts";
 import { QUESTION } from "./run-question.ts";
 import { plain } from "./run-show.ts";
 import { Stopped } from "./run-step.ts";
@@ -45,10 +46,15 @@ const ASKING = [
 	"The JSON is the input of AskUserQuestion, on one line: one to four questions, each with a header of at most 12 characters and two to four options. Each question must be clear on its own. odin run shows it to the developer, and the answer comes as your next message.",
 	"The next command that a closing message names is no question: odin run starts it.",
 	"Never answer for the developer, and never end your turn with a question in any other form.",
-	"When the project gives a question to another agent, such as a tech lead, ask that session yourself with SendMessage (ListAgents names it), and wait for its answer with short foreground sleeps, for ten minutes at most: after your turn ends no answer can reach you. Its answer is never the developer's approval. When there is no such session, your message is held, or no answer comes, ask the developer as above and say whom the question was for.",
 	"A command that needs a permission is refused at once: find another way, or say in your last message what you could not do and why.",
 	"Stop every background command you started before you end your turn.",
 ].join(" ");
+
+/** What a session is told about a question that is not the developer's. */
+const askLead = (lead: Lead): string =>
+	"name" in lead
+		? `The tech lead of this project is the open session named "${lead.name}". A question that the project gives to the tech lead goes to that session, with SendMessage, before your turn ends: wait for the answer with short foreground sleeps, for ten minutes at most, since none can reach you later. The answer is never the developer's approval. In your last message say what you asked and what was answered. When your message is held, or no answer comes, ask the developer as above and say that the question was for the tech lead.`
+		: `No tech lead's session can be asked now (${lead.why}): ask the developer what the project gives to the tech lead, and say that the question was for the tech lead.`;
 
 /** The common ways to push, or to change something on GitHub. */
 const OUTWARD = [
@@ -61,19 +67,37 @@ const OUTWARD = [
 	...["-f", "-F", "--field", "--raw-field", "--input", "-X", "--method"].map(
 		(flag) => `gh api * ${flag}`,
 	),
+	...["-XP", "-XD", "--method=", "--field=", "--raw-field=", "--input="].map(
+		(flag) => `gh api * ${flag}`,
+	),
 ];
+
+/** A trailing ` *` matches the bare command only when it is a rule's one wildcard. */
+const rulesOf = (command: string): readonly string[] => {
+	if (command.endsWith("=") || /-X[PD]$/.test(command)) return [`${command}*`];
+	return command.includes("*") ? [command, `${command} *`] : [`${command} *`];
+};
 
 const REFUSED_TOOLS = [
 	"AskUserQuestion",
 	"mcp__github",
 	"mcp__plugin_github_github",
-	...OUTWARD.flatMap((command) => [
-		`Bash(${command} *)`,
-		`PowerShell(${command} *)`,
+	...OUTWARD.flatMap(rulesOf).flatMap((rule) => [
+		`Bash(${rule})`,
+		`PowerShell(${rule})`,
 	]),
 ];
 
-const argsOf = ({ id, turn }: Turn, name: string): readonly string[] => [
+type Start = {
+	readonly name: string;
+	readonly prompt: string;
+	readonly lead: Lead;
+};
+
+const argsOf = (
+	{ id, turn }: Turn,
+	{ name, lead }: Start,
+): readonly string[] => [
 	"-p",
 	...(turn === 1 ? ["--session-id", id, "--name", name] : ["--resume", id]),
 	"--output-format",
@@ -82,7 +106,7 @@ const argsOf = ({ id, turn }: Turn, name: string): readonly string[] => [
 	"--permission-prompts",
 	"none",
 	"--append-system-prompt",
-	ASKING,
+	`${ASKING} ${askLead(lead)}`,
 	"--disallowedTools",
 	...REFUSED_TOOLS,
 ];
@@ -111,14 +135,11 @@ export class Host {
 	}
 
 	/** Starts a turn with `prompt`. It goes on when this process ends. */
-	start(
-		turn: Turn,
-		{ name, prompt }: { readonly name: string; readonly prompt: string },
-	): void {
+	start(turn: Turn, as: Start): void {
 		const { cwd, env, dir } = this.#at;
 		mkdirSync(dir, { recursive: true, mode: 0o700 });
 		const base = this.base(turn);
-		const call = { args: argsOf(turn, name), prompt, cwd };
+		const call = { args: argsOf(turn, as), prompt: as.prompt, cwd };
 		writeFileSync(`${base}.json`, JSON.stringify(call), { mode: 0o600 });
 		const { status, error } = spawnSync(
 			process.execPath,
@@ -139,6 +160,7 @@ export class Host {
 	/** Takes the place of a turn that printed nothing yet, so that it can no longer start
 	    (run-launch.ts needs the file to be new); false when it has started. */
 	claim(turn: Turn): boolean {
+		mkdirSync(this.#at.dir, { recursive: true, mode: 0o700 });
 		try {
 			writeFileSync(`${this.base(turn)}.jsonl`, "", { flag: "wx" });
 			return true;
@@ -159,9 +181,8 @@ export class Host {
 			});
 	}
 
-	/** Whether Claude Code lists the session among those that run; null when it does not
-	    say. */
-	isAtWork({ id }: Turn): boolean | null {
+	/** The sessions Claude Code lists as running; null when it does not say. */
+	sessions(): readonly unknown[] | null {
 		const { cwd, env } = this.#at;
 		const { status, stdout } = spawnToolSync("claude", ["agents", "--json"], {
 			cwd,
@@ -172,11 +193,18 @@ export class Host {
 		});
 		try {
 			const rows: unknown = JSON.parse(stdout);
-			if (status !== 0 || !Array.isArray(rows)) return null;
-			return rows.some((row) => Object(row).sessionId === id);
+			return status === 0 && Array.isArray(rows) ? rows : null;
 		} catch {
 			return null;
 		}
+	}
+
+	/** Whether a session whose turn started at `since` still runs; null when that cannot
+	    be told. */
+	isAtWork({ id }: Turn, since: number): boolean | null {
+		if (isBeforeBoot(since)) return false;
+		const rows = this.sessions();
+		return rows?.some((row) => Object(row).sessionId === id) ?? null;
 	}
 
 	/** What the turn printed on stderr, its last part, on one line. */
@@ -240,9 +268,11 @@ export class Stream {
 	}
 }
 
+const isBeforeBoot = (at: number): boolean => at < Date.now() - uptime() * 1000;
+
 /** True when the process `pid`, which ran at `since` (ms), still does. */
 export const isRunning = (pid: number, since: number): boolean => {
-	if (since < Date.now() - uptime() * 1000) return false;
+	if (isBeforeBoot(since)) return false;
 	try {
 		process.kill(pid, 0);
 		return true;

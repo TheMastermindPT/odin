@@ -39,6 +39,7 @@ import { nextCommand } from "./next.ts";
 import { takeLock } from "./preserve-lock.ts";
 import { keepAnswer } from "./run-answer.ts";
 import { Host } from "./run-host.ts";
+import { leadOf } from "./run-lead.ts";
 import { type Newest, RunLog, type Step } from "./run-log.ts";
 import {
 	ANSWER_WITH,
@@ -48,7 +49,7 @@ import {
 	wordLines,
 } from "./run-show.ts";
 import { type Plan, planOf, Stopped, type Work } from "./run-step.ts";
-import { Unsure, watchTurn } from "./run-watch.ts";
+import { type Ended, Unsure, watchTurn } from "./run-watch.ts";
 import { type Repo, readRepo } from "./status-git.ts";
 
 const USAGE =
@@ -187,27 +188,38 @@ class Run {
 		}
 	}
 
-	/** Follows the turn of `step` to its end, and notes it: the stop when it asked. */
-	#follow(step: Step): CommandResult | null {
-		const { id, label, next, key, since } = step;
+	/** Waits for the end of the turn of `step`; notes one that ended badly. */
+	#watch(step: Step): Ended {
 		const { sleep, now } = this.#at;
-		let ended: ReturnType<typeof watchTurn>;
 		try {
-			ended = watchTurn({
+			return watchTurn({
 				host: this.#host,
 				turn: step,
-				since,
+				since: step.since,
 				say: (text) => this.#say(step, text),
 				sleep,
 				now,
 			});
 		} catch (error) {
-			if (error instanceof Stopped && !(error instanceof Unsure))
-				this.#note(step, { event: "ended", id, outcome: error.message });
+			if (error instanceof Unsure)
+				throw new Stopped(error.message, [
+					`log: ${this.#log.file} (delete its last line only when that session has ended)`,
+				]);
+			if (error instanceof Stopped)
+				this.#note(step, {
+					event: "ended",
+					id: step.id,
+					outcome: error.message,
+				});
 			throw error;
 		}
-		const { asked, text } = ended;
-		const took = tookText(now() - since);
+	}
+
+	/** Follows the turn of `step` to its end, and notes it: the stop when it asked. */
+	#follow(step: Step): CommandResult | null {
+		const { id, label, next, key, since } = step;
+		const { asked, text } = this.#watch(step);
+		const took = tookText(this.#at.now() - since);
 		const outcome = asked === null ? "finished" : "asked";
 		this.#steps.push({ label, next, outcome, session: id });
 		for (const line of wordLines(text)) this.#at.say(line);
@@ -227,8 +239,15 @@ class Run {
 	/** Starts the turn of `step` with `prompt`, and follows it. */
 	#turn(step: Step, prompt: string): CommandResult | null {
 		const { label, stage } = step;
+		const lead = leadOf(this.#host.sessions(), this.#repo.commonDir);
+		if ("name" in lead) this.#say(step, `its tech lead is ${lead.name}`);
+		else if (lead.isOdd)
+			this.#say(
+				step,
+				`has no tech lead to ask, so you get it all: ${lead.why}`,
+			);
 		this.#log.add({ event: "starting", ...step });
-		this.#host.start(step, { name: `odin ${label} ${stage}`, prompt });
+		this.#host.start(step, { name: `odin ${label} ${stage}`, prompt, lead });
 		return this.#follow(step);
 	}
 

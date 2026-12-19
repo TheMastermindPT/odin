@@ -88,11 +88,11 @@ const after = (found: Found, text: string): Found => {
 
 export class RunLog {
 	readonly root: string;
-	readonly #file: string;
+	readonly file: string;
 
 	constructor({ commonDir, root }: Repo) {
 		this.root = join(commonDir, "odin", "run", cycleShardId(root));
-		this.#file = join(this.root, "steps.jsonl");
+		this.file = join(this.root, "steps.jsonl");
 	}
 
 	/** Where the files of the turns go. */
@@ -104,19 +104,19 @@ export class RunLog {
 		mkdirSync(this.root, { recursive: true });
 		const at = new Date().toISOString();
 		appendFileSync(
-			this.#file,
+			this.file,
 			`${JSON.stringify({ schema: 2, at, ...line })}\n`,
 		);
 	}
 
 	/** The step whose turn started last, or null. */
 	newest(): Newest | null {
-		if (!existsSync(this.#file)) return null;
-		const lines = readFileSync(this.#file, "utf-8").split("\n").filter(Boolean);
+		if (!existsSync(this.file)) return null;
+		const lines = readFileSync(this.file, "utf-8").split("\n").filter(Boolean);
 		const { step, isTorn } = lines.reduce(after, { step: null, isTorn: false });
 		if (!isTorn) return step;
 		throw new Stopped(
-			`cannot tell the last step: a line of ${this.#file} cannot be read; check that no session still works here, then delete that line`,
+			`cannot tell the last step: a line of ${this.file} cannot be read; check that no session still works here, then delete that line`,
 		);
 	}
 }
