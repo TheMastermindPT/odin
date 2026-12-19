@@ -50,6 +50,7 @@ import {
 } from "./run-show.ts";
 import { type Plan, planOf, Stopped, type Work } from "./run-step.ts";
 import { type Ended, Unsure, watchTurn } from "./run-watch.ts";
+import { sleep } from "./sleep.ts";
 import { type Repo, readRepo } from "./status-git.ts";
 
 const USAGE =
@@ -437,11 +438,6 @@ export const runFeature = (
 			diagnostics: error.detail,
 		};
 	}
-};
-
-/** Blocks this process: the whole run is one synchronous call. */
-const sleep = (ms: number): void => {
-	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 };
 
 const TEXT = schema.string();

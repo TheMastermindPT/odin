@@ -31,6 +31,7 @@ import { join } from "node:path";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import { gitProblem, runGit } from "./git.ts";
 import type { AbsPath } from "./packet-types.ts";
+import { isPidAlive } from "./process-alive.ts";
 
 const STALE_MS = 24 * 3600 * 1000;
 
@@ -87,16 +88,6 @@ const writeOwner = (dir: AbsPath): void => {
 	writeFileSync(join(dir, OWNER_FILE), `${JSON.stringify(owner)}\n`);
 };
 
-/** True when the pid answers signal 0; EPERM (another user's process) is alive. */
-const pidAlive = (pid: number): boolean => {
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch (error) {
-		return (error as NodeJS.ErrnoException | null)?.code === "EPERM";
-	}
-};
-
 /** True when the run folder `dir` names, in its owner.json, a live process on this
     host. A missing or unreadable marker, or another host, is not live: the age rule
     decides. Never throws. */
@@ -111,7 +102,7 @@ export const runIsLive = (dir: string): boolean => {
 			host === hostname() &&
 			Number.isInteger(pid) &&
 			(pid as number) > 0 &&
-			pidAlive(pid as number)
+			isPidAlive(pid as number)
 		);
 	} catch {
 		return false;

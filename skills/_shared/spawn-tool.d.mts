@@ -14,6 +14,25 @@ export declare function findCommand(
 	bin: string,
 	options?: { env?: NodeJS.ProcessEnv; cwd?: string },
 ): string;
+/** A program, its arguments and spawn's `windowsVerbatimArguments`. */
+export type Launch = {
+	readonly file: string;
+	readonly args: readonly string[];
+	readonly verbatim: boolean;
+	readonly error?: undefined;
+};
+/** How to start `bin`, or the error when it cannot be launched. */
+export declare function toolLaunch(
+	bin: string,
+	args: readonly string[],
+	options?: { env?: NodeJS.ProcessEnv; cwd?: string },
+): Launch | { readonly error: NodeJS.ErrnoException };
+/** Windows only: the launch of an .exe with a cmd.exe in between, so that it goes on
+    when this process is killed. */
+export declare function launchThroughCmd(
+	file: string,
+	args: readonly string[],
+): Launch;
 /** The stop of a timed call's process tree (taskkill on Windows, a process-table walk
     elsewhere) after a timeout or output over maxBuffer: `detail` null when it worked,
     else why not. */

@@ -91,7 +91,18 @@ export interface Command {
 	/** The schema of `data` in an ok envelope. */
 	readonly dataSchema: JsonSchema;
 	readonly run: (args: readonly string[], context: Context) => CommandResult;
+	/** For a command that gives stdout and the exit code to the program it runs (odin
+	    queue): the dispatcher calls this instead of `run`. */
+	readonly live?: (args: readonly string[], context: Context) => LiveResult;
 }
+
+/** How a live command ended. `broken` is null when its program ran to its end: stdout was
+    the program's, so no envelope is printed. Else it is the envelope to print, and
+    `exitCode` is still the command's own choice. */
+export type LiveResult = {
+	readonly exitCode: number;
+	readonly broken: CommandResult | null;
+};
 
 /** A call the command cannot run as given (unknown option, missing value, an argument
     the context lookup could not work out): broken. `detail` lines follow the usage line

@@ -31,6 +31,7 @@ import { uptime } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnToolSync } from "../skills/_shared/spawn-tool.mjs";
+import { isPidAlive } from "./process-alive.ts";
 import type { Lead } from "./run-lead.ts";
 import { QUESTION } from "./run-question.ts";
 import { plain } from "./run-show.ts";
@@ -277,12 +278,5 @@ export class Stream {
 const isBeforeBoot = (at: number): boolean => at < Date.now() - uptime() * 1000;
 
 /** True when the process `pid`, which ran at `since` (ms), still does. */
-export const isRunning = (pid: number, since: number): boolean => {
-	if (isBeforeBoot(since)) return false;
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch (error) {
-		return (error as NodeJS.ErrnoException).code === "EPERM";
-	}
-};
+export const isRunning = (pid: number, since: number): boolean =>
+	!isBeforeBoot(since) && isPidAlive(pid);
