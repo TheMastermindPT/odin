@@ -178,11 +178,12 @@ describe("lane rules", () => {
 		);
 	});
 
-	it("ends a stage's reviews at 0 blockers: picked fixes start no new round", () => {
+	// Who settles each point is pinned in fewer-stops-prose.test.mjs.
+	it("ends a stage's reviews at 0 blockers: the fixes start no new round", () => {
 		// The full rule lives in artifact-review-dispatch.md; the workflow only points to it.
 		const text = joined(readFileSync(workflow, "utf8"));
 		expect(text).toMatch(
-			/When a completed review returns 0 blockers \(0 pair `blocker` rows and 0 `slice-verifier` `VIOLATION` entries\), that stage's reviews end:[^.]*fixes the developer picks start no new review; `artifact-review-dispatch\.md` \(\*\*Zero-blocker round\*\*\)/,
+			/When a completed review returns 0 blockers \(0 pair `blocker` rows and 0 `slice-verifier` `VIOLATION` entries\), that stage's reviews end:[^.]*its fixes start no new review; `artifact-review-dispatch\.md` \(\*\*Zero-blocker round\*\*\)/,
 		);
 		expect(text).toContain(
 			"never start a third round unasked. Before asking, run",
@@ -201,11 +202,10 @@ describe("lane rules", () => {
 		for (const duty of [
 			/Only a blocker starts a new review round\./,
 			/a completed review, intent or candidate, returns 0 blockers/,
-			/the developer still confirms every row \(never invent a decision\)/,
-			/fix only those and dispatch no reviewer\./,
-			/In intent mode, re-record the body hash, save the change as a diff[^.]*they approve that exact text,/,
+			/Fix only the points chosen for a fix and dispatch no reviewer\./,
+			/In intent mode, fold the points .*? Re-record the body hash, save the change as a diff[^.]*they approve that exact text,/,
 			/re-run the deterministic checks and preflight on the new candidate/,
-			/the unreviewed delta, recorded as residual risk/,
+			/as the unreviewed delta, recorded as residual risk/,
 			/one targeted pass, when the developer asks for it or a production line in the delta touches authentication or permissions, money, deleting or migrating stored data, concurrency/,
 			/counts toward the 2-round cap[^.]*\(never start a third round unasked\)/,
 			/For test-only edits, that pass re-runs `artifact-coverage-reviewer`; for production-code edits, `artifact-code-reviewer`/,
@@ -238,7 +238,7 @@ describe("lane rules", () => {
 		const implement = skill("implement");
 		expect(implement).not.toMatch(/independent reviews after any edit/);
 		expect(implement).toMatch(
-			/the independent reviews when the last round returned a blocker; after a round with 0 blockers, picked fixes follow \*\*Zero-blocker round\*\*/,
+			/the independent reviews when the last round returned a blocker; after a round with 0 blockers, the small points and their fixes follow \*\*Zero-blocker round\*\*/,
 		);
 		expect(implement).toMatch(
 			/after a second one, or after fixes picked from a clear review, it runs again only if they said so/,

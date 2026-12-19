@@ -67,15 +67,17 @@ Keep these three decisions separate and record their exact scope:
 
 - **Build authorization:** permission to implement a specified contract in a
   named workspace, with bounded commands, effects, and continuation scope.
+  Approving a slice contract gives it too, when that question said so and named
+  the workspace (`briefs-and-approvals.md`, **Building On The Approval**). It never
+  covers a commit, push, merge, integration or acceptance.
 - **Candidate acceptance:** the human accepts the exact reviewed result: each
   slice in the normal lane, the combined result in fast (**Lanes**). Passing
   tests is not this decision.
 - **Integration authorization:** explicit permission to integrate a specified
   accepted candidate into a named target. Candidate acceptance alone grants none.
 
-Planning-only requests stay document-only. In particular, an invocation of
-`design` or `plan` is not itself permission to write application code. Ask when build
-authority is missing; offer to stop with the brief rather than manufacture it.
+Planning-only requests stay document-only: running `design` or `plan` is not itself
+permission to write application code. Ask when build authority is missing.
 
 For candidate work, use the workspace the slice's lane requires (**Lanes**).
 Before creating a branch or worktree, inspect repository root, current branch, status including untracked
@@ -93,7 +95,7 @@ A worktree is **not a command sandbox**. Git shares repository metadata and refs
 commands retain host filesystem, credential, network, and database access.
 Use isolated test data, appropriate ports, and explicitly permitted effects.
 Do not run destructive migrations, deploy, or access real services merely because
-the code is isolated. A clone does not solve process-level permissions either.
+the code is isolated.
 Commit, push, merge, cherry-pick, and cleanup only when explicitly authorized.
 
 Ask via `ask_user_question` before creating a branch or worktree or making a
@@ -192,7 +194,7 @@ The cap never turns unresolved findings or an incomplete inspection into
 acceptance. At that stop the developer may accept fixes made after the last round
 without a further review; record the unreviewed delta as residual risk.
 
-When a completed review returns 0 blockers (0 pair `blocker` rows and 0 `slice-verifier` `VIOLATION` entries), that stage's reviews end: triage proposes `deferred` or `residual` for each concern and suggestion (developer-confirmed), and fixes the developer picks start no new review; `artifact-review-dispatch.md` (**Zero-blocker round**) has the checks and the exception.
+When a completed review returns 0 blockers (0 pair `blocker` rows and 0 `slice-verifier` `VIOLATION` entries), that stage's reviews end: the agent settles the small points, and its fixes start no new review; `artifact-review-dispatch.md` (**Zero-blocker round**) says when to ask first.
 
 The chain is implement → deep-review → validate: deep-review runs before validate,
 at the depth the table names, so validate certifies the final code once.
@@ -338,7 +340,7 @@ Missing, broken, failed, pending, or stale required gates block readiness or
 acceptance at the corresponding boundary. Never convert them into an empty clean
 review. Optional absent tools may remain unavailable without blocking; explain
 their limited coverage. A waived finding cannot waive a mandatory authority or
-proof requirement. User-triaged concerns retain their rationale and residual risk.
+proof requirement. Triaged concerns retain their rationale and residual risk.
 
 Record inspection completion separately from finding disposition. A completed
 inspection with findings is not a clean review. After explicit triage, its gate

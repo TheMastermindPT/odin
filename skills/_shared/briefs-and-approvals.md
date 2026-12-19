@@ -66,6 +66,28 @@ exit 2, any other exit or an error message is a broken check, never a pass.
 An artifact's `content_hash` alone is not proof of code identity or of unchanged
 external references. Verify both when resuming or dispatching a reviewer.
 
+## Building On The Approval
+
+The question that approves a slice contract also asks for its build, so the developer
+answers once (`candidate-workflow.md`, **Build authorization**). It shows, beside the
+behaviors, the branch, the worktree path and the starting commit (for a later slice, the
+feature's own branch and worktree at the accepted predecessor), and it says that the
+build starts without another question. Offer approving the contract without the build as
+its own option. For a planning-only request, leave the build out of the question.
+Commit authority stays its own decision: when it is not given yet, ask for it as a
+separate question in the same call, never as part of this one.
+
+When the developer chose the build, run `odin approve record` first, then add one line to
+the slice's `## Developer Context`:
+`Build authorized by the developer <date>: contract <slice-id>, approved copy <content_hash>, branch <branch>, worktree <path>, from <commit>`.
+An added line there keeps the approval; run `odin approve check` on the file after it,
+which stamps the file again.
+With that line, implement asks nothing more about the build or about creating that
+branch and worktree. Ask for build authorization when the line is missing, when the
+slice file or `intent.md` has a later approved copy, when the branch or the worktree is
+another one, or when the commits after the starting commit change more than `.odin/`.
+Write the line only from the developer's answer to a question that named the build.
+
 ## Slice Candidate Acceptance
 
 `odin approve record` approves what a slice must do; `odin accept` records that the

@@ -57,7 +57,13 @@ const MOVED_BLOCKS = [
 // `docs/maps/` (decide-prose.test.mjs pins it).
 // Kept, then reworded on purpose: only a blocker starts a new review round, and who starts
 // another deep-review (candidate-workflow.test.mjs pins the three sentences).
+// Kept, then reworded on purpose: approving a slice contract can authorize its build, so
+// the planning-only paragraph got shorter, a sentence on clones went, and "User-triaged
+// concerns" became "Triaged concerns" (fewer-stops-prose.test.mjs pins the new rule).
 const REWORDED_BLOCKS = [
+	[176, 178],
+	[196, 196],
+	[525, 525],
 	[70, 70],
 	[72, 72],
 	[74, 74],
@@ -74,13 +80,17 @@ const KEPT_BLOCKS = [
 	[80, 87],
 	[97, 101],
 	[149, 161],
-	[163, 249],
+	[163, 169],
+	[170, 175],
+	[179, 195],
+	[197, 249],
 	[273, 313],
 	[315, 319],
 	[321, 328],
 	[330, 341],
 	[394, 489],
-	[509, 540],
+	[509, 524],
+	[526, 540],
 ];
 
 describe("candidate-workflow.md split guards", () => {

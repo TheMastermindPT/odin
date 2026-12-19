@@ -25,7 +25,7 @@ describe("one odin chain", () => {
 		expect(mentions).toEqual([]);
 	});
 
-	it("implement is model-invocable and still agrees the build", () => {
+	it("implement is model-invocable and still needs the build authorized", () => {
 		const implement = read("skills/implement/SKILL.md");
 		const frontmatter = implement.split(/^---\s*$/m)[1];
 		expect(frontmatter).not.toMatch(/^disable-model-invocation:\s*true/m);
@@ -37,7 +37,7 @@ describe("one odin chain", () => {
 			/Another skill may start this skill as its next step/i,
 		);
 		expect(joined).toMatch(
-			/still agrees the brief, workspace, and build authorization with the developer before any source edit/i,
+			/still needs an agreed brief, workspace, and \*\*Build authorization\*\*[^.]*before any source edit, and asks the developer only for what is not already recorded/i,
 		);
 		expect(read("skills/create-handoff/SKILL.md")).toMatch(
 			/^disable-model-invocation:\s*true/m,

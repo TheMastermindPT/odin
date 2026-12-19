@@ -1,0 +1,161 @@
+// fewer-stops-prose.test.mjs: prompt regressions for the procedural questions the
+// developer is no longer asked (small points after a review with 0 blockers, the build of
+// a contract just approved, a prep refactor the agent advises against), and for the
+// decisions that must still reach them. They inspect files, not agent compliance.
+
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+
+const read = (path) =>
+	readFileSync(new URL(`../${path}`, import.meta.url), "utf8").replace(
+		/\s+/g,
+		" ",
+	);
+
+/** The text of `path` from `start` up to `end`; both must be there. */
+const between = (path, start, end) => {
+	const text = read(path);
+	const from = text.indexOf(start);
+	const to = text.indexOf(end, from + start.length);
+	expect(from, `${path}: ${start}`).toBeGreaterThan(-1);
+	expect(to, `${path}: ${end}`).toBeGreaterThan(from);
+	return text.slice(from, to);
+};
+
+const WORKFLOW = "skills/_shared/candidate-workflow.md";
+const DISPATCH = "skills/_shared/artifact-review-dispatch.md";
+const APPROVALS = "skills/_shared/briefs-and-approvals.md";
+
+const expectAll = (text, sentences) => {
+	for (const sentence of sentences) expect.soft(text).toContain(sentence);
+};
+
+describe("small points after a review with 0 blockers", () => {
+	const round = () =>
+		between(DISPATCH, "**Zero-blocker round.**", "After changes, the parent");
+
+	it("the agent settles each one without a question and records who decided", () => {
+		expectAll(round(), [
+			"take your own recommended disposition for each one and go on without a question",
+			"start every reason with `agent:` or `developer:`",
+			"Never write your own choice down as the developer's",
+		]);
+		expect(round()).not.toMatch(/developer still confirms every row/);
+	});
+
+	it("the agent asks first about a contract, a behavior or a sensitive area", () => {
+		expectAll(round(), [
+			"**Ask the developer first**, whether you would fix the point or leave it, when its fix would change an approved contract, an approved behavior or a decision the developer made",
+			"or a production line in an area **the exception** below names",
+		]);
+	});
+
+	it("a blocker, a proof gap or an incomplete inspection is never the agent's to settle", () => {
+		expectAll(round(), [
+			"**Never yours to settle:** a blocker, a required proof gap, or an incomplete, unavailable or broken inspection.",
+			"Never lower a row's severity to make it a small point",
+			"A `needs-run:` result that confirms a blocker makes its row a blocker",
+		]);
+	});
+
+	it("the intent approval and the acceptance show every point and the delta", () => {
+		expectAll(round(), [
+			"fold the points into the one question that approves the contract",
+			"naming every behavior example or Test line it changes",
+			"At acceptance (in fast, the combined one) show every point, who decided it and what was done, with the size and path of that diff as the unreviewed delta",
+		]);
+		expect(read("skills/implement/SKILL.md")).toContain(
+			"every small point settled under **Zero-blocker round**, who decided it and what was done, the unreviewed delta,",
+		);
+	});
+
+	it("a deep-review's findings stay the developer's to pick", () => {
+		expect(round()).toContain(
+			"This rule covers slice reviews only: the findings of a clear deep-review stay the developer's to pick.",
+		);
+	});
+
+	it("triage names the round as its one exception, and the workflow points to it", () => {
+		expect(read(DISPATCH)).toContain(
+			"never auto-apply or invent an apply/defer/dismiss decision. The one exception is **Zero-blocker round**, below.",
+		);
+		expect(read(WORKFLOW)).toContain(
+			"the agent settles the small points, and its fixes start no new review; `artifact-review-dispatch.md` (**Zero-blocker round**) says when to ask first",
+		);
+		expect(read(WORKFLOW)).not.toMatch(/developer-confirmed/);
+	});
+
+	it("validate refuses a row the agent had no right to settle", () => {
+		expect(read("skills/validate/SKILL.md")).toContain(
+			"Nor does a row marked `agent:` that the round leaves to the developer.",
+		);
+	});
+});
+
+describe("approving a slice contract also authorizes its build", () => {
+	const rule = () =>
+		between(APPROVALS, "## Building On The Approval", "## Slice Candidate");
+
+	it("Build authorization says so, and what it never covers", () => {
+		expect(
+			between(
+				WORKFLOW,
+				"- **Build authorization:**",
+				"- **Candidate acceptance:**",
+			),
+		).toContain(
+			"Approving a slice contract gives it too, when that question said so and named the workspace (`briefs-and-approvals.md`, **Building On The Approval**). It never covers a commit, push, merge, integration or acceptance.",
+		);
+		expect(read(WORKFLOW)).toContain(
+			"Commit, push, merge, cherry-pick, and cleanup only when explicitly authorized.",
+		);
+	});
+
+	it("the question names the workspace and offers approval without the build", () => {
+		expectAll(rule(), [
+			"the branch, the worktree path and the starting commit",
+			"the build starts without another question",
+			"Offer approving the contract without the build as its own option",
+			"For a planning-only request, leave the build out of the question.",
+			"Commit authority stays its own decision",
+		]);
+	});
+
+	it("the build needs the written record, and asks again when it no longer fits", () => {
+		expectAll(rule(), [
+			"`Build authorized by the developer <date>: contract <slice-id>, approved copy <content_hash>, branch <branch>, worktree <path>, from <commit>`",
+			"With that line, implement asks nothing more about the build or about creating that branch and worktree.",
+			"Ask for build authorization when the line is missing, when the slice file or `intent.md` has a later approved copy, when the branch or the worktree is another one, or when the commits after the starting commit change more than `.odin/`.",
+		]);
+	});
+
+	it("design, revise, implement and plan point to the rule", () => {
+		for (const skill of ["design", "revise", "implement", "plan"])
+			expect
+				.soft(read(`skills/${skill}/SKILL.md`), skill)
+				.toContain("**Build authorization**");
+		expect(read("skills/design/SKILL.md")).not.toMatch(
+			/implement agrees the workspace and build authorization first/,
+		);
+		expect(read("skills/implement/SKILL.md")).toContain(
+			"asks the developer only for what is not already recorded",
+		);
+	});
+});
+
+describe("Slice 0 is asked only when the agent recommends it", () => {
+	it("design records the reason and goes on otherwise", () => {
+		expectAll(read("skills/design/SKILL.md"), [
+			'Ask the developer "Slice 0: prep refactor?" only when you recommend yes',
+			"Otherwise ask nothing: record the `seam-fit:` line and your reason in Developer Context as your own choice, show both in the summary that confirms the approach, and go on.",
+		]);
+	});
+});
+
+describe("the new rules are plain", () => {
+	it("no em dash in the approval rule", () => {
+		expect(
+			between(APPROVALS, "## Building On The Approval", "## Slice Candidate"),
+		).not.toContain("—");
+	});
+});

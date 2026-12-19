@@ -13,7 +13,7 @@ A plan is an optional scheduling projection, not a second specification or a sou
 
 Read `${CLAUDE_PLUGIN_ROOT}/skills/_shared/candidate-workflow.md` before proceeding, plus `${CLAUDE_PLUGIN_ROOT}/skills/_shared/briefs-and-approvals.md` and `${CLAUDE_PLUGIN_ROOT}/skills/_shared/review-and-integration.md` for brief layout, approvals, packet schema, and integration rules. Apply **Intent And Brief**, **Candidate Identity**, and **States And Evidence**; **Workspace And Authority** and **Integration** separate later build and merge consent from planning approval.
 
-This skill writes documents only. It never edits source; its `**Next step:**` names `/odin:implement`, which agrees the build with the developer before any source edit.
+This skill writes documents only. It never edits source; its `**Next step:**` names `/odin:implement`, which needs the shared **Build authorization** before any source edit.
 
 ## Metadata
 
@@ -86,7 +86,7 @@ Plan reads the lane from the brief or design frontmatter (`normal` when absent).
 
 1. Dispatch `slice-verifier` with `mode=intent`, the exact `artifact_path` identity, and each active `slice_id` (for a feature slice, its `odin packet --mode intent` packet, shared **Candidate Identity**). Review the projection against the canonical commitments and predecessor constraints.
 2. Dispatch independent `artifact-code-reviewer` and `artifact-coverage-reviewer` agents in parallel on the same stabilized intent. Read `${CLAUDE_PLUGIN_ROOT}/skills/_shared/artifact-review-dispatch.md` for dispatch and persistence.
-3. Present verified findings for user triage. Fix scheduling faults here; change a contract only at its owner after explicitly reopening it. Re-record the body hash after changes. Rerun intent review only when the projection splits, merges or reorders slices (the old-to-new mapping changes) or the review returned a blocker; other scheduling edits that pass the shared append-only check keep the current review, as **Candidate Identity** allows. The rerun stays inside the slice's one intent round (**Lanes**), even when design or revise ran the first review; if the rerun still finds a blocker, stop with the cap choices instead of starting another intent round.
+3. Present verified findings for user triage; after a review with 0 blockers, settle the small points as **Zero-blocker round** says instead (`artifact-review-dispatch.md`). Fix scheduling faults here; change a contract only at its owner after explicitly reopening it. Re-record the body hash after changes. Rerun intent review only when the projection splits, merges or reorders slices (the old-to-new mapping changes) or the review returned a blocker; other scheduling edits that pass the shared append-only check keep the current review, as **Candidate Identity** allows. The rerun stays inside the slice's one intent round (**Lanes**), even when design or revise ran the first review; if the rerun still finds a blocker, stop with the cap choices instead of starting another intent round.
 4. Preserve distinct unavailable, broken, failed, and passed states. Filling a `resolution` cell does not waive missing review or a failed gate; apply **States And Evidence** before finalization.
 
 Done when required intent reviews pass on the current projection (a review with 0 blockers stays valid under **Zero-blocker round**) and authoritative references. This is not candidate-mode review or acceptance of code.
@@ -99,7 +99,7 @@ Done when required intent reviews pass on the current projection (a review with 
 4. Flip `status: in-review` to `status: ready` only after required intent gates and finalization lint pass. Readiness describes reviewed planning intent; build approval and execution gates remain separate.
 5. Present the path, next slice, executable/unresolved counts, review outcome, and deferred scope. Never imply automatic commits, pushes, or merges.
 
-**Next step:** `/odin:implement <plan-path>` — build the next slice; implement agrees the workspace and build authorization first. Run `/clear` first, then this command, so the next stage starts in a fresh session; stop here instead if a developer decision or any other **Lanes** stop (a failed, broken, or missing gate) is pending.
+**Next step:** `/odin:implement <plan-path>` — build the next slice; implement asks for the build only when no recorded authorization covers it. Run `/clear` first, then this command, so the next stage starts in a fresh session; stop here instead if a developer decision or any other **Lanes** stop (a failed, broken, or missing gate) is pending.
 
 **Write the handoff (a step, not part of the message):** before printing the closing message, unless a stop is pending, run `node "${CLAUDE_PLUGIN_ROOT}/skills/_shared/handoff.mjs" write --next "<the next-step command>" [--artifact <path>] [--slice <id>] [--lane <lane>] [--decision "<open decision>"]...`; after `/clear`, Claude Code shows it once.
 

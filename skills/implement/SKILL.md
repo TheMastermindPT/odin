@@ -11,7 +11,7 @@ allowed-tools: Read, Edit, Write, Bash(*), Glob, Grep, Agent, ask_user_question,
 
 READ `${CLAUDE_PLUGIN_ROOT}/skills/_shared/candidate-workflow.md` before execution or resume. It owns the agreed brief and test contract, lane workspace setup and dirty-state preservation, candidate and contract identity, reviewer dispatch, and acceptance/integration gates. Follow that loop directly; a missing or broken shared workflow blocks execution.
 
-Another skill may start this skill as its next step (its `**Next step:**` line); this skill still agrees the brief, workspace, and build authorization with the developer before any source edit. Skills that supervise a candidate themselves use the shared loop directly.
+Another skill may start this skill as its next step (its `**Next step:**` line); this skill still needs an agreed brief, workspace, and **Build authorization** (shared workflow) before any source edit, and asks the developer only for what is not already recorded. Check the record as **Building On The Approval** says (`${CLAUDE_PLUGIN_ROOT}/skills/_shared/briefs-and-approvals.md`). Skills that supervise a candidate themselves use the shared loop directly.
 
 ## Input and Scope
 
@@ -61,13 +61,13 @@ After minimal green, enter the separate independent review/refactor gate in the 
 
 Apply project-defined gates and the shared **Available Quality Checks** for test-quality lint, CodeScene, and mutation. Mutation runs once, on the final candidate after the last review round's fixes or after the developer ends reviews; a run on an earlier candidate never counts for a later one. Discover actual commands, scope, thresholds, and tool guidance; preserve availability-based checks unless an explicit permitted exception is recorded. Record absent tools as `unavailable` and failed invocations as `broken` with diagnostics. A required gate stays blocking in either case; never silently waive it.
 
-Address verified findings in small changes. Re-run the affected tests after any edit, and the independent reviews when the last round returned a blocker; after a round with 0 blockers, picked fixes follow **Zero-blocker round** (`artifact-review-dispatch.md`); any new behavior starts its own expected-red cycle. Re-freeze the revision and discard stale approval claims, while keeping their old evidence. If dispatch or a required review fails, stop rather than self-approve.
+Address verified findings in small changes. Re-run the affected tests after any edit, and the independent reviews when the last round returned a blocker; after a round with 0 blockers, the small points and their fixes follow **Zero-blocker round** (`artifact-review-dispatch.md`); any new behavior starts its own expected-red cycle. Re-freeze the revision and discard stale approval claims, while keeping their old evidence. If dispatch or a required review fails, stop rather than self-approve.
 
 Completion criterion: the frozen current revision has passing required checks, and independent reviews with no unresolved blockers that are fresh or kept under **Zero-blocker round** with their unreviewed delta recorded.
 
 ## 4. Human Checkpoint
 
-Present the exact candidate revision, contract identity, changed scope, red/green evidence, review findings, gate outcomes, and remaining work. In the normal lane, ask the human to accept this revision, request changes, or pause; in fast, keep this report for the combined acceptance. Passing tests and reviewer approval do not supply human acceptance.
+Present the exact candidate revision, contract identity, changed scope, red/green evidence, review findings, every small point settled under **Zero-blocker round**, who decided it and what was done, the unreviewed delta, gate outcomes, and remaining work. In the normal lane, ask the human to accept this revision, request changes, or pause; in fast, keep this report for the combined acceptance. Passing tests and reviewer approval do not supply human acceptance.
 
 In the normal lane, stop until the human accepts the exact candidate revision. On that answer, with no further question, run `odin accept <slice-file> --commit <candidate_revision>` (shared **Slice Candidate Acceptance**); any result but `recorded` stops here. For a flat brief or a frozen snapshot the acceptance stays in `## Developer Context` and `odin accept` is not run. Edits after that checkpoint invalidate acceptance for the changed revision and require new tests, reviews, and acceptance. Only then may an authorized next slice start from this accepted predecessor via the shared setup. In fast, a slice whose gates pass becomes the predecessor for the next authorized slice without a stop, and the human accepts the combined result once before integration; on that answer run `odin accept` once per covered slice, each with the accepted combined commit. Every lane still stops at the shared **Lanes** stops. A request for one slice ends here even when more work is pending.
 
