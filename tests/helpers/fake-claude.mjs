@@ -101,11 +101,12 @@ export const fakeClaude = (dir) => {
 			"it did not take what it was told",
 		);
 	};
+	// What follows the last line end is a call that is still being written.
 	const calls = () =>
 		existsSync(at("calls.jsonl"))
 			? readFileSync(at("calls.jsonl"), "utf-8")
-					.trim()
 					.split("\n")
+					.slice(0, -1)
 					.map((line) => JSON.parse(line))
 			: [];
 

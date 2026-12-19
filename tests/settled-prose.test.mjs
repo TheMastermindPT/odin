@@ -1,5 +1,5 @@
 // tests/settled-prose.test.mjs — the W3 F4 settled prose, wired verbatim (the prose
-// owner's wording): the hooks.json description, the README's local-state and hooks
+// owner's wording): the hooks.json description, docs/reference.md's local-state and hooks
 // bullets, the multi-target `structural.mjs` and `scan-errors:` lines of deep-review's
 // discovery map and architectural-review's tool ingestion, the scout-mode `odin packet`
 // line of the W1 design, and the shadow-guidance containment notes of candidate-workflow.md.
@@ -35,8 +35,8 @@ describe("W3 F4 settled prose, verbatim", () => {
 		expect(description).not.toContain("—");
 	});
 
-	it("README.md: the local state and hooks bullets name the shadow guidance seen-marks", () => {
-		once("README.md", [
+	it("docs/reference.md: the local state and hooks bullets name the shadow guidance seen-marks", () => {
+		once("docs/reference.md", [
 			"  - `<git-common-dir>/odin/` (local cycle timing shards under `cycles/`, what `odin run` started and the questions it asked under `run/`, with the prompt and the output of a session only until its turn ended, prompt byte counts without prompt text, opt-in shadow guidance seen-marks under `guidance-seen/` pruned after 7 days, pending `/odin:issue` drafts, and the opt-in Python facts shadow log `facts-shadow.jsonl`; never committed).",
 			"opt-in shadow guidance seen-mark reset after compaction, and pending `/odin:issue` drafts.",
 			"  - `PreToolUse`: read-only rules for Odin's reviewer subagents, denial of secret-file reads, explicit confirmation before outward actions",
@@ -44,7 +44,7 @@ describe("W3 F4 settled prose, verbatim", () => {
 			"opt-in shadow guidance injection (inactive unless `.odin/config.json` enables shadow mode), and local cycle timing.",
 			"`PreCompact`: saves session state and resets shadow guidance seen-marks before compaction.",
 		]);
-		expect(read("README.md")).not.toContain(
+		expect(read("docs/reference.md")).not.toContain(
 			"prompt byte counts — never prompt text —",
 		);
 	});
