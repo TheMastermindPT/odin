@@ -275,8 +275,8 @@ branch name. Preserve the chain so final validation can inspect the whole change
    source, tests, and evidence. Keep reviewers read-only. Triage findings per the shared dispatch.
    Refactor only in this separate gate; rerun checks and obtain fresh candidate
    reviews after any source, test, contract, or relevant configuration change;
-   a contract change that keeps reviews valid under the append-only check
-   (**Candidate Identity**) is not such a change.
+   no reviews for a **Zero-blocker round** fix or a contract change the
+   append-only check keeps (**Candidate Identity**).
    Refactor in small behavior-preserving steps and rerun the relevant tests
    after each; revert a step that breaks them.
 5. Run the slice's required automated and manual verification, preserving exact

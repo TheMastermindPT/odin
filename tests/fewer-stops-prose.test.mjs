@@ -3,8 +3,11 @@
 // a contract just approved, a prep refactor the agent advises against), and for the
 // decisions that must still reach them. They inspect files, not agent compliance.
 
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { git, initRepo } from "./helpers/git-fixtures.mjs";
 
 const read = (path) =>
 	readFileSync(new URL(`../${path}`, import.meta.url), "utf8").replace(
@@ -87,6 +90,9 @@ describe("small points after a review with 0 blockers", () => {
 			"the agent settles the small points, and its fixes start no new review; `artifact-review-dispatch.md` (**Zero-blocker round**) says when to ask first",
 		);
 		expect(read(WORKFLOW)).not.toMatch(/developer-confirmed/);
+		expect(read(WORKFLOW)).toContain(
+			"no reviews for a **Zero-blocker round** fix or a contract change the append-only check keeps",
+		);
 	});
 
 	it("validate refuses a row the agent had no right to settle", () => {
@@ -139,12 +145,62 @@ describe("approving a slice contract also authorizes its build", () => {
 
 	it("the slice's own commit does not ask for the build again", () => {
 		expectAll(rule(), [
-			"`git log --format='%h%n%B' <from>..HEAD -- ':(top)' ':(top,exclude).odin'`",
-			"The slice's own commit is the only one listed, and its message names the slice ID",
-			"Two commits, or one that does not name the slice, means ask; a failed command is broken, never empty.",
+			"The slice's own commit is the only one listed, and its first bracket is exactly `<feature-slug>/<slice-id>`, from the trailer `Odin-Slice: <feature-slug>/<slice-id>`",
+			"Two commits, or any other bracket, means ask; a failed command is broken, never empty.",
 		]);
 		expect(read("skills/implement/SKILL.md")).toContain(
-			"exactly one commit (shared **Lanes**), and its message names the slice ID",
+			"exactly one commit (shared **Lanes**), and the last paragraph of its message carries the trailer `Odin-Slice: <feature-slug>/<slice-id>`",
+		);
+		expect(read("skills/commit/SKILL.md")).toContain(
+			"keep an `Odin-Slice:` or `Review:` trailer",
+		);
+	});
+
+	it("the documented git log tells the slice's own commit from a look-alike", () => {
+		const format = rule().match(/`git log --format='([^']+)'/)?.[1];
+		const repo = mkdtempSync(join(tmpdir(), "odin-slice-trailer-"));
+		const commit = (file, ...paragraphs) => {
+			writeFileSync(join(repo, file), "x\n");
+			git(repo, "add", file);
+			git(repo, "commit", "-q", ...paragraphs.flatMap((p) => ["-m", p]));
+		};
+		try {
+			initRepo(repo, { odin: true });
+			commit(
+				"a",
+				"feat: totals",
+				"Red: B1 failed",
+				"Odin-Slice: cart/s1\nCo-Authored-By: T <t@example.com>",
+			);
+			commit("b", "chore: bump aws1 and s1 bucket");
+			commit(".odin/c", "docs: approve s1");
+			const log = git(
+				repo,
+				"log",
+				`--format=${format}`,
+				"HEAD~3..HEAD",
+				"--",
+				":(top)",
+				":(top,exclude).odin",
+			);
+			expect(log.split("\n").map((line) => line.replace(/^\S+ /, ""))).toEqual([
+				"chore: bump aws1 and s1 bucket [] []",
+				"feat: totals [cart/s1] []",
+			]);
+		} finally {
+			rmSync(repo, { recursive: true, force: true });
+		}
+	});
+
+	it("both files have the Developer Context heading before the approval", () => {
+		expect(rule()).toContain(
+			"Give `intent.md` and the slice file their own `## Developer Context` heading, even with nothing under it, before you record the approval",
+		);
+		expect(read("skills/design/SKILL.md")).toContain(
+			"every other section goes in `intent.md`, with its own `## Developer Context` heading, even when empty",
+		);
+		expect(read("skills/implement/SKILL.md")).toContain(
+			"the research as `parent`, each with its own `## Developer Context` heading",
 		);
 	});
 
@@ -153,7 +209,10 @@ describe("approving a slice contract also authorizes its build", () => {
 			"`Commits authorized by the developer <date>: feature <slug>, branch <branch>`",
 			"It covers the commits of this feature's slices on that branch",
 			"It does not cover another branch or feature, a deep-review fix commit, a push, a merge or any cleanup.",
-			"Write it only from the developer's answer to the question about commits.",
+			"That question says that a yes covers one commit for each slice of this feature on that branch.",
+			"Write it only from a yes to a question that named every slice of the feature.",
+			"An answer about one slice covers that slice only",
+			"never write the feature line, and ask again for the next slice",
 		]);
 	});
 
