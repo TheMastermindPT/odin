@@ -39,7 +39,7 @@
 // that the shell would not expand counts only when that file exists, since a missing
 // file cannot leak. The heredoc-aware Bash reading is joined with the flat reading
 // the guard had before (the masked-base invariant, _secret-read-targets.mjs): it can
-// only add words, except the literals of a terminated sink body with no directory
+// only add words, except those names of code and the literals of a terminated sink body with no directory
 // change before it, so a misread comment, escape or marker never hides a word.
 //
 // Gaps (it reduces exposure, it does not guarantee it): a Grep with no path or glob

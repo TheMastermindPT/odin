@@ -52,6 +52,9 @@ describe("names of code in a program or a written text", () => {
 		],
 		["a spread", node("const o = { ...process.env, ...runner.env };")],
 		["a spread of a plain name", node("const o = { ...process.env, ...env };")],
+		["no argument at all", "python3 <<'EOF'\nprint(player.key )\nEOF"],
+		["flags only", "python -I -u <<'EOF'\nprint(player.key )\nEOF"],
+		["arguments after the -", "node - a b <<'EOF'\nuse( player.key )\nEOF"],
 		["piped output", "python3 - <<'EOF' | head -5\nprint(player.key )\nEOF"],
 		[
 			"after a substitution",
@@ -112,6 +115,64 @@ describe("what is still denied by name, with no such file there", () => {
 			"cat x | bash <<'EOF'\ncat server.key\nEOF",
 		],
 		[
+			"a shell after a pipe from python",
+			"python gen.py | bash <<'EOF'\ncat server.key\nEOF",
+		],
+		[
+			"a shell in a substitution of node's arguments",
+			"node show.mjs $(bash <<'EOF'\ncat server.key\nEOF\n)",
+		],
+		[
+			"a shell in a process substitution",
+			"python show.py <(bash <<'EOF'\ncat server.key\nEOF\n)",
+		],
+		[
+			"a heredoc before its command's name",
+			"python gen.py | <<'EOF' bash\ncat server.key\nEOF",
+		],
+		[
+			"a shell script in a python string",
+			python(
+				'import subprocess\nsubprocess.run("""\ngit show HEAD -- server.key\n""", shell=True)',
+			),
+		],
+		[
+			"a shell command given to os.system",
+			python('os.system("echo $(cat server.key)")'),
+		],
+		[
+			"a shell command given to child_process",
+			node(
+				"import { execSync } from 'node:child_process';\nexecSync(`\ncat server.key\n`)",
+			),
+		],
+		[
+			"a JavaScript string in backticks",
+			node("readFileSync(join(dir, `server.key`))"),
+		],
+		[
+			"data for a python script",
+			"python show.py --root certs <<'EOF'\nserver.key\nEOF",
+		],
+		[
+			"data for an inline program",
+			"python -c 'import sys' <<'EOF'\nserver.key\nEOF",
+		],
+		["data for node --eval", "node --eval=x <<'EOF'\nserver.key\nEOF"],
+		["a heredoc on another fd", "python - 3<<'EOF'\nserver.key\nEOF"],
+		[
+			"a program after a joined line",
+			"echo a \\\n b; node - <<'EOF'\nuse( server.key )\nEOF",
+		],
+		[
+			"a body line joined to its marker",
+			"node - <<EOF\nuse( server.key ) \\\nEOF\nEOF",
+		],
+		[
+			"backticks in a shell argument",
+			'bash -c "echo `git show HEAD -- server.key`"',
+		],
+		[
 			"an unquoted marker with a substitution",
 			"node - <<EOF\n$(cat server.key)\nEOF",
 		],
@@ -154,6 +215,12 @@ describe("the environment object of a program", () => {
 		],
 	])("denied: %s", (_name, command, tool) => {
 		expect(run(command, full, tool)).not.toBe(null);
+	});
+
+	it("is looked for in every folder a cd names", () => {
+		expect(
+			run("cd sub && cat process.env; cd ../full && cat process.env", base),
+		).not.toBe(null);
 	});
 
 	it("a path ending in that name is judged by name", () => {
