@@ -3,7 +3,7 @@
 		"(preamble)": "5340ef35c5dff55f5b38b566abc71795fc34f9232999e4d195658390dc01a9bb",
 		"Feature Folder And Flat Brief Layout": "2772884fc6bcd8aaecd5349a6a46e618181a271a66948d95b5c925682c402b79",
 		"Contract Identity And Approvals": "d627a2b79330c09e37c76ebb03de29b2d544eebcb43666b483c7939925256a4d",
-		"Slice Candidate Acceptance": "f48bf476aa932271267bc8a34f5e701bccde14f222fa09889290a6804bf7cc7e"
+		"Slice Candidate Acceptance": "0d005e5b3538d973ddc1477bcee8f9afbd98c5afe9686bc78c582aa1359747f0"
 	},
 	"skills/_shared/candidate-workflow.md": {
 		"(preamble)": "9a38d4c47b8d1759e8ce221d41d01945e9ab4d98c643de215fce7c42ff22cfc0",
@@ -30,10 +30,10 @@
 		"Slice Acceptance": "c9d70d34235a51f3a463f02a48b6a663206c93a4d5c61d6296dcdd4a74ec9bea",
 		"Proof Record": "53f2398839ea08d6353c1e0dad1ddbf80b52722f732dd84f3c2231b545571e5a",
 		"Re-proof Links And Follow-Up Runs": "716233ef35c913b46a53825e9d5ec3743f5112c538ba34f6632b537f520eb99c",
-		"Next Step": "cd2288be807e3a5afbb76f867f84e11beba4c512d6edbdd524e2ba270c41f445",
-		"Running The Steps": "f5ce3b7ae2627d56c68389f7d0470019d4590c3502cb63af5af854abf994bc85",
+		"Next Step": "81385b185019bc7b1da21b764733c4fa94e1da805f83fabe6a732cc3fa0b9b83",
+		"Running The Steps": "b283dff3c77f9e384580c4a30c330d0815b952c473075df798b38491d3de1e3a",
 		"Removing A Worktree": "4dde81506682b9233e9955ffdead3b7b9adc70d77772b70626905128a9e85e38",
-		"Worked-Out Arguments, --get And NEXT": "89bdac4de9de592f3e07c66610dc8208f5bbeb77e2c3729683c82b7eac0df66d"
+		"Worked-Out Arguments, --get And NEXT": "cdf189c59aa967dbca246e31f48d4eba9ec0091644d300fe0c0c9bd8be75e247"
 	},
 	"skills/_shared/review-and-integration.md": {
 		"(preamble)": "874ef73e84c6692ab5dfdbc5f126930915159956961d0e7a368b301f5b142974",

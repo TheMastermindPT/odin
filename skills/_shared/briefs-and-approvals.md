@@ -100,7 +100,10 @@ null and its note names the line). When the evidence is missing, or names anothe
 or contract, ask the developer.
 
 The slice frontmatter's `build_branch` names the branch the slice is built on. It is
-bookkeeping like `status`: adding or changing it keeps the approval.
+bookkeeping like `status`: adding or changing it keeps the approval. So does
+`later_slices` in `intent.md`, the ids of the slices planned after the first one, in
+order, on one line (`later_slices: [s2, s3]`). It names work and approves none: each of
+those slices still gets its own contract, approval and acceptance.
 
 `odin status` shows the acceptance of each slice (`data.features[].slices[].acceptance`)
 and changes nothing:

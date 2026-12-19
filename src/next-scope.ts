@@ -145,6 +145,7 @@ const designOutcome = (r: NextReads, file: string, call: Call): Placed => {
 		head,
 		fast: lane.fast,
 		toAccept: [],
+		later: null,
 	} as const;
 	return { where: where(lane), step: postBuild(r.chainLook, end) };
 };

@@ -57,8 +57,12 @@ ${contracts.map((c) => `### Test Contract: ${c}\n\n${behaviours(ids)}`).join("\n
 - 2026-11-20: agreed.
 `;
 
-export const intentText = ({ branch = "feat/alpha", lane = "normal" } = {}) =>
-	`${front({ branch, status: "ready", lane, lane_reasons: '["fixture"]' })}
+export const intentText = ({
+	branch = "feat/alpha",
+	lane = "normal",
+	later,
+} = {}) =>
+	`${front({ branch, status: "ready", lane, lane_reasons: '["fixture"]', later_slices: later })}
 # Alpha
 
 ### Test Contract: alpha

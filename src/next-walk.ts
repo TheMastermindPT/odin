@@ -12,7 +12,8 @@
 // earlier slice's accepted (or, fast, gate-passed) commit. Slices sharing one build
 // branch: an earlier one's candidate is the commit of its newest preflight line in the
 // branch's history. Past the last slice, next-state.ts postBuild, the range being the
-// last slice's (its base, exclusive, to the head).
+// last slice's (its base, exclusive, to the head), with the first slice the intent's
+// `later_slices` names that has no file yet.
 //
 // Importable: featureOutcome.
 
@@ -332,6 +333,15 @@ class FeatureWalk {
 		);
 	}
 
+	/** The first slice the intent plans that has no slice file, or null. */
+	later(): string | null {
+		const { intent } = this.feature;
+		if (intent === null) return null;
+		const known = new Set(this.slices.map((s) => s.id.toLowerCase()));
+		const planned = this.r.laterSlicesOf(intent.file);
+		return planned.find((id) => !known.has(id.toLowerCase())) ?? null;
+	}
+
 	ending(left: Left): Placed {
 		const { lane } = left;
 		const range = this.rangeOf(left);
@@ -347,6 +357,7 @@ class FeatureWalk {
 			toAccept: this.slices
 				.filter((s) => acceptedCommit(s) === null)
 				.map((s) => s.id),
+			later: this.later(),
 		};
 		const where = placed(
 			{ scope: "feature", feature: this.feature.slug },

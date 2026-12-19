@@ -14,8 +14,9 @@
 //   red-owed        a behaviour with no proven red or pin at the candidate (a proven
 //                   one at another commit is `stale`): the reprove-red line preflight's
 //                   own check prints, else agent work when no runner is known.
-// After the slices (postBuild), by the review whose `commit:` is in the last slice's
-// range (its base, exclusive, to the head), then the validation reports of the scope's
+// After the slices (postBuild), slice-owed (its design) while the intent plans one more
+// and no review of the last slice waits for a fix; else by the review whose `commit:` is
+// in the last slice's range (its base, exclusive, to the head), then the validation reports of the scope's
 // document: more-or-finish or flat-decision, deep-review-owed, review-cap or
 // review-blocked (fix commits counted after the newest slice commit only),
 // accept-before-validate (a flat design: always asked until a validation report on it
@@ -315,6 +316,8 @@ export type Ending = {
 	readonly head: string;
 	readonly fast: boolean;
 	readonly toAccept: readonly string[];
+	/** The first slice the intent still plans and nobody designed, or null. */
+	readonly later: string | null;
 };
 
 const moreOrFinish = (end: Ending): Step =>
@@ -324,9 +327,29 @@ const moreOrFinish = (end: Ending): Step =>
 		next: end.fast
 			? `none (the developer accepts the combined result at ${short(end.head)}, or drafts another slice)`
 			: `none (the developer decides: another slice with /odin:design ${end.folder}, or /odin:deep-review)`,
-		reason: "every slice is finished; whether more slices come is not recorded",
+		reason:
+			end.later === null
+				? "every slice is finished, and later_slices in the intent names no other"
+				: `every slice file is finished, and the intent plans ${end.later}`,
 		gate: null,
 	});
+
+/** The design of the next planned slice, once every slice before it is accepted. Its
+    contract is the developer's to approve. */
+const laterOwed = ({ doc, toAccept, later }: Ending): Step | null => {
+	if (later === null || toAccept.length > 0) return null;
+	return step({
+		state: "slice-owed",
+		stage: "design",
+		next: `/odin:design ${doc} ${later}`,
+		reason: `every slice file is accepted, and the intent plans ${later}, which has none`,
+		gate: {
+			name: "approval",
+			state: "pending",
+			evidence: [`${later}: no slice file`],
+		},
+	});
+};
 
 const flatDecision = (): Step =>
 	step({
@@ -524,15 +547,28 @@ const reviewsIn = (look: ChainLook, end: Ending): Review[] =>
 			(r) => look.reaches(r.sha, end.head) && !look.reaches(r.sha, end.base),
 		);
 
-/** The step after the slices: by the reviews in the last slice's range, then the
-    validation reports of the scope's document. */
+/** The step when no review is at the head: a fix of one that found blockers is reviewed
+    again before anything else comes. */
+const noneAtHead = (
+	look: ChainLook,
+	end: Ending,
+	inRange: readonly Review[],
+): Step => {
+	const isFix = inRange.some((r) => r.status !== "clear");
+	const later = isFix ? null : laterOwed(end);
+	if (later !== null) return later;
+	if (inRange.length === 0) return unreviewedStep(look, end);
+	return deepReviewOwed(look, end, inRange);
+};
+
+/** The step after the slices: by the reviews in the last slice's range, then the design
+    of the next planned slice, then the validation reports of the scope's document. */
 export const postBuild = (look: ChainLook, end: Ending): Step => {
 	const inRange = reviewsIn(look, end);
-	if (inRange.length === 0) return unreviewedStep(look, end);
 	const atHead = inRange.filter((r) => r.sha === end.head);
-	if (atHead.length === 0) return deepReviewOwed(look, end, inRange);
-	const blocked = reviewedStep(look, end, atHead);
-	if (blocked !== null) return blocked;
+	if (atHead.length === 0) return noneAtHead(look, end, inRange);
+	const owed = reviewedStep(look, end, atHead) ?? laterOwed(end);
+	if (owed !== null) return owed;
 	if (end.toAccept.length > 0) return acceptBeforeValidate(end);
 	if (end.kind === "design" && look.validations(end.doc).length === 0)
 		return acceptFlat(end);

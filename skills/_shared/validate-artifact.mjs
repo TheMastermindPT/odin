@@ -15,6 +15,7 @@
 //   - missing a required frontmatter field
 //   - a `lane` that is not fast or normal (an older `rigorous` reads as normal), a lane without non-empty `lane_reasons`,
 //     or `lane_reasons` without a lane (no lane fields at all is valid)
+//   - a `later_slices` that is no one-line list of slice ids (none at all is valid)
 //   - `status: ready` but body still holds unfilled `{template tokens}` in prose
 //   - TODO / TBD / FIXME left in prose where a placeholder stands (a line or bullet that starts
 //     with it, `TODO:`, a label's whole value, a whole table cell, alone in brackets) — not the
@@ -60,6 +61,7 @@ import { parseFences } from "./fences.mjs";
 import { splitFrontmatter } from "./frontmatter.mjs";
 import { isMain } from "./is-main.mjs";
 import { laneOf } from "./lane.mjs";
+import { laterSlices } from "./later-slices.mjs";
 import { realArg, useRealCwd } from "./real-path.mjs";
 import { contractProblems, contractSections } from "./test-contract.mjs";
 
@@ -396,6 +398,16 @@ function laneErrors(fm) {
 	return errors;
 }
 
+/** The error of a `later_slices` field that is no list of slice ids; absent is valid. */
+function laterSliceErrors(fm) {
+	try {
+		laterSlices(fm.later_slices);
+		return [];
+	} catch (error) {
+		return [error.message];
+	}
+}
+
 /** Normalized body hash — CRLF and trailing whitespace ignored so formatting churn is not flagged. */
 const bodyHash = (body) =>
 	createHash("sha256")
@@ -453,6 +465,9 @@ export function validateArtifact(
 	// 1b. Lane fields (candidate-workflow.md **Lanes**): optional, but when present `lane` is one
 	//     of the three lanes and carries its reasons. No lane at all reads as `normal` downstream.
 	errors.push(...laneErrors(fm));
+
+	// 1c. The slices an intent plans after the first (later-slices.mjs): optional, never torn.
+	errors.push(...laterSliceErrors(fm));
 
 	// Finalization checks apply when the artifact is already `ready` OR is being flipped to ready
 	// now (--finalizing) — the flip gate must run BEFORE the status Edit, so it cannot rely on the

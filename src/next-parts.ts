@@ -9,9 +9,9 @@
 // preflightCall.
 
 import { shellLine } from "../skills/_shared/shell-word.mjs";
-import { integrationBase } from "./call-context.ts";
+import { integrationBase, olderText } from "./call-context.ts";
 import type { Lane, NextReads } from "./next-read.ts";
-import { type Step, step, Unsure, unsure } from "./next-state.ts";
+import { type Step, short, step, Unsure, unsure } from "./next-state.ts";
 import { statusNext } from "./next-step.ts";
 import type { BriefView, FeatureView } from "./status-artifacts.ts";
 import { type Next, nextStep } from "./status-next.ts";
@@ -112,14 +112,19 @@ export const buildOwed = (file: string, why: string): Step =>
 		gate: { name: "build", state: "pending", evidence: [why] },
 	});
 
-/** The base a first slice (or a flat design) at `candidate` is judged against. */
+/** The base a first slice (or a flat design) at `candidate` is judged against; noted
+    when another, older one was passed over. */
 export const firstBase = (r: NextReads, candidate: string): string => {
 	const found = integrationBase({ root: r.root, candidate });
 	if ("why" in found)
 		throw unsure(
 			found.why,
-			"pass the base to the command, or settle what is above",
+			"a person settles it in git (pull or push main to bring main and origin/HEAD together), then runs odin next again",
 			[...(found.detail ?? [])],
+		);
+	if (found.older !== undefined)
+		r.notes.add(
+			`base: ${short(found.sha)}, the merge-base with ${found.refs[0]}${olderText(found.older)}`,
 		);
 	return found.sha;
 };

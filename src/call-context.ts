@@ -202,50 +202,97 @@ const candidateOf = ({ read, place: { slice }, flag }: Step): Choice => {
 
 const INTEGRATION_REFS = ["origin/HEAD", "main"] as const;
 
-/** The merge-base of `candidate` with each of `origin/HEAD` and `main` that exists. */
+/** A first slice's commit (a full id) in the repository at `root`. */
+type FirstSlice = { readonly root: string; readonly candidate: string };
+
+type MergeBase = { readonly ref: string; readonly sha: string };
+
+/** The merge-base of `candidate` with each of `origin/HEAD` and `main` that exists;
+    `older` is the one that was passed over because the other holds it. */
 type Integration =
-	| { readonly sha: string; readonly refs: readonly string[] }
+	| {
+			readonly sha: string;
+			readonly refs: readonly string[];
+			readonly older?: MergeBase;
+	  }
 	| { readonly why: string; readonly detail?: readonly string[] };
 
-/** The base a first slice's `candidate` is judged against, in the repository at
-    `root`: its merge-base with `origin/HEAD` and with `main`, those that exist; none, a
-    failed git call, or two that differ is a `why` (and the merge-bases as `detail`).
-    The one rule; `odin next` reads it too, before any context lookup. */
-export const integrationBase = ({
+const WHY_BASE = "cannot work out the base";
+
+/** The merge-bases of `candidate` with the integration refs that exist, or why not. */
+const mergeBases = ({
 	root,
 	candidate,
-}: {
-	readonly root: string;
-	readonly candidate: string;
-}): Integration => {
-	const why = "cannot work out the base";
+}: FirstSlice): readonly MergeBase[] | string => {
 	const refs = INTEGRATION_REFS.filter(
 		(ref) =>
 			runGit(root, ["rev-parse", "--verify", "-q", `${ref}^{commit}`]).ok,
 	);
-	const bases: { ref: string; sha: string }[] = [];
+	const bases: MergeBase[] = [];
 	for (const ref of refs) {
 		const run = runGit(root, ["merge-base", candidate, ref]);
 		if (!run.ok)
-			return {
-				why: `${why}: git merge-base with ${ref} failed: ${gitProblem(run)}`,
-			};
+			return `${WHY_BASE}: git merge-base with ${ref} failed: ${gitProblem(run)}`;
 		bases.push({ ref, sha: run.stdout.trim() });
 	}
-	const [first] = bases;
-	if (first === undefined) return { why: `${why}: no origin/HEAD or main` };
-	if (bases.some(({ sha }) => sha !== first.sha))
-		return {
-			why: `${why}: the merge-bases with ${bases.map(({ ref, sha }) => `${ref} (${short(sha)})`).join(" and ")} differ`,
-			detail: bases.map(({ ref, sha }) => `${sha} (merge-base with ${ref})`),
-		};
-	return { sha: first.sha, refs };
+	return bases;
 };
+
+const holds = (root: string, newer: MergeBase, older: MergeBase): boolean =>
+	runGit(root, ["merge-base", "--is-ancestor", older.sha, newer.sha]).ok;
+
+/** The base when the two merge-bases differ: the newer one, when it holds the other, as
+    with a `main` that is not pushed or not pulled yet. Never the candidate itself, which
+    would read as work with nothing in it. */
+const newerBase = (
+	{ root, candidate }: FirstSlice,
+	[a, b]: readonly [MergeBase, MergeBase],
+): Integration => {
+	const order = [
+		[a, b],
+		[b, a],
+	] as const;
+	const found = order.find(([newer, older]) => holds(root, newer, older));
+	if (found !== undefined && found[0].sha !== candidate) {
+		const [{ ref, sha }, older] = found;
+		return { sha, refs: [ref], older };
+	}
+	const reason =
+		found === undefined
+			? "neither holds the other"
+			: `${found[0].ref} already holds the candidate`;
+	const named = [a, b].map(({ ref, sha }) => `${ref} (${short(sha)})`);
+	return {
+		why: `${WHY_BASE}: the merge-bases with ${named.join(" and ")} differ, and ${reason}`,
+		detail: [a, b].map(({ ref, sha }) => `${sha} (merge-base with ${ref})`),
+	};
+};
+
+/** The base a first slice's `candidate` (a full commit id) is judged against, in the
+    repository at `root`: its merge-base with `origin/HEAD` and with `main`, those that
+    exist, and the newer one when they differ (newerBase). None, a failed git call, or two
+    of which neither holds the other is a `why` (and the merge-bases as `detail`).
+    The one rule; `odin next` reads it too, before any context lookup. */
+export const integrationBase = (slice: FirstSlice): Integration => {
+	const bases = mergeBases(slice);
+	if (typeof bases === "string") return { why: bases };
+	const [first, second] = bases;
+	if (first === undefined)
+		return { why: `${WHY_BASE}: no origin/HEAD or main` };
+	if (second !== undefined && second.sha !== first.sha)
+		return newerBase(slice, [first, second]);
+	return { sha: first.sha, refs: bases.map(({ ref }) => ref) };
+};
+
+/** `; the one with main (abc1234) is older`, or nothing. */
+export const olderText = (older: MergeBase | undefined): string =>
+	older === undefined
+		? ""
+		: `; the one with ${older.ref} (${short(older.sha)}) is older`;
 
 /** The base of a first slice (integrationBase), or a stop naming the flag. */
 const firstBase = (step: Step, candidate: string): Choice => {
 	const { read, flag } = step;
-	const why = "cannot work out the base";
 	const found = integrationBase({ root: read.repo.root, candidate });
 	if ("why" in found)
 		throw stop({
@@ -255,12 +302,12 @@ const firstBase = (step: Step, candidate: string): Choice => {
 		});
 	if (found.sha === candidate)
 		throw stop({
-			why: `${why}: the merge-base with ${found.refs[0]} is the candidate itself`,
+			why: `${WHY_BASE}: the merge-base with ${found.refs[0]} is the candidate itself`,
 			flag,
 		});
 	return {
 		value: found.sha,
-		part: `base ${short(found.sha)} (from merge-base with ${found.refs.join(" and ")})`,
+		part: `base ${short(found.sha)} (from merge-base with ${found.refs.join(" and ")}${olderText(found.older)})`,
 	};
 };
 

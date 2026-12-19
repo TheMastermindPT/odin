@@ -327,6 +327,7 @@ describe("B10: the post-build chain reads full commits, one fix cycle per slice 
 				head,
 				lane: "normal",
 				toAccept,
+				later: null,
 			}).next;
 		expect(asked(["s1"])).toMatch(
 			/or accept s1 at bbbbbbb and \/odin:validate/,
