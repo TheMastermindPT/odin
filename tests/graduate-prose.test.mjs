@@ -2,7 +2,7 @@
 // verbatim from the prose owner's pack. The new /odin:graduate skill
 // (skills/graduate/SKILL.md) states its two tracks, its hard rules and the commands
 // that prove each track; init, annotate, deep-review and architectural-review point at
-// it; the README counts match the shipped skills and `odin --help`; the CHANGELOG
+// it; docs/reference.md's counts match the shipped skills and `odin --help`; the CHANGELOG
 // carries it under [Unreleased]. Every piece is plain: no em dash.
 
 import { spawnSync } from "node:child_process";
@@ -144,27 +144,27 @@ describe("the skills that point at /odin:graduate", () => {
 	});
 });
 
-describe("README.md and CHANGELOG.md", () => {
-	it("the README counts match the shipped skills and `odin --help`", () => {
-		const readme = read("README.md");
+describe("docs/reference.md and CHANGELOG.md", () => {
+	it("the reference's counts match the shipped skills and `odin --help`", () => {
+		const reference = read("docs/reference.md");
 		const skills = shippedSkills().length;
 		const commands = standaloneCommands().length;
-		expect(readme).toContain(`**${skills} composable slash workflows,`);
-		expect(readme).toContain(`${commands} standalone \`odin\` CLI commands`);
+		expect(reference).toContain(`**${skills} composable slash workflows,`);
+		expect(reference).toContain(`${commands} standalone \`odin\` CLI commands`);
 		expect([skills, commands]).toEqual([21, 30]);
 	});
 
-	it("the README names /odin:graduate in the Support row and `odin lessons` among the gates", () => {
-		const readme = read("README.md");
-		const support = readme
+	it("the reference names /odin:graduate in the Support row and `odin lessons` among the gates", () => {
+		const reference = read("docs/reference.md");
+		const support = reference
 			.split("\n")
 			.filter((line) => line.startsWith("| **Support** |"));
 		expect(support).toHaveLength(1);
 		expect(support[0]).toContain("`/odin:graduate`");
-		expect(readme).toContain(
+		expect(reference).toContain(
 			"`odin ratchet` (`--update`, `--selftest`), `odin lessons` (`check`, `list`)",
 		);
-		expect(readme).not.toContain("- **Graduate-to-Rule & Defect Memory:**");
+		expect(reference).not.toContain("- **Graduate-to-Rule & Defect Memory:**");
 	});
 
 	it("the CHANGELOG adds /odin:graduate under [Unreleased], above the release", () => {
