@@ -9,6 +9,7 @@ import {
 	existsSync,
 	mkdirSync,
 	readFileSync,
+	renameSync,
 	writeFileSync,
 } from "node:fs";
 import { hostname } from "node:os";
@@ -19,7 +20,7 @@ import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import { toEnvelope } from "../src/contract.ts";
 import { validate } from "../src/json-schema-check.ts";
 import { runCommand, runFeature } from "../src/run.ts";
-import { fakeClaude, result } from "./helpers/fake-claude.mjs";
+import { fakeClaude, result, text } from "./helpers/fake-claude.mjs";
 import { world } from "./helpers/next-fixtures.mjs";
 import { commonDirOf, git, gitDirOf, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
@@ -275,7 +276,12 @@ describe("--answer-to", () => {
 			const w = twoWorktrees();
 			const send = (to) => run(w, [`--answer-to=${to}`, "--answer=x"]);
 			logLines(w, w.second, starting());
-			refuses(w, send("aaaaaaaa.1"), /still works and has asked nothing/, 0);
+			refuses(
+				w,
+				send("aaaaaaaa.1"),
+				/cannot tell whether beta s2 implement has asked something.*run odin run in .*second; nothing was sent/,
+				0,
+			);
 			const ended = { event: "ended", id: OTHER, outcome: "finished" };
 			logLines(w, w.second, ended, { event: "command", next: "n" });
 			refuses(w, send("aaaaaaaa.1"), /asked nothing, and the run went on/, 0);
@@ -410,41 +416,236 @@ describe("the stops that ask for words without a question", () => {
 		TIMEOUT,
 	);
 
-	it.each([
-		[1, /it did not start; run odin run again to start the step anew$/],
-		[
-			2,
-			/your answer did not reach it, give it again with odin run --answer-to=aaaaaaaa\.2/,
-		],
-	])(
-		"a turn %i that never started says what to do",
-		(number, why) => {
+	it(
+		"a first turn that never started: only a new run, since there is no session to go on with",
+		() => {
 			const w = twoWorktrees();
-			const step = { turn: number, since: Date.now() };
-			logLines(w, w.dir, starting(step));
+			logLines(w, w.dir, starting({ since: Date.now() }));
 			const outcome = run(w, [], { during: [(skip) => skip(MIN)] });
-			refuses(w, outcome, why, 0);
+			refuses(
+				w,
+				outcome,
+				/it did not start; run odin run again to start the step anew$/,
+				0,
+			);
+			refuses(
+				w,
+				run(w, ["--answer-to=aaaaaaaa.1", "--answer=go on"]),
+				/never reached Claude.*nothing was sent/,
+				0,
+			);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("an answer that did not reach the session", () => {
+	/** The ways a turn ends before Claude printed an event. */
+	const LOST = [
+		["there is no claude on PATH", null],
+		["claude ends at once", { lines: [], status: 1, stderr: "no network" }],
+		["claude prints no event", { lines: ["not JSON"], status: 0 }],
+	];
+
+	it.each(LOST)(
+		"%s: the question stays open under its id, and the next answer is the one that counts",
+		(_, told) => {
+			const w = twoWorktrees();
+			const { id, stop } = askedIn(w);
+			const { PATH } = w.claude.env;
+			if (told === null) w.claude.env.PATH = dirname(process.execPath);
+			const calls = told === null ? 1 : 2;
+			const lost = run(w, [`--answer-to=${id}`, "--answer=Old"], {
+				during:
+					told === null
+						? []
+						: [() => w.claude.called(2), () => w.claude.stop(told)],
+			});
+			refuses(
+				w,
+				lost,
+				new RegExp(
+					`question is still open: give the answer again with odin run --answer-to=${id} `,
+				),
+				calls,
+			);
+			expect(lost.envelope.summary).not.toContain("go on");
+			w.claude.env.PATH = PATH;
+			expect(answerOf(w.dir)).toBe(null);
+			expect(run(w, ["--questions"]).text).toContain(`id ${id}`);
+			expect(run(w).text).toBe(stop.text);
+			run(w, [`--answer-to=${id}`, "--answer=Recent"], {
+				during: turn(w, calls + 1),
+			});
+			const sent = w.claude.calls().at(-1);
+			expect(sent).toMatchObject({ turn: "--resume" });
+			expect(sent.prompt).toContain("\n\nRecent\n\n");
+			expect(answerOf(w.dir).questions[0].answer).toBe("Recent");
+			refuses(
+				w,
+				run(w, [`--answer-to=${id}`, "--answer=Old"]),
+				/was answered at/,
+				calls + 1,
+			);
 		},
 		TIMEOUT,
 	);
 
 	it(
-		"no claude on PATH when the answer is sent: it can be given again",
+		"the runner died while it was sent: nothing is told as answered, and the next run finds out",
+		() => {
+			const w = twoWorktrees();
+			logLines(w, w.dir, starting(), asks());
+			logLines(w, w.dir, starting({ turn: 2, since: Date.now() }));
+			refuses(
+				w,
+				run(w, ["--answer-to=aaaaaaaa.1", "--answer=x"]),
+				/cannot tell whether the answer given to aaaaaaaa\.1 at .* arrived.*run odin run in .*linked; nothing was sent/,
+				0,
+			);
+			refuses(
+				w,
+				run(w, [], { during: [(skip) => skip(MIN)] }),
+				/it did not start; .*still open: give the answer again with odin run --answer-to=aaaaaaaa\.1 /,
+				0,
+			);
+			expect(run(w).envelope.data.id).toBe("aaaaaaaa.1");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"the answer is kept as soon as it arrived, also when another run follows the session",
 		() => {
 			const w = twoWorktrees();
 			const { id } = askedIn(w);
-			const { PATH } = w.claude.env;
-			w.claude.env.PATH = dirname(process.execPath);
-			const call = [`--answer-to=${id}`, "--answer=Old"];
-			refuses(
-				w,
-				run(w, call),
-				/no claude command on PATH.*give it again with odin run --answer-to=\w{8}\.2 /,
-			);
-			w.claude.env.PATH = PATH;
-			const again = [`--answer-to=${id.replace(/1$/, "2")}`, "--answer=Old"];
-			run(w, again, { during: turn(w, 2) });
-			expect(w.claude.calls()[1].prompt).toContain("\n\nOld\n\n");
+			const stopped = new Error("the runner died");
+			expect(() =>
+				run(w, [`--answer-to=${id}`, "--answer=Old"], {
+					during: [
+						() => w.claude.called(2),
+						() => {
+							throw stopped;
+						},
+					],
+				}),
+			).toThrow(stopped);
+			expect(answerOf(w.dir)).toBe(null);
+			let kept = null;
+			run(w, [], {
+				during: [
+					() => w.claude.print(text("I go on.")),
+					() => {},
+					() => {
+						kept = answerOf(w.dir);
+					},
+					() => w.claude.end(),
+				],
+			});
+			expect(kept.questions).toMatchObject([{ answer: "Old" }]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a later answer of the window itself is never overwritten",
+		() => {
+			const w = twoWorktrees();
+			const { id } = askedIn(w);
+			const later = {
+				at: new Date(Date.now() + 2_000).toISOString(),
+				session_id: "window",
+				worktree: w.dir,
+				questions: [],
+			};
+			run(w, [`--answer-to=${id}`, "--answer=Old"], {
+				during: [
+					() => w.claude.called(2),
+					() => {
+						const dir = `${gitDirOf(w.dir)}/odin`;
+						mkdirSync(dir, { recursive: true });
+						writeFileSync(`${dir}/last-answer.json`, JSON.stringify(later));
+						w.claude.end();
+					},
+				],
+			});
+			expect(answerOf(w.dir)).toEqual(later);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("which worktree a question is of", () => {
+	const isOutOfReach = (w, id) => {
+		const list = run(w, ["--questions"], { dir: w.main });
+		expect(list.exitCode).toBe(0);
+		expect(list.text).toMatch(/^no open question in a worktree that is there/);
+		expect(list.text).toContain(`(id ${id}) is out of reach`);
+		const sent = run(w, [`--answer-to=${id}`, "--answer=x"], { dir: w.main });
+		refuses(w, sent, /cannot be answered: its worktree .*nothing was sent/);
+	};
+
+	it(
+		"a worktree made again at the same path does not take over the question",
+		() => {
+			const w = twoWorktrees();
+			const { id } = askedIn(w);
+			git(w.main, "worktree", "remove", "--force", w.dir);
+			git(w.main, "worktree", "add", "-q", w.dir, "feat/s1");
+			isOutOfReach(w, id);
+			const { envelope } = run(w, [], { during: turn(w, 2) });
+			expect(w.claude.calls()[1].turn).toBe("--session-id");
+			expect(envelope.data.stopped).toBe("nothing-changed");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a locked worktree that is not there now blocks nothing, and its question is back with it",
+		() => {
+			const w = twoWorktrees();
+			const { id } = askedIn(w);
+			git(w.main, "worktree", "lock", w.dir);
+			const away = `${w.root}/away`;
+			renameSync(w.dir, away);
+			isOutOfReach(w, id);
+			logLines(w, w.second, starting(), asks());
+			run(w, ["--answer=x", "--max-steps=1"], {
+				dir: w.second,
+				during: turn(w, 2),
+			});
+			expect(w.claude.calls()[1].id).toBe(OTHER);
+			renameSync(away, w.dir);
+			expect(run(w, ["--questions"]).envelope.data.questions).toMatchObject([
+				{ id },
+			]);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("a damaged log", () => {
+	it(
+		"names no line to delete, and one that lost a line is damaged, never another question",
+		() => {
+			const w = twoWorktrees();
+			const turns = [
+				starting(),
+				asks({ turn: 1 }),
+				starting({ turn: 2 }),
+				asks({ turn: 2, asked: "Another?" }),
+			];
+			const file = logLines(w, w.second, ...turns.slice(0, 2), "{", turns[3]);
+			const send = () => run(w, ["--answer-to=aaaaaaaa.1", "--answer=x"]);
+			refuses(w, send(), /line 3 of .* is damaged/, 0);
+			expect(JSON.stringify(send().envelope)).not.toContain("delete");
+			writeFileSync(file, "");
+			logLines(w, w.second, ...turns.slice(0, 2), turns[3]);
+			refuses(w, send(), /line 3 of .* is damaged/, 0);
+			writeFileSync(file, "");
+			const old = turns.map(({ turn: _, ...line }) => line);
+			logLines(w, w.second, turns[0], old[1], old[3]);
+			refuses(w, send(), /line 3 of .* is damaged/, 0);
 		},
 		TIMEOUT,
 	);
@@ -577,12 +778,12 @@ describe("--questions", () => {
 			const { exitCode, text } = run(w, ["--questions"]);
 			expect(exitCode).toBe(0);
 			expect(text).toMatch(
-				/^no open question in a worktree that is still there\n.*Gone: beta s2 implement \(id aaaaaaaa\.1\).*second-/s,
+				/^no open question in a worktree that is there\n.*Gone: beta s2 implement \(id aaaaaaaa\.1\).*second-/s,
 			);
 			refuses(
 				w,
 				run(w, ["--answer-to=aaaaaaaa.1", "--answer=x"]),
-				/its worktree was removed or moved; nothing was sent/,
+				/cannot be answered: its worktree .*nothing was sent/,
 				0,
 			);
 		},

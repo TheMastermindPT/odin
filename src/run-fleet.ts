@@ -1,10 +1,12 @@
 // run-fleet.ts: what the run logs (run-log.ts) of all worktrees of a repository say, and
 // which session an answer may go to. Nothing is stored here: the logs are the only record.
-// A worktree is one of
-//   open      its newest turn asked, and nothing started since;
+// A worktree that is there is one of
+//   open      its newest turn asked, and no later one reached its session;
 //   working   its newest turn has no end yet, and an `odin run` follows it;
 //   unknown   its log cannot be read, or nobody follows that turn, so it may have asked;
 //   idle      no session, or one that ended without a question.
+// What a log keeps of a worktree that is not there (removed, moved, made again at the same
+// path, or on a drive that is away) is out of reach: it is shown, and blocks nothing.
 // An answer goes to the turn its id names (`--answer-to`), or, with no id, to the one open
 // question. Anything else is a Stopped, before anything is sent: an answered question, an
 // unknown id, or one that cannot be told. run.ts calls checkAnswer under the lock of the
@@ -14,17 +16,18 @@
 // Gone.
 
 import { existsSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import { listWorktrees } from "../skills/_shared/worktrees.mjs";
 import { isLockHeld } from "./preserve-lock.ts";
 import {
 	LOG_NAME,
-	type Log,
 	type Newest,
 	RunLog,
 	readLog,
 	type Step,
 } from "./run-log.ts";
+import { gitDirOf } from "./run-place.ts";
 import { answerWith, idOf } from "./run-show.ts";
 import { Stopped } from "./run-step.ts";
 import type { Repo } from "./status-git.ts";
@@ -37,14 +40,10 @@ type State =
 	| { readonly kind: "unknown"; readonly why: string }
 	| { readonly kind: "idle" };
 
-/** A worktree and its log. */
-export type Place = {
-	readonly path: string;
-	readonly log: RunLog;
-	readonly state: State;
-};
+/** A worktree that is there, and what its log says. */
+export type Place = { readonly path: string; readonly state: State };
 
-/** A log whose worktree was removed or moved, with the turn it left without an end. */
+/** A log with a turn that is out of reach, or (null) one that cannot be read. */
 export type Gone = { readonly folder: string; readonly turn: Newest | null };
 
 const messageOf = (error: unknown): string =>
@@ -74,73 +73,96 @@ const isNamed =
 
 const nameOf = ({ label, stage }: Step): string => `${label} ${stage}`;
 
-const stateOf = (path: string, log: RunLog): State => {
+/** Whether `turn` was left without an end, or with a question. */
+const isLeft = (turn: Newest | undefined): turn is Newest =>
+	turn !== undefined && turn.ended === null;
+
+/** What to say of a turn with no end that no run follows: it may have asked. */
+const unfollowed = (step: Step, path: string): string =>
+	`cannot tell whether ${nameOf(step)} has asked something, since no odin run follows its session; run odin run in ${path}`;
+
+const stateIn = (path: string, log: RunLog): State => {
 	const isFollowed = (): boolean => isLockHeld(log, new Date());
 	// Looked at before and after the log is read: a run may start or end in between.
 	const wasFollowed = isFollowed();
-	let turn: Newest | null;
-	try {
-		turn = log.newest();
-	} catch (error) {
-		return { kind: "unknown", why: messageOf(error) };
-	}
+	const turn = log.newest();
 	if (turn === null || turn.ended !== null) return { kind: "idle" };
 	if (turn.asked !== null) return { kind: "open", turn, asked: turn.asked };
 	if (wasFollowed || isFollowed()) return { kind: "working", turn };
-	return {
-		kind: "unknown",
-		why: `cannot tell whether ${nameOf(turn.step)} has asked something, since no odin run follows its session; run odin run in ${path}`,
-	};
+	return { kind: "unknown", why: unfollowed(turn.step, path) };
 };
 
-/** The worktrees of the repository that are there. */
-const logsOf = ({ root, commonDir }: Home) =>
+const logAt = ({ commonDir }: Home, path: string): RunLog =>
+	new RunLog({ commonDir, root: path, gitDir: gitDirOf(path) });
+
+/** The worktrees of the repository that are there. One that git still lists may be on a
+    drive that is away. */
+const pathsOf = ({ root }: Home): readonly string[] =>
 	listWorktrees(root)
-		.filter(({ bare, prunable }) => !bare && !prunable)
-		.map(({ path }) => ({ path, log: new RunLog({ commonDir, root: path }) }));
+		.filter(({ bare, path }) => !bare && existsSync(path))
+		.map(({ path }) => path);
 
-/** Every worktree of the repository, with what its log says now. */
+/** Every worktree of the repository that is there, with what its log says now. */
 export const fleetOf = (repo: Home): readonly Place[] =>
-	logsOf(repo).map(({ path, log }) => ({
-		path,
-		log,
-		state: stateOf(path, log),
-	}));
+	pathsOf(repo).map((path) => {
+		try {
+			return { path, state: stateIn(path, logAt(repo, path)) };
+		} catch (error) {
+			return { path, state: { kind: "unknown", why: messageOf(error) } };
+		}
+	});
 
-/** The logs of worktrees that are no longer there, when they left something open. */
+/** What the log in `folder` of no worktree that is there keeps. */
+const strayIn = (folder: string): readonly Gone[] => {
+	try {
+		const { turns, damaged } = readLog(join(folder, LOG_NAME));
+		if (damaged !== null) return [{ folder, turn: null }];
+		const turn = turns.at(-1);
+		return isLeft(turn) ? [{ folder, turn }] : [];
+	} catch {
+		return [{ folder, turn: null }];
+	}
+};
+
+/** What the worktree at `path` keeps of a former one there. A log that cannot be read is
+    its own row of fleetOf. */
+const formerAt = (repo: Home, path: string): readonly Gone[] => {
+	try {
+		const log = logAt(repo, path);
+		const turn = log.read().former.at(-1);
+		return isLeft(turn) ? [{ folder: log.root, turn }] : [];
+	} catch {
+		return [];
+	}
+};
+
+/** What the logs keep that is out of reach. */
 export const goneLogs = (repo: Home): readonly Gone[] => {
 	const root = join(repo.commonDir, "odin", "run");
 	if (!existsSync(root)) return [];
-	const known = new Set(logsOf(repo).map(({ log }) => log.root));
-	return readdirSync(root)
-		.map((name) => join(root, name))
-		.filter((folder) => !known.has(folder))
-		.flatMap((folder): readonly Gone[] => {
-			try {
-				const { turns, damaged } = readLog(join(folder, LOG_NAME));
-				if (damaged !== null) return [{ folder, turn: null }];
-				const turn = turns.at(-1);
-				return turn === undefined || turn.ended !== null
-					? []
-					: [{ folder, turn }];
-			} catch {
-				return [{ folder, turn: null }];
-			}
-		});
+	const paths = pathsOf(repo);
+	const known = new Set(paths.map(cycleShardId));
+	return [
+		...readdirSync(root)
+			.filter((name) => !known.has(name))
+			.flatMap((name) => strayIn(join(root, name))),
+		...paths.flatMap((path) => formerAt(repo, path)),
+	];
 };
 
-/** Why a part of the log `file` cannot be read, or null. */
-const lostIn = (file: string, { lost }: Log): string | null =>
-	lost === null ? null : `line ${lost} of ${file} is damaged`;
-
-/** The turns of `log` that `to` names, and what of it cannot be read. */
-const searched = (log: RunLog, to: QuestionId) => {
+/** The turns in the log of `path` that `to` names, and what of it cannot be read. */
+const searched = (repo: Home, path: string, to: QuestionId) => {
 	try {
-		const read = readLog(log.file);
-		const ids = read.turns.filter(isNamed(to)).map(({ step }) => step.id);
-		return { ids, problem: lostIn(log.file, read) };
+		const log = logAt(repo, path);
+		const { turns, lost } = log.read();
+		const found = turns
+			.filter(isNamed(to))
+			.map(({ step }) => ({ path, id: step.id }));
+		const problem =
+			lost === null ? null : `line ${lost} of ${log.file} is damaged`;
+		return { found, problem };
 	} catch (error) {
-		return { ids: [], problem: messageOf(error) };
+		return { found: [], problem: messageOf(error) };
 	}
 };
 
@@ -154,7 +176,7 @@ const unknownId = (
 	);
 	if (isGone)
 		return new Stopped(
-			`${to.text} cannot be answered: its worktree was removed or moved; nothing was sent`,
+			`${to.text} cannot be answered: its worktree is not there now (removed, moved, made again, or on a drive that is away); nothing was sent`,
 		);
 	return new Stopped(
 		problem === null
@@ -165,11 +187,8 @@ const unknownId = (
 
 /** The worktree whose session `to` names. */
 export const worktreeOf = (repo: Home, to: QuestionId): string => {
-	const all = logsOf(repo).map(({ path, log }) => ({
-		path,
-		...searched(log, to),
-	}));
-	const found = all.flatMap(({ path, ids }) => ids.map((id) => ({ path, id })));
+	const all = pathsOf(repo).map((path) => searched(repo, path, to));
+	const found = all.flatMap((one) => one.found);
 	const [first] = found;
 	if (first === undefined) {
 		const problems = all.flatMap(({ problem }) => problem ?? []);
@@ -191,44 +210,67 @@ const clockOf = (at: number, now: number): string => {
 	return then.slice(isToday ? 11 : 0, 16);
 };
 
-/** Why nothing can go to `to`, which is not the newest turn of `log`. */
-const overReason = (log: RunLog, to: QuestionId, now: number): Stopped => {
-	const { turns } = readLog(log.file);
+/** Where an answer is about to go: the worktree, under its lock, and its log. */
+type Target = { readonly repo: Home; readonly log: RunLog };
+
+/** Why nothing can go to `to`, which is not the newest turn of the log. */
+const overReason = (
+	{ repo, log }: Target,
+	to: QuestionId,
+	now: number,
+): Stopped => {
+	const { turns } = log.read();
 	const at = turns.findIndex(isNamed(to));
 	const later = turns[at + 1];
 	if (at === -1 || later === undefined)
 		return new Stopped(`no question has the id ${to.text}; nothing was sent`);
 	const time = clockOf(later.step.since, now);
+	if (later.step.id !== turns[at]?.step.id)
+		return new Stopped(
+			`${to.text} is over: a newer session started at ${time}; nothing was sent`,
+		);
+	const isOpenEnded = isLeft(later) && later.asked === null;
 	return new Stopped(
-		later.step.id === turns[at]?.step.id
-			? `${to.text} was answered at ${time}; nothing was sent`
-			: `${to.text} is over: a newer session started at ${time}; nothing was sent`,
+		isOpenEnded
+			? `cannot tell whether the answer given to ${to.text} at ${time} arrived, since no odin run follows its session; run odin run in ${repo.root}; nothing was sent`
+			: `${to.text} was answered at ${time}; nothing was sent`,
 	);
 };
 
-const refuseWorking = ({ ended, asked }: Newest): void => {
-	if (ended === null && asked === null)
-		throw new Stopped(
-			"the session still works and has asked nothing: run odin run to follow it",
-		);
+/** Refuses a turn with no end: the caller holds the lock, so no run follows it. */
+const refuseUnfollowed = ({ repo }: Target, turn: Newest): void => {
+	if (isLeft(turn) && turn.asked === null)
+		throw new Stopped(`${unfollowed(turn.step, repo.root)}; nothing was sent`);
 };
 
-/** The newest turn of `log`, which `to` must name. */
-const namedTurn = (log: RunLog, to: QuestionId, now: number): Newest => {
-	const newest = log.newest();
-	if (newest === null || !isNamed(to)(newest)) throw overReason(log, to, now);
-	refuseWorking(newest);
-	if (newest.asked === null && newest.isPassed)
-		throw new Stopped(
-			`${to.text} asked nothing, and the run went on after it; nothing was sent`,
-		);
-	return newest;
+/** Why nothing can be said to the session of a turn that ended, or null. */
+const silentReason = ({
+	asked,
+	isReached,
+	isPassed,
+}: Newest): string | null => {
+	if (!isReached)
+		return "never reached Claude, so there is no session to go on with; run odin run to start its step anew";
+	return asked === null && isPassed
+		? "asked nothing, and the run went on after it"
+		: null;
+};
+
+/** The newest turn of the log, which `to` must name. */
+const namedTurn = (target: Target, to: QuestionId, now: number): Newest => {
+	const newest = target.log.newest();
+	if (newest === null || !isNamed(to)(newest))
+		throw overReason(target, to, now);
+	refuseUnfollowed(target, newest);
+	const why = silentReason(newest);
+	if (why === null) return newest;
+	throw new Stopped(`${to.text} ${why}; nothing was sent`);
 };
 
 /** What other worktrees may wait for, one line each. */
-const othersOf = (repo: Home, log: RunLog): readonly string[] =>
+const othersOf = ({ repo, log }: Target): readonly string[] =>
 	fleetOf(repo)
-		.filter((place) => place.log.root !== log.root)
+		.filter(({ path }) => basename(log.root) !== cycleShardId(path))
 		.flatMap(({ path, state }) => {
 			if (state.kind === "unknown") return [`${path}: ${state.why}`];
 			if (state.kind !== "open") return [];
@@ -236,20 +278,26 @@ const othersOf = (repo: Home, log: RunLog): readonly string[] =>
 			return [`${path}: ${nameOf(step)} has a question, id ${idOf(step)}`];
 		});
 
-/** The newest turn of `log`, which must hold the one open question. */
-const onlyQuestion = (repo: Home, log: RunLog): Newest => {
-	const newest = log.newest();
-	const others = othersOf(repo, log);
+/** How to speak to the session of a turn that asked nothing, when that can be done. */
+const orSpeak = (turn: Newest): string =>
+	silentReason(turn) === null
+		? `, or ${answerWith(turn.step)} only to tell that session something new`
+		: "";
+
+/** The newest turn of the log, which must hold the one open question. */
+const onlyQuestion = (target: Target): Newest => {
+	const newest = target.log.newest();
+	const others = othersOf(target);
 	if (newest === null)
 		throw new Stopped(
 			"there is no session to answer here: run odin run first, or name the question with --answer-to",
 			others,
 		);
-	refuseWorking(newest);
+	refuseUnfollowed(target, newest);
 	const { step, asked } = newest;
 	if (asked === null)
 		throw new Stopped(
-			`the last session here (${nameOf(step)}) has no open question, so nothing was sent: run odin run to go on${newest.isPassed ? "" : `, or ${answerWith(step)} only to tell that session something new`}`,
+			`the last session here (${nameOf(step)}) has no open question, so nothing was sent: run odin run to go on${orSpeak(newest)}`,
 			others,
 		);
 	if (others.length > 0)
@@ -260,10 +308,10 @@ const onlyQuestion = (repo: Home, log: RunLog): Newest => {
 	return newest;
 };
 
-/** The turn of `log` that an answer goes to: the one `to` names, or with null the one open
-    question of the repository. Throws a Stopped when there is none. */
+/** The turn that an answer goes to: the one `to` names, or with null the one open question
+    of the repository. Throws a Stopped when there is none. */
 export const checkAnswer = (
-	{ repo, log }: { readonly repo: Home; readonly log: RunLog },
+	target: Target,
 	to: QuestionId | null,
 	now: number,
-): Newest => (to === null ? onlyQuestion(repo, log) : namedTurn(log, to, now));
+): Newest => (to === null ? onlyQuestion(target) : namedTurn(target, to, now));

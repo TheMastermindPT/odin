@@ -39,7 +39,7 @@ import {
 } from "./contract.ts";
 import { nextCommand } from "./next.ts";
 import { takeLock } from "./preserve-lock.ts";
-import { keepAnswer } from "./run-answer.ts";
+import { answerRecord, type Kept, keepAnswer } from "./run-answer.ts";
 import {
 	checkAnswer,
 	type QuestionId,
@@ -59,7 +59,7 @@ import {
 	wordLines,
 } from "./run-show.ts";
 import { type Plan, planOf, Stopped, type Work } from "./run-step.ts";
-import { type Ended, Unsure, watchTurn } from "./run-watch.ts";
+import { type Ended, Undelivered, Unsure, watchTurn } from "./run-watch.ts";
 import { type Repo, readRepo } from "./status-git.ts";
 
 const USAGE =
@@ -248,8 +248,41 @@ class Run {
 		}
 	}
 
-	/** Waits for the end of the turn of `step`; notes one that ended badly. */
-	#watch(step: Step): Ended {
+	/** What to do after the turn of `step`, noted as undelivered, for the reason `why`: its
+	    answer is given again to the question it was for, which is open again. */
+	#afterUndelivered({ id }: Step, { message, detail }: Undelivered): Stopped {
+		const newest = this.#log.newest();
+		if (newest?.step.id !== id || !newest.isReached)
+			return new Stopped(
+				`${message}; run odin run again to start the step anew`,
+				detail,
+			);
+		const again = answerWith(newest.step);
+		return new Stopped(
+			newest.asked === null
+				? `${message}; your words did not reach the session: say them again with ${again}, or run odin run again to start the step anew`
+				: `${message}; your answer did not reach the session, so its question is still open: give the answer again with ${again}`,
+			detail,
+		);
+	}
+
+	/** Notes the turn of `step` that ended badly with `error`; the stop for it. */
+	#endedBadly(step: Step, error: Stopped): Stopped {
+		if (error instanceof Unsure)
+			return new Stopped(error.message, [`log: ${this.#log.file}`]);
+		const { id, turn } = step;
+		const end = { event: "ended", id, turn, outcome: error.message } as const;
+		if (!(error instanceof Undelivered)) {
+			this.#note(step, end);
+			return error;
+		}
+		this.#note(step, { ...end, undelivered: true });
+		return this.#afterUndelivered(step, error);
+	}
+
+	/** Waits for the end of the turn of `step`. The answer it brings counts as the
+	    developer's from the moment that Claude has it. */
+	#watch(step: Step, answer: Kept | null): Ended {
 		const { sleep, now } = this.#at;
 		try {
 			return watchTurn({
@@ -257,38 +290,31 @@ class Run {
 				turn: step,
 				since: step.since,
 				say: (text) => this.#say(step, text),
+				onReached: () => {
+					if (answer !== null) keepAnswer(this.#repo, step.id, answer);
+				},
 				sleep,
 				now,
 			});
 		} catch (error) {
-			if (error instanceof Unsure)
-				throw new Stopped(error.message, [
-					`log: ${this.#log.file} (delete its last line only when that session has ended)`,
-				]);
-			if (error instanceof Stopped)
-				this.#note(step, {
-					event: "ended",
-					id: step.id,
-					outcome: error.message,
-				});
-			throw error;
+			throw error instanceof Stopped ? this.#endedBadly(step, error) : error;
 		}
 	}
 
 	/** Follows the turn of `step` to its end, and notes it: the stop when it asked. */
-	#follow(step: Step): CommandResult | null {
-		const { id, label, next, key, since } = step;
-		const { asked, text } = this.#watch(step);
+	#follow(step: Step, answer: Kept | null): CommandResult | null {
+		const { id, turn, label, next, key, since } = step;
+		const { asked, text } = this.#watch(step, answer);
 		const took = tookText(this.#at.now() - since);
 		const outcome = asked === null ? "finished" : "asked";
 		this.#steps.push({ label, next, outcome, session: id });
 		for (const line of wordLines(text)) this.#at.say(line);
 		this.#say(step, `${outcome}, ${took}`);
 		if (asked !== null) {
-			this.#note(step, { event: "asked", id, asked });
+			this.#note(step, { event: "asked", id, turn, asked });
 			return this.#ask(step, asked);
 		}
-		this.#note(step, { event: "ended", id, outcome });
+		this.#note(step, { event: "ended", id, turn, outcome });
 		this.#last = {
 			key,
 			look: `the session ended with "${plain(text)}". To answer it: ${answerWith(step)}`,
@@ -296,8 +322,12 @@ class Run {
 		return null;
 	}
 
-	/** Starts the turn `given` with `prompt`, and follows it. */
-	#turn(given: Omit<Step, "since">, prompt: string): CommandResult | null {
+	/** Starts the turn `given` with `prompt`, which brings `answer`, and follows it. */
+	#turn(
+		given: Omit<Step, "since">,
+		prompt: string,
+		answer: Kept | null = null,
+	): CommandResult | null {
 		const { label, stage } = given;
 		const lead = leadOf(this.#host.sessions(), this.#repo.commonDir);
 		if ("name" in lead) this.#say(given, `its tech lead is ${lead.name}`);
@@ -308,9 +338,9 @@ class Run {
 			);
 		// The look at the sessions may take long, and the start has a limit of its own.
 		const step = { ...given, since: this.#at.now() };
-		this.#log.add({ event: "starting", ...step });
+		this.#log.add({ event: "starting", ...step, answer });
 		this.#host.start(step, { name: `odin ${label} ${stage}`, prompt, lead });
-		return this.#follow(step);
+		return this.#follow(step, answer);
 	}
 
 	#startSession(plan: Plan & { readonly kind: "agent" }): CommandResult | null {
@@ -359,12 +389,13 @@ class Run {
 	#answer(answer: string): CommandResult | null {
 		const now = this.#at.now();
 		const at = { repo: this.#repo, log: this.#log };
-		const { step, asked } = checkAnswer(at, this.#call.to, now);
-		if (asked !== null)
-			keepAnswer(this.#repo, { id: step.id, asked, answer, now });
+		const { step, asked, tried } = checkAnswer(at, this.#call.to, now);
 		this.#say(step, "goes on with your answer");
-		const turn = { ...step, turn: step.turn + 1 };
-		return this.#turn(turn, answerPrompt(answer));
+		return this.#turn(
+			{ ...step, turn: tried + 1 },
+			answerPrompt(answer),
+			asked === null ? null : answerRecord({ asked, answer, now }),
+		);
 	}
 
 	/** What the newest session needs before anything may start: the answer it gets, the
@@ -377,7 +408,7 @@ class Run {
 		const { step, asked } = newest;
 		if (asked !== null) return this.#ask(step, asked);
 		this.#say(step, "following it again");
-		return this.#follow(step);
+		return this.#follow(step, newest.answer);
 	}
 
 	/** The stop before `plan`, or null when the run goes on with it. */

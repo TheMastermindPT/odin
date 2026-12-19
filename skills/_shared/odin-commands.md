@@ -250,7 +250,9 @@ first step.
 `odin run --questions` lists every open question of all worktrees, oldest first, with its
 id, and starts nothing. Use it when you do not know what is open, such as in a new
 window, and ask about one worktree at a time. When an answer is refused, nothing was sent:
-read that list, and never send the answer to another id. A row that it cannot tell (exit
+read that list, and never send the answer to another id. When a stop says that the answer
+did not reach the session, give the same answer again to the id it prints; do not ask the
+developer twice. A row that it cannot tell (exit
 2) may hide a question: say so, and never call it "no open question". An `--answer` without
 an id works only for the one open question of the repository, asked in this worktree.
 

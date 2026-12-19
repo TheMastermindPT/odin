@@ -5,13 +5,15 @@
 //   finished   it ended well without one;
 //   a Stopped  it ended any other way, or never started, or its process is gone;
 //   an Unsure  its process is gone, and whether the session still works cannot be told,
-//              so it is not noted as ended and nothing may start beside it.
+//              so it is not noted as ended and nothing may start beside it;
+//   an Undelivered  it ended before Claude printed one event, so nothing it was given
+//              arrived. The first event is told at once (onReached).
 // How long a turn may take is not limited, and it is never silent: what the session says,
 // at most every two minutes; every command that was refused; a question, also while
 // something its turn started still runs; and when nothing was printed
 // for five minutes, that, with the last thing it did.
 //
-// Importable: watchTurn, Ended, Unsure.
+// Importable: watchTurn, Ended, Unsure, Undelivered.
 
 import {
 	type Event,
@@ -25,6 +27,8 @@ import { answerWith, plain, readable } from "./run-show.ts";
 import { Stopped } from "./run-step.ts";
 
 const POLL_MS = 2_000;
+/** Until its first event: the answer must be kept before the session can act on it. */
+const FIRST_POLL_MS = 200;
 const MIN_MS = 60_000;
 const NEWS_MS = 2 * MIN_MS;
 const QUIET_MS = 5 * MIN_MS;
@@ -39,6 +43,11 @@ export class Unsure extends Stopped {
 	override name = "Unsure";
 }
 
+/** The turn ended and Claude never got its prompt; the message does not say what to do. */
+export class Undelivered extends Stopped {
+	override name = "Undelivered";
+}
+
 /** How a turn ended: its last words, and its questions (the input of AskUserQuestion as
     JSON, or the words as they came). */
 export type Ended = { readonly text: string; readonly asked: string | null };
@@ -49,6 +58,8 @@ type Watched = {
 	/** When the turn started (ms). */
 	readonly since: number;
 	readonly say: (text: string) => void;
+	/** Called once, when Claude has the prompt of the turn. */
+	readonly onReached: () => void;
 	readonly sleep: (ms: number) => void;
 	readonly now: () => number;
 };
@@ -93,6 +104,8 @@ class Told {
 	news: string | null = null;
 	/** True from a result on, until the session says or does something again. */
 	isOver = false;
+	/** True once Claude itself printed an event. */
+	isReached = false;
 	readonly refused: string[] = [];
 	readonly #asked: string[] = [];
 
@@ -117,6 +130,8 @@ class Told {
 	}
 
 	add(event: Event): void {
+		// The lines of run-launch.ts are no event of Claude, nor is one that is no JSON.
+		if (!/^(?:$|odin_)/.test(String(event.type ?? ""))) this.isReached = true;
 		if (event.type === "odin_start") this.pid = Number(event.pid);
 		if (event.type === "odin_exit") this.exit = event;
 		if (event.type === "result") this.#onResult(event);
@@ -136,6 +151,7 @@ class Watcher {
 	/** When its turn was last seen not to be over. */
 	#workedAt: number;
 	#lookedAt = 0;
+	#isReached = false;
 
 	constructor(watched: Watched) {
 		this.#w = watched;
@@ -180,36 +196,28 @@ class Watcher {
 		);
 	}
 
-	#stopped(
-		why: string,
-		orElse = `, or ${answerWith(this.#w.turn, "go on")} to let the same session go on`,
-	): Stopped {
+	#stopped(why: string): Stopped {
 		const { host, turn } = this.#w;
-		const { asked } = this.#told;
+		const { asked, isReached } = this.#told;
 		const errors = host.errors(turn);
-		return new Stopped(
-			`the session stopped before its step was done: ${why}${errors === "" ? "" : ` (${errors})`}; run odin run again to start the step anew${orElse}`,
-			[
-				...(asked === null ? [] : ["it had asked:", ...readable(asked)]),
-				`session: claude --resume ${turn.id}`,
-			],
-		);
+		const what = `the session stopped before its step was done: ${why}${errors === "" ? "" : ` (${errors})`}`;
+		const detail = [
+			...(asked === null ? [] : ["it had asked:", ...readable(asked)]),
+			`session: claude --resume ${turn.id}`,
+		];
+		return isReached
+			? new Stopped(
+					`${what}; run odin run again to start the step anew, or ${answerWith(turn, "go on")} to let the same session go on`,
+					detail,
+				)
+			: new Undelivered(what, detail);
 	}
 
 	/** Throws when the turn did not start in time. From then on it cannot start late. */
 	#refuseUnstarted(): void {
 		const { host, turn, since, now } = this.#w;
 		if (now() - since >= START_MS && host.claim(turn))
-			throw this.#stopped("it did not start", this.#answerAgain());
-	}
-
-	/** What to do about the answer of a turn that never reached its session; nothing for a
-	    first turn, which has no answer and no session to go on with. */
-	#answerAgain(): string {
-		const { turn } = this.#w;
-		return turn.turn === 1
-			? ""
-			: `, or, since your answer did not reach it, give it again with ${answerWith(turn)}`;
+			throw this.#stopped("it did not start");
 	}
 
 	/** True while the process behind the session runs, or a sign of it is fresh. */
@@ -243,9 +251,8 @@ class Watcher {
 
 	#ended({ status, code, message, signal }: Event): Ended {
 		if (code === "ENOENT")
-			throw new Stopped(
-				"there is no claude command on PATH: install Claude Code, or add it to PATH, then run odin run again" +
-					this.#answerAgain(),
+			throw new Undelivered(
+				"there is no claude command on PATH: install Claude Code, or add it to PATH",
 			);
 		const { failure } = this.#told;
 		const why = String(message ?? signal ?? `exit ${status}`);
@@ -258,6 +265,10 @@ class Watcher {
 	#look(): Ended | null {
 		const events = this.#stream.read();
 		for (const event of events) this.#told.add(event);
+		if (this.#told.isReached && !this.#isReached) {
+			this.#isReached = true;
+			this.#w.onReached();
+		}
 		if (events.length > 0) this.#quietAt = this.#w.now();
 		for (const refused of this.#told.refused.splice(0))
 			this.#w.say(`refused: ${refused}`);
@@ -276,7 +287,7 @@ class Watcher {
 		for (;;) {
 			const ended = this.#look();
 			if (ended !== null) return ended;
-			this.#w.sleep(POLL_MS);
+			this.#w.sleep(this.#isReached ? POLL_MS : FIRST_POLL_MS);
 		}
 	}
 }

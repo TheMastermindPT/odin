@@ -651,7 +651,7 @@ describe("R4 a question of a session is shown and answered where odin run runs",
 			cutOff(w);
 			const busy = run(w, { args: ["--answer", "yes"] });
 			expect(busy.envelope.summary).toMatch(
-				/still works and has asked nothing/,
+				/cannot tell whether alpha s1 implement has asked something/,
 			);
 			expect(w.claude.calls()).toHaveLength(1);
 			w.claude.end();
@@ -1114,9 +1114,9 @@ describe("R8 after the run was killed during a step", () => {
 			expect(new Set(times).size).toBe(times.length);
 			expect(logOf(w).map((l) => [l.event, l.turn, l.outcome])).toEqual([
 				["starting", 1, undefined],
-				["asked", undefined, undefined],
+				["asked", 1, undefined],
 				["starting", 2, undefined],
-				["ended", undefined, "finished"],
+				["ended", 2, "finished"],
 			]);
 		},
 		TIMEOUT,

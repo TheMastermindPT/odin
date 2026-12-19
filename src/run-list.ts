@@ -56,8 +56,8 @@ const questionRow =
 
 const goneRow = ({ folder, turn }: Gone): string =>
 	turn === null
-		? `Gone: a worktree that was removed or moved, and its run log cannot be read: ${folder}`
-		: `Gone: ${nameOf(turn)} (id ${idOf(turn.step)}) is out of reach, since its worktree was removed or moved; its run log is ${folder}`;
+		? `Gone: the run log of a worktree that is not there now, and it cannot be read: ${folder}`
+		: `Gone: ${nameOf(turn)} (id ${idOf(turn.step)}) is out of reach, since its worktree is not there now (removed, moved, made again, or on a drive that is away); its run log is ${folder}`;
 
 type Found = {
 	readonly open: readonly In<"open">[];
@@ -70,7 +70,7 @@ const headOf = ({ open, gone }: Found): string => {
 	if (open.length > 0) return countText(open.length);
 	return gone.length === 0
 		? "no open question"
-		: "no open question in a worktree that is still there";
+		: "no open question in a worktree that is there";
 };
 
 const workingLine = (working: Found["working"]): string => {

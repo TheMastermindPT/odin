@@ -5,26 +5,41 @@
 // decision recorded there would have no human answer behind it. Like the hook it keeps the
 // label that was picked, or `other`: never the question's text or the answer's.
 //
-// Importable: keepAnswer.
+// The answer is read into that form when it is given (answerRecord), goes into the run log
+// with its turn, and is written here only once Claude got it (keepAnswer): what stands as
+// the human answer is never one that no session heard.
+//
+// Importable: answerRecord, keepAnswer, Kept.
 
 import { createHash } from "node:crypto";
 import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { readLastAnswer } from "../skills/_shared/approval.mjs";
 import { listOf } from "./run-question.ts";
+import { plain } from "./run-show.ts";
 import type { Repo } from "./status-git.ts";
 
 type Given = {
-	/** The session that asked, what it asked, and the answer. */
-	readonly id: string;
+	/** What the session asked, and the answer. */
 	readonly asked: string;
 	readonly answer: string;
 	/** When it was answered (ms). */
 	readonly now: number;
 };
 
+/** An answer as it is kept: when it was given, and per question the label or `other`. */
+export type Kept = {
+	readonly at: string;
+	readonly questions: readonly unknown[];
+};
+
 type Asked = { readonly [field: string]: unknown };
 
 type Answer = { readonly answer: string; readonly isOnly: boolean };
+
+/** `text` as it is compared: the window shows a question on one line, and may write an
+    accent as one character or as two. */
+const compared = (text: unknown): string => plain(String(text)).normalize();
 
 /** The label of `options` that a line of `answer` gives after the question's text, or that
     is all of the answer to the only question; else `other`. A label beside other words is
@@ -33,15 +48,18 @@ const labelIn = (
 	{ question, options }: Asked,
 	{ answer, isOnly }: Answer,
 ): string => {
+	const asked = compared(question);
 	const lines = answer
 		.split("\n")
-		.map((line) => line.trim())
-		.filter((line) => line !== "" && line !== question);
-	const isGiven = (label: string): boolean =>
-		isOnly
+		.map(compared)
+		.filter((line) => line !== "" && line !== asked);
+	const isGiven = (label: string): boolean => {
+		const named = `${asked}: ${compared(label)}`;
+		return isOnly
 			? lines.length === 1 &&
-				[label, `${question}: ${label}`].includes(String(lines[0]))
-			: lines.includes(`${question}: ${label}`);
+					[compared(label), named].includes(String(lines[0]))
+			: lines.includes(named);
+	};
 	const labels = (Array.isArray(options) ? options : [])
 		.map((option) => String(Object(option).label ?? ""))
 		.filter((label) => label !== "")
@@ -60,26 +78,43 @@ const recordOf = (asked: unknown, answer: Answer) => {
 	};
 };
 
-/** Writes the answer, through a temp file so that no reader sees half of it. */
-export const keepAnswer = (
-	{ gitDir, root }: Repo,
-	{ id, asked, answer, now }: Given,
-): void => {
-	const dir = join(gitDir, "odin");
+/** The answer to `asked` in the form that is kept. */
+export const answerRecord = ({ asked, answer, now }: Given): Kept => {
 	const questions = listOf(asked) ?? [{ question: asked }];
-	const last = {
+	const isOnly = questions.length === 1;
+	return {
 		at: new Date(now).toISOString(),
-		session_id: id,
-		worktree: root,
 		questions: questions.map((question) =>
-			recordOf(question, { answer, isOnly: questions.length === 1 }),
+			recordOf(question, { answer, isOnly }),
 		),
 	};
+};
+
+/** Whether the human answer in `file` is as new as `kept`, such as one the developer gave
+    in a window of the worktree since. */
+const isNewer = (file: string, { at }: Kept): boolean => {
+	const read = readLastAnswer(file);
+	const last = "last" in read ? read.last : undefined;
+	return last !== undefined && Date.parse(last.at) >= Date.parse(at);
+};
+
+/** Writes the answer that the session `id` got, through a temp file so that no reader sees
+    half of it. */
+export const keepAnswer = (
+	{ gitDir, root }: Repo,
+	id: string,
+	kept: Kept,
+): void => {
+	const dir = join(gitDir, "odin");
+	const file = join(dir, "last-answer.json");
+	if (isNewer(file, kept)) return;
+	const { at, questions } = kept;
 	mkdirSync(dir, { recursive: true });
-	const next = join(dir, `last-answer.json.${process.pid}.tmp`);
+	const next = `${file}.${process.pid}.tmp`;
 	try {
+		const last = { at, session_id: id, worktree: root, questions };
 		writeFileSync(next, JSON.stringify(last));
-		renameSync(next, join(dir, "last-answer.json"));
+		renameSync(next, file);
 	} finally {
 		rmSync(next, { force: true });
 	}
