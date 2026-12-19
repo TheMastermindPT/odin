@@ -1,246 +1,284 @@
-// board-waiting.ts — "Is anything waiting on me?": the Waiting on you section of
-// `odin board`'s page (copy spec section 3). In order: an agent's open question, a map
-// step blocked on the human, a started or finished step whose plan is not (or no
-// longer) approved, then a worktree's pending approval or reconcile, deduped by its
-// normalised target (several worktrees can share one gitignored `.odin/`), never one
-// the map's drift already covers. The map items listed here are recorded, so the
-// effort's progress never lists them again.
+// board-waiting.ts — what waits for the developer on `odin board`'s page: one entry per
+// piece of work, with everything that waits in it and what to do about it. In order: an
+// agent's open question, a map step blocked on the human, a plan without an approval, a
+// plan that changed after it, a built step to accept, and files Odin cannot reconcile.
+// Several worktrees can share one gitignored `.odin/`, so a file waits once however many
+// name it. Where Odin could not tell, the page says so and never that nothing waits.
 
-import { norm, stepLabel } from "./board-copy.ts";
-import type { Drift } from "./board-drift.ts";
 import {
-	drawer,
+	norm,
+	type Piece,
+	pieceOfCopy,
+	pieceOfFeature,
+	pieceOfFile,
+	pieceOfItem,
+	pieceOfRow,
+} from "./board-copy.ts";
+import {
+	clock,
 	type Html,
 	h,
-	itemRow,
-	label,
-	mono,
+	idOf,
 	NOTHING,
-	pair,
+	named,
 	plural,
-	RING,
 	section,
-	span,
-	strong,
 } from "./board-html-parts.ts";
-import {
-	dependsPair,
-	idPair,
-	issuePair,
-	planPair,
-	statusPair,
-} from "./board-items.ts";
 import type { BoardRow, MapBoard } from "./board-read.ts";
-import type { Ctx } from "./board-view.ts";
-import type { MapItem } from "./map-file.ts";
-import { agoText } from "./status-waiting.ts";
+import type { BoardView } from "./board-view.ts";
+import type { FeatureView } from "./status-artifacts.ts";
 
-export type WaitKind =
+type Kind =
 	| "question"
 	| "blocked"
-	| "approval"
-	| "worktree-approval"
+	| "approve"
+	| "re-approve"
+	| "accept"
 	| "reconcile";
 
-type Entry = { readonly kind: WaitKind; readonly html: Html };
+/** One thing that waits: `on` is what it is about, the same for the same thing. */
+type Note = {
+	readonly kind: Kind;
+	readonly piece: Piece;
+	readonly on: string;
+	/** When a question was asked (ISO). */
+	readonly at?: string;
+	/** The work is already marked finished. */
+	readonly finished?: boolean;
+};
 
-/** What waits on the human, and the map items among it. */
+/** Everything that waits in one piece of work. */
 export type Waiting = {
-	readonly entries: readonly Entry[];
-	readonly itemIds: ReadonlySet<string>;
+	readonly piece: Piece;
+	readonly notes: readonly Note[];
 };
 
-const questionOf = (row: BoardRow, ctx: Ctx): Entry[] => {
-	const waiting = row.waiting_on;
-	if (row.state !== "ok" || waiting?.who !== "human") return [];
-	const step = stepLabel(row, ctx.view);
-	const ago = span(agoText(waiting.asked_at, ctx.now));
-	const sentence =
-		step === null
-			? h`An agent on ${strong(row.name)} asked you a question (${ago}).`
-			: h`An agent working on ${strong(step)} asked you a question (${ago}).`;
-	const details = drawer([
-		pair("checkout", mono(row.name)),
-		pair("asked at", span(waiting.asked_at)),
-		pair("feature", mono(row.feature ?? "none")),
-	]);
-	return [
-		{
-			kind: "question",
-			html: itemRow(RING.doing, sentence, label("warn", "Question"), details),
-		},
-	];
+// ---- what waits ----------------------------------------------------------------------
+
+const questionsOf = (view: BoardView): Note[] =>
+	view.board.worktrees.flatMap((row): Note[] => {
+		const { waiting_on: waiting } = row;
+		if (row.state !== "ok" || waiting?.who !== "human") return [];
+		const piece = pieceOfRow(view, row) ?? pieceOfCopy(row);
+		return [{ kind: "question", piece, on: row.path, at: waiting.asked_at }];
+	});
+
+const APPROVAL_KIND: { readonly [state: string]: Kind } = {
+	none: "approve",
+	reopens: "re-approve",
 };
 
-const blockedOf = (item: MapItem, board: MapBoard): Html =>
-	itemRow(
-		RING.blocked,
-		h`${strong(item.title)} is blocked and waiting on your decision.`,
-		label("err", "Blocked"),
-		drawer([
-			idPair(item),
-			pair("owner", span("human")),
-			...planPair(item.ref),
-			...dependsPair(item, board.items),
-			...issuePair(item, board),
-		]),
-	);
-
-const STATUS_PHRASE: ReadonlyMap<string, string> = new Map([
-	["doing", "in progress"],
-	["review", "ready for review"],
-	["done", "marked finished"],
-]);
-
-type RefDrift = Extract<Drift, { readonly ref: string }>;
-
-const approvalOf = (d: RefDrift, item: MapItem, board: MapBoard): Html => {
-	const status = STATUS_PHRASE.get(item.status) ?? item.status;
-	const reopens = d.approval === "reopens";
-	const sentence = reopens
-		? h`${strong(item.title)} is ${status}, but its plan changed after approval and needs a fresh look.`
-		: h`${strong(item.title)} is ${status}, but its plan hasn't been approved yet.`;
-	return itemRow(
-		RING.doing,
-		sentence,
-		label("warn", reopens ? "Needs re-approval" : "Needs approval"),
-		drawer([
-			idPair(item),
-			statusPair(item),
-			pair("plan file", mono(d.ref)),
-			pair("approval", span(d.approval), "warn"),
-			...dependsPair(item, board.items),
-			...issuePair(item, board),
-		]),
-	);
-};
-
-/** The map's entries: blocked-on-human steps, then unapproved started work. */
-const mapEntries = (
-	board: MapBoard,
-	itemIds: Set<string>,
-	covered: Set<string>,
-): Entry[] => {
+const mapNotes = (board: MapBoard): Note[] => {
 	const blocked = board.items
 		.filter((i) => i.status === "blocked" && i.owner === "human")
-		.map((item): Entry => {
-			itemIds.add(item.id);
-			return { kind: "blocked", html: blockedOf(item, board) };
-		});
-	const approvals = board.drift.flatMap((d): Entry[] => {
+		.map((i): Note => ({ kind: "blocked", piece: pieceOfItem(i), on: i.id }));
+	const unapproved = board.drift.flatMap((d): Note[] => {
+		if (!("ref" in d)) return [];
 		const item = board.items.find((i) => i.id === d.item);
-		if (!("ref" in d) || item === undefined) return [];
-		itemIds.add(item.id);
-		covered.add(norm(d.ref));
-		return [{ kind: "approval", html: approvalOf(d, item, board) }];
+		const kind = APPROVAL_KIND[d.approval];
+		if (item === undefined || kind === undefined) return [];
+		const finished = item.status === "done";
+		return [{ kind, piece: pieceOfItem(item), on: d.ref, finished }];
 	});
-	return [...blocked, ...approvals];
+	return [...blocked, ...unapproved];
 };
 
-type LeadCopy = {
-	readonly kind: WaitKind;
-	readonly right: Html;
-	readonly sentence: (subject: Html) => Html;
-};
-
-const LEAD_COPY: ReadonlyMap<string, LeadCopy> = new Map([
-	[
-		"approve",
-		{
-			kind: "worktree-approval",
-			right: label("warn", "Needs approval"),
-			sentence: (s: Html) => h`The plan for ${s} is ready for your approval.`,
-		},
-	],
-	[
-		"re-approve",
-		{
-			kind: "worktree-approval",
-			right: label("warn", "Needs re-approval"),
-			sentence: (s: Html) =>
-				h`The plan for ${s} changed after approval and needs a fresh look.`,
-		},
-	],
-	[
-		"reconcile",
-		{
-			kind: "reconcile",
-			right: label("err", "Needs attention"),
-			sentence: (s: Html) =>
-				h`${s} has a state mismatch to fix before continuing.`,
-		},
-	],
-]);
-
-const worktreeEntry = (row: BoardRow, copy: LeadCopy, ctx: Ctx): Entry => {
-	const next = row.next;
-	const subject = strong(stepLabel(row, ctx.view) ?? row.feature ?? row.name);
-	const details = drawer([
-		pair("checkout", mono(row.name)),
-		pair("action", span(next?.action ?? "")),
-		...(next?.target ? [pair("file", mono(next.target))] : []),
-		pair("detail", span(next?.reason ?? "")),
-	]);
-	const ring = copy.kind === "reconcile" ? RING.blocked : RING.doing;
-	return {
-		kind: copy.kind,
-		html: itemRow(ring, copy.sentence(subject), copy.right, details),
-	};
-};
-
-/** Each worktree's pending approval or reconcile, branch-owning rows first. */
-const worktreeEntries = (ctx: Ctx, covered: Set<string>): Entry[] => {
-	const pending = ctx.view.board.worktrees.filter(
-		(r) => r.state === "ok" && r.next !== null && LEAD_COPY.has(r.next.action),
+/** Slices that are built and wait for the developer to accept them (again). */
+const acceptNotes = (
+	view: BoardView,
+	features: readonly FeatureView[],
+): Note[] =>
+	features.flatMap((f) =>
+		f.slices
+			.filter((s) => ["awaiting", "void"].includes(s.acceptance?.state ?? ""))
+			.map((s) => ({
+				kind: "accept",
+				piece: pieceOfFeature(view, { slug: f.slug }),
+				on: s.file,
+			})),
 	);
-	const ordered = [
-		...pending.filter((r) => r.current_by === "branch"),
-		...pending.filter((r) => r.current_by !== "branch"),
-	];
-	return ordered.flatMap((row) => {
-		const copy = LEAD_COPY.get(row.next?.action ?? "");
-		const key = row.next?.target ? norm(row.next.target) : row.name;
-		if (copy === undefined || covered.has(key)) return [];
-		covered.add(key);
-		return [worktreeEntry(row, copy, ctx)];
+
+const viewNotes = (view: BoardView): Note[] => {
+	if (view.mode === "map") return mapNotes(view.board);
+	if (view.mode !== "features" || "status" in view.board.features) return [];
+	return acceptNotes(view, view.board.features);
+};
+
+const STEP_KIND: { readonly [action: string]: Kind } = {
+	approve: "approve",
+	"re-approve": "re-approve",
+	reconcile: "reconcile",
+};
+
+/** What each worktree's next step asks of a person. */
+const stepNotes = (view: BoardView): Note[] =>
+	view.board.worktrees.flatMap((row): Note[] => {
+		const kind = STEP_KIND[row.next?.action ?? ""];
+		if (row.state !== "ok" || kind === undefined) return [];
+		const target = row.next?.target ?? null;
+		const piece =
+			(target === null ? null : pieceOfFile(view, target)) ??
+			pieceOfRow(view, row) ??
+			pieceOfCopy(row);
+		return [{ kind, piece, on: target ?? row.path }];
+	});
+
+const ORDER: readonly Kind[] = [
+	"question",
+	"blocked",
+	"approve",
+	"re-approve",
+	"accept",
+	"reconcile",
+];
+
+/** Everything that waits for the developer, one entry per piece of work. */
+export const waitingOf = (view: BoardView): Waiting[] => {
+	const seen = new Set<string>();
+	const pieces = new Map<string, Note[]>();
+	const all = [...questionsOf(view), ...viewNotes(view), ...stepNotes(view)];
+	for (const note of all) {
+		const on = `${note.kind} ${norm(note.on)}`;
+		if (seen.has(on)) continue;
+		seen.add(on);
+		const mine = pieces.get(note.piece.key) ?? [];
+		pieces.set(note.piece.key, [...mine, note]);
+	}
+	const rank = (n: Note) => ORDER.indexOf(n.kind);
+	return [...pieces.values()].flatMap((notes) => {
+		const [first, ...rest] = notes.toSorted((a, b) => rank(a) - rank(b));
+		return first === undefined
+			? []
+			: [{ piece: first.piece, notes: [first, ...rest] }];
 	});
 };
 
-/** Everything that waits on the human, in the spec's order. */
-export const waitingOf = (ctx: Ctx): Waiting => {
-	const itemIds = new Set<string>();
-	const covered = new Set<string>();
-	const { view } = ctx;
-	const entries = [
-		...view.board.worktrees.flatMap((row) => questionOf(row, ctx)),
-		...(view.mode === "map" ? mapEntries(view.board, itemIds, covered) : []),
-		...worktreeEntries(ctx, covered),
-	];
-	return { entries, itemIds };
+// ---- its words -----------------------------------------------------------------------
+
+/** What is said of the `notes` of one kind: `also` when another kind was said before. */
+type Say = (notes: readonly Note[], also: Html, now: number) => Html;
+
+const isSameYear = (a: number, b: number): boolean =>
+	new Date(a).getFullYear() === new Date(b).getFullYear();
+
+const its = (notes: readonly Note[], one: string, many: string): Html =>
+	notes.length === 1
+		? h`${one}`
+		: h`<span>${notes.length}</span> of its ${many}`;
+
+const asked: Say = (notes, _, now) => {
+	const times = notes.map((n) => Date.parse(n.at ?? ""));
+	const last = Math.max(...times);
+	const when = Number.isNaN(last)
+		? h`, but the time could not be read`
+		: h` on ${clock(last, !isSameYear(last, now))}`;
+	return notes.length === 1
+		? h`an agent asked you a question${when}.`
+		: h`agents asked you <span>${notes.length}</span> questions, the last${when}.`;
 };
 
-/** A kind the Brief's first sentence names when exactly one thing waits. */
-export const ONE_WAITING: { readonly [K in WaitKind]: string } = {
-	question: "One agent is waiting on your answer.",
-	blocked: "One step is blocked and waiting on your decision.",
-	approval: "One plan needs your approval.",
-	"worktree-approval": "One plan needs your approval.",
-	reconcile: "One issue needs your attention before continuing.",
+const finishedBut = (notes: readonly Note[]): Html =>
+	notes.some((n) => n.finished) ? h`it is marked finished, but ` : NOTHING;
+
+const SAY: { readonly [K in Kind]: Say } = {
+	question: asked,
+	blocked: (_, also) => h`it is ${also}blocked and waits for your decision.`,
+	approve: (n, also) =>
+		h`${finishedBut(n)}${its(n, "its plan", "plans")} ${also}${n.length === 1 ? "has" : "have"} no approval yet.`,
+	"re-approve": (n, also) =>
+		h`${finishedBut(n)}${its(n, "its plan", "plans")} ${also}changed after it was approved, so it needs your yes again.`,
+	accept: (n, also) =>
+		h`${its(n, "a step of it", "steps")} ${also}${n.length === 1 ? "is" : "are"} built and ${n.length === 1 ? "waits" : "wait"} for you to accept ${n.length === 1 ? "it" : "them"}.`,
+	reconcile: (_, also) =>
+		h`Odin ${also}found files that it cannot read or that do not agree.`,
 };
 
-export const waitingSection = (waiting: Waiting): Html => {
-	const n = waiting.entries.length;
-	if (n === 0)
-		return section(
-			"Waiting on you",
-			NOTHING,
-			h`<p class="calm-line">Nothing needs you right now.</p>`,
-		);
-	const rows = waiting.entries.map((e) => e.html);
-	return section(
-		"Waiting on you",
-		plural(n, "item"),
-		h`<div class="needs-rail">${rows}</div>`,
-		"is-action",
+const DO: { readonly [K in Kind]: string } = {
+	question: "Answer in the window where you started the work.",
+	blocked: "Tell Odin what you decided.",
+	approve: "Ask Odin to show you the plan, then say yes or what to change.",
+	"re-approve": "Ask Odin what changed in the plan, then say yes or no.",
+	accept: "Try what was built, then tell Odin if you accept it.",
+	reconcile: "Ask Odin which files these are and settle it first.",
+};
+
+const SHORT: { readonly [K in Kind]: string } = {
+	question: "Waiting for your answer",
+	blocked: "Waiting for your decision",
+	approve: "Waiting for your yes to its plan",
+	"re-approve": "Waiting for your yes to its changed plan",
+	accept: "Waiting for you to accept it",
+	reconcile: "Odin found files that do not fit together",
+};
+
+const kindsOf = ({ notes }: Waiting): Kind[] => [
+	...new Set(notes.map((n) => n.kind)),
+];
+
+/** What its card says: the most pressing thing that waits in it. */
+export const shortOf = (waiting: Waiting): string => {
+	const [first = "question"] = kindsOf(waiting);
+	return SHORT[first];
+};
+
+/** Template words as their own sentence, with a capital. */
+const sentence = ({ html }: Html): Html => ({
+	html: html.replace(/^[a-z]/, (c) => c.toUpperCase()),
+});
+
+const entryOf = (waiting: Waiting, now: number): Html => {
+	const { piece, notes } = waiting;
+	const kinds = kindsOf(waiting);
+	const said = kinds.map((kind, i) =>
+		SAY[kind](
+			notes.filter((n) => n.kind === kind),
+			i === 0 ? NOTHING : h`also `,
+			now,
+		),
 	);
+	const id = piece.item === null ? NOTHING : h` ${idOf(piece.item.id)}`;
+	const [first = NOTHING, ...rest] = said;
+	return h`<li><div><p><b>${named(piece.name)}</b>${id}: ${first}</p>
+${rest.map((s) => h`<p class="more">${sentence(s)}</p>`)}</div>
+<div class="do">${kinds.map((kind) => h`<p>${DO[kind]}</p>`)}</div></li>
+`;
 };
+
+// ---- what could not be told ----------------------------------------------------------
+
+/** Why Odin cannot tell whether a question is open in `row`, or null when it can
+    (status-waiting.ts words it `open ask: <why>`). */
+export const untoldAsk = (row: BoardRow): string | null => {
+	const { waiting_on: waiting } = row;
+	return waiting?.who === "unknown" && waiting.reason.startsWith("open ask: ")
+		? waiting.reason
+		: null;
+};
+
+const isUntold = (row: BoardRow): boolean =>
+	(row.state !== "ok" && row.state !== "unknown (bare)") ||
+	untoldAsk(row) !== null;
+
+const calm = (view: BoardView): Html => {
+	const untold = view.board.worktrees.filter(isUntold).length;
+	if (untold > 0)
+		return h`<p class="paper calm">Odin found nothing that waits for you, but it could not check ${plural(untold, "copy", "copies")} of the project. The last part of this page says why.</p>
+`;
+	if (view.mode === "features" && "status" in view.board.features)
+		return h`<p class="paper calm">No open question. Odin could not read the plans, so one may still need your yes.</p>
+`;
+	return h`<p class="calm">No open question, and no plan that needs your yes.</p>
+`;
+};
+
+export const waitingSection = (
+	view: BoardView,
+	waiting: readonly Waiting[],
+	now: number,
+): Html =>
+	waiting.length === 0
+		? section("Waiting for you", NOTHING, calm(view))
+		: h`<section class="you paper"><h2>Waiting for you</h2>
+<ul>
+${waiting.map((w) => entryOf(w, now))}</ul></section>
+`;

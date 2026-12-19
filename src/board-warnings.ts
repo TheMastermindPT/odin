@@ -1,0 +1,238 @@
+// board-warnings.ts — every problem the board found, for the last part of `odin board`'s
+// page: two worktrees planning to edit one file, newer changes on the base to files with
+// local edits, a plan that differs between worktrees, a worktree or a question that
+// cannot be read, an approval or a plan that cannot be read, a broken GitHub snapshot, a
+// broken map, and a step marked finished before one it depends on. Each names the pieces
+// of work it touches, with plain words for their cards, so none hides in the fold.
+
+import { pieceOfFeature, pieceOfItem, pieceOfRow } from "./board-copy.ts";
+import {
+	type Html,
+	h,
+	idOf,
+	joined,
+	listed,
+	mono,
+	named,
+	pair,
+	plural,
+	span,
+} from "./board-html-parts.ts";
+import { openDeps } from "./board-plan.ts";
+import { type BoardRow, nameIn } from "./board-read.ts";
+import type { BoardView } from "./board-view.ts";
+import { untoldAsk } from "./board-waiting.ts";
+import type { MapItem } from "./map-file.ts";
+import { approvalState, type FeatureView } from "./status-artifacts.ts";
+
+export type Warning = {
+	readonly title: string;
+	readonly text: Html;
+	readonly pairs: readonly Html[];
+	/** The pieces of work it touches (a Piece's `key`), and what each card says: a
+	    sentence, or the other work it shares files with (told in one sentence). */
+	readonly cards: readonly (
+		| { readonly key: string; readonly says: Html }
+		| { readonly key: string; readonly shares: Html }
+	)[];
+};
+
+const overlapWarnings = (view: BoardView): Warning[] => {
+	const { fleet, worktrees: rows } = view.board;
+	return fleet.overlaps.map((o): Warning => {
+		const sides = o.worktrees.map((path) => {
+			const row = rows.find((r) => r.path === path);
+			const name = nameIn(rows, path);
+			return { name, piece: row === undefined ? null : pieceOfRow(view, row) };
+		});
+		const cards = sides.flatMap(({ piece }, i) => {
+			const other = sides[1 - i];
+			return piece === null || other === undefined
+				? []
+				: [
+						{
+							key: piece.key,
+							shares: named(other.piece?.name ?? other.name),
+						},
+					];
+		});
+		const names = sides.map((s) => mono(s.name));
+		return {
+			title: "File overlap",
+			text: h`${joined(names, " and ")} both plan to edit ${plural(o.paths.length, "shared file")}.`,
+			pairs: [
+				pair("files", joined(o.paths.map(mono))),
+				pair("slices", joined(o.slices.map(mono))),
+			],
+			cards,
+		};
+	});
+};
+
+const conflictWarnings = (view: BoardView): Warning[] =>
+	view.board.worktrees.flatMap((row): Warning[] => {
+		const { rebase } = row;
+		if (row.state !== "ok" || rebase?.status !== "blocked") return [];
+		const piece = pieceOfRow(view, row);
+		const says = h`Some files with open edits here also changed in the main version.`;
+		return [
+			{
+				title: "Conflict",
+				text: h`${mono(row.name)} has uncommitted changes to ${plural(rebase.files.length, "file")} that also changed on ${mono(row.behind_base?.ref ?? "its base")}.`,
+				pairs: [pair("conflicting files", joined(rebase.files.map(mono)))],
+				cards: piece === null ? [] : [{ key: piece.key, says }],
+			},
+		];
+	});
+
+const planWarnings = (view: BoardView): Warning[] => {
+	const { fleet, worktrees: rows } = view.board;
+	return fleet.drift.map(({ feature, worktrees }): Warning => {
+		const { key } = pieceOfFeature(view, { slug: feature });
+		const says = h`Its plan is not the same in every copy of the project.`;
+		return {
+			title: "Plan mismatch",
+			text: h`The plan of ${mono(feature)} differs across ${plural(worktrees.length, "working copy", "working copies")}.`,
+			pairs: [
+				pair(
+					"working copies",
+					joined(worktrees.map((path) => mono(nameIn(rows, path)))),
+				),
+			],
+			cards: [{ key, says }],
+		};
+	});
+};
+
+const unreadCopy = (row: BoardRow): Warning[] => {
+	if (row.state === "ok" || row.state === "unknown (bare)") return [];
+	const gone = row.state === "unknown (prunable)";
+	return [
+		{
+			title: gone ? "Missing folder" : "Unreadable working copy",
+			text: gone
+				? h`The folder of ${mono(row.name)} is gone. Git still lists it and can clean it up.`
+				: h`${mono(row.name)} could not be read.`,
+			pairs: [pair("state", span(row.state))],
+			cards: [],
+		},
+	];
+};
+
+const unreadAsk = (view: BoardView, row: BoardRow): Warning[] => {
+	const why = untoldAsk(row);
+	if (why === null) return [];
+	const piece = pieceOfRow(view, row);
+	const says = h`Odin could not tell if a question is open here.`;
+	return [
+		{
+			title: "Unreadable question",
+			text: h`Odin could not tell if a question is open in ${mono(row.name)}.`,
+			pairs: [pair("reason", span(why))],
+			cards: piece === null ? [] : [{ key: piece.key, says }],
+		},
+	];
+};
+
+/** A step marked finished although one it depends on is not (an `uncertain` map). */
+const earlyWarnings = (items: readonly MapItem[]): Warning[] =>
+	items.flatMap((item): Warning[] => {
+		const open = item.status === "done" ? openDeps(item, items) : [];
+		if (open.length === 0) return [];
+		return [
+			{
+				title: "Finished too early",
+				text: h`${named(item.title)} ${idOf(item.id)} is marked finished, but ${listed(open.map((d) => named(d.title)))} is not.`,
+				pairs: [],
+				cards: [
+					{
+						key: pieceOfItem(item).key,
+						says: h`Marked finished before ${listed(open.map((d) => named(d.title)))}.`,
+					},
+				],
+			},
+		];
+	});
+
+const approvalWarnings = (
+	view: BoardView,
+	features: readonly FeatureView[],
+): Warning[] =>
+	features.flatMap((f) =>
+		[...(f.intent === null ? [] : [f.intent]), ...f.slices]
+			.filter((file) =>
+				["unknown", "broken"].includes(approvalState(file.approval)),
+			)
+			.map((file) => ({
+				title: "Unreadable approval",
+				text: h`Odin could not tell if ${mono(file.file)} is approved.`,
+				pairs: [pair("reason", span(file.approval))],
+				cards: [
+					{
+						key: pieceOfFeature(view, { slug: f.slug }).key,
+						says: h`Odin could not tell if its plan is approved.`,
+					},
+				],
+			})),
+	);
+
+const viewWarnings = (view: BoardView): Warning[] => {
+	if (view.mode === "map") {
+		const { snapshot, items } = view.board;
+		const early = earlyWarnings(items);
+		if (snapshot?.status !== "broken") return early;
+		const sync = {
+			title: "GitHub copy unreadable",
+			text: h`The saved copy of the GitHub issues could not be read.`,
+			pairs: [
+				pair("file", mono(snapshot.path)),
+				pair("reason", span(snapshot.reason)),
+			],
+			cards: [],
+		};
+		return [...early, sync];
+	}
+	if (view.mode === "map-list")
+		return view.board.maps
+			.filter((m) => m.state === "broken")
+			.map((m) => ({
+				title: "Broken map",
+				text: h`The map ${mono(m.path)} is broken. Run odin map check ${span(m.effort)} to see why.`,
+				pairs: [],
+				cards: [],
+			}));
+	const { features } = view.board;
+	if (!("status" in features)) return approvalWarnings(view, features);
+	const pairs = [pair("reason", span(features.reason))];
+	const text = h`The plans of the features could not be read.`;
+	return [{ title: "Unreadable plans", text, pairs, cards: [] }];
+};
+
+/** Every problem of `view`, the ones between worktrees first. */
+export const warningsOf = (view: BoardView): Warning[] => {
+	const { worktrees: rows } = view.board;
+	return [
+		...overlapWarnings(view),
+		...conflictWarnings(view),
+		...planWarnings(view),
+		...rows.flatMap(unreadCopy),
+		...rows.flatMap((row) => unreadAsk(view, row)),
+		...viewWarnings(view),
+	];
+};
+
+/** What the card of the piece `key` says of `warnings`, each thing once. */
+export const warningsFor = (
+	warnings: readonly Warning[],
+	key: string,
+): Html[] => {
+	const mine = warnings.flatMap((w) => w.cards.filter((c) => c.key === key));
+	const shares = mine.flatMap((c) => ("shares" in c ? [c.shares] : []));
+	const says = [
+		...(shares.length === 0
+			? []
+			: [h`It plans to change some of the same files as ${listed(shares)}.`]),
+		...mine.flatMap((c) => ("says" in c ? [c.says] : [])),
+	];
+	return [...new Map(says.map((s) => [s.html, s])).values()];
+};

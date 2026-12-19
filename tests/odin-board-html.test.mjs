@@ -109,12 +109,12 @@ const fileLink = (target, path) => {
 // ---- inertness -------------------------------------------------------------------
 
 const TAGS = new Set(
-	"html head meta title style body main header div span h1 p strong section details summary svg path circle line dl dt dd ul li footer a".split(
+	"html head meta title style body main header div span bdi h1 h2 h3 p b strong small code time section details summary svg path circle dl dt dd ul li footer a".split(
 		" ",
 	),
 );
 const ATTRS = new Set(
-	"lang charset name content http-equiv class style aria-hidden aria-label viewBox d fill stroke stroke-width stroke-linecap stroke-linejoin stroke-dasharray cx cy r x1 y1 x2 y2 open href".split(
+	"lang charset name content http-equiv class aria-hidden viewBox preserveAspectRatio d r datetime href".split(
 		" ",
 	),
 );
@@ -146,11 +146,12 @@ const expectHead = (html) => {
 	expect(html.startsWith("<!doctype html>")).toBe(true);
 	expect(html.trimEnd().endsWith("</html>")).toBe(true);
 	expect(html).toContain(
-		`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">`,
+		`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:">`,
 	);
-	expect(html).toContain("color-scheme: light dark");
-	expect(html).toContain("--odin-fg: var(--foreground,");
-	expect(html).toContain("@media (max-width: 520px)");
+	// Nothing the stylesheet names lies outside the page.
+	for (const [, at] of html.matchAll(/url\(([^)]{0,40})/g))
+		expect(at).toMatch(/^data:(?:font\/woff2|image\/webp);base64,/);
+	expect(html).not.toMatch(/@import/);
 };
 
 const esc = (s) =>
@@ -374,262 +375,98 @@ describe("odin board HTML: inert by construction", () => {
 
 /** Template text: words the page itself says, never data. */
 const LABELS = new Set([
-	// header, Brief and section heads
-	"Click any row for technical details",
+	"This project",
+	"As it was on",
+	"feature, and no map of the whole project yet. Ask for /odin:wayfinder to draw one.",
+	"Waiting for you",
+	"No open question, and no plan that needs your yes.",
 	"Features",
-	"Choose an effort map",
-	"Nothing needs you right now.",
-	"things need you.",
-	"One agent is waiting on your answer.",
-	"One step is blocked and waiting on your decision.",
-	"One plan needs your approval.",
-	"One issue needs your attention before continuing.",
-	"No agent is working right now.",
-	"No agent is working right now, and",
-	"checkout cannot be read.",
-	"checkouts cannot be read.",
-	"No agent is on a tracked step, though",
-	"has uncommitted edits.",
-	"checkouts have uncommitted edits.",
-	"One agent is working on",
-	"One agent on",
-	"is paused waiting on your answer",
-	"is waiting for review or handoff",
-	"; the other checkout is idle.",
-	"; the other",
-	"checkouts are idle.",
-	"other checkout has uncommitted edits.",
-	"other checkouts have uncommitted edits.",
-	"other checkout is idle.",
-	"other checkouts are idle.",
-	"agent is working and",
-	"agents are working and",
-	"is waiting on you.",
-	"are waiting on you.",
-	"is waiting for review or handoff.",
-	"are waiting for review or handoff.",
-	"agents are working right now.",
-	"agents are paused waiting on your answer.",
-	"agents are active across your checkouts.",
-	"This effort map has no steps yet.",
-	"All",
-	"step",
-	"steps",
-	"are finished.",
-	"of",
-	"finished so far.",
-	"You're",
-	"in, with",
-	"left.",
-	"Feature plans could not be read.",
-	"No features are tracked in this repo yet.",
 	"feature",
-	"features",
-	"tracked, with no steps written yet.",
-	"across",
-	"are approved.",
-	"approved across",
-	"Pick a map to see progress:",
-	", and",
-	"more.",
-	"Waiting on you",
-	"What each agent is doing",
-	"Heads-up",
-	"Effort progress",
-	"Features in this repo",
-	"Effort maps",
-	"item",
-	"items",
-	"note",
-	"notes",
-	"checkout",
-	"checkouts",
-	"map",
-	"maps",
-	// Waiting on you
-	"An agent on",
-	"An agent working on",
-	"asked you a question",
-	"Question",
-	"is blocked and waiting on your decision.",
-	"Blocked",
-	"is",
-	"in progress",
-	"ready for review",
-	...["in progress", "ready for review", "marked finished"].flatMap((s) => [
-		`is ${s}, but its plan hasn't been approved yet.`,
-		`is ${s}, but its plan changed after approval and needs a fresh look.`,
-	]),
-	"Needs approval",
-	"Needs re-approval",
-	"Needs attention",
-	"The plan for",
-	"is ready for your approval.",
-	"changed after approval and needs a fresh look.",
-	"has a state mismatch to fix before continuing.",
-	// What each agent is doing
-	"Working on",
-	"Waiting on you: 1 question on",
-	"Waiting on you: 1 question",
-	"asked",
-	"Waiting for plan approval",
-	"Waiting for fresh plan approval",
-	"Paused",
-	"until a state mismatch is fixed",
-	"Ready for the next step",
-	"Ready for next step",
-	"on",
-	"No step of its own",
-	"clean",
+	"of",
+	"step finished. Plan not approved yet.",
+	"Plan not approved yet",
+	"Working copies and warnings",
+	"copies, no warnings)",
+	"Working copies",
+	"commit",
+	", the one changed last",
+	"files",
 	"edited,",
 	"new",
-	"edited file",
-	"edited files",
-	"new file",
-	"new files",
-	"commit",
-	"commits",
-	"behind",
-	"Base branch, idle",
-	"Missing on disk",
-	"safe to clean up",
-	"Needs cleanup",
-	"Bare repository",
-	"Bare",
-	"Checkout could not be read",
-	"Unreadable",
-	"Up to date",
-	"Editing",
-	"Idle",
-	"Conflict",
-	"File overlap",
-	"Behind",
-	"running",
-	"exploring",
-	"researching",
-	"designing",
-	"planning",
-	"revising the plan",
-	"implementing",
-	"validating",
-	"diagnosing",
-	"reviewing",
-	"reviewing architecture",
-	"preparing a pull request",
-	"committing",
-	"updating the map",
-	"updating guidance",
-	"filing an issue",
-	"writing changelog",
-	"handing off",
-	"drafting",
-	"ready for next step",
-	"drafting an issue",
-	// Heads-up
-	"and",
-	"both plan to edit",
-	"shared files.",
-	"conflicts with newer changes on",
-	"in",
-	"file.",
-	"files.",
-	"differs across",
-	"checkouts.",
-	"Plan mismatch",
-	"Checkout",
-	"is missing on disk and can be cleaned up.",
-	"could not be read.",
-	"Missing folder",
-	"The saved GitHub sync file could not be read.",
-	"Sync error",
-	// progress, features, maps
-	"feature.",
-	"features.",
-	"step approved",
-	"steps approved",
-	"step left",
-	"steps left",
-	"step finished",
-	"steps finished",
-	"All finished",
-	"left",
-	"finished",
-	"Every step is finished",
-	"not started",
-	"blocked",
-	"Left",
-	"more listed under Waiting on you",
-	"Every remaining step is listed under Waiting on you above.",
-	"work already active on",
-	"In progress",
-	"Ready for review",
-	"Not started",
-	"Finished",
-	"Finished steps",
-	"more needs approval above",
-	"Click to show",
-	"No features tracked yet. Start with /odin:discover or /odin:wayfinder.",
-	"No steps written yet",
-	"approved",
-	"No effort map yet",
-	"run /odin:wayfinder to create one",
-	"no steps written yet",
-	"Approved",
-	"Unavailable",
-	"Pick a map to see progress: run odin board --map <name>.",
-	"Ready",
-	"Has notes",
-	"Needs repair",
-	"odin board --map",
-	// drawers
-	"id",
-	"status",
-	"owner",
-	"human",
-	"plan file",
-	"depends on",
-	"issue",
-	"synced",
-	"approval",
-	"active branch",
-	"asked at",
-	"none",
-	"action",
-	"file",
-	"detail",
-	"branch",
-	"no commit",
-	"by branch",
-	"fallback",
-	"stage",
-	"state",
 	"base",
 	"up to date with",
-	"unknown",
 	"rebase",
-	"rebase unknown",
-	"waiting",
+	"waiting on",
 	"next step",
-	"conflicts",
-	"no commits",
-	"slices",
-	"files",
-	"conflicting files",
-	"reason",
+	"own commits",
+	", on",
+	", named by its branch",
+	"no open changes",
+	"last commits",
 	"path",
+	"status",
 	"last changed",
 	"intent",
-	"effort",
-	"command",
-	// footer
-	"Built from local git and docs/maps/",
-	".md",
-	"GitHub synced",
-	"GitHub issues not synced yet",
-	"run odin map sync",
-	"GitHub sync file unreadable",
-	"Built from local git",
-	"Run git fetch for newer remote commits",
+	"approval",
+	", approval",
+	"Made from local git. Run git fetch first to see newer commits of others. Times are those of the computer that made this page.",
+	"Odin after Arthur Rackham, 1911.",
+	"started,",
+	"blocked.",
+	"thing waits for you.",
+	": its plan has no approval yet.",
+	"Ask Odin to show you the plan, then say yes or what to change.",
+	"Now",
+	"Waiting for your yes to its plan",
+	"Ready for review.",
+	"Work has begun, but the map still says not started. It waits for",
+	"Blocked. The map does not say what it waits for.",
+	"Started.",
+	"Finished",
+	"step",
+	"Steps",
+	"owner",
+	"file",
+	"issue",
+	"for",
+	"after",
+	"work found",
+	"(feature",
+	"Made from local git and docs/maps/",
+	".md (updated",
+	"). The GitHub issues are not saved here yet. Run odin map sync",
+	". Run git fetch first to see newer commits of others. Times are those of the computer that made this page.",
+	"Each map has its own page.",
+	"Maps",
+	"maps",
+	"To see it:",
+	"odin board --map",
+	"none",
+	"Map files",
+	"state",
+	"features, and no map of the whole project yet. Ask for /odin:wayfinder to draw one.",
+	"features",
+	"It plans to change some of the same files as",
+	"copies,",
+	"warning",
+	"Warnings",
+	"File overlap",
+	"and",
+	"both plan to edit",
+	"shared file.",
+	"slices",
+	"started.",
+	": an agent asked you a question on",
+	"Answer in the window where you started the work.",
+	"Work has begun, but the map still says not started.",
+	"Its plan is not the same in every copy of the project.",
+	"warnings",
+	"Plan mismatch",
+	": The plan of",
+	"differs across",
+	"working copies.",
+	"working copies",
+	"). Run git fetch first to see newer commits of others. Times are those of the computer that made this page.",
 ]);
 
 const decode = (s) =>
@@ -684,23 +521,35 @@ const countsOf = (b) => {
 	return new Set(Array.from({ length: size + 1 }, (_, n) => String(n)));
 };
 
-/** A relative ask time, told from a `waiting_on.asked_at` the board holds. */
-const AGO = /^\d+[smhd] ago$/;
+/** A clock time with its date: when the page was made or a question asked. */
+const CLOCK = /^\d{1,2} [A-Z][a-z]+(?: \d{4})? at \d\d:\d\d$/;
+
+/** The big line's counts, each one the board's own. */
+const BIG = /^(\d+) (?:of (\d+) steps? finished|maps to choose from)$/;
+
+const isBig = (t, counts) =>
+	BIG.test(t) && t.match(/\d+/g).every((n) => counts.has(n));
+
+/** Work the map does not hold is called by its folder's name, readable. */
+const calledBy = (slug) => slug.charAt(0).toUpperCase() + slug.slice(1);
 
 /** Text nodes the board does not account for: a node is a value of the board, a
-    count, a short sha, a relative time, or template words. */
+    count, a short sha, a clock time, or template words. */
 const untraced = (data) => {
-	const known = new Set(scalarsOf(data.board));
+	const known = new Set([
+		...scalarsOf(data.board),
+		...data.board.worktrees.map((w) => calledBy(w.feature ?? "")),
+	]);
 	const shas = scalarsOf(
 		data.board.worktrees.map((w) => (w.commits ?? []).map((c) => c.sha)),
 	);
-	const asked = data.board.worktrees.some((w) => w.waiting_on?.who === "human");
 	const counts = countsOf(data.board);
 	const traced = (t) =>
 		LABELS.has(t) ||
 		known.has(t) ||
 		counts.has(t) ||
-		(asked && AGO.test(t)) ||
+		CLOCK.test(t) ||
+		isBig(t, counts) ||
 		(t.length === 7 && shas.some((sha) => sha.startsWith(t)));
 	return textNodes(data.html).filter(
 		(t) => !traced(t) && !piecesOf(t).every(traced),
@@ -740,16 +589,14 @@ describe("odin board HTML: every value traces to data.board", () => {
 			expect(map.board.drift.length).toBeGreaterThan(0);
 			expect(untraced(map)).toEqual([]);
 			for (const label of [
-				"Waiting on you",
-				"What each agent is doing",
-				"Effort progress",
-				"Needs approval",
-				"In progress",
-				"Blocked",
-				"Not started",
-				"Finished steps",
+				"Waiting for you",
+				"Now",
+				"Waiting for your yes to its plan",
+				"Started.",
+				"Finished",
+				"Working copies",
 			])
-				expect(map.html).toContain(label);
+				expect(textNodes(map.html)).toContain(label);
 			putMap(main, "two", mapOf("two", [item("a")]));
 			const list = ok(board(main, ["--stdout"]));
 			expect(list.mode).toBe("map-list");
@@ -877,7 +724,7 @@ describe("odin board: the shareable outputs name no home folder", () => {
 				"c",
 			]);
 			expect(textNodes(page.html)).toEqual(
-				expect.arrayContaining(["branch", "feat/a", "feat/b", "c"]),
+				expect.arrayContaining(["main", "feat/a", "feat/b", "c"]),
 			);
 			expect(untraced(page)).toEqual([]);
 		},
@@ -892,7 +739,8 @@ describe("odin board: where the page goes", () => {
 		"default writes .odin/board.html and returns its path; --stdout and --text write nothing",
 		() => {
 			const { main } = fleet();
-			const stdout = ok(board(main, ["--stdout"]));
+			const { run } = boardCommandWith({ open: () => {}, clock: () => 0 });
+			const stdout = run(["--stdout"], { cwd: main }).data;
 			expect(stdout.path).toBeNull();
 			expect(stdout.text).toBeNull();
 			expect(existsSync(`${main}/${HTML_FILE}`)).toBe(false);
@@ -901,7 +749,7 @@ describe("odin board: where the page goes", () => {
 			expect(text.path).toBeNull();
 			expect(text.text).toBe(text.lines.join("\n"));
 			expect(existsSync(`${main}/${HTML_FILE}`)).toBe(false);
-			const wrote = ok(board(main));
+			const wrote = run([], { cwd: main }).data;
 			expect(wrote.path).toBe(`${main}/${HTML_FILE}`);
 			expect(wrote.html).toBeNull();
 			expect(wrote.text).toBeNull();

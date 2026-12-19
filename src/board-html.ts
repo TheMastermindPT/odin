@@ -1,83 +1,145 @@
 // board-html.ts — `odin board`'s HTML page, one self-contained file rendered only from
-// the board (board-read.ts), to the approved "Action Inbox" design and the Tech Lead's
-// copy spec: a header with a three-sentence Brief (board-brief.ts), then Waiting on you
-// (board-waiting.ts), What each agent is doing (board-agents.ts), a Heads-up group only
-// when there is a hazard (board-headsup.ts), the effort's progress (board-progress.ts)
-// or the features or maps (board-catalog.ts), and a one-line footer. No script, no
-// handler, no link but an issue's http(s) URL from the offline snapshot; a CSP meta
-// allows inline style only. Every value goes through board-html-parts.ts `h`, which
-// escapes it. Relative times are told against `now`, so a test can fix the clock.
+// the board (board-read.ts): how far the project is (Odin before a moon that fills with
+// the finished steps), what waits for the developer (board-waiting.ts), the map's steps
+// as Now, Next, Later and Finished (board-steps.ts) or the features or maps
+// (board-catalog.ts), and last, folded, every technical fact (board-details.ts). No
+// script, no handler, no request: fonts and picture are embedded (board-style.ts), and
+// the CSP allows nothing else. Every value goes through board-html-parts.ts `h`, which
+// escapes it. The page never refreshes, so it says when it was made (`now`, which a
+// test can fix) and gives clock times, never "ago".
 
-import { agentsSection } from "./board-agents.ts";
-import { briefOf } from "./board-brief.ts";
-import { featuresSection, listSection } from "./board-catalog.ts";
-import { headsUpSection } from "./board-headsup.ts";
-import { type Html, h, NOTHING, page, span } from "./board-html-parts.ts";
-import { mapProgressSection } from "./board-progress.ts";
-import type { MapBoard } from "./board-read.ts";
-import { BOARD_CSS } from "./board-style.ts";
-import type { BoardView, Ctx } from "./board-view.ts";
-import { type Waiting, waitingOf, waitingSection } from "./board-waiting.ts";
+import { featureSections, listSection, stepCounts } from "./board-catalog.ts";
+import { detailsOf } from "./board-details.ts";
+import {
+	clock,
+	type Html,
+	h,
+	moon,
+	NOTHING,
+	named,
+	page,
+	plural,
+	span,
+} from "./board-html-parts.ts";
+import type { Plan } from "./board-plan.ts";
+import type { FeaturesBoard, ListBoard } from "./board-read.ts";
+import { type Facts, planOfBoard, stepSections } from "./board-steps.ts";
+import { boardCss } from "./board-style.ts";
+import type { BoardView } from "./board-view.ts";
+import { waitingOf, waitingSection } from "./board-waiting.ts";
+import { warningsOf } from "./board-warnings.ts";
 
 export type { BoardView } from "./board-view.ts";
 
-const titleOf = (view: BoardView): string => {
+/** The top of the page: its name, the one big line, what is left, and the moon. */
+type Head = {
+	readonly name: string;
+	readonly big: string;
+	readonly rest: Html;
+	readonly lit: number;
+};
+
+const finishedOf = (finished: number, total: number): string => {
+	const steps = total === 1 ? "step" : "steps";
+	if (finished < total) return `${finished} of ${total} ${steps} finished`;
+	return total === 1
+		? "The one step is finished"
+		: `All ${total} steps finished`;
+};
+
+const mapHead = (name: string, plan: Plan): Head => {
+	const { now, next, later, finished } = plan;
+	const total = now.length + next.length + later.length + finished.length;
+	if (total === 0)
+		return { name, big: "No steps yet", rest: h`This map is empty.`, lit: 0 };
+	const blocked = now.filter((i) => i.status === "blocked").length;
+	const counts = [
+		[now.length - blocked, "started"],
+		[blocked, "blocked"],
+		[next.length + later.length, "not started"],
+	] as const;
+	const parts = counts
+		.filter(([n]) => n > 0)
+		.map(([n, words], i) => h`${i === 0 ? "" : ", "}${span(n)} ${words}`);
+	return {
+		name,
+		big: finishedOf(finished.length, total),
+		rest: parts.length === 0 ? NOTHING : h`${parts}.`,
+		lit: finished.length / total,
+	};
+};
+
+const featuresHead = ({ features }: FeaturesBoard): Head => {
+	const name = "This project";
+	if ("status" in features) {
+		const rest = h`The last part of this page says why.`;
+		return { name, big: "The plans could not be read", rest, lit: 0 };
+	}
+	const { total, finished } = stepCounts(features);
+	if (features.length === 0)
+		return { name, big: "Nothing planned yet", rest: NOTHING, lit: 0 };
+	const rest = h`${plural(features.length, "feature")}, and no map of the whole project yet. Ask for /odin:wayfinder to draw one.`;
+	return total === 0
+		? { name, big: "No steps written yet", rest, lit: 0 }
+		: { name, big: finishedOf(finished, total), rest, lit: finished / total };
+};
+
+const listHead = ({ maps }: ListBoard): Head => {
+	const broken = maps.filter((m) => m.state === "broken").length;
+	const bad =
+		broken === 0
+			? NOTHING
+			: h` <span>${broken}</span> of them ${broken === 1 ? "is" : "are"} broken.`;
+	return {
+		name: "This project",
+		big: `${maps.length} maps to choose from`,
+		rest: h`Each map has its own page.${bad}`,
+		lit: 0,
+	};
+};
+
+const bodyOf = (
+	view: BoardView,
+	facts: Facts,
+): { readonly head: Head; readonly main: Html } => {
 	switch (view.mode) {
-		case "map":
-			return view.board.map.title;
+		case "map": {
+			const plan = planOfBoard(view.board);
+			const head = mapHead(view.board.map.title, plan);
+			return { head, main: stepSections(view.board, plan, facts) };
+		}
 		case "features":
-			return "Features";
+			return {
+				head: featuresHead(view.board),
+				main: featureSections(view.board, facts),
+			};
 		case "map-list":
-			return "Choose an effort map";
+			return { head: listHead(view.board), main: listSection(view.board) };
 	}
 };
 
-const header = (title: string, brief: Html): Html =>
-	h`<header class="top"><div class="head"><h1>${title}</h1>
-<span class="head-hint">Click any row for technical details</span></div>
-${brief}</header>
-`;
-
-const progressOf = (view: BoardView, waiting: Waiting): Html => {
-	switch (view.mode) {
-		case "map":
-			return mapProgressSection(view.board, waiting);
-		case "features":
-			return featuresSection(view.board);
-		case "map-list":
-			return listSection(view.board);
-	}
-};
-
-const snapshotNote = (board: MapBoard): Html => {
-	const { snapshot, map } = board;
-	switch (snapshot?.status) {
-		case "present":
-			return h` · GitHub synced ${span(snapshot.fetched_at)}`;
-		case "missing":
-			return h` · GitHub issues not synced yet (run odin map sync ${span(map.effort)})`;
-		case "broken":
-			return h` · GitHub sync file unreadable`;
-		default:
-			return NOTHING;
-	}
-};
-
-const footer = (view: BoardView): Html => {
-	const left =
-		view.mode === "map"
-			? h`Built from local git and docs/maps/${span(view.board.map.effort)}.md${snapshotNote(view.board)}`
-			: h`Built from local git`;
-	return h`<footer class="foot"><span>${left}</span>
-<span>Run git fetch for newer remote commits</span></footer>
+const header = ({ name, big, rest, lit }: Head, facts: Facts, now: number) => {
+	const n = facts.waiting.length;
+	const waits =
+		n === 0
+			? NOTHING
+			: h` ${plural(n, "thing")} ${n === 1 ? "waits" : "wait"} for you.`;
+	return h`<header><div class="wide"><div class="sky">${moon(lit)}<div class="odin"></div></div>
+<h1>${named(name)}</h1>
+<p class="when">As it was on ${clock(now)}</p>
+<p class="big">${big}</p>
+<p class="rest">${rest}${waits}</p></div>
+<svg class="hill" viewBox="0 0 1440 46" preserveAspectRatio="none" aria-hidden="true"><path d="M0 24C260 2 520 8 760 22S1240 34 1440 12V46H0Z"/></svg></header>
 `;
 };
 
-/** The whole page of `view`, a complete HTML document, with times told at `now`. */
+/** The whole page of `view`, a complete HTML document, made at `now`. */
 export const renderBoardHtml = (view: BoardView, now = Date.now()): string => {
-	const ctx: Ctx = { view, now };
-	const waiting = waitingOf(ctx);
-	const title = titleOf(view);
-	const body = h`${header(title, briefOf(ctx, waiting))}${waitingSection(waiting)}${agentsSection(ctx)}${headsUpSection(view)}${progressOf(view, waiting)}${footer(view)}`;
-	return page(title, BOARD_CSS, body);
+	const facts = { waiting: waitingOf(view), warnings: warningsOf(view) };
+	const { head, main } = bodyOf(view, facts);
+	const body = h`${header(head, facts, now)}<main class="wide">
+${waitingSection(view, facts.waiting, now)}${main}${detailsOf(view, facts.warnings)}</main>
+<footer class="wide"><p>Odin after Arthur Rackham, 1911.</p></footer>
+`;
+	return page(`${head.name}: ${head.big}`, boardCss(), body);
 };

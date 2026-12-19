@@ -1,149 +1,144 @@
-// board-catalog.ts — the bottom section of `odin board`'s page when there is no single
-// map to show (copy spec sections 6.2 and 6.3): the features of this repo with their
-// approved slices, or the effort maps to pick from.
+// board-catalog.ts — `odin board`'s page when there is no single map to show: the
+// features of this project with their steps, or the maps to pick from. A step here is a
+// slice; it is finished when the developer accepted it, or when it says `done` and no
+// acceptance says otherwise (status-artifacts.ts isSliceFinished).
 
-import { sliceCounts } from "./board-brief.ts";
+import { pieceOfFeature } from "./board-copy.ts";
 import {
 	dot,
-	drawer,
 	type Html,
 	h,
-	itemRow,
-	label,
-	mono,
+	idOf,
+	moon,
 	NOTHING,
-	pair,
+	named,
 	plural,
-	RING,
 	section,
 	span,
-	strong,
 } from "./board-html-parts.ts";
-import { barOf } from "./board-progress.ts";
 import type { FeaturesBoard, ListBoard } from "./board-read.ts";
+import type { Facts } from "./board-steps.ts";
+import { shortOf } from "./board-waiting.ts";
+import { warningsFor } from "./board-warnings.ts";
 import {
-	type DocStatus,
+	approvalState,
 	type FeatureView,
-	isApproved,
+	isSliceFinished,
+	type SliceView,
 } from "./status-artifacts.ts";
 
 // ---- features --------------------------------------------------------------------------
 
-const docStatus = (status: DocStatus): string =>
-	typeof status === "string" ? status : status.status;
-
-const approvedOf = (f: FeatureView): number =>
-	f.slices.filter((s) => isApproved(s.approval)).length;
-
-const featureDrawer = (f: FeatureView): Html =>
-	drawer([
-		pair("feature", mono(f.slug)),
-		pair("path", mono(f.path)),
-		pair("branch", mono(f.branch ?? "none")),
-		pair("last changed", span(f.last_changed ?? "none")),
-		...(f.intent === null
-			? []
-			: [pair("intent", h`approval ${span(f.intent.approval)}`)]),
-		...f.slices.map((s) =>
-			pair(
-				s.id,
-				h`${span(docStatus(s.status))} · approval ${span(s.approval)}`,
-			),
-		),
-	]);
-
-const allSlicesApproved = (f: FeatureView): boolean =>
-	f.slices.length > 0 && approvedOf(f) === f.slices.length;
-
-const ringOf = (f: FeatureView): Html => {
-	if (allSlicesApproved(f)) return RING.done;
-	return f.current ? RING.doing : RING.todo;
+/** The features' steps and how many are finished. */
+export const stepCounts = (features: readonly FeatureView[]) => {
+	const steps = features.flatMap((f) => f.slices);
+	return {
+		total: steps.length,
+		finished: steps.filter(isSliceFinished).length,
+	};
 };
 
-const rightOf = (f: FeatureView): Html => {
-	const intentOk = f.intent !== null && isApproved(f.intent.approval);
-	if (allSlicesApproved(f) && intentOk) return label("ok", "Approved");
-	return f.current
-		? label("warn", "In progress")
-		: label("muted", h`${span(docStatus(f.status))}`);
+const isFinished = (f: FeatureView): boolean =>
+	f.slices.length > 0 && f.slices.every(isSliceFinished);
+
+const PLAN: { readonly [state: string]: string } = {
+	matches: "Plan approved",
+	"append-only": "Plan approved",
+	reopens: "Plan changed after it was approved",
+	none: "Plan not approved yet",
 };
 
-const featureRow = (f: FeatureView): Html => {
-	const n = f.slices.length;
-	const sub =
-		n === 0
-			? h` · no steps written yet`
-			: h` · <span>${approvedOf(f)}</span> of <span>${n}</span> approved`;
-	return itemRow(
-		ringOf(f),
-		h`${strong(f.intent?.title ?? f.slug)}<span class="sub">${sub}</span>`,
-		rightOf(f),
-		featureDrawer(f),
-	);
+const ACCEPTANCE: { readonly [state: string]: string } = {
+	accepted: "Finished",
+	awaiting: "Built, waiting for you to accept it",
+	void: "Changed after you accepted it, waiting for you to accept it again",
+	broken: "Odin could not tell if it is accepted",
 };
 
-const featuresProgress = (features: readonly FeatureView[]): Html => {
-	if (features.length === 0)
-		return h`<p class="calm-line">No features tracked yet. Start with /odin:discover or /odin:wayfinder.</p>`;
-	const { total, approved } = sliceCounts(features);
-	const count =
+const planWords = (approval: SliceView["approval"]): string =>
+	PLAN[approvalState(approval)] ??
+	"Odin could not tell if its plan is approved";
+
+const sliceWords = (s: SliceView): string =>
+	ACCEPTANCE[s.acceptance?.state ?? ""] ??
+	(isSliceFinished(s) ? "Finished" : planWords(s.approval));
+
+const sliceRow = (s: SliceView): Html =>
+	h`<li>${dot(isSliceFinished(s))}<div>${named(s.title ?? s.id)} ${idOf(s.id)}<p>${sliceWords(s)}</p></div></li>
+`;
+
+const featureCard = (
+	board: FeaturesBoard,
+	f: FeatureView,
+	facts: Facts,
+): Html => {
+	const view = { mode: "features", board } as const;
+	const { key, name } = pieceOfFeature(view, { slug: f.slug });
+	const { total, finished } = stepCounts([f]);
+	const mine = facts.waiting.find((w) => w.piece.key === key);
+	const asks =
+		mine === undefined ? NOTHING : h`<p class="ask">${shortOf(mine)}</p>`;
+	const steps =
 		total === 0
-			? h`No steps written yet`
-			: h`<span>${approved}</span> of ${plural(total, "step")} approved`;
-	const bar =
-		total === 0 ? NOTHING : barOf([[approved, "var(--odin-done)"]], total);
-	return h`<div class="progress-wrap"><div class="progress-copy"><strong>${count}</strong>
-<span class="sub">No effort map yet · run /odin:wayfinder to create one</span></div>${bar}</div>`;
+			? h`No steps written yet.`
+			: h`<span>${finished}</span> of ${plural(total, "step")} finished.`;
+	const plan =
+		f.intent === null ? "No plan written yet" : planWords(f.intent.approval);
+	const wrong = warningsFor(facts.warnings, key);
+	return h`<li class="paper">${moon(total === 0 ? 0 : finished / total)}<div><h3>${named(name)}</h3>
+${asks}<p>${steps} ${plan}.</p>
+${wrong.map((w) => h`<p class="wrong">${w}</p>`)}${total === 0 ? NOTHING : h`<ul class="steps">\n${f.slices.map(sliceRow)}</ul>`}</div></li>
+`;
 };
 
-export const featuresSection = (board: FeaturesBoard): Html => {
+const BEGIN = h`<section><h2>How to begin</h2>
+<ul class="now"><li class="paper"><div><h3>One feature</h3><p>Ask for /odin:discover and say what you want to build.</p></div></li>
+<li class="paper"><div><h3>A whole project</h3><p>Ask for /odin:wayfinder to draw a map of all its steps.</p></div></li></ul></section>
+`;
+
+export const featureSections = (board: FeaturesBoard, facts: Facts): Html => {
 	const { features } = board;
-	if ("status" in features)
-		return section(
-			"Features in this repo",
-			h`Unavailable`,
-			h`<p class="calm-line">Feature plans could not be read.</p>`,
-		);
-	return section(
-		"Features in this repo",
-		plural(features.length, "feature"),
-		h`${featuresProgress(features)}
-${features.map(featureRow)}`,
-	);
+	if ("status" in features) return NOTHING;
+	if (features.length === 0) return BEGIN;
+	const part = (title: string, some: readonly FeatureView[]): Html =>
+		some.length === 0
+			? NOTHING
+			: section(
+					title,
+					plural(some.length, "feature"),
+					h`<ul class="now">
+${some.map((f) => featureCard(board, f, facts))}</ul>`,
+				);
+	return h`${part(
+		"Features",
+		features.filter((f) => !isFinished(f)),
+	)}${part("Finished", features.filter(isFinished))}`;
 };
 
 // ---- map list --------------------------------------------------------------------------
 
 type ListMap = ListBoard["maps"][number];
 
-const MAP_STATE = {
-	acceptable: { dot: "done", tone: "ok", words: "Ready" },
-	uncertain: { dot: "doing", tone: "warn", words: "Has notes" },
-	broken: { dot: "blocked", tone: "err", words: "Needs repair" },
-} as const;
-
-const mapRow = (m: ListMap): Html => {
-	const state = MAP_STATE[m.state];
-	const sub =
-		m.title === null
-			? NOTHING
-			: h`<span class="sub"> · ${span(m.effort)}</span>`;
-	return itemRow(
-		dot(state.dot),
-		h`${strong(m.title ?? m.effort)}${sub}`,
-		label(state.tone, state.words),
-		drawer([
-			pair("effort", mono(m.effort)),
-			pair("path", mono(m.path)),
-			pair("command", h`odin board --map ${span(m.effort)}`, "mono"),
-		]),
-	);
+const MAP_STATE: { readonly [S in ListMap["state"]]: Html } = {
+	acceptable: NOTHING,
+	uncertain: h`<p class="wrong">A step is marked finished before one it depends on.</p>\n`,
+	broken: h`<p class="wrong">This map is broken and cannot be shown.</p>\n`,
 };
+
+const howTo = ({ state, effort }: ListMap): Html =>
+	state === "broken"
+		? h`<p>To see why: <code>odin map check ${span(effort)}</code></p>`
+		: h`<p>To see it: <code>odin board --map ${span(effort)}</code></p>`;
+
+const mapCard = (m: ListMap): Html =>
+	h`<li class="paper"><div>${idOf(m.effort)}<h3>${named(m.title ?? m.effort)}</h3>
+${MAP_STATE[m.state]}${howTo(m)}</div></li>
+`;
 
 export const listSection = (board: ListBoard): Html =>
 	section(
-		"Effort maps",
+		"Maps",
 		plural(board.maps.length, "map"),
-		h`<p class="calm-line">Pick a map to see progress: run odin board --map &lt;name&gt;.</p>
-${board.maps.map(mapRow)}`,
+		h`<ul class="now">
+${board.maps.map(mapCard)}</ul>`,
 	);

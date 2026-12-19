@@ -130,11 +130,11 @@ const deliver = (
 	view: BoardView,
 	output: Output,
 	home: string,
-	open: Opener,
+	{ open, now }: { readonly open: Opener; readonly now: number },
 ): Delivered => {
 	if (output === "text")
 		return { text: linesOf(view).join("\n"), path: null, html: null };
-	const html = renderBoardHtml(view);
+	const html = renderBoardHtml(view, now);
 	if (output === "stdout") return { text: null, path: null, html };
 	const path = writeBoardFile(home, html);
 	if (output === "open") {
@@ -155,14 +155,19 @@ export const BOARD_OPTIONS = {
 	open: { type: "boolean" },
 } as const;
 
-/** What `odin board` reaches outside the repository: the opener and the home folder
-    its reasons are redacted against (tests inject both). */
-type BoardHost = { readonly open: Opener; readonly homeDir?: string };
+/** What `odin board` reaches outside the repository: the opener, the home folder its
+    reasons are redacted against and the clock (tests inject them). */
+type BoardHost = {
+	readonly open: Opener;
+	readonly homeDir?: string;
+	readonly clock?: () => number;
+};
 
 /** `odin board` with `open` as its opener (tests inject a fake one). */
 export const boardCommandWith = ({
 	open,
 	homeDir = homedir(),
+	clock = Date.now,
 }: BoardHost): Command => ({
 	name: "board",
 	summary:
@@ -182,7 +187,10 @@ export const boardCommandWith = ({
 		if ("status" in view) return view;
 		const redact = pathRedactor({ root: input.roots.root, home: homeDir });
 		const shown = redactView(view, redact);
-		const delivered = deliver(shown, output, input.roots.home, open);
+		const delivered = deliver(shown, output, input.roots.home, {
+			open,
+			now: clock(),
+		});
 		return {
 			status: "ok",
 			exitCode: 0,
