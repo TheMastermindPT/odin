@@ -146,9 +146,9 @@ const atEnd = (log: Log, line: Read): Log | null => {
 };
 
 const answerIn = (value: unknown): Kept | null => {
-	const { at, questions } = Object(value);
+	const { at, question_at, questions } = Object(value);
 	return typeof at === "string" && Array.isArray(questions)
-		? { at, questions }
+		? { at, question_at: textOr(question_at), questions }
 		: null;
 };
 

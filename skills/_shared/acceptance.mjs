@@ -37,6 +37,7 @@ import {
 	latestOf,
 	nextRecordedAt,
 	provenanceFor,
+	readLastAnswer,
 	sidecarTime,
 } from "./approval.mjs";
 import { git } from "./commit-marks.mjs";
@@ -269,7 +270,7 @@ const SLICE_FILE =
 /** `2026-01-02T03:04:05.006Z` as a file name part. */
 const stamp = (iso) => iso.replace(/[-:.]/g, "");
 
-/** The worktree `artifact` is accepted from (approvalPlaceOf) and the full commit `rev`
+/** The worktree `artifact` is accepted from (approvalPlaceOf), its git dir and the full commit `rev`
     names there; throws when there is none. */
 const candidateOf = (artifact, rev, root) => {
 	const place = approvalPlaceOf(artifact, root);
@@ -278,7 +279,7 @@ const candidateOf = (artifact, rev, root) => {
 	const commit = commitAt(place.worktree, rev);
 	if (commit === null)
 		throw new Error(`--commit ${rev} does not name a commit`);
-	return { worktree: place.worktree, commit };
+	return { worktree: place.worktree, gitDir: place.gitDir, commit };
 };
 
 const WRITTEN_LINE = /^(.+):([1-9]\d*)$/;
@@ -309,6 +310,13 @@ const originOf = (artifact, root, { evidence, ...clock }) => {
 	};
 };
 
+/** When the question of the last human answer in `gitDir` was asked (ms), which only an
+    answer given through `odin run` tells (src/run-answer.ts); else NaN. */
+const askedAt = (gitDir) =>
+	Date.parse(
+		readLastAnswer(join(gitDir, "odin", "last-answer.json")).last?.question_at,
+	);
+
 const refused = (reason, changes = []) => ({
 	decision: "refused",
 	reason,
@@ -317,8 +325,9 @@ const refused = (reason, changes = []) => ({
 
 /** Record that the developer accepted the slice file `artifact` (absolute) as built at
     `rev`: `{ decision: "recorded", path, record }`, or `{ decision: "refused", reason,
-    changes }` when no approval of its contract holds, or the `build_branch` it names is no
-    local branch that holds the commit. Throws on a broken call: no feature slice file, no
+    changes }` when no approval of its contract holds, when that approval is newer than the
+    question the developer answered (askedAt), or the `build_branch` it names is no local
+    branch that holds the commit. Throws on a broken call: no feature slice file, no
     repository, a `rev` git cannot resolve, an earlier record that cannot be read.
     `root` is the caller's folder; `options` holds `evidence` (originOf) and, for tests,
     provenanceFor's clock. */
@@ -334,7 +343,7 @@ export const recordAcceptance = (
 		);
 	const contract = governingContract(artifact);
 	if (contract.problem) return refused(contract.problem, contract.changes);
-	const { worktree, commit } = candidateOf(artifact, rev, root);
+	const { worktree, gitDir, commit } = candidateOf(artifact, rev, root);
 	const built = buildBranchOf(artifact, worktree, commit);
 	if (built.problem) return refused(built.problem);
 	// Later than the approval too, so a clock step back never voids it at once.
@@ -343,6 +352,11 @@ export const recordAcceptance = (
 		contract,
 	]).toISOString();
 	const { provenance, note } = originOf(artifact, root, options);
+	// The developer saw the commit as built under the contract before this one.
+	if (provenance !== null && askedAt(gitDir) < contract.at)
+		return refused(
+			"its contract was approved after the acceptance was asked for; build and check the slice against it, then ask again",
+		);
 	const record = {
 		commit,
 		contract_hash: contract.hash,

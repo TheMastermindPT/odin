@@ -397,12 +397,13 @@ describe("the stops that ask for words without a question", () => {
 	);
 
 	it(
-		"a turn that was lost: the same",
+		"a turn that was lost after the model spoke: the same",
 		() => {
 			const w = twoWorktrees();
 			const { envelope } = run(w, [], {
 				during: [
 					() => w.claude.called(1),
+					() => w.claude.print(text("I read the spec.")),
 					() => w.claude.stop({ lines: [result("Limit", { is_error: true })] }),
 				],
 			});
@@ -440,11 +441,34 @@ describe("the stops that ask for words without a question", () => {
 });
 
 describe("an answer that did not reach the session", () => {
-	/** The ways a turn ends before Claude printed an event. */
+	const INIT = { type: "system", subtype: "init" };
+	/** The ways a turn fails before the model said or did anything. */
 	const LOST = [
 		["there is no claude on PATH", null],
 		["claude ends at once", { lines: [], status: 1, stderr: "no network" }],
 		["claude prints no event", { lines: ["not JSON"], status: 0 }],
+		["claude only starts", { lines: [INIT] }],
+		[
+			"claude cannot log in",
+			{ lines: [INIT, result("Not logged in", { is_error: true })] },
+		],
+		[
+			"claude prints an error of its own as a message",
+			{
+				lines: [
+					INIT,
+					{
+						type: "assistant",
+						message: {
+							model: "<synthetic>",
+							content: [{ type: "text", text: "API Error: 529" }],
+						},
+						error: "server_error",
+					},
+					result("API Error: 529", { is_error: true }),
+				],
+			},
+		],
 	];
 
 	it.each(LOST)(
@@ -543,6 +567,49 @@ describe("an answer that did not reach the session", () => {
 				],
 			});
 			expect(kept.questions).toMatchObject([{ answer: "Old" }]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a turn that fails after the model spoke got its answer, which stands",
+		() => {
+			const w = twoWorktrees();
+			const { id } = askedIn(w);
+			const failed = run(w, [`--answer-to=${id}`, "--answer=Old"], {
+				during: [
+					() => w.claude.called(2),
+					() => w.claude.stop({ lines: [INIT, text("I go on.")] }),
+				],
+			});
+			expect(failed.envelope.summary).toContain('--answer="go on"');
+			expect(answerOf(w.dir).questions[0].answer).toBe("Old");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a later answer of the window itself is not withdrawn with it",
+		() => {
+			const w = twoWorktrees();
+			const { id } = askedIn(w);
+			const later = { at: new Date().toISOString(), session_id: "window" };
+			run(w, [`--answer-to=${id}`, "--answer=Old"], {
+				during: [
+					() => w.claude.called(2),
+					() => w.claude.print(INIT),
+					() => {},
+					() => {
+						expect(answerOf(w.dir).questions[0].answer).toBe("Old");
+						writeFileSync(
+							`${gitDirOf(w.dir)}/odin/last-answer.json`,
+							JSON.stringify({ ...later, worktree: w.dir, questions: [] }),
+						);
+						w.claude.stop({ lines: [] });
+					},
+				],
+			});
+			expect(answerOf(w.dir)).toMatchObject(later);
 		},
 		TIMEOUT,
 	);

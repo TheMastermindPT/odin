@@ -6,8 +6,10 @@
 //   a Stopped  it ended any other way, or never started, or its process is gone;
 //   an Unsure  its process is gone, and whether the session still works cannot be told,
 //              so it is not noted as ended and nothing may start beside it;
-//   an Undelivered  it ended before Claude printed one event, so nothing it was given
-//              arrived. The first event is told at once (onReached).
+//   an Undelivered  it failed before the model said or did anything, so nothing it was
+//              given arrived: Claude Code may print that it started, or an error of its
+//              own, without any answer of the model. Its first event is told at once
+//              (onStarted).
 // How long a turn may take is not limited, and it is never silent: what the session says,
 // at most every two minutes; every command that was refused; a question, also while
 // something its turn started still runs; and when nothing was printed
@@ -43,7 +45,7 @@ export class Unsure extends Stopped {
 	override name = "Unsure";
 }
 
-/** The turn ended and Claude never got its prompt; the message does not say what to do. */
+/** The turn ended and the model never answered its prompt; the message does not say what to do. */
 export class Undelivered extends Stopped {
 	override name = "Undelivered";
 }
@@ -58,8 +60,8 @@ type Watched = {
 	/** When the turn started (ms). */
 	readonly since: number;
 	readonly say: (text: string) => void;
-	/** Called once, when Claude has the prompt of the turn. */
-	readonly onReached: () => void;
+	/** Called once, when Claude printed the first event of the turn. */
+	readonly onStarted: () => void;
 	readonly sleep: (ms: number) => void;
 	readonly now: () => number;
 };
@@ -81,6 +83,17 @@ const partsOf = ({
 	const content = (message as { content?: unknown } | undefined)?.content;
 	return Array.isArray(content) ? content.map((part) => Object(part)) : [];
 };
+
+/** Whether `event` is of Claude: the lines of run-launch.ts are not, nor is no JSON. */
+const isOfClaude = ({ type }: Event): boolean =>
+	!/^(?:$|odin_)/.test(String(type ?? ""));
+
+/** Whether the model said or did something in `event`. Claude Code prints its own errors,
+    such as a usage limit, in the same form, marked as below. */
+const isOfModel = ({ type, error, message }: Event): boolean =>
+	type === "assistant" &&
+	(error ?? null) === null &&
+	Object(message).model !== "<synthetic>";
 
 const DETAILS = ["description", "file_path", "command", "pattern", "skill"];
 
@@ -104,7 +117,8 @@ class Told {
 	news: string | null = null;
 	/** True from a result on, until the session says or does something again. */
 	isOver = false;
-	/** True once Claude itself printed an event. */
+	hasStarted = false;
+	/** True once the model answered: it has the prompt of the turn. */
 	isReached = false;
 	readonly refused: string[] = [];
 	readonly #asked: string[] = [];
@@ -130,8 +144,8 @@ class Told {
 	}
 
 	add(event: Event): void {
-		// The lines of run-launch.ts are no event of Claude, nor is one that is no JSON.
-		if (!/^(?:$|odin_)/.test(String(event.type ?? ""))) this.isReached = true;
+		this.hasStarted ||= isOfClaude(event);
+		this.isReached ||= isOfModel(event);
 		if (event.type === "odin_start") this.pid = Number(event.pid);
 		if (event.type === "odin_exit") this.exit = event;
 		if (event.type === "result") this.#onResult(event);
@@ -151,7 +165,7 @@ class Watcher {
 	/** When its turn was last seen not to be over. */
 	#workedAt: number;
 	#lookedAt = 0;
-	#isReached = false;
+	#hasStarted = false;
 
 	constructor(watched: Watched) {
 		this.#w = watched;
@@ -265,9 +279,9 @@ class Watcher {
 	#look(): Ended | null {
 		const events = this.#stream.read();
 		for (const event of events) this.#told.add(event);
-		if (this.#told.isReached && !this.#isReached) {
-			this.#isReached = true;
-			this.#w.onReached();
+		if (this.#told.hasStarted && !this.#hasStarted) {
+			this.#hasStarted = true;
+			this.#w.onStarted();
 		}
 		if (events.length > 0) this.#quietAt = this.#w.now();
 		for (const refused of this.#told.refused.splice(0))
@@ -287,7 +301,7 @@ class Watcher {
 		for (;;) {
 			const ended = this.#look();
 			if (ended !== null) return ended;
-			this.#w.sleep(this.#isReached ? POLL_MS : FIRST_POLL_MS);
+			this.#w.sleep(this.#hasStarted ? POLL_MS : FIRST_POLL_MS);
 		}
 	}
 }

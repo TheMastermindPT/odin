@@ -3,13 +3,15 @@
 // while a question waits. The real `claude` is never called (helpers/fake-claude.mjs).
 
 import { spawn } from "node:child_process";
-import { cpSync, existsSync } from "node:fs";
+import { cpSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { toEnvelope } from "../src/contract.ts";
 import { humanAnswerAt } from "../src/human-answer.ts";
 import { runCommand, runFeature } from "../src/run.ts";
+import { CHANGED_NOTE } from "../src/run-answer.ts";
 import { fakeClaude } from "./helpers/fake-claude.mjs";
 import {
 	approved,
@@ -155,6 +157,21 @@ describe("the language the developer speaks", () => {
 	);
 
 	it(
+		"is not taken over by a worktree made again at the same path",
+		() => {
+			const w = toBuild();
+			run(w, ["--language=日本語"], turn(w, 1));
+			git(w.main, "worktree", "remove", "--force", w.dir);
+			git(w.main, "worktree", "add", "-q", w.dir, "feat/s1");
+			run(w, [], turn(w, 2));
+			const [first, second] = w.claude.calls();
+			expect(told(first)).toContain("日本語");
+			expect(told(second)).not.toContain("language");
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"must be one line with a name; a dry run keeps nothing",
 		() => {
 			const w = toBuild();
@@ -188,8 +205,7 @@ describe("the contract changes while a question waits", () => {
 		() => {
 			const w = asked();
 			approve(w, "It works twice.");
-			const answer =
-				"--answer=Which games?: Old\nThe contract changed: read it again.";
+			const answer = `--answer=Which games?: Old\n${CHANGED_NOTE}`;
 			const { data } = run(
 				w,
 				[answer],
@@ -213,6 +229,41 @@ describe("the contract changes while a question waits", () => {
 		},
 		TIMEOUT,
 	);
+
+	it(
+		"an acceptance that was asked for before the approval is refused, one asked for after it is recorded",
+		() => {
+			const w = toBuild();
+			const accepted = () => recordAcceptance(`${w.main}/${S1}`, "HEAD", w.dir);
+			const question = ask("Accept s1?", "Accept", "Request changes");
+			run(
+				w,
+				[],
+				[
+					() => w.claude.called(1),
+					() => build(w),
+					() => w.claude.end(question),
+				],
+			);
+			approve(w, "It works twice.");
+			run(w, ["--answer=Accept"], turn(w, 2, question));
+			expect(accepted()).toMatchObject({
+				decision: "refused",
+				reason: expect.stringMatching(/approved after .* was asked/),
+			});
+			run(w, ["--answer=Accept"], turn(w, 3));
+			expect(accepted().decision).toBe("recorded");
+		},
+		TIMEOUT,
+	);
+
+	it("the guide gives the note word by word", () => {
+		const guide = new URL(
+			"../skills/_shared/odin-commands.md",
+			import.meta.url,
+		);
+		expect(readFileSync(guide, "utf-8")).toContain(`\`${CHANGED_NOTE}\``);
+	});
 
 	it(
 		"not approved: the session goes on all the same, and the run stops only after it",

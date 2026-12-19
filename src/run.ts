@@ -40,7 +40,12 @@ import {
 } from "./contract.ts";
 import { nextCommand } from "./next.ts";
 import { takeLock } from "./preserve-lock.ts";
-import { answerRecord, type Kept, keepAnswer } from "./run-answer.ts";
+import {
+	answerRecord,
+	type Kept,
+	keepAnswer,
+	withdrawAnswer,
+} from "./run-answer.ts";
 import {
 	checkAnswer,
 	type QuestionId,
@@ -287,7 +292,7 @@ class Run {
 	}
 
 	/** Waits for the end of the turn of `step`. The answer it brings counts as the
-	    developer's from the moment that Claude has it. */
+	    developer's from the moment that Claude starts on it, unless it did not arrive. */
 	#watch(step: Step, answer: Kept | null): Ended {
 		const { sleep, now } = this.#at;
 		try {
@@ -296,13 +301,15 @@ class Run {
 				turn: step,
 				since: step.since,
 				say: (text) => this.#say(step, text),
-				onReached: () => {
+				onStarted: () => {
 					if (answer !== null) keepAnswer(this.#repo, step.id, answer);
 				},
 				sleep,
 				now,
 			});
 		} catch (error) {
+			if (error instanceof Undelivered && answer !== null)
+				withdrawAnswer(this.#repo, step.id, answer);
 			throw error instanceof Stopped ? this.#endedBadly(step, error) : error;
 		}
 	}
@@ -343,7 +350,7 @@ class Run {
 				`has no tech lead to ask, so you get it all: ${lead.why}`,
 			);
 		// The look at the sessions may take long, and the start has a limit of its own.
-		const language = languageIn(this.#log.root);
+		const language = languageIn(this.#log.root, this.#repo.gitDir);
 		const name = `odin ${label} ${stage}`;
 		const step = { ...given, since: this.#at.now() };
 		this.#log.add({ event: "starting", ...step, answer });
@@ -397,12 +404,12 @@ class Run {
 	#answer(answer: string): CommandResult | null {
 		const now = this.#at.now();
 		const at = { repo: this.#repo, log: this.#log };
-		const { step, asked, tried } = checkAnswer(at, this.#call.to, now);
+		const { step, asked, askedAt, tried } = checkAnswer(at, this.#call.to, now);
 		this.#say(step, "goes on with your answer");
 		return this.#turn(
 			{ ...step, turn: tried + 1 },
 			answerPrompt(answer),
-			asked === null ? null : answerRecord({ asked, answer, now }),
+			asked === null ? null : answerRecord({ asked, askedAt, answer, now }),
 		);
 	}
 
@@ -475,7 +482,8 @@ class Run {
 		const lock = this.#lock();
 		const { language } = this.#call;
 		try {
-			if (language !== null) keepLanguage(this.#log.root, language);
+			if (language !== null)
+				keepLanguage(this.#log.root, this.#repo.gitDir, language);
 			const result = this.#walk();
 			return { ...result, diagnostics: lock.diagnostics };
 		} catch (error) {

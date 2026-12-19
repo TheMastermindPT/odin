@@ -9,6 +9,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { UsageError } from "./contract.ts";
+import { madePlace, placeIn } from "./run-place.ts";
 import { Stopped } from "./run-step.ts";
 
 const FILE = "language";
@@ -26,18 +27,25 @@ export const languageGiven = (text: string | undefined): string | null => {
 	return name;
 };
 
-/** Keeps `name` in the run's `folder`. */
-export const keepLanguage = (folder: string, name: string): void => {
+/** Keeps `name` in the run's `folder`, for the worktree with `gitDir`. */
+export const keepLanguage = (
+	folder: string,
+	gitDir: string,
+	name: string,
+): void => {
 	mkdirSync(folder, { recursive: true });
-	writeFileSync(join(folder, FILE), `${name}\n`);
+	writeFileSync(join(folder, FILE), `${madePlace(gitDir)}\n${name}\n`);
 };
 
-/** The language kept in the run's `folder`, or null when none was given. */
-export const languageIn = (folder: string): string | null => {
+/** The language kept in the run's `folder` for the worktree with `gitDir`, or null when
+    none was given: one of a former worktree at the same path is not its own. */
+export const languageIn = (folder: string, gitDir: string): string | null => {
 	const file = join(folder, FILE);
 	try {
-		return readFileSync(file, "utf-8").trim() || null;
+		const [place, name] = readFileSync(file, "utf-8").split("\n");
+		return name && place === placeIn(gitDir) ? name : null;
 	} catch (error) {
+		if (error instanceof Stopped) throw error;
 		const { code } = error as NodeJS.ErrnoException;
 		if (code === "ENOENT") return null;
 		throw new Stopped(`cannot read the language of the run: ${file} (${code})`);

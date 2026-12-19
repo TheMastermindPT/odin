@@ -24,6 +24,7 @@ import { toEnvelope } from "../src/contract.ts";
 import { humanAnswerAt } from "../src/human-answer.ts";
 import { validate } from "../src/json-schema-check.ts";
 import { runCommand, runFeature } from "../src/run.ts";
+import { CHANGED_NOTE } from "../src/run-answer.ts";
 import { Host } from "../src/run-host.ts";
 import { fakeClaude, result, text, tool } from "./helpers/fake-claude.mjs";
 import {
@@ -576,7 +577,9 @@ describe("R4 a question of a session is shown and answered where odin run runs",
 		["Anything but:\nOld", "other"],
 		["Which games?\nOld", "Old"],
 		["Which games?: neither, drop Recent", "other"],
-		["Which games?: Old\nThe contract changed: read it again.", "Old"],
+		[`Which games?: Old\n${CHANGED_NOTE}`, "Old"],
+		["Which games?: Old\nNo, stop: do not use Old", "other"],
+		["Which games?: Old\nWhich games?: not Old", "other"],
 		["Old", "Old"],
 	])(
 		"the answer %j is kept as the human answer of the worktree: %s",
@@ -604,6 +607,8 @@ describe("R4 a question of a session is shown and answered where odin run runs",
 			for (const [answer, kept] of [
 				["Yes", ["other", "other"]],
 				["A?: Yes\nB?: no", ["Yes", "other"]],
+				[`A?: Yes\nB?: Yes\n${CHANGED_NOTE}`, ["Yes", "Yes"]],
+				["A?: Yes\nB?: Yes\nOr rather not", ["other", "other"]],
 			]) {
 				const { w } = asked(`ODIN-QUESTION ${questions}`);
 				run(w, {

@@ -255,10 +255,13 @@ first step.
    next stop. Do `/odin:revise` with them here, in that worktree, and record the approval
    of every changed file before you go on: an answered session builds at once and does not
    look at approvals. Then give the open question its answer, each question on its own
-   line with the words they chose, and on a last line that the contract changed and the
-   session must read the changed files again. When the stop is no question but the
-   acceptance of that slice, do not accept it and do not start `odin run` yet, since the
-   gates of the old commit still count: run `/odin:implement <slice file>` first.
+   line with the words they chose, and as the last line, word by word:
+   `The contract changed: read the changed files again.` (Beside any other extra line no
+   choice is kept as theirs.) When the question asks to accept the slice, the answer is
+   that changes are requested, never Accept: that commit was built under the old contract.
+   When the stop is no question but the acceptance, do not accept it either, and do not
+   start `odin run` yet, since the gates of the old commit still count: run
+   `/odin:implement <slice file>` first.
    A new approval of a slice file makes an acceptance of that slice void; one of
    `intent.md` voids none.
 
