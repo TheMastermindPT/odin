@@ -1,0 +1,162 @@
+// guard-secret-code-names.test.mjs: the secret-read guard (hooks/guard-secret-reads.mjs)
+// on names of code that look like secret files (`runner.env`, `event.key`). Such a name,
+// unquoted in a program fed to python or node or in text written by cat or tee, counts
+// only when that file exists; a quoted name, a shell body and the command line are still
+// judged by name.
+//
+//   npx vitest run tests/guard-secret-code-names.test.mjs
+
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { decide } from "../hooks/guard-secret-reads.mjs";
+
+const deps = { repoRoot: () => null, isTracked: () => false };
+let base;
+let empty;
+let full;
+beforeAll(() => {
+	base = mkdtempSync(join(tmpdir(), "odin-code-names-"));
+	empty = join(base, "empty");
+	full = join(base, "full");
+	mkdirSync(join(empty, "sub"), { recursive: true });
+	mkdirSync(join(full, "sub"), { recursive: true });
+	for (const name of ["runner.env", "process.env", "sub/item.key"])
+		writeFileSync(join(full, name), "x");
+});
+afterAll(() => rmSync(base, { recursive: true, force: true }));
+
+const run = (command, cwd = empty, tool_name = "Bash") =>
+	decide({ tool_name, tool_input: { command }, cwd }, deps);
+const python = (line) => `cd sub && python - <<'EOF'\n${line}\nEOF`;
+const node = (line) => `node --input-type=module - <<'EOF'\n${line}\nEOF`;
+
+describe("names of code in a program or a written text", () => {
+	it.each([
+		[
+			"an attribute in python",
+			python("env = os.environ if run.env is None else run.env"),
+		],
+		[
+			"an index before the name",
+			python("if flagged and flagged[0].key is not None:"),
+		],
+		[
+			"code inside a python patch string",
+			python("new = '''\n  if (event.key !== \"F6\") return;\n'''"),
+		],
+		[
+			"a private field and ?.",
+			python("s = '''\n if (this.#last?.key === plan.key) {\n'''"),
+		],
+		["a spread", node("const o = { ...process.env, ...runner.env };")],
+		["a spread of a plain name", node("const o = { ...process.env, ...env };")],
+		["piped output", "python3 - <<'EOF' | head -5\nprint(player.key )\nEOF"],
+		[
+			"after a substitution",
+			"T=$(mktemp -d); node - <<'EOF'\nuse(a.env )\nEOF",
+		],
+		[
+			"a backtick template under a quoted marker",
+			node("const s = `x`; go( runner.env );"),
+		],
+		[
+			"a name between backticks in a patch string",
+			python("new = '''a `runner.env` and `x ${s.key} y`'''"),
+		],
+		[
+			"backticks around a name in a text written after a cd",
+			"cd sub && cat > a.md <<'EOF'\nit's the text `player.key` here\nEOF",
+		],
+		[
+			"a file written after a cd",
+			"cd sub && cat > a.mjs <<'EOF'\nif (event.key !== \"Escape\") return;\nEOF",
+		],
+		[
+			"a ?. in a file written with no cd",
+			"cat > a.mjs <<'EOF'\nuse( this.#last?.key )\nEOF",
+		],
+	])("no decision: %s", (_name, command) => {
+		expect(run(command)).toBe(null);
+	});
+
+	it("is denied when a file of that name is really there", () => {
+		expect(run(node("use( runner.env )"), full)).not.toBe(null);
+	});
+
+	it("is denied when the file is in the folder the cd names", () => {
+		expect(run(python("use( item.key )"), full)).not.toBe(null);
+	});
+});
+
+describe("what is still denied by name, with no such file there", () => {
+	it.each([
+		["a quoted name in python", python("print(open('server.key').read())")],
+		["a quoted name in node", node('readFileSync("prod.env")')],
+		[
+			"a quoted name after an apostrophe in a comment",
+			python("# don't\nopen('server.key')"),
+		],
+		[
+			"a quoted name between backticks in a program",
+			node("const s = `x ${read('server.key')} y`;"),
+		],
+		["a path in a program", python("x = certs/server.key")],
+		["a name with a dash", python("x = my-server.key")],
+		["a bare .env in a program", python("# see .env")],
+		["a shell body", "bash <<'EOF'\ngit show HEAD -- server.key\nEOF"],
+		["an unknown command's body", "$CMD <<'EOF'\ncat server.key\nEOF"],
+		[
+			"a shell fed by another command too",
+			"cat x | bash <<'EOF'\ncat server.key\nEOF",
+		],
+		[
+			"an unquoted marker with a substitution",
+			"node - <<EOF\n$(cat server.key)\nEOF",
+		],
+		[
+			"an unquoted marker with a backtick",
+			"node - <<EOF\n`cat server.key`\nEOF",
+		],
+		["a body with no end marker", "node - <<'EOF'\nuse( server.key )"],
+		[
+			"a written body piped to a shell",
+			"cat <<'EOF' | bash\ngit show HEAD -- server.key\nEOF",
+		],
+		[
+			"the command line of the program",
+			"node --env-file=prod.env - <<'EOF'\n1\nEOF",
+		],
+		["a command after the program", "node - <<'EOF'\n1\nEOF\ncat server.key"],
+		["a command line", "git show HEAD -- server.key"],
+		["a search in history", "git log -p -- runner.env"],
+	])("denied: %s", (_name, command) => {
+		expect(run(command)).not.toBe(null);
+	});
+});
+
+describe("the environment object of a program", () => {
+	it.each([
+		["a quoted search", 'cd sub && rg -n "process.env" tests | head', "Bash"],
+		["a bare search", "rg import.meta.env src", "Bash"],
+		["PowerShell", "Select-String process.env a.ts", "PowerShell"],
+	])("no decision: %s", (_name, command, tool) => {
+		expect(run(command, empty, tool)).toBe(null);
+	});
+
+	it.each([
+		["a file of that name", "cat process.env", "Bash"],
+		[
+			"a file of that name, PowerShell",
+			"Get-Content process.env",
+			"PowerShell",
+		],
+	])("denied: %s", (_name, command, tool) => {
+		expect(run(command, full, tool)).not.toBe(null);
+	});
+
+	it("a path ending in that name is judged by name", () => {
+		expect(run("cat conf/process.env")).not.toBe(null);
+	});
+});
