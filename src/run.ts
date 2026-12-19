@@ -1,4 +1,4 @@
-// run.ts: `odin run [--feature <slug>] [--answer <text>] [--max-steps <n>] [--dry-run]`,
+// run.ts: `odin run [--feature <slug>] [--answer=<text>] [--max-steps <n>] [--dry-run]`,
 // which moves this worktree's feature from step to step until a person is needed. It asks
 // `odin next` what comes, does that one step, and asks again; run-step.ts says what may
 // start at all:
@@ -7,7 +7,7 @@
 //             the run says what it does until it ended (run-watch.ts);
 //   person    it stops and says the decision.
 // A session that has a question ends its turn with it: the run stops and shows it, and
-// `odin run --answer <text>` gives the answer to that same session and goes on. So
+// `odin run --answer=<text>` gives the answer to that same session and goes on. So
 // everything a person sees or says is in the window that runs `odin run`.
 // It never approves, accepts, answers, pushes or opens a pull request, and it never judges
 // a step by what a session says: only `odin next` reads the records again. The same answer
@@ -37,15 +37,22 @@ import {
 } from "./contract.ts";
 import { nextCommand } from "./next.ts";
 import { takeLock } from "./preserve-lock.ts";
-import { Host, plain } from "./run-host.ts";
+import { keepAnswer } from "./run-answer.ts";
+import { Host } from "./run-host.ts";
 import { type Newest, RunLog, type Step } from "./run-log.ts";
-import { ANSWER_WITH, answerPrompt, questionText } from "./run-question.ts";
+import {
+	ANSWER_WITH,
+	answerPrompt,
+	plain,
+	questionText,
+	wordLines,
+} from "./run-show.ts";
 import { type Plan, planOf, Stopped, type Work } from "./run-step.ts";
-import { watchTurn } from "./run-watch.ts";
+import { Unsure, watchTurn } from "./run-watch.ts";
 import { type Repo, readRepo } from "./status-git.ts";
 
 const USAGE =
-	"odin run [--feature <slug>] [--answer <text>] [--max-steps <n>] [--dry-run]";
+	"odin run [--feature <slug>] [--answer=<text>] [--max-steps <n>] [--dry-run]";
 const MAX_STEPS = 10;
 
 /** Where a run happens, and the seams the tests use. */
@@ -170,6 +177,16 @@ class Run {
 		return this.#stop("question", at, line, asked);
 	}
 
+	/** Notes how the turn of `step` ended; its files are not needed after that. */
+	#note(step: Step, line: Parameters<RunLog["add"]>[0]): void {
+		this.#log.add(line);
+		try {
+			this.#host.forget(step);
+		} catch (error) {
+			this.#say(step, `its files could not be deleted: ${String(error)}`);
+		}
+	}
+
 	/** Follows the turn of `step` to its end, and notes it: the stop when it asked. */
 	#follow(step: Step): CommandResult | null {
 		const { id, label, next, key, since } = step;
@@ -185,20 +202,21 @@ class Run {
 				now,
 			});
 		} catch (error) {
-			if (error instanceof Stopped)
-				this.#log.add({ event: "ended", id, outcome: error.message });
+			if (error instanceof Stopped && !(error instanceof Unsure))
+				this.#note(step, { event: "ended", id, outcome: error.message });
 			throw error;
 		}
 		const { asked, text } = ended;
 		const took = tookText(now() - since);
 		const outcome = asked === null ? "finished" : "asked";
 		this.#steps.push({ label, next, outcome, session: id });
+		for (const line of wordLines(text)) this.#at.say(line);
 		this.#say(step, `${outcome}, ${took}`);
 		if (asked !== null) {
-			this.#log.add({ event: "asked", id, asked });
+			this.#note(step, { event: "asked", id, asked });
 			return this.#ask(step, asked);
 		}
-		this.#log.add({ event: "ended", id, outcome });
+		this.#note(step, { event: "ended", id, outcome });
 		this.#last = {
 			key,
 			look: `the session ended with "${plain(text)}". To answer it: ${ANSWER_WITH}`,
@@ -265,9 +283,12 @@ class Run {
 			throw new Stopped(
 				"the session still works and has asked nothing: run odin run to follow it",
 			);
-		const { ended: _, asked: __, ...step } = newest;
+		const { ended: _, asked, ...step } = newest;
+		const now = this.#at.now();
+		if (asked !== null)
+			keepAnswer(this.#repo, { id: step.id, asked, answer, now });
 		this.#say(step, "goes on with your answer");
-		const turn = { ...step, turn: step.turn + 1, since: this.#at.now() };
+		const turn = { ...step, turn: step.turn + 1, since: now };
 		return this.#turn(turn, answerPrompt(answer));
 	}
 

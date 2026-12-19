@@ -20,8 +20,10 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import { toEnvelope } from "../src/contract.ts";
+import { humanAnswerAt } from "../src/human-answer.ts";
 import { validate } from "../src/json-schema-check.ts";
 import { runCommand, runFeature } from "../src/run.ts";
+import { Host } from "../src/run-host.ts";
 import { fakeClaude, result, text, tool } from "./helpers/fake-claude.mjs";
 import {
 	approved,
@@ -47,6 +49,9 @@ afterEach(clean);
 const BIN = fileURLToPath(new URL("../bin/odin", import.meta.url));
 const HOOK = fileURLToPath(
 	new URL("../hooks/approve-outward-actions.mjs", import.meta.url),
+);
+const LAUNCHER = fileURLToPath(
+	new URL("../src/run-launch.ts", import.meta.url),
 );
 const MIN = 60_000;
 
@@ -78,6 +83,14 @@ const build = (w) => {
 
 const nap = () =>
 	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+
+const waitFor = (isSo) => {
+	const end = Date.now() + scaled(30_000);
+	while (!isSo()) {
+		if (Date.now() > end) throw new Error("the test: waited too long");
+		nap();
+	}
+};
 
 /** Thrown at the wait after the last of `during` when the run is `cut`. */
 class Cut extends Error {}
@@ -167,6 +180,7 @@ describe("a whole slice", () => {
 			});
 			expect(said).toEqual([
 				"alpha s1: implement    started",
+				" | Done.",
 				expect.stringMatching(/^alpha s1: implement {4}finished, \d+ s$/),
 				"alpha s1: preflight    running",
 				"alpha s1: preflight    ok",
@@ -233,6 +247,9 @@ describe("a whole slice", () => {
 					"PowerShell(git push *)",
 					"Bash(gh pr create *)",
 					"Bash(gh pr merge *)",
+					"Bash(git -C * push *)",
+					"Bash(gh api * -f *)",
+					"mcp__github",
 				]),
 			);
 			expect(args[args.indexOf("--append-system-prompt") + 1]).toContain(
@@ -325,7 +342,7 @@ describe("R4 a question of a session is shown and answered where odin run runs",
 					" ? Which games?",
 					"   1. Recent: how you play now",
 					"   2. Old",
-					"Answer with odin run --answer <text>",
+					'Answer with odin run --answer="<text>"',
 					`ODIN-QUESTION ${ASKED}`,
 					"",
 				].join("\n"),
@@ -375,12 +392,121 @@ describe("R4 a question of a session is shown and answered where odin run runs",
 	it.each([
 		["that is no JSON", "which games?", " ? which games?"],
 		["with other JSON", '{"ask":1}', ' ? {"ask":1}'],
+		["of two lines", "which games?\nall of them?", " ? which games?"],
 	])(
 		"a question %s is shown as it came, never lost",
 		(_, words, shown) => {
 			const { first } = asked(`Hm.\nODIN-QUESTION: ${words}`);
 			expect(first.envelope.data.stopped).toBe("question");
 			expect(first.text.split("\n")[1]).toBe(shown);
+		},
+		TIMEOUT,
+	);
+
+	const TWO = {
+		questions: [{ question: "How many?", options: [{ label: "One" }] }],
+	};
+
+	it.each([
+		["over several lines", JSON.stringify(QUESTIONS, null, 2)],
+		["in a code fence", `\n\`\`\`json\n${ASKED}\n\`\`\``],
+	])(
+		"a question %s is the same question",
+		(_, words) => {
+			const { first } = asked(`Hm.\nODIN-QUESTION ${words}`);
+			expect(first.envelope.data.asked).toBe(ASKED);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"one inside a sentence or a list counts, and two are both asked",
+		() => {
+			const { first } = asked(
+				`Before I go on: ODIN-QUESTION ${ASKED}\n- ODIN-QUESTION ${JSON.stringify(TWO)}`,
+			);
+			expect(JSON.parse(first.envelope.data.asked).questions).toEqual([
+				...QUESTIONS.questions,
+				...TWO.questions,
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"what the session says before and after the question is shown too",
+		() => {
+			const { first } = asked(`${asking("A or\nB.")}\nNo browser here.`);
+			expect(first.said.slice(-4, -1)).toEqual([
+				" | A or",
+				" | B.",
+				" | No browser here.",
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a turn that fails after it asked still shows the question",
+		() => {
+			const w = toBuild();
+			const { exitCode, envelope } = run(w, {
+				during: [
+					() => w.claude.called(1),
+					() => w.claude.print(text(asking())),
+					() =>
+						w.claude.stop({
+							lines: [result("You've hit your limit", { is_error: true })],
+						}),
+				],
+			});
+			expect(exitCode).toBe(2);
+			expect(envelope.diagnostics).toEqual(
+				expect.arrayContaining(["it had asked:", " ? Which games?"]),
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"while something it started still runs, the question is said already",
+		() => {
+			const w = toBuild();
+			const { said } = run(w, {
+				during: [
+					() => w.claude.called(1),
+					() => w.claude.print(text(asking()), result(asking())),
+					() => {},
+					() => expect(w.claude.calls()).toHaveLength(1),
+					() => w.claude.stop({ status: 0 }),
+				],
+			});
+			const early = said.findIndex((line) => line.includes("has a question;"));
+			expect(early).toBeGreaterThan(0);
+			expect(said[early + 1]).toMatch(/ \? Which games\?$/);
+			expect(said.filter((l) => l.includes("has a question;"))).toHaveLength(1);
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		["Which games?: Recent", "Recent"],
+		["- keep\n- drop", "other"],
+		["Recent, not Old", "other"],
+	])(
+		"the answer %j is kept as the human answer of the worktree: %s",
+		(answer, label) => {
+			const { w } = asked();
+			run(w, {
+				args: [`--answer=${answer}`],
+				during: [() => w.claude.called(2), () => w.claude.end()],
+			});
+			const found = humanAnswerAt(slicePath(w), w.dir, Date.now());
+			expect(found.kind).toBe("usable");
+			expect(found.last.questions).toMatchObject([
+				{ header: "Games", answer: label },
+			]);
+			expect(found.last.session_id).toBe(w.claude.calls()[0].id);
 		},
 		TIMEOUT,
 	);
@@ -703,7 +829,7 @@ describe("R8 after the run was killed during a step", () => {
 		TIMEOUT,
 	);
 
-	/** Rewrites the stream of the cut-off turn: its start line with `pid`, or none. */
+	/** The stream of the cut-off turn. */
 	const streamOf = (w) => {
 		const turns = join(runDir(w), "turns");
 		const name = readdirSync(turns).find((file) => file.endsWith(".jsonl"));
@@ -717,6 +843,7 @@ describe("R8 after the run was killed during a step", () => {
 			cutOff(w);
 			w.claude.end();
 			const file = streamOf(w);
+			waitFor(() => readFileSync(file, "utf-8").includes("odin_exit"));
 			writeFileSync(
 				file,
 				`${JSON.stringify({ type: "odin_start", pid: 2 ** 30 })}\n`,
@@ -729,6 +856,85 @@ describe("R8 after the run was killed during a step", () => {
 			expect(w.claude.calls()).toHaveLength(1);
 			run(w, { during: [() => w.claude.called(2), () => w.claude.end()] });
 			expect(w.claude.calls()).toHaveLength(2);
+		},
+		TIMEOUT,
+	);
+
+	/** A cut-off run whose launcher was killed while its session works on. */
+	const withoutLauncher = () => {
+		const w = toBuild();
+		cutOff(w);
+		const [first] = readFileSync(streamOf(w), "utf-8").split("\n");
+		process.kill(JSON.parse(first).pid, "SIGKILL");
+		return w;
+	};
+
+	it(
+		"only the process behind the session died: it is followed to its end, and none starts beside it",
+		() => {
+			const w = withoutLauncher();
+			const { envelope } = run(w, {
+				during: [
+					(skip) => skip(3 * MIN),
+					(skip) => skip(3 * MIN),
+					() => w.claude.end(asking()),
+					(skip) => skip(3 * MIN),
+				],
+			});
+			expect(envelope.data.asked).toBe(ASKED);
+			expect(w.claude.calls()).toHaveLength(1);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"and when claude agents cannot say whether it works, nothing starts, also not next time",
+		() => {
+			const w = withoutLauncher();
+			const list = join(dirname(w.dir), "bin", "agents.txt");
+			writeFileSync(list, "not JSON");
+			for (const _ of [1, 2]) {
+				const { exitCode, envelope } = run(w, {
+					during: [(skip) => skip(3 * MIN)],
+				});
+				expect(exitCode).toBe(2);
+				expect(envelope.summary).toMatch(/does not say whether/);
+			}
+			expect(w.claude.calls()).toHaveLength(1);
+			w.claude.end();
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a turn that was given up can no longer start, and one that started is not given up",
+		() => {
+			const w = toBuild();
+			const dir = join(temp(), "turns");
+			const host = new Host({ cwd: w.dir, env: w.claude.env, dir });
+			const turn = { id: "00000000-0000-4000-8000-000000000000", turn: 1 };
+			mkdirSync(dir);
+			writeFileSync(
+				`${host.base(turn)}.json`,
+				JSON.stringify({ args: ["-p"], prompt: "", cwd: w.dir }),
+			);
+			expect(host.claim(turn)).toBe(true);
+			const late = spawnSync(process.execPath, [LAUNCHER, host.base(turn)], {
+				env: w.claude.env,
+			});
+			expect(late.status).not.toBe(0);
+			expect(w.claude.calls()).toEqual([]);
+			expect(host.claim(turn)).toBe(false);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"nothing a session printed stays on disk once its end is noted",
+		() => {
+			const w = toBuild();
+			run(w, { during: [() => w.claude.called(1), () => w.claude.end()] });
+			expect(readdirSync(join(runDir(w), "turns"))).toEqual([]);
 		},
 		TIMEOUT,
 	);

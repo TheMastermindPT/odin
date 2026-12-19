@@ -214,7 +214,7 @@ already authorized for the next fast slice follows **Lanes** and does not need
 
 ## Running The Steps
 
-`odin run [--feature <slug>] [--answer <text>] [--max-steps <n>] [--dry-run]` does
+`odin run [--feature <slug>] [--answer=<text>] [--max-steps <n>] [--dry-run]` does
 those steps in a linked worktree: each odin command there, each skill in a fresh Claude
 session without a window, until a person acts. What a session does, asks or fails at
 is printed where `odin run` runs, so the developer never opens another window. It never
@@ -229,14 +229,19 @@ first step.
 2. Tell the developer in a few words when a step starts, ends, is refused something or
    shows no sign of work. The `·` lines are the session's own words: pass on what matters.
 3. When it stops with an `ODIN-QUESTION` line (`data.stopped` `question`), call
-   AskUserQuestion with that JSON at once, unchanged. Then start
-   `odin run --answer "<their answer>"` the same way, with each question and the words
-   they chose. Never answer for them, not even with the recommended option.
+   AskUserQuestion with that JSON at once, unchanged; when that tool does not take it,
+   ask the same words in its form. Then start `odin run --answer="<their answer>"` the
+   same way, with each question and the words they chose. Never answer for them, not
+   even with the recommended option.
 4. When it stops for a decision (exit 1), ask it here the same way. Do what they
    decide with the command or skill that records it, then start `odin run` again
-   without being asked. A technical question that the project gives to a tech lead
-   goes to them first.
+   without being asked.
 5. On exit 2, or `nothing changed`, show what it printed and what you would do.
+
+A question that the project gives to another agent, such as a tech lead, is no work
+for the developer or for you: the session asks that agent's session itself and waits up
+to ten minutes. That session must be open, in the same permission mode. When no answer
+comes, the question stops the run like any other and says whom it was for.
 
 **Exit 1:** a person decides or answers, the last step recorded nothing (`nothing
 changed`), or `--max-steps` (10) ran. **Exit 2:** it cannot tell, or a session failed.

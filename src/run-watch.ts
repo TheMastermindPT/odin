@@ -1,24 +1,27 @@
 // run-watch.ts: follows one turn of a session of `odin run` (run.ts) until its process
 // ends, and says meanwhile what it does. Every POLL_MS it reads the new events
 // (run-host.ts):
-//   asked      the turn ended with a QUESTION line;
+//   asked      the turn left a question (run-question.ts);
 //   finished   it ended well without one;
-//   a Stopped  it ended any other way, or its process is gone. Nothing is started again.
+//   a Stopped  it ended any other way, or never started, or its process is gone;
+//   an Unsure  its process is gone, and whether the session still works cannot be told,
+//              so it is not noted as ended and nothing may start beside it.
 // How long a turn may take is not limited, and it is never silent: what the session says,
-// at most every two minutes; every command that was refused; and when nothing was printed
+// at most every two minutes; every command that was refused; a question, as soon as its
+// turn is over, also while something it started still runs; and when nothing was printed
 // for five minutes, that, with the last thing it did.
 //
-// Importable: watchTurn, Ended.
+// Importable: watchTurn, Ended, Unsure.
 
 import {
 	type Event,
 	type Host,
 	isRunning,
-	plain,
-	QUESTION,
 	Stream,
 	type Turn,
 } from "./run-host.ts";
+import { joined, questionsIn, wordsOf } from "./run-question.ts";
+import { plain, readable } from "./run-show.ts";
 import { Stopped } from "./run-step.ts";
 
 const POLL_MS = 2_000;
@@ -29,8 +32,13 @@ const QUIET_MS = 5 * MIN_MS;
 const START_MS = MIN_MS;
 const LINE = 200;
 
-/** How a turn ended: its last message, and its questions (the input of AskUserQuestion as
-    JSON, or the text as it came when it is none). */
+/** The session may still work, and nobody follows it. */
+export class Unsure extends Stopped {
+	override name = "Unsure";
+}
+
+/** How a turn ended: its last words, and its questions (the input of AskUserQuestion as
+    JSON, or the words as they came). */
 export type Ended = { readonly text: string; readonly asked: string | null };
 
 type Watched = {
@@ -72,27 +80,58 @@ const actionOf = ({ name, input }: Part): string => {
 	return cut(detail === undefined ? String(name) : `${name}: ${detail}`);
 };
 
-const ASKED = new RegExp(`^[\\s>*\`]*${QUESTION}[:\\s]*(.+)$`, "gm");
+/** What the events of a turn said so far. */
+class Told {
+	pid: number | null = null;
+	text = "";
+	failure: string | null = "it was cut off";
+	exit: Event | null = null;
+	action = "nothing yet";
+	/** What the session said last and was not shown yet. */
+	news: string | null = null;
+	/** True from a result on, until the session says or does something again. */
+	isOver = false;
+	readonly refused: string[] = [];
+	readonly #asked: string[] = [];
 
-/** What follows the last QUESTION in `text`, or null. */
-const askedIn = (text: string): string | null =>
-	[...text.matchAll(ASKED)]
-		.at(-1)?.[1]
-		?.replace(/`+\s*$/, "")
-		.trim() ?? null;
+	get asked(): string | null {
+		return joined(this.#asked);
+	}
+
+	#onPart(part: Part): void {
+		this.isOver = false;
+		if (part.type === "tool_use") this.action = actionOf(part);
+		if (part.type !== "text" || typeof part.text !== "string") return;
+		this.#asked.push(...questionsIn(part.text));
+		this.news = cut(wordsOf(part.text)) || this.news;
+	}
+
+	#onResult({ is_error, result, subtype }: Event): void {
+		this.isOver = true;
+		this.text = typeof result === "string" ? result.trim() : "";
+		this.#asked.push(...questionsIn(this.text));
+		const isGood = is_error === false && subtype === "success";
+		this.failure = isGood ? null : cut(this.text) || String(subtype);
+	}
+
+	add(event: Event): void {
+		if (event.type === "odin_start") this.pid = Number(event.pid);
+		if (event.type === "odin_exit") this.exit = event;
+		if (event.type === "result") this.#onResult(event);
+		if (event.subtype === "permission_denied")
+			this.refused.push(cut(String(event.message ?? this.action)));
+		for (const part of partsOf(event)) this.#onPart(part);
+	}
+}
 
 class Watcher {
 	readonly #w: Watched;
 	readonly #stream: Stream;
-	#pid: number | null = null;
-	#text = "";
-	#asked: string | null = null;
-	#failure: string | null = "it was cut off";
-	#exit: Event | null = null;
-	#action = "nothing yet";
-	#news: string | null = null;
+	readonly #told = new Told();
+	#shown: string | null = null;
 	#newsAt: number;
 	#quietAt: number;
+	#lookedAt = 0;
 
 	constructor(watched: Watched) {
 		this.#w = watched;
@@ -101,63 +140,85 @@ class Watcher {
 		this.#quietAt = watched.now();
 	}
 
-	#onPart(part: Part): void {
-		if (part.type === "tool_use") this.#action = actionOf(part);
-		if (part.type !== "text" || typeof part.text !== "string") return;
-		this.#asked = askedIn(part.text) ?? this.#asked;
-		const [said = ""] = part.text.split(QUESTION);
-		if (said.trim() !== "") this.#news = cut(said);
-	}
-
-	#onResult({ is_error, result, subtype }: Event): void {
-		this.#text = typeof result === "string" ? result.trim() : "";
-		this.#asked = askedIn(this.#text) ?? this.#asked;
-		const isGood = is_error === false && subtype === "success";
-		this.#failure = isGood ? null : cut(this.#text) || String(subtype);
-	}
-
-	#on(event: Event): void {
-		if (event.type === "odin_start") this.#pid = Number(event.pid);
-		if (event.type === "odin_exit") this.#exit = event;
-		if (event.type === "result") this.#onResult(event);
-		if (event.subtype === "permission_denied")
-			this.#w.say(`refused: ${cut(String(event.message ?? this.#action))}`);
-		for (const part of partsOf(event)) this.#onPart(part);
-	}
-
-	#tell(hasNew: boolean): void {
+	#tellNews(): void {
 		const { now, say } = this.#w;
-		if (hasNew) this.#quietAt = now();
-		if (this.#news !== null && now() - this.#newsAt >= NEWS_MS) {
-			say(`· ${this.#news}`);
-			this.#news = null;
-			this.#newsAt = now();
-		}
+		const { news } = this.#told;
+		if (news === null || now() - this.#newsAt < NEWS_MS) return;
+		say(`· ${news}`);
+		this.#told.news = null;
+		this.#newsAt = now();
+	}
+
+	/** A question of a turn that is over, while its process still runs. */
+	#tellQuestion(): void {
+		const asked = this.#told.isOver ? this.#told.asked : null;
+		if (asked === null || asked === this.#shown) return;
+		this.#shown = asked;
+		this.#w.say(
+			"has a question; it can be answered when what it started in the background ends:",
+		);
+		for (const line of readable(asked)) this.#w.say(line);
+	}
+
+	#tellQuiet(): void {
+		const { now, say } = this.#w;
 		if (now() - this.#quietAt < QUIET_MS) return;
 		this.#quietAt = now();
-		say(`no sign of it for 5 min; the last thing it did: ${this.#action}`);
+		const { isOver, action } = this.#told;
+		say(
+			isOver
+				? `its turn is over, but something it started still runs; the last thing it did: ${action}`
+				: `no sign of it for 5 min; the last thing it did: ${action}`,
+		);
 	}
 
 	#stopped(why: string): Stopped {
 		const { host, turn } = this.#w;
+		const { asked } = this.#told;
 		const errors = host.errors(turn);
 		return new Stopped(
-			`the session stopped before its step was done: ${why}${errors === "" ? "" : ` (${errors})`}; run odin run again to start the step anew, or odin run --answer "go on" to let the same session go on`,
-			[`session: claude --resume ${turn.id}`],
+			`the session stopped before its step was done: ${why}${errors === "" ? "" : ` (${errors})`}; run odin run again to start the step anew, or odin run --answer="go on" to let the same session go on`,
+			[
+				...(asked === null ? [] : ["it had asked:", ...readable(asked)]),
+				`session: claude --resume ${turn.id}`,
+			],
 		);
 	}
 
-	/** Throws when the turn never started, or its process is gone without its last line. */
-	#refuseGone(): void {
-		const { since, now } = this.#w;
-		const { changedAt } = this.#stream;
-		if (changedAt === null || this.#pid === null) {
-			if (now() - since < START_MS) return;
+	/** Throws when the turn did not start in time. From then on it cannot start late. */
+	#refuseUnstarted(): void {
+		const { host, turn, since, now } = this.#w;
+		if (now() - since >= START_MS && host.claim(turn))
 			throw this.#stopped("it did not start");
-		}
-		// What it started may outlive it, so a file that still grows is not gone.
-		if (isRunning(this.#pid, since) || now() - changedAt < MIN_MS) return;
+	}
+
+	/** True while the process behind the session runs, or a sign of it is fresh. */
+	#hasSign(changedAt: number): boolean {
+		const { since, now } = this.#w;
+		const { pid } = this.#told;
+		if (Math.max(changedAt, this.#lookedAt) > now() - MIN_MS) return true;
+		return pid !== null && isRunning(pid, since);
+	}
+
+	/** How a turn ended whose process is gone without a last line; null while the session
+	    may still work. What it started may outlive it, so Claude Code is asked too. */
+	#gone(changedAt: number): Ended | null {
+		const { host, turn, now } = this.#w;
+		if (this.#hasSign(changedAt)) return null;
+		this.#lookedAt = now();
+		const isAtWork = host.isAtWork(turn);
+		if (isAtWork === null)
+			throw new Unsure(
+				`the process behind the session is gone, and claude agents does not say whether the session still works; look with claude agents for ${turn.id}, then run odin run again`,
+			);
+		if (isAtWork) return null;
+		if (this.#told.failure === null) return this.#result();
 		throw this.#stopped("its process is gone");
+	}
+
+	#result(): Ended {
+		const { text, asked } = this.#told;
+		return { text: wordsOf(text), asked };
 	}
 
 	#ended({ status, code, message, signal }: Event): Ended {
@@ -165,19 +226,35 @@ class Watcher {
 			throw new Stopped(
 				"there is no claude command on PATH: install Claude Code, or add it to PATH, then run odin run again",
 			);
+		const { failure } = this.#told;
 		const why = String(message ?? signal ?? `exit ${status}`);
-		if (status !== 0 || this.#failure !== null)
-			throw this.#stopped([this.#failure, why].filter(Boolean).join(", "));
-		return { text: this.#text, asked: this.#asked };
+		if (status !== 0 || failure !== null)
+			throw this.#stopped([failure, why].filter(Boolean).join(", "));
+		return this.#result();
+	}
+
+	/** Reads what is new; how the turn ended, or null. */
+	#look(): Ended | null {
+		const events = this.#stream.read();
+		for (const event of events) this.#told.add(event);
+		if (events.length > 0) this.#quietAt = this.#w.now();
+		for (const refused of this.#told.refused.splice(0))
+			this.#w.say(`refused: ${refused}`);
+		const { exit } = this.#told;
+		if (exit !== null) return this.#ended(exit);
+		this.#tellNews();
+		this.#tellQuestion();
+		this.#tellQuiet();
+		const { changedAt } = this.#stream;
+		if (changedAt !== null) return this.#gone(changedAt);
+		this.#refuseUnstarted();
+		return null;
 	}
 
 	run(): Ended {
 		for (;;) {
-			const events = this.#stream.read();
-			for (const event of events) this.#on(event);
-			if (this.#exit !== null) return this.#ended(this.#exit);
-			this.#tell(events.length > 0);
-			this.#refuseGone();
+			const ended = this.#look();
+			if (ended !== null) return ended;
 			this.#w.sleep(POLL_MS);
 		}
 	}

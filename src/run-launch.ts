@@ -7,11 +7,12 @@
 //   <base>.jsonl   a first line `odin_start` with its pid, what `claude` printed (one JSON
 //                  event a line), and a last line `odin_exit` with how it ended;
 //   <base>.err     what `claude` printed on stderr.
-// The `.jsonl` must be new: the same turn never runs twice. No last line means this
+// The `.json` is deleted once it is read. The `.jsonl` must be new: the same turn never
+// runs twice, and one that was given up (run-host.ts claim) never runs. No last line means this
 // process was killed, which run-watch.ts tells by the pid.
 
 import { spawn } from "node:child_process";
-import { openSync, readFileSync, writeSync } from "node:fs";
+import { openSync, readFileSync, rmSync, writeSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { spawnToolSync } from "../skills/_shared/spawn-tool.mjs";
 
@@ -31,8 +32,9 @@ const runTurn = (base: string): void => {
 		readFileSync(`${base}.json`, "utf-8"),
 	) as { args: string[]; prompt: string; cwd: string };
 
-	const out = openSync(`${base}.jsonl`, "ax");
-	const err = openSync(`${base}.err`, "a");
+	const out = openSync(`${base}.jsonl`, "ax", 0o600);
+	const err = openSync(`${base}.err`, "a", 0o600);
+	rmSync(`${base}.json`);
 	writeSync(
 		out,
 		`${JSON.stringify({ type: "odin_start", pid: process.pid })}\n`,

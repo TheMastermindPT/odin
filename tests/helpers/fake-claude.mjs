@@ -1,9 +1,10 @@
 // tests/helpers/fake-claude.mjs: a stand-in for the `claude` program, so no test of
 // `odin run` starts the real one. `fakeClaude(dir)` writes a `claude` command into `dir`
-// and gives the environment that finds it first on PATH. It answers the one call
+// and gives the environment that finds it first on PATH. It answers the calls
 // src/run-host.ts makes, in the shapes the real program printed:
 //   claude -p (--session-id | --resume) <id> --output-format stream-json ...
-// with the prompt on stdin, and fails on any other. A call is kept in `calls.jsonl`, then
+//   claude agents --json   the sessions of its calls that still run, or `agents.txt`
+// the first with the prompt on stdin, and fails on any other. A call is kept in `calls.jsonl`, then
 // the fake works until the test tells it what to print (`print`) and how to end (`end`).
 
 import {
@@ -21,6 +22,14 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
+if (args.join(" ") === "agents --json") {
+	const broken = join(here, "agents.txt");
+	if (existsSync(broken)) { process.stdout.write(readFileSync(broken, "utf-8")); process.exit(0); }
+	const isAlive = ({ pid }) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+	const all = readFileSync(join(here, "calls.jsonl"), "utf-8").trim().split("\\n").map((line) => JSON.parse(line));
+	process.stdout.write(JSON.stringify(all.filter(isAlive).map(({ id, pid }) => ({ sessionId: id, pid }))));
+	process.exit(0);
+}
 const at = (flag) => args[args.indexOf(flag) + 1];
 if (args[0] !== "-p" || at("--output-format") !== "stream-json") {
 	process.stderr.write("fake claude: unexpected call " + JSON.stringify(args) + "\\n");
