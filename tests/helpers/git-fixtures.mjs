@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { repoCopy } from "./repo-copy.ts";
 
 export function git(cwd, ...args) {
 	const res = spawnSync("git", args, { cwd, encoding: "utf-8" });
@@ -15,10 +16,16 @@ export function git(cwd, ...args) {
 }
 
 /** A new repository at `dir` on `main`, with one commit unless `unborn`, and an
-    empty `.odin/` folder (as `odin init` leaves) when `odin`. */
+    empty `.odin/` folder (as `odin init` leaves) when `odin`. git builds each kind
+    once per test file; the next ones are written out from it (repo-copy.ts). */
 export function initRepo(dir, { unborn = false, odin = false } = {}) {
 	mkdirSync(dir, { recursive: true });
 	if (odin) mkdirSync(join(dir, ".odin"));
+	repoCopy(unborn ? "unborn" : "one commit", dir, (at) => newRepo(at, unborn));
+	return dir;
+}
+
+function newRepo(dir, unborn) {
 	git(dir, "init", "-q", "-b", "main");
 	git(dir, "config", "user.email", "fixture@example.invalid");
 	git(dir, "config", "user.name", "fixture");
@@ -29,7 +36,6 @@ export function initRepo(dir, { unborn = false, odin = false } = {}) {
 		git(dir, "add", "f.txt");
 		git(dir, "commit", "-q", "-m", "init");
 	}
-	return dir;
 }
 
 /** The marker key for `branch`, or "" when unset. */

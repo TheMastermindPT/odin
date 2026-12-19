@@ -21,6 +21,7 @@ import { realPosix } from "../../skills/_shared/real-path.mjs";
 import { hostBasics } from "./host-env.ts";
 import { validate } from "./json-schema.ts";
 import { ODIN } from "./odin.ts";
+import { headOf, repoCopy } from "./repo-copy.ts";
 import { scaled } from "./timeout.mjs";
 
 const FAKE_GH = fileURLToPath(
@@ -185,15 +186,31 @@ export const callEvidence = (
 	return { status: res.status, env: envelope as Envelope, stdout: res.stdout };
 };
 
-/** A repository on `main` with one base commit, switched to `feat/x`. */
-export const evidenceRepo = () => {
-	const dir = tempDir("odin-evidence-");
-	const git = (...args: string[]) =>
+const gitIn =
+	(dir: string) =>
+	(...args: string[]) =>
 		execFileSync("git", args, { cwd: dir, encoding: "utf-8" }).trim();
+
+/** Makes the repository `evidenceRepo` starts from in `dir`; returns its base commit. */
+const evidenceBase = (dir: string): string => {
+	const git = gitIn(dir);
 	git("init", "-q", "-b", "main");
 	git("config", "user.email", "p@example.invalid");
 	git("config", "user.name", "p");
 	git("config", "core.autocrlf", "false");
+	writeFileSync(join(dir, "README.md"), "base\n");
+	git("add", "-A");
+	git("commit", "-q", "-m", "base");
+	const base = git("rev-parse", "HEAD");
+	git("switch", "-q", "-c", "feat/x");
+	return base;
+};
+
+/** A repository on `main` with one base commit, switched to `feat/x`. */
+export const evidenceRepo = () => {
+	const dir = tempDir("odin-evidence-");
+	const base = repoCopy("evidence", dir, evidenceBase);
+	const git = gitIn(dir);
 	const put = (rel: string, text: string | Buffer) => {
 		const path = join(dir, ...rel.split("/"));
 		mkdirSync(dirname(path), { recursive: true });
@@ -213,13 +230,8 @@ export const evidenceRepo = () => {
 		writeFileSync(msg, message);
 		git("add", "-A");
 		git("commit", "-q", "-F", msg);
-		return git("rev-parse", "HEAD");
+		return headOf(dir);
 	};
-	put("README.md", "base\n");
-	git("add", "-A");
-	git("commit", "-q", "-m", "base");
-	const base = git("rev-parse", "HEAD");
-	git("switch", "-q", "-c", "feat/x");
 	return { dir, base, git, put, commit };
 };
 

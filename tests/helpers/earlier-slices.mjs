@@ -8,6 +8,7 @@ import { expect } from "vitest";
 import { recordAcceptance } from "../../skills/_shared/acceptance.mjs";
 import { recordApproval } from "../../skills/_shared/approval.mjs";
 import { runPreflight } from "../../skills/_shared/slice-preflight.mjs";
+import { headOf, repoCopy } from "./repo-copy.ts";
 import { git, initRepo, put, temps } from "./status.mjs";
 
 export const SLICES = ".odin/artifacts/features/demo/slices";
@@ -71,11 +72,13 @@ export const S2_LINES = [
 /** The feature demo on feat/demo; `.odin/` is ignored. */
 export const feature = () => {
 	const dir = join(temp(), "app");
-	initRepo(dir);
-	git(dir, "config", "core.autocrlf", "false");
-	put(dir, ".git/info/exclude", ".odin/\n");
-	git(dir, "switch", "-q", "-c", "feat/demo");
-	const head = () => git(dir, "rev-parse", "HEAD");
+	repoCopy("feature demo", dir, (at) => {
+		initRepo(at);
+		git(at, "config", "core.autocrlf", "false");
+		put(at, ".git/info/exclude", ".odin/\n");
+		git(at, "switch", "-q", "-c", "feat/demo");
+	});
+	const head = () => headOf(dir);
 	const path = (n) => join(dir, SLICES, `0${n}-s${n}.md`);
 	const write = (n, text) => put(dir, `${SLICES}/0${n}-s${n}.md`, text);
 	/** The developer's answer the cycle hook keeps, fresh, for the next approval. */
