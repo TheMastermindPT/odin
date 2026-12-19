@@ -224,7 +224,7 @@ class FeatureWalk {
 				where: this.where(slice, this.lane(slice, null), contract),
 				step: buildOwed(
 					file,
-					`slice ${slice.id} has no commit past its base ${short(base)}`,
+					`slice ${slice.id} has no commit past its base ${short(base)}; when main already holds its work, run odin preflight instead`,
 				),
 			};
 		const range = { base, candidate };

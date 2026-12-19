@@ -43,10 +43,10 @@
 	},
 	{
 		"skill": "design",
-		"skill_md_bytes": 16830,
+		"skill_md_bytes": 16850,
 		"references_bytes": 0,
-		"total_bytes": 16830,
-		"est_tokens": 4208
+		"total_bytes": 16850,
+		"est_tokens": 4213
 	},
 	{
 		"skill": "diagnose",

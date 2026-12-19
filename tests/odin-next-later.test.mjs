@@ -96,6 +96,8 @@ describe("after an accepted slice", () => {
 		"[s2",
 		"[s2,, s3]",
 		"[s2, S2]",
+		"[s2, 02-s2]",
+		"[02-S2, s2]",
 		'["s 2"]',
 		"[../s2]",
 		"none",
