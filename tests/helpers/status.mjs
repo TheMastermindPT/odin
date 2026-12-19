@@ -21,8 +21,9 @@ export const temps = (prefix) => {
 			return dir;
 		},
 		clean: () => {
+			// A process that just ended may still hold its folder on Windows.
 			for (const dir of dirs.splice(0))
-				rmSync(dir, { recursive: true, force: true });
+				rmSync(dir, { recursive: true, force: true, maxRetries: 20 });
 		},
 	};
 };

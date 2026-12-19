@@ -214,21 +214,43 @@ already authorized for the next fast slice follows **Lanes** and does not need
 
 ## Running The Steps
 
-`odin run [--feature <slug>] [--max-steps <n>] [--dry-run]` does those steps for the
-developer, from their own terminal, in a linked worktree: each odin command there, each
-skill in a fresh background Claude session, until a person acts. It never approves,
-accepts, answers, pushes or opens a pull request. Never start it from a session: it
-blocks until it stops, and it may start the stage you are in a second time. In a
-session it started, work as always: ask what your skill asks, and the developer
-answers with `claude attach`. `--dry-run` only names the first step.
+`odin run [--feature <slug>] [--answer=<text>] [--max-steps <n>] [--dry-run]` does
+those steps in a linked worktree: each odin command there, each skill in a fresh Claude
+session without a window, until a person acts. What a session does, asks or fails at
+is printed where `odin run` runs, so the developer never opens another window. It never
+approves, accepts, answers, pushes or opens a pull request. `--dry-run` only names the
+first step.
 
-- **Exit 1:** a person decides, the last step recorded nothing (`nothing changed`), or
-  `--max-steps` (10) ran.
-- **Exit 2:** it cannot tell, or a session failed. Say what it printed.
+**When the developer asks you to run it**, this conversation is their window:
 
-To go on, the developer runs it again. It first looks at the last session it started:
-one that still works, or works again because the developer opened it, is watched. A new
-one starts only when that one is gone, or is done, failed or stopped and idle.
+1. Start it so that its lines reach you as they come and its end wakes you: the Monitor
+   tool, persistent, on `odin run 2>&1`; without that tool, a background Bash call.
+   Never in the foreground: a step can take an hour. Do not do a step yourself meanwhile.
+2. Tell the developer in a few words when a step starts, ends, is refused something or
+   shows no sign of work. The `·` lines are the session's own words: pass on what matters.
+3. When it stops with an `ODIN-QUESTION` line (`data.stopped` `question`), call
+   AskUserQuestion with that JSON at once, unchanged; when that tool does not take it,
+   ask the same words in its form. Then start `odin run --answer="<their answer>"` the
+   same way, with each question and the words they chose. Never answer for them, not
+   even with the recommended option.
+4. When it stops for a decision (exit 1), ask it here the same way. Do what they
+   decide with the command or skill that records it, then start `odin run` again
+   without being asked.
+5. On exit 2, or `nothing changed`, show what it printed and what you would do.
+
+A question that the project gives to its tech lead is no work
+for the developer or for you: the session asks the lead's session itself and waits up to
+ten minutes. `odin run` finds it: the one open session in this repository, in any of its
+worktrees, with "tech lead" in its name (`/rename <project> tech lead`, once), in the
+same permission mode. With none or two, or with no answer, the question stops the run
+like any other and says whom it was for.
+
+**Exit 1:** a person decides or answers, the last step recorded nothing (`nothing
+changed`), or `--max-steps` (10) ran. **Exit 2:** it cannot tell, or a session failed.
+
+Ending `odin run` does not end its session: the next run follows it again, or shows the
+question it left, before anything new starts. Inside a session that `odin run` started
+(`ODIN_RUN=1`), never start it again: do your step, and ask as that session was told.
 
 ## Removing A Worktree
 

@@ -1,273 +1,288 @@
-// run-host.ts: the one file of `odin run` that calls the `claude` program. Background
-// sessions are a preview feature of Claude Code, so what it may change is read here and
-// nowhere else, strictly, as https://code.claude.com/docs/en/agent-view describes it:
-//   claude --bg --name <name> <prompt>   starts a session, which prints its short id
-//   claude agents --json --all           lists the sessions, finished ones too
-// No permission flag is passed: a session starts in the developer's own default mode.
-// A session's `state` and `status` must be values of the lists below; any other, or an
-// answer that is no list after a few tries, is a Stopped (run-step.ts), never "finished".
-// Fields it does not use are ignored. Other people's sessions in the list are never
-// judged. A start that failed or gave no answer in time may have made a session all the
-// same: only a missing program or an untrusted folder is a NotStarted.
+// run-host.ts: starts the sessions of `odin run`, and reads what they print. A session is
+// one conversation of Claude Code, under an id chosen here; a turn of it is one call of
+//   claude -p (--session-id | --resume) <id> --output-format stream-json ...
+// behind run-launch.ts, with the skill call, or the developer's answer, on its stdin.
+// Nobody sees a session's own window, so nothing in it may wait for one:
+//   --permission-prompts none   what would ask for permission is refused at once;
+//   AskUserQuestion             is taken away. ASKING tells the session to end its turn
+//                               with the question, which `odin run` then shows;
+//   OUTWARD, GitHub's MCP tools    are refused in their common forms: a session has no
+//                               reason to push or to write on GitHub. No boundary;
+//   ODIN_RUN=1                  tells Odin's approval hook not to ask
+//                               (hooks/approve-outward-actions.mjs), and `odin run` not
+//                               to start inside a session of its own.
 //
-// Importable: Host, NotStarted, Session.
+// Importable: Host, Turn, Stream, Event, isRunning.
 
-import { closeSync, openSync, readFileSync } from "node:fs";
-import { stripVTControlCharacters } from "node:util";
-import { realPosix } from "../skills/_shared/real-path.mjs";
+import { spawnSync } from "node:child_process";
+import {
+	closeSync,
+	existsSync,
+	fstatSync,
+	mkdirSync,
+	openSync,
+	readFileSync,
+	readSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
+import { uptime } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { spawnToolSync } from "../skills/_shared/spawn-tool.mjs";
+import type { Lead } from "./run-lead.ts";
+import { QUESTION } from "./run-question.ts";
+import { plain } from "./run-show.ts";
 import { Stopped } from "./run-step.ts";
 
-/** `claude` refused to start the session: none is at work. */
-export class NotStarted extends Stopped {
-	override name = "NotStarted";
-}
+/** One turn of a session: its first one is 1. */
+export type Turn = { readonly id: string; readonly turn: number };
 
-/** One bad answer of the list, which may be a good one the next time. */
-class BadList extends Error {}
+const ASKING = [
+	"This session was started by odin run. Nobody sees its window, so never wait in it for the developer.",
+	"When a skill tells you to ask the developer, or to use AskUserQuestion, finish what does not depend on the answer, then end your turn with the question as the last line, alone on that line:",
+	`${QUESTION} {"questions":[{"question":"...","header":"...","multiSelect":false,"options":[{"label":"...","description":"..."}]}]}`,
+	"The JSON is the input of AskUserQuestion, on one line: one to four questions, each with a header of at most 12 characters and two to four options. Each question must be clear on its own. odin run shows it to the developer, and the answer comes as your next message.",
+	"The next command that a closing message names is no question: odin run starts it.",
+	"Never answer for the developer, and never end your turn with a question in any other form.",
+	"A command that needs a permission is refused at once: find another way, or say in your last message what you could not do and why.",
+	"Stop every background command you started before you end your turn.",
+].join(" ");
 
-const SESSION_STATES = [
-	"working",
-	"blocked",
-	"done",
-	"failed",
-	"stopped",
-] as const;
-const PROCESS_STATUSES = ["busy", "waiting", "idle"] as const;
+/** What a session is told about a question that is not the developer's. */
+const askLead = (lead: Lead): string =>
+	"name" in lead
+		? `The tech lead of this project is the open session named "${lead.name}". A question that the project gives to the tech lead goes to that session, with SendMessage, before your turn ends: wait for the answer with short foreground sleeps, for ten minutes at most, since none can reach you later. The answer is never the developer's approval. In your last message say what you asked and what was answered. When your message is held, or no answer comes, ask the developer as above and say that the question was for the tech lead.`
+		: `No tech lead's session can be asked now (${lead.why}): ask the developer what the project gives to the tech lead, and say that the question was for the tech lead.`;
 
-type Row = { readonly [field: string]: unknown };
+/** The common ways to push, or to change something on GitHub. */
+const OUTWARD = [
+	"git push",
+	"git -C * push",
+	"git -c * push",
+	...["create", "merge", "review", "comment", "edit", "close", "ready"].map(
+		(verb) => `gh pr ${verb}`,
+	),
+	...["-f", "-F", "--field", "--raw-field", "--input", "-X", "--method"].map(
+		(flag) => `gh api * ${flag}`,
+	),
+	...["-XP", "-XD", "--method=", "--field=", "--raw-field=", "--input="].map(
+		(flag) => `gh api * ${flag}`,
+	),
+];
 
-/** One background session, as the list gives it. */
-export type Session = {
-	readonly id: string;
-	/** Its full id, which its ask markers name; null when the list gives none. */
-	readonly sessionId: string | null;
-	readonly state: (typeof SESSION_STATES)[number];
-	/** Null when its process has ended. */
-	readonly status: (typeof PROCESS_STATUSES)[number] | null;
-	/** What it waits for, in Claude Code's words, or null. */
-	readonly waitingFor: string | null;
-	readonly startedAt: number;
+/** A trailing ` *` matches the bare command only when it is a rule's one wildcard. */
+const rulesOf = (command: string): readonly string[] => {
+	if (command.endsWith("=") || /-X[PD]$/.test(command)) return [`${command}*`];
+	return command.includes("*") ? [command, `${command} *`] : [`${command} *`];
 };
 
-const LIST_TIMEOUT_MS = 60_000;
-const LIST_TRIES = 4;
-const RETRY_MS = 5_000;
-/** How long a start may take. One that takes longer is stopped, and is unknown. */
-const START_TIMEOUT_MS = 300_000;
+const REFUSED_TOOLS = [
+	"AskUserQuestion",
+	"mcp__github",
+	"mcp__plugin_github_github",
+	...OUTWARD.flatMap(rulesOf).flatMap((rule) => [
+		`Bash(${rule})`,
+		`PowerShell(${rule})`,
+	]),
+];
 
-/** `text` on one line, without control characters: it is printed on a terminal. */
-const plain = (text: string): string =>
-	stripVTControlCharacters(text).replace(/\s+/g, " ").trim();
-
-const textOf = (value: unknown): string | null =>
-	typeof value === "string" && value !== "" ? plain(value) : null;
-
-/** `value` when it is one of `known`, else a Stopped that shows it. */
-const knownOf = <T extends string>(
-	value: unknown,
-	{ known, what }: { readonly known: readonly T[]; readonly what: string },
-): T => {
-	const found = known.find((k) => k === value);
-	if (found !== undefined) return found;
-	throw new Stopped(
-		`session ${what} ${JSON.stringify(value)}: odin run cannot tell what it does; look with claude agents`,
-	);
+type Start = {
+	readonly name: string;
+	readonly prompt: string;
+	readonly lead: Lead;
 };
 
-const sessionOf = (row: Row): Session => {
-	const id = String(row.id);
-	return {
-		id,
-		sessionId: textOf(row.sessionId),
-		state: knownOf(row.state, {
-			known: SESSION_STATES,
-			what: `${id} has the unknown state`,
-		}),
-		status:
-			row.status === undefined
-				? null
-				: knownOf(row.status, {
-						known: PROCESS_STATUSES,
-						what: `${id} has the unknown status`,
-					}),
-		waitingFor: textOf(row.waitingFor),
-		startedAt: typeof row.startedAt === "number" ? row.startedAt : Number.NaN,
-	};
-};
+const argsOf = (
+	{ id, turn }: Turn,
+	{ name, lead }: Start,
+): readonly string[] => [
+	"-p",
+	...(turn === 1 ? ["--session-id", id, "--name", name] : ["--resume", id]),
+	"--output-format",
+	"stream-json",
+	"--verbose",
+	"--permission-prompts",
+	"none",
+	"--append-system-prompt",
+	`${ASKING} ${askLead(lead)}`,
+	"--disallowedTools",
+	...REFUSED_TOOLS,
+];
 
-const isRow = (value: unknown): value is Row =>
-	typeof value === "object" && value !== null && !Array.isArray(value);
+/** A session that goes on keeps the system prompt it started with, so what it must know
+    now comes with the message too. */
+const promptOf = ({ turn }: Turn, { prompt, lead }: Start): string =>
+	turn === 1 ? prompt : `${prompt}\n\n${ASKING} ${askLead(lead)}`;
 
-/** The background sessions in `text`, what `claude agents --json` printed. */
-const backgroundRows = (text: string): readonly Row[] => {
-	let listed: unknown;
-	try {
-		listed = JSON.parse(text);
-	} catch {
-		throw new BadList("claude agents --json printed no JSON");
-	}
-	if (!Array.isArray(listed) || !listed.every(isRow))
-		throw new BadList("claude agents --json printed no list of sessions");
-	return listed.filter((row) => row.kind === "background");
-};
+const LIST_MS = 60_000;
 
-type Ran = {
-	readonly run: ReturnType<typeof spawnToolSync>;
-	readonly said: string;
-};
-
-const codeOf = ({ error }: Ran["run"]): string | undefined =>
-	(error as NodeJS.ErrnoException | undefined)?.code;
-
-/** What the developer has to fix before `claude` can run in `cwd`, or null. */
-const fixOf = ({
-	cwd,
-	run,
-	said,
-}: Ran & { readonly cwd: string }): string | null => {
-	if (codeOf(run) === "ENOENT")
-		return "there is no claude command on PATH: install Claude Code, or add it to PATH, then run odin run again";
-	if (/workspace not trusted/i.test(said))
-		return `Claude Code does not trust this folder yet: run claude in ${cwd} once, accept, then run odin run again`;
-	return null;
-};
-
-/** Why a call of `claude` failed, in its own words when it gave any. */
-const whyOf = ({ run, said }: Ran): string =>
-	codeOf(run) === "ETIMEDOUT"
-		? "no answer in time, so the call was stopped, and Claude's background service may have stopped with it (claude agents shows what still works)"
-		: plain(said) || run.error?.message || `exit ${run.status}`;
-
-const STARTED = /^backgrounded\W+([\w-]+)/m;
+const LAUNCHER = fileURLToPath(new URL("./run-launch.ts", import.meta.url));
 
 type HostAt = {
 	readonly cwd: string;
 	readonly env: NodeJS.ProcessEnv;
-	readonly sleep: (ms: number) => void;
-	readonly startMs?: number | undefined;
+	/** The folder for the turns' files. */
+	readonly dir: string;
 };
 
 export class Host {
-	readonly #cwd: string;
-	readonly #env: NodeJS.ProcessEnv;
-	readonly #sleep: (ms: number) => void;
-	readonly #startMs: number;
+	readonly #at: HostAt;
 
-	constructor({ cwd, env, sleep, startMs = START_TIMEOUT_MS }: HostAt) {
-		this.#cwd = cwd;
-		this.#env = env;
-		this.#sleep = sleep;
-		this.#startMs = startMs;
+	constructor(at: HostAt) {
+		this.#at = at;
 	}
 
-	/** Starts a session with `prompt` in the worktree: its short id. What `claude` prints
-	    goes to the file `log`: a pipe would stay open as long as the background service
-	    it may start, and with it this call. */
-	start({
-		name,
-		prompt,
-		log,
-	}: {
-		readonly name: string;
-		readonly prompt: string;
-		readonly log: string;
-	}): string {
-		const out = openSync(log, "w");
-		let run: ReturnType<typeof spawnToolSync>;
-		try {
-			run = spawnToolSync("claude", ["--bg", "--name", name, prompt], {
-				cwd: this.#cwd,
-				env: this.#env,
-				encoding: "utf-8",
-				stdio: ["ignore", out, out],
-				timeout: this.#startMs,
+	/** The path of a turn's files, without their endings (run-launch.ts). */
+	base({ id, turn }: Turn): string {
+		return join(this.#at.dir, `${id}.${turn}`);
+	}
+
+	/** Starts a turn with `prompt`. It goes on when this process ends. */
+	start(turn: Turn, as: Start): void {
+		const { cwd, env, dir } = this.#at;
+		mkdirSync(dir, { recursive: true, mode: 0o700 });
+		const base = this.base(turn);
+		const call = { args: argsOf(turn, as), prompt: promptOf(turn, as), cwd };
+		writeFileSync(`${base}.json`, JSON.stringify(call), { mode: 0o600 });
+		const { status, error } = spawnSync(
+			process.execPath,
+			[LAUNCHER, "start", base],
+			{
+				cwd,
+				env: { ...env, ODIN_RUN: "1" },
+				stdio: "ignore",
 				windowsHide: true,
-			});
-		} finally {
-			closeSync(out);
-		}
-		const said = stripVTControlCharacters(readFileSync(log, "utf-8"));
-		if (run.status !== 0) {
-			const fix = fixOf({ cwd: this.#cwd, run, said });
-			if (fix !== null) throw new NotStarted(fix);
-			throw new Stopped(
-				`claude could not start a session: ${whyOf({ run, said })}; one may be at work all the same: run odin run again to look for it by its name`,
-			);
-		}
-		const id = STARTED.exec(said)?.[1];
-		if (id !== undefined) return id;
-		throw new Stopped(
-			`claude --bg named no session: ${plain(said) || "it printed nothing"}; look with claude agents. Run odin run again to look for it by its name`,
+			},
 		);
+		if (status !== 0)
+			throw new Stopped(
+				`could not start a session: ${error?.message ?? `exit ${status}`}`,
+			);
 	}
 
-	/** The background sessions; a bad answer is asked for again a few times. */
-	#rows(): readonly Row[] {
-		for (let tries = 1; ; tries++) {
-			try {
-				return this.#rowsOnce();
-			} catch (error) {
-				if (!(error instanceof BadList)) throw error;
-				if (tries === LIST_TRIES)
-					throw new Stopped(
-						`${error.message} (asked ${tries} times); run odin run again: a session that works goes on`,
-					);
-				this.#sleep(RETRY_MS);
-			}
+	/** Takes the place of a turn that printed nothing yet, so that it can no longer start
+	    (run-launch.ts needs the file to be new); false when it has started. */
+	claim(turn: Turn): boolean {
+		mkdirSync(this.#at.dir, { recursive: true, mode: 0o700 });
+		try {
+			writeFileSync(`${this.base(turn)}.jsonl`, "", { flag: "wx" });
+			return true;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+			throw error;
 		}
 	}
 
-	#rowsOnce(): readonly Row[] {
-		const run = spawnToolSync("claude", ["agents", "--json", "--all"], {
-			cwd: this.#cwd,
-			env: this.#env,
+	/** Deletes the files of a turn that is noted as ended: they hold its whole output.
+	    Claude Code keeps the conversation itself. */
+	forget(turn: Turn): void {
+		for (const end of ["json", "jsonl", "err"])
+			rmSync(`${this.base(turn)}.${end}`, {
+				force: true,
+				recursive: true,
+				maxRetries: 10,
+			});
+	}
+
+	/** The sessions Claude Code lists as running; null when it does not say. */
+	sessions(): readonly unknown[] | null {
+		const { cwd, env } = this.#at;
+		const { status, stdout } = spawnToolSync("claude", ["agents", "--json"], {
+			cwd,
+			env,
 			encoding: "utf-8",
-			timeout: LIST_TIMEOUT_MS,
+			timeout: LIST_MS,
 			windowsHide: true,
 		});
-		if (run.status !== 0) {
-			const said = run.stderr ?? "";
-			const fix = fixOf({ cwd: this.#cwd, run, said });
-			if (fix !== null) throw new Stopped(fix);
-			throw new BadList(
-				`claude could not list its sessions: ${whyOf({ run, said })}`,
-			);
+		try {
+			const rows: unknown = JSON.parse(stdout);
+			return status === 0 && Array.isArray(rows) ? rows : null;
+		} catch {
+			return null;
 		}
-		return backgroundRows(run.stdout);
 	}
 
-	/** The session `id`, or null when it is not listed. */
-	read(id: string): Session | null {
-		const [row, ...more] = this.#rows().filter((r) => r.id === id);
-		if (more.length > 0)
-			throw new Stopped(`claude agents --json lists session ${id} twice`);
-		return row === undefined ? null : sessionOf(row);
+	/** Whether a session whose turn started at `since` still runs; null when that cannot
+	    be told. */
+	isAtWork({ id }: Turn, since: number): boolean | null {
+		const rows = this.sessions();
+		// The boot time is only a guess: a clock that jumped moves it.
+		if (rows === null) return isBeforeBoot(since) ? false : null;
+		return rows.some((row) => Object(row).sessionId === id);
 	}
 
-	/** The id of the session called `name` that started here at `since` (ms) or later, or
-	    null for none. */
-	named({
-		name,
-		since,
-	}: {
-		readonly name: string;
-		readonly since: number;
-	}): string | null {
-		const here = realPosix(this.#cwd);
-		const ids = this.#rows()
-			.filter(
-				(r) =>
-					r.name === name &&
-					typeof r.cwd === "string" &&
-					realPosix(r.cwd) === here &&
-					Number(r.startedAt) >= since,
-			)
-			.map((r) => String(r.id));
-		if (ids.length > 1)
-			throw new Stopped(
-				`cannot tell which session is the step's: ${ids.join(", ")} are all called ${name}; look with claude agents`,
-			);
-		return ids[0] ?? null;
+	/** What the turn printed on stderr, its last part, on one line. */
+	errors(turn: Turn): string {
+		const file = `${this.base(turn)}.err`;
+		return existsSync(file)
+			? plain(readFileSync(file, "utf-8")).slice(-400)
+			: "";
 	}
 }
+
+/** One line a turn printed. Its fields are Claude Code's, so none is taken as given. */
+export type Event = { readonly [field: string]: unknown };
+
+const eventOf = (line: string): Event => {
+	try {
+		return Object(JSON.parse(line)) as Event;
+	} catch {
+		return {};
+	}
+};
+
+/** The events of a turn as they come: each read gives the new ones. */
+export class Stream {
+	readonly #file: string;
+	#at = 0;
+	#rest: Buffer = Buffer.alloc(0);
+
+	constructor(base: string) {
+		this.#file = `${base}.jsonl`;
+	}
+
+	/** When the turn last printed (ms); null before it printed anything. */
+	get changedAt(): number | null {
+		return statSync(this.#file, { throwIfNoEntry: false })?.mtimeMs ?? null;
+	}
+
+	#newBytes(): Buffer {
+		if (!existsSync(this.#file)) return Buffer.alloc(0);
+		const fd = openSync(this.#file, "r");
+		try {
+			const bytes = Buffer.alloc(Math.max(0, fstatSync(fd).size - this.#at));
+			const count = readSync(fd, bytes, 0, bytes.length, this.#at);
+			this.#at += count;
+			return bytes.subarray(0, count);
+		} finally {
+			closeSync(fd);
+		}
+	}
+
+	read(): readonly Event[] {
+		const bytes = Buffer.concat([this.#rest, this.#newBytes()]);
+		const end = bytes.lastIndexOf("\n") + 1;
+		this.#rest = bytes.subarray(end);
+		return bytes
+			.subarray(0, end)
+			.toString("utf-8")
+			.split("\n")
+			.filter((line) => line.trim() !== "")
+			.map(eventOf);
+	}
+}
+
+const isBeforeBoot = (at: number): boolean => at < Date.now() - uptime() * 1000;
+
+/** True when the process `pid`, which ran at `since` (ms), still does. */
+export const isRunning = (pid: number, since: number): boolean => {
+	if (isBeforeBoot(since)) return false;
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "EPERM";
+	}
+};

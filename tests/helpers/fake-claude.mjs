@@ -1,48 +1,78 @@
 // tests/helpers/fake-claude.mjs: a stand-in for the `claude` program, so no test of
 // `odin run` starts the real one. `fakeClaude(dir)` writes a `claude` command into `dir`
-// and gives the environment that finds it first on PATH. It answers the two calls
-// src/run-host.ts makes, in the shapes the Claude Code docs give:
-//   claude --bg --name <name> <prompt>   prints `backgrounded · <id> · <name>`
-//   claude agents --json --all           prints the sessions as a JSON array
-// and fails on any other. Its state is `state.json` beside it, which a test changes
-// through `set`, `drop` and `answer`; every call is kept in `calls.jsonl`.
+// and gives the environment that finds it first on PATH. It answers the calls
+// src/run-host.ts makes, in the shapes the real program printed:
+//   claude -p (--session-id | --resume) <id> --output-format stream-json ...
+//   claude agents --json   the sessions of its calls that still run, or `agents.txt`
+// the first with the prompt on stdin, and fails on any other. A call is kept in `calls.jsonl`, then
+// the fake works until the test tells it what to print (`print`) and how to end (`end`).
 
 import {
 	chmodSync,
 	existsSync,
 	mkdirSync,
 	readFileSync,
+	renameSync,
 	writeFileSync,
 } from "node:fs";
 import { delimiter, join } from "node:path";
 
-const PROGRAM = `import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+const PROGRAM = `import { appendFileSync, existsSync, readFileSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
-const file = join(here, "state.json");
-const state = JSON.parse(readFileSync(file, "utf-8"));
 const args = process.argv.slice(2);
-appendFileSync(join(here, "calls.jsonl"), JSON.stringify({ args, cwd: process.cwd() }) + "\\n");
-const fail = (text) => { process.stderr.write(text + "\\n"); process.exit(1); };
-if (args.join(" ") === "agents --json --all") {
-	const [count, fields] = state.later ?? [];
-	if (count === 1) state.sessions.push({ ...state.sessions.pop(), ...fields });
-	if (count > 0) writeFileSync(file, JSON.stringify({ ...state, later: [count - 1, fields] }));
-	process.stdout.write(state.raw ?? JSON.stringify(state.sessions));
-} else if (args[0] === "--bg" && args[1] === "--name" && args.length === 4) {
-	if (state.refuse) fail(state.refuse);
-	const n = state.sessions.length + 1;
-	const id = "aaaa000" + n;
-	state.sessions.push({ id, sessionId: "session-" + n, name: args[2], cwd: process.cwd(),
-		kind: "background", startedAt: Date.now(), pid: 1, state: "working", status: "busy" });
-	writeFileSync(file, JSON.stringify(state));
-	if (state.hang) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, state.hang);
-	if (state.failAfter) fail(state.failAfter);
-	process.stdout.write("Starting background service…\\n" +
-		(state.said ?? "backgrounded · " + id + " · " + args[2]) + "\\n  claude attach " + id + "\\n");
-} else fail("fake claude: unexpected call " + JSON.stringify(args));
+if (args.join(" ") === "agents --json") {
+	const broken = join(here, "agents.txt");
+	if (existsSync(broken)) { process.stdout.write(readFileSync(broken, "utf-8")); process.exit(0); }
+	const isAlive = ({ pid }) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+	const kept = join(here, "calls.jsonl");
+	const all = existsSync(kept) ? readFileSync(kept, "utf-8").trim().split("\\n").map((line) => JSON.parse(line)) : [];
+	process.stdout.write(JSON.stringify(all.filter(isAlive).map(({ id, pid }) => ({ sessionId: id, pid }))));
+	process.exit(0);
+}
+const at = (flag) => args[args.indexOf(flag) + 1];
+if (args[0] !== "-p" || at("--output-format") !== "stream-json") {
+	process.stderr.write("fake claude: unexpected call " + JSON.stringify(args) + "\\n");
+	process.exit(1);
+}
+const turn = args.includes("--resume") ? "--resume" : "--session-id";
+appendFileSync(join(here, "calls.jsonl"), JSON.stringify({
+	args, turn, id: at(turn), cwd: process.cwd(), mark: process.env.ODIN_RUN,
+	prompt: readFileSync(0, "utf-8"), pid: process.pid,
+}) + "\\n");
+const wait = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+const until = Date.now() + 120_000;
+while (Date.now() < until) {
+	const file = join(here, "told.json");
+	if (!existsSync(file)) { wait(); continue; }
+	let told;
+	try { told = JSON.parse(readFileSync(file, "utf-8")); unlinkSync(file); } catch { wait(); continue; }
+	for (const line of told.lines) process.stdout.write((typeof line === "string" ? line : JSON.stringify(line)) + "\\n");
+	if (told.stderr) process.stderr.write(told.stderr);
+	if (told.status !== undefined) process.exit(told.status);
+}
+process.exit(9);
 `;
+
+/** A message of the main conversation, or of the subagent `sub`. */
+export const said = (part, sub = null) => ({
+	type: "assistant",
+	parent_tool_use_id: sub,
+	message: { content: [part] },
+});
+export const text = (words, sub) => said({ type: "text", text: words }, sub);
+export const tool = (name, input) => said({ type: "tool_use", name, input });
+export const result = (words, fields = {}) => ({
+	type: "result",
+	subtype: "success",
+	is_error: false,
+	result: words,
+	...fields,
+});
+
+const pause = () =>
+	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
 
 /** Writes the fake into `dir`; see the header. */
 export const fakeClaude = (dir) => {
@@ -54,54 +84,43 @@ export const fakeClaude = (dir) => {
 	writeFileSync(at("claude"), `#!/bin/sh\nexec ${run} "$@"\n`);
 	chmodSync(at("claude"), 0o755);
 
-	const read = () => JSON.parse(readFileSync(at("state.json"), "utf-8"));
-	const change = (patch) =>
-		writeFileSync(at("state.json"), JSON.stringify({ ...read(), ...patch }));
-	writeFileSync(at("state.json"), JSON.stringify({ sessions: [] }));
+	/** Waits until `isSo` holds. */
+	const until = (isSo, what) => {
+		const end = Date.now() + 60_000;
+		while (!isSo()) {
+			if (Date.now() > end) throw new Error(`the fake claude: ${what}`);
+			pause();
+		}
+	};
+	const tell = (told) => {
+		until(() => !existsSync(at("told.json")), "it does not listen");
+		writeFileSync(at("next.json"), JSON.stringify({ lines: [], ...told }));
+		renameSync(at("next.json"), at("told.json"));
+		until(
+			() => !existsSync(at("told.json")),
+			"it did not take what it was told",
+		);
+	};
+	const calls = () =>
+		existsSync(at("calls.jsonl"))
+			? readFileSync(at("calls.jsonl"), "utf-8")
+					.trim()
+					.split("\n")
+					.map((line) => JSON.parse(line))
+			: [];
 
-	const { PATH, Path, ...rest } = process.env;
+	const { PATH, Path, ODIN_RUN: _, ...rest } = process.env;
 	return {
 		env: { ...rest, PATH: [dir, PATH ?? Path].join(delimiter) },
-		/** Every call so far: its arguments and folder. */
-		calls: () =>
-			existsSync(at("calls.jsonl"))
-				? readFileSync(at("calls.jsonl"), "utf-8")
-						.trim()
-						.split("\n")
-						.map((line) => JSON.parse(line))
-				: [],
-		sessions: () => read().sessions,
-		/** Lays `fields` over the newest session; an undefined one is taken away. */
-		set: (fields) => {
-			const { sessions } = read();
-			sessions.push({ ...sessions.pop(), ...fields });
-			change({ sessions });
-		},
-		/** Forgets every session. */
-		drop: () => change({ sessions: [] }),
-		/** Lays `fields` over how it answers: `refuse` (no session, exit 1), `failAfter`
-		    (a session, and exit 1 all the same), `hang` (a session, then this many ms
-		    before it answers), `raw`, `said`,
-		    `later` (`[n, fields]`: lays `fields` over the newest session at the nth list
-		    call). */
-		answer: change,
+		/** Every call so far: arguments, session, prompt, folder and run mark. */
+		calls,
+		/** Waits for the nth call. */
+		called: (n) => until(() => calls().length >= n, `no call ${n}`),
+		/** Prints these events, and works on. */
+		print: (...lines) => tell({ lines }),
+		/** Ends the turn well, with these last words. */
+		end: (words = "Done.") => tell({ lines: [result(words)], status: 0 }),
+		/** Ends it any other way. */
+		stop: (told) => tell({ status: 1, ...told }),
 	};
-};
-
-export const DONE = { state: "done", status: "idle", waitingFor: undefined };
-export const WORKING = {
-	state: "working",
-	status: "busy",
-	waitingFor: undefined,
-};
-/** At work, as the list says, with no process behind it. */
-export const NO_PROCESS = {
-	state: "working",
-	status: undefined,
-	waitingFor: undefined,
-};
-export const BLOCKED = {
-	state: "blocked",
-	status: "waiting",
-	waitingFor: "input needed",
 };

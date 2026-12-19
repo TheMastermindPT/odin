@@ -47,6 +47,9 @@
 // and an unknown place makes only firm relative targets ask, never a
 // best-effort argument.
 //
+// In a session that `odin run` started (ODIN_RUN=1) it never asks: nobody sees that
+// session, so a prompt could reach no one.
+//
 // Output: one `permissionDecision: "ask"` object, reason prefixed
 // `[odin-hook] outward action: ` or `[odin-hook] broken input: `; no output means
 // no opinion. Anything that cannot be parsed, any internal error and any command
@@ -4406,7 +4409,9 @@ function readEvent() {
 
 function main() {
 	const input = readEvent();
-	const reason = safeDecide(input);
+	// Nobody sees a session that `odin run` started, so a prompt there would wait for
+	// ever: src/run-host.ts refuses a push and a pull request in it instead.
+	const reason = process.env.ODIN_RUN === "1" ? null : safeDecide(input);
 	// The decision is written first, so the note's git work can never delay it
 	// (D14 S2 rev. 2).
 	if (reason)
