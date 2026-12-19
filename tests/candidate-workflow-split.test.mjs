@@ -60,9 +60,18 @@ const MOVED_BLOCKS = [
 // Kept, then reworded on purpose: approving a slice contract can authorize its build, so
 // the planning-only paragraph got shorter, a sentence on clones went, and "User-triaged
 // concerns" became "Triaged concerns" (fewer-stops-prose.test.mjs pins the new rule).
+// Kept, then reworded on purpose: a recorded build authorization already covers its branch
+// and worktree, and the fix-round cap stops for blockers only (candidate-workflow.test.mjs
+// and deep-review-lanes.test.mjs pin the cap).
 const REWORDED_BLOCKS = [
 	[176, 178],
 	[196, 196],
+	[199, 200],
+	[296, 297],
+	[302, 303],
+	[305, 305],
+	[309, 309],
+	[336, 336],
 	[525, 525],
 	[70, 70],
 	[72, 72],
@@ -83,11 +92,17 @@ const KEPT_BLOCKS = [
 	[163, 169],
 	[170, 175],
 	[179, 195],
-	[197, 249],
-	[273, 313],
+	[197, 198],
+	[201, 249],
+	[273, 295],
+	[298, 301],
+	[304, 304],
+	[306, 308],
+	[310, 313],
 	[315, 319],
 	[321, 328],
-	[330, 341],
+	[330, 335],
+	[337, 341],
 	[394, 489],
 	[509, 524],
 	[526, 540],

@@ -74,7 +74,7 @@ behaviors, the branch, the worktree path and the starting commit (for a later sl
 feature's own branch and worktree at the accepted predecessor), and it says that the
 build starts without another question. Offer approving the contract without the build as
 its own option. For a planning-only request, leave the build out of the question.
-Commit authority stays its own decision: when it is not given yet, ask for it as a
+Commit authority stays its own decision: when no line below records it, ask for it as a
 separate question in the same call, never as part of this one.
 
 When the developer chose the build, run `odin approve record` first, then add one line to
@@ -85,8 +85,21 @@ which stamps the file again.
 With that line, implement asks nothing more about the build or about creating that
 branch and worktree. Ask for build authorization when the line is missing, when the
 slice file or `intent.md` has a later approved copy, when the branch or the worktree is
-another one, or when the commits after the starting commit change more than `.odin/`.
+another one, or when a commit after the starting commit is not this slice's own. List
+those commits, the ones that change only `.odin/` left out:
+`git log --format='%h%n%B' <from>..HEAD -- ':(top)' ':(top,exclude).odin'`.
+The slice's own commit is the only one listed, and its message names the slice ID (for
+`fix<N>`, it carries the round's `Review:` trailer). An empty list is fine. Two commits,
+or one that does not name the slice, means ask; a failed command is broken, never empty.
 Write the line only from the developer's answer to a question that named the build.
+
+When the developer authorized commits, add this line to the `## Developer Context` of the
+feature's `intent.md` (or of the flat brief), and stamp that file the same way:
+`Commits authorized by the developer <date>: feature <slug>, branch <branch>`.
+It covers the commits of this feature's slices on that branch: one per slice, amended only
+while unpushed. A later slice does not ask again. It does not cover another branch or
+feature, a deep-review fix commit, a push, a merge or any cleanup.
+Write it only from the developer's answer to the question about commits.
 
 ## Slice Candidate Acceptance
 

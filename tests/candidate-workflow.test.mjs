@@ -162,7 +162,10 @@ describe("lane rules", () => {
 
 	it("caps fix loops at two rounds, then asks the developer", () => {
 		const [text] = workflowTexts();
-		expect(text).toMatch(/After 2 fix rounds, stop and ask the developer/i);
+		// The cap stop is for blockers only: 0 blockers ends the reviews instead.
+		expect(text).toMatch(
+			/After 2 fix rounds, with a blocker still open or its fix read by no review, stop and ask the developer/,
+		);
 		expect(text).toMatch(/never start a third round/i);
 		expect(text).toMatch(/never turns unresolved findings/i);
 		expect(text).toMatch(
@@ -170,7 +173,9 @@ describe("lane rules", () => {
 		);
 		expect(text).toMatch(/stop and ask the developer with `ask_user_question`/);
 		const dispatch = joined(readFileSync(dispatchPath, "utf8"));
-		expect(dispatch).toMatch(/After 2 fix rounds/i);
+		expect(dispatch).toMatch(
+			/After 2 fix rounds \([^)]*\), with a blocker still open or its fix read by no review, stop and ask the developer/,
+		);
 		expect(dispatch).not.toMatch(/no fixed retry cap/i);
 		expect(dispatch).toMatch(/never converts unresolved findings/i);
 		expect(dispatch).toMatch(

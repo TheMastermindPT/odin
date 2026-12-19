@@ -39,7 +39,11 @@ describe("small points after a review with 0 blockers", () => {
 			"take your own recommended disposition for each one and go on without a question",
 			"start every reason with `agent:` or `developer:`",
 			"Never write your own choice down as the developer's",
+			"each `slice-verifier` `WARNING` (give it its own row, `source` `verifier`, severity `concern`)",
 		]);
+		expect(read(DISPATCH)).toContain(
+			"picked at triage, by the user or, in a **Zero-blocker round**, by the parent itself",
+		);
 		expect(round()).not.toMatch(/developer still confirms every row/);
 	});
 
@@ -125,7 +129,44 @@ describe("approving a slice contract also authorizes its build", () => {
 		expectAll(rule(), [
 			"`Build authorized by the developer <date>: contract <slice-id>, approved copy <content_hash>, branch <branch>, worktree <path>, from <commit>`",
 			"With that line, implement asks nothing more about the build or about creating that branch and worktree.",
-			"Ask for build authorization when the line is missing, when the slice file or `intent.md` has a later approved copy, when the branch or the worktree is another one, or when the commits after the starting commit change more than `.odin/`.",
+			"Ask for build authorization when the line is missing, when the slice file or `intent.md` has a later approved copy, when the branch or the worktree is another one, or when a commit after the starting commit is not this slice's own.",
+			"Write the line only from the developer's answer to a question that named the build.",
+		]);
+		expect(read(WORKFLOW)).toContain(
+			"before creating a branch or worktree (unless the recorded build authorization names it) or making a GitHub write",
+		);
+	});
+
+	it("the slice's own commit does not ask for the build again", () => {
+		expectAll(rule(), [
+			"`git log --format='%h%n%B' <from>..HEAD -- ':(top)' ':(top,exclude).odin'`",
+			"The slice's own commit is the only one listed, and its message names the slice ID",
+			"Two commits, or one that does not name the slice, means ask; a failed command is broken, never empty.",
+		]);
+		expect(read("skills/implement/SKILL.md")).toContain(
+			"exactly one commit (shared **Lanes**), and its message names the slice ID",
+		);
+	});
+
+	it("commit authority has its own line, with its limits", () => {
+		expectAll(rule(), [
+			"`Commits authorized by the developer <date>: feature <slug>, branch <branch>`",
+			"It covers the commits of this feature's slices on that branch",
+			"It does not cover another branch or feature, a deep-review fix commit, a push, a merge or any cleanup.",
+			"Write it only from the developer's answer to the question about commits.",
+		]);
+	});
+
+	it("each approval question covers the build, once", () => {
+		expect(read("skills/revise/SKILL.md")).toContain(
+			"The same question asks for the build of the revised contract (shared **Build authorization**); the earlier authorization covered the old one.",
+		);
+		expect(read("skills/design/SKILL.md")).toContain(
+			"Ask nothing here: the user approves once, at step 5.",
+		);
+		expectAll(read("skills/implement/SKILL.md"), [
+			"It says that the yes authorizes the build; then write the build line (**Building On The Approval**).",
+			"The question says that the yes authorizes the build of those fixes on the reviewed branch; then write the build line for `fix<N>`",
 		]);
 	});
 

@@ -83,14 +83,14 @@ Done when a reviewer can judge the next slice without reconstructing intent from
 
 Stabilize the brief and record its body hash and the referenced contracts' hashes using **Candidate Identity**; later evidence appends are governed by the append-only check. Set `status: in-review`.
 
-Intent review runs in the normal lane (**Lanes** table). In fast, skip steps 1–2: present the stabilized brief, and on the user's confirmation of intent save its approved copy; steps 3–4 still govern any finding the user raises.
+Intent review runs in the normal lane (**Lanes** table). In fast, skip steps 1–2: the approval question of step 5 presents the stabilized brief; steps 3–4 still govern any finding the user raises.
 
 1. Dispatch `slice-verifier` with `mode=intent`, the exact `artifact_path` identity, and the next `slice_id` (for a feature, the `odin packet --mode intent --slice-file <slice file>` packet, shared **Candidate Identity**). It reviews commitments, dependencies, base guarantees, atomicity, and verified upstream facts, not hypothetical implementation correctness. Seam and oracle sufficiency (an observable Expected red, an oracle that fails on a wrong implementation, a situation the brief leaves out) belongs to `artifact-coverage-reviewer` in step 2, so an oracle edit reruns that review.
 2. Dispatch independent `artifact-code-reviewer` and `artifact-coverage-reviewer` agents in parallel on that same intent identity. Read `${CLAUDE_PLUGIN_ROOT}/skills/_shared/artifact-review-dispatch.md` for dispatch and evidence persistence.
-3. After a review with 0 blockers, settle the small points and go on to the one approval question as **Zero-blocker round** says (`artifact-review-dispatch.md`). Otherwise present verified findings to the user, fix gaps or explicitly reopen the affected commitment, then re-record the body hash. Rerun the affected reviews only when one returned a blocker (the rerun stays inside the one intent round **Lanes** allows). A changed contract cannot inherit approval for the old hash.
+3. After a review with 0 blockers, settle the small points as **Zero-blocker round** says and show them in the approval question of step 5 (`artifact-review-dispatch.md`). Otherwise present verified findings to the user, fix gaps or explicitly reopen the affected commitment, then re-record the body hash. Rerun the affected reviews only when one returned a blocker (the rerun stays inside the one intent round **Lanes** allows). A changed contract cannot inherit approval for the old hash.
 4. Apply **States And Evidence**: unavailable, broken, failed, and passed remain distinct. Missing review or a blocker cannot be waived by filling a `resolution` cell. Hold the gate until the required evidence supports it.
 
-Done when the required intent reviews pass on the stabilized brief, or returned 0 blockers and the fixes are saved as **Zero-blocker round** says, and the user confirms that intent; on that approval, save its approved copy per the shared workflow. Candidate-mode review belongs to the later real source revision.
+Done when the required intent reviews pass on the stabilized brief, or returned 0 blockers and the fixes are saved as **Zero-blocker round** says. Ask nothing here: the user approves once, at step 5. Candidate-mode review belongs to the later real source revision.
 
 ## 5. Finalize And Present
 

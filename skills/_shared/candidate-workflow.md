@@ -98,8 +98,8 @@ Do not run destructive migrations, deploy, or access real services merely becaus
 the code is isolated.
 Commit, push, merge, cherry-pick, and cleanup only when explicitly authorized.
 
-Ask via `ask_user_question` before creating a branch or worktree or making a
-GitHub write, showing what will be created or sent. The approval hook then
+Ask via `ask_user_question` before creating a branch or worktree (unless the
+recorded build authorization names it) or making a GitHub write, showing what will be created or sent. The approval hook then
 shows a second confirmation for the command itself; that one is enforced, so
 never try to avoid it (any bypass would make the hook trust the agent).
 
@@ -176,20 +176,20 @@ copy exists yet, so it is not a revise); in a candidate review, it is a revise o
 active slice and counts as reopening the approach, starting the new cap once. A
 second switch on the same slice is not started: stop and ask the developer with the
 cap choices below.
-After 2 fix rounds, stop and ask the developer with `ask_user_question`,
-presenting the open findings and the choices: one more fix round, accept the
+After 2 fix rounds, with a blocker still open or its fix read by no review, stop
+and ask the developer with `ask_user_question`, presenting it and the choices: one more fix round, accept the
 post-round fixes as residual risk, pause, or reopen the approach (route the
 slice to revise with a drafted alternative, keeping all prior evidence); never
 start a third round unasked.
 Before asking, run `node "${CLAUDE_PLUGIN_ROOT}/skills/_shared/convergence.mjs"`
-with one `--round <base>..<candidate>=<blockers>` per reviewed candidate (blocker
-rows are the pair's `blocker` rows plus slice-verifier `VIOLATION` entries). On
+with one `--round <base>..<candidate>=<blockers>` per reviewed candidate (counted
+as below). On
 `convergence: reopen`, offer reopening the approach as the first choice, with one
-alternative drafted from the open findings' mechanisms. A `convergence: broken:`
+alternative drafted from the blockers' mechanisms. A `convergence: broken:`
 answer is reported with its diagnostic and never treated as `keep`. With a
 single reviewed candidate (the intent round used the other), record
 `convergence: not run (one candidate round)`: neither keep nor broken, and the
-reopen choice is still offered, without the trigger behind it.
+reopen choice is still offered.
 The cap never turns unresolved findings or an incomplete inspection into
 acceptance. At that stop the developer may accept fixes made after the last round
 without a further review; record the unreviewed delta as residual risk.
@@ -218,7 +218,7 @@ commit is allowed. The commit message carries the red and green evidence summary
 In fast, a slice whose gates pass becomes the predecessor for the next slice
 without a human stop, and the developer accepts the combined result once before
 integration. In the normal lane, the human accepts each slice.
-Every lane still stops for scope or contract changes, findings left after the fix-round cap (2 for slice reviews, 1 for
+Every lane still stops for scope or contract changes, blockers left after the fix-round cap (2 for slice reviews, 1 for
 deep-review), missing authority, and required gates that are missing, failed, broken,
 unavailable, pending, or stale (**States And Evidence**).
 
