@@ -70,7 +70,7 @@ describe("small points after a review with 0 blockers", () => {
 			"fold the points into the one question that approves the contract",
 			"naming every behavior example or Test line it changes",
 			"At acceptance (in fast, the combined one) show every point, who decided it and what was done, the outcome of the delta pass, and the size and path of the unreviewed delta",
-			"The unreviewed delta is only what no reviewer read: `none` when the pass read the diff, else the whole diff.",
+			"The unreviewed delta is only what no reviewer read: `none` when the pass read the diff, else the whole diff,",
 		]);
 		expect(read("skills/implement/SKILL.md")).toContain(
 			"every small point settled under **Zero-blocker round**, who decided it and what was done, the outcome of the delta pass, the unreviewed delta,",
@@ -85,21 +85,32 @@ describe("small points after a review with 0 blockers", () => {
 			"When that diff changes a production line, dispatch one `artifact-code-reviewer` pass on the new candidate, about that diff only, before the acceptance question. Ask nobody for it.",
 			"A production line is any changed line outside tests, documents and `.odin/`; when unsure, it is one.",
 			"Test-only and document-only edits get no pass, unless the developer asks for one.",
-			"once per slice candidate stage. It is no fix round: it does not count toward the 2-round cap and needs no developer when that cap is spent.",
+			"once per slice candidate stage.",
+			"A pass is no fix round: it does not count toward the 2-round cap and needs no developer when that cap is spent.",
 		]);
 		expect(read("skills/implement/SKILL.md")).toContain(
 			"its delta pass done where due and the unreviewed delta recorded",
 		);
 		expect(read("skills/validate/SKILL.md")).toContain(
-			"when the fixes changed a production line, its delta pass on the current revision with 0 blockers",
+			"when the fixes changed a production line, a completed delta pass with 0 blockers behind every such fix (a retry counts, and so does the new pass for a fix the developer ordered)",
 		);
+	});
+
+	it("no production fix is left unread once the pass has run", () => {
+		expectAll(round(), [
+			"A retry of a crashed pass on the same candidate is the same pass.",
+			"Once the pass has run, fix no more production lines as small points, in a later round too: record them as `residual` or `deferred`.",
+			"If the developer orders such a fix, at acceptance or before, run a new pass on that fix.",
+			"else the whole diff, which then holds no production line",
+			"a production fix they order gets its new pass before you ask for acceptance again",
+		]);
 	});
 
 	it("the pass cannot loop: its small points are not fixed, and a blocker stops", () => {
 		expectAll(pass(), [
 			"Record its small points as `residual` or `deferred` (`agent:`) and show them at acceptance. Fix none of them",
 			"**A blocker:** stop. It goes to the developer with the cap choices; never start another round yourself.",
-			"It never counts as done, and section 3 applies: it blocks acceptance.",
+			"It never counts as done, and section 3 applies: it blocks acceptance until a retry of the same pass completes.",
 		]);
 	});
 
