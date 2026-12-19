@@ -94,7 +94,10 @@ one with the command that makes it, and making it is the agent's work. Run the c
 `--check` before asking the developer: it answers `ready` or the same refusal, and writes
 nothing. A slice whose own commit is followed only by judged commits (later slices with a
 passing preflight, fix commits with their `fix<N>` contract proven) keeps its proofs; an
-amended or rebased commit owes them again.
+amended or rebased commit owes them again, and so does a contract changed since its
+proofs were recorded. A run of a test the preflight does not list is only a diagnostic.
+When a proof line cannot be read and may be the newest, the proof counts as missing:
+proving again is the repair.
 
 A proof that cannot be made here never stops the developer, but only they can let it go:
 `--unproven "<why>"` is refused first and prints the exact question in `data.question`.
@@ -111,8 +114,10 @@ shows that the developer accepted this exact commit under the contract that gove
 add the record without asking again:
 `odin accept <slice-file> --commit <accepted commit> --evidence <path:line>`, the line
 being the one that shows it. The record then claims no human answer (`provenance` is
-null and its note names the line), and it needs the proofs like any other. When the evidence is missing, or names another commit
-or contract, ask the developer.
+null and its note names the line), and it needs the proofs like any other. When one of
+them cannot be made any more, use `--unproven "<why>"` instead of `--evidence`: the
+answer to its question is then the acceptance. When the evidence is missing, or names
+another commit or contract, ask the developer.
 
 The slice frontmatter's `build_branch` names the branch the slice is built on. It is
 bookkeeping like `status`: adding or changing it keeps the approval. So does

@@ -20,8 +20,9 @@
 // and failed, and a preflight, are never waived.
 //
 // `--evidence <path:line>` is for an acceptance given before records existed: it names the
-// written line that shows it, and the record then claims no human answer. A
-// broken call (a file that is no feature slice, a commit git cannot resolve, an earlier
+// written line that shows it, and the record then claims no human answer. When a proof of
+// that old commit cannot be made, the call is `--unproven` alone: its question is asked
+// now, and that answer is the acceptance. A broken call (a file that is no feature slice, a commit git cannot resolve, an earlier
 // record that cannot be read) is exit 2.
 // With no `<slice-file>` or no `--commit`, the slice built on the branch and its head are
 // worked out (call-context.ts) and told in the `context:` diagnostic; `next` is what
@@ -160,7 +161,7 @@ const owedRefusal = (
 	const missing = `${owed.length} proof${owed.length > 1 ? "s" : ""} missing at ${short(place.commit)}`;
 	if (why === undefined)
 		return refusal(place.file, {
-			reason: `${missing}; each is the agent's to make, with the command named for it`,
+			reason: `${missing}; each is the agent's to make, with the command named for it. Only for one that cannot be made here, run this call again with --unproven "<why>" and without --evidence: it prints the question for the developer`,
 			owed,
 		});
 	const fixed = owed.filter((m) => !m.canWaive);
@@ -217,13 +218,27 @@ const judged = (target: Target, options: Options): CommandResult => {
 	const plan = planAcceptance(sliceFile, target.commit, cwd);
 	if (plan.decision === "refused") return refusal(sliceFile, plan);
 	const { commit, worktree } = plan;
-	const place = { file: sliceFile, commit, worktree };
-	const owed = missingAt(place);
-	const { unproven: why, evidence } = options;
-	if (owed.length === 0 && why !== undefined)
+	const place = { file: sliceFile, commit, worktree, cwd };
+	const { owed, notes } = missingAt(place);
+	if (owed.length === 0 && options.unproven !== undefined)
 		throw new UsageError(
 			`nothing is missing at ${short(commit)}: leave --unproven out`,
 		);
+	const result = decided(place, owed, options);
+	return {
+		...result,
+		diagnostics: [...(result.diagnostics ?? []), ...notes],
+	};
+};
+
+/** The decision once the proofs are read: refused, ready, or recorded. */
+const decided = (
+	place: AcceptPlace,
+	owed: readonly Missing[],
+	options: Options,
+): CommandResult => {
+	const { file: sliceFile, commit, cwd } = place;
+	const { unproven: why, evidence } = options;
 	const waived = waivedOf(place, owed, why);
 	if (owed.length > 0 && waived === null) return owedRefusal(place, owed, why);
 	if (options.check) return ready(place, waived);
@@ -281,7 +296,7 @@ const reasonOf = (
 		);
 	if (evidence !== undefined)
 		throw new UsageError(
-			"--unproven is an answer given now, --evidence one written before: pass one",
+			"--unproven asks the developer now, so the acceptance written before is not needed: run this call again without --evidence",
 		);
 	return reason;
 };

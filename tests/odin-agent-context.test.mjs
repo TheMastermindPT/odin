@@ -279,9 +279,8 @@ describe("context lookup", () => {
 			expect(out.exitCode).toBe(1);
 			const env = out.envelope();
 			expect(env.data.decision).toBe("refused");
-			expect(env.next).toMatch(
-				new RegExp(`^odin preflight .*--candidate ${moved}$`),
-			);
+			expect(env.next).toBe("odin preflight");
+			expect(env.data.owed[0].what).toContain(short(moved));
 		},
 		TIMEOUT,
 	);

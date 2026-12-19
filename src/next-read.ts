@@ -1,6 +1,6 @@
 // next-read.ts: everything `odin next` reads, read-only, through the modules that own
 // each part: the status pipeline (status-read.ts: features, approvals, acceptance,
-// reconcile, handoff), the proof record (proof-show.ts readProof), the Test Contract
+// reconcile, handoff), the proof record (proof-read.ts readProof), the Test Contract
 // (test-contract.mjs), the reprove-red lines preflight's own check prints
 // (slice-preflight.mjs runPreflight, in-process: no verdict or proof line is written,
 // though it may start the Python facts process), the lane signals (lane.mjs), the
@@ -25,10 +25,12 @@ import {
 	renamedRangeFiles,
 } from "../skills/_shared/lane.mjs";
 import { laterSlices } from "../skills/_shared/later-slices.mjs";
+import { realPosix } from "../skills/_shared/real-path.mjs";
 import { shellLine, shellWords } from "../skills/_shared/shell-word.mjs";
 import { runPreflight } from "../skills/_shared/slice-preflight.mjs";
 import {
 	type ContractBehavior,
+	contractHash,
 	contractSections,
 	parseTestContract,
 } from "../skills/_shared/test-contract.mjs";
@@ -43,7 +45,7 @@ import type {
 } from "./next-state.ts";
 import { unsure } from "./next-state.ts";
 import { sliceIdOf } from "./proof-log.ts";
-import { type ProofRead, readProof } from "./proof-show.ts";
+import { type ProofRead, readProof } from "./proof-read.ts";
 import { readGit } from "./status-git.ts";
 import { readStatus, type StatusRead } from "./status-read.ts";
 import { openerOf } from "./status-resolve.ts";
@@ -136,16 +138,21 @@ type Range = { readonly base: string; readonly head: string };
 
 export type NextReads = ReturnType<typeof readNext>;
 
-/** What `odin next` reads in `cwd`. Throws outside a repository. */
-export const readNext = (cwd: string) => {
+/** What `odin next` reads in `cwd`, for a caller who types the commands it names in the
+    folder `caller`. Throws outside a repository. */
+export const readNext = (cwd: string, caller = cwd) => {
 	const read: StatusRead = readStatus(cwd);
 	const { root, commonDir } = read.repo;
 	const home = read.home;
-	const proof: ProofRead = readProof(cwd);
+	const notes = new Set<string>();
+	const note = (text: string): void => {
+		notes.add(text);
+	};
+	const proof: ProofRead = readProof(cwd, note);
 	if ("broken" in proof)
 		throw unsure(
 			`cannot tell the proof: ${proof.broken[0]}`,
-			"a person repairs the proof shard, then runs odin next again",
+			"a person makes the proof folder readable, then runs the command again",
 			proof.broken,
 		);
 	const git = (args: readonly string[]) => readGit(root, args);
@@ -155,7 +162,21 @@ export const readNext = (cwd: string) => {
 	};
 	const reaches = (commit: string, tip: string): boolean =>
 		isAncestor(root, commit, tip);
-	const open = openerOf(read);
+	const [top, from] = [realPosix(root), realPosix(caller)];
+	const isAtTop = top === from;
+	// A relative path names the file only from the worktree's top folder.
+	const open = isAtTop
+		? openerOf(read)
+		: (file: string): string => realPosix(join(home, file));
+	/** The contract hash of the built contract, read once per file text. */
+	const hashOf = ({ abs, contract }: Built): string =>
+		contractHash(readFileSync(abs, "utf-8"), contract);
+	const at = (built: Built) => ({
+		feature: built.feature,
+		slice: built.contract,
+		commit: built.candidate,
+		hash: hashOf(built),
+	});
 
 	const plans = new Map<string, ReturnType<typeof runPreflight>>();
 	/** Preflight's own check of the built slice, in-process. A check that throws is an
@@ -182,8 +203,14 @@ export const readNext = (cwd: string) => {
 		}
 	};
 
+	/** The words that make a call run from the top folder when its caller is not there. */
+	const runFolder = (line: string): readonly string[] =>
+		isAtTop || shellWords(line).includes("--in") ? [] : ["--in", "."];
+
 	const sliceLook: SliceLook = {
-		preflightAt: proof.preflightAt,
+		note,
+		preflight: (built) => proof.preflightAt(at(built)),
+		runs: (built) => proof.runsAt(at(built)),
 		rows: (built) =>
 			proof.rows.filter(
 				(r) => r.feature === built.feature && r.slice === built.contract,
@@ -215,14 +242,12 @@ export const readNext = (cwd: string) => {
 					...call,
 					// The place, so the proof line names this contract even when the commit is
 					// shared by stacked slices or the file holds several contracts.
-					line: `${shellLine(["--slice-file", built.file, "--slice", built.contract])} ${call.line}`,
+					line: `${shellLine(["--slice-file", built.file, "--slice", built.contract, ...runFolder(call.line)])} ${call.line}`,
 					behaviours: behaviors
 						.filter((b) => isPlanned(b, call))
 						.map((b) => b.id),
 					state: proof.stateOf({
-						feature: built.feature,
-						slice: built.contract,
-						commit: built.candidate,
+						...at(built),
 						kind: call.kind,
 						test: call.test,
 						base: call.test !== null && twins.length > 1 ? base : null,
@@ -320,8 +345,10 @@ export const readNext = (cwd: string) => {
 	return {
 		read,
 		/** What a step was worked out from and should be told with it (BASE_MARK). */
-		notes: new Set<string>(),
+		notes,
 		root,
+		/** True when the caller's folder is in the worktree that was read. */
+		isCallerHere: isAtTop || from.startsWith(`${top}/`),
 		home,
 		commonDir,
 		branch,
@@ -340,6 +367,7 @@ export const readNext = (cwd: string) => {
 			}
 		},
 		docAt: (file: string) => docAt(join(home, file)),
+		textOf: (file: string) => readFileSync(join(home, file), "utf-8"),
 		/** The slices the intent at `file` plans after the first one (later-slices.mjs). */
 		laterSlicesOf: (file: string): readonly string[] => {
 			const shown = open(file);

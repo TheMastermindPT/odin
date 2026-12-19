@@ -4,14 +4,16 @@
 // writes nothing; `--unproven` is the developer's own yes to a named gap. Covered: the
 // commit amended after its proof, a fast lane's combined commit, a fix round, a behaviour
 // with tests in two files, a test no behaviour id titles, a whole test file, a record
-// made in another worktree or torn, and an acceptance recorded before this check. Real
-// repositories, in-process.
+// made in another worktree or torn, a contract changed after its proofs, a run of no
+// planned test, the printed commands run as printed, and an acceptance recorded before
+// this check. Real repositories, in-process.
 
 import { createHash } from "node:crypto";
 import { appendFileSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
+import { contractHash } from "../skills/_shared/test-contract.mjs";
 import { acceptCommand } from "../src/accept.ts";
 import { envelopeSchema } from "../src/contract.ts";
 import { validate } from "./helpers/json-schema.ts";
@@ -23,6 +25,7 @@ import {
 	passedAt,
 	perform,
 	preflightAt,
+	proofLine,
 	redAt,
 	S1,
 	S2,
@@ -62,6 +65,15 @@ const owedOf = ({ envelope }) => envelope.data.owed;
 /** The base every fixture line is judged on: main. */
 const on = (w) => ({ base: w.X });
 
+/** One test of a proof line. */
+const aTest = (id, behaviour, bucket) => ({
+	id,
+	behaviour,
+	bucket,
+	two_sided: null,
+	two_sided_why: null,
+});
+
 /** The latest human answer of the worktree: `answer` to `question`. */
 const answer = (dir, question, picked) =>
 	put(
@@ -92,7 +104,7 @@ describe("odin accept without its proofs", () => {
 			const out = accept(w.dir, ...args(w));
 			expect(out.exitCode).toBe(1);
 			expect(out.envelope.data.decision).toBe("refused");
-			const run = `odin preflight --slice-file ${S1} --candidate ${w.Y}`;
+			const run = "odin preflight";
 			expect(owedOf(out)).toEqual([
 				{
 					what: `parse-v1: the candidate ${short(w.Y)} has no preflight yet`,
@@ -181,7 +193,70 @@ describe("odin accept without its proofs", () => {
 			const out = accept(w.dir, S1, "--commit", "HEAD");
 			expect(out.exitCode).toBe(1);
 			expect(owedOf(out)).toHaveLength(1);
-			expect(owedOf(out)[0].run).toContain(git(w.dir, "rev-parse", "HEAD"));
+			const amended = git(w.dir, "rev-parse", "HEAD");
+			expect(owedOf(out)[0].what).toContain(short(amended));
+			expect(owedOf(out)[0].run).toBe(next(w.dir).envelope.next);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a planned proof that failed blocks although its row names no behaviour",
+		() => {
+			const w = world(temp());
+			passedAt(w.dir, w.Y, on(w));
+			proofLine(w.dir, {
+				...on(w),
+				commit: w.Y,
+				tests: [aTest("tests/a.test.mjs::B1: adds", "unmapped", "passed")],
+			});
+			const out = accept(w.dir, S1, "--commit", w.Y);
+			expect(out.exitCode).toBe(1);
+			expect(owedOf(out)).toHaveLength(1);
+			expect(owedOf(out)[0].what).toContain("not-red (passed)");
+			expect(owedOf(out)[0].run).toMatch(/^fix the test or the code, commit/);
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		["a mistyped title", "tests/a.test.mjs::B1 ads", "unmapped", "not-found"],
+		["a proven helper test", "tests/h.test.mjs::helps", "unmapped", "failed"],
+		["a helper named like B1", "tests/h.test.mjs::B1: x", "B1", "passed"],
+	])(
+		"%s beside the planned proofs is told and never blocks",
+		(_title, id, behaviour, bucket) => {
+			const w = world(temp());
+			passedAt(w.dir, w.Y, on(w));
+			proofLine(w.dir, {
+				...on(w),
+				commit: w.Y,
+				tests: [aTest(id, behaviour, bucket)],
+			});
+			expect(next(w.dir).envelope.data.state).toBe("review-or-accept");
+			const out = accept(w.dir, S1, "--commit", w.Y);
+			expect(out.exitCode).toBe(0);
+			expect(out.envelope.diagnostics.join("\n")).toContain(
+				`the red of ${id} (`,
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"the commands printed in a subfolder run there",
+		() => {
+			const w = world(temp());
+			withRunner(w.dir);
+			const Y2 = commit(w.dir, "src/a.mjs", "export const a = 1;\n", "impl");
+			const sub = join(w.dir, "src");
+			const check = () => accept(sub, "--check", w.s1, "--commit", Y2);
+			let out = check();
+			for (let i = 0; out.exitCode !== 0 && i < 5; i++) {
+				expect(perform(sub, out.envelope.next).exitCode).toBe(0);
+				out = check();
+			}
+			expect(out.envelope.data.decision).toBe("ready");
 		},
 		TIMEOUT,
 	);
@@ -326,6 +401,75 @@ describe("a commit past the slice's own", () => {
 	);
 
 	it(
+		"fast slice 2 before any acceptance: the printed preflight names its base and runs",
+		() => {
+			const w = stacked({ proven: false });
+			const out = accept(w.dir, S2, "--commit", w.Z);
+			expect(out.envelope.next).toBe(
+				`odin preflight --slice-file ${S2} --base ${w.Y} --candidate ${w.Z}`,
+			);
+			expect(perform(w.dir, out.envelope.next).exitCode).toBe(0);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a base nothing tells is a part for the agent to fill in, never exit 2",
+		() => {
+			const w = world(temp());
+			approved(w.dir, S2, sliceText({ contracts: ["s2-v1"], ids: ["C1"] }), [
+				"s2-v1",
+			]);
+			const Z = commit(w.dir, "c.txt", "c\n", "s2");
+			// A passing line that kept no base tells no plan, so it is no pass.
+			preflightAt(w.dir, Z, "acceptable", { slice: "s2-v1", base: null });
+			const out = accept(w.dir, S2, "--commit", Z);
+			expect(out.exitCode).toBe(1);
+			expect(out.envelope.next).toMatch(
+				/^none \(agent work: odin preflight .*--base <the commit before /,
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a fix in the last slice's file that voids slice 1: odin next names the owed proofs first, each command runs",
+		() => {
+			const review = ".odin/artifacts/reviews/r.md";
+			const w = stacked();
+			for (const file of [S1, S2])
+				expect(accept(w.dir, file, "--commit", w.Z).exitCode).toBe(0);
+			appendFileSync(
+				join(w.dir, S2),
+				`- 2026-11-25: fix1 agreed.\n\n#### Test Contract: fix1\n\nReview: \`${review}\`\n\n- **Behavior F1**: It rejects.\n`,
+			);
+			put(w.dir, "src/a.mjs", "a\n");
+			const F = commit(
+				w.dir,
+				"tests/f.test.mjs",
+				'it("F1: rejects", () => {});\n',
+				"fix",
+				`Review: ${review}`,
+			);
+			const named = `odin preflight --slice-file ${S2} --slice fix1 --base ${w.Z} --candidate ${F}`;
+			expect(accept(w.dir, S1, "--commit", F).envelope.next).toBe(named);
+			const step = next(w.dir).envelope;
+			expect(step.data).toMatchObject({ state: "preflight-owed", slice: "s1" });
+			expect(step.next).toBe(named);
+			expect(perform(w.dir, named).exitCode).toBe(0);
+			expect(next(w.dir).envelope.data.state).toBe("red-owed");
+			redAt(w.dir, F, "F1", {
+				base: w.Z,
+				slice: "fix1",
+				test: "tests/f.test.mjs::F1: rejects",
+			});
+			expect(next(w.dir).envelope.data.state).toBe("accept-again");
+			expect(accept(w.dir, S1, "--commit", F).exitCode).toBe(0);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"a slice accepted again after a fix round owes the fix contract's proofs",
 		() => {
 			const review = ".odin/artifacts/reviews/r.md";
@@ -344,7 +488,7 @@ describe("a commit past the slice's own", () => {
 			);
 			const out = accept(w.dir, S1, "--commit", F);
 			expect(owedOf(out).map((o) => o.run)).toEqual([
-				`odin preflight --slice-file ${S1} --slice fix1 --candidate ${F}`,
+				`odin preflight --slice-file ${S1} --slice fix1 --base ${w.Y} --candidate ${F}`,
 			]);
 			const fields = { base: w.Y, slice: "fix1" };
 			preflightAt(w.dir, F, "acceptable", fields);
@@ -362,20 +506,82 @@ describe("a commit past the slice's own", () => {
 });
 
 describe("the record itself", () => {
-	it(
-		"a torn line is cannot tell, exit 2, never a pass",
-		() => {
+	/** Appends `text` as a line no reader can parse to the proof file `name`. */
+	const tear = (w, text, name = "t.jsonl") =>
+		appendFileSync(
+			join(commonDirOf(w.dir), "odin", "proof", name),
+			`\n${text}`,
+		);
+
+	it.each(["t.jsonl", "other.jsonl"])(
+		"a torn line in %s that may be a newer proof is no pass: proving again repairs it",
+		(name) => {
 			const w = world(temp());
 			passedAt(w.dir, w.Y, on(w));
-			appendFileSync(
-				join(commonDirOf(w.dir), "odin", "proof", "t.jsonl"),
-				'\n{"schema": 1, "odi',
+			tear(w, '{"schema":1,"odi', name);
+			const out = accept(w.dir, S1, "--commit", w.Y);
+			expect(out.exitCode).toBe(1);
+			expect(out.envelope.next).toBe("odin preflight");
+			expect(out.envelope.diagnostics.join("\n")).toMatch(
+				/unreadable line \d+ of .*may hold a newer proof/,
 			);
-			const { exitCode, envelope } = accept(w.dir, S1, "--commit", w.Y);
-			expect(exitCode).toBe(2);
-			expect(envelope.summary).toMatch(/^cannot tell the proof: /);
-			expect(envelope.next).toMatch(/^none \(a person repairs the proof shard/);
 			expect(recordsIn(w.dir)).toEqual([]);
+			// The stand-in lines carry the time of a later proof.
+			const at = new Date(Date.now() + 1000).toISOString();
+			passedAt(w.dir, w.Y, { ...on(w), at });
+			expect(accept(w.dir, S1, "--commit", w.Y).exitCode).toBe(0);
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		["of another slice", (w) => `{"slice":"s9-v1","commit":"${w.Y}","te`],
+		["of another commit", (w) => `{"slice":"parse-v1","commit":"${w.X}","te`],
+	])(
+		"a torn line %s blocks nothing",
+		(_title, text) => {
+			const w = world(temp());
+			passedAt(w.dir, w.Y, on(w));
+			tear(w, text(w));
+			expect(accept(w.dir, S1, "--commit", w.Y).exitCode).toBe(0);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a torn line older than the proofs blocks nothing",
+		() => {
+			const w = world(temp());
+			proofLine(w.dir, { commit: w.X });
+			tear(w, '{"schema":1,"odi');
+			passedAt(w.dir, w.Y, on(w));
+			expect(accept(w.dir, S1, "--commit", w.Y).exitCode).toBe(0);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"proofs of a contract changed and approved since do not count; older lines do, with a note",
+		() => {
+			const w = world(temp());
+			const contract = contractHash(readFileSync(w.s1, "utf-8"), "parse-v1");
+			passedAt(w.dir, w.Y, { ...on(w), contract });
+			const check = () => accept(w.dir, "--check", S1, "--commit", w.Y);
+			expect(check().exitCode).toBe(0);
+			approved(w.dir, S1, sliceText().replace("1 -> 1", "1 -> 2"), [
+				"parse-v1",
+			]);
+			const stale = check();
+			expect(stale.exitCode).toBe(1);
+			expect(stale.envelope.diagnostics.join("\n")).toContain(
+				"parse-v1 changed after a proof of it was recorded",
+			);
+			passedAt(w.dir, w.Y, on(w));
+			const old = check();
+			expect(old.exitCode).toBe(0);
+			expect(old.envelope.diagnostics.join("\n")).toContain(
+				"from before odin kept which contract it was for",
+			);
 		},
 		TIMEOUT,
 	);
@@ -423,7 +629,7 @@ describe("accepting without a proof, knowingly", () => {
 			expect(asked.exitCode).toBe(1);
 			const { question } = asked.envelope.data;
 			expect(question.question).toBe(
-				`Slice 01-s1: no program has seen the proof of parse-v1 B2 (red). It cannot be made here: ${WHY}. Accept the slice without it?`,
+				`Slice 01-s1 of feature alpha at commit ${short(w.Y)}: no program has seen the proof of parse-v1 B2 (red). It cannot be made here: ${WHY}. Accept the slice without it?`,
 			);
 			expect(asked.envelope.next).toMatch(/^none \(/);
 			// The ordinary checkpoint's yes, and a no to the real question, are no waiver.
@@ -455,6 +661,23 @@ describe("accepting without a proof, knowingly", () => {
 	);
 
 	it(
+		"a yes given for one commit does not cover the next",
+		() => {
+			const w = owing();
+			const { question } = accept(w.dir, ...call(w)).envelope.data;
+			answer(w.dir, question.question, question.options[0].label);
+			const Y2 = commit(w.dir, "src/a.mjs", "a\n", "more");
+			preflightAt(w.dir, Y2, "acceptable", on(w));
+			redAt(w.dir, Y2, "B1", on(w));
+			const out = accept(w.dir, S1, "--commit", Y2, "--unproven", WHY);
+			expect(out.exitCode).toBe(1);
+			expect(out.envelope.data.question.question).toContain(short(Y2));
+			expect(recordsIn(w.dir)).toEqual([]);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"a proof that ran and failed, and a preflight, cannot be waived",
 		() => {
 			const w = owing();
@@ -472,8 +695,10 @@ describe("accepting without a proof, knowingly", () => {
 		"with nothing missing, no reason, or beside --evidence the flag is a broken call",
 		() => {
 			const w = owing();
-			expect(accept(w.dir, ...call(w), "--evidence", `${S1}:1`).exitCode).toBe(
-				2,
+			const both = accept(w.dir, ...call(w), "--evidence", `${S1}:1`);
+			expect(both.exitCode).toBe(2);
+			expect(both.envelope.summary).toContain(
+				"run this call again without --evidence",
 			);
 			expect(
 				accept(w.dir, S1, "--commit", w.Y, "--unproven", " ").exitCode,

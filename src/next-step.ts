@@ -112,8 +112,8 @@ const refusedNext = (data: Data, summary: string): string => {
 	const [first] = data.owed as readonly { readonly run: string }[];
 	if (first === undefined)
 		return `none (the developer settles the refusal: ${summary})`;
-	// A run with a `<part to fill in>` or a fix before it is no command yet.
-	return /^odin [^<>]*$/.test(first.run)
+	// A run with a `<the ... to fill in>` or a fix before it is no command yet.
+	return first.run.startsWith("odin ") && !first.run.includes("<the ")
 		? first.run
 		: `none (agent work: ${first.run})`;
 };

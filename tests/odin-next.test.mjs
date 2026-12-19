@@ -132,7 +132,7 @@ describe("B3: broken or unsure comes before missing", () => {
 			redAt(w.dir, w.Y, "B1", {
 				tests: [
 					{
-						id: "tests/a.test.mjs::B1: x",
+						id: "tests/a.test.mjs::B1: adds",
 						behaviour: "B1",
 						bucket: "passed",
 						two_sided: null,

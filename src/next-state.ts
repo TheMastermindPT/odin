@@ -6,15 +6,17 @@
 // thrown: the command prints it as a broken envelope (exit 2), never as a step.
 //
 // Within a slice, broken or unsure comes before failed, and failed before missing:
-//   gate-broken     a preflight line `broken`, or a proof row `broken`/`unsure`, at the
-//                   candidate (a person reads it, exit 1);
-//   proof-failed    a row `not-red`/`not-green` at the candidate (exit 1);
+//   gate-broken     a preflight line `broken`, or a planned proof `broken`/`unsure`, at
+//                   the candidate (a person reads it, exit 1);
+//   proof-failed    a planned proof `not-red`/`not-green` at the candidate (exit 1);
 //   preflight-owed  no preflight line for the contract at the candidate (a command);
 //   preflight-failed  that line says `changes-required` (agent work);
 //   red-owed        a call of preflight's own plan with no proven record at the candidate
 //                   (its behaviour proven at another commit is `stale`), or a behaviour
 //                   the plan has no call for: that reprove-red line, else agent work when
-//                   no runner is known. A bad record of one call is the two rows above.
+//                   no runner is known. Also a preflight whose base nothing tells (agent
+//                   work). A bad record of one call is the two rows above; a
+//                   run of a test the plan does not name is only a note.
 // missingOf lists the same for `odin accept` (accept-gate.ts): every proof, not the first.
 // After the slices (postBuild), slice-owed (its design) while the intent plans one more
 // and no review of the last slice waits for a fix; else by the review whose `commit:` is
@@ -29,7 +31,7 @@
 // Importable: Unsure, unsure, judgeBuilt, missingOf, postBuild, step, short, Step, Built,
 // Owed, ProofCall, Missing, Review, Ending, SliceLook, ChainLook.
 
-import type { PreflightLine } from "./proof-show.ts";
+import type { PreflightLine, Run } from "./proof-read.ts";
 
 export type Who = "command" | "agent" | "human";
 
@@ -130,6 +132,7 @@ export type Built = {
 	readonly abs: string;
 	readonly feature: string | null;
 	readonly contract: string;
+	/** "" when nothing tells it: then no call can be planned before a preflight ran. */
 	readonly base: string;
 	readonly candidate: string;
 	/** The preflight call that works these out again, or that names them. */
@@ -138,16 +141,17 @@ export type Built = {
 
 /** The reads judgeBuilt needs. */
 export type SliceLook = {
-	readonly preflightAt: (
-		feature: string | null,
-		contract: string,
-		commit: string,
-	) => PreflightLine | null;
+	/** The newest preflight line of the built contract at its candidate. */
+	readonly preflight: (built: Built) => PreflightLine | null;
 	/** The proof rows of the built contract, at any commit. */
 	readonly rows: (built: Built) => readonly ProofRow[];
+	/** Each test that ran for the built contract at its candidate. */
+	readonly runs: (built: Built) => readonly Run[];
 	readonly behaviours: (built: Built) => readonly Owed[];
 	/** Every reprove-red call preflight's own check prints for the built slice. */
 	readonly calls: (built: Built) => readonly ProofCall[];
+	/** Tells the caller something that changes no step. */
+	readonly note: (text: string) => void;
 };
 
 /** One reprove-red call preflight's check prints, and what the record holds of it. */
@@ -204,15 +208,17 @@ const badStep = (rows: readonly Stated[], c7: string): Step | null => {
 	});
 };
 
-/** True when `owed` is proven, as its kind, at the built candidate. */
-const isProvenAt = (rows: readonly ProofRow[], owed: Owed, built: Built) =>
-	rows.some(
-		(r) =>
-			r.behaviour === owed.id &&
-			r.commit === built.candidate &&
-			r.kind === owed.kind &&
-			isProven(r),
-	);
+/** The state of a behaviour the plan names no call for, by the tests of its name that ran:
+    the first that did not hold, else proven when one is, else null. A test that was not
+    found says nothing of the behaviour. */
+const bareState = (runs: readonly Run[], { id, kind }: Owed): string | null => {
+	const states = runs
+		.filter((r) => r.behaviour === id && r.kind === kind)
+		.flatMap(({ state }) =>
+			state === null || state.endsWith("(not-found)") ? [] : [state],
+		);
+	return states.find((s) => s !== "proven") ?? states[0] ?? null;
+};
 
 /** A proof not on record at the candidate: what it is of, and the call that makes it
     (null when preflight names none for the behaviour). */
@@ -236,28 +242,37 @@ const labelOf = (call: ProofCall, all: readonly ProofCall[]): string => {
 /** Every red and pin the built slice owes: each call of preflight's plan whose own record
     at the candidate is not proven, then each behaviour the plan names no call for. A call
     counts by its test, not by its behaviour: a behaviour with tests in two files owes
-    both runs. */
-const owedProofs = (
-	look: SliceLook,
-	built: Built,
-	rows: readonly ProofRow[],
-): OwedProof[] => {
+    both runs. A run of any other test (a title typed wrong, a helper's test) decides
+    nothing: it is only noted. */
+const owedProofs = (look: SliceLook, built: Built): OwedProof[] => {
 	const calls = look.calls(built);
 	const planned = new Set(calls.flatMap((c) => c.behaviours));
+	const runs = look.runs(built);
 	const bare = look
 		.behaviours(built)
-		.filter((b) => b.kind !== "none" && !planned.has(b.id))
-		.filter((b) => !isProvenAt(rows, b, built))
-		.map((b) => ({ label: b.id, kind: b.kind, state: null, call: null }));
-	const unproven = calls
-		.filter((c) => c.state !== "proven")
-		.map((call) => ({
+		.filter((b) => b.kind !== "none" && !planned.has(b.id));
+	const isOwn = (run: Run): boolean =>
+		calls.some((c) => c.test === run.test && c.kind === run.kind) ||
+		bare.some((b) => b.id === run.behaviour);
+	for (const { test, kind, state } of runs.filter((run) => !isOwn(run)))
+		look.note(
+			`${built.contract}: the ${kind} of ${test} (${state ?? "not told"}) counts for nothing: the preflight lists no such proof`,
+		);
+	const all = [
+		...calls.map((call) => ({
 			label: labelOf(call, calls),
 			kind: call.kind,
 			state: call.state,
 			call,
-		}));
-	return [...unproven, ...bare];
+		})),
+		...bare.map((b) => ({
+			label: b.id,
+			kind: b.kind,
+			state: bareState(runs, b),
+			call: null,
+		})),
+	];
+	return all.filter((o) => o.state !== "proven");
 };
 
 /** The proven row, at another commit, of what `owed` is of. */
@@ -287,17 +302,24 @@ const owedLine = (
 		: `${owed.label}: ${owed.kind} proven at ${short(older.commit)}, not at ${c7}`;
 };
 
-const owedStep = (look: SliceLook, built: Built, rows: readonly ProofRow[]) => {
-	const c7 = short(built.candidate);
-	const owed = owedProofs(look, built, rows);
-	const bad = badStep(
+/** The step of a planned proof that ran at the candidate and did not hold. */
+const badProof = (owed: readonly OwedProof[], c7: string): Step | null =>
+	badStep(
 		owed.flatMap(({ label, state }) =>
 			state === null ? [] : [{ behaviour: label, state }],
 		),
 		c7,
 	);
+
+const owedStep = (
+	look: SliceLook,
+	built: Built,
+	owed: readonly OwedProof[],
+): Step | null => {
+	const c7 = short(built.candidate);
+	const rows = look.rows(built);
 	const [first] = owed;
-	if (bad !== null || first === undefined) return bad;
+	if (first === undefined) return null;
 	const evidence = owed.map((o) => owedLine(rows, o, built));
 	const stale = owed.some((o) => olderOf(rows, o, built) !== undefined);
 	const { call } = first;
@@ -312,25 +334,41 @@ const owedStep = (look: SliceLook, built: Built, rows: readonly ProofRow[]) => {
 	});
 };
 
+/** The step of a built slice with no preflight at its candidate. With no base told the
+    call has a part to fill in, so it is an agent's step and no command. */
+const noPreflight = (built: Built): Step => {
+	const c7 = short(built.candidate);
+	const reason = `the candidate ${c7} has no preflight yet`;
+	const gate: Gate = {
+		name: "preflight",
+		state: "pending",
+		evidence: [
+			`proof: no preflight line for ${built.feature ?? "-"} ${built.contract} at ${c7}`,
+		],
+	};
+	if (built.base === "")
+		return step({
+			state: "red-owed",
+			stage: "implement",
+			next: implement(built.file),
+			reason: `${reason}, and nothing names its base`,
+			gate,
+		});
+	return step({
+		state: "preflight-owed",
+		stage: "implement",
+		next: built.preflight,
+		reason,
+		gate,
+	});
+};
+
 const preflightStep = (
 	built: Built,
 	line: PreflightLine | null,
 ): Step | null => {
 	const c7 = short(built.candidate);
-	if (line === null)
-		return step({
-			state: "preflight-owed",
-			stage: "implement",
-			next: built.preflight,
-			reason: `the candidate ${c7} has no preflight yet`,
-			gate: {
-				name: "preflight",
-				state: "pending",
-				evidence: [
-					`proof: no preflight line for ${built.feature ?? "-"} ${built.contract} at ${c7}`,
-				],
-			},
-		});
+	if (line === null) return noPreflight(built);
 	if (line.verdict !== "changes-required") return null;
 	return step({
 		state: "preflight-failed",
@@ -347,43 +385,28 @@ const preflightStep = (
 	});
 };
 
+/** The preflight line that counts for the built slice. With no base told, a line that
+    passed tells no plan of proofs, so the preflight is owed again, on a named base. */
+const countedLine = (look: SliceLook, built: Built): PreflightLine | null => {
+	const line = look.preflight(built);
+	const isBad = ["broken", "changes-required"].includes(line?.verdict ?? "");
+	return built.base === "" && !isBad ? null : line;
+};
+
 /** The step a built slice owes at its candidate, or null when its gates pass. */
 export const judgeBuilt = (look: SliceLook, built: Built): Step | null => {
 	const c7 = short(built.candidate);
-	const rows = look.rows(built);
-	const here = rows.filter((r) => r.commit === built.candidate);
-	requireNamed(look, built, here);
-	const line = look.preflightAt(built.feature, built.contract, built.candidate);
+	const line = countedLine(look, built);
 	if (line?.verdict === "broken")
 		return gateBroken(`the broken preflight at ${c7}: ${line.summary}`, [
 			`proof ${line.where}: preflight broken: ${line.summary}`,
 		]);
-	return (
-		badStep(
-			here.filter((r) => r.behaviour !== "unmapped"),
-			c7,
-		) ??
-		preflightStep(built, line) ??
-		owedStep(look, built, rows)
-	);
-};
-
-/** Throws when a proof at the candidate is of a test that neither a behaviour's name nor
-    the contract's Test lines tell. */
-const requireNamed = (
-	look: SliceLook,
-	built: Built,
-	here: readonly ProofRow[],
-): void => {
-	const unmapped = here.filter((r) => r.behaviour === "unmapped");
-	if (unmapped.length === 0) return;
-	const planned = new Set(look.calls(built).map((c) => c.test));
-	const stray = unmapped.find((r) => !planned.has(r.test));
-	if (stray !== undefined)
-		throw unsure(
-			`cannot tell the proof of ${built.contract}: test ${stray.test} is named by no behaviour`,
-			`name the test after its behaviour, then run odin next again`,
-		);
+	const preflight = preflightStep(built, line);
+	// With the preflight still owed, the plan is worked out only for proofs that ran.
+	const isPlanned =
+		built.base !== "" && (preflight === null || look.runs(built).length > 0);
+	const owed = isPlanned ? owedProofs(look, built) : [];
+	return badProof(owed, c7) ?? preflight ?? owedStep(look, built, owed);
 };
 
 /** One proof an acceptance still needs: what is missing, what makes it, and whether the
@@ -402,12 +425,23 @@ const RUNNER =
 
 /** What makes the proof `owed`: preflight's own call, completed by hand when no runner is
     known, or the form of one. */
-const runOf = (built: Built, { label, kind, call }: OwedProof): string => {
+const callOf = (built: Built, { label, kind, call }: OwedProof): string => {
 	if (call !== null)
 		return `odin reprove-red ${call.line}${call.hasRunner ? "" : ` ${RUNNER}`}`;
 	const pin = kind === "pin" ? " --expect green" : "";
 	return `odin reprove-red --slice-file ${built.file} --slice ${built.contract}${pin} --commit ${built.candidate} --base ${built.base} --test <the test of ${label}, as path::title> ${RUNNER}`;
 };
+
+/** The same call, after the fix it needs when the test ran and did not hold: running it
+    again alone would say the same. */
+const runOf = (built: Built, owed: OwedProof): string => {
+	const call = callOf(built, owed);
+	return hasFailed(owed)
+		? `fix the test or the code, commit, and prove the new commit; only when the run itself went wrong, run again: ${call}`
+		: call;
+};
+
+const hasFailed = ({ state }: OwedProof): boolean => FAILED.test(state ?? "");
 
 const PREFLIGHT_FIX: { readonly [state: string]: string } = {
 	"gate-broken": "fix what the preflight names, then ",
@@ -426,27 +460,16 @@ const missingPreflight = (built: Built, owed: Step): Missing => ({
 export const missingOf = (look: SliceLook, built: Built): Missing[] => {
 	const owed = judgeBuilt(look, built);
 	if (owed === null) return [];
-	const line = look.preflightAt(built.feature, built.contract, built.candidate);
+	const line = countedLine(look, built);
 	if (line === null || ["broken", "changes-required"].includes(line.verdict))
 		return [missingPreflight(built, preflightStep(built, line) ?? owed)];
 	const rows = look.rows(built);
-	const proofs = owedProofs(look, built, rows).map((o) => ({
+	return owedProofs(look, built).map((o) => ({
 		what: `${built.contract} ${owedLine(rows, o, built)}`,
 		name: `${built.contract} ${o.label} (${o.kind})`,
 		run: runOf(built, o),
-		canWaive: o.state === null || !FAILED.test(o.state),
+		canWaive: !hasFailed(o),
 	}));
-	if (proofs.length > 0) return proofs;
-	// The newest run of a behaviour is bad although preflight's own call is proven.
-	const [name] = owed.gate?.evidence ?? [];
-	return [
-		{
-			what: `${built.contract} ${owed.reason}`,
-			name: `${built.contract} ${name ?? owed.reason}`,
-			run: "run that behaviour's own call in data.reprove or data.reprove_pin of odin preflight once more",
-			canWaive: false,
-		},
-	];
 };
 
 /** A deep-review file: its path, the full commit it names, and its merge status. */
