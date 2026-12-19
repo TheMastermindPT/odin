@@ -310,12 +310,17 @@ const originOf = (artifact, root, { evidence, ...clock }) => {
 	};
 };
 
-/** When the question of the last human answer in `gitDir` was asked (ms), which only an
-    answer given through `odin run` tells (src/run-answer.ts); else NaN. */
-const askedAt = (gitDir) =>
-	Date.parse(
-		readLastAnswer(join(gitDir, "odin", "last-answer.json")).last?.question_at,
+/** Whether the contract was approved at `approvedAt` (ms) between the question and the
+    answer of the last human answer in `gitDir`. Only an answer given through `odin run`
+    says when its question was asked (src/run-answer.ts). One given before the approval,
+    such as the answer that approved it, is not about what was built since. */
+const isApprovedBetween = (gitDir, approvedAt) => {
+	const { last } = readLastAnswer(join(gitDir, "odin", "last-answer.json"));
+	return (
+		Date.parse(last?.question_at) < approvedAt &&
+		Date.parse(last?.at) > approvedAt
 	);
+};
 
 const refused = (reason, changes = []) => ({
 	decision: "refused",
@@ -325,8 +330,8 @@ const refused = (reason, changes = []) => ({
 
 /** Record that the developer accepted the slice file `artifact` (absolute) as built at
     `rev`: `{ decision: "recorded", path, record }`, or `{ decision: "refused", reason,
-    changes }` when no approval of its contract holds, when that approval is newer than the
-    question the developer answered (askedAt), or the `build_branch` it names is no local
+    changes }` when no approval of its contract holds, when that approval came between the
+    developer's last question and its answer (isApprovedBetween), or the `build_branch` it names is no local
     branch that holds the commit. Throws on a broken call: no feature slice file, no
     repository, a `rev` git cannot resolve, an earlier record that cannot be read.
     `root` is the caller's folder; `options` holds `evidence` (originOf) and, for tests,
@@ -352,10 +357,10 @@ export const recordAcceptance = (
 		contract,
 	]).toISOString();
 	const { provenance, note } = originOf(artifact, root, options);
-	// The developer saw the commit as built under the contract before this one.
-	if (provenance !== null && askedAt(gitDir) < contract.at)
+	// The question may have been about the contract before this one.
+	if (provenance !== null && isApprovedBetween(gitDir, contract.at))
 		return refused(
-			"its contract was approved after the acceptance was asked for; build and check the slice against it, then ask again",
+			"its contract was approved after the question of the last answer was asked; ask for the acceptance again",
 		);
 	const record = {
 		commit,
