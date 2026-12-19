@@ -4,17 +4,17 @@
 //   code name     a chain of identifiers as a program writes it (`runner.env`,
 //                 `flagged[0].key`, `this.#last?.key`, `...env`): no slash, dash or `$`,
 //                 and never a name starting with one dot (`.env`)
-//   program       `python` or `node` running its stdin (no script, no `-c`), read word by
-//                 word: an unquoted name in its body is never a file name. A shell is not
-//                 one, and neither is a body that starts other programs (`subprocess`,
-//                 `child_process`): there a bare word may be a file of a shell command.
+//   program       a heredoc body `python` or `node` reads. A name in it is code only
+//                 where it is written as code every time: after `(`, `!`, `return`, ...
+//                 or before `is`, `==`, ... (attributesOf). On a line of its own, after
+//                 another word (`cat server.key`), in quotes or in backticks it may be a
+//                 file, so it is not code.
 //   env object    `process.env` and its like: the environment itself, on any command line
 //
 // The guard still looks whether a file of that name exists, so none of these opens one
 // that is there.
 //
-// Importable: isCodeName, isEnvObject, newProgram, noteArgument, launchesPrograms,
-// inBackticks.
+// Importable: isCodeName, isEnvObject, isProgram, attributesOf.
 
 const STEP = String.raw`[A-Za-z_]\w*(?:\[\w*\])*`;
 const CODE_NAME = new RegExp(
@@ -29,32 +29,36 @@ export const isCodeName = (word) => CODE_NAME.test(word);
 /** True when `word` is the environment object of a program. */
 export const isEnvObject = (word) => ENV_OBJECT.test(word);
 
-/** The program a command's first word `name` starts: `code` while it may run its stdin
-    as Python or JavaScript, `settled` once a `-` says it does. */
-export const newProgram = (name) => ({
-	code: CODE_COMMAND.test(name),
-	settled: false,
-});
+/** True when the command `name` is one whose heredoc may be Python or JavaScript. */
+export const isProgram = (name) => name !== null && CODE_COMMAND.test(name);
 
-// `-c`, `-e`, `-p`, `-m` (alone or in a bundle, `-ic`) and their long forms name the
-// program on the command line, so stdin is only data.
-const INLINE_PROGRAM = /^(?:-[A-Za-z]*[cepm]|--(?:eval|print)(?:=|$))/;
+// A chain of identifiers anywhere in a text, longest first.
+const CHAIN = new RegExp(String.raw`(?:\.{3})?${STEP}(?:\??\.#?${STEP})*`, "g");
+// What only code writes right before or right after a name, on its line. Left out on
+// purpose, since data and shell lines have them too: `:`, `,`, `;`, `&`, `|`, `<`, `)`
+// and a lone `=` before the name.
+const CODE_BEFORE =
+	/(?:[(![+?]|[=!]==?|=>|(?:^|[^\w$.])(?:return|if|elif|else|while|not|and|or|await|typeof|yield))[ \t]*$/;
+const CODE_AFTER =
+	/^[ \t]*(?:\[|[=!]=|=(?!=)|\?[^.]|(?:is|not|in|and|or|if|else)(?![\w$]))/;
+// How far from a name its neighbours are looked for.
+const NEAR = 12;
 
-/** Reads one argument of `program`: a script or an inline program makes its stdin data,
-    and a `-` before either settles that stdin is the program. */
-export const noteArgument = (program, word) => {
-	if (program === null || program.settled) return;
-	if (word === "-") program.settled = true;
-	else if (!word.startsWith("-") || INLINE_PROGRAM.test(word))
-		program.code = false;
+/** True when the name at `[start, end)` of `body` is written as code there. */
+const writtenAsCode = (body, start, end) =>
+	body.startsWith("...", start) ||
+	CODE_BEFORE.test(body.slice(Math.max(0, start - NEAR), start)) ||
+	CODE_AFTER.test(body.slice(end, end + NEAR));
+
+/** The names of code in a program `body` that are written as code every time they
+    occur, so none of them can be a file the program is given. */
+export const attributesOf = (body) => {
+	const code = new Set();
+	const other = new Set();
+	for (const { 0: name, index } of body.matchAll(CHAIN)) {
+		if (!isCodeName(name)) continue;
+		const set = writtenAsCode(body, index, index + name.length) ? code : other;
+		set.add(name);
+	}
+	return new Set([...code].filter((name) => !other.has(name)));
 };
-
-const LAUNCHER =
-	/subprocess|\bos\.(?:system|popen|exec|spawn)|child_process|\bexeca\b/;
-
-/** True when a program `body` can start other programs: a line of it may be a shell
-    command, whose bare words are files. */
-export const launchesPrograms = (body) => LAUNCHER.test(body);
-
-/** True when `body` holds `word` between two backticks: a JavaScript string. */
-export const inBackticks = (body, word) => body.includes(`\`${word}\``);

@@ -72,13 +72,13 @@
 //          heredocs on its line (a moved sink body is judged by name but for its
 //          names of code, never masked).
 //
-// A name of code (_code-names.mjs: `runner.env`, `event.key`) written with no quote in
-// a program python or node reads from stdin, or in a sink body, is an attribute, not a
+// A name of code (_code-names.mjs: `runner.env`, `event.key`) is an attribute, not a
 // file: it goes to `spaced` too, even after a directory change, so it counts only when a
-// file of that name exists in the folder before or after the change. A quoted one
-// (`open("server.key")`, in JavaScript backticks too) is still judged by name, and so is
-// every word of a shell body and of a program that starts others (`subprocess`,
-// `child_process`), whose lines may be shell commands. `process.env` and its like are
+// file of that name exists in the folder before or after the change. In a sink body that
+// is any such name written with no quote; in a program fed to python or node only one
+// written as code every time (attributesOf: `(event.key)`, `run.env is None`), so a
+// name in quotes, on its own line or after another word (`cat server.key`) is still
+// judged by name, and so is every word of a shell body. `process.env` and its like are
 // read by existence anywhere.
 //
 // A heredoc nested in a body is not parsed. In a RUN body its lines are read as
@@ -107,13 +107,7 @@ import {
 	QUOTES,
 	SPACE,
 } from "./_base-shell-words.mjs";
-import {
-	inBackticks,
-	isCodeName,
-	isEnvObject,
-	newProgram,
-	noteArgument,
-} from "./_code-names.mjs";
+import { attributesOf, isCodeName, isEnvObject } from "./_code-names.mjs";
 import {
 	fdBefore,
 	heredocBodyAt,
@@ -188,6 +182,7 @@ const newState = (
 	changed: false,
 	opened: false,
 	command: newCommand(),
+	// The command being read: unlike `command.name` it starts anew after `|` and `(`.
 	program: null,
 	delimiter: null,
 	waiting: [],
@@ -219,17 +214,16 @@ const pushWord = (state) => {
 		state.moved = state.changed = true;
 		state.cdNext = true;
 	}
-	if (atCommand && !COMMAND_PREFIXES.has(word)) state.command.name ??= word;
-	noteProgram(state, word);
+	if (atCommand) noteName(state, word);
 	if (OPENERS.has(word)) state.opened = true;
 	state.atCommand = atCommand && COMMAND_PREFIXES.has(word);
 };
 
-/** The program the command being read starts: its first word, then its arguments.
-    Unlike `command.name` it starts anew after every `|` and `(` too. */
-const noteProgram = (state, word) => {
-	if (!state.atCommand) noteArgument(state.program, word);
-	else if (!COMMAND_PREFIXES.has(word)) state.program = newProgram(word);
+/** A word in command position names its command, unless it is a prefix (`then`). */
+const noteName = (state, word) => {
+	if (COMMAND_PREFIXES.has(word)) return;
+	state.command.name ??= word;
+	state.program = word;
 };
 
 // A path that starts at a root, a drive, the home folder or a variable.
@@ -288,7 +282,7 @@ const readLines = (body, moved, flat) => {
 	let changed = false;
 	for (const line of body.split("\n")) {
 		const state = readShell(line, { bash: true, flat, moved: now });
-		words.push(...state.words);
+		for (const word of state.words) words.push(word);
 		now = state.moved;
 		changed ||= state.changed;
 	}
@@ -303,14 +297,24 @@ const sinkWord = (moved) => (item) => ({
 	sink: isLiteralWord(item.word),
 });
 
-/** A word of a program or of written text: an unquoted name of code in it is an
-    attribute, never a file (see isSpaced). It is looked for in `dir` too, the folder a
-    directory change before the heredoc names. `inBody` marks every word, for the
-    backticks a longer one may hold (substitutionPaths). */
-const codeWord = (dir) => (item) =>
-	!item.quoted && isCodeName(item.word)
-		? { ...item, inBody: true, code: true, dir }
-		: { ...item, inBody: true };
+/** A word of a program or of written text: an unquoted name of code in it
+    (`isAttribute`) is an attribute, never a file (see isSpaced). It is looked for in
+    `dir` too, the folder a directory change before the heredoc names. Every word keeps
+    `isAttribute`, for the backticks a longer one may hold (substitutionPaths). */
+const codeWord = (isAttribute, dir) => (item) =>
+	!item.quoted && isAttribute(item.word)
+		? { ...item, isAttribute, code: true, dir }
+		: { ...item, isAttribute };
+
+/** Which words of a body read are names of code: any name in written text, those
+    written as code every time in a program (attributesOf), or null for a body whose
+    words are all judged as they are. */
+const attributeTest = (heredoc, read) => {
+	if (isSinkBody(heredoc, read)) return isCodeName;
+	if (!isCodeBody(heredoc, read)) return null;
+	const names = attributesOf(read.body);
+	return (word) => names.has(word);
+};
 
 /** One heredoc body read: its `words`, and `changed` when a directory change of its
     own may move the words after the heredoc (never the `moved` state carried in: a
@@ -323,17 +327,20 @@ const codeWord = (dir) => (item) =>
     either one never hides a word from both. A RUN body may run in this shell
     (`. /dev/stdin`, `source`, `eval`), so a directory change in either reading
     moves the words after it. `read` is the body as heredocBodyAt found it; an
-    unterminated body is never a sink. `sink` says which reading it got, `code`
-    whether its unquoted names of code are attributes (codeWord). */
+    unterminated body is never a sink. `sink` says which reading it got,
+    `isAttribute` which of its words are names of code (attributeTest). */
 const readBody = (heredoc, read) => {
 	const { body } = read;
+	const isAttribute = attributeTest(heredoc, read);
 	if (isSinkBody(heredoc, read)) {
 		const data = readLines(body, heredoc.moved, true);
 		return {
-			words: data.words.map(sinkWord(heredoc.moved)).map(codeWord(heredoc.dir)),
+			words: data.words
+				.map(sinkWord(heredoc.moved))
+				.map(codeWord(isAttribute, heredoc.dir)),
 			changed: false,
 			sink: true,
-			code: true,
+			isAttribute,
 		};
 	}
 	const lines = readLines(body, heredoc.moved, false);
@@ -343,17 +350,14 @@ const readBody = (heredoc, read) => {
 		moved: heredoc.moved,
 	});
 	const words = [...lines.words, ...whole.words];
-	const code = isCodeBody(heredoc, read);
-	const inProgram = (item) =>
-		codeWord(heredoc.dir)({
-			...item,
-			quoted: item.quoted || inBackticks(body, item.word),
-		});
 	return {
-		words: code ? words.map(inProgram) : words,
+		words:
+			isAttribute === null
+				? words
+				: words.map(codeWord(isAttribute, heredoc.dir)),
 		changed: lines.changed || whole.changed,
 		sink: false,
-		code,
+		isAttribute,
 	};
 };
 
@@ -387,11 +391,12 @@ const readBodies = (state) => {
 		const heredoc = settledHeredoc(state, waiting);
 		const read = heredocBodyAt(state.text, next + 1, heredoc);
 		if (joinsLines(heredoc, read)) state.unsure = state.opened = true;
-		const { words, changed, sink, code } = readBody(heredoc, read);
-		if (code) state.coded.push([next + 1, read.end]);
+		const { words, changed, sink, isAttribute } = readBody(heredoc, read);
+		if (isAttribute !== null)
+			state.coded.push({ start: next + 1, end: read.end, isAttribute });
 		if (sink && !heredoc.moved) state.masked.push([next + 1, read.end]);
 		if (changed) moveFrom(state.words, heredoc.wordIndex, headerEnd);
-		state.words.push(...words);
+		for (const word of words) state.words.push(word);
 		state.moved ||= changed;
 		next = read.next;
 	}
@@ -679,11 +684,11 @@ const isSpaced = (item) =>
 	isEnvObject(item.word);
 
 /** A shell word as the guard reads it. */
-const targetWord = ({ word, moved, dir = null, inBody = false }) => ({
+const targetWord = ({ word, moved, dir = null, isAttribute = null }) => ({
 	word,
 	moved,
 	...(dir === null ? {} : { dir }),
-	...(inBody ? { inBody } : {}),
+	...(isAttribute === null ? {} : { isAttribute }),
 });
 
 /** Shell words (`{ word, moved, sink? }`) as `{ plain, spaced }` targets: each word,
@@ -738,14 +743,14 @@ const outsideWordsOf = (command, spans, blanked) => {
 /** The flat base words (`{ word, moved, start }`) of `command`, each one written with
     no quote inside a `coded` body marked as readBody marks its words (codeWord). */
 const markCode = (words, command, coded) =>
-	words.map((item) =>
-		inSpans(item.start, coded)
-			? codeWord(null)({
-					...item,
-					quoted: !command.startsWith(item.word, item.start),
-				})
-			: item,
-	);
+	words.map((item) => {
+		const body = coded.find(
+			({ start, end }) => item.start >= start && item.start < end,
+		);
+		if (body === undefined) return item;
+		const quoted = !command.startsWith(item.word, item.start);
+		return codeWord(body.isAttribute, null)({ ...item, quoted });
+	});
 
 /** The words of `command` that could name a file (see pathsOf). In Bash it is the
     union of the heredoc-aware reading, the flat base reading (_base-shell-words.mjs)
@@ -794,8 +799,8 @@ const substitutionStart = (word, bash) => {
     is an operator there, and a later substitution in it is read by the same rule).
     A sink heredoc body in it is data (a commit message), so its literals are not
     read; the word itself was already judged as a whole. Each word keeps its own
-    `moved` and adds the word's. In a program or a written text (`inBody`) a backtick
-    or a `$(` is text, so a name of code after one is still an attribute (isSpaced). */
+    `moved` and adds the word's. In a program or a written text a backtick or a
+    `$(` is text, so a name of code after one is still an attribute (isSpaced). */
 const substitutionPaths = (items, bash, depth) => {
 	const nested = items.flatMap((item) => {
 		const start = substitutionStart(item.word, bash);
@@ -811,7 +816,7 @@ const substitutionPaths = (items, bash, depth) => {
 				moved: moved || item.moved,
 				dir: dir ?? item.dir,
 			}));
-		const isAttribute = ({ word }) => item.inBody === true && isCodeName(word);
+		const isAttribute = ({ word }) => item.isAttribute?.(word) === true;
 		return [
 			{
 				plain: move(read.plain.filter((word) => !isAttribute(word))),

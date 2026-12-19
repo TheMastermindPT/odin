@@ -1,8 +1,8 @@
 // guard-secret-code-names.test.mjs: the secret-read guard (hooks/guard-secret-reads.mjs)
-// on names of code that look like secret files (`runner.env`, `event.key`). Such a name,
-// unquoted in a program fed to python or node or in text written by cat or tee, counts
-// only when that file exists; a quoted name, a shell body and the command line are still
-// judged by name.
+// on names of code that look like secret files (`runner.env`, `event.key`). Such a name
+// counts only when that file exists, when a program fed to python or node writes it only
+// as code, or in text written by cat or tee. In quotes, on its own line, after another
+// word, in a shell body and on the command line it is still judged by name.
 //
 //   npx vitest run tests/guard-secret-code-names.test.mjs
 
@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { decide } from "../hooks/guard-secret-reads.mjs";
+import { scaled } from "./helpers/timeout.mjs";
 
 const deps = { repoRoot: () => null, isTracked: () => false };
 let base;
@@ -65,8 +66,8 @@ describe("names of code in a program or a written text", () => {
 			node("const s = `x`; go( runner.env );"),
 		],
 		[
-			"a name between backticks in a patch string",
-			python("new = '''a `runner.env` and `x ${s.key} y`'''"),
+			"errors joined to a pipe",
+			"python3 <<'EOF' 2>&1 | head\nprint(player.key )\nEOF",
 		],
 		[
 			"backticks around a name in a text written after a cd",
@@ -145,6 +146,39 @@ describe("what is still denied by name, with no such file there", () => {
 			node(
 				"import { execSync } from 'node:child_process';\nexecSync(`\ncat server.key\n`)",
 			),
+		],
+		[
+			"names on their own lines of a python string",
+			python('for f in """\nserver.key\nprod.env\n""".split():\n    show(f)'),
+		],
+		[
+			"names on their own lines of a JavaScript string",
+			node(
+				"for (const f of `\nserver.key\nprod.env\n`.trim().split('\\n')) show(f);",
+			),
+		],
+		[
+			"a shell script given to popen",
+			python('from os import popen\npopen("""\ncat server.key\n""")'),
+		],
+		[
+			"a shell script for another machine",
+			python('ssh.exec_command("""\ncd /srv && cat server.key\n""")'),
+		],
+		["a shell template", node("await $`cd certs && cat server.key`;")],
+		[
+			"a program whose output is a shell script",
+			"python - <<'EOF' | bash\nprint('''\ncat server.key\n''')\nEOF",
+		],
+		[
+			"a name used as code and once as a file",
+			python("if server.key is None:\n  sh('''\ncat server.key\n''')"),
+		],
+		["a setting in a text", python("s = '''\nkeyfile = server.key\n'''")],
+		["a name in a comment", python("# then read server.key")],
+		[
+			"a name in backticks in a patch string",
+			python("new = '''a `runner.env` here'''"),
 		],
 		[
 			"a JavaScript string in backticks",
@@ -226,4 +260,12 @@ describe("the environment object of a program", () => {
 	it("a path ending in that name is judged by name", () => {
 		expect(run("cat conf/process.env")).not.toBe(null);
 	});
+});
+
+it("a large program is read quickly", () => {
+	const line = "const a = `x ${get(item.key )} y`; use(runner.env );\n";
+	const command = node(line.repeat(8000));
+	const started = performance.now();
+	expect(run(command)).toBe(null);
+	expect(performance.now() - started).toBeLessThan(scaled(5000));
 });

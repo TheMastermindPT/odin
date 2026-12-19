@@ -27,7 +27,7 @@
 // isSinkBody, isCodeBody, isLiteralWord, joinedLineAt, pipedOnLine, fdBefore, redirectsStdin,
 // joinsLines.
 
-import { launchesPrograms } from "./_code-names.mjs";
+import { isProgram } from "./_code-names.mjs";
 
 // The commands whose heredoc body is data: they write it out, never run it.
 const SINKS = new Set(["cat", "tee"]);
@@ -116,13 +116,12 @@ export const isSinkBody = ({ sinkCommand, quoted }, { body, terminated }) =>
 	(quoted || !EXPANSION.test(body)) &&
 	!joinsLines({ quoted }, { body });
 
-/** True when a body read is a program its command runs as Python or JavaScript
-    (`program.code`, _code-names.mjs), as written: it ends at its marker, the shell
-    expands nothing in it, and it starts no other program. */
+/** True when a body read is Python or JavaScript as written: its command is one that
+    runs it (`program`, isProgram), it ends at its marker and the shell expands nothing
+    in it. */
 export const isCodeBody = ({ program, quoted }, { body, terminated }) =>
 	terminated &&
-	program?.code === true &&
-	!launchesPrograms(body) &&
+	isProgram(program) &&
 	(quoted || !EXPANSION.test(body)) &&
 	!joinsLines({ quoted }, { body });
 
