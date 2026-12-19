@@ -67,15 +67,17 @@ Keep these three decisions separate and record their exact scope:
 
 - **Build authorization:** permission to implement a specified contract in a
   named workspace, with bounded commands, effects, and continuation scope.
+  Approving a slice contract gives it too, when that question said so and named
+  the workspace (`briefs-and-approvals.md`, **Building On The Approval**). It never
+  covers a commit, push, merge, integration or acceptance.
 - **Candidate acceptance:** the human accepts the exact reviewed result: each
   slice in the normal lane, the combined result in fast (**Lanes**). Passing
   tests is not this decision.
 - **Integration authorization:** explicit permission to integrate a specified
   accepted candidate into a named target. Candidate acceptance alone grants none.
 
-Planning-only requests stay document-only. In particular, an invocation of
-`design` or `plan` is not itself permission to write application code. Ask when build
-authority is missing; offer to stop with the brief rather than manufacture it.
+Planning-only requests stay document-only: running `design` or `plan` is no
+permission to write application code. Ask when build authority is missing.
 
 For candidate work, use the workspace the slice's lane requires (**Lanes**).
 Before creating a branch or worktree, inspect repository root, current branch, status including untracked
@@ -93,11 +95,11 @@ A worktree is **not a command sandbox**. Git shares repository metadata and refs
 commands retain host filesystem, credential, network, and database access.
 Use isolated test data, appropriate ports, and explicitly permitted effects.
 Do not run destructive migrations, deploy, or access real services merely because
-the code is isolated. A clone does not solve process-level permissions either.
+the code is isolated.
 Commit, push, merge, cherry-pick, and cleanup only when explicitly authorized.
 
-Ask via `ask_user_question` before creating a branch or worktree or making a
-GitHub write, showing what will be created or sent. The approval hook then
+Ask via `ask_user_question` before creating a branch or worktree (unless a
+recorded build authorization names it) or making a GitHub write, showing what will be created or sent. The approval hook then
 shows a second confirmation for the command itself; that one is enforced, so
 never try to avoid it (any bypass would make the hook trust the agent).
 
@@ -174,25 +176,25 @@ copy exists yet, so it is not a revise); in a candidate review, it is a revise o
 active slice and counts as reopening the approach, starting the new cap once. A
 second switch on the same slice is not started: stop and ask the developer with the
 cap choices below.
-After 2 fix rounds, stop and ask the developer with `ask_user_question`,
-presenting the open findings and the choices: one more fix round, accept the
+After 2 fix rounds, with a blocker still open or its fix read by no review, stop
+and ask the developer with `ask_user_question`, presenting it and the choices: one more fix round, accept the
 post-round fixes as residual risk, pause, or reopen the approach (route the
 slice to revise with a drafted alternative, keeping all prior evidence); never
 start a third round unasked.
 Before asking, run `node "${CLAUDE_PLUGIN_ROOT}/skills/_shared/convergence.mjs"`
-with one `--round <base>..<candidate>=<blockers>` per reviewed candidate (blocker
-rows are the pair's `blocker` rows plus slice-verifier `VIOLATION` entries). On
+with one `--round <base>..<candidate>=<blockers>` per reviewed candidate (counted
+as below). On
 `convergence: reopen`, offer reopening the approach as the first choice, with one
-alternative drafted from the open findings' mechanisms. A `convergence: broken:`
+alternative drafted from the blockers' mechanisms. A `convergence: broken:`
 answer is reported with its diagnostic and never treated as `keep`. With a
 single reviewed candidate (the intent round used the other), record
-`convergence: not run (one candidate round)`: neither keep nor broken, and the
-reopen choice is still offered, without the trigger behind it.
+`convergence: not run (one candidate round)`: neither keep nor broken, and
+still offer reopening.
 The cap never turns unresolved findings or an incomplete inspection into
 acceptance. At that stop the developer may accept fixes made after the last round
 without a further review; record the unreviewed delta as residual risk.
 
-When a completed review returns 0 blockers (0 pair `blocker` rows and 0 `slice-verifier` `VIOLATION` entries), that stage's reviews end: triage proposes `deferred` or `residual` for each concern and suggestion (developer-confirmed), and fixes the developer picks start no new review; `artifact-review-dispatch.md` (**Zero-blocker round**) has the checks and the exception.
+When a completed review returns 0 blockers (0 pair `blocker` rows and 0 `slice-verifier` `VIOLATION` entries), that stage's reviews end: the agent settles the small points; its fixes start no new round; `artifact-review-dispatch.md` (**Zero-blocker round**) says when to ask and when one pass reads them.
 
 The chain is implement → deep-review → validate: deep-review runs before validate,
 at the depth the table names, so validate certifies the final code once.
@@ -216,7 +218,7 @@ commit is allowed. The commit message carries the red and green evidence summary
 In fast, a slice whose gates pass becomes the predecessor for the next slice
 without a human stop, and the developer accepts the combined result once before
 integration. In the normal lane, the human accepts each slice.
-Every lane still stops for scope or contract changes, findings left after the fix-round cap (2 for slice reviews, 1 for
+Every lane still stops for scope or contract changes, blockers left after the fix-round cap (2 for slice reviews, 1 for
 deep-review), missing authority, and required gates that are missing, failed, broken,
 unavailable, pending, or stale (**States And Evidence**).
 
@@ -273,8 +275,8 @@ branch name. Preserve the chain so final validation can inspect the whole change
    source, tests, and evidence. Keep reviewers read-only. Triage findings per the shared dispatch.
    Refactor only in this separate gate; rerun checks and obtain fresh candidate
    reviews after any source, test, contract, or relevant configuration change;
-   a contract change that keeps reviews valid under the append-only check
-   (**Candidate Identity**) is not such a change.
+   no new round for a **Zero-blocker round** fix or a contract change the
+   append-only check keeps (**Candidate Identity**).
    Refactor in small behavior-preserving steps and rerun the relevant tests
    after each; revert a step that breaks them.
 5. Run the slice's required automated and manual verification, preserving exact
@@ -338,7 +340,7 @@ Missing, broken, failed, pending, or stale required gates block readiness or
 acceptance at the corresponding boundary. Never convert them into an empty clean
 review. Optional absent tools may remain unavailable without blocking; explain
 their limited coverage. A waived finding cannot waive a mandatory authority or
-proof requirement. User-triaged concerns retain their rationale and residual risk.
+proof requirement. Triaged concerns retain their rationale and residual risk.
 
 Record inspection completion separately from finding disposition. A completed
 inspection with findings is not a clean review. After explicit triage, its gate

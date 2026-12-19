@@ -320,7 +320,7 @@ describe("deep-review findings become fix commits", () => {
 				/deep-review has its own cap: after 1 fix round/i,
 			);
 			expect(joined(text)).toMatch(
-				/findings left after the fix-round cap \(2 for slice reviews, 1 for deep-review\)/i,
+				/blockers left after the fix-round cap \(2 for slice reviews, 1 for deep-review\)/i,
 			);
 		},
 	);

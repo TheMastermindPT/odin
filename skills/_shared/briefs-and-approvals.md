@@ -66,6 +66,51 @@ exit 2, any other exit or an error message is a broken check, never a pass.
 An artifact's `content_hash` alone is not proof of code identity or of unchanged
 external references. Verify both when resuming or dispatching a reviewer.
 
+## Building On The Approval
+
+The question that approves a slice contract also asks for its build, so the developer
+answers once (`candidate-workflow.md`, **Build authorization**). It shows, beside the
+behaviors, the branch, the worktree path and the starting commit (for a later slice, the
+feature's own branch and worktree at the accepted predecessor), and it says that the
+build starts without another question. Offer approving the contract without the build as
+its own option. For a planning-only request, leave the build out of the question.
+Commit authority stays its own decision: when no line below records it, ask for it as a
+separate question in the same call, never as part of this one. That question says that a
+yes covers one commit for each slice of this feature on that branch.
+
+Give `intent.md` and the slice file their own `## Developer Context` heading, even with
+nothing under it, before you record the approval: the two lines below go there, and
+adding the heading later reopens the approval. Revise adds a missing one.
+
+When the developer chose the build, run `odin approve record` first, then add one line to
+the slice's `## Developer Context`:
+`Build authorized by the developer <date>: contract <slice-id>, approved copy <content_hash>, branch <branch>, worktree <path>, from <commit>`.
+An added line there keeps the approval; run `odin approve check` on the file after it,
+which stamps the file again.
+With that line, implement asks nothing more about the build or about creating that
+branch and worktree. Ask for build authorization when the line is missing, when the
+slice file or `intent.md` has a later approved copy, when the branch or the worktree is
+another one, or when a commit after the starting commit is not this slice's own. List
+those commits, the ones that change only `.odin/` left out:
+`git log --format='%h %s [%(trailers:key=Odin-Slice,valueonly,separator=%x2C)] [%(trailers:key=Review,valueonly,separator=%x2C)]' <from>..HEAD -- ':(top)' ':(top,exclude).odin'`.
+The slice's own commit is the only one listed, and its first bracket is exactly
+`<feature-slug>/<slice-id>`, from the trailer `Odin-Slice: <feature-slug>/<slice-id>` that
+implement writes (a flat brief's slug is its file name without `.md`). For `fix<N>`, the
+second bracket is exactly the round's review path. An empty list is fine. Two commits, or
+any other bracket, means ask; a failed command is broken, never empty.
+Write the line only from the developer's answer to a question that named the build.
+
+When the developer said yes to the commit question above, add this line to the `## Developer Context` of the
+feature's `intent.md` (or of the flat brief), and stamp that file the same way:
+`Commits authorized by the developer <date>: feature <slug>, branch <branch>`.
+It covers the commits of this feature's slices on that branch: one per slice, amended only
+while unpushed. A later slice does not ask again. It does not cover another branch or
+feature, a deep-review fix commit, a push, a merge or any cleanup.
+Write it only from a yes to a question that named every slice of the feature. An answer
+about one slice covers that slice only: note it in that slice's `## Developer Context`,
+never write the feature line, and ask again for the next slice. An `intent.md` approved
+without the heading gets no line either; keep the answer in the slice file.
+
 ## Slice Candidate Acceptance
 
 `odin approve record` approves what a slice must do; `odin accept` records that the

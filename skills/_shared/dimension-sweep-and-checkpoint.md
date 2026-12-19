@@ -266,5 +266,5 @@ Approach check (advisory): {rows like "D2.R1 Verified — research §5 still sho
 
 Use `ask_user_question` when approval is not already explicit. Ask whether to
 accept the stated intent, adjust a decision, or change scope. This checkpoint
-approves document content only. Build authorization is a separate decision with
-the workspace and permitted effects named by the candidate workflow.
+approves document content only. The build is asked later, with the approval of the
+slice contract (`candidate-workflow.md`, **Build authorization**).
