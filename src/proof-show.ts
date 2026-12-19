@@ -26,8 +26,9 @@
 // person repairs the shard file: the writer never rewrites a line. None of these reads `none recorded`
 // (degrade-distinguishes-broken).
 //
-// readProof gives `odin next` the same rows unfiltered and the preflight lines (newest
-// by the same order), or every problem when anything cannot be read.
+// readProof gives `odin next` and `odin accept` the same rows unfiltered, the preflight
+// lines and the newest run of one planned call (newest by the same order), or every
+// problem when anything cannot be read.
 //
 // Importable: proofCommand, showProof (with a reader seam for tests), readProof.
 
@@ -66,6 +67,7 @@ type ProofRecord = {
 	readonly feature: string | null;
 	readonly slice: string | null;
 	readonly commit: string;
+	readonly base?: string | null;
 	readonly tests: readonly TestRecord[];
 	/** A preflight line's counts (proof-log.ts preflightOf); null on any other. */
 	readonly preflight?: {
@@ -102,6 +104,7 @@ const RECORD_CHECKS: readonly ((r: Record<string, unknown>) => boolean)[] = [
 	(r) => ["red", "pin", "preflight"].includes(r.kind as string),
 	(r) => isTextOrNull(r.feature) && isTextOrNull(r.slice),
 	(r) => isText(r.commit),
+	(r) => r.base === undefined || isTextOrNull(r.base),
 	(r) =>
 		Array.isArray(r.tests) &&
 		r.tests.every((t) => isObject(t) && TEST_CHECKS.every((c) => c(t))),
@@ -458,6 +461,8 @@ export type PreflightLine = {
 	readonly feature: string | null;
 	readonly slice: string | null;
 	readonly commit: string;
+	/** The base it judged against, or null when a broken run never resolved it. */
+	readonly base: string | null;
 	readonly verdict: string;
 	readonly summary: string;
 	readonly findings: number | null;
@@ -480,16 +485,53 @@ export type ProofRead =
 				feature: string | null,
 				slice: string,
 			) => readonly PreflightLine[];
+			/** The state of the newest run `ask` names, else null. */
+			readonly stateOf: (ask: RunAsk) => string | null;
 	  };
 
-type Placed = PreflightLine & {
+/** One re-proof as preflight plans it: a named test, or (null) a run of whole files. */
+type RunAsk = {
+	readonly feature: string | null;
+	readonly slice: string;
+	readonly commit: string;
+	readonly kind: "red" | "pin";
+	readonly test: string | null;
+	/** The base (a full or short id) the run must be on, or null for any. */
+	readonly base: string | null;
+};
+
+/** True when `line` is a run of what `ask` names. */
+const isRunOf = (line: ProofRecord, ask: RunAsk): boolean =>
+	line.kind === ask.kind &&
+	line.feature === ask.feature &&
+	line.slice === ask.slice &&
+	line.commit === ask.commit &&
+	(ask.base === null || (line.base ?? "").startsWith(ask.base)) &&
+	(ask.test === null
+		? line.tests.length === 0
+		: line.tests.some((t) => t.id === ask.test));
+
+/** The state of the run `line` for `ask`: its test's, or the whole run's verdict. */
+const runStateOf = (line: ProofRecord, ask: RunAsk): string => {
+	const test = line.tests.find((t) => t.id === ask.test);
+	if (test !== undefined) return testState(line, test).text;
+	const whole = runState(line);
+	if (whole !== null) return whole.text;
+	if (line.verdict === "acceptable") return PROVEN.text;
+	return `not-${line.kind === "pin" ? "green" : "red"} (${line.summary})`;
+};
+
+/** Where a line stands among the others. */
+type Stand = {
 	readonly at: string;
 	readonly file: string;
 	readonly no: number;
 };
 
+type Placed = PreflightLine & Stand;
+
 /** True when `a` is newer than `b`: line order inside a shard, else `at` then file. */
-const newerPlaced = (a: Placed, b: Placed): boolean => {
+const newerPlaced = (a: Stand, b: Stand): boolean => {
 	if (a.file === b.file) return a.no > b.no;
 	const [at, bt] = [Date.parse(a.at), Date.parse(b.at)];
 	return at !== bt ? at > bt : a.file > b.file;
@@ -504,6 +546,7 @@ const placedOf = (shard: Shard): Placed[] =>
 				feature: line.feature,
 				slice: line.slice,
 				commit: line.commit,
+				base: line.base ?? null,
 				verdict: line.verdict,
 				summary: line.summary,
 				findings: line.preflight?.findings ?? null,
@@ -522,10 +565,7 @@ const plain = ({
 	...line
 }: Placed): PreflightLine => line;
 
-/** The proof record of `cwd` for `odin next`: every row (unfiltered) and its preflight
-    lines; broken, with every problem, when any shard or the folder cannot be read
-    (a torn line included). No folder yet reads as no rows and no lines. */
-const newestFirst = (a: Placed, b: Placed): number => {
+const newestFirst = (a: Stand, b: Stand): number => {
 	if (newerPlaced(a, b)) return -1;
 	return newerPlaced(b, a) ? 1 : 0;
 };
@@ -539,10 +579,35 @@ const problemsOf = (read: {
 	...read.shards.flatMap((s) => (s.bad === null ? [] : [s.bad])),
 ];
 
+/** The state of the newest run in `shards` that `ask` names, or null. */
+const newestRun = (shards: readonly Shard[], ask: RunAsk): string | null => {
+	const [newest] = shards
+		.flatMap(({ file, lines, numbers }) =>
+			lines.map((line, i) => ({
+				line,
+				file,
+				at: line.at,
+				no: numbers[i] ?? 0,
+			})),
+		)
+		.filter(({ line }) => isRunOf(line, ask))
+		.sort(newestFirst);
+	return newest === undefined ? null : runStateOf(newest.line, ask);
+};
+
+const NOTHING: ProofRead = {
+	rows: [],
+	preflightAt: () => null,
+	preflightsOf: () => [],
+	stateOf: () => null,
+};
+
+/** The proof record of `cwd` for `odin next` and `odin accept`: every row (unfiltered),
+    its preflight lines and its runs; broken, with every problem, when any shard or the
+    folder cannot be read (a torn line included). No folder yet reads as nothing. */
 export const readProof = (cwd: string, io: Io = DISK): ProofRead => {
 	const read = readFolder(join(commonDirOf(cwd), "odin", "proof"), io);
-	if ("none" in read)
-		return { rows: [], preflightAt: () => null, preflightsOf: () => [] };
+	if ("none" in read) return NOTHING;
 	const problems = problemsOf(read);
 	if (problems.length > 0) return { broken: problems };
 	const { shards } = read;
@@ -558,6 +623,7 @@ export const readProof = (cwd: string, io: Io = DISK): ProofRead => {
 			return newest === undefined ? null : plain(newest);
 		},
 		preflightsOf: (feature, slice) => of(feature, slice).map(plain),
+		stateOf: (ask) => newestRun(shards, ask),
 	};
 };
 

@@ -169,14 +169,28 @@ export const preflightAt = (dir, commit, verdict = "acceptable", fields = {}) =>
 		...fields,
 	});
 
-export const redAt = (dir, commit, behaviour, fields = {}) =>
+/** The titles of the tests `world` commits. */
+const TITLES = { B1: "B1: adds", B2: "B2: subtracts" };
+
+/** A red line of `behaviour` at `commit`: its test (`test`, `<path>::<title>`) landed in
+    `bucket`. */
+export const redAt = (
+	dir,
+	commit,
+	behaviour,
+	{
+		test = `tests/a.test.mjs::${TITLES[behaviour]}`,
+		bucket = "failed",
+		...fields
+	} = {},
+) =>
 	proofLine(dir, {
 		commit,
 		tests: [
 			{
-				id: `tests/a.test.mjs::${behaviour}: x`,
+				id: test,
 				behaviour,
-				bucket: "failed",
+				bucket,
 				two_sided: null,
 				two_sided_why: null,
 			},

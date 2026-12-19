@@ -34,12 +34,23 @@ const FILE = {
 	provenance: nullable(schema.oneOfValues(["recorded", "none", "legacy"])),
 };
 
-// The full commit accepted, and why it is void, broken or settled.
-const ACCEPTANCE = schema.object({
-	state: schema.oneOfValues(ACCEPTANCE_STATES),
-	commit: nullable(str()),
-	reason: nullable(str()),
+/** The proofs the developer accepted a slice without, and why they could not be made. */
+export const UNPROVEN = schema.object({
+	proofs: schema.array(str()),
+	reason: str(),
 });
+
+// The full commit accepted, and why it is void, broken or settled; `unproven` only when
+// the developer accepted it without a proof.
+const ACCEPTANCE = schema.object(
+	{
+		state: schema.oneOfValues(ACCEPTANCE_STATES),
+		commit: nullable(str()),
+		reason: nullable(str()),
+		unproven: UNPROVEN,
+	},
+	["state", "commit", "reason"],
+);
 
 // `build_branch` only when the slice records one, `acceptance` only when there is a state
 // to show.

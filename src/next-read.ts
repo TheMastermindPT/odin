@@ -25,16 +25,19 @@ import {
 	renamedRangeFiles,
 } from "../skills/_shared/lane.mjs";
 import { laterSlices } from "../skills/_shared/later-slices.mjs";
-import { shellLine } from "../skills/_shared/shell-word.mjs";
+import { shellLine, shellWords } from "../skills/_shared/shell-word.mjs";
 import { runPreflight } from "../skills/_shared/slice-preflight.mjs";
 import {
+	type ContractBehavior,
 	contractSections,
 	parseTestContract,
 } from "../skills/_shared/test-contract.mjs";
+import { isTitledBy } from "../skills/_shared/test-titles.mjs";
 import type {
 	Built,
 	ChainLook,
 	Owed,
+	ProofCall,
 	Review,
 	SliceLook,
 } from "./next-state.ts";
@@ -100,6 +103,35 @@ const homePath = ({ home, dir }: Folder): string => {
 		: plain;
 };
 
+/** A `data.reprove` (or `reprove_pin`) line of preflight, read back from its words. */
+const callWords = (kind: ProofCall["kind"], line: string) => {
+	const words = shellWords(line);
+	const end = words.indexOf("--");
+	const own = end === -1 ? words : words.slice(0, end);
+	const wordAfter = (flag: string): string | null => {
+		const at = own.indexOf(flag);
+		return at === -1 ? null : (own[at + 1] ?? null);
+	};
+	const [test, base] = [wordAfter("--test"), wordAfter("--base")];
+	return { kind, line, hasRunner: end !== -1, test, base };
+};
+
+/** True when `call` is one preflight makes for the behaviour: its test is titled by the
+    behaviour's id or named in its Test line, or the call runs the whole files it names. */
+const isPlanned = (
+	behaviour: ContractBehavior,
+	{ kind, test }: Pick<ProofCall, "kind" | "test">,
+): boolean => {
+	if (behaviour.pin || behaviour.refactorPin !== (kind === "pin")) return false;
+	if (test === null) return behaviour.tests.some((t) => t.title === undefined);
+	const at = test.indexOf("::");
+	const [path, title] = [test.slice(0, at), test.slice(at + 2)];
+	return (
+		isTitledBy(title, behaviour.id, path) ||
+		behaviour.tests.some((t) => t.title === title)
+	);
+};
+
 type Range = { readonly base: string; readonly head: string };
 
 export type NextReads = ReturnType<typeof readNext>;
@@ -163,17 +195,40 @@ export const readNext = (cwd: string) => {
 				kind: b.refactorPin ? "pin" : b.pin ? "none" : "red",
 			}));
 		},
-		reproveLine: (built, behaviour) => {
+		calls: (built) => {
 			const plan = planOf(built);
-			const named = new RegExp(`::${behaviour}(?![\\w])`);
-			const line = [...plan.reprove, ...plan.reprovePin].find(
-				(l) => named.test(l) && l.includes(" -- "),
+			const { behaviors } = parseTestContract(
+				readFileSync(built.abs, "utf-8"),
+				built.contract,
 			);
-			if (line === undefined) return null;
-			// The place, so the proof line names this contract even when the commit is
-			// shared by stacked slices or the file holds several contracts.
-			const place = ["--slice-file", built.file, "--slice", built.contract];
-			return `${shellLine(place)} ${line}`;
+			const words = [
+				...plan.reprove.map((line) => callWords("red", line)),
+				...plan.reprovePin.map((line) => callWords("pin", line)),
+			];
+			return words.map(({ base, ...call }) => {
+				// A test re-proved on two bases is told apart by the base; one base is not
+				// compared, so a run on another base still counts.
+				const twins = words.filter(
+					(w) => w.test === call.test && w.kind === call.kind,
+				);
+				return {
+					...call,
+					// The place, so the proof line names this contract even when the commit is
+					// shared by stacked slices or the file holds several contracts.
+					line: `${shellLine(["--slice-file", built.file, "--slice", built.contract])} ${call.line}`,
+					behaviours: behaviors
+						.filter((b) => isPlanned(b, call))
+						.map((b) => b.id),
+					state: proof.stateOf({
+						feature: built.feature,
+						slice: built.contract,
+						commit: built.candidate,
+						kind: call.kind,
+						test: call.test,
+						base: call.test !== null && twins.length > 1 ? base : null,
+					}),
+				};
+			});
 		},
 	};
 

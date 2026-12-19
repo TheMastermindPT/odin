@@ -8,6 +8,7 @@
 
 import { existsSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
+import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { recordApproval } from "../skills/_shared/approval.mjs";
 import { runPreflight } from "../skills/_shared/slice-preflight.mjs";
 import { runCli } from "../src/cli.ts";
@@ -17,6 +18,7 @@ import {
 	reproveNext,
 	statusNext,
 } from "../src/next-step.ts";
+import { redAt } from "./helpers/next-fixtures.mjs";
 import { featureFile, git, initRepo, put, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
@@ -225,8 +227,7 @@ describe("context lookup", () => {
 			const unaccepted = odin(repo.dir, "preflight", "--slice-file", s2);
 			expect(unaccepted.exitCode).toBe(2);
 			expect(unaccepted.envelope().summary).toContain("--base");
-			const accepted = odin(repo.dir, "accept", s1, "--commit", first);
-			expect(accepted.exitCode).toBe(0);
+			expect(recordAcceptance(s1, first, repo.dir).decision).toBe("recorded");
 			const candidate = repo.commit("b");
 			const env = odin(repo.dir, "preflight").envelope();
 			expect(env.data).toMatchObject({ base: first, candidate });
@@ -238,16 +239,20 @@ describe("context lookup", () => {
 	);
 
 	it(
-		"accept with no arguments records the branch head only when the last passing preflight judged that commit",
+		"accept with no arguments records the branch head only when its proofs are on record at that commit",
 		() => {
 			const repo = featureRepo(["s1"], { clean: true });
 			repo.approve();
 			const candidate = repo.commit("a");
 			const none = odin(repo.dir, "accept");
-			expect(none.exitCode).toBe(2);
-			expect(none.envelope().summary).toContain("--commit <sha>");
+			expect(none.exitCode).toBe(1);
+			expect(none.envelope().data.owed[0].run).toContain("odin preflight");
 			const gate = odin(repo.dir, "preflight").envelope();
 			expect(["acceptable", "uncertain"]).toContain(gate.verdict);
+			redAt(repo.dir, candidate, "unmapped", {
+				slice: "s1",
+				test: "tests/hook.test.mjs::asks before any git push",
+			});
 			const out = odin(repo.dir, "accept");
 			const env = out.envelope();
 			expect(env.summary).toMatch(/^acceptance recorded/);
@@ -263,21 +268,20 @@ describe("context lookup", () => {
 	);
 
 	it(
-		"a branch that moved after the gate passed stops a bare accept, naming both commits",
+		"a branch that moved after the gate passed stops a bare accept, naming the commit nobody judged",
 		() => {
 			const repo = featureRepo(["s1"], { clean: true });
 			repo.approve();
-			const judged = repo.commit("a");
+			repo.commit("a");
 			expect(odin(repo.dir, "preflight").exitCode).not.toBe(2);
 			const moved = repo.commit("b");
 			const out = odin(repo.dir, "accept");
-			expect(out.exitCode).toBe(2);
+			expect(out.exitCode).toBe(1);
 			const env = out.envelope();
-			expect(env.summary).toContain("pass --commit <sha>");
-			const text = env.diagnostics.join("\n");
-			expect(text).toContain(moved);
-			expect(text).toContain(judged);
-			expect(env.next).toMatch(/^none \(/);
+			expect(env.data.decision).toBe("refused");
+			expect(env.next).toMatch(
+				new RegExp(`^odin preflight .*--candidate ${moved}$`),
+			);
 		},
 		TIMEOUT,
 	);

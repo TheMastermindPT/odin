@@ -6,7 +6,8 @@
 //                with it; else -> `odin packet --mode candidate`;
 //   reprove-red  a rerun call -> `odin reprove-red` with it; acceptable -> `odin packet
 //                --mode candidate`; anything else -> none (what was not proven);
-//   accept       recorded -> what `odin status` names next; refused -> none (why);
+//   accept       recorded -> what `odin status` names next; ready -> none (the developer
+//                is asked); refused -> the first missing proof's command, or none (why);
 //   status       its next action (status-next.ts) as a command or none (who decides);
 //   doctor       every check ok -> `odin status`; else none (the checks to settle).
 // A command line carries only the arguments the caller gave, never the ones worked out
@@ -102,7 +103,23 @@ const BY_ACTION: {
 export const statusNext = (next: Next): string =>
 	BY_ACTION[next.action](next.target ?? "", next.reason);
 
-/** After `odin accept`: what status names next once recorded; undefined for broken. */
+/** The step of a refused acceptance: the developer's answer to the question it carries,
+    the first missing proof's own command, or the refusal itself. */
+const refusedNext = (data: Data, summary: string): string => {
+	const question = data.question as { readonly question: string } | null;
+	if (question !== null)
+		return `none (the developer answers: ${question.question})`;
+	const [first] = data.owed as readonly { readonly run: string }[];
+	if (first === undefined)
+		return `none (the developer settles the refusal: ${summary})`;
+	// A run with a `<part to fill in>` or a fix before it is no command yet.
+	return /^odin [^<>]*$/.test(first.run)
+		? first.run
+		: `none (agent work: ${first.run})`;
+};
+
+/** After `odin accept`: what status names next once recorded, the developer's question
+    once ready; undefined for broken. */
 export const acceptNext = (
 	result: CommandResult,
 	statusAfter: () => Next,
@@ -110,7 +127,9 @@ export const acceptNext = (
 	const data = dataOf(result);
 	if (data === null) return undefined;
 	if (data.decision === "recorded") return statusNext(statusAfter());
-	return `none (the developer settles the refusal: ${result.summary})`;
+	if (data.decision === "ready")
+		return "none (the developer decides whether to accept it)";
+	return refusedNext(data, result.summary);
 };
 
 type CheckLike = { readonly id: string; readonly status: string };
