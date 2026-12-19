@@ -58,7 +58,7 @@ Each step is its own command. It saves its result in your project and names the 
 1. **`/odin:discover`** asks what you want, one question at a time, and repeats it back.
 2. **`/odin:research`** reads how your code works today and comes back with exact files and lines.
 3. **`/odin:design`** cuts the change into small pieces and says what must be true when each one is done.
-4. **`/odin:implement`** builds one piece, proves it, and waits. You accept it or send it back.
+4. **`/odin:implement`** builds one piece, proves it, and waits. You accept it or send it back, and Odin records which commit you accepted.
 5. **`/odin:deep-review`** has separate reviewers look for bugs, security problems and risky dependencies.
 6. **`/odin:validate`**, then **`/odin:pr`**, check the result against what you agreed and open the pull request once you approve its text. Odin never merges.
 
@@ -80,7 +80,7 @@ Odin has no server, no analytics and no telemetry. One optional command can send
 
 What it runs and writes on your machine:
 
-- **Hooks**, small programs that run before and after your agent acts. They block edits by Odin's reviewers, block reading secret files unless you allow one, and ask before your agent pushes or writes to GitHub. They are a guard against mistakes, not a security wall.
+- **Hooks**, small programs that run before and after your agent acts. They don't depend on the agent remembering a rule. They block edits by Odin's reviewers, block reading secret files unless you allow one, and ask before your agent pushes or writes to GitHub. They are a guard against mistakes, not a security wall.
 - **Files in your repository:** plans, decisions and reports in `.odin/`, a map in `docs/maps/` if you make one, and `AGENTS.md` and `CLAUDE.md` guides if you run `/odin:annotate`. Odin does not commit them unless you ask.
 - **Small records in your git folder**, under `odin/`. They are never committed.
 - **To remove it:** `/plugin uninstall odin@odin`. Its files stay until you delete them.
@@ -116,6 +116,8 @@ Use one, or all of them.
 **Remember and carry on**
 
 - `/odin:wayfinder` maps a big effort and what is left of it
+- `odin board` puts your map and every worktree on one page. Ask Claude to run it
+- `odin status --all` shows what each worktree is working on and who moves next. Ask Claude to run it
 - `/odin:create-handoff` and `/odin:resume-handoff` carry the work over to a new chat
 - `/odin:annotate` writes short guides that help agents in each folder
 - `/odin:graduate` turns a mistake that keeps coming back into an automatic check, or a lesson that expires

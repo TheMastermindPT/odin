@@ -111,6 +111,7 @@ Because Odin installs lifecycle hooks in Claude Code, here is everything it runs
 - **Local by default:** Odin has no backend, no analytics, and no remote telemetry endpoints. Outbound actions are strictly opt-in and human-confirmed (`odin cross run`, `odin map publish --apply`, `odin evidence --post`, and `/odin:pr`).
 - **Local state written:**
   - `.odin/` in your repository (artifacts, config, decisions, evidence, guidance, ratchet rules, and Defect Memory lessons). Odin does not commit it; `/odin:init` lets you choose solo-only `.git/info/exclude` or shared team `.gitignore`.
+  - Outside `.odin/`, only when you run the command: `docs/maps/<effort>.md` (the map of `/odin:wayfinder`), and `AGENTS.md` with a one-line `CLAUDE.md` beside it at the root and in each folder you confirm (the guides of `/odin:annotate`).
   - `<git-common-dir>/odin/` (local cycle timing shards under `cycles/`, what `odin run` started and the questions it asked under `run/`, with the prompt and the output of a session only until its turn ended, prompt byte counts without prompt text, opt-in shadow guidance seen-marks under `guidance-seen/` pruned after 7 days, pending `/odin:issue` drafts, and the opt-in Python facts shadow log `facts-shadow.jsonl`; never committed).
 - **Hooks (`hooks/hooks.json`):**
   - `SessionStart`: timestamp and git context, a Node 24+ check, a warning if another plugin with the same hooks is enabled, session state and pending handoff restore, opt-in shadow guidance seen-mark reset after compaction, and pending `/odin:issue` drafts.
