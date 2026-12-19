@@ -63,8 +63,14 @@ const sliceWords = (s: SliceView): string =>
 	ACCEPTANCE[s.acceptance?.state ?? ""] ??
 	(isSliceFinished(s) ? "Finished" : planWords(s.approval));
 
+/** A step's title and id; only once when they are the same or it has no title. */
+const sliceName = ({ id, title }: SliceView): Html =>
+	title === null || title.toLowerCase() === id.toLowerCase()
+		? named(title ?? id)
+		: h`${named(title)} ${idOf(id)}`;
+
 const sliceRow = (s: SliceView): Html =>
-	h`<li>${dot(isSliceFinished(s))}<div>${named(s.title ?? s.id)} ${idOf(s.id)}<p>${sliceWords(s)}</p></div></li>
+	h`<li>${dot(isSliceFinished(s))}<div>${sliceName(s)}<p>${sliceWords(s)}</p></div></li>
 `;
 
 const featureCard = (
@@ -87,7 +93,7 @@ const featureCard = (
 	const wrong = warningsFor(facts.warnings, key);
 	return h`<li class="paper">${moon(total === 0 ? 0 : finished / total)}<div><h3>${named(name)}</h3>
 ${asks}<p>${steps} ${plan}.</p>
-${wrong.map((w) => h`<p class="wrong">${w}</p>`)}${total === 0 ? NOTHING : h`<ul class="steps">\n${f.slices.map(sliceRow)}</ul>`}</div></li>
+${wrong.map((w) => h`<p class="note">${w}</p>`)}${total === 0 ? NOTHING : h`<ul class="steps">\n${f.slices.map(sliceRow)}</ul>`}</div></li>
 `;
 };
 
@@ -121,8 +127,8 @@ type ListMap = ListBoard["maps"][number];
 
 const MAP_STATE: { readonly [S in ListMap["state"]]: Html } = {
 	acceptable: NOTHING,
-	uncertain: h`<p class="wrong">A step is marked finished before one it depends on.</p>\n`,
-	broken: h`<p class="wrong">This map is broken and cannot be shown.</p>\n`,
+	uncertain: h`<p class="note">A step is marked finished before one it depends on.</p>\n`,
+	broken: h`<p class="note">This map is broken and cannot be shown.</p>\n`,
 };
 
 const howTo = ({ state, effort }: ListMap): Html =>

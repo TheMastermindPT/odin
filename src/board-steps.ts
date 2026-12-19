@@ -1,6 +1,6 @@
 // board-steps.ts — the map's steps on `odin board`'s page, in the order board-plan.ts
 // gives them: Now (a card each: its status in words, what it waits for, how many steps
-// hang on it, every problem that touches it), Next (with "After <title>"), Later and
+// hang on it when it waits for none, every problem that touches it), Next (with "After <title>"), Later and
 // Finished (every name in sight). A step's state is the map's word and nothing more:
 // no card says that someone is working.
 
@@ -86,10 +86,12 @@ const stateOf = (
 /** From how many on the steps that hang on one are worth a line. */
 const MANY = 3;
 
+/** How many steps hang on `item`; a step that waits itself only says for what. */
 const heldLine = (item: MapItem, items: readonly MapItem[]): Html => {
+	const isHeld = item.status === "blocked" || openDeps(item, items).length > 0;
 	const held = heldBy(item.id, items);
 	const left = items.filter((i) => i.status !== "done").length;
-	return held < MANY
+	return isHeld || held < MANY
 		? NOTHING
 		: h`<p><span>${held}</span> of the <span>${left}</span> steps left wait for this one.</p>`;
 };
@@ -102,7 +104,7 @@ const cardOf = (item: MapItem, board: MapBoard, facts: Facts): Html => {
 	const wrong = warningsFor(facts.warnings, key);
 	return h`<li class="paper">${moon(LIT[item.status])}<div>${idOf(item.id)}<h3>${named(item.title)}</h3>
 ${asks}<p>${stateOf(item, board.items, mine !== undefined)}</p>
-${heldLine(item, board.items)}${wrong.map((w) => h`<p class="wrong">${w}</p>`)}</div></li>
+${heldLine(item, board.items)}${wrong.map((w) => h`<p class="note">${w}</p>`)}</div></li>
 `;
 };
 
@@ -135,7 +137,7 @@ const nextRow = (item: MapItem, items: readonly MapItem[]): Html => {
 
 const rowOf = (item: MapItem, facts: Facts): Html => {
 	const wrong = warningsFor(facts.warnings, pieceOfItem(item).key);
-	return h`<li>${dot(item.status === "done")}<div>${named(item.title)} ${idOf(item.id)}${wrong.map((w) => h`<p class="wrong">${w}</p>`)}</div></li>
+	return h`<li>${dot(item.status === "done")}<div>${named(item.title)} ${idOf(item.id)}${wrong.map((w) => h`<p class="note">${w}</p>`)}</div></li>
 `;
 };
 

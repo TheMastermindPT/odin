@@ -167,7 +167,7 @@ summary .count {
 	color: var(--odin-soft);
 }
 summary strong {
-	color: var(--odin-seal);
+	color: var(--odin-ink);
 }
 :focus-visible {
 	outline: 3px solid #1f5f99;
@@ -290,8 +290,17 @@ p.paper {
 	color: var(--odin-seal);
 	font-weight: 500;
 }
-.wrong {
-	color: var(--odin-seal);
+.note {
+	color: var(--odin-soft);
+}
+.note::before {
+	border: 1.5px solid currentcolor;
+	content: "";
+	display: inline-block;
+	height: 7px;
+	margin-right: 8px;
+	transform: rotate(45deg) translate(-1px, -1px);
+	width: 7px;
 }
 .next {
 	display: grid;

@@ -446,7 +446,7 @@ const LABELS = new Set([
 	"state",
 	"features, and no map of the whole project yet. Ask for /odin:wayfinder to draw one.",
 	"features",
-	"It plans to change some of the same files as",
+	"Shares files with",
 	"copies,",
 	"warning",
 	"Warnings",

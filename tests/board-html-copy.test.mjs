@@ -221,7 +221,7 @@ describe("odin board page: Now, Next, Later, Finished", () => {
 		expect(entriesOf(html, "Now")).toEqual([
 			"K-03 Heat control loop Started. 7 of the 10 steps left wait for this one.",
 			"K-04 Alarm rules and quiet hours Started.",
-			"K-05 Touch screen Blocked. It waits for Heat control loop. 6 of the 10 steps left wait for this one.",
+			"K-05 Touch screen Blocked. It waits for Heat control loop.",
 		]);
 		expect(entriesOf(html, "Next").slice(0, 2)).toEqual([
 			"Firing curves K-06 After Heat control loop and Touch screen",
@@ -388,17 +388,24 @@ describe("odin board page: no problem hides", () => {
 	it("the cards in Now say in plain words what is wrong with their work", () => {
 		const [first, second] = entriesOf(html, "Now");
 		expect(first).toContain(
-			"It plans to change some of the same files as Alarm rules and quiet hours.",
-		);
-		expect(first).toContain(
-			"Some files with open edits here also changed in the main version.",
+			"Shares files with K-04. Some files with open edits here also changed in the main version.",
 		);
 		expect(first).toContain(
 			"Its plan is not the same in every copy of the project.",
 		);
-		expect(second).toContain(
-			"It plans to change some of the same files as Heat control loop.",
-		);
+		expect(second).toContain("Shares files with K-03.");
+	});
+
+	it("red is kept for what waits for the developer: a warning has the soft ink", () => {
+		const css = html.slice(0, html.indexOf("<body>"));
+		const red = [...css.matchAll(/([^{}]+)\{[^{}]*var\(--odin-seal\)/g)];
+		expect(red.map(([, rule]) => rule.trim()).sort()).toEqual([
+			".ask",
+			".you",
+			".you h2",
+		]);
+		expect(sectionOf(html, "Now")).toContain('<p class="note">');
+		expect(css).toMatch(/\.note \{[^}]*color: var\(--odin-soft\)/);
 	});
 
 	it("the fold is closed, counts every warning in its title, and holds the detail", () => {
@@ -499,19 +506,24 @@ describe("odin board page: without one map", () => {
 					slice("s1", { acceptance: accepted }),
 					slice("s2", { acceptance: awaiting }),
 					slice("s3", { approval: "broken: bad sidecar" }),
+					slice("s4", { title: null }),
+					slice("s5", { title: "S5" }),
 				]),
 				feature("shelf-planner", []),
 				feature("cone-offsets", [slice("s1", { status: "done" })]),
 			]),
 		);
-		expect(aboveFold(html)).toContain("2 of 4 steps finished 3 features,");
+		expect(aboveFold(html)).toContain("2 of 6 steps finished 3 features,");
 		expect(entriesOf(html, "Waiting for you")).toEqual([
 			"Glaze library: a step of it is built and waits for you to accept it. Try what was built, then tell Odin if you accept it.",
 		]);
 		const open = textOf(sectionOf(html, "Features"));
 		expect(open).toContain(
-			"Glaze library Waiting for you to accept it 1 of 3 steps finished. Plan approved. Odin could not tell if its plan is approved.",
+			"Glaze library Waiting for you to accept it 1 of 5 steps finished. Plan approved. Odin could not tell if its plan is approved.",
 		);
+		expect(open).toContain("Step s1 s1 Finished");
+		// A step without a title, or titled as its id, shows the id once.
+		expect(open).toMatch(/ approved s4 Plan approved S5 Plan approved/);
 		expect(open).toContain("Shelf planner No steps written yet.");
 		expect(textOf(sectionOf(html, "Finished"))).toContain("Cone offsets");
 		expect(fold(html)).toContain("1 warning");

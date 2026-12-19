@@ -5,7 +5,12 @@
 // broken map, and a step marked finished before one it depends on. Each names the pieces
 // of work it touches, with plain words for their cards, so none hides in the fold.
 
-import { pieceOfFeature, pieceOfItem, pieceOfRow } from "./board-copy.ts";
+import {
+	type Piece,
+	pieceOfFeature,
+	pieceOfItem,
+	pieceOfRow,
+} from "./board-copy.ts";
 import {
 	type Html,
 	h,
@@ -37,6 +42,12 @@ export type Warning = {
 	)[];
 };
 
+/** Other work in a few letters: its id on the map, else its name. */
+const shortName = (work: { name: string; piece: Piece | null }): Html => {
+	const { name, piece } = work;
+	return piece?.item ? idOf(piece.item.id) : named(piece?.name ?? name);
+};
+
 const overlapWarnings = (view: BoardView): Warning[] => {
 	const { fleet, worktrees: rows } = view.board;
 	return fleet.overlaps.map((o): Warning => {
@@ -52,7 +63,7 @@ const overlapWarnings = (view: BoardView): Warning[] => {
 				: [
 						{
 							key: piece.key,
-							shares: named(other.piece?.name ?? other.name),
+							shares: shortName(other),
 						},
 					];
 		});
@@ -229,9 +240,7 @@ export const warningsFor = (
 	const mine = warnings.flatMap((w) => w.cards.filter((c) => c.key === key));
 	const shares = mine.flatMap((c) => ("shares" in c ? [c.shares] : []));
 	const says = [
-		...(shares.length === 0
-			? []
-			: [h`It plans to change some of the same files as ${listed(shares)}.`]),
+		...(shares.length === 0 ? [] : [h`Shares files with ${listed(shares)}.`]),
 		...mine.flatMap((c) => ("says" in c ? [c.says] : [])),
 	];
 	return [...new Map(says.map((s) => [s.html, s])).values()];

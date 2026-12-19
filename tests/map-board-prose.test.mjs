@@ -19,7 +19,7 @@ const DECIDE_END =
 	"`odin packet --mode scout` never reads `.odin/decisions/log/` so mechanism scouts stay unanchored.";
 
 const BOARD_HTML =
-	"By default `odin board` writes a self-contained, zero-JS, CSP-locked HTML board (`default-src 'none'; style-src 'unsafe-inline'`, `<details>` expandables, `--odin-*` theme variables with `color-scheme: light dark`) to `.odin/board.html` on explicit runs only; `--stdout` skips writing the file and returns the HTML in `data.html` (for inline T3 `html_render`), `--text` skips writing the file and returns plain text only, and `--open` opens `.odin/board.html` in the default browser (`--open`, `--stdout`, and `--text` are mutually exclusive, exit 2).";
+	"By default `odin board` writes a self-contained, zero-JS, CSP-locked HTML board (`default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:`, one `<details>` fold, `color-scheme: light`) to `.odin/board.html` on explicit runs only; `--stdout` skips writing the file and returns the HTML in `data.html` (for inline T3 `html_render`), `--text` skips writing the file and returns plain text only, and `--open` opens `.odin/board.html` in the default browser (`--open`, `--stdout`, and `--text` are mutually exclusive, exit 2).";
 
 describe("W3c Slice 4a prose, verbatim at its anchor", () => {
 	it("odin-commands.md ends Diagnostics with odin decide, and maps-and-guidance.md starts Wayfinder with map/board", () => {
@@ -57,8 +57,8 @@ describe("W3c Slice 4b prose, verbatim at its anchor", () => {
 
 	it("the key rules are stated: zero JS, the CSP, the file, the three exclusive flags", () => {
 		for (const rule of [
-			"zero-JS, CSP-locked HTML board (`default-src 'none'; style-src 'unsafe-inline'`",
-			"`color-scheme: light dark`",
+			"zero-JS, CSP-locked HTML board (`default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:`",
+			"`color-scheme: light`",
 			"to `.odin/board.html` on explicit runs only",
 			"`--stdout` skips writing the file and returns the HTML in `data.html`",
 			"`--text` skips writing the file and returns plain text only",
