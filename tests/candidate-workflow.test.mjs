@@ -188,7 +188,7 @@ describe("lane rules", () => {
 		// The full rule lives in artifact-review-dispatch.md; the workflow only points to it.
 		const text = joined(readFileSync(workflow, "utf8"));
 		expect(text).toMatch(
-			/When a completed review returns 0 blockers \(0 pair `blocker` rows and 0 `slice-verifier` `VIOLATION` entries\), that stage's reviews end:[^.]*its fixes start no new review; `artifact-review-dispatch\.md` \(\*\*Zero-blocker round\*\*\)/,
+			/When a completed review returns 0 blockers \(0 pair `blocker` rows and 0 `slice-verifier` `VIOLATION` entries\), that stage's reviews end:[^.]*its fixes start no new round; `artifact-review-dispatch\.md` \(\*\*Zero-blocker round\*\*\)/,
 		);
 		expect(text).toContain(
 			"never start a third round unasked. Before asking, run",
@@ -207,14 +207,10 @@ describe("lane rules", () => {
 		for (const duty of [
 			/Only a blocker starts a new review round\./,
 			/a completed review, intent or candidate, returns 0 blockers/,
-			/Fix only the points chosen for a fix and dispatch no reviewer\./,
+			/Fix only the points chosen for a fix and dispatch no reviewer beyond \*\*the delta pass\*\*\. A fix that changes an approved contract is never one of these: it goes through `\/odin:revise`\./,
 			/In intent mode, fold the points .*? Re-record the body hash, save the change as a diff[^.]*they approve that exact text,/,
 			/re-run the deterministic checks and preflight on the new candidate/,
-			/as the unreviewed delta, recorded as residual risk/,
-			/one targeted pass, when the developer asks for it or a production line in the delta touches authentication or permissions, money, deleting or migrating stored data, concurrency/,
-			/counts toward the 2-round cap[^.]*\(never start a third round unasked\)/,
-			/For test-only edits, that pass re-runs `artifact-coverage-reviewer`; for production-code edits, `artifact-code-reviewer`/,
-			/never start another round\. A fix that changes an approved contract is never one of these: it goes through `\/odin:revise`\./,
+			/unreviewed delta, recorded as residual risk/,
 		])
 			expect.soft(rule).toMatch(duty);
 		// The zero-blocker rule sits after the clearance paragraph.

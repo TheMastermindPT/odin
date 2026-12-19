@@ -76,7 +76,7 @@ Keep these three decisions separate and record their exact scope:
 - **Integration authorization:** explicit permission to integrate a specified
   accepted candidate into a named target. Candidate acceptance alone grants none.
 
-Planning-only requests stay document-only: running `design` or `plan` is not itself
+Planning-only requests stay document-only: running `design` or `plan` is no
 permission to write application code. Ask when build authority is missing.
 
 For candidate work, use the workspace the slice's lane requires (**Lanes**).
@@ -98,7 +98,7 @@ Do not run destructive migrations, deploy, or access real services merely becaus
 the code is isolated.
 Commit, push, merge, cherry-pick, and cleanup only when explicitly authorized.
 
-Ask via `ask_user_question` before creating a branch or worktree (unless the
+Ask via `ask_user_question` before creating a branch or worktree (unless a
 recorded build authorization names it) or making a GitHub write, showing what will be created or sent. The approval hook then
 shows a second confirmation for the command itself; that one is enforced, so
 never try to avoid it (any bypass would make the hook trust the agent).
@@ -188,13 +188,13 @@ as below). On
 alternative drafted from the blockers' mechanisms. A `convergence: broken:`
 answer is reported with its diagnostic and never treated as `keep`. With a
 single reviewed candidate (the intent round used the other), record
-`convergence: not run (one candidate round)`: neither keep nor broken, and the
-reopen choice is still offered.
+`convergence: not run (one candidate round)`: neither keep nor broken, and
+still offer reopening.
 The cap never turns unresolved findings or an incomplete inspection into
 acceptance. At that stop the developer may accept fixes made after the last round
 without a further review; record the unreviewed delta as residual risk.
 
-When a completed review returns 0 blockers (0 pair `blocker` rows and 0 `slice-verifier` `VIOLATION` entries), that stage's reviews end: the agent settles the small points, and its fixes start no new review; `artifact-review-dispatch.md` (**Zero-blocker round**) says when to ask first.
+When a completed review returns 0 blockers (0 pair `blocker` rows and 0 `slice-verifier` `VIOLATION` entries), that stage's reviews end: the agent settles the small points; its fixes start no new round; `artifact-review-dispatch.md` (**Zero-blocker round**) says when to ask and when one pass reads them.
 
 The chain is implement → deep-review → validate: deep-review runs before validate,
 at the depth the table names, so validate certifies the final code once.
@@ -275,7 +275,7 @@ branch name. Preserve the chain so final validation can inspect the whole change
    source, tests, and evidence. Keep reviewers read-only. Triage findings per the shared dispatch.
    Refactor only in this separate gate; rerun checks and obtain fresh candidate
    reviews after any source, test, contract, or relevant configuration change;
-   no reviews for a **Zero-blocker round** fix or a contract change the
+   no new round for a **Zero-blocker round** fix or a contract change the
    append-only check keeps (**Candidate Identity**).
    Refactor in small behavior-preserving steps and rerun the relevant tests
    after each; revert a step that breaks them.

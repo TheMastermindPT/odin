@@ -53,7 +53,7 @@ describe("small points after a review with 0 blockers", () => {
 	it("the agent asks first about a contract, a behavior or a sensitive area", () => {
 		expectAll(round(), [
 			"**Ask the developer first**, whether you would fix the point or leave it, when its fix would change an approved contract, an approved behavior or a decision the developer made",
-			"or a production line in an area **the exception** below names",
+			"or a production line in a sensitive area (**the delta pass** lists them)",
 		]);
 	});
 
@@ -69,11 +69,46 @@ describe("small points after a review with 0 blockers", () => {
 		expectAll(round(), [
 			"fold the points into the one question that approves the contract",
 			"naming every behavior example or Test line it changes",
-			"At acceptance (in fast, the combined one) show every point, who decided it and what was done, with the size and path of that diff as the unreviewed delta",
+			"At acceptance (in fast, the combined one) show every point, who decided it and what was done, the outcome of the delta pass, and the size and path of the unreviewed delta",
+			"The unreviewed delta is only what no reviewer read: `none` when the pass read the diff, else the whole diff.",
 		]);
 		expect(read("skills/implement/SKILL.md")).toContain(
-			"every small point settled under **Zero-blocker round**, who decided it and what was done, the unreviewed delta,",
+			"every small point settled under **Zero-blocker round**, who decided it and what was done, the outcome of the delta pass, the unreviewed delta,",
 		);
+	});
+
+	const pass = () =>
+		between(DISPATCH, "**The delta pass**", "At acceptance (in");
+
+	it("fixes in production lines get one unasked pass, test-only fixes get none", () => {
+		expectAll(pass(), [
+			"When that diff changes a production line, dispatch one `artifact-code-reviewer` pass on the new candidate, about that diff only, before the acceptance question. Ask nobody for it.",
+			"A production line is any changed line outside tests, documents and `.odin/`; when unsure, it is one.",
+			"Test-only and document-only edits get no pass, unless the developer asks for one.",
+			"once per slice candidate stage. It is no fix round: it does not count toward the 2-round cap and needs no developer when that cap is spent.",
+		]);
+		expect(read("skills/implement/SKILL.md")).toContain(
+			"its delta pass done where due and the unreviewed delta recorded",
+		);
+		expect(read("skills/validate/SKILL.md")).toContain(
+			"when the fixes changed a production line, its delta pass on the current revision with 0 blockers",
+		);
+	});
+
+	it("the pass cannot loop: its small points are not fixed, and a blocker stops", () => {
+		expectAll(pass(), [
+			"Record its small points as `residual` or `deferred` (`agent:`) and show them at acceptance. Fix none of them",
+			"**A blocker:** stop. It goes to the developer with the cap choices; never start another round yourself.",
+			"It never counts as done, and section 3 applies: it blocks acceptance.",
+		]);
+	});
+
+	it("sensitive areas keep their extra reviewers, in the same one rule", () => {
+		expectAll(pass(), [
+			"a sensitive area: authentication or permissions, money, deleting or migrating stored data, concurrency, or a risk the feature's `lane_reasons` name",
+			"Then add `artifact-coverage-reviewer` if coverage rows were also fixed, and `slice-verifier` when the write-set or contract-bound files changed.",
+		]);
+		expect(round()).not.toContain("**The exception**");
 	});
 
 	it("a deep-review's findings stay the developer's to pick", () => {
@@ -87,11 +122,11 @@ describe("small points after a review with 0 blockers", () => {
 			"never auto-apply or invent an apply/defer/dismiss decision. The one exception is **Zero-blocker round**, below.",
 		);
 		expect(read(WORKFLOW)).toContain(
-			"the agent settles the small points, and its fixes start no new review; `artifact-review-dispatch.md` (**Zero-blocker round**) says when to ask first",
+			"the agent settles the small points; its fixes start no new round; `artifact-review-dispatch.md` (**Zero-blocker round**) says when to ask and when one pass reads them.",
 		);
 		expect(read(WORKFLOW)).not.toMatch(/developer-confirmed/);
 		expect(read(WORKFLOW)).toContain(
-			"no reviews for a **Zero-blocker round** fix or a contract change the append-only check keeps",
+			"no new round for a **Zero-blocker round** fix or a contract change the append-only check keeps",
 		);
 	});
 
@@ -139,7 +174,7 @@ describe("approving a slice contract also authorizes its build", () => {
 			"Write the line only from the developer's answer to a question that named the build.",
 		]);
 		expect(read(WORKFLOW)).toContain(
-			"before creating a branch or worktree (unless the recorded build authorization names it) or making a GitHub write",
+			"before creating a branch or worktree (unless a recorded build authorization names it) or making a GitHub write",
 		);
 	});
 
