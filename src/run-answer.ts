@@ -41,9 +41,9 @@ type Answer = { readonly answer: string; readonly isOnly: boolean };
     accent as one character or as two. */
 const compared = (text: unknown): string => plain(String(text)).normalize();
 
-/** The label of `options` that a line of `answer` gives after the question's text, or that
-    is all of the answer to the only question; else `other`. A label beside other words is
-    none: "not Old" is no "Old". */
+/** The label of `options` that a line of `answer` gives after the question's text (the
+    other lines may be a note), or that is all of the answer to the only question; else
+    `other`. A label beside other words is none: "not Old" is no "Old". */
 const labelIn = (
 	{ question, options }: Asked,
 	{ answer, isOnly }: Answer,
@@ -53,13 +53,10 @@ const labelIn = (
 		.split("\n")
 		.map(compared)
 		.filter((line) => line !== "" && line !== asked);
-	const isGiven = (label: string): boolean => {
-		const named = `${asked}: ${compared(label)}`;
-		return isOnly
-			? lines.length === 1 &&
-					[compared(label), named].includes(String(lines[0]))
-			: lines.includes(named);
-	};
+	const isAlone = isOnly && lines.length === 1;
+	const isGiven = (label: string): boolean =>
+		lines.includes(`${asked}: ${compared(label)}`) ||
+		(isAlone && lines[0] === compared(label));
 	const labels = (Array.isArray(options) ? options : [])
 		.map((option) => String(Object(option).label ?? ""))
 		.filter((label) => label !== "")

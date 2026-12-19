@@ -1,5 +1,6 @@
 // run.ts: `odin run [--feature <slug>] [[--answer-to=<id>] --answer=<text>]
-// [--max-steps <n>] [--dry-run]`, which moves this worktree's feature from step to step until a person is needed. It asks
+// [--language <name>] [--max-steps <n>] [--dry-run]`, which moves this worktree's
+// feature from step to step until a person is needed. It asks
 // `odin next` what comes, does that one step, and asks again; run-step.ts says what may
 // start at all:
 //   command   the odin command runs here, in this process;
@@ -47,6 +48,7 @@ import {
 	worktreeOf,
 } from "./run-fleet.ts";
 import { Host } from "./run-host.ts";
+import { keepLanguage, languageGiven, languageIn } from "./run-language.ts";
 import { leadOf } from "./run-lead.ts";
 import { LIST_SCHEMA, listQuestions } from "./run-list.ts";
 import { RunLog, type Step } from "./run-log.ts";
@@ -63,7 +65,7 @@ import { type Ended, Undelivered, Unsure, watchTurn } from "./run-watch.ts";
 import { type Repo, readRepo } from "./status-git.ts";
 
 const USAGE =
-	"odin run [--feature <slug>] [[--answer-to=<id>] --answer=<text>] [--max-steps <n>] [--dry-run] | odin run --questions";
+	"odin run [--feature <slug>] [[--answer-to=<id>] --answer=<text>] [--language <name>] [--max-steps <n>] [--dry-run] | odin run --questions";
 const MAX_STEPS = 10;
 
 /** Where a run happens, and the seams the tests use. */
@@ -81,6 +83,8 @@ type Call = {
 	readonly answer: string | null;
 	/** The id of the question it answers; null when the call names none. */
 	readonly to: QuestionId | null;
+	/** The developer's language, kept for the runs after this one; null when not given. */
+	readonly language: string | null;
 	readonly maxSteps: number;
 	readonly isDry: boolean;
 };
@@ -111,6 +115,7 @@ const OPTIONS = {
 	feature: { type: "string" },
 	answer: { type: "string" },
 	"answer-to": { type: "string" },
+	language: { type: "string" },
 	questions: { type: "boolean" },
 	"max-steps": { type: "string" },
 	"dry-run": { type: "boolean" },
@@ -139,6 +144,7 @@ const callOf = (
 		next: feature === undefined ? [] : ["--feature", feature],
 		answer: answerOf(answer, isDry),
 		to: idGiven(values["answer-to"], answer),
+		language: languageGiven(values.language),
 		maxSteps: Number(max),
 		isDry,
 	};
@@ -337,9 +343,11 @@ class Run {
 				`has no tech lead to ask, so you get it all: ${lead.why}`,
 			);
 		// The look at the sessions may take long, and the start has a limit of its own.
+		const language = languageIn(this.#log.root);
+		const name = `odin ${label} ${stage}`;
 		const step = { ...given, since: this.#at.now() };
 		this.#log.add({ event: "starting", ...step, answer });
-		this.#host.start(step, { name: `odin ${label} ${stage}`, prompt, lead });
+		this.#host.start(step, { name, prompt, lead, language });
 		return this.#follow(step, answer);
 	}
 
@@ -465,7 +473,9 @@ class Run {
 	/** The run, under the worktree's lock. */
 	live(): CommandResult {
 		const lock = this.#lock();
+		const { language } = this.#call;
 		try {
+			if (language !== null) keepLanguage(this.#log.root, language);
 			const result = this.#walk();
 			return { ...result, diagnostics: lock.diagnostics };
 		} catch (error) {

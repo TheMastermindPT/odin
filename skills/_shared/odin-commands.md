@@ -217,7 +217,7 @@ already authorized for the next fast slice follows **Lanes** and does not need
 
 ## Running The Steps
 
-`odin run [--feature <slug>] [[--answer-to=<id>] --answer=<text>] [--max-steps <n>] [--dry-run]` does
+`odin run [--feature <slug>] [[--answer-to=<id>] --answer=<text>] [--language <name>] [--max-steps <n>] [--dry-run]` does
 those steps in a linked worktree: each odin command there, each skill in a fresh Claude
 session without a window, until a person acts. After an accepted slice it
 goes on with the design of the next one that the intent names in `later_slices`. What a
@@ -228,9 +228,14 @@ first step.
 
 **When the developer asks you to run it**, this conversation is their window:
 
-1. Start it so that its lines reach you as they come and its end wakes you: the Monitor
-   tool, persistent, on `odin run 2>&1`; without that tool, a background Bash call.
-   Never in the foreground: a step can take an hour. Do not do a step yourself meanwhile.
+1. Start `odin run --language "<name>" > <log> 2>&1` as a background Bash call, with a new
+   log file outside the repository: its end wakes you. Follow that file with the Monitor
+   tool (`tail -n +1 -f <log>`) to get its lines as they come. A Monitor that ends, in some
+   versions after 30 minutes, does not end the run: follow the same file again, from where
+   you were. Never run it in the foreground: a step can take an hour. Do not do a step
+   yourself meanwhile. The language is the one the developer writes in, or that of their
+   latest messages when they use two. The worktree keeps it until you give another, and
+   its sessions ask and report in it; code, documents and commits stay as they are.
 2. Tell the developer in a few words when a step starts, ends, is refused something or
    shows no sign of work. The `·` lines are the session's own words: pass on what matters.
 3. When it stops with an `ODIN-QUESTION` line (`data.stopped` `question`), call
@@ -246,6 +251,16 @@ first step.
    without being asked.
 5. On exit 2, or `nothing changed`, show what it printed and what you would do. To let
    that session go on, use the `--answer-to` command that the stop prints.
+6. When the developer wants to change the contract during a build, let the run reach its
+   next stop. Do `/odin:revise` with them here, in that worktree, and record the approval
+   of every changed file before you go on: an answered session builds at once and does not
+   look at approvals. Then give the open question its answer, each question on its own
+   line with the words they chose, and on a last line that the contract changed and the
+   session must read the changed files again. When the stop is no question but the
+   acceptance of that slice, do not accept it and do not start `odin run` yet, since the
+   gates of the old commit still count: run `/odin:implement <slice file>` first.
+   A new approval of a slice file makes an acceptance of that slice void; one of
+   `intent.md` voids none.
 
 `odin run --questions` lists every open question of all worktrees, oldest first, with its
 id, and starts nothing. Use it when you do not know what is open, such as in a new

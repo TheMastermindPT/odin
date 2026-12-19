@@ -624,6 +624,33 @@ describe("which worktree a question is of", () => {
 	);
 });
 
+describe("a log from before the turn and the worktree were in it", () => {
+	it(
+		"keeps its question open, and the answer reaches the same session",
+		() => {
+			const w = twoWorktrees();
+			const { id } = askedIn(w);
+			const file = logFile(w, w.dir);
+			const [first, end] = readFileSync(file, "utf-8")
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line));
+			const { place: _place, answer: _answer, ...oldFirst } = first;
+			const { turn: _turn, ...oldEnd } = end;
+			writeFileSync(file, "");
+			logLines(w, w.dir, oldFirst, oldEnd);
+			expect(run(w, ["--questions"]).text).toContain(id);
+			run(w, [`--answer-to=${id}`, "--answer=Old"], {
+				during: turn(w, 2, "Done."),
+			});
+			const [one, two] = w.claude.calls();
+			expect(two.id).toBe(one.id);
+			expect(run(w, ["--questions"]).text).not.toContain(id);
+		},
+		TIMEOUT,
+	);
+});
+
 describe("a damaged log", () => {
 	it(
 		"names no line to delete, and one that lost a line is damaged, never another question",

@@ -286,6 +286,7 @@ describe("a whole slice", () => {
 			expect(w.claude.calls().map((call) => call.prompt)).toEqual([
 				`/odin:design ${w.main}/${INTENT} s2`,
 			]);
+			expect(logOf(w)[0].label).toBe("alpha s2");
 			expect(envelope.data).toMatchObject({
 				stopped: "max-steps",
 				next: `/odin:implement ${w.main}/${S2}`,
@@ -424,7 +425,7 @@ describe("R4 a question of a session is shown and answered where odin run runs",
 		() => {
 			const { w } = asked();
 			const { envelope, said } = run(w, {
-				args: ["--answer", 'Recent; "só 2v2", não é?'],
+				args: ["--answer", 'Recent; "déjà vu", n’est-ce pas ?'],
 				during: [
 					() => {
 						w.claude.called(2);
@@ -435,7 +436,7 @@ describe("R4 a question of a session is shown and answered where odin run runs",
 			});
 			const [one, two] = w.claude.calls();
 			expect(two).toMatchObject({ turn: "--resume", id: one.id, mark: "1" });
-			expect(two.prompt).toContain('\n\nRecent; "só 2v2", não é?\n\n');
+			expect(two.prompt).toContain('\n\nRecent; "déjà vu", n’est-ce pas ?\n\n');
 			expect(one.prompt).toBe(`/odin:implement ${slicePath(w)}`);
 			expect(two.prompt).toContain("ODIN-QUESTION {");
 			expect(two.prompt).toMatch(/No tech lead's session can be asked now/);
@@ -575,6 +576,7 @@ describe("R4 a question of a session is shown and answered where odin run runs",
 		["Anything but:\nOld", "other"],
 		["Which games?\nOld", "Old"],
 		["Which games?: neither, drop Recent", "other"],
+		["Which games?: Old\nThe contract changed: read it again.", "Old"],
 		["Old", "Old"],
 	])(
 		"the answer %j is kept as the human answer of the worktree: %s",

@@ -185,6 +185,13 @@ const baseNote = ({ diagnostics }: Envelope): string | null =>
 		.find((line) => line.startsWith(BASE_MARK))
 		?.slice(BASE_MARK.length) ?? null;
 
+/** The slice of the step: the one `odin next` is at, or the one that has no file yet and
+    is only named at the end of its design call; null for a step of the whole feature. */
+const sliceOf = ({ slice, state, next }: Data): string | null => {
+	if (slice !== null || state !== "slice-owed") return slice;
+	return /\.md["']? (\S+)$/.exec(next)?.[1] ?? null;
+};
+
 /** What to do for `odin next`'s answer (see the header). */
 export const planOf = (answer: Answer): Plan => {
 	const data = readData(answer);
@@ -193,7 +200,9 @@ export const planOf = (answer: Answer): Plan => {
 	return {
 		...(data.who === "human" ? personOf(data) : workOf(data)),
 		state,
-		label: [feature ?? scope, slice].filter((part) => part !== null).join(" "),
+		label: [feature ?? scope, sliceOf(data)]
+			.filter((part) => part !== null)
+			.join(" "),
 		key: JSON.stringify([state, feature, slice, next, reason, gate?.evidence]),
 		base: baseNote(answer.envelope),
 	};
