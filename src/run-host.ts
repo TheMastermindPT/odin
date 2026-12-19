@@ -207,9 +207,10 @@ export class Host {
 	/** Whether a session whose turn started at `since` still runs; null when that cannot
 	    be told. */
 	isAtWork({ id }: Turn, since: number): boolean | null {
-		if (isBeforeBoot(since)) return false;
 		const rows = this.sessions();
-		return rows?.some((row) => Object(row).sessionId === id) ?? null;
+		// The boot time is only a guess: a clock that jumped moves it.
+		if (rows === null) return isBeforeBoot(since) ? false : null;
+		return rows.some((row) => Object(row).sessionId === id);
 	}
 
 	/** What the turn printed on stderr, its last part, on one line. */

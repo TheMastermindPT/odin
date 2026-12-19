@@ -133,6 +133,8 @@ class Watcher {
 	#shown: string | null = null;
 	#newsAt: number;
 	#quietAt: number;
+	/** When its turn was last seen not to be over. */
+	#workedAt: number;
 	#lookedAt = 0;
 
 	constructor(watched: Watched) {
@@ -140,6 +142,7 @@ class Watcher {
 		this.#stream = new Stream(watched.host.base(watched.turn));
 		this.#newsAt = watched.now() - NEWS_MS;
 		this.#quietAt = watched.now();
+		this.#workedAt = watched.now();
 	}
 
 	#tellNews(): void {
@@ -153,8 +156,10 @@ class Watcher {
 
 	/** A question of a turn that is over, while its process still runs. */
 	#tellQuestion(): void {
-		if (this.#w.now() - this.#quietAt < EXIT_MS) return;
-		const asked = this.#told.isOver ? this.#told.asked : null;
+		const now = this.#w.now();
+		const { isOver, asked } = this.#told;
+		if (!isOver) this.#workedAt = now;
+		if (now - this.#workedAt < EXIT_MS) return;
 		if (asked === null || asked === this.#shown) return;
 		this.#shown = asked;
 		this.#w.say(

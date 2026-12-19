@@ -236,16 +236,18 @@ class Run {
 		return null;
 	}
 
-	/** Starts the turn of `step` with `prompt`, and follows it. */
-	#turn(step: Step, prompt: string): CommandResult | null {
-		const { label, stage } = step;
+	/** Starts the turn `given` with `prompt`, and follows it. */
+	#turn(given: Omit<Step, "since">, prompt: string): CommandResult | null {
+		const { label, stage } = given;
 		const lead = leadOf(this.#host.sessions(), this.#repo.commonDir);
-		if ("name" in lead) this.#say(step, `its tech lead is ${lead.name}`);
+		if ("name" in lead) this.#say(given, `its tech lead is ${lead.name}`);
 		else if (lead.isOdd)
 			this.#say(
-				step,
+				given,
 				`has no tech lead to ask, so you get it all: ${lead.why}`,
 			);
+		// The look at the sessions may take long, and the start has a limit of its own.
+		const step = { ...given, since: this.#at.now() };
 		this.#log.add({ event: "starting", ...step });
 		this.#host.start(step, { name: `odin ${label} ${stage}`, prompt, lead });
 		return this.#follow(step);
@@ -257,8 +259,7 @@ class Run {
 				"odin run needs a linked worktree, so that its sessions do not edit the files you work on in the main checkout. Make one with git worktree add, and run odin run there",
 			);
 		const { label, stage, key, next } = plan;
-		const since = this.#at.now();
-		const step = { id: randomUUID(), turn: 1, since, label, stage, next, key };
+		const step = { id: randomUUID(), turn: 1, label, stage, next, key };
 		this.#say(step, "started");
 		return this.#turn(step, next);
 	}
@@ -307,7 +308,7 @@ class Run {
 		if (asked !== null)
 			keepAnswer(this.#repo, { id: step.id, asked, answer, now });
 		this.#say(step, "goes on with your answer");
-		const turn = { ...step, turn: step.turn + 1, since: now };
+		const turn = { ...step, turn: step.turn + 1 };
 		return this.#turn(turn, answerPrompt(answer));
 	}
 

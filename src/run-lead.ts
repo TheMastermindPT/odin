@@ -16,6 +16,8 @@ export type Lead =
 	| { readonly why: string; readonly isOdd: boolean };
 
 const LEAD = /\btech[\s_-]?lead\b/i;
+/** The name of a session of `odin run` (run.ts): `odin <feature> <slice> <stage>`. */
+const OWN = /^odin .+ (?:design|research|implement|deep-review|validate)$/;
 
 type Row = { readonly name: string; readonly cwd: string };
 
@@ -46,7 +48,7 @@ export const leadOf = (
 	const rows = sessions.map(rowOf);
 	const leads = rows
 		.filter(({ name, cwd }) => LEAD.test(name) && cwd !== "")
-		.filter(({ name }) => !name.startsWith("odin "))
+		.filter(({ name }) => !OWN.test(name))
 		.filter(isIn(commonDir));
 	const [lead] = leads;
 	if (lead === undefined)

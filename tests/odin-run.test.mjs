@@ -487,7 +487,10 @@ describe("R4 a question of a session is shown and answered where odin run runs",
 					() => w.claude.called(1),
 					() => w.claude.print(text(asking()), result(asking())),
 					() => {},
-					(skip) => skip(MIN),
+					(skip) => {
+						skip(MIN);
+						w.claude.print(text("Still at it.", "toolu_1"));
+					},
 					() => {},
 					() => expect(w.claude.calls()).toHaveLength(1),
 					() => w.claude.stop({ status: 0 }),
@@ -506,6 +509,8 @@ describe("R4 a question of a session is shown and answered where odin run runs",
 		["- keep\n- drop", "other"],
 		["Recent, not Old", "other"],
 		["not Old", "other"],
+		["Anything but:\nOld", "other"],
+		["Which games?\nOld", "Old"],
 		["Which games?: neither, drop Recent", "other"],
 		["Old", "Old"],
 	])(
@@ -924,6 +929,25 @@ describe("R8 after the run was killed during a step", () => {
 	);
 
 	it(
+		"a clock that jumped, so that it seems older than the last boot, starts none either",
+		() => {
+			const w = withoutLauncher();
+			const [line] = logOf(w);
+			writeFileSync(logFile(w), `${JSON.stringify({ ...line, since: 1 })}\n`);
+			const { envelope } = run(w, {
+				during: [
+					(skip) => skip(3 * MIN),
+					() => w.claude.end(asking()),
+					(skip) => skip(3 * MIN),
+				],
+			});
+			expect(envelope.data.asked).toBe(ASKED);
+			expect(w.claude.calls()).toHaveLength(1);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"and when claude agents cannot say whether it works, nothing starts, also not next time",
 		() => {
 			const w = withoutLauncher();
@@ -1088,14 +1112,14 @@ describe("the tech lead a session may ask", () => {
 		() => {
 			const { told, said } = toldWith((w) => [
 				{ name: "beta tech lead", cwd: other() },
-				{ name: "alpha Tech Lead", cwd: w.main },
+				{ name: "odin Tech Lead", cwd: w.main },
 				{ name: "odin tech-lead s1 implement", cwd: w.dir },
 				{ name: "a worker", cwd: w.dir },
 				{},
 			]);
-			expect(told).toContain('the open session named "alpha Tech Lead"');
+			expect(told).toContain('the open session named "odin Tech Lead"');
 			expect(said).toEqual([
-				"alpha s1: implement    its tech lead is alpha Tech Lead",
+				"alpha s1: implement    its tech lead is odin Tech Lead",
 			]);
 		},
 		TIMEOUT,

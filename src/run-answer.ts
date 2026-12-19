@@ -26,22 +26,26 @@ type Asked = { readonly [field: string]: unknown };
 
 type Answer = { readonly answer: string; readonly isOnly: boolean };
 
-/** The label of `options` that a line of `answer` is, after the question's text, or alone
-    when it is the only question; else `other`. A label inside other words is none: "not
-    Old" is no "Old". */
+/** The label of `options` that a line of `answer` gives after the question's text, or that
+    is all of the answer to the only question; else `other`. A label beside other words is
+    none: "not Old" is no "Old". */
 const labelIn = (
 	{ question, options }: Asked,
 	{ answer, isOnly }: Answer,
 ): string => {
-	const lines = answer.split("\n").map((line) => line.trim());
+	const lines = answer
+		.split("\n")
+		.map((line) => line.trim())
+		.filter((line) => line !== "" && line !== question);
+	const isGiven = (label: string): boolean =>
+		isOnly
+			? lines.length === 1 &&
+				[label, `${question}: ${label}`].includes(String(lines[0]))
+			: lines.includes(`${question}: ${label}`);
 	const labels = (Array.isArray(options) ? options : [])
 		.map((option) => String(Object(option).label ?? ""))
 		.filter((label) => label !== "")
-		.filter((label) =>
-			[`${question}: ${label}`, ...(isOnly ? [label] : [])].some((whole) =>
-				lines.includes(whole),
-			),
-		);
+		.filter(isGiven);
 	return labels.length === 1 ? String(labels[0]) : "other";
 };
 
