@@ -17,7 +17,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
+import { limitGitTime } from "../hooks/_git-branch.mjs";
 import { FLAGS, VALUE_OPTIONS } from "../hooks/_git-config-modes.mjs";
+import { safeDecide } from "../hooks/approve-outward-actions.mjs";
 import { git, initRepo, makeFixtures } from "./helpers/git-fixtures.mjs";
 import {
 	SCRATCHPAD,
@@ -47,6 +49,40 @@ function runHook(stdin, nodeArgs = [], spawnOptions = {}) {
 	return { status: res.status, stdout: res.stdout ?? "" };
 }
 
+/** What `runHook(stdin)` returns, from the hook's own decision function in this process:
+    the hook's main only reads the event and writes this one object. A long list of
+    commands asks here, where a process for each would be nearly all of its time. */
+function decideHere(stdin) {
+	// A new process starts with no git time spent; an earlier decision here may have.
+	limitGitTime(Number.POSITIVE_INFINITY);
+	const started = Date.now();
+	const reason = safeDecide(JSON.parse(stdin));
+	// runHook stops a hook at 10 s, which leaves no exit status.
+	const status = Date.now() - started > scaled(10_000) ? null : 0;
+	if (!reason) return { status, stdout: "" };
+	const hookSpecificOutput = {
+		hookEventName: "PreToolUse",
+		permissionDecision: "ask",
+		permissionDecisionReason: `[odin-hook] ${reason}`,
+	};
+	return { status, stdout: JSON.stringify({ hookSpecificOutput }) };
+}
+
+const isJson = (text) => {
+	try {
+		JSON.parse(text);
+		return true;
+	} catch {
+		return false;
+	}
+};
+
+/** The answer for case `i` of a list: the first case goes through the real hook process,
+    and so does an event the hook cannot read (its main reads it); the others are decided
+    here. */
+const listAnswer = (stdin, i) =>
+	i === 0 || !isJson(stdin) ? runHook(stdin) : decideHere(stdin);
+
 const bashEvent = (command, extra = {}) =>
 	JSON.stringify({
 		tool_name: "Bash",
@@ -65,8 +101,10 @@ const mcpEvent = (toolName) =>
 	JSON.stringify({ tool_name: toolName, tool_input: {} });
 
 /** Returns a failure description, or null when the hook asked with `prefix`. */
-function askFailure(label, stdin, prefix, spawnOptions = {}) {
-	const { status, stdout } = runHook(stdin, [], spawnOptions);
+const askFailure = (label, stdin, prefix, spawnOptions = {}) =>
+	askProblem(label, runHook(stdin, [], spawnOptions), prefix);
+
+function askProblem(label, { status, stdout }, prefix) {
 	if (status !== 0) return `${label}: exit ${status}`;
 	const out = parseAskObject(stdout);
 	if (typeof out === "string") return `${label}: ${out}`;
@@ -106,8 +144,10 @@ function reasonProblem(reason, prefix) {
 	return null;
 }
 
-function silentFailure(label, stdin, spawnOptions = {}) {
-	const { status, stdout } = runHook(stdin, [], spawnOptions);
+const silentFailure = (label, stdin, spawnOptions = {}) =>
+	silentProblem(label, runHook(stdin, [], spawnOptions));
+
+function silentProblem(label, { status, stdout }) {
 	if (status !== 0) return `${label}: exit ${status}`;
 	if (stdout !== "") return `${label}: expected no opinion, got ${stdout}`;
 	return null;
@@ -116,14 +156,16 @@ function silentFailure(label, stdin, spawnOptions = {}) {
 // Soft assertions: one run reports every failing case group, not only the first.
 function expectAsks(cases, prefix, toEvent = bashEvent) {
 	const failures = cases
-		.map((c) => askFailure(JSON.stringify(c), toEvent(c), prefix))
+		.map((c, i) =>
+			askProblem(JSON.stringify(c), listAnswer(toEvent(c), i), prefix),
+		)
 		.filter(Boolean);
 	expect.soft(failures).toEqual([]);
 }
 
 function expectSilent(cases, toEvent = bashEvent) {
 	const failures = cases
-		.map((c) => silentFailure(JSON.stringify(c), toEvent(c)))
+		.map((c, i) => silentProblem(JSON.stringify(c), listAnswer(toEvent(c), i)))
 		.filter(Boolean);
 	expect.soft(failures).toEqual([]);
 }
@@ -143,10 +185,10 @@ const quoted = (path) => `"${path}"`;
 /** One soft assertion for `command` run in each fixture, labelled by fixture. */
 function expectAsksInEach(repos, command, prefix) {
 	const failures = repos
-		.map((cwd) =>
-			askFailure(
+		.map((cwd, i) =>
+			askProblem(
 				`${JSON.stringify(command)} in ${cwd.split("/").pop()}`,
-				bashEvent(command, { cwd }),
+				listAnswer(bashEvent(command, { cwd }), i),
 				prefix,
 			),
 		)
@@ -2255,10 +2297,7 @@ describe("approve-outward-actions hook", () => {
 	// fail-closed ask, never an unprompted run (D13). Forced with an event whose
 	// command throws when read, so it holds on every OS (a tiny --stack-size to
 	// force an overflow crashed module loading itself on macOS).
-	it("fails closed with an ask when the decision throws", async () => {
-		const { safeDecide } = await import(
-			pathToFileURL(join(ROOT, "hooks", "approve-outward-actions.mjs")).href
-		);
+	it("fails closed with an ask when the decision throws", () => {
 		const event = {
 			hook_event_name: "PreToolUse",
 			tool_name: "Bash",
