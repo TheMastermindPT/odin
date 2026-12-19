@@ -254,4 +254,8 @@ export const perform = (dir, line) => {
 	return odin(dir, shellWords(line).slice(1));
 };
 
+/** The preflight call odin names for s1 of `world`, at its candidate. */
+export const preflightOf = ({ X, Y }) =>
+	`odin preflight --slice-file ${S1} --slice parse-v1 --base ${X} --candidate ${Y}`;
+
 export const short = (sha) => sha.slice(0, 7);

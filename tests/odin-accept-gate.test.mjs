@@ -25,6 +25,7 @@ import {
 	passedAt,
 	perform,
 	preflightAt,
+	preflightOf,
 	proofLine,
 	redAt,
 	S1,
@@ -104,7 +105,7 @@ describe("odin accept without its proofs", () => {
 			const out = accept(w.dir, ...args(w));
 			expect(out.exitCode).toBe(1);
 			expect(out.envelope.data.decision).toBe("refused");
-			const run = "odin preflight";
+			const run = preflightOf(w);
 			expect(owedOf(out)).toEqual([
 				{
 					what: `parse-v1: the candidate ${short(w.Y)} has no preflight yet`,
@@ -406,7 +407,7 @@ describe("a commit past the slice's own", () => {
 			const w = stacked({ proven: false });
 			const out = accept(w.dir, S2, "--commit", w.Z);
 			expect(out.envelope.next).toBe(
-				`odin preflight --slice-file ${S2} --base ${w.Y} --candidate ${w.Z}`,
+				`odin preflight --slice-file ${S2} --slice s2-v1 --base ${w.Y} --candidate ${w.Z}`,
 			);
 			expect(perform(w.dir, out.envelope.next).exitCode).toBe(0);
 		},
@@ -470,6 +471,70 @@ describe("a commit past the slice's own", () => {
 	);
 
 	it(
+		"a fix that failed is corrected by a second commit of its round: judged once, from before the first",
+		() => {
+			const review = ".odin/artifacts/reviews/r.md";
+			const w = world(temp());
+			passedAt(w.dir, w.Y, on(w));
+			appendFileSync(
+				w.s1,
+				`- 2026-11-25: fix1 agreed.\n\n#### Test Contract: fix1\n\nReview: \`${review}\`\n\n- **Behavior F1**: It rejects.\n`,
+			);
+			const fix = (text) =>
+				commit(w.dir, "tests/f.test.mjs", text, "fix", `Review: ${review}`);
+			const F = fix("broken\n");
+			const at = { base: w.Y, slice: "fix1" };
+			preflightAt(w.dir, F, "changes-required", at);
+			redAt(w.dir, F, "F1", {
+				...at,
+				test: "tests/f.test.mjs::F1: rejects",
+				bucket: "passed",
+			});
+			const F2 = fix('it("F1: rejects", () => {});\n');
+			const named = `odin preflight --slice-file ${S1} --slice fix1 --base ${w.Y} --candidate ${F2}`;
+			const out = accept(w.dir, S1, "--commit", F2);
+			expect(owedOf(out).map((o) => o.run)).toEqual([named]);
+			expect(perform(w.dir, named).exitCode).toBe(0);
+			redAt(w.dir, F2, "F1", { ...at, test: "tests/f.test.mjs::F1: rejects" });
+			expect(accept(w.dir, S1, "--commit", F2).exitCode).toBe(0);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"fast: once slice 1 is accepted at the combined commit, slice 2 is ready to accept, not owed a build",
+		() => {
+			const w = stacked();
+			expect(accept(w.dir, S1, "--commit", w.Z).exitCode).toBe(0);
+			const { data } = next(w.dir).envelope;
+			expect(data).toMatchObject({ state: "review-or-accept", slice: "s2" });
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"older proofs of a contract id two slices share are owed again: no line says whose they are",
+		() => {
+			const w = world(temp());
+			approved(w.dir, S2, sliceText(), ["parse-v1"]);
+			passedAt(w.dir, w.Y, on(w));
+			const out = accept(w.dir, S2, "--commit", w.Y);
+			expect(out.exitCode).toBe(1);
+			expect(out.envelope.next).toContain(S2);
+			expect(out.envelope.diagnostics.join("\n")).toContain(
+				"two slices share the contract id parse-v1",
+			);
+			const contract = contractHash(
+				readFileSync(join(w.dir, S2), "utf-8"),
+				"parse-v1",
+			);
+			passedAt(w.dir, w.Y, { ...on(w), contract });
+			expect(accept(w.dir, S2, "--commit", w.Y).exitCode).toBe(0);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"a slice accepted again after a fix round owes the fix contract's proofs",
 		() => {
 			const review = ".odin/artifacts/reviews/r.md";
@@ -521,7 +586,7 @@ describe("the record itself", () => {
 			tear(w, '{"schema":1,"odi', name);
 			const out = accept(w.dir, S1, "--commit", w.Y);
 			expect(out.exitCode).toBe(1);
-			expect(out.envelope.next).toBe("odin preflight");
+			expect(out.envelope.next).toBe(preflightOf(w));
 			expect(out.envelope.diagnostics.join("\n")).toMatch(
 				/unreadable line \d+ of .*may hold a newer proof/,
 			);

@@ -5,7 +5,8 @@
 //
 // A line counts for a contract only while that contract reads as it did when the line was
 // written (test-contract.mjs contractHash). A line from before the hash was kept still
-// counts, with a note.
+// counts, with a note, unless two slices of the feature share the contract's id: no line
+// names its slice file, so it cannot tell which of them it proves.
 //
 // A line that cannot be read (torn by a crashed writer, or from a newer odin) may be a newer
 // record of what a good line says. The good line then counts only when it is surely the
@@ -41,12 +42,14 @@ export type PreflightLine = {
 	readonly where: string;
 };
 
-/** A contract at a commit. `hash` is what it promises now, or null to take any line. */
+/** A contract at a commit. `hash` is what it promises now, `isShared` true when another
+    slice of the feature has a contract of the same id. */
 type At = {
 	readonly feature: string | null;
 	readonly slice: string;
 	readonly commit: string;
-	readonly hash: string | null;
+	readonly hash: string;
+	readonly isShared: boolean;
 };
 
 /** One re-proof as preflight plans it: a named test, or (null) a run of whole files. */
@@ -196,11 +199,17 @@ class Record {
 	}
 
 	/** True when the line was written for the contract as it reads now (see the header). */
-	isCurrent({ contract }: ProofRecord, { slice, hash }: At): boolean {
-		if (hash === null || contract === hash) return true;
+	isCurrent({ contract }: ProofRecord, { slice, hash, isShared }: At): boolean {
+		if (contract === hash) return true;
 		if (typeof contract === "string") {
 			this.note(
 				`${slice} changed after a proof of it was recorded: that proof does not count`,
+			);
+			return false;
+		}
+		if (isShared) {
+			this.note(
+				`two slices share the contract id ${slice}, and an older proof of it does not tell which one it was for: it does not count`,
 			);
 			return false;
 		}

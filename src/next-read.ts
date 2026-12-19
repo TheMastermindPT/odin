@@ -162,8 +162,7 @@ export const readNext = (cwd: string, caller = cwd) => {
 	};
 	const reaches = (commit: string, tip: string): boolean =>
 		isAncestor(root, commit, tip);
-	const [top, from] = [realPosix(root), realPosix(caller)];
-	const isAtTop = top === from;
+	const isAtTop = realPosix(root) === realPosix(caller);
 	// A relative path names the file only from the worktree's top folder.
 	const open = isAtTop
 		? openerOf(read)
@@ -171,11 +170,31 @@ export const readNext = (cwd: string, caller = cwd) => {
 	/** The contract hash of the built contract, read once per file text. */
 	const hashOf = ({ abs, contract }: Built): string =>
 		contractHash(readFileSync(abs, "utf-8"), contract);
+	/** Every Test Contract id of the file at `abs`; none when it cannot be read. */
+	const contractsOf = (abs: string): string[] => {
+		try {
+			return contractSections(readFileSync(abs, "utf-8")).map((s) => s.id);
+		} catch {
+			return [];
+		}
+	};
+	/** True when two slice files of the feature hold a contract of that id. */
+	const isShared = ({ feature, contract }: Built): boolean => {
+		const { features } = read.parts;
+		const slices = (Array.isArray(features) ? features : [])
+			.filter((f) => f.slug === feature)
+			.flatMap((f) => f.slices);
+		return (
+			slices.filter((s) => contractsOf(join(home, s.file)).includes(contract))
+				.length > 1
+		);
+	};
 	const at = (built: Built) => ({
 		feature: built.feature,
 		slice: built.contract,
 		commit: built.candidate,
 		hash: hashOf(built),
+		isShared: isShared(built),
 	});
 
 	const plans = new Map<string, ReturnType<typeof runPreflight>>();
@@ -347,8 +366,6 @@ export const readNext = (cwd: string, caller = cwd) => {
 		/** What a step was worked out from and should be told with it (BASE_MARK). */
 		notes,
 		root,
-		/** True when the caller's folder is in the worktree that was read. */
-		isCallerHere: isAtTop || from.startsWith(`${top}/`),
 		home,
 		commonDir,
 		branch,
@@ -358,14 +375,7 @@ export const readNext = (cwd: string, caller = cwd) => {
 		commitOf,
 		reaches,
 		contractOf: (abs: string) => sliceIdOf(abs),
-		/** Every Test Contract id of the file at `abs`; none when it cannot be read. */
-		contractsOf: (abs: string): string[] => {
-			try {
-				return contractSections(readFileSync(abs, "utf-8")).map((s) => s.id);
-			} catch {
-				return [];
-			}
-		},
+		contractsOf,
 		docAt: (file: string) => docAt(join(home, file)),
 		textOf: (file: string) => readFileSync(join(home, file), "utf-8"),
 		/** The slices the intent at `file` plans after the first one (later-slices.mjs). */

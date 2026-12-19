@@ -187,6 +187,9 @@ class FeatureWalk {
 		const slice = this.slices[i] as SliceView;
 		if (i === 0)
 			return firstBase(this.r, candidate, () => this.isBuilt(slice, candidate));
+		// The earlier slice may be accepted at the combined commit that holds this one too.
+		if (prev === candidate && this.isBuilt(slice, candidate))
+			return this.gate.before(i, candidate) || prev;
 		if (prev !== null) return prev;
 		throw unsure(
 			`the slice before ${slice.id} has no accepted commit`,
@@ -245,7 +248,7 @@ class FeatureWalk {
 		if ("step" in built) return built;
 		const { candidate, base } = built;
 		const lane = this.lane(slice, built);
-		const owed = this.gate.owing(i, candidate, base);
+		const owed = this.gate.owing(i, candidate);
 		const contract = owed?.built.contract ?? this.contract(slice);
 		const step = owed?.step ?? this.passed(i, built, lane);
 		if (step !== null)
