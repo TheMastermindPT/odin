@@ -451,6 +451,9 @@ describe("next step derivation", () => {
 				target: "a",
 			}),
 		).toBe("none (a person reconciles a; see the diagnostics)");
+		expect(statusNext({ action: "next", reason: "r", target: "a" })).toBe(
+			"odin next",
+		);
 		expect(
 			statusNext({
 				action: "start",
@@ -540,7 +543,7 @@ describe("lookup edges", () => {
 			repo.commit("a");
 			const env = odin(repo.dir, "preflight").envelope();
 			expect(env.diagnostics[0]).toContain(
-				`base ${short(repo.base)} (from merge-base with main; the one with origin/HEAD (${short(old)}) is older)`,
+				`base ${short(repo.base)} (from merge-base with main; the one with origin/HEAD (${short(old)}) is older, and the commits between the two are not judged)`,
 			);
 		},
 		TIMEOUT,

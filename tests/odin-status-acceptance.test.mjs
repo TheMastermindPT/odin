@@ -194,7 +194,7 @@ describe("accepted", () => {
 				target: `${FEATURES}/alpha/slices/01-s1.md`,
 			});
 
-			// Once every slice is accepted, data.next does not say implement.
+			// Once every slice is accepted, odin next says what comes.
 			const c1 = f.commit("src/a.ts", "1\n", "s1");
 			recordAcceptance(f.s1, c1, f.dir);
 			const done = read(f.dir);
@@ -202,8 +202,12 @@ describe("accepted", () => {
 				"accepted",
 				"accepted",
 			]);
-			expect(done.next.action).toBe("start");
-			expect(done.next.action).not.toBe("implement");
+			expect(done.next).toEqual({
+				action: "next",
+				reason:
+					"odin next (every slice of alpha is finished: it says what comes after them)",
+				target: `${FEATURES}/alpha`,
+			});
 
 			// A voided slice comes back as the next slice to implement.
 			f.fix("src/a.ts", "2\n");

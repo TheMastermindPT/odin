@@ -30,8 +30,10 @@ import {
 	approved,
 	commit,
 	INTENT,
+	originAt,
 	S1,
 	S2,
+	short,
 	sliceText,
 	withRunner,
 	world,
@@ -231,6 +233,32 @@ describe("a whole slice", () => {
 				state: "review-or-accept",
 				asked: null,
 			});
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"the base that was chosen over an older one is told once, before the first step it counts for",
+		() => {
+			const w = toBuild();
+			const N = commit(w.main, "docs/n.md", "n\n", "a document");
+			git(w.dir, "merge", "-q", "--ff-only", "main");
+			originAt(w.main, w.X);
+			const { said } = run(w, {
+				during: [
+					() => {
+						w.claude.called(1);
+						build(w);
+						w.claude.end();
+					},
+				],
+			});
+			const line = `alpha s1: base         ${short(N)}, the merge-base with main; the one with origin/HEAD (${short(w.X)}) is older, and the commits between the two are not judged`;
+			expect(said.filter((l) => / base /.test(l))).toEqual([line]);
+			expect(said.indexOf(line)).toBe(
+				said.indexOf("alpha s1: preflight    running") - 1,
+			);
+			expect(said.filter((l) => l.endsWith("running"))).toHaveLength(3);
 		},
 		TIMEOUT,
 	);

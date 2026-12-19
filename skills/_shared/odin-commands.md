@@ -221,8 +221,9 @@ already authorized for the next fast slice follows **Lanes** and does not need
 those steps in a linked worktree: each odin command there, each skill in a fresh Claude
 session without a window, until a person acts. After an accepted slice it
 goes on with the design of the next one that the intent names in `later_slices`. What a
-session does, asks or fails at is printed where `odin run` runs, so the developer never opens another window. It never
-approves, accepts, answers, pushes or opens a pull request. `--dry-run` only names the
+session does, asks or fails at, and which base counts when `origin/HEAD` and `main`
+differ, is printed where `odin run` runs, so the developer never opens another window.
+It never approves, accepts, answers, pushes or opens a pull request. `--dry-run` only names the
 first step.
 
 **When the developer asks you to run it**, this conversation is their window:
@@ -291,7 +292,8 @@ candidate and patch; `reprove-red` its `--commit` and `--base`; `accept` the
 slice file and `--commit`. The slice is the unfinished one whose `build_branch`
 is this branch, the candidate is that branch's head, and the base is the earlier
 slice's accepted commit (for the first slice, the merge-base with `origin/HEAD`
-and `main`, the newer one when they differ and it holds the other). A worked-out
+and `main`; when they differ and one holds the other, the newer one, or the older
+one when the newer is the candidate itself, and the output says so). A worked-out
 patch is a `git diff` under
 `<git-common-dir>/odin/patches/`, which `odin clean` sweeps. A bare `odin accept`
 takes the branch head only when the newest passing preflight judged that very

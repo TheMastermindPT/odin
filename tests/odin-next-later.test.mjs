@@ -7,12 +7,14 @@ import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { inspectApproval } from "../skills/_shared/approval.mjs";
 import { laterSlices } from "../skills/_shared/later-slices.mjs";
 import { validateArtifact } from "../skills/_shared/validate-artifact.mjs";
+import { postBuild } from "../src/next-state.ts";
 import {
 	approved,
 	commit,
 	INTENT,
 	intentText,
 	next,
+	originAt,
 	passedAt,
 	review,
 	S1,
@@ -76,6 +78,7 @@ describe("after an accepted slice", () => {
 		["is empty", "[]"],
 		["is used up", '["s1"]'],
 		["is used up, in other letters", "[S1]"],
+		["is used up, written as the file name", "[01-s1]"],
 	])(
 		"the developer is asked when the field %s",
 		(_, later) => {
@@ -141,6 +144,78 @@ describe("after an accepted slice", () => {
 	);
 });
 
+describe("past the last slice, while the intent plans another", () => {
+	const COMMITS = ["base", "Y", "F1", "F2"];
+	/** The step at the last of `commits` (COMMITS order), its reviews as `[sha, status]`,
+	    `fixes` the fix commits after the slice's own. */
+	const stepAt = (head, reviews, { fixes = 0, ...end } = {}) =>
+		postBuild(
+			{
+				reviews: () =>
+					reviews.map(([sha, status]) => ({ file: `${sha}.md`, sha, status })),
+				validations: () => [{ file: "v.md", verdict: "pass", date: "1" }],
+				reaches: (from, to) => COMMITS.indexOf(from) <= COMMITS.indexOf(to),
+				fixesSinceSliceCommit: () => fixes,
+			},
+			{
+				kind: "feature",
+				doc: INTENT,
+				folder: "alpha",
+				base: "base",
+				head,
+				fast: false,
+				toAccept: [],
+				later: "s2",
+				...end,
+			},
+		);
+
+	it("a blocked review that a later one cleared holds nothing up", () => {
+		const cleared = [
+			["Y", "blocked"],
+			["F1", "clear"],
+		];
+		expect(stepAt("F1", cleared, { fixes: 1 }).state).toBe("slice-owed");
+		expect(stepAt("F2", cleared, { fixes: 1 }).state).toBe("slice-owed");
+	});
+
+	it("a block after the clear review, or beside it, still does", () => {
+		const again = [
+			["Y", "clear"],
+			["F1", "blocked"],
+		];
+		expect(stepAt("F2", again, { fixes: 0 }).state).toBe("deep-review-owed");
+		const both = [
+			["Y", "blocked"],
+			["Y", "clear"],
+		];
+		expect(stepAt("F2", both).state).toBe("deep-review-owed");
+	});
+
+	it("at the review cap the choice is the next design, not the validation", () => {
+		const blocked = [["Y", "blocked"]];
+		const cap = stepAt("F2", blocked, { fixes: 2 });
+		expect(cap.state).toBe("review-cap");
+		expect(cap.next).toBe(
+			`none (the developer decides: /odin:deep-review once more, or /odin:design ${INTENT} s2 with the last fix round recorded as unreviewed)`,
+		);
+		expect(
+			stepAt("F2", blocked, { fixes: 2, toAccept: ["s1"] }).next,
+		).toContain(`or accept s1 at F2 and /odin:design ${INTENT} s2 with`);
+	});
+
+	it.each([true, false])(
+		"slices that wait for acceptance: it names them and the planned one (fast %s)",
+		(fast) => {
+			const asked = stepAt("Y", [], { fast, toAccept: ["s0", "s1"] });
+			expect(asked.state).toBe("more-or-finish");
+			expect(asked.next).toBe(
+				`none (the developer accepts s0, s1 at Y with odin accept, and then /odin:design ${INTENT} s2 comes; or designs s2 first)`,
+			);
+		},
+	);
+});
+
 describe("the field itself", () => {
 	it("is a one-line list, with or without quotes", () => {
 		expect(laterSlices(undefined)).toEqual([]);
@@ -176,15 +251,6 @@ describe("the field itself", () => {
 });
 
 describe("the base of a first slice when main and origin/HEAD are apart", () => {
-	const originAt = (dir, sha) => {
-		git(dir, "update-ref", "refs/remotes/origin/main", sha);
-		git(
-			dir,
-			"symbolic-ref",
-			"refs/remotes/origin/HEAD",
-			"refs/remotes/origin/main",
-		);
-	};
 	/** s1 built on a branch that holds one commit of `main` that origin has not (or, the
 	    other way round, one of origin that `main` has not). */
 	const apart = (ahead) => {
@@ -207,7 +273,7 @@ describe("the base of a first slice when main and origin/HEAD are apart", () => 
 			expect(exitCode).toBe(0);
 			expect(envelope.data.state).toBe("preflight-owed");
 			expect(envelope.diagnostics).toContain(
-				`base: ${short(w.N)}, the merge-base with ${ahead}; the one with ${behind} (${short(w.X)}) is older`,
+				`base: ${short(w.N)}, the merge-base with ${ahead}; the one with ${behind} (${short(w.X)}) is older, and the commits between the two are not judged`,
 			);
 		},
 		TIMEOUT,
@@ -233,14 +299,18 @@ describe("the base of a first slice when main and origin/HEAD are apart", () => 
 	);
 
 	it(
-		"the built work itself on a main that was not pushed is never taken as its own base",
+		"a main that holds the candidate itself is passed over for the older one once a gate judged that; before it, nothing is built",
 		() => {
 			const w = world(temp());
 			originAt(w.dir, w.X);
 			git(w.dir, "branch", "-f", "main", w.Y);
-			const { exitCode, envelope } = told(w);
-			expect(exitCode).toBe(2);
-			expect(envelope.summary).toMatch(/cannot work out the base/);
+			expect(told(w).state).toBe("build-owed");
+			passedAt(w.dir, w.Y);
+			const { state, envelope } = told(w);
+			expect(state).toBe("review-or-accept");
+			expect(envelope.diagnostics).toContain(
+				`base: ${short(w.X)}, the merge-base with origin/HEAD; the one with main (${short(w.Y)}) is the candidate itself`,
+			);
 		},
 		TIMEOUT,
 	);

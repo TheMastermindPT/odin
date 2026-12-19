@@ -6,14 +6,22 @@
 // (call-context.ts integrationBase) and the preflight call that names a built slice.
 //
 // Importable: Where, Placed, Call, NORMAL, placed, statusStop, buildOwed, firstBase,
-// preflightCall.
+// laterSlice, preflightCall.
 
+import { basename } from "node:path";
 import { shellLine } from "../skills/_shared/shell-word.mjs";
-import { integrationBase, olderText } from "./call-context.ts";
+import { integrationBase } from "./call-context.ts";
 import type { Lane, NextReads } from "./next-read.ts";
-import { type Step, short, step, Unsure, unsure } from "./next-state.ts";
+import {
+	BASE_MARK,
+	type Step,
+	short,
+	step,
+	Unsure,
+	unsure,
+} from "./next-state.ts";
 import { statusNext } from "./next-step.ts";
-import type { BriefView, FeatureView } from "./status-artifacts.ts";
+import type { BriefView, FeatureView, SliceView } from "./status-artifacts.ts";
 import { type Next, nextStep } from "./status-next.ts";
 
 export type Where = {
@@ -113,8 +121,14 @@ export const buildOwed = (file: string, why: string): Step =>
 	});
 
 /** The base a first slice (or a flat design) at `candidate` is judged against; noted
-    when another, older one was passed over. */
-export const firstBase = (r: NextReads, candidate: string): string => {
+    when another one was passed over. The candidate itself, as work not built yet, when
+    an unpushed `main` (or an `origin/HEAD` not pulled) holds all of it and it is not
+    `isBuilt`: a new branch made there has only that branch's own commits. */
+export const firstBase = (
+	r: NextReads,
+	candidate: string,
+	isBuilt: () => boolean,
+): string => {
 	const found = integrationBase({ root: r.root, candidate });
 	if ("why" in found)
 		throw unsure(
@@ -122,11 +136,30 @@ export const firstBase = (r: NextReads, candidate: string): string => {
 			"a person settles it in git (pull or push main to bring main and origin/HEAD together), then runs odin next again",
 			[...(found.detail ?? [])],
 		);
-	if (found.older !== undefined)
+	if (found.isHeld === true && !isBuilt()) return candidate;
+	if (found.passed !== undefined)
 		r.notes.add(
-			`base: ${short(found.sha)}, the merge-base with ${found.refs[0]}${olderText(found.older)}`,
+			`${BASE_MARK}${short(found.sha)}, the merge-base with ${found.refs[0]}${found.passed}`,
 		);
 	return found.sha;
+};
+
+/** The name of `slice`'s file, without `.md`. */
+const fileName = ({ file }: SliceView): string => basename(file, ".md");
+
+/** The first slice the intent of `feature` plans (`later_slices`) that has no slice file,
+    or null; an Unsure when the field cannot be read. An id may be written as the slice's
+    id or as its file name (`02-s2`), which some id could be as well. */
+export const laterSlice = (
+	r: NextReads,
+	{ intent, slices }: FeatureView,
+): string | null => {
+	if (intent === null) return null;
+	const known = new Set(
+		slices.flatMap((s) => [s.id, fileName(s)]).map((id) => id.toLowerCase()),
+	);
+	const planned = r.laterSlicesOf(intent.file);
+	return planned.find((id) => !known.has(id.toLowerCase())) ?? null;
 };
 
 /** The preflight call naming `file` (and its contract `slice`, when the caller named

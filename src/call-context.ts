@@ -208,12 +208,14 @@ type FirstSlice = { readonly root: string; readonly candidate: string };
 type MergeBase = { readonly ref: string; readonly sha: string };
 
 /** The merge-base of `candidate` with each of `origin/HEAD` and `main` that exists;
-    `older` is the one that was passed over because the other holds it. */
+    `passed` says, after a `;`, which other one was passed over and why, and `isHeld`
+    that it was the candidate itself: the other branch already holds all of it. */
 type Integration =
 	| {
 			readonly sha: string;
 			readonly refs: readonly string[];
-			readonly older?: MergeBase;
+			readonly passed?: string;
+			readonly isHeld?: boolean;
 	  }
 	| { readonly why: string; readonly detail?: readonly string[] };
 
@@ -242,8 +244,8 @@ const holds = (root: string, newer: MergeBase, older: MergeBase): boolean =>
 	runGit(root, ["merge-base", "--is-ancestor", older.sha, newer.sha]).ok;
 
 /** The base when the two merge-bases differ: the newer one, when it holds the other, as
-    with a `main` that is not pushed or not pulled yet. Never the candidate itself, which
-    would read as work with nothing in it. */
+    with a `main` that is not pushed or not pulled yet. When the newer one is the candidate
+    itself the older one counts, so that the work on an unpushed `main` is still judged. */
 const newerBase = (
 	{ root, candidate }: FirstSlice,
 	[a, b]: readonly [MergeBase, MergeBase],
@@ -253,24 +255,28 @@ const newerBase = (
 		[b, a],
 	] as const;
 	const found = order.find(([newer, older]) => holds(root, newer, older));
-	if (found !== undefined && found[0].sha !== candidate) {
-		const [{ ref, sha }, older] = found;
-		return { sha, refs: [ref], older };
-	}
-	const reason =
-		found === undefined
-			? "neither holds the other"
-			: `${found[0].ref} already holds the candidate`;
-	const named = [a, b].map(({ ref, sha }) => `${ref} (${short(sha)})`);
+	if (found === undefined)
+		return {
+			why: `${WHY_BASE}: the merge-bases with ${a.ref} (${short(a.sha)}) and ${b.ref} (${short(b.sha)}) differ, and neither holds the other`,
+			detail: [a, b].map(({ ref, sha }) => `${sha} (merge-base with ${ref})`),
+		};
+	const [newer, older] = found;
+	const isHeld = newer.sha === candidate;
+	const [base, other] = isHeld ? [older, newer] : found;
+	const why = isHeld
+		? "is the candidate itself"
+		: "is older, and the commits between the two are not judged";
 	return {
-		why: `${WHY_BASE}: the merge-bases with ${named.join(" and ")} differ, and ${reason}`,
-		detail: [a, b].map(({ ref, sha }) => `${sha} (merge-base with ${ref})`),
+		sha: base.sha,
+		refs: [base.ref],
+		passed: `; the one with ${other.ref} (${short(other.sha)}) ${why}`,
+		isHeld,
 	};
 };
 
 /** The base a first slice's `candidate` (a full commit id) is judged against, in the
     repository at `root`: its merge-base with `origin/HEAD` and with `main`, those that
-    exist, and the newer one when they differ (newerBase). None, a failed git call, or two
+    exist, and one of them when they differ (newerBase). None, a failed git call, or two
     of which neither holds the other is a `why` (and the merge-bases as `detail`).
     The one rule; `odin next` reads it too, before any context lookup. */
 export const integrationBase = (slice: FirstSlice): Integration => {
@@ -283,12 +289,6 @@ export const integrationBase = (slice: FirstSlice): Integration => {
 		return newerBase(slice, [first, second]);
 	return { sha: first.sha, refs: bases.map(({ ref }) => ref) };
 };
-
-/** `; the one with main (abc1234) is older`, or nothing. */
-export const olderText = (older: MergeBase | undefined): string =>
-	older === undefined
-		? ""
-		: `; the one with ${older.ref} (${short(older.sha)}) is older`;
 
 /** The base of a first slice (integrationBase), or a stop naming the flag. */
 const firstBase = (step: Step, candidate: string): Choice => {
@@ -307,7 +307,7 @@ const firstBase = (step: Step, candidate: string): Choice => {
 		});
 	return {
 		value: found.sha,
-		part: `base ${short(found.sha)} (from merge-base with ${found.refs.join(" and ")}${olderText(found.older)})`,
+		part: `base ${short(found.sha)} (from merge-base with ${found.refs.join(" and ")}${found.passed ?? ""})`,
 	};
 };
 

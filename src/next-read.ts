@@ -264,7 +264,7 @@ export const readNext = (cwd: string) => {
 
 	return {
 		read,
-		/** What a step was worked out from and should be told with it. */
+		/** What a step was worked out from and should be told with it (BASE_MARK). */
 		notes: new Set<string>(),
 		root,
 		home,

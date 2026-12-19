@@ -18,12 +18,14 @@
 //   7. draft       an active flat brief nobody approves (an unfinished discover or
 //                  research brief), or an approved one whose status is not ready yet;
 //   8. issue       pending odin issue drafts;
-//   9. start       nothing in progress: the plugin's entry skills.
+//   9. next        every slice of the current feature is finished: `odin next`, which reads
+//                  what comes after them (a planned slice, a review, the validation);
+//  10. start       nothing in progress: the plugin's entry skills.
 // Steps 2-4 look at the current feature (intent, then slices in order) and then the
 // active flat briefs. A drifted handoff, or one from another branch, is a reconcile
 // (step 1), never a handoff. Slices that are already accepted (or marked done with no
 // acceptance state saying otherwise) are skipped, and when every slice is finished step 6
-// yields nothing so status moves on to flat briefs, issue drafts or start.
+// yields nothing so status moves on to flat briefs, issue drafts or `odin next`.
 // `data.next` is `{ action, reason, target }`: the step above, one readable line, and the
 // file or feature folder it names (null when none).
 
@@ -36,6 +38,7 @@ import {
 	type FeatureView,
 	type FileView,
 	isApproved,
+	isFinished,
 	isSliceFinished,
 } from "./status-artifacts.ts";
 
@@ -47,6 +50,7 @@ export const NEXT_ACTIONS = [
 	"handoff",
 	"implement",
 	"issue",
+	"next",
 	"start",
 ] as const;
 type NextAction = (typeof NEXT_ACTIONS)[number];
@@ -221,6 +225,16 @@ const briefStep = (briefs: readonly BriefView[]): Next | null => {
 const draftsWord = (n: number): string =>
 	`${n} pending odin issue draft${n === 1 ? "" : "s"}`;
 
+/** What comes after the last slice is `odin next`'s to say: status reads no reviews. */
+const finishedStep = (feature: FeatureView | null): Next | null =>
+	feature !== null && isFinished(feature)
+		? step(
+				"next",
+				`odin next (every slice of ${feature.slug} is finished: it says what comes after them)`,
+				feature.path,
+			)
+		: null;
+
 const startStep = (): Next => {
 	const skills = ENTRY_SKILLS.filter(hasSkill).map((name) => `/odin:${name}`);
 	const start = skills.length > 0 ? `: start with ${skills.join(" or ")}` : "";
@@ -244,5 +258,5 @@ export const nextStep = (observed: Observed): Next => {
 	if (next) return next;
 	if (observed.drafts > 0)
 		return step("issue", `/odin:issue (${draftsWord(observed.drafts)})`, null);
-	return startStep();
+	return finishedStep(observed.feature) ?? startStep();
 };

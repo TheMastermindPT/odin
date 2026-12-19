@@ -237,7 +237,35 @@ describe("a feature that is not proven finished stays the step", () => {
 		const { envelope } = next(w.dir);
 		expect(leftOut(envelope)).toEqual([]);
 		expect(envelope.data).toMatchObject({ feature: "alpha", state });
+		return envelope;
 	};
+	const plans = (w, later) =>
+		put(w.dir, INTENT, intentText({ branch: "main", later }));
+
+	it(
+		"its intent plans a slice that has no file: its design comes next, and once it has one nothing is left",
+		() => {
+			const w = finished();
+			plans(w, "[s1, s2]");
+			expect(stays(w, "slice-owed").next).toBe(`/odin:design ${INTENT} s2`);
+			plans(w, "[01-s1]");
+			expect(leftOut(next(w.dir).envelope)).toHaveLength(1);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"the slices its intent plans cannot be read: broken",
+		() => {
+			const w = finished();
+			plans(w, "s2");
+			const { exitCode, envelope } = next(w.dir);
+			expect(exitCode).toBe(2);
+			expect(envelope.summary).toMatch(/cannot tell the later slices/);
+			expect(leftOut(envelope)).toEqual([]);
+		},
+		TIMEOUT,
+	);
 
 	it(
 		"its build branch is gone and its work is not in the history: a person is asked",

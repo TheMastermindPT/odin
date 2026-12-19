@@ -21,6 +21,7 @@ import {
 	buildOwed,
 	type Call,
 	firstBase,
+	laterSlice,
 	NORMAL,
 	type Placed,
 	placed,
@@ -168,11 +169,19 @@ class FeatureWalk {
 		);
 	}
 
+	/** True when a preflight of slice `slice` ran at `candidate` or before it. */
+	isBuilt(slice: SliceView, candidate: string): boolean {
+		return this.r
+			.preflightsOf(this.feature.slug, this.contract(slice))
+			.some(({ commit }) => this.r.reaches(commit, candidate));
+	}
+
 	/** The base of slice `i`: integrationBase for the first, else `prev`. */
 	baseOf(i: number, prev: string | null, candidate: string): string {
-		if (i === 0) return firstBase(this.r, candidate);
-		if (prev !== null) return prev;
 		const slice = this.slices[i] as SliceView;
+		if (i === 0)
+			return firstBase(this.r, candidate, () => this.isBuilt(slice, candidate));
+		if (prev !== null) return prev;
 		throw unsure(
 			`the slice before ${slice.id} has no accepted commit`,
 			"the developer accepts it first (odin accept), then runs odin next again",
@@ -289,7 +298,7 @@ class FeatureWalk {
 		const sameAsPrev = left.prev === accepted;
 		const base =
 			i === 0
-				? firstBase(this.r, accepted)
+				? firstBase(this.r, accepted, () => true)
 				: sameAsPrev
 					? left.base
 					: left.prev;
@@ -333,15 +342,6 @@ class FeatureWalk {
 		);
 	}
 
-	/** The first slice the intent plans that has no slice file, or null. */
-	later(): string | null {
-		const { intent } = this.feature;
-		if (intent === null) return null;
-		const known = new Set(this.slices.map((s) => s.id.toLowerCase()));
-		const planned = this.r.laterSlicesOf(intent.file);
-		return planned.find((id) => !known.has(id.toLowerCase())) ?? null;
-	}
-
 	ending(left: Left): Placed {
 		const { lane } = left;
 		const range = this.rangeOf(left);
@@ -357,7 +357,7 @@ class FeatureWalk {
 			toAccept: this.slices
 				.filter((s) => acceptedCommit(s) === null)
 				.map((s) => s.id),
-			later: this.later(),
+			later: laterSlice(this.r, this.feature),
 		};
 		const where = placed(
 			{ scope: "feature", feature: this.feature.slug },

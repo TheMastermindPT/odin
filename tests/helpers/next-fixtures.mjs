@@ -90,6 +90,17 @@ export const commit = (dir, rel, text, ...message) => {
 	return git(dir, "rev-parse", "HEAD");
 };
 
+/** Makes `origin/HEAD` name `origin/main`, at `sha`. */
+export const originAt = (dir, sha) => {
+	git(dir, "update-ref", "refs/remotes/origin/main", sha);
+	git(
+		dir,
+		"symbolic-ref",
+		"refs/remotes/origin/HEAD",
+		"refs/remotes/origin/main",
+	);
+};
+
 /** Feature alpha with slice s1 approved; on `feat/s1` with candidate Y unless
     `build` is false. `intent` and `slice` override their documents. */
 export const world = (root, { intent = {}, slice = {}, build = true } = {}) => {

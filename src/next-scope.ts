@@ -111,7 +111,11 @@ const designOutcome = (r: NextReads, file: string, call: Call): Placed => {
 	const contract = designContract(r, file, call);
 	const doc = r.docAt(file);
 	const head = headOf(r);
-	const base = firstBase(r, head);
+	const base = firstBase(
+		r,
+		head,
+		() => r.sliceLook.preflightAt(null, contract, head) !== null,
+	);
 	const where = (lane: Lane): Where =>
 		placed(
 			{ scope: "design", contract, slice: contract, slice_file: shown },
