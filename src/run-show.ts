@@ -1,13 +1,22 @@
 // run-show.ts: the words of a session of `odin run` (run.ts) as lines for the window that
 // runs it, its questions (run-question.ts) for a person and for a program, and the answer
-// as the session gets it.
+// as the session gets it. A question is named by its id, `ba0a70fa.4`: the start of the
+// session's id, and the turn that asked.
 //
-// Importable: ANSWER_WITH, plain, wordLines, readable, questionText, answerPrompt.
+// Importable: idOf, answerWith, plain, wordLines, readable, questionText, answerPrompt.
 
 import { stripVTControlCharacters } from "node:util";
+import type { Turn } from "./run-host.ts";
 import { listOf, QUESTION } from "./run-question.ts";
 
-export const ANSWER_WITH = 'odin run --answer="<text>"';
+const SHORT = 8;
+
+export const idOf = ({ id, turn }: Turn): string =>
+	`${id.slice(0, SHORT)}.${turn}`;
+
+/** The command that gives the words `text` to the session of `turn`. */
+export const answerWith = (turn: Turn, text = "<text>"): string =>
+	`odin run --answer-to=${idOf(turn)} --answer="${text}"`;
 
 /** `text` on one line, without control characters: it is printed on a terminal. */
 export const plain = (text: string): string =>
@@ -43,11 +52,13 @@ export const readable = (asked: string): readonly string[] =>
 	listOf(asked)?.flatMap(questionLines) ??
 	asked.split("\n").map((line) => ` ? ${plain(line)}`);
 
-/** The questions `asked` for a person, and once more on one line for a program. */
-export const questionText = (asked: string): string =>
+type Question = { readonly step: Turn; readonly asked: string };
+
+/** The questions a turn asked for a person, and once more on one line for a program. */
+export const questionText = ({ step, asked }: Question): string =>
 	[
 		...readable(asked),
-		`Answer with ${ANSWER_WITH}`,
+		`Answer with ${answerWith(step)}`,
 		`${QUESTION} ${plain(asked)}`,
 		"",
 	].join("\n");

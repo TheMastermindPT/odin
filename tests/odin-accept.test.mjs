@@ -87,6 +87,52 @@ const answer = (dir, at = new Date().toISOString()) =>
 		}),
 	);
 
+describe("odin accept: the last answer beside the approval of the contract", () => {
+	const ago = (seconds) => new Date(Date.now() - seconds * 1000).toISOString();
+	/** The last answer: when its question was asked, and when it was given. */
+	const answered = (dir, question_at, at) => {
+		const file = answer(dir, at);
+		const last = JSON.parse(readFileSync(file, "utf-8"));
+		writeFileSync(file, JSON.stringify({ ...last, question_at }));
+	};
+
+	it(
+		"the approval's own answer, given through odin run, does not refuse a later acceptance",
+		() => {
+			const { dir, slice, commit } = built({ approve: false });
+			answered(dir, ago(60), ago(30));
+			recordApproval(slice, ["s1"], dir);
+			expect(recordAcceptance(slice, commit, dir).decision).toBe("recorded");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"asked before the approval and answered after it is refused, also when the contract is the same",
+		() => {
+			const { dir, slice, commit } = built();
+			answered(dir, ago(60), new Date(Date.now() + 1000).toISOString());
+			const { exitCode, envelope } = accept(dir, slice, "--commit", commit);
+			expect(exitCode).toBe(1);
+			expect(envelope.data.reason).toBe(
+				"its contract was approved after the question of the last answer was asked; ask for the acceptance again",
+			);
+			expect(recordsIn(dir)).toEqual([]);
+		},
+		TIMEOUT,
+	);
+
+	it.each([[undefined], [null]])(
+		"an answer whose question has no time (%s) refuses nothing",
+		(question_at) => {
+			const { dir, slice, commit } = built();
+			answered(dir, question_at, new Date(Date.now() + 1000).toISOString());
+			expect(recordAcceptance(slice, commit, dir).decision).toBe("recorded");
+		},
+		TIMEOUT,
+	);
+});
+
 describe("odin accept: recording", () => {
 	it(
 		"keeps the full commit, the contract hash, the time and the human answer",
