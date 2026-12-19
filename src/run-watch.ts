@@ -21,7 +21,7 @@ import {
 	type Turn,
 } from "./run-host.ts";
 import { joined, questionsIn, wordsOf } from "./run-question.ts";
-import { plain, readable } from "./run-show.ts";
+import { answerWith, plain, readable } from "./run-show.ts";
 import { Stopped } from "./run-step.ts";
 
 const POLL_MS = 2_000;
@@ -180,12 +180,15 @@ class Watcher {
 		);
 	}
 
-	#stopped(why: string): Stopped {
+	#stopped(
+		why: string,
+		orElse = `, or ${answerWith(this.#w.turn, "go on")} to let the same session go on`,
+	): Stopped {
 		const { host, turn } = this.#w;
 		const { asked } = this.#told;
 		const errors = host.errors(turn);
 		return new Stopped(
-			`the session stopped before its step was done: ${why}${errors === "" ? "" : ` (${errors})`}; run odin run again to start the step anew, or odin run --answer="go on" to let the same session go on`,
+			`the session stopped before its step was done: ${why}${errors === "" ? "" : ` (${errors})`}; run odin run again to start the step anew${orElse}`,
 			[
 				...(asked === null ? [] : ["it had asked:", ...readable(asked)]),
 				`session: claude --resume ${turn.id}`,
@@ -197,7 +200,16 @@ class Watcher {
 	#refuseUnstarted(): void {
 		const { host, turn, since, now } = this.#w;
 		if (now() - since >= START_MS && host.claim(turn))
-			throw this.#stopped("it did not start");
+			throw this.#stopped("it did not start", this.#answerAgain());
+	}
+
+	/** What to do about the answer of a turn that never reached its session; nothing for a
+	    first turn, which has no answer and no session to go on with. */
+	#answerAgain(): string {
+		const { turn } = this.#w;
+		return turn.turn === 1
+			? ""
+			: `, or, since your answer did not reach it, give it again with ${answerWith(turn)}`;
 	}
 
 	/** True while the process behind the session runs, or a sign of it is fresh. */
@@ -232,7 +244,8 @@ class Watcher {
 	#ended({ status, code, message, signal }: Event): Ended {
 		if (code === "ENOENT")
 			throw new Stopped(
-				"there is no claude command on PATH: install Claude Code, or add it to PATH, then run odin run again",
+				"there is no claude command on PATH: install Claude Code, or add it to PATH, then run odin run again" +
+					this.#answerAgain(),
 			);
 		const { failure } = this.#told;
 		const why = String(message ?? signal ?? `exit ${status}`);

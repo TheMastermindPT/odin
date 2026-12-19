@@ -217,7 +217,7 @@ already authorized for the next fast slice follows **Lanes** and does not need
 
 ## Running The Steps
 
-`odin run [--feature <slug>] [--answer=<text>] [--max-steps <n>] [--dry-run]` does
+`odin run [--feature <slug>] [[--answer-to=<id>] --answer=<text>] [--max-steps <n>] [--dry-run]` does
 those steps in a linked worktree: each odin command there, each skill in a fresh Claude
 session without a window, until a person acts. After an accepted slice it
 goes on with the design of the next one that the intent names in `later_slices`. What a
@@ -235,13 +235,24 @@ first step.
    shows no sign of work. The `·` lines are the session's own words: pass on what matters.
 3. When it stops with an `ODIN-QUESTION` line (`data.stopped` `question`), call
    AskUserQuestion with that JSON at once, unchanged; when that tool does not take it,
-   ask the same words in its form. Then start `odin run --answer="<their answer>"` the
-   same way, with each question and the words they chose. Never answer for them, not
-   even with the recommended option.
+   ask the same words in its form. Then start
+   `odin run --answer-to=<id> --answer="<their answer>"` the same way, with the id that
+   the stop printed (`data.id`), and each question with the words they chose. The id takes
+   the answer to the session that asked, from any checkout of the repository; the
+   developer never has to type or see it. Never answer for them, not even with the
+   recommended option.
 4. When it stops for a decision (exit 1), ask it here the same way. Do what they
    decide with the command or skill that records it, then start `odin run` again
    without being asked.
-5. On exit 2, or `nothing changed`, show what it printed and what you would do.
+5. On exit 2, or `nothing changed`, show what it printed and what you would do. To let
+   that session go on, use the `--answer-to` command that the stop prints.
+
+`odin run --questions` lists every open question of all worktrees, oldest first, with its
+id, and starts nothing. Use it when you do not know what is open, such as in a new
+window, and ask about one worktree at a time. When an answer is refused, nothing was sent:
+read that list, and never send the answer to another id. A row that it cannot tell (exit
+2) may hide a question: say so, and never call it "no open question". An `--answer` without
+an id works only for the one open question of the repository, asked in this worktree.
 
 A question that the project gives to its tech lead is no work
 for the developer or for you: the session asks the lead's session itself and waits up to

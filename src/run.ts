@@ -1,5 +1,5 @@
-// run.ts: `odin run [--feature <slug>] [--answer=<text>] [--max-steps <n>] [--dry-run]`,
-// which moves this worktree's feature from step to step until a person is needed. It asks
+// run.ts: `odin run [--feature <slug>] [[--answer-to=<id>] --answer=<text>]
+// [--max-steps <n>] [--dry-run]`, which moves this worktree's feature from step to step until a person is needed. It asks
 // `odin next` what comes, does that one step, and asks again; run-step.ts says what may
 // start at all:
 //   command   the odin command runs here, in this process;
@@ -7,8 +7,10 @@
 //             the run says what it does until it ended (run-watch.ts);
 //   person    it stops and says the decision.
 // A session that has a question ends its turn with it: the run stops and shows it, and
-// `odin run --answer=<text>` gives the answer to that same session and goes on. So
-// everything a person sees or says is in the window that runs `odin run`.
+// `odin run --answer-to=<id> --answer=<text>` gives the answer to that same session and
+// goes on, in that session's worktree, from any checkout of the repository. So everything a
+// person sees or says is in the window that runs `odin run`. Which session an answer may go
+// to, with or without an id, is run-fleet.ts; `odin run --questions` is run-list.ts.
 // It never approves, accepts, answers, pushes or opens a pull request, and it never judges
 // a step by what a session says: only `odin next` reads the records again. The same answer
 // twice means the step recorded nothing, so it stops (`nothing changed`).
@@ -38,12 +40,20 @@ import {
 import { nextCommand } from "./next.ts";
 import { takeLock } from "./preserve-lock.ts";
 import { keepAnswer } from "./run-answer.ts";
+import {
+	checkAnswer,
+	type QuestionId,
+	questionId,
+	worktreeOf,
+} from "./run-fleet.ts";
 import { Host } from "./run-host.ts";
 import { leadOf } from "./run-lead.ts";
-import { type Newest, RunLog, type Step } from "./run-log.ts";
+import { LIST_SCHEMA, listQuestions } from "./run-list.ts";
+import { RunLog, type Step } from "./run-log.ts";
 import {
-	ANSWER_WITH,
 	answerPrompt,
+	answerWith,
+	idOf,
 	plain,
 	questionText,
 	wordLines,
@@ -53,7 +63,7 @@ import { type Ended, Unsure, watchTurn } from "./run-watch.ts";
 import { type Repo, readRepo } from "./status-git.ts";
 
 const USAGE =
-	"odin run [--feature <slug>] [--answer=<text>] [--max-steps <n>] [--dry-run]";
+	"odin run [--feature <slug>] [[--answer-to=<id>] --answer=<text>] [--max-steps <n>] [--dry-run] | odin run --questions";
 const MAX_STEPS = 10;
 
 /** Where a run happens, and the seams the tests use. */
@@ -69,6 +79,8 @@ export type RunAt = {
 type Call = {
 	readonly next: readonly string[];
 	readonly answer: string | null;
+	/** The id of the question it answers; null when the call names none. */
+	readonly to: QuestionId | null;
 	readonly maxSteps: number;
 	readonly isDry: boolean;
 };
@@ -80,14 +92,45 @@ const answerOf = (text: string | undefined, isDry: boolean): string | null => {
 	return text.trim();
 };
 
-const parse = (args: readonly string[]): Call => {
-	const { values, positionals } = parseCall(args, {
-		feature: { type: "string" },
-		answer: { type: "string" },
-		"max-steps": { type: "string" },
-		"dry-run": { type: "boolean" },
-	});
+const idGiven = (
+	to: string | undefined,
+	answer: string | undefined,
+): QuestionId | null => {
+	if (to === undefined) return null;
+	const id = questionId(to);
+	if (id === null)
+		throw new UsageError(
+			`--answer-to takes the id of a question, as in ba0a70fa.4: ${to}`,
+		);
+	if (answer === undefined)
+		throw new UsageError("--answer-to goes with --answer=<text>");
+	return id;
+};
+
+const OPTIONS = {
+	feature: { type: "string" },
+	answer: { type: "string" },
+	"answer-to": { type: "string" },
+	questions: { type: "boolean" },
+	"max-steps": { type: "string" },
+	"dry-run": { type: "boolean" },
+} as const;
+
+/** What the call asks for: a run, or the list of the open questions. */
+const parse = (args: readonly string[]): Call | "questions" => {
+	const { values, positionals } = parseCall(args, OPTIONS);
 	requirePositionals(positionals, 0, "nothing");
+	if (values.questions === true) {
+		if (Object.keys(values).length > 1)
+			throw new UsageError("--questions goes alone");
+		return "questions";
+	}
+	return callOf(values);
+};
+
+const callOf = (
+	values: ReturnType<typeof parseCall<typeof OPTIONS>>["values"],
+): Call => {
 	const { feature, answer, "max-steps": max = String(MAX_STEPS) } = values;
 	if (!/^[1-9]\d{0,3}$/.test(max))
 		throw new UsageError(`--max-steps takes a whole number from 1: ${max}`);
@@ -95,6 +138,7 @@ const parse = (args: readonly string[]): Call => {
 	return {
 		next: feature === undefined ? [] : ["--feature", feature],
 		answer: answerOf(answer, isDry),
+		to: idGiven(values["answer-to"], answer),
 		maxSteps: Number(max),
 		isDry,
 	};
@@ -172,23 +216,26 @@ class Run {
 		stopped: Ending,
 		{ state, next }: Pick<Plan, "state" | "next">,
 		line: string,
-		asked: string | null = null,
+		question: { readonly step: Step; readonly asked: string } | null = null,
 	): CommandResult {
+		const id = question === null ? null : idOf(question.step);
+		const asked = question?.asked ?? null;
+		const shown = question === null ? "" : questionText(question);
 		return {
 			status: "ok",
 			exitCode: stopped === "dry-run" ? 0 : 1,
 			summary: line,
-			data: { stopped, state, next, asked, steps: [...this.#steps] },
-			text: `${stopped === "dry-run" ? "DRY RUN" : "STOP"}: ${line}\n${asked === null ? "" : questionText(asked)}`,
+			data: { stopped, state, next, id, asked, steps: [...this.#steps] },
+			text: `${stopped === "dry-run" ? "DRY RUN" : "STOP"}: ${line}\n${shown}`,
 			next,
 		};
 	}
 
 	/** The stop that shows the questions of a session. */
-	#ask({ label, stage }: Step, asked: string): CommandResult {
-		const line = `${label} ${stage} has a question for you; nothing goes on until it is answered`;
-		const at = { state: "asked", next: ANSWER_WITH };
-		return this.#stop("question", at, line, asked);
+	#ask(step: Step, asked: string): CommandResult {
+		const line = `${step.label} ${step.stage} has a question for you (id ${idOf(step)}); nothing goes on until it is answered`;
+		const at = { state: "asked", next: answerWith(step) };
+		return this.#stop("question", at, line, { step, asked });
 	}
 
 	/** Notes how the turn of `step` ended; its files are not needed after that. */
@@ -244,7 +291,7 @@ class Run {
 		this.#note(step, { event: "ended", id, outcome });
 		this.#last = {
 			key,
-			look: `the session ended with "${plain(text)}". To answer it: ${ANSWER_WITH}`,
+			look: `the session ended with "${plain(text)}". To answer it: ${answerWith(step)}`,
 		};
 		return null;
 	}
@@ -308,16 +355,11 @@ class Run {
 			: this.#runCommand(plan);
 	}
 
-	/** Gives the answer to the newest session, and follows it. */
-	#answer(newest: Newest | null, answer: string): CommandResult | null {
-		if (newest === null)
-			throw new Stopped("there is no session to answer: run odin run first");
-		if (newest.ended === null && newest.asked === null)
-			throw new Stopped(
-				"the session still works and has asked nothing: run odin run to follow it",
-			);
-		const { ended: _, asked, ...step } = newest;
+	/** Gives the answer to the session it is for (run-fleet.ts), and follows it. */
+	#answer(answer: string): CommandResult | null {
 		const now = this.#at.now();
+		const at = { repo: this.#repo, log: this.#log };
+		const { step, asked } = checkAnswer(at, this.#call.to, now);
 		if (asked !== null)
 			keepAnswer(this.#repo, { id: step.id, asked, answer, now });
 		this.#say(step, "goes on with your answer");
@@ -328,13 +370,14 @@ class Run {
 	/** What the newest session needs before anything may start: the answer it gets, the
 	    question it has, or to be followed to its end. */
 	#takeUp(): CommandResult | null {
-		const newest = this.#log.newest();
 		const { answer } = this.#call;
-		if (answer !== null) return this.#answer(newest, answer);
+		if (answer !== null) return this.#answer(answer);
+		const newest = this.#log.newest();
 		if (newest === null || newest.ended !== null) return null;
-		if (newest.asked !== null) return this.#ask(newest, newest.asked);
-		this.#say(newest, "following it again");
-		return this.#follow(newest);
+		const { step, asked } = newest;
+		if (asked !== null) return this.#ask(step, asked);
+		this.#say(step, "following it again");
+		return this.#follow(step);
 	}
 
 	/** The stop before `plan`, or null when the run goes on with it. */
@@ -361,11 +404,12 @@ class Run {
 	dry(): CommandResult {
 		const newest = this.#log.newest();
 		if (newest !== null && newest.ended === null) {
-			if (newest.asked !== null) return this.#ask(newest, newest.asked);
+			const { step, asked } = newest;
+			if (asked !== null) return this.#ask(step, asked);
 			return this.#stop(
 				"dry-run",
-				{ state: "at-work", next: newest.next },
-				`would follow the session of ${newest.label} ${newest.stage} again`,
+				{ state: "at-work", next: step.next },
+				`would follow the session of ${step.label} ${step.stage} again`,
 			);
 		}
 		const plan = this.#plan();
@@ -415,19 +459,34 @@ class Run {
 	}
 }
 
+/** `at`, in the worktree of the question that the call answers. */
+const placeOf = (at: RunAt, { to }: Call): RunAt => {
+	if (to === null) return at;
+	const here = readRepo(at.cwd);
+	const path = worktreeOf(here, to);
+	if (path === realPosix(here.root)) return at;
+	at.say(`${to.text} is in ${path}`);
+	return { ...at, cwd: path };
+};
+
+const perform = (args: readonly string[], at: RunAt): CommandResult => {
+	const call = parse(args);
+	if (at.env.ODIN_RUN === "1")
+		throw new Stopped(
+			"this session was started by odin run, which goes on by itself when the session ends: do not start another one here",
+		);
+	if (call === "questions") return listQuestions(readRepo(at.cwd), at.now());
+	const run = new Run(placeOf(at, call), call);
+	return call.isDry ? run.dry() : run.live();
+};
+
 /** `odin run ...args` at `at`. */
 export const runFeature = (
 	args: readonly string[],
 	at: RunAt,
 ): CommandResult => {
 	try {
-		const call = parse(args);
-		if (at.env.ODIN_RUN === "1")
-			throw new Stopped(
-				"this session was started by odin run, which goes on by itself when the session ends: do not start another one here",
-			);
-		const run = new Run(at, call);
-		return call.isDry ? run.dry() : run.live();
+		return perform(args, at);
 	} catch (error) {
 		if (error instanceof UsageError) return brokenResult(error, USAGE);
 		if (!(error instanceof Stopped)) throw error;
@@ -446,33 +505,37 @@ const sleep = (ms: number): void => {
 
 const TEXT = schema.string();
 
+const RUN_SCHEMA = schema.object({
+	stopped: schema.oneOfValues([
+		"person",
+		"question",
+		"nothing-changed",
+		"max-steps",
+		"dry-run",
+	]),
+	state: TEXT,
+	next: TEXT,
+	/** The id of the question, for --answer-to; null when nothing was asked. */
+	id: schema.oneOf(TEXT, schema.null()),
+	/** What a session asks: the input of AskUserQuestion as JSON. */
+	asked: schema.oneOf(TEXT, schema.null()),
+	steps: schema.array(
+		schema.object({
+			label: TEXT,
+			next: TEXT,
+			outcome: TEXT,
+			session: schema.oneOf(TEXT, schema.null()),
+		}),
+	),
+});
+
 export const runCommand: Command = {
 	name: "run",
 	summary:
 		"Move this worktree's feature from step to step, each in a fresh Claude session, and show what it does and asks here.",
 	usage: USAGE,
 	judges: false,
-	dataSchema: schema.object({
-		stopped: schema.oneOfValues([
-			"person",
-			"question",
-			"nothing-changed",
-			"max-steps",
-			"dry-run",
-		]),
-		state: TEXT,
-		next: TEXT,
-		/** What a session asks: the input of AskUserQuestion as JSON. */
-		asked: schema.oneOf(TEXT, schema.null()),
-		steps: schema.array(
-			schema.object({
-				label: TEXT,
-				next: TEXT,
-				outcome: TEXT,
-				session: schema.oneOf(TEXT, schema.null()),
-			}),
-		),
-	}),
+	dataSchema: schema.oneOf(RUN_SCHEMA, LIST_SCHEMA),
 	run: (args, { cwd }) =>
 		runFeature(args, {
 			cwd,

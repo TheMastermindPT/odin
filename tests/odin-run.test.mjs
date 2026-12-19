@@ -394,6 +394,7 @@ describe("R4 a question of a session is shown and answered where odin run runs",
 		() => {
 			const { w, first } = asked();
 			const { exitCode, envelope, text, said } = first;
+			const id = `${w.claude.calls()[0].id.slice(0, 8)}.1`;
 			expect(exitCode).toBe(1);
 			expect(said.at(-1)).toMatch(/implement {4}asked, \d+ s$/);
 			expect(said.join("\n")).not.toContain("Which games?");
@@ -404,11 +405,11 @@ describe("R4 a question of a session is shown and answered where odin run runs",
 			expect(validate(envelope.data, runCommand.dataSchema)).toEqual([]);
 			expect(text).toBe(
 				[
-					"STOP: alpha s1 implement has a question for you; nothing goes on until it is answered",
+					`STOP: alpha s1 implement has a question for you (id ${id}); nothing goes on until it is answered`,
 					" ? Which games?",
 					"   1. Recent: how you play now",
 					"   2. Old",
-					'Answer with odin run --answer="<text>"',
+					`Answer with odin run --answer-to=${id} --answer="<text>"`,
 					`ODIN-QUESTION ${ASKED}`,
 					"",
 				].join("\n"),
@@ -673,11 +674,12 @@ describe("R5 the same answer of odin next twice", () => {
 			expect(exitCode).toBe(1);
 			expect(envelope.data.stopped).toBe("nothing-changed");
 			expect(text).toMatch(
-				/^STOP: nothing changed: odin next still says \/odin:implement .*; the session ended with "Shall I use the old parser\?"\. To answer it: odin run --answer/,
+				/^STOP: nothing changed: odin next still says \/odin:implement .*; the session ended with "Shall I use the old parser\?"\. To answer it: odin run --answer-to=\w{8}\.1 --answer/,
 			);
 			expect(w.claude.calls()).toHaveLength(1);
+			const [to] = /--answer-to=\S+/.exec(text);
 			run(w, {
-				args: ["--answer", "yes"],
+				args: [to, "--answer", "yes"],
 				during: [() => w.claude.called(2), () => w.claude.end()],
 			});
 			const [one, two] = w.claude.calls();

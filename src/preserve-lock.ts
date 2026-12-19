@@ -9,7 +9,7 @@
 // looks at the lock again first. So two runs that find the same stale lock never both
 // take it: the second would delete the lock the first one just made.
 //
-// Importable: takeLock.
+// Importable: takeLock, isLockHeld.
 
 import {
 	lstatSync,
@@ -127,6 +127,10 @@ const clearStale = (
 		rmdirSync(clearing);
 	}
 };
+
+/** True when a process that still runs holds the store's lock; it changes nothing. */
+export const isLockHeld = (store: Pick<Store, "root">, now: Date): boolean =>
+	holderOf(`${store.root}/lock`, now).live;
 
 /** Takes the store's lock for the command `name`, clearing a stale one once: its
     release and the diagnostics; a live holder is thrown broken. */
