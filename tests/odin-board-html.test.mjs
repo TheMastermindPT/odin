@@ -236,9 +236,43 @@ const hostileFleet = () => ({
 	drift: [{ feature: hostile(), worktrees: [hostile(), hostile()] }],
 });
 
+const hostilePlan = (approval) => ({
+	id: hostile(),
+	file: hostile(),
+	title: hostile(),
+	status: "ready",
+	approval,
+	provenance: null,
+});
+
+const hostilePlans = () => ({
+	features: [
+		{
+			slug: hostile(),
+			path: hostile(),
+			status: hostile(),
+			current: true,
+			branch: hostile(),
+			last_changed: hostile(),
+			intent: hostilePlan("none"),
+			slices: [
+				hostilePlan("reopens"),
+				hostilePlan(`broken: ${hostile()}`),
+				{
+					...hostilePlan("matches"),
+					acceptance: { state: "broken", commit: null, reason: hostile() },
+				},
+			],
+		},
+	],
+	briefs: [{ ...hostilePlan("none"), file: `${hostile()}.md`, kind: "plans" }],
+	unread: [hostile()],
+});
+
 const hostileViews = () => [
 	{
 		mode: "map",
+		plans: hostilePlans(),
 		board: {
 			map: { effort: hostile(), title: hostile(), updated: hostile() },
 			items: ["todo", "doing", "review", "blocked", "done"].map((status) => ({
@@ -273,6 +307,7 @@ const hostileViews = () => [
 	},
 	{
 		mode: "features",
+		plans: hostilePlans(),
 		board: {
 			features: [
 				{
@@ -301,6 +336,7 @@ const hostileViews = () => [
 	},
 	{
 		mode: "map-list",
+		plans: hostilePlans(),
 		board: {
 			maps: [
 				{
@@ -330,7 +366,9 @@ describe("odin board HTML: inert by construction", () => {
 			const html = renderBoardHtml(view);
 			expectHead(html);
 			expectInert(html);
-			const special = stringsOf(view.board).filter((v) => /[&<>"']/.test(v));
+			const special = stringsOf([view.board, view.plans]).filter((v) =>
+				/[&<>"']/.test(v),
+			);
 			expect(special.length).toBeGreaterThan(10);
 			for (const value of special) expect(html, view.mode).not.toContain(value);
 			for (const row of view.board.worktrees)
@@ -375,6 +413,9 @@ describe("odin board HTML: inert by construction", () => {
 
 /** Template text: words the page itself says, never data. */
 const LABELS = new Set([
+	"Work is open in",
+	", but the map still says not started. It waits for",
+	", but the map still says not started.",
 	"This project",
 	"As it was on",
 	"feature, and no map of the whole project yet. Ask for /odin:wayfinder to draw one.",
@@ -419,7 +460,6 @@ const LABELS = new Set([
 	"Now",
 	"Waiting for your yes to its plan",
 	"Ready for review.",
-	"Work has begun, but the map still says not started. It waits for",
 	"Blocked. The map does not say what it waits for.",
 	"Started.",
 	"Finished",
@@ -458,7 +498,6 @@ const LABELS = new Set([
 	"started.",
 	": an agent asked you a question on",
 	"Answer in the window where you started the work.",
-	"Work has begun, but the map still says not started.",
 	"Its plan is not the same in every copy of the project.",
 	"warnings",
 	"Plan mismatch",
@@ -755,7 +794,12 @@ describe("odin board: where the page goes", () => {
 			expect(wrote.text).toBeNull();
 			const page = readFileSync(wrote.path, "utf-8");
 			expectHead(page);
-			expect(page).toBe(stdout.html);
+			// The inline page has the same body; only the fonts and the picture are left out.
+			expect(stdout.html).not.toMatch(/base64/);
+			expect(Buffer.byteLength(stdout.html)).toBeLessThan(20 * 1024);
+			const bodyOf = (html) =>
+				html.slice(html.indexOf("<body>"), html.indexOf("</main>"));
+			expect(bodyOf(page)).toBe(bodyOf(stdout.html));
 		},
 		TIMEOUT,
 	);

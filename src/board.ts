@@ -10,7 +10,7 @@
 // An unlistable `docs/maps/` is broken, never "no maps". Where it goes:
 //   default    the HTML page (board-html.ts) written to `.odin/board.html` under the
 //              home of `.odin/` (board-write.ts), its path in `data.path`;
-//   --stdout   nothing written, the page in `data.html`;
+//   --stdout   nothing written, the page in `data.html` without its fonts and picture;
 //   --open     written as by default, then opened by the opener (injectable:
 //              boardCommandWith; the default is the platform's);
 //   --text     nothing written, the plain lines in `data.text`.
@@ -23,6 +23,7 @@ import { homedir } from "node:os";
 import { parseCall, requirePositionals } from "./args.ts";
 import { type BoardView, renderBoardHtml } from "./board-html.ts";
 import { linesOf } from "./board-lines.ts";
+import { plansOf } from "./board-plans.ts";
 import {
 	type BoardInput,
 	featuresBoard,
@@ -75,6 +76,7 @@ const mapView = (
 	return {
 		mode: "map",
 		board,
+		plans: plansOf(input),
 		summary: `board: map ${effort}, ${board.items.length} item(s), ${board.drift.length} drift note(s)`,
 	};
 };
@@ -95,6 +97,7 @@ const viewOf = (
 		return {
 			mode: "features",
 			board,
+			plans: plansOf(input),
 			summary: `board: features, ${rows.length} worktree(s)`,
 		};
 	}
@@ -102,6 +105,7 @@ const viewOf = (
 	return {
 		mode: "map-list",
 		board,
+		plans: plansOf(input),
 		summary: `board: ${efforts.length} maps; pick one with --map <effort>`,
 	};
 };
@@ -134,7 +138,7 @@ const deliver = (
 ): Delivered => {
 	if (output === "text")
 		return { text: linesOf(view).join("\n"), path: null, html: null };
-	const html = renderBoardHtml(view, now);
+	const html = renderBoardHtml(view, now, { inline: output === "stdout" });
 	if (output === "stdout") return { text: null, path: null, html };
 	const path = writeBoardFile(home, html);
 	if (output === "open") {

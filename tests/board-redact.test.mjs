@@ -47,6 +47,7 @@ const row = (why) => ({
 	commits: null,
 });
 
+const PLANS = { features: [], briefs: [], unread: [] };
 const FLEET = { overlaps: [], drift: [] };
 
 /** A reason naming both a path inside the repository and one under the home folder,
@@ -54,9 +55,45 @@ const FLEET = { overlaps: [], drift: [] };
 const why = (what) =>
 	`${what}: cannot read ${ROOT}/.git/x and ${HOME.replaceAll("/", "\\")}\\other\\y`;
 
+/** A feature whose approval, status and acceptance could not be read because of `why`. */
+const plan = (why) => ({
+	slug: "alpha",
+	path: "alpha",
+	status: { status: "unavailable", reason: why },
+	current: true,
+	branch: null,
+	last_changed: null,
+	intent: null,
+	slices: [
+		{
+			id: "s1",
+			file: "s1.md",
+			title: null,
+			status: { status: "unavailable", reason: why },
+			approval: `broken: ${why}`,
+			provenance: null,
+			acceptance: { state: "broken", commit: null, reason: why },
+		},
+	],
+});
+
 const views = () => [
 	{
+		mode: "features",
+		plans: { ...PLANS, features: [plan(why("plan"))] },
+		board: {
+			features: [plan(why("plan"))],
+			worktrees: [row(why)],
+			fleet: FLEET,
+		},
+	},
+	{
 		mode: "map",
+		plans: {
+			...PLANS,
+			features: [plan(why("map"))],
+			unread: [why("unread")],
+		},
 		board: {
 			map: { effort: "e", title: "E", updated: "2026-11-27" },
 			items: [item("a", { issue: 3 })],
@@ -68,6 +105,7 @@ const views = () => [
 	},
 	{
 		mode: "features",
+		plans: PLANS,
 		board: {
 			features: { status: "unavailable", reason: why("features") },
 			worktrees: [row(why)],
@@ -83,6 +121,7 @@ describe("odin board: reason strings never name a personal path", () => {
 			const shown = redactView(view, redact);
 			const html = renderBoardHtml(shown);
 			const text = linesOf(shown).join("\n");
+			expect(hits(JSON.stringify(shown.board.features ?? []), HOME)).toBe(0);
 			expect(hits(html, HOME), html).toBe(0);
 			expect(hits(text, HOME), text).toBe(0);
 			expect(html).toContain("./.git/x");
@@ -104,6 +143,7 @@ describe("odin board: reason strings never name a personal path", () => {
 		};
 		const view = {
 			mode: "features",
+			plans: PLANS,
 			board: { features: [], worktrees: [ok], fleet: FLEET },
 		};
 		const html = renderBoardHtml(redactView(view, redact));

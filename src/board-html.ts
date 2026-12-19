@@ -22,12 +22,12 @@ import {
 	span,
 } from "./board-html-parts.ts";
 import type { Plan } from "./board-plan.ts";
-import type { FeaturesBoard, ListBoard } from "./board-read.ts";
+import type { ListBoard } from "./board-read.ts";
 import { type Facts, planOfBoard, stepSections } from "./board-steps.ts";
 import { boardCss } from "./board-style.ts";
-import type { BoardView } from "./board-view.ts";
+import type { BoardView, FeaturesView } from "./board-view.ts";
 import { waitingOf, waitingSection } from "./board-waiting.ts";
-import { warningsOf } from "./board-warnings.ts";
+import { looseLines, warningsOf } from "./board-warnings.ts";
 
 export type { BoardView } from "./board-view.ts";
 
@@ -69,9 +69,9 @@ const mapHead = (name: string, plan: Plan): Head => {
 	};
 };
 
-const featuresHead = ({ features }: FeaturesBoard): Head => {
+const featuresHead = ({ board, plans: { features } }: FeaturesView): Head => {
 	const name = "This project";
-	if ("status" in features) {
+	if ("status" in board.features) {
 		const rest = h`The last part of this page says why.`;
 		return { name, big: "The plans could not be read", rest, lit: 0 };
 	}
@@ -104,14 +104,14 @@ const bodyOf = (
 ): { readonly head: Head; readonly main: Html } => {
 	switch (view.mode) {
 		case "map": {
-			const plan = planOfBoard(view.board);
+			const plan = planOfBoard(view);
 			const head = mapHead(view.board.map.title, plan);
-			return { head, main: stepSections(view.board, plan, facts) };
+			return { head, main: stepSections(view, plan, facts) };
 		}
 		case "features":
 			return {
-				head: featuresHead(view.board),
-				main: featureSections(view.board, facts),
+				head: featuresHead(view),
+				main: featureSections(view, facts),
 			};
 		case "map-list":
 			return { head: listHead(view.board), main: listSection(view.board) };
@@ -133,13 +133,21 @@ const header = ({ name, big, rest, lit }: Head, facts: Facts, now: number) => {
 `;
 };
 
-/** The whole page of `view`, a complete HTML document, made at `now`. */
-export const renderBoardHtml = (view: BoardView, now = Date.now()): string => {
+/** The whole page of `view`, a complete HTML document, made at `now`. An `inline` one,
+    which an agent hands on, leaves out the fonts and the picture. */
+export const renderBoardHtml = (
+	view: BoardView,
+	now = Date.now(),
+	{ inline = false }: { readonly inline?: boolean } = {},
+): string => {
 	const facts = { waiting: waitingOf(view), warnings: warningsOf(view) };
 	const { head, main } = bodyOf(view, facts);
-	const body = h`${header(head, facts, now)}<main class="wide">
-${waitingSection(view, facts.waiting, now)}${main}${detailsOf(view, facts.warnings)}</main>
-<footer class="wide"><p>Odin after Arthur Rackham, 1911.</p></footer>
+	const credit = inline
+		? NOTHING
+		: h`<footer class="wide"><p>Odin after Arthur Rackham, 1911.</p></footer>
 `;
-	return page(`${head.name}: ${head.big}`, boardCss(), body);
+	const body = h`${header(head, facts, now)}<main class="wide">
+${waitingSection(view, facts.waiting, now)}${looseLines(view, facts.warnings)}${main}${detailsOf(view, facts.warnings)}</main>
+${credit}`;
+	return page(`${head.name}: ${head.big}`, boardCss(inline), body);
 };

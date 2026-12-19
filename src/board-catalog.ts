@@ -16,8 +16,9 @@ import {
 	section,
 	span,
 } from "./board-html-parts.ts";
-import type { FeaturesBoard, ListBoard } from "./board-read.ts";
+import type { ListBoard } from "./board-read.ts";
 import type { Facts } from "./board-steps.ts";
+import type { FeaturesView } from "./board-view.ts";
 import { shortOf } from "./board-waiting.ts";
 import { warningsFor } from "./board-warnings.ts";
 import {
@@ -74,11 +75,10 @@ const sliceRow = (s: SliceView): Html =>
 `;
 
 const featureCard = (
-	board: FeaturesBoard,
+	view: FeaturesView,
 	f: FeatureView,
 	facts: Facts,
 ): Html => {
-	const view = { mode: "features", board } as const;
 	const { key, name } = pieceOfFeature(view, { slug: f.slug });
 	const { total, finished } = stepCounts([f]);
 	const mine = facts.waiting.find((w) => w.piece.key === key);
@@ -102,9 +102,9 @@ const BEGIN = h`<section><h2>How to begin</h2>
 <li class="paper"><div><h3>A whole project</h3><p>Ask for /odin:wayfinder to draw a map of all its steps.</p></div></li></ul></section>
 `;
 
-export const featureSections = (board: FeaturesBoard, facts: Facts): Html => {
-	const { features } = board;
-	if ("status" in features) return NOTHING;
+export const featureSections = (view: FeaturesView, facts: Facts): Html => {
+	const { features } = view.plans;
+	if ("status" in view.board.features) return NOTHING;
 	if (features.length === 0) return BEGIN;
 	const part = (title: string, some: readonly FeatureView[]): Html =>
 		some.length === 0
@@ -113,7 +113,7 @@ export const featureSections = (board: FeaturesBoard, facts: Facts): Html => {
 					title,
 					plural(some.length, "feature"),
 					h`<ul class="now">
-${some.map((f) => featureCard(board, f, facts))}</ul>`,
+${some.map((f) => featureCard(view, f, facts))}</ul>`,
 				);
 	return h`${part(
 		"Features",

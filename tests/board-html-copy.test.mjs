@@ -22,6 +22,7 @@ import {
 	needs,
 	next,
 	owner,
+	plans,
 	row,
 	sectionOf,
 	slice,
@@ -33,6 +34,9 @@ import {
 const render = (view) => renderBoardHtml(view, NOW);
 const ALARMS = "2026-11-21_09-10-11_alarm-rules";
 const LOOP = "2026-11-20_08-00-00_heat-control-loop";
+const alarmsAsking = owner("k-04-alarm-rules", ALARMS, {
+	waiting_on: asked(9),
+});
 
 /** Twelve steps: two finished, two started, one blocked by the first, seven to come. */
 const STEPS = [
@@ -179,11 +183,122 @@ describe("odin board page: waiting for you", () => {
 			expect(said([row("main"), broken])).toContain(
 				"it could not check 1 copy of the project",
 			);
+		const questions = ["asks/toolu_1.json: cannot read"];
+		const halfRead = render(
+			mapView(STEPS, {}, plans([], { unread: questions })),
+		);
+		expect(aboveFold(halfRead)).toContain("so something may still wait");
+		expect(fold(halfRead)).toContain(questions[0]);
+		const unknown = [feature("x", [slice("s1", { approval: "unknown: two" })])];
+		const untoldPlan = render(mapView(STEPS, {}, plans(unknown)));
+		expect(aboveFold(untoldPlan)).not.toContain("no plan that needs your yes");
+		expect(fold(untoldPlan)).toContain("Unreadable approval");
 		const unread = render(
 			featuresView({ status: "unavailable", reason: "EACCES" }),
 		);
 		expect(aboveFold(unread)).toContain("The plans could not be read");
-		expect(aboveFold(unread)).toContain("so one may still need your yes");
+		expect(aboveFold(unread)).toContain("so something may still wait");
+	});
+});
+
+describe("odin board page: nothing that waits is missed", () => {
+	const awaiting = { state: "awaiting", commit: null, reason: null };
+	const voided = { state: "void", commit: "abc", reason: "its plan changed" };
+	const waitingIn = (read, items = STEPS, extra = {}) =>
+		entriesOf(render(mapView(items, extra, read)), "Waiting for you");
+
+	it("a ready plan without an approval waits, whatever feature is current; a draft does not", () => {
+		const plan = (status) =>
+			feature("paper-cone", [slice("s1", { approval: "none", status })]);
+		for (const status of ["ready", "in-review"])
+			expect(waitingIn(plans([plan(status)]))).toEqual([
+				"Paper cone: its plan has no approval yet. Ask Odin to show you the plan, then say yes or what to change.",
+			]);
+		expect(waitingIn(plans([plan("draft")]))).toEqual([]);
+		const changed = feature("paper-cone", [
+			slice("s1", { approval: "reopens" }),
+		]);
+		expect(waitingIn(plans([changed]))[0]).toContain("changed after it was");
+	});
+
+	it("a flat brief that is ready and not approved waits", () => {
+		const brief = {
+			kind: "designs",
+			file: ".odin/artifacts/designs/2026-11-02_10-00-00_kiln-door.md",
+			title: null,
+			status: "ready",
+			approval: "none",
+		};
+		expect(waitingIn(plans([], { briefs: [brief] }))[0]).toMatch(
+			/^Kiln door: its plan has no approval yet/,
+		);
+	});
+
+	it.each([
+		["awaiting", awaiting],
+		["void", voided],
+	])(
+		"with a map, a built step whose acceptance is %s waits",
+		(_, acceptance) => {
+			const built = slice("s1", { acceptance });
+			expect(waitingIn(plans([feature("paper-cone", [built])]))).toEqual([
+				"Paper cone: a step of it is built and waits for you to accept it. Try what was built, then tell Odin if you accept it.",
+			]);
+			const items = [step("a", "Cone reader", "review", { ref: built.file })];
+			expect(waitingIn(plans([feature("glaze", [built])]), items)[0]).toMatch(
+				/^Cone reader a: it is built and waits for you to accept it\./,
+			);
+		},
+	);
+
+	it("an old copy of a plan asks for nothing once the plan itself is approved", () => {
+		const read = plans([feature("glaze", [slice("s1")])]);
+		const at = (file) => ({
+			worktrees: [
+				row("old", {
+					next: next("approve", `${FEATURES}/glaze/slices/${file}.md`),
+				}),
+			],
+		});
+		expect(waitingIn(read, STEPS, at("s1"))).toEqual([]);
+		expect(waitingIn(read, STEPS, at("s2"))).toHaveLength(1);
+	});
+
+	it("two steps of one plan both show that it waits", () => {
+		const file = `${FEATURES}/glaze/slices/s1.md`;
+		const items = [
+			step("a", "Glaze store", "todo", { ref: file }),
+			step("b", "Glaze search", "todo", { ref: `./${file}` }),
+		];
+		const read = plans([
+			feature("glaze", [slice("s1", { approval: "none", status: "ready" })]),
+		]);
+		expect(waitingIn(read, items)).toHaveLength(2);
+		expect(entriesOf(render(mapView(items, {}, read)), "Next")).toEqual([
+			"Glaze store a Waiting for your yes to its plan",
+			"Glaze search b Waiting for your yes to its plan",
+		]);
+	});
+
+	it("a question never lands on a finished step: it waits under its own name", () => {
+		const items = [step("K-03", "Heat control loop", "done")];
+		const worktrees = [owner("k-03-loop", LOOP, { waiting_on: asked(9) })];
+		const html = render(mapView(items, { worktrees }));
+		expect(entriesOf(html, "Waiting for you")[0]).toMatch(
+			/^Heat control loop: an agent asked/,
+		);
+		expect(entriesOf(html, "Finished")).toEqual(["Heat control loop K-03"]);
+	});
+
+	it("the copies that could not be checked are told although something waits", () => {
+		const gone = row("x", { state: "unknown (EACCES)" });
+		const html = render(mapView(STEPS, { worktrees: [alarmsAsking, gone] }));
+		expect(textOf(sectionOf(html, "Waiting for you"))).toContain(
+			"Odin could not check 1 copy of the project, so something may still wait for you.",
+		);
+		expect(fold(html)).toContain(
+			"Unreadable working copy: x could not be read.",
+		);
 	});
 });
 
@@ -276,6 +391,53 @@ describe("odin board page: Now, Next, Later, Finished", () => {
 		expect(fold(html)).toContain("last stage implement");
 	});
 
+	it.each([
+		["commits", { commits: [{ sha: "1234567890", subject: "a draft" }] }],
+		["a handoff", { next: next("handoff", "plan.md") }],
+		["an open question", { waiting_on: asked(5) }],
+		["an edited file", { dirty: { changed: 1, untracked: 0 } }],
+		["a new file", { dirty: { changed: 0, untracked: 1 } }],
+		["a recorded stage", { last_stage: "design" }],
+	])(
+		"%s in its own worktree count as work on a step not started",
+		(_, extra) => {
+			const free = [step("K-12", "Public release", "todo")];
+			const at = (more) =>
+				render(
+					mapView(free, { worktrees: [owner("k-12-release", "r", more)] }),
+				);
+			expect(idsIn(at(extra), "Now")).toEqual(["K-12"]);
+			expect(textOf(sectionOf(at(extra), "Now"))).toContain(
+				"Work is open in k-12-release, but the map still says not started.",
+			);
+			expect(idsIn(at({}), "Next")).toEqual(["K-12"]);
+		},
+	);
+
+	it("open work that is on no step of the map is named, never passed over", () => {
+		const worktrees = [
+			owner("feat/x", "paper-cone", { dirty: { changed: 1, untracked: 0 } }),
+		];
+		const items = [step("a", "Walls", "todo")];
+		expect(
+			textOf(sectionOf(render(mapView(items, { worktrees })), "Now")),
+		).toBe(
+			"Now The map calls no step started. Work is open on Paper cone, which is not on this map.",
+		);
+	});
+
+	it("a step in Next says what is wrong with its work and what waits in it", () => {
+		const idle = owner("k-10-editor", "quiet-hours", {
+			next: next("approve", `${FEATURES}/quiet-hours/intent.md`),
+			rebase: { status: "blocked", files: ["a.ts"] },
+		});
+		expect(
+			entriesOf(render(mapView(STEPS, { worktrees: [idle] })), "Next")[1],
+		).toBe(
+			"Quiet hours editor K-10 Waiting for your yes to its plan After Alarm rules and quiet hours Some files with open edits here also changed in the main version.",
+		);
+	});
+
 	it("work on a step the map still calls not started is in Now, and says both", () => {
 		const commits = [{ sha: "1234567890", subject: "first draft" }];
 		const html = render(
@@ -284,7 +446,7 @@ describe("odin board page: Now, Next, Later, Finished", () => {
 			}),
 		);
 		expect(entriesOf(html, "Now")).toContain(
-			"K-12 Public release Work has begun, but the map still says not started. It waits for Studio calendar and Quiet hours editor.",
+			"K-12 Public release Work is open in feat/k-12-release, but the map still says not started. It waits for Studio calendar and Quiet hours editor.",
 		);
 		expect(idsIn(html, "Later")).toEqual([]);
 	});
@@ -314,7 +476,8 @@ describe("odin board page: which map item a piece of work is", () => {
 	const B06 = step("B-06", "Probe mount", "todo");
 
 	it.each([
-		["its id and a word of its title", owner("feat/b-05-kiln-log", "x-y")],
+		["its id, in its own form", owner("feat/b-05-kiln", "x-y")],
+		["its whole title", owner("feat/on-site-kiln-log", "x-y")],
 		[
 			"its folder's name",
 			owner("topic", "2026-11-14_09-10-11_on-site-kiln-log"),
@@ -326,12 +489,18 @@ describe("odin board page: which map item a piece of work is", () => {
 
 	it.each([
 		["the id starts another name", owner("feat/b-051-kiln", "b-051-kiln")],
-		[
-			"the id fits but no word does",
-			owner("feat/b-05-billing", "b-05-billing"),
-		],
+		["only a part of the title fits", owner("feat/on-site", "kiln-log")],
 	])("takes no item when %s", (_, worktree) => {
 		expect(nameOf([B05, B06], worktree)).not.toContain("On-site");
+	});
+
+	it("a bare number is no id to match on, whatever words the names share", () => {
+		const items = [step("2", "Alarm rules and quiet hours", "doing")];
+		const at = (branch) => nameOf(items, owner(branch, "x-y"));
+		expect(at("2-factor-login-and-sessions")).toBe("X y");
+		expect(at("2-alarm-rules-and-quiet-hours")).toBe(
+			"Alarm rules and quiet hours 2",
+		);
 	});
 
 	it("takes no item when the branch and the folder name two", () => {
@@ -351,6 +520,8 @@ describe("odin board page: which map item a piece of work is", () => {
 			owner("loop", LOOP, { next: next(action, at(3).ref) });
 		expect(nameOf(items, work("implement"))).toBe("Second s2");
 		expect(nameOf(items, work("approve"))).toBe("Third s3");
+		const two = items.map((i) => ({ ...i, status: "todo" }));
+		expect(nameOf(two, owner("loop", LOOP))).toBe("Heat control loop");
 	});
 });
 
@@ -400,9 +571,9 @@ describe("odin board page: no problem hides", () => {
 		const css = html.slice(0, html.indexOf("<body>"));
 		const red = [...css.matchAll(/([^{}]+)\{[^{}]*var\(--odin-seal\)/g)];
 		expect(red.map(([, rule]) => rule.trim()).sort()).toEqual([
-			".ask",
 			".you",
 			".you h2",
+			"p.ask",
 		]);
 		expect(sectionOf(html, "Now")).toContain('<p class="note">');
 		expect(css).toMatch(/\.note \{[^}]*color: var\(--odin-soft\)/);
@@ -428,6 +599,17 @@ describe("odin board page: no problem hides", () => {
 		expect(aboveFold(html)).not.toMatch(
 			/worktree|rebase|commit|branch|origin|\.ts|\.md|\.odin|_|—/,
 		);
+	});
+
+	it("a problem of no step is one plain line above the fold", () => {
+		const spike = row("spike", { rebase: { status: "blocked", files: ["a"] } });
+		const snapshot = { status: "broken", path: "s.json", reason: "bad" };
+		const loose = render(mapView(STEPS, { worktrees: [spike], snapshot }));
+		expect(aboveFold(loose)).toContain(
+			"Some files with open edits in spike also changed in the main version. The saved copy of the GitHub issues could not be read.",
+		);
+		// A problem a card tells is not told twice.
+		expect(aboveFold(html).match(/also changed in the main/g)).toHaveLength(1);
 	});
 
 	it("a calm board counts no warnings", () => {
@@ -515,7 +697,7 @@ describe("odin board page: without one map", () => {
 		);
 		expect(aboveFold(html)).toContain("2 of 6 steps finished 3 features,");
 		expect(entriesOf(html, "Waiting for you")).toEqual([
-			"Glaze library: a step of it is built and waits for you to accept it. Try what was built, then tell Odin if you accept it.",
+			"Glaze library: a step of it is built and waits for you to accept it. Try what was built, then tell Odin if you accept it. Odin could not check every plan and question, so something may still wait for you. The last part of this page says why.",
 		]);
 		const open = textOf(sectionOf(html, "Features"));
 		expect(open).toContain(
@@ -563,6 +745,16 @@ describe("odin board page: without one map", () => {
 });
 
 describe("odin board page: one light file for every reader", () => {
+	it("inline, it leaves out the fonts and the picture and keeps every word", () => {
+		const view = mapView(STEPS);
+		const inline = renderBoardHtml(view, NOW, { inline: true });
+		expect(inline).not.toMatch(/base64|@font-face/);
+		expect(Buffer.byteLength(inline)).toBeLessThan(20 * 1024);
+		expect(inline).toContain('<svg class="moon"');
+		const words = (page) => textOf(bodyOf(page)).replace(/ Odin after.*$/, "");
+		expect(words(inline)).toBe(words(render(view)));
+	});
+
 	it("is the same for the same board and time, and under 180 KB for fifty steps", () => {
 		const many = Array.from({ length: 50 }, (_, i) =>
 			step(`K-${i}`, `A step with a name of usual length ${i}`, "todo", {

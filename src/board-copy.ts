@@ -1,10 +1,11 @@
 // board-copy.ts — what `odin board`'s page calls a piece of work: the one owner of
-// matching a feature folder or a branch to its map item:
-//   1. the items whose `ref` lies in the feature's folder: the one the next step is
-//      about, else the one being built, in review, or the first;
-//   2. else the one item whose id starts the feature's or the branch's name and shares a
-//      word with it (`b-05-kiln-log` is B-05 `On-site kiln log`), or whose title or
-//      `ref` file has the same name. When two items fit, none is taken.
+// matching a feature folder or a branch to its map item. A wrong match is worse than
+// none, so only these count, and when two items fit, none is taken:
+//   1. the item whose `ref` is the file in question, else one whose `ref` lies in the
+//      feature's folder: the only one being built, in review or open there;
+//   2. the one item whose id the feature's or the branch's name starts with, when the id
+//      has a form of its own (`b-05-kiln` is B-05; a bare `2` proves nothing), or whose
+//      id, whole title or `ref` file is that name.
 // With no item it is called by its own title, else by a readable name without its date.
 
 import { posix } from "node:path";
@@ -31,20 +32,14 @@ const readable = (name: string): string => {
 
 const fileName = (path: string): string => posix.basename(norm(path), ".md");
 
-/** A name as its words, in lower case. */
-type Words = readonly string[];
-
-const wordsOf = (text: string): Words =>
+/** A name whatever its capitals and separators: its words, each ended by one space. */
+const slugOf = (text: string): string =>
 	text
 		.toLowerCase()
 		.split(/[^\p{L}\p{N}]+/u)
-		.filter(Boolean);
-
-/** The words of `name` after the id it starts with, or null when it does not. */
-const afterId = (name: Words, id: Words): Words | null =>
-	id.length > 0 && id.every((word, i) => name[i] === word)
-		? name.slice(id.length)
-		: null;
+		.filter(Boolean)
+		.map((word) => `${word} `)
+		.join("");
 
 // ---- matching ------------------------------------------------------------------------
 
@@ -56,40 +51,55 @@ type Work = {
 	readonly target?: { readonly file: string; readonly first: boolean } | null;
 };
 
-const byFolder = (items: readonly MapItem[], work: Work): MapItem | null => {
-	const folder = `.odin/artifacts/features/${work.slug}/`;
-	const mine = items.filter(
-		(i) => i.ref !== undefined && norm(i.ref).startsWith(folder),
-	);
-	const { target } = work;
-	const named = mine.find((i) => target && norm(i.ref ?? "") === target.file);
-	const doing = mine.find((i) => i.status === "doing");
-	const review = mine.find((i) => i.status === "review");
-	const order = target?.first
-		? [named, doing, review, mine[0]]
-		: [doing, named, review, mine[0]];
-	return order.find((i) => i !== undefined) ?? null;
+/** `named` when it is among `some`, else the only one there is, else none. */
+const onlyOf = (
+	some: readonly MapItem[],
+	named: MapItem | undefined,
+): MapItem | undefined => {
+	if (named !== undefined && some.includes(named)) return named;
+	return some.length === 1 ? some[0] : undefined;
 };
 
-/** Whether `name` (a bare folder or branch name) is the item's: by its id and a shared
-    word, or by the whole name. */
-const isNameOf = (name: Words, item: MapItem): boolean => {
-	const id = wordsOf(item.id);
-	const file = wordsOf(fileName(item.ref ?? ""));
-	const full = [wordsOf(item.title), file, afterId(file, id) ?? []];
-	const rest = /\d/.test(item.id) ? afterId(name, id) : null;
-	if (rest === null)
-		return name.length > 0 && full.some((f) => f.join(" ") === name.join(" "));
-	const known = new Set(full.flat().filter((word) => word.length > 2));
-	return rest.length === 0 || rest.some((word) => known.has(word));
+const byFolder = (items: readonly MapItem[], work: Work): MapItem | null => {
+	const folder = `.odin/artifacts/features/${work.slug}/`;
+	const mine = items.filter((i) => norm(i.ref ?? "").startsWith(folder));
+	const { target } = work;
+	const named = mine.find((i) => norm(i.ref ?? "") === target?.file);
+	const at = (status: MapItem["status"]) =>
+		onlyOf(
+			mine.filter((i) => i.status === status),
+			named,
+		);
+	const open = mine.filter((i) => i.status !== "done");
+	const order = [
+		at("doing"),
+		named,
+		at("review"),
+		onlyOf(open, named),
+		onlyOf(mine, named),
+	];
+	const asked = target?.first ? named : undefined;
+	return asked ?? order.find((i) => i !== undefined) ?? null;
+};
+
+/** An id no other name starts with by chance: letters, a separator and a number. */
+const OWN_FORM = /^\p{L}[\p{L}\p{N}]*[-_.]\p{N}+$/u;
+
+/** Whether `name` (a bare folder or branch name) is the item's (see the header). */
+const isNameOf = (name: string, { id, title, ref }: MapItem): boolean => {
+	const slug = slugOf(name);
+	const start = slugOf(id);
+	if (slug === "") return false;
+	if (OWN_FORM.test(id) && slug.startsWith(start)) return true;
+	const full = [title, fileName(ref ?? "")].map(slugOf);
+	return [start, ...full, ...full.map((f) => start + f)].includes(slug);
 };
 
 /** The map item that piece of work belongs to, or null when none, or more than one, fits. */
 const itemOf = (items: readonly MapItem[], work: Work): MapItem | null => {
 	const inFolder = byFolder(items, work);
 	if (inFolder !== null) return inFolder;
-	const branch = work.branch?.split("/").at(-1) ?? "";
-	const names = [bare(work.slug), branch].map(wordsOf);
+	const names = [bare(work.slug), work.branch?.split("/").at(-1) ?? ""];
 	const fitting = items.filter((i) => names.some((n) => isNameOf(n, i)));
 	const [only] = fitting;
 	return fitting.length === 1 && only !== undefined ? only : null;
@@ -109,13 +119,19 @@ export const pieceOfItem = (item: MapItem): Piece => ({
 });
 
 const titleIn = (view: BoardView, { slug }: Work): string | null => {
-	if (view.mode !== "features" || "status" in view.board.features) return null;
-	const feature = view.board.features.find((f) => f.slug === slug);
+	if (view.mode !== "features") return null;
+	const feature = view.plans.features.find((f) => f.slug === slug);
 	return feature?.intent?.title ?? null;
 };
 
 const owns = (row: BoardRow, slug: string): boolean =>
 	row.state === "ok" && row.current_by === "branch" && row.feature === slug;
+
+const underOwnName = (view: BoardView, work: Work): Piece => ({
+	key: `feature:${work.slug}`,
+	name: titleIn(view, work) ?? readable(work.slug),
+	item: null,
+});
 
 /** The piece of work the feature folder `work.slug` holds, whichever worktree or file
     it is seen from: the branch that owns the folder always has its say. */
@@ -124,12 +140,7 @@ export const pieceOfFeature = (view: BoardView, work: Work): Piece => {
 	const branch = work.branch ?? owner?.branch ?? null;
 	const item =
 		view.mode === "map" ? itemOf(view.board.items, { ...work, branch }) : null;
-	if (item !== null) return pieceOfItem(item);
-	return {
-		key: `feature:${work.slug}`,
-		name: titleIn(view, work) ?? readable(work.slug),
-		item: null,
-	};
+	return item === null ? underOwnName(view, work) : pieceOfItem(item);
 };
 
 const FEATURE_FILE = /^\.odin\/artifacts\/features\/([^/]+)/;
@@ -153,21 +164,32 @@ export const pieceOfRow = (view: BoardView, row: BoardRow): Piece | null => {
 	});
 };
 
-/** The piece of work the file `path` is about: its feature's, else the document itself;
-    null for a file that is not a document. */
-export const pieceOfFile = (view: BoardView, path: string): Piece | null => {
-	const file = norm(path);
-	const slug = FEATURE_FILE.exec(file)?.[1];
-	if (slug !== undefined)
-		return pieceOfFeature(view, { slug, target: { file, first: true } });
-	return file.endsWith(".md")
-		? pieceOfFeature(view, { slug: fileName(file) })
-		: null;
-};
-
 /** The whole worktree as a piece of work, for one that is on none. */
 export const pieceOfCopy = (row: BoardRow): Piece => ({
 	key: `copy:${row.path}`,
 	name: row.name,
 	item: null,
 });
+
+/** The piece of work a question in `row` is about: never a finished step, which has
+    nothing left to ask, but then the feature under its own name. */
+export const pieceAsked = (view: BoardView, row: BoardRow): Piece => {
+	const piece = pieceOfRow(view, row) ?? pieceOfCopy(row);
+	return piece.item?.status === "done" && row.feature !== null
+		? underOwnName(view, { slug: row.feature })
+		: piece;
+};
+
+/** The pieces of work the file `path` is about: every step whose `ref` it is, else its
+    feature, else the document itself; none for a file that is not a document. */
+export const piecesOfFile = (view: BoardView, path: string): Piece[] => {
+	const file = norm(path);
+	const items = view.mode === "map" ? view.board.items : [];
+	const steps = items.filter((i) => i.ref && norm(i.ref) === file);
+	if (steps.length > 0) return steps.map(pieceOfItem);
+	const slug = FEATURE_FILE.exec(file)?.[1];
+	if (slug !== undefined) return [pieceOfFeature(view, { slug })];
+	return file.endsWith(".md")
+		? [pieceOfFeature(view, { slug: fileName(file) })]
+		: [];
+};

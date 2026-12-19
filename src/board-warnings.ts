@@ -1,9 +1,10 @@
 // board-warnings.ts — every problem the board found, for the last part of `odin board`'s
 // page: two worktrees planning to edit one file, newer changes on the base to files with
-// local edits, a plan that differs between worktrees, a worktree or a question that
-// cannot be read, an approval or a plan that cannot be read, a broken GitHub snapshot, a
-// broken map, and a step marked finished before one it depends on. Each names the pieces
-// of work it touches, with plain words for their cards, so none hides in the fold.
+// local edits, a plan that differs between worktrees, a worktree, a question, a plan, an
+// approval or an acceptance that cannot be read, a broken GitHub snapshot, a broken map,
+// and a step marked finished before one it depends on. Each names the pieces of work it
+// touches, with plain words for their cards; one that no card tells is a plain line of
+// its own above the fold (looseLines), so none is only in the fold.
 
 import {
 	type Piece,
@@ -18,6 +19,7 @@ import {
 	joined,
 	listed,
 	mono,
+	NOTHING,
 	named,
 	pair,
 	plural,
@@ -40,7 +42,11 @@ export type Warning = {
 		| { readonly key: string; readonly says: Html }
 		| { readonly key: string; readonly shares: Html }
 	)[];
+	/** Its plain words for when no card tells it; absent when the page says it anyway. */
+	readonly plain?: Html;
 };
+
+// ---- between worktrees -----------------------------------------------------------------
 
 /** Other work in a few letters: its id on the map, else its name. */
 const shortName = (work: { name: string; piece: Piece | null }): Html => {
@@ -60,14 +66,10 @@ const overlapWarnings = (view: BoardView): Warning[] => {
 			const other = sides[1 - i];
 			return piece === null || other === undefined
 				? []
-				: [
-						{
-							key: piece.key,
-							shares: shortName(other),
-						},
-					];
+				: [{ key: piece.key, shares: shortName(other) }];
 		});
 		const names = sides.map((s) => mono(s.name));
+		const plain = sides.map((s) => named(s.piece?.name ?? s.name));
 		return {
 			title: "File overlap",
 			text: h`${joined(names, " and ")} both plan to edit ${plural(o.paths.length, "shared file")}.`,
@@ -76,6 +78,7 @@ const overlapWarnings = (view: BoardView): Warning[] => {
 				pair("slices", joined(o.slices.map(mono))),
 			],
 			cards,
+			plain: h`${joined(plain, " and ")} share files.`,
 		};
 	});
 };
@@ -92,6 +95,7 @@ const conflictWarnings = (view: BoardView): Warning[] =>
 				text: h`${mono(row.name)} has uncommitted changes to ${plural(rebase.files.length, "file")} that also changed on ${mono(row.behind_base?.ref ?? "its base")}.`,
 				pairs: [pair("conflicting files", joined(rebase.files.map(mono)))],
 				cards: piece === null ? [] : [{ key: piece.key, says }],
+				plain: h`Some files with open edits in ${named(row.name)} also changed in the main version.`,
 			},
 		];
 	});
@@ -99,7 +103,7 @@ const conflictWarnings = (view: BoardView): Warning[] =>
 const planWarnings = (view: BoardView): Warning[] => {
 	const { fleet, worktrees: rows } = view.board;
 	return fleet.drift.map(({ feature, worktrees }): Warning => {
-		const { key } = pieceOfFeature(view, { slug: feature });
+		const { key, name } = pieceOfFeature(view, { slug: feature });
 		const says = h`Its plan is not the same in every copy of the project.`;
 		return {
 			title: "Plan mismatch",
@@ -111,9 +115,13 @@ const planWarnings = (view: BoardView): Warning[] => {
 				),
 			],
 			cards: [{ key, says }],
+			plain: h`The plan of ${named(name)} is not the same in every copy of the project.`,
 		};
 	});
 };
+
+// ---- what could not be read --------------------------------------------------------------
+// The Waiting section says above the fold that something could not be checked.
 
 const unreadCopy = (row: BoardRow): Warning[] => {
 	if (row.state === "ok" || row.state === "unknown (bare)") return [];
@@ -145,64 +153,74 @@ const unreadAsk = (view: BoardView, row: BoardRow): Warning[] => {
 	];
 };
 
+/** The approvals and acceptances of `feature` that could not be told. */
+const unreadPlans = (view: BoardView, feature: FeatureView): Warning[] => {
+	const { key } = pieceOfFeature(view, { slug: feature.slug });
+	const { intent, slices } = feature;
+	const approvals = [...(intent === null ? [] : [intent]), ...slices]
+		.filter(({ approval }) =>
+			["unknown", "broken"].includes(approvalState(approval)),
+		)
+		.map(({ file, approval }) => ({
+			title: "Unreadable approval",
+			text: h`Odin could not tell if ${mono(file)} is approved.`,
+			pairs: [pair("reason", span(approval))],
+			cards: [{ key, says: h`Odin could not tell if its plan is approved.` }],
+		}));
+	const acceptances = slices.flatMap(({ file, acceptance }) =>
+		acceptance?.state === "broken"
+			? [
+					{
+						title: "Unreadable acceptance",
+						text: h`Odin could not tell if ${mono(file)} is accepted.`,
+						pairs: [pair("reason", span(acceptance.reason))],
+						cards: [{ key, says: h`Odin could not tell if you accepted it.` }],
+					},
+				]
+			: [],
+	);
+	return [...approvals, ...acceptances];
+};
+
+/** The places whose plans or questions could not be read, and why. */
+const unreadPlaces = (view: BoardView): Warning[] => {
+	const own = view.mode === "features" ? view.board.features : [];
+	const reasons = new Set([
+		...("status" in own ? [own.reason] : []),
+		...view.plans.unread,
+	]);
+	return [...reasons].map((why) => ({
+		title: "Not checked",
+		text: h`Some plans or questions could not be read.`,
+		pairs: [pair("reason", span(why))],
+		cards: [],
+	}));
+};
+
+// ---- the maps --------------------------------------------------------------------------
+
 /** A step marked finished although one it depends on is not (an `uncertain` map). */
 const earlyWarnings = (items: readonly MapItem[]): Warning[] =>
 	items.flatMap((item): Warning[] => {
 		const open = item.status === "done" ? openDeps(item, items) : [];
 		if (open.length === 0) return [];
+		const names = listed(open.map((d) => named(d.title)));
 		return [
 			{
 				title: "Finished too early",
-				text: h`${named(item.title)} ${idOf(item.id)} is marked finished, but ${listed(open.map((d) => named(d.title)))} is not.`,
+				text: h`${named(item.title)} ${idOf(item.id)} is marked finished, but ${names} is not.`,
 				pairs: [],
 				cards: [
 					{
 						key: pieceOfItem(item).key,
-						says: h`Marked finished before ${listed(open.map((d) => named(d.title)))}.`,
+						says: h`Marked finished before ${names}.`,
 					},
 				],
 			},
 		];
 	});
 
-const approvalWarnings = (
-	view: BoardView,
-	features: readonly FeatureView[],
-): Warning[] =>
-	features.flatMap((f) =>
-		[...(f.intent === null ? [] : [f.intent]), ...f.slices]
-			.filter((file) =>
-				["unknown", "broken"].includes(approvalState(file.approval)),
-			)
-			.map((file) => ({
-				title: "Unreadable approval",
-				text: h`Odin could not tell if ${mono(file.file)} is approved.`,
-				pairs: [pair("reason", span(file.approval))],
-				cards: [
-					{
-						key: pieceOfFeature(view, { slug: f.slug }).key,
-						says: h`Odin could not tell if its plan is approved.`,
-					},
-				],
-			})),
-	);
-
-const viewWarnings = (view: BoardView): Warning[] => {
-	if (view.mode === "map") {
-		const { snapshot, items } = view.board;
-		const early = earlyWarnings(items);
-		if (snapshot?.status !== "broken") return early;
-		const sync = {
-			title: "GitHub copy unreadable",
-			text: h`The saved copy of the GitHub issues could not be read.`,
-			pairs: [
-				pair("file", mono(snapshot.path)),
-				pair("reason", span(snapshot.reason)),
-			],
-			cards: [],
-		};
-		return [...early, sync];
-	}
+const mapWarnings = (view: BoardView): Warning[] => {
 	if (view.mode === "map-list")
 		return view.board.maps
 			.filter((m) => m.state === "broken")
@@ -212,11 +230,19 @@ const viewWarnings = (view: BoardView): Warning[] => {
 				pairs: [],
 				cards: [],
 			}));
-	const { features } = view.board;
-	if (!("status" in features)) return approvalWarnings(view, features);
-	const pairs = [pair("reason", span(features.reason))];
-	const text = h`The plans of the features could not be read.`;
-	return [{ title: "Unreadable plans", text, pairs, cards: [] }];
+	if (view.mode === "features") return [];
+	const { snapshot, items } = view.board;
+	const early = earlyWarnings(items);
+	if (snapshot?.status !== "broken") return early;
+	const text = h`The saved copy of the GitHub issues could not be read.`;
+	const pairs = [
+		pair("file", mono(snapshot.path)),
+		pair("reason", span(snapshot.reason)),
+	];
+	return [
+		...early,
+		{ title: "GitHub copy unreadable", text, pairs, cards: [], plain: text },
+	];
 };
 
 /** Every problem of `view`, the ones between worktrees first. */
@@ -228,9 +254,17 @@ export const warningsOf = (view: BoardView): Warning[] => {
 		...planWarnings(view),
 		...rows.flatMap(unreadCopy),
 		...rows.flatMap((row) => unreadAsk(view, row)),
-		...viewWarnings(view),
+		...view.plans.features.flatMap((f) => unreadPlans(view, f)),
+		...unreadPlaces(view),
+		...mapWarnings(view),
 	];
 };
+
+// ---- above the fold ----------------------------------------------------------------------
+
+const onceEach = (lines: readonly Html[]): Html[] => [
+	...new Map(lines.map((line) => [line.html, line])).values(),
+];
 
 /** What the card of the piece `key` says of `warnings`, each thing once. */
 export const warningsFor = (
@@ -239,9 +273,33 @@ export const warningsFor = (
 ): Html[] => {
 	const mine = warnings.flatMap((w) => w.cards.filter((c) => c.key === key));
 	const shares = mine.flatMap((c) => ("shares" in c ? [c.shares] : []));
-	const says = [
+	return onceEach([
 		...(shares.length === 0 ? [] : [h`Shares files with ${listed(shares)}.`]),
 		...mine.flatMap((c) => ("says" in c ? [c.says] : [])),
-	];
-	return [...new Map(says.map((s) => [s.html, s])).values()];
+	]);
+};
+
+/** The keys of the pieces of work that have a place of their own on the page. */
+const placesIn = (view: BoardView): Set<string> => {
+	const pieces = {
+		map: () => (view.mode === "map" ? view.board.items.map(pieceOfItem) : []),
+		features: () => view.plans.features.map((f) => pieceOfFeature(view, f)),
+		"map-list": () => [],
+	}[view.mode]();
+	return new Set(pieces.map((p) => p.key));
+};
+
+/** One plain line for each problem that no card tells. */
+export const looseLines = (
+	view: BoardView,
+	warnings: readonly Warning[],
+): Html => {
+	const places = placesIn(view);
+	const loose = warnings.filter((w) => !w.cards.some((c) => places.has(c.key)));
+	const lines = onceEach(loose.flatMap((w) => w.plain ?? []));
+	return lines.length === 0
+		? NOTHING
+		: h`<section class="loose">
+${lines.map((line) => h`<p class="note">${line}</p>\n`)}</section>
+`;
 };

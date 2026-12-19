@@ -2,31 +2,39 @@
 // piece of work, with everything that waits in it and what to do about it. In order: an
 // agent's open question, a map step blocked on the human, a plan without an approval, a
 // plan that changed after it, a built step to accept, and files Odin cannot reconcile.
+// Every plan the page knows is looked at (board-plans.ts), not only the current feature's.
 // Several worktrees can share one gitignored `.odin/`, so a file waits once however many
-// name it. Where Odin could not tell, the page says so and never that nothing waits.
+// name it. What Odin could not check is always said, and nothing is called calm then.
 
 import {
 	norm,
 	type Piece,
+	pieceAsked,
 	pieceOfCopy,
-	pieceOfFeature,
-	pieceOfFile,
 	pieceOfItem,
 	pieceOfRow,
+	piecesOfFile,
 } from "./board-copy.ts";
 import {
 	clock,
 	type Html,
 	h,
 	idOf,
+	joined,
 	NOTHING,
 	named,
 	plural,
 	section,
 } from "./board-html-parts.ts";
-import type { BoardRow, MapBoard } from "./board-read.ts";
+import type { BoardRow } from "./board-read.ts";
 import type { BoardView } from "./board-view.ts";
-import type { FeatureView } from "./status-artifacts.ts";
+import {
+	approvalState,
+	type FileView,
+	isApproved,
+	type SliceView,
+} from "./status-artifacts.ts";
+import { IN_REVIEW } from "./status-next.ts";
 
 type Kind =
 	| "question"
@@ -43,8 +51,6 @@ type Note = {
 	readonly on: string;
 	/** When a question was asked (ISO). */
 	readonly at?: string;
-	/** The work is already marked finished. */
-	readonly finished?: boolean;
 };
 
 /** Everything that waits in one piece of work. */
@@ -59,7 +65,7 @@ const questionsOf = (view: BoardView): Note[] =>
 	view.board.worktrees.flatMap((row): Note[] => {
 		const { waiting_on: waiting } = row;
 		if (row.state !== "ok" || waiting?.who !== "human") return [];
-		const piece = pieceOfRow(view, row) ?? pieceOfCopy(row);
+		const piece = pieceAsked(view, row);
 		return [{ kind: "question", piece, on: row.path, at: waiting.asked_at }];
 	});
 
@@ -68,40 +74,54 @@ const APPROVAL_KIND: { readonly [state: string]: Kind } = {
 	reopens: "re-approve",
 };
 
-const mapNotes = (board: MapBoard): Note[] => {
-	const blocked = board.items
-		.filter((i) => i.status === "blocked" && i.owner === "human")
-		.map((i): Note => ({ kind: "blocked", piece: pieceOfItem(i), on: i.id }));
-	const unapproved = board.drift.flatMap((d): Note[] => {
-		if (!("ref" in d)) return [];
-		const item = board.items.find((i) => i.id === d.item);
-		const kind = APPROVAL_KIND[d.approval];
-		if (item === undefined || kind === undefined) return [];
-		const finished = item.status === "done";
-		return [{ kind, piece: pieceOfItem(item), on: d.ref, finished }];
-	});
-	return [...blocked, ...unapproved];
-};
+/** A file someone approves: a feature's intent or slice, or a flat brief. */
+type Plan = Pick<FileView, "file" | "status" | "approval">;
+
+const plansIn = ({ plans }: BoardView): Plan[] => [
+	...plans.features.flatMap((f) => [
+		...(f.intent === null ? [] : [f.intent]),
+		...f.slices,
+	]),
+	...plans.briefs.flatMap(({ file, status, approval }) =>
+		approval === undefined ? [] : [{ file, status, approval }],
+	),
+];
+
+/** `kind` for every piece of work the file is about. */
+const fileNotes = (view: BoardView, kind: Kind, file: string): Note[] =>
+	piecesOfFile(view, file).map((piece) => ({ kind, piece, on: file }));
+
+/** Plans that changed after their approval, and written ones that have none. */
+const planNotes = (view: BoardView): Note[] =>
+	plansIn(view)
+		.filter((p) => p.approval !== "none" || IN_REVIEW.has(p.status))
+		.flatMap(({ file, approval }) => {
+			const kind = APPROVAL_KIND[approval];
+			return kind === undefined ? [] : fileNotes(view, kind, file);
+		});
+
+const isToAccept = ({ acceptance }: SliceView): boolean =>
+	acceptance?.state === "awaiting" || acceptance?.state === "void";
 
 /** Slices that are built and wait for the developer to accept them (again). */
-const acceptNotes = (
-	view: BoardView,
-	features: readonly FeatureView[],
-): Note[] =>
-	features.flatMap((f) =>
-		f.slices
-			.filter((s) => ["awaiting", "void"].includes(s.acceptance?.state ?? ""))
-			.map((s) => ({
-				kind: "accept",
-				piece: pieceOfFeature(view, { slug: f.slug }),
-				on: s.file,
-			})),
-	);
+const acceptNotes = (view: BoardView): Note[] =>
+	view.plans.features
+		.flatMap((f) => f.slices.filter(isToAccept))
+		.flatMap((s) => fileNotes(view, "accept", s.file));
 
-const viewNotes = (view: BoardView): Note[] => {
-	if (view.mode === "map") return mapNotes(view.board);
-	if (view.mode !== "features" || "status" in view.board.features) return [];
-	return acceptNotes(view, view.board.features);
+/** Steps blocked on the developer, and steps begun on a plan without an approval. */
+const mapNotes = (view: BoardView): Note[] => {
+	if (view.mode !== "map") return [];
+	const { items, drift } = view.board;
+	const blocked = items
+		.filter((i) => i.status === "blocked" && i.owner === "human")
+		.map((i): Note => ({ kind: "blocked", piece: pieceOfItem(i), on: i.id }));
+	const unapproved = drift.flatMap((d): Note[] => {
+		if (!("ref" in d)) return [];
+		const kind = APPROVAL_KIND[d.approval];
+		return kind === undefined ? [] : fileNotes(view, kind, d.ref);
+	});
+	return [...blocked, ...unapproved];
 };
 
 const STEP_KIND: { readonly [action: string]: Kind } = {
@@ -116,12 +136,22 @@ const stepNotes = (view: BoardView): Note[] =>
 		const kind = STEP_KIND[row.next?.action ?? ""];
 		if (row.state !== "ok" || kind === undefined) return [];
 		const target = row.next?.target ?? null;
-		const piece =
-			(target === null ? null : pieceOfFile(view, target)) ??
-			pieceOfRow(view, row) ??
-			pieceOfCopy(row);
-		return [{ kind, piece, on: target ?? row.path }];
+		const named = target === null ? [] : fileNotes(view, kind, target);
+		const piece = pieceOfRow(view, row) ?? pieceOfCopy(row);
+		return named.length > 0 ? named : [{ kind, piece, on: target ?? row.path }];
 	});
+
+/** Whether a note holds: one on a plan whose own copy is approved comes from a copy that
+    is out of date. */
+const holdsIn = (view: BoardView): ((note: Note) => boolean) => {
+	const approved = new Set(
+		plansIn(view)
+			.filter((p) => isApproved(p.approval))
+			.map((p) => p.file),
+	);
+	return ({ kind, on }) =>
+		!(kind === "approve" || kind === "re-approve") || !approved.has(norm(on));
+};
 
 const ORDER: readonly Kind[] = [
 	"question",
@@ -134,22 +164,26 @@ const ORDER: readonly Kind[] = [
 
 /** Everything that waits for the developer, one entry per piece of work. */
 export const waitingOf = (view: BoardView): Waiting[] => {
-	const seen = new Set<string>();
-	const pieces = new Map<string, Note[]>();
-	const all = [...questionsOf(view), ...viewNotes(view), ...stepNotes(view)];
-	for (const note of all) {
+	const pieces = new Map<string, Map<string, Note>>();
+	const all = [
+		...questionsOf(view),
+		...mapNotes(view),
+		...planNotes(view),
+		...acceptNotes(view),
+		...stepNotes(view),
+	];
+	for (const note of all.filter(holdsIn(view))) {
+		const { key } = note.piece;
+		const mine = pieces.get(key) ?? new Map<string, Note>();
 		const on = `${note.kind} ${norm(note.on)}`;
-		if (seen.has(on)) continue;
-		seen.add(on);
-		const mine = pieces.get(note.piece.key) ?? [];
-		pieces.set(note.piece.key, [...mine, note]);
+		if (!mine.has(on)) mine.set(on, note);
+		pieces.set(key, mine);
 	}
 	const rank = (n: Note) => ORDER.indexOf(n.kind);
-	return [...pieces.values()].flatMap((notes) => {
-		const [first, ...rest] = notes.toSorted((a, b) => rank(a) - rank(b));
-		return first === undefined
-			? []
-			: [{ piece: first.piece, notes: [first, ...rest] }];
+	return [...pieces.values()].flatMap((mine) => {
+		const notes = [...mine.values()].toSorted((a, b) => rank(a) - rank(b));
+		const [first] = notes;
+		return first === undefined ? [] : [{ piece: first.piece, notes }];
 	});
 };
 
@@ -178,7 +212,13 @@ const asked: Say = (notes, _, now) => {
 };
 
 const finishedBut = (notes: readonly Note[]): Html =>
-	notes.some((n) => n.finished) ? h`it is marked finished, but ` : NOTHING;
+	notes.some((n) => n.piece.item?.status === "done")
+		? h`it is marked finished, but `
+		: NOTHING;
+
+/** Whether the file that waits is the map step's own, not one of several in it. */
+const isItself = ({ piece, on }: Note): boolean =>
+	piece.item?.ref !== undefined && norm(piece.item.ref) === norm(on);
 
 const SAY: { readonly [K in Kind]: Say } = {
 	question: asked,
@@ -188,7 +228,7 @@ const SAY: { readonly [K in Kind]: Say } = {
 	"re-approve": (n, also) =>
 		h`${finishedBut(n)}${its(n, "its plan", "plans")} ${also}changed after it was approved, so it needs your yes again.`,
 	accept: (n, also) =>
-		h`${its(n, "a step of it", "steps")} ${also}${n.length === 1 ? "is" : "are"} built and ${n.length === 1 ? "waits" : "wait"} for you to accept ${n.length === 1 ? "it" : "them"}.`,
+		h`${finishedBut(n)}${its(n, n.every(isItself) ? "it" : "a step of it", "steps")} ${n.length === 1 ? "is" : "are"} ${also}built and ${n.length === 1 ? "waits" : "wait"} for you to accept ${n.length === 1 ? "it" : "them"}.`,
 	reconcile: (_, also) =>
 		h`Odin ${also}found files that it cannot read or that do not agree.`,
 };
@@ -259,26 +299,51 @@ const isUntold = (row: BoardRow): boolean =>
 	(row.state !== "ok" && row.state !== "unknown (bare)") ||
 	untoldAsk(row) !== null;
 
-const calm = (view: BoardView): Html => {
+/** Whether some plan, approval or acceptance, or a question, could not be read. */
+const hasUnread = (view: BoardView): boolean =>
+	view.plans.unread.length > 0 ||
+	(view.mode === "features" && "status" in view.board.features) ||
+	plansIn(view).some(({ approval }) =>
+		["unknown", "broken"].includes(approvalState(approval)),
+	) ||
+	view.plans.features.some((f) =>
+		f.slices.some((s) => s.acceptance?.state === "broken"),
+	);
+
+/** What Odin could not check, or null when it checked everything. */
+const uncheckedOf = (view: BoardView): Html | null => {
 	const untold = view.board.worktrees.filter(isUntold).length;
-	if (untold > 0)
-		return h`<p class="paper calm">Odin found nothing that waits for you, but it could not check ${plural(untold, "copy", "copies")} of the project. The last part of this page says why.</p>
-`;
-	if (view.mode === "features" && "status" in view.board.features)
-		return h`<p class="paper calm">No open question. Odin could not read the plans, so one may still need your yes.</p>
-`;
-	return h`<p class="calm">No open question, and no plan that needs your yes.</p>
-`;
+	const copies = h`${plural(untold, "copy", "copies")} of the project`;
+	const parts = [
+		...(untold === 0 ? [] : [copies]),
+		...(hasUnread(view) ? [h`every plan and question`] : []),
+	];
+	return parts.length === 0 ? null : joined(parts, " or ");
 };
+
+const calm = (unchecked: Html | null): Html =>
+	unchecked === null
+		? h`<p class="calm">No open question, and no plan that needs your yes.</p>
+`
+		: h`<p class="paper calm">Odin found nothing that waits for you, but it could not check ${unchecked}, so something may still wait for you. The last part of this page says why.</p>
+`;
 
 export const waitingSection = (
 	view: BoardView,
 	waiting: readonly Waiting[],
 	now: number,
-): Html =>
-	waiting.length === 0
-		? section("Waiting for you", NOTHING, calm(view))
-		: h`<section class="you paper"><h2>Waiting for you</h2>
-<ul>
-${waiting.map((w) => entryOf(w, now))}</ul></section>
+): Html => {
+	const unchecked = uncheckedOf(view);
+	if (waiting.length === 0)
+		return section("Waiting for you", NOTHING, calm(unchecked));
+	const more =
+		unchecked === null
+			? NOTHING
+			: h`<p class="note">Odin could not check ${unchecked}, so something may still wait for you. The last part of this page says why.</p>
 `;
+	return h`<section class="you paper"><h2>Waiting for you</h2>
+<ul>
+${waiting.map((w) => entryOf(w, now))}</ul>
+${more}</section>
+`;
+};

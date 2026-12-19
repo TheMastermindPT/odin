@@ -1,6 +1,6 @@
 // board-redact.ts — the one path redaction of `odin board` (W3c S4c): a git- or
 // file-derived reason string (a worktree's `state`, its `next` reason and target, `waiting_on`,
-// `behind_base` and `rebase` reasons, the features reason, the snapshot reason, the
+// `behind_base` and `rebase` reasons, a plan's status, approval and acceptance, the features reason, the snapshot reason, the
 // board's diagnostics) can hold an absolute path. Before anything is rendered the board
 // goes through `redactView`, so the HTML page and `--text` show the same redacted
 // reasons: the repository root becomes `.`, the home folder `~`. `odin cross` redacts
@@ -11,8 +11,16 @@
 // (a row's `path`, a drift's `worktree`) are left alone: they are never rendered.
 
 import type { BoardView } from "./board-html.ts";
+import type { Plans } from "./board-plans.ts";
 import type { BoardRow } from "./board-read.ts";
 import type { Snapshot } from "./board-snapshot.ts";
+import type {
+	Acceptance,
+	DocStatus,
+	FeatureView,
+	FileView,
+	SliceView,
+} from "./status-artifacts.ts";
 
 export type Redact = (text: string) => string;
 
@@ -89,13 +97,56 @@ const snapshotOf = (snapshot: Snapshot | null, redact: Redact) =>
 		? { ...snapshot, reason: redact(snapshot.reason) }
 		: snapshot;
 
+const docOf = <T extends { readonly status: DocStatus }>(
+	doc: T,
+	redact: Redact,
+): T => {
+	const { status } = doc;
+	if (typeof status === "string") return doc;
+	return { ...doc, status: { ...status, reason: redact(status.reason) } };
+};
+
+const fileOf = <T extends FileView>(file: T, redact: Redact): T => ({
+	...docOf(file, redact),
+	approval: redact(file.approval),
+});
+
+const acceptanceOf = (one: Acceptance, redact: Redact): Acceptance => {
+	if (one.state === "awaiting") return one;
+	if (one.state === "accepted")
+		return { ...one, reason: one.reason && redact(one.reason) };
+	return { ...one, reason: redact(one.reason) };
+};
+
+const sliceOf = (slice: SliceView, redact: Redact): SliceView => {
+	const { acceptance } = slice;
+	const shown = fileOf(slice, redact);
+	return acceptance === undefined
+		? shown
+		: { ...shown, acceptance: acceptanceOf(acceptance, redact) };
+};
+
+const featureOf = (feature: FeatureView, redact: Redact): FeatureView => ({
+	...docOf(feature, redact),
+	intent: feature.intent && fileOf(feature.intent, redact),
+	slices: feature.slices.map((s) => sliceOf(s, redact)),
+});
+
+const plansOf = (plans: Plans, redact: Redact): Plans => ({
+	features: plans.features.map((f) => featureOf(f, redact)),
+	briefs: plans.briefs.map((b) => docOf(b, redact)),
+	unread: plans.unread.map(redact),
+});
+
 /** `view` with every reason it renders redacted. */
 export const redactView = (view: BoardView, redact: Redact): BoardView => {
 	const worktrees = view.board.worktrees.map((r) => rowOf(r, redact));
+	const plans = plansOf(view.plans, redact);
 	switch (view.mode) {
 		case "map":
 			return {
 				mode: "map",
+				plans,
 				board: {
 					...view.board,
 					worktrees,
@@ -106,17 +157,18 @@ export const redactView = (view: BoardView, redact: Redact): BoardView => {
 			const { features } = view.board;
 			return {
 				mode: "features",
+				plans,
 				board: {
 					...view.board,
 					worktrees,
 					features:
 						"status" in features
 							? { ...features, reason: redact(features.reason) }
-							: features,
+							: features.map((f) => featureOf(f, redact)),
 				},
 			};
 		}
 		case "map-list":
-			return { mode: "map-list", board: { ...view.board, worktrees } };
+			return { mode: "map-list", plans, board: { ...view.board, worktrees } };
 	}
 };

@@ -68,8 +68,17 @@ export const step = (id, title, status, extra = {}) => ({
 
 const NO_FLEET = { overlaps: [], drift: [] };
 
-export const mapView = (items, extra = {}) => ({
+/** What was read of the plans: every feature, every flat brief, what was unreadable. */
+export const plans = (features = [], extra = {}) => ({
+	features,
+	briefs: [],
+	unread: [],
+	...extra,
+});
+
+export const mapView = (items, extra = {}, read = plans()) => ({
 	mode: "map",
+	plans: read,
 	board: {
 		map: {
 			effort: "kiln",
@@ -87,11 +96,13 @@ export const mapView = (items, extra = {}) => ({
 
 export const featuresView = (features, extra = {}) => ({
 	mode: "features",
+	plans: plans("status" in features ? [] : features),
 	board: { features, worktrees: [row("main")], fleet: NO_FLEET, ...extra },
 });
 
-export const listView = (maps, extra = {}) => ({
+export const listView = (maps, extra = {}, read = plans()) => ({
 	mode: "map-list",
+	plans: read,
 	board: { maps, worktrees: [row("main")], fleet: NO_FLEET, ...extra },
 });
 
@@ -119,7 +130,10 @@ export const feature = (slug, slices, extra = {}) => ({
 		approval: "matches",
 		provenance: null,
 	},
-	slices,
+	slices: slices.map((s) => ({
+		...s,
+		file: `${FEATURES}/${slug}/slices/${s.id}.md`,
+	})),
 	...extra,
 });
 

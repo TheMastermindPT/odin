@@ -286,12 +286,14 @@ p.paper {
 .now p + p {
 	margin-top: 4px;
 }
-.ask {
-	color: var(--odin-seal);
-	font-weight: 500;
+section.loose {
+	margin-top: 22px;
 }
 .note {
 	color: var(--odin-soft);
+}
+ul + .note {
+	margin-top: 14px;
 }
 .note::before {
 	border: 1.5px solid currentcolor;
@@ -319,6 +321,10 @@ p.paper {
 .next p,
 .steps p {
 	color: var(--odin-soft);
+}
+p.ask {
+	color: var(--odin-seal);
+	font-weight: 500;
 }
 .rows {
 	column-gap: 30px;
