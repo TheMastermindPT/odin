@@ -24,8 +24,10 @@
 //              one on another fd (`3<<M`, `{fd}<<M`) is never read
 //
 // Importable: heredocOperatorAt, markerOf, heredocBodyAt, maskSpans, isSinkCommand,
-// isSinkBody, isLiteralWord, joinedLineAt, pipedOnLine, fdBefore, redirectsStdin,
+// isSinkBody, isCodeBody, isLiteralWord, joinedLineAt, pipedOnLine, fdBefore, redirectsStdin,
 // joinsLines.
+
+import { isProgram } from "./_code-names.mjs";
 
 // The commands whose heredoc body is data: they write it out, never run it.
 const SINKS = new Set(["cat", "tee"]);
@@ -111,6 +113,15 @@ export const isSinkCommand = ({ name, unsafe }) => SINKS.has(name) && !unsafe;
 export const isSinkBody = ({ sinkCommand, quoted }, { body, terminated }) =>
 	terminated &&
 	sinkCommand &&
+	(quoted || !EXPANSION.test(body)) &&
+	!joinsLines({ quoted }, { body });
+
+/** True when a body read is Python or JavaScript as written: its command is one that
+    runs it (`program`, isProgram), it ends at its marker and the shell expands nothing
+    in it. */
+export const isCodeBody = ({ program, quoted }, { body, terminated }) =>
+	terminated &&
+	isProgram(program) &&
 	(quoted || !EXPANSION.test(body)) &&
 	!joinsLines({ quoted }, { body });
 

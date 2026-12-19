@@ -1384,7 +1384,7 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 		it("later sink body after the RUN body with cd still inherits moved: denied", () => {
 			expect(
 				decideBash(
-					"cat > notes <<'A'; bash <<'B'; cat > notes2 <<'C'\nhello\nA\ncd sub\nB\nplayer.key\nC",
+					"cat > notes <<'A'; bash <<'B'; cat > notes2 <<'C'\nhello\nA\ncd sub\nB\n.env\nC",
 					empty,
 				),
 			).not.toBe(null);
@@ -1586,9 +1586,9 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 	});
 
 	it("a cd before the sink still moves its body words: denied", () => {
-		expect(
-			decideBash("cd sub && cat > a <<'EOF'\nplayer.key\nEOF", empty),
-		).not.toBe(null);
+		expect(decideBash("cd sub && cat > a <<'EOF'\n.env\nEOF", empty)).not.toBe(
+			null,
+		);
 	});
 
 	describe("Bash escapes", () => {

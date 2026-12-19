@@ -29,7 +29,9 @@
 // Threat model: it stops a call whose own text names a secret file that a command
 // would open. A heredoc body fed to an interpreter (`python - <<'EOF'`) is code: it
 // can open a file or change folder where the shell parser cannot see it, so its words
-// are judged by name, like the command line. A body fed to a top-level, unpiped `cat`
+// are judged by name, like the command line, except an unquoted name of code in a
+// Python or JavaScript body (`runner.env`, `event.key`, _code-names.mjs): that is an
+// attribute, and counts only when a file of that name exists. A body fed to a top-level, unpiped `cat`
 // or `tee` is written out, not run: only the shell's own expansion (`$(…)` or a
 // backtick, with an unquoted marker) could open a file from it, and such a body is
 // judged by name too. When unsure (a compound opener before it, a pipe after it on
@@ -37,7 +39,7 @@
 // that the shell would not expand counts only when that file exists, since a missing
 // file cannot leak. The heredoc-aware Bash reading is joined with the flat reading
 // the guard had before (the masked-base invariant, _secret-read-targets.mjs): it can
-// only add words, except the literals of a terminated sink body with no directory
+// only add words, except those names of code and the literals of a terminated sink body with no directory
 // change before it, so a misread comment, escape or marker never hides a word.
 //
 // Gaps (it reduces exposure, it does not guarantee it): a Grep with no path or glob
