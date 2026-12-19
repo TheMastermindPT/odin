@@ -111,6 +111,11 @@ const argsOf = (
 	...REFUSED_TOOLS,
 ];
 
+/** A session that goes on keeps the system prompt it started with, so what it must know
+    now comes with the message too. */
+const promptOf = ({ turn }: Turn, { prompt, lead }: Start): string =>
+	turn === 1 ? prompt : `${prompt}\n\n${ASKING} ${askLead(lead)}`;
+
 const LIST_MS = 60_000;
 
 const LAUNCHER = fileURLToPath(new URL("./run-launch.ts", import.meta.url));
@@ -139,7 +144,7 @@ export class Host {
 		const { cwd, env, dir } = this.#at;
 		mkdirSync(dir, { recursive: true, mode: 0o700 });
 		const base = this.base(turn);
-		const call = { args: argsOf(turn, as), prompt: as.prompt, cwd };
+		const call = { args: argsOf(turn, as), prompt: promptOf(turn, as), cwd };
 		writeFileSync(`${base}.json`, JSON.stringify(call), { mode: 0o600 });
 		const { status, error } = spawnSync(
 			process.execPath,

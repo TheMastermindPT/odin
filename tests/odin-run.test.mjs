@@ -334,6 +334,7 @@ describe("R4 a question of a session is shown and answered where odin run runs",
 			const { exitCode, envelope, text, said } = first;
 			expect(exitCode).toBe(1);
 			expect(said.at(-1)).toMatch(/implement {4}asked, \d+ s$/);
+			expect(said.join("\n")).not.toContain("Which games?");
 			expect(envelope.data).toMatchObject({
 				stopped: "question",
 				asked: ASKED,
@@ -372,6 +373,9 @@ describe("R4 a question of a session is shown and answered where odin run runs",
 			const [one, two] = w.claude.calls();
 			expect(two).toMatchObject({ turn: "--resume", id: one.id, mark: "1" });
 			expect(two.prompt).toContain('\n\nRecent; "só 2v2", não é?\n\n');
+			expect(one.prompt).toBe(`/odin:implement ${slicePath(w)}`);
+			expect(two.prompt).toContain("ODIN-QUESTION {");
+			expect(two.prompt).toMatch(/No tech lead's session can be asked now/);
 			expect(said[0]).toBe("alpha s1: implement    goes on with your answer");
 			expect(envelope.data.state).toBe("review-or-accept");
 		},
@@ -482,6 +486,8 @@ describe("R4 a question of a session is shown and answered where odin run runs",
 				during: [
 					() => w.claude.called(1),
 					() => w.claude.print(text(asking()), result(asking())),
+					() => {},
+					(skip) => skip(MIN),
 					() => {},
 					() => expect(w.claude.calls()).toHaveLength(1),
 					() => w.claude.stop({ status: 0 }),

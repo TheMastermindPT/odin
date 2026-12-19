@@ -7,8 +7,8 @@
 //   an Unsure  its process is gone, and whether the session still works cannot be told,
 //              so it is not noted as ended and nothing may start beside it.
 // How long a turn may take is not limited, and it is never silent: what the session says,
-// at most every two minutes; every command that was refused; a question, as soon as its
-// turn is over, also while something it started still runs; and when nothing was printed
+// at most every two minutes; every command that was refused; a question, also while
+// something its turn started still runs; and when nothing was printed
 // for five minutes, that, with the last thing it did.
 //
 // Importable: watchTurn, Ended, Unsure.
@@ -28,6 +28,8 @@ const POLL_MS = 2_000;
 const MIN_MS = 60_000;
 const NEWS_MS = 2 * MIN_MS;
 const QUIET_MS = 5 * MIN_MS;
+/** How long a process may take to end after its turn, before its question is said. */
+const EXIT_MS = 30_000;
 /** How long a turn may take to print its first line. */
 const START_MS = MIN_MS;
 const LINE = 200;
@@ -151,6 +153,7 @@ class Watcher {
 
 	/** A question of a turn that is over, while its process still runs. */
 	#tellQuestion(): void {
+		if (this.#w.now() - this.#quietAt < EXIT_MS) return;
 		const asked = this.#told.isOver ? this.#told.asked : null;
 		if (asked === null || asked === this.#shown) return;
 		this.#shown = asked;
