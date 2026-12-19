@@ -51,7 +51,7 @@ Then restart Claude Code. You need [Node.js 24 or newer](https://nodejs.org) and
 
 ## One change, step by step
 
-<img src="./docs/assets/walk.webp" width="100%" alt="Six steps in the snow under a moon that fills: asks first, reads your code, agrees what done means, builds and proves a piece, looks for mistakes, opens the pull request. The same steps are listed below.">
+<img src="./docs/assets/walk.webp" width="100%" alt="Six steps in the snow, each with a fuller moon: asks first, reads your code, agrees what done means, builds and proves a piece, looks for mistakes, opens the pull request. The same steps are listed below.">
 
 Each step is its own command. It saves its result in your project and names the next command. You approve each piece.
 
