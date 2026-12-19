@@ -111,10 +111,8 @@ const designOutcome = (r: NextReads, file: string, call: Call): Placed => {
 	const contract = designContract(r, file, call);
 	const doc = r.docAt(file);
 	const head = headOf(r);
-	const base = firstBase(
-		r,
-		head,
-		() => r.sliceLook.preflightAt(null, contract, head) !== null,
+	const base = firstBase(r, head, () =>
+		r.preflightsOf(null, contract).some((p) => p.commit === head),
 	);
 	const where = (lane: Lane): Where =>
 		placed(

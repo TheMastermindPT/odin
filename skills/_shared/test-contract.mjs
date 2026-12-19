@@ -8,8 +8,10 @@
 // Anything else is unreadable: slice-preflight.mjs lists it as `unchecked:`, and
 // validate-artifact.mjs --finalizing rejects it in a section not yet approved.
 //
-// Importable (pure): parseTestContract, contractSections, contractProblems, isTestPath.
+// Importable (pure): parseTestContract, contractSections, contractHash, contractProblems,
+// isTestPath.
 
+import { createHash } from "node:crypto";
 import { parseFences } from "./fences.mjs";
 import { isTest } from "./source-vocab.mjs";
 
@@ -255,6 +257,20 @@ const parseBody = (body) => {
     Throws on a missing or duplicate section. */
 export const parseTestContract = (text, sliceId) =>
 	parseBody(contractSection(text, sliceId));
+
+/** The sha256 of what the contract `sliceId` of `text` promises: its behavior and
+    TDD-exempt bullets with the lines indented under them. Prose beside them, and what is
+    written after a fix round's contract in Developer Context, changes nothing. Throws as
+    parseTestContract does. */
+export const contractHash = (text, sliceId) => {
+	const kept = [];
+	let isOwn = false;
+	for (const { line } of contractSection(text, sliceId)) {
+		if (/^\S/.test(line)) isOwn = BEHAVIOR.test(line) || EXEMPT.test(line);
+		if (isOwn && line.trim()) kept.push(line.trimEnd());
+	}
+	return createHash("sha256").update(kept.join("\n")).digest("hex");
+};
 
 /** What a reader cannot check in one section body: `[{ line, problem }]`. A behavior
     without a Test line is fine: its tests are found at the candidate by the behavior ID

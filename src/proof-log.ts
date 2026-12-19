@@ -6,8 +6,10 @@
 // Retires lines.)
 //
 // A line is schema 1: `{ schema, odin, at, kind, verdict, summary, worktree, branch,
-// feature, slice, base, commit, outcome, tests, preflight }`. `odin` is
-// .claude-plugin/plugin.json's version, or "unknown". The slice is known before the run
+// feature, slice, contract, base, commit, outcome, tests, preflight }`. `odin` is
+// .claude-plugin/plugin.json's version, or "unknown". `contract` is what the slice's
+// contract promised at the time (test-contract.mjs contractHash), so a proof never counts
+// for a contract changed since; null when it cannot be read, absent on older lines. The slice is known before the run
 // (`ProofPlace`): a slice file given or worked out, or for a reprove-red call with
 // `--commit`, the one slice whose acceptance record names that commit, or, unless it is
 // accepted, whose `build_branch` head it is, else the one flat design whose `branch:`
@@ -43,6 +45,7 @@ import { fileURLToPath } from "node:url";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import { splitFrontmatter } from "../skills/_shared/frontmatter.mjs";
 import {
+	contractHash,
 	contractSections,
 	parseTestContract,
 } from "../skills/_shared/test-contract.mjs";
@@ -252,6 +255,16 @@ const contractIds = (slice: SliceRef | null): readonly string[] => {
 	}
 };
 
+/** What the run's contract promises now (contractHash), null when it cannot be read. */
+const hashOf = (slice: SliceRef | null): string | null => {
+	if (slice === null || slice.id === null) return null;
+	try {
+		return contractHash(readFileSync(slice.file, "utf-8"), slice.id);
+	} catch {
+		return null;
+	}
+};
+
 /** A named test: its id, and the file and title in it (none for a whole file). */
 type TestId = {
 	readonly id: string;
@@ -370,6 +383,7 @@ const recordOf = (input: AppendInput, git: Git, where: Where) => {
 		branch: git.out(["symbolic-ref", "--quiet", "--short", "HEAD"]),
 		feature: featureOf(slice),
 		slice: slice?.id ?? null,
+		contract: hashOf(slice),
 		base: input.base === null ? null : git.commit(input.base),
 		commit: input.commit,
 		outcome: typeof data?.outcome === "string" ? data.outcome : null,

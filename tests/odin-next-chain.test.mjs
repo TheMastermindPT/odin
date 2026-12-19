@@ -25,6 +25,7 @@ import {
 	odin,
 	passedAt,
 	preflightAt,
+	preflightOf,
 	review,
 	S1,
 	S2,
@@ -188,7 +189,7 @@ describe("B9: status's wording is the only wording", () => {
 				".odin/artifacts/research/other.md",
 				"---\nbranch: main\nstatus: in-progress\n---\n# Other\n",
 			);
-			expect(next(w.dir).envelope.next).toBe("odin preflight");
+			expect(next(w.dir).envelope.next).toBe(preflightOf(w));
 		},
 		TIMEOUT,
 	);
@@ -454,9 +455,9 @@ describe("B12: a question first, the handoff never chooses, nothing written", ()
 			);
 			expect(res.status).toBe(0);
 			const { envelope } = next(w.dir);
-			expect(envelope.next).toBe("odin preflight");
+			expect(envelope.next).toBe(preflightOf(w));
 			expect(envelope.diagnostics).toContain(
-				"handoff: says /odin:validate x; records say odin preflight",
+				`handoff: says /odin:validate x; records say ${preflightOf(w)}`,
 			);
 		},
 		TIMEOUT,

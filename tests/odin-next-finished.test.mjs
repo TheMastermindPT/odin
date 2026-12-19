@@ -336,7 +336,10 @@ describe("a feature that is not proven finished stays the step", () => {
 			approved(w.dir, S1, sliceText({ branch: "main", buildBranch: "main" }), [
 				"parse-v1",
 			]);
-			stays(w, "accept-again");
+			// Nothing tells the base of merged work: an agent's step, never a command with
+			// a part to fill in.
+			const { next: step } = stays(w, "red-owed");
+			expect(step).toMatch(/^\/odin:implement /);
 		},
 		TIMEOUT,
 	);

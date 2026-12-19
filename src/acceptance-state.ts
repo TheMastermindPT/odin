@@ -187,6 +187,7 @@ const featureReader = (
 			state: "accepted",
 			commit,
 			reason,
+			...(record.unproven === undefined ? {} : { unproven: record.unproven }),
 		});
 		const voided = (reason: string): Acceptance => ({
 			state: "void",

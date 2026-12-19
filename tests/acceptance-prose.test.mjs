@@ -36,6 +36,21 @@ describe("the acceptance prose", () => {
 		expect(implement).toContain("run `odin accept` for each `void` slice.");
 	});
 
+	it("implement checks the proofs before the question, and asks about a gap only word for word", () => {
+		const checkpoint = section(implement, "4. Human Checkpoint");
+		const check = checkpoint.indexOf(
+			"run `odin accept --check <slice-file> --commit <candidate_revision>`",
+		);
+		expect(check).toBeGreaterThan(-1);
+		expect(check).toBeLessThan(
+			checkpoint.indexOf("ask the human to accept this revision"),
+		);
+		expect(checkpoint).toContain(
+			"a missing proof is your work, never a question for the human",
+		);
+		expect(checkpoint).toContain("ask the question in `data.question` word");
+	});
+
 	it("implement names the review in the fix contract, as status reads it", () => {
 		expect(implement).toContain("its first line `Review: <review-path>`");
 	});

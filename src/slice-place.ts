@@ -1,9 +1,9 @@
 // slice-place.ts: the check `odin reprove-red --slice-file` makes before it runs, so a
 // proof line is never written under a slice the commit is not. A slice file of a
-// feature: the commit is its accepted commit, or its candidate by the one rule `odin
-// next` names preflight's `--candidate` with (slice-candidate.ts sliceCandidate), the
-// same commit preflight's reprove lines carry as `--commit`. A flat design: the head of
-// its `branch:`. A commit that names nothing, a proof record that cannot be read and a
+// feature: the commit is its accepted commit, one a preflight of the named contract ran
+// at, or its candidate by the one rule `odin next` names preflight's `--candidate` with
+// (slice-candidate.ts sliceCandidate), the same commit preflight's reprove lines carry as
+// `--commit`. A flat design: the head of its `branch:`. A commit that names nothing, a proof record that cannot be read and a
 // candidate that cannot be told are each a reason, never a pass.
 //
 // Importable: placeProblem.
@@ -13,10 +13,11 @@ import { join } from "node:path";
 import { isAncestor } from "../skills/_shared/acceptance.mjs";
 import { splitFrontmatter } from "../skills/_shared/frontmatter.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
+import { contractSections } from "../skills/_shared/test-contract.mjs";
+import { fixRoundsIn } from "./acceptance-fixes.ts";
 import { runGit } from "./git.ts";
-import { sliceIdOf } from "./proof-log.ts";
-import { readProof } from "./proof-show.ts";
-import { sliceCandidate } from "./slice-candidate.ts";
+import { readProof } from "./proof-read.ts";
+import { type Candidate, sliceCandidate } from "./slice-candidate.ts";
 import type { FeatureView, SliceView } from "./status-artifacts.ts";
 import { readStatus } from "./status-read.ts";
 
@@ -24,6 +25,8 @@ import { readStatus } from "./status-read.ts";
 type Named = {
 	readonly cwd: string;
 	readonly file: string;
+	/** The Test Contract of the file the run is for, or null. */
+	readonly contract: string | null;
 	readonly commit: string;
 };
 
@@ -53,11 +56,41 @@ const placeIn = (read: ReturnType<typeof readStatus>, named: Named) => {
 	return undefined;
 };
 
+type At = { readonly feature: FeatureView; readonly index: number };
+
+/** The one contract of a slice file that is no fix round, or null. */
+const ownContractOf = (file: string): string | null => {
+	try {
+		const text = readFileSync(file, "utf-8");
+		const rounds = new Set(fixRoundsIn(text).map(({ id }) => id));
+		const own = contractSections(text).filter(({ id }) => !rounds.has(id));
+		return own.length === 1 ? (own[0]?.id ?? null) : null;
+	} catch {
+		return null;
+	}
+};
+
+/** True when a preflight of the named contract judged the commit `sha`: that record says
+    already whose commit it is, however far the branch went on (a fix commit, the commit
+    a later slice stands on). */
+const wasJudged = (
+	{ cwd, contract }: Named,
+	{ feature }: At,
+	sha: string,
+): boolean => {
+	const proof = readProof(cwd);
+	return (
+		contract !== null &&
+		!("broken" in proof) &&
+		proof.preflightsOf(feature.slug, contract).some((p) => p.commit === sha)
+	);
+};
+
 /** The candidate of slice `index` of `feature`, or why it cannot be told. */
 const candidateOf = (
 	named: Named,
 	read: ReturnType<typeof readStatus>,
-	{ feature, index }: { feature: FeatureView; index: number },
+	{ feature, index }: At,
 ) => {
 	const slice = feature.slices[index] as SliceView;
 	const head = commitIn(named.cwd, `refs/heads/${slice.build_branch ?? ""}`);
@@ -68,7 +101,7 @@ const candidateOf = (
 	const proof = readProof(named.cwd);
 	if ("broken" in proof)
 		return { why: `the proof record cannot be read: ${proof.broken[0]}` };
-	const contractOf = (s: SliceView) => sliceIdOf(join(read.home, s.file));
+	const contractOf = (s: SliceView) => ownContractOf(join(read.home, s.file));
 	const reads = {
 		feature: feature.slug,
 		slices: feature.slices,
@@ -82,6 +115,12 @@ const candidateOf = (
 		head,
 		contract: contractOf(slice) ?? "",
 	});
+};
+
+/** Why `sha` is not the candidate, or null when it is. */
+const candidateProblem = (candidate: Candidate, sha: string): string | null => {
+	if (!("sha" in candidate)) return candidate.why;
+	return candidate.sha === sha ? null : `its candidate is ${candidate.sha}`;
 };
 
 /** Why the commit is not the flat design's (its `branch:` head), or null. */
@@ -108,10 +147,9 @@ export const placeProblem = (named: Named): string | null => {
 	const at = placeIn(read, named);
 	if (at === undefined) return designProblem(named, sha);
 	const slice = at.feature.slices[at.index] as SliceView;
-	if (slice.acceptance?.commit === sha) return null;
-	const candidate = candidateOf(named, read, at);
-	if ("sha" in candidate && candidate.sha === sha) return null;
-	const said =
-		"sha" in candidate ? `its candidate is ${candidate.sha}` : candidate.why;
+	if (slice.acceptance?.commit === sha || wasJudged(named, at, sha))
+		return null;
+	const said = candidateProblem(candidateOf(named, read, at), sha);
+	if (said === null) return null;
 	return `--commit ${named.commit} is not slice ${slice.id}'s: neither its accepted commit nor its candidate (${said})`;
 };
