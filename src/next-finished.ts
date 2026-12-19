@@ -7,6 +7,8 @@
 //   - the checked-out branch is `main` or the branch `origin/HEAD` points at (a
 //     feature's own branch still owes its review, validation and PR);
 //   - no file of the feature waits for an approval or a person to reconcile it;
+//   - its intent plans no slice that has no file (`later_slices`), and the field can be
+//     read;
 //   - every slice has an accepted commit (the acceptance may be void) in the history
 //     of HEAD, and its build branch is gone: no local branch has the name (the checked-out
 //     one included) or was renamed from it (acceptance-history.ts), and no remote-tracking
@@ -20,7 +22,7 @@
 import { History, once } from "./acceptance-history.ts";
 import { gitProblem } from "./git.ts";
 import { sectionsOf } from "./markdown.ts";
-import { statusStop } from "./next-parts.ts";
+import { laterSlice, statusStop } from "./next-parts.ts";
 import type { NextReads } from "./next-read.ts";
 import { short, Unsure, unsure } from "./next-state.ts";
 import type { FeatureView, SliceView } from "./status-artifacts.ts";
@@ -34,10 +36,13 @@ const isIntegrationBranch = (r: NextReads): boolean => {
 	return run.ok && run.stdout.trim() === `${ORIGIN}${r.branch}`;
 };
 
-/** True when the feature waits for an approval or a reconcile, in status's words. */
-const hasStop = (r: NextReads, feature: FeatureView): boolean => {
+/** True when the feature waits for an approval or a reconcile, in status's words, or its
+    intent plans a slice that has no file yet; also when one of them cannot be told. */
+const isOwed = (r: NextReads, feature: FeatureView): boolean => {
 	try {
-		return statusStop(r, feature, []) !== null;
+		return (
+			statusStop(r, feature, []) !== null || laterSlice(r, feature) !== null
+		);
 	} catch (error) {
 		if (error instanceof Unsure) return true;
 		throw error;
@@ -151,7 +156,7 @@ export const openFeatures = (
 	const leftOut: string[] = [];
 	const open = named.filter((feature) => {
 		const work = mergedWork(feature, into);
-		if (work === null || hasStop(r, feature)) return true;
+		if (work === null || isOwed(r, feature)) return true;
 		leftOut.push(leftOutLine(r, feature, work));
 		return false;
 	});

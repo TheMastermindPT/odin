@@ -24,6 +24,7 @@ import {
 	loadLaneThresholds,
 	renamedRangeFiles,
 } from "../skills/_shared/lane.mjs";
+import { laterSlices } from "../skills/_shared/later-slices.mjs";
 import { shellLine } from "../skills/_shared/shell-word.mjs";
 import { runPreflight } from "../skills/_shared/slice-preflight.mjs";
 import {
@@ -263,6 +264,8 @@ export const readNext = (cwd: string) => {
 
 	return {
 		read,
+		/** What a step was worked out from and should be told with it (BASE_MARK). */
+		notes: new Set<string>(),
 		root,
 		home,
 		commonDir,
@@ -282,6 +285,25 @@ export const readNext = (cwd: string) => {
 			}
 		},
 		docAt: (file: string) => docAt(join(home, file)),
+		/** The slices the intent at `file` plans after the first one (later-slices.mjs). */
+		laterSlicesOf: (file: string): readonly string[] => {
+			const shown = open(file);
+			const doc = docAt(join(home, file));
+			const fix = `a person corrects later_slices in ${shown}, then runs odin next again`;
+			if (doc === null)
+				throw unsure(
+					`cannot tell the later slices: ${shown} cannot be read`,
+					fix,
+				);
+			try {
+				return laterSlices(doc.fm.later_slices);
+			} catch (error) {
+				throw unsure(
+					`cannot tell the later slices of ${shown}: ${messageOf(error)}`,
+					fix,
+				);
+			}
+		},
 		markdownIn: (dir: string) => markdownIn({ home, dir }),
 		sliceLook,
 		chainLook,

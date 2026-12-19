@@ -14,8 +14,9 @@
 //   red-owed        a behaviour with no proven red or pin at the candidate (a proven
 //                   one at another commit is `stale`): the reprove-red line preflight's
 //                   own check prints, else agent work when no runner is known.
-// After the slices (postBuild), by the review whose `commit:` is in the last slice's
-// range (its base, exclusive, to the head), then the validation reports of the scope's
+// After the slices (postBuild), slice-owed (its design) while the intent plans one more
+// and no review of the last slice waits for a fix; else by the review whose `commit:` is
+// in the last slice's range (its base, exclusive, to the head), then the validation reports of the scope's
 // document: more-or-finish or flat-decision, deep-review-owed, review-cap or
 // review-blocked (fix commits counted after the newest slice commit only),
 // accept-before-validate (a flat design: always asked until a validation report on it
@@ -83,6 +84,9 @@ export const unsure = (
 	settle: string,
 	detail: readonly string[] = [],
 ): Unsure => new Unsure(why, `none (${settle})`, detail);
+
+/** How the note begins that says which of two bases a step counts from. */
+export const BASE_MARK = "base: ";
 
 export const short = (sha: string): string => sha.slice(0, 7);
 
@@ -315,7 +319,23 @@ export type Ending = {
 	readonly head: string;
 	readonly fast: boolean;
 	readonly toAccept: readonly string[];
+	/** The first slice the intent still plans and nobody designed, or null. */
+	readonly later: string | null;
 };
+
+/** The call that designs the planned slice `later`. */
+const designOf = ({ doc }: Ending, later: string): string =>
+	`/odin:design ${doc} ${later}`;
+
+/** The stop while the intent plans another slice but some wait for their acceptance. */
+const acceptBeforeLater = (end: Ending, later: string): Step =>
+	step({
+		state: "more-or-finish",
+		stage: "deep-review",
+		next: `none (the developer accepts ${end.toAccept.join(", ")} at ${short(end.head)} with odin accept, and then ${designOf(end, later)} comes; or designs ${later} first)`,
+		reason: `the intent plans ${later}, and not every slice before it is accepted`,
+		gate: null,
+	});
 
 const moreOrFinish = (end: Ending): Step =>
 	step({
@@ -324,9 +344,28 @@ const moreOrFinish = (end: Ending): Step =>
 		next: end.fast
 			? `none (the developer accepts the combined result at ${short(end.head)}, or drafts another slice)`
 			: `none (the developer decides: another slice with /odin:design ${end.folder}, or /odin:deep-review)`,
-		reason: "every slice is finished; whether more slices come is not recorded",
+		reason:
+			"every slice is finished, and later_slices in the intent names no other",
 		gate: null,
 	});
+
+/** The design of the next planned slice, once every slice before it is accepted. Its
+    contract is the developer's to approve. */
+const laterOwed = (end: Ending): Step | null => {
+	const { later } = end;
+	if (later === null || end.toAccept.length > 0) return null;
+	return step({
+		state: "slice-owed",
+		stage: "design",
+		next: designOf(end, later),
+		reason: `every slice file is accepted, and the intent plans ${later}, which has none`,
+		gate: {
+			name: "approval",
+			state: "pending",
+			evidence: [`${later}: no slice file`],
+		},
+	});
+};
 
 const flatDecision = (): Step =>
 	step({
@@ -452,10 +491,14 @@ const reviewCapStep = (
 		end.toAccept.length > 0
 			? `accept ${end.toAccept.join(", ")} at ${short(end.head)} and `
 			: "";
+	const onward =
+		end.later === null
+			? `/odin:validate ${end.doc} with the last fix round recorded as unreviewed${validatedChoice(look, end)}`
+			: `${designOf(end, end.later)} with the last fix round recorded as unreviewed`;
 	return step({
 		state: "review-cap",
 		stage: "deep-review",
-		next: `none (the developer decides: /odin:deep-review once more, or ${accepts}/odin:validate ${end.doc} with the last fix round recorded as unreviewed${validatedChoice(look, end)})`,
+		next: `none (the developer decides: /odin:deep-review once more, or ${accepts}${onward})`,
 		reason: `${fixes} fix round${fixes > 1 ? "s" : ""} ran and no review names the head ${short(end.head)}`,
 		gate,
 	});
@@ -511,6 +554,7 @@ const acceptFlat = (end: Ending): Step =>
 
 /** The step when no review is in the range: a question, or a review owed. */
 const unreviewedStep = (look: ChainLook, end: Ending): Step => {
+	if (end.later !== null) return acceptBeforeLater(end, end.later);
 	if (end.kind === "feature") return moreOrFinish(end);
 	if (look.validations(end.doc).length === 0) return flatDecision();
 	return deepReviewOwed(look, end, []);
@@ -524,15 +568,37 @@ const reviewsIn = (look: ChainLook, end: Ending): Review[] =>
 			(r) => look.reaches(r.sha, end.head) && !look.reaches(r.sha, end.base),
 		);
 
-/** The step after the slices: by the reviews in the last slice's range, then the
-    validation reports of the scope's document. */
+/** True when a review in the range found blockers and no clear one came after it. */
+const hasOpenBlock = (look: ChainLook, inRange: readonly Review[]): boolean => {
+	const clear = inRange.filter((r) => r.status === "clear");
+	return inRange.some(
+		({ sha, status }) =>
+			status !== "clear" &&
+			!clear.some((c) => c.sha !== sha && look.reaches(sha, c.sha)),
+	);
+};
+
+/** The step when no review is at the head: the fix of an open block is reviewed again
+    before anything else comes. */
+const noneAtHead = (
+	look: ChainLook,
+	end: Ending,
+	inRange: readonly Review[],
+): Step => {
+	const later = hasOpenBlock(look, inRange) ? null : laterOwed(end);
+	if (later !== null) return later;
+	if (inRange.length === 0) return unreviewedStep(look, end);
+	return deepReviewOwed(look, end, inRange);
+};
+
+/** The step after the slices: by the reviews in the last slice's range, then the design
+    of the next planned slice, then the validation reports of the scope's document. */
 export const postBuild = (look: ChainLook, end: Ending): Step => {
 	const inRange = reviewsIn(look, end);
-	if (inRange.length === 0) return unreviewedStep(look, end);
 	const atHead = inRange.filter((r) => r.sha === end.head);
-	if (atHead.length === 0) return deepReviewOwed(look, end, inRange);
-	const blocked = reviewedStep(look, end, atHead);
-	if (blocked !== null) return blocked;
+	if (atHead.length === 0) return noneAtHead(look, end, inRange);
+	const owed = reviewedStep(look, end, atHead) ?? laterOwed(end);
+	if (owed !== null) return owed;
 	if (end.toAccept.length > 0) return acceptBeforeValidate(end);
 	if (end.kind === "design" && look.validations(end.doc).length === 0)
 		return acceptFlat(end);

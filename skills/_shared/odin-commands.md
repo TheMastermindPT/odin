@@ -208,7 +208,10 @@ It asks about what no record shows: whether a candidate review ran, whether more
 slices come, a flat design's acceptance, and which commit a validation checked
 (`data.state` `pr-confirm`; once the developer confirms, `/odin:pr` still checks
 that commit itself). It also asks between fast slices (`continue-or-accept`),
-because a raised lane can be prose it does not read. An `/odin:implement` run
+because a raised lane can be prose it does not read. Whether more slices come it
+reads in `later_slices` of `intent.md`: while that names a slice with no file, the
+step after the accepted ones is `/odin:design <intent> <id>` (`slice-owed`), and it
+asks only when the field is missing, empty or used up. An `/odin:implement` run
 already authorized for the next fast slice follows **Lanes** and does not need
 `odin next` there.
 
@@ -216,9 +219,11 @@ already authorized for the next fast slice follows **Lanes** and does not need
 
 `odin run [--feature <slug>] [--answer=<text>] [--max-steps <n>] [--dry-run]` does
 those steps in a linked worktree: each odin command there, each skill in a fresh Claude
-session without a window, until a person acts. What a session does, asks or fails at
-is printed where `odin run` runs, so the developer never opens another window. It never
-approves, accepts, answers, pushes or opens a pull request. `--dry-run` only names the
+session without a window, until a person acts. After an accepted slice it
+goes on with the design of the next one that the intent names in `later_slices`. What a
+session does, asks or fails at, and which base counts when `origin/HEAD` and `main`
+differ, is printed where `odin run` runs, so the developer never opens another window.
+It never approves, accepts, answers, pushes or opens a pull request. `--dry-run` only names the
 first step.
 
 **When the developer asks you to run it**, this conversation is their window:
@@ -287,13 +292,16 @@ candidate and patch; `reprove-red` its `--commit` and `--base`; `accept` the
 slice file and `--commit`. The slice is the unfinished one whose `build_branch`
 is this branch, the candidate is that branch's head, and the base is the earlier
 slice's accepted commit (for the first slice, the merge-base with `origin/HEAD`
-and `main`). A worked-out patch is a `git diff` under
+and `main`; when they differ and one holds the other, the newer one, or the older
+one when the newer is the candidate itself, and the output says so). A worked-out
+patch is a `git diff` under
 `<git-common-dir>/odin/patches/`, which `odin clean` sweeps. A bare `odin accept`
 takes the branch head only when the newest passing preflight judged that very
 commit. The first diagnostic, a `context:` line, says what was chosen and from
 where. An argument you give always wins. When there is no candidate or more than
 one, an earlier slice has no accepted commit, the slice has no `build_branch`,
-or `origin/HEAD` and `main` give different merge-bases, the call stops as broken
+or `origin/HEAD` and `main` give merge-bases of which neither holds the other, the
+call stops as broken
 (exit 2) with the candidates and the flag to pass. Pass that flag; never guess.
 
 Every command takes `--get <dotted.field>` and prints only that value, such as

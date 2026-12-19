@@ -8,7 +8,7 @@
 //   - added lines inside `## Developer Context`, `## TDD Evidence (implement)` or
 //     `## Follow-up` (a `## Follow-up <suffix>` heading counts as Follow-up);
 //   - changed `status`, `last_updated`, `last_updated_by`, `last_updated_note`,
-//     `content_hash` and `build_branch` frontmatter lines;
+//     `content_hash`, `build_branch` and `later_slices` frontmatter lines;
 //   - changed `lane` and `lane_reasons` lines that raise the lane (fast < normal;
 //     an older `rigorous` ranks as normal; an absent approved lane is `normal`), with an added
 //     `## Developer Context` line naming the lane and the raised value.
@@ -35,6 +35,8 @@ const BOOKKEEPING_KEYS = new Set([
 	"content_hash",
 	// The branch a slice is built on, recorded after its approval.
 	"build_branch",
+	// The slices planned after the first (later-slices.mjs): naming one approves nothing.
+	"later_slices",
 ]);
 const LANE_KEYS = new Set(["lane", "lane_reasons"]);
 // An older artifact's `rigorous` ranks as `normal` (lane.mjs laneOf).

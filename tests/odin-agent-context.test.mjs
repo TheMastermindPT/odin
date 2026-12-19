@@ -451,6 +451,9 @@ describe("next step derivation", () => {
 				target: "a",
 			}),
 		).toBe("none (a person reconciles a; see the diagnostics)");
+		expect(statusNext({ action: "next", reason: "r", target: "a" })).toBe(
+			"odin next",
+		);
 		expect(
 			statusNext({
 				action: "start",
@@ -519,7 +522,7 @@ describe("lookup edges", () => {
 	);
 
 	it(
-		"a first slice whose merge-base with origin/HEAD and with main differ stops, naming both",
+		"a first slice built on a main that is ahead of origin/HEAD starts at the newer merge-base, and says so",
 		() => {
 			let old = "";
 			const repo = featureRepo(["s1"], {
@@ -538,13 +541,10 @@ describe("lookup edges", () => {
 				},
 			});
 			repo.commit("a");
-			const out = odin(repo.dir, "preflight");
-			expect(out.exitCode).toBe(2);
-			const env = out.envelope();
-			expect(env.summary).toContain("pass --base <rev>");
-			const text = [env.summary, ...env.diagnostics].join("\n");
-			expect(text).toContain(short(old));
-			expect(text).toContain(short(repo.base));
+			const env = odin(repo.dir, "preflight").envelope();
+			expect(env.diagnostics[0]).toContain(
+				`base ${short(repo.base)} (from merge-base with main; the one with origin/HEAD (${short(old)}) is older, and the commits between the two are not judged)`,
+			);
 		},
 		TIMEOUT,
 	);

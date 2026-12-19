@@ -149,11 +149,10 @@ describe("odin status --all: a row's feature", () => {
 			expect([decision, record.build_branch]).toEqual(["recorded", "feat/c"]);
 			const finished = all(main);
 			expect(features(finished)).toEqual([null, null, null, "alpha"]);
-			expect(finished.row(c).next).toMatchObject({
-				action: "start",
-				target: null,
-			});
-			expect(finished.row(c).waiting_on).toEqual(NONE);
+			const { next, waiting_on } = finished.row(c);
+			expect(next).toMatchObject({ action: "next" });
+			expect(waiting_on).not.toEqual(NONE);
+			expect(finished.row(main).next).toMatchObject({ action: "start" });
 			git(c, "switch", "-q", "--detach");
 			const detached = all(main);
 			expect(features(detached)).toEqual([null, null, null, null]);

@@ -18,6 +18,7 @@ import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import { toEnvelope } from "../src/contract.ts";
 import { humanAnswerAt } from "../src/human-answer.ts";
@@ -28,7 +29,11 @@ import { fakeClaude, result, text, tool } from "./helpers/fake-claude.mjs";
 import {
 	approved,
 	commit,
+	INTENT,
+	originAt,
 	S1,
+	S2,
+	short,
 	sliceText,
 	withRunner,
 	world,
@@ -57,9 +62,9 @@ const MIN = 60_000;
 
 /** Feature alpha, slice s1 approved and not built, with a linked worktree on its build
     branch, where `odin next` says /odin:implement; and the fake host. */
-const toBuild = (slice = {}) => {
+const toBuild = (slice = {}, intent = {}) => {
 	const root = temp();
-	const w = world(root, { build: false, slice });
+	const w = world(root, { build: false, slice, intent });
 	git(w.dir, "switch", "-q", "main");
 	const dir = `${root}/linked`;
 	git(w.dir, "worktree", "add", "-q", dir, "feat/s1");
@@ -227,6 +232,63 @@ describe("a whole slice", () => {
 				stopped: "person",
 				state: "review-or-accept",
 				asked: null,
+			});
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"the base that was chosen over an older one is told once, before the first step it counts for",
+		() => {
+			const w = toBuild();
+			const N = commit(w.main, "docs/n.md", "n\n", "a document");
+			git(w.dir, "merge", "-q", "--ff-only", "main");
+			originAt(w.main, w.X);
+			const { said } = run(w, {
+				during: [
+					() => {
+						w.claude.called(1);
+						build(w);
+						w.claude.end();
+					},
+				],
+			});
+			const line = `alpha s1: base         ${short(N)}, the merge-base with main; the one with origin/HEAD (${short(w.X)}) is older, and the commits between the two are not judged`;
+			expect(said.filter((l) => / base /.test(l))).toEqual([line]);
+			expect(said.indexOf(line)).toBe(
+				said.indexOf("alpha s1: preflight    running") - 1,
+			);
+			expect(said.filter((l) => l.endsWith("running"))).toHaveLength(3);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"an accepted slice with a later one named: it opens the design of that one, which then asks for nothing it lacks",
+		() => {
+			const w = toBuild({}, { later: "[s2]" });
+			recordAcceptance(slicePath(w), build(w), w.main);
+			const { envelope } = run(w, {
+				args: ["--max-steps", "1"],
+				during: [
+					() => {
+						w.claude.called(1);
+						approved(
+							w.main,
+							S2,
+							sliceText({ contracts: ["s2-v1"], buildBranch: "" }),
+							["s2-v1"],
+						);
+						w.claude.end();
+					},
+				],
+			});
+			expect(w.claude.calls().map((call) => call.prompt)).toEqual([
+				`/odin:design ${w.main}/${INTENT} s2`,
+			]);
+			expect(envelope.data).toMatchObject({
+				stopped: "max-steps",
+				next: `/odin:implement ${w.main}/${S2}`,
 			});
 		},
 		TIMEOUT,

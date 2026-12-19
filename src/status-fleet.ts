@@ -377,11 +377,12 @@ const slicesHere = ({ picked, repo }: StatusRead): readonly SliceView[] =>
 		({ build_branch: on }) => on === undefined || on === repo.facts.branch,
 	);
 
-/** The row's feature with only the slices left to do here; null when its intent is
-    approved and it has slices, none of them left. */
+/** The row's feature with only the slices left to do here; whole when all of it is
+    finished, and null when only slices of other branches are left. */
 const featureLeft = (read: StatusRead): FeatureView | null => {
 	const feature = read.picked.current;
 	if (feature === null || feature.intent === null) return feature;
+	if (isFinished(feature)) return feature;
 	const slices = slicesHere(read).filter((s) => !isSliceFinished(s));
 	const isDone = feature.slices.length > 0 && slices.length === 0;
 	return isDone && isApproved(feature.intent.approval)

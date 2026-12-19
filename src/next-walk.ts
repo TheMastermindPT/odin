@@ -12,7 +12,8 @@
 // earlier slice's accepted (or, fast, gate-passed) commit. Slices sharing one build
 // branch: an earlier one's candidate is the commit of its newest preflight line in the
 // branch's history. Past the last slice, next-state.ts postBuild, the range being the
-// last slice's (its base, exclusive, to the head).
+// last slice's (its base, exclusive, to the head), with the first slice the intent's
+// `later_slices` names that has no file yet.
 //
 // Importable: featureOutcome.
 
@@ -20,6 +21,7 @@ import {
 	buildOwed,
 	type Call,
 	firstBase,
+	laterSlice,
 	NORMAL,
 	type Placed,
 	placed,
@@ -167,11 +169,19 @@ class FeatureWalk {
 		);
 	}
 
+	/** True when a preflight of slice `slice` ran at `candidate` or before it. */
+	isBuilt(slice: SliceView, candidate: string): boolean {
+		return this.r
+			.preflightsOf(this.feature.slug, this.contract(slice))
+			.some(({ commit }) => this.r.reaches(commit, candidate));
+	}
+
 	/** The base of slice `i`: integrationBase for the first, else `prev`. */
 	baseOf(i: number, prev: string | null, candidate: string): string {
-		if (i === 0) return firstBase(this.r, candidate);
-		if (prev !== null) return prev;
 		const slice = this.slices[i] as SliceView;
+		if (i === 0)
+			return firstBase(this.r, candidate, () => this.isBuilt(slice, candidate));
+		if (prev !== null) return prev;
 		throw unsure(
 			`the slice before ${slice.id} has no accepted commit`,
 			"the developer accepts it first (odin accept), then runs odin next again",
@@ -214,7 +224,7 @@ class FeatureWalk {
 				where: this.where(slice, this.lane(slice, null), contract),
 				step: buildOwed(
 					file,
-					`slice ${slice.id} has no commit past its base ${short(base)}`,
+					`slice ${slice.id} has no commit past its base ${short(base)}; when main already holds its work, run odin preflight instead`,
 				),
 			};
 		const range = { base, candidate };
@@ -288,7 +298,7 @@ class FeatureWalk {
 		const sameAsPrev = left.prev === accepted;
 		const base =
 			i === 0
-				? firstBase(this.r, accepted)
+				? firstBase(this.r, accepted, () => true)
 				: sameAsPrev
 					? left.base
 					: left.prev;
@@ -347,6 +357,7 @@ class FeatureWalk {
 			toAccept: this.slices
 				.filter((s) => acceptedCommit(s) === null)
 				.map((s) => s.id),
+			later: laterSlice(this.r, this.feature),
 		};
 		const where = placed(
 			{ scope: "feature", feature: this.feature.slug },

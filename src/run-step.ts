@@ -16,7 +16,7 @@ import type { Command, Envelope, ExitCode } from "./contract.ts";
 import { validate } from "./json-schema-check.ts";
 import { nextCommand } from "./next.ts";
 import type { Where } from "./next-parts.ts";
-import type { Step } from "./next-state.ts";
+import { BASE_MARK, type Step } from "./next-state.ts";
 import { preflightCommand } from "./preflight.ts";
 import { reproveRedCommand } from "./reprove-red.ts";
 
@@ -105,6 +105,8 @@ export type Plan = (
 	readonly label: string;
 	/** The same for two answers that are the same step. */
 	readonly key: string;
+	/** Which of two bases the step counts from, when one was passed over. */
+	readonly base: string | null;
 };
 
 /** A checked answer: its data, with its `next`. */
@@ -178,6 +180,11 @@ const refuseFlat = (data: Data): void => {
 	);
 };
 
+const baseNote = ({ diagnostics }: Envelope): string | null =>
+	diagnostics
+		.find((line) => line.startsWith(BASE_MARK))
+		?.slice(BASE_MARK.length) ?? null;
+
 /** What to do for `odin next`'s answer (see the header). */
 export const planOf = (answer: Answer): Plan => {
 	const data = readData(answer);
@@ -188,5 +195,6 @@ export const planOf = (answer: Answer): Plan => {
 		state,
 		label: [feature ?? scope, slice].filter((part) => part !== null).join(" "),
 		key: JSON.stringify([state, feature, slice, next, reason, gate?.evidence]),
+		base: baseNote(answer.envelope),
 	};
 };

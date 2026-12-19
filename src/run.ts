@@ -136,6 +136,9 @@ class Run {
 	/** The key of the step done last, and where to look when it recorded nothing. */
 	#last: { readonly key: string; readonly look: string } | null = null;
 
+	/** The note on the base that was printed last. */
+	#base: string | null = null;
+
 	constructor(at: RunAt, call: Call) {
 		this.#at = at;
 		this.#call = call;
@@ -147,7 +150,17 @@ class Run {
 
 	#plan(): Plan {
 		const result = nextCommand.run(this.#call.next, { cwd: this.#repo.root });
-		return planOf(toEnvelope(nextCommand, result));
+		const plan = planOf(toEnvelope(nextCommand, result));
+		this.#sayBase(plan);
+		return plan;
+	}
+
+	/** Says which base the work counts from, when one was passed over: once, and again
+	    only when it changed. */
+	#sayBase({ label, base }: Plan): void {
+		if (base === null || base === this.#base) return;
+		this.#base = base;
+		this.#say({ label, stage: "base" }, base);
 	}
 
 	/** Prints a line about the stage (or command) of the work `label`. */

@@ -86,6 +86,7 @@ const BY_ACTION: {
 	implement: (target) => `/odin:implement ${target}`,
 	handoff: (_, reason) => reason.replace(/ \(the pending handoff.*\)$/, ""),
 	issue: () => "/odin:issue",
+	next: () => "odin next",
 	draft: draftNext,
 	approve: (target) =>
 		`none (the developer approves ${target}; then odin approve record ${target})`,
