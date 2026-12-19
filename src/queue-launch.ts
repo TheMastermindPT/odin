@@ -12,12 +12,18 @@
 // after the tree is gone.
 
 import { type ChildProcess, spawn } from "node:child_process";
-import { readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { readFileSync, writeFileSync, writeSync } from "node:fs";
 import { type Launch, toolLaunch } from "../skills/_shared/spawn-tool.mjs";
 import { killTreeAt } from "../skills/_shared/spawn-tree.mjs";
 import { isPidAlive } from "./process-alive.ts";
 import type { Call, Ended } from "./queue-run.ts";
-import { releaseSlot, showLife, startRun } from "./queue-slots.ts";
+import {
+	attempt,
+	drop,
+	releaseSlot,
+	showLife,
+	startRun,
+} from "./queue-slots.ts";
 
 const LIFE_MS = 5_000;
 const OWNER_MS = 250;
@@ -25,23 +31,14 @@ const GRACE_MS = 2_000;
 
 const [, , base = ""] = process.argv;
 const parent = process.ppid;
-const { owner, held, command } = JSON.parse(
+const { owner, held, command, cwd } = JSON.parse(
 	readFileSync(`${base}.json`, "utf-8"),
 ) as Call;
-rmSync(`${base}.json`, { force: true });
+drop(`${base}.json`);
 
 /** The `odin queue` that asked, or the process between it and this one, is gone. */
 const isAlone = (): boolean =>
 	!isPidAlive(owner) || process.ppid !== parent || !isPidAlive(parent);
-
-/** Tries `act`; what it does only helps the next caller, or a reader who may be gone. */
-const attempt = (act: () => void): void => {
-	try {
-		act();
-	} catch {
-		/* the slot is free anyway once this process ended */
-	}
-};
 
 const finish = (ended: Ended): void => {
 	if (isAlone()) {
@@ -89,8 +86,14 @@ const guard = (pid: number): void => {
 	}, OWNER_MS);
 };
 
+/** cmd.exe goes to the Windows folder when it cannot work in its own, and runs the
+    command there: a test runner would find no test, and might pass. */
+const isLostInCmd = ({ verbatim }: Launch): boolean =>
+	verbatim && /^[\\/]{2}/.test(cwd);
+
 const started = ({ file, args, verbatim }: Launch): ChildProcess =>
 	spawn(file, [...args], {
+		cwd,
 		stdio: "inherit",
 		windowsHide: true,
 		windowsVerbatimArguments: verbatim,
@@ -98,8 +101,12 @@ const started = ({ file, args, verbatim }: Launch): ChildProcess =>
 
 /** Starts the command; its end ends this process. Throws when it cannot be launched. */
 const run = ([bin, ...args]: Call["command"]): void => {
-	const launch = toolLaunch(bin, args);
+	const launch = toolLaunch(bin, args, { cwd });
 	if (launch.error !== undefined) throw launch.error;
+	if (isLostInCmd(launch))
+		throw new Error(
+			`it is a script for cmd.exe, which cannot work in the network folder ${cwd}; call the program behind it (node <its script>)`,
+		);
 	const child = started(launch);
 	child.on("error", notStarted);
 	child.on("exit", (code, signal) =>
@@ -109,12 +116,15 @@ const run = ([bin, ...args]: Call["command"]): void => {
 				: { kind: "stopped", message: stopping },
 		),
 	);
-	if (child.pid !== undefined) guard(child.pid);
+	const { pid } = child;
+	if (pid === undefined) return;
+	attempt(() => writeFileSync(`${base}.pids`, `${process.pid} ${pid}`));
+	guard(pid);
 };
 
 if (held !== null) {
 	startRun(held);
-	setInterval(() => attempt(() => showLife(held)), LIFE_MS);
+	setInterval(() => showLife(held), LIFE_MS);
 }
 if (isAlone()) process.exit(0);
 try {

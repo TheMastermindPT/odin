@@ -51,7 +51,7 @@ import { packetCommand } from "./packet.ts";
 import { preflightCommand } from "./preflight.ts";
 import { preserveCommand } from "./preserve.ts";
 import { proofCommand } from "./proof-show.ts";
-import { queueCommand } from "./queue.ts";
+import { queueCommand } from "./queue-command.ts";
 import { ratchetCommand } from "./ratchet.ts";
 import { reproveRedCommand } from "./reprove-red.ts";
 import { runCommand } from "./run.ts";
@@ -240,6 +240,6 @@ export const main = (argv: readonly string[]): void => {
 		const { envelope, exitCode } = toEnvelope(DISPATCHER, brokenResult(error));
 		output = { text: json(envelope), exitCode };
 	}
-	process.stdout.write(output.text);
+	if (output.text !== "") process.stdout.write(output.text);
 	process.exitCode = output.exitCode;
 };

@@ -271,13 +271,13 @@ its arguments; for a shell line use `-- bash -c "<line>"`.
 
 While it waits it prints who runs (label, folder, since when) to stderr, again every
 minute. That is waiting, not a hang: do not stop it and do not start the command without
-the queue. The wait can be long, so start it as a background Bash call, or give
-`--max-wait`.
+the queue. Prefer a background Bash call: the wait and the run together can outlast a
+foreground one. `--max-wait` limits the wait only, never the run.
 
-The exit code is the command's own. The queue's own failures print `odin queue: broken:`
-on stderr, and none of them is a test result: 124 gave up after `--max-wait` (the command
-did not run), 125 the queue cannot be used or the command was stopped, 126 the command
-cannot start, 127 no such command.
+The exit code is the command's own. A call that was killed or timed out, and any
+`odin queue: broken:` line, mean that the command did not run or did not finish: report
+no result. Codes: 124 gave up after `--max-wait`, 125 the queue cannot be used or the
+command was stopped, 126 the command cannot start, 127 no such command.
 
 ## Removing A Worktree
 

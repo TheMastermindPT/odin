@@ -1,15 +1,17 @@
 // tests/odin-queue.test.mjs: `odin queue`, the machine-wide queue for heavy commands. The
-// first part drives the queue's folder (src/queue-slots.ts) with a clock of its own, so
-// nothing waits; the second part runs the real bin/odin. Every test has its own queue
+// first part drives the queue's folder (src/queue-slots.ts) and sets the times of its
+// files, so nothing waits; the second part runs the real bin/odin. Every test has its own queue
 // folder through ODIN_QUEUE_DIR, never the developer's.
 
 import { spawn, spawnSync } from "node:child_process";
 import {
 	existsSync,
+	mkdirSync,
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
 	rmSync,
+	statSync,
 	utimesSync,
 	writeFileSync,
 } from "node:fs";
@@ -17,8 +19,8 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { defaultLabel } from "../src/queue.ts";
-import { Queue, releaseSlot } from "../src/queue-slots.ts";
+import { defaultLabel } from "../src/queue-command.ts";
+import { isHolding, Queue, releaseSlot } from "../src/queue-slots.ts";
 import { scaled } from "./helpers/timeout.mjs";
 
 const ODIN = fileURLToPath(new URL("../bin/odin", import.meta.url));
@@ -39,32 +41,32 @@ const temp = () => {
 	return dir;
 };
 
-/** A queue folder with a clock the test moves. */
+/** A queue folder of its own, and callers for it. */
 const world = (slots = 1) => {
 	const root = join(temp(), "queue");
-	const clock = { now: 0 };
-	const open = (count = slots) =>
-		new Queue({ root, slots: count, now: () => clock.now });
-	return { root, clock, open };
+	const open = (count = slots) => new Queue({ root, slots: count });
+	return { root, open };
 };
 const who = (label) => ({ label, folder: `/work/${label}` });
 
-/** Looks `times` times, two seconds apart, and returns the last answer. */
-const lookFor = ({ clock }, queue, ticket, times) => {
-	let turn;
-	for (let at = 0; at < times; at++) {
-		clock.now += 2000;
-		turn = queue.tryTake(ticket);
-		if (turn.held !== null) return turn;
-	}
-	return turn;
-};
-
-/** Rewrites who holds `held` as the process `pid`. */
-const heldBy = (held, pid) => {
+/** Rewrites the claim of the turn `held` with `fields`. */
+const reclaim = (held, fields) => {
 	const file = `${held}.json`;
 	const claim = JSON.parse(readFileSync(file, "utf-8"));
-	writeFileSync(file, JSON.stringify({ ...claim, pid }));
+	writeFileSync(file, JSON.stringify({ ...claim, ...fields }));
+};
+
+/** Sets the last sign of life of `file` to `at` (ms since 1970). */
+const lastSeen = (file, at) => utimesSync(file, at / 1000, at / 1000);
+const twoMinutesAgo = () => Date.now() - 120_000;
+
+/** One look at the queue of `w` by a new caller. */
+const look = (w) => {
+	const queue = w.open();
+	const ticket = queue.join(who("next"));
+	const turn = queue.tryTake(ticket);
+	rmSync(ticket, { force: true });
+	return turn;
 };
 
 describe("the queue's slots", () => {
@@ -118,56 +120,46 @@ describe("the queue's slots", () => {
 	it("a dead holder's slot is taken at once, and the caller learns whose it was", () => {
 		const w = world();
 		const a = w.open();
-		heldBy(a.tryTake(a.join(who("a"))).held, DEAD);
-		const b = w.open();
-		const turn = b.tryTake(b.join(who("b")));
+		reclaim(a.tryTake(a.join(who("a"))).held, { pid: DEAD });
+		const turn = look(w);
 		expect(turn.held).not.toBeNull();
-		expect(turn.tookOver).toBe("a");
+		expect(turn.tookOver).toBe('"a" is gone');
 	});
 
 	it("a holder stays one while the process that stops its command still runs", () => {
 		const w = world();
 		const a = w.open();
 		const { held } = a.tryTake(a.join(who("a")));
-		heldBy(held, DEAD);
+		reclaim(held, { pid: DEAD });
 		writeFileSync(`${held}.run`, String(process.pid));
-		const b = w.open();
-		expect(b.tryTake(b.join(who("b"))).held).toBeNull();
+		expect(look(w).held).toBeNull();
 	});
 
-	it("a reused pid: alive but without a sign of life, it loses the slot", () => {
+	it("silence alone takes no slot: the same process is still there", () => {
 		const w = world();
 		const a = w.open();
 		const { held } = a.tryTake(a.join(who("a")));
-		heldBy(held, process.ppid);
-		const b = w.open();
-		const ticket = b.join(who("b"));
-		expect(lookFor(w, b, ticket, 10).held).toBeNull();
-		expect(lookFor(w, b, ticket, 60)).toMatchObject({ tookOver: "a" });
+		reclaim(held, { pid: DEAD });
+		const sign = `${held}.run`;
+		writeFileSync(sign, String(process.pid));
+		// Two minutes off, and later than the start of this process, which is younger than
+		// two minutes: so it lies ahead, which counts as silence too.
+		lastSeen(sign, Date.now() + 120_000);
+		expect(look(w).held).toBeNull();
+		// The look that asked the system leaves a sign for the next one.
+		expect(Math.abs(Date.now() - statSync(sign).mtimeMs)).toBeLessThan(60_000);
 	});
 
-	it("a long run that shows signs of life keeps the slot", () => {
+	it("a reused pid: the process started after the last sign of life", () => {
 		const w = world();
 		const a = w.open();
 		const { held } = a.tryTake(a.join(who("a")));
+		const longAgo = performance.timeOrigin - 3600_000;
+		reclaim(held, { since: new Date(longAgo).toISOString() });
 		writeFileSync(`${held}.run`, String(process.pid));
-		const b = w.open();
-		const ticket = b.join(who("b"));
-		for (let beat = 1; beat < 20; beat++) {
-			utimesSync(`${held}.run`, beat, beat);
-			expect(lookFor(w, b, ticket, 10).held).toBeNull();
-		}
-	});
-
-	it("one long pause of the waiting process is not read as a holder gone silent", () => {
-		const w = world();
-		const a = w.open();
-		a.tryTake(a.join(who("a")));
-		const b = w.open();
-		const ticket = b.join(who("b"));
-		b.tryTake(ticket);
-		w.clock.now += 8 * 3600 * 1000;
-		expect(b.tryTake(ticket).held).toBeNull();
+		expect(look(w).held).toBeNull();
+		lastSeen(`${held}.run`, longAgo);
+		expect(look(w)).toMatchObject({ tookOver: '"a" is gone' });
 	});
 
 	it("a claim nobody can read holds the slot for a while, not for good", () => {
@@ -175,10 +167,29 @@ describe("the queue's slots", () => {
 		const a = w.open();
 		const { held } = a.tryTake(a.join(who("a")));
 		writeFileSync(`${held}.json`, '{"pid":');
-		const b = w.open();
-		const ticket = b.join(who("b"));
-		expect(lookFor(w, b, ticket, 10).held).toBeNull();
-		expect(lookFor(w, b, ticket, 60).held).not.toBeNull();
+		expect(look(w).held).toBeNull();
+		lastSeen(`${held}.json`, twoMinutesAgo());
+		expect(look(w).tookOver).toContain("nobody can tell");
+	});
+
+	it("a turn that a newer one replaced holds nothing", () => {
+		const w = world();
+		const a = w.open();
+		const { held } = a.tryTake(a.join(who("a")));
+		expect(isHolding(w.root, held)).toBe(true);
+		const next = join(dirname(held), "2");
+		writeFileSync(`${next}.json`, readFileSync(`${held}.json`));
+		expect(isHolding(w.root, held)).toBe(false);
+		expect(isHolding(w.root, next)).toBe(true);
+	});
+
+	it("a dead ticket that cannot be deleted is no error", () => {
+		const w = world();
+		const queue = w.open();
+		const ticket = queue.join(who("b"));
+		// A folder, which a plain delete refuses, as Windows does for a file in use.
+		mkdirSync(join(dirname(ticket), `${"0".repeat(15)}-${DEAD}-1`));
+		expect(queue.tryTake(ticket).held).not.toBeNull();
 	});
 
 	it("a waiting process that died, or whose pid is reused, holds nobody up", () => {
@@ -387,6 +398,74 @@ describe("odin queue, run for real", () => {
 			expect(String(sizeOf(ticks))).toBe(
 				readFileSync(join(dir, "seen"), "utf-8"),
 			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a killed launcher: the command is stopped before the slot is free, and the call is broken",
+		async () => {
+			const dir = temp();
+			const root = join(dir, "queue");
+			const ticks = join(dir, "ticks");
+			const holder = start(root, [
+				...["--", NODE, "-e"],
+				`const beat = () => fs.appendFileSync(${JSON.stringify(ticks)}, "."); beat(); setInterval(beat, 50);`,
+			]);
+			await until("the command", () => existsSync(ticks));
+			const launcher = readFileSync(join(root, "slot-0", "1.run"), "utf-8");
+			process.kill(Number(launcher), "SIGKILL");
+			const { code, stderr } = await holder.ended;
+			expect(code).toBe(125);
+			expect(stderr).toContain("did not come to its end");
+			const size = sizeOf(ticks);
+			await pause(300);
+			expect(sizeOf(ticks)).toBe(size);
+		},
+		TIMEOUT,
+	);
+
+	it.each([0, 3])(
+		"exit %i survives a reader of stderr that is gone",
+		async (code) => {
+			const dir = temp();
+			// A dead turn, so that the queue has something to say before the command too.
+			mkdirSync(join(dir, "queue", "slot-0"), { recursive: true });
+			writeFileSync(
+				join(dir, "queue", "slot-0", "1.json"),
+				JSON.stringify({ pid: DEAD, label: "dead" }),
+			);
+			const child = spawn(
+				NODE,
+				[ODIN, "queue", "--", NODE, "-e", `process.exit(${code})`],
+				{
+					cwd: dir,
+					env: envOf(join(dir, "queue")),
+					stdio: ["ignore", "ignore", "pipe"],
+				},
+			);
+			child.stderr.destroy();
+			const ended = await new Promise((done) => child.on("exit", done));
+			expect(ended).toBe(code);
+		},
+		TIMEOUT,
+	);
+
+	it.runIf(process.platform === "win32")(
+		"a network folder: a program runs in it, and a script for cmd.exe is refused",
+		() => {
+			const dir = temp();
+			const root = join(dir, "queue");
+			const unc = `\\\\localhost\\${dir[0]}$${dir.slice(2)}`;
+			const where = run(root, ["--", NODE, "-p", "process.cwd()"], {
+				cwd: unc,
+			});
+			expect(where.stdout.trim().toLowerCase()).toBe(unc.toLowerCase());
+			const shim = script(dir, "suite.cmd", ["@echo ran"]);
+			const refused = run(root, ["--", shim], { cwd: unc });
+			expect(refused.status).toBe(126);
+			expect(refused.stdout).not.toContain("ran\r\n");
+			expect(refused.stderr).toContain("network folder");
 		},
 		TIMEOUT,
 	);

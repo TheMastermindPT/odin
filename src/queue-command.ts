@@ -1,5 +1,5 @@
-// queue.ts: `odin queue [--slots <n>] [--max-wait <minutes>] [--label <text>] -- <command>
-// [args...]`, which runs a heavy command when its turn comes, so that the agents on one
+// queue-command.ts: `odin queue [--slots <n>] [--max-wait <minutes>] [--label <text>] --
+// <command> [args...]`, which runs a heavy command when its turn comes, so that the agents on one
 // computer do not all run a full test suite at once. Every `odin queue` of this user on
 // this machine shares one line, whatever the repository (queue-slots.ts). The command gets
 // this call's own stdin, stdout and stderr (queue-run.ts).
@@ -22,6 +22,7 @@
 //
 // Importable: queueCommand, defaultLabel.
 
+import { writeSync } from "node:fs";
 import { homedir, hostname, constants as osConstants } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { findCommand } from "../skills/_shared/spawn-tool.mjs";
@@ -35,6 +36,8 @@ import {
 } from "./contract.ts";
 import { type Call, type Ended, HELD_VARIABLE, runThere } from "./queue-run.ts";
 import {
+	attempt,
+	drop,
 	type Holder,
 	isHolding,
 	Queue,
@@ -80,9 +83,10 @@ type At = {
 	readonly now: () => number;
 };
 
-const say = (line: string): void => {
-	process.stderr.write(`odin queue: ${line}\n`);
-};
+/** Not process.stderr: an error there, when the reader is gone, would change the exit code
+    of the command. */
+const say = (line: string): void =>
+	attempt(() => writeSync(2, `odin queue: ${line}\n`));
 
 const messageOf = (error: unknown): string =>
 	error instanceof Error ? error.message : String(error);
@@ -196,19 +200,18 @@ const waitForTurn = (
 };
 
 const takeTurn = (at: At, wanted: Wanted): string => {
-	const { root, now, cwd } = at;
+	const { root, cwd } = at;
 	try {
-		const queue = new Queue({ root, now, slots: wanted.slots });
+		const queue = new Queue({ root, slots: wanted.slots });
 		const ticket = queue.join({ label: wanted.label, folder: cwd });
 		try {
 			const { held, tookOver } = waitForTurn(at, wanted, () =>
 				queue.tryTake(ticket),
 			);
-			if (tookOver !== null)
-				say(`"${plain(tookOver)}" had the slot and is gone; took it over`);
+			if (tookOver !== null) say(`took over the slot: ${plain(tookOver)}`);
 			return held;
 		} finally {
-			queue.leave(ticket);
+			drop(ticket);
 		}
 	} catch (error) {
 		if (error instanceof QueueFailure) throw error;
@@ -243,15 +246,6 @@ const codeOf = (ended: Ended, [bin]: Call["command"]): number => {
 	return code;
 };
 
-/** Frees the slot. It is free without this too, once this process ended. */
-const release = (held: string): void => {
-	try {
-		releaseSlot(held);
-	} catch (error) {
-		say(`could not mark the slot as free: ${messageOf(error)}`);
-	}
-};
-
 const runCommand = (at: At, held: string | null, command: Call["command"]) => {
 	try {
 		return runThere({ ...at, held, command });
@@ -276,7 +270,8 @@ const runInTurn = (at: At, wanted: Wanted): number => {
 	try {
 		return codeOf(runCommand(at, held, command), command);
 	} finally {
-		release(held);
+		// The slot is free without this too, once this process ended.
+		attempt(() => releaseSlot(held));
 	}
 };
 
