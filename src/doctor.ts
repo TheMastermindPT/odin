@@ -13,7 +13,8 @@
 // as information: it is ok when they are stale, never a problem. The config check's
 // `architecture db stats:` part is information too: not configured, unavailable (the
 // variable `architecture.postgres_stats_env` names is not set) or configured, naming
-// only the variable, never its value. The line also names the config's `maturity`.
+// only the variable, never its value. The line also names the config's `maturity`, and a
+// `mutation.command` to set when the project has a mutation tool and no such key.
 //
 // No network, no writes: git is asked only read-only questions (`--version`,
 // `rev-parse`, `config --get`, `ls-files`, and the guidance check's `--no-optional-locks`
@@ -159,7 +160,7 @@ const runChecks = (
 			),
 			autocrlfCheck(gitConfig("--get", "core.autocrlf")),
 			runnersCheck(root, files, config),
-			configCheck(config, env),
+			configCheck(config, { env, root }),
 			pythonCheck(root, files),
 			lanesCheck(root),
 			guidanceCheck(guidanceStaleness(root)),

@@ -32,6 +32,8 @@
 //                  found in the project files and where, only proposed (init-suite.ts),
 //                  the `suite.command` the config holds now, and the package script's
 //                  text when the detected command runs one
+//   data.mutation  `{ detected, from, configured, note }`: the same for
+//                  `mutation.command` (init-mutation.ts), which init never writes
 //
 // `--suite "<command>"` sets `suite.command` to the command's words, split as odin
 // splits command lines (shell-word.mjs); written only with --write. A blank command is
@@ -66,6 +68,7 @@ import {
 	teamBlock,
 	teamGitignore,
 } from "./init-ignore.ts";
+import { detectMutation } from "./init-mutation.ts";
 import { aheadOfUpstream, START_VALUES, startOf } from "./init-start.ts";
 import { detectSuite, suiteWords } from "./init-suite.ts";
 import { odinDirOf, replaceFile } from "./odin-dir.ts";
@@ -117,6 +120,12 @@ const DATA_SCHEMA = schema.object({
 		from: schema.oneOf(schema.null(), schema.string()),
 		configured: WORDS_OR_NULL,
 		script: schema.oneOf(schema.null(), schema.string()),
+	}),
+	mutation: schema.object({
+		detected: WORDS_OR_NULL,
+		from: schema.oneOf(schema.null(), schema.string()),
+		configured: WORDS_OR_NULL,
+		note: schema.oneOf(schema.null(), schema.string()),
 	}),
 });
 
@@ -276,6 +285,8 @@ type Plan = {
 	readonly firstTime: boolean;
 	/** The `suite.command` the config holds before this run. */
 	readonly configuredSuite: readonly string[] | null;
+	/** The `mutation.command` the config holds. */
+	readonly configuredMutation: readonly string[] | null;
 	readonly diagnostics: readonly string[];
 	readonly uncertain: boolean;
 };
@@ -294,6 +305,7 @@ const plan = (at: Setup): Plan => {
 		config: proposed.config,
 		firstTime: text === undefined,
 		configuredSuite: current.parsed.suite?.command ?? null,
+		configuredMutation: current.parsed.mutation.command,
 		diagnostics: [
 			...ignore.diagnostics,
 			...runnerNotes(at.root, proposed.parsed),
@@ -339,8 +351,9 @@ const tourOf = (repo: Repo, setup: Plan) => {
 	const { start, start_item, diagnostics } = startOf(repo);
 	const project = { root: repo.root, paths: listFiles(repo.root) };
 	const suite = detectSuite(project, setup.configuredSuite);
+	const mutation = detectMutation(repo.root, setup.configuredMutation);
 	return {
-		data: { first_time: setup.firstTime, start, start_item, suite },
+		data: { first_time: setup.firstTime, start, start_item, suite, mutation },
 		diagnostics,
 	};
 };
