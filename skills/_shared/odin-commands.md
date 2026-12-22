@@ -51,6 +51,8 @@ gives a `describe title ... is not a test` diagnostic instead.
 
 ## Diagnostics, Status, And Decisions
 
+`odin init --suite "<command>" --write` sets `suite.command` to the command's words; init only proposes a detected suite (`data.suite`), never writes it.
+
 `odin doctor` checks the environment read-only: Node and type stripping, git
 and the repository, `core.longpaths` (Windows), `core.autocrlf` (information),
 the detected runners and their ambiguities, `.odin/config.json`, the Python
@@ -76,7 +78,6 @@ is `uncertain`, never clean; a bad `.odin/config.json`, bad `--audit-timeout` or
 unreadable `ODIN_PRIVATE_TERMS` is broken. `.odin/config.json`
 `"secrets": {"allow": [{"path", "rule_id", "reason"}]}` marks accepted findings
 suppressed (still listed); `unreadable` and `too-large` can never be allowed.
-`odin init --suite "<command>" --write` sets `suite.command` to the command's words; init only proposes a detected suite (`data.suite`), never writes it.
 `odin status` prints a resume card (`data.lines`) and writes nothing: the branch
 and HEAD, the current feature's intent and slices with their read-only approval
 state, active flat briefs, the last stage on this branch, a pending handoff,
