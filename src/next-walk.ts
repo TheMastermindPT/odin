@@ -43,6 +43,7 @@ import {
 import { sliceCandidate } from "./slice-candidate.ts";
 import type { FeatureView, SliceView } from "./status-artifacts.ts";
 import { namedSlice } from "./status-resolve.ts";
+import { afterMerges, targetMerges } from "./target-merge.ts";
 
 /** A slice's place in the walk: passed with its commit, or a step. */
 type Walked =
@@ -138,12 +139,12 @@ class FeatureWalk {
 		return this.r.laneOf(this.intent, this.r.docAt(slice.file), range);
 	}
 
-	/** The head of slice `slice`'s build branch; an unaccepted slice whose branch is
-	    gone is an Unsure. */
+	/** The head of slice `slice`'s build branch, a merge of the target on top of it left
+	    out; an unaccepted slice whose branch is gone is an Unsure. */
 	headOf(slice: SliceView): string {
 		const branch = slice.build_branch ?? "";
 		const head = this.r.commitOf(`refs/heads/${branch}`);
-		if (head !== null) return head;
+		if (head !== null) return targetMerges(this.r.root, head)?.work ?? head;
 		throw unsure(
 			`build_branch ${branch} of slice ${slice.id} is no local branch`,
 			`the developer restores ${branch} or settles slice ${slice.id}`,
@@ -181,7 +182,8 @@ class FeatureWalk {
 		const slice = this.slices[i] as SliceView;
 		if (i === 0)
 			return firstBase(this.r, candidate, () => this.isBuilt(slice, candidate));
-		if (prev !== null) return prev;
+		if (prev !== null)
+			return afterMerges(this.r.root, { base: prev, candidate });
 		throw unsure(
 			`the slice before ${slice.id} has no accepted commit`,
 			"the developer accepts it first (odin accept), then runs odin next again",
@@ -286,9 +288,11 @@ class FeatureWalk {
 	    branch. */
 	started(next: SliceView, built: Built): boolean {
 		if (next.build_branch === undefined) return false;
-		const head = this.r.commitOf(`refs/heads/${next.build_branch}`);
+		if (this.r.commitOf(`refs/heads/${next.build_branch}`) === null)
+			return false;
+		const head = this.headOf(next);
 		const commit = built.candidate;
-		return head !== null && head !== commit && this.r.reaches(commit, head);
+		return head !== commit && this.r.reaches(commit, head);
 	}
 
 	/** Where the walk stands past accepted slice `i`. */
@@ -353,6 +357,7 @@ class FeatureWalk {
 			folder: this.r.open(this.feature.path),
 			base: range.base,
 			head: range.candidate,
+			merged: targetMerges(this.r.root, range.candidate),
 			fast: lane.fast,
 			toAccept: this.slices
 				.filter((s) => acceptedCommit(s) === null)
