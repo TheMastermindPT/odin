@@ -46,8 +46,10 @@ const runOf = (fields = {}) => ({
 const judge = (runs) => judgeSuite({ runs, commit: A, command: SUITE });
 
 describe("which run proves a commit", () => {
-	it("a passing suite run on the commit from a clean tree proves it", () => {
-		expect(judge([runOf()])).toMatchObject({ state: "proven", run: runOf() });
+	it("a passing suite run on the commit from a clean tree proves it, naming the command", () => {
+		const verdict = judge([runOf()]);
+		expect(verdict).toMatchObject({ state: "proven", run: runOf() });
+		expect(verdict.why).toContain("`node suite.mjs`");
 	});
 
 	it("a run with uncommitted changes proves nothing", () => {
@@ -65,6 +67,7 @@ describe("which run proves a commit", () => {
 		const verdict = judge([runOf(), runOf({ exit: 1 })]);
 		expect(verdict).toMatchObject({ state: "owed", run: { exit: 1 } });
 		expect(verdict.why).toContain("exit 1");
+		expect(verdict.why).toContain("`node suite.mjs`");
 		expect(judge([runOf({ exit: 1 }), runOf()]).state).toBe("proven");
 	});
 
@@ -84,7 +87,7 @@ describe("which run proves a commit", () => {
 
 	it("with no suite configured nothing is a suite run", () => {
 		const verdict = judgeSuite({ runs: [runOf()], commit: A, command: null });
-		expect(verdict.state).toBe("owed");
+		expect(verdict.state).toBe("unconfigured");
 		expect(verdict.why).toContain("suite.command");
 		expect(isSuiteCommand(SUITE, null)).toBe(false);
 	});
@@ -146,6 +149,18 @@ describe("suiteProofAt", () => {
 		expect(gitStateAt(temp())).toBeNull();
 	});
 
+	it("an untracked file that git does not ignore makes the tree dirty; an ignored one does not", () => {
+		const { dir } = repo();
+		writeFileSync(join(dir, ".gitignore"), "build/\n");
+		git(dir, "add", ".gitignore");
+		git(dir, "commit", "-q", "-m", "ignore");
+		mkdirSync(join(dir, "build"));
+		writeFileSync(join(dir, "build", "out.js"), "built");
+		expect(gitStateAt(dir).dirty).toBe(false);
+		writeFileSync(join(dir, "needed.js"), "forgot git add");
+		expect(gitStateAt(dir).dirty).toBe(true);
+	});
+
 	it("is proven by a passing suite run on HEAD, and owed for another commit", () => {
 		const { dir, head, write, at } = repo();
 		write(runOf({ ...at, commit: head, commit_at_end: head }));
@@ -156,12 +171,15 @@ describe("suiteProofAt", () => {
 		expect(owed.next).toBe("odin queue -- node suite.mjs");
 	});
 
-	it("is owed with no suite configured, and says how to configure one", () => {
+	it("is unconfigured with no suite configured, and names how to configure one", () => {
 		const { dir, head, write, at } = repo({ version: 1 });
 		write(runOf({ ...at, commit: head, commit_at_end: head }));
-		const owed = suiteProofAt(dir);
-		expect(owed).toMatchObject({ state: "owed", command: null });
-		expect(owed.next).toContain("suite.command");
+		const unconfigured = suiteProofAt(dir);
+		expect(unconfigured).toMatchObject({
+			state: "unconfigured",
+			command: null,
+			next: 'odin init --suite "<command>"',
+		});
 	});
 
 	it("is broken by a line that cannot be read, a broken config, or a revision that does not resolve", () => {

@@ -6,11 +6,16 @@
 //   exit 0  proven: the latest run of the configured suite command on exactly that commit,
 //           from a clean work tree, exited 0
 //   exit 1  owed: no such run, or the latest one failed; `next` is the command to run
-//           (`odin queue -- <suite command>`), or how to configure a suite
+//           (`odin queue -- <suite command>`)
+//   exit 0  unconfigured (verdict uncertain, as odin reports what is unavailable): no
+//           suite.command in .odin/config.json; `next` says how to set one
 //   exit 2  broken: a record line that cannot be read, a config that cannot be read, a
 //           revision that does not resolve, or no git work tree
 //
-//   data: { state, commit, command, why, run, file }
+//   data: { state, commit, command, command_line, why, run, file }
+//
+// Every proven and owed summary names the suite command word for word (command_line): in
+// solo mode .odin/config.json is not committed, so a swapped command shows only there.
 
 import {
 	type SuiteProof,
@@ -37,9 +42,10 @@ const RUN = schema.object({
 });
 
 const DATA_SCHEMA = schema.object({
-	state: schema.oneOfValues(["proven", "owed"]),
+	state: schema.oneOfValues(["proven", "owed", "unconfigured"]),
 	commit: text(),
 	command: schema.oneOf(schema.array(text()), schema.null()),
+	command_line: schema.oneOf(text(), schema.null()),
 	why: text(),
 	run: schema.oneOf(RUN, schema.null()),
 	file: text(),
@@ -47,23 +53,19 @@ const DATA_SCHEMA = schema.object({
 
 type Judged = Exclude<SuiteProof, { state: "broken" }>;
 
+const OUTCOME = {
+	proven: { exitCode: 0, verdict: "acceptable" },
+	owed: { exitCode: 1, verdict: "changes-required" },
+	unconfigured: { exitCode: 0, verdict: "uncertain" },
+} as const;
+
 const resultOf = (proof: Judged): CommandResult => {
-	const { state, commit, command, why, run, file, next } = proof;
-	const data = { state, commit, command, why, run, file };
-	if (state === "proven")
-		return {
-			status: "ok",
-			exitCode: 0,
-			verdict: "acceptable",
-			summary: `suite-proof: proven: ${why}`,
-			data,
-		};
+	const { state, commit, command, command_line, why, run, file, next } = proof;
 	return {
 		status: "ok",
-		exitCode: 1,
-		verdict: "changes-required",
-		summary: `suite-proof: owed: ${why}`,
-		data,
+		...OUTCOME[state],
+		summary: `suite-proof: ${state}: ${why}`,
+		data: { state, commit, command, command_line, why, run, file },
 		...(next === null ? {} : { next }),
 	};
 };

@@ -7,12 +7,15 @@
 // A line is schema 1: `{ schema, command, cwd, worktree, commit, commit_at_end, dirty,
 // suite, started, ended, exit }`. `cwd` and `worktree` are real paths with `/`; `commit` and
 // `commit_at_end` are HEAD at the start and at the end (null with no commit yet); `dirty` is
-// true when a tracked file had uncommitted changes at either time, or git could not tell.
+// true when the work tree had uncommitted changes at either time, an untracked file git does
+// not ignore included (a file the commit lacks), or git could not tell.
 //
 // A commit is proven only by a run of exactly the configured `suite.command`
 // (odin-config.mjs), from its work tree's top folder, that started and ended on that commit
 // with a clean tree. Of those runs the last one in the file decides: a failed run after a
-// pass makes the suite owed again. With no suite configured nothing is a suite run.
+// pass makes the suite owed again. With no suite configured nothing is a suite run: the
+// state is `unconfigured`. Every proven and owed reason names the command word for word:
+// in solo mode `.odin/config.json` is not committed, so only that shows what ran.
 //
 // A line that cannot be read (torn, of a newer schema, a field of the wrong type) is broken,
 // named by its line, never skipped: it may be the run that decides (standing rule
@@ -48,7 +51,8 @@ const commitOf = (cwd, rev) =>
 	gitOut(cwd, ["rev-parse", "--verify", "--quiet", `${rev}^{commit}`]) || null;
 
 /** The work tree's top folder, its git common dir, HEAD (null with no commit yet) and
-    whether a tracked file has uncommitted changes (true when git cannot tell); null when
+    whether it has uncommitted changes, an untracked file git does not ignore included
+    (true when git cannot tell); null when
     `cwd` is in no work tree. */
 export const gitStateAt = (cwd) => {
 	const out = gitOut(cwd, [
@@ -59,7 +63,11 @@ export const gitStateAt = (cwd) => {
 	]);
 	const [top, commonDir] = (out ?? "").split(/\r?\n/);
 	if (!top || !commonDir) return null;
-	const status = gitOut(cwd, ["status", "--porcelain", "--untracked-files=no"]);
+	const status = gitOut(cwd, [
+		"status",
+		"--porcelain",
+		"--untracked-files=normal",
+	]);
 	return {
 		worktree: realPosix(top),
 		commonDir,
@@ -151,42 +159,46 @@ const NOT_CONFIGURED =
 	"no full suite is configured: set suite.command in .odin/config.json";
 
 /** Why nothing proves `commit` when no clean suite run on it is recorded. */
-const noRunWhy = (suiteRuns, commit) => {
+const noRunWhy = (suiteRuns, commit, named) => {
 	const dirty = suiteRuns.filter((run) => run.commit === commit).length;
 	const tail =
 		dirty > 0
 			? `; ${dirty} run(s) on it had uncommitted changes or a head that moved, so they prove no commit`
 			: "";
-	return `no full-suite run on ${commit} from a clean work tree is recorded${tail}`;
+	return `no run of the full suite ${named} on ${commit} from a clean work tree is recorded${tail}`;
 };
+
+/** How the last clean suite run on `commit` ended, `named` the suite in backticks. */
+const runWhy = (run, commit, named) =>
+	run.exit === 0
+		? {
+				state: "proven",
+				why: `the full suite ${named} passed on ${commit} (ended ${run.ended})`,
+				run,
+			}
+		: {
+				state: "owed",
+				why: `the latest full-suite run ${named} on ${commit} failed with exit ${run.exit} (ended ${run.ended})`,
+				run,
+			};
 
 /** Whether the configured suite `command` passed on `commit`, from `runs` in file order:
     the last suite run on that commit from a clean tree decides (see the header). */
 export const judgeSuite = ({ runs, commit, command }) => {
 	if (command === null)
-		return { state: "owed", why: NOT_CONFIGURED, run: null };
+		return { state: "unconfigured", why: NOT_CONFIGURED, run: null };
+	const named = `\`${shellLine(command)}\``;
 	const suiteRuns = runs.filter((run) => isSuiteRun(run, command));
 	const run = suiteRuns.findLast((r) => isCleanOn(r, commit));
-	if (run === undefined)
-		return { state: "owed", why: noRunWhy(suiteRuns, commit), run: null };
-	if (run.exit === 0)
-		return {
-			state: "proven",
-			why: `the full suite passed on ${commit} (ended ${run.ended})`,
-			run,
-		};
-	return {
-		state: "owed",
-		why: `the latest full-suite run on ${commit} failed with exit ${run.exit} (ended ${run.ended})`,
-		run,
-	};
+	if (run !== undefined) return runWhy(run, commit, named);
+	return { state: "owed", why: noRunWhy(suiteRuns, commit, named), run: null };
 };
 
-/** What to run when the suite is owed: the suite through `odin queue`, or how to
+/** What to run when the suite is not proven: the suite through `odin queue`, or how to
     configure one. */
 export const suiteNext = (command) =>
 	command === null
-		? `none (${NOT_CONFIGURED})`
+		? 'odin init --suite "<command>"'
 		: `odin queue -- ${shellLine(command)}`;
 
 const messageOf = (error) =>
@@ -199,7 +211,8 @@ const broken = (why) => ({ state: "broken", why, problems: [why] });
 const suiteCommandAt = (worktree) => loadOdinConfig(worktree).suite.command;
 
 /** Whether the full suite passed on `commit` (default HEAD) of the repository at `cwd`:
-    proven, owed (with the command to run), or broken (with why). Never throws. */
+    proven, owed (with the command to run), unconfigured (with how to configure one), or
+    broken (with why). Never throws. */
 export const suiteProofAt = (cwd, { commit: rev = "HEAD" } = {}) => {
 	try {
 		const state = gitStateAt(cwd);
@@ -216,8 +229,9 @@ export const suiteProofAt = (cwd, { commit: rev = "HEAD" } = {}) => {
 				problems: read.broken,
 			};
 		const judged = judgeSuite({ runs: read.runs, commit, command });
-		const next = judged.state === "owed" ? suiteNext(command) : null;
-		return { ...judged, commit, command, next, file };
+		const next = judged.state === "proven" ? null : suiteNext(command);
+		const line = command === null ? null : shellLine(command);
+		return { ...judged, commit, command, command_line: line, next, file };
 	} catch (error) {
 		return broken(messageOf(error));
 	}

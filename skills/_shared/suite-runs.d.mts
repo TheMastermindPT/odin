@@ -10,7 +10,8 @@ export type SuiteRun = {
 	/** HEAD when it started and when it ended; null on a branch with no commit. */
 	readonly commit: string | null;
 	readonly commit_at_end: string | null;
-	/** True when a tracked file had uncommitted changes at the start or the end. */
+	/** True when the work tree had uncommitted changes (an untracked file git does not
+	    ignore included) at the start or the end, or its end state was unknown. */
 	readonly dirty: boolean;
 	/** True when the command was the configured full suite, run from the top folder. */
 	readonly suite: boolean;
@@ -34,7 +35,7 @@ export type SuiteRead = {
 };
 
 export type SuiteJudgement = {
-	readonly state: "proven" | "owed";
+	readonly state: "proven" | "owed" | "unconfigured";
 	readonly why: string;
 	/** The run that decides, or null when none does. */
 	readonly run: SuiteRun | null;
@@ -45,7 +46,9 @@ export type SuiteProof =
 			readonly commit: string;
 			/** The configured suite command, or null when none is configured. */
 			readonly command: readonly string[] | null;
-			/** The command to run when owed, else null. */
+			/** The configured command as one shell line, or null. */
+			readonly command_line: string | null;
+			/** What to run unless proven, else null. */
 			readonly next: string | null;
 			readonly file: string;
 	  })

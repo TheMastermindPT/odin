@@ -122,6 +122,18 @@ describe("odin queue records each run it finishes", () => {
 		},
 		TIMEOUT,
 	);
+
+	it(
+		"a run with an untracked file the commit lacks (a forgotten git add) proves nothing",
+		() => {
+			const p = project();
+			writeFileSync(join(p.dir, "needed.cjs"), "module.exports = 1;");
+			expect(p.runSuite(0).status).toBe(0);
+			expect(JSON.parse(p.record()[0])).toMatchObject({ dirty: true });
+			expect(p.proof().status).toBe(1);
+		},
+		TIMEOUT,
+	);
 });
 
 describe("odin suite-proof", () => {
@@ -135,8 +147,14 @@ describe("odin suite-proof", () => {
 			expect(res.json()).toMatchObject({
 				status: "ok",
 				verdict: "acceptable",
-				data: { state: "proven", commit: p.head(), run: { exit: 0 } },
+				data: {
+					state: "proven",
+					commit: p.head(),
+					command_line: "node suite.cjs",
+					run: { exit: 0 },
+				},
 			});
+			expect(res.json().summary).toContain("`node suite.cjs`");
 		},
 		TIMEOUT,
 	);
@@ -170,6 +188,7 @@ describe("odin suite-proof", () => {
 			const res = p.proof();
 			expect(res.status).toBe(1);
 			expect(res.json().summary).toContain("exit 1");
+			expect(res.json().summary).toContain("`node suite.cjs`");
 		},
 		TIMEOUT,
 	);
@@ -201,8 +220,12 @@ describe("odin suite-proof", () => {
 			p.runSuite(0);
 			expect(JSON.parse(p.record()[0])).toMatchObject({ suite: false });
 			const res = p.proof();
-			expect(res.status).toBe(1);
-			expect(res.json().next).toContain("suite.command");
+			expect(res.status).toBe(0);
+			expect(res.json()).toMatchObject({
+				verdict: "uncertain",
+				data: { state: "unconfigured", command: null, command_line: null },
+				next: 'odin init --suite "<command>"',
+			});
 		},
 		TIMEOUT,
 	);
