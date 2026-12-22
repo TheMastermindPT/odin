@@ -15,7 +15,7 @@ import {
 } from "../skills/_shared/odin-config.mjs";
 import type { CommandResult } from "./contract.ts";
 import type { MapItem } from "./map-file.ts";
-import { type Plan, PlanCycle, planOf } from "./map-plan-graph.ts";
+import { BUSY, type Plan, PlanCycle, planOf } from "./map-plan-graph.ts";
 import { listEfforts, type MapRead, type Roots, readMap } from "./map-read.ts";
 
 const DEFAULT_MAX_FEATURES = 2;
@@ -56,8 +56,6 @@ export type PlanData = Plan & {
 	readonly free_slots: number;
 };
 
-const BUSY = new Set(["doing", "review"]);
-
 /** `max` less the slices and tasks under way (doing or review), never below 0. */
 const freeSlotsOf = (items: readonly MapItem[], max: number): number =>
 	Math.max(
@@ -70,7 +68,7 @@ const freeSlotsOf = (items: readonly MapItem[], max: number): number =>
 const PLAIN_ID = /^[\w./-]+$/;
 
 const shown = (id: string): string =>
-	PLAIN_ID.test(id) && !id.includes("->") ? id : JSON.stringify(id);
+	PLAIN_ID.test(id) ? id : JSON.stringify(id);
 
 const list = (ids: readonly string[]): string =>
 	ids.length === 0 ? "none" : ids.map(shown).join(", ");

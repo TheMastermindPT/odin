@@ -159,20 +159,45 @@ describe("odin map plan: waves", () => {
 	);
 
 	it(
-		"an item in two epics, the second depending on the first, does not wait on itself",
+		"an item in two epics, the second depending on the first, runs beside its fellow items of the first",
 		() => {
 			const { data } = planOf([
 				item("s"),
-				item("t"),
-				item("e1", { kind: "epic", depends_on: ["s", "t"] }),
+				item("x"),
+				item("e1", { kind: "epic", depends_on: ["s", "x"] }),
 				item("e2", {
 					kind: "epic",
 					depends_on: ["s", "e1"],
 					needs: { e1: "the first phase done" },
 				}),
 			]);
-			expect(data.waves).toEqual([["t"], ["s"]]);
-			expect(data.start_now).toEqual(["t"]);
+			expect(data.waves).toEqual([["s", "x"]]);
+			expect(data.start_now).toEqual(["s", "x"]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"an item in two epics, a fellow item needing it, plans without a cycle",
+		() => {
+			const dir = repo();
+			putMap(
+				dir,
+				"plan",
+				mapOf("plan", [
+					item("s"),
+					needing("x", ["s"]),
+					item("e1", { kind: "epic", depends_on: ["s", "x"] }),
+					item("e2", {
+						kind: "epic",
+						depends_on: ["s", "e1"],
+						needs: { e1: "the first phase done" },
+					}),
+				]),
+			);
+			const { exitCode, envelope } = mapPlan(dir);
+			expect(exitCode, JSON.stringify(envelope)).toBe(0);
+			expect(envelope.data.waves).toEqual([["s"], ["x"]]);
 		},
 		TIMEOUT,
 	);

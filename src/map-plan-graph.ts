@@ -80,14 +80,22 @@ const parentsOf = (items: readonly MapItem[], byId: ById): Parents => {
 /** What each planned item waits for: its own dependencies and those of its
     containers, containers expanded to their items. */
 const waitsOf = (planned: readonly MapItem[], parents: Parents, byId: ById) => {
+	// An item in two containers, one waiting on the other, already belongs to the
+	// one waited on: it skips that epic, so it neither waits on itself nor on its
+	// fellow items there.
+	const holds = (epicId: string, itemId: string): boolean => {
+		const epic = byId.get(epicId);
+		return epic !== undefined && membersOf(epic, byId).includes(itemId);
+	};
 	const waitsFor = (item: MapItem): string[] => {
 		const inherited = (parents.get(item.id) ?? []).flatMap((epic) =>
-			epic.depends_on.filter((id) => byId.get(id)?.kind === "epic"),
+			epic.depends_on.filter(
+				(id) => byId.get(id)?.kind === "epic" && !holds(id, item.id),
+			),
 		);
-		// An item in two containers, one waiting on the other, never waits on itself.
-		const ids = [...item.depends_on, ...inherited]
-			.flatMap((id) => expand(id, byId))
-			.filter((id) => id !== item.id);
+		const ids = [...item.depends_on, ...inherited].flatMap((id) =>
+			expand(id, byId),
+		);
 		return [...new Set(ids)];
 	};
 	return new Map(planned.map((item) => [item.id, waitsFor(item)]));
@@ -101,6 +109,8 @@ type OpenGraph = {
 	readonly blocked: readonly string[];
 };
 
+// Only open items are looked at: a blocked epic whose items are all done blocks
+// nothing, and does not hold back what depends on it (left as is on purpose).
 const isBlocked = (item: MapItem, parents: Parents): boolean =>
 	[item, ...(parents.get(item.id) ?? [])].some((i) => i.status === "blocked");
 
@@ -225,7 +235,8 @@ const unsureOf = (map: EffortMap): Plan["unsure"] =>
 			.map(([dep, reason]) => ({ item: item.id, dep, reason })),
 	);
 
-const BUSY = new Set(["doing", "review"]);
+/** The statuses of an item someone already works on. */
+export const BUSY: ReadonlySet<string> = new Set(["doing", "review"]);
 
 /** The plan of a valid map; throws a PlanCycle when membership closes a loop. */
 export const planOf = (map: EffortMap): Plan => {
