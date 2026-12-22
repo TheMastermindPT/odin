@@ -54,7 +54,7 @@
 // before any it would look for (facts/python-find.mjs); looked up when left out.
 //
 // `run` holds `{ max_features? }`: how many features `odin run` moves at once in this
-// repository, 1 to 4 (src/run-limit.ts); 2 when left out.
+// repository, 1 to 4; 2 when left out. `odin map plan` reads it too.
 //
 // `ratchets` lists the counts `odin ratchet` keeps from rising, each `{ id, pattern,
 // paths, direction? }` or `{ id, rule, paths?, direction? }` (see ratchetOf below);
@@ -496,7 +496,7 @@ const factsOf = (section) => {
 	return { ...FACTS_DEFAULTS, ...section };
 };
 
-// `run.max_features`: how many features `odin run` moves at once (src/run-limit.ts).
+// `run.max_features`: how many features `odin run` moves at once.
 const RUN_DEFAULTS = { max_features: 2 };
 export const RUN_KEYS = Object.keys(RUN_DEFAULTS);
 const RUN_EXAMPLE = ` — example: ${JSON.stringify(RUN_DEFAULTS)}`;

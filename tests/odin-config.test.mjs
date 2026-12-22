@@ -818,7 +818,7 @@ describe("parseOdinConfig facts", () => {
 	});
 });
 
-// `run.max_features`: how many features `odin run` moves at once (src/run-limit.ts).
+// `run.max_features`: how many features `odin run` moves at once.
 describe("parseOdinConfig run", () => {
 	const RUN_EXAMPLE = ' — example: {"max_features":2}';
 	const withRun = (run) => json({ version: 1, run });
