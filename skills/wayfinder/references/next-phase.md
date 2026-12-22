@@ -7,7 +7,7 @@ Use this guide only from mode-table row 15.
 Run `odin map plan <effort>` (and `odin map plan <effort> --text` if helpful). It reads `run.max_features` from `.odin/config.json` (default `2`, max `4`) and computes `data.free_slots`.
 
 - If no open `epic` or open item is left, stop and do what row 13 says.
-- Read `data.free_slots` for how many ready items to hand over (`data.max_features` minus `slice` or `task` items in `doing` or `review`; never `epic`s and never `done` items). Do not count a half-finished phase or an `epic` container as taking a slot, even though a phase is still described as `under way` when the phase or any of its items is `doing`, `review`, or `done`.
+- Read `data.free_slots` for how many ready items to hand over (`data.max_features` minus the items in `doing` or `review`, an `epic` with no items of its own included; never `done` items). Do not count an `epic` container, whose items hold the places, as taking a slot, even though a phase is still described as `under way` when the phase or any of its items is `doing`, `review`, or `done`.
 - Read `data.start_now` (open items whose dependencies are all `done` and that are not `doing`, `review`, or `blocked`, in map order; detailed `epic`s expand to their items while empty future `epic`s appear as placeholders). Blocked items are already left out of `data.start_now` and listed in `data.blocked` (they stay in their wave and still hold back what depends on them).
 - If `data.start_now` is empty, or `data.free_slots` is `0` (everything left is blocked or under way), stop and do what row 14 says.
 - Pick up to `data.free_slots` (at most `run.max_features` total) from the ready items in `data.start_now`:

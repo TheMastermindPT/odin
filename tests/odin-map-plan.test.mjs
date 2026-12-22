@@ -217,14 +217,20 @@ describe("odin map plan: waves", () => {
 	);
 
 	it(
-		"free_slots is max_features minus the slices and tasks in doing or review, never below 0",
+		"free_slots is max_features minus what is in doing or review, never below 0: an epic with items holds no place of its own, one without holds one",
 		() => {
 			const some = planOf([
 				item("a", { status: "doing" }),
-				item("e", { kind: "epic", status: "doing" }),
+				item("e", { kind: "epic", status: "doing", depends_on: ["a"] }),
 				item("b"),
 			]).data;
 			expect(some).toMatchObject({ max_features: 2, free_slots: 1 });
+			const epics = planOf([
+				item("e", { kind: "epic", status: "doing" }),
+				item("f", { kind: "epic", status: "review" }),
+				item("g", { kind: "epic" }),
+			]).data;
+			expect(epics).toMatchObject({ start_now: ["g"], free_slots: 0 });
 			const none = planOf([
 				item("a", { status: "doing" }),
 				item("b", { kind: "task", status: "review" }),

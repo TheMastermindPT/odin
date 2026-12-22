@@ -15,7 +15,7 @@ import {
 } from "../skills/_shared/odin-config.mjs";
 import type { CommandResult } from "./contract.ts";
 import type { MapItem } from "./map-file.ts";
-import { BUSY, type Plan, PlanCycle, planOf } from "./map-plan-graph.ts";
+import { type Plan, PlanCycle, planOf, underWay } from "./map-plan-graph.ts";
 import { listEfforts, type MapRead, type Roots, readMap } from "./map-read.ts";
 
 const DEFAULT_MAX_FEATURES = 2;
@@ -56,12 +56,9 @@ type PlanData = Plan & {
 	readonly free_slots: number;
 };
 
-/** `max` less the slices and tasks under way (doing or review), never below 0. */
+/** `max` less the items under way, never below 0. */
 const freeSlotsOf = (items: readonly MapItem[], max: number): number =>
-	Math.max(
-		0,
-		max - items.filter((i) => i.kind !== "epic" && BUSY.has(i.status)).length,
-	);
+	Math.max(0, max - underWay(items).length);
 
 // An id plain enough to print bare; any other is printed as a JSON string, so a
 // separator inside it (`->`, `, `, `:`, a bracket) cannot be misread.

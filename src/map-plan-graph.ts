@@ -236,7 +236,14 @@ const unsureOf = (map: EffortMap): Plan["unsure"] =>
 	);
 
 /** The statuses of an item someone already works on. */
-export const BUSY: ReadonlySet<string> = new Set(["doing", "review"]);
+const BUSY: ReadonlySet<string> = new Set(["doing", "review"]);
+
+/** The items someone already works on, each holding a place of `run.max_features`. A
+    container holds none of its own, its items do; an epic with no items is work itself. */
+export const underWay = (items: readonly MapItem[]): MapItem[] => {
+	const byId: ById = new Map(items.map((i) => [i.id, i]));
+	return items.filter((i) => BUSY.has(i.status) && !isContainer(i, byId));
+};
 
 /** The plan of a valid map; throws a PlanCycle when membership closes a loop. */
 export const planOf = (map: EffortMap): Plan => {
