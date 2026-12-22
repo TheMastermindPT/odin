@@ -553,6 +553,29 @@ describe("odin run --worktree, while another feature runs", () => {
 	);
 
 	it(
+		"a worktree reused for another feature is checked again",
+		() => {
+			const w = fleet();
+			expect(
+				pastGate(run(w, [`--worktree=${w.a}`, "--max-steps=1"]).envelope),
+			).toBe(true);
+			featureFile(w.main, "gamma", "intent.md", {
+				id: "intent",
+				branch: "feat/c",
+			});
+			approvedSlice(w.main, "gamma", "s1", "feat/c");
+			git(w.a, "switch", "-q", "-c", "feat/c", "main");
+			change(w.a, { "src/base.ts": "export const base = 2;\n" });
+			change(w.b, { "src/base.ts": "export const base = 3;\n" });
+			followed(w, w.b);
+			expect(run(w, [`--worktree=${w.a}`]).envelope.data.stopped).toBe(
+				"overlap",
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"a conflicting trial merge of guides only stops too",
 		() => {
 			const w = fleet();

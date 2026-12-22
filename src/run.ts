@@ -72,7 +72,7 @@ import { maxFeatures, runningPaths, startWithin } from "./run-limit.ts";
 import { LIST_SCHEMA, listQuestions } from "./run-list.ts";
 import { loadEnv } from "./run-load.ts";
 import { RunLog, type Step } from "./run-log.ts";
-import { gateStart, isStarted, markStarted } from "./run-overlap.ts";
+import { featureAt, gateStart, isStarted, markStarted } from "./run-overlap.ts";
 import { overlapStop } from "./run-overlap-stop.ts";
 import { watchRun } from "./run-overlap-watch.ts";
 import {
@@ -588,9 +588,11 @@ class Run {
 	    brings an answer, or a worktree whose run was let go once, alone or not, is past
 	    its start (markStarted). */
 	#gate(): CommandResult | null {
+		if (this.#call.answer !== null) return null;
 		const { root } = this.#log;
-		if (this.#call.answer !== null || isStarted(root)) return null;
 		const own = this.#own;
+		const feature = featureAt(own);
+		if (isStarted(root, feature)) return null;
 		const gate = gateStart(this.#repo, {
 			own,
 			others: runningPaths(this.#repo),
@@ -605,7 +607,7 @@ class Run {
 			});
 		const part = { label: this.#name, stage: "overlap" };
 		for (const line of gate.lines) this.#say(part, line);
-		markStarted(root);
+		markStarted(root, feature);
 		return null;
 	}
 

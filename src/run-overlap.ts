@@ -8,15 +8,15 @@
 //                  it, as the window's cycle hook kept it (hooks/record-cycle-event.mjs),
 //                  starts the run anyway: no flag does, so no session can say it for them;
 //   the others     one line each, and what a clear cannot see, once.
-// Once a run is let go, alone or beside others, a marker in the run's folder says that
-// the feature started: later runs of it are never stopped by the check (markStarted).
+// Once a run is let go, alone or beside others, a marker in the run's folder says which
+// feature started: later runs of it are never stopped by the check (markStarted). Another
+// feature in the same worktree is checked again.
 // What it keeps is in the run's folder (run-log.ts), never in the worktree. The checks
 // while a feature runs are run-overlap-watch.ts.
 //
-// Importable: gateStart, isStarted, markStarted, Gate, START_ANYWAY.
+// Importable: gateStart, featureAt, isStarted, markStarted, Gate, START_ANYWAY.
 
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { ANSWER_WINDOW_MS, isFreshHere } from "../skills/_shared/approval.mjs";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
@@ -28,9 +28,10 @@ import {
 	type Pair,
 } from "./overlap-pairs.ts";
 import { readAnswerOf } from "./run-answer.ts";
-import { writeJson } from "./run-overlap-file.ts";
+import { readJson, writeJson } from "./run-overlap-file.ts";
 import { Stopped } from "./run-step.ts";
 import type { Repo } from "./status-git.ts";
+import { pickNamed, readStatus } from "./status-read.ts";
 
 type Home = Pick<Repo, "commonDir" | "root">;
 
@@ -50,13 +51,25 @@ export type Gate =
 
 const STARTED_FILE = "overlap-started.json";
 
-/** Whether a run of the worktree whose run folder is `folder` was let go once. */
-export const isStarted = (folder: string): boolean =>
-	existsSync(join(folder, STARTED_FILE));
+/** The feature the branch of the worktree at `own` names, or null. */
+export const featureAt = (own: string): string | null =>
+	readStatus(own, pickNamed).picked.current?.slug ?? null;
 
-/** Keeps that the run in `folder` was let go, so the check never stops it again. */
-export const markStarted = (folder: string): void =>
-	writeJson(folder, STARTED_FILE, { at: new Date().toISOString() });
+/** Whether a run of `feature` in the worktree whose run folder is `folder` was let go
+    once. */
+export const isStarted = (folder: string, feature: string | null): boolean => {
+	const kept = readJson(join(folder, STARTED_FILE));
+	return (
+		typeof kept === "object" &&
+		kept !== null &&
+		(kept as { feature?: unknown }).feature === feature
+	);
+};
+
+/** Keeps that the run of `feature` in `folder` was let go, so the check never stops it
+    again. */
+export const markStarted = (folder: string, feature: string | null): void =>
+	writeJson(folder, STARTED_FILE, { feature, at: new Date().toISOString() });
 
 /** The files of `pair` that make it a question. */
 const flagged = ({ shared, merge }: Pair): string[] =>
