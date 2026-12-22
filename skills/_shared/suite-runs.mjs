@@ -94,6 +94,9 @@ const FIELDS = {
 	exit: Number.isInteger,
 };
 
+const isRecord = (value) =>
+	typeof value === "object" && value !== null && !Array.isArray(value);
+
 /** The run on one line, or why it cannot be read. */
 const runOfLine = (text) => {
 	let line;
@@ -102,8 +105,7 @@ const runOfLine = (text) => {
 	} catch {
 		return { why: "not JSON (torn by a writer that crashed?)" };
 	}
-	if (typeof line !== "object" || line === null || Array.isArray(line))
-		return { why: "not a JSON object" };
+	if (!isRecord(line)) return { why: "not a JSON object" };
 	const bad = Object.keys(FIELDS).find((key) => !FIELDS[key](line[key]));
 	if (bad === "schema")
 		return {
