@@ -199,7 +199,8 @@ const commitsOf = (cwd, range) =>
 
 /** A local branch of the target's name with commits that neither side has. */
 const localNote = (cwd, { target }, { base, tip }, commit) => {
-	const here = commitAt(cwd, `refs/heads/${target}`);
+	// With no copy of the remote's branch here there is nothing to compare it with.
+	const here = tip === null ? null : commitAt(cwd, `refs/heads/${target}`);
 	if (here === null) return [];
 	const extra = commitsOf(cwd, [here, `^${tip}`, `^${commit}`]).length;
 	return extra === 0

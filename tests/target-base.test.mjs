@@ -224,6 +224,31 @@ describe("what cannot be checked is never fresh", () => {
 	);
 
 	it(
+		"the same with no copy of the remote branch here is stale, never broken",
+		() => {
+			const f = feature();
+			landAtHub(f);
+			git(f.dir, "update-ref", "-d", "refs/remotes/origin/main");
+			const lock = join(
+				f.dir,
+				".git",
+				"refs",
+				"remotes",
+				"origin",
+				"main.lock",
+			);
+			put(f.dir, ".git/refs/remotes/origin/main.lock", "");
+			const res = check(f.dir, "--target", "main");
+			rmSync(lock);
+			expect(res.err).toBe("");
+			expect(res.code).toBe(1);
+			expect(line(res, "state")).toBe("stale");
+			expect(line(res, "next")).toMatch(/^none \(fetch origin\/main again/);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"no remote: the local branch is compared",
 		() => {
 			const f = feature();
