@@ -5,8 +5,10 @@
 // `{ "$schema": "./config.schema.json", "version": 1 }` in either profile, the schema
 // file (config-schema.ts configSchemaText) written beside it so editors suggest the
 // settings. An existing config is merged, never dropped: its keys are kept as they are
-// and in their order; only a missing `$schema` is added (first) and a missing `version`
-// (after `$schema`). An existing `$schema` is kept as written. When nothing is missing the file is
+// and in their order; only a missing `version` is added (after `$schema`, else first)
+// and, in the solo profile, a missing `$schema` (first). An existing team config is
+// shared, so it never gets a `$schema` it lacks: a teammate's run never proposes
+// changing it. An existing `$schema` is kept as written. When nothing is missing the file is
 // left as written, its spacing included. The merged config must pass the one parser
 // (odin-config.mjs parseOdinConfig); a config it rejects throws its OdinConfigError,
 // which names the problem, and init is broken.
@@ -93,10 +95,12 @@ export type ConfigPlan = {
     `suite.command` set to `suite` when it is not null (`odin init --suite`). */
 export const planConfig = (
 	before: string | undefined,
+	team: boolean,
 	suite: readonly string[] | null = null,
 ): ConfigPlan => {
 	const raw = before === undefined ? {} : objectOf(before);
-	const config = withSuite(withVersion(withSchema(raw)), suite);
+	const pointed = before === undefined || !team ? withSchema(raw) : raw;
+	const config = withSuite(withVersion(pointed), suite);
 	const parsed = parseOdinConfig(JSON.stringify(config));
 	const kept = before !== undefined && config === raw;
 	return { config, parsed, text: kept ? before : configText(config) };

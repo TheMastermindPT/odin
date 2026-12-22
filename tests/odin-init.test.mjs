@@ -607,13 +607,12 @@ describe("odin init: the config it plans", () => {
 		expect(JSON.parse(repo.read(".odin/config.json"))).toEqual(merged);
 	});
 
-	it("team, an existing config without $schema: $schema is added first", () => {
+	it("team, an existing config without $schema: left as written, so a shared file never changes on every teammate's run", () => {
 		const repo = baseRepo();
 		repo.put(".odin/config.json", '{ "version": 1 }\n');
 		const { env } = init(repo.dir, ["--profile", "team"]);
-		expect(env.data.config).toEqual(PROPOSED);
-		expect(Object.keys(env.data.config)).toEqual(["$schema", "version"]);
-		expect(byPath(env.data.changes)[".odin/config.json"].action).toBe("update");
+		expect(env.data.config).toEqual({ version: 1 });
+		expect(byPath(env.data.changes)[".odin/config.json"].action).toBe("none");
 	});
 
 	it.each([
