@@ -241,12 +241,52 @@ describe("odin fix-packet: candidate rounds", () => {
 	);
 });
 
+/** A packet line, or one built from the fixture repository's absolute path. */
+type Line = string | ((dir: string) => string);
+
+/** An intent round whose prior and full packets differ on one line: `old` in the prior
+    packet and `now` in this round's; `src/calc.py`, `src/report.py` and
+    `.odin/notes/kept.md` are tracked, `.odin/notes/loose.md` is on disk. */
+const intentRound = (old: Line, now: Line, review = REVIEW) => {
+	const r = repo();
+	r.commit({
+		"README.md": "x\n",
+		"src/calc.py": "def total(items):\n    return sum(items)\n",
+		"src/report.py": "def report():\n    return 'r'\n",
+		".odin/notes/kept.md": "kept\n",
+	});
+	r.put({ ".odin/notes/loose.md": "loose\n" });
+	const line = (l: Line) => (typeof l === "string" ? l : l(r.dir));
+	old = line(old);
+	now = line(now);
+	r.put({
+		".odin/out/prior.md": `${BIG}${old}\n`,
+		".odin/out/full.md": `${BIG}${now}\n`,
+		".odin/out/review-1.md": review,
+	});
+	return r.fixPacket(
+		"--mode",
+		"intent",
+		"--full",
+		".odin/out/full.md",
+		"--prior-packet",
+		".odin/out/prior.md",
+		"--findings",
+		".odin/out/review-1.md",
+		"--out",
+		".odin/out/fix.md",
+	);
+};
+
 describe("odin fix-packet: intent rounds", () => {
 	it(
 		"builds the patch from the prior round's full packet, leaving the feature's own files out of what the fix touches",
 		() => {
 			const r = repo();
-			r.commit({ "README.md": "x\n" });
+			r.commit({
+				"README.md": "x\n",
+				"src/calc.py": "def total(items):\n    return sum(items)\n",
+			});
 			const prior = `${BIG}- artifact: \`.odin/artifacts/features/f/slices/01-s1.md\` hash aaa\n- B1 reads \`src/calc.py\`, old example\n`;
 			const full = `${BIG}- artifact: \`.odin/artifacts/features/f/slices/01-s1.md\` hash bbb\n- B1 reads \`src/calc.py\`, new example\n`;
 			r.put({
@@ -272,6 +312,146 @@ describe("odin fix-packet: intent rounds", () => {
 			const text = readFileSync(join(r.dir, ".odin/out/fix.md"), "utf-8");
 			expect(text).toContain("+- B1 reads `src/calc.py`, new example");
 			expect(text).toContain("## 2. Direct callers\n\nnot applicable");
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		["a decimal", "`2.5`", "`3.5`"],
+		["a Python module name", "`pkg.module`", "`pkg.other_module`"],
+		["a behavior or decision id", "`S1.B2`", "`S1.B3`"],
+		[
+			"a path whose drive prefix the token scan strips",
+			"`C:/work/repo/.odin/artifacts/f/approved-0a1b2c.md`",
+			"`C:/work/repo/.odin/artifacts/f/approved-3d4e5f.md`",
+		],
+		["a nested feature-file path", "`x/.odin/a.md`", "`x/.odin/b.md`"],
+		["a path outside the repository", "`../other/a.ts`", "`../other/b.ts`"],
+		[
+			"an absolute path outside the repository",
+			"`C:/elsewhere/a.ts`",
+			"`C:/elsewhere/b.ts`",
+		],
+		[
+			"a feature file the repository tracks",
+			"`.odin/notes/kept.md` v1",
+			"`.odin/notes/kept.md` v2",
+		],
+		[
+			"a feature file on disk",
+			"`.odin/notes/loose.md` v1",
+			"`.odin/notes/loose.md` v2",
+		],
+		["a version number", "`v1/2.5`", "`v1/3.5`"],
+	])(
+		"does not count %s as a touched file",
+		(_, old, now) => {
+			const { exitCode, env } = intentRound(
+				`- B1 reads \`src/calc.py\` with ${old}`,
+				`- B1 reads \`src/calc.py\` with ${now}`,
+			);
+			expect(exitCode).toBe(0);
+			expect(env.data.changed).toEqual(["src/calc.py"]);
+			expect(env.data.packet).toBe("fix");
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		["a new file", "`src/brand-new.ts`", "src/brand-new.ts"],
+		["a bare file name", "`report.py`", "report.py"],
+		["a backslashed path", "`src\\report.py`", "src/report.py"],
+		[
+			"a Git Bash absolute path inside the repository",
+			(dir: string) =>
+				`\`${dir.replace(/^([A-Za-z]):/, (_, d: string) => `/${d.toLowerCase()}`)}/src/report.py\``,
+			"src/report.py",
+		],
+		[
+			"an absolute path inside the repository",
+			(dir: string) => `\`${dir}/src/report.py\``,
+			"src/report.py",
+		],
+	])(
+		"counts %s as a touched file, so a fix no finding cites gets the full packet",
+		(_, token, path) => {
+			const { env } = intentRound(
+				"- B1 reads `src/calc.py`, old example",
+				(dir) =>
+					`- B1 reads \`src/calc.py\` and ${typeof token === "string" ? token : token(dir)}, new example`,
+			);
+			expect(env.data.changed).toEqual(["src/calc.py", path].sort());
+			expect(env.data.packet).toBe("full");
+			expect(env.data.why).toBe(
+				`the fix touches files no fixed prior finding cites: ${path}`,
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"still answers full when the fix names a repository file no fixed finding cites",
+		() => {
+			const { env } = intentRound(
+				"- B1 reads `src/calc.py`, old example",
+				"- B1 reads `src/calc.py` and `src/report.py`, new example",
+			);
+			expect(env.data.changed).toEqual(["src/calc.py", "src/report.py"]);
+			expect(env.data.packet).toBe("full");
+			expect(env.data.why).toBe(
+				"the fix touches files no fixed prior finding cites: src/report.py",
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"warns when a findings table has no resolution column instead of falling back silently",
+		() => {
+			const review = REVIEW.replace(" resolution |", " note |");
+			const { env } = intentRound(
+				"- B1 reads `src/calc.py`, old example",
+				"- B1 reads `src/calc.py`, new example",
+				review,
+			);
+			expect(env.data.packet).toBe("full");
+			expect(env.data.why).toBe("no prior finding is marked fixed");
+			expect(env.diagnostics).toContain(
+				"warning: 1 of 1 findings tables has no resolution or triage column, so none of its rows can count as fixed",
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"warns when a findings table marks no row fixed",
+		() => {
+			const review = REVIEW.replace(
+				"fixed — patch: off by one",
+				"deferred — later",
+			);
+			const { env } = intentRound(
+				"- B1 reads `src/calc.py`, old example",
+				"- B1 reads `src/calc.py`, new example",
+				review,
+			);
+			expect(env.data.packet).toBe("full");
+			expect(env.diagnostics).toContain(
+				"warning: 1 of 1 findings tables marks no row fixed in its resolution or triage column",
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"gives no warning when every findings table marks a row fixed",
+		() => {
+			const { env } = intentRound(
+				"- B1 reads `src/calc.py`, old example",
+				"- B1 reads `src/calc.py`, new example",
+			);
+			expect(env.data.packet).toBe("fix");
+			expect(env.diagnostics).toEqual([]);
 		},
 		TIMEOUT,
 	);

@@ -201,7 +201,9 @@ export const newGitWrites = () => ({
     and never broken. `gitFolderTail`: the target is that text below a git
     folder, such as after `$(git rev-parse --git-dir)` (round 3 T2).
     `literalGlobs`: every glob character in `value` was quoted (a sed script),
-    so none of them can match `.git`. */
+    so none of them can match `.git`. `inTemp`: a computed target is a path in a
+    temp folder (`$CLAUDE_JOB_DIR/x`), outside the repository: judged by its
+    parts alone, never broken. */
 export function noteWrite(writes, target, place, toPath) {
 	const { value, computed, keepsOdin, firm = true, gitFolderTail } = target;
 	const literalGlobs = target.literalGlobs === true;
@@ -209,7 +211,12 @@ export function noteWrite(writes, target, place, toPath) {
 		noteBelow(writes, value, partsOf(gitFolderTail), keepsOdin);
 	else if (isOdinStateBelow(value, computed, place, keepsOdin)) return;
 	else if (computed)
-		noteComputed(writes, { value, keepsOdin, firm, literalGlobs });
+		noteComputed(writes, {
+			value,
+			keepsOdin,
+			firm: firm && target.inTemp !== true,
+			literalGlobs,
+		});
 	else if (!isDevice(value))
 		notePlaced(
 			writes,
