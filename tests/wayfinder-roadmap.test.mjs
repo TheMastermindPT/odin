@@ -103,6 +103,10 @@ describe("wayfinder SKILL.md", () => {
 		expect(action(4)).toMatch(/offers? to create/);
 		expect(action(6)).toMatch(/row 7/);
 		expect(action(12)).toMatch(/no review/);
+		// A map written before needs is not a disagreement to update statuses for.
+		expect(action(12)).toMatch(
+			/`needs-missing` notes alone do not trigger this row/,
+		);
 		expect(action(8)).toMatch(/Update statuses/);
 		expect(action(14)).toMatch(/no handover/);
 		expect(action(14)).toMatch(/Update statuses/);
@@ -344,6 +348,11 @@ describe("the guides", () => {
 			/every `epic -> epic` dependency, a concrete `needs` reason/,
 		);
 		expect(text).toContain("`unsure:`");
+		// A reason comes from the developer or the repository, never invented.
+		expect(text).toMatch(/Never invent a reason/);
+		expect(text).toMatch(
+			/from the developer or from repository evidence \(a commit, a file, or a spec\)/,
+		);
 		expect(text).toMatch(
 			/shared areas\*\* as prose warnings, not as `depends_on`/,
 		);
@@ -395,20 +404,20 @@ describe("the guides", () => {
 		);
 		expect(conditions.explore).toBe("A choice with no cheap way back is open");
 		expect(conditions.design).toMatch(/^None of these/);
-		// Every ready item is handed over, up to the free slots: the plan's start_now,
-		// limited by run.max_features (2 when the config leaves it out).
+		// Every ready item is handed over, up to the plan's free slots: start_now,
+		// limited by free_slots (run.max_features, 2 when left out, less the slices
+		// and tasks under way), never counted by hand.
 		const steps = flat(text);
 		expect(steps).toContain("Run `odin map plan <effort>`");
 		expect(steps).toMatch(
-			/read `run\.max_features` from `\.odin\/config\.json` \(default `2`/,
+			/reads `run\.max_features` from `\.odin\/config\.json` \(default `2`[^.]*computes `data\.free_slots`/,
 		);
 		expect(steps).toMatch(/Read `data\.start_now`/);
 		expect(steps).toMatch(
-			/Pick up to the remaining free slots \(at most `run\.max_features` total\) from the ready items in `data\.start_now`/,
+			/Pick up to `data\.free_slots` \(at most `run\.max_features` total\) from the ready items in `data\.start_now`/,
 		);
-		expect(steps).toMatch(
-			/free slots remain \(`run\.max_features` minus active work\)/,
-		);
+		expect(steps).toMatch(/`data\.free_slots` is `0`[^.]*row 14/);
+		expect(steps).toMatch(/never `epic`s and never `done` items/);
 		expect(flat(text)).toContain(
 			"the command line so it carries the map item's `id` and the phase's outcome",
 		);
