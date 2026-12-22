@@ -1,71 +1,65 @@
-// run-overlap.ts: the pair check (overlap-pairs.ts) inside `odin run`.
-//   at the start   while other features are at work in the repository (run-limit.ts), the
-//                  worktree of the run is checked against each of them:
-//                    depends              refused, nothing starts;
-//                    shared-source, or a conflicting trial merge
-//                                         the run stops with the question and the files,
-//                                         unless the developer said `--start-anyway`; that
-//                                         answer is kept, so the same files do not ask again;
-//                    the others           one line each, and what a clear cannot see, once.
-//   after a slice is accepted
-//                  the trial merges with the other features at work are made again, and one
-//                  that turned to conflicting is said once (mergeNews). What was seen last is
-//                  kept beside the run's log, so this spans runs.
-// Every file it keeps is in the run's folder (run-log.ts), never in the worktree.
+// run-overlap.ts: the pair check (overlap-pairs.ts) before a feature's first step in
+// `odin run`, while other features are at work in the repository (run-limit.ts). The
+// worktree of the run is checked against each of them:
+//   depends        the run stops before anything starts, and says which one needs which;
+//   shared source files, or a conflicting trial merge
+//                  the run stops with a question and the files. The question has an id of
+//                  its own (`<8 hex>.o`) as its header, and only the developer's answer to
+//                  it, as the window's cycle hook kept it (hooks/record-cycle-event.mjs),
+//                  starts the run anyway: no flag does, so no session can say it for them.
+//                  That answer is kept for those files, so the same files do not ask again;
+//   the others     one line each, and what a clear cannot see, once.
+// What it keeps is in the run's folder (run-log.ts), never in the worktree. The checks
+// while a feature runs are run-overlap-watch.ts.
 //
-// Importable: gateStart, keepStartAnyway, watchMerges, mergeNews, Gate.
+// Importable: gateStart, Gate, START_ANYWAY.
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
-import type { Merge } from "./overlap-kinds.ts";
-import { trialMerge } from "./overlap-merge.ts";
+import { ANSWER_WINDOW_MS, isFreshHere } from "../skills/_shared/approval.mjs";
+import { cycleShardId } from "../skills/_shared/cycles.mjs";
+import { realPosix } from "../skills/_shared/real-path.mjs";
 import {
-	activePaths,
 	checkPairs,
 	clearNote,
+	isFlagged,
 	type Pair,
 } from "./overlap-pairs.ts";
+import { readAnswerOf } from "./run-answer.ts";
+import { readJson, writeJson } from "./run-overlap-file.ts";
 import { Stopped } from "./run-step.ts";
-import { type Repo, readGit } from "./status-git.ts";
-import { pickNamed, readStatus } from "./status-read.ts";
+import type { Repo } from "./status-git.ts";
 
 type Home = Pick<Repo, "commonDir" | "root">;
 
-/** What the start of a run does: stop with a question about `pairs`, or go on, saying
-    `lines`. */
+/** The option of the question that starts the run. */
+export const START_ANYWAY = "Start anyway";
+
+/** What the start of a run does. */
 export type Gate =
-	| { readonly kind: "ask"; readonly pairs: readonly Pair[] }
+	| { readonly kind: "depends"; readonly reason: string }
+	| {
+			readonly kind: "ask";
+			readonly id: string;
+			readonly question: string;
+			readonly lines: readonly string[];
+	  }
 	| { readonly kind: "go"; readonly lines: readonly string[] };
 
 const OK_FILE = "overlap-ok.json";
-const SEEN_FILE = "overlap-seen.json";
-
-const readJson = (file: string): unknown => {
-	try {
-		return JSON.parse(readFileSync(file, "utf-8"));
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-		throw new Stopped(`cannot read ${file}: ${String(error)}`);
-	}
-};
-
-const writeJson = (folder: string, name: string, value: unknown): void => {
-	mkdirSync(folder, { recursive: true });
-	writeFileSync(join(folder, name), `${JSON.stringify(value)}\n`);
-};
 
 /** The files of `pair` that make it a question. */
 const flagged = ({ shared, merge }: Pair): string[] =>
 	[...new Set([...shared.source, ...merge.files])].sort();
 
-const isFlagged = (pair: Pair): boolean =>
-	pair.result === "shared-source" || pair.merge.status === "conflict";
+const otherAt = (pair: Pair, own: string): 0 | 1 =>
+	pair.worktrees[0] === own ? 1 : 0;
 
 const otherOf = (pair: Pair, own: string): string =>
-	pair.worktrees[0] === own ? pair.worktrees[1] : pair.worktrees[0];
+	pair.worktrees[otherAt(pair, own)];
 
 const otherName = (pair: Pair, own: string): string => {
-	const at = pair.worktrees[0] === own ? 1 : 0;
+	const at = otherAt(pair, own);
 	return pair.features[at] ?? pair.worktrees[at];
 };
 
@@ -82,8 +76,8 @@ const isOkayed = (okayed: Okayed, pair: Pair, own: string): boolean => {
 	return flagged(pair).every((file) => kept.has(file));
 };
 
-/** Keeps that the developer starts `own` anyway beside each flagged pair. */
-export const keepStartAnyway = (
+/** Keeps that the developer starts `own` anyway beside each of `pairs`. */
+const keepOkayed = (
 	folder: string,
 	own: string,
 	pairs: readonly Pair[],
@@ -93,6 +87,27 @@ export const keepStartAnyway = (
 	};
 	for (const pair of pairs) okayed[otherOf(pair, own)] = flagged(pair);
 	writeJson(folder, OK_FILE, okayed);
+};
+
+/** The id of the question about `pairs`: the same for the same worktree and files. */
+const idOf = (own: string, pairs: readonly Pair[]): string => {
+	const key = JSON.stringify([
+		cycleShardId(own),
+		pairs.map((pair) => [otherOf(pair, own), flagged(pair)]),
+	]);
+	return `${createHash("sha256").update(key).digest("hex").slice(0, 8)}.o`;
+};
+
+/** Whether the window's last answer, fresh, picks START_ANYWAY for the question `id`. */
+const isStartAnyway = (window: Repo, id: string, now: number): boolean => {
+	const { last, problem } = readAnswerOf(window);
+	if (problem !== undefined)
+		throw new Stopped(`${problem}; nothing was started`);
+	if (last === undefined) return false;
+	const clock = { now, windowMs: ANSWER_WINDOW_MS };
+	if (!isFreshHere(last, realPosix(window.root), clock)) return false;
+	const question = last.questions.find(({ header }) => header === id);
+	return question?.answer === START_ANYWAY;
 };
 
 /** The one line of a pair that may start. */
@@ -105,124 +120,53 @@ const goLine = (pair: Pair, own: string): string => {
 	return `beside ${name}: ${pair.reason}`;
 };
 
-/** What the start of the run in `own` does, beside the features at work in `others`;
-    throws a Stopped when one of them and this one depend on each other. */
+/** The lines of the pairs that may start, what a clear cannot see said once. */
+const goLines = (pairs: readonly Pair[], own: string): string[] => {
+	const lines = pairs.filter((p) => !isFlagged(p)).map((p) => goLine(p, own));
+	const clear = lines.filter((line) => line.endsWith(clearNote));
+	return [
+		...lines.filter((line) => !line.endsWith(clearNote)),
+		...clear.slice(0, 1),
+	];
+};
+
+/** The question about `pairs`, and one line per pair. */
+const askOf = (pairs: readonly Pair[], own: string, id: string): Gate => {
+	const lines = pairs.map((pair) => {
+		const conflict =
+			pair.merge.status === "conflict" ? " (the trial merge conflicts)" : "";
+		return `${otherName(pair, own)} changes ${flagged(pair).join(", ")} too${conflict}`;
+	});
+	return {
+		kind: "ask",
+		id,
+		question: `${lines.join("; ")}. Run them one after the other (recommended), or start anyway?`,
+		lines,
+	};
+};
+
+/** What the start of the run in `own` does beside the features at work in `others`.
+    `window` is the checkout whose hook keeps the developer's answers. */
 export const gateStart = (
 	repo: Home,
-	{
-		own,
-		others,
-		folder,
-		anyway,
-	}: {
+	at: {
 		readonly own: string;
 		readonly others: readonly string[];
 		readonly folder: string;
-		readonly anyway: boolean;
+		readonly window: Repo;
+		readonly now: number;
 	},
 ): Gate => {
+	const { own, others, folder } = at;
 	if (others.length === 0) return { kind: "go", lines: [] };
-	const { pairs } = checkPairs(repo, [own, ...others], own);
+	const { pairs } = checkPairs(repo, [own, ...others], { only: own });
 	const refused = pairs.find((p) => p.result === "depends");
-	if (refused !== undefined)
-		throw new Stopped(`${refused.reason}; nothing was started`);
+	if (refused !== undefined) return { kind: "depends", reason: refused.reason };
 	const okayed = okayedIn(folder);
 	const asked = pairs.filter((p) => isFlagged(p) && !isOkayed(okayed, p, own));
-	if (asked.length > 0 && !anyway) return { kind: "ask", pairs: asked };
-	if (asked.length > 0) keepStartAnyway(folder, own, asked);
-	const lines = pairs.filter((p) => !isFlagged(p)).map((p) => goLine(p, own));
-	const clear = lines.filter((line) => line.endsWith(clearNote));
-	return {
-		kind: "go",
-		lines: [
-			...lines.filter((line) => !line.endsWith(clearNote)),
-			...clear.slice(0, 1),
-		],
-	};
-};
-
-/** The question of a gate that asks, for AskUserQuestion, and its text. */
-export const askText = (
-	pairs: readonly Pair[],
-	own: string,
-): { readonly question: string; readonly lines: readonly string[] } => {
-	const parts = pairs.map((pair) => {
-		const name = otherName(pair, own);
-		return `${name} changes ${flagged(pair).join(", ")} too${pair.merge.status === "conflict" ? " (the trial merge conflicts)" : ""}`;
-	});
-	return {
-		question: `${parts.join("; ")}. Run them one after the other (recommended), or start anyway?`,
-		lines: parts,
-	};
-};
-
-// ---- after an accepted slice -------------------------------------------------------
-
-/** What was seen last: how many slices were accepted, and which trial merges conflicted. */
-type Seen = {
-	readonly accepted: number;
-	readonly conflicting: readonly string[];
-};
-
-/** The lines to say, and what to keep, when `now` follows `seen`: a trial merge that
-    turned to conflicting since the last accepted slice, once. */
-export const mergeNews = (
-	seen: Seen | null,
-	now: {
-		readonly accepted: number;
-		readonly merges: { readonly [name: string]: Merge };
-	},
-): { readonly lines: readonly string[]; readonly state: Seen } => {
-	const conflicting = Object.keys(now.merges)
-		.filter((name) => now.merges[name]?.status === "conflict")
-		.sort();
-	const state = { accepted: now.accepted, conflicting };
-	if (seen === null) return { lines: [], state };
-	if (now.accepted <= seen.accepted) return { lines: [], state: seen };
-	const lines = conflicting
-		.filter((name) => !seen.conflicting.includes(name))
-		.map(
-			(name) =>
-				`the trial merge with ${name} now conflicts in ${now.merges[name]?.files.join(", ")}`,
-		);
-	return { lines, state };
-};
-
-const isSeen = (value: unknown): value is Seen =>
-	typeof value === "object" &&
-	value !== null &&
-	typeof (value as Seen).accepted === "number" &&
-	Array.isArray((value as Seen).conflicting);
-
-/** How many slices of the feature of `root` were accepted. */
-const acceptedIn = (root: string): number => {
-	const feature = readStatus(root, pickNamed).picked.current;
-	return (feature?.slices ?? []).filter(
-		(s) => s.acceptance?.state === "accepted",
-	).length;
-};
-
-const tipOf = (root: string): string | null => {
-	const run = readGit(root, ["rev-parse", "--verify", "--quiet", "HEAD"]);
-	return run.ok ? run.stdout.trim() : null;
-};
-
-/** The lines to say after a slice of the feature in `own` was accepted: the trial merges
-    with the other features at work that turned to conflicting. */
-export const watchMerges = (
-	repo: Home,
-	{ own, folder }: { readonly own: string; readonly folder: string },
-): readonly string[] => {
-	const kept = readJson(join(folder, SEEN_FILE));
-	const seen = isSeen(kept) ? kept : null;
-	const accepted = acceptedIn(own);
-	if (seen !== null && accepted <= seen.accepted) return [];
-	const others = activePaths(repo, []).filter((path) => path !== own);
-	const tip = tipOf(own);
-	const merges = Object.fromEntries(
-		others.map((path) => [path, trialMerge(repo.root, tip, tipOf(path))]),
-	);
-	const news = mergeNews(seen, { accepted, merges });
-	writeJson(folder, SEEN_FILE, news.state);
-	return news.lines;
+	if (asked.length === 0) return { kind: "go", lines: goLines(pairs, own) };
+	const id = idOf(own, asked);
+	if (!isStartAnyway(at.window, id, at.now)) return askOf(asked, own, id);
+	keepOkayed(folder, own, asked);
+	return { kind: "go", lines: goLines(pairs, own) };
 };
