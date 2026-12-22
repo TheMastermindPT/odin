@@ -200,6 +200,30 @@ describe("what cannot be checked is never fresh", () => {
 	);
 
 	it(
+		"a remote that answers but cannot be fetched from, and moved, is stale",
+		() => {
+			const f = feature();
+			const A = landAtHub(f);
+			const lock = join(
+				f.dir,
+				".git",
+				"refs",
+				"remotes",
+				"origin",
+				"main.lock",
+			);
+			put(f.dir, ".git/refs/remotes/origin/main.lock", "");
+			const res = check(f.dir, "--target", "main");
+			rmSync(lock);
+			expect(res.code).toBe(1);
+			expect(line(res, "state")).toBe("stale");
+			expect(res.out).toContain(A.slice(0, 7));
+			expect(line(res, "next")).toMatch(/^none \(fetch origin\/main/);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"no remote: the local branch is compared",
 		() => {
 			const f = feature();
@@ -312,6 +336,41 @@ describe("the full suite counts for its own commit", () => {
 			const unnamed = run();
 			expect(unnamed.code).toBe(0);
 			expect(line(unnamed, "suite")).toMatch(/^not shown/);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"after a merge of the target, a report that does not show the suite is owed",
+		() => {
+			const f = feature();
+			landAtHub(f);
+			git(f.dir, "fetch", "-q", "origin");
+			git(f.dir, "merge", "-q", "--no-ff", "--no-edit", "origin/main");
+			reportAt(f.dir, git(f.dir, "rev-parse", "HEAD"));
+			const res = check(f.dir, "--target", "main", "--validation", "v.md");
+			expect(res.code).toBe(1);
+			expect(line(res, "next")).toMatch(/^\/odin:validate/);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("merges of another branch", () => {
+	it(
+		"are not counted as rounds of merging the target",
+		() => {
+			const f = feature();
+			for (const name of ["s1", "s2"]) {
+				git(f.dir, "switch", "-q", "-c", name, "main");
+				commit(f.dir, `${name}.txt`, name, name);
+				git(f.dir, "switch", "-q", "feat/b");
+				git(f.dir, "merge", "-q", "--no-ff", "--no-edit", name);
+			}
+			landAtHub(f);
+			expect(line(check(f.dir, "--target", "main"), "next")).toBe(
+				"git merge --no-ff --no-edit origin/main",
+			);
 		},
 		TIMEOUT,
 	);

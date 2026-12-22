@@ -158,13 +158,24 @@ const remoteTarget = (cwd, target, remote) => {
 		: list;
 	const tip = commitAt(cwd, ref);
 	if (fetched.ok && tip !== null) return { base: `${remote}/${target}`, tip };
+	// The remote may have answered with its tip, and only the fetch failed.
+	const now = list.ok ? list.out.split(/\s/)[0] : undefined;
 	const why = `${remote} could not be read (${fetched.why || "git failed"})`;
+	return lastKnown(cwd, { target, remote, tip, now }, why);
+};
+
+/** The target when it could not be fetched: as last fetched, or the local branch; a
+    tip the remote named that differs from the copy here is `unfetched`. */
+const lastKnown = (cwd, { target, remote, tip, now }, why) => {
+	const base = `${remote}/${target}`;
+	if (now !== undefined && now !== tip)
+		return { base, tip, unchecked: why, unfetched: now };
 	if (tip === null)
 		return localTarget(cwd, target, `${why}; compared with local ${target}`);
 	return {
-		base: `${remote}/${target}`,
+		base,
 		tip,
-		unchecked: `${why}; compared with ${remote}/${target} as last fetched`,
+		unchecked: `${why}; compared with ${base} as last fetched`,
 	};
 };
 
@@ -236,7 +247,7 @@ const validatedOf = (cwd, { validation }) => {
 
 /** What the report says of the full suite: its line, and whether it stops the pull
     request. A report that does not name the commit proves nothing, and that is told. */
-const suiteOf = (cwd, { commit, text }) => {
+const suiteOf = (cwd, { commit, text }, rounds) => {
 	if (text === null) return { lines: [] };
 	const found = SUITE.exec(text);
 	if (found === null)
@@ -244,6 +255,8 @@ const suiteOf = (cwd, { commit, text }) => {
 			lines: [
 				"suite: not shown: the report has no `- Full suite:` line with a commit and an exit code",
 			],
+			// After a merge of the target, a suite from before it may be all there is.
+			isOwed: rounds > 0,
 		};
 	const [, named, exit] = found;
 	const at = commitAt(cwd, named);
@@ -262,8 +275,21 @@ const mergeStep = ({ base }, rounds) =>
 		? shellLine(["git", "merge", "--no-ff", "--no-edit", base])
 		: `none (the developer decides: ${base} moved again after ${rounds} merges. Either hold other merges into it and merge once more, or open the pull request behind it, with the missing commits named in the body)`;
 
-/** The target's commits that `commit` lacks; throws when a cut history cannot tell. */
-const missingOf = (cwd, { tip }, commit) => {
+/** The step when the remote's tip could not be fetched: nothing to merge yet. */
+const refetchStep = ({ base }) =>
+	`none (fetch ${base} again, then run this check again)`;
+
+/** The remote's tip that could not be fetched, unless `commit` already holds it. */
+const unfetchedMissing = (cwd, { base, unfetched }, commit) =>
+	commitAt(cwd, unfetched) !== null && isAncestor(cwd, unfetched, commit)
+		? []
+		: [`${unfetched.slice(0, 7)} (the tip of ${base} now, not fetched)`];
+
+const missingOf = (cwd, target, commit) => {
+	if (target.unfetched !== undefined)
+		return unfetchedMissing(cwd, target, commit);
+	// The target's commits that `commit` lacks; throws when a cut history cannot tell.
+	const { tip } = target;
 	if (isAncestor(cwd, tip, commit)) return [];
 	const shallow = ["rev-parse", "--is-shallow-repository"];
 	if (ask(cwd, shallow, "cannot read the repository") === "true")
@@ -292,9 +318,9 @@ const run = (argv, cwd) => {
 	const { commit } = validated;
 	const target = targetOf(cwd, opts);
 	const missing = missingOf(cwd, target, commit);
-	const suite = suiteOf(cwd, validated);
 	const isStale = missing.length > 0;
-	const rounds = roundsOf(cwd, target.tip, commit);
+	const rounds = target.tip === null ? 0 : roundsOf(cwd, target.tip, commit);
+	const suite = suiteOf(cwd, validated, rounds);
 	const lines = [
 		`state: ${stateOf(missing, target)}`,
 		`base: ${target.base}`,
@@ -311,15 +337,21 @@ const run = (argv, cwd) => {
 		...suite.lines,
 		...missingLines(missing),
 	];
-	if (isStale) lines.push(`next: ${mergeStep(target, rounds)}`);
-	else if (suite.isOwed)
-		lines.push(
-			"next: /odin:validate (run the full suite on this very commit and write a new report)",
+	const next = nextOf({ target, rounds, isStale, suite });
+	if (next !== null) lines.push(`next: ${next}`);
+	return { text: `${lines.join("\n")}\n`, exitCode: next === null ? 0 : 1 };
+};
+
+/** The one step to take, or null when the pull request may go on. */
+const nextOf = ({ target, rounds, isStale, suite }) => {
+	if (isStale)
+		return (target.unfetched === undefined ? mergeStep : refetchStep)(
+			target,
+			rounds,
 		);
-	return {
-		text: `${lines.join("\n")}\n`,
-		exitCode: isStale || suite.isOwed ? 1 : 0,
-	};
+	return suite.isOwed
+		? "/odin:validate (run the full suite on this very commit and write a new report)"
+		: null;
 };
 
 if (isMain(import.meta.url)) {
