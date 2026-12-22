@@ -22,10 +22,10 @@
 	},
 	{
 		"skill": "commit",
-		"skill_md_bytes": 6763,
+		"skill_md_bytes": 6916,
 		"references_bytes": 0,
-		"total_bytes": 6763,
-		"est_tokens": 1691
+		"total_bytes": 6916,
+		"est_tokens": 1729
 	},
 	{
 		"skill": "create-handoff",
@@ -43,10 +43,10 @@
 	},
 	{
 		"skill": "design",
-		"skill_md_bytes": 16850,
+		"skill_md_bytes": 17538,
 		"references_bytes": 0,
-		"total_bytes": 16850,
-		"est_tokens": 4213
+		"total_bytes": 17538,
+		"est_tokens": 4385
 	},
 	{
 		"skill": "diagnose",
@@ -78,17 +78,17 @@
 	},
 	{
 		"skill": "implement",
-		"skill_md_bytes": 18470,
+		"skill_md_bytes": 20147,
 		"references_bytes": 0,
-		"total_bytes": 18470,
-		"est_tokens": 4618
+		"total_bytes": 20147,
+		"est_tokens": 5037
 	},
 	{
 		"skill": "init",
-		"skill_md_bytes": 3187,
+		"skill_md_bytes": 6624,
 		"references_bytes": 0,
-		"total_bytes": 3187,
-		"est_tokens": 797
+		"total_bytes": 6624,
+		"est_tokens": 1656
 	},
 	{
 		"skill": "issue",
@@ -99,17 +99,17 @@
 	},
 	{
 		"skill": "plan",
-		"skill_md_bytes": 11767,
+		"skill_md_bytes": 11914,
 		"references_bytes": 0,
-		"total_bytes": 11767,
-		"est_tokens": 2942
+		"total_bytes": 11914,
+		"est_tokens": 2979
 	},
 	{
 		"skill": "pr",
-		"skill_md_bytes": 10757,
+		"skill_md_bytes": 11235,
 		"references_bytes": 0,
-		"total_bytes": 10757,
-		"est_tokens": 2690
+		"total_bytes": 11235,
+		"est_tokens": 2809
 	},
 	{
 		"skill": "research",
@@ -127,23 +127,23 @@
 	},
 	{
 		"skill": "revise",
-		"skill_md_bytes": 8488,
+		"skill_md_bytes": 8630,
 		"references_bytes": 0,
-		"total_bytes": 8488,
-		"est_tokens": 2122
+		"total_bytes": 8630,
+		"est_tokens": 2158
 	},
 	{
 		"skill": "validate",
-		"skill_md_bytes": 20263,
-		"references_bytes": 4724,
-		"total_bytes": 24987,
-		"est_tokens": 6247
+		"skill_md_bytes": 21412,
+		"references_bytes": 4942,
+		"total_bytes": 26354,
+		"est_tokens": 6589
 	},
 	{
 		"skill": "wayfinder",
-		"skill_md_bytes": 11445,
-		"references_bytes": 21016,
-		"total_bytes": 32461,
-		"est_tokens": 8116
+		"skill_md_bytes": 12966,
+		"references_bytes": 30482,
+		"total_bytes": 43448,
+		"est_tokens": 10862
 	}
 ]

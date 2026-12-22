@@ -84,14 +84,25 @@ describe("W4h B and D: maturity in the skills", () => {
 		expect(naming).toEqual([]);
 	});
 
-	it("W4 fix 1 round 2 CV8: the hooks file and the public docs never say prototype", () => {
+	it("W4 fix 1 round 2 CV8: the hooks file and the public docs say prototype only as a maturity setting", () => {
 		const paths = [
 			"hooks/hooks.json",
 			"README.md",
 			"docs/reference.md",
 			"SECURITY.md",
 		];
-		expect(paths.filter((path) => /prototype/i.test(read(path)))).toEqual([]);
+		const naming = paths.flatMap((path) =>
+			read(path)
+				.split("\n")
+				.filter((line) => /prototype/i.test(line))
+				.map((line) => `${path}: ${line}`),
+		);
+		// The Settings row lists the value and says it relaxes no gate.
+		expect(naming).toEqual([
+			expect.stringMatching(
+				/^docs\/reference\.md: \| `maturity` \|.*Never relaxes safety gates\./,
+			),
+		]);
 	});
 });
 

@@ -7,7 +7,7 @@ Everything in the README, in full detail.
 
 Coding agents make writing code cheap, which means **building the wrong thing, shipping fake-green tests, accumulating quiet architectural rot, and rubber-stamping AI reviews** happen ten times faster too.
 
-Most prompt packs answer that with longer instructions. Odin pairs **21 composable slash workflows, 20 read-only specialist subagents, 30 standalone `odin` CLI commands, and Claude Code lifecycle hooks** to enforce five real checks across the loop:
+Most prompt packs answer that with longer instructions. Odin pairs **21 composable slash workflows, 20 read-only specialist subagents, 33 standalone `odin` CLI commands, and Claude Code lifecycle hooks** to enforce five real checks across the loop:
 
 1. **Alignment before code, not after a 2,000-line diff**
    - `/odin:discover` interviews you one question at a time in your own vocabulary and ends with a teach-back consensus check before a single file is touched.
@@ -78,10 +78,10 @@ Every stage is optional and composable:
 Odin ships a standalone, zero-dependency CLI (`bin/odin`, plus `bin/odin.cmd` when placed on Windows `PATH`) so you can run the same deterministic checks outside Claude Code or inside CI. Every command emits one strict JSON envelope and supports `--schema`:
 
 - **Setup & hygiene:** `odin init`, `odin doctor` (plus `odin doctor --tools`), `odin config --schema`, `odin clean` (dry-run by default), `odin preserve` (`--worktree`, `--remove`), `odin status` (`--all`, `--brief`, `--resolve`), `odin stats`
-- **Step by step:** `odin next` names the one next step and its reason; `odin run` (`--feature`, `--answer`, `--max-steps`, `--dry-run`) does those steps from a linked worktree, each skill in a fresh Claude session, and shows what they do and ask in the window you started it in. It goes on to the next slice your design names; it never approves, accepts, pushes or opens a pull request. It needs Claude Code 2.1.259 or later
+- **Step by step:** `odin next` names the one next step and its reason; `odin run` (`--worktree`, `--feature`, `--answer-to`, `--answer`, `--language`, `--max-steps`, `--dry-run`, `--questions`) does those steps from a linked worktree (or up to `run.max_features` features from the main checkout), each skill in a fresh Claude session, and shows what they do and ask in the window you started it in. It goes on to the next slice your design names; it never approves, accepts, pushes or opens a pull request. It needs Claude Code 2.1.259 or later; `odin overlap` (`--worktree`) checks which features in linked worktrees may run together
 - **Slice verification:** `odin approve`, `odin accept`, `odin preflight`, `odin reprove-red` (`--repeat 2`, `-- <cmd>` escape hatch), `odin proof` (`show`), `odin packet`, `odin fix-packet`, `odin glossary`, `odin seam-fit`, `odin decide`
-- **PR & quality gates:** `odin scan` (`--range`, `--all`, `--staged`, opt-in `--audit`), `odin evidence` (`--post`, `--reprove`), `odin surface`, `odin ratchet` (`--update`, `--selftest`), `odin lessons` (`check`, `list`), `odin migrations`, `odin facts-sweep` (`--json`, `--out`)
-- **Planning & cross-model:** `odin map`, `odin import-map`, `odin board` (`--stdout`, `--text`, `--open`), `odin cross` (`packet`, `schema`, `run`, `ingest`)
+- **PR & quality gates:** `odin scan` (`--range`, `--all`, `--staged`, opt-in `--audit`), `odin evidence` (`--post`, `--reprove`), `odin surface`, `odin ratchet` (`--update`, `--selftest`), `odin lessons` (`check`, `list`), `odin migrations`, `odin facts-sweep` (`--json`, `--out`), `odin queue` (`--slots`, `--max-wait`, `--label`, `-- <cmd>`), `odin suite-proof` (`--commit`)
+- **Planning & cross-model:** `odin map` (`check`, `plan`, `sync`, `publish`), `odin import-map`, `odin board` (`--stdout`, `--text`, `--open`), `odin cross` (`packet`, `schema`, `run`, `ingest`)
 
 Run `odin --help` to list the commands, `odin <command> --help` for one command's usage, or `odin <command> --schema` to inspect its contract.
 
