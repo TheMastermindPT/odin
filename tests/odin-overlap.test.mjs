@@ -1,13 +1,16 @@
 // tests/odin-overlap.test.mjs: the pair check of two features in their own worktrees
-// (src/overlap*.ts, src/run-overlap.ts). Each pair gets one result: depends (the map says
+// (src/overlap*.ts, src/run-overlap*.ts). Each pair gets one result: depends (the map says
 // one needs the other, refused), shared-source (both change a source or data file: the
 // developer decides), shared-guides (only guides, manifests and lock files: allowed),
-// clear, or unknown (a feature with no designed slice yet, never clear). A trial merge
-// of the two branch tips says whether they still fit, and touches no file.
+// clear, or unknown (a feature with no designed slice yet, or files that cannot all be
+// told, never clear). A trial merge of the two branch tips says whether they still fit,
+// and touches no file.
 
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { relative } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { recordApproval } from "../skills/_shared/approval.mjs";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
@@ -17,7 +20,7 @@ import { validate } from "../src/json-schema-check.ts";
 import { overlapCommand } from "../src/overlap.ts";
 import { mergeOf } from "../src/overlap-merge.ts";
 import { runCommand, runFeature } from "../src/run.ts";
-import { mergeNews } from "../src/run-overlap.ts";
+import { mergeNews, recheckNews } from "../src/run-overlap-watch.ts";
 import { fakeClaude } from "./helpers/fake-claude.mjs";
 import { item, mapOf, putMap } from "./helpers/maps.mjs";
 import {
@@ -34,22 +37,39 @@ const TIMEOUT = scaled(120_000);
 const { temp, clean } = temps("odin-overlap-");
 afterEach(clean);
 
+const HOOK = fileURLToPath(
+	new URL("../hooks/record-cycle-event.mjs", import.meta.url),
+);
 const TEN_LINES = Array.from({ length: 10 }, (_, i) => `line ${i}`);
 
+/** Writes slice `id` of `slug` and records the developer's approval of it. */
+const approvedSlice = (main, slug, id, branch, writes = []) => {
+	const file = featureFile(main, slug, `slices/01-${id}.md`, {
+		id,
+		branch,
+		writes,
+	});
+	const { decision, errors } = recordApproval(file, [id], main);
+	if (decision !== "recorded") throw new Error(`fixture: ${errors}`);
+};
+
 /** A main checkout with a gitignored `.odin/` and features alpha (feat/a, worktree a)
-    and beta (feat/b, worktree b), each with one slice; `src/base.ts` and a ten-line
-    `AGENTS.md` are on main. */
-const fleet = ({ betaSlice = true } = {}) => {
+    and beta (feat/b, worktree b), each with one approved slice (beta's is a draft with
+    `betaSlice: "draft"`, and missing with `false`); `src/base.ts`, a ten-line
+    `AGENTS.md` and `docs/notes.md` are on main. */
+const fleet = ({ betaSlice = "approved" } = {}) => {
 	const dir = temp();
 	const main = ignoredOdinRepo(dir);
 	put(main, "src/base.ts", "export const base = 1;\n");
 	put(main, "AGENTS.md", `${TEN_LINES.join("\n")}\n`);
+	put(main, "docs/notes.md", `${TEN_LINES.join("\n")}\n`);
 	git(main, "add", "-A");
 	git(main, "commit", "-q", "-m", "base");
 	featureFile(main, "alpha", "intent.md", { id: "intent", branch: "feat/a" });
-	featureFile(main, "alpha", "slices/01-s1.md", { id: "s1", branch: "feat/a" });
+	approvedSlice(main, "alpha", "s1", "feat/a");
 	featureFile(main, "beta", "intent.md", { id: "intent", branch: "feat/b" });
-	if (betaSlice)
+	if (betaSlice === "approved") approvedSlice(main, "beta", "s1", "feat/b");
+	if (betaSlice === "draft")
 		featureFile(main, "beta", "slices/01-s1.md", {
 			id: "s1",
 			branch: "feat/b",
@@ -67,8 +87,8 @@ const change = (dir, files) => {
 	git(dir, "commit", "-q", "-m", "work");
 };
 
-/** AGENTS.md with line `at` changed. */
-const agentsWith = (at) =>
+/** The ten lines with line `at` changed. */
+const tenWith = (at) =>
 	`${TEN_LINES.map((line, i) => (i === at ? `${line} changed` : line)).join("\n")}\n`;
 
 const overlap = (cwd, args = []) => {
@@ -81,6 +101,11 @@ const envelopeOf = (cwd, args = []) => {
 		cwd,
 	});
 	return { exitCode, data: exitCode === 2 ? null : JSON.parse(text), text };
+};
+
+const pairOf = (cwd, args = []) => {
+	const { exitCode, data } = envelopeOf(cwd, args);
+	return { exitCode, pair: data?.pairs[0] };
 };
 
 const NOTE =
@@ -105,7 +130,6 @@ describe("odin overlap: the result of each pair", () => {
 			});
 			const { text } = overlap(w.main);
 			expect(text).toContain("one after the other");
-			expect(text).toContain("src/base.ts");
 			expect(text).not.toContain(NOTE);
 			// Nothing touched: both worktrees still have their own text.
 			expect(readFileSync(`${w.a}/src/base.ts`, "utf-8")).toContain("2");
@@ -118,11 +142,11 @@ describe("odin overlap: the result of each pair", () => {
 		"both change only a guide, in lines apart: shared-guides, named, a clean trial merge, exit 0",
 		() => {
 			const w = fleet();
-			change(w.a, { "AGENTS.md": agentsWith(0), "src/a.ts": "a\n" });
-			change(w.b, { "AGENTS.md": agentsWith(9), "src/b.ts": "b\n" });
-			const { exitCode, data } = envelopeOf(w.main);
+			change(w.a, { "AGENTS.md": tenWith(0), "src/a.ts": "a\n" });
+			change(w.b, { "AGENTS.md": tenWith(9), "src/b.ts": "b\n" });
+			const { exitCode, pair } = pairOf(w.main);
 			expect(exitCode).toBe(0);
-			expect(data.pairs[0]).toMatchObject({
+			expect(pair).toMatchObject({
 				result: "shared-guides",
 				shared: { source: [], guides: ["AGENTS.md"] },
 				merge: { status: "clean", files: [] },
@@ -133,19 +157,74 @@ describe("odin overlap: the result of each pair", () => {
 	);
 
 	it(
+		"a guide both change in the same line: the conflicting trial merge makes it exit 1",
+		() => {
+			const w = fleet();
+			change(w.a, { "AGENTS.md": tenWith(3) });
+			change(w.b, { "AGENTS.md": tenWith(3).replace("changed", "other") });
+			const { exitCode, pair } = pairOf(w.main);
+			expect(pair).toMatchObject({
+				result: "shared-guides",
+				merge: { status: "conflict", files: ["AGENTS.md"] },
+			});
+			expect(exitCode).toBe(1);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"any other Markdown document is source, not a guide",
+		() => {
+			const w = fleet();
+			change(w.a, { "docs/notes.md": tenWith(0) });
+			change(w.b, { "docs/notes.md": tenWith(9) });
+			expect(pairOf(w.main).pair).toMatchObject({
+				result: "shared-source",
+				shared: { source: ["docs/notes.md"], guides: [] },
+			});
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"no shared file: clear, and the text says once what a clear cannot see",
 		() => {
 			const w = fleet();
 			change(w.a, { "src/a.ts": "a\n" });
 			change(w.b, { "src/b.ts": "b\n" });
-			const { exitCode, data } = envelopeOf(w.main);
+			const { exitCode, pair } = pairOf(w.main);
 			expect(exitCode).toBe(0);
-			expect(data.pairs[0]).toMatchObject({
+			expect(pair).toMatchObject({
 				result: "clear",
 				merge: { status: "clean" },
 			});
-			const { text } = overlap(w.main);
-			expect(text.split(NOTE)).toHaveLength(2);
+			expect(overlap(w.main).text.split(NOTE)).toHaveLength(2);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"changes not committed yet, and new files git does not track, count",
+		() => {
+			const w = fleet();
+			put(w.a, "src/base.ts", "export const base = 2;\n");
+			put(w.a, "src/new.ts", "new\n");
+			change(w.b, { "src/base.ts": "3\n", "src/new.ts": "other\n" });
+			expect(pairOf(w.main).pair.shared.source).toEqual([
+				"src/base.ts",
+				"src/new.ts",
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it.runIf(process.platform === "win32")(
+		"on Windows, one file name in two cases is one file",
+		() => {
+			const w = fleet();
+			change(w.a, { "src/New.ts": "a\n" });
+			change(w.b, { "src/new.ts": "b\n" });
+			expect(pairOf(w.main).pair.result).toBe("shared-source");
 		},
 		TIMEOUT,
 	);
@@ -154,16 +233,11 @@ describe("odin overlap: the result of each pair", () => {
 		"a file an approved slice declares and has not built yet counts as changed",
 		() => {
 			const w = fleet();
-			const slice = featureFile(w.main, "alpha", "slices/02-s2.md", {
-				id: "s2",
-				branch: "feat/a",
-				writes: ["src/base.ts"],
-			});
-			expect(recordApproval(slice, ["s2"], w.main).decision).toBe("recorded");
+			approvedSlice(w.main, "alpha", "s2", "feat/a", ["src/base.ts"]);
 			change(w.b, { "src/base.ts": "export const base = 3;\n" });
-			const { exitCode, data } = envelopeOf(w.main);
+			const { exitCode, pair } = pairOf(w.main);
 			expect(exitCode).toBe(1);
-			expect(data.pairs[0]).toMatchObject({
+			expect(pair).toMatchObject({
 				result: "shared-source",
 				shared: { source: ["src/base.ts"] },
 				merge: { status: "clean" },
@@ -173,24 +247,38 @@ describe("odin overlap: the result of each pair", () => {
 	);
 
 	it(
-		"a feature with no designed slice yet: unknown, never clear, exit 0",
+		"a slice that declares a folder or a pattern: unknown, its files cannot all be told",
 		() => {
-			const w = fleet({ betaSlice: false });
-			change(w.a, { "src/a.ts": "a\n" });
+			const w = fleet();
+			approvedSlice(w.main, "alpha", "s2", "feat/a", ["src/"]);
 			change(w.b, { "src/b.ts": "b\n" });
-			const { exitCode, data } = envelopeOf(w.main);
-			expect(exitCode).toBe(0);
-			expect(data.pairs[0].result).toBe("unknown");
-			expect(data.pairs[0].reason).toMatch(
-				/cannot tell yet: beta has no designed slice/,
-			);
-			expect(overlap(w.main).text).not.toContain(NOTE);
+			const { pair } = pairOf(w.main);
+			expect(pair.result).toBe("unknown");
+			expect(pair.reason).toMatch(/alpha: .*src\//);
 		},
 		TIMEOUT,
 	);
 
+	for (const betaSlice of [false, "draft"])
+		it(
+			`a feature with ${betaSlice ? "only a draft slice" : "no slice"}: unknown, never clear, exit 0`,
+			() => {
+				const w = fleet({ betaSlice });
+				change(w.a, { "src/a.ts": "a\n" });
+				change(w.b, { "src/b.ts": "b\n" });
+				const { exitCode, pair } = pairOf(w.main);
+				expect(exitCode).toBe(0);
+				expect(pair.result).toBe("unknown");
+				expect(pair.reason).toMatch(
+					/cannot tell yet: beta has no designed slice/,
+				);
+				expect(overlap(w.main).text).not.toContain(NOTE);
+			},
+			TIMEOUT,
+		);
+
 	it(
-		"the map says one needs the other, through an item between: depends, refused, exit 2",
+		"the map says one needs the other, through an item between: depends, refused, exit 1 with the pairs",
 		() => {
 			const w = fleet();
 			putMap(
@@ -202,12 +290,48 @@ describe("odin overlap: the result of each pair", () => {
 					item("b-1", { ref: ".odin/artifacts/features/beta/intent.md" }),
 				]),
 			);
-			const { exitCode, text } = overlap(w.main);
-			expect(exitCode).toBe(2);
-			const envelope = JSON.parse(text);
-			expect(envelope.summary).toContain(
-				"alpha needs beta (docs/maps/road.md: alpha -> middle -> b-1)",
+			const { exitCode, data } = envelopeOf(w.main);
+			expect(exitCode).toBe(1);
+			expect(data.pairs[0]).toMatchObject({
+				result: "depends",
+				map: "docs/maps/road.md",
+				reason: "alpha needs beta (docs/maps/road.md: alpha -> middle -> b-1)",
+			});
+			expect(overlap(w.main).text).toContain("refused");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a map item is the feature whose branch ends in its id",
+		() => {
+			const w = fleet();
+			putMap(
+				w.main,
+				"road",
+				mapOf("road", [item("A", { depends_on: ["B"] }), item("B")]),
 			);
+			expect(pairOf(w.main).pair.reason).toBe(
+				"alpha needs beta (docs/maps/road.md: A -> B)",
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a feature in no map is noted; a map that cannot be read leaves no pair clear",
+		() => {
+			const w = fleet();
+			change(w.a, { "src/a.ts": "a\n" });
+			change(w.b, { "src/b.ts": "b\n" });
+			putMap(w.main, "road", mapOf("road", [item("alpha")]));
+			const { pair } = pairOf(w.main);
+			expect(pair.result).toBe("clear");
+			expect(pair.notes).toEqual(["beta: not in any map, dependency unknown"]);
+			put(w.main, "docs/maps/broken.md", "# no map block here\n");
+			const broken = pairOf(w.main).pair;
+			expect(broken.result).toBe("unknown");
+			expect(broken.reason).toMatch(/docs\/maps\/broken\.md cannot be read/);
 		},
 		TIMEOUT,
 	);
@@ -274,10 +398,13 @@ describe("odin overlap --worktree", () => {
 	);
 });
 
+const runFolder = (w, dir) =>
+	`${commonDirOf(w.main)}/odin/run/${cycleShardId(dir)}`;
+
 /** Says that an odin run works in `dir` now. */
-const followed = (main, dir) =>
+const followed = (w, dir) =>
 	put(
-		`${commonDirOf(main)}/odin/run/${cycleShardId(dir)}`,
+		runFolder(w, dir),
 		"lock/owner.json",
 		JSON.stringify({
 			pid: process.pid,
@@ -285,6 +412,25 @@ const followed = (main, dir) =>
 			started_at: new Date(),
 		}),
 	);
+
+/** What the cycle hook keeps when the developer picks `label` in the window at `cwd`. */
+const answerInWindow = (cwd, asked, label) => {
+	const { questions } = JSON.parse(asked);
+	const event = {
+		hook_event_name: "PostToolUse",
+		tool_name: "AskUserQuestion",
+		tool_use_id: "toolu_window",
+		session_id: "window",
+		cwd,
+		tool_input: { questions },
+		tool_response: { answers: { [questions[0].question]: label } },
+	};
+	const { status } = spawnSync(process.execPath, [HOOK], {
+		input: JSON.stringify(event),
+		encoding: "utf-8",
+	});
+	expect(status).toBe(0);
+};
 
 const run = (w, args) => {
 	const said = [];
@@ -302,9 +448,22 @@ const run = (w, args) => {
 	return { exitCode, envelope, said, text: outcome.text ?? "", claude };
 };
 
+/** Whether the run went past the pair check to its first plan, which in these
+    worktrees is a reconcile: the slice is approved, its intent not. */
+const pastGate = (envelope) => /^odin next: reconcile/.test(envelope.summary);
+
+/** Both branches change src/base.ts; beta runs. */
+const sharing = () => {
+	const w = fleet();
+	change(w.a, { "src/base.ts": "export const base = 2;\n" });
+	change(w.b, { "src/base.ts": "export const base = 3;\n" });
+	followed(w, w.b);
+	return w;
+};
+
 describe("odin run --worktree, while another feature runs", () => {
 	it(
-		"refuses to start when the map says one needs the other",
+		"stops before the start when the map says one needs the other",
 		() => {
 			const w = fleet();
 			putMap(
@@ -318,42 +477,70 @@ describe("odin run --worktree, while another feature runs", () => {
 					item("a-2", { ref: ".odin/artifacts/features/alpha/intent.md" }),
 				]),
 			);
-			followed(w.main, w.b);
+			followed(w, w.b);
 			const { exitCode, envelope, claude } = run(w, [`--worktree=${w.a}`]);
-			expect(exitCode, JSON.stringify(envelope)).toBe(2);
+			expect(exitCode, JSON.stringify(envelope)).toBe(1);
+			expect(envelope.data.stopped).toBe("depends");
 			expect(envelope.summary).toMatch(/^beta needs alpha/);
-			expect(envelope.summary).toContain("nothing was started");
+			expect(envelope.data.next).toMatch(/^none \(/);
 			expect(claude.calls()).toEqual([]);
 		},
 		TIMEOUT,
 	);
 
 	it(
-		"stops with the question and the files when both change a source file",
+		"shared source files: the question has an id, and only the developer's answer to it starts the run",
 		() => {
-			const w = fleet();
-			change(w.a, { "src/base.ts": "export const base = 2;\n" });
-			change(w.b, { "src/base.ts": "export const base = 3;\n" });
-			followed(w.main, w.b);
+			const w = sharing();
 			const { exitCode, envelope, text, claude } = run(w, [
 				`--worktree=${w.a}`,
 			]);
 			expect(exitCode, JSON.stringify(envelope)).toBe(1);
 			expect(envelope.data.stopped).toBe("overlap");
 			expect(text).toContain("src/base.ts");
-			expect(text).toContain("--start-anyway");
-			const { questions } = JSON.parse(envelope.data.asked);
-			expect(questions[0].question).toContain("src/base.ts");
+			expect(envelope.data.next).toMatch(/^none \(/);
+			const { id, asked } = envelope.data;
+			expect(id).toMatch(/^[0-9a-f]{8}\.o$/);
+			const [question] = JSON.parse(asked).questions;
+			expect(question.header).toBe(id);
+			expect(question.question).toContain("src/base.ts");
 			expect(claude.calls()).toEqual([]);
-			const again = run(w, [
-				`--worktree=${w.a}`,
-				"--start-anyway",
-				"--max-steps=1",
-			]);
-			expect(again.envelope.data.stopped).toBe("person");
-			// The answer is kept: the same files do not ask again.
+
+			// No flag starts it: only the answer the window's hook kept.
+			expect(run(w, [`--worktree=${w.a}`, "--start-anyway"]).exitCode).toBe(2);
+			answerInWindow(w.main, asked, "One after the other");
+			expect(run(w, [`--worktree=${w.a}`]).envelope.data.stopped).toBe(
+				"overlap",
+			);
+			answerInWindow(w.main, asked, "Start anyway");
+			const started = run(w, [`--worktree=${w.a}`, "--max-steps=1"]);
+			expect(pastGate(started.envelope)).toBe(true);
+			// The answer holds for these files: no question again.
 			const third = run(w, [`--worktree=${w.a}`, "--max-steps=1"]);
-			expect(third.envelope.data.stopped).toBe("person");
+			expect(pastGate(third.envelope)).toBe(true);
+
+			// One more shared file asks again.
+			change(w.a, { "src/more.ts": "a\n" });
+			change(w.b, { "src/more.ts": "b\n" });
+			expect(run(w, [`--worktree=${w.a}`]).envelope.data.stopped).toBe(
+				"overlap",
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a conflicting trial merge of guides only stops too",
+		() => {
+			const w = fleet();
+			change(w.a, { "AGENTS.md": tenWith(3) });
+			change(w.b, { "AGENTS.md": tenWith(3).replace("changed", "other") });
+			followed(w, w.b);
+			const { envelope } = run(w, [`--worktree=${w.a}`]);
+			expect(envelope.data.stopped).toBe("overlap");
+			expect(JSON.parse(envelope.data.asked).questions[0].question).toContain(
+				"AGENTS.md",
+			);
 		},
 		TIMEOUT,
 	);
@@ -362,24 +549,42 @@ describe("odin run --worktree, while another feature runs", () => {
 		"starts and names the shared guides in one line",
 		() => {
 			const w = fleet();
-			change(w.a, { "AGENTS.md": agentsWith(0) });
-			change(w.b, { "AGENTS.md": agentsWith(9) });
-			followed(w.main, w.b);
+			change(w.a, { "AGENTS.md": tenWith(0) });
+			change(w.b, { "AGENTS.md": tenWith(9) });
+			followed(w, w.b);
 			const { said, envelope } = run(w, [`--worktree=${w.a}`, "--max-steps=1"]);
-			expect(envelope.data.stopped).toBe("person");
+			expect(pastGate(envelope)).toBe(true);
 			const lines = said.filter((line) => line.includes("AGENTS.md"));
 			expect(lines).toHaveLength(1);
 			expect(lines[0]).toMatch(/beta/);
 		},
 		TIMEOUT,
 	);
+
+	it(
+		"a feature that has done a step, or a call that brings an answer, is not checked again",
+		() => {
+			const w = sharing();
+			const answered = run(w, [`--worktree=${w.a}`, "--answer=yes"]);
+			expect(answered.envelope.summary).toMatch(/no session to answer/);
+			put(
+				runFolder(w, w.a),
+				"steps.jsonl",
+				`${JSON.stringify({ event: "command", label: "alpha s1", next: "x", outcome: "ok" })}\n`,
+			);
+			const going = run(w, [`--worktree=${w.a}`, "--max-steps=1"]);
+			expect(pastGate(going.envelope)).toBe(true);
+		},
+		TIMEOUT,
+	);
 });
 
-describe("the trial merge after an accepted slice", () => {
-	it("is said once, when it turned to conflicting", () => {
-		const conflict = { status: "conflict", files: ["src/x.ts"], why: null };
-		const clean = { status: "clean", files: [], why: null };
-		const first = mergeNews(null, { accepted: 1, merges: { b: clean } });
+const clean_ = { status: "clean", files: [], why: null };
+const conflict = { status: "conflict", files: ["src/x.ts"], why: null };
+
+describe("while a feature runs", () => {
+	it("a trial merge that turned to conflicting after an accepted slice is said once", () => {
+		const first = mergeNews(null, { accepted: 1, merges: { b: clean_ } });
 		expect(first.lines).toEqual([]);
 		const turned = mergeNews(first.state, {
 			accepted: 2,
@@ -398,5 +603,30 @@ describe("the trial merge after an accepted slice", () => {
 			merges: { b: conflict },
 		});
 		expect(noAccept.lines).toEqual([]);
+	});
+
+	it("a new contract approval reports the pairs that are not clear, and stops nothing", () => {
+		const pair = {
+			worktrees: ["/w/a", "/w/b"],
+			features: ["alpha", "beta"],
+			result: "shared-source",
+			reason:
+				"both change src/x.ts; recommendation: one after the other, you decide",
+			map: null,
+			notes: [],
+			shared: { source: ["src/x.ts"], guides: [] },
+			merge: conflict,
+		};
+		const clear = {
+			...pair,
+			result: "clear",
+			reason: "no shared file",
+			merge: clean_,
+		};
+		expect(recheckNews(1, 1, [pair])).toEqual([]);
+		expect(recheckNews(null, 1, [pair])).toEqual([]);
+		expect(recheckNews(1, 2, [pair, clear])).toEqual([
+			"after the new approval: alpha (/w/a) and beta (/w/b): shared-source: both change src/x.ts; recommendation: one after the other, you decide",
+		]);
 	});
 });
