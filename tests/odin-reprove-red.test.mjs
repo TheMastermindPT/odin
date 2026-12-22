@@ -55,7 +55,12 @@ const odin = ({ repo, args }) => {
 	return { status: res.status, env, data: env.data };
 };
 
-const schema = () => runOdin(["reprove-red", "--schema"]).json();
+let printedSchema;
+/** The schema the command prints; it is the same for every run, so it is asked once. */
+const schema = () => {
+	printedSchema ??= runOdin(["reprove-red", "--schema"]).json();
+	return printedSchema;
+};
 
 /** `odin reprove-red` on `scenario`, its envelope checked against the schema. */
 const judged = (scenario) => {

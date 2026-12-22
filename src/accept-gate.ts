@@ -1,0 +1,98 @@
+// accept-gate.ts: what `odin accept` asks of the proof record before a slice is accepted
+// at a commit, by the judgement `odin next` makes of a built slice: the contracts, commits
+// and bases of slice-gate.ts, and for each a passing preflight with every red and pin it
+// lists proven (next-state.ts missingOf). What decides nothing but should be told (a proof
+// of no planned test, a line that cannot be read) is in `notes`. The record is the
+// repository's, not the worktree's: a proof made in any worktree counts. One that cannot
+// be told at all is an Unsure, thrown, never a pass.
+//
+// The developer may accept without a proof that cannot be made here (`--unproven`), only
+// by answering the question this module writes: it names the feature, the slice, the
+// commit, what is missing and why; the cycle hook keeps the sha256 of the text that was
+// asked, and only that text with that answer counts. An ordinary "Accept" never does, nor
+// a yes given for another commit.
+//
+// Importable: missingAt, waiverQuestion, isWaived.
+
+import { createHash } from "node:crypto";
+import { basename, dirname } from "node:path";
+import { realPosix } from "../skills/_shared/real-path.mjs";
+import { humanAnswerAt } from "./human-answer.ts";
+import { type NextReads, readNext } from "./next-read.ts";
+import { type Missing, missingOf, short, unsure } from "./next-state.ts";
+import { SliceGate } from "./slice-gate.ts";
+import type { FeatureView } from "./status-artifacts.ts";
+
+/** A slice file (absolute) to accept at a commit (a full id), the worktree the call is
+    judged in, and the folder it was typed in. */
+export type AcceptPlace = {
+	readonly file: string;
+	readonly commit: string;
+	readonly worktree: string;
+	readonly cwd: string;
+};
+
+/** The feature and index of the slice file, as status reads it. */
+const sliceAt = (r: NextReads, { file }: AcceptPlace) => {
+	const wanted = realPosix(file);
+	const { features } = r.read.parts;
+	const all: readonly FeatureView[] = Array.isArray(features) ? features : [];
+	for (const feature of all) {
+		const index = feature.slices.findIndex(
+			(s) => realPosix(r.abs(s.file)) === wanted,
+		);
+		if (index !== -1) return { feature, index };
+	}
+	throw unsure(
+		`cannot tell which proofs ${file} owes: odin status in ${r.root} reads no such slice`,
+		"run odin accept in a worktree whose odin status shows the slice",
+	);
+};
+
+/** Every proof the slice at `place` still owes before it is accepted there, and what to
+    tell beside it; throws an Unsure when that cannot be told. */
+export const missingAt = (
+	place: AcceptPlace,
+): { readonly owed: Missing[]; readonly notes: readonly string[] } => {
+	const r = readNext(place.worktree, place.cwd);
+	const { feature, index } = sliceAt(r, place);
+	const owed = new SliceGate(r, feature)
+		.judged(index, place.commit)
+		.flatMap((built) => missingOf(r.sliceLook, built));
+	return { owed, notes: [...r.notes] };
+};
+
+const WITHOUT = "Accept without proof";
+
+/** The question the developer answers to accept without `missing`, as AskUserQuestion
+    takes it. */
+export const waiverQuestion = (
+	{ file, commit }: AcceptPlace,
+	missing: readonly Missing[],
+	why: string,
+) => ({
+	header: "No proof",
+	question: `Slice ${basename(file, ".md")} of feature ${basename(dirname(dirname(file)))} at commit ${short(commit)}: no program has seen the proof of ${missing.map((m) => m.name).join(", ")}. It cannot be made here: ${why}. Accept the slice without it?`,
+	options: [
+		{
+			label: WITHOUT,
+			description: "The gap and this reason are kept in the acceptance record.",
+		},
+		{ label: "Do not accept", description: "The slice stays open." },
+	],
+});
+
+/** True when the latest human answer of the worktree is to that very question, and says
+    yes. Throws when the answer cannot be read. */
+export const isWaived = (
+	{ file, worktree }: AcceptPlace,
+	{ question }: ReturnType<typeof waiverQuestion>,
+): boolean => {
+	const found = humanAnswerAt(file, worktree, Date.now());
+	if (found.kind === "problem") throw new Error(found.problem);
+	if (found.kind === "none") return false;
+	const asked = createHash("sha256").update(question).digest("hex");
+	return found.last.questions.some(
+		(q) => q.question_sha256 === asked && q.answer === WITHOUT,
+	);
+};

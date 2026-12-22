@@ -50,8 +50,10 @@ const DEFAULTS = {
 	guidance: { mode: "inline", stale_after: 20, root_stale_after: 5 },
 	architecture: { postgres_stats_env: null },
 	facts: { shadow: false },
+	run: { max_features: 2 },
 	ratchets: [],
 	maturity: "standard",
+	suite: { command: null },
 };
 // The fixed, key-matched example a bad entry's error ends with (never the input).
 const RUNNER_EXAMPLE =
@@ -817,6 +819,33 @@ describe("parseOdinConfig facts", () => {
 	});
 });
 
+// `run.max_features`: how many features `odin run` moves at once (src/run-limit.ts).
+describe("parseOdinConfig run", () => {
+	const RUN_EXAMPLE = ' — example: {"max_features":2}';
+	const withRun = (run) => json({ version: 1, run });
+
+	it("is 2 when left out, else a whole number from 1 to 4", () => {
+		for (const text of [json({ version: 1 }), withRun(null), withRun({})])
+			expect(parseOdinConfig(text).run).toEqual({ max_features: 2 });
+		for (const max_features of [1, 4])
+			expect(parseOdinConfig(withRun({ max_features })).run).toEqual({
+				max_features,
+			});
+	});
+
+	it.each([
+		...[0, 5, 2.5, "2", null].map((value) => [
+			withRun({ max_features: value }),
+			`run.max_features must be a whole number from 1 to 4, got ${JSON.stringify(value)}`,
+		]),
+		[withRun([]), "run must be an object"],
+		[withRun({ max: 2 }), 'run: unknown key "max"'],
+	])("%s is an error that says so", (text, problem) => {
+		expect(() => parseOdinConfig(text)).toThrow(problem);
+		expect(() => parseOdinConfig(text)).toThrow(RUN_EXAMPLE);
+	});
+});
+
 // W4h A: `maturity` sets the level for what only adds checks or informs (the
 // migration checks, the Risk Rollup wording). No safety gate is relaxed by it.
 describe("parseOdinConfig maturity (W4h A)", () => {
@@ -1116,5 +1145,50 @@ describe("isRatchetId (shared with odin lessons)", () => {
 			expect(isRatchetId(id), id).toBe(true);
 		for (const id of ["", "-a", ".a", "a b", "a/b", "a".repeat(65), 7])
 			expect(isRatchetId(id), JSON.stringify(id)).toBe(false);
+	});
+});
+
+// `suite.command` is the project's full test suite, word for word: only an `odin queue`
+// run of exactly this command counts as a full-suite run (`odin suite-proof`).
+describe("parseOdinConfig suite", () => {
+	const withSuite = (suite) => json({ version: 1, suite });
+
+	it("has no suite command when left out or null, and reads the words given", () => {
+		expect(parseOdinConfig(json({ version: 1 })).suite).toEqual({
+			command: null,
+		});
+		expect(parseOdinConfig(withSuite(null)).suite).toEqual({ command: null });
+		expect(
+			parseOdinConfig(withSuite({ command: ["pnpm", "test"] })).suite,
+		).toEqual({ command: ["pnpm", "test"] });
+	});
+
+	it.each([
+		[[], "suite must be an object"],
+		[
+			{ comand: ["pnpm"] },
+			'suite: unknown key "comand"; did you mean "command"?',
+		],
+		[
+			{ command: "pnpm test" },
+			"suite.command must be a list of words — example",
+		],
+		[{ command: [] }, "suite.command must be a list of words — example"],
+		[
+			{ command: ["pnpm", ""] },
+			"suite.command must be a list of words — example",
+		],
+		[
+			{ command: ["pnpm", 1] },
+			"suite.command must be a list of words — example",
+		],
+	])("%j is an error", (suite, problem) => {
+		expect(errorOf(withSuite(suite))).toContain(
+			`.odin/config.json: ${problem}`,
+		);
+	});
+
+	it("a missing file has no suite command", () => {
+		expect(loadOdinConfig(folderWith({})).suite).toEqual({ command: null });
 	});
 });

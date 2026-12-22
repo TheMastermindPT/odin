@@ -36,8 +36,15 @@ export type OdinConfig = {
 	readonly guidance: GuidanceConfig;
 	readonly architecture: ArchitectureConfig;
 	readonly facts: FactsConfig;
+	readonly run: RunConfig;
 	readonly ratchets: readonly RatchetEntry[];
 	readonly maturity: Maturity;
+	readonly suite: SuiteConfig;
+};
+
+/** `.odin/config.json` "suite": the full test suite's words, null when not configured. */
+export type SuiteConfig = {
+	readonly command: readonly string[] | null;
 };
 
 /** `.odin/config.json` "maturity": standard when left out. */
@@ -84,6 +91,9 @@ export type FactsConfig = {
 	readonly python?: string;
 };
 
+/** `.odin/config.json` "run": how many features `odin run` moves at once. */
+export type RunConfig = { readonly max_features: number };
+
 export type GuidanceMode = "inline" | "shadow";
 
 /** `.odin/config.json` "guidance", each key at its default when left out. */
@@ -125,7 +135,9 @@ export declare const REPROVE_SHADOWS: readonly string[];
 export declare const CROSS_KEYS: readonly (keyof CrossConfig)[];
 export declare const GUIDANCE_KEYS: readonly (keyof GuidanceConfig)[];
 export declare const ARCHITECTURE_KEYS: readonly (keyof ArchitectureConfig)[];
+export declare const SUITE_KEYS: readonly (keyof SuiteConfig)[];
 export declare const FACTS_KEYS: readonly (keyof FactsConfig)[];
+export declare const RUN_KEYS: readonly (keyof RunConfig)[];
 /** One `ratchets` pattern entry. */
 export declare const RATCHET_KEYS: readonly (keyof PatternRatchetEntry)[];
 /** One `ratchets` rule entry. */

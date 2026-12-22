@@ -166,46 +166,59 @@ const notLaunched = (error, options) => {
 const launchError = (message, fields) =>
 	Object.assign(new Error(message), fields);
 
-/** spawnSync for an external tool; see the file header for the Windows rules. */
-export function spawnToolSync(bin, args = [], options = {}) {
-	if (process.platform !== "win32")
-		return options.timeout > 0
-			? spawnTree(bin, args, options, { name: bin })
-			: spawnSync(bin, args, { ...options, shell: false });
+/** The launch of cmd.exe with `line`, which must be escaped already. */
+const cmdLaunch = (line) => ({
+	file: process.env.ComSpec || "cmd.exe",
+	args: ["/d", "/s", "/c", `"${line}"`],
+	verbatim: true,
+});
+
+/** Windows only: the launch of the program `file` (a full path to an .exe) with a
+    cmd.exe between this process and it. Node ends a direct child when it ends itself;
+    the child of that cmd.exe goes on. The program's own path is quoted like an argument:
+    cmd.exe hands the line on as it is, and an .exe splits it at spaces. */
+export const launchThroughCmd = (file, args) =>
+	cmdLaunch(
+		[normalize(file), ...args].map((a) => caret(quoteArgument(a))).join(" "),
+	);
+
+/** How to start `bin`: `{ file, args, verbatim }` for spawn or spawnSync (`verbatim` is
+    `windowsVerbatimArguments`), or `{ error }` when it cannot be launched; see the file
+    header for the Windows rules. */
+export function toolLaunch(bin, args, options = {}) {
+	if (process.platform !== "win32") return { file: bin, args, verbatim: false };
 	const file = resolveCommand(bin, options);
 	if (!file)
-		return notLaunched(
-			launchError(`spawnSync ${bin} ENOENT`, {
+		return {
+			error: launchError(`spawnSync ${bin} ENOENT`, {
 				code: "ENOENT",
 				errno: -4058,
 				syscall: `spawnSync ${bin}`,
 				path: bin,
 				spawnargs: args,
 			}),
-			options,
-		);
-	if (DIRECT.test(file))
-		return options.timeout > 0
-			? spawnTree(file, args, options, { name: file })
-			: spawnSync(file, args, { ...options, shell: false });
+		};
+	if (DIRECT.test(file)) return { file, args, verbatim: false };
 	if (args.some((a) => /[\r\n]/.test(String(a))))
-		return notLaunched(
-			launchError(
+		return {
+			error: launchError(
 				`${bin} resolves to ${file}, which runs through cmd.exe, and cmd.exe cuts an argument at a newline`,
 				{ code: NEWLINE_THROUGH_CMD, path: file, spawnargs: args },
 			),
-			options,
-		);
-	const comspec = process.env.ComSpec || "cmd.exe";
-	const line = `"${shimCommandLine(file, args)}"`;
+		};
+	return cmdLaunch(shimCommandLine(file, args));
+}
+
+/** spawnSync for an external tool; see the file header for the Windows rules. */
+export function spawnToolSync(bin, args = [], options = {}) {
+	const launch = toolLaunch(bin, args, options);
+	if (launch.error) return notLaunched(launch.error, options);
+	const { file, verbatim } = launch;
 	if (options.timeout > 0)
-		return spawnTree(comspec, ["/d", "/s", "/c", line], options, {
-			verbatim: true,
-			name: comspec,
-		});
-	return spawnSync(comspec, ["/d", "/s", "/c", line], {
+		return spawnTree(file, launch.args, options, { verbatim, name: file });
+	return spawnSync(file, launch.args, {
 		...options,
 		shell: false,
-		windowsVerbatimArguments: true,
+		...(verbatim ? { windowsVerbatimArguments: true } : {}),
 	});
 }

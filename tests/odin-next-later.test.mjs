@@ -287,8 +287,10 @@ describe("the base of a first slice when main and origin/HEAD are apart", () => 
 			const w = apart("main");
 			git(w.dir, "switch", "-q", "-c", "theirs", w.X);
 			const T = commit(w.dir, "docs/t.md", "t\n", "theirs");
-			git(w.dir, "switch", "-q", "feat/s1");
-			git(w.dir, "merge", "-q", "--no-edit", "theirs");
+			// The feature merged into T's line: a merge of T into the feature would be a
+			// merge of the target, which odin next looks under.
+			git(w.dir, "merge", "-q", "--no-edit", "feat/s1");
+			git(w.dir, "switch", "-q", "-C", "feat/s1");
 			originAt(w.dir, T);
 			const { exitCode, envelope } = told(w);
 			expect(exitCode).toBe(2);

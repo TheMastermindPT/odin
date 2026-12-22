@@ -205,7 +205,9 @@ describe("odin map sync", () => {
 			expect(html).toContain('href="https://github.com/acme/app/issues/2"');
 			expect(html).not.toMatch(/href="javascript/i);
 			expect(html).not.toContain("javascript:alert(1)");
-			expect(html).toMatch(/<span class="issue-link">#<span>1<\/span><\/span>/);
+			expect(html).toContain("#<span>1</span>");
+			expect(html).not.toMatch(/<a [^>]*>#<span>1<\/span>/);
+			expect(html).toMatch(/<a [^>]*>#<span>2<\/span><\/a>/);
 		},
 		TIMEOUT,
 	);

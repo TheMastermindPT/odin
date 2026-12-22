@@ -22,6 +22,8 @@ as if `--shadow two-sided` were given; its `shadow:` lines end `(from config)`.
 An explicit `--shadow` flag wins over it, a refactor pin is never shadowed, and
 any other value is a bad entry. How to read the shadow lines is in
 `candidate-workflow.md`, **The odin Command**.
+`"run": {"max_features": 2}` is how many features `odin run` moves at once, from 1 to 4
+(2 when left out); it is read from the main checkout.
 In a Python test file, Python's own `ast` decides where a test is, whether it
 exists and whether it is skipped. `"facts": {"python": "<path>"}` names the
 Python to use (from the repository root; inside the repository only an
@@ -48,6 +50,8 @@ rerun line). A `describe("B1: ...")` title is never a test of B1: preflight
 gives a `describe title ... is not a test` diagnostic instead.
 
 ## Diagnostics, Status, And Decisions
+
+`odin init --suite "<command>" --write` sets `suite.command` to the command's words; init only proposes a detected suite (`data.suite`), never writes it.
 
 `odin doctor` checks the environment read-only: Node and type stripping, git
 and the repository, `core.longpaths` (Windows), `core.autocrlf` (information),
@@ -114,7 +118,7 @@ is reported, never dropped. Name a new draft in the closing message.
 
 ## Slice Acceptance
 
-`odin accept <slice-file> --commit <sha> [--evidence <path:line>]` records that the developer accepted a built slice at that commit, right after the human checkpoint (`briefs-and-approvals.md`, **Slice Candidate Acceptance**): exit 0 `recorded`, exit 1 `refused` (no approval of the slice's contract holds, or its `build_branch` is no local branch that holds the commit), exit 2 broken. `--evidence` is only for an acceptance given before records existed: it names the written line that shows it. `odin status` then shows each slice as `accepted`, `awaiting`, `void` or `broken`, or with no acceptance state when there is none to show; a `broken` one makes `data.next` a `reconcile`. `odin status --resolve` matches the current branch against each feature's `intent.md` and its slices' `build_branch`.
+`odin accept <slice-file> --commit <sha> [--check] [--evidence <path:line>] [--unproven "<why>"]` records that the developer accepted a built slice at that commit, right after the human checkpoint (`briefs-and-approvals.md`, **Slice Candidate Acceptance**): exit 0 `recorded`, exit 1 `refused` (no approval of the slice's contract holds, its `build_branch` is no local branch that holds the commit, or the proof record lacks a passing preflight or a proven red or pin: `data.owed` names each with its command), exit 2 broken, or a proof record that cannot be read. `--check` gives the same answer before the question (`ready`, exit 0) and writes nothing. `--unproven` is for a proof that cannot be made here: it prints the question that lets the developer accept without it, and records only on that answer. `--evidence` is only for an acceptance given before records existed: it names the written line that shows it. `odin status` then shows each slice as `accepted`, `awaiting`, `void` or `broken`, or with no acceptance state when there is none to show; a `broken` one makes `data.next` a `reconcile`. `odin status --resolve` matches the current branch against each feature's `intent.md` and its slices' `build_branch`.
 
 ## Proof Record
 
@@ -217,7 +221,7 @@ already authorized for the next fast slice follows **Lanes** and does not need
 
 ## Running The Steps
 
-`odin run [--feature <slug>] [--answer=<text>] [--max-steps <n>] [--dry-run]` does
+`odin run [--feature <slug>] [--worktree=<path>] [[--answer-to=<id>] --answer=<text>] [--language <name>] [--max-steps <n>] [--dry-run]` does
 those steps in a linked worktree: each odin command there, each skill in a fresh Claude
 session without a window, until a person acts. After an accepted slice it
 goes on with the design of the next one that the intent names in `later_slices`. What a
@@ -228,20 +232,52 @@ first step.
 
 **When the developer asks you to run it**, this conversation is their window:
 
-1. Start it so that its lines reach you as they come and its end wakes you: the Monitor
-   tool, persistent, on `odin run 2>&1`; without that tool, a background Bash call.
-   Never in the foreground: a step can take an hour. Do not do a step yourself meanwhile.
-2. Tell the developer in a few words when a step starts, ends, is refused something or
-   shows no sign of work. The `·` lines are the session's own words: pass on what matters.
+1. Start `odin run --language "<name>" > <log> 2>&1` as a background Bash call, with a new
+   log file outside the repository, and wait for its end. `odin run` exits at each stop
+   and the end of the background task wakes this session, so do not attach Monitor or poll
+   the log; read the log only when the developer asks how it is going (and once the run
+   ends). Never run it in the foreground: a step can take an hour. Do not do a step
+   yourself meanwhile. The language is the one the developer writes in, or that of their
+   latest messages when they use two. The worktree keeps it until you give another, and
+   its sessions ask and report in it; code, documents and commits stay as they are.
+2. When the developer asks how it is going, or when the run ends, read the log and report
+   in a few words what ran, where it stopped, or any failure. The `·` lines are the
+   session's own words: pass on what matters.
 3. When it stops with an `ODIN-QUESTION` line (`data.stopped` `question`), call
    AskUserQuestion with that JSON at once, unchanged; when that tool does not take it,
-   ask the same words in its form. Then start `odin run --answer="<their answer>"` the
-   same way, with each question and the words they chose. Never answer for them, not
-   even with the recommended option.
+   ask the same words in its form. Then start
+   `odin run --answer-to=<id> --answer="<their answer>"` the same way, with the id that
+   the stop printed (`data.id`), and each question with the words they chose. The id takes
+   the answer to the session that asked, from any checkout of the repository; the
+   developer never has to type or see it. Never answer for them, not even with the
+   recommended option.
 4. When it stops for a decision (exit 1), ask it here the same way. Do what they
    decide with the command or skill that records it, then start `odin run` again
    without being asked.
-5. On exit 2, or `nothing changed`, show what it printed and what you would do.
+5. On exit 2, or `nothing changed`, show what it printed and what you would do. To let
+   that session go on, use the `--answer-to` command that the stop prints.
+6. When the developer wants to change the contract during a build, let the run reach its
+   next stop. Do `/odin:revise` with them here, in that worktree, and record the approval
+   of every changed file before you go on: an answered session builds at once and does not
+   look at approvals. Then give the open question its answer, each question on its own
+   line with the words they chose, and as the last line, word by word:
+   `The contract changed: read the changed files again.` (Beside any other extra line no
+   choice is kept as theirs.) When the question asks to accept the slice, the answer is
+   that changes are requested, never Accept: that commit was built under the old contract.
+   When the stop is no question but the acceptance, do not accept it either, and do not
+   start `odin run` yet, since the gates of the old commit still count: run
+   `/odin:implement <slice file>` first.
+   A new approval of a slice file makes an acceptance of that slice void; one of
+   `intent.md` voids none.
+
+`odin run --questions` lists every open question of all worktrees, oldest first, with its
+id, and starts nothing. Use it when you do not know what is open, such as in a new
+window, and ask about one worktree at a time. When an answer is refused, nothing was sent:
+read that list, and never send the answer to another id. When a stop says that the answer
+did not reach the session, give the same answer again to the id it prints; do not ask the
+developer twice. A row that it cannot tell (exit
+2) may hide a question: say so, and never call it "no open question". An `--answer` without
+an id works only for the one open question of the repository, asked in this worktree.
 
 A question that the project gives to its tech lead is no work
 for the developer or for you: the session asks the lead's session itself and waits up to
@@ -253,9 +289,70 @@ like any other and says whom it was for.
 **Exit 1:** a person decides or answers, the last step recorded nothing (`nothing
 changed`), or `--max-steps` (10) ran. **Exit 2:** it cannot tell, or a session failed.
 
+**Several features from one window.** Start each with `odin run --worktree=<path>` from
+the main checkout, as its own background call; from another linked worktree it refuses
+and names the main checkout. Every line begins with the feature and slice it is about.
+Before a start it may print what the maps say can run now; that is advice only. No more
+than `run.max_features` run at once; one more is refused, naming those that run. Ask one
+question panel at a time, the oldest first, and never put two features in one panel. A
+stop for a decision (accept, another slice or finish, approve) has an id too: ask its JSON
+with its `header` kept as the id and its option labels (`1. Accept`) unchanged: translate
+only the question and the option descriptions. A changed label counts as no decision. Then give the answer with
+`odin run --answer-to=<id> --answer="<label>"`. That keeps it for that worktree's feature
+only; then carry it out (for example `odin accept <slice> --commit` in the main checkout)
+and start that worktree's `odin run` again. When the window was closed, `odin run
+--questions` lists what waits, then start each run again.
+
+**Claude usage limit.** When a turn hits it, the run prints when it goes on, sleeps, then
+tells the same session to continue; each run waits on its own. It stops instead when the
+reset is more than 12 h away, or when the limit came back 3 times in a row: start it
+again after the reset it names. A waiting run still works, so leave it unless the
+developer asks. Each turn's end says its tokens and the feature's total, or "usage unknown".
+
+`odin overlap [--worktree <path>]...` says which features in linked worktrees may run together: `depends` (the map says one needs the other: refused), `shared-source`, `shared-guides`, `clear` or `unknown` (no approved slice yet, or files it cannot all tell), with a trial merge of the two branches; it changes no file. Exit 1 for `depends`, shared source files or a conflicting trial merge. Before a feature's first step beside a feature at work, `odin run --worktree`:
+- stops on `depends`, and nothing starts;
+- stops on shared source files or a conflicting trial merge with a question whose header is its id: ask it unchanged, then start `odin run` again; only the developer's own "Start anyway" starts it;
+- else starts and prints one line naming the shared files. Later it only reports: after a new approval, pairs that are not clear; after an accepted slice, a trial merge that turned to conflicting.
+
 Ending `odin run` does not end its session: the next run follows it again, or shows the
 question it left, before anything new starts. Inside a session that `odin run` started
 (`ODIN_RUN=1`), never start it again: do your step, and ask as that session was told.
+
+`odin map plan [<effort>] [--text]` shows, read only, what can run in parallel on one
+effort map: the items to start now (with `run.max_features` and `free_slots`), the waves, the widest
+wave, the longest chain, the item most others wait on, implied dependencies and reasons
+marked `unsure:` (exit 0 `acceptable` or `uncertain`, exit 2 for a broken map).
+
+## Heavy Commands Take Turns
+
+`odin queue [--slots <n>] [--max-wait <minutes>] [--label <text>] -- <command> [args...]`
+runs a command when no other `odin queue` on this computer runs one, in any repository.
+
+- **Use it for** a full test suite, a mutation run or a build: several at once slow the
+  computer down until tests fail only by timeout.
+- **Not for** a focused test, a lint, `odin preflight` or `odin reprove-red`.
+
+Example: `odin queue --label "full suite" -- pnpm test`. The command is one program with
+its arguments; for a shell line use `-- bash -c "<line>"`.
+
+Each finished run is recorded with its commit and whether the work tree was clean (an
+untracked file git does not ignore makes it unclean). `odin suite-proof [--commit <rev>]`
+reads that record: exit 0 `proven` when a run of `suite.command` (`.odin/config.json`)
+passed on exactly that commit with a clean tree, 1 `owed` (`next` names the command), 0
+`unconfigured` with verdict `uncertain` when no suite is set, 2 when the record is broken.
+A written `Full suite` line proves nothing; cite `odin suite-proof`. Its summary names
+the command that ran; an uncommitted config can swap that command unseen, and the record
+cannot stop it, so check the named command.
+
+While it waits it prints who runs (label, folder, since when) to stderr, again every
+minute. That is waiting, not a hang: do not stop it and do not start the command without
+the queue. Prefer a background Bash call: the wait and the run together can outlast a
+foreground one. `--max-wait` limits the wait only, never the run.
+
+The exit code is the command's own. A call that was killed or timed out, and any
+`odin queue: broken:` line, mean that the command did not run or did not finish: report
+no result. Codes: 124 gave up after `--max-wait`, 125 the queue cannot be used or the
+command was stopped, 126 the command cannot start, 127 no such command.
 
 ## Removing A Worktree
 
@@ -296,8 +393,7 @@ and `main`; when they differ and one holds the other, the newer one, or the olde
 one when the newer is the candidate itself, and the output says so). A worked-out
 patch is a `git diff` under
 `<git-common-dir>/odin/patches/`, which `odin clean` sweeps. A bare `odin accept`
-takes the branch head only when the newest passing preflight judged that very
-commit. The first diagnostic, a `context:` line, says what was chosen and from
+takes the branch head, and asks for its proofs like any accept. The first diagnostic, a `context:` line, says what was chosen and from
 where. An argument you give always wins. When there is no candidate or more than
 one, an earlier slice has no accepted commit, the slice has no `build_branch`,
 or `origin/HEAD` and `main` give merge-bases of which neither holds the other, the

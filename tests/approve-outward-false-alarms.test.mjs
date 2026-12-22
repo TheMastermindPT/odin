@@ -193,8 +193,53 @@ describe("approve-outward-actions false alarms", () => {
 				GIT_WRITE,
 				tempEnv(FX.ok),
 			);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"places a write below a temp folder variable the hook cannot read outside the repository",
+		() => {
 			// Windows always passes TEMP to a child process; TMPDIR it can drop.
-			expectAsks(["echo hi > $TMPDIR/x.txt"], BROKEN, tempEnv(undefined));
+			const unread = tempEnv(undefined);
+			expectSilent(
+				[
+					"cat > \"$CLAUDE_JOB_DIR/tmp/x\" <<'EOF'\nprint(1)\nEOF",
+					"echo hi > ${CLAUDE_JOB_DIR}/a.txt",
+					"echo hi > $TMPDIR/x.txt",
+					'echo hi > "${TMPDIR}/sub/p.json"',
+				],
+				unread,
+			);
+			expectAsks(
+				[
+					"echo hi > $CLAUDE_JOB_DIR/../x.txt",
+					"echo hi > $CLAUDE_JOB_DIR/a/../../x.txt",
+					"echo hi > ${CLAUDE_JOB_DIR}x/a.txt",
+					"echo hi > $CLAUDE_JOB_DIR/a/$X",
+					"echo hi > $X/$CLAUDE_JOB_DIR/a.txt",
+					"echo hi > ${CLAUDE_JOB_DIR:-.}/a.txt",
+					"echo hi > $OTHER_DIR/a.txt",
+				],
+				BROKEN,
+				unread,
+			);
+			expectAsks(
+				[
+					"CLAUDE_JOB_DIR=.git; echo hi > $CLAUDE_JOB_DIR/hooks/pre-commit",
+					"read CLAUDE_JOB_DIR; echo hi > $CLAUDE_JOB_DIR/hooks/pre-commit",
+					"export CLAUDE_JOB_DIR=.git; echo hi > ${CLAUDE_JOB_DIR}/hooks/pre-commit",
+					'printf -v "CLAUDE_JOB""_DIR" %s .git; echo hi > $CLAUDE_JOB_DIR/hooks/pre-commit',
+					"bash -c 'CLAUDE_JOB_DIR=.git; echo hi > $CLAUDE_JOB_DIR/hooks/pre-commit'",
+				],
+				ASK,
+				unread,
+			);
+			expectAsks(
+				["echo hi > $CLAUDE_JOB_DIR/.git/hooks/pre-commit"],
+				GIT_WRITE,
+				unread,
+			);
 		},
 		TEST_TIMEOUT,
 	);

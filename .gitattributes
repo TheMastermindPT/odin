@@ -1,3 +1,6 @@
 # Text files are LF in the repository and in every working copy, whatever core.autocrlf says:
 # tools (Biome, Vitest, shebang loading) and content hashes then see the same bytes on every OS.
 * text=auto eol=lf
+# The fonts and the picture odin board embeds are never touched.
+*.woff2 binary
+*.webp binary

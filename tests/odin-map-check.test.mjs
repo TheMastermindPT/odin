@@ -268,7 +268,11 @@ describe("odin map check: acceptable and uncertain", () => {
 			const dir = repo();
 			const map = mapOf("prose", [
 				item("a", { status: "done" }),
-				item("b", { depends_on: ["a"], owner: null }),
+				item("b", {
+					depends_on: ["a"],
+					owner: null,
+					needs: { a: "the parser" },
+				}),
 			]);
 			const prose = [
 				"# Prose effort",

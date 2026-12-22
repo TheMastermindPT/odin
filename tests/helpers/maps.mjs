@@ -48,5 +48,8 @@ const call = (cwd, argv) => {
 export const mapCheck = (cwd, args = []) =>
 	call(cwd, ["map", "check", ...args]);
 
+/** `odin map plan ...args` run in-process in `cwd` (JSON output only). */
+export const mapPlan = (cwd, args = []) => call(cwd, ["map", "plan", ...args]);
+
 /** `odin board ...args` run in-process in `cwd`. */
 export const board = (cwd, args = []) => call(cwd, ["board", ...args]);

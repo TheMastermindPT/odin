@@ -68,6 +68,7 @@ describe("B1: a judged run appends exactly one line with its slice and exact beh
 					branch: "feat/s1",
 					feature: "alpha",
 					slice: "s1",
+					contract: expect.stringMatching(/^[0-9a-f]{64}$/),
 					base: r.X,
 					commit: r.Y,
 					outcome: "red",

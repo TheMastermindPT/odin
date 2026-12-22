@@ -169,14 +169,28 @@ export const preflightAt = (dir, commit, verdict = "acceptable", fields = {}) =>
 		...fields,
 	});
 
-export const redAt = (dir, commit, behaviour, fields = {}) =>
+/** The titles of the tests `world` commits. */
+const TITLES = { B1: "B1: adds", B2: "B2: subtracts" };
+
+/** A red line of `behaviour` at `commit`: its test (`test`, `<path>::<title>`) landed in
+    `bucket`. */
+export const redAt = (
+	dir,
+	commit,
+	behaviour,
+	{
+		test = `tests/a.test.mjs::${TITLES[behaviour]}`,
+		bucket = "failed",
+		...fields
+	} = {},
+) =>
 	proofLine(dir, {
 		commit,
 		tests: [
 			{
-				id: `tests/a.test.mjs::${behaviour}: x`,
+				id: test,
 				behaviour,
-				bucket: "failed",
+				bucket,
 				two_sided: null,
 				two_sided_why: null,
 			},
@@ -239,5 +253,9 @@ export const perform = (dir, line) => {
 	if (!line.startsWith("odin ")) throw new Error(`not a command step: ${line}`);
 	return odin(dir, shellWords(line).slice(1));
 };
+
+/** The preflight call odin names for s1 of `world`, at its candidate. */
+export const preflightOf = ({ X, Y }) =>
+	`odin preflight --slice-file ${S1} --slice parse-v1 --base ${X} --candidate ${Y}`;
 
 export const short = (sha) => sha.slice(0, 7);

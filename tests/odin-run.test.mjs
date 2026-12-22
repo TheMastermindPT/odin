@@ -24,6 +24,7 @@ import { toEnvelope } from "../src/contract.ts";
 import { humanAnswerAt } from "../src/human-answer.ts";
 import { validate } from "../src/json-schema-check.ts";
 import { runCommand, runFeature } from "../src/run.ts";
+import { CHANGED_NOTE } from "../src/run-answer.ts";
 import { Host } from "../src/run-host.ts";
 import { fakeClaude, result, text, tool } from "./helpers/fake-claude.mjs";
 import {
@@ -187,6 +188,7 @@ describe("a whole slice", () => {
 				"alpha s1: implement    started",
 				" | Done.",
 				expect.stringMatching(/^alpha s1: implement {4}finished, \d+ s$/),
+				"alpha s1: implement    usage unknown",
 				"alpha s1: preflight    running",
 				"alpha s1: preflight    ok",
 				"alpha s1: reprove-red  running",
@@ -200,7 +202,7 @@ describe("a whole slice", () => {
 			expect(envelope.data).toMatchObject({
 				stopped: "person",
 				state: "review-or-accept",
-				asked: null,
+				id: expect.stringMatching(/^[0-9a-f]{8}\.d$/),
 			});
 			expect(envelope.data.steps.map((s) => s.outcome)).toEqual([
 				"finished",
@@ -231,7 +233,14 @@ describe("a whole slice", () => {
 			expect(envelope.data).toMatchObject({
 				stopped: "person",
 				state: "review-or-accept",
-				asked: null,
+			});
+			expect(JSON.parse(envelope.data.asked).questions[0]).toMatchObject({
+				header: envelope.data.id,
+				options: [
+					{ label: "1. Accept" },
+					{ label: "2. Review it first" },
+					{ label: "3. Request changes" },
+				],
 			});
 		},
 		TIMEOUT,
@@ -286,6 +295,7 @@ describe("a whole slice", () => {
 			expect(w.claude.calls().map((call) => call.prompt)).toEqual([
 				`/odin:design ${w.main}/${INTENT} s2`,
 			]);
+			expect(logOf(w)[0].label).toBe("alpha s2");
 			expect(envelope.data).toMatchObject({
 				stopped: "max-steps",
 				next: `/odin:implement ${w.main}/${S2}`,
@@ -394,8 +404,10 @@ describe("R4 a question of a session is shown and answered where odin run runs",
 		() => {
 			const { w, first } = asked();
 			const { exitCode, envelope, text, said } = first;
+			const id = `${w.claude.calls()[0].id.slice(0, 8)}.1`;
 			expect(exitCode).toBe(1);
-			expect(said.at(-1)).toMatch(/implement {4}asked, \d+ s$/);
+			expect(said.at(-2)).toMatch(/implement {4}asked, \d+ s$/);
+			expect(said.at(-1)).toMatch(/implement {4}usage unknown$/);
 			expect(said.join("\n")).not.toContain("Which games?");
 			expect(envelope.data).toMatchObject({
 				stopped: "question",
@@ -404,11 +416,11 @@ describe("R4 a question of a session is shown and answered where odin run runs",
 			expect(validate(envelope.data, runCommand.dataSchema)).toEqual([]);
 			expect(text).toBe(
 				[
-					"STOP: alpha s1 implement has a question for you; nothing goes on until it is answered",
+					`STOP: alpha s1 implement has a question for you (id ${id}); nothing goes on until it is answered`,
 					" ? Which games?",
 					"   1. Recent: how you play now",
 					"   2. Old",
-					'Answer with odin run --answer="<text>"',
+					`Answer with odin run --answer-to=${id} --answer="<text>"`,
 					`ODIN-QUESTION ${ASKED}`,
 					"",
 				].join("\n"),
@@ -423,7 +435,7 @@ describe("R4 a question of a session is shown and answered where odin run runs",
 		() => {
 			const { w } = asked();
 			const { envelope, said } = run(w, {
-				args: ["--answer", 'Recent; "só 2v2", não é?'],
+				args: ["--answer", 'Recent; "déjà vu", n’est-ce pas ?'],
 				during: [
 					() => {
 						w.claude.called(2);
@@ -434,7 +446,7 @@ describe("R4 a question of a session is shown and answered where odin run runs",
 			});
 			const [one, two] = w.claude.calls();
 			expect(two).toMatchObject({ turn: "--resume", id: one.id, mark: "1" });
-			expect(two.prompt).toContain('\n\nRecent; "só 2v2", não é?\n\n');
+			expect(two.prompt).toContain('\n\nRecent; "déjà vu", n’est-ce pas ?\n\n');
 			expect(one.prompt).toBe(`/odin:implement ${slicePath(w)}`);
 			expect(two.prompt).toContain("ODIN-QUESTION {");
 			expect(two.prompt).toMatch(/No tech lead's session can be asked now/);
@@ -508,7 +520,7 @@ describe("R4 a question of a session is shown and answered where odin run runs",
 			const { first } = asked(
 				`A or\nB.\n\nODIN-QUESTION (for the tech lead) ${ASKED}\nNo browser here.`,
 			);
-			expect(first.said.slice(-5, -1)).toEqual([
+			expect(first.said.slice(-6, -2)).toEqual([
 				" | A or",
 				" | B.",
 				" |  (for the tech lead)",
@@ -528,7 +540,7 @@ describe("R4 a question of a session is shown and answered where odin run runs",
 					() => w.claude.print(text(asking())),
 					() =>
 						w.claude.stop({
-							lines: [result("You've hit your limit", { is_error: true })],
+							lines: [result("API Error: 500", { is_error: true })],
 						}),
 				],
 			});
@@ -574,6 +586,9 @@ describe("R4 a question of a session is shown and answered where odin run runs",
 		["Anything but:\nOld", "other"],
 		["Which games?\nOld", "Old"],
 		["Which games?: neither, drop Recent", "other"],
+		[`Which games?: Old\n${CHANGED_NOTE}`, "Old"],
+		["Which games?: Old\nNo, stop: do not use Old", "other"],
+		["Which games?: Old\nWhich games?: not Old", "other"],
 		["Old", "Old"],
 	])(
 		"the answer %j is kept as the human answer of the worktree: %s",
@@ -601,6 +616,8 @@ describe("R4 a question of a session is shown and answered where odin run runs",
 			for (const [answer, kept] of [
 				["Yes", ["other", "other"]],
 				["A?: Yes\nB?: no", ["Yes", "other"]],
+				[`A?: Yes\nB?: Yes\n${CHANGED_NOTE}`, ["Yes", "Yes"]],
+				["A?: Yes\nB?: Yes\nOr rather not", ["other", "other"]],
 			]) {
 				const { w } = asked(`ODIN-QUESTION ${questions}`);
 				run(w, {
@@ -650,7 +667,7 @@ describe("R4 a question of a session is shown and answered where odin run runs",
 			cutOff(w);
 			const busy = run(w, { args: ["--answer", "yes"] });
 			expect(busy.envelope.summary).toMatch(
-				/still works and has asked nothing/,
+				/cannot tell whether alpha s1 implement has asked something/,
 			);
 			expect(w.claude.calls()).toHaveLength(1);
 			w.claude.end();
@@ -673,11 +690,12 @@ describe("R5 the same answer of odin next twice", () => {
 			expect(exitCode).toBe(1);
 			expect(envelope.data.stopped).toBe("nothing-changed");
 			expect(text).toMatch(
-				/^STOP: nothing changed: odin next still says \/odin:implement .*; the session ended with "Shall I use the old parser\?"\. To answer it: odin run --answer/,
+				/^STOP: nothing changed: odin next still says \/odin:implement .*; the session ended with "Shall I use the old parser\?"\. To answer it: odin run --answer-to=\w{8}\.1 --answer/,
 			);
 			expect(w.claude.calls()).toHaveLength(1);
+			const [to] = /--answer-to=\S+/.exec(text);
 			run(w, {
-				args: ["--answer", "yes"],
+				args: [to, "--answer", "yes"],
 				during: [() => w.claude.called(2), () => w.claude.end()],
 			});
 			const [one, two] = w.claude.calls();
@@ -690,9 +708,9 @@ describe("R5 the same answer of odin next twice", () => {
 describe("R6 a session that did not end well is never finished", () => {
 	it.each([
 		[
-			"a usage limit",
-			{ lines: [result("You've hit your limit", { is_error: true })] },
-			/You've hit your limit/,
+			"an error of the API",
+			{ lines: [result("API Error: 500", { is_error: true })] },
+			/API Error: 500/,
 		],
 		["no result", { lines: [], status: 0 }, /it was cut off, exit 0/],
 		[
@@ -1112,9 +1130,9 @@ describe("R8 after the run was killed during a step", () => {
 			expect(new Set(times).size).toBe(times.length);
 			expect(logOf(w).map((l) => [l.event, l.turn, l.outcome])).toEqual([
 				["starting", 1, undefined],
-				["asked", undefined, undefined],
+				["asked", 1, undefined],
 				["starting", 2, undefined],
-				["ended", undefined, "finished"],
+				["ended", 2, "finished"],
 			]);
 		},
 		TIMEOUT,

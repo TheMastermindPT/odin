@@ -53,11 +53,18 @@
 // out. `python` is the interpreter the adapter runs (a path from the repository root),
 // before any it would look for (facts/python-find.mjs); looked up when left out.
 //
+// `run` holds `{ max_features? }`: how many features `odin run` moves at once in this
+// repository, 1 to 4 (src/run-limit.ts); 2 when left out. `odin map plan` reads it too.
+//
 // `ratchets` lists the counts `odin ratchet` keeps from rising, each `{ id, pattern,
 // paths, direction? }` or `{ id, rule, paths?, direction? }` (see ratchetOf below);
 // empty when left out. At most 15 entries name a rule.
 //
 // `maturity` is prototype, standard (the default) or production (see maturityOf below).
+//
+// `suite` holds `{ command? }`: the project's full test suite as a list of words, like
+// `["pnpm", "test"]`. Only an `odin queue` run of exactly these words, from the
+// repository root, is a full-suite run (suite-runs.mjs). Null when left out: no run is.
 //
 // Importable: CONFIG_PATH, CROSS_DRIVERS, CROSS_EFFORTS, OdinConfigError, parseOdinConfig,
 // loadOdinConfig, matchesGlob, isGlob, isRootRelative, isFolder, isRatchetId,
@@ -87,8 +94,10 @@ export const TOP_KEYS = [
 	"guidance",
 	"architecture",
 	"facts",
+	"run",
 	"ratchets",
 	"maturity",
+	"suite",
 ];
 export const ENTRY_KEYS = ["match", "runner", "root"];
 
@@ -492,6 +501,29 @@ const factsOf = (section) => {
 	return { ...FACTS_DEFAULTS, ...section };
 };
 
+// `run.max_features`: how many features `odin run` moves at once (src/run-limit.ts).
+const RUN_DEFAULTS = { max_features: 2 };
+export const RUN_KEYS = Object.keys(RUN_DEFAULTS);
+const RUN_EXAMPLE = ` — example: ${JSON.stringify(RUN_DEFAULTS)}`;
+const MOST_FEATURES = 4;
+
+const RUN_FIELDS = [
+	[
+		"max_features",
+		(value) => Number.isInteger(value) && value >= 1 && value <= MOST_FEATURES,
+		(value) =>
+			`must be a whole number from 1 to ${MOST_FEATURES}, got ${JSON.stringify(value)}`,
+	],
+];
+
+/** The checked `run` section, each key left out at its default. */
+const runOf = (section) => {
+	if (!isObject(section)) throw new OdinConfigError("run must be an object");
+	rejectUnknownKey("run", section, RUN_KEYS);
+	rejectBadField("run", section, RUN_FIELDS);
+	return { ...RUN_DEFAULTS, ...section };
+};
+
 // `ratchets`: numbers that may only get better (src/ratchet.ts). Each entry `{ id,
 // pattern, paths, direction? }`: `id` a short name, unique; `pattern` a literal text or
 // `re:<regex>`, counted with plain text search in the committed files `paths` (globs as
@@ -680,6 +712,27 @@ const maturityOf = (value) => {
 	);
 };
 
+// `suite`: the full test suite's words (see the header). No command when left out.
+export const SUITE_KEYS = ["command"];
+const SUITE_EXAMPLE = ` — example: ${JSON.stringify({ command: ["pnpm", "test"] })}`;
+const isWord = (word) => typeof word === "string" && word !== "";
+const isWordList = (value) =>
+	Array.isArray(value) && value.length > 0 && value.every(isWord);
+
+/** The checked `suite.command`: its words, or null when left out. */
+const suiteCommandOf = (command) => {
+	if ((command ?? null) === null) return null;
+	if (isWordList(command)) return [...command];
+	throw new OdinConfigError("suite.command must be a list of words");
+};
+
+/** The checked `suite` section: `{ command }`, null when left out. */
+const suiteOf = (section) => {
+	if (!isObject(section)) throw new OdinConfigError("suite must be an object");
+	rejectUnknownKey("suite", section, SUITE_KEYS);
+	return { command: suiteCommandOf(section.command) };
+};
+
 /** `text` parsed as JSON; throws an OdinConfigError when it is not JSON. The parser's
     message keeps its first line up to any quoted excerpt of the text, which could
     hold a secret. */
@@ -737,8 +790,10 @@ export const parseOdinConfig = (text) => {
 			ARCHITECTURE_EXAMPLE,
 		)(config.architecture ?? {}),
 		facts: withExample(factsOf, FACTS_EXAMPLE)(config.facts ?? {}),
+		run: withExample(runOf, RUN_EXAMPLE)(config.run ?? {}),
 		ratchets: ratchetsOf(config.ratchets ?? []),
 		maturity: maturityOf(config.maturity),
+		suite: withExample(suiteOf, SUITE_EXAMPLE)(config.suite ?? {}),
 	};
 };
 
@@ -790,8 +845,10 @@ export const loadOdinConfig = (root) => {
 			guidance: { ...GUIDANCE_DEFAULTS },
 			architecture: { ...ARCHITECTURE_DEFAULTS },
 			facts: { ...FACTS_DEFAULTS },
+			run: { ...RUN_DEFAULTS },
 			ratchets: [],
 			maturity: DEFAULT_MATURITY,
+			suite: { command: null },
 		};
 	const config = parseOdinConfig(text);
 	config.runners.forEach((entry, i) => {

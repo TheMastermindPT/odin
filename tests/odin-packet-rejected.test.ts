@@ -18,6 +18,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import { validate } from "./helpers/json-schema.ts";
 import { runOdin } from "./helpers/odin.ts";
+import { odinHere } from "./helpers/printed.ts";
+import { repoCopy } from "./helpers/repo-copy.ts";
 import { scaled } from "./helpers/timeout.mjs";
 
 const TEST_TIMEOUT = scaled(120_000);
@@ -70,9 +72,8 @@ type RepoOptions = {
 	readonly writeSet?: readonly string[];
 };
 
-const repo = (options: RepoOptions = {}) => {
-	const dir = realPosix(mkdtempSync(join(tmpdir(), "odin-rejected-")));
-	dirs.push(dir);
+/** git, file writing and commits in the repository at `dir`. */
+const toolsIn = (dir: string) => {
 	const git = (...args: string[]) =>
 		execFileSync("git", args, { cwd: dir, encoding: "utf-8" }).trim();
 	const put = (rel: string, text: string) => {
@@ -86,22 +87,33 @@ const repo = (options: RepoOptions = {}) => {
 		git("commit", "-q", "-m", message);
 		return git("rev-parse", "HEAD");
 	};
-	git("init", "-q", "-b", "main");
-	git("config", "user.email", "p@example.invalid");
-	git("config", "user.name", "p");
-	git("config", "core.autocrlf", "false");
-	put(options.first ?? "src/a.ts", SOURCE);
-	put(SLICE, sliceText(options.writeSet ?? ["src/a.ts"]));
-	const base = options.unborn ? null : commit("first");
+	return { git, put, commit };
+};
+
+const repo = (options: RepoOptions = {}) => {
+	const dir = realPosix(mkdtempSync(join(tmpdir(), "odin-rejected-")));
+	dirs.push(dir);
+	const base = repoCopy(`rejected ${JSON.stringify(options)}`, dir, (at) => {
+		const { git, put, commit } = toolsIn(at);
+		git("init", "-q", "-b", "main");
+		git("config", "user.email", "p@example.invalid");
+		git("config", "user.name", "p");
+		git("config", "core.autocrlf", "false");
+		put(options.first ?? "src/a.ts", SOURCE);
+		put(SLICE, sliceText(options.writeSet ?? ["src/a.ts"]));
+		return options.unborn ? null : commit("first");
+	});
+	const { git, put, commit } = toolsIn(dir);
+	// In this process: odin-packet.test.ts runs the real `odin packet`.
 	const packet = (cwd = dir, ...args: string[]) => {
-		const res = runOdin(
+		const { text, exitCode } = odinHere(
 			args.length
 				? ["packet", ...args]
 				: ["packet", "--mode", "build", "--slice-file", SLICE],
-			cwd,
+			realPosix(cwd),
 		);
-		expect(res.status, res.stdout + res.stderr).toBe(0);
-		return res.json() as unknown as Env;
+		expect(exitCode, text).toBe(0);
+		return JSON.parse(text) as Env;
 	};
 	return { dir, git, put, commit, base, packet };
 };

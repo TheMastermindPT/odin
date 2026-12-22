@@ -17,6 +17,11 @@
 // of the full packet: a fix packet that large saves too little to give up a blind read
 // (the same 60% at which the option is reverted). `full_bytes`, `fix_bytes` and `ratio`
 // record the sizes either way, `fix_bytes` and `ratio` null when no fix packet was built.
+// An intent fix touches every backticked path that could name a repository file, a new
+// one included; a decimal, a module or behavior id, a path through `..`, outside the
+// repository or under `.odin/` is none. A
+// findings table with no resolution or triage column, or one marking no row fixed, adds a
+// `warning:` diagnostic, so a fallback to the full packet is never silent.
 // An input that cannot be read is broken (exit 2), its summary `fix-packet: cannot
 // build, send the full packet: <why>`, never a fix packet (degrade-distinguishes-broken).
 
@@ -39,7 +44,9 @@ import {
 	type Fixed,
 	fileDiff,
 	fixedFindings,
+	fixedWarnings,
 	isCited,
+	repoAt,
 	touchedInText,
 } from "./fix-packet-parts.ts";
 import { gitTop } from "./git.ts";
@@ -155,7 +162,8 @@ const candidateFix = (options: Options, cwd: AbsPath): Fix => {
 
 const intentFix = (options: Options, cwd: AbsPath): Fix => {
 	const patch = fileDiff(cwd, options.priorPacket ?? "", options.full);
-	return { patch, changed: touchedInText(patch), callers: null };
+	const repo = repoAt(gitTop(cwd));
+	return { patch, changed: touchedInText(patch, repo), callers: null };
 };
 
 /** A code fence longer than any run of backticks in `text`. */
@@ -281,6 +289,7 @@ const build = (options: Options, cwd: AbsPath) => {
 		decision.rendered === null ? null : Buffer.byteLength(decision.rendered);
 	return {
 		decision,
+		warnings: fixedWarnings(fixed),
 		data: {
 			packet: decision.packet,
 			why: decision.why,
@@ -321,7 +330,7 @@ const run = (args: readonly string[], cwd: AbsPath): CommandResult => {
 			summary: `fix-packet: cannot build, send the full packet: ${why}`,
 		};
 	}
-	const { decision, data } = built;
+	const { decision, data, warnings } = built;
 	const out =
 		decision.packet === "fix" && decision.rendered !== null
 			? written(options, cwd, decision.rendered)
@@ -331,6 +340,7 @@ const run = (args: readonly string[], cwd: AbsPath): CommandResult => {
 		exitCode: 0,
 		summary: `fix-packet ${options.mode}: ${decision.packet} (${decision.why})`,
 		data: { ...data, ...out },
+		diagnostics: warnings,
 	};
 };
 

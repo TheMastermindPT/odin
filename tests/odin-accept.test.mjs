@@ -26,6 +26,7 @@ import { acceptCommand } from "../src/accept.ts";
 import { runCli } from "../src/cli.ts";
 import { envelopeSchema } from "../src/contract.ts";
 import { validate } from "./helpers/json-schema.ts";
+import { preflightAt, redAt } from "./helpers/next-fixtures.mjs";
 import {
 	featureFile,
 	git,
@@ -51,7 +52,17 @@ const built = ({ approve = true } = {}) => {
 	put(dir, "src/a.ts", "export const a = 1;\n");
 	git(dir, "add", "-A");
 	git(dir, "commit", "-q", "-m", "s1");
-	return { root, dir, slice, commit: git(dir, "rev-parse", "HEAD") };
+	const commit = git(dir, "rev-parse", "HEAD");
+	prove(dir, commit);
+	return { root, dir, slice, commit };
+};
+
+/** Puts s1's proofs at `commit` on record: `odin accept` asks for them
+    (odin-accept-gate.test.mjs). */
+const prove = (dir, commit) => {
+	const fields = { base: git(dir, "rev-parse", `${commit}^`), slice: "s1" };
+	preflightAt(dir, commit, "acceptable", fields);
+	redAt(dir, commit, "B1", fields);
 };
 
 const accept = (cwd, ...args) => {
@@ -86,6 +97,52 @@ const answer = (dir, at = new Date().toISOString()) =>
 			],
 		}),
 	);
+
+describe("odin accept: the last answer beside the approval of the contract", () => {
+	const ago = (seconds) => new Date(Date.now() - seconds * 1000).toISOString();
+	/** The last answer: when its question was asked, and when it was given. */
+	const answered = (dir, question_at, at) => {
+		const file = answer(dir, at);
+		const last = JSON.parse(readFileSync(file, "utf-8"));
+		writeFileSync(file, JSON.stringify({ ...last, question_at }));
+	};
+
+	it(
+		"the approval's own answer, given through odin run, does not refuse a later acceptance",
+		() => {
+			const { dir, slice, commit } = built({ approve: false });
+			answered(dir, ago(60), ago(30));
+			recordApproval(slice, ["s1"], dir);
+			expect(recordAcceptance(slice, commit, dir).decision).toBe("recorded");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"asked before the approval and answered after it is refused, also when the contract is the same",
+		() => {
+			const { dir, slice, commit } = built();
+			answered(dir, ago(60), new Date(Date.now() + 1000).toISOString());
+			const { exitCode, envelope } = accept(dir, slice, "--commit", commit);
+			expect(exitCode).toBe(1);
+			expect(envelope.data.reason).toBe(
+				"its contract was approved after the question of the last answer was asked; ask for the acceptance again",
+			);
+			expect(recordsIn(dir)).toEqual([]);
+		},
+		TIMEOUT,
+	);
+
+	it.each([[undefined], [null]])(
+		"an answer whose question has no time (%s) refuses nothing",
+		(question_at) => {
+			const { dir, slice, commit } = built();
+			answered(dir, question_at, new Date(Date.now() + 1000).toISOString());
+			expect(recordAcceptance(slice, commit, dir).decision).toBe("recorded");
+		},
+		TIMEOUT,
+	);
+});
 
 describe("odin accept: recording", () => {
 	it(
@@ -174,6 +231,7 @@ describe("odin accept: recording", () => {
 			put(worktree, "src/b.ts", "export const b = 1;\n");
 			git(worktree, "add", "-A");
 			git(worktree, "commit", "-q", "-m", "s1 b");
+			prove(worktree, git(worktree, "rev-parse", "HEAD"));
 			answer(worktree);
 			const { envelope } = accept(worktree, slice, "--commit", "HEAD");
 			expect(envelope.data).toMatchObject({

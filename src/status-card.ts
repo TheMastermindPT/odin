@@ -5,8 +5,8 @@
 //   worktree: clean | <n> changed, <m> untracked
 //   feature: <slug> (<why it is current>[; <n> features name it]) | none | unavailable: <reason>
 //   [intent: <approval> (<status>)]
-//   [slices: <NN-id> <approval> (<status>)[, accepted @ <sha> | awaiting acceptance |
-//     acceptance void: <why> | acceptance broken] · ...]
+//   [slices: <NN-id> <approval> (<status>)[, accepted @ <sha>
+//     [ without proof of <what>: <why>] | awaiting acceptance | acceptance void: <why> | acceptance broken] · ...]
 //   [other features: <slug>, ...]
 //   briefs: <kind/name> <state> · ...; <n> settled | none
 //   last activity: <stage> at <time> on <branch> | none (<why>) | unavailable: <reason>
@@ -17,6 +17,7 @@
 //   next: <action>
 // Missing data reads `unavailable: <reason>`, an empty answer `none`: never a bare 0.
 
+import type { Unproven } from "../skills/_shared/acceptance.mjs";
 import { countStates, type GuidanceReport } from "./guidance-staleness.ts";
 import type { Unavailable } from "./stats-log.ts";
 import type {
@@ -90,12 +91,17 @@ const approvalLabel = (approval: Approval): string =>
 const fileLabel = (view: FileView): string =>
 	`${approvalLabel(view.approval)} (${statusLabel(view.status)})`;
 
+const unprovenLabel = (unproven: Unproven | undefined): string =>
+	unproven === undefined
+		? ""
+		: ` without proof of ${unproven.proofs.join(", ")}: ${unproven.reason}`;
+
 const acceptanceLabel = ({ acceptance }: SliceView): string => {
 	switch (acceptance?.state) {
 		case undefined:
 			return "";
 		case "accepted":
-			return `, accepted @ ${acceptance.commit.slice(0, 7)}`;
+			return `, accepted @ ${acceptance.commit.slice(0, 7)}${unprovenLabel(acceptance.unproven)}`;
 		case "awaiting":
 			return ", awaiting acceptance";
 		case "void":

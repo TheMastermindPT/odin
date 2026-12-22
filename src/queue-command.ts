@@ -1,0 +1,329 @@
+// queue-command.ts: `odin queue [--slots <n>] [--max-wait <minutes>] [--label <text>] --
+// <command> [args...]`, which runs a heavy command when its turn comes, so that the agents on one
+// computer do not all run a full test suite at once. Every `odin queue` of this user on
+// this machine shares one line, whatever the repository (queue-slots.ts). The command gets
+// this call's own stdin, stdout and stderr (queue-run.ts).
+//
+// The number of slots is `--slots`, else ODIN_QUEUE_SLOTS, else 1. It is no key of
+// `.odin/config.json`: that file belongs to one repository, the slots to the computer.
+// ODIN_QUEUE_DIR names another folder than `~/.odin-queue/<host>`.
+//
+// Inside a run of odin, Stryker and mutmut get an option for how many workers they use
+// (run-load.ts heavyCommand).
+//
+// A command that runs inside a slot and calls `odin queue` again runs at once, in the slot
+// its caller has (HELD_VARIABLE): waiting for that slot would never end.
+//
+// Every run that ends with an exit code is recorded in the repository's full-suite run
+// record (suite-log.ts), which `odin suite-proof` reads; a run outside git is not.
+//
+// The exit code is the command's own (128 + the signal when one ended it). The queue's own
+// failures have codes that test runners do not use, an `odin queue: broken: ` line on
+// stderr and the broken envelope on stdout:
+//   124  it gave up after --max-wait; the command did not run
+//   125  a wrong call, a queue folder that cannot be used, or a command that was stopped
+//        before it could end
+//   126  the command is there but cannot start
+//   127  there is no such command
+//
+// Importable: queueCommand, defaultLabel.
+
+import { writeSync } from "node:fs";
+import { homedir, hostname, constants as osConstants } from "node:os";
+import { basename, join, resolve } from "node:path";
+import { findCommand } from "../skills/_shared/spawn-tool.mjs";
+import { parseCall, requirePositionals } from "./args.ts";
+import {
+	brokenResult,
+	type Command,
+	type LiveResult,
+	schema,
+	UsageError,
+} from "./contract.ts";
+import { type Call, type Ended, HELD_VARIABLE, runThere } from "./queue-run.ts";
+import {
+	attempt,
+	drop,
+	type Holder,
+	isHolding,
+	Queue,
+	releaseSlot,
+	type Turn,
+} from "./queue-slots.ts";
+import { heavyCommand } from "./run-load.ts";
+import { plain } from "./run-show.ts";
+import { sleep } from "./sleep.ts";
+import { recordRun, startRun } from "./suite-log.ts";
+
+const USAGE =
+	"odin queue [--slots <n>] [--max-wait <minutes>] [--label <text>] -- <command> [args...]";
+
+const GAVE_UP = 124;
+const BROKEN = 125;
+const CANNOT_START = 126;
+const NOT_FOUND = 127;
+
+const LOOK_MS = 500;
+const SAY_MS = 60_000;
+
+/** A failure of the queue, not of the command. */
+class QueueFailure extends Error {
+	readonly exitCode: number;
+	constructor(exitCode: number, message: string) {
+		super(message);
+		this.exitCode = exitCode;
+	}
+}
+
+type Wanted = {
+	readonly command: Call["command"];
+	readonly slots: number;
+	/** In milliseconds; Infinity without --max-wait. */
+	readonly maxWait: number;
+	readonly label: string;
+};
+
+type At = {
+	readonly cwd: string;
+	readonly root: string;
+	readonly env: NodeJS.ProcessEnv;
+	/** A clock in milliseconds that never goes back. */
+	readonly now: () => number;
+};
+
+/** Not process.stderr: an error there, when the reader is gone, would change the exit code
+    of the command. */
+const say = (line: string): void =>
+	attempt(() => writeSync(2, `odin queue: ${line}\n`));
+
+const messageOf = (error: unknown): string =>
+	error instanceof Error ? error.message : String(error);
+
+/** The first words of `command`, up to its first option: what follows may be a secret. */
+export const defaultLabel = ([
+	bin = "",
+	...args
+]: readonly string[]): string => {
+	const option = args.findIndex((arg) => arg.startsWith("-"));
+	const words = option === -1 ? args : args.slice(0, option);
+	return [basename(bin), ...words.slice(0, 2)].join(" ");
+};
+
+const slotsOf = (flag: string | undefined, env: NodeJS.ProcessEnv): number => {
+	const [name, text] =
+		flag === undefined
+			? ["ODIN_QUEUE_SLOTS", env.ODIN_QUEUE_SLOTS || "1"]
+			: ["--slots", flag];
+	if (!/^[1-9]\d?$/.test(text))
+		throw new UsageError(`${name} takes a whole number from 1 to 99: ${text}`);
+	return Number(text);
+};
+
+const waitOf = (text: string | undefined): number => {
+	if (text === undefined) return Number.POSITIVE_INFINITY;
+	if (!/^\d+(\.\d+)?$/.test(text))
+		throw new UsageError(`--max-wait takes a number of minutes: ${text}`);
+	return Number(text) * 60_000;
+};
+
+const parse = (args: readonly string[], env: NodeJS.ProcessEnv): Wanted => {
+	const split = args.indexOf("--");
+	const { values, positionals } = parseCall(
+		split === -1 ? args : args.slice(0, split),
+		{
+			slots: { type: "string" },
+			"max-wait": { type: "string" },
+			label: { type: "string" },
+		},
+	);
+	if (split === -1) throw new UsageError("missing -- before the command");
+	requirePositionals(positionals, 0, "nothing");
+	const [bin, ...rest] = args.slice(split + 1);
+	if (!bin) throw new UsageError("missing the command after --");
+	const label =
+		plain(values.label ?? "") || plain(defaultLabel([bin, ...rest]));
+	return {
+		command: [bin, ...rest],
+		slots: slotsOf(values.slots, env),
+		maxWait: waitOf(values["max-wait"]),
+		label,
+	};
+};
+
+const minutes = (ms: number): string =>
+	ms < 60_000 ? "less than a minute" : `${Math.floor(ms / 60_000)} min`;
+
+/** `"label" in folder since 14:02 (12 min)`. */
+const holderText = ({ label, folder, since }: Holder): string => {
+	const at = new Date(since);
+	const time = Number.isNaN(at.getTime())
+		? ""
+		: ` since ${at.toTimeString().slice(0, 5)} (${minutes(Date.now() - at.getTime())})`;
+	return `"${plain(label)}" in ${plain(folder)}${time}`;
+};
+
+type Waiting = Extract<Turn, { held: null }>;
+
+/** Who runs, and how many come first. */
+const waitText = ({ holders, ahead }: Waiting): string => {
+	const running = holders.map(holderText);
+	const before = ahead > 0 ? [`${ahead} more in the line before this one`] : [];
+	const parts = [...running, ...before];
+	return parts.length === 0 ? "another call took the slot" : parts.join("; ");
+};
+
+/** The turn this call is part of already, when a command in the queue calls again. */
+const outerTurn = ({ root, env }: At): string | null => {
+	const held = env[HELD_VARIABLE];
+	return held && isHolding(root, held) ? held : null;
+};
+
+/** Looks again and again until the slot is free; says who has it, once a minute. */
+const waitForTurn = (
+	at: At,
+	{ maxWait }: Wanted,
+	look: () => Turn,
+): Extract<Turn, { held: string }> => {
+	const start = at.now();
+	let saidAt: number | null = null;
+	for (;;) {
+		const turn = look();
+		const now = at.now();
+		const waited = now - start;
+		if (turn.held !== null) {
+			if (saidAt !== null) say(`started after ${minutes(waited)}`);
+			return turn;
+		}
+		if (saidAt === null || now - saidAt >= SAY_MS) {
+			say(`waiting: ${waitText(turn)}`);
+			saidAt = now;
+		}
+		if (waited >= maxWait)
+			throw new QueueFailure(
+				GAVE_UP,
+				`gave up after --max-wait; the command did not run. Before it: ${waitText(turn)}`,
+			);
+		sleep(Math.min(LOOK_MS, maxWait - waited));
+	}
+};
+
+const takeTurn = (at: At, wanted: Wanted): string => {
+	const { root, cwd } = at;
+	try {
+		const queue = new Queue({ root, slots: wanted.slots });
+		const ticket = queue.join({ label: wanted.label, folder: cwd });
+		try {
+			const { held, tookOver } = waitForTurn(at, wanted, () =>
+				queue.tryTake(ticket),
+			);
+			if (tookOver !== null) say(`took over the slot: ${plain(tookOver)}`);
+			return held;
+		} finally {
+			drop(ticket);
+		}
+	} catch (error) {
+		if (error instanceof QueueFailure) throw error;
+		throw new QueueFailure(
+			BROKEN,
+			`cannot use the queue folder ${root}: ${messageOf(error)}; the command did not run. ODIN_QUEUE_DIR names another folder`,
+		);
+	}
+};
+
+/** The exit code for how the command ended; its own failure is said to be its own. */
+const codeOf = (ended: Ended, [bin]: Call["command"]): number => {
+	if (ended.kind === "stopped")
+		throw new QueueFailure(
+			BROKEN,
+			`${ended.message}; the command did not come to its end`,
+		);
+	if (ended.kind === "not-started")
+		throw new QueueFailure(
+			CANNOT_START,
+			`cannot start ${plain(bin)}: ${ended.message}`,
+		);
+	const { code, signal } = ended;
+	if (signal !== null) {
+		const exit = 128 + osConstants.signals[signal];
+		say(`the command itself was ended by ${signal} (exit ${exit})`);
+		return exit;
+	}
+	if (code === null)
+		throw new QueueFailure(BROKEN, "the command ended without an exit code");
+	if (code !== 0) say(`the command itself ended with exit ${code}`);
+	return code;
+};
+
+const runCommand = (at: At, held: string | null, command: Call["command"]) => {
+	try {
+		return runThere({ ...at, held, command });
+	} catch (error) {
+		throw new QueueFailure(
+			BROKEN,
+			`cannot run a command from ${at.root}: ${messageOf(error)}`,
+		);
+	}
+};
+
+/** Runs the command and records how it ended (suite-log.ts): its exit code. */
+const runRecorded = (
+	at: At,
+	held: string | null,
+	command: Call["command"],
+): number => {
+	const start = startRun(at.cwd);
+	const exit = codeOf(runCommand(at, held, command), command);
+	const problem = recordRun(start, { cwd: at.cwd, command, exit });
+	if (problem !== null) say(problem);
+	return exit;
+};
+
+const runInTurn = (at: At, wanted: Wanted): number => {
+	const command = heavyCommand(wanted.command, at);
+	if (findCommand(command[0], at) === "")
+		throw new QueueFailure(
+			NOT_FOUND,
+			`no such command: ${plain(command[0])} (only a program is started, no shell word)`,
+		);
+	if (outerTurn(at) !== null) return runRecorded(at, null, command);
+	const held = takeTurn(at, wanted);
+	try {
+		return runRecorded(at, held, command);
+	} finally {
+		// The slot is free without this too, once this process ended.
+		attempt(() => releaseSlot(held));
+	}
+};
+
+const rootOf = ({ ODIN_QUEUE_DIR: dir }: NodeJS.ProcessEnv, cwd: string) =>
+	dir ? resolve(cwd, dir) : join(homedir(), ".odin-queue", hostname());
+
+const runQueue = (
+	args: readonly string[],
+	cwd: string,
+	now: () => number,
+): LiveResult => {
+	const { env } = process;
+	try {
+		const at = { cwd, env, now, root: rootOf(env, cwd) };
+		return { exitCode: runInTurn(at, parse(args, env)), broken: null };
+	} catch (error) {
+		const exitCode = error instanceof QueueFailure ? error.exitCode : BROKEN;
+		say(`broken: ${messageOf(error)}`);
+		return { exitCode, broken: brokenResult(error, USAGE) };
+	}
+};
+
+export const queueCommand: Command = {
+	name: "queue",
+	summary:
+		"Run a heavy command (a full test suite, a mutation run, a build) when no other odin queue on this machine runs one; exits with the command's own code, or 124 to 127 when the queue failed.",
+	usage: USAGE,
+	judges: false,
+	dataSchema: schema.null(),
+	run: () => {
+		throw new Error("odin queue runs only from the command line");
+	},
+	live: (args, { cwd, now = () => performance.now() }) =>
+		runQueue(args, cwd, now),
+};

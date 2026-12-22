@@ -5,15 +5,18 @@
 //
 //   { schema_version: 1, effort, title, updated (ISO), items: [{ id, title,
 //     kind: epic|slice|task, status: todo|doing|review|blocked|done, depends_on: [ids],
-//     ref?: repo path, issue?: positive integer, owner?: human|lead|worker|null }] }
+//     ref?: repo path, issue?: positive integer, owner?: human|lead|worker|null,
+//     needs?: { <dep id>: what the item needs from it } }] }
 //
 // then as a graph: duplicate ids, unknown dependencies, dependency cycles (named, like
 // `a -> b -> a`) and duplicate issue numbers are problems. A `done` item that depends on
-// one not done is not a problem but a note (the check's `uncertain`). Whether each `ref`
+// one not done is not a problem but a note (the check's `uncertain`), and so is a
+// dependency with no reason in `needs` (map-needs.ts). Whether each `ref`
 // file is there and inside the repository is map-read.ts's (it needs the file system).
 // Pure: text in, the map or its problems out.
 
 import { parseFences } from "../skills/_shared/fences.mjs";
+import { needsNotes, needsProblems } from "./map-needs.ts";
 
 export const EFFORT_PATTERN = /^[a-z0-9][a-z0-9._-]*$/i;
 
@@ -30,6 +33,7 @@ export type MapItem = {
 	readonly ref?: string;
 	readonly issue?: number;
 	readonly owner?: (typeof OWNERS)[number] | null;
+	readonly needs?: { readonly [dep: string]: string };
 };
 
 export type EffortMap = {
@@ -117,6 +121,7 @@ const ITEM_KEYS = [
 	"ref",
 	"issue",
 	"owner",
+	"needs",
 ];
 
 const topProblems = (value: Json, fileEffort: string): string[] => [
@@ -146,6 +151,7 @@ const optionalProblems = (value: Json): string[] => [
 	...(value.owner === undefined || value.owner === null
 		? []
 		: oneOf(value.owner, OWNERS, "owner").map((p) => `${p} or null`)),
+	...needsProblems(value.needs, value.depends_on),
 ];
 
 const fieldProblems = (value: Json): string[] => [
@@ -290,5 +296,10 @@ export const parseMap = (text: string, fileEffort: string): MapParse => {
 		isText(ref) ? [{ id, ref }] : [],
 	);
 	if (problems.length > 0) return { ...broken(problems), refs };
-	return { map: value as EffortMap, problems, notes: notesOf(good), refs };
+	return {
+		map: value as EffortMap,
+		problems,
+		notes: [...notesOf(good), ...needsNotes(good)],
+		refs,
+	};
 };

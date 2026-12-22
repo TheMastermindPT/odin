@@ -221,8 +221,8 @@ function odinCall(plugin, args, opts) {
     orphaned Odin clutter, `odin surface` the Evidence Card's public surface comes
     from, `odin ratchet` that keeps configured counts from rising, and `odin
     migrations` that checks added migrations for destructive DDL and a rollback, and
-    `odin lessons` that checks the Defect Memory lessons and their guidance notes:
-    `odin --help` must list each, so its `--schema` is run from the copy. */
+    `odin lessons` that checks the Defect Memory lessons and their guidance notes, and
+    `odin queue` that makes heavy commands take turns: `odin --help` must list each, so its `--schema` is run from the copy. */
 export const REQUIRED_COMMANDS = [
 	"preflight",
 	"reprove-red",
@@ -246,6 +246,7 @@ export const REQUIRED_COMMANDS = [
 	"migrations",
 	"lessons",
 	"proof",
+	"queue",
 ];
 
 /** The REQUIRED_COMMANDS that `names` (the commands `odin --help` lists) lacks. */

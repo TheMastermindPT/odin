@@ -6,19 +6,22 @@
 // Each record is `accepted-<commit, 12 digits>-<time>.json` in the slice's evidence
 // folder (validate-artifact.mjs approvedCopyDir, where its approved copies are), never
 // overwritten:
-//   { commit, contract_hash, build_branch, recorded_at, provenance[, provenance_note] }
+//   { commit, contract_hash, build_branch, recorded_at, provenance[, provenance_note]
+//     [, unproven] }
 // `commit` is the full id accepted, `contract_hash` the content_hash of the approved copy
 // that governed then, `build_branch` the local branch that held the commit then (the
 // slice's `build_branch:`, which must be one, else the checked-out branch, else the only one that has it;
 // null when none can be told). `recorded_at` and `provenance` follow approval.mjs's rules:
 // the latest record governs, two different ones equally late are a tie. A record made
 // later from written evidence (`--evidence <path:line>`) has no provenance and says where
-// the developer's acceptance is written.
+// the developer's acceptance is written. `unproven` is `{ proofs, reason }`, the proofs the
+// developer knowingly accepted without and why they could not be made; a record without it
+// says nothing about proofs (those before `odin accept` asked for them have none).
 //
 // A record that cannot be read, has another shape, or ties with another throws: it is
 // broken, never read as no record (degrade-distinguishes-broken).
 //
-// Importable: recordAcceptance, acceptancesOf, governingContract, hasPreflightLog,
+// Importable: planAcceptance, recordAcceptance, acceptancesOf, governingContract, hasPreflightLog,
 // preflightLogs, isAncestor (git answers through commit-marks.mjs's git).
 
 import {
@@ -65,11 +68,25 @@ const shapeProblem = (record) => {
 	const branch = record.build_branch ?? null;
 	if (branch !== null && typeof branch !== "string")
 		return "a build_branch that is no text";
-	const { provenance } = record;
-	return provenance === null || isProvenance(provenance)
-		? null
-		: "no valid provenance";
+	return originProblem(record);
 };
+
+/** What is wrong with what a record says of the developer's answer, or null. */
+const originProblem = ({ provenance, unproven }) => {
+	if (provenance !== null && !isProvenance(provenance))
+		return "no valid provenance";
+	return isUnproven(unproven)
+		? null
+		: "an unproven that is no reason with its proofs";
+};
+
+/** True when `value` is what a developer accepted without, or absent. */
+const isUnproven = (value) =>
+	value === undefined ||
+	(isPlainObject(value) &&
+		typeof value.reason === "string" &&
+		Array.isArray(value.proofs) &&
+		value.proofs.every((proof) => typeof proof === "string"));
 
 /** The record at `path` as `{ path, at, name, record }` (latestOf's shape, `name` its
     content); throws when it cannot be read or is malformed. */
@@ -278,7 +295,7 @@ const candidateOf = (artifact, rev, root) => {
 	const commit = commitAt(place.worktree, rev);
 	if (commit === null)
 		throw new Error(`--commit ${rev} does not name a commit`);
-	return { worktree: place.worktree, commit };
+	return { worktree: place.worktree, gitDir: place.gitDir, commit };
 };
 
 const WRITTEN_LINE = /^(.+):([1-9]\d*)$/;
@@ -298,7 +315,8 @@ const isWrittenLine = (place, root) => {
     That one never claims a human answer, however fresh the last one is: it was to another
     question. */
 const originOf = (artifact, root, { evidence, ...clock }) => {
-	if (evidence === undefined) return provenanceFor(artifact, root, clock);
+	if (evidence === undefined)
+		return provenanceFor(artifact, root, { ...clock, kind: "accept" });
 	if (!isWrittenLine(evidence, root))
 		throw new Error(
 			`--evidence ${evidence} is not <path:line> of a written line`,
@@ -309,47 +327,74 @@ const originOf = (artifact, root, { evidence, ...clock }) => {
 	};
 };
 
+/** Whether the contract was approved at `approvedAt` (ms) between the question and the
+    answer that an acceptance came from (provenanceFor). Only an answer given through `odin run`
+    says when its question was asked (src/run-answer.ts). One given before the approval,
+    such as the answer that approved it, is not about what was built since. */
+const isApprovedBetween = ({ provenance, question_at }, approvedAt) =>
+	Date.parse(question_at) < approvedAt &&
+	Date.parse(provenance?.asked_at) > approvedAt;
+
 const refused = (reason, changes = []) => ({
 	decision: "refused",
 	reason,
 	changes,
 });
 
-/** Record that the developer accepted the slice file `artifact` (absolute) as built at
-    `rev`: `{ decision: "recorded", path, record }`, or `{ decision: "refused", reason,
-    changes }` when no approval of its contract holds, or the `build_branch` it names is no
-    local branch that holds the commit. Throws on a broken call: no feature slice file, no
-    repository, a `rev` git cannot resolve, an earlier record that cannot be read.
-    `root` is the caller's folder; `options` holds `evidence` (originOf) and, for tests,
-    provenanceFor's clock. */
-export const recordAcceptance = (
-	artifact,
-	rev,
-	root = process.cwd(),
-	options = {},
-) => {
+/** What recordAcceptance would record for the slice file `artifact` (absolute) at `rev`,
+    writing nothing: `{ decision: "plain", commit, worktree, gitDir, contract, branch,
+    at }`, or
+    `{ decision: "refused", reason, changes }` when no approval of its contract holds, or
+    the `build_branch` it names is no local branch that holds the commit. Throws on a
+    broken call: no feature slice file, no repository, a `rev` git cannot resolve, an
+    earlier record that cannot be read. It does not read the proof record: `odin accept`
+    does (src/accept-gate.ts). */
+export const planAcceptance = (artifact, rev, root = process.cwd()) => {
 	if (!SLICE_FILE.test(artifact.replaceAll("\\", "/")))
 		throw new Error(
 			`not a feature's slice file (.odin/artifacts/features/<slug>/slices/<NN>-<id>.md): ${artifact}`,
 		);
 	const contract = governingContract(artifact);
 	if (contract.problem) return refused(contract.problem, contract.changes);
-	const { worktree, commit } = candidateOf(artifact, rev, root);
-	const built = buildBranchOf(artifact, worktree, commit);
-	if (built.problem) return refused(built.problem);
+	const { worktree, gitDir, commit } = candidateOf(artifact, rev, root);
+	const { problem, branch } = buildBranchOf(artifact, worktree, commit);
+	if (problem) return refused(problem);
 	// Later than the approval too, so a clock step back never voids it at once.
-	const recordedAt = nextRecordedAt([
-		...recordsOf(artifact),
-		contract,
-	]).toISOString();
-	const { provenance, note } = originOf(artifact, root, options);
+	const at = nextRecordedAt([...recordsOf(artifact), contract]);
+	return { decision: "plain", commit, worktree, gitDir, contract, branch, at };
+};
+
+/** Record that the developer accepted the slice file `artifact` as built at `rev`:
+    `{ decision: "recorded", path, record }`, planAcceptance's refusal, or a refusal when
+    the contract was approved between the developer's last question and its answer
+    (isApprovedBetween); it throws as planAcceptance does. `root` is the caller's folder; `options` holds `evidence` (originOf),
+    `unproven` (what the developer accepted without, `{ proofs, reason }`) and, for tests,
+    provenanceFor's clock. */
+export const recordAcceptance = (
+	artifact,
+	rev,
+	root = process.cwd(),
+	{ unproven, ...options } = {},
+) => {
+	const plan = planAcceptance(artifact, rev, root);
+	if (plan.decision === "refused") return plan;
+	const { commit, contract, branch } = plan;
+	const recordedAt = plan.at.toISOString();
+	const origin = originOf(artifact, root, options);
+	const { provenance, note } = origin;
+	// The question may have been about the contract before this one.
+	if (isApprovedBetween(origin, contract.at))
+		return refused(
+			"its contract was approved after the question of the last answer was asked; ask for the acceptance again",
+		);
 	const record = {
 		commit,
 		contract_hash: contract.hash,
-		build_branch: built.branch,
+		build_branch: branch,
 		recorded_at: recordedAt,
 		provenance,
 		...(provenance === null ? { provenance_note: note } : {}),
+		...(unproven === undefined ? {} : { unproven }),
 	};
 	const path = join(
 		approvedCopyDir(artifact),

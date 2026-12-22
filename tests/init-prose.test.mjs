@@ -35,7 +35,8 @@ const ASK_WRITE =
 	"4. Ask before writing. Only after the developer says yes, run `odin init --profile <profile> --write`.";
 const NEVER_WRITE =
 	"Never run `odin init --write` before the developer says yes.";
-const FINISH = "6. Show `data.next` and `data.note` as they are.";
+const FINISH =
+	"6. If the step 4 `--write` run did not report `data.first_time: true`, show `data.next` and `data.note` as they are and stop.";
 // PR24 CR9: the profile is asked even when the dry run shows no change.
 const NO_CHANGE =
 	"When every `action` is `none`, say so, and still ask the profile in step 3: the developer may be switching to team.";

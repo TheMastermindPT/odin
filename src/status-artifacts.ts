@@ -17,6 +17,7 @@ import {
 	statSync,
 } from "node:fs";
 import { join } from "node:path";
+import type { Unproven } from "../skills/_shared/acceptance.mjs";
 import {
 	inspectApproval,
 	type ProvenanceState,
@@ -90,6 +91,8 @@ export type Acceptance =
 			/** Null unless the slice is settled (its build branch is gone) or a fix commit
 			    came after it and its write-set names what could not be read as a file. */
 			readonly reason: string | null;
+			/** The proofs the developer knowingly accepted it without. */
+			readonly unproven?: Unproven;
 	  }
 	| {
 			readonly state: "awaiting";

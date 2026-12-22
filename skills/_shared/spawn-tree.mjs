@@ -91,8 +91,10 @@ const treeResult = (pid, status, error) => ({
 			: `${windows() ? "taskkill" : "stopping the process tree"} failed (${error ?? `exit ${String(status)}`})`,
 });
 
-/** Stops the tree of the tool at `pid` from the caller, once its launcher is gone. */
-const killTreeAt = (pid) => {
+/** Stops the process `pid` and everything under it, while `pid` still runs:
+    `{ pid, ok, detail }`. spawnTree uses it once its launcher is gone, and `odin queue`
+    (src/queue-launch.ts) for the command it runs. */
+export const killTreeAt = (pid) => {
 	if (!windows()) {
 		const { status, error } = stopTree(pid);
 		return treeResult(pid, status, error);

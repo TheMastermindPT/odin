@@ -31,6 +31,7 @@ import { uptime } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnToolSync } from "../skills/_shared/spawn-tool.mjs";
+import { isPidAlive } from "./process-alive.ts";
 import type { Lead } from "./run-lead.ts";
 import { QUESTION } from "./run-question.ts";
 import { plain } from "./run-show.ts";
@@ -92,29 +93,41 @@ type Start = {
 	readonly name: string;
 	readonly prompt: string;
 	readonly lead: Lead;
+	/** The language to speak to the developer in, or null when none was given. */
+	readonly language: string | null;
+	/** The variables that keep its load low (run-load.ts). */
+	readonly load: { readonly [name: string]: string };
 };
 
-const argsOf = (
-	{ id, turn }: Turn,
-	{ name, lead }: Start,
-): readonly string[] => [
+const speakIn = (language: string): string =>
+	`The developer's language is ${language}: write every question, with its header, labels and descriptions, and every message to the developer in it. Code, documents and commit messages stay as the project has them, and so does the word ${QUESTION}.`;
+
+/** What every turn of a session is told besides its prompt. */
+const tellAll = ({ lead, language }: Start): string =>
+	[
+		ASKING,
+		askLead(lead),
+		...(language === null ? [] : [speakIn(language)]),
+	].join(" ");
+
+const argsOf = ({ id, turn }: Turn, as: Start): readonly string[] => [
 	"-p",
-	...(turn === 1 ? ["--session-id", id, "--name", name] : ["--resume", id]),
+	...(turn === 1 ? ["--session-id", id, "--name", as.name] : ["--resume", id]),
 	"--output-format",
 	"stream-json",
 	"--verbose",
 	"--permission-prompts",
 	"none",
 	"--append-system-prompt",
-	`${ASKING} ${askLead(lead)}`,
+	tellAll(as),
 	"--disallowedTools",
 	...REFUSED_TOOLS,
 ];
 
 /** A session that goes on keeps the system prompt it started with, so what it must know
     now comes with the message too. */
-const promptOf = ({ turn }: Turn, { prompt, lead }: Start): string =>
-	turn === 1 ? prompt : `${prompt}\n\n${ASKING} ${askLead(lead)}`;
+const promptOf = ({ turn }: Turn, as: Start): string =>
+	turn === 1 ? as.prompt : `${as.prompt}\n\n${tellAll(as)}`;
 
 const LIST_MS = 60_000;
 
@@ -151,7 +164,7 @@ export class Host {
 			[LAUNCHER, "start", base],
 			{
 				cwd,
-				env: { ...env, ODIN_RUN: "1" },
+				env: { ...env, ...as.load, ODIN_RUN: "1" },
 				stdio: "ignore",
 				windowsHide: true,
 			},
@@ -277,12 +290,5 @@ export class Stream {
 const isBeforeBoot = (at: number): boolean => at < Date.now() - uptime() * 1000;
 
 /** True when the process `pid`, which ran at `since` (ms), still does. */
-export const isRunning = (pid: number, since: number): boolean => {
-	if (isBeforeBoot(since)) return false;
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch (error) {
-		return (error as NodeJS.ErrnoException).code === "EPERM";
-	}
-};
+export const isRunning = (pid: number, since: number): boolean =>
+	!isBeforeBoot(since) && isPidAlive(pid);

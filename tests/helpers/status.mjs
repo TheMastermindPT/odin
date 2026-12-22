@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { realPosix } from "../../skills/_shared/real-path.mjs";
 import { runCli } from "../../src/cli.ts";
 import { git, initRepo } from "./git-fixtures.mjs";
+import { repoCopy } from "./repo-copy.ts";
 
 export const FEATURES = ".odin/artifacts/features";
 
@@ -82,10 +83,13 @@ export const status = (cwd, args = []) => {
 
 /** A repository at `<dir>/main` on `main` whose `.odin/` is gitignored (committed). */
 export const ignoredOdinRepo = (dir) => {
-	const main = initRepo(`${dir}/main`);
-	writeFileSync(join(main, ".gitignore"), ".odin/\n");
-	git(main, "add", ".gitignore");
-	git(main, "commit", "-q", "-m", "ignore .odin");
+	const main = `${dir}/main`;
+	repoCopy("ignored .odin", main, (at) => {
+		initRepo(at);
+		writeFileSync(join(at, ".gitignore"), ".odin/\n");
+		git(at, "add", ".gitignore");
+		git(at, "commit", "-q", "-m", "ignore .odin");
+	});
 	return main;
 };
 

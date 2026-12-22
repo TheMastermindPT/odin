@@ -215,7 +215,7 @@ describe("lane rules at the front of the chain", () => {
 			/fast lane[^.]*approve the behaviors, confirm the fast lane \(state in one sentence what the change touches\) and authorize the build in one question/i,
 		);
 		expect(implement).toMatch(
-			/still agrees the brief, workspace, and build authorization/i,
+			/still needs an agreed brief, workspace, and \*\*Build authorization\*\*/i,
 		);
 		expect(implement).toMatch(/one question also covers creating the branch/i);
 		expect(implement).toMatch(

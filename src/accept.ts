@@ -3,26 +3,44 @@
 // `data.decision` is recorded (exit 0, with the new `record` file, the full `commit`,
 // the `contract_hash` it was accepted under and the `provenance` the record keeps, or
 // null with `provenance_note` saying why) or refused (exit 1, nothing written: no
-// approval of the slice's contract holds, with the `changes` since the approved copy, or
-// its `build_branch` is no local branch that holds the commit). `--evidence <path:line>`
-// is for an acceptance given before records existed: it names the written line that shows
-// it, and the record then claims no human answer. A
-// broken call (a file that is no feature slice, a commit git cannot resolve, an earlier
+// approval of the slice's contract holds, with the `changes` since the approved copy, its
+// `build_branch` is no local branch that holds the commit, or a proof is missing).
+//
+// The proofs (accept-gate.ts): the proof record must show a passing preflight and every
+// red and pin it lists proven for this slice at this commit, with or without `--commit`
+// and `--evidence`. Each missing one is in `data.owed` with the command that makes it,
+// and is the agent's work: `next` is the first command. A record that cannot be read is
+// exit 2, never a pass. `--check` says the same before the developer is asked: `ready`
+// (exit 0) or the refusal, nothing written either way.
+//
+// `--unproven "<why>"` is for a proof that cannot be made here (a missing dependency, no
+// runner). The call is refused with the question to ask in `data.question`; once the
+// developer answered that very question with its yes, the same call records the acceptance
+// with the gap and the reason (`unproven`), which `odin status` shows. A proof that ran
+// and failed, and a preflight, are never waived.
+//
+// `--evidence <path:line>` is for an acceptance given before records existed: it names the
+// written line that shows it, and the record then claims no human answer. When a proof of
+// that old commit cannot be made, the call is `--unproven` alone: its question is asked
+// now, and that answer is the acceptance. A broken call (a file that is no feature slice, a commit git cannot resolve, an earlier
 // record that cannot be read) is exit 2.
 // With no `<slice-file>` or no `--commit`, the slice built on the branch and its head are
-// worked out (call-context.ts) and told in the `context:` diagnostic. A head worked out
-// is used only when the newest preflight passed (acceptable or uncertain) at that very
-// commit for this slice; else the call stops naming both commits, so an acceptance is
-// never recorded for commits no gate judged; `next` is what
+// worked out (call-context.ts) and told in the `context:` diagnostic; `next` is what
 // `odin status` names once the acceptance is recorded (next-step.ts).
 
-import { readFileSync } from "node:fs";
 import {
 	type AcceptanceResult,
+	planAcceptance,
 	recordAcceptance,
+	type Unproven,
 } from "../skills/_shared/acceptance.mjs";
 import { approvalFile } from "../skills/_shared/approval.mjs";
-import { contractSections } from "../skills/_shared/test-contract.mjs";
+import {
+	type AcceptPlace,
+	isWaived,
+	missingAt,
+	waiverQuestion,
+} from "./accept-gate.ts";
 import { PROVENANCE } from "./approve.ts";
 import { parseCall } from "./args.ts";
 import { fillContext } from "./call-context.ts";
@@ -33,13 +51,13 @@ import {
 	UsageError,
 	withGuidance,
 } from "./contract.ts";
-import { gitProblem, runGit } from "./git.ts";
+import { type Missing, short, Unsure } from "./next-state.ts";
 import { acceptNext } from "./next-step.ts";
 import { readStatus } from "./status-read.ts";
-import { readVerdicts, type VerdictEntry } from "./verdict-log.ts";
+import { UNPROVEN } from "./status-schema.ts";
 
 const USAGE =
-	"odin accept [<slice-file>] [--commit <sha>] [--evidence <path:line>]";
+	'odin accept [<slice-file>] [--commit <sha>] [--check] [--evidence <path:line>] [--unproven "<why it cannot be proven here>"]';
 
 const str = schema.string;
 
@@ -54,36 +72,70 @@ const DATA_SCHEMA = schema.oneOf(
 		recorded_at: str(),
 		provenance: schema.oneOf(PROVENANCE, schema.null()),
 		provenance_note: schema.oneOf(str(), schema.null()),
+		unproven: schema.oneOf(UNPROVEN, schema.null()),
+	}),
+	schema.object({
+		decision: schema.constant("ready"),
+		slice_file: str(),
+		commit: str(),
 	}),
 	schema.object({
 		decision: schema.constant("refused"),
 		slice_file: str(),
 		reason: str(),
 		changes: schema.array(str()),
+		owed: schema.array(schema.object({ what: str(), run: str() })),
+		question: schema.oneOf(
+			schema.object({
+				header: str(),
+				question: str(),
+				options: schema.array(
+					schema.object({ label: str(), description: str() }),
+				),
+			}),
+			schema.null(),
+		),
 	}),
 );
+
+type Refusal = {
+	readonly reason: string;
+	readonly changes?: readonly string[];
+	readonly owed?: readonly Missing[];
+	readonly question?: ReturnType<typeof waiverQuestion>;
+};
+
+const refusal = (
+	sliceFile: string,
+	{ reason, changes = [], owed = [], question }: Refusal,
+): CommandResult => ({
+	status: "ok",
+	exitCode: 1,
+	summary: `acceptance refused: ${reason}`,
+	data: {
+		decision: "refused",
+		slice_file: sliceFile,
+		reason,
+		changes: [...changes],
+		owed: owed.map(({ what, run }) => ({ what, run })),
+		question: question ?? null,
+	},
+	diagnostics: owed.flatMap(({ what, run }) => [
+		`owed: ${what}`,
+		`run: ${run}`,
+	]),
+});
 
 const resultFor = (
 	sliceFile: string,
 	result: AcceptanceResult,
 ): CommandResult => {
-	if (result.decision === "refused")
-		return {
-			status: "ok",
-			exitCode: 1,
-			summary: `acceptance refused: ${result.reason}`,
-			data: {
-				decision: result.decision,
-				slice_file: sliceFile,
-				reason: result.reason,
-				changes: [...result.changes],
-			},
-		};
+	if (result.decision === "refused") return refusal(sliceFile, result);
 	const { record, path } = result;
 	return {
 		status: "ok",
 		exitCode: 0,
-		summary: `acceptance recorded at ${record.commit.slice(0, 7)}: ${path}`,
+		summary: `acceptance recorded at ${short(record.commit)}: ${path}`,
 		data: {
 			decision: result.decision,
 			slice_file: sliceFile,
@@ -94,100 +146,184 @@ const resultFor = (
 			recorded_at: record.recorded_at,
 			provenance: record.provenance,
 			provenance_note: record.provenance_note ?? null,
+			unproven: record.unproven ?? null,
 		},
 	};
 };
 
-const PASSED = new Set(["acceptable", "uncertain"]);
+/** Why the acceptance stops at the missing proofs. With a reason given and every one
+    waivable, the question that lets the developer accept without them. */
+const owedRefusal = (
+	place: AcceptPlace,
+	owed: readonly Missing[],
+	why: string | undefined,
+): CommandResult => {
+	const missing = `${owed.length} proof${owed.length > 1 ? "s" : ""} missing at ${short(place.commit)}`;
+	if (why === undefined)
+		return refusal(place.file, {
+			reason: `${missing}; each is the agent's to make, with the command named for it. Only for one that cannot be made here, run this call again with --unproven "<why>" and without --evidence: it prints the question for the developer`,
+			owed,
+		});
+	const fixed = owed.filter((m) => !m.canWaive);
+	if (fixed.length > 0)
+		return refusal(place.file, {
+			reason: `${missing}, and --unproven cannot stand for ${fixed.map((m) => m.name).join(", ")}: make or fix it`,
+			owed,
+		});
+	return refusal(place.file, {
+		reason: `${missing}, and the developer has not accepted that gap: ask data.question word for word, then run this call again`,
+		owed,
+		question: waiverQuestion(place, owed, why),
+	});
+};
 
-type Gate = {
+/** What the developer accepts without, when they said yes to exactly that; null when
+    they did not, or nothing is missing. */
+const waivedOf = (
+	place: AcceptPlace,
+	owed: readonly Missing[],
+	why: string | undefined,
+): Unproven | null => {
+	if (why === undefined || !owed.every((m) => m.canWaive)) return null;
+	return isWaived(place, waiverQuestion(place, owed, why))
+		? { proofs: owed.map((m) => m.name), reason: why }
+		: null;
+};
+
+type Options = {
+	readonly check: boolean;
+	readonly evidence: string | undefined;
+	readonly unproven: string | undefined;
+};
+
+type Target = {
 	readonly cwd: string;
 	readonly sliceFile: string;
 	readonly commit: string;
 };
 
-/** The newest preflight verdict of the worktree at `cwd`, or why there is none. */
-const lastPreflight = (cwd: string): VerdictEntry | string => {
-	const dir = runGit(cwd, ["rev-parse", "--path-format=absolute", "--git-dir"]);
-	if (!dir.ok) return `the git dir cannot be read: ${gitProblem(dir)}`;
-	const verdicts = readVerdicts(dir.stdout.trim());
-	if (verdicts.status === "broken")
-		return `the verdict log cannot be read: ${verdicts.reason}`;
-	if (verdicts.status === "none") return "no preflight is recorded";
-	return verdicts.latest.preflight ?? "no preflight is recorded";
+const ready = (
+	{ file, commit }: AcceptPlace,
+	waived: Unproven | null,
+): CommandResult => ({
+	status: "ok",
+	exitCode: 0,
+	summary: `ready to accept at ${short(commit)}: ${waived === null ? "every proof is on record" : "the developer accepted the gap"}`,
+	data: { decision: "ready", slice_file: file, commit },
+});
+
+/** The acceptance of `target`: its plan, then its proofs, then the record. */
+const judged = (target: Target, options: Options): CommandResult => {
+	const { cwd, sliceFile } = target;
+	const plan = planAcceptance(sliceFile, target.commit, cwd);
+	if (plan.decision === "refused") return refusal(sliceFile, plan);
+	const { commit, worktree } = plan;
+	const place = { file: sliceFile, commit, worktree, cwd };
+	const { owed, notes } = missingAt(place);
+	if (owed.length === 0 && options.unproven !== undefined)
+		throw new UsageError(
+			`nothing is missing at ${short(commit)}: leave --unproven out`,
+		);
+	const result = decided(place, owed, options);
+	return {
+		...result,
+		diagnostics: [...(result.diagnostics ?? []), ...notes],
+	};
 };
 
-/** True when `last` is a passing preflight of one of `ids` (or of no named slice) at
-    `commit`. */
-const passedAt = (
-	last: VerdictEntry | string,
-	{ commit, ids }: { readonly commit: string; readonly ids: readonly string[] },
-): boolean => {
-	if (typeof last === "string") return false;
-	if (!PASSED.has(last.verdict) || last.candidate !== commit) return false;
-	return last.slice === null || ids.includes(last.slice);
+/** The decision once the proofs are read: refused, ready, or recorded. */
+const decided = (
+	place: AcceptPlace,
+	owed: readonly Missing[],
+	options: Options,
+): CommandResult => {
+	const { file: sliceFile, commit, cwd } = place;
+	const { unproven: why, evidence } = options;
+	const waived = waivedOf(place, owed, why);
+	if (owed.length > 0 && waived === null) return owedRefusal(place, owed, why);
+	if (options.check) return ready(place, waived);
+	return resultFor(
+		sliceFile,
+		recordAcceptance(sliceFile, commit, cwd, {
+			evidence,
+			unproven: waived ?? undefined,
+		}),
+	);
 };
 
-/** Throws unless the newest preflight passed (acceptable or uncertain) at `commit` for
-    this slice file: a head worked out from the branch may hold commits nobody judged,
-    and an acceptance must never be recorded for them. */
-const requireGatePassed = ({ cwd, sliceFile, commit }: Gate): void => {
-	const last = lastPreflight(cwd);
-	const ids = contractSections(readFileSync(sliceFile, "utf-8")).map(
-		(s) => s.id,
-	);
-	if (passedAt(last, { commit, ids })) return;
-	const seen =
-		typeof last === "string"
-			? [`diagnostic: ${last}`]
-			: [
-					`candidate: ${last.candidate} (the newest preflight, ${last.verdict}, slice ${last.slice ?? "unnamed"})`,
-				];
-	throw new UsageError(
-		`cannot work out the commit: the branch head ${commit.slice(0, 7)} is no commit a passing preflight judged; pass --commit <sha>`,
-		{
-			detail: [`candidate: ${commit} (the branch head)`, ...seen],
-			next: "none (the developer names the commit they accepted: pass --commit <sha>)",
-		},
-	);
+/** What cannot be told about the proofs, as a broken result naming what to settle. */
+const tellOr = (run: () => CommandResult): CommandResult => {
+	try {
+		return run();
+	} catch (error) {
+		if (!(error instanceof Unsure)) throw error;
+		return {
+			status: "broken",
+			summary: error.message,
+			diagnostics: [...error.detail],
+			next: error.next,
+		};
+	}
+};
+
+const parse = (args: readonly string[]) => {
+	const { values, positionals } = parseCall(args, {
+		commit: { type: "string" },
+		evidence: { type: "string" },
+		check: { type: "boolean" },
+		unproven: { type: "string" },
+	});
+	if (positionals.length > 1)
+		throw new UsageError(
+			`unexpected argument: ${positionals.slice(1).join(" ")}`,
+		);
+	if (values.commit === "") throw new UsageError("--commit needs a value");
+	const { commit, evidence, check = false } = values;
+	const unproven = reasonOf(values.unproven, evidence);
+	return { file: positionals[0], commit, evidence, check, unproven };
+};
+
+/** The reason `--unproven` gives, or undefined without the flag. */
+const reasonOf = (
+	given: string | undefined,
+	evidence: string | undefined,
+): string | undefined => {
+	if (given === undefined) return undefined;
+	const reason = given.trim();
+	if (reason === "")
+		throw new UsageError(
+			"--unproven needs the reason the proof cannot be made",
+		);
+	if (evidence !== undefined)
+		throw new UsageError(
+			"--unproven asks the developer now, so the acceptance written before is not needed: run this call again without --evidence",
+		);
+	return reason;
 };
 
 export const acceptCommand: Command = {
 	name: "accept",
 	summary:
-		"Record that the developer accepted a built slice at a commit; odin status shows it.",
+		"Record that the developer accepted a built slice whose proofs are on record at a commit; --check only says whether they are.",
 	usage: USAGE,
 	judges: false,
 	dataSchema: DATA_SCHEMA,
 	run: (args, { cwd }) => {
-		const { values, positionals } = parseCall(args, {
-			commit: { type: "string" },
-			evidence: { type: "string" },
-		});
-		if (positionals.length > 1)
-			throw new UsageError(
-				`unexpected argument: ${positionals.slice(1).join(" ")}`,
-			);
-		if (values.commit === "") throw new UsageError("--commit needs a value");
+		const options = parse(args);
 		const filled = fillContext(
 			cwd,
-			{ "slice-file": positionals[0], candidate: values.commit },
+			{ "slice-file": options.file, candidate: options.commit },
 			["slice-file", "candidate"],
 			{ "slice-file": "<slice-file>", candidate: "--commit <sha>" },
 		);
 		const sliceFile = approvalFile(filled.values["slice-file"] ?? "", cwd);
 		const commit = filled.values.candidate ?? "";
-		if (filled.inferred.has("candidate"))
-			requireGatePassed({ cwd, sliceFile, commit });
-		const result = resultFor(
-			sliceFile,
-			recordAcceptance(sliceFile, commit, cwd, {
-				evidence: values.evidence,
-			}),
-		);
+		const result = tellOr(() => judged({ cwd, sliceFile, commit }, options));
 		return withGuidance(result, {
 			...(filled.context === undefined ? {} : { context: filled.context }),
-			next: acceptNext(result, () => readStatus(cwd).parts.next),
+			...(result.status === "broken"
+				? {}
+				: { next: acceptNext(result, () => readStatus(cwd).parts.next) }),
 		});
 	},
 };

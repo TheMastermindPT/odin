@@ -1,30 +1,45 @@
-// run.ts: `odin run [--feature <slug>] [--answer=<text>] [--max-steps <n>] [--dry-run]`,
-// which moves this worktree's feature from step to step until a person is needed. It asks
+// run.ts: `odin run [--worktree <path>] [--feature <slug>] [[--answer-to=<id>]
+// --answer=<text>] [--language <name>] [--max-steps <n>] [--dry-run]`, which moves the
+// feature of this worktree, or of the one at <path> (run-target.ts), from step to step
+// until a person is needed. It asks
 // `odin next` what comes, does that one step, and asks again; run-step.ts says what may
 // start at all:
 //   command   the odin command runs here, in this process;
 //   agent     a Claude session without a window gets the skill call (run-host.ts), and
 //             the run says what it does until it ended (run-watch.ts);
-//   person    it stops and says the decision.
+//   person    it stops and says the decision, as a question with an id of its own
+//             (run-decision.ts): an answer to that is kept, and starts nothing.
 // A session that has a question ends its turn with it: the run stops and shows it, and
-// `odin run --answer=<text>` gives the answer to that same session and goes on. So
-// everything a person sees or says is in the window that runs `odin run`.
+// `odin run --answer-to=<id> --answer=<text>` gives the answer to that same session and
+// goes on, in that session's worktree, from any checkout of the repository. So everything a
+// person sees or says is in the window that runs `odin run`. Which session an answer may go
+// to, with or without an id, is run-fleet.ts; `odin run --questions` is run-list.ts.
 // It never approves, accepts, answers, pushes or opens a pull request, and it never judges
 // a step by what a session says: only `odin next` reads the records again. The same answer
 // twice means the step recorded nothing, so it stops (`nothing changed`).
 //
 // One run per worktree (the lock), and one session: run-log.ts says what the newest one
 // did. Ending the run does not end its session, so the next run first follows a session
-// with no end, or shows a question that has no answer yet, before anything starts.
+// with no end, or shows a question that has no answer yet, before anything starts. How
+// many features may run at once in the repository is run-limit.ts.
+//
+// A turn that ends at Claude's usage limit is no stop while its reset is near: the run
+// says when it goes on, sleeps until then, and gives the same session CONTINUE, or the
+// same prompt again when it never reached Claude (run-pause.ts says when it stops
+// instead). The end of every turn says the tokens it used and the feature's total
+// (run-usage.ts), and the log keeps them.
 //
 // The lines of a run go to stderr as they happen; stdout gets one `STOP: ` line at the
-// end (and the questions, if any), or the envelope with --get or when it is broken.
-// Exit 0: a dry run that could go on. Exit 1: a person decides or answers, nothing
+// end (and the questions, if any), or the envelope with --get or when it is broken. When
+// the run works in another worktree than the caller's, every line begins with the feature
+// and the slice, so that the outputs of two runs are told apart.
+// Exit 0: a dry run that could go on, or a decision that was kept. Exit 1: a person decides or answers, nothing
 // changed, or --max-steps. Exit 2: broken.
 //
 // Importable: runCommand, runFeature, RunAt.
 
 import { randomUUID } from "node:crypto";
+import { basename } from "node:path";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import { parseCall, requirePositionals } from "./args.ts";
 import {
@@ -35,25 +50,68 @@ import {
 	toEnvelope,
 	UsageError,
 } from "./contract.ts";
-import { nextCommand } from "./next.ts";
-import { takeLock } from "./preserve-lock.ts";
-import { keepAnswer } from "./run-answer.ts";
-import { Host } from "./run-host.ts";
-import { leadOf } from "./run-lead.ts";
-import { type Newest, RunLog, type Step } from "./run-log.ts";
+import { rememberStarts, takeLock } from "./preserve-lock.ts";
+import { adviceOf } from "./run-advice.ts";
 import {
-	ANSWER_WITH,
+	answerRecord,
+	dropAnswerTo,
+	type Kept,
+	keepAnswer,
+	withdrawAnswer,
+} from "./run-answer.ts";
+import {
+	decisionOf,
+	isDecisionId,
+	keepDecision,
+	planAt,
+} from "./run-decision.ts";
+import {
+	checkAnswer,
+	mainOf,
+	type QuestionId,
+	questionId,
+} from "./run-fleet.ts";
+import { Host } from "./run-host.ts";
+import { keepLanguage, languageGiven, languageIn } from "./run-language.ts";
+import { leadOf } from "./run-lead.ts";
+import {
+	maxFeatures,
+	roomWithin,
+	runningPaths,
+	startWithin,
+} from "./run-limit.ts";
+import { LIST_SCHEMA, listQuestions } from "./run-list.ts";
+import { loadEnv, withEnv } from "./run-load.ts";
+import { RunLog, type Step } from "./run-log.ts";
+import { featureAt, gateStart, isStarted, markStarted } from "./run-overlap.ts";
+import { overlapStop } from "./run-overlap-stop.ts";
+import { watchRun } from "./run-overlap-watch.ts";
+import { CONTINUE, MAX_WAIT_MS, type Pause, pauseOf } from "./run-pause.ts";
+import { stepBack } from "./run-priority.ts";
+import {
 	answerPrompt,
+	answerWith,
+	idOf,
 	plain,
+	type Question,
 	questionText,
 	wordLines,
 } from "./run-show.ts";
-import { type Plan, planOf, Stopped, type Work } from "./run-step.ts";
-import { type Ended, Unsure, watchTurn } from "./run-watch.ts";
+import { type Plan, Stopped, type Work } from "./run-step.ts";
+import { targetOf, worktreeFlag } from "./run-target.ts";
+import { featureTokens, type Usage, usageLine } from "./run-usage.ts";
+import {
+	type Ended,
+	Limited,
+	Undelivered,
+	Unsure,
+	watchTurn,
+} from "./run-watch.ts";
+import { type Rest, restOrStop, sleep } from "./sleep.ts";
 import { type Repo, readRepo } from "./status-git.ts";
 
 const USAGE =
-	"odin run [--feature <slug>] [--answer=<text>] [--max-steps <n>] [--dry-run]";
+	"odin run [--worktree <path>] [--feature <slug>] [[--answer-to=<id>] --answer=<text>] [--language <name>] [--max-steps <n>] [--dry-run] | odin run --questions";
 const MAX_STEPS = 10;
 
 /** Where a run happens, and the seams the tests use. */
@@ -64,11 +122,22 @@ export type RunAt = {
 	readonly say: (line: string) => void;
 	readonly sleep: (ms: number) => void;
 	readonly now: () => number;
+	/** Sleeps while the usage limit lasts, telling Ctrl+C and a broken sleep apart
+	    (sleep.ts). `sleep` without it. */
+	readonly wait?: (ms: number) => Rest;
 };
 
 type Call = {
 	readonly next: readonly string[];
 	readonly answer: string | null;
+	/** The id of the question it answers; null when the call names none. */
+	readonly to: QuestionId | null;
+	/** The id of the decision it answers (run-decision.ts), or null. */
+	readonly decision: string | null;
+	/** The worktree to work in, as given; null for the caller's. */
+	readonly worktree: string | null;
+	/** The developer's language, kept for the runs after this one; null when not given. */
+	readonly language: string | null;
 	readonly maxSteps: number;
 	readonly isDry: boolean;
 };
@@ -80,14 +149,63 @@ const answerOf = (text: string | undefined, isDry: boolean): string | null => {
 	return text.trim();
 };
 
-const parse = (args: readonly string[]): Call => {
-	const { values, positionals } = parseCall(args, {
-		feature: { type: "string" },
-		answer: { type: "string" },
-		"max-steps": { type: "string" },
-		"dry-run": { type: "boolean" },
-	});
+/** What `--answer-to` names: a question of a session, or a decision. */
+const idGiven = (
+	to: string | undefined,
+	answer: string | undefined,
+): Pick<Call, "to" | "decision"> => {
+	if (to === undefined) return { to: null, decision: null };
+	const decision = isDecisionId(to) ? to : null;
+	const id = questionId(to);
+	if (id === null && decision === null)
+		throw new UsageError(
+			`--answer-to takes the id of a question, as in ba0a70fa.4: ${to}`,
+		);
+	if (answer === undefined)
+		throw new UsageError("--answer-to goes with --answer=<text>");
+	return { to: id, decision };
+};
+
+const worktreeGiven = (
+	path: string | undefined,
+	to: string | undefined,
+): string | null => {
+	if (path === undefined) return null;
+	if (path.trim() === "")
+		throw new UsageError("--worktree takes the path of a worktree");
+	if (to !== undefined)
+		throw new UsageError(
+			"--worktree does not go with --answer-to, whose id finds the worktree",
+		);
+	return path;
+};
+
+const OPTIONS = {
+	worktree: { type: "string" },
+	feature: { type: "string" },
+	answer: { type: "string" },
+	"answer-to": { type: "string" },
+	language: { type: "string" },
+	questions: { type: "boolean" },
+	"max-steps": { type: "string" },
+	"dry-run": { type: "boolean" },
+} as const;
+
+/** What the call asks for: a run, or the list of the open questions. */
+const parse = (args: readonly string[]): Call | "questions" => {
+	const { values, positionals } = parseCall(args, OPTIONS);
 	requirePositionals(positionals, 0, "nothing");
+	if (values.questions === true) {
+		if (Object.keys(values).length > 1)
+			throw new UsageError("--questions goes alone");
+		return "questions";
+	}
+	return callOf(values);
+};
+
+const callOf = (
+	values: ReturnType<typeof parseCall<typeof OPTIONS>>["values"],
+): Call => {
 	const { feature, answer, "max-steps": max = String(MAX_STEPS) } = values;
 	if (!/^[1-9]\d{0,3}$/.test(max))
 		throw new UsageError(`--max-steps takes a whole number from 1: ${max}`);
@@ -95,6 +213,9 @@ const parse = (args: readonly string[]): Call => {
 	return {
 		next: feature === undefined ? [] : ["--feature", feature],
 		answer: answerOf(answer, isDry),
+		...idGiven(values["answer-to"], answer),
+		worktree: worktreeGiven(values.worktree, values["answer-to"]),
+		language: languageGiven(values.language),
 		maxSteps: Number(max),
 		isDry,
 	};
@@ -111,9 +232,13 @@ type Done = {
 type Ending =
 	| "person"
 	| "question"
+	| "kept"
 	| "nothing-changed"
 	| "max-steps"
-	| "dry-run";
+	| "interrupted"
+	| "dry-run"
+	| "overlap"
+	| "depends";
 
 const COLUMN = 12;
 
@@ -125,6 +250,31 @@ const tookText = (ms: number): string => {
 
 const isMainCheckout = ({ gitDir, commonDir }: Repo): boolean =>
 	realPosix(gitDir) === realPosix(commonDir);
+
+/** The answer a turn brings to its session, and the question it is to. */
+type Brought = { readonly answer: Kept | null; readonly asked: string | null };
+
+const NOTHING: Brought = { answer: null, asked: null };
+
+/** What a turn that ends at the usage limit gives again, and how many limits in a row
+    came before it. The prompt is null for a turn followed again, whose prompt is gone. */
+type Retry = {
+	readonly prompt: string | null;
+	readonly brought: Brought;
+	readonly limits: number;
+};
+
+/** A line of the log that ends a turn. */
+type TurnEnd = Extract<
+	Parameters<RunLog["add"]>[0],
+	{ readonly event: "ended" | "asked" }
+>;
+
+/** The longest single sleep while the run waits for a reset. */
+const NAP_MS = 60_000;
+
+/** The worktree of a run, and the caller's when that is another one. */
+type Where = { readonly repo: Repo; readonly from: Repo | null };
 
 class Run {
 	readonly #at: RunAt;
@@ -138,19 +288,29 @@ class Run {
 
 	/** The note on the base that was printed last. */
 	#base: string | null = null;
+	/** The caller's worktree when it is another one, else null. */
+	readonly #from: Repo | null;
+	/** The feature and slice that the last line was about. */
+	#name: string;
+	/** How many features may run at once. */
+	#features = 1;
+	/** The tokens of the turn followed last; null when unknown. */
+	#usage: Usage | null = null;
 
-	constructor(at: RunAt, call: Call) {
+	constructor(at: RunAt, call: Call, { repo, from }: Where) {
 		this.#at = at;
 		this.#call = call;
-		this.#repo = readRepo(at.cwd);
-		this.#log = new RunLog(this.#repo);
+		this.#repo = repo;
+		this.#from = from;
+		this.#name = basename(repo.root);
+		this.#log = new RunLog(repo);
 		const { env } = at;
 		this.#host = new Host({ cwd: this.#repo.root, env, dir: this.#log.turns });
 	}
 
 	#plan(): Plan {
-		const result = nextCommand.run(this.#call.next, { cwd: this.#repo.root });
-		const plan = planOf(toEnvelope(nextCommand, result));
+		this.#sayMerges();
+		const plan = planAt(this.#repo.root, this.#call.next);
 		this.#sayBase(plan);
 		return plan;
 	}
@@ -165,35 +325,52 @@ class Run {
 
 	/** Prints a line about the stage (or command) of the work `label`. */
 	#say({ label, stage }: Pick<Step, "label" | "stage">, text: string): void {
+		this.#name = label;
 		this.#at.say(`${label}: ${stage.padEnd(COLUMN)} ${text}`);
+	}
+
+	/** `text`, each line behind the feature and slice when the caller is elsewhere. */
+	#named(text: string): string {
+		return this.#from === null
+			? text
+			: text.replace(/^(?=.)/gm, () => `${this.#name}: `);
 	}
 
 	#stop(
 		stopped: Ending,
 		{ state, next }: Pick<Plan, "state" | "next">,
 		line: string,
-		asked: string | null = null,
+		question: Question | null = null,
 	): CommandResult {
+		const id = question?.id ?? null;
+		const asked = question?.asked ?? null;
+		const shown = question === null ? "" : questionText(question);
+		const kind = stopped === "dry-run" ? "DRY RUN" : "STOP";
 		return {
 			status: "ok",
 			exitCode: stopped === "dry-run" ? 0 : 1,
 			summary: line,
-			data: { stopped, state, next, asked, steps: [...this.#steps] },
-			text: `${stopped === "dry-run" ? "DRY RUN" : "STOP"}: ${line}\n${asked === null ? "" : questionText(asked)}`,
+			data: { stopped, state, next, id, asked, steps: [...this.#steps] },
+			text: this.#named(`${kind}: ${line}\n${shown}`),
 			next,
 		};
 	}
 
 	/** The stop that shows the questions of a session. */
-	#ask({ label, stage }: Step, asked: string): CommandResult {
-		const line = `${label} ${stage} has a question for you; nothing goes on until it is answered`;
-		const at = { state: "asked", next: ANSWER_WITH };
-		return this.#stop("question", at, line, asked);
+	#ask(step: Step, asked: string): CommandResult {
+		const id = idOf(step);
+		const line = `${step.label} ${step.stage} has a question for you (id ${id}); nothing goes on until it is answered`;
+		const at = { state: "asked", next: answerWith(step) };
+		this.#name = step.label;
+		return this.#stop("question", at, line, { id, asked });
 	}
 
 	/** Notes how the turn of `step` ended; its files are not needed after that. */
-	#note(step: Step, line: Parameters<RunLog["add"]>[0]): void {
-		this.#log.add(line);
+	#note(step: Step, line: TurnEnd): void {
+		const { tokens = null, cached = null } = this.#usage ?? {};
+		this.#log.add({ ...line, tokens, cached });
+		const total = featureTokens(this.#log.file, step.label);
+		this.#say(step, usageLine(this.#usage, total));
 		try {
 			this.#host.forget(step);
 		} catch (error) {
@@ -201,8 +378,54 @@ class Run {
 		}
 	}
 
-	/** Waits for the end of the turn of `step`; notes one that ended badly. */
-	#watch(step: Step): Ended {
+	/** What to do after the turn of `step`, noted as undelivered, for the reason `why`: its
+	    answer is given again to the question it was for, which is open again. */
+	#afterUndelivered({ id }: Step, { message, detail }: Undelivered): Stopped {
+		const newest = this.#log.newest();
+		if (newest?.step.id !== id || !newest.isReached)
+			return new Stopped(
+				`${message}; run odin run again to start the step anew`,
+				detail,
+			);
+		const again = answerWith(newest.step);
+		return new Stopped(
+			newest.asked === null
+				? `${message}; your words did not reach the session: say them again with ${again}, or run odin run again to start the step anew`
+				: `${message}; your answer did not reach the session, so its question is still open: give the answer again with ${again}`,
+			detail,
+		);
+	}
+
+	/** Notes the turn of `step` that ended badly with `error`; the stop for it. */
+	#endedBadly(step: Step, error: Stopped): Stopped {
+		if (error instanceof Unsure)
+			return new Stopped(error.message, [`log: ${this.#log.file}`]);
+		const { id, turn } = step;
+		const end = { event: "ended", id, turn, outcome: error.message } as const;
+		if (error instanceof Limited) {
+			this.#note(step, error.isReached ? end : { ...end, undelivered: true });
+			return error;
+		}
+		if (!(error instanceof Undelivered)) {
+			this.#note(step, end);
+			return error;
+		}
+		this.#note(step, { ...end, undelivered: true });
+		return this.#afterUndelivered(step, error);
+	}
+
+	/** Keeps `answer` as the one its session got, and takes it out of the window's
+	    worktree, where it would count for that worktree's feature. */
+	#handOver(step: Step, { answer, asked }: Brought): void {
+		if (answer === null) return;
+		keepAnswer(this.#repo, step.id, answer);
+		if (this.#from !== null && asked !== null) dropAnswerTo(this.#from, asked);
+	}
+
+	/** Waits for the end of the turn of `step`. The answer it brings counts as the
+	    developer's from the moment that Claude starts on it, unless it did not arrive; it
+	    is then no answer of the caller's worktree any more. */
+	#watch(step: Step, { answer, asked }: Brought): Ended {
 		const { sleep, now } = this.#at;
 		try {
 			return watchTurn({
@@ -210,47 +433,181 @@ class Run {
 				turn: step,
 				since: step.since,
 				say: (text) => this.#say(step, text),
+				onStarted: () => this.#handOver(step, { answer, asked }),
+				onUsage: (usage) => {
+					this.#usage = usage;
+				},
 				sleep,
 				now,
 			});
 		} catch (error) {
-			if (error instanceof Unsure)
-				throw new Stopped(error.message, [
-					`log: ${this.#log.file} (delete its last line only when that session has ended)`,
-				]);
-			if (error instanceof Stopped)
-				this.#note(step, {
-					event: "ended",
-					id: step.id,
-					outcome: error.message,
-				});
-			throw error;
+			if (isLost(error) && answer !== null)
+				withdrawAnswer(this.#repo, step.id, answer);
+			throw error instanceof Stopped ? this.#endedBadly(step, error) : error;
+		}
+	}
+
+	/** Sleeps until `until`, a little at a time, so that a computer that slept counts,
+	    and no longer than `until` asks however the clock goes; false when Ctrl+C ended
+	    it, a Stopped when the sleep broke. */
+	#waitUntil(until: number): boolean {
+		const { sleep, now, wait } = this.#at;
+		const rest =
+			wait ??
+			((ms: number): Rest => {
+				sleep(ms);
+				return "rested";
+			});
+		for (let left = until - now(); left > 0; ) {
+			const nap = Math.min(left, NAP_MS);
+			if (!hasRested(rest(nap))) return false;
+			left = Math.min(left - nap, until - now());
+		}
+		return true;
+	}
+
+	/** Takes a place of run.max_features again after the limit (run-limit.ts); while
+	    none is free, says so once and waits, holding none. False when Ctrl+C ended it. */
+	#waitForRoom({ id, turn, ...step }: Step): boolean {
+		const at = (ms: number): string => new Date(ms).toISOString();
+		const { sleep, now } = this.#at;
+		// The pause ends now: from here on the run holds its place.
+		const claim = (): void =>
+			this.#log.add({ event: "paused", id, turn, until: at(now()) });
+		const features = this.#features;
+		for (let n = 0; ; n += 1) {
+			if (roomWithin(this.#repo, features, { claim, sleep })) return true;
+			if (n === 0) this.#say(step, fullLine(features));
+			this.#log.add({
+				event: "paused",
+				id,
+				turn,
+				until: at(now() + MAX_WAIT_MS),
+			});
+			if (!this.#waitUntil(now() + NAP_MS)) return false;
+		}
+	}
+
+	/** Why the run stops at the limit of `step`, and how to go on. */
+	#limitStop(step: Step, why: string, limited: Limited): Stopped {
+		const after = `Run odin run again after that to start the step anew${goOnOf(step, limited)}`;
+		return new Stopped(`${why}. ${after}`, limited.detail);
+	}
+
+	/** The stop when Ctrl+C ended the wait for the limit of `step`. */
+	#interrupted(step: Step, limited: Limited): CommandResult {
+		const line = `stopped with Ctrl+C while waiting for the Claude usage limit; run odin run again after the reset to start the step anew${goOnOf(step, limited)}`;
+		return this.#stop(
+			"interrupted",
+			{ state: "usage-limit", next: "odin run" },
+			line,
+		);
+	}
+
+	/** The wait at the limit of `step`; a Stopped when the run does not wait. */
+	#pauseAt(
+		step: Step,
+		limited: Limited,
+		{ prompt }: Retry,
+		again: number,
+	): Pause & { readonly kind: "wait" } {
+		if (!limited.isReached && prompt === null)
+			throw this.#limitStop(step, limited.said, limited);
+		const pause = pauseOf(limited.said, this.#at.now(), again);
+		if (pause.kind === "stop") throw this.#limitStop(step, pause.why, limited);
+		return pause;
+	}
+
+	/** Waits out the usage limit that ended the turn of `step`, then goes on (see the
+	    header); a Stopped when it does not wait. */
+	#afterLimit(
+		step: Step,
+		limited: Limited,
+		retry: Retry,
+	): CommandResult | null {
+		const again = againOf(limited, retry);
+		const pause = this.#pauseAt(step, limited, retry, again);
+		this.#say(step, pause.line);
+		const until = new Date(pause.until).toISOString();
+		this.#log.add({ event: "paused", id: step.id, turn: step.turn, until });
+		if (!this.#waitUntil(pause.until) || !this.#waitForRoom(step))
+			return this.#interrupted(step, limited);
+		this.#say(step, "goes on after the usage limit");
+		return this.#resume(step, limited, { ...retry, limits: again + 1 });
+	}
+
+	/** The turn after the limit: CONTINUE to a session that has its prompt, else the same
+	    prompt again, in a new session when there was none. */
+	#resume(
+		step: Step,
+		{ isReached }: Limited,
+		retry: Retry,
+	): CommandResult | null {
+		const { id, turn, label, stage, next, key } = step;
+		const base = { label, stage, next, key };
+		if (isReached) {
+			const going = { ...retry, prompt: CONTINUE, brought: NOTHING };
+			return this.#turn(
+				{ ...base, id, turn: turn + 1 },
+				CONTINUE,
+				NOTHING,
+				going,
+			);
+		}
+		const prompt = retry.prompt ?? CONTINUE;
+		const anew =
+			turn === 1 ? { id: randomUUID(), turn } : { id, turn: turn + 1 };
+		return this.#turn({ ...base, ...anew }, prompt, retry.brought, retry);
+	}
+
+	/** How the turn of `step` ended; a Limited goes to #afterLimit. */
+	#ending(
+		step: Step,
+		brought: Brought,
+		retry: Retry,
+	): Ended | CommandResult | null {
+		try {
+			return this.#watch(step, brought);
+		} catch (error) {
+			if (!(error instanceof Limited)) throw error;
+			return this.#afterLimit(step, error, retry);
 		}
 	}
 
 	/** Follows the turn of `step` to its end, and notes it: the stop when it asked. */
-	#follow(step: Step): CommandResult | null {
-		const { id, label, next, key, since } = step;
-		const { asked, text } = this.#watch(step);
+	#follow(
+		step: Step,
+		brought: Brought,
+		retry: Retry = { prompt: null, brought, limits: 0 },
+	): CommandResult | null {
+		const { id, turn, label, next, key, since } = step;
+		const ending = this.#ending(step, brought, retry);
+		if (ending === null || !("asked" in ending)) return ending;
+		const { asked, text } = ending;
 		const took = tookText(this.#at.now() - since);
 		const outcome = asked === null ? "finished" : "asked";
 		this.#steps.push({ label, next, outcome, session: id });
-		for (const line of wordLines(text)) this.#at.say(line);
+		for (const line of wordLines(text)) this.#at.say(this.#named(line));
 		this.#say(step, `${outcome}, ${took}`);
 		if (asked !== null) {
-			this.#note(step, { event: "asked", id, asked });
+			this.#note(step, { event: "asked", id, turn, asked });
 			return this.#ask(step, asked);
 		}
-		this.#note(step, { event: "ended", id, outcome });
+		this.#note(step, { event: "ended", id, turn, outcome });
 		this.#last = {
 			key,
-			look: `the session ended with "${plain(text)}". To answer it: ${ANSWER_WITH}`,
+			look: `the session ended with "${plain(text)}". To answer it: ${answerWith(step)}`,
 		};
 		return null;
 	}
 
-	/** Starts the turn `given` with `prompt`, and follows it. */
-	#turn(given: Omit<Step, "since">, prompt: string): CommandResult | null {
+	/** Starts the turn `given` with `prompt`, which brings `brought`, and follows it. */
+	#turn(
+		given: Omit<Step, "since">,
+		prompt: string,
+		brought: Brought = NOTHING,
+		retry: Retry = { prompt, brought, limits: 0 },
+	): CommandResult | null {
 		const { label, stage } = given;
 		const lead = leadOf(this.#host.sessions(), this.#repo.commonDir);
 		if ("name" in lead) this.#say(given, `its tech lead is ${lead.name}`);
@@ -260,10 +617,14 @@ class Run {
 				`has no tech lead to ask, so you get it all: ${lead.why}`,
 			);
 		// The look at the sessions may take long, and the start has a limit of its own.
+		const language = languageIn(this.#log.root, this.#repo.gitDir);
+		const name = `odin ${label} ${stage}`;
+		const { root } = this.#repo;
+		const load = loadEnv(this.#at.env, { root, features: this.#features });
 		const step = { ...given, since: this.#at.now() };
-		this.#log.add({ event: "starting", ...step });
-		this.#host.start(step, { name: `odin ${label} ${stage}`, prompt, lead });
-		return this.#follow(step);
+		this.#log.add({ event: "starting", ...step, answer: brought.answer });
+		this.#host.start(step, { name, prompt, lead, language, load });
+		return this.#follow(step, brought, retry);
 	}
 
 	#startSession(plan: Plan & { readonly kind: "agent" }): CommandResult | null {
@@ -283,7 +644,10 @@ class Run {
 		this.#say(part, "running");
 		let result: CommandResult;
 		try {
-			result = command.run(args, { cwd: this.#repo.root });
+			// Its tests run as a session's do: with the limit, below normal priority.
+			const { root } = this.#repo;
+			const load = loadEnv(process.env, { root, features: this.#features });
+			result = withEnv(load, () => command.run(args, { cwd: root }));
 		} catch (error) {
 			result = brokenResult(error, command.usage);
 		}
@@ -308,40 +672,47 @@ class Run {
 			: this.#runCommand(plan);
 	}
 
-	/** Gives the answer to the newest session, and follows it. */
-	#answer(newest: Newest | null, answer: string): CommandResult | null {
-		if (newest === null)
-			throw new Stopped("there is no session to answer: run odin run first");
-		if (newest.ended === null && newest.asked === null)
-			throw new Stopped(
-				"the session still works and has asked nothing: run odin run to follow it",
-			);
-		const { ended: _, asked, ...step } = newest;
+	/** Gives the answer to the session it is for (run-fleet.ts), and follows it. */
+	#answer(answer: string): CommandResult | null {
 		const now = this.#at.now();
-		if (asked !== null)
-			keepAnswer(this.#repo, { id: step.id, asked, answer, now });
+		const at = { repo: this.#repo, log: this.#log };
+		const { step, asked, askedAt, tried } = checkAnswer(at, this.#call.to, now);
 		this.#say(step, "goes on with your answer");
-		const turn = { ...step, turn: step.turn + 1 };
-		return this.#turn(turn, answerPrompt(answer));
+		return this.#turn(
+			{ ...step, turn: tried + 1 },
+			answerPrompt(answer),
+			asked === null
+				? NOTHING
+				: { answer: answerRecord({ asked, askedAt, answer, now }), asked },
+		);
 	}
 
 	/** What the newest session needs before anything may start: the answer it gets, the
 	    question it has, or to be followed to its end. */
 	#takeUp(): CommandResult | null {
-		const newest = this.#log.newest();
 		const { answer } = this.#call;
-		if (answer !== null) return this.#answer(newest, answer);
+		if (answer !== null) return this.#answer(answer);
+		const newest = this.#log.newest();
 		if (newest === null || newest.ended !== null) return null;
-		if (newest.asked !== null) return this.#ask(newest, newest.asked);
-		this.#say(newest, "following it again");
-		return this.#follow(newest);
+		const { step, asked } = newest;
+		if (asked !== null) return this.#ask(step, asked);
+		this.#say(step, "following it again");
+		return this.#follow(step, { answer: newest.answer, asked: null });
+	}
+
+	/** The stop for a decision, with its id. A dry run leaves nothing to answer. */
+	#askPerson(plan: Plan & { readonly kind: "person" }): CommandResult {
+		const decision = this.#call.isDry
+			? null
+			: decisionOf(this.#repo.root, plan);
+		return this.#stop("person", plan, plan.decision, decision);
 	}
 
 	/** The stop before `plan`, or null when the run goes on with it. */
 	#stopBefore(plan: Plan): CommandResult | null {
 		const { next } = plan;
-		if (plan.kind === "person")
-			return this.#stop("person", plan, plan.decision);
+		this.#name = plan.label;
+		if (plan.kind === "person") return this.#askPerson(plan);
 		if (this.#last?.key === plan.key)
 			return this.#stop(
 				"nothing-changed",
@@ -359,13 +730,15 @@ class Run {
 
 	/** What a run would do first. */
 	dry(): CommandResult {
+		this.#advise();
 		const newest = this.#log.newest();
 		if (newest !== null && newest.ended === null) {
-			if (newest.asked !== null) return this.#ask(newest, newest.asked);
+			const { step, asked } = newest;
+			if (asked !== null) return this.#ask(step, asked);
 			return this.#stop(
 				"dry-run",
-				{ state: "at-work", next: newest.next },
-				`would follow the session of ${newest.label} ${newest.stage} again`,
+				{ state: "at-work", next: step.next },
+				`would follow the session of ${step.label} ${step.stage} again`,
 			);
 		}
 		const plan = this.#plan();
@@ -374,6 +747,58 @@ class Run {
 		const how =
 			plan.kind === "agent" ? "would start a session with" : "would run";
 		return this.#stop("dry-run", plan, `${how} ${plan.next}`);
+	}
+
+	/** Says how many features are worth running, when a window starts one of them. */
+	#advise(): void {
+		if (this.#from === null || this.#call.answer !== null) return;
+		for (const line of adviceOf(mainOf(this.#repo) ?? this.#repo.root))
+			this.#say({ label: this.#name, stage: "advice" }, line);
+	}
+
+	get #own(): string {
+		return realPosix(this.#repo.root);
+	}
+
+	/** Says what changed beside the other features at work since a contract was approved
+	    or a slice accepted here (run-overlap-watch.ts). It stops nothing. */
+	#sayMerges(): void {
+		if (this.#call.isDry) return;
+		const part = { label: this.#name, stage: "overlap" };
+		try {
+			const at = { own: this.#own, folder: this.#log.root };
+			for (const line of watchRun(this.#repo, at)) this.#say(part, line);
+		} catch (error) {
+			this.#say(part, `the pair check cannot be told: ${String(error)}`);
+		}
+	}
+
+	/** The stop before a feature's first step beside features at work that it needs, or
+	    that share files with it; null when it may start (run-overlap.ts). A call that
+	    brings an answer, or a worktree whose run was let go once, alone or not, is past
+	    its start (markStarted). */
+	#gate(): CommandResult | null {
+		if (this.#call.answer !== null) return null;
+		const { root } = this.#log;
+		const own = this.#own;
+		const feature = featureAt(own);
+		if (isStarted(root, feature)) return null;
+		const gate = gateStart(this.#repo, {
+			own,
+			others: runningPaths(this.#repo),
+			window: this.#from ?? this.#repo,
+			now: this.#at.now(),
+		});
+		if (gate.kind !== "go")
+			return overlapStop(gate, {
+				name: this.#name,
+				own,
+				named: (text) => this.#named(text),
+			});
+		const part = { label: this.#name, stage: "overlap" };
+		for (const line of gate.lines) this.#say(part, line);
+		markStarted(root, feature);
+		return null;
 	}
 
 	/** Goes from step to step until one of them stops it. */
@@ -389,12 +814,23 @@ class Run {
 
 	/** The run, under the worktree's lock. */
 	live(): CommandResult {
-		const lock = this.#lock();
+		stepBack();
+		this.#features = maxFeatures(this.#repo);
+		const lock = startWithin(this.#repo, this.#features, {
+			take: () => this.#lock(),
+			sleep: this.#at.sleep,
+		});
+		const { language } = this.#call;
 		try {
-			const result = this.#walk();
+			this.#advise();
+			if (language !== null)
+				keepLanguage(this.#log.root, this.#repo.gitDir, language);
+			const result = this.#gate() ?? this.#walk();
 			return { ...result, diagnostics: lock.diagnostics };
 		} catch (error) {
 			if (!(error instanceof Stopped)) throw error;
+			if (this.#from !== null)
+				this.#at.say(this.#named(`STOP: ${error.message}`));
 			throw new Stopped(error.message, [...lock.diagnostics, ...error.detail]);
 		} finally {
 			lock.release();
@@ -415,19 +851,90 @@ class Run {
 	}
 }
 
+/** How many times in a row the limit came right after going on: a turn in which the
+    model answered starts the count anew. */
+const againOf = ({ isReached }: Limited, { limits }: Retry): number =>
+	limits > 0 && !isReached ? limits : 0;
+
+/** The line of a run whose limit reset while `features` others run. */
+const fullLine = (features: number): string =>
+	`the usage limit has reset, but ${features === 1 ? "1 feature runs" : `${features} features run`} already and run.max_features allows ${features}; it goes on when one stops. Stop with Ctrl+C.`;
+
+/** True when a nap rested, false when Ctrl+C ended it; a Stopped when it broke, which
+    is never taken for Ctrl+C. */
+const hasRested = (rest: Rest): boolean => {
+	if (rest === "rested" || rest === "interrupted") return rest === "rested";
+	throw new Stopped(
+		`the wait for the Claude usage limit could not sleep: ${rest.broken}; run odin run again after the reset`,
+	);
+};
+
+/** How the session of `step` may go on after the limit, when it has its prompt. */
+const goOnOf = (step: Step, { isReached }: Limited): string =>
+	isReached
+		? `, or ${answerWith(step, "go on")} to let the same session go on`
+		: "";
+
+/** Whether what a turn brought never reached Claude. */
+const isLost = (error: unknown): boolean =>
+	error instanceof Undelivered ||
+	(error instanceof Limited && !error.isReached);
+
+/** The worktree in which the call works, for a caller in `here`. */
+const placeOf = (at: RunAt, here: Repo, { to, worktree }: Call): Where => {
+	const given = worktree === null ? null : { path: worktree, cwd: at.cwd };
+	const path = targetOf(here, { to, worktree: given });
+	if (path === realPosix(here.root)) return { repo: here, from: null };
+	if (to !== null) at.say(`${to.text} is in ${path}`);
+	return { repo: readRepo(path), from: here };
+};
+
+type Answered = {
+	readonly id: string;
+	readonly given: string;
+	readonly now: number;
+};
+
+/** Keeps the answer to a decision. What it decides is for the caller to carry out. */
+const keep = (here: Repo, answered: Answered): CommandResult => {
+	const { id } = answered;
+	const { path, decision, choice } = keepDecision(here, answered);
+	const { label, state } = decision;
+	const next = `odin run ${worktreeFlag(path)}`;
+	const summary = `${label}: the answer to ${id} is kept for ${path}: ${choice}`;
+	return {
+		status: "ok",
+		exitCode: 0,
+		summary,
+		data: { stopped: "kept", state, next, id, asked: null, steps: [] },
+		text: `KEPT: ${summary}\nCarry it out now, then go on with ${next}\n`,
+		next,
+	};
+};
+
+const perform = (args: readonly string[], at: RunAt): CommandResult => {
+	const call = parse(args);
+	if (at.env.ODIN_RUN === "1")
+		throw new Stopped(
+			"this session was started by odin run, which goes on by itself when the session ends: do not start another one here",
+		);
+	const here = readRepo(at.cwd);
+	if (call === "questions")
+		return rememberStarts(() => listQuestions(here, at.now()));
+	const { decision: id, answer } = call;
+	if (id !== null && answer !== null)
+		return keep(here, { id, given: answer, now: at.now() });
+	const run = new Run(at, call, placeOf(at, here, call));
+	return call.isDry ? run.dry() : run.live();
+};
+
 /** `odin run ...args` at `at`. */
 export const runFeature = (
 	args: readonly string[],
 	at: RunAt,
 ): CommandResult => {
 	try {
-		const call = parse(args);
-		if (at.env.ODIN_RUN === "1")
-			throw new Stopped(
-				"this session was started by odin run, which goes on by itself when the session ends: do not start another one here",
-			);
-		const run = new Run(at, call);
-		return call.isDry ? run.dry() : run.live();
+		return perform(args, at);
 	} catch (error) {
 		if (error instanceof UsageError) return brokenResult(error, USAGE);
 		if (!(error instanceof Stopped)) throw error;
@@ -439,12 +946,35 @@ export const runFeature = (
 	}
 };
 
-/** Blocks this process: the whole run is one synchronous call. */
-const sleep = (ms: number): void => {
-	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-};
-
 const TEXT = schema.string();
+
+const RUN_SCHEMA = schema.object({
+	stopped: schema.oneOfValues([
+		"person",
+		"question",
+		"kept",
+		"nothing-changed",
+		"max-steps",
+		"interrupted",
+		"dry-run",
+		"overlap",
+		"depends",
+	]),
+	state: TEXT,
+	next: TEXT,
+	/** The id of the question or the decision, for --answer-to; null without one. */
+	id: schema.oneOf(TEXT, schema.null()),
+	/** What is asked: the input of AskUserQuestion as JSON. */
+	asked: schema.oneOf(TEXT, schema.null()),
+	steps: schema.array(
+		schema.object({
+			label: TEXT,
+			next: TEXT,
+			outcome: TEXT,
+			session: schema.oneOf(TEXT, schema.null()),
+		}),
+	),
+});
 
 export const runCommand: Command = {
 	name: "run",
@@ -452,27 +982,7 @@ export const runCommand: Command = {
 		"Move this worktree's feature from step to step, each in a fresh Claude session, and show what it does and asks here.",
 	usage: USAGE,
 	judges: false,
-	dataSchema: schema.object({
-		stopped: schema.oneOfValues([
-			"person",
-			"question",
-			"nothing-changed",
-			"max-steps",
-			"dry-run",
-		]),
-		state: TEXT,
-		next: TEXT,
-		/** What a session asks: the input of AskUserQuestion as JSON. */
-		asked: schema.oneOf(TEXT, schema.null()),
-		steps: schema.array(
-			schema.object({
-				label: TEXT,
-				next: TEXT,
-				outcome: TEXT,
-				session: schema.oneOf(TEXT, schema.null()),
-			}),
-		),
-	}),
+	dataSchema: schema.oneOf(RUN_SCHEMA, LIST_SCHEMA),
 	run: (args, { cwd }) =>
 		runFeature(args, {
 			cwd,
@@ -480,5 +990,6 @@ export const runCommand: Command = {
 			say: (line) => process.stderr.write(`${line}\n`),
 			sleep,
 			now: Date.now,
+			wait: restOrStop,
 		}),
 };

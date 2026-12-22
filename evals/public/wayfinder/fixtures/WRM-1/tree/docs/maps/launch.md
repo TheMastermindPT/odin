@@ -61,8 +61,11 @@ Goal: a household knows what it spent last month.
       "kind": "slice",
       "status": "todo",
       "depends_on": [
-        "p1"
-      ]
+        "p1-format"
+      ],
+      "needs": {
+        "p1-format": "needs the ledger fields, amount format and entry id rules"
+      }
     },
     {
       "id": "p2-list",
@@ -70,8 +73,11 @@ Goal: a household knows what it spent last month.
       "kind": "slice",
       "status": "todo",
       "depends_on": [
-        "p1"
-      ]
+        "p1-format"
+      ],
+      "needs": {
+        "p1-format": "needs the ledger file format to read entries and sum totals"
+      }
     },
     {
       "id": "p2",
@@ -89,8 +95,13 @@ Goal: a household knows what it spent last month.
       "kind": "slice",
       "status": "todo",
       "depends_on": [
-        "p2"
-      ]
+        "p2-add",
+        "p2-list"
+      ],
+      "needs": {
+        "p2-add": "needs stored expenses across months",
+        "p2-list": "needs monthly total calculation to compare against"
+      }
     },
     {
       "id": "p3",
@@ -107,8 +118,11 @@ Goal: a household knows what it spent last month.
       "kind": "slice",
       "status": "todo",
       "depends_on": [
-        "p3"
-      ]
+        "p2-add"
+      ],
+      "needs": {
+        "p2-add": "needs expense writing to store imported statement lines"
+      }
     },
     {
       "id": "p4",
@@ -125,8 +139,11 @@ Goal: a household knows what it spent last month.
       "kind": "slice",
       "status": "todo",
       "depends_on": [
-        "p4"
-      ]
+        "p2-add"
+      ],
+      "needs": {
+        "p2-add": "needs persisted ledgers written with entry ids"
+      }
     },
     {
       "id": "p5",

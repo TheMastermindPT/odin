@@ -162,7 +162,10 @@ describe("lane rules", () => {
 
 	it("caps fix loops at two rounds, then asks the developer", () => {
 		const [text] = workflowTexts();
-		expect(text).toMatch(/After 2 fix rounds, stop and ask the developer/i);
+		// The cap stop is for blockers only: 0 blockers ends the reviews instead.
+		expect(text).toMatch(
+			/After 2 fix rounds, with a blocker still open or its fix read by no review, stop and ask the developer/,
+		);
 		expect(text).toMatch(/never start a third round/i);
 		expect(text).toMatch(/never turns unresolved findings/i);
 		expect(text).toMatch(
@@ -170,7 +173,9 @@ describe("lane rules", () => {
 		);
 		expect(text).toMatch(/stop and ask the developer with `ask_user_question`/);
 		const dispatch = joined(readFileSync(dispatchPath, "utf8"));
-		expect(dispatch).toMatch(/After 2 fix rounds/i);
+		expect(dispatch).toMatch(
+			/After 2 fix rounds \([^)]*\), with a blocker still open or its fix read by no review, stop and ask the developer/,
+		);
 		expect(dispatch).not.toMatch(/no fixed retry cap/i);
 		expect(dispatch).toMatch(/never converts unresolved findings/i);
 		expect(dispatch).toMatch(
@@ -178,11 +183,12 @@ describe("lane rules", () => {
 		);
 	});
 
-	it("ends a stage's reviews at 0 blockers: picked fixes start no new round", () => {
+	// Who settles each point is pinned in fewer-stops-prose.test.mjs.
+	it("ends a stage's reviews at 0 blockers: the fixes start no new round", () => {
 		// The full rule lives in artifact-review-dispatch.md; the workflow only points to it.
 		const text = joined(readFileSync(workflow, "utf8"));
 		expect(text).toMatch(
-			/When a completed review returns 0 blockers \(0 pair `blocker` rows and 0 `slice-verifier` `VIOLATION` entries\), that stage's reviews end:[^.]*fixes the developer picks start no new review; `artifact-review-dispatch\.md` \(\*\*Zero-blocker round\*\*\)/,
+			/When a completed review returns 0 blockers \(0 pair `blocker` rows and 0 `slice-verifier` `VIOLATION` entries\), that stage's reviews end:[^.]*its fixes start no new round; `artifact-review-dispatch\.md` \(\*\*Zero-blocker round\*\*\)/,
 		);
 		expect(text).toContain(
 			"never start a third round unasked. Before asking, run",
@@ -201,15 +207,10 @@ describe("lane rules", () => {
 		for (const duty of [
 			/Only a blocker starts a new review round\./,
 			/a completed review, intent or candidate, returns 0 blockers/,
-			/the developer still confirms every row \(never invent a decision\)/,
-			/fix only those and dispatch no reviewer\./,
-			/In intent mode, re-record the body hash, save the change as a diff[^.]*they approve that exact text,/,
+			/Fix only the points chosen for a fix and dispatch no reviewer beyond \*\*the delta pass\*\*\. A fix that changes an approved contract is never one of these: it goes through `\/odin:revise`\./,
+			/In intent mode, fold the points .*? Re-record the body hash, save the change as a diff[^.]*they approve that exact text,/,
 			/re-run the deterministic checks and preflight on the new candidate/,
-			/the unreviewed delta, recorded as residual risk/,
-			/one targeted pass, when the developer asks for it or a production line in the delta touches authentication or permissions, money, deleting or migrating stored data, concurrency/,
-			/counts toward the 2-round cap[^.]*\(never start a third round unasked\)/,
-			/For test-only edits, that pass re-runs `artifact-coverage-reviewer`; for production-code edits, `artifact-code-reviewer`/,
-			/never start another round\. A fix that changes an approved contract is never one of these: it goes through `\/odin:revise`\./,
+			/unreviewed delta, recorded as residual risk/,
 		])
 			expect.soft(rule).toMatch(duty);
 		// The zero-blocker rule sits after the clearance paragraph.
@@ -238,7 +239,7 @@ describe("lane rules", () => {
 		const implement = skill("implement");
 		expect(implement).not.toMatch(/independent reviews after any edit/);
 		expect(implement).toMatch(
-			/the independent reviews when the last round returned a blocker; after a round with 0 blockers, picked fixes follow \*\*Zero-blocker round\*\*/,
+			/the independent reviews when the last round returned a blocker; after a round with 0 blockers, the small points and their fixes follow \*\*Zero-blocker round\*\*/,
 		);
 		expect(implement).toMatch(
 			/after a second one, or after fixes picked from a clear review, it runs again only if they said so/,

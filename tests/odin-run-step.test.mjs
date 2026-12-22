@@ -105,6 +105,20 @@ describe("R10 every state odin next can give", () => {
 		},
 	);
 
+	it.each([
+		["/odin:design /r/a b/intent.md s3", "alpha s3"],
+		["/odin:design '/r/a b/intent.md' s3", "alpha s3"],
+		["/odin:design /r/alpha", "alpha"],
+	])("%s is labelled %s", (next, label) => {
+		const fields = {
+			state: "slice-owed",
+			who: "agent",
+			feature: "alpha",
+			slice: null,
+		};
+		expect(plan(fields, next).label).toBe(label);
+	});
+
 	it("a command is its arguments as a list: quotes are read, nothing is expanded", () => {
 		const next =
 			"odin reprove-red --test 'a b; rm -rf $HOME && x' --commit abc";

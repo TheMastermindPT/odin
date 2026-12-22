@@ -209,6 +209,36 @@ type WriteSet = {
 	readonly files: ReadonlySet<string>;
 };
 
+/** The files one slice of the worktree read as `status` declares by name, and what it
+    declares that is no one file (a folder, a pattern, a line not read as a file); throws
+    when its file cannot be read. What is left out also goes to `diagnostics`, behind
+    `name`. */
+export const sliceWriteSet = (
+	status: { readonly home: AbsPath; readonly repo: StatusRead["repo"] },
+	slice: { readonly file: SliceView["file"]; readonly id: SliceView["id"] },
+	name: string,
+	diagnostics: string[],
+): { readonly files: string[]; readonly left: string[] } => {
+	const text = readFileSync(join(status.home, slice.file), "utf-8");
+	const { behaviors } = contractOf(text, slice.id);
+	const tracked: string[] = [];
+	const read = declaredWriteSet(
+		normativeOf(text),
+		behaviors,
+		trackedAt(status.repo.root, [null], tracked),
+	);
+	const note = leftOutNote(read);
+	if (note) diagnostics.push(`${name}: ${note}`);
+	diagnostics.push(...tracked.map((one) => `${name}: ${one}`));
+	return {
+		files: read.paths.filter(isConcrete),
+		left: [
+			...read.paths.filter((path) => !isConcrete(path)),
+			...(note ? [note] : []),
+		],
+	};
+};
+
 /** The concrete write-set of the row's active slice, or null without one. */
 const writeSetOf = (
 	{ row, status }: Read,
@@ -218,19 +248,8 @@ const writeSetOf = (
 	const slice = activeSlice(status);
 	if (slice === null) return null;
 	try {
-		const text = readFileSync(join(status.home, slice.file), "utf-8");
-		const { behaviors } = contractOf(text, slice.id);
 		const name = `${row.path}: write-set of ${slice.file}`;
-		const tracked: string[] = [];
-		const read = declaredWriteSet(
-			normativeOf(text),
-			behaviors,
-			trackedAt(status.repo.root, [null], tracked),
-		);
-		const left = leftOutNote(read);
-		if (left) diagnostics.push(`${name}: ${left}`);
-		diagnostics.push(...tracked.map((note) => `${name}: ${note}`));
-		const files = read.paths.filter(isConcrete);
+		const { files } = sliceWriteSet(status, slice, name, diagnostics);
 		return { path: row.path, slice: slice.file, files: new Set(files) };
 	} catch (error) {
 		diagnostics.push(

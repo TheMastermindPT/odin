@@ -7,7 +7,7 @@ Everything in the README, in full detail.
 
 Coding agents make writing code cheap, which means **building the wrong thing, shipping fake-green tests, accumulating quiet architectural rot, and rubber-stamping AI reviews** happen ten times faster too.
 
-Most prompt packs answer that with longer instructions. Odin pairs **21 composable slash workflows, 20 read-only specialist subagents, 30 standalone `odin` CLI commands, and Claude Code lifecycle hooks** to enforce five real checks across the loop:
+Most prompt packs answer that with longer instructions. Odin pairs **21 composable slash workflows, 20 read-only specialist subagents, 33 standalone `odin` CLI commands, and Claude Code lifecycle hooks** to enforce five real checks across the loop:
 
 1. **Alignment before code, not after a 2,000-line diff**
    - `/odin:discover` interviews you one question at a time in your own vocabulary and ends with a teach-back consensus check before a single file is touched.
@@ -78,14 +78,76 @@ Every stage is optional and composable:
 Odin ships a standalone, zero-dependency CLI (`bin/odin`, plus `bin/odin.cmd` when placed on Windows `PATH`) so you can run the same deterministic checks outside Claude Code or inside CI. Every command emits one strict JSON envelope and supports `--schema`:
 
 - **Setup & hygiene:** `odin init`, `odin doctor` (plus `odin doctor --tools`), `odin config --schema`, `odin clean` (dry-run by default), `odin preserve` (`--worktree`, `--remove`), `odin status` (`--all`, `--brief`, `--resolve`), `odin stats`
-- **Step by step:** `odin next` names the one next step and its reason; `odin run` (`--feature`, `--answer`, `--max-steps`, `--dry-run`) does those steps from a linked worktree, each skill in a fresh Claude session, and shows what they do and ask in the window you started it in. It goes on to the next slice your design names; it never approves, accepts, pushes or opens a pull request. It needs Claude Code 2.1.259 or later
+- **Step by step:** `odin next` names the one next step and its reason; `odin run` (`--worktree`, `--feature`, `--answer-to`, `--answer`, `--language`, `--max-steps`, `--dry-run`, `--questions`) does those steps from a linked worktree (or up to `run.max_features` features from the main checkout), each skill in a fresh Claude session, and shows what they do and ask in the window you started it in. It goes on to the next slice your design names; it never approves, accepts, pushes or opens a pull request. It needs Claude Code 2.1.259 or later; `odin overlap` (`--worktree`) checks which features in linked worktrees may run together
 - **Slice verification:** `odin approve`, `odin accept`, `odin preflight`, `odin reprove-red` (`--repeat 2`, `-- <cmd>` escape hatch), `odin proof` (`show`), `odin packet`, `odin fix-packet`, `odin glossary`, `odin seam-fit`, `odin decide`
-- **PR & quality gates:** `odin scan` (`--range`, `--all`, `--staged`, opt-in `--audit`), `odin evidence` (`--post`, `--reprove`), `odin surface`, `odin ratchet` (`--update`, `--selftest`), `odin lessons` (`check`, `list`), `odin migrations`, `odin facts-sweep` (`--json`, `--out`)
-- **Planning & cross-model:** `odin map`, `odin import-map`, `odin board` (`--stdout`, `--text`, `--open`), `odin cross` (`packet`, `schema`, `run`, `ingest`)
+- **PR & quality gates:** `odin scan` (`--range`, `--all`, `--staged`, opt-in `--audit`), `odin evidence` (`--post`, `--reprove`), `odin surface`, `odin ratchet` (`--update`, `--selftest`), `odin lessons` (`check`, `list`), `odin migrations`, `odin facts-sweep` (`--json`, `--out`), `odin queue` (`--slots`, `--max-wait`, `--label`, `-- <cmd>`), `odin suite-proof` (`--commit`)
+- **Planning & cross-model:** `odin map` (`check`, `plan`, `sync`, `publish`), `odin import-map`, `odin board` (`--stdout`, `--text`, `--open`), `odin cross` (`packet`, `schema`, `run`, `ingest`)
 
 Run `odin --help` to list the commands, `odin <command> --help` for one command's usage, or `odin <command> --schema` to inspect its contract.
 
 </details>
+
+## Settings
+
+All settings live in `.odin/config.json` at the repository root. Odin works with no config file and uses the defaults below. Setting a section or list to `null` counts as leaving it out, and unknown keys are rejected so a typo never passes silently.
+
+Running `/odin:init` writes `.odin/config.json` with `"$schema": "./config.schema.json"` and `.odin/config.schema.json` beside it so your editor suggests keys as you type. You can also generate the schema yourself with `odin config schema`.
+
+### Common settings
+
+| Key | What it does | Default | Example |
+| --- | --- | --- | --- |
+| `runners[].match` | Root-relative glob (`*`, `**`, `?` only) picking which test files a `runners` entry applies to. The first matching entry wins. | Auto-detected (`[]`) | `"web/tests/e2e/**"` |
+| `runners[].runner` | Test runner for matching files: `vitest`, `playwright`, `pytest`, or `jest`. | Auto-detected | `"playwright"` |
+| `runners[].root` | Folder the runner runs from, relative to the repository root (`"."` for the root). | Auto-detected | `"web"` |
+| `suite.command` | Full test suite command as a list of words. Only an `odin queue` run of these exact words from the root counts for `odin suite-proof`. | `null` (none) | `["pnpm", "test"]` |
+| `run.max_features` | How many features `odin run` moves at once from one window (integer `1` to `4`). | `2` | `3` |
+| `review.cross.driver` | Turns on opt-in headless cross-model review (`odin cross run`): `auto` or `agy`. Required when `review.cross` is set. | Off (`review.cross` is `null`) | `"auto"` |
+| `review.cross.model` | Optional model name passed to the cross-model driver. | Driver default | `"gpt-5"` |
+| `review.cross.effort` | Optional reasoning effort for the cross-model driver: `low`, `medium`, `high`, `xhigh`, or `max`. | Driver default | `"high"` |
+| `guidance.mode` | How folder-level `AGENTS.md` guidance reaches Claude: `inline` (loaded via `CLAUDE.md` shims) or `shadow` (injected by hook when files are touched). | `"inline"` | `"shadow"` |
+| `maturity` | How strict advisory checks and `odin migrations` are: `prototype`, `standard`, or `production`. Never relaxes safety gates. | `"standard"` | `"production"` |
+
+```json
+{
+	"$schema": "./config.schema.json",
+	"version": 1,
+	"runners": [
+		{ "match": "web/tests/e2e/**", "runner": "playwright", "root": "web" }
+	],
+	"suite": { "command": ["pnpm", "test"] },
+	"run": { "max_features": 2 },
+	"review": { "cross": { "driver": "auto", "effort": "high" } },
+	"guidance": { "mode": "inline" },
+	"maturity": "standard"
+}
+```
+
+### Advanced
+
+| Key | What it does | Default | Example |
+| --- | --- | --- | --- |
+| `$schema` | Editor pointer to the JSON Schema file. Ignored by Odin's parser. | Written as `"./config.schema.json"` by `odin init` | `"./config.schema.json"` |
+| `version` | Schema version of `.odin/config.json`. Must be `1` when the file exists. | `1` (required) | `1` |
+| `guidance.stale_after` | Commits touching a folder after its `AGENTS.md` last changed before it reads as stale (integer `>= 1`). | `20` | `25` |
+| `guidance.root_stale_after` | Commits before the root `AGENTS.md` reads as stale (integer `>= 1`). | `5` | `10` |
+| `seam_fit.max_areas` | Top-level area count above which `odin seam-fit` asks about a prep refactor (integer `>= 0`). | `3` | `4` |
+| `seam_fit.max_modules` | Module count above which `odin seam-fit` asks about a prep refactor (integer `>= 0`). | `6` | `8` |
+| `seam_fit.max_layers` | Layer count above which `odin seam-fit` asks about a prep refactor (integer `>= 0`). | `2` | `3` |
+| `secrets.allow[].path` | Root-relative glob for an accepted `odin scan` finding. | `[]` | `"tests/fixtures/key.pem"` |
+| `secrets.allow[].rule_id` | Built-in `odin scan` rule id accepted for that path (`unreadable` and `too-large` can never be allowed). | Required in entry | `"private-key"` |
+| `secrets.allow[].reason` | Non-empty reason explaining why the accepted `odin scan` finding is safe. | Required in entry | `"Synthetic test fixture"` |
+| `secrets.read_allow[].path` | Root-relative glob letting Claude read a file past the secret-read guard. | `[]` | `".env.example"` |
+| `secrets.read_allow[].reason` | Non-empty reason explaining why reading the path is safe. | Required in entry | `"Template with placeholder values"` |
+| `reprove.shadow` | Set to `"two-sided"` to add two-sided shadow judging to every `odin reprove-red` red re-proof (refactor pins stay unshadowed). | `null` (off) | `"two-sided"` |
+| `architecture.postgres_stats_env` | Name of an environment variable (uppercase letters, digits, `_`, never a URL) holding a Postgres URL for `/odin:architectural-review` runtime DB evidence. | `null` (off) | `"DATABASE_URL"` |
+| `facts.shadow` | When `true`, runs the text scanner beside the Python facts adapter and logs disagreements to `<git-common-dir>/odin/facts-shadow.jsonl`. | `false` | `true` |
+| `facts.python` | Path from the repository root to the Python interpreter for the Python facts adapter. | Auto-detected | `".venv/bin/python"` |
+| `ratchets[].id` | Short unique name (letters, digits, `.`, `_`, `-`, max 64 chars, case-insensitively unique) for an `odin ratchet` entry. | `[]` | `"todo-count"` |
+| `ratchets[].pattern` | Literal text or `re:<regex>` counted in matching files for a pattern ratchet. Cannot be combined with `rule`. | Required in pattern entry | `"TODO"` |
+| `ratchets[].rule` | Path to a `.yml` or `.yaml` ast-grep rule under `.odin/rules/` (outside `.odin/rules/tests/`, max 15 rule entries). Cannot be combined with `pattern`. | Required in rule entry | `".odin/rules/no-eval.yml"` |
+| `ratchets[].paths` | Non-empty list of root-relative globs checked by the ratchet. Required for pattern entries; optional for rule entries. | `["**"]` for rule entries | `["src/**"]` |
+| `ratchets[].direction` | Direction the ratchet count is allowed to move: `"down"` only. | `"down"` | `"down"` |
 
 <details>
 <summary><b>Requirements and optional tools</b></summary>

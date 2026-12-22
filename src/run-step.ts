@@ -103,6 +103,9 @@ export type Plan = (
 	readonly state: string;
 	/** The feature and slice, or the scope, as the printed lines name the work. */
 	readonly label: string;
+	readonly feature: string | null;
+	/** The slice file of the step, as `odin next` gives it; null without one. */
+	readonly slice_file: string | null;
 	/** The same for two answers that are the same step. */
 	readonly key: string;
 	/** Which of two bases the step counts from, when one was passed over. */
@@ -185,15 +188,26 @@ const baseNote = ({ diagnostics }: Envelope): string | null =>
 		.find((line) => line.startsWith(BASE_MARK))
 		?.slice(BASE_MARK.length) ?? null;
 
+/** The slice of the step: the one `odin next` is at, or the one that has no file yet and
+    is only named at the end of its design call; null for a step of the whole feature. */
+const sliceOf = ({ slice, state, next }: Data): string | null => {
+	if (slice !== null || state !== "slice-owed") return slice;
+	return /\.md["']? (\S+)$/.exec(next)?.[1] ?? null;
+};
+
 /** What to do for `odin next`'s answer (see the header). */
 export const planOf = (answer: Answer): Plan => {
 	const data = readData(answer);
 	refuseFlat(data);
-	const { next, feature, slice, scope, state, gate, reason } = data;
+	const { next, feature, slice, scope, state, gate, reason, slice_file } = data;
 	return {
 		...(data.who === "human" ? personOf(data) : workOf(data)),
 		state,
-		label: [feature ?? scope, slice].filter((part) => part !== null).join(" "),
+		feature,
+		slice_file,
+		label: [feature ?? scope, sliceOf(data)]
+			.filter((part) => part !== null)
+			.join(" "),
 		key: JSON.stringify([state, feature, slice, next, reason, gate?.evidence]),
 		base: baseNote(answer.envelope),
 	};

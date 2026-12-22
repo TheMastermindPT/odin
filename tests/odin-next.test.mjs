@@ -18,6 +18,7 @@ import {
 	passedAt,
 	perform,
 	preflightAt,
+	preflightOf,
 	redAt,
 	review,
 	S1,
@@ -67,8 +68,8 @@ describe("B1: proof is joined by contract id at the full candidate sha", () => {
 					],
 				},
 			});
-			expect(envelope.next).toBe("odin preflight");
-			expect(lastLine(envelope)).toBe("NEXT: odin preflight");
+			expect(envelope.next).toBe(preflightOf(w));
+			expect(lastLine(envelope)).toBe(`NEXT: ${preflightOf(w)}`);
 		},
 		TIMEOUT,
 	);
@@ -132,7 +133,7 @@ describe("B3: broken or unsure comes before missing", () => {
 			redAt(w.dir, w.Y, "B1", {
 				tests: [
 					{
-						id: "tests/a.test.mjs::B1: x",
+						id: "tests/a.test.mjs::B1: adds",
 						behaviour: "B1",
 						bucket: "passed",
 						two_sided: null,

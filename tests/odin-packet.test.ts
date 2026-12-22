@@ -24,6 +24,8 @@ import { contentHashOf } from "../skills/_shared/validate-artifact.mjs";
 import { gatePacket } from "../src/cross-gate.ts";
 import { validate } from "./helpers/json-schema.ts";
 import { runOdin } from "./helpers/odin.ts";
+import { odinHere } from "./helpers/printed.ts";
+import { repoCopy } from "./helpers/repo-copy.ts";
 import { scaled } from "./helpers/timeout.mjs";
 
 const TEST_TIMEOUT = scaled(120_000);
@@ -151,8 +153,8 @@ const freshDir = (home: boolean): string => {
 	return realPosix(dir);
 };
 
-const repo = (options: { intent?: string | null; home?: boolean } = {}) => {
-	const dir = freshDir(options.home ?? false);
+/** git, file writing and commits in the repository at `dir`. */
+const toolsIn = (dir: string) => {
 	const git = (...args: string[]) =>
 		execFileSync("git", args, { cwd: dir, encoding: "utf-8" }).trim();
 	const put = (rel: string, text: string) => {
@@ -166,6 +168,13 @@ const repo = (options: { intent?: string | null; home?: boolean } = {}) => {
 		git("commit", "-q", "-m", message);
 		return git("rev-parse", "HEAD");
 	};
+	return { git, put, commit };
+};
+
+/** The history every test starts from, made in `dir`: three rounds that change two files
+    together, then a base and a candidate commit. */
+const history = (dir: string, intent: string | null) => {
+	const { git, put, commit } = toolsIn(dir);
 	git("init", "-q", "-b", "main");
 	git("config", "user.email", "p@example.invalid");
 	git("config", "user.name", "p");
@@ -185,8 +194,7 @@ const repo = (options: { intent?: string | null; home?: boolean } = {}) => {
 		commit(`round ${round}`);
 	}
 	put("tests/cart.test.ts", 'it("B1: rejects at capacity", () => {});\n');
-	if (options.intent !== null)
-		put(`${FEATURE}/intent.md`, options.intent ?? INTENT);
+	if (intent !== null) put(`${FEATURE}/intent.md`, intent);
 	put(SLICE, SLICE_TEXT);
 	put(`${FEATURE}/slices/02-s2.md`, OTHER_SLICE);
 	const base = commit("base");
@@ -194,10 +202,24 @@ const repo = (options: { intent?: string | null; home?: boolean } = {}) => {
 	put("src/stray.ts", "export const s = 1;\n");
 	put(`${FEATURE}/slices/01-s1.md`, `${SLICE_TEXT}\n- appended.\n`);
 	const candidate = commit("candidate");
-	const patch = put("out/s1.patch", git("diff", base, candidate) || "empty\n");
+	put("out/s1.patch", git("diff", base, candidate) || "empty\n");
+	return { base, candidate };
+};
+
+const repo = (options: { intent?: string | null; home?: boolean } = {}) => {
+	const dir = freshDir(options.home ?? false);
+	const intent = options.intent === undefined ? INTENT : options.intent;
+	const { base, candidate } = repoCopy(
+		`packet history ${JSON.stringify(intent)}`,
+		dir,
+		(at) => history(at, intent),
+	);
+	const { git, put, commit } = toolsIn(dir);
+	const patch = join(dir, "out", "s1.patch");
+	// In this process: the tests that name `runOdin` run the real `odin packet`.
 	const packet = (...args: string[]) => {
-		const res = runOdin(["packet", ...args], dir);
-		return { status: res.status, env: res.json() as Env };
+		const { text, exitCode } = odinHere(["packet", ...args], dir);
+		return { status: exitCode, env: JSON.parse(text) as Env };
 	};
 	const candidateArgs = [
 		"--mode",
@@ -214,7 +236,8 @@ const repo = (options: { intent?: string | null; home?: boolean } = {}) => {
 	return { dir, base, candidate, git, put, commit, packet, candidateArgs };
 };
 
-const schemaOf = (cwd: string) => runOdin(["packet", "--schema"], cwd).json();
+const schemaOf = (cwd: string) =>
+	JSON.parse(odinHere(["packet", "--schema"], cwd).text);
 
 const headingsOf = (rendered: string) =>
 	rendered.split("\n").filter((line) => /^## /.test(line));

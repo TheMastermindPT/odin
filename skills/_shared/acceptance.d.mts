@@ -14,6 +14,20 @@ export type AcceptanceRecord = {
 	readonly provenance: Provenance | null;
 	/** Why there is no provenance; only beside a null one. */
 	readonly provenance_note?: string;
+	/** What the developer knowingly accepted without; absent when nothing. */
+	readonly unproven?: Unproven;
+};
+
+/** The proofs an acceptance was given without, and why they could not be made. */
+export type Unproven = {
+	readonly proofs: readonly string[];
+	readonly reason: string;
+};
+
+type AcceptanceRefusal = {
+	readonly decision: "refused";
+	readonly reason: string;
+	readonly changes: readonly string[];
 };
 
 export type AcceptanceResult =
@@ -22,11 +36,20 @@ export type AcceptanceResult =
 			readonly path: string;
 			readonly record: AcceptanceRecord;
 	  }
+	| AcceptanceRefusal;
+
+export declare const planAcceptance: (
+	artifact: string,
+	rev: string,
+	root?: string,
+) =>
 	| {
-			readonly decision: "refused";
-			readonly reason: string;
-			readonly changes: readonly string[];
-	  };
+			readonly decision: "plain";
+			/** The full id, and the worktree it was resolved in. */
+			readonly commit: string;
+			readonly worktree: string;
+	  }
+	| AcceptanceRefusal;
 
 export declare const recordAcceptance: (
 	artifact: string,
@@ -35,6 +58,7 @@ export declare const recordAcceptance: (
 	options?: {
 		/** `<path:line>` where the acceptance is written; then no human answer is claimed. */
 		readonly evidence?: string | undefined;
+		readonly unproven?: Unproven | undefined;
 		readonly now?: number;
 		readonly windowMs?: number;
 	},

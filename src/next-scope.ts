@@ -50,6 +50,7 @@ import {
 	type FeatureView,
 } from "./status-artifacts.ts";
 import { agoText, waitingOn } from "./status-waiting.ts";
+import { targetMerges, targetMergesIn } from "./target-merge.ts";
 
 export type Outcome = Placed & {
 	readonly context: string;
@@ -110,11 +111,13 @@ const designOutcome = (r: NextReads, file: string, call: Call): Placed => {
 		};
 	const contract = designContract(r, file, call);
 	const doc = r.docAt(file);
-	const head = headOf(r);
-	const base = firstBase(
-		r,
-		head,
-		() => r.sliceLook.preflightAt(null, contract, head) !== null,
+	const tip = headOf(r);
+	const merged = targetMerges(r.root, tip);
+	const head = merged?.work ?? tip;
+	const base = firstBase(r, head, () =>
+		r
+			.preflightsOf({ feature: null, contract, abs: r.abs(file) })
+			.some((p) => p.commit === head),
 	);
 	const where = (lane: Lane): Where =>
 		placed(
@@ -146,7 +149,9 @@ const designOutcome = (r: NextReads, file: string, call: Call): Placed => {
 		doc: shown,
 		folder: shown,
 		base,
-		head,
+		head: tip,
+		merged,
+		merges: targetMergesIn(r.root, { base, tip }),
 		fast: lane.fast,
 		toAccept: [],
 		later: null,
