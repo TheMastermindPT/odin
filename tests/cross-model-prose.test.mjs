@@ -1,6 +1,7 @@
 // tests/cross-model-prose.test.mjs — the cross-model (`odin cross`) prose, wired verbatim:
 // the Mechanism Options steps (scout packet, optional cross-model scout), the scout's
-// JSON honesty contract, design's offer, the review dispatch paragraph, implement's
+// JSON honesty contract, design's offer (the scout only when the developer asks;
+// `review.cross` alone never starts it), the review dispatch paragraph, implement's
 // offer, and deep-review's verification of cross-model findings. The wording is the
 // prose owner's; each piece is pinned exactly once, between its neighbours.
 
@@ -21,14 +22,8 @@ const read = (path) =>
 const SCOUT_PACKET =
 	'For a feature slice, build this packet mechanically with `odin packet --mode scout --slice-file <slice file> [--base <rev>] [--trigger "<reason>"] [--seam-fit "<line>"] [--do-not-read <path>]... [--for-cross] --out <path>`; it shows `Outcomes` in place of the Test Contract, warns when it has only a contract to show, drops `Architecture`, `Decisions`, `Approach`, `Chosen mechanism`, `Developer Context`, `TDD Evidence`, and `Already rejected` at every heading level, emits repo-relative paths only, and with `--for-cross` runs the pre-send secret, personal-path, and `ODIN_PRIVATE_TERMS` gate before writing anything (exit `2`, `{ file, line, rule_id }` only on any hit).';
 
-const CROSS_SCOUT =
-	'3b. **Optional cross-model scout (opt-in, human-approved).** When `.odin/config.json` sets `review.cross`, or when the developer asks for a second model, offer a cross-model scout alongside `odin:mechanism-scout` and ask the developer before sending the packet outside this session. Once approved, build the scout packet with `--for-cross` (pre-send gated) and choose one path: (a) **T3 Code**: fetch the answer JSON Schema with `odin cross schema --role scout`, pass the gated scout packet and schema to a read-only `delegate_task` child on the other provider (for example Antigravity), save its JSON reply, and run `odin cross ingest --role scout --file <reply.json> --rev <base> --provider <p> --model <m>`; or (b) **headless CLI**: run `odin cross run --role scout --packet <packet.md> --rev <base>` (pass `--driver <name>` only when the developer explicitly asked for a second model in this session while `review.cross` is off; never pass `--driver` unasked; note `--base` is for `--role review` only; the pre-send gate checks packet and prompt for secrets and personal paths before spawning `agy` in a detached worktree at `<base>`). Treat `unavailable` (when all drivers failed, follow its T3 pointer; when config is off and no `--driver` was requested, ask the developer) and `broken` (tampered worktree, bad schema, escaping path) as distinct open states under step 6, never as "no alternatives". Save the normalised JSON beside `mechanism-options-<n>.md` as `mechanism-options-<n>-cross.json`; its `options` rows, `anchored`, and `fewer_than_two_reason` follow the same comparison and honesty rules as `odin:mechanism-scout`.';
-
 const SCOUT_JSON =
 	"Cross-model scout runs (`odin cross run|ingest --role scout`) use the same honesty contract in JSON: `options[]` with one object per column, optional `anchored`, and optional `fewer_than_two_reason` (blank strings do not count; fewer than two options without `fewer_than_two_reason` reads `uncertain`).";
-
-const DESIGN =
-	"When `.odin/config.json` enables `review.cross` (or the developer requests another model), offer the cross-model scout option in **Mechanism Options** and confirm with the developer before sending the packet externally.";
 
 const DISPATCH =
 	'**Optional cross-model review (opt-in, human-approved).** A slice review runs it only when the developer explicitly asks for a second model for that review. `review.cross` in `.odin/config.json` does not turn it on here: it runs the cross-model review once per feature, at deep-review. Ask the developer before sending the packet externally. Build the portable packet with `odin packet --mode <intent|candidate> --for-cross ... --out <packet.md>` (repo-relative paths only, same frozen identity and contract hashes; `--for-cross` runs the pre-send secret, personal-path, and `ODIN_PRIVATE_TERMS` gate and exits `2` with `{ file, line, rule_id }` only and nothing written on any hit). Then choose one path: (a) **T3 Code**: fetch the answer JSON Schema with `odin cross schema --role review`, pass the gated packet and schema to a read-only `delegate_task` child on the other provider, save its JSON reply, and run `odin cross ingest --role review --file <reply.json> --rev <rev> --provider <p> --model <m>` (pass `--driver agy` instead of the default `t3` when ingesting a hand-run `agy` answer); or (b) **headless CLI**: run `odin cross run --role review --packet <packet.md> --rev <rev> [--base <base>]` (pass `--driver <name>`, such as `--driver agy`, only when the developer explicitly asked for a second model in this session while `review.cross` is off; never pass `--driver` unasked; `--base <base>` attaches `diff.patch` and is for `--role review` only; the pre-send gate checks packet, prompt, and patch before spawning and stops on `changes-required`). Save the normalised result under the slice\'s `evidence/reviews` folder as `cross-review-<round>.json`. Findings marked `ingest_status: "ok"` join the merged `## Plan Review` table with `source` set to lowercase `cross:<provider>/<model>` (never overriding mandatory reviewers), mapping cross severities to table tiers (`blocker` -> `blocker`, `major` -> `concern`, `minor` and `nit` -> `suggestion`) with `plan-loc: n/a`, `codebase-loc: <first evidence path:startLine>`, `dimension: cross-review`, `finding: <title>: <claim>`, and `recommendation: see claim`; findings marked `rejected-by-ingest` stay in diagnostics and never enter the table. Record `unavailable` or `broken` cross-model outcomes separately above the table without waiving mandatory reviews.';
@@ -80,12 +75,29 @@ describe("the cross-model prose", () => {
 		);
 	});
 
-	it("the dimension sweep holds the cross-model scout as item 3b, between steps 3 and 4", () => {
-		pinned(
-			"skills/_shared/dimension-sweep-and-checkpoint.md",
-			CROSS_SCOUT,
-			`\n   chosen mechanism anyway.\n${CROSS_SCOUT}\n4. **Compare, then decide with the developer.**`,
+	it("the dimension sweep runs the cross-model scout only on the developer's ask, between steps 3 and 4, and reports a failed call once as unavailable", () => {
+		const text = read("skills/_shared/dimension-sweep-and-checkpoint.md");
+		const head = "**Optional cross-model scout";
+		expect(text.split(head)).toHaveLength(2);
+		const at = text.indexOf(head);
+		expect(
+			text.indexOf("3. **Dispatch one `odin:mechanism-scout`**"),
+		).toBeLessThan(at);
+		expect(
+			text.indexOf("4. **Compare, then decide with the developer.**"),
+		).toBeGreaterThan(at);
+		const item = text.slice(at, text.indexOf("\n", at));
+		expect(item).toContain(
+			"only when the developer explicitly asks for a second model",
 		);
+		expect(item).toContain(
+			"`review.cross` in `.odin/config.json` does not turn it on here",
+		);
+		expect(item).not.toMatch(
+			/When `\.odin\/config\.json` sets `review\.cross`/,
+		);
+		expect(item).toContain("report it at once as `unavailable`");
+		expect(item).toContain("never retry it in a loop");
 	});
 
 	it("mechanism-scout states the JSON honesty contract after its OPTION-count line", () => {
@@ -96,11 +108,22 @@ describe("the cross-model prose", () => {
 		);
 	});
 
-	it("design offers the cross-model scout at the end of its Mechanism Options bullet", () => {
-		pinned(
-			"skills/design/SKILL.md",
-			DESIGN,
-			`\`unavailable\`, \`broken\` and \`anchored\` are open questions there. ${DESIGN}\n- In the normal lane (**Lanes**), when a decision rejects an option`,
+	it("design offers the cross-model scout in its Mechanism Options bullet only on the developer's ask, never for review.cross alone", () => {
+		const text = read("skills/design/SKILL.md");
+		const head =
+			"- In the normal lane (**Lanes**), when the next slice adds or changes a load-bearing mechanism";
+		expect(text.split(head)).toHaveLength(2);
+		const at = text.indexOf(head);
+		const bullet = text.slice(at, text.indexOf("\n", at));
+		expect(bullet).toContain(
+			"Only when the developer explicitly asks for a second model for this scout",
+		);
+		expect(bullet).toContain(
+			"`review.cross` in `.odin/config.json` does not turn it on here",
+		);
+		expect(bullet).toContain("offer the cross-model scout option");
+		expect(text).not.toContain(
+			"enables `review.cross` (or the developer requests",
 		);
 	});
 
