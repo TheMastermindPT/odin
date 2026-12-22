@@ -49,7 +49,7 @@ const effortOf = (
 	return { effort: only };
 };
 
-export type PlanData = Plan & {
+type PlanData = Plan & {
 	readonly effort: string;
 	readonly path: string;
 	readonly max_features: number;
@@ -77,7 +77,7 @@ const holdsBackLine = ({ holds_back }: PlanData): string =>
 	`holds back: ${holds_back === null ? "none" : `${shown(holds_back.id)} (${holds_back.waiting} waiting)`}`;
 
 /** The plan as short plain lines. */
-export const planLines = (data: PlanData, notes: readonly string[]) => [
+const planLines = (data: PlanData, notes: readonly string[]) => [
 	`map plan: ${data.effort} (${data.path})`,
 	`start now: ${list(data.start_now)} (at most ${data.max_features} features at once, ${data.free_slots} free)`,
 	...(data.blocked.length > 0 ? [`blocked: ${list(data.blocked)}`] : []),

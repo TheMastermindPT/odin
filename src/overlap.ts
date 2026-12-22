@@ -119,7 +119,7 @@ const TEXT = schema.string();
 const TEXTS = schema.array(TEXT);
 const MAYBE = schema.oneOf(TEXT, schema.null());
 
-export const PAIR_SCHEMA = schema.object({
+const PAIR_SCHEMA = schema.object({
 	worktrees: TEXTS,
 	features: schema.array(MAYBE),
 	result: schema.oneOfValues(KINDS),

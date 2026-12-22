@@ -11,7 +11,7 @@
 // requirements list or a lock file; any other file, other Markdown too, is source. On
 // Windows one name in two cases is one file. Pure.
 //
-// Importable: isGuide, pairResult, Side, Merge, Dependency, Result, Kind.
+// Importable: pairResult, Side, Merge, Dependency, Result.
 
 import { posix } from "node:path";
 
@@ -37,7 +37,7 @@ const LISTS: ReadonlySet<string> = new Set([
 ]);
 
 /** Whether `path` is a guide, a manifest or a list, which two features may share. */
-export const isGuide = (path: string): boolean => {
+const isGuide = (path: string): boolean => {
 	const name = posix.basename(path);
 	return (
 		LISTS.has(name) ||
@@ -77,7 +77,7 @@ export const KINDS = [
 	"clear",
 	"unknown",
 ] as const;
-export type Kind = (typeof KINDS)[number];
+type Kind = (typeof KINDS)[number];
 
 export type Result = {
 	readonly result: Kind;
