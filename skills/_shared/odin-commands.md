@@ -321,6 +321,23 @@ reset is more than 12 h away, or when the limit came back 3 times in a row: star
 again after the reset it names. A waiting run still works, so leave it unless the
 developer asks. Each turn's end says its tokens and the feature's total, or "usage unknown".
 
+**Interrupted session.** When the newest session ended without finishing its step (the
+process died, a Claude error, or a usage-limit wait ended or given up), `odin next` still
+names the same step with no `odin` command run after it, and the session did some work
+(used a tool or got a developer answer; a session that only spoke or never reached Claude
+asks nothing), `odin run` stops once (exit 1, `data.state` `interrupted`) with a normal
+decision and its id. Ask its JSON as given with `header` kept as the id and its option
+labels unchanged (`1. Resume the session` and `2. Start the step anew`, or
+`1. Start the step anew` and `2. Not now` when the session's transcript is gone), give the
+answer with `odin run --answer-to=<id> --answer="<label>"`, and start `odin run` again:
+the next run carries out the choice itself, so do nothing else and never clean the
+worktree yourself. An unreadable transcript folder or answer file stops `broken` (exit 2)
+and starts nothing. In a plain terminal, `odin run --dry-run` names the interrupted
+session, why it ended, and both ways on: resuming it directly with the printed
+`--answer-to=<id> --answer="go on"` command, or running `odin run` (which asks first
+before starting the step anew); when the transcript is gone, it says so and names only
+`odin run`.
+
 `odin overlap [--worktree <path>]...` says which features in linked worktrees may run together: `depends` (the map says one needs the other: refused), `shared-source`, `shared-guides`, `clear` or `unknown` (no approved slice yet, or files it cannot all tell), with a trial merge of the two branches; it changes no file. Exit 1 for `depends`, shared source files or a conflicting trial merge. Before a feature's first step beside a feature at work, `odin run --worktree`:
 - stops on `depends`, and nothing starts;
 - stops on shared source files or a conflicting trial merge with a question whose header is its id: ask it unchanged, then start `odin run` again; only the developer's own "Start anyway" starts it;
