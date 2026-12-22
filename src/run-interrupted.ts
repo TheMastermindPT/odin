@@ -11,7 +11,7 @@
 // `<config folder>/projects/<project>/<session id>.jsonl`. What cannot be read is a
 // Stopped, never "nothing to resume". How the developer is asked is run-decision.ts.
 //
-// Importable: interruptionOf, Interruption, RESUME.
+// Importable: interruptionOf, isStepOf, Interruption, RESUME.
 
 import { readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -51,7 +51,11 @@ const isBrokenOff = (turn: Newest | null): turn is BrokenOff => {
 const lostTry = ({ step, tried }: Newest): string =>
 	tried > step.turn ? "; the last try to resume it did not reach Claude" : "";
 
-const isStepOf = (plan: Plan, { step: { next, label } }: Newest): boolean =>
+/** Whether `plan` is the step that the turn was at. */
+export const isStepOf = (
+	plan: Plan,
+	{ step: { next, label } }: Newest,
+): boolean =>
 	plan.kind === "agent" && plan.next === next && plan.label === label;
 
 /** Whether the session of `step` did something that starting anew would lose. */

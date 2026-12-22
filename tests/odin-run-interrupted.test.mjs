@@ -9,7 +9,6 @@ import {
 	appendFileSync,
 	cpSync,
 	existsSync,
-	mkdirSync,
 	readFileSync,
 	rmSync,
 	writeFileSync,
@@ -17,12 +16,21 @@ import {
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { provenanceFor } from "../skills/_shared/approval.mjs";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import { toEnvelope } from "../src/contract.ts";
 import { validate } from "../src/json-schema-check.ts";
 import { runCommand, runFeature } from "../src/run.ts";
 import { fakeClaude, result, text, tool } from "./helpers/fake-claude.mjs";
-import { commit, S1, withRunner, world } from "./helpers/next-fixtures.mjs";
+import {
+	approved,
+	commit,
+	S1,
+	S2,
+	sliceText,
+	withRunner,
+	world,
+} from "./helpers/next-fixtures.mjs";
 import { commonDirOf, git, put, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
@@ -35,6 +43,8 @@ const HOOK = fileURLToPath(
 );
 const RESUME = "1. Resume the session";
 const ANEW = "2. Start the step anew";
+/** Its label when the session cannot be resumed. */
+const ANEW_ONLY = "1. Start the step anew";
 
 /** Feature alpha to build in `linked`, and a worktree `other` with nothing in progress;
     the window stands in `main`. */
@@ -116,6 +126,18 @@ const pick = (w, { envelope }, label, cwd = w.main) => {
 	const [{ options }] = questions;
 	if (!options.some((option) => option.label === label))
 		options[0].label = label;
+	answerInWindow(cwd, questions, label);
+	const kept = run(w, [`--answer-to=${id}`, `--answer=${label}`], {
+		isBare: true,
+		cwd,
+	});
+	expect(kept.exitCode, JSON.stringify(kept.envelope)).toBe(0);
+	return kept;
+};
+
+/** What the cycle hook keeps when the developer picks `labels`, one per question, in the
+    window at `cwd`. */
+const answerInWindow = (cwd, questions, ...labels) => {
 	const event = {
 		hook_event_name: "PostToolUse",
 		tool_name: "AskUserQuestion",
@@ -123,19 +145,29 @@ const pick = (w, { envelope }, label, cwd = w.main) => {
 		session_id: "window",
 		cwd,
 		tool_input: { questions },
-		tool_response: { answers: { [questions[0].question]: label } },
+		tool_response: {
+			answers: Object.fromEntries(
+				questions.map(({ question }, at) => [question, labels[at]]),
+			),
+		},
 	};
 	const { status } = spawnSync(process.execPath, [HOOK], {
 		input: JSON.stringify(event),
 		encoding: "utf-8",
 	});
 	expect(status).toBe(0);
-	const kept = run(w, [`--answer-to=${id}`, `--answer=${label}`], {
-		isBare: true,
-		cwd,
-	});
-	expect(kept.exitCode, JSON.stringify(kept.envelope)).toBe(0);
-	return kept;
+};
+
+const APPROVAL = {
+	question: "Approve the contract?",
+	header: "Contract",
+	multiSelect: false,
+	options: [{ label: "Approve" }, { label: "Change" }],
+};
+/** The human answer that would prove an approval of `feature` recorded from `dir`. */
+const proofIn = (w, dir, feature = "alpha") => {
+	const artifact = `${w.main}/.odin/artifacts/features/${feature}/intent.md`;
+	return provenanceFor(artifact, dir).provenance;
 };
 
 const labelsOf = ({ envelope }) =>
@@ -158,6 +190,13 @@ const runFolder = (w, dir = w.dir) =>
 const answerFile = (dir) =>
 	`${git(dir, "rev-parse", "--absolute-git-dir").trim()}/odin/last-answer.json`;
 const logFile = (w) => join(runFolder(w), "steps.jsonl");
+
+/** Logs that an odin command ran after the newest session. */
+const passedBy = (w) =>
+	appendFileSync(
+		logFile(w),
+		`${JSON.stringify({ event: "command", next: "odin preflight", outcome: "failed" })}\n`,
+	);
 
 describe("a session that was interrupted during its step", () => {
 	it(
@@ -344,10 +383,10 @@ describe("a session that was interrupted during its step", () => {
 			const stop = run(w);
 			expectAsks(stop);
 			expect(questionOf(stop)).toMatch(/its transcript is gone/);
-			expect(labelsOf(stop)).toEqual(["1. Start the step anew", "2. Not now"]);
+			expect(labelsOf(stop)).toEqual([ANEW_ONLY, "2. Not now"]);
 			expect(pick(w, stop, "2. Not now").text).toMatch(/^NO CHOICE: /);
 			expectAsks(run(w));
-			pick(w, stop, "1. Start the step anew");
+			pick(w, stop, ANEW_ONLY);
 			run(w, [], ends(w, 2));
 			expect(w.claude.calls()[1].turn).toBe("--session-id");
 		},
@@ -376,10 +415,10 @@ describe("a session that was interrupted during its step", () => {
 			);
 
 			rmSync(transcripts);
-			put(dirname(answerFile(w.dir)), "run-choice.json", "{");
+			put(dirname(answerFile(w.dir)), "last-answer.json", "{");
 			const { exitCode, envelope } = run(w);
 			expect(exitCode).toBe(2);
-			expect(envelope.summary).toMatch(/run-choice\.json: not JSON/);
+			expect(envelope.summary).toMatch(/last-answer\.json: not JSON/);
 			expect(w.claude.calls()).toHaveLength(1);
 		},
 		TIMEOUT,
@@ -389,34 +428,89 @@ describe("a session that was interrupted during its step", () => {
 		["the main checkout", "main"],
 		["its own worktree", "dir"],
 	])(
-		"the choice, given in %s, leaves the developer's earlier answer as it was",
+		"after the choice, given in %s, an earlier Approve is no proof any more",
 		(_, where) => {
 			const w = twoFeatures();
 			interrupted(w);
 			const stop = run(w);
-			const earlier = {
-				at: new Date().toISOString(),
-				session_id: "dead",
-				worktree: w.dir,
-				questions: [
-					{
-						header: "Slice",
-						question_sha256: "a".repeat(64),
-						answer: "Approve",
-					},
-				],
-			};
-			mkdirSync(dirname(answerFile(w.dir)), { recursive: true });
-			writeFileSync(answerFile(w.dir), JSON.stringify(earlier));
-			// Picked twice: the first pick is no earlier answer of its own.
-			pick(w, stop, "1. Retomar", w[where]);
-			pick(w, stop, ANEW, w[where]);
-			expect(JSON.parse(readFileSync(answerFile(w.dir), "utf-8"))).toEqual(
-				earlier,
-			);
-			expect(existsSync(answerFile(w.main))).toBe(false);
+			const at = w[where];
+			answerInWindow(at, [APPROVAL], "Approve");
+			const { id, asked } = stop.envelope.data;
+			const [decision] = JSON.parse(asked).questions;
+			answerInWindow(at, [APPROVAL, decision], "Change", RESUME);
+			const kept = run(w, [`--answer-to=${id}`, `--answer=${RESUME}`], {
+				isBare: true,
+				cwd: at,
+			});
+			expect(kept.exitCode, JSON.stringify(kept.envelope)).toBe(0);
+			for (const dir of [w.main, w.dir]) expect(proofIn(w, dir)).toBe(null);
 			run(w, [], ends(w, 2));
-			expect(w.claude.calls()[1].turn).toBe("--session-id");
+			expect(w.claude.calls()[1].turn).toBe("--resume");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"the choice alone proves no approval, also before it is given to odin run",
+		() => {
+			const w = twoFeatures();
+			interrupted(w);
+			const { asked } = run(w).envelope.data;
+			for (const dir of [w.main, w.dir]) {
+				const { questions } = JSON.parse(asked);
+				answerInWindow(dir, questions, RESUME);
+				expect(proofIn(w, dir)).toBe(null);
+				// An approval in the same panel is the developer's own.
+				answerInWindow(dir, [APPROVAL, ...questions], "Approve", RESUME);
+				expect(proofIn(w, dir)?.questions[0].answer).toBe("Approve");
+			}
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"an answer that a session got does not come back to the window when a choice is kept",
+		() => {
+			const w = twoFeatures();
+			// The same feature in `other`, on the branch of its slice s2: a session there was
+			// interrupted.
+			git(w.other, "switch", "-q", "-c", "feat/s2");
+			const s2 = { contracts: ["s2-v1"], buildBranch: "feat/s2" };
+			approved(w.main, S2, sliceText(s2), ["s2-v1"]);
+			const turn = { id: "4f1c2b7e-0000-4000-8000-000000000000", turn: 1 };
+			const next = `/odin:implement ${w.main}/${S1}`;
+			const start = { label: "alpha s1", stage: "implement", next, key: "k" };
+			const lines = [
+				{ event: "starting", ...turn, since: 1, ...start, answer: null },
+				{ event: "ended", ...turn, outcome: "exit 1", acted: true },
+			];
+			put(
+				runFolder(w, w.other),
+				"steps.jsonl",
+				lines.map((line) => `${JSON.stringify(line)}\n`).join(""),
+			);
+			// The session of s1 asks; its answer is no longer the window's latest when given.
+			const words = `ODIN-QUESTION ${JSON.stringify({ questions: [APPROVAL] })}`;
+			const { envelope } = run(w, [], {
+				during: [() => w.claude.called(1), () => w.claude.end(words)],
+			});
+			const list = run(w, ["--questions"], { isBare: true });
+			const open = list.envelope.data.questions.find(
+				({ stage }) => stage === "interrupted",
+			);
+			expect(open, JSON.stringify(list.envelope)).toBeDefined();
+			answerInWindow(w.main, [APPROVAL], "Approve");
+			answerInWindow(w.main, JSON.parse(open.asked).questions, ANEW_ONLY);
+			run(w, [`--answer-to=${envelope.data.id}`, "--answer=Approve"], {
+				...ends(w, 2),
+				isBare: true,
+			});
+			const kept = run(w, [`--answer-to=${open.id}`, `--answer=${ANEW_ONLY}`], {
+				isBare: true,
+			});
+			expect(kept.exitCode, JSON.stringify(kept.envelope)).toBe(0);
+			expect(existsSync(answerFile(w.main))).toBe(false);
+			expect(proofIn(w, w.main, "gamma")).toBe(null);
 		},
 		TIMEOUT,
 	);
@@ -426,13 +520,12 @@ describe("a session that was interrupted during its step", () => {
 		() => {
 			const w = twoFeatures();
 			interrupted(w);
-			appendFileSync(
-				logFile(w),
-				`${JSON.stringify({ event: "command", next: "odin preflight", outcome: "failed" })}\n`,
-			);
+			passedBy(w);
 			const stop = run(w);
 			expectAsks(stop);
-			// The command that the stop names works there too.
+			// The command that the stop names works there too, as a bare answer says.
+			const bare = run(w, ["--answer=x"], { isBare: true, cwd: w.dir });
+			expect(bare.envelope.summary).toMatch(/only to tell that session/);
 			const [, to] = /--answer-to=(\w{8}\.1) /.exec(stop.envelope.summary);
 			run(w, [`--answer-to=${to}`, "--answer=go on"], {
 				...ends(w, 2),
@@ -476,6 +569,10 @@ describe("nothing is lost, so nothing is asked", () => {
 			// One that ended well and recorded nothing is no interruption.
 			run(w, [], ends(w, 3));
 			expect(w.claude.calls()[2].turn).toBe("--session-id");
+			// Nor can anything be said to it once a command ran, though its step is next.
+			passedBy(w);
+			const bare = run(w, ["--answer=x"], { isBare: true, cwd: w.dir });
+			expect(bare.envelope.summary).toMatch(/run odin run to go on$/);
 		},
 		TIMEOUT,
 	);
@@ -538,6 +635,17 @@ describe("nothing is lost, so nothing is asked", () => {
 			});
 			const { envelope } = run(w);
 			expect(envelope.data.state).toBe("review-or-accept");
+			// Its step is done, so nothing can be said to it any more.
+			const bare = run(w, ["--answer=x"], { isBare: true, cwd: w.dir });
+			expect(bare.exitCode).toBe(2);
+			expect(bare.envelope.summary).toMatch(/run odin run to go on$/);
+			const [{ id }] = w.claude.calls();
+			const to = `--answer-to=${id.slice(0, 8)}.1`;
+			const late = run(w, [to, "--answer=go on"], { isBare: true });
+			expect(late.exitCode).toBe(2);
+			expect(late.envelope.summary).toMatch(
+				/asked nothing, and the run went on after it; nothing was sent/,
+			);
 			expect(w.claude.calls()).toHaveLength(1);
 		},
 		TIMEOUT,
