@@ -6,6 +6,7 @@
 //                   dependency has no reason in `needs` (map-needs.ts), each named;
 //       broken      (exit 2) any map is broken, or `docs/maps/` cannot be listed.
 //     `data` is { maps: [{ effort, path, items, state }] }. It writes nothing.
+//   plan [<effort>] [--text]            what can run in parallel (map-plan.ts), read only;
 //   sync <effort> [--repo]              the offline GitHub snapshot (map-sync.ts);
 //   publish <effort> [--apply] [--repo] issues from the map (map-publish.ts).
 // Both GitHub subcommands refuse a broken map first. Any other subcommand is broken.
@@ -17,6 +18,7 @@ import { type Command, type CommandResult, UsageError } from "./contract.ts";
 import { GH_TIMEOUT_MS, type Gh } from "./gh.ts";
 import { EFFORT_PATTERN, type EffortMap } from "./map-file.ts";
 import { gitHubOf } from "./map-github.ts";
+import { planMap } from "./map-plan.ts";
 import { publishMap } from "./map-publish.ts";
 import { type MapRead, type Roots, readMap, readMaps } from "./map-read.ts";
 import { MAP_DATA_SCHEMA } from "./map-schema.ts";
@@ -27,7 +29,7 @@ import { readRepo } from "./status-git.ts";
 import { homeOf } from "./status-home.ts";
 
 const USAGE =
-	"odin map check [<effort>] | odin map sync <effort> [--repo owner/repo] | odin map publish <effort> [--apply] [--repo owner/repo]";
+	"odin map check [<effort>] | odin map plan [<effort>] [--text] | odin map sync <effort> [--repo owner/repo] | odin map publish <effort> [--apply] [--repo owner/repo]";
 
 /** Throws a UsageError unless `effort` is a well-formed effort name. */
 export const requireEffort = (effort: string): string => {
@@ -83,6 +85,20 @@ const check = (args: readonly string[], cwd: string): CommandResult => {
 			diagnostics: problems,
 		};
 	return judged(reads);
+};
+
+const plan = (args: readonly string[], cwd: string): CommandResult => {
+	const { values, positionals } = parseCall(args, {
+		text: { type: "boolean" },
+	});
+	const [effort, ...extra] = positionals;
+	if (extra.length > 0)
+		throw new UsageError(`unexpected argument: ${extra.join(" ")}`);
+	return planMap(
+		rootsOf(cwd),
+		effort === undefined ? undefined : requireEffort(effort),
+		values.text === true,
+	);
 };
 
 /** The one map a GitHub subcommand works on, or the broken result of a broken map. */
@@ -146,7 +162,7 @@ const github = (
 export const mapCommand: Command = {
 	name: "map",
 	summary:
-		"Check the Wayfinder effort maps under docs/maps/ (one odin-map JSON block each); sync their GitHub issues into an offline snapshot; publish their items as GitHub issues (dry run unless --apply).",
+		"Check the Wayfinder effort maps under docs/maps/ (one odin-map JSON block each); plan what can run in parallel on one; sync their GitHub issues into an offline snapshot; publish their items as GitHub issues (dry run unless --apply).",
 	usage: USAGE,
 	judges: true,
 	dataSchema: MAP_DATA_SCHEMA,
@@ -154,6 +170,7 @@ export const mapCommand: Command = {
 		const [sub, ...rest] = args;
 		if (sub === undefined) throw new UsageError("missing subcommand: check");
 		if (sub === "check") return check(rest, cwd);
+		if (sub === "plan") return plan(rest, cwd);
 		if (sub === "sync" || sub === "publish") return github(sub, rest, cwd);
 		throw new UsageError(`unknown subcommand: ${sub}`);
 	},

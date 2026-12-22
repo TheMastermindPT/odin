@@ -76,9 +76,28 @@ const MAP_PUBLISH_DATA_SCHEMA: JsonSchema = schema.object({
 	),
 });
 
-/** `odin map`'s `data`, by subcommand: check, sync or publish. */
+const ids = () => schema.array(str());
+const pair = (third: string) =>
+	schema.object({ item: str(), dep: str(), [third]: str() });
+
+/** `odin map plan`'s `data` (map-plan.ts). */
+const MAP_PLAN_DATA_SCHEMA: JsonSchema = schema.object({
+	effort: str(),
+	path: str(),
+	max_features: schema.integer(),
+	start_now: ids(),
+	waves: schema.array(ids()),
+	width: schema.integer(),
+	chain: ids(),
+	holds_back: nullable(schema.object({ id: str(), waiting: schema.integer() })),
+	implied: schema.array(pair("via")),
+	unsure: schema.array(pair("reason")),
+});
+
+/** `odin map`'s `data`, by subcommand: check, plan, sync or publish. */
 export const MAP_DATA_SCHEMA: JsonSchema = schema.oneOf(
 	MAP_CHECK_DATA_SCHEMA,
+	MAP_PLAN_DATA_SCHEMA,
 	MAP_SYNC_DATA_SCHEMA,
 	MAP_PUBLISH_DATA_SCHEMA,
 );
