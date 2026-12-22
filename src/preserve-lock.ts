@@ -11,7 +11,7 @@
 // looks at the lock again first. So two runs that find the same stale lock never both
 // take it: the second would delete the lock the first one just made.
 //
-// Importable: takeLock, isLockHeld.
+// Importable: takeLock, isLockHeld, rememberStarts.
 
 import {
 	lstatSync,
@@ -63,13 +63,39 @@ const starts = new Map<
 	{ readonly start: number | null; readonly at: number }
 >();
 
-/** When the process `pid` started, asked of the system at most every few seconds. */
-const startAt = (pid: number): number | null => {
-	const now = Date.now();
+/** The start times asked during `rememberStarts`, kept for all of it. */
+let remembered: Map<number, number | null> | null = null;
+
+/** Runs `work`, which looks at many locks, such as `odin run --questions`, asking the
+    system for the start of each pid once only. A pid lives on for that short time. */
+export const rememberStarts = <T>(work: () => T): T => {
+	const outer = remembered;
+	remembered = outer ?? new Map();
+	try {
+		return work();
+	} finally {
+		remembered = outer;
+	}
+};
+
+/** The start of `pid` asked less than a few seconds before `now`, or undefined. A clock
+    that went back keeps nothing. */
+const recentStart = (pid: number, now: number): number | null | undefined => {
 	const known = starts.get(pid);
-	if (known !== undefined && now - known.at < START_KEPT_MS) return known.start;
-	const start = startOf(pid);
-	starts.set(pid, { start, at: now });
+	if (known === undefined) return undefined;
+	const age = now - known.at;
+	return age >= 0 && age < START_KEPT_MS ? known.start : undefined;
+};
+
+/** When the process `pid` started, asked of the system at most every few seconds, or
+    once during `rememberStarts`. */
+const startAt = (pid: number): number | null => {
+	if (remembered?.has(pid)) return remembered.get(pid) ?? null;
+	const now = Date.now();
+	const recent = recentStart(pid, now);
+	const start = recent === undefined ? startOf(pid) : recent;
+	if (recent === undefined) starts.set(pid, { start, at: now });
+	remembered?.set(pid, start);
 	return start;
 };
 

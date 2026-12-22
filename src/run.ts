@@ -44,7 +44,7 @@ import {
 	toEnvelope,
 	UsageError,
 } from "./contract.ts";
-import { takeLock } from "./preserve-lock.ts";
+import { rememberStarts, takeLock } from "./preserve-lock.ts";
 import { adviceOf } from "./run-advice.ts";
 import {
 	answerRecord,
@@ -653,7 +653,8 @@ const perform = (args: readonly string[], at: RunAt): CommandResult => {
 			"this session was started by odin run, which goes on by itself when the session ends: do not start another one here",
 		);
 	const here = readRepo(at.cwd);
-	if (call === "questions") return listQuestions(here, at.now());
+	if (call === "questions")
+		return rememberStarts(() => listQuestions(here, at.now()));
 	const { decision: id, answer } = call;
 	if (id !== null && answer !== null)
 		return keep(here, { id, given: answer, now: at.now() });
