@@ -140,9 +140,13 @@ type Range = { readonly base: string; readonly head: string };
 export type NextReads = ReturnType<typeof readNext>;
 
 /** What `odin next` reads in `cwd`, for a caller who types the commands it names in the
-    folder `caller`. Throws outside a repository. */
-export const readNext = (cwd: string, caller = cwd) => {
-	const read: StatusRead = readStatus(cwd);
+    folder `caller`; `read` is what status read there, when the caller has it. Throws
+    outside a repository. */
+export const readNext = (
+	cwd: string,
+	caller = cwd,
+	read: StatusRead = readStatus(cwd),
+) => {
 	const { root, commonDir } = read.repo;
 	const home = read.home;
 	const notes = new Set<string>();

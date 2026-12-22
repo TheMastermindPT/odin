@@ -10,7 +10,7 @@
 // An unlistable `docs/maps/` is broken, never "no maps". Where it goes:
 //   default    the HTML page (board-html.ts) written to `.odin/board.html` under the
 //              home of `.odin/` (board-write.ts), its path in `data.path`;
-//   --stdout   nothing written, the page in `data.html`;
+//   --stdout   nothing written, the page in `data.html` without its fonts and picture;
 //   --open     written as by default, then opened by the opener (injectable:
 //              boardCommandWith; the default is the platform's);
 //   --text     nothing written, the plain lines in `data.text`.
@@ -23,6 +23,7 @@ import { homedir } from "node:os";
 import { parseCall, requirePositionals } from "./args.ts";
 import { type BoardView, renderBoardHtml } from "./board-html.ts";
 import { linesOf } from "./board-lines.ts";
+import { plansOf } from "./board-plans.ts";
 import {
 	type BoardInput,
 	featuresBoard,
@@ -75,6 +76,7 @@ const mapView = (
 	return {
 		mode: "map",
 		board,
+		plans: plansOf(input),
 		summary: `board: map ${effort}, ${board.items.length} item(s), ${board.drift.length} drift note(s)`,
 	};
 };
@@ -95,6 +97,7 @@ const viewOf = (
 		return {
 			mode: "features",
 			board,
+			plans: plansOf(input),
 			summary: `board: features, ${rows.length} worktree(s)`,
 		};
 	}
@@ -102,6 +105,7 @@ const viewOf = (
 	return {
 		mode: "map-list",
 		board,
+		plans: plansOf(input),
 		summary: `board: ${efforts.length} maps; pick one with --map <effort>`,
 	};
 };
@@ -130,11 +134,11 @@ const deliver = (
 	view: BoardView,
 	output: Output,
 	home: string,
-	open: Opener,
+	{ open, now }: { readonly open: Opener; readonly now: number },
 ): Delivered => {
 	if (output === "text")
 		return { text: linesOf(view).join("\n"), path: null, html: null };
-	const html = renderBoardHtml(view);
+	const html = renderBoardHtml(view, now, { inline: output === "stdout" });
 	if (output === "stdout") return { text: null, path: null, html };
 	const path = writeBoardFile(home, html);
 	if (output === "open") {
@@ -155,14 +159,19 @@ export const BOARD_OPTIONS = {
 	open: { type: "boolean" },
 } as const;
 
-/** What `odin board` reaches outside the repository: the opener and the home folder
-    its reasons are redacted against (tests inject both). */
-type BoardHost = { readonly open: Opener; readonly homeDir?: string };
+/** What `odin board` reaches outside the repository: the opener, the home folder its
+    reasons are redacted against and the clock (tests inject them). */
+type BoardHost = {
+	readonly open: Opener;
+	readonly homeDir?: string;
+	readonly clock?: () => number;
+};
 
 /** `odin board` with `open` as its opener (tests inject a fake one). */
 export const boardCommandWith = ({
 	open,
 	homeDir = homedir(),
+	clock = Date.now,
 }: BoardHost): Command => ({
 	name: "board",
 	summary:
@@ -182,7 +191,10 @@ export const boardCommandWith = ({
 		if ("status" in view) return view;
 		const redact = pathRedactor({ root: input.roots.root, home: homeDir });
 		const shown = redactView(view, redact);
-		const delivered = deliver(shown, output, input.roots.home, open);
+		const delivered = deliver(shown, output, input.roots.home, {
+			open,
+			now: clock(),
+		});
 		return {
 			status: "ok",
 			exitCode: 0,

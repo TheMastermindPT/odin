@@ -71,7 +71,8 @@ export type Observed = {
 	readonly drafts: number;
 };
 
-const IN_REVIEW = new Set(["in-review", "ready"]);
+/** The statuses of a plan that is written and only lacks its approval. */
+export const IN_REVIEW: ReadonlySet<unknown> = new Set(["in-review", "ready"]);
 
 /** The plugin's skills a fresh start may name, when the plugin has them. */
 const ENTRY_SKILLS = ["discover", "diagnose"];

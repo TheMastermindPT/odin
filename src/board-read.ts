@@ -50,7 +50,7 @@ export const nameIn = (rows: readonly BoardRow[], path: string): string =>
 	rows.find((r) => r.path === path)?.name ?? nameOf(path, null);
 
 /** `odin status --all`'s fleet checks, as computed: write-set overlaps, brief drift. */
-export type Fleet = FleetData["fleet"];
+type Fleet = FleetData["fleet"];
 
 export type MapBoard = {
 	readonly map: {

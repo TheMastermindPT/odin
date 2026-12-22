@@ -1,11 +1,15 @@
-// board-copy.ts — the shared words of `odin board`'s page (the Tech Lead's copy spec,
-// section 1): the step a branch-owning worktree is on, its stage in plain English, its
-// uncommitted files, and which of nine kinds a worktree is (evaluated in one fixed
-// order). All of it is read from the board alone.
+// board-copy.ts — what `odin board`'s page calls a piece of work: the one owner of
+// matching a feature folder or a branch to its map item. A wrong match is worse than
+// none, so only these count, and when two items fit, none is taken:
+//   1. the item whose `ref` is the file in question, else one whose `ref` lies in the
+//      feature's folder: the only one being built, in review or open there;
+//   2. the one item whose id the feature's or the branch's name starts with, when the id
+//      has a form of its own (`b-05-kiln` is B-05; a bare `2` proves nothing, and
+//      `v1-2-3-fix` is not v1.2), or whose id, whole title or `ref` file is that name.
+// With no item it is called by its own title, else by a readable name without its date.
 
 import { posix } from "node:path";
-import { type Html, h, plural, span } from "./board-html-parts.ts";
-import type { BoardRow, Fleet } from "./board-read.ts";
+import type { BoardRow } from "./board-read.ts";
 import type { BoardView } from "./board-view.ts";
 import type { MapItem } from "./map-file.ts";
 
@@ -13,157 +17,183 @@ import type { MapItem } from "./map-file.ts";
 export const norm = (path: string): string =>
 	posix.normalize(path.replaceAll("\\", "/"));
 
-const refOf = (item: MapItem): string | null =>
-	item.ref === undefined ? null : norm(item.ref);
+// ---- names ---------------------------------------------------------------------------
 
-/** The first of `items` each test picks, in order. */
-const firstOf = (
-	items: readonly MapItem[],
-	tests: readonly ((item: MapItem) => boolean)[],
-): MapItem | undefined =>
-	tests.reduce<MapItem | undefined>(
-		(found, test) => found ?? items.find(test),
-		undefined,
-	);
+const DATE_STAMP = /^\d{4}-\d{2}-\d{2}(?:_\d{2}-\d{2}-\d{2})?[_-]/;
 
-const mapStep = (
-	items: readonly MapItem[],
-	row: BoardRow,
-	slug: string,
-): string | null => {
-	const prefix = `.odin/artifacts/features/${slug}/`;
-	const mine = items.filter((i) => refOf(i)?.startsWith(prefix));
-	const target = row.next?.target ? norm(row.next.target) : null;
-	const pick = firstOf(mine, [
-		(i) => i.status === "doing",
-		(i) => refOf(i) === target,
-		(i) => i.status === "review",
-		() => true,
-	]);
-	return pick?.title ?? null;
+/** A feature folder's or a file's name without its date stamp. */
+const bare = (name: string): string => name.replace(DATE_STAMP, "") || name;
+
+/** `2026-11-20_09-10-11_heat-control` as `Heat control`. */
+const readable = (name: string): string => {
+	const text = bare(name).replaceAll(/[-_]+/g, " ").trim() || name;
+	return text.charAt(0).toUpperCase() + text.slice(1);
 };
 
-const featureStep = (view: BoardView, slug: string): string | null => {
-	if (view.mode !== "features" || "status" in view.board.features) return null;
-	const feature = view.board.features.find((f) => f.slug === slug);
-	return feature === undefined ? null : (feature.intent?.title ?? slug);
+const fileName = (path: string): string => posix.basename(norm(path), ".md");
+
+/** A name whatever its capitals and separators: its words, each ended by one space. */
+const slugOf = (text: string): string =>
+	text
+		.toLowerCase()
+		.split(/[^\p{L}\p{N}]+/u)
+		.filter(Boolean)
+		.map((word) => `${word} `)
+		.join("");
+
+// ---- matching ------------------------------------------------------------------------
+
+/** What is known of a piece of work: its feature folder, its branch, and the file its
+    next step is about (`first` when that file decides which item is meant). */
+type Work = {
+	readonly slug: string;
+	readonly branch?: string | null;
+	readonly target?: { readonly file: string; readonly first: boolean } | null;
 };
 
-/** The feature a worktree's own branch is on, else null. */
-const ownedFeature = (row: BoardRow): string | null =>
-	row.state === "ok" && row.current_by === "branch" ? row.feature : null;
-
-/** The step a branch-owning worktree is on: its map item's title, its feature's
-    title, else the feature's name; null for any other worktree. */
-export const stepLabel = (row: BoardRow, view: BoardView): string | null => {
-	const feature = ownedFeature(row);
-	if (feature === null) return null;
-	const label =
-		view.mode === "map"
-			? mapStep(view.board.items, row, feature)
-			: featureStep(view, feature);
-	return label ?? feature;
+/** `named` when it is among `some`, else the only one there is, else none. */
+const onlyOf = (
+	some: readonly MapItem[],
+	named: MapItem | undefined,
+): MapItem | undefined => {
+	if (named !== undefined && some.includes(named)) return named;
+	return some.length === 1 ? some[0] : undefined;
 };
 
-const STAGES: ReadonlyMap<string, string> = new Map([
-	["discover", "exploring"],
-	["explore", "exploring"],
-	["research", "researching"],
-	["design", "designing"],
-	["plan", "planning"],
-	["revise", "revising the plan"],
-	["implement", "implementing"],
-	["validate", "validating"],
-	["diagnose", "diagnosing"],
-	["deep-review", "reviewing"],
-	["architectural-review", "reviewing architecture"],
-	["pr", "preparing a pull request"],
-	["commit", "committing"],
-	["wayfinder", "updating the map"],
-	["annotate", "updating guidance"],
-	["issue", "filing an issue"],
-	["changelog", "writing changelog"],
-	["create-handoff", "handing off"],
-	["resume-handoff", "handing off"],
+const byFolder = (items: readonly MapItem[], work: Work): MapItem | null => {
+	const folder = `.odin/artifacts/features/${work.slug}/`;
+	const mine = items.filter((i) => norm(i.ref ?? "").startsWith(folder));
+	const { target } = work;
+	const named = mine.find((i) => norm(i.ref ?? "") === target?.file);
+	const at = (status: MapItem["status"]) =>
+		onlyOf(
+			mine.filter((i) => i.status === status),
+			named,
+		);
+	const open = mine.filter((i) => i.status !== "done");
+	const order = [
+		at("doing"),
+		named,
+		at("review"),
+		onlyOf(open, named),
+		onlyOf(mine, named),
+	];
+	const asked = target?.first ? named : undefined;
+	return asked ?? order.find((i) => i !== undefined) ?? null;
+};
+
+/** An id no other name starts with by chance: letters, a separator and a number. */
+const OWN_FORM = /^\p{L}[\p{L}\p{N}]*[-_.]\p{N}+$/u;
+
+/** Whether the name `slug` starts with the id `start`, not followed by a number. */
+const startsWithId = (slug: string, start: string): boolean =>
+	slug.startsWith(start) && !/^\p{N}+ /u.test(slug.slice(start.length));
+
+/** Whether `name` (a bare folder or branch name) is the item's (see the header). */
+const isNameOf = (name: string, { id, title, ref }: MapItem): boolean => {
+	const slug = slugOf(name);
+	const start = slugOf(id);
+	if (slug === "") return false;
+	if (OWN_FORM.test(id) && startsWithId(slug, start)) return true;
+	const full = [title, fileName(ref ?? "")].map(slugOf);
+	return [start, ...full, ...full.map((f) => start + f)].includes(slug);
+};
+
+/** The map item that piece of work belongs to, or null when none, or more than one, fits. */
+const itemOf = (items: readonly MapItem[], work: Work): MapItem | null => {
+	const inFolder = byFolder(items, work);
+	if (inFolder !== null) return inFolder;
+	const names = [bare(work.slug), work.branch?.split("/").at(-1) ?? ""];
+	const fitting = items.filter((i) => names.some((n) => isNameOf(n, i)));
+	const [only] = fitting;
+	return fitting.length === 1 && only !== undefined ? only : null;
+};
+
+/** A piece of work as the page names it: `key` is the same for the same work. */
+export type Piece = {
+	readonly key: string;
+	readonly name: string;
+	readonly item: MapItem | null;
+};
+
+export const pieceOfItem = (item: MapItem): Piece => ({
+	key: `item:${item.id}`,
+	name: item.title,
+	item,
+});
+
+const titleIn = (view: BoardView, { slug }: Work): string | null => {
+	if (view.mode !== "features") return null;
+	const feature = view.plans.features.find((f) => f.slug === slug);
+	return feature?.intent?.title ?? null;
+};
+
+const owns = (row: BoardRow, slug: string): boolean =>
+	row.state === "ok" && row.current_by === "branch" && row.feature === slug;
+
+const underOwnName = (view: BoardView, work: Work): Piece => ({
+	key: `feature:${work.slug}`,
+	name: titleIn(view, work) ?? readable(work.slug),
+	item: null,
+});
+
+/** The piece of work the feature folder `work.slug` holds, whichever worktree or file
+    it is seen from: the branch that owns the folder always has its say. */
+export const pieceOfFeature = (view: BoardView, work: Work): Piece => {
+	const owner = view.board.worktrees.find((r) => owns(r, work.slug));
+	const branch = work.branch ?? owner?.branch ?? null;
+	const item =
+		view.mode === "map" ? itemOf(view.board.items, { ...work, branch }) : null;
+	return item === null ? underOwnName(view, work) : pieceOfItem(item);
+};
+
+const FEATURE_FILE = /^\.odin\/artifacts\/features\/([^/]+)/;
+
+/** The steps that ask a person to look at the file they name. */
+const ASKING: ReadonlySet<string> = new Set([
+	"approve",
+	"re-approve",
+	"reconcile",
 ]);
 
-const ACTIONS: ReadonlyMap<string, string> = new Map([
-	["implement", "implementing"],
-	["draft", "drafting"],
-	["handoff", "ready for next step"],
-	["issue", "drafting an issue"],
-]);
-
-/** The worktree's stage in plain English, from its last stage, else its next step. */
-export const stagePhrase = (row: BoardRow): Html | null => {
-	const stage = row.last_stage;
-	if (stage) {
-		const phrase = STAGES.get(stage);
-		return phrase === undefined ? h`running ${span(stage)}` : h`${phrase}`;
-	}
-	const phrase = row.next === null ? undefined : ACTIONS.get(row.next.action);
-	return phrase === undefined ? null : h`${phrase}`;
+/** The piece of work a worktree's own branch is on, or null when it has none. */
+export const pieceOfRow = (view: BoardView, row: BoardRow): Piece | null => {
+	if (row.feature === null || !owns(row, row.feature)) return null;
+	const file = row.next?.target;
+	const first = ASKING.has(row.next?.action ?? "");
+	return pieceOfFeature(view, {
+		slug: row.feature,
+		branch: row.branch,
+		target: file ? { file: norm(file), first } : null,
+	});
 };
 
-const dirtyCount = (dirty: BoardRow["dirty"]): number =>
-	(dirty?.changed ?? 0) + (dirty?.untracked ?? 0);
+/** The whole worktree as a piece of work, for one that is on none. */
+export const pieceOfCopy = (row: BoardRow): Piece => ({
+	key: `copy:${row.path}`,
+	name: row.name,
+	item: null,
+});
 
-/** Its uncommitted files (`1 edited, 2 new`), null when clean or unknown. */
-export const dirtyPhrase = (dirty: BoardRow["dirty"]): Html | null => {
-	if (dirty === null) return null;
-	const { changed, untracked } = dirty;
-	if (changed > 0 && untracked > 0)
-		return h`<span>${changed}</span> edited, <span>${untracked}</span> new`;
-	if (changed > 0) return plural(changed, "edited file");
-	return untracked > 0 ? plural(untracked, "new file") : null;
+/** The piece of work a question in `row` is about: never a finished step, which has
+    nothing left to ask, but then the feature under its own name. */
+export const pieceAsked = (view: BoardView, row: BoardRow): Piece => {
+	const piece = pieceOfRow(view, row) ?? pieceOfCopy(row);
+	return piece.item?.status === "done" && row.feature !== null
+		? underOwnName(view, { slug: row.feature })
+		: piece;
 };
 
-export type Kind =
-	| "bare"
-	| "prunable"
-	| "unreadable"
-	| "waiting-human"
-	| "waiting-lead"
-	| "working"
-	| "no-step-editing"
-	| "base-idle"
-	| "no-step-clean";
-
-const isBase = (row: BoardRow): boolean => {
-	const base = row.behind_base;
-	return base?.status === "ok" && row.name === base.ref;
+/** The pieces of work the file `path` is about: every step whose `ref` it is, else its
+    feature, else the document itself; none for a file that is not a document. */
+export const piecesOfFile = (view: BoardView, path: string): Piece[] => {
+	const file = norm(path);
+	const items = view.mode === "map" ? view.board.items : [];
+	const steps = items.filter((i) => i.ref && norm(i.ref) === file);
+	if (steps.length > 0) return steps.map(pieceOfItem);
+	const slug = FEATURE_FILE.exec(file)?.[1];
+	if (slug !== undefined) return [pieceOfFeature(view, { slug })];
+	return file.endsWith(".md")
+		? [pieceOfFeature(view, { slug: fileName(file) })]
+		: [];
 };
-
-/** A readable row that waits on no one: working, editing, or idle. */
-const idleKind = (row: BoardRow): Kind => {
-	if (ownedFeature(row) !== null) return "working";
-	if (dirtyCount(row.dirty) > 0) return "no-step-editing";
-	return isBase(row) ? "base-idle" : "no-step-clean";
-};
-
-const WAITING_KIND: { readonly [who: string]: Kind } = {
-	human: "waiting-human",
-	lead: "waiting-lead",
-};
-
-const okKind = (row: BoardRow): Kind =>
-	WAITING_KIND[row.waiting_on?.who ?? ""] ?? idleKind(row);
-
-/** Which kind of worktree `row` is, by the spec's fixed order. */
-export const classifyRow = (row: BoardRow): Kind => {
-	if (row.state === "unknown (bare)") return "bare";
-	if (row.state === "unknown (prunable)") return "prunable";
-	return row.state === "ok" ? okKind(row) : "unreadable";
-};
-
-/** Its base when it is behind it, else null. */
-export const behindOf = (row: BoardRow) => {
-	const base = row.behind_base;
-	return base?.status === "ok" && base.behind > 0 ? base : null;
-};
-
-export const conflicted = (row: BoardRow): boolean =>
-	row.rebase?.status === "blocked";
-
-export const overlapped = (row: BoardRow, fleet: Fleet): boolean =>
-	fleet.overlaps.some((o) => o.worktrees.includes(row.path));
