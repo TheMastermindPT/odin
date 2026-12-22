@@ -11,6 +11,9 @@
 // A command that runs inside a slot and calls `odin queue` again runs at once, in the slot
 // its caller has (HELD_VARIABLE): waiting for that slot would never end.
 //
+// Every run that ends with an exit code is recorded in the repository's full-suite run
+// record (suite-log.ts), which `odin suite-proof` reads; a run outside git is not.
+//
 // The exit code is the command's own (128 + the signal when one ended it). The queue's own
 // failures have codes that test runners do not use, an `odin queue: broken: ` line on
 // stderr and the broken envelope on stdout:
@@ -46,6 +49,7 @@ import {
 } from "./queue-slots.ts";
 import { plain } from "./run-show.ts";
 import { sleep } from "./sleep.ts";
+import { recordRun, startRun } from "./suite-log.ts";
 
 const USAGE =
 	"odin queue [--slots <n>] [--max-wait <minutes>] [--label <text>] -- <command> [args...]";
@@ -257,6 +261,19 @@ const runCommand = (at: At, held: string | null, command: Call["command"]) => {
 	}
 };
 
+/** Runs the command and records how it ended (suite-log.ts): its exit code. */
+const runRecorded = (
+	at: At,
+	held: string | null,
+	command: Call["command"],
+): number => {
+	const start = startRun(at.cwd);
+	const exit = codeOf(runCommand(at, held, command), command);
+	const problem = recordRun(start, { cwd: at.cwd, command, exit });
+	if (problem !== null) say(problem);
+	return exit;
+};
+
 const runInTurn = (at: At, wanted: Wanted): number => {
 	const { command } = wanted;
 	if (findCommand(command[0], at) === "")
@@ -264,11 +281,10 @@ const runInTurn = (at: At, wanted: Wanted): number => {
 			NOT_FOUND,
 			`no such command: ${plain(command[0])} (only a program is started, no shell word)`,
 		);
-	if (outerTurn(at) !== null)
-		return codeOf(runCommand(at, null, command), command);
+	if (outerTurn(at) !== null) return runRecorded(at, null, command);
 	const held = takeTurn(at, wanted);
 	try {
-		return codeOf(runCommand(at, held, command), command);
+		return runRecorded(at, held, command);
 	} finally {
 		// The slot is free without this too, once this process ended.
 		attempt(() => releaseSlot(held));
