@@ -13,6 +13,7 @@ import {
 	resetOf,
 } from "../src/run-pause.ts";
 import { amountOf, tokensOf, usageLine } from "../src/run-usage.ts";
+import { restOf } from "../src/sleep.ts";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -24,6 +25,8 @@ describe("a clear usage limit message is recognised", () => {
 		"You've hit your limit · resets 6pm (Europe/Lisbon)",
 		"You’ve hit your weekly limit · resets Dec 23, 11pm",
 		"You've hit your limit",
+		"You've hit your session limit · resets 6pm",
+		"You've hit your usage limit · resets 6pm",
 		"5-hour limit reached ∙ resets 6pm",
 		"Claude AI usage limit reached|1798000000",
 		"Claude usage limit reached. Your limit will reset at 6pm (Europe/Lisbon).",
@@ -36,6 +39,9 @@ describe("a clear usage limit message is recognised", () => {
 		"Not logged in",
 		"Prompt is too long",
 		"I could not finish: we hit your limit of three retries.",
+		"Note: You've hit your limit · resets 6pm (UTC)",
+		"You've hit your context limit",
+		"You've hit your rate limit · resets 6pm (UTC)",
 		"",
 	])("an unrelated error is not one: %s", (text) => {
 		expect(isLimit(text)).toBe(false);
@@ -60,6 +66,36 @@ describe("the reset time", () => {
 			resetOf("You've hit your weekly limit · resets Jan 2, 11pm (UTC)", NOW)
 				?.at,
 		).toBe(Date.UTC(2027, 0, 2, 23));
+	});
+
+	it("reads a time with more words after it on the same line", () => {
+		expect(
+			resetOf(
+				"You've hit your limit · resets 6pm (Europe/Lisbon). Upgrade at https://example.com/upgrade to keep going.",
+				NOW,
+			),
+		).toEqual({ at: Date.UTC(2026, 11, 22, 18), zone: "Europe/Lisbon" });
+		expect(
+			resetOf("You've hit your limit · resets 6pm. Upgrade for more.", NOW)?.at,
+		).toBeTypeOf("number");
+	});
+
+	it("a date just passed is the past, not next year's; one far behind is next year's", () => {
+		const newYear = Date.UTC(2027, 0, 1, 12);
+		expect(
+			resetOf(
+				"You've hit your weekly limit · resets Dec 31, 11pm (UTC)",
+				newYear,
+			)?.at,
+		).toBe(Date.UTC(2026, 11, 31, 23));
+		expect(
+			resetOf("You've hit your weekly limit · resets Jun 1, 1am (UTC)", NOW)
+				?.at,
+		).toBe(Date.UTC(2027, 5, 1, 1));
+		expect(
+			resetOf("You've hit your weekly limit · resets Jun 30, 1am (UTC)", NOW)
+				?.at,
+		).toBe(Date.UTC(2026, 5, 30, 1));
 	});
 
 	it("reads the 5-hour limit with minutes, as seen in a trial", () => {
@@ -97,7 +133,7 @@ describe("what the run does at the limit", () => {
 		expect(pause).toEqual({
 			kind: "wait",
 			until: Date.UTC(2026, 11, 22, 18) + MIN,
-			line: "Claude usage limit reached; going on by itself at 18:00 (Europe/Lisbon). Stop with Ctrl+C.",
+			line: "Claude usage limit reached; going on by itself at 18:00 (Europe/Lisbon), and another feature may start meanwhile. Stop with Ctrl+C.",
 		});
 	});
 
@@ -105,18 +141,18 @@ describe("what the run does at the limit", () => {
 		expect(pauseOf("You've hit your limit", NOW, 0)).toEqual({
 			kind: "wait",
 			until: NOW + RETRY_MS,
-			line: "Claude usage limit reached; its reset time cannot be read, so it tries again every 15 min. Stop with Ctrl+C.",
+			line: "Claude usage limit reached; its reset time cannot be read, so it tries again every 15 min, and another feature may start meanwhile. Stop with Ctrl+C.",
 		});
 	});
 
-	it("goes on at once when the reset time has passed already, as with a clock that is off", () => {
+	it("goes on a minute later when the reset time has passed already, as with a clock that is off", () => {
 		for (const hour of ["2pm", "9am"])
 			expect(
 				pauseOf(`You've hit your limit · resets ${hour} (UTC)`, NOW, 0),
 			).toEqual({
 				kind: "wait",
-				until: NOW,
-				line: `Claude usage limit reached; its reset time ${hour === "2pm" ? "14" : "09"}:00 (UTC) has passed already, so it goes on now.`,
+				until: NOW + MIN,
+				line: `Claude usage limit reached; its reset time ${hour === "2pm" ? "14" : "09"}:00 (UTC) has passed already, so it goes on in 1 min, and another feature may start meanwhile. Stop with Ctrl+C.`,
 			});
 	});
 
@@ -130,7 +166,7 @@ describe("what the run does at the limit", () => {
 		).toMatchObject({
 			kind: "wait",
 			until: Date.UTC(2026, 11, 22, 18, 10) + MIN,
-			line: "Claude usage limit reached; going on by itself at 18:10 (Europe/Lisbon). Stop with Ctrl+C.",
+			line: "Claude usage limit reached; going on by itself at 18:10 (Europe/Lisbon), and another feature may start meanwhile. Stop with Ctrl+C.",
 		});
 	});
 
@@ -151,7 +187,7 @@ describe("what the run does at the limit", () => {
 		expect(pauseOf(year, Date.UTC(2026, 11, 31, 22), 0)).toMatchObject({
 			kind: "wait",
 			until: Date.UTC(2027, 0, 1, 2) + MIN,
-			line: "Claude usage limit reached; going on by itself at 02:00 (Europe/Lisbon). Stop with Ctrl+C.",
+			line: "Claude usage limit reached; going on by itself at 02:00 (Europe/Lisbon), and another feature may start meanwhile. Stop with Ctrl+C.",
 		});
 	});
 
@@ -188,16 +224,19 @@ describe("what the run does at the limit", () => {
 });
 
 describe("the tokens a turn used", () => {
-	it("are input, output, cache read and cache write together", () => {
+	it("are input, output and cache write, with cache reads apart", () => {
 		expect(
 			tokensOf({
 				input_tokens: 1_200,
 				output_tokens: 300,
-				cache_read_input_tokens: 180_000,
-				cache_creation_input_tokens: 500,
+				cache_read_input_tokens: 1_100_000,
+				cache_creation_input_tokens: 180_500,
 			}),
-		).toBe(182_000);
-		expect(tokensOf({ input_tokens: 10, output_tokens: 5 })).toBe(15);
+		).toEqual({ tokens: 182_000, cached: 1_100_000 });
+		expect(tokensOf({ input_tokens: 10, output_tokens: 5 })).toEqual({
+			tokens: 15,
+			cached: null,
+		});
 	});
 
 	it.each([
@@ -211,14 +250,34 @@ describe("the tokens a turn used", () => {
 	it("are said shortly, with the feature's total", () => {
 		expect(amountOf(950)).toBe("950");
 		expect(amountOf(182_400)).toBe("182k");
+		expect(amountOf(999_700)).toBe("1M");
 		expect(amountOf(1_400_000)).toBe("1.4M");
 		expect(amountOf(2_000_000)).toBe("2M");
-		expect(usageLine(182_000, 1_400_000)).toBe(
-			"used 182k tokens this turn, 1.4M for this feature",
+		expect(usageLine({ tokens: 182_000, cached: 1_100_000 }, 1_400_000)).toBe(
+			"used 182k tokens this turn (1.1M cached), 1.4M for this feature",
+		);
+		expect(usageLine({ tokens: 182_000, cached: null }, 182_000)).toBe(
+			"used 182k tokens this turn, 182k for this feature",
 		);
 		expect(usageLine(null, 5_000)).toBe(
 			"usage unknown for this turn, 5k for this feature so far",
 		);
 		expect(usageLine(null, null)).toBe("usage unknown");
+	});
+});
+
+describe("the sleep that Ctrl+C can end", () => {
+	it("tells Ctrl+C apart from a sleep that broke", () => {
+		expect(restOf({ status: 0, signal: null })).toBe("rested");
+		expect(restOf({ status: null, signal: "SIGINT" })).toBe("interrupted");
+		expect(restOf({ status: 0xc000013a, signal: null })).toBe("interrupted");
+		expect(restOf({ status: -1073741510, signal: null })).toBe("interrupted");
+		expect(restOf({ status: 1, signal: null })).toEqual({ broken: "exit 1" });
+		expect(restOf({ status: null, signal: "SIGKILL" })).toEqual({
+			broken: "SIGKILL",
+		});
+		expect(
+			restOf({ status: null, signal: null, error: new Error("spawn EPERM") }),
+		).toEqual({ broken: "spawn EPERM" });
 	});
 });

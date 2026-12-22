@@ -283,6 +283,54 @@ describe("run.max_features", () => {
 	);
 
 	it(
+		"a feature that waits for Claude's usage limit to reset holds no place",
+		() => {
+			const w = twoFeatures();
+			followed(w, w.other);
+			put(
+				w.main,
+				".odin/config.json",
+				JSON.stringify({ version: 1, run: { max_features: 1 } }),
+			);
+			const until = new Date(Date.now() + 60 * 60_000).toISOString();
+			const turn = { id: "4f1c2b7e-0000-4000-8000-000000000000", turn: 1 };
+			put(
+				runFolder(w, w.other),
+				"steps.jsonl",
+				[
+					{
+						event: "starting",
+						...turn,
+						since: Date.now(),
+						label: "beta s1",
+						stage: "implement",
+						next: "/odin:implement x",
+						key: "k",
+						answer: null,
+					},
+					{ event: "ended", ...turn, outcome: "usage limit", tokens: null },
+					{ event: "paused", ...turn, until },
+				]
+					.map((line) => `${JSON.stringify(line)}\n`)
+					.join(""),
+			);
+			run(w, [`--worktree=${w.dir}`], {
+				during: [() => w.claude.called(1), () => w.claude.end()],
+			});
+			expect(w.claude.calls()).toHaveLength(1);
+			const past = new Date(Date.now() - 60_000).toISOString();
+			put(
+				runFolder(w, w.other),
+				"steps.jsonl",
+				`${JSON.stringify({ event: "paused", ...turn, until: past })}\n`,
+			);
+			const refused = run(w, [`--worktree=${w.dir}`]);
+			expect(refused.envelope.summary).toMatch(/^1 feature runs already/);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"two starts at the same moment: one only gets through",
 		async () => {
 			const w = twoFeatures();

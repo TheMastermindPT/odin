@@ -7,7 +7,7 @@
 // forever; and usage that Claude did not give is unknown, never 0.
 
 import { spawn } from "node:child_process";
-import { cpSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
@@ -17,7 +17,7 @@ import { runCommand, runFeature } from "../src/run.ts";
 import { CONTINUE } from "../src/run-pause.ts";
 import { fakeClaude, result, text } from "./helpers/fake-claude.mjs";
 import { commit, S1, withRunner, world } from "./helpers/next-fixtures.mjs";
-import { commonDirOf, git, temps } from "./helpers/status.mjs";
+import { commonDirOf, git, gitDirOf, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
 const TIMEOUT = scaled(240_000);
@@ -56,32 +56,56 @@ const nap = () =>
 /** The longest sleep of the run that the test lets pass in real time. */
 const SHORT_MS = 2_000;
 
-/** `odin run` in the worktree. A short sleep does the next of `during`, which stays
-    for the next sleep when it returns false; a long one only counts, as if it passed. `wait`
-    stands for the wait that Ctrl+C can end, when given. */
-const run = (w, during = [], { wait } = {}) => {
+/** Thrown at the wait after the last of `during` when the run is `cut`. */
+class Cut extends Error {}
+
+/** `odin run ...args` in the worktree. A short sleep does the next of `during`, which
+    stays for the next sleep when it returns false; a long one only counts, as if it
+    passed, and moves the clock by `jump` until the next short one, as when the computer
+    slept. `wait` stands for the wait that Ctrl+C can end, when given; `cut` ends the run
+    as a kill would, once `during` is done. */
+const run = (
+	w,
+	during = [],
+	{ wait, args = [], jump = 0, cut = false } = {},
+) => {
 	const said = [];
-	const left = [...during];
-	const waits = [];
-	const end = Date.now() + scaled(90_000);
-	const outcome = runFeature([], {
+	const time = clockOf(during, { jump, cut });
+	const outcome = runFeature(args, {
 		cwd: w.dir,
 		env: w.claude.env,
 		say: (line) => said.push(line),
-		now: Date.now,
+		now: time.now,
 		...(wait === undefined ? {} : { wait }),
-		sleep: (ms) => {
-			if (Date.now() > end) throw new Error("the test: still waiting");
-			if (ms > SHORT_MS) {
-				waits.push(ms);
-				return;
-			}
-			if (left.length > 0 && left[0]() !== false) left.shift();
-			nap();
-		},
+		sleep: time.sleep,
 	});
 	const { exitCode, envelope } = toEnvelope(runCommand, outcome);
+	const { waits } = time;
 	return { exitCode, envelope, said, waits, text: outcome.text ?? "" };
+};
+
+/** The clock and the sleep of a run (see run). */
+const clockOf = (during, { jump, cut }) => {
+	const left = [...during];
+	const waits = [];
+	const end = Date.now() + scaled(90_000);
+	let ahead = 0;
+	const step = () => {
+		ahead = 0;
+		if (left.length === 0 && cut) throw new Cut();
+		if (left.length > 0 && left[0]() !== false) left.shift();
+		nap();
+	};
+	return {
+		waits,
+		now: () => Date.now() + ahead,
+		sleep: (ms) => {
+			if (Date.now() > end) throw new Error("the test: still waiting");
+			if (ms <= SHORT_MS) return step();
+			waits.push(ms);
+			ahead += jump;
+		},
+	};
 };
 
 /** An act that waits, without blocking the run, until the fake got `n` calls. */
@@ -153,13 +177,13 @@ describe("at Claude's usage limit the run waits by itself", () => {
 			]);
 			expect(exitCode, JSON.stringify(envelope)).toBe(1);
 			expect(said).toContain(
-				`alpha s1: implement    Claude usage limit reached; going on by itself at ${pad(hour)}:${pad(minute)} (Europe/Lisbon). Stop with Ctrl+C.`,
+				`alpha s1: implement    Claude usage limit reached; going on by itself at ${pad(hour)}:${pad(minute)} (Europe/Lisbon), and another feature may start meanwhile. Stop with Ctrl+C.`,
 			);
 			expect(said).toContain(
 				"alpha s1: implement    used 1.2M tokens this turn, 1.2M for this feature",
 			);
 			expect(said).toContain(
-				"alpha s1: implement    used 182k tokens this turn, 1.4M for this feature",
+				"alpha s1: implement    used 2k tokens this turn (180k cached), 1.2M for this feature",
 			);
 			const total = waits.reduce((sum, ms) => sum + ms, 0);
 			expect(total).toBeGreaterThan(30 * MIN);
@@ -178,7 +202,7 @@ describe("at Claude's usage limit the run waits by itself", () => {
 			]);
 			expect(log.filter((line) => line.event === "ended")).toEqual([
 				expect.objectContaining({ turn: 1, tokens: 1_218_000 }),
-				expect.objectContaining({ turn: 2, tokens: 182_000 }),
+				expect.objectContaining({ turn: 2, tokens: 2_000, cached: 180_000 }),
 			]);
 		},
 		TIMEOUT,
@@ -198,7 +222,7 @@ describe("at Claude's usage limit the run waits by itself", () => {
 			]);
 			expect(exitCode).toBe(1);
 			expect(said).toContain(
-				"alpha s1: implement    Claude usage limit reached; its reset time cannot be read, so it tries again every 15 min. Stop with Ctrl+C.",
+				"alpha s1: implement    Claude usage limit reached; its reset time cannot be read, so it tries again every 15 min, and another feature may start meanwhile. Stop with Ctrl+C.",
 			);
 			const total = waits.reduce((sum, ms) => sum + ms, 0);
 			expect(total).toBeGreaterThan(14 * MIN);
@@ -328,7 +352,7 @@ describe("a weekly limit with a date, and Ctrl+C", () => {
 				}),
 			]);
 			expect(said).toContain(
-				`alpha s1: implement    Claude usage limit reached; going on by itself at ${pad(hour)}:00 (UTC). Stop with Ctrl+C.`,
+				`alpha s1: implement    Claude usage limit reached; going on by itself at ${pad(hour)}:00 (UTC), and another feature may start meanwhile. Stop with Ctrl+C.`,
 			);
 			const total = waits.reduce((sum, ms) => sum + ms, 0);
 			expect(total).toBeGreaterThan(2 * 60 * MIN);
@@ -352,7 +376,7 @@ describe("a weekly limit with a date, and Ctrl+C", () => {
 					() => w.claude.print(text("Working on the tests.")),
 					() => w.claude.limit("You've hit your limit"),
 				],
-				{ wait: () => false },
+				{ wait: () => "interrupted" },
 			);
 			expect(exitCode).toBe(1);
 			expect(envelope.data).toMatchObject({ stopped: "interrupted" });
@@ -398,6 +422,162 @@ describe("a weekly limit with a date, and Ctrl+C", () => {
 			expect(out).toMatch(
 				/^STOP: stopped with Ctrl\+C while waiting for the Claude usage limit/,
 			);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("what the review asked to pin down", () => {
+	const words = () =>
+		`You've hit your limit · resets ${hourText(soon())} (UTC)`;
+
+	it(
+		"a sleep that breaks is no Ctrl+C: it stops with its own message",
+		() => {
+			const w = toBuild();
+			const { exitCode, envelope } = run(
+				w,
+				[
+					() => w.claude.called(1),
+					() => w.claude.print(text("Working on the tests.")),
+					() => w.claude.limit("You've hit your limit"),
+				],
+				{ wait: () => ({ broken: "spawn EPERM" }) },
+			);
+			expect(exitCode).toBe(2);
+			expect(envelope.summary).toMatch(
+				/^the wait for the Claude usage limit could not sleep: spawn EPERM/,
+			);
+			expect(envelope.summary).not.toMatch(/Ctrl\+C/);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"limits after turns in which the model answered do not count as in a row",
+		() => {
+			const w = toBuild();
+			const working = (n) =>
+				atCall(w, n, () => {
+					w.claude.print(text("Working on the tests."));
+					w.claude.limit(words());
+				});
+			const { exitCode, envelope } = run(w, [
+				working(1),
+				working(2),
+				working(3),
+				working(4),
+				atCall(w, 5, () => {
+					build(w);
+					w.claude.end();
+				}),
+			]);
+			expect(exitCode, JSON.stringify(envelope)).toBe(1);
+			expect(w.claude.calls()).toHaveLength(5);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"an answer that never reached Claude is taken back during the wait, and given again",
+		() => {
+			const w = toBuild();
+			const asking = `I read the spec.\n\nODIN-QUESTION ${JSON.stringify({
+				questions: [
+					{
+						question: "Which games?",
+						header: "Games",
+						multiSelect: false,
+						options: [{ label: "Recent" }, { label: "Old" }],
+					},
+				],
+			})}`;
+			run(w, [() => w.claude.called(1), () => w.claude.end(asking)]);
+			const answer = join(gitDirOf(w.dir), "odin", "last-answer.json");
+			const during = [];
+			const { exitCode } = run(
+				w,
+				[
+					() => w.claude.called(2),
+					() => w.claude.limit("You've hit your limit"),
+					atCall(w, 3, () => {
+						build(w);
+						w.claude.end();
+					}),
+				],
+				{
+					args: ["--answer", "Recent"],
+					wait: () => {
+						during.push(existsSync(answer));
+						return "rested";
+					},
+				},
+			);
+			expect(exitCode).toBe(1);
+			expect(during).toHaveLength(15);
+			expect(during).not.toContain(true);
+			const [, two, three] = w.claude.calls();
+			expect(three).toMatchObject({ turn: "--resume", id: two.id });
+			expect(three.prompt).toBe(two.prompt);
+			expect(JSON.parse(readFileSync(answer, "utf-8")).session_id).toBe(two.id);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a computer that slept during the wait goes on at once when it wakes",
+		() => {
+			const w = toBuild();
+			const { waits } = run(
+				w,
+				[
+					() => w.claude.called(1),
+					() => w.claude.print(text("Working on the tests.")),
+					() => w.claude.limit(words()),
+					atCall(w, 2, () => {
+						build(w);
+						w.claude.end();
+					}),
+				],
+				{ jump: 3 * 60 * MIN },
+			);
+			expect(waits).toHaveLength(1);
+			expect(w.claude.calls()).toHaveLength(2);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a turn followed again after a kill that hit the limit before Claude got its prompt stops at once",
+		() => {
+			const w = toBuild();
+			expect(() => run(w, [() => w.claude.called(1)], { cut: true })).toThrow(
+				Cut,
+			);
+			const { exitCode, envelope, waits } = run(w, [
+				() => w.claude.limit(words()),
+			]);
+			expect(exitCode).toBe(2);
+			expect(envelope.summary).toMatch(
+				/^You've hit your limit · resets .*\. Run odin run again after that to start the step anew$/,
+			);
+			expect(waits).toEqual([]);
+			expect(w.claude.calls()).toHaveLength(1);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a good result that only speaks of a limit, with a failed exit, is a stop as before",
+		() => {
+			const w = toBuild();
+			const { exitCode, envelope, waits } = run(w, [
+				() => w.claude.called(1),
+				() => w.claude.stop({ lines: [result(words())], status: 3 }),
+			]);
+			expect(exitCode).toBe(2);
+			expect(envelope.summary).toMatch(/exit 3/);
+			expect(waits).toEqual([]);
 		},
 		TIMEOUT,
 	);
