@@ -22,6 +22,8 @@ as if `--shadow two-sided` were given; its `shadow:` lines end `(from config)`.
 An explicit `--shadow` flag wins over it, a refactor pin is never shadowed, and
 any other value is a bad entry. How to read the shadow lines is in
 `candidate-workflow.md`, **The odin Command**.
+`"run": {"max_features": 2}` is how many features `odin run` moves at once, from 1 to 4
+(2 when left out); it is read from the main checkout.
 In a Python test file, Python's own `ast` decides where a test is, whether it
 exists and whether it is skipped. `"facts": {"python": "<path>"}` names the
 Python to use (from the repository root; inside the repository only an
@@ -217,7 +219,7 @@ already authorized for the next fast slice follows **Lanes** and does not need
 
 ## Running The Steps
 
-`odin run [--feature <slug>] [[--answer-to=<id>] --answer=<text>] [--language <name>] [--max-steps <n>] [--dry-run]` does
+`odin run [--feature <slug>] [--worktree=<path>] [[--answer-to=<id>] --answer=<text>] [--language <name>] [--max-steps <n>] [--dry-run]` does
 those steps in a linked worktree: each odin command there, each skill in a fresh Claude
 session without a window, until a person acts. After an accepted slice it
 goes on with the design of the next one that the intent names in `later_slices`. What a
@@ -283,6 +285,19 @@ like any other and says whom it was for.
 
 **Exit 1:** a person decides or answers, the last step recorded nothing (`nothing
 changed`), or `--max-steps` (10) ran. **Exit 2:** it cannot tell, or a session failed.
+
+**Several features from one window.** Start each with `odin run --worktree=<path>` from
+the main checkout, as its own background call; from another linked worktree it refuses
+and names the main checkout. Every line begins with the feature and slice it is about.
+Before a start it may print what the maps say can run now; that is advice only. No more
+than `run.max_features` run at once; one more is refused, naming those that run. Ask one
+question panel at a time, the oldest first, and never put two features in one panel. A
+stop for a decision (accept, another slice or finish, approve) has an id too: ask its JSON
+unchanged, with its `header` kept as the id, then give the answer with
+`odin run --answer-to=<id> --answer="<label>"`. That keeps it for that worktree's feature
+only; then carry it out (for example `odin accept <slice> --commit` in the main checkout)
+and start that worktree's `odin run` again. When the window was closed, `odin run
+--questions` lists what waits, then start each run again.
 
 Ending `odin run` does not end its session: the next run follows it again, or shows the
 question it left, before anything new starts. Inside a session that `odin run` started
