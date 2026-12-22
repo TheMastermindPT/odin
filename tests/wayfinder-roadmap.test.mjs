@@ -405,8 +405,8 @@ describe("the guides", () => {
 		expect(conditions.explore).toBe("A choice with no cheap way back is open");
 		expect(conditions.design).toMatch(/^None of these/);
 		// Every ready item is handed over, up to the plan's free slots: start_now,
-		// limited by free_slots (run.max_features, 2 when left out, less the slices
-		// and tasks under way), never counted by hand.
+		// limited by free_slots (run.max_features, 2 when left out, less the items
+		// under way), never counted by hand.
 		const steps = flat(text);
 		expect(steps).toContain("Run `odin map plan <effort>`");
 		expect(steps).toMatch(
@@ -417,7 +417,10 @@ describe("the guides", () => {
 			/Pick up to `data\.free_slots` \(at most `run\.max_features` total\) from the ready items in `data\.start_now`/,
 		);
 		expect(steps).toMatch(/`data\.free_slots` is `0`[^.]*row 14/);
-		expect(steps).toMatch(/never `epic`s and never `done` items/);
+		expect(steps).toMatch(
+			/an `epic` with no items of its own included; never `done` items/,
+		);
+		expect(steps).toMatch(/Do not count an `epic` container/);
 		expect(flat(text)).toContain(
 			"the command line so it carries the map item's `id` and the phase's outcome",
 		);
