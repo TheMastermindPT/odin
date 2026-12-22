@@ -10,6 +10,7 @@ import {
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
+	realpathSync,
 	rmSync,
 	statSync,
 	utimesSync,
@@ -454,7 +455,8 @@ describe("odin queue, run for real", () => {
 	it.runIf(process.platform === "win32")(
 		"a network folder: a program runs in it, and a script for cmd.exe is refused",
 		() => {
-			const dir = temp();
+			// The long name: a temp folder may be given by its short one (RUNNER~1).
+			const dir = realpathSync.native(temp());
 			const root = join(dir, "queue");
 			const unc = `\\\\localhost\\${dir[0]}$${dir.slice(2)}`;
 			const where = run(root, ["--", NODE, "-p", "process.cwd()"], {
