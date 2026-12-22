@@ -34,7 +34,7 @@ Running this skill again shows the diff for the profile the developer picks, the
    When step 4's `--write` reported `data.first_time: true`, close with a short onboarding tour (at most one terminal page, adapted into the developer's language; base text in plain English, assuming no language):
    - **How Odin works** (five lines): (1) talk through what you want, one question at a time; (2) Odin designs one small piece and asks you to approve its contract; (3) it builds that piece, proves new tests fail before the change and pass after, and runs separate reviews; (4) you accept the result or send it back; (5) your plan and decisions stay saved under `.odin/` for the next chat.
    - **What to do next:** open with the exact line `Not sure where to start? Just tell me what you want, in your own words.` (then pick the right stage when the developer replies), followed by the state-based step from `data.start`:
-     - `"map"`: start with `data.start_item` from `odin map plan` (or `/odin:wayfinder` when `data.start_item` is `null`).
+     - `"map"`: show `data.start_item` by its `id` and `title` (shape `{ effort, id, title }`, from `odin map plan`) as the next ready item, or `/odin:wayfinder` when `data.start_item` is `null`.
      - `"review"`: `/odin:deep-review` on current changes or branch commits (`data.next`).
      - `"existing"`: `/odin:discover <your idea>` (build something new), `/odin:diagnose <what goes wrong>` (track down a bug), `/odin:research <your question>` (understand the code first), and `/odin:wayfinder` (optional for a larger multi-phase effort).
      - `"empty"`: `/odin:discover <your idea>` (first feature), and `/odin:wayfinder` (optional once you have a larger multi-phase goal).
