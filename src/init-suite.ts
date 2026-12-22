@@ -10,7 +10,7 @@
 //   Cargo.toml: cargo test
 //   go.mod: go test ./...
 //
-// Importable: SuiteProposal, detectSuite, suiteWords.
+// Importable: Project, SuiteProposal, detectSuite, suiteWords.
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -25,8 +25,14 @@ export type SuiteProposal = {
 	readonly configured: readonly string[] | null;
 };
 
+/** The project detection reads: its top folder and its files (`/`-separated). */
+export type Project = {
+	readonly root: string;
+	readonly paths: readonly string[];
+};
+
 type Found = { readonly words: readonly string[]; readonly from: string };
-type Source = (root: string, paths: readonly string[]) => Found | null;
+type Source = (project: Project) => Found | null;
 
 const NPM_PLACEHOLDER = "no test specified";
 const LOCKFILES: readonly (readonly [string, string])[] = [
@@ -36,17 +42,22 @@ const LOCKFILES: readonly (readonly [string, string])[] = [
 	["bun.lock", "bun"],
 ];
 
-const readOr = (file: string): string | undefined => {
+/** True when `file` (from the root) exists in `project`. */
+const has = ({ root }: Project, file: string): boolean =>
+	existsSync(join(root, file));
+
+/** The text of `file` (from the root), or undefined when it cannot be read. */
+const textOf = ({ root }: Project, file: string): string | undefined => {
 	try {
-		return readFileSync(file, "utf-8");
+		return readFileSync(join(root, file), "utf-8");
 	} catch {
 		return undefined;
 	}
 };
 
 /** `package.json`'s `scripts.test`, or undefined when there is none or it is not text. */
-const testScript = (root: string): string | undefined => {
-	const text = readOr(join(root, "package.json"));
+const testScript = (project: Project): string | undefined => {
+	const text = textOf(project, "package.json");
 	if (text === undefined) return undefined;
 	try {
 		const test = JSON.parse(text)?.scripts?.test;
@@ -56,38 +67,38 @@ const testScript = (root: string): string | undefined => {
 	}
 };
 
-const packageManager = (root: string): string =>
-	LOCKFILES.find(([lock]) => existsSync(join(root, lock)))?.[1] ?? "npm";
+const packageManager = (project: Project): string =>
+	LOCKFILES.find(([lock]) => has(project, lock))?.[1] ?? "npm";
 
-const fromPackageJson: Source = (root) => {
-	const script = testScript(root);
+const fromPackageJson: Source = (project) => {
+	const script = testScript(project);
 	if (script === undefined || script.trim() === "") return null;
 	if (script.includes(NPM_PLACEHOLDER)) return null;
 	return {
-		words: [packageManager(root), "test"],
+		words: [packageManager(project), "test"],
 		from: "package.json scripts.test",
 	};
 };
 
-const pytest = (root: string): readonly string[] =>
-	existsSync(join(root, "uv.lock")) ? ["uv", "run", "pytest"] : ["pytest"];
+const pytest = (project: Project): readonly string[] =>
+	has(project, "uv.lock") ? ["uv", "run", "pytest"] : ["pytest"];
 
-const fromPyproject: Source = (root) =>
-	/\bpytest\b/.test(readOr(join(root, "pyproject.toml")) ?? "")
-		? { words: pytest(root), from: "pyproject.toml pytest" }
+const fromPyproject: Source = (project) =>
+	/\bpytest\b/.test(textOf(project, "pyproject.toml") ?? "")
+		? { words: pytest(project), from: "pyproject.toml pytest" }
 		: null;
 
 const PYTEST_FILE = /^tests\/(?:.+\/)?test_[^/]*\.py$/;
 
-const fromTestsFolder: Source = (root, paths) =>
-	paths.some((path) => PYTEST_FILE.test(path))
-		? { words: pytest(root), from: "tests/test_*.py" }
+const fromTestsFolder: Source = (project) =>
+	project.paths.some((path) => PYTEST_FILE.test(path))
+		? { words: pytest(project), from: "tests/test_*.py" }
 		: null;
 
 const fromMarker =
 	(file: string, words: readonly string[]): Source =>
-	(root) =>
-		existsSync(join(root, file)) ? { words, from: file } : null;
+	(project) =>
+		has(project, file) ? { words, from: file } : null;
 
 const SOURCES: readonly Source[] = [
 	fromPackageJson,
@@ -97,14 +108,13 @@ const SOURCES: readonly Source[] = [
 	fromMarker("go.mod", ["go", "test", "./..."]),
 ];
 
-/** The suite proposal for `root`, whose files are `paths` (`/`-separated). */
+/** The suite proposal for `project`, with the words the config holds (`configured`). */
 export const detectSuite = (
-	root: string,
-	paths: readonly string[],
+	project: Project,
 	configured: readonly string[] | null,
 ): SuiteProposal => {
 	for (const source of SOURCES) {
-		const found = source(root, paths);
+		const found = source(project);
 		if (found !== null)
 			return { detected: found.words, from: found.from, configured };
 	}

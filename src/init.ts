@@ -334,11 +334,8 @@ const profileOf = ({ profile: value }: { profile?: string }): Profile => {
 /** What init tells the skill for a first-time tour, read before anything is written. */
 const tourOf = (repo: Repo, setup: Plan) => {
 	const { start, start_item, diagnostics } = startOf(repo);
-	const suite = detectSuite(
-		repo.root,
-		listFiles(repo.root),
-		setup.configuredSuite,
-	);
+	const project = { root: repo.root, paths: listFiles(repo.root) };
+	const suite = detectSuite(project, setup.configuredSuite);
 	return {
 		data: { first_time: setup.firstTime, start, start_item, suite },
 		diagnostics,
