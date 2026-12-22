@@ -50,6 +50,7 @@ const DEFAULTS = {
 	guidance: { mode: "inline", stale_after: 20, root_stale_after: 5 },
 	architecture: { postgres_stats_env: null },
 	facts: { shadow: false },
+	run: { max_features: 2 },
 	ratchets: [],
 	maturity: "standard",
 };
@@ -814,6 +815,33 @@ describe("parseOdinConfig facts", () => {
 		]),
 	])("%s is an error with the fixed example", (text, problem) => {
 		expect(errorOf(text)).toBe(`.odin/config.json: ${problem}`);
+	});
+});
+
+// `run.max_features`: how many features `odin run` moves at once (src/run-limit.ts).
+describe("parseOdinConfig run", () => {
+	const RUN_EXAMPLE = ' — example: {"max_features":2}';
+	const withRun = (run) => json({ version: 1, run });
+
+	it("is 2 when left out, else a whole number from 1 to 4", () => {
+		for (const text of [json({ version: 1 }), withRun(null), withRun({})])
+			expect(parseOdinConfig(text).run).toEqual({ max_features: 2 });
+		for (const max_features of [1, 4])
+			expect(parseOdinConfig(withRun({ max_features })).run).toEqual({
+				max_features,
+			});
+	});
+
+	it.each([
+		...[0, 5, 2.5, "2", null].map((value) => [
+			withRun({ max_features: value }),
+			`run.max_features must be a whole number from 1 to 4, got ${JSON.stringify(value)}`,
+		]),
+		[withRun([]), "run must be an object"],
+		[withRun({ max: 2 }), 'run: unknown key "max"'],
+	])("%s is an error that says so", (text, problem) => {
+		expect(() => parseOdinConfig(text)).toThrow(problem);
+		expect(() => parseOdinConfig(text)).toThrow(RUN_EXAMPLE);
 	});
 });
 
