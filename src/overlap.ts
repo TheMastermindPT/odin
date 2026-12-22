@@ -4,8 +4,8 @@
 // each of those; with more, the pairs among them. A path is the worktree whatever its
 // case on Windows, a trailing slash or a relative form. Read only.
 // Exit 0: every pair clear, shared-guides or unknown, with clean trial merges (or none
-// available). Exit 1: a pair with shared source files or a conflicting trial merge.
-// Exit 2: broken, and a pair where one feature needs the other (refused).
+// available). Exit 1: a pair where one feature needs the other (refused), with shared
+// source files, or with a conflicting trial merge. Exit 2: broken.
 //
 // Importable: overlapCommand.
 
@@ -24,7 +24,10 @@ import {
 	type Check,
 	checkPairs,
 	clearNote,
+	isFlagged,
 	pairLines,
+	type Reader,
+	readerOf,
 } from "./overlap-pairs.ts";
 import { pathsOf } from "./run-fleet.ts";
 import { isSame } from "./run-target.ts";
@@ -55,9 +58,12 @@ const namedPaths = (repo: Repo, cwd: string, given: readonly string[]) => {
 };
 
 /** The worktrees to check, and the one each pair must hold (null for every pair). */
-const scopeOf = (repo: Repo, cwd: string, given: readonly string[]) => {
+const scopeOf = (
+	repo: Repo,
+	{ cwd, given, read }: { cwd: string; given: readonly string[]; read: Reader },
+) => {
 	const diagnostics: string[] = [];
-	const active = activePaths(repo, diagnostics);
+	const active = activePaths(repo, diagnostics, read);
 	const named = namedPaths(repo, cwd, given);
 	const [only] = named;
 	if (named.length > 1) return { paths: named, only: null, diagnostics };
@@ -85,19 +91,13 @@ const resultOf = (check: Check, before: readonly string[]): CommandResult => {
 	const diagnostics = [...before, ...check.diagnostics];
 	const lines = linesOf(check);
 	const refused = check.pairs.find((p) => p.result === "depends");
-	if (refused !== undefined)
-		return {
-			status: "broken",
-			summary: `refused: ${refused.reason}; run them one after the other`,
-			diagnostics: [...lines, ...diagnostics],
-		};
-	const isFlagged = check.pairs.some(
-		(p) => p.result === "shared-source" || p.merge.status === "conflict",
-	);
-	const summary = countText(check);
+	const summary =
+		refused === undefined
+			? countText(check)
+			: `refused: ${refused.reason}; run them one after the other`;
 	return {
 		status: "ok",
-		exitCode: isFlagged ? 1 : 0,
+		exitCode: check.pairs.some(isFlagged) ? 1 : 0,
 		summary,
 		data: { pairs: check.pairs },
 		diagnostics,
@@ -109,12 +109,10 @@ const run = (args: readonly string[], cwd: string): CommandResult => {
 	const { values, positionals } = parseCall(args, OPTIONS);
 	requirePositionals(positionals, 0, "nothing");
 	const repo = readRepo(cwd);
-	const { paths, only, diagnostics } = scopeOf(
-		repo,
-		cwd,
-		values.worktree ?? [],
-	);
-	return resultOf(checkPairs(repo, paths, only), diagnostics);
+	const read = readerOf();
+	const given = values.worktree ?? [];
+	const { paths, only, diagnostics } = scopeOf(repo, { cwd, given, read });
+	return resultOf(checkPairs(repo, paths, { only, read }), diagnostics);
 };
 
 const TEXT = schema.string();
@@ -127,6 +125,7 @@ export const PAIR_SCHEMA = schema.object({
 	result: schema.oneOfValues(KINDS),
 	reason: TEXT,
 	map: MAYBE,
+	notes: TEXTS,
 	shared: schema.object({ source: TEXTS, guides: TEXTS }),
 	merge: schema.object({
 		status: schema.oneOfValues(["clean", "conflict", "not-available"]),
