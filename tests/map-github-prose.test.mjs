@@ -28,7 +28,7 @@ const PARAGRAPH_SHA256 =
 	"628e13d8600ffc9dec41f8c5a7c818fc7da58f4b777d52af769a48c3f0ac6357";
 const SKILL = "skills/wayfinder/SKILL.md";
 const SKILL_SHA256 =
-	"103ff04a4efba9b9e17d3d533da6039d3747cfbc3395334420cb4550c4d1a572";
+	"d638e6f7ca18877f33ab4344df0e7d7fc361339df15520143b1f2d88c2992ea3";
 const MAPS_REF = "skills/_shared/maps-and-guidance.md";
 
 /** The paragraph right after the S4a/S4b one in maps-and-guidance.md (before

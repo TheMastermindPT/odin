@@ -84,7 +84,7 @@ const MODE_ROWS = [
 	"A phase that has items has all of them done but is not closed, or a done item comes before unfinished work",
 	"The board reports any other disagreement",
 	"Every item is done",
-	"The next phase is blocked, or it or one of its items is already under way",
+	"No unblocked item in `start_now` is ready to start, or active work already fills `run.max_features` slots (from `.odin/config.json`, default 2)",
 	"None of these",
 ];
 
@@ -107,6 +107,10 @@ describe("wayfinder SKILL.md", () => {
 		expect(action(14)).toMatch(/no handover/);
 		expect(action(14)).toMatch(/Update statuses/);
 		expect(action(15)).toMatch(/offers? the handover/);
+		// Every ready item is handed over, up to the slots, not one phase at a time.
+		expect(action(15)).toMatch(
+			/up to `run\.max_features` ready phases or items from `start_now`/,
+		);
 	});
 
 	it("B4: each guide is linked once, in its own step", () => {
@@ -197,30 +201,39 @@ describe("the create guide's sample map", () => {
 		expect(fence, "a markdown fence with the sample map").toBeDefined();
 		return fence.lines.join("\n");
 	};
-	const check = (text) => {
+	/** `odin map <sub> launch` on a repository holding `text` as the launch map. */
+	const odinMap = (sub, text) => {
 		const dir = tempRepo();
 		mkdirSync(join(dir, "docs/maps"), { recursive: true });
 		writeFileSync(join(dir, "docs/maps/launch.md"), text);
 		const run = spawnSync(
 			process.execPath,
-			[join(ROOT, "bin/odin"), "map", "check", "launch"],
+			[join(ROOT, "bin/odin"), "map", sub, "launch"],
 			{ cwd: dir, encoding: "utf-8" },
 		);
 		return JSON.parse(run.stdout);
 	};
-	const withDone = (text, id) => {
+	const check = (text) => odinMap("check", text);
+	/** `text` with its map's item `id` changed by `change`. */
+	const withItem = (text, id, change) => {
 		const block = parseFences(text).fences.find((f) => f.lang === "odin-map");
 		const json = block.lines.join("\n");
 		const map = JSON.parse(json);
-		map.items.find((i) => i.id === id).status = "done";
+		change(map.items.find((i) => i.id === id));
 		return text.replace(json, () => JSON.stringify(map, null, 2));
 	};
+	const withDone = (text, id) =>
+		withItem(text, id, (item) => {
+			item.status = "done";
+		});
 
 	it(
-		"B5: the sample is valid, and a phase closed early or work done too soon is named",
+		"B5: the sample is valid with a reason for every dependency, and a phase closed early or work done too soon is named",
 		() => {
 			const text = sample();
-			expect(check(text)).toMatchObject({ verdict: "acceptable" });
+			const valid = check(text);
+			expect(valid).toMatchObject({ verdict: "acceptable" });
+			expect(valid.diagnostics.join("\n")).not.toContain("needs-missing");
 			const early = check(withDone(text, "p1"));
 			expect(early.verdict).toBe("uncertain");
 			expect(early.diagnostics.join("\n")).toContain(
@@ -229,8 +242,34 @@ describe("the create guide's sample map", () => {
 			const ahead = check(withDone(text, "p2-board"));
 			expect(ahead.verdict).toBe("uncertain");
 			expect(ahead.diagnostics.join("\n")).toContain(
-				"item p2-board is done but depends on p1 (todo)",
+				"item p2-board is done but depends on p1-login (todo)",
 			);
+			const unexplained = check(
+				withItem(text, "p2-board", (item) => {
+					delete item.needs;
+				}),
+			);
+			expect(unexplained.verdict).toBe("uncertain");
+			expect(unexplained.diagnostics.join("\n")).toContain("needs-missing");
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"B5: a later phase's items depend on the items they need, not the earlier epic, so the plan starts two items side by side",
+		() => {
+			const text = sample();
+			const block = parseFences(text).fences.find((f) => f.lang === "odin-map");
+			const { items } = JSON.parse(block.lines.join("\n"));
+			const kindOf = new Map(items.map((i) => [i.id, i.kind]));
+			for (const item of items.filter((i) => i.kind !== "epic"))
+				for (const dep of item.depends_on)
+					expect(kindOf.get(dep), `${item.id} on ${dep}`).not.toBe("epic");
+			const plan = odinMap("plan", text);
+			expect(plan.verdict).toBe("acceptable");
+			expect(plan.data.waves[0]).toHaveLength(2);
+			expect(plan.data.start_now).toEqual(plan.data.waves[0]);
+			expect(plan.data.max_features).toBe(2);
 		},
 		TEST_TIMEOUT,
 	);
@@ -290,8 +329,23 @@ describe("the guides", () => {
 			"ask **one** `ask_user_question`: a **yes** writes both, a **no** writes neither",
 		);
 		expect(text).toContain("with its past decisions kept in the map's prose");
+		// Order and dependency are two things: an item depends only on what it needs,
+		// says why in needs, and a shared area is a warning, never a dependency.
 		expect(text).toContain(
-			"Each phase is an `epic` whose `depends_on` lists the required items that must finish before it can close. The first items of a later phase depend on the earlier `epic`.",
+			"Each phase is an `epic` whose `depends_on` lists the required items that must finish before it can close",
+		);
+		expect(text).toContain(
+			"A later phase's items depend on the specific items they need, not on the whole earlier `epic`",
+		);
+		expect(text).toMatch(
+			/Separate \*\*map order\*\*[^.]*from \*\*`depends_on`\*\*/,
+		);
+		expect(text).toMatch(
+			/every `epic -> epic` dependency, a concrete `needs` reason/,
+		);
+		expect(text).toContain("`unsure:`");
+		expect(text).toMatch(
+			/shared areas\*\* as prose warnings, not as `depends_on`/,
 		);
 		expect(text).toMatch(
 			/\*\*only\*\* its status table and dependency drawing/,
@@ -341,8 +395,19 @@ describe("the guides", () => {
 		);
 		expect(conditions.explore).toBe("A choice with no cheap way back is open");
 		expect(conditions.design).toMatch(/^None of these/);
-		expect(flat(text)).toContain(
-			"the first open `epic` in map order in `docs/maps/<effort>.md` that waits for no other open `epic`, directly or through its items",
+		// Every ready item is handed over, up to the free slots: the plan's start_now,
+		// limited by run.max_features (2 when the config leaves it out).
+		const steps = flat(text);
+		expect(steps).toContain("Run `odin map plan <effort>`");
+		expect(steps).toMatch(
+			/read `run\.max_features` from `\.odin\/config\.json` \(default `2`/,
+		);
+		expect(steps).toMatch(/Read `data\.start_now`/);
+		expect(steps).toMatch(
+			/Pick up to the remaining free slots \(at most `run\.max_features` total\) from the ready items in `data\.start_now`/,
+		);
+		expect(steps).toMatch(
+			/free slots remain \(`run\.max_features` minus active work\)/,
 		);
 		expect(flat(text)).toContain(
 			"the command line so it carries the map item's `id` and the phase's outcome",

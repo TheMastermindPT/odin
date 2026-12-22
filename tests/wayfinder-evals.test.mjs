@@ -244,7 +244,12 @@ describe("the case files", () => {
 				[join(ROOT, "bin/odin"), "map", "check", "launch"],
 				{ cwd: seed(id).dir, encoding: "utf-8" },
 			);
-			expect(JSON.parse(run.stdout)).toMatchObject({ verdict: "acceptable" });
+			// The seed is a map written before `needs`: it stays valid, and a missing
+			// reason is its only note.
+			const envelope = JSON.parse(run.stdout);
+			expect(envelope.status).toBe("ok");
+			for (const line of envelope.diagnostics)
+				expect(line).toContain("(rule: needs-missing)");
 		},
 		TEST_TIMEOUT,
 	);
