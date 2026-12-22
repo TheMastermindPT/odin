@@ -574,6 +574,7 @@ class Run {
 	/** Says a trial merge with another feature at work that turned to conflicting since
 	    a slice was accepted here (run-overlap.ts). */
 	#sayMerges(): void {
+		if (this.#call.isDry) return;
 		const part = { label: this.#name, stage: "overlap" };
 		try {
 			const at = { own: this.#own, folder: this.#log.root };
