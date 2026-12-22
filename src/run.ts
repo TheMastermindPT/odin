@@ -33,7 +33,6 @@
 // Importable: runCommand, runFeature, RunAt.
 
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
 import { basename } from "node:path";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import { parseCall, requirePositionals } from "./args.ts";
@@ -73,7 +72,7 @@ import { maxFeatures, runningPaths, startWithin } from "./run-limit.ts";
 import { LIST_SCHEMA, listQuestions } from "./run-list.ts";
 import { loadEnv } from "./run-load.ts";
 import { RunLog, type Step } from "./run-log.ts";
-import { gateStart } from "./run-overlap.ts";
+import { gateStart, isStarted, markStarted } from "./run-overlap.ts";
 import { overlapStop } from "./run-overlap-stop.ts";
 import { watchRun } from "./run-overlap-watch.ts";
 import {
@@ -586,14 +585,15 @@ class Run {
 
 	/** The stop before a feature's first step beside features at work that it needs, or
 	    that share files with it; null when it may start (run-overlap.ts). A call that
-	    brings an answer, or a worktree where a step was done, is past its start. */
+	    brings an answer, or a worktree whose run was let go once, alone or not, is past
+	    its start (markStarted). */
 	#gate(): CommandResult | null {
-		if (this.#call.answer !== null || existsSync(this.#log.file)) return null;
+		const { root } = this.#log;
+		if (this.#call.answer !== null || isStarted(root)) return null;
 		const own = this.#own;
 		const gate = gateStart(this.#repo, {
 			own,
 			others: runningPaths(this.#repo),
-			folder: this.#log.root,
 			window: this.#from ?? this.#repo,
 			now: this.#at.now(),
 		});
@@ -605,6 +605,7 @@ class Run {
 			});
 		const part = { label: this.#name, stage: "overlap" };
 		for (const line of gate.lines) this.#say(part, line);
+		markStarted(root);
 		return null;
 	}
 

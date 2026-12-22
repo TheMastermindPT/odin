@@ -6,15 +6,17 @@
 //                  the run stops with a question and the files. The question has an id of
 //                  its own (`<8 hex>.o`) as its header, and only the developer's answer to
 //                  it, as the window's cycle hook kept it (hooks/record-cycle-event.mjs),
-//                  starts the run anyway: no flag does, so no session can say it for them.
-//                  That answer is kept for those files, so the same files do not ask again;
+//                  starts the run anyway: no flag does, so no session can say it for them;
 //   the others     one line each, and what a clear cannot see, once.
+// Once a run is let go, alone or beside others, a marker in the run's folder says that
+// the feature started: later runs of it are never stopped by the check (markStarted).
 // What it keeps is in the run's folder (run-log.ts), never in the worktree. The checks
 // while a feature runs are run-overlap-watch.ts.
 //
-// Importable: gateStart, Gate, START_ANYWAY.
+// Importable: gateStart, isStarted, markStarted, Gate, START_ANYWAY.
 
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { ANSWER_WINDOW_MS, isFreshHere } from "../skills/_shared/approval.mjs";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
@@ -26,7 +28,7 @@ import {
 	type Pair,
 } from "./overlap-pairs.ts";
 import { readAnswerOf } from "./run-answer.ts";
-import { readJson, writeJson } from "./run-overlap-file.ts";
+import { writeJson } from "./run-overlap-file.ts";
 import { Stopped } from "./run-step.ts";
 import type { Repo } from "./status-git.ts";
 
@@ -46,7 +48,15 @@ export type Gate =
 	  }
 	| { readonly kind: "go"; readonly lines: readonly string[] };
 
-const OK_FILE = "overlap-ok.json";
+const STARTED_FILE = "overlap-started.json";
+
+/** Whether a run of the worktree whose run folder is `folder` was let go once. */
+export const isStarted = (folder: string): boolean =>
+	existsSync(join(folder, STARTED_FILE));
+
+/** Keeps that the run in `folder` was let go, so the check never stops it again. */
+export const markStarted = (folder: string): void =>
+	writeJson(folder, STARTED_FILE, { at: new Date().toISOString() });
 
 /** The files of `pair` that make it a question. */
 const flagged = ({ shared, merge }: Pair): string[] =>
@@ -61,32 +71,6 @@ const otherOf = (pair: Pair, own: string): string =>
 const otherName = (pair: Pair, own: string): string => {
 	const at = otherAt(pair, own);
 	return pair.features[at] ?? pair.worktrees[at];
-};
-
-type Okayed = { readonly [path: string]: readonly string[] };
-
-const okayedIn = (folder: string): Okayed => {
-	const kept = readJson(join(folder, OK_FILE));
-	return typeof kept === "object" && kept !== null ? (kept as Okayed) : {};
-};
-
-/** Whether the developer said to start anyway with every flagged file of `pair`. */
-const isOkayed = (okayed: Okayed, pair: Pair, own: string): boolean => {
-	const kept = new Set(okayed[otherOf(pair, own)] ?? []);
-	return flagged(pair).every((file) => kept.has(file));
-};
-
-/** Keeps that the developer starts `own` anyway beside each of `pairs`. */
-const keepOkayed = (
-	folder: string,
-	own: string,
-	pairs: readonly Pair[],
-): void => {
-	const okayed: { [path: string]: readonly string[] } = {
-		...okayedIn(folder),
-	};
-	for (const pair of pairs) okayed[otherOf(pair, own)] = flagged(pair);
-	writeJson(folder, OK_FILE, okayed);
 };
 
 /** The id of the question about `pairs`: the same for the same worktree and files. */
@@ -152,21 +136,18 @@ export const gateStart = (
 	at: {
 		readonly own: string;
 		readonly others: readonly string[];
-		readonly folder: string;
 		readonly window: Repo;
 		readonly now: number;
 	},
 ): Gate => {
-	const { own, others, folder } = at;
+	const { own, others } = at;
 	if (others.length === 0) return { kind: "go", lines: [] };
 	const { pairs } = checkPairs(repo, [own, ...others], { only: own });
 	const refused = pairs.find((p) => p.result === "depends");
 	if (refused !== undefined) return { kind: "depends", reason: refused.reason };
-	const okayed = okayedIn(folder);
-	const asked = pairs.filter((p) => isFlagged(p) && !isOkayed(okayed, p, own));
+	const asked = pairs.filter(isFlagged);
 	if (asked.length === 0) return { kind: "go", lines: goLines(pairs, own) };
 	const id = idOf(own, asked);
 	if (!isStartAnyway(at.window, id, at.now)) return askOf(asked, own, id);
-	keepOkayed(folder, own, asked);
 	return { kind: "go", lines: goLines(pairs, own) };
 };
