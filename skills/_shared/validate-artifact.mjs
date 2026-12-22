@@ -24,7 +24,9 @@
 //   - with --finalizing, in designs, plans, features and diagnoses only (D26): a code fence over 10 inner lines, and
 //     an unterminated code fence
 //   - a `parent:` that points at a file that does not exist
-//   - a `content_hash:` that no longer matches the body (a ready artifact edited after finalization)
+//   - a `content_hash:` that no longer matches the body (a ready artifact edited after finalization),
+//     unless its approved copy still holds by the append-only rule (approval-match.mjs, the answer
+//     `odin approve check` gives too): then it is a warning, since only the stamp is behind
 //   - with --finalizing, a `Test Contract: <id>` section not yet approved that has a Behavior
 //     without a Test line or a Test clause test-contract.mjs cannot read. A section whose exact
 //     text is in an approved copy (.odin/evidence/<stem>/approved-*.md, or for a feature file
@@ -49,7 +51,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 
 import { approvedCopies } from "./approval-copies.mjs";
-import { contentHashOf, stampOf } from "./approval-match.mjs";
+import { contentHashOf, inspectApproval, stampOf } from "./approval-match.mjs";
 import { parseFences } from "./fences.mjs";
 import { splitFrontmatter } from "./frontmatter.mjs";
 import { isMain } from "./is-main.mjs";
@@ -315,12 +317,40 @@ function parentErrors(fm, root) {
 		: [`parent artifact not found: ${fm.parent}`];
 }
 
-/** A recorded `content_hash` that no longer matches the body. */
-function hashErrors(text) {
-	if (stampOf(text).state !== "stale") return [];
-	return [
-		"content_hash mismatch: body edited after finalization (re-stamp if intentional)",
-	];
+const EDITED = "content_hash mismatch: body edited after finalization";
+const isHeld = { matches: true, "append-only": true };
+
+/** What a stale stamp means by what the approved copy says (inspectApproval's result). */
+const staleStamp = (seen) => {
+	if (isHeld[seen.state])
+		return {
+			warning: `content_hash is out of date, but the approval holds (only additions the append-only rule allows since ${seen.copy}); \`odin approve check\` re-stamps it`,
+		};
+	if (seen.state === "reopens")
+		return {
+			error: `${EDITED}, with changes beyond the append-only rule since ${seen.copy} (\`odin approve check\` lists them)`,
+		};
+	if (seen.state === "unknown") return { error: `${EDITED}; ${seen.reason}` };
+	return { error: `${EDITED} (re-stamp if intentional)` };
+};
+
+/** A recorded `content_hash` that no longer matches the body, judged by the approval
+    (approval-match.mjs), so this and `odin approve check` never disagree: `{ errors,
+    warnings }`. An approval that cannot be read is an error saying so, never a match and
+    never a plain mismatch. */
+function hashFindings(artifactPath, text) {
+	if (stampOf(text).state !== "stale") return { errors: [], warnings: [] };
+	try {
+		const { error, warning } = staleStamp(inspectApproval(artifactPath));
+		return { errors: error ? [error] : [], warnings: warning ? [warning] : [] };
+	} catch (cause) {
+		return {
+			errors: [
+				`content_hash is out of date and the approval could not be checked: broken: ${cause.message}`,
+			],
+			warnings: [],
+		};
+	}
 }
 
 export function validateArtifact(
@@ -389,7 +419,12 @@ export function validateArtifact(
 
 	// 6. Ready-artifact hash-pin: a content_hash that no longer matches the body means the artifact
 	//    was edited after finalization. Git-independent, so it holds even if .odin is gitignored.
-	if (verifyHash) errors.push(...hashErrors(text));
+	//    An approved document may grow by the append-only rule, so its approved copy decides.
+	if (verifyHash) {
+		const hash = hashFindings(artifactPath, text);
+		errors.push(...hash.errors);
+		warnings.push(...hash.warnings);
+	}
 
 	return { errors, warnings };
 }
