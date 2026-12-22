@@ -38,6 +38,7 @@ const resultOf = (
 		loadErrors: [],
 		diagnostics,
 		childRecordsIncomplete: false,
+		unchangedRed: [],
 		outcome,
 		runner: [],
 		exit: 1,

@@ -112,6 +112,9 @@ export const withFollowUps = (
 		childRecordsIncomplete:
 			result.childRecordsIncomplete ||
 			followUps.some((f) => f.result.childRecordsIncomplete),
+		unchangedRed: [result, ...followUps.map((f) => f.result)].flatMap(
+			(r) => r.unchangedRed,
+		),
 	};
 };
 

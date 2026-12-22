@@ -122,6 +122,11 @@
 // it; only a report that says the run is broken wins over it. Otherwise the run line is
 // the exit code's.
 //
+// A red that rests only on tests the slice left unchanged (reprove-unchanged.mjs) keeps its
+// run line, with a `diagnostic: unchanged since the base, ...` line naming them, and the
+// result's `unchangedRed` lists them: `odin reprove-red` then reads it as uncertain, unless
+// the slice's contract names the test.
+//
 // --repeat runs the re-proof n times (1 to 5), each in a fresh scratch copy with its own
 // log and report, and combines each named test's buckets: a test red in some runs only
 // is `flaky` (reprove-repeat.mjs). One run, or no flag, prints what it printed before.
@@ -163,6 +168,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { pythonFacts } from "./facts/python-session.mjs";
 import {
 	checkoutFolders,
 	createGuard,
@@ -182,6 +188,7 @@ import {
 	stoppedOutsideTargets,
 } from "./playwright-report.mjs";
 import { cwdPath, longPath, realPath } from "./real-path.mjs";
+import { repoViews } from "./repo-view.mjs";
 import {
 	fillReport,
 	GIT_LOCATION,
@@ -204,6 +211,8 @@ import {
 	shadowSetting,
 } from "./reprove-shadow.mjs";
 import { supportOverlay, topPathOf } from "./reprove-support.mjs";
+import { unchangedLine, unchangedReds } from "./reprove-unchanged.mjs";
+import { once } from "./slice-order.mjs";
 import {
 	isFixture,
 	isJsSupportCode,
@@ -1032,18 +1041,37 @@ const judgedOutcome = (run, report, loads) => {
 			? namedResults(run.reportFile, report, run.named, { broken, ...loads })
 			: { report: undefined, tests: [] };
 	const children = run.diagnostics ?? [];
+	const outcome = outcomeOfLine(runLine);
+	const old = oldReds(run, report, { ...outcome, results: results.tests });
 	return {
 		...results,
 		loadErrors: loads.lines,
 		// A pin is never re-proved red: its own `pin:` line says where a red came from.
 		diagnostics: [
 			...(run.expect === "green" ? [] : redElsewhere(results.tests, runLine)),
+			...unchangedLine(old),
 			...children,
 		],
 		childRecordsIncomplete: children.length > 0,
-		...outcomeOfLine(runLine),
+		unchangedRed: old,
+		...outcome,
 	};
 };
+
+/** The tests this run's red rests on that the slice left unchanged (reprove-unchanged.mjs);
+    none for a pin, which may be one, or a broken run. */
+const oldReds = (run, { records }, { outcome, results }) =>
+	run.expect === "green" || outcome === "broken"
+		? []
+		: unchangedReds({
+				outcome,
+				view: run.sliceView,
+				prefix: relative(run.scratch, run.runDir).replace(/\\/g, "/"),
+				named: run.named,
+				results,
+				records,
+				python: run.python,
+			});
 
 /** The top folder and the caller's folder that the run folder and `{tests}` are placed
     by: real paths in a Python run, so a caller in a junction to the top folder runs inside
@@ -1230,6 +1258,15 @@ const checkedPlaces = ({ top, cwd, python, linkArgs }) => {
 	return { place, links };
 };
 
+/** Reads the slice's commit as the slice preflight does (repo-view.mjs), with what it
+    changed `from` its base on; made once, when a red run first asks. */
+const sliceViewOf = (top, { from, commit }, config) =>
+	once(() => {
+		const configured = config.facts.python;
+		const facts = pythonFacts({ root: top, configured });
+		return repoViews(top, from, commit, facts).candidate;
+	});
+
 /** Where and what a call re-proves: its revisions, the copy plan and the run's places,
     every check of a broken call done before anything is built. */
 const prepare = (call, callerCwd) => {
@@ -1271,7 +1308,19 @@ const prepare = (call, callerCwd) => {
 	});
 	refuseLinkShadowing(links, plan.paths);
 	const shadow = shadowSetting(call, config);
-	return { top, cwd, commit, base, plan, output, python, place, links, shadow };
+	return {
+		top,
+		cwd,
+		commit,
+		base,
+		plan,
+		output,
+		python,
+		place,
+		links,
+		shadow,
+		sliceView: sliceViewOf(top, { from, commit }, config),
+	};
 };
 
 /** Runs a prepared call's command in the scratch copy: the expanded command (`runner`),
@@ -1390,6 +1439,7 @@ const launch = (call, prepared, { tag, build }) => {
 		base,
 		commit,
 		notOverlaid: plan.notOverlaid,
+		sliceView: prepared.sliceView,
 	};
 };
 
@@ -1429,6 +1479,7 @@ export const runReproveRed = ({ args, cwd }) => {
 			loadErrors: [],
 			diagnostics: [],
 			childRecordsIncomplete: false,
+			unchangedRed: [],
 			outcome: "no-tests",
 			...noRuns(call.repeat ?? 1),
 			...(result.shadow

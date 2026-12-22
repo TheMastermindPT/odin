@@ -3,7 +3,9 @@
 // every test the slice's Test Contract names exists in the candidate commit, by file
 // and title, or for a whole-file test (no title named) as a file the slice changed
 // (a pin's file need only exist); a behavior with no Test line has at least one test
-// titled `<id>: …` in a test file the slice changed; every Expected-red revision resolves; every evidence
+// titled `<id>: …` that the slice added or changed (changed-tests.mjs; an unchanged one is
+// named in a `diagnostic:` line, one that cannot be told in an `unchecked:` line; a pin's
+// may be unchanged); every Expected-red revision resolves; every evidence
 // log exists and names the slice's base or candidate. In a `.py` test file a title is a
 // definition, never a string: `def <fn>(` (with `class` lines for `A::fn`), and a
 // behavior's own tests are the functions `test_<id>` or `test_<id>_<more>` (D30, D31 of
@@ -62,6 +64,7 @@
 
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
+import { sinceBase } from "./changed-tests.mjs";
 import { earlierProofs, testFilesNamed } from "./earlier-proofs.mjs";
 import { pythonFacts } from "./facts/python-session.mjs";
 import { locatedTests, runFactsShadow } from "./facts/shadow.mjs";
@@ -229,10 +232,36 @@ const qualified = (repo, test) =>
 			}))
 		: [test];
 
-/** The behavior with its tests: the contract's, or else the ones found by ID. */
+/** The tests found by a behavior's ID that may stand for it: the ones the slice added or
+    changed (changed-tests.mjs), the ones left out told in `unchanged`. One
+    that cannot be told is kept, and listed as unchecked (`unsure`). */
+const standingTests = (repo, b, found) => {
+	const told = found.map((test) => ({
+		test,
+		shown: `${test.path} :: ${test.title}`,
+		...sinceBase(repo, test.path, test.title),
+	}));
+	const inState = (state) => told.filter((t) => t.state === state);
+	return {
+		tests: told.filter((t) => t.state !== "unchanged").map((t) => t.test),
+		unchanged: inState("unchanged").map(
+			({ shown }) =>
+				`${b.id}: unchanged since the base, so it does not stand for ${b.id}: ${shown} (name it on a Test line if it should)`,
+		),
+		unsure: inState("unsure").map(
+			({ shown, why }) =>
+				`${b.id}: cannot tell whether ${shown} changed since the base (${why})`,
+		),
+	};
+};
+
+/** The behavior with its tests: the contract's, or else the ones found by ID, which for a
+    behavior that is no pin of either kind must be the slice's own (standingTests). */
 const withTests = (repo, b) => {
-	const tests = b.hasTest ? b.tests : testsById(repo, b);
-	return { ...b, tests: tests.flatMap((test) => qualified(repo, test)) };
+	const written = b.hasTest ? b.tests : testsById(repo, b);
+	const tests = written.flatMap((test) => qualified(repo, test));
+	const mayBeOld = b.hasTest || b.pin || b.refactorPin;
+	return { ...b, ...(mayBeOld ? { tests } : standingTests(repo, b, tests)) };
 };
 
 /** True when a behavior has no test, and not because later slices retired it. */
@@ -298,7 +327,7 @@ const withSettled = (repo, own, b) => {
 	const isByTitle = b.hasTest || b.refactorPin;
 	const lost = settled.filter((s) => s.isLost).flatMap((s) => s.tests);
 	return {
-		...b,
+		...before,
 		tests: settled
 			.filter((s) => isByTitle || !s.isLost)
 			.flatMap((s) => s.tests),
@@ -316,7 +345,13 @@ const testChecks = (repo, behaviors, own) => {
 	);
 	const outcomes = resolved.flatMap((b) => [
 		...behaviorOutcomes(repo, b),
-		{ diagnostic: [...(b.notes ?? []), ...describeNotes(repo, b)] },
+		{
+			diagnostic: [
+				...(b.notes ?? []),
+				...(b.unchanged ?? []),
+				...describeNotes(repo, b),
+			],
+		},
 	]);
 	const unique = (key) => [
 		...new Set(outcomes.flatMap((o) => [o[key]].flat()).filter(Boolean)),
@@ -604,9 +639,10 @@ const checks = (options, cwd, { root, candidate, base, config, views }) => {
 			config.secrets.allow,
 		),
 	];
-	const unchecked = behaviors.flatMap((b) =>
-		b.unchecked.map((u) => `${b.id} line ${u.line}: ${u.text}`),
-	);
+	const unchecked = tests.behaviors.flatMap((b) => [
+		...b.unchecked.map((u) => `${b.id} line ${u.line}: ${u.text}`),
+		...(b.unsure ?? []),
+	]);
 	// Runners only: a snapshot worktree lacks the caller's gitignored installs
 	// (node_modules, .venv), while everything else stays read from `root`.
 	const runners = { root: options.runnerRoot ?? root, config };
