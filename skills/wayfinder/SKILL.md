@@ -19,11 +19,12 @@ Apply these rules in every mode:
 - **No silent edits:** Creating, updating, reorganising, and reviewing edit nothing without an answer from the developer. Show the proposed map (and any old-document edit) and ask via `ask_user_question` before writing.
 - **Branch and commit honesty:** Before writing a map on a branch other than the default branch, warn that the map change will live only on that branch. When the default branch is unknown or no branch is checked out, say so and name where the change lands. After writing, run `odin map check <effort>` and state that the change is not committed.
 - **Hard limits:** Never invent dates or effort estimates; write `unknown` when nobody gave them. Agreeing on a roadmap order never permits code changes. Status lives only in the map; never keep a second status table beside it.
-- **Phase shape (`schema_version: 1`):** A phase is an `epic` whose `depends_on` lists the items that must finish before it can close (optional items stay out of `depends_on` and are named in the map's prose). The first items of a later phase depend on the earlier `epic`. The next phase is the first open `epic` in map order that waits for no other open `epic`, directly or through its items. A phase is `under way` when the phase or any of its items is `doing`, `review`, or `done`. Each phase's outcome, open decisions, and decision history live in the map's prose outside the `odin-map` block, one heading per phase.
+- **Order vs dependency:** Map order says what is worth more first. `depends_on` says only what cannot be built or checked without another item. Every `depends_on` entry on a `slice` or `task`, and every `epic` depending on another `epic`, carries a `needs` reason (`needs: {"<dep id>": "<what it needs>"}`). No concrete reason, no dependency; start an uncertain reason with `unsure:`. An `epic`'s own member items (`slice` or `task` in its `depends_on`) do not take `needs` entries.
+- **Phase shape (`schema_version: 1`):** A phase is an `epic` whose `depends_on` lists the required items that must finish before it can close (optional items stay out of `depends_on` and are named in the map's prose). A later phase's items depend on the specific items they need, not on the whole earlier `epic`, unless the reason is the phase outcome itself. Likely shared areas or file overlaps are warnings in prose, never dependencies. An `epic` with items is a container: `odin map plan` expands dependencies on it to its items and leaves it out of `waves`, `width`, and `chain` (an empty future `epic` stays as a placeholder). A phase is `under way` when the phase or any of its items is `doing`, `review`, or `done`. Each phase's outcome, open decisions, shared-area warnings, and decision history live in the map's prose outside the `odin-map` block, one heading per phase.
 
 ## 1. Choose the Mode
 
-Inspect `$ARGUMENTS` and check `docs/maps/` and any existing roadmap document read-only. "The chosen map" is the only map under `docs/maps/`, the map named in `$ARGUMENTS`, or the developer's answer to row 6. Once the map is chosen, judge rows 7 to 15 with `odin map check <effort>` and `odin board --map <effort> --text` (without `--map`, several maps print only a list and no disagreement).
+Inspect `$ARGUMENTS` and check `docs/maps/` and any existing roadmap document read-only. "The chosen map" is the only map under `docs/maps/`, the map named in `$ARGUMENTS`, or the developer's answer to row 6. Once the map is chosen, judge rows 7 to 15 with `odin map check <effort>`, `odin map plan <effort> --text`, and `odin board --map <effort> --text` (without `--map`, several maps print only a list and no disagreement).
 
 Read this table from the top; the first row that fits wins. Each reading must end: a row whose offer the developer has just declined is passed over for the rest of this run.
 
@@ -42,8 +43,8 @@ Read this table from the top; the first row that fits wins. Each reading must en
 | 11 | A phase that has items has all of them done but is not closed, or a done item comes before unfinished work | review (Section 2, Review) |
 | 12 | The board reports any other disagreement | today's status update step (Section 2, Update statuses), with no review |
 | 13 | Every item is done | says the roadmap is complete and asks whether there is a next phase |
-| 14 | The next phase is blocked, or it or one of its items is already under way | shows where it stands and what it waits for, with no handover; offers Update statuses (Section 2) when finished work or a feature missing from the map is visible |
-| 15 | None of these | names the next phase and offers the handover (Section 3) |
+| 14 | No unblocked item in `start_now` is ready to start, or active work already fills `run.max_features` slots (from `.odin/config.json`, default 2) | shows what is under way, what is blocked and what it waits for, with no handover; offers Update statuses (Section 2) when finished work or a feature missing from the map is visible |
+| 15 | None of these | names up to `run.max_features` ready phases or items from `start_now` (filling free slots) and offers the handover (Section 3) |
 
 Edge cases fixed by this order:
 
@@ -51,7 +52,8 @@ Edge cases fixed by this order:
 - No map and `review`, `launch reorg`, or `create launch` hit row 3 when an old roadmap document exists, else row 4 or row 5.
 - A map imported from GitHub with only tasks hits row 10.
 - A phase with no items yet never triggers row 11.
-- Row 11 passes over any `uncertain` note recorded as accepted in `## Decision History`, so the next phase can still be handed over.
+- Row 11 passes over any `uncertain` note recorded as accepted in `## Decision History`, so ready work can still be handed over.
+- `needs-missing` notes from `odin map check` are handled in Validate every edit and fixed during create, reorganise, or review; `unsure:` entries surface in `odin map plan`.
 
 ## 2. Roadmap Modes and Status Updates
 
@@ -80,15 +82,15 @@ Use this step from row 8, 12, or 14 when updating statuses or resolving drift th
 
 After creating, reorganising, reviewing, or updating a map, always run:
 
-`odin map check <effort>`
+`odin map check <effort>` and `odin map plan <effort> --text`
 
-- `acceptable` (exit 0): remind the developer that the change is not committed, then read the mode table again from row 8 after a repair from row 7 (so the developer's request still runs), or from row 9 after any other edit (entering Section 3 only from row 15; or report completion).
-- `uncertain` (exit 0): surface every diagnostic (such as a `done` item depending on a non-`done` item) and ask whether to adjust the map or keep it as noted. If kept as noted, record the accepted note in `## Decision History` (so row 11 passes over it) and read the mode table again from row 8 after a repair from row 7, or from row 9 after any other edit. Remind the developer that the change is not committed.
-- `broken` (exit 2): fix every reported error (syntax, unknown key, cycle, duplicate id or issue, missing or escaping `ref`) and re-run `odin map check <effort>` until it clears.
+- `acceptable` (exit 0): show the plan summary (`start_now`, `waves`, `width`, `chain`, `holds_back`, and any `implied` or `unsure` entries), remind the developer that the change is not committed, then read the mode table again from row 8 after a repair from row 7 (so the developer's request still runs), or from row 9 after any other edit (entering Section 3 only from row 15; or report completion).
+- `uncertain` (exit 0): surface every diagnostic (such as a `done` item depending on a non-`done` item, or a `needs-missing` dependency with no `needs` reason) and ask whether to adjust the map or keep it as noted. If kept as noted, record the accepted note in `## Decision History` (so row 11 passes over it) and read the mode table again from row 8 after a repair from row 7, or from row 9 after any other edit. Remind the developer that the change is not committed.
+- `broken` (exit 2): fix every reported error (syntax, unknown key, cycle, duplicate id or issue, missing or escaping `ref`, or a `needs` key absent from `depends_on` or with a blank value) and re-run `odin map check <effort>` until it clears.
 
-## 3. Hand Over the Next Phase
+## 3. Hand Over Ready Work
 
-Enter this section only from row 15 of the mode table. Read `${CLAUDE_PLUGIN_ROOT}/skills/wayfinder/references/next-phase.md` and follow every step to route and hand over the next phase.
+Enter this section only from row 15 of the mode table. Read `${CLAUDE_PLUGIN_ROOT}/skills/wayfinder/references/next-phase.md` and follow every step to route and hand over ready phases or items.
 
 ## 4. Sync, Import, or Publish with GitHub
 
