@@ -59,7 +59,8 @@
 //          stay judged by name (but a name of code, below). Its lines are data: a `#` or `<<` in them hides
 //          no word. A `cd` in it is text: it moves nothing, in it or after it.
 //   prose  a sink body that is printed, sent by git or gh as a message, or written only
-//          to documents (`.md`, `.txt`, ...) the command never runs: a mention, never a
+//          to documents (`.md`, `.txt`, ...), in a command holding nothing that could
+//          run it (an interpreter, `eval`, `xargs`, `$(`, a path): a mention, never a
 //          read, so it adds no word at all, whatever exists and whatever `cd` came first
 //   RUN    any other body (an interpreter's code, say), and any heredoc with a
 //          compound opener (`{`, `(`, `if`, `while`, `until`, `for`, `case`, `do`,
@@ -112,6 +113,7 @@ import {
 } from "./_base-shell-words.mjs";
 import { attributesOf, isCodeName, isEnvObject } from "./_code-names.mjs";
 import {
+	couldRun,
 	documentsOf,
 	fdBefore,
 	heredocBodyAt,
@@ -126,7 +128,6 @@ import {
 	maskSpans,
 	pipedOnLine,
 	redirectsStdin,
-	runsOneOf,
 } from "./_heredoc.mjs";
 import { substitutionEnd } from "./_substitution-end.mjs";
 
@@ -397,11 +398,11 @@ const settledHeredoc = ({ moved, unsure }, waiting) => ({
 });
 
 /** True when the body read (`start` its offset in `text`) is prose: a sink body that is
-    printed, sent, or written only to documents the rest of the command never runs. */
+    printed, sent, or written only to documents, in a command that surely never runs it. */
 const isProse = (text, start, heredoc, read) =>
 	heredoc.documents !== null &&
 	isSinkBody(heredoc, read) &&
-	!runsOneOf(
+	!couldRun(
 		`${text.slice(0, start)}${text.slice(read.end)}`,
 		heredoc.documents,
 	);

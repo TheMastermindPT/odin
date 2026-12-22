@@ -46,6 +46,14 @@ describe("a variable set in the middle of a command", () => {
 		["set only when a command succeeds", "cat a && P=show; git $P push"],
 		["set only in a comment", "echo a # ; P=show\ngit $P push"],
 		["a pipe runs it elsewhere", "echo a | P=show; git $P push"],
+		["it feeds a pipe", "P=show | cat; git $P push"],
+		["it feeds a pipe, after a cd", "cd a && P=show | cat; git $P push"],
+		["it runs in the background", "P=show & git $P push"],
+		["it runs in the background, quoted", 'P="show" & git $P push'],
+		["a continued line before it", "cat a.md \\\nP=show; git $P push"],
+		["a continued CRLF line", "cat a.md \\\r\nP=show\ngit $P push"],
+		["an operator on the line before", "cat a.md ||\nP=show\ngit $P push"],
+		["a semicolon after a backslash", "cat a.md \\; P=show; git $P push"],
 	])("is refused: %s", (_name, command) => refused(command));
 });
 

@@ -78,15 +78,20 @@ const assignmentIn = (text, values) => {
 
 /** True when bash surely reaches the segment in this shell: it starts the command or
     follows a real `;` or line break, or a `&&` after a `cd` or an assignment so reached.
-    A `;` in a comment or after a backslash separates nothing. */
+    A `;` in a comment or after a backslash separates nothing, and neither does a line
+    break after a backslash, a `|` or a `&`: the command goes on. */
 const isReached = (masked, { before, start }, isAfterSetup) => {
 	if (before === "") return true;
 	if (before === "&&") return isAfterSetup;
-	if (before === "\n" || before === "\r") return true;
-	const at = start - before.length;
-	const line = masked.slice(masked.lastIndexOf("\n", at) + 1, at);
+	const earlier = masked.slice(0, start - before.length);
+	if (before === "\n") return !/[\\|&]\s*$/.test(earlier);
+	const line = earlier.slice(earlier.lastIndexOf("\n") + 1);
 	return before === ";" && !line.endsWith("\\") && !COMMENT.test(line);
 };
+
+// What ends a segment that ran as a whole command in this shell ("" is the end). A `|`
+// runs it in a shell of its own, and after a `||` nothing is sure.
+const WHOLE = new Set(["", ";", "&&", "\n"]);
 
 /** `command` with its one-letter assignments taken out and each value written where it is
     used after that, so the checks read the words bash will use: a value cannot carry a
@@ -97,8 +102,10 @@ export const withValues = (command) => {
 	const values = new Map();
 	let isSetup = false;
 	let text = "";
-	for (const segment of segmentsIn(command)) {
-		const isSure = isReached(masked, segment, isSetup);
+	const segments = segmentsIn(command);
+	for (const [at, segment] of segments.entries()) {
+		const isWhole = WHOLE.has(segments[at + 1]?.before ?? "");
+		const isSure = isWhole && isReached(masked, segment, isSetup);
 		const set = isSure ? assignmentIn(segment.text, values) : null;
 		text += segment.before;
 		if (set === null) text += filled(segment.text, values);

@@ -15,8 +15,8 @@
 //              one git or gh reads as a message (`git commit -F -`,
 //              `gh pr create --body-file -`)
 //   prose      a sink body that is printed, sent as a message, or written only to
-//              documents (documentsOf) the command never runs (runsOneOf): nothing in
-//              it can open or write a file
+//              documents (documentsOf), in a command that surely never runs it
+//              (couldRun): nothing in it can open or write a file
 //   literal    a sink body word holding nothing the shell would expand (`$`, `*`,
 //              `?`, `[`, `{`, a leading `~`): only such a word may be judged by
 //              existence, since an expanded word never exists as written
@@ -30,7 +30,7 @@
 //
 // Importable: heredocOperatorAt, markerOf, heredocBodyAt, maskSpans, isSinkCommand,
 // isSinkBody, isCodeBody, isLiteralWord, joinedLineAt, pipedOnLine, fdBefore, redirectsStdin,
-// joinsLines, documentsOf, runsOneOf.
+// joinsLines, documentsOf, couldRun.
 
 import { isProgram } from "./_code-names.mjs";
 
@@ -155,18 +155,33 @@ export const documentsOf = (command) => {
 		: null;
 };
 
-// What comes right before a file's name when a command runs it: a shell, `source` or
-// another interpreter in command position with the name after it, or only the name's
-// folder (`./a.md`).
-const RUNS =
-	/(?:^|[;&|(`\n])\s*(?:(?:\S*\/)?(?:\.|source|exec|(?:ba|da|k|z)?sh|python[\d.]*|node|perl|ruby)(?:\.exe)?[\s<][^;&|\n]*|[^\s;&|<>]*\/)$/;
+// What can run a file or a text, as a word anywhere in a command: a shell or another
+// interpreter, `eval`, `source`, `xargs`, or a `.` with a word after it (`git add . &&` is
+// a folder). Quoted text counts too: a stop too many is the old behaviour.
+const RUNNER =
+	/(?:^|[\s;&|(){}<>=/"'])(?:(?:eval|source|xargs|parallel|(?:ba|da|a|k|mk|z|fi|c|tc)?sh|pwsh|powershell|cmd|python[\d.]*w?|pypy[\d.]*|py|node|nodejs|deno|bun|tsx|perl|ruby|php|lua)(?:\.exe)?(?=$|[\s;&|(){}<>"'])|\.[ \t]+[^\s;&|<>#])/i;
+const SIMPLE_COMMAND = /[^;&|(){}\n]+/g;
+// What may stand before the program a simple command runs: a keyword, a wrapper with its
+// options and numbers, an assignment.
+const LEADING =
+	/^\s*(?:(?:then|do|else|elif|if|while|until|!|time|sudo|env|command|exec|builtin|nohup|nice|timeout|\w+=\S*|-\S+|\d\S*)(?:\s+|$))*/;
 
-/** True when `text` (a command without the body) runs one of `documents` as a script. */
-export const runsOneOf = (text, documents) =>
-	documents.some((name) => {
-		const parts = text.split(name).slice(0, -1);
-		return parts.some((_, at) => RUNS.test(parts.slice(0, at + 1).join(name)));
-	});
+/** True when the program of a simple command is a file or unknown: a path, a variable, or
+    one of `documents`. */
+const runsFile = (command, documents) => {
+	const [program = ""] = command.replace(LEADING, "").split(/\s/);
+	return (
+		/[/$]/.test(program) || documents.some((name) => program.includes(name))
+	);
+};
+
+/** True unless `text` (a command without the body) surely never runs what the body wrote:
+    it holds no RUNNER, `$(` or backtick anywhere, and no simple command of it runs a
+    file. */
+export const couldRun = (text, documents) =>
+	RUNNER.test(text) ||
+	EXPANSION.test(text) ||
+	(text.match(SIMPLE_COMMAND) ?? []).some((c) => runsFile(c, documents));
 
 /** True when a body read (`{ body, terminated }`, from heredocBodyAt) is data: it
     ends at its marker, its command is a sink, and the shell does not expand it (a
