@@ -515,16 +515,39 @@ describe("odin run --worktree, while another feature runs", () => {
 			answerInWindow(w.main, asked, "Start anyway");
 			const started = run(w, [`--worktree=${w.a}`, "--max-steps=1"]);
 			expect(pastGate(started.envelope)).toBe(true);
-			// The answer holds for these files: no question again.
-			const third = run(w, [`--worktree=${w.a}`, "--max-steps=1"]);
-			expect(pastGate(third.envelope)).toBe(true);
-
-			// One more shared file asks again.
+			// It started: no question again, not even for more shared files.
 			change(w.a, { "src/more.ts": "a\n" });
 			change(w.b, { "src/more.ts": "b\n" });
+			const third = run(w, [`--worktree=${w.a}`, "--max-steps=1"]);
+			expect(pastGate(third.envelope)).toBe(true);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"an answer whose label is not exactly the option starts nothing",
+		() => {
+			const w = sharing();
+			const { asked } = run(w, [`--worktree=${w.a}`]).envelope.data;
+			answerInWindow(w.main, asked, "1. Start anyway");
 			expect(run(w, [`--worktree=${w.a}`]).envelope.data.stopped).toBe(
 				"overlap",
 			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a feature that started alone is not asked once another starts beside it",
+		() => {
+			const w = fleet();
+			const alone = run(w, [`--worktree=${w.a}`, "--max-steps=1"]);
+			expect(pastGate(alone.envelope)).toBe(true);
+			change(w.a, { "src/base.ts": "export const base = 2;\n" });
+			change(w.b, { "src/base.ts": "export const base = 3;\n" });
+			followed(w, w.b);
+			const again = run(w, [`--worktree=${w.a}`, "--max-steps=1"]);
+			expect(pastGate(again.envelope)).toBe(true);
 		},
 		TIMEOUT,
 	);
@@ -562,18 +585,11 @@ describe("odin run --worktree, while another feature runs", () => {
 	);
 
 	it(
-		"a feature that has done a step, or a call that brings an answer, is not checked again",
+		"a call that brings an answer is not checked",
 		() => {
 			const w = sharing();
 			const answered = run(w, [`--worktree=${w.a}`, "--answer=yes"]);
 			expect(answered.envelope.summary).toMatch(/no session to answer/);
-			put(
-				runFolder(w, w.a),
-				"steps.jsonl",
-				`${JSON.stringify({ event: "command", label: "alpha s1", next: "x", outcome: "ok" })}\n`,
-			);
-			const going = run(w, [`--worktree=${w.a}`, "--max-steps=1"]);
-			expect(pastGate(going.envelope)).toBe(true);
 		},
 		TIMEOUT,
 	);
