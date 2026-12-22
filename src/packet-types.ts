@@ -14,7 +14,7 @@ export type Rev = string;
 export type Slug = string;
 /** A slice id (`### Test Contract: <id>`). */
 export type SliceId = string;
-/** A document's `content_hash` (validate-artifact.mjs contentHashOf). */
+/** A document's `content_hash` (approval-match.mjs contentHashOf). */
 export type ContentHash = string;
 /** Markdown text, LF line ends. */
 export type Markdown = string;

@@ -45,18 +45,11 @@
 // The repo-wide "CLAUDE.md Standing Decisions block is in sync" check is a sibling gate; run
 // `regen-decisions-index.mjs --check` for it (it shares this module's frontmatter parser).
 
-import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import {
-	basename,
-	dirname,
-	isAbsolute,
-	join,
-	relative,
-	resolve,
-} from "node:path";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 
+import { approvedCopies } from "./approval-copies.mjs";
+import { contentHashOf, stampOf } from "./approval-match.mjs";
 import { parseFences } from "./fences.mjs";
 import { splitFrontmatter } from "./frontmatter.mjs";
 import { isMain } from "./is-main.mjs";
@@ -212,112 +205,6 @@ const emptyFenceErrors = (fences) =>
 const sectionKey = ({ id, body }) =>
 	[id, ...body.map(({ line }) => line.trimEnd())].join("\n").trimEnd();
 
-const ARTIFACTS = "/.odin/artifacts/";
-/** A file of a feature folder: `features/<slug>/<path>.md` under `.odin/artifacts/`. */
-const FEATURE_FILE = /^features\/([^/]+)\/(.+)\.md$/;
-
-/** Where `artifactPath`'s approved copies live, or null outside `.odin/artifacts/`:
-    `{ home, evidence }`, `home` the folder holding `.odin/` and `evidence` the path
-    under `.odin/evidence/`. A flat artifact uses its file name (`designs/brief.md` ->
-    `brief`); a feature file its feature-relative path (`features/<slug>/intent.md` ->
-    `features/<slug>/intent`, `features/<slug>/slices/01-s1.md` ->
-    `features/<slug>/slices/01-s1`), so two features' slice files of the same name never
-    share approved copies. */
-function evidenceHome(artifactPath) {
-	const p = artifactPath.replaceAll("\\", "/");
-	const at = p.lastIndexOf(ARTIFACTS);
-	if (at === -1) return null;
-	const feature = FEATURE_FILE.exec(p.slice(at + ARTIFACTS.length));
-	const evidence = feature
-		? `features/${feature[1]}/${feature[2]}`
-		: basename(p).replace(/\.md$/, "");
-	return { home: p.slice(0, at), evidence };
-}
-
-const evidenceDir = (home, evidence) =>
-	resolve(home, ".odin", "evidence", ...evidence.split("/"));
-
-/** The folder holding `.odin/` for `artifactPath`, or null outside `.odin/artifacts/`. */
-export function artifactHome(artifactPath) {
-	const where = evidenceHome(artifactPath);
-	return where ? resolve(where.home || "/") : null;
-}
-
-/** The evidence folders of `artifactPath` (evidenceHome), there or not: beside the
-    `.odin/artifacts/` folder that holds it, and at the same place in the main worktree
-    (candidate-workflow.md). */
-export function evidenceDirs(artifactPath) {
-	const where = evidenceHome(artifactPath);
-	if (!where) return [];
-	const homes = [where.home, mainWorktreeTwin(where.home)].filter(Boolean);
-	return [...new Set(homes.map((h) => evidenceDir(h, where.evidence)))];
-}
-
-/** The approved copies of `artifactPath`: `approved-*.md` in its evidence folders. */
-export const approvedCopies = (artifactPath) =>
-	evidenceDirs(artifactPath).flatMap(listApproved);
-
-/** Where a new approved copy of `artifactPath` goes: its evidence folder (evidenceHome)
-    beside the artifact's own `.odin/`, unless that folder is gitignored in a linked
-    worktree, where the copy would be lost with the worktree: then in the main worktree.
-    A repository that tracks its evidence keeps each worktree's copy in that worktree, so
-    parallel workers do not write into the main checkout. Null for a file outside
-    `.odin/artifacts/`. */
-export function approvedCopyDir(artifactPath) {
-	const where = evidenceHome(artifactPath);
-	if (!where) return null;
-	const own = evidenceDir(where.home, where.evidence);
-	if (!isIgnored(where.home, own)) return own;
-	return evidenceDir(
-		mainWorktreeTwin(where.home) ?? where.home,
-		where.evidence,
-	);
-}
-
-/** True when git ignores files in `folder` for the repository at `dir`; false when it
-    does not, or outside a git repository. */
-function isIgnored(dir, folder) {
-	const probe = join(folder, "approved-probe.md");
-	const res = spawnSync(
-		"git",
-		["check-ignore", "-q", "--no-index", "--", probe],
-		{ cwd: dir },
-	);
-	return res.status === 0;
-}
-
-/** The `approved-*.md` files in `dir`; none when it does not exist. */
-const listApproved = (dir) =>
-	existsSync(dir)
-		? readdirSync(dir)
-				.filter((name) => /^approved-.*\.md$/.test(name))
-				.map((name) => join(dir, name))
-		: [];
-
-/** The folder at the same place in the main worktree when `dir` sits in a linked one:
-    .odin/evidence is gitignored, so approved copies live only in the main checkout.
-    `dir` itself in the main worktree; null outside a git repository. Kept per folder for
-    the run once known: `odin status` asks it several times for every slice. */
-const twins = new Map();
-function mainWorktreeTwin(dir) {
-	const known = twins.get(dir);
-	if (known !== undefined) return known;
-	const git = (args) => spawnSync("git", args, { cwd: dir, encoding: "utf-8" });
-	const top = git(["rev-parse", "--show-toplevel"]);
-	const common = git([
-		"rev-parse",
-		"--path-format=absolute",
-		"--git-common-dir",
-	]);
-	if (top.status !== 0 || common.status !== 0) return null;
-	const twin = join(
-		dirname(common.stdout.trim()),
-		relative(top.stdout.trim(), dir),
-	);
-	twins.set(dir, twin);
-	return twin;
-}
-
 /** The Test Contract sections of `text`, or the error that hides them: an unterminated
     fence, which only an artifact holding a contract heading loses anything to. */
 function readContracts(text) {
@@ -408,15 +295,6 @@ function laterSliceErrors(fm) {
 	}
 }
 
-/** Normalized body hash — CRLF and trailing whitespace ignored so formatting churn is not flagged. */
-const bodyHash = (body) =>
-	createHash("sha256")
-		.update(body.replace(/\r\n/g, "\n").trimEnd())
-		.digest("hex");
-
-/** The `content_hash` an artifact's text has (its body's hash), as a stamp writes it (S17). */
-export const contentHashOf = (text) => bodyHash(splitFrontmatter(text).body);
-
 /** Required frontmatter fields left empty: the universal core plus the artifact kind's extras. */
 function missingFieldErrors(artifactPath, fm) {
 	const required = [
@@ -438,9 +316,8 @@ function parentErrors(fm, root) {
 }
 
 /** A recorded `content_hash` that no longer matches the body. */
-function hashErrors(fm, body) {
-	const recorded = (fm.content_hash ?? "").trim();
-	if (recorded === "" || bodyHash(body) === recorded) return [];
+function hashErrors(text) {
+	if (stampOf(text).state !== "stale") return [];
 	return [
 		"content_hash mismatch: body edited after finalization (re-stamp if intentional)",
 	];
@@ -512,7 +389,7 @@ export function validateArtifact(
 
 	// 6. Ready-artifact hash-pin: a content_hash that no longer matches the body means the artifact
 	//    was edited after finalization. Git-independent, so it holds even if .odin is gitignored.
-	if (verifyHash) errors.push(...hashErrors(fm, body));
+	if (verifyHash) errors.push(...hashErrors(text));
 
 	return { errors, warnings };
 }
@@ -523,8 +400,7 @@ export function stampArtifact(artifactPath) {
 	const fmEnd = text.indexOf("\n---", 3);
 	if (!text.startsWith("---") || fmEnd === -1)
 		throw new Error(`no frontmatter to stamp: ${artifactPath}`);
-	const { body } = splitFrontmatter(text);
-	const hash = bodyHash(body);
+	const hash = contentHashOf(text);
 	const fmLines = text
 		.slice(0, fmEnd)
 		.split("\n")

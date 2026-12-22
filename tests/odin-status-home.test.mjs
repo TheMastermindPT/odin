@@ -7,8 +7,8 @@
 
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
+import { contentHashOf } from "../skills/_shared/approval-match.mjs";
 import { realPath } from "../skills/_shared/real-path.mjs";
-import { contentHashOf } from "../skills/_shared/validate-artifact.mjs";
 import { danglingLink } from "./helpers/dangling-link.mjs";
 import {
 	FEATURES,
