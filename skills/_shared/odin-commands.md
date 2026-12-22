@@ -299,6 +299,12 @@ only; then carry it out (for example `odin accept <slice> --commit` in the main 
 and start that worktree's `odin run` again. When the window was closed, `odin run
 --questions` lists what waits, then start each run again.
 
+**Claude usage limit.** When a turn hits it, the run prints when it goes on, sleeps, then
+tells the same session to continue; each run waits on its own. It stops instead when the
+reset is more than 12 h away, or when the limit came back 3 times in a row: start it
+again after the reset it names. A waiting run still works, so leave it unless the
+developer asks. Each turn's end says its tokens and the feature's total, or "usage unknown".
+
 Ending `odin run` does not end its session: the next run follows it again, or shows the
 question it left, before anything new starts. Inside a session that `odin run` started
 (`ODIN_RUN=1`), never start it again: do your step, and ask as that session was told.
