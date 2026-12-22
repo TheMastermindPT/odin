@@ -344,6 +344,20 @@ A written `Full suite` line proves nothing; cite `odin suite-proof`. Its summary
 the command that ran; an uncommitted config can swap that command unseen, and the record
 cannot stop it, so check the named command.
 
+`odin queue [--slots <n>] [--max-wait <minutes>] [--label <text>] --mutation <base>`
+runs `mutation.command` (`.odin/config.json`) from the repository root on the source
+files changed from the merge-base with `<base>` to `HEAD`, excluding tests, non-source
+files, tool configs and generated files (left-out files are named on stderr). `{files}`
+repeats its word once per file (`--file={files}` becomes one flag per file), `{files:,}`
+joins the files with commas in one word, and with neither the command runs as written
+over the whole project and notes `not scoped`. It refuses uncommitted tracked changes
+(exit 125, `broken`): commit them first, since a mutation run judges `HEAD` (untracked
+files are not mutated). When no mutable source file changed, the command does not run
+and exits 0 with `verdict: uncertain` and `data.state: nothing-to-mutate`, which is never
+a pass. `mutmut` selects mutants by name rather than by file, so it cannot be scoped
+with `{files}` directly: point `mutation.command` at a project script that takes
+`{files}` and names their mutants.
+
 While it waits it prints who runs (label, folder, since when) to stderr, again every
 minute. That is waiting, not a hang: do not stop it and do not start the command without
 the queue. Prefer a background Bash call: the wait and the run together can outlast a
