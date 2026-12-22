@@ -11,6 +11,7 @@ import { board, item, mapOf, putMap } from "./helpers/maps.mjs";
 import {
 	approved,
 	commit,
+	next,
 	passedAt,
 	preflightAt,
 	redAt,
@@ -180,6 +181,28 @@ describe("plansOf: a built slice is judged by its proofs, not by its preflight l
 		(_, record, state) => {
 			const { gates } = gateAfter(record);
 			expect(gates).toEqual([{ file: S1, state, reason: expect.any(String) }]);
+		},
+		scaled(120_000),
+	);
+
+	it(
+		"judges the commit odin next judges: a merge of main on top is no candidate",
+		() => {
+			const { w, gates } = gateAfter((w) => {
+				passedAt(w.dir, w.Y, on(w));
+				git(w.dir, "switch", "-q", "main");
+				commit(w.dir, "src/other.mjs", "other\n", "other");
+				git(w.dir, "switch", "-q", "feat/s1");
+				git(w.dir, "merge", "-q", "--no-ff", "--no-edit", "main");
+			});
+			expect(next(w.dir).envelope.data.state).toBe("review-or-accept");
+			expect(gates).toEqual([
+				{
+					file: S1,
+					state: "ready",
+					reason: expect.stringContaining(w.Y.slice(0, 7)),
+				},
+			]);
 		},
 		scaled(120_000),
 	);

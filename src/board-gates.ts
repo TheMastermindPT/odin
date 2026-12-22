@@ -22,6 +22,7 @@ import { sliceCandidate } from "./slice-candidate.ts";
 import { SliceGate } from "./slice-gate.ts";
 import type { FeatureView, SliceView } from "./status-artifacts.ts";
 import type { StatusRead } from "./status-read.ts";
+import { targetMerges } from "./target-merge.ts";
 
 export type GateState = "ready" | "failed" | "fixing" | "owed" | "unknown";
 
@@ -82,15 +83,22 @@ const stateOf = (step: Step): GateState => {
 	return step.gate?.state === "failed" ? "fixing" : "owed";
 };
 
-/** The commit the slice at `index` is judged at: the candidate `odin next` takes. */
+/** The head of the slice's build branch, as next-walk.ts headOf: a merge of the target
+    on top is no slice's work. */
+const headOf = (r: NextReads, { build_branch: branch }: SliceView): string => {
+	const tip = r.commitOf(`refs/heads/${branch ?? ""}`);
+	if (tip === null) throw new Error("its build branch is no local branch");
+	return targetMerges(r.root, tip)?.work ?? tip;
+};
+
+/** The commit the slice at `index` is judged at: the candidate `odin next` takes
+    (next-walk.ts candidate). A contract id two slices share is told apart by its file
+    (slice-gate.ts ran). */
 const candidateOf = (gate: SliceGate, index: number): string => {
 	const { r, feature } = gate;
 	const slice = feature.slices[index] as SliceView;
-	const contractOf = (s: SliceView) => gate.own(s)[0]?.id ?? null;
-	const head = r.commitOf(`refs/heads/${slice.build_branch ?? ""}`);
-	const contract = contractOf(slice);
-	if (head === null) throw new Error("its build branch is no local branch");
-	if (contract === null) throw new Error("it has no Test Contract");
+	const head = headOf(r, slice);
+	if (gate.own(slice).length === 0) throw new Error("it has no Test Contract");
 	const found = sliceCandidate(
 		{
 			slices: feature.slices,
