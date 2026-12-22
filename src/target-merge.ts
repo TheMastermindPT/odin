@@ -30,35 +30,36 @@ export type TargetMerges = {
 
 type Merge = { readonly own: string; readonly theirs: string };
 
-/** The parents of `commit`, its own line's first. */
-const parentsOf = (root: string, commit: string): readonly string[] => {
+/** A commit of the repository at `root`. */
+type At = { readonly root: string; readonly commit: string };
+
+/** The parents of a commit, its own line's first. */
+const parentsOf = ({ root, commit }: At): readonly string[] => {
 	const run = readGit(root, ["rev-list", "--parents", "-n", "1", commit]);
 	if (!run.ok) throw new Error(`cannot read ${commit}: ${gitProblem(run)}`);
 	return run.stdout.trim().split(" ").slice(1);
 };
 
-/** The parents of `commit` when it merges the target, else null. */
-const mergeAt = (root: string, commit: string): Merge | null => {
-	const parents = parentsOf(root, commit);
+/** True when `ref` exists, holds `theirs` and does not hold the commit itself. */
+const isTargetRef = (at: At, theirs: string) => (ref: string) =>
+	readGit(at.root, ["rev-parse", "--verify", "-q", `${ref}^{commit}`]).ok &&
+	isAncestor(at.root, theirs, ref) &&
+	!isAncestor(at.root, at.commit, ref);
+
+/** The parents of a commit when it merges the target, else null. */
+const mergeAt = (at: At): Merge | null => {
+	const parents = parentsOf(at);
 	if (parents.length !== 2) return null;
 	const [own = "", theirs = ""] = parents;
-	const isTarget = INTEGRATION_REFS.some(
-		(ref) =>
-			readGit(root, ["rev-parse", "--verify", "-q", `${ref}^{commit}`]).ok &&
-			isAncestor(root, theirs, ref) &&
-			!isAncestor(root, commit, ref),
-	);
-	return isTarget ? { own, theirs } : null;
+	return INTEGRATION_REFS.some(isTargetRef(at, theirs))
+		? { own, theirs }
+		: null;
 };
 
-/** True when git alone makes the tree of `merge` out of its parents. */
-const isClean = (
-	root: string,
-	merge: string,
-	{ own, theirs }: Merge,
-): boolean => {
+/** True when git alone makes the tree of the merge out of its parents. */
+const isClean = ({ root, commit }: At, { own, theirs }: Merge): boolean => {
 	const made = readGit(root, ["merge-tree", "--write-tree", own, theirs]);
-	const tree = readGit(root, ["rev-parse", `${merge}^{tree}`]);
+	const tree = readGit(root, ["rev-parse", `${commit}^{tree}`]);
 	return made.ok && tree.ok && made.stdout.trim() === tree.stdout.trim();
 };
 
@@ -70,19 +71,21 @@ export const targetMerges = (
 	const clean = [tip];
 	let work = tip;
 	for (
-		let merge = mergeAt(root, work);
+		let merge = mergeAt({ root, commit: work });
 		merge !== null;
-		merge = mergeAt(root, work)
+		merge = mergeAt({ root, commit: work })
 	) {
-		if (clean.at(-1) === work && isClean(root, work, merge))
+		if (clean.at(-1) === work && isClean({ root, commit: work }, merge))
 			clean.push(merge.own);
 		work = merge.own;
 	}
 	return work === tip ? null : { work, clean };
 };
 
+type Range = { readonly base: string; readonly tip: string };
+
 /** The first-parent commits of `base..tip`, oldest first. */
-const lineOf = (root: string, base: string, tip: string): string[] => {
+const lineOf = (root: string, { base, tip }: Range): string[] => {
 	const range = `${base}..${tip}`;
 	const run = readGit(root, ["rev-list", "--first-parent", "--reverse", range]);
 	if (!run.ok) throw new Error(`cannot read ${range}: ${gitProblem(run)}`);
@@ -90,11 +93,8 @@ const lineOf = (root: string, base: string, tip: string): string[] => {
 };
 
 /** The merges of the target on the feature's own line in `base..tip`, oldest first. */
-export const targetMergesIn = (
-	root: string,
-	{ base, tip }: { readonly base: string; readonly tip: string },
-): string[] =>
-	lineOf(root, base, tip).filter((commit) => mergeAt(root, commit) !== null);
+export const targetMergesIn = (root: string, range: Range): string[] =>
+	lineOf(root, range).filter((commit) => mergeAt({ root, commit }) !== null);
 
 /** `base`, or the last of the target merges that come right after it on the way to
     `candidate`. */
@@ -103,8 +103,8 @@ export const afterMerges = (
 	{ base, candidate }: { readonly base: string; readonly candidate: string },
 ): string => {
 	let last = base;
-	for (const commit of lineOf(root, base, candidate)) {
-		if (mergeAt(root, commit)?.own !== last) break;
+	for (const commit of lineOf(root, { base, tip: candidate })) {
+		if (mergeAt({ root, commit })?.own !== last) break;
 		last = commit;
 	}
 	return last;
