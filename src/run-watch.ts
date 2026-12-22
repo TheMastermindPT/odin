@@ -30,7 +30,7 @@ import { isLimit } from "./run-pause.ts";
 import { joined, questionsIn, wordsOf } from "./run-question.ts";
 import { answerWith, plain, readable } from "./run-show.ts";
 import { Stopped } from "./run-step.ts";
-import { tokensOf } from "./run-usage.ts";
+import { tokensOf, type Usage } from "./run-usage.ts";
 
 const POLL_MS = 2_000;
 /** Until its first event: the answer must be kept before the session can act on it. */
@@ -84,7 +84,7 @@ type Watched = {
 	/** Called once, when Claude printed the first event of the turn. */
 	readonly onStarted: () => void;
 	/** Called once the turn is followed no more, with its tokens; null when unknown. */
-	readonly onUsage: (tokens: number | null) => void;
+	readonly onUsage: (usage: Usage | null) => void;
 	readonly sleep: (ms: number) => void;
 	readonly now: () => number;
 };
@@ -144,7 +144,7 @@ class Told {
 	/** True once the model answered: it has the prompt of the turn. */
 	isReached = false;
 	/** The tokens its result says it used; null without them. */
-	tokens: number | null = null;
+	usage: Usage | null = null;
 	readonly refused: string[] = [];
 	readonly #asked: string[] = [];
 
@@ -162,7 +162,7 @@ class Told {
 
 	#onResult({ is_error, result, subtype, usage }: Event): void {
 		this.isOver = true;
-		this.tokens = tokensOf(usage);
+		this.usage = tokensOf(usage);
 		this.text = typeof result === "string" ? result.trim() : "";
 		this.#asked.push(...questionsIn(this.text));
 		const isGood = is_error === false && subtype === "success";
@@ -334,7 +334,7 @@ class Watcher {
 				this.#w.sleep(this.#hasStarted ? POLL_MS : FIRST_POLL_MS);
 			}
 		} finally {
-			this.#w.onUsage(this.#told.tokens);
+			this.#w.onUsage(this.#told.usage);
 		}
 	}
 }

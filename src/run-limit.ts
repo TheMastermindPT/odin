@@ -3,7 +3,8 @@
 // each one starts tests, builds and reviews on the same computer. A feature counts while
 //   an `odin run` works in its worktree (it holds the lock there), or
 //   a session goes on alone there, whose `odin run` was closed (the process behind it runs).
-// One that waits for an answer does not count: it uses nothing.
+// One that waits for an answer, or for Claude's usage limit to reset, does not count: it
+// uses nothing.
 //
 // Two starts at the same moment are looked at one after the other: a start takes its own
 // worktree's lock and counts the others inside one lock of the repository
@@ -79,6 +80,10 @@ const isLeftBehind = (log: RunLog): boolean => {
 	}
 };
 
+/** Whether the run in `log`'s folder waits for Claude's usage limit: it uses nothing. */
+const isWaiting = (log: RunLog): boolean =>
+	(log.pausedUntil() ?? 0) > Date.now();
+
 type Running = { readonly name: string; readonly detail: string };
 
 const runningAt = (repo: Home, path: string): readonly Running[] => {
@@ -86,7 +91,7 @@ const runningAt = (repo: Home, path: string): readonly Running[] => {
 	const newest = newestOf(log);
 	const name = newest?.step.label ?? basename(path);
 	if (isFollowed(log))
-		return isLeftBehind(log)
+		return isLeftBehind(log) || isWaiting(log)
 			? []
 			: [{ name, detail: `${name}: odin run works in ${path}` }];
 	return isAlone(log, newest)

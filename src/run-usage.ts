@@ -1,27 +1,33 @@
 // run-usage.ts: the tokens a turn of `odin run` used, from the `usage` of the `result`
-// event that ends it (run-watch.ts): input, output, cache read and cache write together.
+// event that ends it (run-watch.ts): input, output and cache write together, and the
+// cache reads apart, since they cost far less and would make the count look larger.
 // A turn whose result gives none is unknown, never 0. The feature's total adds the known
 // tokens of every turn in the run log (run-log.ts) whose step is of the same feature.
 //
-// Importable: tokensOf, amountOf, usageLine, featureTokens.
+// Importable: tokensOf, amountOf, usageLine, featureTokens, Usage.
 
 import { readFileSync } from "node:fs";
 
 const FIELDS = [
 	"input_tokens",
 	"output_tokens",
-	"cache_read_input_tokens",
 	"cache_creation_input_tokens",
 ] as const;
+const CACHED = "cache_read_input_tokens";
+
+/** The tokens of a turn, and its cache reads; null when not given. */
+export type Usage = { readonly tokens: number; readonly cached: number | null };
 
 const isCount = (value: unknown): value is number =>
 	typeof value === "number" && Number.isFinite(value) && value >= 0;
 
 /** The tokens in a result's `usage`; null when it gives none. */
-export const tokensOf = (usage: unknown): number | null => {
+export const tokensOf = (usage: unknown): Usage | null => {
 	const given = Object(usage) as { readonly [field: string]: unknown };
 	const counts = FIELDS.map((field) => given[field]).filter(isCount);
-	return counts.length === 0 ? null : counts.reduce((sum, n) => sum + n, 0);
+	const cached = isCount(given[CACHED]) ? given[CACHED] : null;
+	if (counts.length === 0 && cached === null) return null;
+	return { tokens: counts.reduce((sum, n) => sum + n, 0), cached };
 };
 
 /** `950`, `182k`, `1.4M`. */
@@ -33,11 +39,14 @@ export const amountOf = (tokens: number): string => {
 
 /** The line said at the end of a turn. */
 export const usageLine = (
-	turn: number | null,
+	turn: Usage | null,
 	feature: number | null,
 ): string => {
-	if (turn !== null)
-		return `used ${amountOf(turn)} tokens this turn, ${amountOf(feature ?? turn)} for this feature`;
+	if (turn !== null) {
+		const { tokens, cached } = turn;
+		const reads = cached === null ? "" : ` (${amountOf(cached)} cached)`;
+		return `used ${amountOf(tokens)} tokens this turn${reads}, ${amountOf(feature ?? tokens)} for this feature`;
+	}
 	return feature === null
 		? "usage unknown"
 		: `usage unknown for this turn, ${amountOf(feature)} for this feature so far`;

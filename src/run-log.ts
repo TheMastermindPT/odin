@@ -8,7 +8,8 @@
 //   asked     it ended with these questions to the developer;
 //   paused    it ended at Claude's usage limit, and the run waits until this time;
 //   command   this odin command ran, and how it ended.
-// An end says the tokens its turn used (`tokens`, null when unknown: run-usage.ts).
+// An end says the tokens its turn used (`tokens`, and its cache reads `cached`; null
+// when unknown: run-usage.ts).
 // The newest turn decides what the next run does first: one with no end is followed
 // again, and one that asked waits for its answer. A question is answered when a later turn
 // of its session reached Claude: an undelivered one is dropped here, so the turn before it
@@ -66,11 +67,13 @@ type Line =
 			readonly outcome: string;
 			readonly undelivered?: true;
 			readonly tokens?: number | null;
+			readonly cached?: number | null;
 	  } & Turn)
 	| ({
 			readonly event: "asked";
 			readonly asked: string;
 			readonly tokens?: number | null;
+			readonly cached?: number | null;
 	  } & Turn)
 	| ({ readonly event: "paused"; readonly until: string } & Turn)
 	| {
@@ -257,6 +260,21 @@ export class RunLog {
 			turns: log.turns.filter((turn) => !isFormer(turn)),
 			former: log.turns.filter(isFormer),
 		};
+	}
+
+	/** Until when the run waits for Claude's usage limit to reset, when the last line
+	    says it does; else null. */
+	pausedUntil(): number | null {
+		let text = "";
+		try {
+			text = readFileSync(this.file, "utf-8");
+		} catch {
+			return null;
+		}
+		const last = lineOf(text.trimEnd().split("\n").at(-1) ?? "");
+		const until =
+			last.event === "paused" ? Date.parse(String(last.until)) : NaN;
+		return Number.isNaN(until) ? null : until;
 	}
 
 	/** The turn that started last, or null. */
