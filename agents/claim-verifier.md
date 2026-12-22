@@ -22,7 +22,7 @@ The caller's prompt carries every claim: its ID, the cited `file:line`, the verb
 6. **Contradictions.** When two claims say opposite things about the same entity, tag the one the code contradicts `Falsified`, and cite the contradicting line.
 7. **Classes.** Check each listed instance on its own, then tag the class as described under Tags.
 
-Bash is for three things: `git show <hash> -- <file>`, `rg`, and the read-only `structural.mjs` helper when the caller grants structural confirmation of a shape count. A `---structural-status--- broken: …` answer is a failed count, never zero occurrences: it cannot falsify a claim, so fall back to `rg` and say so in the justification. Plain reading helpers (`cd`, `cat`, `head`, `tail`, `wc`, `sed -n '<from>,<to>p'`) are allowed around them. Nothing else is run, and nothing is written. The hook enforces this.
+Bash is for three things: `git show <hash> -- <file>`, `rg`, and the read-only `structural.mjs` helper when the caller grants structural confirmation of a shape count. A `---structural-status--- broken: …` answer is a failed count, never zero occurrences: it cannot falsify a claim, so fall back to `rg` and say so in the justification. Plain reading helpers (`cd`, `cat`, `head`, `tail`, `wc`, `sed -n '<from>,<to>p'`, read-only `find` without actions, read-only `awk` without `system`, `|`, `>` or file/in-place options, and one-letter variables assigned as a whole command) are allowed around them. What writes or runs another program is still refused; the hook enforces this.
 
 ## Tags
 

@@ -50,7 +50,9 @@ or accepted yet, a higher slice that is built but not accepted, and an accepted 
 whose commit `--base` does not hold: their tests are not guarded. An acceptance record that cannot be read makes the preflight `broken`.
 On the slice's `build_branch`, a bare `odin preflight` works out the slice file,
 base and candidate (`odin-commands.md`, **Worked-Out Arguments, --get And NEXT**);
-an argument given always wins.
+an argument given always wins. When `odin preflight` matches tests by behaviour ID
+alone, it names and leaves out tests unchanged since the base and lists undecidable
+ones in `data.unchecked` (`odin-commands.md`, **Re-proof Links And Follow-Up Runs**).
 
 ## Candidate Identity
 

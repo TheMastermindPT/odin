@@ -25,7 +25,7 @@
 // `skipped` is false, `"conditional"` (`skipIf`, `runIf`, `mark.skipif`) or
 // `"unconditional"` (every other skip, `mark.xfail` included).
 //
-// Importable (pure): locateTest.
+// Importable (pure): locateTest, testFrame.
 
 import {
 	openElement,
@@ -35,6 +35,7 @@ import {
 	textStep,
 	typeArgumentStep,
 } from "./jsx-scan.mjs";
+import { isLiteralJsTable, isLiteralPythonMarks } from "./test-tables.mjs";
 import {
 	enclosingClasses,
 	enclosingClassLines,
@@ -78,13 +79,18 @@ const statementAt = (lines, at) => {
 	return lines.slice(at).join("\n");
 };
 
-/** The skip kinds of the `pytestmark = …` statements at `indent` in lines `from..to`. */
-const pytestmarkKinds = (lines, [from, to], indent) =>
+/** The `pytestmark = …` statements at `indent` in lines `from..to`. */
+const pytestmarksIn = (lines, [from, to], indent) =>
 	lines.slice(from, to + 1).flatMap((line, k) => {
-		if (!PYTESTMARK.test(line) || indentOf(line) !== indent) return [];
-		const marks = statementAt(lines, from + k).matchAll(PY_MARK);
-		return [...marks].map((m) => markKind(m[1]));
+		const isMark = PYTESTMARK.test(line) && indentOf(line) === indent;
+		return isMark ? [statementAt(lines, from + k)] : [];
 	});
+
+/** The skip kinds of those statements. */
+const pytestmarkKinds = (lines, range, indent) =>
+	pytestmarksIn(lines, range, indent)
+		.flatMap((text) => [...text.matchAll(PY_MARK)])
+		.map((m) => markKind(m[1]));
 
 /** The first line of the decorators above the `def` at `at`, or `at`: blank and comment
     lines between them are stepped over, the first other code line ends the scan. */
@@ -232,6 +238,7 @@ const record = (scan, start, end, source) => {
 		quote: source[start],
 		raw: source.slice(start + 1, end - 1),
 		parents: scan.stack.filter((b) => b.ch === "(").map((b) => b.at),
+		brackets: scan.stack.map(({ ch, at }) => ({ ch, at })),
 	});
 };
 
@@ -515,11 +522,15 @@ const callOf = (scan, source, str) => {
 const escapedFor = (title, quote) =>
 	title.replaceAll("\\", "\\\\").replaceAll(quote, `\\${quote}`);
 
-const findJs = (source, title, path) => {
-	const scan = scanJs(source, path);
-	const titles = scan.strings.filter(
+/** The strings of a scanned file that are `title` as a whole. */
+const titlesOf = (scan, title) =>
+	scan.strings.filter(
 		(s) => s.raw === escapedFor(title, s.quote) || s.raw === title,
 	);
+
+const findJs = (source, title, path) => {
+	const scan = scanJs(source, path);
+	const titles = titlesOf(scan, title);
 	const calls = titles.map((s) => callOf(scan, source, s)).filter(Boolean);
 	const live = calls.find((c) => !c.skipped) ?? calls[0];
 	if (live) return live;
@@ -541,6 +552,117 @@ const locateJs = (source, title, path) => {
 		throw error;
 	}
 };
+
+// ---- what stands around a test ----
+
+/** The decorators and `pytestmark` statements of the `class` at line `at`. */
+const classMarks = (lines, at) => {
+	const header = headerEnd(lines, at);
+	const first = lines.findIndex((line, i) => i > header && isCode(line));
+	const body = [header + 1, bodyEnd(lines, at)];
+	return [
+		...lines.slice(decoratorStart(lines, at), at).filter(isCode),
+		...(first < 0 ? [] : pytestmarksIn(lines, body, indentOf(lines[first]))),
+	];
+};
+
+const IN_TABLE = "its table is not written out in place";
+const IN_BLOCK = "it is made inside a loop or another block";
+
+const PY_BLOCK =
+	/^\s*(?:async\s+)?(?:for|while|if|elif|else|try|except|finally|with|match|case)\b/;
+
+/** True when the `def` at line `at` stands in a block that is no class (a loop, an `if`). */
+const isInPythonBlock = (lines, at) => {
+	let bound = indentOf(lines[at]);
+	for (let i = at - 1; i >= 0 && bound > 0; i--) {
+		if (!isCode(lines[i]) || indentOf(lines[i]) >= bound) continue;
+		if (PY_BLOCK.test(lines[i])) return true;
+		bound = indentOf(lines[i]);
+	}
+	return false;
+};
+
+const pythonFrame = (source, nodeId) => {
+	const lines = source.split(/\r?\n/);
+	const defs = defLines(lines, nodeId);
+	if (defs.length === 0) return { copies: 0, around: "" };
+	const [at] = defs;
+	const around = [
+		...pytestmarksIn(lines, [0, lines.length - 1], 0),
+		...enclosingClassLines(lines, at).flatMap((c) => classMarks(lines, c)),
+	].join("\n");
+	const own = lines.slice(decoratorStart(lines, at), at).join("\n");
+	const inBlock = isInPythonBlock(lines, at) ? IN_BLOCK : undefined;
+	const isLiteral = isLiteralPythonMarks(`${around}\n${own}`);
+	return {
+		copies: defs.length,
+		around,
+		unseen: isLiteral ? inBlock : IN_TABLE,
+	};
+};
+
+/** The `.each(…)` or tagged template table of the call whose `(` is at `open`, "" for
+    none (a `skipIf(…)` condition is none). */
+const tableOf = (scan, source, { open, callee }) => {
+	if (!/\.(?:each|for)$/.test(callee.name)) return "";
+	const { at } = beforeTypes(scan, source, open);
+	return source.slice(tableStart(scan, source, at), at);
+};
+
+/** True when the statement starting at `start` is the body of a loop or an `if` with no
+    braces. */
+const isUnbraced = (scan, source, start) => {
+	const at = source.slice(0, start).trimEnd().length;
+	if (source[at - 1] !== ")") return false;
+	const header = source.slice(0, tableStart(scan, source, at));
+	return /\b(?:for|for\s+await|while|if)\s*$/.test(header);
+};
+
+/** True when bracket `at` of `brackets` is a describe's call or the body right in it. */
+const isDescribeBracket = (brackets, describes) => (bracket, at) =>
+	describes.has(bracket.at) ||
+	(bracket.ch === "{" && describes.has(brackets[at - 1]?.at));
+
+/** Why the text of the test call `calls[0]` and its describes does not show all it runs
+    over, or undefined. */
+const unseenIn = (scan, source, brackets, calls) => {
+	if (calls.some((c) => !isLiteralJsTable(tableOf(scan, source, c))))
+		return IN_TABLE;
+	const describes = new Set(
+		calls.filter(({ callee }) => groupsTests(callee)).map(({ open }) => open),
+	);
+	const isPlain =
+		brackets.every(isDescribeBracket(brackets, describes)) &&
+		!calls.some(({ callee }) => isUnbraced(scan, source, callee.start));
+	return isPlain ? undefined : IN_BLOCK;
+};
+
+const jsFrame = (source, title, path) => {
+	const scan = scanJs(source, path);
+	const tests = titlesOf(scan, title).filter((s) => callOf(scan, source, s));
+	if (tests.length === 0) return { copies: 0, around: "" };
+	const [{ parents, brackets }] = tests;
+	const calls = parents
+		.map((open) => ({ open, callee: calleeOf(scan, source, open) }))
+		.filter(({ callee }) => callee !== null);
+	return {
+		copies: tests.length,
+		around: calls
+			.slice(0, -1)
+			.map(({ open, callee }) => source.slice(callee.start, open))
+			.join("\n"),
+		unseen: unseenIn(scan, source, brackets.slice(0, -1), calls),
+	};
+};
+
+/** What locateTest's text leaves out of the test `title` in a file it can read: how many
+    tests hold that title (`copies`), the marks and tables `around` the first one (a
+    `describe.each(…)` or `describe.skip` callee, a class's decorators, `pytestmark`), and
+    `unseen`, why neither text shows all it runs over (a table held in a variable, a loop
+    or callback that makes it), undefined when they do. */
+export const testFrame = (source, title, path) =>
+	isPython(path) ? pythonFrame(source, title) : jsFrame(source, title, path);
 
 /** Where the test `title` (a pytest node id in a `.py` file) sits in `source` of the file
     at `path`: `{ ok: true, found: true, lines: [first, last], text, skipped }`,

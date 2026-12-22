@@ -20,7 +20,8 @@
 // only, some `unavailable` (so a run where pytest stopped collecting stays uncertain and
 // never reads as a red run with an unreadable report); anything else -> `flaky`.
 // Every run's `load-error:` and `diagnostic:` lines are kept, tagged `repeat <i>/<n>: `,
-// and `childRecordsIncomplete` is set when any run's is (odin#22).
+// `childRecordsIncomplete` is set when any run's is (odin#22), and `unchangedRed` holds
+// every run's.
 
 const RED = new Set(["failed", "failed-import"]);
 const RED_OUTCOMES = new Set(["red", "red (import)"]);
@@ -175,6 +176,9 @@ const combined = (runs, n, durationMs) => {
 		childRecordsIncomplete: runs.some(
 			({ result }) => result.childRecordsIncomplete === true,
 		),
+		unchangedRed: [
+			...new Set(runs.flatMap(({ result }) => result.unchangedRed ?? [])),
+		],
 		...outcome,
 		repeats,
 		durationMs,

@@ -238,9 +238,35 @@ export const queueTests = (views, written, renamed = () => null) =>
 		return pythonFiles(sides, [...new Set(paths)]);
 	});
 
+/** The paths of one `git diff` from the base to the candidate; a git failure throws with
+    its own message, so a change set that cannot be told never reads as an empty one. */
+const diffPaths = (root, args, base, candidate) => {
+	try {
+		return pathList(root, ["diff", "-z", ...args, base, candidate]);
+	} catch (error) {
+		throw new Error(`changed files cannot be told: ${error.message}`);
+	}
+};
+
+/** The files the slice renamed: a Map(candidate path -> base path). */
+const renamesOf = (root, base, candidate) => {
+	const words = diffPaths(
+		root,
+		["-M", "--diff-filter=R", "--name-status"],
+		base,
+		candidate,
+	);
+	const renames = new Map();
+	for (let at = 0; at < words.length; at += 3)
+		renames.set(words[at + 2], words[at + 1]);
+	return renames;
+};
+
 /** The candidate's and the base's trees, each with the files the slice changed,
     root-relative: `{ candidate, base }`, each `{ tree, changed, sourceOf, facts }`.
-    `facts` is the run's Python facts session (a new one over `root` when left out). */
+    `facts` is the run's Python facts session (a new one over `root` when left out). The
+    candidate's view also has `base`, the base's, and `renamedFrom()`, the files the slice
+    renamed (renamesOf, read once, when first asked), for changed-tests.mjs. */
 export const repoViews = (
 	root,
 	base,
@@ -248,18 +274,22 @@ export const repoViews = (
 	facts = pythonFacts({ root }),
 ) => {
 	const changed = new Set(
-		pathList(root, [
-			"diff",
-			"--name-only",
-			"-z",
-			"--no-renames",
-			base,
-			candidate,
-		]),
+		diffPaths(root, ["--name-only", "--no-renames"], base, candidate),
 	);
+	const baseView = { ...treeAt(root, base), changed, facts };
+	let renames;
 	const views = {
-		candidate: { ...treeAt(root, candidate), changed, facts },
-		base: { ...treeAt(root, base), changed, facts },
+		candidate: {
+			...treeAt(root, candidate),
+			changed,
+			facts,
+			base: baseView,
+			renamedFrom: () => {
+				renames ??= renamesOf(root, base, candidate);
+				return renames;
+			},
+		},
+		base: baseView,
 	};
 	facts.queue(() =>
 		pythonFiles(
