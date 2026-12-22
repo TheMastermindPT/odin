@@ -391,6 +391,61 @@ describe("install inputs beyond manifests (odin#67 review)", () => {
 	);
 });
 
+describe("a pyproject.toml counts by the parts an install or test run reads", () => {
+	const BASE = `[project]
+name = "demo"
+dependencies = ["dep==1"]
+
+[tool.pytest.ini_options]
+addopts = "-q"
+
+[tool.mutmut]
+paths = "src"
+`;
+	/** The re-proof of a slice that changes pyproject.toml from `before` to `after`. */
+	const pyprojectRun = (before, after) => {
+		const { repo } = depRepo("", { "pyproject.toml": before });
+		put(repo, "pyproject.toml", after);
+		put(repo, "tests/a.test.mjs", "export {};\n");
+		return pmRun(repo, commitAll(repo, "slice"));
+	};
+
+	it.each([
+		["a mutation tool's table", BASE.replace('"src"', '"lib"')],
+		["a new linter table", `${BASE}\n[tool.ruff.lint]\nselect = ["E"]\n`],
+		["a comment", `# why\n${BASE}`],
+	])(
+		"a change of only %s keeps the link",
+		(_name, after) => {
+			const run = pyprojectRun(BASE, after);
+			expect.soft(run.stderr).toBe("");
+			expect(run.lines.at(-1)).toBe("result: red");
+		},
+		TEST_TIMEOUT,
+	);
+
+	it.each([
+		["a dependency", BASE, BASE.replace("dep==1", "dep==2")],
+		["a pytest option", BASE, BASE.replace('"-q"', '"-x"')],
+		["an installer's table", BASE, `${BASE}\n[tool.uv]\nmanaged = true\n`],
+		["a table nobody knows", BASE, `${BASE}\n[tool.other]\na = 1\n`],
+		["a value's type", `${BASE}[x]\na = 1\n`, `${BASE}[x]\na = "1"\n`],
+		[
+			"a linter's table in a file that does not parse",
+			`${BASE}[tool.ruff]\nx = 1\n[broken\n`,
+			`${BASE}[tool.ruff]\nx = 2\n[broken\n`,
+		],
+	])(
+		"a change of %s is still broken",
+		(_name, before, after) => {
+			const run = pyprojectRun(before, after);
+			expect.soft(run.status).toBe(2);
+			expect(run.stderr.match(UNSAFE)?.[1]).toBe("pyproject.toml");
+		},
+		TEST_TIMEOUT,
+	);
+});
+
 describe("a reinstall below the top level is caught (odin#67 review)", () => {
 	/** A pnpm-like installed folder: state file, store and bin entries. */
 	const pnpmRepo = () => {

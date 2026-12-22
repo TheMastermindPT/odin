@@ -5,6 +5,9 @@
 // parent folder or any folder above it, up to the top folder, each with its `patches/`
 // folder), a package manager the test runs reinstalls through the link and rewrites the
 // real folder, so that run is a broken call before anything is built (unsafeLinkError).
+// A pyproject.toml that differs only in tables no install or test run reads (a linter's or
+// a mutation tool's settings) is no other input (pyproject-inputs.mjs); one that cannot be
+// parsed is compared whole.
 // Only files git tracks at the scratch revision or in the index are compared: a file git
 // ignores is the same (absent) at every revision, so it is never a reason to refuse.
 // A run that writes through a link anyway is caught after it (linkSnapshot,
@@ -24,17 +27,17 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { samePyprojectInputs } from "./pyproject-inputs.mjs";
 import { isInstallInput } from "./source-vocab.mjs";
 
 const slashed = (p) => p.replace(/\\/g, "/");
 
-/** git's stdout as text, run in the top folder; a failure throws one line naming git. */
-const gitTop = (top, args) => {
+/** git's stdout as bytes, run in the top folder; a failure throws one line naming git. */
+const gitBytes = (top, args) => {
 	try {
 		return execFileSync("git", args, {
 			cwd: top,
-			encoding: "utf-8",
 			stdio: ["ignore", "pipe", "pipe"],
 			maxBuffer: 256 * 1024 * 1024,
 		});
@@ -45,6 +48,9 @@ const gitTop = (top, args) => {
 		throw new Error(`git ${args[0]} failed: ${why}`);
 	}
 };
+
+/** git's stdout as text. */
+const gitTop = (top, args) => gitBytes(top, args).toString("utf-8");
 
 /** The folders whose install inputs a linked folder was installed from: the top folder
     ("") and every folder down to the link's parent ("web/node_modules" → "web", ""). */
@@ -113,6 +119,20 @@ const scratchInputs = (top, build, folder) => {
 	return found;
 };
 
+/** True when the install input `path` is the same in the scratch copy (blob `oid`) as on
+    disk (`diskOid`): the same content, or a pyproject.toml held by both that differs only
+    in tables no install or test run reads. */
+const isSameInput = (top, path, oid, diskOid) => {
+	if (oid === diskOid) return true;
+	if (basename(path) !== "pyproject.toml") return false;
+	const isOnBothSides = [oid, diskOid].every((id) => id !== undefined);
+	if (!isOnBothSides) return false;
+	return samePyprojectInputs(
+		gitBytes(top, ["cat-file", "blob", oid]),
+		readFileSync(join(top, path)),
+	);
+};
+
 /** The tracked install inputs of one link's package that differ between the scratch
     copy and the working tree, sorted. */
 const changedInputs = (top, build, inside) =>
@@ -123,7 +143,9 @@ const changedInputs = (top, build, inside) =>
 				...new Set([...scratch.keys(), ...trackedInputs(top, folder)]),
 			];
 			const real = oidsOnDisk(top, paths);
-			return paths.filter((path) => scratch.get(path) !== real.get(path));
+			return paths.filter(
+				(path) => !isSameInput(top, path, scratch.get(path), real.get(path)),
+			);
 		})
 		.sort();
 
