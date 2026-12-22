@@ -47,6 +47,9 @@ export const NEWLINE_THROUGH_CMD = "ECMDNEWLINE";
 
 /** The most characters cmd.exe takes in its whole command line, its own name included. */
 const CMD_LINE_MAX = 8191;
+/** Kept free of it: a shim repeats the arguments in a line of its own, longer by the
+    program and the script it names, and a failure there reads as the tool's own exit. */
+const SHIM_ROOM = 300;
 
 const DEFAULT_PATHEXT = ".COM;.EXE;.BAT;.CMD";
 const DIRECT = /\.(?:exe|com)$/i;
@@ -192,10 +195,10 @@ export const launchThroughCmd = (file, args) =>
 /** `launch` of the shim `shim`, or the error when its line is too long for cmd.exe. */
 const withinCmdLimit = (launch, shim) => {
 	const { length } = [launch.file, ...launch.args].join(" ");
-	if (length <= CMD_LINE_MAX) return launch;
+	if (length <= CMD_LINE_MAX - SHIM_ROOM) return launch;
 	return {
 		error: launchError(
-			`${shim} runs through cmd.exe, which takes a command line of at most ${CMD_LINE_MAX} characters, and this one has ${length}`,
+			`${shim} runs through cmd.exe, which takes a command line of at most ${CMD_LINE_MAX} characters; this one has ${length}, and the shim adds its own`,
 			{ code: "ENAMETOOLONG", path: shim },
 		),
 	};

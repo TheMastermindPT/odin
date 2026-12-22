@@ -5,6 +5,7 @@
 
 import {
 	existsSync,
+	mkdirSync,
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
@@ -12,7 +13,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	NEWLINE_THROUGH_CMD,
@@ -192,9 +193,17 @@ describe.skipIf(!windows)("spawn-tool — Windows .cmd shims", () => {
 		},
 	);
 
-	it("refuses a line that cmd.exe would call too long, and runs the longest one it takes", () => {
+	it("refuses a line that cmd.exe would call too long, the longer line of the shim itself included", () => {
+		// A shim as npm writes it: its own line names a program and a script before the
+		// arguments, so it is longer than the line that starts the shim.
 		const dir = tempDir("odin-spawn-long-");
-		writeFileSync(join(dir, "ran.cmd"), "@echo ran\r\n");
+		const script = join(dir, "node_modules", "a-tool", "bin", "ran.mjs");
+		mkdirSync(dirname(script), { recursive: true });
+		writeFileSync(script, 'console.log("ran");\n');
+		writeFileSync(
+			join(dir, "ran.cmd"),
+			`@"${process.execPath}" "%~dp0node_modules\\a-tool\\bin\\ran.mjs" %*\r\n`,
+		);
 		const run = (length) =>
 			spawnToolSync("ran", ["a".repeat(length)], {
 				env: envWithPath(dir),
@@ -205,15 +214,16 @@ describe.skipIf(!windows)("spawn-tool — Windows .cmd shims", () => {
 			process.env.ComSpec || "cmd.exe",
 			`/d /s /c "${join(dir, "ran.cmd")} ^^^"^^^""`,
 		].join(" ");
-		const longest = 8191 - line.length;
+		const longest = 8191 - 300 - line.length;
 		const fits = run(longest);
 		expect(fits.error).toBeUndefined();
 		expect(fits.stdout.trim()).toBe("ran");
 
-		const over = run(longest + 1);
-		expect(over.error?.code).toBe("ENAMETOOLONG");
-		expect(over.error?.message).toContain("8191");
-		expect(over.status).toBeNull();
+		for (const over of [run(longest + 1), run(longest + 300)]) {
+			expect(over.error?.code).toBe("ENAMETOOLONG");
+			expect(over.error?.message).toContain("8191");
+			expect(over.status).toBeNull();
+		}
 	});
 
 	it("finds an extensionless name as its .cmd, the way cmd.exe does", () => {
