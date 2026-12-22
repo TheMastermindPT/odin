@@ -2,13 +2,20 @@
 // developer to confirm.
 //
 // Odin works with no config file, so the proposal is the least that names the file:
-// `{ "version": 1 }`, with `"$schema": "./config.schema.json"` first in the team profile
-// (the schema file, config-schema.ts configSchemaText, written beside it). An existing
-// config is merged, never dropped: its keys are kept as they are and only a missing
-// `version` is added (after `$schema`, else first). When nothing is missing the file is
+// `{ "$schema": "./config.schema.json", "version": 1 }` in either profile, the schema
+// file (config-schema.ts configSchemaText) written beside it so editors suggest the
+// settings. An existing config is merged, never dropped: its keys are kept as they are
+// and in their order; only a missing `version` is added (after `$schema`, else first)
+// and, in the solo profile, a missing `$schema` (first). An existing team config is
+// shared, so it never gets a `$schema` it lacks: a teammate's run never proposes
+// changing it. An existing `$schema` is kept as written. When nothing is missing the file is
 // left as written, its spacing included. The merged config must pass the one parser
 // (odin-config.mjs parseOdinConfig); a config it rejects throws its OdinConfigError,
 // which names the problem, and init is broken.
+//
+// Suite: `suite.command` is set only from `odin init --suite`, merged into an existing
+// `suite` section; when it already holds the same words the file is left as written.
+// A detected suite (init-suite.ts) is only proposed, never written.
 //
 // Runners: the config gets a `runners` entry only to settle a test whose runner
 // detection cannot tell (runners.mjs, read through doctor-runners.ts runnerDiagnostics,
@@ -48,6 +55,10 @@ const objectOf = (text: string): Json => {
 	throw new Error(`${CONFIG_PATH}: must be a JSON object`);
 };
 
+/** `config` with `$schema` added first when missing; any `$schema` is kept. */
+const withSchema = (config: Json): Json =>
+	"$schema" in config ? config : { $schema: SCHEMA_REF, ...config };
+
 /** `config` with `version: 1` added after `$schema` (else first) when missing. */
 const withVersion = (config: Json): Json =>
 	"version" in config
@@ -57,6 +68,18 @@ const withVersion = (config: Json): Json =>
 				version: 1,
 				...config,
 			};
+
+const sameWords = (a: unknown, b: readonly string[]): boolean =>
+	Array.isArray(a) && a.length === b.length && a.every((w, i) => w === b[i]);
+
+/** `config` with `suite.command` set to `words` (null: left as it is); the same object
+    when it already holds them, so its text is kept. */
+const withSuite = (config: Json, words: readonly string[] | null): Json => {
+	if (words === null) return config;
+	const suite = isObject(config.suite) ? config.suite : {};
+	if (sameWords(suite.command, words)) return config;
+	return { ...config, suite: { ...suite, command: [...words] } };
+};
 
 const configText = (config: Json): string =>
 	`${JSON.stringify(config, null, "\t")}\n`;
@@ -68,16 +91,16 @@ export type ConfigPlan = {
 	readonly text: string;
 };
 
-/** The proposed config, given the file's text now (`before`, undefined: no file). */
+/** The proposed config, given the file's text now (`before`, undefined: no file), with
+    `suite.command` set to `suite` when it is not null (`odin init --suite`). */
 export const planConfig = (
 	before: string | undefined,
 	team: boolean,
+	suite: readonly string[] | null = null,
 ): ConfigPlan => {
-	const raw = before === undefined ? undefined : objectOf(before);
-	const config =
-		raw === undefined
-			? { ...(team ? { $schema: SCHEMA_REF } : {}), version: 1 }
-			: withVersion(raw);
+	const raw = before === undefined ? {} : objectOf(before);
+	const pointed = before === undefined || !team ? withSchema(raw) : raw;
+	const config = withSuite(withVersion(pointed), suite);
 	const parsed = parseOdinConfig(JSON.stringify(config));
 	const kept = before !== undefined && config === raw;
 	return { config, parsed, text: kept ? before : configText(config) };

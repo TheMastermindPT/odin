@@ -9,7 +9,8 @@
 // Inside single quotes `$`, backticks, `"`, `\`, globs and spaces are all literal.
 //
 // Importable: shellWord (one word), shellLine (words joined by spaces), shellWords (a
-// line shellLine wrote, read back into its words).
+// line shellLine wrote, or a command line a developer typed with single or double
+// quotes, read back into its words).
 
 // Characters a POSIX shell never expands, splits on or treats as syntax in a word.
 const PLAIN_WORD = /^[\w@%+=:,./{}-]+$/;
@@ -28,24 +29,68 @@ const quoteEnd = (line, at) => {
 	return end;
 };
 
-/** The words a POSIX shell reads from `line`, for the lines shellLine writes: blanks
-    split, a single-quoted run is literal, a backslash keeps the next character. Throws
-    on a quote left open (never a guessed split). */
+// Inside double quotes a backslash escapes only these; before any other character it
+// stays as written.
+const DOUBLE_ESCAPES = new Set(["$", "`", '"', "\\"]);
+
+/** One character inside a double-quoted run at `line[at]`: its text and the index of
+    its last character. Throws on `$` or a backtick, which sh would expand. */
+const doubleChar = (line, at) => {
+	const c = line[at];
+	if (c === "$" || c === "`")
+		throw new Error(
+			`${c} inside double quotes would be expanded by a shell; use single quotes for a literal ${c}: ${line}`,
+		);
+	if (c === "\\" && DOUBLE_ESCAPES.has(line[at + 1]))
+		return { text: line[at + 1], last: at + 1 };
+	return { text: c, last: at };
+};
+
+/** The text of the double-quoted run opening at `line[at]` and the index of its
+    closing quote; throws when it never closes. */
+const doubleQuoted = (line, at) => {
+	let text = "";
+	for (let i = at + 1; i < line.length; i++) {
+		if (line[i] === '"') return { text, last: i };
+		const read = doubleChar(line, i);
+		text += read.text;
+		i = read.last;
+	}
+	throw new Error(`unterminated quote in: ${line}`);
+};
+
+/** The word text that starts at `line[at]` (not a blank) and the index of its last
+    character: a quoted run, an escaped character or the character itself. */
+const piece = (line, at) => {
+	const c = line[at];
+	if (c === "'") {
+		const end = quoteEnd(line, at);
+		return { text: line.slice(at + 1, end), last: end };
+	}
+	if (c === '"') return doubleQuoted(line, at);
+	if (c === "\\" && at + 1 < line.length)
+		return { text: line[at + 1], last: at + 1 };
+	return { text: c, last: at };
+};
+
+/** The words a POSIX shell reads from `line`, for the lines shellLine writes and the
+    command lines a developer types: blanks split, a single-quoted run is literal, a
+    double-quoted run is literal but for a backslash before `$`, a backtick, `"` or
+    `\`, and a backslash outside quotes keeps the next character. Throws on a quote left
+    open and on `$` or a backtick inside double quotes, which a shell would expand
+    (never a guessed split or a guessed expansion). */
 export const shellWords = (line) => {
 	const words = [];
 	let word = null;
 	for (let i = 0; i < line.length; i++) {
-		const c = line[i];
-		if (c === " " || c === "\t") {
+		if (line[i] === " " || line[i] === "\t") {
 			if (word !== null) words.push(word);
 			word = null;
-		} else if (c === "'") {
-			const end = quoteEnd(line, i);
-			word = (word ?? "") + line.slice(i + 1, end);
-			i = end;
-		} else if (c === "\\" && i + 1 < line.length) {
-			word = (word ?? "") + line[++i];
-		} else word = (word ?? "") + c;
+			continue;
+		}
+		const read = piece(line, i);
+		word = (word ?? "") + read.text;
+		i = read.last;
 	}
 	if (word !== null) words.push(word);
 	return words;
