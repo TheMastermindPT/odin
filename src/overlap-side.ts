@@ -14,6 +14,7 @@
 
 import { gitProblem, nulFields } from "./git.ts";
 import type { Side } from "./overlap-kinds.ts";
+import type { AbsPath } from "./packet-types.ts";
 import {
 	type FeatureView,
 	isApproved,
@@ -37,7 +38,7 @@ const DEFAULTS = [
 ] as const;
 
 /** The default branch, by name, or null when the repository has none of them. */
-const defaultRef = (root: string): string | null => {
+const defaultRef = (root: AbsPath): string | null => {
 	for (const [ref, full] of DEFAULTS)
 		if (readGit(root, ["rev-parse", "--verify", "--quiet", full]).ok)
 			return ref;
@@ -45,7 +46,7 @@ const defaultRef = (root: string): string | null => {
 };
 
 /** The paths `git ...args` lists (`-z`); throws with git's reason. */
-const listed = (root: string, args: readonly string[]): string[] => {
+const listed = (root: AbsPath, args: readonly string[]): string[] => {
 	const run = readGit(root, [...args, "-z"]);
 	if (!run.ok) throw new Error(`git ${args[0]} failed: ${gitProblem(run)}`);
 	return nulFields(run.stdout);
@@ -53,7 +54,7 @@ const listed = (root: string, args: readonly string[]): string[] => {
 
 /** The files changed since the merge-base with the default branch, committed or not,
     and the new files git does not track; throws why not. */
-const branchChanges = (root: string): string[] => {
+const branchChanges = (root: AbsPath): string[] => {
 	const ref = defaultRef(root);
 	if (ref === null)
 		throw new Error("no origin/HEAD, main or master to compare with");
@@ -112,7 +113,7 @@ export const isActive = (read: StatusRead): boolean => featureOf(read) !== null;
 /** The worktree at `path`, read as `read`, for the pair check; `diagnostics` gets what
     it left out. */
 export const readSide = (
-	path: string,
+	path: AbsPath,
 	read: StatusRead,
 	diagnostics: string[],
 ): SideRead => {

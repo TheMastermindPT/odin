@@ -51,10 +51,13 @@ const newestOf = (log: RunLog): Newest | null => {
 	}
 };
 
+/** Whether `newest` is a turn that neither ended nor asked: its session may still work. */
+const isOpenTurn = (newest: Newest | null): newest is Newest =>
+	newest !== null && newest.ended === null && newest.asked === null;
+
 /** Whether the session of a turn that nobody follows still runs. */
 const isAlone = (log: RunLog, newest: Newest | null): boolean => {
-	if (newest === null || newest.ended !== null || newest.asked !== null)
-		return false;
+	if (!isOpenTurn(newest)) return false;
 	const { id, turn, since } = newest.step;
 	const [first] = new Stream(join(log.turns, `${id}.${turn}`)).read();
 	const pid = pidOf(first?.pid);

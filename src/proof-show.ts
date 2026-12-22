@@ -42,6 +42,7 @@ import {
 	UsageError,
 } from "./contract.ts";
 import { runGit } from "./git.ts";
+import type { AbsPath } from "./packet-types.ts";
 
 const USAGE = "odin proof show [--feature <name>] [--slice <id>]";
 const SCHEMA = 1;
@@ -143,7 +144,7 @@ const parseLine = (
 };
 
 /** The shard `file`'s `text` read line by line (see the header). */
-const shardOf = (file: string, text: string): Shard => {
+const shardOf = (file: AbsPath, text: string): Shard => {
 	const parts = text.split("\n");
 	if (parts.at(-1) === "") parts.pop();
 	const lines: ProofRecord[] = [];
@@ -180,11 +181,11 @@ type Read =
 			readonly shards: readonly Shard[];
 	  };
 
-const isLink = (path: string): boolean =>
+const isLink = (path: AbsPath): boolean =>
 	lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
 
 /** The shard `file`, or the problem reading it. */
-const readShard = (file: string, io: Io): Shard | Lost => {
+const readShard = (file: AbsPath, io: Io): Shard | Lost => {
 	if (isLink(file)) return { file, why: `${file} is a link` };
 	try {
 		return shardOf(file, io.readFile(file));
@@ -195,7 +196,7 @@ const readShard = (file: string, io: Io): Shard | Lost => {
 
 /** True when the folder above `folder` exists but is no folder: Windows says ENOENT
     for a path under a file, so a plain-file `odin` would otherwise read as none. */
-const underFile = (folder: string): boolean => {
+const underFile = (folder: AbsPath): boolean => {
 	const parent = lstatSync(dirname(folder), { throwIfNoEntry: false });
 	return parent !== undefined && !parent.isDirectory();
 };
@@ -208,7 +209,7 @@ const brokenRead = (problem: string): Read => ({
 
 /** `none` when the proof folder does not exist yet, broken when it cannot be told
     (Linux says ENOTDIR under a plain-file `odin`, Windows ENOENT), null when it exists. */
-const folderAbsence = (folder: string): Read | null => {
+const folderAbsence = (folder: AbsPath): Read | null => {
 	try {
 		if (lstatSync(folder, { throwIfNoEntry: false }) !== undefined) return null;
 	} catch (error) {
@@ -220,7 +221,7 @@ const folderAbsence = (folder: string): Read | null => {
 };
 
 /** Every shard of the proof folder `folder` (see the header). */
-const readFolder = (folder: string, io: Io): Read => {
+const readFolder = (folder: AbsPath, io: Io): Read => {
 	const absent = folderAbsence(folder);
 	if (absent !== null) return absent;
 	if (isLink(folder)) return brokenRead(`${folder} is a link`);

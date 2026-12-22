@@ -32,6 +32,7 @@ import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import { toEnvelope } from "./contract.ts";
 import { nextCommand } from "./next.ts";
+import type { AbsPath } from "./packet-types.ts";
 import { dropAnswer, putAnswer, readAnswerOf } from "./run-answer.ts";
 import { isFollowed, logAt, pathsOf } from "./run-fleet.ts";
 import { type Plan, planOf, Stopped } from "./run-step.ts";
@@ -75,7 +76,7 @@ const DECISION_ID = /^[0-9a-f]{8}\.d$/;
 export const isDecisionId = (text: string): boolean => DECISION_ID.test(text);
 
 /** What `odin next ...args` says in the worktree at `root`, checked (run-step.ts). */
-export const planAt = (root: string, args: readonly string[]): Plan =>
+export const planAt = (root: AbsPath, args: readonly string[]): Plan =>
 	planOf(toEnvelope(nextCommand, nextCommand.run(args, { cwd: root })));
 
 const choice = (
@@ -159,13 +160,13 @@ const numberOf = (label: string): number | null => {
 };
 
 /** The commit checked out at `root`; null when git cannot say. */
-const headOf = (root: string): string | null => {
+const headOf = (root: AbsPath): string | null => {
 	const { ok, stdout } = readGit(root, ["rev-parse", "HEAD"]);
 	return ok ? stdout.trim() : null;
 };
 
 /** The decision that `plan` asks for in the worktree at `root`, or null for none. */
-export const decisionOf = (root: string, plan: Plan): Decision | null => {
+export const decisionOf = (root: AbsPath, plan: Plan): Decision | null => {
 	if (plan.kind !== "person" || NOT_OURS.has(plan.state)) return null;
 	const { state, label, next, decision, feature, slice_file: file } = plan;
 	const key = JSON.stringify([
@@ -198,7 +199,7 @@ export const decisionOf = (root: string, plan: Plan): Decision | null => {
 };
 
 /** The plan in `root`; with two features on its branch, that of the one that ran last. */
-const planIn = (repo: Home, root: string): Plan => {
+const planIn = (repo: Home, root: AbsPath): Plan => {
 	try {
 		return planAt(root, []);
 	} catch (error) {
@@ -210,14 +211,14 @@ const planIn = (repo: Home, root: string): Plan => {
 };
 
 /** The label of the answer kept in `root` for `decision`, or null. */
-const answeredIn = (root: string, { id }: Decision): string | null => {
+const answeredIn = (root: AbsPath, { id }: Decision): string | null => {
 	const { last } = readAnswerOf(readRepo(root));
 	return last?.decision?.id === id ? (last.questions[0]?.answer ?? null) : null;
 };
 
 /** The plan at `root`; null when a run that never did a step there stopped: it left
     nothing to lose. */
-const planOrNull = (repo: Home, root: string, file: string): Plan | null => {
+const planOrNull = (repo: Home, root: AbsPath, file: AbsPath): Plan | null => {
 	try {
 		return planIn(repo, root);
 	} catch (error) {
@@ -228,7 +229,7 @@ const planOrNull = (repo: Home, root: string, file: string): Plan | null => {
 
 /** What the worktree at `root` owes, or null: no `odin run` was there, one is there now,
     or it has no work in progress. Throws a Stopped when that cannot be told. */
-export const idleAt = (repo: Home, root: string): Idle | null => {
+export const idleAt = (repo: Home, root: AbsPath): Idle | null => {
 	const log = logAt(repo, root);
 	if (!existsSync(log.root) || isFollowed(log)) return null;
 	const since = statSync(log.root).mtimeMs;

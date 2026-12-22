@@ -21,6 +21,7 @@
 
 import { isAncestor } from "../skills/_shared/acceptance.mjs";
 import { gitProblem } from "./git.ts";
+import type { AbsPath, Rev } from "./packet-types.ts";
 import { readGit } from "./status-git.ts";
 
 export const INTEGRATION_REFS = ["origin/HEAD", "main"] as const;
@@ -44,14 +45,14 @@ const parentsOf = ({ root, commit }: At): readonly string[] => {
 };
 
 /** True when `ref` exists, holds `theirs` and does not hold the commit itself. */
-const isTargetRef = (at: At, theirs: string) => (ref: string) =>
+const isTargetRef = (at: At, theirs: Rev) => (ref: Rev) =>
 	readGit(at.root, ["rev-parse", "--verify", "-q", `${ref}^{commit}`]).ok &&
 	isAncestor(at.root, theirs, ref) &&
 	!isAncestor(at.root, at.commit, ref);
 
 /** True when the target holds the commit but not `tip`: work a merge of the target
     brought into the line of `tip`. */
-export const isTargetWork = (at: At, tip: string): boolean =>
+export const isTargetWork = (at: At, tip: Rev): boolean =>
 	INTEGRATION_REFS.some(isTargetRef({ ...at, commit: tip }, at.commit));
 
 /** The parents of a commit when it merges the target, else null. */
@@ -72,10 +73,7 @@ const isClean = ({ root, commit }: At, { own, theirs }: Merge): boolean => {
 };
 
 /** What the target merges on top of `tip` stand on, or null when there is none. */
-export const targetMerges = (
-	root: string,
-	tip: string,
-): TargetMerges | null => {
+export const targetMerges = (root: AbsPath, tip: Rev): TargetMerges | null => {
 	const clean = [tip];
 	let work = tip;
 	for (
@@ -93,7 +91,7 @@ export const targetMerges = (
 type Range = { readonly base: string; readonly tip: string };
 
 /** The first-parent commits of `base..tip`, oldest first. */
-const lineOf = (root: string, { base, tip }: Range): string[] => {
+const lineOf = (root: AbsPath, { base, tip }: Range): string[] => {
 	const range = `${base}..${tip}`;
 	const run = readGit(root, ["rev-list", "--first-parent", "--reverse", range]);
 	if (!run.ok) throw new Error(`cannot read ${range}: ${gitProblem(run)}`);
@@ -101,15 +99,15 @@ const lineOf = (root: string, { base, tip }: Range): string[] => {
 };
 
 /** The merges of the target on the feature's own line in `base..tip`, oldest first. */
-export const targetMergesIn = (root: string, range: Range): string[] =>
+export const targetMergesIn = (root: AbsPath, range: Range): string[] =>
 	lineOf(root, range).filter((commit) => mergeAt({ root, commit }) !== null);
 
 /** `base`, or the last of the target merges that come right after it on the way to
     `candidate`. */
 export const afterMerges = (
-	root: string,
-	{ base, candidate }: { readonly base: string; readonly candidate: string },
-): string => {
+	root: AbsPath,
+	{ base, candidate }: { readonly base: Rev; readonly candidate: Rev },
+): Rev => {
 	let last = base;
 	for (const commit of lineOf(root, { base, tip: candidate })) {
 		if (mergeAt({ root, commit })?.own !== last) break;

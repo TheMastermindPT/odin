@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { classifyResolution } from "../skills/_shared/review-yield.mjs";
 import { CITE_EXT, extOf } from "../skills/_shared/source-vocab.mjs";
 import { gitProblem, nulFields, runGit } from "./git.ts";
-import type { AbsPath, RepoPath, Rev } from "./packet-types.ts";
+import type { AbsPath, GivenPath, RepoPath, Rev } from "./packet-types.ts";
 
 const MAX_NAMES = 10;
 const MAX_CALLERS = 40;
@@ -119,7 +119,7 @@ export const citedPaths = (text: string): string[] => [
 export const isCited = (path: RepoPath, cited: readonly string[]): boolean =>
 	cited.includes(path);
 
-const isFeatureFile = (path: string): boolean => path.startsWith(".odin/");
+const isFeatureFile = (path: RepoPath): boolean => path.startsWith(".odin/");
 
 /** A segment that rules a token out as a touched file: `..` leaves the repository, and
     `.odin` anywhere is a feature file or one whose absolute prefix (a drive's `C:`)
@@ -203,7 +203,7 @@ export const codePatch = (
 };
 
 /** The unified diff of two files' text, from `cwd`. */
-export const fileDiff = (cwd: AbsPath, before: string, after: string) => {
+export const fileDiff = (cwd: AbsPath, before: GivenPath, after: GivenPath) => {
 	const run = runGit(cwd, ["diff", "--no-index", "--no-color", before, after]);
 	if (run.status !== 0 && run.status !== 1)
 		throw new Error(`git diff --no-index failed: ${gitProblem(run)}`);
