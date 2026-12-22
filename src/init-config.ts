@@ -10,6 +10,10 @@
 // (odin-config.mjs parseOdinConfig); a config it rejects throws its OdinConfigError,
 // which names the problem, and init is broken.
 //
+// Suite: `suite.command` is set only from `odin init --suite`, merged into an existing
+// `suite` section; when it already holds the same words the file is left as written.
+// A detected suite (init-suite.ts) is only proposed, never written.
+//
 // Runners: the config gets a `runners` entry only to settle a test whose runner
 // detection cannot tell (runners.mjs, read through doctor-runners.ts runnerDiagnostics,
 // as `odin doctor` reads it). The detector never ranks the runners it cannot choose
@@ -58,6 +62,18 @@ const withVersion = (config: Json): Json =>
 				...config,
 			};
 
+const sameWords = (a: unknown, b: readonly string[]): boolean =>
+	Array.isArray(a) && a.length === b.length && a.every((w, i) => w === b[i]);
+
+/** `config` with `suite.command` set to `words` (null: left as it is); the same object
+    when it already holds them, so its text is kept. */
+const withSuite = (config: Json, words: readonly string[] | null): Json => {
+	if (words === null) return config;
+	const suite = isObject(config.suite) ? config.suite : {};
+	if (sameWords(suite.command, words)) return config;
+	return { ...config, suite: { ...suite, command: [...words] } };
+};
+
 const configText = (config: Json): string =>
 	`${JSON.stringify(config, null, "\t")}\n`;
 
@@ -68,16 +84,19 @@ export type ConfigPlan = {
 	readonly text: string;
 };
 
-/** The proposed config, given the file's text now (`before`, undefined: no file). */
+/** The proposed config, given the file's text now (`before`, undefined: no file), with
+    `suite.command` set to `suite` when it is not null (`odin init --suite`). */
 export const planConfig = (
 	before: string | undefined,
 	team: boolean,
+	suite: readonly string[] | null = null,
 ): ConfigPlan => {
 	const raw = before === undefined ? undefined : objectOf(before);
-	const config =
+	const base =
 		raw === undefined
 			? { ...(team ? { $schema: SCHEMA_REF } : {}), version: 1 }
 			: withVersion(raw);
+	const config = withSuite(base, suite);
 	const parsed = parseOdinConfig(JSON.stringify(config));
 	const kept = before !== undefined && config === raw;
 	return { config, parsed, text: kept ? before : configText(config) };

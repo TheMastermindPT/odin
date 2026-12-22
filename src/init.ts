@@ -1,4 +1,5 @@
-// init.ts: `odin init [--profile solo|team] [--write]`, the setup a developer runs first.
+// init.ts: `odin init [--profile solo|team] [--suite "<command>"] [--write]`, the setup
+// a developer runs first.
 // A judging command: an ok run is verdict acceptable, exit 0; a call that cannot run (not
 // a git repository, a bad flag, a config the parser rejects, a config that cannot be
 // read or a dangling link on the way to it, read as the loader reads it,
@@ -22,6 +23,18 @@
 //                  changes (untracked files too) or the branch is ahead of its
 //                  upstream, else /odin:research; read before anything is written
 //   data.note      the zero-lock-in line
+//   data.first_time  true when .odin/config.json is absent before this run, so a write
+//                  creates it (a dry run says what a write would be)
+//   data.start     where a new user starts: map, review, existing or empty, with
+//                  data.start_item the first ready item of an effort map, else null
+//                  (init-start.ts); read before anything is written
+//   data.suite     `{ detected, from, configured }`: a full-suite command found in the
+//                  project files and where, only proposed (init-suite.ts), and the
+//                  `suite.command` the config holds now
+//
+// `--suite "<command>"` sets `suite.command` to the command's words, split as odin
+// splits command lines (shell-word.mjs); written only with --write. A blank command is
+// a usage error. Without the flag init never writes `suite.command`.
 //
 // Paths are from the repository root, `/`-separated; a git file outside the worktree (a
 // linked worktree's exclude file) is named by its absolute path.
@@ -41,7 +54,7 @@ import {
 	schema,
 	UsageError,
 } from "./contract.ts";
-import { gitProblem } from "./git.ts";
+import { gitProblem, listFiles } from "./git.ts";
 import { KEPT_PROBES, ODIN_PROBE, probeIgnored } from "./ignore-probe.ts";
 import { planConfig, runnerNotes, SCHEMA_FILE } from "./init-config.ts";
 import {
@@ -52,11 +65,13 @@ import {
 	teamBlock,
 	teamGitignore,
 } from "./init-ignore.ts";
+import { aheadOfUpstream, START_VALUES, startOf } from "./init-start.ts";
+import { detectSuite, suiteWords } from "./init-suite.ts";
 import { odinDirOf, replaceFile } from "./odin-dir.ts";
 import { type Repo, readGit, readRepo } from "./status-git.ts";
 import { unifiedDiff } from "./text-diff.ts";
 
-const USAGE = "odin init [--profile solo|team] [--write]";
+const USAGE = 'odin init [--profile solo|team] [--suite "<command>"] [--write]';
 const PROFILES = ["solo", "team"] as const;
 type Profile = (typeof PROFILES)[number];
 const ACTIONS = ["create", "update", "none"] as const;
@@ -67,6 +82,11 @@ const RESEARCH_NEXT =
 	"Try /odin:research <a question about this code> to see how Odin reads your repo.";
 const NOTE =
 	"Odin adds no build step and no runtime dependency. To remove it, uninstall the plugin and delete .odin/.";
+
+const WORDS_OR_NULL = schema.oneOf(
+	schema.null(),
+	schema.array(schema.string()),
+);
 
 const DATA_SCHEMA = schema.object({
 	profile: schema.oneOfValues(PROFILES),
@@ -81,6 +101,21 @@ const DATA_SCHEMA = schema.object({
 	config: { type: "object" },
 	next: schema.string(),
 	note: schema.string(),
+	first_time: schema.boolean(),
+	start: schema.oneOfValues(START_VALUES),
+	start_item: schema.oneOf(
+		schema.null(),
+		schema.object({
+			effort: schema.string(),
+			id: schema.string(),
+			title: schema.string(),
+		}),
+	),
+	suite: schema.object({
+		detected: WORDS_OR_NULL,
+		from: schema.oneOf(schema.null(), schema.string()),
+		configured: WORDS_OR_NULL,
+	}),
 });
 
 /** One file init would write: where, as shown and on disk, and its text before (undefined:
@@ -108,8 +143,13 @@ const readText = (file: string): string | undefined => {
 	}
 };
 
-/** What one run sets up: the repository's top folder and the profile. */
-type Setup = { readonly root: string; readonly profile: Profile };
+/** What one run sets up: the repository's top folder, the profile and the
+    `--suite` words (null: no --suite). */
+type Setup = {
+	readonly root: string;
+	readonly profile: Profile;
+	readonly suite: readonly string[] | null;
+};
 
 /** A file as shown: from the root with `/` when inside it, else absolute with `/`. */
 const shown = ({ root }: Setup, file: string): string => {
@@ -230,6 +270,10 @@ const ignorePlan = (at: Setup): IgnorePlan => {
 type Plan = {
 	readonly files: readonly Planned[];
 	readonly config: object;
+	/** True when there is no config file before this run. */
+	readonly firstTime: boolean;
+	/** The `suite.command` the config holds before this run. */
+	readonly configuredSuite: readonly string[] | null;
 	readonly diagnostics: readonly string[];
 	readonly uncertain: boolean;
 };
@@ -238,7 +282,9 @@ type Plan = {
     Throws (broken) when the existing config does not parse. */
 const plan = (at: Setup): Plan => {
 	const team = at.profile === "team";
-	const proposed = planConfig(readOdinConfigText(at.root), team);
+	const text = readOdinConfigText(at.root);
+	const proposed = planConfig(text, team, at.suite);
+	const current = at.suite === null ? proposed : planConfig(text, team);
 	const config = planned(at, CONFIG_PATH, () => proposed.text);
 	const ignore = ignorePlan(at);
 	const schemaFile = team
@@ -246,6 +292,8 @@ const plan = (at: Setup): Plan => {
 		: [];
 	return {
 		config: proposed.config,
+		firstTime: text === undefined,
+		configuredSuite: current.parsed.suite?.command ?? null,
 		diagnostics: [
 			...ignore.diagnostics,
 			...runnerNotes(at.root, proposed.parsed),
@@ -274,12 +322,6 @@ const write = ({ root }: Setup, files: readonly Planned[]): void => {
 	parseOdinConfig(readFileSync(join(root, CONFIG_PATH), "utf-8"));
 };
 
-/** True when HEAD has commits its upstream lacks; false with no upstream. */
-const aheadOfUpstream = (repo: Repo): boolean => {
-	const run = readGit(repo.root, ["rev-list", "--count", "@{upstream}..HEAD"]);
-	return run.ok && Number(run.stdout.trim()) > 0;
-};
-
 /** The first step to try: review changes when there are some, else research. */
 const nextOf = (repo: Repo): string =>
 	repo.facts.changed + repo.facts.untracked > 0 || aheadOfUpstream(repo)
@@ -292,17 +334,35 @@ const profileOf = ({ profile: value }: { profile?: string }): Profile => {
 	throw new UsageError(`unknown profile: ${value} (solo or team)`);
 };
 
+/** What init tells the skill for a first-time tour, read before anything is written. */
+const tourOf = (repo: Repo, setup: Plan) => {
+	const { start, start_item, diagnostics } = startOf(repo);
+	const suite = detectSuite(
+		repo.root,
+		listFiles(repo.root),
+		setup.configuredSuite,
+	);
+	return {
+		data: { first_time: setup.firstTime, start, start_item, suite },
+		diagnostics,
+	};
+};
+
 const run = (args: readonly string[], cwd: string): CommandResult => {
 	const { positionals, values } = parseCall(args, {
 		profile: { type: "string" },
+		suite: { type: "string" },
 		write: { type: "boolean" },
 	});
 	requirePositionals(positionals, 0, "nothing");
 	const profile = profileOf(values);
+	const suite = values.suite === undefined ? null : suiteWords(values.suite);
 	const repo = readRepo(cwd);
-	const at: Setup = { root: repo.root, profile };
+	const at: Setup = { root: repo.root, profile, suite };
 	const next = nextOf(repo);
-	const { files, config, diagnostics, uncertain } = plan(at);
+	const planOfRun = plan(at);
+	const tour = tourOf(repo, planOfRun);
+	const { files, config, diagnostics, uncertain } = planOfRun;
 	const changes = files.map(changeOf);
 	if (values.write) write(at, files);
 	const count = changes.filter((change) => change.action !== "none").length;
@@ -326,8 +386,9 @@ const run = (args: readonly string[], cwd: string): CommandResult => {
 			config,
 			next,
 			note: NOTE,
+			...tour.data,
 		},
-		diagnostics,
+		diagnostics: [...diagnostics, ...tour.diagnostics],
 	};
 };
 
