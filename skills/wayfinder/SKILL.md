@@ -41,7 +41,7 @@ Read this table from the top; the first row that fits wins. Each reading must en
 | 9 | The chosen map has no items | create, filling this map (Section 2, Create) |
 | 10 | It has open items but no open phase | offers to reorganise them into phases (Section 2, Reorganise) |
 | 11 | A phase that has items has all of them done but is not closed, or a done item comes before unfinished work | review (Section 2, Review) |
-| 12 | The board reports any other disagreement | today's status update step (Section 2, Update statuses), with no review |
+| 12 | The board reports any other disagreement | today's status update step (Section 2, Update statuses), with no review; `needs-missing` notes alone do not trigger this row |
 | 13 | Every item is done | says the roadmap is complete and asks whether there is a next phase |
 | 14 | No unblocked item in `start_now` is ready to start, or active work already fills `run.max_features` slots (from `.odin/config.json`, default 2) | shows what is under way, what is blocked and what it waits for, with no handover; offers Update statuses (Section 2) when finished work or a feature missing from the map is visible |
 | 15 | None of these | names up to `run.max_features` ready phases or items from `start_now` (filling free slots) and offers the handover (Section 3) |
@@ -53,7 +53,7 @@ Edge cases fixed by this order:
 - A map imported from GitHub with only tasks hits row 10.
 - A phase with no items yet never triggers row 11.
 - Row 11 passes over any `uncertain` note recorded as accepted in `## Decision History`, so ready work can still be handed over.
-- `needs-missing` notes from `odin map check` are handled in Validate every edit and fixed during create, reorganise, or review; `unsure:` entries surface in `odin map plan`.
+- `needs-missing` notes from `odin map check` or `odin board` alone do not trigger row 12: they are handled when the map is next reorganised or reviewed, when the developer asks, or during Validate every edit; `unsure:` entries surface in `odin map plan`.
 
 ## 2. Roadmap Modes and Status Updates
 

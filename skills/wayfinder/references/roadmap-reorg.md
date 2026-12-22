@@ -36,7 +36,7 @@ Before proposing a new map or order, run the full order and dependency check:
 2. Name the **first phase where a person uses the product from start to finish** in real use (not isolated or mocked pieces).
 3. List every unfinished phase before that first end-to-end phase and mark each one as **`must come first`** or **`can wait`**, with its concrete reason.
 4. Separate **map order** (what is worth more first) from **`depends_on`** (only what cannot be built or checked without another item):
-   - Give every `slice` or `task` dependency, and every `epic -> epic` dependency, a concrete `needs` reason. Drop dependencies with no concrete reason, and mark uncertain ones with `unsure:` for the developer.
+   - Give every `slice` or `task` dependency, and every `epic -> epic` dependency, a concrete `needs` reason. Never invent a reason: every `needs` reason must come from the developer or from repository evidence (a commit, a file, or a spec). When neither gives a reason, ask the developer or start the reason with `unsure:`, and drop dependencies with no real need.
    - Look for a **small shared piece first** (an agreed data shape or interface) when it lets blocked items run side by side.
    - Surface **likely shared areas** as prose warnings, not as `depends_on`.
    - Offer to remove every redundant `implied` dependency from `odin map plan`.
@@ -51,7 +51,7 @@ Ask the developer via `ask_user_question` which order they choose. Agreeing on a
 Compile the proposed `docs/maps/<effort>.md` in `schema_version: 1` (keeping only valid keys: `id`, `title`, `kind`, `status`, `depends_on`, optional `needs`, `ref`, `issue`, `owner`):
 
 - **Phase encoding:** Each phase is an `epic` whose `depends_on` lists the required items that must finish before it can close (its own `slice` or `task` items do not take `needs` entries). A later phase's items depend on the specific items they need, not on the whole earlier `epic`, unless the reason is the phase outcome itself. Optional items stay out of `depends_on` and are named in the map's prose.
-- **Dependency reasons (`needs`):** Give every `depends_on` entry on a `slice` or `task`, and every `epic -> epic` dependency, a non-blank `needs` entry (`unsure:` prefix when uncertain). Never leave a `needs` key outside `depends_on` or blank (both make `odin map check` return `broken`).
+- **Dependency reasons (`needs`):** Give every `depends_on` entry on a `slice` or `task`, and every `epic -> epic` dependency, a non-blank `needs` entry grounded in the developer's answer or repository evidence (a commit, a file, or a spec). Never invent a reason; when neither gives one, ask the developer or prefix it with `unsure:`. Never leave a `needs` key outside `depends_on` or blank (both make `odin map check` return `broken`).
 - **Detail only ready phases:** Break only the phases about to start (up to `run.max_features` parallel slots) into concrete items. Keep later phases lean (an empty `epic` stays as a placeholder in `odin map plan`, with one prose heading per phase holding its outcome, open decisions, optional items, likely shared areas as warnings, and trigger to detail it).
 - **Preserve decision rationale:** Add a `## Decision History` section in the map's prose carrying every past decision reason found in the old roadmap or linked notes. Explicitly flag any past choice whose reason is undocumented rather than inventing one.
 - **Real refs only:** Include `ref` only for repository-relative paths that exist on disk.
