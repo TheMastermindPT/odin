@@ -9,10 +9,13 @@ import { plansOf } from "../src/board-plans.ts";
 import { readStatus } from "../src/status-read.ts";
 import { board, item, mapOf, putMap } from "./helpers/maps.mjs";
 import {
+	approved,
+	commit,
 	passedAt,
 	preflightAt,
 	redAt,
 	S1,
+	sliceText,
 	world,
 } from "./helpers/next-fixtures.mjs";
 import {
@@ -177,6 +180,36 @@ describe("plansOf: a built slice is judged by its proofs, not by its preflight l
 		(_, record, state) => {
 			const { gates } = gateAfter(record);
 			expect(gates).toEqual([{ file: S1, state, reason: expect.any(String) }]);
+		},
+		scaled(120_000),
+	);
+
+	it(
+		"a behaviour with tests in two files, one proven, is never ready",
+		() => {
+			const w = world(temp(), { build: false });
+			const contract = sliceText().replace(
+				/(### Test Contract: parse-v1\n\n)[\s\S]*?(?=\n## Write set)/,
+				"$1- **Behavior B1**: It works.\n  - Test: `B1: x` -> `tests/a.test.mjs`; `B1: x` -> `tests/b.test.mjs`\n",
+			);
+			approved(w.dir, S1, contract, ["parse-v1"]);
+			put(w.dir, "tests/a.test.mjs", 'it("B1: x", () => {});\n');
+			put(w.dir, "tests/b.test.mjs", 'it("B1: x", () => {});\n');
+			put(
+				w.dir,
+				".odin/evidence/features/alpha/slices/01-s1/preflight.log",
+				"ok\n",
+			);
+			const Y = commit(w.dir, "src/a.mjs", "a\n", "s1");
+			preflightAt(w.dir, Y, "acceptable", { base: w.X });
+			redAt(w.dir, Y, "B1", { base: w.X, test: "tests/b.test.mjs::B1: x" });
+			const { gates } = plansOf({
+				self: readStatus(w.dir),
+				fleet: { reads: [] },
+			});
+			expect(gates).toEqual([
+				{ file: S1, state: "unknown", reason: expect.stringContaining("B1") },
+			]);
 		},
 		scaled(120_000),
 	);

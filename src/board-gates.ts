@@ -11,7 +11,8 @@
 //
 // Only the record is asked, by the behaviours of the contract: preflight's own plan of every
 // proof can take half a minute. A record that may hold a proof under no behaviour (a run
-// of a whole file, a test with another title) while one is missing is unknown, never owed.
+// of a whole file, a test with another title) while one is missing is unknown, never owed;
+// so is one that looks whole while a behaviour has several tests, each owing its own proof.
 
 import { readFileSync } from "node:fs";
 import { parseTestContract } from "../skills/_shared/test-contract.mjs";
@@ -48,13 +49,17 @@ export const gateOf = (gates: readonly Gate[], file: string): Gate =>
 		reason: "its proofs were not read",
 	};
 
+const behavioursOf = ({ abs, contract }: Built) =>
+	parseTestContract(readFileSync(abs, "utf-8"), contract).behaviors;
+
 /** True when a proof of `built` may be on record under no behaviour of its contract. */
 const mayHoldOther = (r: NextReads, built: Built): boolean =>
 	r.sliceLook.runs(built).some((run) => run.behaviour === "unmapped") ||
-	parseTestContract(
-		readFileSync(built.abs, "utf-8"),
-		built.contract,
-	).behaviors.some((b) => b.tests.some((t) => t.title === undefined));
+	behavioursOf(built).some((b) => b.tests.some((t) => t.title === undefined));
+
+/** A behaviour that owes a proof of more than one test: one proven run of it is not all. */
+const severalTests = (built: Built): string | undefined =>
+	behavioursOf(built).find((b) => !b.pin && b.tests.length > 1)?.id;
 
 /** The step `built` owes by its record, or null when it shows every proof; throws when
     the record cannot tell (see the header). */
@@ -63,6 +68,11 @@ const stepOf = (r: NextReads, built: Built): Step | null => {
 	if (step?.state === "red-owed" && mayHoldOther(r, built))
 		throw new Error(
 			`a proof of ${built.contract} names no behaviour, so the record cannot tell what is missing`,
+		);
+	const several = step === null ? severalTests(built) : undefined;
+	if (several !== undefined)
+		throw new Error(
+			`${built.contract} ${several} has several tests, and the record alone cannot tell that each was proven`,
 		);
 	return step;
 };
