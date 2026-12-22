@@ -23,10 +23,14 @@ export const isSame = (a: string, b: string): boolean =>
 /** A worktree as the call gives it, and the folder of the call. */
 type Given = { readonly path: string; readonly cwd: string };
 
-/** The linked worktree that `given` names, for a call from `here`. */
-const namedWorktree = (here: Repo, given: Given): string => {
+/** The worktree of the repository that `given` names; throws when there is none, or
+    when it is the main checkout `main`. */
+const existingWorktree = (
+	here: Repo,
+	given: Given,
+	main: string | null,
+): string => {
 	const wanted = realPosix(resolve(given.cwd, given.path));
-	const main = mainOf(here);
 	const all = pathsOf(here);
 	const path = all.find((one) => isSame(one, wanted));
 	if (path === undefined)
@@ -38,8 +42,19 @@ const namedWorktree = (here: Repo, given: Given): string => {
 		throw new Stopped(
 			`${given.path} is the main checkout: --worktree takes the linked worktree of a feature`,
 		);
-	const root = realPosix(here.root);
-	if (isSame(path, root) || main === null || isSame(main, root)) return path;
+	return path;
+};
+
+/** Whether a call from `root` may run the worktree at `path`: from that worktree, or
+    from the main checkout `main` (any, when the repository has none). */
+const mayRunFrom = (root: string, path: string, main: string | null): boolean =>
+	isSame(path, root) || main === null || isSame(main, root);
+
+/** The linked worktree that `given` names, for a call from `here`. */
+const namedWorktree = (here: Repo, given: Given): string => {
+	const main = mainOf(here);
+	const path = existingWorktree(here, given, main);
+	if (mayRunFrom(realPosix(here.root), path, main)) return path;
 	throw new Stopped(
 		`this is another worktree, where a question about ${path} would count as its own: start it from the main checkout, ${main}, with odin run ${worktreeFlag(path)}`,
 	);
