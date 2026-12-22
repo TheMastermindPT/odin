@@ -21,10 +21,10 @@ import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import { contentHashOf } from "../skills/_shared/validate-artifact.mjs";
-import { runCli } from "../src/cli.ts";
 import { gatePacket } from "../src/cross-gate.ts";
 import { validate } from "./helpers/json-schema.ts";
 import { runOdin } from "./helpers/odin.ts";
+import { odinHere } from "./helpers/printed.ts";
 import { repoCopy } from "./helpers/repo-copy.ts";
 import { scaled } from "./helpers/timeout.mjs";
 
@@ -218,7 +218,7 @@ const repo = (options: { intent?: string | null; home?: boolean } = {}) => {
 	const patch = join(dir, "out", "s1.patch");
 	// In this process: the tests that name `runOdin` run the real `odin packet`.
 	const packet = (...args: string[]) => {
-		const { text, exitCode } = runCli(["packet", ...args], { cwd: dir });
+		const { text, exitCode } = odinHere(["packet", ...args], dir);
 		return { status: exitCode, env: JSON.parse(text) as Env };
 	};
 	const candidateArgs = [
@@ -237,7 +237,7 @@ const repo = (options: { intent?: string | null; home?: boolean } = {}) => {
 };
 
 const schemaOf = (cwd: string) =>
-	JSON.parse(runCli(["packet", "--schema"], { cwd }).text);
+	JSON.parse(odinHere(["packet", "--schema"], cwd).text);
 
 const headingsOf = (rendered: string) =>
 	rendered.split("\n").filter((line) => /^## /.test(line));

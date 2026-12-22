@@ -21,6 +21,7 @@ import { limitGitTime } from "../hooks/_git-branch.mjs";
 import { FLAGS, VALUE_OPTIONS } from "../hooks/_git-config-modes.mjs";
 import { safeDecide } from "../hooks/approve-outward-actions.mjs";
 import { git, initRepo, makeFixtures } from "./helpers/git-fixtures.mjs";
+import { printedDuring } from "./helpers/printed.ts";
 import {
 	SCRATCHPAD,
 	skillHelperCalls,
@@ -56,16 +57,22 @@ function decideHere(stdin) {
 	// A new process starts with no git time spent; an earlier decision here may have.
 	limitGitTime(Number.POSITIVE_INFINITY);
 	const started = Date.now();
-	const reason = safeDecide(JSON.parse(stdin));
+	// Anything the decision prints would sit in front of the hook's JSON.
+	const { value: reason, printed } = printedDuring(() =>
+		safeDecide(JSON.parse(stdin)),
+	);
 	// runHook stops a hook at 10 s, which leaves no exit status.
 	const status = Date.now() - started > scaled(10_000) ? null : 0;
-	if (!reason) return { status, stdout: "" };
+	if (!reason) return { status, stdout: printed };
 	const hookSpecificOutput = {
 		hookEventName: "PreToolUse",
 		permissionDecision: "ask",
 		permissionDecisionReason: `[odin-hook] ${reason}`,
 	};
-	return { status, stdout: JSON.stringify({ hookSpecificOutput }) };
+	return {
+		status,
+		stdout: `${printed}${JSON.stringify({ hookSpecificOutput })}`,
+	};
 }
 
 const isJson = (text) => {

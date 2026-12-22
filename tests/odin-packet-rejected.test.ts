@@ -16,9 +16,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { realPosix } from "../skills/_shared/real-path.mjs";
-import { runCli } from "../src/cli.ts";
 import { validate } from "./helpers/json-schema.ts";
 import { runOdin } from "./helpers/odin.ts";
+import { odinHere } from "./helpers/printed.ts";
 import { repoCopy } from "./helpers/repo-copy.ts";
 import { scaled } from "./helpers/timeout.mjs";
 
@@ -106,11 +106,11 @@ const repo = (options: RepoOptions = {}) => {
 	const { git, put, commit } = toolsIn(dir);
 	// In this process: odin-packet.test.ts runs the real `odin packet`.
 	const packet = (cwd = dir, ...args: string[]) => {
-		const { text, exitCode } = runCli(
+		const { text, exitCode } = odinHere(
 			args.length
 				? ["packet", ...args]
 				: ["packet", "--mode", "build", "--slice-file", SLICE],
-			{ cwd: realPosix(cwd) },
+			realPosix(cwd),
 		);
 		expect(exitCode, text).toBe(0);
 		return JSON.parse(text) as Env;
