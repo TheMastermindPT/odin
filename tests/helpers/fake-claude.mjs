@@ -7,7 +7,8 @@
 // the first with the prompt on stdin, and fails on any other. A call is kept in `calls.jsonl`, with its
 // priority and the worker limits it was given, then
 // the fake works until the test tells it what to print (`print`) and how to end (`end`,
-// `limit` for the usage limit as Claude Code reports it, `stop`).
+// `limit` for the usage limit as Claude Code reports it, `stop`). Like the real one it
+// leaves a transcript of each session in its config folder (`transcripts`).
 
 import {
 	chmodSync,
@@ -20,7 +21,7 @@ import {
 import { delimiter, join } from "node:path";
 
 const PROGRAM = `import { getPriority } from "node:os";
-import { appendFileSync, existsSync, readFileSync, unlinkSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
@@ -45,6 +46,9 @@ appendFileSync(join(here, "calls.jsonl"), JSON.stringify({
 	load: { pytest: process.env.PYTEST_XDIST_AUTO_NUM_WORKERS ?? null, vitest: process.env.VITEST_MAX_WORKERS ?? null },
 	prompt: readFileSync(0, "utf-8"), pid: process.pid,
 }) + "\\n");
+const kept = join(process.env.CLAUDE_CONFIG_DIR, "projects", "here");
+mkdirSync(kept, { recursive: true });
+appendFileSync(join(kept, at(turn) + ".jsonl"), "{}\\n");
 const wait = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
 const until = Date.now() + 120_000;
 while (Date.now() < until) {
@@ -121,8 +125,15 @@ export const fakeClaude = (dir) => {
 			: [];
 
 	const { PATH, Path, ODIN_RUN: _, ...rest } = process.env;
+	const home = at("home");
 	return {
-		env: { ...rest, PATH: [dir, PATH ?? Path].join(delimiter) },
+		env: {
+			...rest,
+			PATH: [dir, PATH ?? Path].join(delimiter),
+			CLAUDE_CONFIG_DIR: home,
+		},
+		/** The folder that holds a folder of transcripts per project. */
+		transcripts: join(home, "projects"),
 		/** Every call so far: arguments, session, prompt, folder and run mark. */
 		calls,
 		/** Waits for the nth call. */
