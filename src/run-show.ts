@@ -39,10 +39,17 @@ export const wordLines = (text: string): readonly string[] => {
 	return shown.split(/\r?\n/).map((line) => ` | ${line}`.trimEnd());
 };
 
+/** `text` with the number of the option `index` before it, unless it brings it, as the
+    options of a decision do (run-decision.ts). */
+const withNumber = (text: string, index: number): string => {
+	const number = `${index + 1}. `;
+	return text.startsWith(number) ? text : `${number}${text}`;
+};
+
 const optionLine = (option: unknown, index: number): string => {
 	const { label, description } = Object(option) as Fields;
 	const detail = typeof description === "string" ? `: ${description}` : "";
-	return `   ${index + 1}. ${plain(`${String(label ?? option)}${detail}`)}`;
+	return `   ${plain(withNumber(`${String(label ?? option)}${detail}`, index))}`;
 };
 
 const questionLines = (asked: unknown): readonly string[] => {

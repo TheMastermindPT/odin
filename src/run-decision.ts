@@ -3,13 +3,18 @@
 // as long as they are owed, so a closed window loses none. One is
 //   named      by an id, `3f9a1c2e.d`, made of the worktree, the step and its commit, so
 //              it stays the same until that changes;
-//   asked      as an input of AskUserQuestion whose header is the id;
+//   asked      as an input of AskUserQuestion whose header is the id, and whose options
+//              begin with their number: "1. Accept". A window may put the words in the
+//              developer's language, never the number;
 //   answered   in the window, whose cycle hook keeps the answer with that header, whatever
 //              the language or the words of the question (hooks/record-cycle-event.mjs);
 //   kept       by keepDecision: the answer moves from the window's checkout to the worktree
 //              that it is about, with `decision`, which says what it may prove
-//              (skills/_shared/approval.mjs answerFor). An answer the hook did not see is
-//              refused: what a program says of the developer is no proof.
+//              (skills/_shared/approval.mjs answerFor). What it may prove comes from the
+//              number of the label that the hook saw, and from nothing else: the words that
+//              the window gives with --answer prove nothing. A label with no number of
+//              ours proves nothing, and is kept as it was. An answer the hook did not see
+//              is refused: what a program says of the developer is no proof.
 // Doing what was decided is not done here: `odin run` never accepts or approves.
 //
 // Importable: planAt, decisionOf, isDecisionId, idleAt, keepDecision, Decision, Idle.
@@ -30,7 +35,7 @@ import { nextCommand } from "./next.ts";
 import { dropAnswer, putAnswer, readAnswerOf } from "./run-answer.ts";
 import { isFollowed, logAt, pathsOf } from "./run-fleet.ts";
 import { type Plan, planOf, Stopped } from "./run-step.ts";
-import { type Repo, readRepo } from "./status-git.ts";
+import { type Repo, readGit, readRepo } from "./status-git.ts";
 
 type Home = Pick<Repo, "commonDir" | "root">;
 
@@ -144,18 +149,42 @@ const questionOf = (
 		? `${label}: do you accept the result? (${decision})`
 		: `${label}: ${decision}`;
 
+/** The label of the option `at` (from 0) as it is asked: "1. Accept". */
+const numbered = (label: string, at: number): string => `${at + 1}. ${label}`;
+
+/** The number at the start of `label` ("2. ..."), or null. */
+const numberOf = (label: string): number | null => {
+	const found = /^\s*(\d+)\s*[.)]/.exec(label);
+	return found === null ? null : Number(found[1]);
+};
+
+/** The commit checked out at `root`; null when git cannot say. */
+const headOf = (root: string): string | null => {
+	const { ok, stdout } = readGit(root, ["rev-parse", "HEAD"]);
+	return ok ? stdout.trim() : null;
+};
+
 /** The decision that `plan` asks for in the worktree at `root`, or null for none. */
 export const decisionOf = (root: string, plan: Plan): Decision | null => {
 	if (plan.kind !== "person" || NOT_OURS.has(plan.state)) return null;
 	const { state, label, next, decision, feature, slice_file: file } = plan;
-	const key = JSON.stringify([cycleShardId(root), state, label, next]);
+	const key = JSON.stringify([
+		cycleShardId(root),
+		headOf(root),
+		state,
+		label,
+		next,
+	]);
 	const id = `${createHash("sha256").update(key).digest("hex").slice(0, 8)}.d`;
 	const choices = CHOICES[state]?.(decision) ?? OTHER_CHOICES;
 	const question = {
 		question: questionOf(plan, decision, choices),
 		header: id,
 		multiSelect: false,
-		options: choices.map(({ label, description }) => ({ label, description })),
+		options: choices.map(({ label, description }, at) => ({
+			label: numbered(label, at),
+			description,
+		})),
 	};
 	return {
 		id,
@@ -246,33 +275,51 @@ const questionIn = (
 	return question?.answer === null ? undefined : question;
 };
 
-/** The window's own answer to `decision`, as its hook kept it. */
+/** Refuses a panel that answered two decisions or more. */
+const onlyDecisionIn = ({ questions }: Answered): void => {
+	const ids = questions.flatMap(({ header }) =>
+		header !== null && isDecisionId(header) ? [header] : [],
+	);
+	if (ids.length > 1)
+		throw new Stopped(
+			`one panel answered ${ids.length} decisions (${ids.join(", ")}), so nothing was kept: ask each in a panel of its own, then give its answer again`,
+		);
+};
+
+/** The window's own answer to `decision`, as its hook kept it; null when its last answer
+    is to something else. Two decisions answered in one panel are refused: keeping the one
+    would lose the other. */
 const heard = (from: Repo, { id }: Decision, now: number) => {
 	const { last, problem } = readAnswerOf(from);
 	if (problem !== undefined) throw new Stopped(`${problem}; nothing was kept`);
 	const question = questionIn(last, from, id, now);
-	if (last !== undefined && question?.answer != null)
-		return { last, question, picked: question.answer };
-	throw new Stopped(
-		`the developer's last answer in ${from.root} is not to ${id}, so nothing was kept: ask it there with AskUserQuestion, with ${id} as the header, then give the answer again`,
-	);
+	if (last === undefined || question?.answer == null) return null;
+	onlyDecisionIn(last);
+	return { last, question, picked: question.answer };
 };
 
-/** The choice that was made: the option the hook saw picked. An option in the
-    developer's language is none of ours, and then `given` says which one it stands for. */
+/** The choice that the label `picked`, as the hook saw it, stands for: its number, never
+    its words. Null for a label with no number of ours. `given`, the window's word for it,
+    must not name another. */
 const choiceOf = (
 	{ id, choices }: Decision,
 	picked: string,
 	given: string,
 ): Choice | null => {
-	const named = (label: string) => choices.find((one) => one.label === label);
-	const own = named(picked);
-	if (own !== undefined && own.label !== given)
+	const number = numberOf(picked);
+	const said = numberOf(given);
+	if (said !== null && said !== number)
 		throw new Stopped(
 			`the developer picked "${picked}" for ${id}, not "${given}"; nothing was kept`,
 		);
-	return own ?? (picked === "other" ? null : (named(given) ?? null));
+	return number === null ? null : (choices[number - 1] ?? null);
 };
+
+/** Whether `kept`, the answer kept already, is the one `given` names. */
+const isSame = (kept: string | null, given: string): boolean =>
+	kept !== null &&
+	(kept === given ||
+		(numberOf(given) !== null && numberOf(kept) === numberOf(given)));
 
 /** Keeps the developer's answer `given` to the decision `id`, asked in the window at
     `from`, as the human answer of the worktree it is about, and of no other. */
@@ -289,12 +336,19 @@ export const keepDecision = (
 	},
 ): Found & { readonly choice: string } => {
 	const { path, decision } = ownerOf(from, id);
-	// Given twice, such as by a window that did not see the end of the first call.
-	if (answeredIn(path, decision) === given)
-		return { path, decision, choice: given };
-	const { last, question, picked } = heard(from, decision, now);
+	const found = heard(from, decision, now);
+	if (found === null) {
+		// Given twice, such as by a window that did not see the end of the first call.
+		const kept = answeredIn(path, decision);
+		if (kept !== null && isSame(kept, given))
+			return { path, decision, choice: kept };
+		throw new Stopped(
+			`the developer's last answer in ${from.root} is not to ${id}, so nothing was kept: ask it there with AskUserQuestion, with ${id} as the header, then give the answer again`,
+		);
+	}
+	const { last, question, picked } = found;
 	const chosen = choiceOf(decision, picked, given);
-	const answer = chosen?.label ?? "other";
+	const answer = picked;
 	const { state, feature, file } = decision;
 	const kept: LastAnswer = {
 		at: last.at,

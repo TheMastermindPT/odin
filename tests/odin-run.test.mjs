@@ -236,9 +236,9 @@ describe("a whole slice", () => {
 			expect(JSON.parse(envelope.data.asked).questions[0]).toMatchObject({
 				header: envelope.data.id,
 				options: [
-					{ label: "Accept" },
-					{ label: "Review it first" },
-					{ label: "Request changes" },
+					{ label: "1. Accept" },
+					{ label: "2. Review it first" },
+					{ label: "3. Request changes" },
 				],
 			});
 		},
