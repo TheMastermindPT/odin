@@ -77,7 +77,7 @@ describe("odin preflight: the tests found by a behaviour's id", () => {
 			expect(testsIn(result)).toHaveLength(1);
 			expect(testsIn(result)[0]).toMatch(/rounds$/);
 			expect(result.diagnostics).toContain(
-				`B38: unchanged since the base, so it does not stand for B38: ${path} :: ${title} (name it on a Test line if it should)`,
+				`B38: unchanged since the base, so it does not stand for B38: ${path} :: ${title} (if it should, name its title on a Test line)`,
 			);
 		},
 		TIMEOUT,
@@ -176,6 +176,48 @@ describe("odin preflight: the tests found by a behaviour's id", () => {
 });
 
 describe("sinceBase", () => {
+	const JS_FILE = "tests/a.test.mjs";
+	const PY_FILE = "tests/test_a.py";
+	const stateOf = ([path, title], before, after) => {
+		const s = slice({ [path]: before }, { [path]: after });
+		const { candidate } = repoViews(s.repo, s.base, s.candidate);
+		return sinceBase(candidate, path, title).state;
+	};
+	const JS_TEST = [JS_FILE, "B38: r"];
+	const PY_TEST = [PY_FILE, "TestR::test_b38_r"];
+	const group = (head) =>
+		`${head}("g", () => {\n\tit("B38: r", () => {});\n});\n`;
+	const method = (head, first = "") =>
+		`${head}class TestR:\n${first}    def test_b38_r(self):\n        pass\n`;
+	const ROWS = '@pytest.mark.parametrize("n", [1])\n';
+	const MARK = '    pytestmark = pytest.mark.parametrize("n", [1])\n\n';
+	const more = (text) => text.replace("[1", "[2, 1");
+
+	it.each([
+		["a describe.each table", JS_TEST, group("describe.each([1])")],
+		["a class decorator's table", PY_TEST, method(ROWS)],
+		["a class's pytestmark table", PY_TEST, method("", MARK)],
+		["a module's pytestmark table", PY_TEST, `${MARK.trim()}\n${method("")}`],
+	])("rows added to %s change the test", (_name, test, before) => {
+		expect(stateOf(test, before, more(before))).toBe("changed");
+		expect(stateOf(test, before, `${before}\n`)).toBe("unchanged");
+	});
+
+	it.each([
+		["describe", JS_TEST, group("describe.skip"), group("describe")],
+		["class", PY_TEST, method("@pytest.mark.skip\n"), method("")],
+	])("a skip taken off its %s changes the test", (_name, test, old, now) => {
+		expect(stateOf(test, old, now)).toBe("changed");
+	});
+
+	it.each([
+		["JS", JS_TEST, group("describe")],
+		["Python", PY_TEST, method("")],
+	])("a second %s test of the same title is unsure", (_name, test, one) => {
+		expect(stateOf(test, one, `${one}\n${one}`)).toBe("unsure");
+		expect(stateOf(test, `${one}\n${one}`, one)).toBe("unsure");
+	});
+
 	it("a file git cannot read is broken with its own message, never unchanged", () => {
 		const s = slice(
 			{ "tests/test_a.py": OLD_PY },
@@ -265,7 +307,7 @@ describe("odin reprove-red: a red from unchanged tests", () => {
 			expect(status).toBe(0);
 			expect(env.data.unchanged_red).toEqual([`${JS}::B38: an old name`]);
 			expect(env.diagnostics.join("\n")).toContain(
-				"unchanged since the base, so its red is not the slice's",
+				"unchanged since the base, so its red is not the slice's; it counts only when a Test line names its title (`title` in `file`, not the whole file): ",
 			);
 		},
 		TIMEOUT,
@@ -305,6 +347,8 @@ describe("odin reprove-red: a red from unchanged tests", () => {
 					args: ["--test", `${JS}::B38: an old name`],
 				}).env.verdict;
 			design([]);
+			expect(run()).toBe("uncertain");
+			design([`  - Test: \`${JS}\``]);
 			expect(run()).toBe("uncertain");
 			design([`  - Test: \`B38: an old name\` in \`${JS}\``]);
 			expect(run()).toBe("acceptable");

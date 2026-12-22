@@ -246,7 +246,7 @@ const standingTests = (repo, b, found) => {
 		tests: told.filter((t) => t.state !== "unchanged").map((t) => t.test),
 		unchanged: inState("unchanged").map(
 			({ shown }) =>
-				`${b.id}: unchanged since the base, so it does not stand for ${b.id}: ${shown} (name it on a Test line if it should)`,
+				`${b.id}: unchanged since the base, so it does not stand for ${b.id}: ${shown} (if it should, name its title on a Test line)`,
 		),
 		unsure: inState("unsure").map(
 			({ shown, why }) =>

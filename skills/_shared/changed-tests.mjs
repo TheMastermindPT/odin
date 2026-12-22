@@ -4,18 +4,21 @@
 // about it. The slice preflight asks it about the tests it finds by a behaviour's id, and
 // reprove-red about the tests that failed (reprove-unchanged.mjs).
 //
-// A test is compared by its own text and skip (repo-view.mjs locateIn: decorators and an
-// `it.each` table included), at the path its file had at the base: a test that only moved,
-// in its file or with it, is unchanged. A change outside the test (a helper, a fixture) is
-// not seen, so a test proved by one is named on a Test line.
+// A test is compared by its own text (repo-view.mjs locateIn: decorators and an `it.each`
+// table included) and by the skips, marks and tables of what encloses it (testFrame), at
+// the path its file had at the base: a test that only moved, in its file or with it, is
+// unchanged. A change elsewhere (a helper, a fixture, a table held in a variable) is not
+// seen, so a test proved by one is named by its title on a Test line.
 //
-// `unsure` is a test the text cannot be told for (its file cannot be scanned on a side, or
-// its title stands outside a test call on both): never read as unchanged. A file git
+// `unsure` is a test the text cannot be told for (its file cannot be scanned on a side, its
+// title stands outside a test call on both, or a side holds the title more than once):
+// never read as unchanged. A file git
 // cannot read throws, naming the change set (degrade-distinguishes-broken).
 //
 // Importable: sinceBase.
 
 import { locateIn } from "./repo-view.mjs";
+import { testFrame } from "./test-ranges.mjs";
 import { hasTitle } from "./test-titles.mjs";
 
 /** The text of `path` in `view`, whose tree holds it; throws when git cannot read it. */
@@ -38,11 +41,16 @@ const compared = (before, after) => {
 	}
 	if (!before.found && !after.found)
 		return { state: "unsure", why: "its title is outside a test call" };
-	const isSame =
-		before.found === after.found &&
-		before.text === after.text &&
-		before.skipped === after.skipped;
+	const isSame = before.found === after.found && before.text === after.text;
 	return isSame ? { state: "unchanged" } : CHANGED;
+};
+
+/** The state of a test whose own text did not change, from what stands around it on each
+    side (testFrame). */
+const framed = (before, after) => {
+	if (before.copies > 1 || after.copies > 1)
+		return { state: "unsure", why: "the file holds its title more than once" };
+	return before.around === after.around ? { state: "unchanged" } : CHANGED;
 };
 
 /** What the slice made of the test `title` in the file at `path` of its candidate's `view`
@@ -53,7 +61,13 @@ export const sinceBase = (view, path, title) => {
 	const prior = base.tree.has(path) ? path : view.renamedFrom().get(path);
 	if (prior === undefined) return CHANGED;
 	const old = readable(base, prior, "base");
-	readable(view, path, "candidate");
+	const now = readable(view, path, "candidate");
 	if (!hasTitle(old, title, prior)) return CHANGED;
-	return compared(locateIn(base, prior, title), locateIn(view, path, title));
+	const own = compared(
+		locateIn(base, prior, title),
+		locateIn(view, path, title),
+	);
+	return own.state === "unchanged"
+		? framed(testFrame(old, title, prior), testFrame(now, title, path))
+		: own;
 };

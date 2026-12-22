@@ -25,7 +25,7 @@
 // `skipped` is false, `"conditional"` (`skipIf`, `runIf`, `mark.skipif`) or
 // `"unconditional"` (every other skip, `mark.xfail` included).
 //
-// Importable (pure): locateTest.
+// Importable (pure): locateTest, testFrame.
 
 import {
 	openElement,
@@ -78,13 +78,18 @@ const statementAt = (lines, at) => {
 	return lines.slice(at).join("\n");
 };
 
-/** The skip kinds of the `pytestmark = …` statements at `indent` in lines `from..to`. */
-const pytestmarkKinds = (lines, [from, to], indent) =>
+/** The `pytestmark = …` statements at `indent` in lines `from..to`. */
+const pytestmarksIn = (lines, [from, to], indent) =>
 	lines.slice(from, to + 1).flatMap((line, k) => {
-		if (!PYTESTMARK.test(line) || indentOf(line) !== indent) return [];
-		const marks = statementAt(lines, from + k).matchAll(PY_MARK);
-		return [...marks].map((m) => markKind(m[1]));
+		const isMark = PYTESTMARK.test(line) && indentOf(line) === indent;
+		return isMark ? [statementAt(lines, from + k)] : [];
 	});
+
+/** The skip kinds of those statements. */
+const pytestmarkKinds = (lines, range, indent) =>
+	pytestmarksIn(lines, range, indent)
+		.flatMap((text) => [...text.matchAll(PY_MARK)])
+		.map((m) => markKind(m[1]));
 
 /** The first line of the decorators above the `def` at `at`, or `at`: blank and comment
     lines between them are stepped over, the first other code line ends the scan. */
@@ -515,11 +520,15 @@ const callOf = (scan, source, str) => {
 const escapedFor = (title, quote) =>
 	title.replaceAll("\\", "\\\\").replaceAll(quote, `\\${quote}`);
 
-const findJs = (source, title, path) => {
-	const scan = scanJs(source, path);
-	const titles = scan.strings.filter(
+/** The strings of a scanned file that are `title` as a whole. */
+const titlesOf = (scan, title) =>
+	scan.strings.filter(
 		(s) => s.raw === escapedFor(title, s.quote) || s.raw === title,
 	);
+
+const findJs = (source, title, path) => {
+	const scan = scanJs(source, path);
+	const titles = titlesOf(scan, title);
 	const calls = titles.map((s) => callOf(scan, source, s)).filter(Boolean);
 	const live = calls.find((c) => !c.skipped) ?? calls[0];
 	if (live) return live;
@@ -541,6 +550,52 @@ const locateJs = (source, title, path) => {
 		throw error;
 	}
 };
+
+// ---- what stands around a test ----
+
+/** The decorators and `pytestmark` statements of the `class` at line `at`. */
+const classMarks = (lines, at) => {
+	const header = headerEnd(lines, at);
+	const first = lines.findIndex((line, i) => i > header && isCode(line));
+	const body = [header + 1, bodyEnd(lines, at)];
+	return [
+		...lines.slice(decoratorStart(lines, at), at).filter(isCode),
+		...(first < 0 ? [] : pytestmarksIn(lines, body, indentOf(lines[first]))),
+	];
+};
+
+const pythonFrame = (source, nodeId) => {
+	const lines = source.split(/\r?\n/);
+	const defs = defLines(lines, nodeId);
+	const classes = defs.length ? enclosingClassLines(lines, defs[0]) : [];
+	return {
+		copies: defs.length,
+		around: [
+			...pytestmarksIn(lines, [0, lines.length - 1], 0),
+			...classes.flatMap((at) => classMarks(lines, at)),
+		].join("\n"),
+	};
+};
+
+const jsFrame = (source, title, path) => {
+	const scan = scanJs(source, path);
+	const tests = titlesOf(scan, title).filter((s) => callOf(scan, source, s));
+	const outer = (tests[0]?.parents ?? []).slice(0, -1);
+	return {
+		copies: tests.length,
+		around: outer
+			.map((open) => ({ open, callee: calleeOf(scan, source, open) }))
+			.filter(({ callee }) => callee !== null)
+			.map(({ open, callee }) => source.slice(callee.start, open))
+			.join("\n"),
+	};
+};
+
+/** What locateTest's text leaves out of the test `title` in a file it can read: how many
+    tests hold that title (`copies`), and the marks and tables `around` the first one (a
+    `describe.each(…)` or `describe.skip` callee, a class's decorators, `pytestmark`). */
+export const testFrame = (source, title, path) =>
+	isPython(path) ? pythonFrame(source, title) : jsFrame(source, title, path);
 
 /** Where the test `title` (a pytest node id in a `.py` file) sits in `source` of the file
     at `path`: `{ ok: true, found: true, lines: [first, last], text, skipped }`,

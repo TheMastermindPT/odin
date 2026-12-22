@@ -108,5 +108,5 @@ export const unchangedLine = (ids) =>
 	ids.length === 0
 		? []
 		: [
-				`diagnostic: unchanged since the base, so its red is not the slice's unless its contract names it: ${ids.join(", ")}`,
+				`diagnostic: unchanged since the base, so its red is not the slice's; it counts only when a Test line names its title (\`title\` in \`file\`, not the whole file): ${ids.join(", ")}`,
 			];
