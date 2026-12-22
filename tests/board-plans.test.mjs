@@ -134,6 +134,17 @@ describe("plansOf: a built slice is judged by its proofs, not by its preflight l
 		],
 		["every proof is there", (w) => passedAt(w.dir, w.Y, on(w)), "ready"],
 		[
+			"a proof names no behaviour of the contract",
+			(w) => {
+				preflightAt(w.dir, w.Y, "acceptable", on(w));
+				redAt(w.dir, w.Y, "unmapped", {
+					...on(w),
+					test: "tests/a.test.mjs::adds",
+				});
+			},
+			"unknown",
+		],
+		[
 			"a red did not hold",
 			(w) => {
 				preflightAt(w.dir, w.Y, "acceptable", on(w));

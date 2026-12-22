@@ -245,7 +245,7 @@ describe("odin board page: nothing that waits is missed", () => {
 		ref: `${FEATURES}/glaze/slices/s1.md`,
 	});
 	const READY =
-		"built and its checks pass, so have it reviewed or accept it. Ask Odin for a review, or try it and tell Odin that you accept it.";
+		"built and the record shows every proof, so have it reviewed or accept it. Ask Odin for a review, or try it and tell Odin that you accept it.";
 	const FAILED =
 		"built, but a check of it failed or could not finish, so you decide what happens. Ask Odin what the check found, then tell it what to do.";
 	const VOID =
@@ -789,7 +789,7 @@ describe("odin board page: without one map", () => {
 		);
 		expect(aboveFold(html)).toContain("2 of 6 steps finished 3 features,");
 		expect(entriesOf(html, "Waiting for you")).toEqual([
-			"Glaze library: a step of it is built and its checks pass, so have it reviewed or accept it. Ask Odin for a review, or try it and tell Odin that you accept it. Odin could not check every plan and question, so something may still wait for you. The last part of this page says why.",
+			"Glaze library: a step of it is built and the record shows every proof, so have it reviewed or accept it. Ask Odin for a review, or try it and tell Odin that you accept it. Odin could not check every plan and question, so something may still wait for you. The last part of this page says why.",
 		]);
 		const open = textOf(sectionOf(html, "Features"));
 		expect(open).toContain(
@@ -804,7 +804,7 @@ describe("odin board page: without one map", () => {
 	});
 
 	it.each([
-		["ready", "Built and its checks pass"],
+		["ready", "Built, the record shows every proof"],
 		["failed", "Built, but a check of it failed or could not finish"],
 		["fixing", "Built, but a check found something to fix"],
 		["owed", "Built, checks still missing"],

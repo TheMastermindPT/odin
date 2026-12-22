@@ -1,7 +1,7 @@
 // board-waiting.ts — what waits for the developer on `odin board`'s page: one entry per
 // piece of work, with everything that waits in it and what to do about it. In order: an
 // agent's open question, a map step blocked on the human, a plan without an approval, a
-// plan that changed after it, a built step whose check failed, one whose checks all pass
+// plan that changed after it, a built step whose check failed, one whose record shows every proof
 // (board-gates.ts), one whose acceptance no longer counts, and files Odin cannot reconcile.
 // Every plan the page knows is looked at (board-plans.ts), not only the current feature's.
 // Several worktrees can share one gitignored `.odin/`, so a file waits once however many
@@ -254,7 +254,7 @@ const SAY: { readonly [K in Kind]: Say } = {
 	failed: (n, also) =>
 		h`${built(n, also)}, but a check of ${n.length === 1 ? "it" : "them"} failed or could not finish, so you decide what happens.`,
 	accept: (n, also) =>
-		h`${built(n, also)} and ${n.length === 1 ? "its checks pass, so have it reviewed or accept it" : "their checks pass, so have them reviewed or accept them"}.`,
+		h`${built(n, also)} and ${n.length === 1 ? "the record shows every proof, so have it reviewed or accept it" : "the record shows every proof, so have them reviewed or accept them"}.`,
 	"accept-again": (n, also) =>
 		h`${built(n, also)}, but your earlier yes to ${n.length === 1 ? "it no longer counts, so it needs" : "them no longer counts, so they need"} a new one.`,
 	reconcile: (_, also) =>

@@ -2,16 +2,16 @@
 // `odin board`'s page. status calls such a slice `awaiting` as soon as a preflight log is
 // kept, which proves nothing; here it is judged as `odin next` and `odin accept` do
 // (slice-gate.ts for the contracts and commits, next-state.ts judgeBuilt):
-//   ready    every proof is there: the developer has it reviewed or accepts it;
+//   ready    the record shows every proof: the developer has it reviewed or accepts it
+//            (`odin accept` runs the full check then);
 //   failed   a proof or the preflight broke, or a proof did not hold: a person decides;
 //   fixing   the preflight found something, which is an agent's work;
 //   owed     a preflight or a proof is still missing;
 //   unknown  it cannot be told, with why: never read as ready or as missing.
 //
-// The plan of every proof a slice owes is preflight's own check, which can take half a
-// minute, so the record is asked first: a behaviour with no proof, or a failed one, settles
-// it. The plan is worked out only when the record looks whole, or when it may hold a proof
-// that names no behaviour (a run of a whole file, a test with another title).
+// Only the record is asked, by the behaviours of the contract: preflight's own plan of every
+// proof can take half a minute. A record that may hold a proof under no behaviour (a run
+// of a whole file, a test with another title) while one is missing is unknown, never owed.
 
 import { readFileSync } from "node:fs";
 import { parseTestContract } from "../skills/_shared/test-contract.mjs";
@@ -56,12 +56,15 @@ const mayHoldOther = (r: NextReads, built: Built): boolean =>
 		built.contract,
 	).behaviors.some((b) => b.tests.some((t) => t.title === undefined));
 
-/** The step `built` owes, or null when its proofs are all there (see the header). */
+/** The step `built` owes by its record, or null when it shows every proof; throws when
+    the record cannot tell (see the header). */
 const stepOf = (r: NextReads, built: Built): Step | null => {
 	const step = judgeBuilt({ ...r.sliceLook, calls: () => [] }, built);
-	const isSettled =
-		step !== null && (step.state !== "red-owed" || !mayHoldOther(r, built));
-	return isSettled ? step : judgeBuilt(r.sliceLook, built);
+	if (step?.state === "red-owed" && mayHoldOther(r, built))
+		throw new Error(
+			`a proof of ${built.contract} names no behaviour, so the record cannot tell what is missing`,
+		);
+	return step;
 };
 
 const stateOf = (step: Step): GateState => {
@@ -94,7 +97,10 @@ const judged = (gate: SliceGate, index: number): Omit<Gate, "file"> => {
 		const step = stepOf(gate.r, built);
 		if (step !== null) return { state: stateOf(step), reason: step.reason };
 	}
-	return { state: "ready", reason: `every proof is there at ${short(commit)}` };
+	return {
+		state: "ready",
+		reason: `the record shows every proof at ${short(commit)}`,
+	};
 };
 
 /** `judge`'s answer, or why there is none. */

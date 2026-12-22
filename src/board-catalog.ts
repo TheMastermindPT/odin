@@ -66,7 +66,7 @@ const planWords = (approval: SliceView["approval"]): string =>
 	"Odin could not tell if its plan is approved";
 
 const GATE: { readonly [S in GateState]: string } = {
-	ready: "Built and its checks pass",
+	ready: "Built, the record shows every proof",
 	failed: "Built, but a check of it failed or could not finish",
 	fixing: "Built, but a check found something to fix",
 	owed: "Built, checks still missing",
