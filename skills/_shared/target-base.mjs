@@ -278,15 +278,28 @@ const reportSuite = (cwd, { commit, text }, rounds) => {
 const UNRECORDED =
 	"suite: full suite not proven by a record: set suite.command (odin init --suite)";
 
+/** Without a report: nothing to say with no suite configured, else a stop that names
+    the missing report. */
+const unreported = ({ state }) =>
+	state === "unconfigured"
+		? { lines: [] }
+		: {
+				lines: [
+					"suite: not checked: no validation report was given, so no commit is named",
+				],
+				isOwed: true,
+				step: "/odin:validate, then run this check again with --validation <report>",
+			};
+
 /** With a suite configured only the run record proves it on `commit`, the report's line
     shown as a citation; with none, the report's line decides, and that no record proves
     it is said. A record that cannot be read is broken. */
 const suiteOf = (cwd, validated, rounds) => {
-	if (validated.text === null) return { lines: [] };
-	const said = reportSuite(cwd, validated, rounds);
 	const proof = suiteProofAt(cwd, { commit: validated.commit });
 	if (proof.state === "broken")
 		throw new Error(`the full-suite record: ${proof.why}`);
+	if (validated.text === null) return unreported(proof);
+	const said = reportSuite(cwd, validated, rounds);
 	if (proof.state === "unconfigured")
 		return { ...said, lines: [...said.lines, UNRECORDED] };
 	const cited = said.lines.map((line) =>

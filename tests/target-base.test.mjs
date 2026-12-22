@@ -424,7 +424,7 @@ const mergedWithReport = (
 			exit: 0,
 		})}\n`;
 	const run = () => check(f.dir, "--target", "main", "--validation", "v.md");
-	return { M, F: f.F, record, passedOn, run };
+	return { M, F: f.F, dir: f.dir, record, passedOn, run };
 };
 
 describe("with a suite configured, only the run record proves it", () => {
@@ -487,6 +487,50 @@ describe("with a suite configured, only the run record proves it", () => {
 			);
 			m.record(m.passedOn(m.M));
 			expect(m.run().code).toBe(0);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"the record must be on the report's candidate_revision, not on HEAD",
+		() => {
+			const m = mergedWithReport(undefined, { merge: false });
+			const parent = git(m.dir, "rev-parse", "HEAD~1");
+			reportAt(
+				m.dir,
+				parent,
+				`\`node suite.mjs\`, commit \`${parent}\`, exit 0`,
+			);
+			m.record(m.passedOn(m.M));
+			expect(m.run().code).toBe(1);
+			m.record(m.passedOn(parent));
+			expect(m.run().code).toBe(0);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a config that cannot be read is broken",
+		() => {
+			const m = mergedWithReport(undefined, { merge: false });
+			put(m.dir, ".odin/config.json", "{bad");
+			const res = m.run();
+			expect(res.code).toBe(2);
+			expect(res.out).toBe("");
+			expect(res.err).toMatch(/^target-base: broken: /);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"with no report, a configured suite stops and names the missing report",
+		() => {
+			const m = mergedWithReport(undefined, { merge: false });
+			m.record(m.passedOn(m.M));
+			const res = check(m.dir, "--target", "main");
+			expect(res.code).toBe(1);
+			expect(line(res, "suite")).toMatch(/^not checked: no validation report/);
+			expect(line(res, "next")).toMatch(/--validation <report>/);
 		},
 		TIMEOUT,
 	);
