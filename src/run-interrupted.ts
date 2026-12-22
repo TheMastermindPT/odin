@@ -2,8 +2,8 @@
 // `odin run` (run.ts) must not start its step anew over its work unasked. It was when
 //   its last turn ended in any way but well: the process died, an error of Claude, or a
 //   usage limit whose wait was ended or given up; and
-//   `odin next` still gives the same step (the same skill call for the same work), and
-//   no odin command ran after it; and
+//   `odin next` still gives the same step (the same skill call for the same work), also
+//   when an odin command, such as a failed preflight, ran since; and
 //   something is lost with it: it used a tool, or got an answer of the developer. A
 //   session that never reached Claude, or only spoke, left nothing: uncommitted files
 //   beside it are not its own. A log that does not say so counts as work.
@@ -23,7 +23,7 @@ import { type Plan, Stopped } from "./run-step.ts";
 export type Interruption = {
 	/** The last turn of the session. */
 	readonly turn: Newest;
-	/** Why it ended, on one line. */
+	/** Why it ended, on one line, and whether resuming it failed since. */
 	readonly why: string;
 	/** False when its transcript is gone. */
 	readonly isResumable: boolean;
@@ -41,11 +41,15 @@ const reasonOf = (ended: string): string =>
 
 type BrokenOff = Newest & { readonly ended: string };
 
-/** Whether `turn` ended, not well, and the run did nothing after it. */
+/** Whether `turn` ended, and not well. */
 const isBrokenOff = (turn: Newest | null): turn is BrokenOff => {
 	if (turn === null || turn.ended === null) return false;
-	return turn.ended !== "finished" && turn.isReached && !turn.isPassed;
+	return turn.ended !== "finished" && turn.isReached;
 };
+
+/** Said when a turn that was to resume the session never reached Claude. */
+const lostTry = ({ step, tried }: Newest): string =>
+	tried > step.turn ? "; the last try to resume it did not reach Claude" : "";
 
 const isStepOf = (plan: Plan, { step: { next, label } }: Newest): boolean =>
 	plan.kind === "agent" && plan.next === next && plan.label === label;
@@ -87,7 +91,7 @@ export const interruptionOf = (
 	if (!hasWork(log.read().turns, turn)) return null;
 	return {
 		turn,
-		why: reasonOf(turn.ended),
+		why: `${reasonOf(turn.ended)}${lostTry(turn)}`,
 		isResumable: hasTranscript(turn.step.id, env),
 	};
 };

@@ -69,6 +69,7 @@ import {
 	planAt,
 	type Unfinished,
 	unfinishedIn,
+	wayOf,
 } from "./run-decision.ts";
 import {
 	checkAnswer,
@@ -656,7 +657,7 @@ class Run {
 			return this.#stop(
 				"person",
 				{ state: INTERRUPTED, next: answerTo(decision.id) },
-				`${unfinishedText(found)}; nothing starts until you choose how the step goes on`,
+				`${unfinishedText(found)}; nothing starts until you choose how the step goes on. ${waysText(found)}`,
 				decision,
 			);
 		const step = { ...turn.step, turn: turn.tried + 1, key: plan.key };
@@ -928,15 +929,21 @@ const unfinishedText = ({ turn, why, isResumable }: Unfinished): string => {
 	return `the session ${id.slice(0, 8)} of ${label} ${stage} was interrupted (${why})${gone}`;
 };
 
+/** The commands for both ways on. Only the hook of a Claude window sees that the developer
+    chose to start anew. */
+const waysText = ({ turn, isResumable }: Unfinished): string => {
+	const resume = isResumable
+		? `To resume it: ${answerWith(turn.step, "go on")}. `
+		: "";
+	return `${resume}To start the step anew: odin run asks you first, and takes that choice only from a Claude window`;
+};
+
 /** What a run would do about an interrupted session that is not to start anew. */
 const wouldText = (found: Unfinished): string => {
-	const { chosen, turn, isResumable } = found;
-	const what = unfinishedText(found);
+	const { chosen, turn } = found;
 	if (chosen === "resume")
 		return `would resume the session ${turn.step.id.slice(0, 8)} of ${turn.step.label} ${turn.step.stage}, as you chose`;
-	return isResumable
-		? `${what}. To resume it: ${answerWith(turn.step, "go on")}. To start the step anew: odin run, which asks you first`
-		: `${what}. To start the step anew: odin run, which asks you first`;
+	return `${unfinishedText(found)}. ${waysText(found)}`;
 };
 
 /** Whether what a turn brought never reached Claude. */
@@ -967,17 +974,23 @@ const keep = (here: Repo, answered: Answered): CommandResult => {
 	const { path, decision, choice } = keepDecision(here, answered);
 	const { label, state } = decision;
 	const next = `odin run ${worktreeFlag(path)}`;
-	const then =
-		state === INTERRUPTED
-			? `Go on with ${next}, which does it`
-			: `Carry it out now, then go on with ${next}`;
-	const summary = `${label}: the answer to ${id} is kept for ${path}: ${choice}`;
+	const isInterrupted = state === INTERRUPTED;
+	const isNoChoice = isInterrupted && wayOf(decision, choice) === null;
+	const then = isInterrupted
+		? `Go on with ${next}, which does it`
+		: `Carry it out now, then go on with ${next}`;
+	const summary = isNoChoice
+		? `${label}: "${choice}" does not say how the step goes on, so ${id} is still open, and odin run asks it again`
+		: `${label}: the answer to ${id} is kept for ${path}: ${choice}`;
+	const text = isNoChoice
+		? `NO CHOICE: ${summary}\n`
+		: `KEPT: ${summary}\n${then}\n`;
 	return {
 		status: "ok",
 		exitCode: 0,
 		summary,
 		data: { stopped: "kept", state, next, id, asked: null, steps: [] },
-		text: `KEPT: ${summary}\n${then}\n`,
+		text,
 		next,
 	};
 };

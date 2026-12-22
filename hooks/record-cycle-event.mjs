@@ -26,7 +26,9 @@
 // An answered question also replaces `<git-dir>/odin/last-answer.json`, the latest
 // human answer of this worktree (the picked option labels and question hashes), which
 // approval.mjs record reads as the approval's provenance (W3c P3). A multiSelect answer
-// keeps every pick, each an offered label or `other`, joined as one string. A failed
+// keeps every pick, each an offered label or `other`, joined as one string. An answer to
+// a decision of `odin run` keeps the answer that it `replaced`, since src/run-answer.ts
+// puts that back when the decision proves nothing. A failed
 // write removes its temp file; when both the shard line and the last answer fail, both
 // are said.
 // Lines go to this worktree's shard (cycles.mjs cycleShardPath), are keyed by the
@@ -394,6 +396,26 @@ function answerRecord(q, answers) {
 	};
 }
 
+/** The header of a decision of `odin run`: its id (src/run-decision.ts). */
+const RUN_DECISION = /^[0-9a-f]{8}\.d$/;
+const isToRunDecision = ({ questions }) =>
+	questions.some((one) => RUN_DECISION.test(one?.header ?? ""));
+
+/** The answer in `file` that one to a decision of `odin run` replaces, as it stands;
+    undefined without one that can be read. A raw one to such a decision passes on what
+    it replaced. */
+function replacedIn(file) {
+	let last;
+	try {
+		last = JSON.parse(readFileSync(file, "utf-8"));
+	} catch {
+		return undefined;
+	}
+	if (!isPlainObject(last) || !Array.isArray(last.questions)) return undefined;
+	const { replaced, ...own } = last;
+	return own.decision === undefined && isToRunDecision(own) ? replaced : own;
+}
+
 /** Keeps the latest human answer of this worktree at `<git-dir>/odin/last-answer.json`
     (W3c P3), for approval.mjs record to name where an approval came from. Only an
     answer whose `tool_response.answers` is a plain object is kept; null, or why it
@@ -411,7 +433,8 @@ function storeLastAnswer(place, event) {
 	const next = `${file}.${process.pid}.tmp`;
 	try {
 		mkdirSync(dirname(file), { recursive: true });
-		writeFileSync(next, JSON.stringify(last));
+		const replaced = isToRunDecision(last) ? replacedIn(file) : undefined;
+		writeFileSync(next, JSON.stringify({ ...last, replaced }));
 		renameSync(next, file);
 	} catch (err) {
 		removeTemp(next);
