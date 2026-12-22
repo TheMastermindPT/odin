@@ -35,7 +35,9 @@
 // or `tee` is written out, not run: only the shell's own expansion (`$(…)` or a
 // backtick, with an unquoted marker) could open a file from it, and such a body is
 // judged by name too. When unsure (a compound opener before it, a pipe after it on
-// its line, or no end marker), the body is treated as run. Any other sink body word
+// its line, or no end marker), the body is treated as run. Such a body that is only
+// printed, sent as a git or gh message, or written to a document (`.md`, `.txt`) the
+// command never runs is prose: naming a secret file in it is no read. Any other sink body word
 // that the shell would not expand counts only when that file exists, since a missing
 // file cannot leak. The heredoc-aware Bash reading is joined with the flat reading
 // the guard had before (the masked-base invariant, _secret-read-targets.mjs): it can

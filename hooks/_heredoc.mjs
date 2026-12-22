@@ -11,7 +11,12 @@
 //              backtick, with no `|` (other than an unescaped `||`), `(` or backtick
 //              on the rest of its line, is written out, not run; with an unquoted
 //              marker, a body holding `$(` or a backtick is run by the shell's own
-//              expansion, so it is no sink, and neither is an unterminated body
+//              expansion, so it is no sink, and neither is an unterminated body. So is
+//              one git or gh reads as a message (`git commit -F -`,
+//              `gh pr create --body-file -`)
+//   prose      a sink body that is printed, sent as a message, or written only to
+//              documents (documentsOf) the command never runs (runsOneOf): nothing in
+//              it can open or write a file
 //   literal    a sink body word holding nothing the shell would expand (`$`, `*`,
 //              `?`, `[`, `{`, a leading `~`): only such a word may be judged by
 //              existence, since an expanded word never exists as written
@@ -25,11 +30,12 @@
 //
 // Importable: heredocOperatorAt, markerOf, heredocBodyAt, maskSpans, isSinkCommand,
 // isSinkBody, isCodeBody, isLiteralWord, joinedLineAt, pipedOnLine, fdBefore, redirectsStdin,
-// joinsLines.
+// joinsLines, documentsOf, runsOneOf.
 
 import { isProgram } from "./_code-names.mjs";
 
-// The commands whose heredoc body is data: they write it out, never run it.
+// The commands whose heredoc body is data: they write it out, never run it (git and gh
+// send it, isMessageCommand).
 const SINKS = new Set(["cat", "tee"]);
 // What the shell expands, and so runs, inside a body whose marker is unquoted.
 const EXPANSION = /\$\(|`/;
@@ -103,9 +109,64 @@ export const maskSpans = (text, spans) => {
 	return masked;
 };
 
-/** True when a simple command (`{ name, unsafe }`: its first non-prefix word, and
-    whether it holds a `|`, `(` or backtick) writes its heredoc bodies out. */
-export const isSinkCommand = ({ name, unsafe }) => SINKS.has(name) && !unsafe;
+/** True when a simple command (`{ name, unsafe, words }`: its first non-prefix word,
+    whether it holds a `|`, `(` or backtick, and all its words) writes its heredoc bodies
+    out, or sends them as a message (isMessageCommand). */
+export const isSinkCommand = (command) =>
+	!command.unsafe && (SINKS.has(command.name) || isMessageCommand(command));
+
+const GIT_MESSAGE = new Set(["commit", "tag"]);
+const GH_MESSAGE = new Set(["pr", "issue", "release"]);
+const GIT_STDIN = / (?:-F|--file)[ =]?- /;
+const GH_STDIN = / (?:-F|--(?:body|notes)-file)[ =]?- /;
+
+/** True when a simple command reads its stdin as the text of a commit, a tag, a pull
+    request, an issue or a release: `git commit -F -`, `gh pr create --body-file -`. */
+const isMessageCommand = ({ name, words }) => {
+	const [verb] = words[1] === "-C" ? words.slice(3) : words.slice(1);
+	const line = ` ${words.join(" ")} `;
+	if (name === "git") return GIT_MESSAGE.has(verb) && GIT_STDIN.test(line);
+	return name === "gh" && GH_MESSAGE.has(verb) && GH_STDIN.test(line);
+};
+
+// The endings of documents no program runs by itself.
+const DOCUMENT = /\.(?:md|mdx|markdown|txt|text|rst|adoc|log|html?|css|csv)$/i;
+// Where a sink's output is no file of its own: thrown away, or another descriptor.
+const NO_FILE = /^(?:\/dev\/null|\d+|-)$/;
+
+/** The files a sink command's body lands in: its redirect targets, and `tee`'s operands. */
+const targetsOfSink = ({ name, words, redirects }) =>
+	[
+		...redirects,
+		...(name === "tee"
+			? words.slice(1).filter((word) => !word.startsWith("-"))
+			: []),
+	].filter((target) => !NO_FILE.test(target));
+
+/** The last part of a path, which a later command would name it by. */
+const lastPartOf = (path) => path.slice(path.lastIndexOf("/") + 1);
+
+/** The documents a sink command writes its body to (none when it prints or sends it), or
+    null when one of them is not a document, so the body may be a script. */
+export const documentsOf = (command) => {
+	const targets = targetsOfSink(command);
+	return targets.every((target) => DOCUMENT.test(target))
+		? targets.map(lastPartOf)
+		: null;
+};
+
+// What comes right before a file's name when a command runs it: a shell, `source` or
+// another interpreter in command position with the name after it, or only the name's
+// folder (`./a.md`).
+const RUNS =
+	/(?:^|[;&|(`\n])\s*(?:(?:\S*\/)?(?:\.|source|exec|(?:ba|da|k|z)?sh|python[\d.]*|node|perl|ruby)(?:\.exe)?[\s<][^;&|\n]*|[^\s;&|<>]*\/)$/;
+
+/** True when `text` (a command without the body) runs one of `documents` as a script. */
+export const runsOneOf = (text, documents) =>
+	documents.some((name) => {
+		const parts = text.split(name).slice(0, -1);
+		return parts.some((_, at) => RUNS.test(parts.slice(0, at + 1).join(name)));
+	});
 
 /** True when a body read (`{ body, terminated }`, from heredocBodyAt) is data: it
     ends at its marker, its command is a sink, and the shell does not expand it (a

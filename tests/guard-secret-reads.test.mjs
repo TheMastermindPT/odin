@@ -1043,7 +1043,7 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 		],
 		[
 			"a sink body word after cd sub",
-			"cd sub && cat > a.md <<'EOF'\n.env\nEOF",
+			"cd sub && cat > a.sh <<'EOF'\n.env\nEOF",
 		],
 		["a here-string", "cat <<< .env"],
 		["a ( in the sink's line", "(cat > a.md <<'EOF'\n.env\nEOF\n)"],
@@ -1067,11 +1067,13 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 
 	// A wrong SINK guess must cost a false positive, never a missed read: a sink body
 	// word the shell would expand is judged by name, since it never exists as written.
+	// Only a script's body: one written to a document is prose, and names no file
+	// (guard-secret-text-bodies.test.mjs).
 	it.each([
-		["a $HOME word", "cat > a.md <<'EOF'\n$HOME/.ssh/id_rsa\nEOF"],
-		["a ${HOME} word", "cat > a.md <<'EOF'\n${HOME}/.ssh/id_rsa\nEOF"],
-		["a * word", "cat > a.md <<'EOF'\n*.pem\nEOF"],
-		["a leading ~ word", "cat > a.md <<'EOF'\n~/.ssh/id_rsa\nEOF"],
+		["a $HOME word", "cat > a.sh <<'EOF'\n$HOME/.ssh/id_rsa\nEOF"],
+		["a ${HOME} word", "cat > a.sh <<'EOF'\n${HOME}/.ssh/id_rsa\nEOF"],
+		["a * word", "cat > a.sh <<'EOF'\n*.pem\nEOF"],
+		["a leading ~ word", "cat > a.sh <<'EOF'\n~/.ssh/id_rsa\nEOF"],
 	])("denied by name in a sink body: %s", (_name, command) => {
 		expect(decideBash(command, empty)).not.toBe(null);
 	});
@@ -1082,11 +1084,11 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 		);
 		const body = ["$X", "a*", "b?", "c[d]", "e{f,g}", "~/h", "~", "plain.txt"];
 		const { words, spaced } = targetsOf("Bash", {
-			command: `cat > a.md <<'EOF'\n${body.join(" ")}\nEOF`,
+			command: `cat > a.sh <<'EOF'\n${body.join(" ")}\nEOF`,
 		});
 		const named = words.map((item) => item.word);
 		// The flat base reading adds the marker word, EOF; the masked body adds none.
-		expect(named).toEqual(["cat", "a.md", ...body.slice(0, 7), "EOF"]);
+		expect(named).toEqual(["cat", "a.sh", ...body.slice(0, 7), "EOF"]);
 		expect(spaced.map((item) => item.word)).toEqual(["plain.txt"]);
 	});
 
@@ -1260,14 +1262,14 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 	// A sink body is data, not shell code: a `#` or `<<` in it hides no word from the
 	// existence check.
 	it.each([
-		["after a #", "cat > a.md <<'EOF'\n# see .env\nEOF"],
-		["as a << delimiter", "cat > a.md <<'EOF'\ncat <<.env\nEOF"],
+		["after a #", "cat > a.sh <<'EOF'\n# see .env\nEOF"],
+		["as a << delimiter", "cat > a.sh <<'EOF'\ncat <<.env\nEOF"],
 	])("a sink body word that exists is denied %s", (_name, command) => {
 		expect(decideBash(command, withEnv)).not.toBe(null);
 	});
 
 	it("a sink body naming a secret that exists is denied", () => {
-		expect(decideBash("cat > a.md <<'EOF'\n.env\nEOF", withEnv)).not.toBe(null);
+		expect(decideBash("cat > a.sh <<'EOF'\n.env\nEOF", withEnv)).not.toBe(null);
 	});
 
 	// A RUN body may run in this shell (`. /dev/stdin`, `source`, `eval`), so its `cd`
