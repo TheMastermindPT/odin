@@ -12,8 +12,11 @@
 //
 // The newest copy is the latest recorded: its sidecar's `recorded_at`, else the commit that
 // added it, never a file time (approval.mjs has the format). A copy that no longer has its
-// sidecar's `file_sha256`, a sidecar that cannot be read and git failing all throw: a check
-// that broke is never a match (standing rule degrade-distinguishes-broken).
+// sidecar's `file_sha256` or the content hash in its own name, a sidecar that cannot be read
+// and git failing all throw: a check that broke is never a match (standing rule
+// degrade-distinguishes-broken). An older copy with no sidecar has only its name to check:
+// it governs while its body still has that hash, but a change to its frontmatter alone
+// cannot be seen.
 //
 // Read-only: nothing here validates, stamps or records.
 //
@@ -35,6 +38,8 @@ const sha256 = (text) => createHash("sha256").update(text).digest("hex");
     trailing whitespace dropped, so formatting churn is no change. */
 export const contentHashOf = (text) =>
 	sha256(lf(splitFrontmatter(text).body).trimEnd());
+
+const bodyHashOf = (path) => contentHashOf(readFileSync(path, "utf-8"));
 
 /** The `content_hash` stamp of an artifact's text against its body: `{ state: "none",
     hash }`, or `fresh` or `stale` with the `recorded` hash too. */
@@ -104,13 +109,25 @@ const addedAt = (copy) => {
     undefined. A file time is never used: git does not keep it. */
 const recordedAt = (copy) => sidecarTime(copy) ?? addedAt(copy);
 
-/** The approved copies of `artifact` with when each was recorded. */
+const NAMED_BY_HASH = /^approved-([0-9a-f]{64})\.md$/;
+
+/** Throws when `copy` is named by a content hash that its body does not have. */
+const verifyName = (copy) => {
+	const [, named] = NAMED_BY_HASH.exec(basename(copy)) ?? [];
+	if (named !== undefined && named !== bodyHashOf(copy))
+		throw new Error(
+			`approved copy does not match the content hash in its name: ${copy}`,
+		);
+};
+
+/** The approved copies of `artifact` with when each was recorded; throws on one that
+    changed after it was recorded. */
 export const datedCopies = (artifact) =>
-	approvedCopies(artifact).map((path) => ({
-		path,
-		at: recordedAt(path),
-		name: basename(path),
-	}));
+	approvedCopies(artifact).map((path) => {
+		const at = recordedAt(path);
+		verifyName(path);
+		return { path, at, name: basename(path) };
+	});
 
 /** The latest of `records` (`{ path, at, name }`, `name` standing for the content; the
     one tie rule, shared with acceptance.mjs): `{ path }`, `{ tied: [paths] }` when
@@ -153,8 +170,6 @@ const provenanceState = (copy) => {
 	if (!side || !Object.hasOwn(side, "provenance")) return "legacy";
 	return side.provenance === null ? "none" : "recorded";
 };
-
-const bodyHashOf = (path) => contentHashOf(readFileSync(path, "utf-8"));
 
 /** What the newest approved copy says about `artifact`. `{ state: "none" }`, `{ state:
     "unknown", reason }` (which copy governs cannot be told), `{ state: "matches", copy }`

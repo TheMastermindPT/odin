@@ -242,6 +242,15 @@ describe("validate-artifact and the approval check give one answer", () => {
 			({ copy }) => writeFileSync(copy.replace(/\.md$/, ".json"), "{"),
 			/unreadable approval sidecar/,
 		],
+		[
+			"the same contract change made in the approved copy, its sidecar deleted,",
+			({ path, copy }) => {
+				edit(path, reopen);
+				edit(copy, reopen);
+				rmSync(copy.replace(/\.md$/, ".json"));
+			},
+			/does not match the content hash in its name/,
+		],
 	])("%s is broken in both, never a match", (_, breakIt, why) => {
 		const b = approved();
 		edit(b.path, append);
@@ -251,6 +260,20 @@ describe("validate-artifact and the approval check give one answer", () => {
 		expect.soft(error).toMatch(/approval could not be checked/);
 		expect.soft(error).toMatch(why);
 		expect(() => checkApproval(b.path, b.home)).toThrow(why);
+	});
+
+	it("an older copy without a sidecar still governs while its body has the hash in its name", () => {
+		const b = approved();
+		rmSync(b.copy.replace(/\.md$/, ".json"));
+		// A checkout that converts line ends changes no hash.
+		edit(b.copy, (text) => text.replaceAll("\n", "\r\n"));
+		edit(b.path, append);
+		expect(inspectApproval(b.path)).toEqual({
+			state: "append-only",
+			copy: b.copy,
+			provenance: "legacy",
+		});
+		expect(errorsOf(b)).toEqual([]);
 	});
 
 	it("a fresh stamp needs no approval: validation reads no approved copy", () => {
