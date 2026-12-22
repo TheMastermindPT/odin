@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { withFiles } from "../skills/_shared/mutation-words.mjs";
 import {
 	loadOdinConfig,
 	OdinConfigError,
@@ -113,6 +114,7 @@ const CHANGES = {
 	"src/gone.ts": null,
 	"tests/a.test.ts": "import '../src/a';\n",
 	"vite.config.ts": "export default {};\n",
+	"dist/a.js": "var a;\n",
 	"README.md": "docs\n",
 };
 
@@ -136,9 +138,11 @@ describe("odin queue --mutation", () => {
 				"src/deep/b.py",
 			]);
 			expect(res.status, "the command's own exit code").toBe(3);
-			expect(res.stderr).toContain("mutating 2 of the 5 files changed in ");
+			expect(res.stderr).toContain(
+				"mutating 2 of the 7 files changed (1 deleted) in ",
+			);
 			expect(res.stderr).toMatch(
-				/left out .*: tests\/a\.test\.ts, vite\.config\.ts/,
+				/left out .*: dist\/a\.js, tests\/a\.test\.ts, vite\.config\.ts/,
 			);
 		},
 		TIMEOUT,
@@ -171,18 +175,56 @@ describe("odin queue --mutation", () => {
 		TIMEOUT,
 	);
 
-	it(
-		"nothing to mutate: the command does not run, and the call says so",
-		() => {
-			const { repo, base } = candidate(["{files}"], { "README.md": "docs\n" });
+	it.each([
+		["only docs", { "README.md": "docs\n" }, "1 file changed"],
+		["only a deletion", { "src/gone.ts": null }, "1 file changed (1 deleted)"],
+	])(
+		"nothing to mutate (%s): nothing runs, and the envelope says uncertain, no pass",
+		(_, files, count) => {
+			const { repo, base } = candidate(["{files}"], files);
 			const res = queue(repo.dir, ["--mutation", base]);
 			expect(res.status).toBe(0);
-			expect(res.stdout).toBe("");
 			expect(res.stderr).toContain("nothing to mutate");
-			expect(res.stderr).toContain("the command did not run");
+			const envelope = JSON.parse(res.stdout);
+			expect(envelope).toMatchObject({
+				status: "ok",
+				verdict: "uncertain",
+				data: { state: "nothing-to-mutate" },
+			});
+			expect(envelope.summary).toContain(count);
+			expect(envelope.summary).toContain("the command did not run");
+			const schema = JSON.parse(
+				runCli(["queue", "--schema"], { cwd: repo.dir }).text,
+			);
+			expect(validate(envelope, schema)).toEqual([]);
 		},
 		TIMEOUT,
 	);
+
+	it(
+		"an untracked file is no uncommitted change, and is not mutated",
+		() => {
+			const { repo, base } = candidate(["{files}"], { "src/a.ts": "1;\n" });
+			repo.put("src/untracked.ts", "2;\n");
+			expect(wordsOf(queue(repo.dir, ["--mutation", base]))).toEqual([
+				"src/a.ts",
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it("a file named like a placeholder is filled in once", () => {
+		const files = ["src/{files}.ts", "src/{files:,}.ts"];
+		expect(withFiles(["t", "{files:,}"], ["src/{files}.ts", "b"])).toEqual([
+			"t",
+			"src/{files}.ts,b",
+		]);
+		expect(withFiles(["t", "--f={files}"], files)).toEqual([
+			"t",
+			"--f=src/{files}.ts",
+			"--f=src/{files:,}.ts",
+		]);
+	});
 
 	it(
 		"warns of a file name that a tool may read as a pattern",
@@ -206,7 +248,17 @@ describe("odin queue --mutation", () => {
 		[
 			"a base that names no commit",
 			{ args: () => ["no-such-rev"] },
-			"does not name a commit",
+			"--mutation no-such-rev does not name a commit",
+		],
+		[
+			"a base with nothing after it",
+			{ args: () => ["HEAD"] },
+			"HEAD has no commits beyond its merge-base with --mutation: nothing to mutate",
+		],
+		[
+			"a file name that reads as an option",
+			{ file: "-a.ts" },
+			"reads as an option: -a.ts",
 		],
 		[
 			"a command given too",

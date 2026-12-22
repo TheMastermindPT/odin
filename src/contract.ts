@@ -96,12 +96,12 @@ export interface Command {
 	readonly live?: (args: readonly string[], context: Context) => LiveResult;
 }
 
-/** How a live command ended. `broken` is null when its program ran to its end: stdout was
-    the program's, so no envelope is printed. Else it is the envelope to print, and
-    `exitCode` is still the command's own choice. */
+/** How a live command ended. `result` is null when its program ran to its end: stdout was
+    the program's, so no envelope is printed. Else (broken, or no program was run) it is the
+    envelope to print, and `exitCode` is still the command's own choice. */
 export type LiveResult = {
 	readonly exitCode: number;
-	readonly broken: CommandResult | null;
+	readonly result: CommandResult | null;
 };
 
 /** A call the command cannot run as given (unknown option, missing value, an argument

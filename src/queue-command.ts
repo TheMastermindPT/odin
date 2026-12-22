@@ -6,7 +6,9 @@
 //
 // `odin queue [options] --mutation <base>` runs the project's `mutation.command` instead, on
 // the source files that HEAD changes since `<base>` (mutation-run.ts), from the work tree's
-// top folder. With nothing to mutate it says so, runs nothing and exits 0.
+// top folder. With nothing to mutate it runs nothing and exits 0, and stdout, else the
+// command's own, is an envelope that no program can take for a pass: verdict uncertain and
+// `data.state` nothing-to-mutate, as `odin suite-proof` answers when it has no suite.
 //
 // The number of slots is `--slots`, else ODIN_QUEUE_SLOTS, else 1. It is no key of
 // `.odin/config.json`: that file belongs to one repository, the slots to the computer.
@@ -40,6 +42,7 @@ import { parseCall, requirePositionals } from "./args.ts";
 import {
 	brokenResult,
 	type Command,
+	type CommandResult,
 	type LiveResult,
 	schema,
 	UsageError,
@@ -138,12 +141,34 @@ type Asked = {
 	readonly cwd: string;
 };
 
+/** A mutation run with nothing to mutate, and the notes that say why. */
+class NothingToMutate extends Error {
+	readonly notes: readonly string[];
+	constructor(notes: readonly string[]) {
+		super(notes[0]);
+		this.notes = notes;
+	}
+}
+const NOTHING = "nothing-to-mutate";
+
+/** The envelope of a call that had nothing to run: no pass, since nothing was judged. */
+const nothingRun = ({ message, notes }: NothingToMutate): CommandResult => ({
+	status: "ok",
+	exitCode: 0,
+	verdict: "uncertain",
+	summary: `queue: ${message}`,
+	data: { state: NOTHING },
+	diagnostics: notes.slice(1),
+});
+
 /** The project's mutation command for what HEAD changes since `base`, what it leaves out
-    said; null when there is nothing to mutate. */
-const askedMutation = (cwd: string, base: string): Asked | null => {
+    said; throws NothingToMutate when there is nothing. */
+const askedMutation = (cwd: string, base: string): Asked => {
 	const { root, command, notes } = mutationRun(cwd, base);
-	for (const note of notes) say(plain(note));
-	return command === null ? null : { words: command, cwd: root };
+	const said = notes.map(plain);
+	for (const note of said) say(note);
+	if (command === null) throw new NothingToMutate(said);
+	return { words: command, cwd: root };
 };
 
 /** What to run: the words after `--` (undefined: no `--`), or the mutation command. */
@@ -151,7 +176,7 @@ const askedOf = (
 	cwd: string,
 	words: readonly string[] | undefined,
 	base: string | undefined,
-): Asked | null => {
+): Asked => {
 	if (base !== undefined) {
 		if (words !== undefined)
 			throw new UsageError(
@@ -164,11 +189,11 @@ const askedOf = (
 	return { words, cwd };
 };
 
-/** The call `args` make in `cwd`; null when it has nothing to run. */
+/** The call `args` make in `cwd`. */
 const parse = (
 	args: readonly string[],
 	{ env, cwd }: Pick<At, "env" | "cwd">,
-): Wanted | null => {
+): Wanted => {
 	const split = args.indexOf("--");
 	const { values, positionals } = parseCall(
 		split === -1 ? args : args.slice(0, split),
@@ -186,7 +211,6 @@ const parse = (
 	const words = split === -1 ? undefined : args.slice(split + 1);
 	const asked = askedOf(cwd, words, values.mutation);
 	requirePositionals(positionals, 0, "nothing");
-	if (asked === null) return null;
 	const [bin, ...rest] = asked.words;
 	if (!bin) throw new UsageError("missing the command after --");
 	const label =
@@ -350,13 +374,14 @@ const runQueue = (
 	const { env } = process;
 	try {
 		const wanted = parse(args, { env, cwd });
-		if (wanted === null) return { exitCode: 0, broken: null };
 		const at = { cwd: wanted.cwd, env, now, root: rootOf(env, cwd) };
-		return { exitCode: runInTurn(at, wanted), broken: null };
+		return { exitCode: runInTurn(at, wanted), result: null };
 	} catch (error) {
+		if (error instanceof NothingToMutate)
+			return { exitCode: 0, result: nothingRun(error) };
 		const exitCode = error instanceof QueueFailure ? error.exitCode : BROKEN;
 		say(`broken: ${messageOf(error)}`);
-		return { exitCode, broken: brokenResult(error, USAGE) };
+		return { exitCode, result: brokenResult(error, USAGE) };
 	}
 };
 
@@ -365,8 +390,8 @@ export const queueCommand: Command = {
 	summary:
 		"Run a heavy command (a full test suite, a mutation run, a build) when no other odin queue on this machine runs one; exits with the command's own code, or 124 to 127 when the queue failed.",
 	usage: USAGE,
-	judges: false,
-	dataSchema: schema.null(),
+	judges: true,
+	dataSchema: schema.object({ state: schema.constant(NOTHING) }),
 	run: () => {
 		throw new Error("odin queue runs only from the command line");
 	},

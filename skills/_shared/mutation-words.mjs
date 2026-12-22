@@ -10,6 +10,7 @@
 
 const EACH = "{files}";
 const JOINED = "{files:,}";
+const PLACES = /\{files(?::,)?\}/g;
 const UNKNOWN = /\{files\b(?!\}|:,\})/;
 
 /** What is wrong with the placeholders of `words`, or null. */
@@ -40,11 +41,12 @@ const checkNames = (words, files) => {
 export const withFiles = (words, files) => {
 	checkNames(words, files);
 	const joined = files.join(",");
-	return words
-		.map((word) => word.replaceAll(JOINED, () => joined))
-		.flatMap((word) =>
-			word.includes(EACH)
-				? files.map((file) => word.replaceAll(EACH, () => file))
-				: [word],
-		);
+	// Both placeholders in one pass: a file name may hold a placeholder's own text.
+	const filled = (word, file) =>
+		word.replace(PLACES, (place) => (place === EACH ? file : joined));
+	return words.flatMap((word) =>
+		word.includes(EACH)
+			? files.map((file) => filled(word, file))
+			: [filled(word, "")],
+	);
 };

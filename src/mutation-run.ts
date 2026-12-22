@@ -19,12 +19,12 @@ import {
 	isTestTree,
 	isToolConfig,
 } from "../skills/_shared/source-vocab.mjs";
-import { rangeEndsOfCall } from "./evidence-range.ts";
+import { resolveRangeEnds } from "./evidence-range.ts";
 import { gitProblem, runGit } from "./git.ts";
 import { changedPaths } from "./git-rev.ts";
 
 /** What to run, from `root` (the work tree's top folder), and what to say about it; a
-    null `command` when the candidate changes nothing to mutate. */
+    null `command` when the candidate changes nothing to mutate, the first note saying so. */
 export type MutationRun = {
 	readonly root: string;
 	readonly command: readonly string[] | null;
@@ -63,27 +63,35 @@ const PATTERN = /[*?[\]{}()!]/;
 const named = (what: string, names: readonly string[]): string[] =>
 	names.length === 0 ? [] : [`${what}: ${names.join(", ")}`];
 
+/** `2 files changed`, with how many of them are deletions. */
+const changedText = (all: number, deleted: number): string =>
+	`${all} ${all === 1 ? "file" : "files"} changed${deleted === 0 ? "" : ` (${deleted} deleted)`}`;
+
 const NOT_SCOPED =
 	"not scoped: mutation.command has no {files} or {files:,}, so it decides itself what it mutates";
 
 /** The mutation run of the work tree at `cwd` against `base`; throws when it cannot be
     told: no command configured, a revision that names no commit, a changed tree. */
 export const mutationRun = (cwd: string, base: string): MutationRun => {
-	const { root, mergeBase, head } = rangeEndsOfCall(
-		[`--base=${base}`, "--head=HEAD"],
+	const { root, mergeBase, head } = resolveRangeEnds(
 		cwd,
+		{ base, head: "HEAD" },
+		{ base: "--mutation", head: "HEAD", purpose: "mutate" },
 	);
 	const words = commandAt(root);
 	requireCandidate(root);
-	const changed = changedPaths(root, { from: mergeBase, to: head }, "d");
+	const range = { from: mergeBase, to: head };
+	const changed = changedPaths(root, range, "d");
 	const files = changed.filter(isMutable);
-	const of = `of the ${changed.length} files changed in ${mergeBase.slice(0, 12)}..${head.slice(0, 12)}`;
+	const all = changedPaths(root, range).length;
+	const of = changedText(all, all - changed.length);
+	const between = `${mergeBase.slice(0, 12)}..${head.slice(0, 12)}`;
 	const leftOut = named(
 		"left out as test support, a tool config or generated",
 		changed.filter((path) => isSource(path) && !isMutable(path)),
 	);
 	if (files.length === 0) {
-		const none = `nothing to mutate: none ${of} is source code to mutate; the command did not run`;
+		const none = `nothing to mutate: ${of} in ${between}, no source code to mutate; the command did not run`;
 		return { root, command: null, notes: [none, ...leftOut] };
 	}
 	if (!takesFiles(words)) return { root, command: words, notes: [NOT_SCOPED] };
@@ -91,7 +99,7 @@ export const mutationRun = (cwd: string, base: string): MutationRun => {
 		root,
 		command: withFiles(words, files),
 		notes: [
-			`mutating ${files.length} ${of}`,
+			`mutating ${files.length} of the ${of} in ${between}`,
 			...leftOut,
 			...named(
 				"a tool that reads its files as patterns may skip these; check its report",
