@@ -388,14 +388,18 @@ describe("the full suite counts for its own commit", () => {
 	);
 });
 
-/** The feature merged the target, and its report says the suite passed on the merge. */
+/** The feature merged the target (unless `merge` is false), and its report says the suite
+    passed on its head. */
 const mergedWithReport = (
 	config = { version: 1, suite: { command: SUITE } },
+	{ merge = true } = {},
 ) => {
 	const f = feature();
-	landAtHub(f);
-	git(f.dir, "fetch", "-q", "origin");
-	git(f.dir, "merge", "-q", "--no-ff", "--no-edit", "origin/main");
+	if (merge) {
+		landAtHub(f);
+		git(f.dir, "fetch", "-q", "origin");
+		git(f.dir, "merge", "-q", "--no-ff", "--no-edit", "origin/main");
+	}
 	const M = git(f.dir, "rev-parse", "HEAD");
 	put(f.dir, ".odin/config.json", JSON.stringify(config));
 	reportAt(f.dir, M, `\`node suite.mjs\`, commit \`${M}\`, exit 0`);
@@ -423,7 +427,7 @@ const mergedWithReport = (
 	return { M, F: f.F, record, passedOn, run };
 };
 
-describe("after a merge of the target, only the run record proves the suite", () => {
+describe("with a suite configured, only the run record proves it", () => {
 	it(
 		"a report that says the suite passed on the merge, with no run recorded, is owed",
 		() => {
@@ -458,16 +462,31 @@ describe("after a merge of the target, only the run record proves the suite", ()
 	);
 
 	it(
-		"no suite configured stops the pull request and names how to set one",
+		"no suite configured keeps the report's line, and says no record proves it",
 		() => {
 			const m = mergedWithReport({ version: 1 });
-			m.record(m.passedOn(m.M));
 			const res = m.run();
-			expect(res.code).toBe(1);
-			expect(line(res, "suite")).toMatch(/^unconfigured: .*suite\.command/);
-			expect(line(res, "next")).toBe(
-				'odin init --suite "<command>" (no full suite is configured: set suite.command in .odin/config.json), then /odin:validate',
+			expect(res.code).toBe(0);
+			expect(line(res, "suite")).toBe(`passed at ${m.M.slice(0, 7)}`);
+			expect(res.out).toContain(
+				"suite: full suite not proven by a record: set suite.command (odin init --suite)",
 			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"with a suite configured, the record is needed before any merge too",
+		() => {
+			const m = mergedWithReport(undefined, { merge: false });
+			const owed = m.run();
+			expect(owed.code).toBe(1);
+			expect(line(owed, "suite")).toMatch(/^owed: no run of the full suite/);
+			expect(line(owed, "next")).toBe(
+				"/odin:validate (run `odin queue -- node suite.mjs` on this very commit and write a new report)",
+			);
+			m.record(m.passedOn(m.M));
+			expect(m.run().code).toBe(0);
 		},
 		TIMEOUT,
 	);

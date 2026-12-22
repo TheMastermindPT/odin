@@ -16,13 +16,13 @@
 //   unchecked:  what could not be checked, and why
 //   note:       a local target branch with commits that neither side has; a target that
 //               was merged, so that the developer accepts the combined result
-//   suite:      what proves the full suite: the report's `- Full suite:` line, or after a
-//               merge of the target only the run record (suite-runs.mjs: proven | owed |
-//               unconfigured), with the report's line after it as a citation
+//   suite:      what proves the full suite: with `suite.command` configured only the run
+//               record (suite-runs.mjs: proven | owed), the report's `- Full suite:` line
+//               after it as a citation; with none, that line, and that no record proves it
 //   missing:    how many commits of the target the commit does not hold, then the newest
 //   next:       the one step to take, only with exit 1
 // Exit 0: go on. Exit 1: the target moved, or the full suite is of another commit or did
-// not pass, or after a merge the record does not prove it. Exit 2 with
+// not pass, or a configured suite has no passing run recorded on it. Exit 2 with
 // `target-base: broken: <detail>` on stderr: it cannot tell.
 //
 // It writes nothing but the remote-tracking branch that git fetch updates.
@@ -251,15 +251,17 @@ const validatedOf = (cwd, { validation }) => {
 };
 
 /** What the report says of the full suite: its line, and whether it stops the pull
-    request. A report that does not name the commit proves nothing, and that is told. */
-const reportSuite = (cwd, { commit, text }) => {
-	if (text === null) return { lines: [] };
+    request. A report that does not name the commit proves nothing, and that is told;
+    after a merge of the target (`rounds` > 0) its suite is owed. */
+const reportSuite = (cwd, { commit, text }, rounds) => {
 	const found = SUITE.exec(text);
 	if (found === null)
 		return {
 			lines: [
 				"suite: not shown: the report has no `- Full suite:` line with a commit and an exit code",
 			],
+			// After a merge of the target, a suite from before it may be all there is.
+			isOwed: rounds > 0,
 		};
 	const [, named, exit] = found;
 	const at = commitAt(cwd, named);
@@ -273,18 +275,20 @@ const reportSuite = (cwd, { commit, text }) => {
 		: { lines: [`suite: failed (exit ${exit})`], isOwed: true };
 };
 
-/** The step when the run record does not prove the suite. */
-const recordStep = ({ state, why, next }) =>
-	state === "unconfigured"
-		? `${next} (${why}), then /odin:validate`
-		: `/odin:validate (run \`${next}\` on this very commit and write a new report)`;
+const UNRECORDED =
+	"suite: full suite not proven by a record: set suite.command (odin init --suite)";
 
-/** After a merge of the target only the run record proves the suite on `commit`; the
-    report's line is shown as a citation. A record that cannot be read is broken. */
-const recordSuite = (cwd, commit, said) => {
-	const proof = suiteProofAt(cwd, { commit });
+/** With a suite configured only the run record proves it on `commit`, the report's line
+    shown as a citation; with none, the report's line decides, and that no record proves
+    it is said. A record that cannot be read is broken. */
+const suiteOf = (cwd, validated, rounds) => {
+	if (validated.text === null) return { lines: [] };
+	const said = reportSuite(cwd, validated, rounds);
+	const proof = suiteProofAt(cwd, { commit: validated.commit });
 	if (proof.state === "broken")
 		throw new Error(`the full-suite record: ${proof.why}`);
+	if (proof.state === "unconfigured")
+		return { ...said, lines: [...said.lines, UNRECORDED] };
 	const cited = said.lines.map((line) =>
 		line
 			.replace(/^suite: /, "suite: the report says: ")
@@ -293,15 +297,11 @@ const recordSuite = (cwd, commit, said) => {
 	const lines = [`suite: ${proof.state}: ${proof.why}`, ...cited];
 	return proof.state === "proven"
 		? { lines }
-		: { lines, isOwed: true, step: recordStep(proof) };
-};
-
-/** What proves the full suite on the validated commit: the report before any merge of
-    the target, the run record after one. Without a report nothing is said of the suite. */
-const suiteOf = (cwd, validated, rounds) => {
-	const said = reportSuite(cwd, validated);
-	const isRecorded = rounds > 0 && validated.text !== null;
-	return isRecorded ? recordSuite(cwd, validated.commit, said) : said;
+		: {
+				lines,
+				isOwed: true,
+				step: `/odin:validate (run \`${proof.next}\` on this very commit and write a new report)`,
+			};
 };
 
 const mergeStep = ({ base }, rounds) =>
