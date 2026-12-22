@@ -42,9 +42,6 @@ import { scaled } from "./helpers/timeout.mjs";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const REVIEW_RANGE = join(ROOT, "skills/deep-review/_helpers/review-range.mjs");
 const TEST_TIMEOUT = scaled(120_000);
-// The test that runs the whole review-range suite takes about 50 s alone and once
-// timed out at 120 s in a full Windows run: about 3x its own time (W4h E).
-const REVIEW_RANGE_RUN_TIMEOUT = scaled(180_000);
 
 /** Paths for which `predicate` does not answer `want`. */
 const mismatches = (predicate, paths, want) =>
@@ -245,24 +242,6 @@ function reviewRangeRun(file) {
 	}
 }
 
-/**
- * "OK" when a sibling Vitest suite under the repository root passes on its own run.
- * Those suites were plain `node <file>` scripts that printed OK last; they now run
- * under Vitest, so this runs them the same way and throws (with its output) on failure.
- */
-const scriptResult = (script) => {
-	execFileSync(
-		process.execPath,
-		[join(ROOT, "node_modules/vitest/vitest.mjs"), "run", script],
-		{
-			cwd: ROOT,
-			encoding: "utf-8",
-			stdio: ["ignore", "pipe", "pipe"],
-		},
-	);
-	return "OK";
-};
-
 describe("path vocabulary (S3)", () => {
 	it("recognizes every manifest and lockfile of the union", () => {
 		expect.soft(mismatches(isManifest, MANIFESTS, true)).toEqual([]);
@@ -367,14 +346,9 @@ describe("path vocabulary (S3)", () => {
 				.filter(([, want, got]) => got !== want)
 				.map(([file, want, got]) => `${file}: got ${got}, want ${want}`);
 			expect.soft(wrong).toEqual([]);
-			expect.soft(scriptResult("tests/review-range.test.mjs")).toBe("OK");
 		},
-		REVIEW_RANGE_RUN_TIMEOUT,
+		TEST_TIMEOUT,
 	);
-
-	it("keeps the existing source vocabulary", () => {
-		expect(scriptResult("tests/source-vocab.test.mjs")).toBe("OK");
-	});
 
 	// S4 B34: the S3 residual test debt (s3-review-2-probe.txt) — pins only.
 	it(

@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { TEMP_PREFIX } from "../../../skills/_shared/odin-temp.mjs";
 import { realPath } from "../../../skills/_shared/real-path.mjs";
 import { GIT_LOCATION } from "../../../skills/_shared/reprove-red.mjs";
+import { repoCopy } from "../../helpers/repo-copy.ts";
 
 export const ODIN_BIN = fileURLToPath(
 	new URL("../../../bin/odin", import.meta.url),
@@ -80,15 +81,16 @@ export const zooRepo = (
 	dir = zooFolder(),
 	{ autocrlf = false, longpaths = false } = {},
 ) => {
-	mkdirSync(dir, { recursive: true });
-	const git = (...args) => gitIn(dir, args);
-	git("init", "-q", "-b", "main");
-	git("config", "user.email", "zoo@example.invalid");
-	git("config", "user.name", "zoo");
-	git("config", "core.autocrlf", String(autocrlf));
-	git("config", "gc.auto", "0");
-	git("config", "maintenance.auto", "false");
-	if (longpaths) git("config", "core.longpaths", "true");
+	repoCopy(`zoo ${autocrlf} ${longpaths}`, dir, (at) => {
+		const git = (...args) => gitIn(at, args);
+		git("init", "-q", "-b", "main");
+		git("config", "user.email", "zoo@example.invalid");
+		git("config", "user.name", "zoo");
+		git("config", "core.autocrlf", String(autocrlf));
+		git("config", "gc.auto", "0");
+		git("config", "maintenance.auto", "false");
+		if (longpaths) git("config", "core.longpaths", "true");
+	});
 	return repoHandles(dir);
 };
 

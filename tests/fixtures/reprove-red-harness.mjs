@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { realPath } from "../../skills/_shared/real-path.mjs";
+import { repoCopy } from "../helpers/repo-copy.ts";
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
 export const HELPER = join(ROOT, "skills/_shared/reprove-red.mjs");
@@ -36,11 +37,12 @@ export const git = (repo, ...args) =>
 
 /** A fresh repository with no commit, in `at` (default: a new temp folder). */
 export const newRepo = (at = tempDir()) => {
-	mkdirSync(at, { recursive: true });
-	git(at, "init", "-q", "-b", "main");
-	git(at, "config", "user.email", "s2@example.invalid");
-	git(at, "config", "user.name", "s2");
-	git(at, "config", "core.autocrlf", "false");
+	repoCopy("reprove-red", at, (dir) => {
+		git(dir, "init", "-q", "-b", "main");
+		git(dir, "config", "user.email", "s2@example.invalid");
+		git(dir, "config", "user.name", "s2");
+		git(dir, "config", "core.autocrlf", "false");
+	});
 	return at;
 };
 
