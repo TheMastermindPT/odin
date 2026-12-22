@@ -3,7 +3,7 @@
 // as the session gets it. A question is named by its id, `ba0a70fa.4`: the start of the
 // session's id, and the turn that asked.
 //
-// Importable: idOf, answerWith, plain, wordLines, readable, questionText, answerPrompt.
+// Importable: idOf, answerWith, Question, plain, wordLines, readable, questionText, answerPrompt.
 
 import { stripVTControlCharacters } from "node:util";
 import type { Turn } from "./run-host.ts";
@@ -14,9 +14,13 @@ const SHORT = 8;
 export const idOf = ({ id, turn }: Turn): string =>
 	`${id.slice(0, SHORT)}.${turn}`;
 
+/** The command that gives the words `text` as the answer to `id`. */
+const answerTo = (id: string, text = "<text>"): string =>
+	`odin run --answer-to=${id} --answer="${text}"`;
+
 /** The command that gives the words `text` to the session of `turn`. */
-export const answerWith = (turn: Turn, text = "<text>"): string =>
-	`odin run --answer-to=${idOf(turn)} --answer="${text}"`;
+export const answerWith = (turn: Turn, text?: string): string =>
+	answerTo(idOf(turn), text);
 
 /** `text` on one line, without control characters: it is printed on a terminal. */
 export const plain = (text: string): string =>
@@ -35,10 +39,17 @@ export const wordLines = (text: string): readonly string[] => {
 	return shown.split(/\r?\n/).map((line) => ` | ${line}`.trimEnd());
 };
 
+/** `text` with the number of the option `index` before it, unless it brings it, as the
+    options of a decision do (run-decision.ts). */
+const withNumber = (text: string, index: number): string => {
+	const number = `${index + 1}. `;
+	return text.startsWith(number) ? text : `${number}${text}`;
+};
+
 const optionLine = (option: unknown, index: number): string => {
 	const { label, description } = Object(option) as Fields;
 	const detail = typeof description === "string" ? `: ${description}` : "";
-	return `   ${index + 1}. ${plain(`${String(label ?? option)}${detail}`)}`;
+	return `   ${plain(withNumber(`${String(label ?? option)}${detail}`, index))}`;
 };
 
 const questionLines = (asked: unknown): readonly string[] => {
@@ -52,13 +63,14 @@ export const readable = (asked: string): readonly string[] =>
 	listOf(asked)?.flatMap(questionLines) ??
 	asked.split("\n").map((line) => ` ? ${plain(line)}`);
 
-type Question = { readonly step: Turn; readonly asked: string };
+/** Questions with the id that an answer names. */
+export type Question = { readonly id: string; readonly asked: string };
 
-/** The questions a turn asked for a person, and once more on one line for a program. */
-export const questionText = ({ step, asked }: Question): string =>
+/** The questions for a person, and once more on one line for a program. */
+export const questionText = ({ id, asked }: Question): string =>
 	[
 		...readable(asked),
-		`Answer with ${answerWith(step)}`,
+		`Answer with ${answerTo(id)}`,
 		`${QUESTION} ${plain(asked)}`,
 		"",
 	].join("\n");

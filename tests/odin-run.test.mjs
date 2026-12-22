@@ -201,7 +201,7 @@ describe("a whole slice", () => {
 			expect(envelope.data).toMatchObject({
 				stopped: "person",
 				state: "review-or-accept",
-				asked: null,
+				id: expect.stringMatching(/^[0-9a-f]{8}\.d$/),
 			});
 			expect(envelope.data.steps.map((s) => s.outcome)).toEqual([
 				"finished",
@@ -232,7 +232,14 @@ describe("a whole slice", () => {
 			expect(envelope.data).toMatchObject({
 				stopped: "person",
 				state: "review-or-accept",
-				asked: null,
+			});
+			expect(JSON.parse(envelope.data.asked).questions[0]).toMatchObject({
+				header: envelope.data.id,
+				options: [
+					{ label: "1. Accept" },
+					{ label: "2. Review it first" },
+					{ label: "3. Request changes" },
+				],
 			});
 		},
 		TIMEOUT,

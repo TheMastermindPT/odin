@@ -95,6 +95,8 @@ type Start = {
 	readonly lead: Lead;
 	/** The language to speak to the developer in, or null when none was given. */
 	readonly language: string | null;
+	/** The variables that keep its load low (run-load.ts). */
+	readonly load: { readonly [name: string]: string };
 };
 
 const speakIn = (language: string): string =>
@@ -162,7 +164,7 @@ export class Host {
 			[LAUNCHER, "start", base],
 			{
 				cwd,
-				env: { ...env, ODIN_RUN: "1" },
+				env: { ...env, ...as.load, ODIN_RUN: "1" },
 				stdio: "ignore",
 				windowsHide: true,
 			},

@@ -7,6 +7,8 @@
 //   <base>.jsonl   a first line `odin_start` with its pid, what `claude` printed (one JSON
 //                  event a line), and a last line `odin_exit` with how it ended;
 //   <base>.err     what `claude` printed on stderr.
+// It runs below normal priority, and so does all that `claude` starts: the programs of
+// the developer go first (run-priority.ts).
 // The `.json` is deleted once it is read. The `.jsonl` must be new: the same turn never
 // runs twice, and one that was given up (run-host.ts claim) never runs. No last line means this
 // process was killed, which run-watch.ts tells by the pid.
@@ -15,6 +17,7 @@ import { spawn } from "node:child_process";
 import { openSync, readFileSync, rmSync, writeSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { spawnToolSync } from "../skills/_shared/spawn-tool.mjs";
+import { stepBack } from "./run-priority.ts";
 
 const [, , first = "", second = ""] = process.argv;
 
@@ -32,6 +35,7 @@ const runTurn = (base: string): void => {
 		readFileSync(`${base}.json`, "utf-8"),
 	) as { args: string[]; prompt: string; cwd: string };
 
+	stepBack();
 	const out = openSync(`${base}.jsonl`, "ax", 0o600);
 	const err = openSync(`${base}.err`, "a", 0o600);
 	rmSync(`${base}.json`);

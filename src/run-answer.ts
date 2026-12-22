@@ -11,12 +11,20 @@
 // takes it back (withdrawAnswer): what stands as the human answer is never one that no
 // session heard.
 //
-// Importable: answerRecord, keepAnswer, withdrawAnswer, CHANGED_NOTE, Kept.
+// The window that asked may stand in another worktree. Its own hook then kept the answer
+// there too, where it would look like an answer to whatever is recorded from there next,
+// so it is dropped there once it is kept here (dropAnswerTo).
+//
+// Importable: answerRecord, keepAnswer, withdrawAnswer, readAnswerOf, putAnswer, dropAnswer,
+// dropAnswerTo, CHANGED_NOTE, Kept.
 
 import { createHash } from "node:crypto";
 import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { readLastAnswer } from "../skills/_shared/approval.mjs";
+import {
+	type LastAnswer,
+	readLastAnswer,
+} from "../skills/_shared/approval.mjs";
 import { listOf } from "./run-question.ts";
 import { plain } from "./run-show.ts";
 import type { Repo } from "./status-git.ts";
@@ -40,7 +48,7 @@ type Given = {
 export type Kept = {
 	readonly at: string;
 	readonly question_at: string | null;
-	readonly questions: readonly unknown[];
+	readonly questions: LastAnswer["questions"];
 };
 
 type Asked = { readonly [field: string]: unknown };
@@ -84,13 +92,16 @@ const labelIn = (
 	return labels.length === 1 ? String(labels[0]) : "other";
 };
 
+const hashOf = (text: string): string =>
+	createHash("sha256").update(text).digest("hex");
+
 const recordOf = (asked: unknown, answer: Answer) => {
 	const fields = Object(asked) as Asked;
 	const { question, header } = fields;
 	const text = typeof question === "string" ? question : "";
 	return {
 		header: typeof header === "string" ? header : null,
-		question_sha256: createHash("sha256").update(text).digest("hex"),
+		question_sha256: hashOf(text),
 		answer: labelIn(fields, answer),
 	};
 };
@@ -107,8 +118,57 @@ export const answerRecord = (given: Given): Kept => {
 	};
 };
 
-const fileOf = ({ gitDir }: Repo): string =>
+const fileOf = ({ gitDir }: Pick<Repo, "gitDir">): string =>
 	join(gitDir, "odin", "last-answer.json");
+
+/** The human answer kept in the worktree of `repo` (approval.mjs readLastAnswer). */
+export const readAnswerOf = (
+	repo: Pick<Repo, "gitDir">,
+): ReturnType<typeof readLastAnswer> => readLastAnswer(fileOf(repo));
+
+/** Writes `last` as the human answer of `repo`'s worktree, through a temp file so that no
+    reader sees half of it. */
+export const putAnswer = (
+	repo: Pick<Repo, "gitDir">,
+	last: LastAnswer,
+): void => {
+	const file = fileOf(repo);
+	mkdirSync(dirname(file), { recursive: true });
+	const next = `${file}.${process.pid}.tmp`;
+	try {
+		writeFileSync(next, JSON.stringify(last));
+		renameSync(next, file);
+	} finally {
+		rmSync(next, { force: true });
+	}
+};
+
+/** Removes the human answer of `repo`'s worktree while it is still `gone`. */
+export const dropAnswer = (
+	repo: Pick<Repo, "gitDir">,
+	gone: LastAnswer,
+): void => {
+	const { last } = readAnswerOf(repo);
+	if (last?.at === gone.at && last.session_id === gone.session_id)
+		rmSync(fileOf(repo), { force: true });
+};
+
+/** Removes the human answer of `repo`'s worktree when it is to the questions `asked`. A
+    window may have shown them on one line. */
+export const dropAnswerTo = (
+	repo: Pick<Repo, "gitDir">,
+	asked: string,
+): void => {
+	const { last } = readAnswerOf(repo);
+	if (last === undefined || last.questions.length === 0) return;
+	const hashes = new Set(
+		(listOf(asked) ?? [{ question: asked }])
+			.map((one) => String(Object(one).question ?? ""))
+			.flatMap((text) => [hashOf(text), hashOf(plain(text))]),
+	);
+	if (last.questions.every((one) => hashes.has(one.question_sha256)))
+		dropAnswer(repo, last);
+};
 
 /** Whether the human answer in `file` is as new as `kept`, such as one the developer gave
     in a window of the worktree since. */
@@ -125,18 +185,8 @@ export const withdrawAnswer = (repo: Repo, id: string, { at }: Kept): void => {
 	if (last?.session_id === id && last.at === at) rmSync(file);
 };
 
-/** Writes the answer that the session `id` got, through a temp file so that no reader sees
-    half of it. */
+/** Writes the answer that the session `id` got. */
 export const keepAnswer = (repo: Repo, id: string, kept: Kept): void => {
-	const file = fileOf(repo);
-	if (isNewer(file, kept)) return;
-	mkdirSync(dirname(file), { recursive: true });
-	const next = `${file}.${process.pid}.tmp`;
-	try {
-		const last = { ...kept, session_id: id, worktree: repo.root };
-		writeFileSync(next, JSON.stringify(last));
-		renameSync(next, file);
-	} finally {
-		rmSync(next, { force: true });
-	}
+	if (isNewer(fileOf(repo), kept)) return;
+	putAnswer(repo, { ...kept, session_id: id, worktree: repo.root });
 };

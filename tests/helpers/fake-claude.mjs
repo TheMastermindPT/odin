@@ -4,7 +4,8 @@
 // src/run-host.ts makes, in the shapes the real program printed:
 //   claude -p (--session-id | --resume) <id> --output-format stream-json ...
 //   claude agents --json   the sessions of its calls that still run, or `agents.txt`
-// the first with the prompt on stdin, and fails on any other. A call is kept in `calls.jsonl`, then
+// the first with the prompt on stdin, and fails on any other. A call is kept in `calls.jsonl`, with its
+// priority and the worker limits it was given, then
 // the fake works until the test tells it what to print (`print`) and how to end (`end`).
 
 import {
@@ -17,7 +18,8 @@ import {
 } from "node:fs";
 import { delimiter, join } from "node:path";
 
-const PROGRAM = `import { appendFileSync, existsSync, readFileSync, unlinkSync } from "node:fs";
+const PROGRAM = `import { getPriority } from "node:os";
+import { appendFileSync, existsSync, readFileSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
@@ -38,7 +40,8 @@ if (args[0] !== "-p" || at("--output-format") !== "stream-json") {
 }
 const turn = args.includes("--resume") ? "--resume" : "--session-id";
 appendFileSync(join(here, "calls.jsonl"), JSON.stringify({
-	args, turn, id: at(turn), cwd: process.cwd(), mark: process.env.ODIN_RUN,
+	args, turn, id: at(turn), cwd: process.cwd(), mark: process.env.ODIN_RUN, priority: getPriority(),
+	load: { pytest: process.env.PYTEST_XDIST_AUTO_NUM_WORKERS ?? null, vitest: process.env.VITEST_MAX_WORKERS ?? null },
 	prompt: readFileSync(0, "utf-8"), pid: process.pid,
 }) + "\\n");
 const wait = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);

@@ -8,6 +8,9 @@
 // `.odin/config.json`: that file belongs to one repository, the slots to the computer.
 // ODIN_QUEUE_DIR names another folder than `~/.odin-queue/<host>`.
 //
+// Inside a run of odin, Stryker and mutmut get an option for how many workers they use
+// (run-load.ts heavyCommand).
+//
 // A command that runs inside a slot and calls `odin queue` again runs at once, in the slot
 // its caller has (HELD_VARIABLE): waiting for that slot would never end.
 //
@@ -47,6 +50,7 @@ import {
 	releaseSlot,
 	type Turn,
 } from "./queue-slots.ts";
+import { heavyCommand } from "./run-load.ts";
 import { plain } from "./run-show.ts";
 import { sleep } from "./sleep.ts";
 import { recordRun, startRun } from "./suite-log.ts";
@@ -275,7 +279,7 @@ const runRecorded = (
 };
 
 const runInTurn = (at: At, wanted: Wanted): number => {
-	const { command } = wanted;
+	const command = heavyCommand(wanted.command, at);
 	if (findCommand(command[0], at) === "")
 		throw new QueueFailure(
 			NOT_FOUND,

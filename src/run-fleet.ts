@@ -12,8 +12,8 @@
 // unknown id, or one that cannot be told. run.ts calls checkAnswer under the lock of the
 // worktree, so of two callers with one question only the first is let through.
 //
-// Importable: fleetOf, goneLogs, worktreeOf, checkAnswer, questionId, QuestionId, Place,
-// Gone.
+// Importable: fleetOf, pathsOf, mainOf, logAt, isFollowed, goneLogs, worktreeOf,
+// checkAnswer, questionId, QuestionId, Place, Gone.
 
 import { existsSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -81,26 +81,34 @@ const isLeft = (turn: Newest | undefined): turn is Newest =>
 const unfollowed = (step: Step, path: string): string =>
 	`cannot tell whether ${nameOf(step)} has asked something, since no odin run follows its session; run odin run in ${path}`;
 
+/** Whether an `odin run` works in the worktree of `log` now. */
+export const isFollowed = (log: RunLog): boolean => isLockHeld(log, new Date());
+
 const stateIn = (path: string, log: RunLog): State => {
-	const isFollowed = (): boolean => isLockHeld(log, new Date());
 	// Looked at before and after the log is read: a run may start or end in between.
-	const wasFollowed = isFollowed();
+	const wasFollowed = isFollowed(log);
 	const turn = log.newest();
 	if (turn === null || turn.ended !== null) return { kind: "idle" };
 	if (turn.asked !== null) return { kind: "open", turn, asked: turn.asked };
-	if (wasFollowed || isFollowed()) return { kind: "working", turn };
+	if (wasFollowed || isFollowed(log)) return { kind: "working", turn };
 	return { kind: "unknown", why: unfollowed(turn.step, path) };
 };
 
-const logAt = ({ commonDir }: Home, path: string): RunLog =>
+export const logAt = ({ commonDir }: Home, path: string): RunLog =>
 	new RunLog({ commonDir, root: path, gitDir: gitDirOf(path) });
 
 /** The worktrees of the repository that are there. One that git still lists may be on a
     drive that is away. */
-const pathsOf = ({ root }: Home): readonly string[] =>
+export const pathsOf = ({ root }: Home): readonly string[] =>
 	listWorktrees(root)
 		.filter(({ bare, path }) => !bare && existsSync(path))
 		.map(({ path }) => path);
+
+/** The main checkout, or null when the repository is bare. Git lists it first. */
+export const mainOf = ({ root }: Pick<Home, "root">): string | null => {
+	const [first] = listWorktrees(root);
+	return first === undefined || first.bare ? null : first.path;
+};
 
 /** Every worktree of the repository that is there, with what its log says now. */
 export const fleetOf = (repo: Home): readonly Place[] =>
