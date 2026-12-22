@@ -50,7 +50,7 @@ import {
 	type FeatureView,
 } from "./status-artifacts.ts";
 import { agoText, waitingOn } from "./status-waiting.ts";
-import { targetMerges } from "./target-merge.ts";
+import { targetMerges, targetMergesIn } from "./target-merge.ts";
 
 export type Outcome = Placed & {
 	readonly context: string;
@@ -151,6 +151,7 @@ const designOutcome = (r: NextReads, file: string, call: Call): Placed => {
 		base,
 		head: tip,
 		merged,
+		merges: targetMergesIn(r.root, { base, tip }),
 		fast: lane.fast,
 		toAccept: [],
 		later: null,

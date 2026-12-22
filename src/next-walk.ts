@@ -43,7 +43,7 @@ import {
 import { sliceCandidate } from "./slice-candidate.ts";
 import type { FeatureView, SliceView } from "./status-artifacts.ts";
 import { namedSlice } from "./status-resolve.ts";
-import { afterMerges, targetMerges } from "./target-merge.ts";
+import { afterMerges, targetMerges, targetMergesIn } from "./target-merge.ts";
 
 /** A slice's place in the walk: passed with its commit, or a step. */
 type Walked =
@@ -358,6 +358,10 @@ class FeatureWalk {
 			base: range.base,
 			head: range.candidate,
 			merged: targetMerges(this.r.root, range.candidate),
+			merges: targetMergesIn(this.r.root, {
+				base: range.base,
+				tip: range.candidate,
+			}),
 			fast: lane.fast,
 			toAccept: this.slices
 				.filter((s) => acceptedCommit(s) === null)

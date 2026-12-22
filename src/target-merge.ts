@@ -12,7 +12,9 @@
 //   afterMerges   the base of a later slice: the last target merge right after `base`, so
 //                 that the slice is not judged by what the merge brought in.
 //
-// Importable: INTEGRATION_REFS, targetMerges, afterMerges, TargetMerges.
+//   targetMergesIn  every merge of the target in a range, for the validations it outdates.
+//
+// Importable: INTEGRATION_REFS, targetMerges, targetMergesIn, afterMerges, TargetMerges.
 
 import { isAncestor } from "../skills/_shared/acceptance.mjs";
 import { gitProblem } from "./git.ts";
@@ -79,17 +81,29 @@ export const targetMerges = (
 	return work === tip ? null : { work, clean };
 };
 
+/** The first-parent commits of `base..tip`, oldest first. */
+const lineOf = (root: string, base: string, tip: string): string[] => {
+	const range = `${base}..${tip}`;
+	const run = readGit(root, ["rev-list", "--first-parent", "--reverse", range]);
+	if (!run.ok) throw new Error(`cannot read ${range}: ${gitProblem(run)}`);
+	return run.stdout.split("\n").filter(Boolean);
+};
+
+/** The merges of the target on the feature's own line in `base..tip`, oldest first. */
+export const targetMergesIn = (
+	root: string,
+	{ base, tip }: { readonly base: string; readonly tip: string },
+): string[] =>
+	lineOf(root, base, tip).filter((commit) => mergeAt(root, commit) !== null);
+
 /** `base`, or the last of the target merges that come right after it on the way to
     `candidate`. */
 export const afterMerges = (
 	root: string,
 	{ base, candidate }: { readonly base: string; readonly candidate: string },
 ): string => {
-	const range = `${base}..${candidate}`;
-	const run = readGit(root, ["rev-list", "--first-parent", "--reverse", range]);
-	if (!run.ok) throw new Error(`cannot read ${range}: ${gitProblem(run)}`);
 	let last = base;
-	for (const commit of run.stdout.split("\n").filter(Boolean)) {
+	for (const commit of lineOf(root, base, candidate)) {
 		if (mergeAt(root, commit)?.own !== last) break;
 		last = commit;
 	}

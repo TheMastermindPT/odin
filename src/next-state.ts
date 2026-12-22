@@ -323,6 +323,8 @@ export type Ending = {
 	readonly head: string;
 	/** What the merges of the target on top of `head` stand on (target-merge.ts). */
 	readonly merged?: TargetMerges | null;
+	/** Every merge of the target in base..head: a validation before one does not count. */
+	readonly merges?: readonly string[];
 	readonly fast: boolean;
 	readonly toAccept: readonly string[];
 	/** The first slice the intent still plans and nobody designed, or null. */
@@ -346,12 +348,17 @@ const fixRounds = (look: ChainLook, end: Ending): number =>
 		head: covered(end).at(-1) ?? end.head,
 	});
 
-/** The validation reports that count. On a merge of the target only those of the merge
-    itself do, and those that name no commit. */
-const reportsOn = (look: ChainLook, { doc, head, merged }: Ending) =>
+/** The validation reports that count. Once the target was merged, only those of a commit
+    git knows that no merge came after. */
+const reportsOn = (look: ChainLook, { doc, merges = [] }: Ending) =>
 	look
 		.validations(doc)
-		.filter(({ commit }) => !merged || !commit || commit === head);
+		.filter(
+			({ commit }) =>
+				merges.length === 0 ||
+				(!!commit &&
+					!merges.some((m) => m !== commit && look.reaches(commit, m))),
+		);
 
 /** The call that designs the planned slice `later`. */
 const designOf = ({ doc }: Ending, later: string): string =>
@@ -626,15 +633,15 @@ const noneAtHead = (
 /** True when a finished, validated feature only merged the target since, without a
     conflict: what was settled about its reviews stays settled. */
 const isOnlyMerged = (look: ChainLook, end: Ending): boolean =>
-	Boolean(end.merged) &&
+	(end.merged?.clean.length ?? 0) > 1 &&
 	end.toAccept.length === 0 &&
 	end.later === null &&
 	look
 		.validations(end.doc)
 		.some(
 			({ commit, verdict }) =>
-				commit === end.head ||
-				(verdict === "pass" && covered(end).includes(commit ?? "")),
+				covered(end).includes(commit ?? "") &&
+				(commit === end.head || verdict === "pass"),
 		);
 
 /** The reviews of the newest reviewed commit among those that cover the head. */

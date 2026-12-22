@@ -7,6 +7,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
+import { targetMerges } from "../src/target-merge.ts";
 import {
 	approved,
 	commit,
@@ -265,6 +266,58 @@ describe("other merges stay as they were", () => {
 			const { envelope } = odin(w.dir, ["preflight"]);
 			expect(envelope.data).toMatchObject({ base: w.X, candidate: M });
 			preflightAt(w.dir, M);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a merge on main itself is main's own history, not a merge of the target",
+		() => {
+			const w = world(temp());
+			git(w.dir, "switch", "-q", "main");
+			git(w.dir, "merge", "-q", "--no-ff", "--no-edit", "feat/s1");
+			const M = git(w.dir, "rev-parse", "HEAD");
+			expect(targetMerges(w.dir, M)).toBeNull();
+		},
+		TIMEOUT,
+	);
+});
+
+describe("review round findings", () => {
+	it(
+		"a report on a merge solved by hand does not skip its deep review",
+		() => {
+			const w = validated();
+			otherFeatureLands(w.dir, "src/a.mjs");
+			const M = mergeMainByHand(w.dir);
+			report(w.dir, "v2", { at: M, date: "2026-12-02" });
+			expect(next(w.dir).envelope.data.state).toBe("deep-review-owed");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a reviewed commit on top of a clean merge owes its own validation",
+		() => {
+			const w = validated();
+			otherFeatureLands(w.dir);
+			mergeMain(w.dir);
+			const C = commit(w.dir, "src/a.mjs", "a2\n", "after the merge");
+			recordAcceptance(join(w.dir, S1), C, w.dir);
+			review(w.dir, "r2", { branch: "feat/s1", commit: C });
+			expect(next(w.dir).envelope.next).toBe(VALIDATE);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a report that names no commit git knows does not count on a merge",
+		() => {
+			const w = validated();
+			otherFeatureLands(w.dir);
+			mergeMain(w.dir);
+			report(w.dir, "v2", { at: "abcdef1", date: "2026-12-02" });
+			expect(next(w.dir).envelope.next).toBe(VALIDATE);
 		},
 		TIMEOUT,
 	);
