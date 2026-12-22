@@ -300,11 +300,14 @@ runs a command when no other `odin queue` on this computer runs one, in any repo
 Example: `odin queue --label "full suite" -- pnpm test`. The command is one program with
 its arguments; for a shell line use `-- bash -c "<line>"`.
 
-Each finished run is recorded with its commit and whether the work tree was clean.
-`odin suite-proof [--commit <rev>]` reads that record: exit 0 when a run of
-`suite.command` (`.odin/config.json`) passed on exactly that commit with a clean
-tree, 1 when it is owed (`next` names the command), 2 when the record is broken. A
-written `Full suite` line proves nothing; cite `odin suite-proof`.
+Each finished run is recorded with its commit and whether the work tree was clean (an
+untracked file git does not ignore makes it unclean). `odin suite-proof [--commit <rev>]`
+reads that record: exit 0 `proven` when a run of `suite.command` (`.odin/config.json`)
+passed on exactly that commit with a clean tree, 1 `owed` (`next` names the command), 0
+`unconfigured` with verdict `uncertain` when no suite is set, 2 when the record is broken.
+A written `Full suite` line proves nothing; cite `odin suite-proof`. Its summary names
+the command that ran; an uncommitted config can swap that command unseen, and the record
+cannot stop it, so check the named command.
 
 While it waits it prints who runs (label, folder, since when) to stderr, again every
 minute. That is waiting, not a hang: do not stop it and do not start the command without
