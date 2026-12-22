@@ -311,8 +311,10 @@ stop for a decision (accept, another slice or finish, approve) has an id too: as
 with its `header` kept as the id and its option labels (`1. Accept`) unchanged: translate
 only the question and the option descriptions. A changed label counts as no decision. Then give the answer with
 `odin run --answer-to=<id> --answer="<label>"`. That keeps it for that worktree's feature
-only; then carry it out (for example `odin accept <slice> --commit` in the main checkout)
-and start that worktree's `odin run` again. When the window was closed, `odin run
+only. An answer to an `odin run` decision proves no approval or acceptance until it is
+given with `--answer-to`, so always give it that way before recording one; then carry it
+out (for example `odin accept <slice> --commit` in the main checkout) and start that
+worktree's `odin run` again. When the window was closed, `odin run
 --questions` lists what waits, then start each run again.
 
 **Claude usage limit.** When a turn hits it, the run prints when it goes on, sleeps, then
@@ -334,11 +336,15 @@ and start `odin run` again: the next run carries out the choice itself, so do no
 and never clean the worktree yourself. A label that is no choice prints
 `NO CHOICE: ... is still open`: nothing was chosen, so ask again with the option labels
 unchanged. When a chosen resume never reaches Claude, the next `odin run` asks again under
-a new id (noting that the last try did not reach Claude): ask it again with that id. An
+a new id (noting that the last try did not reach Claude): ask it again with that id. After
+this choice, an earlier answer that the ended session had not recorded is asked again: ask
+it again and never reuse the old one. An
 unreadable transcript folder or answer file stops `broken` (exit 2) and starts nothing.
 Without a Claude window, only `odin run --answer-to=<session>.<turn> --answer="go on"`
 works to resume the session (printed on both the live stop and `--dry-run`, when the
-transcript is present); starting the step anew is taken only from a Claude window.
+transcript is present; once an `odin` command ran after the session ended, it can be
+answered only while `odin next` still names its step); starting the step anew is taken
+only from a Claude window.
 `odin run --dry-run` names the interrupted session, why it ended, and both ways on (or
 only starting anew from a Claude window when the transcript is gone).
 
