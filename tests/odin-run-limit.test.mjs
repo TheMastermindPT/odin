@@ -7,8 +7,16 @@
 // forever; and usage that Claude did not give is unknown, never 0.
 
 import { spawn } from "node:child_process";
-import { cpSync, existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+	cpSync,
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { hostname } from "node:os";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
@@ -17,7 +25,7 @@ import { runCommand, runFeature } from "../src/run.ts";
 import { CONTINUE } from "../src/run-pause.ts";
 import { fakeClaude, result, text } from "./helpers/fake-claude.mjs";
 import { commit, S1, withRunner, world } from "./helpers/next-fixtures.mjs";
-import { commonDirOf, git, gitDirOf, temps } from "./helpers/status.mjs";
+import { commonDirOf, git, gitDirOf, put, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
 const TIMEOUT = scaled(240_000);
@@ -193,13 +201,13 @@ describe("at Claude's usage limit the run waits by itself", () => {
 			expect(two).toMatchObject({ turn: "--resume", id: one.id });
 			expect(two.prompt.startsWith(CONTINUE)).toBe(true);
 			const log = logOf(w);
-			expect(log.filter((line) => line.event === "paused")).toEqual([
-				expect.objectContaining({
-					id: one.id,
-					turn: 1,
-					until: expect.any(String),
-				}),
-			]);
+			const [waited, ended, ...paused] = log.filter(
+				(line) => line.event === "paused",
+			);
+			expect(paused).toEqual([]);
+			expect(waited).toMatchObject({ id: one.id, turn: 1 });
+			// The second ends the pause when the run takes its place again.
+			expect(Date.parse(ended.until)).toBeLessThan(Date.parse(waited.until));
 			expect(log.filter((line) => line.event === "ended")).toEqual([
 				expect.objectContaining({ turn: 1, tokens: 1_218_000 }),
 				expect.objectContaining({ turn: 2, tokens: 2_000, cached: 180_000 }),
@@ -578,6 +586,93 @@ describe("what the review asked to pin down", () => {
 			expect(exitCode).toBe(2);
 			expect(envelope.summary).toMatch(/exit 3/);
 			expect(waits).toEqual([]);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("other limits, and the places of run.max_features", () => {
+	it.each([
+		"You've hit your context limit",
+		"You've hit your rate limit · resets 6pm (UTC)",
+	])(
+		"%s is no usage limit: the run stops as before",
+		(words) => {
+			const w = toBuild();
+			const { exitCode, waits, said } = run(w, [
+				() => w.claude.called(1),
+				() => w.claude.limit(words),
+			]);
+			expect(exitCode).toBe(2);
+			expect(waits).toEqual([]);
+			expect(said.join("\n")).not.toMatch(/usage limit/);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"after the wait it takes a place again, and waits for one while none is free",
+		() => {
+			const w = toBuild();
+			const other = `${dirname(w.dir)}/other`;
+			git(w.main, "worktree", "add", "-q", "-b", "feat/other", other, "main");
+			put(
+				w.main,
+				".odin/config.json",
+				JSON.stringify({ version: 1, run: { max_features: 1 } }),
+			);
+			const folder = join(
+				commonDirOf(w.main),
+				"odin",
+				"run",
+				cycleShardId(other),
+			);
+			const lock = join(folder, "lock");
+			mkdirSync(lock, { recursive: true });
+			const owner = {
+				pid: process.pid,
+				host: hostname(),
+				started_at: new Date(),
+			};
+			writeFileSync(join(lock, "owner.json"), JSON.stringify(owner));
+			const turn = { id: "4f1c2b7e-0000-4000-8000-000000000000", turn: 1 };
+			const line = (fields) => `${JSON.stringify({ ...turn, ...fields })}\n`;
+			const later = new Date(Date.now() + 60 * MIN).toISOString();
+			put(folder, "steps.jsonl", line({ event: "paused", until: later }));
+			let naps = 0;
+			const { exitCode, said } = run(
+				w,
+				[
+					() => w.claude.called(1),
+					() => w.claude.print(text("Working on the tests.")),
+					() => w.claude.limit("You've hit your limit"),
+					atCall(w, 2, () => {
+						build(w);
+						w.claude.end();
+					}),
+				],
+				{
+					wait: () => {
+						naps += 1;
+						// The other feature goes on while this one waits, and stops later.
+						if (naps === 1)
+							put(
+								folder,
+								"steps.jsonl",
+								line({ event: "paused", until: new Date(0).toISOString() }),
+							);
+						if (naps === 17) rmSync(lock, { recursive: true, force: true });
+						expect(w.claude.calls()).toHaveLength(1);
+						return "rested";
+					},
+				},
+			);
+			expect(exitCode).toBe(1);
+			expect(naps).toBe(17);
+			expect(said.filter((text) => text.includes("run.max_features"))).toEqual([
+				"alpha s1: implement    the usage limit has reset, but 1 feature runs already and run.max_features allows 1; it goes on when one stops. Stop with Ctrl+C.",
+			]);
+			expect(w.claude.calls()).toHaveLength(2);
 		},
 		TIMEOUT,
 	);

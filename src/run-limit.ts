@@ -10,7 +10,10 @@
 // worktree's lock and counts the others inside one lock of the repository
 // (`<git-common-dir>/odin/run-start`), held for that moment only.
 //
-// Importable: maxFeatures, startWithin.
+// A run that waited for the usage limit takes a place again before it goes on
+// (roomWithin), so that the limit holds then too.
+//
+// Importable: maxFeatures, startWithin, roomWithin.
 
 import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
@@ -163,6 +166,27 @@ export const startWithin = (
 			own.release();
 			throw error;
 		}
+	} finally {
+		start.release();
+	}
+};
+
+/** True, after `claim` ran, when fewer features than `limit` are at work in the other
+    worktrees of `repo`: looked at under the start lock, so that two runs that go on at
+    once do not both take the last place. */
+export const roomWithin = (
+	repo: Home,
+	limit: number,
+	{
+		claim,
+		sleep,
+	}: { readonly claim: () => void; readonly sleep: (ms: number) => void },
+): boolean => {
+	const start = startLock(repo, sleep);
+	try {
+		if (othersOf(repo).length >= limit) return false;
+		claim();
+		return true;
 	} finally {
 		start.release();
 	}

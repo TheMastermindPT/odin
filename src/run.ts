@@ -74,11 +74,11 @@ import {
 import { Host } from "./run-host.ts";
 import { keepLanguage, languageGiven, languageIn } from "./run-language.ts";
 import { leadOf } from "./run-lead.ts";
-import { maxFeatures, startWithin } from "./run-limit.ts";
+import { maxFeatures, roomWithin, startWithin } from "./run-limit.ts";
 import { LIST_SCHEMA, listQuestions } from "./run-list.ts";
 import { loadEnv } from "./run-load.ts";
 import { RunLog, type Step } from "./run-log.ts";
-import { CONTINUE, type Pause, pauseOf } from "./run-pause.ts";
+import { CONTINUE, MAX_WAIT_MS, type Pause, pauseOf } from "./run-pause.ts";
 import {
 	answerPrompt,
 	answerWith,
@@ -454,6 +454,28 @@ class Run {
 		return true;
 	}
 
+	/** Takes a place of run.max_features again after the limit (run-limit.ts); while
+	    none is free, says so once and waits, holding none. False when Ctrl+C ended it. */
+	#waitForRoom({ id, turn, ...step }: Step): boolean {
+		const at = (ms: number): string => new Date(ms).toISOString();
+		const { sleep, now } = this.#at;
+		// The pause ends now: from here on the run holds its place.
+		const claim = (): void =>
+			this.#log.add({ event: "paused", id, turn, until: at(now()) });
+		const features = this.#features;
+		for (let n = 0; ; n += 1) {
+			if (roomWithin(this.#repo, features, { claim, sleep })) return true;
+			if (n === 0) this.#say(step, fullLine(features));
+			this.#log.add({
+				event: "paused",
+				id,
+				turn,
+				until: at(now() + MAX_WAIT_MS),
+			});
+			if (!this.#waitUntil(now() + NAP_MS)) return false;
+		}
+	}
+
 	/** Why the run stops at the limit of `step`, and how to go on. */
 	#limitStop(step: Step, why: string, limited: Limited): Stopped {
 		const after = `Run odin run again after that to start the step anew${goOnOf(step, limited)}`;
@@ -496,7 +518,8 @@ class Run {
 		this.#say(step, pause.line);
 		const until = new Date(pause.until).toISOString();
 		this.#log.add({ event: "paused", id: step.id, turn: step.turn, until });
-		if (!this.#waitUntil(pause.until)) return this.#interrupted(step, limited);
+		if (!this.#waitUntil(pause.until) || !this.#waitForRoom(step))
+			return this.#interrupted(step, limited);
 		this.#say(step, "goes on after the usage limit");
 		return this.#resume(step, limited, { ...retry, limits: again + 1 });
 	}
@@ -771,6 +794,10 @@ class Run {
     model answered starts the count anew. */
 const againOf = ({ isReached }: Limited, { limits }: Retry): number =>
 	limits > 0 && !isReached ? limits : 0;
+
+/** The line of a run whose limit reset while `features` others run. */
+const fullLine = (features: number): string =>
+	`the usage limit has reset, but ${features === 1 ? "1 feature runs" : `${features} features run`} already and run.max_features allows ${features}; it goes on when one stops. Stop with Ctrl+C.`;
 
 /** True when a nap rested, false when Ctrl+C ended it; a Stopped when it broke, which
     is never taken for Ctrl+C. */
