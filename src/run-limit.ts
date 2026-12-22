@@ -9,7 +9,7 @@
 // worktree's lock and counts the others inside one lock of the repository
 // (`<git-common-dir>/odin/run-start`), held for that moment only.
 //
-// Importable: maxFeatures, startWithin.
+// Importable: maxFeatures, startWithin, runningPaths.
 
 import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
@@ -79,7 +79,11 @@ const isLeftBehind = (log: RunLog): boolean => {
 	}
 };
 
-type Running = { readonly name: string; readonly detail: string };
+type Running = {
+	readonly name: string;
+	readonly path: string;
+	readonly detail: string;
+};
 
 const runningAt = (repo: Home, path: string): readonly Running[] => {
 	const log = logAt(repo, path);
@@ -88,11 +92,12 @@ const runningAt = (repo: Home, path: string): readonly Running[] => {
 	if (isFollowed(log))
 		return isLeftBehind(log)
 			? []
-			: [{ name, detail: `${name}: odin run works in ${path}` }];
+			: [{ name, path, detail: `${name}: odin run works in ${path}` }];
 	return isAlone(log, newest)
 		? [
 				{
 					name,
+					path,
 					detail: `${name}: its session goes on in ${path}, and no odin run follows it`,
 				},
 			]
@@ -104,6 +109,10 @@ const othersOf = (repo: Home): readonly Running[] =>
 	pathsOf(repo)
 		.filter((path) => cycleShardId(path) !== cycleShardId(repo.root))
 		.flatMap((path) => runningAt(repo, path));
+
+/** The worktrees, other than that of `repo`, where a feature is at work now. */
+export const runningPaths = (repo: Home): readonly string[] =>
+	othersOf(repo).map(({ path }) => path);
 
 const WAIT_MS = 30_000;
 const LOOK_MS = 100;

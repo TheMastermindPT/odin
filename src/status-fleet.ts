@@ -209,6 +209,29 @@ type WriteSet = {
 	readonly files: ReadonlySet<string>;
 };
 
+/** The files one slice of the worktree read as `status` declares, by name (no folder or
+    pattern); throws when its file cannot be read. What is left out goes to
+    `diagnostics`, behind `name`. */
+export const concreteWriteSet = (
+	status: { readonly home: AbsPath; readonly repo: StatusRead["repo"] },
+	slice: { readonly file: SliceView["file"]; readonly id: SliceView["id"] },
+	name: string,
+	diagnostics: string[],
+): string[] => {
+	const text = readFileSync(join(status.home, slice.file), "utf-8");
+	const { behaviors } = contractOf(text, slice.id);
+	const tracked: string[] = [];
+	const read = declaredWriteSet(
+		normativeOf(text),
+		behaviors,
+		trackedAt(status.repo.root, [null], tracked),
+	);
+	const left = leftOutNote(read);
+	if (left) diagnostics.push(`${name}: ${left}`);
+	diagnostics.push(...tracked.map((note) => `${name}: ${note}`));
+	return read.paths.filter(isConcrete);
+};
+
 /** The concrete write-set of the row's active slice, or null without one. */
 const writeSetOf = (
 	{ row, status }: Read,
@@ -218,19 +241,8 @@ const writeSetOf = (
 	const slice = activeSlice(status);
 	if (slice === null) return null;
 	try {
-		const text = readFileSync(join(status.home, slice.file), "utf-8");
-		const { behaviors } = contractOf(text, slice.id);
 		const name = `${row.path}: write-set of ${slice.file}`;
-		const tracked: string[] = [];
-		const read = declaredWriteSet(
-			normativeOf(text),
-			behaviors,
-			trackedAt(status.repo.root, [null], tracked),
-		);
-		const left = leftOutNote(read);
-		if (left) diagnostics.push(`${name}: ${left}`);
-		diagnostics.push(...tracked.map((note) => `${name}: ${note}`));
-		const files = read.paths.filter(isConcrete);
+		const files = concreteWriteSet(status, slice, name, diagnostics);
 		return { path: row.path, slice: slice.file, files: new Set(files) };
 	} catch (error) {
 		diagnostics.push(
