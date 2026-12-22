@@ -311,10 +311,8 @@ stop for a decision (accept, another slice or finish, approve) has an id too: as
 with its `header` kept as the id and its option labels (`1. Accept`) unchanged: translate
 only the question and the option descriptions. A changed label counts as no decision. Then give the answer with
 `odin run --answer-to=<id> --answer="<label>"`. That keeps it for that worktree's feature
-only. An answer to an `odin run` decision proves no approval or acceptance until it is
-given with `--answer-to`, so always give it that way before recording one; then carry it
-out (for example `odin accept <slice> --commit` in the main checkout) and start that
-worktree's `odin run` again. When the window was closed, `odin run
+only; then carry it out (for example `odin accept <slice> --commit` in the main checkout)
+and start that worktree's `odin run` again. When the window was closed, `odin run
 --questions` lists what waits, then start each run again.
 
 **Claude usage limit.** When a turn hits it, the run prints when it goes on, sleeps, then
