@@ -1,14 +1,16 @@
-// overlap-side.ts: one feature's worktree as the pair check (overlap.ts) reads it:
-//   feature   the one its branch names (status-read.ts pickNamed), else none;
+// overlap-side.ts: one feature's worktree as the pair check (overlap-pairs.ts) reads it:
+//   feature   the one its branch names (status-read.ts pickNamed), unless finished;
 //   files     those its branch changed since its merge-base with the default branch
-//             (`origin/HEAD`, else `main`, else `master`; `git diff --name-only`), and
-//             those its approved slices that are not built yet declare by name
-//             (status-fleet.ts concreteWriteSet);
-//   designed  whether the feature has a slice file at all.
-// What cannot be read is its `problem`, which makes every pair with it "cannot tell yet".
-// Every git call is a read.
+//             (`origin/HEAD`, else `main`, else `master`; `git diff --name-only`), those
+//             changed and not committed yet, the new files git does not track (ignored
+//             ones aside), and those its approved slices that are not built yet declare
+//             (status-fleet.ts sliceWriteSet);
+//   designed  whether the feature has a slice that is approved or built: a draft says
+//             nothing yet.
+// What cannot be read, and a slice that declares a folder or a pattern, is its `problem`,
+// which makes every pair with it "cannot tell yet". Every git call is a read.
 //
-// Importable: readSide, isActive.
+// Importable: readSide, isActive, SideRead.
 
 import { gitProblem, nulFields } from "./git.ts";
 import type { Side } from "./overlap-kinds.ts";
@@ -17,10 +19,13 @@ import {
 	isApproved,
 	isFinished,
 	isSliceFinished,
+	type SliceView,
 } from "./status-artifacts.ts";
-import { concreteWriteSet } from "./status-fleet.ts";
+import { sliceWriteSet } from "./status-fleet.ts";
 import { readGit } from "./status-git.ts";
-import { pickNamed, readStatus, type StatusRead } from "./status-read.ts";
+import type { StatusRead } from "./status-read.ts";
+
+export type SideRead = Side & { readonly tip: string | null };
 
 const messageOf = (error: unknown): string =>
 	error instanceof Error ? error.message : String(error);
@@ -39,7 +44,15 @@ const defaultRef = (root: string): string | null => {
 	return null;
 };
 
-/** The files HEAD changed since its merge-base with the default branch; throws why not. */
+/** The paths `git ...args` lists (`-z`); throws with git's reason. */
+const listed = (root: string, args: readonly string[]): string[] => {
+	const run = readGit(root, [...args, "-z"]);
+	if (!run.ok) throw new Error(`git ${args[0]} failed: ${gitProblem(run)}`);
+	return nulFields(run.stdout);
+};
+
+/** The files changed since the merge-base with the default branch, committed or not,
+    and the new files git does not track; throws why not. */
 const branchChanges = (root: string): string[] => {
 	const ref = defaultRef(root);
 	if (ref === null)
@@ -47,33 +60,31 @@ const branchChanges = (root: string): string[] => {
 	const base = readGit(root, ["merge-base", "HEAD", ref]);
 	if (!base.ok)
 		throw new Error(`no merge-base with ${ref}: ${gitProblem(base)}`);
-	const diff = readGit(root, [
-		"diff",
-		"--name-only",
-		"-z",
-		base.stdout.trim(),
-		"HEAD",
-	]);
-	if (!diff.ok) throw new Error(`git diff failed: ${gitProblem(diff)}`);
-	return nulFields(diff.stdout);
+	return [
+		...listed(root, ["diff", "--name-only", base.stdout.trim()]),
+		...listed(root, ["ls-files", "--others", "--exclude-standard"]),
+	];
 };
 
-/** The files the approved slices of `feature` that are not built yet declare. */
+const isWaiting = (slice: SliceView): boolean =>
+	isApproved(slice.approval) && !isSliceFinished(slice);
+
+/** The files the approved slices of `feature` that are not built yet declare; throws
+    when one of them declares what is no one file. */
 const declaredOf = (
 	read: StatusRead,
 	feature: FeatureView,
 	diagnostics: string[],
 ): string[] =>
-	feature.slices
-		.filter((s) => isApproved(s.approval) && !isSliceFinished(s))
-		.flatMap((slice) =>
-			concreteWriteSet(
-				read,
-				slice,
-				`${read.repo.root}: write-set of ${slice.file}`,
-				diagnostics,
-			),
-		);
+	feature.slices.filter(isWaiting).flatMap((slice) => {
+		const name = `${read.repo.root}: write-set of ${slice.file}`;
+		const { files, left } = sliceWriteSet(read, slice, name, diagnostics);
+		if (left.length > 0)
+			throw new Error(
+				`${slice.file} declares what is no one file: ${left.join("; ")}`,
+			);
+		return files;
+	});
 
 /** The feature the branch of `read` names, unless it is finished. */
 const featureOf = (read: StatusRead): FeatureView | null => {
@@ -81,6 +92,12 @@ const featureOf = (read: StatusRead): FeatureView | null => {
 	if (current === null || currentBy !== "branch") return null;
 	return isFinished(current) ? null : current;
 };
+
+/** A slice that says something: approved, or built. */
+const isDesigned = (slice: SliceView): boolean =>
+	isApproved(slice.approval) ||
+	slice.acceptance !== undefined ||
+	isSliceFinished(slice);
 
 /** The full id of HEAD, or null before the first commit. */
 const tipOf = ({ repo }: StatusRead): string | null => {
@@ -92,24 +109,24 @@ const tipOf = ({ repo }: StatusRead): string | null => {
 /** Whether the worktree read as `read` works on a feature now. */
 export const isActive = (read: StatusRead): boolean => featureOf(read) !== null;
 
-/** The worktree at `path`, read for the pair check; `diagnostics` gets what it left out. */
+/** The worktree at `path`, read as `read`, for the pair check; `diagnostics` gets what
+    it left out. */
 export const readSide = (
 	path: string,
+	read: StatusRead,
 	diagnostics: string[],
-	read: StatusRead = readStatus(path, pickNamed),
-): Side & { readonly tip: string | null } => {
+): SideRead => {
 	const feature = featureOf(read);
 	const branch = read.repo.facts.branch;
-	const tip = tipOf(read);
-	const at = { path, branch, tip, feature: feature?.slug ?? null };
+	const at = { path, branch, tip: tipOf(read), feature: feature?.slug ?? null };
 	if (feature === null)
 		return { ...at, designed: false, files: [], problem: null };
+	const designed = feature.slices.some(isDesigned);
 	try {
 		const files = [
 			...branchChanges(read.repo.root),
 			...declaredOf(read, feature, diagnostics),
 		];
-		const designed = feature.slices.length > 0;
 		return {
 			...at,
 			designed,
@@ -117,6 +134,6 @@ export const readSide = (
 			problem: null,
 		};
 	} catch (error) {
-		return { ...at, designed: false, files: [], problem: messageOf(error) };
+		return { ...at, designed, files: [], problem: messageOf(error) };
 	}
 };

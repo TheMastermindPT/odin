@@ -5,9 +5,10 @@
 //   the board (board-copy.ts), or
 //   its id is the feature's name, or the last part of the feature's branch
 //   (`feat/a-06` for the item `A-06`), case aside.
-// A map that cannot be read is a problem: the pair is then never told apart as free.
+// A map that cannot be read is a problem: the pair is then never told apart as free. A
+// feature that no map names gets a note: whether it needs the other cannot be told.
 //
-// Importable: dependencyOf, mapsAt.
+// Importable: dependencyOf, mapNotes, mapsAt, Maps.
 
 import { posix } from "node:path";
 import { realPath } from "../skills/_shared/real-path.mjs";
@@ -15,11 +16,13 @@ import type { EffortMap, MapItem } from "./map-file.ts";
 import { readMaps } from "./map-read.ts";
 import type { Dependency, Side } from "./overlap-kinds.ts";
 
+export type Maps = readonly (EffortMap & { readonly path: string })[];
+
 /** The maps of the checkout at `root`, and why any of them cannot be read. */
 export const mapsAt = (
 	root: string,
 ): {
-	readonly maps: readonly (EffortMap & { readonly path: string })[];
+	readonly maps: Maps;
 	readonly problems: readonly string[];
 } => {
 	try {
@@ -95,9 +98,15 @@ const needIn = (
 	};
 };
 
+/** One note for each of `sides` that no item of `maps` belongs to. */
+export const mapNotes = (maps: Maps, sides: readonly Side[]): string[] =>
+	sides
+		.filter((side) => !maps.some(({ items }) => items.some(belongs(side))))
+		.map((side) => `${nameOf(side)}: not in any map, dependency unknown`);
+
 /** The first map that says one of the two needs the other, or null. */
 export const dependencyOf = (
-	maps: readonly (EffortMap & { readonly path: string })[],
+	maps: Maps,
 	one: Side,
 	two: Side,
 ): Dependency | null => {

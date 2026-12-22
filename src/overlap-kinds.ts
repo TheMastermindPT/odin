@@ -7,8 +7,9 @@
 //                  developer decides;
 //   shared-guides  both change guides, manifests or lists only: allowed, the files named;
 //   clear          no shared file.
-// A guide is a Markdown document (AGENTS.md, CLAUDE.md, any *.md), a package manifest
-// or a lock file. Pure.
+// A guide is AGENTS.md, CLAUDE.md, a README or a CHANGELOG, a package manifest, a
+// requirements list or a lock file; any other file, other Markdown too, is source. On
+// Windows one name in two cases is one file. Pure.
 //
 // Importable: isGuide, pairResult, Side, Merge, Dependency, Result, Kind.
 
@@ -31,7 +32,8 @@ const LISTS: ReadonlySet<string> = new Set([
 	"Cargo.lock",
 	"go.mod",
 	"go.sum",
-	".gitignore",
+	"AGENTS.md",
+	"CLAUDE.md",
 ]);
 
 /** Whether `path` is a guide, a manifest or a list, which two features may share. */
@@ -39,7 +41,7 @@ export const isGuide = (path: string): boolean => {
 	const name = posix.basename(path);
 	return (
 		LISTS.has(name) ||
-		/\.mdx?$/i.test(name) ||
+		/^(?:README|CHANGELOG)(?:\.[^/]*)?$/i.test(name) ||
 		/^requirements[^/]*\.txt$/i.test(name)
 	);
 };
@@ -81,6 +83,8 @@ export type Result = {
 	readonly result: Kind;
 	readonly reason: string;
 	readonly map: string | null;
+	/** What the check could not tell, such as a feature that no map names. */
+	readonly notes: readonly string[];
 	readonly shared: {
 		readonly source: readonly string[];
 		readonly guides: readonly string[];
@@ -102,9 +106,15 @@ const untold = (one: Side, two: Side): string | null => {
 	return null;
 };
 
+/** A file name as it is compared: one name in two cases is one file on Windows. */
+const keyOf = (path: string): string =>
+	process.platform === "win32" ? path.toLowerCase() : path;
+
 const sharedOf = (one: Side, two: Side): Result["shared"] => {
-	const theirs = new Set(two.files);
-	const both = [...new Set(one.files)].filter((f) => theirs.has(f)).sort();
+	const theirs = new Set(two.files.map(keyOf));
+	const both = [...new Set(one.files)]
+		.filter((f) => theirs.has(keyOf(f)))
+		.sort();
 	return {
 		source: both.filter((f) => !isGuide(f)),
 		guides: both.filter(isGuide),
@@ -113,7 +123,7 @@ const sharedOf = (one: Side, two: Side): Result["shared"] => {
 
 const filesReason = (
 	shared: Result["shared"],
-): Omit<Result, "shared" | "map"> => {
+): Pick<Result, "result" | "reason"> => {
 	if (shared.source.length > 0)
 		return {
 			result: "shared-source",
@@ -127,22 +137,24 @@ const filesReason = (
 	return { result: "clear", reason: "no shared file" };
 };
 
-/** The result of the pair `one`, `two`, given what the map says. */
+/** The result of the pair `one`, `two`, given what the maps say: the dependency they
+    name, or null, and what they could not tell. */
 export const pairResult = (
 	one: Side,
 	two: Side,
-	dependency: Dependency | null,
+	{
+		dependency,
+		notes,
+	}: {
+		readonly dependency: Dependency | null;
+		readonly notes: readonly string[];
+	},
 ): Result => {
 	const shared = sharedOf(one, two);
+	const base = { map: dependency?.map ?? null, notes, shared };
 	if (dependency !== null)
-		return {
-			result: "depends",
-			reason: dependency.reason,
-			map: dependency.map,
-			shared,
-		};
+		return { ...base, result: "depends", reason: dependency.reason };
 	const why = untold(one, two);
-	if (why !== null)
-		return { result: "unknown", reason: why, map: null, shared };
-	return { ...filesReason(shared), map: null, shared };
+	if (why !== null) return { ...base, result: "unknown", reason: why };
+	return { ...base, ...filesReason(shared) };
 };
