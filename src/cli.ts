@@ -59,6 +59,7 @@ import { scanCommand } from "./scan.ts";
 import { seamFitCommand } from "./seam-fit.ts";
 import { statsCommand } from "./stats.ts";
 import { statusCommand } from "./status.ts";
+import { suiteProofCommand } from "./suite-proof.ts";
 import { surfaceCommand } from "./surface.ts";
 
 const HELP = helpCommand(() => COMMANDS);
@@ -81,6 +82,7 @@ const COMMANDS: readonly Command[] = [
 	nextCommand,
 	runCommand,
 	queueCommand,
+	suiteProofCommand,
 	scanCommand,
 	seamFitCommand,
 	crossCommand,
