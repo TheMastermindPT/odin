@@ -42,15 +42,16 @@ export type PreflightLine = {
 	readonly where: string;
 };
 
-/** A contract at a commit. `hash` is what it promises now, `isShared` true when another
-    slice of the feature has a contract of the same id. */
-type At = {
+/** A contract (contract-name.ts). `hash` is what it promises now, `isShared` true when
+    another slice of the feature has a contract of the same id. */
+export type ContractName = {
 	readonly feature: string | null;
 	readonly slice: string;
-	readonly commit: string;
 	readonly hash: string;
 	readonly isShared: boolean;
 };
+
+type At = ContractName & { readonly commit: string };
 
 /** One re-proof as preflight plans it: a named test, or (null) a run of whole files. */
 type RunAsk = At & {
@@ -76,11 +77,9 @@ export type ProofRead =
 			readonly rows: ReturnType<typeof readShards>["rows"];
 			/** The newest preflight line of the contract at the commit, else null. */
 			readonly preflightAt: (at: At) => PreflightLine | null;
-			/** Every preflight line naming (feature, slice), newest first. */
-			readonly preflightsOf: (
-				feature: string | null,
-				slice: string,
-			) => readonly PreflightLine[];
+			/** Every preflight line of the contract, newest first, also of what it promised
+			    before. */
+			readonly preflightsOf: (name: ContractName) => readonly PreflightLine[];
 			/** The state of the newest run `ask` names, else null. */
 			readonly stateOf: (ask: RunAsk) => string | null;
 			/** Each test that ran for the contract at the commit. */
@@ -192,24 +191,26 @@ class Record {
 		this.note = note;
 	}
 
-	of(feature: string | null, slice: string): Placed[] {
-		return this.placed.filter(
+	/** The lines of the contract: by its id, and by its hash when two slices share the id. */
+	of(name: ContractName): Placed[] {
+		const { feature, slice, hash, isShared } = name;
+		const named = this.placed.filter(
 			({ line }) => line.feature === feature && line.slice === slice,
 		);
+		if (!isShared) return named;
+		if (named.some(({ line }) => typeof line.contract !== "string"))
+			this.note(
+				`two slices share the contract id ${slice}, and an older proof of it does not tell which one it was for: it does not count`,
+			);
+		return named.filter(({ line }) => line.contract === hash);
 	}
 
 	/** True when the line was written for the contract as it reads now (see the header). */
-	isCurrent({ contract }: ProofRecord, { slice, hash, isShared }: At): boolean {
+	isCurrent({ contract }: ProofRecord, { slice, hash }: At): boolean {
 		if (contract === hash) return true;
 		if (typeof contract === "string") {
 			this.note(
 				`${slice} changed after a proof of it was recorded: that proof does not count`,
-			);
-			return false;
-		}
-		if (isShared) {
-			this.note(
-				`two slices share the contract id ${slice}, and an older proof of it does not tell which one it was for: it does not count`,
 			);
 			return false;
 		}
@@ -220,7 +221,7 @@ class Record {
 	}
 
 	at(at: At): Placed[] {
-		return this.of(at.feature, at.slice).filter(
+		return this.of(at).filter(
 			({ line }) => line.commit === at.commit && this.isCurrent(line, at),
 		);
 	}
@@ -287,8 +288,8 @@ export const readProof = (cwd: string, note: Note = () => {}): ProofRead => {
 			const found = record.newest(record.at(at).filter(isPreflight));
 			return found === undefined ? null : preflightOf(found);
 		},
-		preflightsOf: (feature, slice) =>
-			record.of(feature, slice).filter(isPreflight).map(preflightOf),
+		preflightsOf: (name) =>
+			record.of(name).filter(isPreflight).map(preflightOf),
 		stateOf: (ask) => record.stateOf(ask),
 		runsAt: (at) => record.runsAt(at),
 	};

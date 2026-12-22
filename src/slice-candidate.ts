@@ -12,25 +12,17 @@ import type { SliceView } from "./status-artifacts.ts";
 
 /** What the rule reads: a feature's slices, in file order, and its proof. */
 export type CandidateReads = {
-	readonly feature: string;
 	readonly slices: readonly SliceView[];
-	/** The Test Contract id of a slice, or null. */
-	readonly contractOf: (slice: SliceView) => string | null;
-	/** The preflight lines of the contract, newest first. */
+	/** The preflight lines of the slice's own contract, newest first. */
 	readonly preflightsOf: (
-		feature: string,
-		contract: string,
+		slice: SliceView,
 	) => readonly { readonly commit: string }[];
 	/** True when `commit` is `tip` or in its history. */
 	readonly reaches: (commit: string, tip: string) => boolean;
 };
 
-/** Slice `at` of the reads, the head of its build branch and its contract. */
-type At = {
-	readonly index: number;
-	readonly head: string;
-	readonly contract: string;
-};
+/** Slice `at` of the reads and the head of its build branch. */
+type At = { readonly index: number; readonly head: string };
 
 export type Candidate = { readonly sha: string } | { readonly why: string };
 
@@ -45,14 +37,11 @@ export const sliceCandidate = (reads: CandidateReads, at: At): Candidate => {
 		.filter((s) => s.build_branch === slice.build_branch && isOpen(s));
 	if (sharing.length === 0) return { sha: at.head };
 	const own = reads
-		.preflightsOf(reads.feature, at.contract)
+		.preflightsOf(slice)
 		.find((p) => reads.reaches(p.commit, at.head));
 	if (own !== undefined) return { sha: own.commit };
-	const later = sharing.some((s) => {
-		const id = reads.contractOf(s);
-		return id !== null && reads.preflightsOf(reads.feature, id).length > 0;
-	});
-	if (!later) return { sha: at.head };
+	if (!sharing.some((s) => reads.preflightsOf(s).length > 0))
+		return { sha: at.head };
 	return {
 		why: `cannot tell which commit of ${slice.build_branch} is slice ${slice.id}'s: a later slice has a preflight line and ${slice.id} has none`,
 	};

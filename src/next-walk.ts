@@ -158,15 +158,13 @@ class FeatureWalk {
 
 	/** The candidate of slice `i` built on `head`, by the one rule (slice-candidate.ts)
 	    reprove-red checks a named slice's commit against. */
-	candidate(i: number, head: string, contract: string): string {
+	candidate(i: number, head: string): string {
 		const reads = {
-			feature: this.feature.slug,
 			slices: this.slices,
-			contractOf: (s: SliceView) => this.contractOf(s),
-			preflightsOf: this.r.preflightsOf,
+			preflightsOf: (s: SliceView) => this.gate.ownRan(s),
 			reaches: this.r.reaches,
 		};
-		const found = sliceCandidate(reads, { index: i, head, contract });
+		const found = sliceCandidate(reads, { index: i, head });
 		if ("sha" in found) return found.sha;
 		const slice = this.slices[i] as SliceView;
 		throw unsure(
@@ -177,8 +175,8 @@ class FeatureWalk {
 
 	/** True when a preflight of slice `slice` ran at `candidate` or before it. */
 	isBuilt(slice: SliceView, candidate: string): boolean {
-		return this.r
-			.preflightsOf(this.feature.slug, this.contract(slice))
+		return this.gate
+			.ownRan(slice)
 			.some(({ commit }) => this.r.reaches(commit, candidate));
 	}
 
@@ -202,7 +200,7 @@ class FeatureWalk {
 		const slice = this.slices[i] as SliceView;
 		const head = this.headOf(slice);
 		const contract = this.contract(slice);
-		const candidate = this.candidate(i, head, contract);
+		const candidate = this.candidate(i, head);
 		const base = this.baseOf(i, prev, candidate);
 		if (base === candidate)
 			return {

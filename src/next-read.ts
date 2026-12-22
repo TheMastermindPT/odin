@@ -30,11 +30,11 @@ import { shellLine, shellWords } from "../skills/_shared/shell-word.mjs";
 import { runPreflight } from "../skills/_shared/slice-preflight.mjs";
 import {
 	type ContractBehavior,
-	contractHash,
 	contractSections,
 	parseTestContract,
 } from "../skills/_shared/test-contract.mjs";
 import { isTitledBy } from "../skills/_shared/test-titles.mjs";
+import { contractNames } from "./contract-name.ts";
 import type {
 	Built,
 	ChainLook,
@@ -167,9 +167,6 @@ export const readNext = (cwd: string, caller = cwd) => {
 	const open = isAtTop
 		? openerOf(read)
 		: (file: string): string => realPosix(join(home, file));
-	/** The contract hash of the built contract, read once per file text. */
-	const hashOf = ({ abs, contract }: Built): string =>
-		contractHash(readFileSync(abs, "utf-8"), contract);
 	/** Every Test Contract id of the file at `abs`; none when it cannot be read. */
 	const contractsOf = (abs: string): string[] => {
 		try {
@@ -178,23 +175,10 @@ export const readNext = (cwd: string, caller = cwd) => {
 			return [];
 		}
 	};
-	/** True when two slice files of the feature hold a contract of that id. */
-	const isShared = ({ feature, contract }: Built): boolean => {
-		const { features } = read.parts;
-		const slices = (Array.isArray(features) ? features : [])
-			.filter((f) => f.slug === feature)
-			.flatMap((f) => f.slices);
-		return (
-			slices.filter((s) => contractsOf(join(home, s.file)).includes(contract))
-				.length > 1
-		);
-	};
+	const nameOf = contractNames(read);
 	const at = (built: Built) => ({
-		feature: built.feature,
-		slice: built.contract,
+		...nameOf(built),
 		commit: built.candidate,
-		hash: hashOf(built),
-		isShared: isShared(built),
 	});
 
 	const plans = new Map<string, ReturnType<typeof runPreflight>>();
@@ -401,6 +385,8 @@ export const readNext = (cwd: string, caller = cwd) => {
 		sliceLook,
 		chainLook,
 		laneOf,
-		preflightsOf: proof.preflightsOf,
+		/** Every preflight line of the contract of the file at `abs`, newest first. */
+		preflightsOf: (named: Parameters<typeof nameOf>[0]) =>
+			proof.preflightsOf(nameOf(named)),
 	};
 };

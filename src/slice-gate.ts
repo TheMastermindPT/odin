@@ -84,8 +84,18 @@ export class SliceGate {
 	}
 
 	/** Every preflight line of `contract`, newest first. */
-	ran({ id }: Contract) {
-		return this.r.preflightsOf(this.feature.slug, id);
+	ran({ id, file }: Contract) {
+		const { slug: feature } = this.feature;
+		return this.r.preflightsOf({
+			feature,
+			contract: id,
+			abs: this.r.abs(file),
+		});
+	}
+
+	/** Every preflight line of the slice's own contracts, newest first in each. */
+	ownRan(slice: SliceView) {
+		return this.own(slice).flatMap((c) => this.ran(c));
 	}
 
 	/** The contract of the fix round `commit` is of, or undefined. */
@@ -125,7 +135,7 @@ export class SliceGate {
 		if (earlier === undefined) return firstBefore(this.r.root, commit);
 		const ends = [
 			earlier.acceptance?.commit ?? null,
-			...this.own(earlier).flatMap((c) => this.ran(c).map((p) => p.commit)),
+			...this.ownRan(earlier).map((p) => p.commit),
 		];
 		const end = ends.find(
 			(sha) => sha !== null && sha !== commit && this.r.reaches(sha, commit),
@@ -227,8 +237,7 @@ export class SliceGate {
 			(s) => s !== slice && s.build_branch === slice.build_branch,
 		);
 		if (!isShared) return undefined;
-		return this.own(slice)
-			.flatMap((c) => this.ran(c))
-			.find((p) => this.r.reaches(p.commit, tip))?.commit;
+		return this.ownRan(slice).find((p) => this.r.reaches(p.commit, tip))
+			?.commit;
 	}
 }

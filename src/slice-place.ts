@@ -15,6 +15,7 @@ import { splitFrontmatter } from "../skills/_shared/frontmatter.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import { contractSections } from "../skills/_shared/test-contract.mjs";
 import { fixRoundsIn } from "./acceptance-fixes.ts";
+import { contractNames } from "./contract-name.ts";
 import { runGit } from "./git.ts";
 import { readProof } from "./proof-read.ts";
 import { type Candidate, sliceCandidate } from "./slice-candidate.ts";
@@ -74,16 +75,15 @@ const ownContractOf = (file: string): string | null => {
     already whose commit it is, however far the branch went on (a fix commit, the commit
     a later slice stands on). */
 const wasJudged = (
-	{ cwd, contract }: Named,
-	{ feature }: At,
-	sha: string,
+	{ cwd, contract, file }: Named,
+	read: ReturnType<typeof readStatus>,
+	{ at, sha }: { readonly at: At; readonly sha: string },
 ): boolean => {
 	const proof = readProof(cwd);
-	return (
-		contract !== null &&
-		!("broken" in proof) &&
-		proof.preflightsOf(feature.slug, contract).some((p) => p.commit === sha)
-	);
+	if (contract === null || "broken" in proof) return false;
+	const feature = at.feature.slug;
+	const name = contractNames(read)({ feature, contract, abs: file });
+	return proof.preflightsOf(name).some((p) => p.commit === sha);
 };
 
 /** The candidate of slice `index` of `feature`, or why it cannot be told. */
@@ -101,20 +101,20 @@ const candidateOf = (
 	const proof = readProof(named.cwd);
 	if ("broken" in proof)
 		return { why: `the proof record cannot be read: ${proof.broken[0]}` };
-	const contractOf = (s: SliceView) => ownContractOf(join(read.home, s.file));
+	const nameOf = contractNames(read);
 	const reads = {
-		feature: feature.slug,
 		slices: feature.slices,
-		contractOf,
-		preflightsOf: proof.preflightsOf,
+		preflightsOf: (s: SliceView) => {
+			const abs = join(read.home, s.file);
+			const contract = ownContractOf(abs);
+			return contract === null
+				? []
+				: proof.preflightsOf(nameOf({ feature: feature.slug, contract, abs }));
+		},
 		reaches: (commit: string, tip: string) =>
 			isAncestor(read.repo.root, commit, tip),
 	};
-	return sliceCandidate(reads, {
-		index,
-		head,
-		contract: contractOf(slice) ?? "",
-	});
+	return sliceCandidate(reads, { index, head });
 };
 
 /** Why `sha` is not the candidate, or null when it is. */
@@ -147,7 +147,7 @@ export const placeProblem = (named: Named): string | null => {
 	const at = placeIn(read, named);
 	if (at === undefined) return designProblem(named, sha);
 	const slice = at.feature.slices[at.index] as SliceView;
-	if (slice.acceptance?.commit === sha || wasJudged(named, at, sha))
+	if (slice.acceptance?.commit === sha || wasJudged(named, read, { at, sha }))
 		return null;
 	const said = candidateProblem(candidateOf(named, read, at), sha);
 	if (said === null) return null;

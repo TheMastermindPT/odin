@@ -512,6 +512,64 @@ describe("a commit past the slice's own", () => {
 		TIMEOUT,
 	);
 
+	// Two test files: B1 and B2 pass with src/a.mjs there, C1 with src/c.mjs.
+	const TWO_FILES = `import { existsSync, writeFileSync } from "node:fs";
+const out = process.argv.find((a) => a.startsWith("--outputFile="))?.slice(13);
+const of = (file, source) => (name) => \`<testcase classname="\${file}" name="\${name}">\${existsSync(source) ? "" : '<failure message="none">t</failure>'}</testcase>\`;
+const cases = [
+	...["B1: adds", "B2: subtracts"].map(of("tests/a.test.mjs", "src/a.mjs")),
+	...["C1: counts"].map(of("tests/c.test.mjs", "src/c.mjs")),
+];
+if (out) writeFileSync(out, \`<?xml version="1.0"?><testsuites><testsuite name="t">\${cases.join("")}</testsuite></testsuites>\`);
+process.exit(existsSync("src/a.mjs") && existsSync("src/c.mjs") ? 0 : 1);
+`;
+
+	it(
+		"fast: two slices that share a contract id get to accepted by the printed commands alone",
+		() => {
+			const w = world(temp(), {
+				intent: { lane: "fast" },
+				slice: { lane: "fast" },
+			});
+			withRunner(w.dir);
+			put(w.dir, "node_modules/vitest/vitest.mjs", TWO_FILES);
+			/** Runs what odin next prints while it is a command; the state it ends in. */
+			const follow = () => {
+				for (let i = 0; i < 8; i++) {
+					const { next: line, data } = next(w.dir).envelope;
+					if (!line.startsWith("odin ") || line.startsWith("odin packet"))
+						return data.state;
+					expect(perform(w.dir, line).exitCode, line).toBe(0);
+				}
+				return "no end";
+			};
+			commit(w.dir, "src/a.mjs", "export const a = 1;\n", "s1 code");
+			expect(follow()).toBe("more-or-finish");
+			approved(w.dir, S2, sliceText({ lane: "fast", ids: ["C1"] }), [
+				"parse-v1",
+			]);
+			put(w.dir, "src/c.mjs", "export const c = 1;\n");
+			const Z = commit(
+				w.dir,
+				"tests/c.test.mjs",
+				'it("C1: counts", () => {});\n',
+				"s2",
+			);
+			expect(follow()).toBe("more-or-finish");
+			for (const file of [S1, S2])
+				expect(accept(w.dir, file, "--commit", Z).envelope.data).toMatchObject({
+					decision: "recorded",
+					commit: Z,
+				});
+			const { features } = status(w.dir).envelope.data;
+			expect(features[0].slices.map((s) => s.acceptance.state)).toEqual([
+				"accepted",
+				"accepted",
+			]);
+		},
+		TIMEOUT,
+	);
+
 	it(
 		"older proofs of a contract id two slices share are owed again: no line says whose they are",
 		() => {
