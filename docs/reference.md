@@ -101,6 +101,7 @@ Running `/odin:init` writes `.odin/config.json` with `"$schema": "./config.schem
 | `runners[].runner` | Test runner for matching files: `vitest`, `playwright`, `pytest`, or `jest`. | Auto-detected | `"playwright"` |
 | `runners[].root` | Folder the runner runs from, relative to the repository root (`"."` for the root). | Auto-detected | `"web"` |
 | `suite.command` | Full test suite command as a list of words. Only an `odin queue` run of these exact words from the root counts for `odin suite-proof`. | `null` (none) | `["pnpm", "test"]` |
+| `mutation.command` | Mutation test command as a list of words. `odin queue --mutation <base>` runs it from the root on the source files changed since `<base>`: `{files}` repeats its word once per file, `{files:,}` joins the files with commas. With neither, the command runs as written, not scoped. | `null` (none) | `["pnpm", "exec", "stryker", "run", "--mutate", "{files:,}"]` |
 | `run.max_features` | How many features `odin run` moves at once from one window (integer `1` to `4`). | `2` | `3` |
 | `review.cross.driver` | Turns on opt-in headless cross-model review (`odin cross run`): `auto` or `agy`. Required when `review.cross` is set. | Off (`review.cross` is `null`) | `"auto"` |
 | `review.cross.model` | Optional model name passed to the cross-model driver. | Driver default | `"gpt-5"` |
