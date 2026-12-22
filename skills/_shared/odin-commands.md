@@ -293,9 +293,8 @@ Before a start it may print what the maps say can run now; that is advice only. 
 than `run.max_features` run at once; one more is refused, naming those that run. Ask one
 question panel at a time, the oldest first, and never put two features in one panel. A
 stop for a decision (accept, another slice or finish, approve) has an id too: ask its JSON
-with its `header` kept as the id. Each option begins with its number (`1. Accept`): you
-may put the words after it in the developer's language, never change the number, since
-the number they pick is what counts. Then give the answer with
+with its `header` kept as the id and its option labels (`1. Accept`) unchanged: translate
+only the question and the option descriptions. A changed label counts as no decision. Then give the answer with
 `odin run --answer-to=<id> --answer="<label>"`. That keeps it for that worktree's feature
 only; then carry it out (for example `odin accept <slice> --commit` in the main checkout)
 and start that worktree's `odin run` again. When the window was closed, `odin run

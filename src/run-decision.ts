@@ -4,16 +4,16 @@
 //   named      by an id, `3f9a1c2e.d`, made of the worktree, the step and its commit, so
 //              it stays the same until that changes;
 //   asked      as an input of AskUserQuestion whose header is the id, and whose options
-//              begin with their number: "1. Accept". A window may put the words in the
-//              developer's language, never the number;
+//              begin with their number: "1. Accept". A window may put the question and the
+//              descriptions in the developer's language, never the labels;
 //   answered   in the window, whose cycle hook keeps the answer with that header, whatever
 //              the language or the words of the question (hooks/record-cycle-event.mjs);
 //   kept       by keepDecision: the answer moves from the window's checkout to the worktree
 //              that it is about, with `decision`, which says what it may prove
 //              (skills/_shared/approval.mjs answerFor). What it may prove comes from the
-//              number of the label that the hook saw, and from nothing else: the words that
-//              the window gives with --answer prove nothing. A label with no number of
-//              ours proves nothing, and is kept as it was. An answer the hook did not see
+//              label that the hook saw, when it is Odin's own word for word, and from
+//              nothing else: the words that the window gives with --answer prove nothing.
+//              Any other label proves nothing, and is kept as it was. An answer the hook did not see
 //              is refused: what a program says of the developer is no proof.
 // Doing what was decided is not done here: `odin run` never accepts or approves.
 //
@@ -298,9 +298,9 @@ const heard = (from: Repo, { id }: Decision, now: number) => {
 	return { last, question, picked: question.answer };
 };
 
-/** The choice that the label `picked`, as the hook saw it, stands for: its number, never
-    its words. Null for a label with no number of ours. `given`, the window's word for it,
-    must not name another. */
+/** The choice that the label `picked`, as the hook saw it, is: only Odin's own label,
+    word for word ("1. Accept"). Null for any other, translated or renumbered. `given`,
+    the window's word for it, must not name another number. */
 const choiceOf = (
 	{ id, choices }: Decision,
 	picked: string,
@@ -312,7 +312,10 @@ const choiceOf = (
 		throw new Stopped(
 			`the developer picked "${picked}" for ${id}, not "${given}"; nothing was kept`,
 		);
-	return number === null ? null : (choices[number - 1] ?? null);
+	const found = choices.findIndex(
+		(one, at) => numbered(one.label, at) === picked,
+	);
+	return choices[found] ?? null;
 };
 
 /** Whether `kept`, the answer kept already, is the one `given` names. */

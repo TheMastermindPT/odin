@@ -314,50 +314,66 @@ describe("a decision that no session asked", () => {
 	);
 
 	it(
-		"in a translated panel only the number the hook saw decides: the window's word never grants",
+		"only Odin's own label grants: a translated or renumbered one is kept as seen and grants nothing",
 		() => {
 			const w = twoFeatures();
 			const { envelope } = builtToAccept(w);
 			const { id, asked } = envelope.data;
-			const words = ["1. Aceitar", "2. Rever primeiro", "3. Pedir alteracoes"];
-			const keep = (picked, given, shown = translated(asked, words)) => {
-				answerInWindow(w.main, shown, picked);
+			const keep = (picked, given, labels) => {
+				answerInWindow(w.main, translated(asked, labels), picked);
 				return run(w, [`--answer-to=${id}`, `--answer=${given}`]);
 			};
-
-			// Changes picked, "Accept" given: changes are kept, and nothing is granted.
-			expect(keep("3. Pedir alteracoes", "Accept").exitCode).toBe(0);
-			expect(answerOf(w.dir)).toMatchObject({
-				questions: [{ header: id, answer: "3. Pedir alteracoes" }],
-				decision: { id, grants: null },
-			});
 			const proof = () =>
 				provenanceFor(`${w.main}/${S1}`, w.main, { kind: "accept" }).provenance;
-			expect(proof()).toBe(null);
+			const grantsNothing = (picked, given, labels) => {
+				const kept = keep(picked, given, labels);
+				expect(kept.exitCode, kept.envelope.summary).toBe(0);
+				expect(answerOf(w.dir)).toMatchObject({
+					questions: [{ header: id, answer: picked }],
+					decision: { id, grants: null },
+				});
+				expect(proof()).toBe(null);
+			};
+
+			// Changes picked, "Accept" given.
+			const words = ["1. Aceitar", "2. Rever primeiro", "3. Pedir alteracoes"];
+			grantsNothing("3. Pedir alteracoes", "Accept", words);
+			// Its own number, the words of another option.
+			const swapped = ["1. Pedir alteracoes", "2. Rever", "3. Aceitar"];
+			grantsNothing("1. Pedir alteracoes", "1. Accept", swapped);
+			// The right number, translated words.
+			grantsNothing("1. Aceitar", "1. Accept", words);
+			// No number.
+			grantsNothing("Aceitar", "Accept", ["Aceitar", "Rever", "Pedir"]);
 			expect(run(w, ["--questions"]).text).toContain(
 				"   1. Accept: The result is right as it is",
 			);
 
-			// A label with no number grants nothing, and is kept as the hook saw it.
-			const unnumbered = translated(asked, ["Aceitar", "Rever", "Pedir"]);
-			const bare = keep("Aceitar", "Accept", unnumbered);
-			expect(bare.exitCode, bare.envelope.summary).toBe(0);
-			expect(answerOf(w.dir)).toMatchObject({
-				questions: [{ answer: "Aceitar" }],
-				decision: { grants: null },
+			// Odin's labels as they are, with the question and descriptions translated.
+			const own = ["1. Accept", "2. Review it first", "3. Request changes"];
+			const { questions } = JSON.parse(translated(asked, own));
+			const shown = JSON.stringify({
+				questions: [
+					{
+						...questions[0],
+						question: "alpha s1: aceita o resultado?",
+						options: questions[0].options.map((option) => ({
+							...option,
+							description: "em portugues",
+						})),
+					},
+				],
 			});
-			expect(proof()).toBe(null);
-
-			// The number of Accept grants the acceptance, whatever its words.
-			expect(keep("1. Aceitar", "Aceitar").exitCode).toBe(0);
+			answerInWindow(w.main, shown, "1. Accept");
+			expect(run(w, [`--answer-to=${id}`, "--answer=1. Accept"]).exitCode).toBe(
+				0,
+			);
 			expect(answerOf(w.dir)).toMatchObject({
-				questions: [{ answer: "1. Aceitar" }],
+				questions: [{ answer: "1. Accept" }],
 				decision: { grants: "accept" },
 			});
 			const accepted = recordAcceptance(`${w.main}/${S1}`, "feat/s1", w.main);
-			expect(accepted.record.provenance?.questions[0].answer).toBe(
-				"1. Aceitar",
-			);
+			expect(accepted.record.provenance?.questions[0].answer).toBe("1. Accept");
 		},
 		TIMEOUT,
 	);
