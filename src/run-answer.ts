@@ -15,8 +15,12 @@
 // there too, where it would look like an answer to whatever is recorded from there next,
 // so it is dropped there once it is kept here (dropAnswerTo).
 //
+// How an interrupted step goes on (run-decision.ts) proves nothing, so it is kept apart, in
+// `run-choice.json` beside that file. The hook wrote it as the latest answer first, with
+// the one it `replaced`, which comes back (takeBackAnswer).
+//
 // Importable: answerRecord, keepAnswer, withdrawAnswer, readAnswerOf, putAnswer, dropAnswer,
-// dropAnswerTo, CHANGED_NOTE, Kept.
+// dropAnswerTo, takeBackAnswer, CHOICE_FILE, CHANGED_NOTE, Kept.
 
 import { createHash } from "node:crypto";
 import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -118,21 +122,31 @@ export const answerRecord = (given: Given): Kept => {
 	};
 };
 
-const fileOf = ({ gitDir }: Pick<Repo, "gitDir">): string =>
-	join(gitDir, "odin", "last-answer.json");
+const ANSWER_FILE = "last-answer.json";
+/** Where the choice how an interrupted step goes on is kept. */
+export const CHOICE_FILE = "run-choice.json";
+type AnswerFile = typeof ANSWER_FILE | typeof CHOICE_FILE;
 
-/** The human answer kept in the worktree of `repo` (approval.mjs readLastAnswer). */
+const fileOf = (
+	{ gitDir }: Pick<Repo, "gitDir">,
+	name: AnswerFile = ANSWER_FILE,
+): string => join(gitDir, "odin", name);
+
+/** The human answer kept in the worktree of `repo` (approval.mjs readLastAnswer), or the
+    choice kept in the file `name`. */
 export const readAnswerOf = (
 	repo: Pick<Repo, "gitDir">,
-): ReturnType<typeof readLastAnswer> => readLastAnswer(fileOf(repo));
+	name?: AnswerFile,
+): ReturnType<typeof readLastAnswer> => readLastAnswer(fileOf(repo, name));
 
-/** Writes `last` as the human answer of `repo`'s worktree, through a temp file so that no
-    reader sees half of it. */
+/** Writes `last` as the human answer of `repo`'s worktree, or into the file `name`, through
+    a temp file so that no reader sees half of it. */
 export const putAnswer = (
 	repo: Pick<Repo, "gitDir">,
 	last: LastAnswer,
+	name?: AnswerFile,
 ): void => {
-	const file = fileOf(repo);
+	const file = fileOf(repo, name);
 	mkdirSync(dirname(file), { recursive: true });
 	const next = `${file}.${process.pid}.tmp`;
 	try {
@@ -151,6 +165,18 @@ export const dropAnswer = (
 	const { last } = readAnswerOf(repo);
 	if (last?.at === gone.at && last.session_id === gone.session_id)
 		rmSync(fileOf(repo), { force: true });
+};
+
+/** Puts back the human answer of `repo`'s worktree that `gone` replaced, while it is still
+    `gone`; removes `gone` when it replaced none. */
+export const takeBackAnswer = (
+	repo: Pick<Repo, "gitDir">,
+	gone: LastAnswer,
+): void => {
+	const { last } = readAnswerOf(repo);
+	if (last?.at !== gone.at || last.session_id !== gone.session_id) return;
+	if (gone.replaced === undefined) dropAnswer(repo, gone);
+	else putAnswer(repo, gone.replaced);
 };
 
 /** Removes the human answer of `repo`'s worktree when it is to the questions `asked`. A

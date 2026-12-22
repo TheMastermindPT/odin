@@ -17,10 +17,11 @@
 //              is refused: what a program says of the developer is no proof.
 // Doing what was decided is not done here: `odin run` never accepts or approves. The one
 // decision it carries out itself is how a step goes on whose session was interrupted
-// (run-interrupted.ts): `odin next` does not know of it, so its id is made of the session
-// and its turn, and only Odin's own label is a choice (unfinishedIn).
+// (run-interrupted.ts): `odin next` does not know of it, so its id is made of the session,
+// its turn and the tries to resume it, so that a try that failed asks again. Only Odin's
+// own label is a choice (wayOf), and it is kept apart from the human answer (run-answer.ts).
 //
-// Importable: planAt, decisionOf, unfinishedIn, INTERRUPTED, Unfinished, isDecisionId, idleAt, keepDecision, Decision, Idle.
+// Importable: planAt, decisionOf, unfinishedIn, wayOf, INTERRUPTED, Unfinished, isDecisionId, idleAt, keepDecision, Decision, Idle.
 
 import { createHash } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
@@ -36,7 +37,13 @@ import { realPosix } from "../skills/_shared/real-path.mjs";
 import { toEnvelope } from "./contract.ts";
 import { nextCommand } from "./next.ts";
 import type { AbsPath } from "./packet-types.ts";
-import { dropAnswer, putAnswer, readAnswerOf } from "./run-answer.ts";
+import {
+	CHOICE_FILE,
+	dropAnswer,
+	putAnswer,
+	readAnswerOf,
+	takeBackAnswer,
+} from "./run-answer.ts";
 import { isFollowed, logAt, pathsOf } from "./run-fleet.ts";
 import { type Interruption, interruptionOf } from "./run-interrupted.ts";
 import type { RunLog } from "./run-log.ts";
@@ -72,7 +79,8 @@ export type Idle = {
 	readonly decision: Decision | null;
 	/** About when the last run there ended (ms). */
 	readonly since: number;
-	/** The answer it has already, to a decision that is still owed; else null. */
+	/** The answer it has already, to a decision that is still owed; else null. One that is
+	    no choice how an interrupted step goes on is none. */
 	readonly answered: string | null;
 };
 
@@ -228,7 +236,19 @@ const asked = (
     while nothing was. */
 export type Unfinished = Interruption & {
 	readonly decision: Decision;
-	readonly chosen: "resume" | "anew" | null;
+	readonly chosen: Way | null;
+};
+
+type Way = "resume" | "anew";
+
+/** The way on that the label `picked` chooses, or null when it is no choice. */
+export const wayOf = (
+	decision: Decision,
+	picked: string | null,
+): Way | null => {
+	const found = choicePicked(decision, picked);
+	if (found === RESUME) return "resume";
+	return found === ANEW ? "anew" : null;
 };
 
 const filesText = (count: number): string =>
@@ -239,7 +259,7 @@ const filesText = (count: number): string =>
 const interruptedDecision = (
 	root: AbsPath,
 	{ label, feature, slice_file }: Plan,
-	{ turn: { step }, why, isResumable }: Interruption,
+	{ turn: { step, tried }, why, isResumable }: Interruption,
 ): Decision => {
 	const { changed, untracked } = readRepo(root).facts;
 	const lead = `${label}: the session of ${step.stage} was interrupted (${why}); ${filesText(changed + untracked)}.`;
@@ -258,6 +278,7 @@ const interruptedDecision = (
 			INTERRUPTED,
 			step.id,
 			step.turn,
+			tried,
 			isResumable,
 		]),
 	};
@@ -273,14 +294,13 @@ export const unfinishedIn = (
 ): Unfinished | null => {
 	const found = interruptionOf(log, plan, env);
 	if (found === null) return null;
-	const { problem } = readAnswerOf(readRepo(root));
+	const { problem } = readAnswerOf(readRepo(root), CHOICE_FILE);
 	if (problem !== undefined)
 		throw new Stopped(
 			`cannot tell how ${plan.label} is to go on after its session was interrupted: ${problem}; delete that file, then run odin run again`,
 		);
 	const decision = interruptedDecision(root, plan, found);
-	const picked = choicePicked(decision, answeredIn(root, decision));
-	const chosen = picked === RESUME ? "resume" : picked === ANEW ? "anew" : null;
+	const chosen = wayOf(decision, answeredIn(root, decision));
 	return { ...found, decision, chosen };
 };
 
@@ -297,9 +317,18 @@ const planIn = (repo: Home, root: AbsPath): Plan => {
 };
 
 /** The label of the answer kept in `root` for `decision`, or null. */
-const answeredIn = (root: AbsPath, { id }: Decision): string | null => {
-	const { last } = readAnswerOf(readRepo(root));
+const answeredIn = (root: AbsPath, { id, state }: Decision): string | null => {
+	const name = state === INTERRUPTED ? CHOICE_FILE : undefined;
+	const { last } = readAnswerOf(readRepo(root), name);
 	return last?.decision?.id === id ? (last.questions[0]?.answer ?? null) : null;
+};
+
+/** The same, or null when it is no choice how an interrupted step goes on. */
+const settledIn = (root: AbsPath, decision: Decision): string | null => {
+	const picked = answeredIn(root, decision);
+	const isOpen =
+		decision.state === INTERRUPTED && wayOf(decision, picked) === null;
+	return isOpen ? null : picked;
 };
 
 /** The plan at `root`; null when a run that never did a step there stopped: it left
@@ -330,7 +359,7 @@ export const idleAt = (
 		found === null
 			? decisionOf(root, plan)
 			: interruptedDecision(root, plan, found);
-	const answered = decision === null ? null : answeredIn(root, decision);
+	const answered = decision === null ? null : settledIn(root, decision);
 	return { label: plan.label, state: plan.state, decision, since, answered };
 };
 
@@ -462,6 +491,11 @@ export const keepDecision = (
 		decision: { id, state, feature, file, grants: chosen?.grants ?? null },
 	};
 	const owner = readRepo(path);
+	if (state === INTERRUPTED) {
+		putAnswer(owner, kept, CHOICE_FILE);
+		takeBackAnswer(from, last);
+		return { path, decision, choice: answer };
+	}
 	putAnswer(owner, kept);
 	if (realPosix(owner.gitDir) !== realPosix(from.gitDir))
 		dropAnswer(from, last);

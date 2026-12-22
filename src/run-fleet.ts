@@ -254,12 +254,14 @@ const refuseUnfollowed = ({ repo }: Target, turn: Newest): void => {
 /** Why nothing can be said to the session of a turn that ended, or null. */
 const silentReason = ({
 	asked,
+	ended,
 	isReached,
 	isPassed,
 }: Newest): string | null => {
 	if (!isReached)
 		return "never reached Claude, so there is no session to go on with; run odin run to start its step anew";
-	return asked === null && isPassed
+	// One that was interrupted may still have its step to do (run-interrupted.ts).
+	return asked === null && ended === "finished" && isPassed
 		? "asked nothing, and the run went on after it"
 		: null;
 };

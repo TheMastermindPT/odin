@@ -6,13 +6,15 @@
 
 import { spawnSync } from "node:child_process";
 import {
+	appendFileSync,
 	cpSync,
 	existsSync,
+	mkdirSync,
 	readFileSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
@@ -57,13 +59,13 @@ const nap = () =>
 const run = (
 	w,
 	args = [],
-	{ during = [], isBare = false, dir = w.dir, wait } = {},
+	{ during = [], isBare = false, dir = w.dir, cwd = w.main, wait } = {},
 ) => {
 	const said = [];
 	const left = [...during];
 	const end = Date.now() + scaled(90_000);
 	const outcome = runFeature(isBare ? args : [`--worktree=${dir}`, ...args], {
-		cwd: w.main,
+		cwd,
 		env: w.claude.env,
 		say: (line) => said.push(line),
 		now: Date.now,
@@ -108,7 +110,7 @@ const interrupted = (w) => {
 
 /** The developer picks `label` in the window for the question of `stop`, and the window
     gives it to odin run. A label that is not Odin's is shown as the first option. */
-const pick = (w, { envelope }, label) => {
+const pick = (w, { envelope }, label, cwd = w.main) => {
 	const { id, asked } = envelope.data;
 	const { questions } = JSON.parse(asked);
 	const [{ options }] = questions;
@@ -119,7 +121,7 @@ const pick = (w, { envelope }, label) => {
 		tool_name: "AskUserQuestion",
 		tool_use_id: "toolu_window",
 		session_id: "window",
-		cwd: w.main,
+		cwd,
 		tool_input: { questions },
 		tool_response: { answers: { [questions[0].question]: label } },
 	};
@@ -130,6 +132,7 @@ const pick = (w, { envelope }, label) => {
 	expect(status).toBe(0);
 	const kept = run(w, [`--answer-to=${id}`, `--answer=${label}`], {
 		isBare: true,
+		cwd,
 	});
 	expect(kept.exitCode, JSON.stringify(kept.envelope)).toBe(0);
 	return kept;
@@ -152,6 +155,8 @@ const expectAsks = (outcome) => {
 
 const runFolder = (w, dir = w.dir) =>
 	join(commonDirOf(w.main), "odin", "run", cycleShardId(dir));
+const answerFile = (dir) =>
+	`${git(dir, "rev-parse", "--absolute-git-dir").trim()}/odin/last-answer.json`;
 const logFile = (w) => join(runFolder(w), "steps.jsonl");
 
 describe("a session that was interrupted during its step", () => {
@@ -183,6 +188,13 @@ describe("a session that was interrupted during its step", () => {
 				/API Error: 500.*1 uncommitted file is in the worktree/,
 			);
 			expect(questionOf(stop)).not.toContain("run odin run again");
+			// What works in a terminal without a Claude window, and what does not.
+			expect(stop.envelope.summary).toContain(
+				`To resume it: odin run --answer-to=${short}.1 --answer="go on".`,
+			);
+			expect(stop.envelope.summary).toMatch(
+				/start the step anew.* only from a Claude window/,
+			);
 			expect(w.claude.calls()).toHaveLength(1);
 			expect(existsSync(join(runFolder(w), "lock"))).toBe(false);
 			const { id } = stop.envelope.data;
@@ -200,11 +212,19 @@ describe("a session that was interrupted during its step", () => {
 			expect(run(w, ["--dry-run"]).text).toMatch(
 				/would resume the session .* of alpha s1 implement/,
 			);
-			// It did not reach Claude: the choice stands, and is not asked again.
+			// It did not reach Claude: the choice is used up, so that another can be made.
 			const lost = run(w, [], {
 				during: [() => w.claude.called(2), () => w.claude.stop({ lines: [] })],
 			});
 			expect(lost.exitCode).toBe(2);
+			const retry = run(w);
+			expectAsks(retry);
+			expect(retry.envelope.data.id).not.toBe(id);
+			expect(labelsOf(retry)).toEqual([RESUME, ANEW]);
+			expect(questionOf(retry)).toMatch(
+				/the last try to resume it did not reach Claude/,
+			);
+			pick(w, retry, RESUME);
 			// Then it does, works, and dies again: that is another interruption.
 			run(w, [], dies(w, 3, WRITES));
 			const calls = w.claude.calls();
@@ -216,8 +236,13 @@ describe("a session that was interrupted during its step", () => {
 			expect(calls[2].prompt).toMatch(/continue where you stopped/);
 			const again = run(w);
 			expectAsks(again);
-			expect(again.envelope.data.id).not.toBe(id);
+			expect(again.envelope.data.id).not.toBe(retry.envelope.data.id);
 			expect(w.claude.calls()).toHaveLength(3);
+			const started = readFileSync(logFile(w), "utf-8")
+				.split("\n")
+				.filter((line) => line.includes('"event":"starting"'))
+				.map((line) => JSON.parse(line).turn);
+			expect(started).toEqual([1, 2, 3]);
 		},
 		TIMEOUT,
 	);
@@ -243,13 +268,39 @@ describe("a session that was interrupted during its step", () => {
 	);
 
 	it(
+		"a resume that never reaches Claude is no loop: the next run asks again, and anew can be chosen",
+		() => {
+			const w = twoFeatures();
+			interrupted(w);
+			const first = run(w);
+			pick(w, first, RESUME);
+			run(w, [], {
+				during: [() => w.claude.called(2), () => w.claude.stop({ lines: [] })],
+			});
+			const second = run(w);
+			expectAsks(second);
+			expect(second.envelope.data.id).not.toBe(first.envelope.data.id);
+			expect(w.claude.calls()).toHaveLength(2);
+			pick(w, second, ANEW);
+			run(w, [], ends(w, 3));
+			expect(w.claude.calls()[2].turn).toBe("--session-id");
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"only Odin's own label is a choice: any other is kept, and asked again",
 		() => {
 			const w = twoFeatures();
 			interrupted(w);
 			const stop = run(w);
 			for (const label of ["1. Retomar a sessao", "Resume the session"]) {
-				pick(w, stop, label);
+				const kept = pick(w, stop, label);
+				expect(kept.text).toMatch(/^NO CHOICE: .*is still open/);
+				expect(kept.text).not.toMatch(/which does it/);
+				expect(run(w, ["--questions"], { isBare: true }).text).not.toMatch(
+					/answered already/,
+				);
 				const again = run(w);
 				expectAsks(again);
 				expect(again.envelope.data.id).toBe(stop.envelope.data.id);
@@ -294,7 +345,7 @@ describe("a session that was interrupted during its step", () => {
 			expectAsks(stop);
 			expect(questionOf(stop)).toMatch(/its transcript is gone/);
 			expect(labelsOf(stop)).toEqual(["1. Start the step anew", "2. Not now"]);
-			pick(w, stop, "2. Not now");
+			expect(pick(w, stop, "2. Not now").text).toMatch(/^NO CHOICE: /);
 			expectAsks(run(w));
 			pick(w, stop, "1. Start the step anew");
 			run(w, [], ends(w, 2));
@@ -325,12 +376,69 @@ describe("a session that was interrupted during its step", () => {
 			);
 
 			rmSync(transcripts);
-			const answer = git(w.dir, "rev-parse", "--absolute-git-dir").trim();
-			put(answer, "odin/last-answer.json", "{");
+			put(dirname(answerFile(w.dir)), "run-choice.json", "{");
 			const { exitCode, envelope } = run(w);
 			expect(exitCode).toBe(2);
-			expect(envelope.summary).toMatch(/last-answer\.json: not JSON/);
+			expect(envelope.summary).toMatch(/run-choice\.json: not JSON/);
 			expect(w.claude.calls()).toHaveLength(1);
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		["the main checkout", "main"],
+		["its own worktree", "dir"],
+	])(
+		"the choice, given in %s, leaves the developer's earlier answer as it was",
+		(_, where) => {
+			const w = twoFeatures();
+			interrupted(w);
+			const stop = run(w);
+			const earlier = {
+				at: new Date().toISOString(),
+				session_id: "dead",
+				worktree: w.dir,
+				questions: [
+					{
+						header: "Slice",
+						question_sha256: "a".repeat(64),
+						answer: "Approve",
+					},
+				],
+			};
+			mkdirSync(dirname(answerFile(w.dir)), { recursive: true });
+			writeFileSync(answerFile(w.dir), JSON.stringify(earlier));
+			// Picked twice: the first pick is no earlier answer of its own.
+			pick(w, stop, "1. Retomar", w[where]);
+			pick(w, stop, ANEW, w[where]);
+			expect(JSON.parse(readFileSync(answerFile(w.dir), "utf-8"))).toEqual(
+				earlier,
+			);
+			expect(existsSync(answerFile(w.main))).toBe(false);
+			run(w, [], ends(w, 2));
+			expect(w.claude.calls()[1].turn).toBe("--session-id");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a command that ran after it changes nothing while the same step is next",
+		() => {
+			const w = twoFeatures();
+			interrupted(w);
+			appendFileSync(
+				logFile(w),
+				`${JSON.stringify({ event: "command", next: "odin preflight", outcome: "failed" })}\n`,
+			);
+			const stop = run(w);
+			expectAsks(stop);
+			// The command that the stop names works there too.
+			const [, to] = /--answer-to=(\w{8}\.1) /.exec(stop.envelope.summary);
+			run(w, [`--answer-to=${to}`, "--answer=go on"], {
+				...ends(w, 2),
+				isBare: true,
+			});
+			expect(w.claude.calls()[1].turn).toBe("--resume");
 		},
 		TIMEOUT,
 	);
@@ -392,6 +500,19 @@ describe("nothing is lost, so nothing is asked", () => {
 			expect(log).toContain('"acted":false');
 			writeFileSync(logFile(v), log.replace(',"acted":false', ""));
 			expectAsks(run(v));
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"the session was of other work, though its skill call reads the same",
+		() => {
+			const w = twoFeatures();
+			interrupted(w);
+			const log = readFileSync(logFile(w), "utf-8");
+			writeFileSync(logFile(w), log.replaceAll('"alpha s1"', '"beta s1"'));
+			run(w, [], ends(w, 2));
+			expect(w.claude.calls()[1].turn).toBe("--session-id");
 		},
 		TIMEOUT,
 	);
