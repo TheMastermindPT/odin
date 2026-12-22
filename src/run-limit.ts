@@ -3,13 +3,17 @@
 // each one starts tests, builds and reviews on the same computer. A feature counts while
 //   an `odin run` works in its worktree (it holds the lock there), or
 //   a session goes on alone there, whose `odin run` was closed (the process behind it runs).
-// One that waits for an answer does not count: it uses nothing.
+// One that waits for an answer, or for Claude's usage limit to reset, does not count: it
+// uses nothing.
 //
 // Two starts at the same moment are looked at one after the other: a start takes its own
 // worktree's lock and counts the others inside one lock of the repository
 // (`<git-common-dir>/odin/run-start`), held for that moment only.
 //
-// Importable: maxFeatures, othersAt, startWithin.
+// A run that waited for the usage limit takes a place again before it goes on
+// (roomWithin), so that the limit holds then too.
+//
+// Importable: maxFeatures, othersAt, startWithin, roomWithin.
 
 import { basename, join } from "node:path";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
@@ -57,6 +61,10 @@ const isAlone = (log: RunLog, newest: Newest | null): boolean => {
 	return pid !== null && isRunning(pid, since);
 };
 
+/** Whether the run in `log`'s folder waits for Claude's usage limit: it uses nothing. */
+const isWaiting = (log: RunLog): boolean =>
+	(log.pausedUntil() ?? 0) > Date.now();
+
 type Running = { readonly name: string; readonly detail: string };
 
 const runningAt = (repo: Home, path: string): readonly Running[] => {
@@ -64,7 +72,9 @@ const runningAt = (repo: Home, path: string): readonly Running[] => {
 	const newest = newestOf(log);
 	const name = newest?.step.label ?? basename(path);
 	if (isFollowed(log))
-		return [{ name, detail: `${name}: odin run works in ${path}` }];
+		return isWaiting(log)
+			? []
+			: [{ name, detail: `${name}: odin run works in ${path}` }];
 	return isAlone(log, newest)
 		? [
 				{
@@ -134,6 +144,27 @@ export const startWithin = (
 			own.release();
 			throw error;
 		}
+	} finally {
+		start.release();
+	}
+};
+
+/** True, after `claim` ran, when fewer features than `limit` are at work in the other
+    worktrees of `repo`: looked at under the start lock, so that two runs that go on at
+    once do not both take the last place. */
+export const roomWithin = (
+	repo: Home,
+	limit: number,
+	{
+		claim,
+		sleep,
+	}: { readonly claim: () => void; readonly sleep: (ms: number) => void },
+): boolean => {
+	const start = startLock(repo, sleep);
+	try {
+		if (othersAt(repo).length >= limit) return false;
+		claim();
+		return true;
 	} finally {
 		start.release();
 	}

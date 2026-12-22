@@ -6,7 +6,10 @@
 //   ended     it ended this way (`finished`, or why it stopped); `undelivered` when what it
 //             brought never reached Claude;
 //   asked     it ended with these questions to the developer;
+//   paused    it ended at Claude's usage limit, and the run waits until this time;
 //   command   this odin command ran, and how it ended.
+// An end says the tokens its turn used (`tokens`, and its cache reads `cached`; null
+// when unknown: run-usage.ts).
 // The newest turn decides what the next run does first: one with no end is followed
 // again, and one that asked waits for its answer. A question is answered when a later turn
 // of its session reached Claude: an undelivered one is dropped here, so the turn before it
@@ -63,8 +66,16 @@ type Line =
 			readonly event: "ended";
 			readonly outcome: string;
 			readonly undelivered?: true;
+			readonly tokens?: number | null;
+			readonly cached?: number | null;
 	  } & Turn)
-	| ({ readonly event: "asked"; readonly asked: string } & Turn)
+	| ({
+			readonly event: "asked";
+			readonly asked: string;
+			readonly tokens?: number | null;
+			readonly cached?: number | null;
+	  } & Turn)
+	| ({ readonly event: "paused"; readonly until: string } & Turn)
 	| {
 			readonly event: "command";
 			readonly next: string;
@@ -175,6 +186,12 @@ const after = (log: Log, text: string, index: number): Log => {
 	if (text === "") return log;
 	const line = lineOf(text);
 	if (line.event === "starting" && isStep(line)) return started(log, line);
+	// A pause only says why the next turn starts later.
+	return line.event === "paused" ? log : afterEnd(log, line, index);
+};
+
+/** What is known after `line`, one that is no start, the one with this `index`. */
+const afterEnd = (log: Log, line: Read, index: number): Log => {
 	const newest = log.turns.at(-1);
 	if (line.event === "command")
 		return newest === undefined ? log : withEnd(log, { isPassed: true });
@@ -243,6 +260,21 @@ export class RunLog {
 			turns: log.turns.filter((turn) => !isFormer(turn)),
 			former: log.turns.filter(isFormer),
 		};
+	}
+
+	/** Until when the run waits for Claude's usage limit to reset, when the last line
+	    says it does; else null. */
+	pausedUntil(): number | null {
+		let text = "";
+		try {
+			text = readFileSync(this.file, "utf-8");
+		} catch {
+			return null;
+		}
+		const last = lineOf(text.trimEnd().split("\n").at(-1) ?? "");
+		const until =
+			last.event === "paused" ? Date.parse(String(last.until)) : NaN;
+		return Number.isNaN(until) ? null : until;
 	}
 
 	/** The turn that started last, or null. */

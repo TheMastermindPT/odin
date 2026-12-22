@@ -23,6 +23,12 @@
 // with no end, or shows a question that has no answer yet, before anything starts. How
 // many features may run at once in the repository is run-limit.ts.
 //
+// A turn that ends at Claude's usage limit is no stop while its reset is near: the run
+// says when it goes on, sleeps until then, and gives the same session CONTINUE, or the
+// same prompt again when it never reached Claude (run-pause.ts says when it stops
+// instead). The end of every turn says the tokens it used and the feature's total
+// (run-usage.ts), and the log keeps them.
+//
 // The lines of a run go to stderr as they happen; stdout gets one `STOP: ` line at the
 // end (and the questions, if any), or the envelope with --get or when it is broken. When
 // the run works in another worktree than the caller's, every line begins with the feature
@@ -68,10 +74,11 @@ import {
 import { Host } from "./run-host.ts";
 import { keepLanguage, languageGiven, languageIn } from "./run-language.ts";
 import { leadOf } from "./run-lead.ts";
-import { maxFeatures, startWithin } from "./run-limit.ts";
+import { maxFeatures, roomWithin, startWithin } from "./run-limit.ts";
 import { LIST_SCHEMA, listQuestions } from "./run-list.ts";
 import { loadEnv, withEnv } from "./run-load.ts";
 import { RunLog, type Step } from "./run-log.ts";
+import { CONTINUE, MAX_WAIT_MS, type Pause, pauseOf } from "./run-pause.ts";
 import { stepBack } from "./run-priority.ts";
 import {
 	answerPrompt,
@@ -84,8 +91,15 @@ import {
 } from "./run-show.ts";
 import { type Plan, Stopped, type Work } from "./run-step.ts";
 import { targetOf, worktreeFlag } from "./run-target.ts";
-import { type Ended, Undelivered, Unsure, watchTurn } from "./run-watch.ts";
-import { sleep } from "./sleep.ts";
+import { featureTokens, type Usage, usageLine } from "./run-usage.ts";
+import {
+	type Ended,
+	Limited,
+	Undelivered,
+	Unsure,
+	watchTurn,
+} from "./run-watch.ts";
+import { type Rest, restOrStop, sleep } from "./sleep.ts";
 import { type Repo, readRepo } from "./status-git.ts";
 
 const USAGE =
@@ -100,6 +114,9 @@ export type RunAt = {
 	readonly say: (line: string) => void;
 	readonly sleep: (ms: number) => void;
 	readonly now: () => number;
+	/** Sleeps while the usage limit lasts, telling Ctrl+C and a broken sleep apart
+	    (sleep.ts). `sleep` without it. */
+	readonly wait?: (ms: number) => Rest;
 };
 
 type Call = {
@@ -210,6 +227,7 @@ type Ending =
 	| "kept"
 	| "nothing-changed"
 	| "max-steps"
+	| "interrupted"
 	| "dry-run";
 
 const COLUMN = 12;
@@ -227,6 +245,23 @@ const isMainCheckout = ({ gitDir, commonDir }: Repo): boolean =>
 type Brought = { readonly answer: Kept | null; readonly asked: string | null };
 
 const NOTHING: Brought = { answer: null, asked: null };
+
+/** What a turn that ends at the usage limit gives again, and how many limits in a row
+    came before it. The prompt is null for a turn followed again, whose prompt is gone. */
+type Retry = {
+	readonly prompt: string | null;
+	readonly brought: Brought;
+	readonly limits: number;
+};
+
+/** A line of the log that ends a turn. */
+type TurnEnd = Extract<
+	Parameters<RunLog["add"]>[0],
+	{ readonly event: "ended" | "asked" }
+>;
+
+/** The longest single sleep while the run waits for a reset. */
+const NAP_MS = 60_000;
 
 /** The worktree of a run, and the caller's when that is another one. */
 type Where = { readonly repo: Repo; readonly from: Repo | null };
@@ -249,6 +284,8 @@ class Run {
 	#name: string;
 	/** How many features may run at once. */
 	#features = 1;
+	/** The tokens of the turn followed last; null when unknown. */
+	#usage: Usage | null = null;
 
 	constructor(at: RunAt, call: Call, { repo, from }: Where) {
 		this.#at = at;
@@ -318,8 +355,11 @@ class Run {
 	}
 
 	/** Notes how the turn of `step` ended; its files are not needed after that. */
-	#note(step: Step, line: Parameters<RunLog["add"]>[0]): void {
-		this.#log.add(line);
+	#note(step: Step, line: TurnEnd): void {
+		const { tokens = null, cached = null } = this.#usage ?? {};
+		this.#log.add({ ...line, tokens, cached });
+		const total = featureTokens(this.#log.file, step.label);
+		this.#say(step, usageLine(this.#usage, total));
 		try {
 			this.#host.forget(step);
 		} catch (error) {
@@ -351,6 +391,10 @@ class Run {
 			return new Stopped(error.message, [`log: ${this.#log.file}`]);
 		const { id, turn } = step;
 		const end = { event: "ended", id, turn, outcome: error.message } as const;
+		if (error instanceof Limited) {
+			this.#note(step, error.isReached ? end : { ...end, undelivered: true });
+			return error;
+		}
 		if (!(error instanceof Undelivered)) {
 			this.#note(step, end);
 			return error;
@@ -379,20 +423,156 @@ class Run {
 				since: step.since,
 				say: (text) => this.#say(step, text),
 				onStarted: () => this.#handOver(step, { answer, asked }),
+				onUsage: (usage) => {
+					this.#usage = usage;
+				},
 				sleep,
 				now,
 			});
 		} catch (error) {
-			if (error instanceof Undelivered && answer !== null)
+			if (isLost(error) && answer !== null)
 				withdrawAnswer(this.#repo, step.id, answer);
 			throw error instanceof Stopped ? this.#endedBadly(step, error) : error;
 		}
 	}
 
+	/** Sleeps until `until`, a little at a time, so that a computer that slept counts,
+	    and no longer than `until` asks however the clock goes; false when Ctrl+C ended
+	    it, a Stopped when the sleep broke. */
+	#waitUntil(until: number): boolean {
+		const { sleep, now, wait } = this.#at;
+		const rest =
+			wait ??
+			((ms: number): Rest => {
+				sleep(ms);
+				return "rested";
+			});
+		for (let left = until - now(); left > 0; ) {
+			const nap = Math.min(left, NAP_MS);
+			if (!hasRested(rest(nap))) return false;
+			left = Math.min(left - nap, until - now());
+		}
+		return true;
+	}
+
+	/** Takes a place of run.max_features again after the limit (run-limit.ts); while
+	    none is free, says so once and waits, holding none. False when Ctrl+C ended it. */
+	#waitForRoom({ id, turn, ...step }: Step): boolean {
+		const at = (ms: number): string => new Date(ms).toISOString();
+		const { sleep, now } = this.#at;
+		// The pause ends now: from here on the run holds its place.
+		const claim = (): void =>
+			this.#log.add({ event: "paused", id, turn, until: at(now()) });
+		const features = this.#features;
+		for (let n = 0; ; n += 1) {
+			if (roomWithin(this.#repo, features, { claim, sleep })) return true;
+			if (n === 0) this.#say(step, fullLine(features));
+			this.#log.add({
+				event: "paused",
+				id,
+				turn,
+				until: at(now() + MAX_WAIT_MS),
+			});
+			if (!this.#waitUntil(now() + NAP_MS)) return false;
+		}
+	}
+
+	/** Why the run stops at the limit of `step`, and how to go on. */
+	#limitStop(step: Step, why: string, limited: Limited): Stopped {
+		const after = `Run odin run again after that to start the step anew${goOnOf(step, limited)}`;
+		return new Stopped(`${why}. ${after}`, limited.detail);
+	}
+
+	/** The stop when Ctrl+C ended the wait for the limit of `step`. */
+	#interrupted(step: Step, limited: Limited): CommandResult {
+		const line = `stopped with Ctrl+C while waiting for the Claude usage limit; run odin run again after the reset to start the step anew${goOnOf(step, limited)}`;
+		return this.#stop(
+			"interrupted",
+			{ state: "usage-limit", next: "odin run" },
+			line,
+		);
+	}
+
+	/** The wait at the limit of `step`; a Stopped when the run does not wait. */
+	#pauseAt(
+		step: Step,
+		limited: Limited,
+		{ prompt }: Retry,
+		again: number,
+	): Pause & { readonly kind: "wait" } {
+		if (!limited.isReached && prompt === null)
+			throw this.#limitStop(step, limited.said, limited);
+		const pause = pauseOf(limited.said, this.#at.now(), again);
+		if (pause.kind === "stop") throw this.#limitStop(step, pause.why, limited);
+		return pause;
+	}
+
+	/** Waits out the usage limit that ended the turn of `step`, then goes on (see the
+	    header); a Stopped when it does not wait. */
+	#afterLimit(
+		step: Step,
+		limited: Limited,
+		retry: Retry,
+	): CommandResult | null {
+		const again = againOf(limited, retry);
+		const pause = this.#pauseAt(step, limited, retry, again);
+		this.#say(step, pause.line);
+		const until = new Date(pause.until).toISOString();
+		this.#log.add({ event: "paused", id: step.id, turn: step.turn, until });
+		if (!this.#waitUntil(pause.until) || !this.#waitForRoom(step))
+			return this.#interrupted(step, limited);
+		this.#say(step, "goes on after the usage limit");
+		return this.#resume(step, limited, { ...retry, limits: again + 1 });
+	}
+
+	/** The turn after the limit: CONTINUE to a session that has its prompt, else the same
+	    prompt again, in a new session when there was none. */
+	#resume(
+		step: Step,
+		{ isReached }: Limited,
+		retry: Retry,
+	): CommandResult | null {
+		const { id, turn, label, stage, next, key } = step;
+		const base = { label, stage, next, key };
+		if (isReached) {
+			const going = { ...retry, prompt: CONTINUE, brought: NOTHING };
+			return this.#turn(
+				{ ...base, id, turn: turn + 1 },
+				CONTINUE,
+				NOTHING,
+				going,
+			);
+		}
+		const prompt = retry.prompt ?? CONTINUE;
+		const anew =
+			turn === 1 ? { id: randomUUID(), turn } : { id, turn: turn + 1 };
+		return this.#turn({ ...base, ...anew }, prompt, retry.brought, retry);
+	}
+
+	/** How the turn of `step` ended; a Limited goes to #afterLimit. */
+	#ending(
+		step: Step,
+		brought: Brought,
+		retry: Retry,
+	): Ended | CommandResult | null {
+		try {
+			return this.#watch(step, brought);
+		} catch (error) {
+			if (!(error instanceof Limited)) throw error;
+			return this.#afterLimit(step, error, retry);
+		}
+	}
+
 	/** Follows the turn of `step` to its end, and notes it: the stop when it asked. */
-	#follow(step: Step, brought: Brought): CommandResult | null {
+	#follow(
+		step: Step,
+		brought: Brought,
+		retry: Retry = { prompt: null, brought, limits: 0 },
+	): CommandResult | null {
 		const { id, turn, label, next, key, since } = step;
-		const { asked, text } = this.#watch(step, brought);
+		const ending = this.#ending(step, brought, retry);
+		if (ending === null || !("asked" in ending)) return ending;
+		const { asked, text } = ending;
 		const took = tookText(this.#at.now() - since);
 		const outcome = asked === null ? "finished" : "asked";
 		this.#steps.push({ label, next, outcome, session: id });
@@ -415,6 +595,7 @@ class Run {
 		given: Omit<Step, "since">,
 		prompt: string,
 		brought: Brought = NOTHING,
+		retry: Retry = { prompt, brought, limits: 0 },
 	): CommandResult | null {
 		const { label, stage } = given;
 		const lead = leadOf(this.#host.sessions(), this.#repo.commonDir);
@@ -432,7 +613,7 @@ class Run {
 		const step = { ...given, since: this.#at.now() };
 		this.#log.add({ event: "starting", ...step, answer: brought.answer });
 		this.#host.start(step, { name, prompt, lead, language, load });
-		return this.#follow(step, brought);
+		return this.#follow(step, brought, retry);
 	}
 
 	#startSession(plan: Plan & { readonly kind: "agent" }): CommandResult | null {
@@ -614,6 +795,35 @@ class Run {
 	}
 }
 
+/** How many times in a row the limit came right after going on: a turn in which the
+    model answered starts the count anew. */
+const againOf = ({ isReached }: Limited, { limits }: Retry): number =>
+	limits > 0 && !isReached ? limits : 0;
+
+/** The line of a run whose limit reset while `features` others run. */
+const fullLine = (features: number): string =>
+	`the usage limit has reset, but ${features === 1 ? "1 feature runs" : `${features} features run`} already and run.max_features allows ${features}; it goes on when one stops. Stop with Ctrl+C.`;
+
+/** True when a nap rested, false when Ctrl+C ended it; a Stopped when it broke, which
+    is never taken for Ctrl+C. */
+const hasRested = (rest: Rest): boolean => {
+	if (rest === "rested" || rest === "interrupted") return rest === "rested";
+	throw new Stopped(
+		`the wait for the Claude usage limit could not sleep: ${rest.broken}; run odin run again after the reset`,
+	);
+};
+
+/** How the session of `step` may go on after the limit, when it has its prompt. */
+const goOnOf = (step: Step, { isReached }: Limited): string =>
+	isReached
+		? `, or ${answerWith(step, "go on")} to let the same session go on`
+		: "";
+
+/** Whether what a turn brought never reached Claude. */
+const isLost = (error: unknown): boolean =>
+	error instanceof Undelivered ||
+	(error instanceof Limited && !error.isReached);
+
 /** The worktree in which the call works, for a caller in `here`. */
 const placeOf = (at: RunAt, here: Repo, { to, worktree }: Call): Where => {
 	const given = worktree === null ? null : { path: worktree, cwd: at.cwd };
@@ -689,6 +899,7 @@ const RUN_SCHEMA = schema.object({
 		"kept",
 		"nothing-changed",
 		"max-steps",
+		"interrupted",
 		"dry-run",
 	]),
 	state: TEXT,
@@ -721,5 +932,6 @@ export const runCommand: Command = {
 			say: (line) => process.stderr.write(`${line}\n`),
 			sleep,
 			now: Date.now,
+			wait: restOrStop,
 		}),
 };
