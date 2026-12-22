@@ -16,7 +16,8 @@ import type { Repo } from "./status-git.ts";
 /** `--worktree="C:/a b"`, as a command that a stop prints. */
 export const worktreeFlag = (path: string): string => `--worktree="${path}"`;
 
-const isSame = (a: string, b: string): boolean =>
+/** Whether two real paths name one folder: case aside on Windows. */
+export const isSame = (a: string, b: string): boolean =>
 	process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
 
 /** A worktree as the call gives it, and the folder of the call. */

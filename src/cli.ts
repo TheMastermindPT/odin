@@ -47,6 +47,7 @@ import { mapCommand } from "./map.ts";
 import { helpCommand, ODIN_USAGE, versionCommand } from "./meta.ts";
 import { migrationsCommand } from "./migrations.ts";
 import { nextCommand } from "./next.ts";
+import { overlapCommand } from "./overlap.ts";
 import { packetCommand } from "./packet.ts";
 import { preflightCommand } from "./preflight.ts";
 import { preserveCommand } from "./preserve.ts";
@@ -81,6 +82,7 @@ const COMMANDS: readonly Command[] = [
 	statusCommand,
 	nextCommand,
 	runCommand,
+	overlapCommand,
 	queueCommand,
 	suiteProofCommand,
 	scanCommand,

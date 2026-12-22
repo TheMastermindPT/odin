@@ -74,10 +74,18 @@ import {
 import { Host } from "./run-host.ts";
 import { keepLanguage, languageGiven, languageIn } from "./run-language.ts";
 import { leadOf } from "./run-lead.ts";
-import { maxFeatures, roomWithin, startWithin } from "./run-limit.ts";
+import {
+	maxFeatures,
+	roomWithin,
+	runningPaths,
+	startWithin,
+} from "./run-limit.ts";
 import { LIST_SCHEMA, listQuestions } from "./run-list.ts";
 import { loadEnv, withEnv } from "./run-load.ts";
 import { RunLog, type Step } from "./run-log.ts";
+import { featureAt, gateStart, isStarted, markStarted } from "./run-overlap.ts";
+import { overlapStop } from "./run-overlap-stop.ts";
+import { watchRun } from "./run-overlap-watch.ts";
 import { CONTINUE, MAX_WAIT_MS, type Pause, pauseOf } from "./run-pause.ts";
 import { stepBack } from "./run-priority.ts";
 import {
@@ -228,7 +236,9 @@ type Ending =
 	| "nothing-changed"
 	| "max-steps"
 	| "interrupted"
-	| "dry-run";
+	| "dry-run"
+	| "overlap"
+	| "depends";
 
 const COLUMN = 12;
 
@@ -299,6 +309,7 @@ class Run {
 	}
 
 	#plan(): Plan {
+		this.#sayMerges();
 		const plan = planAt(this.#repo.root, this.#call.next);
 		this.#sayBase(plan);
 		return plan;
@@ -745,6 +756,51 @@ class Run {
 			this.#say({ label: this.#name, stage: "advice" }, line);
 	}
 
+	get #own(): string {
+		return realPosix(this.#repo.root);
+	}
+
+	/** Says what changed beside the other features at work since a contract was approved
+	    or a slice accepted here (run-overlap-watch.ts). It stops nothing. */
+	#sayMerges(): void {
+		if (this.#call.isDry) return;
+		const part = { label: this.#name, stage: "overlap" };
+		try {
+			const at = { own: this.#own, folder: this.#log.root };
+			for (const line of watchRun(this.#repo, at)) this.#say(part, line);
+		} catch (error) {
+			this.#say(part, `the pair check cannot be told: ${String(error)}`);
+		}
+	}
+
+	/** The stop before a feature's first step beside features at work that it needs, or
+	    that share files with it; null when it may start (run-overlap.ts). A call that
+	    brings an answer, or a worktree whose run was let go once, alone or not, is past
+	    its start (markStarted). */
+	#gate(): CommandResult | null {
+		if (this.#call.answer !== null) return null;
+		const { root } = this.#log;
+		const own = this.#own;
+		const feature = featureAt(own);
+		if (isStarted(root, feature)) return null;
+		const gate = gateStart(this.#repo, {
+			own,
+			others: runningPaths(this.#repo),
+			window: this.#from ?? this.#repo,
+			now: this.#at.now(),
+		});
+		if (gate.kind !== "go")
+			return overlapStop(gate, {
+				name: this.#name,
+				own,
+				named: (text) => this.#named(text),
+			});
+		const part = { label: this.#name, stage: "overlap" };
+		for (const line of gate.lines) this.#say(part, line);
+		markStarted(root, feature);
+		return null;
+	}
+
 	/** Goes from step to step until one of them stops it. */
 	#walk(): CommandResult {
 		let stop = this.#takeUp();
@@ -769,7 +825,7 @@ class Run {
 			this.#advise();
 			if (language !== null)
 				keepLanguage(this.#log.root, this.#repo.gitDir, language);
-			const result = this.#walk();
+			const result = this.#gate() ?? this.#walk();
 			return { ...result, diagnostics: lock.diagnostics };
 		} catch (error) {
 			if (!(error instanceof Stopped)) throw error;
@@ -901,6 +957,8 @@ const RUN_SCHEMA = schema.object({
 		"max-steps",
 		"interrupted",
 		"dry-run",
+		"overlap",
+		"depends",
 	]),
 	state: TEXT,
 	next: TEXT,

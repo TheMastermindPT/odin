@@ -13,7 +13,7 @@
 // A run that waited for the usage limit takes a place again before it goes on
 // (roomWithin), so that the limit holds then too.
 //
-// Importable: maxFeatures, othersAt, startWithin, roomWithin.
+// Importable: maxFeatures, othersAt, startWithin, roomWithin, runningPaths.
 
 import { basename, join } from "node:path";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
@@ -65,7 +65,11 @@ const isAlone = (log: RunLog, newest: Newest | null): boolean => {
 const isWaiting = (log: RunLog): boolean =>
 	(log.pausedUntil() ?? 0) > Date.now();
 
-type Running = { readonly name: string; readonly detail: string };
+type Running = {
+	readonly name: string;
+	readonly path: string;
+	readonly detail: string;
+};
 
 const runningAt = (repo: Home, path: string): readonly Running[] => {
 	const log = logAt(repo, path);
@@ -74,11 +78,12 @@ const runningAt = (repo: Home, path: string): readonly Running[] => {
 	if (isFollowed(log))
 		return isWaiting(log)
 			? []
-			: [{ name, detail: `${name}: odin run works in ${path}` }];
+			: [{ name, path, detail: `${name}: odin run works in ${path}` }];
 	return isAlone(log, newest)
 		? [
 				{
 					name,
+					path,
 					detail: `${name}: its session goes on in ${path}, and no odin run follows it`,
 				},
 			]
@@ -90,6 +95,10 @@ export const othersAt = (repo: Home): readonly Running[] =>
 	pathsOf(repo)
 		.filter((path) => cycleShardId(path) !== cycleShardId(repo.root))
 		.flatMap((path) => runningAt(repo, path));
+
+/** The worktrees, other than that of `repo`, where a feature is at work now. */
+export const runningPaths = (repo: Home): readonly string[] =>
+	othersAt(repo).map(({ path }) => path);
 
 const WAIT_MS = 30_000;
 const LOOK_MS = 100;
