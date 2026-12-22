@@ -30,16 +30,16 @@
 		"odin Problems": "bfe2ee045c8041e6e27bd091400c8c730b5a9e78faa5f6748b689952383ae67a",
 		"Slice Acceptance": "7f574c42f5d4e2e9e70e453cdb04f47f99bc6879900cddebafd9372392c814db",
 		"Proof Record": "53f2398839ea08d6353c1e0dad1ddbf80b52722f732dd84f3c2231b545571e5a",
-		"Re-proof Links And Follow-Up Runs": "716233ef35c913b46a53825e9d5ec3743f5112c538ba34f6632b537f520eb99c",
+		"Re-proof Links And Follow-Up Runs": "1ed510e4ebd8a38d4c75e2baecdc4d8b6b2bb6e0a44bc219ee7b994fbc99d018",
 		"Next Step": "81385b185019bc7b1da21b764733c4fa94e1da805f83fabe6a732cc3fa0b9b83",
 		"Running The Steps": "67faf59606bf9e4fb7021dc42416357abbe72d2ae78f69cba1aa734559195c4e",
-		"Heavy Commands Take Turns": "806932f0f631d4637577b8aba33b22f6840259e80483baeee57ae45d19d5501d",
+		"Heavy Commands Take Turns": "588470004397edea6f9f46c08048dc09aff728ac46f7fc8f6053ac03bf58d4fa",
 		"Removing A Worktree": "4dde81506682b9233e9955ffdead3b7b9adc70d77772b70626905128a9e85e38",
 		"Worked-Out Arguments, --get And NEXT": "02073f0855213ed4c2dbe0d349c5300a336c8929ec7ce6b9c7d447324f733746"
 	},
 	"skills/_shared/review-and-integration.md": {
 		"(preamble)": "874ef73e84c6692ab5dfdbc5f126930915159956961d0e7a368b301f5b142974",
-		"Slice Preflight": "eded49374665bbc886a8d6d71817795e877e1250cab85e7b07018c308e7245ea",
+		"Slice Preflight": "4c80e44367f88e3bdb9a351f18e941b859feafb51fcb9b98375df5f35f714f4d",
 		"Candidate Identity": "6d69ea2f282a58ccf546202ab286afcce68f01a8b503bebb3f672d3781f63efa",
 		"Integration": "69ca30871759c046eb6c2a1d509e2d45aaca49d041d72365f9265dafda02c3ba",
 		"When The Target Moved": "4d5d318906ca8d090772d86f328ab69aa3c68badd69758b6c18b6e7f3c9cbefc"
@@ -153,7 +153,7 @@
 	},
 	"skills/research/references/dispatch-and-followups.md": {
 		"(preamble)": "05833c07514e169f7492bed87b1440d471a1a7efd3abd6b4808cacc7ad8b3304",
-		"Analysis agent prompts (Step 2)": "cb02060a62502b363fb7eac0c213af73acf5caf54cd1568f8b11c881c7ef90d4",
+		"Analysis agent prompts (Step 2)": "03741260f846a5738921a6d587c29acae3228c6d5959e690939b660556748de7",
 		"Follow-up handling (Step 6)": "2f52aa6c4014423cd49f1b0f542a2e9f447a7ad9f52c150a02f55c3eaa0bee2f"
 	},
 	"skills/research/templates/research.md": {

@@ -78,17 +78,17 @@
 	},
 	{
 		"skill": "implement",
-		"skill_md_bytes": 20147,
+		"skill_md_bytes": 20685,
 		"references_bytes": 0,
-		"total_bytes": 20147,
-		"est_tokens": 5037
+		"total_bytes": 20685,
+		"est_tokens": 5172
 	},
 	{
 		"skill": "init",
-		"skill_md_bytes": 6624,
+		"skill_md_bytes": 6904,
 		"references_bytes": 0,
-		"total_bytes": 6624,
-		"est_tokens": 1656
+		"total_bytes": 6904,
+		"est_tokens": 1726
 	},
 	{
 		"skill": "issue",
@@ -113,10 +113,10 @@
 	},
 	{
 		"skill": "research",
-		"skill_md_bytes": 20216,
-		"references_bytes": 9210,
-		"total_bytes": 29426,
-		"est_tokens": 7357
+		"skill_md_bytes": 20919,
+		"references_bytes": 9953,
+		"total_bytes": 30872,
+		"est_tokens": 7718
 	},
 	{
 		"skill": "resume-handoff",
@@ -134,16 +134,16 @@
 	},
 	{
 		"skill": "validate",
-		"skill_md_bytes": 21412,
+		"skill_md_bytes": 22527,
 		"references_bytes": 4942,
-		"total_bytes": 26354,
-		"est_tokens": 6589
+		"total_bytes": 27469,
+		"est_tokens": 6868
 	},
 	{
 		"skill": "wayfinder",
 		"skill_md_bytes": 12966,
-		"references_bytes": 30482,
-		"total_bytes": 43448,
-		"est_tokens": 10862
+		"references_bytes": 30500,
+		"total_bytes": 43466,
+		"est_tokens": 10867
 	}
 ]
