@@ -32,6 +32,7 @@ import type { NextReads } from "./next-read.ts";
 import { type Built, judgeBuilt, type Step, unsure } from "./next-state.ts";
 import type { Rev } from "./packet-types.ts";
 import type { FeatureView, SliceView } from "./status-artifacts.ts";
+import { afterMerges, isTargetWork } from "./target-merge.ts";
 
 /** A Test Contract of the feature and the slice file holding it. */
 type Contract = {
@@ -122,7 +123,10 @@ export class SliceGate {
 			this.r.reaches(p.commit, commit),
 		);
 		if (ran === undefined) return commit;
-		const since = commitsIn(this.r.root, ran.commit, commit);
+		// What a merge of the target brings in is another feature's, never this one's.
+		const since = commitsIn(this.r.root, ran.commit, commit).filter(
+			(c) => !isTargetWork({ root: this.r.root, commit: c.sha }, commit),
+		);
 		// A merge is in no such list, so the last one is then another commit.
 		const isWhole =
 			since.at(-1)?.sha === commit && since.every((c) => this.isJudged(c));
@@ -140,7 +144,10 @@ export class SliceGate {
 		const end = ends.find(
 			(sha) => sha !== null && sha !== commit && this.r.reaches(sha, commit),
 		);
-		return end ?? "";
+		// A merge of the target right after it is not this slice's work either.
+		return end
+			? afterMerges(this.r.root, { base: end, candidate: commit })
+			: "";
 	}
 
 	/** The base of slice `i`'s own `contract` at `commit` (see the header). */

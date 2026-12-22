@@ -14,7 +14,10 @@
 //
 //   targetMergesIn  every merge of the target in a range, for the validations it outdates.
 //
-// Importable: INTEGRATION_REFS, targetMerges, targetMergesIn, afterMerges, TargetMerges.
+//   isTargetWork  a commit that only a merge of the target brought in.
+//
+// Importable: INTEGRATION_REFS, targetMerges, targetMergesIn, afterMerges, isTargetWork,
+// TargetMerges.
 
 import { isAncestor } from "../skills/_shared/acceptance.mjs";
 import { gitProblem } from "./git.ts";
@@ -45,6 +48,11 @@ const isTargetRef = (at: At, theirs: string) => (ref: string) =>
 	readGit(at.root, ["rev-parse", "--verify", "-q", `${ref}^{commit}`]).ok &&
 	isAncestor(at.root, theirs, ref) &&
 	!isAncestor(at.root, at.commit, ref);
+
+/** True when the target holds the commit but not `tip`: work a merge of the target
+    brought into the line of `tip`. */
+export const isTargetWork = (at: At, tip: string): boolean =>
+	INTEGRATION_REFS.some(isTargetRef({ ...at, commit: tip }, at.commit));
 
 /** The parents of a commit when it merges the target, else null. */
 const mergeAt = (at: At): Merge | null => {

@@ -18,6 +18,7 @@ import {
 	passedAt,
 	perform,
 	preflightAt,
+	redAt,
 	review,
 	S1,
 	S2,
@@ -197,6 +198,13 @@ describe("the target merged while a slice is not accepted", () => {
 			const { envelope } = perform(w.dir, owed.next);
 			expect(envelope.data).toMatchObject({ base: w.X, candidate: w.Y });
 			expect(odin(w.dir, ["preflight"]).envelope.data.candidate).toBe(w.Y);
+			// odin accept wants the reds the preflight lists, proven at the slice's commit.
+			const owedReds = odin(w.dir, ["accept"]).envelope.data.owed;
+			expect(owedReds.map((o) => o.what)).toEqual([
+				`parse-v1 B1: no red at ${short(w.Y)}`,
+				`parse-v1 B2: no red at ${short(w.Y)}`,
+			]);
+			for (const b of ["B1", "B2"]) redAt(w.dir, w.Y, b, { base: w.X });
 			const accepted = odin(w.dir, ["accept"]).envelope;
 			expect(accepted.data).toMatchObject({
 				decision: "recorded",

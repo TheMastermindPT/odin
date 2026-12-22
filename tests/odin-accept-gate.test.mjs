@@ -392,6 +392,36 @@ describe("a commit past the slice's own", () => {
 	);
 
 	it(
+		"a merge of the target between the two slices brings no unjudged commit of the other feature",
+		() => {
+			const w = world(temp());
+			passedAt(w.dir, w.Y, on(w));
+			approved(w.dir, S2, sliceText({ contracts: ["s2-v1"], ids: ["C1"] }), [
+				"s2-v1",
+			]);
+			git(w.dir, "switch", "-q", "main");
+			commit(w.dir, "src/other.mjs", "o\n", "another feature");
+			git(w.dir, "switch", "-q", "feat/s1");
+			git(w.dir, "merge", "-q", "--no-ff", "--no-edit", "main");
+			const M = git(w.dir, "rev-parse", "HEAD");
+			const Z = commit(
+				w.dir,
+				"tests/c.test.mjs",
+				'it("C1: adds", () => {});\n',
+				"s2",
+			);
+			const fields = { base: M, slice: "s2-v1" };
+			preflightAt(w.dir, Z, "acceptable", fields);
+			redAt(w.dir, Z, "C1", { ...fields, test: "tests/c.test.mjs::C1: adds" });
+			expect(accept(w.dir, S1, "--commit", Z).envelope.data).toMatchObject({
+				decision: "recorded",
+				commit: Z,
+			});
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"a combined commit that nobody judged is refused for each slice",
 		() => {
 			const w = stacked({ proven: false });
