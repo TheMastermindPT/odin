@@ -19,6 +19,7 @@ export const MAP_ITEM_SCHEMA: JsonSchema = schema.object(
 			schema.oneOfValues(["human", "lead", "worker"]),
 			schema.null(),
 		),
+		needs: { type: "object", additionalProperties: str() },
 	},
 	["id", "title", "kind", "status", "depends_on"],
 );

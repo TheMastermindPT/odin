@@ -2,7 +2,8 @@
 // the effort maps (map-read.ts, map-file.ts).
 //   check [<effort>]   `docs/maps/<effort>.md`, or every `docs/maps/*.md`:
 //       acceptable  every map is valid (no maps at all included: an empty list);
-//       uncertain   (exit 0) a `done` item depends on one that is not done, each named;
+//       uncertain   (exit 0) a `done` item depends on one that is not done, or a
+//                   dependency has no reason in `needs` (map-needs.ts), each named;
 //       broken      (exit 2) any map is broken, or `docs/maps/` cannot be listed.
 //     `data` is { maps: [{ effort, path, items, state }] }. It writes nothing.
 //   sync <effort> [--repo]              the offline GitHub snapshot (map-sync.ts);
@@ -58,7 +59,7 @@ const judged = (reads: readonly MapRead[]): CommandResult => {
 		exitCode: 0,
 		verdict: uncertain ? "uncertain" : "acceptable",
 		summary: uncertain
-			? `map check: ${notes.length} done item(s) before unfinished work`
+			? `map check: ${notes.length} note(s): a done item before unfinished work, or a dependency with no reason in needs`
 			: `map check: ${maps.length} map(s) valid`,
 		data: { maps },
 		diagnostics: notes,
