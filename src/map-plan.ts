@@ -6,7 +6,7 @@
 //   uncertain   (exit 0) the map's own notes (map check's), a reason marked unsure, or
 //               a config whose run.max_features cannot be used (2 is used, and said);
 //   broken      (exit 2) the map is broken, or epic membership closes a loop.
-// `data` is { effort, path, max_features, start_now, blocked, waves, width, chain, holds_back,
+// `data` is { effort, path, max_features, free_slots, start_now, blocked, waves, width, chain, holds_back,
 // implied, unsure }; `--text` prints the same as short plain lines instead.
 
 import {
@@ -14,6 +14,7 @@ import {
 	OdinConfigError,
 } from "../skills/_shared/odin-config.mjs";
 import type { CommandResult } from "./contract.ts";
+import type { MapItem } from "./map-file.ts";
 import { type Plan, PlanCycle, planOf } from "./map-plan-graph.ts";
 import { listEfforts, type MapRead, type Roots, readMap } from "./map-read.ts";
 
@@ -52,24 +53,47 @@ export type PlanData = Plan & {
 	readonly effort: string;
 	readonly path: string;
 	readonly max_features: number;
+	readonly free_slots: number;
 };
 
+const BUSY = new Set(["doing", "review"]);
+
+/** `max` less the slices and tasks under way (doing or review), never below 0. */
+const freeSlotsOf = (items: readonly MapItem[], max: number): number =>
+	Math.max(
+		0,
+		max - items.filter((i) => i.kind !== "epic" && BUSY.has(i.status)).length,
+	);
+
+// An id plain enough to print bare; any other is printed as a JSON string, so a
+// separator inside it (`->`, `, `, `:`, a bracket) cannot be misread.
+const PLAIN_ID = /^[\w./-]+$/;
+
+const shown = (id: string): string =>
+	PLAIN_ID.test(id) && !id.includes("->") ? id : JSON.stringify(id);
+
 const list = (ids: readonly string[]): string =>
-	ids.length === 0 ? "none" : ids.join(", ");
+	ids.length === 0 ? "none" : ids.map(shown).join(", ");
+
+const holdsBackLine = ({ holds_back }: PlanData): string =>
+	`holds back: ${holds_back === null ? "none" : `${shown(holds_back.id)} (${holds_back.waiting} waiting)`}`;
 
 /** The plan as short plain lines. */
 export const planLines = (data: PlanData, notes: readonly string[]) => [
 	`map plan: ${data.effort} (${data.path})`,
-	`start now: ${list(data.start_now)} (at most ${data.max_features} features at once)`,
+	`start now: ${list(data.start_now)} (at most ${data.max_features} features at once, ${data.free_slots} free)`,
 	...(data.blocked.length > 0 ? [`blocked: ${list(data.blocked)}`] : []),
 	...data.waves.map((wave, at) => `wave ${at + 1}: ${list(wave)}`),
 	`width: ${data.width}`,
-	`chain: ${data.chain.length === 0 ? "none" : data.chain.join(" -> ")}`,
-	`holds back: ${data.holds_back === null ? "none" : `${data.holds_back.id} (${data.holds_back.waiting} waiting)`}`,
+	`chain: ${data.chain.length === 0 ? "none" : data.chain.map(shown).join(" -> ")}`,
+	holdsBackLine(data),
 	...data.implied.map(
-		(i) => `implied: ${i.item} depends on ${i.dep}, already through ${i.via}`,
+		(i) =>
+			`implied: ${shown(i.item)} depends on ${shown(i.dep)}, already through ${shown(i.via)}`,
 	),
-	...data.unsure.map((u) => `unsure: ${u.item} on ${u.dep}: ${u.reason}`),
+	...data.unsure.map(
+		(u) => `unsure: ${shown(u.item)} on ${shown(u.dep)}: ${u.reason}`,
+	),
 	...notes.map((note) => `note: ${note}`),
 ];
 
@@ -84,6 +108,7 @@ const judged = (
 		effort: read.effort,
 		path: read.path,
 		max_features: max.value,
+		free_slots: freeSlotsOf(read.map?.items ?? [], max.value),
 		...plan,
 	};
 	const notes = [...read.notes, ...max.notes];

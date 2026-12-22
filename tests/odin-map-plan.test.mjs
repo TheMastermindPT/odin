@@ -192,6 +192,25 @@ describe("odin map plan: waves", () => {
 	);
 
 	it(
+		"free_slots is max_features minus the slices and tasks in doing or review, never below 0",
+		() => {
+			const some = planOf([
+				item("a", { status: "doing" }),
+				item("e", { kind: "epic", status: "doing" }),
+				item("b"),
+			]).data;
+			expect(some).toMatchObject({ max_features: 2, free_slots: 1 });
+			const none = planOf([
+				item("a", { status: "doing" }),
+				item("b", { kind: "task", status: "review" }),
+				item("c", { status: "doing" }),
+			]).data;
+			expect(none.free_slots).toBe(0);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"epics with items are containers: a dependency on one waits for its items, and they stay out of the plan",
 		() => {
 			const { data } = planOf([
@@ -369,7 +388,7 @@ describe("odin map plan: which map, output and schema", () => {
 			expect(exitCode).toBe(0);
 			expect(text.split("\n")).toEqual(
 				expect.arrayContaining([
-					"start now: a (at most 2 features at once)",
+					"start now: a (at most 2 features at once, 2 free)",
 					"wave 1: a",
 					"wave 2: b, c",
 					"wave 3: d",
@@ -379,6 +398,26 @@ describe("odin map plan: which map, output and schema", () => {
 				]),
 			);
 			expect(git(dir, "status", "--porcelain", "-uall")).toBe(before);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"--text quotes an id that holds a separator, so each line reads one way",
+		() => {
+			const dir = repo();
+			putMap(
+				dir,
+				"plan",
+				mapOf("plan", [item("a->b"), item("c, d"), needing("e", ["a->b"])]),
+			);
+			const { text } = runCli(["map", "plan", "--text"], { cwd: dir });
+			expect(text.split("\n")).toEqual(
+				expect.arrayContaining([
+					'wave 1: "a->b", "c, d"',
+					'chain: "a->b" -> e',
+				]),
+			);
 		},
 		TIMEOUT,
 	);
