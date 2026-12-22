@@ -12,17 +12,26 @@ import {
 	readFileSync,
 	writeFileSync,
 } from "node:fs";
-import { hostname } from "node:os";
+import { availableParallelism, hostname } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
+import { provenanceFor } from "../skills/_shared/approval.mjs";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import { toEnvelope } from "../src/contract.ts";
 import { validate } from "../src/json-schema-check.ts";
+import { isLockHeld, takeLock } from "../src/preserve-lock.ts";
 import { runCommand, runFeature } from "../src/run.ts";
 import { adviceFrom } from "../src/run-advice.ts";
-import { loadEnv, workersFor } from "../src/run-load.ts";
+import { decisionOf } from "../src/run-decision.ts";
+import {
+	focusedWorkers,
+	heavyCommand,
+	heavyWorkers,
+	loadEnv,
+	withWorkers,
+} from "../src/run-load.ts";
 import { fakeClaude } from "./helpers/fake-claude.mjs";
 import { item, mapOf, putMap } from "./helpers/maps.mjs";
 import { commit, S1, withRunner, world } from "./helpers/next-fixtures.mjs";
@@ -66,8 +75,15 @@ const build = (w) => {
 	return commit(w.dir, "src/a.mjs", "export const a = 1;\n", "s1");
 };
 
-/** `odin run ...args` from `dir` (the main checkout): exit code, envelope, lines. */
-const run = (w, args = [], { dir = w.main, during = [] } = {}) => {
+class Cut extends Error {}
+
+/** `odin run ...args` from `dir` (the main checkout): exit code, envelope, lines. With
+    `isCut` the run ends after the last of `during` as a kill would. */
+const run = (
+	w,
+	args = [],
+	{ dir = w.main, during = [], isCut = false } = {},
+) => {
 	const said = [];
 	const left = [...during];
 	const end = Date.now() + scaled(90_000);
@@ -78,7 +94,9 @@ const run = (w, args = [], { dir = w.main, during = [] } = {}) => {
 		now: Date.now,
 		sleep: () => {
 			if (Date.now() > end) throw new Error("the test: still waiting");
-			left.shift()?.();
+			const act = left.shift();
+			if (act === undefined && isCut) throw new Cut();
+			act?.();
 			nap();
 		},
 	});
@@ -98,9 +116,13 @@ const builtToAccept = (w) =>
 		],
 	});
 
-/** What the cycle hook keeps when the developer picks `label` in the window at `cwd`. */
-const answerInWindow = (cwd, asked, label) => {
+/** What the cycle hook keeps when the developer picks `labels` (one per question, in
+    order) in the window at `cwd`. */
+const answerInWindow = (cwd, asked, ...labels) => {
 	const { questions } = JSON.parse(asked);
+	const answers = Object.fromEntries(
+		labels.map((label, at) => [questions[at].question, label]),
+	);
 	const event = {
 		hook_event_name: "PostToolUse",
 		tool_name: "AskUserQuestion",
@@ -108,7 +130,7 @@ const answerInWindow = (cwd, asked, label) => {
 		session_id: "window",
 		cwd,
 		tool_input: { questions },
-		tool_response: { answers: { [questions[0].question]: label } },
+		tool_response: { answers },
 	};
 	const { status } = spawnSync(process.execPath, [HOOK], {
 		input: JSON.stringify(event),
@@ -122,22 +144,51 @@ const answerOf = (dir) => {
 	return existsSync(file) ? JSON.parse(readFileSync(file, "utf-8")) : null;
 };
 
+/** `asked` as a window that translates it shows it: the words after the numbers. */
+const translated = (asked, words) => {
+	const { questions } = JSON.parse(asked);
+	const [first] = questions;
+	const options = first.options.map((option, at) => ({
+		...option,
+		label: words[at],
+	}));
+	return JSON.stringify({ questions: [{ ...first, options }] });
+};
+
+/** `asked` with `before` put in front of its question in the same panel. */
+const besides = (asked, before) => {
+	const { questions } = JSON.parse(asked);
+	return JSON.stringify({ questions: [before, ...questions] });
+};
+
+const GAMES = {
+	question: "Which games?",
+	header: "Games",
+	multiSelect: false,
+	options: [{ label: "Recent" }, { label: "Old" }],
+};
+
 const runFolder = (w, dir) =>
 	join(commonDirOf(w.main), "odin", "run", cycleShardId(dir));
 
-/** Says that an odin run works in `dir` now. */
-const followed = (w, dir) => {
+/** Says that an odin run works in `dir` since `at`: with a time before this process
+    started, its pid was reused, as after a restart of the computer. */
+const followed = (w, dir, at = new Date()) => {
 	const lock = join(runFolder(w, dir), "lock");
 	mkdirSync(lock, { recursive: true });
 	writeFileSync(
 		join(lock, "owner.json"),
-		JSON.stringify({
-			pid: process.pid,
-			host: hostname(),
-			started_at: new Date(),
-		}),
+		JSON.stringify({ pid: process.pid, host: hostname(), started_at: at }),
 	);
 };
+const LONG_AGO = new Date("2001-01-01T00:00:00Z");
+
+const maxFeaturesIs = (w, max_features) =>
+	put(
+		w.main,
+		".odin/config.json",
+		JSON.stringify({ version: 1, run: { max_features } }),
+	);
 
 describe("odin run --worktree, from the main checkout", () => {
 	it(
@@ -157,6 +208,11 @@ describe("odin run --worktree, from the main checkout", () => {
 			expect(JSON.parse(asked).questions[0]).toMatchObject({
 				header: id,
 				question: expect.stringMatching(/^alpha s1: do you accept/),
+				options: [
+					{ label: "1. Accept" },
+					{ label: "2. Review it first" },
+					{ label: "3. Request changes" },
+				],
 			});
 			expect(validate(envelope.data, runCommand.dataSchema)).toEqual([]);
 		},
@@ -202,19 +258,22 @@ describe("a decision that no session asked", () => {
 			expect(unheard.exitCode).toBe(2);
 			expect(answerOf(w.dir)).toBe(null);
 
-			answerInWindow(w.main, asked, "Accept");
-			const wrong = run(w, [`--answer-to=${id}`, "--answer=Request changes"]);
-			expect(wrong.envelope.summary).toMatch(/picked "Accept"/);
-			const kept = run(w, [`--answer-to=${id}`, "--answer=Accept"]);
+			answerInWindow(w.main, asked, "1. Accept");
+			const wrong = run(w, [
+				`--answer-to=${id}`,
+				"--answer=3. Request changes",
+			]);
+			expect(wrong.envelope.summary).toMatch(/picked "1. Accept"/);
+			const kept = run(w, [`--answer-to=${id}`, "--answer=1. Accept"]);
 			expect(kept.exitCode, JSON.stringify(kept.envelope)).toBe(0);
-			expect(kept.text).toMatch(/^KEPT: alpha s1: .*Accept/);
+			expect(kept.text).toMatch(/^KEPT: alpha s1: .*1\. Accept/);
 			expect(answerOf(w.dir)).toMatchObject({
 				decision: { id, grants: "accept", feature: "alpha" },
 			});
 			expect(answerOf(w.main)).toBe(null);
 			expect(answerOf(w.other)).toBe(null);
 			expect(run(w, ["--questions"]).text).toContain(
-				"answered already: Accept",
+				"answered already: 1. Accept",
 			);
 
 			// Accepted from the window: the record has the human proof of that answer.
@@ -222,7 +281,7 @@ describe("a decision that no session asked", () => {
 			expect(accepted.decision).toBe("recorded");
 			expect(accepted.record.provenance?.questions[0]).toMatchObject({
 				header: id,
-				answer: "Accept",
+				answer: "1. Accept",
 			});
 			expect(w.claude.calls()).toHaveLength(1);
 		},
@@ -235,8 +294,8 @@ describe("a decision that no session asked", () => {
 			const w = twoFeatures();
 			const { envelope } = builtToAccept(w);
 			const { id, asked } = envelope.data;
-			answerInWindow(w.main, asked, "Request changes");
-			run(w, [`--answer-to=${id}`, "--answer=Request changes"]);
+			answerInWindow(w.main, asked, "3. Request changes");
+			run(w, [`--answer-to=${id}`, "--answer=3. Request changes"]);
 			const refused = recordAcceptance(`${w.main}/${S1}`, "feat/s1", w.dir);
 			expect(refused.record.provenance).toBe(null);
 			expect(refused.record.provenance_note).toMatch(/another decision/);
@@ -247,12 +306,150 @@ describe("a decision that no session asked", () => {
 				"steps.jsonl",
 				`${JSON.stringify({ event: "command", label: "beta s1", next: "x", outcome: "ok" })}\n`,
 			);
-			answerInWindow(w.main, asked, "Accept");
+			answerInWindow(w.main, asked, "1. Accept");
 			const fromWindow = recordAcceptance(`${w.main}/${S1}`, "feat/s1", w.main);
 			expect(fromWindow.record.provenance).toBe(null);
 		},
 		TIMEOUT,
 	);
+
+	it(
+		"in a translated panel only the number the hook saw decides: the window's word never grants",
+		() => {
+			const w = twoFeatures();
+			const { envelope } = builtToAccept(w);
+			const { id, asked } = envelope.data;
+			const words = ["1. Aceitar", "2. Rever primeiro", "3. Pedir alteracoes"];
+			const keep = (picked, given, shown = translated(asked, words)) => {
+				answerInWindow(w.main, shown, picked);
+				return run(w, [`--answer-to=${id}`, `--answer=${given}`]);
+			};
+
+			// Changes picked, "Accept" given: changes are kept, and nothing is granted.
+			expect(keep("3. Pedir alteracoes", "Accept").exitCode).toBe(0);
+			expect(answerOf(w.dir)).toMatchObject({
+				questions: [{ header: id, answer: "3. Pedir alteracoes" }],
+				decision: { id, grants: null },
+			});
+			const proof = () =>
+				provenanceFor(`${w.main}/${S1}`, w.main, { kind: "accept" }).provenance;
+			expect(proof()).toBe(null);
+			expect(run(w, ["--questions"]).text).toContain(
+				"   1. Accept: The result is right as it is",
+			);
+
+			// A label with no number grants nothing, and is kept as the hook saw it.
+			const unnumbered = translated(asked, ["Aceitar", "Rever", "Pedir"]);
+			const bare = keep("Aceitar", "Accept", unnumbered);
+			expect(bare.exitCode, bare.envelope.summary).toBe(0);
+			expect(answerOf(w.dir)).toMatchObject({
+				questions: [{ answer: "Aceitar" }],
+				decision: { grants: null },
+			});
+			expect(proof()).toBe(null);
+
+			// The number of Accept grants the acceptance, whatever its words.
+			expect(keep("1. Aceitar", "Aceitar").exitCode).toBe(0);
+			expect(answerOf(w.dir)).toMatchObject({
+				questions: [{ answer: "1. Aceitar" }],
+				decision: { grants: "accept" },
+			});
+			const accepted = recordAcceptance(`${w.main}/${S1}`, "feat/s1", w.main);
+			expect(accepted.record.provenance?.questions[0].answer).toBe(
+				"1. Aceitar",
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"the answer is found by its header beside another question, and two decisions in one panel are refused with nothing lost",
+		() => {
+			const w = twoFeatures();
+			const { envelope } = builtToAccept(w);
+			const { id, asked } = envelope.data;
+			answerInWindow(w.main, besides(asked, GAMES), "Old", "1. Accept");
+			expect(run(w, [`--answer-to=${id}`, "--answer=1. Accept"]).exitCode).toBe(
+				0,
+			);
+			expect(answerOf(w.dir)).toMatchObject({
+				questions: [{ header: id, answer: "1. Accept" }],
+				decision: { grants: "accept" },
+			});
+
+			const other = { ...JSON.parse(asked).questions[0], header: "0badc0de.d" };
+			other.question = `beta s1: ${other.question}`;
+			answerInWindow(
+				w.main,
+				besides(asked, other),
+				"3. Request changes",
+				"1. Accept",
+			);
+			const twice = run(w, [`--answer-to=${id}`, "--answer=1. Accept"]);
+			expect(twice.exitCode).toBe(2);
+			expect(twice.envelope.summary).toMatch(
+				/^one panel answered 2 decisions \(0badc0de\.d, [0-9a-f]{8}\.d\)/,
+			);
+			expect(answerOf(w.main)?.questions).toHaveLength(2);
+		},
+		TIMEOUT,
+	);
+
+	it("an id names the worktree and its commit", () => {
+		const w = twoFeatures();
+		const plan = {
+			kind: "person",
+			state: "continue-or-accept",
+			label: "alpha s1",
+			next: "odin accept s1",
+			decision: "odin next cannot tell",
+			feature: "alpha",
+			slice_file: null,
+		};
+		const here = decisionOf(w.main, plan).id;
+		expect(decisionOf(w.main, plan).id).toBe(here);
+		expect(decisionOf(w.other, plan).id).not.toBe(here);
+		commit(w.main, "notes.md", "more\n", "later");
+		expect(decisionOf(w.main, plan).id).not.toBe(here);
+	});
+
+	it("a kept approval of one feature proves none of another", () => {
+		const w = twoFeatures();
+		put(
+			runFolder(w, w.other),
+			"steps.jsonl",
+			`${JSON.stringify({ event: "command", label: "beta s1", next: "x", outcome: "ok" })}\n`,
+		);
+		const about = (feature) => ({
+			at: new Date().toISOString(),
+			session_id: "window",
+			worktree: w.other,
+			questions: [
+				{
+					question_sha256: "a".repeat(64),
+					header: "abcdef01.d",
+					answer: "1. Approve",
+				},
+			],
+			decision: {
+				id: "abcdef01.d",
+				state: "approve",
+				feature,
+				file: null,
+				grants: "approve",
+			},
+		});
+		const keep = (feature) =>
+			put(
+				gitDirOf(w.other),
+				"odin/last-answer.json",
+				JSON.stringify(about(feature)),
+			);
+		keep("beta");
+		expect(provenanceFor(`${w.main}/${S1}`, w.main).provenance).toBe(null);
+		keep("alpha");
+		expect(provenanceFor(`${w.main}/${S1}`, w.main).provenance).not.toBe(null);
+	});
 });
 
 describe("run.max_features", () => {
@@ -261,11 +458,7 @@ describe("run.max_features", () => {
 		() => {
 			const w = twoFeatures();
 			followed(w, w.other);
-			put(
-				w.main,
-				".odin/config.json",
-				JSON.stringify({ version: 1, run: { max_features: 1 } }),
-			);
+			maxFeaturesIs(w, 1);
 			const refused = run(w, [`--worktree=${w.dir}`]);
 			expect(refused.exitCode).toBe(2);
 			expect(refused.envelope.summary).toMatch(
@@ -283,6 +476,54 @@ describe("run.max_features", () => {
 	);
 
 	it(
+		"a session that goes on alone counts; a lock whose pid was reused counts nowhere",
+		() => {
+			const w = twoFeatures();
+			maxFeaturesIs(w, 1);
+			expect(() =>
+				run(w, [`--worktree=${w.dir}`], {
+					during: [() => w.claude.called(1)],
+					isCut: true,
+				}),
+			).toThrow(Cut);
+			const refused = run(w, [`--worktree=${w.other}`]);
+			expect(refused.envelope.summary).toMatch(
+				/^1 feature runs already: alpha s1;/,
+			);
+			w.claude.end();
+
+			// After a restart: the old lock's pid belongs to another process by now.
+			const again = twoFeatures();
+			const { envelope } = builtToAccept(again);
+			followed(again, again.dir, LONG_AGO);
+			followed(again, again.other, LONG_AGO);
+			maxFeaturesIs(again, 1);
+			expect(
+				isLockHeld({ root: runFolder(again, again.dir) }, new Date()),
+			).toBe(false);
+			expect(run(again, ["--questions"]).envelope.data.questions).toMatchObject(
+				[{ kind: "decision", id: envelope.data.id }],
+			);
+			const taken = takeLock(
+				{ root: runFolder(again, again.dir) },
+				new Date(),
+				"odin",
+			);
+			expect(taken.diagnostics).toEqual([
+				`odin: cleared a stale lock of pid ${process.pid}`,
+			]);
+			taken.release();
+			// The run there takes it over, and the one in `other` does not count.
+			followed(again, again.dir, LONG_AGO);
+			const resumed = run(again, [`--worktree=${again.dir}`]);
+			expect(resumed.exitCode, JSON.stringify(resumed.envelope)).toBe(1);
+			expect(resumed.envelope.data).toMatchObject({ id: envelope.data.id });
+			expect(again.claude.calls()).toHaveLength(1);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"two starts at the same moment: one only gets through",
 		async () => {
 			const w = twoFeatures();
@@ -294,7 +535,7 @@ describe("run.max_features", () => {
 				try {
 					startWithin({ commonDir, root }, 1, { take: () => { const lock = takeLock({ root: folder }, new Date(), "odin"); sleep(500); return lock; }, sleep });
 					process.stdout.write("started");
-					sleep(1500);
+					sleep(8000);
 				} catch (error) { process.stdout.write(error.message); }`;
 			const start = (dir) =>
 				new Promise((done) => {
@@ -330,38 +571,144 @@ describe("run.max_features", () => {
 });
 
 describe("the load on the computer", () => {
-	it("workers are the cores less a quarter, shared by the features, at least 1", () => {
-		expect(workersFor(12, 2)).toBe(4);
-		expect(workersFor(12, 1)).toBe(9);
-		expect(workersFor(6, 4)).toBe(1);
-		expect(workersFor(1, 4)).toBe(1);
+	it("a focused test gets at most 2 workers, the computer less 2 shared by the setting", () => {
+		expect(focusedWorkers(12, 2)).toBe(2);
+		expect(focusedWorkers(12, 4)).toBe(2);
+		expect(focusedWorkers(6, 4)).toBe(1);
+		expect(focusedWorkers(8, 3)).toBe(2);
+		expect(focusedWorkers(2, 1)).toBe(1);
+	});
+
+	it("a heavy run gets the computer less 2, and 2 less for each other run, at least 2", () => {
+		expect(heavyWorkers(12, 0)).toBe(10);
+		expect(heavyWorkers(12, 1)).toBe(8);
+		expect(heavyWorkers(12, 5)).toBe(2);
+		expect(heavyWorkers(2, 0)).toBe(1);
+	});
+
+	it("Stryker and mutmut get their own option, unless it is given", () => {
+		expect(withWorkers(["npx", "stryker", "run"], 4)).toEqual([
+			"npx",
+			"stryker",
+			"run",
+			"--concurrency",
+			"4",
+		]);
+		expect(withWorkers(["pnpm", "stryker", "run", "-c", "1"], 4)).toEqual([
+			"pnpm",
+			"stryker",
+			"run",
+			"-c",
+			"1",
+		]);
+		expect(withWorkers(["python", "-m", "mutmut", "run", "x*"], 3)).toEqual([
+			"python",
+			"-m",
+			"mutmut",
+			"run",
+			"--max-children",
+			"3",
+			"x*",
+		]);
+		expect(withWorkers(["mutmut", "run", "--max-children=1"], 3)).toEqual([
+			"mutmut",
+			"run",
+			"--max-children=1",
+		]);
+		for (const command of [
+			["mutmut", "results"],
+			["pnpm", "test"],
+			["node", "stryker.mjs", "run"],
+		])
+			expect(withWorkers(command, 3)).toEqual(command);
+	});
+
+	it("odin queue limits them inside a run of odin only, by the runs that go on", () => {
+		const w = twoFeatures();
+		const command = ["npx", "stryker", "run"];
+		const at = { cwd: w.dir, cores: 12 };
+		expect(heavyCommand(command, { ...at, env: {} })).toEqual(command);
+		expect(heavyCommand(command, { ...at, env: { ODIN_RUN: "1" } })).toEqual([
+			...command,
+			"--concurrency",
+			"10",
+		]);
+		followed(w, w.other);
+		expect(heavyCommand(command, { ...at, env: { ODIN_RUN: "1" } })).toEqual([
+			...command,
+			"--concurrency",
+			"8",
+		]);
+		expect(
+			heavyCommand(command, { cwd: w.root, cores: 12, env: { ODIN_RUN: "1" } }),
+		).toEqual(command);
 	});
 
 	it(
-		"a session gets the limits and a lower priority; Vitest's only where no file speaks of workers",
+		"a session and odin's own steps get the limits and a lower priority",
 		() => {
 			const w = twoFeatures();
-			run(w, [`--worktree=${w.dir}`], {
-				during: [() => w.claude.called(1), () => w.claude.end()],
-			});
+			const seen = join(w.root, "runner.jsonl");
+			const runner = join(w.dir, "node_modules/vitest/vitest.mjs");
+			writeFileSync(
+				runner,
+				`import { appendFileSync as note } from "node:fs";
+import { getPriority } from "node:os";
+note(${JSON.stringify(seen)}, JSON.stringify({ vitest: process.env.VITEST_MAX_WORKERS ?? null, pytest: process.env.PYTEST_XDIST_AUTO_NUM_WORKERS ?? null, priority: getPriority() }) + "\\n");
+${readFileSync(runner, "utf-8")}`,
+			);
+			builtToAccept(w);
+			const workers = String(focusedWorkers(availableParallelism(), 2));
 			const [call] = w.claude.calls();
-			expect(call.load.pytest).toMatch(/^[1-9]\d*$/);
-			expect(call.load.vitest).toBe(call.load.pytest);
+			expect(call.load).toEqual({ pytest: workers, vitest: workers });
 			expect(call.priority).toBeGreaterThan(0);
+			const runs = readFileSync(seen, "utf-8")
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line));
+			expect(runs.length).toBeGreaterThan(0);
+			for (const one of runs)
+				expect(one).toMatchObject({
+					vitest: workers,
+					pytest: workers,
+					priority: expect.any(Number),
+				});
+			expect(Math.min(...runs.map(({ priority }) => priority))).toBeGreaterThan(
+				0,
+			);
+			expect(process.env.VITEST_MAX_WORKERS).toBe(undefined);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"Vitest's limit is left out only where its config or a package script sets workers",
+		() => {
+			const w = twoFeatures();
+			const at = { root: w.dir, features: 2, cores: 12 };
 			put(
 				w.dir,
-				"vitest.config.mjs",
+				"docs/testing.md",
+				"We run vitest with --maxWorkers=1 at times.\n",
+			);
+			expect(loadEnv({}, at)).toEqual({
+				PYTEST_XDIST_AUTO_NUM_WORKERS: "2",
+				VITEST_MAX_WORKERS: "2",
+			});
+			put(
+				w.dir,
+				"package.json",
+				JSON.stringify({ scripts: { test: "vitest run --maxWorkers=1" } }),
+			);
+			expect(loadEnv({}, at)).toEqual({ PYTEST_XDIST_AUTO_NUM_WORKERS: "2" });
+			put(w.dir, "package.json", "{}\n");
+			put(
+				w.dir,
+				"web/vitest.config.mjs",
 				"export default { test: { fileParallelism: false } };\n",
 			);
-			expect(loadEnv({}, { root: w.dir, features: 2, cores: 12 })).toEqual({
-				PYTEST_XDIST_AUTO_NUM_WORKERS: "4",
-			});
-			expect(
-				loadEnv(
-					{ pytest_xdist_auto_num_workers: "8" },
-					{ root: w.dir, features: 2, cores: 12 },
-				),
-			).toEqual({});
+			expect(loadEnv({}, at)).toEqual({ PYTEST_XDIST_AUTO_NUM_WORKERS: "2" });
+			expect(loadEnv({ pytest_xdist_auto_num_workers: "8" }, at)).toEqual({});
 		},
 		TIMEOUT,
 	);
