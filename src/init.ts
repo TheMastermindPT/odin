@@ -59,7 +59,12 @@ import {
 } from "./contract.ts";
 import { gitProblem, listFiles } from "./git.ts";
 import { KEPT_PROBES, ODIN_PROBE, probeIgnored } from "./ignore-probe.ts";
-import { planConfig, runnerNotes, SCHEMA_FILE } from "./init-config.ts";
+import {
+	planConfig,
+	pointsAtSchema,
+	runnerNotes,
+	SCHEMA_FILE,
+} from "./init-config.ts";
 import {
 	ignoresWholeFolder,
 	SOLO_NOTE,
@@ -300,7 +305,9 @@ const plan = (at: Setup): Plan => {
 	const current = at.suite === null ? proposed : planConfig(text, team);
 	const config = planned(at, CONFIG_PATH, () => proposed.text);
 	const ignore = ignorePlan(at);
-	const schemaFile = planned(at, SCHEMA_FILE, () => configSchemaText());
+	const schemaFiles = pointsAtSchema(proposed.config)
+		? [planned(at, SCHEMA_FILE, () => configSchemaText())]
+		: [];
 	return {
 		config: proposed.config,
 		firstTime: text === undefined,
@@ -310,7 +317,7 @@ const plan = (at: Setup): Plan => {
 			...ignore.diagnostics,
 			...runnerNotes(at.root, proposed.parsed),
 		],
-		files: [ignore.file, config, schemaFile],
+		files: [ignore.file, config, ...schemaFiles],
 		uncertain: ignore.uncertain,
 	};
 };
