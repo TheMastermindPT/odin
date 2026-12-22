@@ -25,6 +25,7 @@ import { fakeClaude, result, text, tool } from "./helpers/fake-claude.mjs";
 import {
 	approved,
 	commit,
+	intentText,
 	S1,
 	S2,
 	sliceText,
@@ -45,6 +46,7 @@ const RESUME = "1. Resume the session";
 const ANEW = "2. Start the step anew";
 /** Its label when the session cannot be resumed. */
 const ANEW_ONLY = "1. Start the step anew";
+const NOT_NOW = "2. Not now";
 
 /** Feature alpha to build in `linked`, and a worktree `other` with nothing in progress;
     the window stands in `main`. */
@@ -164,10 +166,11 @@ const APPROVAL = {
 	multiSelect: false,
 	options: [{ label: "Approve" }, { label: "Change" }],
 };
-/** The human answer that would prove an approval of `feature` recorded from `dir`. */
-const proofIn = (w, dir, feature = "alpha") => {
+/** The human answer that would prove an approval (or `kind`) of `feature` recorded from
+    `dir`. */
+const proofIn = (w, dir, feature = "alpha", kind = "approve") => {
 	const artifact = `${w.main}/.odin/artifacts/features/${feature}/intent.md`;
-	return provenanceFor(artifact, dir).provenance;
+	return provenanceFor(artifact, dir, { kind }).provenance;
 };
 
 const labelsOf = ({ envelope }) =>
@@ -383,7 +386,7 @@ describe("a session that was interrupted during its step", () => {
 			const stop = run(w);
 			expectAsks(stop);
 			expect(questionOf(stop)).toMatch(/its transcript is gone/);
-			expect(labelsOf(stop)).toEqual([ANEW_ONLY, "2. Not now"]);
+			expect(labelsOf(stop)).toEqual([ANEW_ONLY, NOT_NOW]);
 			expect(pick(w, stop, "2. Not now").text).toMatch(/^NO CHOICE: /);
 			expectAsks(run(w));
 			pick(w, stop, ANEW_ONLY);
@@ -451,15 +454,24 @@ describe("a session that was interrupted during its step", () => {
 	);
 
 	it(
-		"the choice alone proves no approval, also before it is given to odin run",
+		"the choice alone proves no approval and no acceptance, also before it is given to odin run",
 		() => {
 			const w = twoFeatures();
 			interrupted(w);
 			const { asked } = run(w).envelope.data;
 			for (const dir of [w.main, w.dir]) {
 				const { questions } = JSON.parse(asked);
-				answerInWindow(dir, questions, RESUME);
-				expect(proofIn(w, dir)).toBe(null);
+				for (const [at, label] of [
+					RESUME,
+					ANEW,
+					ANEW_ONLY,
+					NOT_NOW,
+				].entries()) {
+					const options = [{ label }, { label: `${at}. Other` }];
+					answerInWindow(dir, [{ ...questions[0], options }], label);
+					expect(proofIn(w, dir), label).toBe(null);
+					expect(proofIn(w, dir, "alpha", "accept"), label).toBe(null);
+				}
 				// An approval in the same panel is the developer's own.
 				answerInWindow(dir, [APPROVAL, ...questions], "Approve", RESUME);
 				expect(proofIn(w, dir)?.questions[0].answer).toBe("Approve");
@@ -523,6 +535,22 @@ describe("a session that was interrupted during its step", () => {
 			passedBy(w);
 			const stop = run(w);
 			expectAsks(stop);
+			// Where the next step cannot be told, nothing is sent.
+			const [, name] = /--answer-to=(\w{8}\.1) /.exec(stop.envelope.summary);
+			const slice = readFileSync(`${w.main}/${S1}`, "utf-8");
+			const two = ["parse-v1", "other"];
+			approved(w.main, S1, sliceText({ contracts: two }), two);
+			for (const args of [
+				["--answer=x"],
+				[`--answer-to=${name}`, "--answer=go on"],
+			]) {
+				const lost = run(w, args, { isBare: true, cwd: w.dir });
+				expect(lost.exitCode).toBe(2);
+				expect(lost.envelope.summary).toMatch(
+					/^odin next: .*nothing was sent$/,
+				);
+			}
+			approved(w.main, S1, slice, ["parse-v1"]);
 			// The command that the stop names works there too, as a bare answer says.
 			const bare = run(w, ["--answer=x"], { isBare: true, cwd: w.dir });
 			expect(bare.envelope.summary).toMatch(/only to tell that session/);
@@ -550,6 +578,42 @@ describe("a session that was interrupted during its step", () => {
 			const other = run(w, [], { dir: w.other });
 			expect(other.exitCode, JSON.stringify(other.envelope)).toBe(1);
 			expect(other.envelope.data.state).toBe("start");
+		},
+		TIMEOUT,
+	);
+});
+
+describe("the other decisions of odin run prove what they did before", () => {
+	it(
+		"an approval picked in the main checkout, before any session ran in the worktree",
+		() => {
+			const w = twoFeatures();
+			put(w.main, S1, sliceText({ ids: ["B1"] }));
+			const { envelope } = run(w);
+			expect(envelope.data.state).toBe("re-approve");
+			const { questions } = JSON.parse(envelope.data.asked);
+			answerInWindow(w.main, questions, "1. Approve");
+			expect(proofIn(w, w.main)?.questions[0].answer).toBe("1. Approve");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"an approval of the second feature on one branch",
+		() => {
+			const w = twoFeatures();
+			const beta = ".odin/artifacts/features/beta/intent.md";
+			put(w.main, beta, intentText({ branch: "feat/s1" }));
+			const { envelope } = run(w, ["--feature", "beta"]);
+			expect(envelope.data, JSON.stringify(envelope)).toMatchObject({
+				stopped: "person",
+				id: expect.stringMatching(/\.d$/),
+			});
+			const { questions } = JSON.parse(envelope.data.asked);
+			answerInWindow(w.main, questions, "1. Approve");
+			expect(proofIn(w, w.main, "beta")?.questions[0].answer).toBe(
+				"1. Approve",
+			);
 		},
 		TIMEOUT,
 	);
