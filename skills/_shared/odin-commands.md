@@ -288,6 +288,11 @@ Ending `odin run` does not end its session: the next run follows it again, or sh
 question it left, before anything new starts. Inside a session that `odin run` started
 (`ODIN_RUN=1`), never start it again: do your step, and ask as that session was told.
 
+`odin map plan [<effort>] [--text]` shows, read only, what can run in parallel on one
+effort map: the items to start now (with `run.max_features` and `free_slots`), the waves, the widest
+wave, the longest chain, the item most others wait on, implied dependencies and reasons
+marked `unsure:` (exit 0 `acceptable` or `uncertain`, exit 2 for a broken map).
+
 ## Heavy Commands Take Turns
 
 `odin queue [--slots <n>] [--max-wait <minutes>] [--label <text>] -- <command> [args...]`

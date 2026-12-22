@@ -53,6 +53,9 @@
 // out. `python` is the interpreter the adapter runs (a path from the repository root),
 // before any it would look for (facts/python-find.mjs); looked up when left out.
 //
+// `run` holds `{ max_features? }`: how many features `odin run` moves at once in this
+// repository, 1 to 4; 2 when left out. `odin map plan` reads it too.
+//
 // `ratchets` lists the counts `odin ratchet` keeps from rising, each `{ id, pattern,
 // paths, direction? }` or `{ id, rule, paths?, direction? }` (see ratchetOf below);
 // empty when left out. At most 15 entries name a rule.
@@ -91,6 +94,7 @@ export const TOP_KEYS = [
 	"guidance",
 	"architecture",
 	"facts",
+	"run",
 	"ratchets",
 	"maturity",
 	"suite",
@@ -497,6 +501,29 @@ const factsOf = (section) => {
 	return { ...FACTS_DEFAULTS, ...section };
 };
 
+// `run.max_features`: how many features `odin run` moves at once.
+const RUN_DEFAULTS = { max_features: 2 };
+export const RUN_KEYS = Object.keys(RUN_DEFAULTS);
+const RUN_EXAMPLE = ` — example: ${JSON.stringify(RUN_DEFAULTS)}`;
+const MOST_FEATURES = 4;
+
+const RUN_FIELDS = [
+	[
+		"max_features",
+		(value) => Number.isInteger(value) && value >= 1 && value <= MOST_FEATURES,
+		(value) =>
+			`must be a whole number from 1 to ${MOST_FEATURES}, got ${JSON.stringify(value)}`,
+	],
+];
+
+/** The checked `run` section, each key left out at its default. */
+const runOf = (section) => {
+	if (!isObject(section)) throw new OdinConfigError("run must be an object");
+	rejectUnknownKey("run", section, RUN_KEYS);
+	rejectBadField("run", section, RUN_FIELDS);
+	return { ...RUN_DEFAULTS, ...section };
+};
+
 // `ratchets`: numbers that may only get better (src/ratchet.ts). Each entry `{ id,
 // pattern, paths, direction? }`: `id` a short name, unique; `pattern` a literal text or
 // `re:<regex>`, counted with plain text search in the committed files `paths` (globs as
@@ -763,6 +790,7 @@ export const parseOdinConfig = (text) => {
 			ARCHITECTURE_EXAMPLE,
 		)(config.architecture ?? {}),
 		facts: withExample(factsOf, FACTS_EXAMPLE)(config.facts ?? {}),
+		run: withExample(runOf, RUN_EXAMPLE)(config.run ?? {}),
 		ratchets: ratchetsOf(config.ratchets ?? []),
 		maturity: maturityOf(config.maturity),
 		suite: withExample(suiteOf, SUITE_EXAMPLE)(config.suite ?? {}),
@@ -817,6 +845,7 @@ export const loadOdinConfig = (root) => {
 			guidance: { ...GUIDANCE_DEFAULTS },
 			architecture: { ...ARCHITECTURE_DEFAULTS },
 			facts: { ...FACTS_DEFAULTS },
+			run: { ...RUN_DEFAULTS },
 			ratchets: [],
 			maturity: DEFAULT_MATURITY,
 			suite: { command: null },
