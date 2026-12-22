@@ -90,7 +90,7 @@ import {
 } from "./run-show.ts";
 import { type Plan, Stopped, type Work } from "./run-step.ts";
 import { targetOf, worktreeFlag } from "./run-target.ts";
-import { featureTokens, usageLine } from "./run-usage.ts";
+import { featureTokens, type Usage, usageLine } from "./run-usage.ts";
 import {
 	type Ended,
 	Limited,
@@ -98,7 +98,7 @@ import {
 	Unsure,
 	watchTurn,
 } from "./run-watch.ts";
-import { restOrStop, sleep } from "./sleep.ts";
+import { type Rest, restOrStop, sleep } from "./sleep.ts";
 import { type Repo, readRepo } from "./status-git.ts";
 
 const USAGE =
@@ -113,8 +113,9 @@ export type RunAt = {
 	readonly say: (line: string) => void;
 	readonly sleep: (ms: number) => void;
 	readonly now: () => number;
-	/** Sleeps while the usage limit lasts: false when Ctrl+C ended it. `sleep` without it. */
-	readonly wait?: (ms: number) => boolean;
+	/** Sleeps while the usage limit lasts, telling Ctrl+C and a broken sleep apart
+	    (sleep.ts). `sleep` without it. */
+	readonly wait?: (ms: number) => Rest;
 };
 
 type Call = {
@@ -283,7 +284,7 @@ class Run {
 	/** How many features may run at once. */
 	#features = 1;
 	/** The tokens of the turn followed last; null when unknown. */
-	#tokens: number | null = null;
+	#usage: Usage | null = null;
 
 	constructor(at: RunAt, call: Call, { repo, from }: Where) {
 		this.#at = at;
@@ -354,9 +355,10 @@ class Run {
 
 	/** Notes how the turn of `step` ended; its files are not needed after that. */
 	#note(step: Step, line: TurnEnd): void {
-		this.#log.add({ ...line, tokens: this.#tokens });
+		const { tokens = null, cached = null } = this.#usage ?? {};
+		this.#log.add({ ...line, tokens, cached });
 		const total = featureTokens(this.#log.file, step.label);
-		this.#say(step, usageLine(this.#tokens, total));
+		this.#say(step, usageLine(this.#usage, total));
 		try {
 			this.#host.forget(step);
 		} catch (error) {
@@ -420,8 +422,8 @@ class Run {
 				since: step.since,
 				say: (text) => this.#say(step, text),
 				onStarted: () => this.#handOver(step, { answer, asked }),
-				onUsage: (tokens) => {
-					this.#tokens = tokens;
+				onUsage: (usage) => {
+					this.#usage = usage;
 				},
 				sleep,
 				now,
@@ -435,18 +437,18 @@ class Run {
 
 	/** Sleeps until `until`, a little at a time, so that a computer that slept counts,
 	    and no longer than `until` asks however the clock goes; false when Ctrl+C ended
-	    it. */
+	    it, a Stopped when the sleep broke. */
 	#waitUntil(until: number): boolean {
 		const { sleep, now, wait } = this.#at;
 		const rest =
 			wait ??
-			((ms: number): boolean => {
+			((ms: number): Rest => {
 				sleep(ms);
-				return true;
+				return "rested";
 			});
 		for (let left = until - now(); left > 0; ) {
 			const nap = Math.min(left, NAP_MS);
-			if (!rest(nap)) return false;
+			if (!hasRested(rest(nap))) return false;
 			left = Math.min(left - nap, until - now());
 		}
 		return true;
@@ -769,6 +771,15 @@ class Run {
     model answered starts the count anew. */
 const againOf = ({ isReached }: Limited, { limits }: Retry): number =>
 	limits > 0 && !isReached ? limits : 0;
+
+/** True when a nap rested, false when Ctrl+C ended it; a Stopped when it broke, which
+    is never taken for Ctrl+C. */
+const hasRested = (rest: Rest): boolean => {
+	if (rest === "rested" || rest === "interrupted") return rest === "rested";
+	throw new Stopped(
+		`the wait for the Claude usage limit could not sleep: ${rest.broken}; run odin run again after the reset`,
+	);
+};
 
 /** How the session of `step` may go on after the limit, when it has its prompt. */
 const goOnOf = (step: Step, { isReached }: Limited): string =>
