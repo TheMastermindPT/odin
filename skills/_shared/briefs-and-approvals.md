@@ -155,7 +155,7 @@ and changes nothing:
 
 - `accepted`: the latest record names the contract that governs now, and its commit is
   in the history of the slice's build branch. Committing the next slice on top keeps
-  it. The slice's own branch decides first; only once it is gone does another build
+  it, and so does merging the target into the branch. The slice's own branch decides first; only once it is gone does another build
   branch of the feature count (a renamed branch is followed), then `HEAD`. When none
   holds the commit the slice is settled and stays `accepted`, so a squash merge never
   voids it. Another feature's commits change nothing: on `HEAD` a fix commit counts only
