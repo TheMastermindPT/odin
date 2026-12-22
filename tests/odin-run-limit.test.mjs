@@ -389,7 +389,7 @@ describe("a weekly limit with a date, and Ctrl+C", () => {
 			expect(exitCode).toBe(1);
 			expect(envelope.data).toMatchObject({ stopped: "interrupted" });
 			expect(shown).toMatch(
-				/^STOP: stopped with Ctrl\+C while waiting for the Claude usage limit; run odin run again after the reset to start the step anew, or odin run --answer-to=\w{8}\.1 --answer="go on" to let the same session go on\n/,
+				/^STOP: stopped with Ctrl\+C while waiting for the Claude usage limit; run odin run again after the reset to start the step anew \(it asks first when the session did some work\), or odin run --answer-to=\w{8}\.1 --answer="go on" to let the same session go on\n/,
 			);
 			expect(w.claude.calls()).toHaveLength(1);
 		},

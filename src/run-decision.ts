@@ -15,9 +15,12 @@
 //              nothing else: the words that the window gives with --answer prove nothing.
 //              Any other label proves nothing, and is kept as it was. An answer the hook did not see
 //              is refused: what a program says of the developer is no proof.
-// Doing what was decided is not done here: `odin run` never accepts or approves.
+// Doing what was decided is not done here: `odin run` never accepts or approves. The one
+// decision it carries out itself is how a step goes on whose session was interrupted
+// (run-interrupted.ts): `odin next` does not know of it, so its id is made of the session
+// and its turn, and only Odin's own label is a choice (unfinishedIn).
 //
-// Importable: planAt, decisionOf, isDecisionId, idleAt, keepDecision, Decision, Idle.
+// Importable: planAt, decisionOf, unfinishedIn, INTERRUPTED, Unfinished, isDecisionId, idleAt, keepDecision, Decision, Idle.
 
 import { createHash } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
@@ -35,6 +38,8 @@ import { nextCommand } from "./next.ts";
 import type { AbsPath } from "./packet-types.ts";
 import { dropAnswer, putAnswer, readAnswerOf } from "./run-answer.ts";
 import { isFollowed, logAt, pathsOf } from "./run-fleet.ts";
+import { type Interruption, interruptionOf } from "./run-interrupted.ts";
+import type { RunLog } from "./run-log.ts";
 import { type Plan, planOf, Stopped } from "./run-step.ts";
 import { type Repo, readGit, readRepo } from "./status-git.ts";
 
@@ -132,10 +137,19 @@ const CHOICES: {
 	"re-approve": () => [APPROVE, CHANGES],
 };
 
-const OTHER_CHOICES = [
-	choice("Go on", "Do what it says"),
-	choice("Not now", "Leave it as it is"),
-];
+const NOT_NOW = choice("Not now", "Leave it as it is");
+const OTHER_CHOICES = [choice("Go on", "Do what it says"), NOT_NOW];
+
+/** The state of the decision how an interrupted step goes on. */
+export const INTERRUPTED = "interrupted";
+const RESUME = choice(
+	"Resume the session",
+	"The same session goes on where it stopped, with all it knows",
+);
+const ANEW = choice(
+	"Start the step anew",
+	"A new session does the whole step; uncommitted files stay as they are",
+);
 
 /** States that are no decision to list: a question asked in another window, which is
     answered there, and a worktree with no work in progress. */
@@ -169,17 +183,37 @@ const headOf = (root: AbsPath): string | null => {
 export const decisionOf = (root: AbsPath, plan: Plan): Decision | null => {
 	if (plan.kind !== "person" || NOT_OURS.has(plan.state)) return null;
 	const { state, label, next, decision, feature, slice_file: file } = plan;
-	const key = JSON.stringify([
-		cycleShardId(root),
-		headOf(root),
-		state,
-		label,
-		next,
-	]);
-	const id = `${createHash("sha256").update(key).digest("hex").slice(0, 8)}.d`;
 	const choices = CHOICES[state]?.(decision) ?? OTHER_CHOICES;
+	return {
+		label,
+		state,
+		feature,
+		file: fileOf(root, file),
+		choices,
+		...asked(questionOf(plan, decision, choices), choices, [
+			cycleShardId(root),
+			headOf(root),
+			state,
+			label,
+			next,
+		]),
+	};
+};
+
+/** The slice file `file` of a plan in `root` as a real path. */
+const fileOf = (root: AbsPath, file: string | null): string | null =>
+	file === null ? null : realPosix(resolve(root, file));
+
+/** The id of the decision that `key` names, and its question as it is asked. */
+const asked = (
+	text: string,
+	choices: readonly Choice[],
+	key: readonly unknown[],
+): Pick<Decision, "id" | "asked"> => {
+	const hash = createHash("sha256").update(JSON.stringify(key)).digest("hex");
+	const id = `${hash.slice(0, 8)}.d`;
 	const question = {
-		question: questionOf(plan, decision, choices),
+		question: text,
 		header: id,
 		multiSelect: false,
 		options: choices.map(({ label, description }, at) => ({
@@ -187,15 +221,67 @@ export const decisionOf = (root: AbsPath, plan: Plan): Decision | null => {
 			description,
 		})),
 	};
+	return { id, asked: JSON.stringify({ questions: [question] }) };
+};
+
+/** An interrupted session, the decision how its step goes on, and what was chosen; null
+    while nothing was. */
+export type Unfinished = Interruption & {
+	readonly decision: Decision;
+	readonly chosen: "resume" | "anew" | null;
+};
+
+const filesText = (count: number): string =>
+	count === 1
+		? "1 uncommitted file is in the worktree"
+		: `${count} uncommitted files are in the worktree`;
+
+const interruptedDecision = (
+	root: AbsPath,
+	{ label, feature, slice_file }: Plan,
+	{ turn: { step }, why, isResumable }: Interruption,
+): Decision => {
+	const { changed, untracked } = readRepo(root).facts;
+	const lead = `${label}: the session of ${step.stage} was interrupted (${why}); ${filesText(changed + untracked)}.`;
+	const text = isResumable
+		? `${lead} Resume it, or start the step anew?`
+		: `${lead} It cannot be resumed: its transcript is gone. Start the step anew?`;
+	const choices = isResumable ? [RESUME, ANEW] : [ANEW, NOT_NOW];
 	return {
-		id,
 		label,
-		state,
+		state: INTERRUPTED,
 		feature,
-		file: file === null ? null : realPosix(resolve(root, file)),
+		file: fileOf(root, slice_file),
 		choices,
-		asked: JSON.stringify({ questions: [question] }),
+		...asked(text, choices, [
+			cycleShardId(root),
+			INTERRUPTED,
+			step.id,
+			step.turn,
+			isResumable,
+		]),
 	};
+};
+
+/** The interrupted session of the step `plan` in the worktree at `root`, or null. An
+    answer that is there and cannot be read is a Stopped, not a choice still owed. */
+export const unfinishedIn = (
+	root: AbsPath,
+	log: RunLog,
+	plan: Plan,
+	env: NodeJS.ProcessEnv,
+): Unfinished | null => {
+	const found = interruptionOf(log, plan, env);
+	if (found === null) return null;
+	const { problem } = readAnswerOf(readRepo(root));
+	if (problem !== undefined)
+		throw new Stopped(
+			`cannot tell how ${plan.label} is to go on after its session was interrupted: ${problem}; delete that file, then run odin run again`,
+		);
+	const decision = interruptedDecision(root, plan, found);
+	const picked = choicePicked(decision, answeredIn(root, decision));
+	const chosen = picked === RESUME ? "resume" : picked === ANEW ? "anew" : null;
+	return { ...found, decision, chosen };
 };
 
 /** The plan in `root`; with two features on its branch, that of the one that ran last. */
@@ -229,13 +315,21 @@ const planOrNull = (repo: Home, root: AbsPath, file: AbsPath): Plan | null => {
 
 /** What the worktree at `root` owes, or null: no `odin run` was there, one is there now,
     or it has no work in progress. Throws a Stopped when that cannot be told. */
-export const idleAt = (repo: Home, root: AbsPath): Idle | null => {
+export const idleAt = (
+	repo: Home,
+	root: AbsPath,
+	env: NodeJS.ProcessEnv,
+): Idle | null => {
 	const log = logAt(repo, root);
 	if (!existsSync(log.root) || isFollowed(log)) return null;
 	const since = statSync(log.root).mtimeMs;
 	const plan = planOrNull(repo, root, log.file);
 	if (plan === null || plan.state === "start") return null;
-	const decision = decisionOf(root, plan);
+	const found = interruptionOf(log, plan, env);
+	const decision =
+		found === null
+			? decisionOf(root, plan)
+			: interruptedDecision(root, plan, found);
 	const answered = decision === null ? null : answeredIn(root, decision);
 	return { label: plan.label, state: plan.state, decision, since, answered };
 };
@@ -243,11 +337,11 @@ export const idleAt = (repo: Home, root: AbsPath): Idle | null => {
 type Found = { readonly path: string; readonly decision: Decision };
 
 /** The worktree that owes the decision `id` now. */
-const ownerOf = (repo: Home, id: string): Found => {
+const ownerOf = (repo: Home, id: string, env: NodeJS.ProcessEnv): Found => {
 	const problems: string[] = [];
 	for (const path of pathsOf(repo)) {
 		try {
-			const decision = idleAt(repo, path)?.decision;
+			const decision = idleAt(repo, path, env)?.decision;
 			if (decision?.id === id) return { path, decision };
 		} catch (error) {
 			const why = error instanceof Error ? error.message : String(error);
@@ -299,6 +393,13 @@ const heard = (from: Repo, { id }: Decision, now: number) => {
 	return { last, question, picked: question.answer };
 };
 
+/** The choice whose label, word for word as it was asked, is `picked`; else null. */
+const choicePicked = (
+	{ choices }: Pick<Decision, "choices">,
+	picked: string | null,
+): Choice | null =>
+	choices.find((one, at) => numbered(one.label, at) === picked) ?? null;
+
 /** The choice that the label `picked`, as the hook saw it, is: only Odin's own label,
     word for word ("1. Accept"). Null for any other, translated or renumbered. `given`,
     the window's word for it, must not name another number. */
@@ -313,10 +414,7 @@ const choiceOf = (
 		throw new Stopped(
 			`the developer picked "${picked}" for ${id}, not "${given}"; nothing was kept`,
 		);
-	const found = choices.findIndex(
-		(one, at) => numbered(one.label, at) === picked,
-	);
-	return choices[found] ?? null;
+	return choicePicked({ choices }, picked);
 };
 
 /** Whether `kept`, the answer kept already, is the one `given` names. */
@@ -333,13 +431,15 @@ export const keepDecision = (
 		id,
 		given,
 		now,
+		env,
 	}: {
 		readonly id: string;
 		readonly given: string;
 		readonly now: number;
+		readonly env: NodeJS.ProcessEnv;
 	},
 ): Found & { readonly choice: string } => {
-	const { path, decision } = ownerOf(from, id);
+	const { path, decision } = ownerOf(from, id, env);
 	const found = heard(from, decision, now);
 	if (found === null) {
 		// Given twice, such as by a window that did not see the end of the first call.

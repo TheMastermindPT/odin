@@ -3,7 +3,7 @@
 // as the session gets it. A question is named by its id, `ba0a70fa.4`: the start of the
 // session's id, and the turn that asked.
 //
-// Importable: idOf, answerWith, Question, plain, wordLines, readable, questionText, answerPrompt.
+// Importable: idOf, answerTo, answerWith, ASKS_FIRST, Question, plain, wordLines, readable, questionText, answerPrompt.
 
 import { stripVTControlCharacters } from "node:util";
 import type { Turn } from "./run-host.ts";
@@ -15,12 +15,16 @@ export const idOf = ({ id, turn }: Turn): string =>
 	`${id.slice(0, SHORT)}.${turn}`;
 
 /** The command that gives the words `text` as the answer to `id`. */
-const answerTo = (id: string, text = "<text>"): string =>
+export const answerTo = (id: string, text = "<text>"): string =>
 	`odin run --answer-to=${id} --answer="${text}"`;
 
 /** The command that gives the words `text` to the session of `turn`. */
 export const answerWith = (turn: Turn, text?: string): string =>
 	answerTo(idOf(turn), text);
+
+/** What follows "run odin run again to start the step anew" when the session it was in
+    may have done some of it (run-interrupted.ts). */
+export const ASKS_FIRST = " (it asks first when the session did some work)";
 
 /** `text` on one line, without control characters: it is printed on a terminal. */
 export const plain = (text: string): string =>

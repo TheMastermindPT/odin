@@ -11,13 +11,14 @@
 //              own, without any answer of the model. Its first event is told at once
 //              (onStarted);
 //   a Limited  it ended at Claude's usage limit (run-pause.ts), reached or not.
-// The tokens the turn used (run-usage.ts) are told once it ended, however (onUsage).
+// The tokens the turn used (run-usage.ts), and whether it used a tool, are told once it
+// ended, however (onOver).
 // How long a turn may take is not limited, and it is never silent: what the session says,
 // at most every two minutes; every command that was refused; a question, also while
 // something its turn started still runs; and when nothing was printed
 // for five minutes, that, with the last thing it did.
 //
-// Importable: watchTurn, Ended, Unsure, Undelivered, Limited.
+// Importable: watchTurn, Ended, Work, Unsure, Undelivered, Limited.
 
 import {
 	type Event,
@@ -28,7 +29,7 @@ import {
 } from "./run-host.ts";
 import { isLimit } from "./run-pause.ts";
 import { joined, questionsIn, wordsOf } from "./run-question.ts";
-import { answerWith, plain, readable } from "./run-show.ts";
+import { ASKS_FIRST, answerWith, plain, readable } from "./run-show.ts";
 import { Stopped } from "./run-step.ts";
 import { tokensOf, type Usage } from "./run-usage.ts";
 
@@ -75,6 +76,14 @@ export class Limited extends Stopped {
     JSON, or the words as they came). */
 export type Ended = { readonly text: string; readonly asked: string | null };
 
+/** What a turn used and did. */
+export type Work = {
+	/** Its tokens; null when unknown. */
+	readonly usage: Usage | null;
+	/** Whether the session used a tool. */
+	readonly hasActed: boolean;
+};
+
 type Watched = {
 	readonly host: Host;
 	readonly turn: Turn;
@@ -83,8 +92,8 @@ type Watched = {
 	readonly say: (text: string) => void;
 	/** Called once, when Claude printed the first event of the turn. */
 	readonly onStarted: () => void;
-	/** Called once the turn is followed no more, with its tokens; null when unknown. */
-	readonly onUsage: (usage: Usage | null) => void;
+	/** Called once the turn is followed no more. */
+	readonly onOver: (work: Work) => void;
 	readonly sleep: (ms: number) => void;
 	readonly now: () => number;
 };
@@ -143,6 +152,8 @@ class Told {
 	hasStarted = false;
 	/** True once the model answered: it has the prompt of the turn. */
 	isReached = false;
+	/** True once the session used a tool. */
+	hasActed = false;
 	/** The tokens its result says it used; null without them. */
 	usage: Usage | null = null;
 	readonly refused: string[] = [];
@@ -154,7 +165,10 @@ class Told {
 
 	#onPart(part: Part): void {
 		this.isOver = false;
-		if (part.type === "tool_use") this.action = actionOf(part);
+		if (part.type === "tool_use") {
+			this.action = actionOf(part);
+			this.hasActed = true;
+		}
 		if (part.type !== "text" || typeof part.text !== "string") return;
 		this.#asked.push(...questionsIn(part.text));
 		this.news = cut(wordsOf(part.text)) || this.news;
@@ -250,7 +264,7 @@ class Watcher {
 			return new Limited(what, { said: plain(text), isReached }, detail);
 		return isReached
 			? new Stopped(
-					`${what}; run odin run again to start the step anew, or ${answerWith(turn, "go on")} to let the same session go on`,
+					`${what}; run odin run again to start the step anew${ASKS_FIRST}, or ${answerWith(turn, "go on")} to let the same session go on`,
 					detail,
 				)
 			: new Undelivered(what, detail);
@@ -334,7 +348,8 @@ class Watcher {
 				this.#w.sleep(this.#hasStarted ? POLL_MS : FIRST_POLL_MS);
 			}
 		} finally {
-			this.#w.onUsage(this.#told.usage);
+			const { usage, hasActed } = this.#told;
+			this.#w.onOver({ usage, hasActed });
 		}
 	}
 }
