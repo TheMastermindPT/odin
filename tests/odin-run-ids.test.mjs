@@ -619,18 +619,19 @@ describe("an answer that did not reach the session", () => {
 		() => {
 			const w = twoWorktrees();
 			const { id } = askedIn(w);
-			const later = {
-				at: new Date(Date.now() + 2_000).toISOString(),
-				session_id: "window",
-				worktree: w.dir,
-				questions: [],
-			};
+			let later;
 			run(w, [`--answer-to=${id}`, "--answer=Old"], {
 				during: [
 					() => w.claude.called(2),
 					() => {
 						const dir = `${gitDirOf(w.dir)}/odin`;
 						mkdirSync(dir, { recursive: true });
+						later = {
+							at: new Date().toISOString(),
+							session_id: "window",
+							worktree: w.dir,
+							questions: [],
+						};
 						writeFileSync(`${dir}/last-answer.json`, JSON.stringify(later));
 						w.claude.end();
 					},
