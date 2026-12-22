@@ -8,8 +8,9 @@
 //
 //   start_now   open items (not done) whose dependencies are all done and that are not
 //               in doing, review or blocked, in map order;
-//   blocked     the open items waiting on something outside the map (still in waves,
-//               since they hold back what depends on them);
+//   blocked     the open items waiting on something outside the map: blocked
+//               themselves or in a blocked container (still in waves, since they
+//               hold back what depends on them);
 //   waves       the open items by layer: wave n can start once every earlier wave is
 //               done (the longest line of open dependencies under each item);
 //   width       the largest wave; chain: the longest line of open items, first to last;
@@ -65,8 +66,10 @@ const expand = (id: string, byId: ById): string[] => {
 	return membersOf(item, byId).flatMap((m) => expand(m, byId));
 };
 
+type Parents = ReadonlyMap<string, readonly MapItem[]>;
+
 /** The containers each item belongs to. */
-const parentsOf = (items: readonly MapItem[], byId: ById) => {
+const parentsOf = (items: readonly MapItem[], byId: ById): Parents => {
 	const parents = new Map<string, MapItem[]>();
 	for (const epic of items)
 		for (const id of membersOf(epic, byId))
@@ -76,38 +79,43 @@ const parentsOf = (items: readonly MapItem[], byId: ById) => {
 
 /** What each planned item waits for: its own dependencies and those of its
     containers, containers expanded to their items. */
-const waitsOf = (
-	items: readonly MapItem[],
-	planned: readonly MapItem[],
-	byId: ById,
-) => {
-	const parents = parentsOf(items, byId);
+const waitsOf = (planned: readonly MapItem[], parents: Parents, byId: ById) => {
 	const waitsFor = (item: MapItem): string[] => {
 		const inherited = (parents.get(item.id) ?? []).flatMap((epic) =>
 			epic.depends_on.filter((id) => byId.get(id)?.kind === "epic"),
 		);
-		const ids = [...item.depends_on, ...inherited].flatMap((id) =>
-			expand(id, byId),
-		);
+		// An item in two containers, one waiting on the other, never waits on itself.
+		const ids = [...item.depends_on, ...inherited]
+			.flatMap((id) => expand(id, byId))
+			.filter((id) => id !== item.id);
 		return [...new Set(ids)];
 	};
 	return new Map(planned.map((item) => [item.id, waitsFor(item)]));
 };
 
-/** The open planned items in map order and the open items each waits for (in map
-    order). */
+/** The open planned items in map order, the open items each waits for (in map
+    order), and the open items that are blocked, or in a blocked container. */
 type OpenGraph = {
 	readonly open: readonly string[];
 	readonly deps: ReadonlyMap<string, readonly string[]>;
+	readonly blocked: readonly string[];
 };
+
+const isBlocked = (item: MapItem, parents: Parents): boolean =>
+	[item, ...(parents.get(item.id) ?? [])].some((i) => i.status === "blocked");
 
 const openGraphOf = (map: EffortMap): OpenGraph => {
 	const byId: ById = new Map(map.items.map((i) => [i.id, i]));
+	const parents = parentsOf(map.items, byId);
 	const planned = map.items.filter((i) => !isContainer(i, byId));
-	const open = planned.filter((i) => i.status !== "done").map((i) => i.id);
+	const openItems = planned.filter((i) => i.status !== "done");
+	const open = openItems.map((i) => i.id);
+	const blocked = openItems
+		.filter((i) => isBlocked(i, parents))
+		.map((i) => i.id);
 	const isOpen = new Set(open);
 	const order = new Map(open.map((id, at) => [id, at]));
-	const waits = waitsOf(map.items, planned, byId);
+	const waits = waitsOf(planned, parents, byId);
 	const deps = new Map(
 		open.map((id) => [
 			id,
@@ -116,7 +124,7 @@ const openGraphOf = (map: EffortMap): OpenGraph => {
 				.sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0)),
 		]),
 	);
-	return { open, deps };
+	return { open, deps, blocked };
 };
 
 /** The layer of each open item: 0 with no open dependency, else one past the deepest. */
@@ -217,7 +225,7 @@ const unsureOf = (map: EffortMap): Plan["unsure"] =>
 			.map(([dep, reason]) => ({ item: item.id, dep, reason })),
 	);
 
-const NOT_STARTABLE = new Set(["doing", "review", "blocked"]);
+const BUSY = new Set(["doing", "review"]);
 
 /** The plan of a valid map; throws a PlanCycle when membership closes a loop. */
 export const planOf = (map: EffortMap): Plan => {
@@ -225,11 +233,12 @@ export const planOf = (map: EffortMap): Plan => {
 	const levels = levelsOf(graph);
 	const waves = wavesOf(graph.open, levels);
 	const status = new Map(map.items.map((i) => [i.id, i.status]));
+	const blocked = new Set(graph.blocked);
 	return {
 		start_now: (waves[0] ?? []).filter(
-			(id) => !NOT_STARTABLE.has(status.get(id) ?? ""),
+			(id) => !blocked.has(id) && !BUSY.has(status.get(id) ?? ""),
 		),
-		blocked: graph.open.filter((id) => status.get(id) === "blocked"),
+		blocked: graph.blocked,
 		waves,
 		width: Math.max(0, ...waves.map((w) => w.length)),
 		chain: chainOf(graph, levels),

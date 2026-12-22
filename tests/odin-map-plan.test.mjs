@@ -139,6 +139,59 @@ describe("odin map plan: waves", () => {
 	);
 
 	it(
+		"the items of a blocked epic are blocked: not started now, listed as blocked",
+		() => {
+			const { data } = planOf([
+				item("s1"),
+				item("s2", { kind: "task" }),
+				item("e", {
+					kind: "epic",
+					status: "blocked",
+					depends_on: ["s1", "s2"],
+				}),
+				item("s3"),
+			]);
+			expect(data.start_now).toEqual(["s3"]);
+			expect(data.blocked).toEqual(["s1", "s2"]);
+			expect(data.waves).toEqual([["s1", "s2", "s3"]]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"an item in two epics, the second depending on the first, does not wait on itself",
+		() => {
+			const { data } = planOf([
+				item("s"),
+				item("t"),
+				item("e1", { kind: "epic", depends_on: ["s", "t"] }),
+				item("e2", {
+					kind: "epic",
+					depends_on: ["s", "e1"],
+					needs: { e1: "the first phase done" },
+				}),
+			]);
+			expect(data.waves).toEqual([["t"], ["s"]]);
+			expect(data.start_now).toEqual(["t"]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"on a tie, holds_back is the first of the tied items in map order",
+		() => {
+			const { data } = planOf([
+				item("a"),
+				item("b"),
+				needing("d", ["b"]),
+				needing("c", ["a"]),
+			]);
+			expect(data.holds_back).toEqual({ id: "a", waiting: 1 });
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"epics with items are containers: a dependency on one waits for its items, and they stay out of the plan",
 		() => {
 			const { data } = planOf([
@@ -176,6 +229,20 @@ describe("odin map plan: implied and unsure dependencies", () => {
 				needing("c", ["a", "b"]),
 			]);
 			expect(data.implied).toEqual([{ item: "c", dep: "a", via: "b" }]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a dependency reached through a longer line is implied too",
+		() => {
+			const { data } = planOf([
+				item("a"),
+				needing("b", ["a"]),
+				needing("c", ["b"]),
+				needing("d", ["a", "c"]),
+			]);
+			expect(data.implied).toEqual([{ item: "d", dep: "a", via: "c" }]);
 		},
 		TIMEOUT,
 	);
