@@ -8,11 +8,11 @@ Run `odin map plan <effort>` (and `odin map plan <effort> --text` if helpful) an
 
 - If no open `epic` or open item is left, stop and do what row 13 says.
 - Count active work already under way (`doing` or `review`; a phase is `under way` when the phase or any of its items is `doing`, `review`, or `done`) to find how many free slots remain (`run.max_features` minus active work).
-- Read `data.start_now` (open items whose dependencies are all `done` and that are not `doing` or `review`, in map order; detailed `epic`s expand to their items while empty future `epic`s appear as placeholders). Filter out any item whose status is `blocked`.
-- If no unblocked item is ready in `data.start_now`, or active work already fills `run.max_features` slots (everything left is blocked or under way), stop and do what row 14 says.
+- Read `data.start_now` (open items whose dependencies are all `done` and that are not `doing`, `review`, or `blocked`, in map order; detailed `epic`s expand to their items while empty future `epic`s appear as placeholders). Blocked items are already left out of `data.start_now` and listed in `data.blocked` (they stay in their wave and still hold back what depends on them).
+- If `data.start_now` is empty, or active work already fills `run.max_features` slots (everything left is blocked or under way), stop and do what row 14 says.
 - Pick up to the remaining free slots (at most `run.max_features` total) from the ready items in `data.start_now`:
   - **Priority when slots are few:** Keep the first phase or item that brings the product to real end-to-end use at the front when more items are ready than free slots allow.
-  - Note what is already under way (if anything), plus `data.holds_back` (what most open items wait on), any `data.unsure` entries touching ready items, and any `data.implied` dependencies worth cleaning up.
+  - Note what is already under way (if anything), any blocked items from `data.blocked` with what they wait for, `data.holds_back` (what most open items wait on), any `data.unsure` entries touching ready items, and any `data.implied` dependencies worth cleaning up.
   - Surface any likely shared areas listed in the map's prose for items starting side by side as a warning, not a block (real file overlap checks happen at contract approval).
 
 Read each selected phase or item's prose heading in `docs/maps/<effort>.md` to get its **outcome** and its **open decisions**.
