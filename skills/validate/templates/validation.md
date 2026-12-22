@@ -40,7 +40,7 @@ last_updated_by: {Author from Metadata}
 
 ### Automated Verification Results
 
-{One result per actual project command: scope, command, outcome, evidence path. Distinguish passed, failed, unavailable, and broken; identify required versus optional gates and missing runtime proof.}
+{One result per actual project command: scope, command, outcome, evidence path. Distinguish passed, failed, unavailable, and broken; identify required versus optional gates and missing runtime proof. Full suite: the `odin suite-proof --commit <sha>` summary (proven, owed or broken), never a result written by hand.}
 
 ### Test Quality
 

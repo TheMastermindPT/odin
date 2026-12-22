@@ -300,6 +300,12 @@ runs a command when no other `odin queue` on this computer runs one, in any repo
 Example: `odin queue --label "full suite" -- pnpm test`. The command is one program with
 its arguments; for a shell line use `-- bash -c "<line>"`.
 
+Each finished run is recorded with its commit and whether the work tree was clean.
+`odin suite-proof [--commit <rev>]` reads that record: exit 0 when a run of
+`suite.command` (`.odin/config.json`) passed on exactly that commit with a clean
+tree, 1 when it is owed (`next` names the command), 2 when the record is broken. A
+written `Full suite` line proves nothing; cite `odin suite-proof`.
+
 While it waits it prints who runs (label, folder, since when) to stderr, again every
 minute. That is waiting, not a hang: do not stop it and do not start the command without
 the queue. Prefer a background Bash call: the wait and the run together can outlast a
