@@ -299,6 +299,11 @@ only; then carry it out (for example `odin accept <slice> --commit` in the main 
 and start that worktree's `odin run` again. When the window was closed, `odin run
 --questions` lists what waits, then start each run again.
 
+`odin overlap [--worktree <path>]...` says which features in linked worktrees may run together: `depends` (the map says one needs the other, exit 2), `shared-source` (exit 1), `shared-guides`, `clear` or `unknown` (no designed slice yet), with a trial merge of the two branches; it changes no file. What `odin run --worktree` does with it beside a feature at work:
+- `depends`: it refuses to start.
+- Shared source files or a conflicting trial merge: it stops with the question and the files. Ask it; `--start-anyway` starts only when the developer says so.
+- Otherwise it starts and prints one line naming the shared files. After an accepted slice it says once when a trial merge turned to conflicting.
+
 Ending `odin run` does not end its session: the next run follows it again, or shows the
 question it left, before anything new starts. Inside a session that `odin run` started
 (`ODIN_RUN=1`), never start it again: do your step, and ask as that session was told.
