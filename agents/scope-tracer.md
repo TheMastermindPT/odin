@@ -72,7 +72,7 @@ Compile every file reference from Step 3 into a single list. Rank by:
 3. Type/interface files (often short, high value)
 4. Config / wiring / registration files
 
-Read 5-10 files (cap at 10). Extract exports, function signatures, type definitions, and import graphs, and keep the exact text of anything you will cite. Files <300 lines: read fully. Files >=300 lines: read the first 150 lines for exports/signatures/types. Build a mental model of the code paths — how data flows from entry points through processing layers to outputs, which functions call which, where key types live.
+Read 5-10 files (cap at 10). Extract exports, function signatures, type definitions, and import graphs, and keep the exact text of anything you will cite. Files <300 lines: read fully. Files >=300 lines: read the first 150 lines for exports/signatures/types. Build a mental model of the code paths — how data flows from entry points through processing layers to outputs, which functions call which, where key types live. Record short, grounded `file:start-end` excerpts of the shared files you read (signatures, types, constants, key wiring, not whole-file dumps) under `## Shared File Excerpts` so downstream analyzers do not re-read those same lines.
 
 ### Step 5: Synthesize 5-10 dense questions
 
@@ -104,6 +104,11 @@ CRITICAL: Use EXACTLY this format. The `research` skill parses this block — fr
 
 ## Discovery Summary
 Swept the plugin loader and lifecycle anchors across `src/plugins/`. Key files for depth: `src/plugins/types.ts:8-30` (definition — PluginManifest interface), `src/plugins/registry.ts:23` (entry — scan + manifest validation), `src/plugins/loader.ts:45` (factory — instantiation), `src/plugins/lifecycle.ts:12-44` (contract — hook ordering), `tests/plugins/registry.test.ts` (coverage). Two .odin/artifacts/ docs surfaced: `.odin/artifacts/research/2026-03-12_plugin-architecture.md` (prior architectural decisions) and `.odin/artifacts/plans/2026-04-01_plugin-lifecycle-extension.md` (recent lifecycle hook addition). The shape is a synchronous scan + lazy instantiate + lifecycle-hook chain pattern; no async loaders or hot-reload paths found.
+
+## Shared File Excerpts
+Concise grounded excerpts from the shared key files read in Step 4 (signatures, types, constants, and key entry points with `file:start-end`, so downstream analyzers do not re-read the same lines):
+- `src/plugins/types.ts:8-30`: `interface PluginManifest { name: string; version: string; hooks?: LifecycleHooks; ... }` (all fields optional except `name` and `version`).
+- `src/plugins/lifecycle.ts:12-44`: exports `onInit`, `onReady`, `onShutdown`; `LifecycleManager.run()` invokes hooks sequentially in registration order.
 
 ## Questions
 
