@@ -6,6 +6,7 @@
 import { statSync } from "node:fs";
 import { join } from "node:path";
 import { classifyResolution } from "../skills/_shared/review-yield.mjs";
+import { CITE_EXT, extOf } from "../skills/_shared/source-vocab.mjs";
 import { gitProblem, nulFields, runGit } from "./git.ts";
 import type { AbsPath, RepoPath, Rev } from "./packet-types.ts";
 
@@ -125,19 +126,38 @@ const isFeatureFile = (path: string): boolean => path.startsWith(".odin/");
     the token scan dropped. */
 const OUT_OF_SCOPE = /(?:^|\/)(?:\.\.|\.odin)(?:\/|$)/;
 
-/** Whether a repository-relative path names a file the repository at `root` holds:
-    tracked in its index or present on disk, never through `..` or under `.odin/`.
-    Throws when git cannot list the index. */
-export const repoFiles = (root: AbsPath): ((path: string) => boolean) => {
+/** The repository an intent fix is read against: its root, and whether it holds a
+    repository-relative path (tracked in its index or present on disk). */
+export type Repo = {
+	readonly root: AbsPath;
+	readonly holds: (path: string) => boolean;
+};
+
+/** The repository at `root`; throws when git cannot list its index. */
+export const repoAt = (root: AbsPath): Repo => {
 	const run = runGit(root, ["ls-files", "-z"]);
 	if (!run.ok)
 		throw new Error(`cannot list the repository's files: ${gitProblem(run)}`);
 	const tracked = new Set(nulFields(run.stdout));
-	return (path) =>
-		!OUT_OF_SCOPE.test(path) &&
-		(tracked.has(path) ||
+	return {
+		root,
+		holds: (path) =>
+			tracked.has(path) ||
 			(statSync(join(root, path), { throwIfNoEntry: false })?.isFile() ??
-				false));
+				false),
+	};
+};
+
+const ABSOLUTE = /^(?:[A-Za-z]:)?\//;
+
+/** Could `path` name a file? Not when its extension is all digits (`2.5`), nor when it
+    has no `/` and no known file extension (`pkg.module`, `S1.B2`), unless the
+    repository holds it. */
+const couldBeFile = (path: RepoPath, repo: Repo): boolean => {
+	if (OUT_OF_SCOPE.test(path)) return false;
+	if (repo.holds(path)) return true;
+	const ext = extOf(path);
+	return !/^\d+$/.test(ext) && (path.includes("/") || CITE_EXT.has(ext));
 };
 
 /** The code paths `prior..candidate` changes, the feature's `.odin/` files aside. */
@@ -188,22 +208,32 @@ export const fileDiff = (cwd: AbsPath, before: string, after: string) => {
 	return run.stdout;
 };
 
-/** The paths in backticks on a patch's changed lines that name a file `inRepo` holds
-    (repoFiles): what an intent fix touches. A token that
-    only looks like a path (a decimal, a module or behavior id) names no file. */
-export const touchedInText = (
-	patch: string,
-	inRepo: (path: string) => boolean,
-): string[] => {
+/** The paths a backticked token could name in `repo` (couldBeFile): `\` read as
+    `/`, an absolute path inside the repository made repository-relative, one
+    outside it naming none. */
+const pathsIn =
+	(repo: Repo): ((token: string) => RepoPath[]) =>
+	(token) => {
+		const path = token.replaceAll("\\", "/");
+		const top = `${repo.root.replaceAll("\\", "/").toLowerCase()}/`;
+		const inside = path.toLowerCase().startsWith(top);
+		if (ABSOLUTE.test(path) && !inside) return [];
+		const relative = inside ? path.slice(top.length) : path;
+		return citedPaths(relative).filter((p) => couldBeFile(p, repo));
+	};
+
+/** The paths in backticks on a patch's changed lines that could name a file of
+    `repo` (couldBeFile), held or not, so a new file counts: what an intent fix
+    touches. A decimal, a module or behavior id, a path through `..`, outside the
+    repository or under `.odin/` names none. */
+export const touchedInText = (patch: string, repo: Repo): string[] => {
 	const changed = patch
 		.split("\n")
 		.filter((l) => /^[+-]/.test(l) && !/^(?:\+\+\+|---) /.test(l));
 	const tokens = changed.flatMap((l) =>
 		[...l.matchAll(/`([^`\s]+)`/g)].map((m) => m[1] ?? ""),
 	);
-	return [
-		...new Set(tokens.flatMap((t) => citedPaths(t)).filter(inRepo)),
-	].sort();
+	return [...new Set(tokens.flatMap(pathsIn(repo)))].sort();
 };
 
 const DECLARED =

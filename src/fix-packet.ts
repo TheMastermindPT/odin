@@ -17,8 +17,9 @@
 // of the full packet: a fix packet that large saves too little to give up a blind read
 // (the same 60% at which the option is reverted). `full_bytes`, `fix_bytes` and `ratio`
 // record the sizes either way, `fix_bytes` and `ratio` null when no fix packet was built.
-// An intent fix touches only the backticked paths that name a file the repository holds
-// (tracked or present, never under `.odin/`), so a decimal or a module id is no file. A
+// An intent fix touches every backticked path that could name a repository file, a new
+// one included; a decimal, a module or behavior id, a path through `..`, outside the
+// repository or under `.odin/` is none. A
 // findings table with no resolution or triage column, or one marking no row fixed, adds a
 // `warning:` diagnostic, so a fallback to the full packet is never silent.
 // An input that cannot be read is broken (exit 2), its summary `fix-packet: cannot
@@ -45,7 +46,7 @@ import {
 	fixedFindings,
 	fixedWarnings,
 	isCited,
-	repoFiles,
+	repoAt,
 	touchedInText,
 } from "./fix-packet-parts.ts";
 import { gitTop } from "./git.ts";
@@ -161,8 +162,8 @@ const candidateFix = (options: Options, cwd: AbsPath): Fix => {
 
 const intentFix = (options: Options, cwd: AbsPath): Fix => {
 	const patch = fileDiff(cwd, options.priorPacket ?? "", options.full);
-	const inRepo = repoFiles(gitTop(cwd));
-	return { patch, changed: touchedInText(patch, inRepo), callers: null };
+	const repo = repoAt(gitTop(cwd));
+	return { patch, changed: touchedInText(patch, repo), callers: null };
 };
 
 /** A code fence longer than any run of backticks in `text`. */

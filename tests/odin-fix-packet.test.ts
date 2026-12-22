@@ -241,15 +241,24 @@ describe("odin fix-packet: candidate rounds", () => {
 	);
 });
 
+/** A packet line, or one built from the fixture repository's absolute path. */
+type Line = string | ((dir: string) => string);
+
 /** An intent round whose prior and full packets differ on one line: `old` in the prior
-    packet and `now` in this round's; `src/calc.py` and `src/report.py` are tracked. */
-const intentRound = (old: string, now: string, review = REVIEW) => {
+    packet and `now` in this round's; `src/calc.py`, `src/report.py` and
+    `.odin/notes/kept.md` are tracked, `.odin/notes/loose.md` is on disk. */
+const intentRound = (old: Line, now: Line, review = REVIEW) => {
 	const r = repo();
 	r.commit({
 		"README.md": "x\n",
 		"src/calc.py": "def total(items):\n    return sum(items)\n",
 		"src/report.py": "def report():\n    return 'r'\n",
+		".odin/notes/kept.md": "kept\n",
 	});
+	r.put({ ".odin/notes/loose.md": "loose\n" });
+	const line = (l: Line) => (typeof l === "string" ? l : l(r.dir));
+	old = line(old);
+	now = line(now);
 	r.put({
 		".odin/out/prior.md": `${BIG}${old}\n`,
 		".odin/out/full.md": `${BIG}${now}\n`,
@@ -318,7 +327,22 @@ describe("odin fix-packet: intent rounds", () => {
 		],
 		["a nested feature-file path", "`x/.odin/a.md`", "`x/.odin/b.md`"],
 		["a path outside the repository", "`../other/a.ts`", "`../other/b.ts`"],
-		["a file the repository does not hold", "`src/gone.py`", "`src/lost.py`"],
+		[
+			"an absolute path outside the repository",
+			"`C:/elsewhere/a.ts`",
+			"`C:/elsewhere/b.ts`",
+		],
+		[
+			"a feature file the repository tracks",
+			"`.odin/notes/kept.md` v1",
+			"`.odin/notes/kept.md` v2",
+		],
+		[
+			"a feature file on disk",
+			"`.odin/notes/loose.md` v1",
+			"`.odin/notes/loose.md` v2",
+		],
+		["a version number", "`v1/2.5`", "`v1/3.5`"],
 	])(
 		"does not count %s as a touched file",
 		(_, old, now) => {
@@ -329,6 +353,32 @@ describe("odin fix-packet: intent rounds", () => {
 			expect(exitCode).toBe(0);
 			expect(env.data.changed).toEqual(["src/calc.py"]);
 			expect(env.data.packet).toBe("fix");
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		["a new file", "`src/brand-new.ts`", "src/brand-new.ts"],
+		["a bare file name", "`report.py`", "report.py"],
+		["a backslashed path", "`src\\report.py`", "src/report.py"],
+		[
+			"an absolute path inside the repository",
+			(dir: string) => `\`${dir}/src/report.py\``,
+			"src/report.py",
+		],
+	])(
+		"counts %s as a touched file, so a fix no finding cites gets the full packet",
+		(_, token, path) => {
+			const { env } = intentRound(
+				"- B1 reads `src/calc.py`, old example",
+				(dir) =>
+					`- B1 reads \`src/calc.py\` and ${typeof token === "string" ? token : token(dir)}, new example`,
+			);
+			expect(env.data.changed).toEqual(["src/calc.py", path].sort());
+			expect(env.data.packet).toBe("full");
+			expect(env.data.why).toBe(
+				`the fix touches files no fixed prior finding cites: ${path}`,
+			);
 		},
 		TIMEOUT,
 	);
