@@ -27,6 +27,7 @@ import {
 	isFlagged,
 	type Pair,
 } from "./overlap-pairs.ts";
+import type { AbsPath } from "./packet-types.ts";
 import { readAnswerOf } from "./run-answer.ts";
 import { readJson, writeJson } from "./run-overlap-file.ts";
 import { Stopped } from "./run-step.ts";
@@ -52,12 +53,12 @@ export type Gate =
 const STARTED_FILE = "overlap-started.json";
 
 /** The feature the branch of the worktree at `own` names, or null. */
-export const featureAt = (own: string): string | null =>
+export const featureAt = (own: AbsPath): string | null =>
 	readStatus(own, pickNamed).picked.current?.slug ?? null;
 
 /** Whether a run of `feature` in the worktree whose run folder is `folder` was let go
     once. */
-export const isStarted = (folder: string, feature: string | null): boolean => {
+export const isStarted = (folder: AbsPath, feature: string | null): boolean => {
 	const kept = readJson(join(folder, STARTED_FILE));
 	return (
 		typeof kept === "object" &&
@@ -68,26 +69,26 @@ export const isStarted = (folder: string, feature: string | null): boolean => {
 
 /** Keeps that the run of `feature` in `folder` was let go, so the check never stops it
     again. */
-export const markStarted = (folder: string, feature: string | null): void =>
+export const markStarted = (folder: AbsPath, feature: string | null): void =>
 	writeJson(folder, STARTED_FILE, { feature, at: new Date().toISOString() });
 
 /** The files of `pair` that make it a question. */
 const flagged = ({ shared, merge }: Pair): string[] =>
 	[...new Set([...shared.source, ...merge.files])].sort();
 
-const otherAt = (pair: Pair, own: string): 0 | 1 =>
+const otherAt = (pair: Pair, own: AbsPath): 0 | 1 =>
 	pair.worktrees[0] === own ? 1 : 0;
 
-const otherOf = (pair: Pair, own: string): string =>
+const otherOf = (pair: Pair, own: AbsPath): string =>
 	pair.worktrees[otherAt(pair, own)];
 
-const otherName = (pair: Pair, own: string): string => {
+const otherName = (pair: Pair, own: AbsPath): string => {
 	const at = otherAt(pair, own);
 	return pair.features[at] ?? pair.worktrees[at];
 };
 
 /** The id of the question about `pairs`: the same for the same worktree and files. */
-const idOf = (own: string, pairs: readonly Pair[]): string => {
+const idOf = (own: AbsPath, pairs: readonly Pair[]): string => {
 	const key = JSON.stringify([
 		cycleShardId(own),
 		pairs.map((pair) => [otherOf(pair, own), flagged(pair)]),
@@ -108,7 +109,7 @@ const isStartAnyway = (window: Repo, id: string, now: number): boolean => {
 };
 
 /** The one line of a pair that may start. */
-const goLine = (pair: Pair, own: string): string => {
+const goLine = (pair: Pair, own: AbsPath): string => {
 	const name = otherName(pair, own);
 	if (pair.result === "shared-guides")
 		return `may run together with ${name}; both change ${pair.shared.guides.join(", ")}`;
@@ -118,7 +119,7 @@ const goLine = (pair: Pair, own: string): string => {
 };
 
 /** The lines of the pairs that may start, what a clear cannot see said once. */
-const goLines = (pairs: readonly Pair[], own: string): string[] => {
+const goLines = (pairs: readonly Pair[], own: AbsPath): string[] => {
 	const lines = pairs.filter((p) => !isFlagged(p)).map((p) => goLine(p, own));
 	const clear = lines.filter((line) => line.endsWith(clearNote));
 	return [
@@ -128,7 +129,7 @@ const goLines = (pairs: readonly Pair[], own: string): string[] => {
 };
 
 /** The question about `pairs`, and one line per pair. */
-const askOf = (pairs: readonly Pair[], own: string, id: string): Gate => {
+const askOf = (pairs: readonly Pair[], own: AbsPath, id: string): Gate => {
 	const lines = pairs.map((pair) => {
 		const conflict =
 			pair.merge.status === "conflict" ? " (the trial merge conflicts)" : "";
@@ -147,8 +148,8 @@ const askOf = (pairs: readonly Pair[], own: string, id: string): Gate => {
 export const gateStart = (
 	repo: Home,
 	at: {
-		readonly own: string;
-		readonly others: readonly string[];
+		readonly own: AbsPath;
+		readonly others: readonly AbsPath[];
 		readonly window: Repo;
 		readonly now: number;
 	},
