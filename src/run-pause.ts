@@ -4,10 +4,10 @@
 // Only a failed result that begins with such a message counts (isLimit); any other error
 // stops the run as before. The reset time is read in the time zone the message names, or
 // this computer's when it names none (resetOf). Then the run (pauseOf)
-//   waits   until a minute after the reset, when that is at most MAX_WAIT_MS away; not
-//           at all when it passed already (a clock that is off: a clock time less than
-//           MAX_WAIT_MS ago, or a date less than half a year ago); RETRY_MS when the
-//           time cannot be read;
+//   waits   until a minute after the reset, when that is at most MAX_WAIT_MS away, or
+//           has passed already (a clock that is off: a clock time less than MAX_WAIT_MS
+//           ago, or a date nearer behind than ahead); RETRY_MS when the time cannot be
+//           read. A run that waits holds no place of run.max_features;
 //   stops   when the reset is further away, since the computer need not stay on for days;
 //           when the limit came again right after going on MAX_AGAIN times in a row; or
 //           when a limit without a readable time is still there after MAX_WAIT_MS.
@@ -18,7 +18,6 @@
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
-const HALF_YEAR = 182 * 24 * HOUR;
 
 /** The longest wait for a reset; one further away stops the run. */
 export const MAX_WAIT_MS = 12 * HOUR;
@@ -34,7 +33,7 @@ export const CONTINUE =
 	"The usage limit has reset; continue where you stopped.";
 
 const LIMIT =
-	/^(?:you['’]ve hit your (?:[\w-]+ )?limit|claude (?:ai )?usage limit reached|(?:5-hour|weekly|daily|session) limit reached)(?![\w-])/i;
+	/^(?:you['’]ve hit your (?:(?:5-hour|weekly|session|daily|usage) )?limit|claude (?:ai )?usage limit reached|(?:5-hour|weekly|daily|session) limit reached)(?![\w-])/i;
 
 /** Whether `text`, the result of a failed turn, is Claude's usage limit. */
 export const isLimit = (text: string): boolean => LIMIT.test(text.trim());
@@ -44,7 +43,12 @@ export type Reset = { readonly at: number; readonly zone: string };
 
 const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
 const EPOCH = /\|(\d{10})\s*$/;
-const RESET = /\bresets?\s+(?:at\s+)?(.+?)\s*(?:\(([^()]+)\))?[\s.]*$/i;
+/** `6pm`, `18:30` or `Dec 23, 11pm`, with what may follow on the line left out. */
+const TIME = String.raw`(?:[a-z]{3}[a-z]*\.?\s+\d{1,2},?\s+(?:at\s+)?)?\d{1,2}(?::\d{2})?\s*(?:[ap]m)?`;
+const RESET = new RegExp(
+	String.raw`\bresets?\s+(?:at\s+)?(${TIME})(?![\w:])(?:\s*\(([^()]+)\))?`,
+	"i",
+);
 const WHEN =
 	/^(?:([a-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*([ap]m)?$/i;
 
@@ -158,11 +162,13 @@ const nextAt = (
 			? instantOf(zone, { ...today, day: today.day + 1, hour, minute })
 			: at;
 	}
-	const wall = { year: today.year, ...date, hour, minute };
-	const at = instantOf(zone, wall);
-	return at < now - HALF_YEAR
-		? instantOf(zone, { ...wall, year: wall.year + 1 })
-		: at;
+	// The year that puts it nearest to now: a date just passed is the past.
+	const years = [today.year - 1, today.year, today.year + 1];
+	const ats = years.map((year) =>
+		instantOf(zone, { year, ...date, hour, minute }),
+	);
+	const away = (at: number): number => Math.abs(at - now);
+	return ats.reduce((best, at) => (away(at) < away(best) ? at : best));
 };
 
 /** When the limit that `text` tells resets, seen at `now`; null when it cannot be read. */
@@ -193,7 +199,10 @@ export type Pause =
 	| { readonly kind: "stop"; readonly why: string };
 
 const LIMIT_TEXT = "Claude usage limit reached";
-const CTRL_C = "Stop with Ctrl+C.";
+/** The end of every line said when the run waits: it holds no place of
+    run.max_features meanwhile (run-limit.ts). */
+const MEANWHILE =
+	", and another feature may start meanwhile. Stop with Ctrl+C.";
 const RETRY_TEXT = `${RETRY_MS / MIN} min`;
 const MAX_WAIT_TEXT = `${MAX_WAIT_MS / HOUR} h`;
 
@@ -207,7 +216,7 @@ const unreadPause = (now: number, again: number): Pause =>
 		: {
 				kind: "wait",
 				until: now + RETRY_MS,
-				line: `${LIMIT_TEXT}; its reset time cannot be read, so it tries again every ${RETRY_TEXT}. ${CTRL_C}`,
+				line: `${LIMIT_TEXT}; its reset time cannot be read, so it tries again every ${RETRY_TEXT}${MEANWHILE}`,
 			};
 
 const resetPause = (reset: Reset, now: number, again: number): Pause => {
@@ -218,8 +227,8 @@ const resetPause = (reset: Reset, now: number, again: number): Pause => {
 	if (reset.at <= now)
 		return {
 			kind: "wait",
-			until: now,
-			line: `${LIMIT_TEXT}; its reset time ${shown(reset)} has passed already, so it goes on now.`,
+			until: now + SLACK_MS,
+			line: `${LIMIT_TEXT}; its reset time ${shown(reset)} has passed already, so it goes on in ${SLACK_MS / MIN} min${MEANWHILE}`,
 		};
 	const until = reset.at + SLACK_MS;
 	if (until - now > MAX_WAIT_MS)
@@ -229,7 +238,7 @@ const resetPause = (reset: Reset, now: number, again: number): Pause => {
 	return {
 		kind: "wait",
 		until,
-		line: `${LIMIT_TEXT}; going on by itself at ${shown(reset)}. ${CTRL_C}`,
+		line: `${LIMIT_TEXT}; going on by itself at ${shown(reset)}${MEANWHILE}`,
 	};
 };
 
