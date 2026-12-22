@@ -19,9 +19,10 @@
 // decision it carries out itself is how a step goes on whose session was interrupted
 // (run-interrupted.ts): `odin next` does not know of it, so its id is made of the session,
 // its turn and the tries to resume it, so that a try that failed asks again. Only Odin's
-// own label is a choice (wayOf), and it is kept apart from the human answer (run-answer.ts).
+// own label is a choice (wayOf). Like any answer it takes the place of the one before it,
+// which is asked again when it was not recorded: an old "Approve" never comes back.
 //
-// Importable: planAt, decisionOf, unfinishedIn, wayOf, INTERRUPTED, Unfinished, isDecisionId, idleAt, keepDecision, Decision, Idle.
+// Importable: planAt, planIn, decisionOf, unfinishedIn, wayOf, INTERRUPTED, Unfinished, isDecisionId, idleAt, keepDecision, Decision, Idle.
 
 import { createHash } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
@@ -37,13 +38,7 @@ import { realPosix } from "../skills/_shared/real-path.mjs";
 import { toEnvelope } from "./contract.ts";
 import { nextCommand } from "./next.ts";
 import type { AbsPath } from "./packet-types.ts";
-import {
-	CHOICE_FILE,
-	dropAnswer,
-	putAnswer,
-	readAnswerOf,
-	takeBackAnswer,
-} from "./run-answer.ts";
+import { dropAnswer, putAnswer, readAnswerOf } from "./run-answer.ts";
 import { isFollowed, logAt, pathsOf } from "./run-fleet.ts";
 import { type Interruption, interruptionOf } from "./run-interrupted.ts";
 import type { RunLog } from "./run-log.ts";
@@ -294,7 +289,7 @@ export const unfinishedIn = (
 ): Unfinished | null => {
 	const found = interruptionOf(log, plan, env);
 	if (found === null) return null;
-	const { problem } = readAnswerOf(readRepo(root), CHOICE_FILE);
+	const { problem } = readAnswerOf(readRepo(root));
 	if (problem !== undefined)
 		throw new Stopped(
 			`cannot tell how ${plan.label} is to go on after its session was interrupted: ${problem}; delete that file, then run odin run again`,
@@ -305,7 +300,7 @@ export const unfinishedIn = (
 };
 
 /** The plan in `root`; with two features on its branch, that of the one that ran last. */
-const planIn = (repo: Home, root: AbsPath): Plan => {
+export const planIn = (repo: Home, root: AbsPath): Plan => {
 	try {
 		return planAt(root, []);
 	} catch (error) {
@@ -317,9 +312,8 @@ const planIn = (repo: Home, root: AbsPath): Plan => {
 };
 
 /** The label of the answer kept in `root` for `decision`, or null. */
-const answeredIn = (root: AbsPath, { id, state }: Decision): string | null => {
-	const name = state === INTERRUPTED ? CHOICE_FILE : undefined;
-	const { last } = readAnswerOf(readRepo(root), name);
+const answeredIn = (root: AbsPath, { id }: Decision): string | null => {
+	const { last } = readAnswerOf(readRepo(root));
 	return last?.decision?.id === id ? (last.questions[0]?.answer ?? null) : null;
 };
 
@@ -491,11 +485,6 @@ export const keepDecision = (
 		decision: { id, state, feature, file, grants: chosen?.grants ?? null },
 	};
 	const owner = readRepo(path);
-	if (state === INTERRUPTED) {
-		putAnswer(owner, kept, CHOICE_FILE);
-		takeBackAnswer(from, last);
-		return { path, decision, choice: answer };
-	}
 	putAnswer(owner, kept);
 	if (realPosix(owner.gitDir) !== realPosix(from.gitDir))
 		dropAnswer(from, last);

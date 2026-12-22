@@ -91,8 +91,6 @@ export type LastAnswer = {
 	readonly question_at?: string | null;
 	/** Only of an answer that src/run-decision.ts kept. */
 	readonly decision?: KeptDecision;
-	/** The answer that was there before one to a decision of `odin run`. */
-	readonly replaced?: LastAnswer;
 };
 
 export declare const readLastAnswer: (file: string) =>

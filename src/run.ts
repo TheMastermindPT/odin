@@ -67,6 +67,7 @@ import {
 	isDecisionId,
 	keepDecision,
 	planAt,
+	planIn,
 	type Unfinished,
 	unfinishedIn,
 	wayOf,
@@ -78,7 +79,7 @@ import {
 	questionId,
 } from "./run-fleet.ts";
 import { Host } from "./run-host.ts";
-import { RESUME } from "./run-interrupted.ts";
+import { isStepOf, RESUME } from "./run-interrupted.ts";
 import { keepLanguage, languageGiven, languageIn } from "./run-language.ts";
 import { leadOf } from "./run-lead.ts";
 import {
@@ -89,7 +90,7 @@ import {
 } from "./run-limit.ts";
 import { LIST_SCHEMA, listQuestions } from "./run-list.ts";
 import { loadEnv, withEnv } from "./run-load.ts";
-import { RunLog, type Step } from "./run-log.ts";
+import { type Newest, RunLog, type Step } from "./run-log.ts";
 import { featureAt, gateStart, isStarted, markStarted } from "./run-overlap.ts";
 import { overlapStop } from "./run-overlap-stop.ts";
 import { watchRun } from "./run-overlap-watch.ts";
@@ -713,7 +714,9 @@ class Run {
 	/** Gives the answer to the session it is for (run-fleet.ts), and follows it. */
 	#answer(answer: string): CommandResult | null {
 		const now = this.#at.now();
-		const at = { repo: this.#repo, log: this.#log };
+		const isNext = (turn: Newest): boolean =>
+			isStepOf(planIn(this.#repo, this.#repo.root), turn);
+		const at = { repo: this.#repo, log: this.#log, isNext };
 		const { step, asked, askedAt, tried } = checkAnswer(at, this.#call.to, now);
 		this.#say(step, "goes on with your answer");
 		return this.#turn(
