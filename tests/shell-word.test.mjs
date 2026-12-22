@@ -75,5 +75,24 @@ describe("shellWords", () => {
 
 	it("throws on a quote left open, never a guessed split", () => {
 		expect(() => shellWords("--test 'a b")).toThrow(/unterminated/);
+		expect(() => shellWords('pytest -k "a b')).toThrow(/unterminated/);
 	});
+
+	it.each([
+		['pytest -k "a b"', ["pytest", "-k", "a b"]],
+		['a"b c"d', ["ab cd"]],
+		['"it\'s"', ["it's"]],
+		['"a \\"q\\" \\\\ \\x"', ['a "q" \\ \\x']],
+		['""', [""]],
+	])("reads a double-quoted run as sh does: %s", (line, words) => {
+		expect(shellWords(line)).toEqual(words);
+		expect(readBySh(line)).toEqual(words);
+	});
+
+	it.each(['"$HOME"', '"`id`"'])(
+		"refuses %s: sh would expand inside double quotes, so no literal reading is right",
+		(line) => {
+			expect(() => shellWords(line)).toThrow(/single quotes/);
+		},
+	);
 });
