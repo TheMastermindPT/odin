@@ -33,6 +33,7 @@ import {
 	REPROVE_SHADOWS,
 	REVIEW_KEYS,
 	RULE_RATCHET_KEYS,
+	RUN_KEYS,
 	RUNNER_NAMES,
 	SEAM_FIT_KEYS,
 	SECRETS_KEYS,
@@ -139,6 +140,9 @@ const FACTS = closed("facts", FACTS_KEYS, {
 	python: text(),
 });
 
+// The range 1 to 4 is the parser's alone.
+const RUN = closed("run", RUN_KEYS, { max_features: integer() });
+
 // The id's shape, a pattern that compiles, a glob's shape, a rule path under
 // .odin/rules/, unique ids and the rule-entry cap are the parser's alone. A ratchet is
 // a pattern entry or a rule entry: each closed, so one with both matches neither.
@@ -186,6 +190,7 @@ export const configSchema = (): JsonSchema => ({
 			guidance: orNull(GUIDANCE),
 			architecture: orNull(ARCHITECTURE),
 			facts: orNull(FACTS),
+			run: orNull(RUN),
 			ratchets: orNull(schema.array(RATCHET_ENTRY)),
 			maturity: orNull(schema.oneOfValues(MATURITY_LEVELS)),
 		},
