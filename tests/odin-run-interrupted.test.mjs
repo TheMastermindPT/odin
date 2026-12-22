@@ -472,6 +472,9 @@ describe("a session that was interrupted during its step", () => {
 					expect(proofIn(w, dir), label).toBe(null);
 					expect(proofIn(w, dir, "alpha", "accept"), label).toBe(null);
 				}
+				// Nor beside a question that was left without an answer.
+				answerInWindow(dir, [APPROVAL, ...questions], null, RESUME);
+				expect(proofIn(w, dir)).toBe(null);
 				// An approval in the same panel is the developer's own.
 				answerInWindow(dir, [APPROVAL, ...questions], "Approve", RESUME);
 				expect(proofIn(w, dir)?.questions[0].answer).toBe("Approve");

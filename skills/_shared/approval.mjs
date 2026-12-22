@@ -323,9 +323,13 @@ const answerFor = (artifact, root, { kind, ...clock }) => {
 };
 
 /** Whether all that `questions` answers is how an interrupted step of `odin run` goes on. */
-const isOnlyRunChoice = ({ questions }) =>
-	questions.length > 0 &&
-	questions.every(({ answer }) => isInterruptedChoice(answer));
+const isOnlyRunChoice = ({ questions }) => {
+	const answered = questions.filter(({ answer }) => (answer ?? null) !== null);
+	return (
+		answered.length > 0 &&
+		answered.every(({ answer }) => isInterruptedChoice(answer))
+	);
+};
 
 /** The worktree's own fresh answer, unless it was given to another decision. */
 const ownAnswer = (place, about, clock) => {
