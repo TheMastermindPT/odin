@@ -2,7 +2,9 @@
 // and one `odin run` per worktree (run.ts).
 // `<store>/lock/` is made with mkdir (atomic) and holds `owner.json` (`{ pid, host,
 // started_at }`). A lock whose pid is alive on this host, one owned on another host, or
-// one with no readable owner under 60 minutes old means another run is in progress:
+// one with no readable owner under 60 minutes old means another run is in progress,
+// unless the process with that pid started after the lock was taken: the pid was reused,
+// as after a restart of the computer. Otherwise it is in progress:
 // broken, with that message, never a raw file error. Any other lock is stale: cleared,
 // with a diagnostic, and taken. The run releases it when it ends.
 // Only the process that made `<store>/lock.clearing/` may delete a stale lock, and it
@@ -21,7 +23,7 @@ import {
 } from "node:fs";
 import { hostname } from "node:os";
 import { LEFTOVER_MS, type Store } from "./preserve-store.ts";
-import { isPidAlive, pidOf } from "./process-alive.ts";
+import { isPidAlive, pidOf, startOf } from "./process-alive.ts";
 
 const messageOf = (error: unknown): string =>
 	error instanceof Error ? error.message : String(error);
@@ -30,17 +32,54 @@ const messageOf = (error: unknown): string =>
     read (not written yet, or torn). */
 const ownerOf = (
 	dir: string,
-): { readonly pid: number; readonly host: unknown } | null => {
+): {
+	readonly pid: number;
+	readonly host: unknown;
+	readonly since: number;
+} | null => {
 	try {
 		const owner = JSON.parse(readFileSync(`${dir}/owner.json`, "utf-8")) as {
 			pid?: unknown;
 			host?: unknown;
+			started_at?: unknown;
 		} | null;
 		const pid = pidOf(owner?.pid);
-		return pid === null ? null : { pid, host: owner?.host };
+		const since = Date.parse(String(owner?.started_at));
+		return pid === null ? null : { pid, host: owner?.host, since };
 	} catch {
 		return null;
 	}
+};
+
+/** How far the system's start time of a process may be off. */
+const START_SLACK_MS = 2_000;
+
+/** How long a start time asked of the system is used again: a wait for a lock looks at
+    it every 100 ms, and each question starts a program. */
+const START_KEPT_MS = 5_000;
+
+const starts = new Map<
+	number,
+	{ readonly start: number | null; readonly at: number }
+>();
+
+/** When the process `pid` started, asked of the system at most every few seconds. */
+const startAt = (pid: number): number | null => {
+	const now = Date.now();
+	const known = starts.get(pid);
+	if (known !== undefined && now - known.at < START_KEPT_MS) return known.start;
+	const start = startOf(pid);
+	starts.set(pid, { start, at: now });
+	return start;
+};
+
+/** Whether the process `pid` runs, and is the one that took the lock at `since`. Asks
+    the system for its start, so it is slow; only when the pid is alive. */
+const isOwnerAlive = (pid: number, since: number): boolean => {
+	if (!isPidAlive(pid)) return false;
+	if (Number.isNaN(since)) return true;
+	const start = startAt(pid);
+	return start === null || start <= since + START_SLACK_MS;
 };
 
 /** Who holds a lock folder: its pid (or "unknown") and whether it still runs. An
@@ -57,7 +96,7 @@ const holderOf = (
 	if (owner !== null)
 		return {
 			pid: String(owner.pid),
-			live: owner.host !== hostname() || isPidAlive(owner.pid),
+			live: owner.host !== hostname() || isOwnerAlive(owner.pid, owner.since),
 			isThere: true,
 		};
 	const found = lstatSync(dir, { throwIfNoEntry: false });

@@ -9,10 +9,8 @@
 // worktree's lock and counts the others inside one lock of the repository
 // (`<git-common-dir>/odin/run-start`), held for that moment only.
 //
-// Importable: maxFeatures, startWithin.
+// Importable: maxFeatures, othersAt, startWithin.
 
-import { readFileSync } from "node:fs";
-import { hostname } from "node:os";
 import { basename, join } from "node:path";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import {
@@ -20,7 +18,7 @@ import {
 	OdinConfigError,
 } from "../skills/_shared/odin-config.mjs";
 import { takeLock } from "./preserve-lock.ts";
-import { pidOf, startOf } from "./process-alive.ts";
+import { pidOf } from "./process-alive.ts";
 import { isFollowed, logAt, mainOf, pathsOf } from "./run-fleet.ts";
 import { isRunning, Stream } from "./run-host.ts";
 import type { Newest, RunLog } from "./run-log.ts";
@@ -59,26 +57,6 @@ const isAlone = (log: RunLog, newest: Newest | null): boolean => {
 	return pid !== null && isRunning(pid, since);
 };
 
-/** How far the system's start time of a process may be off. */
-const START_SLACK_MS = 2_000;
-
-/** Whether the lock in `log`'s folder was left behind and its pid belongs to another
-    process by now, as after a restart of the computer. Asks the system, so it is slow. */
-const isLeftBehind = (log: RunLog): boolean => {
-	try {
-		const file = join(log.root, "lock", "owner.json");
-		const { pid, host, started_at } = Object(
-			JSON.parse(readFileSync(file, "utf-8")),
-		);
-		const owner = pidOf(pid);
-		if (owner === null || host !== hostname()) return false;
-		const start = startOf(owner);
-		return start !== null && start > Date.parse(started_at) + START_SLACK_MS;
-	} catch {
-		return false;
-	}
-};
-
 type Running = { readonly name: string; readonly detail: string };
 
 const runningAt = (repo: Home, path: string): readonly Running[] => {
@@ -86,9 +64,7 @@ const runningAt = (repo: Home, path: string): readonly Running[] => {
 	const newest = newestOf(log);
 	const name = newest?.step.label ?? basename(path);
 	if (isFollowed(log))
-		return isLeftBehind(log)
-			? []
-			: [{ name, detail: `${name}: odin run works in ${path}` }];
+		return [{ name, detail: `${name}: odin run works in ${path}` }];
 	return isAlone(log, newest)
 		? [
 				{
@@ -99,8 +75,8 @@ const runningAt = (repo: Home, path: string): readonly Running[] => {
 		: [];
 };
 
-/** The features at work in the other worktrees. */
-const othersOf = (repo: Home): readonly Running[] =>
+/** The features at work in the other worktrees than that of `repo`. */
+export const othersAt = (repo: Home): readonly Running[] =>
 	pathsOf(repo)
 		.filter((path) => cycleShardId(path) !== cycleShardId(repo.root))
 		.flatMap((path) => runningAt(repo, path));
@@ -143,7 +119,7 @@ export const startWithin = (
 	try {
 		const own = take();
 		try {
-			const others = othersOf(repo);
+			const others = othersAt(repo);
 			if (others.length < limit) return own;
 			const names = others.map(({ name }) => name).join(", ");
 			const count =
