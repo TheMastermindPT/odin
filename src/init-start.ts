@@ -20,9 +20,9 @@ import { type Repo, readGit } from "./status-git.ts";
 import { homeOf } from "./status-home.ts";
 
 export const START_VALUES = ["map", "review", "existing", "empty"] as const;
-export type StartValue = (typeof START_VALUES)[number];
+type StartValue = (typeof START_VALUES)[number];
 
-export type StartItem = {
+type StartItem = {
 	readonly effort: string;
 	readonly id: string;
 	readonly title: string;
