@@ -25,9 +25,26 @@ Running this skill again shows the diff for the profile the developer picks, the
    - **Team**: ignores `.odin/` in `.gitignore` but keeps `.odin/config.json`, `.odin/config.schema.json`, the standing decisions under `.odin/decisions/`, the ratchet baselines in `.odin/ratchets.json`, the ratchet rules under `.odin/rules/` and the Defect Memory lessons under `.odin/lessons/`, so the team shares one config, one set of decisions, one set of ratchets and rules, and one Defect Memory.
 
    The first dry run used solo. When the developer picks team, run `odin init --profile team` and show its diffs before going on. When the chosen profile's dry run shows every `action` as `none`, say Odin is already set up that way and skip to step 5.
-4. Ask before writing. Only after the developer says yes, run `odin init --profile <profile> --write`. On no, stop: nothing was written. After the write, show the `changes` it reports. They are the diffs the developer saw.
+4. Ask before writing. Only after the developer says yes, run `odin init --profile <profile> --write`. On no, stop: nothing was written (do not show the first-time tour). After the write, remember `data.first_time` from this `--write` envelope (a later rerun reports `false`) and show the `changes` it reports. They are the diffs the developer saw.
 5. For a test whose runner Odin cannot tell, you may add the `runners` entry its diagnostic names to `.odin/config.json`. Show the exact JSON first, and edit only after the developer says yes. Then rerun `odin init` to check the config.
-6. Show `data.next` and `data.note` as they are.
+
+   Also check `data.suite` (`{ detected, configured, from }`). When `configured` is `null` and `detected` is a word list (for example `["pnpm", "test"]`), tell the developer the detected command and its `from` source, explain that saving it lets Odin record verified full-suite runs made through `odin queue` for acceptance and pull-request checks, and show the exact JSON array `"suite": { "command": <detected> }`. Ask via `ask_user_question` with three choices: save the detected command, use a different command, or skip for now. Never write `suite.command` without a yes; on yes, run `odin init --profile <profile> --suite '<command words>' --write` (single-quoted; write `'` as `'\''`) and show the reported `changes`.
+6. If the step 4 `--write` run did not report `data.first_time: true`, show `data.next` and `data.note` as they are and stop.
+
+   When step 4's `--write` reported `data.first_time: true`, close with a short onboarding tour (at most one terminal page, adapted into the developer's language; base text in plain English, assuming no language):
+   - **How Odin works** (five lines): (1) talk through what you want, one question at a time; (2) Odin designs one small piece and asks you to approve its contract; (3) it builds that piece, proves new tests fail before the change and pass after, and runs separate reviews; (4) you accept the result or send it back; (5) your plan and decisions stay saved under `.odin/` for the next chat.
+   - **What to do next:** open with the exact line `Not sure where to start? Just tell me what you want, in your own words.` (then pick the right stage when the developer replies), followed by the state-based step from `data.start`:
+     - `"map"`: start with `data.start_item` from `odin map plan` (or `/odin:wayfinder` when `data.start_item` is `null`).
+     - `"review"`: `/odin:deep-review` on current changes or branch commits (`data.next`).
+     - `"existing"`: `/odin:discover <your idea>` (build something new), `/odin:diagnose <what goes wrong>` (track down a bug), `/odin:research <your question>` (understand the code first), and `/odin:wayfinder` (optional for a larger multi-phase effort).
+     - `"empty"`: `/odin:discover <your idea>` (first feature), and `/odin:wayfinder` (optional once you have a larger multi-phase goal).
+     - Add one optional line: "Want Odin to step through a feature branch until you need to decide? Run `odin run` (optional)."
+   - **Good to know:**
+     - Nothing outward (push, pull request, GitHub issues) happens without your yes.
+     - `odin board` shows what is done, in progress, and left.
+     - Settings live in `.odin/config.json`; every option is listed at `https://github.com/TheMastermindPT/odin/blob/main/docs/reference.md#settings`, and your editor suggests them as you type (the file points to `config.schema.json`).
+     - Include `data.note` (zero lock-in: no build step or runtime dependency; uninstall the plugin and delete `.odin/` to remove).
+     - Guide and full reference: `https://github.com/TheMastermindPT/odin` and `https://github.com/TheMastermindPT/odin/blob/main/docs/reference.md`.
 
 ## Outside Claude Code
 
