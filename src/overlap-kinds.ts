@@ -1,0 +1,148 @@
+// overlap-kinds.ts: the result of one pair of features (odin overlap, overlap.ts). In
+// this order:
+//   depends        the map says one needs the other (overlap-map.ts): refused;
+//   unknown        a side has no feature, no designed slice, or files that cannot be read:
+//                  "cannot tell yet", never clear;
+//   shared-source  both change a file that is no guide: one after the other, the
+//                  developer decides;
+//   shared-guides  both change guides, manifests or lists only: allowed, the files named;
+//   clear          no shared file.
+// A guide is a Markdown document (AGENTS.md, CLAUDE.md, any *.md), a package manifest
+// or a lock file. Pure.
+//
+// Importable: isGuide, pairResult, Side, Merge, Dependency, Result, Kind.
+
+import { posix } from "node:path";
+
+/** Package manifests and lock files, by file name. */
+const LISTS: ReadonlySet<string> = new Set([
+	"package.json",
+	"package-lock.json",
+	"pnpm-lock.yaml",
+	"pnpm-workspace.yaml",
+	"yarn.lock",
+	"bun.lock",
+	"pyproject.toml",
+	"uv.lock",
+	"poetry.lock",
+	"Pipfile",
+	"Pipfile.lock",
+	"Cargo.toml",
+	"Cargo.lock",
+	"go.mod",
+	"go.sum",
+	".gitignore",
+]);
+
+/** Whether `path` is a guide, a manifest or a list, which two features may share. */
+export const isGuide = (path: string): boolean => {
+	const name = posix.basename(path);
+	return (
+		LISTS.has(name) ||
+		/\.mdx?$/i.test(name) ||
+		/^requirements[^/]*\.txt$/i.test(name)
+	);
+};
+
+/** One feature's worktree, as the pair check reads it (overlap-side.ts). */
+export type Side = {
+	readonly path: string;
+	readonly branch: string | null;
+	readonly feature: string | null;
+	/** Whether the feature has a slice file. */
+	readonly designed: boolean;
+	/** Changed on the branch since its merge-base, and declared by approved slices
+	    not built yet. */
+	readonly files: readonly string[];
+	/** Why its files cannot be told; null when they can. */
+	readonly problem: string | null;
+};
+
+/** The trial merge of the two branch tips. */
+export type Merge = {
+	readonly status: "clean" | "conflict" | "not-available";
+	readonly files: readonly string[];
+	readonly why: string | null;
+};
+
+/** One needs the other in a map: the map's path and the chain of items. */
+export type Dependency = { readonly map: string; readonly reason: string };
+
+export const KINDS = [
+	"depends",
+	"shared-source",
+	"shared-guides",
+	"clear",
+	"unknown",
+] as const;
+export type Kind = (typeof KINDS)[number];
+
+export type Result = {
+	readonly result: Kind;
+	readonly reason: string;
+	readonly map: string | null;
+	readonly shared: {
+		readonly source: readonly string[];
+		readonly guides: readonly string[];
+	};
+};
+
+const nameOf = (side: Side): string => side.feature ?? side.branch ?? side.path;
+
+/** Why the pair cannot be told yet, or null when it can. */
+const untold = (one: Side, two: Side): string | null => {
+	for (const side of [one, two]) {
+		if (side.feature === null)
+			return `cannot tell yet: ${nameOf(side)} has no feature on its branch`;
+		if (side.problem !== null)
+			return `cannot tell yet: ${nameOf(side)}: ${side.problem}`;
+		if (!side.designed)
+			return `cannot tell yet: ${nameOf(side)} has no designed slice; checked again at its first contract`;
+	}
+	return null;
+};
+
+const sharedOf = (one: Side, two: Side): Result["shared"] => {
+	const theirs = new Set(two.files);
+	const both = [...new Set(one.files)].filter((f) => theirs.has(f)).sort();
+	return {
+		source: both.filter((f) => !isGuide(f)),
+		guides: both.filter(isGuide),
+	};
+};
+
+const filesReason = (
+	shared: Result["shared"],
+): Omit<Result, "shared" | "map"> => {
+	if (shared.source.length > 0)
+		return {
+			result: "shared-source",
+			reason: `both change ${shared.source.join(", ")}; recommendation: one after the other, you decide`,
+		};
+	if (shared.guides.length > 0)
+		return {
+			result: "shared-guides",
+			reason: `may run together; both change ${shared.guides.join(", ")}`,
+		};
+	return { result: "clear", reason: "no shared file" };
+};
+
+/** The result of the pair `one`, `two`, given what the map says. */
+export const pairResult = (
+	one: Side,
+	two: Side,
+	dependency: Dependency | null,
+): Result => {
+	const shared = sharedOf(one, two);
+	if (dependency !== null)
+		return {
+			result: "depends",
+			reason: dependency.reason,
+			map: dependency.map,
+			shared,
+		};
+	const why = untold(one, two);
+	if (why !== null)
+		return { result: "unknown", reason: why, map: null, shared };
+	return { ...filesReason(shared), map: null, shared };
+};
