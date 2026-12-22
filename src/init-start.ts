@@ -11,7 +11,7 @@
 // A maps folder that cannot be listed, or a broken map, is never read as "no map": it
 // is named in the diagnostics (degrade-distinguishes-broken).
 //
-// Importable: START_VALUES, Start, StartItem, aheadOfUpstream, startOf.
+// Importable: START_VALUES, Start, aheadOfUpstream, startOf.
 
 import { listFiles } from "./git.ts";
 import type { EffortMap, MapItem } from "./map-file.ts";
