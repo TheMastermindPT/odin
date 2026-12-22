@@ -1,12 +1,14 @@
-// run.ts: `odin run [--feature <slug>] [[--answer-to=<id>] --answer=<text>]
-// [--language <name>] [--max-steps <n>] [--dry-run]`, which moves this worktree's
-// feature from step to step until a person is needed. It asks
+// run.ts: `odin run [--worktree <path>] [--feature <slug>] [[--answer-to=<id>]
+// --answer=<text>] [--language <name>] [--max-steps <n>] [--dry-run]`, which moves the
+// feature of this worktree, or of the one at <path> (run-target.ts), from step to step
+// until a person is needed. It asks
 // `odin next` what comes, does that one step, and asks again; run-step.ts says what may
 // start at all:
 //   command   the odin command runs here, in this process;
 //   agent     a Claude session without a window gets the skill call (run-host.ts), and
 //             the run says what it does until it ended (run-watch.ts);
-//   person    it stops and says the decision.
+//   person    it stops and says the decision, as a question with an id of its own
+//             (run-decision.ts): an answer to that is kept, and starts nothing.
 // A session that has a question ends its turn with it: the run stops and shows it, and
 // `odin run --answer-to=<id> --answer=<text>` gives the answer to that same session and
 // goes on, in that session's worktree, from any checkout of the repository. So everything a
@@ -18,16 +20,20 @@
 //
 // One run per worktree (the lock), and one session: run-log.ts says what the newest one
 // did. Ending the run does not end its session, so the next run first follows a session
-// with no end, or shows a question that has no answer yet, before anything starts.
+// with no end, or shows a question that has no answer yet, before anything starts. How
+// many features may run at once in the repository is run-limit.ts.
 //
 // The lines of a run go to stderr as they happen; stdout gets one `STOP: ` line at the
-// end (and the questions, if any), or the envelope with --get or when it is broken.
-// Exit 0: a dry run that could go on. Exit 1: a person decides or answers, nothing
+// end (and the questions, if any), or the envelope with --get or when it is broken. When
+// the run works in another worktree than the caller's, every line begins with the feature
+// and the slice, so that the outputs of two runs are told apart.
+// Exit 0: a dry run that could go on, or a decision that was kept. Exit 1: a person decides or answers, nothing
 // changed, or --max-steps. Exit 2: broken.
 //
 // Importable: runCommand, runFeature, RunAt.
 
 import { randomUUID } from "node:crypto";
+import { basename } from "node:path";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import { parseCall, requirePositionals } from "./args.ts";
 import {
@@ -38,40 +44,51 @@ import {
 	toEnvelope,
 	UsageError,
 } from "./contract.ts";
-import { nextCommand } from "./next.ts";
 import { takeLock } from "./preserve-lock.ts";
+import { adviceOf } from "./run-advice.ts";
 import {
 	answerRecord,
+	dropAnswerTo,
 	type Kept,
 	keepAnswer,
 	withdrawAnswer,
 } from "./run-answer.ts";
 import {
+	decisionOf,
+	isDecisionId,
+	keepDecision,
+	planAt,
+} from "./run-decision.ts";
+import {
 	checkAnswer,
+	mainOf,
 	type QuestionId,
 	questionId,
-	worktreeOf,
 } from "./run-fleet.ts";
 import { Host } from "./run-host.ts";
 import { keepLanguage, languageGiven, languageIn } from "./run-language.ts";
 import { leadOf } from "./run-lead.ts";
+import { maxFeatures, startWithin } from "./run-limit.ts";
 import { LIST_SCHEMA, listQuestions } from "./run-list.ts";
+import { loadEnv } from "./run-load.ts";
 import { RunLog, type Step } from "./run-log.ts";
 import {
 	answerPrompt,
 	answerWith,
 	idOf,
 	plain,
+	type Question,
 	questionText,
 	wordLines,
 } from "./run-show.ts";
-import { type Plan, planOf, Stopped, type Work } from "./run-step.ts";
+import { type Plan, Stopped, type Work } from "./run-step.ts";
+import { targetOf, worktreeFlag } from "./run-target.ts";
 import { type Ended, Undelivered, Unsure, watchTurn } from "./run-watch.ts";
 import { sleep } from "./sleep.ts";
 import { type Repo, readRepo } from "./status-git.ts";
 
 const USAGE =
-	"odin run [--feature <slug>] [[--answer-to=<id>] --answer=<text>] [--language <name>] [--max-steps <n>] [--dry-run] | odin run --questions";
+	"odin run [--worktree <path>] [--feature <slug>] [[--answer-to=<id>] --answer=<text>] [--language <name>] [--max-steps <n>] [--dry-run] | odin run --questions";
 const MAX_STEPS = 10;
 
 /** Where a run happens, and the seams the tests use. */
@@ -89,6 +106,10 @@ type Call = {
 	readonly answer: string | null;
 	/** The id of the question it answers; null when the call names none. */
 	readonly to: QuestionId | null;
+	/** The id of the decision it answers (run-decision.ts), or null. */
+	readonly decision: string | null;
+	/** The worktree to work in, as given; null for the caller's. */
+	readonly worktree: string | null;
 	/** The developer's language, kept for the runs after this one; null when not given. */
 	readonly language: string | null;
 	readonly maxSteps: number;
@@ -102,22 +123,39 @@ const answerOf = (text: string | undefined, isDry: boolean): string | null => {
 	return text.trim();
 };
 
+/** What `--answer-to` names: a question of a session, or a decision. */
 const idGiven = (
 	to: string | undefined,
 	answer: string | undefined,
-): QuestionId | null => {
-	if (to === undefined) return null;
+): Pick<Call, "to" | "decision"> => {
+	if (to === undefined) return { to: null, decision: null };
+	const decision = isDecisionId(to) ? to : null;
 	const id = questionId(to);
-	if (id === null)
+	if (id === null && decision === null)
 		throw new UsageError(
 			`--answer-to takes the id of a question, as in ba0a70fa.4: ${to}`,
 		);
 	if (answer === undefined)
 		throw new UsageError("--answer-to goes with --answer=<text>");
-	return id;
+	return { to: id, decision };
+};
+
+const worktreeGiven = (
+	path: string | undefined,
+	to: string | undefined,
+): string | null => {
+	if (path === undefined) return null;
+	if (path.trim() === "")
+		throw new UsageError("--worktree takes the path of a worktree");
+	if (to !== undefined)
+		throw new UsageError(
+			"--worktree does not go with --answer-to, whose id finds the worktree",
+		);
+	return path;
 };
 
 const OPTIONS = {
+	worktree: { type: "string" },
 	feature: { type: "string" },
 	answer: { type: "string" },
 	"answer-to": { type: "string" },
@@ -149,7 +187,8 @@ const callOf = (
 	return {
 		next: feature === undefined ? [] : ["--feature", feature],
 		answer: answerOf(answer, isDry),
-		to: idGiven(values["answer-to"], answer),
+		...idGiven(values["answer-to"], answer),
+		worktree: worktreeGiven(values.worktree, values["answer-to"]),
 		language: languageGiven(values.language),
 		maxSteps: Number(max),
 		isDry,
@@ -167,6 +206,7 @@ type Done = {
 type Ending =
 	| "person"
 	| "question"
+	| "kept"
 	| "nothing-changed"
 	| "max-steps"
 	| "dry-run";
@@ -182,6 +222,14 @@ const tookText = (ms: number): string => {
 const isMainCheckout = ({ gitDir, commonDir }: Repo): boolean =>
 	realPosix(gitDir) === realPosix(commonDir);
 
+/** The answer a turn brings to its session, and the question it is to. */
+type Brought = { readonly answer: Kept | null; readonly asked: string | null };
+
+const NOTHING: Brought = { answer: null, asked: null };
+
+/** The worktree of a run, and the caller's when that is another one. */
+type Where = { readonly repo: Repo; readonly from: Repo | null };
+
 class Run {
 	readonly #at: RunAt;
 	readonly #call: Call;
@@ -194,19 +242,26 @@ class Run {
 
 	/** The note on the base that was printed last. */
 	#base: string | null = null;
+	/** The caller's worktree when it is another one, else null. */
+	readonly #from: Repo | null;
+	/** The feature and slice that the last line was about. */
+	#name: string;
+	/** How many features may run at once. */
+	#features = 1;
 
-	constructor(at: RunAt, call: Call) {
+	constructor(at: RunAt, call: Call, { repo, from }: Where) {
 		this.#at = at;
 		this.#call = call;
-		this.#repo = readRepo(at.cwd);
-		this.#log = new RunLog(this.#repo);
+		this.#repo = repo;
+		this.#from = from;
+		this.#name = basename(repo.root);
+		this.#log = new RunLog(repo);
 		const { env } = at;
 		this.#host = new Host({ cwd: this.#repo.root, env, dir: this.#log.turns });
 	}
 
 	#plan(): Plan {
-		const result = nextCommand.run(this.#call.next, { cwd: this.#repo.root });
-		const plan = planOf(toEnvelope(nextCommand, result));
+		const plan = planAt(this.#repo.root, this.#call.next);
 		this.#sayBase(plan);
 		return plan;
 	}
@@ -221,33 +276,44 @@ class Run {
 
 	/** Prints a line about the stage (or command) of the work `label`. */
 	#say({ label, stage }: Pick<Step, "label" | "stage">, text: string): void {
+		this.#name = label;
 		this.#at.say(`${label}: ${stage.padEnd(COLUMN)} ${text}`);
+	}
+
+	/** `text`, each line behind the feature and slice when the caller is elsewhere. */
+	#named(text: string): string {
+		return this.#from === null
+			? text
+			: text.replace(/^(?=.)/gm, () => `${this.#name}: `);
 	}
 
 	#stop(
 		stopped: Ending,
 		{ state, next }: Pick<Plan, "state" | "next">,
 		line: string,
-		question: { readonly step: Step; readonly asked: string } | null = null,
+		question: Question | null = null,
 	): CommandResult {
-		const id = question === null ? null : idOf(question.step);
+		const id = question?.id ?? null;
 		const asked = question?.asked ?? null;
 		const shown = question === null ? "" : questionText(question);
+		const kind = stopped === "dry-run" ? "DRY RUN" : "STOP";
 		return {
 			status: "ok",
 			exitCode: stopped === "dry-run" ? 0 : 1,
 			summary: line,
 			data: { stopped, state, next, id, asked, steps: [...this.#steps] },
-			text: `${stopped === "dry-run" ? "DRY RUN" : "STOP"}: ${line}\n${shown}`,
+			text: this.#named(`${kind}: ${line}\n${shown}`),
 			next,
 		};
 	}
 
 	/** The stop that shows the questions of a session. */
 	#ask(step: Step, asked: string): CommandResult {
-		const line = `${step.label} ${step.stage} has a question for you (id ${idOf(step)}); nothing goes on until it is answered`;
+		const id = idOf(step);
+		const line = `${step.label} ${step.stage} has a question for you (id ${id}); nothing goes on until it is answered`;
 		const at = { state: "asked", next: answerWith(step) };
-		return this.#stop("question", at, line, { step, asked });
+		this.#name = step.label;
+		return this.#stop("question", at, line, { id, asked });
 	}
 
 	/** Notes how the turn of `step` ended; its files are not needed after that. */
@@ -292,9 +358,18 @@ class Run {
 		return this.#afterUndelivered(step, error);
 	}
 
+	/** Keeps `answer` as the one its session got, and takes it out of the window's
+	    worktree, where it would count for that worktree's feature. */
+	#handOver(step: Step, { answer, asked }: Brought): void {
+		if (answer === null) return;
+		keepAnswer(this.#repo, step.id, answer);
+		if (this.#from !== null && asked !== null) dropAnswerTo(this.#from, asked);
+	}
+
 	/** Waits for the end of the turn of `step`. The answer it brings counts as the
-	    developer's from the moment that Claude starts on it, unless it did not arrive. */
-	#watch(step: Step, answer: Kept | null): Ended {
+	    developer's from the moment that Claude starts on it, unless it did not arrive; it
+	    is then no answer of the caller's worktree any more. */
+	#watch(step: Step, { answer, asked }: Brought): Ended {
 		const { sleep, now } = this.#at;
 		try {
 			return watchTurn({
@@ -302,9 +377,7 @@ class Run {
 				turn: step,
 				since: step.since,
 				say: (text) => this.#say(step, text),
-				onStarted: () => {
-					if (answer !== null) keepAnswer(this.#repo, step.id, answer);
-				},
+				onStarted: () => this.#handOver(step, { answer, asked }),
 				sleep,
 				now,
 			});
@@ -316,13 +389,13 @@ class Run {
 	}
 
 	/** Follows the turn of `step` to its end, and notes it: the stop when it asked. */
-	#follow(step: Step, answer: Kept | null): CommandResult | null {
+	#follow(step: Step, brought: Brought): CommandResult | null {
 		const { id, turn, label, next, key, since } = step;
-		const { asked, text } = this.#watch(step, answer);
+		const { asked, text } = this.#watch(step, brought);
 		const took = tookText(this.#at.now() - since);
 		const outcome = asked === null ? "finished" : "asked";
 		this.#steps.push({ label, next, outcome, session: id });
-		for (const line of wordLines(text)) this.#at.say(line);
+		for (const line of wordLines(text)) this.#at.say(this.#named(line));
 		this.#say(step, `${outcome}, ${took}`);
 		if (asked !== null) {
 			this.#note(step, { event: "asked", id, turn, asked });
@@ -336,11 +409,11 @@ class Run {
 		return null;
 	}
 
-	/** Starts the turn `given` with `prompt`, which brings `answer`, and follows it. */
+	/** Starts the turn `given` with `prompt`, which brings `brought`, and follows it. */
 	#turn(
 		given: Omit<Step, "since">,
 		prompt: string,
-		answer: Kept | null = null,
+		brought: Brought = NOTHING,
 	): CommandResult | null {
 		const { label, stage } = given;
 		const lead = leadOf(this.#host.sessions(), this.#repo.commonDir);
@@ -353,10 +426,12 @@ class Run {
 		// The look at the sessions may take long, and the start has a limit of its own.
 		const language = languageIn(this.#log.root, this.#repo.gitDir);
 		const name = `odin ${label} ${stage}`;
+		const { root } = this.#repo;
+		const load = loadEnv(this.#at.env, { root, features: this.#features });
 		const step = { ...given, since: this.#at.now() };
-		this.#log.add({ event: "starting", ...step, answer });
-		this.#host.start(step, { name, prompt, lead, language });
-		return this.#follow(step, answer);
+		this.#log.add({ event: "starting", ...step, answer: brought.answer });
+		this.#host.start(step, { name, prompt, lead, language, load });
+		return this.#follow(step, brought);
 	}
 
 	#startSession(plan: Plan & { readonly kind: "agent" }): CommandResult | null {
@@ -410,7 +485,9 @@ class Run {
 		return this.#turn(
 			{ ...step, turn: tried + 1 },
 			answerPrompt(answer),
-			asked === null ? null : answerRecord({ asked, askedAt, answer, now }),
+			asked === null
+				? NOTHING
+				: { answer: answerRecord({ asked, askedAt, answer, now }), asked },
 		);
 	}
 
@@ -424,14 +501,22 @@ class Run {
 		const { step, asked } = newest;
 		if (asked !== null) return this.#ask(step, asked);
 		this.#say(step, "following it again");
-		return this.#follow(step, newest.answer);
+		return this.#follow(step, { answer: newest.answer, asked: null });
+	}
+
+	/** The stop for a decision, with its id. A dry run leaves nothing to answer. */
+	#askPerson(plan: Plan & { readonly kind: "person" }): CommandResult {
+		const decision = this.#call.isDry
+			? null
+			: decisionOf(this.#repo.root, plan);
+		return this.#stop("person", plan, plan.decision, decision);
 	}
 
 	/** The stop before `plan`, or null when the run goes on with it. */
 	#stopBefore(plan: Plan): CommandResult | null {
 		const { next } = plan;
-		if (plan.kind === "person")
-			return this.#stop("person", plan, plan.decision);
+		this.#name = plan.label;
+		if (plan.kind === "person") return this.#askPerson(plan);
 		if (this.#last?.key === plan.key)
 			return this.#stop(
 				"nothing-changed",
@@ -449,6 +534,7 @@ class Run {
 
 	/** What a run would do first. */
 	dry(): CommandResult {
+		this.#advise();
 		const newest = this.#log.newest();
 		if (newest !== null && newest.ended === null) {
 			const { step, asked } = newest;
@@ -467,6 +553,13 @@ class Run {
 		return this.#stop("dry-run", plan, `${how} ${plan.next}`);
 	}
 
+	/** Says how many features are worth running, when a window starts one of them. */
+	#advise(): void {
+		if (this.#from === null || this.#call.answer !== null) return;
+		for (const line of adviceOf(mainOf(this.#repo) ?? this.#repo.root))
+			this.#say({ label: this.#name, stage: "advice" }, line);
+	}
+
 	/** Goes from step to step until one of them stops it. */
 	#walk(): CommandResult {
 		let stop = this.#takeUp();
@@ -480,15 +573,22 @@ class Run {
 
 	/** The run, under the worktree's lock. */
 	live(): CommandResult {
-		const lock = this.#lock();
+		this.#features = maxFeatures(this.#repo);
+		const lock = startWithin(this.#repo, this.#features, {
+			take: () => this.#lock(),
+			sleep: this.#at.sleep,
+		});
 		const { language } = this.#call;
 		try {
+			this.#advise();
 			if (language !== null)
 				keepLanguage(this.#log.root, this.#repo.gitDir, language);
 			const result = this.#walk();
 			return { ...result, diagnostics: lock.diagnostics };
 		} catch (error) {
 			if (!(error instanceof Stopped)) throw error;
+			if (this.#from !== null)
+				this.#at.say(this.#named(`STOP: ${error.message}`));
 			throw new Stopped(error.message, [...lock.diagnostics, ...error.detail]);
 		} finally {
 			lock.release();
@@ -509,14 +609,36 @@ class Run {
 	}
 }
 
-/** `at`, in the worktree of the question that the call answers. */
-const placeOf = (at: RunAt, { to }: Call): RunAt => {
-	if (to === null) return at;
-	const here = readRepo(at.cwd);
-	const path = worktreeOf(here, to);
-	if (path === realPosix(here.root)) return at;
-	at.say(`${to.text} is in ${path}`);
-	return { ...at, cwd: path };
+/** The worktree in which the call works, for a caller in `here`. */
+const placeOf = (at: RunAt, here: Repo, { to, worktree }: Call): Where => {
+	const given = worktree === null ? null : { path: worktree, cwd: at.cwd };
+	const path = targetOf(here, { to, worktree: given });
+	if (path === realPosix(here.root)) return { repo: here, from: null };
+	if (to !== null) at.say(`${to.text} is in ${path}`);
+	return { repo: readRepo(path), from: here };
+};
+
+type Answered = {
+	readonly id: string;
+	readonly given: string;
+	readonly now: number;
+};
+
+/** Keeps the answer to a decision. What it decides is for the caller to carry out. */
+const keep = (here: Repo, answered: Answered): CommandResult => {
+	const { id } = answered;
+	const { path, decision, choice } = keepDecision(here, answered);
+	const { label, state } = decision;
+	const next = `odin run ${worktreeFlag(path)}`;
+	const summary = `${label}: the answer to ${id} is kept for ${path}: ${choice}`;
+	return {
+		status: "ok",
+		exitCode: 0,
+		summary,
+		data: { stopped: "kept", state, next, id, asked: null, steps: [] },
+		text: `KEPT: ${summary}\nCarry it out now, then go on with ${next}\n`,
+		next,
+	};
 };
 
 const perform = (args: readonly string[], at: RunAt): CommandResult => {
@@ -525,8 +647,12 @@ const perform = (args: readonly string[], at: RunAt): CommandResult => {
 		throw new Stopped(
 			"this session was started by odin run, which goes on by itself when the session ends: do not start another one here",
 		);
-	if (call === "questions") return listQuestions(readRepo(at.cwd), at.now());
-	const run = new Run(placeOf(at, call), call);
+	const here = readRepo(at.cwd);
+	if (call === "questions") return listQuestions(here, at.now());
+	const { decision: id, answer } = call;
+	if (id !== null && answer !== null)
+		return keep(here, { id, given: answer, now: at.now() });
+	const run = new Run(at, call, placeOf(at, here, call));
 	return call.isDry ? run.dry() : run.live();
 };
 
@@ -554,15 +680,16 @@ const RUN_SCHEMA = schema.object({
 	stopped: schema.oneOfValues([
 		"person",
 		"question",
+		"kept",
 		"nothing-changed",
 		"max-steps",
 		"dry-run",
 	]),
 	state: TEXT,
 	next: TEXT,
-	/** The id of the question, for --answer-to; null when nothing was asked. */
+	/** The id of the question or the decision, for --answer-to; null without one. */
 	id: schema.oneOf(TEXT, schema.null()),
-	/** What a session asks: the input of AskUserQuestion as JSON. */
+	/** What is asked: the input of AskUserQuestion as JSON. */
 	asked: schema.oneOf(TEXT, schema.null()),
 	steps: schema.array(
 		schema.object({

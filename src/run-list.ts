@@ -1,16 +1,28 @@
-// run-list.ts: `odin run --questions`, every open question of the repository's worktrees,
-// oldest first, read from their run logs (run-fleet.ts) and never stored. It starts and
-// changes nothing. Exit 0: no open question. Exit 1: a person answers. Exit 2: a worktree
-// cannot be told, so the list may lack one: the lines, with a row for that worktree, are
-// then the diagnostics of the broken envelope.
+// run-list.ts: `odin run --questions`, what waits for the developer in the repository's
+// worktrees, oldest first and never stored: every open question of a session, read from
+// the run logs (run-fleet.ts), and every decision that no session asked, which `odin next`
+// gives for each worktree where an `odin run` was and none is now (run-decision.ts). A
+// worktree where a run can go on is named too. It starts and changes nothing. Exit 0: no
+// open question. Exit 1: a person answers. Exit 2: a worktree cannot be told, so the list
+// may lack one: the lines, with a row for that worktree, are then the diagnostics of the
+// broken envelope.
 //
 // Importable: listQuestions, LIST_SCHEMA.
 
 import { basename } from "node:path";
 import { type CommandResult, schema } from "./contract.ts";
-import { fleetOf, type Gone, goneLogs, type Place } from "./run-fleet.ts";
+import { type Idle, idleAt } from "./run-decision.ts";
+import {
+	fleetOf,
+	type Gone,
+	goneLogs,
+	isFollowed,
+	logAt,
+	type Place,
+} from "./run-fleet.ts";
 import type { Newest } from "./run-log.ts";
 import { idOf, questionText } from "./run-show.ts";
+import { worktreeFlag } from "./run-target.ts";
 import type { Repo } from "./status-git.ts";
 
 type Kind = Place["state"]["kind"];
@@ -46,28 +58,124 @@ const nameOf = ({ step }: Newest): string => `${step.label} ${step.stage}`;
 const countText = (count: number): string =>
 	count === 1 ? "1 question waits for you" : `${count} questions wait for you`;
 
-const questionRow =
+type Row = {
+	readonly label: string;
+	readonly stage: string;
+	readonly worktree: string;
+};
+
+/** Something that waits for the developer. */
+type Waiting = Row & {
+	readonly kind: "question" | "decision";
+	readonly id: string;
+	/** When it was asked, or the run stopped for it (ms). */
+	readonly at: number;
+	readonly asked: string;
+	/** The answer a decision has, while it is not carried out; else null. */
+	readonly answered: string | null;
+};
+
+const rowOf = (path: string, { step }: Newest): Row => ({
+	label: step.label,
+	stage: step.stage,
+	worktree: path,
+});
+
+const askedIn = ({ path, state: { turn, asked } }: In<"open">): Waiting => ({
+	...rowOf(path, turn),
+	kind: "question",
+	id: idOf(turn.step),
+	at: askedAt(turn),
+	asked,
+	answered: null,
+});
+
+type Found = {
+	readonly waiting: readonly Waiting[];
+	readonly working: readonly Row[];
+	/** Where `odin run` can go on. */
+	readonly ready: readonly Row[];
+	/** One line for each worktree that cannot be told. */
+	readonly unknown: readonly string[];
+	readonly gone: readonly Gone[];
+};
+
+const NOTHING = { waiting: [], working: [], ready: [], unknown: [] };
+
+/** What a worktree owes in which nothing runs. */
+const owedIn = (worktree: string, idle: Idle): Omit<Found, "gone"> => {
+	const { label, state, decision, since: at, answered } = idle;
+	if (decision === null)
+		return { ...NOTHING, ready: [{ label, stage: state, worktree }] };
+	const { id, asked } = decision;
+	const row = { label, stage: "decision", worktree };
+	return {
+		...NOTHING,
+		waiting: [{ ...row, kind: "decision", id, at, asked, answered }],
+	};
+};
+
+/** What a worktree with no open question and no session at work holds. */
+const idleIn = (repo: Repo, worktree: string): Omit<Found, "gone"> => {
+	try {
+		const log = logAt(repo, worktree);
+		if (isFollowed(log)) {
+			const label = log.newest()?.step.label ?? basename(worktree);
+			const stage = "between two steps";
+			return { ...NOTHING, working: [{ label, stage, worktree }] };
+		}
+		const idle = idleAt(repo, worktree);
+		return idle === null ? NOTHING : owedIn(worktree, idle);
+	} catch (error) {
+		const why = error instanceof Error ? error.message : String(error);
+		return { ...NOTHING, unknown: [`${basename(worktree)}: ${why}`] };
+	}
+};
+
+const foundIn = (repo: Repo): Found => {
+	const places = fleetOf(repo);
+	const idle = ofKind(places, "idle").map(({ path }) => idleIn(repo, path));
+	const working = ofKind(places, "working");
+	const unknown = ofKind(places, "unknown");
+	return {
+		waiting: [
+			...ofKind(places, "open").map(askedIn),
+			...idle.flatMap((one) => one.waiting),
+		].toSorted((a, b) => a.at - b.at),
+		working: [
+			...working.map(({ path, state }) => rowOf(path, state.turn)),
+			...idle.flatMap((one) => one.working),
+		],
+		ready: idle.flatMap((one) => one.ready),
+		unknown: [
+			...unknown.map(({ path, state }) => `${basename(path)}: ${state.why}`),
+			...idle.flatMap((one) => one.unknown),
+		],
+		gone: goneLogs(repo),
+	};
+};
+
+const waitingRow =
 	(now: number) =>
-	({ path, state: { turn, asked } }: In<"open">, index: number): string =>
-		[
-			` ${index + 1}. ${nameOf(turn)}, asked ${agoText(now - askedAt(turn))}, id ${idOf(turn.step)}, in ${path}`,
-			questionText({ step: turn.step, asked }).trimEnd(),
-		].join("\n");
+	(one: Waiting, index: number): string => {
+		const { label, stage, worktree, at, answered } = one;
+		const head = ` ${index + 1}. ${label} ${stage}, asked ${agoText(now - at)}, id ${one.id}, in ${worktree}`;
+		const done =
+			answered === null
+				? []
+				: [
+						`    answered already: ${answered}. Carry it out, then odin run ${worktreeFlag(worktree)}`,
+					];
+		return [head, ...done, questionText(one).trimEnd()].join("\n");
+	};
 
 const goneRow = ({ folder, turn }: Gone): string =>
 	turn === null
 		? `Gone: the run log of a worktree that is not there now, and it cannot be read: ${folder}`
 		: `Gone: ${nameOf(turn)} (id ${idOf(turn.step)}) is out of reach, since its worktree is not there now (removed, moved, made again, or on a drive that is away); its run log is ${folder}`;
 
-type Found = {
-	readonly open: readonly In<"open">[];
-	readonly working: readonly In<"working">[];
-	readonly unknown: readonly In<"unknown">[];
-	readonly gone: readonly Gone[];
-};
-
-const headOf = ({ open, gone }: Found): string => {
-	if (open.length > 0) return countText(open.length);
+const headOf = ({ waiting, gone }: Found): string => {
+	if (waiting.length > 0) return countText(waiting.length);
 	return gone.length === 0
 		? "no open question"
 		: "no open question in a worktree that is there";
@@ -75,48 +183,37 @@ const headOf = ({ open, gone }: Found): string => {
 
 const workingLine = (working: Found["working"]): string => {
 	const all = working.map(
-		({ path, state }) => `${nameOf(state.turn)}, in ${path}`,
+		({ label, stage, worktree }) => `${label} ${stage}, in ${worktree}`,
 	);
 	return `Working: ${all.join("; ") || "nothing"}`;
 };
 
+const readyRow = ({ label, stage, worktree }: Row): string =>
+	`Stopped: ${label} (${stage}); it can go on with odin run ${worktreeFlag(worktree)}`;
+
 const rowsOf = (found: Found, now: number): readonly string[] => [
-	...found.open.map(questionRow(now)),
-	...found.unknown.map(({ path, state }) => `${basename(path)}: ${state.why}`),
+	...found.waiting.map(waitingRow(now)),
+	...found.unknown,
 	workingLine(found.working),
+	...found.ready.map(readyRow),
 	...found.gone.map(goneRow),
 ];
 
-const dataOf = ({ open, working, gone }: Found) => ({
-	questions: open.map(({ path, state: { turn, asked } }) => ({
-		id: idOf(turn.step),
-		label: turn.step.label,
-		stage: turn.step.stage,
-		worktree: path,
-		asked_at: new Date(askedAt(turn)).toISOString(),
-		asked,
+const dataOf = ({ waiting, working, ready, gone }: Found) => ({
+	questions: waiting.map(({ at, ...one }) => ({
+		...one,
+		asked_at: new Date(at).toISOString(),
 	})),
-	working: working.map(({ path, state: { turn } }) => ({
-		label: turn.step.label,
-		stage: turn.step.stage,
-		worktree: path,
-	})),
+	working,
+	ready,
 	gone: gone.map(goneRow),
 });
 
 /** The list, for the repository of `repo` at `now` (ms). */
 export const listQuestions = (repo: Repo, now: number): CommandResult => {
-	const places = fleetOf(repo);
-	const found: Found = {
-		open: ofKind(places, "open").toSorted(
-			(a, b) => askedAt(a.state.turn) - askedAt(b.state.turn),
-		),
-		working: ofKind(places, "working"),
-		unknown: ofKind(places, "unknown"),
-		gone: goneLogs(repo),
-	};
+	const found = foundIn(repo);
 	const rows = rowsOf(found, now);
-	const { length: open } = found.open;
+	const { length: open } = found.waiting;
 	const { length: unknown } = found.unknown;
 	if (unknown > 0)
 		return {
@@ -143,13 +240,16 @@ const WHERE = { label: TEXT, stage: TEXT, worktree: TEXT };
 export const LIST_SCHEMA = schema.object({
 	questions: schema.array(
 		schema.object({
+			kind: schema.oneOfValues(["question", "decision"]),
 			id: TEXT,
 			...WHERE,
 			asked_at: TEXT,
 			/** The input of AskUserQuestion as JSON, or the words as they came. */
 			asked: TEXT,
+			answered: schema.oneOf(TEXT, schema.null()),
 		}),
 	),
 	working: schema.array(schema.object(WHERE)),
+	ready: schema.array(schema.object(WHERE)),
 	gone: schema.array(TEXT),
 });
