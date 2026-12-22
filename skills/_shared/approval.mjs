@@ -62,6 +62,7 @@ import {
 import { basename, dirname, join, resolve } from "node:path";
 import { appendOnlyProblems } from "./append-only.mjs";
 import { cycleShardId } from "./cycles.mjs";
+import { isInterruptedChoice } from "./interrupted-choice.mjs";
 import { isMain } from "./is-main.mjs";
 import { realArg, realPosix, useRealCwd } from "./real-path.mjs";
 import {
@@ -459,12 +460,10 @@ const answerFor = (artifact, root, { kind, ...clock }) => {
 	return ownAnswer(place, about, clock);
 };
 
-/** Whether `last` answers only decisions of `odin run` (their header is their id,
-    src/run-decision.ts) and was not given to it yet: what it is about is then unknown. */
-const isUngiven = ({ decision, questions }) =>
-	decision === undefined &&
+/** Whether all that `questions` answers is how an interrupted step of `odin run` goes on. */
+const isOnlyRunChoice = ({ questions }) =>
 	questions.length > 0 &&
-	questions.every(({ header }) => /^[0-9a-f]{8}\.d$/.test(header ?? ""));
+	questions.every(({ answer }) => isInterruptedChoice(answer));
 
 /** The worktree's own fresh answer, unless it was given to another decision. */
 const ownAnswer = (place, about, clock) => {
@@ -474,9 +473,9 @@ const ownAnswer = (place, about, clock) => {
 		return {
 			note: `no human answer in the last ${clock.windowMs / 60_000} min in this worktree`,
 		};
-	if (isUngiven(read.last))
+	if (isOnlyRunChoice(read.last))
 		return {
-			note: "the last human answer in this worktree is to a decision of odin run: give it with odin run --answer-to first",
+			note: "the last human answer in this worktree only says how an interrupted step of odin run goes on",
 		};
 	return read.last.decision === undefined || isAbout(read.last, about)
 		? read

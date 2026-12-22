@@ -711,11 +711,21 @@ class Run {
 			: this.#runCommand(plan);
 	}
 
+	/** Whether `odin next` still gives the step of `turn`, before an answer is sent to it. */
+	#isNext(turn: Newest): boolean {
+		try {
+			return isStepOf(planIn(this.#repo, this.#repo.root), turn);
+		} catch (error) {
+			const why = error instanceof Error ? error.message : String(error);
+			const detail = error instanceof Stopped ? error.detail : [];
+			throw new Stopped(`${why}; nothing was sent`, detail);
+		}
+	}
+
 	/** Gives the answer to the session it is for (run-fleet.ts), and follows it. */
 	#answer(answer: string): CommandResult | null {
 		const now = this.#at.now();
-		const isNext = (turn: Newest): boolean =>
-			isStepOf(planIn(this.#repo, this.#repo.root), turn);
+		const isNext = (turn: Newest) => this.#isNext(turn);
 		const at = { repo: this.#repo, log: this.#log, isNext };
 		const { step, asked, askedAt, tried } = checkAnswer(at, this.#call.to, now);
 		this.#say(step, "goes on with your answer");

@@ -34,6 +34,11 @@ import {
 	type LastAnswer,
 } from "../skills/_shared/approval.mjs";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
+import {
+	INTERRUPTED_LABELS,
+	interruptedOptions,
+	numbered,
+} from "../skills/_shared/interrupted-choice.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import { toEnvelope } from "./contract.ts";
 import { nextCommand } from "./next.ts";
@@ -140,19 +145,21 @@ const CHOICES: {
 	"re-approve": () => [APPROVE, CHANGES],
 };
 
-const NOT_NOW = choice("Not now", "Leave it as it is");
+const NOT_NOW = choice(INTERRUPTED_LABELS.notNow, "Leave it as it is");
 const OTHER_CHOICES = [choice("Go on", "Do what it says"), NOT_NOW];
 
 /** The state of the decision how an interrupted step goes on. */
 export const INTERRUPTED = "interrupted";
 const RESUME = choice(
-	"Resume the session",
+	INTERRUPTED_LABELS.resume,
 	"The same session goes on where it stopped, with all it knows",
 );
 const ANEW = choice(
-	"Start the step anew",
+	INTERRUPTED_LABELS.anew,
 	"A new session does the whole step; uncommitted files stay as they are",
 );
+
+const WAYS = { resume: RESUME, anew: ANEW, notNow: NOT_NOW };
 
 /** States that are no decision to list: a question asked in another window, which is
     answered there, and a worktree with no work in progress. */
@@ -166,9 +173,6 @@ const questionOf = (
 	Object.hasOwn(CHOICES, state) && choices.includes(ACCEPT)
 		? `${label}: do you accept the result? (${decision})`
 		: `${label}: ${decision}`;
-
-/** The label of the option `at` (from 0) as it is asked: "1. Accept". */
-const numbered = (label: string, at: number): string => `${at + 1}. ${label}`;
 
 /** The number at the start of `label` ("2. ..."), or null. */
 const numberOf = (label: string): number | null => {
@@ -261,7 +265,7 @@ const interruptedDecision = (
 	const text = isResumable
 		? `${lead} Resume it, or start the step anew?`
 		: `${lead} It cannot be resumed: its transcript is gone. Start the step anew?`;
-	const choices = isResumable ? [RESUME, ANEW] : [ANEW, NOT_NOW];
+	const choices = interruptedOptions(isResumable).map((name) => WAYS[name]);
 	return {
 		label,
 		state: INTERRUPTED,
