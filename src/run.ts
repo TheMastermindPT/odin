@@ -70,8 +70,9 @@ import { keepLanguage, languageGiven, languageIn } from "./run-language.ts";
 import { leadOf } from "./run-lead.ts";
 import { maxFeatures, startWithin } from "./run-limit.ts";
 import { LIST_SCHEMA, listQuestions } from "./run-list.ts";
-import { loadEnv } from "./run-load.ts";
+import { loadEnv, withEnv } from "./run-load.ts";
 import { RunLog, type Step } from "./run-log.ts";
+import { stepBack } from "./run-priority.ts";
 import {
 	answerPrompt,
 	answerWith,
@@ -451,7 +452,10 @@ class Run {
 		this.#say(part, "running");
 		let result: CommandResult;
 		try {
-			result = command.run(args, { cwd: this.#repo.root });
+			// Its tests run as a session's do: with the limit, below normal priority.
+			const { root } = this.#repo;
+			const load = loadEnv(process.env, { root, features: this.#features });
+			result = withEnv(load, () => command.run(args, { cwd: root }));
 		} catch (error) {
 			result = brokenResult(error, command.usage);
 		}
@@ -573,6 +577,7 @@ class Run {
 
 	/** The run, under the worktree's lock. */
 	live(): CommandResult {
+		stepBack();
 		this.#features = maxFeatures(this.#repo);
 		const lock = startWithin(this.#repo, this.#features, {
 			take: () => this.#lock(),
