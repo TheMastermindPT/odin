@@ -139,8 +139,8 @@ const whenOf = (text: string): When | null => {
 	const hour = hourOf(Number(hours), half);
 	const minute = Number(minutes);
 	const date = dateOf(month, day);
-	if (hour === null || minute > 59 || date === undefined) return null;
-	return { hour, minute, date };
+	const isTime = hour !== null && minute <= 59;
+	return isTime && date !== undefined ? { hour, minute, date } : null;
 };
 
 /** The next moment, from about `now`, that the clock in `zone` shows `when`. */

@@ -188,6 +188,7 @@ describe("a whole slice", () => {
 				"alpha s1: implement    started",
 				" | Done.",
 				expect.stringMatching(/^alpha s1: implement {4}finished, \d+ s$/),
+				"alpha s1: implement    usage unknown",
 				"alpha s1: preflight    running",
 				"alpha s1: preflight    ok",
 				"alpha s1: reprove-red  running",
@@ -405,7 +406,8 @@ describe("R4 a question of a session is shown and answered where odin run runs",
 			const { exitCode, envelope, text, said } = first;
 			const id = `${w.claude.calls()[0].id.slice(0, 8)}.1`;
 			expect(exitCode).toBe(1);
-			expect(said.at(-1)).toMatch(/implement {4}asked, \d+ s$/);
+			expect(said.at(-2)).toMatch(/implement {4}asked, \d+ s$/);
+			expect(said.at(-1)).toMatch(/implement {4}usage unknown$/);
 			expect(said.join("\n")).not.toContain("Which games?");
 			expect(envelope.data).toMatchObject({
 				stopped: "question",
@@ -518,7 +520,7 @@ describe("R4 a question of a session is shown and answered where odin run runs",
 			const { first } = asked(
 				`A or\nB.\n\nODIN-QUESTION (for the tech lead) ${ASKED}\nNo browser here.`,
 			);
-			expect(first.said.slice(-5, -1)).toEqual([
+			expect(first.said.slice(-6, -2)).toEqual([
 				" | A or",
 				" | B.",
 				" |  (for the tech lead)",
@@ -538,7 +540,7 @@ describe("R4 a question of a session is shown and answered where odin run runs",
 					() => w.claude.print(text(asking())),
 					() =>
 						w.claude.stop({
-							lines: [result("You've hit your limit", { is_error: true })],
+							lines: [result("API Error: 500", { is_error: true })],
 						}),
 				],
 			});
@@ -706,9 +708,9 @@ describe("R5 the same answer of odin next twice", () => {
 describe("R6 a session that did not end well is never finished", () => {
 	it.each([
 		[
-			"a usage limit",
-			{ lines: [result("You've hit your limit", { is_error: true })] },
-			/You've hit your limit/,
+			"an error of the API",
+			{ lines: [result("API Error: 500", { is_error: true })] },
+			/API Error: 500/,
 		],
 		["no result", { lines: [], status: 0 }, /it was cut off, exit 0/],
 		[

@@ -9,13 +9,15 @@
 //   an Undelivered  it failed before the model said or did anything, so nothing it was
 //              given arrived: Claude Code may print that it started, or an error of its
 //              own, without any answer of the model. Its first event is told at once
-//              (onStarted).
+//              (onStarted);
+//   a Limited  it ended at Claude's usage limit (run-pause.ts), reached or not.
+// The tokens the turn used (run-usage.ts) are told once it ended, however (onUsage).
 // How long a turn may take is not limited, and it is never silent: what the session says,
 // at most every two minutes; every command that was refused; a question, also while
 // something its turn started still runs; and when nothing was printed
 // for five minutes, that, with the last thing it did.
 //
-// Importable: watchTurn, Ended, Unsure, Undelivered.
+// Importable: watchTurn, Ended, Unsure, Undelivered, Limited.
 
 import {
 	type Event,
@@ -24,9 +26,11 @@ import {
 	Stream,
 	type Turn,
 } from "./run-host.ts";
+import { isLimit } from "./run-pause.ts";
 import { joined, questionsIn, wordsOf } from "./run-question.ts";
 import { answerWith, plain, readable } from "./run-show.ts";
 import { Stopped } from "./run-step.ts";
+import { tokensOf } from "./run-usage.ts";
 
 const POLL_MS = 2_000;
 /** Until its first event: the answer must be kept before the session can act on it. */
@@ -50,6 +54,23 @@ export class Undelivered extends Stopped {
 	override name = "Undelivered";
 }
 
+/** The turn ended at Claude's usage limit, with these words. */
+export class Limited extends Stopped {
+	override name = "Limited";
+	readonly said: string;
+	/** Whether the model answered in this turn. */
+	readonly isReached: boolean;
+	constructor(
+		why: string,
+		{ said, isReached }: Pick<Limited, "said" | "isReached">,
+		detail: readonly string[],
+	) {
+		super(why, detail);
+		this.said = said;
+		this.isReached = isReached;
+	}
+}
+
 /** How a turn ended: its last words, and its questions (the input of AskUserQuestion as
     JSON, or the words as they came). */
 export type Ended = { readonly text: string; readonly asked: string | null };
@@ -62,6 +83,8 @@ type Watched = {
 	readonly say: (text: string) => void;
 	/** Called once, when Claude printed the first event of the turn. */
 	readonly onStarted: () => void;
+	/** Called once the turn is followed no more, with its tokens; null when unknown. */
+	readonly onUsage: (tokens: number | null) => void;
 	readonly sleep: (ms: number) => void;
 	readonly now: () => number;
 };
@@ -120,6 +143,8 @@ class Told {
 	hasStarted = false;
 	/** True once the model answered: it has the prompt of the turn. */
 	isReached = false;
+	/** The tokens its result says it used; null without them. */
+	tokens: number | null = null;
 	readonly refused: string[] = [];
 	readonly #asked: string[] = [];
 
@@ -135,8 +160,9 @@ class Told {
 		this.news = cut(wordsOf(part.text)) || this.news;
 	}
 
-	#onResult({ is_error, result, subtype }: Event): void {
+	#onResult({ is_error, result, subtype, usage }: Event): void {
 		this.isOver = true;
+		this.tokens = tokensOf(usage);
 		this.text = typeof result === "string" ? result.trim() : "";
 		this.#asked.push(...questionsIn(this.text));
 		const isGood = is_error === false && subtype === "success";
@@ -219,6 +245,9 @@ class Watcher {
 			...(asked === null ? [] : ["it had asked:", ...readable(asked)]),
 			`session: claude --resume ${turn.id}`,
 		];
+		const { failure, text } = this.#told;
+		if (failure !== null && isLimit(text))
+			return new Limited(what, { said: plain(text), isReached }, detail);
 		return isReached
 			? new Stopped(
 					`${what}; run odin run again to start the step anew, or ${answerWith(turn, "go on")} to let the same session go on`,
@@ -298,10 +327,14 @@ class Watcher {
 	}
 
 	run(): Ended {
-		for (;;) {
-			const ended = this.#look();
-			if (ended !== null) return ended;
-			this.#w.sleep(this.#hasStarted ? POLL_MS : FIRST_POLL_MS);
+		try {
+			for (;;) {
+				const ended = this.#look();
+				if (ended !== null) return ended;
+				this.#w.sleep(this.#hasStarted ? POLL_MS : FIRST_POLL_MS);
+			}
+		} finally {
+			this.#w.onUsage(this.#told.tokens);
 		}
 	}
 }

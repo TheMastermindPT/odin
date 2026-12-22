@@ -23,6 +23,12 @@
 // with no end, or shows a question that has no answer yet, before anything starts. How
 // many features may run at once in the repository is run-limit.ts.
 //
+// A turn that ends at Claude's usage limit is no stop while its reset is near: the run
+// says when it goes on, sleeps until then, and gives the same session CONTINUE, or the
+// same prompt again when it never reached Claude (run-pause.ts says when it stops
+// instead). The end of every turn says the tokens it used and the feature's total
+// (run-usage.ts), and the log keeps them.
+//
 // The lines of a run go to stderr as they happen; stdout gets one `STOP: ` line at the
 // end (and the questions, if any), or the envelope with --get or when it is broken. When
 // the run works in another worktree than the caller's, every line begins with the feature
@@ -72,6 +78,7 @@ import { maxFeatures, startWithin } from "./run-limit.ts";
 import { LIST_SCHEMA, listQuestions } from "./run-list.ts";
 import { loadEnv } from "./run-load.ts";
 import { RunLog, type Step } from "./run-log.ts";
+import { CONTINUE, pauseOf } from "./run-pause.ts";
 import {
 	answerPrompt,
 	answerWith,
@@ -83,7 +90,14 @@ import {
 } from "./run-show.ts";
 import { type Plan, Stopped, type Work } from "./run-step.ts";
 import { targetOf, worktreeFlag } from "./run-target.ts";
-import { type Ended, Undelivered, Unsure, watchTurn } from "./run-watch.ts";
+import { featureTokens, usageLine } from "./run-usage.ts";
+import {
+	type Ended,
+	Limited,
+	Undelivered,
+	Unsure,
+	watchTurn,
+} from "./run-watch.ts";
 import { sleep } from "./sleep.ts";
 import { type Repo, readRepo } from "./status-git.ts";
 
@@ -227,6 +241,23 @@ type Brought = { readonly answer: Kept | null; readonly asked: string | null };
 
 const NOTHING: Brought = { answer: null, asked: null };
 
+/** What a turn that ends at the usage limit gives again, and how many limits in a row
+    came before it. The prompt is null for a turn followed again, whose prompt is gone. */
+type Retry = {
+	readonly prompt: string | null;
+	readonly brought: Brought;
+	readonly limits: number;
+};
+
+/** A line of the log that ends a turn. */
+type TurnEnd = Extract<
+	Parameters<RunLog["add"]>[0],
+	{ readonly event: "ended" | "asked" }
+>;
+
+/** The longest single sleep while the run waits for a reset. */
+const NAP_MS = 60_000;
+
 /** The worktree of a run, and the caller's when that is another one. */
 type Where = { readonly repo: Repo; readonly from: Repo | null };
 
@@ -248,6 +279,8 @@ class Run {
 	#name: string;
 	/** How many features may run at once. */
 	#features = 1;
+	/** The tokens of the turn followed last; null when unknown. */
+	#tokens: number | null = null;
 
 	constructor(at: RunAt, call: Call, { repo, from }: Where) {
 		this.#at = at;
@@ -317,8 +350,10 @@ class Run {
 	}
 
 	/** Notes how the turn of `step` ended; its files are not needed after that. */
-	#note(step: Step, line: Parameters<RunLog["add"]>[0]): void {
-		this.#log.add(line);
+	#note(step: Step, line: TurnEnd): void {
+		this.#log.add({ ...line, tokens: this.#tokens });
+		const total = featureTokens(this.#log.file, step.label);
+		this.#say(step, usageLine(this.#tokens, total));
 		try {
 			this.#host.forget(step);
 		} catch (error) {
@@ -350,6 +385,10 @@ class Run {
 			return new Stopped(error.message, [`log: ${this.#log.file}`]);
 		const { id, turn } = step;
 		const end = { event: "ended", id, turn, outcome: error.message } as const;
+		if (error instanceof Limited) {
+			this.#note(step, error.isReached ? end : { ...end, undelivered: true });
+			return error;
+		}
 		if (!(error instanceof Undelivered)) {
 			this.#note(step, end);
 			return error;
@@ -378,20 +417,105 @@ class Run {
 				since: step.since,
 				say: (text) => this.#say(step, text),
 				onStarted: () => this.#handOver(step, { answer, asked }),
+				onUsage: (tokens) => {
+					this.#tokens = tokens;
+				},
 				sleep,
 				now,
 			});
 		} catch (error) {
-			if (error instanceof Undelivered && answer !== null)
+			if (isLost(error) && answer !== null)
 				withdrawAnswer(this.#repo, step.id, answer);
 			throw error instanceof Stopped ? this.#endedBadly(step, error) : error;
 		}
 	}
 
+	/** Sleeps until `until`, a little at a time, so that a computer that slept counts. */
+	#waitUntil(until: number): void {
+		const { sleep, now } = this.#at;
+		for (let left = until - now(); left > 0; left = until - now())
+			sleep(Math.min(left, NAP_MS));
+	}
+
+	/** Why the run stops at the limit of `step`, and how to go on. */
+	#limitStop(step: Step, why: string, { isReached, detail }: Limited): Stopped {
+		const goOn = isReached
+			? `, or ${answerWith(step, "go on")} to let the same session go on`
+			: "";
+		return new Stopped(
+			`${why}. Run odin run again after that to start the step anew${goOn}`,
+			detail,
+		);
+	}
+
+	/** Waits out the usage limit that ended the turn of `step`, then goes on (see the
+	    header); a Stopped when it does not wait. */
+	#afterLimit(
+		step: Step,
+		limited: Limited,
+		retry: Retry,
+	): CommandResult | null {
+		const again = retry.limits > 0 && !limited.isReached ? retry.limits : 0;
+		if (!limited.isReached && retry.prompt === null)
+			throw this.#limitStop(step, limited.said, limited);
+		const pause = pauseOf(limited.said, this.#at.now(), again);
+		if (pause.kind === "stop") throw this.#limitStop(step, pause.why, limited);
+		this.#say(step, pause.line);
+		const until = new Date(pause.until).toISOString();
+		this.#log.add({ event: "paused", id: step.id, turn: step.turn, until });
+		this.#waitUntil(pause.until);
+		this.#say(step, "goes on after the usage limit");
+		return this.#resume(step, limited, { ...retry, limits: again + 1 });
+	}
+
+	/** The turn after the limit: CONTINUE to a session that has its prompt, else the same
+	    prompt again, in a new session when there was none. */
+	#resume(
+		step: Step,
+		{ isReached }: Limited,
+		retry: Retry,
+	): CommandResult | null {
+		const { id, turn, label, stage, next, key } = step;
+		const base = { label, stage, next, key };
+		if (isReached) {
+			const going = { ...retry, prompt: CONTINUE, brought: NOTHING };
+			return this.#turn(
+				{ ...base, id, turn: turn + 1 },
+				CONTINUE,
+				NOTHING,
+				going,
+			);
+		}
+		const prompt = retry.prompt ?? CONTINUE;
+		const anew =
+			turn === 1 ? { id: randomUUID(), turn } : { id, turn: turn + 1 };
+		return this.#turn({ ...base, ...anew }, prompt, retry.brought, retry);
+	}
+
+	/** How the turn of `step` ended; a Limited goes to #afterLimit. */
+	#ending(
+		step: Step,
+		brought: Brought,
+		retry: Retry,
+	): Ended | CommandResult | null {
+		try {
+			return this.#watch(step, brought);
+		} catch (error) {
+			if (!(error instanceof Limited)) throw error;
+			return this.#afterLimit(step, error, retry);
+		}
+	}
+
 	/** Follows the turn of `step` to its end, and notes it: the stop when it asked. */
-	#follow(step: Step, brought: Brought): CommandResult | null {
+	#follow(
+		step: Step,
+		brought: Brought,
+		retry: Retry = { prompt: null, brought, limits: 0 },
+	): CommandResult | null {
 		const { id, turn, label, next, key, since } = step;
-		const { asked, text } = this.#watch(step, brought);
+		const ending = this.#ending(step, brought, retry);
+		if (ending === null || !("asked" in ending)) return ending;
+		const { asked, text } = ending;
 		const took = tookText(this.#at.now() - since);
 		const outcome = asked === null ? "finished" : "asked";
 		this.#steps.push({ label, next, outcome, session: id });
@@ -414,6 +538,7 @@ class Run {
 		given: Omit<Step, "since">,
 		prompt: string,
 		brought: Brought = NOTHING,
+		retry: Retry = { prompt, brought, limits: 0 },
 	): CommandResult | null {
 		const { label, stage } = given;
 		const lead = leadOf(this.#host.sessions(), this.#repo.commonDir);
@@ -431,7 +556,7 @@ class Run {
 		const step = { ...given, since: this.#at.now() };
 		this.#log.add({ event: "starting", ...step, answer: brought.answer });
 		this.#host.start(step, { name, prompt, lead, language, load });
-		return this.#follow(step, brought);
+		return this.#follow(step, brought, retry);
 	}
 
 	#startSession(plan: Plan & { readonly kind: "agent" }): CommandResult | null {
@@ -608,6 +733,11 @@ class Run {
 		}
 	}
 }
+
+/** Whether what a turn brought never reached Claude. */
+const isLost = (error: unknown): boolean =>
+	error instanceof Undelivered ||
+	(error instanceof Limited && !error.isReached);
 
 /** The worktree in which the call works, for a caller in `here`. */
 const placeOf = (at: RunAt, here: Repo, { to, worktree }: Call): Where => {
