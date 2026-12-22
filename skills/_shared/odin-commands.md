@@ -229,15 +229,16 @@ first step.
 **When the developer asks you to run it**, this conversation is their window:
 
 1. Start `odin run --language "<name>" > <log> 2>&1` as a background Bash call, with a new
-   log file outside the repository: its end wakes you. Follow that file with the Monitor
-   tool (`tail -n +1 -f <log>`) to get its lines as they come. A Monitor that ends, in some
-   versions after 30 minutes, does not end the run: follow the same file again, from where
-   you were. Never run it in the foreground: a step can take an hour. Do not do a step
+   log file outside the repository, and wait for its end. `odin run` exits at each stop
+   and the end of the background task wakes this session, so do not attach Monitor or poll
+   the log; read the log only when the developer asks how it is going (and once the run
+   ends). Never run it in the foreground: a step can take an hour. Do not do a step
    yourself meanwhile. The language is the one the developer writes in, or that of their
    latest messages when they use two. The worktree keeps it until you give another, and
    its sessions ask and report in it; code, documents and commits stay as they are.
-2. Tell the developer in a few words when a step starts, ends, is refused something or
-   shows no sign of work. The `·` lines are the session's own words: pass on what matters.
+2. When the developer asks how it is going, or when the run ends, read the log and report
+   in a few words what ran, where it stopped, or any failure. The `·` lines are the
+   session's own words: pass on what matters.
 3. When it stops with an `ODIN-QUESTION` line (`data.stopped` `question`), call
    AskUserQuestion with that JSON at once, unchanged; when that tool does not take it,
    ask the same words in its form. Then start
