@@ -141,10 +141,16 @@ ${some.map((f) => featureCard(view, f, facts))}</ul>`,
 
 type ListMap = ListBoard["maps"][number];
 
-const MAP_STATE: { readonly [S in ListMap["state"]]: Html } = {
-	acceptable: NOTHING,
-	uncertain: h`<p class="note">A step is marked finished before one it depends on.</p>\n`,
-	broken: h`<p class="note">This map is broken and cannot be shown.</p>\n`,
+/** What is wrong with a map. Notes have more than one cause (a step finished early, a
+    dependency without its reason), so the check names them. */
+const MAP_STATE: {
+	readonly [S in ListMap["state"]]: (effort: string) => Html;
+} = {
+	acceptable: () => NOTHING,
+	uncertain: (effort) =>
+		h`<p class="note">The map check has notes on it: <code>odin map check ${span(effort)}</code></p>\n`,
+	broken: () =>
+		h`<p class="note">This map is broken and cannot be shown.</p>\n`,
 };
 
 const howTo = ({ state, effort }: ListMap): Html =>
@@ -154,7 +160,7 @@ const howTo = ({ state, effort }: ListMap): Html =>
 
 const mapCard = (m: ListMap): Html =>
 	h`<li class="paper"><div>${idOf(m.effort)}<h3>${named(m.title ?? m.effort)}</h3>
-${MAP_STATE[m.state]}${howTo(m)}</div></li>
+${MAP_STATE[m.state](m.effort)}${howTo(m)}</div></li>
 `;
 
 export const listSection = (board: ListBoard): Html =>

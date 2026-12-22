@@ -826,7 +826,7 @@ describe("odin board page: without one map", () => {
 		);
 	});
 
-	it("several maps: each with the command that shows it, a broken one never as fine", () => {
+	it("several maps: each with the command that shows it, notes or a broken one never as fine", () => {
 		const map = (effort, state) => ({
 			effort,
 			path: `docs/maps/${effort}.md`,
@@ -844,7 +844,7 @@ describe("odin board page: without one map", () => {
 		expect(aboveFold(html)).toContain("1 of them is broken.");
 		expect(entriesOf(html, "Maps")).toEqual([
 			"kiln Map kiln To see it: odin board --map kiln",
-			"studio Map studio A step is marked finished before one it depends on. To see it: odin board --map studio",
+			"studio Map studio The map check has notes on it: odin map check studio To see it: odin board --map studio",
 			"shop shop This map is broken and cannot be shown. To see why: odin map check shop",
 		]);
 		expect(fold(html)).toContain("Broken map: The map docs/maps/shop.md");

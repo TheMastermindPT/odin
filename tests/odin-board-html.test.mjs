@@ -480,6 +480,8 @@ const LABELS = new Set([
 	"Maps",
 	"maps",
 	"To see it:",
+	"The map check has notes on it:",
+	"odin map check",
 	"odin board --map",
 	"none",
 	"Map files",
