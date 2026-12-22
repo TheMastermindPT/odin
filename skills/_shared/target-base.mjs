@@ -16,11 +16,14 @@
 //   unchecked:  what could not be checked, and why
 //   note:       a local target branch with commits that neither side has; a target that
 //               was merged, so that the developer accepts the combined result
-//   suite:      what the report says of the full suite (its `- Full suite:` line)
+//   suite:      what proves the full suite: the report's `- Full suite:` line, or after a
+//               merge of the target only the run record (suite-runs.mjs: proven | owed |
+//               unconfigured), with the report's line after it as a citation
 //   missing:    how many commits of the target the commit does not hold, then the newest
 //   next:       the one step to take, only with exit 1
 // Exit 0: go on. Exit 1: the target moved, or the full suite is of another commit or did
-// not pass. Exit 2 with `target-base: broken: <detail>` on stderr: it cannot tell.
+// not pass, or after a merge the record does not prove it. Exit 2 with
+// `target-base: broken: <detail>` on stderr: it cannot tell.
 //
 // It writes nothing but the remote-tracking branch that git fetch updates.
 //
@@ -32,6 +35,7 @@ import { resolve } from "node:path";
 import { git } from "./commit-marks.mjs";
 import { isMain } from "./is-main.mjs";
 import { shellLine } from "./shell-word.mjs";
+import { suiteProofAt } from "./suite-runs.mjs";
 
 const NETWORK_MS = 60_000;
 const SHOWN = 10;
@@ -248,7 +252,7 @@ const validatedOf = (cwd, { validation }) => {
 
 /** What the report says of the full suite: its line, and whether it stops the pull
     request. A report that does not name the commit proves nothing, and that is told. */
-const suiteOf = (cwd, { commit, text }, rounds) => {
+const reportSuite = (cwd, { commit, text }) => {
 	if (text === null) return { lines: [] };
 	const found = SUITE.exec(text);
 	if (found === null)
@@ -256,8 +260,6 @@ const suiteOf = (cwd, { commit, text }, rounds) => {
 			lines: [
 				"suite: not shown: the report has no `- Full suite:` line with a commit and an exit code",
 			],
-			// After a merge of the target, a suite from before it may be all there is.
-			isOwed: rounds > 0,
 		};
 	const [, named, exit] = found;
 	const at = commitAt(cwd, named);
@@ -269,6 +271,37 @@ const suiteOf = (cwd, { commit, text }, rounds) => {
 	return exit === "0"
 		? { lines: [`suite: passed at ${named.slice(0, 7)}`] }
 		: { lines: [`suite: failed (exit ${exit})`], isOwed: true };
+};
+
+/** The step when the run record does not prove the suite. */
+const recordStep = ({ state, why, next }) =>
+	state === "unconfigured"
+		? `${next} (${why}), then /odin:validate`
+		: `/odin:validate (run \`${next}\` on this very commit and write a new report)`;
+
+/** After a merge of the target only the run record proves the suite on `commit`; the
+    report's line is shown as a citation. A record that cannot be read is broken. */
+const recordSuite = (cwd, commit, said) => {
+	const proof = suiteProofAt(cwd, { commit });
+	if (proof.state === "broken")
+		throw new Error(`the full-suite record: ${proof.why}`);
+	const cited = said.lines.map((line) =>
+		line
+			.replace(/^suite: /, "suite: the report says: ")
+			.concat(" (a citation, not proof)"),
+	);
+	const lines = [`suite: ${proof.state}: ${proof.why}`, ...cited];
+	return proof.state === "proven"
+		? { lines }
+		: { lines, isOwed: true, step: recordStep(proof) };
+};
+
+/** What proves the full suite on the validated commit: the report before any merge of
+    the target, the run record after one. Without a report nothing is said of the suite. */
+const suiteOf = (cwd, validated, rounds) => {
+	const said = reportSuite(cwd, validated);
+	const isRecorded = rounds > 0 && validated.text !== null;
+	return isRecorded ? recordSuite(cwd, validated.commit, said) : said;
 };
 
 const mergeStep = ({ base }, rounds) =>
@@ -350,9 +383,11 @@ const nextOf = ({ target, rounds, isStale, suite }) => {
 			target,
 			rounds,
 		);
-	return suite.isOwed
-		? "/odin:validate (run the full suite on this very commit and write a new report)"
-		: null;
+	if (!suite.isOwed) return null;
+	return (
+		suite.step ??
+		"/odin:validate (run the full suite on this very commit and write a new report)"
+	);
 };
 
 if (isMain(import.meta.url)) {

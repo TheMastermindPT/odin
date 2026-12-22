@@ -4,10 +4,11 @@
 // repository beside them, and the guides that name it, read as files.
 
 import { spawnSync } from "node:child_process";
-import { readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { gitStateAt, suiteRunsFile } from "../skills/_shared/suite-runs.mjs";
 import { validatedCommit } from "../skills/_shared/target-base.mjs";
 import { commit } from "./helpers/next-fixtures.mjs";
 import { git, initRepo, put, temps } from "./helpers/status.mjs";
@@ -16,6 +17,7 @@ import { scaled } from "./helpers/timeout.mjs";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const HELPER = join(ROOT, "skills", "_shared", "target-base.mjs");
 const TIMEOUT = scaled(60_000);
+const SUITE = ["node", "suite.mjs"];
 const { temp, clean } = temps("odin-target-base-");
 afterEach(clean);
 
@@ -372,10 +374,113 @@ describe("the full suite counts for its own commit", () => {
 			landAtHub(f);
 			git(f.dir, "fetch", "-q", "origin");
 			git(f.dir, "merge", "-q", "--no-ff", "--no-edit", "origin/main");
+			put(
+				f.dir,
+				".odin/config.json",
+				JSON.stringify({ version: 1, suite: { command: SUITE } }),
+			);
 			reportAt(f.dir, git(f.dir, "rev-parse", "HEAD"));
 			const res = check(f.dir, "--target", "main", "--validation", "v.md");
 			expect(res.code).toBe(1);
 			expect(line(res, "next")).toMatch(/^\/odin:validate/);
+		},
+		TIMEOUT,
+	);
+});
+
+/** The feature merged the target, and its report says the suite passed on the merge. */
+const mergedWithReport = (
+	config = { version: 1, suite: { command: SUITE } },
+) => {
+	const f = feature();
+	landAtHub(f);
+	git(f.dir, "fetch", "-q", "origin");
+	git(f.dir, "merge", "-q", "--no-ff", "--no-edit", "origin/main");
+	const M = git(f.dir, "rev-parse", "HEAD");
+	put(f.dir, ".odin/config.json", JSON.stringify(config));
+	reportAt(f.dir, M, `\`node suite.mjs\`, commit \`${M}\`, exit 0`);
+	const state = gitStateAt(f.dir);
+	const file = suiteRunsFile(state.commonDir);
+	const record = (text) => {
+		mkdirSync(dirname(file), { recursive: true });
+		writeFileSync(file, text);
+	};
+	const passedOn = (sha) =>
+		`${JSON.stringify({
+			schema: 1,
+			command: SUITE,
+			cwd: state.worktree,
+			worktree: state.worktree,
+			commit: sha,
+			commit_at_end: sha,
+			dirty: false,
+			suite: true,
+			started: "2026-12-22T10:00:00.000Z",
+			ended: "2026-12-22T10:05:00.000Z",
+			exit: 0,
+		})}\n`;
+	const run = () => check(f.dir, "--target", "main", "--validation", "v.md");
+	return { M, F: f.F, record, passedOn, run };
+};
+
+describe("after a merge of the target, only the run record proves the suite", () => {
+	it(
+		"a report that says the suite passed on the merge, with no run recorded, is owed",
+		() => {
+			const m = mergedWithReport();
+			const res = m.run();
+			expect(res.code).toBe(1);
+			expect(line(res, "suite")).toMatch(/^owed: no run of the full suite/);
+			expect(res.out).toContain(
+				`suite: the report says: passed at ${m.M.slice(0, 7)} (a citation, not proof)`,
+			);
+			expect(line(res, "next")).toBe(
+				"/odin:validate (run `odin queue -- node suite.mjs` on this very commit and write a new report)",
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a passing run recorded on the merge proves it; one on the feature's own commit does not",
+		() => {
+			const m = mergedWithReport();
+			m.record(m.passedOn(m.M));
+			const res = m.run();
+			expect(res.code).toBe(0);
+			expect(line(res, "suite")).toMatch(/^proven: the full suite/);
+			expect(line(res, "next")).toBeUndefined();
+
+			m.record(m.passedOn(m.F));
+			expect(m.run().code).toBe(1);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"no suite configured stops the pull request and names how to set one",
+		() => {
+			const m = mergedWithReport({ version: 1 });
+			m.record(m.passedOn(m.M));
+			const res = m.run();
+			expect(res.code).toBe(1);
+			expect(line(res, "suite")).toMatch(/^unconfigured: .*suite\.command/);
+			expect(line(res, "next")).toBe(
+				'odin init --suite "<command>" (no full suite is configured: set suite.command in .odin/config.json), then /odin:validate',
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a record line that cannot be read is broken, never owed or proven",
+		() => {
+			const m = mergedWithReport();
+			m.record(`${m.passedOn(m.M)}{torn\n`);
+			const res = m.run();
+			expect(res.code).toBe(2);
+			expect(res.out).toBe("");
+			expect(res.err).toMatch(/^target-base: broken: the full-suite record/);
 		},
 		TIMEOUT,
 	);
