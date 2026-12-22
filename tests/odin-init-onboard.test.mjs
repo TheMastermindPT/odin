@@ -121,6 +121,41 @@ describe("odin init: start", () => {
 		const repo = zooRepo();
 		expect(init(repo.dir).env.data.start).toBe("empty");
 	});
+
+	it("code not yet committed is not an empty project", () => {
+		const repo = zooRepo();
+		repo.put("src/a.js", "1\n");
+		expect(init(repo.dir).env.data.start).not.toBe("empty");
+	});
+
+	it("a blocked item is never the start item, though its dependencies are done", () => {
+		const map = mapOf("launch", [item("a", { status: "blocked" }), item("b")]);
+		const repo = repoWith({ "docs/maps/launch.md": mapText(map) });
+		expect(init(repo.dir).env.data.start_item).toEqual({
+			effort: "launch",
+			id: "b",
+			title: "Item b",
+		});
+	});
+
+	it("a broken map: start is map, no start item, and the diagnostics name the map", () => {
+		const repo = repoWith({ "docs/maps/launch.md": "# no map block here\n" });
+		const { exitCode, env } = init(repo.dir);
+		expect(exitCode).toBe(0);
+		expect(env.data.start).toBe("map");
+		expect(env.data.start_item).toBeNull();
+		expect(
+			env.diagnostics.filter((d) => d.startsWith("docs/maps/launch.md: ")),
+		).not.toEqual([]);
+	});
+
+	it("a maps folder that cannot be listed is named in the diagnostics, never read as no map", () => {
+		const repo = repoWith({ "docs/maps": "not a folder\n" });
+		const { env } = init(repo.dir);
+		expect(env.data.start).toBe("map");
+		expect(env.data.start_item).toBeNull();
+		expect(env.diagnostics).toContain("docs/maps: not a folder");
+	});
 });
 
 describe("odin init: suite detection", () => {
@@ -134,6 +169,7 @@ describe("odin init: suite detection", () => {
 			detected: ["pnpm", "test"],
 			from: "package.json scripts.test",
 			configured: null,
+			script: "vitest run",
 		});
 	});
 
@@ -162,6 +198,7 @@ describe("odin init: suite detection", () => {
 			detected: null,
 			from: null,
 			configured: null,
+			script: null,
 		});
 	});
 
@@ -173,6 +210,7 @@ describe("odin init: suite detection", () => {
 			detected: ["pytest"],
 			from: "pyproject.toml pytest",
 			configured: null,
+			script: null,
 		});
 	});
 
@@ -181,6 +219,7 @@ describe("odin init: suite detection", () => {
 			detected: ["pytest"],
 			from: "tests/test_*.py",
 			configured: null,
+			script: null,
 		});
 		expect(detected({ "tests/test_a.py": "", "uv.lock": "" }).detected).toEqual(
 			["uv", "run", "pytest"],
@@ -192,6 +231,7 @@ describe("odin init: suite detection", () => {
 			detected: ["cargo", "test"],
 			from: "Cargo.toml",
 			configured: null,
+			script: null,
 		});
 	});
 
@@ -200,6 +240,7 @@ describe("odin init: suite detection", () => {
 			detected: ["go", "test", "./..."],
 			from: "go.mod",
 			configured: null,
+			script: null,
 		});
 	});
 
@@ -208,6 +249,7 @@ describe("odin init: suite detection", () => {
 			detected: null,
 			from: null,
 			configured: null,
+			script: null,
 		});
 	});
 
@@ -300,5 +342,41 @@ describe("odin init --suite", () => {
 		const { exitCode, env } = init(repoWith().dir, ["--suite", "pnpm 'test"]);
 		expect(exitCode).toBe(2);
 		expect(env.summary).toContain("--suite");
+	});
+
+	it("an empty word is refused, exit 2, nothing written", () => {
+		const repo = repoWith();
+		const { exitCode, env } = init(repo.dir, [
+			"--suite",
+			"pytest ''",
+			"--write",
+		]);
+		expect(exitCode).toBe(2);
+		expect(env.summary).toContain("non-empty words");
+		expect(() => repo.read(".odin/config.json")).toThrow();
+	});
+
+	it("a control character such as a newline is refused, exit 2", () => {
+		for (const line of ["pytest\n-x", "pytest '-x\r'"]) {
+			const { exitCode, env } = init(repoWith().dir, ["--suite", line]);
+			expect(exitCode, JSON.stringify(line)).toBe(2);
+			expect(env.summary).toContain("control character");
+		}
+	});
+
+	it("a double-quoted word is read as a shell reads it", () => {
+		const repo = repoWith();
+		init(repo.dir, ["--suite", 'pytest -k "a b"', "--write"]);
+		expect(JSON.parse(repo.read(".odin/config.json")).suite.command).toEqual([
+			"pytest",
+			"-k",
+			"a b",
+		]);
+	});
+
+	it("a dollar sign inside double quotes is refused with a hint to use single quotes", () => {
+		const { exitCode, env } = init(repoWith().dir, ["--suite", 'echo "$X"']);
+		expect(exitCode).toBe(2);
+		expect(env.summary).toContain("single quotes");
 	});
 });

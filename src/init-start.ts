@@ -3,8 +3,8 @@
 //   map       an effort map docs/maps/*.md exists; `start_item` is the first open item
 //             (not done, not blocked) whose dependencies are all done, across the maps
 //             in file order, or null when none is ready or the map is broken
-//   empty     no tracked file besides dotfiles (a first segment starting with `.`) and
-//             .odin/
+//   empty     no file, committed or not (git-ignored ones left out), besides dotfiles
+//             (a first segment starting with `.`) and .odin/
 //   review    a tracked file changed or the branch is ahead of its upstream
 //   existing  a clean tree with tracked code
 //
@@ -13,7 +13,7 @@
 //
 // Importable: START_VALUES, Start, StartItem, aheadOfUpstream, startOf.
 
-import { gitProblem } from "./git.ts";
+import { listFiles } from "./git.ts";
 import type { EffortMap, MapItem } from "./map-file.ts";
 import { listEfforts, readMaps } from "./map-read.ts";
 import { type Repo, readGit } from "./status-git.ts";
@@ -78,20 +78,16 @@ const mapStart = (repo: Repo): MapStart | null => {
 
 const isCode = (path: string): boolean => !path.startsWith(".");
 
-/** True when the index holds a file that is not a dotfile or under .odin/. */
-const hasTrackedCode = (repo: Repo): boolean => {
-	const run = readGit(repo.root, ["ls-files", "-z"]);
-	if (!run.ok)
-		throw new Error(`cannot list the tracked files: ${gitProblem(run)}`);
-	return run.stdout.split("\0").some((p) => p !== "" && isCode(p));
-};
+/** True when the project holds a file, committed or not (git-ignored files left out),
+    that is not a dotfile or under .odin/. */
+const hasCode = (repo: Repo): boolean => listFiles(repo.root).some(isCode);
 
 /** Where a new user starts in `repo` (see the header). */
 export const startOf = (repo: Repo): Start => {
 	const map = mapStart(repo);
 	if (map !== null)
 		return { start: "map", start_item: map.item, diagnostics: map.notes };
-	const start: StartValue = !hasTrackedCode(repo)
+	const start: StartValue = !hasCode(repo)
 		? "empty"
 		: repo.facts.changed > 0 || aheadOfUpstream(repo)
 			? "review"

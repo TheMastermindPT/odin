@@ -28,9 +28,10 @@
 //   data.start     where a new user starts: map, review, existing or empty, with
 //                  data.start_item the first ready item of an effort map, else null
 //                  (init-start.ts); read before anything is written
-//   data.suite     `{ detected, from, configured }`: a full-suite command found in the
-//                  project files and where, only proposed (init-suite.ts), and the
-//                  `suite.command` the config holds now
+//   data.suite     `{ detected, from, configured, script }`: a full-suite command
+//                  found in the project files and where, only proposed (init-suite.ts),
+//                  the `suite.command` the config holds now, and the package script's
+//                  text when the detected command runs one
 //
 // `--suite "<command>"` sets `suite.command` to the command's words, split as odin
 // splits command lines (shell-word.mjs); written only with --write. A blank command is
@@ -115,6 +116,7 @@ const DATA_SCHEMA = schema.object({
 		detected: WORDS_OR_NULL,
 		from: schema.oneOf(schema.null(), schema.string()),
 		configured: WORDS_OR_NULL,
+		script: schema.oneOf(schema.null(), schema.string()),
 	}),
 });
 
@@ -282,8 +284,9 @@ type Plan = {
     Throws (broken) when the existing config does not parse. */
 const plan = (at: Setup): Plan => {
 	const text = readOdinConfigText(at.root);
-	const proposed = planConfig(text, at.suite);
-	const current = at.suite === null ? proposed : planConfig(text);
+	const team = at.profile === "team";
+	const proposed = planConfig(text, team, at.suite);
+	const current = at.suite === null ? proposed : planConfig(text, team);
 	const config = planned(at, CONFIG_PATH, () => proposed.text);
 	const ignore = ignorePlan(at);
 	const schemaFile = planned(at, SCHEMA_FILE, () => configSchemaText());

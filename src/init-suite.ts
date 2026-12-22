@@ -9,6 +9,7 @@
 //     through `uv run` when uv.lock exists
 //   Cargo.toml: cargo test
 //   go.mod: go test ./...
+// A package script also gives its text (`script`), so the developer sees what runs.
 //
 // Importable: Project, SuiteProposal, detectSuite, suiteWords.
 
@@ -17,12 +18,14 @@ import { join } from "node:path";
 import { shellWords } from "../skills/_shared/shell-word.mjs";
 import { UsageError } from "./contract.ts";
 
-/** What init proposes: the detected words and their source (both null: none), and the
-    words the config already holds (null: none). */
+/** What init proposes: the detected words and their source (both null: none), the
+    words the config already holds (null: none), and the text of the package script the
+    detected words run (null: they run no package script). */
 export type SuiteProposal = {
 	readonly detected: readonly string[] | null;
 	readonly from: string | null;
 	readonly configured: readonly string[] | null;
+	readonly script: string | null;
 };
 
 /** The project detection reads: its top folder and its files (`/`-separated). */
@@ -31,7 +34,11 @@ export type Project = {
 	readonly paths: readonly string[];
 };
 
-type Found = { readonly words: readonly string[]; readonly from: string };
+type Found = {
+	readonly words: readonly string[];
+	readonly from: string;
+	readonly script?: string;
+};
 type Source = (project: Project) => Found | null;
 
 const NPM_PLACEHOLDER = "no test specified";
@@ -77,6 +84,7 @@ const fromPackageJson: Source = (project) => {
 	return {
 		words: [packageManager(project), "test"],
 		from: "package.json scripts.test",
+		script,
 	};
 };
 
@@ -116,13 +124,22 @@ export const detectSuite = (
 	for (const source of SOURCES) {
 		const found = source(project);
 		if (found !== null)
-			return { detected: found.words, from: found.from, configured };
+			return {
+				detected: found.words,
+				from: found.from,
+				configured,
+				script: found.script ?? null,
+			};
 	}
-	return { detected: null, from: null, configured };
+	return { detected: null, from: null, configured, script: null };
 };
 
+// A control character (a newline, a carriage return, a tab inside quotes...) in a word.
+const CONTROL = /\p{Cc}/u;
+
 /** The words of `--suite`'s line, split as odin reads command lines (shell-word.mjs);
-    a blank line, an empty word or an open quote is a usage error. */
+    a blank line, an empty word, a control character in a word, an open quote or an
+    expansion inside double quotes is a usage error. */
 export const suiteWords = (line: string): string[] => {
 	let words: string[];
 	try {
@@ -133,6 +150,10 @@ export const suiteWords = (line: string): string[] => {
 	if (words.length === 0 || words.includes(""))
 		throw new UsageError(
 			'--suite needs a command of non-empty words, e.g. --suite "pnpm test"',
+		);
+	if (words.some((word) => CONTROL.test(word)))
+		throw new UsageError(
+			"--suite: a word holds a control character (a newline, a carriage return...); give the command on one line",
 		);
 	return words;
 };
