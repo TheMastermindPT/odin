@@ -100,9 +100,17 @@ import {
 	noteWrite,
 	repositoryTop,
 } from "./_git-folder.mjs";
-import { literalCommand, literalReadings } from "./_literal-variables.mjs";
+import {
+	literalCommand,
+	literalReadings,
+	untouchedTempNames,
+} from "./_literal-variables.mjs";
 import { odinPresence } from "./_odin-presence.mjs";
-import { spelledPath, spelledVariableWord } from "./_path-spelling.mjs";
+import {
+	spelledPath,
+	spelledVariableWord,
+	startsInFolderOf,
+} from "./_path-spelling.mjs";
 import { netFileTargetsIn } from "./_ps-paths.mjs";
 import {
 	argumentTargets,
@@ -242,6 +250,11 @@ function newSegmentBuilder(p, options = {}) {
 		noteVariable(name) {
 			this.markDynamic();
 			(word.vars ??= []).push(name);
+		},
+		/** Records the plain name of a Bash `${NAME}` (no operator), apart from
+		    `vars`, which a braced Bash expansion never adds to. */
+		noteBracedName(name) {
+			(word.bracedNames ??= []).push(name);
 		},
 		dropWord() {
 			word = null;
@@ -802,11 +815,18 @@ function readSubstitution(p, seg) {
     names its variable between the braces. */
 function readBracedVariable(p, seg, inDouble) {
 	p.i += 2;
-	if (p.mode === "bash") return skipParameterBody(p, inDouble);
 	const nameStart = p.i;
+	if (p.mode === "bash") {
+		skipParameterBody(p, inDouble);
+		const body = p.src.slice(nameStart, p.i - 1);
+		if (PLAIN_NAME.test(body)) seg.noteBracedName(body);
+		return;
+	}
 	skipPast(p, "}", "unterminated ${...}");
 	seg.noteVariable(p.src.slice(nameStart, p.i - 1));
 }
+
+const PLAIN_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 function readVariableName(p, seg) {
 	const nameStart = p.i + 1;
@@ -3381,8 +3401,10 @@ function noteGitFolderWrites(segment, mode, place, launched) {
 		// The shell opens a redirection where it is; the command's own
 		// arguments are read where the command starts.
 		const at = outputs.has(word) ? place : launched;
+		const inTemp = startsInFolderOf(word, decision.tempNames);
+		const noted = { ...noteableTarget(target), inTemp };
 		for (const one of eachPlace(at))
-			noteWrite(decision.gitWrites, noteableTarget(target), one, resolveDir);
+			noteWrite(decision.gitWrites, noted, one, resolveDir);
 	}
 	const runtime = runtimeOperandsProblem(segment, mode);
 	if (runtime !== null) noteUnknownWrite(decision.gitWrites, runtime);
@@ -3634,6 +3656,9 @@ const newDecision = () => ({
 	// Where the segment being analysed runs, and its writes into a git folder.
 	place: { problem: "the event has no cwd" },
 	gitWrites: newGitWrites(),
+	// The temp folder variables the Bash command leaves untouched: a write target
+	// led by one is in a temp folder (startsInFolderOf).
+	tempNames: new Set(),
 });
 let decision = newDecision();
 
@@ -3675,6 +3700,7 @@ function followsGitTailOf(command, mode) {
 function judgedReason(command, resolved, mode, cwd) {
 	decision = newDecision();
 	if (typeof cwd === "string") decision.place = { dir: cwd };
+	decision.tempNames = tempNamesOf(command, mode);
 	decision.followsGitTail = followsGitTailOf(resolved, mode);
 	return (
 		analyzeCommand(resolved, mode) ??
@@ -3682,6 +3708,18 @@ function judgedReason(command, resolved, mode, cwd) {
 		configCallReason() ??
 		gitWriteReason(gitWriteVerdict(decision.gitWrites, cwd))
 	);
+}
+
+/** untouchedTempNames of a Bash command; none for PowerShell or a command that
+    cannot be tokenized. */
+function tempNamesOf(command, mode) {
+	if (mode !== "bash") return new Set();
+	try {
+		return untouchedTempNames(command, (text) => tokenize(text, mode));
+	} catch (err) {
+		if (err instanceof Unparseable) return new Set();
+		throw err;
+	}
 }
 
 /** literalReadings of a Bash command, or null (none, or too many). */

@@ -28,7 +28,12 @@
 // literalReadings gives every such reading, and also reads a `for` loop over plain
 // words with its variable as each word in turn, inside the loop's body only.
 //
-// Importable (pure, given the hook's tokenizer): literalCommand, literalReadings.
+// untouchedTempNames gives the temp folder variables (the three above and
+// `$CLAUDE_JOB_DIR`) the command leaves untouched in the same way, whatever their
+// value: the write guard reads a path they lead as outside the repository.
+//
+// Importable (pure, given the hook's tokenizer): literalCommand, literalReadings,
+// untouchedTempNames.
 
 const ASSIGNMENT = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s;
 // Any word that sets a name: `x=`, `x+=`, `x[0]=`.
@@ -73,6 +78,9 @@ const KEYWORDS = new Set([
 ]);
 // Variables the hook reads from its own environment (the OS temp folder).
 const ENVIRONMENT_NAMES = ["TEMP", "TMP", "TMPDIR"];
+// Variables naming a temp folder outside the repository: the OS temp folder and
+// Claude Code's job folder of a background session.
+const TEMP_FOLDER_NAMES = [...ENVIRONMENT_NAMES, "CLAUDE_JOB_DIR"];
 // Passes that read a value built from an earlier variable (`R=$E/r`).
 const MAX_PASSES = 8;
 // A use: `$NAME` or `${NAME}`, not after `$` (`$$NAME` is the PID) or `\`.
@@ -231,22 +239,36 @@ function literalBindings(segments, length, { after, env }) {
 	});
 }
 
-/** The environment variables of ENVIRONMENT_NAMES that qualify: set to a
-    path-safe value, never assigned, and named in the (masked) command text only
-    as `$NAME` or `${NAME}`. */
-function environmentBindings(segments, scan, env) {
+/** The names of `names` the command leaves as the environment has them: no
+    builtin that can change variables, never held unexpanded, and named in the
+    (masked) command text only as `$NAME` or `${NAME}`. */
+function untouchedNames(segments, scan, names) {
 	if (segments.some(changesVariables)) return [];
 	const held = heldUnexpanded(segments);
-	return ENVIRONMENT_NAMES.flatMap((name) => {
-		const value = env[name]?.replaceAll("\\", "/");
+	return names.filter((name) => {
 		const named = new RegExp(`(?<![A-Za-z0-9_$\\{])${name}(?![A-Za-z0-9_])`);
-		const qualifies =
-			value !== undefined &&
-			SAFE_VALUE.test(value) &&
-			!named.test(scan) &&
-			!held.has(name);
+		return !named.test(scan) && !held.has(name);
+	});
+}
+
+/** The environment variables of ENVIRONMENT_NAMES that qualify: untouched by the
+    command (untouchedNames) and set to a path-safe value. */
+function environmentBindings(segments, scan, env) {
+	return untouchedNames(segments, scan, ENVIRONMENT_NAMES).flatMap((name) => {
+		const value = env[name]?.replaceAll("\\", "/");
+		const qualifies = value !== undefined && SAFE_VALUE.test(value);
 		return qualifies ? [{ name, value, from: 0, to: scan.length }] : [];
 	});
+}
+
+/** The temp folder variables (`$TEMP`, `$TMP`, `$TMPDIR`, `$CLAUDE_JOB_DIR`) a
+    Bash `command` leaves as the environment has them (untouchedNames), so a path
+    led by one is in a temp folder, outside the repository. `tokenize` gives the
+    hook's Bash segments of a text. */
+export function untouchedTempNames(command, tokenize) {
+	const segments = tokenize(command);
+	const scan = masked(command, segments.quotedBodies ?? []);
+	return new Set(untouchedNames(segments, scan, TEMP_FOLDER_NAMES));
 }
 
 /** The loop at the head of `segment`: `{ name, list }` for `for NAME in w…`

@@ -16,7 +16,10 @@
 // spelledVariableWord reads a hook tokenizer word whose only dynamic part is such a
 // leading variable (`$HOME/.gitconfig`, `$env:USERPROFILE\.gitconfig`).
 //
-// Importable: spelledPath, hasVariable, spelledVariableWord.
+// startsInFolderOf reads a Bash word led by one variable (`$NAME/x`, `${NAME}/x`)
+// as a path below that variable's folder.
+//
+// Importable: spelledPath, hasVariable, spelledVariableWord, startsInFolderOf.
 
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -78,4 +81,33 @@ export function spelledVariableWord(word) {
 	const variable = `\${${word.vars[0]}}`;
 	const folder = spelledPath(variable);
 	return folder === variable ? null : folder + word.value;
+}
+
+/** Is a Bash `${NAME}` (no operator) the only dynamic part of a tokenizer word, at
+    its start? */
+const startsWithOneBracedName = (word) =>
+	word.vars === undefined &&
+	word.bracedNames?.length === 1 &&
+	word.dynamicParts === 1 &&
+	word.dynamicAt?.join() === "0";
+
+/** The one variable a tokenizer word starts with, `$NAME` or `${NAME}`, when it
+    is the word's only dynamic part; else null. */
+function leadingName(word) {
+	if (word.bracedNames === undefined && startsWithOneVariable(word))
+		return word.vars[0];
+	return startsWithOneBracedName(word) ? word.bracedNames[0] : null;
+}
+
+/** Does a tokenizer word name a path below the folder of one of `names`: its only
+    dynamic part a leading variable of `names`, a `/` after it, and no `..` part
+    to climb out? */
+export function startsInFolderOf(word, names) {
+	const name = leadingName(word);
+	return (
+		name !== null &&
+		names.has(name) &&
+		word.value.startsWith("/") &&
+		!word.value.split("/").includes("..")
+	);
 }
