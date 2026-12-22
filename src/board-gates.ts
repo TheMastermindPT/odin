@@ -91,11 +91,13 @@ const candidateOf = (gate: SliceGate, index: number): string => {
 	const contract = contractOf(slice);
 	if (head === null) throw new Error("its build branch is no local branch");
 	if (contract === null) throw new Error("it has no Test Contract");
-	const { preflightsOf, reaches } = r;
-	const { slug, slices } = feature;
 	const found = sliceCandidate(
-		{ feature: slug, slices, contractOf, preflightsOf, reaches },
-		{ index, head, contract },
+		{
+			slices: feature.slices,
+			preflightsOf: (s: SliceView) => gate.ownRan(s),
+			reaches: r.reaches,
+		},
+		{ index, head },
 	);
 	if ("why" in found) throw new Error(found.why);
 	return found.sha;
