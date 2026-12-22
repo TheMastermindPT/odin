@@ -42,8 +42,9 @@ const HOOK = fileURLToPath(
 );
 const TEN_LINES = Array.from({ length: 10 }, (_, i) => `line ${i}`);
 
-/** Writes slice `id` of `slug` and records the developer's approval of it. */
-const approvedSlice = (main, slug, id, branch, writes = []) => {
+/** Writes slice `id` of `slug` on `branch`, declaring `writes`, and records the
+    developer's approval of it. */
+const approvedSlice = (main, { slug, id, branch, writes = [] }) => {
 	const file = featureFile(main, slug, `slices/01-${id}.md`, {
 		id,
 		branch,
@@ -66,9 +67,10 @@ const fleet = ({ betaSlice = "approved" } = {}) => {
 	git(main, "add", "-A");
 	git(main, "commit", "-q", "-m", "base");
 	featureFile(main, "alpha", "intent.md", { id: "intent", branch: "feat/a" });
-	approvedSlice(main, "alpha", "s1", "feat/a");
+	approvedSlice(main, { slug: "alpha", id: "s1", branch: "feat/a" });
 	featureFile(main, "beta", "intent.md", { id: "intent", branch: "feat/b" });
-	if (betaSlice === "approved") approvedSlice(main, "beta", "s1", "feat/b");
+	if (betaSlice === "approved")
+		approvedSlice(main, { slug: "beta", id: "s1", branch: "feat/b" });
 	if (betaSlice === "draft")
 		featureFile(main, "beta", "slices/01-s1.md", {
 			id: "s1",
@@ -233,7 +235,12 @@ describe("odin overlap: the result of each pair", () => {
 		"a file an approved slice declares and has not built yet counts as changed",
 		() => {
 			const w = fleet();
-			approvedSlice(w.main, "alpha", "s2", "feat/a", ["src/base.ts"]);
+			approvedSlice(w.main, {
+				slug: "alpha",
+				id: "s2",
+				branch: "feat/a",
+				writes: ["src/base.ts"],
+			});
 			change(w.b, { "src/base.ts": "export const base = 3;\n" });
 			const { exitCode, pair } = pairOf(w.main);
 			expect(exitCode).toBe(1);
@@ -250,7 +257,12 @@ describe("odin overlap: the result of each pair", () => {
 		"a slice that declares a folder or a pattern: unknown, its files cannot all be told",
 		() => {
 			const w = fleet();
-			approvedSlice(w.main, "alpha", "s2", "feat/a", ["src/"]);
+			approvedSlice(w.main, {
+				slug: "alpha",
+				id: "s2",
+				branch: "feat/a",
+				writes: ["src/"],
+			});
 			change(w.b, { "src/b.ts": "b\n" });
 			const { pair } = pairOf(w.main);
 			expect(pair.result).toBe("unknown");
@@ -563,7 +575,7 @@ describe("odin run --worktree, while another feature runs", () => {
 				id: "intent",
 				branch: "feat/c",
 			});
-			approvedSlice(w.main, "gamma", "s1", "feat/c");
+			approvedSlice(w.main, { slug: "gamma", id: "s1", branch: "feat/c" });
 			git(w.a, "switch", "-q", "-c", "feat/c", "main");
 			change(w.a, { "src/base.ts": "export const base = 2;\n" });
 			change(w.b, { "src/base.ts": "export const base = 3;\n" });
