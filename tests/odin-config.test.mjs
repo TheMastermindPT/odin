@@ -54,6 +54,7 @@ const DEFAULTS = {
 	ratchets: [],
 	maturity: "standard",
 	suite: { command: null },
+	mutation: { command: null },
 };
 // The fixed, key-matched example a bad entry's error ends with (never the input).
 const RUNNER_EXAMPLE =

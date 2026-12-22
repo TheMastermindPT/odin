@@ -16,11 +16,15 @@
 //     `maxBuffer` and, on Linux/macOS, on a Ctrl-C; the result then carries
 //     `killTree: { pid, ok, detail }`. Without a timeout the tool is a plain child.
 //
-// Two things cannot be launched and come back as `error` (never a silent success):
+// Three things cannot be launched and come back as `error` (never a silent success):
 //   - no such tool: error.code "ENOENT", like spawnSync;
 //   - an argument with a newline for a .cmd/.bat target: error.code NEWLINE_THROUGH_CMD.
 //     cmd.exe ends the command line at the newline, so the rest of the argument and every
-//     later one would be dropped.
+//     later one would be dropped;
+//   - a line longer than cmd.exe takes (CMD_LINE_MAX) for a .cmd/.bat target: error.code
+//     "ENAMETOOLONG", as for an .exe. cmd.exe itself would run nothing and exit 1, which
+//     reads as the tool's own failure. Only this line is measured: a line that the shim
+//     builds from it is the shim's own.
 //
 // The cmd.exe launch shape and the caret set follow cross-spawn 7.0.6 (MIT, see NOTICE);
 // backslash quoting is a linear version of https://qntm.org/cmd (cross-spawn 7.0.6 gets
@@ -40,6 +44,9 @@ import { spawnTree } from "./spawn-tree.mjs";
 
 /** error.code for an argument with a newline that would have to pass through cmd.exe. */
 export const NEWLINE_THROUGH_CMD = "ECMDNEWLINE";
+
+/** The most characters cmd.exe takes in its whole command line, its own name included. */
+const CMD_LINE_MAX = 8191;
 
 const DEFAULT_PATHEXT = ".COM;.EXE;.BAT;.CMD";
 const DIRECT = /\.(?:exe|com)$/i;
@@ -182,6 +189,18 @@ export const launchThroughCmd = (file, args) =>
 		[normalize(file), ...args].map((a) => caret(quoteArgument(a))).join(" "),
 	);
 
+/** `launch` of the shim `shim`, or the error when its line is too long for cmd.exe. */
+const withinCmdLimit = (launch, shim) => {
+	const { length } = [launch.file, ...launch.args].join(" ");
+	if (length <= CMD_LINE_MAX) return launch;
+	return {
+		error: launchError(
+			`${shim} runs through cmd.exe, which takes a command line of at most ${CMD_LINE_MAX} characters, and this one has ${length}`,
+			{ code: "ENAMETOOLONG", path: shim },
+		),
+	};
+};
+
 /** How to start `bin`: `{ file, args, verbatim }` for spawn or spawnSync (`verbatim` is
     `windowsVerbatimArguments`), or `{ error }` when it cannot be launched; see the file
     header for the Windows rules. */
@@ -206,7 +225,7 @@ export function toolLaunch(bin, args, options = {}) {
 				{ code: NEWLINE_THROUGH_CMD, path: file, spawnargs: args },
 			),
 		};
-	return cmdLaunch(shimCommandLine(file, args));
+	return withinCmdLimit(cmdLaunch(shimCommandLine(file, args)), file);
 }
 
 /** spawnSync for an external tool; see the file header for the Windows rules. */

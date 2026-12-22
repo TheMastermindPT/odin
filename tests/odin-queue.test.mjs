@@ -544,6 +544,19 @@ describe("odin queue, run for real", () => {
 		TIMEOUT,
 	);
 
+	it.runIf(process.platform === "win32")(
+		"a line too long for cmd.exe is exit 126, never the command's own failure",
+		() => {
+			const dir = temp();
+			const file = script(dir, "tool.cmd", ["@echo ran"]);
+			const res = run(join(dir, "queue"), ["--", file, "a".repeat(9000)]);
+			expect(res.status).toBe(126);
+			expect(res.stderr).toContain("8191");
+			expect(res.stderr).not.toContain("the command itself");
+		},
+		TIMEOUT,
+	);
+
 	it(
 		"a queue folder that cannot be used is exit 125, and names the folder",
 		() => {

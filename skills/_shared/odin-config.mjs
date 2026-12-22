@@ -66,6 +66,11 @@
 // `["pnpm", "test"]`. Only an `odin queue` run of exactly these words, from the
 // repository root, is a full-suite run (suite-runs.mjs). Null when left out: no run is.
 //
+// `mutation` holds `{ command? }`: the project's mutation test command as a list of words,
+// like `["stryker", "run", "--mutate", "{files:,}"]`, which `odin queue --mutation <base>`
+// runs with the changed files where its placeholders name them (mutation-words.mjs). Null
+// when left out.
+//
 // Importable: CONFIG_PATH, CROSS_DRIVERS, CROSS_EFFORTS, OdinConfigError, parseOdinConfig,
 // loadOdinConfig, matchesGlob, isGlob, isRootRelative, isFolder, isRatchetId,
 // allowsFinding, and the vocabularies src/config-schema.ts builds the config's JSON
@@ -75,6 +80,7 @@
 import { lstatSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { nearestWithin } from "./edit-distance.mjs";
+import { placeholderProblem } from "./mutation-words.mjs";
 import { SECRET_RULE_IDS, UNCHECKED_RULE_IDS } from "./secret-rules.mjs";
 
 export const CONFIG_PATH = ".odin/config.json";
@@ -98,6 +104,7 @@ export const TOP_KEYS = [
 	"ratchets",
 	"maturity",
 	"suite",
+	"mutation",
 ];
 export const ENTRY_KEYS = ["match", "runner", "root"];
 
@@ -719,18 +726,34 @@ const isWord = (word) => typeof word === "string" && word !== "";
 const isWordList = (value) =>
 	Array.isArray(value) && value.length > 0 && value.every(isWord);
 
-/** The checked `suite.command`: its words, or null when left out. */
-const suiteCommandOf = (command) => {
+/** The checked command `name`: its words, or null when left out. */
+const commandOf = (name, command) => {
 	if ((command ?? null) === null) return null;
 	if (isWordList(command)) return [...command];
-	throw new OdinConfigError("suite.command must be a list of words");
+	throw new OdinConfigError(`${name} must be a list of words`);
 };
 
 /** The checked `suite` section: `{ command }`, null when left out. */
 const suiteOf = (section) => {
 	if (!isObject(section)) throw new OdinConfigError("suite must be an object");
 	rejectUnknownKey("suite", section, SUITE_KEYS);
-	return { command: suiteCommandOf(section.command) };
+	return { command: commandOf("suite.command", section.command) };
+};
+
+// `mutation`: the mutation test command's words (see the header). None when left out.
+export const MUTATION_KEYS = ["command"];
+const MUTATION_EXAMPLE = ` — example: ${JSON.stringify({ command: ["stryker", "run", "--mutate", "{files:,}"] })}`;
+
+/** The checked `mutation` section: `{ command }`, null when left out. */
+const mutationOf = (section) => {
+	if (!isObject(section))
+		throw new OdinConfigError("mutation must be an object");
+	rejectUnknownKey("mutation", section, MUTATION_KEYS);
+	const command = commandOf("mutation.command", section.command);
+	const problem = command === null ? null : placeholderProblem(command);
+	if (problem !== null)
+		throw new OdinConfigError(`mutation.command ${problem}`);
+	return { command };
 };
 
 /** `text` parsed as JSON; throws an OdinConfigError when it is not JSON. The parser's
@@ -794,6 +817,7 @@ export const parseOdinConfig = (text) => {
 		ratchets: ratchetsOf(config.ratchets ?? []),
 		maturity: maturityOf(config.maturity),
 		suite: withExample(suiteOf, SUITE_EXAMPLE)(config.suite ?? {}),
+		mutation: withExample(mutationOf, MUTATION_EXAMPLE)(config.mutation ?? {}),
 	};
 };
 
@@ -849,6 +873,7 @@ export const loadOdinConfig = (root) => {
 			ratchets: [],
 			maturity: DEFAULT_MATURITY,
 			suite: { command: null },
+			mutation: { command: null },
 		};
 	const config = parseOdinConfig(text);
 	config.runners.forEach((entry, i) => {

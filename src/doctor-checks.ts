@@ -33,6 +33,7 @@ import {
 	type GuidanceReport,
 	NOT_TRACKED,
 } from "./guidance-staleness.ts";
+import { detectMutation, mutationHint } from "./init-mutation.ts";
 
 export const CHECK_IDS = [
 	"node",
@@ -316,13 +317,21 @@ const factsOf = (
 	};
 };
 
-/** The config as doctor reports it, and its DB stats part read in `env`. Never
-    execute anything from the config: today it holds no commands (odin-config.mjs
-    only lets it pick a known runner), and if a later key adds one, doctor only
-    prints it verbatim, here, as written. */
+/** The `mutation.command` a project with a mutation tool could set, as information
+    (init-mutation.ts); nothing once it is configured. */
+const mutationPart = (read: ConfigRead, root: string): string[] => {
+	const configured =
+		read.kind === "valid" ? read.config.mutation.command : null;
+	const hint = mutationHint(detectMutation(root, configured));
+	return hint === null ? [] : [hint];
+};
+
+/** The config as doctor reports it, its DB stats part read in `env` and its mutation
+    part in the project at `root`. Never execute anything from the config: doctor only
+    names a command (`suite.command`, `mutation.command`), it runs none. */
 export const configCheck = (
 	read: ConfigRead,
-	env: NodeJS.ProcessEnv,
+	{ env, root }: { readonly env: NodeJS.ProcessEnv; readonly root: string },
 ): Check => {
 	if (read.kind === "invalid") return check("config", "problem", read.message);
 	const facts = factsOf(read);
@@ -330,6 +339,7 @@ export const configCheck = (
 		facts.what,
 		dbStatsPart(facts.statsEnv, env),
 		`maturity: ${facts.maturity} (config)`,
+		...mutationPart(read, root),
 	];
 	return check("config", "ok", parts.join("; "), facts.entries);
 };

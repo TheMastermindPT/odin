@@ -21,8 +21,8 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { contentHashOf } from "../skills/_shared/approval-match.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
-import { contentHashOf } from "../skills/_shared/validate-artifact.mjs";
 import { listWorktrees, type Worktree } from "../skills/_shared/worktrees.mjs";
 import type { AbsPath, Slug } from "./packet-types.ts";
 import {

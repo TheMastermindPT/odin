@@ -18,8 +18,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { approvedCopies } from "../skills/_shared/approval-copies.mjs";
 import { realPath } from "../skills/_shared/real-path.mjs";
-import { approvedCopies } from "../skills/_shared/validate-artifact.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");

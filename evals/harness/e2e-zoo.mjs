@@ -43,9 +43,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
+import { approvedCopyDir } from "../../skills/_shared/approval-copies.mjs";
 import { readAllCycleLogs } from "../../skills/_shared/cycles.mjs";
 import { isMain } from "../../skills/_shared/is-main.mjs";
-import { approvedCopyDir } from "../../skills/_shared/validate-artifact.mjs";
 import { approve } from "../../tests/fixtures/zoo/approvals.mjs";
 import { odinIn, zooRepo } from "../../tests/fixtures/zoo/repo.mjs";
 

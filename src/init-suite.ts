@@ -11,7 +11,7 @@
 //   go.mod: go test ./...
 // A package script also gives its text (`script`), so the developer sees what runs.
 //
-// Importable: Project, SuiteProposal, detectSuite, suiteWords.
+// Importable: Project, SuiteProposal, detectSuite, suiteWords, textOf, packageManager.
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -49,12 +49,15 @@ const LOCKFILES: readonly (readonly [string, string])[] = [
 	["bun.lock", "bun"],
 ];
 
-/** True when `file` (from the root) exists in `project`. */
-const has = ({ root }: Project, file: string): boolean =>
+/** Where the project's own files are read: its top folder. */
+type Rooted = Pick<Project, "root">;
+
+/** True when `file` (from the root) exists in the project. */
+const has = ({ root }: Rooted, file: string): boolean =>
 	existsSync(join(root, file));
 
 /** The text of `file` (from the root), or undefined when it cannot be read. */
-const textOf = ({ root }: Project, file: string): string | undefined => {
+export const textOf = ({ root }: Rooted, file: string): string | undefined => {
 	try {
 		return readFileSync(join(root, file), "utf-8");
 	} catch {
@@ -74,7 +77,8 @@ const testScript = (project: Project): string | undefined => {
 	}
 };
 
-const packageManager = (project: Project): string =>
+/** The package manager the project's lockfile names; npm without one. */
+export const packageManager = (project: Rooted): string =>
 	LOCKFILES.find(([lock]) => has(project, lock))?.[1] ?? "npm";
 
 const fromPackageJson: Source = (project) => {

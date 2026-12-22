@@ -19,10 +19,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
-import {
-	contentHashOf,
-	stampArtifact,
-} from "../skills/_shared/validate-artifact.mjs";
+import { contentHashOf } from "../skills/_shared/approval-match.mjs";
+import { stampArtifact } from "../skills/_shared/validate-artifact.mjs";
 import { git, initRepo } from "./helpers/git-fixtures.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 

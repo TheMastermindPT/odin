@@ -8,7 +8,8 @@
 // and in their order; only a missing `version` is added (after `$schema`, else first)
 // and, in the solo profile, a missing `$schema` (first). An existing team config is
 // shared, so it never gets a `$schema` it lacks: a teammate's run never proposes
-// changing it. An existing `$schema` is kept as written. When nothing is missing the file is
+// changing it. An existing `$schema` is kept as written. The schema file is planned only
+// for a config that points at it (pointsAtSchema). When nothing is missing the file is
 // left as written, its spacing included. The merged config must pass the one parser
 // (odin-config.mjs parseOdinConfig); a config it rejects throws its OdinConfigError,
 // which names the problem, and init is broken.
@@ -23,7 +24,7 @@
 // between, so no choice is deterministic: no entry is written and each such test is
 // listed in the diagnostics for the developer to settle by hand.
 //
-// Importable: SCHEMA_FILE, planConfig, runnerNotes.
+// Importable: SCHEMA_FILE, pointsAtSchema, planConfig, runnerNotes.
 
 import {
 	CONFIG_PATH,
@@ -58,6 +59,10 @@ const objectOf = (text: string): Json => {
 /** `config` with `$schema` added first when missing; any `$schema` is kept. */
 const withSchema = (config: Json): Json =>
 	"$schema" in config ? config : { $schema: SCHEMA_REF, ...config };
+
+/** True when the `$schema` of `config` names the schema file beside it. */
+export const pointsAtSchema = ({ $schema: ref }: Json): boolean =>
+	typeof ref === "string" && ref.replace(/^\.\//, "") === SCHEMA_REF.slice(2);
 
 /** `config` with `version: 1` added after `$schema` (else first) when missing. */
 const withVersion = (config: Json): Json =>

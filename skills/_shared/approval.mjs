@@ -24,7 +24,7 @@
 //     validation; one `error:` line each.
 // record: after the developer approved, runs validate-artifact --finalizing (with the
 //   `--slice` options given), stamps `content_hash`, and saves the exact file as
-//   `approved-<content_hash>.md` in the artifact's evidence folder (validate-artifact.mjs
+//   `approved-<content_hash>.md` in the artifact's evidence folder (approval-copies.mjs
 //   approvedCopyDir: `.odin/evidence/<stem>/`, or for a file of a feature folder
 //   `.odin/evidence/features/<slug>/<path without .md>/`), with its sidecar
 //   `approved-<content_hash>.json` (`content_hash`, `file_sha256`, `recorded_at`,
@@ -41,15 +41,16 @@
 // A broken call (usage, unreadable artifact, git failing, a tampered copy) prints
 // `approval: broken: <detail>` on stderr and exits 2, never a verdict.
 //
-// Importable: checkApproval, inspectApproval (read-only: no validation, no stamp),
+// Whether a document still matches its approval is approval-match.mjs's answer
+// (inspectApproval); check adds the validation and the stamp to it.
+//
+// Importable: checkApproval, inspectApproval (approval-match.mjs's, read-only),
 // recordApproval, approvalFile (structured results; they throw on a broken call), the
 // human-answer rule `odin decide` shares (src/decide.ts): approvalPlaceOf,
 // readLastAnswer, isFreshHere, ANSWER_WINDOW_MS, CLOCK_AHEAD_MS, and the record rules
-// acceptance.mjs shares: latestOf, nextRecordedAt, provenanceFor, isProvenance,
-// sidecarTime.
+// acceptance.mjs shares: nextRecordedAt, provenanceFor, isProvenance.
 
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import {
 	copyFileSync,
 	existsSync,
@@ -59,114 +60,21 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
-import { appendOnlyProblems } from "./append-only.mjs";
+import { dirname, join, resolve } from "node:path";
+import { approvedCopyDir, artifactHome } from "./approval-copies.mjs";
+import {
+	datedCopies,
+	fileSha256,
+	inspectApproval,
+	sidecarOf,
+} from "./approval-match.mjs";
 import { cycleShardId } from "./cycles.mjs";
 import { isMain } from "./is-main.mjs";
 import { realArg, realPosix, useRealCwd } from "./real-path.mjs";
-import {
-	approvedCopies,
-	approvedCopyDir,
-	artifactHome,
-	contentHashOf,
-	stampArtifact,
-	validateArtifact,
-} from "./validate-artifact.mjs";
+import { stampArtifact, validateArtifact } from "./validate-artifact.mjs";
 import { listWorktrees } from "./worktrees.mjs";
 
-/** The sidecar of an approved copy: `approved-<content_hash>.json` beside it. */
-const sidecarOf = (copy) => copy.replace(/\.md$/, ".json");
-
-/** sha256 of the file at `path` with CRLF read as LF, so a checkout that converts line
-    ends keeps the same hash. */
-const fileSha256 = (path) =>
-	createHash("sha256")
-		.update(readFileSync(path, "utf-8").replace(/\r\n/g, "\n"))
-		.digest("hex");
-
-/** The parsed sidecar of `copy`, or undefined without one; throws when it cannot be read. */
-const readSidecar = (copy) => {
-	const sidecar = sidecarOf(copy);
-	if (!existsSync(sidecar)) return undefined;
-	try {
-		return JSON.parse(readFileSync(sidecar, "utf-8"));
-	} catch {
-		throw new Error(`unreadable approval sidecar: ${sidecar}`);
-	}
-};
-
-/** Throws unless the sidecar's `file_sha256`, when it has one, matches `copy`. */
-const verifyCopy = (copy, side) => {
-	if (side.file_sha256 === undefined) return;
-	if (side.file_sha256 !== fileSha256(copy))
-		throw new Error(
-			`approved copy changed after it was recorded (file_sha256 mismatch): ${copy}`,
-		);
-};
-
-/** When the sidecar of `copy` says it was recorded (ms), or undefined without a sidecar.
-    A sidecar that cannot be read, or a copy that no longer matches it, is broken. */
-export const sidecarTime = (copy) => {
-	const side = readSidecar(copy);
-	if (side === undefined) return undefined;
-	const at = Date.parse(side?.recorded_at);
-	if (Number.isNaN(at))
-		throw new Error(`unreadable approval sidecar: ${sidecarOf(copy)}`);
-	verifyCopy(copy, side);
-	return at;
-};
-
-/** The commit time (ms) of the commit that added `copy`, or undefined when git never had
-    it (untracked, or no repository). Any other git failure is broken. */
-const addedAt = (copy) => {
-	const res = spawnSync(
-		"git",
-		["log", "--diff-filter=A", "--format=%ct", "-1", "--", basename(copy)],
-		{ cwd: dirname(copy), encoding: "utf-8" },
-	);
-	if (res.status !== 0) {
-		if (/not a git repository/i.test(res.stderr)) return undefined;
-		throw new Error(`git log failed: ${res.stderr.trim().split("\n")[0]}`);
-	}
-	const seconds = res.stdout.trim();
-	return seconds ? Number(seconds) * 1000 : undefined;
-};
-
-/** When `copy` was recorded: its sidecar, else the commit that added it, else
-    undefined. A file time is never used: git does not keep it. */
-const recordedAt = (copy) => sidecarTime(copy) ?? addedAt(copy);
-
-/** The approved copies of `artifact` with when each was recorded. */
-const datedCopies = (artifact) =>
-	approvedCopies(artifact).map((path) => ({
-		path,
-		at: recordedAt(path),
-		name: basename(path),
-	}));
-
-/** The latest of `records` (`{ path, at, name }`, `name` standing for the content; the
-    one tie rule, shared with acceptance.mjs): `{ path }`, `{ tied: [paths] }` when
-    records of different content are equally newest, or `{}` for none. */
-export const latestOf = (records) => {
-	const [first, ...rest] = records.toSorted((a, b) => b.at - a.at);
-	if (!first) return {};
-	const tied = rest.filter((r) => r.at === first.at && r.name !== first.name);
-	return tied.length
-		? { tied: [first, ...tied].map((r) => r.path) }
-		: { path: first.path };
-};
-
-/** The newest approved copy of `artifact` (the latest approval governs): `{ path }`,
-    `{ tied: [paths] }` (latestOf), `{ undated: [paths] }` when several copies exist
-    and some have no recorded time (no sidecar, never committed), or `{}`. A lone copy
-    needs no date. */
-const newestApprovedCopy = (artifact) => {
-	const copies = datedCopies(artifact);
-	if (copies.length === 1) return { path: copies[0].path };
-	const undated = copies.filter((c) => c.at === undefined);
-	if (undated.length) return { undated: undated.map((c) => c.path) };
-	return latestOf(copies);
-};
+export { inspectApproval };
 
 /** Validate (without the old hash, which is about to change) and stamp. A relative
     `parent:` is resolved from the repository folder holding `artifact` (artifactHome),
@@ -182,69 +90,23 @@ const validateAndStamp = (artifact, root, options) => {
 
 const ask = (reason, changes = []) => ({ decision: "ask", reason, changes });
 
-/** Why the newest approved copy cannot be told, or null when one governs. */
-const unknownLatest = ({ tied, undated }) => {
-	if (undated)
-		return `cannot tell which approved copy is the latest: no recorded time (no sidecar, never committed) for ${undated.join(", ")}`;
-	if (tied)
-		return `cannot tell which approved copy is the latest: ${tied.join(", ")}`;
-	return null;
-};
-
 /** Does `artifact` keep its approval? `{ decision: "keep", copy, contentHash }`,
     `{ decision: "ask", reason, changes }` or `{ decision: "invalid", errors }`; throws
     on a broken call. A relative `parent:` resolves from the folder holding `artifact`'s
     `.odin/`, falling back to `root` outside `.odin/artifacts/`. */
 export const checkApproval = (artifact, root = process.cwd()) => {
-	const newest = newestApprovedCopy(artifact);
-	const unknown = unknownLatest(newest);
-	if (unknown) return ask(unknown);
-	if (!newest.path) return ask("no approved copy yet (first approval)");
-	const problems = appendOnlyProblems(newest.path, artifact);
-	if (problems.length)
+	const seen = inspectApproval(artifact);
+	if (seen.state === "unknown") return ask(seen.reason);
+	if (seen.state === "none")
+		return ask("no approved copy yet (first approval)");
+	if (seen.state === "reopens")
 		return ask(
-			`changes beyond the append-only rule since ${newest.path}`,
-			problems,
+			`changes beyond the append-only rule since ${seen.copy}`,
+			seen.changes,
 		);
 	const { errors, hash } = validateAndStamp(artifact, root, {});
 	if (errors) return { decision: "invalid", errors };
-	return { decision: "keep", copy: newest.path, contentHash: hash };
-};
-
-const bodyHashOf = (path) =>
-	contentHashOf(readFileSync(path, "utf-8").replace(/\r\n/g, "\n"));
-
-/** Read-only checkApproval: what the newest approved copy says about `artifact`, with
-    nothing validated or stamped. `{ state: "none" }`, `{ state: "unknown", reason }`
-    (which copy governs cannot be told), `{ state: "matches", copy }` (same body),
-    `{ state: "append-only", copy }` (only allowed additions: check would keep) or
-    `{ state: "reopens", copy, changes }`; throws on a broken call (a tampered copy). */
-export const inspectApproval = (artifact) => {
-	const newest = newestApprovedCopy(artifact);
-	const unknown = unknownLatest(newest);
-	if (unknown) return { state: "unknown", reason: unknown };
-	if (!newest.path) return { state: "none" };
-	const copy = newest.path;
-	const provenance = provenanceState(copy);
-	// Same bytes (line ends aside) is a match. A body match alone is not: the body hash
-	// skips the frontmatter, where a lowered `lane:` or a changed `parent:` reopens
-	// approval just as `check` says.
-	if (fileSha256(copy) === fileSha256(artifact))
-		return { state: "matches", copy, provenance };
-	const changes = appendOnlyProblems(copy, artifact);
-	if (changes.length) return { state: "reopens", copy, changes, provenance };
-	return bodyHashOf(copy) === bodyHashOf(artifact)
-		? { state: "matches", copy, provenance }
-		: { state: "append-only", copy, provenance };
-};
-
-/** What the sidecar of `copy` says about where its approval came from: "recorded"
-    (a human answer), "none" (`provenance: null`) or "legacy" (no sidecar, or one
-    written before provenance was kept). */
-const provenanceState = (copy) => {
-	const side = readSidecar(copy);
-	if (!side || !Object.hasOwn(side, "provenance")) return "legacy";
-	return side.provenance === null ? "none" : "recorded";
+	return { decision: "keep", copy: seen.copy, contentHash: hash };
 };
 
 export const ANSWER_WINDOW_MS = 15 * 60_000;

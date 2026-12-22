@@ -26,6 +26,10 @@ export declare const isCiConfig: (path: string) => boolean;
 export declare const isContainerFile: (path: string) => boolean;
 export declare const isManifest: (path: string) => boolean;
 export declare const isInstallInput: (path: string) => boolean;
+/** A reviewable source extension, in any supported language. */
+export declare const isSource: (path: string) => boolean;
+/** A generated or vendored path (build output, coverage, dependencies, artifacts). */
+export declare const isGenerated: (path: string) => boolean;
 /** A media file (image, video, audio, font, PDF). */
 export declare const isMedia: (path: string) => boolean;
 /** `[label, predicate]` per schema or API-surface kind. */

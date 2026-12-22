@@ -192,6 +192,30 @@ describe.skipIf(!windows)("spawn-tool — Windows .cmd shims", () => {
 		},
 	);
 
+	it("refuses a line that cmd.exe would call too long, and runs the longest one it takes", () => {
+		const dir = tempDir("odin-spawn-long-");
+		writeFileSync(join(dir, "ran.cmd"), "@echo ran\r\n");
+		const run = (length) =>
+			spawnToolSync("ran", ["a".repeat(length)], {
+				env: envWithPath(dir),
+				encoding: "utf-8",
+			});
+		// The whole line: cmd.exe, its options, the quotes, the shim and the argument.
+		const line = [
+			process.env.ComSpec || "cmd.exe",
+			`/d /s /c "${join(dir, "ran.cmd")} ^^^"^^^""`,
+		].join(" ");
+		const longest = 8191 - line.length;
+		const fits = run(longest);
+		expect(fits.error).toBeUndefined();
+		expect(fits.stdout.trim()).toBe("ran");
+
+		const over = run(longest + 1);
+		expect(over.error?.code).toBe("ENAMETOOLONG");
+		expect(over.error?.message).toContain("8191");
+		expect(over.status).toBeNull();
+	});
+
 	it("finds an extensionless name as its .cmd, the way cmd.exe does", () => {
 		const dir = shimDir();
 		expect(resolveCommand("echoargs", { env: envWithPath(dir) })).toBe(

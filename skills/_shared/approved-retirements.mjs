@@ -1,7 +1,7 @@
 // approved-retirements.mjs: the `- Retires` lines (proof-lines.mjs) the developer approved
 // in a slice's contract, the only ones that count.
 //
-// They are read from the approved copy that governs the slice (approval.mjs), never from
+// They are read from the approved copy that governs the slice (approval-match.mjs), never from
 // the slice file, and only while that approval holds (`matches` or `append-only`) and has
 // the developer's recorded answer: a copy recorded without one could be an agent's own.
 // These places are left out, since an approval there is not asked for, not shown, or not
@@ -16,9 +16,8 @@
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { linesByApproval } from "./append-only.mjs";
-import { inspectApproval } from "./approval.mjs";
+import { contentHashOf, inspectApproval } from "./approval-match.mjs";
 import { isRetirement } from "./proof-lines.mjs";
-import { contentHashOf } from "./validate-artifact.mjs";
 
 const read = (path) => readFileSync(path, "utf-8").replace(/\r\n/g, "\n");
 
