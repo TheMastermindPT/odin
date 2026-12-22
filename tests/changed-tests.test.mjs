@@ -218,6 +218,62 @@ describe("sinceBase", () => {
 		expect(stateOf(test, `${one}\n${one}`, one)).toBe("unsure");
 	});
 
+	const IT = 'it("B38: r", () => {});';
+	const own = (mark) => method("").replace("    def", `    ${mark}\n    def`);
+	it.each([
+		["describe.each over a variable", JS_TEST, group("describe.each(ROWS)")],
+		["describe.each with a spread", JS_TEST, group("describe.each([...R])")],
+		["it.each over a variable", JS_TEST, 'it.each(ROWS)("B38: r", () => {});'],
+		["a template table", JS_TEST, `it.each\`n\n\${N}\`("B38: r", () => {});`],
+		["a for loop", JS_TEST, `for (const n of N) {\n\t${IT}\n}`],
+		["a for loop with no braces", JS_TEST, `for (const n of N)\n\t${IT}`],
+		[
+			"a describe in a loop",
+			JS_TEST,
+			`for (const n of N) ${group("describe")}`,
+		],
+		["forEach", JS_TEST, `N.forEach((n) => {\n\t${IT}\n});`],
+		[
+			"forEach with no braces",
+			JS_TEST,
+			`[1].forEach((n) => ${IT.slice(0, -1)});`,
+		],
+		["a class table", PY_TEST, method(ROWS.replace("[1]", "ROWS"))],
+		["a function table", PY_TEST, own('@pytest.mark.parametrize("n", ROWS)')],
+		["a mark in a variable", PY_TEST, own("@cases")],
+		["a pytestmark variable", PY_TEST, `pytestmark = CASES\n${method("")}`],
+		[
+			"a loop in the class",
+			PY_TEST,
+			"class TestR:\n    for n in N:\n        def test_b38_r(self):\n            pass\n",
+		],
+	])("%s is unsure, never unchanged", (_name, test, text) => {
+		expect(stateOf(test, text, `${text}\n`)).toBe("unsure");
+	});
+
+	it.each([
+		[
+			"nested describes",
+			JS_TEST,
+			`describe("o", function () {\n${group("describe")}});`,
+		],
+		["no semicolons", JS_TEST, `if (a) b()\nsetup()\n${IT}`],
+		[
+			"a typed literal table",
+			["tests/a.test.ts", "B38: r"],
+			'it.each<Row>([{ n: 1, s: "a b" }, { n: -1.5, s: null }])("B38: r", () => {});',
+		],
+		[
+			"a literal pytest table",
+			PY_TEST,
+			own(
+				'@pytest.mark.parametrize("n", [pytest.param(1, id="a b"), None])  # why',
+			),
+		],
+	])("%s can still be unchanged", (_name, test, text) => {
+		expect(stateOf(test, text, `${text}\n`)).toBe("unchanged");
+	});
+
 	it("a file git cannot read is broken with its own message, never unchanged", () => {
 		const s = slice(
 			{ "tests/test_a.py": OLD_PY },

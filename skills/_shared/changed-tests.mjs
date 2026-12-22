@@ -7,13 +7,13 @@
 // A test is compared by its own text (repo-view.mjs locateIn: decorators and an `it.each`
 // table included) and by the skips, marks and tables of what encloses it (testFrame), at
 // the path its file had at the base: a test that only moved, in its file or with it, is
-// unchanged. A change elsewhere (a helper, a fixture, a table held in a variable) is not
-// seen, so a test proved by one is named by its title on a Test line.
+// unchanged. A change elsewhere (a helper, a fixture) is not seen, so a
+// test proved by one is named by its title on a Test line.
 //
 // `unsure` is a test the text cannot be told for (its file cannot be scanned on a side, its
-// title stands outside a test call on both, or a side holds the title more than once):
-// never read as unchanged. A file git
-// cannot read throws, naming the change set (degrade-distinguishes-broken).
+// title stands outside a test call on both, a side holds the title more than once, its
+// table names a variable, or a loop or callback makes it): never read as unchanged. A file
+// git cannot read throws, naming the change set (degrade-distinguishes-broken).
 //
 // Importable: sinceBase.
 
@@ -50,7 +50,9 @@ const compared = (before, after) => {
 const framed = (before, after) => {
 	if (before.copies > 1 || after.copies > 1)
 		return { state: "unsure", why: "the file holds its title more than once" };
-	return before.around === after.around ? { state: "unchanged" } : CHANGED;
+	if (before.around !== after.around) return CHANGED;
+	const why = before.unseen ?? after.unseen;
+	return why === undefined ? { state: "unchanged" } : { state: "unsure", why };
 };
 
 /** What the slice made of the test `title` in the file at `path` of its candidate's `view`

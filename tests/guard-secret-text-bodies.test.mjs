@@ -88,6 +88,7 @@ describe("a command that could open or write the file", () => {
 			"cat > a.md <<'E'\ncat .env\nE\nsh <a.md",
 		],
 		...[
+			"sh<a.md",
 			"cat a.md | bash",
 			'eval "$(cat a.md)"',
 			"cat a.md | xargs cat",
