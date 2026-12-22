@@ -37,7 +37,6 @@ import {
 	latestOf,
 	nextRecordedAt,
 	provenanceFor,
-	readLastAnswer,
 	sidecarTime,
 } from "./approval.mjs";
 import { git } from "./commit-marks.mjs";
@@ -270,7 +269,7 @@ const SLICE_FILE =
 /** `2026-01-02T03:04:05.006Z` as a file name part. */
 const stamp = (iso) => iso.replace(/[-:.]/g, "");
 
-/** The worktree `artifact` is accepted from (approvalPlaceOf), its git dir and the full commit `rev`
+/** The worktree `artifact` is accepted from (approvalPlaceOf) and the full commit `rev`
     names there; throws when there is none. */
 const candidateOf = (artifact, rev, root) => {
 	const place = approvalPlaceOf(artifact, root);
@@ -279,7 +278,7 @@ const candidateOf = (artifact, rev, root) => {
 	const commit = commitAt(place.worktree, rev);
 	if (commit === null)
 		throw new Error(`--commit ${rev} does not name a commit`);
-	return { worktree: place.worktree, gitDir: place.gitDir, commit };
+	return { worktree: place.worktree, commit };
 };
 
 const WRITTEN_LINE = /^(.+):([1-9]\d*)$/;
@@ -299,7 +298,8 @@ const isWrittenLine = (place, root) => {
     That one never claims a human answer, however fresh the last one is: it was to another
     question. */
 const originOf = (artifact, root, { evidence, ...clock }) => {
-	if (evidence === undefined) return provenanceFor(artifact, root, clock);
+	if (evidence === undefined)
+		return provenanceFor(artifact, root, { ...clock, kind: "accept" });
 	if (!isWrittenLine(evidence, root))
 		throw new Error(
 			`--evidence ${evidence} is not <path:line> of a written line`,
@@ -311,16 +311,12 @@ const originOf = (artifact, root, { evidence, ...clock }) => {
 };
 
 /** Whether the contract was approved at `approvedAt` (ms) between the question and the
-    answer of the last human answer in `gitDir`. Only an answer given through `odin run`
+    answer that an acceptance came from (provenanceFor). Only an answer given through `odin run`
     says when its question was asked (src/run-answer.ts). One given before the approval,
     such as the answer that approved it, is not about what was built since. */
-const isApprovedBetween = (gitDir, approvedAt) => {
-	const { last } = readLastAnswer(join(gitDir, "odin", "last-answer.json"));
-	return (
-		Date.parse(last?.question_at) < approvedAt &&
-		Date.parse(last?.at) > approvedAt
-	);
-};
+const isApprovedBetween = ({ provenance, question_at }, approvedAt) =>
+	Date.parse(question_at) < approvedAt &&
+	Date.parse(provenance?.asked_at) > approvedAt;
 
 const refused = (reason, changes = []) => ({
 	decision: "refused",
@@ -348,7 +344,7 @@ export const recordAcceptance = (
 		);
 	const contract = governingContract(artifact);
 	if (contract.problem) return refused(contract.problem, contract.changes);
-	const { worktree, gitDir, commit } = candidateOf(artifact, rev, root);
+	const { worktree, commit } = candidateOf(artifact, rev, root);
 	const built = buildBranchOf(artifact, worktree, commit);
 	if (built.problem) return refused(built.problem);
 	// Later than the approval too, so a clock step back never voids it at once.
@@ -356,9 +352,10 @@ export const recordAcceptance = (
 		...recordsOf(artifact),
 		contract,
 	]).toISOString();
-	const { provenance, note } = originOf(artifact, root, options);
+	const origin = originOf(artifact, root, options);
+	const { provenance, note } = origin;
 	// The question may have been about the contract before this one.
-	if (provenance !== null && isApprovedBetween(gitDir, contract.at))
+	if (isApprovedBetween(origin, contract.at))
 		return refused(
 			"its contract was approved after the question of the last answer was asked; ask for the acceptance again",
 		);

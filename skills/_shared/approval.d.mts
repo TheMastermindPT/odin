@@ -94,12 +94,26 @@ export declare const approvalPlaceOf: (
 	root?: string,
 ) => ApprovalPlace;
 
-/** The latest human answer as the cycle hook keeps it. */
+/** The decision of `odin run` that an answer was given to, and what it may prove. */
+export type KeptDecision = {
+	readonly id: string;
+	readonly state: string;
+	readonly feature: string | null;
+	/** The slice file it is about; null for the whole feature. */
+	readonly file: string | null;
+	readonly grants: "accept" | "approve" | null;
+};
+
+/** The latest human answer as the cycle hook keeps it, or as src/run-answer.ts does. */
 export type LastAnswer = {
 	readonly at: string;
 	readonly session_id?: string | null;
 	readonly worktree: string | null;
 	readonly questions: readonly AnsweredQuestion[];
+	/** When its question was asked; only from `odin run`. */
+	readonly question_at?: string | null;
+	/** Only of an answer that src/run-decision.ts kept. */
+	readonly decision?: KeptDecision;
 };
 
 export declare const readLastAnswer: (file: string) =>
