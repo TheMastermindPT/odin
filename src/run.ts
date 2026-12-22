@@ -78,7 +78,7 @@ import { maxFeatures, startWithin } from "./run-limit.ts";
 import { LIST_SCHEMA, listQuestions } from "./run-list.ts";
 import { loadEnv } from "./run-load.ts";
 import { RunLog, type Step } from "./run-log.ts";
-import { CONTINUE, pauseOf } from "./run-pause.ts";
+import { CONTINUE, type Pause, pauseOf } from "./run-pause.ts";
 import {
 	answerPrompt,
 	answerWith,
@@ -98,7 +98,7 @@ import {
 	Unsure,
 	watchTurn,
 } from "./run-watch.ts";
-import { sleep } from "./sleep.ts";
+import { restOrStop, sleep } from "./sleep.ts";
 import { type Repo, readRepo } from "./status-git.ts";
 
 const USAGE =
@@ -113,6 +113,8 @@ export type RunAt = {
 	readonly say: (line: string) => void;
 	readonly sleep: (ms: number) => void;
 	readonly now: () => number;
+	/** Sleeps while the usage limit lasts: false when Ctrl+C ended it. `sleep` without it. */
+	readonly wait?: (ms: number) => boolean;
 };
 
 type Call = {
@@ -223,6 +225,7 @@ type Ending =
 	| "kept"
 	| "nothing-changed"
 	| "max-steps"
+	| "interrupted"
 	| "dry-run";
 
 const COLUMN = 12;
@@ -430,22 +433,53 @@ class Run {
 		}
 	}
 
-	/** Sleeps until `until`, a little at a time, so that a computer that slept counts. */
-	#waitUntil(until: number): void {
-		const { sleep, now } = this.#at;
-		for (let left = until - now(); left > 0; left = until - now())
-			sleep(Math.min(left, NAP_MS));
+	/** Sleeps until `until`, a little at a time, so that a computer that slept counts,
+	    and no longer than `until` asks however the clock goes; false when Ctrl+C ended
+	    it. */
+	#waitUntil(until: number): boolean {
+		const { sleep, now, wait } = this.#at;
+		const rest =
+			wait ??
+			((ms: number): boolean => {
+				sleep(ms);
+				return true;
+			});
+		for (let left = until - now(); left > 0; ) {
+			const nap = Math.min(left, NAP_MS);
+			if (!rest(nap)) return false;
+			left = Math.min(left - nap, until - now());
+		}
+		return true;
 	}
 
 	/** Why the run stops at the limit of `step`, and how to go on. */
-	#limitStop(step: Step, why: string, { isReached, detail }: Limited): Stopped {
-		const goOn = isReached
-			? `, or ${answerWith(step, "go on")} to let the same session go on`
-			: "";
-		return new Stopped(
-			`${why}. Run odin run again after that to start the step anew${goOn}`,
-			detail,
+	#limitStop(step: Step, why: string, limited: Limited): Stopped {
+		const after = `Run odin run again after that to start the step anew${goOnOf(step, limited)}`;
+		return new Stopped(`${why}. ${after}`, limited.detail);
+	}
+
+	/** The stop when Ctrl+C ended the wait for the limit of `step`. */
+	#interrupted(step: Step, limited: Limited): CommandResult {
+		const line = `stopped with Ctrl+C while waiting for the Claude usage limit; run odin run again after the reset to start the step anew${goOnOf(step, limited)}`;
+		return this.#stop(
+			"interrupted",
+			{ state: "usage-limit", next: "odin run" },
+			line,
 		);
+	}
+
+	/** The wait at the limit of `step`; a Stopped when the run does not wait. */
+	#pauseAt(
+		step: Step,
+		limited: Limited,
+		{ prompt }: Retry,
+		again: number,
+	): Pause & { readonly kind: "wait" } {
+		if (!limited.isReached && prompt === null)
+			throw this.#limitStop(step, limited.said, limited);
+		const pause = pauseOf(limited.said, this.#at.now(), again);
+		if (pause.kind === "stop") throw this.#limitStop(step, pause.why, limited);
+		return pause;
 	}
 
 	/** Waits out the usage limit that ended the turn of `step`, then goes on (see the
@@ -455,15 +489,12 @@ class Run {
 		limited: Limited,
 		retry: Retry,
 	): CommandResult | null {
-		const again = retry.limits > 0 && !limited.isReached ? retry.limits : 0;
-		if (!limited.isReached && retry.prompt === null)
-			throw this.#limitStop(step, limited.said, limited);
-		const pause = pauseOf(limited.said, this.#at.now(), again);
-		if (pause.kind === "stop") throw this.#limitStop(step, pause.why, limited);
+		const again = againOf(limited, retry);
+		const pause = this.#pauseAt(step, limited, retry, again);
 		this.#say(step, pause.line);
 		const until = new Date(pause.until).toISOString();
 		this.#log.add({ event: "paused", id: step.id, turn: step.turn, until });
-		this.#waitUntil(pause.until);
+		if (!this.#waitUntil(pause.until)) return this.#interrupted(step, limited);
 		this.#say(step, "goes on after the usage limit");
 		return this.#resume(step, limited, { ...retry, limits: again + 1 });
 	}
@@ -734,6 +765,17 @@ class Run {
 	}
 }
 
+/** How many times in a row the limit came right after going on: a turn in which the
+    model answered starts the count anew. */
+const againOf = ({ isReached }: Limited, { limits }: Retry): number =>
+	limits > 0 && !isReached ? limits : 0;
+
+/** How the session of `step` may go on after the limit, when it has its prompt. */
+const goOnOf = (step: Step, { isReached }: Limited): string =>
+	isReached
+		? `, or ${answerWith(step, "go on")} to let the same session go on`
+		: "";
+
 /** Whether what a turn brought never reached Claude. */
 const isLost = (error: unknown): boolean =>
 	error instanceof Undelivered ||
@@ -813,6 +855,7 @@ const RUN_SCHEMA = schema.object({
 		"kept",
 		"nothing-changed",
 		"max-steps",
+		"interrupted",
 		"dry-run",
 	]),
 	state: TEXT,
@@ -845,5 +888,6 @@ export const runCommand: Command = {
 			say: (line) => process.stderr.write(`${line}\n`),
 			sleep,
 			now: Date.now,
+			wait: restOrStop,
 		}),
 };

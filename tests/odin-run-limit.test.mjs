@@ -1,13 +1,15 @@
 // tests/odin-run-limit.test.mjs: `odin run` at Claude's usage limit, and the tokens it
 // says a turn used (src/run.ts, run-pause.ts, run-usage.ts, run-watch.ts). A fake `claude`
 // plays the session (helpers/fake-claude.mjs); the real one is never called. A long wait
-// of the run moves its clock instead of the test's: the run sleeps, it never spins.
+// of the run is only counted, as if it passed: the run sleeps, it never spins.
 // The rules behind every case: only a clear limit message makes the run wait; it waits
 // on its own and goes on with the same session; it never waits more than 12 h, nor
 // forever; and usage that Claude did not give is unknown, never 0.
 
+import { spawn } from "node:child_process";
 import { cpSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import { toEnvelope } from "../src/contract.ts";
@@ -23,6 +25,7 @@ const { temp, clean } = temps("odin-run-limit-");
 afterEach(clean);
 
 const MIN = 60_000;
+const BIN = fileURLToPath(new URL("../bin/odin", import.meta.url));
 const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
 
 /** Feature alpha, slice s1 to build in a linked worktree, and the fake host. */
@@ -54,23 +57,23 @@ const nap = () =>
 const SHORT_MS = 2_000;
 
 /** `odin run` in the worktree. A short sleep does the next of `during`, which stays
-    for the next sleep when it returns false; a long one moves the run's clock. */
-const run = (w, during = []) => {
+    for the next sleep when it returns false; a long one only counts, as if it passed. `wait`
+    stands for the wait that Ctrl+C can end, when given. */
+const run = (w, during = [], { wait } = {}) => {
 	const said = [];
 	const left = [...during];
 	const waits = [];
 	const end = Date.now() + scaled(90_000);
-	let skipped = 0;
 	const outcome = runFeature([], {
 		cwd: w.dir,
 		env: w.claude.env,
 		say: (line) => said.push(line),
-		now: () => Date.now() + skipped,
+		now: Date.now,
+		...(wait === undefined ? {} : { wait }),
 		sleep: (ms) => {
 			if (Date.now() > end) throw new Error("the test: still waiting");
 			if (ms > SHORT_MS) {
 				waits.push(ms);
-				skipped += ms;
 				return;
 			}
 			if (left.length > 0 && left[0]() !== false) left.shift();
@@ -96,6 +99,20 @@ const logOf = (w) =>
 		.split("\n")
 		.map((line) => JSON.parse(line));
 
+/** The clock in Lisbon at `ms`: `{ hour, minute }`. */
+const lisbonAt = (ms) => {
+	const parts = new Intl.DateTimeFormat("en-US", {
+		timeZone: "Europe/Lisbon",
+		hourCycle: "h23",
+		hour: "numeric",
+		minute: "numeric",
+	}).formatToParts(ms);
+	const get = (type) => Number(parts.find((part) => part.type === type).value);
+	return { hour: get("hour"), minute: get("minute") };
+};
+
+const pad = (n) => String(n).padStart(2, "0");
+
 /** `4pm`, for an hour of the day from 0 to 23. */
 const hourText = (hour) =>
 	`${hour % 12 === 0 ? 12 : hour % 12}${hour < 12 ? "am" : "pm"}`;
@@ -117,13 +134,14 @@ describe("at Claude's usage limit the run waits by itself", () => {
 		"a limit with a reset time: it says when it goes on, waits, and the same session continues",
 		() => {
 			const w = toBuild();
-			const hour = soon();
+			const { hour, minute } = lisbonAt(Date.now() + 90 * MIN);
+			const twelve = hourText(hour).replace(/(?=[ap]m$)/, `:${pad(minute)}`);
 			const { exitCode, envelope, said, waits } = run(w, [
 				() => w.claude.called(1),
 				() => w.claude.print(text("Working on the tests.")),
 				() =>
 					w.claude.limit(
-						`You've hit your limit · resets ${hourText(hour)} (UTC)`,
+						`You've hit your 5-hour limit · resets ${twelve} (Europe/Lisbon)`,
 						{
 							usage: { input_tokens: 1_000_000, output_tokens: 218_000 },
 						},
@@ -134,9 +152,8 @@ describe("at Claude's usage limit the run waits by itself", () => {
 				}),
 			]);
 			expect(exitCode, JSON.stringify(envelope)).toBe(1);
-			const hh = String(hour).padStart(2, "0");
 			expect(said).toContain(
-				`alpha s1: implement    Claude usage limit reached; going on by itself at ${hh}:00 (UTC). Stop with Ctrl+C.`,
+				`alpha s1: implement    Claude usage limit reached; going on by itself at ${pad(hour)}:${pad(minute)} (Europe/Lisbon). Stop with Ctrl+C.`,
 			);
 			expect(said).toContain(
 				"alpha s1: implement    used 1.2M tokens this turn, 1.2M for this feature",
@@ -146,7 +163,7 @@ describe("at Claude's usage limit the run waits by itself", () => {
 			);
 			const total = waits.reduce((sum, ms) => sum + ms, 0);
 			expect(total).toBeGreaterThan(30 * MIN);
-			expect(total).toBeLessThanOrEqual(2 * 60 * MIN + MIN);
+			expect(total).toBeLessThanOrEqual(91 * MIN);
 			const [one, two, ...more] = w.claude.calls();
 			expect(more).toEqual([]);
 			expect(two).toMatchObject({ turn: "--resume", id: one.id });
@@ -286,6 +303,101 @@ describe("the tokens of a turn", () => {
 			expect(said.join("\n")).not.toMatch(/ 0 tokens/);
 			const [ended] = logOf(w).filter((line) => line.event === "ended");
 			expect(ended.tokens).toBeNull();
+		},
+		TIMEOUT,
+	);
+});
+
+describe("a weekly limit with a date, and Ctrl+C", () => {
+	it(
+		"a weekly limit whose date is less than 12 h away: it waits until then",
+		() => {
+			const at = new Date(Date.now() + 3 * 60 * MIN);
+			const day = `${MONTHS[at.getUTCMonth()]} ${at.getUTCDate()}`;
+			const hour = at.getUTCHours();
+			const w = toBuild();
+			const { said, waits } = run(w, [
+				() => w.claude.called(1),
+				() =>
+					w.claude.limit(
+						`You've hit your weekly limit · resets ${day}, ${hourText(hour)} (UTC)`,
+					),
+				atCall(w, 2, () => {
+					build(w);
+					w.claude.end();
+				}),
+			]);
+			expect(said).toContain(
+				`alpha s1: implement    Claude usage limit reached; going on by itself at ${pad(hour)}:00 (UTC). Stop with Ctrl+C.`,
+			);
+			const total = waits.reduce((sum, ms) => sum + ms, 0);
+			expect(total).toBeGreaterThan(2 * 60 * MIN);
+			expect(total).toBeLessThanOrEqual(3 * 60 * MIN + MIN);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"Ctrl+C during the wait ends the run with its usual stop line",
+		() => {
+			const w = toBuild();
+			const {
+				exitCode,
+				envelope,
+				text: shown,
+			} = run(
+				w,
+				[
+					() => w.claude.called(1),
+					() => w.claude.print(text("Working on the tests.")),
+					() => w.claude.limit("You've hit your limit"),
+				],
+				{ wait: () => false },
+			);
+			expect(exitCode).toBe(1);
+			expect(envelope.data).toMatchObject({ stopped: "interrupted" });
+			expect(shown).toMatch(
+				/^STOP: stopped with Ctrl\+C while waiting for the Claude usage limit; run odin run again after the reset to start the step anew, or odin run --answer-to=\w{8}\.1 --answer="go on" to let the same session go on\n/,
+			);
+			expect(w.claude.calls()).toHaveLength(1);
+		},
+		TIMEOUT,
+	);
+
+	it.skipIf(process.platform === "win32")(
+		"Ctrl+C in the terminal, as SIGINT to the run's process group, gives the same stop line",
+		async () => {
+			const w = toBuild();
+			const child = spawn(process.execPath, [BIN, "run"], {
+				cwd: w.dir,
+				env: w.claude.env,
+				stdio: ["ignore", "pipe", "pipe"],
+				detached: true,
+			});
+			let out = "";
+			let err = "";
+			child.stdout.on("data", (chunk) => {
+				out += chunk;
+			});
+			child.stderr.on("data", (chunk) => {
+				err += chunk;
+			});
+			const closed = new Promise((resolve) => child.once("close", resolve));
+			w.claude.called(1);
+			w.claude.print(text("Working on the tests."));
+			w.claude.limit("You've hit your limit");
+			const end = Date.now() + scaled(60_000);
+			while (!err.includes("Stop with Ctrl+C.")) {
+				if (Date.now() > end) throw new Error(`the test: no wait in ${err}`);
+				await new Promise((resolve) => setTimeout(resolve, 50));
+			}
+			// The line comes just before the sleep starts.
+			await new Promise((resolve) => setTimeout(resolve, 500));
+			process.kill(-child.pid, "SIGINT");
+			expect(await closed).toBe(1);
+			expect(out).toMatch(
+				/^STOP: stopped with Ctrl\+C while waiting for the Claude usage limit/,
+			);
 		},
 		TIMEOUT,
 	);

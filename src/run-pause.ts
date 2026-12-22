@@ -4,8 +4,10 @@
 // Only a failed result that begins with such a message counts (isLimit); any other error
 // stops the run as before. The reset time is read in the time zone the message names, or
 // this computer's when it names none (resetOf). Then the run (pauseOf)
-//   waits   until a minute after the reset, when that is at most MAX_WAIT_MS away; or
-//           RETRY_MS, when the time cannot be read or has just passed;
+//   waits   until a minute after the reset, when that is at most MAX_WAIT_MS away; not
+//           at all when it passed already (a clock that is off: a clock time less than
+//           MAX_WAIT_MS ago, or a date less than half a year ago); RETRY_MS when the
+//           time cannot be read;
 //   stops   when the reset is further away, since the computer need not stay on for days;
 //           when the limit came again right after going on MAX_AGAIN times in a row; or
 //           when a limit without a readable time is still there after MAX_WAIT_MS.
@@ -16,7 +18,7 @@
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
-const DAY = 24 * HOUR;
+const HALF_YEAR = 182 * 24 * HOUR;
 
 /** The longest wait for a reset; one further away stops the run. */
 export const MAX_WAIT_MS = 12 * HOUR;
@@ -152,13 +154,13 @@ const nextAt = (
 	const today = wallOf(zone, now);
 	if (date === null) {
 		const at = instantOf(zone, { ...today, hour, minute });
-		return at < now - HOUR
+		return at < now - MAX_WAIT_MS
 			? instantOf(zone, { ...today, day: today.day + 1, hour, minute })
 			: at;
 	}
 	const wall = { year: today.year, ...date, hour, minute };
 	const at = instantOf(zone, wall);
-	return at < now - DAY
+	return at < now - HALF_YEAR
 		? instantOf(zone, { ...wall, year: wall.year + 1 })
 		: at;
 };
@@ -216,8 +218,8 @@ const resetPause = (reset: Reset, now: number, again: number): Pause => {
 	if (reset.at <= now)
 		return {
 			kind: "wait",
-			until: now + RETRY_MS,
-			line: `${LIMIT_TEXT}; its reset time ${shown(reset)} has passed, so it tries again in ${RETRY_TEXT}. ${CTRL_C}`,
+			until: now,
+			line: `${LIMIT_TEXT}; its reset time ${shown(reset)} has passed already, so it goes on now.`,
 		};
 	const until = reset.at + SLACK_MS;
 	if (until - now > MAX_WAIT_MS)

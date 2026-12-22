@@ -52,14 +52,23 @@ describe("the reset time", () => {
 		).toEqual({ at: Date.UTC(2026, 11, 22, 23, 30), zone: "America/New_York" });
 	});
 
-	it("a time earlier today is tomorrow's, and a date is this year's or the next", () => {
-		expect(resetOf("You've hit your limit · resets 9am (UTC)", NOW)?.at).toBe(
-			Date.UTC(2026, 11, 23, 9),
+	it("a time more than 12 h ago is tomorrow's, and a date is this year's or the next", () => {
+		expect(resetOf("You've hit your limit · resets 1am (UTC)", NOW)?.at).toBe(
+			Date.UTC(2026, 11, 23, 1),
 		);
 		expect(
 			resetOf("You've hit your weekly limit · resets Jan 2, 11pm (UTC)", NOW)
 				?.at,
 		).toBe(Date.UTC(2027, 0, 2, 23));
+	});
+
+	it("reads the 5-hour limit with minutes, as seen in a trial", () => {
+		expect(
+			resetOf(
+				"You've hit your 5-hour limit · resets 6:10pm (Europe/Lisbon)",
+				NOW,
+			),
+		).toEqual({ at: Date.UTC(2026, 11, 22, 18, 10), zone: "Europe/Lisbon" });
 	});
 
 	it("is read from the older form with seconds since 1970", () => {
@@ -100,9 +109,50 @@ describe("what the run does at the limit", () => {
 		});
 	});
 
-	it("tries again in 15 min when the reset time has just passed", () => {
-		const pause = pauseOf("You've hit your limit · resets 2pm (UTC)", NOW, 0);
-		expect(pause).toMatchObject({ kind: "wait", until: NOW + RETRY_MS });
+	it("goes on at once when the reset time has passed already, as with a clock that is off", () => {
+		for (const hour of ["2pm", "9am"])
+			expect(
+				pauseOf(`You've hit your limit · resets ${hour} (UTC)`, NOW, 0),
+			).toEqual({
+				kind: "wait",
+				until: NOW,
+				line: `Claude usage limit reached; its reset time ${hour === "2pm" ? "14" : "09"}:00 (UTC) has passed already, so it goes on now.`,
+			});
+	});
+
+	it("the 5-hour limit seen in a trial: waits until ten past six", () => {
+		expect(
+			pauseOf(
+				"You've hit your 5-hour limit · resets 6:10pm (Europe/Lisbon)",
+				NOW,
+				0,
+			),
+		).toMatchObject({
+			kind: "wait",
+			until: Date.UTC(2026, 11, 22, 18, 10) + MIN,
+			line: "Claude usage limit reached; going on by itself at 18:10 (Europe/Lisbon). Stop with Ctrl+C.",
+		});
+	});
+
+	it("a weekly limit with a date: the wait counts from the date, across midnight and the year's end", () => {
+		const weekly =
+			"You've hit your weekly limit · resets Dec 23, 11pm (Europe/Lisbon)";
+		expect(pauseOf(weekly, Date.UTC(2026, 11, 23, 12), 0)).toMatchObject({
+			kind: "wait",
+			until: Date.UTC(2026, 11, 23, 23) + MIN,
+		});
+		const night = "You've hit your weekly limit · resets Dec 23, 1am (UTC)";
+		expect(pauseOf(night, Date.UTC(2026, 11, 22, 23, 30), 0)).toMatchObject({
+			kind: "wait",
+			until: Date.UTC(2026, 11, 23, 1) + MIN,
+		});
+		const year =
+			"You've hit your weekly limit · resets Jan 1, 2am (Europe/Lisbon)";
+		expect(pauseOf(year, Date.UTC(2026, 11, 31, 22), 0)).toMatchObject({
+			kind: "wait",
+			until: Date.UTC(2027, 0, 1, 2) + MIN,
+			line: "Claude usage limit reached; going on by itself at 02:00 (Europe/Lisbon). Stop with Ctrl+C.",
+		});
 	});
 
 	it("stops with the reset time when it is more than 12 h away", () => {
