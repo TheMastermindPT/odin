@@ -4,6 +4,10 @@
 // this machine shares one line, whatever the repository (queue-slots.ts). The command gets
 // this call's own stdin, stdout and stderr (queue-run.ts).
 //
+// `odin queue [options] --mutation <base>` runs the project's `mutation.command` instead, on
+// the source files that HEAD changes since `<base>` (mutation-run.ts), from the work tree's
+// top folder. With nothing to mutate it says so, runs nothing and exits 0.
+//
 // The number of slots is `--slots`, else ODIN_QUEUE_SLOTS, else 1. It is no key of
 // `.odin/config.json`: that file belongs to one repository, the slots to the computer.
 // ODIN_QUEUE_DIR names another folder than `~/.odin-queue/<host>`.
@@ -40,6 +44,7 @@ import {
 	schema,
 	UsageError,
 } from "./contract.ts";
+import { mutationRun } from "./mutation-run.ts";
 import { type Call, type Ended, HELD_VARIABLE, runThere } from "./queue-run.ts";
 import {
 	attempt,
@@ -56,7 +61,7 @@ import { sleep } from "./sleep.ts";
 import { recordRun, startRun } from "./suite-log.ts";
 
 const USAGE =
-	"odin queue [--slots <n>] [--max-wait <minutes>] [--label <text>] -- <command> [args...]";
+	"odin queue [--slots <n>] [--max-wait <minutes>] [--label <text>] (--mutation <base> | -- <command> [args...])";
 
 const GAVE_UP = 124;
 const BROKEN = 125;
@@ -77,6 +82,8 @@ class QueueFailure extends Error {
 
 type Wanted = {
 	readonly command: Call["command"];
+	/** The folder the command runs in. */
+	readonly cwd: string;
 	readonly slots: number;
 	/** In milliseconds; Infinity without --max-wait. */
 	readonly maxWait: number;
@@ -126,7 +133,42 @@ const waitOf = (text: string | undefined): number => {
 	return Number(text) * 60_000;
 };
 
-const parse = (args: readonly string[], env: NodeJS.ProcessEnv): Wanted => {
+type Asked = {
+	readonly words: readonly string[];
+	readonly cwd: string;
+};
+
+/** The project's mutation command for what HEAD changes since `base`, what it leaves out
+    said; null when there is nothing to mutate. */
+const askedMutation = (cwd: string, base: string): Asked | null => {
+	const { root, command, notes } = mutationRun(cwd, base);
+	for (const note of notes) say(plain(note));
+	return command === null ? null : { words: command, cwd: root };
+};
+
+/** What to run: the words after `--` (undefined: no `--`), or the mutation command. */
+const askedOf = (
+	cwd: string,
+	words: readonly string[] | undefined,
+	base: string | undefined,
+): Asked | null => {
+	if (base !== undefined) {
+		if (words !== undefined)
+			throw new UsageError(
+				"--mutation runs mutation.command: give no command after --",
+			);
+		return askedMutation(cwd, base);
+	}
+	if (words === undefined)
+		throw new UsageError("missing -- before the command");
+	return { words, cwd };
+};
+
+/** The call `args` make in `cwd`; null when it has nothing to run. */
+const parse = (
+	args: readonly string[],
+	{ env, cwd }: Pick<At, "env" | "cwd">,
+): Wanted | null => {
 	const split = args.indexOf("--");
 	const { values, positionals } = parseCall(
 		split === -1 ? args : args.slice(0, split),
@@ -134,20 +176,22 @@ const parse = (args: readonly string[], env: NodeJS.ProcessEnv): Wanted => {
 			slots: { type: "string" },
 			"max-wait": { type: "string" },
 			label: { type: "string" },
+			mutation: { type: "string" },
 		},
 	);
-	if (split === -1) throw new UsageError("missing -- before the command");
+	const limits = {
+		slots: slotsOf(values.slots, env),
+		maxWait: waitOf(values["max-wait"]),
+	};
+	const words = split === -1 ? undefined : args.slice(split + 1);
+	const asked = askedOf(cwd, words, values.mutation);
 	requirePositionals(positionals, 0, "nothing");
-	const [bin, ...rest] = args.slice(split + 1);
+	if (asked === null) return null;
+	const [bin, ...rest] = asked.words;
 	if (!bin) throw new UsageError("missing the command after --");
 	const label =
 		plain(values.label ?? "") || plain(defaultLabel([bin, ...rest]));
-	return {
-		command: [bin, ...rest],
-		slots: slotsOf(values.slots, env),
-		maxWait: waitOf(values["max-wait"]),
-		label,
-	};
+	return { command: [bin, ...rest], cwd: asked.cwd, ...limits, label };
 };
 
 const minutes = (ms: number): string =>
@@ -305,8 +349,10 @@ const runQueue = (
 ): LiveResult => {
 	const { env } = process;
 	try {
-		const at = { cwd, env, now, root: rootOf(env, cwd) };
-		return { exitCode: runInTurn(at, parse(args, env)), broken: null };
+		const wanted = parse(args, { env, cwd });
+		if (wanted === null) return { exitCode: 0, broken: null };
+		const at = { cwd: wanted.cwd, env, now, root: rootOf(env, cwd) };
+		return { exitCode: runInTurn(at, wanted), broken: null };
 	} catch (error) {
 		const exitCode = error instanceof QueueFailure ? error.exitCode : BROKEN;
 		say(`broken: ${messageOf(error)}`);
