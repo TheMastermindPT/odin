@@ -3,6 +3,8 @@
 // patch and what it touches, and the lines outside the fix that name what it changed.
 // Each reader throws when git or a file cannot be read; nothing is guessed.
 
+import { statSync } from "node:fs";
+import { join } from "node:path";
 import { classifyResolution } from "../skills/_shared/review-yield.mjs";
 import { gitProblem, nulFields, runGit } from "./git.ts";
 import type { AbsPath, RepoPath, Rev } from "./packet-types.ts";
@@ -11,8 +13,21 @@ const MAX_NAMES = 10;
 const MAX_CALLERS = 40;
 
 /** The prior findings a fix claims to address: the rows of the review's tables whose
-    `resolution` (or `triage`) cell says fixed, under their table's header. */
-export type Fixed = { readonly table: string; readonly rows: number };
+    `resolution` (or `triage`) cell says fixed, under their table's header; with how
+    many tables the review has, how many have no such column, and how many have the
+    column but no fixed row. */
+export type Fixed = {
+	readonly table: string;
+	readonly rows: number;
+	readonly tables: number;
+	readonly noColumn: number;
+	readonly noneFixed: number;
+};
+
+/** A table's fixed rows with its header, or why it has none. */
+type TableRows =
+	| { readonly kind: "fixed"; readonly lines: readonly string[] }
+	| { readonly kind: "no-column" | "none-fixed" };
 
 const cellsOf = (line: string): string[] =>
 	line
@@ -23,16 +38,20 @@ const cellsOf = (line: string): string[] =>
 const SEPARATOR = /^\|[\s:|-]+\|$/;
 
 /** The fixed rows of the table whose header is at line `at`, with its header. */
-const fixedRowsAt = (lines: readonly string[], at: number): string[] => {
+const fixedRowsAt = (lines: readonly string[], at: number): TableRows => {
 	const header = cellsOf(lines[at] ?? "").map((h) => h.toLowerCase());
 	const column = header.findIndex((h) => h === "resolution" || h === "triage");
-	if (column === -1) return [];
+	if (column === -1) return { kind: "no-column" };
 	const rows: string[] = [];
 	for (let i = at + 2; (lines[i] ?? "").startsWith("|"); i++) {
 		const cell = cellsOf(lines[i] ?? "")[column];
 		if (classifyResolution(cell) === "acted") rows.push(lines[i] ?? "");
 	}
-	return rows.length ? [lines[at] ?? "", lines[at + 1] ?? "", ...rows] : [];
+	if (rows.length === 0) return { kind: "none-fixed" };
+	return {
+		kind: "fixed",
+		lines: [lines[at] ?? "", lines[at + 1] ?? "", ...rows],
+	};
 };
 
 /** The fixed findings of a review file's `text`, every table's fixed rows kept with
@@ -47,11 +66,40 @@ export const fixedFindings = (text: string): Fixed => {
 			? [fixedRowsAt(lines, i)]
 			: [],
 	);
-	const kept = tables.filter((t) => t.length > 0);
+	const kept = tables.flatMap((t) => (t.kind === "fixed" ? [t.lines] : []));
+	const count = (kind: TableRows["kind"]) =>
+		tables.filter((t) => t.kind === kind).length;
 	return {
 		table: kept.map((t) => t.join("\n")).join("\n\n"),
 		rows: kept.reduce((n, t) => n + t.length - 2, 0),
+		tables: tables.length,
+		noColumn: count("no-column"),
+		noneFixed: count("none-fixed"),
 	};
+};
+
+/** The warnings for tables none of whose rows counts as fixed: a table with no
+    resolution or triage column, and one whose column marks no row fixed. */
+export const fixedWarnings = (fixed: Fixed): string[] => {
+	const { tables, noColumn, noneFixed } = fixed;
+	const lines: string[] = [];
+	if (noColumn === 1)
+		lines.push(
+			`warning: 1 of ${tables} findings tables has no resolution or triage column, so none of its rows can count as fixed`,
+		);
+	else if (noColumn > 1)
+		lines.push(
+			`warning: ${noColumn} of ${tables} findings tables have no resolution or triage column, so none of their rows can count as fixed`,
+		);
+	if (noneFixed === 1)
+		lines.push(
+			`warning: 1 of ${tables} findings tables marks no row fixed in its resolution or triage column`,
+		);
+	else if (noneFixed > 1)
+		lines.push(
+			`warning: ${noneFixed} of ${tables} findings tables mark no row fixed in their resolution or triage column`,
+		);
+	return lines;
 };
 
 const PATH_TOKEN = /[\w.-]+(?:\/[\w.-]+)*\.[A-Za-z0-9]+/g;
@@ -71,6 +119,26 @@ export const isCited = (path: RepoPath, cited: readonly string[]): boolean =>
 	cited.includes(path);
 
 const isFeatureFile = (path: string): boolean => path.startsWith(".odin/");
+
+/** A segment that rules a token out as a touched file: `..` leaves the repository, and
+    `.odin` anywhere is a feature file or one whose absolute prefix (a drive's `C:`)
+    the token scan dropped. */
+const OUT_OF_SCOPE = /(?:^|\/)(?:\.\.|\.odin)(?:\/|$)/;
+
+/** Whether a repository-relative path names a file the repository at `root` holds:
+    tracked in its index or present on disk, never through `..` or under `.odin/`.
+    Throws when git cannot list the index. */
+export const repoFiles = (root: AbsPath): ((path: string) => boolean) => {
+	const run = runGit(root, ["ls-files", "-z"]);
+	if (!run.ok)
+		throw new Error(`cannot list the repository's files: ${gitProblem(run)}`);
+	const tracked = new Set(nulFields(run.stdout));
+	return (path) =>
+		!OUT_OF_SCOPE.test(path) &&
+		(tracked.has(path) ||
+			(statSync(join(root, path), { throwIfNoEntry: false })?.isFile() ??
+				false));
+};
 
 /** The code paths `prior..candidate` changes, the feature's `.odin/` files aside. */
 export const changedCode = (
@@ -120,9 +188,13 @@ export const fileDiff = (cwd: AbsPath, before: string, after: string) => {
 	return run.stdout;
 };
 
-/** The paths in backticks on a patch's changed lines, the feature's `.odin/` files
-    aside: what an intent fix touches. */
-export const touchedInText = (patch: string): string[] => {
+/** The paths in backticks on a patch's changed lines that name a file `inRepo` holds
+    (repoFiles): what an intent fix touches. A token that
+    only looks like a path (a decimal, a module or behavior id) names no file. */
+export const touchedInText = (
+	patch: string,
+	inRepo: (path: string) => boolean,
+): string[] => {
 	const changed = patch
 		.split("\n")
 		.filter((l) => /^[+-]/.test(l) && !/^(?:\+\+\+|---) /.test(l));
@@ -130,9 +202,7 @@ export const touchedInText = (patch: string): string[] => {
 		[...l.matchAll(/`([^`\s]+)`/g)].map((m) => m[1] ?? ""),
 	);
 	return [
-		...new Set(
-			tokens.flatMap((t) => citedPaths(t)).filter((p) => !isFeatureFile(p)),
-		),
+		...new Set(tokens.flatMap((t) => citedPaths(t)).filter(inRepo)),
 	].sort();
 };
 
