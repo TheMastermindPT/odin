@@ -52,6 +52,7 @@ const DEFAULTS = {
 	facts: { shadow: false },
 	ratchets: [],
 	maturity: "standard",
+	suite: { command: null },
 };
 // The fixed, key-matched example a bad entry's error ends with (never the input).
 const RUNNER_EXAMPLE =
@@ -1116,5 +1117,50 @@ describe("isRatchetId (shared with odin lessons)", () => {
 			expect(isRatchetId(id), id).toBe(true);
 		for (const id of ["", "-a", ".a", "a b", "a/b", "a".repeat(65), 7])
 			expect(isRatchetId(id), JSON.stringify(id)).toBe(false);
+	});
+});
+
+// `suite.command` is the project's full test suite, word for word: only an `odin queue`
+// run of exactly this command counts as a full-suite run (`odin suite-proof`).
+describe("parseOdinConfig suite", () => {
+	const withSuite = (suite) => json({ version: 1, suite });
+
+	it("has no suite command when left out or null, and reads the words given", () => {
+		expect(parseOdinConfig(json({ version: 1 })).suite).toEqual({
+			command: null,
+		});
+		expect(parseOdinConfig(withSuite(null)).suite).toEqual({ command: null });
+		expect(
+			parseOdinConfig(withSuite({ command: ["pnpm", "test"] })).suite,
+		).toEqual({ command: ["pnpm", "test"] });
+	});
+
+	it.each([
+		[[], "suite must be an object"],
+		[
+			{ comand: ["pnpm"] },
+			'suite: unknown key "comand"; did you mean "command"?',
+		],
+		[
+			{ command: "pnpm test" },
+			"suite.command must be a list of words — example",
+		],
+		[{ command: [] }, "suite.command must be a list of words — example"],
+		[
+			{ command: ["pnpm", ""] },
+			"suite.command must be a list of words — example",
+		],
+		[
+			{ command: ["pnpm", 1] },
+			"suite.command must be a list of words — example",
+		],
+	])("%j is an error", (suite, problem) => {
+		expect(errorOf(withSuite(suite))).toContain(
+			`.odin/config.json: ${problem}`,
+		);
+	});
+
+	it("a missing file has no suite command", () => {
+		expect(loadOdinConfig(folderWith({})).suite).toEqual({ command: null });
 	});
 });
