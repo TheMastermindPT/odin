@@ -66,16 +66,13 @@ The final artifact feeds design.
    ```
    The agent reads any mentioned files, sweeps anchor terms via grep/find/ls (its Grep tool already uses ripgrep), reads 5-10 key files for depth, then emits a Discovery Summary + 5-10 dense numbered questions inline in its final message. Nothing is written to disk.
 
-4. **Parse the agent's final message** as the questions artifact body. Extract: Discovery Summary (3-5 sentence file-landscape overview), Questions (numbered dense 3-6 sentence paragraphs).
+4. **Parse the agent's final message:** extract Discovery Summary, Shared File Excerpts (`file:start-end` facts already read), and Questions.
 
-5. **Read key shared files** referenced across multiple questions into main context — especially shared utilities, type definitions, and integration points that multiple questions mention.
+5. **Read missing shared files only:** reuse `scope-tracer`'s Shared File Excerpts; read into main context only shared files or ranges not already excerpted.
 
-6. **Analyze question overlap for grouping:**
-   - Parse all question paragraphs and extract file references from each
-   - Identify questions that share 2+ file references — these are candidates for grouping
-   - Group related questions together (2-3 questions per group max)
-   - Questions with no significant file overlap remain standalone
-   - Target: 3-6 agent dispatches total (grouped + standalone)
+6. **Group questions (analyzer cap):**
+   - Group questions sharing file references (2-4 per group when needed to stay under the cap)
+   - **Cap:** spawn at most **4 `codebase-analyzer` agents** (at most **3** when a chained FRD scopes the area); merge related questions instead of exceeding the cap (`precedent-locator` is separate)
 
 7. **Report scoped status:**
    ```
@@ -98,6 +95,8 @@ Each agent receives the dense question paragraph(s) directly as its prompt. The 
 
 **Group-scoped structural re-sweep (tool-gated):** before each dispatch, when ast-grep/rg are present, re-run the orchestrator-side structural sweep SCOPED to that group's files (the file refs from the Step-1.6 grouping), reduce to a few DIGESTED anchor rows, and weave them into the `{Structural anchors …}` slot of the prompt template in `references/dispatch-and-followups.md` §Analysis agent prompts. Same no-raw-dump discipline as Step 1.3 — digested rows only; the agent still reads behind them. Omit the slot when no tool is present (codebase-analyzer's Grep tool, already ripgrep, is the fallback).
 
+**Shared excerpts and analyzer budget:** pass each group's relevant `Shared File Excerpts` (from `scope-tracer` and Step 1.5) into its `{Shared file excerpts ...}` slot so analyzers do not re-read those lines. `codebase-analyzer` stops after about 20 reads and searches (with `maxTurns: 40` as a hard safety net); never treat a partial result, an empty/no-report stop, or a `### Unreached` item as covered.
+
 Before each dispatch, read `references/dispatch-and-followups.md` §Analysis agent prompts and send the standalone or grouped prompt it holds, with every slot filled.
 
 **Precedent sweep (git-gated):**
@@ -119,6 +118,7 @@ Findings go into Precedents & Lessons. Otherwise skip and note "git history unav
    - Build Code References as jump-table entries for the planner, not narrative (file:startLine-endLine format)
    - No multi-line code blocks (>3 lines) — use file:line refs + prose. No implementation recipes — facts only.
    - No artifact summaries — link plans/designs in Historical Context, don't summarize their contents. Research describes current codebase state.
+   - **Name unreached gaps:** check every analyzer's `### Unreached` section and any partial or empty stop. An analyzer that ends with no report is never silently dropped: record `unreached: <its questions> (no report)` and re-dispatch it at most once with narrower questions. List every remaining gap in the compiled scan and `## Open Questions` as `unreached: <gap> (<why>)`, never as covered.
 
 2. **Developer checkpoint — grounded questions one at a time:**
 
@@ -145,6 +145,7 @@ Findings go into Precedents & Lessons. Otherwise skip and note "git history unav
    Best template: {implementation to model after}
    Precedents — {N similar changes found. Top lesson if any}
    Inconsistencies: {count} found ({short names})
+   Unreached gaps: {count} ({short names, or "none"})
    ```
 
    Wait for the developer's response before proceeding.
