@@ -323,20 +323,24 @@ developer asks. Each turn's end says its tokens and the feature's total, or "usa
 
 **Interrupted session.** When the newest session ended without finishing its step (the
 process died, a Claude error, or a usage-limit wait ended or given up), `odin next` still
-names the same step with no `odin` command run after it, and the session did some work
-(used a tool or got a developer answer; a session that only spoke or never reached Claude
-asks nothing), `odin run` stops once (exit 1, `data.state` `interrupted`) with a normal
-decision and its id. Ask its JSON as given with `header` kept as the id and its option
-labels unchanged (`1. Resume the session` and `2. Start the step anew`, or
-`1. Start the step anew` and `2. Not now` when the session's transcript is gone), give the
-answer with `odin run --answer-to=<id> --answer="<label>"`, and start `odin run` again:
-the next run carries out the choice itself, so do nothing else and never clean the
-worktree yourself. An unreadable transcript folder or answer file stops `broken` (exit 2)
-and starts nothing. In a plain terminal, `odin run --dry-run` names the interrupted
-session, why it ended, and both ways on: resuming it directly with the printed
-`--answer-to=<id> --answer="go on"` command, or running `odin run` (which asks first
-before starting the step anew); when the transcript is gone, it says so and names only
-`odin run`.
+names the same step (even when an `odin` command, such as a failed preflight, ran since),
+and the session did some work (used a tool or got a developer answer; a session that only
+spoke or never reached Claude asks nothing), `odin run` stops (exit 1, `data.state`
+`interrupted`) with a normal decision and its id. Ask its JSON as given with `header` kept
+as the id and its option labels unchanged (`1. Resume the session` and
+`2. Start the step anew`, or `1. Start the step anew` and `2. Not now` when the session's
+transcript is gone), give the answer with `odin run --answer-to=<id> --answer="<label>"`,
+and start `odin run` again: the next run carries out the choice itself, so do nothing else
+and never clean the worktree yourself. A label that is no choice prints
+`NO CHOICE: ... is still open`: nothing was chosen, so ask again with the option labels
+unchanged. When a chosen resume never reaches Claude, the next `odin run` asks again under
+a new id (noting that the last try did not reach Claude): ask it again with that id. An
+unreadable transcript folder or answer file stops `broken` (exit 2) and starts nothing.
+Without a Claude window, only `odin run --answer-to=<session>.<turn> --answer="go on"`
+works to resume the session (printed on both the live stop and `--dry-run`, when the
+transcript is present); starting the step anew is taken only from a Claude window.
+`odin run --dry-run` names the interrupted session, why it ended, and both ways on (or
+only starting anew from a Claude window when the transcript is gone).
 
 `odin overlap [--worktree <path>]...` says which features in linked worktrees may run together: `depends` (the map says one needs the other: refused), `shared-source`, `shared-guides`, `clear` or `unknown` (no approved slice yet, or files it cannot all tell), with a trial merge of the two branches; it changes no file. Exit 1 for `depends`, shared source files or a conflicting trial merge. Before a feature's first step beside a feature at work, `odin run --worktree`:
 - stops on `depends`, and nothing starts;
