@@ -362,6 +362,12 @@ describe("odin fix-packet: intent rounds", () => {
 		["a bare file name", "`report.py`", "report.py"],
 		["a backslashed path", "`src\\report.py`", "src/report.py"],
 		[
+			"a Git Bash absolute path inside the repository",
+			(dir: string) =>
+				`\`${dir.replace(/^([A-Za-z]):/, (_, d: string) => `/${d.toLowerCase()}`)}/src/report.py\``,
+			"src/report.py",
+		],
+		[
 			"an absolute path inside the repository",
 			(dir: string) => `\`${dir}/src/report.py\``,
 			"src/report.py",

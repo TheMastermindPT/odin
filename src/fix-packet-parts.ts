@@ -149,6 +149,8 @@ export const repoAt = (root: AbsPath): Repo => {
 };
 
 const ABSOLUTE = /^(?:[A-Za-z]:)?\//;
+const DRIVE = /^[a-z]:\//;
+const GIT_BASH_DRIVE = /^\/([A-Za-z])\//;
 
 /** Could `path` name a file? Not when its extension is all digits (`2.5`), nor when it
     has no `/` and no known file extension (`pkg.module`, `S1.B2`), unless the
@@ -209,13 +211,17 @@ export const fileDiff = (cwd: AbsPath, before: string, after: string) => {
 };
 
 /** The paths a backticked token could name in `repo` (couldBeFile): `\` read as
-    `/`, an absolute path inside the repository made repository-relative, one
+    `/`, a Git Bash `/c/` as `C:/`, an absolute path inside the repository made repository-relative, one
     outside it naming none. */
 const pathsIn =
 	(repo: Repo): ((token: string) => RepoPath[]) =>
 	(token) => {
-		const path = token.replaceAll("\\", "/");
 		const top = `${repo.root.replaceAll("\\", "/").toLowerCase()}/`;
+		const slashed = token.replaceAll("\\", "/");
+		// Git Bash spells a drive `C:/` as `/c/`, on a repository with a drive only.
+		const path = DRIVE.test(top)
+			? slashed.replace(GIT_BASH_DRIVE, "$1:/")
+			: slashed;
 		const inside = path.toLowerCase().startsWith(top);
 		if (ABSOLUTE.test(path) && !inside) return [];
 		const relative = inside ? path.slice(top.length) : path;
