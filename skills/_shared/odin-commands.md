@@ -185,6 +185,18 @@ commit is neither the slice's accepted commit nor its candidate (for a flat
 design, not the head of its `branch:`). Fix the flag or the commit it names; never
 drop the flag to get past it.
 
+Only tests added or changed since the base stand for a new behaviour when found by
+behaviour ID alone. `odin preflight` checks each behaviour-ID match against the base
+(following renames, and counting enclosing skips, marks and tables): tests unchanged
+since the base are named in diagnostics and left out, and tests it cannot decide (such
+as a file unreadable on one side, a repeated title, a table held in a variable, or a
+test built by a loop or callback) stay and are listed in `data.unchecked` (never a
+clean preflight). `odin reprove-red` returns `uncertain` (exit 0, never proven, with
+`data.unchanged_red`) for a red resting on tests unchanged since the base. When an
+unchanged test genuinely proves the slice (for example through a changed helper or
+fixture), the way out is a titled `Test:` line in the slice's contract (`` `title` in `file` ``);
+a whole-file `Test:` line does not clear it.
+
 ## Next Step
 
 `odin next [--feature <slug>] [--slice <id>] [--brief <path>]` names the one next

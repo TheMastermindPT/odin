@@ -112,7 +112,7 @@ CRITICAL: Use EXACTLY this format. Be concise — commit hashes and dates are th
 ## Important Guidelines
 
 - **Check git availability first** — run the pre-flight check; degrade to docs-only mode if git is unavailable
-- **Use Bash for all git commands** — `git log`, `git show`, `git diff --stat`
+- **Use Bash for all git commands**: `git log`, `git show`, `git diff --stat`, `git branch --list`, `git worktree list` (plus read-only `find`, `awk` and one-letter variables assigned as a whole command; anything that writes or runs another program is refused)
 - **Always include commit hashes** — they are permanent references
 - **Read plan/research docs** before claiming lessons — verify the doc actually says what you think
 - **Limit scope** — filter git log by path and date range, don't dump entire history

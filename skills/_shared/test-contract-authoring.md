@@ -88,6 +88,17 @@ The `Test:` and `Expected red:` lines below stay valid and optional. Use them
 for a pin (a test that must already pass, whose file the slice does not change)
 and keep them in existing contracts.
 
+When a behavior has no `Test:` line and `odin preflight` finds tests by behavior
+ID in changed files, it checks each match against the base: tests unchanged since
+the base are named in diagnostics and left out, and undecidable ones (such as a
+file unreadable on one side, a repeated title, a table held in a variable, or a
+test built by a loop or callback) stay as `unchecked` (never a clean preflight).
+Likewise, `odin reprove-red` returns `uncertain` (never proven) for a red resting
+on tests unchanged since the base (`data.unchanged_red`). When an unchanged test
+genuinely proves the slice (for example because a changed helper or fixture drives
+it), name its title on a `Test:` line (one of the first three titled forms below,
+such as `` `title` in `file` ``); a whole-file `Test:` line does not clear it.
+
 ### Test line grammar
 
 A `Test:` line (or each item under a `Tests:` line) is one or more clauses
