@@ -281,15 +281,12 @@ type Plan = {
 /** Every file init would write, in order, the proposed config and the diagnostics.
     Throws (broken) when the existing config does not parse. */
 const plan = (at: Setup): Plan => {
-	const team = at.profile === "team";
 	const text = readOdinConfigText(at.root);
-	const proposed = planConfig(text, team, at.suite);
-	const current = at.suite === null ? proposed : planConfig(text, team);
+	const proposed = planConfig(text, at.suite);
+	const current = at.suite === null ? proposed : planConfig(text);
 	const config = planned(at, CONFIG_PATH, () => proposed.text);
 	const ignore = ignorePlan(at);
-	const schemaFile = team
-		? [planned(at, SCHEMA_FILE, () => configSchemaText())]
-		: [];
+	const schemaFile = planned(at, SCHEMA_FILE, () => configSchemaText());
 	return {
 		config: proposed.config,
 		firstTime: text === undefined,
@@ -298,7 +295,7 @@ const plan = (at: Setup): Plan => {
 			...ignore.diagnostics,
 			...runnerNotes(at.root, proposed.parsed),
 		],
-		files: [ignore.file, config, ...schemaFile],
+		files: [ignore.file, config, schemaFile],
 		uncertain: ignore.uncertain,
 	};
 };

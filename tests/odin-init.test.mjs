@@ -54,6 +54,11 @@ const baseRepo = () => {
 	return repo;
 };
 
+/** The config init proposes with no config file, in either profile, and its text. */
+const PROPOSED = { $schema: "./config.schema.json", version: 1 };
+const PROPOSED_TEXT =
+	'{\n\t"$schema": "./config.schema.json",\n\t"version": 1\n}\n';
+
 const byPath = (changes) =>
 	Object.fromEntries(changes.map((change) => [change.path, change]));
 
@@ -75,14 +80,15 @@ describe("odin init: a dry run by default", () => {
 			diff: [
 				"--- /dev/null",
 				"+++ b/.odin/config.json",
-				"@@ -0,0 +1,3 @@",
+				"@@ -0,0 +1,4 @@",
 				"+{",
+				'+\t"$schema": "./config.schema.json",',
 				'+\t"version": 1',
 				"+}",
 				"",
 			].join("\n"),
 		});
-		expect(env.data.config).toEqual({ version: 1 });
+		expect(env.data.config).toEqual(PROPOSED);
 		expect(typeof env.data.next).toBe("string");
 		expect(typeof env.data.note).toBe("string");
 		expect(existsSync(join(repo.dir, ".odin"))).toBe(false);
@@ -142,7 +148,7 @@ describe("odin init --write", () => {
 		expect(exitCode).toBe(0);
 		expect(env.verdict).toBe("acceptable");
 		expect(env.data.changes).toEqual(planned);
-		expect(repo.read(".odin/config.json")).toBe('{\n\t"version": 1\n}\n');
+		expect(repo.read(".odin/config.json")).toBe(PROPOSED_TEXT);
 		expect(repo.read(".git/info/exclude").split("\n")).toContain(".odin/");
 	});
 
@@ -459,12 +465,39 @@ const ambiguousRepo = () => {
 };
 
 describe("odin init: the config it plans", () => {
-	it("solo, no config: { version: 1 }, no $schema and no schema file", () => {
-		const { env } = init(baseRepo().dir);
-		expect(env.data.config).toEqual({ version: 1 });
-		expect(env.data.changes.map((c) => c.path)).not.toContain(
-			".odin/config.schema.json",
+	it("solo, no config: $schema points at the schema file written beside it, so editors suggest settings", () => {
+		const repo = baseRepo();
+		const { env } = init(repo.dir, ["--write"]);
+		expect(env.data.config).toEqual(PROPOSED);
+		expect(byPath(env.data.changes)[".odin/config.schema.json"].action).toBe(
+			"create",
 		);
+		expect(repo.read(".odin/config.schema.json")).toBe(schemaText());
+		expect(repo.read(".odin/config.json")).toBe(PROPOSED_TEXT);
+		const again = init(repo.dir).env.data.changes;
+		expect(again.every((c) => c.action === "none")).toBe(true);
+	});
+
+	it("solo, an existing config without $schema: $schema added first, every other key kept in its order", () => {
+		const repo = baseRepo();
+		repo.put(
+			".odin/config.json",
+			'{"version":1,"seam_fit":{"max_areas":3},"maturity":"production"}',
+		);
+		const { env } = init(repo.dir, ["--write"]);
+		expect(Object.keys(env.data.config)).toEqual([
+			"$schema",
+			"version",
+			"seam_fit",
+			"maturity",
+		]);
+		expect(JSON.parse(repo.read(".odin/config.json"))).toEqual({
+			$schema: "./config.schema.json",
+			version: 1,
+			seam_fit: { max_areas: 3 },
+			maturity: "production",
+		});
+		expect(repo.read(".odin/config.schema.json")).toBe(schemaText());
 	});
 
 	it("team, no config: $schema points at the schema file written beside it", () => {
@@ -488,18 +521,19 @@ describe("odin init: the config it plans", () => {
 
 	it("an existing config is kept as written when nothing is missing", () => {
 		const repo = baseRepo();
-		const text = '{"version":1,"seam_fit":{"max_areas":3}}';
+		const text =
+			'{"$schema":"./config.schema.json","version":1,"seam_fit":{"max_areas":3}}';
 		repo.put(".odin/config.json", text);
 		const { env } = init(repo.dir, ["--write"]);
 		expect(byPath(env.data.changes)[".odin/config.json"].action).toBe("none");
-		expect(env.data.config).toEqual({ version: 1, seam_fit: { max_areas: 3 } });
+		expect(env.data.config).toEqual(JSON.parse(text));
 		expect(repo.read(".odin/config.json")).toBe(text);
 	});
 
 	it("AR A: an existing architecture.postgres_stats_env is kept, and the team schema file knows the key", () => {
 		const repo = baseRepo();
 		const text =
-			'{"version":1,"architecture":{"postgres_stats_env":"DATABASE_URL"}}';
+			'{"$schema":"./config.schema.json","version":1,"architecture":{"postgres_stats_env":"DATABASE_URL"}}';
 		repo.put(".odin/config.json", text);
 		const { exitCode, env } = init(repo.dir, ["--profile", "team", "--write"]);
 		expect(exitCode).toBe(0);
@@ -514,7 +548,7 @@ describe("odin init: the config it plans", () => {
 	it("W4g B: existing ratchets are kept, and the team schema file knows the key", () => {
 		const repo = baseRepo();
 		const text =
-			'{"version":1,"ratchets":[{"id":"todo","pattern":"TODO","paths":["src/**"]}]}';
+			'{"$schema":"./config.schema.json","version":1,"ratchets":[{"id":"todo","pattern":"TODO","paths":["src/**"]}]}';
 		repo.put(".odin/config.json", text);
 		const { exitCode, env } = init(repo.dir, ["--profile", "team", "--write"]);
 		expect(exitCode).toBe(0);
@@ -528,7 +562,8 @@ describe("odin init: the config it plans", () => {
 
 	it("W4h A: an existing maturity is kept, and the team schema file knows its levels", () => {
 		const repo = baseRepo();
-		const text = '{"version":1,"maturity":"production"}';
+		const text =
+			'{"$schema":"./config.schema.json","version":1,"maturity":"production"}';
 		repo.put(".odin/config.json", text);
 		const { exitCode, env } = init(repo.dir, ["--profile", "team", "--write"]);
 		expect(exitCode).toBe(0);
@@ -572,12 +607,13 @@ describe("odin init: the config it plans", () => {
 		expect(JSON.parse(repo.read(".odin/config.json"))).toEqual(merged);
 	});
 
-	it("team, an existing config without $schema: no $schema is added", () => {
+	it("team, an existing config without $schema: $schema is added first", () => {
 		const repo = baseRepo();
 		repo.put(".odin/config.json", '{ "version": 1 }\n');
 		const { env } = init(repo.dir, ["--profile", "team"]);
-		expect(env.data.config).toEqual({ version: 1 });
-		expect(byPath(env.data.changes)[".odin/config.json"].action).toBe("none");
+		expect(env.data.config).toEqual(PROPOSED);
+		expect(Object.keys(env.data.config)).toEqual(["$schema", "version"]);
+		expect(byPath(env.data.changes)[".odin/config.json"].action).toBe("update");
 	});
 
 	it.each([
@@ -659,7 +695,7 @@ describe("odin init: the config it plans", () => {
 		linkVitest(repo);
 		repo.commit("base");
 		const { env } = init(repo.dir);
-		expect(env.data.config).toEqual({ version: 1 });
+		expect(env.data.config).toEqual(PROPOSED);
 		expect(env.diagnostics.filter((d) => d.includes("runner"))).toEqual([]);
 	});
 
@@ -667,8 +703,8 @@ describe("odin init: the config it plans", () => {
 		const repo = ambiguousRepo();
 		const { exitCode, env } = init(repo.dir, ["--write"]);
 		expect(exitCode).toBe(0);
-		expect(env.data.config).toEqual({ version: 1 });
-		expect(JSON.parse(repo.read(".odin/config.json"))).toEqual({ version: 1 });
+		expect(env.data.config).toEqual(PROPOSED);
+		expect(JSON.parse(repo.read(".odin/config.json"))).toEqual(PROPOSED);
 		const runners = env.diagnostics.filter((d) => d.startsWith("runners: "));
 		expect(runners).toHaveLength(1);
 		expect(runners[0]).toContain(
@@ -680,6 +716,7 @@ describe("odin init: the config it plans", () => {
 	it("an existing runners entry that settles the ambiguity: kept, and nothing to confirm", () => {
 		const repo = ambiguousRepo();
 		const config = {
+			$schema: "./config.schema.json",
 			version: 1,
 			runners: [{ match: "e2e/**", runner: "playwright", root: "." }],
 		};

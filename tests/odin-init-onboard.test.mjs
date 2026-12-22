@@ -214,8 +214,10 @@ describe("odin init: suite detection", () => {
 	it("a detected suite is only proposed, never written", () => {
 		const repo = repoWith({ "go.mod": "module x\n" });
 		const { env } = init(repo.dir, ["--write"]);
-		expect(env.data.config).toEqual({ version: 1 });
-		expect(JSON.parse(repo.read(".odin/config.json"))).toEqual({ version: 1 });
+		expect(env.data.config).not.toHaveProperty("suite");
+		expect(JSON.parse(repo.read(".odin/config.json"))).not.toHaveProperty(
+			"suite",
+		);
 	});
 
 	it("configured names the command the config already holds", () => {
@@ -238,6 +240,7 @@ describe("odin init --suite", () => {
 		]);
 		expect(exitCode).toBe(0);
 		expect(JSON.parse(repo.read(".odin/config.json"))).toEqual({
+			$schema: "./config.schema.json",
 			version: 1,
 			seam_fit: { max_areas: 3 },
 			suite: { command: ["pnpm", "test", "--", "--run", "a b"] },
@@ -256,23 +259,26 @@ describe("odin init --suite", () => {
 		const repo = repoWith();
 		init(repo.dir, ["--suite", "pytest", "--write"]);
 		expect(JSON.parse(repo.read(".odin/config.json"))).toEqual({
+			$schema: "./config.schema.json",
 			version: 1,
 			suite: { command: ["pytest"] },
 		});
 	});
 
 	it("a dry run shows the diff and writes nothing", () => {
-		const repo = repoWith({ ".odin/config.json": '{"version":1}' });
+		const text = '{"$schema":"./config.schema.json","version":1}';
+		const repo = repoWith({ ".odin/config.json": text });
 		const { env } = init(repo.dir, ["--suite", "cargo test"]);
 		const change = env.data.changes.find((c) => c.path === ".odin/config.json");
 		expect(change.action).toBe("update");
 		expect(change.diff).toContain('+\t"suite": {');
 		expect(env.data.config.suite).toEqual({ command: ["cargo", "test"] });
-		expect(repo.read(".odin/config.json")).toBe('{"version":1}');
+		expect(repo.read(".odin/config.json")).toBe(text);
 	});
 
 	it("the same command already configured: no change", () => {
-		const text = '{"version":1,"suite":{"command":["go","test","./..."]}}';
+		const text =
+			'{"$schema":"./config.schema.json","version":1,"suite":{"command":["go","test","./..."]}}';
 		const repo = repoWith({ ".odin/config.json": text });
 		const { env } = init(repo.dir, ["--suite", "go test ./...", "--write"]);
 		const change = env.data.changes.find((c) => c.path === ".odin/config.json");

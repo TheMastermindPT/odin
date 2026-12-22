@@ -2,10 +2,11 @@
 // developer to confirm.
 //
 // Odin works with no config file, so the proposal is the least that names the file:
-// `{ "version": 1 }`, with `"$schema": "./config.schema.json"` first in the team profile
-// (the schema file, config-schema.ts configSchemaText, written beside it). An existing
-// config is merged, never dropped: its keys are kept as they are and only a missing
-// `version` is added (after `$schema`, else first). When nothing is missing the file is
+// `{ "$schema": "./config.schema.json", "version": 1 }` in either profile, the schema
+// file (config-schema.ts configSchemaText) written beside it so editors suggest the
+// settings. An existing config is merged, never dropped: its keys are kept as they are
+// and in their order; only a missing `$schema` is added (first) and a missing `version`
+// (after `$schema`). An existing `$schema` is kept as written. When nothing is missing the file is
 // left as written, its spacing included. The merged config must pass the one parser
 // (odin-config.mjs parseOdinConfig); a config it rejects throws its OdinConfigError,
 // which names the problem, and init is broken.
@@ -52,6 +53,10 @@ const objectOf = (text: string): Json => {
 	throw new Error(`${CONFIG_PATH}: must be a JSON object`);
 };
 
+/** `config` with `$schema` added first when missing; any `$schema` is kept. */
+const withSchema = (config: Json): Json =>
+	"$schema" in config ? config : { $schema: SCHEMA_REF, ...config };
+
 /** `config` with `version: 1` added after `$schema` (else first) when missing. */
 const withVersion = (config: Json): Json =>
 	"version" in config
@@ -88,15 +93,10 @@ export type ConfigPlan = {
     `suite.command` set to `suite` when it is not null (`odin init --suite`). */
 export const planConfig = (
 	before: string | undefined,
-	team: boolean,
 	suite: readonly string[] | null = null,
 ): ConfigPlan => {
-	const raw = before === undefined ? undefined : objectOf(before);
-	const base =
-		raw === undefined
-			? { ...(team ? { $schema: SCHEMA_REF } : {}), version: 1 }
-			: withVersion(raw);
-	const config = withSuite(base, suite);
+	const raw = before === undefined ? {} : objectOf(before);
+	const config = withSuite(withVersion(withSchema(raw)), suite);
 	const parsed = parseOdinConfig(JSON.stringify(config));
 	const kept = before !== undefined && config === raw;
 	return { config, parsed, text: kept ? before : configText(config) };
