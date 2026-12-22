@@ -5,7 +5,8 @@
 // and what the page was made from. The one link the page makes is here: an issue's URL
 // from the offline snapshot, only when it is http(s); anything else is text.
 
-import { norm, pieceOfRow } from "./board-copy.ts";
+import { norm, pieceOfRow, piecesOfFile } from "./board-copy.ts";
+import { type Gate, gateOf, isAwaiting } from "./board-gates.ts";
 import {
 	type Html,
 	h,
@@ -18,16 +19,12 @@ import {
 	plural,
 	span,
 } from "./board-html-parts.ts";
-import {
-	type BoardRow,
-	type FeaturesBoard,
-	type MapBoard,
-	nameIn,
-} from "./board-read.ts";
-import type { BoardView } from "./board-view.ts";
+import { type BoardRow, type MapBoard, nameIn } from "./board-read.ts";
+import type { BoardView, FeaturesView, MapView } from "./board-view.ts";
+import { gatesIn } from "./board-waiting.ts";
 import type { Warning } from "./board-warnings.ts";
 import type { MapItem } from "./map-file.ts";
-import type { DocStatus, FeatureView } from "./status-artifacts.ts";
+import type { DocStatus, FeatureView, SliceView } from "./status-artifacts.ts";
 
 const block = (title: Html, pairs: readonly Html[], rest = NOTHING): Html => {
 	const list = pairs.length === 0 ? NOTHING : h`<dl>${pairs}</dl>`;
@@ -177,22 +174,39 @@ const driftPairs = (item: MapItem, board: MapBoard): Html[] =>
 					),
 		);
 
-const stepBlock = (item: MapItem, board: MapBoard): Html =>
-	block(h`${idOf(item.id)} ${named(item.title)}`, [
+/** What the proofs say of the built slices of `item`. */
+const checksPairs = (item: MapItem, view: MapView): Html[] =>
+	gatesIn(view)
+		.filter(({ file }) =>
+			piecesOfFile(view, file).some((p) => p.item?.id === item.id),
+		)
+		.map((g) => pair("checks", checksText(g)));
+
+const stepBlock = (item: MapItem, view: MapView): Html => {
+	const { board } = view;
+	return block(h`${idOf(item.id)} ${named(item.title)}`, [
 		pair("status", h`${span(item.status)} (${span(item.kind)})`),
 		...(item.owner ? [pair("owner", span(item.owner))] : []),
 		...(item.ref === undefined ? [] : [pair("file", mono(norm(item.ref)))]),
 		...dependsPair(item, board.items),
 		...issuePair(item, board),
 		...driftPairs(item, board),
+		...checksPairs(item, view),
 	]);
+};
 
 const docStatus = (status: DocStatus): Html =>
 	typeof status === "string"
 		? span(status)
 		: h`${span(status.status)}: ${span(status.reason)}`;
 
-const featureBlock = (f: FeatureView): Html =>
+const checksText = ({ state, reason }: Gate): Html =>
+	h`${span(state)}: ${span(reason)}`;
+
+const gateWords = (s: SliceView, gates: readonly Gate[]): Html =>
+	isAwaiting(s) ? h`, checks ${checksText(gateOf(gates, s.file))}` : NOTHING;
+
+const featureBlock = (f: FeatureView, gates: readonly Gate[]): Html =>
 	block(mono(f.slug), [
 		pair("path", mono(f.path)),
 		pair("status", docStatus(f.status)),
@@ -207,25 +221,25 @@ const featureBlock = (f: FeatureView): Html =>
 				h`${docStatus(s.status)}, approval ${span(s.approval)}${
 					s.acceptance === undefined
 						? NOTHING
-						: h`, ${span(s.acceptance.state)}${s.acceptance.reason ? h`: ${span(s.acceptance.reason)}` : NOTHING}`
+						: h`, ${span(s.acceptance.state)}${s.acceptance.reason ? h`: ${span(s.acceptance.reason)}` : NOTHING}${gateWords(s, gates)}`
 				}`,
 			),
 		),
 	]);
 
-const featureBlocks = ({ features }: FeaturesBoard): Html[] =>
-	"status" in features ? [] : features.map(featureBlock);
+const featureBlocks = ({ board: { features }, plans }: FeaturesView): Html[] =>
+	"status" in features ? [] : features.map((f) => featureBlock(f, plans.gates));
 
 const workOf = (view: BoardView): Html => {
 	switch (view.mode) {
 		case "map":
 			return group(
 				"Steps",
-				view.board.items.map((i) => stepBlock(i, view.board)),
+				view.board.items.map((i) => stepBlock(i, view)),
 				"narrow",
 			);
 		case "features":
-			return group("Features", featureBlocks(view.board));
+			return group("Features", featureBlocks(view));
 		case "map-list":
 			return group(
 				"Map files",

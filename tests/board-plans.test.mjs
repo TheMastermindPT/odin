@@ -2,10 +2,27 @@
 // worktree, not only from the current feature of one, and where copies of a feature differ
 // the one its own branch's worktree reads speaks for it.
 
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { plansOf } from "../src/board-plans.ts";
+import { readStatus } from "../src/status-read.ts";
 import { board, item, mapOf, putMap } from "./helpers/maps.mjs";
-import { featureFile, git, ignoredOdinRepo, temps } from "./helpers/status.mjs";
+import {
+	passedAt,
+	preflightAt,
+	redAt,
+	S1,
+	world,
+} from "./helpers/next-fixtures.mjs";
+import {
+	commonDirOf,
+	featureFile,
+	git,
+	ignoredOdinRepo,
+	put,
+	temps,
+} from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
 const { temp, clean } = temps("odin-board-plans-");
@@ -89,5 +106,67 @@ describe("odin board with a plan outside the current feature", () => {
 			expect(html()).not.toContain("No open question, and no plan");
 		},
 		scaled(60_000),
+	);
+});
+
+describe("plansOf: a built slice is judged by its proofs, not by its preflight log", () => {
+	/** Slice s1 of `world`, built at Y with a kept preflight log, then `record`. */
+	const gateAfter = (record) => {
+		const w = world(temp());
+		put(
+			w.dir,
+			".odin/evidence/features/alpha/slices/01-s1/preflight.log",
+			"ok\n",
+		);
+		record(w);
+		const self = readStatus(w.dir);
+		const { gates } = plansOf({ self, fleet: { reads: [] } });
+		return { w, gates };
+	};
+	const on = (w) => ({ base: w.X });
+
+	it.each([
+		["nothing is proven", () => {}, "owed"],
+		[
+			"only the preflight passed",
+			(w) => preflightAt(w.dir, w.Y, "acceptable", on(w)),
+			"owed",
+		],
+		["every proof is there", (w) => passedAt(w.dir, w.Y, on(w)), "ready"],
+		[
+			"a red did not hold",
+			(w) => {
+				preflightAt(w.dir, w.Y, "acceptable", on(w));
+				redAt(w.dir, w.Y, "B1", { ...on(w), bucket: "passed" });
+			},
+			"failed",
+		],
+		[
+			"the preflight broke",
+			(w) => preflightAt(w.dir, w.Y, "broken", on(w)),
+			"failed",
+		],
+		[
+			"the preflight found something",
+			(w) => preflightAt(w.dir, w.Y, "changes-required", on(w)),
+			"fixing",
+		],
+		[
+			"the proof record cannot be read",
+			(w) => {
+				const folder = join(commonDirOf(w.dir), "odin", "proof");
+				rmSync(folder, { recursive: true, force: true });
+				mkdirSync(join(commonDirOf(w.dir), "odin"), { recursive: true });
+				writeFileSync(folder, "not a folder");
+			},
+			"unknown",
+		],
+	])(
+		"when %s",
+		(_, record, state) => {
+			const { gates } = gateAfter(record);
+			expect(gates).toEqual([{ file: S1, state, reason: expect.any(String) }]);
+		},
+		scaled(120_000),
 	);
 });

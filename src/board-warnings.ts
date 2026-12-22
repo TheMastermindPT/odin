@@ -11,6 +11,7 @@ import {
 	pieceOfFeature,
 	pieceOfItem,
 	pieceOfRow,
+	piecesOfFile,
 } from "./board-copy.ts";
 import {
 	type Html,
@@ -28,14 +29,12 @@ import {
 import { openDeps } from "./board-plan.ts";
 import { type BoardRow, nameIn } from "./board-read.ts";
 import type { BoardView } from "./board-view.ts";
-import { untoldAsk } from "./board-waiting.ts";
+import { gatesIn, isItself, plansIn, untoldAsk } from "./board-waiting.ts";
 import type { MapItem } from "./map-file.ts";
-import { approvalState, type FeatureView } from "./status-artifacts.ts";
+import { approvalState } from "./status-artifacts.ts";
 
-export type Warning = {
-	readonly title: string;
-	readonly text: Html;
-	readonly pairs: readonly Html[];
+/** Something the cards say. */
+export type Telling = {
 	/** The pieces of work it touches (a Piece's `key`), and what each card says: a
 	    sentence, or the other work it shares files with (told in one sentence). */
 	readonly cards: readonly (
@@ -44,6 +43,12 @@ export type Warning = {
 	)[];
 	/** Its plain words for when no card tells it; absent when the page says it anyway. */
 	readonly plain?: Html;
+};
+
+export type Warning = Telling & {
+	readonly title: string;
+	readonly text: Html;
+	readonly pairs: readonly Html[];
 };
 
 // ---- between worktrees -----------------------------------------------------------------
@@ -153,11 +158,13 @@ const unreadAsk = (view: BoardView, row: BoardRow): Warning[] => {
 	];
 };
 
-/** The approvals and acceptances of `feature` that could not be told. */
-const unreadPlans = (view: BoardView, feature: FeatureView): Warning[] => {
-	const { key } = pieceOfFeature(view, { slug: feature.slug });
-	const { intent, slices } = feature;
-	const approvals = [...(intent === null ? [] : [intent]), ...slices]
+/** The same words on the card of every piece of work the file is about. */
+const cardsOf = (view: BoardView, file: string, says: Html) =>
+	piecesOfFile(view, file).map(({ key }) => ({ key, says }));
+
+/** The plans, flat briefs too, whose approval could not be told. */
+const unreadApprovals = (view: BoardView): Warning[] =>
+	plansIn(view)
 		.filter(({ approval }) =>
 			["unknown", "broken"].includes(approvalState(approval)),
 		)
@@ -165,22 +172,98 @@ const unreadPlans = (view: BoardView, feature: FeatureView): Warning[] => {
 			title: "Unreadable approval",
 			text: h`Odin could not tell if ${mono(file)} is approved.`,
 			pairs: [pair("reason", span(approval))],
-			cards: [{ key, says: h`Odin could not tell if its plan is approved.` }],
+			cards: cardsOf(
+				view,
+				file,
+				h`Odin could not tell if its plan is approved.`,
+			),
 		}));
-	const acceptances = slices.flatMap(({ file, acceptance }) =>
-		acceptance?.state === "broken"
-			? [
-					{
-						title: "Unreadable acceptance",
-						text: h`Odin could not tell if ${mono(file)} is accepted.`,
-						pairs: [pair("reason", span(acceptance.reason))],
-						cards: [{ key, says: h`Odin could not tell if you accepted it.` }],
-					},
-				]
-			: [],
-	);
-	return [...approvals, ...acceptances];
+
+const unreadAcceptances = (view: BoardView): Warning[] =>
+	view.plans.features
+		.flatMap((f) => f.slices)
+		.flatMap(({ file, acceptance }) =>
+			acceptance?.state === "broken"
+				? [
+						{
+							title: "Unreadable acceptance",
+							text: h`Odin could not tell if ${mono(file)} is accepted.`,
+							pairs: [pair("reason", span(acceptance.reason))],
+							cards: cardsOf(
+								view,
+								file,
+								h`Odin could not tell if you accepted it.`,
+							),
+						},
+					]
+				: [],
+		);
+
+// ---- built steps ---------------------------------------------------------------------------
+
+/** `words` on the cards the built slice `file` belongs to, and where no card is. */
+const builtCards = (view: BoardView, file: string, words: string) => {
+	const pieces = piecesOfFile(view, file);
+	const says = (piece: Piece): Html =>
+		isItself({ piece, on: file })
+			? h`Built, ${words}`
+			: h`A step of it is built, ${words}`;
+	return {
+		cards: pieces.map((piece) => ({ key: piece.key, says: says(piece) })),
+		plain: h`A step of ${listed(pieces.map((p) => named(p.name)))} is built, ${words}`,
+	};
 };
+
+/** Built slices whose checks found something, broke or could not be told. */
+const checkWarnings = (view: BoardView): Warning[] =>
+	gatesIn(view).flatMap(({ file, state, reason }): Warning[] => {
+		const pairs = [pair("reason", span(reason))];
+		switch (state) {
+			case "failed":
+				// The Waiting section says it above the fold.
+				return [
+					{
+						title: "Failed check",
+						text: h`A check of ${mono(file)} failed or could not finish.`,
+						pairs,
+						cards: [],
+					},
+				];
+			case "fixing":
+				return [
+					{
+						title: "Failed check",
+						text: h`A check of ${mono(file)} found something to fix.`,
+						pairs,
+						...builtCards(view, file, "but a check found something to fix."),
+					},
+				];
+			case "unknown":
+				return [
+					{
+						title: "Not checked",
+						text: h`Odin could not check if the proofs of ${mono(file)} are all there.`,
+						pairs,
+						...builtCards(
+							view,
+							file,
+							"but Odin could not check if its proofs are all there.",
+						),
+					},
+				];
+			default:
+				return [];
+		}
+	});
+
+/** Built slices whose checks are still missing: no problem, an agent's next work. Without
+    a map the slice's own line says it. */
+export const owedOf = (view: BoardView): Telling[] =>
+	view.mode === "features"
+		? []
+		: gatesIn(view)
+				.filter((g) => g.state === "owed")
+				.map((g) => builtCards(view, g.file, "checks still missing."));
 
 /** The places whose plans or questions could not be read, and why. */
 const unreadPlaces = (view: BoardView): Warning[] => {
@@ -254,7 +337,9 @@ export const warningsOf = (view: BoardView): Warning[] => {
 		...planWarnings(view),
 		...rows.flatMap(unreadCopy),
 		...rows.flatMap((row) => unreadAsk(view, row)),
-		...view.plans.features.flatMap((f) => unreadPlans(view, f)),
+		...unreadApprovals(view),
+		...unreadAcceptances(view),
+		...checkWarnings(view),
 		...unreadPlaces(view),
 		...mapWarnings(view),
 	];
@@ -266,12 +351,12 @@ const onceEach = (lines: readonly Html[]): Html[] => [
 	...new Map(lines.map((line) => [line.html, line])).values(),
 ];
 
-/** What the card of the piece `key` says of `warnings`, each thing once. */
+/** What the card of the piece `key` says of `tellings`, each thing once. */
 export const warningsFor = (
-	warnings: readonly Warning[],
+	tellings: readonly Telling[],
 	key: string,
 ): Html[] => {
-	const mine = warnings.flatMap((w) => w.cards.filter((c) => c.key === key));
+	const mine = tellings.flatMap((w) => w.cards.filter((c) => c.key === key));
 	const shares = mine.flatMap((c) => ("shares" in c ? [c.shares] : []));
 	return onceEach([
 		...(shares.length === 0 ? [] : [h`Shares files with ${listed(shares)}.`]),
@@ -292,10 +377,10 @@ const placesIn = (view: BoardView): Set<string> => {
 /** One plain line for each problem that no card tells. */
 export const looseLines = (
 	view: BoardView,
-	warnings: readonly Warning[],
+	tellings: readonly Telling[],
 ): Html => {
 	const places = placesIn(view);
-	const loose = warnings.filter((w) => !w.cards.some((c) => places.has(c.key)));
+	const loose = tellings.filter((w) => !w.cards.some((c) => places.has(c.key)));
 	const lines = onceEach(loose.flatMap((w) => w.plain ?? []));
 	return lines.length === 0
 		? NOTHING

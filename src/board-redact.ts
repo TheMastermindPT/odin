@@ -1,6 +1,6 @@
 // board-redact.ts — the one path redaction of `odin board` (W3c S4c): a git- or
 // file-derived reason string (a worktree's `state`, its `next` reason and target, `waiting_on`,
-// `behind_base` and `rebase` reasons, a plan's status, approval and acceptance, the features reason, the snapshot reason, the
+// `behind_base` and `rebase` reasons, a plan's status, approval, acceptance and proofs, the features reason, the snapshot reason, the
 // board's diagnostics) can hold an absolute path. Before anything is rendered the board
 // goes through `redactView`, so the HTML page and `--text` show the same redacted
 // reasons: the repository root becomes `.`, the home folder `~`. `odin cross` redacts
@@ -16,9 +16,9 @@ import type { BoardRow } from "./board-read.ts";
 import type { Snapshot } from "./board-snapshot.ts";
 import type {
 	Acceptance,
+	Approval,
 	DocStatus,
 	FeatureView,
-	FileView,
 	SliceView,
 } from "./status-artifacts.ts";
 
@@ -106,10 +106,16 @@ const docOf = <T extends { readonly status: DocStatus }>(
 	return { ...doc, status: { ...status, reason: redact(status.reason) } };
 };
 
-const fileOf = <T extends FileView>(file: T, redact: Redact): T => ({
-	...docOf(file, redact),
-	approval: redact(file.approval),
-});
+/** A plan with its status and approval redacted; a flat brief may have no approval. */
+const fileOf = <
+	T extends { readonly status: DocStatus; readonly approval?: Approval },
+>(
+	file: T,
+	redact: Redact,
+): T =>
+	file.approval === undefined
+		? docOf(file, redact)
+		: { ...docOf(file, redact), approval: redact(file.approval) };
 
 const acceptanceOf = (one: Acceptance, redact: Redact): Acceptance => {
 	if (one.state === "awaiting") return one;
@@ -134,7 +140,8 @@ const featureOf = (feature: FeatureView, redact: Redact): FeatureView => ({
 
 const plansOf = (plans: Plans, redact: Redact): Plans => ({
 	features: plans.features.map((f) => featureOf(f, redact)),
-	briefs: plans.briefs.map((b) => docOf(b, redact)),
+	briefs: plans.briefs.map((b) => fileOf(b, redact)),
+	gates: plans.gates.map((g) => ({ ...g, reason: redact(g.reason) })),
 	unread: plans.unread.map(redact),
 });
 

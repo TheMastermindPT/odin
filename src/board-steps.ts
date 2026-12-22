@@ -22,13 +22,14 @@ import { heldBy, openDeps, type Plan, planOf } from "./board-plan.ts";
 import type { BoardRow } from "./board-read.ts";
 import type { MapView } from "./board-view.ts";
 import { shortOf, type Waiting } from "./board-waiting.ts";
-import { type Warning, warningsFor } from "./board-warnings.ts";
+import { type Telling, warningsFor } from "./board-warnings.ts";
 import type { MapItem } from "./map-file.ts";
 
-/** What the sections are made from: the map, what waits and what is wrong. */
+/** What the sections are made from: the map, what waits, and what the cards say
+    beside it: every problem, and the built steps whose checks are missing. */
 export type Facts = {
 	readonly waiting: readonly Waiting[];
-	readonly warnings: readonly Warning[];
+	readonly tellings: readonly Telling[];
 };
 
 // ---- open work -----------------------------------------------------------------------
@@ -71,8 +72,8 @@ const askOf = (item: MapItem, { waiting }: Facts): Html => {
 };
 
 /** Every problem that touches `item`. */
-const notesOf = (item: MapItem, { warnings }: Facts): Html => {
-	const said = warningsFor(warnings, pieceOfItem(item).key);
+const notesOf = (item: MapItem, { tellings }: Facts): Html => {
+	const said = warningsFor(tellings, pieceOfItem(item).key);
 	return h`${said.map((w) => h`<p class="note">${w}</p>`)}`;
 };
 

@@ -16,6 +16,7 @@ import {
 	feature,
 	featuresView,
 	fold,
+	gate,
 	listView,
 	mapView,
 	NOW,
@@ -234,22 +235,103 @@ describe("odin board page: nothing that waits is missed", () => {
 		);
 	});
 
+	/** Slice s1 of the feature `slug`, built, with what its proofs say. */
+	const builtAs = (slug, state, acceptance = awaiting) => {
+		const built = feature(slug, [slice("s1", { acceptance })]);
+		const gates = state === null ? [] : [gate(built.slices[0].file, state)];
+		return plans([built], { gates });
+	};
+	const reader = step("a", "Cone reader", "review", {
+		ref: `${FEATURES}/glaze/slices/s1.md`,
+	});
+	const READY =
+		"built and its checks pass, so have it reviewed or accept it. Ask Odin for a review, or try it and tell Odin that you accept it.";
+	const FAILED =
+		"built, but a check of it failed or could not finish, so you decide what happens. Ask Odin what the check found, then tell it what to do.";
+	const VOID =
+		"built, but your earlier yes to it no longer counts, so it needs a new one. Ask Odin what changed, then tell it if you still accept it.";
+
 	it.each([
-		["awaiting", awaiting],
-		["void", voided],
-	])(
-		"with a map, a built step whose acceptance is %s waits",
-		(_, acceptance) => {
-			const built = slice("s1", { acceptance });
-			expect(waitingIn(plans([feature("paper-cone", [built])]))).toEqual([
-				"Paper cone: a step of it is built and waits for you to accept it. Try what was built, then tell Odin if you accept it.",
-			]);
-			const items = [step("a", "Cone reader", "review", { ref: built.file })];
-			expect(waitingIn(plans([feature("glaze", [built])]), items)[0]).toMatch(
-				/^Cone reader a: it is built and waits for you to accept it\./,
-			);
-		},
-	);
+		["every proof is there", "ready", awaiting, READY],
+		["a proof failed or broke", "failed", awaiting, FAILED],
+		["its acceptance is void", null, voided, VOID],
+	])("a built step waits when %s", (_, state, acceptance, said) => {
+		const read = (slug) => builtAs(slug, state, acceptance);
+		expect(waitingIn(read("paper-cone"))).toEqual([
+			`Paper cone: a step of it is ${said}`,
+		]);
+		expect(waitingIn(read("glaze"), [reader])).toEqual([
+			`Cone reader a: it is ${said}`,
+		]);
+	});
+
+	it("a built step with proofs still missing does not wait: its card says it", () => {
+		const html = render(mapView([reader], {}, builtAs("glaze", "owed")));
+		expect(aboveFold(html)).toContain("No open question");
+		expect(entriesOf(html, "Now")).toEqual([
+			"a Cone reader Ready for review. Built, checks still missing.",
+		]);
+		expect(fold(html)).toContain("no warnings");
+		expect(fold(html)).toContain("checks owed: owed at abc1234");
+		// A step of a larger piece, and one of no step of the map.
+		const plan = { ...reader, ref: `${FEATURES}/glaze/intent.md` };
+		const whole = render(mapView([plan], {}, builtAs("glaze", "owed")));
+		expect(entriesOf(whole, "Now")[0]).toContain(
+			"A step of it is built, checks still missing.",
+		);
+		const other = render(mapView([reader], {}, builtAs("paper-cone", "owed")));
+		expect(aboveFold(other)).toContain(
+			"A step of Paper cone is built, checks still missing.",
+		);
+	});
+
+	it("a finding that an agent fixes does not wait, and is a warning", () => {
+		const html = render(mapView([reader], {}, builtAs("glaze", "fixing")));
+		expect(aboveFold(html)).toContain("No open question");
+		expect(entriesOf(html, "Now")[0]).toContain(
+			"Built, but a check found something to fix.",
+		);
+		expect(fold(html)).toMatch(/1 warning.*Failed check.*fixing at abc1234/);
+	});
+
+	it.each([
+		["the judge could not tell", "unknown"],
+		["nobody asked the judge", null],
+	])("a built step is never calm or accepted when %s", (_, state) => {
+		const html = render(mapView([reader], {}, builtAs("glaze", state)));
+		expect(aboveFold(html)).toContain(
+			"it could not check every built step, so something may still wait for you.",
+		);
+		expect(aboveFold(html)).not.toContain("accept it");
+		expect(entriesOf(html, "Now")[0]).toContain(
+			"Built, but Odin could not check if its proofs are all there.",
+		);
+		expect(fold(html)).toMatch(/1 warning.*Not checked/);
+	});
+
+	it("an approval of a flat brief that cannot be read is told, with why", () => {
+		const brief = {
+			kind: "designs",
+			file: ".odin/artifacts/designs/2026-11-02_10-00-00_kiln-door.md",
+			title: null,
+			status: "ready",
+			approval: "broken: bad sidecar",
+		};
+		const html = render(mapView(STEPS, {}, plans([], { briefs: [brief] })));
+		expect(aboveFold(html)).toContain("it could not check every plan");
+		expect(fold(html)).toContain(
+			`Unreadable approval: Odin could not tell if ${brief.file} is approved. reason broken: bad sidecar`,
+		);
+	});
+
+	it("several plans of one piece that changed read as several", () => {
+		const changed = ["s1", "s2"].map((id) =>
+			slice(id, { approval: "reopens" }),
+		);
+		expect(waitingIn(plans([feature("paper-cone", changed)]))[0]).toContain(
+			"2 of its plans changed after they were approved, so they need your yes again.",
+		);
+	});
 
 	it("an old copy of a plan asks for nothing once the plan itself is approved", () => {
 		const read = plans([feature("glaze", [slice("s1")])]);
@@ -490,6 +572,7 @@ describe("odin board page: which map item a piece of work is", () => {
 	it.each([
 		["the id starts another name", owner("feat/b-051-kiln", "b-051-kiln")],
 		["only a part of the title fits", owner("feat/on-site", "kiln-log")],
+		["a number follows the id", owner("feat/b-05-3-hotfix", "b-05-3-hotfix")],
 	])("takes no item when %s", (_, worktree) => {
 		expect(nameOf([B05, B06], worktree)).not.toContain("On-site");
 	});
@@ -683,25 +766,34 @@ describe("odin board page: without one map", () => {
 		const accepted = { state: "accepted", commit: "abc", reason: null };
 		const awaiting = { state: "awaiting", commit: null, reason: null };
 		const html = render(
-			featuresView([
-				feature("2026-11-20_09-10-11_glaze-library", [
-					slice("s1", { acceptance: accepted }),
-					slice("s2", { acceptance: awaiting }),
-					slice("s3", { approval: "broken: bad sidecar" }),
-					slice("s4", { title: null }),
-					slice("s5", { title: "S5" }),
-				]),
-				feature("shelf-planner", []),
-				feature("cone-offsets", [slice("s1", { status: "done" })]),
-			]),
+			featuresView(
+				[
+					feature("2026-11-20_09-10-11_glaze-library", [
+						slice("s1", { acceptance: accepted }),
+						slice("s2", { acceptance: awaiting }),
+						slice("s3", { approval: "broken: bad sidecar" }),
+						slice("s4", { title: null }),
+						slice("s5", { title: "S5" }),
+					]),
+					feature("shelf-planner", []),
+					feature("cone-offsets", [slice("s1", { status: "done" })]),
+				],
+				{},
+				[
+					gate(
+						`${FEATURES}/2026-11-20_09-10-11_glaze-library/slices/s2.md`,
+						"ready",
+					),
+				],
+			),
 		);
 		expect(aboveFold(html)).toContain("2 of 6 steps finished 3 features,");
 		expect(entriesOf(html, "Waiting for you")).toEqual([
-			"Glaze library: a step of it is built and waits for you to accept it. Try what was built, then tell Odin if you accept it. Odin could not check every plan and question, so something may still wait for you. The last part of this page says why.",
+			"Glaze library: a step of it is built and its checks pass, so have it reviewed or accept it. Ask Odin for a review, or try it and tell Odin that you accept it. Odin could not check every plan and question, so something may still wait for you. The last part of this page says why.",
 		]);
 		const open = textOf(sectionOf(html, "Features"));
 		expect(open).toContain(
-			"Glaze library Waiting for you to accept it 1 of 5 steps finished. Plan approved. Odin could not tell if its plan is approved.",
+			"Glaze library Have it reviewed or accept it 1 of 5 steps finished. Plan approved. Odin could not tell if its plan is approved.",
 		);
 		expect(open).toContain("Step s1 s1 Finished");
 		// A step without a title, or titled as its id, shows the id once.
@@ -709,6 +801,21 @@ describe("odin board page: without one map", () => {
 		expect(open).toContain("Shelf planner No steps written yet.");
 		expect(textOf(sectionOf(html, "Finished"))).toContain("Cone offsets");
 		expect(fold(html)).toContain("1 warning");
+	});
+
+	it.each([
+		["ready", "Built and its checks pass"],
+		["failed", "Built, but a check of it failed or could not finish"],
+		["fixing", "Built, but a check found something to fix"],
+		["owed", "Built, checks still missing"],
+		["unknown", "Built, but Odin could not check if its proofs are all there"],
+	])("features: a built step whose proofs are %s says so", (state, said) => {
+		const acceptance = { state: "awaiting", commit: null, reason: null };
+		const glaze = feature("glaze", [slice("s1", { acceptance })]);
+		const gates = [gate(glaze.slices[0].file, state)];
+		const html = render(featuresView([glaze], {}, gates));
+		expect(textOf(sectionOf(html, "Features"))).toContain(`Step s1 s1 ${said}`);
+		expect(fold(html)).toContain(`checks ${state}: ${state} at abc1234`);
 	});
 
 	it("an empty project says how to begin", () => {

@@ -4,8 +4,8 @@
 //   1. the item whose `ref` is the file in question, else one whose `ref` lies in the
 //      feature's folder: the only one being built, in review or open there;
 //   2. the one item whose id the feature's or the branch's name starts with, when the id
-//      has a form of its own (`b-05-kiln` is B-05; a bare `2` proves nothing), or whose
-//      id, whole title or `ref` file is that name.
+//      has a form of its own (`b-05-kiln` is B-05; a bare `2` proves nothing, and
+//      `v1-2-3-fix` is not v1.2), or whose id, whole title or `ref` file is that name.
 // With no item it is called by its own title, else by a readable name without its date.
 
 import { posix } from "node:path";
@@ -85,12 +85,16 @@ const byFolder = (items: readonly MapItem[], work: Work): MapItem | null => {
 /** An id no other name starts with by chance: letters, a separator and a number. */
 const OWN_FORM = /^\p{L}[\p{L}\p{N}]*[-_.]\p{N}+$/u;
 
+/** Whether the name `slug` starts with the id `start`, not followed by a number. */
+const startsWithId = (slug: string, start: string): boolean =>
+	slug.startsWith(start) && !/^\p{N}+ /u.test(slug.slice(start.length));
+
 /** Whether `name` (a bare folder or branch name) is the item's (see the header). */
 const isNameOf = (name: string, { id, title, ref }: MapItem): boolean => {
 	const slug = slugOf(name);
 	const start = slugOf(id);
 	if (slug === "") return false;
-	if (OWN_FORM.test(id) && slug.startsWith(start)) return true;
+	if (OWN_FORM.test(id) && startsWithId(slug, start)) return true;
 	const full = [title, fileName(ref ?? "")].map(slugOf);
 	return [start, ...full, ...full.map((f) => start + f)].includes(slug);
 };

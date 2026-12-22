@@ -5,6 +5,12 @@
 
 import { pieceOfFeature } from "./board-copy.ts";
 import {
+	type Gate,
+	type GateState,
+	gateOf,
+	isAwaiting,
+} from "./board-gates.ts";
+import {
 	dot,
 	type Html,
 	h,
@@ -51,7 +57,6 @@ const PLAN: { readonly [state: string]: string } = {
 
 const ACCEPTANCE: { readonly [state: string]: string } = {
 	accepted: "Finished",
-	awaiting: "Built, waiting for you to accept it",
 	void: "Changed after you accepted it, waiting for you to accept it again",
 	broken: "Odin could not tell if it is accepted",
 };
@@ -60,7 +65,15 @@ const planWords = (approval: SliceView["approval"]): string =>
 	PLAN[approvalState(approval)] ??
 	"Odin could not tell if its plan is approved";
 
-const sliceWords = (s: SliceView): string =>
+const GATE: { readonly [S in GateState]: string } = {
+	ready: "Built and its checks pass",
+	failed: "Built, but a check of it failed or could not finish",
+	fixing: "Built, but a check found something to fix",
+	owed: "Built, checks still missing",
+	unknown: "Built, but Odin could not check if its proofs are all there",
+};
+
+const settledWords = (s: SliceView): string =>
 	ACCEPTANCE[s.acceptance?.state ?? ""] ??
 	(isSliceFinished(s) ? "Finished" : planWords(s.approval));
 
@@ -70,8 +83,11 @@ const sliceName = ({ id, title }: SliceView): Html =>
 		? named(title ?? id)
 		: h`${named(title)} ${idOf(id)}`;
 
-const sliceRow = (s: SliceView): Html =>
-	h`<li>${dot(isSliceFinished(s))}<div>${sliceName(s)}<p>${sliceWords(s)}</p></div></li>
+const sliceWords = (s: SliceView, gates: readonly Gate[]): string =>
+	isAwaiting(s) ? GATE[gateOf(gates, s.file).state] : settledWords(s);
+
+const sliceRow = (s: SliceView, gates: readonly Gate[]): Html =>
+	h`<li>${dot(isSliceFinished(s))}<div>${sliceName(s)}<p>${sliceWords(s, gates)}</p></div></li>
 `;
 
 const featureCard = (
@@ -90,10 +106,10 @@ const featureCard = (
 			: h`<span>${finished}</span> of ${plural(total, "step")} finished.`;
 	const plan =
 		f.intent === null ? "No plan written yet" : planWords(f.intent.approval);
-	const wrong = warningsFor(facts.warnings, key);
+	const wrong = warningsFor(facts.tellings, key);
 	return h`<li class="paper">${moon(total === 0 ? 0 : finished / total)}<div><h3>${named(name)}</h3>
 ${asks}<p>${steps} ${plan}.</p>
-${wrong.map((w) => h`<p class="note">${w}</p>`)}${total === 0 ? NOTHING : h`<ul class="steps">\n${f.slices.map(sliceRow)}</ul>`}</div></li>
+${wrong.map((w) => h`<p class="note">${w}</p>`)}${total === 0 ? NOTHING : h`<ul class="steps">\n${f.slices.map((s) => sliceRow(s, view.plans.gates))}</ul>`}</div></li>
 `;
 };
 

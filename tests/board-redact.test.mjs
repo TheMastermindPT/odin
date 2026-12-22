@@ -47,7 +47,7 @@ const row = (why) => ({
 	commits: null,
 });
 
-const PLANS = { features: [], briefs: [], unread: [] };
+const PLANS = { features: [], briefs: [], gates: [], unread: [] };
 const FLEET = { overlaps: [], drift: [] };
 
 /** A reason naming both a path inside the repository and one under the home folder,
@@ -92,6 +92,16 @@ const views = () => [
 		plans: {
 			...PLANS,
 			features: [plan(why("map"))],
+			briefs: [
+				{
+					kind: "designs",
+					file: "b.md",
+					title: null,
+					status: "ready",
+					approval: `broken: ${why("brief")}`,
+				},
+			],
+			gates: [{ file: "s1.md", state: "unknown", reason: why("gate") }],
 			unread: [why("unread")],
 		},
 		board: {
@@ -122,6 +132,7 @@ describe("odin board: reason strings never name a personal path", () => {
 			const html = renderBoardHtml(shown);
 			const text = linesOf(shown).join("\n");
 			expect(hits(JSON.stringify(shown.board.features ?? []), HOME)).toBe(0);
+			expect(hits(JSON.stringify(shown.plans), HOME)).toBe(0);
 			expect(hits(html, HOME), html).toBe(0);
 			expect(hits(text, HOME), text).toBe(0);
 			expect(html).toContain("./.git/x");

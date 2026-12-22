@@ -27,7 +27,7 @@ import { type Facts, planOfBoard, stepSections } from "./board-steps.ts";
 import { boardCss } from "./board-style.ts";
 import type { BoardView, FeaturesView } from "./board-view.ts";
 import { waitingOf, waitingSection } from "./board-waiting.ts";
-import { looseLines, warningsOf } from "./board-warnings.ts";
+import { looseLines, owedOf, warningsOf } from "./board-warnings.ts";
 
 export type { BoardView } from "./board-view.ts";
 
@@ -140,14 +140,16 @@ export const renderBoardHtml = (
 	now = Date.now(),
 	{ inline = false }: { readonly inline?: boolean } = {},
 ): string => {
-	const facts = { waiting: waitingOf(view), warnings: warningsOf(view) };
+	const warnings = warningsOf(view);
+	const tellings = [...warnings, ...owedOf(view)];
+	const facts = { waiting: waitingOf(view), tellings };
 	const { head, main } = bodyOf(view, facts);
 	const credit = inline
 		? NOTHING
 		: h`<footer class="wide"><p>Odin after Arthur Rackham, 1911.</p></footer>
 `;
 	const body = h`${header(head, facts, now)}<main class="wide">
-${waitingSection(view, facts.waiting, now)}${looseLines(view, facts.warnings)}${main}${detailsOf(view, facts.warnings)}</main>
+${waitingSection(view, facts.waiting, now)}${looseLines(view, tellings)}${main}${detailsOf(view, warnings)}</main>
 ${credit}`;
 	return page(`${head.name}: ${head.big}`, boardCss(inline), body);
 };

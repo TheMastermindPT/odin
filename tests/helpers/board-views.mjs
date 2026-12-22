@@ -68,10 +68,12 @@ export const step = (id, title, status, extra = {}) => ({
 
 const NO_FLEET = { overlaps: [], drift: [] };
 
-/** What was read of the plans: every feature, every flat brief, what was unreadable. */
+/** What was read of the plans: every feature, every flat brief, what its proofs say of
+    each built slice, what was unreadable. */
 export const plans = (features = [], extra = {}) => ({
 	features,
 	briefs: [],
+	gates: [],
 	unread: [],
 	...extra,
 });
@@ -94,9 +96,16 @@ export const mapView = (items, extra = {}, read = plans()) => ({
 	},
 });
 
-export const featuresView = (features, extra = {}) => ({
+/** What the proofs say of the built slice `file`. */
+export const gate = (file, state, reason = `${state} at abc1234`) => ({
+	file,
+	state,
+	reason,
+});
+
+export const featuresView = (features, extra = {}, gates = []) => ({
 	mode: "features",
-	plans: plans("status" in features ? [] : features),
+	plans: plans("status" in features ? [] : features, { gates }),
 	board: { features, worktrees: [row("main")], fleet: NO_FLEET, ...extra },
 });
 

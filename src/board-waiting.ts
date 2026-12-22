@@ -1,7 +1,8 @@
 // board-waiting.ts — what waits for the developer on `odin board`'s page: one entry per
 // piece of work, with everything that waits in it and what to do about it. In order: an
 // agent's open question, a map step blocked on the human, a plan without an approval, a
-// plan that changed after it, a built step to accept, and files Odin cannot reconcile.
+// plan that changed after it, a built step whose check failed, one whose checks all pass
+// (board-gates.ts), one whose acceptance no longer counts, and files Odin cannot reconcile.
 // Every plan the page knows is looked at (board-plans.ts), not only the current feature's.
 // Several worktrees can share one gitignored `.odin/`, so a file waits once however many
 // name it. What Odin could not check is always said, and nothing is called calm then.
@@ -15,6 +16,7 @@ import {
 	pieceOfRow,
 	piecesOfFile,
 } from "./board-copy.ts";
+import { type Gate, gateOf, isAwaiting } from "./board-gates.ts";
 import {
 	clock,
 	type Html,
@@ -32,7 +34,6 @@ import {
 	approvalState,
 	type FileView,
 	isApproved,
-	type SliceView,
 } from "./status-artifacts.ts";
 import { IN_REVIEW } from "./status-next.ts";
 
@@ -41,7 +42,9 @@ type Kind =
 	| "blocked"
 	| "approve"
 	| "re-approve"
+	| "failed"
 	| "accept"
+	| "accept-again"
 	| "reconcile";
 
 /** One thing that waits: `on` is what it is about, the same for the same thing. */
@@ -77,7 +80,7 @@ const APPROVAL_KIND: { readonly [state: string]: Kind } = {
 /** A file someone approves: a feature's intent or slice, or a flat brief. */
 type Plan = Pick<FileView, "file" | "status" | "approval">;
 
-const plansIn = ({ plans }: BoardView): Plan[] => [
+export const plansIn = ({ plans }: BoardView): Plan[] => [
 	...plans.features.flatMap((f) => [
 		...(f.intent === null ? [] : [f.intent]),
 		...f.slices,
@@ -100,14 +103,29 @@ const planNotes = (view: BoardView): Note[] =>
 			return kind === undefined ? [] : fileNotes(view, kind, file);
 		});
 
-const isToAccept = ({ acceptance }: SliceView): boolean =>
-	acceptance?.state === "awaiting" || acceptance?.state === "void";
+/** What the proofs say of every built slice nobody accepted yet. */
+export const gatesIn = ({ plans }: BoardView): Gate[] =>
+	plans.features.flatMap((f) =>
+		f.slices.filter(isAwaiting).map((s) => gateOf(plans.gates, s.file)),
+	);
 
-/** Slices that are built and wait for the developer to accept them (again). */
-const acceptNotes = (view: BoardView): Note[] =>
-	view.plans.features
-		.flatMap((f) => f.slices.filter(isToAccept))
-		.flatMap((s) => fileNotes(view, "accept", s.file));
+const GATE_KIND: { readonly [state: string]: Kind } = {
+	ready: "accept",
+	failed: "failed",
+};
+
+/** Built slices that need the developer: to look at a failed check, to accept, or to
+    accept again. One whose proofs are still missing waits for an agent. */
+const builtNotes = (view: BoardView): Note[] => {
+	const judged = gatesIn(view).flatMap(({ file, state }) => {
+		const kind = GATE_KIND[state];
+		return kind === undefined ? [] : fileNotes(view, kind, file);
+	});
+	const again = view.plans.features
+		.flatMap((f) => f.slices.filter((s) => s.acceptance?.state === "void"))
+		.flatMap((s) => fileNotes(view, "accept-again", s.file));
+	return [...judged, ...again];
+};
 
 /** Steps blocked on the developer, and steps begun on a plan without an approval. */
 const mapNotes = (view: BoardView): Note[] => {
@@ -158,7 +176,9 @@ const ORDER: readonly Kind[] = [
 	"blocked",
 	"approve",
 	"re-approve",
+	"failed",
 	"accept",
+	"accept-again",
 	"reconcile",
 ];
 
@@ -169,7 +189,7 @@ export const waitingOf = (view: BoardView): Waiting[] => {
 		...questionsOf(view),
 		...mapNotes(view),
 		...planNotes(view),
-		...acceptNotes(view),
+		...builtNotes(view),
 		...stepNotes(view),
 	];
 	for (const note of all.filter(holdsIn(view))) {
@@ -217,8 +237,12 @@ const finishedBut = (notes: readonly Note[]): Html =>
 		: NOTHING;
 
 /** Whether the file that waits is the map step's own, not one of several in it. */
-const isItself = ({ piece, on }: Note): boolean =>
+export const isItself = ({ piece, on }: Pick<Note, "piece" | "on">): boolean =>
 	piece.item?.ref !== undefined && norm(piece.item.ref) === norm(on);
+
+/** The steps that wait, and that they are built. */
+const built = (notes: readonly Note[], also: Html): Html =>
+	h`${finishedBut(notes)}${its(notes, notes.every(isItself) ? "it" : "a step of it", "steps")} ${notes.length === 1 ? "is" : "are"} ${also}built`;
 
 const SAY: { readonly [K in Kind]: Say } = {
 	question: asked,
@@ -226,9 +250,13 @@ const SAY: { readonly [K in Kind]: Say } = {
 	approve: (n, also) =>
 		h`${finishedBut(n)}${its(n, "its plan", "plans")} ${also}${n.length === 1 ? "has" : "have"} no approval yet.`,
 	"re-approve": (n, also) =>
-		h`${finishedBut(n)}${its(n, "its plan", "plans")} ${also}changed after it was approved, so it needs your yes again.`,
+		h`${finishedBut(n)}${its(n, "its plan", "plans")} ${also}changed after ${n.length === 1 ? "it was approved, so it needs" : "they were approved, so they need"} your yes again.`,
+	failed: (n, also) =>
+		h`${built(n, also)}, but a check of ${n.length === 1 ? "it" : "them"} failed or could not finish, so you decide what happens.`,
 	accept: (n, also) =>
-		h`${finishedBut(n)}${its(n, n.every(isItself) ? "it" : "a step of it", "steps")} ${n.length === 1 ? "is" : "are"} ${also}built and ${n.length === 1 ? "waits" : "wait"} for you to accept ${n.length === 1 ? "it" : "them"}.`,
+		h`${built(n, also)} and ${n.length === 1 ? "its checks pass, so have it reviewed or accept it" : "their checks pass, so have them reviewed or accept them"}.`,
+	"accept-again": (n, also) =>
+		h`${built(n, also)}, but your earlier yes to ${n.length === 1 ? "it no longer counts, so it needs" : "them no longer counts, so they need"} a new one.`,
 	reconcile: (_, also) =>
 		h`Odin ${also}found files that it cannot read or that do not agree.`,
 };
@@ -238,7 +266,9 @@ const DO: { readonly [K in Kind]: string } = {
 	blocked: "Tell Odin what you decided.",
 	approve: "Ask Odin to show you the plan, then say yes or what to change.",
 	"re-approve": "Ask Odin what changed in the plan, then say yes or no.",
-	accept: "Try what was built, then tell Odin if you accept it.",
+	failed: "Ask Odin what the check found, then tell it what to do.",
+	accept: "Ask Odin for a review, or try it and tell Odin that you accept it.",
+	"accept-again": "Ask Odin what changed, then tell it if you still accept it.",
 	reconcile: "Ask Odin which files these are and settle it first.",
 };
 
@@ -247,7 +277,9 @@ const SHORT: { readonly [K in Kind]: string } = {
 	blocked: "Waiting for your decision",
 	approve: "Waiting for your yes to its plan",
 	"re-approve": "Waiting for your yes to its changed plan",
-	accept: "Waiting for you to accept it",
+	failed: "A check failed, waiting for your decision",
+	accept: "Have it reviewed or accept it",
+	"accept-again": "Waiting for you to accept it again",
 	reconcile: "Odin found files that do not fit together",
 };
 
@@ -317,6 +349,9 @@ const uncheckedOf = (view: BoardView): Html | null => {
 	const parts = [
 		...(untold === 0 ? [] : [copies]),
 		...(hasUnread(view) ? [h`every plan and question`] : []),
+		...(gatesIn(view).some((g) => g.state === "unknown")
+			? [h`every built step`]
+			: []),
 	];
 	return parts.length === 0 ? null : joined(parts, " or ");
 };
