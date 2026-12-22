@@ -518,6 +518,7 @@ const checkPlace = (call: {
 	const problem = placeProblem({
 		cwd: call.cwd,
 		file: call.place.file,
+		contract: call.place.id,
 		commit,
 	});
 	if (problem !== null) throw new UsageError(problem);

@@ -26,6 +26,9 @@ export type ContractBehavior = {
 	readonly redAt: readonly string[];
 };
 
+/** The sha256 of the contract's behavior and TDD-exempt bullets. */
+export declare const contractHash: (text: string, sliceId: string) => string;
+
 export declare const parseTestContract: (
 	text: string,
 	sliceId: string,

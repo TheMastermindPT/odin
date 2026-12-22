@@ -26,6 +26,7 @@ import { acceptCommand } from "../src/accept.ts";
 import { runCli } from "../src/cli.ts";
 import { envelopeSchema } from "../src/contract.ts";
 import { validate } from "./helpers/json-schema.ts";
+import { preflightAt, redAt } from "./helpers/next-fixtures.mjs";
 import {
 	featureFile,
 	git,
@@ -51,7 +52,17 @@ const built = ({ approve = true } = {}) => {
 	put(dir, "src/a.ts", "export const a = 1;\n");
 	git(dir, "add", "-A");
 	git(dir, "commit", "-q", "-m", "s1");
-	return { root, dir, slice, commit: git(dir, "rev-parse", "HEAD") };
+	const commit = git(dir, "rev-parse", "HEAD");
+	prove(dir, commit);
+	return { root, dir, slice, commit };
+};
+
+/** Puts s1's proofs at `commit` on record: `odin accept` asks for them
+    (odin-accept-gate.test.mjs). */
+const prove = (dir, commit) => {
+	const fields = { base: git(dir, "rev-parse", `${commit}^`), slice: "s1" };
+	preflightAt(dir, commit, "acceptable", fields);
+	redAt(dir, commit, "B1", fields);
 };
 
 const accept = (cwd, ...args) => {
@@ -220,6 +231,7 @@ describe("odin accept: recording", () => {
 			put(worktree, "src/b.ts", "export const b = 1;\n");
 			git(worktree, "add", "-A");
 			git(worktree, "commit", "-q", "-m", "s1 b");
+			prove(worktree, git(worktree, "rev-parse", "HEAD"));
 			answer(worktree);
 			const { envelope } = accept(worktree, slice, "--commit", "HEAD");
 			expect(envelope.data).toMatchObject({

@@ -3,9 +3,10 @@
 // statusStop). Then its slices are walked from the slice views, in file order, before
 // any git lookup that could refuse: an accepted slice is passed (its commit the next
 // one's base); the first other one is current:
-//   void acceptance  accept-again;   no build_branch, or head equal to base  build-owed;
-//   gates (next-state.ts judgeBuilt);   gate-passed: normal  review-or-accept (a
-//   question: whether the candidate review ran is no record); fast  continue-or-accept
+//   void acceptance  the proofs owed at the commit to accept again, then accept-again;
+//   no build_branch, or head equal to base  build-owed;
+//   gates (slice-gate.ts, by next-state.ts judgeBuilt);
+//   gate-passed: normal  review-or-accept (a question: whether the candidate review ran is no record); fast  continue-or-accept
 //   while the next slice file has no commit past it, else the walk goes on with this
 //   commit as the next base.
 // The first slice's base is integrationBase (call-context.ts); a later one's is the
@@ -25,15 +26,12 @@ import {
 	NORMAL,
 	type Placed,
 	placed,
-	preflightCall,
 	statusStop,
 	type Where,
 } from "./next-parts.ts";
 import type { Lane, NextReads } from "./next-read.ts";
 import {
-	type Built,
 	type Ending,
-	judgeBuilt,
 	postBuild,
 	type Step,
 	short,
@@ -41,6 +39,7 @@ import {
 	unsure,
 } from "./next-state.ts";
 import { sliceCandidate } from "./slice-candidate.ts";
+import { SliceGate } from "./slice-gate.ts";
 import type { FeatureView, SliceView } from "./status-artifacts.ts";
 import { namedSlice } from "./status-resolve.ts";
 
@@ -79,12 +78,16 @@ const acceptAgain = (slice: SliceView): Step | null => {
 	});
 };
 
-const reviewOrAccept = (slice: SliceView, built: Built): Step => {
-	const c7 = short(built.candidate);
+const reviewOrAccept = (
+	slice: SliceView,
+	file: string,
+	{ candidate }: Range,
+): Step => {
+	const c7 = short(candidate);
 	return step({
 		state: "review-or-accept",
 		stage: "implement",
-		next: `none (odin next cannot tell whether the candidate review of ${slice.id} at ${c7} ran: run /odin:implement ${built.file} to review it, or the developer accepts it, then odin accept)`,
+		next: `none (odin next cannot tell whether the candidate review of ${slice.id} at ${c7} ran: run /odin:implement ${file} to review it, or the developer accepts it, then odin accept)`,
 		reason: `the gates of ${slice.id} pass at ${c7}; candidate reviews are not recorded`,
 		gate: {
 			name: "acceptance",
@@ -99,9 +102,11 @@ class FeatureWalk {
 	readonly feature: FeatureView;
 	readonly slices: readonly SliceView[];
 	readonly intent: ReturnType<NextReads["docAt"]>;
+	readonly gate: SliceGate;
 
 	constructor(r: NextReads, feature: FeatureView) {
 		this.r = r;
+		this.gate = new SliceGate(r, feature);
 		this.feature = feature;
 		this.slices = feature.slices;
 		this.intent = feature.intent === null ? null : r.docAt(feature.intent.file);
@@ -121,7 +126,8 @@ class FeatureWalk {
 	}
 
 	contractOf(slice: SliceView): string | null {
-		return this.r.contractOf(this.r.abs(slice.file));
+		const own = this.gate.own(slice);
+		return own.length === 1 ? (own[0]?.id ?? null) : null;
 	}
 
 	contract(slice: SliceView): string {
@@ -152,15 +158,13 @@ class FeatureWalk {
 
 	/** The candidate of slice `i` built on `head`, by the one rule (slice-candidate.ts)
 	    reprove-red checks a named slice's commit against. */
-	candidate(i: number, head: string, contract: string): string {
+	candidate(i: number, head: string): string {
 		const reads = {
-			feature: this.feature.slug,
 			slices: this.slices,
-			contractOf: (s: SliceView) => this.contractOf(s),
-			preflightsOf: this.r.preflightsOf,
+			preflightsOf: (s: SliceView) => this.gate.ownRan(s),
 			reaches: this.r.reaches,
 		};
-		const found = sliceCandidate(reads, { index: i, head, contract });
+		const found = sliceCandidate(reads, { index: i, head });
 		if ("sha" in found) return found.sha;
 		const slice = this.slices[i] as SliceView;
 		throw unsure(
@@ -171,8 +175,8 @@ class FeatureWalk {
 
 	/** True when a preflight of slice `slice` ran at `candidate` or before it. */
 	isBuilt(slice: SliceView, candidate: string): boolean {
-		return this.r
-			.preflightsOf(this.feature.slug, this.contract(slice))
+		return this.gate
+			.ownRan(slice)
 			.some(({ commit }) => this.r.reaches(commit, candidate));
 	}
 
@@ -181,6 +185,9 @@ class FeatureWalk {
 		const slice = this.slices[i] as SliceView;
 		if (i === 0)
 			return firstBase(this.r, candidate, () => this.isBuilt(slice, candidate));
+		// The earlier slice may be accepted at the combined commit that holds this one too.
+		if (prev === candidate && this.isBuilt(slice, candidate))
+			return this.gate.before(i, candidate) || prev;
 		if (prev !== null) return prev;
 		throw unsure(
 			`the slice before ${slice.id} has no accepted commit`,
@@ -188,89 +195,70 @@ class FeatureWalk {
 		);
 	}
 
-	/** True when `odin preflight` with no argument works out this very call. */
-	isBare(
-		i: number,
-		slice: SliceView,
-		head: string,
-		candidate: string,
-	): boolean {
-		const earlier = this.slices[i - 1];
-		const sharing = this.slices.filter(
-			(s) =>
-				s !== slice &&
-				s.build_branch === slice.build_branch &&
-				acceptedCommit(s) === null,
-		);
-		const onBranch =
-			slice.build_branch === this.r.branch &&
-			candidate === head &&
-			sharing.length === 0;
-		return (
-			onBranch && (earlier === undefined || acceptedCommit(earlier) !== null)
-		);
-	}
-
-	/** Slice `i`, unfinished and with a build branch, built on `prev`. */
-	built(i: number, prev: string | null): Built | Placed {
+	/** The range of slice `i`, unfinished and with a build branch, built on `prev`. */
+	built(i: number, prev: string | null): Range | Placed {
 		const slice = this.slices[i] as SliceView;
-		const file = this.r.open(slice.file);
 		const head = this.headOf(slice);
 		const contract = this.contract(slice);
-		const candidate = this.candidate(i, head, contract);
+		const candidate = this.candidate(i, head);
 		const base = this.baseOf(i, prev, candidate);
 		if (base === candidate)
 			return {
 				where: this.where(slice, this.lane(slice, null), contract),
 				step: buildOwed(
-					file,
+					this.r.open(slice.file),
 					`slice ${slice.id} has no commit past its base ${short(base)}; when main already holds its work, run odin preflight instead`,
 				),
 			};
-		const range = { base, candidate };
-		return {
-			file,
-			abs: this.r.abs(slice.file),
-			feature: this.feature.slug,
-			contract,
-			base,
-			candidate,
-			preflight: this.isBare(i, slice, head, candidate)
-				? "odin preflight"
-				: preflightCall(file, range),
-		};
+		return { base, candidate };
+	}
+
+	/** The step of slice `i` whose acceptance is void, or null when it is not: the proofs
+	    it owes first, as `odin accept` would ask for them, then the developer. */
+	again(i: number): Placed | null {
+		const slice = this.slices[i] as SliceView;
+		const step = acceptAgain(slice);
+		if (step === null) return null;
+		const commit = this.gate.againAt(slice);
+		const owed = commit === null ? null : this.gate.owing(i, commit);
+		const where = this.where(
+			slice,
+			this.lane(slice, null),
+			owed?.built.contract,
+		);
+		return { where, step: owed?.step ?? step };
 	}
 
 	/** Slice `i`, unfinished, with the commit `prev` the one before it left. */
 	current(i: number, prev: string | null): Walked {
 		const slice = this.slices[i] as SliceView;
-		const unbuilt =
-			acceptAgain(slice) ??
-			(slice.build_branch === undefined
-				? buildOwed(
-						this.r.open(slice.file),
-						`slice ${slice.id} records no build_branch`,
-					)
-				: null);
-		if (unbuilt !== null)
+		const again = this.again(i);
+		if (again !== null) return again;
+		if (slice.build_branch === undefined)
 			return {
 				where: this.where(slice, this.lane(slice, null)),
-				step: unbuilt,
+				step: buildOwed(
+					this.r.open(slice.file),
+					`slice ${slice.id} records no build_branch`,
+				),
 			};
 		const built = this.built(i, prev);
 		if ("step" in built) return built;
+		const { candidate, base } = built;
 		const lane = this.lane(slice, built);
-		const where = this.where(slice, lane, built.contract);
-		const owed =
-			judgeBuilt(this.r.sliceLook, built) ?? this.passed(i, built, lane);
-		if (owed !== null) return { where, step: owed };
-		return { commit: built.candidate, base: built.base, lane };
+		const owed = this.gate.owing(i, candidate);
+		const contract = owed?.built.contract ?? this.contract(slice);
+		const step = owed?.step ?? this.passed(i, built, lane);
+		if (step !== null)
+			return { where: this.where(slice, lane, contract), step };
+		return { commit: candidate, base, lane };
 	}
 
 	/** The step of gate-passed slice `i`, or null when the walk goes on past it. */
-	passed(i: number, built: Built, lane: Lane): Step | null {
+	passed(i: number, built: Range, lane: Lane): Step | null {
 		const slice = this.slices[i] as SliceView;
-		if (!lane.fast) return reviewOrAccept(slice, built);
+		if (!lane.fast)
+			return reviewOrAccept(slice, this.r.open(slice.file), built);
 		const next = this.slices[i + 1];
 		if (next === undefined || this.started(next, built)) return null;
 		return step({
@@ -284,7 +272,7 @@ class FeatureWalk {
 
 	/** True when slice `next` has a commit past the built candidate on its build
 	    branch. */
-	started(next: SliceView, built: Built): boolean {
+	started(next: SliceView, built: Range): boolean {
 		if (next.build_branch === undefined) return false;
 		const head = this.r.commitOf(`refs/heads/${next.build_branch}`);
 		const commit = built.candidate;

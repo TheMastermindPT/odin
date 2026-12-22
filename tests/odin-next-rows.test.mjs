@@ -45,12 +45,14 @@ const reviewed = () => {
 
 describe("acceptance rows", () => {
 	it(
-		"an acceptance voided by an amend asks to accept again, exit 1",
+		"an acceptance voided by an amend owes its proofs first, then asks to accept again",
 		() => {
 			const w = world(temp());
 			passedAt(w.dir, w.Y);
 			recordAcceptance(`${w.dir}/${S1}`, w.Y, w.dir);
 			git(w.dir, "commit", "-q", "--amend", "--allow-empty", "-m", "amended");
+			expect(next(w.dir).envelope.data.state).toBe("preflight-owed");
+			passedAt(w.dir, git(w.dir, "rev-parse", "HEAD"));
 			const { exitCode, envelope } = next(w.dir);
 			expect(exitCode).toBe(1);
 			expect(envelope.data).toMatchObject({
@@ -160,6 +162,16 @@ describe("slice rows: broken, then failed, then missing", () => {
 		"$title, exit 1",
 		({ fields, state, said }) => {
 			const w = world(temp());
+			if (fields.kind === "pin")
+				approved(
+					w.dir,
+					S1,
+					sliceText().replace(
+						"- Example: 1 -> 1.",
+						"- Example: 1 -> 1.\n  - Expected red: none — refactor pin",
+					),
+					["parse-v1"],
+				);
 			preflightAt(w.dir, w.Y);
 			redAt(w.dir, w.Y, "B1", fields);
 			const { exitCode, envelope } = next(w.dir);
@@ -174,7 +186,7 @@ describe("slice rows: broken, then failed, then missing", () => {
 		"a failed row with no preflight line is the failure, never preflight-owed",
 		() => {
 			const w = world(temp());
-			redAt(w.dir, w.Y, "B1", { kind: "pin" });
+			redAt(w.dir, w.Y, "B1", { bucket: "passed" });
 			const { exitCode, envelope } = next(w.dir);
 			expect(exitCode).toBe(1);
 			expect(envelope.data.state).toBe("proof-failed");
@@ -187,7 +199,7 @@ describe("slice rows: broken, then failed, then missing", () => {
 		() => {
 			const w = world(temp());
 			preflightAt(w.dir, w.Y, "changes-required");
-			redAt(w.dir, w.Y, "B1", { kind: "pin" });
+			redAt(w.dir, w.Y, "B1", { bucket: "passed" });
 			redAt(w.dir, w.Y, "B2", { verdict: "broken" });
 			const { envelope } = next(w.dir);
 			expect(envelope.data.state).toBe("gate-broken");

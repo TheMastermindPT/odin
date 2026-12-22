@@ -114,6 +114,18 @@ const writeSetOf = (
 	};
 };
 
+/** The fix rounds the slice text `text` holds contracts for: each one's contract id, its
+    number and the review it names. */
+export const fixRoundsIn = (text: string) =>
+	contractSections(text).flatMap(({ id, body }) => {
+		const round = FIX_ID.exec(id);
+		if (!round) return [];
+		const review = body
+			.map(({ line }) => REVIEW_LINE.exec(line)?.[1])
+			.find((path) => path !== undefined);
+		return [{ id, round: Number(round[1]), review }];
+	});
+
 const scopeOf = (
 	home: AbsPath,
 	file: RepoPath,
@@ -121,14 +133,7 @@ const scopeOf = (
 ): SliceScope => {
 	try {
 		const text = readFileSync(join(home, file), "utf-8");
-		const rounds = contractSections(text).flatMap(({ id, body }) => {
-			const round = FIX_ID.exec(id);
-			if (!round) return [];
-			const review = body
-				.map(({ line }) => REVIEW_LINE.exec(line)?.[1])
-				.find((path) => path !== undefined);
-			return [{ round: Number(round[1]), review }];
-		});
+		const rounds = fixRoundsIn(text);
 		return { file, rounds, ...writeSetOf(text, isTracked) };
 	} catch (error) {
 		const unsure = `its write-set cannot be read (${messageOf(error)})`;
