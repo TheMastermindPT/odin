@@ -27,6 +27,7 @@ import { dirname, join } from "node:path";
 import { realArg, realPosix } from "../skills/_shared/real-path.mjs";
 import { UsageError } from "./contract.ts";
 import { gitProblem, runGit } from "./git.ts";
+import type { AbsPath, Rev } from "./packet-types.ts";
 import {
 	type FeatureView,
 	isSliceFinished,
@@ -55,7 +56,7 @@ type Place = {
 
 type Choice = { readonly value: string; readonly part: string };
 
-const short = (sha: string): string => sha.slice(0, 7);
+const short = (sha: Rev): string => sha.slice(0, 7);
 
 /** A stop: why the value cannot be worked out, the flag to pass instead, and the
     candidates to choose from. */
@@ -177,7 +178,7 @@ const git = (read: StatusRead, args: readonly string[]) =>
 	runGit(read.repo.root, args);
 
 /** The commit `ref` names, or null. */
-const commitOf = (read: StatusRead, ref: string): string | null => {
+const commitOf = (read: StatusRead, ref: Rev): string | null => {
 	const run = git(read, ["rev-parse", "--verify", "-q", `${ref}^{commit}`]);
 	return run.ok ? run.stdout.trim() : null;
 };
@@ -243,7 +244,7 @@ const mergeBases = ({
 	return bases;
 };
 
-const holds = (root: string, newer: MergeBase, older: MergeBase): boolean =>
+const holds = (root: AbsPath, newer: MergeBase, older: MergeBase): boolean =>
 	runGit(root, ["merge-base", "--is-ancestor", older.sha, newer.sha]).ok;
 
 /** The base when the two merge-bases differ: the newer one, when it holds the other, as
@@ -294,7 +295,7 @@ export const integrationBase = (slice: FirstSlice): Integration => {
 };
 
 /** The base of a first slice (integrationBase), or a stop naming the flag. */
-const firstBase = (step: Step, candidate: string): Choice => {
+const firstBase = (step: Step, candidate: Rev): Choice => {
 	const { read, flag } = step;
 	const found = integrationBase({ root: read.repo.root, candidate });
 	if ("why" in found)
@@ -317,8 +318,8 @@ const firstBase = (step: Step, candidate: string): Choice => {
 /** The base of a slice whose earlier one was accepted at `accepted`. */
 const laterBase = (
 	{ read, place: { feature, slice } }: Step,
-	accepted: string,
-	candidate: string,
+	accepted: Rev,
+	candidate: Rev,
 ): Choice => {
 	const isCommit = commitOf(read, candidate) !== null;
 	const base = isCommit
@@ -332,7 +333,7 @@ const laterBase = (
 	};
 };
 
-const baseOf = (step: Step, candidate: string): Choice => {
+const baseOf = (step: Step, candidate: Rev): Choice => {
 	const { slices } = step.place.feature;
 	const earlier = slices[slices.indexOf(step.place.slice) - 1];
 	if (earlier === undefined) return firstBase(step, candidate);
