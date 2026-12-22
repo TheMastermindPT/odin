@@ -28,6 +28,7 @@ import { laterSlices } from "../skills/_shared/later-slices.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import { shellLine, shellWords } from "../skills/_shared/shell-word.mjs";
 import { runPreflight } from "../skills/_shared/slice-preflight.mjs";
+import { validatedCommit } from "../skills/_shared/target-base.mjs";
 import {
 	type ContractBehavior,
 	contractSections,
@@ -277,7 +278,9 @@ export const readNext = (cwd: string, caller = cwd) => {
 
 	const fixesSinceSliceCommit = ({ base, head }: Range): number => {
 		let fixes = 0;
-		for (const commit of commitsIn(root, base, head).reverse()) {
+		// The branch's own line, merges too: what a merge brings in is another feature's.
+		const own = ["--first-parent", "--no-max-parents"];
+		for (const commit of commitsIn(root, base, head, own).reverse()) {
 			if (reviewOf(commit) === null) break;
 			fixes += 1;
 		}
@@ -297,11 +300,13 @@ export const readNext = (cwd: string, caller = cwd) => {
 						homePath({ home, dir: parent }) !== wanted
 					)
 						return [];
+					const named = validatedCommit(report?.body ?? "");
 					return [
 						{
 							file: open(file),
 							verdict: report?.fm.verdict ?? "",
 							date: report?.fm.date ?? "",
+							commit: named === null ? null : commitOf(named),
 						},
 					];
 				},

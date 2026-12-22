@@ -135,3 +135,39 @@ integration, verify the resulting tree matches the validated result and run the
 required integration checks. A failed check means integration failed validation;
 report it and request remediation, never silently reset or claim completion.
 With no integration authorization, leave the accepted candidate isolated.
+
+## When The Target Moved
+
+The target holds commits that the validated commit does not, for example another
+feature that merged first. The proofs were made without them, so nothing is integrated
+yet. `target-base.mjs` tells: `/odin:pr` runs it. Before a merge made here without a
+pull request, run
+`node "${CLAUDE_PLUGIN_ROOT}/skills/_shared/target-base.mjs" --target <target> --local --validation <report-path>`.
+
+A request for the pull request or the local merge also permits this one merge of the
+target into the feature's own branch, so ask nothing. It permits no push.
+
+1. On the feature branch, with nothing uncommitted, run the helper's `next:` command. Never rebase
+   or amend: that voids the accepted slices. A merge keeps them.
+2. On a conflict, keep what both features need, then `git add` and `git commit --no-edit`.
+   Stop and ask the developer when the two contracts contradict each other.
+3. Run `odin next`. After a clean merge it names `/odin:validate`; after a conflict one
+   `/odin:deep-review` comes first, because nobody has read that code.
+4. Validate the merge commit: the full suite and every project gate run again there. A
+   result from before the merge does not count. A failure is fixed in a new commit on top.
+5. Run `/odin:pr` again. Its question says that the target was merged and that sending
+   accepts the combined result. For a local merge, ask that in the integration question.
+
+A slice is judged and accepted at its own commit, never at the merge. Merge the target
+once, at the end: not while slices are still being built.
+
+**How it ends.** When the target moves again meanwhile, go round once more. After two merges
+the helper names no command: ask the developer. Either other merges into the target wait
+until this feature is in, or the pull request opens behind it, with the missing commits
+under Open decisions; then the check does not run again. Once the pull request is open,
+a target that moves is for the repository's own checks.
+
+With `state: unchecked` (offline, or no remote), tell the developer what was not checked
+and never call the target unchanged. In a fork, the `upstream` remote is the target; pass
+`--remote <name>` for another one. A stacked feature names the branch it stands on; when
+that branch is gone after its merge, name the new target.

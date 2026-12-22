@@ -25,13 +25,15 @@
 // review-blocked (fix commits counted after the newest slice commit only),
 // accept-before-validate (a flat design: always asked until a validation report on it
 // exists), validate-owed, then the newest report by `date:` decides: validation-failed
-// or pr-confirm (newest reports that disagree are an Unsure). `/odin:pr` is never an
+// or pr-confirm (newest reports that disagree are an Unsure). On a merge of the target
+// (target-merge.ts) only a report on the merge commit counts. `/odin:pr` is never an
 // exit-0 step: the commit a report validated is prose.
 //
 // Importable: Unsure, unsure, judgeBuilt, missingOf, postBuild, step, short, Step, Built,
 // Owed, ProofCall, Missing, Review, Ending, SliceLook, ChainLook.
 
 import type { PreflightLine, Run } from "./proof-read.ts";
+import type { TargetMerges } from "./target-merge.ts";
 
 export type Who = "command" | "agent" | "human";
 
@@ -488,6 +490,8 @@ export type ChainLook = {
 		readonly file: string;
 		readonly verdict: string;
 		readonly date: string;
+		/** The commit it says it validated; null when it names none git knows. */
+		readonly commit?: string | null;
 	}[];
 	/** True when `commit` is `tip` or in its history. */
 	readonly reaches: (commit: string, tip: string) => boolean;
@@ -507,11 +511,44 @@ export type Ending = {
 	readonly folder: string;
 	readonly base: string;
 	readonly head: string;
+	/** What the merges of the target on top of `head` stand on (target-merge.ts). */
+	readonly merged?: TargetMerges | null;
+	/** Every merge of the target in base..head: a validation before one does not count. */
+	readonly merges?: readonly string[];
 	readonly fast: boolean;
 	readonly toAccept: readonly string[];
 	/** The first slice the intent still plans and nobody designed, or null. */
 	readonly later: string | null;
 };
+
+/** The head and the commits a review of which still covers it: those under merges of the
+    target that had no conflict. */
+const covered = ({ head, merged }: Ending): readonly string[] =>
+	merged?.clean ?? [head];
+
+/** The commit the slices are accepted at: the feature's own last one, never a merge of
+    the target. */
+const acceptedAt = ({ head, merged }: Ending): string =>
+	short(merged?.work ?? head);
+
+/** The fix rounds since the last slice commit, or since a merge solved by hand. */
+const fixRounds = (look: ChainLook, end: Ending): number =>
+	look.fixesSinceSliceCommit({
+		base: end.base,
+		head: covered(end).at(-1) ?? end.head,
+	});
+
+/** The validation reports that count. Once the target was merged, only those of a commit
+    git knows that no merge came after. */
+const reportsOn = (look: ChainLook, { doc, merges = [] }: Ending) =>
+	look
+		.validations(doc)
+		.filter(
+			({ commit }) =>
+				merges.length === 0 ||
+				(!!commit &&
+					!merges.some((m) => m !== commit && look.reaches(commit, m))),
+		);
 
 /** The call that designs the planned slice `later`. */
 const designOf = ({ doc }: Ending, later: string): string =>
@@ -522,7 +559,7 @@ const acceptBeforeLater = (end: Ending, later: string): Step =>
 	step({
 		state: "more-or-finish",
 		stage: "deep-review",
-		next: `none (the developer accepts ${end.toAccept.join(", ")} at ${short(end.head)} with odin accept, and then ${designOf(end, later)} comes; or designs ${later} first)`,
+		next: `none (the developer accepts ${end.toAccept.join(", ")} at ${acceptedAt(end)} with odin accept, and then ${designOf(end, later)} comes; or designs ${later} first)`,
 		reason: `the intent plans ${later}, and not every slice before it is accepted`,
 		gate: null,
 	});
@@ -532,7 +569,7 @@ const moreOrFinish = (end: Ending): Step =>
 		state: "more-or-finish",
 		stage: "deep-review",
 		next: end.fast
-			? `none (the developer accepts the combined result at ${short(end.head)}, or drafts another slice)`
+			? `none (the developer accepts the combined result at ${acceptedAt(end)}, or drafts another slice)`
 			: `none (the developer decides: another slice with /odin:design ${end.folder}, or /odin:deep-review)`,
 		reason:
 			"every slice is finished, and later_slices in the intent names no other",
@@ -582,7 +619,7 @@ const reviewedStep = (
 	if (only === "clear") return null;
 	const [first] = atHead;
 	const evidence = atHead.map((r) => `${r.file}: merge_status blocked`);
-	if (look.fixesSinceSliceCommit(end) > 0)
+	if (fixRounds(look, end) > 0)
 		return step({
 			state: "review-cap",
 			stage: "deep-review",
@@ -627,12 +664,14 @@ const validateOwed = (end: Ending): Step =>
 		state: "validate-owed",
 		stage: "validate",
 		next: `/odin:validate ${end.doc}`,
-		reason: `the review at ${short(end.head)} is clear and nothing validated it`,
+		reason: end.merged
+			? `${short(end.head)} merges the target and nothing validated it: the full suite and the validation of an earlier commit do not count for it`
+			: `the review at ${short(end.head)} is clear and nothing validated it`,
 		gate: { name: "validation", state: "pending", evidence: [] },
 	});
 
 const validationStep = (look: ChainLook, end: Ending): Step => {
-	const reports = look.validations(end.doc);
+	const reports = reportsOn(look, end);
 	if (reports.length === 0) return validateOwed(end);
 	const { newest, evidence } = newestReport(reports);
 	if (newest?.verdict === "pass")
@@ -662,7 +701,7 @@ const validationStep = (look: ChainLook, end: Ending): Step => {
 /** The choice a passing validation report opens, or "": which commit it checked is prose,
     and it may be older than the fixes, so the developer is asked and never told. */
 const validatedChoice = (look: ChainLook, end: Ending): string => {
-	const reports = look.validations(end.doc);
+	const reports = reportsOn(look, end);
 	// The pull request comes after every acceptance.
 	if (reports.length === 0 || end.toAccept.length > 0) return "";
 	const { newest } = newestReport(reports);
@@ -679,7 +718,7 @@ const reviewCapStep = (
 ): Step => {
 	const accepts =
 		end.toAccept.length > 0
-			? `accept ${end.toAccept.join(", ")} at ${short(end.head)} and `
+			? `accept ${end.toAccept.join(", ")} at ${acceptedAt(end)} and `
 			: "";
 	const onward =
 		end.later === null
@@ -706,7 +745,7 @@ const deepReviewOwed = (
 		state: inRange.length > 0 ? "stale" : "pending",
 		evidence: inRange.map((r) => `${r.file}: at ${short(r.sha)}`),
 	} as const;
-	const fixes = look.fixesSinceSliceCommit(end);
+	const fixes = fixRounds(look, end);
 	const unasked = inRange.some((r) => r.status === "clear") ? 0 : 1;
 	if (fixes > unasked) return reviewCapStep(look, end, { fixes, gate });
 	return step({
@@ -722,7 +761,7 @@ const acceptBeforeValidate = (end: Ending): Step =>
 	step({
 		state: "accept-before-validate",
 		stage: "validate",
-		next: `none (the developer accepts ${end.toAccept.join(", ")} at ${short(end.head)}, then odin accept for each)`,
+		next: `none (the developer accepts ${end.toAccept.join(", ")} at ${acceptedAt(end)}, then odin accept for each)`,
 		reason: "the review is clear but not every slice is accepted",
 		gate: {
 			name: "acceptance",
@@ -781,11 +820,32 @@ const noneAtHead = (
 	return deepReviewOwed(look, end, inRange);
 };
 
+/** True when a finished, validated feature only merged the target since, without a
+    conflict: what was settled about its reviews stays settled. */
+const isOnlyMerged = (look: ChainLook, end: Ending): boolean =>
+	(end.merged?.clean.length ?? 0) > 1 &&
+	end.toAccept.length === 0 &&
+	end.later === null &&
+	look
+		.validations(end.doc)
+		.some(
+			({ commit, verdict }) =>
+				covered(end).includes(commit ?? "") &&
+				(commit === end.head || verdict === "pass"),
+		);
+
+/** The reviews of the newest reviewed commit among those that cover the head. */
+const reviewsAtHead = (end: Ending, inRange: readonly Review[]): Review[] => {
+	const at = covered(end).find((sha) => inRange.some((r) => r.sha === sha));
+	return inRange.filter((r) => r.sha === at);
+};
+
 /** The step after the slices: by the reviews in the last slice's range, then the design
     of the next planned slice, then the validation reports of the scope's document. */
 export const postBuild = (look: ChainLook, end: Ending): Step => {
+	if (isOnlyMerged(look, end)) return validationStep(look, end);
 	const inRange = reviewsIn(look, end);
-	const atHead = inRange.filter((r) => r.sha === end.head);
+	const atHead = reviewsAtHead(end, inRange);
 	if (atHead.length === 0) return noneAtHead(look, end, inRange);
 	const owed = reviewedStep(look, end, atHead) ?? laterOwed(end);
 	if (owed !== null) return owed;

@@ -7,9 +7,10 @@
 //   slice      the feature naming the branch (no pending reconcile, as --resolve), then
 //              its one unfinished slice whose `build_branch` is the branch, else the
 //              slice the status next step names;
-//   candidate  the head of the slice's `build_branch`;
-//   base       the accepted commit of the slice before it in the feature, or for the
-//              first slice the merge-base of the candidate with `origin/HEAD` and
+//   candidate  the head of the slice's `build_branch`, or the commit under a merge of the
+//              target on top of it (target-merge.ts);
+//   base       the accepted commit of the slice before it in the feature (or the merge of
+//              the target that came right after it), or for the first slice the merge-base of the candidate with `origin/HEAD` and
 //              `main`, those that exist, a stop when they differ (never `@{upstream}`:
 //              a pushed feature branch's upstream is itself);
 //   patch      `git diff` base..candidate, written to `<git-common-dir>/odin/patches/
@@ -33,6 +34,7 @@ import {
 } from "./status-artifacts.ts";
 import { readStatus, type StatusRead } from "./status-read.ts";
 import { branchFeature, currentSlice, openerOf } from "./status-resolve.ts";
+import { afterMerges, INTEGRATION_REFS, targetMerges } from "./target-merge.ts";
 
 export type Need = "slice-file" | "base" | "candidate" | "patch";
 type Values = { readonly [N in Need]?: string | undefined };
@@ -194,13 +196,14 @@ const candidateOf = ({ read, place: { slice }, flag }: Step): Choice => {
 			why: `${why}: build_branch ${branch} of slice ${slice.id} is no local branch`,
 			flag,
 		});
+	const merged = targetMerges(read.repo.root, sha);
+	const own = merged?.work ?? sha;
+	const under = merged === null ? "" : ", under the merge of the target";
 	return {
-		value: sha,
-		part: `candidate ${short(sha)} (from branch ${branch})`,
+		value: own,
+		part: `candidate ${short(own)} (from branch ${branch}${under})`,
 	};
 };
-
-const INTEGRATION_REFS = ["origin/HEAD", "main"] as const;
 
 /** A first slice's commit (a full id) in the repository at `root`. */
 type FirstSlice = { readonly root: string; readonly candidate: string };
@@ -311,16 +314,31 @@ const firstBase = (step: Step, candidate: string): Choice => {
 	};
 };
 
+/** The base of a slice whose earlier one was accepted at `accepted`. */
+const laterBase = (
+	{ read, place: { feature, slice } }: Step,
+	accepted: string,
+	candidate: string,
+): Choice => {
+	const isCommit = commitOf(read, candidate) !== null;
+	const base = isCommit
+		? afterMerges(read.repo.root, { base: accepted, candidate })
+		: accepted;
+	const earlier = feature.slices[feature.slices.indexOf(slice) - 1];
+	const after = base === accepted ? "" : ", after the merge of the target";
+	return {
+		value: base,
+		part: `base ${short(base)} (from slice ${earlier?.id} acceptance${after})`,
+	};
+};
+
 const baseOf = (step: Step, candidate: string): Choice => {
 	const { slices } = step.place.feature;
 	const earlier = slices[slices.indexOf(step.place.slice) - 1];
 	if (earlier === undefined) return firstBase(step, candidate);
 	const { acceptance } = earlier;
 	if (acceptance?.state === "accepted")
-		return {
-			value: acceptance.commit,
-			part: `base ${short(acceptance.commit)} (from slice ${earlier.id} acceptance)`,
-		};
+		return laterBase(step, acceptance.commit, candidate);
 	const state = acceptance?.state ?? "no acceptance record";
 	throw new UsageError(
 		`cannot work out the base: the earlier slice ${earlier.id} has no accepted commit (${state}); pass ${step.flag}`,

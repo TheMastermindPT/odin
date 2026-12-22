@@ -40,6 +40,8 @@ last_updated_by: {Author from Metadata}
 
 ### Automated Verification Results
 
+- Full suite: `{command}`, commit `{full SHA it ran on}`, exit {code}
+
 {One result per actual project command: scope, command, outcome, evidence path. Distinguish passed, failed, unavailable, and broken; identify required versus optional gates and missing runtime proof.}
 
 ### Test Quality
