@@ -68,10 +68,11 @@ import {
 import { Host } from "./run-host.ts";
 import { keepLanguage, languageGiven, languageIn } from "./run-language.ts";
 import { leadOf } from "./run-lead.ts";
-import { maxFeatures, startWithin } from "./run-limit.ts";
+import { maxFeatures, runningPaths, startWithin } from "./run-limit.ts";
 import { LIST_SCHEMA, listQuestions } from "./run-list.ts";
 import { loadEnv } from "./run-load.ts";
 import { RunLog, type Step } from "./run-log.ts";
+import { askText, gateStart, watchMerges } from "./run-overlap.ts";
 import {
 	answerPrompt,
 	answerWith,
@@ -88,7 +89,7 @@ import { sleep } from "./sleep.ts";
 import { type Repo, readRepo } from "./status-git.ts";
 
 const USAGE =
-	"odin run [--worktree <path>] [--feature <slug>] [[--answer-to=<id>] --answer=<text>] [--language <name>] [--max-steps <n>] [--dry-run] | odin run --questions";
+	"odin run [--worktree <path>] [--feature <slug>] [[--answer-to=<id>] --answer=<text>] [--language <name>] [--max-steps <n>] [--start-anyway] [--dry-run] | odin run --questions";
 const MAX_STEPS = 10;
 
 /** Where a run happens, and the seams the tests use. */
@@ -114,6 +115,8 @@ type Call = {
 	readonly language: string | null;
 	readonly maxSteps: number;
 	readonly isDry: boolean;
+	/** Start beside a feature at work that changes the same files (run-overlap.ts). */
+	readonly anyway: boolean;
 };
 
 const answerOf = (text: string | undefined, isDry: boolean): string | null => {
@@ -163,6 +166,7 @@ const OPTIONS = {
 	questions: { type: "boolean" },
 	"max-steps": { type: "string" },
 	"dry-run": { type: "boolean" },
+	"start-anyway": { type: "boolean" },
 } as const;
 
 /** What the call asks for: a run, or the list of the open questions. */
@@ -192,6 +196,7 @@ const callOf = (
 		language: languageGiven(values.language),
 		maxSteps: Number(max),
 		isDry,
+		anyway: values["start-anyway"] === true,
 	};
 };
 
@@ -209,7 +214,8 @@ type Ending =
 	| "kept"
 	| "nothing-changed"
 	| "max-steps"
-	| "dry-run";
+	| "dry-run"
+	| "overlap";
 
 const COLUMN = 12;
 
@@ -261,6 +267,7 @@ class Run {
 	}
 
 	#plan(): Plan {
+		this.#sayMerges();
 		const plan = planAt(this.#repo.root, this.#call.next);
 		this.#sayBase(plan);
 		return plan;
@@ -560,6 +567,80 @@ class Run {
 			this.#say({ label: this.#name, stage: "advice" }, line);
 	}
 
+	get #own(): string {
+		return realPosix(this.#repo.root);
+	}
+
+	/** Says a trial merge with another feature at work that turned to conflicting since
+	    a slice was accepted here (run-overlap.ts). */
+	#sayMerges(): void {
+		const part = { label: this.#name, stage: "overlap" };
+		try {
+			const at = { own: this.#own, folder: this.#log.root };
+			for (const line of watchMerges(this.#repo, at)) this.#say(part, line);
+		} catch (error) {
+			this.#say(part, `the trial merges cannot be told: ${String(error)}`);
+		}
+	}
+
+	/** The stop before the start beside features at work that share files with this one,
+	    or null when it may start (run-overlap.ts). */
+	#gate(): CommandResult | null {
+		if (this.#call.answer !== null) return null;
+		const own = this.#own;
+		const gate = gateStart(this.#repo, {
+			own,
+			others: runningPaths(this.#repo),
+			folder: this.#log.root,
+			anyway: this.#call.anyway,
+		});
+		const part = { label: this.#name, stage: "overlap" };
+		if (gate.kind === "go") {
+			for (const line of gate.lines) this.#say(part, line);
+			return null;
+		}
+		return this.#askOverlap(askText(gate.pairs, own));
+	}
+
+	/** The stop that asks whether to start beside a feature that shares files. */
+	#askOverlap({ question, lines }: ReturnType<typeof askText>): CommandResult {
+		const next = `odin run ${worktreeFlag(this.#own)} --start-anyway`;
+		const asked = JSON.stringify({
+			questions: [
+				{
+					question: `${this.#name}: ${question}`,
+					header: "overlap",
+					multiSelect: false,
+					options: [
+						{
+							label: "One after the other",
+							description: "Start it when the other feature is done",
+						},
+						{ label: "Start anyway", description: next },
+					],
+				},
+			],
+		});
+		const line = `${this.#name} changes the same files as a feature at work; nothing was started`;
+		return {
+			status: "ok",
+			exitCode: 1,
+			summary: line,
+			data: {
+				stopped: "overlap",
+				state: "overlap",
+				next,
+				id: null,
+				asked,
+				steps: [],
+			},
+			text: this.#named(
+				`STOP: ${line}\n${lines.join("\n")}\nTo start anyway: ${next}\n`,
+			),
+			next,
+		};
+	}
+
 	/** Goes from step to step until one of them stops it. */
 	#walk(): CommandResult {
 		let stop = this.#takeUp();
@@ -583,7 +664,7 @@ class Run {
 			this.#advise();
 			if (language !== null)
 				keepLanguage(this.#log.root, this.#repo.gitDir, language);
-			const result = this.#walk();
+			const result = this.#gate() ?? this.#walk();
 			return { ...result, diagnostics: lock.diagnostics };
 		} catch (error) {
 			if (!(error instanceof Stopped)) throw error;
@@ -684,6 +765,7 @@ const RUN_SCHEMA = schema.object({
 		"nothing-changed",
 		"max-steps",
 		"dry-run",
+		"overlap",
 	]),
 	state: TEXT,
 	next: TEXT,
