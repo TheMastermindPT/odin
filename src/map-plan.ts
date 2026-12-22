@@ -6,7 +6,7 @@
 //   uncertain   (exit 0) the map's own notes (map check's), a reason marked unsure, or
 //               a config whose run.max_features cannot be used (2 is used, and said);
 //   broken      (exit 2) the map is broken, or epic membership closes a loop.
-// `data` is { effort, path, max_features, start_now, waves, width, chain, holds_back,
+// `data` is { effort, path, max_features, start_now, blocked, waves, width, chain, holds_back,
 // implied, unsure }; `--text` prints the same as short plain lines instead.
 
 import {
@@ -61,6 +61,7 @@ const list = (ids: readonly string[]): string =>
 export const planLines = (data: PlanData, notes: readonly string[]) => [
 	`map plan: ${data.effort} (${data.path})`,
 	`start now: ${list(data.start_now)} (at most ${data.max_features} features at once)`,
+	...(data.blocked.length > 0 ? [`blocked: ${list(data.blocked)}`] : []),
 	...data.waves.map((wave, at) => `wave ${at + 1}: ${list(wave)}`),
 	`width: ${data.width}`,
 	`chain: ${data.chain.length === 0 ? "none" : data.chain.join(" -> ")}`,

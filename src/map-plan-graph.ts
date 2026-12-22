@@ -7,7 +7,9 @@
 // epic with no items is a placeholder and is planned like any item.
 //
 //   start_now   open items (not done) whose dependencies are all done and that are not
-//               in doing or review, in map order;
+//               in doing, review or blocked, in map order;
+//   blocked     the open items waiting on something outside the map (still in waves,
+//               since they hold back what depends on them);
 //   waves       the open items by layer: wave n can start once every earlier wave is
 //               done (the longest line of open dependencies under each item);
 //   width       the largest wave; chain: the longest line of open items, first to last;
@@ -24,6 +26,7 @@ import { isDependency } from "./map-needs.ts";
 
 export type Plan = {
 	readonly start_now: readonly string[];
+	readonly blocked: readonly string[];
 	readonly waves: readonly (readonly string[])[];
 	readonly width: number;
 	readonly chain: readonly string[];
@@ -214,7 +217,7 @@ const unsureOf = (map: EffortMap): Plan["unsure"] =>
 			.map(([dep, reason]) => ({ item: item.id, dep, reason })),
 	);
 
-const BUSY = new Set(["doing", "review"]);
+const NOT_STARTABLE = new Set(["doing", "review", "blocked"]);
 
 /** The plan of a valid map; throws a PlanCycle when membership closes a loop. */
 export const planOf = (map: EffortMap): Plan => {
@@ -223,7 +226,10 @@ export const planOf = (map: EffortMap): Plan => {
 	const waves = wavesOf(graph.open, levels);
 	const status = new Map(map.items.map((i) => [i.id, i.status]));
 	return {
-		start_now: (waves[0] ?? []).filter((id) => !BUSY.has(status.get(id) ?? "")),
+		start_now: (waves[0] ?? []).filter(
+			(id) => !NOT_STARTABLE.has(status.get(id) ?? ""),
+		),
+		blocked: graph.open.filter((id) => status.get(id) === "blocked"),
 		waves,
 		width: Math.max(0, ...waves.map((w) => w.length)),
 		chain: chainOf(graph, levels),

@@ -86,6 +86,7 @@ const MAP_PLAN_DATA_SCHEMA: JsonSchema = schema.object({
 	path: str(),
 	max_features: schema.integer(),
 	start_now: ids(),
+	blocked: ids(),
 	waves: schema.array(ids()),
 	width: schema.integer(),
 	chain: ids(),

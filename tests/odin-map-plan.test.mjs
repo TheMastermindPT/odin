@@ -57,6 +57,7 @@ describe("odin map plan: waves", () => {
 				effort: "plan",
 				path: "docs/maps/plan.md",
 				start_now: ["a"],
+				blocked: [],
 				max_features: 2,
 				waves: [["a"], ["b", "c"], ["d"]],
 				width: 2,
@@ -117,6 +118,22 @@ describe("odin map plan: waves", () => {
 			]);
 			expect(data.start_now).toEqual(["b"]);
 			expect(data.waves).toEqual([["a", "b", "r"], ["c"]]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a blocked item is not started now but listed as blocked, and stays in its wave",
+		() => {
+			const { data } = planOf([
+				item("a", { status: "blocked" }),
+				item("b"),
+				needing("c", ["a"]),
+			]);
+			expect(data.start_now).toEqual(["b"]);
+			expect(data.blocked).toEqual(["a"]);
+			expect(data.waves).toEqual([["a", "b"], ["c"]]);
+			expect(data.holds_back).toEqual({ id: "a", waiting: 1 });
 		},
 		TIMEOUT,
 	);
