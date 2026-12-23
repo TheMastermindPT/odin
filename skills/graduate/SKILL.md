@@ -61,7 +61,7 @@ Stop if the developer declines or wants to adjust the scope.
 2. **Write the planted-violation selftest** in plain YAML at `.odin/rules/tests/<id>-test.yml`:
    - Set `id: <id>` matching the rule `id`.
    - Include concrete `valid:` snippets (must NOT match) and `invalid:` snippets (MUST match, covering the real defect shape).
-3. **Register the ratchet entry** in `.odin/config.json` under `ratchets` (preserving every existing key):
+3. **Register the ratchet entry** in `.odin/config.json` under `ratchets` (preserving every existing key; in a linked worktree without its own config, edit the main checkout's file and run `odin ratchet --update` there):
    `{ "id": "<id>", "rule": ".odin/rules/<id>.yml", "paths": ["<globs>"] }` (omit `paths` to default to `["**"]`, narrowed by the rule's language).
 4. **Verify red-then-green with `odin ratchet --selftest`:**
    - First confirm the selftest fails when the rule does not catch the planted `invalid:` case (for example, test a deliberately empty or narrower matcher before finalizing the real rule, or verify a negative control), observing `verdict: "changes-required"` (`FAIL <id>`).

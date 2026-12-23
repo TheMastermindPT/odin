@@ -22,7 +22,6 @@ import {
 	loadOdinConfig,
 	type OdinConfig,
 	OdinConfigError,
-	sharedNote,
 } from "../skills/_shared/odin-config.mjs";
 import {
 	LANE_CONFIG_FILE,
@@ -233,8 +232,6 @@ export type ConfigRead =
 			readonly config: OdinConfig;
 			/** Each "runners" entry as the file writes it, as JSON. */
 			readonly entries: readonly string[];
-			/** Where it was read, when it is the main checkout's (sharedNote). */
-			readonly notes: readonly string[];
 	  }
 	| { readonly kind: "invalid"; readonly message: string };
 
@@ -261,12 +258,7 @@ export const readConfig = (root: string): ConfigRead => {
 		const config = loadOdinConfig(root);
 		const { text } = findOdinConfig(root);
 		if (text === undefined) return { kind: "absent" };
-		return {
-			kind: "valid",
-			config,
-			entries: rawEntries(text),
-			notes: sharedNote(root),
-		};
+		return { kind: "valid", config, entries: rawEntries(text) };
 	} catch (error) {
 		if (error instanceof OdinConfigError)
 			return { kind: "invalid", message: error.message };
@@ -336,7 +328,6 @@ export const configCheck = (
 	const facts = factsOf(read);
 	const parts = [
 		facts.what,
-		...(read.kind === "valid" ? read.notes : []),
 		dbStatsPart(facts.statsEnv, env),
 		`maturity: ${facts.maturity} (config)`,
 		...mutationPart(read, root),

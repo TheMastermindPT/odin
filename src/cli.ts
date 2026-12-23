@@ -15,8 +15,12 @@
 // exit code belong to the program it runs, and an envelope comes only when it is broken or
 // it ran no program.
 //
+// A call that used the config of the main checkout from a linked worktree, or could not
+// tell where that is, says so in one diagnostic (checkout-notes.mjs), whatever the command.
+//
 // Importable: runCli (pure: argv and cwd in, text and exit code out), commandOutput, main.
 
+import { collectNotes } from "../skills/_shared/checkout-notes.mjs";
 import { useRealCwd } from "../skills/_shared/real-path.mjs";
 import { acceptCommand } from "./accept.ts";
 import { approveCommand } from "./approve.ts";
@@ -156,13 +160,26 @@ export const commandOutput = (
 	context: Context,
 	allowText = true,
 ): CliOutput => {
-	let result: CommandResult;
-	try {
-		result = command.run(args, context);
-	} catch (error) {
-		result = brokenResult(error, command.usage);
-	}
-	return outputOf(command, result, allowText);
+	const { value, notes } = collectNotes((): CommandResult => {
+		try {
+			return command.run(args, context);
+		} catch (error) {
+			return brokenResult(error, command.usage);
+		}
+	});
+	return outputOf(command, withNotes(value, notes), allowText);
+};
+
+/** `result` with `notes` (checkout-notes.mjs) after its own diagnostics, none twice. */
+const withNotes = (
+	result: CommandResult,
+	notes: readonly string[],
+): CommandResult => {
+	const own = result.diagnostics ?? [];
+	const left = notes.filter((note) => !own.includes(note));
+	return left.length === 0
+		? result
+		: { ...result, diagnostics: [...own, ...left] };
 };
 
 /** The output of a call the dispatcher answers itself, `--schema`, `--help` or `-h`
@@ -217,11 +234,17 @@ export const runCli = (
 	const command = lookup(name);
 	if (command === undefined)
 		return dispatchBroken(`unknown command: ${name} (see odin --help)`);
-	if (command.live !== undefined)
-		return (
-			dispatcherOutput(command, args, context) ??
-			liveOutput(command, command.live(args, context))
-		);
+	const { live } = command;
+	if (live !== undefined) {
+		const told = dispatcherOutput(command, args, context);
+		if (told !== undefined) return told;
+		const { value, notes } = collectNotes(() => live(args, context));
+		const { exitCode, result } = value;
+		return liveOutput(command, {
+			exitCode,
+			result: result === null ? null : withNotes(result, notes),
+		});
+	}
 	let call: ReturnType<typeof takeGet>;
 	try {
 		call = takeGet(args);

@@ -63,6 +63,7 @@ import { homedir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { isMain } from "../skills/_shared/is-main.mjs";
 import {
+	configFileOf,
 	findOdinConfig,
 	loadOdinConfig,
 	matchesGlob,
@@ -274,7 +275,7 @@ const unlistedText = (hit, root) => {
 		return `odin: this Grep glob (${hit.shown}) targets ${hit.kind}s; searching them would put their contents in context. Search a named file instead, or narrow the glob to non-secret files.`;
 	const path = insidePath(root, hit.abs);
 	if (path !== null)
-		return `odin: ${hit.shown} is a secret file (${hit.kind}); reading it would put its contents in context. If this read is intended, add to .odin/config.json: ${readAllowSnippet(path)}`;
+		return `odin: ${hit.shown} is a secret file (${hit.kind}); reading it would put its contents in context. If this read is intended, add to ${configFileOf(root)}: ${readAllowSnippet(path)}`;
 	const where = root === null ? "a git repository" : "this repository";
 	return `odin: ${hit.shown} is a secret file (${hit.kind}) outside ${where}; reading it would put its contents in context. A repository config cannot allow it; if you need it, read it yourself outside this session.`;
 };

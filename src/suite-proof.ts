@@ -67,7 +67,6 @@ const resultOf = (proof: Judged): CommandResult => {
 		...OUTCOME[state],
 		summary: `suite-proof: ${state}: ${why}`,
 		data: { state, commit, command, command_line, why, run, file },
-		diagnostics: proof.notes,
 		...(next === null ? {} : { next }),
 	};
 };

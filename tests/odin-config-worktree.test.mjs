@@ -5,19 +5,26 @@
 // Every reader is asked through its own command or hook, in throwaway repositories.
 
 import { spawnSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { delimiter, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { decide as guard } from "../hooks/guard-secret-reads.mjs";
 import { guidanceText } from "../hooks/inject-guidance.mjs";
 import { findInterpreter } from "../skills/_shared/facts/python-find.mjs";
+import { foundPath } from "../skills/_shared/main-checkout.mjs";
 import {
 	loadOdinConfig,
 	OdinConfigError,
 } from "../skills/_shared/odin-config.mjs";
 import { runCli } from "../src/cli.ts";
 import { danglingLink } from "./helpers/dangling-link.mjs";
-import { ODIN } from "./helpers/odin.ts";
+import { ODIN, runOdin } from "./helpers/odin.ts";
 import {
 	commonDirOf,
 	git,
@@ -218,11 +225,56 @@ describe("each command reads that config", () => {
 		"odin doctor reports it and says where it is from",
 		() => {
 			const { main, wt } = solo({ maturity: "production" });
-			const at = (cwd) =>
-				odin(cwd, "doctor").data.checks.find((c) => c.id === "config").summary;
-			expect(at(wt)).toContain("maturity: production (config)");
-			expect(at(wt)).toContain(saidFrom(main));
-			expect(at(main)).not.toContain("read from the main checkout");
+			const { data, diagnostics } = odin(wt, "doctor");
+			const config = data.checks.find((c) => c.id === "config").summary;
+			expect(config).toContain("maturity: production (config)");
+			expect(diagnostics).toContain(saidFrom(main));
+			expect(odin(main, "doctor").diagnostics.join("\n")).not.toContain(
+				"read from the main checkout",
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"odin preflight and odin reprove-red say it once, and only for the call that read it",
+		() => {
+			const { main, wt } = solo({ maturity: "production" });
+			put(wt, "a.test.mjs", 'it("B1: adds", () => {});\n');
+			git(wt, "add", "-A");
+			git(wt, "commit", "-q", "-m", "work");
+			const contract =
+				"### Test Contract: s\n\n- **Behavior B1**: It adds.\n  - Example: 1 -> 1.\n";
+			put(wt, "s.md", contract);
+			const said = ({ diagnostics }) =>
+				diagnostics.filter((line) => line === saidFrom(main));
+			const revs = ["--base", "HEAD~1", "--candidate", "HEAD"];
+			const preflight = odin(wt, "preflight", "--slice-file", "s.md", ...revs);
+			expect(preflight.status, preflight.summary).toBe("ok");
+			expect(said(preflight)).toHaveLength(1);
+
+			const range = ["--base", "HEAD~1", "--commit", "HEAD"];
+			const fails = [process.execPath, "-e", "process.exit(1)"];
+			const red = odin(wt, "reprove-red", ...range, "--", ...fails);
+			expect(said(red), JSON.stringify(red)).toHaveLength(1);
+
+			put(wt, CONFIG, configText({}));
+			expect(said(odin(wt, "seam-fit", "--paths", "a.test.mjs"))).toEqual([]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a broken call says too which config it read",
+		() => {
+			const { main, wt } = solo({ maturity: "production" });
+			put(wt, "src/a.ts", "export const a = 1;\n");
+			git(wt, "add", "-A");
+			git(wt, "commit", "-q", "-m", "work");
+			const res = odin(wt, "queue", "--mutation", "main");
+			expect(res.exitCode).not.toBe(0);
+			expect(res.summary).toContain("no mutation command is configured");
+			expect(res.diagnostics).toContain(saidFrom(main));
 		},
 		TIMEOUT,
 	);
@@ -350,6 +402,215 @@ describe("each command reads that config", () => {
 	);
 });
 
+describe("odin ratchet with the main checkout's ratchets", () => {
+	const ratchets = [{ id: "todo", pattern: "TODO", paths: ["**"] }];
+	const BASELINE = ".odin/ratchets.json";
+	/** One TODO at the baseline of the main checkout, three more in the worktree. */
+	const risen = () => {
+		const at = solo({ ratchets }, { "a.txt": "TODO\n" });
+		put(at.main, BASELINE, '{"todo":1}\n');
+		put(at.wt, "b.txt", "TODO\nTODO\nTODO\n");
+		git(at.wt, "add", "-A");
+		git(at.wt, "commit", "-q", "-m", "worse");
+		return at;
+	};
+
+	it(
+		"compares with the main checkout's baseline when the worktree has none",
+		() => {
+			const { wt } = risen();
+			const res = odin(wt, "ratchet");
+			expect(res.exitCode).toBe(1);
+			expect(res.summary).toContain("todo 1 -> 4");
+		},
+		TIMEOUT,
+	);
+
+	it.each([[[]], [["--allow-increase", "todo", "--reason", "x"]]])(
+		"refuses --update %j there, names the folder to run it in and writes nothing",
+		(extra) => {
+			const { main, wt } = risen();
+			const res = odin(wt, "ratchet", "--update", ...extra);
+			expect(res.exitCode).toBe(1);
+			expect(res.verdict).toBe("changes-required");
+			expect(res.summary).toContain(`run odin ratchet --update in ${main}`);
+			expect(existsSync(join(wt, BASELINE))).toBe(false);
+			expect(readFileSync(join(main, BASELINE), "utf-8")).toBe('{"todo":1}\n');
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"refuses --update too when neither checkout has a baseline",
+		() => {
+			const { main, wt } = solo({ ratchets }, { "a.txt": "TODO\n" });
+			const res = odin(wt, "ratchet", "--update");
+			expect(res.exitCode).toBe(1);
+			expect(res.summary).toContain(main);
+			expect(existsSync(join(wt, BASELINE))).toBe(false);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"keeps to the worktree's own baseline, and updates it, when it has one",
+		() => {
+			const { wt } = risen();
+			put(wt, BASELINE, '{"todo":9}\n');
+			expect(odin(wt, "ratchet").exitCode).toBe(0);
+			expect(odin(wt, "ratchet", "--update").data.updated).toBe(true);
+			expect(readFileSync(join(wt, BASELINE), "utf-8")).toContain('"todo": 4');
+		},
+		TIMEOUT,
+	);
+});
+
+describe("review.cross never comes from another checkout", () => {
+	const review = { cross: { driver: "agy" } };
+	const AGY = ["agy", "agy.exe", "agy.cmd", "agy.bat"];
+	/** `odin cross run` with no agy on PATH, so that none can ever start. */
+	const cross = (cwd, ...args) => {
+		const parts = (process.env.PATH ?? "").split(delimiter);
+		const PATH = parts
+			.filter((dir) => !AGY.some((name) => existsSync(join(dir, name))))
+			.join(delimiter);
+		const env = Object.fromEntries(
+			Object.entries(process.env).filter(([k]) => k.toUpperCase() !== "PATH"),
+		);
+		const run = ["cross", "run", "--role", "review", "--packet", "p.md"];
+		return runOdin([...run, "--rev", "HEAD", ...args], cwd, {
+			...env,
+			PATH,
+			LOCALAPPDATA: cwd,
+			HOME: cwd,
+			USERPROFILE: cwd,
+		}).json();
+	};
+
+	it(
+		"is off in a worktree without its own config, and says where it is on",
+		() => {
+			const { main, wt } = solo({ review, maturity: "production" });
+			put(wt, "p.md", "# packet\n");
+			expect(loadOdinConfig(wt).review.cross).toBe(null);
+			expect(loadOdinConfig(wt).maturity).toBe("production");
+			expect(loadOdinConfig(main).review.cross).toMatchObject(review.cross);
+
+			const only = `review.cross in ${main}/${CONFIG} turns it on only there`;
+			const off = cross(wt);
+			expect(off.verdict).toBe("uncertain");
+			expect(off.summary).toContain("cross-model review is off");
+			expect(off.summary).toContain(only);
+			const asked = cross(wt, "--driver", "agy");
+			expect(asked.verdict).toBe("changes-required");
+			expect(asked.summary).toContain("ask the developer before sending");
+			expect(asked.summary).toContain(only);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"does not name the main checkout when its config leaves it off",
+		() => {
+			const { wt } = solo({ maturity: "production" });
+			put(wt, "p.md", "# packet\n");
+			expect(cross(wt).summary).toBe("unavailable: cross-model review is off");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"odin init says that the copy it proposes would turn it on in the worktree",
+		() => {
+			const { wt } = solo({ review });
+			expect(odin(wt, "init").diagnostics.join("\n")).toContain(
+				"the copy turns review.cross on here too",
+			);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("a main checkout that is not there, or cannot be told", () => {
+	const UNTOLD = "cannot tell the main checkout of this worktree";
+
+	it.each([
+		["core.bare as git writes it", (dir) => git(dir, "config", "core.bare")],
+		[
+			"core.bare in config.worktree",
+			(dir) => {
+				git(dir, "config", "extensions.worktreeConfig", "true");
+				git(dir, "config", "--unset", "core.bare");
+				git(dir, "config", "--worktree", "core.bare", "true");
+			},
+		],
+	])(
+		"a bare repository at proj/.git has none: %s",
+		(_, setBare) => {
+			const dir = temp();
+			const source = initRepo(`${dir}/source`);
+			const proj = `${dir}/proj`;
+			mkdirSync(proj);
+			git(proj, "clone", "-q", "--bare", source, ".git");
+			setBare(`${proj}/.git`);
+			const wt = `${proj}/feat`;
+			git(proj, "worktree", "add", "-q", "-b", "feat/x", wt);
+			put(proj, CONFIG, configText({ maturity: "production" }));
+			put(proj, ".odin/x.md", "x\n");
+			expect(loadOdinConfig(wt).maturity).toBe("standard");
+			expect(foundPath(".odin/x.md", wt)).toBe(".odin/x.md");
+			expect(odin(wt, "lessons", "check").diagnostics).toEqual([]);
+		},
+		TIMEOUT,
+	);
+
+	/** A worktree of a repository whose git dir is elsewhere (--separate-git-dir). */
+	const separate = () => {
+		const dir = temp();
+		const main = initRepo(`${dir}/main`);
+		git(main, "init", "-q", "--separate-git-dir", `${dir}/store`);
+		git(main, "worktree", "add", "-q", "-b", "feat/x", `${dir}/wt`);
+		return { main, wt: `${dir}/wt` };
+	};
+
+	it(
+		"--separate-git-dir: one diagnostic, and the main checkout itself says nothing",
+		() => {
+			const { main, wt } = separate();
+			put(main, CONFIG, configText({ maturity: "production" }));
+			const said = (cwd) =>
+				odin(cwd, "seam-fit", "--paths", "a.txt").diagnostics.filter((line) =>
+					line.includes(UNTOLD),
+				);
+			expect(said(wt)).toHaveLength(1);
+			expect(said(main)).toEqual([]);
+			put(wt, CONFIG, configText({}));
+			expect(said(wt)).toEqual([]);
+			const refused = odin(wt, "approve", "check", ".odin/none.md");
+			expect(refused.exitCode).toBe(2);
+			expect(refused.diagnostics.join("\n")).toContain(UNTOLD);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a worktree of a submodule: one diagnostic",
+		() => {
+			const dir = temp();
+			const source = initRepo(`${dir}/source`);
+			const parent = initRepo(`${dir}/parent`);
+			const add = ["submodule", "add", "-q", source, "sub"];
+			git(parent, "-c", "protocol.file.allow=always", ...add);
+			const wt = `${dir}/wt`;
+			git(`${parent}/sub`, "worktree", "add", "-q", "-b", "feat/x", wt);
+			const { diagnostics } = odin(wt, "lessons", "check");
+			expect(diagnostics.join("\n")).toContain(UNTOLD);
+			expect(diagnostics).toHaveLength(1);
+		},
+		TIMEOUT,
+	);
+});
+
 describe("the hooks read that config", () => {
 	const readEnv = (cwd) =>
 		guard({ tool_name: "Read", tool_input: { file_path: ".env" }, cwd });
@@ -373,6 +634,29 @@ describe("the hooks read that config", () => {
 			git(main, "commit", "-q", "-m", "config");
 			put(wt, ".env", "A=1\n");
 			expect(readEnv(wt)?.reason).toContain("that git does not track");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"the secret-read guard's advice names the config file that counts",
+		() => {
+			const shared = solo({ secrets: {} });
+			put(shared.wt, ".env", "A=1\n");
+			const advice = (cwd) => readEnv(cwd)?.reason;
+			expect(advice(shared.wt)).toContain(
+				`add to ${shared.main}/${CONFIG}: {"secrets"`,
+			);
+			put(shared.wt, CONFIG, configText({}));
+			expect(advice(shared.wt)).toContain(`add to ${shared.wt}/${CONFIG}: `);
+
+			const none = solo(null);
+			put(none.wt, ".env", "A=1\n");
+			expect(advice(none.wt)).toContain(`add to ${none.wt}/${CONFIG}: `);
+
+			const broken = solo('{"version":2}');
+			put(broken.wt, ".env", "A=1\n");
+			expect(advice(broken.wt)).toContain(`add to ${broken.main}/${CONFIG}: `);
 		},
 		TIMEOUT,
 	);

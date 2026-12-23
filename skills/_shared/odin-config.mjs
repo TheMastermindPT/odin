@@ -75,20 +75,24 @@
 // its own, whole, when it is there; else the main checkout's, where a gitignored config
 // (the solo profile) lives; else none, the defaults. The two are never merged. A config
 // there that cannot be used is an error as one here is, and so is a `.git` file that does
-// not say where the main checkout is. A command that reports its config adds sharedNote.
+// not say where the main checkout is. Every `odin` call that read the main checkout's says so
+// (checkout-notes.mjs). Two things never come from there: `review.cross`, consent to send
+// code to another model, and leave to raise a ratchet baseline (src/ratchet.ts).
 // A check that reads the config at a commit (src/policy-at.ts) asks git, never this rule.
 //
 // Importable: CONFIG_PATH, CROSS_DRIVERS, CROSS_EFFORTS, OdinConfigError, parseOdinConfig,
-// findOdinConfig, loadOdinConfig, sharedNote, matchesGlob, isGlob, isRootRelative, isFolder, isRatchetId,
-// allowsFinding, and the vocabularies src/config-schema.ts builds the config's JSON
+// findOdinConfig, loadOdinConfig, sharedNote, configFileOf, crossOnlyIn, matchesGlob,
+// isGlob, isRootRelative, isFolder, isRatchetId, allowsFinding, and the vocabularies src/config-schema.ts builds the config's JSON
 // Schema from: RUNNER_NAMES, GUIDANCE_MODES, RATCHET_DIRECTIONS, MATURITY_LEVELS and
 // every *_KEYS list.
 
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { noteCheckout } from "./checkout-notes.mjs";
 import { nearestWithin } from "./edit-distance.mjs";
 import { mainCheckoutOf } from "./main-checkout.mjs";
 import { placeholderProblem } from "./mutation-words.mjs";
+import { realPosix } from "./real-path.mjs";
 import { SECRET_RULE_IDS, UNCHECKED_RULE_IDS } from "./secret-rules.mjs";
 
 export const CONFIG_PATH = ".odin/config.json";
@@ -892,13 +896,45 @@ export const findOdinConfig = (root) => {
 	return { text, main: text === undefined ? null : main };
 };
 
+const readFrom = (main) => `${CONFIG_PATH} read from the main checkout ${main}`;
+
 /** The line that says the config of the work tree at `root` is the main checkout's, in a
-    list; empty when it is its own or there is none. */
+    list; empty when it is its own or there is none. Only for a command that prints as it
+    goes (`odin queue`): any other says it through checkout-notes.mjs. */
 export const sharedNote = (root) => {
 	const { main } = findOdinConfig(root);
-	return main === null
-		? []
-		: [`${CONFIG_PATH} read from the main checkout ${main}`];
+	return main === null ? [] : [readFrom(main)];
+};
+
+/** True when a config, broken or not, is under `root`. */
+const hasConfig = (root) => {
+	try {
+		return textUnder(root) !== undefined;
+	} catch {
+		return true;
+	}
+};
+
+/** The absolute path (`/`) of the config file to change for the work tree at `root`: the
+    main checkout's when that one counts there, else its own, there or not. */
+export const configFileOf = (root) => {
+	let main = null;
+	try {
+		if (!hasConfig(root)) main = mainCheckoutOf(root);
+	} catch {
+		// The loader says what is wrong with the `.git` file; its own config is the one left.
+	}
+	const place = main !== null && hasConfig(main) ? main : root;
+	return `${realPosix(place)}/${CONFIG_PATH}`;
+};
+
+/** The main checkout (`/`) whose config turns `review.cross` on for itself only, when
+    that config counts at `root` for the rest; else null. */
+export const crossOnlyIn = (root) => {
+	const { text, main } = findOdinConfig(root);
+	return main !== null && parseOdinConfig(text).review.cross !== null
+		? main
+		: null;
 };
 
 const isFolderAt = (root, folder) =>
@@ -914,10 +950,20 @@ const factsFrom = (facts, root, main) => {
 	return existsSync(shared) ? { ...facts, python: shared } : facts;
 };
 
+/** The checked `config` of the main checkout `main` as it counts at `root`: without its
+    `review.cross`, which is consent to send code to another model and holds only where it
+    was given. */
+const sharedWith = (root, main, config) => ({
+	...config,
+	review: { ...config.review, cross: null },
+	facts: factsFrom(config.facts, root, main),
+});
+
 /** The config of the repository at `root` (findOdinConfig): the defaults when there is no
     `.odin/config.json`, else the file checked (parseOdinConfig), each runner `root` a
-    folder that exists, in the main checkout for a config read there. Throws an
-    OdinConfigError otherwise. */
+    folder that exists. One read from the main checkout is noted (checkout-notes.mjs), may
+    have a runner `root` there, and counts as sharedWith says. Throws an OdinConfigError
+    otherwise. */
 export const loadOdinConfig = (root) => {
 	const { text, main } = findOdinConfig(root);
 	if (text === undefined)
@@ -946,9 +992,9 @@ export const loadOdinConfig = (root) => {
 					`runners[${i}].root ${entry.root} is not a folder${RUNNER_EXAMPLE}`,
 				);
 		});
-		return main === null
-			? config
-			: { ...config, facts: factsFrom(config.facts, root, main) };
+		if (main === null) return config;
+		noteCheckout(readFrom(main));
+		return sharedWith(root, main, config);
 	});
 };
 

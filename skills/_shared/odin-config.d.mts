@@ -178,6 +178,9 @@ export declare const findOdinConfig: (root: string) => {
 export declare const loadOdinConfig: (root: string) => OdinConfig;
 /** The line that says the config is the main checkout's, in a list; empty when not. */
 export declare const sharedNote: (root: string) => readonly string[];
+/** The main checkout whose config turns `review.cross` on for itself only, when that config
+    counts at `root` for the rest; else null. */
+export declare const crossOnlyIn: (root: string) => string | null;
 export declare const matchesGlob: (match: string, path: string) => boolean;
 /** True for a glob from the repository root: `/`-separated, never climbing out, with
     `*`, `**` and `?` only. */

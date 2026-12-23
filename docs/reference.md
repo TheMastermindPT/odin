@@ -91,6 +91,8 @@ Run `odin --help` to list the commands, `odin <command> --help` for one command'
 
 All settings live in `.odin/config.json` at the repository root. Odin works with no config file and uses the defaults below. Setting a section or list to `null` counts as leaving it out, and unknown keys are rejected so a typo never passes silently.
 
+**Linked worktrees:** a worktree with its own `.odin/config.json` uses that file only. Without one, the main checkout's settings count there, and Odin says so. Two things stay in the main checkout: `review.cross`, because it allows sending code to another model, and raising a ratchet baseline (`odin ratchet --update` names the folder to run it in). The Evidence Card and `odin migrations` read the config from git, so a config that git ignores does not reach them: they use the defaults.
+
 Running `/odin:init` writes `.odin/config.json` with `"$schema": "./config.schema.json"` and `.odin/config.schema.json` beside it so your editor suggests keys as you type. You can also generate the schema yourself with `odin config schema`.
 
 ### Common settings

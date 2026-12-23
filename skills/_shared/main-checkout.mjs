@@ -4,7 +4,8 @@
 // Where a worktree's git folders are comes from the `.git` entry at its top: a folder is
 // itself the git dir; a file (a linked worktree or a submodule) names its `gitdir:`, whose
 // `commondir` file, which only a linked worktree has, names the common dir. The main
-// checkout is the folder above a common dir named `.git`; a bare repository has none.
+// checkout is the folder above a common dir named `.git`; a bare repository (`core.bare`,
+// as src/status-home.ts decides it from git) has none.
 //
 // A `.odin/` path is looked for in the worktree, then at the same place in the main
 // checkout: `.odin/` is usually gitignored, so the files `odin status` reads there and
@@ -21,6 +22,8 @@ import {
 	relative,
 	resolve,
 } from "node:path";
+import { isBare } from "./bare-repo.mjs";
+import { noteCheckout } from "./checkout-notes.mjs";
 import { realArg, realPosix } from "./real-path.mjs";
 
 /** Whether `dir` holds a `.git` entry. A `dir` that is a file (the walk starts at the
@@ -75,7 +78,9 @@ export function gitFoldersOf(root) {
 }
 
 /** The main checkout (realPosix) of the linked worktree whose top folder is `root`; null
-    when `root` is no linked worktree, or its repository is bare. Throws when the `.git`
+    when `root` is no linked worktree, or its repository is bare. Also null, with a note
+    (checkout-notes.mjs), when the git folder is kept elsewhere (`--separate-git-dir`, a
+    submodule), which leaves no trace of the main checkout here. Throws when the `.git`
     file there does not say. */
 export const mainCheckoutOf = (root) => {
 	const entry = lstatSync(join(root, ".git"), { throwIfNoEntry: false });
@@ -83,9 +88,12 @@ export const mainCheckoutOf = (root) => {
 	const { common, linked, problem } = gitFoldersOf(root);
 	if (problem !== undefined)
 		throw new Error(`cannot tell the main checkout: ${problem}`);
-	return linked && basename(common) === ".git"
-		? realPosix(dirname(common))
-		: null;
+	if (!linked || isBare(common)) return null;
+	if (basename(common) === ".git") return realPosix(dirname(common));
+	noteCheckout(
+		`cannot tell the main checkout of this worktree: its git folder ${realPosix(common)} is kept apart from it; a .odin/ that is only there (.odin/config.json too) is not read here`,
+	);
+	return null;
 };
 
 const isFile = (path) =>

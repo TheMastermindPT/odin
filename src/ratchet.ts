@@ -26,6 +26,9 @@
 // holds a newline or other control character. A blob that could not be counted refuses
 // too (uncertain, nothing written). Ids no longer configured are dropped. When git ignores
 // the written file (a team `.odin/*` rule), a diagnostic says how to track it.
+// In a linked worktree that uses the main checkout's ratchets (odin-config.mjs) and has no
+// baseline file, the baseline is the main checkout's too, and --update is refused
+// (changes-required, nothing written) with the folder to run it in.
 // --selftest, alone, runs each rule ratchet's planted-violation test over the working
 // tree's rule and test files and nothing else (ratchet-selftest.ts); the plain check
 // never runs one.
@@ -35,10 +38,10 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+	findOdinConfig,
 	loadOdinConfig,
 	type RatchetEntry,
 	type RuleRatchetEntry,
-	sharedNote,
 } from "../skills/_shared/odin-config.mjs";
 import { parseCall, requirePositionals } from "./args.ts";
 import {
@@ -119,19 +122,43 @@ const reasonProblem = (reason: string | undefined): string | null =>
 		? "--reason must not hold a newline or other control character"
 		: null;
 
-/** The working tree's baseline; none (empty) when the file is missing. */
-const readBaseline = (root: string): Baseline => {
-	let text: string;
+/** The baseline file's text under `root`; undefined when the file is missing. */
+const baselineTextIn = (root: string): string | undefined => {
 	try {
-		text = readFileSync(join(root, BASELINE_PATH), "utf-8");
+		return readFileSync(join(root, BASELINE_PATH), "utf-8");
 	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return new Map();
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
 		throw new Error(
 			`${BASELINE_PATH}: cannot be read (${(error as NodeJS.ErrnoException).code ?? error})`,
 		);
 	}
-	return parseBaseline(text);
 };
+
+/** The baseline the ratchets of `root` are judged against (none: empty), and the main
+    checkout it is kept in, null for `root` itself: with the ratchets of the main
+    checkout's config and no baseline file here, that checkout's baseline goes with them. */
+const readBaseline = (
+	root: string,
+): { readonly prev: Baseline; readonly keptIn: string | null } => {
+	const own = baselineTextIn(root);
+	const keptIn = own === undefined ? findOdinConfig(root).main : null;
+	const text = keptIn === null ? own : baselineTextIn(keptIn);
+	return { prev: text === undefined ? new Map() : parseBaseline(text), keptIn };
+};
+
+/** The refusal of `--update` in a worktree whose ratchets and baseline are those of the
+    main checkout `main`: a baseline written here would accept any rise. */
+const updateThere = (
+	main: string,
+	rows: readonly RatchetRow[],
+	notes: readonly string[],
+): CommandResult =>
+	result(
+		"changes-required",
+		`ratchet: not updated: the ratchets and their baseline are those of the main checkout; run odin ratchet --update in ${main}.`,
+		{ updated: false, ratchets: rows },
+		notes,
+	);
 
 /** The baseline committed at `rev`; none when it is not tracked there. */
 export const baselineAt = (root: string, rev: string): Baseline => {
@@ -418,17 +445,16 @@ const run = (args: readonly string[], { cwd, now }: Context): CommandResult => {
 	const { ratchets } = loadOdinConfig(root);
 	if (options.selftest) return selftest(root, ratchets);
 	const rev = headIsBorn({ top: root }) ? "HEAD" : null;
-	const prev = readBaseline(root);
-	const counted = ratchetRows(
+	const { prev, keptIn } = readBaseline(root);
+	const { rows, notes } = ratchetRows(
 		{ root, rev, ...(now === undefined ? {} : { now }) },
 		ratchets,
 		prev,
 	);
-	const { rows } = counted;
-	const notes = [...counted.notes, ...sharedNote(root)];
-	return options.update
+	if (!options.update) return check(rows, notes);
+	return keptIn === null
 		? update(root, { rows, prev, notes }, options)
-		: check(rows, notes);
+		: updateThere(keptIn, rows, notes);
 };
 
 export const ratchetCommand: Command = {

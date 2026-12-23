@@ -24,7 +24,7 @@ const sha = (text) => createHash("sha256").update(text, "utf8").digest("hex");
 
 const SKILL = "skills/annotate/SKILL.md";
 const SKILL_SHA256 =
-	"511c3a164f791e1faff57c1efb7878c2987f4dd928513df8b41b2c89f5f56ab2";
+	"8f95ad938a2a5c2a4de8050ee30099c161f6b56a3a9f3ae3218da15046e68eb2";
 const WORKFLOW = "skills/_shared/maps-and-guidance.md";
 const S4C_END = "and refuses to overwrite an existing map (exit 2).";
 const LIVING_HEADING = "\n\n## Living Guidance\n\n";

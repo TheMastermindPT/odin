@@ -51,8 +51,6 @@ export type SuiteProof =
 			/** What to run unless proven, else null. */
 			readonly next: string | null;
 			readonly file: string;
-			/** Where the config was read, when it is the main checkout's. */
-			readonly notes: readonly string[];
 	  })
 	| {
 			readonly state: "broken";

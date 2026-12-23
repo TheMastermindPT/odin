@@ -299,13 +299,15 @@ type Plan = {
 };
 
 /** In a linked worktree that uses the config of the main checkout `main` (null: none): the
-    file init writes there is a copy that replaces it. */
-const copyNote = (main: string | null): string[] =>
-	main === null
-		? []
-		: [
-				`${main}/${CONFIG_PATH} counts in this worktree until it has its own ${CONFIG_PATH}, which replaces it whole: to change it for every worktree, run odin init in ${main}`,
-			];
+    file init writes there is a copy that replaces it, and turns `review.cross` on when
+    that is `isCross`, which the main checkout's does not do here. */
+const copyNote = (main: string | null, isCross: boolean): string[] => {
+	if (main === null) return [];
+	const cross = isCross ? "; the copy turns review.cross on here too" : "";
+	return [
+		`${main}/${CONFIG_PATH} counts in this worktree until it has its own ${CONFIG_PATH}, which replaces it whole: to change it for every worktree, run odin init in ${main}${cross}`,
+	];
+};
 
 /** Every file init would write, in order, the proposed config and the diagnostics.
     Throws (broken) when the existing config does not parse. */
@@ -326,7 +328,7 @@ const plan = (at: Setup): Plan => {
 		configuredMutation: current.parsed.mutation.command,
 		diagnostics: [
 			...ignore.diagnostics,
-			...copyNote(main),
+			...copyNote(main, proposed.parsed.review.cross !== null),
 			...runnerNotes(at.root, proposed.parsed),
 		],
 		files: [ignore.file, config, ...schemaFiles],
