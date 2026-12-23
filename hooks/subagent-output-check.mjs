@@ -14,12 +14,18 @@ import { bareAgentName, readAgentFrontmatter } from "./_shared.mjs";
 
 // ---- helpers -------------------------------------------------------------------
 
-// The row agents: a line with a `file:line` (backticks, a line range or a name may follow it)
-// before a pipe, or an explicit empty answer, which their "emit matches only" rule leads to.
+// The row agents: a table line (it opens with a pipe) that cites a `file:line`, a line that
+// starts with a `file:line` cell (backticks, line ranges and a short bracketed name allowed), or
+// an explicit empty answer, which their "emit matches only" rule leads to. An empty answer that
+// then names a defect is prose, not rows. The repeats in `pattern` are bounded or cannot
+// overlap, so one very long line stays quick.
 const DIFF_ROWS = {
-	pattern: /\S:\d+[^|\n]*\|/,
+	pattern:
+		/^[ \t]{0,8}(?:\|.*\S:\d|`?[^\s|`]+:\d+(?:[-,]\d+)*`?[ \t]{0,8}(?:\([^|\n()]{0,80}\)[ \t]{0,8})?\|(?!\|))/m,
 	empty:
 		/^\W*(?:I found )?no (?:[\w-]+ ){0,3}(?:rows|findings|hits|matches|issues|sinks?)\b|^.{0,40}\b(?:found nothing|nothing to report)\b/i,
+	defect:
+		/\bexcept (?:for |at |in )?`?[^\s`]{1,200}:\d|:\d+`? (?:drops|loses|breaks|crashes|leaks|skips|overwrites)\b/i,
 	label: "pipe-delimited rows (file:line | ...)",
 };
 
@@ -47,8 +53,12 @@ const STRUCTURED_AGENTS = {
 	"artifacts-locator": { pattern: /\.odin\//, label: "artifact paths" },
 };
 
-// An agent that gave up says so in a few sentences. A longer output is a report, where the same
-// words describe the code or an honest limit of the review, so only a short one is scanned.
+// An agent that could not do its work, said in the opening of an output of any length.
+const GAVE_UP =
+	/\bI(?:'m| am) sorry\b|^\W*Error:|\bread failed\b|\b(?:patch|diff)(?: file)? does not exist\b|\b(?:I|patch|diff)(?: file)? (?:cannot|can't|could not|couldn't|(?:was|am) (?:not able|unable) to) (?:be )?(?:open|read|access|load)/i;
+
+// The looser words below describe the code or an honest limit of the review in a full report,
+// so only a short answer is scanned for them.
 const SHORT_ANSWER = 1000;
 
 // Apology/refusal shapes are meaningful anywhere in a short answer.
@@ -79,16 +89,31 @@ function readStdin() {
 	}
 }
 
-/** Check if a short answer contains error/fallback language. Warns on stderr.
-    Apology shapes scan the full text; generic failure words scan only the head, and not in
-    an explicit empty answer ("No findings found"). */
-function checkErrorLanguage(agentType, result, isEmptyAnswer) {
-	if (result.length >= SHORT_ANSWER) return;
-	const head = isEmptyAnswer ? "" : result.slice(0, HEAD_WINDOW);
-	for (const { pat, text } of [
-		...ERROR_PATTERNS.map((pat) => ({ pat, text: result })),
+/** True for an explicit empty answer of a row agent that neither gave up nor names a defect. */
+function isHonestEmpty(name, result) {
+	const { empty, defect } = STRUCTURED_AGENTS[name] ?? {};
+	if (!empty?.test(result)) return false;
+	return !GAVE_UP.test(result.slice(0, HEAD_WINDOW)) && !defect.test(result);
+}
+
+/** The error/fallback patterns for an output, each with the text it scans. Apology shapes scan
+    all of a short answer; generic failure words scan only its head, and not in an explicit
+    empty answer ("No findings found"). */
+function errorScans(result, isEmptyAnswer) {
+	const head = result.slice(0, HEAD_WINDOW);
+	const scans = [{ pat: GAVE_UP, text: head }];
+	if (result.length >= SHORT_ANSWER) return scans;
+	scans.push(...ERROR_PATTERNS.map((pat) => ({ pat, text: result })));
+	if (isEmptyAnswer) return scans;
+	return [
+		...scans,
 		...HEAD_FAILURE_PATTERNS.map((pat) => ({ pat, text: head })),
-	]) {
+	];
+}
+
+/** Check if the output contains error/fallback language. Warns on stderr. */
+function checkErrorLanguage(agentType, result, isEmptyAnswer) {
+	for (const { pat, text } of errorScans(result, isEmptyAnswer)) {
 		if (pat.test(text)) {
 			const match = text.match(pat)?.[0] || pat.source;
 			process.stderr.write(
@@ -144,7 +169,7 @@ function main() {
 		return;
 	}
 
-	const isEmptyAnswer = STRUCTURED_AGENTS[name]?.empty?.test(result) ?? false;
+	const isEmptyAnswer = isHonestEmpty(name, result);
 	checkErrorLanguage(agentType, result, isEmptyAnswer);
 	if (isEmptyAnswer) return;
 	checkLength(agentType, effort, result);

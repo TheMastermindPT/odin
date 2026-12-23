@@ -57,6 +57,14 @@ describe("citeMetrics", () => {
 		);
 	});
 
+	it.each([
+		["two folders before it", "lib/a.ts:1 src/a.ts:1 a.ts:2", 1 / 3],
+		["one folder before it, one after", "lib/a.ts:1 a.ts:2 src/a.ts:1", 1 / 3],
+		["one path in two spellings", "C:\\r\\lib\\a.ts:1 lib/a.ts:1 a.ts:2", 0],
+	])("a short name with %s has the right bare rate", (_name, text, rate) => {
+		expect(citeMetrics(text, repo).basenameRate).toBeCloseTo(rate);
+	});
+
 	it("a file in the repository root is not bare", () => {
 		writeFileSync(join(repo, "package.json"), "{}\n");
 		const m = citeMetrics("package.json:1", repo);

@@ -60,13 +60,21 @@ const fullPaths = (text) =>
 		.filter(({ path }) => !isBare(path))
 		.map((given) => ({ ...given, name: given.path.split(/[\\/]/).at(-1) }));
 
-/** The cited paths in reading order; a bare name is read as the last full path the text gave
-    for that name before it, so only a name without one stays bare. */
+/** True when `paths` can all name one file: each is the end of the longest one. */
+function sameFile(paths) {
+	const ends = paths.map((p) => `/${p.replaceAll("\\", "/")}`);
+	const longest = ends.reduce((a, b) => (b.length > a.length ? b : a));
+	return ends.every((end) => longest.endsWith(end));
+}
+
+/** The cited paths in reading order; a bare name is read as the full path the text gave for
+    that name before it. It stays bare without one, or when two files in the text share it. */
 function citedPaths(text) {
 	const given = fullPaths(text);
 	return [...text.matchAll(CITATION_PATTERN)].map(({ 1: path, index }) => {
-		if (!isBare(path)) return path;
-		return given.findLast((g) => g.at < index && g.name === path)?.path ?? path;
+		const named = isBare(path) ? given.filter((g) => g.name === path) : [];
+		const before = named.findLast((g) => g.at < index);
+		return before && sameFile(named.map((g) => g.path)) ? before.path : path;
 	});
 }
 

@@ -406,6 +406,8 @@ describe("subagent-output-check", () => {
 		"`src/app.ts:42-50`",
 		"src/app.ts:42-50",
 		"`src/app.ts:42` (`run`)",
+		"`src/app.ts:42` `const done = isDone(x);`",
+		"SC1 | handles an empty list | src/app.ts:42",
 	])(
 		"diff agents, a row at %s: silent",
 		(cell) => {
@@ -453,7 +455,7 @@ describe("subagent-output-check", () => {
 		() => {
 			assert.match(
 				warnings("diff-analyst", "No rows. I cannot open the patch file."),
-				/possible error\/fallback: "I cannot"/,
+				/possible error\/fallback: "I cannot open"/,
 			);
 			assert.match(
 				warnings("claim-verifier", "No findings in the supplied list."),
@@ -473,6 +475,81 @@ describe("subagent-output-check", () => {
 			assert.match(
 				warnings("codebase-analyzer", report(999)),
 				/possible error\/fallback: "I cannot"/,
+			);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it.each([
+		"No findings: the patch file does not exist, so nothing was checked.",
+		"No matches. The patch could not be opened and the review was not done.",
+		"No rows. I was not able to read the patch.",
+		"No findings. Read failed with a timeout.",
+		"No issues except src/a.ts:42, which drops the null check.",
+		"No findings in cluster 1. In cluster 2, src/a.ts:42 drops the null check and will crash.",
+		"The change at src/a.ts:42 now uses `a || b`, which drops zero values.",
+		"Started at 10:30 with `rg x | head` and it looks fine.",
+		"src/a.ts:42 || src/b.ts:7 is where it happens.",
+	])(
+		"diff agents, a broken report, %s: warns",
+		(result) => {
+			assert.match(
+				warnings("diff-analyst", result),
+				/missing expected format: pipe-delimited rows/,
+			);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"diff agents, an empty answer that cites a file to explain itself: silent",
+		() => {
+			assert.equal(
+				warnings(
+					"diff-analyst",
+					"No rows. The new branch at src/a.ts:42 is guarded by the check at src/b.ts:7.",
+				),
+				"",
+			);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it.each([
+		["spaces", " "],
+		["citations", "a:1"],
+		["open brackets", "a:1("],
+		["digits", "1"],
+		["line ranges", "a:1-1,1"],
+	])(
+		"diff agents, one 200 KB line of %s: read quickly",
+		(_name, part) => {
+			const line = `${part.repeat(200_000 / part.length)}x`;
+			const start = performance.now();
+			assert.match(warnings("diff-analyst", line), /missing expected format/);
+			warnings("diff-analyst", `| ${line}`);
+			assert.ok(performance.now() - start < scaled(5_000));
+		},
+		TEST_TIMEOUT,
+	);
+
+	it.each([
+		"I'm sorry, the target folder is empty.",
+		"I cannot open the target folder.",
+		"I could not read the target folder.",
+		"I was not able to access the target folder.",
+		"Error: the target folder is missing.",
+	])(
+		"a long give-up of an agent without a format, %s: warns",
+		(opening) => {
+			const long = (text) => text.padEnd(1500, " It holds more words.");
+			assert.match(
+				warnings("codebase-analyzer", long(opening)),
+				/possible error\/fallback/,
+			);
+			assert.equal(
+				warnings("codebase-analyzer", long("x".repeat(250) + opening)),
+				"",
 			);
 		},
 		TEST_TIMEOUT,
