@@ -6,7 +6,7 @@
 import { type JsonSchema, schema } from "./contract.ts";
 
 import { ACCEPTANCE_STATES } from "./status-artifacts.ts";
-import { DECISION_KINDS } from "./status-decisions.ts";
+import { DECISION_KINDS, STANDINGS } from "./status-decisions-given.ts";
 import { NEXT_ACTIONS } from "./status-next.ts";
 
 const str = schema.string;
@@ -158,12 +158,20 @@ const GUIDANCE = schema.oneOf(
 const DECISIONS = schema.object({
 	total: int(),
 	unreadable: int(),
+	folders: schema.array(str()),
 	shown: schema.array(
 		schema.object({
 			kind: schema.oneOfValues(DECISION_KINDS),
 			at: str(),
-			about: schema.array(str()),
-			choice: nullable(str()),
+			about: schema.array(
+				schema.object({
+					file: str(),
+					state: nullable(schema.oneOfValues(STANDINGS)),
+					why: nullable(str()),
+					unproven: schema.array(str()),
+				}),
+			),
+			notes: schema.array(str()),
 			answers: schema.array(
 				schema.object({ asked: nullable(str()), picked: nullable(str()) }),
 			),

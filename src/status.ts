@@ -36,7 +36,8 @@ import { guidanceStaleness } from "./guidance-staleness.ts";
 import { statusNext } from "./next-step.ts";
 import { readBrief } from "./status-brief.ts";
 import { cardLines, showsGuidance } from "./status-card.ts";
-import { decisionLines, readDecisions } from "./status-decisions.ts";
+import { readDecisions } from "./status-decisions.ts";
+import { decisionLines } from "./status-decisions-card.ts";
 import { readFleet } from "./status-fleet.ts";
 import { readStatus } from "./status-read.ts";
 import { readResolve } from "./status-resolve.ts";
@@ -49,7 +50,7 @@ const plain = (cwd: string): CommandResult => {
 	const { parts } = read;
 	const guidance = guidanceStaleness(read.repo.root);
 	const { report, diagnostics } = readDecisions(read);
-	const decided = decisionLines(report, read.picked.current?.slug ?? "");
+	const decided = decisionLines(report);
 	const next = statusNext(parts.next);
 	return {
 		status: "ok",

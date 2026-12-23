@@ -9,10 +9,11 @@
 //   [slices: <NN-id> <approval> (<status>)[, accepted @ <sha>
 //     [ without proof of <what>: <why>] | awaiting acceptance | acceptance void: <why> | acceptance broken] · ...]
 //   [other features: <slug>, ...]
-//   [developer decisions: <n> recorded[, the newest 5 shown; <m> older in <folders>]
-//     [; <k> unreadable (see diagnostics)]]
-//   [  - <time> decided on | approved | accepted <files>[, noted as "<text>"]
-//     [ (<header>: "<option>" | typed an answer, words not kept)], in <where>] (up to 5)
+//   [developer decisions: <n>[, the newest 5 here] (times in UTC), kept in <folders>
+//     | none readable[; <k> unreadable (see diagnostics)]]
+//   [  - <time> decided on | approved | accepted <files>[ (<why it holds no longer>)]
+//     [ without proof of <what>][, noted "<text>"]; last answer: <header>: "<option>"
+//     | typed answer] (up to 5: status-decisions-card.ts)
 //   briefs: <kind/name> <state> · ...; <n> settled | none
 //   last activity: <stage> at <time> on <branch> | none (<why>) | unavailable: <reason>
 //   handoff: <pending step> | none | broken: <why>; session state: <...>

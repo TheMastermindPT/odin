@@ -240,8 +240,9 @@ const parseDecision = (
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(block.json);
-	} catch (error) {
-		return { problem: `invalid JSON (${(error as Error).message})` };
+	} catch {
+		// The parser's message quotes the text, which may be private.
+		return { problem: "not JSON" };
 	}
 	if (!isRecord(parsed)) return { problem: "the record is not an object" };
 	const failed = RECORD_CHECKS.find(([, ok]) => !ok(parsed));
