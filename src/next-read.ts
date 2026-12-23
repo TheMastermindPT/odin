@@ -168,13 +168,8 @@ export const readNext = (
 	};
 	const reaches = (commit: string, tip: string): boolean =>
 		isAncestor(root, commit, tip);
-	const works = new Map<string, string>();
 	/** The work under the commits of Odin's own records on top of `sha`. */
-	const workOf = (sha: string): string => {
-		const work = works.get(sha) ?? workUnder(root, sha);
-		works.set(sha, work);
-		return work;
-	};
+	const workOf = (sha: string): string => workUnder(root, sha);
 	const isAtTop = realPosix(root) === realPosix(caller);
 	// A relative path names the file only from the worktree's top folder.
 	const open = isAtTop

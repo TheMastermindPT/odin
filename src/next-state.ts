@@ -821,13 +821,16 @@ const unreviewedStep = (look: ChainLook, end: Ending): Step => {
 	return deepReviewOwed(look, end, []);
 };
 
-/** The reviews of commits in the range: past `base`, reaching `head`. */
-const reviewsIn = (look: ChainLook, end: Ending): Review[] =>
-	look
+/** The reviews of commits in the range: past `base`, reaching `head`. One that found
+    blockers at the base itself, where the slice before it stands, is not closed by the
+    next slice. */
+const reviewsIn = (look: ChainLook, end: Ending): Review[] => {
+	const isPast = ({ sha, status }: Review): boolean =>
+		!look.reaches(sha, end.base) || (sha === end.base && status !== "clear");
+	return look
 		.reviews()
-		.filter(
-			(r) => look.reaches(r.sha, end.head) && !look.reaches(r.sha, end.base),
-		);
+		.filter((r) => look.reaches(r.sha, end.head) && isPast(r));
+};
 
 /** True when a review in the range found blockers and no clear one of later work came
     after it. */
@@ -857,11 +860,18 @@ const noneAtHead = (
 };
 
 /** True when a finished, validated feature only merged the target since, without a
-    conflict: what was settled about its reviews stays settled. */
-const isOnlyMerged = (look: ChainLook, end: Ending): boolean => {
+    conflict: what was settled about its reviews stays settled. An open block on the work
+    they cover is never settled by a validation. */
+const isOnlyMerged = (
+	look: ChainLook,
+	end: Ending,
+	inRange: readonly Review[],
+): boolean => {
 	const works = covered(end);
 	if (works.length === 1 || end.later !== null) return false;
 	if (end.toAccept.length > 0) return false;
+	const covering = inRange.filter((r) => works.includes(look.workOf(r.sha)));
+	if (hasOpenBlock(look, covering)) return false;
 	return look.validations(end.doc).some(({ commit, verdict }) => {
 		const work = commit ? look.workOf(commit) : "";
 		return works.includes(work) && (work === works[0] || verdict === "pass");
@@ -884,8 +894,8 @@ const reviewsAtHead = (
 /** The step after the slices: by the reviews in the last slice's range, then the design
     of the next planned slice, then the validation reports of the scope's document. */
 export const postBuild = (look: ChainLook, end: Ending): Step => {
-	if (isOnlyMerged(look, end)) return validationStep(look, end);
 	const inRange = reviewsIn(look, end);
+	if (isOnlyMerged(look, end, inRange)) return validationStep(look, end);
 	const atHead = reviewsAtHead(look, end, inRange);
 	if (atHead.length === 0) return noneAtHead(look, end, inRange);
 	const owed = reviewedStep(look, end, atHead) ?? laterOwed(end);

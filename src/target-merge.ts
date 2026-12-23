@@ -101,17 +101,24 @@ export const coveredWork = (root: AbsPath, tip: Rev): readonly Rev[] => {
 
 type Range = { readonly base: string; readonly tip: string };
 
-/** The first-parent commits of `base..tip`, oldest first. */
-const lineOf = (root: AbsPath, { base, tip }: Range): string[] => {
+/** The first-parent commits of `base..tip`, oldest first, or those `only` picks. */
+const lineOf = (
+	root: AbsPath,
+	{ base, tip }: Range,
+	only: readonly string[] = [],
+): string[] => {
 	const range = `${base}..${tip}`;
-	const run = readGit(root, ["rev-list", "--first-parent", "--reverse", range]);
+	const line = ["rev-list", "--first-parent", "--reverse", ...only, range];
+	const run = readGit(root, line);
 	if (!run.ok) throw new Error(`cannot read ${range}: ${gitProblem(run)}`);
 	return run.stdout.split("\n").filter(Boolean);
 };
 
 /** The merges of the target on the feature's own line in `base..tip`, oldest first. */
 export const targetMergesIn = (root: AbsPath, range: Range): string[] =>
-	lineOf(root, range).filter((commit) => mergeAt({ root, commit }) !== null);
+	lineOf(root, range, ["--merges"]).filter(
+		(commit) => mergeAt({ root, commit }) !== null,
+	);
 
 /** `base`, or the last of the target merges that come right after it on the way to
     `candidate`. */

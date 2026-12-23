@@ -67,6 +67,7 @@ export const STATES: { readonly [state: string]: readonly Starter[] } = {
 	"review-cap": PERSON,
 	"review-or-accept": PERSON,
 	"slice-owed": AGENT,
+	"slices-apart": PERSON,
 	start: PERSON,
 	"validate-owed": AGENT,
 	"validation-failed": PERSON,

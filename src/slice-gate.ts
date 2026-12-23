@@ -98,9 +98,12 @@ export class SliceGate {
 		});
 	}
 
-	/** Every preflight line of the slice's own contracts, newest first in each. */
+	/** Every preflight line of the slice's own contracts that ran on a commit past its
+	    base, newest first in each: one run before anything was built shows no work. */
 	ownRan(slice: SliceView) {
-		return this.own(slice).flatMap((c) => this.ran(c));
+		return this.own(slice)
+			.flatMap((c) => this.ran(c))
+			.filter((p) => p.base !== p.commit);
 	}
 
 	/** The contract of the fix round `commit` is of, or undefined. */

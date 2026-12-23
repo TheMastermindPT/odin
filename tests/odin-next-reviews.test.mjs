@@ -5,9 +5,9 @@
 //     review, validation or proof old; a commit that touches anything else does.
 //   - The fast lane once every slice is accepted.
 
-import { writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { postBuild } from "../src/next-state.ts";
 import { isRecordCommit, workUnder } from "../src/record-commits.ts";
@@ -27,6 +27,7 @@ import {
 	short,
 	sliceText,
 	validation,
+	withRunner,
 	world,
 } from "./helpers/next-fixtures.mjs";
 import { git, put, temps } from "./helpers/status.mjs";
@@ -436,6 +437,294 @@ describe("which commits only add records", () => {
 			git(w.dir, "switch", "-q", "feat/s1");
 			git(w.dir, "merge", "-q", "--no-ff", "--no-edit", "side");
 			expect(isRecord()).toBe(false);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("slices accepted on stacked branches", () => {
+	/** s1 at Y on feat/s1 and s2 at Y2 on feat/s2 above it, accepted; r1 blocked at Y2;
+	    its fix F on feat/s1, where s1 is accepted again. feat/s1 is checked out. */
+	const stacked = () => {
+		const w = world(temp());
+		passedAt(w.dir, w.Y, { base: w.X });
+		accept(w.dir, S1, w.Y);
+		git(w.dir, "switch", "-q", "-c", "feat/s2");
+		approved(
+			w.dir,
+			S2,
+			sliceText({ contracts: ["s2-v1"], buildBranch: "feat/s2" }).replace(
+				"src/a.mjs",
+				"src/b.mjs",
+			),
+			["s2-v1"],
+		);
+		const Y2 = commit(w.dir, "src/b.mjs", "b\n", "s2");
+		passedAt(w.dir, Y2, { slice: "s2-v1", base: w.Y, branch: "feat/s2" });
+		accept(w.dir, S2, Y2);
+		review(w.dir, "r1", { branch: "feat/s2", commit: Y2, status: "blocked" });
+		git(w.dir, "switch", "-q", "feat/s1");
+		const F = commit(w.dir, "src/a.mjs", "fixed\n", "fix", fixOf("r1"));
+		accept(w.dir, S1, F);
+		return { ...w, Y2, F };
+	};
+
+	it(
+		"a head without one of them reaches no review, validation or PR, on either branch",
+		() => {
+			const w = stacked();
+			reviewAt(w.dir, "r2", w.F, "clear");
+			validation(w.dir, "v", { parent: INTENT, verdict: "pass" });
+			const onFirst = next(w.dir);
+			expect(onFirst.exitCode).toBe(1);
+			expect(onFirst.envelope.data).toMatchObject({
+				state: "slices-apart",
+				who: "human",
+			});
+			expect(onFirst.envelope.next).toContain(`s2 at ${short(w.Y2)}`);
+
+			git(w.dir, "switch", "-q", "feat/s2");
+			review(w.dir, "r3", { branch: "feat/s2", commit: w.Y2 });
+			const onSecond = next(w.dir).envelope;
+			expect(onSecond.data.state).toBe("slices-apart");
+			expect(onSecond.next).toContain(`s1 at ${short(w.F)}`);
+			expect(onSecond.next).not.toContain("s2 at");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a merge of the two brings the chain back, the blocker first",
+		() => {
+			const w = stacked();
+			git(w.dir, "switch", "-q", "feat/s2");
+			git(w.dir, "merge", "-q", "--no-ff", "--no-edit", "feat/s1");
+			expect(stateOf(w.dir)).toBe("deep-review-owed");
+			review(w.dir, "r2", { branch: "feat/s2", commit: headOf(w.dir) });
+			expect(next(w.dir).envelope.next).toBe(VALIDATE);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"work merged another way, its branch deleted, holds nothing up",
+		() => {
+			const w = stacked();
+			git(w.dir, "switch", "-q", "feat/s2");
+			git(w.dir, "branch", "-q", "-D", "feat/s1");
+			expect(stateOf(w.dir)).toBe("review-blocked");
+		},
+		TIMEOUT,
+	);
+});
+
+describe("a bare preflight before a later slice is built", () => {
+	it.each([
+		["at the slice's base", false],
+		["at the fix of an earlier slice", true],
+	])(
+		"%s, it builds nothing: build-owed before and after",
+		(_, isFixed) => {
+			const w = isFixed ? fixedEarlier() : twoSlices();
+			if (isFixed) reviewAt(w.dir, "r2", w.F, "clear");
+			planned(w.dir, S3, "s3-v1", { file: "src/c.mjs" });
+			expect(stateOf(w.dir)).toBe("build-owed");
+			expect(odin(w.dir, ["preflight"]).exitCode).toBe(2);
+			expect(stateOf(w.dir)).toBe("build-owed");
+			const C = commit(w.dir, "src/c.mjs", "c\n", "s3");
+			expect(next(w.dir).envelope.next).toContain(
+				`--base ${isFixed ? w.F : w.Y2} --candidate ${C}`,
+			);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("a commit that changes an approved contract", () => {
+	/** `rel` with its first Behavior changed, or a line added to its Developer Context. */
+	const edited = (dir, rel, isContract) => {
+		const text = readFileSync(join(dir, rel), "utf-8");
+		return isContract
+			? text.replace("It works.", "It works twice.")
+			: `${text}- 2026-12-01: a note.\n`;
+	};
+
+	it.each([
+		["the intent", INTENT, "alpha"],
+		["a slice file", S1, "parse-v1"],
+	])(
+		"in %s makes the review old; a line of Developer Context does not",
+		(_, rel, id) => {
+			const w = trackedAccepted();
+			reviewAt(w.dir, "r", w.R, "clear");
+			put(w.dir, rel, edited(w.dir, rel, false));
+			commitAll(w.dir, "a note");
+			expect(next(w.dir).envelope.next).toBe(VALIDATE);
+			approved(w.dir, rel, edited(w.dir, rel, true), [id]);
+			const C = commitAll(w.dir, "the contract");
+			expect(isRecordCommit(w.dir, C)).toBe(false);
+			if (rel === S1) {
+				passedAt(w.dir, C, { base: w.X });
+				accept(w.dir, S1, C);
+			}
+			expect(stateOf(w.dir)).toBe("deep-review-owed");
+		},
+		TIMEOUT,
+	);
+});
+
+describe("many record commits", () => {
+	/** How many git processes `run` starts. */
+	const gitRuns = (dir, run) => {
+		const trace = join(dir, ".git", "trace.log").replaceAll("\\", "/");
+		vi.stubEnv("GIT_TRACE", trace);
+		try {
+			run();
+		} finally {
+			vi.unstubAllEnvs();
+		}
+		const text = readFileSync(trace, "utf-8");
+		rmSync(trace);
+		return text.split("\n").filter((l) => /trace: built-in: git /.test(l))
+			.length;
+	};
+
+	it(
+		"cost no more git calls than a few",
+		() => {
+			const w = trackedAccepted();
+			reviewAt(w.dir, "r", w.R, "clear");
+			commitAll(w.dir, "the review");
+			const few = gitRuns(w.dir, () => next(w.dir));
+			for (let i = 0; i < 25; i++) {
+				put(w.dir, ".odin/evidence/n.md", `${i}\n`);
+				commitAll(w.dir, `record ${i}`);
+			}
+			const many = gitRuns(w.dir, () =>
+				expect(next(w.dir).envelope.next).toBe(VALIDATE),
+			);
+			expect(many - few).toBeLessThan(5);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a submodule git is told to ignore is still a change",
+		() => {
+			const w = trackedAccepted();
+			put(
+				w.dir,
+				".gitmodules",
+				'[submodule "lib"]\n\tpath = lib\n\turl = ./lib\n\tignore = all\n',
+			);
+			git(w.dir, "add", "-A");
+			const link = (sha) =>
+				git(w.dir, "update-index", "--add", "--cacheinfo", `160000,${sha},lib`);
+			link(w.X);
+			git(w.dir, "commit", "-q", "-m", "lib");
+			put(w.dir, ".odin/artifacts/n.md", "n\n");
+			git(w.dir, "add", ".odin");
+			link(w.Y);
+			git(w.dir, "commit", "-q", "-m", "a record and the submodule");
+			expect(isRecordCommit(w.dir, headOf(w.dir))).toBe(false);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("a flat design whose evidence is committed after every step", () => {
+	it(
+		"proves its work once",
+		() => {
+			const w = trackedWorld();
+			withRunner(w.dir);
+			git(w.dir, "switch", "-q", "-c", "feat/x");
+			approved(
+				w.dir,
+				".odin/artifacts/designs/x.md",
+				sliceText({
+					contracts: ["x-v1"],
+					branch: "feat/x",
+					buildBranch: "",
+				}),
+				["x-v1"],
+			);
+			commitAll(w.dir, "the design");
+			put(w.dir, "tests/a.test.mjs", TESTS);
+			const H = commit(w.dir, "src/a.mjs", "export const a = 1;\n", "impl");
+			const states = [];
+			for (let i = 0; i < 3; i++) {
+				const { envelope } = next(w.dir);
+				states.push(envelope.data.state);
+				expect(envelope.next).toContain(H);
+				const ran = perform(w.dir, envelope.next);
+				expect(ran.exitCode, ran.envelope.summary).toBe(0);
+				put(w.dir, `.odin/evidence/step-${i}.md`, "done\n");
+				commitAll(w.dir, "the evidence");
+			}
+			expect(states).toEqual(["preflight-owed", "red-owed", "red-owed"]);
+			expect(stateOf(w.dir)).toBe("flat-decision");
+		},
+		TIMEOUT,
+	);
+});
+
+describe("a review blocked at the commit a slice is accepted at", () => {
+	it(
+		"is not forgotten when the next slice is built without its fix",
+		() => {
+			const w = twoSlices();
+			reviewAt(w.dir, "r1", w.Y2, "blocked");
+			planned(w.dir, S3, "s3-v1", { file: "src/c.mjs" });
+			const C = commit(w.dir, "src/c.mjs", "c\n", "s3");
+			passedAt(w.dir, C, { slice: "s3-v1", base: w.Y2 });
+			accept(w.dir, S3, C);
+			const { envelope } = next(w.dir);
+			expect(envelope.data.state).toBe("deep-review-owed");
+			expect(envelope.data.gate.evidence.join()).toContain("r1.md");
+		},
+		TIMEOUT,
+	);
+});
+
+/** Another feature lands on main, and main is merged into the checked-out branch. */
+const mergeTarget = (dir) => {
+	const back = git(dir, "symbolic-ref", "--short", "HEAD");
+	git(dir, "switch", "-q", "main");
+	commit(dir, "src/other.mjs", "o\n", "other");
+	git(dir, "switch", "-q", back);
+	git(dir, "merge", "-q", "--no-ff", "--no-edit", "main");
+	return headOf(dir);
+};
+
+describe("an open blocker under or on a clean merge of the target", () => {
+	it(
+		"found on the merge itself wins over the validation before it",
+		() => {
+			const w = twoSlices();
+			reviewAt(w.dir, "r1", w.Y2, "clear");
+			report(w.dir, "v", { at: w.Y2 });
+			const M = mergeTarget(w.dir);
+			expect(stateOf(w.dir)).toBe("validate-owed");
+			reviewAt(w.dir, "r2", M, "blocked");
+			expect(stateOf(w.dir)).toBe("review-blocked");
+			report(w.dir, "v2", { at: M, date: "2026-12-02" });
+			expect(stateOf(w.dir)).toBe("review-blocked");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"found under the merge wins over a passing validation of the same work",
+		() => {
+			const w = twoSlices();
+			reviewAt(w.dir, "r1", w.Y2, "blocked");
+			report(w.dir, "v", { at: w.Y2 });
+			const M = mergeTarget(w.dir);
+			expect(stateOf(w.dir)).toBe("review-blocked");
+			// A clear review of the merge, made later, settles it.
+			reviewAt(w.dir, "r2", M, "clear");
+			expect(stateOf(w.dir)).toBe("validate-owed");
 		},
 		TIMEOUT,
 	);

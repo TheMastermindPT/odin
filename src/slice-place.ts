@@ -3,7 +3,8 @@
 // feature: the commit is its accepted commit, one a preflight of the named contract ran
 // at, or its candidate by the one rule `odin next` names preflight's `--candidate` with
 // (slice-candidate.ts sliceCandidate), the same commit preflight's reprove lines carry as
-// `--commit`. A flat design: the head of its `branch:`. A commit that names nothing, a proof record that cannot be read and a
+// `--commit`. A flat design: the head of its `branch:`, or a commit with only Odin's own
+// records after it (record-commits.ts). A commit that names nothing, a proof record that cannot be read and a
 // candidate that cannot be told are each a reason, never a pass.
 //
 // Importable: placeProblem.
@@ -18,6 +19,7 @@ import { fixRoundsIn } from "./acceptance-fixes.ts";
 import { contractNames } from "./contract-name.ts";
 import { runGit } from "./git.ts";
 import { readProof } from "./proof-read.ts";
+import { workUnder } from "./record-commits.ts";
 import { type Candidate, sliceCandidate } from "./slice-candidate.ts";
 import type { FeatureView, SliceView } from "./status-artifacts.ts";
 import { readStatus } from "./status-read.ts";
@@ -123,7 +125,13 @@ const candidateProblem = (candidate: Candidate, sha: string): string | null => {
 	return candidate.sha === sha ? null : `its candidate is ${candidate.sha}`;
 };
 
-/** Why the commit is not the flat design's (its `branch:` head), or null. */
+/** True when `sha` is `head`, or only commits of Odin's own records came after it. */
+const isSameWork = (cwd: string, sha: string, head: string): boolean =>
+	sha === head ||
+	(isAncestor(cwd, sha, head) && workUnder(cwd, sha) === workUnder(cwd, head));
+
+/** Why the commit is not the flat design's (its `branch:` head, or the same work), or
+    null. */
 const designProblem = (named: Named, sha: string): string | null => {
 	let branch: string | undefined;
 	try {
@@ -131,11 +139,9 @@ const designProblem = (named: Named, sha: string): string | null => {
 	} catch {
 		branch = undefined;
 	}
-	if (
-		branch !== undefined &&
-		commitIn(named.cwd, `refs/heads/${branch}`) === sha
-	)
-		return null;
+	const head =
+		branch === undefined ? null : commitIn(named.cwd, `refs/heads/${branch}`);
+	if (head !== null && isSameWork(named.cwd, sha, head)) return null;
 	return `--commit ${named.commit} is not ${named.file}'s: not the head of its branch ${branch ?? "(none)"}`;
 };
 

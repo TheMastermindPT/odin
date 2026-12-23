@@ -101,17 +101,16 @@ const headOf = (r: NextReads): string => {
 	throw unsure("HEAD names no commit", "commit the design's work first");
 };
 
-/** The step a design built at `head` owes, or null. With nothing run at the head, the
-    proofs of the work under commits of Odin's own records are its proofs. */
-const owedAt = (
+/** The commit a design built at `head` is judged at: where its newest preflight of the same
+    work ran, only commits of Odin's own records having come since, else the head. */
+const standingAt = (
 	r: NextReads,
 	head: string,
-	builtAt: (candidate: string) => Built,
-): Step | null => {
-	const owed = judgeBuilt(r.sliceLook, builtAt(head));
-	const work = r.workOf(head);
-	if (owed?.state !== "preflight-owed" || work === head) return owed;
-	return judgeBuilt(r.sliceLook, builtAt(work)) === null ? null : owed;
+	ran: readonly { readonly commit: string }[],
+): string => {
+	const isSameWork = (commit: string): boolean =>
+		r.reaches(commit, head) && r.workOf(commit) === r.workOf(head);
+	return ran.find((p) => isSameWork(p.commit))?.commit ?? head;
 };
 
 const designOutcome = (r: NextReads, file: string, call: Call): Placed => {
@@ -127,11 +126,8 @@ const designOutcome = (r: NextReads, file: string, call: Call): Placed => {
 	const tip = headOf(r);
 	const merged = targetMerges(r.root, tip);
 	const head = merged?.work ?? tip;
-	const base = firstBase(r, head, () =>
-		r
-			.preflightsOf({ feature: null, contract, abs: r.abs(file) })
-			.some((p) => p.commit === head),
-	);
+	const ran = r.preflightsOf({ feature: null, contract, abs: r.abs(file) });
+	const base = firstBase(r, head, () => ran.some((p) => p.commit === head));
 	const where = (lane: Lane): Where =>
 		placed(
 			{ scope: "design", contract, slice: contract, slice_file: shown },
@@ -145,17 +141,17 @@ const designOutcome = (r: NextReads, file: string, call: Call): Placed => {
 				`${r.branch} has no commit past its base ${short(base)}`,
 			),
 		};
-	const range = { base, candidate: head };
+	const range = { base, candidate: standingAt(r, head, ran) };
 	const lane = r.laneOf(doc, doc, range);
-	const owed = owedAt(r, head, (candidate) => ({
+	const built: Built = {
 		file: shown,
 		abs: r.abs(file),
 		feature: null,
 		contract,
-		base,
-		candidate,
-		preflight: preflightCall(shown, { base, candidate, slice: call.slice }),
-	}));
+		...range,
+		preflight: preflightCall(shown, { ...range, slice: call.slice }),
+	};
+	const owed = judgeBuilt(r.sliceLook, built);
 	if (owed !== null) return { where: where(lane), step: owed };
 	const end = {
 		kind: "design",
