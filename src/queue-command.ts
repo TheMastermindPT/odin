@@ -11,7 +11,8 @@
 // `data.state` nothing-to-mutate, as `odin suite-proof` answers when it has no suite.
 //
 // The number of slots is `--slots`, else ODIN_QUEUE_SLOTS, else 1. It is no key of
-// `.odin/config.json`: that file belongs to one repository, the slots to the computer.
+// `.odin/config.json`: that file belongs to one repository, the slots to the computer. The
+// largest number among all calls that run or wait counts for all of them (queue-slots.ts).
 // ODIN_QUEUE_DIR names another folder than `~/.odin-queue/<host>`.
 //
 // Inside a run of odin, Stryker and mutmut get an option for how many workers they use

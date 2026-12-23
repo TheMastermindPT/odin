@@ -63,6 +63,7 @@ All notable changes to Odin are documented in this file.
 
 ### Fixed
 
+- **`odin queue` with different `--slots`:** a call without `--slots` that was first in line waited until nothing ran, and held back the calls behind it while a slot stayed unused. The largest number that a running or waiting call asked for now counts for all of them, in the order they came.
 - **One review-round cap in every guide:** design, revise, plan, implement, deep-review and the dispatch guide now state the caps as `candidate-workflow.md` (**Lanes**) does, and say what happens when a round is already spent: a blocker is then a stop for the developer, not a new round. The caps themselves did not change.
 - **Checks on a reviewer's report:** the two advisory checks read a report handed back through `SubagentHandback` instead of calling the agent stopped, accept the formats the agents really use, and tell a report that gave up behind "no findings".
 - **Suite and mutation commands that need a shell:** `odin init --suite`, `odin queue`, `odin queue --mutation`, `odin suite-proof` and `odin doctor` name a command such as `npm run lint && npm test` instead of running only its first part, so a suite whose tests never ran is no longer `proven`; other commands still read the rest of the config.
