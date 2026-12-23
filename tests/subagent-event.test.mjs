@@ -209,6 +209,12 @@ describe("an agent with no report", () => {
 		expect(run(citeCheck, event).stdout).toBe("");
 	});
 
+	it("a stop is told even when the event still has an earlier text", () => {
+		const event = finished(midRead, { last_assistant_message: CITES });
+		expect(run(outputCheck, event).stderr).toBe(skipped(STOPPED));
+		expect(run(citeCheck, event).stdout).toBe("");
+	});
+
 	it("a stop in another tool call after an earlier hand-back is still a stop", () => {
 		const event = finished([...handback({ message: CITES }), ...midRead]);
 		expect(run(outputCheck, event).stderr).toBe(skipped(STOPPED));

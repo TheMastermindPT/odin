@@ -4,8 +4,8 @@
 // Claude Code sends a plugin agent's type with its prefix (`odin:claim-verifier`). The report is
 // in one of two places: in the `message` of the SubagentHandback call that ends the agent's
 // transcript, or, for an agent that ends in plain text, in `last_assistant_message`. Other hosts
-// send `result`. After a hand-back, `last_assistant_message` is absent or an earlier text, so
-// the call wins over it.
+// send `result`. When the transcript ends on a tool call, `last_assistant_message` is absent or
+// an earlier text, so the call wins over it.
 //
 // A check that finds no report for an agent it checks must say why, never return silently
 // (degrade-distinguishes-broken). An agent that was stopped mid tool call (interrupted, cut
@@ -62,19 +62,15 @@ function handedBack(block) {
 	return isText(message) ? found(message) : none(EMPTY_HANDBACK);
 }
 
-/** Why an event without text has none, by the type of the block its transcript ends on. */
-const WHY_NO_TEXT = new Map([
-	["tool_use", STOPPED_MID_TOOL_CALL],
-	["text", NO_AGENT_OUTPUT],
-]);
-
 /** The report of an agent whose transcript is at `path`; `text` is the event's own text. */
 function transcriptReport(path, text) {
 	const block = lastBlock(path);
-	if (block.type === "tool_use" && block.name === HANDBACK_TOOL)
-		return handedBack(block);
+	if (block.type === "tool_use")
+		return block.name === HANDBACK_TOOL
+			? handedBack(block)
+			: none(STOPPED_MID_TOOL_CALL);
 	if (isText(text)) return found(text);
-	return none(WHY_NO_TEXT.get(block.type) ?? CANNOT_TELL);
+	return none(block.type === "text" ? NO_AGENT_OUTPUT : CANNOT_TELL);
 }
 
 /** The agent's report as `{ text, missing }`: `text` is "" exactly when `missing` says why. */

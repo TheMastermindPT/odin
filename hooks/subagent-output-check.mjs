@@ -14,6 +14,15 @@ import { bareAgentName, readAgentFrontmatter } from "./_shared.mjs";
 
 // ---- helpers -------------------------------------------------------------------
 
+// The row agents: a line with a `file:line` (backticks, a line range or a name may follow it)
+// before a pipe, or an explicit empty answer, which their "emit matches only" rule leads to.
+const DIFF_ROWS = {
+	pattern: /\S:\d+[^|\n]*\|/,
+	empty:
+		/^\W*(?:I found )?no (?:[\w-]+ ){0,3}(?:rows|findings|hits|matches|issues|sinks?)\b|^.{0,40}\b(?:found nothing|nothing to report)\b/i,
+	label: "pipe-delimited rows (file:line | ...)",
+};
+
 // Agents that always produce structured output.
 const STRUCTURED_AGENTS = {
 	"claim-verifier": {
@@ -21,14 +30,8 @@ const STRUCTURED_AGENTS = {
 			/FINDING\s+\S+\s+\|\s+(Verified|Weakened|Falsified|Resolved|Unverifiable)/,
 		label: "FINDING rows",
 	},
-	"diff-auditor": {
-		pattern: /\S+:\d+\s+\|/,
-		label: "pipe-delimited rows (file:line | ...)",
-	},
-	"diff-analyst": {
-		pattern: /\S+:\d+\s+\|/,
-		label: "pipe-delimited rows (file:line | ...)",
-	},
+	"diff-auditor": DIFF_ROWS,
+	"diff-analyst": DIFF_ROWS,
 	"slice-verifier": {
 		pattern: /-\s*Decisions:[\s\S]*-\s*Cross-slice:[\s\S]*-\s*Research:/,
 		label: "Decisions / Cross-slice / Research rows",
@@ -44,7 +47,11 @@ const STRUCTURED_AGENTS = {
 	"artifacts-locator": { pattern: /\.odin\//, label: "artifact paths" },
 };
 
-// Apology/refusal shapes are meaningful anywhere in the output.
+// An agent that gave up says so in a few sentences. A longer output is a report, where the same
+// words describe the code or an honest limit of the review, so only a short one is scanned.
+const SHORT_ANSWER = 1000;
+
+// Apology/refusal shapes are meaningful anywhere in a short answer.
 const ERROR_PATTERNS = [
 	/\bI('m| am) sorry\b/i,
 	/\bI (cannot|can't|am unable to)\b/i,
@@ -72,10 +79,12 @@ function readStdin() {
 	}
 }
 
-/** Check if result text contains error/fallback language. Warns on stderr.
-    Apology shapes scan the full text; generic failure words scan only the head. */
-function checkErrorLanguage(agentType, result) {
-	const head = result.slice(0, HEAD_WINDOW);
+/** Check if a short answer contains error/fallback language. Warns on stderr.
+    Apology shapes scan the full text; generic failure words scan only the head, and not in
+    an explicit empty answer ("No findings found"). */
+function checkErrorLanguage(agentType, result, isEmptyAnswer) {
+	if (result.length >= SHORT_ANSWER) return;
+	const head = isEmptyAnswer ? "" : result.slice(0, HEAD_WINDOW);
 	for (const { pat, text } of [
 		...ERROR_PATTERNS.map((pat) => ({ pat, text: result })),
 		...HEAD_FAILURE_PATTERNS.map((pat) => ({ pat, text: head })),
@@ -135,8 +144,10 @@ function main() {
 		return;
 	}
 
+	const isEmptyAnswer = STRUCTURED_AGENTS[name]?.empty?.test(result) ?? false;
+	checkErrorLanguage(agentType, result, isEmptyAnswer);
+	if (isEmptyAnswer) return;
 	checkLength(agentType, effort, result);
-	checkErrorLanguage(agentType, result);
 	checkFormat(agentType, name, result);
 }
 

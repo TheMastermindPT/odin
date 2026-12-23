@@ -50,23 +50,40 @@ export const CONTRACTS = {
 	"diff-analyst": { maxBasename: 0.1, minResolvable: 0.9 },
 };
 
+const isBare = (path) => !/[\\/]/.test(path);
+const share = (part, whole) => (whole ? part / whole : null);
+
+/** Every full path the text names, with or without a line, and where it stands. */
+const fullPaths = (text) =>
+	[...text.matchAll(/[\w./\\-]+/g)]
+		.map((m) => ({ at: m.index, path: m[0].replace(/\.$/, "") }))
+		.filter(({ path }) => !isBare(path))
+		.map((given) => ({ ...given, name: given.path.split(/[\\/]/).at(-1) }));
+
+/** The cited paths in reading order; a bare name is read as the last full path the text gave
+    for that name before it, so only a name without one stays bare. */
+function citedPaths(text) {
+	const given = fullPaths(text);
+	return [...text.matchAll(CITATION_PATTERN)].map(({ 1: path, index }) => {
+		if (!isBare(path)) return path;
+		return given.findLast((g) => g.at < index && g.name === path)?.path ?? path;
+	});
+}
+
 /** Structural citation metrics for one agent output. */
 export function citeMetrics(text, repoRoot) {
-	const cites = [...text.matchAll(CITATION_PATTERN)].map((m) => ({
-		path: m[1],
-		line: Number(m[2]),
-	}));
+	const cites = citedPaths(text);
 	const quotes = [...text.matchAll(/`([^`\n]+)`/g)].length;
-	const basename = cites.filter(
-		(c) => !c.path.includes("/") && !c.path.includes("\\"),
-	);
-	const resolvable = cites.filter((c) => existsSync(resolve(repoRoot, c.path)));
+	const exists = (path) => existsSync(resolve(repoRoot, path));
+	// A name that exists as it stands is a file in the repository root: its full path.
+	const basename = cites.filter((path) => isBare(path) && !exists(path));
+	const resolvable = cites.filter(exists);
 	return {
 		cites: cites.length,
 		quotes,
-		basenameRate: cites.length ? basename.length / cites.length : null,
-		resolvableRate: cites.length ? resolvable.length / cites.length : null,
-		quoteRate: cites.length ? quotes / cites.length : null,
+		basenameRate: share(basename.length, cites.length),
+		resolvableRate: share(resolvable.length, cites.length),
+		quoteRate: share(quotes, cites.length),
 	};
 }
 
