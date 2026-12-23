@@ -43,6 +43,7 @@ import {
 } from "./contract.ts";
 import { runGit } from "./git.ts";
 import type { AbsPath } from "./packet-types.ts";
+import type { WholeRun } from "./whole-run.ts";
 
 const USAGE = "odin proof show [--feature <name>] [--slice <id>]";
 const SCHEMA = 1;
@@ -73,6 +74,8 @@ export type ProofRecord = {
 	    from before it was kept, null when it could not be told. */
 	readonly contract?: string | null;
 	readonly tests: readonly TestRecord[];
+	/** What a re-proof that names no test ran; absent on a line from before it was kept. */
+	readonly whole?: WholeRun;
 	/** A preflight line's counts (proof-log.ts preflightOf); null on any other. */
 	readonly preflight?: {
 		readonly findings: number;
@@ -113,12 +116,16 @@ const TEST_CHECKS: readonly ((t: Record<string, unknown>) => boolean)[] = [
 	(t) => isTextOrNull(t.two_sided) && isTextOrNull(t.two_sided_why),
 ];
 
+const isWhole = (v: unknown): boolean =>
+	v === undefined ||
+	(isObject(v) && isTextOrNull(v.language) && isTextOrNull(v.runner));
+
 const RECORD_CHECKS: readonly ((r: Record<string, unknown>) => boolean)[] = [
 	(r) => isText(r.odin) && isText(r.verdict) && isText(r.summary),
 	(r) => isText(r.at) && !Number.isNaN(Date.parse(r.at)),
 	(r) => ["red", "pin", "preflight"].includes(r.kind as string),
 	(r) => isTextOrNull(r.feature) && isTextOrNull(r.slice),
-	(r) => isText(r.commit),
+	(r) => isText(r.commit) && isWhole(r.whole),
 	(r) => isTextOrNull(r.base ?? null) && isTextOrNull(r.contract ?? null),
 	(r) =>
 		Array.isArray(r.tests) &&

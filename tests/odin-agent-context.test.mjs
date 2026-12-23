@@ -564,7 +564,7 @@ describe("lookup edges", () => {
 			const out = odin(repo.dir, "preflight");
 			expect(out.exitCode).toBe(2);
 			expect(out.envelope().summary).toBe(
-				"cannot work out the base: no origin/HEAD or main; pass --base <rev>",
+				"cannot work out the base: no origin/HEAD, main or master; pass --base <rev>",
 			);
 		},
 		TIMEOUT,

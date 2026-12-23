@@ -25,7 +25,7 @@ type Start = {
 
 /** The accepted commits of the slices before `index`. */
 export const acceptedBefore = (
-	slices: readonly SliceView[],
+	slices: readonly Pick<SliceView, "acceptance">[],
 	index: number,
 ): Rev[] =>
 	slices.slice(0, index).flatMap(({ acceptance }) => {

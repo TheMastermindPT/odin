@@ -429,6 +429,7 @@ describe("accepting without a proof, knowingly", () => {
 			})),
 		behaviours: () => [{ id: "B1", kind: "red" }],
 		calls: () => [],
+		unnamed: () => [],
 		note: () => {},
 	});
 

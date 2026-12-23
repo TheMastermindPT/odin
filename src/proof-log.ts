@@ -18,7 +18,8 @@
 // `slices/`. Each named test's behaviour is the one contract ID that titles it
 // (isTitledBy, whole ID token), else `unmapped`; its bucket comes from the result's data
 // (null for a broken run) and `two_sided` from `data.shadow` (null without one), the
-// worst across repeats.
+// worst across repeats. A run that names no test has `whole` instead: the language it took
+// and its runner (whole-run.ts), so it never counts for tests it left out.
 //
 // The append is one `writeSync` of `\n<json>\n` on an append-mode handle, never
 // read-modify-write and never a read at all. Under O_APPEND each write's range is
@@ -56,6 +57,7 @@ import type { CommandResult } from "./contract.ts";
 import { runGit } from "./git.ts";
 import type { SliceView } from "./status-artifacts.ts";
 import { readStatus } from "./status-read.ts";
+import type { WholeRun } from "./whole-run.ts";
 
 const SCHEMA = 1;
 const PLUGIN_JSON = fileURLToPath(
@@ -72,6 +74,8 @@ export type ProofPlace = {
 	readonly slice: SliceRef | "by-commit" | null;
 	/** The `--test` ids of the call, as given. */
 	readonly tests: readonly string[];
+	/** What a re-proof that names no test runs, as its call says (whole-run.ts). */
+	readonly whole?: WholeRun | null;
 };
 
 type AppendInput = {
@@ -82,6 +86,8 @@ type AppendInput = {
 	readonly commit: string;
 	/** The base as resolved or given, or null. */
 	readonly base: string | null;
+	/** The language the run took; undefined when it broke before it had one. */
+	readonly language?: string | undefined;
 	readonly result: CommandResult;
 	/** A seam for tests: the plugin.json to read the version from. */
 	readonly pluginJson?: string;
@@ -388,6 +394,14 @@ export const unwrittenTests = (
 	return ids.filter((id) => !tests.some(isWritten(testIdOf(id))));
 };
 
+/** `whole` of a run that names no test, with the language it took; no field for any
+    other run. */
+const wholeOf = ({
+	proof: { whole },
+	language,
+}: AppendInput): { readonly whole?: WholeRun } =>
+	whole ? { whole: { ...whole, language: language ?? whole.language } } : {};
+
 /** The slice of the run, its place's or (by commit) the one the commit is. */
 const sliceAt = (
 	input: Pick<AppendInput, "proof" | "commit">,
@@ -419,6 +433,7 @@ const recordOf = (input: AppendInput, git: Git, where: Where) => {
 		commit: input.commit,
 		outcome: typeof data?.outcome === "string" ? data.outcome : null,
 		tests: testLines(proof.tests.map(testIdOf), contractIds(slice), data),
+		...wholeOf(input),
 		preflight: preflightOf(proof.kind, data),
 	};
 };

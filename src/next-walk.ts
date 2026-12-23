@@ -9,7 +9,8 @@
 //   gate-passed: normal  review-or-accept (a question: whether the candidate review ran is no record); fast  continue-or-accept
 //   while the next slice file has no commit past it, else the walk goes on with this
 //   commit as the next base.
-// The first slice's base is integrationBase (call-context.ts); a later one's is the
+// The first slice's base is integrationBase (call-context.ts), or the one its preflight
+// ran on where git tells none (next-parts.ts firstBase); a later one's is the
 // earlier slice's accepted (or, fast, gate-passed) commit, unless that one was accepted
 // again at a fix that came later or holds this slice's work. Slices sharing one build
 // branch: an earlier one's candidate is the commit of its newest preflight line in the
@@ -28,6 +29,7 @@ import {
 	firstBase,
 	laterSlice,
 	NORMAL,
+	noCommitPast,
 	type Placed,
 	placed,
 	statusStop,
@@ -212,8 +214,10 @@ class FeatureWalk {
 	baseOf(i: number, prev: string | null, candidate: string): string {
 		const slice = this.slices[i] as SliceView;
 		if (i === 0)
-			return firstBase(this.r, candidate, () =>
-				this.gate.isBuilt(slice, candidate),
+			return firstBase(
+				this.r,
+				candidate,
+				this.gate.firstWork(slice, candidate),
 			);
 		// The earlier slice may be accepted at a commit that holds this one too: the
 		// combined one, or a fix.
@@ -236,7 +240,14 @@ class FeatureWalk {
 	    a range hides no review. */
 	workBase(slice: SliceView, commit: string): string {
 		const before = this.gate.before(this.slices.indexOf(slice), commit);
-		return before || firstBase(this.r, commit, () => true);
+		return before || this.featureBase(commit);
+	}
+
+	/** The base of the whole feature, its first slice's, with work up to `commit`. */
+	featureBase(commit: string): string {
+		const first = this.slices[0] as SliceView;
+		const work = this.gate.firstWork(first, commit);
+		return firstBase(this.r, commit, { ...work, isBuilt: () => true });
 	}
 
 	/** The range of slice `i`, unfinished and with a build branch, built on `prev`. */
@@ -246,14 +257,16 @@ class FeatureWalk {
 		const contract = this.contract(slice);
 		const candidate = this.candidate(i, head);
 		const base = this.baseOf(i, prev, candidate);
-		if (this.r.isUnbuilt({ base, candidate }))
+		if (this.r.isUnbuilt({ base, candidate })) {
+			const { preflight } = this.gate.firstWork(slice, candidate);
 			return {
 				where: this.where(slice, this.lane(slice, null), contract),
 				step: buildOwed(
 					this.r.open(slice.file),
-					`slice ${slice.id} has no commit past its base ${short(base)}; when main already holds its work, run odin preflight instead`,
+					noCommitPast(`slice ${slice.id}`, base, preflight()),
 				),
 			};
+		}
 		return { base, candidate };
 	}
 
@@ -332,8 +345,7 @@ class FeatureWalk {
 	    after a fix, may stand at a later commit, or at one that holds this slice's work. */
 	acceptedBase(slice: SliceView, { prev, base }: Left): string | null {
 		const accepted = acceptedCommit(slice) ?? "";
-		if (slice === this.slices[0])
-			return firstBase(this.r, accepted, () => true);
+		if (slice === this.slices[0]) return this.featureBase(accepted);
 		if (prev === null) return null;
 		if (prev === accepted) return base;
 		const isBefore =

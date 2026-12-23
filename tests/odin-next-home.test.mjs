@@ -260,18 +260,18 @@ describe("a worktree with files of its own keeps them as home", () => {
 	);
 
 	it.each([
-		["a detached HEAD", ["--detach"], null],
-		["a branch nobody names", ["-c", "feat/nobody"], "start"],
+		["a detached HEAD", ["--detach"], null, "checkout"],
+		["a branch nobody names", ["-c", "feat/nobody"], "start", "start"],
 	])(
 		"%s, with a copy ahead of the main checkout",
-		(_name, args, state) => {
+		(_name, args, state, action) => {
 			const w = linked();
 			copy(w);
 			approveS2(w.wt);
 			git(w.wt, "switch", "-q", ...args);
 			expect(named(w)).toMatchObject({
 				state,
-				status: "implement",
+				status: action,
 				slices: "s1 s2",
 			});
 		},

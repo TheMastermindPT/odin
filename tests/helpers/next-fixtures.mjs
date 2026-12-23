@@ -130,6 +130,29 @@ export const world = (root, { intent = {}, slice = {}, build = true } = {}) => {
 	return { dir, X, Y, s1 };
 };
 
+/** The text of s1 whose contract has one behaviour (`B1` on) for each entry of
+    `written`, with those lines (`Test: ...`, `Expected red: ...`) under it. */
+export const writtenSlice = (written) =>
+	sliceText({ ids: [] }).replace(
+		"### Test Contract: parse-v1\n\n",
+		`### Test Contract: parse-v1\n\n${written
+			.map(
+				(lines, i) =>
+					`${behaviours([`B${i + 1}`])}${lines.map((line) => `  - ${line}\n`).join("")}`,
+			)
+			.join("")}`,
+	);
+
+/** Feature alpha with that slice approved, on `feat/s1` at the base X; an empty venv
+    python (kept out of git) is enough for a plan to name pytest. */
+export const writtenWorld = (root, written) => {
+	const w = world(root, { build: false });
+	approved(w.dir, S1, writtenSlice(written), ["parse-v1"]);
+	put(w.dir, ".venv/Scripts/python.exe", "");
+	appendFileSync(join(w.dir, ".git", "info", "exclude"), ".venv/\n");
+	return w;
+};
+
 const proofFile = (dir) => {
 	const folder = join(commonDirOf(dir), "odin", "proof");
 	mkdirSync(folder, { recursive: true });
