@@ -81,9 +81,14 @@ if (checks.current_review) {
 	);
 }
 
+/** A report without the one result line that ends it, after its rows or its table. */
+function withoutResultLine(text) {
+	return text.replace(/\n\s*odin-review: [^\n]*$/, "").trimEnd();
+}
+
 function currentReviewProblems(spec) {
 	const problems = [];
-	const lines = body.trim().split(/\r?\n/);
+	const lines = withoutResultLine(body.trim()).split(/\r?\n/);
 	const field = (name) => {
 		const values = lines.filter((line) => line.startsWith(`${name}: `));
 		return values.length === 1

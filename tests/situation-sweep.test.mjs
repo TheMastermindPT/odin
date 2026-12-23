@@ -150,14 +150,14 @@ describe("B2: output grammar", () => {
 		);
 	});
 
-	it("adds no section: the output list keeps its six parts and the table stays last (guard 4)", () => {
+	it("adds no section: the output list keeps its six parts and only the result line follows the table (guard 4)", () => {
 		const output = section(AGENT, "Output");
 		const parts = [...output.matchAll(/^(\d)\. \*\*/gm)].map((m) => m[1]);
 		expect(parts).toEqual(["1", "2", "3", "4", "5", "6"]);
 		expect(output).toContain(
-			"6. **The findings table, last.** End at its last row.",
+			"6. **The findings table**, with only the result line after its last row.",
 		);
-		expect(AGENT.match(/^## /gm)).toHaveLength(8);
+		expect(AGENT.match(/^## /gm)).toHaveLength(9);
 		expect(sweep()).toMatch(/no output section of its own/);
 	});
 });

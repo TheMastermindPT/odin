@@ -92,24 +92,17 @@ export const recordPacket = (
 		};
 	});
 
-/** Records the fix packet `rendered`, of the full packet `full`, at `candidate`: null, or
-    why it could not. */
+/** Records the fix packet `rendered`, of the full packet `full`, for the fix from `prior`
+    to `candidate` (full ids): null, or why it could not. */
 export const recordFixPacket = (
 	{ root, rendered }: Packet,
 	full: Markdown,
-	candidate: Rev,
+	{ prior, candidate }: { readonly prior: Rev; readonly candidate: Rev },
 ): string | null =>
-	append(root, () => {
-		const run = runGit(root, [
-			"rev-parse",
-			"--verify",
-			`${candidate}^{commit}`,
-		]);
-		if (!run.ok) throw new Error(gitProblem(run));
-		return {
-			kind: "fix-packet",
-			commit: run.stdout.trim(),
-			full_packet_sha256: packetFacts(full).packet_sha256,
-			...packetFacts(rendered),
-		};
-	});
+	append(root, () => ({
+		kind: "fix-packet",
+		commit: candidate,
+		prior_commit: prior,
+		full_packet_sha256: packetFacts(full).packet_sha256,
+		...packetFacts(rendered),
+	}));

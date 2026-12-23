@@ -67,12 +67,12 @@ After the hunt, ask once: is there a structurally simpler design that would make
 
 Emit these parts in this order:
 
-1. **Outcome.** Mode; reviewed identity as given; inspection `completed`, `incomplete: <what was not inspected>`, `unavailable: <missing capability>` or `broken: <diagnostic>`; result `passed` or `failed`. Incomplete, unavailable and broken are never a clean result, even with zero rows, and they block the gate. A candidate review with missing candidate inputs reports `incomplete`; it stays a candidate review rather than becoming an intent review. Keep inspection diagnostics outside the findings table.
+1. **Outcome.** Mode; reviewed identity as given; inspection `completed`, `incomplete: <what was not inspected>`, `unavailable: <missing capability>` or `broken: <diagnostic>`; result `passed` or `failed` (`failed` only with a blocker or an inspection that is not completed). Incomplete, unavailable and broken are never a clean result, even with zero rows, and they block the gate. A candidate review with missing candidate inputs reports `incomplete`; it stays a candidate review rather than becoming an intent review. Keep inspection diagnostics outside the findings table.
 2. **Hypotheses.** Each of your three: `confirmed (<row>)`, `refuted (<why>, <citation>)` or `open (<what would settle it>)`. A refutation that says "the base behaves the same" quotes the base line it relies on (a removed `-` line of the diff, or base code the diff leaves unchanged). When the refutation rests on timing or scheduling you cannot see in that quote, the hypothesis stays `open` and becomes a `concern` row with a `needs-run:` line.
 3. **`## Alternatives`**, or `None`.
-4. **`needs-run:` lines**, zero or more: the command or scenario, and which row its result would confirm or refute.
+4. **`needs-run:` lines**, or `needs-run: none`: the command or scenario, and which row its result would confirm or refute. Only a check your verdict depends on, because its result could make a blocker. An optional test or run is a `suggestion` row and is never called `needs-run`.
 5. **`polish:`** one line, or `none`.
-6. **The findings table, last.** End at its last row.
+6. **The findings table**, with only the result line after its last row.
 
 ```text
 | plan-loc | codebase-loc | severity | dimension | finding | recommendation |
@@ -88,3 +88,18 @@ Emit these parts in this order:
 - `recommendation`: the smallest change that removes the mechanism.
 
 An empty table is a no-findings marker only after completed inspection of the stated target. If inspection stops early, keep the confirmed rows and report the non-clean outcome.
+
+## The result line
+
+End the report with exactly one line of this form, with nothing after it. A program reads this line and nothing else to learn the result. When it is missing, written twice or in another form, the review does not count:
+
+```text
+odin-review: mode=candidate candidate=<commit> inspection=complete blockers=0 concerns=1 suggestions=0 needs-run=0 packet=<sha256> lines=<n> last="<last line>"
+```
+
+- `mode`: `intent` or `candidate`. `candidate`: the full 40-character commit under review, or `none` in intent mode.
+- `inspection`: `complete`, `incomplete`, `unavailable` or `broken`, one word.
+- `blockers`, `concerns`, `suggestions`: the rows of your table by severity. `needs-run`: your `needs-run:` lines.
+- `packet`: the `packet_sha256` as given. `lines`: what `wc -l` prints for the packet. `last`: the packet's last line that has a letter or a digit, whole. For a packet given inline: `packet=none lines=0 last=""`.
+
+The text above must agree with this line. Write "violation" or "blocker" only for a finding you count here, or to say there is none ("no blocker"). Of evidence that would raise a finding, write "would raise it", without the level.

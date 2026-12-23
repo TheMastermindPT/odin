@@ -22,10 +22,7 @@ type Slice = {
 	readonly acceptance: string;
 };
 
-type Known<K extends ReviewState["kind"]> = Extract<
-	ReviewState,
-	{ readonly kind: K }
->;
+type Clean = Extract<ReviewState, { readonly kind: "clean" }>;
 
 const counted = (n: number, what: string): string =>
 	`${n} ${what}${n === 1 ? "" : "s"}`;
@@ -36,7 +33,7 @@ const awaiting = (evidence: readonly string[]) =>
 const acceptOwed = (
 	{ id, acceptance }: Slice,
 	{ candidate }: Ask,
-	{ at, concerns, suggestions, unread }: Known<"clean">,
+	{ at, concerns, suggestions, unread }: Clean,
 ): Step => {
 	const c7 = short(candidate);
 	const since =
@@ -77,16 +74,6 @@ const reviewOrAccept = (
 	});
 };
 
-const knownText = ({ known, blocked }: Known<"open">): string => {
-	const rounds =
-		blocked.length === 0
-			? []
-			: [
-					`${counted(blocked.length, "reviewed candidate")} had blockers: ${blocked.map(short).join(", ")}`,
-				];
-	return [...known, ...rounds].join("; ");
-};
-
 /** The step of `slice`, whose gates pass for `ask` (see the header). */
 export const reviewStep = (r: NextReads, slice: Slice, ask: Ask): Step => {
 	const record = readReviewRecord(r.commonDir);
@@ -101,9 +88,6 @@ export const reviewStep = (r: NextReads, slice: Slice, ask: Ask): Step => {
 	};
 	const state = reviewState({ record, changed }, ask);
 	if (state.kind === "clean") return acceptOwed(slice, ask, state);
-	return reviewOrAccept(
-		slice,
-		ask,
-		state.kind === "none" ? null : knownText(state),
-	);
+	const known = state.kind === "none" ? null : state.known.join("; ");
+	return reviewOrAccept(slice, ask, known);
 };

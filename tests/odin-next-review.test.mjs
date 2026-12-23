@@ -18,6 +18,7 @@ import { nextCommand } from "../src/next.ts";
 import { decisionOf, planAt } from "../src/run-decision.ts";
 import { validate } from "./helpers/json-schema.ts";
 import {
+	approved,
 	next,
 	odin,
 	passedAt,
@@ -29,6 +30,7 @@ import {
 	CODE,
 	COVERAGE,
 	handBack,
+	packetIn,
 	ROLES,
 	reportOf,
 	reviewsDir,
@@ -81,9 +83,23 @@ const reviewed = () => {
 			packet_sha256: shaOf(short(at)),
 			lines: 9,
 			last_line_sha256: shaOf("last"),
-			last_line_chars: 4,
 			...fields,
 		});
+	/** The packet of a fix from `prior` to `at`, and what a report on it says. */
+	const fixPacket = (prior, at) => {
+		const own = { packet_sha256: shaOf(`fix ${short(at)}`) };
+		line({
+			kind: "fix-packet",
+			mode: "candidate",
+			commit: at,
+			prior_commit: prior,
+			...own,
+			full_packet_sha256: shaOf(short(at)),
+			lines: 9,
+			last_line_sha256: shaOf("last"),
+		});
+		return own;
+	};
 	const review = (role, at, fields = {}) =>
 		line({
 			kind: "review",
@@ -94,7 +110,9 @@ const reviewed = () => {
 			mode: "candidate",
 			candidate: at,
 			read: "full",
-			inspection: "completed",
+			result: "read",
+			doubt: null,
+			inspection: "complete",
 			blockers: 0,
 			concerns: 0,
 			suggestions: 0,
@@ -115,7 +133,39 @@ const reviewed = () => {
 		passedAt(w.dir, at);
 		return at;
 	};
-	return { ...w, append, line, packet, review, all, amend };
+	return { ...w, append, line, packet, fixPacket, review, all, amend };
+};
+
+/** `world` with its gates passed, a real packet, and reports given through the hook. */
+const hooked = () => {
+	const w = world(temp());
+	passedAt(w.dir, w.Y);
+	const pack = () => {
+		const out = ".odin/evidence/p.md";
+		const { envelope } = odin(w.dir, [
+			...["packet", "--mode", "candidate", "--slice-file", S1],
+			...["--out", out],
+		]);
+		const text = readFileSync(join(w.dir, out), "utf-8");
+		return packetIn(text, envelope.data.packet_sha256, w.Y);
+	};
+	const say = (role, text) => runHook(w.dir, handBack(w.dir, role, text));
+	const allSay = (packet) => {
+		for (const role of ROLES) say(role, reportOf(role, packet));
+	};
+	return { ...w, pack, say, allSay };
+};
+
+const OLD = { packet_sha256: shaOf("old contract") };
+const ELSEWHERE = { packet_sha256: shaOf("other base") };
+
+/** What the record holds of a report with no result line. */
+const NO_LINE = {
+	result: "no-result-line",
+	read: "unknown-packet",
+	packet_sha256: null,
+	mode: null,
+	inspection: "unknown",
 };
 
 /** The step is still the developer's question, and says `known`. */
@@ -144,30 +194,12 @@ describe("accept-owed", () => {
 	it(
 		"a packet that odin built and three reports the hook saw",
 		() => {
-			const w = world(temp());
-			passedAt(w.dir, w.Y);
-			const { envelope } = odin(w.dir, [
-				"packet",
-				"--mode",
-				"candidate",
-				"--slice-file",
-				S1,
-				"--out",
-				".odin/evidence/p.md",
-			]);
-			const text = readFileSync(join(w.dir, ".odin/evidence/p.md"), "utf-8");
-			const packet = {
-				sha: envelope.data.packet_sha256,
-				lines: text.split("\n").length - 1,
-				last: text.trimEnd().split("\n").at(-1),
-				commit: w.Y,
-			};
-			const hook = (role) =>
-				runHook(w.dir, handBack(w.dir, role, reportOf(role, packet)));
-			hook(VERIFIER);
-			hook(CODE);
+			const w = hooked();
+			const packet = w.pack();
+			w.say(VERIFIER, reportOf(VERIFIER, packet));
+			w.say(CODE, reportOf(CODE, packet));
 			asks(w, `${COVERAGE} is not on record`);
-			hook(COVERAGE);
+			w.say(COVERAGE, reportOf(COVERAGE, packet));
 			accepts(w);
 		},
 		TIMEOUT,
@@ -231,12 +263,12 @@ describe("accept-owed", () => {
 	);
 
 	it(
-		"a clean retry clears an incomplete or unreadable report",
+		"a clean retry clears a report that was incomplete or had no result line",
 		() => {
 			const w = reviewed();
 			w.all(w.Y, { inspection: "incomplete" });
-			w.review(CODE, w.Y, { inspection: "unreadable", agent_id: "b" });
-			asks(w, `${CODE}: its report cannot be read`);
+			w.review(CODE, w.Y, NO_LINE);
+			asks(w, `${CODE}: its report has no result line`);
 			w.review(CODE, w.Y, { agent_id: "c" });
 			accepts(w);
 		},
@@ -263,11 +295,12 @@ describe("review-or-accept says what is known", () => {
 			const w = reviewed();
 			w.packet(w.Y);
 			w.review(VERIFIER, w.Y);
-			w.review(CODE, w.Y, { packet_sha256: null, read: "unknown-packet" });
+			const strange = { packet_sha256: shaOf("x"), read: "unknown-packet" };
+			w.review(CODE, w.Y, strange);
 			asks(
 				w,
 				`${COVERAGE} is not on record`,
-				`${CODE} is not on record at ${short(w.Y)} (a report of it names no packet odin knows)`,
+				`${CODE}: it names no packet odin knows`,
 			);
 		},
 		TIMEOUT,
@@ -281,7 +314,12 @@ describe("review-or-accept says what is known", () => {
 			{ inspection: "incomplete" },
 			"its inspection is incomplete",
 		],
-		["unreadable", { inspection: "unreadable" }, "its report cannot be read"],
+		["no result line", NO_LINE, "its report has no result line"],
+		[
+			"a text that contradicts",
+			{ result: "contradicts", doubt: "partial" },
+			"its text contradicts its result line (partial)",
+		],
 		[
 			"intent mode",
 			{ mode: "intent" },
@@ -292,7 +330,7 @@ describe("review-or-accept says what is known", () => {
 			{ candidate: "b".repeat(40) },
 			"it names another candidate",
 		],
-		["no commit", { candidate: null }, "it names no candidate"],
+		["no commit", { candidate: null }, "it names another candidate"],
 		[
 			"no line count",
 			{ read: "no-line-count" },
@@ -313,13 +351,51 @@ describe("review-or-accept says what is known", () => {
 		TIMEOUT,
 	);
 
-	it(
-		"a blocker survives a clean rerun on the same commit",
-		() => {
+	it.each([
+		["in its line", { blockers: 1 }],
+		["under a miscopied hash", { blockers: 1, packet_sha256: shaOf("x") }],
+		["on a packet of an older contract", { blockers: 1, ...OLD }],
+		["on a packet of another base", { blockers: 1, ...ELSEWHERE }],
+		["in its text alone", { result: "contradicts", doubt: "blocker" }],
+		["with no result line", { ...NO_LINE, doubt: "blocker" }],
+	])(
+		"a blocker %s survives a clean rerun on the same commit",
+		(_, said) => {
 			const w = reviewed();
-			w.all(w.Y, { blockers: 1 });
-			w.review(CODE, w.Y, { agent_id: "again" });
-			asks(w, `${CODE}: 1 blocker reported`);
+			w.packet(w.Y, { contract: shaOf("old"), ...OLD });
+			w.packet(w.Y, { base: "c".repeat(40), ...ELSEWHERE });
+			w.packet(w.Y);
+			w.review(CODE, w.Y, said);
+			for (const role of ROLES) w.review(role, w.Y);
+			const known =
+				"doubt" in said ? "a blocker in its text" : "1 blocker reported";
+			asks(w, `${CODE}: ${known} at ${short(w.Y)}`);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"through the hook: a miscopied hash, a changed contract and an unread last line",
+		() => {
+			const w = hooked();
+			const packet = w.pack();
+			const wrong = { ...packet, sha: "b".repeat(64) };
+			w.say(CODE, reportOf(CODE, wrong, { blockers: 1 }));
+			w.allSay(packet);
+			asks(w, `${CODE}: 1 blocker reported at ${short(w.Y)}`);
+
+			const other = hooked();
+			other.say(CODE, reportOf(CODE, other.pack(), { blockers: 1 }));
+			const file = join(other.dir, S1);
+			const text = readFileSync(file, "utf-8");
+			approved(other.dir, S1, text.replace("1 -> 1.", "2 -> 2."), ["parse-v1"]);
+			passedAt(other.dir, other.Y);
+			other.allSay(other.pack());
+			asks(other, `${CODE}: 1 blocker reported at ${short(other.Y)}`);
+
+			const unread = hooked();
+			unread.allSay({ ...unread.pack(), last: "" });
+			asks(unread, "nothing shows it read the whole packet");
 		},
 		TIMEOUT,
 	);
@@ -352,6 +428,10 @@ describe("review-or-accept says what is known", () => {
 		"api/openapi.spec.json",
 		"requirements.txt",
 		"src/demo/tests/utils.py",
+		"app/fixtures/initial_data.json",
+		"lib/e2e/crypto.mjs",
+		"pkg/test/server.go",
+		"content/prompt.md",
 	])(
 		"%s is a production file: when unsure, it is one",
 		(path) => {
@@ -381,13 +461,6 @@ describe("review-or-accept says what is known", () => {
 			w.packet(w.Y, { base: "c".repeat(40) });
 			for (const role of ROLES) w.review(role, w.Y);
 			asks(w, "its packet was built on another base");
-			// A blocker reported there stays with the commit.
-			const lines = { packet_sha256: shaOf("again") };
-			w.packet(w.Y, lines);
-			for (const role of ROLES) w.review(role, w.Y, lines);
-			accepts(w);
-			w.review(CODE, w.Y, { blockers: 1 });
-			asks(w, `${CODE}: a blocker reported at ${short(w.Y)}, on another base`);
 
 			const other = reviewed();
 			other.packet(other.Y, { contract: shaOf("old") });
@@ -405,44 +478,38 @@ describe("review-or-accept says what is known", () => {
 		"a fix packet counts for the code reviewer and for nobody else",
 		() => {
 			const w = reviewed();
-			w.packet(w.Y);
-			const fix = { packet_sha256: shaOf("fix") };
-			w.line({
-				kind: "fix-packet",
-				mode: "candidate",
-				commit: w.Y,
-				...fix,
-				full_packet_sha256: shaOf(short(w.Y)),
-				lines: 9,
-				last_line_sha256: shaOf("last"),
-				last_line_chars: 4,
-			});
-			w.review(CODE, w.Y, fix);
-			w.review(VERIFIER, w.Y);
-			w.review(COVERAGE, w.Y, fix);
-			asks(
-				w,
-				`${COVERAGE} is not on record at ${short(w.Y)} (it read a fix packet)`,
-			);
-			w.review(COVERAGE, w.Y);
+			w.all(w.Y, { blockers: 1 });
+			const at = w.amend("src/a.mjs");
+			w.packet(at);
+			const fix = w.fixPacket(w.Y, at);
+			w.review(CODE, at, fix);
+			w.review(VERIFIER, at);
+			w.review(COVERAGE, at, fix);
+			asks(w, `${COVERAGE} is not on record at ${short(at)}`);
+			w.review(COVERAGE, at);
 			accepts(w);
+			// A blocker is one on any packet.
+			w.review(COVERAGE, at, { ...fix, blockers: 1 });
+			asks(w, `${COVERAGE}: 1 blocker reported at ${short(at)}`);
 		},
 		TIMEOUT,
 	);
 
-	it(
-		"the reviewed candidates with blockers are counted",
-		() => {
+	it.each([
+		["no code review", () => {}],
+		["an incomplete one", (w) => w.review(CODE, w.Y, { inspection: "broken" })],
+		["a partial read", (w) => w.review(CODE, w.Y, { read: "no-last-line" })],
+	])(
+		"a fix packet over %s of the commit before it counts for nobody",
+		(_, before) => {
 			const w = reviewed();
-			w.all(w.Y, { blockers: 1 });
-			const second = w.amend("src/a.mjs", "1\n");
-			w.all(second, { blockers: 2 });
-			const third = w.amend("src/a.mjs", "2\n");
-			w.packet(third);
-			asks(
-				w,
-				`2 reviewed candidates had blockers: ${short(w.Y)}, ${short(second)}`,
-			);
+			w.packet(w.Y);
+			before(w);
+			const at = w.amend("src/a.mjs");
+			w.packet(at);
+			for (const role of [VERIFIER, COVERAGE]) w.review(role, at);
+			w.review(CODE, at, w.fixPacket(w.Y, at));
+			asks(w, `${CODE} is not on record at ${short(at)}`);
 		},
 		TIMEOUT,
 	);

@@ -1,7 +1,7 @@
 // record-review.mjs: PostToolUse (SubagentHandback) and SubagentStop hook. When a slice
 // reviewer hands back or stops, it appends one line to the review record
-// (skills/_shared/review-record.mjs): what the report says, read strictly
-// (review-report.mjs), and which packet it is on. Never a finding, a prompt or a path.
+// (skills/_shared/review-record.mjs): what the report's one result line says
+// (review-report.mjs) and which packet it is on. Never a finding, a prompt or a path.
 //
 // In auto mode an agent ends by calling SubagentHandback, and the call's `message` is its
 // report; else its closing text is (subagent-event.mjs agentReport). An agent that handed
@@ -17,8 +17,7 @@ import {
 } from "../skills/_shared/review-record.mjs";
 import {
 	REVIEW_ROLES,
-	reportedPacket,
-	reportProof,
+	readProof,
 	reviewReport,
 } from "../skills/_shared/review-report.mjs";
 import { appendShardLine } from "../skills/_shared/shard-line.mjs";
@@ -52,29 +51,35 @@ function placeOf(dir) {
 	return { top, common };
 }
 
-/** What the report says of the packet it names (reportProof). */
-function proofOf(text, sha, records) {
-	const packet = records.find(
-		(r) => r.kind !== "review" && r.packet_sha256 === sha,
-	);
-	// Its own mode and candidate are kept, though nothing can be compared.
-	if (packet === undefined) {
-		const none = { lines: -1 };
-		return { ...reportProof(text, none), read: "unknown-packet" };
-	}
-	return reportProof(text, packet);
+/** The commit a report with no result line is of: that of the newest packet whose hash or
+    commit its text names, else null. */
+const commitNamed = (text, packets) =>
+	packets.findLast(
+		({ packet_sha256, commit }) =>
+			text.includes(packet_sha256) || text.includes(commit.slice(0, 7)),
+	)?.commit ?? null;
+
+/** What the record keeps of the report `text`, beside the packets built so far. */
+function saidIn(text, packets) {
+	const { lines, last, ...said } = reviewReport(text);
+	const packet = packets.find((p) => p.packet_sha256 === said.packet_sha256);
+	return {
+		...said,
+		candidate:
+			said.result === "no-result-line"
+				? commitNamed(text, packets)
+				: said.candidate,
+		read:
+			packet === undefined
+				? "unknown-packet"
+				: readProof({ lines, last }, packet),
+	};
 }
 
-const SAID = [
-	"role",
-	"agent_id",
-	"packet_sha256",
-	"read",
-	"inspection",
-	"blockers",
-	"needs_run",
-];
-const saysTheSame = (a, b) => SAID.every((field) => a[field] === b[field]);
+const isSame = (a, b) =>
+	Object.keys(b).every(
+		(key) => ["at", "via"].includes(key) || a[key] === b[key],
+	);
 
 function record(event) {
 	const role = bareAgentName(event.agent_type);
@@ -85,7 +90,6 @@ function record(event) {
 	if (place === null) return;
 	const { via, text } = report;
 	const { records } = readReviewRecord(place.common);
-	const sha = reportedPacket(text);
 	const line = {
 		schema: 1,
 		at: new Date().toISOString(),
@@ -93,11 +97,12 @@ function record(event) {
 		role,
 		agent_id: typeof event.agent_id === "string" ? event.agent_id : null,
 		via,
-		packet_sha256: sha,
-		...proofOf(text, sha, records),
-		...reviewReport(role, text),
+		...saidIn(
+			text,
+			records.filter((r) => r.kind !== "review"),
+		),
 	};
-	const isTold = via === "stop" && records.some((r) => saysTheSame(r, line));
+	const isTold = via === "stop" && records.some((r) => isSame(r, line));
 	if (!isTold) appendShardLine(reviewShard(place.common, place.top), line);
 }
 

@@ -154,6 +154,14 @@ Exit 1 is information: report the rows; `green owed` clears only with
 `--shadow two-sided`. On exit 2, show the diagnostic to the developer and never
 edit the file.
 
+The review record sits beside it, in `<git-common-dir>/odin/proof/reviews/`. In
+candidate mode `odin packet`, and `odin fix-packet` with `--out`, write one line for
+the packet they build. A hook writes one line for each report of `slice-verifier`,
+`artifact-code-reviewer` and `artifact-coverage-reviewer`, read from the
+`odin-review:` line that ends it. The lines hold hashes, fixed words and counts, never
+a finding. An agent never writes or edits them. A packet that could not be recorded
+adds a `packet not recorded:` diagnostic, and its reviews then read as missing.
+
 ## Re-proof Links And Follow-Up Runs
 
 `odin reprove-red` refuses a `--link` folder whose package holds a tracked
@@ -223,8 +231,15 @@ A `handoff: says <x>; records say <y>` diagnostic compares the text only. When b
 name the same stage for the same work, take the handoff's call, which carries more
 arguments. When they name different stages or different work, show the developer
 both and ask. On exit 1 the stop above holds, whatever the handoff says.
-It asks about what no record shows: whether a candidate review ran, whether more
-slices come, a flat design's acceptance, and which commit a validation checked
+In the normal lane, once a slice's gates pass, `data.state` comes from the review
+record. `accept-owed`: every reviewer reported 0 blockers on this commit, or on an
+older one when only tests, documents and `.odin/` changed since (the files no reviewer
+read are named). `review-or-accept`: anything else, with what is known, such as the
+reviewer that is missing, a blocker, or the production files that changed. A blocker
+stays with its commit until there is a new commit. Both states are the developer's
+decision, and "0 blockers reported" never means that the code has no errors.
+It asks about what no record shows: whether more slices come, a flat design's
+acceptance, and which commit a validation checked
 (`data.state` `pr-confirm`; once the developer confirms, `/odin:pr` still checks
 that commit itself). It also asks between fast slices (`continue-or-accept`),
 because a raised lane can be prose it does not read. Whether more slices come it

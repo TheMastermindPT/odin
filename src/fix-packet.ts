@@ -52,6 +52,7 @@ import {
 	touchedInText,
 } from "./fix-packet-parts.ts";
 import { gitTop } from "./git.ts";
+import { verifyCommit } from "./packet-input.ts";
 import type { AbsPath } from "./packet-types.ts";
 import { recordFixPacket } from "./review-log.ts";
 
@@ -147,16 +148,19 @@ type Fix = {
 	readonly patch: string;
 	readonly changed: readonly string[];
 	readonly callers: readonly string[] | null;
+	/** The full ids of the commits the fix is between; null for an intent fix. */
+	readonly revs: { readonly prior: string; readonly candidate: string } | null;
 };
 
 const candidateFix = (options: Options, cwd: AbsPath): Fix => {
 	const root = gitTop(cwd);
-	const prior = options.prior ?? "";
-	const candidate = options.candidate ?? "";
+	const prior = verifyCommit(root, options.prior ?? "", "prior");
+	const candidate = verifyCommit(root, options.candidate ?? "", "candidate");
 	const changed = changedCode(root, prior, candidate);
 	const revs = { prior, candidate };
 	const names = changedNames(codePatch(root, revs, changed, 0));
 	return {
+		revs,
 		patch: codePatch(root, revs, changed),
 		changed,
 		callers: callerLines(root, candidate, names, changed),
@@ -166,7 +170,8 @@ const candidateFix = (options: Options, cwd: AbsPath): Fix => {
 const intentFix = (options: Options, cwd: AbsPath): Fix => {
 	const patch = fileDiff(cwd, options.priorPacket ?? "", options.full);
 	const repo = repoAt(gitTop(cwd));
-	return { patch, changed: touchedInText(patch, repo), callers: null };
+	const changed = touchedInText(patch, repo);
+	return { patch, changed, callers: null, revs: null };
 };
 
 /** A code fence longer than any run of backticks in `text`. */
@@ -197,9 +202,14 @@ const sha256 = (text: string): string =>
 const render = (options: Options, fix: Fix, full: Full, fixed: Fixed) => {
 	const fence = fenceFor(fix.patch);
 	const bytes = Buffer.byteLength(full.text);
+	const { revs } = fix;
+	const identity =
+		revs === null
+			? ""
+			: `candidate_revision: \`${revs.candidate}\`; the fix is what changed since \`${revs.prior}\`.\n\n`;
 	return `# Fix review packet (${options.mode})
 
-Read sections 1 to 3 and write down your own view of what the fix breaks before you read section 4. Then check each prior finding, and report any other defect the fix brings.
+${identity}Read sections 1 to 3 and write down your own view of what the fix breaks before you read section 4. Then check each prior finding, and report any other defect the fix brings.
 
 ## 1. Fix patch
 
@@ -293,6 +303,7 @@ const build = (options: Options, cwd: AbsPath) => {
 	return {
 		decision,
 		full,
+		revs: fix.revs,
 		warnings: fixedWarnings(fixed),
 		data: {
 			packet: decision.packet,
@@ -325,13 +336,14 @@ const written = (options: Options, cwd: AbsPath, rendered: string) => {
 /** Puts a candidate fix packet on the review record: the diagnostic when it could not.
     Without --out nobody gets the packet, so there is nothing to record. */
 const recorded = (
-	{ mode, out, candidate = "" }: Options,
+	{ out }: Options,
 	cwd: AbsPath,
-	{ rendered, full }: { readonly rendered: string; readonly full: Full },
+	rendered: string,
+	{ full, revs }: ReturnType<typeof build>,
 ): string[] => {
-	if (mode !== "candidate" || !out) return [];
+	if (revs === null || !out) return [];
 	const packet = { root: gitTop(cwd), rendered };
-	const problem = recordFixPacket(packet, full.text, candidate);
+	const problem = recordFixPacket(packet, full.text, revs);
 	return problem === null ? [] : [problem];
 };
 
@@ -347,11 +359,11 @@ const run = (args: readonly string[], cwd: AbsPath): CommandResult => {
 			summary: `fix-packet: cannot build, send the full packet: ${why}`,
 		};
 	}
-	const { decision, data, warnings, full } = built;
+	const { decision, data, warnings } = built;
 	const isSent = decision.packet === "fix" && decision.rendered !== null;
 	const rendered = isSent ? (decision.rendered ?? "") : "";
 	const out = isSent ? written(options, cwd, rendered) : {};
-	const unrecorded = isSent ? recorded(options, cwd, { rendered, full }) : [];
+	const unrecorded = isSent ? recorded(options, cwd, rendered, built) : [];
 	return {
 		status: "ok",
 		exitCode: 0,

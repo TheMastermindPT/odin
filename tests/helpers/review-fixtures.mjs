@@ -2,7 +2,7 @@
 // them, for the review record's tests. The shapes follow the Output sections of
 // agents/artifact-code-reviewer.md, artifact-coverage-reviewer.md and slice-verifier.md.
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,65 +18,48 @@ export const HEADER =
 export const row = (severity, finding = "it drops the last item") =>
 	`| s1 (Test Contract) | src/a.mjs:4 | ${severity} | code-quality | ${finding} | sum every item |`;
 
-/** The outcome part of a report on `packet` ({ sha, lines, last, commit }). */
-export const outcome = (
+/** What a reviewer of the packet `text` at `commit` says of it. */
+export const packetIn = (text, sha, commit) => ({
+	sha,
+	lines: text.split("\n").length - 1,
+	last: text.split("\n").findLast((line) => /[\p{L}\p{N}]/u.test(line)),
+	commit,
+});
+
+/** The fixed line that ends a report on `packet` ({ sha, lines, last, commit }). */
+export const resultLine = (
 	{ sha, lines, last, commit },
-	{ mode = "candidate", inspection = "completed" } = {},
-) => `## 1. Outcome
-
-- **Mode:** ${mode}. Slice \`s1\`, candidate \`${commit}\`.
-- **Packet read in full:** \`wc -l\` prints ${lines}. \`packet_sha256\` as given: \`${sha}\`.
-  - Last non-empty line: "${last}"
-- **Inspection:** \`${inspection}\`. Result: \`passed\`.
-`;
-
-/** A pair reviewer's report: `rows` in its table, `needsRun` under its heading. */
-export const pairReport = (
-	packet,
-	{ rows = [], needsRun = "none", table = HEADER, ...told } = {},
-) =>
-	`${outcome(packet, told)}
-## Alternatives
-
-None
-
-## needs-run
-
-- \`needs-run:\` ${needsRun}
-
-polish: none
-
-${[table, ...rows].join("\n")}
-`;
-
-/** A slice-verifier's report with its three rows. */
-export const verifierReport = (
-	packet,
 	{
-		decisions = "OK",
-		cross = "OK",
-		research = "OK",
-		needsRun = "none",
-		...told
+		mode = "candidate",
+		inspection = "complete",
+		blockers = 0,
+		concerns = 0,
+		suggestions = 0,
+		needsRun = 0,
 	} = {},
 ) =>
-	`${outcome(packet, told)}
-## Findings
+	`odin-review: mode=${mode} candidate=${commit} inspection=${inspection} blockers=${blockers} concerns=${concerns} suggestions=${suggestions} needs-run=${needsRun} packet=${sha} lines=${lines} last="${last}"`;
 
-None
+/** A report on `packet`: its usual parts, `prose` among them, and its result line. */
+export const reportOf = (
+	role,
+	packet,
+	{ prose = "", rows = [], ...line } = {},
+) =>
+	`## 1. Outcome
 
-## Runs and polish
+- **Mode:** candidate. Slice \`s1\`, candidate \`${packet.commit}\`.
+- **Inspection:** \`completed\`. Result: \`passed\`, no blocker and 0 violations.
 
-- needs-run: ${needsRun}
+${prose}
+
+- \`needs-run:\` none
 - polish: none
 
-- Decisions: ${decisions}
-- Cross-slice: ${cross}
-- Research: ${research}
-`;
+${role === VERIFIER ? "- Decisions: OK\n- Cross-slice: OK\n- Research: OK" : [HEADER, ...rows].join("\n")}
 
-export const reportOf = (role, packet, options) =>
-	(role === VERIFIER ? verifierReport : pairReport)(packet, options);
+${resultLine(packet, line)}
+`;
 
 const HOOK = fileURLToPath(
 	new URL("../../hooks/record-review.mjs", import.meta.url),
@@ -91,6 +74,14 @@ export const runHook = (dir, event) => {
 	});
 	return { status: run.status, stdout: run.stdout, stderr: run.stderr };
 };
+
+/** The same without waiting for it: a promise of its end. */
+export const hookAtOnce = (dir, event) =>
+	new Promise((done) => {
+		const child = spawn(process.execPath, [HOOK], { cwd: dir });
+		child.on("close", done);
+		child.stdin.end(JSON.stringify(event));
+	});
 
 /** A PostToolUse event of the hand-back call that ends an agent in auto mode. */
 export const handBack = (dir, role, message, agent = `agent-${role}`) => ({

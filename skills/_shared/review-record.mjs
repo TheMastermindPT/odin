@@ -8,13 +8,12 @@
 // contract's name; no finding text, no prompt, no path:
 //   packet      `odin packet --mode candidate` (src/review-log.ts): `mode, feature, slice,
 //               contract, base, commit` as the proof record names them, and `packet_sha256,
-//               lines, last_line_sha256, last_line_chars` (review-report.mjs packetFacts);
-//   fix-packet  `odin fix-packet --mode candidate`: its `commit`, `full_packet_sha256` and
-//               the same facts of the fix packet;
-//   review      hooks/record-review.mjs: `role, agent_id, via` (`hand-back` or `stop`),
-//               `packet_sha256` as reported, `mode, candidate, read` (reportProof, with
-//               `unknown-packet` when no packet line has that hash) and `inspection,
-//               blockers, concerns, suggestions, needs_run` (reviewReport).
+//               lines, last_line_sha256` (review-report.mjs packetFacts);
+//   fix-packet  `odin fix-packet --mode candidate`: its `commit`, the `prior_commit` the fix
+//               stands on, `full_packet_sha256` and the same facts of the fix packet;
+//   review      hooks/record-review.mjs: `role, agent_id, via` (`hand-back` or `stop`), the
+//               fields of the report's result line, `result` and `doubt` (reviewReport),
+//               and `read` (readProof, or `unknown-packet` when no packet has its hash).
 //
 // A line that is none of these is never skipped in silence: it is a `doubt`, with why, and
 // `until`, the latest time it can be of: that of the next good line of its file, else the
@@ -42,15 +41,17 @@ const all = (test, ...values) => values.every(test);
 
 const hasFacts = (r) =>
 	all(isText, r.packet_sha256, r.last_line_sha256, r.commit) &&
-	all(isCount, r.lines, r.last_line_chars);
+	isCount(r.lines);
 
 const CHECKS = {
 	packet: (r) =>
 		hasFacts(r) && all(isText, r.feature, r.slice, r.contract, r.base),
-	"fix-packet": (r) => hasFacts(r) && isText(r.full_packet_sha256),
+	"fix-packet": (r) =>
+		hasFacts(r) && all(isText, r.full_packet_sha256, r.prior_commit),
 	review: (r) =>
-		all(isText, r.role, r.via, r.read, r.inspection) &&
+		all(isText, r.role, r.via, r.read, r.result, r.inspection) &&
 		all(isTextOrNull, r.agent_id, r.packet_sha256, r.mode, r.candidate) &&
+		isTextOrNull(r.doubt) &&
 		all(isCount, r.blockers, r.concerns, r.suggestions, r.needs_run),
 };
 

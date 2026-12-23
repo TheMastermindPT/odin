@@ -7,5 +7,4 @@ export declare const packetFacts: (text: string) => {
 	readonly packet_sha256: string;
 	readonly lines: number;
 	readonly last_line_sha256: string;
-	readonly last_line_chars: number;
 };

@@ -6,7 +6,6 @@ type Facts = {
 	readonly packet_sha256: string;
 	readonly lines: number;
 	readonly last_line_sha256: string;
-	readonly last_line_chars: number;
 };
 
 /** A packet built for the candidate review of a contract. */
@@ -20,6 +19,7 @@ export type PacketLine = Facts & {
 
 export type FixPacketLine = Facts & {
 	readonly kind: "fix-packet";
+	readonly prior_commit: string;
 	readonly full_packet_sha256: string;
 };
 
@@ -34,6 +34,8 @@ export type ReviewLine = {
 	readonly mode: string | null;
 	readonly candidate: string | null;
 	readonly read: string;
+	readonly result: string;
+	readonly doubt: string | null;
 	readonly inspection: string;
 	readonly blockers: number;
 	readonly concerns: number;

@@ -29,9 +29,9 @@
 		"Diagnostics, Status, And Decisions": "499e98d38ad3b56f73b5d8b36f86e1599802720c6e846af04f2675ea5b18ce24",
 		"odin Problems": "bfe2ee045c8041e6e27bd091400c8c730b5a9e78faa5f6748b689952383ae67a",
 		"Slice Acceptance": "29fb1cf2e981d9dbdffe7dde5ad11ee2058811129f4fd8a5737bdee2143c2577",
-		"Proof Record": "53f2398839ea08d6353c1e0dad1ddbf80b52722f732dd84f3c2231b545571e5a",
+		"Proof Record": "d836175698a5afbd2790c3caf40f3003cdf6ed69798e86abaa3cacb150c86d91",
 		"Re-proof Links And Follow-Up Runs": "1ed510e4ebd8a38d4c75e2baecdc4d8b6b2bb6e0a44bc219ee7b994fbc99d018",
-		"Next Step": "81385b185019bc7b1da21b764733c4fa94e1da805f83fabe6a732cc3fa0b9b83",
+		"Next Step": "ea7c47e916a0d037e5e02980c8d0746a78f97c5b8c837c25a7eabbd506c44f71",
 		"Running The Steps": "942e78b8d69e1ffeaa52e42a613972d35ad1d5644214c969d3175fa3702df804",
 		"Heavy Commands Take Turns": "588470004397edea6f9f46c08048dc09aff728ac46f7fc8f6053ac03bf58d4fa",
 		"Removing A Worktree": "4dde81506682b9233e9955ffdead3b7b9adc70d77772b70626905128a9e85e38",
@@ -40,7 +40,7 @@
 	"skills/_shared/review-and-integration.md": {
 		"(preamble)": "874ef73e84c6692ab5dfdbc5f126930915159956961d0e7a368b301f5b142974",
 		"Slice Preflight": "4c80e44367f88e3bdb9a351f18e941b859feafb51fcb9b98375df5f35f714f4d",
-		"Candidate Identity": "63485d72af644bc44ad3275e3faee4d28ed223917e113e53bc156c109522e700",
+		"Candidate Identity": "b6395161ee05277b30435a71fdf3b9d8642316b12bf8e4bd8d6340bb0d5dfa4a",
 		"Integration": "69ca30871759c046eb6c2a1d509e2d45aaca49d041d72365f9265dafda02c3ba",
 		"When The Target Moved": "4d5d318906ca8d090772d86f328ab69aa3c68badd69758b6c18b6e7f3c9cbefc"
 	},

@@ -16,16 +16,17 @@ import { commit, odin, S1, world } from "./helpers/next-fixtures.mjs";
 import {
 	CODE,
 	handBack,
-	pairReport,
+	hookAtOnce,
+	packetIn,
 	recorded,
+	reportOf,
 	reviewsDir,
 	row,
 	runHook,
 	stopped,
 	VERIFIER,
-	verifierReport,
 } from "./helpers/review-fixtures.mjs";
-import { put, temps } from "./helpers/status.mjs";
+import { git, put, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
 const TIMEOUT = scaled(120_000);
@@ -51,13 +52,8 @@ const packed = (w, { args = [], candidate = w.Y, out = OUT } = {}) => {
 		...args,
 	]);
 	const text = readFileSync(join(w.dir, out), "utf-8");
-	const packet = {
-		sha: run.envelope.data.packet_sha256,
-		lines: text.split("\n").length - 1,
-		last: text.trimEnd().split("\n").at(-1),
-		commit: candidate,
-	};
-	return { run, packet };
+	const sha = run.envelope.data.packet_sha256;
+	return { run, packet: packetIn(text, sha, candidate) };
 };
 
 describe("the packet line", () => {
@@ -85,7 +81,6 @@ describe("the packet line", () => {
 				packet_sha256: packet.sha,
 				lines: packet.lines,
 				last_line_sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
-				last_line_chars: expect.any(Number),
 			});
 		},
 		TIMEOUT,
@@ -118,7 +113,7 @@ describe("the packet line", () => {
 	);
 
 	it(
-		"odin fix-packet names its full packet",
+		"odin fix-packet names its full packet and the commit before the fix",
 		() => {
 			const w = world(temp());
 			const prior = w.Y;
@@ -154,6 +149,7 @@ describe("the packet line", () => {
 				kind: "fix-packet",
 				mode: "candidate",
 				commit: candidate,
+				prior_commit: prior,
 				packet_sha256: fix.envelope.data.packet_sha256,
 				full_packet_sha256: packet.sha,
 			});
@@ -168,9 +164,10 @@ describe("the review line", () => {
 		() => {
 			const w = world(temp());
 			const { packet } = packed(w);
-			const report = pairReport(packet, {
+			const report = reportOf(CODE, packet, {
 				rows: [row("concern", "SECRET-FINDING")],
-				needsRun: "the e2e suite",
+				concerns: 1,
+				needsRun: 1,
 			});
 			const event = handBack(w.dir, CODE, report);
 			expect(runHook(w.dir, event)).toEqual({
@@ -211,7 +208,9 @@ describe("the review line", () => {
 					mode: "candidate",
 					candidate: w.Y,
 					read: "full",
-					inspection: "completed",
+					result: "read",
+					doubt: null,
+					inspection: "complete",
 					blockers: 0,
 					concerns: 1,
 					suggestions: 0,
@@ -231,7 +230,7 @@ describe("the review line", () => {
 			const event = stopped(
 				join(w.dir, "tests"),
 				VERIFIER,
-				verifierReport(packet, { cross: "VIOLATION: V1 a - b - c:1" }),
+				reportOf(VERIFIER, packet, { blockers: 1 }),
 			);
 			runHook(w.dir, event);
 			expect(recorded(w.dir).at(-1)).toMatchObject({
@@ -245,23 +244,47 @@ describe("the review line", () => {
 	);
 
 	it(
-		"a report on no known packet, with no hash or no text, is a line that proves nothing",
+		"a report on no known packet, with no result line or no text, proves nothing",
 		() => {
 			const w = world(temp());
 			const { packet } = packed(w);
 			const strange = { ...packet, sha: "b".repeat(64) };
-			runHook(w.dir, handBack(w.dir, CODE, pairReport(strange)));
-			runHook(w.dir, handBack(w.dir, CODE, "It is fine."));
+			runHook(w.dir, handBack(w.dir, CODE, reportOf(CODE, strange)));
+			// With no result line, a known commit in the text tells what it is of.
+			const named = `A blocker at ${w.Y.slice(0, 7)}: it drops the last item.`;
+			runHook(w.dir, handBack(w.dir, CODE, named));
 			runHook(w.dir, handBack(w.dir, CODE, undefined));
 			expect(
 				recorded(w.dir)
 					.slice(1)
-					.map((r) => [r.packet_sha256, r.read, r.inspection]),
+					.map((r) => [r.candidate, r.read, r.result, r.doubt]),
 			).toEqual([
-				["b".repeat(64), "unknown-packet", "completed"],
-				[null, "unknown-packet", "unreadable"],
-				[null, "unknown-packet", "unreadable"],
+				[w.Y, "unknown-packet", "read", null],
+				[w.Y, "unknown-packet", "no-result-line", "blocker"],
+				[null, "unknown-packet", "no-result-line", null],
 			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"hooks at once in a linked worktree lose no line",
+		async () => {
+			const w = world(temp());
+			const { packet } = packed(w);
+			git(w.dir, "switch", "-q", "main");
+			const linked = join(temp(), "wt");
+			git(w.dir, "worktree", "add", "-q", linked, "feat/s1");
+			const agents = Array.from({ length: 8 }, (_, i) => `a${i}`);
+			const report = reportOf(CODE, packet);
+			await Promise.all(
+				agents.map((id) =>
+					hookAtOnce(linked, handBack(linked, CODE, report, id)),
+				),
+			);
+			const reviews = recorded(w.dir).filter((r) => r.kind === "review");
+			expect(reviews.map((r) => r.agent_id).sort()).toEqual(agents);
+			expect(reviews.every((r) => r.read === "full")).toBe(true);
 		},
 		TIMEOUT,
 	);
@@ -270,8 +293,7 @@ describe("the review line", () => {
 		"other agents, other tools and other plugins write nothing",
 		() => {
 			const w = world(temp());
-			const report = pairReport({ sha: "", lines: 1, last: "", commit: "" });
-			const event = handBack(w.dir, CODE, report);
+			const event = handBack(w.dir, CODE, "It is fine.");
 			runHook(w.dir, { ...event, agent_type: "Explore" });
 			runHook(w.dir, { ...event, agent_type: `other:${CODE}` });
 			runHook(w.dir, { ...event, tool_name: "Read" });
@@ -311,7 +333,7 @@ describe("the review line", () => {
 			const [name] = readdirSync(reviewsDir(w.dir));
 			const shard = join(reviewsDir(w.dir), name);
 			appendFileSync(shard, '\n{"schema":1,"kind":"rev');
-			runHook(w.dir, handBack(w.dir, CODE, pairReport(packet)));
+			runHook(w.dir, handBack(w.dir, CODE, reportOf(CODE, packet)));
 			const last = readFileSync(shard, "utf-8").trimEnd().split("\n").at(-1);
 			expect(JSON.parse(last)).toMatchObject({ kind: "review", read: "full" });
 		},

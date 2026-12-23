@@ -40,7 +40,7 @@ Keep one working-note line per guarantee, dependency, atomicity check and commit
 When one root mechanism breaks several joins, write one finding for the mechanism and list each instance with its location. Separate mechanisms stay separate.
 
 - **Violation** (blocks): a lost base guarantee or broken composition that changes what callers or users get, an intermediate tree that does not build or run, or an approved commitment the candidate does not satisfy.
-- **Warning** (goes to triage): a soft research constraint unmet, or a plausible join problem you could not trace to a consequence. Pair it with a `needs-run:` line when a run would settle it.
+- **Warning** (goes to triage): a soft research constraint unmet, or a plausible join problem you could not trace to a consequence. Pair it with a `needs-run:` line when a run could turn it into a violation.
 
 Mis-cited line ranges, stale wording and evidence-record formatting go on the single `polish:` line; they change nothing at the joins. A rule or branch that "no longer applies" is a clue: check what it was protecting before you call it polish.
 
@@ -52,13 +52,13 @@ After the walk, ask once: would a different slice boundary or order remove a cla
 
 Emit these parts in this order:
 
-1. **Outcome.** Mode; slice; reviewed identity as given; inspection `completed`, `incomplete: <gap>`, `unavailable: <capability>` or `broken: <diagnostic>`; result `passed` or `failed`. Incomplete, unavailable and broken are never a clean result, and they block approval or acceptance whatever the findings say. A candidate review with missing candidate inputs reports `incomplete`; it stays a candidate review rather than becoming an intent review.
+1. **Outcome.** Mode; slice; reviewed identity as given; inspection `completed`, `incomplete: <gap>`, `unavailable: <capability>` or `broken: <diagnostic>`; result `passed` or `failed` (`failed` only with a violation or an inspection that is not completed). Incomplete, unavailable and broken are never a clean result, and they block approval or acceptance whatever the findings say. A candidate review with missing candidate inputs reports `incomplete`; it stays a candidate review rather than becoming an intent review.
 2. **Hypotheses.** Each of your three: `confirmed (<finding>)`, `refuted (<why>, <citation>)` or `open (<what would settle it>)`.
 3. **Working notes.**
 4. **Findings**, numbered `V1`, `V2`, …: category (`Decisions`, `Cross-slice` or `Research`), `violation` or `warning`, the mechanism and its concrete trigger, the citation on both sides, and the smallest change that restores the join.
 5. **`## Alternatives`**, or `None`.
-6. **`needs-run:` lines** and the **`polish:`** line (or `none`).
-7. **The three summary rows, last, with nothing after them:**
+6. **`needs-run:` lines**, or `needs-run: none`: only a check your verdict depends on, because its result could make a violation. An optional run is a suggestion and goes on the polish line, never here. Then the **`polish:`** line (or `none`).
+7. **The three summary rows**, with only the result line after them:
 
 ```text
 - Decisions: {OK | VIOLATION: V<n> <commitment> - <why unsatisfied> - <citation>[; V<m> …] | WARNING: V<n> <commitment> - <why uncertain> - <citation>}
@@ -67,3 +67,18 @@ Emit these parts in this order:
 ```
 
 For a category you could not finish, use `INCOMPLETE: <gap>`, `UNAVAILABLE: <capability>` or `BROKEN: <diagnostic>` in place of `OK`, keeping any findings already established in that row after a `;`. `OK` means the category completed with no findings. A warning in Decisions or Cross-slice is listed in its row as `WARNING: V<n> …`; it does not block. In intent mode, `OK` means only that the brief passed this audit: intent review cannot claim tested or runtime readiness, or implementation correctness.
+
+## The result line
+
+End the report with exactly one line of this form, with nothing after it. A program reads this line and nothing else to learn the result. When it is missing, written twice or in another form, the review does not count:
+
+```text
+odin-review: mode=candidate candidate=<commit> inspection=complete blockers=0 concerns=1 suggestions=0 needs-run=0 packet=<sha256> lines=<n> last="<last line>"
+```
+
+- `mode`: `intent` or `candidate`. `candidate`: the full 40-character commit under review, or `none` in intent mode.
+- `inspection`: `complete`, `incomplete`, `unavailable` or `broken`, one word.
+- `blockers`: your violations. `concerns`: your warnings. `suggestions`: `0`. `needs-run`: your `needs-run:` lines.
+- `packet`: the `packet_sha256` as given. `lines`: what `wc -l` prints for the packet. `last`: the packet's last line that has a letter or a digit, whole. For a packet given inline: `packet=none lines=0 last=""`.
+
+The text above must agree with this line. Write "violation" or "blocker" only for a finding you count here, or to say there is none ("no violation").
