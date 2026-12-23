@@ -214,6 +214,67 @@ describe("accepting without a proof, knowingly", () => {
 		TIMEOUT,
 	);
 
+	/** Marks the last answer of `dir` as one that `odin run --answer-to` moved there. */
+	const moved = (dir, mark) => {
+		const file = join(gitDirOf(dir), "odin/last-answer.json");
+		const last = JSON.parse(readFileSync(file, "utf-8"));
+		put(
+			gitDirOf(dir),
+			"odin/last-answer.json",
+			JSON.stringify({ ...last, ...mark }),
+		);
+	};
+
+	it.each([
+		[
+			"a decision",
+			{
+				decision: {
+					id: "0badc0de.d",
+					state: "approve",
+					feature: "beta",
+					file: null,
+					grants: "approve",
+				},
+			},
+		],
+		["the question of a session", { question_at: null }],
+	])(
+		"a yes does not outlive a newer answer to %s that odin run moved to another worktree",
+		(_what, mark) => {
+			const w = fromWindow();
+			const third = `${w.dir}-third`;
+			git(w.dir, "worktree", "add", "-q", "-b", "third", third, "main");
+			const lastIn = (dir) => join(gitDirOf(dir), "odin/last-answer.json");
+			for (const yes of [w.linked, w.dir]) {
+				// The contract was approved a moment ago, so the yes is from now and the
+				// other one a little ahead, as another process's clock may be.
+				answer(yes, w.question, YES);
+				answer(third, "Which one?", "1. Approve", { ago: -4_000 });
+				moved(third, mark);
+				const out = w.run();
+				expect(out.exitCode, JSON.stringify(out.envelope)).toBe(1);
+				expect(out.envelope.data.question.question).toBe(w.question);
+				rmSync(lastIn(yes));
+			}
+			expect(w.records()).toEqual([]);
+
+			answer(w.linked, w.question, YES);
+			put(gitDirOf(third), "odin/last-answer.json", "{");
+			const broken = w.run();
+			expect(broken.exitCode).toBe(2);
+			expect(JSON.stringify(broken.envelope)).toMatch(/not JSON/);
+
+			// An older one, and one that the window of that worktree got itself, end nothing.
+			answer(third, "Which one?", "1. Approve", { ago: MINUTE });
+			moved(third, mark);
+			expect(accept(w.linked, "--check", ...call(w)).exitCode).toBe(0);
+			answer(third, "Which one?", "1. Approve", { ago: -4_000 });
+			expect(w.run().exitCode).toBe(0);
+		},
+		TIMEOUT,
+	);
+
 	it(
 		"a yes given before the contract that holds now was approved does not count",
 		() => {

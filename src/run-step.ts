@@ -9,13 +9,14 @@
 // So no approval, acceptance, push, merge or pull request can start here, whatever
 // `odin next` says.
 //
-// Importable: planOf, STATES, Stopped, Plan, Work, Answer.
+// Importable: planOf, STATES, Stopped, WhichFeature, Plan, Work, Answer.
 
 import { shellWords } from "../skills/_shared/shell-word.mjs";
 import type { Command, Envelope, ExitCode } from "./contract.ts";
 import { validate } from "./json-schema-check.ts";
 import { nextCommand } from "./next.ts";
 import type { Where } from "./next-parts.ts";
+import { PICK_FEATURE } from "./next-scope.ts";
 import { BASE_MARK, type Step } from "./next-state.ts";
 import { preflightCommand } from "./preflight.ts";
 import { reproveRedCommand } from "./reprove-red.ts";
@@ -29,6 +30,9 @@ export class Stopped extends Error {
 		this.detail = detail;
 	}
 }
+
+/** `odin next` cannot tell which of several features on the branch is meant. */
+export class WhichFeature extends Stopped {}
 
 type Starter = "command" | "agent";
 
@@ -131,11 +135,13 @@ const checkStarter = (
 
 /** The step of a checked answer, its fields known to have the types next.ts gives. */
 const readData = ({ envelope, exitCode }: Answer): Data => {
-	if (exitCode === 2 || envelope.status === "broken")
-		throw new Stopped(
+	if (exitCode === 2 || envelope.status === "broken") {
+		const isWhich = envelope.next === `none (${PICK_FEATURE})`;
+		throw new (isWhich ? WhichFeature : Stopped)(
 			`odin next: ${envelope.summary}`,
 			envelope.diagnostics.slice(1),
 		);
+	}
 	const [error] = validate(envelope.data, nextCommand.dataSchema, "data");
 	if (error !== undefined) throw unknown(error);
 	const data = envelope.data as Omit<Data, "next">;

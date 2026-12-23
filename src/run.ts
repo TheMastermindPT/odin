@@ -44,6 +44,7 @@
 
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
+import { isOverlapId } from "../skills/_shared/overlap-answers.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import { parseCall, requirePositionals } from "./args.ts";
 import {
@@ -173,7 +174,7 @@ const answerOf = (text: string | undefined, isDry: boolean): string | null => {
 /** Why `--answer-to` does not take `to`; an overlap question (run-overlap.ts) has an id
     of its own kind. */
 const noIdText = (to: string): string =>
-	/^[0-9a-f]{8}\.o$/.test(to)
+	isOverlapId(to)
 		? `${to} is answered in the window's own panel, never with --answer-to: ask it with that header, then start odin run again`
 		: `--answer-to takes the id of a question, as in ba0a70fa.4: ${to}`;
 

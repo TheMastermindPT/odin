@@ -61,6 +61,7 @@ All notable changes to Odin are documented in this file.
 
 ### Fixed
 
+- **Small gaps in `odin run --questions` and `odin accept --unproven`:** an overlap question answered with "One after the other" is shown as settled; an owed decision stays listed when the pair check fails; two features on one branch are told instead of "no open question"; a file that a session committed is no longer asked about; and a yes to a waiver also ends when a newer answer was moved to another worktree.
 - **Work left by another window in `odin run`:** before it starts a new session over uncommitted files that `odin run` has no record of leaving, it stops and asks whether to go on over them (`data.state` `uncommitted`); it never commits, stashes or deletes them.
 - **`odin accept --unproven` for a linked worktree from the main window (#103):** the call in a linked worktree now also takes a fresh answer to that exact question given in the main checkout's window; only the newest answer of the two windows counts.
 - **Shared-source stop output and listing in `odin run` (#104):** when `odin run --worktree` stops for shared source files or a conflicting trial merge, its plain output now ends with the question, its numbered options, its id, how to go on, and the `ODIN-QUESTION` line, and `odin run --questions` lists it (kind `overlap`) instead of showing it as ready to go on; a feature held back by a map dependency is listed as stopped with its reason.

@@ -56,7 +56,8 @@ import { isFollowed, logAt, pathsOf } from "./run-fleet.ts";
 import { type Interruption, interruptionOf } from "./run-interrupted.ts";
 import type { RunLog } from "./run-log.ts";
 import { gitDirOf } from "./run-place.ts";
-import { type Plan, planOf, Stopped } from "./run-step.ts";
+import { type Plan, planOf, Stopped, WhichFeature } from "./run-step.ts";
+import { worktreeFlag } from "./run-target.ts";
 import { atStart, headOf } from "./run-uncommitted.ts";
 import { type Repo, readRepo } from "./status-git.ts";
 
@@ -452,7 +453,8 @@ const settledIn = (root: AbsPath, decision: Decision): string | null => {
 };
 
 /** The plan at `root` (planIn); null when a run that never did a step there stopped: it
-    left nothing to lose. */
+    left nothing to lose. But one that stopped at a decision of one of two features on the
+    branch left that, and only the call that named it knew which. */
 const planOrNull = (
 	repo: Home,
 	{ root, file }: { readonly root: AbsPath; readonly file: AbsPath },
@@ -461,8 +463,12 @@ const planOrNull = (
 	try {
 		return planIn(repo, root, named);
 	} catch (error) {
-		if (error instanceof Stopped && !existsSync(file)) return null;
-		throw error;
+		if (!(error instanceof Stopped) || existsSync(file)) throw error;
+		if (error instanceof WhichFeature)
+			throw new Stopped(
+				`cannot tell which feature may owe a decision (${error.message}): odin run ${worktreeFlag(root)} --feature <slug> shows what one of them waits for`,
+			);
+		return null;
 	}
 };
 

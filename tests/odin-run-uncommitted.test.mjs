@@ -22,7 +22,7 @@ import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import { toEnvelope } from "../src/contract.ts";
 import { validate } from "../src/json-schema-check.ts";
 import { runCommand, runFeature } from "../src/run.ts";
-import { uncommittedIn } from "../src/run-uncommitted.ts";
+import { atEnd, uncommittedIn } from "../src/run-uncommitted.ts";
 import { fakeClaude, result, text, tool } from "./helpers/fake-claude.mjs";
 import {
 	approved,
@@ -440,6 +440,57 @@ describe("a file of another window stays its own, whatever led to the new sessio
 		},
 		TIMEOUT,
 	);
+
+	it(
+		"until the session commits it: what it then edits again is the run's own",
+		() => {
+			const w = toBuild();
+			const answer = asking(w);
+			mine(w);
+			run(w, [...answer, "--max-steps", "3"], {
+				during: [
+					() => {
+						w.claude.called(2);
+						// No test of B2, so the preflight wants changes and a session follows.
+						const test = 'it("B1: adds", () => {});\n';
+						commit(w.dir, "tests/a.test.mjs", test, "s1");
+						put(w.dir, "src/mine.mjs", "export const mine = 2;\n");
+						w.claude.end();
+					},
+					...ends(w, 3).during,
+				],
+				isBare: true,
+			});
+			expect(w.claude.calls()).toHaveLength(3);
+			expect(w.claude.calls()[2].turn).toBe("--session-id");
+		},
+		TIMEOUT,
+	);
+
+	it("a commit of another file, or one that a merge brings, does not end it", () => {
+		const w = toBuild();
+		mine(w);
+		const { head } = uncommittedIn(w.dir);
+		const start = { head, own: [], strange: ["src/mine.mjs"] };
+		git(w.dir, "commit", "-q", "--allow-empty", "-m", "none");
+		put(w.dir, "src/b.mjs", "export const b = 1;\n");
+		git(w.dir, "add", "src/b.mjs");
+		git(w.dir, "commit", "-q", "-m", "b");
+		expect(atEnd(w.dir, start).strange).toEqual(["src/mine.mjs"]);
+		rmSync(join(w.dir, "src/mine.mjs"));
+		commit(w.main, "src/mine.mjs", "export const mine = 0;\n", "theirs");
+		git(w.dir, "merge", "-q", "--no-edit", "main");
+		mine(w);
+		expect(atEnd(w.dir, start).strange).toEqual(["src/mine.mjs"]);
+		// What git cannot say ends nothing.
+		git(w.dir, "commit", "-q", "-a", "-m", "mine");
+		put(w.dir, "src/mine.mjs", "export const mine = 3;\n");
+		expect(atEnd(w.dir, start).strange).toEqual([]);
+		for (const lost of [null, "1".repeat(40)])
+			expect(atEnd(w.dir, { ...start, head: lost }).strange).toEqual([
+				"src/mine.mjs",
+			]);
+	});
 
 	it(
 		"after the choice to start anew: the question comes again and names it, and the choice then counts for it",

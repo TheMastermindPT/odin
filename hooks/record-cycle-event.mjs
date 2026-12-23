@@ -28,7 +28,9 @@
 // approval.mjs record reads as the approval's provenance (W3c P3). A multiSelect answer
 // keeps every pick, each an offered label or `other`, joined as one string. A failed
 // write removes its temp file; when both the shard line and the last answer fail, both
-// are said.
+// are said. The answer to an overlap question of `odin run` is also kept under
+// <git-common-dir>/odin/overlap-answers/ (overlap-answers.mjs), for `odin run --questions`
+// alone.
 // Lines go to this worktree's shard (cycles.mjs cycleShardPath), are keyed by the
 // branch checked out in the event's directory and hold no prompt, argument, question
 // or answer text, and no file path. Each hook call starts one git process (W3c P1). A directory outside
@@ -55,6 +57,7 @@ import {
 	readHeadFile,
 	stageName,
 } from "../skills/_shared/cycles.mjs";
+import { keepOverlapAnswers } from "../skills/_shared/overlap-answers.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import {
 	isSource,
@@ -397,17 +400,35 @@ function answerRecord(q, answers) {
 /** Keeps the latest human answer of this worktree at `<git-dir>/odin/last-answer.json`
     (W3c P3), for approval.mjs record to name where an approval came from. Only an
     answer whose `tool_response.answers` is a plain object is kept; null, or why it
-    could not be written. Written through a temp file, so a reader never sees half. */
+    could not be written. An answer to an overlap question of `odin run` is kept once
+    more (overlap-answers.mjs), since the next answer replaces this one. */
 function storeLastAnswer(place, event) {
 	const answers = event.tool_response?.answers;
 	if (!isPlainObject(answers)) return null;
-	const file = join(place.gitDir, "odin", "last-answer.json");
 	const last = {
 		at: new Date().toISOString(),
 		session_id: textOrNull(event.session_id),
 		worktree: place.worktree,
 		questions: event.tool_input.questions.map((q) => answerRecord(q, answers)),
 	};
+	const file = join(place.gitDir, "odin", "last-answer.json");
+	const problems = [writeLast(file, last), storeOverlap(place, last)];
+	return problems.filter(Boolean).join("; ") || null;
+}
+
+/** Keeps the overlap answers in `last`: null, or why they could not be written. */
+function storeOverlap({ common }, last) {
+	try {
+		keepOverlapAnswers(common, last);
+	} catch (err) {
+		return `cannot keep the answer to an overlap question (${errorText(err)})`;
+	}
+	return null;
+}
+
+/** Writes `last` through a temp file, so a reader never sees half: null, or why it could
+    not be written. */
+function writeLast(file, last) {
 	const next = `${file}.${process.pid}.tmp`;
 	try {
 		mkdirSync(dirname(file), { recursive: true });

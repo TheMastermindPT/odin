@@ -437,11 +437,12 @@ const answerInWindow = (cwd, asked, label) => {
 		tool_input: { questions },
 		tool_response: { answers: { [questions[0].question]: label } },
 	};
-	const { status } = spawnSync(process.execPath, [HOOK], {
+	const { status, stdout } = spawnSync(process.execPath, [HOOK], {
 		input: JSON.stringify(event),
 		encoding: "utf-8",
 	});
 	expect(status).toBe(0);
+	return stdout;
 };
 
 const run = (w, args) => {
@@ -647,6 +648,148 @@ describe("odin run --worktree, while another feature runs", () => {
 			]);
 			expect(text.indexOf("Stopped: ")).toBeGreaterThan(0);
 			expect(text.indexOf("Stopped: ")).toBeLessThan(text.indexOf(" 1. "));
+		},
+		TIMEOUT,
+	);
+
+	/** Both branches change src/base.ts, beta runs, and odin next has a step for alpha. */
+	const sharingWithStep = () => {
+		const w = sharing();
+		const intent = featureFile(w.main, "alpha", "intent.md", {
+			id: "intent",
+			branch: "feat/a",
+		});
+		expect(recordApproval(intent, [], w.main).decision).toBe("recorded");
+		return w;
+	};
+
+	it(
+		"odin run --questions tells a pair check that fails, and still lists the decision that is owed there",
+		() => {
+			const w = sharingWithStep();
+			put(w.a, "src/by-hand.ts", "export const mine = 1;\n");
+			put(runFolder(w, w.a), "overlap-started.json", "{");
+			const { exitCode, envelope } = run(w, ["--questions"]);
+			expect(exitCode).toBe(2);
+			const told = envelope.diagnostics.join("\n");
+			expect(told).toMatch(/^a: cannot read .*overlap-started\.json/m);
+			expect(told).toMatch(/^1 question waits for you$/m);
+			expect(told).toMatch(
+				/^ 1\. alpha s1 uncommitted, .* id [0-9a-f]{8}\.d,/m,
+			);
+		},
+		TIMEOUT,
+	);
+
+	const LATER = "One after the other";
+	const OTHER = JSON.stringify({
+		questions: [
+			{
+				question: "Which games?",
+				header: "Games",
+				options: [{ label: "Old" }, { label: "New" }],
+			},
+		],
+	});
+
+	it(
+		"One after the other stays answered in the list after the window's next answer, and starts nothing",
+		() => {
+			const w = sharingWithStep();
+			const { id, asked } = run(w, [`--worktree=${w.a}`]).envelope.data;
+			answerInWindow(w.main, asked, LATER);
+			answerInWindow(w.main, OTHER, "Old");
+			const listed = run(w, ["--questions"]);
+			expect(listed.envelope.summary).toBe(
+				"no open question; 1 answer is not carried out yet",
+			);
+			const { questions, ready } = listed.envelope.data;
+			expect(questions).toMatchObject([
+				{ kind: "overlap", id, answered: LATER },
+			]);
+			expect(questions[0].how).toMatch(/^Answered: do not ask it again/);
+			expect(validate(listed.envelope.data, runCommand.dataSchema)).toEqual([]);
+			expect(listed.text).toContain(`answered already: ${LATER}`);
+			expect(listed.text).not.toContain("Carry it out");
+			expect(ready).toEqual([]);
+			const again = run(w, [`--worktree=${w.a}`, "--max-steps=1"]);
+			expect(again.envelope.data.stopped).toBe("overlap");
+			expect(again.claude.calls()).toEqual([]);
+
+			answerInWindow(w.main, asked, "Start anyway");
+			expect(run(w, ["--questions"]).envelope.data.ready).toHaveLength(1);
+			// The newest answer counts, also once another one took its place.
+			answerInWindow(w.main, OTHER, "Old");
+			expect(run(w, ["--questions"]).envelope.data.questions).toMatchObject([
+				{ id, answered: null },
+			]);
+			answerInWindow(w.main, asked, "Start anyway");
+			const started = run(w, [`--worktree=${w.a}`, "--dry-run"]);
+			expect(started.envelope.data.stopped).toBe("dry-run");
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		[
+			"the files changed",
+			(w) => {
+				change(w.a, { "src/more.ts": "a\n" });
+				change(w.b, { "src/more.ts": "b\n" });
+			},
+		],
+		[
+			"another feature is at work in that worktree",
+			(w) => {
+				featureFile(w.main, "gamma", "intent.md", {
+					id: "intent",
+					branch: "feat/c",
+				});
+				approvedSlice(w.main, { slug: "gamma", id: "s1", branch: "feat/c" });
+				git(w.b, "switch", "-q", "-c", "feat/c");
+			},
+		],
+	])(
+		"One after the other is asked anew once %s",
+		(_what, happens) => {
+			const w = sharingWithStep();
+			const { id, asked } = run(w, [`--worktree=${w.a}`]).envelope.data;
+			answerInWindow(w.main, asked, LATER);
+			happens(w);
+			const { questions } = run(w, ["--questions"]).envelope.data;
+			expect(questions).toMatchObject([{ kind: "overlap", answered: null }]);
+			expect(questions[0].id).not.toBe(id);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a kept overlap answer that cannot be read is told, never read as no answer",
+		() => {
+			const w = sharingWithStep();
+			const { id, asked } = run(w, [`--worktree=${w.a}`]).envelope.data;
+			answerInWindow(w.main, asked, LATER);
+			put(commonDirOf(w.main), `odin/overlap-answers/${id}.json`, "{");
+			const { exitCode, envelope } = run(w, ["--questions"]);
+			expect(exitCode).toBe(2);
+			expect(envelope.diagnostics.join("\n")).toMatch(
+				/^a: cannot read .*overlap-answers/m,
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"the hook says when it cannot keep an overlap answer, and the window's last answer still counts",
+		() => {
+			const w = sharingWithStep();
+			const { asked } = run(w, [`--worktree=${w.a}`]).envelope.data;
+			put(commonDirOf(w.main), "odin/overlap-answers", "a file");
+			expect(answerInWindow(w.main, asked, "Start anyway")).toContain(
+				"cannot keep the answer to an overlap question",
+			);
+			expect(run(w, ["--questions"]).envelope.data.ready).toHaveLength(1);
+			expect(answerInWindow(w.main, OTHER, "Old")).toBe("");
 		},
 		TIMEOUT,
 	);

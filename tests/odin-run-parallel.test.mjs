@@ -507,6 +507,24 @@ describe("a decision that no session asked", () => {
 	);
 
 	it(
+		"with two features on one branch and no step logged, --questions says that it cannot tell which one",
+		() => {
+			const w = twoFeatures();
+			const beta = ".odin/artifacts/features/beta/intent.md";
+			put(w.main, beta, intentText({ branch: "feat/s1" }));
+			const stop = run(w, [`--worktree=${w.dir}`, "--feature", "beta"]);
+			expect(stop.envelope.data.id).toMatch(/\.d$/);
+			expect(existsSync(join(runFolder(w, w.dir), "steps.jsonl"))).toBe(false);
+			const { exitCode, envelope } = run(w, ["--questions"]);
+			expect(exitCode, JSON.stringify(envelope)).toBe(2);
+			expect(envelope.diagnostics.join("\n")).toMatch(
+				/^linked: cannot tell which feature may owe a decision \(.*2 features name branch feat\/s1: alpha, beta\).*--feature <slug>/m,
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"with two features on one branch, --feature finds the decision of the one it names",
 		() => {
 			const w = twoFeatures();
