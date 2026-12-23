@@ -154,21 +154,27 @@ export const netFileTargetsIn = (words, isComputed) =>
 		.filter(isNetFileCall)
 		.flatMap((word) => netFileTargets(word, isComputed));
 
+// The methods whose first path is where the content comes from.
+const NET_SOURCE_FIRST = new Set(["copy", "move", "replace"]);
+
 /** The firm path targets of one .NET file method call on `callWord`; a link
-    it makes keeps no odin exemption. A computed position with no word of its
+    it makes keeps no odin exemption, and the file a copy, move or replace
+    starts from is marked `isSource`. A computed position with no word of its
     own (an empty group) stands on the call's word. */
 function callTargets(call, callWord, isComputed) {
 	const method = NET_FILE_CALL.exec(call.name)[3].toLowerCase();
 	const count = NET_PATH_COUNTS.get(method) ?? 0;
 	const keepsOdin = method !== "createsymboliclink";
+	const hasSource = NET_SOURCE_FIRST.has(method);
 	return netArguments(call, isComputed)
 		.slice(0, count)
-		.filter(({ value, computed }) => value !== "" || computed)
-		.map(({ word, value, computed }) => ({
+		.map(({ word, value, computed }, at) => ({
 			word: word ?? callWord,
 			value,
 			computed,
 			keepsOdin,
 			firm: true,
-		}));
+			isSource: hasSource && at === 0,
+		}))
+		.filter(({ value, computed }) => value !== "" || computed);
 }

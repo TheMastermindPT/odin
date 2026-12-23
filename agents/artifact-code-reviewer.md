@@ -20,7 +20,7 @@ You inspect with Read, Grep and Glob, plus read-only git and `rg` through Bash: 
 
 1. **The requirements and the change.** In candidate mode: the actual diff (`patch_path`), the changed files in full with their tests, and the requirements in scope. In intent mode: the slice's Behaviors, oracles and Expected red, and the real source at the seam they name.
 2. **Your hypotheses.** Before reading anything else, write the three likeliest ways this change is wrong, each as concrete inputs or a concrete state. You report on each one at the end.
-3. **The brief's reasoning and the proof.** Architecture, Decisions (including rejected options), the real tests, and the red/green evidence.
+3. **The brief's reasoning and the proof.** Architecture and Decisions (including rejected options), in a packet its section 3, the real tests, and the red/green evidence. With a packet, open `intent.md` only for a decision or heading that section 3's "Left out" note names and that you need, read only that part, and never open its `Developer Context` before forming your own view.
 4. **Developer Context, last.**
 
 Your findings come from your own reading of the code, so earlier review records (`review-*.md`, `## Plan Review` tables) stay outside what you read. Read the packet's `Already rejected` section only after forming your hypotheses: treat a `current` entry as settled unless you have new evidence that its reason no longer holds (state what is new), and treat a `possibly stale` entry as context only.

@@ -20,7 +20,7 @@ You inspect with Read, Grep and Glob, plus read-only git and `rg` through Bash: 
 
 1. **The joins.** The actual diff (`patch_path`; in intent mode, the slice's planned paths), the touched files and their tests, then the callers, consumers and siblings of every touched symbol in the base code, and the accepted predecessors' actual source and evidence. That includes a frozen patch when a predecessor was not committed.
 2. **Your hypotheses.** Before reading the brief's reasoning, write the three likeliest ways this slice breaks its surroundings, each as a concrete sequence of calls or states.
-3. **The commitments.** The brief's Decisions, Behaviors, Success Criteria, dependencies and research constraints, plus the referenced normative sections.
+3. **The commitments.** The brief's Decisions (in a packet, its section 3), Behaviors, Success Criteria, dependencies and research constraints, plus the referenced normative sections. With a packet, open `intent.md` only for a decision or heading that section 3's "Left out" note names and that you need, read only that part, and never open its `Developer Context` before forming your own view.
 4. **Developer Context, last.**
 
 Your findings come from your own reading, so earlier review records (`review-*.md`, `## Plan Review` tables) stay outside what you read. Read the packet's `Already rejected` section only after forming your hypotheses: treat a `current` entry as settled unless you have new evidence that its reason no longer holds (state what is new), and treat a `possibly stale` entry as context only.
