@@ -100,14 +100,16 @@ Running `/odin:init` writes `.odin/config.json` with `"$schema": "./config.schem
 | `runners[].match` | Root-relative glob (`*`, `**`, `?` only) picking which test files a `runners` entry applies to. The first matching entry wins. | Auto-detected (`[]`) | `"web/tests/e2e/**"` |
 | `runners[].runner` | Test runner for matching files: `vitest`, `playwright`, `pytest`, or `jest`. | Auto-detected | `"playwright"` |
 | `runners[].root` | Folder the runner runs from, relative to the repository root (`"."` for the root). | Auto-detected | `"web"` |
-| `suite.command` | Full test suite command as a list of words. Only an `odin queue` run of these exact words from the root counts for `odin suite-proof`. | `null` (none) | `["pnpm", "test"]` |
-| `mutation.command` | Mutation test command as a list of words. `odin queue --mutation <base>` runs it from the root on the source files changed since `<base>`: `{files}` repeats its word once per file, `{files:,}` joins the files with commas. With neither, the command runs as written, not scoped. | `null` (none) | `["pnpm", "exec", "stryker", "run", "--mutate", "{files:,}"]` |
+| `suite.command` | Full test suite command as a list of words. Only an `odin queue` run of these exact words from the root counts for `odin suite-proof`. It runs without a shell (see below the table). | `null` (none) | `["pnpm", "test"]` |
+| `mutation.command` | Mutation test command as a list of words. `odin queue --mutation <base>` runs it from the root on the source files changed since `<base>`: `{files}` repeats its word once per file, `{files:,}` joins the files with commas. With neither, the command runs as written, not scoped. It runs without a shell too. | `null` (none) | `["pnpm", "exec", "stryker", "run", "--mutate", "{files:,}"]` |
 | `run.max_features` | How many features `odin run` moves at once from one window (integer `1` to `4`). | `2` | `3` |
 | `review.cross.driver` | Turns on opt-in headless cross-model review (`odin cross run`): `auto` or `agy`. Required when `review.cross` is set. | Off (`review.cross` is `null`) | `"auto"` |
 | `review.cross.model` | Optional model name passed to the cross-model driver. | Driver default | `"gpt-5"` |
 | `review.cross.effort` | Optional reasoning effort for the cross-model driver: `low`, `medium`, `high`, `xhigh`, or `max`. | Driver default | `"high"` |
 | `guidance.mode` | How folder-level `AGENTS.md` guidance reaches Claude: `inline` (loaded via `CLAUDE.md` shims) or `shadow` (injected by hook when files are touched). | `"inline"` | `"shadow"` |
 | `maturity` | How strict advisory checks and `odin migrations` are: `prototype`, `standard`, or `production`. Never relaxes safety gates. | `"standard"` | `"production"` |
+
+`suite.command` and `mutation.command` start one program, without a shell. A command that joins steps or redirects output (`&&`, `||`, `;`, `|`, `>`) is refused, because only its first part would run: put the steps in one script and name that script, like `["npm", "run", "check"]`. `odin init`, `odin doctor`, `odin queue` and `odin suite-proof` name such a command, and `odin init --suite "<command>" --write` replaces a saved suite command. `$VAR` and backticks are refused only when typed without quotes in `odin init --suite`; in the config file they are plain text and are never expanded. In `--suite`, write a Windows path with `/` or in single quotes.
 
 ```json
 {

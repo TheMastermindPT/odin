@@ -15,6 +15,11 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import {
+	lineProblem,
+	lostBackslash,
+	wordsProblem,
+} from "../skills/_shared/shell-need.mjs";
 import { shellWords } from "../skills/_shared/shell-word.mjs";
 import { UsageError } from "./contract.ts";
 
@@ -141,9 +146,21 @@ export const detectSuite = (
 // A control character (a newline, a carriage return, a tab inside quotes...) in a word.
 const CONTROL = /\p{Cc}/u;
 
+/** Throws when `line` would lose a backslash or needs a shell, or when its `words` are
+    refused, as `odin queue` would refuse them (shell-need.mjs). */
+const requireNoShell = (line: string, words: readonly string[]): void => {
+	const found = wordsProblem(words);
+	const problem =
+		lostBackslash(line) ??
+		lineProblem(line) ??
+		(found && `word ${found.at + 1} ${found.problem}`);
+	if (problem !== null) throw new UsageError(`--suite: ${problem}`);
+};
+
 /** The words of `--suite`'s line, split as odin reads command lines (shell-word.mjs);
-    a blank line, an empty word, a control character in a word, an open quote or an
-    expansion inside double quotes is a usage error. */
+    a blank line, an empty word, a control character in a word, an open quote, an
+    expansion inside double quotes, a backslash that would be lost or a line that needs a
+    shell (shell-need.mjs) is a usage error. */
 export const suiteWords = (line: string): string[] => {
 	let words: string[];
 	try {
@@ -159,5 +176,6 @@ export const suiteWords = (line: string): string[] => {
 		throw new UsageError(
 			"--suite: a word holds a control character (a newline, a carriage return...); give the command on one line",
 		);
+	requireNoShell(line, words);
 	return words;
 };

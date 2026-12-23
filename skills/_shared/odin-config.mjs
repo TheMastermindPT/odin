@@ -71,6 +71,10 @@
 // runs with the changed files where its placeholders name them (mutation-words.mjs). Null
 // when left out.
 //
+// Neither command runs in a shell. One that needs it (`&&`, `>`) is read like any other
+// here, so that it stops no reader of another key: what runs, proves or shows a command
+// refuses it (shell-need.mjs commandProblem).
+//
 // Importable: CONFIG_PATH, CROSS_DRIVERS, CROSS_EFFORTS, OdinConfigError, parseOdinConfig,
 // loadOdinConfig, matchesGlob, isGlob, isRootRelative, isFolder, isRatchetId,
 // allowsFinding, and the vocabularies src/config-schema.ts builds the config's JSON
@@ -82,7 +86,6 @@ import { join } from "node:path";
 import { nearestWithin } from "./edit-distance.mjs";
 import { placeholderProblem } from "./mutation-words.mjs";
 import { SECRET_RULE_IDS, UNCHECKED_RULE_IDS } from "./secret-rules.mjs";
-
 export const CONFIG_PATH = ".odin/config.json";
 
 export const RUNNER_NAMES = ["vitest", "playwright", "pytest", "jest"];
