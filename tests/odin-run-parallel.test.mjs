@@ -34,7 +34,14 @@ import {
 } from "../src/run-load.ts";
 import { fakeClaude } from "./helpers/fake-claude.mjs";
 import { item, mapOf, putMap } from "./helpers/maps.mjs";
-import { commit, S1, withRunner, world } from "./helpers/next-fixtures.mjs";
+import {
+	commit,
+	intentText,
+	S1,
+	sliceText,
+	withRunner,
+	world,
+} from "./helpers/next-fixtures.mjs";
 import { commonDirOf, git, gitDirOf, put, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
@@ -466,6 +473,89 @@ describe("a decision that no session asked", () => {
 		keep("alpha");
 		expect(provenanceFor(`${w.main}/${S1}`, w.main).provenance).not.toBe(null);
 	});
+
+	it(
+		"an approval picked in the main checkout is proven before any step was logged in the worktree",
+		() => {
+			const w = twoFeatures();
+			put(w.main, S1, sliceText({ ids: ["B1"] }));
+			const { envelope } = run(w, [`--worktree=${w.dir}`]);
+			const { id, asked, state } = envelope.data;
+			expect(state).toBe("re-approve");
+			expect(existsSync(join(runFolder(w, w.dir), "steps.jsonl"))).toBe(false);
+			const proof = (feature = "alpha") =>
+				provenanceFor(
+					`${w.main}/${S1.replace("/alpha/", `/${feature}/`)}`,
+					w.main,
+				).provenance;
+			const keep = (label) => {
+				answerInWindow(w.main, asked, label);
+				const kept = run(w, [`--answer-to=${id}`, `--answer=${label}`]);
+				expect(kept.exitCode, JSON.stringify(kept.envelope)).toBe(0);
+			};
+
+			keep("2. Request changes");
+			expect(proof()).toBe(null);
+			keep("1. Approve");
+			expect(proof()?.questions[0]).toMatchObject({
+				header: id,
+				answer: "1. Approve",
+			});
+			expect(proof("beta")).toBe(null);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"with two features on one branch, --feature finds the decision of the one it names",
+		() => {
+			const w = twoFeatures();
+			const beta = ".odin/artifacts/features/beta/intent.md";
+			put(w.main, beta, intentText({ branch: "feat/s1" }));
+			const stop = run(w, [`--worktree=${w.dir}`, "--feature", "beta"]);
+			const { id, asked } = stop.envelope.data;
+			expect(id, JSON.stringify(stop.envelope)).toMatch(/\.d$/);
+			expect(stop.text).toContain(
+				`Answer with odin run --answer-to=${id} --answer="<text>" --feature beta`,
+			);
+			const give = (to, feature) =>
+				run(w, [
+					`--answer-to=${to}`,
+					"--answer=1. Approve",
+					"--feature",
+					feature,
+				]);
+
+			// Not heard by the hook, another feature, another id: nothing is kept.
+			expect(give(id, "beta").envelope.summary).toMatch(/is not to/);
+			answerInWindow(w.main, asked, "1. Approve");
+			for (const [to, feature] of [
+				[id, "alpha"],
+				["0badc0de.d", "beta"],
+			])
+				expect(give(to, feature).envelope.summary).toMatch(
+					/^no decision has the id/,
+				);
+			expect(answerOf(w.dir)).toBe(null);
+
+			const kept = give(id, "beta");
+			expect(kept.exitCode, JSON.stringify(kept.envelope)).toBe(0);
+			expect(kept.envelope.next).toBe(
+				`odin run --worktree="${w.dir}" --feature beta`,
+			);
+			expect(answerOf(w.dir)).toMatchObject({
+				questions: [{ header: id, answer: "1. Approve" }],
+				decision: { id, feature: "beta", grants: "approve" },
+			});
+
+			// A label that is not Odin's own is kept and grants nothing.
+			const words = ["1. Aprovar", "2. Pedir alteracoes"];
+			answerInWindow(w.main, translated(asked, words), "1. Aprovar");
+			expect(give(id, "beta").exitCode).toBe(0);
+			expect(answerOf(w.dir)?.decision.grants).toBe(null);
+		},
+		TIMEOUT,
+	);
 });
 
 describe("run.max_features", () => {

@@ -155,7 +155,11 @@ example, by also asserting what must show); use `--unproven` only when it honest
 cannot. Its question tells the developer that the test passes without the code, so
 it does not show that the code works. Any other proof that ran and did not hold
 (not-found, skipped, mixed, failed-to-load, flaky, or a pin that is not green), and a
-preflight, cannot be let go.
+preflight, cannot be let go. When several tests of one behaviour did not hold, each is
+named on its own, and any one that failed blocks the waiver. For a slice in a linked
+worktree, the developer may answer in that worktree's window or in the main checkout's:
+run the call in the linked worktree both times. Only the newest answer of the two windows
+counts, so after a newer answer to anything else the question is asked again.
 
 It takes a feature's slice files and commits only. A flat brief, and a candidate kept as
 a frozen snapshot, have no record: write the acceptance (who, when, which candidate and

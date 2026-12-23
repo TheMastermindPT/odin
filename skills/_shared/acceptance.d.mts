@@ -1,6 +1,6 @@
 // Types of acceptance.mjs, for src/ and the TypeScript tests (allowJs is off).
 
-import type { Provenance } from "./approval.mjs";
+import type { LastAnswer, Provenance } from "./approval.mjs";
 
 /** One acceptance as it is kept on disk. */
 export type AcceptanceRecord = {
@@ -48,6 +48,11 @@ export declare const planAcceptance: (
 			/** The full id, and the worktree it was resolved in. */
 			readonly commit: string;
 			readonly worktree: string;
+			/** The contract that holds now, and when it was approved (ms), if that is told. */
+			readonly contract: {
+				readonly hash: string;
+				readonly at: number | undefined;
+			};
 	  }
 	| AcceptanceRefusal;
 
@@ -59,6 +64,9 @@ export declare const recordAcceptance: (
 		/** `<path:line>` where the acceptance is written; then no human answer is claimed. */
 		readonly evidence?: string | undefined;
 		readonly unproven?: Unproven | undefined;
+		/** The human answer that the caller matched with the very question it asked: the
+		    record comes from this one, and no other is looked for. */
+		readonly answer?: LastAnswer | undefined;
 		readonly now?: number;
 		readonly windowMs?: number;
 	},

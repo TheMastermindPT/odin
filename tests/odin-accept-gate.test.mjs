@@ -1,23 +1,25 @@
 // tests/odin-accept-gate.test.mjs: `odin accept` records an acceptance only when the proof
 // record shows, for that slice at that commit, a passing preflight and every red and pin
 // it lists proven (src/accept-gate.ts). `--check` says the same before the question and
-// writes nothing; `--unproven` is the developer's own yes to a named gap. Covered: the
+// writes nothing; `--unproven` is in odin-accept-waiver.test.mjs. Covered: the
 // commit amended after its proof, a fast lane's combined commit, a fix round, a behaviour
 // with tests in two files, a test no behaviour id titles, a whole test file, a record
 // made in another worktree or torn, a contract changed after its proofs, a run of no
 // planned test, the printed commands run as printed, and an acceptance recorded before
 // this check. Real repositories, in-process.
 
-import { createHash } from "node:crypto";
-import { appendFileSync, readdirSync, readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { contractHash } from "../skills/_shared/test-contract.mjs";
-import { acceptCommand } from "../src/accept.ts";
-import { envelopeSchema } from "../src/contract.ts";
-import { missingOf } from "../src/next-state.ts";
-import { validate } from "./helpers/json-schema.ts";
+import {
+	accept,
+	aTest,
+	on,
+	owedOf,
+	recordsIn,
+} from "./helpers/accept-fixtures.mjs";
 import {
 	approved,
 	commit,
@@ -36,64 +38,12 @@ import {
 	withRunner,
 	world,
 } from "./helpers/next-fixtures.mjs";
-import {
-	commonDirOf,
-	git,
-	gitDirOf,
-	put,
-	status,
-	temps,
-} from "./helpers/status.mjs";
+import { commonDirOf, git, put, status, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
 const TIMEOUT = scaled(180_000);
 const { temp, clean } = temps("odin-accept-gate-");
 afterEach(clean);
-
-const EVIDENCE = ".odin/evidence/features/alpha/slices/01-s1";
-
-const accept = (cwd, ...args) => {
-	const out = odin(cwd, ["accept", ...args]);
-	expect(validate(out.envelope, envelopeSchema(acceptCommand))).toEqual([]);
-	return out;
-};
-
-const recordsIn = (dir) =>
-	readdirSync(join(dir, EVIDENCE)).filter((n) => n.startsWith("accepted-"));
-
-/** What the refusal names: one `<what>` and its `<run>` per missing proof. */
-const owedOf = ({ envelope }) => envelope.data.owed;
-
-/** The base every fixture line is judged on: main. */
-const on = (w) => ({ base: w.X });
-
-/** One test of a proof line. */
-const aTest = (id, behaviour, bucket) => ({
-	id,
-	behaviour,
-	bucket,
-	two_sided: null,
-	two_sided_why: null,
-});
-
-/** The latest human answer of the worktree: `answer` to `question`. */
-const answer = (dir, question, picked) =>
-	put(
-		gitDirOf(dir),
-		"odin/last-answer.json",
-		JSON.stringify({
-			at: new Date().toISOString(),
-			session_id: "session",
-			worktree: dir,
-			questions: [
-				{
-					header: "Checkpoint",
-					question_sha256: createHash("sha256").update(question).digest("hex"),
-					answer: picked,
-				},
-			],
-		}),
-	);
 
 describe("odin accept without its proofs", () => {
 	it.each([
@@ -760,210 +710,6 @@ describe("the record itself", () => {
 			expect(ran.exitCode).toBe(0);
 			for (const b of ["B1", "B2"]) redAt(linked, w.Y, b, on(w));
 			expect(accept(w.dir, w.s1, "--commit", w.Y).exitCode).toBe(0);
-		},
-		TIMEOUT,
-	);
-});
-
-describe("accepting without a proof, knowingly", () => {
-	const WHY = "the test database is not installed";
-	const owing = () => {
-		const w = world(temp());
-		preflightAt(w.dir, w.Y, "acceptable", on(w));
-		redAt(w.dir, w.Y, "B1", on(w));
-		return w;
-	};
-	const call = (w) => [S1, "--commit", w.Y, "--unproven", WHY];
-
-	it(
-		"prints the question to ask, and records only on its own answer",
-		() => {
-			const w = owing();
-			const asked = accept(w.dir, ...call(w));
-			expect(asked.exitCode).toBe(1);
-			const { question } = asked.envelope.data;
-			expect(question.question).toBe(
-				`Slice 01-s1 of feature alpha at commit ${short(w.Y)}: no program has seen the proof of parse-v1 B2 (red). It cannot be made here: ${WHY}. Accept the slice without it?`,
-			);
-			expect(asked.envelope.next).toMatch(/^none \(/);
-			// The ordinary checkpoint's yes, and a no to the real question, are no waiver.
-			answer(w.dir, "Accept this slice?", "Accept without proof");
-			expect(accept(w.dir, ...call(w)).exitCode).toBe(1);
-			answer(w.dir, question.question, "Do not accept");
-			expect(accept(w.dir, ...call(w)).exitCode).toBe(1);
-			expect(recordsIn(w.dir)).toEqual([]);
-
-			answer(w.dir, question.question, question.options[0].label);
-			const done = accept(w.dir, ...call(w));
-			expect(done.exitCode).toBe(0);
-			const unproven = { proofs: ["parse-v1 B2 (red)"], reason: WHY };
-			expect(done.envelope.data.unproven).toEqual(unproven);
-			const [name] = recordsIn(w.dir);
-			expect(
-				JSON.parse(readFileSync(join(w.dir, EVIDENCE, name), "utf-8")).unproven,
-			).toEqual(unproven);
-			const { data } = status(w.dir).envelope;
-			expect(data.features[0].slices[0].acceptance).toMatchObject({
-				state: "accepted",
-				unproven,
-			});
-			expect(data.lines.find((l) => l.startsWith("slices:"))).toContain(
-				`accepted @ ${short(w.Y)} without proof of parse-v1 B2 (red): ${WHY}`,
-			);
-		},
-		TIMEOUT,
-	);
-
-	it(
-		"a yes given for one commit does not cover the next",
-		() => {
-			const w = owing();
-			const { question } = accept(w.dir, ...call(w)).envelope.data;
-			answer(w.dir, question.question, question.options[0].label);
-			const Y2 = commit(w.dir, "src/a.mjs", "a\n", "more");
-			preflightAt(w.dir, Y2, "acceptable", on(w));
-			redAt(w.dir, Y2, "B1", on(w));
-			const out = accept(w.dir, S1, "--commit", Y2, "--unproven", WHY);
-			expect(out.exitCode).toBe(1);
-			expect(out.envelope.data.question.question).toContain(short(Y2));
-			expect(recordsIn(w.dir)).toEqual([]);
-		},
-		TIMEOUT,
-	);
-
-	it.each(["not-found", "skipped", "mixed", "failed-to-load", "flaky"])(
-		"a red that came out %s cannot be waived",
-		(bucket) => {
-			const w = owing();
-			redAt(w.dir, w.Y, "B2", { ...on(w), bucket });
-			const failed = accept(w.dir, ...call(w));
-			expect(failed.exitCode).toBe(1);
-			expect(failed.envelope.data.question).toBeNull();
-			expect(failed.envelope.data.reason).toContain("cannot stand for");
-		},
-		TIMEOUT,
-	);
-
-	it(
-		"a preflight cannot be waived",
-		() => {
-			const bare = world(temp());
-			expect(accept(bare.dir, ...call(bare)).envelope.data.question).toBeNull();
-		},
-		TIMEOUT,
-	);
-
-	const passes = (behaviour) =>
-		`the test of ${behaviour} passes without this slice's code, so it does not show that the code works`;
-
-	it(
-		"a test that passes without the code is waived only by the answer to a question that says so",
-		() => {
-			const w = owing();
-			redAt(w.dir, w.Y, "B2", { ...on(w), bucket: "passed" });
-			const why = "it says what must not show, and the base shows nothing";
-			const waive = () => accept(w.dir, S1, "--commit", w.Y, "--unproven", why);
-			const asked = waive();
-			expect(asked.exitCode).toBe(1);
-			const { question } = asked.envelope.data;
-			expect(question.question).toBe(
-				`Slice 01-s1 of feature alpha at commit ${short(w.Y)}: ${passes("parse-v1 B2 (red)")}. The reason given: ${why}. Accept the slice without it?`,
-			);
-			answer(w.dir, "Accept this slice?", "Accept without proof");
-			expect(waive().exitCode).toBe(1);
-			expect(recordsIn(w.dir)).toEqual([]);
-			answer(w.dir, question.question, question.options[0].label);
-			expect(waive().envelope.data).toMatchObject({
-				decision: "recorded",
-				unproven: { proofs: ["parse-v1 B2 (red)"], reason: why },
-			});
-			expect(next(w.dir).envelope.data.state).not.toBe("proof-failed");
-		},
-		TIMEOUT,
-	);
-
-	it(
-		"a yes to a proof that was never made does not cover the test once it ran and passed",
-		() => {
-			const w = owing();
-			const { question } = accept(w.dir, ...call(w)).envelope.data;
-			answer(w.dir, question.question, question.options[0].label);
-			redAt(w.dir, w.Y, "B2", { ...on(w), bucket: "passed" });
-			expect(accept(w.dir, ...call(w)).exitCode).toBe(1);
-			expect(recordsIn(w.dir)).toEqual([]);
-		},
-		TIMEOUT,
-	);
-
-	const PASSED = "not-red (passed)";
-	it.each([
-		["alone", [PASSED], "green"],
-		["beside a proven one", ["proven", PASSED], "green"],
-		["before a mixed one", [PASSED, "not-red (mixed)"], null],
-		["after a mixed one", ["not-red (mixed)", PASSED], null],
-	])(
-		"with no planned call, a test that passed %s: %j gives %j",
-		(_title, states, waivable) => {
-			const line = { verdict: "acceptable", where: "x", summary: "" };
-			const look = {
-				preflight: () => line,
-				rows: () => [],
-				runs: () =>
-					states.map((state, i) => ({
-						kind: "red",
-						test: `tests/a.test.mjs::B1: ${i}`,
-						behaviour: "B1",
-						state,
-					})),
-				behaviours: () => [{ id: "B1", kind: "red" }],
-				calls: () => [],
-				note: () => {},
-			};
-			const built = {
-				file: S1,
-				abs: S1,
-				feature: "alpha",
-				contract: "parse-v1",
-				base: "b".repeat(40),
-				candidate: "c".repeat(40),
-				preflight: "odin preflight",
-			};
-			expect(missingOf(look, built).map((m) => m.waivable)).toEqual([waivable]);
-		},
-	);
-
-	it(
-		"one question tells a missing proof from a test that passes without the code",
-		() => {
-			const w = world(temp());
-			preflightAt(w.dir, w.Y, "acceptable", on(w));
-			redAt(w.dir, w.Y, "B2", { ...on(w), bucket: "passed" });
-			expect(
-				accept(w.dir, ...call(w)).envelope.data.question.question,
-			).toContain(
-				`no program has seen the proof of parse-v1 B1 (red), and ${passes("parse-v1 B2 (red)")}. The reason given: ${WHY}.`,
-			);
-		},
-		TIMEOUT,
-	);
-
-	it(
-		"with nothing missing, no reason, or beside --evidence the flag is a broken call",
-		() => {
-			const w = owing();
-			const both = accept(w.dir, ...call(w), "--evidence", `${S1}:1`);
-			expect(both.exitCode).toBe(2);
-			expect(both.envelope.summary).toContain(
-				"run this call again without --evidence",
-			);
-			expect(
-				accept(w.dir, S1, "--commit", w.Y, "--unproven", " ").exitCode,
-			).toBe(2);
-			redAt(w.dir, w.Y, "B2", on(w));
-			const out = accept(w.dir, ...call(w));
-			expect(out.exitCode).toBe(2);
-			expect(out.envelope.summary).toContain("--unproven");
-			expect(recordsIn(w.dir)).toEqual([]);
 		},
 		TIMEOUT,
 	);

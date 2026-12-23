@@ -3,7 +3,9 @@
 // the run logs (run-fleet.ts), and every decision that no session asked, which `odin next`
 // gives for each worktree where an `odin run` was and none is now (run-decision.ts). A
 // step whose session was interrupted is such a decision (its stage is `interrupted`). A
-// worktree where a run can go on is named too. It starts and changes nothing. Exit 0: no
+// worktree where a run can go on is named too; one that `odin run` would not start beside
+// the features at work (run-overlap.ts) is the question it asks then (stage `overlap`), or
+// is held, with the reason. It starts and changes nothing. Exit 0: no
 // open question. Exit 1: a person answers. Exit 2: a worktree cannot be told, so the list
 // may lack one: the lines, with a row for that worktree, are then the diagnostics of the
 // broken envelope.
@@ -21,7 +23,10 @@ import {
 	logAt,
 	type Place,
 } from "./run-fleet.ts";
+import { runningPaths } from "./run-limit.ts";
 import type { Newest } from "./run-log.ts";
+import { featureAt, type Gate, gateStart, isStarted } from "./run-overlap.ts";
+import { overlapQuestion } from "./run-overlap-stop.ts";
 import { idOf, questionText } from "./run-show.ts";
 import { worktreeFlag } from "./run-target.ts";
 import type { Repo } from "./status-git.ts";
@@ -67,13 +72,15 @@ type Row = {
 
 /** Something that waits for the developer. */
 type Waiting = Row & {
-	readonly kind: "question" | "decision";
+	readonly kind: "question" | "decision" | "overlap";
 	readonly id: string;
 	/** When it was asked, or the run stopped for it (ms). */
 	readonly at: number;
 	readonly asked: string;
 	/** The answer a decision has, while it is not carried out; else null. */
 	readonly answered: string | null;
+	/** How it is answered, when that is not `--answer-to`. */
+	readonly how?: string;
 };
 
 const rowOf = (path: string, { step }: Newest): Row => ({
@@ -96,18 +103,50 @@ type Found = {
 	readonly working: readonly Row[];
 	/** Where `odin run` can go on. */
 	readonly ready: readonly Row[];
+	/** One line for each feature that needs one at work. */
+	readonly held: readonly string[];
 	/** One line for each worktree that cannot be told. */
 	readonly unknown: readonly string[];
 	readonly gone: readonly Gone[];
 };
 
-const NOTHING = { waiting: [], working: [], ready: [], unknown: [] };
+const NOTHING = { waiting: [], working: [], ready: [], held: [], unknown: [] };
+
+/** The worktree of a run that is not going on, and what tells how it would start. */
+type At = {
+	readonly repo: Repo;
+	readonly worktree: string;
+	readonly now: number;
+};
+
+/** What `odin run` would do at the start in `worktree`, beside the features at work. */
+const gateAt = ({ repo, worktree, now }: At): Gate => {
+	const home = { commonDir: repo.commonDir, root: worktree };
+	if (isStarted(logAt(repo, worktree).root, featureAt(worktree)))
+		return { kind: "go", lines: [] };
+	const others = runningPaths(home);
+	return gateStart(home, { own: worktree, others, window: repo, now });
+};
+
+/** What waits at the start of a run in a worktree that owes no decision. */
+const readyIn = (at: At, idle: Idle): Omit<Found, "gone"> => {
+	const { worktree } = at;
+	const { label, state, since } = idle;
+	const gate = gateAt(at);
+	if (gate.kind === "depends")
+		return { ...NOTHING, held: [`Stopped: ${label}: ${gate.reason}`] };
+	if (gate.kind === "go")
+		return { ...NOTHING, ready: [{ label, stage: state, worktree }] };
+	const question = overlapQuestion(gate, { name: label, own: worktree });
+	const row = { label, stage: "overlap", worktree, at: since, answered: null };
+	return { ...NOTHING, waiting: [{ ...row, ...question, kind: "overlap" }] };
+};
 
 /** What a worktree owes in which nothing runs. */
-const owedIn = (worktree: string, idle: Idle): Omit<Found, "gone"> => {
-	const { label, state, decision, since: at, answered } = idle;
-	if (decision === null)
-		return { ...NOTHING, ready: [{ label, stage: state, worktree }] };
+const owedIn = (where: At, idle: Idle): Omit<Found, "gone"> => {
+	const { worktree } = where;
+	const { label, decision, since: at, answered } = idle;
+	if (decision === null) return readyIn(where, idle);
 	const { id, asked } = decision;
 	const isInterrupted = decision.state === INTERRUPTED;
 	const stage = isInterrupted ? INTERRUPTED : "decision";
@@ -119,11 +158,8 @@ const owedIn = (worktree: string, idle: Idle): Omit<Found, "gone"> => {
 };
 
 /** What a worktree with no open question and no session at work holds. */
-const idleIn = (
-	repo: Repo,
-	worktree: string,
-	env: NodeJS.ProcessEnv,
-): Omit<Found, "gone"> => {
+const idleIn = (at: At, env: NodeJS.ProcessEnv): Omit<Found, "gone"> => {
+	const { repo, worktree } = at;
 	try {
 		const log = logAt(repo, worktree);
 		if (isFollowed(log)) {
@@ -132,17 +168,17 @@ const idleIn = (
 			return { ...NOTHING, working: [{ label, stage, worktree }] };
 		}
 		const idle = idleAt(repo, worktree, env);
-		return idle === null ? NOTHING : owedIn(worktree, idle);
+		return idle === null ? NOTHING : owedIn(at, idle);
 	} catch (error) {
 		const why = error instanceof Error ? error.message : String(error);
 		return { ...NOTHING, unknown: [`${basename(worktree)}: ${why}`] };
 	}
 };
 
-const foundIn = (repo: Repo, env: NodeJS.ProcessEnv): Found => {
+const foundIn = (repo: Repo, now: number, env: NodeJS.ProcessEnv): Found => {
 	const places = fleetOf(repo);
 	const idle = ofKind(places, "idle").map(({ path }) =>
-		idleIn(repo, path, env),
+		idleIn({ repo, worktree: path, now }, env),
 	);
 	const working = ofKind(places, "working");
 	const unknown = ofKind(places, "unknown");
@@ -156,6 +192,7 @@ const foundIn = (repo: Repo, env: NodeJS.ProcessEnv): Found => {
 			...idle.flatMap((one) => one.working),
 		],
 		ready: idle.flatMap((one) => one.ready),
+		held: idle.flatMap((one) => one.held),
 		unknown: [
 			...unknown.map(({ path, state }) => `${basename(path)}: ${state.why}`),
 			...idle.flatMap((one) => one.unknown),
@@ -207,16 +244,19 @@ const rowsOf = (found: Found, now: number): readonly string[] => [
 	...found.unknown,
 	workingLine(found.working),
 	...found.ready.map(readyRow),
+	...found.held,
 	...found.gone.map(goneRow),
 ];
 
-const dataOf = ({ waiting, working, ready, gone }: Found) => ({
-	questions: waiting.map(({ at, ...one }) => ({
+const dataOf = ({ waiting, working, ready, held, gone }: Found) => ({
+	questions: waiting.map(({ at, how = null, ...one }) => ({
 		...one,
+		how,
 		asked_at: new Date(at).toISOString(),
 	})),
 	working,
 	ready,
+	held: [...held],
 	gone: gone.map(goneRow),
 });
 
@@ -226,7 +266,7 @@ export const listQuestions = (
 	now: number,
 	env: NodeJS.ProcessEnv,
 ): CommandResult => {
-	const found = foundIn(repo, env);
+	const found = foundIn(repo, now, env);
 	const rows = rowsOf(found, now);
 	const { length: open } = found.waiting;
 	const { length: unknown } = found.unknown;
@@ -255,16 +295,20 @@ const WHERE = { label: TEXT, stage: TEXT, worktree: TEXT };
 export const LIST_SCHEMA = schema.object({
 	questions: schema.array(
 		schema.object({
-			kind: schema.oneOfValues(["question", "decision"]),
+			kind: schema.oneOfValues(["question", "decision", "overlap"]),
 			id: TEXT,
 			...WHERE,
 			asked_at: TEXT,
 			/** The input of AskUserQuestion as JSON, or the words as they came. */
 			asked: TEXT,
 			answered: schema.oneOf(TEXT, schema.null()),
+			/** How it is answered, when that is not `--answer-to`. */
+			how: schema.oneOf(TEXT, schema.null()),
 		}),
 	),
 	working: schema.array(schema.object(WHERE)),
 	ready: schema.array(schema.object(WHERE)),
+	/** A feature that needs one at work: the reason. */
+	held: schema.array(TEXT),
 	gone: schema.array(TEXT),
 });
