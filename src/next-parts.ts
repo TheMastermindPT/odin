@@ -12,6 +12,7 @@
 import { basename } from "node:path";
 import { shellLine } from "../skills/_shared/shell-word.mjs";
 import { integrationBase } from "./call-context.ts";
+import { nameDefault } from "./integration-refs.ts";
 import type { Lane, NextReads } from "./next-read.ts";
 import {
 	BASE_MARK,
@@ -137,6 +138,8 @@ export type FirstWork = {
 	readonly isBuilt: () => boolean;
 	/** The base its newest preflight ran on, or null. */
 	readonly ranOn: () => string | null;
+	/** The preflight call of the work, its base left to fill in. */
+	readonly preflight: () => string;
 };
 
 /** The base a preflight of the work ran on, which is then told, or null. */
@@ -148,6 +151,20 @@ const ranBase = (r: NextReads, { ranOn }: FirstWork): string | null => {
 		);
 	return base;
 };
+
+/** The stop when git tells no base and no preflight ran, with what a person does. */
+const untoldBase = (
+	r: NextReads,
+	found: Extract<ReturnType<typeof integrationBase>, { why: string }>,
+	work: FirstWork,
+): Unsure =>
+	unsure(
+		found.why,
+		found.hasNoRef === true
+			? nameDefault(r.root, work.preflight())
+			: "a person settles it in git (pull or push main to bring main and origin/HEAD together), then runs odin next again",
+		found.detail,
+	);
 
 /** The base a first slice (or a flat design) at `candidate` is judged against; noted
     when another one was passed over. Where git tells none (no integration ref, or work on
@@ -164,12 +181,7 @@ export const firstBase = (
 	if ("why" in found) {
 		const ran = ranBase(r, work);
 		if (ran !== null) return ran;
-		throw unsure(
-			found.why,
-			found.settle ??
-				"a person settles it in git (pull or push main to bring main and origin/HEAD together), then runs odin next again",
-			[...(found.detail ?? [])],
-		);
+		throw untoldBase(r, found, work);
 	}
 	if (found.sha === candidate) return ranBase(r, work) ?? candidate;
 	if (found.isHeld === true && !work.isBuilt()) return candidate;

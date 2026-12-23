@@ -122,6 +122,25 @@ describe("whole-file tests in Python and JavaScript", () => {
 	);
 
 	it(
+		"the same base written short and long is one base: the silent line proves neither",
+		() => {
+			const w = built([{ path: PY }, { path: JS }]);
+			approved(
+				w.dir,
+				S1,
+				writtenSlice(
+					linesOf([{ path: PY, red: w.X.slice(0, 8) }, { path: JS }]),
+				),
+				["parse-v1"],
+			);
+			preflightAt(w.dir, w.Y, "acceptable", { base: w.X });
+			wholeAt(w, undefined);
+			expect(check(w).envelope.data.owed).toHaveLength(2);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"a line that does not say what it ran proves neither, and is told",
 		() => {
 			const w = mixed();
@@ -162,9 +181,12 @@ describe("whole-file tests of one language", () => {
 		TIMEOUT,
 	);
 
-	it(
-		"reds expected on two bases are two runs",
-		() => {
+	it.each([
+		["a line that says what it ran", { language: "other", runner: ". node v" }],
+		["a line from before that was kept", undefined],
+	])(
+		"reds expected on two bases are two runs, told apart by the base: %s",
+		(_, whole) => {
 			const w = built([{ path: JS }, { path: "tests/c.test.mjs" }]);
 			git(w.dir, "commit", "-q", "--allow-empty", "-m", "more");
 			const Z = git(w.dir, "rev-parse", "HEAD");
@@ -180,10 +202,12 @@ describe("whole-file tests of one language", () => {
 				["parse-v1"],
 			);
 			preflightAt(w.dir, Z, "acceptable", { base: w.X });
-			wholeAt({ ...w, Y: Z }, { language: "other", runner: ". node vitest" });
+			wholeAt({ ...w, Y: Z }, whole);
 			const owed = next(w.dir).envelope;
 			expect(owed.data.state).toBe("red-owed");
 			expect(owed.next).toContain(`--base ${w.Y}`);
+			wholeAt({ ...w, Y: Z, X: w.Y }, whole);
+			expect(next(w.dir).envelope.data.state).toBe("review-or-accept");
 		},
 		TIMEOUT,
 	);

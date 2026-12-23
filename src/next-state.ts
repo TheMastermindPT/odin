@@ -139,6 +139,20 @@ export type Built = {
 	readonly candidate: string;
 	/** The preflight call that works these out again, or that names them. */
 	readonly preflight: string;
+	/** True for a fix round: only what ran on `base` itself, the commit before the fix,
+	    counts for it. */
+	readonly isFix?: boolean;
+	/** Set when no commit says it is the round's, so that nothing can prove it yet: why, and
+	    what a person does. */
+	readonly halt?: { readonly why: string; readonly settle: string };
+};
+
+/** A behaviour with a Test line that names several tests: their ids, and what to write on
+    the line. */
+type Unnamed = {
+	readonly id: string;
+	readonly tests: readonly string[];
+	readonly fix: string;
 };
 
 /** The reads judgeBuilt needs. */
@@ -153,9 +167,7 @@ export type SliceLook = {
 	/** Every reprove-red call preflight's own check prints for the built slice. */
 	readonly calls: (built: Built) => readonly ProofCall[];
 	/** The behaviours with a Test line that names several tests, and what to write on it. */
-	readonly unnamed: (
-		built: Built,
-	) => readonly { readonly id: string; readonly fix: string }[];
+	readonly unnamed: (built: Built) => readonly Unnamed[];
 	/** Tells the caller something that changes no step. */
 	readonly note: (text: string) => void;
 };
@@ -264,21 +276,33 @@ const bareProofs = (
 	}));
 };
 
-/** A behaviour whose Test line names several tests owes its proof until it names one: which
-    of them stands for it is the developer's to say, so their runs do not. */
-const unnamedProofs = (look: SliceLook, built: Built): OwedProof[] => {
-	const kinds = new Map(look.behaviours(built).map((b) => [b.id, b.kind]));
-	return look.unnamed(built).map(({ id, fix }) => ({
-		label: id,
-		kind: kinds.get(id) ?? "red",
-		state: null,
-		call: null,
-		fix,
-	}));
+/** The behaviours whose Test line names several tests that are not all proven: which of
+    them stands for it is then the developer's to say. All proven, it does not matter. */
+const unnamedIn = (
+	look: SliceLook,
+	built: Built,
+	calls: readonly ProofCall[],
+): readonly Unnamed[] => {
+	const isProvenTest = (test: string): boolean => {
+		const own = calls.filter((c) => c.test === test);
+		return own.length > 0 && own.every((c) => c.state === "proven");
+	};
+	return look.unnamed(built).filter(({ tests }) => !tests.every(isProvenTest));
 };
 
+/** True when `call` runs one of the tests of an unnamed behaviour, and only for it: the
+    behaviour owes a name then, not that run. */
+const isCandidate = (
+	{ test, behaviours }: ProofCall,
+	unnamed: readonly Unnamed[],
+): boolean =>
+	unnamed.some(
+		({ id, tests }) =>
+			tests.includes(test ?? "") && behaviours.every((b) => b === id),
+	);
+
 /** Every red and pin the built slice owes: first each behaviour whose Test line names
-    several tests (unnamedProofs), then each call of preflight's plan whose own record
+    several tests (unnamedIn), then each other call of preflight's plan whose own record
     at the candidate is not proven, then each behaviour the plan names no call for. A call
     counts by its test, not by its behaviour: a behaviour with tests in two files owes
     both runs. A run of any other test (a title typed wrong, a helper's test) decides
@@ -287,9 +311,11 @@ const owedProofs = (look: SliceLook, built: Built): OwedProof[] => {
 	const calls = look.calls(built);
 	const planned = new Set(calls.flatMap((c) => c.behaviours));
 	const runs = look.runs(built);
-	const bare = look
-		.behaviours(built)
-		.filter((b) => b.kind !== "none" && !planned.has(b.id));
+	const behaviours = look.behaviours(built);
+	const bare = behaviours.filter(
+		(b) => b.kind !== "none" && !planned.has(b.id),
+	);
+	const unnamed = unnamedIn(look, built, calls);
 	const isOwn = (run: Run): boolean =>
 		calls.some((c) => c.test === run.test && c.kind === run.kind) ||
 		bare.some((b) => b.id === run.behaviour);
@@ -298,13 +324,21 @@ const owedProofs = (look: SliceLook, built: Built): OwedProof[] => {
 			`${built.contract}: the ${kind} of ${test} (${state ?? "not told"}) counts for nothing: the preflight lists no such proof`,
 		);
 	const all: OwedProof[] = [
-		...unnamedProofs(look, built),
-		...calls.map((call) => ({
-			label: labelOf(call, calls),
-			kind: call.kind,
-			state: call.state,
-			call,
+		...unnamed.map(({ id, fix }) => ({
+			label: id,
+			kind: behaviours.find((b) => b.id === id)?.kind ?? "red",
+			state: null,
+			call: null,
+			fix,
 		})),
+		...calls
+			.filter((call) => !isCandidate(call, unnamed))
+			.map((call) => ({
+				label: labelOf(call, calls),
+				kind: call.kind,
+				state: call.state,
+				call,
+			})),
 		...bare.flatMap((b) => bareProofs(runs, b)),
 	];
 	return all.filter((o) => o.state !== "proven");
@@ -435,8 +469,22 @@ const countedLine = (look: SliceLook, built: Built): PreflightLine | null => {
 	return built.base === "" && !isBad ? null : line;
 };
 
+/** The step of a fix round no commit says it is of. */
+const haltStep = (
+	{ contract }: Built,
+	{ why, settle }: NonNullable<Built["halt"]>,
+): Step =>
+	step({
+		state: "red-owed",
+		stage: "implement",
+		next: `none (${settle})`,
+		reason: `${contract} owes its proofs: ${why}`,
+		gate: { name: "proof", state: "pending", evidence: [why] },
+	});
+
 /** The step a built slice owes at its candidate, or null when its gates pass. */
 export const judgeBuilt = (look: SliceLook, built: Built): Step | null => {
+	if (built.halt !== undefined) return haltStep(built, built.halt);
 	const c7 = short(built.candidate);
 	const line = countedLine(look, built);
 	if (line?.verdict === "broken")
@@ -510,6 +558,16 @@ const missingPreflight = (built: Built, owed: Step): Missing => ({
 export const missingOf = (look: SliceLook, built: Built): Missing[] => {
 	const owed = judgeBuilt(look, built);
 	if (owed === null) return [];
+	const { contract, halt } = built;
+	if (halt !== undefined)
+		return [
+			{
+				what: owed.reason,
+				name: `${contract}: its fix commit`,
+				run: halt.settle,
+				waivable: null,
+			},
+		];
 	const line = countedLine(look, built);
 	if (line === null || ["broken", "changes-required"].includes(line.verdict))
 		return [missingPreflight(built, preflightStep(built, line) ?? owed)];

@@ -53,10 +53,11 @@ export type PreflightResult = {
 		readonly line: string;
 		readonly behaviors: readonly string[];
 	}[];
-	/** The behaviors with a Test line that names several Python tests, and what to write
-	    on it. */
+	/** The behaviors with a Test line that names several Python tests: their `--test` ids,
+	    and what to write on the line. */
 	readonly unnamed: readonly {
 		readonly behavior: string;
+		readonly tests: readonly string[];
 		readonly fix: string;
 	}[];
 	readonly earlierProofs: readonly EarlierProof[];

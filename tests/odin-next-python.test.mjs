@@ -109,17 +109,20 @@ describe("a Python method named on a Test line without its class", () => {
 	);
 
 	it(
-		"with two of that name it never counts, and the classes to choose from are named",
+		"with two of that name one proven run is not enough: the classes to choose from are named, and both proven pass",
 		() => {
 			const w = methodsSlice(
 				[[BARE]],
 				method("TestText", "test_empty") + method("TestList", "test_empty"),
 			);
-			for (const cls of ["TestText", "TestList"])
+			const ran = (cls, fields = {}) =>
 				redAt(w.dir, w.Y, "unmapped", {
 					base: w.X,
 					test: `tests/test_x.py::${cls}::test_empty`,
+					...fields,
 				});
+			ran("TestText");
+			ran("TestList", { bucket: "passed" });
 			const said =
 				"`TestText::test_empty` or `TestList::test_empty` on the Test line of B1";
 			const { exitCode, envelope } = next(w.dir);
@@ -137,6 +140,26 @@ describe("a Python method named on a Test line without its class", () => {
 				`odin preflight --slice-file ${S1} --base ${w.X} --candidate ${w.Y}`,
 			);
 			expect(preflight.envelope.diagnostics.join("\n")).toContain(said);
+
+			ran("TestList");
+			expect(next(w.dir).envelope.data.state).toBe("review-or-accept");
+			expect(accepts(w).envelope.data.decision).toBe("ready");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a function outside a class is what its bare name says, whatever methods share it",
+		() => {
+			const w = methodsSlice(
+				[[BARE]],
+				`def test_empty():\n    assert True\n\n\n${method("TestList", "test_empty")}`,
+			);
+			const test = "tests/test_x.py::test_empty";
+			expect(accepts(w).envelope.data.owed).toHaveLength(1);
+			expect(testOf(next(w.dir).envelope.next)).toBe(test);
+			redAt(w.dir, w.Y, "unmapped", { base: w.X, test });
+			expect(next(w.dir).envelope.data.state).toBe("review-or-accept");
 		},
 		TIMEOUT,
 	);

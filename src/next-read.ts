@@ -122,28 +122,39 @@ const callWords = ({ kind, line, behaviors }: Planned) => {
 
 type CallWords = ReturnType<typeof callWords>;
 
+/** True when two calls are on one base, a short id beside a full one too. */
+const isSameBase = (a: CallWords, b: CallWords): boolean => {
+	const [one, two] = [a.base ?? "", b.base ?? ""];
+	return one.startsWith(two) || two.startsWith(one);
+};
+
 /** The test the record is asked for `call`, or the runs that answer it when it names none
-    (whole-run.ts); `others` are the calls of its kind beside it. */
-const testOf = ({ test, whole }: CallWords, others: readonly CallWords[]) =>
+    (whole-run.ts); `twins` are the calls of its kind and test on its base. */
+const testOf = ({ test, whole }: CallWords, twins: readonly CallWords[]) =>
 	whole === null
 		? (test ?? "")
 		: answers(
 				whole,
-				others.flatMap((o) => (o.whole === null ? [] : [o.whole])),
+				twins.flatMap((o) => (o.whole === null ? [] : [o.whole])),
 			);
 
-/** The base the record is asked for `call`, when another call differs from it by the base
-    only. One base is not compared, so a run on another still counts. */
-const baseOf = (call: CallWords, others: readonly CallWords[]) => {
-	const twins = others
-		.filter((o) => o.test === call.test)
-		.filter((o) => o.whole?.language === call.whole?.language);
-	return twins.some((o) => o.base !== call.base) ? (call.base ?? "") : null;
-};
-
-const askOf = (call: CallWords, all: readonly CallWords[]) => {
-	const others = all.filter((c) => c !== call && c.kind === call.kind);
-	return { test: testOf(call, others), base: baseOf(call, others) };
+/** What the record is asked for `call`, one of the calls `all`. The base is asked for when
+    another call of the test is on another one, or when `isStrict`. Else it is not compared,
+    so a run on another still counts. */
+const askOf = (
+	call: CallWords,
+	all: readonly CallWords[],
+	isStrict: boolean,
+) => {
+	const others = all
+		.filter((c) => c !== call && c.kind === call.kind)
+		.filter((c) => c.test === call.test);
+	const twins = others.filter((o) => isSameBase(o, call));
+	const isCompared = isStrict || twins.length < others.length;
+	return {
+		test: testOf(call, twins),
+		base: isCompared ? (call.base ?? "") : null,
+	};
 };
 
 type Range = { readonly base: string; readonly head: string };
@@ -196,6 +207,11 @@ export const readNext = (
 		...nameOf(built),
 		commit: built.candidate,
 	});
+	/** The same, a fix round's only on its own base: a run on another proves no fix. */
+	const onOwnBase = (built: Built) => ({
+		...at(built),
+		onBase: built.isFix === true ? built.base : null,
+	});
 
 	const plans = new Map<string, ReturnType<typeof runPreflight>>();
 	/** Preflight's own check of the built slice, in-process. A check that throws is an
@@ -228,8 +244,8 @@ export const readNext = (
 
 	const sliceLook: SliceLook = {
 		note,
-		preflight: (built) => proof.preflightAt(at(built)),
-		runs: (built) => proof.runsAt(at(built)),
+		preflight: (built) => proof.preflightAt(onOwnBase(built)),
+		runs: (built) => proof.runsAt(onOwnBase(built)),
 		rows: (built) =>
 			proof.rows.filter(
 				(r) => r.feature === built.feature && r.slice === built.contract,
@@ -243,6 +259,7 @@ export const readNext = (
 		},
 		calls: (built) => {
 			const words = planOf(built).calls.map(callWords);
+			const isStrict = built.isFix === true;
 			return words.map((call) => {
 				const { kind, line, hasRunner, test, behaviours } = call;
 				return {
@@ -253,12 +270,19 @@ export const readNext = (
 					// The place, so the proof line names this contract even when the commit is
 					// shared by stacked slices or the file holds several contracts.
 					line: `${shellLine(["--slice-file", built.file, "--slice", built.contract, ...runFolder(line)])} ${line}`,
-					state: proof.stateOf({ ...at(built), kind, ...askOf(call, words) }),
+					state: proof.stateOf({
+						...at(built),
+						kind,
+						...askOf(call, words, isStrict),
+					}),
 				};
 			});
 		},
 		unnamed: (built) =>
-			planOf(built).unnamed.map(({ behavior, fix }) => ({ id: behavior, fix })),
+			planOf(built).unnamed.map(({ behavior, ...rest }) => ({
+				id: behavior,
+				...rest,
+			})),
 	};
 
 	const branch = read.repo.facts.branch;

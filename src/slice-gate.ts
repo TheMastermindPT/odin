@@ -10,8 +10,10 @@
 //     judged (an amend, a rebase, one more edit, a merge) brings the slice back to the
 //     commit, where it then owes its proofs.
 //   - Each `fix<N>` contract with a fix commit since the slice's base, once: at its newest
-//     fix commit, on the commit before its first. So one more commit of the round
-//     corrects a fix that failed.
+//     fix commit, on the commit before its first, by what ran on that base only. So one
+//     more commit of the round corrects a fix that failed.
+//   - Each `fix<N>` contract that no commit names, once work came after its review: it is
+//     owed, and a person names the commit (unnamedFixes).
 //
 // The base of a slice's own contract is the one its preflight ran on, else the commit of
 // the slice before it (accepted, or its newest preflight), else for the first slice
@@ -30,10 +32,11 @@ import {
 } from "../skills/_shared/commit-marks.mjs";
 import { fixRoundsIn } from "./acceptance-fixes.ts";
 import { integrationBase } from "./call-context.ts";
-import { preflightCall } from "./next-parts.ts";
+import { type FirstWork, preflightCall } from "./next-parts.ts";
 import type { NextReads } from "./next-read.ts";
 import { type Built, judgeBuilt, type Step, unsure } from "./next-state.ts";
 import type { Rev } from "./packet-types.ts";
+import { changedFiles } from "./packet-writeset.ts";
 import type { SliceView } from "./status-artifacts.ts";
 import { afterMerges, isTargetWork } from "./target-merge.ts";
 
@@ -55,6 +58,20 @@ type Range = { readonly candidate: Rev; readonly base: Rev };
 type Index = number;
 
 const PASSED = new Set(["acceptable", "uncertain"]);
+
+/** Why a fix round cannot be judged yet, and what a person does. */
+const haltOf = ({ id, file, fix }: Contract): Built["halt"] => {
+	const review = fix?.review;
+	if (review === undefined)
+		return {
+			why: `it names no review in ${file}`,
+			settle: `write the line \`Review: <path of the review>\` under Test Contract ${id} in ${file}, then run odin next again`,
+		};
+	return {
+		why: `no commit names ${review}`,
+		settle: `give the commit of ${id} the trailer \`Review: ${review}\` (git commit --amend when it is the last one), so that it is proved on the commit before it, then run odin next again`,
+	};
+};
 
 /** The base of a first slice at `commit`, or "" when nothing tells it. */
 const firstBefore = (root: string, commit: Rev): Rev => {
@@ -126,6 +143,27 @@ export class SliceGate {
 		return ran?.base ?? null;
 	}
 
+	/** True when a preflight of the slice ran at `commit` or before it. */
+	isBuilt(slice: JudgedSlice, commit: Rev): boolean {
+		return this.ownRan(slice).some((p) => this.r.reaches(p.commit, commit));
+	}
+
+	/** What next-parts.ts firstBase asks of a first slice at `commit`; `id` is the contract
+	    its preflight call names, else its own first one. */
+	firstWork(slice: JudgedSlice, commit: Rev, id?: string): FirstWork {
+		const { file } = slice;
+		const named = () => id ?? this.own(slice)[0]?.id ?? "<its contract>";
+		return {
+			isBuilt: () => this.isBuilt(slice, commit),
+			ranOn: () => this.ranOn(slice, commit),
+			preflight: () =>
+				this.built(
+					{ id: named(), file, fix: null },
+					{ base: "", candidate: commit },
+				).preflight,
+		};
+	}
+
 	/** The contract of the fix round `commit` is of, or undefined. */
 	fixOf(commit: RangeCommit): Contract | undefined {
 		const review = reviewOf(commit);
@@ -135,10 +173,11 @@ export class SliceGate {
 	}
 
 	/** True when `commit` was judged: a fix by its own contract (asked for apart), any
-	    other by a passing preflight of some contract. */
+	    other by a passing preflight of some slice's own contract. */
 	isJudged(commit: RangeCommit): boolean {
 		if (reviewOf(commit) !== null) return this.fixOf(commit) !== undefined;
-		return this.contracts.some((contract) => {
+		const own = this.contracts.filter(({ fix }) => fix === null);
+		return own.some((contract) => {
 			const newest = this.ran(contract).find((p) => p.commit === commit.sha);
 			return PASSED.has(newest?.verdict ?? "");
 		});
@@ -193,7 +232,7 @@ export class SliceGate {
 	/** `contract` built at base..candidate, with the preflight call that names it all: a
 	    bare `odin preflight` may work out another slice, or none. */
 	built(
-		{ id, file: inHome }: Pick<Contract, "id" | "file">,
+		{ id, file: inHome, fix }: Contract,
 		{ base, candidate }: Range,
 	): Built {
 		const file = this.r.open(inHome);
@@ -204,6 +243,7 @@ export class SliceGate {
 			contract: id,
 			base,
 			candidate,
+			isFix: fix !== null,
 			preflight:
 				base === ""
 					? `odin preflight --slice-file ${file} --slice ${id} --base <the commit before the work of ${id}> --candidate ${candidate}`
@@ -223,6 +263,43 @@ export class SliceGate {
 		});
 	}
 
+	/** The fix rounds of the slice that no commit in the range names although one was made
+	    after their review: nothing tells which commit to judge them at, so they stay owed,
+	    with what to do instead of a proof. */
+	unnamedFixes(slice: JudgedSlice, range: Range): Built[] {
+		const rounds = this.contracts.filter(
+			(c) => c.file === slice.file && c.fix !== null,
+		);
+		if (rounds.length === 0 || range.base === "") return [];
+		const commits = commitsIn(this.r.root, range.base, range.candidate);
+		const named = new Set(commits.map((c) => this.fixOf(c)));
+		return rounds
+			.filter((c) => !named.has(c))
+			.filter((c) => this.isFixDue(c.fix?.review, range.candidate))
+			.map((c) => ({ ...this.built(c, range), halt: haltOf(c) }));
+	}
+
+	/** True when `commit` has work made after the review: neither what a merge of the
+	    target brought, nor a commit of `.odin/` files alone. A review that is not in the
+	    history of `commit`, nor after it, tells nothing, so the fix counts as due. */
+	isFixDue(review: string | undefined, commit: Rev): boolean {
+		const { root } = this.r;
+		const at =
+			review === undefined ? undefined : this.r.docAt(review)?.fm.commit;
+		const reviewed = at === undefined ? null : this.r.commitOf(at);
+		if (reviewed === null) return true;
+		if (this.r.reaches(commit, reviewed)) return false;
+		if (!this.r.reaches(reviewed, commit)) return true;
+		return commitsIn(root, reviewed, commit)
+			.filter((c) => reviewOf(c) === null)
+			.filter((c) => !isTargetWork({ root, commit: c.sha }, commit))
+			.some(({ sha }) =>
+				changedFiles(root, `${sha}^`, sha).some(
+					({ path }) => !path.startsWith(".odin/"),
+				),
+			);
+	}
+
 	/** Every contract slice `i` is judged by at `commit`, each once, with its commit; of its
 	    own ones only `only`, when that is one of them. */
 	judged(i: Index, commit: Rev, only?: string): Built[] {
@@ -240,7 +317,8 @@ export class SliceGate {
 				`cannot tell which proofs ${this.r.open(slice.file)} owes: it has no Test Contract`,
 				"a person gives the slice file its Test Contract, then runs the command again",
 			);
-		return [...own, ...this.fixesIn({ base: first.base, candidate: commit })];
+		const range = { base: first.base, candidate: commit };
+		return [...this.unnamedFixes(slice, range), ...own, ...this.fixesIn(range)];
 	}
 
 	/** The first step slice `i` owes before it is accepted at `commit`, or null (`only` as

@@ -7,7 +7,7 @@
 // A run counts for a call of the plan when it was in the call's language, and, where
 // another call of the plan is not told apart by the language, with the call's runner. A
 // line that does not say what it ran (from before it was kept, or of a call that broke
-// first) counts only for a plan with one such call: with two, it is owed again.
+// first) counts only for the one such call on its base: with two, it is owed again.
 //
 // Importable: WholeRun, wholeRunOf, answers.
 
@@ -46,7 +46,7 @@ const mayShare = (a: WholeRun, b: WholeRun): boolean =>
 	a.language === null || b.language === null || a.language === b.language;
 
 /** Whether what a run says it ran (null: it does not say) answers `call`, one of the
-    plan's calls with no named test; `others` are the rest of them. */
+    plan's calls with no named test; `others` are the rest of them on the same base. */
 export const answers =
 	(call: WholeRun, others: readonly WholeRun[]) =>
 	(ran: WholeRun | null): boolean => {

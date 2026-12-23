@@ -12,6 +12,8 @@ import {
 	next,
 	odin,
 	perform,
+	preflightAt,
+	redAt,
 	review,
 	sliceText,
 } from "./helpers/next-fixtures.mjs";
@@ -141,6 +143,66 @@ describe("the fix round of a flat brief", () => {
 			const { stop } = walk(w.dir, ["--slice", "fix1"]);
 			expect(stop.data.state).toBe("proof-failed");
 			expect(stop.data.reason).toMatch(/^B3 /);
+		},
+		TIMEOUT,
+	);
+
+	/** A passed preflight and red of fix1 at `F` on main, as the version before proved it. */
+	const provenOnMain = (w, F) => {
+		const on = { feature: null, slice: "fix1", base: w.X };
+		preflightAt(w.dir, F, "acceptable", on);
+		redAt(w.dir, F, "B3", { ...on, test: `${TEST_FILE}::B3: adds` });
+	};
+
+	it(
+		"a fix proved on another base than the commit before it is proved again",
+		() => {
+			const w = inFixRound("B3: adds");
+			const F = fix(w, "B3: adds", ["rounds"]);
+			provenOnMain(w, F);
+			const owed = next(w.dir).envelope;
+			expect(owed.data.state).toBe("preflight-owed");
+			expect(owed.next).toContain(`--slice fix1 --base ${w.H}`);
+			perform(w.dir, owed.next);
+			// The preflight on the right base does not bring the old red back.
+			expect(next(w.dir).envelope.next).toMatch(/^odin reprove-red .*fix1/);
+			expect(walk(w.dir).stop.data.state).toBe("proof-failed");
+		},
+		TIMEOUT,
+	);
+
+	it.each([[[]], [["--slice", "fix1"]], [["--slice", "x-v1"]]])(
+		"a fix commit that does not name its review stops, whatever is on record (%j)",
+		(args) => {
+			const w = inFixRound("B3: rounds");
+			const F = build(w.dir, [...OWN, "B3: rounds"], ["rounds"], "fix");
+			provenOnMain(w, F);
+			const { envelope } = next(w.dir, args);
+			expect(envelope.data).toMatchObject({ who: "human", contract: "fix1" });
+			expect(envelope.data.reason).toContain(`no commit names ${REVIEW}`);
+			expect(envelope.next).toContain(`\`Review: ${REVIEW}\``);
+
+			git(
+				w.dir,
+				"commit",
+				"-q",
+				"--amend",
+				"--no-edit",
+				"--trailer",
+				`Review: ${REVIEW}`,
+			);
+			expect(walk(w.dir, args).stop.data.state).toBe("deep-review-owed");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a commit of .odin/ files alone after the review is no fix",
+		() => {
+			const w = inFixRound("B3: rounds");
+			git(w.dir, "add", "-f", DESIGN);
+			git(w.dir, "commit", "-q", "-m", "record");
+			expect(walk(w.dir).stop.data.state).toBe("deep-review-owed");
 		},
 		TIMEOUT,
 	);

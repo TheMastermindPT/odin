@@ -109,24 +109,18 @@ const designOutcome = (r: NextReads, file: string, call: Call): Placed => {
 	const tip = headOf(r);
 	const merged = targetMerges(r.root, tip);
 	const head = merged?.work ?? tip;
-	const base = firstBase(r, head, {
-		isBuilt: () =>
-			gate.ownRan({ file }).some(({ commit }) => r.reaches(commit, head)),
-		ranOn: () => gate.ranOn({ file }, head),
-	});
+	const work = gate.firstWork({ file }, head, named);
+	const base = firstBase(r, head, work);
 	const where = (lane: Lane, contract = named): Where =>
 		placed(
 			{ scope: "design", contract, slice: contract, slice_file: shown },
 			lane,
 		);
-	if (base === head) {
-		const unbased = { base: "", candidate: head };
-		const { preflight } = gate.built({ id: named, file }, unbased);
+	if (base === head)
 		return {
 			where: where(r.laneOf(doc, doc, null)),
-			step: buildOwed(shown, noCommitPast(r.branch, base, preflight)),
+			step: buildOwed(shown, noCommitPast(r.branch, base, work.preflight())),
 		};
-	}
 	const lane = r.laneOf(doc, doc, { base, candidate: head });
 	// Whichever contract is named, the fix rounds since the base are judged with it.
 	const owed = gate.owing(0, head, named);

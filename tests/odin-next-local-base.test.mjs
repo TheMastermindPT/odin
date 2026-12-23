@@ -3,7 +3,8 @@
 // branch, the one branch there is, the base its own preflight ran on); else one sentence
 // names a command, which the tests run as printed (src/integration-refs.ts).
 
-import { execFileSync } from "node:child_process";
+import { appendFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { shellWords } from "../skills/_shared/shell-word.mjs";
 import {
@@ -32,12 +33,11 @@ const rename = (dir, name) => git(dir, "branch", "-m", "main", name);
 
 const TESTS = 'it("B1: adds", () => {});\nit("B2: subtracts", () => {});\n';
 
-/** Runs the one `git ...` command the step `next` names between backticks, in `dir`. */
+/** Runs each `git ...` command the step `next` names between backticks, in `dir`. */
 const runGitOf = (dir, step) => {
-	const [, line] = /`(git [^`]+)`/.exec(step) ?? [];
-	expect(line, step).toBeDefined();
-	execFileSync("git", shellWords(line).slice(1), { cwd: dir, stdio: "ignore" });
-	return line;
+	const lines = [...step.matchAll(/`(git [^`]+)`/g)].map(([, line]) => line);
+	expect(lines.length, step).toBeGreaterThan(0);
+	for (const line of lines) git(dir, ...shellWords(line).slice(1));
 };
 
 describe("a default branch called master, no remote", () => {
@@ -84,50 +84,108 @@ describe("a default branch called master, no remote", () => {
 });
 
 describe("no origin/HEAD, main or master", () => {
-	it(
-		"the one other branch is named in a command that settles it",
-		() => {
-			const w = world(temp());
-			rename(w.dir, "trunk");
-			const { exitCode, envelope } = next(w.dir);
-			expect(exitCode).toBe(2);
-			expect(envelope.summary).toBe(
-				"cannot work out the base: no origin/HEAD, main or master",
-			);
-			expect(runGitOf(w.dir, envelope.next)).toBe("git branch -m trunk main");
-			expect(next(w.dir).envelope.next).toContain(`--base ${w.X} `);
-		},
-		TIMEOUT,
-	);
+	/** A bare repository at `<root>/<name>.git` whose default branch is `head`, the remote
+	    `name` of `dir`, which pushes `branches` to it. */
+	const remote = (dir, root, { name = "origin", head, branches }) => {
+		const url = `${root}/${name}.git`;
+		git(dir, "init", "-q", "--bare", "-b", head, url);
+		git(dir, "remote", "add", name, url);
+		git(dir, "push", "-q", name, ...branches);
+		return url;
+	};
 
-	it(
-		"with several branches none is guessed",
-		() => {
-			const w = world(temp());
-			rename(w.dir, "trunk");
-			git(w.dir, "branch", "side");
-			const { envelope } = next(w.dir);
-			expect(envelope.next).toContain(
-				"`git branch -m <the default branch> main`",
-			);
-		},
-		TIMEOUT,
-	);
+	/** What `odin next` says when it cannot tell the target; it never names a branch. */
+	const asked = (dir) => {
+		const { exitCode, envelope } = next(dir);
+		expect(exitCode).toBe(2);
+		expect(envelope.summary).toBe(
+			"cannot work out the base: no origin/HEAD, main or master",
+		);
+		expect(envelope.next).not.toMatch(/trunk|develop|feat\/|branch -m/);
+		return envelope.next;
+	};
 
-	it(
-		"with a remote that was pushed to, origin/HEAD is what to set",
-		() => {
+	const BASE_CALL = /`(odin preflight [^`]*--base <[^`]+)`/;
+
+	it.each([
+		["no remote", () => {}],
+		[
+			"a remote that is not called origin",
+			(dir, root) =>
+				remote(dir, root, {
+					name: "upstream",
+					head: "trunk",
+					branches: ["trunk"],
+				}),
+		],
+	])(
+		"%s: the choice is the person's, and a base given once is taken",
+		(_, prepare) => {
 			const root = temp();
 			const w = world(root);
 			rename(w.dir, "trunk");
-			git(w.dir, "init", "-q", "--bare", "-b", "trunk", `${root}/origin.git`);
-			git(w.dir, "remote", "add", "origin", `${root}/origin.git`);
-			git(w.dir, "push", "-q", "origin", "trunk");
-			const { envelope } = next(w.dir);
-			expect(runGitOf(w.dir, envelope.next)).toBe(
-				"git remote set-head origin -a",
+			prepare(w.dir, root);
+			const said = asked(w.dir);
+			expect(said).not.toContain("git ");
+			const [, line] = BASE_CALL.exec(said) ?? [];
+			expect(line, said).toBeDefined();
+			perform(w.dir, line.replace(/<[^>]+>/, w.X));
+			expect(next(w.dir).envelope.data.state).toBe("red-owed");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a master beside a remote whose default is another branch is not taken: origin/HEAD is asked for",
+		() => {
+			const root = temp();
+			const w = world(root, { build: false });
+			rename(w.dir, "develop");
+			git(w.dir, "branch", "master", w.X);
+			git(w.dir, "switch", "-q", "develop");
+			const D = commit(w.dir, "src/dev.mjs", "d\n", "another feature");
+			remote(w.dir, root, {
+				head: "develop",
+				branches: ["develop", "master"],
+			});
+			git(w.dir, "switch", "-q", "feat/s1");
+			git(w.dir, "merge", "-q", "--ff-only", "develop");
+			commit(w.dir, "tests/a.test.mjs", TESTS, "s1");
+			runGitOf(w.dir, asked(w.dir));
+			expect(next(w.dir).envelope.next).toContain(`--base ${D} `);
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		["single-branch", ["--single-branch"]],
+		["shallow", ["--depth", "1"]],
+	])(
+		"in a %s clone the commands named, fetch first, are enough",
+		(_, how) => {
+			const root = temp();
+			const w = world(root);
+			rename(w.dir, "trunk");
+			const url = remote(w.dir, root, {
+				head: "trunk",
+				branches: ["trunk", "feat/s1"],
+			});
+			const clone = `${root}/clone`;
+			git(
+				w.dir,
+				"clone",
+				"-q",
+				...how,
+				"--branch",
+				"feat/s1",
+				`file://${url.startsWith("/") ? "" : "/"}${url}`,
+				clone,
 			);
-			expect(next(w.dir).envelope.next).toContain(`--base ${w.X} `);
+			appendFileSync(join(clone, ".git", "info", "exclude"), ".odin/\n");
+			approved(clone, INTENT, intentText(), ["alpha"]);
+			approved(clone, S1, sliceText(), ["parse-v1"]);
+			runGitOf(clone, asked(clone));
+			expect(next(clone).envelope.next).toContain(`--base ${w.X} `);
 		},
 		TIMEOUT,
 	);

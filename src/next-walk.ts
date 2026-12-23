@@ -176,23 +176,17 @@ class FeatureWalk {
 		);
 	}
 
-	/** True when a preflight of slice `slice` ran at `candidate` or before it. */
-	isBuilt(slice: SliceView, candidate: string): boolean {
-		return this.gate
-			.ownRan(slice)
-			.some(({ commit }) => this.r.reaches(commit, candidate));
-	}
-
 	/** The base of slice `i`: integrationBase for the first, else `prev`. */
 	baseOf(i: number, prev: string | null, candidate: string): string {
 		const slice = this.slices[i] as SliceView;
 		if (i === 0)
-			return firstBase(this.r, candidate, {
-				isBuilt: () => this.isBuilt(slice, candidate),
-				ranOn: () => this.gate.ranOn(slice, candidate),
-			});
+			return firstBase(
+				this.r,
+				candidate,
+				this.gate.firstWork(slice, candidate),
+			);
 		// The earlier slice may be accepted at the combined commit that holds this one too.
-		if (prev === candidate && this.isBuilt(slice, candidate))
+		if (prev === candidate && this.gate.isBuilt(slice, candidate))
 			return this.gate.before(i, candidate) || prev;
 		if (prev !== null)
 			return afterMerges(this.r.root, { base: prev, candidate });
@@ -210,16 +204,12 @@ class FeatureWalk {
 		const candidate = this.candidate(i, head);
 		const base = this.baseOf(i, prev, candidate);
 		if (base === candidate) {
-			const unbased = { base: "", candidate };
-			const { file, preflight } = this.gate.built(
-				{ id: contract, file: slice.file },
-				unbased,
-			);
+			const { preflight } = this.gate.firstWork(slice, candidate);
 			return {
 				where: this.where(slice, this.lane(slice, null), contract),
 				step: buildOwed(
-					file,
-					noCommitPast(`slice ${slice.id}`, base, preflight),
+					this.r.open(slice.file),
+					noCommitPast(`slice ${slice.id}`, base, preflight()),
 				),
 			};
 		}
@@ -302,8 +292,8 @@ class FeatureWalk {
 		const base =
 			i === 0
 				? firstBase(this.r, accepted, {
+						...this.gate.firstWork(slice, accepted),
 						isBuilt: () => true,
-						ranOn: () => this.gate.ranOn(slice, accepted),
 					})
 				: sameAsPrev
 					? left.base

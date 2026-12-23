@@ -28,7 +28,7 @@ import { dirname, join } from "node:path";
 import { realArg, realPosix } from "../skills/_shared/real-path.mjs";
 import { UsageError } from "./contract.ts";
 import { gitProblem, runGit } from "./git.ts";
-import { integrationRefs, NO_REFS, nameDefault } from "./integration-refs.ts";
+import { integrationRefs, NO_REFS } from "./integration-refs.ts";
 import type { AbsPath, Rev } from "./packet-types.ts";
 import {
 	type FeatureView,
@@ -214,7 +214,7 @@ type FirstSlice = { readonly root: string; readonly candidate: string };
 type MergeBase = { readonly ref: string; readonly sha: string };
 
 /** The merge-base of `candidate` with each integration ref (integration-refs.ts), or why
-    there is none, and what a person does about it (`settle`) when git can tell; `passed` says, after a `;`, which other one was passed over and why, and `isHeld`
+    there is none (`hasNoRef` when the repository has no such ref at all); `passed` says, after a `;`, which other one was passed over and why, and `isHeld`
     that it was the candidate itself: the other branch already holds all of it. */
 type Integration =
 	| {
@@ -225,7 +225,7 @@ type Integration =
 	  }
 	| {
 			readonly why: string;
-			readonly settle?: string;
+			readonly hasNoRef?: boolean;
 			readonly detail?: readonly string[];
 	  };
 
@@ -292,7 +292,7 @@ export const integrationBase = (slice: FirstSlice): Integration => {
 	if (first === undefined)
 		return {
 			why: `${WHY_BASE}: ${NO_REFS}`,
-			settle: nameDefault(slice.root),
+			hasNoRef: true,
 		};
 	if (second !== undefined && second.sha !== first.sha)
 		return newerBase(slice, [first, second]);

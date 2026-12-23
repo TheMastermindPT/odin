@@ -222,14 +222,18 @@ const resolvedIds = (repo, written, title) => {
 	return path === undefined ? [title] : idsIn(repo, path, title);
 };
 
+/** The pytest node ids a Python test of `b` names. A name on a Test line that is one of
+    them as it stands is that function outside a class, whatever methods share it. */
+const idsOf = (repo, b, { path, title }) => {
+	const ids = resolvedIds(repo, path, title);
+	return b.hasTest && ids.includes(title) ? [title] : ids;
+};
+
 /** A test with its Python title made a full pytest node id: one test per id, read from
     the file its path resolves to (a bare file name finds `tests/test_x.py`). */
-const qualified = (repo, test) =>
+const qualified = (repo, b, test) =>
 	test.title !== undefined && isPython(test.path)
-		? resolvedIds(repo, test.path, test.title).map((title) => ({
-				...test,
-				title,
-			}))
+		? idsOf(repo, b, test).map((title) => ({ ...test, title }))
 		: [test];
 
 /** The tests found by a behavior's ID that may stand for it: the ones the slice added or
@@ -256,25 +260,22 @@ const standingTests = (repo, b, found) => {
 };
 
 /** What to write on the Test line of `b` when it names the Python test `title` without
-    its class and the file at `path` has several (`ids`): nothing tells which one stands
-    for `b`. A function outside a class has no longer name, so it can only be renamed. */
-const classToName = (b, { title, path }, ids) => {
-	const named = ids.filter((id) => id.includes("::"));
-	const choice = named.map((id) => `\`${id}\``).join(" or ");
-	const other =
-		named.length < ids.length ? ", or rename the one outside a class" : "";
-	return `name ${choice} on the Test line of ${b.id}${other}: ${path} has ${ids.length} tests called ${title}`;
-};
+    its class and several classes of the file at `path` have one (`ids`). */
+const classToName = (b, { title, path }, ids) =>
+	`name ${ids.map((id) => `\`${id}\``).join(" or ")} on the Test line of ${b.id}: ${path} has ${ids.length} tests called ${title}`;
 
-/** A classToName per Python title of `written` that names several tests. Tests named
-    after the behavior's own ID are left out: each one of them stands for it. */
+/** `{ tests, fix }` per Python title of `written` that names several tests: their ids, and
+    classToName. Tests named after the behavior's own ID are left out: each one of them
+    stands for it. */
 const unnamedTests = (repo, b, written) =>
 	written
 		.filter(({ title, path }) => title !== undefined && isPython(path))
 		.filter(({ title, path }) => !isTitledBy(title, b.id, path))
 		.flatMap((test) => {
-			const ids = resolvedIds(repo, test.path, test.title);
-			return ids.length > 1 ? [classToName(b, test, ids)] : [];
+			const ids = idsOf(repo, b, test);
+			if (ids.length < 2) return [];
+			const tests = ids.map((id) => `${test.path}::${id}`);
+			return [{ tests, fix: classToName(b, test, ids) }];
 		});
 
 /** The behavior with its tests: the contract's, or else the ones found by ID, which for a
@@ -282,7 +283,7 @@ const unnamedTests = (repo, b, written) =>
     `unnamed` says which of its Test lines do not tell one test. */
 const withTests = (repo, b) => {
 	const written = b.hasTest ? b.tests : testsById(repo, b);
-	const tests = written.flatMap((test) => qualified(repo, test));
+	const tests = written.flatMap((test) => qualified(repo, b, test));
 	const mayBeOld = b.hasTest || b.pin || b.refactorPin;
 	return {
 		...b,
@@ -376,7 +377,7 @@ const testChecks = (repo, behaviors, own) => {
 			diagnostic: [
 				...(b.notes ?? []),
 				...(b.unchanged ?? []),
-				...b.unnamed,
+				...b.unnamed.map(({ fix }) => fix),
 				...describeNotes(repo, b),
 			],
 		},
@@ -706,7 +707,7 @@ const checks = (options, cwd, { root, candidate, base, config, views }) => {
 		reprovePin: plan.reprovePin,
 		calls: plan.calls,
 		unnamed: tests.behaviors.flatMap(({ id, unnamed }) =>
-			unnamed.map((fix) => ({ behavior: id, fix })),
+			unnamed.map((one) => ({ behavior: id, ...one })),
 		),
 		rerunPin: rerunPin.lines,
 		earlierProofs: earlier.entries,
@@ -718,8 +719,8 @@ const checks = (options, cwd, { root, candidate, base, config, views }) => {
     rerunPin, calls, unnamed, earlierProofs, ownSettled }`, each list without its CLI prefix
     (`finding: `, `unchecked: `, `diagnostic: `, `reprove: `, `reprove-pin: `, `rerun-pin: `);
     `calls` is the lines of both plans, each `{ kind, line, behaviors }` with the ids it
-    proves; `unnamed` is `{ behavior, fix }` per Test line that names several Python tests
-    and `fix` what to write on it;
+    proves; `unnamed` is `{ behavior, tests, fix }` per Test line that names several Python
+    tests, `tests` their `--test` ids and `fix` what to write on the line;
     `earlierProofs` is earlier-proofs.mjs's entries, and
     `ownSettled` counts the behaviors whose own tests a later slice renamed or retired.
     `artifact` and `evidence` paths resolve from `cwd` and are named as given. The

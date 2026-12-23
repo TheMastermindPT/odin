@@ -2,8 +2,7 @@
 // a first slice (call-context.ts integrationBase), the merges of the target
 // (target-merge.ts) and the features left out as finished (next-finished.ts) read:
 //   - `origin/HEAD` and `main`, those that exist;
-//   - with neither, `master`; without that one too, the only branch of a repository that
-//     has a single branch and no remote-tracking one: nothing else can be the default.
+//   - with neither, and no remote-tracking branch, `master`, else the only branch there is.
 // Any other repository has none that is certain, and nameDefault says what settles it.
 //
 // Importable: integrationRefs, NO_REFS, nameDefault.
@@ -23,32 +22,34 @@ const namesIn = (root: AbsPath, folder: string): readonly string[] => {
 	return run.ok ? run.stdout.split("\n").filter(Boolean) : [];
 };
 
-/** The only branch of a repository with no other and no remote-tracking one. */
-const soleBranch = (root: AbsPath): readonly string[] => {
+/** `master`, else the only branch, of a repository that knows no remote's branches. With a
+    remote either may be a leftover: only `origin/HEAD` says which branch is its default. */
+const localDefault = (root: AbsPath): readonly string[] => {
+	if (namesIn(root, "refs/remotes").length > 0) return [];
+	if (exists(root, "master")) return ["master"];
 	const branches = namesIn(root, "refs/heads");
-	const isSole =
-		branches.length === 1 && namesIn(root, "refs/remotes").length === 0;
-	return isSole ? branches : [];
+	return branches.length === 1 ? branches : [];
 };
 
 /** The integration refs of the repository at `root` (see the header); none when nothing
     tells its default branch. */
 export const integrationRefs = (root: AbsPath): readonly string[] => {
 	const usual = ["origin/HEAD", "main"].filter((ref) => exists(root, ref));
-	if (usual.length > 0) return usual;
-	return exists(root, "master") ? ["master"] : soleBranch(root);
+	return usual.length > 0 ? usual : localDefault(root);
 };
 
-/** What a person runs when the repository at `root` has no integration ref: git reads
-    `origin/HEAD` from a remote whose branches it knows; a local repository renames its
-    default branch, named here when only one can be it beside the checked-out one. */
-export const nameDefault = (root: AbsPath): string => {
-	if (namesIn(root, "refs/remotes/origin").length > 0)
-		return "a person runs `git remote set-head origin -a`, so that git knows the default branch of origin, then runs odin next again";
-	const head = readGit(root, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
-	const others = namesIn(root, "refs/heads").filter(
-		(name) => name !== head.stdout.trim(),
-	);
-	const name = others.length === 1 ? others[0] : "<the default branch>";
-	return `a person gives the default branch the name odin looks for with \`git branch -m ${name} main\`, then runs odin next again`;
+/** The fetch that brings every branch of origin: a single-branch clone, or a repository
+    that only pushed, does not have the default one, and a shallow one no common commit. */
+const fetchAll = (root: AbsPath): string => {
+	const run = readGit(root, ["rev-parse", "--is-shallow-repository"]);
+	const depth = run.stdout.trim() === "true" ? " --unshallow" : "";
+	return `git fetch${depth} origin '+refs/heads/*:refs/remotes/origin/*'`;
 };
+
+/** What a person does when the repository at `root` has no integration ref. With branches
+    of origin known, git asks origin for its default one; else nothing here can tell, so no
+    branch is named: the person gives the base to `preflight`, the call that takes it. */
+export const nameDefault = (root: AbsPath, preflight: string): string =>
+	namesIn(root, "refs/remotes/origin").length > 0
+		? `a person runs \`${fetchAll(root)}\` and then \`git remote set-head origin -a\`, so that git knows the default branch of origin, then runs odin next again`
+		: `nothing here says which branch the work goes into, so once the work is committed a person gives its base: \`${preflight}\`, then runs odin next again`;

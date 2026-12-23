@@ -52,7 +52,11 @@ export type ContractName = {
 	readonly isShared: boolean;
 };
 
-type At = ContractName & { readonly commit: string };
+/** A contract at a commit; with `onBase` (a full id) only the lines of runs on it. */
+type At = ContractName & {
+	readonly commit: string;
+	readonly onBase?: string | null;
+};
 
 /** One re-proof as preflight plans it: a named test, or a run of whole files, told by a
     check of what the run says it ran (whole-run.ts answers). */
@@ -235,9 +239,11 @@ class Record {
 	}
 
 	at(at: At): Placed[] {
-		return this.of(at).filter(
-			({ line }) => line.commit === at.commit && this.isCurrent(line, at),
-		);
+		const { commit, onBase = null } = at;
+		return this.of(at)
+			.filter(({ line }) => line.commit === commit)
+			.filter(({ line }) => onBase === null || line.base === onBase)
+			.filter(({ line }) => this.isCurrent(line, at));
 	}
 
 	/** The newest of `lines` (newest first), or undefined, also when something that cannot
