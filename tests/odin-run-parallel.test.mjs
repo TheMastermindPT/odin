@@ -27,8 +27,7 @@ import { adviceFrom } from "../src/run-advice.ts";
 import { decisionOf } from "../src/run-decision.ts";
 import {
 	focusedWorkers,
-	heavyCommand,
-	heavyEnv,
+	heavyCall,
 	heavyWorkers,
 	loadEnv,
 	withWorkers,
@@ -753,11 +752,17 @@ describe("the load on the computer", () => {
 		expect(focusedWorkers(2, 1)).toBe(1);
 	});
 
-	it("a heavy run gets the computer less 2, and 2 less for each other run, at least 2", () => {
-		expect(heavyWorkers(12, 0)).toBe(10);
-		expect(heavyWorkers(12, 1)).toBe(8);
-		expect(heavyWorkers(12, 5)).toBe(2);
-		expect(heavyWorkers(2, 0)).toBe(1);
+	it("a heavy run gets the computer less 2 and less a focused test of each other run, at least 2", () => {
+		expect(heavyWorkers(12, { others: 0, each: 4 })).toBe(10);
+		expect(heavyWorkers(12, { others: 1, each: 4 })).toBe(6);
+		expect(heavyWorkers(12, { others: 3, each: 2 })).toBe(4);
+		expect(heavyWorkers(12, { others: 5, each: 2 })).toBe(2);
+		expect(heavyWorkers(2, { others: 0, each: 1 })).toBe(1);
+	});
+
+	it("two heavy runs at once share it", () => {
+		expect(heavyWorkers(12, { others: 0, each: 4, slots: 2 })).toBe(5);
+		expect(heavyWorkers(12, { others: 1, each: 4, slots: 2 })).toBe(3);
 	});
 
 	it("Stryker and mutmut get their own option, unless it is given", () => {
@@ -801,69 +806,119 @@ describe("the load on the computer", () => {
 		const w = twoFeatures();
 		const command = ["npx", "stryker", "run"];
 		const at = { cwd: w.dir, cores: 12 };
-		expect(heavyCommand(command, { ...at, env: {} })).toEqual(command);
-		expect(heavyCommand(command, { ...at, env: { ODIN_RUN: "1" } })).toEqual([
-			...command,
-			"--concurrency",
-			"10",
-		]);
+		const env = { ODIN_RUN: "1" };
+		const called = (place, vars = env) =>
+			heavyCall({ command, env: vars }, place).command;
+		expect(called(at, {})).toEqual(command);
+		expect(called(at)).toEqual([...command, "--concurrency", "10"]);
 		followed(w, w.other);
-		expect(heavyCommand(command, { ...at, env: { ODIN_RUN: "1" } })).toEqual([
-			...command,
-			"--concurrency",
-			"8",
-		]);
-		expect(
-			heavyCommand(command, { cwd: w.root, cores: 12, env: { ODIN_RUN: "1" } }),
-		).toEqual(command);
+		expect(called(at)).toEqual([...command, "--concurrency", "6"]);
+		expect(called({ cwd: w.root, cores: 12 })).toEqual(command);
 	});
 
-	it("a queued test run gets the share of a heavy run, not that of a focused test", () => {
-		const w = twoFeatures();
-		const at = { cwd: w.dir, cores: 12 };
-		const session = {
-			ODIN_RUN: "1",
-			...loadEnv({}, { root: w.dir, features: 2, cores: 12 }),
-		};
-		expect(session.VITEST_MAX_WORKERS).toBe("4");
-		expect(heavyEnv(session, at)).toMatchObject({
-			ODIN_RUN: "1",
-			PYTEST_XDIST_AUTO_NUM_WORKERS: "10",
-			VITEST_MAX_WORKERS: "10",
-		});
-		followed(w, w.other);
-		expect(heavyEnv(session, at).VITEST_MAX_WORKERS).toBe("8");
-	});
+	/** The workers that Vitest and pytest are given in `odin queue -- ...command`, in a
+	    session of odin's on 12 cores, with `vars` set since it started. */
+	const queued = (w, command, vars = {}) => {
+		const load = loadEnv({}, { root: w.dir, features: 2, cores: 12 });
+		expect(load.VITEST_MAX_WORKERS).toBe("4");
+		const { env } = heavyCall(
+			{ command, env: { ODIN_RUN: "1", ...load, ...vars } },
+			{ cwd: w.dir, cores: 12 },
+		);
+		expect(env.ODIN_RUN_WORKERS).toBe(undefined);
+		return [env.VITEST_MAX_WORKERS, env.PYTEST_XDIST_AUTO_NUM_WORKERS];
+	};
 
-	it("what the developer set, or the project's own config decides, is left alone", () => {
+	it("one queued run of Vitest or pytest gets the share of a heavy run", () => {
 		const w = twoFeatures();
-		const at = { cwd: w.dir, cores: 12 };
-		const own = { ODIN_RUN: "1", VITEST_MAX_WORKERS: "3" };
-		const load = { root: w.dir, features: 2, cores: 12 };
-		expect(
-			heavyEnv({ ...own, ...loadEnv(own, load) }, at).VITEST_MAX_WORKERS,
-		).toBe("3");
 		put(
 			w.dir,
-			"vitest.config.mjs",
+			"package.json",
+			JSON.stringify({ scripts: { test: "vitest run", all: "node all.mjs" } }),
+		);
+		for (const command of [
+			["pnpm", "vitest", "run"],
+			["pnpm", "test"],
+			["npm", "run", "test"],
+			["node", "node_modules/vitest/vitest.mjs", "run"],
+			["uv", "run", "pytest", "-m", "not slow"],
+		])
+			expect(queued(w, command), command.join(" ")).toEqual(["10", "10"]);
+		followed(w, w.other);
+		expect(queued(w, ["pnpm", "test"])).toEqual(["6", "6"]);
+	});
+
+	it("a command that may start several, or that odin cannot tell, keeps the small share", () => {
+		const w = twoFeatures();
+		put(
+			w.dir,
+			"package.json",
+			JSON.stringify({ scripts: { test: "pnpm -r exec vitest run" } }),
+		);
+		for (const command of [
+			["pnpm", "test"],
+			["pnpm", "-r", "exec", "vitest", "run"],
+			["npx", "turbo", "vitest"],
+			["pnpm", "build"],
+			["node", "all.mjs"],
+		])
+			expect(queued(w, command), command.join(" ")).toEqual(["4", "4"]);
+	});
+
+	it("Stryker and mutmut get one test worker in each of their own", () => {
+		const w = twoFeatures();
+		for (const command of [
+			["npx", "stryker", "run"],
+			["mutmut", "run"],
+		])
+			expect(queued(w, command), command.join(" ")).toEqual([undefined, "1"]);
+	});
+
+	it("a value that somebody set since the session started is theirs", () => {
+		const w = twoFeatures();
+		const vitest = ["pnpm", "vitest", "run"];
+		expect(queued(w, vitest, { VITEST_MAX_WORKERS: "1" })).toEqual(["1", "10"]);
+		const outside = { VITEST_MAX_WORKERS: "2" };
+		expect(
+			heavyCall({ command: vitest, env: outside }, { cwd: w.dir, cores: 12 }),
+		).toEqual({ command: vitest, env: outside });
+	});
+
+	it("tests that must run one after the other do, wherever that is said", () => {
+		const w = twoFeatures();
+		const vitest = ["pnpm", "vitest", "run"];
+		for (const option of ["--no-file-parallelism", "--maxWorkers=1"])
+			expect(queued(w, [...vitest, option]), option).toEqual([undefined, "10"]);
+		const load = loadEnv({}, { root: w.dir, features: 2, cores: 12 });
+		const env = { ODIN_RUN: "1", ...load };
+		// Written by the session itself, after it was given its environment.
+		put(
+			w.dir,
+			"vitest.shared.ts",
 			"export default { test: { fileParallelism: false } };\n",
 		);
-		const session = { ODIN_RUN: "1", ...loadEnv({}, load) };
-		expect(heavyEnv(session, at).VITEST_MAX_WORKERS).toBe(undefined);
-		const outside = { VITEST_MAX_WORKERS: "2" };
-		expect(heavyEnv(outside, at)).toEqual(outside);
+		const call = heavyCall({ command: vitest, env }, { cwd: w.dir, cores: 12 });
+		expect(call.env.VITEST_MAX_WORKERS).toBe(undefined);
+		put(w.dir, "vitest.shared.ts", "export default {};\n");
+		put(w.dir, "test/unit.config.ts", "export default { maxWorkers: 1 };\n");
+		expect(loadEnv({}, { root: w.dir, features: 2 }).VITEST_MAX_WORKERS).toBe(
+			undefined,
+		);
 	});
 
 	it(
 		"odin queue hands that share to the command it runs",
 		() => {
 			const w = twoFeatures();
+			const runner = join(w.root, "vitest.mjs");
+			writeFileSync(runner, "console.log(process.env.VITEST_MAX_WORKERS);\n");
+			const cores = availableParallelism();
+			const each = focusedWorkers(cores, 2);
 			const res = spawnSync(
 				process.execPath,
 				[
 					fileURLToPath(new URL("../bin/odin", import.meta.url)),
-					...["queue", "--", process.execPath, "-p"],
-					"process.env.VITEST_MAX_WORKERS",
+					...["queue", "--", process.execPath, runner],
 				],
 				{
 					cwd: w.dir,
@@ -877,7 +932,7 @@ describe("the load on the computer", () => {
 				},
 			);
 			expect(res.stdout.trim()).toBe(
-				String(heavyWorkers(availableParallelism(), 0)),
+				String(heavyWorkers(cores, { others: 0, each })),
 			);
 		},
 		TIMEOUT,
@@ -931,11 +986,12 @@ ${readFileSync(runner, "utf-8")}`,
 				"We run vitest with --maxWorkers=1 at times.\n",
 			);
 			const pytest = {
-				ODIN_RUN_WORKERS: "PYTEST_XDIST_AUTO_NUM_WORKERS",
+				ODIN_RUN_WORKERS: "PYTEST_XDIST_AUTO_NUM_WORKERS=4",
 				PYTEST_XDIST_AUTO_NUM_WORKERS: "4",
 			};
 			expect(loadEnv({}, at)).toEqual({
-				ODIN_RUN_WORKERS: "PYTEST_XDIST_AUTO_NUM_WORKERS,VITEST_MAX_WORKERS",
+				ODIN_RUN_WORKERS:
+					"PYTEST_XDIST_AUTO_NUM_WORKERS=4,VITEST_MAX_WORKERS=4",
 				PYTEST_XDIST_AUTO_NUM_WORKERS: "4",
 				VITEST_MAX_WORKERS: "4",
 			});

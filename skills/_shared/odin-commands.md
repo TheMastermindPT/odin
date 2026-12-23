@@ -440,8 +440,9 @@ marked `unsure:` (exit 0 `acceptable` or `uncertain`, exit 2 for a broken map).
 `odin queue [--slots <n>] [--max-wait <minutes>] [--label <text>] -- <command> [args...]`
 runs a command when no other `odin queue` on this computer runs one, in any repository.
 With `--slots 2`, two run at once: the largest number that a running or waiting call asked
-for counts for all of them, in the order they came. Inside `odin run` the command gets most
-of the processor (Vitest 4, pytest with `-n auto`, Stryker, mutmut): set no worker count.
+for counts for all of them, in the order they came. Inside `odin run` one run
+of Vitest 4, pytest with `-n auto`, Stryker or mutmut gets most of the processor: set no
+worker count, unless the tests must run one after the other.
 
 - **Use it for** a full test suite, a mutation run or a build: several at once slow the
   computer down until tests fail only by timeout.

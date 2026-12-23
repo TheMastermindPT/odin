@@ -5,11 +5,14 @@
 //              allows (run-limit.ts). The setting, not the runs that go on now: a
 //              session's environment is fixed when it starts. Several may run at once.
 //   a heavy run that a session starts through `odin queue` (queue-command.ts), such as
-//              the full suite: the cores less 2, and 2 less for each other feature at work
-//              in the repository, never below 2, since the queue lets one run at a time.
-//              Stryker and mutmut get it as their option, pytest and Vitest by the same
-//              variables, where the session's smaller share would else hold for them:
-//              ODIN_RUN_WORKERS names the variables that loadEnv set, and only those.
+//              the full suite: the cores less 2 and less a focused test of each other
+//              feature at work in the repository, shared by the slots of the queue, never
+//              below 2, counted when its turn comes. Stryker and mutmut get it as their
+//              option, and one test worker in each of theirs. Vitest and pytest get it in
+//              the variables below, but only when the command, or the package.json script
+//              it starts, names one of them once; what odin cannot tell keeps the share of
+//              a focused test. ODIN_RUN_WORKERS lists the values that loadEnv set: only
+//              those are changed.
 // And all of it runs below normal priority, which every program started takes over, on
 // Windows and on Linux (run-priority.ts).
 //
@@ -19,19 +22,21 @@
 //   VITEST_MAX_WORKERS  read by Vitest 4, where it beats everything else, also
 //              `fileParallelism: false` and `--maxWorkers=1`: tests that must run one
 //              after the other would run together. So it is left out where a Vitest or
-//              Vite config, or a package.json (its scripts), sets how files run; a
-//              document that speaks of workers changes nothing.
+//              Vite config, or a package.json (its scripts), sets how files run, and
+//              `odin queue` takes it out where its command does; a document that speaks
+//              of workers changes nothing. Not seen: a setting in a file whose name says
+//              nothing of Vitest or config.
 //   VITEST_MAX_THREADS, VITEST_MAX_FORKS  (Vitest 1 to 3) stop the run with an error when
 //              they are below the project's minimum, with Vitest 1 and 2 also by default.
 //              Never set: there only the priority helps.
-// A variable that is set already, and an option that is given, are left as they are.
+// A variable that the developer set, and an option that is given, are left as they are.
 //
-// Importable: loadEnv, withEnv, focusedWorkers, heavyWorkers, withWorkers, heavyCommand,
-// heavyEnv.
+// Importable: loadEnv, withEnv, focusedWorkers, heavyWorkers, withWorkers, heavyCall.
 
+import { readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
-import { basename } from "node:path";
-import { othersAt } from "./run-limit.ts";
+import { basename, join } from "node:path";
+import { maxFeatures, othersAt } from "./run-limit.ts";
 import { readGit, readRepo } from "./status-git.ts";
 
 /** The cores that the developer keeps. */
@@ -41,10 +46,23 @@ const KEPT = 2;
 export const focusedWorkers = (cores: number, features: number): number =>
 	Math.min(4, Math.max(1, Math.floor((cores - KEPT) / features)));
 
-/** Workers for a heavy run while `others` features are at work beside it. */
-export const heavyWorkers = (cores: number, others: number): number => {
+/** Workers for each of `slots` heavy runs while `others` features are at work beside them,
+    `each` with a focused test. */
+export const heavyWorkers = (
+	cores: number,
+	{
+		others,
+		each,
+		slots = 1,
+	}: {
+		readonly others: number;
+		readonly each: number;
+		readonly slots?: number;
+	},
+): number => {
 	const free = Math.max(1, cores - KEPT);
-	return others === 0 ? free : Math.min(free, Math.max(2, free - 2 * others));
+	const left = Math.floor((free - each * others) / slots);
+	return Math.min(free, Math.max(2, left));
 };
 
 /** Words of a config that sets how Vitest runs its files. Benchmarks count too: Vitest
@@ -52,11 +70,12 @@ export const heavyWorkers = (cores: number, others: number): number => {
 const SETS_WORKERS =
 	"(max|min)[-_]?(workers|threads|forks)|file-?parallelism|single-?(thread|fork)|pool-?options|vitest bench|benchmark";
 
-/** The files that can set it: a Vitest or Vite config, a workspace, a package.json. */
+/** The files that can set it: a Vitest or Vite config or workspace, a file it shares its
+    settings from (as far as the name tells), a package.json. */
 const CONFIGS = [
-	":(glob,icase)**/vitest.config.*",
-	":(glob,icase)**/vitest.workspace.*",
-	":(glob,icase)**/vite.config.*",
+	":(glob,icase)**/*vitest*",
+	":(glob,icase)**/vite.*",
+	":(glob,icase)**/*.config.*",
 	":(glob)**/package.json",
 	":(exclude,glob)**/node_modules/**",
 ];
@@ -77,7 +96,7 @@ const isSilentOnWorkers = (root: string): boolean => {
 
 const PYTEST = "PYTEST_XDIST_AUTO_NUM_WORKERS";
 const VITEST = "VITEST_MAX_WORKERS";
-/** Names the variables that hold a share of odin's, not a choice of the developer's. */
+/** Lists the shares that odin set, as `NAME=4,OTHER=4`: not a choice of the developer's. */
 const SHARED = "ODIN_RUN_WORKERS";
 
 const isSet = (env: NodeJS.ProcessEnv, name: string): boolean =>
@@ -104,7 +123,7 @@ export const loadEnv = (
 	];
 	if (names.length === 0) return {};
 	return {
-		[SHARED]: names.join(","),
+		[SHARED]: names.map((name) => `${name}=${workers}`).join(","),
 		...Object.fromEntries(names.map((name) => [name, workers])),
 	};
 };
@@ -150,13 +169,17 @@ const isGiven = (rest: readonly string[], given: readonly string[]): boolean =>
 /** A command: its program, then its arguments. */
 type Argv = readonly [string, ...string[]];
 
-/** `command` with Stryker's or mutmut's worker option set to `workers` after its `run`,
-    unless it is given; any other command as it is. */
-export const withWorkers = (command: Argv, workers: number): Argv => {
-	const at = command.findIndex(
+/** Where Stryker or mutmut stands in `command`, right before its `run`; -1 without one. */
+const toolAt = (command: Argv): number =>
+	command.findIndex(
 		(word, index) =>
 			Object.hasOwn(TOOLS, toolOf(word)) && command[index + 1] === "run",
 	);
+
+/** `command` with Stryker's or mutmut's worker option set to `workers` after its `run`,
+    unless it is given; any other command as it is. */
+export const withWorkers = (command: Argv, workers: number): Argv => {
+	const at = toolAt(command);
 	if (at === -1) return command;
 	const { option, given } = TOOLS[toolOf(command[at] ?? "")] ?? TOOLS.stryker;
 	const rest = command.slice(at + 2);
@@ -170,44 +193,90 @@ export const withWorkers = (command: Argv, workers: number): Argv => {
 	];
 };
 
-/** Where a heavy run starts, on how many cores. */
-type Place = { readonly cwd: string; readonly cores?: number };
-
-/** The workers of a heavy run inside a run of odin (ODIN_RUN); null outside a repository,
-    or for the developer's own call. */
-const heavyShare = (
-	env: NodeJS.ProcessEnv,
-	{ cwd, cores = availableParallelism() }: Place,
-): number | null => {
-	if (env.ODIN_RUN !== "1") return null;
+/** What a command runs, as text: its words, and the script of the package.json in `cwd`
+    that npm, pnpm, yarn or bun starts by them. */
+const textOf = (command: Argv, cwd: string): string => {
+	const words = command.join(" ");
+	if (!["npm", "pnpm", "yarn", "bun"].includes(toolOf(command[0])))
+		return words;
+	const name = command.slice(1).find((word) => word !== "run");
 	try {
-		return heavyWorkers(cores, othersAt(readRepo(cwd)).length);
+		const { scripts } = JSON.parse(
+			readFileSync(join(cwd, "package.json"), "utf-8"),
+		);
+		return `${words} ${scripts?.[name ?? ""] ?? ""}`;
 	} catch {
-		return null;
+		return words;
 	}
 };
 
-/** The command that `odin queue` runs for `command`: a mutation run inside a run of odin
-    gets its share of the computer, any other call is as it was. */
-export const heavyCommand = (
-	command: Argv,
-	{ env, ...place }: Place & { readonly env: NodeJS.ProcessEnv },
-): Argv => {
-	const workers = heavyShare(env, place);
-	return workers === null ? command : withWorkers(command, workers);
-};
+/** One run of Vitest or pytest, which may take the share of a heavy run. */
+const RUNS_TESTS = /\b(vitest|pytest)\b/i;
+/** Several runs at once, each of which would take it. */
+const RUNS_SEVERAL =
+	/(^|\s)(-r|-ws|--recursive|--workspaces|--parallel|--filter)(\s|=|$)|\b(concurrently|turbo|nx|lerna|npm-run-all|run-p)\b/i;
 
-/** The environment `odin queue` gives its command: `env`, with the share of a heavy run
-    in the variables where a session of odin's has that of a focused test. */
-export const heavyEnv = (
-	env: NodeJS.ProcessEnv,
-	place: Place,
-): NodeJS.ProcessEnv => {
-	const names = (env[SHARED] ?? "")
+/** The variables that still hold the share that loadEnv gave: a value that somebody
+    changed since is a choice, and is left alone. */
+const sharedIn = (env: NodeJS.ProcessEnv): readonly string[] =>
+	(env[SHARED] ?? "")
 		.split(",")
-		.filter((name) => name === PYTEST || name === VITEST);
-	const workers = names.length === 0 ? null : heavyShare(env, place);
-	if (workers === null) return env;
-	const share = names.map((name) => [name, String(workers)]);
-	return { ...env, ...Object.fromEntries(share) };
+		.map((pair) => pair.split("="))
+		.filter(
+			([name = "", value]) =>
+				(name === PYTEST || name === VITEST) && env[name] === value,
+		)
+		.map(([name = ""]) => name);
+
+type Heavy = { readonly command: Argv; readonly env: NodeJS.ProcessEnv };
+
+/** What `odin queue` starts for `command` when its turn comes. Inside a run of odin
+    (ODIN_RUN) a mutation run, or one run of Vitest or pytest, gets the share of a heavy
+    run; outside a repository, or for the developer's own call, all is as it was. */
+export const heavyCall = (
+	{ command, env }: Heavy,
+	{
+		cwd,
+		slots = 1,
+		cores = availableParallelism(),
+	}: { readonly cwd: string; readonly slots?: number; readonly cores?: number },
+): Heavy => {
+	if (env.ODIN_RUN !== "1") return { command, env };
+	let root: string;
+	let workers: number;
+	try {
+		const repo = readRepo(cwd);
+		root = repo.root;
+		const each = focusedWorkers(cores, maxFeatures(repo));
+		workers = heavyWorkers(cores, {
+			others: othersAt(repo).length,
+			each,
+			slots,
+		});
+	} catch {
+		return { command, env };
+	}
+	const mine = sharedIn(env);
+	const next = { ...env };
+	// A queue inside this command finds nothing to raise again.
+	delete next[SHARED];
+	const set = (name: string, value: string | null): void => {
+		if (!mine.includes(name)) return;
+		if (value === null) delete next[name];
+		else next[name] = value;
+	};
+	if (toolAt(command) !== -1) {
+		// Its own workers are the share: one test worker in each. Stryker asks Vitest for
+		// that by an option, which the variable would beat.
+		set(VITEST, null);
+		set(PYTEST, "1");
+		return { command: withWorkers(command, workers), env: next };
+	}
+	const text = textOf(command, cwd);
+	if (new RegExp(SETS_WORKERS, "i").test(text) || !isSilentOnWorkers(root))
+		set(VITEST, null);
+	if (RUNS_TESTS.test(text) && !RUNS_SEVERAL.test(text))
+		for (const name of [VITEST, PYTEST])
+			if (next[name] !== undefined) set(name, String(workers));
+	return { command, env: next };
 };

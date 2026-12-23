@@ -60,7 +60,7 @@ import {
 	releaseSlot,
 	type Turn,
 } from "./queue-slots.ts";
-import { heavyCommand, heavyEnv } from "./run-load.ts";
+import { heavyCall } from "./run-load.ts";
 import { plain } from "./run-show.ts";
 import { sleep } from "./sleep.ts";
 import { recordRun, startRun } from "./suite-log.ts";
@@ -357,18 +357,22 @@ const runRecorded = (
 	return exit;
 };
 
-const runInTurn = (asked: At, wanted: Wanted): number => {
-	const command = heavyCommand(wanted.command, asked);
-	const at = { ...asked, env: heavyEnv(asked.env, asked) };
-	if (findCommand(command[0], at) === "")
+const runInTurn = (at: At, wanted: Wanted): number => {
+	const [bin] = wanted.command;
+	if (findCommand(bin, at) === "")
 		throw new QueueFailure(
 			NOT_FOUND,
-			`no such command: ${plain(command[0])} (only a program is started, no shell word)`,
+			`no such command: ${plain(bin)} (only a program is started, no shell word)`,
 		);
-	if (outerTurn(at) !== null) return runRecorded(at, null, command);
+	// Its share of the computer is counted when it starts, not when it joins the line.
+	const start = (held: string | null): number => {
+		const { command, env } = heavyCall({ ...wanted, env: at.env }, wanted);
+		return runRecorded({ ...at, env }, held, command);
+	};
+	if (outerTurn(at) !== null) return start(null);
 	const held = takeTurn(at, wanted);
 	try {
-		return runRecorded(at, held, command);
+		return start(held);
 	} finally {
 		// The slot is free without this too, once this process ended.
 		attempt(() => releaseSlot(held));
