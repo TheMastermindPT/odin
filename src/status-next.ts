@@ -3,9 +3,8 @@
 //   1. reconcile   something could not be read or told (a corrupt sidecar, a tampered
 //                  approved copy, an unreadable file, queue, handoff or session state), or
 //                  two observed states disagree (a slice approved under an intent that is
-//                  not, a feature with slices but no intent.md, a file of the feature in
-//                  the wrong checkout (status-home.ts), a pending handoff whose artifact
-//                  changed or that was written on another branch);
+//                  not, a feature with slices but no intent.md, a pending handoff whose
+//                  artifact changed or that was written on another branch);
 //   2. re-approve  an approved file changed beyond the append-only rule: re-approve or
 //                  revise it, never implement it;
 //   3. approve     a file in review or ready with no approval yet;
@@ -16,7 +15,7 @@
 //   6. draft or    the current feature's approved intent has no slice file yet (draft
 //      implement   its first slice), or an unfinished slice is approved (implement the
 //                  first unfinished slice, as `odin next` does; in the fast lane a built
-//                  one that waits for its acceptance is passed);
+//                  and proven one that waits for its acceptance is passed);
 //   7. draft       an active flat brief nobody approves (an unfinished discover or
 //                  research brief), or an approved one whose status is not ready yet;
 //   8. issue       pending odin issue drafts;

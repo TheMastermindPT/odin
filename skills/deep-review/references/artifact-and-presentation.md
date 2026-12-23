@@ -9,6 +9,7 @@ Verified, Weakened and Unverifiable findings remain active. Falsified and Resolv
 ## Metadata (Step 7.1)
 
    - Filename: `.odin/artifacts/reviews/<slug>_<scope-kebab>.md` — `<slug>` is the second tab-separated field on line 1 of the Metadata block in `SKILL.md`.
+   - In a linked worktree, write it in that worktree: `odin next` also finds it there when the feature is in the main checkout. A review whose frontmatter cannot be read, or has no `branch:`, stops `odin next` until it is fixed.
    - `repository:` ← `repo:` label; `branch:` / `commit:` ← matching labels (fallbacks `no-branch` / `no-commit` already substituted).
    - `date:` ← `<iso>` (first tab-separated field on line 1 of the Metadata block in `SKILL.md`, offset verbatim).
    - Reviewer: `author:` from the Metadata block (fallback: `unknown`).

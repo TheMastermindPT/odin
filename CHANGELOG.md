@@ -62,6 +62,9 @@ All notable changes to Odin are documented in this file.
 
 ### Fixed
 
+- **A review or validation written in a linked worktree no longer hides the feature:** a worktree whose `.odin/artifacts` holds only reports reads the main checkout's `.odin/`, and `odin next` counts the reports of both places. A worktree with any other file there keeps its own `.odin/`, as before; when the main checkout has a feature of the same name and its files differ, a diagnostic names them.
+- **A review or validation with broken frontmatter stops `odin next`:** before, `odin next` skipped it, so a blocked review could lead to `/odin:validate`. `odin next` and `odin status` now name the file and why.
+- **One slice in turn:** with several approved slices, `odin status`, `--resolve` and `odin accept` name the first unfinished one, like `odin next`, not the last. In the fast lane they go past a built slice only when its proofs are on record.
 - **Small gaps in `odin run --questions` and `odin accept --unproven`:** an overlap question answered with "One after the other" is shown as settled; an owed decision stays listed when the pair check fails; two features on one branch are told instead of "no open question"; a file that a session committed is no longer asked about; and a yes to a waiver also ends when a newer answer was moved to another worktree.
 - **Work left by another window in `odin run`:** before it starts a new session over uncommitted files that `odin run` has no record of leaving, it stops and asks whether to go on over them (`data.state` `uncommitted`); it never commits, stashes or deletes them.
 - **`odin accept --unproven` for a linked worktree from the main window (#103):** the call in a linked worktree now also takes a fresh answer to that exact question given in the main checkout's window; only the newest answer of the two windows counts.

@@ -81,7 +81,7 @@ For final combined validation, verify separate integration authorization for the
 
 ## 4. Write and Finalize the Report
 
-Read `templates/validation.md`. Create a fresh report under `.odin/artifacts/validation/<slug>_<topic-kebab>.md`, using the Metadata timestamp/author and the approved artifact as `parent`. Fill every section with observed facts or an explicit unavailable/blocked/not-applicable reason. Preserve old reports; do not append findings into or rewrite their evidence. Record identity, reviews, and decisions as references, not raw dispatch logs.
+Read `templates/validation.md`. Create a fresh report under `.odin/artifacts/validation/<slug>_<topic-kebab>.md`, using the Metadata timestamp/author and the approved artifact as `parent`. In a linked worktree, write it in that worktree: `odin next` also finds it there when the feature is in the main checkout. A report whose frontmatter cannot be read, or has no `parent:` or `date:`, stops `odin next` until it is fixed. Fill every section with observed facts or an explicit unavailable/blocked/not-applicable reason. Preserve old reports; do not append findings into or rewrite their evidence. Record identity, reviews, and decisions as references, not raw dispatch logs.
 
 Keep `status: in-progress | in-review | ready` as document lifecycle and `verdict: pass | fail` as technical proof for the declared scope. `status: ready` means the report is finalized, not that the candidate is accepted or the whole scope shipped. State workflow blockers separately from the verdict so a technically passing candidate can still await human acceptance or integration consent.
 

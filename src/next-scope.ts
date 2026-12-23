@@ -357,13 +357,6 @@ const scopedStep = (
 	if (call.brief !== undefined)
 		return designOrBriefs(r, call, homeFile(r, call.brief));
 	const feature = featureOf(r, call, open);
-	// A misplaced file may be what names the branch: never "nothing in progress".
-	const [misplaced] = r.read.misplaced;
-	if (feature === null && misplaced !== undefined)
-		throw new Unsure(
-			`${misplaced.target}: ${misplaced.reason}`,
-			statusNext({ action: "reconcile", ...misplaced }),
-		);
 	if (feature === null)
 		return (
 			(leftOut.length > 0 ? newOrOld(r) : null) ?? designOrBriefs(r, call, null)

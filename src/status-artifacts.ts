@@ -139,7 +139,14 @@ export type BriefView = {
 export type Broken = { readonly target: string; readonly reason: string };
 
 export const ARTIFACTS = ".odin/artifacts";
-const FEATURES = `${ARTIFACTS}/features`;
+export const FEATURES = `${ARTIFACTS}/features`;
+
+/** The kinds that report on work: they never make a worktree the home (status-home.ts). */
+export const REPORT_KINDS: ReadonlySet<string> = new Set([
+	"reviews",
+	"validation",
+	"architecture-reviews",
+]);
 
 /** A kind folder under `.odin/artifacts/` (`designs`, `research`, ...). */
 type Kind = string;
@@ -387,6 +394,42 @@ const markdownUnder = (scan: Scan, dir: AbsPath): AbsPath[] =>
 			return entry.name.endsWith(".md") ? [abs] : [];
 		})
 		.sort();
+
+/** The fields that tell whose a report is, and which of two validations is newer. */
+const REPORT_FIELDS = {
+	reviews: ["branch"],
+	validation: ["parent", "date"],
+} as const;
+
+/** Why the report at `abs` cannot be placed, or null. A note with no frontmatter and no
+    `merge_status:` or `verdict:` line is no report. */
+const reportProblem = (
+	abs: AbsPath,
+	fields: readonly string[],
+): string | null => {
+	const read = readArtifact(abs);
+	if (!read.ok) return read.why;
+	const text = readFileSync(abs, "utf-8").replace(/^\uFEFF/, "");
+	const { fm, body } = splitFrontmatter(text);
+	const isReport =
+		body !== text || /^\s*(?:merge_status|verdict)\s*:/m.test(text);
+	const missing = fields.filter((field) => !fm[field]);
+	return isReport && missing.length > 0
+		? `its frontmatter has no ${missing.join(" and no ")}`
+		: null;
+};
+
+/** The reviews and validation reports under `root` that cannot be read or placed. */
+export const brokenReports = (root: AbsPath): Broken[] => {
+	const scan = new Scan(root);
+	const found = Object.entries(REPORT_FIELDS).flatMap(([kind, fields]) =>
+		markdownUnder(scan, join(root, ARTIFACTS, kind)).flatMap((abs) => {
+			const reason = reportProblem(abs, fields);
+			return reason === null ? [] : [{ target: scan.rel(abs), reason }];
+		}),
+	);
+	return [...scan.broken, ...found];
+};
 
 export type Briefs =
 	| { readonly active: readonly BriefView[]; readonly settled: number }

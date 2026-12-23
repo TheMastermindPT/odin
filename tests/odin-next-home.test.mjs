@@ -1,13 +1,15 @@
-// tests/odin-next-home.test.mjs: which `.odin/` a linked worktree works from when files
-// are in the worktree, in the main checkout or in both (src/status-home.ts). The feature
-// is never lost because a report was written in the worktree, reports are read from both
-// places, and a file of the feature in the wrong place stops the work with where to move
-// it. Nothing is ever moved or deleted.
+// tests/odin-next-home.test.mjs: which `.odin/` a linked worktree works from
+// (src/status-home.ts). It keeps its own, whatever the main checkout holds, except that
+// reviews and validation reports never make a home: a worktree with only those works from
+// the main checkout, and its reports are read beside the ones there. A report nobody can
+// read stops the work in either place.
 
 import {
 	cpSync,
 	existsSync,
+	mkdirSync,
 	readFileSync,
+	renameSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
@@ -18,10 +20,10 @@ import {
 	approved,
 	FEATURE,
 	INTENT,
-	intentText,
 	next,
 	odin,
 	passedAt,
+	preflightAt,
 	review,
 	S1,
 	S2,
@@ -30,7 +32,6 @@ import {
 	world,
 } from "./helpers/next-fixtures.mjs";
 import { git, ignoredOdinRepo, put, status, temps } from "./helpers/status.mjs";
-import { tree } from "./helpers/status-trace.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
 const TIMEOUT = scaled(120_000);
@@ -39,9 +40,9 @@ afterEach(clean);
 
 /** `world` with its build branch checked out in the linked worktree `wt`, and s1
     accepted there. `.odin/` is in the main checkout only. */
-const linked = () => {
+const linked = (options) => {
 	const root = temp();
-	const w = world(root);
+	const w = world(root, options);
 	const wt = `${root}/wt`;
 	git(w.dir, "switch", "-q", "main");
 	git(w.dir, "worktree", "add", "-q", wt, "feat/s1");
@@ -49,18 +50,23 @@ const linked = () => {
 	return { ...w, wt };
 };
 
-const atMain = (w, rel) => `${realPosix(w.dir)}/${rel}`;
-const atOwn = (w, rel) => `${realPosix(w.wt)}/${rel}`;
 const slashed = (text) => text.replaceAll("\\", "/");
 const said = ({ envelope }) =>
 	slashed([envelope.summary, ...envelope.diagnostics].join("\n"));
-const featureIn = (dir) =>
-	status(dir).envelope.data.features.find((f) => f.current)?.slug;
 
 /** Makes `.odin/` a folder git does not ignore, in the main checkout and `wt`. */
 const unignore = (w) => {
 	for (const dir of [w.dir, w.wt]) writeFileSync(`${dir}/.gitignore`, "");
 };
+
+const copy = (w) =>
+	cpSync(`${w.dir}/.odin/artifacts`, `${w.wt}/.odin/artifacts`, {
+		recursive: true,
+	});
+
+const s2Text = (fields) =>
+	sliceText({ contracts: ["s2-v1"], buildBranch: "", ...fields });
+const approveS2 = (dir, rel = S2) => approved(dir, rel, s2Text(), ["s2-v1"]);
 
 describe("a report written in the linked worktree", () => {
 	it(
@@ -74,7 +80,6 @@ describe("a report written in the linked worktree", () => {
 				state: "validate-owed",
 			});
 			expect(exitCode).toBe(0);
-			expect(featureIn(w.wt)).toBe("alpha");
 			expect(status(w.wt, ["--resolve"]).envelope.data.resolved).toMatchObject({
 				feature: "alpha",
 			});
@@ -103,16 +108,15 @@ describe("a report written in the linked worktree", () => {
 
 	it.each([
 		["relative", () => INTENT],
-		["the main checkout's", (w) => atMain(w, INTENT)],
-		["the worktree's", (w) => atOwn(w, INTENT)],
+		["the main checkout's", (w) => `${realPosix(w.dir)}/${INTENT}`],
+		["the worktree's", (w) => `${realPosix(w.wt)}/${INTENT}`],
 	])(
 		"a validation there counts beside a review in the main checkout, its parent path %s",
 		(_name, parent) => {
 			const w = linked();
 			review(w.dir, "r1", { branch: "feat/s1", commit: w.Y });
 			validation(w.wt, "v1", { parent: parent(w), verdict: "fail" });
-			const { envelope } = next(w.wt);
-			expect(envelope.data.state).toBe("validation-failed");
+			expect(next(w.wt).envelope.data.state).toBe("validation-failed");
 		},
 		TIMEOUT,
 	);
@@ -140,138 +144,262 @@ describe("a report written in the linked worktree", () => {
 		},
 		TIMEOUT,
 	);
+
+	it(
+		"empty folders there hold nothing",
+		() => {
+			const w = linked();
+			mkdirSync(`${w.wt}/.odin/artifacts/features/alpha`, { recursive: true });
+			expect(next(w.wt).envelope.data.feature).toBe("alpha");
+		},
+		TIMEOUT,
+	);
 });
 
-describe("another file written in the linked worktree", () => {
-	it(
-		"a brief there does not hide the feature, and is told",
-		() => {
-			const w = linked();
-			const brief = ".odin/artifacts/research/x.md";
-			put(w.wt, brief, "---\nbranch: feat/s1\nstatus: complete\n---\n# X\n");
-			const res = next(w.wt);
-			expect(res.envelope.data.feature).toBe("alpha");
-			expect(said(res)).toContain(`not read, in ${realPosix(w.wt)}: ${brief}`);
-			expect(slashed(status(w.wt).envelope.diagnostics.join("\n"))).toContain(
-				`not read, in ${realPosix(w.wt)}: ${brief}`,
-			);
-		},
-		TIMEOUT,
-	);
+describe("a worktree with files of its own keeps them as home", () => {
+	/** What next and status name in the worktree. */
+	const named = (w) => {
+		const { envelope } = next(w.wt);
+		const { data } = status(w.wt).envelope;
+		return {
+			state: envelope.data?.state ?? null,
+			next: envelope.next,
+			status: data.next.action,
+			slices: data.features
+				.find((f) => f.current)
+				?.slices.map((s) => s.id)
+				.join(" "),
+		};
+	};
 
 	it(
-		"a slice of the feature there stops the work, says where to move it, and moves nothing",
+		"a whole copy whose intent names another branch than the main checkout's",
 		() => {
-			const w = linked();
-			put(w.wt, S2, sliceText({ contracts: ["s2-v1"], status: "in-review" }));
-			const before = [tree(w.dir), tree(w.wt)];
-			const res = next(w.wt);
-			expect(res.exitCode).toBe(2);
-			expect(said(res)).toContain(`move ${atOwn(w, S2)} to ${atMain(w, S2)}`);
-			expect(status(w.wt).envelope.data.next).toMatchObject({
-				action: "reconcile",
-				target: S2,
+			const w = linked({
+				intent: { branch: "main" },
+				slice: { branch: "main", buildBranch: "feat/s1" },
 			});
-			expect([tree(w.dir), tree(w.wt)]).toEqual(before);
+			copy(w);
+			const text = readFileSync(`${w.dir}/${INTENT}`, "utf-8");
+			put(w.wt, INTENT, text.replace("branch: main", "branch: feat/s1"));
+			expect(named(w)).toMatchObject({
+				state: "re-approve",
+				status: "re-approve",
+			});
 		},
 		TIMEOUT,
 	);
 
 	it(
-		"a changed copy of a slice there stops the work; the same text does not",
+		"a copy that renamed a slice the main checkout still has",
 		() => {
 			const w = linked();
+			const renamed = `${FEATURE}/slices/02-parser.md`;
+			approveS2(w.dir);
+			copy(w);
+			renameSync(`${w.wt}/${S2}`, `${w.wt}/${renamed}`);
+			approveS2(w.wt, renamed);
+			expect(named(w)).toEqual({
+				state: "build-owed",
+				next: `/odin:implement ${renamed}`,
+				status: "implement",
+				slices: "s1 parser",
+			});
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a copy that dropped a slice the main checkout still has",
+		() => {
+			const w = linked();
+			approveS2(w.dir);
+			copy(w);
+			rmSync(`${w.wt}/${S2}`);
+			expect(named(w)).toMatchObject({
+				state: "more-or-finish",
+				status: "next",
+				slices: "s1",
+			});
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a copy with a note added, while the main checkout gained a slice: one note says so",
+		() => {
+			const w = linked();
+			copy(w);
+			approveS2(w.dir);
 			const text = readFileSync(w.s1, "utf-8");
-			put(w.wt, S1, text);
-			expect(next(w.wt).envelope.data.state).toBe("more-or-finish");
-			put(w.wt, S1, `${text}\nmore\n`);
-			const res = next(w.wt);
-			expect(res.exitCode).toBe(2);
-			expect(said(res)).toContain(
-				`put the right text in ${atMain(w, S1)}, then move ${atOwn(w, S1)} out`,
+			put(w.wt, S1, `${text}- 2026-12-23: a note.\n`);
+			expect(named(w)).toMatchObject({
+				state: "more-or-finish",
+				status: "next",
+				slices: "s1",
+			});
+			const notes = status(w.wt).envelope.diagnostics.filter((d) =>
+				d.includes("differs in"),
+			);
+			expect(notes).toHaveLength(1);
+			expect(notes[0]).toContain(
+				"alpha/slices/01-s1.md, alpha/slices/02-s2.md",
 			);
 		},
 		TIMEOUT,
 	);
 
 	it(
-		"a slice that alone names the branch stops next too, never 'nothing in progress'",
+		"the same text in both places is no note",
 		() => {
 			const w = linked();
-			git(w.wt, "switch", "-q", "-c", "feat/later");
-			put(w.wt, S1, sliceText({ buildBranch: "feat/later" }));
-			const res = next(w.wt);
-			expect(res.exitCode).toBe(2);
-			expect(said(res)).toContain(atMain(w, S1));
+			copy(w);
+			expect(said(status(w.wt))).not.toContain("differs in");
 		},
 		TIMEOUT,
 	);
-});
 
-describe("a worktree with a feature of its own", () => {
-	it(
-		"is read there, and the main checkout's feature on the same branch is told",
-		() => {
+	it.each([
+		["a detached HEAD", ["--detach"], null],
+		["a branch nobody names", ["-c", "feat/nobody"], "start"],
+	])(
+		"%s, with a copy ahead of the main checkout",
+		(_name, args, state) => {
 			const w = linked();
-			const beta = ".odin/artifacts/features/beta/intent.md";
-			approved(w.wt, beta, intentText({ branch: "feat/s1" }), ["alpha"]);
-			const res = next(w.wt);
-			expect(res.envelope.data).toMatchObject({
-				feature: "beta",
-				state: "slice-owed",
+			copy(w);
+			approveS2(w.wt);
+			git(w.wt, "switch", "-q", ...args);
+			expect(named(w)).toMatchObject({
+				state,
+				status: "implement",
+				slices: "s1 s2",
 			});
-			expect(said(res)).toContain(`not read, in ${realPosix(w.dir)}: ${S1}`);
 		},
 		TIMEOUT,
 	);
 
-	it(
-		"a whole copy of the feature is read there",
-		() => {
+	it.each([
+		[
+			"research",
+			"---\nbranch: feat/s1\nstatus: complete\n---\n# New\n",
+			"design-owed",
+		],
+		[
+			"designs",
+			sliceText({
+				contracts: ["new"],
+				branch: "feat/s1",
+				buildBranch: "",
+				status: "ready",
+			}),
+			"approve",
+		],
+	])(
+		"new %s beside a finished feature of the main checkout on the same branch",
+		(kind, text, state) => {
 			const w = linked();
-			cpSync(`${w.dir}/.odin/artifacts`, `${w.wt}/.odin/artifacts`, {
-				recursive: true,
-			});
-			put(w.wt, S2, sliceText({ contracts: ["s2-v1"], status: "in-review" }));
-			const { envelope } = next(w.wt);
-			expect(envelope.data).toMatchObject({
-				feature: "alpha",
-				state: "approve",
-			});
-			expect(envelope.next).toContain(`approves ${S2};`);
+			const file = `.odin/artifacts/${kind}/new.md`;
+			put(w.wt, file, text);
+			const found = named(w);
+			expect(found.state).toBe(state);
+			expect(found.next).toContain(file);
 		},
 		TIMEOUT,
 	);
 
 	it(
-		"one name for two features stops: their approvals share a folder",
-		() => {
-			const w = linked();
-			git(w.wt, "switch", "-q", "-c", "feat/own");
-			put(w.wt, INTENT, intentText({ branch: "feat/own" }));
-			const { data } = status(w.wt).envelope;
-			expect(data.next).toMatchObject({ action: "reconcile", target: INTENT });
-			expect(data.next.reason).toContain("each have a feature alpha");
-			expect(next(w.wt).exitCode).toBe(2);
-		},
-		TIMEOUT,
-	);
-});
-
-describe("a tracked .odin/", () => {
-	it(
-		"each worktree reads its own version, and a difference is no stop",
+		"a tracked worktree that lost its intent.md says so",
 		() => {
 			const w = linked();
 			unignore(w);
-			cpSync(`${w.dir}/.odin`, `${w.wt}/.odin`, { recursive: true });
-			git(w.wt, "add", "-A");
-			git(w.wt, "commit", "-q", "-m", "track .odin");
-			put(w.dir, S2, sliceText({ contracts: ["s2-v1"], status: "in-review" }));
-			const { envelope } = status(w.wt);
-			const alpha = envelope.data.features.find((f) => f.current);
-			expect(alpha.slices.map((s) => s.id)).toEqual(["s1"]);
-			expect(envelope.data.next.action).not.toBe("reconcile");
+			copy(w);
+			rmSync(`${w.wt}/${INTENT}`);
+			expect(named(w).status).toBe("reconcile");
+			expect(said(next(w.wt))).toContain("it has slices but no intent.md");
+		},
+		TIMEOUT,
+	);
+});
+
+describe("a review or validation that cannot be read", () => {
+	const UNCLOSED = "close with another ---";
+	const blocked = (w) =>
+		`branch: feat/s1\ncommit: ${w.Y}\nmerge_status: blocked\n`;
+	const failed = `date: e\nverdict: fail\nparent: "${INTENT}"\n`;
+
+	it.each([
+		[
+			"a blocked review never closed",
+			"reviews",
+			(w) => `---\n${blocked(w)}\n# R\n`,
+			UNCLOSED,
+		],
+		[
+			"a blocked review never opened",
+			"reviews",
+			(w) => `${blocked(w)}---\n\n# R\n`,
+			"no branch",
+		],
+		[
+			"a blocked review with no branch",
+			"reviews",
+			() => "---\nmerge_status: blocked\n---\n# R\n",
+			"no branch",
+		],
+		[
+			"a failed validation never closed",
+			"validation",
+			() => `---\n${failed}\n## V\n`,
+			UNCLOSED,
+		],
+		[
+			"a failed validation with no date",
+			"validation",
+			() => `---\n${failed.replace("date: e\n", "")}---\n## V\n`,
+			"no date",
+		],
+	])(
+		"%s stops next and status in either place",
+		(_name, kind, text, why) => {
+			const w = linked();
+			const file = `.odin/artifacts/${kind}/bad.md`;
+			// Without the broken one these say validate-owed or pr-confirm.
+			review(w.dir, "r1", { branch: "feat/s1", commit: w.Y });
+			if (kind === "validation")
+				validation(w.dir, "v1", { parent: INTENT, verdict: "pass" });
+			for (const dir of [w.wt, w.dir]) {
+				const path = put(dir, file, text(w));
+				const told = next(w.wt);
+				expect(told.exitCode).toBe(2);
+				expect(said(told)).toContain(file);
+				expect(said(told)).toContain(why);
+				const { data } = status(w.wt).envelope;
+				expect(data.next.action).toBe("reconcile");
+				expect(data.next.target).toContain(file);
+				rmSync(path);
+			}
+			expect(next(w.wt).exitCode).not.toBe(2);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a reviews folder that cannot be listed stops both",
+		() => {
+			const w = linked();
+			put(w.wt, ".odin/artifacts/reviews", "x");
+			expect(next(w.wt).exitCode).toBe(2);
+			expect(status(w.wt).envelope.data.next.action).toBe("reconcile");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a note without frontmatter in the folder is no report",
+		() => {
+			const w = linked();
+			put(w.wt, ".odin/artifacts/reviews/note.md", "# Notes\n\ntext\n");
+			expect(next(w.wt).envelope.data.state).toBe("more-or-finish");
 		},
 		TIMEOUT,
 	);
@@ -343,15 +471,20 @@ describe("several approved slices: one slice in turn", () => {
 		TIMEOUT,
 	);
 
+	const proven = (dir, Y) => passedAt(dir, Y, { branch: "feat/alpha" });
+	const redsOwed = (dir, Y) => preflightAt(dir, Y);
+	const refused = (dir, Y) => preflightAt(dir, Y, "changes-required");
+
 	it.each([
-		["fast", "s2", "or continue to s2 with"],
-		["normal", "s1", "review of s1"],
+		{ lane: "fast", prove: proven, id: "s2", told: "or continue to s2 with" },
+		{ lane: "fast", prove: redsOwed, id: "s1", told: S1 },
+		{ lane: "fast", prove: refused, id: "s1", told: S1 },
+		{ lane: "normal", prove: proven, id: "s1", told: "review of s1" },
 	])(
-		"a built slice that waits for its acceptance: %s lane names %s",
-		(lane, id, told) => {
+		"a built slice that waits for its acceptance, $lane lane, $prove.name: status names $id",
+		({ lane, prove, id, told }) => {
 			const w = upFront(lane);
-			const Y = build(w.dir);
-			passedAt(w.dir, Y, { branch: "feat/alpha" });
+			prove(w.dir, build(w.dir));
 			put(w.dir, ".odin/evidence/features/alpha/s1-preflight.log", "{}");
 			expect(next(w.dir).envelope.next).toContain(told);
 			expect(odin(w.dir, ["status"]).envelope.next).toBe(

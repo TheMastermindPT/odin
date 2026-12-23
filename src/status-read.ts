@@ -20,12 +20,13 @@ import { join } from "node:path";
 import { acceptancesOf } from "../skills/_shared/acceptance.mjs";
 import { DETACHED } from "../skills/_shared/cycles.mjs";
 import { withAcceptances } from "./acceptance-state.ts";
-import { docAt, isSaidFast, laneSaid } from "./lane-said.ts";
 import type { AbsPath } from "./packet-types.ts";
+import { isPassedIn } from "./slice-passed.ts";
 import type { Unavailable } from "./stats-log.ts";
 import { readSide } from "./status-activity.ts";
 import {
 	type Broken,
+	brokenReports,
 	type FeatureView,
 	isFinished,
 	namesBranch,
@@ -33,8 +34,8 @@ import {
 	type SliceView,
 } from "./status-artifacts.ts";
 import type { CardInput, CurrentBy, Features } from "./status-card.ts";
-import { readRepo } from "./status-git.ts";
-import { homeOf } from "./status-home.ts";
+import { type Repo, readRepo } from "./status-git.ts";
+import { type Home, homeOf } from "./status-home.ts";
 import { nextStep, toReconcile } from "./status-next.ts";
 
 const changedAt = (feature: FeatureView): number =>
@@ -160,18 +161,29 @@ type Pick = (
 
 const pickLatest: Pick = (all, branch) => pickFeature(all, branch);
 
-/** Whether `odin next` goes on past a slice of `feature` before the developer accepts it:
-    a built one whose documents say the fast lane. The gates and the size of the change,
-    which `odin next` also asks for, are not read here. */
+/** Whether the lane goes on past a slice of `feature` that waits for its acceptance
+    (slice-passed.ts). */
 const passedIn =
-	(home: AbsPath, feature: FeatureView | null) =>
-	({ acceptance, file }: SliceView): boolean => {
-		const intent = feature?.intent?.file;
-		if (acceptance?.state !== "awaiting" || intent === undefined) return false;
-		return isSaidFast(
-			laneSaid(docAt(join(home, intent)), docAt(join(home, file))),
-		);
-	};
+	({ root }: Repo, home: AbsPath, feature: FeatureView | null) =>
+	({ acceptance, file }: SliceView): boolean =>
+		feature?.intent != null &&
+		acceptance?.state === "awaiting" &&
+		isPassedIn({
+			root,
+			feature: feature.slug,
+			intent: join(home, feature.intent.file),
+			file: join(home, file),
+		});
+
+/** The reviews and validation reports nobody can read, one of the worktree told by its
+    full path while the main checkout is home. */
+const badReportsOf = ({ root, reports }: Home): Broken[] =>
+	reports.flatMap((at) =>
+		brokenReports(at).map(({ target, reason }) => ({
+			target: at === root ? target : join(at, target).replaceAll("\\", "/"),
+			reason,
+		})),
+	);
 
 /** What status reads for the worktree at `cwd`: the card's parts, the repo, the home
     of its `.odin/`, the pick (by `pick`), what the next step came from, what is left to
@@ -185,11 +197,17 @@ export const readStatus = (cwd: string, pick: Pick = pickLatest) => {
 		home: home.root,
 		broken: artifacts.broken,
 	});
+	const badReports = badReportsOf(home);
+	const told = new Set(artifacts.broken.map((b) => b.target));
 	const observed = {
 		branch: repo.facts.branch,
-		broken: [...home.broken, ...artifacts.broken, ...side.broken],
+		broken: [
+			...artifacts.broken,
+			...badReports.filter((b) => !told.has(b.target)),
+			...side.broken,
+		],
 		feature: picked.current,
-		isPassed: passedIn(home.root, picked.current),
+		isPassed: passedIn(repo, home.root, picked.current),
 		briefs: "status" in artifacts.briefs ? [] : artifacts.briefs.active,
 		handoff: side.handoff,
 		drafts: side.issue_drafts.status === "ok" ? side.issue_drafts.pending : 0,
@@ -220,9 +238,7 @@ export const readStatus = (cwd: string, pick: Pick = pickLatest) => {
 		home: home.root,
 		/** The folders reviews and validation reports are read under. */
 		reports: home.reports,
-		/** Files of the branch's feature in the wrong checkout. */
-		misplaced: home.broken,
-		homeNotes: home.notes,
+		badReports,
 		picked,
 		observed,
 		parts,

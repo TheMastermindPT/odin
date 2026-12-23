@@ -35,7 +35,6 @@ import {
 } from "../skills/_shared/test-contract.mjs";
 import { isTitledBy } from "../skills/_shared/test-titles.mjs";
 import { contractNames } from "./contract-name.ts";
-import { type Doc, docAt, isSaidFast, laneSaid } from "./lane-said.ts";
 import type {
 	Built,
 	ChainLook,
@@ -47,6 +46,7 @@ import type {
 import { unsure } from "./next-state.ts";
 import { sliceIdOf } from "./proof-log.ts";
 import { type ProofRead, readProof } from "./proof-read.ts";
+import { type Doc, docAt, isSaidFast, laneSaid } from "./slice-passed.ts";
 import { readGit } from "./status-git.ts";
 import { readStatus, type StatusRead } from "./status-read.ts";
 import { openerOf } from "./status-resolve.ts";
@@ -87,14 +87,6 @@ type Report = {
 	readonly at: string;
 	readonly abs: string;
 	readonly file: string;
-};
-
-const textAt = (abs: string): string | null => {
-	try {
-		return readFileSync(abs, "utf-8");
-	} catch {
-		return null;
-	}
 };
 
 /** A path in a document's frontmatter (the folder's `dir`), home-relative with `/`. */
@@ -265,19 +257,23 @@ export const readNext = (
 	};
 
 	const branch = read.repo.facts.branch;
-	/** The reports under `dir` in every folder they are read from (status-home.ts), a
-	    worktree's copy of one the home has left out. */
+	/** The reports under `dir` in every folder they are read from (status-home.ts). A
+	    review or validation that cannot be read may be the one that blocks: an Unsure,
+	    whichever of the two is asked for. */
 	const reportsIn = (dir: string): Report[] => {
-		const texts = new Map<string, string | null>();
+		const [bad, ...more] = read.badReports;
+		if (bad !== undefined)
+			throw unsure(
+				`cannot tell the review or validation ${bad.target}: ${bad.reason}`,
+				`a person fixes ${bad.target}, then runs odin next again`,
+				more.map(({ target, reason }) => `${target}: ${reason}`),
+			);
 		return read.reports.flatMap((at) =>
-			markdownIn({ home: at, dir }).flatMap((name) => {
+			markdownIn({ home: at, dir }).map((name) => {
 				const abs = join(at, name);
-				const text = textAt(abs);
-				if (text !== null && texts.get(name) === text) return [];
-				texts.set(name, text);
-				const isHere = at !== home && isAtTop;
-				const file = at === home ? open(name) : isHere ? name : realPosix(abs);
-				return [{ at, abs, file }];
+				// The home's as every other file of it; the worktree's own from its top.
+				const own = isAtTop ? name : realPosix(abs);
+				return { at, abs, file: at === home ? open(name) : own };
 			}),
 		);
 	};
