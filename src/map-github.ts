@@ -131,26 +131,6 @@ export const fetchIssue = (at: GitHub, n: number): Answer<IssueState> =>
 		issueStateOf,
 	);
 
-export type IssueText = { readonly title: string; readonly body: string };
-
-/** An issue's title and body; GitHub gives an empty body as null. */
-const issueTextOf = (value: unknown): IssueText | null => {
-	const title = fieldOf(value, "title");
-	const body = fieldOf(value, "body");
-	if (typeof title !== "string") return null;
-	if (body === null) return { title, body: "" };
-	return typeof body === "string" ? { title, body } : null;
-};
-
-/** Issue `n`'s title and body (kept apart from fetchIssue: a body never reaches the
-    offline snapshot). */
-export const fetchIssueText = (at: GitHub, n: number): Answer<IssueText> =>
-	readJson(
-		gh(["api", `repos/${at.repo}/issues/${n}`], at.via),
-		`issue ${n}`,
-		issueTextOf,
-	);
-
 const numberOf = (value: unknown): number | null =>
 	isObject(value) && Number.isInteger(value.number) && Number(value.number) > 0
 		? Number(value.number)
@@ -202,15 +182,19 @@ export const createIssue = (
 		numberOf,
 	);
 
-/** Sets the given fields of issue `n`, and no other. */
-export const editIssue = (
+/** Sets the title of `change.issue`. */
+export const retitleIssue = (
 	at: GitHub,
-	n: number,
-	fields: Partial<IssueText>,
+	change: { readonly issue: number; readonly title: string },
 ): Answer<number> =>
 	readJson(
-		ghSend("PATCH", `repos/${at.repo}/issues/${n}`, fields, at.via),
-		`update issue ${n}`,
+		ghSend(
+			"PATCH",
+			`repos/${at.repo}/issues/${change.issue}`,
+			{ title: change.title },
+			at.via,
+		),
+		`update issue ${change.issue}`,
 		numberOf,
 	);
 
