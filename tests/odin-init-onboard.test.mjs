@@ -475,6 +475,7 @@ describe("odin init --suite", () => {
 			'java -cp "lib/a.jar;lib/b.jar" Main',
 			["java", "-cp", "lib/a.jar;lib/b.jar", "Main"],
 		],
+		["java -cp 'build;lib/*;' M", ["java", "-cp", "build;lib/*;", "M"]],
 		["msbuild '/t:Clean;Build'", ["msbuild", "/t:Clean;Build"]],
 		['vitest -t "\\\\d+"', ["vitest", "-t", "\\d+"]],
 	])("a quoted word is kept as it is: %s", (line, words) => {

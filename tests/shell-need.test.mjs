@@ -59,6 +59,13 @@ describe("wordsProblem", () => {
 		[["bash", "-euo", "pipefail", "-c", "true", "npm"], 5],
 		[["env", "CI=1", "/bin/bash", "-lc", "true", "npm"], 5],
 		[["C:\\Program Files\\Git\\bin\\bash.exe", "-c", "true", "npm"], 3],
+		[["bash", "-ceuo", "pipefail", "true", "npm", "test"], 4],
+		[["bash", "-c", "--", "true", "npm", "test"], 4],
+		[["bash", "-c", "-e", "true", "npm", "test"], 4],
+		[["sh", "-c", "awk '{ print $1 }' f", "npm", "test"], 3],
+		[["wsl", "-d", "Ubuntu", "--", "bash", "-c", "true", "npm"], 7],
+		[["docker", "run", "--rm", "node:24", "sh", "-c", "true", "npm"], 7],
+		[["docker", "exec", "-it", "web", "sh", "-c", "true", "npm"], 7],
 	])("%j: the words after a shell's own text never run", (words, at) => {
 		const found = wordsProblem(words);
 		expect(found?.at).toBe(at);
@@ -68,6 +75,17 @@ describe("wordsProblem", () => {
 	it.each([
 		[["sh", "-c", "npm run lint && npm test"]],
 		[["sh", "-c", "true;"]],
+		[["bash", "-ceuo", "pipefail", "npm run lint && npm test"]],
+		[["bash", "-ceo", "pipefail", "npm test"]],
+		[["bash", "-c", "--", "npm run lint && npm test"]],
+		[["bash", "-c", "-e", "npm run lint; npm test"]],
+		[["sh", "-c", 'tool "$@"', "_", "{files}"]],
+		[["sh", "-c", "tool $1", "_", "{files:,}"]],
+		[["sh", "-c", "tool $*", "_", "a"]],
+		[["pytest", "-k", "fish", "-c", "setup.cfg", "tests"]],
+		[["env", "CI=1", "pytest", "-k", "fish", "-c", "setup.cfg", "tests"]],
+		[["vitest", "--project", "bash", "-c", "x", "run"]],
+		[["java", "-cp", "build;lib/*;", "M"]],
 		[["bash", "check.sh", "-c", "a", "b"]],
 		[["pytest", "tests/bash", "-c", "setup.cfg", "tests"]],
 		[["dotnet", "test", "--logger", "trx;LogFileName=r.trx"]],

@@ -6,10 +6,11 @@
 //   wordsProblem   a list of words: the one rule for `odin init --suite`, the config's two
 //                  commands and `odin queue`, so all give one answer. The quotes are gone,
 //                  so only a word that is an operator (`&&`, `;`, `>`, `2>&1`...), or that
-//                  starts or ends with `&&`, `||` or `;` (`lint;`), needs a shell. Any
-//                  other `;`, `$` or `>` is text: `trx;Log=a`, `routes/$id.ts`, `>=8`. So
-//                  is a word with a blank, a quote or a parenthesis: it is code, `a();`.
-//                  A shell's own `-c` takes one text: a word after it never runs.
+//                  starts or ends with `&&` or `||`, or is a bare name with a `;` at one
+//                  end (`lint;`), needs a shell. Any other `;`, `$` or `>` is text:
+//                  `trx;Log=a`, `routes/$id.ts`, `>=8`. So is a word with a blank, a quote
+//                  or a parenthesis: it is code, `a();`. A shell's own `-c` takes one text:
+//                  a word after it never runs, unless the text reads it (`$1`, `$@`).
 //   lineProblem    a line as typed (`odin init --suite`), read before wordsProblem: the
 //                  quotes still tell syntax from text, so any syntax outside them counts
 //   lostBackslash  a line as typed whose backslash a shell would drop, as in an unquoted
@@ -75,24 +76,55 @@ export const lostBackslash = (line) => {
 // `tests/bash`.
 const SHELL =
 	/^(?:(?:[A-Za-z]:)?[\\/](?:.*[\\/])?)?(?:sh|bash|dash|ash|zsh|ksh|fish)(?:\.exe)?$/i;
-const TEXT_FLAG = /^-[A-Za-z]*c[A-Za-z]*$/;
-const VALUE_FLAG = /^(?:[-+][A-Za-z]*[oO]|--(?:rcfile|init-file))$/;
+// A program that starts the command in its later words, and its options that take no value,
+// so that the word after them can be that command.
+const LAUNCHER = /^(?:.*[\\/])?(?:env|wsl|docker)(?:\.exe)?$/i;
+const NO_VALUE = /^(?:--?|-e|-i|-t|-it|-ti|--exec|--rm)$/;
 
-/** Where in `words` the text of a shell's `-c` is, or -1. */
+/** True when the shell named at `at` is what runs: the first word, or the command of a
+    launcher; never the value of an option (`pytest -k fish`). */
+const isStarted = (words, at) => {
+	if (at === 0) return true;
+	const before = words[at - 1];
+	return (
+		LAUNCHER.test(words[0]) &&
+		(!before.startsWith("-") || NO_VALUE.test(before))
+	);
+};
+
+const TEXT_FLAG = /^-[A-Za-z]*c[A-Za-z]*$/;
+// Options whose value is the next word: `-o pipefail`, also as in `-ceuo pipefail`.
+const VALUE_FLAG = /^(?:[-+][A-Za-z]*[oO][A-Za-z]*|--(?:rcfile|init-file))$/;
+
+/** Where in `words` the text of a shell's `-c` is, or -1: the first word after all of the
+    shell's options, which `--` ends. */
 const shellTextAt = (words) => {
-	const shell = words.findIndex((word) => SHELL.test(word));
+	const shell = words.findIndex(
+		(word, at) => SHELL.test(word) && isStarted(words, at),
+	);
 	if (shell === -1) return -1;
+	let hasText = false;
 	let at = shell + 1;
 	while (/^[-+]/.test(words[at] ?? "")) {
-		if (TEXT_FLAG.test(words[at])) return at + 1;
-		at += VALUE_FLAG.test(words[at]) ? 2 : 1;
+		const option = words[at];
+		hasText ||= TEXT_FLAG.test(option);
+		at += VALUE_FLAG.test(option) ? 2 : 1;
+		if (option === "--") break;
 	}
-	return -1;
+	return hasText ? at : -1;
 };
+
+/** True when a shell's `text` reads the words after it: `$0` to `$9`, `$@` or `$*`, not
+    escaped or in single quotes (awk's own `'{ print $1 }'`). */
+const readsWords = (text) =>
+	/\$\{?[\d@*]/.test(
+		text.replace(LITERAL, (part) => (part[0] === '"' ? part : "")),
+	);
 
 const REDIRECT = String.raw`(?:\d*|&)(?:<{1,3}|>{1,2}|<>|>\|)(?:&(?:\d+|-))?`;
 const OPERATOR = new RegExp(`^(?:&&|\\|\\||\\|&|;;|[;&|]|${REDIRECT})$`);
-const GLUED = /^(?:&&|\|\||;)|(?:&&|\|\||;)$/;
+// A `;` counts only on a bare name (`lint;`): a path list may end in one (`build;lib/*;`).
+const GLUED = /^(?:&&|\|\||;(?=[\w.:-]+$))|(?:&&|\|\||(?<=^[\w.:-]+);)$/;
 const CODE = /[\s'"()]/;
 
 /** The shell syntax in one word, or null. */
@@ -106,10 +138,11 @@ const syntaxOf = (word) => {
     or null. */
 export const wordsProblem = (words) => {
 	const text = shellTextAt(words);
-	if (text !== -1 && words.length > text + 1)
+	const hasRest = text !== -1 && words.length > text + 1;
+	if (hasRest && !readsWords(words[text]))
 		return {
 			at: text + 1,
-			problem: `comes after the text that \`${words[text - 1]}\` gives the shell, and only that text would run: put the whole command in that one word, in quotes, or ${SCRIPT}`,
+			problem: `comes after the text that \`-c\` gives the shell, and only that text would run: put the whole command in that one word, in quotes, or ${SCRIPT}`,
 		};
 	for (const [at, word] of words.entries()) {
 		const found = at === text ? null : syntaxOf(word);

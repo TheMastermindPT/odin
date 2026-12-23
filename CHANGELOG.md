@@ -62,6 +62,11 @@ All notable changes to Odin are documented in this file.
 
 ### Fixed
 
+- **Suite and mutation commands that need a shell:** `odin init --suite`, `odin queue`, `odin queue --mutation`, `odin suite-proof` and `odin doctor` name a command such as `npm run lint && npm test` instead of running only its first part, so a suite whose tests never ran is no longer `proven`; other commands still read the rest of the config.
+- **Saved commands in `odin init`:** a saved command that needs a shell makes `odin init` `uncertain` and is named in its diagnostics, and `odin init --suite '<command>' --write` replaces a saved suite command.
+- **Windows paths in `odin init --suite`:** a backslash outside quotes, which used to be dropped, is refused with the form that works (`.venv/Scripts/python.exe`); a path in single quotes is kept.
+- **From solo to team in `odin init`:** the plan now also removes the `.odin/` line that kept the config ignored from `.git/info/exclude`, shows it in the diff, and warns about branches without the new `.gitignore`.
+- **Your own ignore rules in `odin init --profile team`:** a `.odin/` line in your global git ignore file no longer hides the shared files, and a wider line that still hides them is named, with what to do.
 - **Small gaps in `odin run --questions` and `odin accept --unproven`:** an overlap question answered with "One after the other" is shown as settled; an owed decision stays listed when the pair check fails; two features on one branch are told instead of "no open question"; a file that a session committed is no longer asked about; and a yes to a waiver also ends when a newer answer was moved to another worktree.
 - **Work left by another window in `odin run`:** before it starts a new session over uncommitted files that `odin run` has no record of leaving, it stops and asks whether to go on over them (`data.state` `uncommitted`); it never commits, stashes or deletes them.
 - **`odin accept --unproven` for a linked worktree from the main window (#103):** the call in a linked worktree now also takes a fresh answer to that exact question given in the main checkout's window; only the newest answer of the two windows counts.
