@@ -529,6 +529,23 @@ describe("review.cross never comes from another checkout", () => {
 		},
 		TIMEOUT,
 	);
+
+	it.each([
+		["with ratchets, that their baseline does not come along", true],
+		["without ratchets, nothing of a baseline", false],
+	])(
+		"odin init says, %s",
+		(_name, has) => {
+			const ratchets = has
+				? [{ id: "todo", pattern: "TODO", paths: ["**"] }]
+				: [];
+			const { wt } = solo({ ratchets });
+			const said = odin(wt, "init").diagnostics.join("\n");
+			expect(said).toContain("which replaces it whole");
+			expect(said.includes("ratchet baseline stays behind")).toBe(has);
+		},
+		TIMEOUT,
+	);
 });
 
 describe("a main checkout that is not there, or cannot be told", () => {

@@ -58,6 +58,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
 	CONFIG_PATH,
 	findOdinConfig,
+	type OdinConfig,
 	parseOdinConfig,
 } from "../skills/_shared/odin-config.mjs";
 import { commandProblems } from "../skills/_shared/shell-need.mjs";
@@ -385,13 +386,28 @@ const warningOf = ({ uncertain, refused }: Plan): string => {
 };
 
 /** In a linked worktree that uses the config of the main checkout `main` (null: none): the
-    file init writes there is a copy that replaces it, and turns `review.cross` on when
-    that is `isCross`, which the main checkout's does not do here. */
-const copyNote = (main: string | null, isCross: boolean): string[] => {
+    file init writes there is a copy that replaces it. It turns `review.cross` on, which
+    the main checkout's does not do here, and starts its ratchets without their baseline. */
+const copyNote = (
+	main: string | null,
+	{ review, ratchets }: OdinConfig,
+): string[] => {
 	if (main === null) return [];
-	const cross = isCross ? "; the copy turns review.cross on here too" : "";
+	const more = [
+		...(review.cross === null
+			? []
+			: ["the copy turns review.cross on here too"]),
+		...(ratchets.length === 0
+			? []
+			: [
+					`the ratchet baseline stays behind, so copy ${main}/.odin/ratchets.json too: an odin ratchet --update without it accepts today's counts`,
+				]),
+	];
 	return [
-		`${main}/${CONFIG_PATH} counts in this worktree until it has its own ${CONFIG_PATH}, which replaces it whole: to change it for every worktree, run odin init in ${main}${cross}`,
+		[
+			`${main}/${CONFIG_PATH} counts in this worktree until it has its own ${CONFIG_PATH}, which replaces it whole: to change it for every worktree, run odin init in ${main}`,
+			...more,
+		].join("; "),
 	];
 };
 
@@ -417,7 +433,7 @@ const plan = (at: Setup): Plan => {
 		diagnostics: [
 			...ignore.diagnostics,
 			...refused,
-			...copyNote(main, proposed.parsed.review.cross !== null),
+			...copyNote(main, proposed.parsed),
 			...runnerNotes(at.root, proposed.parsed),
 		],
 		files: [...ignore.files, config, ...schemaFiles],
