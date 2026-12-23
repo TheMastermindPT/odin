@@ -71,8 +71,9 @@
 // runs with the changed files where its placeholders name them (mutation-words.mjs). Null
 // when left out.
 //
-// Neither command runs in a shell, so one that needs it (`&&`, `>`, `$VAR`...) is an error
-// (shell-need.mjs).
+// Neither command runs in a shell. One that needs it (`&&`, `>`) is read like any other
+// here, so that it stops no reader of another key: what runs, proves or shows a command
+// refuses it (shell-need.mjs commandProblem).
 //
 // Importable: CONFIG_PATH, CROSS_DRIVERS, CROSS_EFFORTS, OdinConfigError, parseOdinConfig,
 // loadOdinConfig, matchesGlob, isGlob, isRootRelative, isFolder, isRatchetId,
@@ -85,8 +86,6 @@ import { join } from "node:path";
 import { nearestWithin } from "./edit-distance.mjs";
 import { placeholderProblem } from "./mutation-words.mjs";
 import { SECRET_RULE_IDS, UNCHECKED_RULE_IDS } from "./secret-rules.mjs";
-import { wordsProblem } from "./shell-need.mjs";
-
 export const CONFIG_PATH = ".odin/config.json";
 
 export const RUNNER_NAMES = ["vitest", "playwright", "pytest", "jest"];
@@ -730,19 +729,11 @@ const isWord = (word) => typeof word === "string" && word !== "";
 const isWordList = (value) =>
 	Array.isArray(value) && value.length > 0 && value.every(isWord);
 
-/** The checked command `name`: its words, or null when left out. `problemOf` is the
-    key's own check of the words. A command that needs a shell is an error: only its
-    first part would run, and a pass would stand for the whole (shell-need.mjs). */
-const commandOf = (name, command, problemOf = () => null) => {
+/** The checked command `name`: its words, or null when left out. */
+const commandOf = (name, command) => {
 	if ((command ?? null) === null) return null;
-	if (!isWordList(command))
-		throw new OdinConfigError(`${name} must be a list of words`);
-	const problem = problemOf(command);
-	if (problem !== null) throw new OdinConfigError(`${name} ${problem}`);
-	const shell = wordsProblem(command);
-	if (shell !== null)
-		throw new OdinConfigError(`${name}[${shell.at}] ${shell.problem}`);
-	return [...command];
+	if (isWordList(command)) return [...command];
+	throw new OdinConfigError(`${name} must be a list of words`);
 };
 
 /** The checked `suite` section: `{ command }`, null when left out. */
@@ -761,9 +752,11 @@ const mutationOf = (section) => {
 	if (!isObject(section))
 		throw new OdinConfigError("mutation must be an object");
 	rejectUnknownKey("mutation", section, MUTATION_KEYS);
-	return {
-		command: commandOf("mutation.command", section.command, placeholderProblem),
-	};
+	const command = commandOf("mutation.command", section.command);
+	const problem = command === null ? null : placeholderProblem(command);
+	if (problem !== null)
+		throw new OdinConfigError(`mutation.command ${problem}`);
+	return { command };
 };
 
 /** `text` parsed as JSON; throws an OdinConfigError when it is not JSON. The parser's

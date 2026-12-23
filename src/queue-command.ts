@@ -34,7 +34,7 @@
 //
 // Importable: queueCommand, defaultLabel.
 
-import { existsSync, writeSync } from "node:fs";
+import { writeSync } from "node:fs";
 import { homedir, hostname, constants as osConstants } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { wordsProblem } from "../skills/_shared/shell-need.mjs";
@@ -173,12 +173,9 @@ const askedMutation = (cwd: string, base: string): Asked => {
 };
 
 /** Throws when `words` need a shell, as `&&` between two commands does: only the first
-    would run, and its pass would stand for both. A `$` in the name of a file that is
-    there (`routes/$id.test.ts`) is plain text. */
-const refuseShell = (cwd: string, words: readonly string[]): void => {
-	const isFile = (word: string) =>
-		word.includes("$") && existsSync(resolve(cwd, word));
-	const found = wordsProblem(words.map((w) => (isFile(w) ? "file" : w)));
+    would run, and its pass would stand for both. */
+const refuseShell = (words: readonly string[]): void => {
+	const found = wordsProblem(words);
 	if (found !== null)
 		throw new UsageError(`word ${found.at + 1} after -- ${found.problem}`);
 };
@@ -198,7 +195,7 @@ const askedOf = (
 	}
 	if (words === undefined)
 		throw new UsageError("missing -- before the command");
-	refuseShell(cwd, words);
+	refuseShell(words);
 	return { words, cwd };
 };
 

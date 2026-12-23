@@ -29,6 +29,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadOdinConfig } from "./odin-config.mjs";
 import { realPosix } from "./real-path.mjs";
+import { commandProblem } from "./shell-need.mjs";
 import { shellLine } from "./shell-word.mjs";
 
 export const SUITE_RUNS_SCHEMA = 1;
@@ -207,8 +208,14 @@ const messageOf = (error) =>
 const broken = (why) => ({ state: "broken", why, problems: [why] });
 
 /** The configured suite command of the work tree at `worktree`; throws when the config
-    cannot be read. */
-const suiteCommandAt = (worktree) => loadOdinConfig(worktree).suite.command;
+    cannot be read, or when the command needs a shell: a recorded pass of it ran only its
+    first part (shell-need.mjs). */
+const suiteCommandAt = (worktree) => {
+	const { command } = loadOdinConfig(worktree).suite;
+	const problem = commandProblem("suite.command", command);
+	if (problem !== null) throw new Error(problem);
+	return command;
+};
 
 /** Whether the full suite passed on `commit` (default HEAD) of the repository at `cwd`:
     proven, owed (with the command to run), unconfigured (with how to configure one), or

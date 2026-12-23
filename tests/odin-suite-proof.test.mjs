@@ -156,12 +156,25 @@ describe("a suite command that needs a shell", () => {
 	);
 
 	it(
-		"the queue takes a file whose own name holds a $",
+		"words after the text of `sh -c` never ran, so they prove nothing",
 		() => {
-			const p = project();
-			writeFileSync(join(p.dir, "$id.cjs"), "process.exit(3);");
-			expect(p.queue(["node", "$id.cjs"]).status).toBe(3);
-			expect(p.queue(["node", "$gone.cjs"]).status).toBe(125);
+			const suite = ["sh", "-c", "true", "npm", "test"];
+			const p = project({ suite });
+			expect(p.queue(suite).status).toBe(125);
+			const res = p.proof();
+			expect(res.status).toBe(2);
+			expect(res.json().summary).toContain("suite.command[3]");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a word that only holds a ; or a $ is text: the suite runs and is proven",
+		() => {
+			const suite = ["node", "suite.cjs", "trx;Log=r.trx", "$id.test.ts"];
+			const p = project({ suite });
+			expect(p.queue(suite).status).toBe(0);
+			expect(p.proof().json().data.state).toBe("proven");
 		},
 		TIMEOUT,
 	);

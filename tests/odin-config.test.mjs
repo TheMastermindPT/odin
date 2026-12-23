@@ -1183,7 +1183,6 @@ describe("parseOdinConfig suite", () => {
 			{ command: ["pnpm", 1] },
 			"suite.command must be a list of words — example",
 		],
-		[{ command: ["a", "&&", "b"] }, "suite.command[1] needs a shell"],
 	])("%j is an error", (suite, problem) => {
 		expect(errorOf(withSuite(suite))).toContain(
 			`.odin/config.json: ${problem}`,

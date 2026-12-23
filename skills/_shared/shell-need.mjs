@@ -3,32 +3,36 @@
 // `npm run lint`, with `&&`, `npm` and `test` as extra words for it: a pass would prove a
 // suite whose tests never ran. Such a command is refused, never cut or guessed.
 //
-//   lineProblem   a line as typed (`odin init --suite`): quotes still tell syntax from text
-//   wordsProblem  a list of words (`suite.command`, `mutation.command`, the command of
-//                 `odin queue`), where the quotes are gone, so it judges by shape:
-//                 - a word with a blank was quoted: plain text for a program
-//                 - the word after a shell's own `-c` (`/c`, `-Command`) is that shell's
-//                 - a lone `|`, `&` or `>` inside a word is text (a pattern, a URL), and
-//                   `&&`, `||` and `;` are too beside quotes or parentheses (code)
-//   lostBackslash a line as typed whose backslash a shell would drop, as in an unquoted
-//                 Windows path: `.venv\Scripts\python.exe` would become
-//                 `.venvScriptspython.exe`
+//   wordsProblem   a list of words: the one rule for `odin init --suite`, the config's two
+//                  commands and `odin queue`, so all give one answer. The quotes are gone,
+//                  so only a word that is an operator (`&&`, `;`, `>`, `2>&1`...), or that
+//                  starts or ends with `&&`, `||` or `;` (`lint;`), needs a shell. Any
+//                  other `;`, `$` or `>` is text: `trx;Log=a`, `routes/$id.ts`, `>=8`. So
+//                  is a word with a blank, a quote or a parenthesis: it is code, `a();`.
+//                  A shell's own `-c` takes one text: a word after it never runs.
+//   lineProblem    a line as typed (`odin init --suite`), read before wordsProblem: the
+//                  quotes still tell syntax from text, so any syntax outside them counts
+//   lostBackslash  a line as typed whose backslash a shell would drop, as in an unquoted
+//                  Windows path: `.venv\Scripts\python.exe` would become
+//                  `.venvScriptspython.exe`
+//   commandProblem, commandProblems  wordsProblem for the commands a config holds. The
+//                  parser (odin-config.mjs) accepts them, since one bad command must not
+//                  stop the readers of every other key: whoever runs, proves or shows a
+//                  command asks here.
 //
-// Each returns what is wrong and what to do instead, or null.
+// Each returns what is wrong and what to do instead, or null (commandProblems: a list).
 
-const HOW =
-	"Odin starts one program and no shell, so only the first part would run: put the whole command in one script (a package.json script, a script file) and give the command that runs it, like `npm run check`";
+const SCRIPT =
+	"put the whole command in one script (a package.json script, a script file) and give the command that runs it, like `npm run check`";
 
 /** `found` (the syntax only, never the whole word) as a reason. */
-const needs = (found) => `needs a shell (it holds \`${found}\`). ${HOW}`;
-
-// A `$` that a shell expands, and a command in backticks.
-const EXPANSION = /`|\$[\w{(@*?]/;
-const ASSIGNMENT = /^[A-Za-z_]\w*=/;
+const needs = (found) =>
+	`needs a shell (it holds \`${found}\`). Odin starts one program and no shell, so only the first part would run: ${SCRIPT}`;
 
 // In a typed line: an escaped character or a quoted run, then the syntax left without them.
 const LITERAL = /\\[\s\S]|'[^']*'|"(?:\\[\s\S]|[^"\\])*"/g;
-const LINE_SYNTAX = new RegExp(`&&|\\|\\||[;&|<>()]|${EXPANSION.source}`);
+const LINE_SYNTAX = /&&|\|\||[;&|<>()`]|\$[\w{(@*?]/;
+const ASSIGNMENT = /^[A-Za-z_]\w*=/;
 
 /** Why the typed `line` (its quotes closed) needs a shell, or null. */
 export const lineProblem = (line) => {
@@ -42,13 +46,16 @@ export const lineProblem = (line) => {
 // What a backslash outside quotes may escape in a typed line: a quote, a backslash and the
 // shell's own syntax. Before anything else it is a path's separator.
 const ESCAPABLE = /['"\\&|;<>()$`]/;
+// A network path in double quotes, `"\\server\share`: a shell reads its `\\` as one `\`. A
+// pattern (`"\\d+"`) has no host name with a single backslash after it.
+const NETWORK_PATH = /^"\\\\\w[\w.-]+\\[^\\]/;
 
 /** The indexes in `line` of the backslashes that would be lost. */
 const lostAt = (line) =>
 	[...line.matchAll(LITERAL)].flatMap(({ 0: text, index }) => {
 		const opensWord = index === 0 || /\s/.test(line[index - 1]);
 		if (text === "\\\\" && opensWord) return [index, index + 1];
-		if (/^"\\\\\w/.test(text)) return [index + 1, index + 2];
+		if (NETWORK_PATH.test(text)) return [index + 1, index + 2];
 		return text[0] === "\\" && !ESCAPABLE.test(text[1]) ? [index] : [];
 	});
 
@@ -64,41 +71,65 @@ export const lostBackslash = (line) => {
 	return `a shell drops this backslash: put the word in single quotes, or write a path with /${example}`;
 };
 
+// A POSIX shell as a program: its bare name or a whole path, never a project's own
+// `tests/bash`.
 const SHELL =
-	/(?:^|[\\/])(?:sh|bash|dash|zsh|ksh|fish|cmd|pwsh|powershell)(?:\.exe)?$/i;
-const SHELL_TEXT = /^(?:-\w*c|-command|\/c)$/i;
+	/^(?:(?:[A-Za-z]:)?[\\/](?:.*[\\/])?)?(?:sh|bash|dash|ash|zsh|ksh|fish)(?:\.exe)?$/i;
+const TEXT_FLAG = /^-[A-Za-z]*c[A-Za-z]*$/;
+const VALUE_FLAG = /^(?:[-+][A-Za-z]*[oO]|--(?:rcfile|init-file))$/;
 
-/** True when `words[at]` is the text a shell in `words` is told to run. */
-const isShellText = (words, at) =>
-	SHELL_TEXT.test(words[at - 1] ?? "") &&
-	words.slice(0, at - 1).some((word) => SHELL.test(word));
+/** Where in `words` the text of a shell's `-c` is, or -1. */
+const shellTextAt = (words) => {
+	const shell = words.findIndex((word) => SHELL.test(word));
+	if (shell === -1) return -1;
+	let at = shell + 1;
+	while (/^[-+]/.test(words[at] ?? "")) {
+		if (TEXT_FLAG.test(words[at])) return at + 1;
+		at += VALUE_FLAG.test(words[at]) ? 2 : 1;
+	}
+	return -1;
+};
 
-// A redirect that opens a word, then what joins two commands. A `>` inside a word is text:
-// it leaves no command out, and a program may want it (`pytest>=8`).
-const REDIRECT = /^(?:\d*|&)[<>]+/;
-const JOIN = /&&|\|\||;|^[&|]|[&|]$/;
-const CODE = /['"()]/;
-// `<rootDir>` and the like: a tool's own placeholder.
-const PLACEHOLDER = /<[\w-]+>/g;
+const REDIRECT = String.raw`(?:\d*|&)(?:<{1,3}|>{1,2}|<>|>\|)(?:&(?:\d+|-))?`;
+const OPERATOR = new RegExp(`^(?:&&|\\|\\||\\|&|;;|[;&|]|${REDIRECT})$`);
+const GLUED = /^(?:&&|\|\||;)|(?:&&|\|\||;)$/;
+const CODE = /[\s'"()]/;
 
 /** The shell syntax in one word, or null. */
 const syntaxOf = (word) => {
-	if (/\s/.test(word)) return null;
-	const text = word.replace(PLACEHOLDER, "_");
 	const found =
-		EXPANSION.exec(text) ??
-		REDIRECT.exec(text) ??
-		(CODE.test(text) ? null : JOIN.exec(text));
+		OPERATOR.exec(word) ?? (CODE.test(word) ? null : GLUED.exec(word));
 	return found?.[0] ?? null;
 };
 
-/** The first of `words` that needs a shell, `{ at, problem }`, or null. */
+/** The first of `words` that needs a shell or that a shell never runs, `{ at, problem }`,
+    or null. */
 export const wordsProblem = (words) => {
-	const assigned = ASSIGNMENT.exec(words[0] ?? "");
-	if (assigned !== null) return { at: 0, problem: needs(assigned[0]) };
+	const text = shellTextAt(words);
+	if (text !== -1 && words.length > text + 1)
+		return {
+			at: text + 1,
+			problem: `comes after the text that \`${words[text - 1]}\` gives the shell, and only that text would run: put the whole command in that one word, in quotes, or ${SCRIPT}`,
+		};
 	for (const [at, word] of words.entries()) {
-		const found = isShellText(words, at) ? null : syntaxOf(word);
+		const found = at === text ? null : syntaxOf(word);
 		if (found !== null) return { at, problem: needs(found) };
 	}
 	return null;
 };
+
+/** What is wrong with the config's command `name` (`suite.command`), its words `words`
+    (null: none), or null. */
+export const commandProblem = (name, words) => {
+	const found = words === null ? null : wordsProblem(words);
+	return found === null
+		? null
+		: `.odin/config.json: ${name}[${found.at}] ${found.problem}`;
+};
+
+/** What is wrong with the commands of a checked config, one text each. */
+export const commandProblems = ({ suite, mutation }) =>
+	[
+		commandProblem("suite.command", suite.command),
+		commandProblem("mutation.command", mutation.command),
+	].filter((problem) => problem !== null);

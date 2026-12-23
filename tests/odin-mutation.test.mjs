@@ -63,8 +63,6 @@ describe("the config's mutation.command", () => {
 		[["tool", "{files:;}"], "knows only the placeholders {files} and"],
 		[["tool", "{files"], "knows only the placeholders {files} and"],
 		[["{files}"], "must start with a program"],
-		[["build", "&&", "tool", "{files}"], "mutation.command[1] needs a shell"],
-		[["tool", "{files:,}", ">", "out"], "mutation.command[2] needs a shell"],
 	])("%j is an error with an example", (command, problem) => {
 		const read = () => parseOdinConfig(configText(command));
 		expect(read).toThrow(OdinConfigError);
@@ -282,6 +280,11 @@ describe("odin queue --mutation", () => {
 			{ command: ["{files:,}"], file: "src/a,b.ts" },
 			"a file name with a comma",
 		],
+		[
+			"a command that needs a shell",
+			{ command: ["{files}", "&&", "other"] },
+			"mutation.command[3] needs a shell",
+		],
 	])(
 		"%s is broken, exit 125, and nothing runs",
 		(_, given, why) => {
@@ -354,6 +357,23 @@ describe("init and doctor propose mutation.command, and never write it", () => {
 		expect(note).toContain("by name, not by file");
 		expect(doctorConfig(repo).summary).toContain("by name, not by file");
 	});
+
+	it.each(["suite", "mutation"])(
+		"a %s command that needs a shell: a doctor problem, and init is uncertain",
+		(key) => {
+			const command = ["build", "&&", "check"];
+			const repo = project({
+				".odin/config.json": JSON.stringify({ version: 1, [key]: { command } }),
+			});
+			const named = `.odin/config.json: ${key}.command[1] needs a shell`;
+			const check = doctorConfig(repo);
+			expect(check.status).toBe("problem");
+			expect(check.summary).toContain(named);
+			const env = cli(repo.dir, ["init"]);
+			expect(env.verdict).toBe("uncertain");
+			expect(env.diagnostics.join("\n")).toContain(named);
+		},
+	);
 
 	it("no tool, or a command configured already: doctor says nothing", () => {
 		expect(doctorConfig(project({ "README.md": "x\n" })).summary).not.toContain(

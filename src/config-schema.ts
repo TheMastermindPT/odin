@@ -142,8 +142,7 @@ const FACTS = closed("facts", FACTS_KEYS, {
 	python: text(),
 });
 
-// A word list that is not empty, with no empty word and no need of a shell, is the
-// parser's alone.
+// A word list that is not empty, with no empty word, is the parser's alone.
 const SUITE = closed("suite", SUITE_KEYS, {
 	command: orNull(schema.array(text())),
 });

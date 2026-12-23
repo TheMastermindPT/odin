@@ -94,16 +94,6 @@ export type ConfigPlan = {
 	/** The checked config, as the parser reads it. */
 	readonly parsed: OdinConfig;
 	readonly text: string;
-	/** The `suite.command` words the file holds now, null for none; unchecked, so that
-	    `--suite` can replace a command the parser rejects. */
-	readonly suiteBefore: readonly string[] | null;
-};
-
-const isWord = (value: unknown): value is string => typeof value === "string";
-
-const suiteWordsOf = ({ suite }: Json): readonly string[] | null => {
-	const command = isObject(suite) ? suite.command : null;
-	return Array.isArray(command) && command.every(isWord) ? command : null;
 };
 
 /** The proposed config, given the file's text now (`before`, undefined: no file), with
@@ -118,12 +108,7 @@ export const planConfig = (
 	const config = withSuite(withVersion(pointed), suite);
 	const parsed = parseOdinConfig(JSON.stringify(config));
 	const kept = before !== undefined && config === raw;
-	return {
-		config,
-		parsed,
-		text: kept ? before : configText(config),
-		suiteBefore: suiteWordsOf(raw),
-	};
+	return { config, parsed, text: kept ? before : configText(config) };
 };
 
 /** One diagnostic per test whose runner detection cannot tell, with `parsed` applied. */

@@ -22,6 +22,7 @@ import {
 	type OdinConfig,
 	OdinConfigError,
 } from "../skills/_shared/odin-config.mjs";
+import { commandProblems } from "../skills/_shared/shell-need.mjs";
 import {
 	LANE_CONFIG_FILE,
 	LANE_CONFIG_FILES,
@@ -334,6 +335,8 @@ export const configCheck = (
 	{ env, root }: { readonly env: NodeJS.ProcessEnv; readonly root: string },
 ): Check => {
 	if (read.kind === "invalid") return check("config", "problem", read.message);
+	const refused = read.kind === "valid" ? commandProblems(read.config) : [];
+	if (refused.length > 0) return check("config", "problem", refused.join("; "));
 	const facts = factsOf(read);
 	const parts = [
 		facts.what,

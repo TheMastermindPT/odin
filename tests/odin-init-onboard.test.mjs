@@ -459,7 +459,37 @@ describe("odin init --suite", () => {
 		]);
 	});
 
-	it("a saved command that needs a shell stops init, and --suite replaces it", () => {
+	it.each([
+		[
+			'dotnet test --logger "trx;LogFileName=r.trx"',
+			["dotnet", "test", "--logger", "trx;LogFileName=r.trx"],
+		],
+		["mvn test -Dtest='Outer$Inner'", ["mvn", "test", "-Dtest=Outer$Inner"]],
+		[
+			"vitest run 'src/routes/$id.test.ts'",
+			["vitest", "run", "src/routes/$id.test.ts"],
+		],
+		["node -e 'a;b'", ["node", "-e", "a;b"]],
+		["uv run --with '>=8' pytest", ["uv", "run", "--with", ">=8", "pytest"]],
+		[
+			'java -cp "lib/a.jar;lib/b.jar" Main',
+			["java", "-cp", "lib/a.jar;lib/b.jar", "Main"],
+		],
+		["msbuild '/t:Clean;Build'", ["msbuild", "/t:Clean;Build"]],
+		['vitest -t "\\\\d+"', ["vitest", "-t", "\\d+"]],
+	])("a quoted word is kept as it is: %s", (line, words) => {
+		const { exitCode, env } = init(repoWith().dir, ["--suite", line]);
+		expect(exitCode, env.summary).toBe(0);
+		expect(env.verdict).toBe("acceptable");
+		expect(env.data.config.suite.command).toEqual(words);
+	});
+
+	it("what the queue would refuse is refused, quoted or not", () => {
+		expect(refusal("npm run lint '&&' npm test")).toContain("in one script");
+		expect(refusal("sh -c true npm test")).toContain("only that text");
+	});
+
+	it("a saved command that needs a shell is never a plain success, and --suite replaces it", () => {
 		const saved = ["npm", "run", "lint", "&&", "npm", "test"];
 		const repo = repoWith({
 			".odin/config.json": JSON.stringify({
@@ -467,15 +497,18 @@ describe("odin init --suite", () => {
 				suite: { command: saved },
 			}),
 		});
-		const stopped = init(repo.dir);
-		expect(stopped.exitCode).toBe(2);
-		expect(stopped.env.summary).toContain("suite.command[3]");
+		const found = init(repo.dir);
+		expect(found.exitCode).toBe(0);
+		expect(found.env.verdict).toBe("uncertain");
+		expect(found.env.summary).toContain("a saved command cannot run as it is");
+		expect(found.env.diagnostics.join("\n")).toContain("suite.command[3]");
 		const { exitCode, env } = init(repo.dir, [
 			"--suite",
 			"npm run check",
 			"--write",
 		]);
 		expect(exitCode).toBe(0);
+		expect(env.verdict).toBe("acceptable");
 		expect(env.data.suite.configured).toEqual(saved);
 		expect(JSON.parse(repo.read(".odin/config.json")).suite.command).toEqual([
 			"npm",
