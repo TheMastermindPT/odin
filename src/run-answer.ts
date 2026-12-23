@@ -16,12 +16,13 @@
 // so it is dropped there once it is kept here (dropAnswerTo).
 //
 // Importable: answerRecord, keepAnswer, withdrawAnswer, readAnswerOf, putAnswer, dropAnswer,
-// dropAnswerTo, CHANGED_NOTE, Kept.
+// dropAnswerTo, isAnswerTo, lateText, CHANGED_NOTE, Kept.
 
 import { createHash } from "node:crypto";
 import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
+	ANSWER_WINDOW_MS,
 	type LastAnswer,
 	readLastAnswer,
 } from "../skills/_shared/approval.mjs";
@@ -153,22 +154,36 @@ export const dropAnswer = (
 		rmSync(fileOf(repo), { force: true });
 };
 
-/** Removes the human answer of `repo`'s worktree when it is to the questions `asked`. A
+/** Whether `questions`, as a hook keeps them, are all among the questions `asked`. A
     window may have shown them on one line. */
+export const isAnswerTo = (
+	questions: readonly { readonly question_sha256: string | null }[],
+	asked: string,
+): boolean => {
+	const hashes = new Set<string | null>(
+		(listOf(asked) ?? [{ question: asked }])
+			.map((one) => String(Object(one).question ?? ""))
+			.flatMap((text) => [hashOf(text), hashOf(plain(text))]),
+	);
+	return (
+		questions.length > 0 &&
+		questions.every((one) => hashes.has(one.question_sha256))
+	);
+};
+
+/** Removes the human answer of `repo`'s worktree when it is to the questions `asked`. */
 export const dropAnswerTo = (
 	repo: Pick<Repo, "gitDir">,
 	asked: string,
 ): void => {
 	const { last } = readAnswerOf(repo);
-	if (last === undefined || last.questions.length === 0) return;
-	const hashes = new Set(
-		(listOf(asked) ?? [{ question: asked }])
-			.map((one) => String(Object(one).question ?? ""))
-			.flatMap((text) => [hashOf(text), hashOf(plain(text))]),
-	);
-	if (last.questions.every((one) => hashes.has(one.question_sha256)))
+	if (last !== undefined && isAnswerTo(last.questions, asked))
 		dropAnswer(repo, last);
 };
+
+/** Why the answer `last` does not count any more: when it was given. */
+export const lateText = ({ at }: Pick<LastAnswer, "at">): string =>
+	`was given at ${at}, and only one of the last ${ANSWER_WINDOW_MS / 60_000} min counts`;
 
 /** Whether the human answer in `file` is as new as `kept`, such as one the developer gave
     in a window of the worktree since. */

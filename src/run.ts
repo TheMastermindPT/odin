@@ -62,6 +62,8 @@ import {
 	dropAnswerTo,
 	type Kept,
 	keepAnswer,
+	lateText,
+	readAnswerOf,
 	withdrawAnswer,
 } from "./run-answer.ts";
 import {
@@ -69,7 +71,6 @@ import {
 	decisionOf,
 	INTERRUPTED,
 	isCarriedOut,
-	isDecisionId,
 	isToFinish,
 	keepDecision,
 	planAt,
@@ -101,11 +102,23 @@ import {
 import { LIST_SCHEMA, listQuestions } from "./run-list.ts";
 import { loadEnv, withEnv } from "./run-load.ts";
 import { type Newest, RunLog, type Step } from "./run-log.ts";
-import { featureAt, gateStart, isStarted, markStarted } from "./run-overlap.ts";
+import {
+	featureAt,
+	gateStart,
+	isStarted,
+	markStarted,
+	START_ANYWAY,
+} from "./run-overlap.ts";
 import { overlapStop } from "./run-overlap-stop.ts";
 import { watchRun } from "./run-overlap-watch.ts";
+import {
+	dropAskedPanels,
+	dropOverlapPanels,
+	isDecisionId,
+} from "./run-panels.ts";
 import { CONTINUE, MAX_WAIT_MS, type Pause, pauseOf } from "./run-pause.ts";
 import { stepBack } from "./run-priority.ts";
+import { refuseRenamed } from "./run-renamed.ts";
 import {
 	ASKS_FIRST,
 	answerPrompt,
@@ -118,7 +131,7 @@ import {
 	wordLines,
 } from "./run-show.ts";
 import { type Plan, Stopped, type Work } from "./run-step.ts";
-import { targetOf, worktreeFlag } from "./run-target.ts";
+import { goOnCommand, targetOf, worktreeFlag } from "./run-target.ts";
 import { atEnd, atStart, type Left } from "./run-uncommitted.ts";
 import { featureTokens, usageLine } from "./run-usage.ts";
 import {
@@ -175,7 +188,7 @@ const answerOf = (text: string | undefined, isDry: boolean): string | null => {
     of its own kind. */
 const noIdText = (to: string): string =>
 	isOverlapId(to)
-		? `${to} is answered in the window's own panel, never with --answer-to: ask it with that header, then start odin run again`
+		? `${to} is answered in the window's own panel, never with --answer-to: ask it with that header, then give the odin run --worktree=<path> that its stop printed`
 		: `--answer-to takes the id of a question, as in ba0a70fa.4: ${to}`;
 
 /** What `--answer-to` names: a question of a session, or a decision. */
@@ -344,8 +357,14 @@ class Run {
 	#plan(): Plan {
 		this.#sayMerges();
 		const plan = planAt(this.#repo.root, this.#call.next);
+		if (plan.state === "start") refuseRenamed(this.#repo.root, this.#log);
 		this.#sayBase(plan);
 		return plan;
+	}
+
+	/** The command that goes on with this run, from where the caller stands. */
+	get #goOn(): string {
+		return goOnCommand(this.#own, this.#from, this.#call.next);
 	}
 
 	/** Says which base the work counts from, when one was passed over: once, and again
@@ -456,13 +475,13 @@ class Run {
 		const newest = this.#log.newest();
 		if (newest?.step.id !== id || !newest.isReached)
 			return new Stopped(
-				`${message}; run odin run again to start the step anew`,
+				`${message}; run ${this.#goOn} again to start the step anew`,
 				detail,
 			);
 		const again = answerWith(newest.step);
 		return new Stopped(
 			newest.asked === null
-				? `${message}; your words did not reach the session: say them again with ${again}, or run odin run again`
+				? `${message}; your words did not reach the session: say them again with ${again}, or run ${this.#goOn} again`
 				: `${message}; your answer did not reach the session, so its question is still open: give the answer again with ${again}`,
 			detail,
 		);
@@ -489,11 +508,14 @@ class Run {
 	}
 
 	/** Keeps `answer` as the one its session got, and takes it out of the window's
-	    worktree, where it would count for that worktree's feature. */
+	    worktree, where it would count for that worktree's feature. A panel here that shows
+	    its question is over. */
 	#handOver(step: Step, { answer, asked }: Brought): void {
 		if (answer === null) return;
 		keepAnswer(this.#repo, step.id, answer);
-		if (this.#from !== null && asked !== null) dropAnswerTo(this.#from, asked);
+		if (asked === null) return;
+		dropAskedPanels(this.#repo, asked);
+		if (this.#from !== null) dropAnswerTo(this.#from, asked);
 	}
 
 	/** Waits for the end of the turn of `step`. The answer it brings counts as the
@@ -506,6 +528,7 @@ class Run {
 				host: this.#host,
 				turn: step,
 				since: step.since,
+				goOn: this.#goOn,
 				say: (text) => this.#say(step, text),
 				onStarted: () => this.#handOver(step, { answer, asked }),
 				onOver: (used) => {
@@ -534,7 +557,7 @@ class Run {
 			});
 		for (let left = until - now(); left > 0; ) {
 			const nap = Math.min(left, NAP_MS);
-			if (!hasRested(rest(nap))) return false;
+			if (!hasRested(rest(nap), this.#goOn)) return false;
 			left = Math.min(left - nap, until - now());
 		}
 		return true;
@@ -564,16 +587,17 @@ class Run {
 
 	/** Why the run stops at the limit of `step`, and how to go on. */
 	#limitStop(step: Step, why: string, limited: Limited): Stopped {
-		const after = `Run odin run again after that to start the step anew${goOnOf(step, limited)}`;
+		const after = `Run ${this.#goOn} again after that to start the step anew${goOnOf(step, limited)}`;
 		return new Stopped(`${why}. ${after}`, limited.detail);
 	}
 
 	/** The stop when Ctrl+C ended the wait for the limit of `step`. */
 	#interrupted(step: Step, limited: Limited): CommandResult {
-		const line = `stopped with Ctrl+C while waiting for the Claude usage limit; run odin run again after the reset to start the step anew${goOnOf(step, limited)}`;
+		const goOn = this.#goOn;
+		const line = `stopped with Ctrl+C while waiting for the Claude usage limit; run ${goOn} again after the reset to start the step anew${goOnOf(step, limited)}`;
 		return this.#stop(
 			"interrupted",
-			{ state: "usage-limit", next: "odin run" },
+			{ state: "usage-limit", next: goOn },
 			line,
 		);
 	}
@@ -832,7 +856,8 @@ class Run {
 	#answer(answer: string): CommandResult | null {
 		const now = this.#at.now();
 		const isNext = (turn: Newest) => this.#isNext(turn);
-		const at = { repo: this.#repo, log: this.#log, isNext };
+		const goOn = this.#goOn;
+		const at = { repo: this.#repo, log: this.#log, isNext, goOn };
 		const { step, asked, askedAt, tried } = checkAnswer(at, this.#call.to, now);
 		this.#say(step, "goes on with your answer");
 		return this.#turn(
@@ -955,13 +980,18 @@ class Run {
 		const { root } = this.#log;
 		const own = this.#own;
 		const feature = featureAt(own);
+		// With no turn logged, only the note of the start knows the feature that a renamed
+		// branch hides, and the next note would replace it.
+		if (feature === null && this.#log.newest() === null)
+			refuseRenamed(own, this.#log);
 		if (isStarted(root, feature)) return null;
 		const gate = gateStart(this.#repo, {
 			own,
 			others: runningPaths(this.#repo),
-			window: this.#from ?? this.#repo,
+			window: this.#window,
 			now: this.#at.now(),
 		});
+		if (gate.kind === "ask") this.#sayLate(gate.id);
 		if (gate.kind !== "go")
 			return overlapStop(gate, {
 				name: this.#name,
@@ -971,7 +1001,25 @@ class Run {
 		const part = { label: this.#name, stage: "overlap" };
 		for (const line of gate.lines) this.#say(part, line);
 		markStarted(root, feature);
+		dropOverlapPanels(this.#repo);
 		return null;
+	}
+
+	/** The checkout whose hook keeps the developer's answers. */
+	get #window(): Repo {
+		return this.#from ?? this.#repo;
+	}
+
+	/** Says why the overlap question `id` is asked again when the window's last answer to
+	    it lets the run start: it is too old. */
+	#sayLate(id: string): void {
+		const { last } = readAnswerOf(this.#window);
+		const question = last?.questions.find(({ header }) => header === id);
+		if (last === undefined || question?.answer !== START_ANYWAY) return;
+		this.#say(
+			{ label: this.#name, stage: "overlap" },
+			`"${START_ANYWAY}" ${lateText(last)}: the question is asked again`,
+		);
 	}
 
 	/** Goes from step to step until one of them stops it. */
@@ -1034,11 +1082,11 @@ const fullLine = (features: number): string =>
 	`the usage limit has reset, but ${features === 1 ? "1 feature runs" : `${features} features run`} already and run.max_features allows ${features}; it goes on when one stops. Stop with Ctrl+C.`;
 
 /** True when a nap rested, false when Ctrl+C ended it; a Stopped when it broke, which
-    is never taken for Ctrl+C. */
-const hasRested = (rest: Rest): boolean => {
+    is never taken for Ctrl+C and says to go on with `goOn`. */
+const hasRested = (rest: Rest, goOn: string): boolean => {
 	if (rest === "rested" || rest === "interrupted") return rest === "rested";
 	throw new Stopped(
-		`the wait for the Claude usage limit could not sleep: ${rest.broken}; run odin run again after the reset`,
+		`the wait for the Claude usage limit could not sleep: ${rest.broken}; run ${goOn} again after the reset`,
 	);
 };
 

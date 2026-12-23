@@ -98,9 +98,11 @@ describe("R10 every state odin next can give", () => {
 				{ state, who: "human" },
 				"none (the developer decides)",
 			);
+			// The reason of an open question holds the way out when its window is gone.
+			const why = state === "question-open" ? ": r" : "";
 			expect(stop).toMatchObject({
 				kind: "person",
-				decision: "the developer decides",
+				decision: `the developer decides${why}`,
 			});
 		},
 	);

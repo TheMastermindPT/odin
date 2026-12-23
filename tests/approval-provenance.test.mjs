@@ -279,10 +279,13 @@ describe("W3c P3: approval records where the approval came from", () => {
 				putAnswer(repo, answer);
 				const res = record(putBrief(repo, label.replace(" ", "-")), options);
 				expect(res.provenance, label).toBeNull();
+				// This worktree's own old answer is told, with the way on.
+				const late = `; the last one was given at ${new Date(answer.at).toISOString()}, too long ago to count: ask the developer again, then record it again`;
 				const note =
-					label === "narrow window"
-						? "no human answer in the last 1 min in this worktree"
-						: NO_ANSWER;
+					{
+						stale: `${NO_ANSWER}${late}`,
+						"narrow window": `no human answer in the last 1 min in this worktree${late}`,
+					}[label] ?? NO_ANSWER;
 				expect(res.provenanceNote, label).toBe(note);
 				expect(sidecarOf(res.copy), label).toMatchObject({
 					provenance: null,

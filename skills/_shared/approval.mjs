@@ -275,7 +275,8 @@ const runsIn = ({ commonDir, worktree }) => {
 		});
 };
 
-/** The answer kept for `artifact` in one of `runs`, the latest, or undefined. */
+/** The answer kept for `about.artifact` in one of the worktrees where an `odin run` was,
+    the latest that `clock` lets count, or undefined. */
 const keptIn = (runs, about, clock) =>
 	runs
 		.map(({ path }) => {
@@ -289,22 +290,39 @@ const keptIn = (runs, about, clock) =>
 		.filter((last) => last !== undefined && isAbout(last, about))
 		.sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0];
 
+/** `note`, and with `last`, an answer that is too old to count, when it was given and the
+    way on. */
+const withLate = (note, last) =>
+	last === undefined
+		? note
+		: `${note}; the last one was given at ${last.at}, too long ago to count: ask the developer again, then record it again`;
+
+/** The same clock, for an answer of any age: only to say when it was given. */
+const anyAge = (clock) => ({ ...clock, windowMs: Number.POSITIVE_INFINITY });
+
+const noAnswerNote = ({ windowMs }) =>
+	`no human answer in the last ${windowMs / 60_000} min in this worktree`;
+
 /** For a call from the main checkout: `{ last }` kept for the artifact in its feature's
     worktree, `{ note }` when the main checkout's own last answer may be about another of
-    the features that `odin run` moves, or null when that one counts as always. */
+    the features that `odin run` moves, or `{ late }` when that one counts as always, with
+    the answer kept for the artifact that is too old to count, if any. */
 const answerElsewhere = (place, about, clock) => {
-	if (realPosix(place.gitDir) !== place.commonDir) return null;
+	if (realPosix(place.gitDir) !== place.commonDir) return {};
 	const runs = runsIn(place);
 	const last = keptIn(runs, about, clock);
 	if (last !== undefined) return { last };
+	const late = keptIn(runs, about, anyAge(clock));
 	const feature = featureOf(about.artifact);
 	const logs = runs.flatMap(({ log }) => (log === null ? [] : [log]));
 	const isItsLog = (log) => log.includes(`"label":"${feature} `);
-	return logs.length > 1 && logs.some(isItsLog)
-		? {
-				note: `several features run here, and no answer is kept for ${feature}: give it with odin run --answer-to first`,
-			}
-		: null;
+	if (logs.length < 2 || !logs.some(isItsLog)) return { late };
+	return {
+		note:
+			late === undefined
+				? `several features run here, and no answer is kept for ${feature}: give it with odin run --answer-to first`
+				: withLate(noAnswerNote(clock), late),
+	};
 };
 
 /** The human answer behind what is recorded about `artifact`: `{ last }` or `{ note }`
@@ -314,13 +332,15 @@ const answerFor = (artifact, root, { kind, ...clock }) => {
 	if (place.outside) return { note: "outside git repository" };
 	if (place.problem) return { note: place.problem };
 	const about = { artifact, kind };
+	let late;
 	try {
 		const elsewhere = answerElsewhere(place, about, clock);
-		if (elsewhere !== null) return elsewhere;
+		if (elsewhere.last ?? elsewhere.note) return elsewhere;
+		({ late } = elsewhere);
 	} catch (error) {
 		return { note: `cannot tell whose answer counts: ${error.message}` };
 	}
-	return ownAnswer(place, about, clock);
+	return ownAnswer(place, about, { clock, late });
 };
 
 /** Whether all that `questions` answers is how a step of `odin run` goes on. */
@@ -331,14 +351,20 @@ const isOnlyRunChoice = ({ questions }) => {
 	);
 };
 
+/** Why the worktree's own last answer `last` is none that counts: `late` is one kept for
+    the artifact elsewhere. */
+const noFreshNote = (place, last, { clock, late }) => {
+	const isOwn =
+		last !== undefined && isFreshHere(last, place.worktree, anyAge(clock));
+	return withLate(noAnswerNote(clock), late ?? (isOwn ? last : undefined));
+};
+
 /** The worktree's own fresh answer, unless it was given to another decision. */
-const ownAnswer = (place, about, clock) => {
+const ownAnswer = (place, about, { clock, late }) => {
 	const read = readLastAnswer(join(place.gitDir, "odin", "last-answer.json"));
 	if (read.problem) return { note: read.problem };
 	if (read.none || !isFreshHere(read.last, place.worktree, clock))
-		return {
-			note: `no human answer in the last ${clock.windowMs / 60_000} min in this worktree`,
-		};
+		return { note: noFreshNote(place, read.last, { clock, late }) };
 	if (isOnlyRunChoice(read.last))
 		return {
 			note: "the last human answer in this worktree only says how a step of odin run goes on",

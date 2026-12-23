@@ -5,7 +5,7 @@
 // there would count as a question of that worktree and stop its own run
 // (skills/_shared/asks.mjs), and an answer as that worktree's answer.
 //
-// Importable: targetOf, worktreeFlag.
+// Importable: targetOf, worktreeFlag, goOnCommand.
 
 import { resolve } from "node:path";
 import { realPosix } from "../skills/_shared/real-path.mjs";
@@ -49,6 +49,22 @@ const existingWorktree = (
     from the main checkout `main` (any, when the repository has none). */
 const mayRunFrom = (root: string, path: string, main: string | null): boolean =>
 	isSame(path, root) || main === null || isSame(main, root);
+
+/** The command that goes on with the run in the worktree at `path`, for a caller in `from`
+    (null in that worktree itself) that named its feature as `named` (`--feature <slug>`),
+    if at all. Where `--worktree` is refused it says from where to give it. */
+export const goOnCommand = (
+	path: string,
+	from: Pick<Repo, "root"> | null,
+	named: readonly string[],
+): string => {
+	if (from === null) return ["odin run", ...named].join(" ");
+	const command = ["odin run", worktreeFlag(path), ...named].join(" ");
+	const main = mainOf(from);
+	return mayRunFrom(realPosix(from.root), path, main)
+		? command
+		: `${command} from the main checkout ${main}`;
+};
 
 /** The linked worktree that `given` names, for a call from `here`. */
 const namedWorktree = (here: Repo, given: Given): string => {

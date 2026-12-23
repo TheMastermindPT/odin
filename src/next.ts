@@ -11,8 +11,9 @@
 // A pending handoff never chooses the step: when it names another, a `handoff: says
 // <x>; records say <y>` diagnostic is added. It is an action command (no verdict).
 //
-// Importable: nextCommand.
+// Importable: nextCommand, nextResult.
 
+import type { OpenAsk } from "../skills/_shared/asks.mjs";
 import { parseCall, requirePositionals } from "./args.ts";
 import {
 	brokenResult,
@@ -92,11 +93,17 @@ const handoffLine = (
 	return says === next ? [] : [`handoff: says ${says}; records say ${next}`];
 };
 
-const run = (args: readonly string[], cwd: string): CommandResult => {
+/** `odin next ...args` in `cwd`, where an open question that `isPassed` holds for does
+    not come before the step (run-panels.ts). */
+export const nextResult = (
+	args: readonly string[],
+	cwd: string,
+	isPassed: (ask: OpenAsk) => boolean = () => false,
+): CommandResult => {
 	const call = parse(args);
 	try {
 		const reads = readNext(cwd);
-		const { where, step, context, leftOut } = nextOf(reads, call);
+		const { where, step, context, leftOut } = nextOf(reads, call, isPassed);
 		// `next` is the envelope's own field: data carries the rest of the step.
 		const { next: _next, ...told } = step;
 		return {
@@ -130,5 +137,5 @@ export const nextCommand: Command = {
 	usage: USAGE,
 	judges: false,
 	dataSchema: DATA_SCHEMA,
-	run: (args, { cwd }) => run(args, cwd),
+	run: (args, { cwd }) => nextResult(args, cwd),
 };

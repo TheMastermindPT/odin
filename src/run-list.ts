@@ -8,7 +8,9 @@
 // features at work (run-overlap.ts) is the question it asks then (stage `overlap`), or is
 // held, with the reason; that comes before the decision the worktree owes, as in
 // `odin run`. An overlap question answered with "One after the other" stays in the list as
-// answered while it is the same question. It starts and changes nothing. Exit 0: no open question. Exit 1: a person
+// answered while it is the same question. A question that another window asked in a
+// worktree, and may have left open when it closed, has a line with the way out
+// (`elsewhere`): it is no open question of `odin run`, and nothing goes on there. It starts and changes nothing. Exit 0: no open question. Exit 1: a person
 // answers, or an answer is not carried out yet. Exit 2: a worktree cannot be told, so the list
 // may lack one: the lines, with a row for that worktree, are then the diagnostics of the
 // broken envelope.
@@ -116,12 +118,21 @@ type Found = {
 	readonly ready: readonly Row[];
 	/** One line for each feature that needs one at work. */
 	readonly held: readonly string[];
+	/** One line for each question that another window asked, or left open. */
+	readonly elsewhere: readonly string[];
 	/** One line for each worktree that cannot be told. */
 	readonly unknown: readonly string[];
 	readonly gone: readonly Gone[];
 };
 
-const NOTHING = { waiting: [], working: [], ready: [], held: [], unknown: [] };
+const NOTHING = {
+	waiting: [],
+	working: [],
+	ready: [],
+	held: [],
+	elsewhere: [],
+	unknown: [],
+};
 
 /** The worktree of a run that is not going on, and what tells how it would start. */
 type At = {
@@ -196,11 +207,16 @@ const owedIn = (at: At, idle: Idle): Omit<Found, "gone"> => {
 	const { label, state } = idle;
 	const gated = gateOrWhy(at, idle);
 	const decided = decisionIn(worktree, idle);
-	if (gated === null && decided.length === 0)
+	const elsewhere = elsewhereIn(idle);
+	if (gated === null && decided.length + elsewhere.length === 0)
 		return { ...NOTHING, ready: [{ label, stage: state, worktree }] };
-	const { held, waiting, unknown } = gated ?? NOTHING;
-	return { ...NOTHING, held, unknown, waiting: [...waiting, ...decided] };
+	const { held, waiting: asked, unknown } = gated ?? NOTHING;
+	const waiting = [...asked, ...decided];
+	return { ...NOTHING, held, unknown, elsewhere, waiting };
 };
+
+const elsewhereIn = ({ label, elsewhere }: Idle): readonly string[] =>
+	elsewhere === null ? [] : [`Waiting: ${label}: ${elsewhere}`];
 
 /** What a worktree with no open question and no session at work holds. */
 const idleIn = (at: At, env: NodeJS.ProcessEnv): Omit<Found, "gone"> => {
@@ -238,6 +254,7 @@ const foundIn = (repo: Repo, now: number, env: NodeJS.ProcessEnv): Found => {
 		],
 		ready: idle.flatMap((one) => one.ready),
 		held: idle.flatMap((one) => one.held),
+		elsewhere: idle.flatMap((one) => one.elsewhere),
 		unknown: [
 			...unknown.map(({ path, state }) => `${basename(path)}: ${state.why}`),
 			...idle.flatMap((one) => one.unknown),
@@ -271,10 +288,17 @@ const goneRow = ({ folder, turn }: Gone): string =>
 		? `Gone: the run log of a worktree that is not there now, and it cannot be read: ${folder}`
 		: `Gone: ${nameOf(turn)} (id ${idOf(turn.step)}) is out of reach, since its worktree is not there now (removed, moved, made again, or on a drive that is away); its run log is ${folder}`;
 
-const headOf = ({ waiting, gone }: Found): string => {
+/** `1 question may be open in another window`. */
+const elsewhereText = (count: number): string =>
+	`${count === 1 ? "1 question" : `${count} questions`} may be open in another window`;
+
+const headOf = ({ waiting, elsewhere, gone }: Found): string => {
 	const open = waiting.filter(({ answered }) => answered === null).length;
 	const done = waiting.length - open;
-	if (open > 0) return countText(open);
+	const { length: away } = elsewhere;
+	const others = away === 0 ? [] : [elsewhereText(away)];
+	if (open + away > 0)
+		return [...(open === 0 ? [] : [countText(open)]), ...others].join("; ");
 	if (done > 0)
 		return `no open question; ${done === 1 ? "1 answer is" : `${done} answers are`} not carried out yet`;
 	return gone.length === 0
@@ -295,13 +319,14 @@ const readyRow = ({ label, stage, worktree }: Row): string =>
 const rowsOf = (found: Found, now: number): readonly string[] => [
 	...found.held,
 	...found.waiting.map(waitingRow(now)),
+	...found.elsewhere,
 	...found.unknown,
 	workingLine(found.working),
 	...found.ready.map(readyRow),
 	...found.gone.map(goneRow),
 ];
 
-const dataOf = ({ waiting, working, ready, held, gone }: Found) => ({
+const dataOf = ({ waiting, working, ready, held, elsewhere, gone }: Found) => ({
 	questions: waiting.map(({ at, how = null, ...one }) => ({
 		...one,
 		how,
@@ -310,6 +335,7 @@ const dataOf = ({ waiting, working, ready, held, gone }: Found) => ({
 	working,
 	ready,
 	held: [...held],
+	elsewhere: [...elsewhere],
 	gone: gone.map(goneRow),
 });
 
@@ -321,7 +347,7 @@ export const listQuestions = (
 ): CommandResult => {
 	const found = foundIn(repo, now, env);
 	const rows = rowsOf(found, now);
-	const { length: open } = found.waiting;
+	const open = found.waiting.length + found.elsewhere.length;
 	const { length: unknown } = found.unknown;
 	if (unknown > 0)
 		return {
@@ -363,5 +389,7 @@ export const LIST_SCHEMA = schema.object({
 	ready: schema.array(schema.object(WHERE)),
 	/** A feature that needs one at work: the reason. */
 	held: schema.array(TEXT),
+	/** A question another window asked, or left open when it closed, and the way out. */
+	elsewhere: schema.array(TEXT),
 	gone: schema.array(TEXT),
 });

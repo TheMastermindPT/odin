@@ -9,7 +9,7 @@
 // So no approval, acceptance, push, merge or pull request can start here, whatever
 // `odin next` says.
 //
-// Importable: planOf, STATES, Stopped, WhichFeature, Plan, Work, Answer.
+// Importable: planOf, STATES, QUESTION_OPEN, Stopped, WhichFeature, Plan, Work, Answer.
 
 import { shellWords } from "../skills/_shared/shell-word.mjs";
 import type { Command, Envelope, ExitCode } from "./contract.ts";
@@ -39,6 +39,9 @@ type Starter = "command" | "agent";
 const AGENT: readonly Starter[] = ["agent"];
 const PERSON: readonly Starter[] = [];
 
+/** The state of a worktree where a question that is not `odin run`'s may be open. */
+export const QUESTION_OPEN = "question-open";
+
 /** Every state `odin next` gives, with who may be started for it; each of them may also
     be a person's step, which starts nothing. */
 export const STATES: { readonly [state: string]: readonly Starter[] } = {
@@ -59,7 +62,7 @@ export const STATES: { readonly [state: string]: readonly Starter[] } = {
 	"preflight-failed": AGENT,
 	"preflight-owed": ["command"],
 	"proof-failed": PERSON,
-	"question-open": PERSON,
+	[QUESTION_OPEN]: PERSON,
 	"re-approve": PERSON,
 	"red-owed": ["command", "agent"],
 	"research-owed": AGENT,
@@ -174,10 +177,16 @@ const workOf = (data: Data): Work => {
 const PERSON_NEXT = /^none \((.+)\)$/s;
 
 const personOf = (data: Data) => {
-	const { next } = data;
+	const { next, state, reason } = data;
 	const decision = PERSON_NEXT.exec(next)?.[1];
 	if (decision === undefined) throw refused(data);
-	return { kind: "person", next, decision } as const;
+	// Its reason holds the way out when the window that asked is gone.
+	const isOpen = state === QUESTION_OPEN;
+	return {
+		kind: "person",
+		next,
+		decision: isOpen ? `${decision}: ${reason}` : decision,
+	} as const;
 };
 
 /** A flat design names no place where it was built, so one that is merged can read as

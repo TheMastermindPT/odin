@@ -315,7 +315,7 @@ with its `header` kept as the id and its option labels (`1. Accept`) unchanged: 
 only the question and the option descriptions. A changed label counts as no decision. Then give the answer with
 `odin run --answer-to=<id> --answer="<label>"` (when two features share a branch, add
 `--feature <slug>`, as in `odin run`). That keeps it for that worktree's feature
-only; then carry it out (for example `odin accept <slice> --commit` in the main checkout)
+only; then carry it out (for example `odin accept <slice-file> --commit <candidate_revision>` in the main checkout)
 and start that worktree's `odin run` again. When the window was closed, `odin run
 --questions` lists what waits, then start each run again. An overlap row with `answered:
 One after the other` is settled: do not ask it again while that feature is at work,

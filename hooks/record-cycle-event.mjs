@@ -19,7 +19,8 @@
 // shows that its question has ended (skills/_shared/asks.mjs).
 // A decision line also carries `wait_ms`, how long the developer took to answer: the
 // time from the question's PreToolUse (which stores when it was asked, by which
-// session, in which worktree and on which branch, by tool_use_id, under
+// session, in which worktree and on which branch, with each header and the sha256 of each
+// question, by tool_use_id, under
 // <git-common-dir>/odin/asks/) to its PostToolUse. The event's own `duration_ms`
 // is not used: it is the tool's run time and excludes the wait (it read 0-3 ms on
 // every answer). With no stored ask time the line has no `wait_ms`, never a guess.
@@ -140,8 +141,21 @@ function takeAskTime(asks, toolUseId) {
 
 const errorText = (err) => err?.code ?? err?.message ?? err;
 
+/** One asked question as a marker and last-answer.json keep it: its header, and the
+    sha256 of its text (never the text). */
+const askedRecord = (q) => ({
+	header: textOrNull(q?.header),
+	question_sha256: createHash("sha256").update(questionText(q)).digest("hex"),
+});
+
+const questionText = (q) => textOrNull(q?.question) ?? "";
+
+/** What the panel of `event` asks; none for a changed tool shape. */
+const askedIn = ({ tool_input: input }) =>
+	Array.isArray(input?.questions) ? input.questions.map(askedRecord) : [];
+
 /** Stores when the question `toolUseId` was asked, by which session, in which
-    worktree and on which branch (W3c P1), then drops the ask files of questions that
+    worktree and on which branch (W3c P1), and what it asks, then drops the ask files of questions that
     are over. Null, or why it could not. The marker is stored first: the cleanup can
     never cost the current question its time. */
 function storeAskTime(place, event) {
@@ -156,6 +170,7 @@ function storeAskTime(place, event) {
 		...agentField(event),
 		worktree: place.worktree,
 		branch: place.branch,
+		questions: askedIn(event),
 	};
 	try {
 		mkdirSync(asks, { recursive: true });
@@ -389,10 +404,9 @@ const isMultiAnswer = (q, given) =>
 /** One answered question as last-answer.json keeps it: its header, the sha256 of its
     text (never the text) and the picked label. */
 function answerRecord(q, answers) {
-	const text = typeof q?.question === "string" ? q.question : "";
+	const text = questionText(q);
 	return {
-		header: textOrNull(q?.header),
-		question_sha256: createHash("sha256").update(text).digest("hex"),
+		...askedRecord(q),
 		answer: pickedLabel(q, Object.hasOwn(answers, text) ? answers[text] : null),
 	};
 }
