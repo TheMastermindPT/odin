@@ -26,11 +26,12 @@
 	"skills/_shared/odin-commands.md": {
 		"(preamble)": "94cd32033d8abe74db28c4bf5df93effe159152fdd84037dca9bba69a30aa61d",
 		"Runner Detection And Config": "5823be1cb7465dab5a4859f5a4c932a5a2a36431b004b9139fac68fe62a8b8ce",
-		"Diagnostics, Status, And Decisions": "499e98d38ad3b56f73b5d8b36f86e1599802720c6e846af04f2675ea5b18ce24",
+		"Diagnostics, Status, And Decisions": "84e3c329a2308cd8f62ad347d340d9b3d2359a34bab0c15e53fdf8350ae0c62d",
 		"odin Problems": "bfe2ee045c8041e6e27bd091400c8c730b5a9e78faa5f6748b689952383ae67a",
 		"Slice Acceptance": "29fb1cf2e981d9dbdffe7dde5ad11ee2058811129f4fd8a5737bdee2143c2577",
 		"Proof Record": "53f2398839ea08d6353c1e0dad1ddbf80b52722f732dd84f3c2231b545571e5a",
 		"Re-proof Links And Follow-Up Runs": "1ed510e4ebd8a38d4c75e2baecdc4d8b6b2bb6e0a44bc219ee7b994fbc99d018",
+		"The Developer's Decisions": "6990f9c44b528353a96884937d0ba3cb45373dc27f2d0079ea6cbc693eb483f6",
 		"Next Step": "81385b185019bc7b1da21b764733c4fa94e1da805f83fabe6a732cc3fa0b9b83",
 		"Running The Steps": "942e78b8d69e1ffeaa52e42a613972d35ad1d5644214c969d3175fa3702df804",
 		"Heavy Commands Take Turns": "588470004397edea6f9f46c08048dc09aff728ac46f7fc8f6053ac03bf58d4fa",

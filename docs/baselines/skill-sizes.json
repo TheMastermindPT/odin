@@ -36,17 +36,17 @@
 	},
 	{
 		"skill": "deep-review",
-		"skill_md_bytes": 24468,
-		"references_bytes": 100876,
-		"total_bytes": 125344,
-		"est_tokens": 31336
+		"skill_md_bytes": 24516,
+		"references_bytes": 101028,
+		"total_bytes": 125544,
+		"est_tokens": 31386
 	},
 	{
 		"skill": "design",
-		"skill_md_bytes": 17538,
+		"skill_md_bytes": 17706,
 		"references_bytes": 0,
-		"total_bytes": 17538,
-		"est_tokens": 4385
+		"total_bytes": 17706,
+		"est_tokens": 4427
 	},
 	{
 		"skill": "diagnose",
@@ -78,10 +78,10 @@
 	},
 	{
 		"skill": "implement",
-		"skill_md_bytes": 21237,
+		"skill_md_bytes": 21448,
 		"references_bytes": 0,
-		"total_bytes": 21237,
-		"est_tokens": 5310
+		"total_bytes": 21448,
+		"est_tokens": 5362
 	},
 	{
 		"skill": "init",
@@ -127,10 +127,10 @@
 	},
 	{
 		"skill": "revise",
-		"skill_md_bytes": 8630,
+		"skill_md_bytes": 8822,
 		"references_bytes": 0,
-		"total_bytes": 8630,
-		"est_tokens": 2158
+		"total_bytes": 8822,
+		"est_tokens": 2206
 	},
 	{
 		"skill": "validate",
