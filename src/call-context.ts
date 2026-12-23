@@ -11,7 +11,8 @@
 //              target on top of it (target-merge.ts);
 //   base       the accepted commit of the slice before it in the feature (or the merge of
 //              the target that came right after it), or for the first slice the merge-base of the candidate with `origin/HEAD` and
-//              `main`, those that exist, a stop when they differ (never `@{upstream}`:
+//              `main`, those that exist, or the default branch without them
+//              (integration-refs.ts), a stop when they differ (never `@{upstream}`:
 //              a pushed feature branch's upstream is itself);
 //   patch      `git diff` base..candidate, written to `<git-common-dir>/odin/patches/
 //              <base12>-<candidate12>/<feature>-<slice>.patch` (resolved commits only;
@@ -27,6 +28,7 @@ import { dirname, join } from "node:path";
 import { realArg, realPosix } from "../skills/_shared/real-path.mjs";
 import { UsageError } from "./contract.ts";
 import { gitProblem, runGit } from "./git.ts";
+import { integrationRefs, NO_REFS, nameDefault } from "./integration-refs.ts";
 import type { AbsPath, Rev } from "./packet-types.ts";
 import {
 	type FeatureView,
@@ -35,7 +37,7 @@ import {
 } from "./status-artifacts.ts";
 import { readStatus, type StatusRead } from "./status-read.ts";
 import { branchFeature, currentSlice, openerOf } from "./status-resolve.ts";
-import { afterMerges, INTEGRATION_REFS, targetMerges } from "./target-merge.ts";
+import { afterMerges, targetMerges } from "./target-merge.ts";
 
 export type Need = "slice-file" | "base" | "candidate" | "patch";
 type Values = { readonly [N in Need]?: string | undefined };
@@ -211,8 +213,8 @@ type FirstSlice = { readonly root: string; readonly candidate: string };
 
 type MergeBase = { readonly ref: string; readonly sha: string };
 
-/** The merge-base of `candidate` with each of `origin/HEAD` and `main` that exists;
-    `passed` says, after a `;`, which other one was passed over and why, and `isHeld`
+/** The merge-base of `candidate` with each integration ref (integration-refs.ts), or why
+    there is none, and what a person does about it (`settle`) when git can tell; `passed` says, after a `;`, which other one was passed over and why, and `isHeld`
     that it was the candidate itself: the other branch already holds all of it. */
 type Integration =
 	| {
@@ -221,7 +223,11 @@ type Integration =
 			readonly passed?: string;
 			readonly isHeld?: boolean;
 	  }
-	| { readonly why: string; readonly detail?: readonly string[] };
+	| {
+			readonly why: string;
+			readonly settle?: string;
+			readonly detail?: readonly string[];
+	  };
 
 const WHY_BASE = "cannot work out the base";
 
@@ -230,12 +236,8 @@ const mergeBases = ({
 	root,
 	candidate,
 }: FirstSlice): readonly MergeBase[] | string => {
-	const refs = INTEGRATION_REFS.filter(
-		(ref) =>
-			runGit(root, ["rev-parse", "--verify", "-q", `${ref}^{commit}`]).ok,
-	);
 	const bases: MergeBase[] = [];
-	for (const ref of refs) {
+	for (const ref of integrationRefs(root)) {
 		const run = runGit(root, ["merge-base", candidate, ref]);
 		if (!run.ok)
 			return `${WHY_BASE}: git merge-base with ${ref} failed: ${gitProblem(run)}`;
@@ -279,8 +281,8 @@ const newerBase = (
 };
 
 /** The base a first slice's `candidate` (a full commit id) is judged against, in the
-    repository at `root`: its merge-base with `origin/HEAD` and with `main`, those that
-    exist, and one of them when they differ (newerBase). None, a failed git call, or two
+    repository at `root`: its merge-base with each integration ref (integration-refs.ts),
+    and one of them when they differ (newerBase). None, a failed git call, or two
     of which neither holds the other is a `why` (and the merge-bases as `detail`).
     The one rule; `odin next` reads it too, before any context lookup. */
 export const integrationBase = (slice: FirstSlice): Integration => {
@@ -288,7 +290,10 @@ export const integrationBase = (slice: FirstSlice): Integration => {
 	if (typeof bases === "string") return { why: bases };
 	const [first, second] = bases;
 	if (first === undefined)
-		return { why: `${WHY_BASE}: no origin/HEAD or main` };
+		return {
+			why: `${WHY_BASE}: ${NO_REFS}`,
+			settle: nameDefault(slice.root),
+		};
 	if (second !== undefined && second.sha !== first.sha)
 		return newerBase(slice, [first, second]);
 	return { sha: first.sha, refs: bases.map(({ ref }) => ref) };

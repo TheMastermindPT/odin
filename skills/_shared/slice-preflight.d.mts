@@ -47,6 +47,18 @@ export type PreflightResult = {
 	readonly reprovePin: readonly string[];
 	/** The refactor pins' plain green commands at the candidate. */
 	readonly rerunPin: readonly string[];
+	/** The `reprove` and `reprovePin` lines, each with the ids of the behaviors it proves. */
+	readonly calls: readonly {
+		readonly kind: "red" | "pin";
+		readonly line: string;
+		readonly behaviors: readonly string[];
+	}[];
+	/** The behaviors with a Test line that names several Python tests, and what to write
+	    on it. */
+	readonly unnamed: readonly {
+		readonly behavior: string;
+		readonly fix: string;
+	}[];
 	readonly earlierProofs: readonly EarlierProof[];
 	/** How many behaviors have an own test a later slice renamed or retired. */
 	readonly ownSettled: number;

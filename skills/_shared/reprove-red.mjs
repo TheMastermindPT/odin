@@ -1444,9 +1444,9 @@ const launch = (call, prepared, { tag, build }) => {
 };
 
 /** The re-proof of one call as data, the one source of its CLI text (formatReproveRed):
-    `{ args, call, commit, base, header, runner?, exit?, log?, report?, tests, loadErrors,
-    diagnostics, outcome, broken? }`. `args` is the call as given, `call` as parsed;
-    `header` holds the copy plan's lines; `tests` one `{ id, bucket, reason? }` per named
+    `{ args, call, commit, base, language, header, runner?, exit?, log?, report?, tests,
+    loadErrors, diagnostics, outcome, broken? }`. `args` is the call as given, `call` as
+    parsed; `language` is the one the run is for (reprove-language.mjs); `header` holds the copy plan's lines; `tests` one `{ id, bucket, reason? }` per named
     test; `outcome` is the run line's (`red`, `red (import)`, `failed-to-load`, `green`,
     `no-tests` or `broken`, then with `broken` its why). `runner`, `exit` and `log` are absent when the
     slice changed no test, so nothing ran. With `--repeat` above 1 (reprove-repeat.mjs)
@@ -1464,6 +1464,7 @@ export const runReproveRed = ({ args, cwd }) => {
 		call,
 		commit,
 		base,
+		language: prepared.python ? "python" : "other",
 		header: plan.lines,
 		supportOverlaid: plan.support,
 		// `--shadow two-sided` only: each run's shadow (reprove-shadow.mjs), filled below.

@@ -95,7 +95,7 @@ import { earlierSlices, once, sliceNames } from "./slice-order.mjs";
 import { isTest } from "./source-vocab.mjs";
 import { spikeMarkerFindings } from "./spike-markers.mjs";
 import { parseTestContract } from "./test-contract.mjs";
-import { isPython, pythonNodeIds } from "./test-titles.mjs";
+import { isPython, isTitledBy, pythonNodeIds } from "./test-titles.mjs";
 
 // The parser lives in test-contract.mjs, which owns the Test line grammar.
 export { parseTestContract, pythonNodeIds };
@@ -255,13 +255,40 @@ const standingTests = (repo, b, found) => {
 	};
 };
 
+/** What to write on the Test line of `b` when it names the Python test `title` without
+    its class and the file at `path` has several (`ids`): nothing tells which one stands
+    for `b`. A function outside a class has no longer name, so it can only be renamed. */
+const classToName = (b, { title, path }, ids) => {
+	const named = ids.filter((id) => id.includes("::"));
+	const choice = named.map((id) => `\`${id}\``).join(" or ");
+	const other =
+		named.length < ids.length ? ", or rename the one outside a class" : "";
+	return `name ${choice} on the Test line of ${b.id}${other}: ${path} has ${ids.length} tests called ${title}`;
+};
+
+/** A classToName per Python title of `written` that names several tests. Tests named
+    after the behavior's own ID are left out: each one of them stands for it. */
+const unnamedTests = (repo, b, written) =>
+	written
+		.filter(({ title, path }) => title !== undefined && isPython(path))
+		.filter(({ title, path }) => !isTitledBy(title, b.id, path))
+		.flatMap((test) => {
+			const ids = resolvedIds(repo, test.path, test.title);
+			return ids.length > 1 ? [classToName(b, test, ids)] : [];
+		});
+
 /** The behavior with its tests: the contract's, or else the ones found by ID, which for a
-    behavior that is no pin of either kind must be the slice's own (standingTests). */
+    behavior that is no pin of either kind must be the slice's own (standingTests);
+    `unnamed` says which of its Test lines do not tell one test. */
 const withTests = (repo, b) => {
 	const written = b.hasTest ? b.tests : testsById(repo, b);
 	const tests = written.flatMap((test) => qualified(repo, test));
 	const mayBeOld = b.hasTest || b.pin || b.refactorPin;
-	return { ...b, ...(mayBeOld ? { tests } : standingTests(repo, b, tests)) };
+	return {
+		...b,
+		unnamed: b.pin ? [] : unnamedTests(repo, b, written),
+		...(mayBeOld ? { tests } : standingTests(repo, b, tests)),
+	};
 };
 
 /** True when a behavior has no test, and not because later slices retired it. */
@@ -349,6 +376,7 @@ const testChecks = (repo, behaviors, own) => {
 			diagnostic: [
 				...(b.notes ?? []),
 				...(b.unchanged ?? []),
+				...b.unnamed,
 				...describeNotes(repo, b),
 			],
 		},
@@ -437,7 +465,7 @@ const AMBIGUOUS_FIX =
     red revision or else on the slice's base, so a slice of several commits re-proves all
     of them; each ends in its runner (runners.mjs), else one `runner` diagnostic per
     reason says why: `{ reprove, runner }`, without the `reprove: ` / `diagnostic: `
-    prefixes. Each line is quoted for a POSIX shell (shell-word.mjs), so a title with
+    prefixes, `reprove` a map of each line to the ids of the behaviors it proves. Each line is quoted for a POSIX shell (shell-word.mjs), so a title with
     spaces stays one word. `repo` is the repository root and its checked
     .odin/config.json, `revs` the slice's `{ candidate, base }`. */
 const reprovePlan = (
@@ -448,31 +476,37 @@ const reprovePlan = (
 ) => {
 	const calls = behaviors.flatMap((b) =>
 		(b.redAt.length ? b.redAt : [base]).flatMap((sha) =>
-			reproveAt(candidate, b, sha),
+			reproveAt(candidate, b, sha).map((call) => ({ ...call, id: b.id })),
 		),
 	);
-	const lines = new Set();
+	const reprove = new Map();
 	const whys = new Set();
-	for (const { words, paths } of calls) {
+	for (const { words, paths, id } of calls) {
 		const {
 			tail = [],
 			why,
 			ambiguous,
 			fix = AMBIGUOUS_FIX,
 		} = runnerTail(root, paths, { config });
-		lines.add(shellLine([...lead, ...words, ...tail]));
+		const line = shellLine([...lead, ...words, ...tail]);
+		reprove.set(line, (reprove.get(line) ?? new Set()).add(id));
 		if (why)
 			whys.add(
 				`reprove lines need a runner: append -- <runner> with {report} and {tests} (${why})`,
 			);
 		if (ambiguous) whys.add(`runner ambiguous: ${ambiguous}; ${fix}`);
 	}
-	return { reprove: [...lines], runner: [...whys] };
+	return { reprove, runner: [...whys] };
 };
+
+/** The calls of one kind of plan (`red` or `pin`), each `{ kind, line, behaviors }`. */
+const callsOf = (kind, reprove) =>
+	[...reprove].map(([line, ids]) => ({ kind, line, behaviors: [...ids] }));
 
 /** The re-proof plans of a contract: red calls for its behaviors that are no pin of
     either kind, `--expect green` calls on the slice's base for its refactor pins, and the
-    runner's diagnostics of both: `{ reprove, reprovePin, runner }`. */
+    runner's diagnostics of both: `{ reprove, reprovePin, calls, runner }`, `calls` the
+    lines of both with the behaviors each proves (callsOf). */
 const reprovePlans = (repo, revs, behaviors) => {
 	const red = reprovePlan(
 		repo,
@@ -487,8 +521,9 @@ const reprovePlans = (repo, revs, behaviors) => {
 		["--expect", "green"],
 	);
 	return {
-		reprove: red.reprove,
-		reprovePin: pins.reprove,
+		reprove: [...red.reprove.keys()],
+		reprovePin: [...pins.reprove.keys()],
+		calls: [...callsOf("red", red.reprove), ...callsOf("pin", pins.reprove)],
 		runner: [...new Set([...red.runner, ...pins.runner])],
 	};
 };
@@ -669,6 +704,10 @@ const checks = (options, cwd, { root, candidate, base, config, views }) => {
 		runner: [...plan.runner, ...rerunPin.diagnostics],
 		reprove: plan.reprove,
 		reprovePin: plan.reprovePin,
+		calls: plan.calls,
+		unnamed: tests.behaviors.flatMap(({ id, unnamed }) =>
+			unnamed.map((fix) => ({ behavior: id, fix })),
+		),
 		rerunPin: rerunPin.lines,
 		earlierProofs: earlier.entries,
 	};
@@ -676,8 +715,11 @@ const checks = (options, cwd, { root, candidate, base, config, views }) => {
 
 /** The preflight of one slice as data: `{ outcome: "clean" | "partial" | "findings",
     base, candidate (full SHAs), findings, unchecked, diagnostics, reprove, reprovePin,
-    rerunPin, earlierProofs, ownSettled }`, each list without its CLI prefix (`finding: `,
-    `unchecked: `, `diagnostic: `, `reprove: `, `reprove-pin: `, `rerun-pin: `);
+    rerunPin, calls, unnamed, earlierProofs, ownSettled }`, each list without its CLI prefix
+    (`finding: `, `unchecked: `, `diagnostic: `, `reprove: `, `reprove-pin: `, `rerun-pin: `);
+    `calls` is the lines of both plans, each `{ kind, line, behaviors }` with the ids it
+    proves; `unnamed` is `{ behavior, fix }` per Test line that names several Python tests
+    and `fix` what to write on it;
     `earlierProofs` is earlier-proofs.mjs's entries, and
     `ownSettled` counts the behaviors whose own tests a later slice renamed or retired.
     `artifact` and `evidence` paths resolve from `cwd` and are named as given. The

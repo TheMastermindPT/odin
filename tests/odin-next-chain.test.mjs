@@ -81,7 +81,7 @@ describe("B8: a flat design is a scope of its own", () => {
 				state: "preflight-owed",
 			});
 			expect(envelope.next).toBe(
-				`odin preflight --slice-file ${DESIGN} --base ${d.X} --candidate ${d.H}`,
+				`odin preflight --slice-file ${DESIGN} --slice x-v1 --base ${d.X} --candidate ${d.H}`,
 			);
 		},
 		TIMEOUT,

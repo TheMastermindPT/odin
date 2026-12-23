@@ -8,7 +8,8 @@
 // may be as old. An open developer question in this worktree comes before any step.
 //
 // A flat design: its approval stop in status's words, then its one contract built from
-// the integration base to HEAD and judged like a slice; a flat brief's acceptance is
+// the integration base to HEAD and each fix round's on the commit before the fix, judged
+// like a slice's (slice-gate.ts designGate); a flat brief's acceptance is
 // prose, so after its gates the reviews and reports decide (next-state.ts postBuild).
 // The stage briefs: research unfinished is resumed; a solutions brief, else a complete
 // research brief, owes a design (or, `lane: fast` research, the build); a discover brief
@@ -25,25 +26,17 @@ import {
 	buildOwed,
 	type Call,
 	firstBase,
+	noCommitPast,
 	type Placed,
 	placed,
-	preflightCall,
 	statusStop,
 	type Where,
 } from "./next-parts.ts";
 import type { Lane, NextReads } from "./next-read.ts";
-import {
-	type Built,
-	judgeBuilt,
-	postBuild,
-	type Step,
-	short,
-	step,
-	Unsure,
-	unsure,
-} from "./next-state.ts";
+import { postBuild, type Step, step, Unsure, unsure } from "./next-state.ts";
 import { statusNext } from "./next-step.ts";
 import { featureOutcome } from "./next-walk.ts";
+import { designGate, type SliceGate } from "./slice-gate.ts";
 import {
 	approvalOf,
 	approvalState,
@@ -84,12 +77,13 @@ const namedContract = (r: NextReads, file: string, id: string): string => {
 	);
 };
 
-/** The flat design's one contract: `--slice` when it names one of its Test Contracts
-    (else an Unsure), else its only Test Contract. */
-const designContract = (r: NextReads, file: string, call: Call): string => {
+/** The flat design's contract the answer is about: `--slice` when it names one of its
+    Test Contracts (else an Unsure), else the only one that is no fix round. */
+const designContract = (gate: SliceGate, file: string, call: Call): string => {
+	const { r } = gate;
 	if (call.slice !== undefined) return namedContract(r, file, call.slice);
-	const contract = r.contractOf(r.abs(file));
-	if (contract !== null) return contract;
+	const [first, ...more] = gate.own({ file });
+	if (first !== undefined && more.length === 0) return first.id;
 	throw unsure(
 		`cannot tell the contract of ${r.open(file)}: one ### Test Contract, or pass --slice <id>`,
 		"pass --slice <contract id>",
@@ -109,41 +103,35 @@ const designOutcome = (r: NextReads, file: string, call: Call): Placed => {
 			step: stop,
 			where: placed({ scope: "design", slice_file: shown }),
 		};
-	const contract = designContract(r, file, call);
+	const gate = designGate(r, file);
+	const named = designContract(gate, file, call);
 	const doc = r.docAt(file);
 	const tip = headOf(r);
 	const merged = targetMerges(r.root, tip);
 	const head = merged?.work ?? tip;
-	const base = firstBase(r, head, () =>
-		r
-			.preflightsOf({ feature: null, contract, abs: r.abs(file) })
-			.some((p) => p.commit === head),
-	);
-	const where = (lane: Lane): Where =>
+	const base = firstBase(r, head, {
+		isBuilt: () =>
+			gate.ownRan({ file }).some(({ commit }) => r.reaches(commit, head)),
+		ranOn: () => gate.ranOn({ file }, head),
+	});
+	const where = (lane: Lane, contract = named): Where =>
 		placed(
 			{ scope: "design", contract, slice: contract, slice_file: shown },
 			lane,
 		);
-	if (base === head)
+	if (base === head) {
+		const unbased = { base: "", candidate: head };
+		const { preflight } = gate.built({ id: named, file }, unbased);
 		return {
 			where: where(r.laneOf(doc, doc, null)),
-			step: buildOwed(
-				shown,
-				`${r.branch} has no commit past its base ${short(base)}`,
-			),
+			step: buildOwed(shown, noCommitPast(r.branch, base, preflight)),
 		};
-	const range = { base, candidate: head };
-	const lane = r.laneOf(doc, doc, range);
-	const built: Built = {
-		file: shown,
-		abs: r.abs(file),
-		feature: null,
-		contract,
-		...range,
-		preflight: preflightCall(shown, { ...range, slice: call.slice }),
-	};
-	const owed = judgeBuilt(r.sliceLook, built);
-	if (owed !== null) return { where: where(lane), step: owed };
+	}
+	const lane = r.laneOf(doc, doc, { base, candidate: head });
+	// Whichever contract is named, the fix rounds since the base are judged with it.
+	const owed = gate.owing(0, head, named);
+	if (owed !== null)
+		return { where: where(lane, owed.built.contract), step: owed.step };
 	const end = {
 		kind: "design",
 		doc: shown,

@@ -5,7 +5,8 @@
 // feature folder is slice-owed), build-owed, the base of a first slice
 // (call-context.ts integrationBase) and the preflight call that names a built slice.
 //
-// Importable: Where, Placed, Call, NORMAL, placed, statusStop, buildOwed, firstBase,
+// Importable: Where, Placed, Call, NORMAL, placed, statusStop, buildOwed, noCommitPast,
+// firstBase,
 // laterSlice, preflightCall.
 
 import { basename } from "node:path";
@@ -120,23 +121,58 @@ export const buildOwed = (file: string, why: string): Step =>
 		gate: { name: "build", state: "pending", evidence: [why] },
 	});
 
+/** Why the build is owed where no commit is past `base`, and what to run when the work is
+    there all the same, on the target branch itself: `preflight`, which names the base. */
+export const noCommitPast = (
+	what: string,
+	base: string,
+	preflight: string,
+): string =>
+	`${what} has no commit past its base ${short(base)}; when the target branch already holds its work, run ${preflight}`;
+
+/** What the record says of the work a first slice (or a flat design) has at its
+    candidate. */
+export type FirstWork = {
+	/** True when a gate judged it. */
+	readonly isBuilt: () => boolean;
+	/** The base its newest preflight ran on, or null. */
+	readonly ranOn: () => string | null;
+};
+
+/** The base a preflight of the work ran on, which is then told, or null. */
+const ranBase = (r: NextReads, { ranOn }: FirstWork): string | null => {
+	const base = ranOn();
+	if (base !== null)
+		r.notes.add(
+			`${BASE_MARK}${short(base)}, the one the last preflight ran on`,
+		);
+	return base;
+};
+
 /** The base a first slice (or a flat design) at `candidate` is judged against; noted
-    when another one was passed over. The candidate itself, as work not built yet, when
+    when another one was passed over. Where git tells none (no integration ref, or work on
+    the default branch itself), the one its own preflight ran on; without that, the
+    candidate itself, as work not built yet. That too when
     an unpushed `main` (or an `origin/HEAD` not pulled) holds all of it and it is not
     `isBuilt`: a new branch made there has only that branch's own commits. */
 export const firstBase = (
 	r: NextReads,
 	candidate: string,
-	isBuilt: () => boolean,
+	work: FirstWork,
 ): string => {
 	const found = integrationBase({ root: r.root, candidate });
-	if ("why" in found)
+	if ("why" in found) {
+		const ran = ranBase(r, work);
+		if (ran !== null) return ran;
 		throw unsure(
 			found.why,
-			"a person settles it in git (pull or push main to bring main and origin/HEAD together), then runs odin next again",
+			found.settle ??
+				"a person settles it in git (pull or push main to bring main and origin/HEAD together), then runs odin next again",
 			[...(found.detail ?? [])],
 		);
-	if (found.isHeld === true && !isBuilt()) return candidate;
+	}
+	if (found.sha === candidate) return ranBase(r, work) ?? candidate;
+	if (found.isHeld === true && !work.isBuilt()) return candidate;
 	if (found.passed !== undefined)
 		r.notes.add(
 			`${BASE_MARK}${short(found.sha)}, the merge-base with ${found.refs[0]}${found.passed}`,

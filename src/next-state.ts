@@ -14,7 +14,7 @@
 //   red-owed        a call of preflight's own plan with no proven record at the candidate
 //                   (its behaviour proven at another commit is `stale`), or a behaviour
 //                   the plan has no call for: that reprove-red line, else agent work when
-//                   no runner is known. Also a preflight whose base nothing tells (agent
+//                   no runner is known, or a person's when a Test line names several tests. Also a preflight whose base nothing tells (agent
 //                   work). A bad record of one call is the two rows above; a
 //                   run of a test the plan does not name is only a note.
 // missingOf lists the same for `odin accept` (accept-gate.ts): every proof, not the first.
@@ -152,12 +152,16 @@ export type SliceLook = {
 	readonly behaviours: (built: Built) => readonly Owed[];
 	/** Every reprove-red call preflight's own check prints for the built slice. */
 	readonly calls: (built: Built) => readonly ProofCall[];
+	/** The behaviours with a Test line that names several tests, and what to write on it. */
+	readonly unnamed: (
+		built: Built,
+	) => readonly { readonly id: string; readonly fix: string }[];
 	/** Tells the caller something that changes no step. */
 	readonly note: (text: string) => void;
 };
 
 /** One reprove-red call preflight's check prints, and what the record holds of it. */
-export type ProofCall = {
+type ProofCall = {
 	readonly kind: "red" | "pin";
 	/** The words after `odin reprove-red`; without a runner they stop before `--`. */
 	readonly line: string;
@@ -220,6 +224,8 @@ type OwedProof = {
 	readonly kind: string;
 	readonly state: string | null;
 	readonly call: ProofCall | null;
+	/** What to write in the contract first: no run proves it as it is written. */
+	readonly fix?: string;
 };
 
 /** What `call` proves, in a word or two: its behaviours, with the test when another call
@@ -258,7 +264,21 @@ const bareProofs = (
 	}));
 };
 
-/** Every red and pin the built slice owes: each call of preflight's plan whose own record
+/** A behaviour whose Test line names several tests owes its proof until it names one: which
+    of them stands for it is the developer's to say, so their runs do not. */
+const unnamedProofs = (look: SliceLook, built: Built): OwedProof[] => {
+	const kinds = new Map(look.behaviours(built).map((b) => [b.id, b.kind]));
+	return look.unnamed(built).map(({ id, fix }) => ({
+		label: id,
+		kind: kinds.get(id) ?? "red",
+		state: null,
+		call: null,
+		fix,
+	}));
+};
+
+/** Every red and pin the built slice owes: first each behaviour whose Test line names
+    several tests (unnamedProofs), then each call of preflight's plan whose own record
     at the candidate is not proven, then each behaviour the plan names no call for. A call
     counts by its test, not by its behaviour: a behaviour with tests in two files owes
     both runs. A run of any other test (a title typed wrong, a helper's test) decides
@@ -277,7 +297,8 @@ const owedProofs = (look: SliceLook, built: Built): OwedProof[] => {
 		look.note(
 			`${built.contract}: the ${kind} of ${test} (${state ?? "not told"}) counts for nothing: the preflight lists no such proof`,
 		);
-	const all = [
+	const all: OwedProof[] = [
+		...unnamedProofs(look, built),
 		...calls.map((call) => ({
 			label: labelOf(call, calls),
 			kind: call.kind,
@@ -316,6 +337,16 @@ const owedLine = (
 		: `${owed.label}: ${owed.kind} proven at ${short(older.commit)}, not at ${c7}`;
 };
 
+/** What a person does about a Test line that names several tests. */
+const nameTest = (file: string, fix: string): string =>
+	`${fix}; do it in ${file}, then the developer approves the contract again`;
+
+/** What makes the first proof owed: preflight's own call, or who works on the file. */
+const nextOf = (file: string, { call, fix }: OwedProof): string => {
+	if (fix !== undefined) return `none (${nameTest(file, fix)})`;
+	return call?.hasRunner ? `odin reprove-red ${call.line}` : implement(file);
+};
+
 /** The step of a planned proof that ran at the candidate and did not hold. */
 const badProof = (owed: readonly OwedProof[], c7: string): Step | null =>
 	badStep(
@@ -336,13 +367,10 @@ const owedStep = (
 	if (first === undefined) return null;
 	const evidence = owed.map((o) => owedLine(rows, o, built));
 	const stale = owed.some((o) => olderOf(rows, o, built) !== undefined);
-	const { call } = first;
 	return step({
 		state: "red-owed",
 		stage: "implement",
-		next: call?.hasRunner
-			? `odin reprove-red ${call.line}`
-			: implement(built.file),
+		next: nextOf(built.file, first),
 		reason: `${first.label} owes its ${first.kind} at ${c7}`,
 		gate: { name: "proof", state: stale ? "stale" : "pending", evidence },
 	});
@@ -450,6 +478,7 @@ const callOf = (built: Built, { label, kind, call }: OwedProof): string => {
 /** The same call, after the fix it needs when the test ran and did not hold: running it
     again alone would say the same. */
 const runOf = (built: Built, owed: OwedProof): string => {
+	if (owed.fix !== undefined) return nameTest(built.file, owed.fix);
 	const call = callOf(built, owed);
 	return hasFailed(owed)
 		? `fix the test or the code, commit, and prove the new commit; only when the run itself went wrong, run again: ${call}`
@@ -459,6 +488,7 @@ const runOf = (built: Built, owed: OwedProof): string => {
 const hasFailed = ({ state }: OwedProof): boolean => FAILED.test(state ?? "");
 
 const waivableOf = (owed: OwedProof): Missing["waivable"] => {
+	if (owed.fix !== undefined) return null;
 	if (owed.state === PASSED_ON_BASE) return "green";
 	return hasFailed(owed) ? null : "unmade";
 };

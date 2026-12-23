@@ -1,6 +1,6 @@
 // target-merge.ts: the merges of the integration target into a feature branch, which bring
 // in other features' work and are no slice's. A commit of a branch is one when it has two
-// parents and an integration ref (`origin/HEAD`, `main`) holds the second one but not the
+// parents and an integration ref (integration-refs.ts) holds the second one but not the
 // commit itself. Only the first-parent line is read. A merge of any other branch, or of a
 // target that is neither ref, is the feature's own work.
 //
@@ -16,15 +16,13 @@
 //
 //   isTargetWork  a commit that only a merge of the target brought in.
 //
-// Importable: INTEGRATION_REFS, targetMerges, targetMergesIn, afterMerges, isTargetWork,
-// TargetMerges.
+// Importable: targetMerges, targetMergesIn, afterMerges, isTargetWork, TargetMerges.
 
 import { isAncestor } from "../skills/_shared/acceptance.mjs";
 import { gitProblem } from "./git.ts";
+import { integrationRefs } from "./integration-refs.ts";
 import type { AbsPath, Rev } from "./packet-types.ts";
 import { readGit } from "./status-git.ts";
-
-export const INTEGRATION_REFS = ["origin/HEAD", "main"] as const;
 
 export type TargetMerges = {
 	readonly work: string;
@@ -44,25 +42,23 @@ const parentsOf = ({ root, commit }: At): readonly string[] => {
 	return run.stdout.trim().split(" ").slice(1);
 };
 
-/** True when `ref` exists, holds `theirs` and does not hold the commit itself. */
-const isTargetRef = (at: At, theirs: Rev) => (ref: Rev) =>
-	readGit(at.root, ["rev-parse", "--verify", "-q", `${ref}^{commit}`]).ok &&
-	isAncestor(at.root, theirs, ref) &&
-	!isAncestor(at.root, at.commit, ref);
+/** True when an integration ref holds `theirs` and does not hold the commit itself. */
+const isTarget = ({ root, commit }: At, theirs: Rev): boolean =>
+	integrationRefs(root).some(
+		(ref) => isAncestor(root, theirs, ref) && !isAncestor(root, commit, ref),
+	);
 
 /** True when the target holds the commit but not `tip`: work a merge of the target
     brought into the line of `tip`. */
 export const isTargetWork = (at: At, tip: Rev): boolean =>
-	INTEGRATION_REFS.some(isTargetRef({ ...at, commit: tip }, at.commit));
+	isTarget({ ...at, commit: tip }, at.commit);
 
 /** The parents of a commit when it merges the target, else null. */
 const mergeAt = (at: At): Merge | null => {
 	const parents = parentsOf(at);
 	if (parents.length !== 2) return null;
 	const [own = "", theirs = ""] = parents;
-	return INTEGRATION_REFS.some(isTargetRef(at, theirs))
-		? { own, theirs }
-		: null;
+	return isTarget(at, theirs) ? { own, theirs } : null;
 };
 
 /** True when git alone makes the tree of the merge out of its parents. */

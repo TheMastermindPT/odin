@@ -1,0 +1,216 @@
+// tests/odin-next-flat-fix.test.mjs: a flat brief goes through what a feature slice does.
+// Its fix rounds (`Test Contract: fix<N>`) are judged on the commit before the fix, beside
+// its own contract, and after a merge of the target the re-proof `odin next` names is one
+// `odin reprove-red` takes. The commands are run as printed.
+
+import { appendFileSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+	approved,
+	commit,
+	next,
+	odin,
+	perform,
+	review,
+	sliceText,
+} from "./helpers/next-fixtures.mjs";
+import { git, ignoredOdinRepo, put, temps } from "./helpers/status.mjs";
+import { scaled } from "./helpers/timeout.mjs";
+
+const TIMEOUT = scaled(240_000);
+const { temp, clean } = temps("odin-flat-fix-");
+afterEach(clean);
+
+const DESIGN = ".odin/artifacts/designs/x.md";
+const REVIEW = ".odin/artifacts/reviews/r.md";
+const TEST_FILE = "tests/a.test.mjs";
+
+// A vitest stand-in: the test `B1: adds` passes when `src/adds.mjs` exists.
+const RUNNER = `import { existsSync, readFileSync, writeFileSync } from "node:fs";
+const out = process.argv.find((a) => a.startsWith("--outputFile="))?.slice(13);
+const titles = [...readFileSync("${TEST_FILE}", "utf-8").matchAll(/it\\("([^"]+)"/g)].map((m) => m[1]);
+const cases = titles.map((name) => ({ name, passes: existsSync("src/" + name.split(": ")[1] + ".mjs") }));
+const xml = cases.map(({ name, passes }) => \`<testcase classname="${TEST_FILE}" name="\${name}">\${passes ? "" : '<failure message="no source">t</failure>'}</testcase>\`).join("");
+if (out) writeFileSync(out, \`<?xml version="1.0"?><testsuites><testsuite name="t">\${xml}</testsuite></testsuites>\`);
+process.exit(cases.every((c) => c.passes) ? 0 : 1);
+`;
+
+const testsOf = (titles) =>
+	titles.map((title) => `it("${title}", () => {});\n`).join("");
+
+/** Commits the tests `titles` and one source file for each word of `sources`. */
+const build = (dir, titles, sources, ...message) => {
+	for (const word of sources) put(dir, `src/${word}.mjs`, "export {};\n");
+	return commit(dir, TEST_FILE, testsOf(titles), ...message);
+};
+
+const OWN = ["B1: adds", "B2: subtracts"];
+
+/** Flat brief x built in one commit H on feat/x. */
+const flatWorld = (contracts = ["x-v1"]) => {
+	const dir = ignoredOdinRepo(temp());
+	const X = git(dir, "rev-parse", "HEAD");
+	const text = sliceText({ contracts, branch: "feat/x", buildBranch: "" });
+	approved(dir, DESIGN, text, contracts);
+	put(dir, "node_modules/vitest/vitest.mjs", RUNNER);
+	appendFileSync(join(dir, ".git", "info", "exclude"), "node_modules/\n");
+	git(dir, "switch", "-q", "-c", "feat/x");
+	const H = build(dir, OWN, ["adds", "subtracts"], "x");
+	return { dir, X, H };
+};
+
+/** Runs every command `odin next` names until another kind of step; returns the lines
+    run and that step. Each must run and none may come twice. */
+const walk = (dir, args = []) => {
+	const lines = [];
+	for (;;) {
+		const { envelope } = next(dir, args);
+		if (envelope.data?.who !== "command") return { lines, stop: envelope };
+		expect(lines).not.toContain(envelope.next);
+		lines.push(envelope.next);
+		const ran = perform(dir, envelope.next);
+		expect(ran.exitCode, `${envelope.next}: ${ran.envelope.summary}`).not.toBe(
+			2,
+		);
+	}
+};
+
+/** The same, its gates passed, a blocked review of H, and the contract of the fix round,
+    whose one test is `title`. */
+const inFixRound = (title, contracts) => {
+	const w = flatWorld(contracts);
+	for (const slice of contracts ?? [])
+		expect(walk(w.dir, ["--slice", slice]).stop.data.state).toBe(
+			"flat-decision",
+		);
+	if (contracts === undefined)
+		expect(walk(w.dir).stop.data.state).toBe("flat-decision");
+	review(w.dir, "r", { branch: "feat/x", commit: w.H, status: "blocked" });
+	const path = join(w.dir, DESIGN);
+	const [id] = title.split(":");
+	put(
+		w.dir,
+		DESIGN,
+		`${readFileSync(path, "utf-8")}\n#### Test Contract: fix1\n\nReview: ${REVIEW}\n\n- **Behavior ${id}**: It is fixed.\n  - Example: 1 -> 1.\n  - Test: \`${title}\` in \`${TEST_FILE}\`\n`,
+	);
+	return w;
+};
+
+const fix = (w, title, sources) =>
+	build(w.dir, [...OWN, title], sources, "fix", `Review: ${REVIEW}`);
+
+describe("the fix round of a flat brief", () => {
+	it(
+		"before the fix commit, the review is still what to work on",
+		() => {
+			const w = inFixRound("B3: rounds");
+			const { exitCode, envelope } = next(w.dir);
+			expect(exitCode).toBe(0);
+			expect(envelope.data).toMatchObject({
+				state: "review-blocked",
+				contract: "x-v1",
+			});
+			expect(envelope.next).toBe(`/odin:implement ${REVIEW}`);
+		},
+		TIMEOUT,
+	);
+
+	it.each([[[]], [["--slice", "fix1"]], [["--slice", "x-v1"]]])(
+		"the fix is proved on the commit before it, and nothing of the brief again (%j)",
+		(args) => {
+			const w = inFixRound("B3: rounds");
+			const F = fix(w, "B3: rounds", ["rounds"]);
+			const { lines, stop } = walk(w.dir, args);
+			expect(lines).toEqual([
+				`odin preflight --slice-file ${DESIGN} --slice fix1 --base ${w.H} --candidate ${F}`,
+				expect.stringMatching(/^odin reprove-red .*--slice fix1 .*B3: rounds/),
+			]);
+			expect(lines[1]).toContain(`--base ${w.H}`);
+			expect(stop.data.state).toBe("deep-review-owed");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a fix test that passed before the fix is no red",
+		() => {
+			// `src/adds.mjs` is the brief's own work: only main lacks it.
+			const w = inFixRound("B3: adds");
+			fix(w, "B3: adds", ["rounds"]);
+			const { stop } = walk(w.dir, ["--slice", "fix1"]);
+			expect(stop.data.state).toBe("proof-failed");
+			expect(stop.data.reason).toMatch(/^B3 /);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a brief of two contracts still asks which, and the fix is owed whichever is named",
+		() => {
+			const w = inFixRound("B3: rounds", ["x-v1", "x-v2"]);
+			fix(w, "B3: rounds", ["rounds"]);
+			expect(next(w.dir).envelope.summary).toContain(
+				"cannot tell the contract",
+			);
+			for (const slice of ["x-v1", "x-v2", "fix1"])
+				expect(next(w.dir, ["--slice", slice]).envelope.next).toContain(
+					"--slice fix1",
+				);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("a flat brief after a merge of the target", () => {
+	const mergedWorld = () => {
+		const w = flatWorld();
+		git(w.dir, "switch", "-q", "main");
+		commit(w.dir, "src/other.mjs", "o\n", "other");
+		git(w.dir, "switch", "-q", "feat/x");
+		git(w.dir, "merge", "-q", "--no-ff", "--no-edit", "main");
+		return w;
+	};
+
+	it(
+		"every command odin next names runs, up to the decision",
+		() => {
+			const w = mergedWorld();
+			const { lines, stop } = walk(w.dir);
+			expect(lines).toHaveLength(3);
+			for (const line of lines) expect(line).toContain(w.H);
+			expect(stop.data.state).toBe("flat-decision");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"the work under the merge is the brief's before any preflight, an older commit is not",
+		() => {
+			const w = mergedWorld();
+			const prove = (commitId) =>
+				odin(w.dir, [
+					"reprove-red",
+					"--slice-file",
+					DESIGN,
+					"--commit",
+					commitId,
+					"--base",
+					w.X,
+					"--test",
+					`${TEST_FILE}::B1: adds`,
+					"--",
+					process.execPath,
+					join(w.dir, "node_modules/vitest/vitest.mjs"),
+					"--outputFile={report}",
+				]);
+			expect(prove(w.H).envelope.verdict).toBe("acceptable");
+			const refused = prove("main");
+			expect(refused.exitCode).toBe(2);
+			expect(refused.envelope.summary).toContain(
+				"not the head of its branch feat/x",
+			);
+		},
+		TIMEOUT,
+	);
+});

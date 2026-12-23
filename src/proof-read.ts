@@ -29,6 +29,7 @@ import {
 	type Shard,
 	testState,
 } from "./proof-show.ts";
+import type { WholeRun } from "./whole-run.ts";
 
 /** One preflight line: what it judged, where it is. */
 export type PreflightLine = {
@@ -53,10 +54,11 @@ export type ContractName = {
 
 type At = ContractName & { readonly commit: string };
 
-/** One re-proof as preflight plans it: a named test, or (null) a run of whole files. */
+/** One re-proof as preflight plans it: a named test, or a run of whole files, told by a
+    check of what the run says it ran (whole-run.ts answers). */
 type RunAsk = At & {
 	readonly kind: "red" | "pin";
-	readonly test: string | null;
+	readonly test: string | ((ran: WholeRun | null) => boolean);
 	/** The base (a full or short id) the run must be on, or null for any. */
 	readonly base: string | null;
 };
@@ -153,16 +155,28 @@ const mayReplace = (doubt: Doubt, { line, ...own }: Placed): boolean => {
 	);
 };
 
+const holdsTest = ({ tests, whole }: ProofRecord, { test }: RunAsk): boolean =>
+	typeof test === "string"
+		? tests.some((t) => t.id === test)
+		: tests.length === 0 && test(whole ?? null);
+
 const isRunOf = (line: ProofRecord, ask: RunAsk): boolean =>
 	line.kind === ask.kind &&
 	(ask.base === null || (line.base ?? "").startsWith(ask.base)) &&
-	(ask.test === null
-		? line.tests.length === 0
-		: line.tests.some((t) => t.id === ask.test));
+	holdsTest(line, ask);
+
+/** True for a run with no named test that says nothing of what it ran, and so does not
+    count for the call `ask`. */
+const isSilent = (line: ProofRecord, ask: RunAsk): boolean =>
+	line.kind === ask.kind &&
+	typeof ask.test !== "string" &&
+	line.tests.length === 0 &&
+	(line.whole?.language ?? null) === null &&
+	!holdsTest(line, ask);
 
 /** The state of the run `line` for `test`: its test's, or the whole run's verdict. */
-const runStateOf = (line: ProofRecord, id: string | null): string => {
-	const test = line.tests.find((t) => t.id === id);
+const runStateOf = (line: ProofRecord, asked: RunAsk["test"]): string => {
+	const test = line.tests.find((t) => t.id === asked);
 	if (test !== undefined) return testState(line, test).text;
 	const whole = runState(line);
 	if (whole !== null) return whole.text;
@@ -239,9 +253,12 @@ class Record {
 	}
 
 	stateOf(ask: RunAsk): string | null {
-		const found = this.newest(
-			this.at(ask).filter(({ line }) => isRunOf(line, ask)),
-		);
+		const lines = this.at(ask);
+		if (lines.some(({ line }) => isSilent(line, ask)))
+			this.note(
+				`a run of the whole test files of ${ask.slice} does not say which tests it ran, and several such runs are asked for: it does not count`,
+			);
+		const found = this.newest(lines.filter(({ line }) => isRunOf(line, ask)));
 		return found === undefined ? null : runStateOf(found.line, ask.test);
 	}
 

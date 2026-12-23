@@ -97,6 +97,7 @@ import {
 } from "./reprove-follow-up.ts";
 import { placeProblem } from "./slice-place.ts";
 import { recordRun } from "./verdict-log.ts";
+import { wholeRunOf } from "./whole-run.ts";
 
 const USAGE =
 	"odin reprove-red [--slice-file <path> [--slice <id>]] [--commit <rev>] [--base <rev>] [--test <path>::<name>]... [--link <path>]... [--support <path>]... [--env <NAME>=<value>]... [--timeout <seconds>] [--in <folder>] [--repeat <n>] [--expect red|green] [--language python|other] [--shadow two-sided] -- <executable> [args...]";
@@ -391,7 +392,11 @@ export const reproveRedCommand: Command = {
 				unwrittenTests({ cwd, proof: recorded.proof, commit: run.commit }, ids);
 			return {
 				result: resultOf(run, plan, unwritten),
-				facts: { base: run.base, candidate: run.commit },
+				facts: {
+					base: run.base,
+					candidate: run.commit,
+					language: run.language,
+				},
 			};
 		});
 		return withGuidance(result, {
@@ -548,6 +553,7 @@ const placeOf = (args: readonly string[], place: Place | undefined) => {
 		kind: expect === "green" ? "pin" : "red",
 		slice: place ?? "by-commit",
 		tests: optionsOf(args, "--test"),
+		whole: wholeRunOf(args),
 	};
 	return {
 		command: "reprove-red",

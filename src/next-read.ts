@@ -30,26 +30,23 @@ import { shellLine, shellWords } from "../skills/_shared/shell-word.mjs";
 import { runPreflight } from "../skills/_shared/slice-preflight.mjs";
 import { validatedCommit } from "../skills/_shared/target-base.mjs";
 import {
-	type ContractBehavior,
 	contractSections,
 	parseTestContract,
 } from "../skills/_shared/test-contract.mjs";
-import { isTitledBy } from "../skills/_shared/test-titles.mjs";
 import { contractNames } from "./contract-name.ts";
 import type {
 	Built,
 	ChainLook,
 	Owed,
-	ProofCall,
 	Review,
 	SliceLook,
 } from "./next-state.ts";
 import { unsure } from "./next-state.ts";
-import { sliceIdOf } from "./proof-log.ts";
 import { type ProofRead, readProof } from "./proof-read.ts";
 import { readGit } from "./status-git.ts";
 import { readStatus, type StatusRead } from "./status-read.ts";
 import { openerOf } from "./status-resolve.ts";
+import { answers, wholeRunOf } from "./whole-run.ts";
 
 export type Lane = {
 	readonly fast: boolean;
@@ -106,8 +103,10 @@ const homePath = ({ home, dir }: Folder): string => {
 		: plain;
 };
 
-/** A `data.reprove` (or `reprove_pin`) line of preflight, read back from its words. */
-const callWords = (kind: ProofCall["kind"], line: string) => {
+type Planned = ReturnType<typeof runPreflight>["calls"][number];
+
+/** A call of preflight's plan, read back from the words of its line. */
+const callWords = ({ kind, line, behaviors }: Planned) => {
 	const words = shellWords(line);
 	const end = words.indexOf("--");
 	const own = end === -1 ? words : words.slice(0, end);
@@ -116,23 +115,35 @@ const callWords = (kind: ProofCall["kind"], line: string) => {
 		return at === -1 ? null : (own[at + 1] ?? null);
 	};
 	const [test, base] = [wordAfter("--test"), wordAfter("--base")];
-	return { kind, line, hasRunner: end !== -1, test, base };
+	const whole = wholeRunOf(words);
+	const hasRunner = end !== -1;
+	return { kind, line, behaviours: behaviors, hasRunner, test, base, whole };
 };
 
-/** True when `call` is one preflight makes for the behaviour: its test is titled by the
-    behaviour's id or named in its Test line, or the call runs the whole files it names. */
-const isPlanned = (
-	behaviour: ContractBehavior,
-	{ kind, test }: Pick<ProofCall, "kind" | "test">,
-): boolean => {
-	if (behaviour.pin || behaviour.refactorPin !== (kind === "pin")) return false;
-	if (test === null) return behaviour.tests.some((t) => t.title === undefined);
-	const at = test.indexOf("::");
-	const [path, title] = [test.slice(0, at), test.slice(at + 2)];
-	return (
-		isTitledBy(title, behaviour.id, path) ||
-		behaviour.tests.some((t) => t.title === title)
-	);
+type CallWords = ReturnType<typeof callWords>;
+
+/** The test the record is asked for `call`, or the runs that answer it when it names none
+    (whole-run.ts); `others` are the calls of its kind beside it. */
+const testOf = ({ test, whole }: CallWords, others: readonly CallWords[]) =>
+	whole === null
+		? (test ?? "")
+		: answers(
+				whole,
+				others.flatMap((o) => (o.whole === null ? [] : [o.whole])),
+			);
+
+/** The base the record is asked for `call`, when another call differs from it by the base
+    only. One base is not compared, so a run on another still counts. */
+const baseOf = (call: CallWords, others: readonly CallWords[]) => {
+	const twins = others
+		.filter((o) => o.test === call.test)
+		.filter((o) => o.whole?.language === call.whole?.language);
+	return twins.some((o) => o.base !== call.base) ? (call.base ?? "") : null;
+};
+
+const askOf = (call: CallWords, all: readonly CallWords[]) => {
+	const others = all.filter((c) => c !== call && c.kind === call.kind);
+	return { test: testOf(call, others), base: baseOf(call, others) };
 };
 
 type Range = { readonly base: string; readonly head: string };
@@ -231,38 +242,23 @@ export const readNext = (
 			}));
 		},
 		calls: (built) => {
-			const plan = planOf(built);
-			const { behaviors } = parseTestContract(
-				readFileSync(built.abs, "utf-8"),
-				built.contract,
-			);
-			const words = [
-				...plan.reprove.map((line) => callWords("red", line)),
-				...plan.reprovePin.map((line) => callWords("pin", line)),
-			];
-			return words.map(({ base, ...call }) => {
-				// A test re-proved on two bases is told apart by the base; one base is not
-				// compared, so a run on another base still counts.
-				const twins = words.filter(
-					(w) => w.test === call.test && w.kind === call.kind,
-				);
+			const words = planOf(built).calls.map(callWords);
+			return words.map((call) => {
+				const { kind, line, hasRunner, test, behaviours } = call;
 				return {
-					...call,
+					kind,
+					hasRunner,
+					test,
+					behaviours,
 					// The place, so the proof line names this contract even when the commit is
 					// shared by stacked slices or the file holds several contracts.
-					line: `${shellLine(["--slice-file", built.file, "--slice", built.contract, ...runFolder(call.line)])} ${call.line}`,
-					behaviours: behaviors
-						.filter((b) => isPlanned(b, call))
-						.map((b) => b.id),
-					state: proof.stateOf({
-						...at(built),
-						kind: call.kind,
-						test: call.test,
-						base: call.test !== null && twins.length > 1 ? base : null,
-					}),
+					line: `${shellLine(["--slice-file", built.file, "--slice", built.contract, ...runFolder(line)])} ${line}`,
+					state: proof.stateOf({ ...at(built), kind, ...askOf(call, words) }),
 				};
 			});
 		},
+		unnamed: (built) =>
+			planOf(built).unnamed.map(({ behavior, fix }) => ({ id: behavior, fix })),
 	};
 
 	const branch = read.repo.facts.branch;
@@ -367,7 +363,6 @@ export const readNext = (
 		abs: (file: string) => join(home, file),
 		commitOf,
 		reaches,
-		contractOf: (abs: string) => sliceIdOf(abs),
 		contractsOf,
 		docAt: (file: string) => docAt(join(home, file)),
 		textOf: (file: string) => readFileSync(join(home, file), "utf-8"),

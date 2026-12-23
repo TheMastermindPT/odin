@@ -15,10 +15,13 @@
 //
 // The base of a slice's own contract is the one its preflight ran on, else the commit of
 // the slice before it (accepted, or its newest preflight), else for the first slice
-// integrationBase. With none of them the base stays "" and the preflight call says in
-// words what to fill in: the agent knows its own commits.
+// integrationBase, else the base its preflight of an earlier commit ran on. With none of
+// them the base stays "" and the preflight call says in words what to fill in: the agent
+// knows its own commits.
 //
-// Importable: SliceGate, Owing.
+// A flat design is judged the same way, as the one slice of no feature (designGate).
+//
+// Importable: SliceGate, designGate, Owing.
 
 import {
 	commitsIn,
@@ -31,7 +34,7 @@ import { preflightCall } from "./next-parts.ts";
 import type { NextReads } from "./next-read.ts";
 import { type Built, judgeBuilt, type Step, unsure } from "./next-state.ts";
 import type { Rev } from "./packet-types.ts";
-import type { FeatureView, SliceView } from "./status-artifacts.ts";
+import type { SliceView } from "./status-artifacts.ts";
 import { afterMerges, isTargetWork } from "./target-merge.ts";
 
 /** A Test Contract of the feature and the slice file holding it. */
@@ -59,13 +62,23 @@ const firstBefore = (root: string, commit: Rev): Rev => {
 	return "why" in found || found.sha === commit ? "" : found.sha;
 };
 
+/** The slices judged together: a feature's, or the one a flat design is (no slug). */
+type Judged = {
+	readonly slug: string | null;
+	readonly slices: readonly Pick<
+		SliceView,
+		"file" | "acceptance" | "build_branch"
+	>[];
+};
+type JudgedSlice = Judged["slices"][number];
+
 /** The judged contracts of one feature's slices. */
 export class SliceGate {
 	readonly r: NextReads;
-	readonly feature: FeatureView;
+	readonly feature: Judged;
 	readonly contracts: readonly Contract[];
 
-	constructor(r: NextReads, feature: FeatureView) {
+	constructor(r: NextReads, feature: Judged) {
 		this.r = r;
 		this.feature = feature;
 		this.contracts = feature.slices.flatMap(({ file }) => {
@@ -80,7 +93,7 @@ export class SliceGate {
 	}
 
 	/** The slice's own contracts: those of its file that are no fix round. */
-	own({ file }: SliceView): Contract[] {
+	own({ file }: Pick<JudgedSlice, "file">): Contract[] {
 		return this.contracts.filter((c) => c.file === file && c.fix === null);
 	}
 
@@ -95,8 +108,22 @@ export class SliceGate {
 	}
 
 	/** Every preflight line of the slice's own contracts, newest first in each. */
-	ownRan(slice: SliceView) {
+	ownRan(slice: JudgedSlice) {
 		return this.own(slice).flatMap((c) => this.ran(c));
+	}
+
+	/** The base the slice's newest preflight at `commit`, or at a commit before it, ran on;
+	    null when none did on a commit before its own. */
+	ranOn(slice: JudgedSlice, commit: Rev): Rev | null {
+		const { reaches } = this.r;
+		const ran = this.ownRan(slice).find(
+			(p) =>
+				p.base !== null &&
+				p.base !== p.commit &&
+				reaches(p.base, p.commit) &&
+				reaches(p.commit, commit),
+		);
+		return ran?.base ?? null;
 	}
 
 	/** The contract of the fix round `commit` is of, or undefined. */
@@ -136,7 +163,12 @@ export class SliceGate {
 	/** The commit the work before slice `i` ended at, seen from `commit`, or "". */
 	before(i: Index, commit: Rev): Rev {
 		const earlier = this.feature.slices[i - 1];
-		if (earlier === undefined) return firstBefore(this.r.root, commit);
+		if (earlier === undefined) {
+			const first = this.feature.slices[i] as JudgedSlice;
+			return (
+				firstBefore(this.r.root, commit) || (this.ranOn(first, commit) ?? "")
+			);
+		}
 		const ends = [
 			earlier.acceptance?.commit ?? null,
 			...this.ownRan(earlier).map((p) => p.commit),
@@ -160,7 +192,10 @@ export class SliceGate {
 
 	/** `contract` built at base..candidate, with the preflight call that names it all: a
 	    bare `odin preflight` may work out another slice, or none. */
-	built({ id, file: inHome }: Contract, { base, candidate }: Range): Built {
+	built(
+		{ id, file: inHome }: Pick<Contract, "id" | "file">,
+		{ base, candidate }: Range,
+	): Built {
 		const file = this.r.open(inHome);
 		return {
 			file,
@@ -188,10 +223,13 @@ export class SliceGate {
 		});
 	}
 
-	/** Every contract slice `i` is judged by at `commit`, each once, with its commit. */
-	judged(i: Index, commit: Rev): Built[] {
-		const slice = this.feature.slices[i] as SliceView;
-		const own = this.own(slice).map((contract) => {
+	/** Every contract slice `i` is judged by at `commit`, each once, with its commit; of its
+	    own ones only `only`, when that is one of them. */
+	judged(i: Index, commit: Rev, only?: string): Built[] {
+		const slice = this.feature.slices[i] as JudgedSlice;
+		const all = this.own(slice);
+		const named = all.filter(({ id }) => id === only);
+		const own = (named.length > 0 ? named : all).map((contract) => {
 			const candidate = this.standing(contract, commit);
 			const base = this.baseOf(i, contract, candidate);
 			return this.built(contract, { base, candidate });
@@ -205,9 +243,10 @@ export class SliceGate {
 		return [...own, ...this.fixesIn({ base: first.base, candidate: commit })];
 	}
 
-	/** The first step slice `i` owes before it is accepted at `commit`, or null. */
-	owing(i: Index, commit: Rev): Owing | null {
-		for (const built of this.judged(i, commit)) {
+	/** The first step slice `i` owes before it is accepted at `commit`, or null (`only` as
+	    judged takes it). */
+	owing(i: Index, commit: Rev, only?: string): Owing | null {
+		for (const built of this.judged(i, commit, only)) {
 			const step = judgeBuilt(this.r.sliceLook, built);
 			if (step !== null) return { step, built };
 		}
@@ -218,7 +257,7 @@ export class SliceGate {
 	    work any more: the newest fix commit after its acceptance (accepted at an older one
 	    it would stay void), else the newest commit its own preflight ran at, else the head
 	    of its build branch. */
-	againAt(slice: SliceView): Rev | null {
+	againAt(slice: JudgedSlice): Rev | null {
 		const { build_branch: branch } = slice;
 		const own =
 			branch === undefined ? null : this.r.commitOf(`refs/heads/${branch}`);
@@ -230,7 +269,7 @@ export class SliceGate {
 	}
 
 	/** The newest fix commit after the slice's acceptance, up to `tip`. */
-	fixAfter({ acceptance }: SliceView, tip: Rev): Rev | undefined {
+	fixAfter({ acceptance }: JudgedSlice, tip: Rev): Rev | undefined {
 		const from = acceptance?.commit ?? null;
 		if (from === null || !this.r.reaches(from, tip)) return undefined;
 		return commitsIn(this.r.root, from, tip).findLast(
@@ -239,7 +278,7 @@ export class SliceGate {
 	}
 
 	/** The newest preflight commit of a slice whose branch later slices share. */
-	ranUpTo(slice: SliceView, tip: Rev): Rev | undefined {
+	ranUpTo(slice: JudgedSlice, tip: Rev): Rev | undefined {
 		const isShared = this.feature.slices.some(
 			(s) => s !== slice && s.build_branch === slice.build_branch,
 		);
@@ -248,3 +287,7 @@ export class SliceGate {
 			?.commit;
 	}
 }
+
+/** The gate of the flat design at `file` (home-relative): its one slice is number 0. */
+export const designGate = (r: NextReads, file: string): SliceGate =>
+	new SliceGate(r, { slug: null, slices: [{ file }] });
