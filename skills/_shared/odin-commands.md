@@ -185,6 +185,18 @@ commit is neither the slice's accepted commit nor its candidate (for a flat
 design, not the head of its `branch:`). Fix the flag or the commit it names; never
 drop the flag to get past it.
 
+Only tests added or changed since the base stand for a new behaviour when found by
+behaviour ID alone. `odin preflight` checks each behaviour-ID match against the base
+(following renames, and counting enclosing skips, marks and tables): tests unchanged
+since the base are named in diagnostics and left out, and tests it cannot decide (such
+as a file unreadable on one side, a repeated title, a table held in a variable, or a
+test built by a loop or callback) stay and are listed in `data.unchecked` (never a
+clean preflight). `odin reprove-red` returns `uncertain` (exit 0, never proven, with
+`data.unchanged_red`) for a red resting on tests unchanged since the base. When an
+unchanged test genuinely proves the slice (for example through a changed helper or
+fixture), the way out is a titled `Test:` line in the slice's contract (`` `title` in `file` ``);
+a whole-file `Test:` line does not clear it.
+
 ## Next Step
 
 `odin next [--feature <slug>] [--slice <id>] [--brief <path>]` names the one next
@@ -309,6 +321,31 @@ reset is more than 12 h away, or when the limit came back 3 times in a row: star
 again after the reset it names. A waiting run still works, so leave it unless the
 developer asks. Each turn's end says its tokens and the feature's total, or "usage unknown".
 
+**Interrupted session.** When the newest session ended without finishing its step (the
+process died, a Claude error, or a usage-limit wait ended or given up), `odin next` still
+names the same step (even when an `odin` command, such as a failed preflight, ran since),
+and the session did some work (used a tool or got a developer answer; a session that only
+spoke or never reached Claude asks nothing), `odin run` stops (exit 1, `data.state`
+`interrupted`) with a normal decision and its id. Ask its JSON as given with `header` kept
+as the id and its option labels unchanged (`1. Resume the session` and
+`2. Start the step anew`, or `1. Start the step anew` and `2. Not now` when the session's
+transcript is gone), give the answer with `odin run --answer-to=<id> --answer="<label>"`,
+and start `odin run` again: the next run carries out the choice itself, so do nothing else
+and never clean the worktree yourself. A label that is no choice prints
+`NO CHOICE: ... is still open`: nothing was chosen, so ask again with the option labels
+unchanged. When a chosen resume never reaches Claude, the next `odin run` asks again under
+a new id (noting that the last try did not reach Claude): ask it again with that id. After
+this choice, an earlier answer that the ended session had not recorded is asked again: ask
+it again and never reuse the old one. An
+unreadable transcript folder or answer file stops `broken` (exit 2) and starts nothing.
+Without a Claude window, only `odin run --answer-to=<session>.<turn> --answer="go on"`
+works to resume the session (printed on both the live stop and `--dry-run`, when the
+transcript is present; once an `odin` command ran after the session ended, it can be
+answered only while `odin next` still names its step); starting the step anew is taken
+only from a Claude window.
+`odin run --dry-run` names the interrupted session, why it ended, and both ways on (or
+only starting anew from a Claude window when the transcript is gone).
+
 `odin overlap [--worktree <path>]...` says which features in linked worktrees may run together: `depends` (the map says one needs the other: refused), `shared-source`, `shared-guides`, `clear` or `unknown` (no approved slice yet, or files it cannot all tell), with a trial merge of the two branches; it changes no file. Exit 1 for `depends`, shared source files or a conflicting trial merge. Before a feature's first step beside a feature at work, `odin run --worktree`:
 - stops on `depends`, and nothing starts;
 - stops on shared source files or a conflicting trial merge with a question whose header is its id: ask it unchanged, then start `odin run` again; only the developer's own "Start anyway" starts it;
@@ -343,6 +380,20 @@ passed on exactly that commit with a clean tree, 1 `owed` (`next` names the comm
 A written `Full suite` line proves nothing; cite `odin suite-proof`. Its summary names
 the command that ran; an uncommitted config can swap that command unseen, and the record
 cannot stop it, so check the named command.
+
+`odin queue [--slots <n>] [--max-wait <minutes>] [--label <text>] --mutation <base>`
+runs `mutation.command` (`.odin/config.json`) from the repository root on the source
+files changed from the merge-base with `<base>` to `HEAD`, excluding tests, non-source
+files, tool configs and generated files (left-out files are named on stderr). `{files}`
+repeats its word once per file (`--file={files}` becomes one flag per file), `{files:,}`
+joins the files with commas in one word, and with neither the command runs as written
+over the whole project and notes `not scoped`. It refuses uncommitted tracked changes
+(exit 125, `broken`): commit them first, since a mutation run judges `HEAD` (untracked
+files are not mutated). When no mutable source file changed, the command does not run
+and exits 0 with `verdict: uncertain` and `data.state: nothing-to-mutate`, which is never
+a pass. `mutmut` selects mutants by name rather than by file, so it cannot be scoped
+with `{files}` directly: point `mutation.command` at a project script that takes
+`{files}` and names their mutants.
 
 While it waits it prints who runs (label, folder, since when) to stderr, again every
 minute. That is waiting, not a hang: do not stop it and do not start the command without

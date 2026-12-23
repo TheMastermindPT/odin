@@ -4,6 +4,12 @@
 // this machine shares one line, whatever the repository (queue-slots.ts). The command gets
 // this call's own stdin, stdout and stderr (queue-run.ts).
 //
+// `odin queue [options] --mutation <base>` runs the project's `mutation.command` instead, on
+// the source files that HEAD changes since `<base>` (mutation-run.ts), from the work tree's
+// top folder. With nothing to mutate it runs nothing and exits 0, and stdout, else the
+// command's own, is an envelope that no program can take for a pass: verdict uncertain and
+// `data.state` nothing-to-mutate, as `odin suite-proof` answers when it has no suite.
+//
 // The number of slots is `--slots`, else ODIN_QUEUE_SLOTS, else 1. It is no key of
 // `.odin/config.json`: that file belongs to one repository, the slots to the computer.
 // ODIN_QUEUE_DIR names another folder than `~/.odin-queue/<host>`.
@@ -36,10 +42,12 @@ import { parseCall, requirePositionals } from "./args.ts";
 import {
 	brokenResult,
 	type Command,
+	type CommandResult,
 	type LiveResult,
 	schema,
 	UsageError,
 } from "./contract.ts";
+import { mutationRun } from "./mutation-run.ts";
 import { type Call, type Ended, HELD_VARIABLE, runThere } from "./queue-run.ts";
 import {
 	attempt,
@@ -56,7 +64,7 @@ import { sleep } from "./sleep.ts";
 import { recordRun, startRun } from "./suite-log.ts";
 
 const USAGE =
-	"odin queue [--slots <n>] [--max-wait <minutes>] [--label <text>] -- <command> [args...]";
+	"odin queue [--slots <n>] [--max-wait <minutes>] [--label <text>] (--mutation <base> | -- <command> [args...])";
 
 const GAVE_UP = 124;
 const BROKEN = 125;
@@ -77,6 +85,8 @@ class QueueFailure extends Error {
 
 type Wanted = {
 	readonly command: Call["command"];
+	/** The folder the command runs in. */
+	readonly cwd: string;
 	readonly slots: number;
 	/** In milliseconds; Infinity without --max-wait. */
 	readonly maxWait: number;
@@ -126,7 +136,64 @@ const waitOf = (text: string | undefined): number => {
 	return Number(text) * 60_000;
 };
 
-const parse = (args: readonly string[], env: NodeJS.ProcessEnv): Wanted => {
+type Asked = {
+	readonly words: readonly string[];
+	readonly cwd: string;
+};
+
+/** A mutation run with nothing to mutate, and the notes that say why. */
+class NothingToMutate extends Error {
+	readonly notes: readonly string[];
+	constructor(notes: readonly string[]) {
+		super(notes[0]);
+		this.notes = notes;
+	}
+}
+const NOTHING = "nothing-to-mutate";
+
+/** The envelope of a call that had nothing to run: no pass, since nothing was judged. */
+const nothingRun = ({ message, notes }: NothingToMutate): CommandResult => ({
+	status: "ok",
+	exitCode: 0,
+	verdict: "uncertain",
+	summary: `queue: ${message}`,
+	data: { state: NOTHING },
+	diagnostics: notes.slice(1),
+});
+
+/** The project's mutation command for what HEAD changes since `base`, what it leaves out
+    said; throws NothingToMutate when there is nothing. */
+const askedMutation = (cwd: string, base: string): Asked => {
+	const { root, command, notes } = mutationRun(cwd, base);
+	const said = notes.map(plain);
+	for (const note of said) say(note);
+	if (command === null) throw new NothingToMutate(said);
+	return { words: command, cwd: root };
+};
+
+/** What to run: the words after `--` (undefined: no `--`), or the mutation command. */
+const askedOf = (
+	cwd: string,
+	words: readonly string[] | undefined,
+	base: string | undefined,
+): Asked => {
+	if (base !== undefined) {
+		if (words !== undefined)
+			throw new UsageError(
+				"--mutation runs mutation.command: give no command after --",
+			);
+		return askedMutation(cwd, base);
+	}
+	if (words === undefined)
+		throw new UsageError("missing -- before the command");
+	return { words, cwd };
+};
+
+/** The call `args` make in `cwd`. */
+const parse = (
+	args: readonly string[],
+	{ env, cwd }: Pick<At, "env" | "cwd">,
+): Wanted => {
 	const split = args.indexOf("--");
 	const { values, positionals } = parseCall(
 		split === -1 ? args : args.slice(0, split),
@@ -134,20 +201,21 @@ const parse = (args: readonly string[], env: NodeJS.ProcessEnv): Wanted => {
 			slots: { type: "string" },
 			"max-wait": { type: "string" },
 			label: { type: "string" },
+			mutation: { type: "string" },
 		},
 	);
-	if (split === -1) throw new UsageError("missing -- before the command");
+	const limits = {
+		slots: slotsOf(values.slots, env),
+		maxWait: waitOf(values["max-wait"]),
+	};
+	const words = split === -1 ? undefined : args.slice(split + 1);
+	const asked = askedOf(cwd, words, values.mutation);
 	requirePositionals(positionals, 0, "nothing");
-	const [bin, ...rest] = args.slice(split + 1);
+	const [bin, ...rest] = asked.words;
 	if (!bin) throw new UsageError("missing the command after --");
 	const label =
 		plain(values.label ?? "") || plain(defaultLabel([bin, ...rest]));
-	return {
-		command: [bin, ...rest],
-		slots: slotsOf(values.slots, env),
-		maxWait: waitOf(values["max-wait"]),
-		label,
-	};
+	return { command: [bin, ...rest], cwd: asked.cwd, ...limits, label };
 };
 
 const minutes = (ms: number): string =>
@@ -305,12 +373,15 @@ const runQueue = (
 ): LiveResult => {
 	const { env } = process;
 	try {
-		const at = { cwd, env, now, root: rootOf(env, cwd) };
-		return { exitCode: runInTurn(at, parse(args, env)), broken: null };
+		const wanted = parse(args, { env, cwd });
+		const at = { cwd: wanted.cwd, env, now, root: rootOf(env, cwd) };
+		return { exitCode: runInTurn(at, wanted), result: null };
 	} catch (error) {
+		if (error instanceof NothingToMutate)
+			return { exitCode: 0, result: nothingRun(error) };
 		const exitCode = error instanceof QueueFailure ? error.exitCode : BROKEN;
 		say(`broken: ${messageOf(error)}`);
-		return { exitCode, broken: brokenResult(error, USAGE) };
+		return { exitCode, result: brokenResult(error, USAGE) };
 	}
 };
 
@@ -319,8 +390,8 @@ export const queueCommand: Command = {
 	summary:
 		"Run a heavy command (a full test suite, a mutation run, a build) when no other odin queue on this machine runs one; exits with the command's own code, or 124 to 127 when the queue failed.",
 	usage: USAGE,
-	judges: false,
-	dataSchema: schema.null(),
+	judges: true,
+	dataSchema: schema.object({ state: schema.constant(NOTHING) }),
 	run: () => {
 		throw new Error("odin queue runs only from the command line");
 	},

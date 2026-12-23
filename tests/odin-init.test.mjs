@@ -613,6 +613,12 @@ describe("odin init: the config it plans", () => {
 		const { env } = init(repo.dir, ["--profile", "team"]);
 		expect(env.data.config).toEqual({ version: 1 });
 		expect(byPath(env.data.changes)[".odin/config.json"].action).toBe("none");
+		// Nothing would point at the schema file, so none is planned or written.
+		expect(byPath(env.data.changes)).not.toHaveProperty([
+			".odin/config.schema.json",
+		]);
+		init(repo.dir, ["--profile", "team", "--write"]);
+		expect(existsSync(join(repo.dir, ".odin/config.schema.json"))).toBe(false);
 	});
 
 	it.each([

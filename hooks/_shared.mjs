@@ -11,6 +11,13 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { maskQuoted, segmentsIn, withValues, wordsOf } from "./_bash-words.mjs";
+import {
+	AWK_READS,
+	BRANCH_LISTS,
+	FIND_READS,
+	WORKTREE_LISTS,
+} from "./_read-only-tools.mjs";
 
 const HOOKS_DIR = dirname(fileURLToPath(import.meta.url));
 
@@ -92,16 +99,19 @@ export const AGENT_MODELS = [...Object.keys(MODEL_TIER), "inherit"];
 // Read-only git and search: what a reviewer needs to read diffs, base files and history.
 const READ_ONLY_GIT = [
 	/^git (diff|show|log|status|rev-parse|merge-base|ls-files|ls-tree|blame|grep|cat-file)\b/,
+	BRANCH_LISTS,
+	WORKTREE_LISTS,
 	/^rg\b/,
 ];
 const READ_ONLY_GIT_LABEL =
-	"read-only git (diff/show/log/status/rev-parse/merge-base/ls-files/ls-tree/blame/grep/cat-file) and rg";
+	"read-only git (diff/show/log/status/rev-parse/merge-base/ls-files/ls-tree/blame/grep/cat-file, `branch --list`, `worktree list`) and rg";
 
 // Allowed for every agent with an allowlist: changing directory, reading files and
 // trimming output. None of them writes or runs another program in the forms let through:
 // `sed` only as `sed -n` with line numbers to print (its scripts can write and run),
-// `sort` without `-o` or long options (they write or run a program), and `uniq` without
-// operands (its second one is an output file).
+// `sort` without `-o` or long options (they write or run a program), `uniq` without
+// operands (its second one is an output file), and `find` and `awk` as
+// _read-only-tools.mjs judges them.
 const SED_PRINT = String.raw`\d+(?:,(?:\d+|\$))?[pq]`;
 const COMMON_HELPERS = [
 	/^cd\s+\S/,
@@ -112,9 +122,11 @@ const COMMON_HELPERS = [
 	),
 	/^sort(?:\s+(?!-\S*o|--)\S+)*$/,
 	/^uniq(?:\s+-[cdui]+)*$/,
+	FIND_READS,
+	AWK_READS,
 ];
 const HELPERS_LABEL =
-	"plus `git -C <dir>`, `cd <dir> &&`, `cat`/`nl`/`ls`/`head`/`tail`/`wc`/`cut`/`tr`/`grep`/`sort`/`uniq`/`echo`, `sed -n '<from>,<to>p'`, a leading `P=<path>;` and `2>/dev/null`";
+	"plus `git -C <dir>`, `cd <dir> &&`, `cat`/`nl`/`ls`/`head`/`tail`/`wc`/`cut`/`tr`/`grep`/`sort`/`uniq`/`echo`, `sed -n '<from>,<to>p'`, `find` without an action, `awk '<program>'` without `system`, `|` or `>`, a one-letter `P=<path>;` and `2>/dev/null`";
 
 const spec = (allowed, label) => ({
 	allowed: [...allowed, ...COMMON_HELPERS],
@@ -130,8 +142,13 @@ export const BASH_ALLOWLIST = {
 		"`git show`, `rg`, and the read-only structural.mjs helper",
 	),
 	"precedent-locator": spec(
-		[/^git (rev-parse|log|show|diff|grep)\b/, /^rg\b/],
-		"read-only git (rev-parse/log/show/diff/grep) and rg",
+		[
+			/^git (rev-parse|log|show|diff|grep)\b/,
+			BRANCH_LISTS,
+			WORKTREE_LISTS,
+			/^rg\b/,
+		],
+		"read-only git (rev-parse/log/show/diff/grep, `branch --list`, `worktree list`) and rg",
 	),
 	"artifact-code-reviewer": spec(READ_ONLY_GIT, READ_ONLY_GIT_LABEL),
 	"artifact-coverage-reviewer": spec(READ_ONLY_GIT, READ_ONLY_GIT_LABEL),
@@ -152,10 +169,7 @@ export const BASH_ALLOWLIST = {
 //     grep's `-O`/`--open-files-in-pager`; ripgrep's `--pre` (runs a program per file)
 //     and `-z`/`--search-zip` (runs decompressors).
 // An unbalanced quote is left unmasked, so it fails closed.
-const QUOTED = /'[^']*'|"(?:[^"\\]|\\.)*"/g;
 const SINGLE_QUOTED = /'[^']*'/g;
-const maskQuoted = (command) =>
-	command.replace(QUOTED, (m) => "_".repeat(m.length));
 const FORBIDDEN_OUTSIDE_QUOTES = [/>/, /</, /(?<!&)&(?!&)/];
 // A `$` before a space, `|`, `)` or a closing quote is a plain dollar sign to bash, the
 // end-of-line anchor of a search pattern.
@@ -168,41 +182,19 @@ const FORBIDDEN_OPTIONS = [
 	/--open-files-in-pager\b/,
 	/--pre\b/,
 	/--search-zip\b/,
-	/(?:^|\s)-[A-Za-z]*[zO]/,
+	// `-size` is find's.
+	/(?:^|\s)-(?!size\s)[A-Za-z]*[zO]/,
 ];
 // `git -C <dir> log …` runs `git log …` in <dir>: compare the command without it.
 const GIT_DIR_PREFIX = /^git\s+-C\s+\S+\s+/;
-const SEPARATOR = /\|\||&&|[;|\r\n]/g;
 
 // Output thrown away or joined to stdout writes no file. The lookahead keeps
 // `>/dev/nullx` a redirection to a real file.
 const QUIET_REDIRECTION = /(?:[12&]?>\s*\/dev\/null|2>&1)(?=[\s;|&]|$)/g;
-// `P=<literal>;` at the start of a command, or right after its first `cd <dir>`. Only a one-letter name, so it can never
-// be a variable a program reads (PATH, GIT_EXTERNAL_DIFF, RIPGREP_CONFIG_PATH).
-const LEADING_ASSIGNMENT =
-	/^(\s*cd\s+(?:"[^"$`]*"|[^\s;&|$`"']+)\s*(?:&&|;|\n))?\s*([A-Za-z])=(?:"([\w./:@~+, -]*)"|'([\w./:@~+, -]*)'|([\w./:@~+,-]*))\s*(?:;|&&|\n)/;
-
-/** `command` with its leading one-letter assignments written out where they are used, and
-    its quiet redirections outside quotes removed. The checks then read the values bash
-    will use, so a value cannot carry a forbidden option past them. */
+/** `command` with the values of its one-letter variables written out where they are used
+    (withValues), and its quiet redirections outside quotes removed. */
 const plainCommand = (command) => {
-	let text = command;
-	for (
-		let m = LEADING_ASSIGNMENT.exec(text);
-		m;
-		m = LEADING_ASSIGNMENT.exec(text)
-	) {
-		const [whole, cd = "", name, ...values] = m;
-		const value = values.find((v) => v !== undefined);
-		text =
-			cd +
-			text
-				.slice(whole.length)
-				.replace(
-					new RegExp(`\\$(?:\\{${name}\\}|${name}(?!\\w))`, "g"),
-					() => value,
-				);
-	}
+	const text = withValues(command);
 	let plain = "";
 	let end = 0;
 	for (const m of maskQuoted(text).matchAll(QUIET_REDIRECTION)) {
@@ -222,25 +214,18 @@ const hasForbidden = (command) =>
 	FORBIDDEN_OPTIONS.some((re) => re.test(command.replace(/['"\\]/g, "")));
 
 /** The command's segments, split only on separators outside quotes, as bash would run
-    them (quotes and backslashes removed). */
-const segmentsOf = (command) => {
-	const masked = maskQuoted(command);
-	const segments = [];
-	let start = 0;
-	for (const m of masked.matchAll(SEPARATOR)) {
-		segments.push(command.slice(start, m.index));
-		start = m.index + m[0].length;
-	}
-	segments.push(command.slice(start));
-	return segments
-		.map((seg) =>
-			seg
-				.replace(/['"\\]/g, "")
-				.trim()
-				.replace(GIT_DIR_PREFIX, "git "),
-		)
-		.filter(Boolean);
-};
+    them: `{ text, words }`, the text with its quotes and backslashes removed, both without
+    git's `-C <dir>`. */
+const segmentsOf = (command) =>
+	segmentsIn(command)
+		.map(({ text }) => {
+			const segment = text.trim().replace(GIT_DIR_PREFIX, "git ");
+			return {
+				text: segment.replace(/['"\\]/g, ""),
+				words: wordsOf(segment),
+			};
+		})
+		.filter(({ text }) => text !== "");
 
 /** The contract label when `command` breaks `agentType`'s Bash allowlist, or null when it
     keeps it (or the agent has no allowlist). Every segment must start with an allowed
@@ -254,7 +239,9 @@ export function bashAllowlistViolation(agentType, command) {
 		return `${spec.label}; the command holds a redirection to a file, \`&\`, \`$\`, a backtick or an option that writes or runs a program (use the Grep tool for patterns with these characters)`;
 	const segments = segmentsOf(plain);
 	if (segments.length === 0) return spec.label;
-	return segments.every((seg) => spec.allowed.some((re) => re.test(seg)))
+	return segments.every(({ text, words }) =>
+		spec.allowed.some((form) => form.test(text, words)),
+	)
 		? null
 		: spec.label;
 }

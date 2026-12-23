@@ -9,7 +9,7 @@ import { readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
-import { approvedCopyDir } from "../skills/_shared/validate-artifact.mjs";
+import { approvedCopyDir } from "../skills/_shared/approval-copies.mjs";
 import {
 	approved,
 	commit,

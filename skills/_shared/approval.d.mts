@@ -48,30 +48,7 @@ export declare const recordApproval: (
 ) => ApprovalResult;
 export declare const approvalFile: (file: string, cwd?: string) => string;
 
-/** What the newest approved copy's sidecar says about provenance. */
-export type ProvenanceState = "recorded" | "none" | "legacy";
-
-export type ApprovalInspection =
-	| { readonly state: "none" }
-	| { readonly state: "unknown"; readonly reason: string }
-	| {
-			readonly state: "matches";
-			readonly copy: string;
-			readonly provenance: ProvenanceState;
-	  }
-	| {
-			readonly state: "append-only";
-			readonly copy: string;
-			readonly provenance: ProvenanceState;
-	  }
-	| {
-			readonly state: "reopens";
-			readonly copy: string;
-			readonly changes: readonly string[];
-			readonly provenance: ProvenanceState;
-	  };
-
-export declare const inspectApproval: (artifact: string) => ApprovalInspection;
+export { inspectApproval } from "./approval-match.mjs";
 
 /** How long a human answer counts, and how far ahead of this clock it may be stamped. */
 export declare const ANSWER_WINDOW_MS: number;

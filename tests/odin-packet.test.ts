@@ -19,8 +19,8 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { contentHashOf } from "../skills/_shared/approval-match.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
-import { contentHashOf } from "../skills/_shared/validate-artifact.mjs";
 import { gatePacket } from "../src/cross-gate.ts";
 import { validate } from "./helpers/json-schema.ts";
 import { runOdin } from "./helpers/odin.ts";

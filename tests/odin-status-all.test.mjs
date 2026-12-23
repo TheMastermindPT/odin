@@ -18,8 +18,8 @@ import {
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { contentHashOf } from "../skills/_shared/approval-match.mjs";
 import { cycleShardPath } from "../skills/_shared/cycles.mjs";
-import { contentHashOf } from "../skills/_shared/validate-artifact.mjs";
 import { validate } from "./helpers/json-schema.ts";
 import { runOdin } from "./helpers/odin.ts";
 import {

@@ -20,7 +20,9 @@
 //
 // One run per worktree (the lock), and one session: run-log.ts says what the newest one
 // did. Ending the run does not end its session, so the next run first follows a session
-// with no end, or shows a question that has no answer yet, before anything starts. How
+// with no end, or shows a question that has no answer yet, before anything starts. When
+// that session was interrupted in the step that is still next (run-interrupted.ts), the
+// run stops once with a decision: resume it, or start the step anew. How
 // many features may run at once in the repository is run-limit.ts.
 //
 // A turn that ends at Claude's usage limit is no stop while its reset is near: the run
@@ -61,9 +63,14 @@ import {
 } from "./run-answer.ts";
 import {
 	decisionOf,
+	INTERRUPTED,
 	isDecisionId,
 	keepDecision,
 	planAt,
+	planIn,
+	type Unfinished,
+	unfinishedIn,
+	wayOf,
 } from "./run-decision.ts";
 import {
 	checkAnswer,
@@ -72,6 +79,7 @@ import {
 	questionId,
 } from "./run-fleet.ts";
 import { Host } from "./run-host.ts";
+import { isStepOf, RESUME } from "./run-interrupted.ts";
 import { keepLanguage, languageGiven, languageIn } from "./run-language.ts";
 import { leadOf } from "./run-lead.ts";
 import {
@@ -82,14 +90,16 @@ import {
 } from "./run-limit.ts";
 import { LIST_SCHEMA, listQuestions } from "./run-list.ts";
 import { loadEnv, withEnv } from "./run-load.ts";
-import { RunLog, type Step } from "./run-log.ts";
+import { type Newest, RunLog, type Step } from "./run-log.ts";
 import { featureAt, gateStart, isStarted, markStarted } from "./run-overlap.ts";
 import { overlapStop } from "./run-overlap-stop.ts";
 import { watchRun } from "./run-overlap-watch.ts";
 import { CONTINUE, MAX_WAIT_MS, type Pause, pauseOf } from "./run-pause.ts";
 import { stepBack } from "./run-priority.ts";
 import {
+	ASKS_FIRST,
 	answerPrompt,
+	answerTo,
 	answerWith,
 	idOf,
 	plain,
@@ -99,12 +109,13 @@ import {
 } from "./run-show.ts";
 import { type Plan, Stopped, type Work } from "./run-step.ts";
 import { targetOf, worktreeFlag } from "./run-target.ts";
-import { featureTokens, type Usage, usageLine } from "./run-usage.ts";
+import { featureTokens, usageLine } from "./run-usage.ts";
 import {
 	type Ended,
 	Limited,
 	Undelivered,
 	Unsure,
+	type Work as Used,
 	watchTurn,
 } from "./run-watch.ts";
 import { type Rest, restOrStop, sleep } from "./sleep.ts";
@@ -294,8 +305,8 @@ class Run {
 	#name: string;
 	/** How many features may run at once. */
 	#features = 1;
-	/** The tokens of the turn followed last; null when unknown. */
-	#usage: Usage | null = null;
+	/** What the turn followed last used and did. */
+	#used: Used = { usage: null, hasActed: false };
 
 	constructor(at: RunAt, call: Call, { repo, from }: Where) {
 		this.#at = at;
@@ -367,10 +378,10 @@ class Run {
 
 	/** Notes how the turn of `step` ended; its files are not needed after that. */
 	#note(step: Step, line: TurnEnd): void {
-		const { tokens = null, cached = null } = this.#usage ?? {};
+		const { tokens = null, cached = null } = this.#used.usage ?? {};
 		this.#log.add({ ...line, tokens, cached });
 		const total = featureTokens(this.#log.file, step.label);
-		this.#say(step, usageLine(this.#usage, total));
+		this.#say(step, usageLine(this.#used.usage, total));
 		try {
 			this.#host.forget(step);
 		} catch (error) {
@@ -390,7 +401,7 @@ class Run {
 		const again = answerWith(newest.step);
 		return new Stopped(
 			newest.asked === null
-				? `${message}; your words did not reach the session: say them again with ${again}, or run odin run again to start the step anew`
+				? `${message}; your words did not reach the session: say them again with ${again}, or run odin run again`
 				: `${message}; your answer did not reach the session, so its question is still open: give the answer again with ${again}`,
 			detail,
 		);
@@ -401,7 +412,9 @@ class Run {
 		if (error instanceof Unsure)
 			return new Stopped(error.message, [`log: ${this.#log.file}`]);
 		const { id, turn } = step;
-		const end = { event: "ended", id, turn, outcome: error.message } as const;
+		const outcome = error.message;
+		const acted = this.#used.hasActed;
+		const end = { event: "ended", id, turn, outcome, acted } as const;
 		if (error instanceof Limited) {
 			this.#note(step, error.isReached ? end : { ...end, undelivered: true });
 			return error;
@@ -434,8 +447,8 @@ class Run {
 				since: step.since,
 				say: (text) => this.#say(step, text),
 				onStarted: () => this.#handOver(step, { answer, asked }),
-				onUsage: (usage) => {
-					this.#usage = usage;
+				onOver: (used) => {
+					this.#used = used;
 				},
 				sleep,
 				now,
@@ -627,6 +640,32 @@ class Run {
 		return this.#follow(step, brought, retry);
 	}
 
+	/** The interrupted session of the step `plan`, or null (run-interrupted.ts). */
+	#unfinished(plan: Plan): Unfinished | null {
+		return unfinishedIn(this.#repo.root, this.#log, plan, this.#at.env);
+	}
+
+	/** Does the step `plan` with a session: a new one, or the interrupted one as the
+	    developer chose; the stop that asks which while nothing was chosen. */
+	#startOrResume(
+		plan: Plan & { readonly kind: "agent" },
+	): CommandResult | null {
+		const found = this.#unfinished(plan);
+		if (found === null || found.chosen === "anew")
+			return this.#startSession(plan);
+		const { turn, decision } = found;
+		if (found.chosen === null)
+			return this.#stop(
+				"person",
+				{ state: INTERRUPTED, next: answerTo(decision.id) },
+				`${unfinishedText(found)}; nothing starts until you choose how the step goes on. ${waysText(found)}`,
+				decision,
+			);
+		const step = { ...turn.step, turn: turn.tried + 1, key: plan.key };
+		this.#say(step, "resumes its session, as you chose");
+		return this.#turn(step, RESUME);
+	}
+
 	#startSession(plan: Plan & { readonly kind: "agent" }): CommandResult | null {
 		if (isMainCheckout(this.#repo))
 			throw new Stopped(
@@ -668,14 +707,26 @@ class Run {
 
 	#do(plan: Plan & Work): CommandResult | null {
 		return plan.kind === "agent"
-			? this.#startSession(plan)
+			? this.#startOrResume(plan)
 			: this.#runCommand(plan);
+	}
+
+	/** Whether `odin next` still gives the step of `turn`, before an answer is sent to it. */
+	#isNext(turn: Newest): boolean {
+		try {
+			return isStepOf(planIn(this.#repo, this.#repo.root), turn);
+		} catch (error) {
+			const why = error instanceof Error ? error.message : String(error);
+			const detail = error instanceof Stopped ? error.detail : [];
+			throw new Stopped(`${why}; nothing was sent`, detail);
+		}
 	}
 
 	/** Gives the answer to the session it is for (run-fleet.ts), and follows it. */
 	#answer(answer: string): CommandResult | null {
 		const now = this.#at.now();
-		const at = { repo: this.#repo, log: this.#log };
+		const isNext = (turn: Newest) => this.#isNext(turn);
+		const at = { repo: this.#repo, log: this.#log, isNext };
 		const { step, asked, askedAt, tried } = checkAnswer(at, this.#call.to, now);
 		this.#say(step, "goes on with your answer");
 		return this.#turn(
@@ -744,6 +795,13 @@ class Run {
 		const plan = this.#plan();
 		const stop = this.#stopBefore(plan);
 		if (stop !== null) return stop;
+		const found = this.#unfinished(plan);
+		if (found !== null && found.chosen !== "anew")
+			return this.#stop(
+				"dry-run",
+				{ state: INTERRUPTED, next: plan.next },
+				wouldText(found),
+			);
 		const how =
 			plan.kind === "agent" ? "would start a session with" : "would run";
 		return this.#stop("dry-run", plan, `${how} ${plan.next}`);
@@ -872,8 +930,34 @@ const hasRested = (rest: Rest): boolean => {
 /** How the session of `step` may go on after the limit, when it has its prompt. */
 const goOnOf = (step: Step, { isReached }: Limited): string =>
 	isReached
-		? `, or ${answerWith(step, "go on")} to let the same session go on`
+		? `${ASKS_FIRST}, or ${answerWith(step, "go on")} to let the same session go on`
 		: "";
+
+/** `the session 3f9a1c2e of alpha s1 implement was interrupted (exit 1)`. */
+const unfinishedText = ({ turn, why, isResumable }: Unfinished): string => {
+	const { id, label, stage } = turn.step;
+	const gone = isResumable
+		? ""
+		: ", and cannot be resumed: its transcript is gone";
+	return `the session ${id.slice(0, 8)} of ${label} ${stage} was interrupted (${why})${gone}`;
+};
+
+/** The commands for both ways on. Only the hook of a Claude window sees that the developer
+    chose to start anew. */
+const waysText = ({ turn, isResumable }: Unfinished): string => {
+	const resume = isResumable
+		? `To resume it: ${answerWith(turn.step, "go on")}. `
+		: "";
+	return `${resume}To start the step anew: odin run asks you first, and takes that choice only from a Claude window`;
+};
+
+/** What a run would do about an interrupted session that is not to start anew. */
+const wouldText = (found: Unfinished): string => {
+	const { chosen, turn } = found;
+	if (chosen === "resume")
+		return `would resume the session ${turn.step.id.slice(0, 8)} of ${turn.step.label} ${turn.step.stage}, as you chose`;
+	return `${unfinishedText(found)}. ${waysText(found)}`;
+};
 
 /** Whether what a turn brought never reached Claude. */
 const isLost = (error: unknown): boolean =>
@@ -893,21 +977,33 @@ type Answered = {
 	readonly id: string;
 	readonly given: string;
 	readonly now: number;
+	readonly env: NodeJS.ProcessEnv;
 };
 
-/** Keeps the answer to a decision. What it decides is for the caller to carry out. */
+/** Keeps the answer to a decision. What it decides is for the caller to carry out, but
+    for an interrupted step, which the next run takes up as it was chosen. */
 const keep = (here: Repo, answered: Answered): CommandResult => {
 	const { id } = answered;
 	const { path, decision, choice } = keepDecision(here, answered);
 	const { label, state } = decision;
 	const next = `odin run ${worktreeFlag(path)}`;
-	const summary = `${label}: the answer to ${id} is kept for ${path}: ${choice}`;
+	const isInterrupted = state === INTERRUPTED;
+	const isNoChoice = isInterrupted && wayOf(decision, choice) === null;
+	const then = isInterrupted
+		? `Go on with ${next}, which does it`
+		: `Carry it out now, then go on with ${next}`;
+	const summary = isNoChoice
+		? `${label}: "${choice}" does not say how the step goes on, so ${id} is still open, and odin run asks it again`
+		: `${label}: the answer to ${id} is kept for ${path}: ${choice}`;
+	const text = isNoChoice
+		? `NO CHOICE: ${summary}\n`
+		: `KEPT: ${summary}\n${then}\n`;
 	return {
 		status: "ok",
 		exitCode: 0,
 		summary,
 		data: { stopped: "kept", state, next, id, asked: null, steps: [] },
-		text: `KEPT: ${summary}\nCarry it out now, then go on with ${next}\n`,
+		text,
 		next,
 	};
 };
@@ -920,10 +1016,10 @@ const perform = (args: readonly string[], at: RunAt): CommandResult => {
 		);
 	const here = readRepo(at.cwd);
 	if (call === "questions")
-		return rememberStarts(() => listQuestions(here, at.now()));
+		return rememberStarts(() => listQuestions(here, at.now(), at.env));
 	const { decision: id, answer } = call;
 	if (id !== null && answer !== null)
-		return keep(here, { id, given: answer, now: at.now() });
+		return keep(here, { id, given: answer, now: at.now(), env: at.env });
 	const run = new Run(at, call, placeOf(at, here, call));
 	return call.isDry ? run.dry() : run.live();
 };

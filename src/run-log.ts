@@ -4,7 +4,7 @@
 //   starting  this turn of a session is about to start, for this step, in the worktree with
 //             this id (run-place.ts), with the labels of the answer it brings, if any;
 //   ended     it ended this way (`finished`, or why it stopped); `undelivered` when what it
-//             brought never reached Claude;
+//             brought never reached Claude; `acted` whether the session used a tool in it;
 //   asked     it ended with these questions to the developer;
 //   paused    it ended at Claude's usage limit, and the run waits until this time;
 //   command   this odin command ran, and how it ended.
@@ -56,6 +56,8 @@ export type Newest = {
 	readonly tried: number;
 	/** False when its prompt never reached Claude, so that there is no session. */
 	readonly isReached: boolean;
+	/** Whether the session used a tool in it; null when the log does not say. */
+	readonly hasActed: boolean | null;
 	/** True when the run did a command after it. */
 	readonly isPassed: boolean;
 };
@@ -66,6 +68,7 @@ type Line =
 			readonly event: "ended";
 			readonly outcome: string;
 			readonly undelivered?: true;
+			readonly acted?: boolean;
 			readonly tokens?: number | null;
 			readonly cached?: number | null;
 	  } & Turn)
@@ -146,7 +149,9 @@ const isEndOf = (line: Read, { step, ended, asked }: Newest): boolean =>
 /** `log` after the end of its newest turn that `line` tells; null when it tells none. */
 const atEnd = (log: Log, line: Read): Log | null => {
 	if (line.event === "ended") {
-		const fields = { ended: String(line.outcome) };
+		const { acted } = line;
+		const hasActed = typeof acted === "boolean" ? acted : null;
+		const fields = { ended: String(line.outcome), hasActed };
 		return line.undelivered === true
 			? withoutNewest(log, fields)
 			: withEnd(log, fields);
@@ -176,6 +181,7 @@ const started = (log: Log, line: Read): Log => {
 		place: textOr(line.place),
 		tried: Math.max(tried, turn),
 		isReached: true,
+		hasActed: null,
 		isPassed: false,
 	};
 	return { ...log, turns: [...log.turns, newest], damaged: null };

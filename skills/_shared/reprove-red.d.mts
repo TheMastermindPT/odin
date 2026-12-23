@@ -119,6 +119,10 @@ export type ReproveResult = {
 	/** True when a Python child process's import record is incomplete (odin#22), in any
 	    run of a `--repeat`: an otherwise acceptable verdict is then uncertain. */
 	readonly childRecordsIncomplete: boolean;
+	/** The tests this red rests on that the slice left unchanged since its base, in any run
+	    of a `--repeat` (reprove-unchanged.mjs): an otherwise acceptable verdict is then
+	    uncertain, unless the slice's contract names them. */
+	readonly unchangedRed: readonly string[];
 	/** Under `--repeat` above 1: the runs that ran (none for a slice with no test). */
 	readonly repeats?: readonly Repeat[];
 	/** Under `--repeat` above 1: the time every run took, in milliseconds. */

@@ -4,7 +4,7 @@
 // (slice-order.mjs) read it.
 //
 // Each record is `accepted-<commit, 12 digits>-<time>.json` in the slice's evidence
-// folder (validate-artifact.mjs approvedCopyDir, where its approved copies are), never
+// folder (approval-copies.mjs approvedCopyDir, where its approved copies are), never
 // overwritten:
 //   { commit, contract_hash, build_branch, recorded_at, provenance[, provenance_note]
 //     [, unproven] }
@@ -35,17 +35,15 @@ import {
 import { basename, dirname, join, resolve } from "node:path";
 import {
 	approvalPlaceOf,
-	inspectApproval,
 	isProvenance,
-	latestOf,
 	nextRecordedAt,
 	provenanceFor,
-	sidecarTime,
 } from "./approval.mjs";
+import { approvedCopyDir, evidenceDirs } from "./approval-copies.mjs";
+import { inspectApproval, latestOf, sidecarTime } from "./approval-match.mjs";
 import { git } from "./commit-marks.mjs";
 import { parseFrontmatter } from "./frontmatter.mjs";
 import { contractSections } from "./test-contract.mjs";
-import { approvedCopyDir, evidenceDirs } from "./validate-artifact.mjs";
 
 const RECORD_FILE = /^accepted-.*\.json$/;
 const COMMIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;

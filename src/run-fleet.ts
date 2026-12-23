@@ -219,7 +219,12 @@ const clockOf = (at: number, now: number): string => {
 };
 
 /** Where an answer is about to go: the worktree, under its lock, and its log. */
-type Target = { readonly repo: Home; readonly log: RunLog };
+type Target = {
+	readonly repo: Home;
+	readonly log: RunLog;
+	/** Whether `odin next` still gives the step of a turn (run-interrupted.ts). */
+	readonly isNext: (turn: Newest) => boolean;
+};
 
 /** Why nothing can go to `to`, which is not the newest turn of the log. */
 const overReason = (
@@ -252,16 +257,14 @@ const refuseUnfollowed = ({ repo }: Target, turn: Newest): void => {
 };
 
 /** Why nothing can be said to the session of a turn that ended, or null. */
-const silentReason = ({
-	asked,
-	isReached,
-	isPassed,
-}: Newest): string | null => {
-	if (!isReached)
+const silentReason = ({ isNext }: Target, turn: Newest): string | null => {
+	if (!turn.isReached)
 		return "never reached Claude, so there is no session to go on with; run odin run to start its step anew";
-	return asked === null && isPassed
-		? "asked nothing, and the run went on after it"
-		: null;
+	if (turn.asked !== null || !turn.isPassed) return null;
+	// One that was interrupted may still have its step to do.
+	return turn.ended !== "finished" && isNext(turn)
+		? null
+		: "asked nothing, and the run went on after it";
 };
 
 /** The newest turn of the log, which `to` must name. */
@@ -270,7 +273,7 @@ const namedTurn = (target: Target, to: QuestionId, now: number): Newest => {
 	if (newest === null || !isNamed(to)(newest))
 		throw overReason(target, to, now);
 	refuseUnfollowed(target, newest);
-	const why = silentReason(newest);
+	const why = silentReason(target, newest);
 	if (why === null) return newest;
 	throw new Stopped(`${to.text} ${why}; nothing was sent`);
 };
@@ -287,8 +290,8 @@ const othersOf = ({ repo, log }: Target): readonly string[] =>
 		});
 
 /** How to speak to the session of a turn that asked nothing, when that can be done. */
-const orSpeak = (turn: Newest): string =>
-	silentReason(turn) === null
+const orSpeak = (target: Target, turn: Newest): string =>
+	silentReason(target, turn) === null
 		? `, or ${answerWith(turn.step)} only to tell that session something new`
 		: "";
 
@@ -305,7 +308,7 @@ const onlyQuestion = (target: Target): Newest => {
 	const { step, asked } = newest;
 	if (asked === null)
 		throw new Stopped(
-			`the last session here (${nameOf(step)}) has no open question, so nothing was sent: run odin run to go on${orSpeak(newest)}`,
+			`the last session here (${nameOf(step)}) has no open question, so nothing was sent: run odin run to go on${orSpeak(target, newest)}`,
 			others,
 		);
 	if (others.length > 0)

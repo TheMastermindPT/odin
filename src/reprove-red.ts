@@ -31,6 +31,10 @@
 // A Python child process whose import record is incomplete (`childRecordsIncomplete`,
 // odin#22: it exited without atexit, so its module list is partial) turns a run that
 // would be acceptable into uncertain, exit 0, its `diagnostic:` line in `diagnostics`.
+// So does a red that rests on a test the slice left unchanged since its base
+// (`unchangedRed`, reprove-unchanged.mjs), listed in `data.unchanged_red` (absent when
+// there is none): it may stand for a behaviour only when a Test line of the slice's
+// contract names it, the slice being the one the proof record is written under.
 // The order broken > changes-required > uncertain > acceptable holds, so a worse verdict
 // is never softened; under `--repeat` any run's child record counts.
 // Under `--expect green` (a refactor pin, `Expected red: none — refactor pin`) the
@@ -79,7 +83,7 @@ import {
 	withGuidance,
 } from "./contract.ts";
 import { reproveNext } from "./next-step.ts";
-import { type ProofPlace, sliceIdOf } from "./proof-log.ts";
+import { type ProofPlace, sliceIdOf, unwrittenTests } from "./proof-log.ts";
 import {
 	brokenFollowUp,
 	type FollowUp,
@@ -168,7 +172,9 @@ export const judge = (result: ReproveResult): Judgement => {
 	const kinds = new Set(result.tests.map(({ bucket }) => BUCKETS[bucket]));
 	if (kinds.has("not-red")) return CHANGES;
 	if (!kinds.has("unavailable"))
-		return result.childRecordsIncomplete ? UNCERTAIN : ACCEPTABLE;
+		return result.childRecordsIncomplete || result.unchangedRed.length > 0
+			? UNCERTAIN
+			: ACCEPTABLE;
 	if (result.outcome === "red (import)") return UNCERTAIN;
 	return {
 		broken: `report ${result.report}: named tests unavailable in a red run`,
@@ -225,6 +231,9 @@ const dataOf = (result: ReproveResult, followUps: readonly FollowUp[]) => ({
 		.filter(({ bucket }) => bucket === "unavailable")
 		.map(({ id }) => rerunCall(result, id)),
 	...repeatsOf(result),
+	...(result.unchangedRed.length === 0
+		? {}
+		: { unchanged_red: [...result.unchangedRed] }),
 	...(followUps.length === 0 ? {} : { follow_ups: followUpData(followUps) }),
 	// Only when `--expect` is given, so a call without it has the data it had before.
 	...(result.call.expect === undefined ? {} : { expect: result.call.expect }),
@@ -255,7 +264,10 @@ const summaryOf = (result: ReproveResult): string => {
 	const child = result.childRecordsIncomplete
 		? "; child import record incomplete"
 		: "";
-	return `reprove-red ${result.outcome} at ${result.commit.slice(0, 12)}: ${named || "no named test"}${child}`;
+	const old = result.unchangedRed.length
+		? "; its red rests on tests unchanged since the base"
+		: "";
+	return `reprove-red ${result.outcome} at ${result.commit.slice(0, 12)}: ${named || "no named test"}${child}${old}`;
 };
 
 /** The helper's result, a call its parser rejects thrown as a UsageError. */
@@ -341,10 +353,13 @@ const DATA_PROPERTIES = {
 	expect: schema.oneOfValues(["red", "green"]),
 	shadow: schema.array(SHADOW),
 	follow_ups: schema.array(FOLLOW_UP),
+	unchanged_red: LIST,
 };
 // `repeats` and `duration_ms` only under a `--repeat` above 1, `expect` and `shadow`
-// only when given, `follow_ups` only when one ran (odin#69).
+// only when given, `follow_ups` only when one ran (odin#69), `unchanged_red` only when
+// there is one.
 const OPTIONAL = new Set([
+	"unchanged_red",
 	"repeats",
 	"duration_ms",
 	"expect",
@@ -368,17 +383,17 @@ export const reproveRedCommand: Command = {
 		const { args, context, sliceFile } = withRevisions(given, cwd);
 		if (named !== undefined) checkPlace({ cwd, place: named, args });
 		const place = named ?? placeFileOf(sliceFile);
-		const result = recordRun(
-			{ cwd, place: placeOf(args, place), usage: USAGE },
-			() => {
-				const run = reproveOf(args, cwd);
-				const plan = followUpsOf(run, (words) => reproveOf(words, cwd));
-				return {
-					result: resultOf(run, plan),
-					facts: { base: run.base, candidate: run.commit },
-				};
-			},
-		);
+		const recorded = placeOf(args, place);
+		const result = recordRun({ cwd, place: recorded, usage: USAGE }, () => {
+			const run = reproveOf(args, cwd);
+			const plan = followUpsOf(run, (words) => reproveOf(words, cwd));
+			const unwritten = (ids: readonly string[]) =>
+				unwrittenTests({ cwd, proof: recorded.proof, commit: run.commit }, ids);
+			return {
+				result: resultOf(run, plan, unwritten),
+				facts: { base: run.base, candidate: run.commit },
+			};
+		});
 		return withGuidance(result, {
 			...(context === undefined ? {} : { context }),
 			next: reproveNext(result, givenRevisions(given)),
@@ -544,13 +559,16 @@ const placeOf = (args: readonly string[], place: Place | undefined) => {
 	} as const;
 };
 
-/** The envelope result of one re-proof and its follow-up runs (see the header). */
+/** The envelope result of one re-proof and its follow-up runs (see the header);
+    `unwritten` keeps the test ids the slice's contract does not name. */
 const resultOf = (
 	first: ReproveResult,
-	plan: FollowUpPlan = { runs: [], skipped: [] },
+	plan: FollowUpPlan,
+	unwritten: (ids: readonly string[]) => readonly string[],
 ): CommandResult => {
 	const followUps = plan.runs;
-	const result = withFollowUps(first, followUps);
+	const joined = withFollowUps(first, followUps);
+	const result = { ...joined, unchangedRed: unwritten(joined.unchangedRed) };
 	const broken = brokenFollowUp(followUps, judge);
 	const judgement: Summed = broken
 		? { broken }

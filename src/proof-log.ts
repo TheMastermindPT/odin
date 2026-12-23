@@ -30,7 +30,8 @@
 // short write is an error, never followed by a second write that could interleave.
 // appendProof returns null, or the diagnostic of a failed append; it never throws.
 //
-// Importable: appendProof, appendShardLine, pluginVersion, sliceIdOf, ProofPlace.
+// Importable: appendProof, appendShardLine, pluginVersion, sliceIdOf, unwrittenTests,
+// ProofPlace.
 
 import {
 	closeSync,
@@ -45,6 +46,7 @@ import { fileURLToPath } from "node:url";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import { splitFrontmatter } from "../skills/_shared/frontmatter.mjs";
 import {
+	type ContractBehavior,
 	contractHash,
 	contractSections,
 	parseTestContract,
@@ -244,16 +246,20 @@ const featureOf = (slice: SliceRef | null): string | null => {
 	return basename(folder) === "slices" ? basename(dirname(folder)) : null;
 };
 
-/** The contract IDs of `slice`, none when its file or section cannot be read. */
-const contractIds = (slice: SliceRef | null): readonly string[] => {
+/** The contract's behaviors of `slice`, none when its file or section cannot be read. */
+const behaviorsOf = (slice: SliceRef | null): readonly ContractBehavior[] => {
 	if (slice === null || slice.id === null) return [];
 	try {
 		const text = readFileSync(slice.file, "utf-8");
-		return parseTestContract(text, slice.id).behaviors.map((b) => b.id);
+		return parseTestContract(text, slice.id).behaviors;
 	} catch {
 		return [];
 	}
 };
+
+/** The contract IDs of `slice`. */
+const contractIds = (slice: SliceRef | null): readonly string[] =>
+	behaviorsOf(slice).map((b) => b.id);
 
 /** What the run's contract promises now (contractHash), null when it cannot be read. */
 const hashOf = (slice: SliceRef | null): string | null => {
@@ -360,8 +366,33 @@ const whereOf = (git: Git): Where | { why: string } => {
 	return { top, shard };
 };
 
+/** True when a Test line's test is the `--test` id's: its file, whole or by the end of its
+    path, and its title, a bare Python function name standing for its method. */
+const isWritten =
+	({ path, title }: TestId) =>
+	(test: { readonly path: string; readonly title?: string }): boolean =>
+		`/${path}`.endsWith(`/${test.path.replace(/^\.\//, "")}`) &&
+		title !== null &&
+		(test.title === title || test.title === title.split("::").at(-1));
+
+/** The ids among `ids` no Test line of the run's contract names; all of them when its
+    slice or contract cannot be told. */
+export const unwrittenTests = (
+	input: Pick<AppendInput, "cwd" | "proof" | "commit">,
+	ids: readonly string[],
+): readonly string[] => {
+	if (ids.length === 0) return ids;
+	const tests = behaviorsOf(sliceAt(input, gitAt(input.cwd))).flatMap(
+		(b) => b.tests,
+	);
+	return ids.filter((id) => !tests.some(isWritten(testIdOf(id))));
+};
+
 /** The slice of the run, its place's or (by commit) the one the commit is. */
-const sliceAt = (input: AppendInput, git: Git): SliceRef | null => {
+const sliceAt = (
+	input: Pick<AppendInput, "proof" | "commit">,
+	git: Git,
+): SliceRef | null => {
 	const { slice } = input.proof;
 	return slice === "by-commit"
 		? sliceOfCommit({ git, sha: input.commit })

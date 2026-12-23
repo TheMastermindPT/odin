@@ -58,6 +58,10 @@
 //          and a word after a directory change cannot be checked on disk, so both
 //          stay judged by name (but a name of code, below). Its lines are data: a `#` or `<<` in them hides
 //          no word. A `cd` in it is text: it moves nothing, in it or after it.
+//   prose  a sink body that is printed, sent by git or gh as a message, or written only
+//          to documents (`.md`, `.txt`, ...), in a command holding nothing that could
+//          run it (an interpreter, `eval`, `xargs`, `$(`, a path): a mention, never a
+//          read, so it adds no word at all, whatever exists and whatever `cd` came first
 //   RUN    any other body (an interpreter's code, say), and any heredoc with a
 //          compound opener (`{`, `(`, `if`, `while`, `until`, `for`, `case`, `do`,
 //          `then`, a backtick) or a backslash-newline continuation anywhere before
@@ -109,6 +113,8 @@ import {
 } from "./_base-shell-words.mjs";
 import { attributesOf, isCodeName, isEnvObject } from "./_code-names.mjs";
 import {
+	couldRun,
+	documentsOf,
 	fdBefore,
 	heredocBodyAt,
 	heredocOperatorAt,
@@ -155,8 +161,14 @@ const OPENERS = new Set([
 ]);
 
 /** A new simple command: its first non-prefix word, whether it holds a `|`, `(` or
-    backtick, and the heredocs it holds. */
-const newCommand = () => ({ name: null, unsafe: false, heredocs: [] });
+    backtick, the heredocs it holds, its words and its redirect targets. */
+const newCommand = () => ({
+	name: null,
+	unsafe: false,
+	heredocs: [],
+	words: [],
+	redirects: [],
+});
 
 /** The reading state over `text`. `bash` turns on backticks and, unless `flat`, the
     shell syntax (heredocs, comments, backslash-newline joins); `moved` is the
@@ -207,8 +219,10 @@ const pushWord = (state) => {
 	});
 	if (state.redirect) {
 		state.redirect = false;
+		state.command.redirects.push(word);
 		return;
 	}
+	state.command.words.push(word);
 	noteDirectory(state, word);
 	if (atCommand && CWD_CHANGE.test(word)) {
 		state.moved = state.changed = true;
@@ -260,13 +274,16 @@ const endWord = (state) => {
 
 /** Ends the simple command being read: its heredocs wait for the next line break,
     each marked by whether it is a sink: its command is one, and no compound opener
-    came before it and no pipe, subshell or substitution follows on its line. */
+    came before it and no pipe, subshell or substitution follows on its line. A sink's
+    `documents` are the files its body lands in (documentsOf). */
 const endCommand = (state) => {
 	const sinkCommand = isSinkCommand(state.command);
+	const documents = sinkCommand ? documentsOf(state.command) : null;
 	for (const heredoc of state.command.heredocs)
 		state.waiting.push({
 			...heredoc,
 			sinkCommand: sinkCommand && !heredoc.run,
+			documents,
 		});
 	state.command = newCommand();
 	state.delimiter = null;
@@ -327,7 +344,8 @@ const attributeTest = (heredoc, read) => {
     either one never hides a word from both. A RUN body may run in this shell
     (`. /dev/stdin`, `source`, `eval`), so a directory change in either reading
     moves the words after it. `read` is the body as heredocBodyAt found it; an
-    unterminated body is never a sink. `sink` says which reading it got,
+    unterminated body is never a sink. `masks` says whether its span leaves the flat
+    base reading (a sink body with no directory change before it),
     `isAttribute` which of its words are names of code (attributeTest). */
 const readBody = (heredoc, read) => {
 	const { body } = read;
@@ -339,7 +357,7 @@ const readBody = (heredoc, read) => {
 				.map(sinkWord(heredoc.moved))
 				.map(codeWord(isAttribute, heredoc.dir)),
 			changed: false,
-			sink: true,
+			masks: !heredoc.moved,
 			isAttribute,
 		};
 	}
@@ -356,7 +374,7 @@ const readBody = (heredoc, read) => {
 				? words
 				: words.map(codeWord(isAttribute, heredoc.dir)),
 		changed: lines.changed || whole.changed,
-		sink: false,
+		masks: false,
 		isAttribute,
 	};
 };
@@ -379,11 +397,29 @@ const settledHeredoc = ({ moved, unsure }, waiting) => ({
 	program: unsure ? null : waiting.program,
 });
 
+/** True when the body read (`start` its offset in `text`) is prose: a sink body that is
+    printed, sent, or written only to documents, in a command that surely never runs it. */
+const isProse = (text, start, heredoc, read) =>
+	heredoc.documents !== null &&
+	isSinkBody(heredoc, read) &&
+	!couldRun(
+		`${text.slice(0, start)}${text.slice(read.end)}`,
+		heredoc.documents,
+	);
+
+/** What a prose body adds: no word, no directory change. */
+const PROSE = {
+	words: [],
+	changed: false,
+	masks: true,
+	isAttribute: null,
+};
+
 /** At a line break: reads the waiting heredoc bodies in order and moves past them.
-    The span of each sink body read with no directory change before it is kept in
-    `masked`: only those words leave the flat base reading (see shellPaths). Each
-    body starts moved when its operator came after a directory change or a body read
-    before it (on the same line) has one. */
+    The span of each sink body read with no directory change before it, and of each prose
+    body, is kept in `masked`: only those words leave the flat base reading (see
+    shellPaths). Each body starts moved when its operator came after a directory change
+    or a body read before it (on the same line) has one. */
 const readBodies = (state) => {
 	let next = state.index;
 	const headerEnd = state.words.length;
@@ -391,10 +427,17 @@ const readBodies = (state) => {
 		const heredoc = settledHeredoc(state, waiting);
 		const read = heredocBodyAt(state.text, next + 1, heredoc);
 		if (joinsLines(heredoc, read)) state.unsure = state.opened = true;
-		const { words, changed, sink, isAttribute } = readBody(heredoc, read);
+		const { words, changed, masks, isAttribute } = isProse(
+			state.text,
+			next + 1,
+			heredoc,
+			read,
+		)
+			? PROSE
+			: readBody(heredoc, read);
 		if (isAttribute !== null)
 			state.coded.push({ start: next + 1, end: read.end, isAttribute });
-		if (sink && !heredoc.moved) state.masked.push([next + 1, read.end]);
+		if (masks) state.masked.push([next + 1, read.end]);
 		if (changed) moveFrom(state.words, heredoc.wordIndex, headerEnd);
 		for (const word of words) state.words.push(word);
 		state.moved ||= changed;

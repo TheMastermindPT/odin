@@ -12,7 +12,8 @@
 // dispatcher-level failure, before any command is known, names the command `odin`.
 //
 // A live command (contract.ts `live`, odin queue) is the one exception: stdout and the
-// exit code belong to the program it runs, and an envelope comes only when it is broken.
+// exit code belong to the program it runs, and an envelope comes only when it is broken or
+// it ran no program.
 //
 // Importable: runCli (pure: argv and cwd in, text and exit code out), commandOutput, main.
 
@@ -179,13 +180,13 @@ const dispatcherOutput = (
 	return undefined;
 };
 
-/** The output of a live command that ended: nothing but its exit code, or its broken
-    envelope. */
+/** The output of a live command that ended: nothing but its exit code, or the envelope of
+    a call whose program did not run to its end. */
 const liveOutput = (
 	command: Command,
-	{ exitCode, broken }: LiveResult,
+	{ exitCode, result }: LiveResult,
 ): CliOutput => ({
-	text: broken === null ? "" : outputOf(command, broken).text,
+	text: result === null ? "" : outputOf(command, result).text,
 	exitCode,
 });
 

@@ -8,10 +8,11 @@ import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
 	type ApprovalInspection,
+	contentHashOf,
 	inspectApproval,
-} from "../skills/_shared/approval.mjs";
+	stampOf,
+} from "../skills/_shared/approval-match.mjs";
 import { splitFrontmatter } from "../skills/_shared/frontmatter.mjs";
-import { contentHashOf } from "../skills/_shared/validate-artifact.mjs";
 import {
 	demoteHeadings,
 	dropSections,
@@ -48,16 +49,16 @@ const INTENT_LIMIT = 24 * 1024;
 
 /** The `content_hash` line of a feature file, flagging a stale recorded hash. */
 const hashLine = (file: TextFile, notes: Notes): string => {
-	const hash = contentHashOf(file.text);
-	const recorded = splitFrontmatter(file.text).fm.content_hash?.trim();
-	if (!recorded || recorded === hash) return `content_hash ${code(hash)}`;
+	const stamp = stampOf(file.text);
+	const line = `content_hash ${code(stamp.hash)}`;
+	if (stamp.state !== "stale") return line;
 	notes.push(
-		`${file.rel}: recorded content_hash ${recorded} is stale (body is ${hash})`,
+		`${file.rel}: recorded content_hash ${stamp.recorded} is stale (body is ${stamp.hash})`,
 	);
-	return `content_hash ${code(hash)} (recorded ${code(recorded)} is stale)`;
+	return `${line} (recorded ${code(stamp.recorded)} is stale)`;
 };
 
-/** What the newest approved copy of `file` says about it (approval.mjs inspectApproval).
+/** What the newest approved copy of `file` says about it (approval-match.mjs inspectApproval).
     Read-only: it never validates or re-stamps (`odin approve check` does). */
 const approvalLine = (
 	show: (abs: AbsPath) => string,
@@ -153,9 +154,7 @@ const contractRefLine = (
 		notes.push(`referenced contract not found: ${rel}`);
 		return `${code(rel)}: ${notAvailable("file not found")}`;
 	}
-	const hash = contentHashOf(
-		readFileSync(path, "utf-8").replace(/\r\n/g, "\n"),
-	);
+	const hash = contentHashOf(readFileSync(path, "utf-8"));
 	const line = `${code(rel)}: content_hash ${code(hash)}`;
 	if (cited === undefined || cited === hash) return line;
 	notes.push(

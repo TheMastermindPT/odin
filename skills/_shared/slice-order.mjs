@@ -11,7 +11,7 @@
 // fast lane records no acceptance before the combined one, but the number still counts.
 // Except in a fix round, a slice never comes before itself.
 //
-// An earlier slice owns its tests when its approval (approval.mjs inspectApproval)
+// An earlier slice owns its tests when its approval (approval-match.mjs inspectApproval)
 // `matches` or is `append-only`. `reopens` is a diagnostic. With no approval (`none`) a
 // lower number owns nothing, in silence, and an accepted slice is a diagnostic. An
 // approval that cannot be told (`unknown`), a tampered copy, or a broken acceptance
@@ -29,7 +29,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { acceptancesOf, hasPreflightLog, isAncestor } from "./acceptance.mjs";
-import { inspectApproval } from "./approval.mjs";
+import { inspectApproval } from "./approval-match.mjs";
 
 const SLICE_NAME = /^(\d+)-(.*)\.md$/;
 const FIX_ROUND = /^fix\d+$/;

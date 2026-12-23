@@ -40,6 +40,13 @@ export type OdinConfig = {
 	readonly ratchets: readonly RatchetEntry[];
 	readonly maturity: Maturity;
 	readonly suite: SuiteConfig;
+	readonly mutation: MutationConfig;
+};
+
+/** `.odin/config.json` "mutation": the mutation test command's words, its file
+    placeholders as written (mutation-words.mjs); null when not configured. */
+export type MutationConfig = {
+	readonly command: readonly string[] | null;
 };
 
 /** `.odin/config.json` "suite": the full test suite's words, null when not configured. */
@@ -136,6 +143,7 @@ export declare const CROSS_KEYS: readonly (keyof CrossConfig)[];
 export declare const GUIDANCE_KEYS: readonly (keyof GuidanceConfig)[];
 export declare const ARCHITECTURE_KEYS: readonly (keyof ArchitectureConfig)[];
 export declare const SUITE_KEYS: readonly (keyof SuiteConfig)[];
+export declare const MUTATION_KEYS: readonly (keyof MutationConfig)[];
 export declare const FACTS_KEYS: readonly (keyof FactsConfig)[];
 export declare const RUN_KEYS: readonly (keyof RunConfig)[];
 /** One `ratchets` pattern entry. */

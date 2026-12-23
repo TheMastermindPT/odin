@@ -12,9 +12,11 @@ Answer the following research question thoroughly with file:line references. Rea
 
 {Full dense question paragraph}
 
+{Shared file excerpts from scope-tracer for this question's files (already read; do not re-read these ranges unless you need surrounding lines or suspect a mismatch); omit when none.}
+
 {Structural anchors for this question's files (ground truth — open and verify, do not narrativise): digested `def <Symbol> @ file:line` / `refs=N` rows from the group-scoped ast-grep/rg re-sweep; omit when no tool present.}
 
-Provide your analysis with exact file:line references. Focus on DEPTH — trace the actual code, don't just locate it.
+Provide your analysis with exact file:line references. Focus on DEPTH — trace the actual code, don't just locate it. After about 20 reads and searches, stop and write your report; list any unchecked file, path, or sub-question under `### Unreached` with why, and never present unreached code as verified.
 ```
 
 For grouped questions:
@@ -27,9 +29,11 @@ Question 1: {Full dense question paragraph}
 
 Question 2: {Full dense question paragraph}
 
+{Shared file excerpts from scope-tracer for this group's files (already read; do not re-read these ranges unless you need surrounding lines or suspect a mismatch); omit when none.}
+
 {Structural anchors for this group's files (ground truth — open and verify): digested rows from the group-scoped re-sweep; omit when no tool present.}
 
-For each question, provide your analysis with exact file:line references. Note connections between the questions where the same code serves multiple roles. Focus on DEPTH — trace the actual code, don't just locate it.
+For each question, provide your analysis with exact file:line references. Note connections between the questions where the same code serves multiple roles. Focus on DEPTH — trace the actual code, don't just locate it. After about 20 reads and searches, stop and write your report; list any unchecked file, path, or sub-question under `### Unreached` with why, and never present unreached code as verified.
 ```
 
 ## Follow-up handling (Step 6)

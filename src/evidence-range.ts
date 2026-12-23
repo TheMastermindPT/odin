@@ -44,26 +44,40 @@ const verifiedSha = ({ root }: Repo, rev: string): string | null => {
 /** The two revisions a call names, as given or as full SHAs. */
 export type Ends = { readonly base: string; readonly head: string };
 
+/** What an error calls the two ends, and what the caller does with the range. */
+type Wording = Ends & { readonly purpose: string };
+const EVIDENCE: Wording = {
+	base: "--base",
+	head: "--head",
+	purpose: "evidence",
+};
+
 /** Both ends as full SHAs; throws when either names no commit. */
-const commitShas = (repo: Repo, given: Ends): Ends => {
+const commitShas = (repo: Repo, given: Ends, says: Wording): Ends => {
 	const sha = (flag: keyof Ends) => {
 		const found = verifiedSha(repo, given[flag]);
 		if (found === null)
-			throw new Error(`--${flag} ${given[flag]} does not name a commit`);
+			throw new Error(`${says[flag]} ${given[flag]} does not name a commit`);
 		return found;
 	};
 	return { base: sha("base"), head: sha("head") };
 };
 
-const mergeBaseOf = ({ root }: Repo, { base, head }: Ends): string => {
+const mergeBaseOf = (
+	{ root }: Repo,
+	{ base, head }: Ends,
+	says: Wording,
+): string => {
 	const run = runGit(root, ["merge-base", base, head]);
 	if (run.status === 1)
-		throw new Error("--base and --head share no history (no merge-base)");
+		throw new Error(
+			`${says.base} and ${says.head} share no history (no merge-base)`,
+		);
 	if (!run.ok) throw new Error(`git merge-base failed: ${gitProblem(run)}`);
 	const mergeBase = run.stdout.trim();
 	if (mergeBase === head)
 		throw new Error(
-			"--head has no commits beyond its merge-base with --base: nothing to evidence",
+			`${says.head} has no commits beyond its merge-base with ${says.base}: nothing to ${says.purpose}`,
 		);
 	return mergeBase;
 };
@@ -83,10 +97,16 @@ type RangeEnds = {
 	readonly mergeBase: string;
 };
 
-const resolveRangeEnds = (cwd: string, given: Ends): RangeEnds => {
+/** The endpoints and merge-base of `given` in the repository at `cwd`; an error calls
+    them what `says` does. */
+export const resolveRangeEnds = (
+	cwd: string,
+	given: Ends,
+	says: Wording = EVIDENCE,
+): RangeEnds => {
 	const repo = topOf(cwd);
-	const ends = commitShas(repo, given);
-	const mergeBase = mergeBaseOf(repo, ends);
+	const ends = commitShas(repo, given, says);
+	const mergeBase = mergeBaseOf(repo, ends, says);
 	return { root: repo.root, ...ends, mergeBase };
 };
 

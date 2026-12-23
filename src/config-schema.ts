@@ -26,6 +26,7 @@ import {
 	GUIDANCE_KEYS,
 	GUIDANCE_MODES,
 	MATURITY_LEVELS,
+	MUTATION_KEYS,
 	RATCHET_DIRECTIONS,
 	RATCHET_KEYS,
 	READ_ALLOW_KEYS,
@@ -145,6 +146,10 @@ const FACTS = closed("facts", FACTS_KEYS, {
 const SUITE = closed("suite", SUITE_KEYS, {
 	command: orNull(schema.array(text())),
 });
+// So are a word list that is not empty and the placeholders it may hold.
+const MUTATION = closed("mutation", MUTATION_KEYS, {
+	command: orNull(schema.array(text())),
+});
 // The range 1 to 4 is the parser's alone.
 const RUN = closed("run", RUN_KEYS, { max_features: integer() });
 
@@ -199,6 +204,7 @@ export const configSchema = (): JsonSchema => ({
 			ratchets: orNull(schema.array(RATCHET_ENTRY)),
 			maturity: orNull(schema.oneOfValues(MATURITY_LEVELS)),
 			suite: orNull(SUITE),
+			mutation: orNull(MUTATION),
 		},
 		["version"],
 	),

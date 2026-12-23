@@ -6,8 +6,8 @@
 //
 // Importable: readManifest, workspaceRows, unreadNotes, configKind.
 
+import { isTable, parseTomlSubset } from "../../_shared/toml-subset.mjs";
 import { byFolder } from "./folder-order.mjs";
-import { isTable, parseTomlSubset } from "./toml-subset.mjs";
 
 const baseOf = (path) => path.slice(path.lastIndexOf("/") + 1);
 const dirOf = (path) => {

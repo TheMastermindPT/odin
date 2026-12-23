@@ -19,10 +19,10 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
+import { contentHashOf } from "./approval-match.mjs";
 import { isMain } from "./is-main.mjs";
 import { laneOf } from "./lane.mjs";
 import { realArg, useRealCwd } from "./real-path.mjs";
-import { contentHashOf } from "./validate-artifact.mjs";
 
 const HEADS = "refs/heads/";
 

@@ -1,8 +1,8 @@
 // status-artifacts.ts — the work `odin status` finds under `.odin/artifacts/`: each
 // feature folder's `intent.md` and `slices/<NN>-<id>.md`, and the flat briefs of every
 // other kind folder. Each file's `status:` comes from frontmatter.mjs, its title from its
-// first `#` heading (markdown.ts), and each approvable file's approval from approval.mjs
-// inspectApproval, the read-only check (it never validates, stamps or records).
+// first `#` heading (markdown.ts), and each approvable file's approval from
+// approval-match.mjs inspectApproval, the read-only check (it never validates, stamps or records).
 //
 // A file that cannot be read, a folder that cannot be listed and an approval that cannot
 // be told (a corrupt sidecar, a tampered approved copy, two equally newest copies) are
@@ -21,7 +21,7 @@ import type { Unproven } from "../skills/_shared/acceptance.mjs";
 import {
 	inspectApproval,
 	type ProvenanceState,
-} from "../skills/_shared/approval.mjs";
+} from "../skills/_shared/approval-match.mjs";
 import { splitFrontmatter } from "../skills/_shared/frontmatter.mjs";
 import { sectionsOf } from "./markdown.ts";
 import { SLICE_FILE_NAME, shownPath } from "./packet-input.ts";
