@@ -975,6 +975,8 @@ const placeOf = (at: RunAt, here: Repo, { to, worktree }: Call): Where => {
 
 type Answered = {
 	readonly id: string;
+	/** The feature as the call names it: `--feature <slug>`, or nothing. */
+	readonly named: readonly string[];
 	readonly given: string;
 	readonly now: number;
 	readonly env: NodeJS.ProcessEnv;
@@ -983,10 +985,10 @@ type Answered = {
 /** Keeps the answer to a decision. What it decides is for the caller to carry out, but
     for an interrupted step, which the next run takes up as it was chosen. */
 const keep = (here: Repo, answered: Answered): CommandResult => {
-	const { id } = answered;
+	const { id, named } = answered;
 	const { path, decision, choice } = keepDecision(here, answered);
 	const { label, state } = decision;
-	const next = `odin run ${worktreeFlag(path)}`;
+	const next = ["odin run", worktreeFlag(path), ...named].join(" ");
 	const isInterrupted = state === INTERRUPTED;
 	const isNoChoice = isInterrupted && wayOf(decision, choice) === null;
 	const then = isInterrupted
@@ -1017,9 +1019,9 @@ const perform = (args: readonly string[], at: RunAt): CommandResult => {
 	const here = readRepo(at.cwd);
 	if (call === "questions")
 		return rememberStarts(() => listQuestions(here, at.now(), at.env));
-	const { decision: id, answer } = call;
-	if (id !== null && answer !== null)
-		return keep(here, { id, given: answer, now: at.now(), env: at.env });
+	const { decision: id, answer: given, next: named } = call;
+	if (id !== null && given !== null)
+		return keep(here, { id, named, given, now: at.now(), env: at.env });
 	const run = new Run(at, call, placeOf(at, here, call));
 	return call.isDry ? run.dry() : run.live();
 };

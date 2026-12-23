@@ -2,7 +2,8 @@
 // `odin decide --owner human` and `odin cross run --driver` (with cross-model review off)
 // both use. The answer is `<git-dir>/odin/last-answer.json` (written by the cycle hook)
 // of the worktree the call is made from (approvalPlaceOf), at most ANSWER_WINDOW_MS old
-// (CLOCK_AHEAD_MS ahead allowed), with at least one question answered.
+// (CLOCK_AHEAD_MS ahead allowed), with at least one question answered. For its own waiver
+// question alone, `odin accept --unproven` also reads the main checkout's (mainAnswerAt).
 //
 // Three outcomes, never two (degrade-distinguishes-broken): a usable answer, none to
 // use (no file, stale, another worktree, all answers null), or a file that cannot be
@@ -15,6 +16,8 @@ import {
 	type LastAnswer,
 	readLastAnswer,
 } from "../skills/_shared/approval.mjs";
+import { realPosix } from "../skills/_shared/real-path.mjs";
+import { listWorktrees } from "../skills/_shared/worktrees.mjs";
 import type { AbsPath } from "./packet-types.ts";
 
 export const NO_ANSWER_REASON = `no human answer in the last ${ANSWER_WINDOW_MS / 60_000} min in this worktree`;
@@ -45,12 +48,37 @@ export const humanAnswerAt = (
 	cwd: AbsPath,
 	now: number,
 ): HumanAnswer => {
-	const place = answerPlace(artifact, cwd);
-	const read = readLastAnswer(`${place.gitDir}/odin/last-answer.json`);
-	if (read.problem !== undefined)
-		return { kind: "problem", problem: read.problem };
-	const last = read.last;
-	if (last === undefined || !isUsable(last, place.worktree, now))
+	const { gitDir, worktree } = answerPlace(artifact, cwd);
+	return answerIn(gitDir, worktree, now);
+};
+
+/** The human answer kept in `gitDir` for its `worktree`. */
+const answerIn = (
+	gitDir: string,
+	worktree: string,
+	now: number,
+): HumanAnswer => {
+	const { last, problem } = readLastAnswer(`${gitDir}/odin/last-answer.json`);
+	if (problem !== undefined) return { kind: "problem", problem };
+	if (last === undefined || !isUsable(last, worktree, now))
 		return { kind: "none", reason: NO_ANSWER_REASON };
 	return { kind: "usable", last };
+};
+
+/** The human answer of the repository's main checkout, where one window may drive several
+    worktrees, for a call that humanAnswerAt judges in a linked one; none when that is the
+    main checkout itself or there is no main checkout. It may be about anything: the caller
+    counts it only for the very question it asked. */
+export const mainAnswerAt = (
+	artifact: AbsPath,
+	cwd: AbsPath,
+	now: number,
+): HumanAnswer => {
+	const { gitDir, commonDir, worktree } = answerPlace(artifact, cwd);
+	const isMain = realPosix(gitDir) === commonDir;
+	// Git lists the main checkout first. No answer names a bare repository as its worktree.
+	const main = isMain ? undefined : listWorktrees(worktree)[0];
+	return main === undefined
+		? { kind: "none", reason: NO_ANSWER_REASON }
+		: answerIn(commonDir, main.path, now);
 };

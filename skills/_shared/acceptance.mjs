@@ -38,6 +38,7 @@ import {
 	isProvenance,
 	nextRecordedAt,
 	provenanceFor,
+	provenanceOf,
 } from "./approval.mjs";
 import { approvedCopyDir, evidenceDirs } from "./approval-copies.mjs";
 import { inspectApproval, latestOf, sidecarTime } from "./approval-match.mjs";
@@ -308,11 +309,12 @@ const isWrittenLine = (place, root) => {
 	return (text ?? "").trim() !== "";
 };
 
-/** Where the acceptance came from: the human answer of this worktree (provenanceFor), or,
-    with `evidence` (`<path:line>`), what was written down when the developer accepted.
-    That one never claims a human answer, however fresh the last one is: it was to another
-    question. */
-const originOf = (artifact, root, { evidence, ...clock }) => {
+/** Where the acceptance came from: the `answer` that the caller matched with its own
+    question, else the human answer of this worktree (provenanceFor), or, with `evidence`
+    (`<path:line>`), what was written down when the developer accepted. That one never
+    claims a human answer, however fresh the last one is: it was to another question. */
+const originOf = (artifact, root, { evidence, answer, ...clock }) => {
+	if (answer !== undefined) return provenanceOf(answer);
 	if (evidence === undefined)
 		return provenanceFor(artifact, root, { ...clock, kind: "accept" });
 	if (!isWrittenLine(evidence, root))
@@ -366,8 +368,9 @@ export const planAcceptance = (artifact, rev, root = process.cwd()) => {
     `{ decision: "recorded", path, record }`, planAcceptance's refusal, or a refusal when
     the contract was approved between the developer's last question and its answer
     (isApprovedBetween); it throws as planAcceptance does. `root` is the caller's folder; `options` holds `evidence` (originOf),
-    `unproven` (what the developer accepted without, `{ proofs, reason }`) and, for tests,
-    provenanceFor's clock. */
+    `unproven` (what the developer accepted without, `{ proofs, reason }`), `answer` (the
+    human answer to the question that asked for that) and, for tests, provenanceFor's
+    clock. */
 export const recordAcceptance = (
 	artifact,
 	rev,
