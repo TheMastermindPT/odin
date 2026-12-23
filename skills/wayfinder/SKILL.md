@@ -119,7 +119,7 @@ Run (passing exactly one of `--milestone`, `--label`, or `--issues`):
 1. First run a dry run (never passes `--apply`):
    `odin map publish <effort>`
    If it exits `2` (`broken`, including a pre-send secret or personal-path gate hit or a broken map), report the summary and `{ field, rule_id }` diagnostics (never echoing secret text) and stop.
-2. Show the developer the exact list of issues that will be created or updated from the dry-run output, along with the exact command `odin map publish <effort> --apply`.
+2. Show the developer the exact list of issues that will be created or updated from the dry-run output, along with the exact command `odin map publish <effort> --apply`. A new issue lists what its item depends on and the reason from `needs`, or says that the map gives none. Publish never changes the text of an existing issue, only its title; when a reason changes later, edit the issue by hand.
 3. Ask one `ask_user_question` with explicit confirmation options (publish with `--apply`, keep local only). Never run `--apply` without an affirmative answer.
 4. On approval, run `odin map publish <effort> --apply`. The outward-action approval hook also prompts for enforced confirmation; never try to bypass it. Created issue numbers are written back and re-checked before any existing issue titles are updated (stopping as `broken` with `no title updated:` if the re-check fails). If declined or if `gh` fails, stop and report the exact output (idempotency markers ensure a later retry will not duplicate created issues).
 5. Re-run `odin map check <effort>` after issue numbers are written back.

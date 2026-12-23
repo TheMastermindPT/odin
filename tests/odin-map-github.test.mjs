@@ -487,11 +487,12 @@ describe("odin map publish: dependencies and their reasons", () => {
 		["a secret", `use ${SECRET}`, SECRET],
 		["a private term", "ask Hidden Project first", "Hidden"],
 		["a private term over two lines", "ask Hidden\nProject first", "Hidden"],
+		["a private term with two spaces", "ask Twice  Spaced first", "Twice"],
 	])(
 		"%s in a reason is blocked before any gh call, for a new and a linked item",
 		(_name, reason, hidden) => {
 			const terms = `${temp()}/terms.txt`;
-			writeFileSync(terms, "Hidden Project\n");
+			writeFileSync(terms, "Hidden Project\nTwice  Spaced\n");
 			for (const linked of [{}, { issue: 5 }]) {
 				const w = needsWorld(
 					[
@@ -514,6 +515,32 @@ describe("odin map publish: dependencies and their reasons", () => {
 	);
 
 	it(
+		"a new issue's text over GitHub's limit is refused by name before any gh call, in the dry run too; at the limit it is sent",
+		() => {
+			const reasonOf = (n) => ({
+				depends_on: ["a"],
+				needs: { a: "x".repeat(n) },
+			});
+			const frame = issueText("b", "Depends on:\n\n- `a`: ``").length;
+			const fits = 65_536 - frame;
+			const w = needsWorld([item("a"), item("b", reasonOf(fits + 1))]);
+			for (const extra of [[], ["--apply"]]) {
+				const res = w.publish(...extra);
+				expect(res.status).toBe(2);
+				expect(res.envelope.diagnostics).toEqual([
+					"broken: map publish: 1 issue text(s) over GitHub's limit; nothing was sent",
+					"item b: its issue text has 65537 characters, over GitHub's limit of 65536; shorten its reasons in needs",
+				]);
+			}
+			expect(w.gh.calls()).toEqual([]);
+			const ok = needsWorld([item("a"), item("b", reasonOf(fits))]);
+			expect(ok.publish("--apply").status).toBe(0);
+			expect(ok.issuesNow()[1].body).toHaveLength(65_536);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"a retry reuses the issue that holds the item's marker on its own line, never one that only quotes it",
 		() => {
 			const marker = markerOf("a");
@@ -526,18 +553,24 @@ describe("odin map publish: dependencies and their reasons", () => {
 				`- \`b\`: \`${marker}\`\n`,
 			].map((body, i) => issue(i + 1, { body }));
 			const w = needsWorld([item("a")], quotes);
-			expect(w.publish("--apply").envelope.data.created).toEqual([
-				{ id: "a", issue: 10, reused: false },
-			]);
+			expect(w.publish("--apply").envelope).toMatchObject({
+				data: { created: [{ id: "a", issue: 10, reused: false }] },
+				diagnostics: [],
+			});
 			// The map loses the number: the issue is found again, a note on top and all.
 			const own = `A note on top.\r\n\r\n\`\`\`\r\nx\r\n\`\`\`\r\n\r\n${marker}\r\n\r\nText.\r\n\`\`\`\r\n`;
 			const retry = needsWorld(
 				[item("a")],
 				[...quotes, issue(9, { body: own })],
 			);
-			expect(retry.publish("--apply").envelope.data.created).toEqual([
-				{ id: "a", issue: 9, reused: true },
-			]);
+			expect(retry.publish("--apply").envelope).toMatchObject({
+				verdict: "acceptable",
+				data: { created: [{ id: "a", issue: 9, reused: true }] },
+				diagnostics: [
+					"reused, text left as it was (it may lack the reasons in needs): item a (issue 9)",
+				],
+			});
+			expect(retry.issuesNow().at(-1)).toEqual(issue(9, { body: own }));
 		},
 		TIMEOUT,
 	);
