@@ -6,6 +6,7 @@ All notable changes to Odin are documented in this file.
 
 ### Added
 
+- **Reasons in the issues of `odin map publish`:** a new issue lists what its item depends on with the reason from `needs`, or says that the map gives none. The text of an existing issue is never changed, only its title. The secret and private-term check covers the reasons, and a text over GitHub's limit is named in the dry run.
 - **The developer's decisions in `odin status`:** plain `odin status` lists the recorded decisions about the current feature, newest first, at most five with a count of all, and says when one no longer holds or was accepted without a proof. It shows what the records already hold: typed words are still never kept.
 - **"Left out" note in `odin packet` section 3:** the intent excerpt now ends with a bounded note listing uncited decisions by id and short title and the headings of dropped sections (`Developer Context` marked to read only after forming a view; ids and counts only with `--for-cross`), so builders and reviewers open `intent.md` only for a named part they need.
 - **Note on shell writes to artifacts:** after a Bash or PowerShell command that writes a Markdown file under `.odin/artifacts/`, a non-blocking note says that validation was skipped and how to run it. Writes made inside a Python or Node one-liner are not seen.
@@ -62,6 +63,8 @@ All notable changes to Odin are documented in this file.
 
 ### Fixed
 
+- **One review-round cap in every guide:** design, revise, plan, implement, deep-review and the dispatch guide now state the caps as `candidate-workflow.md` (**Lanes**) does, and say what happens when a round is already spent: a blocker is then a stop for the developer, not a new round. The caps themselves did not change.
+- **Checks on a reviewer's report:** the two advisory checks read a report handed back through `SubagentHandback` instead of calling the agent stopped, accept the formats the agents really use, and tell a report that gave up behind "no findings".
 - **Small gaps in `odin run --questions` and `odin accept --unproven`:** an overlap question answered with "One after the other" is shown as settled; an owed decision stays listed when the pair check fails; two features on one branch are told instead of "no open question"; a file that a session committed is no longer asked about; and a yes to a waiver also ends when a newer answer was moved to another worktree.
 - **Work left by another window in `odin run`:** before it starts a new session over uncommitted files that `odin run` has no record of leaving, it stops and asks whether to go on over them (`data.state` `uncommitted`); it never commits, stashes or deletes them.
 - **`odin accept --unproven` for a linked worktree from the main window (#103):** the call in a linked worktree now also takes a fresh answer to that exact question given in the main checkout's window; only the newest answer of the two windows counts.

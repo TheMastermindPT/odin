@@ -78,9 +78,6 @@ is `uncertain`, never clean; a bad `.odin/config.json`, bad `--audit-timeout` or
 unreadable `ODIN_PRIVATE_TERMS` is broken. `.odin/config.json`
 `"secrets": {"allow": [{"path", "rule_id", "reason"}]}` marks accepted findings
 suppressed (still listed); `unreadable` and `too-large` can never be allowed.
-
-Plain `odin status` lists the developer's recorded decisions about the current feature, newest first, at most five with a count of all: `odin decide --owner human` entries, and approvals and acceptances with a human answer. Decisions of one kind that came from one answer are one row. Read these lines before you ask the developer something again. `noted` is the text the session wrote, not a quote; `last answer` is the latest answer when it was recorded, which may be to another question; typed words are never kept. `changed since`, `void`, `approved copy gone` and `replaced later` mean the decision no longer holds as it was given, and `state unclear` that this cannot be told: do not rely on it.
-
 `odin status` prints a resume card (`data.lines`) and writes nothing: the branch
 and HEAD, the current feature's intent and slices with their read-only approval
 state, active flat briefs, the last stage on this branch, a pending handoff,
@@ -199,6 +196,10 @@ clean preflight). `odin reprove-red` returns `uncertain` (exit 0, never proven, 
 unchanged test genuinely proves the slice (for example through a changed helper or
 fixture), the way out is a titled `Test:` line in the slice's contract (`` `title` in `file` ``);
 a whole-file `Test:` line does not clear it.
+
+## The Developer's Decisions
+
+Plain `odin status` lists the developer's recorded decisions about the current feature, newest first, at most five with a count of all: `odin decide --owner human` entries, and approvals and acceptances with a human answer. Decisions of one kind that came from one answer are one row. Read these lines before you ask the developer something again. `noted` is the text the session wrote, not a quote; `last answer` is the latest answer when it was recorded, which may be to another question; typed words are never kept. `changed since`, `void`, `approved copy gone` and `replaced later` mean the decision no longer holds as it was given, and `state unclear` that this cannot be told: do not rely on it.
 
 ## Next Step
 
