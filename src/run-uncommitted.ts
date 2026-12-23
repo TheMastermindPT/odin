@@ -139,9 +139,12 @@ const committedBetween = (
 export const atEnd = (root: AbsPath, start: Left): Left => {
 	const now = uncommittedIn(root);
 	const strange = new Set(start.strange);
-	if (strange.size > 0)
+	if (strange.size > 0) {
+		// An amended or rebased commit lists its old files again: what was taken differs too.
+		const differs = new Set(committedSince(root, start.head, now.head));
 		for (const path of committedBetween(root, start.head, now.head))
-			strange.delete(path);
+			if (differs.has(path)) strange.delete(path);
+	}
 	return split(now, (path) => !strange.has(path));
 };
 

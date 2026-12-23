@@ -466,7 +466,7 @@ const planOrNull = (
 		if (!(error instanceof Stopped) || existsSync(file)) throw error;
 		if (error instanceof WhichFeature)
 			throw new Stopped(
-				`cannot tell which feature may owe a decision (${error.message}): odin run ${worktreeFlag(root)} --feature <slug> shows what one of them waits for`,
+				`cannot tell which feature may owe a decision (${error.message}): odin run ${worktreeFlag(root)} --feature <slug> --dry-run shows what one of them waits for`,
 			);
 		return null;
 	}

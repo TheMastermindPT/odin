@@ -492,6 +492,21 @@ describe("a file of another window stays its own, whatever led to the new sessio
 			]);
 	});
 
+	it("a commit written anew without the file's change, by an amend, ends nothing", () => {
+		const w = toBuild();
+		commit(w.dir, "src/mine.mjs", "export const mine = 1;\n", "slice");
+		put(w.dir, "src/mine.mjs", "export const mine = 2;\n");
+		const { head, paths } = uncommittedIn(w.dir);
+		const start = { head, own: [], strange: paths };
+		put(w.dir, "src/other.mjs", "export const other = 1;\n");
+		git(w.dir, "add", "src/other.mjs");
+		git(w.dir, "commit", "-q", "--amend", "--no-edit");
+		expect(atEnd(w.dir, start).strange).toEqual(["src/mine.mjs"]);
+		git(w.dir, "commit", "-q", "-a", "--amend", "--no-edit");
+		put(w.dir, "src/mine.mjs", "export const mine = 3;\n");
+		expect(atEnd(w.dir, start).strange).toEqual([]);
+	});
+
 	it(
 		"after the choice to start anew: the question comes again and names it, and the choice then counts for it",
 		() => {
