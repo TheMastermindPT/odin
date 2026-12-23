@@ -42,6 +42,7 @@ All notable changes to Odin are documented in this file.
 
 ### Changed
 
+- **No hand-made mutations in reviews:** reviewers never edit code to see whether tests fail; the mutation tool runs once after the reviews.
 - **Research analyzer caps and shared excerpts (`/odin:research`, `agents/codebase-analyzer.md`):** caps how many analyzers research dispatches, passes the scope tracer's shared file excerpts so analyzers do not re-read the same files, gives `codebase-analyzer` a soft read/search budget with a `maxTurns: 40` safety net, and requires capped or silent analyzers to be listed under `### Unreached` rather than presented as covered.
 - **Redesigned `odin board` page:** states in plain words what is done, waiting, and next, matching `odin next` and judging built steps from recorded proofs.
 - **Fewer procedural stops for the developer:** contract approval can authorize the build in one question, a clean review adds no procedural stop, and one unasked delta pass checks production fixes made after a clear review.

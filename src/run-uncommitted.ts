@@ -14,8 +14,9 @@
 // What git cannot say is a Stopped, never "clean".
 //
 // The limits: a file that another window writes while a session works cannot be told from
-// the session's own, so it counts as the run's; and files go by their path, so an edit by
-// hand of a file that the run left uncommitted is not noticed.
+// the session's own, so it counts as the run's; so does one written after a session ended
+// that no `odin run` was following, until the next run sees that end; and files go by
+// their path, so an edit by hand of a file that the run left uncommitted is not noticed.
 //
 // Importable: headOf, uncommittedIn, atStart, atEnd, leftIn, Left.
 

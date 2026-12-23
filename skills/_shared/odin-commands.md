@@ -357,7 +357,8 @@ work is finished. Never pick for the developer, and never commit, stash or delet
 files yourself. The answer counts for those files, that commit and that step: a new or
 removed file asks again, saving a file does not. Ignored files and `.odin/` do not count.
 An interrupted session's question names such files too, and either choice goes over them.
-Files that another window writes while a session works cannot be told apart.
+Files that another window writes while a session works, or before the next `odin run`
+after one that was cut off, cannot be told apart: keep one window per feature.
 
 `odin overlap [--worktree <path>]...` says which features in linked worktrees may run together: `depends` (the map says one needs the other: refused), `shared-source`, `shared-guides`, `clear` or `unknown` (no approved slice yet, or files it cannot all tell), with a trial merge of the two branches; it changes no file. Exit 1 for `depends`, shared source files or a conflicting trial merge. Before a feature's first step beside a feature at work, `odin run --worktree`:
 - stops on `depends`, and nothing starts (`odin run --questions` lists it as stopped with the reason);
