@@ -20,9 +20,9 @@
 //   claim-verifier / diff-analyst: repo-relative citation contract
 // slice-verifier cites artifact locations by basename legitimately — skipped.
 //
-// Input (stdin): a SubagentStop envelope { agent_type, last_assistant_message } (Claude
-// Code) or { agent_type, result } (other hosts), or raw text. Emits
-// warnings to stdout; advisory only, never blocks, never grades.
+// Input (stdin): a SubagentStop envelope (skills/_shared/subagent-event.mjs finds the
+// report in it or in the transcript it names), or raw text. Emits warnings
+// to stdout; advisory only, never blocks, never grades.
 //
 // Usage:
 //   node scripts/agent-cite-check.mjs --root <repo-root>
@@ -32,9 +32,8 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import {
-	agentOutput,
-	NO_AGENT_OUTPUT,
-	stoppedMidToolCall,
+	agentReport,
+	STOPPED_MID_TOOL_CALL,
 } from "../skills/_shared/subagent-event.mjs";
 
 export const CITATION_PATTERN =
@@ -51,23 +50,48 @@ export const CONTRACTS = {
 	"diff-analyst": { maxBasename: 0.1, minResolvable: 0.9 },
 };
 
+const isBare = (path) => !/[\\/]/.test(path);
+const share = (part, whole) => (whole ? part / whole : null);
+
+/** Every full path the text names, with or without a line, and where it stands. */
+const fullPaths = (text) =>
+	[...text.matchAll(/[\w./\\-]+/g)]
+		.map((m) => ({ at: m.index, path: m[0].replace(/\.$/, "") }))
+		.filter(({ path }) => !isBare(path))
+		.map((given) => ({ ...given, name: given.path.split(/[\\/]/).at(-1) }));
+
+/** True when `paths` can all name one file: each is the end of the longest one. */
+function sameFile(paths) {
+	const ends = paths.map((p) => `/${p.replaceAll("\\", "/")}`);
+	const longest = ends.reduce((a, b) => (b.length > a.length ? b : a));
+	return ends.every((end) => longest.endsWith(end));
+}
+
+/** The cited paths in reading order; a bare name is read as the full path the text gave for
+    that name before it. It stays bare without one, or when two files in the text share it. */
+function citedPaths(text) {
+	const given = fullPaths(text);
+	return [...text.matchAll(CITATION_PATTERN)].map(({ 1: path, index }) => {
+		const named = isBare(path) ? given.filter((g) => g.name === path) : [];
+		const before = named.findLast((g) => g.at < index);
+		return before && sameFile(named.map((g) => g.path)) ? before.path : path;
+	});
+}
+
 /** Structural citation metrics for one agent output. */
 export function citeMetrics(text, repoRoot) {
-	const cites = [...text.matchAll(CITATION_PATTERN)].map((m) => ({
-		path: m[1],
-		line: Number(m[2]),
-	}));
+	const cites = citedPaths(text);
 	const quotes = [...text.matchAll(/`([^`\n]+)`/g)].length;
-	const basename = cites.filter(
-		(c) => !c.path.includes("/") && !c.path.includes("\\"),
-	);
-	const resolvable = cites.filter((c) => existsSync(resolve(repoRoot, c.path)));
+	const exists = (path) => existsSync(resolve(repoRoot, path));
+	// A name that exists as it stands is a file in the repository root: its full path.
+	const basename = cites.filter((path) => isBare(path) && !exists(path));
+	const resolvable = cites.filter(exists);
 	return {
 		cites: cites.length,
 		quotes,
-		basenameRate: cites.length ? basename.length / cites.length : null,
-		resolvableRate: cites.length ? resolvable.length / cites.length : null,
-		quoteRate: cites.length ? quotes / cites.length : null,
+		basenameRate: share(basename.length, cites.length),
+		resolvableRate: share(resolvable.length, cites.length),
+		quoteRate: share(quotes, cites.length),
 	};
 }
 
@@ -111,16 +135,12 @@ function extractFromStdin(raw) {
 			typeof event === "object" &&
 			typeof event.agent_type === "string"
 		) {
-			return {
-				agentType: event.agent_type,
-				text: agentOutput(event),
-				stopped: stoppedMidToolCall(event),
-			};
+			return { agentType: event.agent_type, ...agentReport(event) };
 		}
 	} catch {
 		// raw text fallthrough
 	}
-	return { agentType: "", text: raw, stopped: false };
+	return { agentType: "", text: raw, missing: "" };
 }
 
 function parseArgs(argv) {
@@ -143,17 +163,17 @@ function readStdin() {
 async function main() {
 	const raw = readStdin();
 	if (!raw) return;
-	const { agentType, text, stopped } = extractFromStdin(raw);
+	const { agentType, text, missing } = extractFromStdin(raw);
 	const { root } = parseArgs(process.argv.slice(2));
 	const agentName = Object.keys(CONTRACTS).find((name) =>
 		agentType.includes(name),
 	);
 	if (!agentName) return;
-	if (!text.trim()) {
+	if (missing) {
 		// A stopped agent is reported once, by subagent-output-check.
-		if (stopped) return;
+		if (missing === STOPPED_MID_TOOL_CALL) return;
 		process.stdout.write(
-			`[cite-check] ${agentName}: ${NO_AGENT_OUTPUT} — citations not checked\n`,
+			`[cite-check] ${agentName}: ${missing} — citations not checked\n`,
 		);
 		return;
 	}
