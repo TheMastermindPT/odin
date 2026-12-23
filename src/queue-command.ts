@@ -366,7 +366,11 @@ const runInTurn = (at: At, wanted: Wanted): number => {
 		);
 	// Its share of the computer is counted when it starts, not when it joins the line.
 	const start = (held: string | null): number => {
-		const { command, env } = heavyCall({ ...wanted, env: at.env }, wanted);
+		const { command, env, problem } = heavyCall(
+			{ command: wanted.command, env: at.env },
+			{ cwd: wanted.cwd, slots: wanted.slots, isInner: held === null },
+		);
+		if (problem !== undefined) say(problem);
 		return runRecorded({ ...at, env }, held, command);
 	};
 	if (outerTurn(at) !== null) return start(null);

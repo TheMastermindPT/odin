@@ -825,53 +825,87 @@ describe("the load on the computer", () => {
 			{ command, env: { ODIN_RUN: "1", ...load, ...vars } },
 			{ cwd: w.dir, cores: 12 },
 		);
-		expect(env.ODIN_RUN_WORKERS).toBe(undefined);
 		return [env.VITEST_MAX_WORKERS, env.PYTEST_XDIST_AUTO_NUM_WORKERS];
 	};
+	const scripts = (w, all) =>
+		put(w.dir, "package.json", JSON.stringify({ scripts: all }));
 
 	it("one queued run of Vitest or pytest gets the share of a heavy run", () => {
 		const w = twoFeatures();
-		put(
-			w.dir,
-			"package.json",
-			JSON.stringify({ scripts: { test: "vitest run", all: "node all.mjs" } }),
-		);
+		scripts(w, { test: "vitest run" });
 		for (const command of [
 			["pnpm", "vitest", "run"],
 			["pnpm", "test"],
 			["npm", "run", "test"],
+			["C:\\Program Files\\nodejs\\npm.cmd", "run", "test"],
 			["node", "node_modules/vitest/vitest.mjs", "run"],
 			["uv", "run", "pytest", "-m", "not slow"],
+			["python", "-m", "pytest"],
 		])
 			expect(queued(w, command), command.join(" ")).toEqual(["10", "10"]);
 		followed(w, w.other);
 		expect(queued(w, ["pnpm", "test"])).toEqual(["6", "6"]);
 	});
 
-	it("a command that may start several, or that odin cannot tell, keeps the small share", () => {
+	it("a command that may start several, or that odin cannot tell, gets 2 for each", () => {
 		const w = twoFeatures();
-		put(
-			w.dir,
-			"package.json",
-			JSON.stringify({ scripts: { test: "pnpm -r exec vitest run" } }),
-		);
+		scripts(w, {
+			test: "pnpm -r exec vitest run",
+			both: "vitest run a & vitest run b & wait",
+			"test:vitest": "node all.mjs",
+		});
 		for (const command of [
 			["pnpm", "test"],
+			["pnpm", "both"],
+			["pnpm", "test:vitest"],
 			["pnpm", "-r", "exec", "vitest", "run"],
+			["pnpm", "-F", "./packages/*", "exec", "vitest", "run"],
+			["yarn", "workspaces", "foreach", "-Apt", "run", "vitest", "run"],
+			["bash", "-c", "vitest run a & vitest run b & wait"],
 			["npx", "turbo", "vitest"],
 			["pnpm", "build"],
 			["node", "all.mjs"],
 		])
-			expect(queued(w, command), command.join(" ")).toEqual(["4", "4"]);
+			expect(queued(w, command), command.join(" ")).toEqual(["2", "2"]);
 	});
 
-	it("Stryker and mutmut get one test worker in each of their own", () => {
+	it("Stryker and mutmut get one test worker in each of their own, also by a script", () => {
 		const w = twoFeatures();
+		scripts(w, { mutate: "stryker run vitest.stryker.mjs" });
 		for (const command of [
 			["npx", "stryker", "run"],
 			["mutmut", "run"],
+			["pnpm", "mutate"],
+			["npm", "run", "mutate"],
 		])
 			expect(queued(w, command), command.join(" ")).toEqual([undefined, "1"]);
+	});
+
+	it("a queue inside a queue raises nothing, and still takes away", () => {
+		const w = twoFeatures();
+		const load = loadEnv({}, { root: w.dir, features: 2, cores: 12 });
+		const at = { cwd: w.dir, cores: 12 };
+		const outer = heavyCall(
+			{ command: ["node", "all.mjs"], env: { ODIN_RUN: "1", ...load } },
+			at,
+		);
+		const inner = (...command) =>
+			heavyCall({ command, env: outer.env }, { ...at, isInner: true }).env
+				.VITEST_MAX_WORKERS;
+		expect(inner("pnpm", "vitest", "run")).toBe("2");
+		expect(inner("npx", "stryker", "run")).toBe(undefined);
+	});
+
+	it("a broken config is said, and keeps the small limit", () => {
+		const w = twoFeatures();
+		const load = loadEnv({}, { root: w.dir, features: 2, cores: 12 });
+		put(w.main, ".odin/config.json", "{ broken");
+		const { env, problem } = heavyCall(
+			{ command: ["vitest", "run"], env: { ODIN_RUN: "1", ...load } },
+			{ cwd: w.dir, cores: 12 },
+		);
+		expect(env.VITEST_MAX_WORKERS).toBe("2");
+		expect(problem).toContain("config.json");
 	});
 
 	it("a value that somebody set since the session started is theirs", () => {
@@ -887,7 +921,8 @@ describe("the load on the computer", () => {
 	it("tests that must run one after the other do, wherever that is said", () => {
 		const w = twoFeatures();
 		const vitest = ["pnpm", "vitest", "run"];
-		for (const option of ["--no-file-parallelism", "--maxWorkers=1"])
+		put(w.dir, "jest.config.js", "module.exports = { maxWorkers: 2 };\n");
+		for (const option of ["--no-file-parallelism", "--maxWorkers=1", "bench"])
 			expect(queued(w, [...vitest, option]), option).toEqual([undefined, "10"]);
 		const load = loadEnv({}, { root: w.dir, features: 2, cores: 12 });
 		const env = { ODIN_RUN: "1", ...load };
