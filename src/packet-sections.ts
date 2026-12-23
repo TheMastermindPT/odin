@@ -349,7 +349,9 @@ const citedItems = (
 		const id = DECISION_ID.exec(line)?.[1];
 		const isKept =
 			id === undefined ? (above.at(-1)?.isKept ?? true) : cites(id);
-		if (id !== undefined && !isKept)
+		// `D1.R1`, an option that D1 rejected, is no decision beside D1.
+		const isNew = !dropped.some((one) => one.id === id);
+		if (id !== undefined && !isKept && isNew)
 			dropped.push({ id, title: titleOf(line, id) });
 		if (level < 7) above.push({ level, isKept });
 		return isKept;

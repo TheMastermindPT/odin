@@ -165,6 +165,22 @@ describe("intentSection: which decisions the excerpt keeps", () => {
 		expect(left?.decisions).toEqual(["D2"]);
 	});
 
+	it("a decision and the options it rejected are named once", () => {
+		const text = `${INTENT}
+### D2: Shared carts wait
+
+Why.
+
+- **D2.R1**, a lock file: rejected.
+- **D2.R2**, a queue: rejected.
+`;
+		const { body, data } = sectionFor(text);
+		expect(data.left_out?.decisions).toEqual(["D2"]);
+		expect(body).toMatch(/- 1 decision\(s\).*: D2 Shared carts wait$/m);
+		expect(body).toContain("(1 decision(s) this slice does not cite left out)");
+		expect(body).not.toContain("a lock file");
+	});
+
 	it("a bullet with no id after an uncited bullet is a decision of its own", () => {
 		const { excerpt } = decided("- **D2**: OTHER", "- GENERAL-BULLET");
 		expect(excerpt).toContain("GENERAL-BULLET");
