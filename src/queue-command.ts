@@ -15,8 +15,8 @@
 // largest number among all calls that run or wait counts for all of them (queue-slots.ts).
 // ODIN_QUEUE_DIR names another folder than `~/.odin-queue/<host>`.
 //
-// Inside a run of odin, Stryker and mutmut get an option for how many workers they use
-// (run-load.ts heavyCommand).
+// Inside a run of odin the command gets most of the computer (run-load.ts): Stryker and
+// mutmut an option for how many workers they use, pytest and Vitest a variable.
 //
 // A command that runs inside a slot and calls `odin queue` again runs at once, in the slot
 // its caller has (HELD_VARIABLE): waiting for that slot would never end.
@@ -60,7 +60,7 @@ import {
 	releaseSlot,
 	type Turn,
 } from "./queue-slots.ts";
-import { heavyCommand } from "./run-load.ts";
+import { heavyCommand, heavyEnv } from "./run-load.ts";
 import { plain } from "./run-show.ts";
 import { sleep } from "./sleep.ts";
 import { recordRun, startRun } from "./suite-log.ts";
@@ -357,8 +357,9 @@ const runRecorded = (
 	return exit;
 };
 
-const runInTurn = (at: At, wanted: Wanted): number => {
-	const command = heavyCommand(wanted.command, at);
+const runInTurn = (asked: At, wanted: Wanted): number => {
+	const command = heavyCommand(wanted.command, asked);
+	const at = { ...asked, env: heavyEnv(asked.env, asked) };
 	if (findCommand(command[0], at) === "")
 		throw new QueueFailure(
 			NOT_FOUND,

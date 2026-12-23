@@ -28,6 +28,7 @@ import { decisionOf } from "../src/run-decision.ts";
 import {
 	focusedWorkers,
 	heavyCommand,
+	heavyEnv,
 	heavyWorkers,
 	loadEnv,
 	withWorkers,
@@ -743,8 +744,9 @@ describe("run.max_features", () => {
 });
 
 describe("the load on the computer", () => {
-	it("a focused test gets at most 2 workers, the computer less 2 shared by the setting", () => {
-		expect(focusedWorkers(12, 2)).toBe(2);
+	it("a focused test gets at most 4 workers, the computer less 2 shared by the setting", () => {
+		expect(focusedWorkers(12, 1)).toBe(4);
+		expect(focusedWorkers(12, 2)).toBe(4);
 		expect(focusedWorkers(12, 4)).toBe(2);
 		expect(focusedWorkers(6, 4)).toBe(1);
 		expect(focusedWorkers(8, 3)).toBe(2);
@@ -816,6 +818,71 @@ describe("the load on the computer", () => {
 		).toEqual(command);
 	});
 
+	it("a queued test run gets the share of a heavy run, not that of a focused test", () => {
+		const w = twoFeatures();
+		const at = { cwd: w.dir, cores: 12 };
+		const session = {
+			ODIN_RUN: "1",
+			...loadEnv({}, { root: w.dir, features: 2, cores: 12 }),
+		};
+		expect(session.VITEST_MAX_WORKERS).toBe("4");
+		expect(heavyEnv(session, at)).toMatchObject({
+			ODIN_RUN: "1",
+			PYTEST_XDIST_AUTO_NUM_WORKERS: "10",
+			VITEST_MAX_WORKERS: "10",
+		});
+		followed(w, w.other);
+		expect(heavyEnv(session, at).VITEST_MAX_WORKERS).toBe("8");
+	});
+
+	it("what the developer set, or the project's own config decides, is left alone", () => {
+		const w = twoFeatures();
+		const at = { cwd: w.dir, cores: 12 };
+		const own = { ODIN_RUN: "1", VITEST_MAX_WORKERS: "3" };
+		const load = { root: w.dir, features: 2, cores: 12 };
+		expect(
+			heavyEnv({ ...own, ...loadEnv(own, load) }, at).VITEST_MAX_WORKERS,
+		).toBe("3");
+		put(
+			w.dir,
+			"vitest.config.mjs",
+			"export default { test: { fileParallelism: false } };\n",
+		);
+		const session = { ODIN_RUN: "1", ...loadEnv({}, load) };
+		expect(heavyEnv(session, at).VITEST_MAX_WORKERS).toBe(undefined);
+		const outside = { VITEST_MAX_WORKERS: "2" };
+		expect(heavyEnv(outside, at)).toEqual(outside);
+	});
+
+	it(
+		"odin queue hands that share to the command it runs",
+		() => {
+			const w = twoFeatures();
+			const res = spawnSync(
+				process.execPath,
+				[
+					fileURLToPath(new URL("../bin/odin", import.meta.url)),
+					...["queue", "--", process.execPath, "-p"],
+					"process.env.VITEST_MAX_WORKERS",
+				],
+				{
+					cwd: w.dir,
+					encoding: "utf-8",
+					env: {
+						...process.env,
+						ODIN_RUN: "1",
+						ODIN_QUEUE_DIR: join(w.root, "queue"),
+						...loadEnv({}, { root: w.dir, features: 4 }),
+					},
+				},
+			);
+			expect(res.stdout.trim()).toBe(
+				String(heavyWorkers(availableParallelism(), 0)),
+			);
+		},
+		TIMEOUT,
+	);
+
 	it(
 		"a session and odin's own steps get the limits and a lower priority",
 		() => {
@@ -863,23 +930,28 @@ ${readFileSync(runner, "utf-8")}`,
 				"docs/testing.md",
 				"We run vitest with --maxWorkers=1 at times.\n",
 			);
+			const pytest = {
+				ODIN_RUN_WORKERS: "PYTEST_XDIST_AUTO_NUM_WORKERS",
+				PYTEST_XDIST_AUTO_NUM_WORKERS: "4",
+			};
 			expect(loadEnv({}, at)).toEqual({
-				PYTEST_XDIST_AUTO_NUM_WORKERS: "2",
-				VITEST_MAX_WORKERS: "2",
+				ODIN_RUN_WORKERS: "PYTEST_XDIST_AUTO_NUM_WORKERS,VITEST_MAX_WORKERS",
+				PYTEST_XDIST_AUTO_NUM_WORKERS: "4",
+				VITEST_MAX_WORKERS: "4",
 			});
 			put(
 				w.dir,
 				"package.json",
 				JSON.stringify({ scripts: { test: "vitest run --maxWorkers=1" } }),
 			);
-			expect(loadEnv({}, at)).toEqual({ PYTEST_XDIST_AUTO_NUM_WORKERS: "2" });
+			expect(loadEnv({}, at)).toEqual(pytest);
 			put(w.dir, "package.json", "{}\n");
 			put(
 				w.dir,
 				"web/vitest.config.mjs",
 				"export default { test: { fileParallelism: false } };\n",
 			);
-			expect(loadEnv({}, at)).toEqual({ PYTEST_XDIST_AUTO_NUM_WORKERS: "2" });
+			expect(loadEnv({}, at)).toEqual(pytest);
 			expect(loadEnv({ pytest_xdist_auto_num_workers: "8" }, at)).toEqual({});
 		},
 		TIMEOUT,

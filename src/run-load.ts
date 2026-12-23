@@ -1,12 +1,15 @@
 // run-load.ts: what keeps the computer usable while `odin run` works (run.ts, run-host.ts).
 // Two kinds of work, two limits, with 2 cores always left to the developer:
-//   a focused test (a session's own, and odin's preflight and red proof): at most 2
+//   a focused test (a session's own, and odin's preflight and red proof): at most 4
 //              workers, the cores less 2 shared by the features that `run.max_features`
 //              allows (run-limit.ts). The setting, not the runs that go on now: a
-//              session's environment is fixed when it starts.
-//   a heavy run that a session starts through `odin queue` (queue-command.ts): Stryker
-//              and mutmut get the cores less 2, and 2 less for each other feature at work
-//              in the repository, never below 2.
+//              session's environment is fixed when it starts. Several may run at once.
+//   a heavy run that a session starts through `odin queue` (queue-command.ts), such as
+//              the full suite: the cores less 2, and 2 less for each other feature at work
+//              in the repository, never below 2, since the queue lets one run at a time.
+//              Stryker and mutmut get it as their option, pytest and Vitest by the same
+//              variables, where the session's smaller share would else hold for them:
+//              ODIN_RUN_WORKERS names the variables that loadEnv set, and only those.
 // And all of it runs below normal priority, which every program started takes over, on
 // Windows and on Linux (run-priority.ts).
 //
@@ -23,7 +26,8 @@
 //              Never set: there only the priority helps.
 // A variable that is set already, and an option that is given, are left as they are.
 //
-// Importable: loadEnv, withEnv, focusedWorkers, heavyWorkers, withWorkers, heavyCommand.
+// Importable: loadEnv, withEnv, focusedWorkers, heavyWorkers, withWorkers, heavyCommand,
+// heavyEnv.
 
 import { availableParallelism } from "node:os";
 import { basename } from "node:path";
@@ -35,7 +39,7 @@ const KEPT = 2;
 
 /** Workers for a focused test, when `features` may run at once on `cores`. */
 export const focusedWorkers = (cores: number, features: number): number =>
-	Math.min(2, Math.max(1, Math.floor((cores - KEPT) / features)));
+	Math.min(4, Math.max(1, Math.floor((cores - KEPT) / features)));
 
 /** Workers for a heavy run while `others` features are at work beside it. */
 export const heavyWorkers = (cores: number, others: number): number => {
@@ -71,6 +75,11 @@ const isSilentOnWorkers = (root: string): boolean => {
 	return status === 1;
 };
 
+const PYTEST = "PYTEST_XDIST_AUTO_NUM_WORKERS";
+const VITEST = "VITEST_MAX_WORKERS";
+/** Names the variables that hold a share of odin's, not a choice of the developer's. */
+const SHARED = "ODIN_RUN_WORKERS";
+
 const isSet = (env: NodeJS.ProcessEnv, name: string): boolean =>
 	Object.keys(env).some((key) => key.toUpperCase() === name);
 
@@ -89,14 +98,14 @@ export const loadEnv = (
 	},
 ): { readonly [name: string]: string } => {
 	const workers = String(focusedWorkers(cores, features));
-	const isFree = (name: string): boolean => !isSet(env, name);
+	const names = [
+		...(isSet(env, PYTEST) ? [] : [PYTEST]),
+		...(!isSet(env, VITEST) && isSilentOnWorkers(root) ? [VITEST] : []),
+	];
+	if (names.length === 0) return {};
 	return {
-		...(isFree("PYTEST_XDIST_AUTO_NUM_WORKERS")
-			? { PYTEST_XDIST_AUTO_NUM_WORKERS: workers }
-			: {}),
-		...(isFree("VITEST_MAX_WORKERS") && isSilentOnWorkers(root)
-			? { VITEST_MAX_WORKERS: workers }
-			: {}),
+		[SHARED]: names.join(","),
+		...Object.fromEntries(names.map((name) => [name, workers])),
 	};
 };
 
@@ -161,27 +170,44 @@ export const withWorkers = (command: Argv, workers: number): Argv => {
 	];
 };
 
-/** The command that `odin queue` runs for `command`: inside a run of odin (ODIN_RUN), a
-    mutation run gets its share of the computer; outside a repository, or for the
-    developer's own call, it is as it was. */
+/** Where a heavy run starts, on how many cores. */
+type Place = { readonly cwd: string; readonly cores?: number };
+
+/** The workers of a heavy run inside a run of odin (ODIN_RUN); null outside a repository,
+    or for the developer's own call. */
+const heavyShare = (
+	env: NodeJS.ProcessEnv,
+	{ cwd, cores = availableParallelism() }: Place,
+): number | null => {
+	if (env.ODIN_RUN !== "1") return null;
+	try {
+		return heavyWorkers(cores, othersAt(readRepo(cwd)).length);
+	} catch {
+		return null;
+	}
+};
+
+/** The command that `odin queue` runs for `command`: a mutation run inside a run of odin
+    gets its share of the computer, any other call is as it was. */
 export const heavyCommand = (
 	command: Argv,
-	{
-		env,
-		cwd,
-		cores = availableParallelism(),
-	}: {
-		readonly env: NodeJS.ProcessEnv;
-		readonly cwd: string;
-		readonly cores?: number;
-	},
+	{ env, ...place }: Place & { readonly env: NodeJS.ProcessEnv },
 ): Argv => {
-	if (env.ODIN_RUN !== "1") return command;
-	let others: number;
-	try {
-		others = othersAt(readRepo(cwd)).length;
-	} catch {
-		return command;
-	}
-	return withWorkers(command, heavyWorkers(cores, others));
+	const workers = heavyShare(env, place);
+	return workers === null ? command : withWorkers(command, workers);
+};
+
+/** The environment `odin queue` gives its command: `env`, with the share of a heavy run
+    in the variables where a session of odin's has that of a focused test. */
+export const heavyEnv = (
+	env: NodeJS.ProcessEnv,
+	place: Place,
+): NodeJS.ProcessEnv => {
+	const names = (env[SHARED] ?? "")
+		.split(",")
+		.filter((name) => name === PYTEST || name === VITEST);
+	const workers = names.length === 0 ? null : heavyShare(env, place);
+	if (workers === null) return env;
+	const share = names.map((name) => [name, String(workers)]);
+	return { ...env, ...Object.fromEntries(share) };
 };
