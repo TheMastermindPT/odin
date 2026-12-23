@@ -10,14 +10,20 @@
 // without the slice's code (`--unproven`), only by answering the question this module
 // writes: it names the feature, the slice, the commit, what is missing and why; the cycle
 // hook keeps the sha256 of the text that was asked, and only that text with that answer
-// counts. An ordinary "Accept" never does, nor a yes given for another commit.
+// counts. An ordinary "Accept" never does, nor a yes given for another commit. The answer
+// may be the worktree's or the main checkout's (odin#103); the newest to it decides.
 //
-// Importable: missingAt, waiverQuestion, isWaived.
+// Importable: missingAt, waiverQuestion, waivedBy.
 
 import { createHash } from "node:crypto";
 import { basename, dirname } from "node:path";
+import type { LastAnswer } from "../skills/_shared/approval.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
-import { humanAnswerAt } from "./human-answer.ts";
+import {
+	type HumanAnswer,
+	humanAnswerAt,
+	mainAnswerAt,
+} from "./human-answer.ts";
 import { type NextReads, readNext } from "./next-read.ts";
 import { type Missing, missingOf, short, unsure } from "./next-state.ts";
 import { SliceGate } from "./slice-gate.ts";
@@ -98,17 +104,33 @@ export const waiverQuestion = (
 	],
 });
 
-/** True when the latest human answer of the worktree is to that very question, and says
-    yes. Throws when the answer cannot be read. */
-export const isWaived = (
+/** The part of `found` that answers the question with the hash `asked`, if any. Throws
+    when the answer cannot be read. */
+const answerTo = (found: HumanAnswer, asked: string): readonly LastAnswer[] => {
+	if (found.kind === "problem") throw new Error(found.problem);
+	if (found.kind === "none") return [];
+	const questions = found.last.questions.filter(
+		(q) => q.question_sha256 === asked && q.answer !== null,
+	);
+	return questions.length === 0 ? [] : [{ ...found.last, questions }];
+};
+
+/** The human answer that says yes to that very question, or null: the newest one to it,
+    of the worktree or of the main checkout, whose window may drive the worktree. Of two
+    given at once, both must say yes. Throws when either cannot be read. */
+export const waivedBy = (
 	{ file, worktree }: AcceptPlace,
 	{ question }: ReturnType<typeof waiverQuestion>,
-): boolean => {
-	const found = humanAnswerAt(file, worktree, Date.now());
-	if (found.kind === "problem") throw new Error(found.problem);
-	if (found.kind === "none") return false;
+): LastAnswer | null => {
+	const now = Date.now();
 	const asked = createHash("sha256").update(question).digest("hex");
-	return found.last.questions.some(
-		(q) => q.question_sha256 === asked && q.answer === WITHOUT,
+	const answers = [humanAnswerAt, mainAnswerAt].flatMap((read) =>
+		answerTo(read(file, worktree, now), asked),
 	);
+	const newest = Math.max(...answers.map(({ at }) => Date.parse(at)));
+	const last = answers.filter(({ at }) => Date.parse(at) === newest);
+	const isYes = last.every(({ questions }) =>
+		questions.every(({ answer }) => answer === WITHOUT),
+	);
+	return isYes ? (last[0] ?? null) : null;
 };
