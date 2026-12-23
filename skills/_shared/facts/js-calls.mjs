@@ -2,7 +2,7 @@
 // (facts/js-rules.mjs): a test, a describe, a `test.skip(…)` that marks what it stands in,
 // or a name with a part Odin does not know; and the title it holds, as written.
 //
-// Importable (pure): holds, readCalls.
+// Importable (pure): holds, titleOf, readCalls.
 
 import { groupsTests, registersTest } from "../js-test-names.mjs";
 
@@ -86,7 +86,7 @@ const withPlainParts = (first, { holes, textOf }) => {
 
 /** The title a first argument is: `{ raw, quote, filled }`, or null when it is no whole
     string or template literal. */
-const titleOf = (first, ctx) => {
+export const titleOf = (first, ctx) => {
 	if (first === null) return null;
 	const filled = withPlainParts(first, ctx);
 	const quote = WHOLE_LITERAL.exec(filled)?.[1];

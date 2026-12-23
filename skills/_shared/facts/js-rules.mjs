@@ -6,6 +6,8 @@
 //   call      a call whose callee starts with a test or describe name (`it`,
 //             `test.describe.skip`, `it.each(…)` and the call on it), its callee as CALLEE
 //             and its first argument, if any, as FIRST
+//   loaded    a call on such a name of a module loaded in place
+//             (`require("node:test").test(…)`, `(await import("vitest")).it(…)`)
 //   hole      a `${…}` directly in a template literal that is such a call's argument
 //   guarded   a `test.skip(…)` or `test.fixme(…)` under an `if`, `switch`, `catch`,
 //             ternary or `&&` of its own function
@@ -32,6 +34,7 @@ const CALLEE = {
 	field: "function",
 	regex: String.raw`^(?:${NAMES})(?:[^\w$]|$)`,
 };
+const LOADED_NAME = String.raw`^(?:require\s*\([^()]*\)|\(\s*await\s+import\s*\([^()]*\)\s*\))\s*\.\s*(?:${NAMES})(?:\s*\.\s*\w+)*$`;
 const FIRST_ARGUMENT = {
 	field: "arguments",
 	kind: "arguments",
@@ -62,6 +65,13 @@ const RULES = {
 			{ has: { ...CALLEE, pattern: "$CALLEE" } },
 			// The second branch keeps a call with no argument (`test.skip()`).
 			{ any: [{ has: FIRST_ARGUMENT }, { kind: "call_expression" }] },
+		],
+	},
+	loaded: {
+		kind: "call_expression",
+		all: [
+			{ has: { field: "function", regex: LOADED_NAME, pattern: "$CALLEE" } },
+			{ has: FIRST_ARGUMENT },
 		],
 	},
 	hole: {

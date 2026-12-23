@@ -287,6 +287,7 @@ const closeBracket = (scan, source, i) => {
 	if (OPEN[top.ch] !== source[i]) throw new Unbalanced();
 	if (top.ch === "(") {
 		scan.parens.set(top.at, i);
+		scan.opens.set(i, top.at);
 		scan.parenAt = top.at;
 	}
 	return top.mode ?? "code";
@@ -365,6 +366,7 @@ const scanJs = (source, path) => {
 		strings: [],
 		comments: [],
 		parens: new Map(),
+		opens: new Map(),
 		callees: new Map(),
 		templates: new Map(),
 		typeMarks: [],
@@ -386,15 +388,44 @@ const scanJs = (source, path) => {
 	return scan;
 };
 
-const CALLEE = /([A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)\s*$/;
-// The dot of a member (`/x/.test`, `a?.it`), never the last one of a spread (`...it`).
-const MEMBER_DOT = /(?<!\.\.)\.\s*$/;
+const SPACE = /\s/;
+const WORD = /[\w$]/;
+
+/** The index `end` moved back over the characters of `code` that `kind` matches: only the
+    few just before it are read, however long the file is. */
+const backOver = (kind, code, end) => {
+	let at = end;
+	while (at > 0 && kind.test(code[at - 1])) at--;
+	return at;
+};
+
+/** The start of the dotted name (`it`, `test . only`) that ends at `end` of `code`, or -1
+    when no name does. A name starts with no digit, so `1it` holds the name `it`. */
+const nameStart = (code, end) => {
+	let start = -1;
+	let at = end;
+	for (;;) {
+		const run = backOver(WORD, code, at);
+		const letter = code.slice(run, at).search(/\D/);
+		if (letter < 0) return start;
+		start = run + letter;
+		const dot = backOver(SPACE, code, run);
+		if (letter > 0 || code[dot - 1] !== ".") return start;
+		at = backOver(SPACE, code, dot - 1);
+	}
+};
+
+/** True when the name starting at `start` hangs on a member's dot (`/x/.test`, `a?.it`),
+    never on the last one of a spread (`...it`). */
+const isMemberAt = (code, start) => {
+	const dot = backOver(SPACE, code, start) - 1;
+	return code[dot] === "." && !(code[dot - 1] === "." && code[dot - 2] === ".");
+};
 
 /** Where the callee ending at `at` starts once an `.each(…)` table or a tagged
     template just before it is stepped over. */
 const tableStart = (scan, at) => {
-	if (scan.code[at - 1] === ")")
-		return [...scan.parens].find(([, close]) => close === at - 1)?.[0] ?? at;
+	if (scan.code[at - 1] === ")") return scan.opens.get(at - 1) ?? at;
 	if (scan.code[at - 1] === "`") return scan.templates.get(at) ?? at;
 	return at;
 };
@@ -403,7 +434,7 @@ const tableStart = (scan, at) => {
     are stepped back over, and whether that list is surely one (there are none in
     JavaScript). */
 const beforeTypes = (scan, end) => {
-	const at = scan.code.slice(0, end).trimEnd().length;
+	const at = backOver(SPACE, scan.code, end);
 	const list = typeArgumentsBefore(scan, scan.code, at);
 	return list === null
 		? { at, sure: true }
@@ -423,13 +454,13 @@ const mattersToTests = (callee) =>
 const readCallee = (scan, open) => {
 	const call = beforeTypes(scan, open);
 	const table = beforeTypes(scan, tableStart(scan, call.at));
-	const m = CALLEE.exec(scan.code.slice(0, table.at));
-	if (m === null) return null;
-	const start = table.at - m[0].length;
+	const end = backOver(SPACE, scan.code, table.at);
+	const start = nameStart(scan.code, end);
+	if (start < 0) return null;
 	const callee = {
-		name: m[1].replace(/\s+/g, ""),
+		name: scan.code.slice(start, end).replace(/\s+/g, ""),
 		start,
-		isMember: MEMBER_DOT.test(scan.code.slice(0, start)),
+		isMember: isMemberAt(scan.code, start),
 	};
 	const sure = call.sure && table.sure;
 	if (!sure && mattersToTests(callee)) throw new Unbalanced();
@@ -448,7 +479,28 @@ const partsOf = (callee) => callee.name.split(".");
 const skipKind = (callee) =>
 	callee === null ? false : skipOfName(partsOf(callee));
 
-const lineOf = (source, index) => source.slice(0, index).split("\n").length;
+/** The index of every line's start in the scanned `source`, found once per scan. */
+const lineStarts = (scan, source) => {
+	if (scan.lineStarts === undefined) {
+		scan.lineStarts = [0];
+		for (const { index } of source.matchAll(/\n/g))
+			scan.lineStarts.push(index + 1);
+	}
+	return scan.lineStarts;
+};
+
+/** The 1-based line of `index`: how many lines start at or before it. */
+const lineOf = (scan, source, index) => {
+	const starts = lineStarts(scan, source);
+	let low = 0;
+	let high = starts.length;
+	while (low < high) {
+		const middle = (low + high) >> 1;
+		if (starts[middle] <= index) low = middle + 1;
+		else high = middle;
+	}
+	return low;
+};
 
 /** True when `callee` registers a test (`it`, `test.only`, `it.concurrent.skip`, …). */
 const registersTest = (callee) =>
@@ -485,7 +537,7 @@ const callOf = (scan, source, str) => {
 	return {
 		ok: true,
 		found: true,
-		lines: [lineOf(source, callee.start), lineOf(source, end)],
+		lines: [lineOf(scan, source, callee.start), lineOf(scan, source, end)],
 		text: source.slice(callee.start, end),
 		skipped: strongest([callee, ...outer].map(skipKind)),
 	};
@@ -499,9 +551,30 @@ const escapedFor = (title, quote) =>
 export const isWrittenTitle = ({ raw, quote }, title) =>
 	raw === escapedFor(title, quote) || raw === title;
 
-/** The strings of a scanned file that are `title` as a whole. */
-const titlesOf = (scan, title) =>
-	scan.strings.filter((s) => isWrittenTitle(s, title));
+/** The strings of a scanned file by how they are written, grouped once per scan. */
+const stringsByRaw = (scan) => {
+	if (scan.byRaw === undefined) {
+		scan.byRaw = new Map();
+		for (const str of scan.strings) {
+			if (!scan.byRaw.has(str.raw)) scan.byRaw.set(str.raw, []);
+			scan.byRaw.get(str.raw).push(str);
+		}
+	}
+	return scan.byRaw;
+};
+
+/** The strings of a scanned file that are `title` as a whole, in source order. */
+const titlesOf = (scan, title) => {
+	const byRaw = stringsByRaw(scan);
+	const ways = new Set([
+		title,
+		...["'", '"', "`"].map((quote) => escapedFor(title, quote)),
+	]);
+	return [...ways]
+		.flatMap((raw) => byRaw.get(raw) ?? [])
+		.filter((s) => isWrittenTitle(s, title))
+		.sort((a, b) => a.start - b.start);
+};
 
 const findJs = (scan, source, title) => {
 	const titles = titlesOf(scan, title);
@@ -533,8 +606,8 @@ const locateJs = (source, title, path) =>
 
 /** The JS/TS `source` of the file at `path` scanned once for many questions: `{ ok:
     true, titles(), locate(title) }`, `titles` every title locateTest places as a test (as
-    written, each once; slow on a large file) and `locate` its answer for one, or `{ ok:
-    false }` when it cannot be scanned. For the comparison with the syntax tree facts (facts/js-compare.mjs). */
+    written, each once) and `locate` its answer for one, or `{ ok: false }` when it cannot
+    be scanned. For the comparison with the syntax tree facts (facts/js-compare.mjs). */
 export const scanTests = (source, path) =>
 	balanced(() => {
 		const scan = scanJs(source, path);

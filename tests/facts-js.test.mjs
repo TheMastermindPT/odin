@@ -4,6 +4,7 @@
 // ast-grep runs is facts/ast-grep-find.mjs's. The cases that run the real tool skip
 // without it, and fail with ODIN_REQUIRE_AST_GREP=1 (CI).
 
+import { execFileSync } from "node:child_process";
 import {
 	existsSync,
 	mkdirSync,
@@ -15,7 +16,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { AST_GREP_CHECKED_VERSION } from "../skills/_shared/ast-grep-langs.mjs";
 import { findAstGrep } from "../skills/_shared/facts/ast-grep-find.mjs";
@@ -261,6 +262,30 @@ describe("unsure is never a guess (real ast-grep)", () => {
 	);
 
 	itReal(
+		"a test of a module loaded where it is called is unsure, never absent",
+		() => {
+			const text = [
+				'require("node:test").test("B7: a", () => {});',
+				'(await import("vitest")).it.only("B7: b", () => {});',
+				'require("./rules").test("B7: c");',
+				'require("x").run("B7: d");',
+			].join("\n");
+			const file = read({ "a.mjs": text }).get("a.mjs");
+			for (const [title, line] of [
+				["B7: a", 1],
+				["B7: b", 2],
+				["B7: c", 3],
+			])
+				expect(jsAnswer(file, title)).toEqual({
+					status: "unsure",
+					why: `the call at line ${line} is on a module loaded in place`,
+				});
+			expect(jsAnswer(file, "B7: d")).toEqual(ABSENT);
+		},
+		TIMEOUT,
+	);
+
+	itReal(
 		"other calls on a test name are no unknown chain",
 		() => {
 			const text = [
@@ -332,6 +357,43 @@ describe("one call, and a call that fails", () => {
 		expect(seen).toEqual([2, 1]);
 		expect(got.calls).toBe(2);
 		expect([...got.files.keys()]).toEqual(["a", "b", "c"]);
+	});
+
+	it("a file whose answer is too large is broken alone, the rest of its batch is read", () => {
+		const overflow = Object.assign(new Error("spawnSync x ENOBUFS"), {
+			code: "ENOBUFS",
+		});
+		const end = (name, text) => ({
+			ruleId: "end-TypeScript",
+			file: name,
+			range: {
+				byteOffset: { start: Buffer.byteLength(text) - 18, end: 0 },
+				start: { line: 1 },
+				end: { line: 1 },
+			},
+		});
+		const spawn = (_bin, _args, { cwd }) => {
+			const files = readdirSync(cwd).map((name) => [
+				name,
+				readFileSync(join(cwd, name), "utf-8"),
+			]);
+			return files.some(([, text]) => text.startsWith("dense"))
+				? ran({ status: null, error: overflow })
+				: ran({ stdout: JSON.stringify(files.map((f) => end(...f))) });
+		};
+		const sources = Array.from({ length: 9 }, (_, n) => ({
+			key: `k${n}`,
+			ext: "ts",
+			text: n === 4 ? "dense;\n" : `a${n};\n`,
+		}));
+		const got = runJsFacts({ bin: "x", sources, spawn });
+		const states = [...got.files].map(([key, { status }]) => [key, status]);
+		expect(states.filter(([, status]) => status !== "ok")).toEqual([
+			["k4", "broken"],
+		]);
+		expect(got.files.get("k4").why).toBe("output too large");
+		expect(got.files.size).toBe(9);
+		expect(got.calls).toBeGreaterThan(1);
 	});
 
 	it("the scan is read-only, by a rule file, in a temp folder that is removed", () => {
@@ -423,6 +485,44 @@ describe("which ast-grep runs", () => {
 			spawn: AST_GREP,
 		});
 		expect(found).toEqual({ bin, version: "0.44.0", how: "configured" });
+	});
+
+	it("its version is asked in its own folder, never where the caller stands", () => {
+		const bin = tool(tempDir());
+		const folders = [];
+		findAstGrep({
+			root: tempDir(),
+			configured: bin,
+			spawn: (_bin, _args, { cwd }) => {
+				folders.push(cwd);
+				return AST_GREP();
+			},
+		});
+		expect(folders).toEqual([dirname(bin)]);
+	});
+
+	it("one in the main checkout or another worktree of the repository is refused too", () => {
+		const main = join(tempDir(), "main");
+		mkdirSync(main);
+		const git = (...args) =>
+			execFileSync("git", args, { cwd: main, stdio: "ignore" });
+		git("init", "-q");
+		git(
+			..."-c user.name=p -c user.email=p@example.invalid commit -q".split(" "),
+			...["--allow-empty", "-m", "base"],
+		);
+		const [one, two] = ["one", "two"].map((name) => join(main, "..", name));
+		git("worktree", "add", "-q", "--detach", one);
+		git("worktree", "add", "-q", "--detach", two);
+		for (const folder of [main, two]) {
+			const bin = tool(join(folder, "tools"));
+			const found = findAstGrep({
+				root: one,
+				configured: bin,
+				spawn: AST_GREP,
+			});
+			expect(found.why).toBe(`ast-grep resolves inside the repository: ${bin}`);
+		}
 	});
 
 	it("B19: one inside the repository is refused, configured, on PATH or behind a link", () => {

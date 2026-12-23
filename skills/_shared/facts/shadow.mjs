@@ -270,6 +270,22 @@ const jsLines = ({ root, astGrep, env, spawn }, asks) => {
 		: compareJsFiles(files, { root, configured: astGrep, env, spawn });
 };
 
+/** Appends the lines `compare()` gives to the log of the repository at `root`, writing
+    nothing for none. A failure is said on stderr and never reaches the caller, so the
+    comparison of one language that fails keeps the other's lines. */
+const appendLines = (root, compare) => {
+	try {
+		const lines = compare();
+		if (lines.length === 0) return;
+		const path = logPath(root);
+		mkdirSync(dirname(path), { recursive: true });
+		appendFileSync(path, lines.map((l) => `${JSON.stringify(l)}\n`).join(""));
+	} catch (error) {
+		const why = String(error?.message ?? error).split("\n")[0];
+		process.stderr.write(`facts-shadow: broken: ${why}\n`);
+	}
+};
+
 /** Places each of the located tests `asks` (`{ path, title, source }`) with the scanner,
     compares it with the facts of its language and appends the log (see the header):
     `root` is the repository, `facts` the run's Python facts session (else a new one, its
@@ -278,17 +294,8 @@ const jsLines = ({ root, astGrep, env, spawn }, asks) => {
     JS/TS test is asked. */
 export const runFactsShadow = (options, asks) => {
 	const python = askedFiles(asks.filter(({ path }) => isPython(path)));
-	try {
-		const lines = [
-			...(python.length ? compareFiles(python, options) : []),
-			...jsLines(options, asks),
-		];
-		if (lines.length === 0) return;
-		const path = logPath(options.root);
-		mkdirSync(dirname(path), { recursive: true });
-		appendFileSync(path, lines.map((l) => `${JSON.stringify(l)}\n`).join(""));
-	} catch (error) {
-		const why = String(error?.message ?? error).split("\n")[0];
-		process.stderr.write(`facts-shadow: broken: ${why}\n`);
-	}
+	appendLines(options.root, () =>
+		python.length ? compareFiles(python, options) : [],
+	);
+	appendLines(options.root, () => jsLines(options, asks));
 };

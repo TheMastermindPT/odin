@@ -32,6 +32,8 @@ export type JsSweepSummary = {
 	readonly unreadable: number;
 	readonly titles_compared: number;
 	readonly titles_disagreed: number;
+	/** Tests whose title is not written out: seen by ast-grep only, never compared. */
+	readonly computed_titles: number;
 };
 
 /** A title with `${…}` parts a reader of titles gets wrong; `scanner` is what it read. */

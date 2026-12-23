@@ -203,7 +203,11 @@ describe("the comparison (real ast-grep)", () => {
 					summary.unsure +
 					summary.scanner_unread,
 			).toBe(summary.compared);
-			expect(scanner_unread).toEqual([]);
+			// The scanner stops at both syntax errors too: named, with no title to ask for.
+			expect(scanner_unread.map((u) => [u.path, u.test])).toEqual([
+				["bare.test.ts", null],
+				["unsure.test.tsx", null],
+			]);
 		},
 		TIMEOUT,
 	);
@@ -219,6 +223,36 @@ describe("the comparison (real ast-grep)", () => {
 			expect(env.verdict).toBe("uncertain");
 			expect(env.data.scanner_unread.length).toBeGreaterThan(0);
 			expect(env.data.summary.scanner_unread_files).toBe(1);
+		},
+		TIMEOUT,
+	);
+
+	itReal(
+		"a file the scanner cannot read is named even when no title in it is written out, and such tests are counted",
+		() => {
+			const dir = repo({
+				"a.test.mjs": "it(name, f);\nif (a) y\n++/[(]/.lastIndex;\n",
+				"b.test.ts": "for (const t of all) it(t, () => {});\nit(name(), f);\n",
+			});
+			const only = sweepJson(dir).env;
+			expect(only.verdict).toBe("uncertain");
+			expect(only.data.scanner_unread).toEqual([
+				{
+					path: "a.test.mjs",
+					test: null,
+					why: "the scanner cannot read it to a balanced end",
+				},
+			]);
+			expect(only.data.summary).toMatchObject({
+				compared: 0,
+				agreed: 0,
+				scanner_unread: 0,
+				scanner_unread_files: 1,
+				computed_titles: 3,
+			});
+			expect(sweep(dir).stdout).toContain(
+				"3 tests with a computed title, not compared",
+			);
 		},
 		TIMEOUT,
 	);

@@ -60,6 +60,7 @@ export const JS_DATA_SCHEMA = schema.object({
 		unreadable: count(),
 		titles_compared: count(),
 		titles_disagreed: count(),
+		computed_titles: count(),
 	}),
 	disagreements: DISAGREEMENTS,
 	title_disagreements: schema.array(
@@ -109,6 +110,11 @@ const textOf = (verdict: string, sweep: JsSweep): string => {
 		`facts-sweep (js): ${verdict}`,
 		countsLine(summary),
 		toolLine(summary),
+		...(summary.computed_titles === 0
+			? []
+			: [
+					`${plural(summary.computed_titles, "test")} with a computed title, not compared`,
+				]),
 		...sweep.notes.map((note) => `note: ${note}`),
 		...(none ? ["", "no disagreements"] : []),
 		...section("disagreements", disagreements.map(disagreementLine)),

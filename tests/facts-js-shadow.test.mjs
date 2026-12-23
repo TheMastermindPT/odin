@@ -17,7 +17,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { runFactsShadow } from "../skills/_shared/facts/shadow.mjs";
 import { realPath } from "../skills/_shared/real-path.mjs";
 import { itReal } from "./helpers/real-ast-grep.ts";
@@ -197,6 +197,30 @@ describe("no answer is never agreement", () => {
 			compared: 0,
 			agreed: 0,
 		});
+	});
+
+	it("a JS part that fails keeps the Python lines of the log, and says so on stderr", () => {
+		const dir = repo();
+		const said = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+		shadowRun(
+			dir,
+			[
+				["test_a.py", "def test_a():\n    pass\n", "test_a"],
+				["a.test.ts", ANNOTATED, "B3: w"],
+			],
+			{
+				env: { PATH: "" },
+				astGrep: process.execPath,
+				spawn: () => {
+					throw new Error("no room left");
+				},
+			},
+		);
+		expect(said).toHaveBeenCalledWith("facts-shadow: broken: no room left\n");
+		said.mockRestore();
+		expect(logOf(dir)).toEqual([
+			expect.objectContaining({ kind: "summary", verdict: "ast" }),
+		]);
 	});
 
 	it("a test absent on one side adds nothing, and a run with no JS/TS or Python test writes nothing", () => {

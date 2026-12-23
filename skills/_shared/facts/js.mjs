@@ -8,8 +8,9 @@
 // touched. Each file ends with a marker comment: without it in the answer, ast-grep did
 // not read the file to its end, so the file is unsure, never one with fewer tests.
 //
-// A call that cannot run, fails, times out, prints more than the buffer or prints no
-// readable JSON makes every file of its batch `broken`, never one with no tests.
+// A call that cannot run, fails, times out or prints no readable JSON makes every file of
+// its batch `broken`, never one with no tests. One that prints more than the buffer (many
+// tests on one line do that) is made again on each half, until the file at fault is alone.
 //
 // Importable: isJs, runJsFacts.
 
@@ -27,6 +28,7 @@ const MAX_BUFFER = 384 * 1024 * 1024;
 // ast-grep prints each call's text with every call around it: 14 times the source on
 // Odin's own tests. A batch this size stays well under the buffer.
 const BATCH_BYTES = 8 * 1024 * 1024;
+const TOO_LARGE = "output too large";
 
 const EXTS = new Set(Object.values(GRAMMARS).flat());
 /** The extension of `path`, lower case, without its dot. */
@@ -70,7 +72,7 @@ const firstLine = (text) =>
 
 /** Why a finished call has no answer, or null when it has one. */
 const failureOf = (res) => {
-	if (res.error?.code === "ENOBUFS") return "output too large";
+	if (res.error?.code === "ENOBUFS") return TOO_LARGE;
 	if (res.error) return firstLine(res.error.message);
 	if (res.status === 0) return null;
 	return `ast-grep exited ${res.status}: ${firstLine(res.stderr) || "no message"}`;
@@ -141,6 +143,20 @@ const scanInTemp = (sources, options) => {
 	}
 };
 
+/** The scans of `sources`, each `{ batch, why, byFile }`: one, or, when what it prints is
+    over the buffer, those of its two halves in turn, so that only the file that is too
+    dense alone fails. `calls` counts the launches. */
+const scansOf = (sources, options, calls) => {
+	calls.push(sources.length);
+	const answer = scanInTemp(sources, options);
+	if (answer.why !== TOO_LARGE || sources.length === 1)
+		return [{ batch: sources, ...answer }];
+	const half = Math.ceil(sources.length / 2);
+	return [sources.slice(0, half), sources.slice(half)].flatMap((part) =>
+		scansOf(part, options, calls),
+	);
+};
+
 /** The facts of every `{ key, ext, text }` source, read by the ast-grep at `bin`:
     `{ calls, ms, files: Map(key -> facts/js-tests.mjs fileFacts, or { status: "broken",
     why }), why? }`, `why` the first broken call's reason. `spawn` stands in for
@@ -153,10 +169,12 @@ export const runJsFacts = ({
 }) => {
 	const files = new Map();
 	const whys = [];
-	const batches = batchesOf(sources, batchBytes);
+	const calls = [];
 	const started = performance.now();
-	for (const batch of batches) {
-		const { why, byFile } = scanInTemp(batch, { bin, spawn });
+	const scans = batchesOf(sources, batchBytes).flatMap((batch) =>
+		scansOf(batch, { bin, spawn }, calls),
+	);
+	for (const { batch, why, byFile } of scans) {
 		if (why !== undefined) whys.push(why);
 		for (const [n, { key, ext, text }] of batch.entries())
 			files.set(
@@ -167,7 +185,7 @@ export const runJsFacts = ({
 			);
 	}
 	return {
-		calls: batches.length,
+		calls: calls.length,
 		ms: Math.round(performance.now() - started),
 		files,
 		...(whys.length ? { why: whys[0] } : {}),

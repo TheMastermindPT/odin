@@ -130,7 +130,7 @@ const KINDS = {
 			"db/migrations/001_init.sql",
 			"migration/x.ts",
 			"schema.sql",
-			String.raw`db\migrations\x.ts`, // S3 rev. 1 pin
+			"db\\migrations\\x.ts", // S3 rev. 1 pin
 		],
 		no: ["src/migrate.ts"],
 	},

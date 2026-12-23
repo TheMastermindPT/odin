@@ -3,7 +3,12 @@
 // its body across blank lines, comments and a multi-line header.
 
 import { describe, expect, it } from "vitest";
-import { locateTest, testFrame } from "../skills/_shared/test-ranges.mjs";
+import {
+	locateTest,
+	scanTests,
+	testFrame,
+} from "../skills/_shared/test-ranges.mjs";
+import { scaled } from "./helpers/timeout.mjs";
 
 const TITLE = "B1: parses a line";
 const q = JSON.stringify(TITLE);
@@ -59,6 +64,31 @@ describe("locateTest: a comment is never part of a call's name", () => {
 			found: false,
 		});
 	});
+
+	it.each([
+		["a space around its dots", `it . only${call}`, true],
+		["a longer name", `submit${call}`, false],
+		["a dollar name", `$it${call}`, false],
+	])("a name with %s is read whole", (_name, code, found) => {
+		expect(locateTest(code, TITLE, "a.test.ts").found).toBe(found);
+	});
+
+	it(
+		"a file with thousands of tests is scanned in near linear time",
+		() => {
+			const tests = Array.from(
+				{ length: 4000 },
+				(_, i) => `it("t${i}", () => { expect(${i}).toBe(${i}); });`,
+			);
+			const source = `describe("d", () => {\n${tests.join("\n")}\n});\n`;
+			const started = performance.now();
+			const scan = scanTests(source, "a.test.js");
+			const lines = scan.titles().map((title) => scan.locate(title).lines[0]);
+			expect(lines).toEqual(tests.map((_, i) => i + 2));
+			expect(performance.now() - started).toBeLessThan(scaled(4000));
+		},
+		scaled(300_000),
+	);
 
 	it("a test spread into a list is still one", () => {
 		const found = locateTest(`[...it${call.slice(0, -1)}];\n`, TITLE, "a.ts");

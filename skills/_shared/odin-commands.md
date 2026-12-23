@@ -38,7 +38,13 @@ unavailable: <why>; text scanner used`. A file Python cannot parse is
 logs where it disagrees with `ast`, every unsure or broken answer and one
 summary line naming the Python used and why to
 `<git-common-dir>/odin/facts-shadow.jsonl`. The preflight's output does not
-change.
+change. For JS/TS tests the text scanner decides, and the shadow runs ast-grep
+beside it and logs to the same file. `"facts": {"astGrep": "<path>"}` names the
+ast-grep to use (from the repository root); left out, `ast-grep`, then `sg`, on
+PATH. One inside the repository or any of its worktrees never runs. With no
+ast-grep the log says `unavailable` and nothing else changes.
+`odin facts-sweep --lang js` makes the same comparison once over every tracked
+JS/TS test file and writes nothing in the repository.
 A Playwright config is not only `playwright.config.*`: any `*.config.*` file
 named `playwright*.config.*`, or importing `@playwright/test` or
 `@playwright/experimental-ct-*` for a value (`import type`, import text inside

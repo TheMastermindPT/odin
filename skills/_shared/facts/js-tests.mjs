@@ -13,14 +13,15 @@
 //
 // What cannot be told is `unsure` with its reason, never a guess: a file ast-grep did not
 // finish or found an error in, a call that does not end in `)`, a name with a part Odin
-// does not know, a skip in a function that runs when something calls it, and a title no
-// test holds in a file where some title is not written out.
+// does not know, a call on a module loaded in place (`require("node:test").test(…)`), a skip
+// in a function that runs when something calls it, and a title no test holds in a file
+// where some title is not written out.
 //
 // Importable (pure): fileFacts, jsAnswer.
 
 import { skipOfName, strongest } from "../js-test-names.mjs";
 import { isWrittenTitle } from "../test-ranges.mjs";
-import { holds, readCalls } from "./js-calls.mjs";
+import { holds, readCalls, titleOf } from "./js-calls.mjs";
 
 /** The innermost of `scopes` around `node`, or undefined: the file. */
 const scopeOf = (node, scopes) =>
@@ -73,6 +74,24 @@ const testOf = (test, scopes, annotations) => {
 	};
 };
 
+/** The titled call on a module loaded in place as an unsure test, or none: it may be a
+    test, and nothing here says what the module is. */
+const loadedTest = ({ first, lines }, ctx) => {
+	const title = titleOf(first, ctx);
+	if (title === null) return [];
+	const { raw, quote } = title;
+	return [
+		{
+			title: raw,
+			quote,
+			filled: raw,
+			lines,
+			skipped: false,
+			unsure: `the call at line ${lines[0]} is on a module loaded in place`,
+		},
+	];
+};
+
 /** Why a file cannot be told as a whole, or undefined. */
 const fileProblem = (hits, size) => {
 	const isEnd = ({ rule, start }) => rule === "end" && start >= size;
@@ -107,11 +126,15 @@ export const fileFacts = (text, hits) => {
 		guarded: startsOf(hits, "guarded"),
 		helpers: startsOf(hits, "helper"),
 	});
+	const loaded = hits.filter(({ rule }) => rule === "loaded").sort(byStart);
 	return {
 		status: "ok",
-		tests: scopes
-			.filter(({ kind }) => kind !== "describe")
-			.map((test) => testOf(test, scopes, annotations)),
+		tests: [
+			...scopes
+				.filter(({ kind }) => kind !== "describe")
+				.map((test) => testOf(test, scopes, annotations)),
+			...loaded.flatMap((call) => loadedTest(call, { holes, textOf })),
+		],
 	};
 };
 

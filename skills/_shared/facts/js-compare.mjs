@@ -14,6 +14,9 @@
 // The last line is the summary. In it `compared` is every title both readers were asked
 // for, always `agreed + disagreed + unsure + scanner_unread`; the titles of a file with no
 // facts, for want of ast-grep or after a failed call, are in `tests` and never compared.
+// A file with no title to ask for is one line with a null `test` for each reader that could
+// not read it. `computed_titles` counts the tests whose title is not written out (`it(name,
+// …)`): the tree sees them, the scanner has no question for them, so nothing compares them.
 //
 // Importable: compareJsFiles.
 
@@ -95,8 +98,37 @@ const titlesOf = (scan, facts) => {
 	return [...new Set([...scanned, ...written])].filter((t) => t !== null);
 };
 
-/** One file read by both: `{ tests, lines, titles }`, the titles compared, the lines that
-    are not agreement and how many titles with `${…}` parts were read. `titles` of the file
+/** How many tests of `facts` have a title that is not written out: no reader can be asked
+    for one. */
+const computedIn = (facts) =>
+	facts.status === "ok"
+		? facts.tests.filter(({ title }) => title === null).length
+		: 0;
+
+/** The lines that name a file with no title to ask for: one per reader that could not
+    read it, none when both did. */
+const wholeFile = (scan, facts) => {
+	const line = { zone: "test-range", test: null, scanner: null };
+	return [
+		...(facts.status === "ok"
+			? []
+			: [{ ...line, kind: facts.status, adapter: facts }]),
+		...(scan.ok
+			? []
+			: [
+					{
+						...line,
+						kind: "scanner-unread",
+						why: UNREAD,
+						adapter: { status: facts.status },
+					},
+				]),
+	];
+};
+
+/** One file read by both: `{ tests, lines, titles, computed }`, the titles compared, the
+    lines that are not agreement, how many titles with `${…}` parts were read and how many
+    tests have a computed title. `titles` of the file
     are the ones to ask for (default: every one either reader finds). */
 const compareFile = ({ path, source, titles: asked }, scan, facts) => {
 	const titles = asked ?? titlesOf(scan, facts);
@@ -105,15 +137,7 @@ const compareFile = ({ path, source, titles: asked }, scan, facts) => {
 		const line = compareTitle(at, jsAnswer(facts, test));
 		return line === null ? [] : [{ zone: "test-range", test, ...line }];
 	});
-	// A file neither reader gives a title in is still named when its facts are unsure.
-	const bare = titles.length === 0 && facts.status !== "ok";
-	const whole = {
-		kind: facts.status,
-		zone: "test-range",
-		test: null,
-		scanner: null,
-		adapter: facts,
-	};
+	const whole = titles.length === 0 ? wholeFile(scan, facts) : [];
 	const parts = partTitles(facts, asked);
 	const misread = parts.flatMap((test) => {
 		const problem = titleProblem(test, source, path);
@@ -132,7 +156,8 @@ const compareFile = ({ path, source, titles: asked }, scan, facts) => {
 	return {
 		tests: titles.length,
 		titles: parts.length,
-		lines: [...ranges, ...(bare ? [whole] : []), ...misread],
+		computed: computedIn(facts),
+		lines: [...ranges, ...whole, ...misread],
 	};
 };
 
@@ -189,6 +214,7 @@ const countsOf = (read) => {
 		unavailable_tests: sum(apart("unavailable"), "tests"),
 		titles_compared: sum(answered, "titles"),
 		titles_disagreed: lines.length - ranges.length,
+		computed_titles: sum(answered, "computed"),
 	};
 };
 
