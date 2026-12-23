@@ -98,7 +98,8 @@ reviewer receives, byte-identical. Seven sections, in this order:
    `excerpt_bytes`). After the excerpt, a note names what it leaves out: the decisions the
    slice does not cite, by id and short title (at most 20, then a count), and the headings
    of the dropped sections (at most 12, then a count); `sections.intent.left_out` lists
-   every id and heading. `excerpt_bytes` does not count the note.
+   every id and heading. With `--for-cross` both give ids and counts only, no title or
+   heading text. `excerpt_bytes` does not count the note.
 4. **Guardrails (idea #1):** the allowed write-set from the slice file; in candidate mode
    the changed files outside it; the CLAUDE.md and guidance files that apply to the touched
    paths, the standing decisions, and the repository's local check scripts. When the

@@ -137,7 +137,11 @@ const DATA_SCHEMA = schema.object(
 				bytes: schema.oneOf(schema.integer(), schema.null()),
 				excerpt_bytes: schema.oneOf(schema.integer(), schema.null()),
 				left_out: schema.oneOf(
-					schema.object({ decisions: LIST, sections: LIST }),
+					schema.object({
+						decisions: LIST,
+						sections: schema.oneOf(LIST, schema.null()),
+						section_count: schema.integer(),
+					}),
 					schema.null(),
 				),
 			}),

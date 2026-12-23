@@ -68,7 +68,14 @@ describe("a shell write of an artifact", () => {
 		["cp onto it", `cp notes.md ${FILE}`],
 		["cp into its folder", `cp /elsewhere/t.md ${ART}/`],
 		["mv onto it", `mv draft.md ${FILE}`],
-		["after a cd", `cd ${ART} && sed -i 's/a/b/' t.md`],
+		["after a cd", `cd ${ART}; sed -i 's/a/b/' t.md`],
+		["before &&", `echo x > ${FILE} && echo done`],
+		// The command ended with exit 0, so every part of its last `&&` chain ran.
+		["last in an && chain", `cd ${ART} && cat > t.md <<'EOF'\nx\nEOF`],
+		["inside an && chain", `cd . && echo x | tee ${FILE} && ls | head`],
+		["in the last chain", `false; cd . && echo x > ${FILE}`],
+		["after a whole if", `if true; then echo a; fi; echo x > ${FILE}`],
+		["a group's output", `{ echo a; echo b; } > ${FILE}`],
 		["a literal variable", `F=${FILE}; echo x > "$F"`],
 		["a quoted path", `printf x > "./${FILE}"`],
 	])("bash, %s: noted", (_, command) => {
@@ -86,6 +93,10 @@ describe("a shell write of an artifact", () => {
 		[
 			"WriteAllText",
 			`[IO.File]::WriteAllText('${FILE.replaceAll("/", "\\")}', 'x')`,
+		],
+		[
+			"[IO.File]::Copy onto it",
+			`[IO.File]::Copy('notes.md', '${FILE}', $true)`,
 		],
 	])("PowerShell, %s: noted", (_, command) => {
 		expect(noteFor(command, "ps")).toContain(artifact("t.md"));
@@ -149,6 +160,26 @@ describe("no note", () => {
 			"a write validated by the same command",
 			`echo x > ${FILE} && node /plugin/skills/_shared/validate-artifact.mjs ${FILE}`,
 		],
+		["a group of odin's output", `{ odin packet; } > ${FILE}`],
+		["a subshell of odin's output", `(odin packet) > ${FILE}`],
+		["a group of odin's output, piped", `{ odin packet; } | tee ${FILE}`],
+		["odin from its source", `node /plugin/src/cli.ts packet > ${FILE}`],
+		// Writes that may not have run.
+		["behind ||", `[ -f ${FILE} ] || cat > ${FILE}`],
+		["behind &&", `false && echo x > ${FILE}; true`],
+		["behind && and a pipe", `false && echo x | tee ${FILE}; true`],
+		["behind && in the background", `false && echo x > ${FILE} &`],
+		["behind && with a later ||", `false && echo x > ${FILE} || true`],
+		["behind && with an earlier ||", `a || b; cd . && echo x > ${FILE}`],
+		["in an if", `if [ -f x ]; then echo x > ${FILE}; fi`],
+		["in a loop", `for f in $L; do echo x > ${FILE}; done`],
+		["in a function", `f() { echo x > ${FILE}; }`],
+		["in a function, by keyword", `function f { echo x > ${FILE}; }`],
+		["in a substitution", `echo "$(echo x > ${FILE})"`],
+		["cp -n", `cp -n notes.md ${FILE}`],
+		["cp -rn", `cp -rn notes.md ${FILE}`],
+		["mv --no-clobber", `mv --no-clobber notes.md ${FILE}`],
+		["a comparison in [[ ]]", `[[ 3 > ${FILE} ]]`],
 	])("bash, %s", (_, command) => {
 		expect(noteFor(command)).toBe("");
 	});
@@ -159,6 +190,10 @@ describe("no note", () => {
 		["Move-Item out", `Move-Item ${ART}/gone.md notes.md`],
 		["Remove-Item", `Remove-Item ${FILE}`],
 		["New-Item of a folder", `New-Item -ItemType Directory -Force ${ART}`],
+		["in an if", `if (-not (Test-Path ${FILE})) { 'x' > ${FILE} }`],
+		["in a function", `function f { 'x' | Out-File ${FILE} }`],
+		["Out-File -NoClobber", `'x' | Out-File ${FILE} -NoClobber`],
+		["[IO.File]::Copy out", `[IO.File]::Copy('${FILE}', 'out.md')`],
 	])("PowerShell, %s", (_, command) => {
 		expect(noteFor(command, "ps")).toBe("");
 	});
@@ -207,6 +242,25 @@ describe("the hook that runs after every shell command", () => {
 				"[odin-hook] approval not recorded: a branch name is computed",
 			);
 			expect(said).toContain(artifact("t.md"));
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"reads how the command ended: a non-zero exit that is no error proves no && chain, a background one nothing",
+		() => {
+			const said = (command, tool_response) =>
+				toldClaude(
+					"PostToolUse",
+					run({ tool_input: { command }, tool_response }).stdout,
+				);
+			const noMatch = { returnCodeInterpretation: "No matches found" };
+			const chain = `cd . && echo x > ${FILE}`;
+			expect(said(chain, { stdout: "" })).toContain(artifact("t.md"));
+			expect(said(chain, noMatch)).toBe("");
+			expect(said(`echo x > ${FILE}; grep y f`, noMatch)).toContain("t.md");
+			const background = { backgroundTaskId: "b1" };
+			expect(said(`echo x > ${FILE}`, background)).toBe("");
 		},
 		TEST_TIMEOUT,
 	);

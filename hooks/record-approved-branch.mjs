@@ -166,14 +166,18 @@ function recordNotes({ event, input, notes }) {
 }
 
 /** The note on artifacts the command wrote, "" for none; a check that broke says so
-    (degrade-distinguishes-broken). A command shellInput could not read has none. */
+    (degrade-distinguishes-broken). A command shellInput could not read has none, nor one
+    sent to the background, which has not ended. A `returnCodeInterpretation` stands for
+    a non-zero exit that is no error (grep: "No matches found"). */
 function artifactNote({ event, input }) {
-	if (!input?.segments) return "";
+	const response = event?.tool_response;
+	if (!input?.segments || response?.backgroundTaskId) return "";
 	try {
 		return artifactWriteNote({
 			command: event.tool_input.command,
 			mode: input.mode,
 			cwd: event.cwd ?? ".",
+			exitedZero: !response?.returnCodeInterpretation,
 		});
 	} catch (err) {
 		return `[odin-hook] shell artifact write check broken: ${err?.message ?? err}`;

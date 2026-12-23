@@ -33,7 +33,7 @@
 // value: the write guard reads a path they lead as outside the repository.
 //
 // Importable (pure, given the hook's tokenizer): literalCommand, literalReadings,
-// untouchedTempNames.
+// untouchedTempNames, insideCompound.
 
 const ASSIGNMENT = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s;
 // Any word that sets a name: `x=`, `x+=`, `x[0]=`.
@@ -136,7 +136,7 @@ function compoundDepths(top) {
 
 /** For each segment of `top`: is it inside an `if`, loop or `case` body, which
     may run never or many times? */
-const insideCompound = (top) =>
+export const insideCompound = (top) =>
 	compoundDepths(top).map(({ before, after }) => before > 0 || after > 0);
 
 /** The name a `for`/`select` loop at `i` of `words` sets: its plain variable,
