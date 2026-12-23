@@ -50,7 +50,7 @@ import {
 	type FeatureView,
 } from "./status-artifacts.ts";
 import { agoText, waitingOn } from "./status-waiting.ts";
-import { targetMerges, targetMergesIn } from "./target-merge.ts";
+import { coveredWork, targetMerges, targetMergesIn } from "./target-merge.ts";
 
 export type Outcome = Placed & {
 	readonly context: string;
@@ -101,6 +101,19 @@ const headOf = (r: NextReads): string => {
 	throw unsure("HEAD names no commit", "commit the design's work first");
 };
 
+/** The step a design built at `head` owes, or null. With nothing run at the head, the
+    proofs of the work under commits of Odin's own records are its proofs. */
+const owedAt = (
+	r: NextReads,
+	head: string,
+	builtAt: (candidate: string) => Built,
+): Step | null => {
+	const owed = judgeBuilt(r.sliceLook, builtAt(head));
+	const work = r.workOf(head);
+	if (owed?.state !== "preflight-owed" || work === head) return owed;
+	return judgeBuilt(r.sliceLook, builtAt(work)) === null ? null : owed;
+};
+
 const designOutcome = (r: NextReads, file: string, call: Call): Placed => {
 	const shown = r.open(file);
 	const stop = designApproval(r, file);
@@ -124,7 +137,7 @@ const designOutcome = (r: NextReads, file: string, call: Call): Placed => {
 			{ scope: "design", contract, slice: contract, slice_file: shown },
 			lane,
 		);
-	if (base === head)
+	if (r.isUnbuilt({ base, candidate: head }))
 		return {
 			where: where(r.laneOf(doc, doc, null)),
 			step: buildOwed(
@@ -134,15 +147,15 @@ const designOutcome = (r: NextReads, file: string, call: Call): Placed => {
 		};
 	const range = { base, candidate: head };
 	const lane = r.laneOf(doc, doc, range);
-	const built: Built = {
+	const owed = owedAt(r, head, (candidate) => ({
 		file: shown,
 		abs: r.abs(file),
 		feature: null,
 		contract,
-		...range,
-		preflight: preflightCall(shown, { ...range, slice: call.slice }),
-	};
-	const owed = judgeBuilt(r.sliceLook, built);
+		base,
+		candidate,
+		preflight: preflightCall(shown, { base, candidate, slice: call.slice }),
+	}));
 	if (owed !== null) return { where: where(lane), step: owed };
 	const end = {
 		kind: "design",
@@ -151,6 +164,7 @@ const designOutcome = (r: NextReads, file: string, call: Call): Placed => {
 		base,
 		head: tip,
 		merged,
+		covered: coveredWork(r.root, tip),
 		merges: targetMergesIn(r.root, { base, tip }),
 		fast: lane.fast,
 		toAccept: [],

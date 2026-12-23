@@ -5,10 +5,11 @@
 // target that is neither ref, is the feature's own work.
 //
 //   targetMerges  for a tip: `work`, the feature's newest own commit under the target
-//                 merges on top of it, and `clean`, the tip with each commit under it that
-//                 only merges without a conflict came after (git merge-tree makes the same
-//                 tree). A review of one of those still covers the tip. A git that cannot
-//                 tell (older than 2.38) counts the merge as solved by hand.
+//                 merges on top of it.
+//   coveredWork   the tip's work, with each commit under it that only merges without a
+//                 conflict came after (git merge-tree makes the same tree): a review of
+//                 one of those still covers the tip. A git that cannot tell (older than
+//                 2.38) counts the merge as solved by hand.
 //   afterMerges   the base of a later slice: the last target merge right after `base`, so
 //                 that the slice is not judged by what the merge brought in.
 //
@@ -16,21 +17,18 @@
 //
 //   isTargetWork  a commit that only a merge of the target brought in.
 //
-// Importable: INTEGRATION_REFS, targetMerges, targetMergesIn, afterMerges, isTargetWork,
-// TargetMerges.
+// Importable: INTEGRATION_REFS, targetMerges, coveredWork, targetMergesIn, afterMerges,
+// isTargetWork, TargetMerges.
 
 import { isAncestor } from "../skills/_shared/acceptance.mjs";
 import { gitProblem } from "./git.ts";
 import type { AbsPath, Rev } from "./packet-types.ts";
+import { workUnder } from "./record-commits.ts";
 import { readGit } from "./status-git.ts";
 
 export const INTEGRATION_REFS = ["origin/HEAD", "main"] as const;
 
-export type TargetMerges = {
-	readonly work: string;
-	/** The tip first. */
-	readonly clean: readonly string[];
-};
+export type TargetMerges = { readonly work: string };
 
 type Merge = { readonly own: string; readonly theirs: string };
 
@@ -74,18 +72,31 @@ const isClean = ({ root, commit }: At, { own, theirs }: Merge): boolean => {
 
 /** What the target merges on top of `tip` stand on, or null when there is none. */
 export const targetMerges = (root: AbsPath, tip: Rev): TargetMerges | null => {
-	const clean = [tip];
 	let work = tip;
 	for (
 		let merge = mergeAt({ root, commit: work });
 		merge !== null;
 		merge = mergeAt({ root, commit: work })
-	) {
-		if (clean.at(-1) === work && isClean({ root, commit: work }, merge))
-			clean.push(merge.own);
+	)
 		work = merge.own;
+	return work === tip ? null : { work };
+};
+
+/** The work a review of which still covers `tip`, newest first: that of the tip, then
+    that under each merge of the target made without a conflict. Commits of Odin's own
+    records on top of any of them are left out (record-commits.ts). */
+export const coveredWork = (root: AbsPath, tip: Rev): readonly Rev[] => {
+	let commit = workUnder(root, tip);
+	const covered = [commit];
+	for (
+		let merge = mergeAt({ root, commit });
+		merge !== null && isClean({ root, commit }, merge);
+		merge = mergeAt({ root, commit })
+	) {
+		commit = workUnder(root, merge.own);
+		covered.push(commit);
 	}
-	return work === tip ? null : { work, clean };
+	return covered;
 };
 
 type Range = { readonly base: string; readonly tip: string };

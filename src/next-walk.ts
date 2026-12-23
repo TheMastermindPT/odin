@@ -10,7 +10,8 @@
 //   while the next slice file has no commit past it, else the walk goes on with this
 //   commit as the next base.
 // The first slice's base is integrationBase (call-context.ts); a later one's is the
-// earlier slice's accepted (or, fast, gate-passed) commit. Slices sharing one build
+// earlier slice's accepted (or, fast, gate-passed) commit, unless that one was accepted
+// again at a fix that came later or holds this slice's work. Slices sharing one build
 // branch: an earlier one's candidate is the commit of its newest preflight line in the
 // branch's history. Past the last slice, next-state.ts postBuild, the range being the
 // last slice's (its base, exclusive, to the head), with the first slice the intent's
@@ -18,6 +19,7 @@
 //
 // Importable: featureOutcome.
 
+import { acceptedBefore } from "./fix-base.ts";
 import {
 	buildOwed,
 	type Call,
@@ -42,7 +44,7 @@ import { sliceCandidate } from "./slice-candidate.ts";
 import { SliceGate } from "./slice-gate.ts";
 import type { FeatureView, SliceView } from "./status-artifacts.ts";
 import { namedSlice } from "./status-resolve.ts";
-import { afterMerges, targetMerges, targetMergesIn } from "./target-merge.ts";
+import { coveredWork, targetMerges, targetMergesIn } from "./target-merge.ts";
 
 /** A slice's place in the walk: passed with its commit, or a step. */
 type Walked =
@@ -174,27 +176,35 @@ class FeatureWalk {
 		);
 	}
 
-	/** True when a preflight of slice `slice` ran at `candidate` or before it. */
-	isBuilt(slice: SliceView, candidate: string): boolean {
-		return this.gate
-			.ownRan(slice)
-			.some(({ commit }) => this.r.reaches(commit, candidate));
-	}
-
 	/** The base of slice `i`: integrationBase for the first, else `prev`. */
 	baseOf(i: number, prev: string | null, candidate: string): string {
 		const slice = this.slices[i] as SliceView;
 		if (i === 0)
-			return firstBase(this.r, candidate, () => this.isBuilt(slice, candidate));
-		// The earlier slice may be accepted at the combined commit that holds this one too.
-		if (prev === candidate && this.isBuilt(slice, candidate))
-			return this.gate.before(i, candidate) || prev;
+			return firstBase(this.r, candidate, () =>
+				this.gate.isBuilt(slice, candidate),
+			);
+		// The earlier slice may be accepted at a commit that holds this one too: the
+		// combined one, or a fix.
+		if (prev !== null && this.gate.isBuilt(slice, prev))
+			return this.workBase(slice, candidate);
 		if (prev !== null)
-			return afterMerges(this.r.root, { base: prev, candidate });
+			return this.gate.startAfter({
+				base: prev,
+				candidate,
+				accepted: acceptedBefore(this.slices, i),
+			});
 		throw unsure(
 			`the slice before ${slice.id} has no accepted commit`,
 			"the developer accepts it first (odin accept), then runs odin next again",
 		);
+	}
+
+	/** The base of `slice`, built up to `commit`, when the commit the slice before it is
+	    accepted at does not tell it. With nothing that does, the whole feature's: too wide
+	    a range hides no review. */
+	workBase(slice: SliceView, commit: string): string {
+		const before = this.gate.before(this.slices.indexOf(slice), commit);
+		return before || firstBase(this.r, commit, () => true);
 	}
 
 	/** The range of slice `i`, unfinished and with a build branch, built on `prev`. */
@@ -204,7 +214,7 @@ class FeatureWalk {
 		const contract = this.contract(slice);
 		const candidate = this.candidate(i, head);
 		const base = this.baseOf(i, prev, candidate);
-		if (base === candidate)
+		if (this.r.isUnbuilt({ base, candidate }))
 			return {
 				where: this.where(slice, this.lane(slice, null), contract),
 				step: buildOwed(
@@ -280,20 +290,30 @@ class FeatureWalk {
 			return false;
 		const head = this.headOf(next);
 		const commit = built.candidate;
-		return head !== commit && this.r.reaches(commit, head);
+		return (
+			this.r.reaches(commit, head) &&
+			!this.r.isUnbuilt({ base: commit, candidate: head })
+		);
+	}
+
+	/** The base of the accepted `slice`. The slice before it, accepted again
+	    after a fix, may stand at a later commit, or at one that holds this slice's work. */
+	acceptedBase(slice: SliceView, { prev, base }: Left): string | null {
+		const accepted = acceptedCommit(slice) ?? "";
+		if (slice === this.slices[0])
+			return firstBase(this.r, accepted, () => true);
+		if (prev === null) return null;
+		if (prev === accepted) return base;
+		const isBefore =
+			this.r.reaches(prev, accepted) && !this.gate.isBuilt(slice, prev);
+		return isBefore ? prev : this.workBase(slice, accepted);
 	}
 
 	/** Where the walk stands past accepted slice `i`. */
 	pastAccepted(i: number, left: Left): Left {
 		const slice = this.slices[i] as SliceView;
 		const accepted = acceptedCommit(slice) ?? "";
-		const sameAsPrev = left.prev === accepted;
-		const base =
-			i === 0
-				? firstBase(this.r, accepted, () => true)
-				: sameAsPrev
-					? left.base
-					: left.prev;
+		const base = this.acceptedBase(slice, left);
 		const lane = this.lane(
 			slice,
 			base === null ? null : { base, candidate: accepted },
@@ -346,6 +366,7 @@ class FeatureWalk {
 			base: range.base,
 			head: range.candidate,
 			merged: targetMerges(this.r.root, range.candidate),
+			covered: coveredWork(this.r.root, range.candidate),
 			merges: targetMergesIn(this.r.root, {
 				base: range.base,
 				tip: range.candidate,
