@@ -162,20 +162,20 @@ describe("the comparison (real ast-grep)", () => {
 	);
 
 	itReal(
-		"a test the scanner loses below a comment that ends in a word and a dot is found by the tree",
+		"comments around a test's name, and a method named like a test, are read alike",
 		() => {
 			const dir = repo({
-				"a.test.ts": '// Read before it.\nit("a", () => {});\n',
+				"a.test.ts": [
+					'// Read before it.\nit("a", () => {});',
+					'it.each([1]) // rows.\n("b", () => {});',
+					'it(/* why. */ "c", () => {});',
+					'/x/.test("d");',
+				].join("\n"),
 			});
-			expect(sweepJson(dir).env.data.disagreements).toEqual([
-				{
-					path: "a.test.ts",
-					test: "a",
-					differs: "missing in scanner",
-					scanner: { found: false },
-					ast: { found: true, lines: [2, 2], skipped: false },
-				},
-			]);
+			expect(sweepJson(dir).env).toMatchObject({
+				verdict: "acceptable",
+				data: { summary: { compared: 3, agreed: 3 } },
+			});
 		},
 		TIMEOUT,
 	);

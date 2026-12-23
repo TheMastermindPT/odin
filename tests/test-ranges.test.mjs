@@ -3,10 +3,68 @@
 // its body across blank lines, comments and a multi-line header.
 
 import { describe, expect, it } from "vitest";
-import { locateTest } from "../skills/_shared/test-ranges.mjs";
+import { locateTest, testFrame } from "../skills/_shared/test-ranges.mjs";
 
 const TITLE = "B1: parses a line";
 const q = JSON.stringify(TITLE);
+
+describe("locateTest: a comment is never part of a call's name", () => {
+	const call = `(${q}, () => {});`;
+	it.each([
+		["a line comment ending in a dot", `// Read before it.\nit${call}`, 2],
+		["one ending in ?.", `// Is it?.\nit${call}`, 2],
+		["one ending in a bracket", `// (see it)\nit${call}`, 2],
+		["a block comment ending in a dot", `/* Read it. */ it${call}`, 1],
+		["a doc comment", `/**\n * Read it.\n */\nit${call}`, 4],
+		["a name ending in skip", `// Not describe.skip.\nit${call}`, 2],
+		["one between the name and its parenthesis", `it // why.\n${call}`, 1],
+		["one before a modifier", `it /* a. */ .only${call}`, 1],
+		["one after the dot", `it. // only x\nonly${call}`, 1],
+		["one after a table", `it.each([1]) // rows.\n${call}`, 1],
+		["one after a tagged table", `it.each\`a\` /* rows. */ ${call}`, 1],
+		["one before the title", `it(// why.\n${q}, () => {});`, 1],
+		["one in type arguments", `it.each</* as is */ Row>([])${call}`, 1],
+	])("%s hides no test", (_name, code, first) => {
+		expect(locateTest(`foo();\n${code}\n`, TITLE, "a.test.ts")).toMatchObject({
+			ok: true,
+			found: true,
+			lines: [first + 1, code.split("\n").length + 1],
+			skipped: false,
+		});
+	});
+
+	it("a comment after a describe's name keeps its skip", () => {
+		const code = `describe.skip // off.\n("g", () => { it${call} });\n`;
+		expect(locateTest(code, TITLE, "a.test.ts")).toMatchObject({
+			found: true,
+			skipped: "unconditional",
+		});
+	});
+
+	it("a comment before an unbraced loop's body still shows the loop", () => {
+		const code = `for (const a of b) // each one.\n\tit${call}\n`;
+		expect(testFrame(code, TITLE, "a.test.ts").unseen).toBe(
+			"it is made inside a loop or another block",
+		);
+	});
+
+	it.each([
+		["a regular expression", `/x/.test(${q});`],
+		["an optional member", `a?.it${call}`],
+		["a member of an element", `a[0].test(${q});`],
+		["a member after a comment", `a() // c.\n  .test(${q});`],
+	])("test on %s is a method of something else, no test", (_name, code) => {
+		expect(locateTest(`${code}\n`, TITLE, "a.test.ts")).toMatchObject({
+			ok: true,
+			found: false,
+		});
+	});
+
+	it("a test spread into a list is still one", () => {
+		const found = locateTest(`[...it${call.slice(0, -1)}];\n`, TITLE, "a.ts");
+		expect(found).toMatchObject({ ok: true, found: true });
+	});
+});
 
 describe("locateTest: only a test-registration call holds a JS/TS title", () => {
 	it.each([
