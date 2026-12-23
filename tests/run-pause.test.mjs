@@ -30,6 +30,13 @@ describe("a clear usage limit message is recognised", () => {
 		"5-hour limit reached ∙ resets 6pm",
 		"Claude AI usage limit reached|1798000000",
 		"Claude usage limit reached. Your limit will reset at 6pm (Europe/Lisbon).",
+		// Any other limit that says when it resets, whatever it is called.
+		"You've hit your Opus limit · resets 3:45pm",
+		"You've hit your Sonnet limit · resets 3:45pm",
+		"You've hit your Some Model 7.1 weekly limit · resets Mon 12:00am",
+		"You've hit your monthly spend limit · raise it at https://example.com/usage · your session limit resets 3:45pm",
+		"You've hit your team's shared budget · ask your admin to raise it · your weekly limit resets Mon 12:00am",
+		"spend limit reached · resets Dec 1",
 	])("%s", (text) => {
 		expect(isLimit(text)).toBe(true);
 	});
@@ -42,6 +49,13 @@ describe("a clear usage limit message is recognised", () => {
 		"Note: You've hit your limit · resets 6pm (UTC)",
 		"You've hit your context limit",
 		"You've hit your rate limit · resets 6pm (UTC)",
+		// Waiting does not lift these: a person raises the limit, or picks another model.
+		"You've hit your monthly spend limit · raise it at https://example.com/usage",
+		"You've hit your individual usage limit",
+		"You've hit your individual spend limit · ask your admin for a higher limit",
+		"Fable limit reached · continuing on Fable 5.1 uses usage credits, and the prompt to confirm went unanswered",
+		"API Error: Server is temporarily limiting requests (not your usage limit)",
+		"I hit the retry limit; the counter resets 3 times.",
 		"",
 	])("an unrelated error is not one: %s", (text) => {
 		expect(isLimit(text)).toBe(false);
@@ -66,6 +80,51 @@ describe("the reset time", () => {
 			resetOf("You've hit your weekly limit · resets Jan 2, 11pm (UTC)", NOW)
 				?.at,
 		).toBe(Date.UTC(2027, 0, 2, 23));
+	});
+
+	it.each([
+		["Mon 12:00am (Europe/Lisbon)", Date.UTC(2026, 11, 28), "Europe/Lisbon"],
+		["Mon 12:00am (UTC)", Date.UTC(2026, 11, 28), "UTC"],
+		["Monday at 9am (Asia/Tokyo)", Date.UTC(2026, 11, 28), "Asia/Tokyo"],
+		["Wed 1am (UTC)", Date.UTC(2026, 11, 23, 1), "UTC"],
+		// The day is that of the zone: in Tokyo it is Tuesday until 15:00 UTC.
+		["Tue 11:45pm (Asia/Tokyo)", Date.UTC(2026, 11, 22, 14, 45), "Asia/Tokyo"],
+		["Tue 6pm (UTC)", Date.UTC(2026, 11, 22, 18), "UTC"],
+		// Just passed is the past; hours ago is a week from then.
+		["Tue 2pm (UTC)", Date.UTC(2026, 11, 22, 14), "UTC"],
+		["Tue 9am (UTC)", Date.UTC(2026, 11, 29, 9), "UTC"],
+		["Dec 25 at 3pm (UTC)", Date.UTC(2026, 11, 25, 15), "UTC"],
+		// The zone may stand without brackets, and a date alone is midnight UTC.
+		["on January 1 at 00:00 UTC", Date.UTC(2027, 0, 1), "UTC"],
+		["Jan 1", Date.UTC(2027, 0, 1), "UTC"],
+	])(
+		"a weekday and the other documented forms: resets %s",
+		(form, at, zone) => {
+			expect(
+				resetOf(`You've hit your weekly limit · resets ${form}`, NOW),
+			).toEqual({ at, zone });
+		},
+	);
+
+	it("a weekday across a change of the clock keeps the time on the wall", () => {
+		const before = Date.UTC(2026, 2, 25, 12);
+		expect(
+			resetOf(
+				"You've hit your weekly limit · resets Mon 12:00am (Europe/Lisbon)",
+				before,
+			)?.at,
+		).toBe(Date.UTC(2026, 2, 29, 23));
+	});
+
+	it("without a zone it is this computer's", () => {
+		const read = resetOf(
+			"You've hit your weekly limit · resets Mon 12:00am",
+			NOW,
+		);
+		const at = new Date(read?.at ?? Number.NaN);
+		expect([at.getDay(), at.getHours(), at.getMinutes()]).toEqual([1, 0, 0]);
+		expect(read?.at).toBeGreaterThan(NOW);
+		expect((read?.at ?? 0) - NOW).toBeLessThan(8 * 24 * HOUR);
 	});
 
 	it("reads a time with more words after it on the same line", () => {
@@ -118,6 +177,10 @@ describe("the reset time", () => {
 		"You've hit your limit · resets soon",
 		"You've hit your limit · resets 6pm (Mars/Olympus)",
 		"You've hit your limit · resets 25:00 (UTC)",
+		"You've hit your weekly limit · resets Mon 25:00 (UTC)",
+		"You've hit your weekly limit · resets Moonday 6pm (UTC)",
+		"You've hit your limit · resets 6pm QQQ",
+		"You've hit your limit · resets Dec 45",
 	])("cannot be read from: %s", (text) => {
 		expect(resetOf(text, NOW)).toBeNull();
 	});
@@ -146,14 +209,60 @@ describe("what the run does at the limit", () => {
 	});
 
 	it("goes on a minute later when the reset time has passed already, as with a clock that is off", () => {
-		for (const hour of ["2pm", "9am"])
-			expect(
-				pauseOf(`You've hit your limit · resets ${hour} (UTC)`, NOW, 0),
-			).toEqual({
+		expect(pauseOf("You've hit your limit · resets 2pm (UTC)", NOW, 0)).toEqual(
+			{
 				kind: "wait",
 				until: NOW + MIN,
-				line: `Claude usage limit reached; its reset time ${hour === "2pm" ? "14" : "09"}:00 (UTC) has passed already, so it goes on in 1 min, and another feature may start meanwhile. Stop with Ctrl+C.`,
-			});
+				line: "Claude usage limit reached; its reset time 14:00 (UTC) has passed already, so it goes on in 1 min, and another feature may start meanwhile. Stop with Ctrl+C.",
+			},
+		);
+	});
+
+	it("a clock time hours behind is tomorrow's: it stops and names that day", () => {
+		expect(pauseOf("You've hit your limit · resets 9am (UTC)", NOW, 0)).toEqual(
+			{
+				kind: "stop",
+				why: "Claude usage limit reached; it resets at Dec 23 09:00 (UTC), more than 12 h from now, so odin run stops instead of waiting",
+			},
+		);
+	});
+
+	it("a message seen hours after it was said counts from when it was said", () => {
+		const text = "You've hit your limit · resets 6pm (UTC)";
+		const later = NOW + 11 * HOUR;
+		expect(pauseOf(text, later, 0, NOW)).toMatchObject({
+			kind: "wait",
+			until: later + MIN,
+		});
+		const weekly = "You've hit your weekly limit · resets Tue 6pm (UTC)";
+		expect(pauseOf(weekly, later, 0, NOW)).toMatchObject({
+			kind: "wait",
+			until: later + MIN,
+		});
+	});
+
+	it("a weekly limit with a weekday: waits when it is near, else stops and names the date", () => {
+		const weekly = "You've hit your weekly limit · resets Mon 12:00am (UTC)";
+		expect(pauseOf(weekly, NOW, 0)).toEqual({
+			kind: "stop",
+			why: "Claude usage limit reached; it resets at Dec 28 00:00 (UTC), more than 12 h from now, so odin run stops instead of waiting",
+		});
+		expect(pauseOf(weekly, Date.UTC(2026, 11, 27, 20), 0)).toMatchObject({
+			kind: "wait",
+			until: Date.UTC(2026, 11, 28) + MIN,
+		});
+	});
+
+	it("says the words of a reset time that it cannot read", () => {
+		expect(
+			pauseOf("You've hit your limit · resets soon · see /usage", NOW, 0),
+		).toMatchObject({
+			kind: "wait",
+			until: NOW + RETRY_MS,
+			line: expect.stringContaining(
+				'its reset time cannot be read ("resets soon"), so it tries again every 15 min',
+			),
+		});
 	});
 
 	it("the 5-hour limit seen in a trial: waits until ten past six", () => {

@@ -185,9 +185,11 @@ describe("bin/odin", () => {
 	});
 
 	it("bin/odin.cmd only calls bin/odin, so it needs no gate of its own", () => {
-		expect(readFileSync(`${ODIN}.cmd`, "utf-8").trim()).toBe(
-			'@node "%~dp0odin" %*',
-		);
+		const lines = readFileSync(`${ODIN}.cmd`, "utf-8").trim().split("\n");
+		expect(lines.at(-1)).toBe('@node "%~dp0odin" %*');
+		// The others only hand over the line that cmd.exe got (src/cmd-line.ts).
+		for (const line of lines.slice(0, -1))
+			expect(line).toMatch(/^@(?:rem|setlocal|set "ODIN_CMD_LINE=) ?/);
 	});
 
 	it("a normal run is unchanged, also when ODIN_NODE_REEXEC is already set", () => {

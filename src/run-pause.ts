@@ -1,13 +1,17 @@
 // run-pause.ts: what `odin run` does when a turn ended at Claude's usage limit, as in
 //   You've hit your limit · resets 6pm (Europe/Lisbon)
-//   You've hit your weekly limit · resets Dec 23, 11pm
-// Only a failed result that begins with such a message counts (isLimit); any other error
-// stops the run as before. The reset time is read in the time zone the message names, or
-// this computer's when it names none (resetOf). Then the run (pauseOf)
+//   You've hit your weekly limit · resets Mon 12:00am
+//   You've hit your Opus limit · resets 3:45pm
+// Only a failed result that begins with such a message counts (isLimit): a limit of the
+// plan, or any limit or budget that says when it resets, whatever name it has. Without a
+// reset, a limit with another name (a spend limit, an individual one) needs a person, so
+// it stops the run, as any other error does. The reset time is read in the time zone the
+// message names, or this computer's when it names none (resetOf): a clock time, or one on
+// a weekday, is the next such time after the message was said, or up to BEHIND_MS before
+// it (a clock that is off); a date is the nearest one. Then the run (pauseOf)
 //   waits   until a minute after the reset, when that is at most MAX_WAIT_MS away, or
-//           has passed already (a clock that is off: a clock time less than MAX_WAIT_MS
-//           ago, or a date nearer behind than ahead); RETRY_MS when the time cannot be
-//           read. A run that waits holds no place of run.max_features;
+//           has passed already; RETRY_MS when the time cannot be read, which it says.
+//           A run that waits holds no place of run.max_features;
 //   stops   when the reset is further away, since the computer need not stay on for days;
 //           when the limit came again right after going on MAX_AGAIN times in a row; or
 //           when a limit without a readable time is still there after MAX_WAIT_MS.
@@ -27,30 +31,57 @@ export const RETRY_MS = 15 * MIN;
 export const MAX_AGAIN = 3;
 /** How long after the reset the run goes on: the limit may lift a little late. */
 const SLACK_MS = MIN;
+/** How far a reset may lie before its message, with a clock that is off. */
+const BEHIND_MS = HOUR;
+/** The most that is shown of a reset that cannot be read. */
+const MAX_WORDS = 60;
 
 /** What the session is told when it goes on. */
 export const CONTINUE =
 	"The usage limit has reset; continue where you stopped.";
 
-const LIMIT =
+/** The limits of a plan, which lift by themselves also when no reset is named. */
+const PLAN =
 	/^(?:you['’]ve hit your (?:(?:5-hour|weekly|session|daily|usage) )?limit|claude (?:ai )?usage limit reached|(?:5-hour|weekly|daily|session) limit reached)(?![\w-])/i;
+/** Any limit or budget, whatever words name it, such as a model. */
+const NAMED =
+	/^(?:you['’]ve hit your (?:[^\s·|]+ ){0,8}?(?:limit|budget)|(?:[^\s·|]+ ){1,8}?limit reached)(?![\w-])/i;
+/** Limits of one request or of a conversation: they are no use of the plan. */
+const OTHER = /^[^·|]*\b(?:rate|context) limit/i;
+/** The reset that a message names, up to the end of that part of the line. */
+const NAMED_RESET = /\b(?:resets\b|reset (?:at|on)\b)[^·|]*/i;
 
-/** Whether `text`, the result of a failed turn, is Claude's usage limit. */
-export const isLimit = (text: string): boolean => LIMIT.test(text.trim());
+const firstLine = (text: string): string => text.trim().split("\n")[0] ?? "";
+
+/** Whether `text`, the result of a failed turn, is a limit that a wait lifts: one of the
+    plan, or any other that says when it resets. */
+export const isLimit = (text: string): boolean => {
+	const line = firstLine(text);
+	if (PLAN.test(line)) return true;
+	return NAMED.test(line) && NAMED_RESET.test(line) && !OTHER.test(line);
+};
 
 /** When a limit resets, and the time zone it was said in. */
 export type Reset = { readonly at: number; readonly zone: string };
 
 const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+const DAYS = "sun mon tue wed thu fri sat".split(" ");
 const EPOCH = /\|(\d{10})\s*$/;
-/** `6pm`, `18:30` or `Dec 23, 11pm`, with what may follow on the line left out. */
-const TIME = String.raw`(?:[a-z]{3}[a-z]*\.?\s+\d{1,2},?\s+(?:at\s+)?)?\d{1,2}(?::\d{2})?\s*(?:[ap]m)?`;
+const DATE = String.raw`(?<month>[a-z]{3})[a-z]*\.?\s+(?<day>\d{1,2})`;
+const WEEKDAY = String.raw`(?<weekday>sun|mon|tue|wed|thu|fri|sat)(?:s|nes|rs?|ur)?(?:day)?\.?`;
+const CLOCK = String.raw`(?<hours>\d{1,2})(?::(?<minutes>\d{2}))?\s*(?<half>[ap]m)?`;
+/** `6pm`, `18:30`, `Mon 12:00am` or `Dec 23, 11pm`, with what may follow on the line. */
 const RESET = new RegExp(
-	String.raw`\bresets?\s+(?:at\s+)?(${TIME})(?![\w:])(?:\s*\(([^()]+)\))?`,
+	String.raw`\bresets?\s+(?:at\s+|on\s+)?(?:(?:${DATE}|${WEEKDAY}),?\s+(?:at\s+)?)?${CLOCK}(?![\w:])(?<rest>.*)`,
 	"i",
 );
-const WHEN =
-	/^(?:([a-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*([ap]m)?$/i;
+/** `Dec 1`: a date alone, which is midnight UTC (the spend limit of a gateway). */
+const RESET_DATE = new RegExp(
+	String.raw`\bresets?\s+(?:on\s+)?${DATE}(?![\w:])`,
+	"i",
+);
+/** The zone right behind the time: `(Europe/Lisbon)`, or `UTC` without brackets. */
+const ZONE = /^\s*\(([^()]+)\)|^\s+([A-Z]{3,5})\b/;
 
 type Wall = {
 	readonly year: number;
@@ -115,7 +146,12 @@ const instantOf = (zone: string, wall: Wall): number => {
 type When = Omit<Wall, "year" | "month" | "day"> & {
 	/** The month (1 to 12) and day, or null for the next time the clock shows it. */
 	readonly date: { readonly month: number; readonly day: number } | null;
+	/** The day of the week (0 is Sunday), or null when none is named. */
+	readonly weekday: number | null;
 };
+
+/** The parts of a reset as the message has them. */
+type Parts = { readonly [name: string]: string | undefined };
 
 const hourOf = (hour: number, half: string | undefined): number | null => {
 	if (half === undefined) return hour <= 23 ? hour : null;
@@ -137,51 +173,75 @@ const dateOf = (
 		: { month: index + 1, day: number };
 };
 
-/** `6pm`, `18:30` or `Dec 23, 11pm`; null for anything else. */
-const whenOf = (text: string): When | null => {
-	const found = WHEN.exec(text.trim());
-	if (found === null) return null;
-	const [, month, day, hours = "", minutes = "0", half] = found;
-	const hour = hourOf(Number(hours), half);
+/** What the parts say; null when there is no such time or date. */
+const whenOf = (parts: Parts): When | null => {
+	const { hours = "0", minutes = "0" } = parts;
+	const hour = hourOf(Number(hours), parts.half);
 	const minute = Number(minutes);
-	const date = dateOf(month, day);
+	const date = dateOf(parts.month, parts.day);
 	const isTime = hour !== null && minute <= 59;
-	return isTime && date !== undefined ? { hour, minute, date } : null;
+	if (!isTime || date === undefined) return null;
+	const name = parts.weekday?.toLowerCase();
+	const weekday = name === undefined ? null : DAYS.indexOf(name);
+	return { hour, minute, date, weekday };
 };
 
-/** The next moment, from about `now`, that the clock in `zone` shows `when`. */
-const nextAt = (
+/** The day of the week of the date on `wall`. */
+const weekdayOf = (wall: Wall): number => new Date(utcOf(wall)).getUTCDay();
+
+/** The next time from `from` on, on `weekday` if one is given, that the clock in `zone`
+    shows this hour and minute. */
+const nextClock = (
 	zone: string,
-	{ hour, minute, date }: When,
-	now: number,
+	{ hour, minute, weekday }: When,
+	from: number,
 ): number => {
-	const today = wallOf(zone, now);
-	if (date === null) {
-		const at = instantOf(zone, { ...today, hour, minute });
-		return at < now - MAX_WAIT_MS
-			? instantOf(zone, { ...today, day: today.day + 1, hour, minute })
-			: at;
-	}
-	// The year that puts it nearest to now: a date just passed is the past.
-	const years = [today.year - 1, today.year, today.year + 1];
-	const ats = years.map((year) =>
+	const today = wallOf(zone, from);
+	const ahead = weekday === null ? 0 : (weekday - weekdayOf(today) + 7) % 7;
+	const step = weekday === null ? 1 : 7;
+	const [first, later] = [ahead, ahead + step].map((days) =>
+		instantOf(zone, { ...today, day: today.day + days, hour, minute }),
+	) as [number, number];
+	return first < from ? later : first;
+};
+
+/** The moment, for a message said at `said`, that the clock in `zone` shows `when`. */
+const momentOf = (zone: string, when: When, said: number): number => {
+	const { date, hour, minute } = when;
+	if (date === null) return nextClock(zone, when, said - BEHIND_MS);
+	// The year that puts it nearest: a date just passed is the past.
+	const { year: now } = wallOf(zone, said);
+	const ats = [now - 1, now, now + 1].map((year) =>
 		instantOf(zone, { year, ...date, hour, minute }),
 	);
-	const away = (at: number): number => Math.abs(at - now);
+	const away = (at: number): number => Math.abs(at - said);
 	return ats.reduce((best, at) => (away(at) < away(best) ? at : best));
 };
 
-/** When the limit that `text` tells resets, seen at `now`; null when it cannot be read. */
-export const resetOf = (text: string, now: number): Reset | null => {
-	const line = text.trim().split("\n")[0] ?? "";
+/** The reset that `line` names, as its parts and its zone; null when it has no known
+    form. */
+const readReset = (
+	line: string,
+): { readonly parts: Parts; readonly zone: string } | null => {
+	const parts = RESET.exec(line)?.groups;
+	if (parts !== undefined) {
+		const [, inBrackets, bare] = ZONE.exec(parts.rest ?? "") ?? [];
+		return { parts, zone: inBrackets?.trim() ?? bare ?? localZone() };
+	}
+	const day = RESET_DATE.exec(line)?.groups;
+	return day === undefined ? null : { parts: day, zone: "UTC" };
+};
+
+/** When the limit that `text` tells resets, said at `said`; null when it cannot be read. */
+export const resetOf = (text: string, said: number): Reset | null => {
+	const line = firstLine(text);
 	const epoch = EPOCH.exec(line);
 	if (epoch !== null) return { at: Number(epoch[1]) * 1000, zone: localZone() };
-	const found = RESET.exec(line);
-	if (found === null) return null;
-	const zone = found[2]?.trim() ?? localZone();
-	const when = whenOf(found[1] ?? "");
-	if (when === null || !isZone(zone)) return null;
-	return { at: nextAt(zone, when, now), zone };
+	const found = readReset(line);
+	if (found === null || !isZone(found.zone)) return null;
+	const { parts, zone } = found;
+	const when = whenOf(parts);
+	return when === null ? null : { at: momentOf(zone, when, said), zone };
 };
 
 const pad = (n: number): string => String(n).padStart(2, "0");
@@ -208,7 +268,13 @@ const MAX_WAIT_TEXT = `${MAX_WAIT_MS / HOUR} h`;
 
 const stop = (why: string): Pause => ({ kind: "stop", why });
 
-const unreadPause = (now: number, again: number): Pause =>
+/** ` ("resets soon")`: the reset that `text` names, when it names one. */
+const wordsOfReset = (text: string): string => {
+	const words = NAMED_RESET.exec(firstLine(text))?.[0].trim() ?? "";
+	return words === "" ? "" : ` ("${words.slice(0, MAX_WORDS)}")`;
+};
+
+const unreadPause = (text: string, now: number, again: number): Pause =>
 	again * RETRY_MS >= MAX_WAIT_MS
 		? stop(
 				`${LIMIT_TEXT}, and it was still there after ${MAX_WAIT_TEXT} of trying every ${RETRY_TEXT}`,
@@ -216,7 +282,7 @@ const unreadPause = (now: number, again: number): Pause =>
 		: {
 				kind: "wait",
 				until: now + RETRY_MS,
-				line: `${LIMIT_TEXT}; its reset time cannot be read, so it tries again every ${RETRY_TEXT}${MEANWHILE}`,
+				line: `${LIMIT_TEXT}; its reset time cannot be read${wordsOfReset(text)}, so it tries again every ${RETRY_TEXT}${MEANWHILE}`,
 			};
 
 const resetPause = (reset: Reset, now: number, again: number): Pause => {
@@ -243,10 +309,16 @@ const resetPause = (reset: Reset, now: number, again: number): Pause => {
 };
 
 /** What to do at the limit that `text` tells, at `now`, when it came right after going
-    on `again` times in a row. */
-export const pauseOf = (text: string, now: number, again: number): Pause => {
-	const reset = resetOf(text, now);
+    on `again` times in a row. `said` is when Claude Code printed it: a computer that
+    slept sees it later, and its reset may lie between. */
+export const pauseOf = (
+	text: string,
+	now: number,
+	again: number,
+	said = now,
+): Pause => {
+	const reset = resetOf(text, said);
 	return reset === null
-		? unreadPause(now, again)
+		? unreadPause(text, now, again)
 		: resetPause(reset, now, again);
 };

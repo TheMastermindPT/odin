@@ -32,7 +32,7 @@
 //   126  the command is there but cannot start
 //   127  there is no such command
 //
-// Importable: queueCommand, defaultLabel.
+// Importable: queueCommand, defaultLabel, BROKEN.
 
 import { writeSync } from "node:fs";
 import { homedir, hostname, constants as osConstants } from "node:os";
@@ -67,7 +67,7 @@ const USAGE =
 	"odin queue [--slots <n>] [--max-wait <minutes>] [--label <text>] (--mutation <base> | -- <command> [args...])";
 
 const GAVE_UP = 124;
-const BROKEN = 125;
+export const BROKEN = 125;
 const CANNOT_START = 126;
 const NOT_FOUND = 127;
 

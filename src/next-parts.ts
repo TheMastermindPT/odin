@@ -151,7 +151,7 @@ const fileName = ({ file }: SliceView): string => basename(file, ".md");
     or null; an Unsure when the field cannot be read. An id may be written as the slice's
     id or as its file name (`02-s2`), which some id could be as well. */
 export const laterSlice = (
-	r: NextReads,
+	r: Pick<NextReads, "laterSlicesOf">,
 	{ intent, slices }: FeatureView,
 ): string | null => {
 	if (intent === null) return null;

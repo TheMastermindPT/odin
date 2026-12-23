@@ -94,6 +94,7 @@ const needIn = (
 	if (chain === null) return null;
 	return {
 		map: map.path,
+		needs: needs.path,
 		reason: `${nameOf(needs)} needs ${nameOf(given)} (${map.path}: ${chain.join(" -> ")})`,
 	};
 };

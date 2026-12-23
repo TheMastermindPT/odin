@@ -8,6 +8,12 @@
 //                  it, as the window's cycle hook kept it (hooks/record-cycle-event.mjs),
 //                  starts the run anyway: no flag does, so no session can say it for them;
 //   the others     one line each, and what a clear cannot see, once.
+// A feature that waits (for an answer, a decision or the usage limit) is still under way
+// and is checked too, though it takes no place of run.max_features: its run was let go
+// once (the marker below), its worktree is there and its branch names it, and it is not
+// finished (overlap-side.ts). So one that is done holds nothing, and one that is given up
+// holds nothing once its worktree is removed or on another branch. Only the feature that
+// needs the other is held by a waiting one: the needed one may start beside it.
 // Once a run is let go, alone or beside others, a marker in the run's folder says which
 // feature started: later runs of it are never stopped by the check (markStarted). Another
 // feature in the same worktree is checked again.
@@ -18,6 +24,7 @@
 // START_ANYWAY, ONE_AFTER.
 
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { ANSWER_WINDOW_MS, isFreshHere } from "../skills/_shared/approval.mjs";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
@@ -28,9 +35,13 @@ import {
 	clearNote,
 	isFlagged,
 	type Pair,
+	type Reader,
+	readerOf,
 } from "./overlap-pairs.ts";
+import { isActive } from "./overlap-side.ts";
 import type { AbsPath } from "./packet-types.ts";
 import { readAnswerOf } from "./run-answer.ts";
+import { logAt, mainOf, pathsOf } from "./run-fleet.ts";
 import { readJson, writeJson } from "./run-overlap-file.ts";
 import { Stopped } from "./run-step.ts";
 import type { Repo } from "./status-git.ts";
@@ -155,25 +166,86 @@ const askOf = (pairs: readonly Pair[], own: AbsPath, id: string): Gate => {
 	};
 };
 
-/** What the start of the run in `own` does beside the features at work in `others`.
-    `window` is the checkout whose hook keeps the developer's answers. */
-export const gateStart = (
+/** Whether the worktree at `path` holds an unfinished feature whose run was let go once,
+    at work now or not. A marker that cannot be read was written by such a run. */
+const isUnderWay = (repo: Home, path: string, read: Reader): boolean => {
+	const folder = logAt(repo, path).root;
+	if (!existsSync(join(folder, STARTED_FILE))) return false;
+	try {
+		const status = read(path);
+		return (
+			isActive(status) && isStarted(folder, status.picked.current?.slug ?? null)
+		);
+	} catch {
+		return true;
+	}
+};
+
+/** The linked worktrees, other than `own` and those of `others`, whose feature is under
+    way but waits: for an answer, a decision or the usage limit. */
+const waitingBeside = (
 	repo: Home,
-	at: {
-		readonly own: AbsPath;
-		readonly others: readonly AbsPath[];
-		readonly window: Repo;
-		readonly now: number;
-	},
-): Gate => {
-	const { own, others } = at;
-	if (others.length === 0) return { kind: "go", lines: [] };
-	const { pairs } = checkPairs(repo, [own, ...others], { only: own });
-	const refused = pairs.find((p) => p.result === "depends");
+	{ own, others }: Pick<Start, "own" | "others">,
+	read: Reader,
+): readonly string[] => {
+	const main = mainOf(repo);
+	const known = new Set([own, ...others].map(cycleShardId));
+	return pathsOf(repo).filter(
+		(path) =>
+			path !== main &&
+			!known.has(cycleShardId(path)) &&
+			isUnderWay(repo, path, read),
+	);
+};
+
+/** Whether `pair` is of a feature that waits and needs the one in `own`: that one may
+    start, or neither could ever go on. */
+const isWaitedFor = (
+	pair: Pair,
+	own: AbsPath,
+	waiting: readonly string[],
+): boolean =>
+	pair.result === "depends" &&
+	pair.needs !== own &&
+	waiting.includes(otherOf(pair, own));
+
+/** The pairs that may stop the start in `own`, and a line for each other one. */
+const sortedPairs = (
+	pairs: readonly Pair[],
+	own: AbsPath,
+	waiting: readonly string[],
+): { readonly checked: readonly Pair[]; readonly free: readonly string[] } => {
+	const isFree = (pair: Pair) => isWaitedFor(pair, own, waiting);
+	return {
+		checked: pairs.filter((pair) => !isFree(pair)),
+		free: pairs.filter(isFree).map((pair) => goLine(pair, own)),
+	};
+};
+
+type Start = {
+	readonly own: AbsPath;
+	readonly others: readonly AbsPath[];
+	readonly window: Repo;
+	readonly now: number;
+};
+
+/** What the start of the run in `own` does beside the features at work in `others`, and
+    those under way that wait. `window` is the checkout whose hook keeps the developer's
+    answers. */
+export const gateStart = (repo: Home, at: Start): Gate => {
+	const { own } = at;
+	const read = readerOf();
+	const waiting = waitingBeside(repo, at, read);
+	// In one order, so that the question keeps its id when a feature stops or goes on.
+	const beside = [...at.others, ...waiting].sort();
+	if (beside.length === 0) return { kind: "go", lines: [] };
+	const { pairs } = checkPairs(repo, [own, ...beside], { only: own, read });
+	const { checked, free } = sortedPairs(pairs, own, waiting);
+	const refused = checked.find((p) => p.result === "depends");
 	if (refused !== undefined) return { kind: "depends", reason: refused.reason };
-	const asked = pairs.filter(isFlagged);
-	if (asked.length === 0) return { kind: "go", lines: goLines(pairs, own) };
+	const asked = checked.filter(isFlagged);
+	const go: Gate = { kind: "go", lines: [...free, ...goLines(checked, own)] };
+	if (asked.length === 0) return go;
 	const id = idOf(own, asked);
-	if (!isStartAnyway(at.window, id, at.now)) return askOf(asked, own, id);
-	return { kind: "go", lines: goLines(pairs, own) };
+	return isStartAnyway(at.window, id, at.now) ? go : askOf(asked, own, id);
 };

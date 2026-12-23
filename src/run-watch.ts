@@ -61,14 +61,17 @@ export class Limited extends Stopped {
 	readonly said: string;
 	/** Whether the model answered in this turn. */
 	readonly isReached: boolean;
+	/** When Claude Code printed them (ms). */
+	readonly saidAt: number;
 	constructor(
 		why: string,
-		{ said, isReached }: Pick<Limited, "said" | "isReached">,
+		{ said, isReached, saidAt }: Pick<Limited, "said" | "isReached" | "saidAt">,
 		detail: readonly string[],
 	) {
 		super(why, detail);
 		this.said = said;
 		this.isReached = isReached;
+		this.saidAt = saidAt;
 	}
 }
 
@@ -260,8 +263,11 @@ class Watcher {
 			`session: claude --resume ${turn.id}`,
 		];
 		const { failure, text } = this.#told;
-		if (failure !== null && isLimit(text))
-			return new Limited(what, { said: plain(text), isReached }, detail);
+		if (failure !== null && isLimit(text)) {
+			const saidAt = this.#stream.changedAt ?? this.#w.now();
+			const how = { said: plain(text), isReached, saidAt };
+			return new Limited(what, how, detail);
+		}
 		return isReached
 			? new Stopped(
 					`${what}; run odin run again to start the step anew${ASKS_FIRST}, or ${answerWith(turn, "go on")} to let the same session go on`,

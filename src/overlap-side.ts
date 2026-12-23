@@ -1,5 +1,6 @@
 // overlap-side.ts: one feature's worktree as the pair check (overlap-pairs.ts) reads it:
-//   feature   the one its branch names (status-read.ts pickNamed), unless finished;
+//   feature   the one its branch names (status-read.ts pickNamed), unless finished: every
+//             slice is, and `later_slices` of its intent names no other;
 //   files     those its branch changed since its merge-base with the default branch
 //             (`origin/HEAD`, else `main`, else `master`; `git diff --name-only`), those
 //             changed and not committed yet, the new files git does not track (ignored
@@ -12,7 +13,12 @@
 //
 // Importable: readSide, isActive, SideRead.
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { splitFrontmatter } from "../skills/_shared/frontmatter.mjs";
+import { laterSlices } from "../skills/_shared/later-slices.mjs";
 import { gitProblem, nulFields } from "./git.ts";
+import { laterSlice } from "./next-parts.ts";
 import type { Side } from "./overlap-kinds.ts";
 import type { AbsPath } from "./packet-types.ts";
 import {
@@ -87,11 +93,31 @@ const declaredOf = (
 		return files;
 	});
 
-/** The feature the branch of `read` names, unless it is finished. */
+/** The slices that the intent `file` plans after the first one. */
+const plannedIn =
+	(home: AbsPath) =>
+	(file: string): readonly string[] => {
+		const text = readFileSync(join(home, file), "utf-8");
+		const { fm } = splitFrontmatter(text.replace(/^\uFEFF/, ""));
+		return laterSlices(fm.later_slices);
+	};
+
+/** Whether the intent of `feature` plans a slice that has no file yet, as `odin next`
+    reads it. An intent that cannot be read may plan one. */
+const hasSliceOwed = ({ home }: StatusRead, feature: FeatureView): boolean => {
+	try {
+		return laterSlice({ laterSlicesOf: plannedIn(home) }, feature) !== null;
+	} catch {
+		return true;
+	}
+};
+
+/** The feature the branch of `read` names, unless it is finished: every slice is, and
+    its intent plans no other. */
 const featureOf = (read: StatusRead): FeatureView | null => {
 	const { current, currentBy } = read.picked;
 	if (current === null || currentBy !== "branch") return null;
-	return isFinished(current) ? null : current;
+	return isFinished(current) && !hasSliceOwed(read, current) ? null : current;
 };
 
 /** A slice that says something: approved, or built. */
