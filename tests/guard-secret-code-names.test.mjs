@@ -85,6 +85,19 @@ describe("names of code in a program or a written text", () => {
 		expect(run(command)).toBe(null);
 	});
 
+	it.each([
+		["a keyword argument in python", python("print(dict(env=g.env))")],
+		["an assignment in python", python("k=s.key\nprint(k)")],
+		["an assignment in node", node("x=g.env;")],
+	])("no decision: %s", (_name, command) => {
+		expect(run(command)).toBe(null);
+	});
+
+	it("an assigned name is denied when a file of that name is really there", () => {
+		expect(run(node("x=runner.env;"), full)).not.toBe(null);
+		expect(run(python("k=item.key"), full)).not.toBe(null);
+	});
+
 	it("is denied when a file of that name is really there", () => {
 		expect(run(node("use( runner.env )"), full)).not.toBe(null);
 	});
@@ -219,16 +232,19 @@ describe("what is still denied by name, with no such file there", () => {
 			"a written body piped to a shell",
 			"cat <<'EOF' | bash\ngit show HEAD -- server.key\nEOF",
 		],
-		[
-			"the command line of the program",
-			"node --env-file=prod.env - <<'EOF'\n1\nEOF",
-		],
 		["a command after the program", "node - <<'EOF'\n1\nEOF\ncat server.key"],
 		["a command line", "git show HEAD -- server.key"],
 		["a search in history", "git log -p -- runner.env"],
 	])("denied: %s", (_name, command) => {
 		expect(run(command)).not.toBe(null);
 	});
+});
+
+// Until 0.3.0 this was denied by name with no such file there.
+it("the command line of a program counts when the file it names is there", () => {
+	const command = "node --env-file=runner.env - <<'EOF'\n1\nEOF";
+	expect(run(command)).toBe(null);
+	expect(run(command, full)).not.toBe(null);
 });
 
 describe("the environment object of a program", () => {

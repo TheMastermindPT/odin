@@ -105,16 +105,79 @@ describe("the queue's slots", () => {
 		expect(turns[2].holders.map(({ label }) => label)).toEqual(["a", "b"]);
 	});
 
-	it("a caller that wants one slot waits for a holder of any slot", () => {
+	it("a caller that asks for one slot runs beside a holder that asked for two", () => {
 		const w = world(2);
 		const [a, b] = [w.open(), w.open()];
 		const first = a.tryTake(a.join(who("a")));
 		b.tryTake(b.join(who("b")));
 		releaseSlot(first.held);
 		const c = w.open(1);
+		expect(c.tryTake(c.join(who("c"))).held).not.toBeNull();
+		const d = w.open(1);
+		expect(d.tryTake(d.join(who("d")))).toMatchObject({
+			held: null,
+			ahead: 0,
+			holders: [{ label: "c" }, { label: "b" }],
+		});
+	});
+
+	it("a caller that asks for one slot first in line leaves no slot empty that a later one asked for", () => {
+		const w = world();
+		const [a, b, c] = [w.open(1), w.open(1), w.open(2)];
+		a.tryTake(a.join(who("a")));
+		const [second, third] = [b.join(who("b")), c.join(who("c"))];
+		expect(c.tryTake(third)).toMatchObject({ held: null, ahead: 1 });
+		expect(b.tryTake(second).held).not.toBeNull();
+		expect(c.tryTake(third)).toMatchObject({
+			held: null,
+			ahead: 0,
+			holders: [{ label: "a" }, { label: "b" }],
+		});
+	});
+
+	it("callers that all ask for one slot still run one at a time", () => {
+		const w = world();
+		const [a, b] = [w.open(), w.open()];
+		a.tryTake(a.join(who("a")));
+		const ticket = b.join(who("b"));
+		b.tryTake(ticket);
+		expect(b.tryTake(ticket)).toMatchObject({
+			held: null,
+			holders: [{ label: "a" }],
+		});
+	});
+
+	it("a caller that asked for two and died, waiting or running, gives no slot more", () => {
+		const w = world();
+		const [a, b, c] = [w.open(1), w.open(2), w.open(1)];
+		const held = a.tryTake(a.join(who("a")));
+		const other = b.tryTake(b.join(who("b")));
+		reclaim(other.held, { pid: DEAD });
+		const waiting = join(w.root, "waiting");
+		writeFileSync(join(waiting, `000000000000001-${DEAD}-1`), "2");
+		const quiet = join(waiting, `000000000000002-${process.ppid}-1`);
+		writeFileSync(quiet, "2");
+		lastSeen(quiet, twoMinutesAgo());
 		expect(c.tryTake(c.join(who("c")))).toMatchObject({
 			held: null,
-			holders: [{ label: "b" }],
+			holders: [{ label: "a" }],
+		});
+		expect(held.held).not.toBeNull();
+	});
+
+	it("files of an older Odin, without the number of slots, count as one", () => {
+		const w = world();
+		const a = w.open(2);
+		const first = a.tryTake(a.join(who("a")));
+		reclaim(first.held, { slots: undefined });
+		writeFileSync(
+			join(w.root, "waiting", `999999999999999-${process.pid}-9`),
+			"",
+		);
+		const b = w.open(1);
+		expect(b.tryTake(b.join(who("b")))).toMatchObject({
+			held: null,
+			holders: [{ label: "a" }],
 		});
 	});
 

@@ -11,12 +11,12 @@
 
 import { isAncestor } from "../skills/_shared/acceptance.mjs";
 import { History } from "./acceptance-history.ts";
+import { integrationRefs } from "./integration-refs.ts";
+import type { AbsPath } from "./packet-types.ts";
 import type { RunLog } from "./run-log.ts";
 import { isStarted } from "./run-overlap.ts";
 import type { FeatureView } from "./status-artifacts.ts";
-import { readGit } from "./status-git.ts";
 import { pickNamed, readStatus } from "./status-read.ts";
-import { INTEGRATION_REFS } from "./target-merge.ts";
 
 type Moved = {
 	/** The feature and slice, as the lines of the run named them. */
@@ -46,10 +46,8 @@ const branchesOf = ({ branch, slices }: FeatureView): readonly string[] =>
 	);
 
 /** Whether the target holds the commit at which every slice was accepted. */
-const isMerged = (root: string, { slices }: FeatureView): boolean => {
-	const targets = INTEGRATION_REFS.filter(
-		(ref) => readGit(root, ["rev-parse", "--verify", "-q", ref]).ok,
-	);
+const isMerged = (root: AbsPath, { slices }: FeatureView): boolean => {
+	const targets = integrationRefs(root);
 	const isIn = (commit: string): boolean =>
 		targets.some((ref) => isAncestor(root, commit, ref));
 	const commits = slices.map(({ acceptance }) => acceptance?.commit ?? null);
@@ -59,7 +57,7 @@ const isMerged = (root: string, { slices }: FeatureView): boolean => {
 	);
 };
 
-const noteOf = (root: string, log: RunLog): string | null => {
+const noteOf = (root: AbsPath, log: RunLog): string | null => {
 	const { repo, picked } = readStatus(root, pickNamed);
 	const { features } = picked;
 	if ("status" in features)
@@ -75,7 +73,7 @@ const noteOf = (root: string, log: RunLog): string | null => {
 /** What to say of a renamed branch that hides the feature `odin run` moved last in the
     worktree at `root`, or null. For a worktree whose branch no feature names. What cannot
     be read is said too, and stops nothing either. */
-export const renamedNote = (root: string, log: RunLog): string | null => {
+export const renamedNote = (root: AbsPath, log: RunLog): string | null => {
 	try {
 		return noteOf(root, log);
 	} catch (error) {

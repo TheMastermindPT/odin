@@ -9,7 +9,7 @@
 // Importable: adviceOf, adviceFrom.
 
 import { realPath } from "../skills/_shared/real-path.mjs";
-import type { EffortMap, MapItem } from "./map-file.ts";
+import { type EffortMap, type MapItem, openDepsIn } from "./map-file.ts";
 import { type MapRead, readMaps } from "./map-read.ts";
 import { plain } from "./run-show.ts";
 
@@ -25,11 +25,7 @@ const nameOf = ({ id, title }: MapItem): string => `${id} (${plain(title)})`;
 /** The steps of `items` that can start, those under way, and those that wait, with what
     they wait for. */
 const stepsOf = (items: readonly MapItem[]) => {
-	const byId = new Map(items.map((item) => [item.id, item]));
-	const openDeps = ({ depends_on }: MapItem): readonly MapItem[] =>
-		depends_on
-			.flatMap((id) => byId.get(id) ?? [])
-			.filter(({ status }) => status !== "done");
+	const openDeps = openDepsIn(items);
 	const roots = new Map<string, MapItem>();
 	const seen = new Set<string>();
 	const walk = (item: MapItem): void => {
@@ -79,11 +75,16 @@ const lineOf = ({ map, path, problems }: MapRead): string | null =>
 		? `${path} cannot be read, so it does not say how many can run now (${problems[0] ?? "odin map check says why"})`
 		: adviceFrom(map);
 
-/** The advice of every map in the checkout at `root`, one line each. */
+/** The advice of every map in the checkout at `root`, one line each, then one for each
+    file there that is not read as a map. */
 export const adviceOf = (root: string): readonly string[] => {
 	try {
 		const at = realPath(root);
-		return readMaps({ root: at, home: at }).flatMap((map) => lineOf(map) ?? []);
+		const { reads, skipped } = readMaps({ root: at, home: at });
+		return [
+			...reads.flatMap((map) => lineOf(map) ?? []),
+			...skipped.map((s) => s.note),
+		];
 	} catch (error) {
 		const why = error instanceof Error ? error.message : String(error);
 		return [`the maps cannot be read: ${why}`];

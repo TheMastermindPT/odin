@@ -9,13 +9,14 @@
 //   existing  a clean tree with tracked code
 //
 // A maps folder that cannot be listed, or a broken map, is never read as "no map": it
-// is named in the diagnostics (degrade-distinguishes-broken).
+// is named in the diagnostics (degrade-distinguishes-broken). So is a file there that is
+// no map, which leaves the start to the other rows.
 //
 // Importable: START_VALUES, Start, aheadOfUpstream, startOf.
 
 import { listFiles } from "./git.ts";
 import type { EffortMap, MapItem } from "./map-file.ts";
-import { listEfforts, readMaps } from "./map-read.ts";
+import { readMaps } from "./map-read.ts";
 import { type Repo, readGit } from "./status-git.ts";
 import { homeOf } from "./status-home.ts";
 
@@ -56,24 +57,32 @@ const readyItem = (map: EffortMap): StartItem | null => {
 		: { effort: map.effort, id: ready.id, title: ready.title };
 };
 
-type MapStart = { readonly item: StartItem | null; readonly notes: string[] };
+type MapStart = {
+	/** False when no map is there: the start is then told from the files. */
+	readonly isMap: boolean;
+	readonly item: StartItem | null;
+	readonly notes: readonly string[];
+};
 
-/** The start item of the maps under `repo`, or null when there is no map. */
-const mapStart = (repo: Repo): MapStart | null => {
+/** The start item of the maps under `repo`, and what is wrong or skipped there. */
+const mapStart = (repo: Repo): MapStart => {
 	const { root } = repo;
-	let efforts: string[];
+	let maps: ReturnType<typeof readMaps>;
 	try {
-		efforts = listEfforts(root);
+		maps = readMaps({ root, home: homeOf(repo).root });
 	} catch (error) {
-		return { item: null, notes: [(error as Error).message] };
+		return { isMap: true, item: null, notes: [(error as Error).message] };
 	}
-	if (efforts.length === 0) return null;
-	const reads = readMaps({ root, home: homeOf(repo).root });
+	const { reads, skipped } = maps;
 	const item =
 		reads
 			.flatMap((r) => (r.map === null ? [] : [readyItem(r.map)]))
 			.find((found) => found !== null) ?? null;
-	return { item, notes: reads.flatMap((r) => r.problems) };
+	return {
+		isMap: reads.length > 0,
+		item,
+		notes: [...reads.flatMap((r) => r.problems), ...skipped.map((s) => s.note)],
+	};
 };
 
 const isCode = (path: string): boolean => !path.startsWith(".");
@@ -85,12 +94,12 @@ const hasCode = (repo: Repo): boolean => listFiles(repo.root).some(isCode);
 /** Where a new user starts in `repo` (see the header). */
 export const startOf = (repo: Repo): Start => {
 	const map = mapStart(repo);
-	if (map !== null)
+	if (map.isMap)
 		return { start: "map", start_item: map.item, diagnostics: map.notes };
 	const start: StartValue = !hasCode(repo)
 		? "empty"
 		: repo.facts.changed > 0 || aheadOfUpstream(repo)
 			? "review"
 			: "existing";
-	return { start, start_item: null, diagnostics: [] };
+	return { start, start_item: null, diagnostics: map.notes };
 };

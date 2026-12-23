@@ -3,7 +3,10 @@
 // feature: the commit is its accepted commit, one a preflight of the named contract ran
 // at, or its candidate by the one rule `odin next` names preflight's `--candidate` with
 // (slice-candidate.ts sliceCandidate), the same commit preflight's reprove lines carry as
-// `--commit`. A flat design: the head of its `branch:`. A commit that names nothing, a proof record that cannot be read and a
+// `--commit`. A flat design: the head of its `branch:`, the work under a merge of the
+// target on top of it, a commit with only Odin's own records between it and one of those
+// (record-commits.ts), or a commit a preflight of the named contract ran at. A commit
+// that names nothing, a proof record that cannot be read and a
 // candidate that cannot be told are each a reason, never a pass.
 //
 // Importable: placeProblem.
@@ -18,9 +21,11 @@ import { fixRoundsIn } from "./acceptance-fixes.ts";
 import { contractNames } from "./contract-name.ts";
 import { runGit } from "./git.ts";
 import { readProof } from "./proof-read.ts";
+import { workUnder } from "./record-commits.ts";
 import { type Candidate, sliceCandidate } from "./slice-candidate.ts";
 import type { FeatureView, SliceView } from "./status-artifacts.ts";
 import { readStatus } from "./status-read.ts";
+import { targetMerges } from "./target-merge.ts";
 
 /** A named slice file (`--slice-file`, absolute) and the commit a run judges. */
 type Named = {
@@ -77,11 +82,10 @@ const ownContractOf = (file: string): string | null => {
 const wasJudged = (
 	{ cwd, contract, file }: Named,
 	read: ReturnType<typeof readStatus>,
-	{ at, sha }: { readonly at: At; readonly sha: string },
+	{ feature, sha }: { readonly feature: string | null; readonly sha: string },
 ): boolean => {
 	const proof = readProof(cwd);
 	if (contract === null || "broken" in proof) return false;
-	const feature = at.feature.slug;
 	const name = contractNames(read)({ feature, contract, abs: file });
 	return proof.preflightsOf(name).some((p) => p.commit === sha);
 };
@@ -123,20 +127,38 @@ const candidateProblem = (candidate: Candidate, sha: string): string | null => {
 	return candidate.sha === sha ? null : `its candidate is ${candidate.sha}`;
 };
 
-/** Why the commit is not the flat design's (its `branch:` head), or null. */
-const designProblem = (named: Named, sha: string): string | null => {
-	let branch: string | undefined;
+/** The `branch:` of the named flat design, or undefined. */
+const designBranch = ({ file }: Named): string | undefined => {
 	try {
-		branch = splitFrontmatter(readFileSync(named.file, "utf-8")).fm.branch;
+		return splitFrontmatter(readFileSync(file, "utf-8")).fm.branch;
 	} catch {
-		branch = undefined;
+		return undefined;
 	}
-	if (
-		branch !== undefined &&
-		commitIn(named.cwd, `refs/heads/${branch}`) === sha
-	)
-		return null;
-	return `--commit ${named.commit} is not ${named.file}'s: not the head of its branch ${branch ?? "(none)"}`;
+};
+
+/** True when `sha` is the head of `branch`, or the work under the merges of the target on
+    top of it, as `odin next` takes it; or only commits of Odin's own records came between
+    `sha` and one of the two. */
+const isWorkOf = ({ cwd }: Named, branch: string, sha: string): boolean => {
+	const head = commitIn(cwd, `refs/heads/${branch}`);
+	if (head === null) return false;
+	return [head, targetMerges(cwd, head)?.work ?? head].some(
+		(tip) =>
+			isAncestor(cwd, sha, tip) && workUnder(cwd, sha) === workUnder(cwd, tip),
+	);
+};
+
+/** Why the commit is not the flat design's, or null: it is when it is its branch's work,
+    or a commit a preflight of the named contract judged. */
+const designProblem = (
+	named: Named,
+	read: ReturnType<typeof readStatus>,
+	sha: string,
+): string | null => {
+	const branch = designBranch(named) ?? "(none)";
+	if (isWorkOf(named, branch, sha)) return null;
+	if (wasJudged(named, read, { feature: null, sha })) return null;
+	return `--commit ${named.commit} is not ${named.file}'s: not the head of its branch ${branch}`;
 };
 
 /** Why the commit is not the named slice file's (see the header), or null when it is. */
@@ -145,9 +167,13 @@ export const placeProblem = (named: Named): string | null => {
 	if (sha === null) return `--commit ${named.commit} names no commit`;
 	const read = readStatus(named.cwd);
 	const at = placeIn(read, named);
-	if (at === undefined) return designProblem(named, sha);
+	if (at === undefined) return designProblem(named, read, sha);
 	const slice = at.feature.slices[at.index] as SliceView;
-	if (slice.acceptance?.commit === sha || wasJudged(named, read, { at, sha }))
+	const feature = at.feature.slug;
+	if (
+		slice.acceptance?.commit === sha ||
+		wasJudged(named, read, { feature, sha })
+	)
 		return null;
 	const said = candidateProblem(candidateOf(named, read, at), sha);
 	if (said === null) return null;

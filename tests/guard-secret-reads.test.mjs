@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { realPath } from "../skills/_shared/real-path.mjs";
+import { realPath, realPosix } from "../skills/_shared/real-path.mjs";
 import { git, initRepo } from "./helpers/git-fixtures.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
@@ -35,10 +35,11 @@ const snippetFor = (path) =>
 			read_allow: [{ path, reason: "<why reading it is safe>" }],
 		},
 	});
-/** The deny reason for a secret file inside the repository. */
-const insideReason = (shown, kind, path) =>
-	`odin: ${shown} is a secret file (${kind}); reading it would put its contents in context. If this read is intended, add to .odin/config.json: ${snippetFor(path)}`;
-const SNIPPET_PREFIX = "add to .odin/config.json: ";
+/** The deny reason for a secret file inside the repository `root`: it names the config
+    file that counts there by its absolute path. */
+const insideReason = (shown, kind, path, root = repo) =>
+	`odin: ${shown} is a secret file (${kind}); reading it would put its contents in context. If this read is intended, add to ${realPosix(root)}/.odin/config.json: ${snippetFor(path)}`;
+const SNIPPET_PREFIX = "/.odin/config.json: ";
 /** The JSON snippet a deny reason ends with, parsed. */
 const snippetOf = (reason) =>
 	JSON.parse(
@@ -430,11 +431,15 @@ describe("guard-secret-reads: shells", () => {
 	);
 
 	it(
-		"pin 13: Bash cp .env.example .env is denied (accepted false positive)",
+		"pin 13: Bash cp .env.example .env is no decision (it only writes .env); cp .env x is denied",
 		() => {
+			// Until 0.3.0 this pinned a deny, as an accepted false positive.
 			expect(
-				decisionOf(runHook("Bash", { command: "cp .env.example .env" })),
-			).toBe("deny");
+				outputOf(runHook("Bash", { command: "cp .env.example .env" })),
+			).toBe(null);
+			expect(decisionOf(runHook("Bash", { command: "cp .env x" }))).toBe(
+				"deny",
+			);
 		},
 		TIMEOUT,
 	);
@@ -490,7 +495,12 @@ describe("guard-secret-reads: secrets.read_allow", () => {
 				hookSpecificOutput: {
 					hookEventName: "PreToolUse",
 					permissionDecision: "deny",
-					permissionDecisionReason: insideReason(".env", "env file", ".env"),
+					permissionDecisionReason: insideReason(
+						".env",
+						"env file",
+						".env",
+						brokenRepo,
+					),
 					additionalContext:
 						'secret-read guard: .odin/config.json is broken ("version" must be 1, got 2); read_allow ignored',
 				},
@@ -1514,11 +1524,16 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 			["&>cat before bash", "&>cat bash <<'EOF'\ncat .env\nEOF"],
 			["2>&1 >cat before bash", "2>&1 >cat bash <<'EOF'\ncat .env\nEOF"],
 			["cat < .env", "cat < .env"],
-			["echo > .env", "echo > .env"],
 			["cat <<< .env", "cat <<< .env"],
 			["cat <> .env", "cat <> .env"],
 		])("denied with .env absent: %s", (_name, command) => {
 			expect(decideBash(command, empty)).not.toBe(null);
+		});
+
+		// Until 0.3.0 this pinned a deny: a written file is not read.
+		it("a file that is only written is no decision: echo > .env", () => {
+			expect(decideBash("echo > .env", empty)).toBe(null);
+			expect(decideBash("echo > .env", withEnv)).toBe(null);
 		});
 
 		it.each([

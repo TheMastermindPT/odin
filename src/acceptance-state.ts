@@ -43,6 +43,14 @@ import {
 } from "./status-artifacts.ts";
 import type { Repo } from "./status-git.ts";
 
+/** How the reason of an accepted slice that no branch holds any more begins. */
+const SETTLED = "settled: ";
+
+/** True for a slice accepted at a commit that neither a build branch nor HEAD holds. */
+export const isSettled = (acceptance: Acceptance | undefined): boolean =>
+	acceptance?.state === "accepted" &&
+	acceptance.reason?.startsWith(SETTLED) === true;
+
 const messageOf = (error: unknown): string =>
 	error instanceof Error ? error.message : String(error);
 
@@ -106,10 +114,10 @@ const unheldPlace = (
 		return { tips: [head], on: "head" };
 	const [name] = names;
 	if (name !== undefined)
-		return { settled: `settled: its build branch ${name} no longer exists` };
+		return { settled: `${SETTLED}its build branch ${name} no longer exists` };
 	return history.branch === null && !isNamed
 		? { lost: "its commit is not in the history of HEAD" }
-		: { settled: "settled: built on no branch, and HEAD is elsewhere" };
+		: { settled: `${SETTLED}built on no branch, and HEAD is elsewhere` };
 };
 
 /** Where the accepted commit of `judged` stands (see the header). `family` holds the tips

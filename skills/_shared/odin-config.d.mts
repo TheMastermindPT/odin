@@ -167,11 +167,23 @@ export declare class OdinConfigError extends Error {
 	readonly problem: string;
 }
 
+/** The config's text as JSON, unchecked; one leading byte order mark is skipped. Text
+    that is not JSON throws an OdinConfigError. */
+export declare const parseConfigJson: (text: string) => unknown;
 export declare const parseOdinConfig: (text: string) => OdinConfig;
-/** The text of `.odin/config.json` under `root`, or undefined when there is no file.
-    A read failure or a dangling link on the way to it throws an OdinConfigError. */
-export declare const readOdinConfigText: (root: string) => string | undefined;
+/** The config file that counts for the work tree at `root`: its own, else the main
+    checkout's (`main` names it, null for its own); `text` undefined when there is none. A
+    read failure or a dangling link on the way to it throws an OdinConfigError. */
+export declare const findOdinConfig: (root: string) => {
+	readonly text: string | undefined;
+	readonly main: string | null;
+};
 export declare const loadOdinConfig: (root: string) => OdinConfig;
+/** The line that says the config is the main checkout's, in a list; empty when not. */
+export declare const sharedNote: (root: string) => readonly string[];
+/** The main checkout whose config turns `review.cross` on for itself only, when that config
+    counts at `root` for the rest; else null. */
+export declare const crossOnlyIn: (root: string) => string | null;
 export declare const matchesGlob: (match: string, path: string) => boolean;
 /** True for a glob from the repository root: `/`-separated, never climbing out, with
     `*`, `**` and `?` only. */

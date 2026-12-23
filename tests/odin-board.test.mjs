@@ -134,6 +134,28 @@ describe("odin board: which map", () => {
 	);
 
 	it(
+		"a Markdown file that is no map is not counted: alone it gives the features view, beside one map that map",
+		() => {
+			const { main } = fleet();
+			putMap(main, "level1", "# Level 1\n\nA game level.\n");
+			const note = "docs/maps/level1.md: not read as a map (no odin-map block)";
+			const none = ok(board(main, ["--stdout"]));
+			expect(none.data.mode).toBe("features");
+			expect(none.diagnostics).toContain(note);
+			putMap(main, "solo", mapOf("solo", [item("a")]));
+			const { data, diagnostics } = ok(board(main, ["--stdout"]));
+			expect(data.mode).toBe("map");
+			expect(data.board.map.effort).toBe("solo");
+			expect(diagnostics).toContain(note);
+			putMap(main, "solo", "```odin-map\n{");
+			const broken = board(main, ["--stdout"]);
+			expect(broken.exitCode).toBe(2);
+			expect(broken.envelope.diagnostics).toContain(note);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"--text puts the plain lines in data.text",
 		() => {
 			const { main } = fleet();

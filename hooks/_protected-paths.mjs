@@ -32,7 +32,7 @@ import { lstatSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { realPath } from "../skills/_shared/real-path.mjs";
+import { isNetworkPath, realPath } from "../skills/_shared/real-path.mjs";
 
 const isWindows = process.platform === "win32";
 const PLUGIN_ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -108,8 +108,9 @@ function hooksPathIn(text) {
 
 /** The entry at `path` (lstat), or undefined when there is none or it cannot be
     read: a path through a file (ENOTDIR) or an unreadable folder ends the walk
-    there, never throws. */
+    there, never throws. A network path is never looked up. */
 function entryAt(path) {
+	if (isNetworkPath(path)) return undefined;
 	try {
 		return lstatSync(path, { throwIfNoEntry: false });
 	} catch {

@@ -125,6 +125,8 @@ const PAIR_SCHEMA = schema.object({
 	result: schema.oneOfValues(KINDS),
 	reason: TEXT,
 	map: MAYBE,
+	/** With `depends`, the worktree of the feature that needs the other. */
+	needs: MAYBE,
 	notes: TEXTS,
 	shared: schema.object({ source: TEXTS, guides: TEXTS }),
 	merge: schema.object({

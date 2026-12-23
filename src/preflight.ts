@@ -19,6 +19,7 @@
 // next step (next-step.ts).
 
 import { readFileSync } from "node:fs";
+import { foundPath } from "../skills/_shared/main-checkout.mjs";
 import { realArg } from "../skills/_shared/real-path.mjs";
 import {
 	type PreflightResult,
@@ -112,7 +113,7 @@ const parse = (args: readonly string[], cwd: string) => {
 		slice: values.slice,
 		base: got.base ?? "",
 		candidate: got.candidate ?? "",
-		evidence: values.evidence ?? [],
+		evidence: (values.evidence ?? []).map((path) => foundPath(path, cwd)),
 		filled,
 	};
 };

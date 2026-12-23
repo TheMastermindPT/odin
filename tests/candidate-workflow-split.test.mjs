@@ -33,7 +33,6 @@ const MOVED_BLOCKS = [
 	["skills/_shared/odin-commands.md", 22, 34],
 	["skills/_shared/odin-commands.md", 35, 69],
 	["skills/_shared/odin-commands.md", 541, 563],
-	["skills/_shared/maps-and-guidance.md", 76, 76],
 	["skills/_shared/maps-and-guidance.md", 78, 78],
 	["skills/_shared/briefs-and-approvals.md", 88, 95],
 	["skills/_shared/briefs-and-approvals.md", 102, 147],
@@ -78,6 +77,8 @@ const REWORDED_BLOCKS = [
 	[70, 70],
 	[72, 72],
 	[74, 74],
+	// What publish writes about dependencies (map-github-prose.test.mjs pins it).
+	[76, 76],
 	[257, 265],
 	[369, 372],
 	[162, 162],

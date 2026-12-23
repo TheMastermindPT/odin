@@ -27,8 +27,9 @@
 // now, and that answer is the acceptance. A broken call (a file that is no feature slice, a commit git cannot resolve, an earlier
 // record that cannot be read) is exit 2.
 // With no `<slice-file>` or no `--commit`, the slice built on the branch and its head are
-// worked out (call-context.ts) and told in the `context:` diagnostic; `next` is what
-// `odin status` names once the acceptance is recorded (next-step.ts).
+// worked out (call-context.ts) and told in the `context:` diagnostic; `next` is the
+// accepted feature's next step once the acceptance is recorded (status-read.ts
+// nextOfFeature), whatever branch this checkout is on.
 
 import {
 	type AcceptanceResult,
@@ -55,7 +56,7 @@ import {
 } from "./contract.ts";
 import { type Missing, short, Unsure } from "./next-state.ts";
 import { acceptNext } from "./next-step.ts";
-import { readStatus } from "./status-read.ts";
+import { nextOfFeature } from "./status-read.ts";
 import { UNPROVEN } from "./status-schema.ts";
 
 const USAGE =
@@ -334,7 +335,7 @@ export const acceptCommand: Command = {
 			...(filled.context === undefined ? {} : { context: filled.context }),
 			...(result.status === "broken"
 				? {}
-				: { next: acceptNext(result, () => readStatus(cwd).parts.next) }),
+				: { next: acceptNext(result, () => nextOfFeature(cwd, sliceFile)) }),
 		});
 	},
 };

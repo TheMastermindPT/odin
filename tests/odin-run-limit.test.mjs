@@ -217,6 +217,80 @@ describe("at Claude's usage limit the run waits by itself", () => {
 	);
 
 	it(
+		"the limit of one model waits like any other, and a weekday far away stops the run",
+		() => {
+			const w = toBuild();
+			const { hour } = lisbonAt(Date.now() + 2 * 60 * MIN);
+			const far = new Date(Date.now() + 3 * 24 * 60 * MIN);
+			const weekday = "Sun Mon Tue Wed Thu Fri Sat".split(" ")[far.getUTCDay()];
+			const { exitCode, envelope, said, waits } = run(w, [
+				() => w.claude.called(1),
+				() => w.claude.print(text("Working on the tests.")),
+				() =>
+					w.claude.limit(
+						`You've hit your Opus limit · resets ${hourText(hour)} (Europe/Lisbon)\n/model to switch models`,
+					),
+				atCall(w, 2, () =>
+					w.claude.limit(
+						`You've hit your weekly limit · resets ${weekday} 11:00pm (UTC)`,
+					),
+				),
+			]);
+			expect(said).toContain(
+				`alpha s1: implement    Claude usage limit reached; going on by itself at ${pad(hour)}:00 (Europe/Lisbon), and another feature may start meanwhile. Stop with Ctrl+C.`,
+			);
+			expect(waits.length).toBeGreaterThan(0);
+			const [one, two, ...more] = w.claude.calls();
+			expect(more).toEqual([]);
+			expect(two).toMatchObject({ turn: "--resume", id: one.id });
+			expect(exitCode).toBe(2);
+			expect(envelope.summary).toContain(
+				`it resets at ${MONTHS[far.getUTCMonth()]} ${far.getUTCDate()} 23:00 (UTC), more than 12 h from now, so odin run stops instead of waiting. Run odin run again after that`,
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a limit seen long after it was said, as when the computer slept, goes on at once",
+		() => {
+			const w = toBuild();
+			const words = `You've hit your limit · resets ${hourText(soon())} (UTC)`;
+			let ahead = 0;
+			const acts = [
+				() => w.claude.called(1),
+				() => {
+					w.claude.print(text("Working on the tests."));
+					w.claude.limit(words);
+					ahead = 11 * 60 * MIN;
+				},
+				atCall(w, 2, () => {
+					build(w);
+					w.claude.end();
+				}),
+			];
+			const said = [];
+			const waits = [];
+			runFeature([], {
+				cwd: w.dir,
+				env: w.claude.env,
+				say: (line) => said.push(line),
+				now: () => Date.now() + ahead,
+				sleep: (ms) => {
+					if (ms > SHORT_MS) waits.push(ms);
+					else if (acts.length > 0 && acts[0]() !== false) acts.shift();
+					nap();
+				},
+			});
+			expect(said.join("\n")).toMatch(/has passed already, so it goes on in/);
+			expect(waits).toHaveLength(1);
+			expect(waits[0]).toBeLessThanOrEqual(MIN);
+			expect(w.claude.calls()).toHaveLength(2);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"a reset time it cannot read: it tries again after 15 min, with the step's own prompt when nothing reached Claude",
 		() => {
 			const w = toBuild();

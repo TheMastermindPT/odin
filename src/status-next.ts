@@ -14,13 +14,19 @@
 //                  the step the last stage handed on (its skill and its artifact);
 //   6. draft or    the current feature's approved intent has no slice file yet (draft
 //      implement   its first slice), or an unfinished slice is approved (implement the
-//                  last unfinished slice);
+//                  first unfinished slice, as `odin next` does; in the fast lane a built
+//                  and proven one that waits for its acceptance is passed);
 //   7. draft       an active flat brief nobody approves (an unfinished discover or
 //                  research brief), or an approved one whose status is not ready yet;
 //   8. issue       pending odin issue drafts;
 //   9. next        every slice of the current feature is finished: `odin next`, which reads
 //                  what comes after them (a planned slice, a review, the validation);
 //  10. start       nothing in progress: the plugin's entry skills.
+// On a detached HEAD, after step 1, the only step is `checkout`: whose step it is cannot be
+// told, as `odin next` says.
+// The current feature here is one that names the branch: one shown only as the most
+// recently changed gives no step, as in `odin next`, and neither does a flat brief of
+// another branch; the start step names it.
 // Steps 2-4 look at the current feature (intent, then slices in order) and then the
 // active flat briefs. A drifted handoff, or one from another branch, is a reconcile
 // (step 1), never a handoff. Slices that are already accepted (or marked done with no
@@ -39,11 +45,13 @@ import {
 	type FileView,
 	isApproved,
 	isFinished,
-	isSliceFinished,
+	type SliceView,
+	sliceInTurn,
 } from "./status-artifacts.ts";
 
 export const NEXT_ACTIONS = [
 	"reconcile",
+	"checkout",
 	"re-approve",
 	"approve",
 	"draft",
@@ -66,9 +74,15 @@ export type Observed = {
 	readonly branch: string;
 	readonly broken: readonly Broken[];
 	readonly feature: FeatureView | null;
+	/** Why nothing is in progress here, when a feature or brief is on another branch. */
+	readonly elsewhere?: string;
+	/** True when HEAD is on no branch: whose step it is cannot be told. */
+	readonly isDetached?: boolean;
 	readonly briefs: readonly BriefView[];
 	readonly handoff: Handoff;
 	readonly drafts: number;
+	/** Whether the lane goes on past a slice without its acceptance; absent for never. */
+	readonly isPassed?: (slice: SliceView) => boolean;
 };
 
 /** The statuses of a plan that is written and only lacks its approval. */
@@ -86,7 +100,7 @@ const statusText = (view: FileView | BriefView): string =>
 	typeof view.status === "string" ? view.status : "no status";
 
 /** Where the current feature's states contradict each other. */
-const featureConflicts = (feature: FeatureView | null): Broken[] => {
+export const featureConflicts = (feature: FeatureView | null): Broken[] => {
 	if (feature === null) return [];
 	if (feature.intent === null)
 		return feature.slices.length > 0
@@ -192,7 +206,10 @@ const approvalStep = (files: readonly Approvable[]): Next | null => {
 	return null;
 };
 
-const featureStep = (feature: FeatureView | null): Next | null => {
+const featureStep = ({
+	feature,
+	isPassed = () => false,
+}: Observed): Next | null => {
 	if (feature === null || !isApproved(feature.intent?.approval)) return null;
 	if (feature.slices.length === 0) {
 		const folder = feature.path;
@@ -202,7 +219,7 @@ const featureStep = (feature: FeatureView | null): Next | null => {
 			folder,
 		);
 	}
-	const next = feature.slices.filter((s) => !isSliceFinished(s)).at(-1);
+	const next = sliceInTurn(feature.slices, isPassed);
 	if (next === undefined) return null;
 	return isApproved(next.approval)
 		? step("implement", `/odin:implement ${next.file}`, next.file)
@@ -247,10 +264,10 @@ const finishedStep = (feature: FeatureView | null): Next | null =>
 			)
 		: null;
 
-const startStep = (): Next => {
+const startStep = (why = "nothing in progress"): Next => {
 	const skills = ENTRY_SKILLS.filter(hasSkill).map((name) => `/odin:${name}`);
 	const start = skills.length > 0 ? `: start with ${skills.join(" or ")}` : "";
-	return step("start", `nothing in progress${start}`, null);
+	return step("start", `${why}${start}`, null);
 };
 
 /** The next action for what status observed, by the fixed precedence above. */
@@ -262,13 +279,19 @@ export const nextStep = (observed: Observed): Next => {
 			`reconcile ${reconcile.target}: ${reconcile.reason}`,
 			reconcile.target,
 		);
+	if (observed.isDetached)
+		return step(
+			"checkout",
+			"HEAD is detached; check out the feature's branch",
+			null,
+		);
 	const next =
 		approvalStep(approvables(observed)) ??
 		handoffStep(observed.handoff) ??
-		featureStep(observed.feature) ??
+		featureStep(observed) ??
 		briefStep(observed.briefs);
 	if (next) return next;
 	if (observed.drafts > 0)
 		return step("issue", `/odin:issue (${draftsWord(observed.drafts)})`, null);
-	return finishedStep(observed.feature) ?? startStep();
+	return finishedStep(observed.feature) ?? startStep(observed.elsewhere);
 };

@@ -53,7 +53,7 @@ import {
 	schema,
 	UsageError,
 } from "./contract.ts";
-import { gitProblem, runGit } from "./git.ts";
+import { gitTop } from "./git.ts";
 import {
 	type Advisory,
 	AUDIT_OFF,
@@ -222,11 +222,8 @@ const parseScanCall = (args: readonly string[]): Call => {
 };
 
 /** The real top folder of the repository `cwd` is in. */
-const topOf = (cwd: string): string => {
-	const top = runGit(cwd, ["rev-parse", "--show-toplevel"]);
-	if (!top.ok) throw new Error(`not in a git repository: ${gitProblem(top)}`);
-	return realPath(top.stdout.trim());
-};
+const topOf = (cwd: string): string =>
+	realPath(gitTop(cwd, "not in a git repository"));
 
 type Scan = { hits: Hit[]; files: number; binary: number };
 

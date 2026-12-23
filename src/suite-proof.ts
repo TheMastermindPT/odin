@@ -15,7 +15,8 @@
 //   data: { state, commit, command, command_line, why, run, file }
 //
 // Every proven and owed summary names the suite command word for word (command_line): in
-// solo mode .odin/config.json is not committed, so a swapped command shows only there.
+// solo mode .odin/config.json is not committed, so a swapped command shows only there. In
+// a linked worktree that reads the main checkout's config, a diagnostic says so.
 
 import {
 	type SuiteProof,
@@ -23,6 +24,7 @@ import {
 } from "../skills/_shared/suite-runs.mjs";
 import { parseCall, requirePositionals } from "./args.ts";
 import { type Command, type CommandResult, schema } from "./contract.ts";
+import { gitTop } from "./git.ts";
 
 const USAGE = "odin suite-proof [--commit <rev>]";
 
@@ -75,6 +77,7 @@ const run = (args: readonly string[], cwd: string): CommandResult => {
 		commit: { type: "string" },
 	});
 	requirePositionals(positionals, 0, "nothing");
+	gitTop(cwd, "suite-proof: not in a git work tree");
 	const proof = suiteProofAt(cwd, { commit: values.commit ?? "HEAD" });
 	if (proof.state === "broken")
 		return {

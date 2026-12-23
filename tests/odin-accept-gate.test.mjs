@@ -31,6 +31,7 @@ import {
 	preflightOf,
 	proofLine,
 	redAt,
+	review,
 	S1,
 	S2,
 	short,
@@ -569,6 +570,37 @@ process.exit(existsSync("src/a.mjs") && existsSync("src/c.mjs") ? 0 : 1);
 			);
 			passedAt(w.dir, w.Y, { ...on(w), contract });
 			expect(accept(w.dir, S2, "--commit", w.Y).exitCode).toBe(0);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a fix commit that names no review cannot be accepted, nor waived",
+		() => {
+			const file = ".odin/artifacts/reviews/r.md";
+			const w = world(temp());
+			passedAt(w.dir, w.Y, on(w));
+			review(w.dir, "r", {
+				branch: "feat/s1",
+				commit: w.Y,
+				status: "blocked",
+			});
+			appendFileSync(
+				w.s1,
+				`- 2026-11-25: fix1 agreed.\n\n#### Test Contract: fix1\n\nReview: \`${file}\`\n\n- **Behavior F1**: It rejects.\n`,
+			);
+			// Before the fix, the slice is judged as it was reviewed.
+			expect(accept(w.dir, "--check", S1, "--commit", w.Y).exitCode).toBe(0);
+			const F = commit(w.dir, "src/a.mjs", "a\n", "fix");
+			passedAt(w.dir, F, on(w));
+			const out = accept(w.dir, S1, "--commit", F, "--unproven", "no time");
+			expect(out.exitCode).toBe(1);
+			expect(owedOf(out)).toEqual([
+				{
+					what: `fix1 owes its proofs: no commit names ${file}`,
+					run: expect.stringContaining(`\`Review: ${file}\``),
+				},
+			]);
 		},
 		TIMEOUT,
 	);

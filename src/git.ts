@@ -40,11 +40,33 @@ export const runGit = (
 export const gitProblem = (run: GitRun): string =>
 	run.stderr.split("\n")[0] || `exit ${String(run.status)}`;
 
-/** The git top level of `cwd`; throws outside a repository. */
-export const gitTop = (cwd: string): string => {
-	const run = runGit(cwd, ["rev-parse", "--show-toplevel"]);
-	if (!run.ok) throw new Error(`not a git repository: ${gitProblem(run)}`);
-	return run.stdout.trim();
+/** `git rev-parse --show-toplevel` in `cwd`, in English so noRepoFix can read it. */
+export const topRun = (cwd: string): GitRun =>
+	runGit(
+		cwd,
+		["--no-optional-locks", "rev-parse", "--show-toplevel"],
+		undefined,
+		{ LC_ALL: "C" },
+	);
+
+/** What to do when topRun failed because no repository is around the folder; null for
+    any other failure (a broken worktree link, a folder of another owner), which `git
+    init` would not fix. */
+export const noRepoFix = (run: GitRun): string | null =>
+	/not a git repository \(or any/.test(run.stderr)
+		? "run `git init` in this folder, or go to your project folder"
+		: null;
+
+/** The git top level of `cwd`; else throws what to do, or `what` with git's reason. */
+export const gitTop = (cwd: string, what = "not a git repository"): string => {
+	const run = topRun(cwd);
+	if (run.ok) return run.stdout.trim();
+	const fix = noRepoFix(run);
+	throw new Error(
+		fix === null
+			? `${what}: ${gitProblem(run)}`
+			: `this folder is not a git repository: ${fix}`,
+	);
 };
 
 /** The NUL-separated fields of `-z` output, without the empty tail. */

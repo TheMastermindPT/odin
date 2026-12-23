@@ -67,8 +67,13 @@ export type Merge = {
 	readonly why: string | null;
 };
 
-/** One needs the other in a map: the map's path and the chain of items. */
-export type Dependency = { readonly map: string; readonly reason: string };
+/** One needs the other in a map: the map's path, the chain of items, and the worktree of
+    the one that needs the other. */
+export type Dependency = {
+	readonly map: string;
+	readonly reason: string;
+	readonly needs: string;
+};
 
 export const KINDS = [
 	"depends",
@@ -83,6 +88,8 @@ export type Result = {
 	readonly result: Kind;
 	readonly reason: string;
 	readonly map: string | null;
+	/** With `depends`, the worktree of the feature that needs the other; else null. */
+	readonly needs: string | null;
 	/** What the check could not tell, such as a feature that no map names. */
 	readonly notes: readonly string[];
 	readonly shared: {
@@ -151,7 +158,8 @@ export const pairResult = (
 	},
 ): Result => {
 	const shared = sharedOf(one, two);
-	const base = { map: dependency?.map ?? null, notes, shared };
+	const { map = null, needs = null } = dependency ?? {};
+	const base = { map, needs, notes, shared };
 	if (dependency !== null)
 		return { ...base, result: "depends", reason: dependency.reason };
 	const why = untold(one, two);

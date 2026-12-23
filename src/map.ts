@@ -3,8 +3,10 @@
 //   check [<effort>]   `docs/maps/<effort>.md`, or every `docs/maps/*.md`:
 //       acceptable  every map is valid (no maps at all included: an empty list);
 //       uncertain   (exit 0) a `done` item depends on one that is not done, or a
-//                   dependency has no reason in `needs` (map-needs.ts), each named;
+//                   dependency has no reason in `needs` (map-needs.ts), each named, or
+//                   a file not read as a map may be a damaged one;
 //       broken      (exit 2) any map is broken, or `docs/maps/` cannot be listed.
+//     A file there that is no map is named in the diagnostics (map-read.ts).
 //     `data` is { maps: [{ effort, path, items, state }] }. It writes nothing.
 //   plan [<effort>] [--text]            what can run in parallel (map-plan.ts), read only;
 //   sync <effort> [--repo]              the offline GitHub snapshot (map-sync.ts);
@@ -46,8 +48,25 @@ export const rootsOf = (cwd: string): Roots => {
 	return { root: repo.root, home: homeOf(repo).root };
 };
 
-/** The verdict on maps that are all valid. */
-const judged = (reads: readonly MapRead[]): CommandResult => {
+type Maps = ReturnType<typeof readMaps>;
+
+/** What an `uncertain` check found, or null when nothing is to look at. */
+const lookAt = (notes: number, doubtful: number): string | null => {
+	const said = [
+		...(notes > 0
+			? [
+					`${notes} note(s): a done item before unfinished work, or a dependency with no reason in needs`,
+				]
+			: []),
+		...(doubtful > 0
+			? [`${doubtful} file(s) not read that may be a damaged map`]
+			: []),
+	];
+	return said.length > 0 ? said.join("; ") : null;
+};
+
+/** The verdict on maps that are all valid, each file skipped named. */
+const judged = ({ reads, skipped }: Maps): CommandResult => {
 	const notes = reads.flatMap((r) => r.notes);
 	const maps = reads.map((r) => ({
 		effort: r.effort,
@@ -55,16 +74,15 @@ const judged = (reads: readonly MapRead[]): CommandResult => {
 		items: r.map?.items ?? [],
 		state: r.notes.length > 0 ? "uncertain" : "acceptable",
 	}));
-	const uncertain = notes.length > 0;
+	const doubtful = skipped.filter((s) => s.mayHide).length;
+	const found = lookAt(notes.length, doubtful);
 	return {
 		status: "ok",
 		exitCode: 0,
-		verdict: uncertain ? "uncertain" : "acceptable",
-		summary: uncertain
-			? `map check: ${notes.length} note(s): a done item before unfinished work, or a dependency with no reason in needs`
-			: `map check: ${maps.length} map(s) valid`,
+		verdict: found === null ? "acceptable" : "uncertain",
+		summary: `map check: ${found ?? `${maps.length} map(s) valid`}`,
 		data: { maps },
-		diagnostics: notes,
+		diagnostics: [...notes, ...skipped.map((s) => s.note)],
 	};
 };
 
@@ -73,18 +91,19 @@ const check = (args: readonly string[], cwd: string): CommandResult => {
 	const [effort, ...extra] = positionals;
 	if (extra.length > 0)
 		throw new UsageError(`unexpected argument: ${extra.join(" ")}`);
-	const reads = readMaps(
+	const maps = readMaps(
 		rootsOf(cwd),
 		effort === undefined ? undefined : requireEffort(effort),
 	);
+	const { reads, skipped } = maps;
 	const problems = reads.flatMap((r) => r.problems);
 	if (problems.length > 0)
 		return {
 			status: "broken",
 			summary: `map check: ${reads.filter((r) => r.problems.length > 0).length} broken map(s)`,
-			diagnostics: problems,
+			diagnostics: [...problems, ...skipped.map((s) => s.note)],
 		};
-	return judged(reads);
+	return judged(maps);
 };
 
 const plan = (args: readonly string[], cwd: string): CommandResult => {

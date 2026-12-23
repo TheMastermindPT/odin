@@ -124,7 +124,7 @@ describe("lane rules", () => {
 			/Rerun intent review only when the projection splits, merges or reorders slices/i,
 		);
 		expect(plan).toMatch(
-			/The rerun stays inside the slice's one intent round/i,
+			/This review and its rerun stay inside the slice's one intent round/,
 		);
 		const design = joined(
 			readFileSync(
@@ -220,7 +220,7 @@ describe("lane rules", () => {
 			),
 		);
 		expect(dispatch).toMatch(
-			/After a round with blockers, re-run every invalidated mandatory role on the same new frozen packet\./,
+			/After a round with blockers, re-run every mandatory role of that stage on the same new frozen packet; the fix changed what all of them reviewed\./,
 		);
 		const validate = joined(readFileSync(validatePath, "utf8"));
 		expect(validate).toMatch(
@@ -234,7 +234,7 @@ describe("lane rules", () => {
 				readFileSync(new URL(`../${name}/SKILL.md`, validatePath), "utf8"),
 			);
 		expect(skill("design")).toMatch(
-			/Rerun the affected reviews only when one returned a blocker/,
+			/Rerun the reviews only when one returned a blocker, as `artifact-review-dispatch\.md` \(section 4\) says/,
 		);
 		const implement = skill("implement");
 		expect(implement).not.toMatch(/independent reviews after any edit/);
@@ -242,7 +242,7 @@ describe("lane rules", () => {
 			/the independent reviews when the last round returned a blocker; after a round with 0 blockers, the small points and their fixes follow \*\*Zero-blocker round\*\*/,
 		);
 		expect(implement).toMatch(
-			/after a second one, or after fixes picked from a clear review, it runs again only if they said so/,
+			/For a second round, or for fixes picked from a clear review, ask in the question that agrees the list whether deep-review runs again; without a yes, record the fixes as an unreviewed delta and make `\/odin:validate` the next step/,
 		);
 		expect(skill("revise")).toMatch(
 			/repeat the review after edits only when it returned a blocker/,

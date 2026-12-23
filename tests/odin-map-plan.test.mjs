@@ -356,8 +356,15 @@ describe("odin map plan: which map, output and schema", () => {
 		() => {
 			const dir = repo();
 			expect(mapPlan(dir).exitCode).toBe(2);
+			putMap(dir, "README", "# How we keep maps\n");
+			const note = "docs/maps/README.md: not read as a map (no odin-map block)";
+			expect(mapPlan(dir).envelope.diagnostics).toContain(note);
 			putMap(dir, "one", mapOf("one", [item("a")]));
-			expect(mapPlan(dir).envelope.data.effort).toBe("one");
+			const one = mapPlan(dir).envelope;
+			expect(one.data?.effort).toBe("one");
+			expect(one).toMatchObject({ verdict: "acceptable", diagnostics: [note] });
+			putMap(dir, "gone", "");
+			expect(mapPlan(dir).envelope.verdict).toBe("uncertain");
 			putMap(dir, "two", mapOf("two", [item("b")]));
 			const several = mapPlan(dir);
 			expect(several.exitCode).toBe(2);

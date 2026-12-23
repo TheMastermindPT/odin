@@ -3,7 +3,9 @@
 // A judging command: an ok run is verdict acceptable, exit 0; a call that cannot run (not
 // a git repository, a bad flag, a config the parser rejects, a config that cannot be
 // read or a dangling link on the way to it, read as the loader reads it,
-// odin-config.mjs readOdinConfigText) is broken, exit 2, nothing written. Git
+// odin-config.mjs findOdinConfig) is broken, exit 2, nothing written. In a linked
+// worktree with no config of its own it proposes the main checkout's, which counts there,
+// and a diagnostic says that the copy it would write replaces it. Git
 // decides whether the ignore rule holds (ignore-probe.ts): a file git already reads
 // right is left as written; when no planned edit makes git apply the rule, the run says
 // why in its diagnostics and is verdict uncertain, exit 0, never a success.
@@ -23,8 +25,8 @@
 //                  changes (untracked files too) or the branch is ahead of its
 //                  upstream, else /odin:research; read before anything is written
 //   data.note      the zero-lock-in line
-//   data.first_time  true when .odin/config.json is absent before this run, so a write
-//                  creates it (a dry run says what a write would be)
+//   data.first_time  true when no .odin/config.json counts here before this run, so a
+//                  write creates the first one (a dry run says what a write would be)
 //   data.start     where a new user starts: map, review, existing or empty, with
 //                  data.start_item the first ready item of an effort map, else null
 //                  (init-start.ts); read before anything is written
@@ -36,8 +38,17 @@
 //                  `mutation.command` (init-mutation.ts), which init never writes
 //
 // `--suite "<command>"` sets `suite.command` to the command's words, split as odin
-// splits command lines (shell-word.mjs); written only with --write. A blank command is
-// a usage error. Without the flag init never writes `suite.command`.
+// splits command lines (shell-word.mjs); written only with --write. A blank command, one
+// that needs a shell and one whose backslash would be lost (shell-need.mjs) are usage
+// errors. Without the flag init never writes `suite.command`. A saved command that needs a
+// shell is named in the diagnostics and makes the run uncertain; `--suite` replaces a
+// saved `suite.command`.
+//
+// Switching from solo to team also plans the clone's exclude file, without the line that
+// keeps `.odin/` ignored: in the diff like every other change, and named in the
+// diagnostics, since the line may be the user's own. Team also reads the user's own
+// ignore file for all repositories (core.excludesFile): the `.gitignore` is planned to win
+// over it, and a line there that still hides a shared file is named.
 //
 // Paths are from the repository root, `/`-separated; a git file outside the worktree (a
 // linked worktree's exclude file) is named by its absolute path.
@@ -46,9 +57,11 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
 	CONFIG_PATH,
+	findOdinConfig,
+	type OdinConfig,
 	parseOdinConfig,
-	readOdinConfigText,
 } from "../skills/_shared/odin-config.mjs";
+import { commandProblems } from "../skills/_shared/shell-need.mjs";
 import { parseCall, requirePositionals } from "./args.ts";
 import { configSchemaText } from "./config-schema.ts";
 import {
@@ -58,7 +71,15 @@ import {
 	UsageError,
 } from "./contract.ts";
 import { gitProblem, listFiles } from "./git.ts";
-import { KEPT_PROBES, ODIN_PROBE, probeIgnored } from "./ignore-probe.ts";
+import {
+	type IgnoreRule,
+	type IgnoreTexts,
+	KEPT_PROBES,
+	ODIN_PROBE,
+	probeIgnored,
+	type UserIgnore,
+	userIgnoreFile,
+} from "./ignore-probe.ts";
 import {
 	planConfig,
 	pointsAtSchema,
@@ -66,12 +87,13 @@ import {
 	SCHEMA_FILE,
 } from "./init-config.ts";
 import {
-	ignoresWholeFolder,
 	SOLO_NOTE,
 	soloExclude,
 	TEAM_NOTE,
 	teamBlock,
+	teamExclude,
 	teamGitignore,
+	wholeFolderLines,
 } from "./init-ignore.ts";
 import { detectMutation } from "./init-mutation.ts";
 import { aheadOfUpstream, START_VALUES, startOf } from "./init-start.ts";
@@ -211,13 +233,45 @@ const soloCheck =
 		return probe.ignored.has(ODIN_PROBE) ? null : NOT_IGNORED;
 	};
 
-const teamCheck: Check = (text) => {
-	const probe = probeIgnored({ gitignore: text });
+/** Why git ignores a shared file under `texts`, with the lines that do it and what the
+    developer can do, or null; only the lines that `counts` takes. */
+const hiddenShared = (
+	texts: IgnoreTexts,
+	counts: (rule: IgnoreRule) => boolean = () => true,
+): string | null => {
+	const probe = probeIgnored(texts);
 	if (!probe.ok) return probe.problem;
-	if (!probe.ignored.has(ODIN_PROBE)) return NOT_IGNORED;
-	const kept = KEPT_PROBES.filter((path) => probe.ignored.has(path));
-	return kept.length > 0 ? `git still ignores ${kept.join(" and ")}` : null;
+	const hidden = KEPT_PROBES.flatMap((path) => {
+		const rule = probe.ignored.get(path);
+		return rule !== undefined && counts(rule) ? [{ path, ...rule }] : [];
+	});
+	if (hidden.length === 0) return null;
+	const paths = hidden.map(({ path }) => path).join(" and ");
+	const lines = hidden.map(
+		({ file, line }) => `the line \`${line}\` in ${file}`,
+	);
+	return `git still ignores ${paths} because of ${[...new Set(lines)].join(" and ")}. Odin leaves such a line alone: remove that line or make it narrower, then run odin init --profile team again`;
 };
+
+/** Checks a `.gitignore` alone, as a teammate has it, then with the user's own ignore
+    file, which can hide a shared file in this user's clone. */
+const teamCheck =
+	(user: UserIgnore): Check =>
+	(gitignore) => {
+		const alone = probeIgnored({ gitignore });
+		if (!alone.ok) return alone.problem;
+		if (!alone.ignored.has(ODIN_PROBE)) return NOT_IGNORED;
+		return hiddenShared({ gitignore }) ?? hiddenShared({ gitignore, user });
+	};
+
+/** Where a probe's exclude file is, as git names it. */
+const PROBE_EXCLUDE = ".git/info/exclude";
+
+/** Whether a line of an exclude text hides a shared file that `gitignore` shares. */
+const teamExcludeCheck =
+	(gitignore: string): Check =>
+	(exclude) =>
+		hiddenShared({ gitignore, exclude }, ({ file }) => file === PROBE_EXCLUDE);
 
 type Edit = (before: string | undefined) => string;
 
@@ -248,76 +302,141 @@ const settled = (
 
 /** The ignore rule of `profile` (init-ignore.ts), with what may undo it. */
 type IgnorePlan = {
-	readonly file: Planned;
+	readonly files: readonly Planned[];
 	readonly diagnostics: readonly string[];
 	readonly uncertain: boolean;
 };
 
-const planOf = (
-	{ file, problem }: Settled,
-	diagnostics: readonly string[],
-): IgnorePlan => ({
-	file,
-	diagnostics: problem === null ? diagnostics : [problem, ...diagnostics],
-	uncertain: problem !== null,
-});
+const problemsOf = (...all: readonly Settled[]): string[] =>
+	all.flatMap(({ problem }) => (problem === null ? [] : [problem]));
 
-const ignorePlan = (at: Setup): IgnorePlan => {
-	const excludePath = excludeFile(at);
-	if (at.profile === "solo") {
-		const gitignore = readText(join(at.root, ".gitignore"));
-		return planOf(
-			settled(at, excludePath, [soloExclude], soloCheck(gitignore)),
-			[],
-		);
-	}
-	const exclude = planned(at, excludePath, (before) => before ?? "");
-	const leftover = ignoresWholeFolder(exclude.before)
-		? [
-				`${exclude.path} ignores .odin/: ${CONFIG_PATH} stays ignored for this clone until that line is removed`,
-			]
-		: [];
-	return planOf(
-		settled(at, ".gitignore", [teamGitignore, teamBlock], teamCheck),
-		leftover,
+const soloPlan = (at: Setup): IgnorePlan => {
+	const gitignore = readText(join(at.root, ".gitignore"));
+	const exclude = settled(
+		at,
+		excludeFile(at),
+		[soloExclude],
+		soloCheck(gitignore),
 	);
+	const diagnostics = problemsOf(exclude);
+	return {
+		files: [exclude.file],
+		diagnostics,
+		uncertain: diagnostics.length > 0,
+	};
+};
+
+/** Says which lines leave the exclude file: they may be the user's own, and the file
+    serves every worktree of the clone. */
+const removalNote = ({ path, before }: Planned): string => {
+	const lines = wholeFolderLines(before).map((line) => `\`${line}\``);
+	return `${path}: removes the line ${lines.join(" and ")}, which keeps ${CONFIG_PATH} ignored in this clone and all its worktrees. On a branch without this .gitignore, also in other worktrees, .odin/ then shows as untracked, and \`git add -A\` there would take your private Odin files: bring the new .gitignore to those branches first`;
+};
+
+/** The team rule in `.gitignore`, then the exclude file, only when a line in it must go
+    before git applies that rule in this clone. */
+const teamPlan = (at: Setup): IgnorePlan => {
+	const gitignore = settled(
+		at,
+		".gitignore",
+		[teamGitignore, teamBlock],
+		teamCheck(userIgnoreFile(at.root)),
+	);
+	const exclude = settled(
+		at,
+		excludeFile(at),
+		[teamExclude],
+		teamExcludeCheck(gitignore.file.after),
+	);
+	const { file } = exclude;
+	const removed = file.after === (file.before ?? "") ? [] : [file];
+	const problems = problemsOf(gitignore, exclude);
+	return {
+		files: [gitignore.file, ...removed],
+		diagnostics: [...problems, ...removed.map(removalNote)],
+		uncertain: problems.length > 0,
+	};
 };
 
 type Plan = {
 	readonly files: readonly Planned[];
 	readonly config: object;
-	/** True when there is no config file before this run. */
+	/** True when no config file counts here before this run. */
 	readonly firstTime: boolean;
 	/** The `suite.command` the config holds before this run. */
 	readonly configuredSuite: readonly string[] | null;
 	/** The `mutation.command` the config holds. */
 	readonly configuredMutation: readonly string[] | null;
+	/** Why a command of the proposed config cannot run (shell-need.mjs), one text each. */
+	readonly refused: readonly string[];
 	readonly diagnostics: readonly string[];
+	/** True when git does not apply the ignore rule. */
 	readonly uncertain: boolean;
+};
+
+/** What the plan leaves wrong, for the summary: empty when nothing. */
+const warningOf = ({ uncertain, refused }: Plan): string => {
+	const parts = [
+		...(uncertain ? ["the ignore rule does not take effect"] : []),
+		...(refused.length > 0 ? ["a saved command cannot run as it is"] : []),
+	];
+	return parts.length === 0
+		? ""
+		: ` ${parts.join(", and ")}; see the diagnostics.`;
+};
+
+/** In a linked worktree that uses the config of the main checkout `main` (null: none): the
+    file init writes there is a copy that replaces it. It turns `review.cross` on, which
+    the main checkout's does not do here, and starts its ratchets without their baseline. */
+const copyNote = (
+	main: string | null,
+	{ review, ratchets }: OdinConfig,
+): string[] => {
+	if (main === null) return [];
+	const more = [
+		...(review.cross === null
+			? []
+			: ["the copy turns review.cross on here too"]),
+		...(ratchets.length === 0
+			? []
+			: [
+					`the ratchet baseline stays behind, so copy ${main}/.odin/ratchets.json too: an odin ratchet --update without it accepts today's counts`,
+				]),
+	];
+	return [
+		[
+			`${main}/${CONFIG_PATH} counts in this worktree until it has its own ${CONFIG_PATH}, which replaces it whole: to change it for every worktree, run odin init in ${main}`,
+			...more,
+		].join("; "),
+	];
 };
 
 /** Every file init would write, in order, the proposed config and the diagnostics.
     Throws (broken) when the existing config does not parse. */
 const plan = (at: Setup): Plan => {
-	const text = readOdinConfigText(at.root);
+	const { text, main } = findOdinConfig(at.root);
 	const team = at.profile === "team";
 	const proposed = planConfig(text, team, at.suite);
 	const current = at.suite === null ? proposed : planConfig(text, team);
+	const refused = commandProblems(proposed.parsed);
 	const config = planned(at, CONFIG_PATH, () => proposed.text);
-	const ignore = ignorePlan(at);
+	const ignore = team ? teamPlan(at) : soloPlan(at);
 	const schemaFiles = pointsAtSchema(proposed.config)
 		? [planned(at, SCHEMA_FILE, () => configSchemaText())]
 		: [];
 	return {
 		config: proposed.config,
 		firstTime: text === undefined,
-		configuredSuite: current.parsed.suite?.command ?? null,
+		configuredSuite: current.parsed.suite.command,
 		configuredMutation: current.parsed.mutation.command,
+		refused,
 		diagnostics: [
 			...ignore.diagnostics,
+			...refused,
+			...copyNote(main, proposed.parsed),
 			...runnerNotes(at.root, proposed.parsed),
 		],
-		files: [ignore.file, config, ...schemaFiles],
+		files: [...ignore.files, config, ...schemaFiles],
 		uncertain: ignore.uncertain,
 	};
 };
@@ -379,7 +498,7 @@ const run = (args: readonly string[], cwd: string): CommandResult => {
 	const next = nextOf(repo);
 	const planOfRun = plan(at);
 	const tour = tourOf(repo, planOfRun);
-	const { files, config, diagnostics, uncertain } = planOfRun;
+	const { files, config, diagnostics } = planOfRun;
 	const changes = files.map(changeOf);
 	if (values.write) write(at, files);
 	const count = changes.filter((change) => change.action !== "none").length;
@@ -388,13 +507,11 @@ const run = (args: readonly string[], cwd: string): CommandResult => {
 		values.profile === undefined
 			? " No --profile given: solo is the default; pass --profile team to share .odin/config.json."
 			: "";
-	const warn = uncertain
-		? " the ignore rule does not take effect; see the diagnostics."
-		: "";
+	const warn = warningOf(planOfRun);
 	return {
 		status: "ok",
 		exitCode: 0,
-		verdict: uncertain ? "uncertain" : "acceptable",
+		verdict: warn === "" ? "acceptable" : "uncertain",
 		summary: `init (${profile}):${warn} ${count} of ${changes.length} files to change, ${done}.${choose}`,
 		data: {
 			profile,

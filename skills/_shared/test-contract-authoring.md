@@ -123,7 +123,9 @@ them every section no approved copy already holds word for word. Other sections
 only warn, so approved text is never edited to pass.
 In a `.py` file a title is a test function's name, with its classes before it
 (`TestCart::test_b1_x`) and an optional `[case]` id; the preflight checks its
-`def` and `class` lines, never a string.
+`def` and `class` lines, never a string. Name the class when several classes of
+the file have a test of that name; a bare name that is also a function outside a
+class means that function.
 `test-contract.mjs` is the one reader of this grammar.
 
 Use the strongest checkable oracle. Justify any genuinely nondeterministic

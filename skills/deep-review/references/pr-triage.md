@@ -38,3 +38,5 @@ Separate items by `authorKind`:
   1. Defect claims: verify with `claim-verifier` against `HEAD`, then route verified fixes into red-first `fix<N>` commits via `/odin:implement`.
   2. Questions and design decisions: surface them to the developer and record settled decisions with `odin decide`.
   3. Nits and acknowledgements: draft concise replies for explicit developer approval before posting anything to GitHub.
+
+These fixes count as a deep-review fix round (**Lanes**): after the first one, the developer decides on another round and on another deep-review.

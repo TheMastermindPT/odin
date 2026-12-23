@@ -12,4 +12,4 @@ Any opt-in cross-model findings (`odin cross run --role review --base <BASE> --r
 - **Re-dispatch narrowly.** Spawn a single targeted `codebase-analyzer` on the area in question (1 agent max).
 - **Retired IDs stay retired.** Findings dropped at Step 6 (Falsified) do not re-enter follow-ups; new findings introduce new IDs with the same lens-prefix scheme (next ordinal).
 
-- **When to re-invoke instead.** If the diff itself changed (new commits, scope shift, different branch), re-run `/odin:deep-review` for a fresh review. The previous block's `Next step:` stays valid for the existing review.
+- **When to re-invoke instead.** If the diff itself changed (new commits, scope shift, different branch), re-run `/odin:deep-review` for a fresh review. After a second fix round, or after fixes picked from a clear review, run it only when the developer asks (`candidate-workflow.md`, **Lanes**). The previous block's `Next step:` stays valid for the existing review.

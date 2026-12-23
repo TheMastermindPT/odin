@@ -34,7 +34,9 @@
 //      .odin/config.json, an unreadable packet or ODIN_PRIVATE_TERMS, a failing git diff,
 //      or a git log or diff a built range packet needs that fails -> broken, exit 2
 //   2. no `review.cross` in .odin/config.json and no --driver -> uncertain, `unavailable:
-//      cross-model review is off`; nothing is spawned
+//      cross-model review is off`; nothing is spawned. In a linked worktree with no config
+//      of its own, `review.cross` of the main checkout's is no consent: off too, and the
+//      message says that it is on only there
 //   2b. no `review.cross` but a --driver: the run needs a fresh human answer of this
 //      worktree (human-answer.ts, the rule `odin decide --owner human` uses); none to use
 //      -> changes-required, exit 1, `data { role, reason, driver }`, nothing spawned; an
@@ -66,7 +68,9 @@
 
 import { writeFileSync } from "node:fs";
 import {
+	CONFIG_PATH,
 	CROSS_EFFORTS,
+	crossOnlyIn,
 	loadOdinConfig,
 	type SecretAllowEntry,
 } from "../skills/_shared/odin-config.mjs";
@@ -550,7 +554,7 @@ const consentRefusal = (
 		status: "ok",
 		exitCode: 1,
 		verdict: "changes-required",
-		summary: CONSENT_FIRST,
+		summary: `${CONSENT_FIRST}${onlyThere(top)}`,
 		data: { role, reason: answer.reason, driver },
 	};
 };
@@ -567,11 +571,22 @@ const driverChoice = (
 	cwd: AbsPath,
 ): { readonly names: string } | { readonly result: CommandResult } => {
 	const choice = values.driver ?? cross?.driver;
-	if (choice === undefined)
-		return { result: unavailable(role, "cross-model review is off", []) };
+	if (choice === undefined) {
+		const why = `cross-model review is off${onlyThere(top)}`;
+		return { result: unavailable(role, why, []) };
+	}
 	const names = oneOf(choice, ["auto", ...Object.keys(DRIVERS)], "driver");
 	const refusal = cross == null ? consentRefusal(role, names, top, cwd) : null;
 	return refusal === null ? { names } : { result: refusal };
+};
+
+/** Why `review.cross` of the main checkout does not count in the worktree at `top`, to
+    follow a reason; empty when it is not on there. */
+const onlyThere = (top: AbsPath): string => {
+	const main = crossOnlyIn(top);
+	return main === null
+		? ""
+		: `; review.cross in ${main}/${CONFIG_PATH} turns it on only there`;
 };
 
 const runAction = (call: Call, cwd: AbsPath): CommandResult => {
