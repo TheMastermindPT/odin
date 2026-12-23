@@ -4,17 +4,12 @@
 // meaningful output — non-empty for agents that should return results,
 // and free of error/fallback language. Advisory only (warns, never blocks).
 //
-// Reads SubagentStop JSON from stdin: the agent's text from `last_assistant_message`
-// (Claude Code) or `result` (other hosts), via skills/_shared/subagent-event.mjs (D28).
+// Reads SubagentStop JSON from stdin; skills/_shared/subagent-event.mjs (D28) finds the
+// agent's report in it or in the transcript it names.
 
 import { readFileSync } from "node:fs";
 
-import {
-	agentOutput,
-	NO_AGENT_OUTPUT,
-	STOPPED_MID_TOOL_CALL,
-	stoppedMidToolCall,
-} from "../skills/_shared/subagent-event.mjs";
+import { agentReport } from "../skills/_shared/subagent-event.mjs";
 import { bareAgentName, readAgentFrontmatter } from "./_shared.mjs";
 
 // ---- helpers -------------------------------------------------------------------
@@ -132,13 +127,10 @@ function main() {
 	if (!fm) return;
 	const name = bareAgentName(agentType);
 	const effort = fm.effort || "medium";
-	const result = agentOutput(input);
-	if (!result) {
-		const why = stoppedMidToolCall(input)
-			? STOPPED_MID_TOOL_CALL
-			: NO_AGENT_OUTPUT;
+	const { text: result, missing } = agentReport(input);
+	if (missing) {
 		process.stderr.write(
-			`[odin-hook] WARNING: agent "${agentType}" — ${why}; output checks skipped.\n`,
+			`[odin-hook] WARNING: agent "${agentType}" — ${missing}; output checks skipped.\n`,
 		);
 		return;
 	}

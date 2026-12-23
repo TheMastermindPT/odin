@@ -20,9 +20,9 @@
 //   claim-verifier / diff-analyst: repo-relative citation contract
 // slice-verifier cites artifact locations by basename legitimately — skipped.
 //
-// Input (stdin): a SubagentStop envelope { agent_type, last_assistant_message } (Claude
-// Code) or { agent_type, result } (other hosts), or raw text. Emits
-// warnings to stdout; advisory only, never blocks, never grades.
+// Input (stdin): a SubagentStop envelope (skills/_shared/subagent-event.mjs finds the
+// report in it or in the transcript it names), or raw text. Emits warnings
+// to stdout; advisory only, never blocks, never grades.
 //
 // Usage:
 //   node scripts/agent-cite-check.mjs --root <repo-root>
@@ -32,9 +32,8 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import {
-	agentOutput,
-	NO_AGENT_OUTPUT,
-	stoppedMidToolCall,
+	agentReport,
+	STOPPED_MID_TOOL_CALL,
 } from "../skills/_shared/subagent-event.mjs";
 
 export const CITATION_PATTERN =
@@ -111,16 +110,12 @@ function extractFromStdin(raw) {
 			typeof event === "object" &&
 			typeof event.agent_type === "string"
 		) {
-			return {
-				agentType: event.agent_type,
-				text: agentOutput(event),
-				stopped: stoppedMidToolCall(event),
-			};
+			return { agentType: event.agent_type, ...agentReport(event) };
 		}
 	} catch {
 		// raw text fallthrough
 	}
-	return { agentType: "", text: raw, stopped: false };
+	return { agentType: "", text: raw, missing: "" };
 }
 
 function parseArgs(argv) {
@@ -143,17 +138,17 @@ function readStdin() {
 async function main() {
 	const raw = readStdin();
 	if (!raw) return;
-	const { agentType, text, stopped } = extractFromStdin(raw);
+	const { agentType, text, missing } = extractFromStdin(raw);
 	const { root } = parseArgs(process.argv.slice(2));
 	const agentName = Object.keys(CONTRACTS).find((name) =>
 		agentType.includes(name),
 	);
 	if (!agentName) return;
-	if (!text.trim()) {
+	if (missing) {
 		// A stopped agent is reported once, by subagent-output-check.
-		if (stopped) return;
+		if (missing === STOPPED_MID_TOOL_CALL) return;
 		process.stdout.write(
-			`[cite-check] ${agentName}: ${NO_AGENT_OUTPUT} — citations not checked\n`,
+			`[cite-check] ${agentName}: ${missing} — citations not checked\n`,
 		);
 		return;
 	}

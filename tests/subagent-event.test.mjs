@@ -95,6 +95,161 @@ describe("S28 output-check reads Claude Code's event (B108)", () => {
 	});
 });
 
+// ---- a report handed back through the SubagentHandback tool ---------------------
+
+// Synthetic, in the shape Claude Code writes: one content block per line, the answer to a
+// tool call as a user entry, and a line per hook that ran.
+const text = (value) => ({ type: "text", text: value });
+const toolCall = (name, input) => ({
+	type: "tool_use",
+	id: "call-1",
+	name,
+	input,
+});
+const assistant = (block) => ({
+	type: "assistant",
+	message: { role: "assistant", content: [block] },
+});
+const hookLine = {
+	type: "attachment",
+	attachment: { type: "hook_success", exitCode: 0 },
+};
+const answer = {
+	type: "user",
+	message: {
+		role: "user",
+		content: [
+			{ type: "tool_result", tool_use_id: "call-1", content: [text("ok")] },
+		],
+	},
+};
+const handback = (input) => [
+	assistant({ type: "thinking", thinking: "" }),
+	assistant(toolCall("SubagentHandback", input)),
+	hookLine,
+	answer,
+	hookLine,
+];
+const midRead = [
+	assistant(text("Reading the next file.")),
+	assistant(toolCall("Read", { file_path: "a.mjs" })),
+	hookLine,
+];
+
+/** Writes `entries` as a transcript and returns the finish event that names it. */
+const finished = (entries, extra = {}) => {
+	const dir = mkdtempSync(join(tmpdir(), "odin-subagent-transcript-"));
+	dirs.push(dir);
+	const path = join(dir, "agent.jsonl");
+	writeFileSync(path, entries.map((e) => `${JSON.stringify(e)}\n`).join(""));
+	return {
+		agent_type: "odin:claim-verifier",
+		agent_transcript_path: path,
+		...extra,
+	};
+};
+const skipped = (why) =>
+	`[odin-hook] WARNING: agent "odin:claim-verifier" — ${why}; output checks skipped.\n`;
+const notCited = (why) =>
+	`[cite-check] claim-verifier: ${why} — citations not checked\n`;
+const STOPPED = "agent stopped mid tool call before writing an answer";
+const CANNOT_TELL =
+	"cannot tell whether the agent finished: its transcript could not be read or has an unknown shape";
+const EMPTY_HANDBACK = "agent handed back an empty report";
+
+describe("a report in the SubagentHandback call", () => {
+	it("output-check runs its normal checks on the handed back report", () => {
+		expect(
+			run(outputCheck, finished(handback({ message: CITES }))).stderr,
+		).toBe("");
+
+		const bad = run(outputCheck, finished(handback({ message: "ok" })));
+		expect(bad.status).toBe(0);
+		expect(bad.stderr).toContain("suspiciously short output (2 chars)");
+		expect(bad.stderr).toContain("missing expected format: FINDING rows");
+	});
+
+	it("cite-check reads the handed back report", () => {
+		const { stdout } = run(citeCheck, finished(handback({ message: CITES })));
+		expect(stdout).toContain("[cite-check] claim-verifier: bare-basename");
+	});
+
+	it("the handed back report wins over an earlier text in the event", () => {
+		const event = finished(
+			[assistant(text("Checking.")), ...handback({ message: CITES })],
+			{ last_assistant_message: "Checking." },
+		);
+		expect(run(outputCheck, event).stderr).toBe("");
+		expect(run(citeCheck, event).stdout).toContain("bare-basename");
+	});
+
+	it("a resumed agent that ends in text is checked on that text", () => {
+		const event = finished(
+			[...handback({ message: CITES }), assistant(text("ok"))],
+			{ last_assistant_message: "ok" },
+		);
+		expect(run(outputCheck, event).stderr).toContain(
+			"suspiciously short output (2 chars)",
+		);
+	});
+
+	it("an empty report is named as empty, never replaced by earlier text", () => {
+		const event = finished(handback({ message: " \n" }), {
+			last_assistant_message: CITES,
+		});
+		expect(run(outputCheck, event).stderr).toBe(skipped(EMPTY_HANDBACK));
+		expect(run(citeCheck, event).stdout).toBe(notCited(EMPTY_HANDBACK));
+	});
+});
+
+describe("an agent with no report", () => {
+	it("a stop in the middle of another tool call is told once", () => {
+		const event = finished(midRead);
+		expect(run(outputCheck, event).stderr).toBe(skipped(STOPPED));
+		expect(run(citeCheck, event).stdout).toBe("");
+	});
+
+	it("a stop in another tool call after an earlier hand-back is still a stop", () => {
+		const event = finished([...handback({ message: CITES }), ...midRead]);
+		expect(run(outputCheck, event).stderr).toBe(skipped(STOPPED));
+	});
+
+	it.each([
+		["a hand-back without a message", handback({ report: CITES })],
+		["a hand-back whose message is not text", handback({ message: [CITES] })],
+		["a hand-back without input", handback(undefined)],
+		["a last block of an unknown type", [assistant({ type: "novel" })]],
+		["no assistant entry", [hookLine]],
+	])("%s: cannot tell", (_name, entries) => {
+		const event = finished(entries);
+		expect(run(outputCheck, event).stderr).toBe(skipped(CANNOT_TELL));
+		expect(run(citeCheck, event).stdout).toBe(notCited(CANNOT_TELL));
+	});
+
+	it("an unknown hand-back shape is not hidden by an earlier text", () => {
+		const event = finished(handback({ report: CITES }), {
+			last_assistant_message: CITES,
+		});
+		expect(run(outputCheck, event).stderr).toBe(skipped(CANNOT_TELL));
+	});
+
+	it("a transcript that cannot be read: cannot tell, but text in the event is used", () => {
+		const event = finished([]);
+		writeFileSync(event.agent_transcript_path, '{"type":"assist');
+		expect(run(outputCheck, event).stderr).toBe(skipped(CANNOT_TELL));
+		expect(
+			run(outputCheck, { ...event, last_assistant_message: CITES }).stderr,
+		).toBe("");
+		rmSync(event.agent_transcript_path);
+		expect(run(outputCheck, event).stderr).toBe(skipped(CANNOT_TELL));
+	});
+
+	it("a transcript that ends in text the event lacks keeps the no-output line", () => {
+		const event = finished([assistant(text(CITES))]);
+		expect(run(outputCheck, event).stderr).toBe(skipped(NO_OUTPUT));
+	});
+});
+
 // ---- S28 revision 2: one odin: prefix rule for every hook (B109–B112) ----------
 
 const GUARD = join(ROOT, "hooks/enforce-readonly-agent.mjs");
