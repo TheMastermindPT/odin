@@ -142,8 +142,8 @@ export type Built = {
 	/** True for a fix round: only what ran on `base` itself, the commit before the fix,
 	    counts for it. */
 	readonly isFix?: boolean;
-	/** Set when no commit says it is the round's, so that nothing can prove it yet: why, and
-	    what a person does. */
+	/** Set when no commit says it is the round's: the fix is not made yet, or nothing can
+	    prove it. Why, and what a person does. */
 	readonly halt?: { readonly why: string; readonly settle: string };
 };
 

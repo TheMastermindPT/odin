@@ -171,6 +171,100 @@ describe("the fix round of a flat brief", () => {
 		TIMEOUT,
 	);
 
+	/** What a person reads when no commit names the review: the fix may not be made yet, or
+	    its commit lacks the line, and where that line goes. */
+	const saysBothWaysOut = (said) => {
+		expect(said).toMatch(/^none \(/);
+		expect(said).toContain(`not made yet: /odin:implement ${REVIEW}`);
+		expect(said).toContain(`\`Review: ${REVIEW}\``);
+		expect(said).toContain("last paragraph");
+		expect(said).toContain("`Co-Authored-By:`");
+		expect(said).toMatch(/changes the ids of the commits after it/);
+		expect(said).not.toMatch(/empty/);
+	};
+
+	it.each([
+		[
+			"a README commit",
+			(dir) => {
+				commit(dir, "README.md", "typo\n", "docs");
+			},
+		],
+		[
+			"a rebase on main",
+			(dir) => {
+				git(dir, "switch", "-q", "main");
+				commit(dir, "src/other.mjs", "o\n", "other");
+				git(dir, "switch", "-q", "feat/x");
+				git(dir, "rebase", "-q", "main");
+			},
+		],
+		[
+			"a fix whose review line is in a middle paragraph",
+			(dir) => {
+				const trailer = "Co-Authored-By: A <a@example.invalid>";
+				build(
+					dir,
+					[...OWN, "B3: rounds"],
+					["rounds"],
+					"fix",
+					`Review: ${REVIEW}`,
+					trailer,
+				);
+			},
+		],
+	])(
+		"after %s it does not claim that a fix exists: the person reads both ways out",
+		(_, work) => {
+			const w = inFixRound("B3: rounds");
+			work(w.dir);
+			const { envelope } = next(w.dir);
+			expect(envelope.data).toMatchObject({ who: "human", contract: "fix1" });
+			expect(envelope.data.reason).toContain(`no commit names ${REVIEW}`);
+			saysBothWaysOut(envelope.next);
+		},
+		TIMEOUT,
+	);
+
+	/** The named fix F is on main too, and one more commit has the brief's own proofs. */
+	const onMainToo = (w, F) => {
+		git(w.dir, "branch", "-f", "main", F);
+		const L = commit(w.dir, "src/later.mjs", "l\n", "later");
+		const on = { feature: null, slice: "x-v1", base: F };
+		preflightAt(w.dir, L, "acceptable", on);
+		for (const title of OWN)
+			redAt(w.dir, L, title.slice(0, 2), {
+				...on,
+				test: `${TEST_FILE}::${title}`,
+			});
+	};
+
+	it(
+		"a named and proven fix that is now on main too is not asked about",
+		() => {
+			const w = inFixRound("B3: rounds");
+			const F = fix(w, "B3: rounds", ["rounds"]);
+			expect(walk(w.dir).stop.data.state).toBe("deep-review-owed");
+			onMainToo(w, F);
+			const { envelope } = next(w.dir);
+			expect(envelope.data).toMatchObject({ contract: "x-v1" });
+			expect(envelope.data.state).not.toBe("red-owed");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a named fix that main got before its proofs still owes them",
+		() => {
+			const w = inFixRound("B3: rounds");
+			onMainToo(w, fix(w, "B3: rounds", ["rounds"]));
+			const { envelope } = next(w.dir);
+			expect(envelope.data.state).toBe("preflight-owed");
+			expect(envelope.next).toContain(`--slice fix1 --base ${w.H}`);
+		},
+		TIMEOUT,
+	);
+
 	it.each([[[]], [["--slice", "fix1"]], [["--slice", "x-v1"]]])(
 		"a fix commit that does not name its review stops, whatever is on record (%j)",
 		(args) => {
@@ -180,7 +274,7 @@ describe("the fix round of a flat brief", () => {
 			const { envelope } = next(w.dir, args);
 			expect(envelope.data).toMatchObject({ who: "human", contract: "fix1" });
 			expect(envelope.data.reason).toContain(`no commit names ${REVIEW}`);
-			expect(envelope.next).toContain(`\`Review: ${REVIEW}\``);
+			saysBothWaysOut(envelope.next);
 
 			git(
 				w.dir,

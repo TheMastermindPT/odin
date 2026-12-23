@@ -12,8 +12,8 @@
 //   - Each `fix<N>` contract with a fix commit since the slice's base, once: at its newest
 //     fix commit, on the commit before its first, by what ran on that base only. So one
 //     more commit of the round corrects a fix that failed.
-//   - Each `fix<N>` contract that no commit names, once work came after its review: it is
-//     owed, and a person names the commit (unnamedFixes).
+//   - Each `fix<N>` contract that no commit since its review names, once work came after
+//     that review: it is owed, and a person says whether the fix is made (unnamedFixes).
 //
 // The base of a slice's own contract is the one its preflight ran on, else the commit of
 // the slice before it (accepted, or its newest preflight), else for the first slice
@@ -69,7 +69,7 @@ const haltOf = ({ id, file, fix }: Contract): Built["halt"] => {
 		};
 	return {
 		why: `no commit names ${review}`,
-		settle: `give the commit of ${id} the trailer \`Review: ${review}\` (git commit --amend when it is the last one), so that it is proved on the commit before it, then run odin next again`,
+		settle: `a person says which it is. The fix of ${id} is not made yet: /odin:implement ${review}. Or it is made: write \`Review: ${review}\` in the last paragraph of its commit message, beside \`Co-Authored-By:\`, then run odin next again; git commit --amend does it for the last commit, and rewording an older one changes the ids of the commits after it`,
 	};
 };
 
@@ -251,9 +251,9 @@ export class SliceGate {
 		};
 	}
 
-	/** Each fix contract with a commit in base..commit, built from its first to its last. */
-	fixesIn({ base, candidate }: Range): Built[] {
-		const commits = base === "" ? [] : commitsIn(this.r.root, base, candidate);
+	/** Each fix contract that one of `commits` (commitsOf) names, built from its first to
+	    its last. */
+	fixesIn(commits: readonly RangeCommit[]): Built[] {
 		const rounds = Map.groupBy(commits, (c) => this.fixOf(c));
 		return [...rounds].flatMap(([fix, [first, ...more]]) => {
 			if (fix === undefined || first === undefined) return [];
@@ -263,17 +263,46 @@ export class SliceGate {
 		});
 	}
 
-	/** The fix rounds of the slice that no commit in the range names although one was made
-	    after their review: nothing tells which commit to judge them at, so they stay owed,
-	    with what to do instead of a proof. */
-	unnamedFixes(slice: JudgedSlice, range: Range): Built[] {
-		const rounds = this.contracts.filter(
-			(c) => c.file === slice.file && c.fix !== null,
-		);
-		if (rounds.length === 0 || range.base === "") return [];
-		const commits = commitsIn(this.r.root, range.base, range.candidate);
+	/** The fix rounds' contracts in the slice's file. */
+	roundsOf({ file }: JudgedSlice): Contract[] {
+		return this.contracts.filter((c) => c.file === file && c.fix !== null);
+	}
+
+	/** The commit the review file `review` says it reviewed, or null. */
+	reviewedBy(review: string | undefined): Rev | null {
+		const at =
+			review === undefined ? undefined : this.r.docAt(review)?.fm.commit;
+		return at === undefined ? null : this.r.commitOf(at);
+	}
+
+	/** The commits of the range, oldest first, after those before its base that name a round
+	    of the slice: once the target has a fix too, the base comes after it. */
+	commitsOf(slice: JudgedSlice, { base, candidate }: Range): RangeCommit[] {
+		if (base === "") return [];
+		const { root } = this.r;
+		const commits = commitsIn(root, base, candidate);
+		const known = new Set(commits.map((c) => c.sha));
+		const earlier = this.roundsOf(slice).flatMap(({ fix }) => {
+			const reviewed = this.reviewedBy(fix?.review);
+			if (reviewed === null) return [];
+			return commitsIn(root, reviewed, candidate)
+				.filter((c) => c.reviews[0] === fix?.review)
+				.filter((c) => !known.has(c.sha));
+		});
+		return [...earlier, ...commits];
+	}
+
+	/** The fix rounds of the slice that none of `commits` (commitsOf) names although work
+	    came after their review. That does not say a fix exists; if one does, nothing tells
+	    which commit to judge it at. So a person says which it is. */
+	unnamedFixes(
+		slice: JudgedSlice,
+		range: Range,
+		commits: readonly RangeCommit[],
+	): Built[] {
+		if (range.base === "") return [];
 		const named = new Set(commits.map((c) => this.fixOf(c)));
-		return rounds
+		return this.roundsOf(slice)
 			.filter((c) => !named.has(c))
 			.filter((c) => this.isFixDue(c.fix?.review, range.candidate))
 			.map((c) => ({ ...this.built(c, range), halt: haltOf(c) }));
@@ -281,12 +310,10 @@ export class SliceGate {
 
 	/** True when `commit` has work made after the review: neither what a merge of the
 	    target brought, nor a commit of `.odin/` files alone. A review that is not in the
-	    history of `commit`, nor after it, tells nothing, so the fix counts as due. */
+	    history of `commit`, nor after it (a rebase), tells nothing, so a person is asked. */
 	isFixDue(review: string | undefined, commit: Rev): boolean {
 		const { root } = this.r;
-		const at =
-			review === undefined ? undefined : this.r.docAt(review)?.fm.commit;
-		const reviewed = at === undefined ? null : this.r.commitOf(at);
+		const reviewed = this.reviewedBy(review);
 		if (reviewed === null) return true;
 		if (this.r.reaches(commit, reviewed)) return false;
 		if (!this.r.reaches(reviewed, commit)) return true;
@@ -318,7 +345,12 @@ export class SliceGate {
 				"a person gives the slice file its Test Contract, then runs the command again",
 			);
 		const range = { base: first.base, candidate: commit };
-		return [...this.unnamedFixes(slice, range), ...own, ...this.fixesIn(range)];
+		const commits = this.commitsOf(slice, range);
+		return [
+			...this.unnamedFixes(slice, range, commits),
+			...own,
+			...this.fixesIn(commits),
+		];
 	}
 
 	/** The first step slice `i` owes before it is accepted at `commit`, or null (`only` as

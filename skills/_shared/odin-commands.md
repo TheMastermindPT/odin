@@ -461,14 +461,16 @@ slice file and `--commit`. The slice is the unfinished one whose `build_branch`
 is this branch, the candidate is that branch's head, and the base is the earlier
 slice's accepted commit (for the first slice, the merge-base with `origin/HEAD`
 and `main`; when they differ and one holds the other, the newer one, or the older
-one when the newer is the candidate itself, and the output says so). A worked-out
+one when the newer is the candidate itself, and the output says so; with neither
+ref and no remote-tracking branch, the merge-base with `master`, or with the only
+branch there is). A worked-out
 patch is a `git diff` under
 `<git-common-dir>/odin/patches/`, which `odin clean` sweeps. A bare `odin accept`
 takes the branch head, and asks for its proofs like any accept. The first diagnostic, a `context:` line, says what was chosen and from
 where. An argument you give always wins. When there is no candidate or more than
 one, an earlier slice has no accepted commit, the slice has no `build_branch`,
-or `origin/HEAD` and `main` give merge-bases of which neither holds the other, the
-call stops as broken
+nothing says which branch is the target, or `origin/HEAD` and `main` give
+merge-bases of which neither holds the other, the call stops as broken
 (exit 2) with the candidates and the flag to pass. Pass that flag; never guess.
 
 Every command takes `--get <dotted.field>` and prints only that value, such as
