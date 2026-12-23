@@ -60,12 +60,16 @@ const MAP_PUBLISH_DATA_SCHEMA: JsonSchema = schema.object({
 	applied: schema.boolean(),
 	create: schema.array(schema.object({ id: str(), title: str(), body: str() })),
 	update: schema.array(
-		schema.object({
-			id: str(),
-			issue: schema.integer(),
-			title: str(),
-			from: str(),
-		}),
+		schema.object(
+			{
+				id: str(),
+				issue: schema.integer(),
+				title: str(),
+				from: str(),
+				body: str(),
+			},
+			["id", "issue", "title", "from"],
+		),
 	),
 	created: schema.array(
 		schema.object({

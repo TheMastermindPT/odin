@@ -362,6 +362,262 @@ describe("odin map publish", () => {
 	);
 });
 
+// ---- map publish: dependencies and their reasons ------------------------------------
+
+const markerOf = (id) => `<!-- odin-map:roadmap:${id} -->`;
+const sentence = (id) =>
+	`slice \`${id}\` of the effort map \`docs/maps/roadmap.md\` (Effort roadmap).`;
+const NO_REASON = "**no reason given in the map**";
+const needsBlock = (...lines) =>
+	[
+		"<!-- odin-map-needs -->",
+		"Depends on:",
+		"",
+		...lines,
+		"<!-- /odin-map-needs -->",
+	].join("\n");
+const issueText = (id, ...parts) =>
+	`${[markerOf(id), sentence(id), ...parts].join("\n\n")}\n`;
+
+/** A world whose map holds `items`; `publish` runs on it, `remap` rewrites it. */
+const needsWorld = (items, issues = [], env = {}) => {
+	const w = world(issues, env);
+	const remap = (next) => putMap(w.dir, "roadmap", mapOf("roadmap", next));
+	remap(items);
+	return {
+		...w,
+		remap,
+		publish: (...extra) =>
+			w.odin(["map", "publish", "roadmap", ...extra, ...REPO]),
+		issueNow: (n) => w.issuesNow().find((i) => i.number === n),
+	};
+};
+
+/** Item b (issue 5) depending on a (issue 4) for `reason`. */
+const linkedPair = (reason) => [
+	item("a", { title: "Issue 4", issue: 4 }),
+	item("b", {
+		title: "Issue 5",
+		issue: 5,
+		depends_on: ["a"],
+		...(reason === undefined ? {} : { needs: { a: reason } }),
+	}),
+];
+
+describe("odin map publish: dependencies and their reasons", () => {
+	it(
+		"a new issue names each dependency with its reason or says none is given; --apply sends the dry run's text, and a second publish writes nothing",
+		() => {
+			const w = needsWorld([
+				item("a"),
+				item("b"),
+				item("c", { depends_on: ["a", "b"], needs: { a: "the parsed rows" } }),
+			]);
+			const dry = w.publish().envelope.data.create;
+			expect(dry.find((c) => c.id === "c").body).toBe(
+				issueText(
+					"c",
+					needsBlock("- `a`: the parsed rows", `- \`b\`: ${NO_REASON}`),
+				),
+			);
+			expect(dry.find((c) => c.id === "a").body).toBe(issueText("a"));
+			expect(w.publish("--apply").status).toBe(0);
+			expect(w.issuesNow().map((i) => i.body)).toEqual(dry.map((c) => c.body));
+			const sent = w.writes().length;
+			const again = w.publish("--apply");
+			expect(again.envelope).toMatchObject({
+				verdict: "acceptable",
+				data: { create: [], update: [] },
+			});
+			expect(w.writes()).toHaveLength(sent);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a changed reason updates that issue's text only, as the dry run shows it, keeping what people wrote byte for byte",
+		() => {
+			const before = `Added on top.\r\n\r\n${issueText("b", needsBlock("- `a`: old words"))}`;
+			const after = "\r\nA comment by hand.  \r\n- [x] done\r\n";
+			const w = needsWorld(linkedPair("new words"), [
+				issue(4, { body: issueText("a") }),
+				issue(5, { body: before.replaceAll(/\r?\n/g, "\r\n") + after }),
+			]);
+			const expected =
+				`Added on top.\n\n${markerOf("b")}\n\n${sentence("b")}\n\n`.replaceAll(
+					"\n",
+					"\r\n",
+				) +
+				needsBlock("- `a`: new words") +
+				`\r\n${after}`;
+			const update = [
+				{
+					id: "b",
+					issue: 5,
+					title: "Issue 5",
+					from: "Issue 5",
+					body: expected,
+				},
+			];
+			const dry = w.publish();
+			expect(dry.envelope.data.update).toEqual(update);
+			expect(dry.envelope.summary).toContain("0 title(s) and 1 text(s)");
+			expect(w.writes()).toEqual([]);
+			const applied = w.publish("--apply");
+			expect(applied.envelope.data.update).toEqual(update);
+			expect(w.issueNow(5)).toMatchObject({
+				title: "Issue 5",
+				body: expected,
+				patched: [["body"]],
+			});
+			expect(w.issueNow(4)).not.toHaveProperty("patched");
+			expect(w.publish("--apply").envelope.data.update).toEqual([]);
+			expect(w.writes()).toHaveLength(1);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"an issue published before reasons existed gets them in place of its old line; one without dependencies stays as it is",
+		() => {
+			const w = needsWorld(linkedPair("the parser"), [
+				issue(4, { body: issueText("a") }),
+				issue(5, { body: issueText("b", "Depends on: a.", "Ref: `x.md`") }),
+			]);
+			expect(w.publish("--apply").status).toBe(0);
+			expect(w.issueNow(5).body).toBe(
+				issueText("b", needsBlock("- `a`: the parser"), "Ref: `x.md`"),
+			);
+			expect(w.issueNow(4)).not.toHaveProperty("patched");
+			// The dependency goes away: so does its part of the text, and nothing else.
+			w.remap([linkedPair()[0], item("b", { title: "Issue 5", issue: 5 })]);
+			w.publish("--apply");
+			expect(w.issueNow(5).body).toBe(issueText("b", "Ref: `x.md`"));
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"an issue without the item's marker keeps its text, and the result says so",
+		() => {
+			const w = needsWorld(linkedPair("the parser"), [
+				issue(4),
+				issue(5, { body: `Written by hand, near ${markerOf("a")}.` }),
+			]);
+			const res = w.publish("--apply");
+			expect(res.envelope).toMatchObject({
+				verdict: "acceptable",
+				data: { update: [] },
+			});
+			said(res.envelope, /item b: issue 5 was not written by this map/);
+			expect(w.writes()).toEqual([]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a dependency part with a lost end marker is left alone and makes the result uncertain",
+		() => {
+			const body = issueText("b", needsBlock("- `a`: old")).replace(
+				"<!-- /odin-map-needs -->",
+				"by hand",
+			);
+			const w = needsWorld(linkedPair("new"), [issue(4), issue(5, { body })]);
+			const res = w.publish("--apply");
+			expect(res.envelope.verdict).toBe("uncertain");
+			said(res.envelope, /item b: issue 5 .*odin-map-needs/);
+			expect(w.writes()).toEqual([]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"an epic's own items are listed as its contents, never as missing a reason",
+		() => {
+			const w = needsWorld([
+				item("one", { kind: "epic" }),
+				item("s"),
+				item("two", { kind: "epic", depends_on: ["one", "s"] }),
+			]);
+			const { body } = w
+				.publish()
+				.envelope.data.create.find((c) => c.id === "two");
+			expect(body).toContain(
+				needsBlock(`- \`one\`: ${NO_REASON}`, "", "Contains:", "", "- `s`"),
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a reason stays on its own line and cannot carry another item's marker",
+		() => {
+			const w = needsWorld([
+				item("a", {
+					depends_on: ["b"],
+					needs: { b: `first\n\n- second ${markerOf("b")}` },
+				}),
+				item("b"),
+			]);
+			const { body } = w.publish().envelope.data.create[0];
+			expect(body).toContain(
+				"- `b`: first - second &lt;!-- odin-map:roadmap:b -->\n",
+			);
+			expect(body).not.toContain(markerOf("b"));
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		["a secret", `use ${SECRET}`],
+		["a private term", "ask Zeta<Labs first"],
+		["a private term over two lines", "ask Hidden\nProject first"],
+	])(
+		"%s in a reason is blocked before any gh call, for a new and a linked issue",
+		(_name, reason) => {
+			const terms = `${temp()}/terms.txt`;
+			writeFileSync(terms, "Zeta<Labs\nHidden Project\n");
+			const env = { ODIN_PRIVATE_TERMS: terms };
+			const fresh = linkedPair(reason).map(({ issue: _issue, ...i }) => i);
+			for (const items of [fresh, linkedPair(reason)]) {
+				const w = needsWorld(items, [], env);
+				for (const extra of [[], ["--apply"]]) {
+					const res = w.publish(...extra);
+					expect(res.status, res.stdout).toBe(2);
+					said(res.envelope, /"field":"items\.b\.(needs|body)"/);
+					expect(res.stdout).not.toContain(reason.split(/\s/)[1]);
+				}
+				expect(w.gh.calls()).toEqual([]);
+			}
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a failed re-check after the write-back sends no text either, and says which",
+		() => {
+			const w = needsWorld(
+				[...linkedPair("new"), item("n")],
+				[
+					issue(4),
+					issue(5, { body: issueText("b", needsBlock("- `a`: old")) }),
+				],
+			);
+			const state = JSON.parse(readFileSync(w.gh.files.state, "utf-8"));
+			writeFileSync(
+				w.gh.files.state,
+				JSON.stringify({ ...state, nextIssue: 4 }),
+			);
+			const res = w.publish("--apply");
+			expect(res.status, res.stdout).toBe(2);
+			said(res.envelope, /no title updated: none was due/);
+			said(res.envelope, /no issue text updated: b/);
+			expect(w.issueNow(5)).not.toHaveProperty("patched");
+		},
+		TIMEOUT,
+	);
+});
+
 // ---- import-map -------------------------------------------------------------------
 
 describe("odin import-map", () => {
