@@ -234,7 +234,7 @@ describe("lane rules", () => {
 				readFileSync(new URL(`../${name}/SKILL.md`, validatePath), "utf8"),
 			);
 		expect(skill("design")).toMatch(
-			/Rerun the affected reviews only when one returned a blocker/,
+			/Rerun the reviews only when one returned a blocker, as `artifact-review-dispatch\.md` \(section 4\) says/,
 		);
 		const implement = skill("implement");
 		expect(implement).not.toMatch(/independent reviews after any edit/);
