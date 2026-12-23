@@ -205,14 +205,14 @@ describe("odin status --all: a row's feature", () => {
 	);
 
 	it(
-		"plain status and the board keep the latest-change fallback",
+		"plain status and the board show the latest-changed feature as a fallback, never its next step",
 		() => {
 			const { main, a } = repo();
 			approved(main, "alpha", { buildBranch: "feat/b" });
 			expect(features(all(main))[1]).toBeNull();
 			expect(status(a).envelope.data).toMatchObject({
 				current_by: "latest-change",
-				next: { action: "implement" },
+				next: { action: "start" },
 			});
 			const { exitCode, envelope } = board(main, ["--stdout"]);
 			expect(exitCode).toBe(0);

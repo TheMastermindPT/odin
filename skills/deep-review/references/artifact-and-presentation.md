@@ -9,6 +9,7 @@ Verified, Weakened and Unverifiable findings remain active. Falsified and Resolv
 ## Metadata (Step 7.1)
 
    - Filename: `.odin/artifacts/reviews/<slug>_<scope-kebab>.md` — `<slug>` is the second tab-separated field on line 1 of the Metadata block in `SKILL.md`.
+   - In a linked worktree, write it in that worktree: `odin next` also finds it there when the feature is in the main checkout. A review whose frontmatter cannot be read, or has no `branch:`, stops `odin next` until it is fixed.
    - `repository:` ← `repo:` label; `branch:` / `commit:` ← matching labels (fallbacks `no-branch` / `no-commit` already substituted).
    - `date:` ← `<iso>` (first tab-separated field on line 1 of the Metadata block in `SKILL.md`, offset verbatim).
    - Reviewer: `author:` from the Metadata block (fallback: `unknown`).
@@ -45,4 +46,4 @@ These are the stable lens-prefix ordinals Step 7's ID contract requires — assi
 
 ## Fix-round count (Step 8)
 
-Before presenting, count the fix commits on the branch: the commits carrying a `Review:` trailer. Run `git log --format='%(trailers:key=Review,valueonly)' <range>` (quoted as shown, for bash and PowerShell; cmd.exe does not treat single quotes as quotes): each commit that prints a value is one fix round; a slice commit prints an empty line. Implement writes that trailer on every fix commit and never on a slice commit. A count command that fails is broken: stop and ask the developer with `ask_user_question`, and never read it as 0 rounds. With 1 fix round already made and the review still `Merge: blocked`, present the Fix step as the stop in `SKILL.md` Step 8, not as a new round.
+Before presenting, count the fix commits on the branch since the last slice commit: the commits carrying a `Review:` trailer. Run `git log --format='%(trailers:key=Review,valueonly)' <range> --first-parent`, with `<last slice commit>..<reviewed tip>` as the range (quoted as shown, for bash and PowerShell; cmd.exe does not treat single quotes as quotes): each commit that prints a value is one fix round; a slice commit prints an empty line. Implement writes that trailer on every fix commit and never on a slice commit. A count command that fails is broken: stop and ask the developer with `ask_user_question`, and never read it as 0 rounds. With 1 or more fix rounds already made and the review still `Merge: blocked`, present the Fix step as the stop in `SKILL.md` Step 8, not as a new round.

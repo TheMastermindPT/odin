@@ -13,6 +13,7 @@
 
 import { takesFiles, withFiles } from "../skills/_shared/mutation-words.mjs";
 import { loadOdinConfig } from "../skills/_shared/odin-config.mjs";
+import { commandProblem } from "../skills/_shared/shell-need.mjs";
 import {
 	isGenerated,
 	isSource,
@@ -37,6 +38,8 @@ const NOT_CONFIGURED =
 const commandAt = (root: string): readonly string[] => {
 	const { command } = loadOdinConfig(root).mutation;
 	if (command === null) throw new Error(NOT_CONFIGURED);
+	const problem = commandProblem("mutation.command", command);
+	if (problem !== null) throw new Error(problem);
 	return command;
 };
 

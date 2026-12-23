@@ -9,7 +9,8 @@
 //              slice the status next step names;
 //   candidate  the head of the slice's `build_branch`, or the commit under a merge of the
 //              target on top of it (target-merge.ts);
-//   base       the accepted commit of the slice before it in the feature (or the merge of
+//   base       the accepted commit of the slice before it in the feature (or the accepted
+//              fix of an earlier slice after it, fix-base.ts, or the merge of
 //              the target that came right after it), or for the first slice the merge-base of the candidate with `origin/HEAD` and
 //              `main`, those that exist, or the default branch without them
 //              (integration-refs.ts), a stop when they differ (never `@{upstream}`:
@@ -27,6 +28,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { realArg, realPosix } from "../skills/_shared/real-path.mjs";
 import { UsageError } from "./contract.ts";
+import { acceptedBefore, pastFixes } from "./fix-base.ts";
 import { gitProblem, runGit } from "./git.ts";
 import { integrationRefs, NO_REFS } from "./integration-refs.ts";
 import type { AbsPath, Rev } from "./packet-types.ts";
@@ -327,11 +329,21 @@ const laterBase = (
 	candidate: Rev,
 ): Choice => {
 	const isCommit = commitOf(read, candidate) !== null;
-	const base = isCommit
-		? afterMerges(read.repo.root, { base: accepted, candidate })
+	const { root } = read.repo;
+	const index = feature.slices.indexOf(slice);
+	const fixed = isCommit
+		? pastFixes(root, {
+				base: accepted,
+				candidate,
+				accepted: acceptedBefore(feature.slices, index),
+			})
 		: accepted;
-	const earlier = feature.slices[feature.slices.indexOf(slice) - 1];
-	const after = base === accepted ? "" : ", after the merge of the target";
+	const base = isCommit ? afterMerges(root, { base: fixed, candidate }) : fixed;
+	const earlier = feature.slices[index - 1];
+	const after = [
+		fixed === accepted ? "" : ", after the accepted fix of an earlier slice",
+		base === fixed ? "" : ", after the merge of the target",
+	].join("");
 	return {
 		value: base,
 		part: `base ${short(base)} (from slice ${earlier?.id} acceptance${after})`,

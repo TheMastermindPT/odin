@@ -7,7 +7,10 @@
 // gitignored); any other under the worktree's top folder.
 //
 // An absent `docs/maps/` is no maps. One that cannot be listed (a link to a missing
-// folder, a file) throws, never "0 maps" (degrade-distinguishes-broken).
+// folder, a file) throws, never "0 maps" (degrade-distinguishes-broken). Another Markdown
+// file there (a README, a game level) is no map: it is skipped, and every caller names
+// what was skipped; one that means to be a map (map-file.ts meansMap) is listed, however
+// broken.
 
 import {
 	type Dirent,
@@ -18,7 +21,13 @@ import {
 } from "node:fs";
 import { isAbsolute, join, posix } from "node:path";
 import { realPosix } from "../skills/_shared/real-path.mjs";
-import { EFFORT_PATTERN, type EffortMap, parseMap } from "./map-file.ts";
+import {
+	EFFORT_PATTERN,
+	type EffortMap,
+	mapDoubt,
+	meansMap,
+	parseMap,
+} from "./map-file.ts";
 import type { AbsPath } from "./packet-types.ts";
 
 const MAPS_DIR = "docs/maps";
@@ -39,9 +48,32 @@ export type MapRead = {
 const messageOf = (error: unknown): string =>
 	error instanceof Error ? error.message : String(error);
 
-/** The efforts with a map file under `root`, by name; [] without `docs/maps/`. */
-export const listEfforts = (root: AbsPath): string[] => {
-	const dir = join(root, ...MAPS_DIR.split("/"));
+/** A Markdown file in `docs/maps/` that is not read as a map: the line naming it, and
+    whether it may be a damaged map that hides a dependency (map-file.ts mapDoubt). */
+type Skipped = { readonly note: string; readonly mayHide: boolean };
+
+/** Every map file by its effort, and what was skipped, for the caller to name. */
+type MapList = {
+	readonly efforts: readonly string[];
+	readonly skipped: readonly Skipped[];
+};
+
+/** Why the file `name` is skipped, or null for a map (map-file.ts meansMap) or a file
+    that cannot be read: those stay listed, and readMap says what is wrong. */
+const skippedAt = (dir: string, name: string): Skipped | null => {
+	const read = readText(join(dir, name));
+	if ("problem" in read || meansMap(read.text)) return null;
+	const doubt = mapDoubt(read.text);
+	const why =
+		doubt === null ? " (no odin-map block)" : `, but it may be one (${doubt})`;
+	return {
+		note: `${MAPS_DIR}/${name}: not read as a map${why}`,
+		mayHide: doubt !== null,
+	};
+};
+
+/** The names of the Markdown files in the maps folder `dir`, sorted; none without it. */
+const markdownIn = (dir: string): string[] => {
 	const there = lstatSync(dir, { throwIfNoEntry: false });
 	if (there === undefined) return [];
 	if (there.isFile()) throw new Error(`${MAPS_DIR}: not a folder`);
@@ -58,8 +90,24 @@ export const listEfforts = (root: AbsPath): string[] => {
 	}
 	return entries
 		.filter((e) => !e.isDirectory() && e.name.endsWith(".md"))
-		.map((e) => e.name.slice(0, -".md".length))
+		.map((e) => e.name)
 		.sort();
+};
+
+/** The efforts with a map file under `root`, by name, and the files skipped; none
+    without `docs/maps/`. */
+export const listEfforts = (root: AbsPath): MapList => {
+	const dir = join(root, ...MAPS_DIR.split("/"));
+	const files = markdownIn(dir).map((name) => ({
+		name,
+		skip: skippedAt(dir, name),
+	}));
+	return {
+		efforts: files
+			.filter(({ skip }) => skip === null)
+			.map(({ name }) => name.slice(0, -".md".length)),
+		skipped: files.flatMap(({ skip }) => skip ?? []),
+	};
 };
 
 /** One item's ref, as the map names it. */
@@ -152,8 +200,17 @@ export const readMap = (roots: Roots, effort: string): MapRead => {
 	};
 };
 
-/** The map of `effort`, or every map when it is undefined. */
-export const readMaps = (roots: Roots, effort?: string): MapRead[] =>
-	(effort === undefined ? listEfforts(roots.root) : [effort]).map((e) =>
-		readMap(roots, e),
-	);
+/** The map of `effort`, or every map and the files skipped when it is undefined. */
+export const readMaps = (
+	roots: Roots,
+	effort?: string,
+): {
+	readonly reads: readonly MapRead[];
+	readonly skipped: MapList["skipped"];
+} => {
+	const { efforts, skipped } =
+		effort === undefined
+			? listEfforts(roots.root)
+			: { efforts: [effort], skipped: [] };
+	return { reads: efforts.map((e) => readMap(roots, e)), skipped };
+};

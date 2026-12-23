@@ -43,7 +43,7 @@ import {
 	type FeatureView,
 } from "./status-artifacts.ts";
 import { agoText, waitingOn } from "./status-waiting.ts";
-import { targetMerges, targetMergesIn } from "./target-merge.ts";
+import { coveredWork, targetMerges, targetMergesIn } from "./target-merge.ts";
 
 export type Outcome = Placed & {
 	readonly context: string;
@@ -116,7 +116,7 @@ const designOutcome = (r: NextReads, file: string, call: Call): Placed => {
 			{ scope: "design", contract, slice: contract, slice_file: shown },
 			lane,
 		);
-	if (base === head)
+	if (r.isUnbuilt({ base, candidate: head }))
 		return {
 			where: where(r.laneOf(doc, doc, null)),
 			step: buildOwed(shown, noCommitPast(r.branch, base, work.preflight())),
@@ -133,6 +133,7 @@ const designOutcome = (r: NextReads, file: string, call: Call): Placed => {
 		base,
 		head: tip,
 		merged,
+		covered: coveredWork(r.root, tip),
 		merges: targetMergesIn(r.root, { base, tip }),
 		fast: lane.fast,
 		toAccept: [],

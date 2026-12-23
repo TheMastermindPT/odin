@@ -1,7 +1,7 @@
 // tests/odin-status-home.test.mjs — where `odin status` reads `.odin/` from (W3c S3 T1).
-// Home is the worktree's own top folder when `<root>/.odin/artifacts` is there (lstat:
-// a dangling link is there, and broken, never absent); else, in a linked worktree,
-// the main non-bare worktree. The feature is still picked by `branch:`, the session
+// Home is the worktree's own top folder when its `.odin/artifacts` holds the branch's
+// work (a dangling link is there, and broken, never absent); else, in a linked worktree,
+// the main non-bare worktree. Files in both places: odin-next-home.test.mjs. The feature is still picked by `branch:`, the session
 // state is still the worktree's own, and a pending handoff's artifact is looked for
 // in the worktree first, then at home.
 

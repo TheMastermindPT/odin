@@ -167,6 +167,9 @@ export declare class OdinConfigError extends Error {
 	readonly problem: string;
 }
 
+/** The config's text as JSON, unchecked; one leading byte order mark is skipped. Text
+    that is not JSON throws an OdinConfigError. */
+export declare const parseConfigJson: (text: string) => unknown;
 export declare const parseOdinConfig: (text: string) => OdinConfig;
 /** The text of `.odin/config.json` under `root`, or undefined when there is no file.
     A read failure or a dangling link on the way to it throws an OdinConfigError. */

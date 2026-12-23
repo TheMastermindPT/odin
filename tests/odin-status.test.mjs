@@ -292,12 +292,13 @@ describe("odin status: an active feature", () => {
 				"20261120-100000-aaaaaaaa.json",
 				JSON.stringify({ id: "20261120-100000-aaaaaaaa", created: "x" }),
 			);
+			// The first unfinished slice, as odin next names it.
 			expect(next()).toMatchObject({
 				action: "implement",
-				target: rel("alpha", "slices/03-s3.md"),
+				target: rel("alpha", "slices/01-s1.md"),
 			});
 			expect(next().reason).toBe(
-				`/odin:implement ${rel("alpha", "slices/03-s3.md")}`,
+				`/odin:implement ${rel("alpha", "slices/01-s1.md")}`,
 			);
 		},
 		TIMEOUT,
@@ -393,6 +394,48 @@ describe("odin status: an active feature", () => {
 			);
 			touch(alpha, "2026-06-01T00:00:00Z");
 			expect(currentOf(status(dir).envelope.data).slug).toBe("alpha");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"on a branch no feature names, the next step is a start, as odin next says, never the other feature's",
+		() => {
+			const dir = repo();
+			featureFile(dir, "alpha", "intent.md", {
+				id: "a",
+				branch: "main",
+				status: "in-review",
+			});
+			expect(status(dir).envelope.data.next.action).toBe("approve");
+			git(dir, "switch", "-q", "-c", "other");
+			const { envelope } = status(dir);
+			expect(envelope.data.next).toEqual({
+				action: "start",
+				reason:
+					"no feature names this branch (alpha is only the most recently changed): start with /odin:discover or /odin:diagnose",
+				target: null,
+			});
+			expect(currentOf(envelope.data).slug).toBe("alpha");
+			const next = JSON.parse(runCli(["next"], { cwd: dir }).text);
+			expect(next.data.state).toBe("start");
+			expect(status(dir, ["--brief"]).envelope.data.next.action).toBe("start");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a contradiction in the feature shown only as the latest changed stays a diagnostic",
+		() => {
+			const dir = repo();
+			const slice = featureFile(dir, "alpha", "slices/01-s1.md", { id: "s1" });
+			approve(dir, slice);
+			git(dir, "switch", "-q", "-c", "other");
+			const { envelope } = status(dir);
+			expect(envelope.data.next.action).toBe("start");
+			expect(envelope.diagnostics).toContain(
+				`${FEATURES}/alpha: it has slices but no intent.md`,
+			);
 		},
 		TIMEOUT,
 	);
@@ -1024,7 +1067,10 @@ describe("odin status: broken calls", () => {
 	it(
 		"outside a git repository, or with an argument, is broken, exit 2",
 		() => {
-			expectBroken(status(tempDir()), /not a git repository/);
+			expectBroken(
+				status(tempDir()),
+				/^broken: this folder is not a git repository: run `git init` in this folder, or go to your project folder$/,
+			);
 			const dir = repo();
 			expectBroken(status(dir, ["extra"]), /unexpected argument: extra/);
 			expectBroken(status(dir, ["--bogus"]), /^broken: /);

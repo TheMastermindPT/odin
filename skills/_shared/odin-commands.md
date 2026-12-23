@@ -53,6 +53,16 @@ gives a `describe title ... is not a test` diagnostic instead.
 
 `odin init --suite "<command>" --write` sets `suite.command` to the command's words; init only proposes a detected suite (`data.suite`), never writes it.
 
+A linked worktree reads its own `.odin/`. When its `.odin/artifacts` holds
+nothing but reviews and validation reports, or nothing at all, the main checkout's
+`.odin/` is read, and those reports count beside the ones there. When both hold a
+feature of the same name and its files differ, a diagnostic names them; the
+worktree's own is still the one read. A review or validation nobody can read is a
+`reconcile` in `odin status`, and stops `odin next` once the slices are done. With
+several approved slices, `odin status`, `--resolve` and `odin accept` name the
+first unfinished one, as `odin next` does; in the fast lane they go past a built
+slice only when its proofs are on record.
+
 `odin doctor` checks the environment read-only: Node and type stripping, git
 and the repository, `core.longpaths` (Windows), `core.autocrlf` (information),
 the detected runners and their ambiguities, `.odin/config.json`, the Python
@@ -78,9 +88,6 @@ is `uncertain`, never clean; a bad `.odin/config.json`, bad `--audit-timeout` or
 unreadable `ODIN_PRIVATE_TERMS` is broken. `.odin/config.json`
 `"secrets": {"allow": [{"path", "rule_id", "reason"}]}` marks accepted findings
 suppressed (still listed); `unreadable` and `too-large` can never be allowed.
-
-Plain `odin status` lists the developer's recorded decisions about the current feature, newest first, at most five with a count of all: `odin decide --owner human` entries, and approvals and acceptances with a human answer. Decisions of one kind that came from one answer are one row. Read these lines before you ask the developer something again. `noted` is the text the session wrote, not a quote; `last answer` is the latest answer when it was recorded, which may be to another question; typed words are never kept. `changed since`, `void`, `approved copy gone` and `replaced later` mean the decision no longer holds as it was given, and `state unclear` that this cannot be told: do not rely on it.
-
 `odin status` prints a resume card (`data.lines`) and writes nothing: the branch
 and HEAD, the current feature's intent and slices with their read-only approval
 state, active flat briefs, the last stage on this branch, a pending handoff,
@@ -91,7 +98,7 @@ broken or contradictory) is resolved before anything else; `handoff` is the
 pending step the last stage handed on. `next` is a pointer, never proof; the
 gates above still decide.
 
-`odin status --all` prints a read-only fleet view across every worktree (`git --no-optional-locks worktree list --porcelain`), resolving `.odin/` from the main checkout when a linked worktree's `.odin/` is absent or gitignored while keeping unreadable, bare, or prunable worktrees visible as `unknown (<why>)`. A row shows a feature only when its branch is named by `intent.md`, a slice's `build_branch` or a slice's acceptance record, so a detached worktree shows none; plain `odin status` and `odin board` keep the most recently changed feature as a fallback. A feature no row shows, unless every slice is accepted or done, is listed once in `fleet.untied` and named on the fleet line (at most five) with the hint to record `build_branch` in its slice. Per worktree it reports `waiting_on`, who moves next (`human (asked <age> ago)` when a question asked in that worktree is open, which only its asker, a session or one of its subagents, ends (an edit, a stage, the end of its turn or, for a session, a `/clear`), or `human` with a `reason` and no `asked_at` when a slice awaits acceptance or its acceptance is `void`, else `lead` on a pending handoff or a `reconcile`, `approve`, or `re-approve` targeting `.odin/artifacts/**`, `.odin/decisions/**`, `docs/maps/**`, `docs/spec/**`, or `docs/adr/**`, which comes before a `void` acceptance, else `agent` with the step as its `reason`, `none` when nothing is in progress in that worktree, or `unknown` with the reason when what decides it cannot be read), offline `behind_base` against `@{upstream}`, else `origin/HEAD`, else `main` (always naming the compared ref, listing target-changed spec, brief, and decision paths since merge-base, and noting `fetch to see newer remote changes`), and `rebase` (`ready`, `blocked (<files>)` only when a dirty or untracked file also changed on target since merge-base, or `unknown`). Across the fleet it flags concrete write-set overlaps between branch-owned active slices (`current_by: "branch"`) and brief drift where distinct worktrees hold different `intent.md` hashes for the same feature. `odin status --brief` prints a deterministic 4-line summary for Lead and worker handoffs: (1) branch, short SHA, and dirty counts; (2) latest `preflight` and `reprove-red` verdicts from `<git-dir>/odin/verdicts.jsonl` (marked `stale` when `HEAD` moved past the recorded commit, `(pin)` for `--expect green`, `unavailable: no verdict recorded` when absent, or `broken: <why>` when unreadable); (3) committed touched-file count and top 3 paths since merge-base (or `unavailable` with no base ref or commit); and (4) `next` action, `decisions` count since the brief last changed (with a `(N unreadable)` suffix when corrupt log files were skipped, or `broken` when the log home cannot be read), and a warning when any approved file has `provenance: "none"`. Passing `--all` and `--brief` together is broken (exit 2).
+`odin status --all` prints a read-only fleet view across every worktree (`git --no-optional-locks worktree list --porcelain`), resolving `.odin/` from the main checkout when a linked worktree has no `.odin/` work of its own while keeping unreadable, bare, or prunable worktrees visible as `unknown (<why>)`. A row shows a feature only when its branch is named by `intent.md`, a slice's `build_branch` or a slice's acceptance record, so a detached worktree shows none; plain `odin status` and `odin board` keep the most recently changed feature as a fallback, for context only: when no feature names the branch, its step is never the next one, and neither is that of a flat brief that names another branch. On a detached HEAD the next action is `checkout` (check out the branch of the feature), unless something has to be reconciled first. A feature no row shows, unless every slice is accepted or done, is listed once in `fleet.untied` and named on the fleet line (at most five) with the hint to record `build_branch` in its slice. An unfinished or unapproved flat brief belongs to the row of the worktree on the branch it names; with no worktree there, it is listed in `fleet.untied_briefs` and named on the fleet line, and one that names no branch stays on the row of the worktree that holds the `.odin/` folder. Per worktree it reports `waiting_on`, who moves next (`human (asked <age> ago)` when a question asked in that worktree is open, which only its asker, a session or one of its subagents, ends (an edit, a stage, the end of its turn or, for a session, a `/clear`), or `human` with a `reason` and no `asked_at` when a slice awaits acceptance, its acceptance is `void`, or the next step is to `approve` or `re-approve` a file, else `lead` on a pending handoff or a `reconcile` targeting `.odin/artifacts/**`, `.odin/decisions/**`, `docs/maps/**`, `docs/spec/**`, or `docs/adr/**`, which comes before a `void` acceptance, else `agent` with the step as its `reason`, `none` when nothing is in progress in that worktree, or `unknown` with the reason when what decides it cannot be read), offline `behind_base` against `@{upstream}`, else `origin/HEAD`, else `main` (always naming the compared ref, listing target-changed spec, brief, and decision paths since merge-base, and noting `fetch to see newer remote changes`), and `rebase` (`ready`, `blocked (<files>)` only when a dirty or untracked file also changed on target since merge-base, or `unknown`). Across the fleet it flags concrete write-set overlaps between branch-owned active slices (`current_by: "branch"`) and brief drift where distinct worktrees hold different `intent.md` hashes for the same feature. `odin status --brief` prints a deterministic 4-line summary for Lead and worker handoffs: (1) branch, short SHA, and dirty counts; (2) latest `preflight` and `reprove-red` verdicts from `<git-dir>/odin/verdicts.jsonl` (marked `stale` when `HEAD` moved past the recorded commit, `(pin)` for `--expect green`, `unavailable: no verdict recorded` when absent, or `broken: <why>` when unreadable); (3) committed touched-file count and top 3 paths since merge-base (or `unavailable` with no base ref or commit); and (4) `next` action, `decisions` count since the brief last changed (with a `(N unreadable)` suffix when corrupt log files were skipped, or `broken` when the log home cannot be read), and a warning when any approved file has `provenance: "none"`. Passing `--all` and `--brief` together is broken (exit 2).
 
 `odin decide --target <artifact path> --choice "<text>" [--rejected "<text>"]... --owner human|lead --source "<where it was said>" [--cites <path:line>]...` records one durable feature or slice decision as an immutable dated file under `.odin/decisions/log/` (conflict-free across parallel worktrees, separate from standing decisions in `.odin/decisions/<key>.md`, so it never touches `CLAUDE.md`, never suppresses architectural-review findings, and never runs `regen-decisions-index.mjs`). When `.odin/decisions/log/` is gitignored in a linked worktree, `odin decide`, `odin packet`, and `odin status --brief` share one log home in the main checkout so decisions stay visible across worktrees. `--target` must name an existing file under `.odin/artifacts/**`, `docs/spec/**`, `docs/adr/**`, or `docs/maps/**`; `--cites` entries use `<repo-relative-path:line>`. It is a judging command: exit 0 (`acceptable`) writes the decision; exit 1 (`changes-required`, nothing written) blocks `--owner human` when no fresh human answer is recorded in this worktree (`last-answer.json` within 15 minutes) or when any field triggers the secret gate (including `ODIN_PRIVATE_TERMS`, reporting `{ field, rule_id }` only, never echoing matched text); exit 2 (`broken`, nothing written) reports bad arguments, missing or disallowed targets, malformed cites, or unreadable git state. Use `--owner human` only in the session and worktree where the human actually answered: a lead or coordinator relays human decisions or logs its own coordination choices with `--owner lead` and never fabricates `--owner human` on another agent's behalf. Logged decisions feed `odin packet` in `build`, `intent`, and `candidate` modes (Section 4 "Decisions touching this slice", which prints `- not available: unreadable decision log file(s)` rather than `- none` when corrupt files were skipped, and Section 6 "Already rejected" memory, matched by `--target` and `--cites`, even before code files are touched) and `odin status`; `odin packet --mode scout` never reads `.odin/decisions/log/` so mechanism scouts stay unanchored.
 
@@ -200,6 +207,10 @@ unchanged test genuinely proves the slice (for example through a changed helper 
 fixture), the way out is a titled `Test:` line in the slice's contract (`` `title` in `file` ``);
 a whole-file `Test:` line does not clear it.
 
+## The Developer's Decisions
+
+Plain `odin status` lists the developer's recorded decisions about the current feature, newest first, at most five with a count of all: `odin decide --owner human` entries, and approvals and acceptances with a human answer. Decisions of one kind that came from one answer are one row. Read these lines before you ask the developer something again. `noted` is the text the session wrote, not a quote; `last answer` is the latest answer when it was recorded, which may be to another question; typed words are never kept. `changed since`, `void`, `approved copy gone` and `replaced later` mean the decision no longer holds as it was given, and `state unclear` that this cannot be told: do not rely on it.
+
 ## Next Step
 
 `odin next [--feature <slug>] [--slice <id>] [--brief <path>]` names the one next
@@ -233,6 +244,18 @@ step after the accepted ones is `/odin:design <intent> <id>` (`slice-owed`), and
 asks only when the field is missing, empty or used up. An `/odin:implement` run
 already authorized for the next fast slice follows **Lanes** and does not need
 `odin next` there.
+
+`slices-apart` (exit 1) means that the checked-out branch does not hold the commit of
+every finished slice, so a review, a validation or a pull request would leave work out.
+`next` names each missing slice and its commit. The developer checks out the branch that
+holds them all, or has the missing work merged into this one. When that work was already
+merged another way, as by a squash, its old build branch has to be deleted first: show
+that, and never delete a branch or merge without their answer.
+
+In a repository that tracks `.odin/`, a commit that only adds records there makes no
+review, validation or proof old: it changes nothing outside `.odin/artifacts/`,
+`.odin/evidence/`, `.odin/decisions/log/` and `.odin/maps/`, changes no contract text,
+carries no `Review:` trailer, and is neither a merge nor empty.
 
 ## Running The Steps
 
@@ -384,6 +407,8 @@ marked `unsure:` (exit 0 `acceptable` or `uncertain`, exit 2 for a broken map).
 
 `odin queue [--slots <n>] [--max-wait <minutes>] [--label <text>] -- <command> [args...]`
 runs a command when no other `odin queue` on this computer runs one, in any repository.
+With `--slots 2`, two run at once: the largest number that a running or waiting call asked
+for counts for all of them, in the order they came.
 
 - **Use it for** a full test suite, a mutation run or a build: several at once slow the
   computer down until tests fail only by timeout.

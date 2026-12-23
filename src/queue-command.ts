@@ -11,7 +11,8 @@
 // `data.state` nothing-to-mutate, as `odin suite-proof` answers when it has no suite.
 //
 // The number of slots is `--slots`, else ODIN_QUEUE_SLOTS, else 1. It is no key of
-// `.odin/config.json`: that file belongs to one repository, the slots to the computer.
+// `.odin/config.json`: that file belongs to one repository, the slots to the computer. The
+// largest number among all calls that run or wait counts for all of them (queue-slots.ts).
 // ODIN_QUEUE_DIR names another folder than `~/.odin-queue/<host>`.
 //
 // Inside a run of odin, Stryker and mutmut get an option for how many workers they use
@@ -27,7 +28,7 @@
 // failures have codes that test runners do not use, an `odin queue: broken: ` line on
 // stderr and the broken envelope on stdout:
 //   124  it gave up after --max-wait; the command did not run
-//   125  a wrong call, a queue folder that cannot be used, or a command that was stopped
+//   125  a wrong call, a command that needs a shell (shell-need.mjs), a queue folder that cannot be used, or a command that was stopped
 //        before it could end
 //   126  the command is there but cannot start
 //   127  there is no such command
@@ -37,6 +38,7 @@
 import { writeSync } from "node:fs";
 import { homedir, hostname, constants as osConstants } from "node:os";
 import { basename, join, resolve } from "node:path";
+import { wordsProblem } from "../skills/_shared/shell-need.mjs";
 import { findCommand } from "../skills/_shared/spawn-tool.mjs";
 import { parseCall, requirePositionals } from "./args.ts";
 import {
@@ -171,6 +173,14 @@ const askedMutation = (cwd: string, base: string): Asked => {
 	return { words: command, cwd: root };
 };
 
+/** Throws when `words` need a shell, as `&&` between two commands does: only the first
+    would run, and its pass would stand for both. */
+const refuseShell = (words: readonly string[]): void => {
+	const found = wordsProblem(words);
+	if (found !== null)
+		throw new UsageError(`word ${found.at + 1} after -- ${found.problem}`);
+};
+
 /** What to run: the words after `--` (undefined: no `--`), or the mutation command. */
 const askedOf = (
 	cwd: string,
@@ -186,6 +196,7 @@ const askedOf = (
 	}
 	if (words === undefined)
 		throw new UsageError("missing -- before the command");
+	refuseShell(words);
 	return { words, cwd };
 };
 

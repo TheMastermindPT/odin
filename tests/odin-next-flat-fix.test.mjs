@@ -296,7 +296,7 @@ describe("the fix round of a flat brief", () => {
 			const w = inFixRound("B3: rounds");
 			git(w.dir, "add", "-f", DESIGN);
 			git(w.dir, "commit", "-q", "-m", "record");
-			expect(walk(w.dir).stop.data.state).toBe("deep-review-owed");
+			expect(walk(w.dir).stop.data.state).toBe("review-blocked");
 		},
 		TIMEOUT,
 	);

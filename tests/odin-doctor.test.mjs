@@ -209,6 +209,20 @@ describe("odin doctor: git", () => {
 		expect(check("runners").status).toBe("unknown");
 		expect(check("python").status).toBe("unknown");
 		expect(exitCode).toBe(1);
+		expect(check("git").detail).toEqual([
+			"fix: run `git init` in this folder, or go to your project folder",
+		]);
+	});
+
+	it("a repository git refuses for another reason gets no `git init` advice", () => {
+		for (const why of [
+			"fatal: not a git repository: /gone/.git/worktrees/a",
+			"fatal: detected dubious ownership in repository at '/work/app'",
+		]) {
+			const check = gitCheck(run(0, "git version 2.50.1\n"), run(128, "", why));
+			expect(check.status).toBe("problem");
+			expect(check).not.toHaveProperty("detail");
+		}
 	});
 });
 
@@ -765,6 +779,80 @@ describe("odin doctor: runners", () => {
 		const check = doctor(repo.dir).check("runners");
 		expect(check.status).toBe("unknown");
 		expect(check.summary).toMatch(/no test runner/);
+	});
+
+	const NO_RUNNER =
+		"no test runner found: Odin cannot name a runner for a re-proof";
+	const NOT_FOUND =
+		"but not found in node_modules or .venv: install the dependencies if that was not done";
+	const NO_VENV =
+		"no .venv/Scripts/python.exe or .venv/bin/python at the repository root";
+
+	it.each([
+		[
+			"vitest in package.json",
+			{ "package.json": '{ "devDependencies": { "vitest": "4" } }' },
+			`vitest is in package.json ${NOT_FOUND} (no node_modules/vitest/vitest.mjs at the repository root)`,
+		],
+		[
+			"jest in a package's package.json",
+			{ "web/package.json": '{ "dependencies": { "jest": "30" } }' },
+			`jest is in web/package.json ${NOT_FOUND} (no node_modules/jest/bin/jest.js in web or a folder above it)`,
+		],
+		[
+			"pytest in a script's requirements",
+			{ "scripts/requirements-dev.txt": "requests\npytest>=8\n" },
+			`pytest is in scripts/requirements-dev.txt ${NOT_FOUND} (no .venv/Scripts/python.exe or .venv/bin/python in scripts or a folder above it)`,
+		],
+	])("%s but not found: said, no status changed", (_name, files, line) => {
+		const repo = zooRepo(undefined, { longpaths: true });
+		for (const [path, text] of Object.entries(files)) repo.put(path, text);
+		repo.commit("base");
+		const { check, exitCode } = doctor(repo.dir);
+		expect(check("runners")).toEqual({
+			id: "runners",
+			status: "unknown",
+			summary: NO_RUNNER,
+			detail: [line],
+		});
+		expect(exitCode).toBe(0);
+	});
+
+	it("pytest in pyproject.toml is told the same way", () => {
+		const repo = zooRepo();
+		repo.put("pyproject.toml", '[dependency-groups]\ndev = ["pytest>=8"]\n');
+		repo.commit("base");
+		expect(doctor(repo.dir).check("runners")).toMatchObject({
+			status: "unknown",
+			detail: [`pytest is in pyproject.toml ${NOT_FOUND} (${NO_VENV})`],
+		});
+	});
+
+	it.each([
+		[
+			"a fixture's package.json",
+			{ "tests/fixtures/app/package.json": '{"dependencies":{"vitest":"4"}}' },
+		],
+		["a plugin of pytest", { "requirements.txt": "pytest-cov\n# pytest\n" }],
+		["a package.json that is no object", { "package.json": "null" }],
+	])("%s names no runner: still unknown", (_name, files) => {
+		const repo = zooRepo();
+		for (const [path, text] of Object.entries(files)) repo.put(path, text);
+		repo.commit("base");
+		expect(doctor(repo.dir).check("runners")).toMatchObject({
+			status: "unknown",
+			summary: NO_RUNNER,
+		});
+	});
+
+	it("next to an installed runner, one that is not installed is told and changes no status", () => {
+		const repo = healthyRepo();
+		repo.put("requirements.txt", "pytest\n");
+		const check = doctor(repo.dir).check("runners");
+		expect(check.status).toBe("ok");
+		expect(check.detail).toContain(
+			`pytest is in requirements.txt ${NOT_FOUND} (${NO_VENV})`,
+		);
 	});
 
 	it("a spec vitest and Playwright could both run -> problem, naming why", () => {

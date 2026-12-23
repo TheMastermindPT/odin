@@ -5,7 +5,8 @@
 //   - The slice's own contract, at the commit. When its newest preflight ran at an earlier
 //     commit in the same history, it is judged there instead, but only if every commit
 //     after that one was judged too: a fix commit by the `fix<N>` contract that names its
-//     review, any other by a passing preflight of a contract of the feature. That is the
+//     review, any other by a passing preflight of a contract of the feature, or it only
+//     adds Odin's own records (record-commits.ts). That is the
 //     fast lane's combined commit, and a slice accepted again after a fix. A commit nobody
 //     judged (an amend, a rebase, one more edit, a merge) brings the slice back to the
 //     commit, where it then owes its proofs.
@@ -16,10 +17,10 @@
 //     that review: it is owed, and a person says whether the fix is made (unnamedFixes).
 //
 // The base of a slice's own contract is the one its preflight ran on, else the commit of
-// the slice before it (accepted, or its newest preflight), else for the first slice
-// integrationBase, else the base its preflight of an earlier commit ran on. With none of
-// them the base stays "" and the preflight call says in words what to fill in: the agent
-// knows its own commits.
+// the slice before it (accepted, or its newest preflight) or a fix of earlier work
+// accepted after that (fix-base.ts), else for the first slice integrationBase, else the
+// base its preflight of an earlier commit ran on. With none of them the base stays "" and
+// the preflight call says in words what to fill in: the agent knows its own commits.
 //
 // A flat design is judged the same way, as the one slice of no feature (designGate).
 //
@@ -32,11 +33,12 @@ import {
 } from "../skills/_shared/commit-marks.mjs";
 import { fixRoundsIn } from "./acceptance-fixes.ts";
 import { integrationBase } from "./call-context.ts";
+import { acceptedBefore, pastFixes } from "./fix-base.ts";
 import { type FirstWork, preflightCall } from "./next-parts.ts";
 import type { NextReads } from "./next-read.ts";
 import { type Built, judgeBuilt, type Step, unsure } from "./next-state.ts";
 import type { Rev } from "./packet-types.ts";
-import { changedFiles } from "./packet-writeset.ts";
+import { isRecordCommit } from "./record-commits.ts";
 import type { SliceView } from "./status-artifacts.ts";
 import { afterMerges, isTargetWork } from "./target-merge.ts";
 
@@ -124,9 +126,12 @@ export class SliceGate {
 		});
 	}
 
-	/** Every preflight line of the slice's own contracts, newest first in each. */
+	/** Every preflight line of the slice's own contracts that ran on a commit past its
+	    base, newest first in each: one run before anything was built shows no work. */
 	ownRan(slice: JudgedSlice) {
-		return this.own(slice).flatMap((c) => this.ran(c));
+		return this.own(slice)
+			.flatMap((c) => this.ran(c))
+			.filter((p) => p.base !== p.commit);
 	}
 
 	/** The base the slice's newest preflight at `commit`, or at a commit before it, ran on;
@@ -136,7 +141,6 @@ export class SliceGate {
 		const ran = this.ownRan(slice).find(
 			(p) =>
 				p.base !== null &&
-				p.base !== p.commit &&
 				reaches(p.base, p.commit) &&
 				reaches(p.commit, commit),
 		);
@@ -173,14 +177,16 @@ export class SliceGate {
 	}
 
 	/** True when `commit` was judged: a fix by its own contract (asked for apart), any
-	    other by a passing preflight of some slice's own contract. */
+	    other by a passing preflight of some slice's own contract. One that only adds Odin's
+	    own records has nothing to judge. */
 	isJudged(commit: RangeCommit): boolean {
 		if (reviewOf(commit) !== null) return this.fixOf(commit) !== undefined;
 		const own = this.contracts.filter(({ fix }) => fix === null);
-		return own.some((contract) => {
+		const isPassed = own.some((contract) => {
 			const newest = this.ran(contract).find((p) => p.commit === commit.sha);
 			return PASSED.has(newest?.verdict ?? "");
 		});
+		return isPassed || isRecordCommit(this.r.root, commit.sha);
 	}
 
 	/** Where the slice's own contract is judged for `commit` (see the header). */
@@ -199,26 +205,37 @@ export class SliceGate {
 		return isWhole ? ran.commit : commit;
 	}
 
-	/** The commit the work before slice `i` ended at, seen from `commit`, or "". */
+	/** The commit the work before slice `i` ended at, seen from `commit`, or "". One the
+	    earlier slice was accepted again at may hold work of slice `i` too: then an older
+	    one counts. */
 	before(i: Index, commit: Rev): Rev {
-		const earlier = this.feature.slices[i - 1];
-		if (earlier === undefined) {
-			const first = this.feature.slices[i] as JudgedSlice;
+		const { slices } = this.feature;
+		const own = slices[i] as JudgedSlice;
+		const earlier = slices[i - 1];
+		if (earlier === undefined)
 			return (
-				firstBefore(this.r.root, commit) || (this.ranOn(first, commit) ?? "")
+				firstBefore(this.r.root, commit) || (this.ranOn(own, commit) ?? "")
 			);
-		}
-		const ends = [
+		const isEnd = (sha: Rev | null): sha is Rev =>
+			sha !== null &&
+			sha !== commit &&
+			this.r.reaches(sha, commit) &&
+			!this.isBuilt(own, sha);
+		const end = [
 			earlier.acceptance?.commit ?? null,
 			...this.ownRan(earlier).map((p) => p.commit),
-		];
-		const end = ends.find(
-			(sha) => sha !== null && sha !== commit && this.r.reaches(sha, commit),
-		);
-		// A merge of the target right after it is not this slice's work either.
-		return end
-			? afterMerges(this.r.root, { base: end, candidate: commit })
-			: "";
+		].find(isEnd);
+		if (end === undefined) return "";
+		const accepted = acceptedBefore(slices, i).filter(isEnd);
+		return this.startAfter({ base: end, candidate: commit, accepted });
+	}
+
+	/** Where the work after `base` starts: the fixes of earlier slices (fix-base.ts) and
+	    the merges of the target right after it are no later slice's. */
+	startAfter(start: Parameters<typeof pastFixes>[1]): Rev {
+		const { root } = this.r;
+		const base = pastFixes(root, start);
+		return afterMerges(root, { base, candidate: start.candidate });
 	}
 
 	/** The base of slice `i`'s own `contract` at `commit` (see the header). */
@@ -309,7 +326,7 @@ export class SliceGate {
 	}
 
 	/** True when `commit` has work made after the review: neither what a merge of the
-	    target brought, nor a commit of `.odin/` files alone. A review that is not in the
+	    target brought, nor a commit of Odin's own records. A review that is not in the
 	    history of `commit`, nor after it (a rebase), tells nothing, so a person is asked. */
 	isFixDue(review: string | undefined, commit: Rev): boolean {
 		const { root } = this.r;
@@ -320,11 +337,7 @@ export class SliceGate {
 		return commitsIn(root, reviewed, commit)
 			.filter((c) => reviewOf(c) === null)
 			.filter((c) => !isTargetWork({ root, commit: c.sha }, commit))
-			.some(({ sha }) =>
-				changedFiles(root, `${sha}^`, sha).some(
-					({ path }) => !path.startsWith(".odin/"),
-				),
-			);
+			.some(({ sha }) => !isRecordCommit(root, sha));
 	}
 
 	/** Every contract slice `i` is judged by at `commit`, each once, with its commit; of its

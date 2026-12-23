@@ -17,12 +17,17 @@
 //          before it in that order. With no `.odin` line, all of them go at the end. When
 //          git still disagrees (a `.*` before, a `*.json` after), teamBlock appends
 //          `!/.odin/`, `.odin/*` and every negation at the end instead.
+//          A whole-folder line in the exclude file (the one solo wrote) beats all of them
+//          in this clone, so it is removed (teamExclude) when git still ignores a shared
+//          file. A wider line there (`.*`) is the user's own: it stays, and init names it.
+//          The user's own ignore file for all repositories (core.excludesFile) is never
+//          edited: teamBlock beats a whole-folder line in it.
 // Every other line is kept as written, and an added line takes the file's own line
 // ending (CRLF when the file has one). A line is compared with its trailing blanks
 // removed, as git reads it.
 //
-// Importable: soloExclude, teamGitignore, teamBlock, ignoresWholeFolder, SOLO_NOTE,
-// TEAM_NOTE.
+// Importable: soloExclude, teamGitignore, teamBlock, teamExclude, wholeFolderLines,
+// SOLO_NOTE, TEAM_NOTE.
 
 export const SOLO_NOTE =
 	"Solo: .odin/ is ignored for this clone only (all its worktrees), through .git/info/exclude. Teammates will not see this rule. Standing decisions under .odin/decisions/ stay local too.";
@@ -123,16 +128,23 @@ export const teamGitignore = (text: string | undefined): string => {
 
 /** The team `.gitignore` when a line elsewhere undoes the in-place edit (a `.*` before
     it, a `*.json` after it): the whole-folder forms rewritten in place, then the folder
-    re-included and the team rule at the end, where it is the last match. */
-export const teamBlock = (text: string | undefined): string =>
-	appended(textOf(rewritten(text)), [
-		"!/.odin/",
-		IGNORE_ALL,
-		...KEPT.map(({ line }) => line),
-	]);
+    re-included and the team rule at the end, where it is the last match. A text that
+    ends with that block already is kept, so a block that cannot help is added once. */
+export const teamBlock = (text: string | undefined): string => {
+	const block = ["!/.odin/", IGNORE_ALL, ...KEPT.map(({ line }) => line)];
+	const lines = rewritten(text);
+	const tail = lines.slice(-block.length).map(rule);
+	return tail.join("\n") === block.join("\n")
+		? textOf(lines)
+		: appended(textOf(lines), block);
+};
 
-/** True when `text` (an exclude file) ignores all of `.odin/`, the config included. */
-export const ignoresWholeFolder = (text: string | undefined): boolean =>
-	linesOf(text ?? "").some(
-		(line) => WHOLE_FOLDER.has(rule(line)) || IGNORE_ALL_FORMS.has(rule(line)),
-	);
+/** The team exclude file: `text` (undefined: no file) without its whole-folder lines. */
+export const teamExclude = (text: string | undefined): string =>
+	textOf(linesOf(text ?? "").filter((line) => !WHOLE_FOLDER.has(rule(line))));
+
+/** The whole-folder lines of `text` (undefined: no file), which teamExclude removes. */
+export const wholeFolderLines = (text: string | undefined): string[] =>
+	linesOf(text ?? "")
+		.map(rule)
+		.filter((line) => WHOLE_FOLDER.has(line));

@@ -4,7 +4,9 @@
 // at, or its candidate by the one rule `odin next` names preflight's `--candidate` with
 // (slice-candidate.ts sliceCandidate), the same commit preflight's reprove lines carry as
 // `--commit`. A flat design: the head of its `branch:`, the work under a merge of the
-// target on top of it, or a commit a preflight of the named contract ran at. A commit that names nothing, a proof record that cannot be read and a
+// target on top of it, a commit with only Odin's own records between it and one of those
+// (record-commits.ts), or a commit a preflight of the named contract ran at. A commit
+// that names nothing, a proof record that cannot be read and a
 // candidate that cannot be told are each a reason, never a pass.
 //
 // Importable: placeProblem.
@@ -19,6 +21,7 @@ import { fixRoundsIn } from "./acceptance-fixes.ts";
 import { contractNames } from "./contract-name.ts";
 import { runGit } from "./git.ts";
 import { readProof } from "./proof-read.ts";
+import { workUnder } from "./record-commits.ts";
 import { type Candidate, sliceCandidate } from "./slice-candidate.ts";
 import type { FeatureView, SliceView } from "./status-artifacts.ts";
 import { readStatus } from "./status-read.ts";
@@ -134,11 +137,15 @@ const designBranch = ({ file }: Named): string | undefined => {
 };
 
 /** True when `sha` is the head of `branch`, or the work under the merges of the target on
-    top of it, as `odin next` takes it. */
+    top of it, as `odin next` takes it; or only commits of Odin's own records came between
+    `sha` and one of the two. */
 const isWorkOf = ({ cwd }: Named, branch: string, sha: string): boolean => {
 	const head = commitIn(cwd, `refs/heads/${branch}`);
 	if (head === null) return false;
-	return head === sha || targetMerges(cwd, head)?.work === sha;
+	return [head, targetMerges(cwd, head)?.work ?? head].some(
+		(tip) =>
+			isAncestor(cwd, sha, tip) && workUnder(cwd, sha) === workUnder(cwd, tip),
+	);
 };
 
 /** Why the commit is not the flat design's, or null: it is when it is its branch's work,

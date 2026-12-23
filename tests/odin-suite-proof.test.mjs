@@ -136,6 +136,50 @@ describe("odin queue records each run it finishes", () => {
 	);
 });
 
+describe("a suite command that needs a shell", () => {
+	const SHELL = ["node", "suite.cjs", "&&", "node", "-e", "process.exit(1)"];
+
+	it(
+		"saved in the config proves nothing: the queue refuses it and suite-proof is broken",
+		() => {
+			const p = project({ suite: SHELL });
+			const run = p.queue(SHELL);
+			expect(run.status).toBe(125);
+			expect(run.stderr).toContain("`&&`");
+			expect(run.stderr).toContain("in one script");
+			expect(p.record).toThrow();
+			const res = p.proof();
+			expect(res.status).toBe(2);
+			expect(res.json().summary).toContain("suite.command[2] needs a shell");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"words after the text of `sh -c` never ran, so they prove nothing",
+		() => {
+			const suite = ["sh", "-c", "true", "npm", "test"];
+			const p = project({ suite });
+			expect(p.queue(suite).status).toBe(125);
+			const res = p.proof();
+			expect(res.status).toBe(2);
+			expect(res.json().summary).toContain("suite.command[3]");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a word that only holds a ; or a $ is text: the suite runs and is proven",
+		() => {
+			const suite = ["node", "suite.cjs", "trx;Log=r.trx", "$id.test.ts"];
+			const p = project({ suite });
+			expect(p.queue(suite).status).toBe(0);
+			expect(p.proof().json().data.state).toBe("proven");
+		},
+		TIMEOUT,
+	);
+});
+
 describe("odin suite-proof", () => {
 	it(
 		"is proven by a passing suite run on the commit, exit 0",

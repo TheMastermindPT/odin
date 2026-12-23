@@ -17,7 +17,6 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative as relativePath } from "node:path";
 import { isAncestor } from "../skills/_shared/acceptance.mjs";
 import { commitsIn, reviewOf } from "../skills/_shared/commit-marks.mjs";
-import { splitFrontmatter } from "../skills/_shared/frontmatter.mjs";
 import {
 	classifyLane,
 	isLaneExcluded,
@@ -43,6 +42,8 @@ import type {
 } from "./next-state.ts";
 import { unsure } from "./next-state.ts";
 import { type ProofRead, readProof } from "./proof-read.ts";
+import { isRecordCommit, workUnder } from "./record-commits.ts";
+import { type Doc, docAt, isSaidFast, laneSaid } from "./slice-passed.ts";
 import { readGit } from "./status-git.ts";
 import { readStatus, type StatusRead } from "./status-read.ts";
 import { openerOf } from "./status-resolve.ts";
@@ -53,25 +54,8 @@ export type Lane = {
 	readonly from: readonly string[];
 };
 
-/** A markdown document read: its frontmatter fields and body; null when unreadable. */
-export type Doc = {
-	readonly fm: { readonly [field: string]: string };
-	readonly body: string;
-};
-
 const messageOf = (error: unknown): string =>
 	error instanceof Error ? error.message : String(error);
-
-/** The document at `abs`, or null when it cannot be read. */
-const docAt = (abs: string): Doc | null => {
-	try {
-		return splitFrontmatter(readFileSync(abs, "utf-8").replace(/^\uFEFF/, ""));
-	} catch {
-		return null;
-	}
-};
-
-const LANE_LINE = /^[\s>*_-]*Lane[*_]*\s*:[\s*_]*([A-Za-z]+)/m;
 
 /** A folder under the repository home. */
 type Folder = { readonly home: string; readonly dir: string };
@@ -93,6 +77,14 @@ const markdownIn = ({ home, dir }: Folder): string[] => {
 		.map((name) => `${dir}/${name.replaceAll("\\", "/")}`)
 		.filter((name) => name.endsWith(".md"))
 		.sort();
+};
+
+/** A review or validation report: the folder it was read under, its path, and its name as
+    the caller opens it. */
+type Report = {
+	readonly at: string;
+	readonly abs: string;
+	readonly file: string;
 };
 
 /** A path in a document's frontmatter (the folder's `dir`), home-relative with `/`. */
@@ -189,6 +181,8 @@ export const readNext = (
 	};
 	const reaches = (commit: string, tip: string): boolean =>
 		isAncestor(root, commit, tip);
+	/** The work under the commits of Odin's own records on top of `sha`. */
+	const workOf = (sha: string): string => workUnder(root, sha);
 	const isAtTop = realPosix(root) === realPosix(caller);
 	// A relative path names the file only from the worktree's top folder.
 	const open = isAtTop
@@ -286,9 +280,29 @@ export const readNext = (
 	};
 
 	const branch = read.repo.facts.branch;
+	/** The reports under `dir` in every folder they are read from (status-home.ts). A
+	    review or validation that cannot be read may be the one that blocks: an Unsure,
+	    whichever of the two is asked for. */
+	const reportsIn = (dir: string): Report[] => {
+		const [bad, ...more] = read.badReports;
+		if (bad !== undefined)
+			throw unsure(
+				`cannot tell the review or validation ${bad.target}: ${bad.reason}`,
+				`a person fixes ${bad.target}, then runs odin next again`,
+				more.map(({ target, reason }) => `${target}: ${reason}`),
+			);
+		return read.reports.flatMap((at) =>
+			markdownIn({ home: at, dir }).map((name) => {
+				const abs = join(at, name);
+				// The home's as every other file of it; the worktree's own from its top.
+				const own = isAtTop ? name : realPosix(abs);
+				return { at, abs, file: at === home ? open(name) : own };
+			}),
+		);
+	};
 	const reviews = (): Review[] =>
-		markdownIn({ home, dir: ".odin/artifacts/reviews" }).flatMap((file) => {
-			const doc = docAt(join(home, file));
+		reportsIn(".odin/artifacts/reviews").flatMap(({ abs, file }) => {
+			const doc = docAt(abs);
 			if (doc === null || doc.fm.branch !== branch) return [];
 			const named = doc.fm.commit ?? "";
 			const sha = named === "" ? null : commitOf(named);
@@ -297,7 +311,7 @@ export const readNext = (
 					`cannot tell the review ${file}: its commit ${named || "(none)"} names no commit`,
 					`a person fixes the commit of ${file}, then runs odin next again`,
 				);
-			return [{ file: open(file), sha, status: doc.fm.merge_status ?? "" }];
+			return [{ file, sha, status: doc.fm.merge_status ?? "" }];
 		});
 
 	const fixesSinceSliceCommit = ({ base, head }: Range): number => {
@@ -305,8 +319,8 @@ export const readNext = (
 		// The branch's own line, merges too: what a merge brings in is another feature's.
 		const own = ["--first-parent", "--no-max-parents"];
 		for (const commit of commitsIn(root, base, head, own).reverse()) {
-			if (reviewOf(commit) === null) break;
-			fixes += 1;
+			if (reviewOf(commit) !== null) fixes += 1;
+			else if (!isRecordCommit(root, commit.sha)) break;
 		}
 		return fixes;
 	};
@@ -315,21 +329,30 @@ export const readNext = (
 		reviews,
 		validations: (doc) => {
 			const wanted = homePath({ home, dir: doc });
-			return markdownIn({ home, dir: ".odin/artifacts/validation" }).flatMap(
-				(file) => {
-					const report = docAt(join(home, file));
+			return reportsIn(".odin/artifacts/validation").flatMap(
+				({ at, abs, file }) => {
+					const report = docAt(abs);
 					const parent = report?.fm.parent;
-					if (
-						parent === undefined ||
-						homePath({ home, dir: parent }) !== wanted
-					)
-						return [];
+					// A full path may name the document in the home or where the report is.
+					const isOfDoc =
+						parent !== undefined &&
+						[home, at].some(
+							(root) => homePath({ home: root, dir: parent }) === wanted,
+						);
+					// One that gives no verdict is a note; one with no date may be the newest.
+					const { verdict = "", date = "" } = report?.fm ?? {};
+					if (!isOfDoc || verdict === "") return [];
+					if (date === "")
+						throw unsure(
+							`cannot tell the validation ${file}: its frontmatter has no date`,
+							`a person fixes ${file}, then runs odin next again`,
+						);
 					const named = validatedCommit(report?.body ?? "");
 					return [
 						{
-							file: open(file),
-							verdict: report?.fm.verdict ?? "",
-							date: report?.fm.date ?? "",
+							file,
+							verdict,
+							date,
 							commit: named === null ? null : commitOf(named),
 						},
 					];
@@ -337,6 +360,7 @@ export const readNext = (
 			);
 		},
 		reaches,
+		workOf,
 		fixesSinceSliceCommit,
 	};
 
@@ -361,17 +385,13 @@ export const readNext = (
 		slice: Doc | null,
 		range: { readonly base: string; readonly candidate: string } | null,
 	): Lane => {
-		const from = [`intent lane: ${scope?.fm.lane ?? "missing"}`];
-		if (slice?.fm.lane !== undefined) from.push(`slice lane: ${slice.fm.lane}`);
-		const line = slice === null ? null : LANE_LINE.exec(slice.body);
-		from.push(`slice Lane: line: ${line?.[1]?.toLowerCase() ?? "missing"}`);
-		const said = from.every((f) => f.endsWith(": fast"));
-		if (said && range !== null)
+		const from = laneSaid(scope, slice);
+		if (isSaidFast(from) && range !== null)
 			from.push(
 				`range lane: ${rangeLane({ base: range.base, head: range.candidate })}`,
 			);
 		else from.push("range lane: not read");
-		return { fast: from.every((f) => f.endsWith(": fast")), from };
+		return { fast: isSaidFast(from), from };
 	};
 
 	return {
@@ -387,6 +407,9 @@ export const readNext = (
 		abs: (file: string) => join(home, file),
 		commitOf,
 		reaches,
+		/** True when the candidate holds no work past `base`: Odin's own records at most. */
+		isUnbuilt: ({ base, candidate }: { base: string; candidate: string }) =>
+			reaches(workOf(candidate), base),
 		contractsOf,
 		docAt: (file: string) => docAt(join(home, file)),
 		textOf: (file: string) => readFileSync(join(home, file), "utf-8"),

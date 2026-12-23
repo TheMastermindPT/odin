@@ -388,6 +388,173 @@ describe("subagent-output-check", () => {
 		TEST_TIMEOUT,
 	);
 
+	// --- Tests 16-19: the row agents' own format, and answers that gave up --------
+	const warnings = (name, result) => {
+		const repo = mkdtempSync(join(tmpdir(), "soc-answer-"));
+		try {
+			mkAgent(repo, name, "high");
+			return runHook(repo, { agent_type: name, result }).stderr.trim();
+		} finally {
+			rmSync(repo, { recursive: true, force: true });
+		}
+	};
+	const table = (cell) =>
+		`### src/app.ts\n\n| file:line | verbatim | surface-id | note |\n| --- | --- | --- | --- |\n| ${cell} | \`if (x) {\` | 5 | no consumer |`;
+
+	it.each([
+		"`src/app.ts:42`",
+		"`src/app.ts:42-50`",
+		"src/app.ts:42-50",
+		"`src/app.ts:42` (`run`)",
+		"`src/app.ts:42` `const done = isDone(x);`",
+		"SC1 | handles an empty list | src/app.ts:42",
+	])(
+		"diff agents, a row at %s: silent",
+		(cell) => {
+			assert.equal(warnings("diff-analyst", table(cell)), "");
+			assert.equal(warnings("diff-auditor", table(cell)), "");
+		},
+		TEST_TIMEOUT,
+	);
+
+	it.each([
+		"(no rows)",
+		"No rows. No surface matched in cluster 3.",
+		"No findings found.",
+		"No boundary findings in cluster 2 (error handling).",
+		"I found nothing to report in cluster 1.",
+		"I found nothing at confidence 8/10 or higher in cluster 1.",
+		"I found no security issues in this patch.",
+		"No sink in the changed code is reachable.",
+	])(
+		"diff agents, the explicit empty answer %s: silent",
+		(result) => {
+			assert.equal(warnings("diff-analyst", result), "");
+			assert.equal(warnings("diff-auditor", result), "");
+		},
+		TEST_TIMEOUT,
+	);
+
+	it.each([
+		"The change at src/app.ts:42 looks fine and nothing else stands out.",
+		"The caller checks no rows, and src/app.ts:42 is where it happens.",
+		"| file:line | verbatim | surface-id | note |\n| --- | --- | --- | --- |",
+	])(
+		"diff agents, no rows and no empty answer, %s: warns",
+		(result) => {
+			assert.match(
+				warnings("diff-analyst", result),
+				/missing expected format: pipe-delimited rows/,
+			);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"an empty answer that gave up, and a claim-verifier without rows: warn",
+		() => {
+			assert.match(
+				warnings("diff-analyst", "No rows. I cannot open the patch file."),
+				/possible error\/fallback: "I cannot open"/,
+			);
+			assert.match(
+				warnings("claim-verifier", "No findings in the supplied list."),
+				/missing expected format: FINDING rows/,
+			);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"failure words in a full report: silent; in a short answer: warns",
+		() => {
+			const opening =
+				"Result: failed. I cannot replay the run; unable to find a log.\n";
+			const report = (length) => opening.padEnd(length, "src/app.ts:42 ");
+			assert.equal(warnings("codebase-analyzer", report(1000)), "");
+			assert.match(
+				warnings("codebase-analyzer", report(999)),
+				/possible error\/fallback: "I cannot"/,
+			);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it.each([
+		"No findings: the patch file does not exist, so nothing was checked.",
+		"No matches. The patch could not be opened and the review was not done.",
+		"No rows. I was not able to read the patch.",
+		"No findings. Read failed with a timeout.",
+		"No issues except src/a.ts:42, which drops the null check.",
+		"No findings in cluster 1. In cluster 2, src/a.ts:42 drops the null check and will crash.",
+		"The change at src/a.ts:42 now uses `a || b`, which drops zero values.",
+		"Started at 10:30 with `rg x | head` and it looks fine.",
+		"src/a.ts:42 || src/b.ts:7 is where it happens.",
+	])(
+		"diff agents, a broken report, %s: warns",
+		(result) => {
+			assert.match(
+				warnings("diff-analyst", result),
+				/missing expected format: pipe-delimited rows/,
+			);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"diff agents, an empty answer that cites a file to explain itself: silent",
+		() => {
+			assert.equal(
+				warnings(
+					"diff-analyst",
+					"No rows. The new branch at src/a.ts:42 is guarded by the check at src/b.ts:7.",
+				),
+				"",
+			);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it.each([
+		["spaces", " "],
+		["citations", "a:1"],
+		["open brackets", "a:1("],
+		["digits", "1"],
+		["line ranges", "a:1-1,1"],
+	])(
+		"diff agents, one 200 KB line of %s: read quickly",
+		(_name, part) => {
+			const line = `${part.repeat(200_000 / part.length)}x`;
+			const start = performance.now();
+			assert.match(warnings("diff-analyst", line), /missing expected format/);
+			warnings("diff-analyst", `| ${line}`);
+			assert.ok(performance.now() - start < scaled(5_000));
+		},
+		TEST_TIMEOUT,
+	);
+
+	it.each([
+		"I'm sorry, the target folder is empty.",
+		"I cannot open the target folder.",
+		"I could not read the target folder.",
+		"I was not able to access the target folder.",
+		"Error: the target folder is missing.",
+	])(
+		"a long give-up of an agent without a format, %s: warns",
+		(opening) => {
+			const long = (text) => text.padEnd(1500, " It holds more words.");
+			assert.match(
+				warnings("codebase-analyzer", long(opening)),
+				/possible error\/fallback/,
+			);
+			assert.equal(
+				warnings("codebase-analyzer", long("x".repeat(250) + opening)),
+				"",
+			);
+		},
+		TEST_TIMEOUT,
+	);
+
 	// --- Test 10: non-odin agent — silent ---------------------------------------
 	it(
 		"non-odin agent: silent exit",
