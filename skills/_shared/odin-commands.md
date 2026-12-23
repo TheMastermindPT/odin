@@ -234,6 +234,18 @@ asks only when the field is missing, empty or used up. An `/odin:implement` run
 already authorized for the next fast slice follows **Lanes** and does not need
 `odin next` there.
 
+`slices-apart` (exit 1) means that the checked-out branch does not hold the commit of
+every finished slice, so a review, a validation or a pull request would leave work out.
+`next` names each missing slice and its commit. The developer checks out the branch that
+holds them all, or has the missing work merged into this one. When that work was already
+merged another way, as by a squash, its old build branch has to be deleted first: show
+that, and never delete a branch or merge without their answer.
+
+In a repository that tracks `.odin/`, a commit that only adds records there makes no
+review, validation or proof old: it changes nothing outside `.odin/artifacts/`,
+`.odin/evidence/`, `.odin/decisions/log/` and `.odin/maps/`, changes no contract text,
+carries no `Review:` trailer, and is neither a merge nor empty.
+
 ## Running The Steps
 
 `odin run [--feature <slug>] [--worktree=<path>] [[--answer-to=<id>] --answer=<text>] [--language <name>] [--max-steps <n>] [--dry-run]` does

@@ -685,6 +685,25 @@ describe("a review blocked at the commit a slice is accepted at", () => {
 		},
 		TIMEOUT,
 	);
+
+	it(
+		"nor when only a commit of records lies between the review and that commit",
+		() => {
+			const w = trackedAccepted();
+			reviewAt(w.dir, "r1", w.R, "blocked");
+			const R2 = commitAll(w.dir, "record the review");
+			accept(w.dir, S1, R2);
+			planned(w.dir, S2, "s2-v1", { file: "src/b.mjs" });
+			const base = commitAll(w.dir, "record the acceptance and the plan");
+			const C = commit(w.dir, "src/b.mjs", "b\n", "s2");
+			passedAt(w.dir, C, { slice: "s2-v1", base });
+			accept(w.dir, S2, C);
+			const { envelope } = next(w.dir);
+			expect(envelope.data.state).toBe("deep-review-owed");
+			expect(envelope.data.gate.evidence.join()).toContain("r1.md");
+		},
+		TIMEOUT,
+	);
 });
 
 /** Another feature lands on main, and main is merged into the checked-out branch. */

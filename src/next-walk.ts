@@ -126,7 +126,7 @@ const slicesApart = (branch: string, missing: readonly Stand[]): Step => {
 	return step({
 		state: "slices-apart",
 		stage: "deep-review",
-		next: `none (the developer brings the slices together: check out the branch that holds every one, or merge into ${branch} the one with ${named}; when that work was merged another way, as by a squash, delete its build branch)`,
+		next: `none (the developer brings the slices together: check out the branch that holds every one, or merge into ${branch} the one with ${named}; but when that work is in ${branch} already, by a squash or a rebase, do not merge it again: delete its old build branch once nothing else is on it, with git branch -D)`,
 		reason: `${branch} does not hold ${named}`,
 		gate: { name: "acceptance", state: "pending", evidence: [named] },
 	});

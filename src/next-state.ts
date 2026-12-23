@@ -822,11 +822,12 @@ const unreviewedStep = (look: ChainLook, end: Ending): Step => {
 };
 
 /** The reviews of commits in the range: past `base`, reaching `head`. One that found
-    blockers at the base itself, where the slice before it stands, is not closed by the
-    next slice. */
+    blockers in the work of the base itself, where the slice before it stands, is not
+    closed by the next slice. */
 const reviewsIn = (look: ChainLook, end: Ending): Review[] => {
 	const isPast = ({ sha, status }: Review): boolean =>
-		!look.reaches(sha, end.base) || (sha === end.base && status !== "clear");
+		!look.reaches(sha, end.base) ||
+		(status !== "clear" && look.workOf(sha) === look.workOf(end.base));
 	return look
 		.reviews()
 		.filter((r) => look.reaches(r.sha, end.head) && isPast(r));

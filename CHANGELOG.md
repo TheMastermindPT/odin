@@ -62,6 +62,12 @@ All notable changes to Odin are documented in this file.
 
 ### Fixed
 
+- **Reviews hidden after a fix in `odin next`:** once a fix that touches only an earlier slice is accepted, `odin next` still sees the reviews and validation of the feature, so a blocked review is never skipped, and a clear one is not asked for again.
+- **Base of the slice after a fix:** `odin next`, `odin accept` and a bare `odin preflight` start a new slice after the accepted fix of an earlier one, so the fix is no longer judged as the new slice's work, and a preflight run before anything is built no longer counts as a build.
+- **Open blockers in `odin next`:** a blocked review wins over a passing validation, also after the target was merged without a conflict, and one at a slice's accepted commit is named again once the next slice is accepted.
+- **New stop `slices-apart` in `odin next`:** when the checked-out branch does not hold the commit of every finished slice, it stops for the developer and names what is missing, before any review, validation or pull request. After a squash merge, delete the old build branch to clear it.
+- **Tracked `.odin/` in `odin next`:** a commit that only adds Odin's own records (`.odin/artifacts/`, `.odin/evidence/`, `.odin/decisions/log/`, `.odin/maps/`) no longer makes a review, a validation or a proof old, and no longer counts as a built slice; a change to a contract's text, a fix commit or any other file still does. `/odin:validate` and `/odin:pr` follow the same rule.
+- **Fast lane in `odin next`:** once every slice is accepted it names `/odin:deep-review` instead of asking for the same acceptance again.
 - **Small gaps in `odin run --questions` and `odin accept --unproven`:** an overlap question answered with "One after the other" is shown as settled; an owed decision stays listed when the pair check fails; two features on one branch are told instead of "no open question"; a file that a session committed is no longer asked about; and a yes to a waiver also ends when a newer answer was moved to another worktree.
 - **Work left by another window in `odin run`:** before it starts a new session over uncommitted files that `odin run` has no record of leaving, it stops and asks whether to go on over them (`data.state` `uncommitted`); it never commits, stashes or deletes them.
 - **`odin accept --unproven` for a linked worktree from the main window (#103):** the call in a linked worktree now also takes a fresh answer to that exact question given in the main checkout's window; only the newest answer of the two windows counts.
