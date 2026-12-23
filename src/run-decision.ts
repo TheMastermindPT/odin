@@ -407,11 +407,17 @@ export const strangeWorkIn = (
 	};
 };
 
-/** The plan in `root`; with two features on its branch, that of the one that ran last. */
-export const planIn = (repo: Home, root: AbsPath): Plan => {
+/** The plan in `root`, of the feature that `named` (`--feature <slug>`) gives; with none
+    given and two features on its branch, that of the one that ran last. */
+export const planIn = (
+	repo: Home,
+	root: AbsPath,
+	named: readonly string[] = [],
+): Plan => {
 	try {
-		return planAt(root, []);
+		return planAt(root, named);
 	} catch (error) {
+		if (named.length > 0) throw error;
 		const label = logAt(repo, root).read().turns.at(-1)?.step.label;
 		const [feature] = label?.split(" ") ?? [];
 		if (feature === undefined) throw error;
@@ -433,11 +439,15 @@ const settledIn = (root: AbsPath, decision: Decision): string | null => {
 	return isOpen ? null : picked;
 };
 
-/** The plan at `root`; null when a run that never did a step there stopped: it left
-    nothing to lose. */
-const planOrNull = (repo: Home, root: AbsPath, file: AbsPath): Plan | null => {
+/** The plan at `root` (planIn); null when a run that never did a step there stopped: it
+    left nothing to lose. */
+const planOrNull = (
+	repo: Home,
+	{ root, file }: { readonly root: AbsPath; readonly file: AbsPath },
+	named: readonly string[],
+): Plan | null => {
 	try {
-		return planIn(repo, root);
+		return planIn(repo, root, named);
 	} catch (error) {
 		if (error instanceof Stopped && !existsSync(file)) return null;
 		throw error;
@@ -445,16 +455,18 @@ const planOrNull = (repo: Home, root: AbsPath, file: AbsPath): Plan | null => {
 };
 
 /** What the worktree at `root` owes, or null: no `odin run` was there, one is there now,
-    or it has no work in progress. Throws a Stopped when that cannot be told. */
+    or it has no work in progress. `named` picks one of two features on its branch
+    (planIn). Throws a Stopped when that cannot be told. */
 export const idleAt = (
 	repo: Home,
 	root: AbsPath,
 	env: NodeJS.ProcessEnv,
+	named: readonly string[] = [],
 ): Idle | null => {
 	const log = logAt(repo, root);
 	if (!existsSync(log.root) || isFollowed(log)) return null;
 	const since = statSync(log.root).mtimeMs;
-	const plan = planOrNull(repo, root, log.file);
+	const plan = planOrNull(repo, { root, file: log.file }, named);
 	if (plan === null || plan.state === "start") return null;
 	const found = interruptionOf(log, plan, env);
 	const decision =
@@ -468,12 +480,20 @@ export const idleAt = (
 
 type Found = { readonly path: string; readonly decision: Decision };
 
+/** A decision as the call names it: its id, and its feature as `--feature <slug>`, or
+    nothing. */
+type Named = { readonly id: string; readonly named: readonly string[] };
+
 /** The worktree that owes the decision `id` now. */
-const ownerOf = (repo: Home, id: string, env: NodeJS.ProcessEnv): Found => {
+const ownerOf = (
+	repo: Home,
+	{ id, named }: Named,
+	env: NodeJS.ProcessEnv,
+): Found => {
 	const problems: string[] = [];
 	for (const path of pathsOf(repo)) {
 		try {
-			const decision = idleAt(repo, path, env)?.decision;
+			const decision = idleAt(repo, path, env, named)?.decision;
 			if (decision?.id === id) return { path, decision };
 		} catch (error) {
 			const why = error instanceof Error ? error.message : String(error);
@@ -561,17 +581,17 @@ export const keepDecision = (
 	from: Repo,
 	{
 		id,
+		named,
 		given,
 		now,
 		env,
-	}: {
-		readonly id: string;
+	}: Named & {
 		readonly given: string;
 		readonly now: number;
 		readonly env: NodeJS.ProcessEnv;
 	},
 ): Found & { readonly choice: string } => {
-	const { path, decision } = ownerOf(from, id, env);
+	const { path, decision } = ownerOf(from, { id, named }, env);
 	const found = heard(from, decision, now);
 	if (found === null) {
 		// Given twice, such as by a window that did not see the end of the first call.

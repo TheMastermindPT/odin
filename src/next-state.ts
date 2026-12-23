@@ -213,20 +213,6 @@ const badStep = (rows: readonly Stated[], c7: string): Step | null => {
 	});
 };
 
-/** The state of a behaviour the plan names no call for, by the tests of its name that ran:
-    the first that did not hold, one that passed on the base only when no other did worse
-    (it alone may be waived, so it never hides them), else proven when one is, else null. A
-    test that was not found says nothing of the behaviour. */
-const bareState = (runs: readonly Run[], { id, kind }: Owed): string | null => {
-	const states = runs
-		.filter((r) => r.behaviour === id && r.kind === kind)
-		.flatMap(({ state }) =>
-			state === null || state.endsWith("(not-found)") ? [] : [state],
-		);
-	const bad = states.filter((s) => s !== "proven");
-	return bad.find((s) => s !== PASSED_ON_BASE) ?? bad[0] ?? states[0] ?? null;
-};
-
 /** A proof not on record at the candidate: what it is of, and the call that makes it
     (null when preflight names none for the behaviour). */
 type OwedProof = {
@@ -244,6 +230,32 @@ const labelOf = (call: ProofCall, all: readonly ProofCall[]): string => {
 	if (named === "") return test;
 	const twins = all.filter((c) => c.behaviours.join(", ") === named);
 	return twins.length > 1 ? `${named} (${test})` : named;
+};
+
+/** What a behaviour the plan names no call for owes, by the tests of its name that ran:
+    each one that did not hold, by itself, so that none hides another from the developer
+    or from the gate; else nothing when one is proven, else its proof. A test that was not
+    found says nothing of the behaviour. */
+const bareProofs = (
+	runs: readonly Run[],
+	{ id, kind }: Owed,
+): readonly OwedProof[] => {
+	const ran = runs.filter(
+		({ behaviour, kind: of, state }) =>
+			behaviour === id &&
+			of === kind &&
+			state !== null &&
+			!state.endsWith("(not-found)"),
+	);
+	const bad = ran.filter(({ state }) => state !== "proven");
+	if (bad.length === 0)
+		return ran.length > 0 ? [] : [{ label: id, kind, state: null, call: null }];
+	return bad.map(({ test, state }) => ({
+		label: bad.length > 1 ? `${id} (${test})` : id,
+		kind,
+		state,
+		call: null,
+	}));
 };
 
 /** Every red and pin the built slice owes: each call of preflight's plan whose own record
@@ -272,12 +284,7 @@ const owedProofs = (look: SliceLook, built: Built): OwedProof[] => {
 			state: call.state,
 			call,
 		})),
-		...bare.map((b) => ({
-			label: b.id,
-			kind: b.kind,
-			state: bareState(runs, b),
-			call: null,
-		})),
+		...bare.flatMap((b) => bareProofs(runs, b)),
 	];
 	return all.filter((o) => o.state !== "proven");
 };

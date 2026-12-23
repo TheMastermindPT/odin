@@ -36,11 +36,11 @@ import {
 	recordAcceptance,
 	type Unproven,
 } from "../skills/_shared/acceptance.mjs";
-import { approvalFile } from "../skills/_shared/approval.mjs";
+import { approvalFile, type LastAnswer } from "../skills/_shared/approval.mjs";
 import {
 	type AcceptPlace,
-	isWaived,
 	missingAt,
+	waivedBy,
 	waiverQuestion,
 } from "./accept-gate.ts";
 import { PROVENANCE } from "./approve.ts";
@@ -179,17 +179,20 @@ const owedRefusal = (
 	});
 };
 
+/** What the developer accepts without, and the answer that said so. */
+type Waived = { readonly unproven: Unproven; readonly answer: LastAnswer };
+
 /** What the developer accepts without, when they said yes to exactly that; null when
     they did not, or nothing is missing. */
 const waivedOf = (
 	place: AcceptPlace,
 	owed: readonly Missing[],
 	why: string | undefined,
-): Unproven | null => {
+): Waived | null => {
 	if (why === undefined || owed.some((m) => m.waivable === null)) return null;
-	return isWaived(place, waiverQuestion(place, owed, why))
-		? { proofs: owed.map((m) => m.name), reason: why }
-		: null;
+	const answer = waivedBy(place, waiverQuestion(place, owed, why));
+	if (answer === null) return null;
+	return { unproven: { proofs: owed.map((m) => m.name), reason: why }, answer };
 };
 
 type Options = {
@@ -206,7 +209,7 @@ type Target = {
 
 const ready = (
 	{ file, commit }: AcceptPlace,
-	waived: Unproven | null,
+	waived: Waived | null,
 ): CommandResult => ({
 	status: "ok",
 	exitCode: 0,
@@ -248,7 +251,7 @@ const decided = (
 		sliceFile,
 		recordAcceptance(sliceFile, commit, cwd, {
 			evidence,
-			unproven: waived ?? undefined,
+			...waived,
 		}),
 	);
 };

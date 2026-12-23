@@ -517,6 +517,18 @@ describe("odin run --worktree, while another feature runs", () => {
 			expect(question.header).toBe(id);
 			expect(question.question).toContain("src/base.ts");
 			expect(claude.calls()).toEqual([]);
+			// The plain text holds all of it, as every other question does (odin#104).
+			const lines = text.split("\n");
+			const marked = lines.filter((line) => line.includes("ODIN-QUESTION {"));
+			expect(marked).toHaveLength(1);
+			expect(JSON.parse(marked[0].slice(marked[0].indexOf("{")))).toEqual(
+				JSON.parse(asked),
+			);
+			expect(text).toContain("1. One after the other");
+			expect(text).toContain("2. Start anyway");
+			expect(text).toContain(`the header ${id}`);
+			expect(text).toContain(`odin run --worktree="${w.a}" starts it`);
+			expect(text).not.toContain("--answer-to");
 
 			// No flag starts it: only the answer the window's hook kept.
 			expect(run(w, [`--worktree=${w.a}`, "--start-anyway"]).exitCode).toBe(2);
@@ -532,6 +544,41 @@ describe("odin run --worktree, while another feature runs", () => {
 			change(w.b, { "src/more.ts": "b\n" });
 			const third = run(w, [`--worktree=${w.a}`, "--max-steps=1"]);
 			expect(pastGate(third.envelope)).toBe(true);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"odin run --questions names the question of a stopped start, not that it can go on (odin#104)",
+		() => {
+			const w = sharing();
+			// With its intent approved too, odin next has a step for alpha.
+			const intent = featureFile(w.main, "alpha", "intent.md", {
+				id: "intent",
+				branch: "feat/a",
+			});
+			expect(recordApproval(intent, [], w.main).decision).toBe("recorded");
+			const { id, asked } = run(w, [`--worktree=${w.a}`]).envelope.data;
+			const listed = run(w, ["--questions"]);
+			expect(listed.exitCode, JSON.stringify(listed.envelope)).toBe(1);
+			const [question, ...more] = listed.envelope.data.questions;
+			expect(more).toEqual([]);
+			expect(question).toMatchObject({ kind: "overlap", id, worktree: w.a });
+			expect(question.how).toContain(`the header ${id}`);
+			const wrong = run(w, [`--answer-to=${id}`, "--answer=Start anyway"]);
+			expect(wrong.exitCode).toBe(2);
+			expect(wrong.envelope.summary).toContain("the window's own panel");
+			expect(JSON.parse(question.asked).questions[0].options).toEqual(
+				JSON.parse(asked).questions[0].options,
+			);
+			expect(listed.envelope.data.ready).toEqual([]);
+			expect(listed.text).toContain("ODIN-QUESTION {");
+			expect(listed.text).not.toContain("--answer-to");
+			// Asked from the list, the answer starts it as well.
+			answerInWindow(w.main, question.asked, "Start anyway");
+			const after = run(w, ["--questions"]).envelope.data;
+			expect(after.questions).toEqual([]);
+			expect(after.ready.map(({ worktree }) => worktree)).toEqual([w.a]);
 		},
 		TIMEOUT,
 	);

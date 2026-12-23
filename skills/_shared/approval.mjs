@@ -48,7 +48,7 @@
 // recordApproval, approvalFile (structured results; they throw on a broken call), the
 // human-answer rule `odin decide` shares (src/decide.ts): approvalPlaceOf,
 // readLastAnswer, isFreshHere, ANSWER_WINDOW_MS, CLOCK_AHEAD_MS, and the record rules
-// acceptance.mjs shares: nextRecordedAt, provenanceFor, isProvenance.
+// acceptance.mjs shares: nextRecordedAt, provenanceFor, provenanceOf, isProvenance.
 
 import { spawnSync } from "node:child_process";
 import {
@@ -260,19 +260,19 @@ const isAbout = ({ decision }, { artifact, kind }) => {
 	);
 };
 
-/** The linked worktrees of the repository where `odin run` did a step: each its path and
-    the text of its log (src/run-log.ts). */
+/** The linked worktrees of the repository where an `odin run` was: each its path and the
+    text of its log (src/run-log.ts), null when the run stopped before it did a step. */
 const runsIn = ({ commonDir, worktree }) => {
 	const folder = join(commonDir, "odin", "run");
 	if (!existsSync(folder)) return [];
 	return listWorktrees(worktree)
 		.slice(1)
-		.map(({ path }) => ({
-			path,
-			log: join(folder, cycleShardId(path), "steps.jsonl"),
-		}))
-		.filter(({ path, log }) => existsSync(path) && existsSync(log))
-		.map(({ path, log }) => ({ path, log: readFileSync(log, "utf-8") }));
+		.map(({ path }) => ({ path, own: join(folder, cycleShardId(path)) }))
+		.filter(({ path, own }) => existsSync(path) && existsSync(own))
+		.map(({ path, own }) => {
+			const log = join(own, "steps.jsonl");
+			return { path, log: existsSync(log) ? readFileSync(log, "utf-8") : null };
+		});
 };
 
 /** The answer kept for `artifact` in one of `runs`, the latest, or undefined. */
@@ -298,8 +298,9 @@ const answerElsewhere = (place, about, clock) => {
 	const last = keptIn(runs, about, clock);
 	if (last !== undefined) return { last };
 	const feature = featureOf(about.artifact);
-	const isItsRun = ({ log }) => log.includes(`"label":"${feature} `);
-	return runs.length > 1 && runs.some(isItsRun)
+	const logs = runs.flatMap(({ log }) => (log === null ? [] : [log]));
+	const isItsLog = (log) => log.includes(`"label":"${feature} `);
+	return logs.length > 1 && logs.some(isItsLog)
 		? {
 				note: `several features run here, and no answer is kept for ${feature}: give it with odin run --answer-to first`,
 			}
@@ -363,14 +364,20 @@ export const provenanceFor = (artifact, root, options = {}) => {
 		windowMs = ANSWER_WINDOW_MS,
 	} = options;
 	const { last, note } = answerFor(artifact, root, { kind, now, windowMs });
-	if (last === undefined) return { provenance: null, note };
-	const { at, session_id = null, questions, question_at } = last;
-	return {
-		provenance: { asked_at: at, session_id, questions },
-		note: null,
-		question_at,
-	};
+	return last === undefined ? { provenance: null, note } : provenanceOf(last);
 };
+
+/** What provenanceFor gives for the human answer `last`. */
+export const provenanceOf = ({
+	at,
+	session_id = null,
+	questions,
+	question_at,
+}) => ({
+	provenance: { asked_at: at, session_id, questions },
+	note: null,
+	question_at,
+});
 
 /** The `recorded_at` of a new record beside `records`: now, or 1 ms after the newest
     existing one when that is not earlier (a clock step back, or two records within one

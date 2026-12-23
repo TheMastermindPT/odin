@@ -1,12 +1,15 @@
 // run-overlap-stop.ts: the stops of `odin run` that the pair check before a feature's first
 // step gives (run-overlap.ts): `depends`, where nothing may start, and `overlap`, the
 // question with its id as the header. Neither names a command to go on: a person decides.
-// Exit 1, like every stop for a person.
+// Exit 1, like every stop for a person. The question is printed as every other one is
+// (run-show.ts), but for how it is answered: by the window's own panel (run-overlap.ts),
+// never with `--answer-to`. `odin run --questions` shows the same one (run-list.ts).
 //
-// Importable: overlapStop.
+// Importable: overlapStop, overlapQuestion.
 
 import type { CommandResult } from "./contract.ts";
 import { type Gate, START_ANYWAY } from "./run-overlap.ts";
+import { type Question, questionText } from "./run-show.ts";
 import { worktreeFlag } from "./run-target.ts";
 
 type Stop = Exclude<Gate, { readonly kind: "go" }>;
@@ -54,15 +57,17 @@ const dependsStop = (reason: string, at: At): CommandResult => {
 	});
 };
 
-const askStop = (
-	{ id, question, lines }: Extract<Stop, { readonly kind: "ask" }>,
-	at: At,
-): CommandResult => {
-	const again = `odin run ${worktreeFlag(at.own)}`;
+type Ask = Extract<Stop, { readonly kind: "ask" }>;
+
+/** The question of `ask` about the feature `name` in `own`, and what its answer needs. */
+export const overlapQuestion = (
+	{ id, question }: Pick<Ask, "id" | "question">,
+	{ name, own }: Pick<At, "name" | "own">,
+): Required<Question> => {
 	const asked = JSON.stringify({
 		questions: [
 			{
-				question: `${at.name}: ${question}`,
+				question: `${name}: ${question}`,
 				header: id,
 				multiSelect: false,
 				options: [
@@ -78,14 +83,24 @@ const askStop = (
 			},
 		],
 	});
+	const how = `Ask it in this window with the header ${id} and the labels unchanged; after "${START_ANYWAY}", odin run ${worktreeFlag(own)} starts it`;
+	return { id, asked, how };
+};
+
+const askStop = (gate: Ask, at: At): CommandResult => {
+	const { id, lines } = gate;
+	const again = `odin run ${worktreeFlag(at.own)}`;
+	const question = overlapQuestion(gate, at);
 	const summary = `${at.name} changes the same files as a feature at work; nothing was started`;
 	const next = `none (ask the question ${id}; when the developer picks "${START_ANYWAY}", ${again} starts it)`;
 	return result("overlap", {
 		summary,
 		next,
 		id,
-		asked,
-		text: at.named(`STOP: ${summary}\n${lines.join("\n")}\n`),
+		asked: question.asked,
+		text: at.named(
+			`STOP: ${summary}\n${lines.join("\n")}\n${questionText(question)}`,
+		),
 	});
 };
 
