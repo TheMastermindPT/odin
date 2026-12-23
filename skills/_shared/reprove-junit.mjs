@@ -9,6 +9,7 @@
 
 import { firstLine } from "./playwright-report.mjs";
 import { extOf } from "./source-vocab.mjs";
+import { titlePattern } from "./title-pattern.mjs";
 
 const ENTITIES = { lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" };
 
@@ -86,33 +87,16 @@ export const pytestFaultReason = ({ message, body }) => {
 const outcomeOf = (record) =>
 	record.failed ? "failed" : record.skipped ? "skipped" : "passed";
 
-// A test runner's title placeholders (vitest/jest `it.each`): printf-style and
-// `$name` / `$a.b` interpolation; `%%` is a literal percent (S19, D39).
-const PLACEHOLDER = /%%|%[sdifjoOp#]|\$[A-Za-z_][\w.]*/g;
-const REGEXP_SPECIAL = /[.*+?^${}()|[\]\\]/g;
-const escapeRegExp = (text) => text.replace(REGEXP_SPECIAL, (ch) => `\\${ch}`);
-
-// One placeholder's value: one or more characters, never across a ` > ` nesting
-// (S19 revision 1).
-const PLACEHOLDER_VALUE = "(?:(?! > ).)+";
+// One character of a filled-in value: any, but never across a ` > ` nesting (S19
+// revision 1).
+const VALUE_CHAR = "(?:(?! > ).)";
 
 /** Whether a report case's name, in the file `path`, is the test `wanted` names: the
-    whole name or the part after a ` > `; each placeholder in `wanted` stands for one
-    or more characters, and never matches the file-level load record (name = path),
-    so a load failure stays `failed-to-load` (S19 revision 1). */
+    whole name or the part after a ` > `; each part of `wanted` a run fills in
+    (title-pattern.mjs) stands for its value, and never matches the file-level load record
+    (name = path), so a load failure stays `failed-to-load` (S19 revision 1). */
 const nameMatcher = (wanted, path) => {
-	const found = [...wanted.matchAll(PLACEHOLDER)];
-	if (found.length === 0) {
-		return (name) => name === wanted || name.endsWith(` > ${wanted}`);
-	}
-	let pattern = "";
-	let last = 0;
-	for (const match of found) {
-		pattern += escapeRegExp(wanted.slice(last, match.index));
-		pattern += match[0] === "%%" ? "%" : PLACEHOLDER_VALUE;
-		last = match.index + match[0].length;
-	}
-	pattern += escapeRegExp(wanted.slice(last));
+	const pattern = titlePattern(wanted, { char: VALUE_CHAR });
 	const title = new RegExp(`^(?:.* > )?${pattern}$`, "s");
 	return (name) => name !== path && title.test(name);
 };

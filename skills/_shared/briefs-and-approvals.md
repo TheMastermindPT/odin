@@ -148,7 +148,14 @@ A proof that cannot be made here never stops the developer, but only they can le
 `--unproven "<why>"` is refused first and prints the exact question in `data.question`.
 Ask it word for word. Only a fresh answer to that text with `Accept without proof` lets
 the same call record, and the record keeps the gap and the reason (`unproven`), which
-`odin status` shows. A proof that ran and failed, and a preflight, cannot be let go.
+`odin status` shows. The same call covers a red whose test passes without the
+slice's code (`not-red (passed)`) and is right to, such as one that says what must not
+happen. First check whether the test can be written to fail without the code (for
+example, by also asserting what must show); use `--unproven` only when it honestly
+cannot. Its question tells the developer that the test passes without the code, so
+it does not show that the code works. Any other proof that ran and did not hold
+(not-found, skipped, mixed, failed-to-load, flaky, or a pin that is not green), and a
+preflight, cannot be let go.
 
 It takes a feature's slice files and commits only. A flat brief, and a candidate kept as
 a frozen snapshot, have no record: write the acceptance (who, when, which candidate and

@@ -190,6 +190,35 @@ describe("reprove-red on a Playwright JSON report", () => {
 	);
 
 	it(
+		"a title made in a loop is red when every case failed, mixed when one passed (odin#101)",
+		() => {
+			const failed = run("a", "unexpected", "Error: no");
+			const r = reprove(appSlice(), {
+				titles: [
+					"login.spec.ts::B1: a ${kind} is refused",
+					"login.spec.ts::B2: a ${kind} is kept",
+				],
+				report: reportOf({
+					specs: [
+						spec("B1: a big is refused", failed),
+						spec("B1: a small is refused", failed),
+						spec("B2: a big is kept", failed),
+						spec("B2: a small is kept", run("a", "expected")),
+					],
+				}),
+			});
+			expect
+				.soft(r.lines.filter((l) => l.startsWith("test-result: ")))
+				.toEqual([
+					"test-result: failed web/tests/e2e/login.spec.ts::B1: a ${kind} is refused",
+					"test-result: mixed web/tests/e2e/login.spec.ts::B2: a ${kind} is kept",
+				]);
+			expect.soft(r.stderr).toBe("");
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
 		"a spec that failed to load is failed-to-load; a named test the stopped run never reached is unavailable",
 		() => {
 			const report = reportOf({

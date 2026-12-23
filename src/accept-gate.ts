@@ -6,11 +6,11 @@
 // repository's, not the worktree's: a proof made in any worktree counts. One that cannot
 // be told at all is an Unsure, thrown, never a pass.
 //
-// The developer may accept without a proof that cannot be made here (`--unproven`), only
-// by answering the question this module writes: it names the feature, the slice, the
-// commit, what is missing and why; the cycle hook keeps the sha256 of the text that was
-// asked, and only that text with that answer counts. An ordinary "Accept" never does, nor
-// a yes given for another commit.
+// The developer may accept without a proof that cannot be made here, or whose test passes
+// without the slice's code (`--unproven`), only by answering the question this module
+// writes: it names the feature, the slice, the commit, what is missing and why; the cycle
+// hook keeps the sha256 of the text that was asked, and only that text with that answer
+// counts. An ordinary "Accept" never does, nor a yes given for another commit.
 //
 // Importable: missingAt, waiverQuestion, isWaived.
 
@@ -64,6 +64,22 @@ export const missingAt = (
 
 const WITHOUT = "Accept without proof";
 
+const namesOf = (missing: readonly Missing[]): string =>
+	missing.map((m) => m.name).join(", ");
+
+/** What the developer has to know of the gap: a test that passed without the code is not
+    one that never ran. */
+const gapText = (missing: readonly Missing[], why: string): string => {
+	const green = missing.filter((m) => m.waivable === "green");
+	const unmade = missing.filter((m) => m.waivable !== "green");
+	const passed = `the test of ${namesOf(green)} passes without this slice's code, so it does not show that the code works`;
+	if (unmade.length === 0) return `${passed}. The reason given: ${why}`;
+	const unseen = `no program has seen the proof of ${namesOf(unmade)}`;
+	return green.length === 0
+		? `${unseen}. It cannot be made here: ${why}`
+		: `${unseen}, and ${passed}. The reason given: ${why}`;
+};
+
 /** The question the developer answers to accept without `missing`, as AskUserQuestion
     takes it. */
 export const waiverQuestion = (
@@ -72,7 +88,7 @@ export const waiverQuestion = (
 	why: string,
 ) => ({
 	header: "No proof",
-	question: `Slice ${basename(file, ".md")} of feature ${basename(dirname(dirname(file)))} at commit ${short(commit)}: no program has seen the proof of ${missing.map((m) => m.name).join(", ")}. It cannot be made here: ${why}. Accept the slice without it?`,
+	question: `Slice ${basename(file, ".md")} of feature ${basename(dirname(dirname(file)))} at commit ${short(commit)}: ${gapText(missing, why)}. Accept the slice without it?`,
 	options: [
 		{
 			label: WITHOUT,

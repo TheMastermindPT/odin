@@ -187,6 +187,9 @@ type Stated = Pick<ProofRow, "behaviour" | "state">;
 
 const FAILED = /^not-(red|green)/;
 
+/** The state of a red whose test passed on the base (proof-show.ts). */
+const PASSED_ON_BASE = "not-red (passed)";
+
 /** The step of a proof at the candidate that did not hold, a broken one before a failed
     one, or null when none is bad. */
 const badStep = (rows: readonly Stated[], c7: string): Step | null => {
@@ -211,15 +214,17 @@ const badStep = (rows: readonly Stated[], c7: string): Step | null => {
 };
 
 /** The state of a behaviour the plan names no call for, by the tests of its name that ran:
-    the first that did not hold, else proven when one is, else null. A test that was not
-    found says nothing of the behaviour. */
+    the first that did not hold, one that passed on the base only when no other did worse
+    (it alone may be waived, so it never hides them), else proven when one is, else null. A
+    test that was not found says nothing of the behaviour. */
 const bareState = (runs: readonly Run[], { id, kind }: Owed): string | null => {
 	const states = runs
 		.filter((r) => r.behaviour === id && r.kind === kind)
 		.flatMap(({ state }) =>
 			state === null || state.endsWith("(not-found)") ? [] : [state],
 		);
-	return states.find((s) => s !== "proven") ?? states[0] ?? null;
+	const bad = states.filter((s) => s !== "proven");
+	return bad.find((s) => s !== PASSED_ON_BASE) ?? bad[0] ?? states[0] ?? null;
 };
 
 /** A proof not on record at the candidate: what it is of, and the call that makes it
@@ -412,14 +417,15 @@ export const judgeBuilt = (look: SliceLook, built: Built): Step | null => {
 };
 
 /** One proof an acceptance still needs: what is missing, what makes it, and whether the
-    developer may accept without it (it could not be made; one that was made and failed,
-    and a preflight, they may not). */
+    developer may accept without it: `unmade`, it could not be made here; `green`, its test
+    passed without the slice's code, so no red exists for it as written (odin#101). null,
+    they may not: a preflight, and a proof that ran and went wrong any other way. */
 export type Missing = {
 	readonly what: string;
 	/** What it is of, with no commit: the words for the developer. */
 	readonly name: string;
 	readonly run: string;
-	readonly canWaive: boolean;
+	readonly waivable: "unmade" | "green" | null;
 };
 
 const RUNNER =
@@ -445,6 +451,11 @@ const runOf = (built: Built, owed: OwedProof): string => {
 
 const hasFailed = ({ state }: OwedProof): boolean => FAILED.test(state ?? "");
 
+const waivableOf = (owed: OwedProof): Missing["waivable"] => {
+	if (owed.state === PASSED_ON_BASE) return "green";
+	return hasFailed(owed) ? null : "unmade";
+};
+
 const PREFLIGHT_FIX: { readonly [state: string]: string } = {
 	"gate-broken": "fix what the preflight names, then ",
 	"preflight-failed": "fix the findings and commit, then ",
@@ -454,7 +465,7 @@ const missingPreflight = (built: Built, owed: Step): Missing => ({
 	what: `${built.contract}: ${owed.reason}`,
 	name: `${built.contract}: preflight`,
 	run: `${PREFLIGHT_FIX[owed.state] ?? ""}${built.preflight}`,
-	canWaive: false,
+	waivable: null,
 });
 
 /** Everything a program has still to see of the built slice before it is accepted, by
@@ -470,7 +481,7 @@ export const missingOf = (look: SliceLook, built: Built): Missing[] => {
 		what: `${built.contract} ${owedLine(rows, o, built)}`,
 		name: `${built.contract} ${o.label} (${o.kind})`,
 		run: runOf(built, o),
-		canWaive: !hasFailed(o),
+		waivable: waivableOf(o),
 	}));
 };
 

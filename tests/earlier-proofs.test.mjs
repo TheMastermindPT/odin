@@ -1288,6 +1288,26 @@ describe("rerunCommand: a vitest -t pattern for an it.each title", () => {
 		);
 	});
 
+	it("a title made in a loop reruns every case, in vitest and in Playwright (odin#101)", () => {
+		const title = "B1: a ${kind} is refused (%s)";
+		expect(
+			rerunCommand(vitestProject(), undefined, "tests/x.test.mjs", title)
+				.command,
+		).toBe(
+			String.raw`vitest run tests/x.test.mjs -t 'B1: a .* is refused \(.+\)'`,
+		);
+		const dir = tempDir();
+		put(dir, "web/package.json", "{}\n");
+		put(
+			dir,
+			"web/playwright.config.ts",
+			'import { defineConfig } from "@playwright/test";\nexport default defineConfig({ testDir: "tests" });\n',
+		);
+		expect(
+			rerunCommand(dir, undefined, "web/tests/a.spec.ts", title).command,
+		).toContain(String.raw`-g 'B1: a .* is refused \(%s\)'`);
+	});
+
 	it("a title with no placeholder stays a literal pattern", () => {
 		const { command } = rerunCommand(
 			vitestProject(),
