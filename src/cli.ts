@@ -17,6 +17,7 @@
 //
 // A call that used the config of the main checkout from a linked worktree, or could not
 // tell where that is, says so in one diagnostic (checkout-notes.mjs), whatever the command.
+// A call that cmd.exe cut at a line break (cmd-line.ts) is broken before anything runs.
 //
 // Importable: runCli (pure: argv and cwd in, text and exit code out), commandOutput, main.
 
@@ -27,6 +28,7 @@ import { approveCommand } from "./approve.ts";
 import { boardCommand } from "./board.ts";
 import { cleanCommand } from "./clean.ts";
 import { pickField, takeGet } from "./cli-get.ts";
+import { cutError, takeCut } from "./cmd-line.ts";
 import { configCommand } from "./config.ts";
 import {
 	brokenResult,
@@ -57,7 +59,7 @@ import { packetCommand } from "./packet.ts";
 import { preflightCommand } from "./preflight.ts";
 import { preserveCommand } from "./preserve.ts";
 import { proofCommand } from "./proof-show.ts";
-import { queueCommand } from "./queue-command.ts";
+import { BROKEN as QUEUE_BROKEN, queueCommand } from "./queue-command.ts";
 import { ratchetCommand } from "./ratchet.ts";
 import { reproveRedCommand } from "./reprove-red.ts";
 import { runCommand } from "./run.ts";
@@ -139,7 +141,7 @@ const dispatchBroken = (message: string): CliOutput => {
 /** The printed output of `result`: its readable `text` when `allowText` and the final
     envelope is ok, else the envelope as JSON (always JSON under `--get`). */
 const outputOf = (
-	command: Command,
+	command: Parameters<typeof toEnvelope>[0],
 	result: CommandResult,
 	allowText = false,
 ): CliOutput => {
@@ -259,11 +261,27 @@ export const runCli = (
 		: picked(command, output, call.field);
 };
 
+/** The broken output of a call that cmd.exe cut (cmd-line.ts), with the exit code that
+    its command uses for broken. */
+const cutOutput = (name: string | undefined): CliOutput => {
+	const command = lookup(name ?? "");
+	const { text, exitCode } = outputOf(
+		command ?? DISPATCHER,
+		brokenResult(cutError()),
+	);
+	return {
+		text,
+		exitCode: command === queueCommand ? QUEUE_BROKEN : exitCode,
+	};
+};
+
 /** The entry point bin/odin calls: canonical cwd, run, print, set the exit code. */
 export const main = (argv: readonly string[]): void => {
 	let output: CliOutput;
 	try {
-		output = runCli(argv, { cwd: useRealCwd() });
+		output = takeCut(process.env)
+			? cutOutput(argv[0])
+			: runCli(argv, { cwd: useRealCwd() });
 	} catch (error) {
 		const { envelope, exitCode } = toEnvelope(DISPATCHER, brokenResult(error));
 		output = { text: json(envelope), exitCode };

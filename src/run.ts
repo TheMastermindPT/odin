@@ -1,5 +1,6 @@
 // run.ts: `odin run [--worktree <path>] [--feature <slug>] [[--answer-to=<id>]
-// --answer=<text>] [--language <name>] [--max-steps <n>] [--dry-run]`, which moves the
+// --answer=<text>|--answer-file=<path>] [--language <name>] [--max-steps <n>]
+// [--dry-run]`, which moves the
 // feature of this worktree, or of the one at <path> (run-target.ts), from step to step
 // until a person is needed. It asks
 // `odin next` what comes, does that one step, and asks again; run-step.ts says what may
@@ -64,6 +65,7 @@ import {
 	keepAnswer,
 	withdrawAnswer,
 } from "./run-answer.ts";
+import { answerGiven } from "./run-answer-file.ts";
 import {
 	type Decision,
 	decisionOf,
@@ -133,7 +135,7 @@ import { type Rest, restOrStop, sleep } from "./sleep.ts";
 import { type Repo, readRepo } from "./status-git.ts";
 
 const USAGE =
-	"odin run [--worktree <path>] [--feature <slug>] [[--answer-to=<id>] --answer=<text>] [--language <name>] [--max-steps <n>] [--dry-run] | odin run --questions";
+	"odin run [--worktree <path>] [--feature <slug>] [[--answer-to=<id>] --answer=<text>|--answer-file=<path>] [--language <name>] [--max-steps <n>] [--dry-run] | odin run --questions";
 const MAX_STEPS = 10;
 
 /** Where a run happens, and the seams the tests use. */
@@ -188,7 +190,9 @@ const idGiven = (
 	const id = questionId(to);
 	if (id === null && decision === null) throw new UsageError(noIdText(to));
 	if (answer === undefined)
-		throw new UsageError("--answer-to goes with --answer=<text>");
+		throw new UsageError(
+			"--answer-to goes with --answer=<text> or --answer-file=<path>",
+		);
 	return { to: id, decision };
 };
 
@@ -210,6 +214,7 @@ const OPTIONS = {
 	worktree: { type: "string" },
 	feature: { type: "string" },
 	answer: { type: "string" },
+	"answer-file": { type: "string" },
 	"answer-to": { type: "string" },
 	language: { type: "string" },
 	questions: { type: "boolean" },
@@ -218,7 +223,7 @@ const OPTIONS = {
 } as const;
 
 /** What the call asks for: a run, or the list of the open questions. */
-const parse = (args: readonly string[]): Call | "questions" => {
+const parse = (args: readonly string[], cwd: string): Call | "questions" => {
 	const { values, positionals } = parseCall(args, OPTIONS);
 	requirePositionals(positionals, 0, "nothing");
 	if (values.questions === true) {
@@ -226,7 +231,7 @@ const parse = (args: readonly string[]): Call | "questions" => {
 			throw new UsageError("--questions goes alone");
 		return "questions";
 	}
-	return callOf(values);
+	return callOf({ ...values, answer: answerGiven(values, cwd) });
 };
 
 const callOf = (
@@ -587,7 +592,8 @@ class Run {
 	): Pause & { readonly kind: "wait" } {
 		if (!limited.isReached && prompt === null)
 			throw this.#limitStop(step, limited.said, limited);
-		const pause = pauseOf(limited.said, this.#at.now(), again);
+		const { said, saidAt } = limited;
+		const pause = pauseOf(said, this.#at.now(), again, saidAt);
 		if (pause.kind === "stop") throw this.#limitStop(step, pause.why, limited);
 		return pause;
 	}
@@ -1154,7 +1160,7 @@ const keep = (here: Repo, answered: Answered): CommandResult => {
 };
 
 const perform = (args: readonly string[], at: RunAt): CommandResult => {
-	const call = parse(args);
+	const call = parse(args, at.cwd);
 	if (at.env.ODIN_RUN === "1")
 		throw new Stopped(
 			"this session was started by odin run, which goes on by itself when the session ends: do not start another one here",
