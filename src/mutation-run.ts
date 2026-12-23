@@ -12,7 +12,7 @@
 // Importable: mutationRun.
 
 import { takesFiles, withFiles } from "../skills/_shared/mutation-words.mjs";
-import { loadOdinConfig } from "../skills/_shared/odin-config.mjs";
+import { loadOdinConfig, sharedNote } from "../skills/_shared/odin-config.mjs";
 import {
 	isGenerated,
 	isSource,
@@ -90,11 +90,13 @@ export const mutationRun = (cwd: string, base: string): MutationRun => {
 		"left out as test support, a tool config or generated",
 		changed.filter((path) => isSource(path) && !isMutable(path)),
 	);
+	const from = sharedNote(root);
 	if (files.length === 0) {
 		const none = `nothing to mutate: ${of} in ${between}, no source code to mutate; the command did not run`;
-		return { root, command: null, notes: [none, ...leftOut] };
+		return { root, command: null, notes: [none, ...leftOut, ...from] };
 	}
-	if (!takesFiles(words)) return { root, command: words, notes: [NOT_SCOPED] };
+	if (!takesFiles(words))
+		return { root, command: words, notes: [NOT_SCOPED, ...from] };
 	return {
 		root,
 		command: withFiles(words, files),
@@ -105,6 +107,7 @@ export const mutationRun = (cwd: string, base: string): MutationRun => {
 				"a tool that reads its files as patterns may skip these; check its report",
 				files.filter((path) => PATTERN.test(path)),
 			),
+			...from,
 		],
 	};
 };

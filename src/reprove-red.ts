@@ -63,6 +63,7 @@
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { foundPath } from "../skills/_shared/main-checkout.mjs";
 import { pinVerdict } from "../skills/_shared/reprove-pin.mjs";
 import {
 	type Bucket,
@@ -496,7 +497,7 @@ const namedPlace = (
 		// No place flag: the words go to the helper's parser unchanged.
 		return { named: undefined, given: all };
 	}
-	const file = resolve(cwd, named);
+	const file = resolve(cwd, foundPath(named, cwd));
 	const kept = own.filter(
 		(word, at) => !PLACE_FLAGS.has(word) && !PLACE_FLAGS.has(own[at - 1] ?? ""),
 	);

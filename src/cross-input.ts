@@ -19,6 +19,7 @@
 // layer file, co-change file or evidence path that escapes the repository.
 
 import { readFileSync } from "node:fs";
+import { foundPath } from "../skills/_shared/main-checkout.mjs";
 import { realArg } from "../skills/_shared/real-path.mjs";
 import { type JsonSchema, schema, UsageError } from "./contract.ts";
 import { cleanPath, requireInside } from "./cross-ground.ts";
@@ -146,7 +147,7 @@ export const readGiven = (
 	what: string,
 ): string => {
 	try {
-		return readFileSync(realArg(given, cwd), "utf-8");
+		return readFileSync(realArg(foundPath(given, cwd), cwd), "utf-8");
 	} catch (error) {
 		const code = (error as NodeJS.ErrnoException).code ?? String(error);
 		throw new Error(`${what} cannot be read: ${given} (${code})`);

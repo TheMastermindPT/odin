@@ -34,6 +34,7 @@ import {
 	allowsFinding,
 	loadOdinConfig,
 	type SecretAllowEntry,
+	sharedNote,
 } from "../skills/_shared/odin-config.mjs";
 import {
 	privateTermPattern,
@@ -445,7 +446,10 @@ export const scanCommand: Command = {
 				counts,
 				audit,
 			},
-			diagnostics: drift.diagnostics,
+			diagnostics: [
+				...drift.diagnostics,
+				...(allow.length > 0 ? sharedNote(top) : []),
+			],
 		};
 	},
 };

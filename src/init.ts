@@ -3,7 +3,9 @@
 // A judging command: an ok run is verdict acceptable, exit 0; a call that cannot run (not
 // a git repository, a bad flag, a config the parser rejects, a config that cannot be
 // read or a dangling link on the way to it, read as the loader reads it,
-// odin-config.mjs readOdinConfigText) is broken, exit 2, nothing written. Git
+// odin-config.mjs findOdinConfig) is broken, exit 2, nothing written. In a linked
+// worktree with no config of its own it proposes the main checkout's, which counts there,
+// and a diagnostic says that the copy it would write replaces it. Git
 // decides whether the ignore rule holds (ignore-probe.ts): a file git already reads
 // right is left as written; when no planned edit makes git apply the rule, the run says
 // why in its diagnostics and is verdict uncertain, exit 0, never a success.
@@ -23,8 +25,8 @@
 //                  changes (untracked files too) or the branch is ahead of its
 //                  upstream, else /odin:research; read before anything is written
 //   data.note      the zero-lock-in line
-//   data.first_time  true when .odin/config.json is absent before this run, so a write
-//                  creates it (a dry run says what a write would be)
+//   data.first_time  true when no .odin/config.json counts here before this run, so a
+//                  write creates the first one (a dry run says what a write would be)
 //   data.start     where a new user starts: map, review, existing or empty, with
 //                  data.start_item the first ready item of an effort map, else null
 //                  (init-start.ts); read before anything is written
@@ -46,8 +48,8 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
 	CONFIG_PATH,
+	findOdinConfig,
 	parseOdinConfig,
-	readOdinConfigText,
 } from "../skills/_shared/odin-config.mjs";
 import { parseCall, requirePositionals } from "./args.ts";
 import { configSchemaText } from "./config-schema.ts";
@@ -286,7 +288,7 @@ const ignorePlan = (at: Setup): IgnorePlan => {
 type Plan = {
 	readonly files: readonly Planned[];
 	readonly config: object;
-	/** True when there is no config file before this run. */
+	/** True when no config file counts here before this run. */
 	readonly firstTime: boolean;
 	/** The `suite.command` the config holds before this run. */
 	readonly configuredSuite: readonly string[] | null;
@@ -296,10 +298,19 @@ type Plan = {
 	readonly uncertain: boolean;
 };
 
+/** In a linked worktree that uses the config of the main checkout `main` (null: none): the
+    file init writes there is a copy that replaces it. */
+const copyNote = (main: string | null): string[] =>
+	main === null
+		? []
+		: [
+				`${main}/${CONFIG_PATH} counts in this worktree until it has its own ${CONFIG_PATH}, which replaces it whole: to change it for every worktree, run odin init in ${main}`,
+			];
+
 /** Every file init would write, in order, the proposed config and the diagnostics.
     Throws (broken) when the existing config does not parse. */
 const plan = (at: Setup): Plan => {
-	const text = readOdinConfigText(at.root);
+	const { text, main } = findOdinConfig(at.root);
 	const team = at.profile === "team";
 	const proposed = planConfig(text, team, at.suite);
 	const current = at.suite === null ? proposed : planConfig(text, team);
@@ -315,6 +326,7 @@ const plan = (at: Setup): Plan => {
 		configuredMutation: current.parsed.mutation.command,
 		diagnostics: [
 			...ignore.diagnostics,
+			...copyNote(main),
 			...runnerNotes(at.root, proposed.parsed),
 		],
 		files: [ignore.file, config, ...schemaFiles],

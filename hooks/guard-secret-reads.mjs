@@ -63,6 +63,7 @@ import { homedir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { isMain } from "../skills/_shared/is-main.mjs";
 import {
+	findOdinConfig,
 	loadOdinConfig,
 	matchesGlob,
 	OdinConfigError,
@@ -226,13 +227,17 @@ const insidePath = (root, abs) => {
 
 const CONFIG_PATH = ".odin/config.json";
 
-/** `trusts(path)`: true when the config at `root` may accept `path`: always when git
-    does not track the config, else only when git tracks `path` too. Asks git at most
-    once about the config, and only when an entry matched. */
+/** `trusts(path)`: true when the config that counts at `root` may accept `path`: always
+    when git does not track the config where it is (a linked worktree may read the main
+    checkout's), else only when git tracks `path` too. Asks git at most once about the
+    config, and only when an entry matched. */
 const trustOf = (root, deps) => {
 	let configTracked;
 	return (path) => {
-		configTracked ??= deps.isTracked(root, CONFIG_PATH);
+		configTracked ??= deps.isTracked(
+			findOdinConfig(root).main ?? root,
+			CONFIG_PATH,
+		);
 		return !configTracked || deps.isTracked(root, path);
 	};
 };

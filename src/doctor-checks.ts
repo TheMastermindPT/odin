@@ -18,9 +18,11 @@ import {
 import {
 	CONFIG_PATH,
 	DEFAULT_MATURITY,
+	findOdinConfig,
 	loadOdinConfig,
 	type OdinConfig,
 	OdinConfigError,
+	sharedNote,
 } from "../skills/_shared/odin-config.mjs";
 import {
 	LANE_CONFIG_FILE,
@@ -231,6 +233,8 @@ export type ConfigRead =
 			readonly config: OdinConfig;
 			/** Each "runners" entry as the file writes it, as JSON. */
 			readonly entries: readonly string[];
+			/** Where it was read, when it is the main checkout's (sharedNote). */
+			readonly notes: readonly string[];
 	  }
 	| { readonly kind: "invalid"; readonly message: string };
 
@@ -249,25 +253,20 @@ const rawEntries = (text: string): string[] => {
 const codeOf = (error: unknown): string | undefined =>
 	error instanceof Error && "code" in error ? String(error.code) : undefined;
 
-/** The config file's text, or undefined when there is none. */
-const configText = (path: string): string | undefined => {
-	try {
-		return readFileSync(path, "utf-8");
-	} catch (error) {
-		if (codeOf(error) === "ENOENT") return undefined;
-		throw error;
-	}
-};
-
-/** The repository's `.odin/config.json`, checked by odin-config.mjs's own loader, which
-    throws on a file that is there but cannot be read (a dangling link): invalid, never
-    zero-config. Once the loader has passed, no file means absent. */
+/** The `.odin/config.json` that counts at `root`, found and checked by odin-config.mjs,
+    which throws on a file that is there but cannot be read (a dangling link): invalid,
+    never zero-config. */
 export const readConfig = (root: string): ConfigRead => {
 	try {
 		const config = loadOdinConfig(root);
-		const text = configText(join(root, CONFIG_PATH));
+		const { text } = findOdinConfig(root);
 		if (text === undefined) return { kind: "absent" };
-		return { kind: "valid", config, entries: rawEntries(text) };
+		return {
+			kind: "valid",
+			config,
+			entries: rawEntries(text),
+			notes: sharedNote(root),
+		};
 	} catch (error) {
 		if (error instanceof OdinConfigError)
 			return { kind: "invalid", message: error.message };
@@ -337,6 +336,7 @@ export const configCheck = (
 	const facts = factsOf(read);
 	const parts = [
 		facts.what,
+		...(read.kind === "valid" ? read.notes : []),
 		dbStatsPart(facts.statsEnv, env),
 		`maturity: ${facts.maturity} (config)`,
 		...mutationPart(read, root),

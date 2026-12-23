@@ -38,6 +38,7 @@ import {
 	loadOdinConfig,
 	type RatchetEntry,
 	type RuleRatchetEntry,
+	sharedNote,
 } from "../skills/_shared/odin-config.mjs";
 import { parseCall, requirePositionals } from "./args.ts";
 import {
@@ -418,11 +419,13 @@ const run = (args: readonly string[], { cwd, now }: Context): CommandResult => {
 	if (options.selftest) return selftest(root, ratchets);
 	const rev = headIsBorn({ top: root }) ? "HEAD" : null;
 	const prev = readBaseline(root);
-	const { rows, notes } = ratchetRows(
+	const counted = ratchetRows(
 		{ root, rev, ...(now === undefined ? {} : { now }) },
 		ratchets,
 		prev,
 	);
+	const { rows } = counted;
+	const notes = [...counted.notes, ...sharedNote(root)];
 	return options.update
 		? update(root, { rows, prev, notes }, options)
 		: check(rows, notes);

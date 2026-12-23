@@ -27,7 +27,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { loadOdinConfig } from "./odin-config.mjs";
+import { loadOdinConfig, sharedNote } from "./odin-config.mjs";
 import { realPosix } from "./real-path.mjs";
 import { shellLine } from "./shell-word.mjs";
 
@@ -212,7 +212,7 @@ const suiteCommandAt = (worktree) => loadOdinConfig(worktree).suite.command;
 
 /** Whether the full suite passed on `commit` (default HEAD) of the repository at `cwd`:
     proven, owed (with the command to run), unconfigured (with how to configure one), or
-    broken (with why). Never throws. */
+    broken (with why). `notes` says when the config is the main checkout's. Never throws. */
 export const suiteProofAt = (cwd, { commit: rev = "HEAD" } = {}) => {
 	try {
 		const state = gitStateAt(cwd);
@@ -231,7 +231,16 @@ export const suiteProofAt = (cwd, { commit: rev = "HEAD" } = {}) => {
 		const judged = judgeSuite({ runs: read.runs, commit, command });
 		const next = judged.state === "proven" ? null : suiteNext(command);
 		const line = command === null ? null : shellLine(command);
-		return { ...judged, commit, command, command_line: line, next, file };
+		const notes = sharedNote(state.worktree);
+		return {
+			...judged,
+			commit,
+			command,
+			command_line: line,
+			next,
+			file,
+			notes,
+		};
 	} catch (error) {
 		return broken(messageOf(error));
 	}

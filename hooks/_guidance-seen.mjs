@@ -6,10 +6,8 @@
 //
 // One empty marker file per guidance file (its path from the repository root), per
 // agent, per Claude session; only hashes reach a path, never an id or a name. The
-// common dir comes from the `.git` entry at the repository root: a folder is itself the
-// common dir; a file (a linked worktree or submodule) names its `gitdir:`, whose
-// `commondir` file, when there is one, names the common dir; a `.git` that is a link is
-// refused, never followed. Writing a marker sweeps the session folders older than
+// common dir comes from the `.git` entry at the repository root (main-checkout.mjs); a
+// `.git` that is a link is refused, never followed. Writing a marker sweeps the session folders older than
 // PRUNE_AFTER_MS.
 //
 // Containment (a planted tree must never reach outside its git dir): safeSeenRoot
@@ -26,36 +24,20 @@
 
 import { createHash } from "node:crypto";
 import {
-	existsSync,
 	lstatSync,
 	mkdirSync,
 	readdirSync,
-	readFileSync,
 	rmSync,
 	utimesSync,
 	writeFileSync,
 } from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { linkProblem } from "../skills/_shared/link-check.mjs";
 
 const PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 
 const sha = (text) =>
 	createHash("sha256").update(text).digest("hex").slice(0, 32);
-
-/** Whether `dir` holds a `.git` entry. A `dir` that is a file (the walk starts at the
-    touched file itself) reads as none: POSIX answers ENOTDIR there, where Windows
-    answers "no entry". */
-const hasGit = (dir) => {
-	try {
-		return (
-			lstatSync(join(dir, ".git"), { throwIfNoEntry: false }) !== undefined
-		);
-	} catch (error) {
-		if (error?.code === "ENOTDIR") return false;
-		throw error;
-	}
-};
 
 /** The folder a hook event is about: its `cwd` when that is a non-empty string, else
     the hook's own working folder. inject-guidance and guidance-reset both start their
@@ -65,41 +47,12 @@ export const eventCwd = (event) =>
 		? event.cwd
 		: process.cwd();
 
-/** The nearest folder at or above `start` (absolute) holding a `.git` folder or file,
-    or null when none does. `start` need not exist (a file about to be written). */
-export function repoRootOf(start) {
-	let dir = resolve(start);
-	for (;;) {
-		if (hasGit(dir)) return dir;
-		const parent = dirname(dir);
-		if (parent === dir) return null;
-		dir = parent;
-	}
-}
-
-const GITDIR_LINE = /^gitdir:\s*(.+?)\s*$/m;
-
-/** The git common dir of the repository whose top folder is `root`: `{ common }`, or
-    `{ problem }` when its `.git` is a link (never followed) or its `.git` file cannot
-    be read. */
-export function commonDirOf(root) {
-	const dotGit = join(root, ".git");
-	try {
-		const entry = lstatSync(dotGit);
-		if (entry.isSymbolicLink())
-			return { problem: `${dotGit} is a link, never followed` };
-		if (entry.isDirectory()) return { common: dotGit };
-		const named = readFileSync(dotGit, "utf-8").match(GITDIR_LINE)?.[1];
-		if (named === undefined) return { problem: `${dotGit} names no gitdir` };
-		const gitdir = resolve(root, named);
-		const commondir = join(gitdir, "commondir");
-		if (!existsSync(commondir)) return { common: gitdir };
-		const shared = readFileSync(commondir, "utf-8").trim();
-		return { common: isAbsolute(shared) ? shared : resolve(gitdir, shared) };
-	} catch (error) {
-		return { problem: `cannot read ${dotGit} (${error?.code ?? error})` };
-	}
-}
+// The repository walk and the common dir (`{ common }` or `{ problem }`) are
+// main-checkout.mjs's, which the config reader shares.
+export {
+	gitFoldersOf as commonDirOf,
+	repoRootOf,
+} from "../skills/_shared/main-checkout.mjs";
 
 const seenRoot = (common) => join(common, "odin", "guidance-seen");
 

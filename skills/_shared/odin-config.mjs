@@ -71,15 +71,23 @@
 // runs with the changed files where its placeholders name them (mutation-words.mjs). Null
 // when left out.
 //
+// Which file counts in a linked worktree (findOdinConfig, the one rule of every reader):
+// its own, whole, when it is there; else the main checkout's, where a gitignored config
+// (the solo profile) lives; else none, the defaults. The two are never merged. A config
+// there that cannot be used is an error as one here is, and so is a `.git` file that does
+// not say where the main checkout is. A command that reports its config adds sharedNote.
+// A check that reads the config at a commit (src/policy-at.ts) asks git, never this rule.
+//
 // Importable: CONFIG_PATH, CROSS_DRIVERS, CROSS_EFFORTS, OdinConfigError, parseOdinConfig,
-// loadOdinConfig, matchesGlob, isGlob, isRootRelative, isFolder, isRatchetId,
+// findOdinConfig, loadOdinConfig, sharedNote, matchesGlob, isGlob, isRootRelative, isFolder, isRatchetId,
 // allowsFinding, and the vocabularies src/config-schema.ts builds the config's JSON
 // Schema from: RUNNER_NAMES, GUIDANCE_MODES, RATCHET_DIRECTIONS, MATURITY_LEVELS and
 // every *_KEYS list.
 
-import { lstatSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { nearestWithin } from "./edit-distance.mjs";
+import { mainCheckoutOf } from "./main-checkout.mjs";
 import { placeholderProblem } from "./mutation-words.mjs";
 import { SECRET_RULE_IDS, UNCHECKED_RULE_IDS } from "./secret-rules.mjs";
 
@@ -840,8 +848,8 @@ const danglingConfig = (root) => {
 /** The text of `.odin/config.json` under `root`, or undefined when there is no file. A
     file that cannot be read is an error, never the defaults, and so is a dangling link
     on the way to it (danglingConfig): it is there, so it is not "no file"
-    (degrade-distinguishes-broken). `odin init` reads it the same way. */
-export const readOdinConfigText = (root) => {
+    (degrade-distinguishes-broken). */
+const textUnder = (root) => {
 	try {
 		return readFileSync(join(root, CONFIG_PATH), "utf-8");
 	} catch (error) {
@@ -853,11 +861,65 @@ export const readOdinConfigText = (root) => {
 	}
 };
 
-/** The config of the repository at `root`: the defaults when it has no
+/** `read()`, its OdinConfigError naming the main checkout `main` the file is in (null: the
+    file is not there, the error stays as it is). */
+const inMain = (main, read) => {
+	try {
+		return read();
+	} catch (error) {
+		if (main === null || !(error instanceof OdinConfigError)) throw error;
+		throw new OdinConfigError(`in the main checkout ${main}: ${error.problem}`);
+	}
+};
+
+/** The main checkout of the worktree at `root`, or null for none. */
+const mainOf = (root) => {
+	try {
+		return mainCheckoutOf(root);
+	} catch (error) {
+		throw new OdinConfigError(error?.message ?? String(error));
+	}
+};
+
+/** The config file that counts for the work tree at `root` (see the header): `{ text,
+    main }`, `text` undefined when there is none, `main` the main checkout it was read from
+    and null when it is `root`'s own. Throws an OdinConfigError when it cannot be read. */
+export const findOdinConfig = (root) => {
+	const own = textUnder(root);
+	if (own !== undefined) return { text: own, main: null };
+	const main = mainOf(root);
+	const text = main === null ? undefined : inMain(main, () => textUnder(main));
+	return { text, main: text === undefined ? null : main };
+};
+
+/** The line that says the config of the work tree at `root` is the main checkout's, in a
+    list; empty when it is its own or there is none. */
+export const sharedNote = (root) => {
+	const { main } = findOdinConfig(root);
+	return main === null
+		? []
+		: [`${CONFIG_PATH} read from the main checkout ${main}`];
+};
+
+const isFolderAt = (root, folder) =>
+	statSync(join(root, folder), { throwIfNoEntry: false })?.isDirectory() ===
+	true;
+
+/** `facts` with `python` found from `root`, else from the main checkout: a gitignored
+    venv is usually only there. In neither, as written. */
+const factsFrom = (facts, root, main) => {
+	const { python } = facts;
+	if (python === undefined || existsSync(resolve(root, python))) return facts;
+	const shared = resolve(main, python);
+	return existsSync(shared) ? { ...facts, python: shared } : facts;
+};
+
+/** The config of the repository at `root` (findOdinConfig): the defaults when there is no
     `.odin/config.json`, else the file checked (parseOdinConfig), each runner `root` a
-    folder that exists. Throws an OdinConfigError otherwise. */
+    folder that exists, in the main checkout for a config read there. Throws an
+    OdinConfigError otherwise. */
 export const loadOdinConfig = (root) => {
-	const text = readOdinConfigText(root);
+	const { text, main } = findOdinConfig(root);
 	if (text === undefined)
 		return {
 			version: 1,
@@ -875,15 +937,19 @@ export const loadOdinConfig = (root) => {
 			suite: { command: null },
 			mutation: { command: null },
 		};
-	const config = parseOdinConfig(text);
-	config.runners.forEach((entry, i) => {
-		const folder = join(root, entry.root);
-		if (!statSync(folder, { throwIfNoEntry: false })?.isDirectory())
-			throw new OdinConfigError(
-				`runners[${i}].root ${entry.root} is not a folder${RUNNER_EXAMPLE}`,
-			);
+	return inMain(main, () => {
+		const config = parseOdinConfig(text);
+		const places = main === null ? [root] : [root, main];
+		config.runners.forEach((entry, i) => {
+			if (!places.some((place) => isFolderAt(place, entry.root)))
+				throw new OdinConfigError(
+					`runners[${i}].root ${entry.root} is not a folder${RUNNER_EXAMPLE}`,
+				);
+		});
+		return main === null
+			? config
+			: { ...config, facts: factsFrom(config.facts, root, main) };
 	});
-	return config;
 };
 
 /** The pattern of a glob: `**` any folders (none included), `*` and `?` within one name,
