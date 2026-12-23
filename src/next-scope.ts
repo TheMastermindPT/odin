@@ -50,7 +50,7 @@ import {
 	type FeatureView,
 } from "./status-artifacts.ts";
 import { agoText, waitingOn } from "./status-waiting.ts";
-import { targetMerges, targetMergesIn } from "./target-merge.ts";
+import { coveredWork, targetMerges, targetMergesIn } from "./target-merge.ts";
 
 export type Outcome = Placed & {
 	readonly context: string;
@@ -101,6 +101,18 @@ const headOf = (r: NextReads): string => {
 	throw unsure("HEAD names no commit", "commit the design's work first");
 };
 
+/** The commit a design built at `head` is judged at: where its newest preflight of the same
+    work ran, only commits of Odin's own records having come since, else the head. */
+const standingAt = (
+	r: NextReads,
+	head: string,
+	ran: readonly { readonly commit: string }[],
+): string => {
+	const isSameWork = (commit: string): boolean =>
+		r.reaches(commit, head) && r.workOf(commit) === r.workOf(head);
+	return ran.find((p) => isSameWork(p.commit))?.commit ?? head;
+};
+
 const designOutcome = (r: NextReads, file: string, call: Call): Placed => {
 	const shown = r.open(file);
 	const stop = designApproval(r, file);
@@ -114,17 +126,14 @@ const designOutcome = (r: NextReads, file: string, call: Call): Placed => {
 	const tip = headOf(r);
 	const merged = targetMerges(r.root, tip);
 	const head = merged?.work ?? tip;
-	const base = firstBase(r, head, () =>
-		r
-			.preflightsOf({ feature: null, contract, abs: r.abs(file) })
-			.some((p) => p.commit === head),
-	);
+	const ran = r.preflightsOf({ feature: null, contract, abs: r.abs(file) });
+	const base = firstBase(r, head, () => ran.some((p) => p.commit === head));
 	const where = (lane: Lane): Where =>
 		placed(
 			{ scope: "design", contract, slice: contract, slice_file: shown },
 			lane,
 		);
-	if (base === head)
+	if (r.isUnbuilt({ base, candidate: head }))
 		return {
 			where: where(r.laneOf(doc, doc, null)),
 			step: buildOwed(
@@ -132,7 +141,7 @@ const designOutcome = (r: NextReads, file: string, call: Call): Placed => {
 				`${r.branch} has no commit past its base ${short(base)}`,
 			),
 		};
-	const range = { base, candidate: head };
+	const range = { base, candidate: standingAt(r, head, ran) };
 	const lane = r.laneOf(doc, doc, range);
 	const built: Built = {
 		file: shown,
@@ -151,6 +160,7 @@ const designOutcome = (r: NextReads, file: string, call: Call): Placed => {
 		base,
 		head: tip,
 		merged,
+		covered: coveredWork(r.root, tip),
 		merges: targetMergesIn(r.root, { base, tip }),
 		fast: lane.fast,
 		toAccept: [],

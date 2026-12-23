@@ -106,10 +106,10 @@
 	},
 	{
 		"skill": "pr",
-		"skill_md_bytes": 11235,
+		"skill_md_bytes": 11984,
 		"references_bytes": 0,
-		"total_bytes": 11235,
-		"est_tokens": 2809
+		"total_bytes": 11984,
+		"est_tokens": 2996
 	},
 	{
 		"skill": "research",
@@ -134,10 +134,10 @@
 	},
 	{
 		"skill": "validate",
-		"skill_md_bytes": 22842,
+		"skill_md_bytes": 23118,
 		"references_bytes": 4942,
-		"total_bytes": 27784,
-		"est_tokens": 6946
+		"total_bytes": 28060,
+		"est_tokens": 7015
 	},
 	{
 		"skill": "wayfinder",

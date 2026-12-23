@@ -318,6 +318,7 @@ describe("B10: the post-build chain reads full commits, one fix cycle per slice 
 			],
 			reaches: (_sha, to) => to === head,
 			fixesSinceSliceCommit: () => 1,
+			workOf: (sha) => sha,
 		};
 		const asked = (toAccept) =>
 			postBuild(look, {

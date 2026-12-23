@@ -46,6 +46,7 @@ import type {
 import { unsure } from "./next-state.ts";
 import { sliceIdOf } from "./proof-log.ts";
 import { type ProofRead, readProof } from "./proof-read.ts";
+import { isRecordCommit, workUnder } from "./record-commits.ts";
 import { type Doc, docAt, isSaidFast, laneSaid } from "./slice-passed.ts";
 import { readGit } from "./status-git.ts";
 import { readStatus, type StatusRead } from "./status-read.ts";
@@ -158,6 +159,8 @@ export const readNext = (
 	};
 	const reaches = (commit: string, tip: string): boolean =>
 		isAncestor(root, commit, tip);
+	/** The work under the commits of Odin's own records on top of `sha`. */
+	const workOf = (sha: string): string => workUnder(root, sha);
 	const isAtTop = realPosix(root) === realPosix(caller);
 	// A relative path names the file only from the worktree's top folder.
 	const open = isAtTop
@@ -296,8 +299,8 @@ export const readNext = (
 		// The branch's own line, merges too: what a merge brings in is another feature's.
 		const own = ["--first-parent", "--no-max-parents"];
 		for (const commit of commitsIn(root, base, head, own).reverse()) {
-			if (reviewOf(commit) === null) break;
-			fixes += 1;
+			if (reviewOf(commit) !== null) fixes += 1;
+			else if (!isRecordCommit(root, commit.sha)) break;
 		}
 		return fixes;
 	};
@@ -337,6 +340,7 @@ export const readNext = (
 			);
 		},
 		reaches,
+		workOf,
 		fixesSinceSliceCommit,
 	};
 
@@ -383,6 +387,10 @@ export const readNext = (
 		abs: (file: string) => join(home, file),
 		commitOf,
 		reaches,
+		workOf,
+		/** True when the candidate holds no work past `base`: Odin's own records at most. */
+		isUnbuilt: ({ base, candidate }: { base: string; candidate: string }) =>
+			reaches(workOf(candidate), base),
 		contractOf: (abs: string) => sliceIdOf(abs),
 		contractsOf,
 		docAt: (file: string) => docAt(join(home, file)),

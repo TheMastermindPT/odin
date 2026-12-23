@@ -158,6 +158,7 @@ describe("past the last slice, while the intent plans another", () => {
 				validations: () => [{ file: "v.md", verdict: "pass", date: "1" }],
 				reaches: (from, to) => COMMITS.indexOf(from) <= COMMITS.indexOf(to),
 				fixesSinceSliceCommit: () => fixes,
+				workOf: (sha) => sha,
 			},
 			{
 				kind: "feature",
