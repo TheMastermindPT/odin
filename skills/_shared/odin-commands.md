@@ -385,6 +385,8 @@ marked `unsure:` (exit 0 `acceptable` or `uncertain`, exit 2 for a broken map).
 
 `odin queue [--slots <n>] [--max-wait <minutes>] [--label <text>] -- <command> [args...]`
 runs a command when no other `odin queue` on this computer runs one, in any repository.
+With `--slots 2`, two run at once: the largest number that a running or waiting call asked
+for counts for all of them, in the order they came.
 
 - **Use it for** a full test suite, a mutation run or a build: several at once slow the
   computer down until tests fail only by timeout.

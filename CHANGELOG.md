@@ -63,6 +63,7 @@ All notable changes to Odin are documented in this file.
 
 ### Fixed
 
+- **`odin queue` with different `--slots`:** a call without `--slots` that was first in line waited until nothing ran, and held back the calls behind it while a slot stayed unused. The largest number that a running or waiting call asked for now counts for all of them, in the order they came.
 - **One review-round cap in every guide:** design, revise, plan, implement, deep-review and the dispatch guide now state the caps as `candidate-workflow.md` (**Lanes**) does, and say what happens when a round is already spent: a blocker is then a stop for the developer, not a new round. The caps themselves did not change.
 - **Checks on a reviewer's report:** the two advisory checks read a report handed back through `SubagentHandback` instead of calling the agent stopped, accept the formats the agents really use, and tell a report that gave up behind "no findings".
 - **Small gaps in `odin run --questions` and `odin accept --unproven`:** an overlap question answered with "One after the other" is shown as settled; an owed decision stays listed when the pair check fails; two features on one branch are told instead of "no open question"; a file that a session committed is no longer asked about; and a yes to a waiver also ends when a newer answer was moved to another worktree.
