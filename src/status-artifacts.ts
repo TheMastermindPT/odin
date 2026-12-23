@@ -395,36 +395,27 @@ const markdownUnder = (scan: Scan, dir: AbsPath): AbsPath[] =>
 		})
 		.sort();
 
-/** The fields that tell whose a report is, and which of two validations is newer. */
-const REPORT_FIELDS = {
-	reviews: ["branch"],
-	validation: ["parent", "date"],
-} as const;
+/** The field that tells whose a report is. */
+const OWNER_FIELD = { reviews: "branch", validation: "parent" } as const;
 
-/** Why the report at `abs` cannot be placed, or null. A note with no frontmatter and no
-    `merge_status:` or `verdict:` line is no report. */
-const reportProblem = (
-	abs: AbsPath,
-	fields: readonly string[],
-): string | null => {
+/** Why nobody can tell whose the report at `abs` is, or null. A file that gives no
+    `merge_status:` or `verdict:` is a note, no report. */
+const reportProblem = (abs: AbsPath, owner: string): string | null => {
 	const read = readArtifact(abs);
 	if (!read.ok) return read.why;
 	const text = readFileSync(abs, "utf-8").replace(/^\uFEFF/, "");
-	const { fm, body } = splitFrontmatter(text);
-	const isReport =
-		body !== text || /^\s*(?:merge_status|verdict)\s*:/m.test(text);
-	const missing = fields.filter((field) => !fm[field]);
-	return isReport && missing.length > 0
-		? `its frontmatter has no ${missing.join(" and no ")}`
+	const { fm } = splitFrontmatter(text);
+	return !fm[owner] && /^\s*(?:merge_status|verdict)\s*:/m.test(text)
+		? `its frontmatter has no ${owner}; add it, or move the file out of the folder if it is about other work`
 		: null;
 };
 
 /** The reviews and validation reports under `root` that cannot be read or placed. */
 export const brokenReports = (root: AbsPath): Broken[] => {
 	const scan = new Scan(root);
-	const found = Object.entries(REPORT_FIELDS).flatMap(([kind, fields]) =>
+	const found = Object.entries(OWNER_FIELD).flatMap(([kind, owner]) =>
 		markdownUnder(scan, join(root, ARTIFACTS, kind)).flatMap((abs) => {
-			const reason = reportProblem(abs, fields);
+			const reason = reportProblem(abs, owner);
 			return reason === null ? [] : [{ target: scan.rel(abs), reason }];
 		}),
 	);

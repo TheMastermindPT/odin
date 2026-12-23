@@ -373,9 +373,12 @@ describe("a review or validation that cannot be read", () => {
 				expect(told.exitCode).toBe(2);
 				expect(said(told)).toContain(file);
 				expect(said(told)).toContain(why);
-				const { data } = status(w.wt).envelope;
-				expect(data.next.action).toBe("reconcile");
-				expect(data.next.target).toContain(file);
+				// Whose a validation without a date is can be told, so status need not stop.
+				if (why !== "no date") {
+					const { data } = status(w.wt).envelope;
+					expect(data.next.action).toBe("reconcile");
+					expect(data.next.target).toContain(file);
+				}
 				rmSync(path);
 			}
 			expect(next(w.wt).exitCode).not.toBe(2);
@@ -395,11 +398,38 @@ describe("a review or validation that cannot be read", () => {
 	);
 
 	it(
-		"a note without frontmatter in the folder is no report",
+		"a review of nobody knows what says that it may be moved away",
 		() => {
 			const w = linked();
-			put(w.wt, ".odin/artifacts/reviews/note.md", "# Notes\n\ntext\n");
+			put(
+				w.wt,
+				".odin/artifacts/reviews/old.md",
+				"---\nmerge_status: x\n---\n",
+			);
+			expect(said(next(w.wt))).toContain("move the file out of the folder");
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		["a note without frontmatter", "reviews/note.md", "# Notes\n\ntext\n"],
+		[
+			"a note with frontmatter",
+			"reviews/todo.md",
+			"---\ntitle: Later\ntags: [x]\n---\n# Later\n",
+		],
+		[
+			"another feature's validation with no date",
+			"validation/beta.md",
+			`---\nverdict: pass\nparent: "${INTENT.replace("alpha", "beta")}"\n---\n# V\n`,
+		],
+	])(
+		"%s stops nothing",
+		(_name, name, text) => {
+			const w = linked();
+			put(w.wt, `.odin/artifacts/${name}`, text);
 			expect(next(w.wt).envelope.data.state).toBe("more-or-finish");
+			expect(status(w.wt).envelope.data.next.action).not.toBe("reconcile");
 		},
 		TIMEOUT,
 	);

@@ -316,13 +316,20 @@ export const readNext = (
 						[home, at].some(
 							(root) => homePath({ home: root, dir: parent }) === wanted,
 						);
-					if (!isOfDoc) return [];
+					// One that gives no verdict is a note; one with no date may be the newest.
+					const { verdict = "", date = "" } = report?.fm ?? {};
+					if (!isOfDoc || verdict === "") return [];
+					if (date === "")
+						throw unsure(
+							`cannot tell the validation ${file}: its frontmatter has no date`,
+							`a person fixes ${file}, then runs odin next again`,
+						);
 					const named = validatedCommit(report?.body ?? "");
 					return [
 						{
 							file,
-							verdict: report?.fm.verdict ?? "",
-							date: report?.fm.date ?? "",
+							verdict,
+							date,
 							commit: named === null ? null : commitOf(named),
 						},
 					];
