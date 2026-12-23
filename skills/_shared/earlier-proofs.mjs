@@ -37,7 +37,8 @@ import { shellLine } from "./shell-word.mjs";
 import { once, sliceNames } from "./slice-order.mjs";
 import { isTest } from "./source-vocab.mjs";
 import { contractSections, parseTestContract } from "./test-contract.mjs";
-import { escapeRegExp, isPython, isTitledBy } from "./test-titles.mjs";
+import { isPython, isTitledBy } from "./test-titles.mjs";
+import { titlePattern } from "./title-pattern.mjs";
 
 // ---- what an owner tracks ----
 
@@ -257,31 +258,19 @@ const afterLines = (ctx, { tracked, state }) => {
 
 // ---- rerun ----
 
-// The parts of an `it.each` title vitest fills in per case: `%%` (a literal `%`), a
-// printf placeholder (`%s`, `%d`, `%#`, …) or a `$name.path` of an object row.
-const EACH_PART = /%%|%[sdifjoOp#]|\$[A-Za-z_][\w.]*|[\s\S]/g;
-
-/** The `-t` pattern of a vitest title: each `it.each` placeholder matches any text, the
-    rest literally, so `adds (%s)` runs `adds (1)`. */
-const vitestPattern = (title) =>
-	title.replace(EACH_PART, (part) => {
-		if (part === "%%") return "%";
-		return part.length > 1 ? ".+" : escapeRegExp(part);
-	});
-
 const RERUN = {
 	vitest: (path, test) => [
 		"vitest",
 		"run",
 		path,
-		...(test === undefined ? [] : ["-t", vitestPattern(test)]),
+		...(test === undefined ? [] : ["-t", titlePattern(test)]),
 	],
 	playwright: (path, test, config) => [
 		"playwright",
 		"test",
 		...(config === undefined ? [] : ["-c", config]),
 		path,
-		...(test === undefined ? [] : ["-g", escapeRegExp(test)]),
+		...(test === undefined ? [] : ["-g", titlePattern(test, { each: false })]),
 	],
 	// Jest's `-t` takes a pattern of the test's full name; its it.each placeholders are
 	// vitest's.
@@ -289,7 +278,7 @@ const RERUN = {
 		"jest",
 		"--runTestsByPath",
 		path,
-		...(test === undefined ? [] : ["-t", vitestPattern(test)]),
+		...(test === undefined ? [] : ["-t", titlePattern(test)]),
 	],
 	pytest: (path, test) => [
 		"pytest",

@@ -16,6 +16,7 @@ import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { contractHash } from "../skills/_shared/test-contract.mjs";
 import { acceptCommand } from "../src/accept.ts";
 import { envelopeSchema } from "../src/contract.ts";
+import { missingOf } from "../src/next-state.ts";
 import { validate } from "./helpers/json-schema.ts";
 import {
 	approved,
@@ -830,16 +831,118 @@ describe("accepting without a proof, knowingly", () => {
 		TIMEOUT,
 	);
 
-	it(
-		"a proof that ran and failed, and a preflight, cannot be waived",
-		() => {
+	it.each(["not-found", "skipped", "mixed", "failed-to-load", "flaky"])(
+		"a red that came out %s cannot be waived",
+		(bucket) => {
 			const w = owing();
-			redAt(w.dir, w.Y, "B2", { ...on(w), bucket: "passed" });
+			redAt(w.dir, w.Y, "B2", { ...on(w), bucket });
 			const failed = accept(w.dir, ...call(w));
 			expect(failed.exitCode).toBe(1);
 			expect(failed.envelope.data.question).toBeNull();
+			expect(failed.envelope.data.reason).toContain("cannot stand for");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a preflight cannot be waived",
+		() => {
 			const bare = world(temp());
 			expect(accept(bare.dir, ...call(bare)).envelope.data.question).toBeNull();
+		},
+		TIMEOUT,
+	);
+
+	const passes = (behaviour) =>
+		`the test of ${behaviour} passes without this slice's code, so it does not show that the code works`;
+
+	it(
+		"a test that passes without the code is waived only by the answer to a question that says so",
+		() => {
+			const w = owing();
+			redAt(w.dir, w.Y, "B2", { ...on(w), bucket: "passed" });
+			const why = "it says what must not show, and the base shows nothing";
+			const waive = () => accept(w.dir, S1, "--commit", w.Y, "--unproven", why);
+			const asked = waive();
+			expect(asked.exitCode).toBe(1);
+			const { question } = asked.envelope.data;
+			expect(question.question).toBe(
+				`Slice 01-s1 of feature alpha at commit ${short(w.Y)}: ${passes("parse-v1 B2 (red)")}. The reason given: ${why}. Accept the slice without it?`,
+			);
+			answer(w.dir, "Accept this slice?", "Accept without proof");
+			expect(waive().exitCode).toBe(1);
+			expect(recordsIn(w.dir)).toEqual([]);
+			answer(w.dir, question.question, question.options[0].label);
+			expect(waive().envelope.data).toMatchObject({
+				decision: "recorded",
+				unproven: { proofs: ["parse-v1 B2 (red)"], reason: why },
+			});
+			expect(next(w.dir).envelope.data.state).not.toBe("proof-failed");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a yes to a proof that was never made does not cover the test once it ran and passed",
+		() => {
+			const w = owing();
+			const { question } = accept(w.dir, ...call(w)).envelope.data;
+			answer(w.dir, question.question, question.options[0].label);
+			redAt(w.dir, w.Y, "B2", { ...on(w), bucket: "passed" });
+			expect(accept(w.dir, ...call(w)).exitCode).toBe(1);
+			expect(recordsIn(w.dir)).toEqual([]);
+		},
+		TIMEOUT,
+	);
+
+	const PASSED = "not-red (passed)";
+	it.each([
+		["alone", [PASSED], "green"],
+		["beside a proven one", ["proven", PASSED], "green"],
+		["before a mixed one", [PASSED, "not-red (mixed)"], null],
+		["after a mixed one", ["not-red (mixed)", PASSED], null],
+	])(
+		"with no planned call, a test that passed %s: %j gives %j",
+		(_title, states, waivable) => {
+			const line = { verdict: "acceptable", where: "x", summary: "" };
+			const look = {
+				preflight: () => line,
+				rows: () => [],
+				runs: () =>
+					states.map((state, i) => ({
+						kind: "red",
+						test: `tests/a.test.mjs::B1: ${i}`,
+						behaviour: "B1",
+						state,
+					})),
+				behaviours: () => [{ id: "B1", kind: "red" }],
+				calls: () => [],
+				note: () => {},
+			};
+			const built = {
+				file: S1,
+				abs: S1,
+				feature: "alpha",
+				contract: "parse-v1",
+				base: "b".repeat(40),
+				candidate: "c".repeat(40),
+				preflight: "odin preflight",
+			};
+			expect(missingOf(look, built).map((m) => m.waivable)).toEqual([waivable]);
+		},
+	);
+
+	it(
+		"one question tells a missing proof from a test that passes without the code",
+		() => {
+			const w = world(temp());
+			preflightAt(w.dir, w.Y, "acceptable", on(w));
+			redAt(w.dir, w.Y, "B2", { ...on(w), bucket: "passed" });
+			expect(
+				accept(w.dir, ...call(w)).envelope.data.question.question,
+			).toContain(
+				`no program has seen the proof of parse-v1 B1 (red), and ${passes("parse-v1 B2 (red)")}. The reason given: ${WHY}.`,
+			);
 		},
 		TIMEOUT,
 	);

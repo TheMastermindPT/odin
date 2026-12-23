@@ -14,10 +14,12 @@
 // (exit 0) or the refusal, nothing written either way.
 //
 // `--unproven "<why>"` is for a proof that cannot be made here (a missing dependency, no
-// runner). The call is refused with the question to ask in `data.question`; once the
-// developer answered that very question with its yes, the same call records the acceptance
-// with the gap and the reason (`unproven`), which `odin status` shows. A proof that ran
-// and failed, and a preflight, are never waived.
+// runner), or a red whose test passed without the slice's code and is right to (it says
+// what must not happen, odin#101): the question says which of the two. The call is
+// refused with the question to ask in `data.question`; once the developer answered that
+// very question with its yes, the same call records the acceptance with the gap and the
+// reason (`unproven`), which `odin status` shows. Any other proof that ran and failed, and
+// a preflight, are never waived.
 //
 // `--evidence <path:line>` is for an acceptance given before records existed: it names the
 // written line that shows it, and the record then claims no human answer. When a proof of
@@ -161,10 +163,10 @@ const owedRefusal = (
 	const missing = `${owed.length} proof${owed.length > 1 ? "s" : ""} missing at ${short(place.commit)}`;
 	if (why === undefined)
 		return refusal(place.file, {
-			reason: `${missing}; each is the agent's to make, with the command named for it. Only for one that cannot be made here, run this call again with --unproven "<why>" and without --evidence: it prints the question for the developer`,
+			reason: `${missing}; each is the agent's to make, with the command named for it. Only for one that cannot be made here, or whose test is right to pass without the slice's code, run this call again with --unproven "<why>" and without --evidence: it prints the question for the developer`,
 			owed,
 		});
-	const fixed = owed.filter((m) => !m.canWaive);
+	const fixed = owed.filter((m) => m.waivable === null);
 	if (fixed.length > 0)
 		return refusal(place.file, {
 			reason: `${missing}, and --unproven cannot stand for ${fixed.map((m) => m.name).join(", ")}: make or fix it`,
@@ -184,7 +186,7 @@ const waivedOf = (
 	owed: readonly Missing[],
 	why: string | undefined,
 ): Unproven | null => {
-	if (why === undefined || !owed.every((m) => m.canWaive)) return null;
+	if (why === undefined || owed.some((m) => m.waivable === null)) return null;
 	return isWaived(place, waiverQuestion(place, owed, why))
 		? { proofs: owed.map((m) => m.name), reason: why }
 		: null;
