@@ -22,7 +22,12 @@
 
 import { dirname, join } from "node:path";
 import { isProvenance } from "../skills/_shared/approval.mjs";
-import { type DecisionEntry, decisionsFor, LOG_DIR } from "./decision-log.ts";
+import {
+	type DecisionEntry,
+	type DecisionLog,
+	decisionsFor,
+	LOG_DIR,
+} from "./decision-log.ts";
 import { shownPath } from "./packet-input.ts";
 import type { AbsPath, RepoPath } from "./packet-types.ts";
 import type { FeatureView } from "./status-artifacts.ts";
@@ -46,8 +51,10 @@ const MAX_SHOWN = 5;
 export type Answer = {
 	/** The header of the question, or null when it had none. */
 	readonly asked: string | null;
-	/** The picked option label; null when the developer typed an answer instead. */
+	/** The picked option label, or several joined; null when only words were typed. */
 	readonly picked: string | null;
+	/** Whether the developer typed words, which are not kept. */
+	readonly typed: boolean;
 };
 
 export type Decision = {
@@ -102,20 +109,35 @@ const partOf = (entry: DecisionEntry): Part | string => {
 	};
 };
 
+/** The diagnostics of `log`, each file name in them cleaned. Each names the file at its
+    place in `corrupt`, or the folder itself. */
+const skippedFiles = (log: DecisionLog, clean: Cleaner): string[] =>
+	log.diagnostics.map((told, i) => {
+		const file = log.corrupt[i];
+		return file === undefined || file === LOG_DIR
+			? told
+			: told.replace(file, () => clean.logFile(file));
+	});
+
 /** The developer's logged decisions on a file of `feature`. */
-const readLogged = (read: StatusRead, feature: FeatureView): Found => {
+const readLogged = (
+	read: StatusRead,
+	feature: FeatureView,
+	clean: Cleaner,
+): Found => {
 	if (!hasLog(read)) return { parts: [], problems: [] };
 	const located = logHomeOf(read);
 	if ("unreadable" in located)
 		return { parts: [], problems: [skipped(LOG_DIR, located.unreadable)] };
 	const log = decisionsFor(located.home);
 	const parts: Part[] = [];
-	const problems = [...log.diagnostics];
+	const problems = skippedFiles(log, clean);
 	for (const entry of log.entries) {
 		const isTheirs = entry.owner === "human";
 		if (!isTheirs || !entry.target.startsWith(`${feature.path}/`)) continue;
 		const part = partOf(entry);
-		if (typeof part === "string") problems.push(skipped(entry.file, part));
+		if (typeof part === "string")
+			problems.push(skipped(clean.logFile(entry.file), part));
 		else parts.push(part);
 	}
 	return { parts, problems };
@@ -170,27 +192,30 @@ const shownAbout = (about: About, { feature, clean }: View): About => {
 	};
 };
 
-const answersOf = ([{ provenance }]: Group, { clean }: View): Answer[] =>
-	provenance.questions.flatMap(({ header, answer }) =>
-		answer === null
-			? []
-			: [
-					{
-						asked: header === null ? null : clean.text(header),
-						picked: answer === "other" ? null : clean.text(answer),
-					},
-				],
-	);
+/** The answer kept as `kept`: the hook joins several picks with `, ` and writes `other`
+    for typed words, alone or as one of them. */
+const answerOf = (kept: string, { clean }: View): Omit<Answer, "asked"> => {
+	const all = kept.split(", ");
+	const picks = all.filter((pick) => pick !== "other");
+	return {
+		picked: picks.length === 0 ? null : clean.text(picks.join(", ")),
+		typed: picks.length < all.length,
+	};
+};
+
+const answersOf = ([{ provenance }]: Group, view: View): Answer[] =>
+	provenance.questions.flatMap(({ header, answer }) => {
+		if (answer === null) return [];
+		const asked = header === null ? null : view.clean.text(header);
+		return [{ asked, ...answerOf(answer, view) }];
+	});
 
 const decisionOf = (group: Group, view: View): Decision => {
 	// The last record of a file says where it stands.
 	const byFile = new Map(group.map(({ about }) => [about.file, about]));
 	const recorded = group.map(({ kind, path }) => {
 		const shown = shownPath(view.root, path);
-		// A log file is named after its choice; the other names are hashes.
-		return kind === "decision"
-			? view.clean.path(shown, shown.lastIndexOf("/") + 1)
-			: shown;
+		return kind === "decision" ? view.clean.logFile(shown) : shown;
 	});
 	return {
 		kind: group[0].kind,
@@ -217,16 +242,16 @@ export const readDecisions = (
 	const feature = read.picked.current;
 	if (feature === null) return { report: null, diagnostics: [] };
 	const { root } = read.repo;
+	const clean = makeCleaner();
 	const found = [
-		readLogged(read, feature),
-		readGiven(feature, { root, home: read.home }),
+		readLogged(read, feature, clean),
+		readGiven(feature, read.home),
 	];
 	const parts = found.flatMap((f) => f.parts);
 	const problems = found.flatMap((f) => f.problems);
 	if (parts.length + problems.length === 0)
 		return { report: null, diagnostics: [] };
 	const groups = groupsOf(parts);
-	const clean = makeCleaner();
 	const folders = new Set(
 		parts.map(({ folder }) => `${shownPath(root, folder)}/`),
 	);
@@ -240,8 +265,6 @@ export const readDecisions = (
 				.map((group) => decisionOf(group, { root, feature, clean })),
 		},
 		diagnostics:
-			clean.problem === null || parts.length === 0
-				? problems
-				: [...problems, clean.problem],
+			clean.problem === null ? problems : [...problems, clean.problem],
 	};
 };

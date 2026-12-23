@@ -5,7 +5,13 @@
 // it, and only what no command writes is edited in. With nothing recorded the output is as
 // it was; a record that cannot be read, or names no human answer where it must, is told.
 
-import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	readdirSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
@@ -151,7 +157,7 @@ describe("odin status: the developer's decisions", () => {
 						at,
 						about: [aboutOf(INTENT)],
 						notes: ["keep the old endpoint for one release"],
-						answers: [{ asked: "Checkpoint", picked: "Keep" }],
+						answers: [{ asked: "Checkpoint", picked: "Keep", typed: false }],
 						recorded: [file],
 					},
 				],
@@ -175,6 +181,40 @@ describe("odin status: the developer's decisions", () => {
 			expect(card(dir).rows[0]).toMatch(
 				/ decided on 01-s1, noted "use the queue"; last answer: Checkpoint: typed answer$/,
 			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"shows the options picked beside typed words, and that words were typed",
+		() => {
+			const { dir } = feature();
+			answer(dir, "Which?", "Keep, other, Log it");
+			decide(dir, "both");
+			const { data, rows } = card(dir);
+			expect(data.decisions.shown[0].answers).toEqual([
+				{ asked: "Checkpoint", picked: "Keep, Log it", typed: true },
+			]);
+			// The words "typed answer" come first: a cut never drops them.
+			expect(rows[0]).toMatch(/; last answer: Checkpoint: typed answer, "Kee/);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"names the evidence folder once, as it is reached, when it is a link",
+		() => {
+			const { dir, intent, s1 } = feature();
+			symlinkSync(temp(), join(dir, ".odin", "evidence"), "junction");
+			answer(dir, "Approve?", "Approve");
+			for (const file of [intent, s1]) approve(dir, file);
+			const { data, head } = card(dir);
+			expect(data.decisions.folders).toEqual([`${EVIDENCE}/`]);
+			expect(head).toBe(
+				`developer decisions: 1 (times in UTC), kept in ${EVIDENCE}/`,
+			);
+			for (const file of data.decisions.shown[0].recorded)
+				expect(file.startsWith(`${EVIDENCE}/`)).toBe(true);
 		},
 		TIMEOUT,
 	);
@@ -589,6 +629,51 @@ describe("odin status: what a record edited by hand may print", () => {
 		TIMEOUT,
 	);
 
+	it.each([
+		["with the terms", "zanzibar\n", "[redacted: private-term]"],
+		["with unreadable terms", null, "[hidden: private terms unreadable]"],
+	])(
+		"hides the name of a log file in a diagnostic, %s",
+		(_, terms, hidden) => {
+			const { dir } = feature();
+			answer(dir, "q", "Keep");
+			editLog(dir, decide(dir, "zanzibar"), () => ({ provenance: null }));
+			put(dir, `${LOG}/20260101T000000Z-zanzibar-0000.md`, "no block");
+			const file = join(temp(), "terms.txt");
+			if (terms !== null) writeFileSync(file, terms);
+			vi.stubEnv("ODIN_PRIVATE_TERMS", file);
+			const { data, diagnostics } = card(dir);
+			expect(data.decisions).toMatchObject({ total: 0, unreadable: 2 });
+			expect(diagnostics).toEqual(
+				expect.arrayContaining([
+					`decisions: ${LOG}/${hidden} skipped: no odin-decision block`,
+					`decisions: ${LOG}/${hidden} skipped: it names no human answer`,
+				]),
+			);
+			expect(diagnostics.join("\n")).not.toContain("zanzibar");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"finds a private term that a control character splits",
+		() => {
+			const { dir } = feature();
+			answer(dir, "q", "Keep");
+			const notes = ["zan\u0007zibar first", "blue\u0001whale first"];
+			for (const choice of notes)
+				editLog(dir, decide(dir, "later edited"), () => ({ choice }));
+			const terms = join(temp(), "terms.txt");
+			writeFileSync(terms, "zanzibar\nblue whale\n");
+			vi.stubEnv("ODIN_PRIVATE_TERMS", terms);
+			expect(card(dir).data.decisions.shown[0].notes).toEqual([
+				"[redacted: private-term]",
+				"[redacted: private-term]",
+			]);
+		},
+		TIMEOUT,
+	);
+
 	it(
 		"prints no text of a record when the private terms cannot be read, and says so",
 		() => {
@@ -637,6 +722,30 @@ describe("odin status: decisions in a linked worktree", () => {
 			);
 			for (const file of data.decisions.shown.flatMap((d) => d.recorded))
 				expect(readFileSync(file, "utf8")).toContain("asked_at");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"tells an evidence folder that cannot be listed by its code and short name",
+		() => {
+			const root = temp();
+			const main = ignoredOdinRepo(root);
+			featureFile(main, "alpha", "intent.md", {
+				id: "intent",
+				branch: "feat/b",
+			});
+			const linked = `${root}/b`;
+			git(main, "worktree", "add", "-q", "-b", "feat/b", linked);
+			put(main, `${EVIDENCE}/intent`, "a file, not a folder");
+			const told = card(linked).diagnostics.filter((d) =>
+				d.startsWith("decisions: "),
+			);
+			expect(told).toEqual([
+				expect.stringMatching(
+					/^decisions: \.odin\/evidence\/features\/alpha\/intent skipped: E[A-Z]+$/,
+				),
+			]);
 		},
 		TIMEOUT,
 	);

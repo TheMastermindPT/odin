@@ -173,7 +173,11 @@ const DECISIONS = schema.object({
 			),
 			notes: schema.array(str()),
 			answers: schema.array(
-				schema.object({ asked: nullable(str()), picked: nullable(str()) }),
+				schema.object({
+					asked: nullable(str()),
+					picked: nullable(str()),
+					typed: schema.boolean(),
+				}),
 			),
 			recorded: schema.array(str()),
 		}),

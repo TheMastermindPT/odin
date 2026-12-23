@@ -22,9 +22,7 @@ import {
 	inspectApproval,
 	sidecarTime,
 } from "../skills/_shared/approval-match.mjs";
-import { realPosix } from "../skills/_shared/real-path.mjs";
 import { once } from "./acceptance-history.ts";
-import { shownPath } from "./packet-input.ts";
 import type { AbsPath, RepoPath } from "./packet-types.ts";
 import {
 	approvalState,
@@ -80,8 +78,13 @@ export type Found = {
 	readonly problems: readonly string[];
 };
 
-const messageOf = (error: unknown): string =>
-	error instanceof Error ? error.message : String(error);
+/** The code of a file error, never its message, which holds the whole path. */
+const codeOf = (error: unknown): string =>
+	(error as NodeJS.ErrnoException).code ?? "unreadable";
+
+/** An evidence path as every checkout names it, from its `.odin/`. */
+const fromHome = (path: AbsPath): string =>
+	path.slice(path.lastIndexOf("/.odin/evidence/") + 1);
 
 export const isThere = (path: AbsPath): boolean =>
 	lstatSync(path, { throwIfNoEntry: false }) !== undefined;
@@ -183,7 +186,7 @@ const readStored = (path: AbsPath, kind: Kind): Stored | string => {
 	try {
 		record = JSON.parse(readFileSync(path, "utf-8"));
 	} catch (error) {
-		return error instanceof SyntaxError ? "not JSON" : messageOf(error);
+		return error instanceof SyntaxError ? "not JSON" : codeOf(error);
 	}
 	if (typeof record !== "object" || record === null) return "not an object";
 	const fields = record as Stored["record"];
@@ -196,35 +199,29 @@ const readStored = (path: AbsPath, kind: Kind): Stored | string => {
 	);
 };
 
-type Place = {
-	/** The worktree's top folder, and the folder its `.odin/` is read in. */
-	readonly root: AbsPath;
-	readonly home: AbsPath;
-};
-
-/** The records about one file of the feature. */
+/** The records about one file of the feature, whose `.odin/` is read in `home`. */
 class FileRecords {
 	readonly parts: Part[] = [];
 	readonly problems: string[] = [];
 	readonly #view: SliceView | FileView;
-	readonly #root: AbsPath;
 	readonly #judges: {
 		readonly [kind in "approval" | "acceptance"]: (stored: Stored) => Judged;
 	};
 
-	constructor(view: SliceView | FileView, { root, home }: Place) {
+	constructor(view: SliceView | FileView, home: AbsPath) {
 		const abs = join(home, view.file);
 		this.#view = view;
-		this.#root = root;
 		this.#judges = {
 			approval: approvalJudge(view, abs),
 			acceptance: acceptanceJudge(view as SliceView, abs),
 		};
-		for (const dir of evidenceDirs(abs).filter(isThere)) this.#readDir(dir);
+		// The paths stay as they are reached: a link in one is not followed to its target.
+		for (const dir of evidenceDirs(abs).filter(isThere))
+			this.#readDir(dir.replaceAll("\\", "/"));
 	}
 
 	#skip(path: AbsPath, why: string): void {
-		this.problems.push(skipped(shownPath(this.#root, realPosix(path)), why));
+		this.problems.push(skipped(fromHome(path), why));
 	}
 
 	#readDir(dir: AbsPath): void {
@@ -232,10 +229,10 @@ class FileRecords {
 		try {
 			names = readdirSync(dir).filter((name) => RECORD_FILE.test(name));
 		} catch (error) {
-			this.#skip(dir, messageOf(error));
+			this.#skip(dir, codeOf(error));
 			return;
 		}
-		for (const name of names) this.#read(realPosix(join(dir, name)));
+		for (const name of names) this.#read(`${dir}/${name}`);
 	}
 
 	#read(path: AbsPath): void {
@@ -267,12 +264,12 @@ class FileRecords {
 }
 
 /** The approvals and acceptances of the intent and the slices of `feature`. */
-export const readGiven = (feature: FeatureView, place: Place): Found => {
+export const readGiven = (feature: FeatureView, home: AbsPath): Found => {
 	const views = [
 		...(feature.intent ? [feature.intent] : []),
 		...feature.slices,
 	];
-	const read = views.map((view) => new FileRecords(view, place));
+	const read = views.map((view) => new FileRecords(view, home));
 	return {
 		parts: read.flatMap(({ parts }) => parts),
 		problems: read.flatMap(({ problems }) => problems),

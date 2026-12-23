@@ -69,8 +69,12 @@ const unprovenText = (about: readonly About[]): string => {
 		: ` without proof of ${cut(proofs.join(", "), MAX_BESIDE)}`;
 };
 
-const answerText = ({ asked, picked }: Answer): string => {
-	const what = picked === null ? "typed answer" : `"${picked}"`;
+/** An answer; that words were typed comes first, where a cut never drops it. */
+const answerText = ({ asked, picked, typed }: Answer): string => {
+	const what = [
+		...(typed ? ["typed answer"] : []),
+		...(picked === null ? [] : [`"${picked}"`]),
+	].join(", ");
 	return asked === null ? what : `${asked}: ${what}`;
 };
 
