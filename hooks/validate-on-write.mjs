@@ -16,10 +16,9 @@
 
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { realPath } from "../skills/_shared/real-path.mjs";
-import { tellClaude } from "./_shared.mjs";
+import { artifactPathOf, artifactsDir, tellClaude } from "./_shared.mjs";
 
 let filePath = "";
 try {
@@ -33,22 +32,15 @@ try {
 }
 if (!filePath) process.exit(0);
 
-// Only validate .md artifacts genuinely inside THIS project's .odin/artifacts/ tree.
-// Resolve to an absolute path and test containment against a trusted root — a substring
-// check like `.includes(".odin/artifacts/")` would also match an unrelated path such as
-// /tmp/.odin/artifacts/x.md that lives outside the project.
-// Both sides canonical (real-path.mjs), so a Windows 8.3 short spelling on either one
-// still compares inside.
-const PROJECT_DIR = process.env.CLAUDE_PROJECT_DIR || process.cwd();
-const ARTIFACTS_DIR = realPath(resolve(PROJECT_DIR, ".odin", "artifacts"));
-const resolved = realPath(filePath);
-if (resolved !== ARTIFACTS_DIR && !resolved.startsWith(ARTIFACTS_DIR + sep))
-	process.exit(0);
+// Only validate .md artifacts genuinely inside THIS project's .odin/artifacts/ tree
+// (artifactPathOf in _shared.mjs, which _artifact-writes.mjs uses for shell writes too).
+const resolved = artifactPathOf(filePath);
+if (resolved === null) process.exit(0);
 
 // Store-managed canonical JSON (architecture-reviews/<stem>.json): a manual
 // Edit/Write bypasses store.mjs validate-at-insert — warn, never block. The
 // store CLI itself runs via Bash and never fires this hook; only tool edits do.
-const AR_JSON_DIR = join(ARTIFACTS_DIR, "architecture-reviews");
+const AR_JSON_DIR = join(artifactsDir(), "architecture-reviews");
 if (resolved.endsWith(".json") && resolved.startsWith(AR_JSON_DIR + sep)) {
 	tellClaude(
 		"PostToolUse",

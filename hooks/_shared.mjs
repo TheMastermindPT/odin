@@ -9,8 +9,9 @@
 // odin agent?" gate instead of four subtly-different copies.
 
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { realPath } from "../skills/_shared/real-path.mjs";
 import { maskQuoted, segmentsIn, withValues, wordsOf } from "./_bash-words.mjs";
 import {
 	AWK_READS,
@@ -20,6 +21,21 @@ import {
 } from "./_read-only-tools.mjs";
 
 const HOOKS_DIR = dirname(fileURLToPath(import.meta.url));
+
+/** This project's `.odin/artifacts` folder, canonical (real-path.mjs), so a Windows 8.3
+    short spelling still compares inside. */
+export function artifactsDir() {
+	const project = process.env.CLAUDE_PROJECT_DIR || process.cwd();
+	return realPath(resolve(project, ".odin", "artifacts"));
+}
+
+/** The canonical form of `path` when it lies inside this project's `.odin/artifacts/`,
+    else null. Tested against a trusted root: a substring check would also match
+    `.odin/artifacts/` in another project. */
+export function artifactPathOf(path) {
+	const real = realPath(path);
+	return real.startsWith(artifactsDir() + sep) ? real : null;
+}
 
 /** The odin agents directory: ODIN_AGENTS_DIR override, else ../agents from hooks/. */
 export function agentsDir() {

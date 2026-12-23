@@ -75,7 +75,7 @@ Carts reject an item at capacity.
 ## Decisions
 
 - **D1**: capacity is checked before insert.
-- **D2**: SECRET-UNCITED-DECISION.
+- **D2**: Shared carts wait. SECRET-UNCITED-DECISION.
 
 ## Slices
 
@@ -395,6 +395,7 @@ describe("odin packet sections", () => {
 				status: "not-available",
 				bytes: null,
 				excerpt_bytes: null,
+				left_out: null,
 			});
 			expect(env.diagnostics).toContain(
 				`intent.md not found: ${FEATURE}/intent.md`,
@@ -409,10 +410,10 @@ describe("odin packet sections", () => {
 	/** INTENT with WIDE and `pad` more bytes added to its Architecture section. */
 	const paddedIntent = (pad: number) =>
 		INTENT.replace(ARCH_LINE, `${ARCH_LINE}\n\n${WIDE}${"y".repeat(pad)}`);
-	/** The excerpt section 3 of `rendered` shows. */
+	/** The excerpt section 3 of `rendered` shows, without the left-out note after it. */
 	const shownExcerpt = (rendered: string) => {
 		const start = rendered.indexOf("## 3. Intent excerpt\n\n") + 22;
-		const end = rendered.indexOf("\n## 4. ", start);
+		const end = rendered.indexOf("\n**Left out of this excerpt", start);
 		return rendered.slice(start, end).replace(/\n+$/, "");
 	};
 	const LIMIT = 24 * 1024;
@@ -792,8 +793,8 @@ describe("odin packet review fixes", () => {
 		"a decision range in the slice cites every decision between its ends",
 		() => {
 			const intent = INTENT.replace(
-				"- **D2**: SECRET-UNCITED-DECISION.",
-				"- **D2**: the MIDDLE-MARK.\n- **D3**: the END-MARK.\n- **D4**: the PAST-MARK.",
+				"- **D2**: Shared carts wait. SECRET-UNCITED-DECISION.",
+				"- **D2**: the MIDDLE-MARK.\n- **D3**: the END-MARK.\n- **D4**: Later. The PAST-MARK.",
 			);
 			const r = repo({ intent });
 			const read = (cite: string) => {
@@ -815,8 +816,8 @@ describe("odin packet review fixes", () => {
 		"keeps ID-less decisions and a `Cross-slice` section; drops uncited IDs and the slice list",
 		() => {
 			const intent = INTENT.replace(
-				"- **D2**: SECRET-UNCITED-DECISION.",
-				"- **D2**: SECRET-UNCITED-DECISION.\n- Every cart keeps HTTP2-IDLESS-MARK.",
+				"- **D2**: Shared carts wait. SECRET-UNCITED-DECISION.",
+				"- **D2**: Shared carts wait. SECRET-UNCITED-DECISION.\n- Every cart keeps HTTP2-IDLESS-MARK.",
 			).replace(
 				"## Slices",
 				"## Cross-slice invariants\n\n- CROSS-SLICE-MARK\n\n## Slices",
@@ -949,6 +950,30 @@ describe("odin packet review fixes", () => {
 			for (const skipped of ["example.invalid", "/etc/", "../out", "fenced"])
 				expect(refs).not.toContain(skipped);
 			expect(refs).toContain("- `docs/dir.md`: not available: file not found");
+		},
+		TEST_TIMEOUT,
+	);
+});
+
+describe("odin packet: what the intent excerpt leaves out", () => {
+	const NOTE =
+		/\n\n\*\*Left out of this excerpt\*\* \(read it in `\.odin\/artifacts\/features\/alpha\/intent\.md`, under the heading named\):\n\n- 1 decision\(s\) this slice does not cite, under Decisions: D2 Shared carts wait\n- 4 section\(s\): ## Slices; ## Deferred Work; ## Developer Context \(only after your own view\); ### Test Contract: s2$/;
+	const CONTRACT = "### Test Contract: s2\n\n- SECRET-OTHER-SLICE\n\n";
+
+	it.each(["build", "intent", "candidate"] as const)(
+		"%s mode: uncited decisions and dropped headings are named after the excerpt, not their text",
+		(mode) => {
+			const intent = INTENT.replace("## Slices", `${CONTRACT}## Slices`);
+			const r = repo({ intent });
+			const plain = ["--mode", mode, "--slice-file", SLICE];
+			const args = mode === "candidate" ? r.candidateArgs : plain;
+			const { env } = r.packet(...args);
+			expect(validate(env, schemaOf(r.dir))).toEqual([]);
+			const { rendered, packet_bytes, packet_sha256 } = env.data;
+			expect(sectionText(rendered, 3).trimEnd()).toMatch(NOTE);
+			for (const secret of SECRETS) expect(rendered).not.toContain(secret);
+			expect(packet_bytes).toBe(Buffer.byteLength(rendered));
+			expect(packet_sha256).toBe(sha256(rendered));
 		},
 		TEST_TIMEOUT,
 	);

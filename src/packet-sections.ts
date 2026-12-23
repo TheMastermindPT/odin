@@ -17,6 +17,8 @@ import {
 	demoteHeadings,
 	dropSections,
 	findSection,
+	findSections,
+	type Section,
 	sectionsOf,
 	trimBlank,
 	unfencedLines,
@@ -28,6 +30,12 @@ import {
 	pathShower,
 	type TextFile,
 } from "./packet-input.ts";
+import {
+	type LeftOut,
+	type LeftOutDecision,
+	leftOutNote,
+	titleOf,
+} from "./packet-left-out.ts";
 import {
 	type BuiltSection,
 	bullets,
@@ -317,17 +325,32 @@ const decisionItems = (lines: readonly string[]) => {
 	return { intro, items };
 };
 
-/** The Decisions section without the ID-bearing items the slice does not cite: an item
-    with no ID cannot be cited, so it is kept. */
+/** The decision `item` opens when it has an ID the slice does not cite, else undefined:
+    an item with no ID cannot be cited, so it is kept. */
+const uncitedDecision = (
+	item: readonly string[],
+	cites: CitedIds["cites"],
+): LeftOutDecision | undefined => {
+	const line = item[0] ?? "";
+	const id = DECISION_ID.exec(line)?.[1];
+	return id === undefined || cites(id)
+		? undefined
+		: { id, title: titleOf(line, id) };
+};
+
+/** The Decisions section without the ID-bearing items the slice does not cite, each
+    pushed to `dropped`. */
 const citedDecisions = (
 	lines: readonly string[],
 	cites: CitedIds["cites"],
+	dropped: LeftOutDecision[],
 ): string => {
 	const [heading = "", ...rest] = lines;
 	const { intro, items } = decisionItems(rest);
 	const kept = items.filter((item) => {
-		const id = DECISION_ID.exec(item[0] ?? "")?.[1];
-		return id === undefined || cites(id);
+		const uncited = uncitedDecision(item, cites);
+		if (uncited) dropped.push(uncited);
+		return uncited === undefined;
 	});
 	const left = items.length - kept.length;
 	const note = kept.length
@@ -356,7 +379,39 @@ const sizeWarning = (
 	return `Note: this intent.md excerpt is ${excerptBytes} bytes, over ${limitKb} KB (raw file: ${intent.bytes} bytes); keep the intent and architecture sections short.\n\n`;
 };
 
-/** Section 3: intent, architecture and the decisions the slice cites. */
+const isTestContract = (title: string) => /\btest contract:/i.test(title);
+
+const headingLine = ({ level, title }: Section): string =>
+	`${"#".repeat(level)} ${title}`;
+
+/** The excerpt of the intent's `body` for a slice that `cites` decisions, and what it
+    leaves out. */
+const excerptOf = (
+	body: Markdown,
+	cites: CitedIds["cites"],
+): { readonly excerpt: Markdown; readonly left: LeftOut } => {
+	const sections = sectionsOf(body);
+	const decisions: LeftOutDecision[] = [];
+	const kept = sections
+		.filter((s) => !LEFT_OUT.test(s.title))
+		.map((s) =>
+			DECISIONS.test(s.title)
+				? citedDecisions(s.lines, cites, decisions)
+				: s.lines.join("\n"),
+		)
+		.join("\n");
+	const dropped = [
+		...sections.filter((s) => LEFT_OUT.test(s.title)),
+		...findSections(kept, isTestContract),
+	];
+	const excerpt = trimBlank(
+		demoteHeadings(dropSections(kept, isTestContract)).split("\n"),
+	);
+	return { excerpt, left: { decisions, headings: dropped.map(headingLine) } };
+};
+
+/** Section 3: intent, architecture and the decisions the slice cites, then a note on
+    what the excerpt leaves out (`excerpt_bytes` does not count the note). */
 export const intentSection = (model: PacketModel, notes: Notes) => {
 	const { intent, feature, slice } = model.located;
 	const title = "3. Intent excerpt";
@@ -370,7 +425,7 @@ export const intentSection = (model: PacketModel, notes: Notes) => {
 				`no intent.md in .odin/artifacts/features/${feature}/`,
 			),
 			status: "not-available",
-			data: { bytes: null, excerpt_bytes: null },
+			data: { bytes: null, excerpt_bytes: null, left_out: null },
 		} satisfies BuiltSection;
 	}
 	const cited = citedIds(splitFrontmatter(slice.text).body);
@@ -378,25 +433,24 @@ export const intentSection = (model: PacketModel, notes: Notes) => {
 		notes.push(
 			`decision range not expanded (descending or over 100 ids): ${range}`,
 		);
-	const kept = sectionsOf(splitFrontmatter(intent.text).body)
-		.filter((s) => !LEFT_OUT.test(s.title))
-		.map((s) =>
-			DECISIONS.test(s.title)
-				? citedDecisions(s.lines, cited.cites)
-				: s.lines.join("\n"),
-		);
-	const excerpt = trimBlank(
-		demoteHeadings(
-			dropSections(kept.join("\n"), (t) => /\btest contract:/i.test(t)),
-		).split("\n"),
+	const { excerpt, left } = excerptOf(
+		splitFrontmatter(intent.text).body,
+		cited.cites,
 	);
 	const excerptBytes = Buffer.byteLength(excerpt);
 	const warning = sizeWarning(intent, excerptBytes, notes);
 	return {
 		title,
-		body: `${warning}${excerpt || notAvailable("intent.md has no intent, architecture or decisions sections")}`,
+		body: `${warning}${excerpt || notAvailable("intent.md has no intent, architecture or decisions sections")}\n\n${leftOutNote(intent.rel, left)}`,
 		status: excerpt ? "built" : "not-available",
-		data: { bytes: intent.bytes, excerpt_bytes: excerptBytes },
+		data: {
+			bytes: intent.bytes,
+			excerpt_bytes: excerptBytes,
+			left_out: {
+				decisions: left.decisions.map(({ id }) => id),
+				sections: left.headings,
+			},
+		},
 	} satisfies BuiltSection;
 };
 

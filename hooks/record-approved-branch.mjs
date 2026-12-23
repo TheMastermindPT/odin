@@ -6,8 +6,13 @@
 // Where odin is not used the hook did not ask, and its note says so: nothing is
 // marked there.
 // The commit gate in approve-outward-actions.mjs reads the marker.
+//
+// It also tells Claude when the command wrote an artifact, which skips the validation
+// Write and Edit run (_artifact-writes.mjs). The note is here because this hook already
+// runs after every shell command: one of its own would cost each command a process.
 
 import { readFileSync } from "node:fs";
+import { artifactWriteNote } from "./_artifact-writes.mjs";
 import {
 	createdNameWord,
 	OUTSIDE_ODIN,
@@ -20,6 +25,7 @@ import {
 	markApproved,
 	repositoryProblem,
 } from "./_git-branch.mjs";
+import { tellClaude } from "./_shared.mjs";
 import {
 	forEachGitInvocation,
 	isComputed,
@@ -64,8 +70,7 @@ function markIfCreated(name, dir) {
 }
 
 /** Records the event's creations; returns notes on what it could not record. */
-function recordEvent(event) {
-	const input = shellInput(event);
+function recordEvent(event, input) {
 	if (input.notes) return input.notes;
 	const before = takeBeforeNote(event.tool_use_id);
 	const notes = [];
@@ -141,17 +146,37 @@ function creationNote(git, before) {
 	return recordCreation(word.value, git.place, before);
 }
 
-function readNotes() {
-	let event;
+/** The hook event `{ event, input }` (shellInput), or `{ notes }` when it is not JSON. */
+function readEvent() {
 	try {
-		event = JSON.parse(readFileSync(0, "utf-8"));
+		const event = JSON.parse(readFileSync(0, "utf-8"));
+		return { event, input: shellInput(event) };
 	} catch {
-		return ["the hook event is not valid JSON"];
+		return { notes: ["the hook event is not valid JSON"] };
 	}
+}
+
+function recordNotes({ event, input, notes }) {
+	if (notes) return notes;
 	try {
-		return recordEvent(event);
+		return recordEvent(event, input);
 	} catch (err) {
 		return [`internal error: ${err?.message ?? err}`];
+	}
+}
+
+/** The note on artifacts the command wrote, "" for none; a check that broke says so
+    (degrade-distinguishes-broken). A command shellInput could not read has none. */
+function artifactNote({ event, input }) {
+	if (!input?.segments) return "";
+	try {
+		return artifactWriteNote({
+			command: event.tool_input.command,
+			mode: input.mode,
+			cwd: event.cwd ?? ".",
+		});
+	} catch (err) {
+		return `[odin-hook] shell artifact write check broken: ${err?.message ?? err}`;
 	}
 }
 
@@ -160,15 +185,15 @@ function readNotes() {
 function main() {
 	// Recording stays inside the 10-second hook timeout (D13).
 	limitGitTime(6_000);
-	const notes = readNotes();
-	if (notes.length === 0) return;
-	process.stdout.write(
-		JSON.stringify({
-			hookSpecificOutput: {
-				hookEventName: "PostToolUse",
-				additionalContext: `[odin-hook] approval not recorded: ${summary(notes)}`,
-			},
-		}),
+	const read = readEvent();
+	const notes = recordNotes(read);
+	const approval =
+		notes.length === 0
+			? ""
+			: `[odin-hook] approval not recorded: ${summary(notes)}`;
+	tellClaude(
+		"PostToolUse",
+		[approval, artifactNote(read)].filter(Boolean).join("\n"),
 	);
 }
 
