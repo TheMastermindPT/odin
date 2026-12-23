@@ -73,7 +73,7 @@
 // `git push` overlaps DESTRUCTIVE_BASH. Extract one owner (shared-vocab-union)
 // when a second consumer of this outward list appears.
 
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isNetworkPath } from "../skills/_shared/real-path.mjs";
@@ -107,6 +107,7 @@ import {
 	noteWrite,
 	repositoryTop,
 } from "./_git-folder.mjs";
+import { globCanMatch, isGlobPart } from "./_glob-part.mjs";
 import { namesOutwardAction, namesProtectedPlace } from "./_guarded-names.mjs";
 import {
 	literalCommand,
@@ -3871,14 +3872,26 @@ const commitGate = (detail) => `commit off an approved branch: ${detail}`;
 const MAX_NAMED_DIRS = 8;
 const MAX_NAMED_WORDS = 300;
 
+// A path that starts with a home folder variable: the words of a tokenized command no
+// longer show the variable.
+const HOME_PATH =
+	/(?:\$\{?(?:env:)?(?:home|userprofile)\}?|%(?:home|userprofile)%)(?:[\\/][^\s"';&|()<>=]*)?/gi;
+// A directory change with no folder goes to the home folder.
+const BARE_CD = /(?:^|[\s;&|(])cd[ \t]*(?=$|[;&|)\r\n])/;
+
 /** Could a command run from `cwd` reach a repository that uses odin? Its own folder may,
     or a folder a word of it names, from there or from another it names (`cd .. && cd
-    app`), or a repository it clones. An unsure answer is yes. */
+    app`), a folder a glob of it matches (`for d in *`), or a repository it clones. An
+    unsure answer is yes, but a folder that only a variable names is not looked for. */
 function mayReachOdin(command, mode, cwd) {
 	const texts = decodedValues(command, mode);
 	if (texts === null || texts.includes("clone")) return true;
 	// A wrapper's string holds words of its own (`bash -c "cd app && ..."`).
-	const words = new Set(texts.flatMap((t) => [t, ...t.split(/[\s;&|()'"=]+/)]));
+	const words = new Set([
+		...(BARE_CD.test(command) ? ["~"] : []),
+		...(command.match(HOME_PATH) ?? []),
+		...texts.flatMap((t) => [t, ...t.split(/[\s;&|()'"=]+/)]),
+	]);
 	words.delete("");
 	if (words.size > MAX_NAMED_WORDS) return true;
 	const dirs = new Set([cwd]);
@@ -3886,7 +3899,40 @@ function mayReachOdin(command, mode, cwd) {
 		for (const dir of foldersNamed(word, dirs)) dirs.add(dir);
 		if (dirs.size > MAX_NAMED_DIRS) return true;
 	}
-	return [...dirs].some(usesOdin);
+	return (
+		[...dirs].some(usesOdin) ||
+		[...words].some((word) => globReachesOdin(word, dirs))
+	);
+}
+
+// How many folders a glob is followed into; past them the answer is unknown.
+const MAX_GLOB_DIRS = 200;
+
+/** Does a folder that the glob `word` matches from one of `dirs` use odin? */
+function globReachesOdin(word, dirs) {
+	const parts = pathParts(word);
+	const at = parts.findIndex(isGlobPart);
+	if (at === -1) return false;
+	const before = at === 0 ? "." : `${parts.slice(0, at).join("/")}/`;
+	let found = [...dirs].map((dir) => resolveDir(dir, before)).filter(isFolder);
+	for (const part of parts.slice(at).filter((name) => name !== "")) {
+		found = found.flatMap((dir) => foldersMatching(dir, part));
+		if (found.length > MAX_GLOB_DIRS) return true;
+	}
+	return found.some(usesOdin);
+}
+
+/** The folders in `dir` that one part of a path, a glob or a plain name, matches. */
+function foldersMatching(dir, part) {
+	if (!isGlobPart(part)) return [resolveDir(dir, part)].filter(isFolder);
+	try {
+		return readdirSync(dir)
+			.filter((name) => globCanMatch(part, name))
+			.map((name) => resolve(dir, name))
+			.filter(isFolder);
+	} catch {
+		return [];
+	}
 }
 
 /** The folders `word` names from each of `dirs`, with those a `..` in it steps back out

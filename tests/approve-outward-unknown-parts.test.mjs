@@ -8,7 +8,7 @@
 //   node node_modules/vitest/vitest.mjs run tests/approve-outward-unknown-parts.test.mjs
 
 import { mkdirSync } from "node:fs";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { git, initRepo, makeFixtures } from "./helpers/git-fixtures.mjs";
 import { decideHere, runHook } from "./helpers/outward-hook.mjs";
 
@@ -157,6 +157,33 @@ describe("reading or running a file under a protected folder", () => {
 				"node -e \"require('fs').writeFileSync('./.claude/settings.json','{}')\"",
 				"python -c \"open('./.claude/settings.json','w').write('{}')\"",
 				"node helper.mjs .git/config",
+				"npx prettier -w .claude/settings.json",
+				"prettier -w ~/.claude/settings.json",
+				"yq -i '.a=1' .mcp.json",
+				"jq '.a=1' .claude/settings.json | sponge .claude/settings.json",
+				"npx biome check --apply .claude/hooks/x.mjs",
+				"npx tsc --outDir .claude/hooks",
+				"npx tsc --outdir=.claude/hooks",
+				"touch .husky/pre-commit",
+				"npx husky add .husky/pre-commit 'npm test'",
+				"node -e \"require('fs').cpSync('a','./.claude/settings.json')\"",
+				"node -e \"require('fs').createWriteStream('./.claude/settings.json').end('{}')\"",
+				"python -c \"import os; os.replace('t','./.claude/settings.json')\"",
+				"python -c \"import shutil; shutil.move('t','./.claude/settings.json')\"",
+			]),
+		).toEqual([]);
+		expect(
+			silent(["npx prettier -w .claude\\settings.json"], FX.ok, "PowerShell"),
+		).toEqual([]);
+	});
+
+	it("still reads or runs a file there with a look-alike option or call", () => {
+		expect(
+			asking([
+				"npx vitest -w .claude/hooks/check.test.mjs",
+				"npx prettier --check .claude/settings.json",
+				"yq .a .mcp.json",
+				"node -e \"console.log(require('./.claude/settings.json').a.replace('x','y'))\"",
 			]),
 		).toEqual([]);
 	});
@@ -194,6 +221,8 @@ describe("a command the hook cannot read", () => {
 				"$GIT push",
 				"git $SUB origin main",
 				"gh pr $ACTION 5",
+				"$GH_CLI pr merge 5 --squash",
+				"$GHX release create v1",
 				'bash -c "$CMD git push"',
 				"echo 'git push' | bash",
 				"echo push | xargs git",
@@ -246,6 +275,66 @@ describe("a repository that does not use odin", () => {
 				bare,
 			),
 		).toEqual([]);
+	});
+
+	it("asks when the command reaches odin through the home folder or a loop over folders", () => {
+		const home = `${FX.root}/home`;
+		initRepo(`${home}/app`, { odin: true });
+		vi.stubEnv("HOME", home);
+		vi.stubEnv("USERPROFILE", home);
+		try {
+			expect(
+				silent(
+					[
+						"cd $HOME/app && git commit -m x",
+						'cd "$HOME/app" && git commit -m x',
+						"cd ${HOME}/app && git commit -m x",
+						'source x.sh && cd "$HOME/app" && git commit -m x',
+						'R=$HOME/app; cd "$R" && git commit -m x',
+						"cd && cd app && git commit -m x",
+						"cd; cd app; git commit -m x",
+						"cd $HOME/app && git switch -c z",
+						"git -C $HOME/app commit -m x",
+					],
+					bare,
+				),
+			).toEqual([]);
+			expect(
+				silent(
+					[
+						"Set-Location $HOME\\app; git commit -m x",
+						'cd "$env:USERPROFILE\\app"; git commit -m x',
+						'$r = "$HOME\\app"; cd $r; git commit -m x',
+						"cd ${env:USERPROFILE}\\app; git switch -c z",
+					],
+					bare,
+					"PowerShell",
+				),
+			).toEqual([]);
+			// `home` is no repository itself; the folder in it uses odin.
+			expect(
+				silent(
+					[
+						"for d in */; do (cd $d && git commit -am x); done",
+						"for d in *; do git -C $d commit -am x; done",
+						"for d in ../home/*; do (cd $d && git switch -c z); done",
+					],
+					home,
+				),
+			).toEqual([]);
+			expect(
+				asking(
+					[
+						"cd $D && git commit -m x",
+						"for d in *; do (cd $d && git commit -am x); done",
+						"source $HOME/x.sh && git commit -m x",
+					],
+					bare,
+				),
+			).toEqual([]);
+		} finally {
+			vi.unstubAllEnvs();
+		}
 	});
 
 	it("changes nothing where odin is used", () => {

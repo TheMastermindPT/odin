@@ -521,19 +521,35 @@ function judge(name, args, isComputed) {
 }
 
 // Commands that change the files they are given.
-const CHANGERS = new Set(["patch", "chmod"]);
+const CHANGERS = new Set(["patch", "chmod", "sponge", "touch"]);
 // The options by which any other command says that it writes: its own files, or the one
 // the option names.
-const REWRITES = /^--(write|fix|in-place|overwrite)(=|$)/;
-const OUTPUT = /^(-o|--out(put)?(-?(file|dir))?)$/;
-const JOINED_OUTPUT = /^--out(put)?(-?(file|dir))?=/;
+const REWRITES = /^--(write|fix|apply|in-place|overwrite)(=|$)/;
+const OUTPUT = /^(-o|--out(put)?(-?(file|dir))?)$/i;
+const JOINED_OUTPUT = /^--out(put)?(-?(file|dir))?=/i;
+// Words that say so for one tool only, also behind a runner (`npx prettier -w`).
+const REWRITES_OF = new Map([
+	["prettier", "-w"],
+	["yq", "-i"],
+	["husky", "add"],
+]);
+
+/** Does the call name a tool and, after it, the word by which that one writes? */
+const rewritesByTool = (values) =>
+	values.some((value, k) => {
+		const word = REWRITES_OF.get(commandBase(value));
+		return word !== undefined && values.includes(word, k + 1);
+	});
 
 /** The arguments of a command the hook does not know. Any of them may be written into a
     git folder; only those it says it writes are judged as writes to a protected path,
     the rest are a guess (`node .claude/x.mjs` runs it). */
 function unknownTargets(name, args) {
+	const values = args.map((w) => w.value);
 	const changes =
-		CHANGERS.has(name) || args.some((w) => REWRITES.test(w.value));
+		CHANGERS.has(name) ||
+		values.some((value) => REWRITES.test(value)) ||
+		rewritesByTool([name, ...values]);
 	return everyArgument(args).map((t, k) =>
 		changes || isOutputValue(args, k)
 			? { ...t, reach: "place" }

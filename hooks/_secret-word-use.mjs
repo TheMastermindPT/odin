@@ -5,19 +5,24 @@
 //              operand of `cp`), text (a printed line, a git message, a search pattern,
 //              an exclusion), a file only used by its name (`rm`, `test -f`, `git
 //              check-ignore`), or a property in PowerShell (`$_.Key`)
-//   "disk"     an operand of any other command: it counts when such a file is there
+//   "disk"     a plain operand of any other command: it counts when such a file is there.
+//              Only in a command that no directory change or `-C` moves, with no step
+//              before it that may make the file: else the disk says too little
+//   "value"    a value given to a variable (`F=.env`): judged by its name, and so is the
+//              value alone
 //   undefined  judged by its name alone: an operand of a command that surely opens its
 //              files, or names files the disk cannot show (a git revision, an archive,
-//              another machine, a search below the folder); and every word this reading
-//              is not sure of
+//              another machine, a search below the folder); a loop's list; and every word
+//              this reading is not sure of
 //
 // A command that prints names (`echo .env`, `ls`) may hand them to one that opens them
 // (`| xargs cat`, `cat $(echo .env)`), so there its words are judged by name too.
 //
-// Importable: wordUses.
+// Importable: wordUses, isSettled.
 
-import { COMMAND_PREFIXES } from "./_base-shell-words.mjs";
-import { commandBase } from "./_shell-writes.mjs";
+import { COMMAND_PREFIXES, CWD_CHANGE } from "./_base-shell-words.mjs";
+import { isProgram } from "./_code-names.mjs";
+import { commandBase, isKnownReader } from "./_shell-writes.mjs";
 
 const setOf = (names) => new Set(names.split(" "));
 
@@ -30,7 +35,11 @@ const NAME_USERS = setOf(
 	"test [ [[ touch rm rmdir unlink mkdir chmod test-path remove-item del ri",
 );
 const BY_NAME = setOf(
-	"cat bat head tail less more nl source . get-content gc type ssh scp sftp rsync docker podman kubectl wsl tar unzip 7z find fd",
+	"cat bat head tail less more nl source . get-content gc type ssh scp sftp rsync docker podman kubectl wsl tar unzip 7z find fd for select foreach join-path",
+);
+// Words of the shell itself: none makes a file.
+const SHELL_WORDS = setOf(
+	"for select foreach case done fi esac } export local set true false :",
 );
 const SEARCHERS = setOf("grep egrep fgrep rg");
 const PS_SEARCHERS = setOf("select-string sls");
@@ -68,25 +77,30 @@ const excluded = (args) =>
 const PATTERN_OPTION = /^(?:-[A-Za-z]*e|--regexp)$/;
 const JOINED_PATTERN = /^--regexp=/;
 const VALUE_OPTION = /^-[A-Za-z]*[ABCmdgjM]$/;
+const RG_VALUE_OPTION = /^(?:-[A-Za-z]*[ABCmdgjMtT]|--type(?:-not)?)$/;
 const NO_PATTERN_AFTER = /^(?:-[A-Za-z]*f|--(?!$)[^=]*)$/;
 
 /** The pattern of a grep or rg call: the values of `-e`, else the first operand, when
-    nothing before it may take that word as its own value (`rg --glob .env KEY`). An
-    excluding glob (`-g '!.env'`) picks no file. */
-const searchText = (args) => {
+    nothing before it may take that word as its own value (`rg --glob .env KEY`).
+    `takesNext`: the options whose next word is surely their value. An excluding glob
+    (`-g '!.env'`) picks no file. */
+const searchTextWith = (takesNext) => (args) => {
 	const excluding = args.filter(({ word }) => word.startsWith("!"));
 	const given = [
 		...valuesAfter(args, PATTERN_OPTION),
 		...args.filter(({ word }) => JOINED_PATTERN.test(word)),
 	];
-	return [...excluding, ...(given.length > 0 ? given : firstPattern(args))];
+	return [
+		...excluding,
+		...(given.length > 0 ? given : firstPattern(args, takesNext)),
+	];
 };
 
-const firstPattern = (args) => {
+const firstPattern = (args, takesNext) => {
 	for (let at = 0; at < args.length; at++) {
 		const { word } = args[at];
-		if (NO_PATTERN_AFTER.test(word)) return [];
-		if (VALUE_OPTION.test(word)) at++;
+		if (takesNext.test(word)) at++;
+		else if (NO_PATTERN_AFTER.test(word)) return [];
 		else if (word === "--") return args.slice(at + 1, at + 2);
 		else if (!isOption(args[at])) return [args[at]];
 	}
@@ -95,7 +109,7 @@ const firstPattern = (args) => {
 
 /** Select-String's pattern: the value of -Pattern, else a leading operand. */
 const psSearchText = (args) => {
-	const given = valuesAfter(args, /^-pat/i);
+	const given = valuesAfter(args, /^-patt/i);
 	if (given.length > 0) return given;
 	return args.length > 0 && !isOption(args[0]) ? [args[0]] : [];
 };
@@ -160,7 +174,8 @@ const unreadBy = (name, bash) => {
 	if (NAME_USERS.has(name)) return all;
 	if (PRINTERS.has(name)) return printed;
 	if (name === "git") return gitUnread;
-	if (SEARCHERS.has(name)) return searchText;
+	if (SEARCHERS.has(name))
+		return searchTextWith(name === "rg" ? RG_VALUE_OPTION : VALUE_OPTION);
 	return bash ? bashWriter(name) : psUnreadBy(name);
 };
 
@@ -179,7 +194,9 @@ const isJudgedByName = (name) =>
 	BY_NAME.has(name) ||
 	SEARCHERS.has(name) ||
 	PS_SEARCHERS.has(name) ||
-	name === "git";
+	name === "git" ||
+	// `$f = Get-ChildItem .env`, or a command kept in a variable.
+	name.startsWith("$");
 
 /** Where the command name of `words` stands: past prefixes and assignments. */
 const nameAt = (words) =>
@@ -187,14 +204,66 @@ const nameAt = (words) =>
 		({ word }) => !COMMAND_PREFIXES.has(word) && !ASSIGNMENT.test(word),
 	);
 
+// An option that runs the command in another folder.
+const MOVES = /^(?:-C|--(?:prefix|cwd|chdir|directory)(?:=|$))/;
+
+/** Does a directory change or an option move any of the simple commands? */
+const isMoved = (simple) =>
+	simple.some(
+		({ words }) =>
+			CWD_CHANGE.test(words[nameAt(words)]?.word ?? "") ||
+			words.some(({ word }) => MOVES.test(word)),
+	);
+
+// Where a `>` writes no file.
+const NO_FILE = /^(?:\/dev\/null|nul|\$null|\d+|-)$/i;
+
+/** May a simple command make a file? Any may, but one that is known only to read. */
+const mayMakeFile = ({ words, targets }) => {
+	if (targets.some(({ word }) => !NO_FILE.test(word))) return true;
+	const at = nameAt(words);
+	if (at === -1) return false;
+	const name = commandBase(words[at].word);
+	if (name === "git") {
+		const args = words.slice(at + 1);
+		return !GIT_PRINTS.has(args[gitSubAt(args)]?.word);
+	}
+	const values = words.map(({ word }) => ({ value: word }));
+	return !(SHELL_WORDS.has(name) || isKnownReader(name, values, at));
+};
+
+/** Whether each simple command runs before any that may have made a file. The commands
+    of one pipeline run together, so none of them comes before another. */
+const firstSteps = (simple) => {
+	let made = false;
+	let making = false;
+	return simple.map((one) => {
+		if (!one.piped) made ||= making;
+		making ||= mayMakeFile(one);
+		return !made;
+	});
+};
+
+/** Does the disk still show what a command reads, whatever its simple commands did: is
+    none moved, and may none make a file? For the commands in its substitutions. */
+export const isSettled = (simple) =>
+	!isMoved(simple) && !simple.some(mayMakeFile);
+
+/** The use of an operand no rule knows: "disk" where the disk can settle it. */
+const operandUse = (item, before, { name, onDisk }) => {
+	const inlineCode = isProgram(name) && /^-(?:c|e|-eval)$/.test(before ?? "");
+	if (ASSIGNMENT.test(item.word) && !inlineCode) return "value";
+	return onDisk && !isJudgedByName(name) ? "disk" : undefined;
+};
+
 /** `[item, use]` for the words of one simple command `{ words, nested, detached }`. */
-const usesIn = ({ words, nested, detached }, { bash, handsOn }) => {
+const usesIn = ({ words, nested, detached }, { bash, handsOn, onDisk }) => {
 	if (detached) return [];
 	const at = nameAt(words);
 	const assigned = words
 		.slice(0, at === -1 ? words.length : at)
 		.filter(({ word }) => ASSIGNMENT.test(word))
-		.map((item) => [item, "disk"]);
+		.map((item) => [item, "value"]);
 	if (at === -1) return assigned;
 	const name = commandBase(words[at].word);
 	const args = words.slice(at + 1);
@@ -202,11 +271,11 @@ const usesIn = ({ words, nested, detached }, { bash, handsOn }) => {
 		...unreadBy(name, bash)(args, handsOn || nested),
 		...excluded(args),
 	]);
-	const other = isJudgedByName(name) ? undefined : "disk";
-	return [
-		...assigned,
-		...args.map((item) => [item, unread.has(item) ? "none" : other]),
-	];
+	const useOf = (item, k) =>
+		unread.has(item)
+			? "none"
+			: operandUse(item, args[k - 1]?.word, { name, onDisk });
+	return [...assigned, ...args.map((item, k) => [item, useOf(item, k)])];
 };
 
 const isProperty = (item) => !item.quoted && PS_PROPERTY.test(item.word);
@@ -225,12 +294,15 @@ const mayHandOn = ({ command, bash, inner }) =>
     `simple` holds the simple commands as the shell reading found them (`{ words, targets,
     nested, detached }`, each word `{ word, start, quoted, dir }`): `nested` in a
     substitution or group, `detached` words after one closed, whose command is unknown.
-    `inner` marks a command that is itself inside a substitution. */
-export const wordUses = (simple, { command, bash, inner }) => {
-	const shell = { bash, handsOn: mayHandOn({ command, bash, inner }) };
-	const found = simple.flatMap((one) => [
+    `inner` marks a command that is itself inside a substitution, `settled` whether the
+    commands around it leave the disk as it is (isSettled). */
+export const wordUses = (simple, { command, bash, inner, settled }) => {
+	const handsOn = mayHandOn({ command, bash, inner });
+	const still = settled && !isMoved(simple);
+	const first = firstSteps(simple);
+	const found = simple.flatMap((one, k) => [
 		...one.targets.map((item) => [item, "none"]),
-		...usesIn(one, shell),
+		...usesIn(one, { bash, handsOn, onDisk: still && first[k] }),
 		...propertyUses(one.words, bash),
 	]);
 	return new Map(

@@ -239,7 +239,7 @@ export function noteWrite(writes, target, place, toPath) {
 
 // A call in inline code that changes a file (`writeFileSync(`, `open('x', 'w')`).
 const WRITES_IN_CODE =
-	/\b(?:write|append|copy|rename|unlink|rm|mkdir|truncate|symlink|remove|dump)\w*\s*\(|\bopen\s*\([^)]*,\s*['"][^'"]*[wax+]/i;
+	/\b(?:write|append|copy|cpSync|createWriteStream|os\.replace|shutil\.move|rename|unlink|rm|mkdir|truncate|symlink|remove|dump)\w*\s*\(|\bopen\s*\([^)]*,\s*['"][^'"]*[wax+]/i;
 
 /** Is the target an argument the command may only read or run (`guess`,
     _shell-writes.mjs), and no inline code that writes? */

@@ -100,8 +100,8 @@
 // `'$(cat .env)'` is read the same way: a false positive, never a missed read.
 //
 // A word of the command line carries its `use` (_secret-word-use.mjs) when it is not
-// judged by name: "none" (a write target, text, a name) or "disk" (it counts when such a
-// file is there). It never leaves the lists, so both readings stay comparable and a
+// judged by name: "none" (a write target, text, a name), "disk" (it counts when such a
+// file is there) or "value" (by name, and so is the value given to a variable). It never leaves the lists, so both readings stay comparable and a
 // substitution inside it is still read.
 //
 // Importable: targetsOf, globSecretKind, maskedSpansOf.
@@ -134,7 +134,7 @@ import {
 	pipedOnLine,
 	redirectsStdin,
 } from "./_heredoc.mjs";
-import { wordUses } from "./_secret-word-use.mjs";
+import { isSettled, wordUses } from "./_secret-word-use.mjs";
 import { substitutionEnd } from "./_substitution-end.mjs";
 
 const FILE_TOOLS = new Set(["Read", "Edit", "MultiEdit", "NotebookEdit"]);
@@ -216,10 +216,16 @@ const newState = (
 });
 
 /** One simple command as wordUses takes it: its words, the files its `>` write, whether
-    it stands in a substitution or a group, and whether its words follow one that closed. */
-const newSimple = ({ nested = false, detached = false } = {}) => ({
+    a pipe feeds it, whether it stands in a substitution or a group, and whether its words
+    follow one that closed. */
+const newSimple = ({
+	nested = false,
+	detached = false,
+	piped = false,
+} = {}) => ({
 	words: [],
 	targets: [],
+	piped,
 	nested,
 	detached,
 });
@@ -233,14 +239,15 @@ const noteUse = (state, item) => {
 	state.output = false;
 };
 
-/** An operator that ends a simple command for wordUses. */
-const splitSimple = (state, ch) => {
+/** An operator that ends a simple command for wordUses; `or`: it is half of a `||`. */
+const splitSimple = (state, ch, or) => {
 	const closes = ch === ")" || (ch === BACKTICK && state.ticked);
 	if (ch === "(") state.parens++;
 	if (ch === ")") state.parens = Math.max(0, state.parens - 1);
 	if (ch === BACKTICK) state.ticked = !state.ticked;
 	const nested = state.parens > 0 || state.ticked;
-	state.simple.push(newSimple({ nested, detached: closes }));
+	const piped = ch === "|" && !or;
+	state.simple.push(newSimple({ nested, detached: closes, piped }));
 	state.output = false;
 };
 
@@ -596,8 +603,8 @@ const readOperator = (state, ch) => {
 		state.program = null;
 		state.redirect = false;
 		state.cdNext = false;
-		splitSimple(state, ch);
-	} else if (ch === ")") splitSimple(state, ch);
+		splitSimple(state, ch, or);
+	} else if (ch === ")") splitSimple(state, ch, or);
 	commandEffect(state, ch, or);
 };
 
@@ -804,7 +811,9 @@ const targetWord = ({ word, moved, dir = null, isAttribute = null, use }) => ({
     none. */
 const valueIn = ({ word, use }) =>
 	FLAG_VALUE.exec(word)?.[1] ??
-	(use === "disk" ? ASSIGNED_VALUE.exec(word)?.[1] : undefined);
+	(use === "disk" || use === "value"
+		? ASSIGNED_VALUE.exec(word)?.[1]
+		: undefined);
 
 /** Shell words (`{ word, moved, sink? }`) as `{ plain, spaced }` targets: each word,
     and the value of a `--flag=` or `-flag=` word, split by whether it is spaced. A
@@ -885,11 +894,20 @@ const markUse = (uses) => (words) =>
     those sink body literals. In PowerShell it is the flat base reading alone, as
     the guard read it at v0.2.0. `inner`: the command stands in a substitution, so the
     literals of its sink bodies are left out. Every word of the command line that
-    wordUses knows the use of carries it, whichever reading found it. */
-const commandPaths = (command, bash, inner) => {
+    wordUses knows the use of carries it, whichever reading found it. `settled` goes in
+    for the commands around this one and comes out with this one's own (isSettled). */
+const commandPaths = (command, bash, { inner, settled }) => {
 	const state = readShell(command, { bash });
-	const marked = markUse(wordUses(state.simple, { command, bash, inner }));
-	if (!bash) return pathsOf(marked(baseShellWordsAt(command)));
+	const around = { command, bash, inner, settled };
+	const marked = markUse(wordUses(state.simple, around));
+	const paths = bash
+		? bashPaths(command, state, { marked, inner })
+		: pathsOf(marked(baseShellWordsAt(command)));
+	return { ...paths, settled: settled && isSettled(state.simple) };
+};
+
+/** The union commandPaths describes, for a Bash command read as `state`. */
+const bashPaths = (command, state, { marked, inner }) => {
 	const words = inner ? state.words.filter((w) => !w.sink) : state.words;
 	const read = pathsOf(marked(words));
 	const blanked = baseShellWordsAt(maskSpans(command, state.masked));
@@ -931,7 +949,7 @@ const substitutionStart = (word, bash) => {
     read; the word itself was already judged as a whole. Each word keeps its own
     `moved` and adds the word's. In a program or a written text a backtick or a
     `$(` is text, so a name of code after one is still an attribute (isSpaced). */
-const substitutionPaths = (items, bash, depth) => {
+const substitutionPaths = (items, bash, { depth, settled }) => {
 	const nested = items.flatMap((item) => {
 		const start = substitutionStart(item.word, bash);
 		if (start === -1) return [];
@@ -939,7 +957,7 @@ const substitutionPaths = (items, bash, depth) => {
 		const read =
 			depth >= MAX_SUBSTITUTION_DEPTH
 				? pathsOf(baseShellWords(body))
-				: shellPaths(body, bash, depth + 1);
+				: shellPaths(body, bash, { depth: depth + 1, settled });
 		const move = (list) =>
 			list.map(({ word, moved, dir, use }) => ({
 				word,
@@ -963,14 +981,13 @@ const substitutionPaths = (items, bash, depth) => {
 
 /** The words of `command` (commandPaths), with those of the command substitutions
     inside its quoted words (substitutionPaths). `depth` counts the substitutions
-    this command is nested in. */
-const shellPaths = (command, bash, depth = 0) => {
-	const words = commandPaths(command, bash, depth > 0);
-	const nested = substitutionPaths(
-		[...words.plain, ...words.spaced],
-		bash,
+    this command is nested in, `settled` whether those leave the disk as it is. */
+const shellPaths = (command, bash, { depth = 0, settled = true } = {}) => {
+	const words = commandPaths(command, bash, { inner: depth > 0, settled });
+	const nested = substitutionPaths([...words.plain, ...words.spaced], bash, {
 		depth,
-	);
+		settled: words.settled,
+	});
 	// Appended, not merged: the command's own reading stays exactly as it was.
 	return {
 		plain: [...words.plain, ...nested.plain],

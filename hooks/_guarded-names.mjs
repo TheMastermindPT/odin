@@ -62,7 +62,8 @@ const OUTWARD = new RegExp(
 	[
 		String.raw`(?:^|[\s"'\`(=;|&$/\\{!])(?:git(?:-[a-z-]+)?|gh|odin)(?:\.(?:exe|cmd))?(?=$|[\s"'\`);|&},])`,
 		String.raw`\bpush\b`,
-		String.raw`\bpr\s+create\b`,
+		String.raw`\bpr\s+(?:create|merge)\b`,
+		String.raw`\brelease\s+create\b`,
 		String.raw`\bmap\s+publish\b`,
 		String.raw`--post\b`,
 		String.raw`\bcross\s+run\b`,

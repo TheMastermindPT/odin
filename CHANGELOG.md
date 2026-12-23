@@ -62,6 +62,12 @@ All notable changes to Odin are documented in this file.
 
 ### Fixed
 
+- **Fewer false alarms from the safety hooks:** a replay of about 9,800 real commands gives about half the prompts it gave before.
+  - A part of a command that the hook cannot read (`> "$OUT"`, `$CMD`, a PowerShell variable) asks only when the command's text also names a protected place or an outward action.
+  - Reading or running a file under `.claude/` or `.husky/` no longer counts as a write.
+  - A commit or new branch the hook cannot follow no longer asks when the command reaches no repository that uses Odin.
+  - The secret-read guard lets a command through that only writes the file (`cp .env.example .env`), uses its name (`git check-ignore .env`) or holds it as text (a commit message, a search pattern).
+- **The hooks no longer search the network on Windows:** a text such as `\\bparse\\b` in a command was looked up as another computer, which took about 3 seconds each and could run past the hook's time limit, so the command ran unchecked. A path that starts with two slashes is now never looked up.
 - **Small gaps in `odin run --questions` and `odin accept --unproven`:** an overlap question answered with "One after the other" is shown as settled; an owed decision stays listed when the pair check fails; two features on one branch are told instead of "no open question"; a file that a session committed is no longer asked about; and a yes to a waiver also ends when a newer answer was moved to another worktree.
 - **Work left by another window in `odin run`:** before it starts a new session over uncommitted files that `odin run` has no record of leaving, it stops and asks whether to go on over them (`data.state` `uncommitted`); it never commits, stashes or deletes them.
 - **`odin accept --unproven` for a linked worktree from the main window (#103):** the call in a linked worktree now also takes a fresh answer to that exact question given in the main checkout's window; only the newest answer of the two windows counts.

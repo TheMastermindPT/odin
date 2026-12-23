@@ -47,8 +47,9 @@
 // On the command line a word is judged by how the command uses it
 // (_secret-word-use.mjs): the target of a write, text (a message, a search pattern) and
 // a file only used by its name are no read; a command that surely opens its files is
-// judged by name, so is one that names files this disk cannot show; an operand of any
-// other command counts when that file is there.
+// judged by name, so is one that names files this disk cannot show; a plain operand of
+// any other command counts when that file is there, unless a directory change or an
+// earlier step leaves that open: then it is judged by name too.
 //
 // Gaps (it reduces exposure, it does not guarantee it): a Grep with no path or glob
 // searches the whole repository; shell indirection (`$VAR`, a script that reads the
@@ -64,16 +65,9 @@
 // Importable: decide, runGuard.
 
 import { spawnSync } from "node:child_process";
-import { lstatSync, readdirSync, readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import {
-	basename,
-	dirname,
-	isAbsolute,
-	join,
-	relative,
-	resolve,
-} from "node:path";
+import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { isMain } from "../skills/_shared/is-main.mjs";
 import {
 	loadOdinConfig,
@@ -82,7 +76,6 @@ import {
 } from "../skills/_shared/odin-config.mjs";
 import { isNetworkPath, realPath } from "../skills/_shared/real-path.mjs";
 import { secretPathKind } from "../skills/_shared/source-vocab.mjs";
-import { globCanMatch, isGlobPart } from "./_glob-part.mjs";
 import { hasVariable, spelledPath } from "./_path-spelling.mjs";
 import { globSecretKind, targetsOf } from "./_secret-read-targets.mjs";
 import { sanitizeForContext } from "./_shared.mjs";
@@ -193,39 +186,35 @@ const exists = (abs) => {
 	}
 };
 
-/** Does the glob in the last part of `abs` match an entry of its folder? A folder that
-    is a glob itself, or cannot be read, may hold one. */
-const globMayMatch = (abs) => {
-	const dir = dirname(abs);
-	if (isGlobPart(dir)) return true;
-	try {
-		const pattern = basename(abs);
-		return readdirSync(dir).some((name) => globCanMatch(pattern, name));
-	} catch {
-		return false;
-	}
-};
+// What makes a word more than a plain name: a glob or a brace group (`[]`, as in a `jq`
+// filter, is none), a leading `@` (`curl -d @.env`), a `:` (`host:.env`).
+const NOT_PLAIN = /[*?{]|\[[^\]]+\]|^@|^..+:/;
 
-/** May the file a hit names be there? Only the disk of this computer is asked: a word
-    holding a variable, a `:` (`host:.env`) or a network path may name a file it does
-    not show. */
-const mayBeThere = ({ shown, abs, moved, dir }) => {
-	const lost = moved && (dir === null || hasVariable(spelledPath(dir)));
-	if (lost || hasVariable(spelledPath(shown))) return true;
-	if (shown.indexOf(":", 2) !== -1 || isNetworkPath(abs)) return true;
-	return isGlobPart(basename(abs)) ? globMayMatch(abs) : exists(abs);
+/** Is the word a path from the root as Git Bash on Windows spells it (`/tmp/x`), in a
+    folder this process does not know? */
+const isShellRooted = (path) =>
+	process.platform === "win32" && /^\/(?!\/)/.test(path);
+
+/** May the file a hit names be there? "No" is certain only for a plain name, looked for
+    where the command surely runs; any other may name a file the disk does not show. */
+const mayBeThere = ({ shown, abs, moved }) => {
+	const path = spelledPath(shown);
+	const plain = ![
+		moved,
+		hasVariable(path),
+		NOT_PLAIN.test(shown),
+		isShellRooted(path),
+		isNetworkPath(abs),
+	].includes(true);
+	return !plain || exists(abs);
 };
 
 /** The first hit of one shell word (wordHits), for one judged by the disk (`use`
     "disk") the first whose file may be there; null for none. */
 const wordHit = (cwd, item) => {
 	const hits = wordHits(cwd, item);
-	const dir = item.dir ?? null;
-	return (
-		(item.use === "disk"
-			? hits.find((hit) => mayBeThere({ ...hit, dir }))
-			: hits[0]) ?? null
-	);
+	const hit = item.use === "disk" ? hits.find(mayBeThere) : hits[0];
+	return hit ?? null;
 };
 
 /** The hit of one quoted shell word holding whitespace: by name first (no disk
