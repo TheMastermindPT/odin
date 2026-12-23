@@ -18,7 +18,7 @@ You inspect with Read, Grep and Glob, plus read-only git and `rg` through Bash: 
 
 ## Read in this order
 
-1. **The obligations.** The requirements in scope, then the brief's Behaviors and oracles, Success Criteria, Verification Notes and Precedents & Lessons, plus any referenced normative section. Find these by content, not by fixed heading.
+1. **The obligations.** The requirements in scope, then the brief's Behaviors and oracles, Success Criteria, Verification Notes and Precedents & Lessons (in a packet, also its section 3), plus any referenced normative section. With a packet, open `intent.md` only for a decision or heading that section 3's "Left out" note names and that you need, read only that part, and never open its `Developer Context` before forming your own view. Find these by content, not by fixed heading.
 2. **Your wrong implementations.** Before reading the tests, write down for each risk-bearing obligation the most plausible wrong implementation: the one a hurried developer would ship, or the one the precedent lesson warns about.
 3. **The proof.** In candidate mode: the actual diff (`patch_path`), the changed source files, the real tests, and the red/green and runtime evidence. In intent mode: the contracts and oracles as written, checked against the real code at the seam they name.
 4. **Intent mode: the situation sweep** (below), from your own reading of the code.

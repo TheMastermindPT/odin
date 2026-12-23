@@ -25,7 +25,7 @@ A deep-review artifact (`.odin/artifacts/reviews/`) is a fix round on the review
 
 A named phase limits the work; it does not waive the one-slice loop if it contains several slices. With no selector, agree the next pending real slice. Later detail stays under `Deferred Work` until its turn. Never interpret an omitted selector as authorization to execute the whole backlog.
 
-Read the input, its referenced normative sections, relevant project guidance, and the current source. Historical implementation fences in shipped plans are historical proposals, not code truth. Resolve disagreements against approved intent and observed behavior; route changed intent or contracts through revise, not through silent implementation changes.
+For a feature slice, read its slice file and section 3 of `odin packet --mode build` instead of reading `intent.md` whole; open `intent.md` only for a decision or heading its "Left out" note names and that you need, and read only that part (the `content_hash` check on start still covers it). For a flat brief, plan, or review, read the input. In both cases read its referenced normative sections, relevant project guidance, and the current source. Historical implementation fences in shipped plans are historical proposals, not code truth. Resolve disagreements against approved intent and observed behavior; route changed intent or contracts through revise, not through silent implementation changes.
 
 ## 1. Verify and Prepare
 
@@ -39,7 +39,7 @@ Completion criterion: one approved contract, one identified active slice with it
 
 ## 2. Prove Each Behavior
 
-For a slice file, before the first edit, build your own packet with `odin packet --mode build --slice-file <slice file>` (add `--slice fix<N>` in a fix round) and read its write-set, the rules and standing decisions that apply, the local checks and the known impact (its sections 4 and 5) before editing. Change only files its write-set allows. A broken packet (exit 2) stops here.
+For a slice file, before the first edit, build your own packet with `odin packet --mode build --slice-file <slice file>` (add `--slice fix<N>` in a fix round) and read its write-set, the rules and standing decisions that apply, the local checks and the known impact (its sections 3 to 5; open `intent.md` only for a part section 3's "Left out" note names) before editing. Change only files its write-set allows. A broken packet (exit 2) stops here.
 
 Write and edit source and test files with `Write` and `Edit` (never shell heredocs: some shells strip backslashes and corrupt escapes).
 

@@ -17,6 +17,9 @@ files `odin packet` allows): its wrapped lines and nested bullets too, up to the
 next line as far left as its `-` marker or a heading; a code fence inside it
 adds nothing.
 
+Change files under `.odin/artifacts/` with `Write` or `Edit`, never from the shell: a
+shell write skips the validation hook.
+
 ## Contract Identity And Approvals
 
 A contract has one authoritative location. Plans reference its path, section,

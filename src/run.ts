@@ -170,6 +170,13 @@ const answerOf = (text: string | undefined, isDry: boolean): string | null => {
 	return text.trim();
 };
 
+/** Why `--answer-to` does not take `to`; an overlap question (run-overlap.ts) has an id
+    of its own kind. */
+const noIdText = (to: string): string =>
+	/^[0-9a-f]{8}\.o$/.test(to)
+		? `${to} is answered in the window's own panel, never with --answer-to: ask it with that header, then start odin run again`
+		: `--answer-to takes the id of a question, as in ba0a70fa.4: ${to}`;
+
 /** What `--answer-to` names: a question of a session, or a decision. */
 const idGiven = (
 	to: string | undefined,
@@ -178,14 +185,7 @@ const idGiven = (
 	if (to === undefined) return { to: null, decision: null };
 	const decision = isDecisionId(to) ? to : null;
 	const id = questionId(to);
-	if (/^[0-9a-f]{8}\.o$/.test(to))
-		throw new UsageError(
-			`${to} is answered in the window's own panel, never with --answer-to: ask it with that header, then start odin run again`,
-		);
-	if (id === null && decision === null)
-		throw new UsageError(
-			`--answer-to takes the id of a question, as in ba0a70fa.4: ${to}`,
-		);
+	if (id === null && decision === null) throw new UsageError(noIdText(to));
 	if (answer === undefined)
 		throw new UsageError("--answer-to goes with --answer=<text>");
 	return { to: id, decision };

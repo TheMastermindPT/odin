@@ -348,7 +348,7 @@ only from a Claude window.
 only starting anew from a Claude window when the transcript is gone).
 
 **Uncommitted work from another window.** Before `odin run` starts a new session in a
-worktree with uncommitted files that no `odin run` session left, it stops (exit 1,
+worktree with uncommitted files that it has no record of leaving, it stops (exit 1,
 `data.state` `uncommitted`) with a decision and its id. Ask its JSON as given, with the
 `header` and the labels `1. Go on over this work` and `2. Stop, I finish it first`
 unchanged, and give the answer with `--answer-to`. After the first, start `odin run`
@@ -356,6 +356,8 @@ again. After the second it prints `STOPPED:`: start nothing until the developer 
 work is finished. Never pick for the developer, and never commit, stash or delete the
 files yourself. The answer counts for those files, that commit and that step: a new or
 removed file asks again, saving a file does not. Ignored files and `.odin/` do not count.
+An interrupted session's question names such files too, and either choice goes over them.
+Files that another window writes while a session works cannot be told apart.
 
 `odin overlap [--worktree <path>]...` says which features in linked worktrees may run together: `depends` (the map says one needs the other: refused), `shared-source`, `shared-guides`, `clear` or `unknown` (no approved slice yet, or files it cannot all tell), with a trial merge of the two branches; it changes no file. Exit 1 for `depends`, shared source files or a conflicting trial merge. Before a feature's first step beside a feature at work, `odin run --worktree`:
 - stops on `depends`, and nothing starts (`odin run --questions` lists it as stopped with the reason);

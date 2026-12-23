@@ -3960,6 +3960,23 @@ const GIT_LOCATION_ENV = /^(\$?env:)?GIT_(DIR|WORK_TREE)(=|$)/i;
 // Subcommands after which HEAD may point elsewhere (D14, S2 rev. 1).
 const HEAD_MOVERS = new Set(["switch", "checkout", "symbolic-ref", "bisect"]);
 
+/** Calls `visit({ segment, target, path })` for every write target of `segments` in
+    order (writeTargetsOf), with the absolute path it names from the directory it runs
+    in, or null where that directory is not known. */
+function forEachWriteTarget(segments, mode, cwd, visit) {
+	let place = { dir: cwd };
+	for (const segment of segments) {
+		const launched = launchedPlace(segment, mode, place);
+		const outputs = new Set(segment.outputs);
+		for (const target of writeTargetsOf(segment, mode)) {
+			const at = outputs.has(target.word) ? place : launched;
+			const path = at.problem ? null : resolveDir(at.dir, target.value);
+			visit({ segment, target, path });
+		}
+		place = placeAfter(segment, mode, place);
+	}
+}
+
 /** Calls `visit({ sub, args, place, alternates, headMoved })` for every git
     and `git-<name>` word of `segments` in order, with the directory it runs
     in (`place.dir`, or `place.problem`), the other places a directory change
@@ -4486,4 +4503,11 @@ function isEntryPoint() {
 // (D13). Nothing else keeps the event loop alive, so the process exits with 0.
 if (isEntryPoint()) main();
 
-export { forEachGitInvocation, isComputed, pathParts, safeDecide, tokenize };
+export {
+	forEachGitInvocation,
+	forEachWriteTarget,
+	isComputed,
+	pathParts,
+	safeDecide,
+	tokenize,
+};

@@ -11,7 +11,8 @@
 // writes: it names the feature, the slice, the commit, what is missing and why; the cycle
 // hook keeps the sha256 of the text that was asked, and only that text with that answer
 // counts. An ordinary "Accept" never does, nor a yes given for another commit. The answer
-// may be the worktree's or the main checkout's (odin#103); the newest to it decides.
+// may be the worktree's or the main checkout's (odin#103): the newest answer of the two
+// decides, whatever it is about, and only one given since the contract was approved.
 //
 // Importable: missingAt, waiverQuestion, waivedBy.
 
@@ -36,6 +37,8 @@ export type AcceptPlace = {
 	readonly commit: string;
 	readonly worktree: string;
 	readonly cwd: string;
+	/** When the contract that holds now was approved (ms), if that is told. */
+	readonly approvedAt: number | undefined;
 };
 
 /** The feature and index of the slice file, as status reads it. */
@@ -89,7 +92,7 @@ const gapText = (missing: readonly Missing[], why: string): string => {
 /** The question the developer answers to accept without `missing`, as AskUserQuestion
     takes it. */
 export const waiverQuestion = (
-	{ file, commit }: AcceptPlace,
+	{ file, commit }: Pick<AcceptPlace, "file" | "commit">,
 	missing: readonly Missing[],
 	why: string,
 ) => ({
@@ -114,9 +117,10 @@ const usableIn = (found: HumanAnswer): readonly LastAnswer[] => {
     the worktree and of the main checkout, whose window may drive the worktree. Each window
     keeps only its last answer, so a newer one to anything else (a contract approved since,
     changes asked for, a no that it replaced) ends an older yes: the question is asked
-    again. Of two given at once, both must say yes. Throws when either cannot be read. */
+    again. So does the approval of the contract, which may leave no answer of its own: a yes
+    given before it was about the contract before. Of two given at once, both must say yes. Throws when either cannot be read. */
 export const waivedBy = (
-	{ file, worktree }: AcceptPlace,
+	{ file, worktree, approvedAt }: AcceptPlace,
 	{ question }: ReturnType<typeof waiverQuestion>,
 ): LastAnswer | null => {
 	const now = Date.now();
@@ -125,6 +129,7 @@ export const waivedBy = (
 		usableIn(read(file, worktree, now)),
 	);
 	const newest = Math.max(...answers.map(({ at }) => Date.parse(at)));
+	if (approvedAt !== undefined && newest < approvedAt) return null;
 	const last = answers
 		.filter(({ at }) => Date.parse(at) === newest)
 		.map((one) => ({
