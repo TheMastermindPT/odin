@@ -42,6 +42,7 @@ All notable changes to Odin are documented in this file.
 
 ### Changed
 
+- **No hand-made mutations in reviews:** reviewers never edit code to see whether tests fail; the mutation tool runs once after the reviews.
 - **Research analyzer caps and shared excerpts (`/odin:research`, `agents/codebase-analyzer.md`):** caps how many analyzers research dispatches, passes the scope tracer's shared file excerpts so analyzers do not re-read the same files, gives `codebase-analyzer` a soft read/search budget with a `maxTurns: 40` safety net, and requires capped or silent analyzers to be listed under `### Unreached` rather than presented as covered.
 - **Redesigned `odin board` page:** states in plain words what is done, waiting, and next, matching `odin next` and judging built steps from recorded proofs.
 - **Fewer procedural stops for the developer:** contract approval can authorize the build in one question, a clean review adds no procedural stop, and one unasked delta pass checks production fixes made after a clear review.
@@ -60,6 +61,7 @@ All notable changes to Odin are documented in this file.
 
 ### Fixed
 
+- **Work left by another window in `odin run`:** before it starts a new session over uncommitted files that `odin run` has no record of leaving, it stops and asks whether to go on over them (`data.state` `uncommitted`); it never commits, stashes or deletes them.
 - **`odin accept --unproven` for a linked worktree from the main window (#103):** the call in a linked worktree now also takes a fresh answer to that exact question given in the main checkout's window; only the newest answer of the two windows counts.
 - **Shared-source stop output and listing in `odin run` (#104):** when `odin run --worktree` stops for shared source files or a conflicting trial merge, its plain output now ends with the question, its numbered options, its id, how to go on, and the `ODIN-QUESTION` line, and `odin run --questions` lists it (kind `overlap`) instead of showing it as ready to go on; a feature held back by a map dependency is listed as stopped with its reason.
 - **Approval provenance, `--feature` with `--answer-to`, and multi-test proof waivers:** approvals picked in the main window now keep provenance even when a linked worktree's first `odin run` stopped before starting a session; `odin run --answer-to=<id>` accepts `--feature <slug>` when two features share a branch; and when several tests of one behaviour did not hold, each is named on its own, so a broken test no longer hides a failed one.

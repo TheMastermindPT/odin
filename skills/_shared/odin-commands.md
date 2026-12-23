@@ -347,6 +347,19 @@ only from a Claude window.
 `odin run --dry-run` names the interrupted session, why it ended, and both ways on (or
 only starting anew from a Claude window when the transcript is gone).
 
+**Uncommitted work from another window.** Before `odin run` starts a new session in a
+worktree with uncommitted files that it has no record of leaving, it stops (exit 1,
+`data.state` `uncommitted`) with a decision and its id. Ask its JSON as given, with the
+`header` and the labels `1. Go on over this work` and `2. Stop, I finish it first`
+unchanged, and give the answer with `--answer-to`. After the first, start `odin run`
+again. After the second it prints `STOPPED:`: start nothing until the developer says the
+work is finished. Never pick for the developer, and never commit, stash or delete the
+files yourself. The answer counts for those files, that commit and that step: a new or
+removed file asks again, saving a file does not. Ignored files and `.odin/` do not count.
+An interrupted session's question names such files too, and either choice goes over them.
+Files that another window writes while a session works, or before the next `odin run`
+after one that was cut off, cannot be told apart: keep one window per feature.
+
 `odin overlap [--worktree <path>]...` says which features in linked worktrees may run together: `depends` (the map says one needs the other: refused), `shared-source`, `shared-guides`, `clear` or `unknown` (no approved slice yet, or files it cannot all tell), with a trial merge of the two branches; it changes no file. Exit 1 for `depends`, shared source files or a conflicting trial merge. Before a feature's first step beside a feature at work, `odin run --worktree`:
 - stops on `depends`, and nothing starts (`odin run --questions` lists it as stopped with the reason);
 - stops on shared source files or a conflicting trial merge, ending its plain output with the question, its options, its id, how to go on, and the `ODIN-QUESTION` line (`odin run --questions` lists it with kind `overlap`): ask it unchanged in the window's own panel with its `header` kept as that id (never with `--answer-to`), then start `odin run` again; only the developer's own "Start anyway" starts it;

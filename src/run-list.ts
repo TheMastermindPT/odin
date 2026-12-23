@@ -2,11 +2,13 @@
 // worktrees, oldest first and never stored: every open question of a session, read from
 // the run logs (run-fleet.ts), and every decision that no session asked, which `odin next`
 // gives for each worktree where an `odin run` was and none is now (run-decision.ts). A
-// step whose session was interrupted is such a decision (its stage is `interrupted`). A
-// worktree where a run can go on is named too; one that `odin run` would not start beside
-// the features at work (run-overlap.ts) is the question it asks then (stage `overlap`), or
-// is held, with the reason. It starts and changes nothing. Exit 0: no
-// open question. Exit 1: a person answers. Exit 2: a worktree cannot be told, so the list
+// step whose session was interrupted is such a decision (its stage is `interrupted`), and
+// so is one that would go over uncommitted work not its own (`uncommitted`). A worktree
+// where a run can go on is named too; one that `odin run` would not start beside the
+// features at work (run-overlap.ts) is the question it asks then (stage `overlap`), or is
+// held, with the reason; that comes before the decision the worktree owes, as in
+// `odin run`. It starts and changes nothing. Exit 0: no open question. Exit 1: a person
+// answers, or an answer is not carried out yet. Exit 2: a worktree cannot be told, so the list
 // may lack one: the lines, with a row for that worktree, are then the diagnostics of the
 // broken envelope.
 //
@@ -14,7 +16,7 @@
 
 import { basename } from "node:path";
 import { type CommandResult, schema } from "./contract.ts";
-import { type Idle, INTERRUPTED, idleAt } from "./run-decision.ts";
+import { type Idle, idleAt, isCarriedOut } from "./run-decision.ts";
 import {
 	fleetOf,
 	type Gone,
@@ -128,33 +130,43 @@ const gateAt = ({ repo, worktree, now }: At): Gate => {
 	return gateStart(home, { own: worktree, others, window: repo, now });
 };
 
-/** What waits at the start of a run in a worktree that owes no decision. */
-const readyIn = (at: At, idle: Idle): Omit<Found, "gone"> => {
+/** What stops a run at its start in the worktree, before any decision; null for nothing. */
+const gatedIn = (
+	at: At,
+	{ label, since }: Idle,
+): Pick<Found, "held" | "waiting"> | null => {
 	const { worktree } = at;
-	const { label, state, since } = idle;
 	const gate = gateAt(at);
+	if (gate.kind === "go") return null;
 	if (gate.kind === "depends")
-		return { ...NOTHING, held: [`Stopped: ${label}: ${gate.reason}`] };
-	if (gate.kind === "go")
-		return { ...NOTHING, ready: [{ label, stage: state, worktree }] };
+		return { held: [`Stopped: ${label}: ${gate.reason}`], waiting: [] };
 	const question = overlapQuestion(gate, { name: label, own: worktree });
 	const row = { label, stage: "overlap", worktree, at: since, answered: null };
-	return { ...NOTHING, waiting: [{ ...row, ...question, kind: "overlap" }] };
+	return { held: [], waiting: [{ ...row, ...question, kind: "overlap" }] };
 };
 
-/** What a worktree owes in which nothing runs. */
-const owedIn = (where: At, idle: Idle): Omit<Found, "gone"> => {
-	const { worktree } = where;
-	const { label, decision, since: at, answered } = idle;
-	if (decision === null) return readyIn(where, idle);
-	const { id, asked } = decision;
-	const isInterrupted = decision.state === INTERRUPTED;
-	const stage = isInterrupted ? INTERRUPTED : "decision";
+/** The decision that the worktree owes. */
+const decisionIn = (
+	worktree: string,
+	{ label, decision, since: at, answered }: Idle,
+): readonly Waiting[] => {
+	if (decision === null) return [];
+	const { id, asked, state } = decision;
+	const stage = isCarriedOut(state) ? state : "decision";
 	const row = { label, stage, worktree };
-	return {
-		...NOTHING,
-		waiting: [{ ...row, kind: "decision", id, at, asked, answered }],
-	};
+	return [{ ...row, kind: "decision", id, at, asked, answered }];
+};
+
+/** What a worktree owes in which nothing runs, in the order that `odin run` asks it. */
+const owedIn = (at: At, idle: Idle): Omit<Found, "gone"> => {
+	const { worktree } = at;
+	const { label, state } = idle;
+	const gated = gatedIn(at, idle);
+	const decided = decisionIn(worktree, idle);
+	if (gated === null && decided.length === 0)
+		return { ...NOTHING, ready: [{ label, stage: state, worktree }] };
+	const { held, waiting } = gated ?? NOTHING;
+	return { ...NOTHING, held, waiting: [...waiting, ...decided] };
 };
 
 /** What a worktree with no open question and no session at work holds. */
@@ -205,8 +217,8 @@ const waitingRow =
 	(now: number) =>
 	(one: Waiting, index: number): string => {
 		const { label, stage, worktree, at, answered } = one;
-		// An interrupted step is taken up by the run itself, as it was chosen.
-		const first = stage === INTERRUPTED ? "" : "Carry it out, then ";
+		// How a step goes on is carried out by the run itself, as it was chosen.
+		const first = isCarriedOut(stage) ? "" : "Carry it out, then ";
 		const head = ` ${index + 1}. ${label} ${stage}, asked ${agoText(now - at)}, id ${one.id}, in ${worktree}`;
 		const done =
 			answered === null
@@ -223,7 +235,11 @@ const goneRow = ({ folder, turn }: Gone): string =>
 		: `Gone: ${nameOf(turn)} (id ${idOf(turn.step)}) is out of reach, since its worktree is not there now (removed, moved, made again, or on a drive that is away); its run log is ${folder}`;
 
 const headOf = ({ waiting, gone }: Found): string => {
-	if (waiting.length > 0) return countText(waiting.length);
+	const open = waiting.filter(({ answered }) => answered === null).length;
+	const done = waiting.length - open;
+	if (open > 0) return countText(open);
+	if (done > 0)
+		return `no open question; ${done === 1 ? "1 answer is" : `${done} answers are`} not carried out yet`;
 	return gone.length === 0
 		? "no open question"
 		: "no open question in a worktree that is there";
@@ -240,11 +256,11 @@ const readyRow = ({ label, stage, worktree }: Row): string =>
 	`Stopped: ${label} (${stage}); it can go on with odin run ${worktreeFlag(worktree)}`;
 
 const rowsOf = (found: Found, now: number): readonly string[] => [
+	...found.held,
 	...found.waiting.map(waitingRow(now)),
 	...found.unknown,
 	workingLine(found.working),
 	...found.ready.map(readyRow),
-	...found.held,
 	...found.gone.map(goneRow),
 ];
 
@@ -275,7 +291,7 @@ export const listQuestions = (
 			status: "broken",
 			summary: `cannot tell every open question: ${unknown} worktree${unknown === 1 ? "" : "s"} cannot be told`,
 			diagnostics: [
-				...(open === 0 ? [] : [countText(open)]),
+				...(open === 0 ? [] : [headOf(found)]),
 				...rows.flatMap((row) => row.split("\n")),
 			],
 		};
