@@ -228,7 +228,7 @@ describe("at Claude's usage limit the run waits by itself", () => {
 				() => w.claude.print(text("Working on the tests.")),
 				() =>
 					w.claude.limit(
-						`You've hit your Opus limit · resets ${hourText(hour)} (Europe/Lisbon)`,
+						`You've hit your Opus limit · resets ${hourText(hour)} (Europe/Lisbon)\n/model to switch models`,
 					),
 				atCall(w, 2, () =>
 					w.claude.limit(

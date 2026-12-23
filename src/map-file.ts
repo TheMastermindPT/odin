@@ -44,6 +44,19 @@ export type EffortMap = {
 	readonly items: readonly MapItem[];
 };
 
+/** What an item of `items` still waits for: the items it depends on that are not done. A
+    done item waits for nothing. The one rule of the advice before a run (run-advice.ts)
+    and of the pair check (overlap-map.ts). */
+export const openDepsIn = (items: readonly MapItem[]) => {
+	const byId = new Map(items.map((item) => [item.id, item]));
+	return ({ status, depends_on }: MapItem): readonly MapItem[] =>
+		status === "done"
+			? []
+			: depends_on
+					.flatMap((id) => byId.get(id) ?? [])
+					.filter((dep) => dep.status !== "done");
+};
+
 /** What one map's text holds: the map (null when it is unusable), its problems (any
     makes it broken), its notes (a done item before a not-done one) and the `ref` of
     every item that names one (checked even when the map is broken, so one run reports

@@ -56,6 +56,9 @@ describe("a clear usage limit message is recognised", () => {
 		"Fable limit reached · continuing on Fable 5.1 uses usage credits, and the prompt to confirm went unanswered",
 		"API Error: Server is temporarily limiting requests (not your usage limit)",
 		"I hit the retry limit; the counter resets 3 times.",
+		"You've hit your output token limit · resets 6pm (UTC)",
+		"Output token limit reached · resets 6pm (UTC)",
+		"Concurrency limit reached · resets 6pm (UTC)",
 		"",
 	])("an unrelated error is not one: %s", (text) => {
 		expect(isLimit(text)).toBe(false);
@@ -181,6 +184,17 @@ describe("the reset time", () => {
 		"You've hit your weekly limit · resets Moonday 6pm (UTC)",
 		"You've hit your limit · resets 6pm QQQ",
 		"You've hit your limit · resets Dec 45",
+		// A year, or words that are not understood: never read as if they were not there.
+		"You've hit your limit · resets Dec 24, 2026 at 1am (UTC)",
+		"You've hit your limit · resets Dec 24 2026",
+		"You've hit your limit · resets 3pm Mon (UTC)",
+		"You've hit your limit · resets 6pm BST",
+		"You've hit your limit · resets 6pm (BST)",
+		"You've hit your limit · resets 3 p.m.",
+		"You've hit your limit · resets 6pm (UTC) on Friday",
+		"You've hit your limit · resets Feb 30",
+		"You've hit your limit · resets Feb 30, 6pm (UTC)",
+		"You've hit your limit · resets Apr 31 at 6pm (UTC)",
 	])("cannot be read from: %s", (text) => {
 		expect(resetOf(text, NOW)).toBeNull();
 	});

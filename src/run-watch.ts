@@ -27,7 +27,7 @@ import {
 	Stream,
 	type Turn,
 } from "./run-host.ts";
-import { isLimit } from "./run-pause.ts";
+import { firstLine, isLimit } from "./run-pause.ts";
 import { joined, questionsIn, wordsOf } from "./run-question.ts";
 import { ASKS_FIRST, answerWith, plain, readable } from "./run-show.ts";
 import { Stopped } from "./run-step.ts";
@@ -265,7 +265,7 @@ class Watcher {
 		const { failure, text } = this.#told;
 		if (failure !== null && isLimit(text)) {
 			const saidAt = this.#stream.changedAt ?? this.#w.now();
-			const how = { said: plain(text), isReached, saidAt };
+			const how = { said: plain(firstLine(text)), isReached, saidAt };
 			return new Limited(what, how, detail);
 		}
 		return isReached

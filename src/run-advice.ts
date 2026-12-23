@@ -9,7 +9,7 @@
 // Importable: adviceOf, adviceFrom.
 
 import { realPath } from "../skills/_shared/real-path.mjs";
-import type { EffortMap, MapItem } from "./map-file.ts";
+import { type EffortMap, type MapItem, openDepsIn } from "./map-file.ts";
 import { type MapRead, readMaps } from "./map-read.ts";
 import { plain } from "./run-show.ts";
 
@@ -25,11 +25,7 @@ const nameOf = ({ id, title }: MapItem): string => `${id} (${plain(title)})`;
 /** The steps of `items` that can start, those under way, and those that wait, with what
     they wait for. */
 const stepsOf = (items: readonly MapItem[]) => {
-	const byId = new Map(items.map((item) => [item.id, item]));
-	const openDeps = ({ depends_on }: MapItem): readonly MapItem[] =>
-		depends_on
-			.flatMap((id) => byId.get(id) ?? [])
-			.filter(({ status }) => status !== "done");
+	const openDeps = openDepsIn(items);
 	const roots = new Map<string, MapItem>();
 	const seen = new Set<string>();
 	const walk = (item: MapItem): void => {

@@ -11,7 +11,7 @@
 // What cannot be read, and a slice that declares a folder or a pattern, is its `problem`,
 // which makes every pair with it "cannot tell yet". Every git call is a read.
 //
-// Importable: readSide, isActive, SideRead.
+// Importable: readSide, isActive, isOver, SideRead.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -112,12 +112,15 @@ const hasSliceOwed = ({ home }: StatusRead, feature: FeatureView): boolean => {
 	}
 };
 
-/** The feature the branch of `read` names, unless it is finished: every slice is, and
-    its intent plans no other. */
+/** Whether `feature` is over: every slice is finished, and its intent plans no other. */
+export const isOver = (read: StatusRead, feature: FeatureView): boolean =>
+	isFinished(feature) && !hasSliceOwed(read, feature);
+
+/** The feature the branch of `read` names, unless it is over. */
 const featureOf = (read: StatusRead): FeatureView | null => {
 	const { current, currentBy } = read.picked;
 	if (current === null || currentBy !== "branch") return null;
-	return isFinished(current) && !hasSliceOwed(read, current) ? null : current;
+	return isOver(read, current) ? null : current;
 };
 
 /** A slice that says something: approved, or built. */

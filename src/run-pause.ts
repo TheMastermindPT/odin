@@ -8,7 +8,8 @@
 // it stops the run, as any other error does. The reset time is read in the time zone the
 // message names, or this computer's when it names none (resetOf): a clock time, or one on
 // a weekday, is the next such time after the message was said, or up to BEHIND_MS before
-// it (a clock that is off); a date is the nearest one. Then the run (pauseOf)
+// it (a clock that is off); a date is the nearest one. A form with anything more, such as
+// a year, is unreadable, never read without it. Then the run (pauseOf)
 //   waits   until a minute after the reset, when that is at most MAX_WAIT_MS away, or
 //           has passed already; RETRY_MS when the time cannot be read, which it says.
 //           A run that waits holds no place of run.max_features;
@@ -17,7 +18,7 @@
 //           when a limit without a readable time is still there after MAX_WAIT_MS.
 // After the wait the same session gets CONTINUE (run.ts).
 //
-// Importable: isLimit, resetOf, pauseOf, CONTINUE, MAX_WAIT_MS, RETRY_MS, MAX_AGAIN,
+// Importable: isLimit, firstLine, resetOf, pauseOf, CONTINUE, MAX_WAIT_MS, RETRY_MS, MAX_AGAIN,
 // Pause, Reset.
 
 const MIN = 60_000;
@@ -46,12 +47,15 @@ const PLAN =
 /** Any limit or budget, whatever words name it, such as a model. */
 const NAMED =
 	/^(?:you['’]ve hit your (?:[^\s·|]+ ){0,8}?(?:limit|budget)|(?:[^\s·|]+ ){1,8}?limit reached)(?![\w-])/i;
-/** Limits of one request or of a conversation: they are no use of the plan. */
-const OTHER = /^[^·|]*\b(?:rate|context) limit/i;
+/** Limits of one request, of a conversation or of how much runs at once: they are no use
+    of the plan. */
+const OTHER = /^[^·|]*\b(?:rate|context|tokens?|concurren\w+) limit/i;
 /** The reset that a message names, up to the end of that part of the line. */
 const NAMED_RESET = /\b(?:resets\b|reset (?:at|on)\b)[^·|]*/i;
 
-const firstLine = (text: string): string => text.trim().split("\n")[0] ?? "";
+/** The line that tells a limit; Claude Code may print advice on the lines after it. */
+export const firstLine = (text: string): string =>
+	text.trim().split("\n")[0] ?? "";
 
 /** Whether `text`, the result of a failed turn, is a limit that a wait lifts: one of the
     plan, or any other that says when it resets. */
@@ -77,11 +81,14 @@ const RESET = new RegExp(
 );
 /** `Dec 1`: a date alone, which is midnight UTC (the spend limit of a gateway). */
 const RESET_DATE = new RegExp(
-	String.raw`\bresets?\s+(?:on\s+)?${DATE}(?![\w:])`,
+	String.raw`\bresets?\s+(?:on\s+)?${DATE}(?![\w:])(?<rest>.*)`,
 	"i",
 );
-/** The zone right behind the time: `(Europe/Lisbon)`, or `UTC` without brackets. */
-const ZONE = /^\s*\(([^()]+)\)|^\s+([A-Z]{3,5})\b/;
+/** What may follow the time: its zone, as `(Europe/Lisbon)`, `(UTC)` or `UTC`, and then
+    the end of that part of the line. Other letters, such as `BST`, name more than one
+    zone. Any other word may change the time, so the reset then counts as unreadable. */
+const AFTER =
+	/^(?:\s*\(\s*(?<zone>[a-z_]+\/[\w+/-]+|utc|gmt)\s*\)|\s+(?<bare>utc|gmt)\b)?\s*(?:$|[.;·∙|])/i;
 
 type Wall = {
 	readonly year: number;
@@ -205,17 +212,33 @@ const nextClock = (
 	return first < from ? later : first;
 };
 
-/** The moment, for a message said at `said`, that the clock in `zone` shows `when`. */
-const momentOf = (zone: string, when: When, said: number): number => {
+/** Whether the month of `wall` has its day: February 30 is none. */
+const isRealDay = (wall: Wall): boolean =>
+	new Date(utcOf(wall)).getUTCDate() === wall.day;
+
+/** The moment, for a message said at `said`, that the clock in `zone` shows `when`; null
+    for a day that no year near it has. */
+const momentOf = (zone: string, when: When, said: number): number | null => {
 	const { date, hour, minute } = when;
 	if (date === null) return nextClock(zone, when, said - BEHIND_MS);
 	// The year that puts it nearest: a date just passed is the past.
 	const { year: now } = wallOf(zone, said);
-	const ats = [now - 1, now, now + 1].map((year) =>
-		instantOf(zone, { year, ...date, hour, minute }),
-	);
 	const away = (at: number): number => Math.abs(at - said);
-	return ats.reduce((best, at) => (away(at) < away(best) ? at : best));
+	const [nearest = null] = [now - 1, now, now + 1]
+		.map((year) => ({ year, ...date, hour, minute }))
+		.filter(isRealDay)
+		.map((wall) => instantOf(zone, wall))
+		.sort((a, b) => away(a) - away(b));
+	return nearest;
+};
+
+/** The zone named behind the time; without one, this computer's, or UTC for a date alone.
+    Null when words follow that are not understood. */
+const zoneIn = ({ rest = "", hours }: Parts): string | null => {
+	const after = AFTER.exec(rest);
+	if (after === null) return null;
+	const other = hours === undefined ? "UTC" : localZone();
+	return after.groups?.zone ?? after.groups?.bare ?? other;
 };
 
 /** The reset that `line` names, as its parts and its zone; null when it has no known
@@ -223,13 +246,10 @@ const momentOf = (zone: string, when: When, said: number): number => {
 const readReset = (
 	line: string,
 ): { readonly parts: Parts; readonly zone: string } | null => {
-	const parts = RESET.exec(line)?.groups;
-	if (parts !== undefined) {
-		const [, inBrackets, bare] = ZONE.exec(parts.rest ?? "") ?? [];
-		return { parts, zone: inBrackets?.trim() ?? bare ?? localZone() };
-	}
-	const day = RESET_DATE.exec(line)?.groups;
-	return day === undefined ? null : { parts: day, zone: "UTC" };
+	const parts = (RESET.exec(line) ?? RESET_DATE.exec(line))?.groups;
+	if (parts === undefined) return null;
+	const zone = zoneIn(parts);
+	return zone === null ? null : { parts, zone };
 };
 
 /** When the limit that `text` tells resets, said at `said`; null when it cannot be read. */
@@ -241,7 +261,8 @@ export const resetOf = (text: string, said: number): Reset | null => {
 	if (found === null || !isZone(found.zone)) return null;
 	const { parts, zone } = found;
 	const when = whenOf(parts);
-	return when === null ? null : { at: momentOf(zone, when, said), zone };
+	const at = when === null ? null : momentOf(zone, when, said);
+	return at === null ? null : { at, zone };
 };
 
 const pad = (n: number): string => String(n).padStart(2, "0");

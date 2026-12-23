@@ -957,6 +957,87 @@ describe("odin run --worktree, beside a feature that is under way but waits", ()
 	);
 
 	it(
+		"a needed item that the map calls done holds nothing, as the advice line says",
+		() => {
+			const w = fleet();
+			startedAt(w, w.b);
+			putMap(
+				w.main,
+				"road",
+				mapOf("road", [
+					item("alpha", { depends_on: ["beta"] }),
+					item("beta", { status: "done" }),
+				]),
+			);
+			const { envelope, said } = startOfA(w);
+			expect(pastGate(envelope), JSON.stringify(envelope)).toBe(true);
+			expect(said.join("\n")).toMatch(/1 can run now: alpha/);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"two features whose items take turns: the one whose needed item is done may start",
+		() => {
+			const w = fleet();
+			startedAt(w, w.b);
+			const ref = ".odin/artifacts/features/beta/slices/01-s1.md";
+			putMap(
+				w.main,
+				"road",
+				mapOf("road", [
+					item("B-01", { status: "done", ref }),
+					item("alpha", { depends_on: ["B-01"] }),
+					item("B-02", { depends_on: ["alpha"], ref }),
+				]),
+			);
+			const { envelope, said } = startOfA(w);
+			expect(pastGate(envelope), JSON.stringify(envelope)).toBe(true);
+			expect(said.join("\n")).toMatch(/beside beta: beta needs alpha/);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a done item needs nothing any more, and an open one behind a done one is not reached",
+		() => {
+			const w = fleet();
+			startedAt(w, w.b);
+			putMap(
+				w.main,
+				"road",
+				mapOf("road", [
+					item("alpha", { depends_on: ["middle"] }),
+					item("middle", { status: "done", depends_on: ["beta"] }),
+					item("beta"),
+				]),
+			);
+			expect(pastGate(startOfA(w).envelope)).toBe(true);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a feature whose worktree is on no branch holds nothing, and one line says so until it is finished",
+		() => {
+			const w = fleet();
+			needing(w, "alpha", "beta");
+			startedAt(w, w.b);
+			git(w.b, "checkout", "-q", "--detach");
+			const { envelope, said } = startOfA(w);
+			expect(pastGate(envelope), JSON.stringify(envelope)).toBe(true);
+			const lines = said.filter((line) => line.includes("on no branch"));
+			expect(lines).toHaveLength(1);
+			expect(lines[0]).toContain("beside beta: ");
+			expect(lines[0]).toContain(w.b);
+			finishBeta(w);
+			rmSync(`${runFolder(w, w.a)}/overlap-started.json`);
+			expect(startOfA(w).said.join("\n")).not.toContain("on no branch");
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"a feature that no run was let go for holds nothing",
 		() => {
 			const w = fleet();

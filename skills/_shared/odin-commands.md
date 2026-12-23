@@ -236,7 +236,7 @@ already authorized for the next fast slice follows **Lanes** and does not need
 
 ## Running The Steps
 
-`odin run [--feature <slug>] [--worktree=<path>] [[--answer-to=<id>] --answer=<text>] [--language <name>] [--max-steps <n>] [--dry-run]` does
+`odin run [--feature <slug>] [--worktree=<path>] [[--answer-to=<id>] --answer=<text>|--answer-file=<path>] [--language <name>] [--max-steps <n>] [--dry-run]` does
 those steps in a linked worktree: each odin command there, each skill in a fresh Claude
 session without a window, until a person acts. After an accepted slice it
 goes on with the design of the next one that the intent names in `later_slices`. What a
@@ -265,7 +265,9 @@ first step.
    the stop printed (`data.id`), and each question with the words they chose. The id takes
    the answer to the session that asked, from any checkout of the repository; the
    developer never has to type or see it. Never answer for them, not even with the
-   recommended option.
+   recommended option. From PowerShell or cmd, an answer of more than one line goes in a
+   UTF-8 file outside the repository: `odin run --answer-to=<id> --answer-file=<path>`. A
+   call with a line break in it is refused there, and nothing runs.
 4. When it stops for a decision (exit 1), ask it here the same way. Do what they
    decide with the command or skill that records it, then start `odin run` again
    without being asked.
@@ -323,7 +325,9 @@ unless the developer wants both at once. When the list cannot tell which of two 
 on a branch owes a decision it says so (exit 2): run that one with `--feature <slug>`.
 
 **Claude usage limit.** When a turn hits it, the run prints when it goes on, sleeps, then
-tells the same session to continue; each run waits on its own. It stops instead when the
+tells the same session to continue; each run waits on its own. Any limit that says when
+it resets counts, also one of a single model. When the reset time cannot be read, the run
+says so and tries again every 15 min, for up to 12 h. It stops instead when the
 reset is more than 12 h away, or when the limit came back 3 times in a row: start it
 again after the reset it names. A waiting run still works, so leave it unless the
 developer asks. Each turn's end says its tokens and the feature's total, or "usage unknown".
@@ -370,6 +374,12 @@ after one that was cut off, cannot be told apart: keep one window per feature.
 - stops on `depends`, and nothing starts (`odin run --questions` lists it as stopped with the reason);
 - stops on shared source files or a conflicting trial merge, ending its plain output with the question, its options, its id, how to go on, and the `ODIN-QUESTION` line (`odin run --questions` lists it with kind `overlap`): ask it unchanged in the window's own panel with its `header` kept as that id (never with `--answer-to`), then start `odin run` again; only the developer's own "Start anyway" starts it;
 - else starts and prints one line naming the shared files. Later it only reports: after a new approval, pairs that are not clear; after an accepted slice, a trial merge that turned to conflicting.
+
+Another started feature that waits for an answer or for the usage limit still counts for this
+check, though it takes no place of `run.max_features`. It counts until its slices are
+finished, its worktree is removed or is on another branch, or, for `depends`, the map calls
+the needed item `done`. While its worktree is on no branch, as in a rebase, it is not
+checked, and the run prints a line that says so.
 
 Ending `odin run` does not end its session: the next run follows it again, or shows the
 question it left, before anything new starts. Inside a session that `odin run` started

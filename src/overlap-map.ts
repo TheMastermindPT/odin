@@ -5,6 +5,8 @@
 //   the board (board-copy.ts), or
 //   its id is the feature's name, or the last part of the feature's branch
 //   (`feat/a-06` for the item `A-06`), case aside.
+// An item that is `done` is needed by nothing and needs nothing any more, as in the
+// advice before a run (map-file.ts openDepsIn).
 // A map that cannot be read is a problem: the pair is then never told apart as free. A
 // feature that no map names gets a note: whether it needs the other cannot be told.
 //
@@ -12,7 +14,7 @@
 
 import { posix } from "node:path";
 import { realPath } from "../skills/_shared/real-path.mjs";
-import type { EffortMap, MapItem } from "./map-file.ts";
+import { type EffortMap, type MapItem, openDepsIn } from "./map-file.ts";
 import { readMaps } from "./map-read.ts";
 import type { Dependency, Side } from "./overlap-kinds.ts";
 
@@ -59,22 +61,23 @@ const belongs = ({ feature, branch }: Side) => {
 			posix.normalize(ref).startsWith(folder));
 };
 
-/** The chain of item ids from one of `from` to one of `to` along `depends_on`, or null. */
+/** The chain of item ids from one of `from` to one of `to` along `depends_on`, past no
+    item that is done, or null. */
 const chainOf = (
 	items: readonly MapItem[],
 	from: readonly MapItem[],
 	to: ReadonlySet<string>,
 ): string[] | null => {
-	const byId = new Map(items.map((item) => [item.id, item]));
+	const openDeps = openDepsIn(items);
 	const seen = new Set<string>();
-	const queue: string[][] = from.map(({ id }) => [id]);
-	for (let chain = queue.shift(); chain !== undefined; chain = queue.shift()) {
-		const last = chain.at(-1) ?? "";
-		if (chain.length > 1 && to.has(last)) return chain;
-		if (seen.has(last)) continue;
-		seen.add(last);
-		for (const dep of byId.get(last)?.depends_on ?? [])
-			queue.push([...chain, dep]);
+	const queue = from.map((item) => ({ item, chain: [item.id] }));
+	for (let step = queue.shift(); step !== undefined; step = queue.shift()) {
+		const { item, chain } = step;
+		if (chain.length > 1 && to.has(item.id)) return chain;
+		if (seen.has(item.id)) continue;
+		seen.add(item.id);
+		for (const dep of openDeps(item))
+			queue.push({ item: dep, chain: [...chain, dep.id] });
 	}
 	return null;
 };

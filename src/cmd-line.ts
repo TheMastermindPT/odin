@@ -7,6 +7,10 @@
 // what cmd.exe makes of quotes, `%` and `^` cannot be repeated safely.
 // `odin` counts anywhere before the break, not only as the first word: a call refused
 // without need is seen, and a cut one is not.
+// Left as it is on purpose: a script of someone else's (`tool.cmd`) that calls odin. When
+// `odin` stands in the text it was given before a line break, its odin call is refused
+// without need; when it does not, what cmd.exe cut from the script's own arguments cannot
+// be seen here.
 //
 // Importable: isCut, takeCut, cutError.
 
