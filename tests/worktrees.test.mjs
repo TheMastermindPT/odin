@@ -3,7 +3,7 @@
 // printed them) on every shape git prints, CRLF included, and listWorktrees (the git
 // call, paths made realPosix) on a real repository and a bare clone.
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -12,7 +12,7 @@ import {
 	listWorktrees,
 	parseWorktreePorcelain,
 } from "../skills/_shared/worktrees.mjs";
-import { git } from "./helpers/git-fixtures.mjs";
+import { git, initRepo } from "./helpers/git-fixtures.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 import {
 	bareRepo,
@@ -161,6 +161,35 @@ describe("listWorktrees", () => {
 				}),
 			]);
 			expect(() => listWorktrees(TMP)).toThrow(/git worktree list failed/);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"names a submodule by its working folder, from it and from a worktree linked to it",
+		() => {
+			const child = initRepo(`${TMP}/child`);
+			const parent = initRepo(`${TMP}/parent`);
+			const allow = ["-c", "protocol.file.allow=always"];
+			git(parent, ...allow, "submodule", "--quiet", "add", child, "sub");
+			const sub = `${parent}/sub`;
+			const linked = `${TMP}/sub-linked`;
+			git(sub, "worktree", "add", "-q", "-b", "feat/l", linked);
+			for (const cwd of [sub, linked])
+				expect(listWorktrees(cwd).map((w) => w.path)).toEqual([sub, linked]);
+			expect(listWorktrees(parent).map((w) => w.path)).toEqual([parent]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"keeps what git printed when a separate git folder does not say where its files are",
+		() => {
+			mkdirSync(`${TMP}/sep`);
+			git(`${TMP}/sep`, "init", "-q", "--separate-git-dir", `${TMP}/sepgit`);
+			expect(listWorktrees(`${TMP}/sep`).map((w) => w.path)).toEqual([
+				`${TMP}/sepgit`,
+			]);
 		},
 		TIMEOUT,
 	);

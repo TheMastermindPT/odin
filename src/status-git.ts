@@ -7,7 +7,7 @@
 
 import { DETACHED, readHeadBranch } from "../skills/_shared/cycles.mjs";
 import { realPath } from "../skills/_shared/real-path.mjs";
-import { type GitRun, gitProblem, runGit } from "./git.ts";
+import { type GitRun, gitProblem, gitTop, runGit } from "./git.ts";
 import { type Unavailable, unavailable } from "./stats-log.ts";
 
 type Head =
@@ -76,18 +76,14 @@ const worktreeOf = (cwd: string) => {
 
 /** The repository `cwd` is in, with its git facts; throws outside one. */
 export const readRepo = (cwd: string): Repo => {
-	const top = ask(
-		cwd,
-		["rev-parse", "--show-toplevel"],
-		"cannot find the repository's top folder",
-	);
+	const top = gitTop(cwd, "cannot find the repository's top folder");
 	const dirs = ask(
 		cwd,
 		["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"],
 		"cannot find the repository's git folders",
 	);
 	const [gitDir = "", commonDir = ""] = dirs.stdout.trim().split("\n");
-	const root = realPath(top.stdout.trim());
+	const root = realPath(top);
 	return {
 		root,
 		gitDir: gitDir.trim(),

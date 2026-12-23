@@ -11,7 +11,9 @@
 //            not: never shown as waiting on a human), with a diagnostic.
 // `odin status --all` also says who moves next when no question is open (moverOf):
 //   human    a slice of the row's feature is `awaiting` acceptance;
-//   lead     as above;
+//   human    the next step is to approve or re-approve a lead-reviewed file, as
+//            `odin status` and `odin next` say (the board keeps it as the lead's);
+//   lead     any other lead step above;
 //   human    a slice's acceptance is `void`: the developer has to accept it again;
 //   unknown  what decides it cannot be read: its feature, an ask marker, or a next step
 //            to reconcile outside the lead's files;
@@ -34,7 +36,8 @@ export type Waiting =
 	| { readonly who: "lead"; readonly reason: string }
 	| { readonly who: "unknown"; readonly reason: string };
 
-/** Who moves next in an `--all` row: a `human` with a `reason` has a slice to accept. */
+/** Who moves next in an `--all` row: a `human` with a `reason` has a slice to
+    accept or a file to approve. */
 export type Mover =
 	| Waiting
 	| { readonly who: "human" | "agent" | "none"; readonly reason: string };
@@ -114,8 +117,13 @@ type MoverInput = {
 	readonly untold: readonly string[];
 };
 
-/** Steps that leave nothing in progress: a fresh start, and filing odin's own issues. */
-const IDLE_ACTIONS: ReadonlySet<string> = new Set(["start", "issue"]);
+/** Steps that leave nothing in progress: a fresh start, a HEAD on no branch, and filing
+    odin's own issues. */
+const IDLE_ACTIONS: ReadonlySet<string> = new Set([
+	"start",
+	"checkout",
+	"issue",
+]);
 
 /** The first of `slices` whose acceptance is `state`, as what the human does. */
 const toAccept = (
@@ -146,6 +154,11 @@ const byStep = ({ asked, next, untold }: MoverInput): Mover => {
 	return { who: "agent", reason: `${next.action}${on}` };
 };
 
+/** True when the lead's step is a file only the developer can approve. */
+const isToApprove = ({ handoff, next }: MoverInput): boolean =>
+	handoff.status !== "pending" &&
+	(next?.action === "approve" || next?.action === "re-approve");
+
 /** Who moves next in an `--all` row (see the header). */
 export const moverOf = (input: MoverInput): Mover => {
 	const { asked, handoff, slices, next } = input;
@@ -158,7 +171,10 @@ export const moverOf = (input: MoverInput): Mover => {
 	const awaiting = toAccept(slices, "awaiting");
 	if (awaiting !== null) return awaiting;
 	const lead = leadReason({ handoff, next });
-	if (lead !== null) return { who: "lead", reason: lead };
+	if (lead !== null)
+		return isToApprove(input)
+			? { who: "human", reason: lead }
+			: { who: "lead", reason: lead };
 	return toAccept(slices, "void") ?? byStep(input);
 };
 

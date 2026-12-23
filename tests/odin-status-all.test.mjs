@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { contentHashOf } from "../skills/_shared/approval-match.mjs";
 import { cycleShardPath } from "../skills/_shared/cycles.mjs";
+import { runCli } from "../src/cli.ts";
 import { validate } from "./helpers/json-schema.ts";
 import { runOdin } from "./helpers/odin.ts";
 import {
@@ -313,7 +314,7 @@ describe("odin status --all: waiting on", () => {
 	);
 
 	it(
-		"a pending handoff, or an approve step on a brief, waits on the lead",
+		"a pending handoff waits on the lead, a file to approve on the human",
 		() => {
 			const { main, a, b } = fleet();
 			const intent = `${main}/.odin/artifacts/features/beta/intent.md`;
@@ -335,7 +336,17 @@ describe("odin status --all: waiting on", () => {
 			const { data } = all(main).envelope;
 			expect(rowAt(data, a).waiting_on).toMatchObject({ who: "lead" });
 			expect(rowAt(data, b).next.action).toBe("approve");
-			expect(rowAt(data, b).waiting_on).toMatchObject({ who: "lead" });
+			const file = ".odin/artifacts/features/beta/intent.md";
+			expect(rowAt(data, b).waiting_on).toEqual({
+				who: "human",
+				reason: `approve ${file}`,
+			});
+			expect(data.lines.join("\n")).toContain(
+				`waiting on human (approve ${file})`,
+			);
+			// `odin next` in that worktree names the same person.
+			const next = JSON.parse(runCli(["next"], { cwd: b }).text);
+			expect(next.data).toMatchObject({ who: "human" });
 		},
 		TIMEOUT,
 	);

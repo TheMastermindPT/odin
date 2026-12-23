@@ -76,8 +76,8 @@
 // refuses it (shell-need.mjs commandProblem).
 //
 // Importable: CONFIG_PATH, CROSS_DRIVERS, CROSS_EFFORTS, OdinConfigError, parseOdinConfig,
-// loadOdinConfig, matchesGlob, isGlob, isRootRelative, isFolder, isRatchetId,
-// allowsFinding, and the vocabularies src/config-schema.ts builds the config's JSON
+// parseConfigJson, loadOdinConfig, matchesGlob, isGlob, isRootRelative, isFolder,
+// isRatchetId, allowsFinding, and the vocabularies src/config-schema.ts builds the config's JSON
 // Schema from: RUNNER_NAMES, GUIDANCE_MODES, RATCHET_DIRECTIONS, MATURITY_LEVELS and
 // every *_KEYS list.
 
@@ -761,10 +761,15 @@ const mutationOf = (section) => {
 
 /** `text` parsed as JSON; throws an OdinConfigError when it is not JSON. The parser's
     message keeps its first line up to any quoted excerpt of the text, which could
-    hold a secret. */
-const jsonOf = (text) => {
+    hold a secret. One leading byte order mark, which Windows PowerShell writes, is
+    skipped; a UTF-16 file, read here as UTF-8, is told by its NUL characters. */
+export const parseConfigJson = (text) => {
+	if (text.includes("\0"))
+		throw new OdinConfigError(
+			"not valid JSON (it holds NUL characters, as a UTF-16 file does: save it as UTF-8)",
+		);
 	try {
-		return JSON.parse(text);
+		return JSON.parse(text.replace(/^\uFEFF/, ""));
 	} catch (error) {
 		const why = String(error?.message ?? error)
 			.split("\n")[0]
@@ -794,7 +799,7 @@ const checkSchemaPointer = (config) => {
 /** The config in `text`, checked: `{ version: 1, runners, secrets, seam_fit }`; throws an OdinConfigError
     naming the first problem. */
 export const parseOdinConfig = (text) => {
-	const config = jsonOf(text);
+	const config = parseConfigJson(text);
 	if (!isObject(config)) throw new OdinConfigError("must be a JSON object");
 	checkVersion(config);
 	const extra = Object.keys(config).find((key) => !TOP_KEYS.includes(key));

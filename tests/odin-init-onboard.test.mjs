@@ -139,7 +139,7 @@ describe("odin init: start", () => {
 	});
 
 	it("a broken map: start is map, no start item, and the diagnostics name the map", () => {
-		const repo = repoWith({ "docs/maps/launch.md": "# no map block here\n" });
+		const repo = repoWith({ "docs/maps/launch.md": "```odin-map\n{ nope }\n" });
 		const { exitCode, env } = init(repo.dir);
 		expect(exitCode).toBe(0);
 		expect(env.data.start).toBe("map");
@@ -147,6 +147,15 @@ describe("odin init: start", () => {
 		expect(
 			env.diagnostics.filter((d) => d.startsWith("docs/maps/launch.md: ")),
 		).not.toEqual([]);
+	});
+
+	it("a Markdown file in docs/maps/ that is no map never makes the start a map", () => {
+		const repo = repoWith({ "docs/maps/level1.md": "# Level 1\n" });
+		const { env } = init(repo.dir);
+		expect(env.data.start).toBe("existing");
+		expect(env.diagnostics).toContain(
+			"docs/maps/level1.md: not read as a map (no odin-map block)",
+		);
 	});
 
 	it("a maps folder that cannot be listed is named in the diagnostics, never read as no map", () => {
@@ -304,6 +313,18 @@ describe("odin init --suite", () => {
 			$schema: "./config.schema.json",
 			version: 1,
 			suite: { command: ["pytest"] },
+		});
+	});
+
+	it("a config with a byte order mark is read; left as it is when nothing changes", () => {
+		const text = '\uFEFF{"$schema":"./config.schema.json","version":1}';
+		const repo = repoWith({ ".odin/config.json": text });
+		const { exitCode, env } = init(repo.dir, ["--write"]);
+		expect(exitCode, JSON.stringify(env)).toBe(0);
+		expect(repo.read(".odin/config.json")).toBe(text);
+		init(repo.dir, ["--suite", "pytest", "--write"]);
+		expect(JSON.parse(repo.read(".odin/config.json")).suite).toEqual({
+			command: ["pytest"],
 		});
 	});
 

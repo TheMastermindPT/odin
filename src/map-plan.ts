@@ -4,7 +4,8 @@
 //   with none named, is broken (the several listed so one can be named).
 //   acceptable  (exit 0) the plan, nothing to look at;
 //   uncertain   (exit 0) the map's own notes (map check's), a reason marked unsure, or
-//               a config whose run.max_features cannot be used (2 is used, and said);
+//               a config whose run.max_features cannot be used (2 is used, and said), or,
+//               with none named, a skipped file that may be a damaged map;
 //   broken      (exit 2) the map is broken, or epic membership closes a loop.
 // `data` is { effort, path, max_features, free_slots, start_now, blocked, waves, width, chain, holds_back,
 // implied, unsure }; `--text` prints the same as short plain lines instead.
@@ -33,21 +34,27 @@ const maxFeaturesOf = (home: string): { value: number; notes: string[] } => {
 	}
 };
 
-/** The effort to plan: the one named, else the only map; or why there is none. */
+type Skipped = ReturnType<typeof listEfforts>["skipped"];
+
+/** The effort to plan: the one named, else the only map; or why there is none. With none
+    named, also the files that were not read as a map. */
 const effortOf = (
 	roots: Roots,
 	named: string | undefined,
-): { effort: string } | { why: string } => {
-	if (named !== undefined) return { effort: named };
-	const efforts = listEfforts(roots.root);
+): ({ effort: string } | { why: string }) & { skipped: Skipped } => {
+	if (named !== undefined) return { effort: named, skipped: [] };
+	const { efforts, skipped } = listEfforts(roots.root);
 	const [only] = efforts;
-	if (only === undefined) return { why: "no maps under docs/maps/" };
+	if (only === undefined) return { why: "no maps under docs/maps/", skipped };
 	if (efforts.length > 1)
 		return {
 			why: `${efforts.length} maps (${efforts.join(", ")}): name the one to plan`,
+			skipped,
 		};
-	return { effort: only };
+	return { effort: only, skipped };
 };
+
+const notesOf = (skipped: Skipped): string[] => skipped.map((s) => s.note);
 
 type PlanData = Plan & {
 	readonly effort: string;
@@ -93,7 +100,7 @@ const planLines = (data: PlanData, notes: readonly string[]) => [
 ];
 
 const judged = (
-	read: MapRead,
+	{ read, skipped }: { readonly read: MapRead; readonly skipped: Skipped },
 	plan: Plan,
 	home: string,
 	text: boolean,
@@ -106,8 +113,10 @@ const judged = (
 		free_slots: freeSlotsOf(read.map?.items ?? [], max.value),
 		...plan,
 	};
-	const notes = [...read.notes, ...max.notes];
-	const uncertain = notes.length > 0 || plan.unsure.length > 0;
+	const own = [...read.notes, ...max.notes];
+	const notes = [...own, ...notesOf(skipped)];
+	const uncertain =
+		own.length > 0 || plan.unsure.length > 0 || skipped.some((s) => s.mayHide);
 	return {
 		status: "ok",
 		exitCode: 0,
@@ -126,17 +135,22 @@ export const planMap = (
 	text: boolean,
 ): CommandResult => {
 	const chosen = effortOf(roots, named);
+	const { skipped } = chosen;
 	if ("why" in chosen)
-		return { status: "broken", summary: `map plan: ${chosen.why}` };
+		return {
+			status: "broken",
+			summary: `map plan: ${chosen.why}`,
+			diagnostics: notesOf(skipped),
+		};
 	const read = readMap(roots, chosen.effort);
 	if (read.map === null)
 		return {
 			status: "broken",
 			summary: `map plan: map ${chosen.effort} is broken`,
-			diagnostics: read.problems,
+			diagnostics: [...read.problems, ...notesOf(skipped)],
 		};
 	try {
-		return judged(read, planOf(read.map), roots.home, text);
+		return judged({ read, skipped }, planOf(read.map), roots.home, text);
 	} catch (error) {
 		if (!(error instanceof PlanCycle)) throw error;
 		return {

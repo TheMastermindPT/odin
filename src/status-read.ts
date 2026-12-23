@@ -12,19 +12,24 @@
 // of its own); with several, or with none naming it, the one whose files changed
 // most recently (then by name). Whether a slice is finished is not recorded in any file,
 // so "slices not all done" cannot pick it; the branch is the developer's own statement of
-// what they are on. When several name the branch, a diagnostic lists them.
+// what they are on. When several name the branch, a diagnostic lists them. One picked only
+// as the most recently changed is shown for context: the next step is never its, nor that
+// of a flat brief whose `branch:` is another one.
 // `--all` has no such fallback (pickNamed): a row shows a feature only when its branch is
 // named, there or in a slice's acceptance record.
 
 import { join } from "node:path";
 import { acceptancesOf } from "../skills/_shared/acceptance.mjs";
 import { DETACHED } from "../skills/_shared/cycles.mjs";
+import { realPosix } from "../skills/_shared/real-path.mjs";
 import { withAcceptances } from "./acceptance-state.ts";
 import type { AbsPath } from "./packet-types.ts";
 import { isPassedIn } from "./slice-passed.ts";
 import type { Unavailable } from "./stats-log.ts";
 import { readSide } from "./status-activity.ts";
 import {
+	type Artifacts,
+	type BriefView,
 	type Broken,
 	brokenReports,
 	type FeatureView,
@@ -36,7 +41,13 @@ import {
 import type { CardInput, CurrentBy, Features } from "./status-card.ts";
 import { type Repo, readRepo } from "./status-git.ts";
 import { type Home, homeOf } from "./status-home.ts";
-import { nextStep, toReconcile } from "./status-next.ts";
+import {
+	featureConflicts,
+	type Next,
+	nextStep,
+	type Observed,
+	toReconcile,
+} from "./status-next.ts";
 
 const changedAt = (feature: FeatureView): number =>
 	feature.last_changed === null
@@ -185,6 +196,37 @@ const badReportsOf = ({ root, reports }: Home): Broken[] =>
 		})),
 	);
 
+/** The active flat briefs whose step is this branch's: all but those naming another one,
+    with why nothing is in progress when only such a one is left. */
+const briefsOf = (
+	{ briefs, briefBranches }: Artifacts,
+	branch: string,
+): { mine: readonly BriefView[]; elsewhere?: string } => {
+	if ("status" in briefs) return { mine: [] };
+	const named = ({ file }: BriefView) => briefBranches.get(file) ?? branch;
+	const mine = briefs.active.filter((brief) => named(brief) === branch);
+	const other = briefs.active.find((brief) => named(brief) !== branch);
+	return other === undefined
+		? { mine }
+		: {
+				mine,
+				elsewhere: `nothing in progress on this branch (${other.file} names ${named(other)})`,
+			};
+};
+
+/** The next step of the feature that holds the slice file `file`, whatever branch the
+    checkout at `cwd` is on (`odin accept` from the main checkout); a flat brief is no
+    part of it. */
+export const nextOfFeature = (cwd: string, file: AbsPath): Next => {
+	const real = realPosix(file);
+	const { observed } = readStatus(cwd, (all, branch, { home }) =>
+		pickFeature(all, branch, ({ path }) =>
+			real.startsWith(`${realPosix(join(home, path))}/`),
+		),
+	);
+	return nextStep({ ...observed, briefs: [], isDetached: false });
+};
+
 /** What status reads for the worktree at `cwd`: the card's parts, the repo, the home
     of its `.odin/`, the pick (by `pick`), what the next step came from, what is left to
     reconcile and the diagnostics. Throws outside a repository. */
@@ -199,16 +241,25 @@ export const readStatus = (cwd: string, pick: Pick = pickLatest) => {
 	});
 	const badReports = badReportsOf(home);
 	const told = new Set(artifacts.broken.map((b) => b.target));
-	const observed = {
+	// A feature shown only as the latest changed is another branch's: its step is not ours.
+	const other = picked.currentBy === "latest-change" ? picked.current : null;
+	const { mine, elsewhere } = briefsOf(artifacts, repo.facts.branch);
+	const why =
+		other === null
+			? elsewhere
+			: `no feature names this branch (${other.slug} is only the most recently changed)`;
+	const observed: Observed = {
 		branch: repo.facts.branch,
+		isDetached: repo.facts.branch === DETACHED,
 		broken: [
 			...artifacts.broken,
 			...badReports.filter((b) => !told.has(b.target)),
 			...side.broken,
 		],
-		feature: picked.current,
+		feature: other === null ? picked.current : null,
 		isPassed: passedIn(repo, home.root, picked.current),
-		briefs: "status" in artifacts.briefs ? [] : artifacts.briefs.active,
+		...(why === undefined ? {} : { elsewhere: why }),
+		briefs: mine,
 		handoff: side.handoff,
 		drafts: side.issue_drafts.status === "ok" ? side.issue_drafts.pending : 0,
 	};
@@ -227,7 +278,9 @@ export const readStatus = (cwd: string, pick: Pick = pickLatest) => {
 		next,
 	};
 	const diagnostics = [
-		...reconcile.map((b) => `${b.target}: ${b.reason}`),
+		...[...reconcile, ...featureConflicts(other)].map(
+			(b) => `${b.target}: ${b.reason}`,
+		),
 		...tieDiagnostics(picked, repo.facts.branch),
 		...(picked.untold ?? []).map((why) => `cannot tell its feature: ${why}`),
 		...side.diagnostics,
@@ -241,6 +294,8 @@ export const readStatus = (cwd: string, pick: Pick = pickLatest) => {
 		badReports,
 		picked,
 		observed,
+		/** The `branch:` of each flat brief that names one, by its file. */
+		briefBranches: artifacts.briefBranches,
 		parts,
 		reconcile,
 		diagnostics,

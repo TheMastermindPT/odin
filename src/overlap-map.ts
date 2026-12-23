@@ -18,29 +18,39 @@ import type { Dependency, Side } from "./overlap-kinds.ts";
 
 export type Maps = readonly (EffortMap & { readonly path: string })[];
 
-/** The maps of the checkout at `root`, and why any of them cannot be read. */
+/** The maps of the checkout at `root`, why any of them cannot be read (a skipped file that
+    may be a damaged map included), and a note for each other file skipped. */
 export const mapsAt = (
 	root: string,
 ): {
 	readonly maps: Maps;
 	readonly problems: readonly string[];
+	readonly notes: readonly string[];
 } => {
 	try {
 		const at = realPath(root);
-		const reads = readMaps({ root: at, home: at });
+		const { reads, skipped } = readMaps({ root: at, home: at });
 		return {
 			maps: reads.flatMap(({ map, path }) =>
 				map === null ? [] : [{ ...map, path }],
 			),
-			problems: reads.flatMap(({ map, path, problems }) =>
-				map === null
-					? [`${path} cannot be read: ${problems[0] ?? "broken"}`]
-					: [],
-			),
+			problems: [
+				...reads.flatMap(({ map, path, problems }) =>
+					map === null
+						? [`${path} cannot be read: ${problems[0] ?? "broken"}`]
+						: [],
+				),
+				...skipped.filter((s) => s.mayHide).map((s) => s.note),
+			],
+			notes: skipped.filter((s) => !s.mayHide).map((s) => s.note),
 		};
 	} catch (error) {
 		const why = error instanceof Error ? error.message : String(error);
-		return { maps: [], problems: [`the maps cannot be read: ${why}`] };
+		return {
+			maps: [],
+			problems: [`the maps cannot be read: ${why}`],
+			notes: [],
+		};
 	}
 };
 

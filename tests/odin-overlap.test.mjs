@@ -22,7 +22,13 @@ import { mergeOf } from "../src/overlap-merge.ts";
 import { runCommand, runFeature } from "../src/run.ts";
 import { mergeNews, recheckNews } from "../src/run-overlap-watch.ts";
 import { fakeClaude } from "./helpers/fake-claude.mjs";
-import { item, mapOf, putMap } from "./helpers/maps.mjs";
+import {
+	DAMAGED_MAPS,
+	item,
+	mapOf,
+	PLAIN_PAGES,
+	putMap,
+} from "./helpers/maps.mjs";
 import {
 	commonDirOf,
 	featureFile,
@@ -340,10 +346,33 @@ describe("odin overlap: the result of each pair", () => {
 			const { pair } = pairOf(w.main);
 			expect(pair.result).toBe("clear");
 			expect(pair.notes).toEqual(["beta: not in any map, dependency unknown"]);
-			put(w.main, "docs/maps/broken.md", "# no map block here\n");
+			put(w.main, "docs/maps/broken.md", "```odin-map\n{ nope }\n");
 			const broken = pairOf(w.main).pair;
 			expect(broken.result).toBe("unknown");
 			expect(broken.reason).toMatch(/docs\/maps\/broken\.md cannot be read/);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a file with no map block is named and blocks nothing; one that may be a damaged map leaves no pair clear",
+		() => {
+			const w = fleet();
+			change(w.a, { "src/a.ts": "a\n" });
+			change(w.b, { "src/b.ts": "b\n" });
+			for (const [what, text] of PLAIN_PAGES) {
+				put(w.main, "docs/maps/broken.md", text);
+				expect(pairOf(w.main).pair.result, what).toBe("clear");
+			}
+			expect(overlap(w.main, ["--get", "diagnostics"]).text).toContain(
+				"docs/maps/broken.md: not read as a map (no odin-map block)",
+			);
+			for (const [what, text] of DAMAGED_MAPS) {
+				put(w.main, "docs/maps/broken.md", text);
+				const { pair } = pairOf(w.main);
+				expect(pair.result, what).toBe("unknown");
+				expect(pair.reason, what).toContain("docs/maps/broken.md");
+			}
 		},
 		TIMEOUT,
 	);

@@ -13,6 +13,8 @@
 // Importable: parseWorktreePorcelain, listWorktrees.
 
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { realPosix } from "./real-path.mjs";
 
 const HEADS = "refs/heads/";
@@ -66,8 +68,22 @@ export const parseWorktreePorcelain = (text) =>
 		.filter((lines) => lines.length > 0)
 		.map(parseStanza);
 
+/** Where the files of the main worktree listed at `path` are. Git lists a submodule by its
+    git folder (`<parent>/.git/modules/<name>`), which has no `.git` in it and whose
+    config names the working folder; `path` itself when git cannot tell. */
+const workingFolder = (path) => {
+	if (existsSync(join(path, ".git"))) return path;
+	const res = spawnSync(
+		"git",
+		["--no-optional-locks", "-C", path, "rev-parse", "--show-toplevel"],
+		{ encoding: "utf-8", windowsHide: true },
+	);
+	return (res.status === 0 && res.stdout.trim()) || path;
+};
+
 /** Every worktree of the repository at `cwd` (parseWorktreePorcelain), paths made
-    realPosix; read with `--no-optional-locks`. Throws when git fails. */
+    realPosix, a submodule's main one its working folder; read with
+    `--no-optional-locks`. Throws when git fails. */
 export const listWorktrees = (cwd) => {
 	const res = spawnSync(
 		"git",
@@ -85,8 +101,10 @@ export const listWorktrees = (cwd) => {
 			.split(/\r?\n/)[0];
 		throw new Error(`git worktree list failed: ${why}`);
 	}
-	return parseWorktreePorcelain(res.stdout).map((entry) => ({
+	return parseWorktreePorcelain(res.stdout).map((entry, i) => ({
 		...entry,
-		path: realPosix(entry.path),
+		path: realPosix(
+			i === 0 && !entry.bare ? workingFolder(entry.path) : entry.path,
+		),
 	}));
 };

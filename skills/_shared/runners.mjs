@@ -33,8 +33,8 @@
 // whose glob matches a test names its runner and the folder it runs from, whatever
 // detection would say; a test it matches outside that folder is an OdinConfigError.
 //
-// Importable: runnerTail, runnerFor, detectRunners, readTestDir, runnerAt,
-// isPythonManifest, VENV_PYTHONS.
+// Importable: runnerTail, runnerFor, detectRunners, uninstalledRunners, readTestDir,
+// runnerAt, isPythonManifest, VENV_PYTHONS.
 
 import { existsSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
@@ -335,13 +335,13 @@ const claimedFolder = (dir, read) => {
 
 // ---- Jest projects, read without running anything ----
 
-/** True when the package.json at `file` lists jest as a dependency; false when it
+/** True when the package.json at `file` lists `name` as a dependency; false when it
     cannot be read or parsed (odin doctor reports such a file on its own line). */
-const dependsOnJest = (file) => {
+const dependsOn = (file, name) => {
 	try {
 		const pkg = JSON.parse(readFileSync(file, "utf-8"));
 		return [pkg?.dependencies, pkg?.devDependencies].some(
-			(deps) => deps && typeof deps === "object" && Object.hasOwn(deps, "jest"),
+			(deps) => deps && typeof deps === "object" && Object.hasOwn(deps, name),
 		);
 	} catch {
 		return false;
@@ -357,7 +357,7 @@ const jestEvidence = (root, folder) => {
 	);
 	if (config !== undefined) return config;
 	const manifest = under(folder, "package.json");
-	return dependsOnJest(join(root, manifest))
+	return dependsOn(join(root, manifest), "jest")
 		? `${manifest} depends on jest`
 		: undefined;
 };
@@ -526,6 +526,47 @@ const jestEntries = (root, files) =>
 			const entry = entryOf("jest", folder, [shown], root);
 			return entry.evidence.at(-1) === RUNNERS.jest.missing ? [] : [entry];
 		});
+
+const PYTHON_DEPS = /^(?:[\w.-]*requirements[\w.-]*\.txt|pyproject\.toml)$/;
+// `pytest` at the start of a line or of a quoted text, a plugin (`pytest-cov`) left out.
+const NAMES_PYTEST = /(?:^[ \t]*|["'])pytest(?=\s*(?:$|["'=<>~!;[,@]))/m;
+
+/** True when the Python dependency file at `file` names pytest outside a comment; false
+    when it cannot be read. */
+const namesPytest = (file) => {
+	try {
+		return NAMES_PYTEST.test(
+			readFileSync(file, "utf-8").replace(/(^|\s)#.*/g, "$1"),
+		);
+	} catch {
+		return false;
+	}
+};
+
+/** The runners the dependency file at `path` (from the root) names. */
+const runnersNamedIn = (root, path) => {
+	const file = join(root, path);
+	if (baseName(path) === "package.json")
+		return ["vitest", "jest"].filter((name) => dependsOn(file, name));
+	return PYTHON_DEPS.test(baseName(path)) && namesPytest(file)
+		? ["pytest"]
+		: [];
+};
+
+/** The runners a dependency file in `files` names that are not installed for its folder,
+    as before the first install: `{ runner, manifest, why }`, once for each folder. */
+export const uninstalledRunners = (root, files) => {
+	const missing = new Map();
+	for (const manifest of files)
+		for (const runner of runnersNamedIn(root, manifest)) {
+			const folder = parentOf(manifest);
+			const { why } = runnerAt(root, folder, runner);
+			const key = `${runner} ${folder}`;
+			if (why !== undefined && !missing.has(key))
+				missing.set(key, { runner, manifest, why });
+		}
+	return [...missing.values()];
+};
 
 /** The runners the repository at `root` holds, from its file list `files` (paths from
     the root, `/`): each Playwright config, and each folder holding a project manifest

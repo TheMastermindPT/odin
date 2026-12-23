@@ -274,6 +274,7 @@ const ALL = schema.object({
 	fleet: schema.object({
 		...FLEET_PROPERTIES,
 		untied: schema.array(schema.object({ feature: str(), hint: str() })),
+		untied_briefs: schema.array(schema.object({ file: str(), branch: str() })),
 	}),
 	lines: schema.array(str()),
 });

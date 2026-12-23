@@ -917,6 +917,10 @@ describe("how many features are worth running", () => {
 				"linked: advice       map road: 2 can run now: a (Item a), b (Item b)",
 			]);
 			expect(dry([])).toEqual([]);
+			putMap(w.main, "road", "# Road\n");
+			expect(dry([`--worktree=${w.dir}`])).toEqual([
+				"linked: advice       docs/maps/road.md: not read as a map (no odin-map block)",
+			]);
 		},
 		TIMEOUT,
 	);
