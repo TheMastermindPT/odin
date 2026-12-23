@@ -19,7 +19,9 @@
 // says why not. `data.mode` tells `--all`, `--brief` and `--resolve` apart; plain
 // status has none, its data as it was. Plain status also reads the guidance files' staleness
 // (guidance-staleness.ts): `data.guidance` and its card line appear only when the
-// repository has guidance files or their state cannot be read.
+// repository has guidance files or their state cannot be read. The developer's recorded
+// decisions about the current feature (status-decisions.ts) are the same: `data.decisions`
+// and their lines appear only when there are some, or a record cannot be read.
 //
 // It writes nothing: no file, no index refresh (every git call `--no-optional-locks`),
 // no approval stamp (inspectApproval, never checkApproval or recordApproval). It is a
@@ -34,6 +36,8 @@ import { guidanceStaleness } from "./guidance-staleness.ts";
 import { statusNext } from "./next-step.ts";
 import { readBrief } from "./status-brief.ts";
 import { cardLines, showsGuidance } from "./status-card.ts";
+import { readDecisions } from "./status-decisions.ts";
+import { decisionLines } from "./status-decisions-card.ts";
 import { readFleet } from "./status-fleet.ts";
 import { readStatus } from "./status-read.ts";
 import { readResolve } from "./status-resolve.ts";
@@ -45,6 +49,8 @@ const plain = (cwd: string): CommandResult => {
 	const read = readStatus(cwd);
 	const { parts } = read;
 	const guidance = guidanceStaleness(read.repo.root);
+	const { report, diagnostics } = readDecisions(read);
+	const decided = decisionLines(report);
 	const next = statusNext(parts.next);
 	return {
 		status: "ok",
@@ -53,9 +59,10 @@ const plain = (cwd: string): CommandResult => {
 		data: {
 			...parts,
 			...(showsGuidance(guidance) ? { guidance } : {}),
-			lines: [...cardLines(parts, guidance), `NEXT: ${next}`],
+			...(report === null ? {} : { decisions: report }),
+			lines: [...cardLines(parts, guidance, decided), `NEXT: ${next}`],
 		},
-		diagnostics: read.diagnostics,
+		diagnostics: [...read.diagnostics, ...diagnostics],
 		next,
 	};
 };

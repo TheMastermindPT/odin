@@ -58,6 +58,10 @@ const noteFor = (command, mode = "bash", cwd = repo) =>
 
 const artifact = (name) => join(repo, ...ART.split("/"), name);
 
+// A `\\` separates folders on Windows only; elsewhere it is part of a file's name.
+const NATIVE_FILE =
+	process.platform === "win32" ? FILE.replaceAll("/", "\\") : FILE;
+
 describe("a shell write of an artifact", () => {
 	it.each([
 		["a heredoc", `cat > ${FILE} <<'EOF'\nstatus: ready\nEOF`],
@@ -90,10 +94,7 @@ describe("a shell write of an artifact", () => {
 		["Out-File", `'x' | Out-File ${FILE}`],
 		["a redirection", `'x' > ${FILE}`],
 		["Copy-Item", `Copy-Item notes.md ${FILE}`],
-		[
-			"WriteAllText",
-			`[IO.File]::WriteAllText('${FILE.replaceAll("/", "\\")}', 'x')`,
-		],
+		["WriteAllText", `[IO.File]::WriteAllText('${NATIVE_FILE}', 'x')`],
 		[
 			"[IO.File]::Copy onto it",
 			`[IO.File]::Copy('notes.md', '${FILE}', $true)`,
@@ -226,7 +227,8 @@ describe("the hook that runs after every shell command", () => {
 				const { status, stdout } = run({ tool_name, tool_input: write });
 				expect(status).toBe(0);
 				expect(toldClaude("PostToolUse", stdout)).toContain(artifact("t.md"));
-				expect(stdout).not.toContain("decision");
+				// Its keys only: the folder in the note may have any name.
+				expect(stdout).not.toMatch(/"(permissionD|d)ecision"/);
 			}
 		},
 		TEST_TIMEOUT,
