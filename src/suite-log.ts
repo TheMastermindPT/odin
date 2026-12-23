@@ -7,7 +7,7 @@
 // any git work tree is not recorded. A command that was stopped or never started is no
 // finished run.
 //
-// The line goes through proof-log.ts appendShardLine: one append-mode write, never a read,
+// The line goes through shard-line.mjs appendShardLine: one append-mode write, never a read,
 // so concurrent queues never split each other's lines. recordRun never throws: it returns
 // null, or a diagnostic for the queue to say on stderr; the command's exit code stays its
 // own.
@@ -16,6 +16,7 @@
 
 import { loadOdinConfig } from "../skills/_shared/odin-config.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
+import { appendShardLine } from "../skills/_shared/shard-line.mjs";
 import {
 	type GitState,
 	gitStateAt,
@@ -23,7 +24,6 @@ import {
 	SUITE_RUNS_SCHEMA,
 	suiteRunsFile,
 } from "../skills/_shared/suite-runs.mjs";
-import { appendShardLine } from "./proof-log.ts";
 
 /** The git state and time a run started with. */
 export type RunStart = {

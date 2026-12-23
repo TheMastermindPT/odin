@@ -44,6 +44,9 @@
 //   null) with each hit as `gate: {file, line, rule_id}` only, never the matched text;
 //   nothing goes to stdout and nothing is written to --out. Without the flag nothing
 //   is gated.
+// - A candidate packet is put on the review record (review-log.ts), so that the reports on
+//   it can be joined to its commit and contract; not one built with `--for-cross`. When it
+//   cannot be, a `packet not recorded:` diagnostic says why.
 
 import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -104,6 +107,7 @@ import {
 	normativeOf,
 	trackedAt,
 } from "./packet-writeset.ts";
+import { recordPacket } from "./review-log.ts";
 
 const USAGE =
 	"odin packet --mode build|intent|candidate|scout --slice-file <path> [--slice <id>] [--base <rev>] [--candidate <rev>] [--patch <path>] [--evidence <path>]... [--graph <json>] [--trigger <reason>] [--seam-fit <line>] [--do-not-read <path>]... [--for-cross] [--out <path>]";
@@ -335,6 +339,21 @@ const writeOut = (
 	return path;
 };
 
+/** Puts a candidate packet on the review record (review-log.ts), but none for a model
+    elsewhere: why it could not, or null. */
+const recordOf = (
+	{ options, located, revisions }: PacketModel,
+	rendered: Markdown,
+): string | null => {
+	if (revisions === null || options.forCross) return null;
+	const { root, feature, slice } = located;
+	return recordPacket(
+		{ root, rendered },
+		{ feature, file: slice.abs, named: options.slice },
+		revisions,
+	);
+};
+
 /** The review packet of a build, intent or candidate call, and its data. */
 const reviewPacket = (
 	options: PacketOptions,
@@ -349,8 +368,11 @@ const reviewPacket = (
 			{ status: built[i]?.status, ...built[i]?.data },
 		]),
 	);
+	const rendered = render(model, built);
 	return {
-		rendered: render(model, built),
+		rendered,
+		// Called once the packet is out: a packet that was refused is on no record.
+		record: () => recordOf(model, rendered),
 		data: {
 			mode: options.mode,
 			feature: model.located.feature,
@@ -410,15 +432,17 @@ const withContext = (options: PacketCall, cwd: AbsPath): PacketOptions => {
 const run = (args: readonly string[], cwd: AbsPath): CommandResult => {
 	const options = withContext(parsePacketArgs(args), cwd);
 	const notes: string[] = [];
-	const { rendered, data } =
+	const { rendered, data, record } =
 		options.mode === "scout"
-			? scoutPacket(options, cwd, notes)
+			? { ...scoutPacket(options, cwd, notes), record: () => null }
 			: reviewPacket(options, cwd, notes);
 	const gated = crossGateResult(options, rendered);
 	if (gated) return gated;
 	const packetPath = options.out
 		? { packet_path: writeOut(options.out, cwd, rendered) }
 		: {};
+	const unrecorded = record();
+	if (unrecorded !== null) notes.push(unrecorded);
 	const bytes = Buffer.byteLength(rendered);
 	return {
 		status: "ok",

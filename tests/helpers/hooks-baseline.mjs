@@ -63,6 +63,12 @@ const END_ASKS = {
 	timeout: 10,
 };
 
+const RECORD_REVIEW = {
+	type: "command",
+	command: 'node "${CLAUDE_PLUGIN_ROOT}/hooks/record-review.mjs"',
+	timeout: 10,
+};
+
 // Entries added on purpose since the pinned commits, each exactly as registered and
 // pinned by its own tests (W3a S3b: tests/guard-secret-reads.test.mjs). Only an entry
 // equal to one of these is left out of a comparison, so any change to it still fails.
@@ -92,6 +98,16 @@ const ADDED_ENTRIES = [
 					timeout: 10,
 				},
 			],
+		},
+	],
+	// The review record: tests/record-review.test.mjs.
+	["PostToolUse", { matcher: "SubagentHandback", hooks: [RECORD_REVIEW] }],
+	[
+		"SubagentStop",
+		{
+			matcher:
+				"^(odin:)?(slice-verifier|artifact-code-reviewer|artifact-coverage-reviewer)$",
+			hooks: [RECORD_REVIEW],
 		},
 	],
 	// The end of a question: tests/open-question.test.mjs.

@@ -6,8 +6,8 @@
 //   void acceptance  the proofs owed at the commit to accept again, then accept-again;
 //   no build_branch, or head equal to base  build-owed;
 //   gates (slice-gate.ts, by next-state.ts judgeBuilt);
-//   gate-passed: normal  review-or-accept (a question: whether the candidate review ran is no record); fast  continue-or-accept
-//   while the next slice file has no commit past it, else the walk goes on with this
+//   gate-passed: normal  accept-owed or review-or-accept, by the review record
+//   (next-review.ts); fast  continue-or-accept while the next slice file has no commit past it, else the walk goes on with this
 //   commit as the next base.
 // The first slice's base is integrationBase (call-context.ts); a later one's is the
 // earlier slice's accepted (or, fast, gate-passed) commit. Slices sharing one build
@@ -30,6 +30,7 @@ import {
 	type Where,
 } from "./next-parts.ts";
 import type { Lane, NextReads } from "./next-read.ts";
+import { reviewStep } from "./next-review.ts";
 import {
 	type Ending,
 	postBuild,
@@ -76,25 +77,6 @@ const acceptAgain = (slice: SliceView): Step | null => {
 		next: `none (the developer accepts ${slice.id} again: ${reason})`,
 		reason: `the acceptance of ${slice.id} is void`,
 		gate: { name: "acceptance", state: "void", evidence: [reason] },
-	});
-};
-
-const reviewOrAccept = (
-	slice: SliceView,
-	file: string,
-	{ candidate }: Range,
-): Step => {
-	const c7 = short(candidate);
-	return step({
-		state: "review-or-accept",
-		stage: "implement",
-		next: `none (odin next cannot tell whether the candidate review of ${slice.id} at ${c7} ran: run /odin:implement ${file} to review it, or the developer accepts it, then odin accept)`,
-		reason: `the gates of ${slice.id} pass at ${c7}; candidate reviews are not recorded`,
-		gate: {
-			name: "acceptance",
-			state: "awaiting",
-			evidence: [`acceptance: ${slice.acceptance?.state ?? "no record"}`],
-		},
 	});
 };
 
@@ -256,11 +238,25 @@ class FeatureWalk {
 		return { commit: candidate, base, lane };
 	}
 
+	/** The step of gate-passed `slice` in the normal lane, by its recorded reviews. */
+	reviewed(slice: SliceView, range: Range): Step {
+		const name = this.r.contractName({
+			feature: this.feature.slug,
+			contract: this.contract(slice),
+			abs: this.r.abs(slice.file),
+		});
+		const asked = {
+			id: slice.id,
+			file: this.r.open(slice.file),
+			acceptance: slice.acceptance?.state ?? "no record",
+		};
+		return reviewStep(this.r, asked, { name, ...range });
+	}
+
 	/** The step of gate-passed slice `i`, or null when the walk goes on past it. */
 	passed(i: number, built: Range, lane: Lane): Step | null {
 		const slice = this.slices[i] as SliceView;
-		if (!lane.fast)
-			return reviewOrAccept(slice, this.r.open(slice.file), built);
+		if (!lane.fast) return this.reviewed(slice, built);
 		const next = this.slices[i + 1];
 		if (next === undefined || this.started(next, built)) return null;
 		return step({

@@ -22,6 +22,8 @@
 // repository or under `.odin/` is none. A
 // findings table with no resolution or triage column, or one marking no row fixed, adds a
 // `warning:` diagnostic, so a fallback to the full packet is never silent.
+// A candidate fix packet written to `--out` is put on the review record (review-log.ts)
+// with the hash of its full packet, whose review it stands for.
 // An input that cannot be read is broken (exit 2), its summary `fix-packet: cannot
 // build, send the full packet: <why>`, never a fix packet (degrade-distinguishes-broken).
 
@@ -51,6 +53,7 @@ import {
 } from "./fix-packet-parts.ts";
 import { gitTop } from "./git.ts";
 import type { AbsPath } from "./packet-types.ts";
+import { recordFixPacket } from "./review-log.ts";
 
 const USAGE =
 	"odin fix-packet --mode intent|candidate --full <path> --findings <path> (--prior <rev> --candidate <rev> | --prior-packet <path>) [--out <path>]";
@@ -289,6 +292,7 @@ const build = (options: Options, cwd: AbsPath) => {
 		decision.rendered === null ? null : Buffer.byteLength(decision.rendered);
 	return {
 		decision,
+		full,
 		warnings: fixedWarnings(fixed),
 		data: {
 			packet: decision.packet,
@@ -318,6 +322,19 @@ const written = (options: Options, cwd: AbsPath, rendered: string) => {
 	};
 };
 
+/** Puts a candidate fix packet on the review record: the diagnostic when it could not.
+    Without --out nobody gets the packet, so there is nothing to record. */
+const recorded = (
+	{ mode, out, candidate = "" }: Options,
+	cwd: AbsPath,
+	{ rendered, full }: { readonly rendered: string; readonly full: Full },
+): string[] => {
+	if (mode !== "candidate" || !out) return [];
+	const packet = { root: gitTop(cwd), rendered };
+	const problem = recordFixPacket(packet, full.text, candidate);
+	return problem === null ? [] : [problem];
+};
+
 const run = (args: readonly string[], cwd: AbsPath): CommandResult => {
 	const options = parseOptions(args);
 	let built: ReturnType<typeof build>;
@@ -330,17 +347,17 @@ const run = (args: readonly string[], cwd: AbsPath): CommandResult => {
 			summary: `fix-packet: cannot build, send the full packet: ${why}`,
 		};
 	}
-	const { decision, data, warnings } = built;
-	const out =
-		decision.packet === "fix" && decision.rendered !== null
-			? written(options, cwd, decision.rendered)
-			: {};
+	const { decision, data, warnings, full } = built;
+	const isSent = decision.packet === "fix" && decision.rendered !== null;
+	const rendered = isSent ? (decision.rendered ?? "") : "";
+	const out = isSent ? written(options, cwd, rendered) : {};
+	const unrecorded = isSent ? recorded(options, cwd, { rendered, full }) : [];
 	return {
 		status: "ok",
 		exitCode: 0,
 		summary: `fix-packet ${options.mode}: ${decision.packet} (${decision.why})`,
 		data: { ...data, ...out },
-		diagnostics: warnings,
+		diagnostics: [...warnings, ...unrecorded],
 	};
 };
 

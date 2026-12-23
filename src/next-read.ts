@@ -369,6 +369,8 @@ export const readNext = (
 		reaches,
 		contractOf: (abs: string) => sliceIdOf(abs),
 		contractsOf,
+		/** What the proof and review records know a contract by. */
+		contractName: nameOf,
 		docAt: (file: string) => docAt(join(home, file)),
 		textOf: (file: string) => readFileSync(join(home, file), "utf-8"),
 		/** The slices the intent at `file` plans after the first one (later-slices.mjs). */

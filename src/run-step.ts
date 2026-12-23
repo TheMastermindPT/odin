@@ -44,6 +44,7 @@ const PERSON: readonly Starter[] = [];
 export const STATES: { readonly [state: string]: readonly Starter[] } = {
 	"accept-again": PERSON,
 	"accept-before-validate": PERSON,
+	"accept-owed": PERSON,
 	approve: PERSON,
 	"brief-unfinished": AGENT,
 	"build-owed": AGENT,
