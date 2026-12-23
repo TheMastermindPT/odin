@@ -21,12 +21,13 @@ import {
 	loadOdinConfig,
 	type OdinConfig,
 	OdinConfigError,
+	parseConfigJson,
 } from "../skills/_shared/odin-config.mjs";
 import {
 	LANE_CONFIG_FILE,
 	LANE_CONFIG_FILES,
 } from "../skills/_shared/source-vocab.mjs";
-import { type GitRun, gitProblem } from "./git.ts";
+import { type GitRun, gitProblem, noRepoFix } from "./git.ts";
 import {
 	countStates,
 	type GuidanceFile,
@@ -129,8 +130,15 @@ export const gitCheck = (version: GitRun, top: GitRun): Check => {
 		const what = version.status === null ? "git not found" : "git not usable";
 		return check("git", "problem", `${what}: ${gitProblem(version)}`);
 	}
-	if (!top.ok)
-		return check("git", "problem", `not a git repository: ${gitProblem(top)}`);
+	if (!top.ok) {
+		const fix = noRepoFix(top);
+		return check(
+			"git",
+			"problem",
+			`not a git repository: ${gitProblem(top)}`,
+			fix === null ? [] : [`fix: ${fix}`],
+		);
+	}
 	return check(
 		"git",
 		"ok",
@@ -236,7 +244,7 @@ export type ConfigRead =
 
 /** The "runners" entries of a checked config's text, each as its JSON. */
 const rawEntries = (text: string): string[] => {
-	const parsed: unknown = JSON.parse(text);
+	const parsed = parseConfigJson(text);
 	const runners =
 		typeof parsed === "object" && parsed !== null && "runners" in parsed
 			? parsed.runners

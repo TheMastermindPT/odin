@@ -356,8 +356,9 @@ describe("odin map plan: which map, output and schema", () => {
 		() => {
 			const dir = repo();
 			expect(mapPlan(dir).exitCode).toBe(2);
+			putMap(dir, "README", "# How we keep maps\n");
 			putMap(dir, "one", mapOf("one", [item("a")]));
-			expect(mapPlan(dir).envelope.data.effort).toBe("one");
+			expect(mapPlan(dir).envelope.data?.effort).toBe("one");
 			putMap(dir, "two", mapOf("two", [item("b")]));
 			const several = mapPlan(dir);
 			expect(several.exitCode).toBe(2);

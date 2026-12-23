@@ -21,6 +21,8 @@
 //   9. next        every slice of the current feature is finished: `odin next`, which reads
 //                  what comes after them (a planned slice, a review, the validation);
 //  10. start       nothing in progress: the plugin's entry skills.
+// The current feature here is one that names the branch: one shown only as the most
+// recently changed gives no step, as in `odin next`, and the start step names it.
 // Steps 2-4 look at the current feature (intent, then slices in order) and then the
 // active flat briefs. A drifted handoff, or one from another branch, is a reconcile
 // (step 1), never a handoff. Slices that are already accepted (or marked done with no
@@ -66,6 +68,8 @@ export type Observed = {
 	readonly branch: string;
 	readonly broken: readonly Broken[];
 	readonly feature: FeatureView | null;
+	/** With no `feature`: the one shown only as the most recently changed. */
+	readonly elsewhere?: string;
 	readonly briefs: readonly BriefView[];
 	readonly handoff: Handoff;
 	readonly drafts: number;
@@ -86,7 +90,7 @@ const statusText = (view: FileView | BriefView): string =>
 	typeof view.status === "string" ? view.status : "no status";
 
 /** Where the current feature's states contradict each other. */
-const featureConflicts = (feature: FeatureView | null): Broken[] => {
+export const featureConflicts = (feature: FeatureView | null): Broken[] => {
 	if (feature === null) return [];
 	if (feature.intent === null)
 		return feature.slices.length > 0
@@ -236,10 +240,14 @@ const finishedStep = (feature: FeatureView | null): Next | null =>
 			)
 		: null;
 
-const startStep = (): Next => {
+const startStep = (elsewhere: string | undefined): Next => {
 	const skills = ENTRY_SKILLS.filter(hasSkill).map((name) => `/odin:${name}`);
 	const start = skills.length > 0 ? `: start with ${skills.join(" or ")}` : "";
-	return step("start", `nothing in progress${start}`, null);
+	const why =
+		elsewhere === undefined
+			? "nothing in progress"
+			: `no feature names this branch (${elsewhere} is only the most recently changed)`;
+	return step("start", `${why}${start}`, null);
 };
 
 /** The next action for what status observed, by the fixed precedence above. */
@@ -259,5 +267,5 @@ export const nextStep = (observed: Observed): Next => {
 	if (next) return next;
 	if (observed.drafts > 0)
 		return step("issue", `/odin:issue (${draftsWord(observed.drafts)})`, null);
-	return finishedStep(observed.feature) ?? startStep();
+	return finishedStep(observed.feature) ?? startStep(observed.elsewhere);
 };

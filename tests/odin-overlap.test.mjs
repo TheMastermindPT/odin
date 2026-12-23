@@ -340,7 +340,7 @@ describe("odin overlap: the result of each pair", () => {
 			const { pair } = pairOf(w.main);
 			expect(pair.result).toBe("clear");
 			expect(pair.notes).toEqual(["beta: not in any map, dependency unknown"]);
-			put(w.main, "docs/maps/broken.md", "# no map block here\n");
+			put(w.main, "docs/maps/broken.md", "```odin-map\n{ nope }\n");
 			const broken = pairOf(w.main).pair;
 			expect(broken.result).toBe("unknown");
 			expect(broken.reason).toMatch(/docs\/maps\/broken\.md cannot be read/);

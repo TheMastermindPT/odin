@@ -7,7 +7,9 @@
 // gitignored); any other under the worktree's top folder.
 //
 // An absent `docs/maps/` is no maps. One that cannot be listed (a link to a missing
-// folder, a file) throws, never "0 maps" (degrade-distinguishes-broken).
+// folder, a file) throws, never "0 maps" (degrade-distinguishes-broken). Another Markdown
+// file there (a README, a game level) is no map and is left out unless it is named; one
+// that means to be a map (map-file.ts meansMap) is listed, however broken.
 
 import {
 	type Dirent,
@@ -18,7 +20,12 @@ import {
 } from "node:fs";
 import { isAbsolute, join, posix } from "node:path";
 import { realPosix } from "../skills/_shared/real-path.mjs";
-import { EFFORT_PATTERN, type EffortMap, parseMap } from "./map-file.ts";
+import {
+	EFFORT_PATTERN,
+	type EffortMap,
+	meansMap,
+	parseMap,
+} from "./map-file.ts";
 import type { AbsPath } from "./packet-types.ts";
 
 const MAPS_DIR = "docs/maps";
@@ -39,6 +46,13 @@ export type MapRead = {
 const messageOf = (error: unknown): string =>
 	error instanceof Error ? error.message : String(error);
 
+/** False only for a file read whole that is no map (map-file.ts meansMap): one that
+    cannot be read stays listed, and readMap says why. */
+const mayBeMap = (abs: string): boolean => {
+	const read = readText(abs);
+	return "problem" in read || meansMap(read.text);
+};
+
 /** The efforts with a map file under `root`, by name; [] without `docs/maps/`. */
 export const listEfforts = (root: AbsPath): string[] => {
 	const dir = join(root, ...MAPS_DIR.split("/"));
@@ -58,6 +72,7 @@ export const listEfforts = (root: AbsPath): string[] => {
 	}
 	return entries
 		.filter((e) => !e.isDirectory() && e.name.endsWith(".md"))
+		.filter((e) => mayBeMap(join(dir, e.name)))
 		.map((e) => e.name.slice(0, -".md".length))
 		.sort();
 };

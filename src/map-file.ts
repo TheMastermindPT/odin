@@ -15,7 +15,7 @@
 // file is there and inside the repository is map-read.ts's (it needs the file system).
 // Pure: text in, the map or its problems out.
 
-import { parseFences } from "../skills/_shared/fences.mjs";
+import { type Fence, parseFences } from "../skills/_shared/fences.mjs";
 import { needsNotes, needsProblems } from "./map-needs.ts";
 
 export const EFFORT_PATTERN = /^[a-z0-9][a-z0-9._-]*$/i;
@@ -91,6 +91,37 @@ const blockOf = (text: string): { json: string } | { problem: string } => {
 			problem: `${blocks.length} ${LANG} blocks, expected exactly one`,
 		};
 	return { json: only.lines.join("\n") };
+};
+
+// A map's own marks: the opening line of its block, a misspelt or indented one too, or
+// two of its keys, for a block that lost that line or was given another language.
+const MAP_FENCE = /^[ \t>\uFEFF]*(?:`{3,}|~{3,}).*\bodin[-_ ]?map\b/im;
+const MAP_KEYS = [/"effort"\s*:/, /"depends_on"\s*:/];
+const MAP_NAME = /\bodin[-_ ]?map\b/i;
+const DATA_LANG = /^(?:json.*)?$/;
+
+/** True when `fence`, never closed, took in the map block after it: a page that shows a
+    block inside a fence has to use a longer one, or the other mark. */
+const tookMap = ({ marker, ticks, lines }: Fence): boolean =>
+	lines.some(
+		(line) =>
+			MAP_FENCE.test(line) && line.trim().startsWith(marker.repeat(ticks)),
+	);
+
+/** True when `text` means to be a map, broken or not. A closed fence in any other
+    language is left out first: a page about maps may show one there. */
+export const meansMap = (text: string): boolean => {
+	const shown = parseFences(text).fences.filter(
+		(fence) =>
+			!DATA_LANG.test(fence.lang) &&
+			!MAP_NAME.test(fence.info) &&
+			!tookMap(fence),
+	);
+	const rest = text
+		.split(/\r?\n/)
+		.filter((_, i) => !shown.some((f) => f.start <= i + 1 && i + 1 <= f.end))
+		.join("\n");
+	return MAP_FENCE.test(rest) || MAP_KEYS.every((key) => key.test(rest));
 };
 
 const unknownKeys = (

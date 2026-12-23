@@ -29,6 +29,8 @@
 import {
 	CONFIG_PATH,
 	type OdinConfig,
+	OdinConfigError,
+	parseConfigJson,
 	parseOdinConfig,
 } from "../skills/_shared/odin-config.mjs";
 import { detectRunners } from "../skills/_shared/runners.mjs";
@@ -45,15 +47,9 @@ const isObject = (value: unknown): value is Json =>
 
 /** The JSON object in `text`; anything else throws the parser's own error. */
 const objectOf = (text: string): Json => {
-	let value: unknown;
-	try {
-		value = JSON.parse(text);
-	} catch {
-		value = undefined;
-	}
+	const value = parseConfigJson(text);
 	if (isObject(value)) return value;
-	parseOdinConfig(text);
-	throw new Error(`${CONFIG_PATH}: must be a JSON object`);
+	throw new OdinConfigError("must be a JSON object");
 };
 
 /** `config` with `$schema` added first when missing; any `$schema` is kept. */

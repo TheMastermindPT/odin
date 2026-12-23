@@ -234,6 +234,47 @@ describe("odin map check: broken maps", () => {
 	);
 });
 
+describe("odin map check: files in docs/maps/ that are no map", () => {
+	const block = mapText(mapOf("x", [item("a")]));
+	const fence = "```";
+
+	it(
+		"a README, a game level or an example inside another fence is left alone; named, it is broken",
+		() => {
+			const dir = repo();
+			putMap(dir, "level1", '# Level 1\n\n```json\n{ "items": [] }\n```\n');
+			putMap(dir, "README", `# Maps\n\n\`\`\`\`markdown\n${block}\`\`\`\`\n`);
+			const none = mapCheck(dir);
+			expect(none.exitCode, JSON.stringify(none.envelope)).toBe(0);
+			expect(none.envelope.data.maps).toEqual([]);
+			putMap(dir, "real", mapOf("real", [item("a")]));
+			const { exitCode, envelope } = mapCheck(dir);
+			expect(exitCode).toBe(0);
+			expect(envelope.data.maps.map((m) => m.effort)).toEqual(["real"]);
+			said(broken(dir, ["README"]), /README\.md: no odin-map block/);
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		["an odin-map block that never closes", "```odin-map\n{\n"],
+		["an odin-map block that is not JSON", "```odin-map\n{ nope }\n```\n"],
+		["a fence left open before the block", `${fence}js\nlet a;\n${block}`],
+		["a misspelt block name", block.replace("odin-map", "odin_map")],
+		["a block renamed json", block.replace("odin-map", "json")],
+		["a block that lost its opening line", block.replace("```odin-map", "")],
+		["an indented block", block.replace("```odin-map", "     ```odin-map")],
+	])(
+		"%s still means to be a map: broken, never left out",
+		(_name, text) => {
+			const dir = repo();
+			putMap(dir, "x", text);
+			said(broken(dir), /docs\/maps\/x\.md: /);
+		},
+		TIMEOUT,
+	);
+});
+
 describe("odin map check: acceptable and uncertain", () => {
 	it(
 		"pin 3: a done item that depends on a todo one is uncertain (exit 0), naming both",

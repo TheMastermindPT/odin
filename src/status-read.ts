@@ -12,7 +12,8 @@
 // of its own); with several, or with none naming it, the one whose files changed
 // most recently (then by name). Whether a slice is finished is not recorded in any file,
 // so "slices not all done" cannot pick it; the branch is the developer's own statement of
-// what they are on. When several name the branch, a diagnostic lists them.
+// what they are on. When several name the branch, a diagnostic lists them. One picked only
+// as the most recently changed is shown for context: the next step is never its.
 // `--all` has no such fallback (pickNamed): a row shows a feature only when its branch is
 // named, there or in a slice's acceptance record.
 
@@ -33,7 +34,7 @@ import {
 import type { CardInput, CurrentBy, Features } from "./status-card.ts";
 import { readRepo } from "./status-git.ts";
 import { homeOf } from "./status-home.ts";
-import { nextStep, toReconcile } from "./status-next.ts";
+import { featureConflicts, nextStep, toReconcile } from "./status-next.ts";
 
 const changedAt = (feature: FeatureView): number =>
 	feature.last_changed === null
@@ -170,10 +171,13 @@ export const readStatus = (cwd: string, pick: Pick = pickLatest) => {
 		home: home.root,
 		broken: artifacts.broken,
 	});
+	// A feature shown only as the latest changed is another branch's: its step is not ours.
+	const other = picked.currentBy === "latest-change" ? picked.current : null;
 	const observed = {
 		branch: repo.facts.branch,
 		broken: [...artifacts.broken, ...side.broken],
-		feature: picked.current,
+		feature: other === null ? picked.current : null,
+		...(other === null ? {} : { elsewhere: other.slug }),
 		briefs: "status" in artifacts.briefs ? [] : artifacts.briefs.active,
 		handoff: side.handoff,
 		drafts: side.issue_drafts.status === "ok" ? side.issue_drafts.pending : 0,
@@ -193,7 +197,9 @@ export const readStatus = (cwd: string, pick: Pick = pickLatest) => {
 		next,
 	};
 	const diagnostics = [
-		...reconcile.map((b) => `${b.target}: ${b.reason}`),
+		...[...reconcile, ...featureConflicts(other)].map(
+			(b) => `${b.target}: ${b.reason}`,
+		),
 		...tieDiagnostics(picked, repo.facts.branch),
 		...(picked.untold ?? []).map((why) => `cannot tell its feature: ${why}`),
 		...side.diagnostics,

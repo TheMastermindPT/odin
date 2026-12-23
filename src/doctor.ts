@@ -66,6 +66,7 @@ import {
 	listFiles,
 	nulFields,
 	runGit,
+	topRun,
 } from "./git.ts";
 import { guidanceStaleness } from "./guidance-staleness.ts";
 import { doctorNext } from "./next-step.ts";
@@ -141,7 +142,7 @@ const runChecks = (
 	env: NodeJS.ProcessEnv,
 ): { root: string; checks: Check[] } => {
 	const version = runGit(cwd, ["--version"]);
-	const top = runGit(cwd, ["rev-parse", "--show-toplevel"]);
+	const top = topRun(cwd);
 	const { root, files } = repoOf(cwd, version, top);
 	const trackedFiles = trackedFilesOf(root, files);
 	const config = readConfig(root);
