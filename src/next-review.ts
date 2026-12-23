@@ -86,7 +86,8 @@ export const reviewStep = (r: NextReads, slice: Slice, ask: Ask): Step => {
 			return null;
 		}
 	};
-	const state = reviewState({ record, changed }, ask);
+	const isCommit = (sha: string) => r.commitOf(sha) !== null;
+	const state = reviewState({ record, changed, isCommit }, ask);
 	if (state.kind === "clean") return acceptOwed(slice, ask, state);
 	const known = state.kind === "none" ? null : state.known.join("; ");
 	return reviewOrAccept(slice, ask, known);

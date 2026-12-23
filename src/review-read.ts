@@ -5,9 +5,9 @@
 // a packet of this commit, base and contract, in candidate mode, read whole, its inspection
 // complete, no check left to run, and its text no contradiction of its result line. A
 // report that names no known packet counts by the commit it names, and is never clean.
-// A blocker reported at a commit stays with that commit, whatever packet, base or contract
-// it was reported on, until there is a new commit: one that a result line counts, or one in
-// the text of a report with no such line. A word in the text beside a line is no blocker.
+// A blocker that a result line counts stays with its commit, whatever packet, base or
+// contract it was reported on, until there is a new commit. A blocker read from the text
+// holds until a later complete report of the same role.
 //
 // A fix packet stands for the full one for artifact-code-reviewer alone, and only when that
 // role's report on a full packet of the commit before the fix was complete.
@@ -16,8 +16,8 @@
 // tests, documents and `.odin/` (isUnread): those files are named, since nobody read them.
 //
 // Anything else is `open`, with what is known. A line that cannot be read, or a blocker in a
-// report that names no commit odin knows, may be of this candidate unless it is older than
-// its packet, so it keeps the slice open.
+// report that names no commit git knows, may be of this candidate, so it keeps the slice
+// open until there is a newer packet and a newer report of every role.
 //
 // Importable: reviewState, ReviewState, Reads, Ask.
 
@@ -41,6 +41,8 @@ export type Reads = {
 	readonly record: ReturnType<typeof readReviewRecord>;
 	/** The files that differ between two commits, or null when git cannot tell. */
 	readonly changed: (from: Rev, to: Rev) => readonly RepoPath[] | null;
+	/** Whether git knows a commit by this hash. */
+	readonly isCommit: (sha: Rev) => boolean;
 };
 
 /** A contract built at base..candidate. */
@@ -80,12 +82,16 @@ const isUnread = (path: RepoPath): boolean => {
 	);
 };
 
+const unreadLine = ({ result, doubt }: ReviewLine): string => {
+	if (result !== "no-result-line")
+		return `its text contradicts its result line (${doubt})`;
+	return `its report has no result line${doubt ? ` (${doubt})` : ""}`;
+};
+
 /** What keeps the report `review` on `commit` from being complete, or null. */
 const gapIn = (review: ReviewLine, commit: Rev): string | null => {
-	const { result, doubt, inspection, mode, candidate, read } = review;
-	if (result === "no-result-line") return "its report has no result line";
-	if (result !== "read")
-		return `its text contradicts its result line (${doubt})`;
+	const { result, inspection, mode, candidate, read } = review;
+	if (result !== "read") return unreadLine(review);
 	if (inspection !== "complete") return `its inspection is ${inspection}`;
 	if (mode !== "candidate") return "it does not say it reviewed a candidate";
 	if (candidate !== commit) return "it names another candidate";
@@ -99,16 +105,11 @@ const counted = (n: number, what: string): string =>
 const checksIn = ({ needs_run: n }: ReviewLine): string | null =>
 	n === 0 ? null : `${counted(n, "needs-run check")} to settle`;
 
-/** A blocker told in a report with no result line, which counts none. */
-const isUncounted = ({ result, doubt }: ReviewLine): boolean =>
-	result === "no-result-line" && doubt === "blocker";
-
-/** The blockers in the reports `all` of a role at one commit, the most one report has, or
-    null with none. */
+/** The blockers counted in the reports `all` of a role at one commit, the most one report
+    has, or null with none. */
 const blockersIn = (all: readonly ReviewLine[]): string | null => {
 	const most = Math.max(0, ...all.map(({ blockers }) => blockers));
-	if (most > 0) return `${counted(most, "blocker")} reported`;
-	return all.some(isUncounted) ? "a blocker in its text" : null;
+	return most === 0 ? null : `${counted(most, "blocker")} reported`;
 };
 
 /** What the record says of a commit. */
@@ -124,7 +125,7 @@ type Reviewed = {
 
 /** A reader of the record's reports, for the packets `packets` of the slice of `ask`. */
 const reviewsOf = (
-	{ records, doubts }: Reads["record"],
+	{ record: { records, doubts }, isCommit }: Reads,
 	packets: readonly PacketLine[],
 ) => {
 	const reviews = records.filter((r): r is ReviewLine => r.kind === "review");
@@ -171,32 +172,32 @@ const reviewsOf = (
 		review.read === "unknown-packet" ||
 		isOnFull(review, commit) ||
 		fixOf(review, commit) !== undefined;
-	const places = new Set(commits.values());
 	/** What may be a blocker of any commit: the lines that cannot be read, and the blockers
-	    in reports that name no commit of a packet. */
+	    in reports that name no packet and no commit. */
 	const homeless = [
 		...doubts,
 		...reviews
 			.filter(
 				(r) =>
-					blockersIn([r]) !== null &&
+					(r.blockers > 0 ||
+						(r.result === "no-result-line" && r.doubt === "blocker")) &&
 					r.mode !== "intent" &&
 					!commits.has(r.packet_sha256 ?? "") &&
-					!places.has(r.candidate ?? ""),
+					!(r.candidate && isCommit(r.candidate)),
 			)
 			.map(({ role, at }) => ({
 				why: `a blocker of ${role} names no commit odin knows`,
 				until: Date.parse(at),
 			})),
 	];
-	/** Those that may be of `commit`: none is older than its packet. */
-	const unread = (commit: Rev): string[] => {
-		const first = packets.find((p) => p.commit === commit);
-		return first === undefined
-			? []
-			: homeless
-					.filter(({ until }) => until > Date.parse(first.at))
-					.map(({ why }) => why);
+	/** Those that may be of `commit`: not older than both its newest packet and `reports`. */
+	const unread = (commit: Rev, reports: readonly ReviewLine[]): string[] => {
+		const packet = packets.findLast((p) => p.commit === commit);
+		if (packet === undefined) return [];
+		const since = Math.min(
+			...[packet, ...reports].map(({ at }) => Date.parse(at)),
+		);
+		return homeless.filter(({ until }) => until > since).map(({ why }) => why);
 	};
 	return (commit: Rev): Reviewed => {
 		const own = REVIEW_ROLES.map((role) => {
@@ -210,15 +211,16 @@ const reviewsOf = (
 						baseGapIn(newest, commit)));
 			return { role, newest, why };
 		});
+		const reports = own.flatMap(({ newest }) => newest ?? []);
 		return {
 			commit,
-			reports: own.flatMap(({ newest }) => newest ?? []),
+			reports,
 			missing: own.flatMap(({ role, newest }) => (newest ? [] : [role])),
 			bad: [
 				...own.flatMap(({ role, why }) =>
 					why ? [`${role}: ${why} at ${short(commit)}`] : [],
 				),
-				...unread(commit),
+				...unread(commit, reports),
 			],
 		};
 	};
@@ -300,7 +302,7 @@ export const reviewState = (reads: Reads, ask: Ask): ReviewState => {
 	const { candidate } = ask;
 	const packets = packetsOf(reads.record, ask);
 	if ("kind" in packets) return packets;
-	const reviewedAt = reviewsOf(reads.record, packets);
+	const reviewedAt = reviewsOf(reads, packets);
 	const own = reviewedAt(candidate);
 	const problems = problemsOf(own);
 	if (problems.length === 0) return cleanOf(own, []);

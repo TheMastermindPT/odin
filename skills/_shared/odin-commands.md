@@ -236,8 +236,9 @@ record. `accept-owed`: every reviewer reported 0 blockers on this commit, or on 
 older one when only tests, documents and `.odin/` changed since (the files no reviewer
 read are named). `review-or-accept`: anything else, with what is known, such as the
 reviewer that is missing, a blocker, or the production files that changed. A blocker
-stays with its commit until there is a new commit. Both states are the developer's
-decision, and "0 blockers reported" never means that the code has no errors.
+that a result line counts stays with its commit until there is a new commit. The check
+of a report's other words knows only some words: the result line is what counts. Both
+states are the developer's decision, and "0 blockers reported" never means that the code has no errors.
 It asks about what no record shows: whether more slices come, a flat design's
 acceptance, and which commit a validation checked
 (`data.state` `pr-confirm`; once the developer confirms, `/odin:pr` still checks

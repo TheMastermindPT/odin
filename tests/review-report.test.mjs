@@ -129,6 +129,7 @@ describe("a text that says more than its line is a doubt", () => {
 		["blocker", "- H1: confirmed. The change does not remove the blocker"],
 		["blocker", "Prior findings: 0 of 2 blockers are fixed"],
 		["blocker", "0 blockers fixed, no blockers were removed"],
+		["blocker", "No blockers reported before are fixed"],
 		["blocker", "Blockers: none, but the write loses data"],
 		["blocker", "Blockers:\nnone of the writes is locked"],
 		["blocker", "It is not a blocker"],
@@ -151,6 +152,7 @@ describe("a text that says more than its line is a doubt", () => {
 
 	it.each([
 		"No blocker and no concern. (0 blockers, 2 concerns) No violations.",
+		"No blockers found. 0 violations reported, no blocker found",
 		"**Blockers:** none.\nViolations: 0\n| blockers: 0 | concerns: 1 |",
 		"Nothing here is non-blocking.",
 		"needs-run: none. `needs-run:` 0. **needs-run:** None",

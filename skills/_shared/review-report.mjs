@@ -107,11 +107,11 @@ const NO_LINE = {
 
 // ---- doubt ----------------------------------------------------------------------
 
-/** The only ways to say that there is none: "no blockers" or "0 violations" as a whole
+/** The only ways to say that there is none: "no blockers" or "0 violations found" as a whole
     phrase, and "blockers: 0" or "violations: none" at the end of a line, cell or sentence.
     Any other use of the words is a doubt. */
 const DENIALS =
-	/\b(?:no|0) (?:blockers?|violations?)(?=[ \t]*(?:$|[.,;:)|]|and\b))|\b(?:blockers?|violations?): (?:0|none)(?=[ \t]*(?:$|[;)|]|\.(?:\s|$)))/gim;
+	/\b(?:no|0) (?:blockers?|violations?)(?: found| reported)?(?=[ \t]*(?:$|[.,;:)|]|and\b))|\b(?:blockers?|violations?): (?:0|none)(?=[ \t]*(?:$|[;)|]|\.(?:\s|$)))/gim;
 
 const PARTIAL =
 	/\b(?:partial(?:ly)?|partly|in part|incomplete|unavailable|not (?:\w+ )?read)\b/i;

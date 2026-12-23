@@ -356,7 +356,6 @@ describe("review-or-accept says what is known", () => {
 		["under a miscopied hash", { blockers: 1, packet_sha256: shaOf("x") }],
 		["on a packet of an older contract", { blockers: 1, ...OLD }],
 		["on a packet of another base", { blockers: 1, ...ELSEWHERE }],
-		["in a text with no result line", { ...NO_LINE, doubt: "blocker" }],
 	])(
 		"a blocker %s survives a clean rerun on the same commit",
 		(_, said) => {
@@ -366,9 +365,9 @@ describe("review-or-accept says what is known", () => {
 			w.packet(w.Y);
 			w.review(CODE, w.Y, said);
 			for (const role of ROLES) w.review(role, w.Y);
-			const known =
-				"doubt" in said ? "a blocker in its text" : "1 blocker reported";
-			asks(w, `${CODE}: ${known} at ${short(w.Y)}`);
+			asks(w, `${CODE}: 1 blocker reported at ${short(w.Y)}`);
+			w.all(w.Y);
+			asks(w, `${CODE}: 1 blocker reported at ${short(w.Y)}`);
 		},
 		TIMEOUT,
 	);
@@ -547,6 +546,65 @@ describe("review-or-accept says what is known", () => {
 			accepts(w);
 			round(first, "2\n");
 			asks(w, `no complete report of it on the full packet of ${short(first)}`);
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		["harmless words", (w) => `Candidate ${w.Y}. No blockers found.`, ""],
+		[
+			"a stop in the middle",
+			(w) => `At ${w.Y}: now I check if this could be a blocker.`,
+			" (blocker)",
+		],
+	])(
+		"a report with no result line, %s, holds until a later complete one of its role",
+		(_, text, doubt) => {
+			const w = hooked();
+			const packet = w.pack();
+			w.allSay(packet);
+			w.say(CODE, text(w));
+			asks(w, `${CODE}: its report has no result line${doubt}`);
+			w.say(VERIFIER, reportOf(VERIFIER, packet));
+			w.say(CODE, reportOf(CODE, { ...packet, lines: 1 }));
+			asks(w, `${CODE}: nothing shows it read the whole packet`);
+			w.say(CODE, reportOf(CODE, packet));
+			accepts(w);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a blocker at another commit that git knows is of other work",
+		() => {
+			const w = reviewed();
+			w.all(w.Y);
+			const other = { blockers: 1, packet_sha256: shaOf("flat") };
+			w.review(CODE, w.X, { ...other, read: "unknown-packet" });
+			accepts(w);
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		["one git does not know", { candidate: "c".repeat(40), blockers: 1 }],
+		["none, in its text", { ...NO_LINE, candidate: null, doubt: "blocker" }],
+	])(
+		"a blocker at a commit that is %s holds until a new packet and a rerun of every reviewer",
+		(_, said) => {
+			const w = reviewed();
+			w.all(w.Y);
+			const nowhere = { packet_sha256: null, read: "unknown-packet", ...said };
+			w.review(COVERAGE, w.Y, nowhere);
+			const known = `a blocker of ${COVERAGE} names no commit odin knows`;
+			asks(w, known);
+			w.packet(w.Y);
+			asks(w, known);
+			w.review(VERIFIER, w.Y);
+			w.review(CODE, w.Y);
+			asks(w, known);
+			w.review(COVERAGE, w.Y);
+			accepts(w);
 		},
 		TIMEOUT,
 	);
