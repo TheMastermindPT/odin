@@ -1,17 +1,23 @@
-// run-uncommitted.ts: the uncommitted work in a worktree that no session of `odin run`
-// (run.ts) accounts for, such as a slice half built by hand in an ordinary Claude window.
-// `odin run` has no record of that window, so it asks before it starts a new session over
-// that work (run-decision.ts). Every turn is logged with the files that were uncommitted
-// when it started and when it ended (run-log.ts `left`); those are the run's own, and so
-// are the ones the developer let it go over. A file is no longer its own once a commit
-// since then took it.
+// run-uncommitted.ts: which uncommitted files in a worktree are the own work of `odin run`
+// (run.ts), and which it has no record of leaving, such as a slice half built by hand in an
+// ordinary Claude window. The rule:
+//   1. A file that `odin run` cannot account for when a turn starts stays strange, whatever
+//      the session does, until a commit takes it or the developer allows it.
+//   2. What appears while a turn runs is the run's own, until a commit takes it.
+//   3. Before every new session, a strange file is a question to the developer, and the
+//      answer allows exactly the files it was asked about (run-decision.ts).
+// So every turn is logged with both lists when it starts and when it ends (run-log.ts
+// `left`), and a run that is cut off loses neither.
 //   counted      changed, staged, deleted and untracked files. Untracked ones too: most of
 //                a slice built by hand is new files that nobody staged yet;
 //   not counted  ignored files, and everything under `.odin/`, which are Odin's records.
-// Files go by their path: saving one again changes nothing here, another file does. What
-// git cannot say is a Stopped, never "clean".
+// What git cannot say is a Stopped, never "clean".
 //
-// Importable: headOf, uncommittedIn, strangeIn, leftIn, Uncommitted.
+// The limits: a file that another window writes while a session works cannot be told from
+// the session's own, so it counts as the run's; and files go by their path, so an edit by
+// hand of a file that the run left uncommitted is not noticed.
+//
+// Importable: headOf, uncommittedIn, atStart, atEnd, leftIn, Left.
 
 import { gitProblem, nulFields } from "./git.ts";
 import type { AbsPath } from "./packet-types.ts";
@@ -19,11 +25,18 @@ import { Stopped } from "./run-step.ts";
 import { readGit } from "./status-git.ts";
 
 /** Uncommitted files, and the commit they stand on. */
-export type Uncommitted = {
+type Uncommitted = {
 	/** Null when git cannot say, such as before the first commit. */
 	readonly head: string | null;
 	/** From the worktree's top folder, sorted. */
 	readonly paths: readonly string[];
+};
+
+/** The uncommitted files at the start or the end of a turn, told apart. */
+export type Left = {
+	readonly head: string | null;
+	readonly own: readonly string[];
+	readonly strange: readonly string[];
 };
 
 /** The commit checked out at `root`; null when git cannot say. */
@@ -68,24 +81,50 @@ const committedSince = (
 	return run.ok ? nulFields(run.stdout) : null;
 };
 
-/** The uncommitted files at `root` that are not among those in `left`, what the last turn
-    there left. When git cannot say what was committed since, none is the run's own. */
-export const strangeIn = (
+/** The files in `left` that are the run's own still at the commit `head`. When git cannot
+    say what was committed since, none is. */
+const stillOwn = (
 	root: AbsPath,
-	left: Uncommitted | null,
-): Uncommitted => {
-	const { head, paths } = uncommittedIn(root);
-	if (left === null || paths.length === 0) return { head, paths };
+	left: Left | null,
+	head: string | null,
+): readonly string[] => {
+	if (left === null || left.own.length === 0) return [];
 	const committed = committedSince(root, left.head, head);
-	if (committed === null) return { head, paths };
+	if (committed === null) return [];
 	const taken = new Set(committed);
-	const own = new Set(left.paths.filter((path) => !taken.has(path)));
-	return { head, paths: paths.filter((path) => !own.has(path)) };
+	return left.own.filter((path) => !taken.has(path));
+};
+
+const split = (
+	{ head, paths }: Uncommitted,
+	isOwn: (path: string) => boolean,
+): Left => ({
+	head,
+	own: paths.filter(isOwn),
+	strange: paths.filter((path) => !isOwn(path)),
+});
+
+/** The uncommitted files at `root` before a turn, `left` being what the last one there
+    left, and `allowed` the files that the developer let this one go over. */
+export const atStart = (
+	root: AbsPath,
+	left: Left | null,
+	allowed: readonly string[] = [],
+): Left => {
+	const now = uncommittedIn(root);
+	const own = new Set([...stillOwn(root, left, now.head), ...allowed]);
+	return split(now, (path) => own.has(path));
+};
+
+/** The same at the end of the turn that started with `start`. */
+export const atEnd = (root: AbsPath, start: Left): Left => {
+	const strange = new Set(start.strange);
+	return split(uncommittedIn(root), (path) => !strange.has(path));
 };
 
 /** What a line of the run log says in `left`, or null when it does not say. */
-export const leftIn = (value: unknown): Uncommitted | null => {
-	const { head, paths } = Object(value);
-	if (!Array.isArray(paths)) return null;
-	return { head: typeof head === "string" ? head : null, paths };
+export const leftIn = (value: unknown): Left | null => {
+	const { head, own, strange } = Object(value);
+	if (!Array.isArray(own) || !Array.isArray(strange)) return null;
+	return { head: typeof head === "string" ? head : null, own, strange };
 };

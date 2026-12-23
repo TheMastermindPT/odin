@@ -584,6 +584,74 @@ describe("odin run --worktree, while another feature runs", () => {
 	);
 
 	it(
+		"odin run --questions lists what odin run asks at a start in its order, and counts no answered one",
+		() => {
+			const w = sharing();
+			const intent = featureFile(w.main, "alpha", "intent.md", {
+				id: "intent",
+				branch: "feat/a",
+			});
+			expect(recordApproval(intent, [], w.main).decision).toBe("recorded");
+			put(w.a, "src/by-hand.ts", "export const mine = 1;\n");
+			const stop = run(w, [`--worktree=${w.a}`]).envelope.data;
+			expect(stop.stopped).toBe("overlap");
+			const both = run(w, ["--questions"]);
+			const { questions } = both.envelope.data;
+			expect(questions.map(({ kind, stage }) => [kind, stage])).toEqual([
+				["overlap", "overlap"],
+				["decision", "uncommitted"],
+			]);
+			expect(both.envelope.summary).toBe("2 questions wait for you");
+
+			const [, { id, asked }] = questions;
+			const label = "1. Go on over this work";
+			answerInWindow(w.main, asked, label);
+			const kept = run(w, [`--answer-to=${id}`, `--answer=${label}`]);
+			expect(kept.exitCode, JSON.stringify(kept.envelope)).toBe(0);
+			const one = run(w, ["--questions"]);
+			expect(one.envelope.summary).toBe("1 question waits for you");
+			expect(one.envelope.data.questions[0].kind).toBe("overlap");
+
+			answerInWindow(w.main, stop.asked, "Start anyway");
+			const none = run(w, ["--questions"]);
+			expect(none.envelope.summary).toBe(
+				"no open question; 1 answer is not carried out yet",
+			);
+			expect(none.exitCode).toBe(1);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"odin run --questions says that a feature is held before the question that follows",
+		() => {
+			const w = fleet();
+			const intent = featureFile(w.main, "alpha", "intent.md", {
+				id: "intent",
+				branch: "feat/a",
+			});
+			expect(recordApproval(intent, [], w.main).decision).toBe("recorded");
+			putMap(
+				w.main,
+				"road",
+				mapOf("road", [item("alpha", { depends_on: ["beta"] }), item("beta")]),
+			);
+			followed(w, w.b);
+			put(w.a, "src/by-hand.ts", "export const mine = 1;\n");
+			const stop = run(w, [`--worktree=${w.a}`]).envelope.data;
+			expect(stop.stopped, JSON.stringify(stop)).toBe("depends");
+			const { envelope, text } = run(w, ["--questions"]);
+			expect(envelope.data.held).toHaveLength(1);
+			expect(envelope.data.questions.map(({ stage }) => stage)).toEqual([
+				"uncommitted",
+			]);
+			expect(text.indexOf("Stopped: ")).toBeGreaterThan(0);
+			expect(text.indexOf("Stopped: ")).toBeLessThan(text.indexOf(" 1. "));
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"an answer whose label is not exactly the option starts nothing",
 		() => {
 			const w = sharing();

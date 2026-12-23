@@ -73,6 +73,8 @@ import {
 	keepDecision,
 	planAt,
 	planIn,
+	type StrangeWork,
+	strangeText,
 	strangeWorkIn,
 	UNCOMMITTED,
 	type Unfinished,
@@ -116,7 +118,7 @@ import {
 } from "./run-show.ts";
 import { type Plan, Stopped, type Work } from "./run-step.ts";
 import { targetOf, worktreeFlag } from "./run-target.ts";
-import { type Uncommitted, uncommittedIn } from "./run-uncommitted.ts";
+import { atEnd, atStart, type Left } from "./run-uncommitted.ts";
 import { featureTokens, usageLine } from "./run-usage.ts";
 import {
 	type Ended,
@@ -274,8 +276,13 @@ const tookText = (ms: number): string => {
 const isMainCheckout = ({ gitDir, commonDir }: Repo): boolean =>
 	realPosix(gitDir) === realPosix(commonDir);
 
-/** The answer a turn brings to its session, and the question it is to. */
-type Brought = { readonly answer: Kept | null; readonly asked: string | null };
+/** The answer a turn brings to its session, the question it is to, and the uncommitted
+    files of others that the developer let it go over (run-uncommitted.ts). */
+type Brought = {
+	readonly answer: Kept | null;
+	readonly asked: string | null;
+	readonly allowed?: readonly string[];
+};
 
 const NOTHING: Brought = { answer: null, asked: null };
 
@@ -319,6 +326,8 @@ class Run {
 	#features = 1;
 	/** What the turn followed last used and did. */
 	#used: Used = { usage: null, hasActed: false };
+	/** How many limits in a row came before the next new session. */
+	#limits = 0;
 
 	constructor(at: RunAt, call: Call, { repo, from }: Where) {
 		this.#at = at;
@@ -400,12 +409,16 @@ class Run {
 		return this.#stop("question", at, line, { id, asked });
 	}
 
-	/** What is uncommitted now, for the line of the log about `step`. When git cannot say,
-	    the line leaves it out and the end of a turn is noted all the same: the next run
-	    then asks about files that it finds. */
-	#left(step: Pick<Step, "label" | "stage">): { readonly left?: Uncommitted } {
+	/** What `read` says is uncommitted, for the line of the log about `step`. When git
+	    cannot say, the line leaves it out and the end of a turn is noted all the same: the
+	    next run then asks about files that it finds. */
+	#left(
+		step: Pick<Step, "label" | "stage">,
+		read: () => Left | null,
+	): { readonly left?: Left } {
 		try {
-			return { left: uncommittedIn(this.#repo.root) };
+			const left = read();
+			return left === null ? {} : { left };
 		} catch (error) {
 			if (!(error instanceof Stopped)) throw error;
 			this.#say(step, `${error.message}; the next run may ask about it`);
@@ -413,10 +426,20 @@ class Run {
 		}
 	}
 
-	/** Notes how the turn of `step` ended; its files are not needed after that. */
+	/** What is uncommitted at the end of the newest turn, or null when its start did not
+	    say, so that nothing tells the files of others apart. */
+	#leftAtEnd(): Left | null {
+		const start = this.#log.newest()?.left ?? null;
+		return start === null ? null : atEnd(this.#repo.root, start);
+	}
+
+	/** Notes how the turn of `step` ended; its files are not needed after that. One that
+	    never reached Claude changed no file, so what its start says stands. */
 	#note(step: Step, line: TurnEnd): void {
 		const { tokens = null, cached = null } = this.#used.usage ?? {};
-		this.#log.add({ ...line, tokens, cached, ...this.#left(step) });
+		const isLost = line.event === "ended" && line.undelivered === true;
+		const left = isLost ? {} : this.#left(step, () => this.#leftAtEnd());
+		this.#log.add({ ...line, tokens, cached, ...left });
 		const total = featureTokens(this.#log.file, step.label);
 		this.#say(step, usageLine(this.#used.usage, total));
 		try {
@@ -587,7 +610,8 @@ class Run {
 	}
 
 	/** The turn after the limit: CONTINUE to a session that has its prompt, else the same
-	    prompt again, in a new session when there was none. */
+	    prompt again. Null when there was no session: the run then starts the step as it
+	    starts every one (#startOrResume), since the worktree may have changed meanwhile. */
 	#resume(
 		step: Step,
 		{ isReached }: Limited,
@@ -604,10 +628,13 @@ class Run {
 				going,
 			);
 		}
+		if (turn === 1) {
+			this.#limits = retry.limits;
+			return null;
+		}
 		const prompt = retry.prompt ?? CONTINUE;
-		const anew =
-			turn === 1 ? { id: randomUUID(), turn } : { id, turn: turn + 1 };
-		return this.#turn({ ...base, ...anew }, prompt, retry.brought, retry);
+		const again = { ...base, id, turn: turn + 1 };
+		return this.#turn(again, prompt, retry.brought, retry);
 	}
 
 	/** How the turn of `step` ended; a Limited goes to #afterLimit. */
@@ -671,9 +698,11 @@ class Run {
 		const name = `odin ${label} ${stage}`;
 		const { root } = this.#repo;
 		const load = loadEnv(this.#at.env, { root, features: this.#features });
-		const left = this.#left(given);
+		const { answer, allowed } = brought;
+		const left = this.#left(given, () =>
+			atStart(root, this.#log.left(), allowed),
+		);
 		const step = { ...given, since: this.#at.now() };
-		const { answer } = brought;
 		this.#log.add({ event: "starting", ...step, answer, ...left });
 		this.#host.start(step, { name, prompt, lead, language, load });
 		return this.#follow(step, brought, retry);
@@ -685,15 +714,21 @@ class Run {
 	}
 
 	/** Does the step `plan` with a session: a new one, or the interrupted one as the
-	    developer chose; the stop that asks which while nothing was chosen. */
+	    developer chose; the stop that asks which while nothing was chosen. Every new
+	    session starts from here, over no file of others but those the choice named. */
 	#startOrResume(
 		plan: Plan & { readonly kind: "agent" },
 	): CommandResult | null {
 		const found = this.#unfinished(plan);
-		if (found === null)
-			return this.#stopAtStrange(plan) ?? this.#startSession(plan);
-		if (found.chosen === "anew") return this.#startSession(plan);
-		const { turn, decision } = found;
+		if (found === null) {
+			const work = strangeWorkIn(this.#repo, this.#log, plan);
+			return (
+				this.#stopAtStrange(plan, work) ??
+				this.#startSession(plan, work?.strange)
+			);
+		}
+		const { turn, decision, strange: allowed } = found;
+		if (found.chosen === "anew") return this.#startSession(plan, allowed);
 		if (found.chosen === null)
 			return this.#stop(
 				"person",
@@ -703,19 +738,19 @@ class Run {
 			);
 		const step = { ...turn.step, turn: turn.tried + 1, key: plan.key };
 		this.#say(step, "resumes its session, as you chose");
-		return this.#turn(step, RESUME);
+		return this.#turn(step, RESUME, { ...NOTHING, allowed });
 	}
 
 	#answerTo({ id }: Decision): string {
 		return answerTo(id, undefined, this.#call.next);
 	}
 
-	/** The stop before a new session for `plan` goes over uncommitted work that is not the
-	    run's own, or null when there is none or the developer let it. */
-	#stopAtStrange(plan: Plan): CommandResult | null {
-		const found = strangeWorkIn(this.#repo, this.#log, plan);
+	/** The stop before a new session for `plan` goes over `found`, the uncommitted files
+	    that are not the run's own, or null when there are none or the developer let it. */
+	#stopAtStrange(plan: Plan, found: StrangeWork | null): CommandResult | null {
 		if (found === null || found.isAllowed) return null;
-		const { what, decision } = found;
+		const { strange, decision } = found;
+		const what = strangeText(strange.length);
 		if (this.#call.isDry)
 			return this.#stop(
 				"dry-run",
@@ -730,15 +765,21 @@ class Run {
 		);
 	}
 
-	#startSession(plan: Plan & { readonly kind: "agent" }): CommandResult | null {
+	#startSession(
+		plan: Plan & { readonly kind: "agent" },
+		allowed: readonly string[] = [],
+	): CommandResult | null {
 		if (isMainCheckout(this.#repo))
 			throw new Stopped(
 				"odin run needs a linked worktree, so that its sessions do not edit the files you work on in the main checkout. Make one with git worktree add, and run odin run there",
 			);
 		const { label, stage, key, next } = plan;
 		const step = { id: randomUUID(), turn: 1, label, stage, next, key };
-		this.#say(step, "started");
-		return this.#turn(step, next);
+		const limits = this.#limits;
+		this.#limits = 0;
+		if (limits === 0) this.#say(step, "started");
+		const brought = { ...NOTHING, allowed };
+		return this.#turn(step, next, brought, { prompt: next, brought, limits });
 	}
 
 	#runCommand(plan: Plan & { readonly kind: "command" }): null {
@@ -870,10 +911,14 @@ class Run {
 				{ state: INTERRUPTED, next: plan.next },
 				wouldText(found),
 			);
-		const strange = found === null ? this.#stopAtStrange(plan) : null;
+		const work =
+			found === null ? strangeWorkIn(this.#repo, this.#log, plan) : null;
 		const how =
 			plan.kind === "agent" ? "would start a session with" : "would run";
-		return strange ?? this.#stop("dry-run", plan, `${how} ${plan.next}`);
+		return (
+			this.#stopAtStrange(plan, work) ??
+			this.#stop("dry-run", plan, `${how} ${plan.next}`)
+		);
 	}
 
 	/** Says how many features are worth running, when a window starts one of them. */
@@ -1003,12 +1048,14 @@ const goOnOf = (step: Step, { isReached }: Limited): string =>
 		: "";
 
 /** `the session 3f9a1c2e of alpha s1 implement was interrupted (exit 1)`. */
-const unfinishedText = ({ turn, why, isResumable }: Unfinished): string => {
+const unfinishedText = (found: Unfinished): string => {
+	const { turn, why, isResumable, strange } = found;
 	const { id, label, stage } = turn.step;
 	const gone = isResumable
 		? ""
 		: ", and cannot be resumed: its transcript is gone";
-	return `the session ${id.slice(0, 8)} of ${label} ${stage} was interrupted (${why})${gone}`;
+	const others = strange.length === 0 ? "" : `; ${strangeText(strange.length)}`;
+	return `the session ${id.slice(0, 8)} of ${label} ${stage} was interrupted (${why})${gone}${others}`;
 };
 
 /** The commands for both ways on. Only the hook of a Claude window sees that the developer
@@ -1052,7 +1099,7 @@ type Answered = {
 };
 
 /** What is said once `choice`, the answer to `decision`, is kept for the worktree at
-    `path`, where `next` goes on. */
+    `path`, where the command `next` goes on, and what comes next. */
 const keptWords = (
 	decision: Decision,
 	{
@@ -1060,22 +1107,30 @@ const keptWords = (
 		choice,
 		next,
 	}: { readonly path: string; readonly choice: string; readonly next: string },
-): { readonly summary: string; readonly text: string } => {
+): {
+	readonly summary: string;
+	readonly text: string;
+	readonly next: string;
+} => {
 	const { id, label, state } = decision;
 	const isOurs = isCarriedOut(state);
 	if (isToFinish(decision, choice)) {
 		const summary = `${label}: as the developer chose, nothing starts in ${path}; odin run asks again while that work is uncommitted`;
-		return { summary, text: `STOPPED: ${summary}\n` };
+		return {
+			summary,
+			text: `STOPPED: ${summary}\n`,
+			next: `none (the developer finishes the uncommitted work in ${path} first)`,
+		};
 	}
 	if (isOurs && wayOf(decision, choice) === null) {
 		const summary = `${label}: "${choice}" does not say how the step goes on, so ${id} is still open, and odin run asks it again`;
-		return { summary, text: `NO CHOICE: ${summary}\n` };
+		return { summary, text: `NO CHOICE: ${summary}\n`, next };
 	}
 	const then = isOurs
 		? `Go on with ${next}, which does it`
 		: `Carry it out now, then go on with ${next}`;
 	const summary = `${label}: the answer to ${id} is kept for ${path}: ${choice}`;
-	return { summary, text: `KEPT: ${summary}\n${then}\n` };
+	return { summary, text: `KEPT: ${summary}\n${then}\n`, next };
 };
 
 /** Keeps the answer to a decision. What it decides is for the caller to carry out, but
@@ -1084,8 +1139,9 @@ const keep = (here: Repo, answered: Answered): CommandResult => {
 	const { id, named } = answered;
 	const { path, decision, choice } = keepDecision(here, answered);
 	const { state } = decision;
-	const next = ["odin run", worktreeFlag(path), ...named].join(" ");
-	const { summary, text } = keptWords(decision, { path, choice, next });
+	const goOn = ["odin run", worktreeFlag(path), ...named].join(" ");
+	const words = keptWords(decision, { path, choice, next: goOn });
+	const { summary, text, next } = words;
 	return {
 		status: "ok",
 		exitCode: 0,

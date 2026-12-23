@@ -21,13 +21,15 @@
 // its turn and the tries to resume it, so that a try that failed asks again. Only Odin's
 // own label is a choice (wayOf). Like any answer it takes the place of the one before it,
 // which is asked again when it was not recorded: an old "Approve" never comes back.
-// The other is whether a new session goes over uncommitted work that no session of the run
-// left (run-uncommitted.ts). Its id is made of the step, the commit, the newest turn and
-// the paths of those files. So an answer counts for that work only: another file there,
-// which may be another window at work, another commit or another step asks again, and
-// saving one of the files again does not.
+// The other is whether a new session goes over uncommitted files that `odin run` has no
+// record of leaving (run-uncommitted.ts). Its id is made of the step, the commit, the
+// newest turn and the paths of those files. So an answer counts for those files only:
+// another file there, which may be another window at work, another commit or another step
+// asks again, and saving one of them again does not. When a session was interrupted too,
+// the one question about it names those files and its id is made of them as well: a
+// worktree keeps one answer, so two questions in a row would undo each other.
 //
-// Importable: planAt, planIn, decisionOf, unfinishedIn, strangeWorkIn, wayOf, isToFinish, isCarriedOut, INTERRUPTED, UNCOMMITTED, Unfinished, StrangeWork, isDecisionId, idleAt, keepDecision, Decision, Idle.
+// Importable: planAt, planIn, decisionOf, unfinishedIn, strangeWorkIn, strangeText, wayOf, isToFinish, isCarriedOut, INTERRUPTED, UNCOMMITTED, Unfinished, StrangeWork, isDecisionId, idleAt, keepDecision, Decision, Idle.
 
 import { createHash } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
@@ -55,7 +57,7 @@ import { type Interruption, interruptionOf } from "./run-interrupted.ts";
 import type { RunLog } from "./run-log.ts";
 import { gitDirOf } from "./run-place.ts";
 import { type Plan, planOf, Stopped } from "./run-step.ts";
-import { headOf, strangeIn } from "./run-uncommitted.ts";
+import { atStart, headOf } from "./run-uncommitted.ts";
 import { type Repo, readRepo } from "./status-git.ts";
 
 type Home = Pick<Repo, "commonDir" | "root">;
@@ -253,6 +255,8 @@ const asked = (
 export type Unfinished = Interruption & {
 	readonly decision: Decision;
 	readonly chosen: Way | null;
+	/** The uncommitted files that are not the run's own, which the decision names. */
+	readonly strange: readonly string[];
 };
 
 type Way = "resume" | "anew";
@@ -276,13 +280,25 @@ const filesText = (count: number): string =>
 		? "1 uncommitted file is in the worktree"
 		: `${count} uncommitted files are in the worktree`;
 
+/** The files that `odin run` has no record of leaving, `count` of them. */
+export const strangeText = (count: number): string => {
+	const files =
+		count === 1 ? "1 uncommitted file" : `${count} uncommitted files`;
+	return `odin run has no record of leaving ${files} in this worktree, and another window may still be working on ${count === 1 ? "it" : "them"}`;
+};
+
 const interruptedDecision = (
 	root: AbsPath,
 	{ label, feature, slice_file }: Plan,
 	{ turn: { step, tried }, why, isResumable }: Interruption,
+	strange: readonly string[],
 ): Decision => {
 	const { changed, untracked } = readRepo(root).facts;
-	const lead = `${label}: the session of ${step.stage} was interrupted (${why}); ${filesText(changed + untracked)}.`;
+	const others =
+		strange.length === 0
+			? ""
+			: ` But ${strangeText(strange.length)}: the session goes over that too.`;
+	const lead = `${label}: the session of ${step.stage} was interrupted (${why}); ${filesText(changed + untracked)}.${others}`;
 	const text = isResumable
 		? `${lead} Resume it, or start the step anew?`
 		: `${lead} It cannot be resumed: its transcript is gone. Start the step anew?`;
@@ -300,6 +316,7 @@ const interruptedDecision = (
 			step.turn,
 			tried,
 			isResumable,
+			strange,
 		]),
 	};
 };
@@ -314,9 +331,10 @@ export const unfinishedIn = (
 ): Unfinished | null => {
 	const found = interruptionOf(log, plan, env);
 	if (found === null) return null;
-	const decision = interruptedDecision(root, plan, found);
+	const { strange } = atStart(root, log.left());
+	const decision = interruptedDecision(root, plan, found, strange);
 	const chosen = chosenIn(root, decision, "after its session was interrupted");
-	return { ...found, decision, chosen };
+	return { ...found, decision, chosen, strange };
 };
 
 /** The way on that the developer chose at `root`, or null; a Stopped when the answer there
@@ -334,19 +352,14 @@ const chosenIn = (
 	return wayOf(decision, answeredIn(root, decision));
 };
 
-/** Uncommitted work that no session of the run left, on one line, and the decision
-    whether a new session goes over it. */
+/** The uncommitted files that are not the run's own, and the decision whether a new
+    session goes over them. */
 export type StrangeWork = {
-	readonly what: string;
+	readonly strange: readonly string[];
 	readonly decision: Decision;
-	/** Whether the developer let a session go over it. */
+	/** Whether the developer let a session go over them. */
 	readonly isAllowed: boolean;
 };
-
-const strangeText = (count: number): string =>
-	count === 1
-		? "1 uncommitted file in this worktree is from no session of odin run, and another window may still be working on it"
-		: `${count} uncommitted files in this worktree are from no session of odin run, and another window may still be working on them`;
 
 /** The decision whether a new session for `plan` goes over the work at `root` that is not
     the run's own, or null when there is none, or no session can start there. */
@@ -355,14 +368,13 @@ const strangeDecision = (
 	root: AbsPath,
 	log: RunLog,
 	plan: Plan,
-): Pick<StrangeWork, "what" | "decision"> | null => {
+): Pick<StrangeWork, "strange" | "decision"> | null => {
 	if (plan.kind !== "agent") return null;
 	// No session ever starts in the main checkout.
 	if (realPosix(gitDirOf(root)) === realPosix(commonDir)) return null;
-	const { head, paths } = strangeIn(root, log.left());
-	if (paths.length === 0) return null;
+	const { head, strange } = atStart(root, log.left());
+	if (strange.length === 0) return null;
 	const { label, feature, slice_file, state, next } = plan;
-	const what = strangeText(paths.length);
 	const newest = log.newest();
 	const choices = [GO_ON, FINISH];
 	const decision = {
@@ -372,7 +384,7 @@ const strangeDecision = (
 		file: fileOf(root, slice_file),
 		choices,
 		...asked(
-			`${label}: ${what}. Go on over this work with a new session, or stop so that you finish it first?`,
+			`${label}: ${strangeText(strange.length)}. Go on over this work with a new session, or stop so that you finish it first?`,
 			choices,
 			[
 				cycleShardId(root),
@@ -383,11 +395,11 @@ const strangeDecision = (
 				next,
 				newest?.step.id,
 				newest?.tried,
-				paths,
+				strange,
 			],
 		),
 	};
-	return { what, decision };
+	return { strange, decision };
 };
 
 /** The uncommitted work that `odin run` asks about before a new session for `plan` starts
@@ -473,7 +485,12 @@ export const idleAt = (
 		found === null
 			? (strangeDecision(repo, root, log, plan)?.decision ??
 				decisionOf(root, plan))
-			: interruptedDecision(root, plan, found);
+			: interruptedDecision(
+					root,
+					plan,
+					found,
+					atStart(root, log.left()).strange,
+				);
 	const answered = decision === null ? null : settledIn(root, decision);
 	return { label: plan.label, state: plan.state, decision, since, answered };
 };

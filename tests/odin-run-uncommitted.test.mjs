@@ -62,20 +62,31 @@ const nap = () =>
 	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
 
 /** `odin run --worktree=<dir> ...args` from the main checkout; without the worktree when
-    `isBare`. `during` is what happens while the run waits, one function per wait. */
+    `isBare`. `during` is what happens while the run waits, one function per wait; `wait`
+    is what happens at the wait for the usage limit, which then counts as slept. */
 const run = (
 	w,
 	args = [],
-	{ during = [], isBare = false, dir = w.dir } = {},
+	{ during = [], isBare = false, dir = w.dir, wait } = {},
 ) => {
 	const said = [];
 	const left = [...during];
 	const end = Date.now() + scaled(60_000);
+	let slept = 0;
 	const outcome = runFeature(isBare ? args : [`--worktree=${dir}`, ...args], {
 		cwd: w.main,
 		env: w.claude.env,
 		say: (line) => said.push(line),
-		now: Date.now,
+		now: () => Date.now() + slept,
+		...(wait === undefined
+			? {}
+			: {
+					wait: (ms) => {
+						slept += ms;
+						wait();
+						return "rested";
+					},
+				}),
 		sleep: () => {
 			if (Date.now() > end) throw new Error("the test: still waiting");
 			left.shift()?.();
@@ -156,8 +167,10 @@ const expectAsks = (outcome, count) => {
 	expect(options.map(({ label }) => label)).toEqual([GO_ON, FINISH]);
 	expect(question).toMatch(
 		count === 1
-			? /: 1 uncommitted file in this worktree is/
-			: new RegExp(`: ${count} uncommitted files in this worktree are`),
+			? /: odin run has no record of leaving 1 uncommitted file in this worktree,/
+			: new RegExp(
+					`: odin run has no record of leaving ${count} uncommitted files in this worktree,`,
+				),
 	);
 	return outcome.envelope.data.id;
 };
@@ -193,7 +206,7 @@ describe("uncommitted work that no session of odin run left", () => {
 				state: "uncommitted",
 			});
 			expect(dry.text).toMatch(
-				/3 uncommitted files .*another window may still be working .*asks you first/,
+				/no record of leaving 3 uncommitted files .*another window may still be working .*asks you first/,
 			);
 
 			const stop = run(w);
@@ -242,6 +255,8 @@ describe("uncommitted work that no session of odin run left", () => {
 			const { id } = stop.envelope.data;
 			const finish = pick(w, stop, FINISH);
 			expect(finish.text).toMatch(/^STOPPED: .*nothing starts/);
+			expect(finish.envelope.next).toMatch(/^none \(the developer finishes/);
+			expect(finish.envelope.data.next).toBe(finish.envelope.next);
 			expect(run(w, ["--dry-run"]).envelope.data.state).toBe("uncommitted");
 			expect(expectAsks(run(w), 3)).toBe(id);
 			expect(listed(w)).toMatchObject([{ id, answered: null }]);
@@ -341,6 +356,149 @@ describe("uncommitted work that no session of odin run left", () => {
 			writeFileSync(join(gitDirOf(w.dir), "index"), "no index");
 			expect(() => uncommittedIn(w.dir)).toThrow(
 				/^cannot tell whether uncommitted work is in .*linked: /,
+			);
+		},
+		TIMEOUT,
+	);
+});
+
+const GAMES = `ODIN-QUESTION ${JSON.stringify({ questions: [{ question: "Which?", header: "Games", multiSelect: false, options: [{ label: "Old" }, { label: "New" }] }] })}`;
+
+/** The nth call wrote a file of its own and dies of an API error. */
+const dies = (w, n) => ({
+	during: [
+		() => w.claude.called(n),
+		() =>
+			w.claude.stop({
+				lines: [
+					tool("Write", { file_path: "src/a.mjs" }),
+					result("API Error: 500", { is_error: true }),
+				],
+			}),
+	],
+});
+const ANEW = "2. Start the step anew";
+const mine = (w, name = "mine") =>
+	put(w.dir, `src/${name}.mjs`, "export const mine = 1;\n");
+
+describe("a file of another window stays its own, whatever led to the new session", () => {
+	/** A session that asked; the call that answers it. */
+	const asking = (w) => {
+		const { envelope } = run(w, [], {
+			during: [() => w.claude.called(1), () => w.claude.end(GAMES)],
+		});
+		expect(envelope.data.stopped).toBe("question");
+		return [`--answer-to=${envelope.data.id}`, "--answer=Old"];
+	};
+
+	it(
+		"written while a question was open: the answered session does not adopt it, also when its run was cut off",
+		() => {
+			const w = toBuild();
+			const answer = asking(w);
+			mine(w);
+			const cut = () => {
+				throw new Error("cut off");
+			};
+			expect(() =>
+				run(w, answer, {
+					during: [() => w.claude.called(2), cut],
+					isBare: true,
+				}),
+			).toThrow("cut off");
+			run(w, ["--max-steps", "1"], {
+				during: [
+					() => {
+						put(w.dir, "src/own.mjs", "export const own = 1;\n");
+						w.claude.end();
+					},
+				],
+			});
+			expect(w.claude.calls()).toHaveLength(2);
+			const stop = run(w);
+			expectAsks(stop, 1);
+			pick(w, stop, GO_ON);
+			run(w, [], ends(w, 3));
+			expect(w.claude.calls()[2].turn).toBe("--session-id");
+			expectStarts(w);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"but what the answered session itself changed is the run's own",
+		() => {
+			const w = toBuild();
+			const answer = asking(w);
+			run(w, answer, {
+				...ends(w, 2, () => mine(w, "own")),
+				isBare: true,
+			});
+			expectStarts(w);
+			run(w, [], ends(w, 3));
+			expect(w.claude.calls()[2].turn).toBe("--session-id");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"after the choice to start anew: the question comes again and names it, and the choice then counts for it",
+		() => {
+			const w = toBuild();
+			run(w, [], dies(w, 1));
+			const first = run(w);
+			expect(questionsOf(first)[0].question).not.toMatch(/no record/);
+			pick(w, first, ANEW);
+			expectStarts(w);
+			mine(w);
+			expect(run(w, ["--dry-run"]).envelope.data.state).toBe("interrupted");
+			const second = run(w);
+			expect(second.envelope.data.state).toBe("interrupted");
+			expect(second.envelope.data.id).not.toBe(first.envelope.data.id);
+			expect(questionsOf(second)[0].question).toMatch(
+				/no record of leaving 1 uncommitted file .*another window may still be working/,
+			);
+			expect(second.envelope.summary).toMatch(/no record of leaving 1/);
+			pick(w, second, ANEW);
+			mine(w, "later");
+			expect(run(w).envelope.data.state).toBe("interrupted");
+			rmSync(join(w.dir, "src/later.mjs"));
+			run(w, [], ends(w, 2));
+			expect(w.claude.calls()[1].turn).toBe("--session-id");
+			expectStarts(w);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"written while the run waited for the usage limit, before any session reached Claude",
+		() => {
+			const w = toBuild();
+			const limit = () => w.claude.limit("You've hit your limit");
+			const stop = run(w, [], {
+				during: [() => w.claude.called(1), limit],
+				wait: () => mine(w),
+			});
+			expectAsks(stop, 1);
+			expect(w.claude.calls()).toHaveLength(1);
+			pick(w, stop, GO_ON);
+			// The allowed file is no reason to ask at the next wait.
+			let isEnded = false;
+			const endThird = () => {
+				if (isEnded || w.claude.calls().length < 3) return;
+				isEnded = true;
+				w.claude.end();
+			};
+			run(w, [], {
+				during: [
+					() => w.claude.called(2),
+					limit,
+					...Array(1_000).fill(endThird),
+				],
+				wait: () => {},
+			});
+			expect(w.claude.calls().map(({ turn }) => turn)).toEqual(
+				Array(3).fill("--session-id"),
 			);
 		},
 		TIMEOUT,
@@ -447,6 +605,39 @@ describe("nothing is asked", () => {
 	);
 
 	it(
+		"between two sessions with an odin command between them",
+		() => {
+			const w = toBuild();
+			run(w, ["--max-steps", "3"], {
+				during: [
+					() => {
+						w.claude.called(1);
+						// No test of B2, so the preflight wants changes.
+						commit(
+							w.dir,
+							"tests/a.test.mjs",
+							'it("B1: adds", () => {});\n',
+							"s1",
+						);
+						put(w.dir, "docs/left.md", "for the next step\n");
+						w.claude.end();
+					},
+					() => {
+						w.claude.called(2);
+						w.claude.end();
+					},
+				],
+			});
+			const log = readFileSync(join(runFolder(w), "steps.jsonl"), "utf-8");
+			expect(
+				[...log.matchAll(/"event":"(starting|command)"/g)].map(([, e]) => e),
+			).toEqual(["starting", "command", "starting"]);
+			expect(w.claude.calls()).toHaveLength(2);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"but what a session left and was committed since is no longer its work",
 		() => {
 			const w = toBuild();
@@ -473,24 +664,22 @@ describe("nothing is asked", () => {
 		"when a session of its own is answered, or an interrupted one starts anew as chosen",
 		() => {
 			const w = toBuild();
-			const asks = `ODIN-QUESTION ${JSON.stringify({ questions: [{ question: "Which?", header: "Games", multiSelect: false, options: [{ label: "Old" }, { label: "New" }] }] })}`;
 			const { envelope } = run(w, [], {
-				during: [() => w.claude.called(1), () => w.claude.end(asks)],
+				during: [() => w.claude.called(1), () => w.claude.end(GAMES)],
 			});
 			byHand(w.dir);
-			const API_ERROR = result("API Error: 500", { is_error: true });
-			const WRITES = tool("Write", { file_path: "src/a.mjs" });
 			run(w, [`--answer-to=${envelope.data.id}`, "--answer=Old"], {
-				during: [
-					() => w.claude.called(2),
-					() => w.claude.stop({ lines: [WRITES, API_ERROR] }),
-				],
+				...dies(w, 2),
 				isBare: true,
 			});
 			expect(w.claude.calls()[1].turn).toBe("--resume");
+			// One question names both, so its choice is enough.
 			const stop = run(w);
 			expect(stop.envelope.data.state).toBe("interrupted");
-			pick(w, stop, "2. Start the step anew");
+			expect(questionsOf(stop)[0].question).toMatch(
+				/no record of leaving 3 uncommitted files/,
+			);
+			pick(w, stop, ANEW);
 			run(w, [], ends(w, 3));
 			expect(w.claude.calls()[2].turn).toBe("--session-id");
 		},
