@@ -268,7 +268,8 @@ first step.
    recommended option.
 4. When it stops for a decision (exit 1), ask it here the same way, and give the answer
    with the `--answer-to` command that the stop prints: until then `odin approve record`
-   and `odin accept` refuse it. Do what they decide with the command or skill that records
+   and `odin accept` refuse it. An approval question names every file that a yes covers:
+   record each one that waits. Do what they decide with the command or skill that records
    it, then start `odin run` again without being asked.
 5. On exit 2, or `nothing changed`, show what it printed and what you would do. To let
    that session go on, use the `--answer-to` command that the stop prints.

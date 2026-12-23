@@ -81,8 +81,8 @@ export type KeptDecision = {
 	/** The slice file it is about; null for the whole feature. */
 	readonly file: string | null;
 	readonly grants: "accept" | "approve" | null;
-	/** For an approval: the hash of each contract file it was asked about, by its real
-	    path (approval-match.mjs askedHashOf). */
+	/** For an approval: the text of each contract file it was asked about, by its real
+	    path. */
 	readonly contracts?: { readonly [path: string]: string };
 	/** For an acceptance: the commits that the work stood at when it was asked. */
 	readonly commits?: readonly string[];
@@ -96,9 +96,9 @@ export type LastAnswer = {
 	readonly questions: readonly AnsweredQuestion[];
 	/** When its question was asked; only from `odin run`. */
 	readonly question_at?: string | null;
-	/** Only of one the cycle hook left: the other answer to the same decision of `odin
-	    run` that it took the place of. */
-	readonly before?: { readonly header: string; readonly answer: string };
+	/** Only of an answer that is no kept decision: the kept one it took the place of
+	    (kept-answer.mjs). */
+	readonly before?: LastAnswer;
 	/** Only of an answer that src/run-decision.ts kept. */
 	readonly decision?: KeptDecision;
 };

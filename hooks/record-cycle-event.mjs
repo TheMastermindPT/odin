@@ -58,7 +58,7 @@ import {
 	readHeadFile,
 	stageName,
 } from "../skills/_shared/cycles.mjs";
-import { isDecisionId } from "../skills/_shared/decision-id.mjs";
+import { withKept } from "../skills/_shared/kept-answer.mjs";
 import { keepOverlapAnswers } from "../skills/_shared/overlap-answers.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import {
@@ -415,7 +415,8 @@ function answerRecord(q, answers) {
 /** Keeps the latest human answer of this worktree at `<git-dir>/odin/last-answer.json`
     (W3c P3), for approval.mjs record to name where an approval came from. Only an
     answer whose `tool_response.answers` is a plain object is kept; null, or why it
-    could not be written. An answer to an overlap question of `odin run` is kept once
+    could not be written. A decision that `odin run` kept there goes on with it
+    (kept-answer.mjs). An answer to an overlap question of `odin run` is kept once
     more (overlap-answers.mjs), since the next answer replaces this one. */
 function storeLastAnswer(place, event) {
 	const answers = event.tool_response?.answers;
@@ -427,31 +428,19 @@ function storeLastAnswer(place, event) {
 		questions: event.tool_input.questions.map((q) => answerRecord(q, answers)),
 	};
 	const file = join(place.gitDir, "odin", "last-answer.json");
-	const before = otherAnswerIn(file, last);
-	const kept = before === null ? last : { ...last, before };
+	const kept = withKept(last, answerIn(file));
 	const problems = [writeLast(file, kept), storeOverlap(place, last)];
 	return problems.filter(Boolean).join("; ") || null;
 }
 
-/** `{ header, answer }` of the answer in `file` to a decision of `odin run` that `last`
-    answers otherwise and is about to replace, or null: `odin run --answer-to` then says
-    so (src/run-decision.ts). A file that cannot be read holds none. */
-function otherAnswerIn(file, { questions }) {
-	let old;
+/** The answer in `file`; undefined without one, or when it cannot be read: it holds no
+    kept decision then, and is replaced. */
+function answerIn(file) {
 	try {
-		old = JSON.parse(readFileSync(file, "utf-8")).questions;
+		return JSON.parse(readFileSync(file, "utf-8"));
 	} catch {
-		return null;
+		return undefined;
 	}
-	if (!Array.isArray(old)) return null;
-	const isOther = (one) =>
-		isDecisionId(one?.header) &&
-		typeof one.answer === "string" &&
-		questions.some((q) => q.header === one.header && q.answer !== one.answer);
-	const found = old.find(isOther);
-	return found === undefined
-		? null
-		: { header: found.header, answer: found.answer };
 }
 
 /** Keeps the overlap answers in `last`: null, or why they could not be written. */

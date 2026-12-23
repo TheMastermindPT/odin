@@ -22,7 +22,7 @@ import {
 } from "./next-state.ts";
 import { statusNext } from "./next-step.ts";
 import type { BriefView, FeatureView, SliceView } from "./status-artifacts.ts";
-import { type Next, nextStep } from "./status-next.ts";
+import { approvalOwed, type Next, nextStep } from "./status-next.ts";
 
 export type Where = {
 	readonly scope: "feature" | "design" | "briefs" | "none";
@@ -73,10 +73,25 @@ const inScopeOf =
 		return inside || ARTIFACT_ROOTS.has(target);
 	};
 
-const statusStep = (next: Next): Step => {
+/** The slice files that wait for their approval beside the intent, when that is what
+    `next` asks for: one yes covers them (run-asked.ts). A draft is not finished, so it
+    waits for more than a yes. */
+const besideIntent = (next: Next, feature: FeatureView | null): string[] => {
+	if (feature === null || next.target !== feature.intent?.file) return [];
+	return feature.slices.flatMap((slice) => {
+		const owed = approvalOwed(slice);
+		return owed === null || owed === "draft" ? [] : [`${slice.file}: ${owed}`];
+	});
+};
+
+/** The step for `next`; the evidence of an approval names every file that a yes covers,
+    the one that `next` is about first. */
+const statusStep = (next: Next, feature: FeatureView | null): Step => {
 	const sliceOwed = next.action === "draft" && !next.target?.endsWith(".md");
 	const evidence =
-		next.target === null ? [] : [`${next.target}: ${next.action}`];
+		next.target === null
+			? []
+			: [`${next.target}: ${next.action}`, ...besideIntent(next, feature)];
 	return step({
 		state: sliceOwed ? "slice-owed" : next.action,
 		stage: "design",
@@ -108,7 +123,7 @@ export const statusStop = (
 	});
 	if (next.action === "reconcile")
 		throw new Unsure(next.reason, statusNext(next));
-	return STATUS_ACTIONS.has(next.action) ? statusStep(next) : null;
+	return STATUS_ACTIONS.has(next.action) ? statusStep(next, feature) : null;
 };
 
 export const buildOwed = (file: string, why: string): Step =>

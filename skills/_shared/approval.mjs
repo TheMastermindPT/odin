@@ -63,7 +63,12 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { outdatedReason, rawProblem } from "./answer-scope.mjs";
+import {
+	askedText,
+	newerProblem,
+	outdatedReason,
+	rawProblem,
+} from "./answer-scope.mjs";
 import { approvedCopyDir, artifactHome } from "./approval-copies.mjs";
 import {
 	datedCopies,
@@ -252,15 +257,17 @@ const featureOf = (artifact) =>
 	FEATURE_OF.exec(realPosix(artifact))?.[1] ?? null;
 
 /** True when the decision that `last` answers is the approval or the acceptance (`kind`)
-    of `artifact`. An approval covers every file of the feature that changed. */
+    of `artifact`. An approval is of the contracts it names; one kept by an older odin
+    names none and may be of any of the feature. */
 const isAbout = ({ decision }, { artifact, kind }) => {
 	if (decision?.grants !== kind) return false;
 	if (decision.feature !== featureOf(artifact)) return false;
-	return (
-		kind === "approve" ||
-		decision.file === null ||
-		sameWorktree(decision.file, realPosix(artifact))
-	);
+	const { contracts, file } = decision;
+	if (kind === "approve")
+		return (
+			contracts === undefined || askedText(contracts, artifact) !== undefined
+		);
+	return file === null || sameWorktree(file, realPosix(artifact));
 };
 
 /** The linked worktrees of the repository where an `odin run` was: each its path and the
@@ -350,19 +357,19 @@ const answerFor = (about, root, clock) => {
 	}
 	const { last, note, late } = elsewhere;
 	if (note !== undefined) return { note };
-	return last === undefined
-		? ownAnswer(place, about, { clock, late })
-		: keptOrNewer(last, about, () => ownAnswer(place, about, { clock }));
+	if (last === undefined) return ownAnswer(place, about, { clock, late });
+	const own = readLastAnswer(join(place.gitDir, "odin", "last-answer.json"));
+	return own.problem
+		? { note: own.problem, isRefused: true }
+		: keptBeside(last, own.last, about);
 };
 
-/** What the kept answer `last` proves; when it is not to what is recorded now, the newer
-    one that `own` gives counts instead: the developer was asked again since, by a session
-    in this checkout itself. */
-const keptOrNewer = (last, about, own) => {
-	const found = inScope(last, about);
-	if (found.last !== undefined) return found;
-	const newer = own();
-	return Date.parse(newer.last?.at) > Date.parse(last.at) ? newer : found;
+/** What the kept answer `kept` proves beside `other`, the last one of the window, if any:
+    a newer no, or a newer answer to the same decision, comes first (answer-scope.mjs). */
+const keptBeside = (kept, other, about) => {
+	const isNewer = Date.parse(other?.at) > Date.parse(kept.at);
+	const problem = isNewer ? newerProblem(other, kept.decision.id) : null;
+	return problem ?? inScope(kept, about);
 };
 
 /** Whether all that `questions` answers is how a step of `odin run` goes on. */
@@ -381,19 +388,31 @@ const noFreshNote = (place, last, { clock, late }) => {
 	return withLate(noAnswerNote(clock), late ?? (isOwn ? last : undefined));
 };
 
-/** The worktree's own fresh answer, unless it was given to another decision. */
+/** The worktree's own fresh answer, unless it was given to another decision. The kept one
+    that it took the place of (kept-answer.mjs) comes first when it is about this. */
 const ownAnswer = (place, about, { clock, late }) => {
 	const read = readLastAnswer(join(place.gitDir, "odin", "last-answer.json"));
 	if (read.problem) return { note: read.problem };
 	if (read.none || !isFreshHere(read.last, place.worktree, clock))
 		return { note: noFreshNote(place, read.last, { clock, late }) };
-	if (isOnlyRunChoice(read.last))
+	const { last } = read;
+	const { before } = last;
+	const isKept =
+		isLastAnswer(before) &&
+		isFreshHere(before, place.worktree, clock) &&
+		isAbout(before, about);
+	return isKept ? keptBeside(before, last, about) : lastAlone(last, about);
+};
+
+/** What the fresh answer `last` proves by itself. */
+const lastAlone = (last, about) => {
+	if (isOnlyRunChoice(last))
 		return {
 			note: "the last human answer in this worktree only says how a step of odin run goes on",
 		};
-	if (read.last.decision === undefined) return rawProblem(read.last) ?? read;
-	return isAbout(read.last, about)
-		? inScope(read.last, about)
+	if (last.decision === undefined) return rawProblem(last) ?? { last };
+	return isAbout(last, about)
+		? inScope(last, about)
 		: {
 				note: "the last human answer in this worktree was to another decision",
 			};

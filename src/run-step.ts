@@ -113,6 +113,9 @@ export type Plan = (
 	readonly feature: string | null;
 	/** The slice file of the step, as `odin next` gives it; null without one. */
 	readonly slice_file: string | null;
+	/** The files that a yes to an approval stop covers, from the home of `.odin/`; absent
+	    for any other step. */
+	readonly toApprove?: readonly string[];
 	/** The same for two answers that are the same step. */
 	readonly key: string;
 	/** Which of two bases the step counts from, when one was passed over. */
@@ -210,6 +213,13 @@ const sliceOf = ({ slice, state, next }: Data): string | null => {
 	return /\.md["']? (\S+)$/.exec(next)?.[1] ?? null;
 };
 
+/** The files of an approval stop: its gate names them, `<file>: <what it waits for>`
+    (next-parts.ts). */
+const toApproveOf = ({ gate }: Data): Pick<Plan, "toApprove"> =>
+	gate?.name === "approval"
+		? { toApprove: gate.evidence.map((line) => line.replace(/: [a-z-]+$/, "")) }
+		: {};
+
 /** What to do for `odin next`'s answer (see the header). */
 export const planOf = (answer: Answer): Plan => {
 	const data = readData(answer);
@@ -220,6 +230,7 @@ export const planOf = (answer: Answer): Plan => {
 		state,
 		feature,
 		slice_file,
+		...toApproveOf(data),
 		label: [feature ?? scope, sliceOf(data)]
 			.filter((part) => part !== null)
 			.join(" "),

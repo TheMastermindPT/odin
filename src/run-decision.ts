@@ -54,7 +54,7 @@ import { toEnvelope } from "./contract.ts";
 import { nextCommand, nextResult } from "./next.ts";
 import type { AbsPath } from "./packet-types.ts";
 import { dropAnswer, lateText, putAnswer, readAnswerOf } from "./run-answer.ts";
-import { askedAbout, type Scope } from "./run-asked.ts";
+import { askedAbout, coversText, keyOf, type Scope } from "./run-asked.ts";
 import { isFollowed, logAt, pathsOf } from "./run-fleet.ts";
 import { openSessions } from "./run-host.ts";
 import { type Interruption, interruptionOf } from "./run-interrupted.ts";
@@ -227,20 +227,21 @@ export const decisionOf = (root: AbsPath, plan: Plan): Decision | null => {
 	const choices = CHOICES[state]?.(decision) ?? OTHER_CHOICES;
 	const grants = choices.find((one) => one.grants !== null)?.grants ?? null;
 	const own = { feature, file: fileOf(root, file) };
-	const scope = askedAbout(root, { ...own, grants });
+	const scope = askedAbout(root, { ...own, grants, toApprove: plan.toApprove });
+	const text = `${questionOf(plan, decision, choices)}${coversText(scope)}`;
 	return {
 		label,
 		state,
 		...own,
 		choices,
 		scope,
-		...asked(questionOf(plan, decision, choices), choices, [
+		...asked(text, choices, [
 			cycleShardId(root),
 			headOf(root),
 			state,
 			label,
 			next,
-			scope,
+			keyOf(scope),
 		]),
 	};
 };
@@ -691,7 +692,7 @@ type Kept = Found & {
 
 /** The other answer to `id` that the hook put `last` in the place of, or null. */
 const replacedBy = ({ before }: LastAnswer, id: string): string | null =>
-	before?.header === id ? before.answer : null;
+	before?.decision?.id === id ? (before.questions[0]?.answer ?? null) : null;
 
 /** The answer `found` as it is kept for the worktree at `path`: with the decision it is
     to, what it may prove, and what that is about. */

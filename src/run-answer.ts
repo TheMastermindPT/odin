@@ -26,6 +26,7 @@ import {
 	type LastAnswer,
 	readLastAnswer,
 } from "../skills/_shared/approval.mjs";
+import { withKept } from "../skills/_shared/kept-answer.mjs";
 import { listOf } from "./run-question.ts";
 import { plain } from "./run-show.ts";
 import type { Repo } from "./status-git.ts";
@@ -200,8 +201,10 @@ export const withdrawAnswer = (repo: Repo, id: string, { at }: Kept): void => {
 	if (last?.session_id === id && last.at === at) rmSync(file);
 };
 
-/** Writes the answer that the session `id` got. */
+/** Writes the answer that the session `id` got. A decision kept there goes on with it
+    (skills/_shared/kept-answer.mjs). */
 export const keepAnswer = (repo: Repo, id: string, kept: Kept): void => {
 	if (isNewer(fileOf(repo), kept)) return;
-	putAnswer(repo, { ...kept, session_id: id, worktree: repo.root });
+	const own = { ...kept, session_id: id, worktree: repo.root };
+	putAnswer(repo, withKept(own, readAnswerOf(repo).last));
 };

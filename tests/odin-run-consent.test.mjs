@@ -8,7 +8,14 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { recordApproval } from "../skills/_shared/approval.mjs";
-import { commit, S1, sliceText } from "./helpers/next-fixtures.mjs";
+import {
+	approved,
+	commit,
+	INTENT,
+	S1,
+	S2,
+	sliceText,
+} from "./helpers/next-fixtures.mjs";
 import {
 	answered,
 	answerOf,
@@ -135,22 +142,233 @@ describe.each(FROM)("an approval, asked in the window at %s", (from) => {
 	);
 });
 
-describe("an approval beside a newer answer", () => {
+/** A panel of a session's own, which `odin run` knows nothing of. */
+const ownPanel = (yes) =>
+	JSON.stringify({
+		questions: [
+			{
+				question: `${yes} s1?`,
+				header: yes,
+				options: [{ label: yes }, { label: "Request changes" }],
+			},
+		],
+	});
+
+describe.each(FROM)("a newer answer in the window at %s", (from) => {
+	const approvedOn = (w, text) => {
+		const data = askedOn(w, from, text);
+		kept(w, from, data, "1. Approve");
+		return data;
+	};
+
 	it(
-		"a session that asked itself, after the contract changed, is not held up by the older answer",
+		"a no comes before the approval that is kept: nothing is recorded",
 		() => {
 			const w = twoWorktrees(temp());
-			kept(w, "main", askedOn(w, "main", textOf("B1")), "1. Approve");
-			writeFileSync(sliceOf(w), textOf("B1", "B2", "B3"));
-			answered(w.main, "window", GAMES, "Old");
-			expect(record(w, "main")).toMatchObject({
+			const { asked } = approvedOn(w, textOf("B1"));
+			const before = copiesOf(w);
+			for (const [panel, label, why] of [
+				[asked, "2. Request changes", "--answer-to="],
+				[ownPanel("Approve"), "Request changes", "asks for changes"],
+			]) {
+				answered(w[from], "window", panel, label);
+				expect(record(w, from), label).toMatchObject({
+					decision: "ask",
+					reason: expect.stringContaining(why),
+				});
+			}
+			expect(copiesOf(w)).toEqual(before);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"one to something else changes nothing: the approval stands for its text, and for no other",
+		() => {
+			const w = twoWorktrees(temp());
+			const { id } = approvedOn(w, textOf("B1"));
+			answered(w[from], "window", GAMES, "Old");
+			answered(w[from], "window", GAMES, "Recent");
+			expect(record(w, from)).toMatchObject({
 				decision: "recorded",
-				provenance: { questions: [{ header: "Games" }] },
+				provenance: { questions: [{ header: id, answer: "1. Approve" }] },
+			});
+			writeFileSync(sliceOf(w), textOf("B1", "B2", "B3"));
+			expect(record(w, from)).toMatchObject({
+				decision: "ask",
+				reason: CHANGED,
+			});
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"with no approval kept, a session's own question counts as always",
+		() => {
+			const w = twoWorktrees(temp());
+			writeFileSync(sliceOf(w), textOf("B1"));
+			answered(w[from], "window", ownPanel("Approve"), "Approve");
+			expect(record(w, from)).toMatchObject({
+				decision: "recorded",
+				provenance: { questions: [{ header: "Approve" }] },
 			});
 		},
 		TIMEOUT,
 	);
 });
+
+describe("what changes nothing about a yes", () => {
+	it.each([
+		[
+			"a Developer Context line",
+			(text) => text.replace("agreed.\n", "agreed.\n- 2026-12-23: approved.\n"),
+		],
+		[
+			"the TDD evidence",
+			(text) => `${text}\n## TDD Evidence (implement)\n\n- B1 red at abc.\n`,
+		],
+		["its status", (text) => text.replace("in-progress", "ready")],
+	])(
+		"%s, added after the approval was kept",
+		(_, edit) => {
+			const w = twoWorktrees(temp());
+			const text = textOf("B1");
+			const { id } = askedOn(w, "dir", text);
+			kept(w, "dir", askedOn(w, "dir", text), "1. Approve");
+			expect(edit(text)).not.toBe(text);
+			writeFileSync(sliceOf(w), edit(text));
+			expect(record(w, "dir")).toMatchObject({
+				decision: "recorded",
+				provenance: { questions: [{ header: id }] },
+			});
+		},
+		TIMEOUT,
+	);
+
+	/** Slice s2 of the same feature, built in the other worktree. */
+	const withSecondSlice = () => {
+		const w = twoWorktrees(temp());
+		const s2 = { contracts: ["two-v1"], buildBranch: "feat/other" };
+		approved(w.main, S2, sliceText(s2), ["two-v1"]);
+		return w;
+	};
+
+	it(
+		"a commit of another slice, while the acceptance is asked",
+		() => {
+			const w = withSecondSlice();
+			const data = builtToAccept(w);
+			commit(w.other, "src/b.mjs", "export const b = 1;\n", "s2 step");
+			expect(run(w).data.id).toBe(data.id);
+			kept(w, "dir", data, "1. Accept");
+			const { decision, record: own } = recordAcceptance(
+				sliceOf(w),
+				"HEAD",
+				w.dir,
+			);
+			expect([decision, own?.provenance?.questions[0].header]).toEqual([
+				"recorded",
+				data.id,
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"the contract of another slice, while the approval is asked",
+		() => {
+			const w = withSecondSlice();
+			const data = askedOn(w, "dir", textOf("B1"));
+			const other = `${w.main}/${S2}`;
+			writeFileSync(
+				other,
+				readFileSync(other, "utf-8").replace("1 -> 1", "1 -> 2"),
+			);
+			expect(run(w).data.id).toBe(data.id);
+			kept(w, "dir", data, "1. Approve");
+			expect(record(w, "dir").provenance?.questions[0].header).toBe(data.id);
+			// Nobody was asked about that one.
+			const s2 = recordApproval(other, ["two-v1"], w.dir);
+			expect(s2.provenance).toBe(null);
+		},
+		TIMEOUT,
+	);
+});
+
+describe.each(FROM)(
+	"the intent and its slice wait at once, asked in the window at %s",
+	(from) => {
+		const args = (w) => (from === "main" ? [`--worktree=${w.dir}`] : []);
+		const change = (file, by = "1 -> 3") =>
+			writeFileSync(file, readFileSync(file, "utf-8").replace("1 -> 1", by));
+		const recordIn = (w, rel, id) =>
+			recordApproval(`${w.main}/${rel}`, [id], w[from]);
+
+		/** The contracts of the intent and of s1 changed; s2 was approved before. */
+		const bothAsked = () => {
+			const w = twoWorktrees(temp());
+			const s2 = { contracts: ["two-v1"], buildBranch: "feat/other" };
+			approved(w.main, S2, sliceText(s2), ["two-v1"]);
+			for (const rel of [INTENT, S1]) change(`${w.main}/${rel}`);
+			const { data, told } = run(w, args(w), { dir: w[from] });
+			expect(data?.state, told).toBe("re-approve");
+			return { w, data };
+		};
+
+		it(
+			"one question names both and no slice that was approved before, and one yes proves both",
+			() => {
+				const { w, data } = bothAsked();
+				const [{ question }] = JSON.parse(data.asked).questions;
+				expect(question).toContain(`A yes covers ${INTENT} and ${S1}`);
+				expect(question).not.toContain(S2);
+				kept(w, from, data, "1. Approve");
+				for (const [rel, id] of [
+					[INTENT, "alpha"],
+					[S1, "parse-v1"],
+				])
+					expect(recordIn(w, rel, id), rel).toMatchObject({
+						decision: "recorded",
+						provenance: { questions: [{ header: data.id }] },
+					});
+				expect(recordIn(w, S2, "two-v1").provenance).toBe(null);
+			},
+			TIMEOUT,
+		);
+
+		it(
+			"the slice changed after the yes: the intent is recorded, the slice is refused",
+			() => {
+				const { w, data } = bothAsked();
+				kept(w, from, data, "1. Approve");
+				writeFileSync(sliceOf(w), textOf("B1"));
+				expect(recordIn(w, INTENT, "alpha")).toMatchObject({
+					decision: "recorded",
+					provenance: { questions: [{ header: data.id }] },
+				});
+				expect(recordIn(w, S1, "parse-v1")).toMatchObject({
+					decision: "ask",
+					reason: CHANGED,
+				});
+			},
+			TIMEOUT,
+		);
+
+		it(
+			"before the answer, a status of the slice changes nothing, and its contract makes another question",
+			() => {
+				const { w, data } = bothAsked();
+				const idNow = () => run(w, args(w), { dir: w[from] }).data.id;
+				const text = readFileSync(sliceOf(w), "utf-8");
+				writeFileSync(sliceOf(w), text.replace("in-progress", "ready"));
+				expect(idNow()).toBe(data.id);
+				change(sliceOf(w), "1 -> 4");
+				expect(idNow()).not.toBe(data.id);
+			},
+			TIMEOUT,
+		);
+	},
+);
 
 describe.each(FROM)("an acceptance, asked in the window at %s", (from) => {
 	const args = (w) => (from === "main" ? [`--worktree=${w.dir}`] : []);
@@ -193,7 +411,9 @@ describe("an answer that says no", () => {
 			answered(w.dir, "window", asked, label);
 			expect(recordAcceptance(sliceOf(w), "HEAD", w.dir)).toMatchObject({
 				decision: "refused",
-				reason: expect.stringContaining(`odin run --answer-to=${id}`),
+				reason: expect.stringMatching(
+					`odin run --answer-to=${id} .*no decision has that id now, start odin run`,
+				),
 			});
 			// It says nothing of an approval either.
 			expect(record(w, "dir").provenance ?? null).toBe(null);
@@ -212,22 +432,14 @@ describe("an answer that says no", () => {
 		() => {
 			const w = twoWorktrees(temp());
 			builtToAccept(w);
-			const own = JSON.stringify({
-				questions: [
-					{
-						question: "Accept s1?",
-						header: "Accept",
-						options: [{ label: "Accept" }, { label: "Request changes" }],
-					},
-				],
-			});
+			const own = ownPanel("Accept");
 			answered(w.dir, "window", own, "Request changes");
-			const no = recordAcceptance(sliceOf(w), "HEAD", w.dir);
-			expect(no.record).toMatchObject({
-				provenance: null,
-				provenance_note: expect.stringContaining("asks for changes"),
+			const reason = expect.stringContaining("asks for changes");
+			expect(recordAcceptance(sliceOf(w), "HEAD", w.dir)).toMatchObject({
+				decision: "refused",
+				reason,
 			});
-			expect(record(w, "dir").provenance).toBe(null);
+			expect(record(w, "dir")).toMatchObject({ decision: "ask", reason });
 			answered(w.dir, "window", own, "Accept");
 			const yes = recordAcceptance(sliceOf(w), "HEAD", w.dir);
 			expect(yes.record.provenance).not.toBe(null);

@@ -18,7 +18,6 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { provenanceFor } from "../skills/_shared/approval.mjs";
-import { askedHashOf } from "../skills/_shared/approval-match.mjs";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import { toEnvelope } from "../src/contract.ts";
 import { validate } from "../src/json-schema-check.ts";
@@ -445,7 +444,7 @@ describe("a decision that no session asked", () => {
 			`${JSON.stringify({ event: "command", label: "beta s1", next: "x", outcome: "ok" })}\n`,
 		);
 		const slice = `${w.main}/${S1}`;
-		const hash = askedHashOf(readFileSync(slice, "utf-8"));
+		const text = readFileSync(slice, "utf-8");
 		const about = (feature) => ({
 			at: new Date().toISOString(),
 			session_id: "window",
@@ -463,7 +462,7 @@ describe("a decision that no session asked", () => {
 				feature,
 				file: null,
 				grants: "approve",
-				contracts: { [slice]: hash },
+				contracts: { [slice]: text },
 			},
 		});
 		const keep = (feature) =>

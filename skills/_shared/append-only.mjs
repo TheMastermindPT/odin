@@ -17,7 +17,7 @@
 //
 // Prints `append-only: keep` and exits 0, or `append-only: reopen` plus one line per
 // offending change and exits 1. A missing approved copy is a reopen, never a keep.
-// Importable: appendOnlyProblems, linesByApproval.
+// Importable: appendOnlyProblems, linesByApproval, contractLines.
 // A broken call (usage, an unreadable artifact, git failing to run or to diff) prints
 // `append-only: broken: <detail>` on stderr and exits 2, never a result.
 
@@ -226,6 +226,17 @@ const verdictOf = (line, section, kind) => {
 	if (section === FRONTMATTER) return frontmatterVerdict(keyOf(line));
 	if (kind !== "added" || !isAllowedSection(section)) return "offend";
 	return section === DEVELOPER_CONTEXT ? "context" : "keep";
+};
+
+/** The lines of an approved document's `text` that no addition the rule allows can
+    change: two texts with other ones never keep one approval, but for a recorded lane
+    raise. */
+export const contractLines = (text) => {
+	const lines = text.replace(/\r\n/g, "\n").split("\n");
+	const sections = sectionsOf(lines);
+	const isFree = (line, i) =>
+		["keep", "context"].includes(verdictOf(line, sections[i], "added"));
+	return lines.filter((line, i) => !isFree(line, i));
 };
 
 /** One side's changed lines, judged into `state`. A side is `{ lines, sections, where }`. */
