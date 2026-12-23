@@ -179,6 +179,17 @@ export const isSliceFinished = ({ acceptance, status }: SliceView): boolean =>
 		? status === "done"
 		: acceptance.state === "accepted";
 
+/** The slice whose turn it is, by the order `odin next` walks them (next-walk.ts): the
+    first unfinished one. One that `isPassed` (built, and the lane goes on without its
+    acceptance) gives its turn to the next unfinished one, the last never. */
+export const sliceInTurn = (
+	slices: readonly SliceView[],
+	isPassed: (slice: SliceView) => boolean,
+): SliceView | undefined => {
+	const left = slices.filter((slice) => !isSliceFinished(slice));
+	return left.find((slice, i) => i === left.length - 1 || !isPassed(slice));
+};
+
 export const isFinished = ({ slices }: FeatureView): boolean =>
 	slices.length > 0 && slices.every(isSliceFinished);
 

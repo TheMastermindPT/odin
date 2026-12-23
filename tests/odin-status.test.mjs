@@ -292,12 +292,13 @@ describe("odin status: an active feature", () => {
 				"20261120-100000-aaaaaaaa.json",
 				JSON.stringify({ id: "20261120-100000-aaaaaaaa", created: "x" }),
 			);
+			// The first unfinished slice, as odin next names it.
 			expect(next()).toMatchObject({
 				action: "implement",
-				target: rel("alpha", "slices/03-s3.md"),
+				target: rel("alpha", "slices/01-s1.md"),
 			});
 			expect(next().reason).toBe(
-				`/odin:implement ${rel("alpha", "slices/03-s3.md")}`,
+				`/odin:implement ${rel("alpha", "slices/01-s1.md")}`,
 			);
 		},
 		TIMEOUT,

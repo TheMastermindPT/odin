@@ -107,6 +107,7 @@ const run = (args: readonly string[], cwd: string): CommandResult => {
 			diagnostics: [
 				...leftOut,
 				...reads.notes,
+				...reads.read.homeNotes,
 				...handoffLine(reads.read.observed.handoff, step.next),
 			],
 			context,

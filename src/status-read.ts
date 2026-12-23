@@ -20,6 +20,7 @@ import { join } from "node:path";
 import { acceptancesOf } from "../skills/_shared/acceptance.mjs";
 import { DETACHED } from "../skills/_shared/cycles.mjs";
 import { withAcceptances } from "./acceptance-state.ts";
+import { docAt, isSaidFast, laneSaid } from "./lane-said.ts";
 import type { AbsPath } from "./packet-types.ts";
 import type { Unavailable } from "./stats-log.ts";
 import { readSide } from "./status-activity.ts";
@@ -29,6 +30,7 @@ import {
 	isFinished,
 	namesBranch,
 	readArtifacts,
+	type SliceView,
 } from "./status-artifacts.ts";
 import type { CardInput, CurrentBy, Features } from "./status-card.ts";
 import { readRepo } from "./status-git.ts";
@@ -158,6 +160,19 @@ type Pick = (
 
 const pickLatest: Pick = (all, branch) => pickFeature(all, branch);
 
+/** Whether `odin next` goes on past a slice of `feature` before the developer accepts it:
+    a built one whose documents say the fast lane. The gates and the size of the change,
+    which `odin next` also asks for, are not read here. */
+const passedIn =
+	(home: AbsPath, feature: FeatureView | null) =>
+	({ acceptance, file }: SliceView): boolean => {
+		const intent = feature?.intent?.file;
+		if (acceptance?.state !== "awaiting" || intent === undefined) return false;
+		return isSaidFast(
+			laneSaid(docAt(join(home, intent)), docAt(join(home, file))),
+		);
+	};
+
 /** What status reads for the worktree at `cwd`: the card's parts, the repo, the home
     of its `.odin/`, the pick (by `pick`), what the next step came from, what is left to
     reconcile and the diagnostics. Throws outside a repository. */
@@ -172,8 +187,9 @@ export const readStatus = (cwd: string, pick: Pick = pickLatest) => {
 	});
 	const observed = {
 		branch: repo.facts.branch,
-		broken: [...artifacts.broken, ...side.broken],
+		broken: [...home.broken, ...artifacts.broken, ...side.broken],
 		feature: picked.current,
+		isPassed: passedIn(home.root, picked.current),
 		briefs: "status" in artifacts.briefs ? [] : artifacts.briefs.active,
 		handoff: side.handoff,
 		drafts: side.issue_drafts.status === "ok" ? side.issue_drafts.pending : 0,
@@ -202,6 +218,11 @@ export const readStatus = (cwd: string, pick: Pick = pickLatest) => {
 	return {
 		repo,
 		home: home.root,
+		/** The folders reviews and validation reports are read under. */
+		reports: home.reports,
+		/** Files of the branch's feature in the wrong checkout. */
+		misplaced: home.broken,
+		homeNotes: home.notes,
 		picked,
 		observed,
 		parts,

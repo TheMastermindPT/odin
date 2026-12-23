@@ -17,7 +17,6 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative as relativePath } from "node:path";
 import { isAncestor } from "../skills/_shared/acceptance.mjs";
 import { commitsIn, reviewOf } from "../skills/_shared/commit-marks.mjs";
-import { splitFrontmatter } from "../skills/_shared/frontmatter.mjs";
 import {
 	classifyLane,
 	isLaneExcluded,
@@ -36,6 +35,7 @@ import {
 } from "../skills/_shared/test-contract.mjs";
 import { isTitledBy } from "../skills/_shared/test-titles.mjs";
 import { contractNames } from "./contract-name.ts";
+import { type Doc, docAt, isSaidFast, laneSaid } from "./lane-said.ts";
 import type {
 	Built,
 	ChainLook,
@@ -56,25 +56,8 @@ export type Lane = {
 	readonly from: readonly string[];
 };
 
-/** A markdown document read: its frontmatter fields and body; null when unreadable. */
-export type Doc = {
-	readonly fm: { readonly [field: string]: string };
-	readonly body: string;
-};
-
 const messageOf = (error: unknown): string =>
 	error instanceof Error ? error.message : String(error);
-
-/** The document at `abs`, or null when it cannot be read. */
-const docAt = (abs: string): Doc | null => {
-	try {
-		return splitFrontmatter(readFileSync(abs, "utf-8").replace(/^\uFEFF/, ""));
-	} catch {
-		return null;
-	}
-};
-
-const LANE_LINE = /^[\s>*_-]*Lane[*_]*\s*:[\s*_]*([A-Za-z]+)/m;
 
 /** A folder under the repository home. */
 type Folder = { readonly home: string; readonly dir: string };
@@ -96,6 +79,22 @@ const markdownIn = ({ home, dir }: Folder): string[] => {
 		.map((name) => `${dir}/${name.replaceAll("\\", "/")}`)
 		.filter((name) => name.endsWith(".md"))
 		.sort();
+};
+
+/** A review or validation report: the folder it was read under, its path, and its name as
+    the caller opens it. */
+type Report = {
+	readonly at: string;
+	readonly abs: string;
+	readonly file: string;
+};
+
+const textAt = (abs: string): string | null => {
+	try {
+		return readFileSync(abs, "utf-8");
+	} catch {
+		return null;
+	}
 };
 
 /** A path in a document's frontmatter (the folder's `dir`), home-relative with `/`. */
@@ -266,9 +265,25 @@ export const readNext = (
 	};
 
 	const branch = read.repo.facts.branch;
+	/** The reports under `dir` in every folder they are read from (status-home.ts), a
+	    worktree's copy of one the home has left out. */
+	const reportsIn = (dir: string): Report[] => {
+		const texts = new Map<string, string | null>();
+		return read.reports.flatMap((at) =>
+			markdownIn({ home: at, dir }).flatMap((name) => {
+				const abs = join(at, name);
+				const text = textAt(abs);
+				if (text !== null && texts.get(name) === text) return [];
+				texts.set(name, text);
+				const isHere = at !== home && isAtTop;
+				const file = at === home ? open(name) : isHere ? name : realPosix(abs);
+				return [{ at, abs, file }];
+			}),
+		);
+	};
 	const reviews = (): Review[] =>
-		markdownIn({ home, dir: ".odin/artifacts/reviews" }).flatMap((file) => {
-			const doc = docAt(join(home, file));
+		reportsIn(".odin/artifacts/reviews").flatMap(({ abs, file }) => {
+			const doc = docAt(abs);
 			if (doc === null || doc.fm.branch !== branch) return [];
 			const named = doc.fm.commit ?? "";
 			const sha = named === "" ? null : commitOf(named);
@@ -277,7 +292,7 @@ export const readNext = (
 					`cannot tell the review ${file}: its commit ${named || "(none)"} names no commit`,
 					`a person fixes the commit of ${file}, then runs odin next again`,
 				);
-			return [{ file: open(file), sha, status: doc.fm.merge_status ?? "" }];
+			return [{ file, sha, status: doc.fm.merge_status ?? "" }];
 		});
 
 	const fixesSinceSliceCommit = ({ base, head }: Range): number => {
@@ -295,19 +310,21 @@ export const readNext = (
 		reviews,
 		validations: (doc) => {
 			const wanted = homePath({ home, dir: doc });
-			return markdownIn({ home, dir: ".odin/artifacts/validation" }).flatMap(
-				(file) => {
-					const report = docAt(join(home, file));
+			return reportsIn(".odin/artifacts/validation").flatMap(
+				({ at, abs, file }) => {
+					const report = docAt(abs);
 					const parent = report?.fm.parent;
-					if (
-						parent === undefined ||
-						homePath({ home, dir: parent }) !== wanted
-					)
-						return [];
+					// A full path may name the document in the home or where the report is.
+					const isOfDoc =
+						parent !== undefined &&
+						[home, at].some(
+							(root) => homePath({ home: root, dir: parent }) === wanted,
+						);
+					if (!isOfDoc) return [];
 					const named = validatedCommit(report?.body ?? "");
 					return [
 						{
-							file: open(file),
+							file,
 							verdict: report?.fm.verdict ?? "",
 							date: report?.fm.date ?? "",
 							commit: named === null ? null : commitOf(named),
@@ -341,17 +358,13 @@ export const readNext = (
 		slice: Doc | null,
 		range: { readonly base: string; readonly candidate: string } | null,
 	): Lane => {
-		const from = [`intent lane: ${scope?.fm.lane ?? "missing"}`];
-		if (slice?.fm.lane !== undefined) from.push(`slice lane: ${slice.fm.lane}`);
-		const line = slice === null ? null : LANE_LINE.exec(slice.body);
-		from.push(`slice Lane: line: ${line?.[1]?.toLowerCase() ?? "missing"}`);
-		const said = from.every((f) => f.endsWith(": fast"));
-		if (said && range !== null)
+		const from = laneSaid(scope, slice);
+		if (isSaidFast(from) && range !== null)
 			from.push(
 				`range lane: ${rangeLane({ base: range.base, head: range.candidate })}`,
 			);
 		else from.push("range lane: not read");
-		return { fast: from.every((f) => f.endsWith(": fast")), from };
+		return { fast: isSaidFast(from), from };
 	};
 
 	return {
