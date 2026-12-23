@@ -34,7 +34,7 @@ Review changes across **Quality**, **Security**, **Dependencies** lenses. Valid 
 
 ## Input
 
-`$ARGUMENTS` — scope: `commit` | `staged` | `working` | a commit hash | `A..B` range | PR branch name. Empty defaults to feature-branch-vs-default-branch (first-parent). Deep-review and validate run once over the whole feature's range after its last authorized slice (normal: after that slice's human acceptance). When `$ARGUMENTS` carries `lane=`, `signal=`, `design=`, `peers=on`, or `boundary=on`, read `references/scope-and-lanes.md` §Argument tokens.
+`$ARGUMENTS` — scope: `commit` | `staged` | `working` | a commit hash | `A..B` range | PR branch name. Empty defaults to feature-branch-vs-default-branch (first-parent). Deep-review and validate run over the whole feature's range, not per slice, after its last authorized slice (normal: after that slice's human acceptance). When `$ARGUMENTS` carries `lane=`, `signal=`, `design=`, `peers=on`, or `boundary=on`, read `references/scope-and-lanes.md` §Argument tokens.
 
 When `$ARGUMENTS` carries `--pr <N>`, remove `--pr <N>` before scope resolution and read `references/pr-triage.md` to fetch and triage open PR threads and bot review comments.
 
@@ -264,7 +264,7 @@ Ask follow-ups, or chain forward.
 
 💬 Follow-up: describe the question in chat to append a timestamped Follow-up section. Retired IDs stay retired; re-run `/odin:deep-review` for a fresh review.
 
-**Fix step:** when `Merge: blocked`, run `/clear`, then `/odin:implement <review-path>` — implement turns the verified 🔴 and 🟡 findings into fix commits on the branch, then deep-review runs again on the branch. After 1 fix round with the review still `Merge: blocked`, stop and ask the developer with `ask_user_question` (open findings and choices); never start a second fix round unasked. When the developer allows one, ask in the same question whether deep-review runs again after it; a third deep-review, even a targeted one, never starts unasked, nor one after fixes picked from a clear review. Without it, record that round's fixes as an unreviewed delta in the design's Developer Context, with the developer's words, and go to validate.
+**Fix step:** when `Merge: blocked`, run `/clear`, then `/odin:implement <review-path>` — implement turns the verified 🔴 and 🟡 findings into fix commits on the branch, then deep-review runs again on the branch. After 1 fix round with the review still `Merge: blocked`, stop and ask the developer with `ask_user_question` (open findings and choices); never start a second fix round unasked. When the developer allows one, ask in the same question whether deep-review runs again after it; a third deep-review, even a targeted one, never starts unasked, nor one after fixes picked from a clear review. Without that rerun, record that round's fixes as an unreviewed delta in the design's Developer Context, with the developer's words, and go to validate.
 
 **Next step:** `/odin:validate <design-path> <reviewed-range>` — once the review is `Merge: clear`, validate certifies the final code against the approved contract (`<design-path>` from the `design=` token; without a `design=` token, validate asks for the contract). Run `/clear` first, then this command, so the next stage starts in a fresh session; stop here instead if a developer decision or any other **Lanes** stop is pending.
 
@@ -284,7 +284,7 @@ Ask follow-ups, or chain forward.
 
 ## Important Notes
 
-- **Read-only review**: deep-review stays read-only — it never edits code; findings become fix commits on the branch through `/odin:implement <review-path>`, one fix round at most before the developer decides (Step 8). Fix rounds are counted from the fix commits on the branch: the commits carrying a `Review:` trailer, as `git log --format='%(trailers:key=Review,valueonly)' <range>` prints them (Step 8).
+- **Read-only review**: deep-review stays read-only — it never edits code; findings become fix commits on the branch through `/odin:implement <review-path>`, one fix round at most before the developer decides (Step 8). Fix rounds are counted from the fix commits since the last slice commit: the commits carrying a `Review:` trailer, as `git log --format='%(trailers:key=Review,valueonly)' <range>` prints them (Step 8).
 - **Frontmatter**: `allowed-tools` is intentionally omitted — the skill inherits `Agent`, `ask_user_question`, `Write`, `web_search`, `todo`. Do NOT re-add the line.
 - **Load-bearing invariants**:
   - Preserve severity emoji and frontmatter keys verbatim (`artifacts-locator`/`artifacts-analyzer` grep these); scope stays orchestrator-owned and agent contracts (`claim-verifier.md:11-30`) stay scope-blind.

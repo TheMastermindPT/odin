@@ -211,7 +211,7 @@ describe("deep-review findings become fix commits", () => {
 		}
 		pointsTo("artifact-and-presentation.md", "Fix-round count");
 		expect(joined(ARTIFACT)).toMatch(
-			/Before presenting, count the fix commits on the branch/i,
+			/Before presenting, count the fix commits on the branch since the last slice commit: .* --first-parent`, with `<last slice commit>\.\.<reviewed tip>` as the range/i,
 		);
 	});
 
@@ -286,7 +286,7 @@ describe("deep-review findings become fix commits", () => {
 	it("implement, deep-review and validate state one review timing", () => {
 		// S21-review-timing-wording, B114 (D30): one sentence, verbatim, in all three.
 		const SENTENCE =
-			"Deep-review and validate run once over the whole feature's range after its last authorized slice (normal: after that slice's human acceptance).";
+			"Deep-review and validate run over the whole feature's range, not per slice, after its last authorized slice (normal: after that slice's human acceptance).";
 		const occurrences = (text) => joined(text).split(SENTENCE).length - 1;
 		const nextStep = (text) =>
 			linesOf(text).filter((line) => /^\s*\*\*Next step:\*\*/.test(line));
