@@ -50,6 +50,9 @@
 // In a session that `odin run` started (ODIN_RUN=1) it never asks: nobody sees that
 // session, so a prompt could reach no one.
 //
+// While `odin night` is on, every ask is a denial instead, and an action that leaves
+// this computer goes on a list, in such a session too (_night-answer.mjs).
+//
 // Output: one `permissionDecision: "ask"` object, reason prefixed
 // `[odin-hook] outward action: ` or `[odin-hook] broken input: `; no output means
 // no opinion. A broken event and any internal error ask as broken input with exit 0
@@ -114,6 +117,7 @@ import {
 	literalReadings,
 	untouchedTempNames,
 } from "./_literal-variables.mjs";
+import { hookAnswer } from "./_night-answer.mjs";
 import { odinPresence } from "./_odin-presence.mjs";
 import {
 	spelledPath,
@@ -3315,7 +3319,10 @@ function analyzeSegments(segments, mode) {
 			decision.place = launched;
 			const reason = segmentReason(segment, mode);
 			decision.place = after;
-			if (isOutward(reason)) return reason;
+			if (isOutward(reason)) {
+				decision.outwardAt ??= launched;
+				return reason;
+			}
 			firstBroken = kept(firstBroken, reason);
 		}
 		return firstBroken ?? runtimeConfigReason(segments, mode);
@@ -3670,6 +3677,8 @@ const newDecision = () => ({
 	configCall: null,
 	// The first `-c` key outside the safe git settings.
 	unsafeSetting: undefined,
+	// Where the segment of the first outward action runs.
+	outwardAt: undefined,
 	// May a `cd` into a git folder be followed below it (followsGitTail)?
 	followsGitTail: false,
 	// Where the segment being analysed runs, and its writes into a git folder.
@@ -4639,21 +4648,38 @@ function readEvent() {
 	}
 }
 
+/** The folder the outward action just decided acts in, for the night's list: where its
+    segment ran, or what a `git -C` says; undefined when that is not known. */
+function outwardFolder(input) {
+	const shell = noteableShellCommand(input);
+	if (shell === null) return input.cwd;
+	const { command, mode, cwd } = shell;
+	let place = decision.outwardAt;
+	const segments = tokenize(resolvedCommand(command, mode), mode);
+	forEachGitInvocation(segments, mode, cwd, (git) => {
+		if (git.sub === "push") place = git.place;
+	});
+	return place?.dir;
+}
+
 function main() {
 	const input = readEvent();
 	// Nobody sees a session that `odin run` started, so a prompt there would wait for
 	// ever: src/run-host.ts refuses a push and a pull request in it instead.
-	const reason = process.env.ODIN_RUN === "1" ? null : safeDecide(input);
+	const answer = hookAnswer({
+		input,
+		inRun: process.env.ODIN_RUN === "1",
+		decide: () => safeDecide(input),
+		outwardKind: (reason) =>
+			isOutward(reason) ? reason.slice(OUTWARD_PREFIX.length) : null,
+		folderOf: () => outwardFolder(input),
+	});
 	// The decision is written first, so the note's git work can never delay it
 	// (D14 S2 rev. 2).
-	if (reason)
+	if (answer)
 		process.stdout.write(
 			JSON.stringify({
-				hookSpecificOutput: {
-					hookEventName: "PreToolUse",
-					permissionDecision: "ask",
-					permissionDecisionReason: `[odin-hook] ${reason}`,
-				},
+				hookSpecificOutput: { hookEventName: "PreToolUse", ...answer },
 			}),
 		);
 	try {

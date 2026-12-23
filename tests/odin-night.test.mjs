@@ -1,0 +1,324 @@
+// tests/odin-night.test.mjs: `odin night` (src/night.ts), which postpones outward actions
+// until the morning, and its line in `odin status`. Each test has its own repository; the
+// command runs in this process with a set clock, so an end time never depends on the hour
+// the tests run at. What the hook does with it is in approve-outward-night.test.mjs.
+
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { runCli } from "../src/cli.ts";
+import { git, initRepo } from "./helpers/git-fixtures.mjs";
+import { validate } from "./helpers/json-schema.ts";
+import { commonDirOf, status, temps } from "./helpers/status.mjs";
+import { scaled } from "./helpers/timeout.mjs";
+
+const TIMEOUT = scaled(60_000);
+const { temp, clean } = temps("odin-night-");
+afterEach(() => {
+	vi.useRealTimers();
+	clean();
+});
+
+const repoAt = () => initRepo(`${temp()}/repo`, { odin: true });
+
+/** Sets the clock to `hours`:`minutes` local time on a winter evening. */
+const clock = (hours, minutes = 0, day = 23) => {
+	const now = new Date(2026, 11, day, hours, minutes);
+	vi.useFakeTimers({ now, toFake: ["Date"] });
+	return now;
+};
+
+const night = (cwd, ...args) => runCli(["night", ...args], { cwd });
+
+/** The JSON envelope of a call: `--get` prints JSON values, a broken call the whole. */
+const dataOf = (cwd, ...args) =>
+	JSON.parse(night(cwd, ...args, "--get", "data").text);
+const broken = (cwd, ...args) => {
+	const { text, exitCode } = night(cwd, ...args);
+	expect(exitCode).toBe(2);
+	return JSON.parse(text).summary;
+};
+
+const stateFile = (repo) =>
+	join(commonDirOf(repo), "odin", "night", "state.json");
+
+/** Puts `line` on the list as number `n`. */
+const listLine = (repo, n, line) => {
+	const file = join(dirname(stateFile(repo)), "list", `${n}.json`);
+	mkdirSync(dirname(file), { recursive: true });
+	writeFileSync(
+		file,
+		typeof line === "string"
+			? line
+			: JSON.stringify({
+					at: new Date(2026, 11, 23, 23, 14).toISOString(),
+					folder: repo,
+					place: repo,
+					branch: "main",
+					commit: git(repo, "rev-parse", "HEAD"),
+					kind: "git push",
+					command: "git push origin main",
+					...line,
+				}),
+	);
+	return file;
+};
+
+const commit = (repo, message) =>
+	git(repo, "commit", "-q", "--allow-empty", "-m", message);
+
+const untilOf = (repo) =>
+	new Date(JSON.parse(readFileSync(stateFile(repo), "utf-8")).until);
+
+describe("odin night on, off and alone", () => {
+	it(
+		"is on until 08:00 of the next morning, in every worktree, and ends by itself",
+		() => {
+			const repo = repoAt();
+			const wt = `${dirname(repo)}/wt`;
+			git(repo, "worktree", "add", "-q", "-b", "feat/wt", wt);
+			clock(23, 30);
+			const { text, exitCode } = night(repo, "on");
+			expect(exitCode).toBe(0);
+			expect(untilOf(repo)).toEqual(new Date(2026, 11, 24, 8, 0));
+			expect(text).toMatch(/^The night is on until 08:00/);
+			expect(text).toContain("odin night list");
+			expect(text).toContain("odin night off");
+			expect(text.match(/must not go to sleep/g)).toHaveLength(1);
+			expect(night(wt).text).toMatch(/^The night is on until 08:00/);
+			clock(7, 59, 24);
+			expect(dataOf(repo).state).toBe("on");
+			clock(8, 0, 24);
+			expect(dataOf(repo)).toMatchObject({ state: "off", until: null });
+			expect(night(repo).text).toMatch(/^The night is off\./);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"after midnight ends on the same morning",
+		() => {
+			const repo = repoAt();
+			clock(1, 15);
+			night(repo, "on");
+			expect(untilOf(repo)).toEqual(new Date(2026, 11, 23, 8, 0));
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"never lasts more than 12 hours: the default is cut and says so, a given time is refused",
+		() => {
+			const repo = repoAt();
+			clock(18, 0);
+			const { text } = night(repo, "on");
+			expect(untilOf(repo)).toEqual(new Date(2026, 11, 24, 6, 0));
+			expect(text).toMatch(/^The night is on until 06:00/);
+			expect(text).toContain("12 hours is the longest");
+			expect(broken(repo, "on", "--until", "06:01")).toContain("06:00");
+			expect(untilOf(repo)).toEqual(new Date(2026, 11, 24, 6, 0));
+			night(repo, "on", "--until", "05:30");
+			expect(untilOf(repo)).toEqual(new Date(2026, 11, 24, 5, 30));
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"off ends it at once, and is fine when it is off already",
+		() => {
+			const repo = repoAt();
+			clock(23);
+			night(repo, "on");
+			expect(night(repo, "off")).toMatchObject({ exitCode: 0 });
+			expect(existsSync(stateFile(repo))).toBe(false);
+			expect(night(repo, "off").text).toContain("off already");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"names an unreadable state file, counts it as off, and off or on repairs it",
+		() => {
+			const repo = repoAt();
+			clock(23);
+			night(repo, "on");
+			for (const repair of ["off", "on"]) {
+				writeFileSync(stateFile(repo), "{");
+				const { text, exitCode } = night(repo);
+				expect(exitCode).toBe(1);
+				expect(text).toContain("counts as off");
+				expect(text).toContain("state.json");
+				expect(night(repo, repair).exitCode).toBe(0);
+				expect(night(repo).exitCode).toBe(0);
+			}
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"refuses a call it cannot read, and a folder in no repository",
+		() => {
+			const repo = repoAt();
+			clock(23);
+			for (const args of [
+				["later"],
+				["on", "off"],
+				["on", "--until", "8"],
+				["on", "--until", "24:00"],
+				["on", "--until", "08:60"],
+				["off", "--until", "08:00"],
+				["on", "--clear", "all"],
+				["list", "--clear", "x"],
+				["list", "--clear", "0"],
+			])
+				expect.soft(night(repo, ...args).exitCode, args.join(" ")).toBe(2);
+			expect(existsSync(stateFile(repo))).toBe(false);
+			expect(broken(temp(), "on")).toContain("not a git repository");
+		},
+		TIMEOUT,
+	);
+});
+
+describe("odin night list", () => {
+	it(
+		"prints the numbered lines in plain words, runs nothing, and fits its schema",
+		() => {
+			const repo = repoAt();
+			expect(night(repo, "list")).toEqual({
+				text: "Nothing is postponed.\n",
+				exitCode: 0,
+			});
+			listLine(repo, 2, { command: "git push\n--force \u001b[31m" });
+			listLine(repo, 10, { kind: "gh pr create", command: "gh pr create" });
+			const { text, exitCode } = night(repo, "list");
+			expect(exitCode).toBe(0);
+			expect(text).toMatch(/^2 actions wait for you\. Nothing here runs/);
+			expect(text).toContain("#2  2026-12-23 23:14  git push\n");
+			expect(text).toContain(`folder: ${repo}\n`);
+			expect(text).toContain("command: git push --force [31m\n");
+			expect(text).toMatch(/branch: main at [0-9a-f]{7}\n/);
+			expect(text.indexOf("#2 ")).toBeLessThan(text.indexOf("#10 "));
+			expect(text).not.toContain("NOTE");
+			const schema = JSON.parse(night(repo, "--schema").text);
+			for (const args of [[], ["list"], ["list", "--clear", "2"]])
+				expect(
+					validate(dataOf(repo, ...args), schema.oneOf[0].properties.data),
+				).toEqual([]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"marks a branch that moved, one that lost the commit, one that is gone, and a folder that is gone",
+		() => {
+			const repo = repoAt();
+			for (const branch of ["moved", "rebased", "gone"]) {
+				git(repo, "switch", "-q", "-c", branch, "main");
+				commit(repo, `${branch} one`);
+				listLine(repo, ["moved", "rebased", "gone"].indexOf(branch) + 1, {
+					branch,
+					commit: git(repo, "rev-parse", "HEAD"),
+				});
+			}
+			listLine(repo, 4, { place: `${repo}/nowhere` });
+			listLine(repo, 5, { place: null, branch: null, commit: null });
+			git(repo, "switch", "-q", "moved");
+			commit(repo, "moved two");
+			git(repo, "switch", "-q", "rebased");
+			git(repo, "reset", "-q", "--hard", "main");
+			git(repo, "branch", "-q", "-D", "gone");
+			const notes = dataOf(repo, "list").items.map((item) => item.note);
+			expect(notes).toEqual([
+				expect.stringMatching(/^the branch has moved since: it is at \w{7}/),
+				expect.stringMatching(/^the commit is no longer on the branch/),
+				"the branch is gone",
+				"not checked: the folder is gone",
+				"not checked: odin could not tell which folder the command acts in",
+			]);
+			expect(night(repo, "list").text).toContain("NOTE: the branch is gone\n");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"names a line it cannot read, never leaves it out",
+		() => {
+			const repo = repoAt();
+			listLine(repo, 1, "{");
+			listLine(repo, 2, {});
+			const { text, exitCode } = night(repo, "list");
+			expect(exitCode).toBe(1);
+			expect(text).toMatch(/^2 actions wait/);
+			expect(text).toMatch(/#1 {2}cannot be read \(.*1\.json/);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"--clear removes one line or all, keeps the numbers of the others, and refuses a missing one",
+		() => {
+			const repo = repoAt();
+			const files = [1, 2, 3].map((n) => listLine(repo, n, {}));
+			expect(night(repo, "list", "--clear", "2").exitCode).toBe(0);
+			expect(files.map(existsSync)).toEqual([true, false, true]);
+			expect(dataOf(repo, "list").items.map((item) => item.n)).toEqual([1, 3]);
+			expect(broken(repo, "list", "--clear", "2")).toContain("no line #2");
+			expect(night(repo, "list", "--clear", "all").exitCode).toBe(0);
+			expect(files.map(existsSync)).toEqual([false, false, false]);
+			expect(night(repo, "list", "--clear", "all").exitCode).toBe(0);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("the night in odin status", () => {
+	const nightLines = (repo) => {
+		const { envelope } = status(repo);
+		const schema = JSON.parse(runCli(["status", "--schema"], {}).text);
+		expect(validate(envelope, schema)).toEqual([]);
+		return envelope.data.lines.filter((line) => line.startsWith("night: "));
+	};
+
+	it(
+		"says until when and how many, then what is left on the list, else nothing",
+		() => {
+			const repo = repoAt();
+			clock(23);
+			expect(nightLines(repo)).toEqual([]);
+			night(repo, "on");
+			expect(nightLines(repo)).toEqual([
+				"night: on until 08:00, 0 postponed (odin night list)",
+			]);
+			listLine(repo, 1, {});
+			expect(nightLines(repo)).toEqual([
+				"night: on until 08:00, 1 postponed (odin night list)",
+			]);
+			night(repo, "off");
+			expect(nightLines(repo)).toEqual([
+				"night: off, 1 postponed (odin night list)",
+			]);
+			night(repo, "list", "--clear", "all");
+			expect(nightLines(repo)).toEqual([]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"names an unreadable state file and an unreadable list",
+		() => {
+			const repo = repoAt();
+			clock(23);
+			night(repo, "on");
+			writeFileSync(stateFile(repo), "{");
+			expect(nightLines(repo)).toEqual([
+				expect.stringMatching(/^night: counts as off: .*state\.json/),
+			]);
+			night(repo, "off");
+			writeFileSync(join(dirname(stateFile(repo)), "list"), "in the way");
+			expect(nightLines(repo)).toEqual([
+				expect.stringMatching(/^night: off, its list cannot be read \(/),
+			]);
+		},
+		TIMEOUT,
+	);
+});

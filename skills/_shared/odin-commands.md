@@ -472,6 +472,32 @@ The exit code is the command's own. A call that was killed or timed out, and any
 no result. Codes: 124 gave up after `--max-wait`, 125 the queue cannot be used or the
 command was stopped, 126 the command cannot start, 127 no such command.
 
+## The Night
+
+`odin night on [--until <HH:MM>]` is for a developer who goes to sleep: a question of the
+approval hook would stop the window until the morning. While the night is on, the hook
+denies instead of asking, in every worktree of the repository. It ends by itself at
+`--until`, else at the next 08:00 of the computer's clock, never more than 12 hours from
+now. `odin night` says whether it is on, `odin night off` ends it, and `odin status` shows
+a `night:` line while it is on or its list is not empty.
+
+- **An action that leaves the computer** (a push, a `gh` write, a GitHub MCP write,
+  `odin map publish --apply`, `odin evidence --post`, `odin cross run`) is denied and put
+  on a list. The same action from the same folder and branch stays one line. The denial is
+  policy, not a failure: do not retry it, change its flags or use another tool. Go on with
+  local work on the approved branch, or end the turn.
+- **Any other question** (a commit off an approved branch, a new branch, a protected
+  write, a command the hook cannot read) is denied with its reason and is not listed: name
+  what you left out in your last message.
+- **What the hook lets pass** goes on, commits on approved branches included. In a session
+  of `odin run`, only the actions that leave the computer are denied.
+
+`odin night list` prints the postponed actions, numbered, with a note when the branch has
+moved since or no longer holds the commit. It runs nothing: in the morning do each one
+the normal way, with its question. `--clear <n>` or `--clear all` takes lines off the
+list. A state file or a line that cannot be read is named (exit 1), and such a state file
+counts as off. Every call prints plain text; `--get data` prints the data.
+
 ## Removing A Worktree
 
 Remove a linked worktree with `odin preserve --worktree <path> --remove`, never

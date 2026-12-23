@@ -4,7 +4,7 @@
 // `{ status: "none" }` (or an empty list). Times are ISO strings.
 
 import { type JsonSchema, schema } from "./contract.ts";
-
+import { NIGHT_PROPERTIES } from "./night-view.ts";
 import { ACCEPTANCE_STATES } from "./status-artifacts.ts";
 import { DECISION_KINDS, STANDINGS } from "./status-decisions-given.ts";
 import { NEXT_ACTIONS } from "./status-next.ts";
@@ -184,7 +184,9 @@ const DECISIONS = schema.object({
 	),
 });
 
-const OPTIONAL_PARTS = ["guidance", "decisions"];
+// `night` (night-view.ts) only while it is on, something is postponed or a file of it
+// cannot be read.
+const OPTIONAL_PARTS = ["guidance", "decisions", "night"];
 
 const PLAIN_PROPERTIES = {
 	root: str(),
@@ -199,6 +201,7 @@ const PLAIN_PROPERTIES = {
 	next: NEXT,
 	guidance: GUIDANCE,
 	decisions: DECISIONS,
+	night: schema.object(NIGHT_PROPERTIES),
 	lines: schema.array(str()),
 };
 

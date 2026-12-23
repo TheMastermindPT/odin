@@ -21,7 +21,9 @@
 // (guidance-staleness.ts): `data.guidance` and its card line appear only when the
 // repository has guidance files or their state cannot be read. The developer's recorded
 // decisions about the current feature (status-decisions.ts) are the same: `data.decisions`
-// and their lines appear only when there are some, or a record cannot be read.
+// and their lines appear only when there are some, or a record cannot be read. So is the
+// night (night-view.ts): `data.night` and its line, first on the card, appear only while
+// it is on, something is postponed, or its files cannot be read.
 //
 // It writes nothing: no file, no index refresh (every git call `--no-optional-locks`),
 // no approval stamp (inspectApproval, never checkApproval or recordApproval). It is a
@@ -34,6 +36,7 @@ import { parseCall, requirePositionals } from "./args.ts";
 import { type Command, type CommandResult, UsageError } from "./contract.ts";
 import { guidanceStaleness } from "./guidance-staleness.ts";
 import { statusNext } from "./next-step.ts";
+import { nightLines, nightView } from "./night-view.ts";
 import { readBrief } from "./status-brief.ts";
 import { cardLines, showsGuidance } from "./status-card.ts";
 import { readDecisions } from "./status-decisions.ts";
@@ -52,6 +55,9 @@ const plain = (cwd: string): CommandResult => {
 	const { report, diagnostics } = readDecisions(read);
 	const decided = decisionLines(report);
 	const next = statusNext(parts.next);
+	const night = nightView(read.repo.commonDir);
+	const atNight = nightLines(night);
+	const card = cardLines(parts, guidance, decided);
 	return {
 		status: "ok",
 		exitCode: 0,
@@ -60,7 +66,8 @@ const plain = (cwd: string): CommandResult => {
 			...parts,
 			...(showsGuidance(guidance) ? { guidance } : {}),
 			...(report === null ? {} : { decisions: report }),
-			lines: [...cardLines(parts, guidance, decided), `NEXT: ${next}`],
+			...(atNight.length === 0 ? {} : { night }),
+			lines: [...atNight, ...card, `NEXT: ${next}`],
 		},
 		diagnostics: [...read.diagnostics, ...diagnostics],
 		next,
