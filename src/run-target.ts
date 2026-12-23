@@ -5,7 +5,7 @@
 // there would count as a question of that worktree and stop its own run
 // (skills/_shared/asks.mjs), and an answer as that worktree's answer.
 //
-// Importable: targetOf, worktreeFlag, goOnCommand.
+// Importable: targetOf, worktreeFlag, goOnCommand, GoOn.
 
 import { resolve } from "node:path";
 import { realPosix } from "../skills/_shared/real-path.mjs";
@@ -50,20 +50,30 @@ const existingWorktree = (
 const mayRunFrom = (root: string, path: string, main: string | null): boolean =>
 	isSame(path, root) || main === null || isSame(main, root);
 
-/** The command that goes on with the run in the worktree at `path`, for a caller in `from`
-    (null in that worktree itself) that named its feature as `named` (`--feature <slug>`),
-    if at all. Where `--worktree` is refused it says from where to give it. */
+/** How a run goes on. */
+export type GoOn = {
+	/** The command alone. */
+	readonly command: string;
+	/** The same in a sentence, with the place to give it from when that is another one. */
+	readonly words: string;
+};
+
+/** How the run in the worktree at `path` goes on, for a caller in `from` that named its
+    feature as `named` (`--feature <slug>`), if at all. Where `--worktree` is refused, the
+    words say from where to give it. */
 export const goOnCommand = (
 	path: string,
-	from: Pick<Repo, "root"> | null,
-	named: readonly string[],
-): string => {
-	if (from === null) return ["odin run", ...named].join(" ");
-	const command = ["odin run", worktreeFlag(path), ...named].join(" ");
+	from: Pick<Repo, "root">,
+	named: readonly string[] = [],
+): GoOn => {
+	const root = realPosix(from.root);
+	const flag = isSame(path, root) ? [] : [worktreeFlag(path)];
+	const command = ["odin run", ...flag, ...named].join(" ");
 	const main = mainOf(from);
-	return mayRunFrom(realPosix(from.root), path, main)
-		? command
-		: `${command} from the main checkout ${main}`;
+	const place = mayRunFrom(root, path, main)
+		? ""
+		: ` from the main checkout ${main}`;
+	return { command, words: `${command}${place}` };
 };
 
 /** The linked worktree that `given` names, for a call from `here`. */

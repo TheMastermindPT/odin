@@ -1,8 +1,9 @@
 // run-decision.ts: the decisions of `odin run` that no session asked, such as whether the
 // developer accepts a slice. Nothing is stored for them: `odin next` gives them again for
 // as long as they are owed, so a closed window loses none. One is
-//   named      by an id, `3f9a1c2e.d`, made of the worktree, the step and its commit, so
-//              it stays the same until that changes;
+//   named      by an id, `3f9a1c2e.d`, made of the worktree, the step, its commit and the
+//              contracts or commits that a yes would cover (run-asked.ts), so it stays the
+//              same until one of them changes;
 //   asked      as an input of AskUserQuestion whose header is the id, and whose options
 //              begin with their number: "1. Accept". A window may put the question and the
 //              descriptions in the developer's language, never the labels;
@@ -41,6 +42,7 @@ import {
 	type LastAnswer,
 } from "../skills/_shared/approval.mjs";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
+import { isDecisionId } from "../skills/_shared/decision-id.mjs";
 import {
 	INTERRUPTED_LABELS,
 	interruptedOptions,
@@ -52,12 +54,13 @@ import { toEnvelope } from "./contract.ts";
 import { nextCommand, nextResult } from "./next.ts";
 import type { AbsPath } from "./packet-types.ts";
 import { dropAnswer, lateText, putAnswer, readAnswerOf } from "./run-answer.ts";
+import { askedAbout, type Scope } from "./run-asked.ts";
 import { isFollowed, logAt, pathsOf } from "./run-fleet.ts";
+import { openSessions } from "./run-host.ts";
 import { type Interruption, interruptionOf } from "./run-interrupted.ts";
 import type { RunLog } from "./run-log.ts";
-import { dropIdPanels, isDecisionId, isOwnPanel } from "./run-panels.ts";
+import { dropIdPanels, isOwnPanel } from "./run-panels.ts";
 import { gitDirOf } from "./run-place.ts";
-import { refuseRenamed } from "./run-renamed.ts";
 import {
 	type Plan,
 	planOf,
@@ -86,6 +89,8 @@ export type Decision = {
 	/** The slice file it is about (a real path); null for the whole feature. */
 	readonly file: string | null;
 	readonly choices: readonly Choice[];
+	/** What an answer that proves something is about (run-asked.ts). */
+	readonly scope?: Scope;
 	/** The input of AskUserQuestion as JSON. */
 	readonly asked: string;
 };
@@ -220,18 +225,22 @@ export const decisionOf = (root: AbsPath, plan: Plan): Decision | null => {
 	if (plan.kind !== "person" || NOT_OURS.has(plan.state)) return null;
 	const { state, label, next, decision, feature, slice_file: file } = plan;
 	const choices = CHOICES[state]?.(decision) ?? OTHER_CHOICES;
+	const grants = choices.find((one) => one.grants !== null)?.grants ?? null;
+	const own = { feature, file: fileOf(root, file) };
+	const scope = askedAbout(root, { ...own, grants });
 	return {
 		label,
 		state,
-		feature,
-		file: fileOf(root, file),
+		...own,
 		choices,
+		scope,
 		...asked(questionOf(plan, decision, choices), choices, [
 			cycleShardId(root),
 			headOf(root),
 			state,
 			label,
 			next,
+			scope,
 		]),
 	};
 };
@@ -483,8 +492,7 @@ const planOrNull = (
 
 /** What the worktree at `root` owes, or null: no `odin run` was there, one is there now,
     or it has no work in progress. `named` picks one of two features on its branch
-    (planIn). Throws a Stopped when that cannot be told, also when a renamed branch hides
-    the feature. */
+    (planIn). Throws a Stopped when that cannot be told. */
 export const idleAt = (
 	repo: Home,
 	root: AbsPath,
@@ -495,11 +503,7 @@ export const idleAt = (
 	if (!existsSync(log.root) || isFollowed(log)) return null;
 	const since = statSync(log.root).mtimeMs;
 	const plan = planOrNull(repo, { root, file: log.file }, named);
-	if (plan === null) return null;
-	if (plan.state === "start") {
-		refuseRenamed(root, log);
-		return null;
-	}
+	if (plan === null || plan.state === "start") return null;
 	const found = interruptionOf(log, plan, env);
 	const decision =
 		found === null
@@ -544,7 +548,7 @@ const ownerOf = (
 		}
 	}
 	throw new Stopped(
-		`no decision has the id ${id} now: it was carried out, its commit, its step or its uncommitted files changed, or a run works there; nothing was kept. odin run --questions lists the open ones`,
+		`no decision has the id ${id} now: it was carried out, its commit, its step, its contract or its uncommitted files changed, or a run works there; nothing was kept. odin run --questions lists the open ones`,
 		problems,
 	);
 };
@@ -645,34 +649,66 @@ export const keepDecision = (
 		readonly now: number;
 		readonly env: NodeJS.ProcessEnv;
 	},
-): Found & { readonly choice: string } => {
+): Kept => {
 	const { path, decision } = ownerOf(from, { id, named }, env);
 	const seen = heard(from, decision, now);
 	const found = heardInTime(seen);
+	const before = answeredIn(path, decision);
 	if (found === null) {
 		// Given twice, such as by a window that did not see the end of the first call.
-		const kept = answeredIn(path, decision);
-		if (kept !== null && isSame(kept, given))
-			return { path, decision, choice: kept };
+		if (before !== null && isSame(before, given))
+			return { path, decision, choice: before, earlier: null };
 		throw unheard(seen, { root: from.root, id });
 	}
-	const { last, question, picked } = found;
+	const { last, picked } = found;
 	const chosen = choiceOf(decision, picked, given);
-	const answer = picked;
-	const { state, feature, file } = decision;
-	const kept: LastAnswer = {
+	const owner = readRepo(path);
+	putAnswer(owner, keptAs(found, { path, decision, chosen }));
+	const who = {
+		window: last.session_id ?? null,
+		open: () => openSessions({ cwd: path, env }),
+	};
+	dropIdPanels(owner, id, who);
+	if (realPosix(owner.gitDir) !== realPosix(from.gitDir)) {
+		dropAnswer(from, last);
+		dropIdPanels(from, id, who);
+	}
+	const earlier = before ?? replacedBy(last, id);
+	return {
+		path,
+		decision,
+		choice: picked,
+		earlier: earlier === picked ? null : earlier,
+	};
+};
+
+/** A kept decision: the label that was picked, and the other one that was given to it
+    before, or null. */
+type Kept = Found & {
+	readonly choice: string;
+	readonly earlier: string | null;
+};
+
+/** The other answer to `id` that the hook put `last` in the place of, or null. */
+const replacedBy = ({ before }: LastAnswer, id: string): string | null =>
+	before?.header === id ? before.answer : null;
+
+/** The answer `found` as it is kept for the worktree at `path`: with the decision it is
+    to, what it may prove, and what that is about. */
+const keptAs = (
+	{ last, question, picked }: NonNullable<ReturnType<typeof heard>>,
+	{ path, decision, chosen }: Found & { readonly chosen: Choice | null },
+): LastAnswer => {
+	const { id, state, feature, file, scope = {} } = decision;
+	const grants = chosen?.grants ?? null;
+	return {
 		at: last.at,
 		session_id: last.session_id ?? null,
 		worktree: path,
-		questions: [{ ...question, answer }],
-		decision: { id, state, feature, file, grants: chosen?.grants ?? null },
+		questions: [{ ...question, answer: picked }],
+		decision: {
+			...{ id, state, feature, file, grants },
+			...(grants === null ? {} : scope),
+		},
 	};
-	const owner = readRepo(path);
-	putAnswer(owner, kept);
-	dropIdPanels(owner, id);
-	if (realPosix(owner.gitDir) !== realPosix(from.gitDir)) {
-		dropAnswer(from, last);
-		dropIdPanels(from, id);
-	}
-	return { path, decision, choice: answer };
 };

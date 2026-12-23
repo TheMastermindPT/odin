@@ -752,7 +752,7 @@ describe("R6 a session that did not end well is never finished", () => {
 		"R9 no claude on PATH says the fix",
 		() => {
 			const w = toBuild();
-			w.claude.env.PATH = dirname(process.execPath);
+			w.claude.env.PATH = w.claude.noClaude;
 			const { exitCode, envelope } = run(w);
 			expect(exitCode).toBe(2);
 			expect(envelope.summary).toMatch(

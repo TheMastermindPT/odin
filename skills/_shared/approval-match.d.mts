@@ -2,6 +2,9 @@
 
 export declare const contentHashOf: (text: string) => string;
 
+/** The hash of a text that a question is about: all of it but the `content_hash` stamp. */
+export declare const askedHashOf: (text: string) => string;
+
 /** An artifact's `content_hash` stamp against its body, whose hash is `hash`. */
 export type Stamp =
 	| { readonly state: "none"; readonly hash: string }

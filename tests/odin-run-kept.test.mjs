@@ -5,158 +5,45 @@
 // from where the caller stands; and an answer that came too late grants nothing, with the
 // true reason. The real `claude` is never called (fake-claude.mjs), the hook is the real one.
 
-import { spawnSync } from "node:child_process";
-import {
-	cpSync,
-	existsSync,
-	mkdirSync,
-	readdirSync,
-	readFileSync,
-	writeFileSync,
-} from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { provenanceFor } from "../skills/_shared/approval.mjs";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
-import { toEnvelope } from "../src/contract.ts";
 import { validate } from "../src/json-schema-check.ts";
-import { runCommand, runFeature } from "../src/run.ts";
-import { fakeClaude, result, text } from "./helpers/fake-claude.mjs";
+import { runCommand } from "../src/run.ts";
+import { result, text } from "./helpers/fake-claude.mjs";
 import {
 	approved,
 	commit,
 	next,
 	S1,
+	S2,
 	sliceText,
-	withRunner,
-	world,
 } from "./helpers/next-fixtures.mjs";
-import { commonDirOf, git, gitDirOf, temps } from "./helpers/status.mjs";
+import {
+	answered,
+	answerOf,
+	builtToAccept,
+	GAMES,
+	markersOf,
+	run,
+	shown,
+	turn,
+	twoWorktrees as worktreesIn,
+} from "./helpers/run-window.mjs";
+import { commonDirOf, git, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
 const TIMEOUT = scaled(240_000);
 const { temp, clean } = temps("odin-run-kept-");
 afterEach(clean);
 
-const HOOK = fileURLToPath(
-	new URL("../hooks/record-cycle-event.mjs", import.meta.url),
-);
 const MIN = 60_000;
-const GAMES = JSON.stringify({
-	questions: [
-		{
-			question: "Which games?",
-			header: "Games",
-			multiSelect: false,
-			options: [{ label: "Recent" }, { label: "Old" }],
-		},
-	],
-});
 
-/** Feature alpha to build in `linked`, and a second linked worktree with nothing in it. */
-const twoWorktrees = () => {
-	const root = temp();
-	const { dir: main } = world(root, { build: false });
-	git(main, "switch", "-q", "main");
-	const [dir, other] = [`${root}/linked`, `${root}/other`];
-	git(main, "worktree", "add", "-q", dir, "feat/s1");
-	git(main, "worktree", "add", "-q", "-b", "feat/other", other, "main");
-	withRunner(main);
-	cpSync(`${main}/node_modules`, `${dir}/node_modules`, { recursive: true });
-	return { root, main, dir, other, claude: fakeClaude(`${root}/bin`) };
-};
-
-const build = (w) => {
-	commit(
-		w.dir,
-		"tests/a.test.mjs",
-		'it("B1: adds", () => {});\nit("B2: subtracts", () => {});\n',
-		"s1 tests",
-	);
-	commit(w.dir, "src/a.mjs", "export const a = 1;\n", "s1");
-};
-
-/** `odin run ...args` in `dir`, `late` ms from now; `during` is one act per wait. */
-const run = (w, args = [], { dir = w.dir, during = [], late = 0 } = {}) => {
-	const said = [];
-	const left = [...during];
-	const end = Date.now() + scaled(90_000);
-	const outcome = runFeature(args, {
-		cwd: dir,
-		env: w.claude.env,
-		say: (line) => said.push(line),
-		now: () => Date.now() + late,
-		sleep: () => {
-			if (Date.now() > end) throw new Error("the test: still waiting");
-			left.shift()?.();
-			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
-		},
-	});
-	const { exitCode, envelope } = toEnvelope(runCommand, outcome);
-	const { summary, diagnostics, data } = envelope;
-	const told = [summary, ...diagnostics].join("\n");
-	return { exitCode, envelope, data, said, told, text: outcome.text ?? "" };
-};
-
-const turn = (w, n, words) => [
-	() => w.claude.called(n),
-	() => w.claude.end(words),
-];
-
-/** The slice built by its session: the run stops at the acceptance. */
-const builtToAccept = (w, args = [], dir = w.dir) => {
-	const stop = run(w, args, {
-		dir,
-		during: [
-			() => {
-				w.claude.called(1);
-				build(w);
-				w.claude.end();
-			},
-		],
-	});
-	expect(stop.data?.id, stop.told).toMatch(/\.d$/);
-	return stop.data;
-};
-
-/** The cycle hook gets `event` about the panel `asked` in the window `session`. */
-const hook = (cwd, session, asked, event) => {
-	const { questions } = JSON.parse(asked);
-	const { status, stdout } = spawnSync(process.execPath, [HOOK], {
-		input: JSON.stringify({
-			tool_name: "AskUserQuestion",
-			tool_use_id: `toolu_${session}`,
-			session_id: session,
-			cwd,
-			tool_input: { questions },
-			...event(questions),
-		}),
-		encoding: "utf-8",
-	});
-	expect([status, stdout]).toEqual([0, ""]);
-};
-
-/** A window shows the panel; it is answered only by `answered`. */
-const shown = (cwd, session, asked) =>
-	hook(cwd, session, asked, () => ({ hook_event_name: "PreToolUse" }));
-
-const answered = (cwd, session, asked, label) =>
-	hook(cwd, session, asked, ([{ question }]) => ({
-		hook_event_name: "PostToolUse",
-		tool_response: { answers: { [question]: label } },
-	}));
-
-const markersOf = (w) => {
-	const folder = join(commonDirOf(w.main), "odin", "asks");
-	return existsSync(folder) ? readdirSync(folder) : [];
-};
-
-const answerOf = (dir) => {
-	const file = `${gitDirOf(dir)}/odin/last-answer.json`;
-	return existsSync(file) ? JSON.parse(readFileSync(file, "utf-8")) : null;
-};
+const twoWorktrees = () => worktreesIn(temp());
 
 const stateOf = (dir) => next(dir).envelope.data?.state;
 
@@ -252,23 +139,41 @@ describe("a window that closed with a panel open, in the feature's own worktree"
 });
 
 describe("a branch that was renamed while a decision waits", () => {
+	/** The lines that a call prints about a renamed branch. */
+	const notesOf = ({ said, text: printed }) =>
+		[...said, ...printed.split("\n")].filter((line) =>
+			line.includes("was renamed to"),
+		);
+
+	/** The list and the runs that note it, each once; none of them stops for it. */
+	const callsIn = (w) => {
+		const list = run(w, ["--questions"], { dir: w.main });
+		expect([list.exitCode, list.envelope.summary]).toEqual([
+			0,
+			"no open question",
+		]);
+		const runs = [
+			run(w, [`--worktree=${w.dir}`], { dir: w.main }),
+			run(w, ["--dry-run"]),
+			run(w),
+		];
+		for (const { exitCode, data, told } of runs)
+			expect([exitCode, data?.state], told).toEqual([1, "start"]);
+		return [list, ...runs];
+	};
+
 	it(
-		"is told by the list and by odin run, and the decision is back with the old name",
+		"is one line in the list and in odin run, which go on, and the decision is back with the old name",
 		() => {
 			const w = twoWorktrees();
 			const { id } = builtToAccept(w);
 			git(w.dir, "branch", "-m", "feat/s1", "feat/better-name");
-			const why =
-				/alpha s1.*feat\/s1 was renamed to feat\/better-name.*git branch -m feat\/better-name feat\/s1/;
-			const calls = [
-				run(w, ["--questions"], { dir: w.main }),
-				run(w, [`--worktree=${w.dir}`], { dir: w.main }),
-				run(w, ["--dry-run"]),
-			];
-			for (const { exitCode, told } of calls) {
-				expect(exitCode, told).toBe(2);
-				expect(told).toMatch(why);
-				expect(told).not.toMatch(/no open question|\/odin:discover/);
+			for (const call of callsIn(w)) {
+				const notes = notesOf(call);
+				expect(notes).toHaveLength(1);
+				expect(notes[0]).toMatch(
+					/alpha s1.*feat\/s1 was renamed to feat\/better-name.*git branch -m feat\/better-name feat\/s1/,
+				);
 			}
 			git(w.dir, "branch", "-m", "feat/better-name", "feat/s1");
 			const { questions } = run(w, ["--questions"]).data;
@@ -278,25 +183,46 @@ describe("a branch that was renamed while a decision waits", () => {
 	);
 
 	it(
-		"is told too when the run stopped before any session, and a new branch for new work is not",
+		"is told, each time, when the run stopped before any session, and a new branch for new work is not",
 		() => {
 			const w = twoWorktrees();
 			approvedAgain(w);
 			expect(run(w).data.state).toBe("re-approve");
 			git(w.dir, "branch", "-m", "feat/s1", "feat/better-name");
-			for (const args of [["--questions"], []]) {
-				const { exitCode, told } = run(w, args);
-				expect([exitCode, told]).toEqual([
-					2,
-					expect.stringContaining("was renamed to feat/better-name"),
-				]);
-			}
+			for (const call of callsIn(w)) expect(notesOf(call)).toHaveLength(1);
 			git(w.dir, "switch", "-q", "-c", "feat/new-work");
-			const list = run(w, ["--questions"]);
-			expect([list.exitCode, list.envelope.summary]).toEqual([
-				0,
-				"no open question",
-			]);
+			for (const call of callsIn(w)) expect(notesOf(call)).toEqual([]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"is not told once the feature's work is merged into the target",
+		() => {
+			const w = twoWorktrees();
+			builtToAccept(w);
+			const { decision } = recordAcceptance(`${w.main}/${S1}`, "HEAD", w.dir);
+			expect(decision).toBe("recorded");
+			git(w.dir, "branch", "-m", "feat/s1", "feat/next-work");
+			expect(notesOf(run(w, ["--questions"]))).toHaveLength(1);
+			git(w.main, "merge", "-q", "--no-ff", "-m", "merge", "feat/next-work");
+			for (const call of callsIn(w)) expect(notesOf(call)).toEqual([]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"after two renames, names the newest name that the feature's files use",
+		() => {
+			const w = twoWorktrees();
+			builtToAccept(w);
+			recordAcceptance(`${w.main}/${S1}`, "HEAD", w.dir);
+			const second = { contracts: ["two-v1"], buildBranch: "feat/s2" };
+			approved(w.main, S2, sliceText(second), ["two-v1"]);
+			git(w.dir, "branch", "-m", "feat/s1", "feat/s2");
+			git(w.dir, "branch", "-m", "feat/s2", "feat/x");
+			const [note] = notesOf(run(w, ["--questions"]));
+			expect(note).toContain("git branch -m feat/x feat/s2");
 		},
 		TIMEOUT,
 	);
@@ -366,6 +292,72 @@ describe("the command that a stop prints works from where the caller stands", ()
 			});
 			expect(stop.told).toContain(
 				`run odin run --worktree="${w.dir}" from the main checkout ${w.main} again`,
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"from there the next step is the command alone, and the words beside it say from where to give it",
+		() => {
+			const w = twoWorktrees();
+			const command = `odin run --worktree="${w.dir}"`;
+			const place = `${command} from the main checkout ${w.main}`;
+			const { data } = run(w, [], {
+				during: turn(w, 1, `ODIN-QUESTION ${GAMES}`),
+			});
+			const stop = run(w, [`--answer-to=${data.id}`, "--answer=Old"], {
+				dir: w.other,
+				during: [
+					() => w.claude.called(2),
+					() => w.claude.print(text("I read the spec.")),
+					() => w.claude.limit("You've hit your limit"),
+				],
+				wait: () => "interrupted",
+			});
+			expect(stop.envelope.next, stop.told).toBe(command);
+			expect(stop.text).toContain(place);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"so does the row of a worktree where the run can go on",
+		() => {
+			const w = twoWorktrees();
+			run(w, [], { during: turn(w, 1, "Done.") });
+			const goesOn = (dir) =>
+				/it can go on with (.*)$/m.exec(
+					run(w, ["--questions"], { dir }).text,
+				)?.[1];
+			const command = `odin run --worktree="${w.dir}"`;
+			expect(goesOn(w.other)).toBe(
+				`${command} from the main checkout ${w.main}`,
+			);
+			expect(goesOn(w.main)).toBe(command);
+			expect(goesOn(w.dir)).toBe("odin run");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"so do a kept answer and its row in the list",
+		() => {
+			const w = twoWorktrees();
+			const { id, asked } = builtToAccept(w);
+			answered(w.other, "window", asked, "1. Accept");
+			const kept = run(w, [`--answer-to=${id}`, "--answer=1. Accept"], {
+				dir: w.other,
+			});
+			const command = `odin run --worktree="${w.dir}"`;
+			const place = `${command} from the main checkout ${w.main}`;
+			expect(kept.envelope.next).toBe(command);
+			expect(kept.text).toContain(`then go on with ${place}`);
+			const list = run(w, ["--questions"], { dir: w.other });
+			expect(list.text).toContain(`Carry it out, then ${place}`);
+			const fromMain = run(w, ["--questions"], { dir: w.main });
+			expect(fromMain.text).toMatch(
+				/Carry it out, then odin run --worktree="[^"]*"$/m,
 			);
 		},
 		TIMEOUT,

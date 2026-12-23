@@ -58,6 +58,7 @@ import {
 	readHeadFile,
 	stageName,
 } from "../skills/_shared/cycles.mjs";
+import { isDecisionId } from "../skills/_shared/decision-id.mjs";
 import { keepOverlapAnswers } from "../skills/_shared/overlap-answers.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import {
@@ -426,8 +427,31 @@ function storeLastAnswer(place, event) {
 		questions: event.tool_input.questions.map((q) => answerRecord(q, answers)),
 	};
 	const file = join(place.gitDir, "odin", "last-answer.json");
-	const problems = [writeLast(file, last), storeOverlap(place, last)];
+	const before = otherAnswerIn(file, last);
+	const kept = before === null ? last : { ...last, before };
+	const problems = [writeLast(file, kept), storeOverlap(place, last)];
 	return problems.filter(Boolean).join("; ") || null;
+}
+
+/** `{ header, answer }` of the answer in `file` to a decision of `odin run` that `last`
+    answers otherwise and is about to replace, or null: `odin run --answer-to` then says
+    so (src/run-decision.ts). A file that cannot be read holds none. */
+function otherAnswerIn(file, { questions }) {
+	let old;
+	try {
+		old = JSON.parse(readFileSync(file, "utf-8")).questions;
+	} catch {
+		return null;
+	}
+	if (!Array.isArray(old)) return null;
+	const isOther = (one) =>
+		isDecisionId(one?.header) &&
+		typeof one.answer === "string" &&
+		questions.some((q) => q.header === one.header && q.answer !== one.answer);
+	const found = old.find(isOther);
+	return found === undefined
+		? null
+		: { header: found.header, answer: found.answer };
 }
 
 /** Keeps the overlap answers in `last`: null, or why they could not be written. */

@@ -586,16 +586,20 @@ describe("a session that was interrupted during its step", () => {
 	);
 });
 
-describe("the other decisions of odin run prove what they did before", () => {
+// Before odin run got such an answer nothing says which text it is about, so it proves
+// nothing yet (odin-run-consent.test.mjs).
+describe("the other decisions of odin run prove what they are about, once they are given to it", () => {
 	it(
 		"an approval picked in the main checkout, before any session ran in the worktree",
 		() => {
 			const w = twoFeatures();
 			put(w.main, S1, sliceText({ ids: ["B1"] }));
-			const { envelope } = run(w);
-			expect(envelope.data.state).toBe("re-approve");
-			const { questions } = JSON.parse(envelope.data.asked);
-			answerInWindow(w.main, questions, "1. Approve");
+			const stop = run(w);
+			const { state, asked } = stop.envelope.data;
+			expect(state).toBe("re-approve");
+			answerInWindow(w.main, JSON.parse(asked).questions, "1. Approve");
+			expect(proofIn(w, w.main)).toBe(null);
+			pick(w, stop, "1. Approve");
 			expect(proofIn(w, w.main)?.questions[0].answer).toBe("1. Approve");
 		},
 		TIMEOUT,
@@ -612,8 +616,12 @@ describe("the other decisions of odin run prove what they did before", () => {
 				stopped: "person",
 				id: expect.stringMatching(/\.d$/),
 			});
-			const { questions } = JSON.parse(envelope.data.asked);
-			answerInWindow(w.main, questions, "1. Approve");
+			const { id, asked } = envelope.data;
+			answerInWindow(w.main, JSON.parse(asked).questions, "1. Approve");
+			expect(proofIn(w, w.main, "beta")).toBe(null);
+			const give = [`--answer-to=${id}`, "--answer=1. Approve"];
+			const kept = run(w, [...give, "--feature", "beta"], { isBare: true });
+			expect(kept.exitCode, JSON.stringify(kept.envelope)).toBe(0);
 			expect(proofIn(w, w.main, "beta")?.questions[0].answer).toBe(
 				"1. Approve",
 			);

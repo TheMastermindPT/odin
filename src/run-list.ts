@@ -17,6 +17,7 @@
 //
 // Importable: listQuestions, LIST_SCHEMA.
 
+import { existsSync } from "node:fs";
 import { basename } from "node:path";
 import { type CommandResult, schema } from "./contract.ts";
 import { type Idle, idleAt, isCarriedOut } from "./run-decision.ts";
@@ -39,8 +40,9 @@ import {
 	ONE_AFTER,
 } from "./run-overlap.ts";
 import { overlapQuestion } from "./run-overlap-stop.ts";
+import { renamedNote } from "./run-renamed.ts";
 import { idOf, questionText } from "./run-show.ts";
-import { worktreeFlag } from "./run-target.ts";
+import { goOnCommand } from "./run-target.ts";
 import type { Repo } from "./status-git.ts";
 
 type Kind = Place["state"]["kind"];
@@ -122,6 +124,8 @@ type Found = {
 	readonly elsewhere: readonly string[];
 	/** One line for each worktree that cannot be told. */
 	readonly unknown: readonly string[];
+	/** One line for each feature that a renamed branch hides (run-renamed.ts). */
+	readonly notes: readonly string[];
 	readonly gone: readonly Gone[];
 };
 
@@ -132,6 +136,7 @@ const NOTHING = {
 	held: [],
 	elsewhere: [],
 	unknown: [],
+	notes: [],
 };
 
 /** The worktree of a run that is not going on, and what tells how it would start. */
@@ -229,7 +234,10 @@ const idleIn = (at: At, env: NodeJS.ProcessEnv): Omit<Found, "gone"> => {
 			return { ...NOTHING, working: [{ label, stage, worktree }] };
 		}
 		const idle = idleAt(repo, worktree, env);
-		return idle === null ? NOTHING : owedIn(at, idle);
+		if (idle !== null) return owedIn(at, idle);
+		const hidden = existsSync(log.root) && featureAt(worktree) === null;
+		const note = hidden ? renamedNote(worktree, log) : null;
+		return note === null ? NOTHING : { ...NOTHING, notes: [`Note: ${note}`] };
 	} catch (error) {
 		const why = messageOf(error);
 		return { ...NOTHING, unknown: [`${basename(worktree)}: ${why}`] };
@@ -259,27 +267,31 @@ const foundIn = (repo: Repo, now: number, env: NodeJS.ProcessEnv): Found => {
 			...unknown.map(({ path, state }) => `${basename(path)}: ${state.why}`),
 			...idle.flatMap((one) => one.unknown),
 		],
+		notes: idle.flatMap((one) => one.notes),
 		gone: goneLogs(repo),
 	};
 };
 
-/** What is to do about something that has an answer. */
-const thenText = ({ kind, stage, worktree }: Waiting): string => {
-	const run = `odin run ${worktreeFlag(worktree)}`;
+/** What is to do about something that has an answer, for a caller in `from`. */
+const thenText = ({ kind, stage, worktree }: Waiting, from: Repo): string => {
+	const { words: run } = goOnCommand(worktree, from);
 	if (kind === "overlap") return `When the other feature is done: ${run}`;
 	// How a step goes on is carried out by the run itself, as it was chosen.
 	return isCarriedOut(stage) ? run : `Carry it out, then ${run}`;
 };
 
+/** Where the list is read, and when (ms). */
+type Seen = { readonly from: Repo; readonly now: number };
+
 const waitingRow =
-	(now: number) =>
+	({ from, now }: Seen) =>
 	(one: Waiting, index: number): string => {
 		const { label, stage, worktree, at, answered } = one;
 		const head = ` ${index + 1}. ${label} ${stage}, asked ${agoText(now - at)}, id ${one.id}, in ${worktree}`;
 		const done =
 			answered === null
 				? []
-				: [`    answered already: ${answered}. ${thenText(one)}`];
+				: [`    answered already: ${answered}. ${thenText(one, from)}`];
 		return [head, ...done, questionText(one).trimEnd()].join("\n");
 	};
 
@@ -313,30 +325,34 @@ const workingLine = (working: Found["working"]): string => {
 	return `Working: ${all.join("; ") || "nothing"}`;
 };
 
-const readyRow = ({ label, stage, worktree }: Row): string =>
-	`Stopped: ${label} (${stage}); it can go on with odin run ${worktreeFlag(worktree)}`;
+const readyRow =
+	({ from }: Seen) =>
+	({ label, stage, worktree }: Row): string =>
+		`Stopped: ${label} (${stage}); it can go on with ${goOnCommand(worktree, from).words}`;
 
-const rowsOf = (found: Found, now: number): readonly string[] => [
+const rowsOf = (found: Found, seen: Seen): readonly string[] => [
 	...found.held,
-	...found.waiting.map(waitingRow(now)),
+	...found.waiting.map(waitingRow(seen)),
 	...found.elsewhere,
 	...found.unknown,
 	workingLine(found.working),
-	...found.ready.map(readyRow),
+	...found.ready.map(readyRow(seen)),
+	...found.notes,
 	...found.gone.map(goneRow),
 ];
 
-const dataOf = ({ waiting, working, ready, held, elsewhere, gone }: Found) => ({
-	questions: waiting.map(({ at, how = null, ...one }) => ({
+const dataOf = (found: Found) => ({
+	questions: found.waiting.map(({ at, how = null, ...one }) => ({
 		...one,
 		how,
 		asked_at: new Date(at).toISOString(),
 	})),
-	working,
-	ready,
-	held: [...held],
-	elsewhere: [...elsewhere],
-	gone: gone.map(goneRow),
+	working: found.working,
+	ready: found.ready,
+	held: [...found.held],
+	elsewhere: [...found.elsewhere],
+	notes: [...found.notes],
+	gone: found.gone.map(goneRow),
 });
 
 /** The list, for the repository of `repo` at `now` (ms), with the sessions of `env`. */
@@ -346,7 +362,7 @@ export const listQuestions = (
 	env: NodeJS.ProcessEnv,
 ): CommandResult => {
 	const found = foundIn(repo, now, env);
-	const rows = rowsOf(found, now);
+	const rows = rowsOf(found, { from: repo, now });
 	const open = found.waiting.length + found.elsewhere.length;
 	const { length: unknown } = found.unknown;
 	if (unknown > 0)
@@ -391,5 +407,7 @@ export const LIST_SCHEMA = schema.object({
 	held: schema.array(TEXT),
 	/** A question another window asked, or left open when it closed, and the way out. */
 	elsewhere: schema.array(TEXT),
+	/** A feature that a renamed branch hides; it stops nothing. */
+	notes: schema.array(TEXT),
 	gone: schema.array(TEXT),
 });

@@ -62,6 +62,14 @@ All notable changes to Odin are documented in this file.
 
 ### Fixed
 
+- **A window that closed with an `odin run` question on screen:** in the feature's own worktree the decision is now listed and asked again under the same id, instead of blocking the feature.
+- **A question from another window in `odin run`:** the stop and `odin run --questions` say where to answer it, or which marker to delete when that window is gone; the list exits 1 (`data.elsewhere`) and no longer says "no open question".
+- **A renamed branch in `odin run`:** `odin run` and `--questions` print one line that names the feature that waits there and the command that gives the branch its old name again. It stops nothing, and is left out once the feature is merged.
+- **A yes counts only for what it was asked about:** an approval given through `odin run` is refused when the contract changed after the question, and an acceptance when its commit came later; ask again. An answer kept by an earlier version is refused once in the same way.
+- **A no is never the proof of a yes:** an answer to an `odin run` decision proves nothing until `odin run --answer-to` got it, and "Request changes" never proves an acceptance or an approval.
+- **Two answers to one decision:** when a later answer differs from the one that is kept, `odin run --answer-to` says so, and the panel of a window that is still open stays.
+- **The command to go on in `odin run`:** a stop now prints the command that works from where you stand, with `--worktree` and `--feature` when they are needed.
+- **An answer given too late:** an answer still counts for 15 minutes, but `odin run`, `odin approve record` and `odin accept` now say when it was given and to ask again, instead of saying that it was to something else or that there was none.
 - **Small gaps in `odin run --questions` and `odin accept --unproven`:** an overlap question answered with "One after the other" is shown as settled; an owed decision stays listed when the pair check fails; two features on one branch are told instead of "no open question"; a file that a session committed is no longer asked about; and a yes to a waiver also ends when a newer answer was moved to another worktree.
 - **Work left by another window in `odin run`:** before it starts a new session over uncommitted files that `odin run` has no record of leaving, it stops and asks whether to go on over them (`data.state` `uncommitted`); it never commits, stashes or deletes them.
 - **`odin accept --unproven` for a linked worktree from the main window (#103):** the call in a linked worktree now also takes a fresh answer to that exact question given in the main checkout's window; only the newest answer of the two windows counts.

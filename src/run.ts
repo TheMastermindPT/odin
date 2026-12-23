@@ -44,6 +44,7 @@
 
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
+import { isDecisionId } from "../skills/_shared/decision-id.mjs";
 import { isOverlapId } from "../skills/_shared/overlap-answers.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import { parseCall, requirePositionals } from "./args.ts";
@@ -89,7 +90,7 @@ import {
 	type QuestionId,
 	questionId,
 } from "./run-fleet.ts";
-import { Host } from "./run-host.ts";
+import { Host, openSessions } from "./run-host.ts";
 import { isStepOf, RESUME } from "./run-interrupted.ts";
 import { keepLanguage, languageGiven, languageIn } from "./run-language.ts";
 import { leadOf } from "./run-lead.ts";
@@ -111,14 +112,10 @@ import {
 } from "./run-overlap.ts";
 import { overlapStop } from "./run-overlap-stop.ts";
 import { watchRun } from "./run-overlap-watch.ts";
-import {
-	dropAskedPanels,
-	dropOverlapPanels,
-	isDecisionId,
-} from "./run-panels.ts";
+import { dropAskedPanels, dropOverlapPanels, type Who } from "./run-panels.ts";
 import { CONTINUE, MAX_WAIT_MS, type Pause, pauseOf } from "./run-pause.ts";
 import { stepBack } from "./run-priority.ts";
-import { refuseRenamed } from "./run-renamed.ts";
+import { renamedNote } from "./run-renamed.ts";
 import {
 	ASKS_FIRST,
 	answerPrompt,
@@ -131,7 +128,7 @@ import {
 	wordLines,
 } from "./run-show.ts";
 import { type Plan, Stopped, type Work } from "./run-step.ts";
-import { goOnCommand, targetOf, worktreeFlag } from "./run-target.ts";
+import { type GoOn, goOnCommand, targetOf } from "./run-target.ts";
 import { atEnd, atStart, type Left } from "./run-uncommitted.ts";
 import { featureTokens, usageLine } from "./run-usage.ts";
 import {
@@ -342,6 +339,8 @@ class Run {
 	#used: Used = { usage: null, hasActed: false };
 	/** How many limits in a row came before the next new session. */
 	#limits = 0;
+	/** The note on a renamed branch (run-renamed.ts), null for none, once looked at. */
+	#renamed: string | null | undefined;
 
 	constructor(at: RunAt, call: Call, { repo, from }: Where) {
 		this.#at = at;
@@ -357,14 +356,24 @@ class Run {
 	#plan(): Plan {
 		this.#sayMerges();
 		const plan = planAt(this.#repo.root, this.#call.next);
-		if (plan.state === "start") refuseRenamed(this.#repo.root, this.#log);
+		if (plan.state === "start") this.#sayRenamed();
 		this.#sayBase(plan);
 		return plan;
 	}
 
-	/** The command that goes on with this run, from where the caller stands. */
-	get #goOn(): string {
-		return goOnCommand(this.#own, this.#from, this.#call.next);
+	/** Says once that a renamed branch hides a feature here, when it does; whether so. */
+	#sayRenamed(): boolean {
+		if (this.#renamed === undefined) {
+			this.#renamed = renamedNote(this.#own, this.#log);
+			const part = { label: this.#name, stage: "branch" };
+			if (this.#renamed !== null) this.#say(part, this.#renamed);
+		}
+		return this.#renamed !== null;
+	}
+
+	/** How this run goes on, from where the caller stands (run-target.ts). */
+	get #goOn(): GoOn {
+		return goOnCommand(this.#own, this.#window, this.#call.next);
 	}
 
 	/** Says which base the work counts from, when one was passed over: once, and again
@@ -475,13 +484,13 @@ class Run {
 		const newest = this.#log.newest();
 		if (newest?.step.id !== id || !newest.isReached)
 			return new Stopped(
-				`${message}; run ${this.#goOn} again to start the step anew`,
+				`${message}; run ${this.#goOn.words} again to start the step anew`,
 				detail,
 			);
 		const again = answerWith(newest.step);
 		return new Stopped(
 			newest.asked === null
-				? `${message}; your words did not reach the session: say them again with ${again}, or run ${this.#goOn} again`
+				? `${message}; your words did not reach the session: say them again with ${again}, or run ${this.#goOn.words} again`
 				: `${message}; your answer did not reach the session, so its question is still open: give the answer again with ${again}`,
 			detail,
 		);
@@ -508,14 +517,25 @@ class Run {
 	}
 
 	/** Keeps `answer` as the one its session got, and takes it out of the window's
-	    worktree, where it would count for that worktree's feature. A panel here that shows
-	    its question is over. */
+	    worktree, where it would count for that worktree's feature. The panels here that
+	    show its question and that nobody answers any more go (run-panels.ts). */
 	#handOver(step: Step, { answer, asked }: Brought): void {
 		if (answer === null) return;
+		const who = this.#who();
 		keepAnswer(this.#repo, step.id, answer);
 		if (asked === null) return;
-		dropAskedPanels(this.#repo, asked);
+		dropAskedPanels(this.#repo, asked, who);
 		if (this.#from !== null) dropAnswerTo(this.#from, asked);
+	}
+
+	/** The window that answered last, and which sessions are open. */
+	#who(): Who {
+		const { last } = readAnswerOf(this.#window);
+		const at = { cwd: this.#repo.root, env: this.#at.env };
+		return {
+			window: last?.session_id ?? null,
+			open: () => openSessions(at),
+		};
 	}
 
 	/** Waits for the end of the turn of `step`. The answer it brings counts as the
@@ -528,7 +548,7 @@ class Run {
 				host: this.#host,
 				turn: step,
 				since: step.since,
-				goOn: this.#goOn,
+				goOn: this.#goOn.words,
 				say: (text) => this.#say(step, text),
 				onStarted: () => this.#handOver(step, { answer, asked }),
 				onOver: (used) => {
@@ -557,7 +577,7 @@ class Run {
 			});
 		for (let left = until - now(); left > 0; ) {
 			const nap = Math.min(left, NAP_MS);
-			if (!hasRested(rest(nap), this.#goOn)) return false;
+			if (!hasRested(rest(nap), this.#goOn.words)) return false;
 			left = Math.min(left - nap, until - now());
 		}
 		return true;
@@ -587,17 +607,17 @@ class Run {
 
 	/** Why the run stops at the limit of `step`, and how to go on. */
 	#limitStop(step: Step, why: string, limited: Limited): Stopped {
-		const after = `Run ${this.#goOn} again after that to start the step anew${goOnOf(step, limited)}`;
+		const after = `Run ${this.#goOn.words} again after that to start the step anew${goOnOf(step, limited)}`;
 		return new Stopped(`${why}. ${after}`, limited.detail);
 	}
 
 	/** The stop when Ctrl+C ended the wait for the limit of `step`. */
 	#interrupted(step: Step, limited: Limited): CommandResult {
-		const goOn = this.#goOn;
-		const line = `stopped with Ctrl+C while waiting for the Claude usage limit; run ${goOn} again after the reset to start the step anew${goOnOf(step, limited)}`;
+		const { command, words } = this.#goOn;
+		const line = `stopped with Ctrl+C while waiting for the Claude usage limit; run ${words} again after the reset to start the step anew${goOnOf(step, limited)}`;
 		return this.#stop(
 			"interrupted",
-			{ state: "usage-limit", next: goOn },
+			{ state: "usage-limit", next: command },
 			line,
 		);
 	}
@@ -856,7 +876,7 @@ class Run {
 	#answer(answer: string): CommandResult | null {
 		const now = this.#at.now();
 		const isNext = (turn: Newest) => this.#isNext(turn);
-		const goOn = this.#goOn;
+		const { words: goOn } = this.#goOn;
 		const at = { repo: this.#repo, log: this.#log, isNext, goOn };
 		const { step, asked, askedAt, tried } = checkAnswer(at, this.#call.to, now);
 		this.#say(step, "goes on with your answer");
@@ -980,10 +1000,7 @@ class Run {
 		const { root } = this.#log;
 		const own = this.#own;
 		const feature = featureAt(own);
-		// With no turn logged, only the note of the start knows the feature that a renamed
-		// branch hides, and the next note would replace it.
-		if (feature === null && this.#log.newest() === null)
-			refuseRenamed(own, this.#log);
+		const isHidden = feature === null && this.#sayRenamed();
 		if (isStarted(root, feature)) return null;
 		const gate = gateStart(this.#repo, {
 			own,
@@ -1000,8 +1017,9 @@ class Run {
 			});
 		const part = { label: this.#name, stage: "overlap" };
 		for (const line of gate.lines) this.#say(part, line);
-		markStarted(root, feature);
-		dropOverlapPanels(this.#repo);
+		// The mark that is there may be all that names the feature a renamed branch hides.
+		if (!isHidden) markStarted(root, feature);
+		dropOverlapPanels(this.#repo, this.#who());
 		return null;
 	}
 
@@ -1147,15 +1165,11 @@ type Answered = {
 	readonly env: NodeJS.ProcessEnv;
 };
 
-/** What is said once `choice`, the answer to `decision`, is kept for the worktree at
-    `path`, where the command `next` goes on, and what comes next. */
+/** What is said once an answer is kept (keepDecision), where `goOn` goes on, and what
+    comes next. */
 const keptWords = (
-	decision: Decision,
-	{
-		path,
-		choice,
-		next,
-	}: { readonly path: string; readonly choice: string; readonly next: string },
+	{ path, decision, choice, earlier }: ReturnType<typeof keepDecision>,
+	{ command: next, words }: GoOn,
 ): {
 	readonly summary: string;
 	readonly text: string;
@@ -1176,9 +1190,13 @@ const keptWords = (
 		return { summary, text: `NO CHOICE: ${summary}\n`, next };
 	}
 	const then = isOurs
-		? `Go on with ${next}, which does it`
-		: `Carry it out now, then go on with ${next}`;
-	const summary = `${label}: the answer to ${id} is kept for ${path}: ${choice}`;
+		? `Go on with ${words}, which does it`
+		: `Carry it out now, then go on with ${words}`;
+	const instead =
+		earlier === null
+			? ""
+			: `; it takes the place of the earlier "${earlier}", so tell the developer if that is a surprise`;
+	const summary = `${label}: the answer to ${id} is kept for ${path}: ${choice}${instead}`;
 	return { summary, text: `KEPT: ${summary}\n${then}\n`, next };
 };
 
@@ -1186,11 +1204,10 @@ const keptWords = (
     for how a step goes on, which the next run takes up as it was chosen. */
 const keep = (here: Repo, answered: Answered): CommandResult => {
 	const { id, named } = answered;
-	const { path, decision, choice } = keepDecision(here, answered);
-	const { state } = decision;
-	const goOn = ["odin run", worktreeFlag(path), ...named].join(" ");
-	const words = keptWords(decision, { path, choice, next: goOn });
-	const { summary, text, next } = words;
+	const kept = keepDecision(here, answered);
+	const { state } = kept.decision;
+	const goOn = goOnCommand(kept.path, here, named);
+	const { summary, text, next } = keptWords(kept, goOn);
 	return {
 		status: "ok",
 		exitCode: 0,

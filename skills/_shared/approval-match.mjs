@@ -20,7 +20,7 @@
 //
 // Read-only: nothing here validates, stamps or records.
 //
-// Importable: contentHashOf, stampOf, fileSha256, sidecarOf, sidecarTime, datedCopies,
+// Importable: contentHashOf, stampOf, fileSha256, askedHashOf, sidecarOf, sidecarTime, datedCopies,
 // latestOf, inspectApproval.
 
 import { spawnSync } from "node:child_process";
@@ -53,6 +53,18 @@ export const stampOf = (text) => {
 /** sha256 of the whole file at `path` with CRLF read as LF, so a checkout that converts
     line ends keeps the same hash. */
 export const fileSha256 = (path) => sha256(lf(readFileSync(path, "utf-8")));
+
+const FRONTMATTER = /^---\n[\s\S]*?\n---/;
+
+/** The hash of the artifact's `text` that a question about it is about: the whole text,
+    CRLF read as LF, without its `content_hash` stamp, which recording an approval
+    writes. So the frontmatter counts too, where a lowered `lane:` would hide. */
+export const askedHashOf = (text) =>
+	sha256(
+		lf(text).replace(FRONTMATTER, (block) =>
+			block.replace(/^content_hash:.*\n/gm, ""),
+		),
+	);
 
 /** The sidecar of an approved copy: `approved-<content_hash>.json` beside it. */
 export const sidecarOf = (copy) => copy.replace(/\.md$/, ".json");

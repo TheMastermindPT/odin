@@ -138,15 +138,16 @@ export class History {
 		return (renamed ?? made)?.branch;
 	}
 
-	/** The one of `names` that the checked-out branch had before it was renamed, and that
-	    no branch has now; else undefined. */
+	/** The one of `names` that the checked-out branch had last before it was renamed, when
+	    no branch has that name now; else undefined. */
 	renamedHere(names: readonly string[]): string | undefined {
-		const here = this.#moves().filter(({ branch }) => branch === this.branch);
-		return names.find(
-			(name) =>
-				this.tipOf(name) === undefined &&
-				here.some(({ what }) => what.startsWith(renameOf(name))),
-		);
+		// Newest first, as the reflog is read.
+		const old = this.#moves()
+			.filter(({ branch }) => branch === this.branch)
+			.flatMap(({ what }) =>
+				names.filter((name) => what.startsWith(renameOf(name))),
+			)[0];
+		return old === undefined || this.tipOf(old) !== undefined ? undefined : old;
 	}
 
 	/** True when the live branch `name` stood at `commit` once, or holds it now: a name

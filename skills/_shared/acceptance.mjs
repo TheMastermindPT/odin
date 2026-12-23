@@ -367,7 +367,8 @@ export const planAcceptance = (artifact, rev, root = process.cwd()) => {
 /** Record that the developer accepted the slice file `artifact` as built at `rev`:
     `{ decision: "recorded", path, record }`, planAcceptance's refusal, or a refusal when
     the contract was approved between the developer's last question and its answer
-    (isApprovedBetween); it throws as planAcceptance does. `root` is the caller's folder; `options` holds `evidence` (originOf),
+    (isApprovedBetween), or that answer, given through `odin run`, was about commits that
+    do not hold this one, or was not given to it yet (answer-scope.mjs); it throws as planAcceptance does. `root` is the caller's folder; `options` holds `evidence` (originOf),
     `unproven` (what the developer accepted without, `{ proofs, reason }`), `answer` (the
     human answer to the question that asked for that) and, for tests, provenanceFor's
     clock. */
@@ -381,8 +382,11 @@ export const recordAcceptance = (
 	if (plan.decision === "refused") return plan;
 	const { commit, contract, branch } = plan;
 	const recordedAt = plan.at.toISOString();
-	const origin = originOf(artifact, root, options);
+	const isIn = (commits) =>
+		commits.some((tip) => isAncestor(plan.worktree, commit, tip));
+	const origin = originOf(artifact, root, { ...options, isIn });
 	const { provenance, note } = origin;
+	if (origin.isRefused) return refused(note);
 	// The question may have been about the contract before this one.
 	if (isApprovedBetween(origin, contract.at))
 		return refused(
