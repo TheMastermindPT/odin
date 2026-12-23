@@ -15,14 +15,19 @@
 //              nothing else: the words that the window gives with --answer prove nothing.
 //              Any other label proves nothing, and is kept as it was. An answer the hook did not see
 //              is refused: what a program says of the developer is no proof.
-// Doing what was decided is not done here: `odin run` never accepts or approves. The one
-// decision it carries out itself is how a step goes on whose session was interrupted
+// Doing what was decided is not done here: `odin run` never accepts or approves. It
+// carries out two decisions itself. One is how a step goes on whose session was interrupted
 // (run-interrupted.ts): `odin next` does not know of it, so its id is made of the session,
 // its turn and the tries to resume it, so that a try that failed asks again. Only Odin's
 // own label is a choice (wayOf). Like any answer it takes the place of the one before it,
 // which is asked again when it was not recorded: an old "Approve" never comes back.
+// The other is whether a new session goes over uncommitted work that no session of the run
+// left (run-uncommitted.ts). Its id is made of the step, the commit, the newest turn and
+// the paths of those files. So an answer counts for that work only: another file there,
+// which may be another window at work, another commit or another step asks again, and
+// saving one of the files again does not.
 //
-// Importable: planAt, planIn, decisionOf, unfinishedIn, wayOf, INTERRUPTED, Unfinished, isDecisionId, idleAt, keepDecision, Decision, Idle.
+// Importable: planAt, planIn, decisionOf, unfinishedIn, strangeWorkIn, wayOf, isToFinish, isCarriedOut, INTERRUPTED, UNCOMMITTED, Unfinished, StrangeWork, isDecisionId, idleAt, keepDecision, Decision, Idle.
 
 import { createHash } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
@@ -38,6 +43,7 @@ import {
 	INTERRUPTED_LABELS,
 	interruptedOptions,
 	numbered,
+	UNCOMMITTED_LABELS,
 } from "../skills/_shared/interrupted-choice.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import { toEnvelope } from "./contract.ts";
@@ -47,8 +53,10 @@ import { dropAnswer, putAnswer, readAnswerOf } from "./run-answer.ts";
 import { isFollowed, logAt, pathsOf } from "./run-fleet.ts";
 import { type Interruption, interruptionOf } from "./run-interrupted.ts";
 import type { RunLog } from "./run-log.ts";
+import { gitDirOf } from "./run-place.ts";
 import { type Plan, planOf, Stopped } from "./run-step.ts";
-import { type Repo, readGit, readRepo } from "./status-git.ts";
+import { headOf, strangeIn } from "./run-uncommitted.ts";
+import { type Repo, readRepo } from "./status-git.ts";
 
 type Home = Pick<Repo, "commonDir" | "root">;
 
@@ -80,7 +88,7 @@ export type Idle = {
 	/** About when the last run there ended (ms). */
 	readonly since: number;
 	/** The answer it has already, to a decision that is still owed; else null. One that is
-	    no choice how an interrupted step goes on is none. */
+	    no choice how a step goes on, when that is asked, is none. */
 	readonly answered: string | null;
 };
 
@@ -161,6 +169,21 @@ const ANEW = choice(
 
 const WAYS = { resume: RESUME, anew: ANEW, notNow: NOT_NOW };
 
+/** The state of the decision whether a new session goes over uncommitted work. */
+export const UNCOMMITTED = "uncommitted";
+const GO_ON = choice(
+	UNCOMMITTED_LABELS.goOn,
+	"A new session does the step with these files as they are: only when no other window works there",
+);
+const FINISH = choice(
+	UNCOMMITTED_LABELS.finish,
+	"Nothing starts and nothing is changed; finish and commit the work where it was begun",
+);
+
+/** Whether `odin run` itself carries out the decision of `state`. */
+export const isCarriedOut = (state: string): boolean =>
+	state === INTERRUPTED || state === UNCOMMITTED;
+
 /** States that are no decision to list: a question asked in another window, which is
     answered there, and a worktree with no work in progress. */
 const NOT_OURS = new Set(["question-open", "start"]);
@@ -178,12 +201,6 @@ const questionOf = (
 const numberOf = (label: string): number | null => {
 	const found = /^\s*(\d+)\s*[.)]/.exec(label);
 	return found === null ? null : Number(found[1]);
-};
-
-/** The commit checked out at `root`; null when git cannot say. */
-const headOf = (root: AbsPath): string | null => {
-	const { ok, stdout } = readGit(root, ["rev-parse", "HEAD"]);
-	return ok ? stdout.trim() : null;
 };
 
 /** The decision that `plan` asks for in the worktree at `root`, or null for none. */
@@ -247,8 +264,12 @@ export const wayOf = (
 ): Way | null => {
 	const found = choicePicked(decision, picked);
 	if (found === RESUME) return "resume";
-	return found === ANEW ? "anew" : null;
+	return found === ANEW || found === GO_ON ? "anew" : null;
 };
+
+/** Whether the label `picked` says that the developer finishes the work first. */
+export const isToFinish = (decision: Decision, picked: string): boolean =>
+	choicePicked(decision, picked) === FINISH;
 
 const filesText = (count: number): string =>
 	count === 1
@@ -293,14 +314,97 @@ export const unfinishedIn = (
 ): Unfinished | null => {
 	const found = interruptionOf(log, plan, env);
 	if (found === null) return null;
+	const decision = interruptedDecision(root, plan, found);
+	const chosen = chosenIn(root, decision, "after its session was interrupted");
+	return { ...found, decision, chosen };
+};
+
+/** The way on that the developer chose at `root`, or null; a Stopped when the answer there
+    cannot be read. `when` ends the words that say what cannot be told. */
+const chosenIn = (
+	root: AbsPath,
+	decision: Decision,
+	when: string,
+): Way | null => {
 	const { problem } = readAnswerOf(readRepo(root));
 	if (problem !== undefined)
 		throw new Stopped(
-			`cannot tell how ${plan.label} is to go on after its session was interrupted: ${problem}; delete that file, then run odin run again`,
+			`cannot tell how ${decision.label} is to go on ${when}: ${problem}; delete that file, then run odin run again`,
 		);
-	const decision = interruptedDecision(root, plan, found);
-	const chosen = wayOf(decision, answeredIn(root, decision));
-	return { ...found, decision, chosen };
+	return wayOf(decision, answeredIn(root, decision));
+};
+
+/** Uncommitted work that no session of the run left, on one line, and the decision
+    whether a new session goes over it. */
+export type StrangeWork = {
+	readonly what: string;
+	readonly decision: Decision;
+	/** Whether the developer let a session go over it. */
+	readonly isAllowed: boolean;
+};
+
+const strangeText = (count: number): string =>
+	count === 1
+		? "1 uncommitted file in this worktree is from no session of odin run, and another window may still be working on it"
+		: `${count} uncommitted files in this worktree are from no session of odin run, and another window may still be working on them`;
+
+/** The decision whether a new session for `plan` goes over the work at `root` that is not
+    the run's own, or null when there is none, or no session can start there. */
+const strangeDecision = (
+	{ commonDir }: Pick<Home, "commonDir">,
+	root: AbsPath,
+	log: RunLog,
+	plan: Plan,
+): Pick<StrangeWork, "what" | "decision"> | null => {
+	if (plan.kind !== "agent") return null;
+	// No session ever starts in the main checkout.
+	if (realPosix(gitDirOf(root)) === realPosix(commonDir)) return null;
+	const { head, paths } = strangeIn(root, log.left());
+	if (paths.length === 0) return null;
+	const { label, feature, slice_file, state, next } = plan;
+	const what = strangeText(paths.length);
+	const newest = log.newest();
+	const choices = [GO_ON, FINISH];
+	const decision = {
+		label,
+		state: UNCOMMITTED,
+		feature,
+		file: fileOf(root, slice_file),
+		choices,
+		...asked(
+			`${label}: ${what}. Go on over this work with a new session, or stop so that you finish it first?`,
+			choices,
+			[
+				cycleShardId(root),
+				UNCOMMITTED,
+				head,
+				state,
+				label,
+				next,
+				newest?.step.id,
+				newest?.tried,
+				paths,
+			],
+		),
+	};
+	return { what, decision };
+};
+
+/** The uncommitted work that `odin run` asks about before a new session for `plan` starts
+    in the worktree of `repo`, or null. */
+export const strangeWorkIn = (
+	repo: Home,
+	log: RunLog,
+	plan: Plan,
+): StrangeWork | null => {
+	const { root } = repo;
+	const found = strangeDecision(repo, root, log, plan);
+	if (found === null) return null;
+	const when = "over the uncommitted work in its worktree";
+	return {
+		...found,
+		isAllowed: chosenIn(root, found.decision, when) !== null,
+	};
 };
 
 /** The plan in `root`; with two features on its branch, that of the one that ran last. */
@@ -321,11 +425,11 @@ const answeredIn = (root: AbsPath, { id }: Decision): string | null => {
 	return last?.decision?.id === id ? (last.questions[0]?.answer ?? null) : null;
 };
 
-/** The same, or null when it is no choice how an interrupted step goes on. */
+/** The same, or null when it is asked how a step goes on and it is no way on. */
 const settledIn = (root: AbsPath, decision: Decision): string | null => {
 	const picked = answeredIn(root, decision);
 	const isOpen =
-		decision.state === INTERRUPTED && wayOf(decision, picked) === null;
+		isCarriedOut(decision.state) && wayOf(decision, picked) === null;
 	return isOpen ? null : picked;
 };
 
@@ -355,7 +459,8 @@ export const idleAt = (
 	const found = interruptionOf(log, plan, env);
 	const decision =
 		found === null
-			? decisionOf(root, plan)
+			? (strangeDecision(repo, root, log, plan)?.decision ??
+				decisionOf(root, plan))
 			: interruptedDecision(root, plan, found);
 	const answered = decision === null ? null : settledIn(root, decision);
 	return { label: plan.label, state: plan.state, decision, since, answered };
@@ -376,7 +481,7 @@ const ownerOf = (repo: Home, id: string, env: NodeJS.ProcessEnv): Found => {
 		}
 	}
 	throw new Stopped(
-		`no decision has the id ${id} now: it was carried out, its commit or its step changed, or a run works there; nothing was kept. odin run --questions lists the open ones`,
+		`no decision has the id ${id} now: it was carried out, its commit, its step or its uncommitted files changed, or a run works there; nothing was kept. odin run --questions lists the open ones`,
 		problems,
 	);
 };

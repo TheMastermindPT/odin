@@ -2,7 +2,8 @@
 // worktrees, oldest first and never stored: every open question of a session, read from
 // the run logs (run-fleet.ts), and every decision that no session asked, which `odin next`
 // gives for each worktree where an `odin run` was and none is now (run-decision.ts). A
-// step whose session was interrupted is such a decision (its stage is `interrupted`). A
+// step whose session was interrupted is such a decision (its stage is `interrupted`), and
+// so is one that would go over uncommitted work not its own (`uncommitted`). A
 // worktree where a run can go on is named too. It starts and changes nothing. Exit 0: no
 // open question. Exit 1: a person answers. Exit 2: a worktree cannot be told, so the list
 // may lack one: the lines, with a row for that worktree, are then the diagnostics of the
@@ -12,7 +13,7 @@
 
 import { basename } from "node:path";
 import { type CommandResult, schema } from "./contract.ts";
-import { type Idle, INTERRUPTED, idleAt } from "./run-decision.ts";
+import { type Idle, idleAt, isCarriedOut } from "./run-decision.ts";
 import {
 	fleetOf,
 	type Gone,
@@ -109,8 +110,7 @@ const owedIn = (worktree: string, idle: Idle): Omit<Found, "gone"> => {
 	if (decision === null)
 		return { ...NOTHING, ready: [{ label, stage: state, worktree }] };
 	const { id, asked } = decision;
-	const isInterrupted = decision.state === INTERRUPTED;
-	const stage = isInterrupted ? INTERRUPTED : "decision";
+	const stage = isCarriedOut(decision.state) ? decision.state : "decision";
 	const row = { label, stage, worktree };
 	return {
 		...NOTHING,
@@ -168,8 +168,8 @@ const waitingRow =
 	(now: number) =>
 	(one: Waiting, index: number): string => {
 		const { label, stage, worktree, at, answered } = one;
-		// An interrupted step is taken up by the run itself, as it was chosen.
-		const first = stage === INTERRUPTED ? "" : "Carry it out, then ";
+		// How a step goes on is carried out by the run itself, as it was chosen.
+		const first = isCarriedOut(stage) ? "" : "Carry it out, then ";
 		const head = ` ${index + 1}. ${label} ${stage}, asked ${agoText(now - at)}, id ${one.id}, in ${worktree}`;
 		const done =
 			answered === null

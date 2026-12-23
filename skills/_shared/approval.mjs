@@ -69,7 +69,7 @@ import {
 	sidecarOf,
 } from "./approval-match.mjs";
 import { cycleShardId } from "./cycles.mjs";
-import { isInterruptedChoice } from "./interrupted-choice.mjs";
+import { isStepChoice } from "./interrupted-choice.mjs";
 import { isMain } from "./is-main.mjs";
 import { realArg, realPosix, useRealCwd } from "./real-path.mjs";
 import { stampArtifact, validateArtifact } from "./validate-artifact.mjs";
@@ -322,12 +322,11 @@ const answerFor = (artifact, root, { kind, ...clock }) => {
 	return ownAnswer(place, about, clock);
 };
 
-/** Whether all that `questions` answers is how an interrupted step of `odin run` goes on. */
+/** Whether all that `questions` answers is how a step of `odin run` goes on. */
 const isOnlyRunChoice = ({ questions }) => {
 	const answered = questions.filter(({ answer }) => (answer ?? null) !== null);
 	return (
-		answered.length > 0 &&
-		answered.every(({ answer }) => isInterruptedChoice(answer))
+		answered.length > 0 && answered.every(({ answer }) => isStepChoice(answer))
 	);
 };
 
@@ -341,7 +340,7 @@ const ownAnswer = (place, about, clock) => {
 		};
 	if (isOnlyRunChoice(read.last))
 		return {
-			note: "the last human answer in this worktree only says how an interrupted step of odin run goes on",
+			note: "the last human answer in this worktree only says how a step of odin run goes on",
 		};
 	return read.last.decision === undefined || isAbout(read.last, about)
 		? read

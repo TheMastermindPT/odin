@@ -115,9 +115,9 @@ const ends = (w, n, act = () => {}) => ({
 
 /** A session that wrote a file and died; the stop of that run. */
 const interrupted = (w) => {
-	const outcome = run(w, [], dies(w, 1, WRITES));
-	put(w.dir, "src/half.mjs", "export const half = 1;\n");
-	return outcome;
+	const [called, stop] = dies(w, 1, WRITES).during;
+	const half = () => put(w.dir, "src/half.mjs", "export const half = 1;\n");
+	return run(w, [], { during: [called, half, stop] });
 };
 
 /** The developer picks `label` in the window for the question of `stop`, and the window
@@ -628,6 +628,10 @@ describe("nothing is lost, so nothing is asked", () => {
 		() => {
 			const w = twoFeatures();
 			put(w.dir, "src/mine.mjs", "export const mine = 1;\n");
+			// Those are asked about once, before any session (odin-run-uncommitted.test.mjs).
+			const stop = run(w);
+			expect(stop.envelope.data.state).toBe("uncommitted");
+			pick(w, stop, "1. Go on over this work");
 			run(w, [], dies(w, 1, text("I will read the spec.")));
 			run(w, [], ends(w, 2));
 			const [one, two] = w.claude.calls();

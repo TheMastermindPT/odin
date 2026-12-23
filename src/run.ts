@@ -22,7 +22,9 @@
 // did. Ending the run does not end its session, so the next run first follows a session
 // with no end, or shows a question that has no answer yet, before anything starts. When
 // that session was interrupted in the step that is still next (run-interrupted.ts), the
-// run stops once with a decision: resume it, or start the step anew. How
+// run stops once with a decision: resume it, or start the step anew. It also stops before
+// a new session would go over uncommitted work that no session of its own left
+// (run-uncommitted.ts), until the developer lets it. How
 // many features may run at once in the repository is run-limit.ts.
 //
 // A turn that ends at Claude's usage limit is no stop while its reset is near: the run
@@ -62,12 +64,17 @@ import {
 	withdrawAnswer,
 } from "./run-answer.ts";
 import {
+	type Decision,
 	decisionOf,
 	INTERRUPTED,
+	isCarriedOut,
 	isDecisionId,
+	isToFinish,
 	keepDecision,
 	planAt,
 	planIn,
+	strangeWorkIn,
+	UNCOMMITTED,
 	type Unfinished,
 	unfinishedIn,
 	wayOf,
@@ -109,6 +116,7 @@ import {
 } from "./run-show.ts";
 import { type Plan, Stopped, type Work } from "./run-step.ts";
 import { targetOf, worktreeFlag } from "./run-target.ts";
+import { type Uncommitted, uncommittedIn } from "./run-uncommitted.ts";
 import { featureTokens, usageLine } from "./run-usage.ts";
 import {
 	type Ended,
@@ -376,10 +384,23 @@ class Run {
 		return this.#stop("question", at, line, { id, asked });
 	}
 
+	/** What is uncommitted now, for the line of the log about `step`. When git cannot say,
+	    the line leaves it out and the end of a turn is noted all the same: the next run
+	    then asks about files that it finds. */
+	#left(step: Pick<Step, "label" | "stage">): { readonly left?: Uncommitted } {
+		try {
+			return { left: uncommittedIn(this.#repo.root) };
+		} catch (error) {
+			if (!(error instanceof Stopped)) throw error;
+			this.#say(step, `${error.message}; the next run may ask about it`);
+			return {};
+		}
+	}
+
 	/** Notes how the turn of `step` ended; its files are not needed after that. */
 	#note(step: Step, line: TurnEnd): void {
 		const { tokens = null, cached = null } = this.#used.usage ?? {};
-		this.#log.add({ ...line, tokens, cached });
+		this.#log.add({ ...line, tokens, cached, ...this.#left(step) });
 		const total = featureTokens(this.#log.file, step.label);
 		this.#say(step, usageLine(this.#used.usage, total));
 		try {
@@ -634,8 +655,10 @@ class Run {
 		const name = `odin ${label} ${stage}`;
 		const { root } = this.#repo;
 		const load = loadEnv(this.#at.env, { root, features: this.#features });
+		const left = this.#left(given);
 		const step = { ...given, since: this.#at.now() };
-		this.#log.add({ event: "starting", ...step, answer: brought.answer });
+		const { answer } = brought;
+		this.#log.add({ event: "starting", ...step, answer, ...left });
 		this.#host.start(step, { name, prompt, lead, language, load });
 		return this.#follow(step, brought, retry);
 	}
@@ -651,8 +674,9 @@ class Run {
 		plan: Plan & { readonly kind: "agent" },
 	): CommandResult | null {
 		const found = this.#unfinished(plan);
-		if (found === null || found.chosen === "anew")
-			return this.#startSession(plan);
+		if (found === null)
+			return this.#stopAtStrange(plan) ?? this.#startSession(plan);
+		if (found.chosen === "anew") return this.#startSession(plan);
 		const { turn, decision } = found;
 		if (found.chosen === null)
 			return this.#stop(
@@ -664,6 +688,26 @@ class Run {
 		const step = { ...turn.step, turn: turn.tried + 1, key: plan.key };
 		this.#say(step, "resumes its session, as you chose");
 		return this.#turn(step, RESUME);
+	}
+
+	/** The stop before a new session for `plan` goes over uncommitted work that is not the
+	    run's own, or null when there is none or the developer let it. */
+	#stopAtStrange(plan: Plan): CommandResult | null {
+		const found = strangeWorkIn(this.#repo, this.#log, plan);
+		if (found === null || found.isAllowed) return null;
+		const { what, decision } = found;
+		if (this.#call.isDry)
+			return this.#stop(
+				"dry-run",
+				{ state: UNCOMMITTED, next: plan.next },
+				`${what}. Before ${plan.next} starts, odin run asks you first whether to go on over it, and takes that choice only from a Claude window`,
+			);
+		return this.#stop(
+			"person",
+			{ state: UNCOMMITTED, next: answerTo(decision.id) },
+			`${what}; nothing starts until you choose, in a Claude window, to go on over it, or the work is committed`,
+			decision,
+		);
 	}
 
 	#startSession(plan: Plan & { readonly kind: "agent" }): CommandResult | null {
@@ -794,7 +838,11 @@ class Run {
 		}
 		const plan = this.#plan();
 		const stop = this.#stopBefore(plan);
-		if (stop !== null) return stop;
+		return stop ?? this.#dryStep(plan);
+	}
+
+	/** What a run would do with the step `plan`, or ask before it. */
+	#dryStep(plan: Plan): CommandResult {
 		const found = this.#unfinished(plan);
 		if (found !== null && found.chosen !== "anew")
 			return this.#stop(
@@ -802,9 +850,10 @@ class Run {
 				{ state: INTERRUPTED, next: plan.next },
 				wouldText(found),
 			);
+		const strange = found === null ? this.#stopAtStrange(plan) : null;
 		const how =
 			plan.kind === "agent" ? "would start a session with" : "would run";
-		return this.#stop("dry-run", plan, `${how} ${plan.next}`);
+		return strange ?? this.#stop("dry-run", plan, `${how} ${plan.next}`);
 	}
 
 	/** Says how many features are worth running, when a window starts one of them. */
@@ -980,24 +1029,41 @@ type Answered = {
 	readonly env: NodeJS.ProcessEnv;
 };
 
+/** What is said once `choice`, the answer to `decision`, is kept for the worktree at
+    `path`, where `next` goes on. */
+const keptWords = (
+	decision: Decision,
+	{
+		path,
+		choice,
+		next,
+	}: { readonly path: string; readonly choice: string; readonly next: string },
+): { readonly summary: string; readonly text: string } => {
+	const { id, label, state } = decision;
+	const isOurs = isCarriedOut(state);
+	if (isToFinish(decision, choice)) {
+		const summary = `${label}: as the developer chose, nothing starts in ${path}; odin run asks again while that work is uncommitted`;
+		return { summary, text: `STOPPED: ${summary}\n` };
+	}
+	if (isOurs && wayOf(decision, choice) === null) {
+		const summary = `${label}: "${choice}" does not say how the step goes on, so ${id} is still open, and odin run asks it again`;
+		return { summary, text: `NO CHOICE: ${summary}\n` };
+	}
+	const then = isOurs
+		? `Go on with ${next}, which does it`
+		: `Carry it out now, then go on with ${next}`;
+	const summary = `${label}: the answer to ${id} is kept for ${path}: ${choice}`;
+	return { summary, text: `KEPT: ${summary}\n${then}\n` };
+};
+
 /** Keeps the answer to a decision. What it decides is for the caller to carry out, but
-    for an interrupted step, which the next run takes up as it was chosen. */
+    for how a step goes on, which the next run takes up as it was chosen. */
 const keep = (here: Repo, answered: Answered): CommandResult => {
 	const { id } = answered;
 	const { path, decision, choice } = keepDecision(here, answered);
-	const { label, state } = decision;
+	const { state } = decision;
 	const next = `odin run ${worktreeFlag(path)}`;
-	const isInterrupted = state === INTERRUPTED;
-	const isNoChoice = isInterrupted && wayOf(decision, choice) === null;
-	const then = isInterrupted
-		? `Go on with ${next}, which does it`
-		: `Carry it out now, then go on with ${next}`;
-	const summary = isNoChoice
-		? `${label}: "${choice}" does not say how the step goes on, so ${id} is still open, and odin run asks it again`
-		: `${label}: the answer to ${id} is kept for ${path}: ${choice}`;
-	const text = isNoChoice
-		? `NO CHOICE: ${summary}\n`
-		: `KEPT: ${summary}\n${then}\n`;
+	const { summary, text } = keptWords(decision, { path, choice, next });
 	return {
 		status: "ok",
 		exitCode: 0,

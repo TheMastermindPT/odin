@@ -8,6 +8,8 @@
 //   asked     it ended with these questions to the developer;
 //   paused    it ended at Claude's usage limit, and the run waits until this time;
 //   command   this odin command ran, and how it ended.
+// A start and an end say the files that were uncommitted then (`left`, run-uncommitted.ts);
+// a line without it says nothing of them, so what an earlier line says still stands.
 // An end says the tokens its turn used (`tokens`, and its cache reads `cached`; null
 // when unknown: run-usage.ts).
 // The newest turn decides what the next run does first: one with no end is followed
@@ -27,6 +29,7 @@ import type { Kept } from "./run-answer.ts";
 import type { Turn } from "./run-host.ts";
 import { madePlace, placeIn } from "./run-place.ts";
 import { Stopped } from "./run-step.ts";
+import { leftIn, type Uncommitted } from "./run-uncommitted.ts";
 import type { Repo } from "./status-git.ts";
 
 /** A step and the turn of the session that does it. */
@@ -60,10 +63,15 @@ export type Newest = {
 	readonly hasActed: boolean | null;
 	/** True when the run did a command after it. */
 	readonly isPassed: boolean;
+	/** What was uncommitted when it ended, or started; null when no line says it. */
+	readonly left: Uncommitted | null;
 };
 
+/** What was uncommitted at a line; absent when git could not say. */
+type Left = { readonly left?: Uncommitted };
+
 type Line =
-	| ({ readonly event: "starting"; readonly answer: Kept | null } & Step)
+	| ({ readonly event: "starting"; readonly answer: Kept | null } & Step & Left)
 	| ({
 			readonly event: "ended";
 			readonly outcome: string;
@@ -71,13 +79,15 @@ type Line =
 			readonly acted?: boolean;
 			readonly tokens?: number | null;
 			readonly cached?: number | null;
-	  } & Turn)
+	  } & Turn &
+			Left)
 	| ({
 			readonly event: "asked";
 			readonly asked: string;
 			readonly tokens?: number | null;
 			readonly cached?: number | null;
-	  } & Turn)
+	  } & Turn &
+			Left)
 	| ({ readonly event: "paused"; readonly until: string } & Turn)
 	| {
 			readonly event: "command";
@@ -148,16 +158,17 @@ const isEndOf = (line: Read, { step, ended, asked }: Newest): boolean =>
 
 /** `log` after the end of its newest turn that `line` tells; null when it tells none. */
 const atEnd = (log: Log, line: Read): Log | null => {
+	const left = leftIn(line.left) ?? log.turns.at(-1)?.left ?? null;
 	if (line.event === "ended") {
 		const { acted } = line;
 		const hasActed = typeof acted === "boolean" ? acted : null;
-		const fields = { ended: String(line.outcome), hasActed };
+		const fields = { ended: String(line.outcome), hasActed, left };
 		return line.undelivered === true
 			? withoutNewest(log, fields)
 			: withEnd(log, fields);
 	}
 	return line.event === "asked" && typeof line.asked === "string"
-		? withEnd(log, { asked: line.asked, askedAt: textOr(line.at) })
+		? withEnd(log, { asked: line.asked, askedAt: textOr(line.at), left })
 		: null;
 };
 
@@ -183,6 +194,7 @@ const started = (log: Log, line: Read): Log => {
 		isReached: true,
 		hasActed: null,
 		isPassed: false,
+		left: leftIn(line.left),
 	};
 	return { ...log, turns: [...log.turns, newest], damaged: null };
 };
@@ -281,6 +293,13 @@ export class RunLog {
 		const until =
 			last.event === "paused" ? Date.parse(String(last.until)) : NaN;
 		return Number.isNaN(until) ? null : until;
+	}
+
+	/** What the last turn here that says it left uncommitted, or null. */
+	left(): Uncommitted | null {
+		return (
+			this.read().turns.findLast(({ left }) => left !== null)?.left ?? null
+		);
 	}
 
 	/** The turn that started last, or null. */
