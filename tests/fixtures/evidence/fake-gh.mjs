@@ -20,7 +20,8 @@
 //   api --paginate repos/<o>/<r>/issues?state=all&per_page=100 --jq <filter>
 //       one `{"number","body"}` JSON line per issue (the filter odin sends);
 //   api --method POST repos/<o>/<r>/issues --input <file>     creates an issue;
-//   api --method PATCH repos/<o>/<r>/issues/<n> --input <file> edits its title;
+//   api --method PATCH repos/<o>/<r>/issues/<n> --input <file> edits the
+//       fields sent (title, body) and notes their names in the issue's `patched`;
 //   issue list --repo <o>/<r> --state all --limit <n> --json number,title,state
 //       [--milestone <name> | --label <name>]   the matching issues, state upper case,
 //       at most `--limit` of them (gh's default 30 without it), as gh cuts them.
@@ -164,7 +165,10 @@ const oneIssueCall = (method, repo, num, endpoint) => {
 	if (one === undefined)
 		fail(`gh: Not Found (HTTP 404) (https://api.github.com/${endpoint})`);
 	if (method === "PATCH") {
-		one.title = input().title;
+		const change = input();
+		if (change.title !== undefined) one.title = change.title;
+		if (change.body !== undefined) one.body = change.body;
+		one.patched = [...(one.patched ?? []), Object.keys(change).sort()];
 		save();
 	}
 	print(issueJson(repo, one));

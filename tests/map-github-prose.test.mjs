@@ -25,11 +25,14 @@ const sha = (text) => createHash("sha256").update(text, "utf8").digest("hex");
 const BOARD_HTML_END =
 	"(`--open`, `--stdout`, and `--text` are mutually exclusive, exit 2).";
 const PARAGRAPH_SHA256 =
-	"628e13d8600ffc9dec41f8c5a7c818fc7da58f4b777d52af769a48c3f0ac6357";
+	"71fd9a18899b9af41ec3241b4e721c25cbdd91d889a4c93202eca3d83254e4c5";
 const SKILL = "skills/wayfinder/SKILL.md";
 const SKILL_SHA256 =
-	"3697f89d2a6c021a5ad2abee66614fb1833f75cb28a2f878acf5b2b4a1f882a4";
+	"3d3efec8b476bfddcfe09036a28570d067ffb430d4793eb9c5d7132895f8cce3";
 const MAPS_REF = "skills/_shared/maps-and-guidance.md";
+/** What publish writes about dependencies, and what it leaves alone: in both files. */
+const ISSUE_TEXT =
+	"A new issue lists what its item depends on and the reason from `needs`, or says that the map gives none. Publish never changes the text of an existing issue, only its title; when a reason changes later, edit the issue by hand.";
 
 /** The paragraph right after the S4a/S4b one in maps-and-guidance.md (before
     `## Living Guidance`, annotate-prose.test.mjs). */
@@ -57,7 +60,8 @@ describe("W3c Slice 4c prose, verbatim at its anchor", () => {
 			"`odin map sync <effort>` is read-only against GitHub",
 			"`.odin/maps/<effort>.snapshot.json`",
 			"is dry-run by default and never writes to GitHub without `--apply`",
-			"pre-send secret and personal-path gate over every outgoing title and body (exit 2, zero echo on any hit)",
+			"pre-send secret and personal-path gate over every outgoing title and body, and every reason in `needs` (exit 2, zero echo on any hit)",
+			ISSUE_TEXT,
 			"`<!-- odin-map:<effort>:<id> -->` markers so retries never create duplicate issues",
 			"while preserving outside prose",
 			"ask the developer first via `ask_user_question`",
@@ -86,6 +90,7 @@ describe("W3c Slice 4c prose, verbatim at its anchor", () => {
 			"- `acceptable` (exit 0): `docs/maps/<effort>.md` was created and validated.",
 			"- `uncertain` (exit 0, `data.path: null`): nothing was written (for example `gh` is unavailable or unauthenticated, or zero issues matched the filter). Report the exact diagnostic and stop; never treat this as a completed import or fabricate a map.",
 			"- `broken` (exit 2): `docs/maps/<effort>.md` already exists (never overwritten), more than 1000 issues matched, the pre-send gate tripped, or a named issue could not be fetched.",
+			ISSUE_TEXT,
 			"Created issue numbers are written back and re-checked before any existing issue titles are updated (stopping as `broken` with `no title updated:` if the re-check fails).",
 		])
 			expect(skill.split(sentence), sentence).toHaveLength(2);

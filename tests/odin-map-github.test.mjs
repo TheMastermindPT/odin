@@ -362,6 +362,220 @@ describe("odin map publish", () => {
 	);
 });
 
+// ---- map publish: dependencies and their reasons ------------------------------------
+
+const markerOf = (id) => `<!-- odin-map:roadmap:${id} -->`;
+const NO_REASON = "no reason given in the map";
+const issueText = (id, ...parts) =>
+	`${[
+		markerOf(id),
+		`slice \`${id}\` of the effort map \`docs/maps/roadmap.md\` (Effort roadmap).`,
+		...parts,
+	].join("\n\n")}\n`;
+
+/** A world whose map holds `items`; `publish` runs `odin map publish` on it. */
+const needsWorld = (items, issues = [], env = {}) => {
+	const w = world(issues, env);
+	putMap(w.dir, "roadmap", mapOf("roadmap", items));
+	const publish = (...extra) =>
+		w.odin(["map", "publish", "roadmap", ...extra, ...REPO]);
+	return { ...w, publish };
+};
+
+describe("odin map publish: dependencies and their reasons", () => {
+	it(
+		"a new issue names each dependency with its reason or says none is given; --apply sends the dry run's text, and a second publish writes nothing",
+		() => {
+			const w = needsWorld([
+				item("a"),
+				item("b"),
+				item("c", { depends_on: ["a", "b"], needs: { a: "the parsed rows" } }),
+			]);
+			const dry = w.publish().envelope.data.create;
+			expect(dry.map((c) => c.body)).toEqual([
+				issueText("a"),
+				issueText("b"),
+				issueText(
+					"c",
+					`Depends on:\n\n- \`a\`: \`the parsed rows\`\n- \`b\`: ${NO_REASON}`,
+				),
+			]);
+			expect(w.publish("--apply").status).toBe(0);
+			expect(w.issuesNow().map((i) => i.body)).toEqual(dry.map((c) => c.body));
+			const sent = w.writes().length;
+			const again = w.publish("--apply").envelope;
+			expect(again).toMatchObject({
+				verdict: "acceptable",
+				data: { create: [], update: [] },
+			});
+			expect(w.writes()).toHaveLength(sent);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"the text of an existing issue is never changed, whatever the map's reasons are now; its title still is",
+		() => {
+			const body = issueText("b", "Depends on: a.", "Written by hand.");
+			const w = needsWorld(
+				[
+					item("a", { title: "Issue 4", issue: 4 }),
+					item("b", {
+						title: "Renamed",
+						issue: 5,
+						depends_on: ["a"],
+						needs: { a: "new words" },
+					}),
+				],
+				[issue(4), issue(5, { body })],
+			);
+			const res = w.publish("--apply").envelope;
+			expect(res.data.update).toEqual([
+				{ id: "b", issue: 5, title: "Renamed", from: "Issue 5" },
+			]);
+			expect(w.issuesNow()).toEqual([
+				issue(4),
+				issue(5, { title: "Renamed", body, patched: [["title"]] }),
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"an epic's own items are listed as its contents, never as missing a reason",
+		() => {
+			const w = needsWorld([
+				item("one", { kind: "epic" }),
+				item("s"),
+				item("two", { kind: "epic", depends_on: ["one", "s"] }),
+			]);
+			expect(w.publish().envelope.data.create[2].body).toContain(
+				`Depends on:\n\n- \`one\`: ${NO_REASON}\n\nContains:\n\n- \`s\`\n`,
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a reason is shown word for word as code on one line, so nothing in it acts on GitHub",
+		() => {
+			const live = `@name #12 ![i](u) [l](u) <b> & ${markerOf("b")}`;
+			const shown = {
+				[live]: `\`${live}\``,
+				"first\n\n- second": "`first - second`",
+				"the `x` type, @name": "``the `x` type, @name``",
+				"use ``y`` and `x`": "``` use ``y`` and `x` ```",
+			};
+			const reasons = Object.keys(shown);
+			const w = needsWorld([
+				...reasons.map((reason, i) =>
+					item(`i${i}`, { depends_on: ["b"], needs: { b: reason } }),
+				),
+				item("b"),
+			]);
+			const { create } = w.publish().envelope.data;
+			expect(create.slice(0, reasons.length).map((c) => c.body)).toEqual(
+				Object.values(shown).map((text, i) =>
+					issueText(`i${i}`, `Depends on:\n\n- \`b\`: ${text}`),
+				),
+			);
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		["a secret", `use ${SECRET}`, SECRET],
+		["a private term", "ask Hidden Project first", "Hidden"],
+		["a private term over two lines", "ask Hidden\nProject first", "Hidden"],
+		["a private term with two spaces", "ask Twice  Spaced first", "Twice"],
+	])(
+		"%s in a reason is blocked before any gh call, for a new and a linked item",
+		(_name, reason, hidden) => {
+			const terms = `${temp()}/terms.txt`;
+			writeFileSync(terms, "Hidden Project\nTwice  Spaced\n");
+			for (const linked of [{}, { issue: 5 }]) {
+				const w = needsWorld(
+					[
+						item("a"),
+						item("b", { depends_on: ["a"], needs: { a: reason }, ...linked }),
+					],
+					[],
+					{ ODIN_PRIVATE_TERMS: terms },
+				);
+				for (const extra of [[], ["--apply"]]) {
+					const res = w.publish(...extra);
+					expect(res.status, res.stdout).toBe(2);
+					said(res.envelope, /"field":"items\.b\.needs"/);
+					expect(res.stdout).not.toContain(hidden);
+				}
+				expect(w.gh.calls()).toEqual([]);
+			}
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a new issue's text over GitHub's limit is refused by name before any gh call, in the dry run too; at the limit it is sent",
+		() => {
+			const reasonOf = (n) => ({
+				depends_on: ["a"],
+				needs: { a: "x".repeat(n) },
+			});
+			const frame = issueText("b", "Depends on:\n\n- `a`: ``").length;
+			const fits = 65_536 - frame;
+			const w = needsWorld([item("a"), item("b", reasonOf(fits + 1))]);
+			for (const extra of [[], ["--apply"]]) {
+				const res = w.publish(...extra);
+				expect(res.status).toBe(2);
+				expect(res.envelope.diagnostics).toEqual([
+					"broken: map publish: 1 issue text(s) over GitHub's limit; nothing was sent",
+					"item b: its issue text has 65537 characters, over GitHub's limit of 65536; shorten its reasons in needs",
+				]);
+			}
+			expect(w.gh.calls()).toEqual([]);
+			const ok = needsWorld([item("a"), item("b", reasonOf(fits))]);
+			expect(ok.publish("--apply").status).toBe(0);
+			expect(ok.issuesNow()[1].body).toHaveLength(65_536);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a retry reuses the issue that holds the item's marker on its own line, never one that only quotes it",
+		() => {
+			const marker = markerOf("a");
+			const quotes = [
+				`Look:\n\n\`\`\`html\n${marker}\n\`\`\`\n`,
+				`Look:\r\n\r\n~~~\r\n${marker}\r\n~~~\r\n`,
+				`Never closed:\n\n\`\`\`\n${marker}\n`,
+				`    ${marker}\n`,
+				`> ${marker}\n`,
+				`- \`b\`: \`${marker}\`\n`,
+			].map((body, i) => issue(i + 1, { body }));
+			const w = needsWorld([item("a")], quotes);
+			expect(w.publish("--apply").envelope).toMatchObject({
+				data: { created: [{ id: "a", issue: 10, reused: false }] },
+				diagnostics: [],
+			});
+			// The map loses the number: the issue is found again, a note on top and all.
+			const own = `A note on top.\r\n\r\n\`\`\`\r\nx\r\n\`\`\`\r\n\r\n${marker}\r\n\r\nText.\r\n\`\`\`\r\n`;
+			const retry = needsWorld(
+				[item("a")],
+				[...quotes, issue(9, { body: own })],
+			);
+			expect(retry.publish("--apply").envelope).toMatchObject({
+				verdict: "acceptable",
+				data: { created: [{ id: "a", issue: 9, reused: true }] },
+				diagnostics: [
+					"reused, text left as it was (it may lack the reasons in needs): item a (issue 9)",
+				],
+			});
+			expect(retry.issuesNow().at(-1)).toEqual(issue(9, { body: own }));
+		},
+		TIMEOUT,
+	);
+});
+
 // ---- import-map -------------------------------------------------------------------
 
 describe("odin import-map", () => {
