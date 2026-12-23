@@ -22,7 +22,13 @@ import { mergeOf } from "../src/overlap-merge.ts";
 import { runCommand, runFeature } from "../src/run.ts";
 import { mergeNews, recheckNews } from "../src/run-overlap-watch.ts";
 import { fakeClaude } from "./helpers/fake-claude.mjs";
-import { DAMAGED_MAPS, item, mapOf, putMap } from "./helpers/maps.mjs";
+import {
+	DAMAGED_MAPS,
+	item,
+	mapOf,
+	PLAIN_PAGES,
+	putMap,
+} from "./helpers/maps.mjs";
 import {
 	commonDirOf,
 	featureFile,
@@ -354,8 +360,10 @@ describe("odin overlap: the result of each pair", () => {
 			const w = fleet();
 			change(w.a, { "src/a.ts": "a\n" });
 			change(w.b, { "src/b.ts": "b\n" });
-			put(w.main, "docs/maps/broken.md", "# no map block here\n");
-			expect(pairOf(w.main).pair.result).toBe("clear");
+			for (const [what, text] of PLAIN_PAGES) {
+				put(w.main, "docs/maps/broken.md", text);
+				expect(pairOf(w.main).pair.result, what).toBe("clear");
+			}
 			expect(overlap(w.main, ["--get", "diagnostics"]).text).toContain(
 				"docs/maps/broken.md: not read as a map (no odin-map block)",
 			);

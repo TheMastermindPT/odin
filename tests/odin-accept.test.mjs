@@ -28,6 +28,7 @@ import { envelopeSchema } from "../src/contract.ts";
 import { validate } from "./helpers/json-schema.ts";
 import { preflightAt, redAt } from "./helpers/next-fixtures.mjs";
 import {
+	docText,
 	featureFile,
 	git,
 	gitDirOf,
@@ -122,6 +123,11 @@ describe("odin accept: what comes next", () => {
 				id: "z",
 				status: "in-review",
 			});
+			put(
+				dir,
+				".odin/artifacts/designs/x.md",
+				docText({ id: "x", status: "in-review" }),
+			);
 			git(dir, "switch", "-q", "-c", branch);
 			put(dir, "src/a.ts", "export const a = 1;\n");
 			git(dir, "add", "-A");

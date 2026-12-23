@@ -47,10 +47,34 @@ export const DAMAGED_MAPS = [
 	["a block renamed yaml", SAMPLE.replace("odin-map", "yaml")],
 	["a block renamed js", SAMPLE.replace("odin-map", "js")],
 	["a block renamed map", SAMPLE.replace("odin-map", "map")],
+	["a YAML block of items", "# Road\n\n```yaml\n- depends_on: [b]\n```\n"],
+	[
+		"a markdown block never closed that took the map in",
+		`\`\`\`markdown\nx\n${SAMPLE.replace("odin-map", "yaml")}`,
+	],
+	[
+		"a map with no block marks",
+		SAMPLE.replace("```odin-map", "").replace('"effort"', '"name"'),
+	],
 	["a file cut off in the block's opening line", "# Road\n\n```odin-"],
 	["a file cut off in the block's first marks", "# Road\n\n``"],
 	["an empty file", ""],
 	["a file of blank lines", "\n \n"],
+];
+
+/** Ordinary pages about maps, which hide nothing: `[what, text]`. */
+export const PLAIN_PAGES = [
+	["a page of prose", "# no map block here\n"],
+	[
+		"a README with an example map",
+		`# Maps\n\nLike this:\n\n\`\`\`\`markdown\n${SAMPLE}\`\`\`\`\n`,
+	],
+	[
+		"a README with an example item in a short md block",
+		'# Maps\n\n```md\n{ "depends_on": ["a"] }\n```\n',
+	],
+	["a README naming a key", "# Maps\n\nSet depends_on: to an item.\n"],
+	["a page whose frontmatter has a kind", "---\nkind: task\n---\n# Level 1\n"],
 ];
 
 const call = (cwd, argv) => {

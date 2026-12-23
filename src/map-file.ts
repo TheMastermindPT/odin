@@ -100,13 +100,13 @@ const MAP_KEYS = [/"effort"\s*:/, /"depends_on"\s*:/];
 const MAP_NAME = /\bodin[-_ ]?map\b/i;
 const DATA_LANG = /^(?:json.*)?$/;
 
-/** True when `fence`, never closed, took in the map block after it: a page that shows a
+/** The opening lines `fence` took in because it was never closed: a page that shows a
     block inside a fence has to use a longer one, or the other mark. */
-const tookMap = ({ marker, ticks, lines }: Fence): boolean =>
-	lines.some(
-		(line) =>
-			MAP_FENCE.test(line) && line.trim().startsWith(marker.repeat(ticks)),
-	);
+const takenIn = ({ marker, ticks, lines }: Fence): string[] =>
+	lines.filter((line) => line.trim().startsWith(marker.repeat(ticks)));
+
+const tookMap = (fence: Fence): boolean =>
+	takenIn(fence).some((line) => MAP_FENCE.test(line));
 
 /** True when `text` means to be a map, broken or not. A closed fence in any other
     language is left out first: a page about maps may show one there. */
@@ -117,16 +117,25 @@ export const meansMap = (text: string): boolean => {
 			!MAP_NAME.test(fence.info) &&
 			!tookMap(fence),
 	);
-	const rest = text
-		.split(/\r?\n/)
-		.filter((_, i) => !shown.some((f) => f.start <= i + 1 && i + 1 <= f.end))
-		.join("\n");
+	const rest = outside(text.split(LINE_END), shown);
 	return MAP_FENCE.test(rest) || MAP_KEYS.every((key) => key.test(rest));
 };
 
-// The keys of a map or of its items, in JSON or YAML, and a last line of cut-off marks.
+const LINE_END = /\r?\n/;
+
+/** The text of `lines` without those of `fences`, their marks included. */
+const outside = (lines: readonly string[], fences: readonly Fence[]): string =>
+	lines
+		.filter((_, i) => !fences.some((f) => f.start <= i + 1 && i + 1 <= f.end))
+		.join("\n");
+
+// The keys of a map or of its items: in JSON or YAML inside a fence, and only as quoted
+// JSON keys in the text around it, where a page may name one.
 const ITEM_SHAPE =
 	/\b(?:depends_on|schema_version)["']?\s*:|\bkind["']?\s*:\s*["']?(?:epic|slice|task)\b/;
+const JSON_ITEM_SHAPE =
+	/"(?:depends_on|schema_version)"\s*:|"kind"\s*:\s*"(?:epic|slice|task)"/;
+const PAGE_LANG = /^(?:markdown|md)$/;
 const CUT_MARKS = /(?:^|\n)[ \t]*[`~]{1,2}\s*$/;
 
 /** Why `text`, which Odin does not read as a map, may still be a damaged one that hides
@@ -135,8 +144,17 @@ export const mapDoubt = (text: string): string | null => {
 	if (text.includes("\0"))
 		return "it holds NUL characters, as a UTF-16 file does: save it as UTF-8";
 	if (text.trim() === "") return "it is empty";
-	if (ITEM_SHAPE.test(text)) return "it holds the keys of a map item";
-	return parseFences(text).unterminated !== null || CUT_MARKS.test(text)
+	const { fences, unterminated } = parseFences(text);
+	// A closed Markdown fence shows an example, unless it took another block in.
+	const real = fences.filter(
+		(f) => !PAGE_LANG.test(f.lang) || takenIn(f).length > 0,
+	);
+	if (
+		real.some(({ lines }) => ITEM_SHAPE.test(lines.join("\n"))) ||
+		JSON_ITEM_SHAPE.test(outside(text.split(LINE_END), fences))
+	)
+		return "it holds the keys of a map item";
+	return unterminated !== null || CUT_MARKS.test(text)
 		? "it ends inside a code block"
 		: null;
 };

@@ -188,7 +188,8 @@ const briefsOf = (
 };
 
 /** The next step of the feature that holds the slice file `file`, whatever branch the
-    checkout at `cwd` is on (`odin accept` from the main checkout). */
+    checkout at `cwd` is on (`odin accept` from the main checkout); a flat brief is no
+    part of it. */
 export const nextOfFeature = (cwd: string, file: AbsPath): Next => {
 	const real = realPosix(file);
 	const { observed } = readStatus(cwd, (all, branch, { home }) =>
@@ -196,7 +197,7 @@ export const nextOfFeature = (cwd: string, file: AbsPath): Next => {
 			real.startsWith(`${realPosix(join(home, path))}/`),
 		),
 	);
-	return nextStep({ ...observed, isDetached: false });
+	return nextStep({ ...observed, briefs: [], isDetached: false });
 };
 
 /** What status reads for the worktree at `cwd`: the card's parts, the repo, the home
@@ -256,6 +257,8 @@ export const readStatus = (cwd: string, pick: Pick = pickLatest) => {
 		home: home.root,
 		picked,
 		observed,
+		/** The `branch:` of each flat brief that names one, by its file. */
+		briefBranches: artifacts.briefBranches,
 		parts,
 		reconcile,
 		diagnostics,

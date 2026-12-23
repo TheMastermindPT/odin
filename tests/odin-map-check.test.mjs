@@ -14,6 +14,7 @@ import {
 	mapCheck,
 	mapOf,
 	mapText,
+	PLAIN_PAGES,
 	putMap,
 } from "./helpers/maps.mjs";
 import { initRepo, put, temps } from "./helpers/status.mjs";
@@ -271,6 +272,21 @@ describe("odin map check: files in docs/maps/ that are no map", () => {
 			said(broken(dir, ["README"]), /README\.md: no odin-map block/);
 			putMap(dir, "real", "```odin-map\n{");
 			said(broken(dir), /README\.md: not read as a map/);
+		},
+		TIMEOUT,
+	);
+
+	it.each(PLAIN_PAGES)(
+		"%s is a note and nothing to look at",
+		(_name, text) => {
+			const dir = repo();
+			putMap(dir, "README", text);
+			expect(mapCheck(dir).envelope).toMatchObject({
+				verdict: "acceptable",
+				diagnostics: [
+					"docs/maps/README.md: not read as a map (no odin-map block)",
+				],
+			});
 		},
 		TIMEOUT,
 	);

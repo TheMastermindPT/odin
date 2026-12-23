@@ -4,10 +4,14 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 import { runCli } from "../src/cli.ts";
+import { envelopeSchema } from "../src/contract.ts";
+import { statusCommand } from "../src/status.ts";
+import { validate } from "./helpers/json-schema.ts";
 import {
 	docText,
 	featureFile,
 	git,
+	ignoredOdinRepo,
 	initRepo,
 	put,
 	status,
@@ -68,6 +72,73 @@ describe("odin status and odin next name one step", () => {
 				target: null,
 			});
 			expect(odin(dir, "next").data.state).toBe("start");
+		},
+		TIMEOUT,
+	);
+});
+
+describe("odin status --all: a flat design that waits for approval", () => {
+	/** A main checkout and a worktree on feat/x sharing its `.odin/`, a design each on
+	    `branches` (null for none), and `--all` from the main checkout. */
+	const fleet = (branches) => {
+		const root = temp();
+		const main = ignoredOdinRepo(root);
+		const linked = `${root}/x`;
+		git(main, "worktree", "add", "-q", "-b", "feat/x", linked);
+		branches.forEach((branch, i) => {
+			const text = docText({ id: "d", status: "in-review", branch });
+			put(
+				main,
+				`.odin/artifacts/designs/d${i}.md`,
+				branch === null ? text.replace("branch: null\n", "") : text,
+			);
+		});
+		const { envelope } = status(main, ["--all"]);
+		expect(validate(envelope, envelopeSchema(statusCommand))).toEqual([]);
+		const row = (path) => envelope.data.worktrees.find((w) => w.path === path);
+		return { data: envelope.data, home: row(main), linked: row(linked) };
+	};
+	const D0 = ".odin/artifacts/designs/d0.md";
+	const APPROVE = {
+		next: { action: "approve", target: D0 },
+		waiting_on: { who: "human", reason: `approve ${D0}` },
+	};
+
+	it(
+		"is on the row of the worktree on its branch, and only there",
+		() => {
+			const { data, home, linked } = fleet(["feat/x"]);
+			expect(linked).toMatchObject(APPROVE);
+			expect(home.next.action).toBe("start");
+			expect(data.fleet.untied_briefs).toEqual([]);
+			expect(data.lines.at(-1)).not.toContain("briefs on no row");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"is named on the fleet line when its branch is checked out nowhere",
+		() => {
+			const { data, home, linked } = fleet(["feat/gone"]);
+			expect(home.next.action).toBe("start");
+			expect(linked.next.action).toBe("start");
+			expect(data.fleet.untied_briefs).toEqual([
+				{ file: D0, branch: "feat/gone" },
+			]);
+			expect(data.lines.at(-1)).toContain(
+				` · briefs on no row: ${D0} (feat/gone)`,
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"stays on the home row only when it names no branch",
+		() => {
+			const { data, home, linked } = fleet([null]);
+			expect(home).toMatchObject(APPROVE);
+			expect(linked.next.action).toBe("start");
+			expect(data.fleet.untied_briefs).toEqual([]);
 		},
 		TIMEOUT,
 	);
