@@ -10,14 +10,21 @@
 // without the slice's code (`--unproven`), only by answering the question this module
 // writes: it names the feature, the slice, the commit, what is missing and why; the cycle
 // hook keeps the sha256 of the text that was asked, and only that text with that answer
-// counts. An ordinary "Accept" never does, nor a yes given for another commit.
+// counts. An ordinary "Accept" never does, nor a yes given for another commit. The answer
+// may be the worktree's or the main checkout's (odin#103): the newest answer of the two
+// decides, whatever it is about, and only one given since the contract was approved.
 //
-// Importable: missingAt, waiverQuestion, isWaived.
+// Importable: missingAt, waiverQuestion, waivedBy.
 
 import { createHash } from "node:crypto";
 import { basename, dirname } from "node:path";
+import type { LastAnswer } from "../skills/_shared/approval.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
-import { humanAnswerAt } from "./human-answer.ts";
+import {
+	type HumanAnswer,
+	humanAnswerAt,
+	mainAnswerAt,
+} from "./human-answer.ts";
 import { type NextReads, readNext } from "./next-read.ts";
 import { type Missing, missingOf, short, unsure } from "./next-state.ts";
 import { SliceGate } from "./slice-gate.ts";
@@ -30,6 +37,8 @@ export type AcceptPlace = {
 	readonly commit: string;
 	readonly worktree: string;
 	readonly cwd: string;
+	/** When the contract that holds now was approved (ms), if that is told. */
+	readonly approvedAt: number | undefined;
 };
 
 /** The feature and index of the slice file, as status reads it. */
@@ -83,7 +92,7 @@ const gapText = (missing: readonly Missing[], why: string): string => {
 /** The question the developer answers to accept without `missing`, as AskUserQuestion
     takes it. */
 export const waiverQuestion = (
-	{ file, commit }: AcceptPlace,
+	{ file, commit }: Pick<AcceptPlace, "file" | "commit">,
 	missing: readonly Missing[],
 	why: string,
 ) => ({
@@ -98,17 +107,39 @@ export const waiverQuestion = (
 	],
 });
 
-/** True when the latest human answer of the worktree is to that very question, and says
-    yes. Throws when the answer cannot be read. */
-export const isWaived = (
-	{ file, worktree }: AcceptPlace,
-	{ question }: ReturnType<typeof waiverQuestion>,
-): boolean => {
-	const found = humanAnswerAt(file, worktree, Date.now());
+/** The answer found, if any. Throws when it cannot be read. */
+const usableIn = (found: HumanAnswer): readonly LastAnswer[] => {
 	if (found.kind === "problem") throw new Error(found.problem);
-	if (found.kind === "none") return false;
+	return found.kind === "usable" ? [found.last] : [];
+};
+
+/** The human answer that says yes to that very question, or null: the newest answer of
+    the worktree and of the main checkout, whose window may drive the worktree. Each window
+    keeps only its last answer, so a newer one to anything else (a contract approved since,
+    changes asked for, a no that it replaced) ends an older yes: the question is asked
+    again. So does the approval of the contract, which may leave no answer of its own: a yes
+    given before it was about the contract before. Of two given at once, both must say yes. Throws when either cannot be read. */
+export const waivedBy = (
+	{ file, worktree, approvedAt }: AcceptPlace,
+	{ question }: ReturnType<typeof waiverQuestion>,
+): LastAnswer | null => {
+	const now = Date.now();
 	const asked = createHash("sha256").update(question).digest("hex");
-	return found.last.questions.some(
-		(q) => q.question_sha256 === asked && q.answer === WITHOUT,
+	const answers = [humanAnswerAt, mainAnswerAt].flatMap((read) =>
+		usableIn(read(file, worktree, now)),
 	);
+	const newest = Math.max(...answers.map(({ at }) => Date.parse(at)));
+	if (approvedAt !== undefined && newest < approvedAt) return null;
+	const last = answers
+		.filter(({ at }) => Date.parse(at) === newest)
+		.map((one) => ({
+			...one,
+			questions: one.questions.filter((q) => q.question_sha256 === asked),
+		}));
+	const isYes = last.every(
+		({ questions }) =>
+			questions.length > 0 &&
+			questions.every(({ answer }) => answer === WITHOUT),
+	);
+	return isYes ? (last[0] ?? null) : null;
 };

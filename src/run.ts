@@ -160,6 +160,13 @@ const answerOf = (text: string | undefined, isDry: boolean): string | null => {
 	return text.trim();
 };
 
+/** Why `--answer-to` does not take `to`; an overlap question (run-overlap.ts) has an id
+    of its own kind. */
+const noIdText = (to: string): string =>
+	/^[0-9a-f]{8}\.o$/.test(to)
+		? `${to} is answered in the window's own panel, never with --answer-to: ask it with that header, then start odin run again`
+		: `--answer-to takes the id of a question, as in ba0a70fa.4: ${to}`;
+
 /** What `--answer-to` names: a question of a session, or a decision. */
 const idGiven = (
 	to: string | undefined,
@@ -168,10 +175,7 @@ const idGiven = (
 	if (to === undefined) return { to: null, decision: null };
 	const decision = isDecisionId(to) ? to : null;
 	const id = questionId(to);
-	if (id === null && decision === null)
-		throw new UsageError(
-			`--answer-to takes the id of a question, as in ba0a70fa.4: ${to}`,
-		);
+	if (id === null && decision === null) throw new UsageError(noIdText(to));
 	if (answer === undefined)
 		throw new UsageError("--answer-to goes with --answer=<text>");
 	return { to: id, decision };
@@ -347,6 +351,18 @@ class Run {
 			: text.replace(/^(?=.)/gm, () => `${this.#name}: `);
 	}
 
+	/** A question as it is printed. A decision of a feature that the call named is found
+	    only with that name, so the command to answer it says it too. */
+	#shown(question: Question): string {
+		const { next: named } = this.#call;
+		return named.length === 0 || !isDecisionId(question.id)
+			? questionText(question)
+			: questionText({
+					...question,
+					how: `Answer with ${answerTo(question.id, undefined, named)}`,
+				});
+	}
+
 	#stop(
 		stopped: Ending,
 		{ state, next }: Pick<Plan, "state" | "next">,
@@ -355,7 +371,7 @@ class Run {
 	): CommandResult {
 		const id = question?.id ?? null;
 		const asked = question?.asked ?? null;
-		const shown = question === null ? "" : questionText(question);
+		const shown = question === null ? "" : this.#shown(question);
 		const kind = stopped === "dry-run" ? "DRY RUN" : "STOP";
 		return {
 			status: "ok",
@@ -657,7 +673,10 @@ class Run {
 		if (found.chosen === null)
 			return this.#stop(
 				"person",
-				{ state: INTERRUPTED, next: answerTo(decision.id) },
+				{
+					state: INTERRUPTED,
+					next: answerTo(decision.id, undefined, this.#call.next),
+				},
 				`${unfinishedText(found)}; nothing starts until you choose how the step goes on. ${waysText(found)}`,
 				decision,
 			);
@@ -975,6 +994,8 @@ const placeOf = (at: RunAt, here: Repo, { to, worktree }: Call): Where => {
 
 type Answered = {
 	readonly id: string;
+	/** The feature as the call names it: `--feature <slug>`, or nothing. */
+	readonly named: readonly string[];
 	readonly given: string;
 	readonly now: number;
 	readonly env: NodeJS.ProcessEnv;
@@ -983,10 +1004,10 @@ type Answered = {
 /** Keeps the answer to a decision. What it decides is for the caller to carry out, but
     for an interrupted step, which the next run takes up as it was chosen. */
 const keep = (here: Repo, answered: Answered): CommandResult => {
-	const { id } = answered;
+	const { id, named } = answered;
 	const { path, decision, choice } = keepDecision(here, answered);
 	const { label, state } = decision;
-	const next = `odin run ${worktreeFlag(path)}`;
+	const next = ["odin run", worktreeFlag(path), ...named].join(" ");
 	const isInterrupted = state === INTERRUPTED;
 	const isNoChoice = isInterrupted && wayOf(decision, choice) === null;
 	const then = isInterrupted
@@ -1017,9 +1038,9 @@ const perform = (args: readonly string[], at: RunAt): CommandResult => {
 	const here = readRepo(at.cwd);
 	if (call === "questions")
 		return rememberStarts(() => listQuestions(here, at.now(), at.env));
-	const { decision: id, answer } = call;
-	if (id !== null && answer !== null)
-		return keep(here, { id, given: answer, now: at.now(), env: at.env });
+	const { decision: id, answer: given, next: named } = call;
+	if (id !== null && given !== null)
+		return keep(here, { id, named, given, now: at.now(), env: at.env });
 	const run = new Run(at, call, placeOf(at, here, call));
 	return call.isDry ? run.dry() : run.live();
 };
