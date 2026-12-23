@@ -356,8 +356,7 @@ describe("review-or-accept says what is known", () => {
 		["under a miscopied hash", { blockers: 1, packet_sha256: shaOf("x") }],
 		["on a packet of an older contract", { blockers: 1, ...OLD }],
 		["on a packet of another base", { blockers: 1, ...ELSEWHERE }],
-		["in its text alone", { result: "contradicts", doubt: "blocker" }],
-		["with no result line", { ...NO_LINE, doubt: "blocker" }],
+		["in a text with no result line", { ...NO_LINE, doubt: "blocker" }],
 	])(
 		"a blocker %s survives a clean rerun on the same commit",
 		(_, said) => {
@@ -370,6 +369,21 @@ describe("review-or-accept says what is known", () => {
 			const known =
 				"doubt" in said ? "a blocker in its text" : "1 blocker reported";
 			asks(w, `${CODE}: ${known} at ${short(w.Y)}`);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a doubt in the text beside a result line holds only while that report is the newest",
+		() => {
+			const w = hooked();
+			const packet = w.pack();
+			w.allSay(packet);
+			const prose = "Prior finding 1 (blocker): fixed, src/a.mjs:1.";
+			w.say(CODE, reportOf(CODE, packet, { prose }));
+			asks(w, `${CODE}: its text contradicts its result line (blocker)`);
+			w.say(CODE, reportOf(CODE, packet));
+			accepts(w);
 		},
 		TIMEOUT,
 	);
@@ -500,7 +514,7 @@ describe("review-or-accept says what is known", () => {
 		["an incomplete one", (w) => w.review(CODE, w.Y, { inspection: "broken" })],
 		["a partial read", (w) => w.review(CODE, w.Y, { read: "no-last-line" })],
 	])(
-		"a fix packet over %s of the commit before it counts for nobody",
+		"a fix packet over %s of the commit before it is no whole review, and says why",
 		(_, before) => {
 			const w = reviewed();
 			w.packet(w.Y);
@@ -509,7 +523,65 @@ describe("review-or-accept says what is known", () => {
 			w.packet(at);
 			for (const role of [VERIFIER, COVERAGE]) w.review(role, at);
 			w.review(CODE, at, w.fixPacket(w.Y, at));
-			asks(w, `${CODE} is not on record at ${short(at)}`);
+			asks(
+				w,
+				`${CODE}: it read a fix packet, and there is no complete report of it on the full packet of ${short(w.Y)} at ${short(at)}`,
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a second fix round on a fix packet says that the commit before has no full review",
+		() => {
+			const w = reviewed();
+			w.all(w.Y, { blockers: 1 });
+			const round = (prior, text) => {
+				const at = w.amend("src/a.mjs", text);
+				w.packet(at);
+				for (const role of [VERIFIER, COVERAGE]) w.review(role, at);
+				w.review(CODE, at, w.fixPacket(prior, at));
+				return at;
+			};
+			const first = round(w.Y, "1\n");
+			accepts(w);
+			round(first, "2\n");
+			asks(w, `no complete report of it on the full packet of ${short(first)}`);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a blocker in a report that names no commit is named and asked about",
+		() => {
+			const w = hooked();
+			const packet = w.pack();
+			w.say(CODE, "I found a blocker: the write loses data.");
+			w.allSay(packet);
+			asks(w, `a blocker of ${CODE} names no commit odin knows`);
+
+			const none = hooked();
+			const own = none.pack();
+			const nowhere = { ...own, commit: "none", sha: "none" };
+			none.say(COVERAGE, reportOf(COVERAGE, nowhere, { blockers: 1 }));
+			none.allSay(own);
+			asks(none, `a blocker of ${COVERAGE} names no commit odin knows`);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a blocker that names no commit but came before the packet, or in an intent review, is not of it",
+		() => {
+			const w = reviewed();
+			const nowhere = { ...NO_LINE, candidate: null, doubt: "blocker" };
+			w.review(CODE, w.Y, nowhere);
+			w.all(w.Y);
+			w.review(CODE, w.Y, {
+				...{ mode: "intent", candidate: null, packet_sha256: null },
+				...{ read: "unknown-packet", blockers: 1 },
+			});
+			accepts(w);
 		},
 		TIMEOUT,
 	);

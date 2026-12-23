@@ -118,7 +118,25 @@ describe("a text that says more than its line is a doubt", () => {
 		["blocker", `| id | severity |\n| --- | --- |\n| B1 | blocker |`],
 		["blocker", row("`blocker`")],
 		["blocker", "No blocker in the first file. A blocker in the second one."],
+		[
+			"blocker",
+			"- **Blocker:** no lock is held around the write, data is lost",
+		],
+		[
+			"blocker",
+			"| id | severity | finding |\n| B1 | blocker | No test covers it |",
+		],
+		["blocker", "- H1: confirmed. The change does not remove the blocker"],
+		["blocker", "Prior findings: 0 of 2 blockers are fixed"],
+		["blocker", "0 blockers fixed, no blockers were removed"],
+		["blocker", "Blockers: none, but the write loses data"],
+		["blocker", "Blockers:\nnone of the writes is locked"],
+		["blocker", "It is not a blocker"],
 		["failed", "Result: `failed`"],
+		["failed", "Result is **failed**: src/a.mjs:4 loses data"],
+		["failed", "The result was failed"],
+		["partial", "I did not read sections 5 to 8."],
+		["partial", "I could not fully inspect the tests"],
 		["partial", "Inspection: `completed` for a.mjs only; b was not inspected"],
 		["partial", "**Packet read only in part (sections 1 to 3):** 12 lines"],
 		["partial", "- Inspection: incomplete, a log is missing"],
@@ -132,8 +150,9 @@ describe("a text that says more than its line is a doubt", () => {
 	});
 
 	it.each([
-		"No blocker and no concern. 0 blockers, zero violations, blockers: none.",
-		"It is not a blocker. Nothing here is non-blocking. Violations: 0.",
+		"No blocker and no concern. (0 blockers, 2 concerns) No violations.",
+		"**Blockers:** none.\nViolations: 0\n| blockers: 0 | concerns: 1 |",
+		"Nothing here is non-blocking.",
 		"needs-run: none. `needs-run:` 0. **needs-run:** None",
 		"A partial index and an incomplete list are both handled in `src/a.mjs`.",
 		"## needs-run\n\nnone",

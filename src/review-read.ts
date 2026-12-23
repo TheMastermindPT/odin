@@ -6,7 +6,8 @@
 // complete, no check left to run, and its text no contradiction of its result line. A
 // report that names no known packet counts by the commit it names, and is never clean.
 // A blocker reported at a commit stays with that commit, whatever packet, base or contract
-// it was reported on, until there is a new commit.
+// it was reported on, until there is a new commit: one that a result line counts, or one in
+// the text of a report with no such line. A word in the text beside a line is no blocker.
 //
 // A fix packet stands for the full one for artifact-code-reviewer alone, and only when that
 // role's report on a full packet of the commit before the fix was complete.
@@ -14,8 +15,9 @@
 // Clean reviews of the newest other commit still count when what changed since is only
 // tests, documents and `.odin/` (isUnread): those files are named, since nobody read them.
 //
-// Anything else is `open`, with what is known. A line that cannot be read may be a blocker
-// of this candidate unless it is older than its packet, so it keeps the slice open.
+// Anything else is `open`, with what is known. A line that cannot be read, or a blocker in a
+// report that names no commit odin knows, may be of this candidate unless it is older than
+// its packet, so it keeps the slice open.
 //
 // Importable: reviewState, ReviewState, Reads, Ask.
 
@@ -97,14 +99,16 @@ const counted = (n: number, what: string): string =>
 const checksIn = ({ needs_run: n }: ReviewLine): string | null =>
 	n === 0 ? null : `${counted(n, "needs-run check")} to settle`;
 
+/** A blocker told in a report with no result line, which counts none. */
+const isUncounted = ({ result, doubt }: ReviewLine): boolean =>
+	result === "no-result-line" && doubt === "blocker";
+
 /** The blockers in the reports `all` of a role at one commit, the most one report has, or
     null with none. */
 const blockersIn = (all: readonly ReviewLine[]): string | null => {
 	const most = Math.max(0, ...all.map(({ blockers }) => blockers));
 	if (most > 0) return `${counted(most, "blocker")} reported`;
-	return all.some(({ doubt }) => doubt === "blocker")
-		? "a blocker in its text"
-		: null;
+	return all.some(isUncounted) ? "a blocker in its text" : null;
 };
 
 /** What the record says of a commit. */
@@ -144,29 +148,53 @@ const reviewsOf = (
 		packets.some(
 			(p) => p.commit === commit && p.packet_sha256 === review.packet_sha256,
 		);
-	const isOnFix = (review: ReviewLine, commit: Rev): boolean =>
-		review.role === CODE_REVIEWER &&
-		fixes.some(
+	/** The fix packet of `commit` that the code reviewer's `review` is on. */
+	const fixOf = (review: ReviewLine, commit: Rev): FixPacketLine | undefined =>
+		fixes.find(
 			(fix) =>
+				review.role === CODE_REVIEWER &&
 				fix.packet_sha256 === review.packet_sha256 &&
 				fix.commit === commit &&
-				packets.some((p) => p.packet_sha256 === fix.full_packet_sha256) &&
-				at(fix.prior_commit, CODE_REVIEWER).some(
-					(r) =>
-						isOnFull(r, fix.prior_commit) &&
-						gapIn(r, fix.prior_commit) === null,
-				),
+				packets.some((p) => p.packet_sha256 === fix.full_packet_sha256),
 		);
+	/** What keeps a report on a fix packet from standing for a full one, or null. */
+	const baseGapIn = (review: ReviewLine, commit: Rev): string | null => {
+		const prior = fixOf(review, commit)?.prior_commit;
+		if (prior === undefined) return null;
+		return at(prior, CODE_REVIEWER).some(
+			(r) => isOnFull(r, prior) && gapIn(r, prior) === null,
+		)
+			? null
+			: `it read a fix packet, and there is no complete report of it on the full packet of ${short(prior)}`;
+	};
 	const counts = (review: ReviewLine, commit: Rev): boolean =>
 		review.read === "unknown-packet" ||
 		isOnFull(review, commit) ||
-		isOnFix(review, commit);
-	/** The unreadable lines that may be a report on a packet of `commit`. */
+		fixOf(review, commit) !== undefined;
+	const places = new Set(commits.values());
+	/** What may be a blocker of any commit: the lines that cannot be read, and the blockers
+	    in reports that name no commit of a packet. */
+	const homeless = [
+		...doubts,
+		...reviews
+			.filter(
+				(r) =>
+					blockersIn([r]) !== null &&
+					r.mode !== "intent" &&
+					!commits.has(r.packet_sha256 ?? "") &&
+					!places.has(r.candidate ?? ""),
+			)
+			.map(({ role, at }) => ({
+				why: `a blocker of ${role} names no commit odin knows`,
+				until: Date.parse(at),
+			})),
+	];
+	/** Those that may be of `commit`: none is older than its packet. */
 	const unread = (commit: Rev): string[] => {
 		const first = packets.find((p) => p.commit === commit);
 		return first === undefined
 			? []
-			: doubts
+			: homeless
 					.filter(({ until }) => until > Date.parse(first.at))
 					.map(({ why }) => why);
 	};
@@ -176,7 +204,10 @@ const reviewsOf = (
 			const newest = all.findLast((review) => counts(review, commit));
 			const why =
 				blockersIn(all) ??
-				(newest && (gapIn(newest, commit) ?? checksIn(newest)));
+				(newest &&
+					(gapIn(newest, commit) ??
+						checksIn(newest) ??
+						baseGapIn(newest, commit)));
 			return { role, newest, why };
 		});
 		return {

@@ -229,7 +229,7 @@ This round's full packet is \`${full.given}\` (${bytes} bytes, sha256 \`${sha256
 
 ## 4. Prior findings the fix claims to address (read last)
 
-Read these only after you formed your own view. A finding here is a claim to check, not a result.
+Read these only after you formed your own view. A finding here is a claim to check, not a result. In your report name each by its row number, without its level.
 
 ${fixed.table}
 `;

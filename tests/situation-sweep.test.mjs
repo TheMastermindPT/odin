@@ -257,6 +257,15 @@ describe("evals/public/artifact-coverage-reviewer", () => {
 		expect(existsSync(join(CASES, "README.md"))).toBe(true);
 	});
 
+	it("the protocol lets the reviewer's result line follow the table, as its agent file asks", () => {
+		const protocol = readFileSync(
+			join(CASES, "intent-review-protocol.md"),
+			"utf-8",
+		);
+		expect(protocol).toMatch(/only your result line .* after it/);
+		expect(protocol).not.toMatch(/nothing after the table/);
+	});
+
 	it.each(caseFiles)(
 		"%s loads, and its seeds and prompt exist beside it",
 		(file) => {

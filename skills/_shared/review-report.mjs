@@ -107,15 +107,18 @@ const NO_LINE = {
 
 // ---- doubt ----------------------------------------------------------------------
 
-/** "no blocker", "not a violation", "0 blockers"; "blockers: none", "violations: 0". */
+/** The only ways to say that there is none: "no blockers" or "0 violations" as a whole
+    phrase, and "blockers: 0" or "violations: none" at the end of a line, cell or sentence.
+    Any other use of the words is a doubt. */
 const DENIALS =
-	/\b(?:no|not|0|zero|without)\b[^.;:|\n]{0,30}?\b(?:blockers?|violations?)\b|\b(?:blockers?|violations?)\W{1,4}(?:0|none|no)\b/gi;
+	/\b(?:no|0) (?:blockers?|violations?)(?=[ \t]*(?:$|[.,;:)|]|and\b))|\b(?:blockers?|violations?): (?:0|none)(?=[ \t]*(?:$|[;)|]|\.(?:\s|$)))/gim;
 
 const PARTIAL =
 	/\b(?:partial(?:ly)?|partly|in part|incomplete|unavailable|not (?:\w+ )?read)\b/i;
 /** The line is about the review itself: the same words are common about code. */
 const OF_THE_REVIEW = /\b(?:inspection|packet)\b/i;
-const NOT_INSPECTED = /\bnot (?:\w+ )?(?:inspected|reviewed)\b/i;
+const NOT_INSPECTED =
+	/\bnot (?:\w+ )?(?:inspected|reviewed)\b|\b(?:did|could) not (?:\w+ )?(?:inspect|read|review)\b/i;
 
 /** Each word of doubt: whether the text has it, and whether the result line admits it. */
 const DOUBTS = [
@@ -127,7 +130,7 @@ const DOUBTS = [
 	},
 	{
 		word: "failed",
-		isIn: (text) => /\bresult\b\W*failed\b/i.test(text),
+		isIn: (text) => /\bresult\b(?: is| was)?\W*failed\b/i.test(text),
 		isAdmitted: ({ blockers, inspection }) =>
 			blockers > 0 || inspection !== "complete",
 	},
