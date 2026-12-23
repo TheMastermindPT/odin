@@ -227,7 +227,8 @@ describe("the hook that runs after every shell command", () => {
 				const { status, stdout } = run({ tool_name, tool_input: write });
 				expect(status).toBe(0);
 				expect(toldClaude("PostToolUse", stdout)).toContain(artifact("t.md"));
-				expect(stdout).not.toContain("decision");
+				// Its keys only: the folder in the note may have any name.
+				expect(stdout).not.toMatch(/"(permissionD|d)ecision"/);
 			}
 		},
 		TEST_TIMEOUT,
