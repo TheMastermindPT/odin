@@ -79,11 +79,16 @@ const lineOf = ({ map, path, problems }: MapRead): string | null =>
 		? `${path} cannot be read, so it does not say how many can run now (${problems[0] ?? "odin map check says why"})`
 		: adviceFrom(map);
 
-/** The advice of every map in the checkout at `root`, one line each. */
+/** The advice of every map in the checkout at `root`, one line each, then one for each
+    file there that is not read as a map. */
 export const adviceOf = (root: string): readonly string[] => {
 	try {
 		const at = realPath(root);
-		return readMaps({ root: at, home: at }).flatMap((map) => lineOf(map) ?? []);
+		const { reads, skipped } = readMaps({ root: at, home: at });
+		return [
+			...reads.flatMap((map) => lineOf(map) ?? []),
+			...skipped.map((s) => s.note),
+		];
 	} catch (error) {
 		const why = error instanceof Error ? error.message : String(error);
 		return [`the maps cannot be read: ${why}`];

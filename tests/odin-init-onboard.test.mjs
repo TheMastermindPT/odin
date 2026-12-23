@@ -153,7 +153,9 @@ describe("odin init: start", () => {
 		const repo = repoWith({ "docs/maps/level1.md": "# Level 1\n" });
 		const { env } = init(repo.dir);
 		expect(env.data.start).toBe("existing");
-		expect(env.diagnostics.join("\n")).not.toContain("level1");
+		expect(env.diagnostics).toContain(
+			"docs/maps/level1.md: not read as a map (no odin-map block)",
+		);
 	});
 
 	it("a maps folder that cannot be listed is named in the diagnostics, never read as no map", () => {

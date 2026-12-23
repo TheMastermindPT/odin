@@ -124,6 +124,23 @@ export const meansMap = (text: string): boolean => {
 	return MAP_FENCE.test(rest) || MAP_KEYS.every((key) => key.test(rest));
 };
 
+// The keys of a map or of its items, in JSON or YAML, and a last line of cut-off marks.
+const ITEM_SHAPE =
+	/\b(?:depends_on|schema_version)["']?\s*:|\bkind["']?\s*:\s*["']?(?:epic|slice|task)\b/;
+const CUT_MARKS = /(?:^|\n)[ \t]*[`~]{1,2}\s*$/;
+
+/** Why `text`, which Odin does not read as a map, may still be a damaged one that hides
+    a dependency; null for any other page. */
+export const mapDoubt = (text: string): string | null => {
+	if (text.includes("\0"))
+		return "it holds NUL characters, as a UTF-16 file does: save it as UTF-8";
+	if (text.trim() === "") return "it is empty";
+	if (ITEM_SHAPE.test(text)) return "it holds the keys of a map item";
+	return parseFences(text).unterminated !== null || CUT_MARKS.test(text)
+		? "it ends inside a code block"
+		: null;
+};
+
 const unknownKeys = (
 	value: Json,
 	allowed: readonly string[],

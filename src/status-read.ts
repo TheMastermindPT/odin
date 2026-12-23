@@ -13,18 +13,22 @@
 // most recently (then by name). Whether a slice is finished is not recorded in any file,
 // so "slices not all done" cannot pick it; the branch is the developer's own statement of
 // what they are on. When several name the branch, a diagnostic lists them. One picked only
-// as the most recently changed is shown for context: the next step is never its.
+// as the most recently changed is shown for context: the next step is never its, nor that
+// of a flat brief whose `branch:` is another one.
 // `--all` has no such fallback (pickNamed): a row shows a feature only when its branch is
 // named, there or in a slice's acceptance record.
 
 import { join } from "node:path";
 import { acceptancesOf } from "../skills/_shared/acceptance.mjs";
 import { DETACHED } from "../skills/_shared/cycles.mjs";
+import { realPosix } from "../skills/_shared/real-path.mjs";
 import { withAcceptances } from "./acceptance-state.ts";
 import type { AbsPath } from "./packet-types.ts";
 import type { Unavailable } from "./stats-log.ts";
 import { readSide } from "./status-activity.ts";
 import {
+	type Artifacts,
+	type BriefView,
 	type Broken,
 	type FeatureView,
 	isFinished,
@@ -34,7 +38,13 @@ import {
 import type { CardInput, CurrentBy, Features } from "./status-card.ts";
 import { readRepo } from "./status-git.ts";
 import { homeOf } from "./status-home.ts";
-import { featureConflicts, nextStep, toReconcile } from "./status-next.ts";
+import {
+	featureConflicts,
+	type Next,
+	nextStep,
+	type Observed,
+	toReconcile,
+} from "./status-next.ts";
 
 const changedAt = (feature: FeatureView): number =>
 	feature.last_changed === null
@@ -159,6 +169,36 @@ type Pick = (
 
 const pickLatest: Pick = (all, branch) => pickFeature(all, branch);
 
+/** The active flat briefs whose step is this branch's: all but those naming another one,
+    with why nothing is in progress when only such a one is left. */
+const briefsOf = (
+	{ briefs, briefBranches }: Artifacts,
+	branch: string,
+): { mine: readonly BriefView[]; elsewhere?: string } => {
+	if ("status" in briefs) return { mine: [] };
+	const named = ({ file }: BriefView) => briefBranches.get(file) ?? branch;
+	const mine = briefs.active.filter((brief) => named(brief) === branch);
+	const other = briefs.active.find((brief) => named(brief) !== branch);
+	return other === undefined
+		? { mine }
+		: {
+				mine,
+				elsewhere: `nothing in progress on this branch (${other.file} names ${named(other)})`,
+			};
+};
+
+/** The next step of the feature that holds the slice file `file`, whatever branch the
+    checkout at `cwd` is on (`odin accept` from the main checkout). */
+export const nextOfFeature = (cwd: string, file: AbsPath): Next => {
+	const real = realPosix(file);
+	const { observed } = readStatus(cwd, (all, branch, { home }) =>
+		pickFeature(all, branch, ({ path }) =>
+			real.startsWith(`${realPosix(join(home, path))}/`),
+		),
+	);
+	return nextStep({ ...observed, isDetached: false });
+};
+
 /** What status reads for the worktree at `cwd`: the card's parts, the repo, the home
     of its `.odin/`, the pick (by `pick`), what the next step came from, what is left to
     reconcile and the diagnostics. Throws outside a repository. */
@@ -173,12 +213,18 @@ export const readStatus = (cwd: string, pick: Pick = pickLatest) => {
 	});
 	// A feature shown only as the latest changed is another branch's: its step is not ours.
 	const other = picked.currentBy === "latest-change" ? picked.current : null;
-	const observed = {
+	const { mine, elsewhere } = briefsOf(artifacts, repo.facts.branch);
+	const why =
+		other === null
+			? elsewhere
+			: `no feature names this branch (${other.slug} is only the most recently changed)`;
+	const observed: Observed = {
 		branch: repo.facts.branch,
+		isDetached: repo.facts.branch === DETACHED,
 		broken: [...artifacts.broken, ...side.broken],
 		feature: other === null ? picked.current : null,
-		...(other === null ? {} : { elsewhere: other.slug }),
-		briefs: "status" in artifacts.briefs ? [] : artifacts.briefs.active,
+		...(why === undefined ? {} : { elsewhere: why }),
+		briefs: mine,
 		handoff: side.handoff,
 		drafts: side.issue_drafts.status === "ok" ? side.issue_drafts.pending : 0,
 	};

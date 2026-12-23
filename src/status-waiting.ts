@@ -117,8 +117,13 @@ type MoverInput = {
 	readonly untold: readonly string[];
 };
 
-/** Steps that leave nothing in progress: a fresh start, and filing odin's own issues. */
-const IDLE_ACTIONS: ReadonlySet<string> = new Set(["start", "issue"]);
+/** Steps that leave nothing in progress: a fresh start, a HEAD on no branch, and filing
+    odin's own issues. */
+const IDLE_ACTIONS: ReadonlySet<string> = new Set([
+	"start",
+	"checkout",
+	"issue",
+]);
 
 /** The first of `slices` whose acceptance is `state`, as what the human does. */
 const toAccept = (

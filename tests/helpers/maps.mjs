@@ -39,6 +39,20 @@ export const putMap = (dir, name, mapOrText) =>
 		typeof mapOrText === "string" ? mapOrText : mapText(mapOrText),
 	);
 
+const SAMPLE = mapText(mapOf("x", [item("a")]));
+
+/** Files Odin does not read as a map that may hide one: `[what, text]`. */
+export const DAMAGED_MAPS = [
+	["a map saved as UTF-16", Buffer.from(SAMPLE, "utf16le")],
+	["a block renamed yaml", SAMPLE.replace("odin-map", "yaml")],
+	["a block renamed js", SAMPLE.replace("odin-map", "js")],
+	["a block renamed map", SAMPLE.replace("odin-map", "map")],
+	["a file cut off in the block's opening line", "# Road\n\n```odin-"],
+	["a file cut off in the block's first marks", "# Road\n\n``"],
+	["an empty file", ""],
+	["a file of blank lines", "\n \n"],
+];
+
 const call = (cwd, argv) => {
 	const { text, exitCode } = runCli(argv, { cwd });
 	return { exitCode, envelope: JSON.parse(text) };

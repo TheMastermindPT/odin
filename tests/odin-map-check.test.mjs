@@ -8,7 +8,14 @@ import { mkdirSync, symlinkSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { runCli } from "../src/cli.ts";
 import { danglingLink } from "./helpers/dangling-link.mjs";
-import { item, mapCheck, mapOf, mapText, putMap } from "./helpers/maps.mjs";
+import {
+	DAMAGED_MAPS,
+	item,
+	mapCheck,
+	mapOf,
+	mapText,
+	putMap,
+} from "./helpers/maps.mjs";
 import { initRepo, put, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
@@ -239,19 +246,45 @@ describe("odin map check: files in docs/maps/ that are no map", () => {
 	const fence = "```";
 
 	it(
-		"a README, a game level or an example inside another fence is left alone; named, it is broken",
+		"a README or a game level is named in a note and blocks nothing; asked for by name, it is broken",
 		() => {
 			const dir = repo();
 			putMap(dir, "level1", '# Level 1\n\n```json\n{ "items": [] }\n```\n');
-			putMap(dir, "README", `# Maps\n\n\`\`\`\`markdown\n${block}\`\`\`\`\n`);
+			putMap(dir, "README", "# Maps\n\nEach map has an `odin-map` block.\n");
+			const notes = ["README", "level1"].map(
+				(name) => `docs/maps/${name}.md: not read as a map (no odin-map block)`,
+			);
 			const none = mapCheck(dir);
 			expect(none.exitCode, JSON.stringify(none.envelope)).toBe(0);
-			expect(none.envelope.data.maps).toEqual([]);
+			expect(none.envelope).toMatchObject({
+				verdict: "acceptable",
+				data: { maps: [] },
+				diagnostics: notes,
+			});
 			putMap(dir, "real", mapOf("real", [item("a")]));
-			const { exitCode, envelope } = mapCheck(dir);
-			expect(exitCode).toBe(0);
+			const { envelope } = mapCheck(dir);
+			expect(envelope).toMatchObject({
+				verdict: "acceptable",
+				diagnostics: notes,
+			});
 			expect(envelope.data.maps.map((m) => m.effort)).toEqual(["real"]);
 			said(broken(dir, ["README"]), /README\.md: no odin-map block/);
+			putMap(dir, "real", "```odin-map\n{");
+			said(broken(dir), /README\.md: not read as a map/);
+		},
+		TIMEOUT,
+	);
+
+	it.each(DAMAGED_MAPS)(
+		"%s is no map Odin reads: named as one that may be damaged, never acceptable",
+		(_name, text) => {
+			const dir = repo();
+			put(dir, "docs/maps/x.md", text);
+			const { exitCode, envelope } = mapCheck(dir);
+			expect(exitCode).toBe(0);
+			expect(envelope.verdict).toBe("uncertain");
+			expect(envelope.summary).toContain("may be a damaged map");
+			said(envelope, /docs\/maps\/x\.md: not read as a map, but it may be one/);
 		},
 		TIMEOUT,
 	);

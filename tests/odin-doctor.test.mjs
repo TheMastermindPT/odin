@@ -781,6 +781,10 @@ describe("odin doctor: runners", () => {
 		expect(check.summary).toMatch(/no test runner/);
 	});
 
+	const NO_RUNNER =
+		"no test runner found: Odin cannot name a runner for a re-proof";
+	const NOT_FOUND =
+		"but not found in node_modules or .venv: install the dependencies if that was not done";
 	const NO_VENV =
 		"no .venv/Scripts/python.exe or .venv/bin/python at the repository root";
 
@@ -788,38 +792,40 @@ describe("odin doctor: runners", () => {
 		[
 			"vitest in package.json",
 			{ "package.json": '{ "devDependencies": { "vitest": "4" } }' },
-			"vitest is in package.json but not installed: install the dependencies (no node_modules/vitest/vitest.mjs at the repository root)",
+			`vitest is in package.json ${NOT_FOUND} (no node_modules/vitest/vitest.mjs at the repository root)`,
 		],
 		[
 			"jest in a package's package.json",
 			{ "web/package.json": '{ "dependencies": { "jest": "30" } }' },
-			"jest is in web/package.json but not installed: install the dependencies (no node_modules/jest/bin/jest.js in web or a folder above it)",
+			`jest is in web/package.json ${NOT_FOUND} (no node_modules/jest/bin/jest.js in web or a folder above it)`,
 		],
 		[
-			"pytest in requirements.txt",
-			{ "requirements.txt": "requests\npytest>=8\n" },
-			`pytest is in requirements.txt but not installed: install the dependencies (${NO_VENV})`,
+			"pytest in a script's requirements",
+			{ "scripts/requirements-dev.txt": "requests\npytest>=8\n" },
+			`pytest is in scripts/requirements-dev.txt ${NOT_FOUND} (no .venv/Scripts/python.exe or .venv/bin/python in scripts or a folder above it)`,
 		],
-		[
-			"pytest in pyproject.toml",
-			{
-				"pyproject.toml":
-					'[project]\nname = "x"\n[dependency-groups]\ndev = ["pytest>=8"]\n',
-			},
-			`pytest is in pyproject.toml but not installed: install the dependencies (${NO_VENV})`,
-		],
-	])("%s but not installed -> problem, saying so", (_name, files, line) => {
-		const repo = zooRepo();
+	])("%s but not found: said, no status changed", (_name, files, line) => {
+		const repo = zooRepo(undefined, { longpaths: true });
 		for (const [path, text] of Object.entries(files)) repo.put(path, text);
 		repo.commit("base");
-		const { check, envelope } = doctor(repo.dir);
+		const { check, exitCode } = doctor(repo.dir);
 		expect(check("runners")).toEqual({
 			id: "runners",
-			status: "problem",
-			summary: "1 test runner named but not installed",
+			status: "unknown",
+			summary: NO_RUNNER,
 			detail: [line],
 		});
-		expect(envelope.next).toContain("runners");
+		expect(exitCode).toBe(0);
+	});
+
+	it("pytest in pyproject.toml is told the same way", () => {
+		const repo = zooRepo();
+		repo.put("pyproject.toml", '[dependency-groups]\ndev = ["pytest>=8"]\n');
+		repo.commit("base");
+		expect(doctor(repo.dir).check("runners")).toMatchObject({
+			status: "unknown",
+			detail: [`pytest is in pyproject.toml ${NOT_FOUND} (${NO_VENV})`],
+		});
 	});
 
 	it.each([
@@ -835,7 +841,7 @@ describe("odin doctor: runners", () => {
 		repo.commit("base");
 		expect(doctor(repo.dir).check("runners")).toMatchObject({
 			status: "unknown",
-			summary: "no test runner found: Odin cannot name a runner for a re-proof",
+			summary: NO_RUNNER,
 		});
 	});
 
@@ -845,7 +851,7 @@ describe("odin doctor: runners", () => {
 		const check = doctor(repo.dir).check("runners");
 		expect(check.status).toBe("ok");
 		expect(check.detail).toContain(
-			`pytest is in requirements.txt but not installed: install the dependencies (${NO_VENV})`,
+			`pytest is in requirements.txt ${NOT_FOUND} (${NO_VENV})`,
 		);
 	});
 

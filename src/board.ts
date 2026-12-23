@@ -7,7 +7,8 @@
 //   several, no `--map`         `map-list`: every map listed, never a guess;
 //   `--map <effort>`            `map`: that map; a missing or broken one is a broken
 //                               call (exit 2), and so is a lone map that is broken.
-// An unlistable `docs/maps/` is broken, never "no maps". Where it goes:
+// An unlistable `docs/maps/` is broken, never "no maps", and a file there that is no map
+// is a diagnostic when no map is named. Where it goes:
 //   default    the HTML page (board-html.ts) written to `.odin/board.html` under the
 //              home of `.odin/` (board-write.ts), its path in `data.path`;
 //   --stdout   nothing written, the page in `data.html` without its fonts and picture;
@@ -86,11 +87,17 @@ const viewOf = (
 	wanted: string | undefined,
 	diagnostics: string[],
 ): View | CommandResult => {
-	const efforts = listEfforts(input.roots.root);
+	const { efforts, skipped } = listEfforts(input.roots.root);
 	const [only] = efforts;
 	if (wanted !== undefined) return mapView(input, wanted, diagnostics);
-	if (only !== undefined && efforts.length === 1)
-		return mapView(input, only, diagnostics);
+	const notes = skipped.map((s) => s.note);
+	diagnostics.push(...notes);
+	if (only !== undefined && efforts.length === 1) {
+		const view = mapView(input, only, diagnostics);
+		return "status" in view
+			? { ...view, diagnostics: [...(view.diagnostics ?? []), ...notes] }
+			: view;
+	}
 	const rows = rowsOf(input, diagnostics);
 	if (only === undefined) {
 		const board = featuresBoard(input, rows);

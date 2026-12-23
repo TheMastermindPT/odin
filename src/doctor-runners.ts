@@ -4,10 +4,10 @@
 // config or a Jest project (a test vitest could also run, a config entry claiming a test
 // outside its root)
 // as problems. With an invalid `.odin/config.json` the runners are unknown, never ok.
-// A runner a dependency file names that is not installed (a fresh clone) is a problem when
-// no runner was found, else one detail line, as information.
-// A test stack Odin has no built-in runner for (doctor-stacks.ts) adds one detail line
-// each, as information: the status never changes because of it.
+// A runner a dependency file names that is not found (a fresh clone, or a project that
+// keeps it elsewhere, as Yarn PnP does) and a test stack Odin has no built-in runner for
+// (doctor-stacks.ts) add one detail line each, as information: the status never changes
+// because of them.
 
 import {
 	CONFIG_PATH,
@@ -126,45 +126,26 @@ export const runnersCheck = (
 			[...capped(lines.map(({ line }) => line)), ...stacks],
 		);
 	const diagnostics = runnerDiagnostics(root, files.paths, found, options);
-	const missing = uninstalledLines(root, files.paths);
-	const verdict =
-		found.length === 0
-			? noneFound(missing.length)
-			: judged(found, lines, diagnostics);
+	const verdict = judged(found, lines, diagnostics);
 	return check(verdict.id, verdict.status, verdict.summary, [
 		...(verdict.detail ?? []),
-		...capped(missing),
+		...capped(uninstalledLines(root, files.paths)),
 		...stacks,
 	]);
 };
 
-/** One line for each runner a dependency file names that is not installed; a fixture's
-    own files are test data, not this project's. */
+/** One line for each runner a dependency file names that is not found; a fixture's own
+    files are test data, not this project's. */
 const uninstalledLines = (root: string, paths: readonly string[]): string[] =>
 	uninstalledRunners(
 		root,
 		paths.filter((path) => !isFixtureOrMock(path)),
 	).map(
 		({ runner, manifest, why }) =>
-			`${runner} is in ${manifest} but not installed: install the dependencies (${why})`,
+			`${runner} is in ${manifest} but not found in node_modules or .venv: install the dependencies if that was not done (${why})`,
 	);
 
-/** The check with no runner found: a problem to fix when `missing` runners only need an
-    install, else unknown. */
-const noneFound = (missing: number): Check =>
-	missing > 0
-		? check(
-				"runners",
-				"problem",
-				`${plural(missing, "test runner")} named but not installed`,
-			)
-		: check(
-				"runners",
-				"unknown",
-				"no test runner found: Odin cannot name a runner for a re-proof",
-			);
-
-/** The runners check from the runners found: problems first, then ok. */
+/** The runners check from what was found: problems first, then none found, then ok. */
 const judged = (
 	found: readonly DetectedRunner[],
 	lines: readonly RunnerLine[],
@@ -181,6 +162,12 @@ const judged = (
 			"problem",
 			plural(problems.length, "runner problem"),
 			capped([...present, ...problems]),
+		);
+	if (found.length === 0)
+		return check(
+			"runners",
+			"unknown",
+			"no test runner found: Odin cannot name a runner for a re-proof",
 		);
 	const names = found.map((r) => `${r.runner} (${label(r.root)})`).join(", ");
 	return check(

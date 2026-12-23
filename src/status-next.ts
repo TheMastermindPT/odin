@@ -21,8 +21,11 @@
 //   9. next        every slice of the current feature is finished: `odin next`, which reads
 //                  what comes after them (a planned slice, a review, the validation);
 //  10. start       nothing in progress: the plugin's entry skills.
+// On a detached HEAD, after step 1, the only step is `checkout`: whose step it is cannot be
+// told, as `odin next` says.
 // The current feature here is one that names the branch: one shown only as the most
-// recently changed gives no step, as in `odin next`, and the start step names it.
+// recently changed gives no step, as in `odin next`, and neither does a flat brief of
+// another branch; the start step names it.
 // Steps 2-4 look at the current feature (intent, then slices in order) and then the
 // active flat briefs. A drifted handoff, or one from another branch, is a reconcile
 // (step 1), never a handoff. Slices that are already accepted (or marked done with no
@@ -46,6 +49,7 @@ import {
 
 export const NEXT_ACTIONS = [
 	"reconcile",
+	"checkout",
 	"re-approve",
 	"approve",
 	"draft",
@@ -68,8 +72,10 @@ export type Observed = {
 	readonly branch: string;
 	readonly broken: readonly Broken[];
 	readonly feature: FeatureView | null;
-	/** With no `feature`: the one shown only as the most recently changed. */
+	/** Why nothing is in progress here, when a feature or brief is on another branch. */
 	readonly elsewhere?: string;
+	/** True when HEAD is on no branch: whose step it is cannot be told. */
+	readonly isDetached?: boolean;
 	readonly briefs: readonly BriefView[];
 	readonly handoff: Handoff;
 	readonly drafts: number;
@@ -240,13 +246,9 @@ const finishedStep = (feature: FeatureView | null): Next | null =>
 			)
 		: null;
 
-const startStep = (elsewhere: string | undefined): Next => {
+const startStep = (why = "nothing in progress"): Next => {
 	const skills = ENTRY_SKILLS.filter(hasSkill).map((name) => `/odin:${name}`);
 	const start = skills.length > 0 ? `: start with ${skills.join(" or ")}` : "";
-	const why =
-		elsewhere === undefined
-			? "nothing in progress"
-			: `no feature names this branch (${elsewhere} is only the most recently changed)`;
 	return step("start", `${why}${start}`, null);
 };
 
@@ -258,6 +260,12 @@ export const nextStep = (observed: Observed): Next => {
 			"reconcile",
 			`reconcile ${reconcile.target}: ${reconcile.reason}`,
 			reconcile.target,
+		);
+	if (observed.isDetached)
+		return step(
+			"checkout",
+			"HEAD is detached; check out the feature's branch",
+			null,
 		);
 	const next =
 		approvalStep(approvables(observed)) ??
