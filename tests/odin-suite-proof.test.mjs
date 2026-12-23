@@ -136,6 +136,37 @@ describe("odin queue records each run it finishes", () => {
 	);
 });
 
+describe("a suite command that needs a shell", () => {
+	const SHELL = ["node", "suite.cjs", "&&", "node", "-e", "process.exit(1)"];
+
+	it(
+		"saved in the config proves nothing: the queue refuses it and suite-proof is broken",
+		() => {
+			const p = project({ suite: SHELL });
+			const run = p.queue(SHELL);
+			expect(run.status).toBe(125);
+			expect(run.stderr).toContain("`&&`");
+			expect(run.stderr).toContain("in one script");
+			expect(p.record).toThrow();
+			const res = p.proof();
+			expect(res.status).toBe(2);
+			expect(res.json().summary).toContain("suite.command[2] needs a shell");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"the queue takes a file whose own name holds a $",
+		() => {
+			const p = project();
+			writeFileSync(join(p.dir, "$id.cjs"), "process.exit(3);");
+			expect(p.queue(["node", "$id.cjs"]).status).toBe(3);
+			expect(p.queue(["node", "$gone.cjs"]).status).toBe(125);
+		},
+		TIMEOUT,
+	);
+});
+
 describe("odin suite-proof", () => {
 	it(
 		"is proven by a passing suite run on the commit, exit 0",

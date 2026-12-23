@@ -361,6 +361,10 @@ const PARSER_ONLY = [
 		v1({ architecture: { postgres_stats_env: "" } }),
 	],
 	["a ratchet id with a space", v1({ ratchets: [{ ...RATCHET, id: "a b" }] })],
+	[
+		"a suite command that needs a shell",
+		v1({ suite: { command: ["a", "&&", "b"] } }),
+	],
 	["an empty ratchet pattern", v1({ ratchets: [{ ...RATCHET, pattern: "" }] })],
 	[
 		"a ratchet regex that does not compile",

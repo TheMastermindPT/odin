@@ -36,8 +36,14 @@
 //                  `mutation.command` (init-mutation.ts), which init never writes
 //
 // `--suite "<command>"` sets `suite.command` to the command's words, split as odin
-// splits command lines (shell-word.mjs); written only with --write. A blank command is
-// a usage error. Without the flag init never writes `suite.command`.
+// splits command lines (shell-word.mjs); written only with --write. A blank command, one
+// that needs a shell and one whose backslash would be lost (shell-need.mjs) are usage
+// errors. Without the flag init never writes `suite.command`. A saved `suite.command` the
+// parser rejects makes init broken, except for a run with `--suite`, which replaces it.
+//
+// Switching from solo to team also plans the clone's exclude file, without the line that
+// keeps `.odin/` ignored: in the diff like every other change, and named in the
+// diagnostics, since the line may be the user's own.
 //
 // Paths are from the repository root, `/`-separated; a git file outside the worktree (a
 // linked worktree's exclude file) is named by its absolute path.
@@ -66,12 +72,13 @@ import {
 	SCHEMA_FILE,
 } from "./init-config.ts";
 import {
-	ignoresWholeFolder,
 	SOLO_NOTE,
 	soloExclude,
 	TEAM_NOTE,
 	teamBlock,
+	teamExclude,
 	teamGitignore,
+	wholeFolderLines,
 } from "./init-ignore.ts";
 import { detectMutation } from "./init-mutation.ts";
 import { aheadOfUpstream, START_VALUES, startOf } from "./init-start.ts";
@@ -215,9 +222,26 @@ const teamCheck: Check = (text) => {
 	const probe = probeIgnored({ gitignore: text });
 	if (!probe.ok) return probe.problem;
 	if (!probe.ignored.has(ODIN_PROBE)) return NOT_IGNORED;
-	const kept = KEPT_PROBES.filter((path) => probe.ignored.has(path));
-	return kept.length > 0 ? `git still ignores ${kept.join(" and ")}` : null;
+	return stillIgnored(KEPT_PROBES.filter((path) => probe.ignored.has(path)));
 };
+
+const stillIgnored = (kept: readonly string[]): string | null =>
+	kept.length > 0 ? `git still ignores ${kept.join(" and ")}` : null;
+
+/** Whether an exclude text ignores a shared file that `gitignore` alone does not. */
+const teamExcludeCheck =
+	(gitignore: string): Check =>
+	(text) => {
+		const alone = probeIgnored({ gitignore });
+		if (!alone.ok) return alone.problem;
+		const both = probeIgnored({ gitignore, exclude: text });
+		if (!both.ok) return both.problem;
+		return stillIgnored(
+			KEPT_PROBES.filter(
+				(path) => both.ignored.has(path) && !alone.ignored.has(path),
+			),
+		);
+	};
 
 type Edit = (before: string | undefined) => string;
 
@@ -248,39 +272,60 @@ const settled = (
 
 /** The ignore rule of `profile` (init-ignore.ts), with what may undo it. */
 type IgnorePlan = {
-	readonly file: Planned;
+	readonly files: readonly Planned[];
 	readonly diagnostics: readonly string[];
 	readonly uncertain: boolean;
 };
 
-const planOf = (
-	{ file, problem }: Settled,
-	diagnostics: readonly string[],
-): IgnorePlan => ({
-	file,
-	diagnostics: problem === null ? diagnostics : [problem, ...diagnostics],
-	uncertain: problem !== null,
-});
+const problemsOf = (...all: readonly Settled[]): string[] =>
+	all.flatMap(({ problem }) => (problem === null ? [] : [problem]));
 
-const ignorePlan = (at: Setup): IgnorePlan => {
-	const excludePath = excludeFile(at);
-	if (at.profile === "solo") {
-		const gitignore = readText(join(at.root, ".gitignore"));
-		return planOf(
-			settled(at, excludePath, [soloExclude], soloCheck(gitignore)),
-			[],
-		);
-	}
-	const exclude = planned(at, excludePath, (before) => before ?? "");
-	const leftover = ignoresWholeFolder(exclude.before)
-		? [
-				`${exclude.path} ignores .odin/: ${CONFIG_PATH} stays ignored for this clone until that line is removed`,
-			]
-		: [];
-	return planOf(
-		settled(at, ".gitignore", [teamGitignore, teamBlock], teamCheck),
-		leftover,
+const soloPlan = (at: Setup): IgnorePlan => {
+	const gitignore = readText(join(at.root, ".gitignore"));
+	const exclude = settled(
+		at,
+		excludeFile(at),
+		[soloExclude],
+		soloCheck(gitignore),
 	);
+	const diagnostics = problemsOf(exclude);
+	return {
+		files: [exclude.file],
+		diagnostics,
+		uncertain: diagnostics.length > 0,
+	};
+};
+
+/** Says which lines leave the exclude file: they may be the user's own, and the file
+    serves every worktree of the clone. */
+const removalNote = ({ path, before }: Planned): string => {
+	const lines = wholeFolderLines(before).map((line) => `\`${line}\``);
+	return `${path}: removes the line ${lines.join(" and ")}, which keeps ${CONFIG_PATH} ignored in this clone and all its worktrees`;
+};
+
+/** The team rule in `.gitignore`, then the exclude file, only when a line in it must go
+    before git applies that rule in this clone. */
+const teamPlan = (at: Setup): IgnorePlan => {
+	const gitignore = settled(
+		at,
+		".gitignore",
+		[teamGitignore, teamBlock],
+		teamCheck,
+	);
+	const exclude = settled(
+		at,
+		excludeFile(at),
+		[teamExclude],
+		teamExcludeCheck(gitignore.file.after),
+	);
+	const { file } = exclude;
+	const removed = file.after === (file.before ?? "") ? [] : [file];
+	const problems = problemsOf(gitignore, exclude);
+	return {
+		files: [gitignore.file, ...removed],
+		diagnostics: [...problems, ...removed.map(removalNote)],
+		uncertain: problems.length > 0,
+	};
 };
 
 type Plan = {
@@ -302,22 +347,21 @@ const plan = (at: Setup): Plan => {
 	const text = readOdinConfigText(at.root);
 	const team = at.profile === "team";
 	const proposed = planConfig(text, team, at.suite);
-	const current = at.suite === null ? proposed : planConfig(text, team);
 	const config = planned(at, CONFIG_PATH, () => proposed.text);
-	const ignore = ignorePlan(at);
+	const ignore = team ? teamPlan(at) : soloPlan(at);
 	const schemaFiles = pointsAtSchema(proposed.config)
 		? [planned(at, SCHEMA_FILE, () => configSchemaText())]
 		: [];
 	return {
 		config: proposed.config,
 		firstTime: text === undefined,
-		configuredSuite: current.parsed.suite?.command ?? null,
-		configuredMutation: current.parsed.mutation.command,
+		configuredSuite: proposed.suiteBefore,
+		configuredMutation: proposed.parsed.mutation.command,
 		diagnostics: [
 			...ignore.diagnostics,
 			...runnerNotes(at.root, proposed.parsed),
 		],
-		files: [ignore.file, config, ...schemaFiles],
+		files: [...ignore.files, config, ...schemaFiles],
 		uncertain: ignore.uncertain,
 	};
 };

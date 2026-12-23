@@ -434,13 +434,73 @@ describe("odin init: the team profile", () => {
 		);
 	});
 
-	it("a solo rule left in the exclude file is named: it keeps the config ignored", () => {
+	/** A repository whose exclude file is `exclude`, and `odin init --profile team` in it. */
+	const switching = (exclude) => {
 		const repo = baseRepo();
-		repo.put(".git/info/exclude", ".odin/\n");
-		const { env } = init(repo.dir, ["--profile", "team"]);
+		repo.put(".git/info/exclude", exclude);
+		const run = (...args) => init(repo.dir, ["--profile", "team", ...args]).env;
+		return { repo, run };
+	};
+
+	it("from solo: the plan shows the .odin/ line leaving the exclude file, and a dry run writes nothing", () => {
+		const { repo, run } = switching("# mine\n*.log\n.odin/\n");
+		const env = run();
+		expect(env.verdict).toBe("acceptable");
+		expect(byPath(env.data.changes)[".git/info/exclude"]).toEqual({
+			path: ".git/info/exclude",
+			action: "update",
+			diff: [
+				"--- a/.git/info/exclude",
+				"+++ b/.git/info/exclude",
+				"@@ -1,3 +1,2 @@",
+				" # mine",
+				" *.log",
+				"-.odin/",
+				"",
+			].join("\n"),
+		});
 		expect(env.diagnostics.join("\n")).toContain(
-			".git/info/exclude ignores .odin/",
+			".git/info/exclude: removes the line `.odin/`",
 		);
+		expect(repo.read(".git/info/exclude")).toBe("# mine\n*.log\n.odin/\n");
+	});
+
+	it("from solo with --write: git shares the config, and a second run changes nothing", () => {
+		const repo = baseRepo();
+		init(repo.dir, ["--write"]);
+		const env = init(repo.dir, ["--profile", "team", "--write"]).env;
+		expect(env.verdict).toBe("acceptable");
+		expectShared(repo);
+		repo.git("add", ".odin/config.json");
+		const again = init(repo.dir, ["--profile", "team", "--write"]).env;
+		expect(again.verdict).toBe("acceptable");
+		expect(again.data.changes.map((c) => c.action)).toEqual([
+			"none",
+			"none",
+			"none",
+		]);
+	});
+
+	it("an exclude line that leaves the shared files alone is kept, with nothing said", () => {
+		const { repo, run } = switching(".odin/*\n");
+		const env = run("--write");
+		expect(env.data.changes.map((c) => c.path)).not.toContain(
+			".git/info/exclude",
+		);
+		expect(repo.read(".git/info/exclude")).toBe(".odin/*\n");
+		expectShared(repo);
+	});
+
+	it("a wider exclude line of the user's own is never removed: uncertain, on every run", () => {
+		const { repo, run } = switching(".*\n");
+		for (const args of [["--write"], []]) {
+			const env = run(...args);
+			expect(env.verdict).toBe("uncertain");
+			expect(env.diagnostics.join("\n")).toContain(
+				".git/info/exclude: git still ignores .odin/config.json",
+			);
+		}
+		expect(repo.read(".git/info/exclude")).toBe(".*\n");
 	});
 });
 

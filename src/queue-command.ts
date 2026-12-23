@@ -27,16 +27,17 @@
 // failures have codes that test runners do not use, an `odin queue: broken: ` line on
 // stderr and the broken envelope on stdout:
 //   124  it gave up after --max-wait; the command did not run
-//   125  a wrong call, a queue folder that cannot be used, or a command that was stopped
+//   125  a wrong call, a command that needs a shell (shell-need.mjs), a queue folder that cannot be used, or a command that was stopped
 //        before it could end
 //   126  the command is there but cannot start
 //   127  there is no such command
 //
 // Importable: queueCommand, defaultLabel.
 
-import { writeSync } from "node:fs";
+import { existsSync, writeSync } from "node:fs";
 import { homedir, hostname, constants as osConstants } from "node:os";
 import { basename, join, resolve } from "node:path";
+import { wordsProblem } from "../skills/_shared/shell-need.mjs";
 import { findCommand } from "../skills/_shared/spawn-tool.mjs";
 import { parseCall, requirePositionals } from "./args.ts";
 import {
@@ -171,6 +172,17 @@ const askedMutation = (cwd: string, base: string): Asked => {
 	return { words: command, cwd: root };
 };
 
+/** Throws when `words` need a shell, as `&&` between two commands does: only the first
+    would run, and its pass would stand for both. A `$` in the name of a file that is
+    there (`routes/$id.test.ts`) is plain text. */
+const refuseShell = (cwd: string, words: readonly string[]): void => {
+	const isFile = (word: string) =>
+		word.includes("$") && existsSync(resolve(cwd, word));
+	const found = wordsProblem(words.map((w) => (isFile(w) ? "file" : w)));
+	if (found !== null)
+		throw new UsageError(`word ${found.at + 1} after -- ${found.problem}`);
+};
+
 /** What to run: the words after `--` (undefined: no `--`), or the mutation command. */
 const askedOf = (
 	cwd: string,
@@ -186,6 +198,7 @@ const askedOf = (
 	}
 	if (words === undefined)
 		throw new UsageError("missing -- before the command");
+	refuseShell(cwd, words);
 	return { words, cwd };
 };
 

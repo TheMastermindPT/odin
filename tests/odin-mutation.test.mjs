@@ -63,6 +63,8 @@ describe("the config's mutation.command", () => {
 		[["tool", "{files:;}"], "knows only the placeholders {files} and"],
 		[["tool", "{files"], "knows only the placeholders {files} and"],
 		[["{files}"], "must start with a program"],
+		[["build", "&&", "tool", "{files}"], "mutation.command[1] needs a shell"],
+		[["tool", "{files:,}", ">", "out"], "mutation.command[2] needs a shell"],
 	])("%j is an error with an example", (command, problem) => {
 		const read = () => parseOdinConfig(configText(command));
 		expect(read).toThrow(OdinConfigError);
