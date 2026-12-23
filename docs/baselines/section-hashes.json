@@ -1,7 +1,7 @@
 {
 	"skills/_shared/briefs-and-approvals.md": {
 		"(preamble)": "5340ef35c5dff55f5b38b566abc71795fc34f9232999e4d195658390dc01a9bb",
-		"Feature Folder And Flat Brief Layout": "2772884fc6bcd8aaecd5349a6a46e618181a271a66948d95b5c925682c402b79",
+		"Feature Folder And Flat Brief Layout": "b5f317a7a0e7748e27ea0bdd5e927d76675246f7aa4f085d7afd18391390717c",
 		"Contract Identity And Approvals": "d627a2b79330c09e37c76ebb03de29b2d544eebcb43666b483c7939925256a4d",
 		"Building On The Approval": "d088a4ffc883c4d841167e29d2c53012638981a135f485cd675db3909b5a5a85",
 		"Slice Candidate Acceptance": "f19b287a28ed900d3a68052a5b25dc9c8f47cd697db4c54552e2bb6d5c977829"
@@ -40,7 +40,7 @@
 	"skills/_shared/review-and-integration.md": {
 		"(preamble)": "874ef73e84c6692ab5dfdbc5f126930915159956961d0e7a368b301f5b142974",
 		"Slice Preflight": "4c80e44367f88e3bdb9a351f18e941b859feafb51fcb9b98375df5f35f714f4d",
-		"Candidate Identity": "6d69ea2f282a58ccf546202ab286afcce68f01a8b503bebb3f672d3781f63efa",
+		"Candidate Identity": "63485d72af644bc44ad3275e3faee4d28ed223917e113e53bc156c109522e700",
 		"Integration": "69ca30871759c046eb6c2a1d509e2d45aaca49d041d72365f9265dafda02c3ba",
 		"When The Target Moved": "4d5d318906ca8d090772d86f328ab69aa3c68badd69758b6c18b6e7f3c9cbefc"
 	},
