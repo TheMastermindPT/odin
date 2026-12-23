@@ -15,8 +15,8 @@
 // largest number among all calls that run or wait counts for all of them (queue-slots.ts).
 // ODIN_QUEUE_DIR names another folder than `~/.odin-queue/<host>`.
 //
-// Inside a run of odin, Stryker and mutmut get an option for how many workers they use
-// (run-load.ts heavyCommand).
+// Inside a run of odin the command gets most of the computer (run-load.ts): Stryker and
+// mutmut an option for how many workers they use, pytest and Vitest a variable.
 //
 // A command that runs inside a slot and calls `odin queue` again runs at once, in the slot
 // its caller has (HELD_VARIABLE): waiting for that slot would never end.
@@ -60,7 +60,7 @@ import {
 	releaseSlot,
 	type Turn,
 } from "./queue-slots.ts";
-import { heavyCommand } from "./run-load.ts";
+import { heavyCall } from "./run-load.ts";
 import { plain } from "./run-show.ts";
 import { sleep } from "./sleep.ts";
 import { recordRun, startRun } from "./suite-log.ts";
@@ -358,16 +358,25 @@ const runRecorded = (
 };
 
 const runInTurn = (at: At, wanted: Wanted): number => {
-	const command = heavyCommand(wanted.command, at);
-	if (findCommand(command[0], at) === "")
+	const [bin] = wanted.command;
+	if (findCommand(bin, at) === "")
 		throw new QueueFailure(
 			NOT_FOUND,
-			`no such command: ${plain(command[0])} (only a program is started, no shell word)`,
+			`no such command: ${plain(bin)} (only a program is started, no shell word)`,
 		);
-	if (outerTurn(at) !== null) return runRecorded(at, null, command);
+	// Its share of the computer is counted when it starts, not when it joins the line.
+	const start = (held: string | null): number => {
+		const { command, env, problem } = heavyCall(
+			{ command: wanted.command, env: at.env },
+			{ cwd: wanted.cwd, slots: wanted.slots, isInner: held === null },
+		);
+		if (problem !== undefined) say(problem);
+		return runRecorded({ ...at, env }, held, command);
+	};
+	if (outerTurn(at) !== null) return start(null);
 	const held = takeTurn(at, wanted);
 	try {
-		return runRecorded(at, held, command);
+		return start(held);
 	} finally {
 		// The slot is free without this too, once this process ended.
 		attempt(() => releaseSlot(held));
