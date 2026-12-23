@@ -8,6 +8,7 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { recordApproval } from "../skills/_shared/approval.mjs";
+import { dropAnswer, dropAnswerTo, readAnswerOf } from "../src/run-answer.ts";
 import {
 	approved,
 	commit,
@@ -241,6 +242,43 @@ describe("what changes nothing about a yes", () => {
 				decision: "recorded",
 				provenance: { questions: [{ header: id }] },
 			});
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a later answer that is taken out of the worktree again leaves the yes there",
+		() => {
+			const w = twoWorktrees(temp());
+			const { id } = askedOn(w, "dir", textOf("B1"));
+			kept(w, "dir", askedOn(w, "dir", textOf("B1")), "1. Approve");
+			const repo = { gitDir: gitDirOf(w.dir) };
+			answered(w.dir, "window", GAMES, "Old");
+			dropAnswer(repo, readAnswerOf(repo).last);
+			answered(w.dir, "window", GAMES, "Recent");
+			dropAnswerTo(repo, GAMES);
+			expect(answerOf(w.dir)).toMatchObject({ decision: { id } });
+			expect(record(w, "dir").provenance?.questions[0].header).toBe(id);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"an answer that is kept already, given again without asking, is not one to the text of now",
+		() => {
+			const w = twoWorktrees(temp());
+			const text = textOf("B1");
+			const data = askedOn(w, "dir", text);
+			kept(w, "dir", data, "1. Approve");
+			const reworded = text.replace("agreed.\n", "agreed with the lead.\n");
+			expect(reworded).not.toBe(text);
+			writeFileSync(sliceOf(w), reworded);
+			const refusal = { decision: "ask", reason: CHANGED };
+			expect(record(w, "dir")).toMatchObject(refusal);
+			give(w, "dir", data, "1. Approve");
+			expect(record(w, "dir")).toMatchObject(refusal);
+			kept(w, "dir", data, "1. Approve");
+			expect(record(w, "dir").decision).toBe("recorded");
 		},
 		TIMEOUT,
 	);

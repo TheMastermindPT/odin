@@ -145,14 +145,16 @@ export const putAnswer = (
 	}
 };
 
-/** Removes the human answer of `repo`'s worktree while it is still `gone`. */
+/** Removes the human answer of `repo`'s worktree while it is still `gone`. The decision that
+    it carried (skills/_shared/kept-answer.mjs) stands there again. */
 export const dropAnswer = (
 	repo: Pick<Repo, "gitDir">,
-	gone: LastAnswer,
+	gone: Pick<LastAnswer, "at" | "session_id">,
 ): void => {
 	const { last } = readAnswerOf(repo);
-	if (last?.at === gone.at && last.session_id === gone.session_id)
-		rmSync(fileOf(repo), { force: true });
+	if (last?.at !== gone.at || last.session_id !== gone.session_id) return;
+	if (last.before === undefined) rmSync(fileOf(repo), { force: true });
+	else putAnswer(repo, last.before);
 };
 
 /** Whether `questions`, as a hook keeps them, are all among the questions `asked`. A
@@ -194,12 +196,9 @@ const isNewer = (file: string, { at }: Kept): boolean => {
 };
 
 /** Takes back the answer that keepAnswer wrote for the session `id`, which did not hear it
-    after all. The one before it does not come back: it was to an older question. */
-export const withdrawAnswer = (repo: Repo, id: string, { at }: Kept): void => {
-	const file = fileOf(repo);
-	const { last } = readLastAnswer(file);
-	if (last?.session_id === id && last.at === at) rmSync(file);
-};
+    after all. Of what was there before only a kept decision comes back. */
+export const withdrawAnswer = (repo: Repo, id: string, { at }: Kept): void =>
+	dropAnswer(repo, { at, session_id: id });
 
 /** Writes the answer that the session `id` got. A decision kept there goes on with it
     (skills/_shared/kept-answer.mjs). */

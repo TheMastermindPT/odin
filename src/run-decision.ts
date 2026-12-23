@@ -568,12 +568,14 @@ const onlyDecisionIn = ({ questions }: Answered): void => {
 };
 
 /** The window's own answer to `decision`, as its hook kept it; null when its last answer
-    is to something else. `isFresh` says whether it still counts. */
+    is to something else, or is one that keepDecision wrote: nobody was asked again, so it
+    says nothing of the text of now. `isFresh` says whether it still counts. */
 const heard = (from: Repo, { id }: Decision, now: number) => {
 	const { last, problem } = readAnswerOf(from);
 	if (problem !== undefined) throw new Stopped(`${problem}; nothing was kept`);
 	const question = last?.questions.find(({ header }) => header === id);
 	if (last === undefined || question?.answer == null) return null;
+	if (last.decision !== undefined) return null;
 	const isWithin = (windowMs: number): boolean =>
 		isFreshHere(last, realPosix(from.root), { now, windowMs });
 	// One of any age that is not this window's own.
