@@ -249,8 +249,9 @@ const rowsOf = (found: Found, now: number): readonly string[] => [
 ];
 
 const dataOf = ({ waiting, working, ready, held, gone }: Found) => ({
-	questions: waiting.map(({ at, how: _how, ...one }) => ({
+	questions: waiting.map(({ at, how = null, ...one }) => ({
 		...one,
+		how,
 		asked_at: new Date(at).toISOString(),
 	})),
 	working,
@@ -301,6 +302,8 @@ export const LIST_SCHEMA = schema.object({
 			/** The input of AskUserQuestion as JSON, or the words as they came. */
 			asked: TEXT,
 			answered: schema.oneOf(TEXT, schema.null()),
+			/** How it is answered, when that is not `--answer-to`. */
+			how: schema.oneOf(TEXT, schema.null()),
 		}),
 	),
 	working: schema.array(schema.object(WHERE)),

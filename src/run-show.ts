@@ -14,9 +14,14 @@ const SHORT = 8;
 export const idOf = ({ id, turn }: Turn): string =>
 	`${id.slice(0, SHORT)}.${turn}`;
 
-/** The command that gives the words `text` as the answer to `id`. */
-export const answerTo = (id: string, text = "<text>"): string =>
-	`odin run --answer-to=${id} --answer="${text}"`;
+/** The command that gives the words `text` as the answer to `id`, a decision of the
+    feature that the call `named` (`--feature <slug>`), if any. */
+export const answerTo = (
+	id: string,
+	text = "<text>",
+	named: readonly string[] = [],
+): string =>
+	["odin run", `--answer-to=${id}`, `--answer="${text}"`, ...named].join(" ");
 
 /** The command that gives the words `text` to the session of `turn`. */
 export const answerWith = (turn: Turn, text?: string): string =>

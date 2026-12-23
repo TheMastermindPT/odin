@@ -222,8 +222,14 @@ const judged = (target: Target, options: Options): CommandResult => {
 	const { cwd, sliceFile } = target;
 	const plan = planAcceptance(sliceFile, target.commit, cwd);
 	if (plan.decision === "refused") return refusal(sliceFile, plan);
-	const { commit, worktree } = plan;
-	const place = { file: sliceFile, commit, worktree, cwd };
+	const { commit, worktree, contract } = plan;
+	const place = {
+		file: sliceFile,
+		commit,
+		worktree,
+		cwd,
+		approvedAt: contract.at,
+	};
 	const { owed, notes } = missingAt(place);
 	if (owed.length === 0 && options.unproven !== undefined)
 		throw new UsageError(

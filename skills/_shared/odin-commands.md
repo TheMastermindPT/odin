@@ -310,7 +310,8 @@ question panel at a time, the oldest first, and never put two features in one pa
 stop for a decision (accept, another slice or finish, approve) has an id too: ask its JSON
 with its `header` kept as the id and its option labels (`1. Accept`) unchanged: translate
 only the question and the option descriptions. A changed label counts as no decision. Then give the answer with
-`odin run --answer-to=<id> --answer="<label>"`. That keeps it for that worktree's feature
+`odin run --answer-to=<id> --answer="<label>"` (when two features share a branch, add
+`--feature <slug>`, as in `odin run`). That keeps it for that worktree's feature
 only; then carry it out (for example `odin accept <slice> --commit` in the main checkout)
 and start that worktree's `odin run` again. When the window was closed, `odin run
 --questions` lists what waits, then start each run again.
@@ -347,8 +348,8 @@ only from a Claude window.
 only starting anew from a Claude window when the transcript is gone).
 
 `odin overlap [--worktree <path>]...` says which features in linked worktrees may run together: `depends` (the map says one needs the other: refused), `shared-source`, `shared-guides`, `clear` or `unknown` (no approved slice yet, or files it cannot all tell), with a trial merge of the two branches; it changes no file. Exit 1 for `depends`, shared source files or a conflicting trial merge. Before a feature's first step beside a feature at work, `odin run --worktree`:
-- stops on `depends`, and nothing starts;
-- stops on shared source files or a conflicting trial merge with a question whose header is its id: ask it unchanged, then start `odin run` again; only the developer's own "Start anyway" starts it;
+- stops on `depends`, and nothing starts (`odin run --questions` lists it as stopped with the reason);
+- stops on shared source files or a conflicting trial merge, ending its plain output with the question, its options, its id, how to go on, and the `ODIN-QUESTION` line (`odin run --questions` lists it with kind `overlap`): ask it unchanged in the window's own panel with its `header` kept as that id (never with `--answer-to`), then start `odin run` again; only the developer's own "Start anyway" starts it;
 - else starts and prints one line naming the shared files. Later it only reports: after a new approval, pairs that are not clear; after an accepted slice, a trial merge that turned to conflicting.
 
 Ending `odin run` does not end its session: the next run follows it again, or shows the

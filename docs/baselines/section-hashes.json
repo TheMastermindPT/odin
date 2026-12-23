@@ -4,7 +4,7 @@
 		"Feature Folder And Flat Brief Layout": "2772884fc6bcd8aaecd5349a6a46e618181a271a66948d95b5c925682c402b79",
 		"Contract Identity And Approvals": "d627a2b79330c09e37c76ebb03de29b2d544eebcb43666b483c7939925256a4d",
 		"Building On The Approval": "d088a4ffc883c4d841167e29d2c53012638981a135f485cd675db3909b5a5a85",
-		"Slice Candidate Acceptance": "52a183096016f00bbceb55b0749e703ef6832eb1c1a2ef1f361f339b95053ab1"
+		"Slice Candidate Acceptance": "f19b287a28ed900d3a68052a5b25dc9c8f47cd697db4c54552e2bb6d5c977829"
 	},
 	"skills/_shared/candidate-workflow.md": {
 		"(preamble)": "9a38d4c47b8d1759e8ce221d41d01945e9ab4d98c643de215fce7c42ff22cfc0",
@@ -32,7 +32,7 @@
 		"Proof Record": "53f2398839ea08d6353c1e0dad1ddbf80b52722f732dd84f3c2231b545571e5a",
 		"Re-proof Links And Follow-Up Runs": "1ed510e4ebd8a38d4c75e2baecdc4d8b6b2bb6e0a44bc219ee7b994fbc99d018",
 		"Next Step": "81385b185019bc7b1da21b764733c4fa94e1da805f83fabe6a732cc3fa0b9b83",
-		"Running The Steps": "d974656b9e3d1e3a979aab9b6d972363586d3a78af57e50c34c117a286a8e44a",
+		"Running The Steps": "effaa9ff9b2a84884da7a59b8a90dcefc0157d3452d2ea01a8e7cc180e90fc9c",
 		"Heavy Commands Take Turns": "588470004397edea6f9f46c08048dc09aff728ac46f7fc8f6053ac03bf58d4fa",
 		"Removing A Worktree": "4dde81506682b9233e9955ffdead3b7b9adc70d77772b70626905128a9e85e38",
 		"Worked-Out Arguments, --get And NEXT": "02073f0855213ed4c2dbe0d349c5300a336c8929ec7ce6b9c7d447324f733746"

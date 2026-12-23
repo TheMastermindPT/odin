@@ -48,6 +48,11 @@ export declare const planAcceptance: (
 			/** The full id, and the worktree it was resolved in. */
 			readonly commit: string;
 			readonly worktree: string;
+			/** The contract that holds now, and when it was approved (ms), if that is told. */
+			readonly contract: {
+				readonly hash: string;
+				readonly at: number | undefined;
+			};
 	  }
 	| AcceptanceRefusal;
 

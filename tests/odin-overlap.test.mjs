@@ -564,6 +564,10 @@ describe("odin run --worktree, while another feature runs", () => {
 			const [question, ...more] = listed.envelope.data.questions;
 			expect(more).toEqual([]);
 			expect(question).toMatchObject({ kind: "overlap", id, worktree: w.a });
+			expect(question.how).toContain(`the header ${id}`);
+			const wrong = run(w, [`--answer-to=${id}`, "--answer=Start anyway"]);
+			expect(wrong.exitCode).toBe(2);
+			expect(wrong.envelope.summary).toContain("the window's own panel");
 			expect(JSON.parse(question.asked).questions[0].options).toEqual(
 				JSON.parse(asked).questions[0].options,
 			);

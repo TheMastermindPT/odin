@@ -515,6 +515,9 @@ describe("a decision that no session asked", () => {
 			const stop = run(w, [`--worktree=${w.dir}`, "--feature", "beta"]);
 			const { id, asked } = stop.envelope.data;
 			expect(id, JSON.stringify(stop.envelope)).toMatch(/\.d$/);
+			expect(stop.text).toContain(
+				`Answer with odin run --answer-to=${id} --answer="<text>" --feature beta`,
+			);
 			const give = (to, feature) =>
 				run(w, [
 					`--answer-to=${to}`,
