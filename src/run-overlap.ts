@@ -14,12 +14,14 @@
 // What it keeps is in the run's folder (run-log.ts), never in the worktree. The checks
 // while a feature runs are run-overlap-watch.ts.
 //
-// Importable: gateStart, featureAt, isStarted, markStarted, Gate, START_ANYWAY.
+// Importable: gateStart, featureAt, isStarted, markStarted, isLeftForLater, Gate,
+// START_ANYWAY, ONE_AFTER.
 
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { ANSWER_WINDOW_MS, isFreshHere } from "../skills/_shared/approval.mjs";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
+import { overlapAnswerAt } from "../skills/_shared/overlap-answers.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import {
 	checkPairs,
@@ -38,6 +40,8 @@ type Home = Pick<Repo, "commonDir" | "root">;
 
 /** The option of the question that starts the run. */
 export const START_ANYWAY = "Start anyway";
+/** The one that leaves it for later. */
+export const ONE_AFTER = "One after the other";
 
 /** What the start of a run does. */
 export type Gate =
@@ -87,11 +91,19 @@ const otherName = (pair: Pair, own: AbsPath): string => {
 	return pair.features[at] ?? pair.worktrees[at];
 };
 
-/** The id of the question about `pairs`: the same for the same worktree and files. */
+/** Whether the developer's newest answer to the question `id` was ONE_AFTER. It only
+    tells the list that nothing waits (run-list.ts). */
+export const isLeftForLater = (
+	{ commonDir }: Pick<Home, "commonDir">,
+	id: string,
+): boolean => overlapAnswerAt(commonDir, id) === ONE_AFTER;
+
+/** The id of the question about `pairs`: the same for the same worktrees, features and
+    files. */
 const idOf = (own: AbsPath, pairs: readonly Pair[]): string => {
 	const key = JSON.stringify([
 		cycleShardId(own),
-		pairs.map((pair) => [otherOf(pair, own), flagged(pair)]),
+		pairs.map((pair) => [otherOf(pair, own), pair.features, flagged(pair)]),
 	]);
 	return `${createHash("sha256").update(key).digest("hex").slice(0, 8)}.o`;
 };

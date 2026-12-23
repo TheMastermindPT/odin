@@ -15,8 +15,10 @@
 //
 // The limits: a file that another window writes while a session works cannot be told from
 // the session's own, so it counts as the run's; so does one written after a session ended
-// that no `odin run` was following, until the next run sees that end; and files go by
-// their path, so an edit by hand of a file that the run left uncommitted is not noticed.
+// that no `odin run` was following, until the next run sees that end; files go by
+// their path, so an edit by hand of a file that the run left uncommitted is not noticed;
+// and a commit that a turn took over by a fast-forward counts as made in it, while one
+// that a merge brought does not.
 //
 // Importable: headOf, uncommittedIn, atStart, atEnd, leftIn, Left.
 
@@ -117,10 +119,33 @@ export const atStart = (
 	return split(now, (path) => own.has(path));
 };
 
-/** The same at the end of the turn that started with `start`. */
+/** The files in the commits made on the branch from `from` to `to`, without what a merge
+    brought; none when git cannot say. */
+const committedBetween = (
+	root: AbsPath,
+	from: string | null,
+	to: string | null,
+): readonly string[] => {
+	if (from === null || to === null) return [];
+	const only = ["--first-parent", "--no-merges", "--no-show-signature"];
+	const names = ["--format=", "--name-only", "--no-renames", "-z"];
+	const args = ["log", ...only, ...names, `${from}..${to}`, "--"];
+	const run = readGit(root, args);
+	return run.ok ? nulFields(run.stdout) : [];
+};
+
+/** The same at the end of the turn that started with `start`: a strange file that a
+    commit of the turn took is strange no more. */
 export const atEnd = (root: AbsPath, start: Left): Left => {
+	const now = uncommittedIn(root);
 	const strange = new Set(start.strange);
-	return split(uncommittedIn(root), (path) => !strange.has(path));
+	if (strange.size > 0) {
+		// An amended or rebased commit lists its old files again: what was taken differs too.
+		const differs = new Set(committedSince(root, start.head, now.head));
+		for (const path of committedBetween(root, start.head, now.head))
+			if (differs.has(path)) strange.delete(path);
+	}
+	return split(now, (path) => !strange.has(path));
 };
 
 /** What a line of the run log says in `left`, or null when it does not say. */

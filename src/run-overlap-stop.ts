@@ -8,7 +8,7 @@
 // Importable: overlapStop, overlapQuestion.
 
 import type { CommandResult } from "./contract.ts";
-import { type Gate, START_ANYWAY } from "./run-overlap.ts";
+import { type Gate, ONE_AFTER, START_ANYWAY } from "./run-overlap.ts";
 import { type Question, questionText } from "./run-show.ts";
 import { worktreeFlag } from "./run-target.ts";
 
@@ -72,7 +72,7 @@ export const overlapQuestion = (
 				multiSelect: false,
 				options: [
 					{
-						label: "One after the other",
+						label: ONE_AFTER,
 						description: "Start it when the other feature is done",
 					},
 					{

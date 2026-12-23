@@ -22,7 +22,7 @@
 // broken, never read as no record (degrade-distinguishes-broken).
 //
 // Importable: planAcceptance, recordAcceptance, acceptancesOf, governingContract, hasPreflightLog,
-// preflightLogs, isAncestor (git answers through commit-marks.mjs's git).
+// preflightLogs, acceptanceProblem, isAncestor (git answers through commit-marks.mjs's git).
 
 import {
 	lstatSync,
@@ -59,7 +59,7 @@ const matches = (pattern, value) =>
 	typeof value === "string" && pattern.test(value);
 
 /** What is wrong with the shape of a record, or null. */
-const shapeProblem = (record) => {
+export const acceptanceProblem = (record) => {
 	if (!isPlainObject(record)) return "not an object";
 	if (!matches(COMMIT_ID, record.commit)) return "no full commit id";
 	if (!matches(CONTRACT_HASH, record.contract_hash)) return "no contract_hash";
@@ -98,7 +98,7 @@ const readRecord = (path) => {
 			`unreadable acceptance record: ${path} (${error.code ?? "not JSON"})`,
 		);
 	}
-	const problem = shapeProblem(record);
+	const problem = acceptanceProblem(record);
 	if (problem)
 		throw new Error(`malformed acceptance record: ${path} (${problem})`);
 	return {

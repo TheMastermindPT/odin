@@ -36,3 +36,7 @@ export type ApprovalInspection =
 	  };
 
 export declare const inspectApproval: (artifact: string) => ApprovalInspection;
+
+/** When the sidecar of an approved copy says it was recorded (ms), or undefined without a
+    sidecar. Throws when that cannot be read or the copy changed since. */
+export declare const sidecarTime: (copy: string) => number | undefined;

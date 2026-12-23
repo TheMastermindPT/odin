@@ -4,7 +4,7 @@
 		"Feature Folder And Flat Brief Layout": "b5f317a7a0e7748e27ea0bdd5e927d76675246f7aa4f085d7afd18391390717c",
 		"Contract Identity And Approvals": "d627a2b79330c09e37c76ebb03de29b2d544eebcb43666b483c7939925256a4d",
 		"Building On The Approval": "d088a4ffc883c4d841167e29d2c53012638981a135f485cd675db3909b5a5a85",
-		"Slice Candidate Acceptance": "f19b287a28ed900d3a68052a5b25dc9c8f47cd697db4c54552e2bb6d5c977829"
+		"Slice Candidate Acceptance": "78133c666d3836680752d5b21f5bdede40487e54483263facaf71bbfdd52a915"
 	},
 	"skills/_shared/candidate-workflow.md": {
 		"(preamble)": "9a38d4c47b8d1759e8ce221d41d01945e9ab4d98c643de215fce7c42ff22cfc0",
@@ -26,13 +26,13 @@
 	"skills/_shared/odin-commands.md": {
 		"(preamble)": "94cd32033d8abe74db28c4bf5df93effe159152fdd84037dca9bba69a30aa61d",
 		"Runner Detection And Config": "5823be1cb7465dab5a4859f5a4c932a5a2a36431b004b9139fac68fe62a8b8ce",
-		"Diagnostics, Status, And Decisions": "84e3c329a2308cd8f62ad347d340d9b3d2359a34bab0c15e53fdf8350ae0c62d",
+		"Diagnostics, Status, And Decisions": "499e98d38ad3b56f73b5d8b36f86e1599802720c6e846af04f2675ea5b18ce24",
 		"odin Problems": "bfe2ee045c8041e6e27bd091400c8c730b5a9e78faa5f6748b689952383ae67a",
 		"Slice Acceptance": "29fb1cf2e981d9dbdffe7dde5ad11ee2058811129f4fd8a5737bdee2143c2577",
 		"Proof Record": "53f2398839ea08d6353c1e0dad1ddbf80b52722f732dd84f3c2231b545571e5a",
 		"Re-proof Links And Follow-Up Runs": "1ed510e4ebd8a38d4c75e2baecdc4d8b6b2bb6e0a44bc219ee7b994fbc99d018",
 		"Next Step": "81385b185019bc7b1da21b764733c4fa94e1da805f83fabe6a732cc3fa0b9b83",
-		"Running The Steps": "88c669b4c7af7a8b08ab453e8ce6dee8771ec647e3e6bad1b1fae035cc9b7b23",
+		"Running The Steps": "942e78b8d69e1ffeaa52e42a613972d35ad1d5644214c969d3175fa3702df804",
 		"Heavy Commands Take Turns": "588470004397edea6f9f46c08048dc09aff728ac46f7fc8f6053ac03bf58d4fa",
 		"Removing A Worktree": "4dde81506682b9233e9955ffdead3b7b9adc70d77772b70626905128a9e85e38",
 		"Worked-Out Arguments, --get And NEXT": "02073f0855213ed4c2dbe0d349c5300a336c8929ec7ce6b9c7d447324f733746"

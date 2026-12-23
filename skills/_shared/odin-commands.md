@@ -78,6 +78,9 @@ is `uncertain`, never clean; a bad `.odin/config.json`, bad `--audit-timeout` or
 unreadable `ODIN_PRIVATE_TERMS` is broken. `.odin/config.json`
 `"secrets": {"allow": [{"path", "rule_id", "reason"}]}` marks accepted findings
 suppressed (still listed); `unreadable` and `too-large` can never be allowed.
+
+Plain `odin status` lists the developer's recorded decisions about the current feature, newest first, at most five with a count of all: `odin decide --owner human` entries, and approvals and acceptances with a human answer. Decisions of one kind that came from one answer are one row. Read these lines before you ask the developer something again. `noted` is the text the session wrote, not a quote; `last answer` is the latest answer when it was recorded, which may be to another question; typed words are never kept. `changed since`, `void`, `approved copy gone` and `replaced later` mean the decision no longer holds as it was given, and `state unclear` that this cannot be told: do not rely on it.
+
 `odin status` prints a resume card (`data.lines`) and writes nothing: the branch
 and HEAD, the current feature's intent and slices with their read-only approval
 state, active flat briefs, the last stage on this branch, a pending handoff,
@@ -314,7 +317,10 @@ only the question and the option descriptions. A changed label counts as no deci
 `--feature <slug>`, as in `odin run`). That keeps it for that worktree's feature
 only; then carry it out (for example `odin accept <slice> --commit` in the main checkout)
 and start that worktree's `odin run` again. When the window was closed, `odin run
---questions` lists what waits, then start each run again.
+--questions` lists what waits, then start each run again. An overlap row with `answered:
+One after the other` is settled: do not ask it again while that feature is at work,
+unless the developer wants both at once. When the list cannot tell which of two features
+on a branch owes a decision it says so (exit 2): run that one with `--feature <slug>`.
 
 **Claude usage limit.** When a turn hits it, the run prints when it goes on, sleeps, then
 tells the same session to continue; each run waits on its own. It stops instead when the

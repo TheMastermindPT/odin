@@ -12,7 +12,8 @@
 // hook keeps the sha256 of the text that was asked, and only that text with that answer
 // counts. An ordinary "Accept" never does, nor a yes given for another commit. The answer
 // may be the worktree's or the main checkout's (odin#103): the newest answer of the two
-// decides, whatever it is about, and only one given since the contract was approved.
+// decides, whatever it is about, and only one given since the contract was approved. A yes
+// does not outlive a newer answer that `odin run --answer-to` moved to another worktree.
 //
 // Importable: missingAt, waiverQuestion, waivedBy.
 
@@ -24,6 +25,7 @@ import {
 	type HumanAnswer,
 	humanAnswerAt,
 	mainAnswerAt,
+	movedAnswersAt,
 } from "./human-answer.ts";
 import { type NextReads, readNext } from "./next-read.ts";
 import { type Missing, missingOf, short, unsure } from "./next-state.ts";
@@ -118,7 +120,10 @@ const usableIn = (found: HumanAnswer): readonly LastAnswer[] => {
     keeps only its last answer, so a newer one to anything else (a contract approved since,
     changes asked for, a no that it replaced) ends an older yes: the question is asked
     again. So does the approval of the contract, which may leave no answer of its own: a yes
-    given before it was about the contract before. Of two given at once, both must say yes. Throws when either cannot be read. */
+    given before it was about the contract before. Of two given at once, both must say yes.
+    An answer that `odin run` moved out of its window to another worktree since then ends
+    the yes too: it took the place of what that window had, which may have been a no.
+    Throws when one of them cannot be read. */
 export const waivedBy = (
 	{ file, worktree, approvedAt }: AcceptPlace,
 	{ question }: ReturnType<typeof waiverQuestion>,
@@ -141,5 +146,10 @@ export const waivedBy = (
 			questions.length > 0 &&
 			questions.every(({ answer }) => answer === WITHOUT),
 	);
-	return isYes ? (last[0] ?? null) : null;
+	const [yes] = last;
+	if (yes === undefined || !isYes) return null;
+	const isOver = movedAnswersAt(file, worktree).some(
+		({ at }) => Date.parse(at) >= newest,
+	);
+	return isOver ? null : yes;
 };

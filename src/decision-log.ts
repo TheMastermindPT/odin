@@ -11,7 +11,7 @@
 // one, with JSON that does not parse or a record that fails the schema check is skipped
 // with a diagnostic naming it (degrade-distinguishes-broken), never read as no decision.
 //
-// Importable: LOG_DIR, OWNERS, writeDecision, decisionsFor and their types.
+// Importable: LOG_DIR, OWNERS, oneLine, short, writeDecision, decisionsFor and their types.
 
 import { randomBytes } from "node:crypto";
 import {
@@ -71,13 +71,14 @@ export type DecisionLog = {
 };
 
 /** `text` on one line: line breaks and control characters out, spaces collapsed. */
-const oneLine = (text: string): string =>
+export const oneLine = (text: string): string =>
 	text
 		.replace(/\p{Cc}+/gu, " ")
 		.replace(/\s+/g, " ")
 		.trim();
 
-const short = (text: string): string => {
+/** `text` on one line, at most SUMMARY_MAX characters. */
+export const short = (text: string): string => {
 	const line = oneLine(text);
 	return line.length <= SUMMARY_MAX
 		? line
@@ -239,8 +240,9 @@ const parseDecision = (
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(block.json);
-	} catch (error) {
-		return { problem: `invalid JSON (${(error as Error).message})` };
+	} catch {
+		// The parser's message quotes the text, which may be private.
+		return { problem: "not JSON" };
 	}
 	if (!isRecord(parsed)) return { problem: "the record is not an object" };
 	const failed = RECORD_CHECKS.find(([, ok]) => !ok(parsed));

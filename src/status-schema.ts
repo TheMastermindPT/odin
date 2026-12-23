@@ -6,6 +6,7 @@
 import { type JsonSchema, schema } from "./contract.ts";
 
 import { ACCEPTANCE_STATES } from "./status-artifacts.ts";
+import { DECISION_KINDS, STANDINGS } from "./status-decisions-given.ts";
 import { NEXT_ACTIONS } from "./status-next.ts";
 
 const str = schema.string;
@@ -152,6 +153,39 @@ const GUIDANCE = schema.oneOf(
 	tagged("unknown", { why: str() }),
 );
 
+// status-decisions.ts's report: present only when the developer's decisions about the
+// current feature are on record, or a record cannot be read.
+const DECISIONS = schema.object({
+	total: int(),
+	unreadable: int(),
+	folders: schema.array(str()),
+	shown: schema.array(
+		schema.object({
+			kind: schema.oneOfValues(DECISION_KINDS),
+			at: str(),
+			about: schema.array(
+				schema.object({
+					file: str(),
+					state: nullable(schema.oneOfValues(STANDINGS)),
+					why: nullable(str()),
+					unproven: schema.array(str()),
+				}),
+			),
+			notes: schema.array(str()),
+			answers: schema.array(
+				schema.object({
+					asked: nullable(str()),
+					picked: nullable(str()),
+					typed: schema.boolean(),
+				}),
+			),
+			recorded: schema.array(str()),
+		}),
+	),
+});
+
+const OPTIONAL_PARTS = ["guidance", "decisions"];
+
 const PLAIN_PROPERTIES = {
 	root: str(),
 	git: GIT,
@@ -164,12 +198,13 @@ const PLAIN_PROPERTIES = {
 	issue_drafts: ISSUE_DRAFTS,
 	next: NEXT,
 	guidance: GUIDANCE,
+	decisions: DECISIONS,
 	lines: schema.array(str()),
 };
 
 const PLAIN = schema.object(
 	PLAIN_PROPERTIES,
-	Object.keys(PLAIN_PROPERTIES).filter((key) => key !== "guidance"),
+	Object.keys(PLAIN_PROPERTIES).filter((key) => !OPTIONAL_PARTS.includes(key)),
 );
 
 // ---- --all (status-fleet.ts) ---------------------------------------------------------

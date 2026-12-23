@@ -7,7 +7,8 @@
 // where a run can go on is named too; one that `odin run` would not start beside the
 // features at work (run-overlap.ts) is the question it asks then (stage `overlap`), or is
 // held, with the reason; that comes before the decision the worktree owes, as in
-// `odin run`. It starts and changes nothing. Exit 0: no open question. Exit 1: a person
+// `odin run`. An overlap question answered with "One after the other" stays in the list as
+// answered while it is the same question. It starts and changes nothing. Exit 0: no open question. Exit 1: a person
 // answers, or an answer is not carried out yet. Exit 2: a worktree cannot be told, so the list
 // may lack one: the lines, with a row for that worktree, are then the diagnostics of the
 // broken envelope.
@@ -27,7 +28,14 @@ import {
 } from "./run-fleet.ts";
 import { runningPaths } from "./run-limit.ts";
 import type { Newest } from "./run-log.ts";
-import { featureAt, type Gate, gateStart, isStarted } from "./run-overlap.ts";
+import {
+	featureAt,
+	type Gate,
+	gateStart,
+	isLeftForLater,
+	isStarted,
+	ONE_AFTER,
+} from "./run-overlap.ts";
 import { overlapQuestion } from "./run-overlap-stop.ts";
 import { idOf, questionText } from "./run-show.ts";
 import { worktreeFlag } from "./run-target.ts";
@@ -79,7 +87,8 @@ type Waiting = Row & {
 	/** When it was asked, or the run stopped for it (ms). */
 	readonly at: number;
 	readonly asked: string;
-	/** The answer a decision has, while it is not carried out; else null. */
+	/** The answer a decision has, while it is not carried out, or that an overlap question
+	    has while the same feature is at work beside it; else null. */
 	readonly answered: string | null;
 	/** How it is answered, when that is not `--answer-to`. */
 	readonly how?: string;
@@ -141,8 +150,32 @@ const gatedIn = (
 	if (gate.kind === "depends")
 		return { held: [`Stopped: ${label}: ${gate.reason}`], waiting: [] };
 	const question = overlapQuestion(gate, { name: label, own: worktree });
-	const row = { label, stage: "overlap", worktree, at: since, answered: null };
-	return { held: [], waiting: [{ ...row, ...question, kind: "overlap" }] };
+	const row = { label, stage: "overlap", worktree, at: since };
+	const one = { ...row, ...question, kind: "overlap" } as const;
+	if (!isLeftForLater(at.repo, gate.id))
+		return { held: [], waiting: [{ ...one, answered: null }] };
+	const how = `Answered: do not ask it again, unless the developer now wants both at once. Then: ${question.how}`;
+	return { held: [], waiting: [{ ...one, how, answered: ONE_AFTER }] };
+};
+
+type Gated = NonNullable<ReturnType<typeof gatedIn>>;
+
+const messageOf = (error: unknown): string =>
+	error instanceof Error ? error.message : String(error);
+
+/** The same, with a line in `unknown` when the pair check cannot be told: the decision
+    that the worktree owes is listed all the same. */
+const gateOrWhy = (
+	at: At,
+	idle: Idle,
+): (Gated & Pick<Found, "unknown">) | null => {
+	try {
+		const gated = gatedIn(at, idle);
+		return gated === null ? null : { ...gated, unknown: [] };
+	} catch (error) {
+		const why = `${basename(at.worktree)}: ${messageOf(error)}`;
+		return { held: [], waiting: [], unknown: [why] };
+	}
 };
 
 /** The decision that the worktree owes. */
@@ -161,12 +194,12 @@ const decisionIn = (
 const owedIn = (at: At, idle: Idle): Omit<Found, "gone"> => {
 	const { worktree } = at;
 	const { label, state } = idle;
-	const gated = gatedIn(at, idle);
+	const gated = gateOrWhy(at, idle);
 	const decided = decisionIn(worktree, idle);
 	if (gated === null && decided.length === 0)
 		return { ...NOTHING, ready: [{ label, stage: state, worktree }] };
-	const { held, waiting } = gated ?? NOTHING;
-	return { ...NOTHING, held, waiting: [...waiting, ...decided] };
+	const { held, waiting, unknown } = gated ?? NOTHING;
+	return { ...NOTHING, held, unknown, waiting: [...waiting, ...decided] };
 };
 
 /** What a worktree with no open question and no session at work holds. */
@@ -182,7 +215,7 @@ const idleIn = (at: At, env: NodeJS.ProcessEnv): Omit<Found, "gone"> => {
 		const idle = idleAt(repo, worktree, env);
 		return idle === null ? NOTHING : owedIn(at, idle);
 	} catch (error) {
-		const why = error instanceof Error ? error.message : String(error);
+		const why = messageOf(error);
 		return { ...NOTHING, unknown: [`${basename(worktree)}: ${why}`] };
 	}
 };
@@ -213,19 +246,23 @@ const foundIn = (repo: Repo, now: number, env: NodeJS.ProcessEnv): Found => {
 	};
 };
 
+/** What is to do about something that has an answer. */
+const thenText = ({ kind, stage, worktree }: Waiting): string => {
+	const run = `odin run ${worktreeFlag(worktree)}`;
+	if (kind === "overlap") return `When the other feature is done: ${run}`;
+	// How a step goes on is carried out by the run itself, as it was chosen.
+	return isCarriedOut(stage) ? run : `Carry it out, then ${run}`;
+};
+
 const waitingRow =
 	(now: number) =>
 	(one: Waiting, index: number): string => {
 		const { label, stage, worktree, at, answered } = one;
-		// How a step goes on is carried out by the run itself, as it was chosen.
-		const first = isCarriedOut(stage) ? "" : "Carry it out, then ";
 		const head = ` ${index + 1}. ${label} ${stage}, asked ${agoText(now - at)}, id ${one.id}, in ${worktree}`;
 		const done =
 			answered === null
 				? []
-				: [
-						`    answered already: ${answered}. ${first}odin run ${worktreeFlag(worktree)}`,
-					];
+				: [`    answered already: ${answered}. ${thenText(one)}`];
 		return [head, ...done, questionText(one).trimEnd()].join("\n");
 	};
 

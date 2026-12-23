@@ -3,12 +3,15 @@
 // both use. The answer is `<git-dir>/odin/last-answer.json` (written by the cycle hook)
 // of the worktree the call is made from (approvalPlaceOf), at most ANSWER_WINDOW_MS old
 // (CLOCK_AHEAD_MS ahead allowed), with at least one question answered. For its own waiver
-// question alone, `odin accept --unproven` also reads the main checkout's (mainAnswerAt).
+// question alone, `odin accept --unproven` also reads the main checkout's (mainAnswerAt),
+// and looks when `odin run` last kept one in another linked worktree (movedAnswersAt).
 //
 // Three outcomes, never two (degrade-distinguishes-broken): a usable answer, none to
 // use (no file, stale, another worktree, all answers null), or a file that cannot be
 // read (`problem`). Each caller decides what a problem means for it.
 
+import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import {
 	ANSWER_WINDOW_MS,
 	approvalPlaceOf,
@@ -81,4 +84,30 @@ export const mainAnswerAt = (
 	return main === undefined
 		? { kind: "none", reason: NO_ANSWER_REASON }
 		: answerIn(commonDir, main.path, now);
+};
+
+/** The answer in `file` when `odin run` kept it, not the hook of a window there. */
+const keptByRun = (file: string): readonly LastAnswer[] => {
+	const { last, problem } = readLastAnswer(file);
+	if (problem !== undefined) throw new Error(problem);
+	if (last === undefined) return [];
+	const isHooks = last.decision === undefined && last.question_at === undefined;
+	return isHooks ? [] : [last];
+};
+
+/** The answers that `odin run --answer-to` kept in the other linked worktrees than that
+    of humanAnswerAt, to a decision or to a session's question. The window that got one
+    keeps it no more (run-answer.ts), so its own last answer does not show that a newer one
+    was given there. Throws when one cannot be read. */
+export const movedAnswersAt = (
+	artifact: AbsPath,
+	cwd: AbsPath,
+): readonly LastAnswer[] => {
+	const { gitDir, commonDir } = answerPlace(artifact, cwd);
+	const folder = join(commonDir, "worktrees");
+	if (!existsSync(folder)) return [];
+	return readdirSync(folder)
+		.map((name) => join(folder, name))
+		.filter((dir) => realPosix(dir) !== realPosix(gitDir))
+		.flatMap((dir) => keptByRun(join(dir, "odin", "last-answer.json")));
 };

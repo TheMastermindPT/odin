@@ -128,8 +128,8 @@ const anchorOf = (
 };
 
 /** The decision-log home of the worktree (decision-home.ts), or why git cannot name it. */
-const logHomeOf = (
-	read: StatusRead,
+export const logHomeOf = (
+	read: Pick<StatusRead, "repo">,
 ): { home: string } | { unreadable: string } => {
 	try {
 		return { home: decisionLogHome(read.repo.root) };

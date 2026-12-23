@@ -15,7 +15,7 @@
 // unfinished is the developer's interview, complete it owes research; nothing is start.
 // Explore is never named: only a person picks it.
 //
-// Importable: nextOf, Outcome.
+// Importable: nextOf, Outcome, PICK_FEATURE.
 
 import type { OpenAsk } from "../skills/_shared/asks.mjs";
 import { DETACHED } from "../skills/_shared/cycles.mjs";
@@ -263,6 +263,9 @@ const homeFile = (r: NextReads, path: string): string => {
 	return abs.startsWith(`${home}/`) ? abs.slice(home.length + 1) : plain;
 };
 
+/** What to do when several features name the branch. */
+export const PICK_FEATURE = "pass --feature <slug>";
+
 /** The feature the call is about, or null for none on the branch. */
 const featureOf = (
 	r: NextReads,
@@ -274,7 +277,7 @@ const featureOf = (
 		const slugs = named.map((f) => f.slug).sort();
 		throw unsure(
 			`${named.length} features name branch ${r.branch}: ${slugs.join(", ")}`,
-			"pass --feature <slug>",
+			PICK_FEATURE,
 		);
 	}
 	const found = named.find((f) => f.slug === call.feature);

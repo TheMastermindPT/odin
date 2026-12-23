@@ -77,6 +77,8 @@ export declare const acceptancesOf: (artifact: string) => {
 	/** Every record, the latest first. */
 	readonly all: readonly AcceptanceRecord[];
 };
+/** What is wrong with the shape of a parsed record, or null. */
+export declare const acceptanceProblem: (record: unknown) => string | null;
 export declare const governingContract: (artifact: string) =>
 	| {
 			readonly hash: string;
