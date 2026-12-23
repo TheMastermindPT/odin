@@ -48,10 +48,12 @@
 // environment variable holding the Postgres URL of architectural-review's DB runtime
 // evidence; null (not configured) when left out.
 //
-// `facts` holds `{ shadow?, python? }`: `shadow` true runs the text scanner beside the
-// Python facts adapter and logs where they disagree (facts/shadow.mjs); false when left
-// out. `python` is the interpreter the adapter runs (a path from the repository root),
-// before any it would look for (facts/python-find.mjs); looked up when left out.
+// `facts` holds `{ shadow?, python?, astGrep? }`: `shadow` true runs the text scanner
+// beside the Python facts adapter and, for JS/TS tests, ast-grep beside the scanner, and
+// logs where they disagree (facts/shadow.mjs); false when left out. `python` is the
+// interpreter the adapter runs and `astGrep` the ast-grep (each a path from the repository
+// root), before any it would look for (facts/python-find.mjs, facts/ast-grep-find.mjs);
+// looked up when left out.
 //
 // `run` holds `{ max_features? }`: how many features `odin run` moves at once in this
 // repository, 1 to 4 (src/run-limit.ts); 2 when left out. `odin map plan` reads it too.
@@ -481,9 +483,12 @@ const architectureOf = (section) => {
 
 // `facts`: `shadow` true runs the text scanner beside the Python facts adapter, which
 // decides (facts/shadow.mjs). Off when left out. `python`: the adapter's interpreter, a
-// path from the repository root; looked up (facts/python-find.mjs) when left out.
+// path from the repository root; looked up (facts/python-find.mjs) when left out. For
+// JS/TS tests the scanner decides and `shadow` runs ast-grep beside it, the one `astGrep`
+// names the same way, outside the repository; looked up on PATH when left out
+// (facts/ast-grep-find.mjs).
 const FACTS_DEFAULTS = { shadow: false };
-export const FACTS_KEYS = [...Object.keys(FACTS_DEFAULTS), "python"];
+export const FACTS_KEYS = [...Object.keys(FACTS_DEFAULTS), "python", "astGrep"];
 const FACTS_EXAMPLE = ` — example: ${JSON.stringify({ shadow: true })}`;
 
 const FACTS_FIELDS = [
@@ -497,6 +502,12 @@ const FACTS_FIELDS = [
 		(value) => typeof value === "string" && value.trim() !== "",
 		(value) =>
 			`must be a path to a Python interpreter, got ${JSON.stringify(value)}`,
+	],
+	[
+		"astGrep",
+		(value) => typeof value === "string" && value.trim() !== "",
+		(value) =>
+			`must be a path to an ast-grep binary, got ${JSON.stringify(value)}`,
 	],
 ];
 

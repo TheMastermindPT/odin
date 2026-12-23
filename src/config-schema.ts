@@ -140,6 +140,7 @@ const ARCHITECTURE = closed("architecture", ARCHITECTURE_KEYS, {
 const FACTS = closed("facts", FACTS_KEYS, {
 	shadow: schema.boolean(),
 	python: text(),
+	astGrep: text(),
 });
 
 // A word list that is not empty, with no empty word, is the parser's alone.

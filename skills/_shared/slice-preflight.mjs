@@ -593,7 +593,10 @@ const preflight = (options, cwd) => {
 	const views = repoViews(repo.root, repo.base, repo.candidate, facts);
 	const result = checks(options, cwd, { ...repo, config, views });
 	if (config.facts.shadow)
-		runFactsShadow({ root: repo.root, facts }, locatedTests(views));
+		runFactsShadow(
+			{ root: repo.root, facts, astGrep: config.facts.astGrep },
+			locatedTests(views),
+		);
 	return withFactsNotes(result, facts);
 };
 

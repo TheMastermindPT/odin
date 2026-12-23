@@ -26,41 +26,34 @@
 // comment lines it keeps at a test's end (its `text` leaves them out too). A log that
 // cannot be written is one `facts-shadow: broken:` line on stderr.
 //
+// JS/TS tests are compared too, with the syntax tree ast-grep reads (facts/js-compare.mjs):
+// there the scanner still decides, so their lines hold `"lang":"js","verdict":"scanner"`,
+// and they end with their own summary, which names the `tool` in place of `venvs`.
+//
 // Importable: locatedTests, runFactsShadow, compareFiles (odin facts-sweep).
 
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { appendFileSync, mkdirSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { git } from "../repo-view.mjs";
 import { locateTest } from "../test-ranges.mjs";
 import { isPython } from "../test-titles.mjs";
+import { isJs } from "./js.mjs";
+import { compareJsFiles } from "./js-compare.mjs";
+import { odinVersion } from "./odin-version.mjs";
 import { pythonAnswer } from "./python.mjs";
 import { blobOf, pythonFacts } from "./python-session.mjs";
 import { scannerValue } from "./python-tests.mjs";
 
 const ZONE = "test-range";
 const VERDICT = "ast";
-const PLUGIN = join(
-	dirname(fileURLToPath(import.meta.url)),
-	"../../../.claude-plugin/plugin.json",
-);
-
-const odinVersion = () => {
-	try {
-		return JSON.parse(readFileSync(PLUGIN, "utf-8")).version;
-	} catch {
-		return "unknown";
-	}
-};
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-/** The Python files of the located tests `asks`, each `(path, text)` once with the titles
-    asked of it, in the order first met. */
+/** The files of the located tests `asks`, each `(path, text)` once with the titles asked
+    of it, in the order first met. */
 const askedFiles = (asks) => {
 	const byKey = new Map();
 	for (const { path, title, source } of asks) {
-		if (!isPython(path)) continue;
 		const blob = blobOf(source);
 		const key = JSON.stringify([path, blob]);
 		if (!byKey.has(key)) byKey.set(key, { path, source, titles: new Set() });
@@ -264,16 +257,33 @@ export const locatedTests = (views) =>
 		})),
 	);
 
+/** The log lines of the JS/TS tests among `asks`, none when there are none; a side that
+    does not hold the file has nothing to compare. */
+const jsLines = ({ root, astGrep, env, spawn }, asks) => {
+	const held = asks.filter(({ path, source }) => isJs(path) && source !== "");
+	const files = askedFiles(held).map((file) => ({
+		...file,
+		titles: file.titles(),
+	}));
+	return files.length === 0
+		? []
+		: compareJsFiles(files, { root, configured: astGrep, env, spawn });
+};
+
 /** Places each of the located tests `asks` (`{ path, title, source }`) with the scanner,
-    compares it with the facts of the Python ones and appends the log (see the header):
-    `root` is the repository, `facts` the run's facts session (else a new one, its venvs
-    looked up under `venvRoot`, default `root`, `spawn` standing in for spawnSync in
-    tests). Writes nothing when no Python test is asked. */
+    compares it with the facts of its language and appends the log (see the header):
+    `root` is the repository, `facts` the run's Python facts session (else a new one, its
+    venvs looked up under `venvRoot`, default `root`), `astGrep` the `facts.astGrep` entry,
+    `spawn` standing in for the tool's launch in tests. Writes nothing when no Python or
+    JS/TS test is asked. */
 export const runFactsShadow = (options, asks) => {
-	const files = askedFiles(asks);
-	if (files.length === 0) return;
+	const python = askedFiles(asks.filter(({ path }) => isPython(path)));
 	try {
-		const lines = compareFiles(files, options);
+		const lines = [
+			...(python.length ? compareFiles(python, options) : []),
+			...jsLines(options, asks),
+		];
+		if (lines.length === 0) return;
 		const path = logPath(options.root);
 		mkdirSync(dirname(path), { recursive: true });
 		appendFileSync(path, lines.map((l) => `${JSON.stringify(l)}\n`).join(""));

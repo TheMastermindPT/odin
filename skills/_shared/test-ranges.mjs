@@ -25,8 +25,16 @@
 // `skipped` is false, `"conditional"` (`skipIf`, `runIf`, `mark.skipif`) or
 // `"unconditional"` (every other skip, `mark.xfail` included).
 //
-// Importable (pure): locateTest, testFrame.
+// Which names register or group tests, and how a name skips, is js-test-names.mjs's.
+//
+// Importable (pure): locateTest, testFrame, scanTests, isWrittenTitle.
 
+import {
+	groupsTests as isGroupName,
+	registersTest as isTestName,
+	skipOfName,
+	strongest,
+} from "./js-test-names.mjs";
 import {
 	openElement,
 	opensElement,
@@ -55,10 +63,6 @@ import { expectsValue, VALUE } from "./value-position.mjs";
 const PY_SKIP = /^[ \t]*@(?:pytest\.)?mark\.(skip|skipif|xfail)\b/;
 const PY_MARK = /\bmark\.(skip|skipif|xfail)\b/g;
 const PYTESTMARK = /^[ \t]*pytestmark[ \t]*=/;
-
-/** The strongest of skip kinds: `"unconditional"` over `"conditional"` over false. */
-const strongest = (kinds) =>
-	["unconditional", "conditional"].find((k) => kinds.includes(k)) ?? false;
 
 const markKind = (mark) =>
 	mark === "skipif" ? "conditional" : "unconditional";
@@ -349,6 +353,7 @@ const scanJs = (source, path) => {
 		strings: [],
 		comments: [],
 		parens: new Map(),
+		callees: new Map(),
 		templates: new Map(),
 		typeMarks: [],
 		stack: [],
@@ -397,7 +402,7 @@ const mattersToTests = (callee) =>
     `.each(…)` table or tagged template before the parenthesis and the type arguments of
     either call; null when none. Throws Unbalanced when a test's or a skip's name may be
     either a callee with type arguments or a compared value. */
-const calleeOf = (scan, source, open) => {
+const readCallee = (scan, source, open) => {
 	const call = beforeTypes(scan, source, open);
 	const table = beforeTypes(scan, source, tableStart(scan, source, call.at));
 	const m = CALLEE.exec(source.slice(0, table.at));
@@ -411,81 +416,27 @@ const calleeOf = (scan, source, open) => {
 	return callee;
 };
 
-// `runIf` turns the test off when its condition is false, so any conditional run counts.
-const SKIP_PART = new Map([
-	["skip", "unconditional"],
-	["todo", "unconditional"],
-	["fixme", "unconditional"],
-	["skipIf", "conditional"],
-	["runIf", "conditional"],
-]);
-const SKIP_HEAD = new Set(["xit", "xtest", "xdescribe"]);
+/** readCallee's answer, read once per call of a scan: scanTests asks for many titles. */
+const calleeOf = (scan, source, open) => {
+	if (!scan.callees.has(open))
+		scan.callees.set(open, readCallee(scan, source, open));
+	return scan.callees.get(open);
+};
+
+const partsOf = (callee) => callee.name.split(".");
 
 /** How `callee` skips its test: `"unconditional"`, `"conditional"` or false. */
-const skipKind = (callee) => {
-	const parts = callee?.name.split(".") ?? [];
-	if (SKIP_HEAD.has(parts[0])) return "unconditional";
-	return strongest(parts.map((p) => SKIP_PART.get(p)));
-};
+const skipKind = (callee) =>
+	callee === null ? false : skipOfName(partsOf(callee));
 
 const lineOf = (source, index) => source.slice(0, index).split("\n").length;
 
-// A call registers a test only through one of these names, each modifier after it one of
-// TEST_MODIFIERS: `describe`, `console.log`, `expect(x).toBe`, `test.describe`,
-// `test.step`, `test.use` and the hooks never hold a test title.
-const TEST_HEADS = new Set([
-	"it",
-	"test",
-	"xit",
-	"xtest",
-	"fit",
-	"ftest",
-	"specify",
-]);
-const TEST_MODIFIERS = new Set([
-	"skip",
-	"only",
-	"each",
-	"for",
-	"todo",
-	"fixme",
-	"concurrent",
-	"sequential",
-	"fails",
-	"skipIf",
-	"runIf",
-]);
-
 /** True when `callee` registers a test (`it`, `test.only`, `it.concurrent.skip`, …). */
-const registersTest = (callee) => {
-	const [head, ...modifiers] = callee.name.split(".");
-	return TEST_HEADS.has(head) && modifiers.every((m) => TEST_MODIFIERS.has(m));
-};
-
-// A call groups tests (never is one) through these names, or `test.describe`, each
-// modifier after it one of TEST_MODIFIERS or DESCRIBE_MODIFIERS.
-const DESCRIBE_HEADS = new Set([
-	"describe",
-	"xdescribe",
-	"fdescribe",
-	"suite",
-	"context",
-]);
-const DESCRIBE_MODIFIERS = new Set(["parallel", "serial", "shuffle"]);
+const registersTest = (callee) => isTestName(partsOf(callee));
 
 /** True when `callee` groups tests (`describe`, `describe.skip`, `test.describe.serial`,
     …). */
-const groupsTests = (callee) => {
-	const parts = callee.name.split(".");
-	const at = parts[0] === "test" && parts[1] === "describe" ? 2 : 1;
-	const head = at === 2 || DESCRIBE_HEADS.has(parts[0]);
-	return (
-		head &&
-		parts
-			.slice(at)
-			.every((m) => TEST_MODIFIERS.has(m) || DESCRIBE_MODIFIERS.has(m))
-	);
-};
+const groupsTests = (callee) => isGroupName(partsOf(callee));
 
 /** The callee of the call that `str` is the first argument of, or null. */
 const titledCallee = (scan, source, str) => {
@@ -522,14 +473,16 @@ const callOf = (scan, source, str) => {
 const escapedFor = (title, quote) =>
 	title.replaceAll("\\", "\\\\").replaceAll(quote, `\\${quote}`);
 
+/** True when a string written `raw` between two `quote`s is `title` as a whole: as the
+    title reads, or as it is written. */
+export const isWrittenTitle = ({ raw, quote }, title) =>
+	raw === escapedFor(title, quote) || raw === title;
+
 /** The strings of a scanned file that are `title` as a whole. */
 const titlesOf = (scan, title) =>
-	scan.strings.filter(
-		(s) => s.raw === escapedFor(title, s.quote) || s.raw === title,
-	);
+	scan.strings.filter((s) => isWrittenTitle(s, title));
 
-const findJs = (source, title, path) => {
-	const scan = scanJs(source, path);
+const findJs = (scan, source, title) => {
 	const titles = titlesOf(scan, title);
 	const calls = titles.map((s) => callOf(scan, source, s)).filter(Boolean);
 	const live = calls.find((c) => !c.skipped) ?? calls[0];
@@ -544,14 +497,36 @@ const findJs = (source, title, path) => {
 	};
 };
 
-const locateJs = (source, title, path) => {
+/** `read()`, or `{ ok: false }` when the source cannot be read to a balanced end. */
+const balanced = (read) => {
 	try {
-		return findJs(source, title, path);
+		return read();
 	} catch (error) {
 		if (error instanceof Unbalanced) return { ok: false };
 		throw error;
 	}
 };
+
+const locateJs = (source, title, path) =>
+	balanced(() => findJs(scanJs(source, path), source, title));
+
+/** The JS/TS `source` of the file at `path` scanned once for many questions: `{ ok:
+    true, titles(), locate(title) }`, `titles` every title locateTest places as a test (as
+    written, each once; slow on a large file) and `locate` its answer for one, or `{ ok:
+    false }` when it cannot be scanned. For the comparison with the syntax tree facts (facts/js-compare.mjs). */
+export const scanTests = (source, path) =>
+	balanced(() => {
+		const scan = scanJs(source, path);
+		const locate = (title) => balanced(() => findJs(scan, source, title));
+		const isTest = (str) => {
+			const call = balanced(() => callOf(scan, source, str) ?? { ok: true });
+			return call.found === true || !call.ok;
+		};
+		const titles = () => [
+			...new Set(scan.strings.filter(isTest).map((str) => str.raw)),
+		];
+		return { ok: true, titles, locate };
+	});
 
 // ---- what stands around a test ----
 

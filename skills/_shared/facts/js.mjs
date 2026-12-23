@@ -1,0 +1,175 @@
+// facts/js.mjs: the JS/TS facts adapter. ast-grep, a real parser that is an optional tool of
+// the user's machine, reads every source it is given in one call (more only when they are
+// over BATCH_BYTES) and facts/js-tests.mjs turns what it found into each file's tests.
+//
+// The sources are written flat (`f<n>.<ext>`) into a temporary folder that is removed
+// after the call, with the rules (facts/js-rules.mjs) as a file: a rule on the command line
+// cannot pass through a Windows `.cmd` shim. No code is run and the repository is not
+// touched. Each file ends with a marker comment: without it in the answer, ast-grep did
+// not read the file to its end, so the file is unsure, never one with fewer tests.
+//
+// A call that cannot run, fails, times out, prints more than the buffer or prints no
+// readable JSON makes every file of its batch `broken`, never one with no tests.
+//
+// Importable: isJs, runJsFacts.
+
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { extname, join } from "node:path";
+import { checkReadOnly, NO_IGNORE, withoutIgnores } from "../ast-grep-safe.mjs";
+import { TEMP_PREFIX } from "../odin-temp.mjs";
+import { spawnToolSync } from "../spawn-tool.mjs";
+import { END_MARK, GRAMMARS, rulesText } from "./js-rules.mjs";
+import { fileFacts } from "./js-tests.mjs";
+
+const TIMEOUT_MS = 300_000;
+const MAX_BUFFER = 384 * 1024 * 1024;
+// ast-grep prints each call's text with every call around it: 14 times the source on
+// Odin's own tests. A batch this size stays well under the buffer.
+const BATCH_BYTES = 8 * 1024 * 1024;
+
+const EXTS = new Set(Object.values(GRAMMARS).flat());
+/** The extension of `path`, lower case, without its dot. */
+export const extOf = (path) => extname(path).slice(1).toLowerCase();
+/** True when the adapter reads files named like `path`. */
+export const isJs = (path) => EXTS.has(extOf(path));
+
+/** `sources` in lists of at most `limit` bytes, a larger source alone in its own. */
+const batchesOf = (sources, limit) => {
+	const batches = [];
+	let room = 0;
+	for (const source of sources) {
+		const size = Buffer.byteLength(source.text);
+		if (batches.length === 0 || size > room) {
+			batches.push([]);
+			room = limit;
+		}
+		batches.at(-1).push(source);
+		room -= size;
+	}
+	return batches;
+};
+
+/** Writes the rules and the flat files of `sources` into `dir`. */
+const writeScan = (dir, sources) => {
+	mkdirSync(join(dir, "rules"));
+	mkdirSync(join(dir, "tree"));
+	writeFileSync(join(dir, "rules", "facts.yml"), rulesText());
+	writeFileSync(join(dir, "sgconfig.yml"), "ruleDirs:\n  - rules\n");
+	for (const [n, { ext, text }] of sources.entries())
+		writeFileSync(
+			join(dir, "tree", `f${n}.${ext}`),
+			withoutIgnores(Buffer.from(`${text}\n${END_MARK}\n`)),
+		);
+};
+
+const firstLine = (text) =>
+	String(text ?? "")
+		.trim()
+		.split(/\r?\n/)[0];
+
+/** Why a finished call has no answer, or null when it has one. */
+const failureOf = (res) => {
+	if (res.error?.code === "ENOBUFS") return "output too large";
+	if (res.error) return firstLine(res.error.message);
+	if (res.status === 0) return null;
+	return `ast-grep exited ${res.status}: ${firstLine(res.stderr) || "no message"}`;
+};
+
+const spanOf = (node) =>
+	node === undefined
+		? null
+		: { start: node.range.byteOffset.start, end: node.range.byteOffset.end };
+
+/** One match as facts/js-tests.mjs reads it; throws on one with no place. */
+const hitOf = ({ ruleId, file, range, metaVariables }) => ({
+	rule: ruleId.split("-")[0],
+	file: file.replaceAll("\\", "/").replace(/^\.\//, ""),
+	start: range.byteOffset.start,
+	end: range.byteOffset.end,
+	lines: [range.start.line + 1, range.end.line + 1],
+	callee: spanOf(metaVariables?.single?.CALLEE),
+	first: spanOf(metaVariables?.single?.FIRST),
+});
+
+/** The matches of a call's `stdout` by flat file name, or null when it is no list of
+    matches. */
+const hitsByFile = (stdout) => {
+	const byFile = new Map();
+	try {
+		for (const hit of JSON.parse(stdout).map(hitOf)) {
+			if (!byFile.has(hit.file)) byFile.set(hit.file, []);
+			byFile.get(hit.file).push(hit);
+		}
+	} catch {
+		return null;
+	}
+	return byFile;
+};
+
+/** One call over `sources` in the new folder `dir`: `{ byFile }`, or `{ why }`. */
+const scan = (dir, sources, { bin, spawn }) => {
+	writeScan(dir, sources);
+	const config = join(dir, "sgconfig.yml");
+	const args = ["scan", "-c", config, "--json=compact", ...NO_IGNORE, "."];
+	checkReadOnly(args);
+	const res = spawn(bin, args, {
+		cwd: join(dir, "tree"),
+		encoding: "utf-8",
+		maxBuffer: MAX_BUFFER,
+		timeout: TIMEOUT_MS,
+		windowsHide: true,
+	});
+	const why = failureOf(res);
+	if (why !== null) return { why };
+	const byFile = hitsByFile(res.stdout);
+	return byFile === null
+		? { why: "ast-grep printed no readable JSON" }
+		: { byFile };
+};
+
+/** scan in a temporary folder that is removed after it (`odin clean` removes one that a
+    virus scanner still holds). */
+const scanInTemp = (sources, options) => {
+	const dir = mkdtempSync(join(tmpdir(), TEMP_PREFIX.facts));
+	try {
+		return scan(dir, sources, options);
+	} finally {
+		try {
+			rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+		} catch {}
+	}
+};
+
+/** The facts of every `{ key, ext, text }` source, read by the ast-grep at `bin`:
+    `{ calls, ms, files: Map(key -> facts/js-tests.mjs fileFacts, or { status: "broken",
+    why }), why? }`, `why` the first broken call's reason. `spawn` stands in for
+    spawnToolSync in tests. */
+export const runJsFacts = ({
+	bin,
+	sources,
+	spawn = spawnToolSync,
+	batchBytes = BATCH_BYTES,
+}) => {
+	const files = new Map();
+	const whys = [];
+	const batches = batchesOf(sources, batchBytes);
+	const started = performance.now();
+	for (const batch of batches) {
+		const { why, byFile } = scanInTemp(batch, { bin, spawn });
+		if (why !== undefined) whys.push(why);
+		for (const [n, { key, ext, text }] of batch.entries())
+			files.set(
+				key,
+				byFile === undefined
+					? { status: "broken", why }
+					: fileFacts(text, byFile.get(`f${n}.${ext}`) ?? []),
+			);
+	}
+	return {
+		calls: batches.length,
+		ms: Math.round(performance.now() - started),
+		files,
+		...(whys.length ? { why: whys[0] } : {}),
+	};
+};
