@@ -11,7 +11,7 @@
 // one, with JSON that does not parse or a record that fails the schema check is skipped
 // with a diagnostic naming it (degrade-distinguishes-broken), never read as no decision.
 //
-// Importable: LOG_DIR, OWNERS, writeDecision, decisionsFor and their types.
+// Importable: LOG_DIR, OWNERS, short, writeDecision, decisionsFor and their types.
 
 import { randomBytes } from "node:crypto";
 import {
@@ -77,7 +77,8 @@ const oneLine = (text: string): string =>
 		.replace(/\s+/g, " ")
 		.trim();
 
-const short = (text: string): string => {
+/** `text` on one line, at most SUMMARY_MAX characters. */
+export const short = (text: string): string => {
 	const line = oneLine(text);
 	return line.length <= SUMMARY_MAX
 		? line

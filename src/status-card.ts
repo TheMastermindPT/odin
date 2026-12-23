@@ -1,5 +1,6 @@
 // status-card.ts — the resume card of `odin status`: 6 to 12 short lines (13 with the
-// guidance line), in this order (the bracketed ones only when they apply):
+// guidance line, and at most 6 more for the developer's decisions), in this order (the
+// bracketed ones only when they apply):
 //   repo: <root>
 //   branch: <branch> @ <sha> <subject>
 //   worktree: clean | <n> changed, <m> untracked
@@ -8,6 +9,10 @@
 //   [slices: <NN-id> <approval> (<status>)[, accepted @ <sha>
 //     [ without proof of <what>: <why>] | awaiting acceptance | acceptance void: <why> | acceptance broken] · ...]
 //   [other features: <slug>, ...]
+//   [developer decisions: <n> recorded[, the newest 5 shown; <m> older in <folders>]
+//     [; <k> unreadable (see diagnostics)]]
+//   [  - <time> decided on | approved | accepted <files>[, noted as "<text>"]
+//     [ (<header>: "<option>" | typed an answer, words not kept)], in <where>] (up to 5)
 //   briefs: <kind/name> <state> · ...; <n> settled | none
 //   last activity: <stage> at <time> on <branch> | none (<why>) | unavailable: <reason>
 //   handoff: <pending step> | none | broken: <why>; session state: <...>
@@ -215,8 +220,8 @@ const draftsLine = (drafts: IssueDrafts): string => {
 export const showsGuidance = (report: GuidanceReport): boolean =>
 	report.status === "unknown" || report.files.length > 0;
 
-const guidanceLines = (report: GuidanceReport | undefined): string[] => {
-	if (report === undefined || !showsGuidance(report)) return [];
+const guidanceLines = (report: GuidanceReport): string[] => {
+	if (!showsGuidance(report)) return [];
 	if (report.status === "unknown") return [`guidance: unknown (${report.why})`];
 	const { stale, uncommitted, unknown } = countStates(report.files);
 	if (stale + uncommitted + unknown === 0) return ["guidance: fresh"];
@@ -225,15 +230,17 @@ const guidanceLines = (report: GuidanceReport | undefined): string[] => {
 };
 
 /** The card's lines for what status read, with the guidance line when `guidance` has
-    something to show. */
+    something to show and the lines of the developer's `decisions` (status-decisions.ts). */
 export const cardLines = (
 	input: CardInput,
-	guidance?: GuidanceReport,
+	guidance: GuidanceReport,
+	decisions: readonly string[],
 ): string[] => [
 	`repo: ${input.root}`,
 	headLine(input.git),
 	worktreeLine(input.git),
 	...featureLines(input.features, input.current_by, input.git.branch),
+	...decisions,
 	briefsLine(input.briefs),
 	activityLine(input.activity),
 	`handoff: ${handoffText(input.handoff)}; session state: ${sessionText(input.session_state)}`,

@@ -15,6 +15,8 @@ export type Provenance = {
 	readonly questions: readonly AnsweredQuestion[];
 };
 
+export declare const isProvenance: (value: unknown) => value is Provenance;
+
 export type ApprovalResult =
 	| {
 			readonly decision: "keep";
