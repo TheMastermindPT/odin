@@ -22,6 +22,7 @@ import { dirname, join, relative } from "node:path";
 import { contentHashOf } from "./approval-match.mjs";
 import { isMain } from "./is-main.mjs";
 import { laneOf } from "./lane.mjs";
+import { foundPath } from "./main-checkout.mjs";
 import { realArg, useRealCwd } from "./real-path.mjs";
 
 const HEADS = "refs/heads/";
@@ -72,10 +73,11 @@ export function parseHandoff(text) {
 }
 
 /** How the handoff's artifact stands now: "changed", "missing", or null (as
-    written, or no artifact). Paths are relative to the worktree's top level. */
+    written, or no artifact). Paths are relative to the worktree's top level; a `.odin/`
+    one that is only in the main checkout is read there (main-checkout.mjs foundPath). */
 export function handoffDrift(rec, top) {
 	if (!rec.artifact) return null;
-	const path = join(top, rec.artifact.path);
+	const path = realArg(foundPath(join(top, rec.artifact.path), top), top);
 	if (!existsSync(path)) return "missing";
 	return contentHashOf(readFileSync(path, "utf-8")) ===
 		rec.artifact.content_hash
@@ -148,9 +150,10 @@ function record(opts, cwd) {
 	let artifact = null;
 	if (opts.artifact !== undefined) {
 		const full = realArg(opts.artifact, cwd);
+		const found = realArg(foundPath(opts.artifact, cwd), cwd);
 		artifact = {
 			path: relative(top, full).replaceAll("\\", "/"),
-			content_hash: contentHashOf(readFileSync(full, "utf-8")),
+			content_hash: contentHashOf(readFileSync(found, "utf-8")),
 		};
 	}
 	return {

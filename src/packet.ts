@@ -48,6 +48,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { foundPath } from "../skills/_shared/main-checkout.mjs";
 import { fillContext, type Need } from "./call-context.ts";
 import {
 	type Command,
@@ -403,6 +404,8 @@ const withContext = (options: PacketCall, cwd: AbsPath): PacketOptions => {
 		base: got.base,
 		candidate: got.candidate,
 		patch: got.patch,
+		evidence: options.evidence.map((path) => foundPath(path, cwd)),
+		graph: options.graph && foundPath(options.graph, cwd),
 		...(filled.context === undefined ? {} : { context: filled.context }),
 	};
 };

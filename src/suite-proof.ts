@@ -15,7 +15,8 @@
 //   data: { state, commit, command, command_line, why, run, file }
 //
 // Every proven and owed summary names the suite command word for word (command_line): in
-// solo mode .odin/config.json is not committed, so a swapped command shows only there.
+// solo mode .odin/config.json is not committed, so a swapped command shows only there. In
+// a linked worktree that reads the main checkout's config, a diagnostic says so.
 
 import {
 	type SuiteProof,

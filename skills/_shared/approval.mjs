@@ -71,6 +71,7 @@ import {
 import { cycleShardId } from "./cycles.mjs";
 import { isStepChoice } from "./interrupted-choice.mjs";
 import { isMain } from "./is-main.mjs";
+import { foundPath } from "./main-checkout.mjs";
 import { realArg, realPosix, useRealCwd } from "./real-path.mjs";
 import { stampArtifact, validateArtifact } from "./validate-artifact.mjs";
 import { listWorktrees } from "./worktrees.mjs";
@@ -427,9 +428,10 @@ export const recordApproval = (
 	};
 };
 
-/** `file` made absolute on `cwd`; throws unless it is a readable file. */
+/** `file` made absolute on `cwd`, a `.odin/` file that is only in the main checkout found
+    there (main-checkout.mjs foundPath); throws unless it is a readable file. */
 export const approvalFile = (file, cwd = process.cwd()) => {
-	const artifact = realArg(file, cwd);
+	const artifact = realArg(foundPath(file, cwd), cwd);
 	if (!existsSync(artifact) || !statSync(artifact).isFile())
 		throw new Error(`artifact is not a readable file: ${artifact}`);
 	return artifact;

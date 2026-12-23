@@ -26,6 +26,7 @@
 	"skills/_shared/odin-commands.md": {
 		"(preamble)": "94cd32033d8abe74db28c4bf5df93effe159152fdd84037dca9bba69a30aa61d",
 		"Runner Detection And Config": "5823be1cb7465dab5a4859f5a4c932a5a2a36431b004b9139fac68fe62a8b8ce",
+		"Config And Paths In A Linked Worktree": "e4d21e4f382a22ea50601c9e128d0bbe41bca592f572e3d4b12134b679c6a9ae",
 		"Diagnostics, Status, And Decisions": "41297253c1ef92e5c7c231cc6ed8683279663c7155a661263ffa317f06974728",
 		"odin Problems": "bfe2ee045c8041e6e27bd091400c8c730b5a9e78faa5f6748b689952383ae67a",
 		"Slice Acceptance": "29fb1cf2e981d9dbdffe7dde5ad11ee2058811129f4fd8a5737bdee2143c2577",

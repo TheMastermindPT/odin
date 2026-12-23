@@ -49,6 +49,28 @@ config not named `playwright.config.*` is passed as `--config <name>` (`-c` on a
 rerun line). A `describe("B1: ...")` title is never a test of B1: preflight
 gives a `describe title ... is not a test` diagnostic instead.
 
+## Config And Paths In A Linked Worktree
+
+A linked worktree with its own `.odin/config.json` uses that file only. Without one, the
+main checkout's config counts there, and every `odin` call that used it says so once in
+`diagnostics` (`odin queue --mutation` on stderr). The two files are never merged. A
+broken config in the main checkout is broken in the worktree too. When the main checkout
+cannot be told (`git init --separate-git-dir`, a worktree of a submodule), one diagnostic
+says so and only the worktree's own config is read.
+
+- `review.cross` never comes from the main checkout: it is consent to send code to
+  another model, and counts only where it is written. In a worktree without its own
+  config, cross-model review is off, and the message says where it is on.
+- `odin ratchet` with the main checkout's ratchets also takes its baseline when the
+  worktree has none, and refuses `--update` there: run it in the folder it names.
+- A relative `facts.python` is looked for in the worktree, then in the main checkout.
+
+To change a setting for every worktree, edit the main checkout's file. A config written
+in the worktree replaces it whole there.
+
+A `.odin/` path that Odin prints works as an argument in the worktree: a file that is not
+there is looked for at the same place in the main checkout.
+
 ## Diagnostics, Status, And Decisions
 
 `odin init --suite "<command>" --write` sets `suite.command` to the command's words; init only proposes a detected suite (`data.suite`), never writes it.

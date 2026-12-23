@@ -18,6 +18,7 @@ import {
 import {
 	CONFIG_PATH,
 	DEFAULT_MATURITY,
+	findOdinConfig,
 	loadOdinConfig,
 	type OdinConfig,
 	OdinConfigError,
@@ -258,23 +259,13 @@ const rawEntries = (text: string): string[] => {
 const codeOf = (error: unknown): string | undefined =>
 	error instanceof Error && "code" in error ? String(error.code) : undefined;
 
-/** The config file's text, or undefined when there is none. */
-const configText = (path: string): string | undefined => {
-	try {
-		return readFileSync(path, "utf-8");
-	} catch (error) {
-		if (codeOf(error) === "ENOENT") return undefined;
-		throw error;
-	}
-};
-
-/** The repository's `.odin/config.json`, checked by odin-config.mjs's own loader, which
-    throws on a file that is there but cannot be read (a dangling link): invalid, never
-    zero-config. Once the loader has passed, no file means absent. */
+/** The `.odin/config.json` that counts at `root`, found and checked by odin-config.mjs,
+    which throws on a file that is there but cannot be read (a dangling link): invalid,
+    never zero-config. */
 export const readConfig = (root: string): ConfigRead => {
 	try {
 		const config = loadOdinConfig(root);
-		const text = configText(join(root, CONFIG_PATH));
+		const { text } = findOdinConfig(root);
 		if (text === undefined) return { kind: "absent" };
 		return { kind: "valid", config, entries: rawEntries(text) };
 	} catch (error) {

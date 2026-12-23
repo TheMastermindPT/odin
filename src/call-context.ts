@@ -25,6 +25,7 @@
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { foundPath } from "../skills/_shared/main-checkout.mjs";
 import { realArg, realPosix } from "../skills/_shared/real-path.mjs";
 import { UsageError } from "./contract.ts";
 import { acceptedBefore, pastFixes } from "./fix-base.ts";
@@ -515,15 +516,25 @@ const statusOf = (
 	}
 };
 
-/** The `needs` of a call that gave `given` (from `cwd`), the missing ones worked out;
+/** `values` with the files it names found (main-checkout.mjs foundPath). */
+const withFiles = (values: Values, cwd: string): Values => {
+	const found = (need: Need) => {
+		const file = values[need];
+		return file === undefined ? {} : { [need]: foundPath(file, cwd) };
+	};
+	return { ...values, ...found("slice-file"), ...found("patch") };
+};
+
+/** The `needs` of a call that gave `asked` (from `cwd`), the missing ones worked out;
     throws a UsageError naming the flag to pass (`flags` renames a command's own) when one
-    cannot be. */
+    cannot be. A `.odin/` file given that is only in the main checkout is found there. */
 export const fillContext = (
 	cwd: string,
-	given: Values,
+	asked: Values,
 	needs: readonly Need[],
 	flags: Flags = {},
 ): Filled => {
+	const given = withFiles(asked, cwd);
 	if (needs.every((need) => given[need] !== undefined))
 		return { values: given, inferred: new Set() };
 	const all = { ...FLAGS, ...flags };

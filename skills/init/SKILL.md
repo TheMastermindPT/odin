@@ -16,6 +16,8 @@ A broken envelope (`status: "broken"`, exit 2) means the call could not run: not
 
 Running this skill again shows the diff for the profile the developer picks, then asks again. It changes no other config key: a valid `.odin/config.json` keeps its settings.
 
+In a linked worktree without its own config, the main checkout's settings already count. When a diagnostic says so, tell the developer that a config written here replaces them in this worktree only, and offer to run `odin init` in the main checkout it names instead.
+
 ## Steps
 
 1. Run `odin init`. It is a dry run: it writes nothing.
