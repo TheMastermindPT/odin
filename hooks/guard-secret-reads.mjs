@@ -44,6 +44,13 @@
 // only add words, except those names of code and the literals of a terminated sink body with no directory
 // change before it, so a misread comment, escape or marker never hides a word.
 //
+// On the command line a word is judged by how the command uses it
+// (_secret-word-use.mjs): the target of a write, text (a message, a search pattern) and
+// a file only used by its name are no read; a command that surely opens its files is
+// judged by name, so is one that names files this disk cannot show; a plain operand of
+// any other command counts when that file is there, unless a directory change or an
+// earlier step leaves that open: then it is judged by name too.
+//
 // Gaps (it reduces exposure, it does not guarantee it): a Grep with no path or glob
 // searches the whole repository; shell indirection (`$VAR`, a script that reads the
 // file) is not seen. A command substitution (`$(…)`) is read as a command, inside
@@ -69,7 +76,7 @@ import {
 	matchesGlob,
 	OdinConfigError,
 } from "../skills/_shared/odin-config.mjs";
-import { realPath } from "../skills/_shared/real-path.mjs";
+import { isNetworkPath, realPath } from "../skills/_shared/real-path.mjs";
 import { secretPathKind } from "../skills/_shared/source-vocab.mjs";
 import { hasVariable, spelledPath } from "./_path-spelling.mjs";
 import { globSecretKind, targetsOf } from "./_secret-read-targets.mjs";
@@ -147,7 +154,8 @@ const fileHit = (cwd, path) => {
     order. An absolute word is judged on its own path, so only a relative one is
     `moved`; that one is judged first in the folder its directory change names
     (`cd ~/.aws && cat credentials`). */
-const wordHits = (cwd, { word, moved, dir = null }) => {
+const wordHits = (cwd, { word, moved, dir = null, use }) => {
+	if (use === "none") return [];
 	const relativeWord = !isAbsolute(word) && !ANCHORED.test(word);
 	const names =
 		moved && relativeWord && dir !== null ? [`${dir}/${word}`, word] : [word];
@@ -164,17 +172,51 @@ const wordHits = (cwd, { word, moved, dir = null }) => {
 		.filter((hit) => hit !== null);
 };
 
-/** The first hit of one shell word (wordHits); null for none. */
-const wordHit = (cwd, item) => wordHits(cwd, item)[0] ?? null;
+// A `:` past the drive letter names no file on Windows, though the file system may say
+// it does (`docs: explain .env` as a stream of the folder `docs`).
+const hasColon = (abs) =>
+	process.platform === "win32" && abs.indexOf(":", 2) !== -1;
 
-/** Is a file or link really at `abs`? */
+/** Is a file or link really at `abs`? A network path is never looked up. */
 const exists = (abs) => {
+	if (hasColon(abs) || isNetworkPath(abs)) return false;
 	try {
 		return lstatSync(abs, { throwIfNoEntry: false }) !== undefined;
 	} catch {
 		// A path through a file (ENOTDIR) or an unreadable folder.
 		return false;
 	}
+};
+
+// What makes a word more than a plain name: a glob or a brace group (`[]`, as in a `jq`
+// filter, is none), a leading `@` (`curl -d @.env`), a `:` (`host:.env`).
+const NOT_PLAIN = /[*?{]|\[[^\]]+\]|^@|^..+:/;
+
+/** Is the word a path from the root as Git Bash on Windows spells it (`/tmp/x`), in a
+    folder this process does not know? */
+const isShellRooted = (path) =>
+	process.platform === "win32" && /^\/(?!\/)/.test(path);
+
+/** May the file a hit names be there? "No" is certain only for a plain name, looked for
+    where the command surely runs; any other may name a file the disk does not show. */
+const mayBeThere = ({ shown, abs, moved }) => {
+	const path = spelledPath(shown);
+	const plain = ![
+		moved,
+		hasVariable(path),
+		NOT_PLAIN.test(shown),
+		isShellRooted(path),
+		isNetworkPath(abs),
+	].includes(true);
+	return !plain || exists(abs);
+};
+
+/** The first hit of one shell word (wordHits), for one judged by the disk (`use`
+    "disk") the first whose file may be there; null for none. */
+const wordHit = (cwd, item) => {
+	const hits = wordHits(cwd, item);
+	const hit = item.use === "disk" ? hits.find(mayBeThere) : hits[0];
+	return hit ?? null;
 };
 
 /** The hit of one quoted shell word holding whitespace: by name first (no disk
