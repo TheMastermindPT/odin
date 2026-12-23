@@ -185,6 +185,18 @@ export const eventsIn = (fx) => {
 		expect.soft(failures).toEqual([]);
 	}
 
+	/** Each command holds a part the hook cannot read, and names nothing it guards: it is
+	    silent as it is, and asks broken once its text names a git folder (in a comment, so
+	    nothing else about it changes). */
+	function expectUnread(cases, toEvent = bashEvent) {
+		expectSilent(cases, toEvent);
+		expectAsks(
+			cases.map((c) => `${c} # .git`),
+			BROKEN,
+			toEvent,
+		);
+	}
+
 	// S2 events run in a named fixture: `in_(FX.main)` builds Bash events there.
 	const in_ = (cwd) => (command) => bashEvent(command, { cwd });
 	const psIn = (cwd) => (command) => psEvent(command, { cwd });
@@ -207,6 +219,7 @@ export const eventsIn = (fx) => {
 		psEvent,
 		expectAsks,
 		expectSilent,
+		expectUnread,
 		in_,
 		psIn,
 		expectAsksInEach,

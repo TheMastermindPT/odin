@@ -25,11 +25,11 @@
 // `sed -i`, `perl -i` and `awk -i inplace`; every argument of a link maker;
 // PowerShell path positions (New-Item -Name joined to -Path); and .NET file
 // method paths. A firm position pointing into a git folder asks; one that is
-// computed, or whose place is unknown, asks broken. Every other argument of a
+// computed, or whose place is unknown, is unread (below). Every other argument of a
 // command that is not a known reader (_shell-writes.mjs) is best effort: it asks
 // only when its literal or glob parts point into a git folder, or a literal one
 // lies in the resolved git dirs. A writer whose operands xargs, parallel or
-// find -exec supply asks broken. Where a command runs is followed through
+// find -exec supply is unread too. Where a command runs is followed through
 // literal `cd`s and `cd "$(git rev-parse --show-toplevel)"`; a launcher's
 // directory option (`env -C`, `sudo -D`, Start-Process -WorkingDirectory) or an
 // option it does not know, `cd -`, `pushd ±N` and `popd` leave it unknown.
@@ -52,9 +52,15 @@
 //
 // Output: one `permissionDecision: "ask"` object, reason prefixed
 // `[odin-hook] outward action: ` or `[odin-hook] broken input: `; no output means
-// no opinion. Anything that cannot be parsed, any internal error and any command
-// over 64 KB asks as broken input with exit 0 (D13): Claude Code runs the tool
-// unprompted when a hook crashes or times out.
+// no opinion. A broken event and any internal error ask as broken input with exit 0
+// (D13): Claude Code runs the tool unprompted when a hook crashes or times out.
+//
+// Unread parts: this hook guards against plain mistakes, so a part of a command it
+// cannot read (a computed write target or command word, unbalanced quotes, a command
+// over 64 KB) is no reason to ask by itself. It asks as broken input when the readable
+// text names a protected place or an outward action (_guarded-names.mjs); for a write
+// target, a protected place. In a repository without odin there is no commit gate, so
+// there a commit the hook cannot place is silent too (mayReachOdin).
 //
 // Guarantee scope (D11): commands issued directly through Bash, PowerShell or a
 // GitHub MCP tool, including literal wrapper strings (D12). Script files, interpreter
@@ -67,9 +73,10 @@
 // `git push` overlaps DESTRUCTIVE_BASH. Extract one owner (shared-vocab-union)
 // when a second consumer of this outward list appears.
 
-import { readFileSync, realpathSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isNetworkPath } from "../skills/_shared/real-path.mjs";
 import {
 	createdNameWord,
 	OUTSIDE_ODIN,
@@ -100,6 +107,7 @@ import {
 	noteWrite,
 	repositoryTop,
 } from "./_git-folder.mjs";
+import { namesOutwardAction, namesProtectedPlace } from "./_guarded-names.mjs";
 import {
 	literalCommand,
 	literalReadings,
@@ -2076,6 +2084,14 @@ const broken = (why) => `broken input: ${why}`;
 // A command that prints a saved credential puts it in Claude's context.
 const secretRead = (what) => `secret read: ${what}`;
 const isOutward = (reason) => reason?.startsWith(OUTWARD_PREFIX) ?? false;
+const isBroken = (reason) => reason?.startsWith("broken input: ") ?? false;
+
+/** The reason to keep of an earlier and a later one: the first, but a sure one before a
+    part the hook cannot read, which may be let go (judgedReason). */
+const kept = (first, later) =>
+	isBroken(first) && later !== null && !isBroken(later)
+		? later
+		: (first ?? later);
 
 /** Command-word normalisation: drop path qualifiers and `.exe`, ignore case. */
 const commandName = (value) =>
@@ -3091,7 +3107,7 @@ function segmentReason(segment, mode) {
 	for (let i = 0; i < segment.words.length; i++) {
 		const { reason, covered } = wordReason(segment, i, mode, seen);
 		if (isOutward(reason)) return reason;
-		firstBroken ??= reason;
+		firstBroken = kept(firstBroken, reason);
 		if (covered > 0) analysed.push([i + 1, i + covered]);
 		i += covered;
 	}
@@ -3299,7 +3315,7 @@ function analyzeSegments(segments, mode) {
 			const reason = segmentReason(segment, mode);
 			decision.place = after;
 			if (isOutward(reason)) return reason;
-			firstBroken ??= reason;
+			firstBroken = kept(firstBroken, reason);
 		}
 		return firstBroken ?? runtimeConfigReason(segments, mode);
 	} finally {
@@ -3412,7 +3428,8 @@ function noteGitFolderWrites(segment, mode, place, launched) {
 
 /** A write target as noteWrite takes it (_git-folder.mjs); a piece of a
     PowerShell comma list knows its own `computed` (round 3 T3). */
-function noteableTarget({ word, value, keepsOdin, firm, computed, reach }) {
+function noteableTarget(target) {
+	const { word, value, keepsOdin, firm, computed, reach, guess } = target;
 	const tail = gitFolderTail(word);
 	const spelled =
 		(computed ?? isComputed(word)) && value === word.value
@@ -3426,6 +3443,7 @@ function noteableTarget({ word, value, keepsOdin, firm, computed, reach }) {
 		keepsOdin,
 		firm,
 		reach,
+		guess,
 		gitFolderTail: tail,
 		literalGlobs: shown === word.value && globsAllQuoted(word),
 	};
@@ -3663,10 +3681,10 @@ const newDecision = () => ({
 let decision = newDecision();
 
 function shellCommandReason(command, mode, cwd) {
+	decision = newDecision();
 	if (typeof command !== "string")
 		return broken("tool_input.command is missing");
-	if (command.length > MAX_COMMAND_LENGTH)
-		return broken(`command longer than ${MAX_COMMAND_LENGTH} characters`);
+	if (command.length > MAX_COMMAND_LENGTH) return tooLongReason(command);
 	if (SKILL_CONTEXT_CALL.test(command)) return null;
 	const resolved = resolvedCommand(command, mode);
 	const reason = judgedReason(command, resolved, mode, cwd);
@@ -3682,6 +3700,12 @@ function shellCommandReason(command, mode, cwd) {
 	}
 	return null;
 }
+
+/** A command too long to analyse is unread: it asks by what its text names. */
+const tooLongReason = (command) =>
+	namesProtectedPlace(command, []) || namesOutwardAction(command, [])
+		? broken(`command longer than ${MAX_COMMAND_LENGTH} characters`)
+		: null;
 
 const COMPUTED_TARGET = broken("a write target is computed");
 
@@ -3702,12 +3726,53 @@ function judgedReason(command, resolved, mode, cwd) {
 	if (typeof cwd === "string") decision.place = { dir: cwd };
 	decision.tempNames = tempNamesOf(command, mode);
 	decision.followsGitTail = followsGitTailOf(resolved, mode);
+	const names = guardedNames(command, mode);
+	const analysed = analyzeCommand(resolved, mode);
+	// A part the hook cannot read is no reason by itself.
+	const letGo = isBroken(analysed) && !names.any();
 	return (
-		analyzeCommand(resolved, mode) ??
-		markerReason(command, mode) ??
+		(letGo ? null : analysed) ??
+		(names.readable ? markerReason(command, mode) : null) ??
 		configCallReason() ??
-		gitWriteReason(gitWriteVerdict(decision.gitWrites, cwd))
+		writeReason(cwd, names)
 	);
+}
+
+/** What the readable text of `command` names (_guarded-names.mjs), each asked for once:
+    `place()`, a protected place; `any()`, that or an outward action. `readable`: could
+    it be tokenized? */
+function guardedNames(command, mode) {
+	const values = decodedValues(command, mode);
+	let place;
+	const namesPlace = () => {
+		place ??= namesProtectedPlace(command, values ?? []);
+		return place;
+	};
+	return {
+		readable: values !== null,
+		place: namesPlace,
+		any: () => namesPlace() || namesOutwardAction(command, values ?? []),
+	};
+}
+
+/** Every word of a command as the shell decodes it, or null when it cannot be
+    tokenized. */
+function decodedValues(command, mode) {
+	try {
+		return tokenize(command, mode).flatMap(({ words, outputs }) =>
+			[...words, ...outputs].map((word) => word.value),
+		);
+	} catch (err) {
+		if (err instanceof Unparseable) return null;
+		throw err;
+	}
+}
+
+/** The reason for the writes noted; one the hook only cannot read counts when the
+    command names a protected place. */
+function writeReason(cwd, names) {
+	const verdict = gitWriteVerdict(decision.gitWrites, cwd);
+	return verdict?.unread && !names.place() ? null : gitWriteReason(verdict);
 }
 
 /** untouchedTempNames of a Bash command; none for PowerShell or a command that
@@ -3801,13 +3866,71 @@ function configArgumentsFrom(words, i, mode) {
 
 const commitGate = (detail) => `commit off an approved branch: ${detail}`;
 
+// How many folders and words of a command are looked at for a use of odin; past them
+// the answer is unknown.
+const MAX_NAMED_DIRS = 8;
+const MAX_NAMED_WORDS = 300;
+
+/** Could a command run from `cwd` reach a repository that uses odin? Its own folder may,
+    or a folder a word of it names, from there or from another it names (`cd .. && cd
+    app`), or a repository it clones. An unsure answer is yes. */
+function mayReachOdin(command, mode, cwd) {
+	const texts = decodedValues(command, mode);
+	if (texts === null || texts.includes("clone")) return true;
+	// A wrapper's string holds words of its own (`bash -c "cd app && ..."`).
+	const words = new Set(texts.flatMap((t) => [t, ...t.split(/[\s;&|()'"=]+/)]));
+	words.delete("");
+	if (words.size > MAX_NAMED_WORDS) return true;
+	const dirs = new Set([cwd]);
+	for (const word of words) {
+		for (const dir of foldersNamed(word, dirs)) dirs.add(dir);
+		if (dirs.size > MAX_NAMED_DIRS) return true;
+	}
+	return [...dirs].some(usesOdin);
+}
+
+/** The folders `word` names from each of `dirs`, with those a `..` in it steps back out
+    of: through a link, git may stay on the other side. */
+const foldersNamed = (word, dirs) => {
+	const parts = pathParts(word);
+	const paths = parts.flatMap((part, i) =>
+		part === ".." && i > 0 ? [parts.slice(0, i).join("/")] : [],
+	);
+	return [word, ...paths]
+		.flatMap((path) => [...dirs].map((base) => resolveDir(base, path)))
+		.filter(isFolder);
+};
+
+/** Does the repository at `dir` use odin, or can that not be told? */
+function usesOdin(dir) {
+	const odin = odinPresence(dir);
+	return odin.problem !== undefined || odin.present;
+}
+
+/** Is `dir` a folder on this computer? */
+function isFolder(dir) {
+	if (isNetworkPath(dir)) return false;
+	try {
+		return statSync(dir, { throwIfNoEntry: false })?.isDirectory() === true;
+	} catch {
+		// A path through a file, or a word no path can hold.
+		return false;
+	}
+}
+
 /** A command that commits asks unless HEAD is on an approved branch where each
     commit runs. A commit the analysis met but the walk cannot place (inside a
-    quoted wrapper string) asks. */
+    quoted wrapper string) asks. Where the command reaches no repository that uses
+    odin, there is no gate, so nothing it cannot read matters. */
 function commitGateReason(command, mode, cwd) {
 	if (decision.commits === 0) return null;
 	// The commit's directory starts at the event's cwd; without one it is unknown.
 	if (typeof cwd !== "string") return broken("the event has no cwd");
+	const reason = placedCommitReason(command, mode, cwd);
+	return reason !== null && mayReachOdin(command, mode, cwd) ? reason : null;
+}
+
+function placedCommitReason(command, mode, cwd) {
 	const walk = walkInvocations(
 		command,
 		mode,
@@ -3842,10 +3965,16 @@ const BRANCH_ASK = outward(BRANCH);
 
 /** A branch creation asks where odin is used, or where its place or odin's
     presence is unknown; elsewhere it runs without asking. A creation the
-    analysis met but the walk cannot place asks. */
+    analysis met but the walk cannot place asks, unless the command reaches no
+    repository that uses odin (mayReachOdin). */
 function creationGateReason(command, mode, cwd) {
 	if (decision.creations === 0) return null;
 	if (typeof cwd !== "string") return BRANCH_ASK;
+	const reason = placedCreationReason(command, mode, cwd);
+	return reason !== null && mayReachOdin(command, mode, cwd) ? reason : null;
+}
+
+function placedCreationReason(command, mode, cwd) {
 	const walk = walkInvocations(command, mode, cwd, createsBranch);
 	if (walk.problem || walk.found.length < decision.creations) return BRANCH_ASK;
 	for (const creation of walk.found) {
@@ -4282,8 +4411,10 @@ function resolveDir(base, path) {
 
 /** `{ dir }`: where a directory change to `path` from `base` leads, or
     `{ problem }` when a `..` in it follows a link, where the shell (by the path
-    text) and git (by the real path) may land in different folders. */
+    text) and git (by the real path) may land in different folders, or when
+    `path` is on the network, where nothing is looked up. */
 function followedDir(base, path) {
+	if (isNetworkPath(path)) return { problem: `${path} is a network path` };
 	const parts = pathParts(path);
 	for (let i = 0; i < parts.length; i++) {
 		if (parts[i] !== "..") continue;

@@ -430,11 +430,15 @@ describe("guard-secret-reads: shells", () => {
 	);
 
 	it(
-		"pin 13: Bash cp .env.example .env is denied (accepted false positive)",
+		"pin 13: Bash cp .env.example .env is no decision (it only writes .env); cp .env x is denied",
 		() => {
+			// Until 0.3.0 this pinned a deny, as an accepted false positive.
 			expect(
-				decisionOf(runHook("Bash", { command: "cp .env.example .env" })),
-			).toBe("deny");
+				outputOf(runHook("Bash", { command: "cp .env.example .env" })),
+			).toBe(null);
+			expect(decisionOf(runHook("Bash", { command: "cp .env x" }))).toBe(
+				"deny",
+			);
 		},
 		TIMEOUT,
 	);
@@ -1514,11 +1518,16 @@ describe("guard-secret-reads: heredoc bodies (Bash)", () => {
 			["&>cat before bash", "&>cat bash <<'EOF'\ncat .env\nEOF"],
 			["2>&1 >cat before bash", "2>&1 >cat bash <<'EOF'\ncat .env\nEOF"],
 			["cat < .env", "cat < .env"],
-			["echo > .env", "echo > .env"],
 			["cat <<< .env", "cat <<< .env"],
 			["cat <> .env", "cat <> .env"],
 		])("denied with .env absent: %s", (_name, command) => {
 			expect(decideBash(command, empty)).not.toBe(null);
+		});
+
+		// Until 0.3.0 this pinned a deny: a written file is not read.
+		it("a file that is only written is no decision: echo > .env", () => {
+			expect(decideBash("echo > .env", empty)).toBe(null);
+			expect(decideBash("echo > .env", withEnv)).toBe(null);
 		});
 
 		it.each([

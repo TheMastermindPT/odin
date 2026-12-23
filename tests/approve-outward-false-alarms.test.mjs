@@ -75,6 +75,17 @@ function expectAsks(cases, prefix, env) {
 	expect.soft(failures).toEqual([]);
 }
 
+/** A command with a part the hook cannot read that names nothing it guards: silent as it
+    is (until 0.3.0 it asked), and it asks broken once its text names a git folder. */
+function expectUnread(cases, env) {
+	expectSilent(cases, env);
+	expectAsks(
+		cases.map((c) => `${c} # .git`),
+		BROKEN,
+		env,
+	);
+}
+
 describe("approve-outward-actions false alarms", () => {
 	it(
 		"reads a literal variable past a for loop, a chained value and a quoted heredoc body",
@@ -129,8 +140,8 @@ describe("approve-outward-actions false alarms", () => {
 				],
 				GIT_WRITE,
 			);
-			// A use other than a write target still asks after the chain.
-			expectAsks(["cd sub && S=/tmp/sp; $S/a.sh > $S/out.log"], BROKEN);
+			// A use other than a write target is still unread after the chain.
+			expectUnread(["cd sub && S=/tmp/sp; $S/a.sh > $S/out.log"]);
 		},
 		TEST_TIMEOUT,
 	);
@@ -155,9 +166,6 @@ describe("approve-outward-actions false alarms", () => {
 					"for f in a b; do :; done; echo hi > ${f}.git/hooks/x",
 					"for f in a b; do :; done | cat; echo hi > ${f}.git/hooks/x",
 					"for f in a b; do echo hi; done > ${f}.git/hooks/x",
-					"echo $f; for f in a; do echo hi > $f/x; done",
-					"for f in a $X; do echo hi > $f/x; done",
-					"for f in a *.md; do echo hi > $f/x; done",
 					"for x in a; do x+=/../.git; echo hi > $x/hooks/pre-commit; done",
 					"for x in a; do x[0]=.git; echo hi > $x/hooks/pre-commit; done",
 					"for x in a; do printf -v x .git; echo hi > $x/hooks/pre-commit; done",
@@ -165,6 +173,11 @@ describe("approve-outward-actions false alarms", () => {
 				],
 				ASK,
 			);
+			expectUnread([
+				"echo $f; for f in a; do echo hi > $f/x; done",
+				"for f in a $X; do echo hi > $f/x; done",
+				"for f in a *.md; do echo hi > $f/x; done",
+			]);
 		},
 		TEST_TIMEOUT,
 	);
@@ -211,7 +224,7 @@ describe("approve-outward-actions false alarms", () => {
 				],
 				unread,
 			);
-			expectAsks(
+			expectUnread(
 				[
 					"echo hi > $CLAUDE_JOB_DIR/../x.txt",
 					"echo hi > $CLAUDE_JOB_DIR/a/../../x.txt",
@@ -221,7 +234,6 @@ describe("approve-outward-actions false alarms", () => {
 					"echo hi > ${CLAUDE_JOB_DIR:-.}/a.txt",
 					"echo hi > $OTHER_DIR/a.txt",
 				],
-				BROKEN,
 				unread,
 			);
 			expectAsks(
@@ -324,10 +336,11 @@ describe("approve-outward-actions false alarms", () => {
 					`${deep} && bash -c 'cd ../../hooks; cp /tmp/x pre-commit'`,
 					`${deep}; sh -c 'cd ../..; echo hi > config'`,
 					`${deep}\nbash -c 'cd ../../hooks; cp /tmp/x pre-commit'`,
-					`${deep} && bash -c 'cd /; echo hi > config'`,
 				],
 				ASK,
 			);
+			// `/config` is no git folder: the text leads nowhere out of odin's state.
+			expectUnread([`${deep} && bash -c 'cd /; echo hi > config'`]);
 			expectAsks(
 				[
 					'echo hi > "$(git rev-parse --git-path odin/x | sed s/odin.x/hooks/)/pre-commit"',

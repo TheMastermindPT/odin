@@ -1,0 +1,263 @@
+// tests/approve-outward-unknown-parts.test.mjs: the outward-action hook
+// (hooks/approve-outward-actions.mjs) on a command it cannot read in full. An unknown
+// part alone is no reason to ask: it asks when the readable text names a protected place
+// (a git folder, Claude Code configuration, a hooks folder) or an outward action. Each
+// group comes with the asks next to it that must stay.
+// Seam: the hook's decision function; one case goes through the hook process.
+//
+//   node node_modules/vitest/vitest.mjs run tests/approve-outward-unknown-parts.test.mjs
+
+import { mkdirSync } from "node:fs";
+import { afterAll, describe, expect, it } from "vitest";
+import { git, initRepo, makeFixtures } from "./helpers/git-fixtures.mjs";
+import { decideHere, runHook } from "./helpers/outward-hook.mjs";
+
+const FX = makeFixtures();
+afterAll(() => FX.cleanup());
+// A repository that does not use odin.
+const bare = initRepo(`${FX.root}/no-odin`);
+
+const event = (command, cwd, tool_name) =>
+	JSON.stringify({ tool_name, tool_input: { command }, cwd });
+const reasonIn = (stdout) =>
+	stdout === ""
+		? null
+		: JSON.parse(stdout).hookSpecificOutput.permissionDecisionReason;
+const ask = (command, cwd = FX.ok, tool = "Bash") =>
+	reasonIn(decideHere(event(command, cwd, tool)).stdout);
+
+/** `command: reason` for every case that asks. */
+const asking = (cases, cwd, tool) =>
+	cases
+		.map((command) => [command, ask(command, cwd, tool)])
+		.filter(([, reason]) => reason !== null)
+		.map(([command, reason]) => `${command}: ${reason}`);
+/** Every case that stays silent. */
+const silent = (cases, cwd, tool) =>
+	cases.filter((command) => ask(command, cwd, tool) === null);
+
+describe("a write to a path the hook cannot read", () => {
+	it("is silent when nothing readable names a protected place", () => {
+		expect(
+			asking([
+				"OUT=$(mktemp -d); pnpm build > $OUT/build.log",
+				"for f in $(rg -l foo src); do sed -i 's/foo/bar/' \"$f\"; done",
+				'ls > "$PWD/list.txt"',
+				'npm test > "logs/run-$(date +%F).log"',
+				"export S=/tmp/x; echo hi > $S/a.txt",
+				'cd "$X" && sed -i 1d config',
+				"env --frobnicate tee -a config < x",
+				"git diff HEAD~1 > $OUT/change.patch",
+				"S=$(git rev-parse --git-common-dir)/odin/run; echo hi > $S/a.md",
+				"git diff --name-only | xargs npx eslint",
+				"find . -name '*.ts' | xargs prettier --write",
+				"find . -name '*.pyc' -exec rm -f {} \\;",
+				"echo x > $DIR/.github/workflows/ci.yml",
+				"echo x > $DIR/src/hooks/useThing.ts",
+			]),
+		).toEqual([]);
+		const { status, stdout } = runHook(
+			event('ls > "$PWD/list.txt"', FX.ok, "Bash"),
+		);
+		expect({ status, stdout }).toEqual({ status: 0, stdout: "" });
+	});
+
+	it("is silent for PowerShell variables as for Bash ones", () => {
+		expect(
+			asking(
+				[
+					'$dir = "C:\\work\\out"; npm test *> "$dir\\test.log"',
+					'Set-Content -Path "$env:TEMP\\x.txt" -Value "hi"',
+					'$p = "src\\a.ts"; (Get-Content $p) -replace "foo","bar" | Set-Content $p',
+					'[IO.File]::WriteAllText("$d\\out.txt", $c)',
+				],
+				FX.ok,
+				"PowerShell",
+			),
+		).toEqual([]);
+	});
+
+	it("asks when the readable text names a protected place", () => {
+		expect(
+			silent([
+				"echo x > $D/.git/config",
+				"echo x > ${D}.git/hooks/pre-commit",
+				"D=$(pwd)/.git; echo x > $D/config",
+				"D=$(git rev-parse --git-dir); echo x > $D/config",
+				"D=$(git rev-parse --git-common-dir)/odin/..; echo x > $D/config",
+				"read D; echo x > $D/hooks/pre-commit",
+				"D=$(pwd)/.claude; echo '{}' > $D/settings.json",
+				"echo '{}' > $D/.mcp.json",
+				'cd "$X/.husky" && echo x > pre-push',
+				"find .git -name config -exec sed -i 1d {} +",
+				"echo .git/config | xargs sed -i 1d",
+				'D=$(printf "%s" ".g""it"); echo x > $D/config',
+				"echo x >> $HOME/.gitconfig",
+				"$X/a.sh; echo x > .git/config",
+				"$X/a.sh; rm -rf .claude",
+				// A name that is there to read, but that no folder explains yet.
+				"cp x CLAUDE~1/settings.json",
+			]),
+		).toEqual([]);
+		expect(
+			silent(
+				[
+					"$p='.git\\config'; [IO.File]::WriteAllText($p,'x')",
+					'Set-Content "$env:USERPROFILE\\.claude\\settings.json" x',
+					'Set-Content "$d\\.git\\config" x',
+				],
+				FX.ok,
+				"PowerShell",
+			),
+		).toEqual([]);
+	});
+
+	it("still sees a literal write next to an unreadable command", () => {
+		const hooked = initRepo(`${FX.root}/hooked`);
+		git(hooked, "config", "core.hooksPath", "tools/checks");
+		mkdirSync(`${hooked}/tools/checks`, { recursive: true });
+		expect(ask("$X/a.sh; echo x > tools/checks/run", hooked)).toMatch(
+			/protected write: .* is in a git hooks folder$/,
+		);
+	});
+});
+
+describe("reading or running a file under a protected folder", () => {
+	it("is no write", () => {
+		expect(
+			asking([
+				"node ~/.claude/skills/pdf/scripts/check.mjs in.pdf",
+				"sed -n 1,120p ~/.claude/skills/pdf/SKILL.md",
+				"cd .claude && sed -n 1,120p settings.json",
+				"jq . .mcp.json",
+				"npx vitest run .claude/hooks/check.test.mjs",
+				"bash .husky/pre-commit",
+				"python3 $HOME/.claude/skills/x/run.py --in a.txt",
+				"node -e \"const c=require('./.claude/settings.json'); console.log(c)\"",
+				"tar czf backup.tgz .claude",
+				"rsync -a .claude/skills/ backup/",
+			]),
+		).toEqual([]);
+	});
+
+	it("asks for a write there", () => {
+		expect(
+			silent([
+				"node build.mjs > .claude/settings.json",
+				"node build.mjs --out .claude/settings.json",
+				"npx prettier --write .claude/settings.json",
+				"npx biome check --fix .claude/hooks/x.mjs",
+				"patch .claude/settings.json < d",
+				"chmod -x .husky/pre-commit",
+				"sort -o .claude/list.txt a",
+				"sed -i 1d .claude/settings.json",
+				"jq . a.json | tee .mcp.json",
+				"cp a.json .claude/settings.json",
+				"rm -rf .claude/hooks",
+				"node -e \"require('fs').writeFileSync('./.claude/settings.json','{}')\"",
+				"python -c \"open('./.claude/settings.json','w').write('{}')\"",
+				"node helper.mjs .git/config",
+			]),
+		).toEqual([]);
+	});
+});
+
+describe("a command the hook cannot read", () => {
+	it("is silent when its text names no protected place and no outward action", () => {
+		expect(
+			asking([
+				'L="node dist/cli.js"; $L status; $L list',
+				'CMD="npm test"; $CMD',
+				"BIN=$(npm bin); $BIN/eslint src",
+				'eval "$(fnm env)" && node -v',
+				'bash -c "$CMD"',
+				"X=$(mktemp -d); $X/a.sh",
+				'"$X/bash" run.sh',
+				'rg -n "AGENTS\\.md`" src',
+				"cat list.txt | bash",
+				'trap "$CLEANUP" EXIT',
+			]),
+		).toEqual([]);
+		expect(
+			asking(
+				['$exe = "C:\\tools\\app.exe"; & $exe --version', "iex $cmd"],
+				FX.ok,
+				"PowerShell",
+			),
+		).toEqual([]);
+	});
+
+	it("asks when its text names an outward action or a protected place", () => {
+		expect(
+			silent([
+				'S="git push"; $S',
+				"$GIT push",
+				"git $SUB origin main",
+				"gh pr $ACTION 5",
+				'bash -c "$CMD git push"',
+				"echo 'git push' | bash",
+				"echo push | xargs git",
+				'git commit -m "unterminated && git push',
+				"eval \"$(cat x)\"; echo 'x' | bash -s .git/config",
+				'node "$ODIN_BIN" map publish --apply',
+			]),
+		).toEqual([]);
+	});
+});
+
+it("an unreadable part hides no command that prints a credential", () => {
+	for (const command of [
+		"$X/a.sh; gcloud auth print-access-token",
+		"gcloud auth print-access-token | $X/a.sh",
+	])
+		expect(ask(command)).toMatch(/secret read: /);
+});
+
+describe("a repository that does not use odin", () => {
+	it("has no commit gate, so a commit the hook cannot place is silent", () => {
+		expect(
+			asking(
+				[
+					'(cd web && npm ci) && git add -A && git commit -m "chore: deps"',
+					'source .venv/bin/activate && pytest -q && git commit -am "fix: x"',
+					'T=$(mktemp -d); cd "$T" && git init -q && git commit -q --allow-empty -m base',
+					"mkdir -p new/repo && cd new/repo && git init -q && git commit -qm base",
+					"cd $D && git commit -m x",
+					"cd nowhere && git commit -m x",
+					"source x.sh && git switch -c feat/x",
+				],
+				bare,
+			),
+		).toEqual([]);
+	});
+
+	it("asks as before when the command names a folder that uses odin", () => {
+		expect(
+			silent(
+				[
+					`(cd ${FX.main} && npm ci) && git -C ${FX.main} commit -m x`,
+					`source x.sh && cd ${FX.main} && git commit -m x`,
+					"source x.sh && cd ../main && git commit -m x",
+					"source x.sh && cd .. && cd main && git commit -m x",
+					`bash -c "cd ${FX.main} && git commit -m x"`,
+					`source x.sh && cd ${FX.main} && git switch -c feat/z`,
+					"git clone https://example.invalid/r.git r && cd r && git commit -m x",
+				],
+				bare,
+			),
+		).toEqual([]);
+	});
+
+	it("changes nothing where odin is used", () => {
+		expect(
+			silent(
+				[
+					"(cd web && npm ci) && git commit -m x",
+					"source x.sh && git commit -m x",
+					"cd $D && git commit -m x",
+				],
+				FX.ok,
+			),
+		).toEqual([]);
+	});
+});

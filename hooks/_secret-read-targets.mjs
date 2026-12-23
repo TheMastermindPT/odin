@@ -99,6 +99,11 @@
 // there; the whole word was already judged as one spaced word. A single-quoted
 // `'$(cat .env)'` is read the same way: a false positive, never a missed read.
 //
+// A word of the command line carries its `use` (_secret-word-use.mjs) when it is not
+// judged by name: "none" (a write target, text, a name) or "disk" (it counts when such a
+// file is there). It never leaves the lists, so both readings stay comparable and a
+// substitution inside it is still read.
+//
 // Importable: targetsOf, globSecretKind, maskedSpansOf.
 
 import {
@@ -129,6 +134,7 @@ import {
 	pipedOnLine,
 	redirectsStdin,
 } from "./_heredoc.mjs";
+import { wordUses } from "./_secret-word-use.mjs";
 import { substitutionEnd } from "./_substitution-end.mjs";
 
 const FILE_TOOLS = new Set(["Read", "Edit", "MultiEdit", "NotebookEdit"]);
@@ -202,7 +208,47 @@ const newState = (
 	coded: [],
 	redirect: false,
 	operatorAt: -1,
+	start: 0,
+	output: false,
+	parens: 0,
+	ticked: false,
+	simple: [newSimple()],
 });
+
+/** One simple command as wordUses takes it: its words, the files its `>` write, whether
+    it stands in a substitution or a group, and whether its words follow one that closed. */
+const newSimple = ({ nested = false, detached = false } = {}) => ({
+	words: [],
+	targets: [],
+	nested,
+	detached,
+});
+
+/** Records the word just read for wordUses. The target of a `<` is left out: it is
+    judged by name. */
+const noteUse = (state, item) => {
+	const simple = state.simple.at(-1);
+	if (state.output) simple.targets.push(item);
+	else if (!state.redirect) simple.words.push(item);
+	state.output = false;
+};
+
+/** An operator that ends a simple command for wordUses. */
+const splitSimple = (state, ch) => {
+	const closes = ch === ")" || (ch === BACKTICK && state.ticked);
+	if (ch === "(") state.parens++;
+	if (ch === ")") state.parens = Math.max(0, state.parens - 1);
+	if (ch === BACKTICK) state.ticked = !state.ticked;
+	const nested = state.parens > 0 || state.ticked;
+	state.simple.push(newSimple({ nested, detached: closes }));
+	state.output = false;
+};
+
+/** At a redirect operator: the fd written right before it is no operand. */
+const dropFd = (state) => {
+	if (fdBefore(state.text, state.index) !== null)
+		state.simple.at(-1).words.pop();
+};
 
 /** Records the word just read as an ordinary word: whether a directory change came
     before it, and, in command position, a directory change or the command's name. A
@@ -210,13 +256,16 @@ const newState = (
     word after it is in command position if the target was. */
 const pushWord = (state) => {
 	const { word, atCommand } = state;
-	state.words.push({
+	const item = {
 		word,
 		moved: state.moved,
 		dir: state.dir,
 		sink: false,
 		quoted: state.hadQuote,
-	});
+		start: state.start,
+	};
+	state.words.push(item);
+	noteUse(state, item);
 	if (state.redirect) {
 		state.redirect = false;
 		state.command.redirects.push(word);
@@ -314,14 +363,23 @@ const sinkWord = (moved) => (item) => ({
 	sink: isLiteralWord(item.word),
 });
 
+// `F=.env` on a command line, `k=s.key` in a program: the value may be a file.
+const ASSIGNED_VALUE = /^[A-Za-z_]\w*=(.+)$/;
+
 /** A word of a program or of written text: an unquoted name of code in it
     (`isAttribute`) is an attribute, never a file (see isSpaced). It is looked for in
     `dir` too, the folder a directory change before the heredoc names. Every word keeps
     `isAttribute`, for the backticks a longer one may hold (substitutionPaths). */
-const codeWord = (isAttribute, dir) => (item) =>
-	!item.quoted && isAttribute(item.word)
+const codeWord = (isAttribute, dir) => (item) => {
+	if (item.quoted) return { ...item, isAttribute };
+	const assigned = ASSIGNED_VALUE.exec(item.word)?.[1] ?? "";
+	// `k=s.key`: the name on the right is the one that may be a file.
+	if (isCodeName(assigned))
+		return { ...item, word: assigned, isAttribute, code: true, dir };
+	return isAttribute(item.word)
 		? { ...item, isAttribute, code: true, dir }
 		: { ...item, isAttribute };
+};
 
 /** Which words of a body read are names of code: any name in written text, those
     written as code every time in a program (attributesOf), or null for a body whose
@@ -439,7 +497,8 @@ const readBodies = (state) => {
 			state.coded.push({ start: next + 1, end: read.end, isAttribute });
 		if (masks) state.masked.push([next + 1, read.end]);
 		if (changed) moveFrom(state.words, heredoc.wordIndex, headerEnd);
-		for (const word of words) state.words.push(word);
+		// A body's offsets are its own, never the command's.
+		for (const word of words) state.words.push({ ...word, start: undefined });
 		state.moved ||= changed;
 		next = read.next;
 	}
@@ -457,6 +516,7 @@ const markRedirect = (state) => {
     other `<` marks a redirect target. */
 const readRedirect = (state) => {
 	const stdin = redirectsStdin(state.text, state.index);
+	dropFd(state);
 	if (stdin) replaceStdin(state);
 	const operator = state.syntax
 		? heredocOperatorAt(state.text, state.index)
@@ -483,9 +543,12 @@ const replaceStdin = (state) => {
 	for (const heredoc of state.command.heredocs) heredoc.run = true;
 };
 
-/** A `>` outside quotes: it marks a redirect target, and `0>` replaces stdin too. */
+/** A `>` outside quotes: it marks a redirect target, and `0>` replaces stdin too. The
+    `>` of a `<>` opens its target to read as well, so it is no output. */
 const readOutput = (state) => {
+	dropFd(state);
 	markRedirect(state);
+	state.output = state.text[state.index - 1] !== "<";
 	if (fdBefore(state.text, state.index) === "0") replaceStdin(state);
 };
 
@@ -533,7 +596,8 @@ const readOperator = (state, ch) => {
 		state.program = null;
 		state.redirect = false;
 		state.cdNext = false;
-	}
+		splitSimple(state, ch);
+	} else if (ch === ")") splitSimple(state, ch);
 	commandEffect(state, ch, or);
 };
 
@@ -702,6 +766,7 @@ const readShell = (text, options) => {
 	for (; state.index < text.length; state.index++) {
 		if (skipsJoin(state)) continue;
 		const ch = text[state.index];
+		if (state.word === null) state.start = state.index;
 		if (UNSAFE.has(ch)) markUnsafe(state);
 		(state.quote === null ? readBare : readQuoted)(state, ch);
 	}
@@ -727,12 +792,19 @@ const isSpaced = (item) =>
 	isEnvObject(item.word);
 
 /** A shell word as the guard reads it. */
-const targetWord = ({ word, moved, dir = null, isAttribute = null }) => ({
+const targetWord = ({ word, moved, dir = null, isAttribute = null, use }) => ({
 	word,
 	moved,
 	...(dir === null ? {} : { dir }),
 	...(isAttribute === null ? {} : { isAttribute }),
+	...(use === undefined ? {} : { use }),
 });
+
+/** The value a word gives an option or, on a command line, a variable; undefined for
+    none. */
+const valueIn = ({ word, use }) =>
+	FLAG_VALUE.exec(word)?.[1] ??
+	(use === "disk" ? ASSIGNED_VALUE.exec(word)?.[1] : undefined);
 
 /** Shell words (`{ word, moved, sink? }`) as `{ plain, spaced }` targets: each word,
     and the value of a `--flag=` or `-flag=` word, split by whether it is spaced. A
@@ -743,7 +815,7 @@ const targetWord = ({ word, moved, dir = null, isAttribute = null }) => ({
 const pathsOf = (items) => {
 	const words = items
 		.flatMap((item) => {
-			const value = FLAG_VALUE.exec(item.word)?.[1];
+			const value = valueIn(item);
 			return value === undefined ? [item] : [item, { ...item, word: value }];
 		})
 		.filter((item) => item.word !== "");
@@ -753,13 +825,15 @@ const pathsOf = (items) => {
 	};
 };
 
-/** The words of every list in turn, each (same word, `moved` and `dir`) once, in the
-    order first seen. */
+const keyOf = ({ moved, dir = "", use = "", word }) =>
+	`${moved} ${use} ${dir} ${word}`;
+
+/** The words of every list in turn, each (same word, `moved`, `dir` and `use`) once, in
+    the order first seen. */
 const unionOf = (...lists) => {
 	const seen = new Map();
 	for (const item of lists.flat())
-		if (!seen.has(`${item.moved} ${item.dir ?? ""} ${item.word}`))
-			seen.set(`${item.moved} ${item.dir ?? ""} ${item.word}`, item);
+		if (!seen.has(keyOf(item))) seen.set(keyOf(item), item);
 	return [...seen.values()];
 };
 
@@ -795,25 +869,38 @@ const markCode = (words, command, coded) =>
 		return codeWord(body.isAttribute, null)({ ...item, quoted });
 	});
 
+/** Gives each word of a reading the use wordUses found (`uses`) for the same word at the
+    same offset; a word it does not know is judged by name. */
+const markUse = (uses) => (words) =>
+	words.map((item) => {
+		const found = uses.get(item.start);
+		return found?.word === item.word ? { ...item, ...found } : item;
+	});
+
 /** The words of `command` that could name a file (see pathsOf). In Bash it is the
     union of the heredoc-aware reading, the flat base reading (_base-shell-words.mjs)
     of the command with its terminated, non-moved sink bodies blanked out, and the
     flat base reading of the unblanked command's words that start outside those
     bodies (outsideWordsOf): the heredoc-aware reading can only add words, except
     those sink body literals. In PowerShell it is the flat base reading alone, as
-    the guard read it at v0.2.0. */
-const commandPaths = (command, bash, { keepSink = true } = {}) => {
-	if (!bash) return pathsOf(baseShellWords(command));
+    the guard read it at v0.2.0. `inner`: the command stands in a substitution, so the
+    literals of its sink bodies are left out. Every word of the command line that
+    wordUses knows the use of carries it, whichever reading found it. */
+const commandPaths = (command, bash, inner) => {
 	const state = readShell(command, { bash });
-	const words = keepSink ? state.words : state.words.filter((w) => !w.sink);
-	const read = pathsOf(words);
+	const marked = markUse(wordUses(state.simple, { command, bash, inner }));
+	if (!bash) return pathsOf(marked(baseShellWordsAt(command)));
+	const words = inner ? state.words.filter((w) => !w.sink) : state.words;
+	const read = pathsOf(marked(words));
 	const blanked = baseShellWordsAt(maskSpans(command, state.masked));
-	const base = pathsOf(markCode(blanked, command, state.coded));
+	const base = pathsOf(marked(markCode(blanked, command, state.coded)));
 	const outside = pathsOf(
-		markCode(
-			outsideWordsOf(command, state.masked, blanked),
-			command,
-			state.coded,
+		marked(
+			markCode(
+				outsideWordsOf(command, state.masked, blanked),
+				command,
+				state.coded,
+			),
 		),
 	);
 	return {
@@ -854,10 +941,11 @@ const substitutionPaths = (items, bash, depth) => {
 				? pathsOf(baseShellWords(body))
 				: shellPaths(body, bash, depth + 1);
 		const move = (list) =>
-			list.map(({ word, moved, dir }) => ({
+			list.map(({ word, moved, dir, use }) => ({
 				word,
 				moved: moved || item.moved,
 				dir: dir ?? item.dir,
+				use,
 			}));
 		const isAttribute = ({ word }) => item.isAttribute?.(word) === true;
 		return [
@@ -877,7 +965,7 @@ const substitutionPaths = (items, bash, depth) => {
     inside its quoted words (substitutionPaths). `depth` counts the substitutions
     this command is nested in. */
 const shellPaths = (command, bash, depth = 0) => {
-	const words = commandPaths(command, bash, { keepSink: depth === 0 });
+	const words = commandPaths(command, bash, depth > 0);
 	const nested = substitutionPaths(
 		[...words.plain, ...words.spaced],
 		bash,

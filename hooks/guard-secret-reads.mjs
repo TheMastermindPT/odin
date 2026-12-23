@@ -44,6 +44,12 @@
 // only add words, except those names of code and the literals of a terminated sink body with no directory
 // change before it, so a misread comment, escape or marker never hides a word.
 //
+// On the command line a word is judged by how the command uses it
+// (_secret-word-use.mjs): the target of a write, text (a message, a search pattern) and
+// a file only used by its name are no read; a command that surely opens its files is
+// judged by name, so is one that names files this disk cannot show; an operand of any
+// other command counts when that file is there.
+//
 // Gaps (it reduces exposure, it does not guarantee it): a Grep with no path or glob
 // searches the whole repository; shell indirection (`$VAR`, a script that reads the
 // file) is not seen. A command substitution (`$(…)`) is read as a command, inside
@@ -58,17 +64,25 @@
 // Importable: decide, runGuard.
 
 import { spawnSync } from "node:child_process";
-import { lstatSync, readFileSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, isAbsolute, join, relative, resolve } from "node:path";
+import {
+	basename,
+	dirname,
+	isAbsolute,
+	join,
+	relative,
+	resolve,
+} from "node:path";
 import { isMain } from "../skills/_shared/is-main.mjs";
 import {
 	loadOdinConfig,
 	matchesGlob,
 	OdinConfigError,
 } from "../skills/_shared/odin-config.mjs";
-import { realPath } from "../skills/_shared/real-path.mjs";
+import { isNetworkPath, realPath } from "../skills/_shared/real-path.mjs";
 import { secretPathKind } from "../skills/_shared/source-vocab.mjs";
+import { globCanMatch, isGlobPart } from "./_glob-part.mjs";
 import { hasVariable, spelledPath } from "./_path-spelling.mjs";
 import { globSecretKind, targetsOf } from "./_secret-read-targets.mjs";
 import { sanitizeForContext } from "./_shared.mjs";
@@ -145,7 +159,8 @@ const fileHit = (cwd, path) => {
     order. An absolute word is judged on its own path, so only a relative one is
     `moved`; that one is judged first in the folder its directory change names
     (`cd ~/.aws && cat credentials`). */
-const wordHits = (cwd, { word, moved, dir = null }) => {
+const wordHits = (cwd, { word, moved, dir = null, use }) => {
+	if (use === "none") return [];
 	const relativeWord = !isAbsolute(word) && !ANCHORED.test(word);
 	const names =
 		moved && relativeWord && dir !== null ? [`${dir}/${word}`, word] : [word];
@@ -162,17 +177,55 @@ const wordHits = (cwd, { word, moved, dir = null }) => {
 		.filter((hit) => hit !== null);
 };
 
-/** The first hit of one shell word (wordHits); null for none. */
-const wordHit = (cwd, item) => wordHits(cwd, item)[0] ?? null;
+// A `:` past the drive letter names no file on Windows, though the file system may say
+// it does (`docs: explain .env` as a stream of the folder `docs`).
+const hasColon = (abs) =>
+	process.platform === "win32" && abs.indexOf(":", 2) !== -1;
 
-/** Is a file or link really at `abs`? */
+/** Is a file or link really at `abs`? A network path is never looked up. */
 const exists = (abs) => {
+	if (hasColon(abs) || isNetworkPath(abs)) return false;
 	try {
 		return lstatSync(abs, { throwIfNoEntry: false }) !== undefined;
 	} catch {
 		// A path through a file (ENOTDIR) or an unreadable folder.
 		return false;
 	}
+};
+
+/** Does the glob in the last part of `abs` match an entry of its folder? A folder that
+    is a glob itself, or cannot be read, may hold one. */
+const globMayMatch = (abs) => {
+	const dir = dirname(abs);
+	if (isGlobPart(dir)) return true;
+	try {
+		const pattern = basename(abs);
+		return readdirSync(dir).some((name) => globCanMatch(pattern, name));
+	} catch {
+		return false;
+	}
+};
+
+/** May the file a hit names be there? Only the disk of this computer is asked: a word
+    holding a variable, a `:` (`host:.env`) or a network path may name a file it does
+    not show. */
+const mayBeThere = ({ shown, abs, moved, dir }) => {
+	const lost = moved && (dir === null || hasVariable(spelledPath(dir)));
+	if (lost || hasVariable(spelledPath(shown))) return true;
+	if (shown.indexOf(":", 2) !== -1 || isNetworkPath(abs)) return true;
+	return isGlobPart(basename(abs)) ? globMayMatch(abs) : exists(abs);
+};
+
+/** The first hit of one shell word (wordHits), for one judged by the disk (`use`
+    "disk") the first whose file may be there; null for none. */
+const wordHit = (cwd, item) => {
+	const hits = wordHits(cwd, item);
+	const dir = item.dir ?? null;
+	return (
+		(item.use === "disk"
+			? hits.find((hit) => mayBeThere({ ...hit, dir }))
+			: hits[0]) ?? null
+	);
 };
 
 /** The hit of one quoted shell word holding whitespace: by name first (no disk

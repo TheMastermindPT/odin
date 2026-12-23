@@ -14,8 +14,8 @@
 // cwdPath is a folder in the form a process started there reads as its cwd: physical on
 // POSIX, longPath on Windows.
 //
-// Importable: realPath, realPosix, realArg, longPath, cwdPath, useRealCwd. Pure Node
-// built-ins.
+// Importable: realPath, realPosix, realArg, longPath, cwdPath, useRealCwd,
+// isNetworkPath. Pure Node built-ins.
 
 import { lstatSync, realpathSync } from "node:fs";
 import {
@@ -33,12 +33,24 @@ import {
 const unprefixed = (path) =>
 	path.replace(/^\\\\\?\\UNC\\/, "\\\\").replace(/^\\\\\?\\/, "");
 
+// Two slashes and a computer's name, or the long-path spelling of the same; `\\?\C:\x`
+// and `\\.\x` are on this computer.
+const NETWORK = /^[\\/]{2}(?:\?[\\/]UNC[\\/]|(?![?.][\\/]))/i;
+
+/** Does `path` name another computer (`\\server\share`, `//server/share`)? Only on
+    Windows. Asking the file system for one searches the network, for seconds when no
+    such computer exists, and a hook meets many that are only text (`\\bparse\\b`). */
+export const isNetworkPath = (path) =>
+	process.platform === "win32" && path.length > 2 && NETWORK.test(path);
+
 /** The canonical form of `path` (absolute, or from the cwd): symlinks and junctions
     resolved and, on Windows, 8.3 short names expanded to long ones, without a `\\?\`
     prefix. A path that does not exist yet keeps its missing tail on its nearest existing
-    ancestor, so an output or scratch path to be made is canonical too. */
+    ancestor, so an output or scratch path to be made is canonical too. A network path is
+    given back as text, never looked up (isNetworkPath). */
 export const realPath = (path) => {
 	const full = resolve(path);
+	if (isNetworkPath(full)) return unprefixed(full);
 	try {
 		return unprefixed(realpathSync.native(full));
 	} catch {
