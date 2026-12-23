@@ -14,7 +14,8 @@
 //                  the step the last stage handed on (its skill and its artifact);
 //   6. draft or    the current feature's approved intent has no slice file yet (draft
 //      implement   its first slice), or an unfinished slice is approved (implement the
-//                  last unfinished slice);
+//                  first unfinished slice, as `odin next` does; in the fast lane a built
+//                  and proven one that waits for its acceptance is passed);
 //   7. draft       an active flat brief nobody approves (an unfinished discover or
 //                  research brief), or an approved one whose status is not ready yet;
 //   8. issue       pending odin issue drafts;
@@ -39,7 +40,8 @@ import {
 	type FileView,
 	isApproved,
 	isFinished,
-	isSliceFinished,
+	type SliceView,
+	sliceInTurn,
 } from "./status-artifacts.ts";
 
 export const NEXT_ACTIONS = [
@@ -69,6 +71,8 @@ export type Observed = {
 	readonly briefs: readonly BriefView[];
 	readonly handoff: Handoff;
 	readonly drafts: number;
+	/** Whether the lane goes on past a slice without its acceptance; absent for never. */
+	readonly isPassed?: (slice: SliceView) => boolean;
 };
 
 /** The statuses of a plan that is written and only lacks its approval. */
@@ -181,7 +185,10 @@ const approvalStep = (files: readonly Approvable[]): Next | null => {
 	return null;
 };
 
-const featureStep = (feature: FeatureView | null): Next | null => {
+const featureStep = ({
+	feature,
+	isPassed = () => false,
+}: Observed): Next | null => {
 	if (feature === null || !isApproved(feature.intent?.approval)) return null;
 	if (feature.slices.length === 0) {
 		const folder = feature.path;
@@ -191,7 +198,7 @@ const featureStep = (feature: FeatureView | null): Next | null => {
 			folder,
 		);
 	}
-	const next = feature.slices.filter((s) => !isSliceFinished(s)).at(-1);
+	const next = sliceInTurn(feature.slices, isPassed);
 	if (next === undefined) return null;
 	return isApproved(next.approval)
 		? step("implement", `/odin:implement ${next.file}`, next.file)
@@ -254,7 +261,7 @@ export const nextStep = (observed: Observed): Next => {
 	const next =
 		approvalStep(approvables(observed)) ??
 		handoffStep(observed.handoff) ??
-		featureStep(observed.feature) ??
+		featureStep(observed) ??
 		briefStep(observed.briefs);
 	if (next) return next;
 	if (observed.drafts > 0)

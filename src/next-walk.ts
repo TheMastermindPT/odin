@@ -40,7 +40,11 @@ import {
 } from "./next-state.ts";
 import { sliceCandidate } from "./slice-candidate.ts";
 import { SliceGate } from "./slice-gate.ts";
-import type { FeatureView, SliceView } from "./status-artifacts.ts";
+import {
+	type FeatureView,
+	isSliceFinished,
+	type SliceView,
+} from "./status-artifacts.ts";
 import { namedSlice } from "./status-resolve.ts";
 import { afterMerges, targetMerges, targetMergesIn } from "./target-merge.ts";
 
@@ -60,10 +64,6 @@ type Left = {
 
 const acceptedCommit = (slice: SliceView): string | null =>
 	slice.acceptance?.state === "accepted" ? slice.acceptance.commit : null;
-
-/** Done before acceptance records existed: no record, `status: done`. */
-const isLegacyDone = (slice: SliceView): boolean =>
-	slice.acceptance === undefined && slice.status === "done";
 
 /** The step of a slice whose acceptance is void. */
 const acceptAgain = (slice: SliceView): Step | null => {
@@ -318,7 +318,8 @@ class FeatureWalk {
 		const accepted = acceptedCommit(slice);
 		if (only !== null && slice !== only) return { ...left, prev: accepted };
 		if (accepted !== null) return this.pastAccepted(i, left);
-		if (isLegacyDone(slice)) return { ...left, prev: null };
+		// Done before acceptance records existed: `status: done` and no record.
+		if (isSliceFinished(slice)) return { ...left, prev: null };
 		const walked = this.current(i, left.prev);
 		if ("step" in walked) return walked;
 		return { prev: walked.commit, base: walked.base, lane: walked.lane };

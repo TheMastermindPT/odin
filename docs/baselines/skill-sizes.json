@@ -37,9 +37,9 @@
 	{
 		"skill": "deep-review",
 		"skill_md_bytes": 24549,
-		"references_bytes": 101275,
-		"total_bytes": 125824,
-		"est_tokens": 31456
+		"references_bytes": 101504,
+		"total_bytes": 126053,
+		"est_tokens": 31514
 	},
 	{
 		"skill": "design",
@@ -134,10 +134,10 @@
 	},
 	{
 		"skill": "validate",
-		"skill_md_bytes": 22607,
+		"skill_md_bytes": 22842,
 		"references_bytes": 4942,
-		"total_bytes": 27549,
-		"est_tokens": 6888
+		"total_bytes": 27784,
+		"est_tokens": 6946
 	},
 	{
 		"skill": "wayfinder",

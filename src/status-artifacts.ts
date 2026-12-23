@@ -139,7 +139,14 @@ export type BriefView = {
 export type Broken = { readonly target: string; readonly reason: string };
 
 export const ARTIFACTS = ".odin/artifacts";
-const FEATURES = `${ARTIFACTS}/features`;
+export const FEATURES = `${ARTIFACTS}/features`;
+
+/** The kinds that report on work: they never make a worktree the home (status-home.ts). */
+export const REPORT_KINDS: ReadonlySet<string> = new Set([
+	"reviews",
+	"validation",
+	"architecture-reviews",
+]);
 
 /** A kind folder under `.odin/artifacts/` (`designs`, `research`, ...). */
 type Kind = string;
@@ -178,6 +185,17 @@ export const isSliceFinished = ({ acceptance, status }: SliceView): boolean =>
 	acceptance === undefined
 		? status === "done"
 		: acceptance.state === "accepted";
+
+/** The slice whose turn it is, by the order `odin next` walks them (next-walk.ts): the
+    first unfinished one. One that `isPassed` (built, and the lane goes on without its
+    acceptance) gives its turn to the next unfinished one, the last never. */
+export const sliceInTurn = (
+	slices: readonly SliceView[],
+	isPassed: (slice: SliceView) => boolean,
+): SliceView | undefined => {
+	const left = slices.filter((slice) => !isSliceFinished(slice));
+	return left.find((slice, i) => i === left.length - 1 || !isPassed(slice));
+};
 
 export const isFinished = ({ slices }: FeatureView): boolean =>
 	slices.length > 0 && slices.every(isSliceFinished);
@@ -376,6 +394,33 @@ const markdownUnder = (scan: Scan, dir: AbsPath): AbsPath[] =>
 			return entry.name.endsWith(".md") ? [abs] : [];
 		})
 		.sort();
+
+/** The field that tells whose a report is. */
+const OWNER_FIELD = { reviews: "branch", validation: "parent" } as const;
+
+/** Why nobody can tell whose the report at `abs` is, or null. A file that gives no
+    `merge_status:` or `verdict:` is a note, no report. */
+const reportProblem = (abs: AbsPath, owner: string): string | null => {
+	const read = readArtifact(abs);
+	if (!read.ok) return read.why;
+	const text = readFileSync(abs, "utf-8").replace(/^\uFEFF/, "");
+	const { fm } = splitFrontmatter(text);
+	return !fm[owner] && /^\s*(?:merge_status|verdict)\s*:/m.test(text)
+		? `its frontmatter has no ${owner}; add it, or move the file out of the folder if it is about other work`
+		: null;
+};
+
+/** The reviews and validation reports under `root` that cannot be read or placed. */
+export const brokenReports = (root: AbsPath): Broken[] => {
+	const scan = new Scan(root);
+	const found = Object.entries(OWNER_FIELD).flatMap(([kind, owner]) =>
+		markdownUnder(scan, join(root, ARTIFACTS, kind)).flatMap((abs) => {
+			const reason = reportProblem(abs, owner);
+			return reason === null ? [] : [{ target: scan.rel(abs), reason }];
+		}),
+	);
+	return [...scan.broken, ...found];
+};
 
 export type Briefs =
 	| { readonly active: readonly BriefView[]; readonly settled: number }
