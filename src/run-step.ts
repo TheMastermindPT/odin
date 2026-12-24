@@ -125,7 +125,12 @@ export type Plan = (
 	readonly key: string;
 	/** Which of two bases the step counts from, when one was passed over. */
 	readonly base: string | null;
+	/** Why the full suite is owed still, the runs that do not count named; null for any
+	    other step. No part of the key: one more such run moves nothing on. */
+	readonly owes: string | null;
 };
+
+const SUITE_OWED = "suite-owed";
 
 /** A checked answer: its data, with its `next`. */
 type Data = Where & Step;
@@ -230,6 +235,8 @@ export const planOf = (answer: Answer): Plan => {
 	const data = readData(answer);
 	refuseFlat(data);
 	const { next, feature, slice, scope, state, gate, reason, slice_file } = data;
+	const owes = state === SUITE_OWED ? reason : null;
+	const why = owes === null ? reason : null;
 	return {
 		...(data.who === "human" ? personOf(data) : workOf(data)),
 		state,
@@ -239,7 +246,8 @@ export const planOf = (answer: Answer): Plan => {
 		label: [feature ?? scope, sliceOf(data)]
 			.filter((part) => part !== null)
 			.join(" "),
-		key: JSON.stringify([state, feature, slice, next, reason, gate?.evidence]),
+		key: JSON.stringify([state, feature, slice, next, why, gate?.evidence]),
 		base: baseNote(answer.envelope),
+		owes,
 	};
 };

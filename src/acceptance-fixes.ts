@@ -146,23 +146,6 @@ const scopeOf = (
 const touchedBy = (fix: FixCommit, scope: SliceScope): RepoPath | undefined =>
 	fix.paths.find((path) => scope.writeSet.some((e) => allows(e, path)));
 
-/** A reader of which of some changed `paths` are the slice file's: those its write-set or
-    the tests of its contracts name, or, when nothing tells its write-set, all of them but
-    Odin's own. */
-export const writeSetReader = (root: AbsPath, home: AbsPath) => {
-	const notes: string[] = [];
-	const isTracked = trackedAt(root, [null], notes);
-	return (file: RepoPath, paths: readonly RepoPath[]): readonly RepoPath[] => {
-		const scope = scopeOf(home, file, isTracked);
-		const isUnsure = scope.unsure !== null || notes.length > 0;
-		return paths.filter((path) =>
-			isUnsure
-				? !path.startsWith(".odin/")
-				: scope.writeSet.some((e) => allows(e, path)),
-		);
-	};
-};
-
 /** A reader of one feature's fix commits. Each call throws when git cannot be read, or a
     `Review:` trailer is no review path. */
 export const fixReader = (context: FixContext) => {

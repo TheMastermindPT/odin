@@ -24,17 +24,16 @@
 //
 // Importable: fillContext.
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { foundPath } from "../skills/_shared/main-checkout.mjs";
 import { realArg, realPosix } from "../skills/_shared/real-path.mjs";
-import { writeSetReader } from "./acceptance-fixes.ts";
 import { UsageError } from "./contract.ts";
 import { acceptedBefore, pastFixes } from "./fix-base.ts";
 import { gitProblem, runGit } from "./git.ts";
-import { startAfter } from "./hand-merge.ts";
 import { integrationRefs, NO_REFS } from "./integration-refs.ts";
 import type { AbsPath, Rev } from "./packet-types.ts";
+import { sliceWork, startAfter } from "./slice-start.ts";
 import {
 	type FeatureView,
 	isSliceFinished,
@@ -341,10 +340,15 @@ const laterBase = (
 				accepted: acceptedBefore(feature.slices, index),
 			})
 		: accepted;
-	const ownFiles = writeSetReader(root, read.home);
 	const base = isCommit
-		? startAfter(root, { base: fixed, candidate, accepted: [] }, (paths) =>
-				ownFiles(slice.file, paths),
+		? startAfter(
+				root,
+				{ base: fixed, candidate, accepted: [] },
+				sliceWork({
+					slug: feature.slug,
+					file: slice.file,
+					text: readFileSync(join(read.home, slice.file), "utf-8"),
+				}),
 			)
 		: fixed;
 	const earlier = feature.slices[index - 1];
