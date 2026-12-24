@@ -397,6 +397,27 @@ describe.each(FROM)("a newer answer in the window at %s", (from) => {
 	);
 
 	it(
+		"a session's own Approve lifts no kept no to the same text, nor from where another slice runs",
+		() => {
+			const w = twoWorktrees(temp());
+			kept(w, from, askedOn(w, from, textOf("B1")), "2. Request changes");
+			answered(w[from], "window", ownPanel("Approve"), "Approve");
+			expect(record(w, from).decision).toBe("ask");
+
+			writeFileSync(sliceOf(w), textOf("B1", "B2", "B3"));
+			answered(w[from], "window", GAMES, "Old");
+			const own = `odin/run/${cycleShardId(w.other)}/overlap-started.json`;
+			put(commonDirOf(w.main), own, JSON.stringify({ feature: "alpha" }));
+			answered(w.other, "window", ownPanel("Approve"), "Approve");
+			expect(record(w, from).decision).toBe("ask");
+			if (from === "main")
+				answered(w.main, "window", ownPanel("Approve"), "Approve");
+			expect(record(w, from).decision).toBe("ask");
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"with no approval kept, a session's own question counts as always",
 		() => {
 			const w = twoWorktrees(temp());

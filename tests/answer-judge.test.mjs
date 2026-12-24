@@ -43,7 +43,7 @@ const answer = (ago, header, label, place = {}) => ({
 	},
 });
 
-const NEAR = { isHere: false };
+const NEAR = { isHere: false, isOwn: false };
 const FAR = { isHere: false, isNear: false, isOwn: false };
 /** The main checkout, for a call from a linked worktree. */
 const MAIN = { isHere: false, isOwn: false };
@@ -249,15 +249,14 @@ describe("a yes that counts", () => {
 		["one not kept yet", pending(2, "2. Request changes", NEAR)],
 		["a no to a session", own(2, "Request changes", NEAR)],
 	])("a session's own newer Accept, after %s", (_, before) => {
-		for (const label of ["Accept", "Accept this revision (Recommended)"])
-			for (const place of [{}, NEAR]) {
-				const yes = own(1, label, place);
-				for (const list of [
-					[yes, before],
-					[before, yes],
-				])
-					expect(labelOf(judge(list))).toBe(label);
-			}
+		for (const label of ["Accept", "Accept this revision (Recommended)"]) {
+			const yes = own(1, label);
+			for (const list of [
+				[yes, before],
+				[before, yes],
+			])
+				expect(labelOf(judge(list))).toBe(label);
+		}
 	});
 
 	it.each([

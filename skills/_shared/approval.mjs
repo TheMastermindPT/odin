@@ -307,14 +307,15 @@ const mainOf = ({ commonDir, worktree }) =>
 			gitDir: commonDir,
 			worktree: realPosix(path),
 			isNear: true,
-			isOwn: false,
 		}));
 
 /** Every human answer that may matter for `feature` in a call from `place`: those of that
     checkout (`isHere`), of the main one, and of each linked worktree where an `odin run`
     was. All but those where another feature runs are `isNear`. `isOwn`: a session's own yes
-    there is to this feature. `isShared`: the call is from the main checkout, whose window
-    may ask about any of several features. */
+    counts, only in the calling checkout, and in the main one only while no second feature
+    has an `odin run`: it names nothing, so elsewhere it may be to another slice or feature.
+    `isShared`: the call is from the main checkout, whose window may ask about any of
+    several features. */
 const gatherAnswers = (place, feature) => {
 	const runs = runsIn(place, feature);
 	const { gitDir, commonDir, worktree } = place;
@@ -326,13 +327,10 @@ const gatherAnswers = (place, feature) => {
 	const others = runs
 		.map(({ path, isNear }) => ({ path, worktree: realPosix(path), isNear }))
 		.filter((run) => !sameWorktree(run.worktree, worktree))
-		.map(({ path, ...from }) => ({
-			...gitPlaceOf(path),
-			...from,
-			isOwn: from.isNear,
-		}));
+		.map(({ path, ...from }) => ({ ...gitPlaceOf(path), ...from }));
+	const isOwn = !isMainHere || runs.length < 2;
 	const answers = [
-		{ gitDir, worktree, isHere: true, isNear: true, isOwn: !isShared },
+		{ gitDir, worktree, isHere: true, isNear: true, isOwn },
 		...(isMainHere ? [] : mainOf(place)),
 		...others,
 	].flatMap(answersAt);
@@ -352,8 +350,8 @@ const isKeptFor = ({ decision, ...last }, { artifact, kind }) => {
 };
 
 /** Whether an answer that nothing kept is about it: given near, one to a decision or a no;
-    given where it can be to nothing else, the yes to a session's own question. */
-const isRawFor = ({ last, isNear, isOwn }, { kind }) =>
+    given in the calling checkout, the yes to a session's own question. */
+const isRawFor = ({ last, isNear, isOwn = false }, { kind }) =>
 	(isNear && rawNote(last) !== null) || (isOwn && isYes(last, kind));
 
 /** The newest answer of `answers` that `clock` lets count and that is about what is to be
