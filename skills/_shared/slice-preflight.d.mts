@@ -11,8 +11,8 @@ export type PreflightOptions = {
 	/** Absolute folder whose installed runners the reprove, reprove-pin and
 	    rerun-pin lines use; defaults to the repository root of `cwd`. */
 	readonly runnerRoot?: string;
-	/** The Python facts session to read Python tests with (facts/python-session.mjs);
-	    default: a new one over the repository. */
+	/** The facts session to read the tests with (facts/session.mjs); default: a new one
+	    over the repository. */
 	readonly facts?: unknown;
 };
 

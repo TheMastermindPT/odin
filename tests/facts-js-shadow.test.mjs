@@ -1,9 +1,10 @@
-// tests/facts-js-shadow.test.mjs: the JS/TS facts adapter in shadow beside the text
-// scanner, which decides (skills/_shared/facts/shadow.mjs, js-compare.mjs). With
-// `facts.shadow` on, each JS/TS test the slice preflight located is read by ast-grep too,
-// in one call, and every place the two do not agree is a line of
-// `<git-common-dir>/odin/facts-shadow.jsonl`, then one summary. The preflight's output
-// never changes with it. Off, nothing runs and nothing is written.
+// tests/facts-js-shadow.test.mjs: the text scanner in shadow beside the JS/TS facts of
+// ast-grep, which decide (skills/_shared/facts/shadow.mjs, js-compare.mjs). With
+// `facts.shadow` on, each JS/TS test the slice preflight located is placed by the scanner
+// too, and every place the two do not agree is a line of
+// `<git-common-dir>/odin/facts-shadow.jsonl`, then one summary. The facts are the run's
+// own: ast-grep is not started again. The preflight's output never changes with it. Off,
+// nothing is written.
 
 import { execFileSync, spawnSync } from "node:child_process";
 import {
@@ -18,6 +19,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { jsEngine } from "../skills/_shared/facts/js-session.mjs";
+import { pythonEngine } from "../skills/_shared/facts/python-session.mjs";
+import { factsSession } from "../skills/_shared/facts/session.mjs";
 import { runFactsShadow } from "../skills/_shared/facts/shadow.mjs";
 import { realPath } from "../skills/_shared/real-path.mjs";
 import { itReal } from "./helpers/real-ast-grep.ts";
@@ -63,10 +67,17 @@ const logOf = (dir) =>
 		.split("\n")
 		.map((line) => JSON.parse(line));
 
+/** A session over `dir`, as a run has one; `options` are its JS/TS engine's. */
+const session = (dir, options = {}) =>
+	factsSession([
+		pythonEngine({ root: dir, env: { PATH: "" } }),
+		jsEngine({ root: dir, ...options }),
+	]);
+
 /** Hands the shadow the located tests `asks` (`[path, text, title]`). */
-const shadowRun = (dir, asks, options = {}) =>
+const shadowRun = (dir, asks, options) =>
 	runFactsShadow(
-		{ root: dir, ...options },
+		{ root: dir, facts: session(dir, options) },
 		asks.map(([path, source, title]) => ({ path, source, title })),
 	);
 
@@ -95,10 +106,10 @@ describe("the syntax tree beside the scanner (real ast-grep)", () => {
 			expect(log[0]).toMatchObject({
 				kind: "summary",
 				lang: "js",
-				verdict: "scanner",
+				verdict: "ast",
 				zone: "test-range",
 				status: "ok",
-				tool: { version: expect.stringMatching(/^\d/), how: "PATH" },
+				tool: { bin: expect.any(String), how: "PATH" },
 				calls: 1,
 				sources: 40,
 				compared: 40,
@@ -110,7 +121,7 @@ describe("the syntax tree beside the scanner (real ast-grep)", () => {
 	);
 
 	itReal(
-		"B11: a skip only the syntax tree reads is one disagreement line; the scanner decides",
+		"B11: a skip only the syntax tree reads is one disagreement line; the tree decides",
 		() => {
 			const dir = repo();
 			shadowRun(dir, [["web/a.spec.ts", ANNOTATED, "B3: w"]]);
@@ -118,7 +129,7 @@ describe("the syntax tree beside the scanner (real ast-grep)", () => {
 			expect(line).toMatchObject({
 				kind: "disagreement",
 				lang: "js",
-				verdict: "scanner",
+				verdict: "ast",
 				zone: "test-range",
 				path: "web/a.spec.ts",
 				test: "B3: w",
@@ -165,13 +176,16 @@ describe("the syntax tree beside the scanner (real ast-grep)", () => {
 describe("no answer is never agreement", () => {
 	it("B18: no ast-grep is an unavailable summary; nothing is compared", () => {
 		const dir = repo();
-		shadowRun(dir, [["a.test.ts", ANNOTATED, "B3: w"]], { env: { PATH: "" } });
+		shadowRun(dir, [["a.test.ts", ANNOTATED, "B3: w"]], {
+			env: { PATH: "" },
+			required: false,
+		});
 		expect(logOf(dir)).toEqual([
 			expect.objectContaining({
 				kind: "summary",
 				lang: "js",
 				status: "unavailable",
-				why: "no ast-grep or sg on PATH",
+				why: "none is on PATH",
 				tool: null,
 				calls: 0,
 				tests: 1,
@@ -188,7 +202,7 @@ describe("no answer is never agreement", () => {
 				? { status: 0, stdout: "ast-grep 0.44.0\n", stderr: "" }
 				: { status: 101, stdout: "", stderr: "panicked\n" };
 		shadowRun(dir, [["a.test.ts", ANNOTATED, "B3: w"]], {
-			astGrep: process.execPath,
+			configured: process.execPath,
 			spawn,
 		});
 		expect(logOf(dir).at(-1)).toMatchObject({
@@ -209,8 +223,7 @@ describe("no answer is never agreement", () => {
 				["a.test.ts", ANNOTATED, "B3: w"],
 			],
 			{
-				env: { PATH: "" },
-				astGrep: process.execPath,
+				configured: process.execPath,
 				spawn: () => {
 					throw new Error("no room left");
 				},
@@ -276,21 +289,15 @@ const preflightRepo = () => {
 
 describe("B21: the preflight's output is the same, shadow on or off", () => {
 	it(
-		"off: no log; on with no ast-grep: the same output and an unavailable summary",
+		"with no usable ast-grep the run stops the same, and nothing is logged",
 		() => {
 			const { dir, run } = preflightRepo();
-			const off = run({ shadow: false });
-			expect(off.status).toBe(0);
-			expect(off.stdout).toContain("preflight: ");
+			const astGrep = "../no/such/tool";
+			const off = run({ shadow: false, astGrep });
+			expect(off).toMatchObject({ status: 2, stdout: "" });
+			expect(off.stderr).toContain(`facts.astGrep ${astGrep} does not exist`);
+			expect(run({ shadow: true, astGrep })).toEqual(off);
 			expect(existsSync(LOG(dir))).toBe(false);
-			expect(run({ shadow: true, astGrep: "../no/such/tool" })).toEqual(off);
-			expect(logOf(dir)).toEqual([
-				expect.objectContaining({
-					lang: "js",
-					status: "unavailable",
-					why: "facts.astGrep ../no/such/tool does not exist",
-				}),
-			]);
 		},
 		TIMEOUT,
 	);
@@ -300,6 +307,8 @@ describe("B21: the preflight's output is the same, shadow on or off", () => {
 		() => {
 			const { dir, run } = preflightRepo();
 			const off = run({ shadow: false });
+			expect(off).toMatchObject({ status: 0, stderr: "" });
+			expect(existsSync(LOG(dir))).toBe(false);
 			expect(run({ shadow: true })).toEqual(off);
 			expect(logOf(dir)[0]).toMatchObject({
 				kind: "disagreement",

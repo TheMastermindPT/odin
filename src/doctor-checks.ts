@@ -43,6 +43,7 @@ export const CHECK_IDS = [
 	"runners",
 	"config",
 	"python",
+	"ast_grep",
 	"lanes",
 	"guidance",
 	"odin_ignore",

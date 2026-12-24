@@ -49,9 +49,9 @@
 // evidence; null (not configured) when left out.
 //
 // `facts` holds `{ shadow?, python?, astGrep? }`: `shadow` true runs the text scanner
-// beside the Python facts adapter and, for JS/TS tests, ast-grep beside the scanner, and
+// beside the parsers that decide, Python's `ast` and, for JS/TS tests, ast-grep, and
 // logs where they disagree (facts/shadow.mjs); false when left out. `python` is the
-// interpreter the adapter runs and `astGrep` the ast-grep (each a path from the repository
+// interpreter that reads Python and `astGrep` the ast-grep (each a path from the repository
 // root), before any it would look for (facts/python-find.mjs, facts/ast-grep-find.mjs);
 // looked up when left out.
 //
@@ -484,9 +484,8 @@ const architectureOf = (section) => {
 // `facts`: `shadow` true runs the text scanner beside the Python facts adapter, which
 // decides (facts/shadow.mjs). Off when left out. `python`: the adapter's interpreter, a
 // path from the repository root; looked up (facts/python-find.mjs) when left out. For
-// JS/TS tests the scanner decides and `shadow` runs ast-grep beside it, the one `astGrep`
-// names the same way, outside the repository; looked up on PATH when left out
-// (facts/ast-grep-find.mjs).
+// JS/TS tests ast-grep decides, the one `astGrep` names the same way, outside the
+// repository; looked up on PATH when left out (facts/ast-grep-find.mjs).
 const FACTS_DEFAULTS = { shadow: false };
 export const FACTS_KEYS = [...Object.keys(FACTS_DEFAULTS), "python", "astGrep"];
 const FACTS_EXAMPLE = ` — example: ${JSON.stringify({ shadow: true })}`;

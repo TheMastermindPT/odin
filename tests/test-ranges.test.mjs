@@ -8,6 +8,7 @@ import {
 	scanTests,
 	testFrame,
 } from "../skills/_shared/test-ranges.mjs";
+import { FAR_HEADS } from "./helpers/far-heads.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
 const TITLE = "B1: parses a line";
@@ -55,10 +56,12 @@ describe("locateTest: a comment is never part of a call's name", () => {
 
 	it.each([
 		["a regular expression", `/x/.test(${q});`],
-		["an optional member", `a?.it${call}`],
-		["a member of an element", `a[0].test(${q});`],
+		["an optional member", `a?.it(${q});`],
+		["a member of an element", `a[0].test(${q}, { a: 1 });`],
 		["a member after a comment", `a() // c.\n  .test(${q});`],
-	])("test on %s is a method of something else, no test", (_name, code) => {
+		["a value in brackets", `a.test(${q}, (b));`],
+		["a word that holds no function", `a.test(${q}, null);`],
+	])("test on %s with no function is a method, no test", (_name, code) => {
 		expect(locateTest(`${code}\n`, TITLE, "a.test.ts")).toMatchObject({
 			ok: true,
 			found: false,
@@ -66,13 +69,12 @@ describe("locateTest: a comment is never part of a call's name", () => {
 	});
 
 	it.each([
-		["require", `require("node:test").test`],
-		["require over lines", `require("node:test") // it.\n\t.test`],
-		["a dynamic import", `(await import("vitest")).it`],
-		["a dynamic import with a cast", `(await import("vitest") as Any).it`],
+		...FAR_HEADS,
+		`require("node:test") // it.\n\t.test`,
+		`(await import("vitest") as Any).it`,
 	])(
-		"a test of a module loaded in place by %s is found, with its skip",
-		(_name, callee) => {
+		"a test on what Odin does not know (%s) is found when a function follows, with its skip",
+		(callee) => {
 			const at = (code) => locateTest(code, TITLE, "a.test.mts");
 			expect(at(`${callee}${call}`)).toMatchObject({
 				found: true,
@@ -86,12 +88,21 @@ describe("locateTest: a comment is never part of a call's name", () => {
 	);
 
 	it.each([
-		["an optional member of a loaded module", `require("x")?.it${call}`],
-		["a call of a longer name", `myrequire("x").it${call}`],
-		["a call of a method", `a.require("x").it${call}`],
-		["a parenthesis holding something else", `(await load("x")).it${call}`],
-	])("%s is no loaded test module", (_name, code) => {
-		expect(locateTest(code, TITLE, "a.test.mjs").found).toBe(false);
+		["a plain name", `a.it(${q}, fn);`],
+		["an options object before it", `a.it(${q}, { b: { c: 1 } }, () => {});`],
+		["a type", `a.it(${q}, (b: C): void => {});`],
+		["a table before the title", `a.it.each([1])(${q}, (b) => {});`],
+	])("a function counts as one with %s", (_name, code) => {
+		expect(locateTest(code, TITLE, "a.test.ts").found).toBe(true);
+	});
+
+	it("a describe on what Odin does not know skips its tests, and is no test", () => {
+		const code = `a.describe.skip("g", () => { it${call} });\n`;
+		expect(locateTest(code, TITLE, "a.test.ts").skipped).toBe("unconditional");
+		expect(locateTest(code, "g", "a.test.ts")).toMatchObject({
+			found: false,
+			describe: true,
+		});
 	});
 
 	it.each([

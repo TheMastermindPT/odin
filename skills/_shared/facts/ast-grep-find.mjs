@@ -1,39 +1,29 @@
-// facts/ast-grep-find.mjs: which ast-grep the JS/TS facts adapter runs:
+// facts/ast-grep-find.mjs: which ast-grep reads the JS/TS tests:
 //
 //   1. `.odin/config.json` `facts.astGrep` (a path, from the repository root). Final: one
 //      that cannot be used is no ast-grep, never a reason to look further.
-//   2. `ast-grep`, then `sg`, on PATH.
+//   2. `ast-grep`, then `sg`, on PATH, in PATH order.
 //
 // One inside the repository being read (a committed file, its `node_modules/.bin`), its main
 // checkout or another of its worktrees, as written or once links are resolved, is anyone's
-// code and never runs. The one found must
-// say it is ast-grep: `sg` is another program on many Linux systems.
+// code and never runs: on PATH the next one is looked for, and the reason names the one
+// passed over, so a project that has ast-grep as a dev dependency is told why it does not
+// count. `sg` must say it is ast-grep: it is another program on many Linux systems.
 //
-// Importable: findAstGrep.
+// Looking starts no program, but for an `sg`. probeAstGrep asks a found one its version.
+//
+// Importable: findAstGrep, probeAstGrep, usableAstGrep.
 
-import { dirname, resolve } from "node:path";
+import { existsSync } from "node:fs";
+import { delimiter, dirname, join, resolve } from "node:path";
+import { AST_GREP_MIN_VERSION, isOldAstGrep } from "../ast-grep-tool.mjs";
 import { findCommand, spawnToolSync } from "../spawn-tool.mjs";
 import { listWorktrees } from "../worktrees.mjs";
 import { inRepository, shown } from "./python-find.mjs";
 
 const TIMEOUT_MS = 30_000;
-
-/** The file to run: `{ bin, how, name }`, or `{ why }`. */
-const located = (root, configured, env) => {
-	if (configured !== undefined) {
-		const bin = findCommand(resolve(root, configured), { env });
-		const name = `facts.astGrep ${configured}`;
-		return bin === ""
-			? { why: `${name} does not exist` }
-			: { bin, how: "configured", name };
-	}
-	for (const name of ["ast-grep", "sg"]) {
-		const bin = findCommand(name, { env });
-		if (bin !== "")
-			return { bin: resolve(bin), how: "PATH", name: `${name} on PATH` };
-	}
-	return { why: "no ast-grep or sg on PATH" };
-};
+const NEVER_RUN =
+	"is inside the repository, where anyone who changes the code could change it, so Odin never runs it";
 
 /** Every folder that holds the repository's files: `root`, its main checkout and its other
     worktrees; `root` alone when git names none (it is no repository). */
@@ -45,31 +35,88 @@ const checkouts = (root) => {
 	}
 };
 
-/** The ast-grep to run for the repository at `root`: `{ bin (absolute), version, how:
-    "configured" or "PATH" }`, or `{ why }` when none is usable. `configured` is the
-    `facts.astGrep` entry; `spawn` stands in for spawnToolSync in tests. */
-export const findAstGrep = ({
-	root,
-	configured,
-	env = process.env,
-	spawn = spawnToolSync,
-}) => {
-	const { why, bin, how, name } = located(root, configured, env);
-	if (why !== undefined) return { why };
-	if (checkouts(root).some((folder) => inRepository(folder, bin)))
-		return {
-			why: `ast-grep resolves inside the repository: ${configured ?? shown(root, bin)}`,
-		};
-	// In the tool's own folder: a Windows `.cmd` shim looks for `node` where it runs first,
-	// and the caller may stand in the repository.
+/** The version the program at `bin` gives, in its own folder (a Windows `.cmd` shim looks
+    for `node` where it runs first, and the caller may stand in the repository), or null
+    when it does not say it is ast-grep. */
+const versionOf = (bin, spawn) => {
 	const res = spawn(bin, ["--version"], {
 		cwd: dirname(bin),
 		encoding: "utf-8",
 		timeout: TIMEOUT_MS,
 		windowsHide: true,
 	});
-	const version = /^ast-grep\s+(\S+)/im.exec(String(res.stdout ?? ""))?.[1];
-	return res.status === 0 && version !== undefined
-		? { bin, version, how }
-		: { why: `${name} is not ast-grep` };
+	if (res.status !== 0) return null;
+	return /^ast-grep\s+(\S+)/im.exec(String(res.stdout ?? ""))?.[1] ?? null;
+};
+
+/** The files `name` is on PATH, in PATH order. */
+const onPath = (name, env) =>
+	String(env.PATH ?? env.Path ?? "")
+		.split(delimiter)
+		.filter(Boolean)
+		.map((dir) => findCommand(name, { env: { ...env, PATH: dir, Path: dir } }))
+		.filter((bin) => bin !== "")
+		.map((bin) => resolve(bin));
+
+/** The ast-grep a project has as a dev dependency, or none. */
+const installedIn = (root) =>
+	["ast-grep.cmd", "ast-grep"]
+		.map((name) => join(root, "node_modules", ".bin", name))
+		.filter(existsSync)
+		.slice(0, 1);
+
+const configuredOne = (root, configured, env, isInside) => {
+	const name = `facts.astGrep ${configured}`;
+	const bin = findCommand(resolve(root, configured), { env });
+	if (bin === "") return { why: `${name} does not exist` };
+	return isInside(bin)
+		? { why: `${name} ${NEVER_RUN}` }
+		: { bin, how: "configured" };
+};
+
+/** The ast-grep to run for the repository at `root`: `{ bin (absolute), how: "configured"
+    or "PATH" }`, or `{ why }` when there is none. `configured` is the `facts.astGrep`
+    entry; `spawn` stands in for spawnToolSync in tests. */
+export const findAstGrep = ({
+	root,
+	configured,
+	env = process.env,
+	spawn = spawnToolSync,
+}) => {
+	const folders = checkouts(root);
+	const isInside = (bin) => folders.some((folder) => inRepository(folder, bin));
+	if (configured !== undefined)
+		return configuredOne(root, configured, env, isInside);
+	const passed = [];
+	for (const name of ["ast-grep", "sg"])
+		for (const bin of onPath(name, env)) {
+			if (isInside(bin)) passed.push(shown(root, bin));
+			else if (name === "ast-grep" || versionOf(bin, spawn) !== null)
+				return { bin, how: "PATH" };
+		}
+	const [own] = [
+		...passed,
+		...installedIn(root).map((bin) => shown(root, bin)),
+	];
+	const none = "none is on PATH";
+	return { why: own === undefined ? none : `${none}, and ${own} ${NEVER_RUN}` };
+};
+
+/** What the found program at `bin` is: `{ version }`, or `{ why }` when it is no ast-grep
+    or one too old. */
+export const probeAstGrep = (bin, spawn = spawnToolSync) => {
+	const version = versionOf(bin, spawn);
+	if (version === null) return { why: `${bin} does not run as ast-grep` };
+	return isOldAstGrep(version)
+		? { why: `${bin} is ${version}, older than ${AST_GREP_MIN_VERSION}` }
+		: { version };
+};
+
+/** findAstGrep's answer with its `version`, once the program is asked: `{ bin, how,
+    version }`, or `{ why }` for none, a wrong or an old one. */
+export const usableAstGrep = (options) => {
+	const found = findAstGrep(options);
+	if (found.why !== undefined) return found;
+	const said = probeAstGrep(found.bin, options.spawn);
+	return said.why === undefined ? { ...found, ...said } : said;
 };

@@ -19,12 +19,18 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { AST_GREP_CHECKED_VERSION } from "../skills/_shared/ast-grep-langs.mjs";
-import { findAstGrep } from "../skills/_shared/facts/ast-grep-find.mjs";
+import { AST_GREP_MIN_VERSION } from "../skills/_shared/ast-grep-tool.mjs";
+import {
+	findAstGrep,
+	probeAstGrep,
+	usableAstGrep,
+} from "../skills/_shared/facts/ast-grep-find.mjs";
 import { runJsFacts } from "../skills/_shared/facts/js.mjs";
 import { jsAnswer } from "../skills/_shared/facts/js-tests.mjs";
 import { parseOdinConfig } from "../skills/_shared/odin-config.mjs";
 import { TEMP_PREFIX } from "../skills/_shared/odin-temp.mjs";
 import { realPath } from "../skills/_shared/real-path.mjs";
+import { FAR_HEADS } from "./helpers/far-heads.mjs";
 import { itReal } from "./helpers/real-ast-grep.ts";
 import { scaled } from "./helpers/timeout.mjs";
 
@@ -71,7 +77,7 @@ describe("where a test is and how it is skipped (real ast-grep)", () => {
 	itReal(
 		"the installed ast-grep is the version the rules were checked against",
 		() => {
-			expect(findAstGrep({ root: tempDir() }).version).toBe(
+			expect(usableAstGrep({ root: tempDir() }).version).toBe(
 				AST_GREP_CHECKED_VERSION,
 			);
 		},
@@ -262,25 +268,43 @@ describe("unsure is never a guess (real ast-grep)", () => {
 	);
 
 	itReal(
-		"a test of a module loaded where it is called is unsure, never absent",
+		"a test on anything Odin does not know is one when a function follows its title, live or skipped",
 		() => {
-			const text = [
-				'require("node:test").test("B7: a", () => {});',
-				'(await import("vitest")).it.only("B7: b", () => {});',
-				'require("./rules").test("B7: c");',
-				'require("x").run("B7: d");',
-			].join("\n");
-			const file = read({ "a.mjs": text }).get("a.mjs");
-			for (const [title, line] of [
-				["B7: a", 1],
-				["B7: b", 2],
-				["B7: c", 3],
-			])
-				expect(jsAnswer(file, title)).toEqual({
-					status: "unsure",
-					why: `the call at line ${line} is on a module loaded in place`,
+			const heads = FAR_HEADS;
+			const live = heads.map((head, n) => `${head}("B7: ${n}", () => {});`);
+			const skipped = heads.map(
+				(head, n) =>
+					`${head}.skip("S7: ${n}", { timeout: 1 }, async function () {});`,
+			);
+			const none = [
+				...heads.map((head, n) => `${head}("N7: ${n}");`),
+				'/x/.test("N7: r");',
+				'x.it("N7: v", { a: 1 });',
+			];
+			const others = [
+				'require("x")?.it("F7: a", fn);',
+				'runner().describe.skip("g", () => { it("D7: a", () => {}); });',
+				'runner().it.each([1])("E7: a", (x) => {});',
+			];
+			const text = [...live, ...skipped, ...none, ...others].join("\n");
+			const file = read({ "a.ts": text }).get("a.ts");
+			for (const n of heads.keys()) {
+				expect(jsAnswer(file, `B7: ${n}`).value, heads[n]).toMatchObject({
+					found: true,
+					lines: [n + 1, n + 1],
+					skipped: false,
 				});
-			expect(jsAnswer(file, "B7: d")).toEqual(ABSENT);
+				expect(jsAnswer(file, `S7: ${n}`).value, heads[n]).toMatchObject({
+					found: true,
+					skipped: "unconditional",
+				});
+				expect(jsAnswer(file, `N7: ${n}`)).toEqual(ABSENT);
+			}
+			expect(jsAnswer(file, "N7: r")).toEqual(ABSENT);
+			expect(jsAnswer(file, "N7: v")).toEqual(ABSENT);
+			expect(jsAnswer(file, "F7: a").value.found).toBe(true);
+			expect(jsAnswer(file, "D7: a").value.skipped).toBe("unconditional");
+			expect(jsAnswer(file, "E7: a").value.found).toBe(true);
 		},
 		TIMEOUT,
 	);
@@ -338,17 +362,32 @@ describe("unsure is never a guess (real ast-grep)", () => {
 
 describe("one call, and a call that fails", () => {
 	const source = { key: "k", ext: "ts", text: 'it("a", () => {});\n' };
+	/** The answer to the known line that every scan holds. */
+	const PROBE = {
+		ruleId: "call-TypeScript",
+		file: "odin-probe.ts",
+		range: {
+			byteOffset: { start: 0, end: 25 },
+			start: { line: 0 },
+			end: { line: 0 },
+		},
+		metaVariables: {
+			single: { FIRST: { range: { byteOffset: { start: 11, end: 14 } } } },
+		},
+	};
 	const ran = (result) => ({
 		status: 0,
-		stdout: "[]",
+		stdout: JSON.stringify([PROBE]),
 		stderr: "",
 		...result,
 	});
+	const flat = (folder) =>
+		readdirSync(folder).filter((name) => /^f\d/.test(name));
 
 	it("sources over the batch size go in more calls, and none is left out", () => {
 		const seen = [];
 		const spawn = (_bin, _args, { cwd }) => {
-			seen.push(readdirSync(cwd).length);
+			seen.push(flat(cwd).length);
 			return ran();
 		};
 		const sources = ["a", "b", "c"].map((key) => ({ ...source, key }));
@@ -373,13 +412,15 @@ describe("one call, and a call that fails", () => {
 			},
 		});
 		const spawn = (_bin, _args, { cwd }) => {
-			const files = readdirSync(cwd).map((name) => [
+			const files = flat(cwd).map((name) => [
 				name,
 				readFileSync(join(cwd, name), "utf-8"),
 			]);
 			return files.some(([, text]) => text.startsWith("dense"))
 				? ran({ status: null, error: overflow })
-				: ran({ stdout: JSON.stringify(files.map((f) => end(...f))) });
+				: ran({
+						stdout: JSON.stringify([PROBE, ...files.map((f) => end(...f))]),
+					});
 		};
 		const sources = Array.from({ length: 9 }, (_, n) => ({
 			key: `k${n}`,
@@ -420,6 +461,11 @@ describe("one call, and a call that fails", () => {
 
 	it.each([
 		["a crash", { status: 2, stderr: "boom\nmore" }, "ast-grep exited 2: boom"],
+		[
+			"an answer that has the known line wrong (an old ast-grep)",
+			{ stdout: "[]" },
+			"ast-grep read a known line wrong",
+		],
 		["no JSON", { stdout: "{not" }, "ast-grep printed no readable JSON"],
 		["no list", { stdout: "{}" }, "ast-grep printed no readable JSON"],
 		[
@@ -478,19 +524,24 @@ describe("which ast-grep runs", () => {
 	it("B19: facts.astGrep outside the repository is used, before PATH", () => {
 		const root = tempDir();
 		const bin = tool(tempDir());
-		const found = findAstGrep({
+		const search = {
 			root,
 			configured: bin,
 			env: on(join(tool(tempDir()), "..")),
 			spawn: AST_GREP,
+		};
+		expect(findAstGrep(search)).toEqual({ bin, how: "configured" });
+		expect(usableAstGrep(search)).toEqual({
+			bin,
+			version: "0.44.0",
+			how: "configured",
 		});
-		expect(found).toEqual({ bin, version: "0.44.0", how: "configured" });
 	});
 
 	it("its version is asked in its own folder, never where the caller stands", () => {
 		const bin = tool(tempDir());
 		const folders = [];
-		findAstGrep({
+		usableAstGrep({
 			root: tempDir(),
 			configured: bin,
 			spawn: (_bin, _args, { cwd }) => {
@@ -521,7 +572,9 @@ describe("which ast-grep runs", () => {
 				configured: bin,
 				spawn: AST_GREP,
 			});
-			expect(found.why).toBe(`ast-grep resolves inside the repository: ${bin}`);
+			expect(found.why).toContain(
+				`facts.astGrep ${bin} is inside the repository`,
+			);
 		}
 	});
 
@@ -540,15 +593,42 @@ describe("which ast-grep runs", () => {
 				...options,
 			});
 		const configured = `tools/ast-grep${EXE}`;
-		expect(refused({ configured })).toEqual({
-			why: `ast-grep resolves inside the repository: ${configured}`,
+		expect(refused({ configured }).why).toContain(
+			`facts.astGrep ${configured} is inside the repository`,
+		);
+		for (const folder of [root, outside]) {
+			const path = join(folder, folder === root ? "tools" : "bin");
+			expect(refused({ env: on(path) }).why).toMatch(
+				/^none is on PATH, and .+ is inside the repository, .+ never runs it$/,
+			);
+		}
+		const later = tempDir();
+		const bin = tool(later);
+		expect(refused({ env: on(join(root, "tools"), later) })).toEqual({
+			bin,
+			how: "PATH",
 		});
-		expect(refused({ env: on(join(root, "tools")) }).why).toMatch(
-			/^ast-grep resolves inside the repository: /,
+	});
+
+	it("a dev dependency is named as the one that does not count, on PATH or not", () => {
+		const root = tempDir();
+		tool(join(root, "node_modules", ".bin"), "ast-grep");
+		writeFileSync(join(root, "node_modules", ".bin", "ast-grep.cmd"), "");
+		expect(findAstGrep({ root, env: on(), spawn: AST_GREP }).why).toMatch(
+			/^none is on PATH, and node_modules\/\.bin\/ast-grep(?:\.cmd)? is inside the repository/,
 		);
-		expect(refused({ env: on(join(outside, "bin")) }).why).toMatch(
-			/^ast-grep resolves inside the repository: /,
+	});
+
+	it("one older than the rules need is refused, with both versions", () => {
+		const bin = tool(tempDir());
+		const said = (version) =>
+			probeAstGrep(bin, says(`ast-grep ${version}\n`)).why ?? "usable";
+		expect(said("0.23.1")).toBe(
+			`${bin} is 0.23.1, older than ${AST_GREP_MIN_VERSION}`,
 		);
+		expect(said("0.9.0")).toContain("older than");
+		for (const version of [AST_GREP_MIN_VERSION, "0.44.0", "1.0.0"])
+			expect(said(version)).toBe("usable");
 	});
 
 	it("sg is used only when it says it is ast-grep; a missing tool is named", () => {
@@ -558,15 +638,13 @@ describe("which ast-grep runs", () => {
 		const env = on(folder);
 		expect(findAstGrep({ root, env, spawn: AST_GREP })).toEqual({
 			bin,
-			version: "0.44.0",
 			how: "PATH",
 		});
+		const none = { why: "none is on PATH" };
 		expect(
 			findAstGrep({ root, env, spawn: says("Usage: sg group\n") }),
-		).toEqual({ why: "sg on PATH is not ast-grep" });
-		expect(findAstGrep({ root, env: on(), spawn: AST_GREP })).toEqual({
-			why: "no ast-grep or sg on PATH",
-		});
+		).toEqual(none);
+		expect(findAstGrep({ root, env: on(), spawn: AST_GREP })).toEqual(none);
 		expect(
 			findAstGrep({ root, configured: "../no/such", env, spawn: AST_GREP }),
 		).toEqual({ why: "facts.astGrep ../no/such does not exist" });

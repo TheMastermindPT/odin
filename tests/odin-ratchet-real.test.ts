@@ -39,6 +39,17 @@ describe("the real ast-grep is part of the gate", () => {
 		);
 	});
 
+	it("CI installs the devDependency's version outside the checkout too", () => {
+		const read = (path: string) =>
+			readFileSync(new URL(path, import.meta.url), "utf-8");
+		const pinned = JSON.parse(read("../package.json")).devDependencies[
+			"@ast-grep/cli"
+		];
+		expect(read("../.github/workflows/ci.yml")).toContain(
+			`- run: npm install --global @ast-grep/cli@${pinned}\n`,
+		);
+	});
+
 	it("@ast-grep/cli is a devDependency pinned to 0.44.0, never a runtime one", () => {
 		const pkg = JSON.parse(
 			readFileSync(new URL("../package.json", import.meta.url), "utf-8"),

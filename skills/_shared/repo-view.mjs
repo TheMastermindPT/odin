@@ -2,30 +2,41 @@
 // any file in it, and where a path written in a contract lives there.
 //
 // Each view keeps `located`, the tests locateIn placed in it (`{ path, title }` by
-// `[path, title]`): the slice preflight hands them to the Python facts shadow
+// `[path, title]`): the slice preflight hands them to the facts shadow
 // (facts/shadow.mjs).
 //
-// Both views of a pair share `facts`, the run's Python facts session
-// (facts/python-session.mjs): for a `.py` file, where a test is (locateIn), whether the
-// file holds it (holdsIn), the ids a title names (idsIn) and the tests named after a
-// behavior (titlesIn) are the ast facts' answers, the text scanner only a marked fallback
-// (facts/python-tests.mjs). The slice's changed test files of both sides are queued (read
-// in one git call per side) for the session's next call; queueTests adds the ones a
-// contract names, so one call holds every file a run asks about and no other.
+// Both views of a pair share `facts`, the run's facts session (facts/session.mjs): for a
+// file it reads, where a test is (locateIn), whether the file holds it (holdsIn), the ids
+// a title names (idsIn), the tests named after a behavior (titlesIn) and what stands
+// around a test (frameIn) are a parser's answers. In a `.py` file Python's own `ast`
+// decides, the text scanner only a marked fallback (facts/python-tests.mjs); in a JS/TS
+// file ast-grep decides, with no fallback (facts/js-decide.mjs). The text scanner answers
+// for a file no engine of the session reads. The slice's changed test files of both sides
+// are queued (read in one git call per side) for the session's next call; queueTests adds
+// the ones a contract names, so one call holds every file a run asks about and no other.
 //
 // Importable: git, pathList, repoViews, resolveTestPath, locateIn, holdsIn, idsIn,
-// titlesIn, describeTitlesIn, queueTests.
+// titlesIn, describeTitlesIn, computedIn, maybeComputedIn, frameIn, queueTests.
 
 import { spawnSync } from "node:child_process";
-import { pythonFacts } from "./facts/python-session.mjs";
+import {
+	computedJs,
+	holdsJs,
+	jsDescribesFor,
+	jsFrame,
+	jsTitlesFor,
+	locateJs,
+	mayStillHold,
+} from "./facts/js-decide.mjs";
 import {
 	holdsPython,
 	locatePython,
 	pythonIds,
 	pythonTitlesFor,
 } from "./facts/python-tests.mjs";
+import { testFacts } from "./facts/test-facts.mjs";
 import { isTest } from "./source-vocab.mjs";
-import { locateTest } from "./test-ranges.mjs";
+import { locateTest, testFrame } from "./test-ranges.mjs";
 import {
 	hasTitle,
 	isPython,
@@ -85,75 +96,129 @@ export const resolveTestPath = (repo, written) => {
 	return { path, also: matches.filter((f) => f !== path).sort() };
 };
 
-/** True when `view` answers for the file at `path` from the Python facts. */
-const byFacts = (view, path) => view.facts !== undefined && isPython(path);
+/** The facts' readers of a file by language, each `(facts, path, source, …)`. */
+const READERS = {
+	python: {
+		locate: locatePython,
+		holds: holdsPython,
+		ids: pythonIds,
+		titles: pythonTitlesFor,
+		describes: () => [],
+		computed: () => undefined,
+		frame: (_facts, path, source, title) => testFrame(source, title, path),
+	},
+	js: {
+		locate: locateJs,
+		holds: holdsJs,
+		ids: (_facts, path, source, title) => testIds(source, title, path),
+		titles: jsTitlesFor,
+		describes: jsDescribesFor,
+		computed: computedJs,
+		frame: jsFrame,
+	},
+};
 
-/** locateTest on the text of `path` in `view` (none read as empty), noted in the view's
-    `located` when it keeps one; a `.py` file's answer is the facts' (locatePython: maybe
-    `unsure`, or `{ ok: false, broken }`). */
+/** What the text scanner says of a file no engine of the session reads. */
+const SCANNER = {
+	locate: (_facts, path, source, title) => locateTest(source, title, path),
+	holds: (_facts, path, source, title) => hasTitle(source, title, path),
+	ids: (_facts, path, source, title) => testIds(source, title, path),
+	titles: (_facts, path, source, id) =>
+		isPython(path)
+			? titlesStartingWith(source, id, path)
+			: placedTitles(source, path, id)
+					.filter(({ at }) => !isOnlyDescribe(at))
+					.map(({ title }) => title),
+	describes: (_facts, path, source, id) =>
+		isPython(path)
+			? []
+			: placedTitles(source, path, id)
+					.filter(({ at }) => isOnlyDescribe(at))
+					.map(({ title }) => title),
+	computed: () => undefined,
+	frame: (_facts, path, source, title) => testFrame(source, title, path),
+};
+
+/** Who answers for the file at `path` of `view`. */
+const readerOf = (view, path) => {
+	if (!view.facts?.reads(path)) return SCANNER;
+	return isPython(path) ? READERS.python : READERS.js;
+};
+
+/** The answer `name` of the reader of `path` on its text in `view` (none read as empty). */
+const answerIn = (name, view, path, ...asked) =>
+	readerOf(view, path)[name](
+		view.facts,
+		path,
+		view.sourceOf(path) ?? "",
+		...asked,
+	);
+
+/** Where the test `title` is in the file at `path` of `view` (test-ranges.mjs
+    locateTest), noted in the view's `located` when it keeps one. The facts' answer may be
+    `unsure` (locatePython) or `{ ok: false, broken }`. */
 export const locateIn = (view, path, title) => {
 	view.located?.set(JSON.stringify([path, title]), { path, title });
-	const source = view.sourceOf(path) ?? "";
-	return byFacts(view, path)
-		? locatePython(view.facts, path, source, title)
-		: locateTest(source, title, path);
+	return answerIn("locate", view, path, title);
 };
 
 /** True when the file at `path` of `view` holds the test `title` (test-titles.mjs
-    hasTitle); for a `.py` file the facts' answer, null when they are broken. */
-export const holdsIn = (view, path, title) => {
-	const source = view.sourceOf(path) ?? "";
-	return byFacts(view, path)
-		? holdsPython(view.facts, path, source, title)
-		: hasTitle(source, title, path);
+    hasTitle); null when the facts cannot tell. */
+export const holdsIn = (view, path, title) =>
+	answerIn("holds", view, path, title);
+
+/** The test ids `title` names in the file at `path` of `view` (test-titles.mjs testIds). */
+export const idsIn = (view, path, title) => answerIn("ids", view, path, title);
+
+/** Why some test in the file at `path` of `view` may hold any title (its own is computed),
+    or undefined. */
+export const computedIn = (view, path) => answerIn("computed", view, path);
+
+/** Why the test `title` that `path` of `view` held may be among the computed titles of
+    `later.path` in `later.view`, noted for the run, or undefined: it is gone. */
+export const maybeComputedIn = (view, path, title, later) => {
+	if (readerOf(view, path) !== READERS.js || !view.facts.reads(later.path))
+		return undefined;
+	const sideOf = (side, at) => ({ path: at, source: side.sourceOf(at) ?? "" });
+	const why = mayStillHold(
+		view.facts,
+		sideOf(view, path),
+		sideOf(later.view, later.path),
+		title,
+	);
+	if (why !== undefined)
+		view.facts.note(later.path, `no test is titled "${title}", but ${why}`);
+	return why;
 };
 
-/** The test ids `title` names in the file at `path` of `view` (test-titles.mjs testIds);
-    for a `.py` file from the facts. */
-export const idsIn = (view, path, title) => {
-	const source = view.sourceOf(path) ?? "";
-	return byFacts(view, path)
-		? pythonIds(view.facts, path, source, title)
-		: testIds(source, title, path);
-};
+/** What stands around the test `title` in the file at `path` of `view` (test-ranges.mjs
+    testFrame). */
+export const frameIn = (view, path, title) =>
+	answerIn("frame", view, path, title);
 
-/** The strings starting `<id>:` in the JS/TS file at `path` of `view`, each with where
+/** The strings starting `<id>:` in the JS/TS `source` of `path`, each with where
     locateTest places it. */
-const placedTitles = (view, path, id) => {
-	const source = view.sourceOf(path) ?? "";
-	return titlesStartingWith(source, id, path).map((title) => ({
+const placedTitles = (source, path, id) =>
+	titlesStartingWith(source, id, path).map((title) => ({
 		title,
 		at: locateTest(source, title, path),
 	}));
-};
 
 /** True when locateTest read a title only as a describe's: no test holds it, and no
     comment does (a test commented out is kept, so the checks report it lost). */
 const isOnlyDescribe = (at) => at.describe === true && !at.commented;
 
 /** The titles named after the behavior `id` in the file at `path` of `view`
-    (test-titles.mjs titlesStartingWith); for a `.py` file from the facts. In any other
-    file every such string except one locateTest positively reads as a describe's title
-    (odin#68): a title it cannot place (a fixture's `adminTest(...)`, a variable, a
-    wrapper, `bench`) stays a test, so it is re-proved or reported, never dropped. */
-export const titlesIn = (view, path, id) => {
-	if (byFacts(view, path))
-		return pythonTitlesFor(view.facts, path, view.sourceOf(path) ?? "", id);
-	if (isPython(path))
-		return titlesStartingWith(view.sourceOf(path) ?? "", id, path);
-	return placedTitles(view, path, id)
-		.filter(({ at }) => !isOnlyDescribe(at))
-		.map(({ title }) => title);
-};
+    (test-titles.mjs titlesStartingWith). In a file that is no Python every such string
+    except one that is surely a describe's title (odin#68): a title no known call holds (a
+    fixture's `adminTest(...)`, a variable, a wrapper, `bench`) stays a test, so it is
+    re-proved or reported, never dropped. */
+export const titlesIn = (view, path, id) => answerIn("titles", view, path, id);
 
 /** The describe titles starting `<id>:` in the JS/TS file at `path` of `view` that title
-    no test (locateTest's `describe`), which titlesIn leaves out; none in a `.py` file. */
+    no test, which titlesIn leaves out; none in a `.py` file. */
 export const describeTitlesIn = (view, path, id) =>
-	isPython(path)
-		? []
-		: placedTitles(view, path, id)
-				.filter(({ at }) => isOnlyDescribe(at))
-				.map(({ title }) => title);
+	answerIn("describes", view, path, id);
 
 /** The texts of the root-relative `paths` at `commit`, read by one `git cat-file
     --batch`: a Map(path -> text), a path that is no blob left out (a name holding a line
@@ -212,16 +277,17 @@ const treeAt = (root, commit) => {
 	};
 };
 
-/** The Python files among `paths` (root-relative) in each of `views`, with that side's
-    text, each side read in one git call. A file the same on both sides is parsed once. */
-const pythonFiles = (views, paths) =>
+/** The files among `paths` (root-relative) the facts read, in each of `views`, with that
+    side's text, each side read in one git call. A file the same on both sides is parsed
+    once. */
+const factsFiles = (views, paths) =>
 	views.flatMap((view) => {
-		const held = paths.filter((p) => isPython(p) && view.tree.has(p));
+		const held = paths.filter((p) => view.facts.reads(p) && view.tree.has(p));
 		view.prime(held);
 		return held.map((path) => ({ path, source: view.sourceOf(path) ?? "" }));
 	});
 
-/** Queue for the facts' next call the Python test files the contract paths `written`
+/** Queue for the facts' next call the test files the contract paths `written`
     resolve to (resolveTestPath) on each side of `views`, or, for one missing on a side,
     the path `renamed(view, written)` gives (where a later commit renamed it, or null):
     the files a run will ask about beyond the ones its slice changed. */
@@ -235,7 +301,7 @@ export const queueTests = (views, written, renamed = () => null) =>
 		const paths = sides.flatMap((view) =>
 			written.map((w) => pathIn(view, w)).filter(Boolean),
 		);
-		return pythonFiles(sides, [...new Set(paths)]);
+		return factsFiles(sides, [...new Set(paths)]);
 	});
 
 /** The paths of one `git diff` from the base to the candidate; a git failure throws with
@@ -264,14 +330,14 @@ const renamesOf = (root, base, candidate) => {
 
 /** The candidate's and the base's trees, each with the files the slice changed,
     root-relative: `{ candidate, base }`, each `{ tree, changed, sourceOf, facts }`.
-    `facts` is the run's Python facts session (a new one over `root` when left out). The
+    `facts` is the run's facts session (a new one over `root` when left out). The
     candidate's view also has `base`, the base's, and `renamedFrom()`, the files the slice
     renamed (renamesOf, read once, when first asked), for changed-tests.mjs. */
 export const repoViews = (
 	root,
 	base,
 	candidate,
-	facts = pythonFacts({ root }),
+	facts = testFacts({ root }),
 ) => {
 	const changed = new Set(
 		diffPaths(root, ["--name-only", "--no-renames"], base, candidate),
@@ -292,7 +358,7 @@ export const repoViews = (
 		base: baseView,
 	};
 	facts.queue(() =>
-		pythonFiles(
+		factsFiles(
 			[views.base, views.candidate],
 			[...changed].filter((path) => isTest(path)),
 		),

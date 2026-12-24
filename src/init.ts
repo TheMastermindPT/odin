@@ -60,6 +60,7 @@ import {
 import { gitProblem, listFiles } from "./git.ts";
 import { KEPT_PROBES, ODIN_PROBE, probeIgnored } from "./ignore-probe.ts";
 import {
+	astGrepNotes,
 	planConfig,
 	pointsAtSchema,
 	runnerNotes,
@@ -315,6 +316,7 @@ const plan = (at: Setup): Plan => {
 		configuredMutation: current.parsed.mutation.command,
 		diagnostics: [
 			...ignore.diagnostics,
+			...astGrepNotes(at.root, proposed.parsed),
 			...runnerNotes(at.root, proposed.parsed),
 		],
 		files: [ignore.file, config, ...schemaFiles],

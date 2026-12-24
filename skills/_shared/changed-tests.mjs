@@ -5,7 +5,7 @@
 // reprove-red about the tests that failed (reprove-unchanged.mjs).
 //
 // A test is compared by its own text (repo-view.mjs locateIn: decorators and an `it.each`
-// table included) and by the skips, marks and tables of what encloses it (testFrame), at
+// table included) and by the skips, marks and tables of what encloses it (frameIn), at
 // the path its file had at the base: a test that only moved, in its file or with it, is
 // unchanged. A change elsewhere (a helper, a fixture) is not seen, so a
 // test proved by one is named by its title on a Test line.
@@ -17,8 +17,7 @@
 //
 // Importable: sinceBase.
 
-import { locateIn } from "./repo-view.mjs";
-import { testFrame } from "./test-ranges.mjs";
+import { frameIn, locateIn } from "./repo-view.mjs";
 import { hasTitle } from "./test-titles.mjs";
 
 /** The text of `path` in `view`, whose tree holds it; throws when git cannot read it. */
@@ -46,7 +45,7 @@ const compared = (before, after) => {
 };
 
 /** The state of a test whose own text did not change, from what stands around it on each
-    side (testFrame). */
+    side (frameIn). */
 const framed = (before, after) => {
 	if (before.copies > 1 || after.copies > 1)
 		return { state: "unsure", why: "the file holds its title more than once" };
@@ -54,6 +53,12 @@ const framed = (before, after) => {
 	const why = before.unseen ?? after.unseen;
 	return why === undefined ? { state: "unchanged" } : { state: "unsure", why };
 };
+
+/** True when the base's text `old` of `path` holds `title`, in a test or not. A template
+    title may hold a template of its own, which only a parser reads whole. */
+const holdsText = (base, path, title, old) =>
+	hasTitle(old, title, path) ||
+	(title.includes("${") && locateIn(base, path, title).found === true);
 
 /** What the slice made of the test `title` in the file at `path` of its candidate's `view`
     (repo-view.mjs repoViews): `{ state: "changed" | "unchanged" }`, or
@@ -63,13 +68,13 @@ export const sinceBase = (view, path, title) => {
 	const prior = base.tree.has(path) ? path : view.renamedFrom().get(path);
 	if (prior === undefined) return CHANGED;
 	const old = readable(base, prior, "base");
-	const now = readable(view, path, "candidate");
-	if (!hasTitle(old, title, prior)) return CHANGED;
+	readable(view, path, "candidate");
+	if (!holdsText(base, prior, title, old)) return CHANGED;
 	const own = compared(
 		locateIn(base, prior, title),
 		locateIn(view, path, title),
 	);
 	return own.state === "unchanged"
-		? framed(testFrame(old, title, prior), testFrame(now, title, path))
+		? framed(frameIn(base, prior, title), frameIn(view, path, title))
 		: own;
 };

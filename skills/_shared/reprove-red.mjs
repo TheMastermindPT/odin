@@ -168,7 +168,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { pythonFacts } from "./facts/python-session.mjs";
+import { testFacts } from "./facts/test-facts.mjs";
 import {
 	checkoutFolders,
 	createGuard,
@@ -1262,8 +1262,7 @@ const checkedPlaces = ({ top, cwd, python, linkArgs }) => {
     changed `from` its base on; made once, when a red run first asks. */
 const sliceViewOf = (top, { from, commit }, config) =>
 	once(() => {
-		const configured = config.facts.python;
-		const facts = pythonFacts({ root: top, configured });
+		const facts = testFacts({ root: top, facts: config.facts });
 		return repoViews(top, from, commit, facts).candidate;
 	});
 

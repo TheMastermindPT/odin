@@ -27,13 +27,15 @@
 //
 // Which names register or group tests, and how a name skips, is js-test-names.mjs's.
 //
-// Importable (pure): locateTest, testFrame, scanTests, isWrittenTitle.
+// Importable (pure): locateTest, testFrame, scanTests.
 
 import {
+	DESCRIBE_HEADS,
 	groupsTests as isGroupName,
 	registersTest as isTestName,
 	skipOfName,
 	strongest,
+	TEST_HEADS,
 } from "./js-test-names.mjs";
 import {
 	openElement,
@@ -43,12 +45,19 @@ import {
 	textStep,
 	typeArgumentStep,
 } from "./jsx-scan.mjs";
-import { isLiteralJsTable, isLiteralPythonMarks } from "./test-tables.mjs";
+import {
+	IN_BLOCK,
+	IN_TABLE,
+	isLiteralJsTable,
+	isLiteralPythonMarks,
+} from "./test-tables.mjs";
 import {
 	enclosingClasses,
 	enclosingClassLines,
+	escapedFor,
 	indentOf,
 	isPython,
+	isWrittenTitle,
 	PY_DEF,
 } from "./test-titles.mjs";
 import {
@@ -285,6 +294,7 @@ const closeBracket = (scan, source, i) => {
 	if (top === undefined) throw new Unbalanced();
 	if (top.ch === "${" && source[i] === "}") return "template";
 	if (OPEN[top.ch] !== source[i]) throw new Unbalanced();
+	if (top.ch === "{") scan.braces.set(top.at, i);
 	if (top.ch === "(") {
 		scan.parens.set(top.at, i);
 		scan.opens.set(i, top.at);
@@ -367,6 +377,7 @@ const scanJs = (source, path) => {
 		comments: [],
 		parens: new Map(),
 		opens: new Map(),
+		braces: new Map(),
 		callees: new Map(),
 		templates: new Map(),
 		typeMarks: [],
@@ -415,28 +426,69 @@ const nameStart = (code, end) => {
 	}
 };
 
-const DYNAMIC_IMPORT = /^\(\s*await\s+import\s*\(/;
-
-/** True when the code before `end` is a module loaded in place: `require(…)`, or
-    `(await import(…))`. */
-const endsInModule = (scan, end) => {
-	const { code, opens } = scan;
-	const open = opens.get(backOver(SPACE, code, end) - 1);
-	if (open === undefined) return false;
-	if (DYNAMIC_IMPORT.test(code.slice(open, end))) return true;
-	const at = backOver(SPACE, code, open);
-	const start = nameStart(code, at);
-	return code.slice(Math.max(start, 0), at) === "require";
+/** True when the name starting at `start` hangs on a dot (`/x/.test`, `a?.it`), never on
+    the last one of a spread (`...it`). */
+const isMemberAt = (code, start) => {
+	const dot = backOver(SPACE, code, start) - 1;
+	return code[dot] === "." && !(code[dot - 1] === "." && code[dot - 2] === ".");
 };
 
-/** True when the name starting at `start` hangs on a member's dot (`/x/.test`, `a?.it`):
-    never on the last one of a spread (`...it`), nor on that of a module loaded in place
-    (`require("node:test").test`), whose names are the runner's own. */
-const isMemberAt = (scan, start) => {
-	const { code } = scan;
-	const dot = backOver(SPACE, code, start) - 1;
-	const isSpread = code[dot - 1] === "." && code[dot - 2] === ".";
-	return code[dot] === "." && !isSpread && !endsInModule(scan, dot);
+const isHead = (name) => TEST_HEADS.has(name) || DESCRIBE_HEADS.has(name);
+
+/** The name at `start`..`end` of `code` from its first test or describe name on, and
+    whether that hangs on something else (`isFar`): `it.skip` for `vitest.it.skip` and for
+    `runner().it.skip`. A name that holds none is kept whole. */
+const headed = (code, start, end) => {
+	const names = [...code.slice(start, end).matchAll(/[\w$]+/g)];
+	const at = Math.max(
+		names.findIndex(([name]) => isHead(name)),
+		0,
+	);
+	return {
+		name: names
+			.slice(at)
+			.map(([name]) => name)
+			.join("."),
+		start: start + (names[at]?.index ?? 0),
+		isFar: at > 0 || isMemberAt(code, start),
+	};
+};
+
+/** The index of the first character that is no space from `at` on in `code`. */
+const skipSpace = (code, at) => {
+	let i = at;
+	while (i < code.length && SPACE.test(code[i])) i++;
+	return i;
+};
+
+/** Where the next argument after the one that ends at `end` starts, or -1. */
+const nextArgument = ({ code }, end) => {
+	const comma = skipSpace(code, end);
+	return code[comma] === "," ? skipSpace(code, comma + 1) : -1;
+};
+
+const FUNCTION =
+	/(?:async\b\s*)?(?:(function\b|[A-Za-z_$][\w$]*\s*=>|<)|\()|((?!(?:true|false|null|undefined|this|super)\b)[A-Za-z_$][\w$]*\s*[,)])/y;
+
+/** True when a function is written at `at`, or a plain name, which may hold one. */
+const isFunctionAt = ({ code, parens }, at) => {
+	FUNCTION.lastIndex = Math.max(at, 0);
+	const found = at < 0 ? null : FUNCTION.exec(code);
+	if (found === null) return false;
+	if (found[1] !== undefined || found[2] !== undefined) return true;
+	const close = parens.get(FUNCTION.lastIndex - 1);
+	return /^\s*(?:=>|:)/.test(code.slice(close + 1, close + 200));
+};
+
+/** True when a function follows the argument that ends at `end`: next, or after an options
+    object written in place. */
+const isFollowed = (scan, end) => {
+	const next = nextArgument(scan, end);
+	if (isFunctionAt(scan, next)) return true;
+	const close = scan.braces.get(next);
+	return (
+		close !== undefined && isFunctionAt(scan, nextArgument(scan, close + 1))
+	);
 };
 
 /** Where the callee ending at `at` starts once an `.each(…)` table or a tagged
@@ -460,12 +512,11 @@ const beforeTypes = (scan, end) => {
 
 /** True when reading `callee` wrongly could hide a test, invent one or change its skip. */
 const mattersToTests = (callee) =>
-	registersTest(callee) || skipKind(callee) !== false;
+	(!callee.isFar && registersTest(callee)) || skipKind(callee) !== false;
 
-/** The callee of the call whose `(` is at `open`: `{ name, start, isMember }`, stepping
-    over an `.each(…)` table or tagged template before the parenthesis and the type
-    arguments of either call; null when none. `isMember` is true for a name that hangs on
-    something else (`/x/.test(…)`): a method, whatever its name. Throws Unbalanced when a
+/** The callee of the call whose `(` is at `open`: `{ name, start, isFar }` (headed),
+    stepping over an `.each(…)` table or tagged template before the parenthesis and the
+    type arguments of either call; null when none. Throws Unbalanced when a
     test's or a skip's name may be either a callee with type arguments or a compared
     value. */
 const readCallee = (scan, open) => {
@@ -474,11 +525,7 @@ const readCallee = (scan, open) => {
 	const end = backOver(SPACE, scan.code, table.at);
 	const start = nameStart(scan.code, end);
 	if (start < 0) return null;
-	const callee = {
-		name: scan.code.slice(start, end).replace(/\s+/g, ""),
-		start,
-		isMember: isMemberAt(scan, start),
-	};
+	const callee = headed(scan.code, start, end);
 	const sure = call.sure && table.sure;
 	if (!sure && mattersToTests(callee)) throw new Unbalanced();
 	return callee;
@@ -520,21 +567,22 @@ const lineOf = (scan, source, index) => {
 };
 
 /** True when `callee` registers a test (`it`, `test.only`, `it.concurrent.skip`, …). */
-const registersTest = (callee) =>
-	!callee.isMember && isTestName(partsOf(callee));
+const registersTest = (callee) => isTestName(partsOf(callee));
 
 /** True when `callee` groups tests (`describe`, `describe.skip`, `test.describe.serial`,
     …). */
-const groupsTests = (callee) =>
-	!callee.isMember && isGroupName(partsOf(callee));
+const groupsTests = (callee) => isGroupName(partsOf(callee));
 
-/** The callee of the call that `str` is the first argument of, or null. */
+/** The callee of the call that `str` is the first argument of, or null. A name on anything
+    Odin does not know (`runner().it(…)`) counts only when a function follows: without one
+    it is a method like any other (`/x/.test("a")`). */
 const titledCallee = (scan, str) => {
 	const open = str.parents.at(-1);
 	if (open === undefined || scan.code.slice(open + 1, str.start).trim() !== "")
 		return null;
 	const callee = calleeOf(scan, open);
-	return callee === null ? null : { callee, open };
+	if (callee === null) return null;
+	return callee.isFar && !isFollowed(scan, str.end) ? null : { callee, open };
 };
 
 /** True when `str` is the title of a call that groups tests (a describe). */
@@ -559,14 +607,6 @@ const callOf = (scan, source, str) => {
 		skipped: strongest([callee, ...outer].map(skipKind)),
 	};
 };
-
-const escapedFor = (title, quote) =>
-	title.replaceAll("\\", "\\\\").replaceAll(quote, `\\${quote}`);
-
-/** True when a string written `raw` between two `quote`s is `title` as a whole: as the
-    title reads, or as it is written. */
-export const isWrittenTitle = ({ raw, quote }, title) =>
-	raw === escapedFor(title, quote) || raw === title;
 
 /** The strings of a scanned file by how they are written, grouped once per scan. */
 const stringsByRaw = (scan) => {
@@ -651,9 +691,6 @@ const classMarks = (lines, at) => {
 		...(first < 0 ? [] : pytestmarksIn(lines, body, indentOf(lines[first]))),
 	];
 };
-
-const IN_TABLE = "its table is not written out in place";
-const IN_BLOCK = "it is made inside a loop or another block";
 
 const PY_BLOCK =
 	/^\s*(?:async\s+)?(?:for|while|if|elif|else|try|except|finally|with|match|case)\b/;

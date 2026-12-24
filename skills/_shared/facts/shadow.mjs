@@ -3,7 +3,7 @@
 // `.odin/config.json` `facts.shadow`. The run's result and output never change.
 //
 // The slice preflight hands over the Python tests it located (locatedTests: each `{ path,
-// title, source }` its views noted) and its facts session (facts/python-session.mjs), so
+// title, source }` its views noted) and its facts session (facts/session.mjs), so
 // the shadow asks for facts the run already has and adds no interpreter call. It places
 // each test with locateTest too. `<git-common-dir>/odin/facts-shadow.jsonl` (shared by
 // every worktree) gets one line per place the scanner does not agree with ast, then one
@@ -26,9 +26,9 @@
 // comment lines it keeps at a test's end (its `text` leaves them out too). A log that
 // cannot be written is one `facts-shadow: broken:` line on stderr.
 //
-// JS/TS tests are compared too, with the syntax tree ast-grep reads (facts/js-compare.mjs):
-// there the scanner still decides, so their lines hold `"lang":"js","verdict":"scanner"`,
-// and they end with their own summary, which names the `tool` in place of `venvs`.
+// JS/TS tests are compared too, with the syntax tree ast-grep read for the run, which
+// decides (facts/js-compare.mjs): their lines hold `"lang":"js"`, and they end with their
+// own summary, which names the `tool` in place of `venvs`.
 //
 // Importable: locatedTests, runFactsShadow, compareFiles (odin facts-sweep).
 
@@ -41,8 +41,9 @@ import { isJs } from "./js.mjs";
 import { compareJsFiles } from "./js-compare.mjs";
 import { odinVersion } from "./odin-version.mjs";
 import { pythonAnswer } from "./python.mjs";
-import { blobOf, pythonFacts } from "./python-session.mjs";
+import { pythonFacts } from "./python-session.mjs";
 import { scannerValue } from "./python-tests.mjs";
+import { blobOf } from "./session.mjs";
 
 const ZONE = "test-range";
 const VERDICT = "ast";
@@ -246,7 +247,7 @@ const logPath = (root) => {
 	return resolve(res.stdout.trim(), "odin", "facts-shadow.jsonl");
 };
 
-/** The Python tests the slice preflight's views located (repo-view.mjs locateIn), each
+/** The tests the slice preflight's views located (repo-view.mjs locateIn), each
     `{ path, title, source }` with the text of its side. */
 export const locatedTests = (views) =>
 	[views.base, views.candidate].flatMap((view) =>
@@ -257,17 +258,16 @@ export const locatedTests = (views) =>
 		})),
 	);
 
-/** The log lines of the JS/TS tests among `asks`, none when there are none; a side that
-    does not hold the file has nothing to compare. */
-const jsLines = ({ root, astGrep, env, spawn }, asks) => {
-	const held = asks.filter(({ path, source }) => isJs(path) && source !== "");
+/** The log lines of the JS/TS tests among `asks`, none when there are none or the session
+    does not read them; a side that does not hold the file has nothing to compare. */
+const jsLines = ({ facts }, asks) => {
+	const isRead = (path) => isJs(path) && facts?.reads(path);
+	const held = asks.filter(({ path, source }) => isRead(path) && source !== "");
 	const files = askedFiles(held).map((file) => ({
 		...file,
 		titles: file.titles(),
 	}));
-	return files.length === 0
-		? []
-		: compareJsFiles(files, { root, configured: astGrep, env, spawn });
+	return files.length === 0 ? [] : compareJsFiles(files, { facts });
 };
 
 /** Appends the lines `compare()` gives to the log of the repository at `root`, writing
@@ -288,10 +288,10 @@ const appendLines = (root, compare) => {
 
 /** Places each of the located tests `asks` (`{ path, title, source }`) with the scanner,
     compares it with the facts of its language and appends the log (see the header):
-    `root` is the repository, `facts` the run's Python facts session (else a new one, its
-    venvs looked up under `venvRoot`, default `root`), `astGrep` the `facts.astGrep` entry,
-    `spawn` standing in for the tool's launch in tests. Writes nothing when no Python or
-    JS/TS test is asked. */
+    `root` is the repository, `facts` the run's facts session (for Python alone else a new
+    one, its venvs looked up under `venvRoot`, default `root`, and `spawn` standing in for
+    the interpreter's launch in tests). Writes nothing when no Python or JS/TS test is
+    asked. */
 export const runFactsShadow = (options, asks) => {
 	const python = askedFiles(asks.filter(({ path }) => isPython(path)));
 	appendLines(options.root, () =>

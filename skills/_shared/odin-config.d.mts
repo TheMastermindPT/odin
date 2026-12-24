@@ -92,8 +92,8 @@ export type ArchitectureConfig = {
 
 /** `.odin/config.json` "facts": `shadow` runs the text scanner beside the Python facts
     adapter, which decides; false when left out. `python` is the adapter's interpreter, a
-    path from the repository root; looked up when left out. For JS/TS tests, which the
-    scanner decides, it runs the ast-grep `astGrep` names, or the one on PATH. */
+    path from the repository root; looked up when left out. JS/TS tests are decided by the
+    ast-grep `astGrep` names, or the one on PATH. */
 export type FactsConfig = {
 	readonly shadow: boolean;
 	readonly python?: string;

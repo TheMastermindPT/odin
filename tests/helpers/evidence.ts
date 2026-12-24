@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { realPosix } from "../../skills/_shared/real-path.mjs";
+import { findCommand } from "../../skills/_shared/spawn-tool.mjs";
 import { hostBasics } from "./host-env.ts";
 import { validate } from "./json-schema.ts";
 import { ODIN } from "./odin.ts";
@@ -110,6 +111,27 @@ export const gitPathDirs = (pathValue: string): string[] =>
 const gitDir = (): string[] =>
 	gitPathDirs(String(process.env.PATH ?? process.env.Path ?? ""));
 
+/** A fresh folder whose only entry is a shim to this machine's ast-grep, which the
+    preflight needs for JS/TS tests; none when it has none. The shim adds node's folder to
+    PATH: an npm-installed ast-grep is a script that looks for node there. */
+const astGrepDir = (): string[] => {
+	const found = findCommand("ast-grep");
+	if (found === "") return [];
+	const bin = resolve(found);
+	const node = dirname(process.execPath);
+	const dir = tempDir("odin-evidence-sg-");
+	const isWindows = process.platform === "win32";
+	const shim = join(dir, isWindows ? "ast-grep.cmd" : "ast-grep");
+	writeFileSync(
+		shim,
+		isWindows
+			? `@set "PATH=${node};%PATH%"\r\n@call "${bin}" %*\r\n`
+			: `#!/bin/sh\nPATH="${node}:$PATH" exec "${bin}" "$@"\n`,
+	);
+	chmodSync(shim, 0o755);
+	return [dir];
+};
+
 export type Envelope = {
 	readonly status: string;
 	readonly verdict: string;
@@ -137,7 +159,7 @@ export const ghWorld = () => {
 		event: join(io, "event.json"),
 		terms: join(io, "terms.txt"),
 	};
-	const path = [fakeGhDir(), ...gitDir()].join(delimiter);
+	const path = [fakeGhDir(), ...gitDir(), ...astGrepDir()].join(delimiter);
 	const env = (extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv =>
 		assertNoRealGh({
 			...hostBasics(),

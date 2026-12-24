@@ -6,8 +6,9 @@
 // gone or commented out, or the range skips it harder than its base did (live to gated or
 // skipped, gated to skipped outright; test-ranges.mjs tells the kind). `touched`: its text
 // changed (a hunk on its base lines, then its text compared, so a test that only moved is
-// not), as is any change to a whole-file test. A JS/TS file that cannot be scanned is read
-// as touched whole, with a diagnostic. A title the base holds outside a test call (in a
+// not), as is any change to a whole-file test. A file its parser cannot read is read
+// as touched whole, with a diagnostic, and the run lists it as unchecked. A JS/TS title
+// that a new computed one may hold cannot be told: a diagnostic, unchecked too. A title the base holds outside a test call (in a
 // `describe`, or a wrapper of `it`) is lost when the candidate no longer holds it.
 //
 // A test is `{ file, test? }`: its path at the range's base and its full id there (the
@@ -15,7 +16,13 @@
 //
 // Importable: openStep, alteredState, testKey, presence, resolveId, textOf, pathAfter.
 
-import { git, idsIn, locateIn, repoViews } from "./repo-view.mjs";
+import {
+	git,
+	idsIn,
+	locateIn,
+	maybeComputedIn,
+	repoViews,
+} from "./repo-view.mjs";
 import { once } from "./slice-order.mjs";
 import { isTest } from "./source-vocab.mjs";
 import { hasTitle, isPython } from "./test-titles.mjs";
@@ -109,8 +116,17 @@ const newlySkipped = (before, after) =>
 /** The state of a test found on both sides: lost when gone or newly skipped, touched
     when its text changed (a modified file first needs a hunk on its base lines), else
     null. */
-const comparedState = (step, { file }, change, [before, after]) => {
-	if (!after.found || newlySkipped(before, after)) return { state: "lost" };
+const comparedState = (step, { file, test }, change, [before, after]) => {
+	if (!after.found) {
+		const later = { view: step.candidate, path: change.path };
+		const why = after.commented
+			? undefined
+			: maybeComputedIn(step.base, file, test, later);
+		return why === undefined
+			? { state: "lost" }
+			: { note: `may have a computed title now (${why})` };
+	}
+	if (newlySkipped(before, after)) return { state: "lost" };
 	const hit =
 		change.status !== "M" || overlaps(step.hunksOf(file), before.lines);
 	return hit && before.text !== after.text ? touchedAt(change) : null;
@@ -163,7 +179,7 @@ export const pathAfter = (step, file) => step.changes().get(file)?.path ?? file;
 // ---- one range ----
 
 /** The range `base`..`candidate` opened: `base` and `candidate` its views (`views`, else
-    new ones sharing the run's Python facts session `facts`), `changes()` rawDiff's and
+    new ones sharing the run's facts session `facts`), `changes()` rawDiff's and
     `hunksOf(path)` the base lines it changed. */
 export const openStep = ({ root, base, candidate, views, facts }) => {
 	const spans = new Map();

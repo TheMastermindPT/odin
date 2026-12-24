@@ -16,7 +16,7 @@
 // Importable: refactorPinOutcome, missingPinFile, rerunPinLines, noRefactorDiagnostic.
 
 import { rerunCommand } from "./earlier-proofs.mjs";
-import { locateIn } from "./repo-view.mjs";
+import { holdsIn, locateIn } from "./repo-view.mjs";
 import { isSource, isTestTree } from "./source-vocab.mjs";
 import { hasTitle } from "./test-titles.mjs";
 
@@ -34,11 +34,21 @@ const unscanned = (repo, b, test, path) => ({
 	diagnostic: `refactor pin file cannot be scanned at candidate, its title read as text: ${path}`,
 });
 
-/** A Python pin file the facts cannot read (facts/python-tests.mjs): never lost, never
+/** A pin file the facts cannot read (Python's or ast-grep's): never lost, never
     read as text; the run lists it as unchecked. */
 const broken = (path, why) => ({
 	diagnostic: `refactor pin file is broken at candidate, its tests cannot be told: ${path}: ${why}`,
 });
+
+/** The outcome of a pin the candidate holds: lost when it is skipped, a diagnostic when a
+    condition in it (`test.skip(isWebkit)`) skips it in some runs. */
+const skipOutcome = (b, named, { skipped, gated }) => {
+	if (gated)
+		return {
+			diagnostic: `refactor pin ${b.id} is skipped under a condition: ${named}`,
+		};
+	return skipped ? lost(b, `${named} (skipped at candidate)`) : {};
+};
 
 /** The finding and diagnostic of one refactor-pin test found at the candidate's `path`
     (`repo` is the candidate's view): `{ finding?, diagnostic? }`. */
@@ -51,8 +61,11 @@ export const refactorPinOutcome = (repo, b, test, path) => {
 	if (at.broken !== undefined) return broken(path, at.broken);
 	if (!at.ok) return unscanned(repo, b, test, path);
 	const named = `${test.path} :: ${test.title}`;
-	if (!at.found) return lost(b, `${named} (title missing at candidate)`);
-	return at.skipped ? lost(b, `${named} (skipped at candidate)`) : {};
+	if (at.found) return skipOutcome(b, named, at);
+	// null: a computed title may be this one, noted for the run.
+	return !at.commented && holdsIn(repo, path, test.title) === null
+		? { diagnostic: `refactor pin cannot be told: ${named} (${at.computed})` }
+		: lost(b, `${named} (title missing at candidate)`);
 };
 
 /** The refactor pins' plain green commands at the candidate (one per test, its path

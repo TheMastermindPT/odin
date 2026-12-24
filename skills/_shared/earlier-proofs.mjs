@@ -30,11 +30,11 @@
 import { readFileSync } from "node:fs";
 import { posix } from "node:path";
 import { alteredState, openStep, testKey } from "./proof-state.mjs";
-import { lastName, renameHistory } from "./rename-history.mjs";
+import { lastName } from "./rename-history.mjs";
 import { idsIn, resolveTestPath, titlesIn } from "./repo-view.mjs";
 import { runnerFor } from "./runners.mjs";
 import { shellLine } from "./shell-word.mjs";
-import { once, sliceNames } from "./slice-order.mjs";
+import { sliceNames } from "./slice-order.mjs";
 import { isTest } from "./source-vocab.mjs";
 import { contractSections, parseTestContract } from "./test-contract.mjs";
 import { isPython, isTitledBy } from "./test-titles.mjs";
@@ -356,7 +356,8 @@ const unique = (tests) => {
 /** The cross-slice check of one preflight call: `{ entries, findings, diagnostics,
     acknowledged }` (the count of acknowledged touches, renames and retirements, which make
     the outcome partial). `order` is slice-order.mjs's earlierSlices, `views` the
-    preflight's views of the base and candidate trees, `lineage` proof-lineage.mjs's. Throws
+    preflight's views of the base and candidate trees, `lineage` proof-lineage.mjs's and
+    `renames()` the base's rename history (rename-history.mjs), read when first asked. Throws
     on a broken call (an approval or an acceptance that cannot be told). */
 export const earlierProofs = ({
 	root,
@@ -368,6 +369,7 @@ export const earlierProofs = ({
 	views,
 	order,
 	lineage,
+	renames,
 }) => {
 	const { owners } = order;
 	const ctx = {
@@ -378,7 +380,7 @@ export const earlierProofs = ({
 		lineage,
 		base: views.base,
 		step: openStep({ root, base, candidate, views }),
-		renames: once(() => renameHistory(root, base)),
+		renames,
 		diagnostics: lineage.diagnostics,
 	};
 	for (const d of order.diagnostics) ctx.diagnostics.add(d);

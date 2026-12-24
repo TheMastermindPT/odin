@@ -1,5 +1,5 @@
-// facts/js-compare.mjs: the JS/TS text scanner (test-ranges.mjs), which decides, compared
-// with the syntax tree facts (facts/js.mjs) over a list of files, for the shadow
+// facts/js-compare.mjs: the JS/TS text scanner (test-ranges.mjs) compared with the syntax
+// tree facts (facts/js.mjs), which decide, over a list of files, for the shadow
 // (facts/shadow.mjs) and `odin facts-sweep --lang js` (facts/js-sweep.mjs). Two questions,
 // each a `zone` of the log lines:
 //
@@ -23,12 +23,13 @@
 import { scanTests } from "../test-ranges.mjs";
 import { titlesStartingWith } from "../test-titles.mjs";
 import { titlePattern } from "../title-pattern.mjs";
-import { findAstGrep } from "./ast-grep-find.mjs";
-import { extOf, runJsFacts } from "./js.mjs";
+import { usableAstGrep } from "./ast-grep-find.mjs";
+import { extOf } from "./js.mjs";
+import { jsFacts } from "./js-session.mjs";
 import { jsAnswer } from "./js-tests.mjs";
 import { odinVersion } from "./odin-version.mjs";
-import { blobOf } from "./python-session.mjs";
 import { scannerValue } from "./python-tests.mjs";
+import { blobOf } from "./session.mjs";
 
 const UNREAD = "the scanner cannot read it to a balanced end";
 /** The states of a file's facts in which ast-grep did read it. */
@@ -162,24 +163,31 @@ const compareFile = ({ path, source, titles: asked }, scan, facts) => {
 };
 
 /** The facts of `files` (each with its `key`): `{ status, why?, tool, calls, ms, files:
-    Map(key -> facts) }`. With no file to read, no tool is looked for. */
+    Map(key -> facts) }`, from the run's session `options.facts`, else from a new one over
+    the ast-grep found, asked its version first. With no file to read, no tool is looked
+    for. */
 const readFacts = (files, options) => {
 	const none = { tool: null, calls: 0, ms: 0, files: new Map() };
 	if (files.length === 0) return { status: "ok", ...none };
-	const { why, ...tool } = findAstGrep(options);
+	const { why, ...tool } = options.facts ? {} : usableAstGrep(options);
 	if (why !== undefined) return { status: "unavailable", why, ...none };
-	const sources = new Map(
-		files.map(({ key, path, source }) => [
-			key,
-			{ key, ext: extOf(path), text: source },
-		]),
+	const session = options.facts ?? jsFacts({ ...options, required: false });
+	session.queue(() => files);
+	const answers = new Map(
+		files.map(({ key, path, source }) => {
+			const got = session.factsOf(path, source);
+			return [key, got.file ?? got];
+		}),
 	);
-	const got = runJsFacts({
-		bin: tool.bin,
-		sources: [...sources.values()],
-		spawn: options.spawn,
-	});
-	return { status: got.why === undefined ? "ok" : "broken", ...got, tool };
+	const run = session.runOf(files[0].path);
+	return {
+		status: run.status,
+		...(run.why === undefined ? {} : { why: run.why }),
+		tool: run.status === "unavailable" ? null : { ...run.found, ...tool },
+		calls: run.calls,
+		ms: run.ms,
+		files: answers,
+	};
 };
 
 const sum = (items, key) => items.reduce((n, item) => n + item[key], 0);
@@ -228,8 +236,8 @@ const linesOf = ({ status, tests, lines, facts }) => {
 };
 
 /** The comparison of `files` (each `{ path, source, titles? }`) as log lines, the summary
-    last (see the header). `options`: `root` the repository, `configured` its
-    `facts.astGrep`, `env` the environment, `spawn` stands in for spawnToolSync in tests. */
+    last (see the header). `options`: `facts` the session of a run that decided with it
+    (facts/session.mjs), or `root` the repository, `configured` its `facts.astGrep`, `env` the environment, `spawn` stands in for spawnToolSync in tests. */
 export const compareJsFiles = (files, options) => {
 	const odin = odinVersion();
 	const keyed = files.map((file) => {
@@ -259,7 +267,7 @@ export const compareJsFiles = (files, options) => {
 		linesOf(file).map(({ kind, zone, ...line }) => ({
 			kind,
 			lang: "js",
-			verdict: "scanner",
+			verdict: "ast",
 			zone,
 			path: file.path,
 			blob: file.blob,
@@ -270,7 +278,7 @@ export const compareJsFiles = (files, options) => {
 	const summary = {
 		kind: "summary",
 		lang: "js",
-		verdict: "scanner",
+		verdict: "ast",
 		zone: "test-range",
 		status,
 		...(why === undefined ? {} : { why }),

@@ -1,5 +1,5 @@
-// facts/js.mjs: the JS/TS facts adapter. ast-grep, a real parser that is an optional tool of
-// the user's machine, reads every source it is given in one call (more only when they are
+// facts/js.mjs: the JS/TS facts adapter. ast-grep, a real parser on the user's machine,
+// reads every source it is given in one call (more only when they are
 // over BATCH_BYTES) and facts/js-tests.mjs turns what it found into each file's tests.
 //
 // The sources are written flat (`f<n>.<ext>`) into a temporary folder that is removed
@@ -12,7 +12,10 @@
 // its batch `broken`, never one with no tests. One that prints more than the buffer (many
 // tests on one line do that) is made again on each half, until the file at fault is alone.
 //
-// Importable: isJs, runJsFacts.
+// Every scan also holds one known line (PROBE): an ast-grep that reads it wrong is too old,
+// and none of its answers count.
+//
+// Importable: extOf, isJs, isToolFault, runJsFacts.
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -29,6 +32,16 @@ const MAX_BUFFER = 384 * 1024 * 1024;
 // Odin's own tests. A batch this size stays well under the buffer.
 const BATCH_BYTES = 8 * 1024 * 1024;
 const TOO_LARGE = "output too large";
+const TIMED_OUT = "ast-grep timed out";
+const WRONG_ANSWER = "ast-grep read a known line wrong";
+
+/** The known line of every scan, and where its title starts. An ast-grep older than
+    AST_GREP_MIN_VERSION answers with exit 0 and the comment as the first argument. */
+const PROBE = {
+	file: "odin-probe.ts",
+	text: 'it(/* c */ "a", () => {});\n',
+	at: 11,
+};
 
 const EXTS = new Set(Object.values(GRAMMARS).flat());
 /** The extension of `path`, lower case, without its dot. */
@@ -58,6 +71,7 @@ const writeScan = (dir, sources) => {
 	mkdirSync(join(dir, "tree"));
 	writeFileSync(join(dir, "rules", "facts.yml"), rulesText());
 	writeFileSync(join(dir, "sgconfig.yml"), "ruleDirs:\n  - rules\n");
+	writeFileSync(join(dir, "tree", PROBE.file), PROBE.text);
 	for (const [n, { ext, text }] of sources.entries())
 		writeFileSync(
 			join(dir, "tree", `f${n}.${ext}`),
@@ -73,6 +87,7 @@ const firstLine = (text) =>
 /** Why a finished call has no answer, or null when it has one. */
 const failureOf = (res) => {
 	if (res.error?.code === "ENOBUFS") return TOO_LARGE;
+	if (res.error?.code === "ETIMEDOUT") return TIMED_OUT;
 	if (res.error) return firstLine(res.error.message);
 	if (res.status === 0) return null;
 	return `ast-grep exited ${res.status}: ${firstLine(res.stderr) || "no message"}`;
@@ -125,9 +140,11 @@ const scan = (dir, sources, { bin, spawn }) => {
 	const why = failureOf(res);
 	if (why !== null) return { why };
 	const byFile = hitsByFile(res.stdout);
-	return byFile === null
-		? { why: "ast-grep printed no readable JSON" }
-		: { byFile };
+	if (byFile === null) return { why: "ast-grep printed no readable JSON" };
+	const isRight = (byFile.get(PROBE.file) ?? []).some(
+		({ rule, first }) => rule === "call" && first?.start === PROBE.at,
+	);
+	return isRight ? { byFile } : { why: WRONG_ANSWER };
 };
 
 /** scan in a temporary folder that is removed after it (`odin clean` removes one that a
@@ -156,6 +173,10 @@ const scansOf = (sources, options, calls) => {
 		scansOf(part, options, calls),
 	);
 };
+
+/** True when the `why` of a call says nothing of the files it was given: the tool itself
+    may be no ast-grep, or too old. */
+export const isToolFault = (why) => why !== TOO_LARGE && why !== TIMED_OUT;
 
 /** The facts of every `{ key, ext, text }` source, read by the ast-grep at `bin`:
     `{ calls, ms, files: Map(key -> facts/js-tests.mjs fileFacts, or { status: "broken",

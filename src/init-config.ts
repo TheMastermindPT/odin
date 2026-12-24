@@ -24,7 +24,10 @@
 // between, so no choice is deterministic: no entry is written and each such test is
 // listed in the diagnostics for the developer to settle by hand.
 //
-// Importable: SCHEMA_FILE, pointsAtSchema, planConfig, runnerNotes.
+// ast-grep: needed to read JS/TS tests; a repository that has some and no usable ast-grep
+// is told at once (doctor-ast-grep.ts, as `odin doctor` says it).
+//
+// Importable: SCHEMA_FILE, pointsAtSchema, planConfig, runnerNotes, astGrepNotes.
 
 import {
 	CONFIG_PATH,
@@ -32,6 +35,7 @@ import {
 	parseOdinConfig,
 } from "../skills/_shared/odin-config.mjs";
 import { detectRunners } from "../skills/_shared/runners.mjs";
+import { astGrepProblem } from "./doctor-ast-grep.ts";
 import { runnerDiagnostics } from "./doctor-runners.ts";
 import { listFiles } from "./git.ts";
 
@@ -120,4 +124,12 @@ export const runnerNotes = (root: string, parsed: OdinConfig): string[] => {
 		(problem) =>
 			`runners: ${problem}; no runner is guessed and none is written: confirm which runner runs it with a "runners" entry in ${CONFIG_PATH}`,
 	);
+};
+
+/** One diagnostic when the repository has JS/TS tests and no ast-grep Odin can use: why,
+    and the command that installs it, which init never runs. */
+export const astGrepNotes = (root: string, parsed: OdinConfig): string[] => {
+	const search = { root, configured: parsed.facts.astGrep };
+	const problem = astGrepProblem(search, listFiles(root));
+	return problem === null ? [] : [`ast-grep: ${problem}`];
 };
