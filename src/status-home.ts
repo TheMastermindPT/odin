@@ -19,8 +19,10 @@ import {
 	lstatSync,
 	readdirSync,
 	readFileSync,
+	statSync,
 } from "node:fs";
 import { join } from "node:path";
+import { parseFrontmatter } from "../skills/_shared/frontmatter.mjs";
 import { realPath } from "../skills/_shared/real-path.mjs";
 import { listWorktrees } from "../skills/_shared/worktrees.mjs";
 import type { AbsPath } from "./packet-types.ts";
@@ -110,6 +112,23 @@ const differenceNote = (own: AbsPath, main: AbsPath): string[] => {
 			`cannot compare .odin/ with the main checkout ${main}: ${messageOf(error)}`,
 		];
 	}
+};
+
+/** What the review file `review` (its path from a top folder, as a contract or a `Review:`
+    trailer names it) says it reviewed, wherever `reports` (Home) holds it; null when none
+    does, or two do that say different things. Throws when it cannot be read. */
+export const reviewAt = (
+	reports: Home["reports"],
+	review: string,
+): { readonly commit?: string; readonly branch?: string } | null => {
+	const [found, ...more] = reports
+		.map((at) => join(at, review))
+		.filter((abs) => statSync(abs, { throwIfNoEntry: false })?.isFile())
+		.map((abs) => parseFrontmatter(readFileSync(abs, "utf-8")));
+	const isSame = more.every(
+		(fm) => fm.commit === found?.commit && fm.branch === found?.branch,
+	);
+	return found !== undefined && isSame ? found : null;
 };
 
 /** The home of `repo`'s `.odin/` (see the header). */

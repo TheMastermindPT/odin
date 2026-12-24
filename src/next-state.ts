@@ -30,7 +30,7 @@
 // (record-commits.ts) on top of a commit change none of it: they are the same work. `/odin:pr` is never an
 // exit-0 step: the commit a report validated is prose.
 //
-// Importable: Unsure, unsure, judgeBuilt, missingOf, postBuild, step, short, Step, Built,
+// Importable: Unsure, unsure, judgeBuilt, missingOf, postBuild, isBlockOpen, step, short, Step, Built,
 // Owed, ProofCall, Missing, Review, Ending, SliceLook, ChainLook.
 
 import type { PreflightLine, Run } from "./proof-read.ts";
@@ -146,6 +146,10 @@ export type Built = {
 	/** Set when no commit says it is the round's: the fix is not made yet, or nothing can
 	    prove it. Why, and what a person does. */
 	readonly halt?: { readonly why: string; readonly settle: string };
+	/** Set when only a run on both sides of this merge of the target counts, whose edits
+	    made by hand touch these files of the slice (hand-merge.ts): `base` is then the
+	    target's side, `candidate` the merge or a commit above it. No preflight is owed. */
+	readonly merge?: { readonly sha: string; readonly files: readonly string[] };
 };
 
 /** A behaviour with a Test line that names several tests: their ids, and what to write on
@@ -483,9 +487,32 @@ const haltStep = (
 		gate: { name: "proof", state: "pending", evidence: [why] },
 	});
 
+/** What a person does about a merge that lost the slice's work. */
+const solveAgain = ({ contract, merge }: Built): string =>
+	`the merge ${short(merge?.sha ?? "")} of the target, solved by hand in ${merge?.files.join(", ")}, does not keep what ${contract} promises: solve it again, with git commit --amend while the merge is the last commit, else in a commit on top`;
+
+/** The step of a slice whose files a merge changed by hand: its run on both sides of it. */
+const mergeStep = (look: SliceLook, built: Built): Step | null => {
+	const owed = owedProofs(look, built);
+	const bad = badProof(owed, short(built.candidate));
+	if (bad?.state === "proof-failed")
+		return {
+			...bad,
+			next: `none (${solveAgain(built)}, then run odin next again)`,
+		};
+	const step = bad ?? owedStep(look, built, owed);
+	return step?.state === "red-owed"
+		? {
+				...step,
+				reason: `${step.reason}, green too: the merge ${short(built.merge?.sha ?? "")} was solved by hand in ${built.merge?.files.join(", ")}`,
+			}
+		: step;
+};
+
 /** The step a built slice owes at its candidate, or null when its gates pass. */
 export const judgeBuilt = (look: SliceLook, built: Built): Step | null => {
 	if (built.halt !== undefined) return haltStep(built, built.halt);
+	if (built.merge !== undefined) return mergeStep(look, built);
 	const c7 = short(built.candidate);
 	const line = countedLine(look, built);
 	if (line?.verdict === "broken")
@@ -521,7 +548,10 @@ const callOf = (built: Built, { label, kind, call }: OwedProof): string => {
 	if (call !== null)
 		return `odin reprove-red ${call.line}${call.hasRunner ? "" : ` ${RUNNER}`}`;
 	const pin = kind === "pin" ? " --expect green" : "";
-	return `odin reprove-red --slice-file ${built.file} --slice ${built.contract}${pin} --commit ${built.candidate} --base ${built.base} --test <the test of ${label}, as path::title> ${RUNNER}`;
+	const isMerge = built.merge !== undefined;
+	const sides = isMerge && kind !== "pin" ? " --shadow two-sided" : "";
+	const base = isMerge && kind === "pin" ? built.candidate : built.base;
+	return `odin reprove-red --slice-file ${built.file} --slice ${built.contract}${pin} --commit ${built.candidate} --base ${base}${sides} --test <the test of ${label}, as path::title> ${RUNNER}`;
 };
 
 /** The same call, after the fix it needs when the test ran and did not hold: running it
@@ -529,6 +559,7 @@ const callOf = (built: Built, { label, kind, call }: OwedProof): string => {
 const runOf = (built: Built, owed: OwedProof): string => {
 	if (owed.fix !== undefined) return nameTest(built.file, owed.fix);
 	const call = callOf(built, owed);
+	if (built.merge !== undefined && hasFailed(owed)) return solveAgain(built);
 	return hasFailed(owed)
 		? `fix the test or the code, commit, and prove the new commit; only when the run itself went wrong, run again: ${call}`
 		: call;
@@ -570,7 +601,9 @@ export const missingOf = (look: SliceLook, built: Built): Missing[] => {
 			},
 		];
 	const line = countedLine(look, built);
-	if (line === null || ["broken", "changes-required"].includes(line.verdict))
+	const isJudged =
+		line !== null && !["broken", "changes-required"].includes(line.verdict);
+	if (built.merge === undefined && !isJudged)
 		return [missingPreflight(built, preflightStep(built, line) ?? owed)];
 	const rows = look.rows(built);
 	return owedProofs(look, built).map((o) => ({
@@ -912,7 +945,10 @@ const unreviewedStep = (look: ChainLook, end: Ending): Step => {
 /** The reviews of commits in the range: past `base`, reaching `head`. One that found
     blockers in the work of the base itself, where the slice before it stands, is not
     closed by the next slice. */
-const reviewsIn = (look: ChainLook, end: Ending): Review[] => {
+const reviewsIn = (
+	look: ChainLook,
+	end: Pick<Ending, "base" | "head">,
+): Review[] => {
 	const isPast = ({ sha, status }: Review): boolean =>
 		!look.reaches(sha, end.base) ||
 		(status !== "clear" && look.workOf(sha) === look.workOf(end.base));
@@ -934,6 +970,19 @@ const hasOpenBlock = (look: ChainLook, inRange: readonly Review[]): boolean => {
 			),
 	);
 };
+
+/** True when a review that found blockers in the work of `base`..`until` still waits for a
+    clear one, up to `head`. */
+export const isBlockOpen = (
+	look: ChainLook,
+	range: Pick<Ending, "base" | "head"> & { readonly until: string },
+): boolean =>
+	hasOpenBlock(
+		look,
+		reviewsIn(look, range).filter(
+			(r) => r.status === "clear" || look.reaches(r.sha, range.until),
+		),
+	);
 
 /** The step when no review is at the head: the fix of an open block is reviewed again
     before anything else comes. */

@@ -6,6 +6,8 @@
 //   void acceptance  the proofs owed at the commit to accept again, then accept-again;
 //   no build_branch, or head equal to base  build-owed;
 //   gates (slice-gate.ts, by next-state.ts judgeBuilt);
+//   a merge of the target solved by hand in the slice's files  its run on both sides of the
+//   merge (hand-merge.ts), which an accepted slice owes too before the walk goes on;
 //   gate-passed: normal  review-or-accept (a question: whether the candidate review ran is no record); fast  continue-or-accept
 //   while the next slice file has no commit past it, else the walk goes on with this
 //   commit as the next base.
@@ -23,6 +25,7 @@
 
 import { isSettled } from "./acceptance-state.ts";
 import { acceptedBefore } from "./fix-base.ts";
+import { mergeOwing, tipOver } from "./hand-merge.ts";
 import {
 	buildOwed,
 	type Call,
@@ -38,6 +41,7 @@ import {
 import type { Lane, NextReads } from "./next-read.ts";
 import {
 	type Ending,
+	isBlockOpen,
 	postBuild,
 	type Step,
 	short,
@@ -45,7 +49,7 @@ import {
 	unsure,
 } from "./next-state.ts";
 import { sliceCandidate } from "./slice-candidate.ts";
-import { SliceGate } from "./slice-gate.ts";
+import { type Owing, SliceGate } from "./slice-gate.ts";
 import {
 	type FeatureView,
 	isSliceFinished,
@@ -303,12 +307,38 @@ class FeatureWalk {
 		if ("step" in built) return built;
 		const { candidate, base } = built;
 		const lane = this.lane(slice, built);
-		const owed = this.gate.owing(i, candidate);
+		const owed =
+			this.gate.owing(i, candidate) ??
+			this.mergeOwing(slice, { from: base, commit: candidate });
 		const contract = owed?.built.contract ?? this.contract(slice);
 		const step = owed?.step ?? this.passed(i, built, lane);
 		if (step !== null)
 			return { where: this.where(slice, lane, contract), step };
 		return { commit: candidate, base, lane };
+	}
+
+	/** What slice `i`, proven or accepted at `commit`, owes after the merges of the target
+	    past `from` (hand-merge.ts). */
+	mergeOwing(
+		slice: SliceView,
+		{ from, commit }: { readonly from: string; readonly commit: string },
+	): Owing | null {
+		const index = this.slices.indexOf(slice);
+		const tip = tipOver(this.r, commit, slice.build_branch);
+		return mergeOwing(this.gate, { index, from, tip });
+	}
+
+	/** The step the accepted `slice` still owes, or null: its acceptance stays, but the
+	    feature does not go on past a merge that may have lost its work. */
+	afterAccepted(slice: SliceView): Placed | null {
+		const commit = acceptedCommit(slice) ?? "";
+		const owed = this.mergeOwing(slice, { from: commit, commit });
+		if (owed === null) return null;
+		const lane = this.lane(slice, null);
+		return {
+			where: this.where(slice, lane, owed.built.contract),
+			step: owed.step,
+		};
 	}
 
 	/** The step of gate-passed slice `i`, or null when the walk goes on past it. */
@@ -350,7 +380,20 @@ class FeatureWalk {
 		if (prev === accepted) return base;
 		const isBefore =
 			this.r.reaches(prev, accepted) && !this.gate.isBuilt(slice, prev);
-		return isBefore ? prev : this.workBase(slice, accepted);
+		return isBefore
+			? this.startOf(slice, { base: prev, candidate: accepted })
+			: this.workBase(slice, accepted);
+	}
+
+	/** Where the accepted `slice` starts after `base`, as before it was accepted: past the
+	    fixes of earlier work and the merges of the target. A block whose fix nobody
+	    reviewed keeps the older base, or no later step would see it. */
+	startOf(slice: SliceView, { base, candidate }: Range): string {
+		const accepted = acceptedBefore(this.slices, this.slices.indexOf(slice));
+		const start = this.gate.startAfter({ base, candidate, accepted });
+		if (start === base) return base;
+		const range = { base, until: start, head: this.r.head ?? candidate };
+		return isBlockOpen(this.r.chainLook, range) ? base : start;
 	}
 
 	/** Where the walk stands past accepted slice `i`. */
@@ -381,7 +424,8 @@ class FeatureWalk {
 		const slice = this.slices[i] as SliceView;
 		const accepted = acceptedCommit(slice);
 		if (only !== null && slice !== only) return { ...left, prev: accepted };
-		if (accepted !== null) return this.pastAccepted(i, left);
+		if (accepted !== null)
+			return this.afterAccepted(slice) ?? this.pastAccepted(i, left);
 		// Done before acceptance records existed: `status: done` and no record.
 		if (isSliceFinished(slice)) return { ...left, prev: null };
 		const walked = this.current(i, left.prev);

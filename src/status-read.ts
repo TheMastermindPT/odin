@@ -176,15 +176,10 @@ const pickLatest: Pick = (all, branch) => pickFeature(all, branch);
     (slice-passed.ts). */
 const passedIn =
 	({ root }: Repo, home: AbsPath, feature: FeatureView | null) =>
-	({ acceptance, file }: SliceView): boolean =>
-		feature?.intent != null &&
-		acceptance?.state === "awaiting" &&
-		isPassedIn({
-			root,
-			feature: feature.slug,
-			intent: join(home, feature.intent.file),
-			file: join(home, file),
-		});
+	(slice: SliceView): boolean =>
+		feature !== null &&
+		slice.acceptance?.state === "awaiting" &&
+		isPassedIn({ root, home, feature }, slice);
 
 /** The reviews and validation reports nobody can read, one of the worktree told by its
     full path while the main checkout is home. */
@@ -233,7 +228,7 @@ export const nextOfFeature = (cwd: string, file: AbsPath): Next => {
 export const readStatus = (cwd: string, pick: Pick = pickLatest) => {
 	const repo = readRepo(cwd);
 	const home = homeOf(repo);
-	const artifacts = withAcceptances(readArtifacts(home.root), repo, home.root);
+	const artifacts = withAcceptances(readArtifacts(home.root), repo, home);
 	const side = readSide(repo, home.root);
 	const picked = pick(artifacts.features, repo.facts.branch, {
 		home: home.root,

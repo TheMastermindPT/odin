@@ -152,19 +152,24 @@ const ranBase = (r: NextReads, { ranOn }: FirstWork): string | null => {
 	return base;
 };
 
-/** The stop when git tells no base and no preflight ran, with what a person does. */
-const untoldBase = (
+/** The base when git tells none: in a repository without a target the one a preflight ran
+    on, else a stop with what a person does. Targets that went apart, or a git that failed,
+    stop whatever is on record. */
+const withoutTarget = (
 	r: NextReads,
 	found: Extract<ReturnType<typeof integrationBase>, { why: string }>,
 	work: FirstWork,
-): Unsure =>
-	unsure(
-		found.why,
-		found.hasNoRef === true
-			? nameDefault(r.root, work.preflight())
-			: "a person settles it in git (pull or push main to bring main and origin/HEAD together), then runs odin next again",
-		found.detail,
-	);
+): string => {
+	if (found.hasNoRef !== true)
+		throw unsure(
+			found.why,
+			"a person settles it in git (pull or push main to bring main and origin/HEAD together), then runs odin next again",
+			found.detail,
+		);
+	const ran = ranBase(r, work);
+	if (ran !== null) return ran;
+	throw unsure(found.why, nameDefault(r.root, work.preflight()));
+};
 
 /** The base a first slice (or a flat design) at `candidate` is judged against; noted
     when another one was passed over. Where git tells none (no integration ref, or work on
@@ -178,11 +183,7 @@ export const firstBase = (
 	work: FirstWork,
 ): string => {
 	const found = integrationBase({ root: r.root, candidate });
-	if ("why" in found) {
-		const ran = ranBase(r, work);
-		if (ran !== null) return ran;
-		throw untoldBase(r, found, work);
-	}
+	if ("why" in found) return withoutTarget(r, found, work);
 	if (found.sha === candidate) return ranBase(r, work) ?? candidate;
 	if (found.isHeld === true && !work.isBuilt()) return candidate;
 	if (found.passed !== undefined)

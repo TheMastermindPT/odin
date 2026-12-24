@@ -209,6 +209,46 @@ describe("the slice after such a fix", () => {
 		TIMEOUT,
 	);
 
+	/** The third slice built on what is there, proven and accepted at its commit. */
+	const acceptThird = (w) => {
+		const C = commit(w.dir, "src/c.mjs", "c\n", "s3");
+		passedAt(w.dir, C, { slice: "s3-v1", base: w.F });
+		accept(w.dir, S3, C);
+		return C;
+	};
+
+	it(
+		"once accepted, still starts at the fix: its first fix round is reviewed again, no cap",
+		() => {
+			const w = withThird();
+			const C = acceptThird(w);
+			// The clear review of the fix was before this slice.
+			expect(stateOf(w.dir)).toBe("more-or-finish");
+			reviewAt(w.dir, "r3", C, "blocked");
+			expect(stateOf(w.dir)).toBe("review-blocked");
+			accept(
+				w.dir,
+				S3,
+				commit(w.dir, "src/c.mjs", "fixed\n", "fix 2", fixOf("r3")),
+			);
+			expect(stateOf(w.dir)).toBe("deep-review-owed");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"once accepted, does not close the block whose fix nobody reviewed",
+		() => {
+			const w = fixedEarlier();
+			planned(w.dir, S3, "s3-v1", { file: "src/c.mjs" });
+			acceptThird(w);
+			const { envelope } = next(w.dir);
+			expect(envelope.data.state).toBe("deep-review-owed");
+			expect(envelope.data.gate.evidence.join()).toContain("r1.md");
+		},
+		TIMEOUT,
+	);
+
 	it(
 		"keeps its own commits made before the fix in its range",
 		() => {

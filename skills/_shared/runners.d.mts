@@ -70,3 +70,6 @@ export declare const runnerAt: (
 ) => RunnerPlace;
 
 export declare const isPythonManifest: (path: string) => boolean;
+
+/** True for a file Vitest, Jest or Playwright can run. */
+export declare const isJs: (path: string) => boolean;

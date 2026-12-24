@@ -279,6 +279,18 @@ review, validation or proof old: it changes nothing outside `.odin/artifacts/`,
 `.odin/evidence/`, `.odin/decisions/log/` and `.odin/maps/`, changes no contract text,
 carries no `Review:` trailer, and is neither a merge nor empty.
 
+Merging the target branch into the feature is a normal step, between two slices too. A
+clean merge costs nothing: no proof or acceptance gets old, and the next slice starts at
+the merge. When a person solved the merge by hand in files of a slice's write-set or
+tests, that slice owes one run, which `odin next` names before anything else and `odin
+accept` asks for at a commit that holds the merge: `odin reprove-red --shadow two-sided`
+on the merge commit, red on the target's side and green on the merge. A fix round made
+before the merge owes its own run, and tests of two runners one run each. An accepted
+slice stays accepted, but the feature does not go on without that run. When the run is
+not green, the merge lost work of the slice: show the developer `next`, and solve the
+merge again. A merge solved by hand in no file of a slice before it is only named in a
+diagnostic; deep-review and validation read it.
+
 ## Running The Steps
 
 `odin run [--feature <slug>] [--worktree=<path>] [[--answer-to=<id>] --answer=<text>|--answer-file=<path>] [--language <name>] [--max-steps <n>] [--dry-run]` does

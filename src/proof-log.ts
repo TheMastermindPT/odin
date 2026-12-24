@@ -19,7 +19,8 @@
 // (isTitledBy, whole ID token), else `unmapped`; its bucket comes from the result's data
 // (null for a broken run) and `two_sided` from `data.shadow` (null without one), the
 // worst across repeats. A run that names no test has `whole` instead: the language it took
-// and its runner (whole-run.ts), so it never counts for tests it left out.
+// and its runner (whole-run.ts), so it never counts for tests it left out, and the run's
+// own `two_sided` when it has a shadow.
 //
 // The append is one `writeSync` of `\n<json>\n` on an append-mode handle, never
 // read-modify-write and never a read at all. Under O_APPEND each write's range is
@@ -394,13 +395,23 @@ export const unwrittenTests = (
 	return ids.filter((id) => !tests.some(isWritten(testIdOf(id))));
 };
 
-/** `whole` of a run that names no test, with the language it took; no field for any
-    other run. */
-const wholeOf = ({
-	proof: { whole },
-	language,
-}: AppendInput): { readonly whole?: WholeRun } =>
-	whole ? { whole: { ...whole, language: language ?? whole.language } } : {};
+type WholeLine = Partial<Pick<TestLine, "two_sided" | "two_sided_why">> & {
+	readonly whole?: WholeRun;
+};
+
+/** `whole` of a run that names no test, with the language it took, and its two-sided word
+    when it has a shadow; no field for any other run. */
+const wholeOf = (
+	{ proof: { whole }, language }: AppendInput,
+	data: Data | null,
+): WholeLine => {
+	if (!whole) return {};
+	const sides = twoSidedOf(data?.shadow, { id: "", path: "", title: null });
+	return {
+		whole: { ...whole, language: language ?? whole.language },
+		...(sides.two_sided === null ? {} : sides),
+	};
+};
 
 /** The slice of the run, its place's or (by commit) the one the commit is. */
 const sliceAt = (
@@ -433,7 +444,7 @@ const recordOf = (input: AppendInput, git: Git, where: Where) => {
 		commit: input.commit,
 		outcome: typeof data?.outcome === "string" ? data.outcome : null,
 		tests: testLines(proof.tests.map(testIdOf), contractIds(slice), data),
-		...wholeOf(input),
+		...wholeOf(input, data),
 		preflight: preflightOf(proof.kind, data),
 	};
 };

@@ -33,7 +33,13 @@ const holds = (abs: string, contract: string): boolean => {
 };
 
 /** A reader of contract names over one status read; each is worked out once. */
-export const contractNames = ({ home, parts: { features } }: StatusRead) => {
+export const contractNames = ({
+	home,
+	parts: { features },
+}: {
+	readonly home: StatusRead["home"];
+	readonly parts: Pick<StatusRead["parts"], "features">;
+}) => {
 	const known = new Map<string, ContractName>();
 	const all: readonly FeatureView[] = Array.isArray(features) ? features : [];
 	const filesOf = (feature: string | null): string[] =>

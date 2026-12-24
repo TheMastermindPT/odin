@@ -1,7 +1,8 @@
 // accept-gate.ts: what `odin accept` asks of the proof record before a slice is accepted
 // at a commit, by the judgement `odin next` makes of a built slice: the contracts, commits
 // and bases of slice-gate.ts, and for each a passing preflight with every red and pin it
-// lists proven (next-state.ts missingOf). What decides nothing but should be told (a proof
+// lists proven (next-state.ts missingOf); after a merge of the target solved by hand in the
+// slice's files, one more run of its tests there (hand-merge.ts). What decides nothing but should be told (a proof
 // of no planned test, a line that cannot be read) is in `notes`. The record is the
 // repository's, not the worktree's: a proof made in any worktree counts. One that cannot
 // be told at all is an Unsure, thrown, never a pass.
@@ -21,6 +22,7 @@ import { createHash } from "node:crypto";
 import { basename, dirname } from "node:path";
 import type { LastAnswer } from "../skills/_shared/approval.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
+import { mergeOwed } from "./hand-merge.ts";
 import {
 	type HumanAnswer,
 	humanAnswerAt,
@@ -67,9 +69,13 @@ export const missingAt = (
 ): { readonly owed: Missing[]; readonly notes: readonly string[] } => {
 	const r = readNext(place.worktree, place.cwd);
 	const { feature, index } = sliceAt(r, place);
-	const owed = new SliceGate(r, feature)
-		.judged(index, place.commit)
-		.flatMap((built) => missingOf(r.sliceLook, built));
+	const gate = new SliceGate(r, feature);
+	const own = gate.judged(index, place.commit);
+	const from = own[0]?.base ?? "";
+	const merged = mergeOwed(gate, { index, from, tip: place.commit });
+	const owed = [...own, ...merged].flatMap((built) =>
+		missingOf(r.sliceLook, built),
+	);
 	return { owed, notes: [...r.notes] };
 };
 

@@ -5,23 +5,34 @@
 // next` (next-read.ts) adds the lane of the range itself.
 //
 // A slice is passed only when the proof record shows it proven: its one Test Contract has
-// a passing preflight, and at that commit a proven run for every behavior that owes one.
-// Anything else (several contracts, a record that cannot be read) is not passed, so status
-// names the built slice, never the next one.
+// a passing preflight at the slice's candidate (slice-candidate.ts), or with only commits
+// of Odin's own records after it, and at that commit every behavior that owes a proof has
+// one and no run of it that failed. Anything else (several contracts, a record that cannot
+// be read, a run of a test the contract does not name) is not passed, so status names the
+// built slice, never the next one.
 //
-// Importable: docAt, laneSaid, isSaidFast, isPassedIn, Doc.
+// Importable: docAt, laneSaid, isSaidFast, isPassedIn, candidateReads, commitIn,
+// PASSED, Doc.
 
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { isAncestor } from "../skills/_shared/acceptance.mjs";
 import { splitFrontmatter } from "../skills/_shared/frontmatter.mjs";
 import {
 	type ContractBehavior,
-	contractHash,
 	contractSections,
 	parseTestContract,
 } from "../skills/_shared/test-contract.mjs";
-import type { AbsPath } from "./packet-types.ts";
-import { type Run, readProof } from "./proof-read.ts";
+import { fixRoundsIn } from "./acceptance-fixes.ts";
+import { contractNames } from "./contract-name.ts";
+import { runGit } from "./git.ts";
+import type { AbsPath, Rev } from "./packet-types.ts";
+import { type ProofRead, type Run, readProof } from "./proof-read.ts";
 import { PROVEN } from "./proof-show.ts";
+import { workUnder } from "./record-commits.ts";
+import { type CandidateReads, sliceCandidate } from "./slice-candidate.ts";
+import type { FeatureView, SliceView } from "./status-artifacts.ts";
+import { targetMerges } from "./target-merge.ts";
 
 /** A markdown document read: its frontmatter fields and body; null when unreadable. */
 export type Doc = {
@@ -53,47 +64,117 @@ export const laneSaid = (scope: Doc | null, slice: Doc | null): string[] => {
 export const isSaidFast = (from: readonly string[]): boolean =>
 	from.every((f) => f.endsWith(": fast"));
 
-/** True when `runs` prove `behavior`, or it is a plain pin, which owes no proof. */
+/** The commit `ref` names in `cwd`, or null. */
+export const commitIn = (cwd: string, ref: string): string | null => {
+	const run = runGit(cwd, [
+		"rev-parse",
+		"--verify",
+		"--quiet",
+		`${ref}^{commit}`,
+	]);
+	return run.ok ? run.stdout.trim() : null;
+};
+
+/** The verdicts of a preflight that lets the work go on. */
+export const PASSED: ReadonlySet<string> = new Set(["acceptable", "uncertain"]);
+
+/** A feature, the folder its `.odin/` is read under and the worktree its commits are in. */
+type In = {
+	readonly root: AbsPath;
+	readonly home: AbsPath;
+	readonly feature: FeatureView;
+};
+
+type Proof = Exclude<ProofRead, { readonly broken: unknown }>;
+
+/** The one contract of a slice file that is no fix round, or null. */
+const ownContractOf = (abs: string): string | null => {
+	try {
+		const text = readFileSync(abs, "utf-8");
+		const rounds = new Set(fixRoundsIn(text).map(({ id }) => id));
+		const own = contractSections(text).filter(({ id }) => !rounds.has(id));
+		return own.length === 1 ? (own[0]?.id ?? null) : null;
+	} catch {
+		return null;
+	}
+};
+
+/** What the rule of a slice's candidate (slice-candidate.ts) reads, out of the proof
+    record and the slice files. */
+export const candidateReads = (
+	{ root, home, feature }: In,
+	proof: Proof,
+): CandidateReads => {
+	const nameOf = contractNames({ home, parts: { features: [feature] } });
+	return {
+		slices: feature.slices,
+		preflightsOf: ({ file }) => {
+			const abs = join(home, file);
+			const contract = ownContractOf(abs);
+			return contract === null
+				? []
+				: proof.preflightsOf(nameOf({ feature: feature.slug, contract, abs }));
+		},
+		reaches: (commit, tip) => isAncestor(root, commit, tip),
+	};
+};
+
+/** True when `runs` prove `behavior`, every test of it that ran, or it is a plain pin,
+    which owes no proof. */
 const isShown = (behavior: ContractBehavior, runs: readonly Run[]): boolean => {
 	const { id, pin, refactorPin } = behavior;
 	if (pin && !refactorPin) return true;
 	const kind = refactorPin ? "pin" : "red";
-	return runs
-		.filter((run) => run.behaviour === id && run.kind === kind)
-		.some((run) => run.state === PROVEN.text);
+	const own = runs.filter((run) => run.behaviour === id && run.kind === kind);
+	return own.length > 0 && own.every((run) => run.state === PROVEN.text);
 };
 
-/** True when the proof record of `root` shows the contract in `text` proven. */
-const isProven = (root: AbsPath, feature: string, text: string): boolean => {
+/** The commit of the slice's newest preflight when its candidate holds no work past it,
+    merges of the target on top aside; else null: that work owes its own. */
+const judgedAt = (at: In, slice: SliceView, proof: Proof): Rev | null => {
+	const { root, feature } = at;
+	const head = commitIn(root, `refs/heads/${slice.build_branch ?? ""}`);
+	if (head === null) return null;
+	const reads = candidateReads(at, proof);
+	const found = sliceCandidate(reads, {
+		index: feature.slices.indexOf(slice),
+		head: targetMerges(root, head)?.work ?? head,
+	});
+	if ("why" in found) return null;
+	const work = workUnder(root, found.sha);
+	const isHere = ({ commit }: { readonly commit: Rev }): boolean =>
+		reads.reaches(commit, found.sha) && workUnder(root, commit) === work;
+	return reads.preflightsOf(slice).find(isHere)?.commit ?? null;
+};
+
+/** True when the proof record shows the slice, whose file holds `text`, proven. */
+const isProven = (at: In, slice: SliceView, text: string): boolean => {
+	const { root, home, feature } = at;
 	const ids = contractSections(text).map((section) => section.id);
 	const proof = readProof(root);
 	if (ids.length !== 1 || "broken" in proof) return false;
-	const slice = ids.join();
-	const hash = contractHash(text, slice);
-	const name = { feature, slice, hash, isShared: false };
-	const [newest] = proof.preflightsOf(name);
-	if (newest === undefined) return false;
-	const at = { ...name, commit: newest.commit };
-	if (proof.preflightAt(at)?.verdict !== "acceptable") return false;
-	const runs = proof.runsAt(at);
-	return parseTestContract(text, slice).behaviors.every((b) =>
+	const commit = judgedAt(at, slice, proof);
+	if (commit === null) return false;
+	const contract = ids.join();
+	const nameOf = contractNames({ home, parts: { features: [feature] } });
+	const abs = join(home, slice.file);
+	const ran = { ...nameOf({ feature: feature.slug, contract, abs }), commit };
+	if (!PASSED.has(proof.preflightAt(ran)?.verdict ?? "")) return false;
+	const runs = proof.runsAt(ran);
+	return parseTestContract(text, contract).behaviors.every((b) =>
 		isShown(b, runs),
 	);
 };
 
-/** The slice file and the intent of its feature, both absolute, in the worktree `root`. */
-type Built = {
-	readonly root: AbsPath;
-	readonly feature: string;
-	readonly intent: AbsPath;
-	readonly file: AbsPath;
-};
-
-/** Whether the fast lane goes on past the built slice (see the header). */
-export const isPassedIn = ({ root, feature, intent, file }: Built): boolean => {
-	if (!isSaidFast(laneSaid(docAt(intent), docAt(file)))) return false;
+/** Whether the fast lane goes on past the built `slice` of the feature (see the header). */
+export const isPassedIn = (at: In, slice: SliceView): boolean => {
+	const { home, feature } = at;
+	if (feature.intent === null) return false;
+	const file = join(home, slice.file);
+	const intent = docAt(join(home, feature.intent.file));
+	if (!isSaidFast(laneSaid(intent, docAt(file)))) return false;
 	try {
-		return isProven(root, feature, readFileSync(file, "utf-8"));
+		return isProven(at, slice, readFileSync(file, "utf-8"));
 	} catch {
 		return false;
 	}

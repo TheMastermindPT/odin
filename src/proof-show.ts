@@ -30,7 +30,7 @@
 // where a torn line asks for the proof again instead of a repair.
 //
 // Importable: proofCommand, showProof (with a reader seam for tests), readShards,
-// runState, testState, PROVEN, ProofRecord, Shard.
+// runState, testState, greenOf, PROVEN, ProofRecord, Shard.
 
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -76,6 +76,9 @@ export type ProofRecord = {
 	readonly tests: readonly TestRecord[];
 	/** What a re-proof that names no test ran; absent on a line from before it was kept. */
 	readonly whole?: WholeRun;
+	/** The two-sided word of a run that names no test, and why; absent without a shadow. */
+	readonly two_sided?: string | null;
+	readonly two_sided_why?: string | null;
 	/** A preflight line's counts (proof-log.ts preflightOf); null on any other. */
 	readonly preflight?: {
 		readonly findings: number;
@@ -127,6 +130,8 @@ const RECORD_CHECKS: readonly ((r: Record<string, unknown>) => boolean)[] = [
 	(r) => isTextOrNull(r.feature) && isTextOrNull(r.slice),
 	(r) => isText(r.commit) && isWhole(r.whole),
 	(r) => isTextOrNull(r.base ?? null) && isTextOrNull(r.contract ?? null),
+	(r) =>
+		isTextOrNull(r.two_sided ?? null) && isTextOrNull(r.two_sided_why ?? null),
 	(r) =>
 		Array.isArray(r.tests) &&
 		r.tests.every((t) => isObject(t) && TEST_CHECKS.every((c) => c(t))),
@@ -280,10 +285,14 @@ export const testState = (line: ProofRecord, test: TestRecord): TestState =>
 
 type Green = { readonly rank: 0 | 1 | 2; readonly text: string };
 
-const greenOf = (test: TestRecord): Green => {
+/** What the two-sided words of a proven red (a test's, or a whole run's) say of the commit:
+    `green`, `owed` with none, else why it is unsure. */
+export const greenOf = (
+	test: Pick<ProofRecord, "two_sided" | "two_sided_why">,
+): Green => {
 	if (test.two_sided === "red") return { rank: 2, text: "green" };
-	if (test.two_sided === null) return { rank: 1, text: "owed" };
-	const why = test.two_sided_why === null ? "" : `: ${test.two_sided_why}`;
+	if ((test.two_sided ?? null) === null) return { rank: 1, text: "owed" };
+	const why = test.two_sided_why ? `: ${test.two_sided_why}` : "";
 	return { rank: 0, text: `unsure (two-sided ${test.two_sided}${why})` };
 };
 

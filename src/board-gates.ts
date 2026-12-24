@@ -16,6 +16,7 @@
 
 import { readFileSync } from "node:fs";
 import { parseTestContract } from "../skills/_shared/test-contract.mjs";
+import { mergeOwed, tipOver } from "./hand-merge.ts";
 import { type NextReads, readNext } from "./next-read.ts";
 import { type Built, judgeBuilt, type Step, short } from "./next-state.ts";
 import { sliceCandidate } from "./slice-candidate.ts";
@@ -62,11 +63,13 @@ const mayHoldOther = (r: NextReads, built: Built): boolean =>
 const severalTests = (built: Built): string | undefined =>
 	behavioursOf(built).find((b) => !b.pin && b.tests.length > 1)?.id;
 
+/** The record alone, without preflight's plan. */
+const NO_PLAN = { calls: () => [], unnamed: () => [] };
+
 /** The step `built` owes by its record, or null when it shows every proof; throws when
     the record cannot tell (see the header). */
 const stepOf = (r: NextReads, built: Built): Step | null => {
-	const noPlan = { calls: () => [], unnamed: () => [] };
-	const step = judgeBuilt({ ...r.sliceLook, ...noPlan }, built);
+	const step = judgeBuilt({ ...r.sliceLook, ...NO_PLAN }, built);
 	if (step?.state === "red-owed" && mayHoldOther(r, built))
 		throw new Error(
 			`a proof of ${built.contract} names no behaviour, so the record cannot tell what is missing`,
@@ -122,7 +125,12 @@ const candidateOf = ({ gate, slices, index }: InFeature): string => {
 const judged = (at: InFeature): Omit<Gate, "file"> => {
 	const { gate, index } = at;
 	const commit = candidateOf(at);
-	for (const built of gate.judged(index, commit)) {
+	const own = gate.judged(index, commit);
+	const { r, feature } = gate;
+	const tip = tipOver(r, commit, feature.slices[index]?.build_branch);
+	const place = { index, from: own[0]?.base ?? "", tip };
+	const merged = mergeOwed(gate, place, { ...r.sliceLook, ...NO_PLAN });
+	for (const built of [...own, ...merged]) {
 		const step = stepOf(gate.r, built);
 		if (step !== null) return { state: stateOf(step), reason: step.reason };
 	}

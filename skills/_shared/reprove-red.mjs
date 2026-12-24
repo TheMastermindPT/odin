@@ -45,7 +45,8 @@
 // amended-away candidate (S19/D39), or the base of a slice of several commits. The
 // applied tests are the diff from the merge base of that revision and the commit to the
 // commit: the parent → commit diff for a one-commit slice or an amended-away sibling,
-// and every commit's tests for a slice of several.
+// and every commit's tests for a slice of several. A merge commit needs it: which of its
+// parents to rebuild is never guessed.
 // prints `reprove-red:`, `base:`, `test:`/`fixture:`, `exit:`, `log:` and last
 // `result: red | red (import) | failed-to-load | green | no-tests | broken: <why>`,
 // exit 0. Outside a Python run any
@@ -267,15 +268,16 @@ const resolveRevision = (cwd, rev) => {
 	return sha;
 };
 
-/** The full SHA of `rev` and its only parent; any other parent count is broken. */
-const resolveCommit = (cwd, rev) => {
+/** The full SHA of `rev` and its only parent; any other parent count is broken, but for a
+    merge whose call names the base to rebuild (`hasBase`): then no parent is chosen. */
+const resolveCommit = (cwd, rev, hasBase) => {
 	const commit = resolveRevision(cwd, rev);
 	const parents = gitIn(cwd, ["rev-list", "--parents", "-n", "1", commit])
 		.trim()
 		.split(" ")
 		.slice(1);
 	if (parents.length === 0) throw new Error(`${commit} has no parent`);
-	if (parents.length > 1)
+	if (parents.length > 1 && !hasBase)
 		throw new Error(`${commit} has ${parents.length} parents`);
 	return { commit, parent: parents[0] };
 };
@@ -1277,7 +1279,8 @@ const prepare = (call, callerCwd) => {
 	// A bad .odin/config.json breaks this gate too, never ignored.
 	const config = loadOdinConfig(top);
 	const cwd = runFolderOf(top, callerCwd, call.in);
-	const { commit, parent } = resolveCommit(cwd, call.commit);
+	const hasBase = call.base !== undefined;
+	const { commit, parent } = resolveCommit(cwd, call.commit, hasBase);
 	const base =
 		call.base === undefined ? parent : resolveRevision(cwd, call.base);
 	const from =

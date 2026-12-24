@@ -25,13 +25,16 @@ import {
 } from "../skills/_shared/lane.mjs";
 import { laterSlices } from "../skills/_shared/later-slices.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
+import { isJs } from "../skills/_shared/runners.mjs";
 import { shellLine, shellWords } from "../skills/_shared/shell-word.mjs";
 import { runPreflight } from "../skills/_shared/slice-preflight.mjs";
 import { validatedCommit } from "../skills/_shared/target-base.mjs";
 import {
+	type ContractBehavior,
 	contractSections,
 	parseTestContract,
 } from "../skills/_shared/test-contract.mjs";
+import { writeSetReader } from "./acceptance-fixes.ts";
 import { contractNames } from "./contract-name.ts";
 import type {
 	Built,
@@ -45,6 +48,7 @@ import { type ProofRead, readProof } from "./proof-read.ts";
 import { isRecordCommit, workUnder } from "./record-commits.ts";
 import { type Doc, docAt, isSaidFast, laneSaid } from "./slice-passed.ts";
 import { readGit } from "./status-git.ts";
+import { reviewAt } from "./status-home.ts";
 import { readStatus, type StatusRead } from "./status-read.ts";
 import { openerOf } from "./status-resolve.ts";
 import { answers, wholeRunOf } from "./whole-run.ts";
@@ -97,6 +101,25 @@ const homePath = ({ home, dir }: Folder): string => {
 
 type Planned = ReturnType<typeof runPreflight>["calls"][number];
 
+/** True when only what ran on the base of `built` itself counts for it. */
+const isOnOneBase = ({ isFix, merge }: Built): boolean =>
+	isFix === true || merge !== undefined;
+
+/** `call` on the base of `built`: its first `--base`, before the runner, is the call's. One
+    that has to be green after a merge too runs on both sides, or, for a pin, on the
+    commit itself. */
+const onBaseOf = (
+	{ base, candidate, merge }: Built,
+	call: Planned,
+): Planned => {
+	const words = shellWords(call.line);
+	const at = words.indexOf("--base") + 1;
+	const isPin = call.kind === "pin";
+	const sides = merge && !isPin ? ["--shadow", "two-sided"] : [];
+	const on = merge && isPin ? candidate : base;
+	return { ...call, line: shellLine(words.toSpliced(at, 1, on, ...sides)) };
+};
+
 /** A call of preflight's plan, read back from the words of its line. */
 const callWords = ({ kind, line, behaviors }: Planned) => {
 	const words = shellWords(line);
@@ -113,6 +136,42 @@ const callWords = ({ kind, line, behaviors }: Planned) => {
 };
 
 type CallWords = ReturnType<typeof callWords>;
+
+/** `call`, told when it is for whole files no runner Odin names can run (runners.mjs). */
+const withForeign = (
+	call: CallWords,
+	behaviors: readonly ContractBehavior[],
+): CallWords => {
+	const { whole, behaviours } = call;
+	if (whole === null || whole.runner !== null) return call;
+	const isForeign = behaviors
+		.filter(({ id }) => behaviours.includes(id))
+		.flatMap(({ tests }) => tests.filter((t) => t.title === undefined))
+		.some(({ path }) => !isJs(path) && !path.toLowerCase().endsWith(".py"));
+	return { ...call, whole: { ...whole, isForeign } };
+};
+
+/** `calls`, those that differ by their named test only on one line that names them all: one
+    run then proves each. */
+const inOneRun = (calls: readonly CallWords[]): CallWords[] => {
+	const restOf = ({ line, test }: CallWords): string => {
+		const words = shellWords(line);
+		return test === null
+			? line
+			: shellLine(words.toSpliced(words.indexOf("--test"), 2));
+	};
+	const isJoined = (call: CallWords): boolean =>
+		call.hasRunner && call.test !== null;
+	const groups = Map.groupBy(calls.filter(isJoined), restOf);
+	return calls.map((call) => {
+		const group = isJoined(call) ? (groups.get(restOf(call)) ?? []) : [];
+		if (group.length < 2) return call;
+		const words = shellWords(call.line);
+		const tests = group.flatMap(({ test }) => ["--test", test ?? ""]);
+		const at = words.indexOf("--test");
+		return { ...call, line: shellLine(words.toSpliced(at, 2, ...tests)) };
+	});
+};
 
 /** True when two calls are on one base, a short id beside a full one too. */
 const isSameBase = (a: CallWords, b: CallWords): boolean => {
@@ -131,21 +190,16 @@ const testOf = ({ test, whole }: CallWords, twins: readonly CallWords[]) =>
 			);
 
 /** What the record is asked for `call`, one of the calls `all`. The base is asked for when
-    another call of the test is on another one, or when `isStrict`. Else it is not compared,
-    so a run on another still counts. */
-const askOf = (
-	call: CallWords,
-	all: readonly CallWords[],
-	isStrict: boolean,
-) => {
+    another call of the test is on another one. Else it is not compared, so a run on
+    another still counts. */
+const askOf = (call: CallWords, all: readonly CallWords[]) => {
 	const others = all
 		.filter((c) => c !== call && c.kind === call.kind)
 		.filter((c) => c.test === call.test);
 	const twins = others.filter((o) => isSameBase(o, call));
-	const isCompared = isStrict || twins.length < others.length;
 	return {
 		test: testOf(call, twins),
-		base: isCompared ? (call.base ?? "") : null,
+		base: twins.length < others.length ? (call.base ?? "") : null,
 	};
 };
 
@@ -201,10 +255,12 @@ export const readNext = (
 		...nameOf(built),
 		commit: built.candidate,
 	});
-	/** The same, a fix round's only on its own base: a run on another proves no fix. */
+	/** The same, a fix round's only on its own base: a run on another proves no fix. After a
+	    merge solved by hand only on the target's side of it, and green on the commit. */
 	const onOwnBase = (built: Built) => ({
 		...at(built),
-		onBase: built.isFix === true ? built.base : null,
+		onBase: isOnOneBase(built) ? built.base : null,
+		isGreen: built.merge !== undefined,
 	});
 
 	const plans = new Map<string, ReturnType<typeof runPreflight>>();
@@ -232,6 +288,27 @@ export const readNext = (
 		}
 	};
 
+	/** The calls of the plan. A fix round's are all on the commit before the fix, also where
+	    its contract expects a red at another one: only that base counts for it. So are
+	    those after a merge solved by hand, on the target's side of it. */
+	const callsOf = (built: Built): readonly Planned[] => {
+		const { calls } = planOf(built);
+		if (!isOnOneBase(built)) return calls;
+		const moved = calls.map((call) => onBaseOf(built, call));
+		// Two calls that differed by the base only are one now, for the behaviors of both.
+		return [...Map.groupBy(moved, ({ line }) => line).values()].flatMap(
+			([first, ...more]) =>
+				first === undefined
+					? []
+					: [
+							{
+								...first,
+								behaviors: [first, ...more].flatMap((c) => c.behaviors),
+							},
+						],
+		);
+	};
+
 	/** The words that make a call run from the top folder when its caller is not there. */
 	const runFolder = (line: string): readonly string[] =>
 		isAtTop || shellWords(line).includes("--in") ? [] : ["--in", "."];
@@ -252,8 +329,14 @@ export const readNext = (
 			}));
 		},
 		calls: (built) => {
-			const words = planOf(built).calls.map(callWords);
-			const isStrict = built.isFix === true;
+			const { behaviors } = parseTestContract(
+				readFileSync(built.abs, "utf-8"),
+				built.contract,
+			);
+			const planned = callsOf(built).map((call) =>
+				withForeign(callWords(call), behaviors),
+			);
+			const words = built.merge === undefined ? planned : inOneRun(planned);
 			return words.map((call) => {
 				const { kind, line, hasRunner, test, behaviours } = call;
 				return {
@@ -265,9 +348,9 @@ export const readNext = (
 					// shared by stacked slices or the file holds several contracts.
 					line: `${shellLine(["--slice-file", built.file, "--slice", built.contract, ...runFolder(line)])} ${line}`,
 					state: proof.stateOf({
-						...at(built),
+						...onOwnBase(built),
 						kind,
-						...askOf(call, words, isStrict),
+						...askOf(call, words),
 					}),
 				};
 			});
@@ -412,6 +495,7 @@ export const readNext = (
 			reaches(workOf(candidate), base),
 		contractsOf,
 		docAt: (file: string) => docAt(join(home, file)),
+		reviewAt: (review: string) => reviewAt(read.reports, review),
 		textOf: (file: string) => readFileSync(join(home, file), "utf-8"),
 		/** The slices the intent at `file` plans after the first one (later-slices.mjs). */
 		laterSlicesOf: (file: string): readonly string[] => {
@@ -439,5 +523,10 @@ export const readNext = (
 		/** Every preflight line of the contract of the file at `abs`, newest first. */
 		preflightsOf: (named: Parameters<typeof nameOf>[0]) =>
 			proof.preflightsOf(nameOf(named)),
+		/** Every commit a re-proof of that contract ran at, the newest run first. */
+		provenAt: (named: Parameters<typeof nameOf>[0]) =>
+			proof.provenAt(nameOf(named)),
+		/** Which of some paths are the slice file's (acceptance-fixes.ts). */
+		sliceFilesIn: writeSetReader(root, home),
 	};
 };

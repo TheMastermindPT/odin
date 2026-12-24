@@ -171,6 +171,28 @@ describe("the fix round of a flat brief", () => {
 		TIMEOUT,
 	);
 
+	it.each([
+		// `src/adds.mjs` is the brief's own work: the test is red on main, not before the fix.
+		["B3: adds", "proof-failed"],
+		["B3: rounds", "deep-review-owed"],
+	])(
+		"an Expected red at an older commit does not move the base of the fix (%s)",
+		(title, state) => {
+			const w = inFixRound(title);
+			appendFileSync(join(w.dir, DESIGN), `  - Expected red: at ${w.X}\n`);
+			const F = fix(w, title, ["rounds"]);
+			const on = { feature: null, slice: "fix1" };
+			preflightAt(w.dir, F, "acceptable", { ...on, base: w.H });
+			const test = `${TEST_FILE}::${title}`;
+			redAt(w.dir, F, "B3", { ...on, base: w.X, test });
+			const owed = next(w.dir).envelope;
+			expect(owed.data.state).toBe("red-owed");
+			expect(owed.next).toContain(`--base ${w.H} `);
+			expect(walk(w.dir).stop.data.state).toBe(state);
+		},
+		TIMEOUT,
+	);
+
 	/** What a person reads when no commit names the review: the fix may not be made yet, or
 	    its commit lacks the line, and where that line goes. */
 	const saysBothWaysOut = (said) => {

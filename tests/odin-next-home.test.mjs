@@ -5,6 +5,7 @@
 // read stops the work in either place.
 
 import {
+	appendFileSync,
 	cpSync,
 	existsSync,
 	mkdirSync,
@@ -24,6 +25,7 @@ import {
 	odin,
 	passedAt,
 	preflightAt,
+	redAt,
 	review,
 	S1,
 	S2,
@@ -127,6 +129,46 @@ describe("a report written in the linked worktree", () => {
 			const w = linked();
 			review(w.wt, "r1", { branch: "feat/other", commit: w.Y });
 			expect(next(w.wt).envelope.data.state).toBe("more-or-finish");
+		},
+		TIMEOUT,
+	);
+
+	const R1 = ".odin/artifacts/reviews/r1.md";
+
+	it(
+		"a review there is the one a fix contract names: no fix is asked for before work came after it",
+		() => {
+			const root = temp();
+			const w = world(root);
+			const wt = `${root}/wt`;
+			git(w.dir, "switch", "-q", "main");
+			git(w.dir, "worktree", "add", "-q", wt, "feat/s1");
+			passedAt(w.dir, w.Y, { base: w.X });
+			review(wt, "r1", { branch: "feat/s1", commit: w.Y, status: "blocked" });
+			appendFileSync(
+				w.s1,
+				`\n#### Test Contract: fix1\n\nReview: ${R1}\n\n- **Behavior F1**: It rejects.\n  - Example: 1 -> 1.\n`,
+			);
+			expect(next(wt).envelope.data.state).toBe("review-or-accept");
+			const check = odin(wt, ["accept", "--check"]).envelope;
+			expect(check.data.decision).toBe("ready");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a fix on HEAD that names a review there is this feature's, its build branch gone",
+		() => {
+			const w = linked();
+			review(w.wt, "r1", { branch: "feat/s1", commit: w.Y, status: "blocked" });
+			git(w.wt, "switch", "-q", "-c", "feat/alpha");
+			git(w.wt, "branch", "-q", "-D", "feat/s1");
+			put(w.wt, "src/a.mjs", "fixed\n");
+			git(w.wt, "add", "src/a.mjs");
+			git(w.wt, "commit", "-q", "-m", "fix", "-m", `Review: ${R1}`);
+			const [slice] = status(w.wt).envelope.data.features[0].slices;
+			expect(slice.acceptance).toMatchObject({ state: "void" });
+			expect(slice.acceptance.reason).toContain("src/a.mjs");
 		},
 		TIMEOUT,
 	);
@@ -504,11 +546,45 @@ describe("several approved slices: one slice in turn", () => {
 	const proven = (dir, Y) => passedAt(dir, Y, { branch: "feat/alpha" });
 	const redsOwed = (dir, Y) => preflightAt(dir, Y);
 	const refused = (dir, Y) => preflightAt(dir, Y, "changes-required");
+	const unsurePreflight = (dir, Y) => {
+		proven(dir, Y);
+		preflightAt(dir, Y, "uncertain");
+	};
+	const failedSibling = (dir) => {
+		put(dir, "tests/b.test.mjs", 'it("B1: adds more", () => {});\n');
+		git(dir, "add", "tests/b.test.mjs");
+		git(dir, "commit", "-q", "-m", "a second test of B1");
+		const Y = git(dir, "rev-parse", "HEAD");
+		proven(dir, Y);
+		redAt(dir, Y, "B1", {
+			test: "tests/b.test.mjs::B1: adds more",
+			bucket: "passed",
+		});
+	};
+	const amendedAfter = (dir, Y) => {
+		proven(dir, Y);
+		git(dir, "commit", "-q", "--amend", "--allow-empty", "-m", "amended");
+	};
+	const committedAfter = (dir, Y) => {
+		proven(dir, Y);
+		put(dir, "src/a.mjs", "more\n");
+		git(dir, "add", "src/a.mjs");
+		git(dir, "commit", "-q", "-m", "more");
+	};
 
 	it.each([
 		{ lane: "fast", prove: proven, id: "s2", told: "or continue to s2 with" },
 		{ lane: "fast", prove: redsOwed, id: "s1", told: S1 },
 		{ lane: "fast", prove: refused, id: "s1", told: S1 },
+		{
+			lane: "fast",
+			prove: unsurePreflight,
+			id: "s2",
+			told: "or continue to s2 with",
+		},
+		{ lane: "fast", prove: amendedAfter, id: "s1", told: S1 },
+		{ lane: "fast", prove: committedAfter, id: "s1", told: S1 },
+		{ lane: "fast", prove: failedSibling, id: "s1", told: "B1" },
 		{ lane: "normal", prove: proven, id: "s1", told: "review of s1" },
 	])(
 		"a built slice that waits for its acceptance, $lane lane, $prove.name: status names $id",

@@ -89,7 +89,7 @@ import {
 	titlesIn,
 } from "./repo-view.mjs";
 import { languageOfPath } from "./reprove-language.mjs";
-import { runnerTail } from "./runners.mjs";
+import { isJs, runnerTail } from "./runners.mjs";
 import { shellLine } from "./shell-word.mjs";
 import { earlierSlices, once, sliceNames } from "./slice-order.mjs";
 import { isTest } from "./source-vocab.mjs";
@@ -424,16 +424,24 @@ const evidenceFindings = (paths, shas, cwd) =>
 
 /** The whole-file calls of `paths`: one per language (languageOfPath, the rule the run
     reads), each with `--language`, so a re-proof never mixes Python and another runner
-    (odin#3). A path of neither language (a data file, a `src/test/` resource) joins
-    no call beside a test of either language: the runner choice (runners.mjs) would
-    give it a JS runner, and the call would lose its runner. A contract of such paths
-    only keeps one call without `--language`. */
+    (odin#3), the tests no JavaScript runner can run (Go) in one of their own. A path of
+    neither language (a data file, a `src/test/` resource) joins no call beside a test of
+    either language: no runner is known for it (runners.mjs), and the call would lose its
+    own. A contract of such paths only keeps one call without `--language`. */
 const wholeFileCalls = (call, paths) => {
 	const calls = ["python", "other"].flatMap((language) => {
 		const own = paths.filter((path) => languageOfPath(path) === language);
-		return own.length
-			? [{ words: [...call, "--language", language], paths: own }]
-			: [];
+		// A test no JavaScript runner can run (Go) never takes the runner from one it can.
+		const groups =
+			language === "python"
+				? [own]
+				: [own.filter(isJs), own.filter((path) => !isJs(path))];
+		return groups
+			.filter((group) => group.length > 0)
+			.map((group) => ({
+				words: [...call, "--language", language],
+				paths: group,
+			}));
 	});
 	if (calls.length > 0 || paths.length === 0) return calls;
 	return [{ words: call, paths }];

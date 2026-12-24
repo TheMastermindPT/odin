@@ -18,6 +18,9 @@
 // `playwright.config.*` is passed with `--config <name>`, and tests of two configs never
 // share a call.
 //
+// A file that is neither Python nor JavaScript/TypeScript (a Go test, a YAML file) has no
+// runner here: the caller is told so, and names it by hand.
+//
 // Any other test: pytest from `.venv`, or vitest from `node_modules`, or Jest from
 // `node_modules` when the test's project folder (its nearest package.json) shows Jest (a
 // `jest.config.*` file there, or a jest dependency) and no vitest is installed for it;
@@ -34,7 +37,7 @@
 // detection would say; a test it matches outside that folder is an OdinConfigError.
 //
 // Importable: runnerTail, runnerFor, detectRunners, uninstalledRunners, readTestDir,
-// runnerAt, isPythonManifest, VENV_PYTHONS.
+// runnerAt, isPythonManifest, isJs, VENV_PYTHONS.
 
 import { existsSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
@@ -45,8 +48,12 @@ import {
 	isPlaywrightConfig,
 	withoutComments,
 } from "./playwright-configs.mjs";
+import { extOf, JS_CODE_EXTS } from "./source-vocab.mjs";
 
 const isPython = (path) => path.toLowerCase().endsWith(".py");
+
+/** True for a file Vitest, Jest or Playwright can run. */
+export const isJs = (path) => JS_CODE_EXTS.includes(extOf(path));
 
 /** Where a venv keeps its python, from the venv's folder: Windows, then POSIX. */
 export const VENV_PYTHONS = ["Scripts/python.exe", "bin/python"];
@@ -390,14 +397,20 @@ const entryClaim = (config, path) => {
 	return { runner, folder, fixed: true };
 };
 
+/** The claim of a test outside JavaScript: pytest, or none; undefined for one in it. */
+const otherClaim = (path) => {
+	if (isPython(path)) return { runner: "pytest" };
+	return isJs(path) ? undefined : { none: `no runner is known for ${path}` };
+};
+
 /** Which runner claims the test at `path`: a config entry's, `{ runner: "playwright",
     folder, config? }` (`config` the config's name when it is not the default one), the
     language default `{ runner: "pytest" | "vitest" | "jest" }` (placed by its manifests,
-    jsDefault), or `{ ambiguous }` with the reason. */
+    jsDefault), `{ ambiguous }` with the reason, or `{ none }`, the reason no runner here
+    can run it (a Go test, a YAML file). */
 const claimOf = (root, path, config) => {
-	const named = entryClaim(config, path);
+	const named = entryClaim(config, path) ?? otherClaim(path);
 	if (named) return named;
-	if (isPython(path)) return { runner: "pytest" };
 	const pw = playwrightConfigOf(root, path);
 	if (pw === undefined) return jsDefault(root, path);
 	if (pw.ambiguous) return pw;
@@ -448,6 +461,8 @@ export const runnerTail = (root, paths, { config = NO_CONFIG } = {}) => {
 			ambiguous: unsure.ambiguous,
 			...(unsure.fix ? { fix: unsure.fix } : {}),
 		};
+	const unknown = claims.find((claim) => claim.none);
+	if (unknown) return { why: unknown.none };
 	const labels = [...new Set(claims.map(labelOf))];
 	if (claims.some((claim) => claim.folder !== undefined)) {
 		if (labels.length > 1)
@@ -475,7 +490,8 @@ export const runnerTail = (root, paths, { config = NO_CONFIG } = {}) => {
     default one. For a plain command line, so no executable need be installed. */
 export const runnerFor = (root, path, { config = NO_CONFIG } = {}) => {
 	const claim = claimOf(root, path, config);
-	if (claim.ambiguous) return { ambiguous: claim.ambiguous };
+	const untold = claim.ambiguous ?? claim.none;
+	if (untold) return { ambiguous: untold };
 	const folder =
 		claim.folder ?? manifestPlace(root, [path], claim.runner).folder;
 	return {

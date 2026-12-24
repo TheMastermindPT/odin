@@ -5,7 +5,8 @@
 // (slice-candidate.ts sliceCandidate), the same commit preflight's reprove lines carry as
 // `--commit`. A flat design: the head of its `branch:`, the work under a merge of the
 // target on top of it, a commit with only Odin's own records between it and one of those
-// (record-commits.ts), or a commit a preflight of the named contract ran at. A commit
+// (record-commits.ts), or a commit a preflight of the named contract ran at. For both also
+// a merge of the target solved by hand after such a commit, or one above it. A commit
 // that names nothing, a proof record that cannot be read and a
 // candidate that cannot be told are each a reason, never a pass.
 //
@@ -16,16 +17,14 @@ import { join } from "node:path";
 import { isAncestor } from "../skills/_shared/acceptance.mjs";
 import { splitFrontmatter } from "../skills/_shared/frontmatter.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
-import { contractSections } from "../skills/_shared/test-contract.mjs";
-import { fixRoundsIn } from "./acceptance-fixes.ts";
 import { contractNames } from "./contract-name.ts";
-import { runGit } from "./git.ts";
 import { readProof } from "./proof-read.ts";
 import { workUnder } from "./record-commits.ts";
 import { type Candidate, sliceCandidate } from "./slice-candidate.ts";
+import { candidateReads, commitIn } from "./slice-passed.ts";
 import type { FeatureView, SliceView } from "./status-artifacts.ts";
 import { readStatus } from "./status-read.ts";
-import { targetMerges } from "./target-merge.ts";
+import { handTargetMerges, targetMerges } from "./target-merge.ts";
 
 /** A named slice file (`--slice-file`, absolute) and the commit a run judges. */
 type Named = {
@@ -34,17 +33,6 @@ type Named = {
 	/** The Test Contract of the file the run is for, or null. */
 	readonly contract: string | null;
 	readonly commit: string;
-};
-
-/** The commit `ref` names in `cwd`, or null. */
-const commitIn = (cwd: string, ref: string): string | null => {
-	const run = runGit(cwd, [
-		"rev-parse",
-		"--verify",
-		"--quiet",
-		`${ref}^{commit}`,
-	]);
-	return run.ok ? run.stdout.trim() : null;
 };
 
 /** The feature and index of the named file's slice view, by real path. */
@@ -64,18 +52,6 @@ const placeIn = (read: ReturnType<typeof readStatus>, named: Named) => {
 
 type At = { readonly feature: FeatureView; readonly index: number };
 
-/** The one contract of a slice file that is no fix round, or null. */
-const ownContractOf = (file: string): string | null => {
-	try {
-		const text = readFileSync(file, "utf-8");
-		const rounds = new Set(fixRoundsIn(text).map(({ id }) => id));
-		const own = contractSections(text).filter(({ id }) => !rounds.has(id));
-		return own.length === 1 ? (own[0]?.id ?? null) : null;
-	} catch {
-		return null;
-	}
-};
-
 /** True when a preflight of the named contract judged the commit `sha`: that record says
     already whose commit it is, however far the branch went on (a fix commit, the commit
     a later slice stands on). */
@@ -87,8 +63,28 @@ const wasJudged = (
 	const proof = readProof(cwd);
 	if (contract === null || "broken" in proof) return false;
 	const name = contractNames(read)({ feature, contract, abs: file });
-	return proof.preflightsOf(name).some((p) => p.commit === sha);
+	return proof
+		.preflightsOf(name)
+		.some((p) => p.commit === sha || isOnHandMerge(cwd, p.commit, sha));
 };
+
+/** True when the slice is accepted at `sha`, or before a merge under it that it owes a run
+    after. */
+const wasAccepted = (
+	{ cwd }: Named,
+	{ acceptance }: SliceView,
+	sha: string,
+): boolean => {
+	const commit = acceptance?.commit ?? null;
+	if (commit === null) return false;
+	return commit === sha || isOnHandMerge(cwd, commit, sha);
+};
+
+/** True when a merge of the target solved by hand came after the slice's work at `from`,
+    on the way to `sha`: the slice owes a run there (hand-merge.ts). */
+const isOnHandMerge = (cwd: string, from: string, sha: string): boolean =>
+	isAncestor(cwd, from, sha) &&
+	handTargetMerges(cwd, { base: from, tip: sha }).length > 0;
 
 /** The candidate of slice `index` of `feature`, or why it cannot be told. */
 const candidateOf = (
@@ -105,20 +101,8 @@ const candidateOf = (
 	const proof = readProof(named.cwd);
 	if ("broken" in proof)
 		return { why: `the proof record cannot be read: ${proof.broken[0]}` };
-	const nameOf = contractNames(read);
-	const reads = {
-		slices: feature.slices,
-		preflightsOf: (s: SliceView) => {
-			const abs = join(read.home, s.file);
-			const contract = ownContractOf(abs);
-			return contract === null
-				? []
-				: proof.preflightsOf(nameOf({ feature: feature.slug, contract, abs }));
-		},
-		reaches: (commit: string, tip: string) =>
-			isAncestor(read.repo.root, commit, tip),
-	};
-	return sliceCandidate(reads, { index, head });
+	const at = { root: read.repo.root, home: read.home, feature };
+	return sliceCandidate(candidateReads(at, proof), { index, head });
 };
 
 /** Why `sha` is not the candidate, or null when it is. */
@@ -170,11 +154,9 @@ export const placeProblem = (named: Named): string | null => {
 	if (at === undefined) return designProblem(named, read, sha);
 	const slice = at.feature.slices[at.index] as SliceView;
 	const feature = at.feature.slug;
-	if (
-		slice.acceptance?.commit === sha ||
-		wasJudged(named, read, { feature, sha })
-	)
-		return null;
+	const isOwn =
+		wasAccepted(named, slice, sha) || wasJudged(named, read, { feature, sha });
+	if (isOwn) return null;
 	const said = candidateProblem(candidateOf(named, read, at), sha);
 	if (said === null) return null;
 	return `--commit ${named.commit} is not slice ${slice.id}'s: neither its accepted commit nor its candidate (${said})`;

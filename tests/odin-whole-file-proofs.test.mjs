@@ -158,6 +158,25 @@ describe("whole-file tests in Python and JavaScript", () => {
 	);
 });
 
+describe("a whole file no known runner can run", () => {
+	it(
+		"is a call of its own with no runner, that the Vitest run beside it does not answer",
+		() => {
+			const w = built([{ path: JS }, { path: "pkg/foo_test.go" }]);
+			preflightAt(w.dir, w.Y, "acceptable", { base: w.X });
+			const first = next(w.dir).envelope;
+			expect(first.next).toContain("node_modules/vitest/vitest.mjs");
+			perform(w.dir, first.next);
+			const { envelope } = next(w.dir);
+			expect(envelope.data.state).toBe("red-owed");
+			expect(envelope.next).toBe(`/odin:implement ${S1}`);
+			wholeAt(w, { language: "other", runner: ". go test ./..." });
+			expect(next(w.dir).envelope.data.state).toBe("review-or-accept");
+		},
+		TIMEOUT,
+	);
+});
+
 describe("whole-file tests of one language", () => {
 	it.each([
 		[
@@ -170,10 +189,31 @@ describe("whole-file tests of one language", () => {
 			PYTHON,
 			"red-owed",
 		],
+		[
+			"a Playwright run by hand is no proof of a Vitest file",
+			{ language: "other", runner: "e2e npx playwright test" },
+			"red-owed",
+		],
+		[
+			"a runner nobody planned is none either",
+			{ language: "other", runner: ". go test ./..." },
+			"red-owed",
+		],
+		[
+			"the planned runner started another way counts",
+			{ language: "other", runner: ". npx vitest run" },
+			"review-or-accept",
+		],
+		[
+			"a Python run by hand is no proof of a file of neither language",
+			PYTHON,
+			"red-owed",
+			"deploy/docker-compose.test.yml",
+		],
 	])(
 		"%s",
-		(_, whole, state) => {
-			const w = built([{ path: JS }]);
+		(_, whole, state, path = JS) => {
+			const w = built([{ path }]);
 			preflightAt(w.dir, w.Y, "acceptable", { base: w.X });
 			wholeAt(w, whole);
 			expect(next(w.dir).envelope.data.state).toBe(state);
@@ -182,7 +222,10 @@ describe("whole-file tests of one language", () => {
 	);
 
 	it.each([
-		["a line that says what it ran", { language: "other", runner: ". node v" }],
+		[
+			"a line that says what it ran",
+			{ language: "other", runner: ". node vitest" },
+		],
 		["a line from before that was kept", undefined],
 	])(
 		"reds expected on two bases are two runs, told apart by the base: %s",
@@ -266,16 +309,58 @@ describe("answers: which call of the plan a run answers", () => {
 	const DATA = { language: null, runner: ". node data" };
 
 	it.each([
-		["the only call, whatever the runner", VITEST, [], PLAYWRIGHT, true],
+		["the only call, by another runner", VITEST, [], PLAYWRIGHT, false],
+		[
+			"the only call, by its runner started another way",
+			VITEST,
+			[],
+			{ language: "other", runner: ". pnpm exec vitest run" },
+			true,
+		],
+		[
+			"the only call, by its runner in another folder",
+			VITEST,
+			[],
+			{ language: "other", runner: "web node vitest" },
+			false,
+		],
+		[
+			"the only call, by a folder named like its runner",
+			VITEST,
+			[],
+			{ language: "other", runner: "vitest npx jest" },
+			false,
+		],
+		[
+			"the only call with no runner found, by one completed by hand",
+			{ language: "other", runner: null },
+			[],
+			PLAYWRIGHT,
+			true,
+		],
+		[
+			"the only call with neither language nor runner, by a Python run",
+			{ language: null, runner: null },
+			[],
+			PYTHON,
+			false,
+		],
+		[
+			"the only call with no language, by a Python run",
+			DATA,
+			[],
+			PYTHON,
+			false,
+		],
 		["the other language", VITEST, [], PYTHON, false],
 		["another runner beside it", VITEST, [PLAYWRIGHT], PLAYWRIGHT, false],
 		["its own runner beside another", VITEST, [PLAYWRIGHT], VITEST, true],
 		[
-			"any runner beside the other language",
+			"another runner beside the other language",
 			VITEST,
 			[PYTHON],
 			PLAYWRIGHT,
-			true,
+			false,
 		],
 		["a call with no language beside one", DATA, [PYTHON], PYTHON, false],
 		[
