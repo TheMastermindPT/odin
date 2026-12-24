@@ -9,23 +9,16 @@
 // come before it. In a session of `odin run`, where the hook asks nothing, the night denies
 // only such commands.
 //
-// The night is looked up only once there is a question (in such a session, first), so a
-// command the hook lets pass costs nothing more (_night-lookup.mjs). Nothing here throws: a
-// failure must end in a question or a denial, never in silence.
+// The hook loads this file only once it has a question (in such a session, always), so a
+// command it lets pass costs nothing more. Nothing here throws: a failure must end in a
+// question or a denial, never in silence.
 //
-// Importable: hookAnswer.
+// Importable: windowAnswer, runAnswer.
 
 import { clockOf } from "../skills/_shared/night-times.mjs";
 import { eventCwd } from "./_guidance-seen.mjs";
 import { kindsOf, nightLine } from "./_night-line.mjs";
-import {
-	deny,
-	isSubmodule,
-	listed,
-	nightAround,
-	nightAt,
-	POLICY,
-} from "./_night-lookup.mjs";
+import { deny, listed, nightAt, POLICY } from "./_night-lookup.mjs";
 
 // The outward kinds that change only this computer.
 const LOCAL_KINDS = new Set([
@@ -90,36 +83,26 @@ const leaving = (outward) =>
 		.map(({ reason, dir }) => ({ kind: reason.replace(/^.*?: /, ""), dir }))
 		.filter(({ kind }) => !LOCAL_KINDS.has(kind));
 
-/** The answer to the question `reason`, whose outward `actions` leave the computer. */
-const windowAnswer = (input, reason, actions, night) => {
+/** The answer in a session of `odin run`, null for none: only a night that is on and an
+    action that leaves the computer give one. `decide()` gives the reason to ask or null. */
+export const runAnswer = ({ input, decide, outward }) => {
+	const night = nightAt(eventCwd(input));
+	if (!night.on) return null;
+	const actions = leaving(outward(decide()));
+	return actions.length === 0
+		? null
+		: deny(postponedText(input, actions, night));
+};
+
+/** The answer to the event `input` of a window, which the hook has the question `reason`
+    about; `outward(reason)` gives every outward action it met, `{ reason, dir }`. */
+export const windowAnswer = ({ input, reason, outward }) => {
+	const night = nightAt(eventCwd(input));
 	if (!night.on) return ask(reason, night);
+	const actions = leaving(outward(reason));
 	return deny(
 		actions.length === 0
 			? deniedText(reason, night)
 			: postponedText(input, actions, night),
 	);
-};
-
-/** The answer in a session of `odin run`, null for none: only a night that is on, here or
-    around a submodule, and an action that leaves the computer give one. */
-const runAnswer = ({ input, decide, outward }, cwd) => {
-	const own = nightAt(cwd);
-	if (!own.on && !isSubmodule(own)) return null;
-	const actions = leaving(outward(decide()));
-	if (actions.length === 0) return null;
-	const night = nightAround(own, cwd);
-	return night.on ? deny(postponedText(input, actions, night)) : null;
-};
-
-/** The hook's answer to a call, null for none: `input` is its event, `inRun` whether a
-    session of `odin run` made it, `decide()` gives the reason to ask or null, and
-    `outward(reason)` every outward action it met, `{ reason, dir }`. */
-export const hookAnswer = (call) => {
-	const { input } = call;
-	const cwd = eventCwd(input);
-	if (call.inRun) return runAnswer(call, cwd);
-	const reason = call.decide();
-	if (reason === null) return null;
-	const night = nightAround(nightAt(cwd), cwd);
-	return windowAnswer(input, reason, leaving(call.outward(reason)), night);
 };

@@ -117,7 +117,6 @@ import {
 	literalReadings,
 	untouchedTempNames,
 } from "./_literal-variables.mjs";
-import { hookAnswer } from "./_night-answer.mjs";
 import { odinPresence } from "./_odin-presence.mjs";
 import {
 	spelledPath,
@@ -4688,16 +4687,26 @@ function outwardActions(reason, input) {
 	return isOutward(reason) ? [{ reason, dir: input.cwd }] : [];
 }
 
-function main() {
-	const input = readEvent();
+/** The hook's answer to the event `input`, or null for none. The night's code is loaded only
+    for a question, so that a command which passes does not wait for it. */
+async function answerTo(input) {
+	const outward = (reason) => outwardActions(reason, input);
+	const decide = () => safeDecide(input);
 	// Nobody sees a session that `odin run` started, so a prompt there would wait for
 	// ever: src/run-host.ts refuses a push and a pull request in it instead.
-	const answer = hookAnswer({
-		input,
-		inRun: process.env.ODIN_RUN === "1",
-		decide: () => safeDecide(input),
-		outward: (reason) => outwardActions(reason, input),
-	});
+	if (process.env.ODIN_RUN === "1") {
+		const { runAnswer } = await import("./_night-answer.mjs");
+		return runAnswer({ input, decide, outward });
+	}
+	const reason = decide();
+	if (reason === null) return null;
+	const { windowAnswer } = await import("./_night-answer.mjs");
+	return windowAnswer({ input, reason, outward });
+}
+
+async function main() {
+	const input = readEvent();
+	const answer = await answerTo(input);
 	// The decision is written first, so the note's git work can never delay it
 	// (D14 S2 rev. 2).
 	if (answer)

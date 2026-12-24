@@ -1,45 +1,39 @@
 // _night-lookup.mjs: the night that counts for a hook event, and the list it keeps. In a
-// submodule whose own night is off, the night of the repository around it counts; finding
-// that takes one git call. Nothing here throws.
+// submodule the night of the repository around it counts too (night.mjs nightAround).
+// Nothing here throws.
 //
-// Importable: POLICY, nightAt, nightAround, isSubmodule, listed, deny.
+// Importable: POLICY, nightAt, nightOverQuestion, listed, deny.
 
-import { nightHome, postpone, readNight } from "../skills/_shared/night.mjs";
-import { limitGitTime, runGit } from "./_git-branch.mjs";
+import { nightAround, nightHome, postpone } from "../skills/_shared/night.mjs";
+import { eventCwd } from "./_guidance-seen.mjs";
 
 /** What every denial of the night says of itself. */
 export const POLICY = "This is policy, not a failure.";
 
 const messageOf = (error) => error?.message ?? String(error);
 
-/** readNight for the repository `cwd` is in, with its `common` dir. Where no git folder
+/** The night that counts at `cwd`, with the `common` dir that keeps it. Where no git folder
     is found, no night can have been turned on. */
 export const nightAt = (cwd) => {
 	try {
 		const { common } = nightHome(cwd);
 		return common === undefined
 			? { on: false, problem: null }
-			: { common, ...readNight(common) };
+			: nightAround(common);
 	} catch (error) {
 		return { on: false, problem: messageOf(error) };
 	}
 };
 
-/** Does git keep the night's `common` for a submodule, inside another repository's? */
-export const isSubmodule = ({ common }) =>
-	/[\\/]modules[\\/]/.test(common ?? "");
-
-const SUPERPROJECT_MS = 1_000;
-
-/** `night`, or, when it is off in a submodule at `cwd`, a night that is on in the
-    repository around it. */
-export const nightAround = (night, cwd) => {
-	if (night.on || !isSubmodule(night)) return night;
-	limitGitTime(SUPERPROJECT_MS);
-	const top = runGit(cwd, ["rev-parse", "--show-superproject-working-tree"]);
-	if (top.status !== 0 || top.out === "") return night;
-	const outer = nightAround(nightAt(top.out), top.out);
-	return outer.on ? outer : night;
+/** The night that denies the panel of the PreToolUse `event`, or null when the panel opens,
+    if it is one. A session of `odin run` has no panel (src/run-host.ts). Two hooks ask
+    this: one denies the panel, the other then records no open question. */
+export const nightOverQuestion = (event) => {
+	if (process.env.ODIN_RUN === "1") return null;
+	if (event?.tool_name !== "AskUserQuestion") return null;
+	if (!Array.isArray(event.tool_input?.questions)) return null;
+	const night = nightAt(eventCwd(event));
+	return night.on ? night : null;
 };
 
 /** Puts the line that `lineOf()` makes on the list of a night that is on: a sentence with

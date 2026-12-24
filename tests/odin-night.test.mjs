@@ -3,7 +3,13 @@
 // command runs in this process with a set clock, so an end time never depends on the hour
 // the tests run at. What the hook does with it is in approve-outward-night.test.mjs.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runCli } from "../src/cli.ts";
@@ -123,6 +129,56 @@ describe("odin night on, off and alone", () => {
 			expect(untilOf(repo)).toEqual(new Date(2026, 11, 24, 6, 0));
 			night(repo, "on", "--until", "05:30");
 			expect(untilOf(repo)).toEqual(new Date(2026, 11, 24, 5, 30));
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"on and off repair a file that became a folder, but never delete one that holds something",
+		() => {
+			clock(23);
+			for (const name of ["state.json", "offer.json"])
+				for (const repair of name === "state.json" ? ["off", "on"] : ["off"]) {
+					const repo = repoAt();
+					const folder = join(dirname(stateFile(repo)), name);
+					mkdirSync(folder, { recursive: true });
+					expect(night(repo).exitCode).toBe(1);
+					writeFileSync(join(folder, "notes.txt"), "keep");
+					const said = broken(repo, repair);
+					expect(said).toContain(name);
+					expect(said).toContain("holds something");
+					expect(readFileSync(join(folder, "notes.txt"), "utf-8")).toBe("keep");
+					rmSync(join(folder, "notes.txt"));
+					expect(night(repo, repair).exitCode).toBe(0);
+					expect(night(repo).exitCode).toBe(0);
+				}
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"in a submodule, says that the night of the repository around it counts",
+		() => {
+			const repo = repoAt();
+			const lib = initRepo(`${temp()}/lib`);
+			git(
+				repo,
+				...["-c", "protocol.file.allow=always", "submodule", "add", "-q"],
+				...[lib, "sub"],
+			);
+			const sub = `${repo}/sub`;
+			clock(23);
+			expect(night(sub).text).toBe("The night is off.\n");
+			night(repo, "on");
+			listLine(repo, 1, {});
+			const around = `The repository around this submodule, ${repo}, has its night on until 08:00, which counts here too. Its list is kept there.\n`;
+			for (const args of [[], ["list"]])
+				expect(night(sub, ...args).text).toContain(around);
+			const { lines } = status(sub).envelope.data;
+			expect(lines[0]).toBe(
+				`night: on until 08:00 in the repository around, ${repo}`,
+			);
+			expect(night(repo).text).not.toContain("around");
 		},
 		TIMEOUT,
 	);

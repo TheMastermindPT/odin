@@ -14,12 +14,15 @@
 // The night guards against an agent's mistakes: these files are no boundary.
 //
 // Importable: QUESTION, nightHome, nightDir, stateFile, stateText, problemOf, readNight,
-// postponed, countPostponed, postpone, removePostponed. Pure `fs`, never git: hooks use it.
+// nightAround, clearFolder, postponed, countPostponed, postpone, removePostponed. Pure `fs`,
+// never git: hooks use it.
 
 import {
+	lstatSync,
 	mkdirSync,
 	readdirSync,
 	readFileSync,
+	rmdirSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
@@ -102,6 +105,40 @@ export const readNight = (common, now = Date.now()) => {
 	} catch (error) {
 		return { ...OFF, problem: problemOf(file, error) };
 	}
+};
+
+// Git keeps the git dir of a submodule in `modules/` of the repository around it, or of
+// that repository's worktree.
+const INSIDE = /(?:[\\/]worktrees[\\/][^\\/]+)?[\\/]modules[\\/]/g;
+
+/** readNight with its `common`, for the repository of the git common dir `common` and, when
+    that is a submodule, those around it: the nearest night that is on; else the nearest
+    planned or unreadable one; else its own, which is off. */
+export const nightAround = (common, now) => {
+	const outer = [...common.matchAll(INSIDE)].map(({ index }) =>
+		common.slice(0, index),
+	);
+	const nights = [common, ...outer.reverse()].map((dir) => ({
+		common: dir,
+		...readNight(dir, now),
+	}));
+	return (
+		nights.find(({ on }) => on) ??
+		nights.find(({ until, problem }) => (until ?? problem) !== null) ??
+		nights[0]
+	);
+};
+
+/** Makes room where a folder is in the place of `file`: an empty one is removed; one that
+    holds something is kept, and this throws and names it. */
+export const clearFolder = (file) => {
+	if (!lstatSync(file, { throwIfNoEntry: false })?.isDirectory()) return;
+	const [first] = readdirSync(file);
+	if (first !== undefined)
+		throw new Error(
+			`${file} is a folder and holds something (${first}): look at it and move it away first`,
+		);
+	rmdirSync(file);
 };
 
 const LIST_FILE = /^([1-9]\d*)\.(json|gone)$/;

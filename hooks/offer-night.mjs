@@ -6,8 +6,9 @@
 // night is for.
 //
 // One offer each evening for a repository, and one more an hour after "Later"
-// (night-offer.mjs); none while the night is on or planned. Until this person was told what
-// the night is, the offer carries the introduction (night-intro.mjs).
+// (night-offer.mjs); none while the night is on or planned, here or in the repository around
+// a submodule. Until this person was told what the night is, the offer carries the
+// introduction (night-intro.mjs).
 //
 // UserPromptSubmit also fires for a background agent's report, a scheduled prompt or another
 // session's message, and no field tells them from a typed one. The shapes that Claude Code
@@ -22,7 +23,7 @@
 import { readFileSync } from "node:fs";
 import { isMain } from "../skills/_shared/is-main.mjs";
 import { repoRootOf } from "../skills/_shared/main-checkout.mjs";
-import { nightHome, readNight } from "../skills/_shared/night.mjs";
+import { nightAround, nightHome } from "../skills/_shared/night.mjs";
 import { INTRO, isIntroduced } from "../skills/_shared/night-intro.mjs";
 import { takeOffer } from "../skills/_shared/night-offer.mjs";
 import {
@@ -80,7 +81,7 @@ const offerAt = (cwd, { now, env }) => {
 	const from = root === null ? null : loadOdinConfig(root).night.offer_from;
 	if (from === null) return "";
 	const { common } = nightHome(root);
-	const night = readNight(common, now.getTime());
+	const night = nightAround(common, now.getTime());
 	if (night.until !== null || night.problem !== null) return "";
 	if (!takeOffer(common, from, now)) return "";
 	return offerText(now, isIntroduced(env, cwd));
