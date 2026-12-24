@@ -13,6 +13,7 @@ import type { NextReads } from "./next-read.ts";
 import { type Step, short, step } from "./next-state.ts";
 import { changedFiles } from "./packet-writeset.ts";
 import { type Ask, type ReviewState, reviewState } from "./review-read.ts";
+import { readGit } from "./status-git.ts";
 
 /** The slice as the step names it. */
 type Slice = {
@@ -74,6 +75,14 @@ const reviewOrAccept = (
 	});
 };
 
+/** Whether no local branch holds `commit`, as after an amend; also when git cannot tell. */
+const isOnNoBranch = (root: string, commit: string): boolean => {
+	const run = readGit(root, [
+		...["for-each-ref", "--count=1", `--contains=${commit}`, "refs/heads"],
+	]);
+	return !run.ok || run.stdout.trim() === "";
+};
+
 /** The step of `slice`, whose gates pass for `ask` (see the header). */
 export const reviewStep = (r: NextReads, slice: Slice, ask: Ask): Step => {
 	const record = readReviewRecord(r.commonDir);
@@ -87,7 +96,13 @@ export const reviewStep = (r: NextReads, slice: Slice, ask: Ask): Step => {
 		}
 	};
 	const isCommit = (sha: string) => r.commitOf(sha) !== null;
-	const state = reviewState({ record, changed, isCommit }, ask);
+	const isAncestor = r.reaches;
+	const isInHistory = (sha: string) =>
+		sha !== ask.base &&
+		isAncestor(ask.base, sha) &&
+		(isAncestor(sha, ask.candidate) || isOnNoBranch(r.root, sha));
+	const reads = { record, changed, isCommit, isAncestor, isInHistory };
+	const state = reviewState(reads, ask);
 	if (state.kind === "clean") return acceptOwed(slice, ask, state);
 	const known = state.kind === "none" ? null : state.known.join("; ");
 	return reviewOrAccept(slice, ask, known);

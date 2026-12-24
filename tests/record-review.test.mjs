@@ -243,6 +243,28 @@ describe("the review line", () => {
 		TIMEOUT,
 	);
 
+	it.each([
+		["a retry of an agent with no id", stopped, null],
+		["a retry of an agent that ended in plain text before", stopped, "a1"],
+		["a retry of an agent that handed back before", handBack, "a1"],
+	])(
+		"%s is recorded, though its first report said the same",
+		(_, first, agent) => {
+			const w = world(temp());
+			const { packet } = packed(w);
+			const report = reportOf(CODE, packet);
+			runHook(w.dir, first(w.dir, CODE, report, agent));
+			runHook(w.dir, stopped(w.dir, CODE, "I stopped early.", agent));
+			runHook(w.dir, stopped(w.dir, CODE, report, agent));
+			expect(
+				recorded(w.dir)
+					.slice(1)
+					.map((r) => r.result),
+			).toEqual(["read", "no-result-line", "read"]);
+		},
+		TIMEOUT,
+	);
+
 	it(
 		"a report on no known packet, with no result line or no text, proves nothing",
 		() => {
@@ -251,7 +273,7 @@ describe("the review line", () => {
 			const strange = { ...packet, sha: "b".repeat(64) };
 			runHook(w.dir, handBack(w.dir, CODE, reportOf(CODE, strange)));
 			// With no result line, a known commit in the text tells what it is of.
-			const named = `A blocker at ${w.Y.slice(0, 7)}: it drops the last item.`;
+			const named = `Commit ${w.Y.slice(0, 7)}.\n\n${row("blocker")}`;
 			runHook(w.dir, handBack(w.dir, CODE, named));
 			runHook(w.dir, handBack(w.dir, CODE, undefined));
 			expect(

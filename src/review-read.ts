@@ -6,8 +6,10 @@
 // complete, no check left to run, and its text no contradiction of its result line. A
 // report that names no known packet counts by the commit it names, and is never clean.
 // A blocker that a result line counts stays with its commit, whatever packet, base or
-// contract it was reported on, until there is a new commit. A blocker read from the text
-// holds until a later complete report of the same role.
+// contract it was reported on, until there is a new commit. One at another commit of the
+// slice, with a packet line or not, counts until a newer report of every role on a commit
+// that is not before it. A blocker stated in a report that does not count it holds until a
+// later complete report of the same role; one told only in prose is not seen.
 //
 // A fix packet stands for the full one for artifact-code-reviewer alone, and only when that
 // role's report on a full packet of the commit before the fix was complete.
@@ -43,6 +45,9 @@ export type Reads = {
 	readonly changed: (from: Rev, to: Rev) => readonly RepoPath[] | null;
 	/** Whether git knows a commit by this hash. */
 	readonly isCommit: (sha: Rev) => boolean;
+	readonly isAncestor: (commit: Rev, tip: Rev) => boolean;
+	/** Whether a commit git knows is one of base..candidate, or was one before an amend. */
+	readonly isInHistory: (commit: Rev) => boolean;
 };
 
 /** A contract built at base..candidate. */
@@ -125,7 +130,7 @@ type Reviewed = {
 
 /** A reader of the record's reports, for the packets `packets` of the slice of `ask`. */
 const reviewsOf = (
-	{ record: { records, doubts }, isCommit }: Reads,
+	{ record: { records, doubts }, isCommit, isAncestor, isInHistory }: Reads,
 	packets: readonly PacketLine[],
 ) => {
 	const reviews = records.filter((r): r is ReviewLine => r.kind === "review");
@@ -199,6 +204,42 @@ const reviewsOf = (
 		);
 		return homeless.filter(({ until }) => until > since).map(({ why }) => why);
 	};
+	/** Whether every packet built at `commit` is of another slice. */
+	const isOfOther = (commit: Rev): boolean => {
+		const built = records.filter(
+			(r): r is PacketLine => r.kind === "packet" && r.commit === commit,
+		);
+		return (
+			built.length > 0 &&
+			!built.some((p) =>
+				packets.some((q) => q.feature === p.feature && q.slice === p.slice),
+			)
+		);
+	};
+	/** The commits of the slice that have a blocker, and the newest report of one. */
+	const blocked = new Map(
+		reviews
+			.filter((r) => r.blockers > 0 && r.mode !== "intent")
+			.flatMap((r) =>
+				[r.candidate, commits.get(r.packet_sha256 ?? "")].flatMap((commit) =>
+					commit ? [[commit, r] as const] : [],
+				),
+			),
+	);
+	for (const commit of blocked.keys())
+		if (isOfOther(commit) || !isCommit(commit) || !isInHistory(commit))
+			blocked.delete(commit);
+	/** The blockers at other commits that the reviews `reports` of `commit` do not cover. */
+	const uncovered = (commit: Rev, reports: readonly ReviewLine[]): string[] => {
+		const since = Math.min(...reports.map(({ at }) => Date.parse(at)));
+		return [...blocked]
+			.filter(
+				([other, { at }]) =>
+					other !== commit &&
+					(Date.parse(at) > since || isAncestor(commit, other)),
+			)
+			.map(([other, r]) => `${r.role}: ${blockersIn([r])} at ${short(other)}`);
+	};
 	return (commit: Rev): Reviewed => {
 		const own = REVIEW_ROLES.map((role) => {
 			const all = at(commit, role);
@@ -220,6 +261,7 @@ const reviewsOf = (
 				...own.flatMap(({ role, why }) =>
 					why ? [`${role}: ${why} at ${short(commit)}`] : [],
 				),
+				...uncovered(commit, reports),
 				...unread(commit, reports),
 			],
 		};

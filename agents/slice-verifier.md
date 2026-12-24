@@ -55,9 +55,9 @@ Emit these parts in this order:
 1. **Outcome.** Mode; slice; reviewed identity as given; inspection `completed`, `incomplete: <gap>`, `unavailable: <capability>` or `broken: <diagnostic>`; result `passed` or `failed` (`failed` only with a violation or an inspection that is not completed). Incomplete, unavailable and broken are never a clean result, and they block approval or acceptance whatever the findings say. A candidate review with missing candidate inputs reports `incomplete`; it stays a candidate review rather than becoming an intent review.
 2. **Hypotheses.** Each of your three: `confirmed (<finding>)`, `refuted (<why>, <citation>)` or `open (<what would settle it>)`.
 3. **Working notes.**
-4. **Findings**, numbered `V1`, `V2`, …: category (`Decisions`, `Cross-slice` or `Research`), `violation` or `warning`, the mechanism and its concrete trigger, the citation on both sides, and the smallest change that restores the join.
+4. **Findings**, numbered `V1`, `V2`, …, each starting `V<n> (<category>, violation): ` or `V<n> (<category>, warning): `, with the category `Decisions`, `Cross-slice` or `Research`: the mechanism and its concrete trigger, the citation on both sides, and the smallest change that restores the join.
 5. **`## Alternatives`**, or `None`.
-6. **`needs-run:` lines**, or `needs-run: none`: only a check your verdict depends on, because its result could make a violation. An optional run is a suggestion and goes on the polish line, never here. Then the **`polish:`** line (or `none`).
+6. **`needs-run:` lines**, one line each, starting `needs-run:`, or `needs-run: none`: only a check your verdict depends on, because its result could make a violation. An optional run is a suggestion and goes on the polish line, never here. Then the **`polish:`** line (or `none`).
 7. **The three summary rows**, with only the result line after them:
 
 ```text
@@ -81,4 +81,4 @@ odin-review: mode=candidate candidate=<commit> inspection=complete blockers=0 co
 - `blockers`: your violations. `concerns`: your warnings. `suggestions`: `0`. `needs-run`: your `needs-run:` lines.
 - `packet`: the `packet_sha256` as given. `lines`: what `wc -l` prints for the packet. `last`: the packet's last line that has a letter or a digit, whole. For a packet given inline: `packet=none lines=0 last=""`.
 
-The text above must agree with this line. Write "violation" or "blocker" only for a finding you count here. To say there is none, write exactly "no violations" or "0 violations".
+Count here every violation and every `needs-run:` line above: one in its form above against a count of `0` contradicts this line, and the review does not count. A finding told only in prose is not seen, so give each one its number and its place in the summary rows.

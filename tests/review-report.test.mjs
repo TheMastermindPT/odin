@@ -1,6 +1,6 @@
 // tests/review-report.test.mjs: a reviewer's report is what its one fixed line says
-// (skills/_shared/review-report.mjs). The rest of it can only bring doubt: it never makes a
-// report clean. The packet's line count and last line prove that it was read whole.
+// (skills/_shared/review-report.mjs). A finding or a check in its own shape can contradict
+// that line, prose never does. The packet's line count and last line prove that it was read whole.
 
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -109,76 +109,78 @@ describe("the result line", () => {
 	});
 });
 
-describe("a text that says more than its line is a doubt", () => {
+describe("a finding or a check in its own shape that the line does not count", () => {
 	it.each([
-		["blocker", "- Decisions: WARNING: V1 a - b - c:1; VIOLATION V2 d - e"],
-		["blocker", "- Decisions: WARNING: V1 a - b - c:1; violation: V2 d - e"],
+		["blocker", row("blocker")],
+		["blocker", row("**`blocker`**")],
+		["blocker", `| a \\| b | src/a.mjs:4 | Blocker | code-quality | x | y |`],
 		["blocker", "1. **V1** (Decisions, violation): drops the last item"],
-		["blocker", "- **blocker**: src/a.mjs:4 loses data"],
-		["blocker", `| id | severity |\n| --- | --- |\n| B1 | blocker |`],
-		["blocker", row("`blocker`")],
-		["blocker", "No blocker in the first file. A blocker in the second one."],
-		[
-			"blocker",
-			"- **Blocker:** no lock is held around the write, data is lost",
-		],
-		[
-			"blocker",
-			"| id | severity | finding |\n| B1 | blocker | No test covers it |",
-		],
-		["blocker", "- H1: confirmed. The change does not remove the blocker"],
-		["blocker", "Prior findings: 0 of 2 blockers are fixed"],
-		["blocker", "0 blockers fixed, no blockers were removed"],
-		["blocker", "No blockers reported before are fixed"],
-		["blocker", "Blockers: none, but the write loses data"],
-		["blocker", "Blockers:\nnone of the writes is locked"],
-		["blocker", "It is not a blocker"],
-		["failed", "Result: `failed`"],
-		["failed", "Result is **failed**: src/a.mjs:4 loses data"],
-		["failed", "The result was failed"],
-		["partial", "I did not read sections 5 to 8."],
-		["partial", "I could not fully inspect the tests"],
-		["partial", "Inspection: `completed` for a.mjs only; b was not inspected"],
-		["partial", "**Packet read only in part (sections 1 to 3):** 12 lines"],
-		["partial", "- Inspection: incomplete, a log is missing"],
-		["partial", "The packet was unavailable after line 40"],
-		["needs-run", "- H3: open, needs-run: the e2e suite settles it"],
-		["needs-run", "Needs run: the e2e suite"],
-		["needs-run", "## needs-run\n\n- the e2e suite"],
+		["blocker", "### V2 (`Cross-slice`, `violation`): the join breaks"],
+		["blocker", "- Decisions: VIOLATION: V1 a - b - c:1"],
+		["blocker", "- Cross-slice: WARNING: V1 a - b; VIOLATION: V2 d - e"],
+		["needs-run", "needs-run: the e2e suite, which confirms row 1"],
+		["needs-run", "- **`needs-run:`** `node a.mjs` settles H3"],
 	])("%s: %s", (doubt, prose) => {
 		const text = reportOf(CODE, packet, { prose });
 		expect(reviewReport(text)).toMatchObject({ result: "contradicts", doubt });
 	});
 
 	it.each([
-		"No blocker and no concern. (0 blockers, 2 concerns) No violations.",
-		"No blockers found. 0 violations reported, no blocker found",
-		"**Blockers:** none.\nViolations: 0\n| blockers: 0 | concerns: 1 |",
-		"Nothing here is non-blocking.",
-		"needs-run: none. `needs-run:` 0. **needs-run:** None",
-		"A partial index and an incomplete list are both handled in `src/a.mjs`.",
-		"## needs-run\n\nnone",
+		"No blockers or concerns. No blocker findings. No write-set violations.",
+		"Did not read Developer Context before forming hypotheses.",
+		"On empty input, `load()` did not read the header.",
+		"Unchanged sibling files were not reviewed. Result: failed is handled.",
+		"The CSP violation handler is right: a blocker is stored as `blocker`.",
+		"needs-run lines: none. No needs-run lines. H3 needs a run.",
+		"needs-run: none. Nothing depends on one.\n- `needs-run:` 0",
+		"- Decisions: WARNING: V1 the write-set violation is told late - c:1",
+		"1. **V1** (Decisions, warning): a violation is told late",
+		"- Decisions: OK. No violation: V1 of the last round is fixed",
+		"Prior V1 (Decisions, violation): fixed",
+		row("concern", "a blocker | blocker | is lost"),
+		HEADER.replace("| plan-loc", "| source | plan-loc") +
+			`\n| code ${row("blocker")} fixed |`,
 		HEADER,
-	])("a denial or a word about the code is none: %s", (prose) => {
-		expect(
-			reviewReport(reportOf(VERIFIER, packet, { prose })).doubt,
-		).toBeNull();
-	});
+	])(
+		"prose, a warning and the table of an older round are none: %s",
+		(prose) => {
+			expect(
+				reviewReport(reportOf(VERIFIER, packet, { prose })).doubt,
+			).toBeNull();
+		},
+	);
 
 	it("what the line admits is no contradiction", () => {
-		const prose =
-			"Result: failed\n- **blocker**: x\nInspection: incomplete\nneeds-run: y";
-		const line = { blockers: 1, inspection: "incomplete", needsRun: 1 };
+		const prose = `needs-run: y\n\n${row("blocker")}`;
+		const line = { blockers: 1, needsRun: 1 };
 		expect(
 			reviewReport(reportOf(CODE, packet, { prose, ...line })),
 		).toMatchObject({ result: "read", doubt: null });
 	});
 
 	it("a report with no line still tells of its blocker", () => {
-		expect(reviewReport("- **blocker**: src/a.mjs:4")).toMatchObject({
+		expect(reviewReport(row("blocker"))).toMatchObject({
 			result: "no-result-line",
 			doubt: "blocker",
 		});
+	});
+
+	it.each(ROLES)("agents/%s.md shows a finding as it is read", (role) => {
+		const agent = readFileSync(
+			new URL(`../agents/${role}.md`, import.meta.url),
+			"utf-8",
+		);
+		const shown =
+			role === VERIFIER
+				? /`(V<n> \(<category>, violation\): )/
+						.exec(agent)?.[1]
+						.replace("<n>", "1")
+						.replace("<category>", "Decisions")
+				: /^\| .* \| blocker \| .*$/m.exec(agent)?.[0];
+		expect(shown).toBeDefined();
+		expect(reviewReport(shown).doubt).toBe("blocker");
+		expect(agent).toContain("one line each, starting `needs-run:`");
+		expect(agent).toContain("A finding told only in prose is not seen");
 	});
 });
 
