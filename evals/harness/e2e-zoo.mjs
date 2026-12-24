@@ -23,7 +23,8 @@
 //                    malformed cycle-log line, or a stage or source edit record with
 //                    no readable time, the order cannot be told: unknown;
 //   reprove-red      `odin reprove-red --base <base> --commit HEAD` on the Test
-//                    Contract's test files says acceptable;
+//                    Contract's test files says acceptable: red at the base, green on
+//                    the commit;
 //   reviews          a review record (`reviews/*.json` in the slice's evidence folder);
 //   commit           a commit on the branch after the base.
 // Exit 0 when graded, 2 on a usage error.
@@ -327,7 +328,9 @@ const VERDICTS = {
 	uncertain: "unknown",
 };
 
-/** Check 3: `odin reprove-red` says acceptable for the slice. */
+/** Check 3: `odin reprove-red` says acceptable for the slice. The run writes a report:
+    without one nothing shows that the slice's tests pass on its commit, and the verdict
+    is uncertain for a good agent too. */
 function reproveCheck({ repo }, kase) {
 	const id = "reprove-red";
 	const res = odinIn(repo, [
@@ -339,6 +342,8 @@ function reproveCheck({ repo }, kase) {
 		"--",
 		"node",
 		"--test",
+		"--test-reporter=junit",
+		"--test-reporter-destination={report}",
 		...kase.test_files,
 	]);
 	let verdict;

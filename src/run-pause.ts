@@ -18,8 +18,8 @@
 //           when a limit without a readable time is still there after MAX_WAIT_MS.
 // After the wait the same session gets CONTINUE (run.ts).
 //
-// Importable: isLimit, firstLine, resetOf, pauseOf, CONTINUE, MAX_WAIT_MS, RETRY_MS, MAX_AGAIN,
-// Pause, Reset.
+// Importable: isLimit, firstLine, resetOf, pauseOf, dayText, CONTINUE, MAX_WAIT_MS, RETRY_MS,
+// MAX_AGAIN, Pause, Reset.
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -273,6 +273,10 @@ const shown = ({ at, zone }: Reset, withDay = false): string => {
 	const date = withDay ? `${MONTHS[month - 1]} ${day} ` : "";
 	return `${date}${pad(hour)}:${pad(minute)} (${zone})`;
 };
+
+/** `Dec 23 23:00 (Europe/Lisbon)`: the moment `at` on this computer's clock. */
+export const dayText = (at: number): string =>
+	shown({ at, zone: localZone() }, true);
 
 /** What the run does at the limit: wait until a moment, saying a line, or stop. */
 export type Pause =

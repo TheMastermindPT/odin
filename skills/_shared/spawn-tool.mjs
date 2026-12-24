@@ -8,9 +8,14 @@
 //   - Windows: `bin` is looked up the way cmd.exe does (each PATH dir, each PATHEXT
 //     extension; the current directory is NOT searched, so a scanned repo cannot plant a
 //     tool). A .exe/.com runs directly. Anything else (an npm .cmd/.bat shim) runs through
-//     `cmd.exe /d /s /c "<line>"` with every argument quoted and caret-escaped TWICE: once
-//     for the cmd.exe that starts the shim, once for the shim's own `%*` re-parse. Without
-//     that a `>` in a pattern becomes a redirect that writes a file into the scanned repo.
+//     `cmd.exe /d /e:on /v:off /s /c "<line>"` with every argument quoted and
+//     caret-escaped TWICE: once for the cmd.exe that starts the shim, once for the shim's
+//     own `%*` re-parse. Without that a `>` in a pattern becomes a redirect that writes a
+//     file into the scanned repo. A `%` cannot be escaped with a caret: it is followed by
+//     an empty text instead (literalPercent). The two switches set what this needs,
+//     whatever the computer's own settings are. The tool's own path is quoted, so `%0`
+//     inside a .cmd/.bat file holds the quotes too: a file that wants the bare path
+//     reads `%~0`.
 //   - With a `timeout`, on every system, the tool runs under a small Node launcher
 //     (spawn-tree.mjs) that can stop its whole process tree on a timeout, on output over
 //     `maxBuffer` and, on Linux/macOS, on a Ctrl-C; the result then carries
@@ -26,9 +31,11 @@
 //     reads as the tool's own failure. Only this line is measured: a line that the shim
 //     builds from it is the shim's own.
 //
-// The cmd.exe launch shape and the caret set follow cross-spawn 7.0.6 (MIT, see NOTICE);
-// backslash quoting is a linear version of https://qntm.org/cmd (cross-spawn 7.0.6 gets
-// two or more backslashes before a quote or at the end of an argument wrong).
+// The cmd.exe launch shape, the quoted command and the rule for `%` follow cross-spawn
+// 7.1.2 (MIT, see NOTICE). The caret set is the one it uses for programs that are not
+// batch files; for a .cmd/.bat file it relies on quotes alone, while this file escapes
+// every argument twice with carets, as cross-spawn 7.0.6 did for npm shims. Backslash
+// quoting is a linear version of https://qntm.org/cmd.
 
 import { spawnSync } from "node:child_process";
 import { accessSync, constants, statSync } from "node:fs";
@@ -53,8 +60,9 @@ const SHIM_ROOM = 300;
 
 const DEFAULT_PATHEXT = ".COM;.EXE;.BAT;.CMD";
 const DIRECT = /\.(?:exe|com)$/i;
-// cmd.exe metacharacters, as escaped by cross-spawn (lib/util/escape.js).
-const CMD_META = /([()\][%!^"`<>&|;, *?])/g;
+// cmd.exe metacharacters, as escaped by cross-spawn (lib/util/escape.js); `%` has a rule
+// of its own (literalPercent).
+const CMD_META = /([()\][!^"`<>&|;, *?])/g;
 
 /** The value of `name` (upper case) in `env`: the exact key first, else any spelling of
     it (Windows keeps PATH as `Path`). */
@@ -151,13 +159,22 @@ const quoteArgument = (arg) => {
 };
 const caret = (text) => text.replace(CMD_META, "^$1");
 
-/** The `/c` command line for a shim: the command escaped once (cmd.exe reads it once),
-    every argument quoted and escaped twice (cmd.exe, then the shim's `%*`). */
+/** `text` with every `%` kept as it is by cmd.exe: `%cd:~,%` is an empty part of the
+    current folder's name, so no two `%` of the text are read as a pair. The last step:
+    what it adds must not be escaped. cmd.exe replaces variables only in the line it is
+    given, never in what a shim's `%*` stands for, so once is enough. */
+const literalPercent = (text) => text.replaceAll("%", "%%cd:~,%");
+
+/** The `/c` command line for a shim: the command in quotes, as one name (a file name
+    holds no quote), every argument quoted and escaped twice (cmd.exe, then the shim's
+    `%*`). */
 const shimCommandLine = (file, args) =>
-	[
-		caret(normalize(file)),
-		...args.map((a) => caret(caret(quoteArgument(a)))),
-	].join(" ");
+	literalPercent(
+		[
+			`"${normalize(file)}"`,
+			...args.map((a) => caret(caret(quoteArgument(a)))),
+		].join(" "),
+	);
 
 /** A spawnSync-shaped result for a launch that never happened. */
 const notLaunched = (error, options) => {
@@ -179,7 +196,7 @@ const launchError = (message, fields) =>
 /** The launch of cmd.exe with `line`, which must be escaped already. */
 const cmdLaunch = (line) => ({
 	file: process.env.ComSpec || "cmd.exe",
-	args: ["/d", "/s", "/c", `"${line}"`],
+	args: ["/d", "/e:on", "/v:off", "/s", "/c", `"${line}"`],
 	verbatim: true,
 });
 
@@ -189,7 +206,9 @@ const cmdLaunch = (line) => ({
     cmd.exe hands the line on as it is, and an .exe splits it at spaces. */
 export const launchThroughCmd = (file, args) =>
 	cmdLaunch(
-		[normalize(file), ...args].map((a) => caret(quoteArgument(a))).join(" "),
+		literalPercent(
+			[normalize(file), ...args].map((a) => caret(quoteArgument(a))).join(" "),
+		),
 	);
 
 /** `launch` of the shim `shim`, or the error when its line is too long for cmd.exe. */

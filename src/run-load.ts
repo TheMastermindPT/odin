@@ -12,7 +12,9 @@
 //              the variables below, but only when the command, or the package.json script
 //              it starts, is one run of theirs and nothing else (ONE_RUN); a line that odin
 //              cannot tell may start several, and gets 2 for each. ODIN_RUN_WORKERS lists
-//              the values that odin set: only those are changed.
+//              the values that odin set: only those are changed. A run that starts although
+//              the computer has too little room (queue-load.ts) gets 2. The developer's own
+//              `odin queue`, outside a run of odin, is always left as it is.
 // And all of it runs below normal priority, which every program started takes over, on
 // Windows and on Linux (run-priority.ts).
 //
@@ -29,13 +31,15 @@
 //   VITEST_MAX_THREADS, VITEST_MAX_FORKS  (Vitest 1 to 3) stop the run with an error when
 //              they are below the project's minimum, with Vitest 1 and 2 also by default.
 //              Never set: there only the priority helps.
-// A variable that the developer set, and an option that is given, are left as they are.
+// A variable that the developer set, an option that is given, and a `concurrency` in
+// Stryker's config, which the option would beat, are left as they are.
 //
-// Importable: loadEnv, withEnv, focusedWorkers, heavyWorkers, withWorkers, heavyCall.
+// Importable: loadEnv, withEnv, focusedWorkers, heavyWorkers, withWorkers, heavyCall,
+// FEW_WORKERS.
 
 import { readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
-import { join, win32 } from "node:path";
+import { join, resolve, win32 } from "node:path";
 import { maxFeatures, othersAt } from "./run-limit.ts";
 import { type Repo, readGit, readRepo } from "./status-git.ts";
 
@@ -64,6 +68,10 @@ export const heavyWorkers = (
 	const left = Math.floor((free - each * others) / slots);
 	return Math.min(free, Math.max(2, left));
 };
+
+/** Workers for each test run of a queued command that odin cannot tell, and at most for
+    one that starts on a computer with too little room (queue-load.ts). */
+export const FEW_WORKERS = 2;
 
 /** Words of a config that sets how Vitest runs its files. Benchmarks count too: Vitest
     runs those one by one unless the variable is set. */
@@ -181,6 +189,48 @@ const toolAt = (command: Argv): number =>
 			Object.hasOwn(TOOLS, toolOf(word)) && command[index + 1] === "run",
 	);
 
+const CONCURRENCY = /concurrency/i;
+/** The names under which Stryker looks for its config by itself. */
+const STRYKER_CONFIGS = [
+	...["", "."].flatMap((dot) =>
+		["conf", "config"].flatMap((kind) =>
+			["json", "js", "mjs", "cjs"].map(
+				(type) => `:(glob)**/${dot}stryker.${kind}.${type}`,
+			),
+		),
+	),
+	":(exclude,glob)**/node_modules/**",
+];
+
+/** Whether the file `path` speaks of a concurrency; false when there is none. */
+const namesConcurrency = (path: string): boolean => {
+	try {
+		return CONCURRENCY.test(readFileSync(path, "utf-8"));
+	} catch {
+		return false;
+	}
+};
+
+/** Whether a config of Stryker says its concurrency for `command` in `cwd`: one in the
+    worktree at `root`, or one that the command names. True when git cannot say. */
+const hasOwnConcurrency = (
+	command: Argv,
+	cwd: string,
+	root: string,
+): boolean => {
+	const at = toolAt(command);
+	if (at === -1 || toolOf(command[at] ?? "") !== "stryker") return false;
+	const args = ["grep", "-q", "-i", "-I", "--untracked", "-e"];
+	const { status } = readGit(root, [
+		...args,
+		CONCURRENCY.source,
+		"--",
+		...STRYKER_CONFIGS,
+	]);
+	const named = command.slice(at + 2).map((word) => resolve(cwd, word));
+	return status !== 1 || named.some(namesConcurrency);
+};
+
 /** `command` with Stryker's or mutmut's worker option set to `workers` after its `run`,
     unless it is given; any other command as it is. */
 export const withWorkers = (command: Argv, workers: number): Argv => {
@@ -223,9 +273,6 @@ const ONE_RUN =
 const MUTATES = /\b(stryker|mutmut)\b/i;
 const FIXES_WORKERS = new RegExp(`${SETS_WORKERS}|\\bbench\\b`, "i");
 
-/** Workers for each test run of a queued command that odin cannot tell. */
-const UNTOLD = 2;
-
 /** The variables that still hold the share that odin gave, with that share: a value that
     somebody changed since is a choice, and is left alone. */
 const sharesIn = (env: NodeJS.ProcessEnv): ReadonlyMap<string, number> =>
@@ -260,56 +307,52 @@ const workersFor = (
 	if (MUTATES.test(line)) return name === VITEST ? null : 1;
 	if (name === VITEST && (FIXES_WORKERS.test(line) || !isSilentOnWorkers(root)))
 		return null;
-	return heavy !== null && ONE_RUN.test(line) ? heavy : Math.min(share, UNTOLD);
+	return heavy !== null && ONE_RUN.test(line)
+		? heavy
+		: Math.min(share, FEW_WORKERS);
 };
 
 type Heavy = { readonly command: Argv; readonly env: NodeJS.ProcessEnv };
 
-/** Where a heavy run starts: `isInner` inside another call's turn, whose share it has. */
+/** Where a heavy run starts: `isInner` inside another call's turn, whose share it has;
+    `isSmall` when the computer still has too little room for it (queue-load.ts). */
 type Place = {
 	readonly cwd: string;
 	readonly slots?: number;
 	readonly isInner?: boolean;
 	readonly cores?: number;
+	readonly isSmall?: boolean;
 };
 
 /** The share of a heavy run at `repo`, or why it cannot be told. */
 const shareAt = (
 	repo: Repo,
-	{ slots = 1, cores = availableParallelism() }: Place,
+	{ slots = 1, cores = availableParallelism(), isSmall }: Place,
 ): { readonly workers: number } | { readonly problem: string } => {
 	try {
 		const each = focusedWorkers(cores, maxFeatures(repo));
 		const others = othersAt(repo).length;
-		return { workers: heavyWorkers(cores, { others, each, slots }) };
+		const workers = heavyWorkers(cores, { others, each, slots });
+		return { workers: isSmall ? Math.min(workers, FEW_WORKERS) : workers };
 	} catch (error) {
 		const why = error instanceof Error ? error.message : String(error);
 		return { problem: `it keeps the small worker limit: ${why}` };
 	}
 };
 
-/** What `odin queue` starts for `command` when its turn comes. Inside a run of odin
-    (ODIN_RUN) a mutation run, or one run of Vitest or pytest, gets the share of a heavy
-    run; outside a repository, or for the developer's own call, all is as it was.
-    `problem`: why the share could not be counted. */
-export const heavyCall = (
-	{ command, env }: Heavy,
-	place: Place,
-): Heavy & { readonly problem?: string } => {
-	if (env.ODIN_RUN !== "1") return { command, env };
-	let repo: Repo;
+const repoAt = (cwd: string): Repo | null => {
 	try {
-		repo = readRepo(place.cwd);
+		return readRepo(cwd);
 	} catch {
-		return { command, env };
+		return null;
 	}
-	const share = shareAt(repo, place);
-	const workers = "workers" in share ? share.workers : null;
-	const at = {
-		line: lineOf(command, place.cwd),
-		root: repo.root,
-		heavy: place.isInner ? null : workers,
-	};
+};
+
+/** `env` with each share that odin set changed to what the queued command gets. */
+const withShares = (
+	env: NodeJS.ProcessEnv,
+	at: Parameters<typeof workersFor>[2],
+): NodeJS.ProcessEnv => {
 	const next = { ...env };
 	const left: string[] = [];
 	for (const [name, had] of sharesIn(env)) {
@@ -323,9 +366,29 @@ export const heavyCall = (
 	// A queue inside this command may still take them away.
 	if (left.length > 0) next[SHARED] = left.join(",");
 	else delete next[SHARED];
+	return next;
+};
+
+/** What `odin queue` starts for `command` when its turn comes. Inside a run of odin
+    (ODIN_RUN) a mutation run, or one run of Vitest or pytest, gets the share of a heavy
+    run, or the small one (`isSmall`); outside a repository, or for the developer's own
+    call, all is as it was. `problem`: why the share could not be counted. */
+export const heavyCall = (
+	{ command, env }: Heavy,
+	place: Place,
+): Heavy & { readonly problem?: string } => {
+	const repo = env.ODIN_RUN === "1" ? repoAt(place.cwd) : null;
+	if (repo === null) return { command, env };
+	const { root } = repo;
+	const share = shareAt(repo, place);
+	const workers = "workers" in share ? share.workers : null;
+	const line = lineOf(command, place.cwd);
+	const heavy = place.isInner ? null : workers;
+	const isKept =
+		workers === null || hasOwnConcurrency(command, place.cwd, root);
 	return {
-		command: workers === null ? command : withWorkers(command, workers),
-		env: next,
+		command: isKept ? command : withWorkers(command, workers),
+		env: withShares(env, { line, root, heavy }),
 		...("problem" in share ? { problem: share.problem } : {}),
 	};
 };

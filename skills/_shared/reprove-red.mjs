@@ -16,7 +16,7 @@
 //                        [--link <path>]... [--support <path>]... [--env <NAME>=<value>]...
 //                        [--timeout <seconds>] [--in <folder>] [--repeat <n>]
 //                        [--expect red|green] [--language python|other]
-//                        [--shadow two-sided] -- <executable> [args...]
+//                        -- <executable> [args...]
 // One run has one runner (odin#3): the named tests pick its language (named tests in
 // Python and another language are a broken call), else `--language python|other` does
 // (broken when the slice changed runner tests but none in it, or when it disagrees with
@@ -139,17 +139,14 @@
 // red`, the default, prints exactly what no flag does; a second `--expect`, or any other
 // value, is a broken call.
 //
-// --shadow two-sided (reprove-shadow.mjs) also runs each run's command on the commit
-// itself, its log and report tagged `.commit`, and judges the two sides without reading
-// error text. The run line stays today's; a `shadow:` line per run and a
-// `shadow-disagree:` line per unit the two judgements differ on come before it, and the
-// result's `shadow` holds each run's. Without the flag nothing changes. With `--expect
-// green` it is a broken call.
+// This CLI runs the base only. The other half of a red proof, the same tests passing on
+// the slice's commit, is `odin reprove-red`'s (src/green-half.ts), through openReprove.
 //
 // Importable: exitCodeOf; runReproveRed (a call as data, the one source of the CLI text,
 // throwing on a broken call, ReproveUsageError for one the parser rejects) and
-// formatReproveRed (that data as the CLI prints it); GIT_LOCATION (the variables that
-// point git at a repository, which the runner never gets, in any case).
+// formatReproveRed (that data as the CLI prints it); openReprove (a call read once, for
+// its run at the base and its run on the commit); GIT_LOCATION (the variables that point
+// git at a repository, which the runner never gets, in any case).
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -195,7 +192,12 @@ import {
 	parseArgs,
 	ReproveUsageError,
 } from "./reprove-args.mjs";
-import { bucketOf, parseJunit, pytestFaultReason } from "./reprove-junit.mjs";
+import {
+	bucketOf,
+	fileUnshown,
+	parseJunit,
+	pytestFaultReason,
+} from "./reprove-junit.mjs";
 import { otherRunners, runLanguage } from "./reprove-language.mjs";
 import {
 	changedLinkError,
@@ -204,12 +206,6 @@ import {
 } from "./reprove-links.mjs";
 import { pinVerdict } from "./reprove-pin.mjs";
 import { noRuns, repeated, repeatLines } from "./reprove-repeat.mjs";
-import {
-	NO_RUN_SHADOW,
-	shadowLines,
-	shadowOf,
-	shadowSetting,
-} from "./reprove-shadow.mjs";
 import { supportOverlay, topPathOf } from "./reprove-support.mjs";
 import { unchangedLine, unchangedReds } from "./reprove-unchanged.mjs";
 import { once } from "./slice-order.mjs";
@@ -832,15 +828,14 @@ const PYTEST_EXIT = {
 	4: "usage error",
 };
 
-/** A Python run's run line, from pytest's exit code. An exit 1 is red only when the
-    report it promised can be read (`readable`). */
+/** A Python run's run line, from pytest's exit code. An exit 1 is red, and an exit 0
+    green, only when the report it promised can be read (`readable`). */
 const pytestRunLine = (code, readable) => {
-	if (code === 0) return "result: green";
 	if (code === 5) return "result: no-tests";
-	if (code === 1) {
-		return readable
-			? "result: red"
-			: "result: broken: exit 1 (pytest: no readable report)";
+	if (code === 0 || code === 1) {
+		if (!readable)
+			return `result: broken: exit ${code} (pytest: no readable report)`;
+		return code === 0 ? "result: green" : "result: red";
 	}
 	const why = Object.hasOwn(PYTEST_EXIT, code)
 		? PYTEST_EXIT[code]
@@ -1020,17 +1015,15 @@ const runLineOf = ({ outcome, broken }) =>
     (S2-scratch-copy); an import red wins over pytest's exit 2 or 4. An unfinished child
     record never changes the run line or a bucket (odin#22): it sets
     `childRecordsIncomplete`, which the verdicts read (reprove-pin.mjs, src/reprove-red.ts).
-    Returns `{ outcome, report, loads }`: the report read and the judged loads too, for
-    the shadow (reprove-shadow.mjs). */
+    Returns `{ outcome, report }`: the report read too, for the commit side (greenRun). */
 const runOutcome = (run) => {
-	const report = reportOf(run);
-	const loads = judgedLoads(run, report);
-	return { outcome: judgedOutcome(run, report, loads), report, loads };
+	const { reportFile, runDir, scratch } = run;
+	const report = readReport(reportFile, runDir, scratch, namedSources(run));
+	return {
+		outcome: judgedOutcome(run, report, judgedLoads(run, report)),
+		report,
+	};
 };
-
-/** A run's report, read once (readReport). */
-const reportOf = (run) =>
-	readReport(run.reportFile, run.runDir, run.scratch, namedSources(run));
 
 /** The run's outcome from its report and judged loads (see runOutcome). */
 const judgedOutcome = (run, report, loads) => {
@@ -1146,23 +1139,18 @@ const guardedRun = (links, command) => {
 };
 
 /** A link is unsafe when the scratch copy holds other dependency manifests in its
-    package than the working tree it was installed from (odin#67): the base's, and with
-    `--shadow` the commit's too. Broken before anything is built. */
-const refuseUnsafeLinks = ({ top, links, base, commit, plan, shadow }) => {
+    package than the working tree it was installed from (odin#67); `at` names the revision
+    the copy is of. Broken before anything is built. */
+const refuseUnsafeLinks = ({ top, links, base, commit, plan }, at) => {
 	if (links.length === 0) return;
-	const sides = [
-		[
-			{ parent: base, commit, paths: plan.paths, removed: plan.removed },
-			"this base",
-		],
-		...(shadow === undefined
-			? []
-			: [[{ parent: commit, commit, paths: [], removed: [] }, "the commit"]]),
-	];
-	for (const [build, at] of sides) {
-		const unsafe = unsafeLinkError(top, links, build, at);
-		if (unsafe) throw new Error(unsafe);
-	}
+	const build = {
+		parent: base,
+		commit,
+		paths: plan.paths,
+		removed: plan.removed,
+	};
+	const unsafe = unsafeLinkError(top, links, build, at);
+	if (unsafe) throw new Error(unsafe);
 };
 
 /** The log and report path stem, under the git dir: one per commit, plus the base when
@@ -1306,7 +1294,6 @@ const prepare = (call, callerCwd) => {
 		linkArgs: call.links,
 	});
 	refuseLinkShadowing(links, plan.paths);
-	const shadow = shadowSetting(call, config);
 	return {
 		top,
 		cwd,
@@ -1317,18 +1304,15 @@ const prepare = (call, callerCwd) => {
 		python,
 		place,
 		links,
-		shadow,
 		sliceView: sliceViewOf(top, { from, commit }, config),
 	};
 };
 
 /** Runs a prepared call's command in the scratch copy: the expanded command (`runner`),
     its exit code and log, then the run's outcome (runOutcome). `tag` (`.r<i>` for run i
-    of a `--repeat`) names the run's own log and report. */
-const execute = (call, prepared, tag) => executed(call, prepared, tag).result;
-
-/** execute's run (launch), its report and judged loads (runOutcome) and its `result`. */
-const executed = (call, prepared, tag) => {
+    of a `--repeat`) names the run's own log and report. Returns `{ run, report, result }`:
+    the run (launch), the report read and the result. */
+const execute = (call, prepared, tag) => {
 	const { base, commit, plan } = prepared;
 	const build = {
 		parent: base,
@@ -1337,54 +1321,75 @@ const executed = (call, prepared, tag) => {
 		removed: plan.removed,
 	};
 	const run = launch(call, prepared, { tag, build });
-	const { outcome, report, loads } = runOutcome(run);
+	const { outcome, report } = runOutcome(run);
 	const result = {
 		runner: run.runner,
 		exit: run.code,
 		log: run.log,
 		...outcome,
 	};
-	return { run, report, loads, result };
+	return { run, report, result };
 };
 
-/** The commit side of `--shadow two-sided` (reprove-shadow.mjs): the same command in a
-    scratch copy of the commit itself, its log and report tagged `.commit`. */
-const commitSide = (call, prepared, tag) => {
-	const { commit } = prepared;
-	const build = { parent: commit, commit, paths: [], removed: [] };
-	const run = launch(call, prepared, { tag: `${tag}.commit`, build });
-	const report = reportOf(run);
-	return {
-		code: run.code,
-		verdict: run.verdict,
-		log: run.log,
-		records: report.records,
-		reportLine: report.line,
-		reportBroken: report.broken,
+/** The tests of a run with a failed case, as `[id, reason]` (the first failure's line, ""
+    for none): the named ones, else every failed record. */
+const failingIn = ({ named }, { records = [] }) =>
+	named.length > 0
+		? named.flatMap((test) => {
+				const { failure } = bucketOf(records, test);
+				return failure === undefined ? [] : [[test.id, failure]];
+			})
+		: records
+				.filter(({ failed }) => failed)
+				.map(({ classname, name, failure = "" }) => [
+					["", name].includes(classname) ? name : `${classname}::${name}`,
+					failure,
+				]);
+
+/** The slice's test files in a run that names no test, as `[path, why]`: why its report
+    does not show the file passing (fileUnshown), or null. None when the report cannot be
+    read, which `unread` says. */
+const filesIn = ({ named, selected, runDir, scratch }, { records }) =>
+	named.length > 0 || records === undefined
+		? []
+		: selected.map((path) => {
+				const at = resolve(runDir, path);
+				const top = relative(scratch, at).replace(/\\/g, "/");
+				const paths = [path, top, at.replace(/\\/g, "/")];
+				return [top, fileUnshown(records, paths) ?? null];
+			});
+
+/** The commit side of a red re-proof: the same command, as often, in a scratch copy of the
+    commit itself, its log and report named `.commit`. It is run as a refactor pin is, the
+    base being the commit. The result as repeated gives it, with what any of its runs
+    leaves open: `failing` (failingIn), `files` (filesIn) and `unread`, why a report could
+    not be read (null when each could). */
+const greenRun = (call, prepared) => {
+	const { commit, plan, output } = prepared;
+	const side = {
+		...prepared,
+		base: commit,
+		plan: { ...plan, paths: [], removed: [], notOverlaid: [] },
+		output: `${output}.commit`,
 	};
-};
-
-/** One run of a `--shadow two-sided` call: the base run's result as execute gives it,
-    its shadow (reprove-shadow.mjs) pushed onto `shadows`. */
-const shadowedRun = (call, prepared, shadows) => (tag) => {
-	const { run, report, loads, result } = executed(call, prepared, tag);
-	shadows.push({
-		...shadowOf({
-			base: {
-				code: run.code,
-				verdict: run.verdict,
-				records: report.records,
-				reportLine: report.line,
-				reportBroken: report.broken,
-			},
-			today: result,
-			loads,
-			runCommit: () => commitSide(call, prepared, tag),
-			run,
-		}),
-		source: prepared.shadow.source,
-	});
-	return result;
+	refuseUnsafeLinks(side, "the commit");
+	const failing = new Map();
+	const files = new Map();
+	let unread = null;
+	const runOnce = (tag) => {
+		const asked = { ...call, expect: "green" };
+		const { run, report, result } = execute(asked, side, tag);
+		for (const [id, why] of failingIn(run, report)) failing.set(id, why);
+		for (const [path, why] of filesIn(run, report))
+			files.set(path, files.get(path) ?? why);
+		if (report.records === undefined)
+			unread ??= call.promisesReport
+				? report.line.replace("report: ", "")
+				: "the command has no {report}";
+		return result;
+	};
+	const ran = repeated(call.repeat ?? 1, runOnce);
+	return { ...ran, failing, files, unread };
 };
 
 /** Builds the scratch copy (`build`) and runs a prepared call's command there: the run
@@ -1454,9 +1459,20 @@ const launch = (call, prepared, { tag, build }) => {
     one the parser rejects), never returns a result. `cwd` is read as a process started
     in it reads its cwd (cwdPath), so a folder named through a symlink (macOS's /var) or
     an 8.3 alias is the repository's folder, as it is for the CLI. */
-export const runReproveRed = ({ args, cwd }) => {
+export const runReproveRed = (options) => openReprove(options).red();
+
+/** A call read and checked once: `red()` runs it at the base (runReproveRed), `green()`
+    runs the same tests on the commit itself (greenRun). One after the other. */
+export const openReprove = ({ args, cwd }) => {
 	const call = parseArgs(args);
 	const prepared = prepare(call, cwdPath(cwd));
+	return {
+		red: () => redRun(args, call, prepared),
+		green: () => greenRun(call, prepared),
+	};
+};
+
+const redRun = (args, call, prepared) => {
 	const { commit, base, plan } = prepared;
 	const result = {
 		args: [...args],
@@ -1466,8 +1482,6 @@ export const runReproveRed = ({ args, cwd }) => {
 		language: prepared.python ? "python" : "other",
 		header: plan.lines,
 		supportOverlaid: plan.support,
-		// `--shadow two-sided` only: each run's shadow (reprove-shadow.mjs), filled below.
-		...(prepared.shadow === undefined ? {} : { shadow: [] }),
 	};
 	// A refactor pin runs its named tests whether or not the slice changed them.
 	const pinRuns = call.expect === "green" && call.tests.length > 0;
@@ -1482,15 +1496,10 @@ export const runReproveRed = ({ args, cwd }) => {
 			unchangedRed: [],
 			outcome: "no-tests",
 			...noRuns(call.repeat ?? 1),
-			...(result.shadow
-				? { shadow: [{ ...NO_RUN_SHADOW, source: prepared.shadow.source }] }
-				: {}),
 		};
 	}
-	refuseUnsafeLinks(prepared);
-	const runOnce = result.shadow
-		? shadowedRun(call, prepared, result.shadow)
-		: (tag) => execute(call, prepared, tag);
+	refuseUnsafeLinks(prepared, "this base");
+	const runOnce = (tag) => execute(call, prepared, tag).result;
 	return { ...result, ...repeated(call.repeat ?? 1, runOnce) };
 };
 
@@ -1521,7 +1530,6 @@ export const formatReproveRed = (result) => {
 		...result.loadErrors,
 		...result.diagnostics,
 		...repeatLines(result),
-		...shadowLines(result),
 		...pin.pin,
 		runLineOf(result),
 	]);

@@ -14,7 +14,7 @@ Most prompt packs answer that with longer instructions. Odin pairs **21 composab
    - `/odin:research` dispatches parallel read-only tracers to map real `file:line` paths across your repo, and `/odin:explore` compares structurally distinct options before you lock in hard-to-reverse choices.
 2. **Design and build in verified vertical slices with real red-green proof**
    - `/odin:design` writes per-slice feature folders (`.odin/artifacts/features/<slug>/`), checks touch-set spread with `odin seam-fit`, surfaces `GLOSSARY.md` terms and past rejected options, and records explicit test contracts rather than implementation dumps.
-   - `/odin:implement` executes one slice at a time with `odin preflight` and **`odin reprove-red`**, which rebuilds the base commit in an isolated scratch copy, overlays only the slice's tests, and proves they genuinely fail before your fix makes them pass (including `--repeat 2` flake checks, JS/TS import-red handling, Python editable-install guards, and Windows path canonicalization).
+   - `/odin:implement` executes one slice at a time with `odin preflight` and **`odin reprove-red`**, which rebuilds the base commit in an isolated scratch copy, overlays only the slice's tests, and proves they genuinely fail there and pass on the slice's own commit (including `--repeat 2` flake checks, JS/TS import-red handling, Python editable-install guards, and Windows path canonicalization).
 3. **Adversarial, isolated reviews (no self-grading echo chambers)**
    - `/odin:deep-review` and `/odin:architectural-review` spawn mechanically **read-only** specialist reviewers across focused lenses (Quality, Security, Dependencies, Entity Boundaries, Cross-Module Interactions, Code Health, Drift, and LikeC4 conformance) so lenses never anchor on each other's stories.
    - Every candidate finding passes through an adversarial **`claim-verifier`** that checks quotes, lines, and counter-evidence, drops what the code proves wrong, and marks what it could not confirm before triage.
@@ -107,6 +107,9 @@ Running `/odin:init` writes `.odin/config.json` with `"$schema": "./config.schem
 | `mutation.command` | Mutation test command as a list of words. `odin queue --mutation <base>` runs it from the root on the source files changed since `<base>`: `{files}` repeats its word once per file, `{files:,}` joins the files with commas. With neither, the command runs as written, not scoped. It runs without a shell too. | `null` (none) | `["pnpm", "exec", "stryker", "run", "--mutate", "{files:,}"]` |
 | `run.max_features` | How many features `odin run` moves at once from one window (integer `1` to `4`). | `2` | `3` |
 | `night.offer_from` | Time of the day (`HH:MM`, the computer's clock, past midnight too) from which Claude offers `odin night` with your next message, until 08:00. | `null` (never offered) | `"23:00"` |
+| `run.weekly_limit.steps[].from` | Percent of the week's Claude usage from which a step counts (integer `1` to `100`). An empty `steps` list never lowers the number of features. | `90` | `80` |
+| `run.weekly_limit.steps[].max_features` | How many features `odin run` moves at once from there on (integer `0` to `4`). `0` starts nothing new. Of the steps that are reached, the lowest number counts; it never raises `run.max_features`. | `2` | `1` |
+| `run.weekly_limit.ignore_if_reset_within_hours` | No step counts when the week resets within this many hours (integer `0` to `168`). | `12` | `24` |
 | `review.cross.driver` | Turns on opt-in headless cross-model review (`odin cross run`): `auto` or `agy`. Required when `review.cross` is set. | Off (`review.cross` is `null`) | `"auto"` |
 | `review.cross.model` | Optional model name passed to the cross-model driver. | Driver default | `"gpt-5"` |
 | `review.cross.effort` | Optional reasoning effort for the cross-model driver: `low`, `medium`, `high`, `xhigh`, or `max`. | Driver default | `"high"` |
@@ -114,6 +117,8 @@ Running `/odin:init` writes `.odin/config.json` with `"$schema": "./config.schem
 | `maturity` | How strict advisory checks and `odin migrations` are: `prototype`, `standard`, or `production`. Never relaxes safety gates. | `"standard"` | `"production"` |
 
 `suite.command` and `mutation.command` start one program, without a shell. A command that joins steps or redirects output (`&&`, `||`, `;`, `|`, `>`) is refused, because only its first part would run: put the steps in one script and name that script, like `["npm", "run", "check"]`. `odin init`, `odin doctor`, `odin queue` and `odin suite-proof` name such a command, and `odin init --suite "<command>" --write` replaces a saved suite command. `$VAR` and backticks are refused only when typed without quotes in `odin init --suite`; in the config file they are plain text and are never expanded. In `--suite`, write a Windows path with `/` or in single quotes.
+
+pytest runs its tests one after another unless pytest-xdist is installed and `-n` asks for more processes. When `suite.command` runs pytest without them, `odin doctor` adds a note with the install command and the command to use, like `["pytest", "-n", "auto"]`. Tests that share files, a port or a database can fail when they run at once, so run the suite both ways and compare the results before you save it. The note never changes doctor's verdict.
 
 ```json
 {
@@ -124,12 +129,25 @@ Running `/odin:init` writes `.odin/config.json` with `"$schema": "./config.schem
 	],
 	"suite": { "command": ["pnpm", "test"] },
 	"mutation": { "command": ["pnpm", "exec", "stryker", "run", "--mutate", "{files:,}"] },
-	"run": { "max_features": 2 },
+	"run": {
+		"max_features": 3,
+		"weekly_limit": {
+			"steps": [{ "from": 90, "max_features": 2 }],
+			"ignore_if_reset_within_hours": 12
+		}
+	},
 	"review": { "cross": { "driver": "auto", "effort": "high" } },
 	"guidance": { "mode": "inline" },
 	"maturity": "standard"
 }
 ```
+
+### Limits of your computer
+
+`odin queue` looks at free memory and at the processor before a command starts, and waits up to 10 minutes while there is too little of either. These limits belong to the computer, not to a repository, so they are environment variables and not keys of `.odin/config.json`:
+
+- `ODIN_QUEUE_FREE_GB`: memory in GB that must be free before a queued command starts. The default is `3`, or an eighth of the memory on a computer with less than 24 GB. `0` turns this check off.
+- `ODIN_QUEUE_MAX_CPU`: percent of the processor that may be in use before a queued command starts (`1` to `100`). The default is `90`. `100` turns this check off. It is not looked at while another queued command runs, or inside a Linux container.
 
 ### Advanced
 
@@ -147,7 +165,7 @@ Running `/odin:init` writes `.odin/config.json` with `"$schema": "./config.schem
 | `secrets.allow[].reason` | Non-empty reason explaining why the accepted `odin scan` finding is safe. | Required in entry | `"Synthetic test fixture"` |
 | `secrets.read_allow[].path` | Root-relative glob letting Claude read a file past the secret-read guard. | `[]` | `".env.example"` |
 | `secrets.read_allow[].reason` | Non-empty reason explaining why reading the path is safe. | Required in entry | `"Template with placeholder values"` |
-| `reprove.shadow` | Set to `"two-sided"` to add two-sided shadow judging to every `odin reprove-red` red re-proof (refactor pins stay unshadowed). | `null` (off) | `"two-sided"` |
+| `reprove.shadow` | Changes nothing any more: `odin reprove-red` always checks that a slice's tests fail on the base and pass on its commit. Still read, so an older config is no error; it can be removed. | `null` | `"two-sided"` |
 | `architecture.postgres_stats_env` | Name of an environment variable (uppercase letters, digits, `_`, never a URL) holding a Postgres URL for `/odin:architectural-review` runtime DB evidence. | `null` (off) | `"DATABASE_URL"` |
 | `facts.shadow` | When `true`, reads the tests of a slice a second way and logs every difference to `<git-common-dir>/odin/facts-shadow.jsonl`: the old text scanner beside the parsers that decide, Python's own `ast` and ast-grep for JS/TS. Results never change. | `false` | `true` |
 | `facts.python` | Path from the repository root to the Python interpreter for the Python facts adapter. | Auto-detected | `".venv/bin/python"` |
@@ -172,6 +190,8 @@ Odin ships with **zero npm runtime dependencies** (verified on Windows, Ubuntu, 
 | **ast-grep 0.23.1+** | Required for JS/TS tests | Decides where a JavaScript or TypeScript test is, whether it exists and how it is skipped, in `odin preflight` and the checks of earlier proofs, pins and renames. Without it a slice with such tests stops as a broken setup and names the install command (`npm i @ast-grep/cli -g`, or `brew install ast-grep` on macOS); `odin doctor` and `odin init` say so before. An ast-grep inside the repository, such as a dev dependency in `node_modules`, never runs: anyone who changes the code could change it. Projects with no JS/TS tests do not need it; it also runs `.odin/rules/` ratchets and faster structural search |
 | **ripgrep (`rg`)**, **`opengrep`**, **`jscpd`**, **`likec4`**, **`osv-scanner`** | Optional | Faster structural search, taint/pattern checks, duplicate-fence detection, architecture conformance, and opt-in vulnerability audits (probed by `odin doctor --tools`; absent tools report honestly and never pass silently) |
 | **Project test & quality tools** (`vitest`, `jest`, `playwright`, `pytest`, `biome`, `dependency-cruiser`, `knip`, `stryker`, etc.) | Project-dependent | Run by preflight, `reprove-red`, and review gates when present in your repo. Native presets cover Vitest, Jest, Playwright, and pytest; other stacks (Go, Rust, Bun, `node --test`) work via `-- <cmd>` or `.odin/config.json` `runners` |
+
+`odin init` lists the optional tools that would help your repository and are missing, at most five, each with what it adds and its install command. It installs nothing: `/odin:init` asks which ones you want and runs only those. `odin doctor` also finds a project tool that is installed in a subfolder, such as `web/`, and names the folder.
 
 </details>
 

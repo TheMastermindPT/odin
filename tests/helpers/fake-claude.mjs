@@ -4,6 +4,9 @@
 // src/run-host.ts makes, in the shapes the real program printed:
 //   claude -p (--session-id | --resume) <id> --output-format stream-json ...
 //   claude agents --json   the sessions of its calls that still run, or `agents.txt`
+//   claude -p --output-format stream-json ... with no session and `/usage` on stdin
+//                          (src/run-week-file.ts): what `usage` was given, kept apart in
+//                          `usage-calls.jsonl`
 // the first with the prompt on stdin, and fails on any other. A call is kept in `calls.jsonl`, with its
 // priority and the worker limits it was given, then
 // the fake works until the test tells it what to print (`print`) and how to end (`end`,
@@ -44,6 +47,17 @@ const at = (flag) => args[args.indexOf(flag) + 1];
 if (args[0] !== "-p" || at("--output-format") !== "stream-json") {
 	process.stderr.write("fake claude: unexpected call " + JSON.stringify(args) + "\\n");
 	process.exit(1);
+}
+if (!args.includes("--resume") && !args.includes("--session-id")) {
+	const prompt = readFileSync(0, "utf-8");
+	if (prompt !== "/usage") {
+		process.stderr.write("fake claude: a question that costs: " + JSON.stringify(prompt) + "\\n");
+		process.exit(1);
+	}
+	appendFileSync(join(here, "usage-calls.jsonl"), JSON.stringify({ args, mark: process.env.ODIN_RUN }) + "\\n");
+	const told = join(here, "usage.jsonl");
+	if (existsSync(told)) process.stdout.write(readFileSync(told, "utf-8"));
+	process.exit(0);
 }
 const turn = args.includes("--resume") ? "--resume" : "--session-id";
 appendFileSync(join(here, "calls.jsonl"), JSON.stringify({
@@ -88,6 +102,61 @@ export const result = (words, fields = {}) => ({
 	is_error: false,
 	result: words,
 	...fields,
+});
+
+/** The line that carries the answer to `/usage`, as Claude Code 2.1.356 gave it: `percent`
+    of the week used, which resets at `resetsAt` (ms). */
+export const usageReport = (percent, resetsAt) => {
+	const row = (kind, group, used, at) => ({
+		kind,
+		group,
+		percent: used,
+		resets_at: new Date(at).toISOString(),
+		scope: null,
+		severity: "normal",
+		is_active: kind === "session",
+	});
+	const { message } = synthetic("Current week (all models)");
+	return {
+		type: "assistant",
+		message,
+		usage_report: {
+			session: { total_cost_usd: 0 },
+			rate_limits: {
+				limits: [
+					row("session", "session", 99, Date.now() + 3_600_000),
+					row("weekly_all", "weekly", percent, resetsAt),
+					{
+						...row("weekly_scoped", "weekly", 100, resetsAt),
+						scope: { model: { display_name: "Opus" } },
+					},
+				],
+				extra_usage: null,
+			},
+		},
+	};
+};
+
+/** The event a session prints on its own, as in a real run: `utilization` (0 to 1) of the
+    week, which resets at `resetsAt` (ms). */
+export const rateLimitEvent = (utilization, resetsAt) => ({
+	type: "rate_limit_event",
+	rate_limit_info: {
+		status: "allowed",
+		resetsAt: Math.round(Date.now() / 1000) + 3_600,
+		unifiedWindows: {
+			five_hour: {
+				status: "allowed",
+				utilization: 0.99,
+				resetsAt: Math.round(Date.now() / 1000) + 3_600,
+			},
+			seven_day: {
+				status: "allowed",
+				utilization,
+				resetsAt: Math.round(resetsAt / 1000),
+			},
+		},
+	},
 });
 
 const pause = () =>
@@ -164,6 +233,20 @@ export const fakeClaude = (dir) => {
 		noClaude: at("none"),
 		/** The folder that holds a folder of transcripts per project. */
 		transcripts: join(home, "projects"),
+		/** What `/usage` prints from now on: these events; nothing before that. */
+		usage: (...lines) =>
+			writeFileSync(
+				at("usage.jsonl"),
+				lines.map((line) => `${JSON.stringify(line)}\n`).join(""),
+			),
+		/** Every time `/usage` was asked. */
+		usageCalls: () =>
+			existsSync(at("usage-calls.jsonl"))
+				? readFileSync(at("usage-calls.jsonl"), "utf-8")
+						.trim()
+						.split("\n")
+						.map((line) => JSON.parse(line))
+				: [],
 		/** Every call so far: arguments, session, prompt, folder and run mark. */
 		calls,
 		/** Waits for the nth call. */

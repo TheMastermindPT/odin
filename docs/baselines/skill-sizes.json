@@ -78,17 +78,17 @@
 	},
 	{
 		"skill": "implement",
-		"skill_md_bytes": 21883,
+		"skill_md_bytes": 22044,
 		"references_bytes": 0,
-		"total_bytes": 21883,
-		"est_tokens": 5471
+		"total_bytes": 22044,
+		"est_tokens": 5511
 	},
 	{
 		"skill": "init",
-		"skill_md_bytes": 7914,
+		"skill_md_bytes": 8653,
 		"references_bytes": 0,
-		"total_bytes": 7914,
-		"est_tokens": 1979
+		"total_bytes": 8653,
+		"est_tokens": 2164
 	},
 	{
 		"skill": "issue",
@@ -127,23 +127,23 @@
 	},
 	{
 		"skill": "revise",
-		"skill_md_bytes": 8855,
+		"skill_md_bytes": 9202,
 		"references_bytes": 0,
-		"total_bytes": 8855,
-		"est_tokens": 2214
+		"total_bytes": 9202,
+		"est_tokens": 2301
 	},
 	{
 		"skill": "validate",
-		"skill_md_bytes": 23118,
+		"skill_md_bytes": 23156,
 		"references_bytes": 4942,
-		"total_bytes": 28060,
-		"est_tokens": 7015
+		"total_bytes": 28098,
+		"est_tokens": 7025
 	},
 	{
 		"skill": "wayfinder",
-		"skill_md_bytes": 13193,
-		"references_bytes": 30500,
-		"total_bytes": 43693,
-		"est_tokens": 10924
+		"skill_md_bytes": 13033,
+		"references_bytes": 29760,
+		"total_bytes": 42793,
+		"est_tokens": 10699
 	}
 ]

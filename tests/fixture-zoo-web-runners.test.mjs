@@ -11,7 +11,11 @@
 // costs minutes.
 
 import { afterEach, describe, expect, it } from "vitest";
-import { fakePlaywright, linkVitest } from "./fixtures/zoo/node-runners.mjs";
+import {
+	fakePlaywright,
+	linkVitest,
+	SLICE_DONE,
+} from "./fixtures/zoo/node-runners.mjs";
 import {
 	cleanupZoo,
 	preflightThenReprove,
@@ -48,6 +52,7 @@ const webApp = () => {
 		].join("\n"),
 	);
 	repo.put(E2E, `test(${JSON.stringify(E2E_TITLE)}, async () => {});\n`);
+	repo.put(`web/${SLICE_DONE}`, "");
 	return { repo, base, candidate: repo.commit("slice") };
 };
 
@@ -80,6 +85,8 @@ describe("fixture zoo: a test package in web/ with Vitest and Playwright", () =>
 					id: `${UNIT}::${UNIT_TITLE}`,
 					bucket: "failed",
 					reason: expect.stringMatching(/expected \+?0 to be 3/),
+					green: "green",
+					green_why: null,
 				},
 			]);
 
@@ -97,6 +104,8 @@ describe("fixture zoo: a test package in web/ with Vitest and Playwright", () =>
 					id: `${E2E}::${E2E_TITLE}`,
 					bucket: "failed",
 					reason: "Error: red as expected",
+					green: "green",
+					green_why: null,
 				},
 			]);
 		},
@@ -142,6 +151,8 @@ describe("fixture zoo: a test package in web/ with Vitest and Playwright", () =>
 					id: `${UNIT}::${UNIT_TITLE}`,
 					bucket: "failed-import",
 					reason: expect.stringContaining("src/mean.mjs"),
+					green: "green",
+					green_why: null,
 				},
 			]);
 		},

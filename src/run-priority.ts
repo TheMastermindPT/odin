@@ -1,6 +1,7 @@
 // run-priority.ts: puts this process below normal priority, and with it every program it
 // starts, so that the developer's programs go first (run-load.ts). Used by `odin run`
-// for its own steps, and by the process behind each session (run-launch.ts).
+// for its own steps, by the process behind each session (run-launch.ts), and by the one
+// behind each command of `odin queue` (queue-launch.ts).
 //
 // Importable: stepBack.
 

@@ -10,7 +10,9 @@
 // run; a test still `unavailable` after its own run keeps its `data.rerun` call. A
 // follow-up run the command would judge broken on its own (a broken run, or a red run
 // whose promised report is unreadable) makes the whole re-proof broken, never red. Each
-// run's own `diagnostic:` lines are carried through under its file.
+// run's own `diagnostic:` lines are carried through under its file. These runs are at the
+// base only: the call's one run on the commit (green-half.ts) comes after them and holds
+// every named test.
 
 import type { ReproveResult } from "../skills/_shared/reprove-red.mjs";
 
@@ -33,7 +35,6 @@ export const rerunWords = (
 		// First, so they stay ahead of `--`.
 		...(call.expect === "green" ? ["--expect", "green"] : []),
 		...(repeat > 1 ? ["--repeat", String(repeat)] : []),
-		...(call.shadow === undefined ? [] : ["--shadow", call.shadow]),
 		"--commit",
 		result.commit,
 		...(call.base === undefined ? [] : ["--base", result.base]),

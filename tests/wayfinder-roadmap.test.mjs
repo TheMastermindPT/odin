@@ -20,6 +20,7 @@ import { parseFences } from "../skills/_shared/fences.mjs";
 import { boardCommand } from "../src/board.ts";
 import { decideCommand } from "../src/decide.ts";
 import { mapCommand } from "../src/map.ts";
+import { runCommand } from "../src/run.ts";
 import { statusCommand } from "../src/status.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -516,7 +517,13 @@ describe("the guides", () => {
 	);
 
 	it("every odin flag a guide names is one its command knows", () => {
-		const usages = [boardCommand, mapCommand, statusCommand, decideCommand]
+		const usages = [
+			boardCommand,
+			mapCommand,
+			statusCommand,
+			decideCommand,
+			runCommand,
+		]
 			.map((c) => c.usage)
 			.join("\n");
 		for (const name of GUIDES)

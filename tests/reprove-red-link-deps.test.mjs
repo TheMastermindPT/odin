@@ -14,6 +14,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { openReprove } from "../skills/_shared/reprove-red.mjs";
 import {
 	cleanup,
 	commitAll,
@@ -299,27 +300,25 @@ describe("scratch removal and links (odin#67)", () => {
 	);
 });
 
-/** The helper on `commit` with `--link node_modules` and `before` ahead of `--`, the
-    stand-in given `pm` as its arguments. */
-const pmRun = (repo, commit, { before = [], pm = [] } = {}) =>
-	runHelper(
-		[
-			"--commit",
-			commit,
-			...before,
-			"--link",
-			"node_modules",
-			"--",
-			NODE,
-			"pm.mjs",
-			...pm,
-			"{tests}",
-		],
-		repo,
-	);
+/** A call on `commit` with `--link node_modules`, the stand-in given `pm` as its arguments. */
+const pmArgs = (commit, { pm = [] } = {}) => [
+	"--commit",
+	commit,
+	"--link",
+	"node_modules",
+	"--",
+	NODE,
+	"pm.mjs",
+	...pm,
+	"{tests}",
+];
+
+/** The helper on that call. */
+const pmRun = (repo, commit, options) =>
+	runHelper(pmArgs(commit, options), repo);
 
 const UNSAFE =
-	/^reprove-red: broken: dependencies changed: (.+); --link node_modules is unsafe at (this base|the commit)/;
+	/^reprove-red: broken: dependencies changed: (.+); --link node_modules is unsafe at this base/;
 
 describe("install inputs beyond manifests (odin#67 review)", () => {
 	it.each([
@@ -366,7 +365,7 @@ describe("install inputs beyond manifests (odin#67 review)", () => {
 	);
 
 	it(
-		"with --shadow two-sided, a commit whose manifest differs from the working tree is broken at the commit",
+		"a commit whose manifest differs from the working tree is refused at the commit, before its run",
 		() => {
 			const { repo } = depRepo();
 			put(repo, "package.json", '{"name":"t","version":"2.0.0"}\n');
@@ -375,14 +374,13 @@ describe("install inputs beyond manifests (odin#67 review)", () => {
 			// The working tree is back at the base's manifest: only the commit side differs.
 			put(repo, "package.json", '{"name":"t"}\n');
 			const mark = join(tempDir(), "ran");
-			const shadowed = pmRun(repo, slice, {
-				before: ["--shadow", "two-sided"],
-				pm: ["--mark", mark],
+			const { green } = openReprove({
+				args: pmArgs(slice, { pm: ["--mark", mark] }),
+				cwd: repo,
 			});
-			expect.soft(shadowed.status).toBe(2);
-			expect
-				.soft(shadowed.stderr.match(UNSAFE)?.slice(1))
-				.toEqual(["package.json", "the commit"]);
+			expect(green).toThrow(
+				/^dependencies changed: package\.json; --link node_modules is unsafe at the commit/,
+			);
 			expect.soft(existsSync(mark), "the command never ran").toBe(false);
 			const plain = pmRun(repo, slice);
 			expect(plain.lines.at(-1)).toBe("result: red");

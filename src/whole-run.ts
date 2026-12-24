@@ -10,8 +10,9 @@
 // (from before it was kept, or of a call that broke first) counts only for the one such
 // call on its base: with two, it is owed again.
 //
-// Importable: WholeRun, wholeRunOf, answers.
+// Importable: WholeRun, wholeRunOf, answers, isLeftOut.
 
+import { isJs } from "../skills/_shared/runners.mjs";
 import { shellLine, shellWords } from "../skills/_shared/shell-word.mjs";
 
 /** The language of a run (reprove-language.mjs), null when not told, and its runner: the
@@ -52,10 +53,22 @@ const mayShare = (a: WholeRun, b: WholeRun): boolean =>
     `node_modules/vitest/vitest.mjs`, `node_modules/@playwright/test/cli.js`. */
 const NAME = /.*(?:^|[\\/@])(pytest|vitest|playwright|jest)(?=$|[\\/.@])/;
 
-/** The runner the command of a runner line starts, by its name, if it is one of those. */
-const nameIn = (runner: string): string | undefined => {
-	const [, ...command] = shellWords(runner);
-	return NAME.exec(command.find((w) => NAME.test(w)) ?? "")?.[1];
+/** The runner `command` starts, by its name, if it is one of those. */
+const nameOfCommand = (command: readonly string[]): string | undefined =>
+	NAME.exec(command.find((w) => NAME.test(w)) ?? "")?.[1];
+
+/** The same of a runner line, whose first word is the folder. */
+const nameIn = (runner: string): string | undefined =>
+	nameOfCommand(shellWords(runner).slice(1));
+
+/** True for a test file that the JavaScript runner `command` starts cannot run: a run of
+    it leaves the file out, and the file has a call of its own (WholeRun isForeign). */
+export const isLeftOut = (
+	path: string,
+	command: readonly string[],
+): boolean => {
+	const name = nameOfCommand(command);
+	return name !== undefined && name !== "pytest" && !isJs(path);
 };
 
 /** The folder of a runner and that name, else the whole line: `npx vitest run` is the

@@ -59,6 +59,11 @@ const recorderSlice = () => {
 	put(repo, "src/demo/__init__.py", "X = 1\n");
 	commitAll(repo, "base");
 	put(repo, "tests/test_ok.py", "def test_b1_add():\n    pass\n");
+	put(
+		repo,
+		"slice-green.xml",
+		junitOf('<testcase classname="tests.test_ok" name="test_b1_add"/>'),
+	);
 	return { repo, slice: commitAll(repo, "slice") };
 };
 

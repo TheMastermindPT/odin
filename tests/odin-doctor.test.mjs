@@ -996,6 +996,19 @@ describe("odin doctor: architecture db stats", () => {
 		);
 	});
 
+	it("reprove.shadow is still read, and said to change nothing", () => {
+		const repo = healthyRepo();
+		repo.put(
+			".odin/config.json",
+			'{ "version": 1, "reprove": { "shadow": "two-sided" } }',
+		);
+		const check = doctor(repo.dir).check("config");
+		expect(check.status).toBe("ok");
+		expect(check.summary).toContain(
+			"; reprove.shadow changes nothing any more: odin reprove-red always runs both halves, so it can go",
+		);
+	});
+
 	it("configured and set -> configured, naming the variable, its value never shown", () => {
 		vi.stubEnv(NAME, VALUE);
 		const result = doctor(withStatsEnv().dir);

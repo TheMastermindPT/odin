@@ -3,7 +3,9 @@
 // argument to a .cmd shim byte-exact (no redirect, no split, no variable expansion), and
 // refuse what cmd.exe cannot carry (a newline) instead of passing it cut.
 
+import { spawnSync } from "node:child_process";
 import {
+	cpSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
@@ -16,9 +18,11 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+	launchThroughCmd,
 	NEWLINE_THROUGH_CMD,
 	resolveCommand,
 	spawnToolSync,
+	toolLaunch,
 } from "../skills/_shared/spawn-tool.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 import { treeRunner } from "./helpers/tree-runner.mjs";
@@ -159,6 +163,103 @@ const shimDir = () => {
 	return dir;
 };
 
+/** Arguments holding `%ODIN_T%` and `!ODIN_T!`, which must stay as they are. */
+const LITERAL_ARGS = [
+	"%ODIN_T%",
+	"%%ODIN_T%%",
+	"a %ODIN_T% b",
+	'"%ODIN_T%"',
+	"100% of %ODIN_T%",
+	"%ODIN_T:~0,1%",
+	"!ODIN_T!",
+	'"!ODIN_T!"',
+	"^!ODIN_T^!",
+	"!",
+];
+
+/** `env` with a value for ODIN_T and for the same name ending in one to three carets. */
+const withVariables = (env) => ({
+	...env,
+	ODIN_T: "value",
+	"ODIN_T^": "value",
+	"ODIN_T^^": "value",
+	"ODIN_T^^^": "value",
+});
+
+/** What the launch's program prints, started with `first` before its own arguments: the
+    last of two settings of cmd.exe wins, so `first` stands for a computer's own default. */
+const printedAfter = (first, launch, env) => {
+	const res = spawnSync(launch.file, [...first, ...launch.args], {
+		env,
+		encoding: "utf-8",
+		windowsVerbatimArguments: launch.verbatim,
+	});
+	expect(res.stderr).toBe("");
+	return echoed(res);
+};
+
+describe.skipIf(!windows)("spawn-tool: text cmd.exe could replace", () => {
+	it(
+		"a .cmd shim gets % and ! unchanged, whatever variables exist",
+		() => {
+			const res = spawnToolSync("echoargs", LITERAL_ARGS, {
+				env: withVariables(envWithPath(shimDir())),
+				encoding: "utf-8",
+			});
+			expect(res.stderr).toBe("");
+			expect(echoed(res)).toEqual(LITERAL_ARGS);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"a program started through cmd.exe gets them unchanged too",
+		() => {
+			const launch = launchThroughCmd(process.execPath, [
+				...ECHO,
+				...LITERAL_ARGS,
+			]);
+			expect(printedAfter([], launch, withVariables(process.env))).toEqual(
+				LITERAL_ARGS,
+			);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it.for([
+		["delayed expansion on", "/v:on"],
+		["command extensions off", "/e:off"],
+	])(
+		"the computer's own cmd.exe settings change nothing: %s",
+		([, setting]) => {
+			const env = withVariables(envWithPath(shimDir()));
+			const shim = toolLaunch("echoargs", LITERAL_ARGS, { env });
+			expect(printedAfter([setting], shim, env)).toEqual(LITERAL_ARGS);
+			const program = launchThroughCmd(process.execPath, [
+				...ECHO,
+				...LITERAL_ARGS,
+			]);
+			expect(printedAfter([setting], program, env)).toEqual(LITERAL_ARGS);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it.for(["%ODIN_T%", "a=b", "a,b;c", "a^b & (c)!"])(
+		"a shim in a folder named %s runs",
+		(name) => {
+			const dir = join(tempDir("odin-spawn-name-"), name);
+			cpSync(shimDir(), dir, { recursive: true });
+			const res = spawnToolSync(join(dir, "echoargs.cmd"), ["x"], {
+				env: withVariables(process.env),
+				encoding: "utf-8",
+			});
+			expect(res.stderr).toBe("");
+			expect(echoed(res)).toEqual(["x"]);
+		},
+		TEST_TIMEOUT,
+	);
+});
+
 describe.skipIf(!windows)("spawn-tool — Windows .cmd shims", () => {
 	it(
 		"delivers every tricky argument to a .cmd shim byte-exact, writing nothing",
@@ -212,7 +313,7 @@ describe.skipIf(!windows)("spawn-tool — Windows .cmd shims", () => {
 		// The whole line: cmd.exe, its options, the quotes, the shim and the argument.
 		const line = [
 			process.env.ComSpec || "cmd.exe",
-			`/d /s /c "${join(dir, "ran.cmd")} ^^^"^^^""`,
+			`/d /e:on /v:off /s /c ""${join(dir, "ran.cmd")}" ^^^"^^^""`,
 		].join(" ");
 		const longest = 8191 - 300 - line.length;
 		const fits = run(longest);

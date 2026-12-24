@@ -300,11 +300,14 @@ describe("sinceBase", () => {
 	});
 });
 
-// The runner's stand-in, committed as `run.mjs`: writes `report` where told, exits 1.
-const RUNNER = `import { copyFileSync } from "node:fs";
+// The runner's stand-in, committed as `run.mjs`: writes `report` where told and exits 1;
+// beside the slice's code (`src/done.mjs`) the same cases pass, exit 0.
+const RUNNER = `import { existsSync, readFileSync, writeFileSync } from "node:fs";
 const [from, to] = process.argv.slice(2);
-copyFileSync(from, to);
-process.exit(1);
+const isDone = existsSync("src/done.mjs");
+const report = readFileSync(from, "utf-8");
+writeFileSync(to, isDone ? report.replaceAll('<failure message="no"/>', "") : report);
+process.exit(isDone ? 0 : 1);
 `;
 
 const failedCase = ([classname, name]) =>
@@ -314,10 +317,10 @@ const passedCase = ([classname, name]) =>
 
 describe("odin reprove-red: a red from unchanged tests", () => {
 	const JS = "tests/a.test.mjs";
-	const jsSlice = () =>
+	const jsSlice = (code = { "src/done.mjs": "export {};\n" }) =>
 		slice(
 			{ "run.mjs": RUNNER, [JS]: OLD_JS },
-			{ [JS]: `${OLD_JS}describe("d", () => {\n\t${NEW_JS}});\n` },
+			{ [JS]: `${OLD_JS}describe("d", () => {\n\t${NEW_JS}});\n`, ...code },
 		);
 	const reprove = (s, { failed, passed = [], args = [] }) => {
 		const report = join(tempDir(), "report.xml");
@@ -345,8 +348,7 @@ describe("odin reprove-red: a red from unchanged tests", () => {
 	};
 	const OLD = [JS, "B38: an old name"];
 	const NEW = [JS, "d &gt; B38: rounds"];
-
-	it.each([
+	const UNCHANGED_RED = [
 		["only an unchanged test failed", { failed: [OLD], passed: [NEW] }],
 		[
 			"the named test is unchanged",
@@ -356,16 +358,32 @@ describe("odin reprove-red: a red from unchanged tests", () => {
 			"only an unchanged test failed, twice",
 			{ failed: [OLD], passed: [NEW], args: ["--repeat", "2"] },
 		],
-	])(
+	];
+	const expectWhyItDoesNotCount = (env) => {
+		expect(env.data.unchanged_red).toEqual([`${JS}::B38: an old name`]);
+		expect(env.diagnostics.join("\n")).toContain(
+			"unchanged since the base, so its red is not the slice's; it counts only when a Test line names its title (`title` in `file`, not the whole file): ",
+		);
+	};
+
+	it.each(UNCHANGED_RED)(
 		"uncertain, never acceptable: %s",
 		(_name, run) => {
 			const { status, env } = reprove(jsSlice(), run);
 			expect(env.verdict).toBe("uncertain");
 			expect(status).toBe(0);
-			expect(env.data.unchanged_red).toEqual([`${JS}::B38: an old name`]);
-			expect(env.diagnostics.join("\n")).toContain(
-				"unchanged since the base, so its red is not the slice's; it counts only when a Test line names its title (`title` in `file`, not the whole file): ",
-			);
+			expectWhyItDoesNotCount(env);
+		},
+		TIMEOUT,
+	);
+
+	it.each(UNCHANGED_RED)(
+		"failing on the commit too, it still says why the red does not count: %s",
+		(_name, run) => {
+			const { status, env } = reprove(jsSlice({}), run);
+			expect(env.verdict).toBe("changes-required");
+			expect(status).toBe(1);
+			expectWhyItDoesNotCount(env);
 		},
 		TIMEOUT,
 	);

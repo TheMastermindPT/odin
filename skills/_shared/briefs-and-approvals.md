@@ -159,9 +159,12 @@ slice's code (`not-red (passed)`) and is right to, such as one that says what mu
 happen. First check whether the test can be written to fail without the code (for
 example, by also asserting what must show); use `--unproven` only when it honestly
 cannot. Its question tells the developer that the test passes without the code, so
-it does not show that the code works. Any other proof that ran and did not hold
-(not-found, skipped, mixed, failed-to-load, flaky, or a pin that is not green), and a
-preflight, cannot be let go. When several tests of one behaviour did not hold, each is
+it does not show that the code works. It covers a red whose test did not pass on the
+slice's commit too (`not-green`, or `unsure` when nobody can tell), and its question says
+what the record holds, with the first failure line. Odin cannot tell a missing database
+from wrong code: use it only for a test that cannot pass on this computer, and fix the
+rest. A red whose test did not fail properly on the base (`not-red`: not-found, skipped,
+mixed, failed-to-load, flaky), a pin that is not green, and a preflight cannot be let go. When several tests of one behaviour did not hold, each is
 named on its own, and any one that failed blocks the waiver. For a slice in a linked
 worktree, the developer may answer in that worktree's window or in the main checkout's:
 run the call in the linked worktree both times. Only the newest answer of the two windows

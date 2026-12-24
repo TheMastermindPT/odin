@@ -11,8 +11,14 @@
 // `failed`/`failed-import` test is proven, `unavailable` unsure, any other bucket
 // `not-red (<bucket>)`; a pin's `passed` test is proven, any other `not-green
 // (<bucket>)`. Two tests of one behaviour in a line: the worst wins (broken > unsure >
-// not-red/not-green > proven). A proven red row is green when its two-sided word is
-// `red`, owed with none, unsure otherwise.
+// not-red/not-green > proven).
+//
+// A red line with `green_half` (proof-log.ts) was judged by both halves, test by test: a
+// red test is proven only when it passed on the commit too (two-sided word `red`), is
+// `not-green (<why>)` when it did not and `unsure (<why>)` when nobody can tell, whatever
+// the other tests of the line did. A line without it is older and keeps its meaning: proven
+// by its red alone, its row then green when the shadow said `red`, owed with none, unsure
+// otherwise.
 //
 // Empty lines separate records (each is written as `\n<json>\n`) and are skipped;
 // line numbers count every line of the file.
@@ -76,6 +82,9 @@ export type ProofRecord = {
 	readonly tests: readonly TestRecord[];
 	/** What a re-proof that names no test ran; absent on a line from before it was kept. */
 	readonly whole?: WholeRun;
+	/** The worst green half of a red run (green-half.ts), null when nothing was red; absent
+	    on a pin, a broken run and a line from before both halves were asked for. */
+	readonly green_half?: string | null;
 	/** A preflight line's counts (proof-log.ts preflightOf); null on any other. */
 	readonly preflight?: {
 		readonly findings: number;
@@ -130,6 +139,7 @@ const RECORD_CHECKS: readonly ((r: Record<string, unknown>) => boolean)[] = [
 	(r) => isTextOrNull(r.feature) && isTextOrNull(r.slice),
 	(r) => isText(r.commit) && isWhole(r.whole),
 	(r) => isTextOrNull(r.base ?? null) && isTextOrNull(r.contract ?? null),
+	(r) => isTextOrNull(r.green_half ?? null),
 	(r) =>
 		Array.isArray(r.tests) &&
 		r.tests.every((t) => isObject(t) && TEST_CHECKS.every((c) => c(t))),
@@ -262,7 +272,8 @@ const unsure = (why: string): TestState => ({
 export const runState = (line: ProofRecord): TestState | null => {
 	if (line.verdict === "broken")
 		return { rank: 0, text: `broken (${line.summary})` };
-	if (line.verdict === "uncertain") return unsure("uncertain");
+	if (line.verdict === "uncertain")
+		return unsure(line.green_half ? line.summary : "uncertain");
 	if (line.odin === "unknown") return unsure("odin version unknown");
 	return null;
 };
@@ -278,8 +289,25 @@ const bucketState = (kind: string, bucket: string | null): TestState => {
 	return { rank: 2, text: `not-red (${bucket})` };
 };
 
-export const testState = (line: ProofRecord, test: TestRecord): TestState =>
-	runState(line) ?? bucketState(line.kind, test.bucket);
+/** The state of a test judged by both halves (see the header). */
+const bothState = (test: TestRecord): TestState => {
+	const red = bucketState("red", test.bucket);
+	if (red !== PROVEN && test.two_sided === null) return red;
+	if (test.two_sided === "red") return red;
+	const why = test.two_sided_why ?? "its run on the commit is not told";
+	return test.two_sided === "broken"
+		? { rank: 2, text: `not-green (${why})` }
+		: unsure(why);
+};
+
+export const testState = (line: ProofRecord, test: TestRecord): TestState => {
+	// What makes such a run uncertain is told of each test it is about.
+	const isBoth = Boolean(line.green_half) && line.verdict !== "broken";
+	const run = runState(isBoth ? { ...line, verdict: "acceptable" } : line);
+	return (
+		run ?? (isBoth ? bothState(test) : bucketState(line.kind, test.bucket))
+	);
+};
 
 type Green = { readonly rank: 0 | 1 | 2; readonly text: string };
 

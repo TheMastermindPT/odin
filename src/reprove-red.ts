@@ -1,14 +1,19 @@
 // reprove-red.ts — `odin reprove-red [--commit <rev>] [--base <rev>] [--test <path>::<name>]...
 // [--link <path>]... [--support <path>]... [--env <NAME>=<value>]... [--timeout <seconds>]
 // [--in <folder>] [--repeat <n>] [--expect red|green] [--language python|other]
-// [--shadow two-sided] -- <executable> [args...]`:
+// -- <executable> [args...]`:
 // reprove-red.mjs's re-proof in-process, as a judging command. The flags are the helper's
 // own (its parser reads them), so a `data.reprove` line of `odin preflight` runs unchanged.
 //
 // The verdict reads the same result object the helper's CLI text is printed from
 // (runReproveRed):
 //   - a red run (`red` or `red (import)`) with every named test `failed` or
-//     `failed-import`, or naming none -> acceptable, exit 0;
+//     `failed-import`, or naming none, whose tests then pass on the commit itself
+//     (green-half.ts) -> acceptable, exit 0. One that fails there -> changes-required,
+//     exit 1; one nobody can tell -> uncertain, exit 0, never proven. Each red test's own
+//     half and why are its `green` and `green_why`, the run on the commit is `data.green`
+//     (null when no test was red), and a `not green ...` or `cannot tell ...` line names
+//     them in `diagnostics`;
 //   - a named test `passed`, `skipped`, `mixed`, `not-found`, `failed-to-load` or
 //     `flaky`, or a `failed-to-load` (odin#1: a whole run, no test named, with a load
 //     that is not the slice's import red), `green`, `no-tests` or `flaky` run
@@ -45,8 +50,6 @@
 // calls carrying `--expect green`; a broken run -> broken. `data.expect` echoes an
 // `--expect` given, and is absent without one. `data.support_overlaid` lists the
 // support files the call overlays with `--support` (odin#6), sorted, `[]` for none.
-// `--shadow two-sided` never changes the verdict: `data.shadow` (absent without it) holds
-// each run's two-sided judgement (reprove-shadow.mjs), and a re-run call carries the flag.
 // Intended differences from the helper's CLI, which exits 0 for every run it reports and
 // 2 only for a broken call: here a green or no-tests run is exit 1, and a broken run or
 // an unreadable report under a red run is exit 2. The caller's folder is the canonical
@@ -68,11 +71,10 @@ import { pinVerdict } from "../skills/_shared/reprove-pin.mjs";
 import {
 	type Bucket,
 	formatReproveRed,
+	openReprove,
 	type ReproveResult,
 	ReproveUsageError,
-	runReproveRed,
 } from "../skills/_shared/reprove-red.mjs";
-import { shadowData } from "../skills/_shared/reprove-shadow.mjs";
 import { shellLine } from "../skills/_shared/shell-word.mjs";
 import { contractSections } from "../skills/_shared/test-contract.mjs";
 import { fillContext } from "./call-context.ts";
@@ -83,6 +85,14 @@ import {
 	UsageError,
 	withGuidance,
 } from "./contract.ts";
+import {
+	exitNote,
+	type GreenHalf,
+	greenData,
+	greenHalfOf,
+	greenLines,
+	HALF_STATES,
+} from "./green-half.ts";
 import { reproveNext } from "./next-step.ts";
 import { type ProofPlace, sliceIdOf, unwrittenTests } from "./proof-log.ts";
 import {
@@ -101,7 +111,7 @@ import { recordRun } from "./verdict-log.ts";
 import { wholeRunOf } from "./whole-run.ts";
 
 const USAGE =
-	"odin reprove-red [--slice-file <path> [--slice <id>]] [--commit <rev>] [--base <rev>] [--test <path>::<name>]... [--link <path>]... [--support <path>]... [--env <NAME>=<value>]... [--timeout <seconds>] [--in <folder>] [--repeat <n>] [--expect red|green] [--language python|other] [--shadow two-sided] -- <executable> [args...]";
+	"odin reprove-red [--slice-file <path> [--slice <id>]] [--commit <rev>] [--base <rev>] [--test <path>::<name>]... [--link <path>]... [--support <path>]... [--env <NAME>=<value>]... [--timeout <seconds>] [--in <folder>] [--repeat <n>] [--expect red|green] [--language python|other] -- <executable> [args...]";
 
 /** What a named test's bucket says about the slice's red. */
 const BUCKETS = {
@@ -132,12 +142,11 @@ const NOT_RED_RUNS: ReadonlySet<ReproveResult["outcome"]> = new Set([
 	"flaky",
 ]);
 
-type Judgement =
-	| {
-			readonly verdict: "acceptable" | "changes-required" | "uncertain";
-			readonly exitCode: 0 | 1;
-	  }
-	| { readonly broken: string };
+type Verdict = {
+	readonly verdict: "acceptable" | "changes-required" | "uncertain";
+	readonly exitCode: 0 | 1;
+};
+type Judgement = Verdict | { readonly broken: string };
 
 const ACCEPTABLE = { verdict: "acceptable", exitCode: 0 } as const;
 const CHANGES = { verdict: "changes-required", exitCode: 1 } as const;
@@ -166,7 +175,16 @@ const judgePin = (result: ReproveResult): Summed => {
 	};
 };
 
-/** The verdict on one red re-proof (see the header). */
+/** The verdict on a red proof: its run at the base (`judged`), and then its green half,
+    which only ever makes it worse. */
+const judgeBoth = (judged: Verdict, green: GreenHalf | null): Verdict => {
+	if (judged.verdict === "changes-required" || green === null) return judged;
+	const { state } = green.worst;
+	if (state === "fails") return CHANGES;
+	return state === "untold" ? UNCERTAIN : judged;
+};
+
+/** The verdict on the run of a red re-proof at the base (see the header). */
 export const judge = (result: ReproveResult): Judgement => {
 	if (result.outcome === "broken")
 		return { broken: `run broken: ${result.broken}` };
@@ -209,9 +227,25 @@ const repeatsOf = ({ repeats, durationMs }: ReproveResult) =>
 				duration_ms: durationMs,
 			};
 
+/** A named test's own green half; no field for a refactor pin, which has none. */
+const greenOf = (
+	result: ReproveResult,
+	green: GreenHalf | null,
+	id: string,
+) => {
+	const half = green?.tests.get(id);
+	return isPin(result)
+		? {}
+		: { green: half?.state ?? null, green_why: half?.why ?? null };
+};
+
 /** The `data` of an ok envelope; `follow_ups` only when a follow-up ran, so a call
     without one has the data it had before. */
-const dataOf = (result: ReproveResult, followUps: readonly FollowUp[]) => ({
+const dataOf = (
+	result: ReproveResult,
+	followUps: readonly FollowUp[],
+	green: GreenHalf | null,
+) => ({
 	outcome: result.outcome,
 	commit: result.commit,
 	base: result.base,
@@ -227,7 +261,9 @@ const dataOf = (result: ReproveResult, followUps: readonly FollowUp[]) => ({
 		bucket,
 		reason: reason ?? null,
 		...(runs === undefined ? {} : { runs: [...runs] }),
+		...greenOf(result, green, id),
 	})),
+	...(isPin(result) ? {} : { green: greenData(green) }),
 	load_errors: result.loadErrors.map((line) => withoutPrefix(line, LOAD_ERROR)),
 	rerun: result.tests
 		.filter(({ bucket }) => bucket === "unavailable")
@@ -239,8 +275,6 @@ const dataOf = (result: ReproveResult, followUps: readonly FollowUp[]) => ({
 	...(followUps.length === 0 ? {} : { follow_ups: followUpData(followUps) }),
 	// Only when `--expect` is given, so a call without it has the data it had before.
 	...(result.call.expect === undefined ? {} : { expect: result.call.expect }),
-	// Only under `--shadow two-sided`, so a call without it has the data it had before.
-	...shadowData(result),
 });
 
 /** Why a `flaky` re-proof is not proven: each flaky test's red runs, else the whole
@@ -272,30 +306,34 @@ const summaryOf = (result: ReproveResult): string => {
 	return `reprove-red ${result.outcome} at ${result.commit.slice(0, 12)}: ${named || "no named test"}${child}${old}`;
 };
 
-/** The helper's result, a call its parser rejects thrown as a UsageError. */
-const reproveOf = (args: readonly string[], cwd: string): ReproveResult => {
+/** The helper's call, one its parser rejects thrown as a UsageError. */
+const openOf = (args: readonly string[], cwd: string) => {
 	try {
-		return runReproveRed({ args, cwd });
+		return openReprove({ args, cwd });
 	} catch (error) {
 		if (error instanceof ReproveUsageError) throw new UsageError(error.message);
 		throw error;
 	}
 };
 
+const OR_NULL = (of: ReturnType<typeof schema.string>) =>
+	schema.oneOf(of, schema.null());
 const BUCKET = schema.oneOfValues(Object.keys(BUCKETS));
-// `runs` only under a `--repeat` above 1, so one run's data is what it was before.
+const HALF_STATE = schema.oneOfValues(HALF_STATES);
+// `runs` only under a `--repeat` above 1, so one run's data is what it was before; `green`
+// and `green_why` never for a refactor pin.
 const TEST = schema.object(
 	{
 		id: schema.string(),
 		bucket: BUCKET,
-		reason: schema.oneOf(schema.string(), schema.null()),
+		reason: OR_NULL(schema.string()),
 		runs: schema.array(BUCKET),
+		green: OR_NULL(HALF_STATE),
+		green_why: OR_NULL(schema.string()),
 	},
 	["id", "bucket", "reason"],
 );
 const LIST = schema.array(schema.string());
-const OR_NULL = (of: ReturnType<typeof schema.string>) =>
-	schema.oneOf(of, schema.null());
 
 const REPEAT = schema.object({
 	repeat: schema.integer(),
@@ -306,26 +344,13 @@ const REPEAT = schema.object({
 	duration_ms: schema.integer(),
 });
 
-const SHADOW_VERDICT = schema.oneOfValues([
-	"red",
-	"broken",
-	"passes-on-base",
-	"unknown",
-]);
-const SHADOW = schema.object({
-	verdict: SHADOW_VERDICT,
-	broken: OR_NULL(schema.string()),
-	reason: OR_NULL(schema.string()),
-	source: schema.oneOfValues(["flag", "config"]),
-	commit_exit: schema.oneOf(schema.integer(), schema.null()),
-	commit_log: OR_NULL(schema.string()),
-	units: schema.array(
-		schema.object({
-			unit: schema.string(),
-			today: SHADOW_VERDICT,
-			two_sided: SHADOW_VERDICT,
-		}),
-	),
+const GREEN_RUN = schema.object({
+	state: HALF_STATE,
+	why: OR_NULL(schema.string()),
+	outcome: OR_NULL(schema.oneOfValues([...OUTCOMES, "broken"])),
+	exit: OR_NULL(schema.integer()),
+	log: OR_NULL(schema.string()),
+	report: OR_NULL(schema.string()),
 });
 
 const FOLLOW_UP = schema.object({
@@ -353,19 +378,19 @@ const DATA_PROPERTIES = {
 	repeats: schema.array(REPEAT),
 	duration_ms: schema.integer(),
 	expect: schema.oneOfValues(["red", "green"]),
-	shadow: schema.array(SHADOW),
+	green: OR_NULL(GREEN_RUN),
 	follow_ups: schema.array(FOLLOW_UP),
 	unchanged_red: LIST,
 };
-// `repeats` and `duration_ms` only under a `--repeat` above 1, `expect` and `shadow`
-// only when given, `follow_ups` only when one ran (odin#69), `unchanged_red` only when
-// there is one.
+// `repeats` and `duration_ms` only under a `--repeat` above 1, `expect` only when given,
+// `green` never for a refactor pin, `follow_ups` only when one ran (odin#69),
+// `unchanged_red` only when there is one.
 const OPTIONAL = new Set([
 	"unchanged_red",
 	"repeats",
 	"duration_ms",
 	"expect",
-	"shadow",
+	"green",
 	"follow_ups",
 ]);
 const DATA_SCHEMA = schema.object(
@@ -376,7 +401,7 @@ const DATA_SCHEMA = schema.object(
 export const reproveRedCommand: Command = {
 	name: "reprove-red",
 	summary:
-		"Re-prove a slice's red: run its tests on the base in a scratch copy and judge the result.",
+		"Prove a slice's red: its tests fail on the base and pass on its commit, each run in a scratch copy.",
 	usage: USAGE,
 	judges: true,
 	dataSchema: DATA_SCHEMA,
@@ -387,12 +412,13 @@ export const reproveRedCommand: Command = {
 		const place = named ?? placeFileOf(sliceFile);
 		const recorded = placeOf(args, place);
 		const result = recordRun({ cwd, place: recorded, usage: USAGE }, () => {
-			const run = reproveOf(args, cwd);
-			const plan = followUpsOf(run, (words) => reproveOf(words, cwd));
+			const { red, green } = openOf(args, cwd);
+			const run = red();
+			const plan = followUpsOf(run, (words) => openOf(words, cwd).red());
 			const unwritten = (ids: readonly string[]) =>
 				unwrittenTests({ cwd, proof: recorded.proof, commit: run.commit }, ids);
 			return {
-				result: resultOf(run, plan, unwritten),
+				result: resultOf({ first: run, plan, runGreen: green }, unwritten),
 				facts: {
 					base: run.base,
 					candidate: run.commit,
@@ -566,11 +592,18 @@ const placeOf = (args: readonly string[], place: Place | undefined) => {
 	} as const;
 };
 
-/** The envelope result of one re-proof and its follow-up runs (see the header);
-    `unwritten` keeps the test ids the slice's contract does not name. */
+/** What a re-proof ran: its run at the base, the follow-up runs there, and the run on the
+    commit, made only when a red waits for it. */
+type Runs = {
+	readonly first: ReproveResult;
+	readonly plan: FollowUpPlan;
+	readonly runGreen: Parameters<typeof greenHalfOf>[1];
+};
+
+/** The envelope result of one re-proof (see the header); `unwritten` keeps the test ids
+    the slice's contract does not name. */
 const resultOf = (
-	first: ReproveResult,
-	plan: FollowUpPlan,
+	{ first, plan, runGreen }: Runs,
 	unwritten: (ids: readonly string[]) => readonly string[],
 ): CommandResult => {
 	const followUps = plan.runs;
@@ -590,13 +623,26 @@ const resultOf = (
 				formatReproveRed(r).trimEnd().split("\n"),
 			),
 		};
-	const { verdict, exitCode, summary = summaryOf(result) } = judgement;
+	const green = greenHalfOf(result, runGreen);
+	const said = green === null ? [] : greenLines(green);
+	const { verdict, exitCode } = judgeBoth(judgement, green);
+	// The summary says one reason, when the green half is what decided; all are diagnostics.
+	const reason = said.slice(
+		0,
+		judgement.verdict === "changes-required" ? 0 : 1,
+	);
+	const { summary = [summaryOf(result), ...reason].join("; ") } = judgement;
 	return {
 		status: "ok",
 		verdict,
 		exitCode,
 		summary,
-		data: dataOf(result, followUps),
-		diagnostics: [...runDiagnostics(result), ...followUpLines(plan)],
+		data: dataOf(result, followUps, green),
+		diagnostics: [
+			...runDiagnostics(result),
+			...followUpLines(plan),
+			...said,
+			...(green === null ? [] : exitNote(green)),
+		],
 	};
 };

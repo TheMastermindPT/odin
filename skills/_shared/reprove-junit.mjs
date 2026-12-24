@@ -1,11 +1,11 @@
 // reprove-junit.mjs — reads a reprove-red run's report mechanically: the `<testcase>`
 // records of a JUnit report (parseJunit), a pytest load failure's one-line reason
-// (pytestFaultReason) and a named test's bucket among a report's records (bucketOf),
+// (pytestFaultReason), a named test's bucket among a report's records (bucketOf),
 // found by its path's dialect (pytest's dotted classnames, or the file path vitest, jest
-// and Playwright write). No judgment of failure reasons: that is import-red.mjs's and
-// js-import-red.mjs's.
+// and Playwright write), and whether they show a whole test file passing (fileUnshown).
+// No judgment of failure reasons: that is import-red.mjs's and js-import-red.mjs's.
 //
-// Importable: parseJunit, pytestFaultReason, bucketOf.
+// Importable: parseJunit, pytestFaultReason, bucketOf, fileUnshown.
 
 import { firstLine } from "./playwright-report.mjs";
 import { extOf } from "./source-vocab.mjs";
@@ -45,17 +45,19 @@ const faultMessage = ([, , attrText, inner = ""]) =>
 /** The `<testcase>` records of a JUnit report; a text with no suite element is broken.
     `failed` is whether a `<failure>`/`<error>` is there, never whether it has text (an
     empty `<failure message=""/>` is a failed test); `failure` is its reason, absent when
-    blank. `fault` keeps the element's message attribute and decoded body. */
+    blank. `fault` keeps the element's message attribute and decoded body; `file` the test's
+    file when the runner writes one (`node --test`, pytest's xunit1). */
 export const parseJunit = (text) => {
 	if (!/<testsuites?\b/.test(text))
 		throw new Error("no <testsuites> or <testsuite> element");
 	if (!/<\/testsuites?>\s*$/.test(text)) throw new Error("unterminated report");
 	return [...text.matchAll(CASE_RE)].map(([, attrText, body = ""]) => {
-		const { classname = "", name = "" } = attributes(attrText);
+		const { classname = "", name = "", file } = attributes(attrText);
 		const fault = body.match(FAULT_RE);
 		return {
 			classname: classname.replace(/\\/g, "/"),
 			name,
+			...(file === undefined ? {} : { file: file.replace(/\\/g, "/") }),
 			failed: fault !== null,
 			failure: fault ? faultMessage(fault) : undefined,
 			fault: fault && {
@@ -166,8 +168,8 @@ export const bucketOf = (records, test) => {
 };
 
 /** The bucket of one named test at its `path`: its matching records agree, disagree
-    (`mixed`), or none exists — then the file's load failure, if any, is
-    `failed-to-load`. */
+    (`mixed`, `failure` the reason of one that failed, "" for a blank one), or none exists — then the file's load
+    failure, if any, is `failed-to-load`. */
 const bucketAt = (records, test) => {
 	const dialect = dialectOf(test);
 	const matches = records.filter(dialect.matcher(test));
@@ -178,11 +180,38 @@ const bucketAt = (records, test) => {
 			: withReason("failed-to-load", load.reason);
 	}
 	const outcomes = new Set(matches.map(outcomeOf));
-	if (outcomes.size > 1) return { bucket: "mixed" };
+	if (outcomes.size > 1) {
+		const failed = matches.find((r) => r.failed);
+		return {
+			bucket: "mixed",
+			...(failed && { failure: failed.failure ?? "" }),
+		};
+	}
 	const [bucket] = outcomes;
 	return bucket === "failed"
 		? withReason(bucket, matches[0].failure)
 		: { bucket };
+};
+
+/** True when the record `r` is of the test file at one of `paths`: its classname names the
+    file (dotted for pytest, whose load record has the name alone), or its `file` does. */
+const isOfFile = (r, paths) =>
+	paths.some((path) => {
+		if (r.classname === path || r.file?.toLowerCase() === path.toLowerCase())
+			return true;
+		if (extOf(path) !== "py") return false;
+		const dotted = dottedOf(path);
+		return `${r.classname || r.name}.`.startsWith(`${dotted}.`);
+	});
+
+/** Why the records do not show that every test of a file passes, or undefined: `paths` are
+    the ways a report may write the file (from the run folder, from the top folder,
+    absolute). It has to hold a passed test and none that failed or was skipped. */
+export const fileUnshown = (records, paths) => {
+	const own = records.filter((r) => isOfFile(r, paths));
+	const bad = own.find((r) => r.failed) ?? own.find((r) => r.skipped);
+	if (bad !== undefined) return `${outcomeOf(bad)}: ${bad.name}`;
+	return own.length === 0 ? "no result" : undefined;
 };
 
 /** A bucket with its reason, the reason left out when there is none (never blank). */

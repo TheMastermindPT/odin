@@ -34,6 +34,7 @@
 // Owed, ProofCall, Missing, Review, Ending, SliceLook, ChainLook.
 
 import { UNREAD_WAYS } from "../skills/_shared/reprove-pin.mjs";
+import { factOf } from "./green-half.ts";
 import type { SuiteOwed } from "./hand-merge.ts";
 import type { PreflightLine, Run } from "./proof-read.ts";
 import type { TargetMerges } from "./target-merge.ts";
@@ -530,14 +531,31 @@ export const suiteStep = ({ isRed, run, why, cause }: SuiteOwed): Step =>
 /** One proof an acceptance still needs: what is missing, what makes it, and whether the
     developer may accept without it: `unmade`, it could not be made here; `green`, its test
     passed without the slice's code, so no red exists for it as written (odin#101);
-    `failed`, the full suite after a merge solved by hand ran and is red (hand-merge.ts).
+    `red`, its test does not pass on the slice's commit in a clean copy, which is also how a
+    test looks whose database or service this computer lacks (green-half.ts); `failed`, the
+    full suite after a merge solved by hand ran and is red (hand-merge.ts).
     null, they may not: a preflight, and a proof that ran and went wrong any other way. */
 export type Missing = {
 	readonly what: string;
 	/** What it is of, with no commit: the words for the developer. */
 	readonly name: string;
 	readonly run: string;
-	readonly waivable: "unmade" | "green" | "failed" | null;
+	readonly waivable: "unmade" | "green" | "red" | "failed" | null;
+	/** What the record says happened, for the question to the developer; absent when no run
+	    is on record. */
+	readonly told?: string;
+};
+
+const TOLD_MAX = 400;
+
+/** What happened, out of the recorded state of a proof: its why, without the way on. */
+const toldOf = ({ state }: OwedProof): Pick<Missing, "told"> => {
+	const why = /^(?:not-green|unsure|broken) \((.*)\)$/s.exec(state ?? "")?.[1];
+	if (why === undefined) return {};
+	const fact = factOf(why).replace(/\s+/g, " ");
+	return {
+		told: fact.length > TOLD_MAX ? `${fact.slice(0, TOLD_MAX)}...` : fact,
+	};
 };
 
 const RUNNER =
@@ -558,16 +576,24 @@ const runOf = (built: Built, owed: OwedProof): string => {
 	if (owed.fix !== undefined) return nameTest(built.file, owed.fix);
 	const call = callOf(built, owed);
 	const ways = owed.call?.isUnread ? UNREAD_WAYS : "fix the test or the code";
+	const again = isNotGreen(owed)
+		? "when the test needs an ignored file, a build or a service, make it in the command"
+		: "only when the run itself went wrong";
 	return hasFailed(owed)
-		? `${ways}, commit, and prove the new commit; only when the run itself went wrong, run again: ${call}`
+		? `${ways}, commit, and prove the new commit; ${again}, run again: ${call}`
 		: call;
 };
+
+/** True for a red whose test did not pass on the slice's commit. */
+const isNotGreen = ({ kind, state }: OwedProof): boolean =>
+	kind === "red" && state?.startsWith("not-green") === true;
 
 const hasFailed = ({ state }: OwedProof): boolean => FAILED.test(state ?? "");
 
 const waivableOf = (owed: OwedProof): Missing["waivable"] => {
 	if (owed.fix !== undefined) return null;
 	if (owed.state === PASSED_ON_BASE) return "green";
+	if (isNotGreen(owed)) return "red";
 	return hasFailed(owed) ? null : "unmade";
 };
 
@@ -607,6 +633,7 @@ export const missingOf = (look: SliceLook, built: Built): Missing[] => {
 		name: `${built.contract} ${o.label} (${o.kind})`,
 		run: runOf(built, o),
 		waivable: waivableOf(o),
+		...toldOf(o),
 	}));
 };
 

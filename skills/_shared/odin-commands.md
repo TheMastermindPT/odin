@@ -17,13 +17,12 @@ names its runner (`vitest`, `playwright` or `pytest`) and the folder it runs
 from (`"."` for the root). It only picks a known runner, never a command. A
 file that is not valid JSON, has another `version`, an unknown key or a bad
 entry makes `odin preflight` and `odin reprove-red` broken, naming the problem.
-`"reprove": {"shadow": "two-sided"}` runs every `odin reprove-red` red re-proof
-as if `--shadow two-sided` were given; its `shadow:` lines end `(from config)`.
-An explicit `--shadow` flag wins over it, a refactor pin is never shadowed, and
-any other value is a bad entry. How to read the shadow lines is in
-`candidate-workflow.md`, **The odin Command**.
+`"reprove": {"shadow": "two-sided"}` is still read and changes nothing: both
+halves always run (**Both Halves Of A Red Proof**). Any other value is a bad entry.
 `"run": {"max_features": 2}` is how many features `odin run` moves at once, from 1 to 4
-(2 when left out); it is read from the main checkout.
+(2 when left out); it is read from the main checkout. `"weekly_limit"` beside it lowers
+that number near Claude's weekly usage limit: `{"steps": [{"from": 90, "max_features": 2}],
+"ignore_if_reset_within_hours": 12}` is the default.
 `"night": {"offer_from": "23:00"}` is the time from which the night is offered (**The
 Night**); left out, it never is.
 In a Python test file, Python's own `ast` decides where a test is, whether it
@@ -93,7 +92,13 @@ there is looked for at the same place in the main checkout.
 
 ## Diagnostics, Status, And Decisions
 
-`odin init --suite "<command>" --write` sets `suite.command` to the command's words; init only proposes a detected suite (`data.suite`), never writes it.
+`odin init --suite "<command>" --write` sets `suite.command` to the command's words; init only proposes a detected suite (`data.suite`), never writes it. `data.tools` lists at most five optional tools that would help this repository and are missing, each with what it `adds`, its `install` command (or `page`) and the `folder` to run it in. Init installs nothing; run only what the developer picks.
+
+`odin doctor`'s `data.tools` lists the optional tools, a project linter also from
+a subfolder's `node_modules` (`folder` names it). Its `data.notes` is advice,
+never a problem: a pytest `suite.command` that can only use one core, with the
+command to use instead. Tests that share files can fail when they run at once, so
+compare both runs before you change it.
 
 A linked worktree reads its own `.odin/`. When its `.odin/artifacts` holds
 nothing but reviews and validation reports, or nothing at all, the main checkout's
@@ -170,28 +175,29 @@ is reported, never dropped. Name a new draft in the closing message.
 
 ## Slice Acceptance
 
-`odin accept <slice-file> --commit <sha> [--check] [--evidence <path:line>] [--unproven "<why>"]` records that the developer accepted a built slice at that commit, right after the human checkpoint (`briefs-and-approvals.md`, **Slice Candidate Acceptance**): exit 0 `recorded`, exit 1 `refused` (no approval of the slice's contract holds, its `build_branch` is no local branch that holds the commit, or the proof record lacks a passing preflight or a proven red or pin: `data.owed` names each with its command), exit 2 broken, or a proof record that cannot be read. `--check` gives the same answer before the question (`ready`, exit 0) and writes nothing. `--unproven` is for a proof that cannot be made here, or a red whose test is right to pass without the slice's code and cannot be written to fail there: it prints the question that lets the developer accept without it, and records only on that answer. `--evidence` is only for an acceptance given before records existed: it names the written line that shows it. `odin status` then shows each slice as `accepted`, `awaiting`, `void` or `broken`, or with no acceptance state when there is none to show; a `broken` one makes `data.next` a `reconcile`. `odin status --resolve` matches the current branch against each feature's `intent.md` and its slices' `build_branch`.
+`odin accept <slice-file> --commit <sha> [--check] [--evidence <path:line>] [--unproven "<why>"]` records that the developer accepted a built slice at that commit, right after the human checkpoint (`briefs-and-approvals.md`, **Slice Candidate Acceptance**): exit 0 `recorded`, exit 1 `refused` (no approval of the slice's contract holds, its `build_branch` is no local branch that holds the commit, or the proof record lacks a passing preflight or a proven red or pin: `data.owed` names each with its command), exit 2 broken, or a proof record that cannot be read. `--check` gives the same answer before the question (`ready`, exit 0) and writes nothing. `--unproven` is for a proof that cannot be made here, a red whose test is right to pass without the slice's code and cannot be written to fail there, or one whose test cannot pass on this computer (it needs a database or service that is not here): it prints the question that lets the developer accept without it, and records only on that answer. `--evidence` is only for an acceptance given before records existed: it names the written line that shows it. `odin status` then shows each slice as `accepted`, `awaiting`, `void` or `broken`, or with no acceptance state when there is none to show; a `broken` one makes `data.next` a `reconcile`. `odin status --resolve` matches the current branch against each feature's `intent.md` and its slices' `build_branch`.
 
 ## Proof Record
 
 Each judged `odin reprove-red` and `odin preflight` run, including the re-proofs
 `odin evidence --reprove` runs, appends one line to its worktree's file under
 `<git-common-dir>/odin/proof/`. The line names the slice and, for each named
-test, its behaviour, bucket and two-sided result. The files sit in the shared git
+test, its behaviour, bucket and green half. The files sit in the shared git
 folder, so they survive `git worktree remove`, and `odin clean` never sweeps
 them. They are local only. Only these commands write them; an agent never edits
 them. A failed append adds a `proof not recorded:` diagnostic and never changes
 the verdict.
 `odin proof show [--feature <name>] [--slice <id>]` prints one row per
 behaviour, from the newest line that names it. A red row is `red proven` when
-its test is `failed` or `failed-import`, `unsure (unavailable)` when it never
-ran, and `not-red (<bucket>)` otherwise; a refactor pin row is `pin proven` when
+its test is `failed` or `failed-import` on the base and passed on the commit,
+`not-green (<why>)` when it did not pass there, `unsure (<why>)` when nobody can
+tell, and `not-red (<bucket>)` otherwise; a refactor pin row is `pin proven` when
 its test passed, else `not-green (<bucket>)`. A broken run reads
 `broken (<summary>)`, an uncertain one `unsure (uncertain)`, a line written by
 an Odin of unknown version `unsure (odin version unknown)` and a test with no
 bucket `unsure (no bucket)`. A proven red row
-adds `green green` when the two-sided shadow judged it red (it failed on the
-base and passed on the slice commit), `green owed` when no shadow ran, and `green unsure` otherwise. A
+adds `green green`; one recorded before both halves were asked for stays proven and
+adds `green owed` or `green unsure`. A
 test no contract ID titles is its own `unmapped <test>` row, always unsure.
 Exit 0 only when every row is proven, every red row is green and nothing is
 unmapped. Exit 1 for any other row, or `proof: none recorded` when nothing is
@@ -199,8 +205,8 @@ recorded yet or nothing matches the filter. A line that cannot be read or comes
 from a newer Odin, a file or folder that cannot be read, or a link in their
 place is broken (exit 2), never `none recorded`. Odin never rewrites a line, so
 a torn line stays until a person repairs the file.
-Exit 1 is information: report the rows; `green owed` clears only with
-`--shadow two-sided`. On exit 2, show the diagnostic to the developer and never
+Exit 1 is information: report the rows; `green owed` clears when the red is
+proven again. On exit 2, show the diagnostic to the developer and never
 edit the file.
 
 The review record sits beside it, in `<git-common-dir>/odin/proof/reviews/`. In
@@ -211,14 +217,35 @@ the packet they build. A hook writes one line for each report of `slice-verifier
 a finding. An agent never writes or edits them. A packet that could not be recorded
 adds a `packet not recorded:` diagnostic, and its reviews then read as missing.
 
+## Both Halves Of A Red Proof
+
+`odin reprove-red` runs the tests on the base, and when one is red there, once more
+on the slice commit, in a clean copy of it. Each red test has its own `green` in
+`data.tests`: `green` (it passed), `fails` (it failed, its file did not load, or the
+report holds no such test) or `untold` (it was skipped, or the run did not finish or
+left no report), with the reason and the way on in `green_why`. One `fails` makes the
+proof `changes-required`, one `untold` makes it `uncertain`. `data.green` holds that
+run's log. A run that names no test is `green` only when its report shows, for each test
+file the slice changed, a passed test and none skipped or failed; else it is `untold` and
+names the files: name the tests with `--test`. With `--repeat 2` there are two more runs,
+not one. A refactor pin has no second half.
+The clean copy holds only what git holds, so a test that needs an ignored file, a
+build or a service fails or is skipped there: make it in the command (**Re-proof Links
+And Follow-Up Runs** shows the form), or run it where it can pass. Where that is not
+possible, only the developer accepts without it (`odin accept --unproven`).
+`odin next` and `odin accept` ask for both halves. A proof recorded by an older Odin
+counts as it did; the next `odin reprove-red` of that test asks for both. A recorded
+full-suite run never stands in for the second half: its record does not say which
+tests ran.
+
 ## Re-proof Links And Follow-Up Runs
 
 `odin reprove-red` refuses a `--link` folder whose package holds a tracked
 install input (manifest, lockfile, package manager config, `patches/`,
 `.python-version`) that differs between the base and the working tree. The call
 is broken before anything is built, with `dependencies changed: <path>; --link
-<folder> is unsafe at this base` (`at the commit` for the commit side under
-`--shadow`). Drop that `--link` from the preflight line and install in the
+<folder> is unsafe at this base`. Where only the commit differs, the run there is not
+made and the proof is `uncertain`, with the same words `at the commit`. Drop that `--link` from the preflight line and install in the
 command. The runner runs without a shell, so wrap it:
 `-- sh -c '<install> && <runner> <args> "$@"' sh {tests}`. `{report}` is filled
 in inside the quoted string; put it in double quotes there (`"{report}"`), or a
@@ -450,6 +477,14 @@ reset is more than 12 h away, or when the limit came back 3 times in a row: star
 again after the reset it names. A waiting run still works, so leave it unless the
 developer asks. Each turn's end says its tokens and the feature's total, or "usage unknown".
 
+**Near the weekly limit.** From 90 percent of the week's Claude usage at most 2 features
+run at once, unless the week resets within 12 hours (`run.weekly_limit`). A new
+feature over that number is refused like one over `run.max_features`, with the share used and
+the reset. A step that was started always goes on, also after an answer or a usage limit;
+before the next one the run may print that it waits for a place. That is
+waiting, not a hang: leave it. When the usage cannot be read, the run says so once and only
+`run.max_features` counts.
+
 **Interrupted session.** When the newest session ended without finishing its step (the
 process died, a Claude error, or a usage-limit wait ended or given up), `odin next` still
 names the same step (even when an `odin` command, such as a failed preflight, ran since),
@@ -552,6 +587,12 @@ While it waits it prints who runs (label, folder, since when) to stderr, again e
 minute. That is waiting, not a hang: do not stop it and do not start the command without
 the queue. Prefer a background Bash call: the wait and the run together can outlast a
 foreground one. `--max-wait` limits the wait only, never the run.
+
+When its turn comes it looks at the computer for a moment, and waits while there is too
+little free memory or processor (`waiting for memory: 1.2 GB free, 3 GB needed`). After 10
+minutes it starts anyway, inside `odin run` with 2 test workers at most where Odin can set
+them; `--max-wait` still counts. It always runs below normal priority. Never change `ODIN_QUEUE_FREE_GB` or `ODIN_QUEUE_MAX_CPU`, the limits of
+the computer, to get past the wait: they are the developer's.
 
 The exit code is the command's own. A call that was killed or timed out, and any
 `odin queue: broken:` line, mean that the command did not run or did not finish: report

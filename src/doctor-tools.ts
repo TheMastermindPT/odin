@@ -5,7 +5,9 @@
 // Each tool is looked up: the fixed list on PATH (findCommand,
 // skills/_shared/spawn-tool.mjs; agy also where Odin's cross driver finds it,
 // resolveAgy), then the project linters Odin reuses in the repository's own
-// node_modules/.bin. Without --tools that is all: nothing is run, no version is read.
+// node_modules/.bin: the root's, else the first of its subfolders' (tool-folders.ts),
+// which `folder` then names. Without --tools that is all: nothing is run, no version is
+// read.
 //
 // With --tools (a ToolsProbe):
 //   - a present tool on PATH gains `version`, the first line of its own `--version`
@@ -37,7 +39,7 @@ const ON_PATH = [
 
 /** The project linters Odin reuses, looked up in the repository's node_modules/.bin,
     with the npm package each comes from. */
-const PROJECT_LINTERS = {
+export const PROJECT_LINTERS = {
 	biome: "@biomejs/biome",
 	eslint: "eslint",
 	depcruise: "dependency-cruiser",
@@ -45,7 +47,7 @@ const PROJECT_LINTERS = {
 	stryker: "@stryker-mutator/core",
 } as const;
 
-type ToolName = (typeof ON_PATH)[number] | keyof typeof PROJECT_LINTERS;
+export type ToolName = (typeof ON_PATH)[number] | keyof typeof PROJECT_LINTERS;
 
 /** How to install a tool: a command per platform, and its install page for any
     platform without one. */
@@ -118,7 +120,8 @@ const INSTALL: Readonly<Record<ToolName, Install>> = {
 		"https://github.com/sverweij/dependency-cruiser#install-it",
 	),
 	knip: everywhere(
-		"npm install -D knip typescript @types/node",
+		// Alone: a `typescript` beside it would raise the project's own version.
+		"npm install -D knip",
 		"https://knip.dev/overview/getting-started",
 	),
 	stryker: everywhere(
@@ -141,6 +144,8 @@ export type Tool =
 			readonly name: string;
 			readonly present: true;
 			readonly path: string;
+			/** The subfolder a project linter was found in; left out for the root. */
+			readonly folder?: string;
 			readonly version?: string;
 	  }
 	| {
@@ -149,15 +154,45 @@ export type Tool =
 			readonly install?: string;
 	  };
 
+/** The install command of `name` on `platform`, or null when it has none there. */
+const commandOn = (name: ToolName, platform: NodeJS.Platform): string | null =>
+	platform === "win32" || platform === "darwin" || platform === "linux"
+		? (INSTALL[name][platform] ?? null)
+		: null;
+
 /** The install hint of `name` on the probe's platform: its command there, else its
     page. */
-const installOf = (name: ToolName, { platform }: ToolsProbe): string => {
-	const install = INSTALL[name];
-	const command =
-		platform === "win32" || platform === "darwin" || platform === "linux"
-			? install[platform]
-			: undefined;
-	return command ?? install.page;
+const installOf = (name: ToolName, { platform }: ToolsProbe): string =>
+	commandOn(name, platform) ?? INSTALL[name].page;
+
+/** An `npm install` line for development packages, as another package manager takes it:
+    `add` starts it (`pnpm add -D`). */
+const addedWith = (add: string, command: string): string =>
+	[
+		add,
+		...(command.includes("--save-exact") ? ["-E"] : []),
+		...command
+			.split(" ")
+			.slice(2)
+			.filter((word) => !word.startsWith("-")),
+	].join(" ");
+
+/** How to get the missing tool `name`, for `odin init`: its command on `platform` (null:
+    none there) and its page. `add` starts the command for a project linter when the
+    project does not use npm (null: it does). */
+export const installFor = (
+	name: ToolName,
+	{
+		platform,
+		add,
+	}: { readonly platform: NodeJS.Platform; readonly add: string | null },
+): { readonly install: string | null; readonly page: string } => {
+	const command = commandOn(name, platform);
+	const own = add !== null && command !== null && isLinter(name);
+	return {
+		install: own ? addedWith(add, command) : command,
+		page: INSTALL[name].page,
+	};
 };
 
 /** The first non-blank line of `text`, trimmed; "" when there is none. */
@@ -211,15 +246,19 @@ const versionByManifest = (root: string, pkg: string): string => {
 	return `unknown (no node_modules/${pkg}/package.json version)`;
 };
 
-type Probe = (name: ToolName, path: string) => string;
+/** Where a tool was found: its file, and the subfolder of a project linter (`""`: the
+    root, or a tool on PATH). */
+type Place = { readonly path: string; readonly folder: string };
+
+type Probe = (name: ToolName, place: Place) => string;
 
 /** A found tool, with its `version` when probed; a missing one, with its `install`. */
 const toolAt = (
 	name: ToolName,
-	path: string | null,
+	place: Place | null,
 	probed?: { readonly probe: ToolsProbe; readonly version: Probe },
 ): Tool => {
-	if (!path)
+	if (!place)
 		return probed
 			? {
 					name,
@@ -227,13 +266,34 @@ const toolAt = (
 					install: installOf(name, probed.probe),
 				}
 			: { name, present: false };
-	return probed
-		? { name, present: true, path, version: probed.version(name, path) }
-		: { name, present: true, path };
+	return {
+		name,
+		present: true,
+		path: place.path,
+		...(place.folder === "" ? {} : { folder: place.folder }),
+		...(probed ? { version: probed.version(name, place) } : {}),
+	};
 };
 
-const lookUp = (name: string, env: NodeJS.ProcessEnv): string | null =>
-	name === "agy" ? resolveAgy(env) : findCommand(name, { env });
+const onPath = (name: ToolName, env: NodeJS.ProcessEnv): Place | null => {
+	const path = name === "agy" ? resolveAgy(env) : findCommand(name, { env });
+	return path ? { path, folder: "" } : null;
+};
+
+/** The tool `name` in the node_modules/.bin of the first of `folders` (from `root`) that
+    has it. */
+export const inFolders = (
+	name: ToolName,
+	{ root, env }: { readonly root: string; readonly env: NodeJS.ProcessEnv },
+	folders: readonly string[],
+): Place | null => {
+	for (const folder of folders) {
+		const file = join(root, folder, "node_modules", ".bin", name);
+		const path = findCommand(file, { env });
+		if (path) return { path, folder };
+	}
+	return null;
+};
 
 const isLinter = (name: string): name is keyof typeof PROJECT_LINTERS =>
 	Object.hasOwn(PROJECT_LINTERS, name);
@@ -242,9 +302,10 @@ const isLinter = (name: string): name is keyof typeof PROJECT_LINTERS =>
     package.json is read, any other tool runs `--version`. */
 const versionProbe =
 	(root: string, env: NodeJS.ProcessEnv, probe: ToolsProbe): Probe =>
-	(name, path) => {
+	(name, { path, folder }) => {
 		if (name === "agy") return "not probed";
-		if (isLinter(name)) return versionByManifest(root, PROJECT_LINTERS[name]);
+		if (isLinter(name))
+			return versionByManifest(join(root, folder), PROJECT_LINTERS[name]);
 		return versionByRunning({
 			path,
 			env,
@@ -252,27 +313,34 @@ const versionProbe =
 		});
 	};
 
-/** Every tool in list order, from `env`'s PATH and `root`'s node_modules/.bin; with
-    `probe` (--tools), each with its version or install hint. */
+/** Every tool in list order, from `env`'s PATH and the node_modules/.bin of `folders`
+    (from `root`; toolFolders); with `probe` (--tools), each with its version or install
+    hint. */
 export const toolsOf = (
 	root: string,
 	env: NodeJS.ProcessEnv,
 	probe?: ToolsProbe,
+	folders: readonly string[] = [""],
 ): Tool[] => {
-	const linters = join(root, "node_modules", ".bin");
 	const probed = probe && { probe, version: versionProbe(root, env, probe) };
 	return [
-		...ON_PATH.map((name) => toolAt(name, lookUp(name, env), probed)),
+		...ON_PATH.map((name) => toolAt(name, onPath(name, env), probed)),
 		...Object.keys(PROJECT_LINTERS)
 			.filter(isLinter)
 			.map((name) =>
-				toolAt(name, findCommand(join(linters, name), { env }), probed),
+				toolAt(name, inFolders(name, { root, env }, folders), probed),
 			),
 	];
 };
 
+/** ` (in web)` for a tool found in a subfolder, else nothing. */
+const inFolder = (tool: Tool): string =>
+	tool.present && tool.folder !== undefined ? ` (in ${tool.folder})` : "";
+
 const named = (tools: readonly Tool[]): string =>
-	tools.length > 0 ? tools.map((t) => t.name).join(", ") : "none";
+	tools.length > 0
+		? tools.map((t) => `${t.name}${inFolder(t)}`).join(", ")
+		: "none";
 
 const INFO = "info".padEnd(7);
 
@@ -287,7 +355,7 @@ export const toolLines = (tools: readonly Tool[]): string[] =>
 		if (tool.present)
 			return tool.version === undefined
 				? []
-				: [`${INFO} ${tool.name}: ${tool.version}`];
+				: [`${INFO} ${tool.name}: ${tool.version}${inFolder(tool)}`];
 		return tool.install === undefined
 			? []
 			: [`${INFO} ${tool.name}: absent; install: ${tool.install}`];

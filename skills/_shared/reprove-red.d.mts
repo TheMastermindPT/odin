@@ -44,28 +44,6 @@ export type Repeat = {
 	readonly durationMs: number;
 };
 
-/** One unit's verdict under `--shadow two-sided`, today's or the two-sided one. */
-export type ShadowVerdict = "red" | "broken" | "passes-on-base" | "unknown";
-
-/** One run's `--shadow two-sided` judgement, beside today's (reprove-shadow.mjs). */
-export type Shadow = {
-	readonly verdict: ShadowVerdict;
-	readonly broken?: string;
-	/** Why an `unknown` shadow is unknown, when it ran nothing. */
-	readonly reason?: string;
-	/** Where the shadow was turned on: the `--shadow` flag or `.odin/config.json`. */
-	readonly source: "flag" | "config";
-	readonly commitExit?: number;
-	readonly commitLog?: string;
-	readonly units: readonly {
-		readonly unit: string;
-		readonly today: ShadowVerdict;
-		readonly twoSided: ShadowVerdict;
-		/** Why a `broken` unit is broken when the commit side did something else. */
-		readonly why?: string;
-	}[];
-};
-
 /** A call as parsed: the options before `--` and the command after it. */
 export type ReproveCall = {
 	readonly commit: string;
@@ -85,8 +63,6 @@ export type ReproveCall = {
 	readonly expect?: "red" | "green";
 	/** `--language python|other`, absent when not given (the named or changed tests pick). */
 	readonly language?: "python" | "other";
-	/** `--shadow two-sided`, absent when not given. */
-	readonly shadow?: "two-sided";
 	readonly command: readonly string[];
 };
 
@@ -129,8 +105,6 @@ export type ReproveResult = {
 	readonly repeats?: readonly Repeat[];
 	/** Under `--repeat` above 1: the time every run took, in milliseconds. */
 	readonly durationMs?: number;
-	/** Under `--shadow two-sided` only: each run's two-sided shadow (reprove-shadow.mjs). */
-	readonly shadow?: readonly Shadow[];
 } & (
 	| Ran
 	| {
@@ -155,11 +129,39 @@ export type ReproveResult = {
 /** A call the argument parser rejects. */
 export declare class ReproveUsageError extends Error {}
 
-/** The re-proof of one call as data; throws for a broken call. */
-export declare const runReproveRed: (options: {
+type ReproveOptions = {
 	readonly args: readonly string[];
 	readonly cwd: string;
-}) => ReproveResult;
+};
+
+/** The re-proof of one call as data; throws for a broken call. */
+export declare const runReproveRed: (options: ReproveOptions) => ReproveResult;
+
+/** The run of a red re-proof's tests on the commit itself. */
+export type GreenRun = Pick<
+	ReproveResult,
+	"tests" | "loadErrors" | "childRecordsIncomplete" | "report" | "outcome"
+> & {
+	/** Why, when the outcome is `broken`. */
+	readonly broken?: string;
+	readonly exit: number;
+	readonly log: string;
+	/** The first failure's line ("" for none) of each named test only some cases of which
+	    fail, else of every failed test of the report. */
+	readonly failing: ReadonlyMap<string, string>;
+	/** Of a run that names no test: each test file of the slice, with why its report does
+	    not show it passing, or null. */
+	readonly files: ReadonlyMap<string, string | null>;
+	/** Why a report could not be read, or null. */
+	readonly unread: string | null;
+};
+
+/** One call read once: its run at the base, and its run on the commit. A broken call
+    throws here; a run that cannot be made throws in its own call. */
+export declare const openReprove: (options: ReproveOptions) => {
+	readonly red: () => ReproveResult;
+	readonly green: () => GreenRun;
+};
 
 /** The CLI's stdout for a result. */
 export declare const formatReproveRed: (result: ReproveResult) => string;

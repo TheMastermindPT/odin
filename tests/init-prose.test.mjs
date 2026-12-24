@@ -101,6 +101,19 @@ describe("the /odin:init skill", () => {
 		for (const line of [NEVER_WRITE, RERUN, OUTSIDE]) at(text, line);
 	});
 
+	it("asks which optional tools to install after the write, and runs only what is picked", () => {
+		const text = read();
+		const tools = at(text, "Show `data.tools` last");
+		expect(tools).toBeGreaterThan(at(text, ASK_WRITE));
+		expect(tools).toBeLessThan(at(text, FINISH));
+		for (const line of [
+			"Ask with `ask_user_question` which of them to install",
+			"Run only the `install` commands the developer picks",
+			"`odin init` itself installs nothing",
+		])
+			expect(at(text, line)).toBeGreaterThan(tools);
+	});
+
 	it("is short and plain: under 80 lines, no em dash", () => {
 		const text = read();
 		expect(text.split("\n").length).toBeLessThan(80);

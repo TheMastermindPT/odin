@@ -6,7 +6,8 @@
 // `--repeat`, or with `--repeat 1`, both outputs are byte-identical to the ones before
 // the flag existed (tests/fixtures/reprove-red-baseline.json, captured before it was
 // built, plus the `data.support_overlaid: []` every envelope carries since odin#6, and
-// pyUncertain's follow-up run and its diagnostic since odin#69). A
+// pyUncertain's follow-up run and its diagnostic since odin#69, and the green half of the
+// odin JSON since a red proof has both). A
 // sequence runner stands in for the test runner: each run takes the next step
 // of a plan kept outside the scratch copy, so no real runner is needed.
 
@@ -57,7 +58,8 @@ afterEach(cleanup);
 // report (to `--junitxml=`), a `leak.txt` into its folder when `leak`, a clean import
 // record when it runs under the guard, prints `run <i>` to its log, sleeps `sleep`
 // seconds and exits `code`. Each run is recorded in `<plan>.runs`: its folder, its
-// guard folder and whether it found `leak.txt` already there.
+// guard folder and whether it found `leak.txt` already there. A run on the slice's commit
+// (its folder holds `slice-green.xml`) takes no step: that is its report, and it passes.
 const SEQ = String.raw`import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 const args = process.argv.slice(2);
@@ -65,10 +67,15 @@ const plan = args[args.indexOf("--plan") + 1];
 const steps = JSON.parse(readFileSync(plan, "utf-8"));
 const seen = plan + ".runs";
 const runs = existsSync(seen) ? JSON.parse(readFileSync(seen, "utf-8")) : [];
-const step = steps[runs.length];
+const isCommit = existsSync("slice-green.xml");
+const step = isCommit
+	? { code: 0, report: readFileSync("slice-green.xml", "utf-8") }
+	: steps[runs.length];
 const guard = (process.env.PYTHONPATH ?? "").split(delimiter)[0];
-runs.push({ cwd: process.cwd(), guard, leaked: existsSync("leak.txt") });
-writeFileSync(seen, JSON.stringify(runs));
+if (!isCommit) {
+	runs.push({ cwd: process.cwd(), guard, leaked: existsSync("leak.txt") });
+	writeFileSync(seen, JSON.stringify(runs));
+}
 const report = args.find((arg) => arg.startsWith("--junitxml="))?.slice(11);
 if (step.report !== undefined) writeFileSync(report, step.report);
 if (step.leak) writeFileSync("leak.txt", "written by run " + runs.length + "\n");
@@ -82,13 +89,16 @@ if (step.sleep) await new Promise((done) => setTimeout(done, step.sleep * 1000))
 process.exit(step.code);
 `;
 
-/** A repository with the sequence runner at its base and a slice commit adding `slice`. */
+/** A repository with the sequence runner at its base and a slice commit adding `slice`, on
+    which every named test passes. */
 const seqRepo = (slice) => {
 	const repo = newRepo();
 	put(repo, "seq.mjs", SEQ);
 	put(repo, "README.md", "base\n");
 	commitAll(repo, "base");
 	for (const [path, text] of Object.entries(slice)) put(repo, path, text);
+	const green = [PASSED, jsCase(B2), pyCase(PY_X, true), pyCase(PY_Y, true)];
+	put(repo, "slice-green.xml", junit(green.join("")));
 	return { repo, commit: commitAll(repo, "slice") };
 };
 
@@ -193,6 +203,8 @@ describe("--repeat: each named test's runs combine into one bucket", () => {
 					bucket: "failed",
 					reason: "expected 5, got 0",
 					runs: ["failed", "failed"],
+					green: "green",
+					green_why: null,
 				},
 			]);
 			expect(data.repeats.map((r) => [r.repeat, r.outcome, r.exit])).toEqual([
@@ -230,6 +242,8 @@ describe("--repeat: each named test's runs combine into one bucket", () => {
 					bucket: "flaky",
 					reason: "red in 1/2 runs: failed, passed",
 					runs: ["failed", "passed"],
+					green: null,
+					green_why: null,
 				},
 			]);
 		},
@@ -298,6 +312,8 @@ describe("--repeat: each named test's runs combine into one bucket", () => {
 						/^red in 2\/2 runs \(failed-import, failed\): \S/,
 					),
 					runs: ["failed-import", "failed"],
+					green: "green",
+					green_why: null,
 				},
 			]);
 			expect(data.load_errors).toEqual([

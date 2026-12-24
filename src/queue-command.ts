@@ -15,8 +15,13 @@
 // largest number among all calls that run or wait counts for all of them (queue-slots.ts).
 // ODIN_QUEUE_DIR names another folder than `~/.odin-queue/<host>`.
 //
+// Once a call has its turn, it looks at the computer, and waits a while when there is too
+// little free memory or processor (queue-load.ts). It holds its slot meanwhile: the next in
+// line would find no more room.
+//
 // Inside a run of odin the command gets most of the computer (run-load.ts): Stryker and
-// mutmut an option for how many workers they use, pytest and Vitest a variable.
+// mutmut an option for how many workers they use, pytest and Vitest a variable. Outside it
+// the command stays as it was given. It always runs below normal priority (queue-launch.ts).
 //
 // A command that runs inside a slot and calls `odin queue` again runs at once, in the slot
 // its caller has (HELD_VARIABLE): waiting for that slot would never end.
@@ -27,7 +32,7 @@
 // The exit code is the command's own (128 + the signal when one ended it). The queue's own
 // failures have codes that test runners do not use, an `odin queue: broken: ` line on
 // stderr and the broken envelope on stdout:
-//   124  it gave up after --max-wait; the command did not run
+//   124  it gave up after --max-wait, for its turn or for room; the command did not run
 //   125  a wrong call, a command that needs a shell (shell-need.mjs), a queue folder that cannot be used, or a command that was stopped
 //        before it could end
 //   126  the command is there but cannot start
@@ -51,6 +56,7 @@ import {
 	UsageError,
 } from "./contract.ts";
 import { mutationRun } from "./mutation-run.ts";
+import { type Limits, limitsIn, minutes, waitInSlot } from "./queue-load.ts";
 import { type Call, type Ended, HELD_VARIABLE, runThere } from "./queue-run.ts";
 import {
 	attempt,
@@ -93,6 +99,8 @@ type Wanted = {
 	readonly slots: number;
 	/** In milliseconds; Infinity without --max-wait. */
 	readonly maxWait: number;
+	/** The room the computer must have. */
+	readonly room: Limits;
 	readonly label: string;
 };
 
@@ -219,6 +227,7 @@ const parse = (
 	const limits = {
 		slots: slotsOf(values.slots, env),
 		maxWait: waitOf(values["max-wait"]),
+		room: limitsIn(env),
 	};
 	const words = split === -1 ? undefined : args.slice(split + 1);
 	const asked = askedOf(cwd, words, values.mutation);
@@ -229,9 +238,6 @@ const parse = (
 		plain(values.label ?? "") || plain(defaultLabel([bin, ...rest]));
 	return { command: [bin, ...rest], cwd: asked.cwd, ...limits, label };
 };
-
-const minutes = (ms: number): string =>
-	ms < 60_000 ? "less than a minute" : `${Math.floor(ms / 60_000)} min`;
 
 /** `"label" in folder since 14:02 (12 min)`. */
 const holderText = ({ label, folder, since }: Holder): string => {
@@ -312,6 +318,29 @@ const takeTurn = (at: At, wanted: Wanted): Taken => {
 	}
 };
 
+/** When a call got in line, on its own clock and in ms since 1970. */
+type Joined = { readonly since: number; readonly joined: number };
+
+/** Waits until the computer has room for the turn `held`; whether the command starts
+    without it. */
+const isWithoutRoom = (
+	{ now, root, env }: At,
+	{ room: limits, maxWait }: Wanted,
+	{ held, ...line }: Joined & Pick<Taken, "held">,
+): boolean => {
+	const room = waitInSlot(
+		{ root, held, env },
+		{ limits, maxWait, ...line },
+		{ now, sleep, say },
+	);
+	if (room.kind === "gave-up")
+		throw new QueueFailure(
+			GAVE_UP,
+			`gave up after --max-wait; the command did not run. It waited for ${room.why}`,
+		);
+	return room.kind === "small";
+};
+
 /** The exit code for how the command ended; its own failure is said to be its own. */
 const codeOf = (ended: Ended, [bin]: Call["command"]): number => {
 	if (ended.kind === "stopped")
@@ -369,18 +398,25 @@ const runInTurn = (at: At, wanted: Wanted): number => {
 		);
 	// Its share of the computer is counted when it starts, not when it joins the line, and
 	// by the slots that count for all by then.
-	const start = (taken: Taken | null): number => {
+	const start = (taken: Taken | null, isSmall: boolean): number => {
 		const { command, env, problem } = heavyCall(
 			{ command: wanted.command, env: at.env },
-			{ cwd: wanted.cwd, slots: taken?.slots ?? 1, isInner: taken === null },
+			{
+				cwd: wanted.cwd,
+				slots: taken?.slots ?? 1,
+				isInner: taken === null,
+				isSmall,
+			},
 		);
 		if (problem !== undefined) say(problem);
 		return runRecorded({ ...at, env }, taken?.held ?? null, command);
 	};
-	if (outerTurn(at) !== null) return start(null);
+	if (outerTurn(at) !== null) return start(null, false);
+	const line = { since: at.now(), joined: Date.now() };
 	const taken = takeTurn(at, wanted);
 	try {
-		return start(taken);
+		const { held } = taken;
+		return start(taken, isWithoutRoom(at, wanted, { held, ...line }));
 	} finally {
 		// The slot is free without this too, once this process ended.
 		attempt(() => releaseSlot(taken.held));

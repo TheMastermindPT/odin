@@ -6,7 +6,7 @@
 // the base because it requires a module the slice adds is `failed-import`, red (import).
 
 import { afterEach, describe, expect, it } from "vitest";
-import { fakeJest } from "./fixtures/zoo/node-runners.mjs";
+import { fakeJest, SLICE_DONE } from "./fixtures/zoo/node-runners.mjs";
 import {
 	cleanupZoo,
 	odinIn,
@@ -45,6 +45,7 @@ const jestApp = () => {
 		CART,
 		`const { cart } = require("../src/cart");\ntest(${JSON.stringify(CART_TITLE)}, () => expect(cart()).toHaveLength(1));\n`,
 	);
+	repo.put(`web/${SLICE_DONE}`, "");
 	return { repo, base, candidate: repo.commit("slice") };
 };
 
@@ -113,6 +114,8 @@ describe("fixture zoo: a Jest project in web/", () => {
 					id: `${TOTAL}::${TOTAL_TITLE}`,
 					bucket: "failed",
 					reason: "Error: red as expected",
+					green: "green",
+					green_why: null,
 				},
 			]);
 
@@ -124,6 +127,8 @@ describe("fixture zoo: a Jest project in web/", () => {
 					id: `${CART}::${CART_TITLE}`,
 					bucket: "failed-import",
 					reason: "Cannot find module '../src/cart' from 'tests/cart.test.js'",
+					green: "green",
+					green_why: null,
 				},
 			]);
 		},

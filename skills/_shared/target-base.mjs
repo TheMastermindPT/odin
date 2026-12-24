@@ -40,7 +40,7 @@ import { suiteProofAt } from "./suite-runs.mjs";
 
 const NETWORK_MS = 60_000;
 const SHOWN = 10;
-/** Merges of the target the agent makes without asking. */
+/** Merges of the target at the end of the feature that the agent makes without asking. */
 const ROUNDS = 2;
 
 const VALUED = new Set(["--target", "--validation", "--remote"]);
@@ -215,22 +215,46 @@ const localNote = (cwd, { target }, { base, tip }, commit) => {
 			];
 };
 
-/** How often the feature merged the target already. */
-const roundsOf = (cwd, tip, commit) =>
-	ask(
-		cwd,
-		[
-			"rev-list",
-			"--first-parent",
-			"--merges",
-			"--parents",
-			`${tip}..${commit}`,
-		],
-		"cannot read the merges",
-	)
+const trailer = (key) =>
+	`%(trailers:key=${key},valueonly,separator=%x2C,unfold)`;
+
+/** The commits of the feature's own line that `tip` does not hold, oldest first:
+    `{ merged, slice }`, `merged` the second parent of a merge, `slice` the value of its
+    `Odin-Slice:` trailer. A fix commit is marked by its `Review:` trailer and is no
+    slice's, whatever else it carries. */
+const lineOf = (cwd, tip, commit) => {
+	const format = `--format=%P%x00${trailer("Odin-Slice")}%x00${trailer("Review")}`;
+	const range = `${tip}..${commit}`;
+	const args = ["log", "--first-parent", "--reverse", format, range];
+	return ask(cwd, args, "cannot read the merges")
 		.split("\n")
 		.filter(Boolean)
-		.filter((line) => isAncestor(cwd, line.split(" ")[2], tip)).length;
+		.map((entry) => {
+			const [parents, slice, review] = entry.split("\0");
+			const merged = parents.split(" ")[1];
+			return { merged, slice: merged || review ? "" : slice.trim() };
+		});
+};
+
+/** How often the feature merged the target already: `all`, and `atEnd`, those after the
+    first commit of its newest slice. A merge between two slices is none of the rounds at
+    the end. Only the first commit of a slice starts the count again: a later one, such as
+    the repair of a merge, would let merge and repair go on without end. Without
+    `Odin-Slice:` trailers nothing tells the slices, so every merge counts. */
+const roundsOf = (cwd, tip, commit) => {
+	const seen = new Set();
+	const rounds = { all: 0, atEnd: 0 };
+	for (const { merged, slice } of lineOf(cwd, tip, commit)) {
+		if (merged && isAncestor(cwd, merged, tip)) {
+			rounds.all += 1;
+			rounds.atEnd += 1;
+		} else if (slice && !seen.has(slice)) {
+			seen.add(slice);
+			rounds.atEnd = 0;
+		}
+	}
+	return rounds;
+};
 
 const readReport = (cwd, path) => {
 	try {
@@ -367,8 +391,11 @@ const run = (argv, cwd) => {
 	const target = targetOf(cwd, opts);
 	const missing = missingOf(cwd, target, commit);
 	const isStale = missing.length > 0;
-	const rounds = target.tip === null ? 0 : roundsOf(cwd, target.tip, commit);
-	const suite = suiteOf(cwd, validated, rounds);
+	const rounds =
+		target.tip === null
+			? { all: 0, atEnd: 0 }
+			: roundsOf(cwd, target.tip, commit);
+	const suite = suiteOf(cwd, validated, rounds.all);
 	const lines = [
 		`state: ${stateOf(missing, target)}`,
 		`base: ${target.base}`,
@@ -377,7 +404,7 @@ const run = (argv, cwd) => {
 			? []
 			: [`unchecked: ${target.unchecked}`]),
 		...localNote(cwd, opts, target, commit),
-		...(rounds > 0 && !isStale
+		...(rounds.all > 0 && !isStale
 			? [
 					`note: the feature merged ${target.base}: the question says so, and that a yes accepts the combined result`,
 				]
@@ -385,7 +412,7 @@ const run = (argv, cwd) => {
 		...suite.lines,
 		...missingLines(missing),
 	];
-	const next = nextOf({ target, rounds, isStale, suite });
+	const next = nextOf({ target, rounds: rounds.atEnd, isStale, suite });
 	if (next !== null) lines.push(`next: ${next}`);
 	return { text: `${lines.join("\n")}\n`, exitCode: next === null ? 0 : 1 };
 };
