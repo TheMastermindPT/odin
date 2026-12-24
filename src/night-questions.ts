@@ -1,6 +1,7 @@
 // night-questions.ts: the questions on the night's list. hooks/night-question.mjs keeps the
-// input of AskUserQuestion as the text of the line, so a question can be asked again as it
-// was. One that cannot be read back throws, for the list to name the line.
+// input of AskUserQuestion as the text of the line, so a question can be asked again; what
+// of it was not kept (a preview, the end of a long text) stands in the line's note. One
+// that cannot be read back gives null, for the list to name the line.
 //
 // Importable: Question, QUESTIONS_SCHEMA, questionsIn, questionLines.
 

@@ -100,7 +100,9 @@ describe("a question while the night is on", () => {
 				branch: "main",
 				kind: "question",
 			});
-			// The input of AskUserQuestion, so that it can be asked again as it was.
+			// The input of AskUserQuestion, so that it can be asked again.
+			expect(lines(repo)[0].unsure).toBeNull();
+			expect(list(repo).text).not.toContain("NOTE");
 			expect(JSON.parse(lines(repo)[0].command)).toEqual({
 				questions: [QUESTION],
 			});
@@ -134,6 +136,9 @@ describe("a question while the night is on", () => {
 			});
 			expect(stored.options[0].description.length).toBeLessThan(1_100);
 			expect(command).not.toContain("a1B2");
+			expect(list(repo).text).toContain(
+				"NOTE: not kept whole: a long text was cut, a preview was left out\n",
+			);
 		},
 		TIMEOUT,
 	);

@@ -37,7 +37,8 @@ const onDay = (time, date, days) => {
 	);
 };
 
-/** The next moment after `date` that the clock shows `time`. */
+/** The next moment after `date` that the clock shows `time`: tomorrow's when it has
+    passed today. */
 export const nextAt = (time, date) => {
 	const today = onDay(time, date, 0);
 	return today > date ? today : onDay(time, date, 1);

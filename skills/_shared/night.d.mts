@@ -27,7 +27,8 @@ export declare const readNight: (common: string, now?: number) => Night;
 
 /** One postponed command, or a question. `folder` is where it was started; `place` the one folder it acts
     in, null when there is none to tell, with the `branch` and `commit` checked out there.
-    `unsure` says why the command may not be about them. */
+    `unsure` says why the command may not be about them, or what of a question was not
+    kept. */
 export type PostponedAction = {
 	readonly at: string;
 	readonly folder: string;

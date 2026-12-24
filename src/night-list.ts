@@ -26,7 +26,7 @@ import {
 import { readGit } from "./status-git.ts";
 
 /** One line: the action with its `note` (null when nothing changed), or `problem`.
-    `questions` only for a line that holds a question. */
+    `questions` only for a line that holds a question; its note says what was not kept. */
 export type NightItem = {
 	readonly n: number;
 	readonly action: PostponedAction | null;
@@ -118,7 +118,7 @@ const itemOf = (ask: Reader, line: PostponedLine): NightItem => {
 	const questions = questionsIn(action.command);
 	return questions === null
 		? { ...item, action: null, problem: "its question is damaged" }
-		: { ...item, questions };
+		: { ...item, questions, note: action.unsure };
 };
 
 /** The list of the repository whose git common dir is `common`; throws when it cannot be
@@ -145,18 +145,17 @@ const branchText = ({ branch, commit }: PostponedAction): string =>
 /** What stands under the first line of a question, or of an action. */
 const bodyLines = (
 	{ folder, place, command }: PostponedAction,
-	{ questions, note }: NightItem,
+	{ questions }: NightItem,
 ): string[] =>
 	questions === null
 		? [
 				...(place === null || place === folder ? [] : [`acts in: ${place}`]),
 				`command: ${shownCommand(command)}`,
-				...(note === null ? [] : [`NOTE: ${note}`]),
 			]
 		: questionLines(questions);
 
 const itemLines = (item: NightItem): string[] => {
-	const { n, action, problem } = item;
+	const { n, action, note, problem } = item;
 	if (action === null) return [`#${n}  cannot be read (${problem})`];
 	const at = new Date(action.at);
 	return [
@@ -165,6 +164,7 @@ const itemLines = (item: NightItem): string[] => {
 			`folder: ${action.folder}`,
 			`checked out: ${branchText(action)}`,
 			...bodyLines(action, item),
+			...(note === null ? [] : [`NOTE: ${note}`]),
 		].map((line) => `    ${plain(line)}`),
 	];
 };

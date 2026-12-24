@@ -479,7 +479,8 @@ command was stopped, 126 the command cannot start, 127 no such command.
 `odin night on [--from <HH:MM>] [--until <HH:MM>]` is for a developer who goes to sleep: a
 question would stop the window until the morning. While the night is on, Odin's hooks deny
 instead of asking, in every worktree and submodule of the repository. It starts now, or the
-next time the computer's clock shows `--from`, and ends by itself at `--until`, else at the
+next time the computer's clock shows `--from` (now, when that was up to 10 minutes ago), and
+ends by itself at `--until`, else at the
 next 08:00, never more than 12 hours after its start. `odin night` says whether it is on,
 `odin night off` ends it, and `odin status` shows a `night:` line while it is on or planned
 or its list is not empty. `odin night --help` says what the night does and does not do;
@@ -509,17 +510,21 @@ out, and a note when it has moved since or no longer holds the commit. When the 
 may be about another branch or acts in several folders, the note says that instead. It
 runs nothing: in the morning do each one the normal way, with its question. The questions
 come after the actions. To ask one again, take its `questions` from
-`odin night list --get data.items` as the input of `AskUserQuestion`, then clear its line.
+`odin night list --get data.items` as the input of `AskUserQuestion`, then clear its line; a
+note says when a long text was cut or a preview left out.
 `--clear <n>` or `--clear all` takes lines off the list; a number is never used again. A
 state file or a line that cannot be read is named (exit 1), and such a state file counts
 as off. Every call prints plain text; `--get data` prints the data.
 
 With `"night": {"offer_from": "23:00"}` in `.odin/config.json`, a hook asks you to offer the
 night with the developer's first message after that time, until the next 08:00 and past
-midnight too. Ask with `AskUserQuestion`, as the hook's line says. "Later" is
-`odin night later`: the offer comes back with the first message an hour later. "Not today"
-needs no command, since each evening has one offer. Nothing is offered while the night is on
-or planned.
+midnight too. Ask only when you are sure that the developer typed that message just now, and
+then first, before you start on it, with `AskUserQuestion`, as the hook's line says. In any
+doubt ask nothing and run `odin night later`: a panel with nobody there stops the window.
+"Later" is the same command: the offer comes back with the first message an hour later.
+"Not today" needs no command, since each evening has one offer. When the question held the
+introduction, run `odin night told` once it was answered, or it comes again. Nothing is
+offered while the night is on or planned.
 
 ## Removing A Worktree
 

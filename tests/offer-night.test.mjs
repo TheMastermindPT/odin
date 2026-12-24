@@ -80,9 +80,12 @@ describe("the offer of the night", () => {
 				'"Not today" (do nothing)',
 				"approved slices",
 				"open questions",
-				"If this message is not the developer's own",
+				"Ask only if you are sure that the developer typed this message just now",
+				"In any doubt ask nothing and run odin night later.",
+				"ask first, before you start on the message",
 			])
 				expect(text).toContain(part);
+			expect(text).not.toContain("end of this turn");
 			expect(text).not.toContain("Tell me more");
 			expect(offer(w, at(23, 23, 6))).toBe("");
 			expect(offer(w, at(24, 7, 59))).toBe("");
@@ -125,6 +128,20 @@ describe("the offer of the night", () => {
 			expect(offer(w, at(24, 0, 9))).toBe("");
 			expect(offer(w, at(24, 0, 10))).not.toBe("");
 			expect(offer(w, at(24, 1, 30))).toBe("");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a Later whose hour outlives the evening says so",
+		() => {
+			const w = world();
+			offer(w, at(24, 7, 20));
+			const { text, exitCode } = later(w, at(24, 7, 30));
+			expect(exitCode).toBe(0);
+			expect(text).toMatch(/ends at 08:00, before/);
+			expect(text).toContain("the next evening");
+			expect(later(w, at(24, 6, 30)).text).toContain("after 07:30");
 		},
 		TIMEOUT,
 	);
@@ -179,6 +196,12 @@ describe("the offer of the night", () => {
 			const bad = world();
 			writeFileSync(join(bad.repo, ".odin", "config.json"), "{");
 			expect(offer(bad, now)).toBe("");
+			const named = runCli(["night"], { cwd: bad.repo });
+			expect(named.exitCode).toBe(1);
+			expect(named.text).toMatch(/^The night is off\.\n/);
+			expect(named.text).toContain(
+				"The night is not offered: .odin/config.json",
+			);
 			const damaged = world();
 			mkdirSync(dirname(offerFile(damaged.repo)), { recursive: true });
 			writeFileSync(offerFile(damaged.repo), "{");
@@ -202,21 +225,46 @@ describe("the offer of the night", () => {
 			const now = at(23, 23);
 			for (const prompt of [
 				"<task-notification>\n<task-id>x</task-id>",
+				"\n<task-notification>",
 				"[SYSTEM NOTIFICATION - NOT USER INPUT]",
 				"<agent-message from='x'>done",
+				"<cross-session-message from='x'>done",
+				"<system-reminder>x",
+				"Another Claude session sent a message:\nx",
+				"The coordinator sent a message while you were working:\nx",
+				"[Cross-session idle notice] x",
+				"[Request interrupted by user]",
+				"[Usage limit reached] x",
+				"Stop hook feedback:\nx",
+				"This session is being continued from a previous conversation",
+				"/loop 5m check the build",
+				"/schedule list",
+				"<<autonomous-loop>>",
 				null,
 			])
 				expect.soft(offer(w, now, { prompt }), prompt).toBe("");
 			expect(offer(w, now, { env: { ODIN_RUN: "1" } })).toBe("");
-			expect(offer(w, now, { prompt: "/odin:implement s1" })).not.toBe("");
+			// Nothing of these took the offer from the developer's own message.
+			for (const prompt of [
+				"/odin:implement s1",
+				"[Image #1] make it blue",
+				"<pasted_content id='1'>",
+				"The coordinator module has a bug",
+			])
+				expect.soft(offer(world(), now, { prompt }), prompt).not.toBe("");
+			expect(offer(w, now)).not.toBe("");
 		},
 		TIMEOUT,
 	);
 
 	it(
-		"the first time for this person it carries the introduction and a fourth answer",
+		"until this person was told, it carries the introduction and a fourth answer",
 		() => {
 			const w = world({ introduced: false });
+			offer(w, at(22, 23));
+			// Never shown, or put off in doubt: it still counts as not told.
+			later(w, at(22, 23));
+			expect(offer(w, at(23, 0))).toContain("Tell me more");
 			const text = offer(w, at(23, 23));
 			for (const part of [
 				'"Tell me more"',
@@ -226,8 +274,15 @@ describe("the offer of the night", () => {
 				"Never: accepts a slice",
 				"it is no lock",
 				"odin night off ends it at once",
+				"Claude Code's own permission prompts can still stop a window",
+				"whatever the answer, run odin night told first",
 			])
 				expect(text).toContain(part);
+			vi.stubEnv("ODIN_QUEUE_DIR", w.person);
+			expect(runCli(["night", "told"], { cwd: w.repo }).exitCode).toBe(0);
+			expect(runCli(["night", "on"], { cwd: w.repo }).text).not.toContain(
+				"Goes on alone",
+			);
 			// Once for the person, not for each repository.
 			const other = world({ introduced: false });
 			expect(offer({ ...other, env: w.env }, at(23, 23))).not.toContain(

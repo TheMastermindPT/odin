@@ -78,12 +78,13 @@ export const takeOffer = (common, from, now) => {
 	return true;
 };
 
-/** Brings the offer of this evening back an hour after `now`, and returns when; throws
-    when there was none. */
+/** Brings the offer of this evening back an hour after `now`: `{ again }`, null when the
+    evening ends before that. Throws when there was no offer. */
 export const offerLater = (common, now) => {
 	const last = readOffer(common);
 	if (last === null) throw new Error("the night has not been offered yet");
+	const evening = new Date(last.evening);
 	const again = new Date(now.getTime() + AGAIN_MS);
-	writeOffer(common, new Date(last.evening), again);
-	return again;
+	writeOffer(common, evening, again);
+	return { again: again < nextAt(MORNING, evening) ? again : null };
 };

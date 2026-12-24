@@ -12,5 +12,7 @@ export declare const clockOf: (date: Date) => string;
 export declare const dayOf: (date: Date) => string;
 /** The next moment after `date` that the clock shows `time`. */
 export declare const nextAt: (time: string, date: Date) => Date;
+/** The last moment, `date` itself included, that the clock showed `time`. */
+export declare const lastAt: (time: string, date: Date) => Date;
 /** The latest a night that starts at `from` may end. */
 export declare const latestEnd: (from: Date) => Date;

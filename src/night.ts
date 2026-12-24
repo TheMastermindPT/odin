@@ -1,18 +1,21 @@
-// night.ts: `odin night [on [--from <HH:MM>] [--until <HH:MM>] | later | off | list
-// [--clear <n>|all]]`. While the night is on, nobody is there to answer: Odin's approval
+// night.ts: `odin night [on [--from <HH:MM>] [--until <HH:MM>] | later | told | off |
+// list [--clear <n>|all]]`. While the night is on, nobody is there to answer: Odin's approval
 // hook (hooks/_night-answer.mjs) denies what it would ask and puts what leaves the computer
 // on a list (skills/_shared/night.mjs), and hooks/night-question.mjs does the same with the
 // questions an agent asks. Claude Code's own permission prompts are not covered. Without a
 // word it says whether the night is on.
 //
-// It starts now, or the next time the computer's clock shows `--from`, and ends by itself:
+// It starts now, or the next time the computer's clock shows `--from` (now, when that was
+// up to 10 minutes ago), and ends by itself:
 // at `--until`, else at the next 08:00, and never more than 12 hours after its start. A
 // default further away is cut to that and says so; a given time further away is refused.
 // It asks for no proof that a person called it: the night only makes the hooks stricter,
 // and `off` brings back the normal questions.
 //
-// `later` is the answer "Later" to the offer of the night (hooks/offer-night.mjs). The first
-// `on` of this person on this computer prints the introduction (night-intro.mjs).
+// `later` is the answer "Later" to the offer of the night (hooks/offer-night.mjs), or what
+// Claude runs when it is not sure that the developer is there. The first `on` of this person
+// on this computer prints the introduction (night-intro.mjs), unless `told` reported that an
+// offer showed it.
 //
 // `list` runs nothing. Exit 0; 1 when a file of the night cannot be read, which is named; 2
 // for a call that cannot run. Each call prints plain text; `--get` gives the data.
@@ -39,10 +42,12 @@ import {
 	clockOf,
 	dayOf,
 	isClockTime,
+	lastAt,
 	latestEnd,
 	MORNING,
 	nextAt,
 } from "../skills/_shared/night-times.mjs";
+import { loadOdinConfig } from "../skills/_shared/odin-config.mjs";
 import { parseCall, requirePositionals } from "./args.ts";
 import {
 	type Command,
@@ -56,7 +61,7 @@ import { NIGHT_PROPERTIES, nightView } from "./night-view.ts";
 import { replaceFile } from "./odin-dir.ts";
 
 const USAGE =
-	"odin night [on [--from <HH:MM>] [--until <HH:MM>] | later | off | list [--clear <n>|all]]";
+	"odin night [on [--from <HH:MM>] [--until <HH:MM>] | later | told | off | list [--clear <n>|all]]";
 
 const OPTIONS = {
 	from: { type: "string" },
@@ -78,11 +83,22 @@ const homeOf = (cwd: string): Home => {
 	return { common, cwd };
 };
 
-/** The next moment after `date` that the option `name` gives. */
-const momentOf = (name: OptionName, time: string, date: Date): Date => {
-	if (!isClockTime(time))
-		throw new UsageError(`--${name} needs a time like ${MORNING}, not ${time}`);
-	return nextAt(time, date);
+/** The time that the option `name` gives. */
+const timeOf = (name: OptionName, time: string): string => {
+	if (isClockTime(time)) return time;
+	throw new UsageError(`--${name} needs a time like ${MORNING}, not ${time}`);
+};
+
+/** How long after `--from` a call still means "now", in ms: 10 minutes and the rest of
+    the last one, since the clock shows no seconds. */
+const JUST_PAST_MS = 11 * 60 * 1000;
+
+/** When a night asked for at `now` with `--from` starts: now when that minute is now or
+    just past, else the next time the clock shows it. */
+const startOf = (from: string, now: Date): Date => {
+	const time = timeOf("from", from);
+	const isNow = now.getTime() - lastAt(time, now).getTime() < JUST_PAST_MS;
+	return isNow ? now : nextAt(time, now);
 };
 
 type Span = {
@@ -94,8 +110,8 @@ type Span = {
 
 /** When a night asked for at `now` starts and ends. */
 const spanOf = ({ from, until }: Values, now: Date): Span => {
-	const start = from === undefined ? now : momentOf("from", from, now);
-	const end = momentOf("until", until ?? MORNING, start);
+	const start = from === undefined ? now : startOf(from, now);
+	const end = nextAt(timeOf("until", until ?? MORNING), start);
 	const latest = latestEnd(start);
 	if (end <= latest) return { start, end, isCut: false };
 	if (until === undefined) return { start, end: latest, isCut: true };
@@ -130,6 +146,20 @@ const waiting = ({ common }: Home): string[] => {
 	return count === 0 ? [] : [`Postponed: ${count} (odin night list)`];
 };
 
+/** The day of `date` in words: "tomorrow" is said, so that a time that has passed today is
+    not taken for tonight's. */
+const dayText = (date: Date): string => {
+	const today = new Date();
+	const tomorrow = new Date(
+		today.getFullYear(),
+		today.getMonth(),
+		today.getDate() + 1,
+	);
+	return dayOf(date) === dayOf(tomorrow)
+		? `tomorrow, ${dayOf(date)},`
+		: `on ${dayOf(date)}`;
+};
+
 /** The night as it is now, in one sentence. */
 const stateOf = ({ common }: Home): string => {
 	const { on, from, until } = readNight(common);
@@ -137,7 +167,7 @@ const stateOf = ({ common }: Home): string => {
 	const where = "for every worktree of this repository.";
 	return on
 		? `The night is on until ${clockOf(until)}, ${where}`
-		: `The night starts at ${clockOf(from)} on ${dayOf(from)} and ends at ${clockOf(until)}, ${where}`;
+		: `The night starts at ${clockOf(from)} ${dayText(from)} and ends at ${clockOf(until)}, ${where}`;
 };
 
 const LONGEST = `12 hours is the longest a night lasts, and ${MORNING} is further away.`;
@@ -191,11 +221,35 @@ const turnOff = (home: Home): CommandResult => {
 };
 
 const askLater = (home: Home): CommandResult => {
-	const again = offerLater(home.common, new Date());
+	const { again } = offerLater(home.common, new Date());
 	return said(home, {
-		summary: `The night is offered again with the first message after ${clockOf(again)}.`,
+		summary:
+			again === null
+				? `The evening ends at ${MORNING}, before an hour is over: the night is offered again the next evening.`
+				: `The night is offered again with the first message after ${clockOf(again)}.`,
 		more: [],
 	});
+};
+
+/** Claude reports that an offer showed this person the introduction. */
+const noteTold = (home: Home): CommandResult => {
+	introduceOnce(process.env, home.cwd);
+	return said(home, {
+		summary: "Noted: this person has been told what the night does.",
+		more: [],
+	});
+};
+
+/** Why the night is not offered although it may be wanted, or null: a config or an offer
+    that cannot be read. */
+const unofferedWhy = ({ common, cwd }: Home): string | null => {
+	try {
+		loadOdinConfig(gitTop(cwd));
+	} catch (error) {
+		return error instanceof Error ? error.message : String(error);
+	}
+	const problem = offerProblem(common);
+	return problem === null ? null : `${problem}. Repair it with odin night off`;
 };
 
 /** What to say of a state file that cannot be used, and what to do about it. */
@@ -206,17 +260,14 @@ const unusable = (problem: string): string[] => [
 
 const show = (home: Home): CommandResult => {
 	const { problem } = readNight(home.common);
-	const offer = offerProblem(home.common);
+	const why = unofferedWhy(home);
 	const [summary = "", ...repair] =
 		problem === null ? [stateOf(home)] : unusable(problem);
-	const unoffered =
-		offer === null
-			? []
-			: [`The night is not offered: ${offer}. Repair it with odin night off.`];
+	const unoffered = why === null ? [] : [`The night is not offered: ${why}`];
 	return said(home, {
 		summary,
 		more: [...repair, ...unoffered, ...waiting(home)],
-		exitCode: problem === null && offer === null ? 0 : 1,
+		exitCode: problem === null && why === null ? 0 : 1,
 	});
 };
 
@@ -271,6 +322,7 @@ const SHOW: Action = { takes: [], run: show };
 const ACTIONS: ReadonlyMap<string, Action> = new Map([
 	["on", { takes: ["from", "until"], run: turnOn }],
 	["later", { takes: [], run: askLater }],
+	["told", { takes: [], run: noteTold }],
 	["off", { takes: [], run: turnOff }],
 	["list", { takes: ["clear"], run: list }],
 ]);

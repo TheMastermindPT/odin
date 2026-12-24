@@ -122,31 +122,46 @@ const startOf = (input) => ({
 	folder: realPosix(eventCwd(input)),
 });
 
-const textOf = (value) =>
-	typeof value === "string" ? cut(redacted(value), MAX_TEXT) : "";
-
 const listOf = (value) => (Array.isArray(value) ? value : []);
 
-/** One question as the list keeps it: what AskUserQuestion needs to ask it again. */
-const questionOf = (question) => ({
-	question: textOf(question?.question),
-	header: textOf(question?.header),
-	multiSelect: question?.multiSelect === true,
-	options: listOf(question?.options).map((option) => ({
-		label: textOf(option?.label),
-		description: textOf(option?.description),
-	})),
-});
+/** `value` as the list keeps a text of a question; a cut is added to `lost`. */
+const textOf = (value, lost) => {
+	if (typeof value !== "string") return "";
+	const text = redacted(value);
+	if (text.length > MAX_TEXT) lost.add("a long text was cut");
+	return cut(text, MAX_TEXT);
+};
 
-/** The line for the hook event `input` of AskUserQuestion. */
+const optionOf = (option, lost) => {
+	const label = textOf(option?.label, lost);
+	const description = textOf(option?.description, lost);
+	if (option?.preview !== undefined) lost.add("a preview was left out");
+	return { label, description };
+};
+
+/** The questions as the list keeps them, what AskUserQuestion needs to ask them again,
+    and what was `lost` of them. */
+const keptQuestions = (given) => {
+	const lost = new Set();
+	const questions = listOf(given).map((question) => ({
+		question: textOf(question?.question, lost),
+		header: textOf(question?.header, lost),
+		multiSelect: question?.multiSelect === true,
+		options: listOf(question?.options).map((one) => optionOf(one, lost)),
+	}));
+	return { questions, lost: [...lost] };
+};
+
+/** The line for the hook event `input` of AskUserQuestion; `unsure` says what of the
+    question it does not keep. */
 export const questionLine = (input) => {
 	const start = startOf(input);
-	const questions = listOf(input.tool_input?.questions).map(questionOf);
+	const { questions, lost } = keptQuestions(input.tool_input?.questions);
 	return {
 		...start,
 		place: start.folder,
 		...headAt(start.folder),
-		unsure: null,
+		unsure: lost.length === 0 ? null : `not kept whole: ${lost.join(", ")}`,
 		kind: QUESTION,
 		command: JSON.stringify({ questions }),
 	};
