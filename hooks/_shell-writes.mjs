@@ -525,21 +525,24 @@ const CHANGERS = new Set(["patch", "chmod", "sponge", "touch"]);
 // The options by which any other command says that it writes: its own files, or the one
 // the option names.
 const REWRITES = /^--(write|fix|apply|in-place|overwrite)(=|$)/;
-const OUTPUT = /^(-o|--out(put)?(-?(file|dir))?)$/i;
+const LONG_OUTPUT = /^--out(put)?(-?(file|dir))?$/i;
 const JOINED_OUTPUT = /^--out(put)?(-?(file|dir))?=/i;
+// `-O` is another option (`python -O`).
+const namesOutput = (value) => value === "-o" || LONG_OUTPUT.test(value);
 // Words that say so for one tool only, also behind a runner (`npx prettier -w`).
 const REWRITES_OF = new Map([
-	["prettier", "-w"],
-	["yq", "-i"],
-	["husky", "add"],
+	["prettier", ["-w"]],
+	["yq", ["-i", "--inplace"]],
+	["husky", ["add"]],
 ]);
 
-/** Does the call name a tool and, after it, the word by which that one writes? */
+/** Does the call name a tool and, after it, a word by which that one writes? */
 const rewritesByTool = (values) =>
-	values.some((value, k) => {
-		const word = REWRITES_OF.get(commandBase(value));
-		return word !== undefined && values.includes(word, k + 1);
-	});
+	values.some((value, k) =>
+		REWRITES_OF.get(commandBase(value))?.some((word) =>
+			values.includes(word, k + 1),
+		),
+	);
 
 /** The arguments of a command the hook does not know. Any of them may be written into a
     git folder; only those it says it writes are judged as writes to a protected path,
@@ -559,7 +562,7 @@ function unknownTargets(name, args) {
 
 const isOutputValue = (args, k) =>
 	JOINED_OUTPUT.test(args[k].value) ||
-	(k > 0 && OUTPUT.test(args[k - 1].value));
+	(k > 0 && namesOutput(args[k - 1].value));
 
 const guesses = (args) =>
 	everyArgument(args).map((t) => ({ ...t, guess: true }));
