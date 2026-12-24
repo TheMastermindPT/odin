@@ -1118,9 +1118,10 @@ register: plain
 				],
 			};
 			assert.equal(
-				gradeCurrent(`${preamble}\n\n${table}`, tableChecks).summary.failed,
+				gradeCurrent(`${preamble}\n\n${table}\n\nodin-review: x`, tableChecks)
+					.summary.failed,
 				0,
-				"completed inspection plus an empty findings table is genuinely clean",
+				"completed inspection plus an empty findings table, and the result line, is genuinely clean",
 			);
 			for (const output of [
 				table,

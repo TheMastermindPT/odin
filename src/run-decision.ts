@@ -151,6 +151,7 @@ const CHOICES: {
 } = {
 	"accept-again": () => [ACCEPT, CHANGES],
 	"accept-before-validate": () => [ACCEPT, CHANGES],
+	"accept-owed": () => [ACCEPT, CHANGES],
 	"review-or-accept": () => [
 		ACCEPT,
 		choice(

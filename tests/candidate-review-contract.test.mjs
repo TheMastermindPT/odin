@@ -127,7 +127,8 @@ describe("Claude frozen review dispatch", () => {
 		const proof =
 			dispatch.match(/^\*\*Proof of a full read\.\*\*.*$/m)?.[0] ?? "";
 		expect(proof).toMatch(/line count/);
-		expect(proof).toMatch(/last non-empty line/);
+		expect(proof).toMatch(/last line with a letter or a digit/);
+		expect(dispatch).not.toMatch(/last non-empty line/);
 		expect(proof).toContain("`packet_sha256`");
 		expect(proof).toMatch(/missing or wrong value makes that review `broken`/);
 		// Otherwise a reviewer could repeat them without opening the file.
@@ -150,7 +151,7 @@ describe("Claude frozen review dispatch", () => {
 				/`wc -c "<packet_path>"`.*`packet_bytes`.*`rg -n '\^## ' "<packet_path>"`.*sections 1 to 7.*hypotheses.*Developer Context to its last line before you conclude/,
 			);
 			expect(rule).toMatch(
-				/`wc -l "<packet_path>"`.*last non-empty line.*`packet_sha256`/,
+				/in your result line, and only there: .*`wc -l "<packet_path>"`.*last line with a letter or a digit.*`packet_sha256`/,
 			);
 			expect(rule).toMatch(/the review is `broken`/);
 			// The commands it names are ones its Bash allowlist lets through.

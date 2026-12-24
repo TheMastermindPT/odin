@@ -43,8 +43,8 @@ these plain, un-fenced, un-bulleted fields once before your normal output:
   findings, or the non-complete state.
 
 Do not emit `identity_check`; the parent owns it. End with the exact six-column
-findings table; keep the working notes. An empty two-line table is valid only
-after completed inspection.
+findings table, with only your result line (`odin-review: ...`) after it; keep the
+working notes. An empty two-line table is valid only after completed inspection.
 
 ## Parent Completion
 
@@ -53,7 +53,7 @@ comparison to `{OUT}.evidence.md`. Prepend exactly one parent line
 `identity_check: unchanged` to the agent's complete verbatim output only if all
 comparisons match; otherwise `identity_check: stale`, `unavailable` or `broken`,
 with the diagnostic in the evidence file. Save the combined report to `{OUT}`,
-with nothing after the table.
+with nothing after the reviewer's result line.
 
 If preparation or dispatch fails, write a non-clean diagnostic report to `{OUT}`
 and stop. Only these two output files may be written. No real model run is

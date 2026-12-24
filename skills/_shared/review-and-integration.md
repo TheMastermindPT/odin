@@ -117,9 +117,9 @@ For a feature slice, `odin packet` left without its slice file (and in candidate
 mode its base, candidate and patch) works them out from the branch as the preflight does,
 and `--get data.rendered` prints the packet text alone.
 
-The packet reaches the reviewers inline or, when it is large, as a file whose bytes
-and SHA-256 the parent checks before and after: `artifact-review-dispatch.md`,
-section 1.
+The packet reaches the reviewers as a file in candidate mode, and inline or, when it is
+large, as a file in intent mode. The parent checks a file's bytes and SHA-256 before and
+after: `artifact-review-dispatch.md`, section 1.
 
 ## Integration
 

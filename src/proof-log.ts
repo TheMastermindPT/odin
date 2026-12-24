@@ -21,31 +21,18 @@
 // worst across repeats. A run that names no test has `whole` instead: the language it took
 // and its runner (whole-run.ts), so it never counts for tests it left out.
 //
-// The append is one `writeSync` of `\n<json>\n` on an append-mode handle, never
-// read-modify-write and never a read at all. Under O_APPEND each write's range is
-// reserved at the end at once, so concurrent writers never split each other's bytes;
-// the leading `\n` closes off a line torn by a crashed writer, so it never swallows the
-// record. Looking at the last byte first would race (a read can see another write
-// still copying in, and a torn line can land between the look and the write), so no
-// writer looks. The cost is an empty line between records, which the reader skips. A
-// short write is an error, never followed by a second write that could interleave.
-// appendProof returns null, or the diagnostic of a failed append; it never throws.
+// The append is shard-line.mjs's: one write that reads nothing, so it never splits or
+// swallows another record. appendProof returns null, or the diagnostic of a failed
+// append; it never throws.
 //
-// Importable: appendProof, appendShardLine, pluginVersion, sliceIdOf, unwrittenTests,
-// ProofPlace.
+// Importable: appendProof, pluginVersion, sliceIdOf, unwrittenTests, ProofPlace.
 
-import {
-	closeSync,
-	mkdirSync,
-	openSync,
-	readdirSync,
-	readFileSync,
-	writeSync,
-} from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import { splitFrontmatter } from "../skills/_shared/frontmatter.mjs";
+import { appendShardLine } from "../skills/_shared/shard-line.mjs";
 import {
 	type ContractBehavior,
 	contractHash,
@@ -436,40 +423,6 @@ const recordOf = (input: AppendInput, git: Git, where: Where) => {
 		...wholeOf(input),
 		preflight: preflightOf(proof.kind, data),
 	};
-};
-
-/** The file calls a shard append makes: a seam, so tests can replay a race. */
-export type AppendFs = {
-	readonly mkdir: (dir: string) => void;
-	readonly openAppend: (shard: string) => number;
-	readonly write: (fd: number, bytes: Buffer) => number;
-	readonly close: (fd: number) => void;
-};
-
-const DISK: AppendFs = {
-	mkdir: (dir) => mkdirSync(dir, { recursive: true }),
-	openAppend: (shard) => openSync(shard, "a"),
-	write: (fd, bytes) => writeSync(fd, bytes),
-	close: closeSync,
-};
-
-/** Appends `record` to `shard` as `\n<json>\n` in one append-mode write that never
-    reads the file first (see the header); a short write throws, never writes again. */
-export const appendShardLine = (
-	shard: string,
-	record: object,
-	fs: AppendFs = DISK,
-): void => {
-	fs.mkdir(dirname(shard));
-	const bytes = Buffer.from(`\n${JSON.stringify(record)}\n`, "utf-8");
-	const fd = fs.openAppend(shard);
-	try {
-		const written = fs.write(fd, bytes);
-		if (written !== bytes.length)
-			throw new Error(`wrote ${written} of ${bytes.length} bytes`);
-	} finally {
-		fs.close(fd);
-	}
 };
 
 /** Appends the proof line of a judged run (see the header): null, or why it could not. */

@@ -453,6 +453,8 @@ export const readNext = (
 		isUnbuilt: ({ base, candidate }: { base: string; candidate: string }) =>
 			reaches(workOf(candidate), base),
 		contractsOf,
+		/** What the proof and review records know a contract by. */
+		contractName: nameOf,
 		docAt: (file: string) => docAt(join(home, file)),
 		reviewAt: (review: string) => reviewAt(read.reports, review),
 		textOf: (file: string) => readFileSync(join(home, file), "utf-8"),

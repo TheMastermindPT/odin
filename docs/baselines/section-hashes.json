@@ -30,10 +30,10 @@
 		"Diagnostics, Status, And Decisions": "41297253c1ef92e5c7c231cc6ed8683279663c7155a661263ffa317f06974728",
 		"odin Problems": "bfe2ee045c8041e6e27bd091400c8c730b5a9e78faa5f6748b689952383ae67a",
 		"Slice Acceptance": "29fb1cf2e981d9dbdffe7dde5ad11ee2058811129f4fd8a5737bdee2143c2577",
-		"Proof Record": "53f2398839ea08d6353c1e0dad1ddbf80b52722f732dd84f3c2231b545571e5a",
+		"Proof Record": "d836175698a5afbd2790c3caf40f3003cdf6ed69798e86abaa3cacb150c86d91",
 		"Re-proof Links And Follow-Up Runs": "1ed510e4ebd8a38d4c75e2baecdc4d8b6b2bb6e0a44bc219ee7b994fbc99d018",
 		"The Developer's Decisions": "6990f9c44b528353a96884937d0ba3cb45373dc27f2d0079ea6cbc693eb483f6",
-		"Next Step": "571f06323f6a43934c9ec6e3bfaf09eceb40f168accf6674f990bdd63168ee6a",
+		"Next Step": "94c2f0ca2317f996fe3461ef4180fb095ee58bac8020ce7c4e58d6186e6623f2",
 		"Running The Steps": "e00e6c25cf44b92fcd824229f5e52cb23e3958454a42a03fdddd5f7351447de7",
 		"Heavy Commands Take Turns": "490f2f8ed0738826dc83a959d0e0f697b814fbfb3c246d7917c1760a3eba5ad2",
 		"The Night": "686b759caac4c8e4eca5143e8520dbb3f7dae3acf943878851e89f78588bb1ab",
@@ -43,7 +43,7 @@
 	"skills/_shared/review-and-integration.md": {
 		"(preamble)": "874ef73e84c6692ab5dfdbc5f126930915159956961d0e7a368b301f5b142974",
 		"Slice Preflight": "4c80e44367f88e3bdb9a351f18e941b859feafb51fcb9b98375df5f35f714f4d",
-		"Candidate Identity": "63485d72af644bc44ad3275e3faee4d28ed223917e113e53bc156c109522e700",
+		"Candidate Identity": "b6395161ee05277b30435a71fdf3b9d8642316b12bf8e4bd8d6340bb0d5dfa4a",
 		"Integration": "69ca30871759c046eb6c2a1d509e2d45aaca49d041d72365f9265dafda02c3ba",
 		"When The Target Moved": "4d5d318906ca8d090772d86f328ab69aa3c68badd69758b6c18b6e7f3c9cbefc"
 	},
