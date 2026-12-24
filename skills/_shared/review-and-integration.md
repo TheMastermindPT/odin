@@ -164,11 +164,23 @@ target into the feature's own branch, so ask nothing. It permits no push.
 5. Run `/odin:pr` again. Its question says that the target was merged and that sending
    accepts the combined result. For a local merge, ask that in the integration question.
 
-A slice is judged and accepted at its own commit, never at the merge. Merge the target
-once, at the end: not while slices are still being built.
+A slice is judged and accepted at its own commit, never at the merge.
 
-**How it ends.** When the target moves again meanwhile, go round once more. After two merges
-the helper names no command: ask the developer. Either other merges into the target wait
+**Merging between slices.** Merging the target between slices is allowed only after a slice
+is accepted and before the next one starts; inside an unaccepted slice, Odin stops with a
+sentence. Merge; never rebase or amend an accepted slice. It is never required: do it when
+the feature lives long, or when another feature changed files the next slices need. A clean
+merge costs nothing: the next slice starts at the merge and accepted slices stay accepted.
+After a conflict solved by hand, one full run of `suite.command` must pass at the merge or
+above it; `odin next` prints the command. On red, repair it (amend while the merge is the
+last commit, else a commit on top), or run again when the computer caused it; a suite
+already red on the target is the developer's decision. If the merge changed or lost a
+slice's own test file, `odin next` says so even after a green suite, and a person compares
+it. Without `suite.command`, one line says that nothing checked the merge.
+
+**How it ends.** At the end, when the target moves again meanwhile, go round once more.
+After two merges at the end (merges between slices do not count), the helper names no
+command: ask the developer. Either other merges into the target wait
 until this feature is in, or the pull request opens behind it, with the missing commits
 under Open decisions; then the check does not run again. Once the pull request is open,
 a target that moves is for the repository's own checks.

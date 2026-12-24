@@ -24,7 +24,7 @@ and it passes on the slice commit, in a clean copy of it. A test that fails on t
 is `changes-required`; one nobody can tell is `uncertain`, its `green_why` saying why and
 how to go on (`odin-commands.md`, **Both Halves Of A Red Proof**).
 
-Runner detection, `.odin/config.json` runner overrides, `odin doctor`, `odin stats`, `odin scan`, `odin status` (`--all`, `--brief`), `odin decide`, the proof record (`odin proof show`), `odin next`, `odin preserve`, worked-out arguments, `--get` and `NEXT:` live in `${CLAUDE_PLUGIN_ROOT}/skills/_shared/odin-commands.md`. Unsure which stage comes next? Run `odin next`: exit 1 is a stop for the developer, never permission.
+Other `odin` commands, runner settings, `--get` and `NEXT:` live in `${CLAUDE_PLUGIN_ROOT}/skills/_shared/odin-commands.md`. Run `odin next`: exit 1 is a stop for the developer, never permission.
 
 Wayfinder effort maps (`odin map`, `odin board`, `odin import-map`) and Living Guidance (`/odin:annotate`, `inline` and `shadow` modes) live in `${CLAUDE_PLUGIN_ROOT}/skills/_shared/maps-and-guidance.md`.
 
@@ -175,6 +175,9 @@ copy exists yet, so it is not a revise); in a candidate review, it is a revise o
 active slice and counts as reopening the approach, starting the new cap once. A
 second switch on the same slice is not started: stop and ask the developer with the
 cap choices below.
+Splitting a slice is no new approach: each new slice inherits the rounds already
+spent on the source (1 spent leaves 1; 2 spent hits the stop below first), so splitting
+is no way round the stop.
 After 2 fix rounds, with a blocker still open or its fix read by no review, stop
 and ask the developer with `ask_user_question`, presenting it and the choices: one more fix round, accept the
 post-round fixes as residual risk, pause, or reopen the approach (route the

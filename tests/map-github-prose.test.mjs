@@ -28,7 +28,7 @@ const PARAGRAPH_SHA256 =
 	"71fd9a18899b9af41ec3241b4e721c25cbdd91d889a4c93202eca3d83254e4c5";
 const SKILL = "skills/wayfinder/SKILL.md";
 const SKILL_SHA256 =
-	"3d3efec8b476bfddcfe09036a28570d067ffb430d4793eb9c5d7132895f8cce3";
+	"d4dbd2d38afb73725f64697963c81e0b97cc947c33d26196321b33137aeb82df";
 const MAPS_REF = "skills/_shared/maps-and-guidance.md";
 /** What publish writes about dependencies, and what it leaves alone: in both files. */
 const ISSUE_TEXT =

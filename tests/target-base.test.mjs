@@ -549,6 +549,104 @@ describe("with a suite configured, only the run record proves it", () => {
 	);
 });
 
+describe("merges of the target between slices", () => {
+	const MERGE = "git merge --no-ff --no-edit origin/main";
+	const marked = (dir, name, trailer) =>
+		commit(dir, `${name}.txt`, name, `${name}\n\n${trailer}`);
+	const slice = (dir, id, name = id) =>
+		marked(dir, name, `Odin-Slice: b/${id}`);
+	/** The target moves and is merged into the feature. */
+	const mergeTarget = (f, name) => {
+		landAtHub(f, name);
+		git(f.dir, "fetch", "-q", "origin");
+		git(f.dir, ...MERGE.split(" ").slice(1));
+	};
+	const nextOf = (f) => {
+		landAtHub(f, `last${clones}`);
+		return line(check(f.dir, "--target", "main"), "next");
+	};
+	const ASKS = /^none \(the developer decides: .*2 merges/;
+
+	it(
+		"do not count against the two at the end",
+		() => {
+			const f = feature();
+			for (const id of ["s1", "s2", "s3"]) {
+				slice(f.dir, id);
+				if (id !== "s3") mergeTarget(f, `after ${id}`);
+			}
+			expect(nextOf(f)).toBe(MERGE);
+			mergeTarget(f, "end 1");
+			expect(nextOf(f)).toBe(MERGE);
+			mergeTarget(f, "end 2");
+			expect(nextOf(f)).toMatch(ASKS);
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		[
+			"a fix commit of a review",
+			(dir, n) =>
+				marked(dir, `fix${n}`, "Review: .odin/artifacts/reviews/r.md"),
+		],
+		[
+			"a fix commit that carries both trailers",
+			(dir, n) =>
+				marked(
+					dir,
+					`fix${n}`,
+					`Odin-Slice: b/fix${n}\nReview: .odin/artifacts/reviews/r.md`,
+				),
+		],
+		[
+			"a repair that names a slice again",
+			(dir, n) => slice(dir, "s1", `repair${n}`),
+		],
+		["a commit without a trailer", (dir, n) => commit(dir, `x${n}`, "x", "x")],
+	])(
+		"%s on top of a merge at the end does not start the count again",
+		(_name, onTop) => {
+			const f = feature();
+			slice(f.dir, "s1");
+			for (const n of [1, 2]) {
+				mergeTarget(f, `end ${n}`);
+				onTop(f.dir, n);
+			}
+			expect(nextOf(f)).toMatch(ASKS);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"are all counted on a feature without trailers",
+		() => {
+			const f = feature();
+			for (const name of ["a", "c"]) {
+				mergeTarget(f, name);
+				commit(f.dir, `own ${name}.txt`, name, `slice ${name}`);
+			}
+			expect(nextOf(f)).toMatch(ASKS);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"still tell the developer that a yes accepts the combined result, and still owe the suite",
+		() => {
+			const f = feature();
+			slice(f.dir, "s1");
+			mergeTarget(f, "a");
+			const tip = slice(f.dir, "s2");
+			reportAt(f.dir, tip);
+			const res = check(f.dir, "--target", "main", "--validation", "v.md");
+			expect(line(res, "note")).toContain("accepts the combined result");
+			expect(line(res, "next")).toMatch(/^\/odin:validate/);
+		},
+		TIMEOUT,
+	);
+});
+
 describe("merges of another branch", () => {
 	it(
 		"are not counted as rounds of merging the target",

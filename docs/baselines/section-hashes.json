@@ -8,10 +8,10 @@
 	},
 	"skills/_shared/candidate-workflow.md": {
 		"(preamble)": "9a38d4c47b8d1759e8ce221d41d01945e9ab4d98c643de215fce7c42ff22cfc0",
-		"The odin Command": "1ed6bd1375118dc0c76540e05369d45b9b79fc0f5beb5cab777e6fb14e1ee58c",
+		"The odin Command": "c07921a792047dd334ceba72d511eba7c33d1e00d3a254384468f02c4f508e76",
 		"Intent And Brief": "bf3e5d28693dfb65fd4b1550a48561a33a9fa82e7473a5099c1b91e57796ada8",
 		"Workspace And Authority": "fcde0df3db67a8ed8dc664b41ed5e8c91322c1e5834e29feb6287e1316dfbd4a",
-		"Lanes": "88960db5ae97fa5bfddee607886a89060698c49b79b677187c1a012aa3f55c5f",
+		"Lanes": "e16254027f7fb16d26a7c1633d1731339494cad1964db1e3eb6b23d657188040",
 		"Candidate Identity": "115d239cd56f6d1bc8507714626f53a9faf24158d03fa214aec74e167761a622",
 		"Slice Loop": "63ef947774b115b81a8e1800cfa2b5e527083a0eb71919e76886810cef332d9d",
 		"Integration": "11da6c79b1df878bc2156e5694be319545c798bf65d0fddf3d640909c06b6b49",
@@ -46,7 +46,7 @@
 		"Slice Preflight": "4c80e44367f88e3bdb9a351f18e941b859feafb51fcb9b98375df5f35f714f4d",
 		"Candidate Identity": "b6395161ee05277b30435a71fdf3b9d8642316b12bf8e4bd8d6340bb0d5dfa4a",
 		"Integration": "69ca30871759c046eb6c2a1d509e2d45aaca49d041d72365f9265dafda02c3ba",
-		"When The Target Moved": "4d5d318906ca8d090772d86f328ab69aa3c68badd69758b6c18b6e7f3c9cbefc"
+		"When The Target Moved": "7e9f2649ff0dfbdf9e07086e265afb68bd9e3fea8802d7662afaaa014e2c32ec"
 	},
 	"skills/architectural-review/references/core-prompts.md": {
 		"(preamble)": "ff6e1bd891636dde358c14210faa4fde45c8430d9096f99eace1733b12f3bed5",

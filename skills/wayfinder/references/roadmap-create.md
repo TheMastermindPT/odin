@@ -24,7 +24,7 @@ Before recommending any sequence, run this order and dependency check in full:
    - Every `depends_on` entry on a `slice` or `task`, and every `epic -> epic` dependency, must state what it needs from the other item in `needs`. No concrete reason, no dependency. When genuinely uncertain, keep the dependency and start its `needs` reason with `unsure:` for the developer to settle.
    - Check whether a **small shared piece first** (an agreed data shape or interface) lets two or more open items run side by side instead of waiting on a large item.
    - Keep **likely shared areas** (files, config, or guides two items may both touch) as prose warnings, never as `depends_on`.
-   - Run an **adversarial missing-dependency pass**: for each pair of open items called independent, name what would break if the other came later. If something breaks, add the dependency with its `needs` reason (or `unsure:`).
+   - Answer this question yourself before recommending: for each pair of open items called independent, what would break if the other came later? If something breaks, add the dependency with its `needs` reason (or `unsure:`).
 5. Offer **two or three concrete orders**, stating plainly what each order **gains** and what it **costs** (including how many items can run side by side and what holds back the most work). Include the developer's starting order as one option.
 6. Recommend one order and explain why. **Recommend keeping the current order when it is sound**; never propose a reorder for its own sake.
 

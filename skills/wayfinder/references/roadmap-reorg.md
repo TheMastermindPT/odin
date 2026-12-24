@@ -40,7 +40,7 @@ Before proposing a new map or order, run the full order and dependency check:
    - Look for a **small shared piece first** (an agreed data shape or interface) when it lets blocked items run side by side.
    - Surface **likely shared areas** as prose warnings, not as `depends_on`.
    - Offer to remove every redundant `implied` dependency from `odin map plan`.
-   - Run an **adversarial missing-dependency pass**: for each pair of open items called independent, name what would break if the other came later.
+   - Answer this question yourself before recommending: for each pair of open items called independent, what would break if the other came later?
 5. Offer **two or three concrete orders**, stating plainly what each order **gains** and what it **costs** (including parallel `width`, longest `chain`, and what `holds_back` the most open items). Include keeping the current order as one option.
 6. Recommend one order and explain why. **Recommend keeping the current order when it is sound**; never propose changes just to look thorough.
 
