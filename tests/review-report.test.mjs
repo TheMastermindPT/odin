@@ -133,6 +133,7 @@ describe("a finding or a check in its own shape that the line does not count", (
 		"The CSP violation handler is right: a blocker is stored as `blocker`.",
 		"needs-run lines: none. No needs-run lines. H3 needs a run.",
 		"needs-run: none. Nothing depends on one.\n- `needs-run:` 0",
+		"4. **`needs-run:` lines**\n\nneeds-run: none",
 		"- Decisions: WARNING: V1 the write-set violation is told late - c:1",
 		"1. **V1** (Decisions, warning): a violation is told late",
 		"- Decisions: OK. No violation: V1 of the last round is fixed",
