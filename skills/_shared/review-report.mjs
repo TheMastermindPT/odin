@@ -119,7 +119,8 @@ const SHAPES = {
 		// Its summary row: "- Decisions: VIOLATION: V1 ...", after a warning or not.
 		/^[\s-]*(?:Decisions|Cross-slice|Research): (?:.*; ?)?VIOLATION:? V\d/i,
 	],
-	"needs-run": [/^[\s#\d.)-]*needs-run:\s*(?!none\b|0\b)\S/i],
+	// "needs-run: lines" alone is the heading of the agent files' own list.
+	"needs-run": [/^[\s#\d.)-]*needs-run:\s*(?!none\b|0\b|lines\W*$)\S/i],
 };
 
 /** What the report states in its own shape and `result` counts 0 of, or null. */

@@ -66,7 +66,7 @@ import { aroundText, NIGHT_PROPERTIES, nightView } from "./night-view.ts";
 import { replaceFile } from "./odin-dir.ts";
 
 const USAGE =
-	"odin night [on [--from <HH:MM>] [--until <HH:MM>] | later | told | off | list [--clear <n>|all]]";
+	"odin night | odin night on [--from <HH:MM>] [--until <HH:MM>] | odin night later|told|off | odin night list [--clear <n>|all]";
 
 const OPTIONS = {
 	from: { type: "string" },

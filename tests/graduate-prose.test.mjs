@@ -151,7 +151,7 @@ describe("docs/reference.md and CHANGELOG.md", () => {
 		const commands = standaloneCommands().length;
 		expect(reference).toContain(`**${skills} composable slash workflows,`);
 		expect(reference).toContain(`${commands} standalone \`odin\` CLI commands`);
-		expect([skills, commands]).toEqual([21, 33]);
+		expect([skills, commands]).toEqual([21, 34]);
 	});
 
 	it("the reference names /odin:graduate in the Support row and `odin lessons` among the gates", () => {
