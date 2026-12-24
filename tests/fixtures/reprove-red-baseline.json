@@ -45,9 +45,19 @@
 					{
 						"id": "tests/a.test.mjs::b1 adds",
 						"bucket": "failed",
-						"reason": "expected 5, got 0"
+						"reason": "expected 5, got 0",
+						"green": "green",
+						"green_why": null
 					}
 				],
+				"green": {
+					"state": "green",
+					"why": null,
+					"outcome": "green",
+					"exit": 0,
+					"log": "<tmp:0>/.git/odin/reprove-red/<commit>-65415bca.commit.log",
+					"report": "<tmp:0>/.git/odin/reprove-red/<commit>-65415bca.commit.report"
+				},
 				"load_errors": [],
 				"rerun": []
 			},
@@ -94,6 +104,14 @@
 				"copied": ["test: tests/a.test.mjs"],
 				"support_overlaid": [],
 				"tests": [],
+				"green": {
+					"state": "green",
+					"why": null,
+					"outcome": "green",
+					"exit": 0,
+					"log": "<tmp:0>/.git/odin/reprove-red/<commit>.commit.log",
+					"report": null
+				},
 				"load_errors": [],
 				"rerun": []
 			},
@@ -133,6 +151,7 @@
 				"copied": [],
 				"support_overlaid": [],
 				"tests": [],
+				"green": null,
 				"load_errors": [],
 				"rerun": []
 			},
@@ -149,7 +168,7 @@
 			"command": "reprove-red",
 			"status": "ok",
 			"verdict": "uncertain",
-			"summary": "reprove-red red (import) at <short>: 1 failed-import, 1 unavailable",
+			"summary": "reprove-red red (import) at <short>: 1 failed-import, 1 unavailable; cannot tell both halves: tests/test_y.py::test_b2_y: the runner stopped on the base before it; prove it in a call of its own (data.rerun)",
 			"data": {
 				"outcome": "red (import)",
 				"commit": "<commit>",
@@ -191,14 +210,26 @@
 					{
 						"id": "tests/test_x.py::test_b1_x",
 						"bucket": "failed-import",
-						"reason": "ModuleNotFoundError: No module named 'tools'"
+						"reason": "ModuleNotFoundError: No module named 'tools'",
+						"green": "green",
+						"green_why": null
 					},
 					{
 						"id": "tests/test_y.py::test_b2_y",
 						"bucket": "unavailable",
-						"reason": null
+						"reason": null,
+						"green": "untold",
+						"green_why": "the runner stopped on the base before it; prove it in a call of its own (data.rerun)"
 					}
 				],
+				"green": {
+					"state": "untold",
+					"why": "the runner stopped on the base before it; prove it in a call of its own (data.rerun)",
+					"outcome": "green",
+					"exit": 0,
+					"log": "<tmp:0>/.git/odin/reprove-red/<commit>-a240b62e.commit.log",
+					"report": "<tmp:0>/.git/odin/reprove-red/<commit>-a240b62e.commit.report"
+				},
 				"load_errors": [
 					"ModuleNotFoundError: No module named 'tools' (the slice adds tools/x.py)"
 				],
@@ -217,6 +248,7 @@
 			},
 			"diagnostics": [
 				"the runner stopped before tests/test_y.py; re-proved it in its own run: red (import)",
+				"cannot tell both halves: tests/test_y.py::test_b2_y: the runner stopped on the base before it; prove it in a call of its own (data.rerun)",
 				"NEXT: odin reprove-red --commit <commit> --test tests/test_y.py::test_b2_y --timeout 600 -- <node> <tmp:0>/rec.mjs --junitxml={report} {tests} --copy <tmp:1>/report.xml --code 2"
 			],
 			"next": "odin reprove-red --commit <commit> --test tests/test_y.py::test_b2_y --timeout 600 -- <node> <tmp:0>/rec.mjs --junitxml={report} {tests} --copy <tmp:1>/report.xml --code 2"

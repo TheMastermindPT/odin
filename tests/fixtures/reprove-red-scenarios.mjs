@@ -61,13 +61,24 @@ const conftestLog = (error) =>
 
 export const MISSING_TOOLS = "ModuleNotFoundError: No module named 'tools'";
 
-/** A repository with the recorder at its base and a slice commit adding `slice` files. */
+/** Every named test of the scenarios passing, as the runner reports it on the commit. */
+const GREEN_REPORT = junit(
+	[
+		jsCase("b1 adds"),
+		'<testcase classname="tests.test_x" name="test_b1_x"/>',
+		'<testcase classname="tests.test_y" name="test_b2_y"/>',
+	].join(""),
+);
+
+/** A repository with the recorder at its base and a slice commit adding `slice` files, on
+    which every test passes. */
 const sliceRepo = (slice) => {
 	const repo = newRepo();
 	put(repo, "rec.mjs", RECORDER);
 	put(repo, "README.md", "base\n");
 	commitAll(repo, "base");
 	for (const [path, text] of Object.entries(slice)) put(repo, path, text);
+	put(repo, "slice-green.xml", GREEN_REPORT);
 	return { repo, commit: commitAll(repo, "slice") };
 };
 

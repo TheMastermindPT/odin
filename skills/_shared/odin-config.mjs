@@ -36,9 +36,9 @@
 // effort? }`, `driver` `auto` or `agy`, `effort` one of low, medium, high, xhigh, max.
 // Left out, cross-model review is off (`review.cross` null).
 //
-// `reprove.shadow` is `two-sided` to run every `odin reprove-red` red re-proof as if
-// `--shadow two-sided` were given (reprove-shadow.mjs); left out, it is off (null). An
-// explicit `--shadow` flag wins over it, and a refactor pin is never shadowed.
+// `reprove.shadow: "two-sided"` once turned on a second judgement that is now part of every
+// red proof (src/green-half.ts). It is still read, so an older config is no error, and it
+// changes nothing: `odin doctor` says so.
 //
 // `guidance` holds `{ mode?, stale_after?, root_stale_after? }`: `mode` inline or shadow
 // (default inline), each threshold an integer of 1 or more (defaults 20 and 5); a
@@ -405,13 +405,13 @@ const reviewOf = (section) => {
 	};
 };
 
-// `reprove.shadow`: the shadow judgement every red re-proof adds (reprove-shadow.mjs).
-// Left out, there is none; any value but `two-sided` is an error, never off.
+// `reprove.shadow`: kept for older configs (see the header); any value but `two-sided` is
+// an error, as it was.
 export const REPROVE_KEYS = ["shadow"];
 export const REPROVE_SHADOWS = ["two-sided"];
 const REPROVE_EXAMPLE = ` — example: ${JSON.stringify({ shadow: "two-sided" })}`;
 
-/** The checked `reprove` section: `{ shadow }`, shadow null (off) when left out. */
+/** The checked `reprove` section: `{ shadow }`, shadow null when left out. */
 const reproveOf = (section) => {
 	if (!isObject(section))
 		throw new OdinConfigError("reprove must be an object");

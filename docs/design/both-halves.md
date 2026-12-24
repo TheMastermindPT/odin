@@ -1,0 +1,53 @@
+# Both halves of a red proof
+
+A red proof says that a slice's test shows the slice's work. That takes two runs: the test
+fails on the base, and it passes on the slice's commit. Odin used to judge the first only;
+the second was an optional second opinion (`reprove.shadow: "two-sided"`) that was logged and
+decided nothing. Both are now part of every red proof.
+
+## Why the second opinion said `unknown`
+
+pytest stops at the first file it cannot import, and Playwright at the first spec it cannot
+load. In a call with such a file, the tests of the other files never run. Odin then proves
+those files in runs of their own and takes each test's result from there. The second opinion
+was taken from the first run only, where those tests were missing: `unknown`, with no reason.
+The answer of their own runs was thrown away. Vitest runs every file, so it was never hit.
+
+Now there is one run on the commit, after every run on the base, and each test is judged by
+its own two results.
+
+## What each result means
+
+| On the base | On the commit | Verdict |
+| --- | --- | --- |
+| red | passed | proven |
+| red | failed, file does not load, flaky, not in the report | `changes-required`, test named |
+| red | skipped, no report, run broken or not finished | `uncertain`, with the reason |
+| not red | not asked | `changes-required`, as before |
+
+The run on the commit is a clean copy of what git holds. A test that needs an ignored file or
+a service can fail there without the code being wrong. Odin cannot tell the two apart, so it
+says what it saw, and only the developer can let it go (`odin accept --unproven`).
+
+## Proofs recorded before this
+
+A new red line in the proof record has the field `green_half`. A line without it is older.
+
+| Slice | Its old proof |
+| --- | --- |
+| accepted | Nothing changes. Nothing is asked again. |
+| being built, proven at its commit | Still counts, also when the second opinion had said `broken` or `unknown`. `odin proof show` says `green owed` or `green unsure`. |
+| being built, and a proof of the test runs again | The new line asks for both halves, and the newest line decides. |
+| being built, with a new commit or a changed contract | The proof is owed again as before, now with both halves. |
+
+An older Odin still reads the new lines. It sees the red and not the second half.
+
+## Cost
+
+One more run of the same tests, after the ones on the base and never beside them. The call's
+revisions, copy plan and links are worked out once. The follow-up runs on the base need no
+second run of their own. The copy is made fresh, because a test may leave files behind.
+Nothing runs on the commit when no test was red.
+
+A recorded full-suite run is not used instead: `odin suite-proof` keeps the exit code of the
+suite, not the tests it ran, so it cannot show that this test was among them.

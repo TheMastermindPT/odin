@@ -327,6 +327,13 @@ const mutationPart = (read: ConfigRead, root: string): string[] => {
 	return hint === null ? [] : [hint];
 };
 
+const OLD_SHADOW =
+	"reprove.shadow changes nothing any more: odin reprove-red always runs both halves, so it can go";
+
+/** The word on a `reprove.shadow` an older config still holds, as information. */
+const shadowPart = (read: ConfigRead): string[] =>
+	read.kind === "valid" && read.config.reprove.shadow ? [OLD_SHADOW] : [];
+
 /** The config as doctor reports it, its DB stats part read in `env` and its mutation
     part in the project at `root`. Never execute anything from the config: doctor only
     names a command (`suite.command`, `mutation.command`), it runs none. */
@@ -343,6 +350,7 @@ export const configCheck = (
 		dbStatsPart(facts.statsEnv, env),
 		`maturity: ${facts.maturity} (config)`,
 		...mutationPart(read, root),
+		...shadowPart(read),
 	];
 	return check("config", "ok", parts.join("; "), facts.entries);
 };

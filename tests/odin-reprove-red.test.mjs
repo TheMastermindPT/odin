@@ -168,6 +168,8 @@ describe("odin reprove-red verdicts", () => {
 					id: JS_ID,
 					bucket: "failed-import",
 					reason: expect.stringMatching(JS_MISSING_IMPORT),
+					green: "green",
+					green_why: null,
 				},
 			]);
 			expect(data.load_errors).toEqual([
@@ -353,15 +355,19 @@ describe("odin reprove-red --schema", () => {
 });
 
 // The stand-in for vitest at node_modules/vitest/vitest.mjs: writes a JUnit report to
-// `--outputFile=` with the test `title` failing in each test file it is given.
-const fakeVitest = (title) => `import { writeFileSync } from "node:fs";
+// `--outputFile=` with the test `title` in each test file it is given, failing where the
+// slice's `src/asks.mjs` is not there.
+const fakeVitest = (
+	title,
+) => `import { existsSync, writeFileSync } from "node:fs";
+const passes = existsSync("src/asks.mjs");
 const args = process.argv.slice(2);
 const out = args.find((a) => a.startsWith("--outputFile=")).slice(13);
 const files = args.filter((a) => a.endsWith(".test.mjs"));
 const title = ${JSON.stringify(title)};
-const cases = files.map((f) => '<testcase classname="' + f + '" name="' + title + '"><failure message="red as expected"/></testcase>');
+const cases = files.map((f) => '<testcase classname="' + f + '" name="' + title + '">' + (passes ? "" : '<failure message="red as expected"/>') + '</testcase>');
 writeFileSync(out, "<testsuites><testsuite>" + cases.join("") + "</testsuite></testsuites>");
-process.exit(1);
+process.exit(passes ? 0 : 1);
 `;
 
 /** A repo whose one-commit slice adds the test `title` (red under the vitest stand-in),
@@ -375,6 +381,7 @@ const preflightLines = (title) => {
 	git("add", "-A");
 	git("commit", "-q", "-m", "base");
 	const base = git("rev-parse", "HEAD");
+	put(repo, "src/asks.mjs", "export const asks = () => true;\n");
 	put(repo, "tests/hook.test.mjs", `it(${JSON.stringify(title)}, () => {});\n`);
 	git("add", "-A");
 	git("commit", "-q", "-m", "candidate");
@@ -409,6 +416,8 @@ const redTest = (title) => [
 		id: `tests/hook.test.mjs::${title}`,
 		bucket: "failed",
 		reason: "red as expected",
+		green: "green",
+		green_why: null,
 	},
 ];
 
@@ -560,7 +569,10 @@ describe("odin reprove-red and the legacy CLI agree", () => {
 			expect(formatReproveRed(result)).toBe(legacy.stdout);
 			if (env.status === "ok") {
 				expect(data.outcome).toBe(result.outcome);
-				expect(data.tests).toEqual(
+				// The legacy CLI runs the base only: the green half is odin's own.
+				expect(
+					data.tests.map(({ id, bucket, reason }) => ({ id, bucket, reason })),
+				).toEqual(
 					result.tests.map(({ id, bucket, reason }) => ({
 						id,
 						bucket,
@@ -580,21 +592,25 @@ describe("odin reprove-red and the legacy CLI agree", () => {
 // issue #3: a Playwright spec in `web/`, next to vitest, re-proved end to end. The
 // stand-in for Playwright at web/node_modules/@playwright/test/cli.js writes a JSON
 // report (paths from its testDir, as Playwright writes them) to
-// PLAYWRIGHT_JSON_OUTPUT_FILE, with every `test("…")` title of each spec it is given
-// failing.
-const fakePlaywright = String.raw`const { readFileSync, writeFileSync } = require("node:fs");
+// PLAYWRIGHT_JSON_OUTPUT_FILE, with every `test("…")` title of each spec it is given,
+// failing where the slice's `src/login.ts` is not there.
+const fakePlaywright = String.raw`const { existsSync, readFileSync, writeFileSync } = require("node:fs");
 const { join, relative, sep } = require("node:path");
+const passes = existsSync("src/login.ts");
+const ran = passes
+	? { status: "expected", results: [{ status: "passed" }] }
+	: { status: "unexpected", results: [{ status: "failed", error: { message: "Error: red as expected" } }] };
 const rootDir = join(process.cwd(), "tests", "e2e");
 const specs = process.argv.slice(2).filter((a) => a.endsWith(".spec.ts"));
 const suites = specs.map((file) => {
 	const titles = [...readFileSync(file, "utf-8").matchAll(/test\(("[^\n]*"), async/g)].map((m) => JSON.parse(m[1]));
 	const rel = relative(rootDir, file).split(sep).join("/");
 	return { title: rel, file: rel, suites: [], specs: titles.map((title) => ({ title, file: rel, tests: [
-		{ projectName: "chromium", status: "unexpected", expectedStatus: "passed", results: [{ status: "failed", error: { message: "Error: red as expected" } }] },
+		{ projectName: "chromium", expectedStatus: "passed", ...ran },
 	] })) };
 });
 writeFileSync(process.env.PLAYWRIGHT_JSON_OUTPUT_FILE, JSON.stringify({ config: { rootDir }, suites, errors: [] }));
-process.exit(1);
+process.exit(passes ? 0 : 1);
 `;
 
 // SPACED_TITLE's --test word as a POSIX shell word.
@@ -618,6 +634,7 @@ describe("odin preflight and odin reprove-red on a Playwright spec (issue #3)", 
 			git("add", "-A");
 			git("commit", "-q", "-m", "base");
 			const base = git("rev-parse", "HEAD");
+			put(repo, "web/src/login.ts", "export const login = 1;\n");
 			put(
 				repo,
 				"web/tests/e2e/login.spec.ts",
@@ -666,6 +683,8 @@ describe("odin preflight and odin reprove-red on a Playwright spec (issue #3)", 
 					id: `web/tests/e2e/login.spec.ts::${SPACED_TITLE}`,
 					bucket: "failed",
 					reason: "Error: red as expected",
+					green: "green",
+					green_why: null,
 				},
 			]);
 		},

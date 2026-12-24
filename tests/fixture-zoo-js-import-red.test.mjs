@@ -57,16 +57,10 @@ const VITEST = [
 ];
 
 /** `odin reprove-red` on the slice with the real Vitest, naming `tests` and overlaying
-    `support` (odin#6), with `--shadow two-sided` when `shadow`: its exit code and
-    envelope. */
-const reprove = (
-	{ repo, candidate },
-	tests,
-	{ folder, support = [], shadow = false } = {},
-) => {
+    `support` (odin#6): its exit code and envelope. */
+const reprove = ({ repo, candidate }, tests, { folder, support = [] } = {}) => {
 	const res = odinIn(repo.dir, [
 		"reprove-red",
-		...(shadow ? ["--shadow", "two-sided"] : []),
 		"--commit",
 		candidate,
 		...tests.flatMap((id) => ["--test", id]),
@@ -148,6 +142,8 @@ describe("W3a S1: a Vitest spec importing a module the slice adds is red (import
 					reason: expect.stringMatching(
 						/^Cannot find module '\.\.\/src\/cart' imported from /,
 					),
+					green: "green",
+					green_why: null,
 				},
 			]);
 			expect
@@ -162,30 +158,36 @@ describe("W3a S1: a Vitest spec importing a module the slice adds is red (import
 	);
 
 	it(
-		"example 1 with --shadow two-sided: the real commit-side run passes, so both judges say red",
+		"a mixed run: an import red, a failed assertion, a test that passes and one that fails on the commit too are each judged alone",
 		() => {
-			const { status, envelope } = reprove(cartSlice(), [CART_ID], {
-				shadow: true,
+			const OLD = "tests/old.test.ts";
+			const oldTest = [
+				'import { expect, it } from "vitest";',
+				'import { old } from "../src/old";',
+				'it("B2: is two", () => { expect(old).toBe(2); });',
+				'it("B3: is positive", () => { expect(old > 0).toBe(true); });',
+				'it("B4: is nine", () => { expect(old).toBe(9); });',
+				"",
+			].join("\n");
+			const app = cartSlice({
+				base: { "src/old.ts": "export const old = 1;\n" },
+				slice: { "src/old.ts": "export const old = 2;\n", [OLD]: oldTest },
 			});
-			expect
-				.soft(envelope.verdict, JSON.stringify(envelope))
-				.toBe("acceptable");
-			expect.soft(status).toBe(0);
-			expect.soft(envelope.data?.outcome).toBe("red (import)");
-			expect.soft(envelope.data?.shadow).toEqual([
-				{
-					verdict: "red",
-					broken: null,
-					reason: null,
-					source: "flag",
-					commit_exit: 0,
-					commit_log: expect.stringMatching(/\.commit\.log$/),
-					units: [
-						{ unit: CART_ID, today: "red", two_sided: "red" },
-						{ unit: CART_TEST, today: "red", two_sided: "red" },
-					],
-				},
+			const ids = ["B2: is two", "B3: is positive", "B4: is nine"].map(
+				(title) => `${OLD}::${title}`,
+			);
+			const { envelope } = reprove(app, [CART_ID, ...ids]);
+			expect(
+				envelope.data?.tests.map((t) => [t.bucket, t.green]),
+				JSON.stringify(envelope),
+			).toEqual([
+				["failed-import", "green"],
+				["failed", "green"],
+				["passed", null],
+				["failed", "fails"],
 			]);
+			expect(envelope.verdict).toBe("changes-required");
+			expect(envelope.data?.green).toMatchObject({ state: "fails", exit: 1 });
 		},
 		ZOO_TIMEOUT,
 	);
@@ -265,6 +267,8 @@ describe("W3a S1: a Vitest spec importing a module the slice adds is red (import
 					id: `${file}::${title}`,
 					bucket: "failed-import",
 					reason: expect.any(String),
+					green: "green",
+					green_why: null,
 				},
 			]);
 			expect
@@ -304,6 +308,8 @@ describe("W3a S1: a Vitest spec importing a module the slice adds is red (import
 					// Vitest's JUnit message attribute: `TypeError: (0 , …).newFn is not a
 					// function` without its `TypeError:` prefix.
 					reason: expect.stringMatching(/newFn is not a function$/),
+					green: "green",
+					green_why: null,
 				},
 			]);
 			expect.soft(envelope.data?.load_errors).toEqual([]);
@@ -765,6 +771,8 @@ describe("W3a S1: JS support code runs at its base version; wiring and data are 
 					id: CART_ID,
 					bucket: "failed",
 					reason: expect.stringContaining("'base'"),
+					green: "green",
+					green_why: null,
 				},
 			]);
 		},
@@ -795,6 +803,11 @@ describe("W3a S1: JS support code runs at its base version; wiring and data are 
 					id: CART_ID,
 					bucket: "failed",
 					reason: expect.stringContaining("'base'"),
+					// The commit deletes the helper its test imports.
+					green: "fails",
+					green_why: expect.stringMatching(
+						/^its file does not load on the commit \(/,
+					),
 				},
 			]);
 		},
@@ -823,6 +836,10 @@ describe("W3a S1: JS support code runs at its base version; wiring and data are 
 					id: CART_ID,
 					bucket: "failed",
 					reason: expect.stringMatching(/expected 3 to be \+?0/),
+					green: "fails",
+					green_why: expect.stringMatching(
+						/^it fails on the commit too \(expected 3 to be \+?0/,
+					),
 				},
 			]);
 		},
@@ -960,6 +977,8 @@ describe("W3a S1: a real Playwright spec importing an added page object (example
 					id: `${SPEC}::${TITLE}`,
 					bucket: "failed-to-load",
 					reason: "Error: Cannot find module './pages/cart.page'",
+					green: null,
+					green_why: null,
 				},
 			]);
 			expect
@@ -1063,6 +1082,8 @@ describe("W3a S1b: a real Playwright ESM project's load errors stand in their im
 					id: ID,
 					bucket: "failed-to-load",
 					reason: expect.stringMatching(line(missing)),
+					green: null,
+					green_why: null,
 				},
 			]);
 			expect
@@ -1108,9 +1129,15 @@ describe("W3a S1b: a real Playwright ESM project's load errors stand in their im
 				.toBe("changes-required");
 			expect.soft(status).toBe(1);
 			expect.soft(envelope.data?.outcome).toBe("red");
-			expect
-				.soft(envelope.data?.tests)
-				.toEqual([{ id: ID, bucket: "failed-to-load", reason: missing }]);
+			expect.soft(envelope.data?.tests).toEqual([
+				{
+					id: ID,
+					bucket: "failed-to-load",
+					reason: missing,
+					green: null,
+					green_why: null,
+				},
+			]);
 			expect
 				.soft(envelope.data?.load_errors?.[0])
 				.toBe(

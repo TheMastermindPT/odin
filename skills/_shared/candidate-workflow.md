@@ -19,11 +19,10 @@ owns how each verdict is reported). `--repeat <n>` (1 to 5, placed before the
 line) runs it n times, each in a fresh scratch copy; a test red in some runs
 only is `flaky`, never proof either.
 When a slice adds or updates a shared test-support helper that its new tests import (reported as `not overlaid`), pass `--support <path>` (repeatable, changed test-support files only) to overlay that helper explicitly and record it in `data.support_overlaid`.
-With `--shadow two-sided` (or `reprove.shadow` in `.odin/config.json`,
-`odin-commands.md`), `odin reprove-red` also prints `shadow:` and `shadow-disagree:` lines, a
-second judgement that runs the tests on the slice commit too. They are
-information only: they never change the verdict and are never a blocker. Note a
-`shadow-disagree:` line in the slice's TDD evidence (validate: its TDD audit).
+A red proof has two halves, and `odin reprove-red` runs both: the test fails on the base,
+and it passes on the slice commit, in a clean copy of it. A test that fails on the commit
+is `changes-required`; one nobody can tell is `uncertain`, its `green_why` saying why and
+how to go on (`odin-commands.md`, **Both Halves Of A Red Proof**).
 
 Runner detection, `.odin/config.json` runner overrides, `odin doctor`, `odin stats`, `odin scan`, `odin status` (`--all`, `--brief`), `odin decide`, the proof record (`odin proof show`), `odin next`, `odin preserve`, worked-out arguments, `--get` and `NEXT:` live in `${CLAUDE_PLUGIN_ROOT}/skills/_shared/odin-commands.md`. Unsure which stage comes next? Run `odin next`: exit 1 is a stop for the developer, never permission.
 

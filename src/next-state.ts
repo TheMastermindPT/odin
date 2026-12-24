@@ -530,14 +530,16 @@ export const suiteStep = ({ isRed, run, why, cause }: SuiteOwed): Step =>
 /** One proof an acceptance still needs: what is missing, what makes it, and whether the
     developer may accept without it: `unmade`, it could not be made here; `green`, its test
     passed without the slice's code, so no red exists for it as written (odin#101);
-    `failed`, the full suite after a merge solved by hand ran and is red (hand-merge.ts).
+    `red`, its test does not pass on the slice's commit in a clean copy, which is also how a
+    test looks whose database or service this computer lacks (green-half.ts); `failed`, the
+    full suite after a merge solved by hand ran and is red (hand-merge.ts).
     null, they may not: a preflight, and a proof that ran and went wrong any other way. */
 export type Missing = {
 	readonly what: string;
 	/** What it is of, with no commit: the words for the developer. */
 	readonly name: string;
 	readonly run: string;
-	readonly waivable: "unmade" | "green" | "failed" | null;
+	readonly waivable: "unmade" | "green" | "red" | "failed" | null;
 };
 
 const RUNNER =
@@ -568,6 +570,7 @@ const hasFailed = ({ state }: OwedProof): boolean => FAILED.test(state ?? "");
 const waivableOf = (owed: OwedProof): Missing["waivable"] => {
 	if (owed.fix !== undefined) return null;
 	if (owed.state === PASSED_ON_BASE) return "green";
+	if (owed.kind === "red" && owed.state?.startsWith("not-green")) return "red";
 	return hasFailed(owed) ? null : "unmade";
 };
 

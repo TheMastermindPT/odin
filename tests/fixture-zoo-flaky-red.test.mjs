@@ -88,6 +88,8 @@ describe("W3a: --repeat with the real Vitest", () => {
 					bucket: "flaky",
 					reason: "red in 1/2 runs: failed, passed",
 					runs: ["failed", "passed"],
+					green: null,
+					green_why: null,
 				},
 			]);
 			expect
@@ -103,7 +105,8 @@ describe("W3a: --repeat with the real Vitest", () => {
 	it(
 		"a test red in both runs stays failed, acceptable",
 		() => {
-			const { status, envelope } = reproveTwice(99);
+			// The two runs on the base count 0 and 1, the two on the commit 2 and 3.
+			const { status, envelope } = reproveTwice(2);
 			expect
 				.soft(envelope.verdict, JSON.stringify(envelope))
 				.toBe("acceptable");

@@ -79,10 +79,11 @@ describe("B1: a judged run appends exactly one line with its slice and exact beh
 							behaviour: "B13",
 							bucket: "failed",
 							reason: "expected 2, got 0",
-							two_sided: null,
+							two_sided: "red",
 							two_sided_why: null,
 						},
 					],
+					green_half: "green",
 					preflight: null,
 				},
 			]);
@@ -582,9 +583,9 @@ describe("a commit's slice in the record is its Test Contract id, as every other
 	);
 });
 
-describe("B6: two-sided per test", () => {
+describe("B6: both halves per test", () => {
 	it(
-		"each test keeps its own unit's word when it differs from the run's",
+		"each test keeps its own half's word when it differs from the run's",
 		() => {
 			const r = sliceRepo(temp(), {
 				baseRun: {
@@ -596,13 +597,9 @@ describe("B6: two-sided per test", () => {
 					report: report({ "B1: adds": true, "B2: subtracts": false }),
 				},
 			});
-			reprove(
-				r.dir,
-				r,
-				["B1: adds", "B2: subtracts"],
-				["--shadow", "two-sided"],
-			);
+			reprove(r.dir, r, ["B1: adds", "B2: subtracts"]);
 			const [line] = records(r.dir);
+			expect(line.green_half).toBe("fails");
 			expect(line.tests.map((t) => [t.behaviour, t.two_sided])).toEqual([
 				["B1", "red"],
 				["B2", "broken"],

@@ -113,7 +113,8 @@ export const headerBody = (lines) => {
 // folder's `root` file (left out with `--no-claim`). `--copy <src>` copies a report to the
 // `--junitxml=` path (`--fill-copy <src>` copies it with `{cwd}` and `{guard}` filled
 // in), `--print <file>` writes a file to stdout (the log), `--linger <s>` leaves a detached child working in the run folder
-// for that long, `--sleep <s>` waits, `--code <n>` is the exit code.
+// for that long, `--sleep <s>` waits, `--code <n>` is the exit code. Where the folder it
+// runs in holds `slice-green.xml`, that is its report and it exits 0.
 export const RECORDER = `import { copyFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { delimiter, join, relative } from "node:path";
 const args = process.argv.slice(2);
@@ -130,8 +131,11 @@ const report = args.find((arg) => arg.startsWith("--junitxml="))?.slice(11);
 const at = args.indexOf("--apart");
 const apart = at >= 0 && !args.some((arg, i) => i !== at + 1 && arg.includes(args[at + 1]));
 const copy = apart ? args[at + 2] : opt("--copy");
-if (copy && report && existsSync(copy)) copyFileSync(copy, report);
-if (opt("--fill-copy") && report) writeFileSync(report, fill(readFileSync(opt("--fill-copy"), "utf-8")));
+// A slice commit that holds \`slice-green.xml\` passes there, with that report: the green half.
+const green = existsSync("slice-green.xml");
+if (green && report) copyFileSync("slice-green.xml", report);
+else if (copy && report && existsSync(copy)) copyFileSync(copy, report);
+if (!green && opt("--fill-copy") && report)writeFileSync(report, fill(readFileSync(opt("--fill-copy"), "utf-8")));
 if (opt("--print")) process.stdout.write(readFileSync(opt("--print"), "utf-8"));
 const walk = (dir) =>
 	readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -174,5 +178,5 @@ if (opt("--linger")) {
 	}).unref();
 }
 if (opt("--sleep")) await new Promise((done) => setTimeout(done, Number(opt("--sleep")) * 1000));
-process.exit(Number((apart ? args[at + 3] : opt("--code")) ?? 0));
+process.exit(green ? 0 : Number((apart ? args[at + 3] : opt("--code")) ?? 0));
 `;

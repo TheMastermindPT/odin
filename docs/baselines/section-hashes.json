@@ -4,11 +4,11 @@
 		"Feature Folder And Flat Brief Layout": "b5f317a7a0e7748e27ea0bdd5e927d76675246f7aa4f085d7afd18391390717c",
 		"Contract Identity And Approvals": "d627a2b79330c09e37c76ebb03de29b2d544eebcb43666b483c7939925256a4d",
 		"Building On The Approval": "17d05b4b364c2c7ce71f9a3f5bb38b062726c31dfe63cdb30de119f569856233",
-		"Slice Candidate Acceptance": "f48a05447c437c7f28e9060c06fbf8de3acd9395dd7b579cd9559b73058f99c5"
+		"Slice Candidate Acceptance": "a796e09d6d78a623aa38b9f1f8ecb9ce6844ea4d4898ebb544882dc7a4ce5f00"
 	},
 	"skills/_shared/candidate-workflow.md": {
 		"(preamble)": "9a38d4c47b8d1759e8ce221d41d01945e9ab4d98c643de215fce7c42ff22cfc0",
-		"The odin Command": "df677f065ede08d2babbaa34c8145a6cbc44a43aab2bb27f118a84a1762698ad",
+		"The odin Command": "1ed6bd1375118dc0c76540e05369d45b9b79fc0f5beb5cab777e6fb14e1ee58c",
 		"Intent And Brief": "bf3e5d28693dfb65fd4b1550a48561a33a9fa82e7473a5099c1b91e57796ada8",
 		"Workspace And Authority": "fcde0df3db67a8ed8dc664b41ed5e8c91322c1e5834e29feb6287e1316dfbd4a",
 		"Lanes": "88960db5ae97fa5bfddee607886a89060698c49b79b677187c1a012aa3f55c5f",
@@ -25,13 +25,14 @@
 	},
 	"skills/_shared/odin-commands.md": {
 		"(preamble)": "94cd32033d8abe74db28c4bf5df93effe159152fdd84037dca9bba69a30aa61d",
-		"Runner Detection And Config": "1ecf29ece76dc1fd666b3bc6fad63cae077003f5bb558e00659ce754a32173b4",
+		"Runner Detection And Config": "2609f385776fe3d266aa2dff7fde8527c562f13fc00419dc66973b1298fb82ce",
 		"Config And Paths In A Linked Worktree": "0d1d58df6baf4dc6d5513231cc0914ef9067e0c4c54e8e1a0c4c2ef4e54aaf99",
 		"Diagnostics, Status, And Decisions": "41297253c1ef92e5c7c231cc6ed8683279663c7155a661263ffa317f06974728",
 		"odin Problems": "bfe2ee045c8041e6e27bd091400c8c730b5a9e78faa5f6748b689952383ae67a",
-		"Slice Acceptance": "29fb1cf2e981d9dbdffe7dde5ad11ee2058811129f4fd8a5737bdee2143c2577",
-		"Proof Record": "d836175698a5afbd2790c3caf40f3003cdf6ed69798e86abaa3cacb150c86d91",
-		"Re-proof Links And Follow-Up Runs": "1ed510e4ebd8a38d4c75e2baecdc4d8b6b2bb6e0a44bc219ee7b994fbc99d018",
+		"Slice Acceptance": "7b5fabff13afd556bda1a2b6e6a23b883c2f8f52be2115abe91e0b8125635eaa",
+		"Proof Record": "e5459559fbbf273a31a965d6d2ca228fed17b1d4939238dd44fdeccb1dde38c0",
+		"Both Halves Of A Red Proof": "3d1d7667af1063efbeb06e242c365fe438849b85b9d62d05e28f660496427069",
+		"Re-proof Links And Follow-Up Runs": "c9a7640f42fba3e4ba6006849db32736bf8e46930a0d019bb7869fec4098a250",
 		"The Developer's Decisions": "6990f9c44b528353a96884937d0ba3cb45373dc27f2d0079ea6cbc693eb483f6",
 		"Next Step": "62478edcabaf9c7b86843ee54a18acecb5093f62e9734c4cd334a1b658f673c8",
 		"Running The Steps": "e00e6c25cf44b92fcd824229f5e52cb23e3958454a42a03fdddd5f7351447de7",

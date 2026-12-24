@@ -31,7 +31,7 @@ export type OdinConfig = {
 	};
 	readonly seam_fit: SeamFitThresholds;
 	readonly review: { readonly cross: CrossConfig | null };
-	/** `reprove.shadow`: every red re-proof shadowed (`two-sided`), or null (off). */
+	/** `reprove.shadow`: still read, changes nothing (odin-config.mjs). */
 	readonly reprove: { readonly shadow: "two-sided" | null };
 	readonly guidance: GuidanceConfig;
 	readonly architecture: ArchitectureConfig;

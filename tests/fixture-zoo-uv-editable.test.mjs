@@ -74,6 +74,8 @@ describe("fixture zoo: a uv editable install points the venv back at the checkou
 					id: `${TEST}::${TITLE}`,
 					bucket: "failed-import",
 					reason: "ModuleNotFoundError: No module named 'reports'",
+					green: "green",
+					green_why: null,
 				},
 			]);
 		},

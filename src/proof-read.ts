@@ -191,7 +191,8 @@ const runStateOf = (line: ProofRecord, asked: RunAsk["test"]): string => {
 	const whole = runState(line);
 	if (whole !== null) return whole.text;
 	if (line.verdict === "acceptable") return PROVEN.text;
-	return `not-${line.kind === "pin" ? "green" : "red"} (${line.summary})`;
+	const isGreenOwed = line.kind === "pin" || line.green_half === "fails";
+	return `not-${isGreenOwed ? "green" : "red"} (${line.summary})`;
 };
 
 const preflightOf = ({ line, file, no }: Placed): PreflightLine => ({

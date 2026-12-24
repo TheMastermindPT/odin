@@ -17,8 +17,12 @@
 // the file's one Test Contract id (sliceIdOf), never its file id. `feature` is the folder above
 // `slices/`. Each named test's behaviour is the one contract ID that titles it
 // (isTitledBy, whole ID token), else `unmapped`; its bucket comes from the result's data
-// (null for a broken run) and `two_sided` from `data.shadow` (null without one), the
-// worst across repeats. A run that names no test has `whole` instead: the language it took
+// (null for a broken run) and `two_sided` from its green half (green-half.ts): `red` when
+// both halves hold, `broken` when it is not green on the commit, `unknown` when nobody can
+// tell, each but the first with its why, and null for a test that has no such half. A red
+// line has `green_half`, the run's worst half (null when nothing was red), which says that
+// both halves were asked for: a line without it is from before that rule and keeps its
+// meaning (proof-show.ts). A run that names no test has `whole` instead: the language it took
 // and its runner (whole-run.ts), so it never counts for tests it left out. A preflight line
 // has its counts and `unread`, the tests that owe a green run on the candidate, so that
 // `odin status` knows of them without a preflight of its own (slice-passed.ts).
@@ -45,6 +49,7 @@ import {
 import { isTitledBy } from "../skills/_shared/test-titles.mjs";
 import type { CommandResult } from "./contract.ts";
 import { runGit } from "./git.ts";
+import type { Half } from "./green-half.ts";
 import type { SliceView } from "./status-artifacts.ts";
 import { readStatus } from "./status-read.ts";
 import type { WholeRun } from "./whole-run.ts";
@@ -83,20 +88,16 @@ type AppendInput = {
 	readonly pluginJson?: string;
 };
 
-type ShadowWord = "red" | "broken" | "passes-on-base" | "unknown";
-const RANK: readonly ShadowWord[] = [
-	"broken",
-	"unknown",
-	"passes-on-base",
-	"red",
-];
+/** The record's word for a test's green half: the words the two-sided judgement used
+    before it was part of the proof, so an older odin still reads the line. */
+const TWO_SIDED = { green: "red", fails: "broken", untold: "unknown" } as const;
 
 type TestLine = {
 	readonly id: string;
 	readonly behaviour: string;
 	readonly bucket: string | null;
 	readonly reason: string | null;
-	readonly two_sided: ShadowWord | null;
+	readonly two_sided: (typeof TWO_SIDED)[Half["state"]] | null;
 	readonly two_sided_why: string | null;
 };
 
@@ -106,21 +107,14 @@ type Data = {
 		readonly id: string;
 		readonly bucket: string;
 		readonly reason: string | null;
+		readonly green?: Half["state"] | null;
+		readonly green_why?: string | null;
 	}[];
-	readonly shadow?: readonly ShadowData[];
+	/** Absent for a refactor pin and a preflight. */
+	readonly green?: Half | null;
 	readonly findings?: readonly unknown[];
 	readonly unchecked?: readonly unknown[];
 	readonly reprove_pin?: readonly string[];
-};
-
-type ShadowData = {
-	readonly verdict: ShadowWord;
-	readonly broken: string | null;
-	readonly reason: string | null;
-	readonly units: readonly {
-		readonly unit: string;
-		readonly two_sided: ShadowWord;
-	}[];
 };
 
 const messageOf = (error: unknown): string =>
@@ -292,31 +286,6 @@ const behaviourOf = (
 	return named.length === 1 ? (named[0] ?? "unmapped") : "unmapped";
 };
 
-/** One shadow's word and why for `test`: its unit's, else the run's. */
-const shadowFor = (
-	shadow: ShadowData,
-	{ id }: TestId,
-): { word: ShadowWord; why: string | null } => {
-	const unit = shadow.units.find((u) => u.unit === id);
-	const word = unit?.two_sided ?? shadow.verdict;
-	const why = word === "broken" ? shadow.broken : shadow.reason;
-	return { word, why: unit !== undefined && word !== "broken" ? null : why };
-};
-
-/** The worst two-sided word for `test` across the run's shadows (null with none). */
-const twoSidedOf = (
-	shadows: readonly ShadowData[] | undefined,
-	test: TestId,
-): Pick<TestLine, "two_sided" | "two_sided_why"> => {
-	const all = (shadows ?? []).map((s) => shadowFor(s, test));
-	const worst = RANK.map((word) => all.find((s) => s.word === word)).find(
-		(s) => s !== undefined,
-	);
-	return worst === undefined
-		? { two_sided: null, two_sided_why: null }
-		: { two_sided: worst.word, two_sided_why: worst.why };
-};
-
 const dataOf = (result: CommandResult): Data | null =>
 	result.status === "ok" && typeof result.data === "object"
 		? (result.data as Data | null)
@@ -334,7 +303,8 @@ const testLines = (
 			behaviour: behaviourOf(test, ids),
 			bucket: ran?.bucket ?? null,
 			reason: ran?.reason ?? null,
-			...twoSidedOf(data?.shadow, test),
+			two_sided: ran?.green ? TWO_SIDED[ran.green] : null,
+			two_sided_why: ran?.green_why ?? null,
 		};
 	});
 
@@ -440,6 +410,9 @@ const recordOf = (input: AppendInput, git: Git, where: Where) => {
 		outcome: typeof data?.outcome === "string" ? data.outcome : null,
 		tests: testLines(proof.tests.map(testIdOf), contractIds(slice), data),
 		...wholeOf(input),
+		...(data?.green === undefined
+			? {}
+			: { green_half: data.green?.state ?? null }),
 		preflight: preflightOf(proof.kind, data),
 	};
 };

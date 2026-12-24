@@ -11,6 +11,7 @@
 // a conftest. Needs uv and a Python uv can use (fixtures/zoo/python.mjs); without them
 // every case skips, naming why, and with ODIN_ZOO_REQUIRE_PYTHON=1 (CI) it fails instead.
 
+import { relative } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
 	pythonToolchain,
@@ -19,6 +20,7 @@ import {
 } from "./fixtures/zoo/python.mjs";
 import {
 	cleanupZoo,
+	odinIn,
 	preflightThenReprove,
 	ZOO_TIMEOUT,
 } from "./fixtures/zoo/repo.mjs";
@@ -104,6 +106,58 @@ const reproveCase = ({ slice, test }) => {
 	expect(runs).toHaveLength(1);
 	return runs[0];
 };
+
+// The run the two-sided judgement once read as a whole: pytest stops at the import red of
+// one file, so the other file's tests run on their own, and each still gets its own word.
+describe("fixture zoo: one call with an import red and tests pytest never reached", () => {
+	it(
+		"the import red, a failed assertion and a test that passed on the base are each judged alone",
+		(ctx) => {
+			if (TOOLCHAIN.unavailable) ctx.skip(TOOLCHAIN.unavailable);
+			const OLD = "tests/test_old.py";
+			const { repo, candidate, python } = uvSlice({
+				name: "ledger",
+				slice: {
+					"src/ledger/stats.py": STATS,
+					"src/ledger/__init__.py": "RATE = 2\n",
+					[TEST]: IMPORTS_STATS,
+					[OLD]:
+						"import ledger\n\n\ndef test_rate():\n    assert getattr(ledger, 'RATE', 0) == 2\n\n\ndef test_name():\n    assert ledger.__name__ == 'ledger'\n",
+				},
+				venv,
+			});
+			const ids = [
+				`${TEST}::${TITLE}`,
+				`${OLD}::test_rate`,
+				`${OLD}::test_name`,
+			];
+			const res = odinIn(repo.dir, [
+				"reprove-red",
+				"--commit",
+				candidate,
+				...ids.flatMap((id) => ["--test", id]),
+				"--link",
+				".venv",
+				"--",
+				relative(repo.dir, python).replaceAll("\\", "/"),
+				"-m",
+				"pytest",
+				"--junitxml={report}",
+				"{tests}",
+			]);
+			const { data } = res.envelope();
+			expect(
+				data?.tests.map((t) => [t.id, t.bucket, t.green, t.green_why]),
+				res.stdout,
+			).toEqual([
+				[ids[0], "failed-import", "green", null],
+				[ids[1], "failed", "green", null],
+				[ids[2], "passed", null, null],
+			]);
+		},
+		ZOO_TIMEOUT,
+	);
+});
 
 describe("fixture zoo: pytest stops loading (exit 2 or 4)", () => {
 	for (const kase of CASES) {

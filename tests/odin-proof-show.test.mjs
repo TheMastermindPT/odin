@@ -15,7 +15,6 @@ import {
 	idOf,
 	odin,
 	proofDir,
-	records,
 	redRuns,
 	reprove,
 	shards,
@@ -101,9 +100,9 @@ describe("B4: records survive git worktree remove", () => {
 			git(r.dir, "worktree", "remove", wt);
 			const run = show(r.dir, ["--slice", "s1"]);
 			expect(run.lines).toEqual([
-				`alpha s1 B1: red proven at ${r.Y.slice(0, 12)}; green owed`,
+				`alpha s1 B1: red proven at ${r.Y.slice(0, 12)}; green green`,
 			]);
-			expect(run.exitCode).toBe(1);
+			expect(run.exitCode).toBe(0);
 		},
 		TIMEOUT,
 	);
@@ -151,18 +150,10 @@ describe("B5: a torn or newer line reads unsure and exits 2", () => {
 
 describe("B6: green comes only from the commit side", () => {
 	it(
-		"no shadow is green owed (exit 1); a commit side passing under --shadow two-sided is green (exit 0)",
+		"a new proof that holds both halves is green (exit 0)",
 		() => {
-			const owed = sliceRepo(temp(), redRuns(["B1: adds"]));
-			reprove(owed.dir, owed, ["B1: adds"]);
-			expect(show(owed.dir)).toMatchObject({
-				exitCode: 1,
-				lines: [
-					`alpha s1 B1: red proven at ${owed.Y.slice(0, 12)}; green owed`,
-				],
-			});
 			const green = sliceRepo(temp(), redRuns(["B1: adds"]));
-			reprove(green.dir, green, ["B1: adds"], ["--shadow", "two-sided"]);
+			reprove(green.dir, green, ["B1: adds"]);
 			expect(show(green.dir)).toMatchObject({
 				exitCode: 0,
 				lines: [
@@ -173,59 +164,42 @@ describe("B6: green comes only from the commit side", () => {
 		TIMEOUT,
 	);
 
-	it(
-		"a commit side that times out is green unsure (two-sided broken: commit side: timed out ...)",
-		() => {
-			const runs = redRuns(["B1: adds"]);
-			const r = sliceRepo(temp(), {
-				baseRun: runs.baseRun,
-				commitRun: { ...runs.commitRun, sleep: 30 },
-			});
-			reprove(
-				r.dir,
-				r,
-				["B1: adds"],
-				["--shadow", "two-sided", "--timeout", "5"],
-			);
-			const [record] = records(r.dir);
-			expect(record.tests[0]).toMatchObject({ two_sided: "broken" });
-			const run = show(r.dir);
-			expect(run.exitCode).toBe(1);
-			expect(run.lines[0]).toMatch(
-				/^alpha s1 B1: red proven at [0-9a-f]{12}; green unsure \(two-sided broken: commit side: timed out/,
-			);
+	/** A line of B1 with this two-sided word and why, `fields` over the line. */
+	const halved = (two_sided, two_sided_why, fields = {}) => {
+		const record = line([["B1: adds", "failed"]], fields);
+		const [test] = record.tests;
+		return { ...record, tests: [{ ...test, two_sided, two_sided_why }] };
+	};
+	const shownOf = (record) => show(withShard(jsonl([record])).dir).lines;
+
+	it.each([
+		[null, null, "green owed"],
+		["red", null, "green green"],
+		["unknown", null, "green unsure (two-sided unknown)"],
+		["broken", "it broke", "green unsure (two-sided broken: it broke)"],
+	])(
+		"a line of an older odin whose shadow said %s keeps its red proven",
+		(word, why, green) => {
+			expect(shownOf(halved(word, why))).toEqual([
+				`alpha s1 B1: red proven at ${C12}; ${green}`,
+			]);
 		},
-		TIMEOUT,
 	);
 
 	it.each([
-		["first", [2]],
-		["second", [4]],
+		["broken", "changes-required", "fails", "not-green (it broke)"],
+		["unknown", "uncertain", "untold", "unsure (it broke)"],
+		// Proven by itself, whatever another test of the line did.
+		["red", "uncertain", "untold", `red proven at ${C12}; green green`],
+		["red", "changes-required", "fails", `red proven at ${C12}; green green`],
 	])(
-		"--repeat 2 with only the %s run's shadow broken is green unsure (two-sided broken: ...)",
-		(_, breakOn) => {
-			const runs = redRuns(["B1: adds"]);
-			// Runs 1 and 3 are the base sides, 2 and 4 the commit sides: `breakOn` breaks.
-			const counter = join(temp(), "count.txt");
-			const r = sliceRepo(temp(), {
-				baseRun: { ...runs.baseRun, counter, breakOn: [] },
-				commitRun: { ...runs.commitRun, counter, breakOn },
-			});
-			reprove(
-				r.dir,
-				r,
-				["B1: adds"],
-				["--shadow", "two-sided", "--repeat", "2"],
-			);
-			const [record] = records(r.dir);
-			expect(record.verdict).toBe("acceptable");
-			const run = show(r.dir);
-			expect(run.exitCode).toBe(1);
-			expect(run.lines[0]).toMatch(
-				/^alpha s1 B1: red proven at [0-9a-f]{12}; green unsure \(two-sided broken: /,
-			);
+		"a line judged by both halves, %s in a %s run (%s): %s",
+		(word, verdict, green_half, text) => {
+			const why = word === "red" ? null : "it broke";
+			expect(shownOf(halved(word, why, { verdict, green_half }))).toEqual([
+				`alpha s1 B1: ${text}`,
+			]);
 		},
-		TIMEOUT,
 	);
 });
 
@@ -249,8 +223,8 @@ describe("B7: two worktrees write separate shards; show merges them", () => {
 			for (const cwd of [a, b]) {
 				const run = show(cwd, ["--slice", "s1"]);
 				expect(run.lines).toEqual([
-					`alpha s1 B1: red proven at ${r.Y.slice(0, 12)}; green owed`,
-					`alpha s1 B2: red proven at ${r.Y.slice(0, 12)}; green owed`,
+					`alpha s1 B1: red proven at ${r.Y.slice(0, 12)}; green green`,
+					`alpha s1 B2: red proven at ${r.Y.slice(0, 12)}; green green`,
 				]);
 				expect(run.envelope.data.files).toEqual(
 					shards(r.dir).map((name) => join(proofDir(r.dir), name)),

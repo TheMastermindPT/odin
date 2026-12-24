@@ -166,8 +166,8 @@ export const bucketOf = (records, test) => {
 };
 
 /** The bucket of one named test at its `path`: its matching records agree, disagree
-    (`mixed`), or none exists — then the file's load failure, if any, is
-    `failed-to-load`. */
+    (`mixed`, `hasFailure` when one of them failed), or none exists — then the file's load
+    failure, if any, is `failed-to-load`. */
 const bucketAt = (records, test) => {
 	const dialect = dialectOf(test);
 	const matches = records.filter(dialect.matcher(test));
@@ -178,7 +178,8 @@ const bucketAt = (records, test) => {
 			: withReason("failed-to-load", load.reason);
 	}
 	const outcomes = new Set(matches.map(outcomeOf));
-	if (outcomes.size > 1) return { bucket: "mixed" };
+	if (outcomes.size > 1)
+		return { bucket: "mixed", hasFailure: outcomes.has("failed") };
 	const [bucket] = outcomes;
 	return bucket === "failed"
 		? withReason(bucket, matches[0].failure)

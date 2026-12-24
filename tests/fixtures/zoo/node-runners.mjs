@@ -44,19 +44,27 @@ export const linkVitest = (repo, folder = "") => {
 	return dirname(at);
 };
 
-const PLAYWRIGHT_STAND_IN = String.raw`const { readFileSync, writeFileSync } = require("node:fs");
+/** A file a slice adds beside the package's own: with it, the stand-ins below pass every
+    test, as on the slice's commit; without it, as at the base, every test fails. */
+export const SLICE_DONE = "slice-done";
+
+const PLAYWRIGHT_STAND_IN = String.raw`const { existsSync, readFileSync, writeFileSync } = require("node:fs");
 const { join, relative, sep } = require("node:path");
+const passes = existsSync("slice-done");
+const ran = passes
+	? { status: "expected", results: [{ status: "passed" }] }
+	: { status: "unexpected", results: [{ status: "failed", error: { message: "Error: red as expected" } }] };
 const rootDir = join(process.cwd(), "tests", "e2e");
 const specs = process.argv.slice(2).filter((a) => a.endsWith(".spec.ts"));
 const suites = specs.map((file) => {
 	const titles = [...readFileSync(file, "utf-8").matchAll(/test\(("[^\n]*"), async/g)].map((m) => JSON.parse(m[1]));
 	const rel = relative(rootDir, file).split(sep).join("/");
 	return { title: rel, file: rel, suites: [], specs: titles.map((title) => ({ title, file: rel, tests: [
-		{ projectName: "chromium", status: "unexpected", expectedStatus: "passed", results: [{ status: "failed", error: { message: "Error: red as expected" } }] },
+		{ projectName: "chromium", expectedStatus: "passed", ...ran },
 	] })) };
 });
 writeFileSync(process.env.PLAYWRIGHT_JSON_OUTPUT_FILE, JSON.stringify({ config: { rootDir }, suites, errors: [] }));
-process.exit(1);
+process.exit(passes ? 0 : 1);
 `;
 
 /** Why the POSIX cache folder `stat` describes is not private to `uid`, or undefined. */
@@ -196,13 +204,15 @@ export const linkPlaywright = (repo, folder = "") => {
 // `--runTestsByPath`, each named by its absolute path. A file whose relative `require`
 // does not resolve, or whose source does not parse (odin#1), fails to run with Jest's
 // own message; every other file's
-// `test("…", …)` fails with `Error: red as expected`. Any other call shape exits 9.
+// `test("…", …)` fails with `Error: red as expected`, or passes (SLICE_DONE). Any other call shape exits 9.
 const JEST_STAND_IN = String.raw`const { existsSync, readFileSync, writeFileSync } = require("node:fs");
 const { dirname, resolve } = require("node:path");
 const args = process.argv.slice(2);
 const out = args.find((a) => a.startsWith("--outputFile="));
 const by = args.indexOf("--runTestsByPath");
 if (!args.includes("--json") || !out || by < 0) process.exit(9);
+const passes = existsSync("slice-done");
+const ran = passes ? { status: "passed", failureMessages: [], failureDetails: [] } : { status: "failed", failureMessages: ["Error: red as expected\n    at Object.<anonymous>"], failureDetails: [{}] };
 const resolves = (file, spec) => [".js", "/index.js", ""].some((ext) => existsSync(resolve(dirname(file), spec + ext)));
 const testResults = args.slice(by + 1).map((file) => {
 	const source = readFileSync(file, "utf-8");
@@ -211,11 +221,11 @@ const testResults = args.slice(by + 1).map((file) => {
 	if (gone) return { assertionResults: [], message: "  ● Test suite failed to run\n\n    Cannot find module '" + gone + "' from '" + file + "'\n", name, status: "failed", summary: "", startTime: 1, endTime: 2 };
 	try { new Function(source); } catch (error) { return { assertionResults: [], message: "  ● Test suite failed to run\n\n    SyntaxError: " + error.message + "\n", name, status: "failed", summary: "", startTime: 1, endTime: 2 }; }
 	const titles = [...source.matchAll(/test\(("[^\n]*?"),/g)].map((m) => JSON.parse(m[1]));
-	const assertionResults = titles.map((title) => ({ ancestorTitles: [], title, fullName: title, status: "failed", failureMessages: ["Error: red as expected\n    at Object.<anonymous>"], failureDetails: [{}], location: null, numPassingAsserts: 0, invocations: 1, retryReasons: [], duration: 1 }));
-	return { assertionResults, message: "", name, status: "failed", summary: "", startTime: 1, endTime: 2 };
+	const assertionResults = titles.map((title) => ({ ancestorTitles: [], title, fullName: title, ...ran, location: null, numPassingAsserts: 0, invocations: 1, retryReasons: [], duration: 1 }));
+	return { assertionResults, message: "", name, status: ran.status, summary: "", startTime: 1, endTime: 2 };
 });
-writeFileSync(out.slice("--outputFile=".length), JSON.stringify({ success: false, numTotalTestSuites: testResults.length, testResults, wasInterrupted: false, openHandles: [], snapshot: {} }));
-process.exit(1);
+writeFileSync(out.slice("--outputFile=".length), JSON.stringify({ success: passes, numTotalTestSuites: testResults.length, testResults, wasInterrupted: false, openHandles: [], snapshot: {} }));
+process.exit(testResults.every((r) => r.status === "passed") ? 0 : 1);
 `;
 
 /** Writes the Jest stand-in into `repo`'s `<folder>/node_modules/jest/bin/jest.js` and

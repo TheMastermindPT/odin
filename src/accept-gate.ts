@@ -8,7 +8,7 @@
 // be told at all is an Unsure, thrown, never a pass.
 //
 // The developer may accept without a proof that cannot be made here, or whose test passes
-// without the slice's code (`--unproven`), only by answering the question this module
+// without the slice's code or fails on its commit (`--unproven`), only by answering the question this module
 // writes: it names the feature, the slice, the commit, what is missing and why; the cycle
 // hook keeps the sha256 of the text that was asked, and only that text with that answer
 // counts. An ordinary "Accept" never does, nor a yes given for another commit. The answer
@@ -107,18 +107,22 @@ const GAPS = {
 	unmade: (names: string) => `no program has seen the proof of ${names}`,
 	green: (names: string) =>
 		`the test of ${names} passes without this slice's code, so it does not show that the code works`,
+	red: (names: string) =>
+		`the test of ${names} fails on this slice's own commit, in a clean copy of it`,
 	failed: (names: string) =>
 		`${names.replace(/^the full suite/, "the full suite ran")} and failed`,
 };
 
-/** What the developer has to know of the gap: a test that passed without the code, or a
-    suite that failed, is not one that never ran. */
+/** What the developer has to know of the gap: a test that passed without the code, one that
+    fails with it, or a suite that failed, is not one that never ran. */
 const gapText = (missing: readonly Missing[], why: string): string => {
 	const kinds = Map.groupBy(missing, (m) => m.waivable ?? "unmade");
-	const gaps = (["unmade", "failed", "green"] as const).flatMap((kind) => {
-		const some = kinds.get(kind);
-		return some === undefined ? [] : [GAPS[kind](namesOf(some))];
-	});
+	const gaps = (["unmade", "red", "failed", "green"] as const).flatMap(
+		(kind) => {
+			const some = kinds.get(kind);
+			return some === undefined ? [] : [GAPS[kind](namesOf(some))];
+		},
+	);
 	const isUnmade = kinds.size === 1 && kinds.has("unmade");
 	const reason = isUnmade ? "It cannot be made here" : "The reason given";
 	return `${gaps.join(", and ")}. ${reason}: ${why}`;

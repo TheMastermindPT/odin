@@ -159,7 +159,9 @@ slice's code (`not-red (passed)`) and is right to, such as one that says what mu
 happen. First check whether the test can be written to fail without the code (for
 example, by also asserting what must show); use `--unproven` only when it honestly
 cannot. Its question tells the developer that the test passes without the code, so
-it does not show that the code works. Any other proof that ran and did not hold
+it does not show that the code works. It covers a red that is `not-green` too, for a test
+that cannot pass in a clean copy on this computer (it needs a database or a service);
+one that fails because the code is wrong is fixed, never let go. Any other proof that ran and did not hold
 (not-found, skipped, mixed, failed-to-load, flaky, or a pin that is not green), and a
 preflight, cannot be let go. When several tests of one behaviour did not hold, each is
 named on its own, and any one that failed blocks the waiver. For a slice in a linked
