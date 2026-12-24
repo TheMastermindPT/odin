@@ -423,7 +423,8 @@ after one that was cut off, cannot be told apart: keep one window per feature.
 Another started feature that waits for an answer or for the usage limit still counts for this
 check, though it takes no place of `run.max_features`. It counts until its slices are
 finished, its worktree is removed or is on another branch, or, for `depends`, the map calls
-the needed item `done`. While its worktree is on no branch, as in a rebase, it is not
+the needed item `done`. A waiting feature that needs this one does not refuse the start,
+but shared source files and a conflicting trial merge are still asked about. While its worktree is on no branch, as in a rebase, it is not
 checked, and the run prints a line that says so.
 
 Ending `odin run` does not end its session: the next run follows it again, or shows the
