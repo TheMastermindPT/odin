@@ -291,11 +291,14 @@ describe("an earlier slice's test in a file ast-grep cannot read", () => {
 	const EVIDENCE = "\n## TDD Evidence (implement)\n\n";
 	const touches = (to = "") =>
 		`- Touches parse-v1: tests/a.test.mjs :: B2: subtracts${to} \u2014 new syntax.\n`;
-	/** The preflight of slice s2 when it leaves tests/a.test.mjs as `text`, without and
-	    with a Touches line for B2 that names its new title `to`, if any: `{ findings, owes
-	    (the title that owes a green run), said }` each. */
-	const later = (text, to) => {
-		const w = built(B1 + B2);
+	/** `laterOn` for one text of the file, on the base text `B1 + B2`. */
+	const later = (text, to) => laterOn(B1 + B2)(text, to);
+	/** With tests/a.test.mjs as `base` at the base of slice s2: the preflight of s2 when it
+	    leaves the file as `text`, without and with a Touches line for B2 that names its new
+	    title `to`, if any: `{ findings, owes (the title that owes a green run), said }`
+	    each. */
+	const laterOn = (base) => {
+		const w = built(base);
 		const s1 = `${PINNED}${EVIDENCE}- B1: red, then green.\n`;
 		approved(w.dir, S1, s1, ["parse-v1"]);
 		const s2 = sliceText({ contracts: ["next-v1"], ids: ["B8"] }).replace(
@@ -303,24 +306,120 @@ describe("an earlier slice's test in a file ast-grep cannot read", () => {
 			"It works.\n  - Test: `B8: new` in `tests/b.test.mjs`\n",
 		);
 		commit(w.dir, "tests/b.test.mjs", 'it("B8: new", () => {});\n', "s2");
-		const Z = commit(w.dir, "tests/a.test.mjs", text, "s2");
-		const named = touches(to === undefined ? "" : ` -> ${to}`);
-		return ["", EVIDENCE + named].map((lines) => {
-			approved(w.dir, S2, s2 + lines, ["next-v1"]);
-			const args = ["--slice-file", S2, "--slice", "next-v1"];
-			const range = ["--base", w.Y, "--candidate", Z];
-			const { envelope } = odin(w.dir, ["preflight", ...args, ...range]);
-			const owed = envelope.data.reprove_pin.find((call) =>
-				call.includes("tests/a.test.mjs::B2:"),
-			);
-			if (owed) expect(owed).toContain(`--commit ${Z} --base ${Z}`);
-			return {
-				findings: envelope.data.findings.filter((f) => f.includes("B2")),
-				owes: /::(B2: [\w ]+)/.exec(owed ?? "")?.[1],
-				said: envelope.diagnostics.find((d) => d.includes("cannot be scanned")),
-			};
-		});
+		return (text, to) => {
+			const Z = commit(w.dir, "tests/a.test.mjs", text, "s2");
+			const named = touches(to === undefined ? "" : ` -> ${to}`);
+			return ["", EVIDENCE + named].map((lines) => {
+				approved(w.dir, S2, s2 + lines, ["next-v1"]);
+				const args = ["--slice-file", S2, "--slice", "next-v1"];
+				const range = ["--base", w.Y, "--candidate", Z];
+				const { envelope } = odin(w.dir, ["preflight", ...args, ...range]);
+				const owed = envelope.data.reprove_pin.find((call) =>
+					call.includes("tests/a.test.mjs::B2:"),
+				);
+				if (owed) expect(owed).toContain(`--commit ${Z} --base ${Z}`);
+				return {
+					findings: envelope.data.findings.filter((f) => f.includes("B2")),
+					owes: /::(B2: [\w ]+)/.exec(owed ?? "")?.[1],
+					said: envelope.diagnostics.find((d) =>
+						d.includes("cannot be scanned"),
+					),
+				};
+			});
+		};
 	};
+
+	// What s2 leaves of B2, each a change of its text.
+	const LEFT = {
+		there: B2.replace("{}", "{ go(); }"),
+		skipped: B2.replace("it(", "it.skip("),
+		conditional: B2.replace("it(", "it.skipIf(x)("),
+		"unknown call": B2.replace("it(", "itSlow("),
+		"describe only": B2.replace("it(", "describe("),
+		commented: `// ${B2}`,
+		gone: "",
+	};
+	const lost = ["lost", "lost"];
+	const run = ["run", "run"];
+	const UNREAD_NOW = {
+		there: run,
+		skipped: run,
+		conditional: run,
+		"unknown call": run,
+		"describe only": run,
+		commented: run,
+		gone: lost,
+	};
+	/** `lost` or `touched` for a finding, `run` for a green run owed, `nothing`. */
+	const told = ({ findings, owes }) =>
+		[
+			...findings.map((f) => /^earlier-proof-(\w+)/.exec(f)?.[1] ?? f),
+			...(owes ? ["run"] : []),
+		].join(" + ") || "nothing";
+
+	// Each cell: without a Touches line, with one.
+	const TABLE = [
+		{
+			base: "read",
+			candidate: "read",
+			cells: {
+				there: ["touched", "nothing"],
+				skipped: lost,
+				conditional: lost,
+				"unknown call": ["touched + run", "run"],
+				"describe only": lost,
+				commented: lost,
+				gone: lost,
+			},
+		},
+		{ base: "read", candidate: "unread", cells: UNREAD_NOW },
+		{
+			base: "unread",
+			candidate: "read",
+			cells: {
+				there: ["run", "nothing"],
+				skipped: lost,
+				conditional: run,
+				"unknown call": run,
+				"describe only": lost,
+				commented: lost,
+				gone: lost,
+			},
+		},
+		{ base: "unread", candidate: "unread", cells: UNREAD_NOW },
+		{
+			base: "unknown call",
+			candidate: "read",
+			cells: {
+				there: ["run", "nothing"],
+				skipped: lost,
+				conditional: run,
+				"unknown call": run,
+				"describe only": lost,
+				commented: lost,
+				gone: lost,
+			},
+		},
+	];
+	const BASES = {
+		read: B1 + B2,
+		unread: B1 + B2 + UNREAD,
+		"unknown call": `${B1}itSlow("B2: subtracts", () => { old(); });\n`,
+	};
+	for (const { base, candidate, cells } of TABLE)
+		itReal(
+			`in every case, base ${base} and candidate ${candidate}`,
+			() => {
+				const leave = laterOn(BASES[base]);
+				const end = candidate === "unread" ? `${UNREAD}// s2\n` : "";
+				const got = Object.entries(LEFT).map(([name, text]) => [
+					name,
+					leave(B1 + text + end).map(told),
+				]);
+				expect(Object.fromEntries(got)).toEqual(cells);
+			},
+			TIMEOUT,
+		);
 
 	itReal(
 		"is no finding: it owes its green run, with a Touches line or not",

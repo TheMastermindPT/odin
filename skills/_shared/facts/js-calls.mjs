@@ -2,7 +2,7 @@
 // (facts/js-rules.mjs): a test, a describe, a `test.skip(…)` that marks what it stands in,
 // or a name with a part Odin does not know; and the title it holds, as written.
 //
-// A name on anything Odin does not know (`vitest.it(…)`, `(await import("x")).test(…)`,
+// A name on anything Odin does not know (`vitest.it(…)`, `(await import(…)).test(…)`,
 // `t.test(…)`) is read from that name on, and only as a test or describe with a title and
 // a function: the rule `far` found it, whatever stands before the dot.
 //
