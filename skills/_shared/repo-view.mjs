@@ -16,17 +16,16 @@
 // the ones a contract names, so one call holds every file a run asks about and no other.
 //
 // Importable: git, pathList, repoViews, resolveTestPath, locateIn, holdsIn, idsIn,
-// titlesIn, describeTitlesIn, computedIn, maybeComputedIn, frameIn, queueTests.
+// titlesIn, describeTitlesIn, isUnread, computedHint, frameIn, queueTests.
 
 import { spawnSync } from "node:child_process";
 import {
-	computedJs,
+	doubtJs,
 	holdsJs,
 	jsDescribesFor,
 	jsFrame,
 	jsTitlesFor,
 	locateJs,
-	mayStillHold,
 } from "./facts/js-decide.mjs";
 import {
 	holdsPython,
@@ -104,7 +103,7 @@ const READERS = {
 		ids: pythonIds,
 		titles: pythonTitlesFor,
 		describes: () => [],
-		computed: () => undefined,
+		doubt: () => undefined,
 		frame: (_facts, path, source, title) => testFrame(source, title, path),
 	},
 	js: {
@@ -113,7 +112,7 @@ const READERS = {
 		ids: (_facts, path, source, title) => testIds(source, title, path),
 		titles: jsTitlesFor,
 		describes: jsDescribesFor,
-		computed: computedJs,
+		doubt: doubtJs,
 		frame: jsFrame,
 	},
 };
@@ -135,7 +134,7 @@ const SCANNER = {
 			: placedTitles(source, path, id)
 					.filter(({ at }) => isOnlyDescribe(at))
 					.map(({ title }) => title),
-	computed: () => undefined,
+	doubt: () => undefined,
 	frame: (_facts, path, source, title) => testFrame(source, title, path),
 };
 
@@ -170,26 +169,23 @@ export const holdsIn = (view, path, title) =>
 /** The test ids `title` names in the file at `path` of `view` (test-titles.mjs testIds). */
 export const idsIn = (view, path, title) => answerIn("ids", view, path, title);
 
-/** Why some test in the file at `path` of `view` may hold any title (its own is computed),
-    or undefined. */
-export const computedIn = (view, path) => answerIn("computed", view, path);
+/** True when the file at `path` is one of `view` that ast-grep could not read: a proof in
+    it is owed as a recorded run (slice-preflight.mjs). */
+export const isUnread = (view, path) =>
+	view.tree.has(path) && answerIn("doubt", view, path) === "unread";
 
-/** Why the test `title` that `path` of `view` held may be among the computed titles of
-    `later.path` in `later.view`, noted for the run, or undefined: it is gone. */
-export const maybeComputedIn = (view, path, title, later) => {
-	if (readerOf(view, path) !== READERS.js || !view.facts.reads(later.path))
-		return undefined;
-	const sideOf = (side, at) => ({ path: at, source: side.sourceOf(at) ?? "" });
-	const why = mayStillHold(
-		view.facts,
-		sideOf(view, path),
-		sideOf(later.view, later.path),
-		title,
-	);
-	if (why !== undefined)
-		view.facts.note(later.path, `no test is titled "${title}", but ${why}`);
-	return why;
-};
+const NAMING =
+	"a contract names a test by a written title or its `${...}` form";
+
+/** What a finding for a test not found in the files `paths` of `view` adds when one of
+    them has tests with a computed title: how a contract names a test; "" else. */
+export const computedHint = (view, paths) =>
+	paths.some(
+		(path) =>
+			view.tree.has(path) && answerIn("doubt", view, path) === "computed",
+	)
+		? `. The file has tests with a computed title; ${NAMING}`
+		: "";
 
 /** What stands around the test `title` in the file at `path` of `view` (test-ranges.mjs
     testFrame). */

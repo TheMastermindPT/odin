@@ -15,11 +15,12 @@
 // Every scan also holds one known line (PROBE): an ast-grep that reads it wrong is too old,
 // and none of its answers count.
 //
-// Importable: extOf, isJs, isToolFault, runJsFacts.
+// Importable: extOf, isJs, runJsFacts.
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { checkReadOnly, NO_IGNORE, withoutIgnores } from "../ast-grep-safe.mjs";
 import { TEMP_PREFIX } from "../odin-temp.mjs";
 import { spawnToolSync } from "../spawn-tool.mjs";
@@ -80,7 +81,7 @@ const writeScan = (dir, sources) => {
 };
 
 const firstLine = (text) =>
-	String(text ?? "")
+	stripVTControlCharacters(String(text ?? ""))
 		.trim()
 		.split(/\r?\n/)[0];
 
@@ -174,14 +175,11 @@ const scansOf = (sources, options, calls) => {
 	);
 };
 
-/** True when the `why` of a call says nothing of the files it was given: the tool itself
-    may be no ast-grep, or too old. */
-export const isToolFault = (why) => why !== TOO_LARGE && why !== TIMED_OUT;
-
 /** The facts of every `{ key, ext, text }` source, read by the ast-grep at `bin`:
     `{ calls, ms, files: Map(key -> facts/js-tests.mjs fileFacts, or { status: "broken",
-    why }), why? }`, `why` the first broken call's reason. `spawn` stands in for
-    spawnToolSync in tests. */
+    why }), why?, fault? }`, `why` the first broken call's reason and `fault` the first that
+    says nothing of the files it was given (a crash, the known line read wrong): the tool
+    itself is at fault. `spawn` stands in for spawnToolSync in tests. */
 export const runJsFacts = ({
 	bin,
 	sources,
@@ -210,5 +208,6 @@ export const runJsFacts = ({
 		ms: Math.round(performance.now() - started),
 		files,
 		...(whys.length ? { why: whys[0] } : {}),
+		fault: whys.find((why) => why !== TOO_LARGE && why !== TIMED_OUT),
 	};
 };

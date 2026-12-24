@@ -134,6 +134,12 @@ const annotates = ({ parts, title, first, end }, { codeOf }) => {
 	return first === null || !A_FUNCTION.test(codeOf(first.end, end));
 };
 
+/** True for a call with one argument that is no title (`test(value)`): with no body it is
+    no test whose title is computed. */
+const isAlone = ({ title, first, end }, { codeOf }) =>
+	title === null &&
+	(first === null || !/^\s*,\s*[^\s)]/.test(codeOf(first.end, end)));
+
 /** True for a name that is known to hold no test, or too common to tell. */
 const isOther = ({ parts, made, isFar }) => {
 	const [head, second, third] = parts;
@@ -157,6 +163,7 @@ const KINDS = [
 	[null, ({ parts, made }) => MAKERS.has(parts.at(-1)) && !made],
 	[null, ({ isFar, title }) => isFar && title === null],
 	["annotation", annotates],
+	[null, isAlone],
 	["test", isTest],
 	["describe", ({ parts }) => groupsTests(parts)],
 	[null, ({ title }) => title === null],

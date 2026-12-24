@@ -81,8 +81,13 @@ const testOf = (test, { scopes, annotations, ...ctx }) => {
 	const marks = annotations.filter(
 		({ scope }) => scope === undefined || calls.includes(scope),
 	);
-	const strange = calls.find(({ kind }) => kind === "unknown");
-	const doubt = marks.find((mark) => mark.unsure)?.unsure;
+	const [strange, group] = [[test], outer].map((found) =>
+		found
+			.filter(({ kind }) => kind === "unknown")
+			.map(({ parts }) => `unknown chain ${parts.join(".")}`)
+			.at(0),
+	);
+	const doubt = group ?? marks.find((mark) => mark.unsure)?.unsure;
 	const { raw, quote, filled } = test.title ?? NOT_WRITTEN;
 	const { textOf, lineOf } = ctx;
 	return {
@@ -94,7 +99,7 @@ const testOf = (test, { scopes, annotations, ...ctx }) => {
 		...skipOf(calls, marks),
 		around: outer.map((o) => textOf(o.from, o.callee.end)).join("\n"),
 		unseen: unseenOf(calls, test, ctx),
-		...(strange ? { unknown: `unknown chain ${strange.parts.join(".")}` } : {}),
+		...(strange ? { unknown: strange } : {}),
 		...(doubt ? { doubt } : {}),
 	};
 };
@@ -125,8 +130,8 @@ const byRule = (hits) => {
 /** The facts of the file holding `text`, from ast-grep's `hits` in it: `{ status: "ok",
     tests, describes, comments, code }`: each test `{ title (as written, null when not
     written out), quote, filled, lines, text, skipped, gated?, around, unseen, unknown?,
-    doubt? }` in source order, `unknown` a chain Odin does not know and `doubt` a skip it
-    cannot tell; the titles of the describes; the comments' texts; and the text without
+    doubt? }` in source order, `unknown` its own name with a part Odin does not know and
+    `doubt` a name around it with one, or a skip it cannot tell; the titles of the describes; the comments' texts; and the text without
     them. Or `{ status: "unsure", why }`. */
 export const fileFacts = (text, hits) => {
 	const bytes = Buffer.from(text);

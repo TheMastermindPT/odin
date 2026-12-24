@@ -16,7 +16,7 @@
 // Importable: refactorPinOutcome, missingPinFile, rerunPinLines, noRefactorDiagnostic.
 
 import { rerunCommand } from "./earlier-proofs.mjs";
-import { holdsIn, locateIn } from "./repo-view.mjs";
+import { computedHint, locateIn } from "./repo-view.mjs";
 import { isSource, isTestTree } from "./source-vocab.mjs";
 import { hasTitle } from "./test-titles.mjs";
 
@@ -62,10 +62,8 @@ export const refactorPinOutcome = (repo, b, test, path) => {
 	if (!at.ok) return unscanned(repo, b, test, path);
 	const named = `${test.path} :: ${test.title}`;
 	if (at.found) return skipOutcome(b, named, at);
-	// null: a computed title may be this one, noted for the run.
-	return !at.commented && holdsIn(repo, path, test.title) === null
-		? { diagnostic: `refactor pin cannot be told: ${named} (${at.computed})` }
-		: lost(b, `${named} (title missing at candidate)`);
+	const hint = computedHint(repo, [path]);
+	return lost(b, `${named} (title missing at candidate)${hint}`);
 };
 
 /** The refactor pins' plain green commands at the candidate (one per test, its path

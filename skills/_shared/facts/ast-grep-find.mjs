@@ -10,15 +10,17 @@
 // passed over, so a project that has ast-grep as a dev dependency is told why it does not
 // count. `sg` must say it is ast-grep: it is another program on many Linux systems.
 //
-// Looking starts no program, but for an `sg`. probeAstGrep asks a found one its version.
+// Looking starts no program, but for an `sg`. probeAstGrep, for `odin doctor`, `odin init`
+// and the sweep, has a found one read the known line that a run also checks.
 //
-// Importable: findAstGrep, probeAstGrep, usableAstGrep.
+// Importable: findAstGrep, faultOf, probeAstGrep, usableAstGrep.
 
 import { existsSync } from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { AST_GREP_MIN_VERSION, isOldAstGrep } from "../ast-grep-tool.mjs";
 import { findCommand, spawnToolSync } from "../spawn-tool.mjs";
 import { listWorktrees } from "../worktrees.mjs";
+import { runJsFacts } from "./js.mjs";
 import { inRepository, shown } from "./python-find.mjs";
 
 const TIMEOUT_MS = 30_000;
@@ -102,14 +104,26 @@ export const findAstGrep = ({
 	return { why: own === undefined ? none : `${none}, and ${own} ${NEVER_RUN}` };
 };
 
-/** What the found program at `bin` is: `{ version }`, or `{ why }` when it is no ast-grep
-    or one too old. */
-export const probeAstGrep = (bin, spawn = spawnToolSync) => {
+/** Why the program at `bin` is not usable, once a scan of it ended with `fault`: it is no
+    ast-grep, one too old, or one that fails. */
+export const faultOf = (bin, fault, spawn = spawnToolSync) => {
 	const version = versionOf(bin, spawn);
-	if (version === null) return { why: `${bin} does not run as ast-grep` };
+	if (version === null) return `${bin} does not run as ast-grep`;
 	return isOldAstGrep(version)
-		? { why: `${bin} is ${version}, older than ${AST_GREP_MIN_VERSION}` }
-		: { version };
+		? `${bin} is ${version}, older than ${AST_GREP_MIN_VERSION}`
+		: `${bin} (${version}) fails: ${fault}`;
+};
+
+const EMPTY = [{ key: "", ext: "ts", text: "\n" }];
+
+/** What the found program at `bin` is: `{ version }`, or `{ why }` when it is not usable.
+    The known line of every scan (facts/js.mjs) decides, as it does in a run; the version
+    only names what is wrong. */
+export const probeAstGrep = (bin, spawn = spawnToolSync) => {
+	const { why } = runJsFacts({ bin, sources: EMPTY, spawn });
+	return why === undefined
+		? { version: versionOf(bin, spawn) ?? "unknown" }
+		: { why: faultOf(bin, why, spawn) };
 };
 
 /** findAstGrep's answer with its `version`, once the program is asked: `{ bin, how,

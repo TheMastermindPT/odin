@@ -125,7 +125,8 @@ const isPlanned = (
 	behaviour: ContractBehavior,
 	{ kind, test }: Pick<ProofCall, "kind" | "test">,
 ): boolean => {
-	if (behaviour.pin || behaviour.refactorPin !== (kind === "pin")) return false;
+	const isPin = behaviour.pin || behaviour.refactorPin;
+	if (isPin !== (kind === "pin")) return false;
 	if (test === null) return behaviour.tests.some((t) => t.title === undefined);
 	const at = test.indexOf("::");
 	const [path, title] = [test.slice(0, at), test.slice(at + 2)];

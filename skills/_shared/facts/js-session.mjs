@@ -3,7 +3,7 @@
 // call (facts/js.mjs).
 //
 // Nothing stands in for it. With no usable ast-grep (none, one inside the repository, one
-// too old, a program that is something else) a `required` engine throws one message with
+// too old, one that crashes, a program that is something else) a `required` engine throws one message with
 // the reason and the install command (ast-grep-tool.mjs), so the run stops as a broken
 // setup: never a missing test, never a pass. The comparison (facts/js-compare.mjs) takes
 // an engine that is not required and reports it unavailable. It is looked for only when a
@@ -12,8 +12,8 @@
 // Importable: jsEngine, jsFacts.
 
 import { astGrepNeeded } from "../ast-grep-tool.mjs";
-import { findAstGrep, probeAstGrep } from "./ast-grep-find.mjs";
-import { extOf, isJs, isToolFault, runJsFacts } from "./js.mjs";
+import { faultOf, findAstGrep } from "./ast-grep-find.mjs";
+import { extOf, isJs, runJsFacts } from "./js.mjs";
 import { blobOf, factsSession, newRun } from "./session.mjs";
 
 const answerOf = (file) =>
@@ -35,15 +35,11 @@ export const jsEngine = ({ root, configured, env, spawn, required = true }) => {
 			})),
 			spawn,
 		});
-		const { why, calls, files } = got;
-		const said =
-			why !== undefined && isToolFault(why)
-				? probeAstGrep(found.bin, spawn)
-				: {};
-		if (said.why !== undefined) stop(said.why);
+		const { why, fault, calls, files } = got;
+		if (fault !== undefined && required) stop(faultOf(found.bin, fault, spawn));
 		return {
 			calls,
-			...(why === undefined ? {} : { why: said.why ?? why }),
+			...(why === undefined ? {} : { why }),
 			files: new Map([...files].map(([key, file]) => [key, answerOf(file)])),
 		};
 	};

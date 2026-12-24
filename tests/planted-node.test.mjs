@@ -23,6 +23,20 @@ import { scaled } from "./helpers/timeout.mjs";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const TIMEOUT = scaled(60_000);
 
+/** The answer to the known line that every scan of facts/js.mjs holds. */
+const KNOWN_LINE = {
+	ruleId: "call-TypeScript",
+	file: "odin-probe.ts",
+	range: {
+		byteOffset: { start: 0, end: 25 },
+		start: { line: 0 },
+		end: { line: 0 },
+	},
+	metaVariables: {
+		single: { FIRST: { range: { byteOffset: { start: 11, end: 14 } } } },
+	},
+};
+
 const dirs = [];
 afterEach(() => {
 	for (const dir of dirs.splice(0))
@@ -44,7 +58,10 @@ const planted = () => {
 	writeFileSync(join(tools, "ast-grep.cmd"), '@node "%~dp0fake.mjs" %*\r\n');
 	writeFileSync(
 		join(tools, "fake.mjs"),
-		'if (process.argv[2] === "--version") console.log("ast-grep 0.44.0");\n',
+		[
+			'if (process.argv[2] === "--version") console.log("ast-grep 0.44.0");',
+			`if (process.argv[2] === "scan") console.log(${JSON.stringify(JSON.stringify([KNOWN_LINE]))});\n`,
+		].join("\n"),
 	);
 	execFileSync("git", ["init", "-q"], { cwd: repo });
 	execFileSync("git", ["add", "a.test.js"], { cwd: repo });

@@ -204,6 +204,7 @@ describe("no answer is never agreement", () => {
 		shadowRun(dir, [["a.test.ts", ANNOTATED, "B3: w"]], {
 			configured: process.execPath,
 			spawn,
+			required: false,
 		});
 		expect(logOf(dir).at(-1)).toMatchObject({
 			status: "broken",

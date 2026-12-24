@@ -4,9 +4,10 @@
 //
 // D1 a slice with JS/TS tests and no usable ast-grep stops as a broken setup with the
 //    reason and the install command: no finding, no pass. A slice without one never looks.
-// D2 a file ast-grep cannot read is unchecked with the reason, never a missing test.
-// D3 a test asked for by an id or a title that a computed title may hold is unchecked,
-//    never absent; but an old computed title hides no deleted test.
+// D2 a file ast-grep cannot read is unchecked with the reason, never a missing test; a
+//    proof in it is owed as a recorded run (tests/accept-unread.test.mjs).
+// D3 a test not found in a file ast-grep read is missing or lost, also when the file has
+//    computed titles: the finding then says how a contract names a test.
 // D4 one start of ast-grep reads every file of a run, the shadow's too.
 // D5 the ways Vitest, Jest, node:test and Playwright write a test all pass.
 
@@ -106,6 +107,8 @@ const optionsOf = ({ dir, base, candidate }, lines) => ({
 const check = (slice, lines, facts) =>
 	runPreflight({ ...optionsOf(slice, lines), ...(facts ? { facts } : {}) });
 
+const COMPUTED =
+	"The file has tests with a computed title; a contract names a test by a written title or its `${...}` form";
 const LIVE = 'it("B1: a", () => {});\n';
 const NEW = { "a.test.ts": LIVE };
 
@@ -176,6 +179,25 @@ describe("D1: ast-grep is needed only where a slice has JS/TS tests", () => {
 		);
 	});
 
+	it.each([
+		["crashes", { status: 101, stdout: "", stderr: "panicked\n" }, "panicked"],
+		["reads the known line wrong", { stdout: "[]" }, "a known line wrong"],
+		["cannot start", { status: null, error: new Error("EACCES") }, "EACCES"],
+	])("a recent ast-grep that %s stops the run too", (_name, answer, why) => {
+		const slice = history({}, NEW);
+		const spawn = (_bin, args) =>
+			args[0] === "--version"
+				? { status: 0, stdout: "ast-grep 0.44.0\n", stderr: "" }
+				: { status: 0, stderr: "", ...answer };
+		const facts = jsFacts({
+			root: slice.dir,
+			configured: process.execPath,
+			spawn,
+		});
+		expect(() => check(slice, BY_ID, facts)).toThrow(why);
+		expect(() => check(slice, BY_ID, facts)).toThrow("Odin needs ast-grep");
+	});
+
 	it("a slice with no JS/TS test never looks for it and says nothing", () => {
 		const text = "package a\n\nfunc TestB1(t *testing.T) {}\n";
 		const slice = history({ "old.test.ts": LIVE }, { "a_test.go": text });
@@ -211,21 +233,52 @@ describe("D2, D3: what cannot be told is unchecked, never missing (real ast-grep
 	);
 
 	itReal(
-		"a test whose title is computed, asked for by its id or its title",
+		"a test not found beside a computed title is a finding that tells how a contract names it",
 		() => {
 			const text = "for (const c of cases) it(c.name, () => {});\n";
-			for (const lines of [
-				BY_ID,
-				named("B1: a", "a.test.ts"),
-				pin("B1: a", "a.test.ts"),
+			for (const [lines, finding] of [
+				[BY_ID, "no-test-line: B1"],
+				[
+					named("B1: a", "a.test.ts"),
+					"missing-test-title: B1 a.test.ts :: B1: a",
+				],
+				[
+					pin("B1: a", "a.test.ts"),
+					"refactor-pin-lost: B1 a.test.ts :: B1: a (title missing at candidate)",
+				],
 			]) {
 				const got = found({ "a.test.ts": text }, lines);
-				expect(got.findings).toEqual([]);
-				expect(got.outcome).toBe("partial");
-				expect(got.unchecked.join("\n")).toContain(
-					"the title of the test at line 1 is computed",
+				expect(got.findings).toEqual([`${finding}. ${COMPUTED}`]);
+				expect(got.outcome).toBe("findings");
+			}
+		},
+		TIMEOUT,
+	);
+
+	itReal(
+		"a call with one argument is no test with a computed title",
+		() => {
+			const text = "const test = (v) => v;\ntest(value);\ntest(value,);\n";
+			expect(found({ "a.test.ts": text }, BY_ID).findings).toEqual([
+				"no-test-line: B1",
+			]);
+		},
+		TIMEOUT,
+	);
+
+	itReal(
+		"a pin of either kind in a file that cannot be read owes its green run",
+		() => {
+			const plain = [...named("B1: a", "a.test.ts")].concat(
+				"  - Expected red: none - pin",
+			);
+			for (const lines of [plain, pin("B1: a", "a.test.ts")]) {
+				const broken = found({ "a.test.ts": `${LIVE}const = ;\n` }, lines);
+				expect(broken.reprovePin.join("\n")).toMatch(
+					/^--expect green .*--test 'a\.test\.ts::B1: a'/,
 				);
 			}
+			expect(found({ "a.test.ts": LIVE }, plain).reprovePin).toEqual([]);
 		},
 		TIMEOUT,
 	);
@@ -266,6 +319,10 @@ describe("D2, D3: what cannot be told is unchecked, never missing (real ast-grep
 		() => {
 			expect(altered(LIVE, "").state).toEqual({ state: "lost" });
 			expect(altered(LIVE + LOOP, LOOP).state).toEqual({ state: "lost" });
+			expect(altered(LIVE, LOOP).state).toEqual({ state: "lost" });
+			expect(altered(`${LIVE}const = ;\n`, LOOP).state).toEqual({
+				state: "lost",
+			});
 			expect(altered(LIVE, `// ${LIVE}${LOOP}`).state).toEqual({
 				state: "lost",
 			});
@@ -274,19 +331,12 @@ describe("D2, D3: what cannot be told is unchecked, never missing (real ast-grep
 	);
 
 	itReal(
-		"one that a new computed title may hold is not lost; in a file that no longer parses it is touched; both are unchecked",
+		"one in a file that no longer parses is unread and unchecked, neither lost nor kept",
 		() => {
-			const moved = altered(LIVE, LOOP);
-			expect(moved.state.note).toContain("may have a computed title now");
-			const broken = altered(LIVE, `${LIVE}const = ;\n`);
-			expect(broken.state).toEqual({
-				state: "touched",
-				unscanned: "candidate",
-			});
-			for (const { notes } of [moved, broken]) {
-				expect(notes).toHaveLength(1);
-				expect(notes[0].path).toBe("a.test.ts");
-			}
+			const { state, notes } = altered(LIVE, `${LIVE}const = ;\n`);
+			expect(state).toEqual({ state: "touched", unscanned: "candidate" });
+			expect(notes).toHaveLength(1);
+			expect(notes[0].path).toBe("a.test.ts");
 		},
 		TIMEOUT,
 	);

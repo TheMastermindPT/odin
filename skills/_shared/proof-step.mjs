@@ -99,10 +99,7 @@ const wholeTitle = (step, p) => {
 const notLive = (at, path, title) => {
 	if (!at.ok) return `${path} cannot be scanned`;
 	if (at.commented) return `"${title}" is only in a comment in ${path}`;
-	if (!at.found) {
-		const computed = at.computed ? ` (${at.computed})` : "";
-		return `no test "${title}" in ${path}${computed}`;
-	}
+	if (!at.found) return `no test "${title}" in ${path}`;
 	return at.skipped && !at.gated
 		? `"${title}" is skipped or gated in ${path}`
 		: undefined;

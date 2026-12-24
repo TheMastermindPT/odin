@@ -481,14 +481,17 @@ describe("a file the base cannot be read in (5)", () => {
 			const line = touches(long);
 			f.note(4, line);
 			const r = check();
-			expect(r.earlierProofs).toEqual([
-				expect.objectContaining({ test: KEEPS_A, acknowledged: false }),
-			]);
+			const owes = ({ reprovePin }) =>
+				reprovePin.some((call) => call.endsWith(`::${KEEPS_A}'`));
+			expect(r.earlierProofs).toEqual([]);
+			expect(owes(r)).toBe(true);
 			expect(r.diagnostics).toContain(
 				`line does not count (${FILE} cannot be scanned at the base, so the title it names cannot be told): ${line}`,
 			);
 			f.note(4, touches(KEEPS_A));
-			expect(check().earlierProofs[0].acknowledged).toBe(true);
+			const told = check();
+			expect(told.earlierProofs[0].acknowledged).toBe(true);
+			expect(owes(told)).toBe(false);
 		},
 		TIMEOUT,
 	);

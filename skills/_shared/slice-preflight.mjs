@@ -40,6 +40,10 @@
 // `refactor-pin-lost:` finding. A contract of refactor pins only, in a slice that
 // changes no non-test source, gets a `diagnostic: a pin-first slice with no refactor`.
 //
+// A test in a JS/TS file ast-grep cannot read is only `unchecked:`, so its proof must be a
+// recorded run: a plain pin's test there, and an earlier slice's that no `- Touches` line
+// acknowledges (no finding for that alone), get a `reprove-pin:` line too.
+//
 // A throwaway spike's marker on a line the slice adds outside `.odin/` is a
 // `spike-marker: <file>:<line>` finding unless `secrets.allow` accepts it
 // (spike-markers.mjs).
@@ -51,8 +55,8 @@
 // could not be read and are listed as `unchecked:`, never reported clean; so is each
 // Python file the ast facts could not decide for, `<path>: python unavailable: <why>;
 // text scanner used`, `<path>: unsure: <why>; text scanner used` or `<path>: broken:
-// <why>`, facts/python-tests.mjs; each JS/TS file ast-grep cannot read, and each title
-// that a test with a computed title may hold, facts/js-decide.mjs) or
+// <why>`, facts/python-tests.mjs; each JS/TS file ast-grep cannot read,
+// facts/js-decide.mjs) or
 // `preflight: findings` (exit 1), then `finding:`, `unchecked:`, `diagnostic:`,
 // `reprove:`, `reprove-pin:`, `rerun-earlier:` and `rerun-pin:` lines. A broken call prints `slice-preflight: broken: <detail>` on stderr
 // and exits 2, never a result; a `.odin/config.json` that cannot be used (odin-config.mjs)
@@ -80,11 +84,12 @@ import {
 } from "./refactor-pins.mjs";
 import { lastName, renameHistory } from "./rename-history.mjs";
 import {
-	computedIn,
+	computedHint,
 	describeTitlesIn,
 	git,
 	holdsIn,
 	idsIn,
+	isUnread,
 	queueTests,
 	repoViews,
 	resolveTestPath,
@@ -154,7 +159,7 @@ const resolvedFinding = (repo, b, { title, path: written }, path) => {
 			? null
 			: `untouched-test-file: ${b.id} ${written}`;
 	return holdsIn(repo, path, title) === false
-		? `missing-test-title: ${b.id} ${written} :: ${title}`
+		? `missing-test-title: ${b.id} ${written} :: ${title}${computedHint(repo, [path])}`
 		: null;
 };
 
@@ -190,32 +195,29 @@ const testOutcome = (repo, b, test) => {
 	};
 };
 
+/** The test files the slice changed that `repo` holds. */
+const changedTests = (repo) =>
+	[...repo.changed].filter((path) => isTest(path) && repo.tree.has(path));
+
 /** A behavior's tests when its contract names none: the titles starting with its ID in
     the test files the slice changed. Only changed files are searched, so the same ID in
     another feature's tests never counts. */
 const testsById = (repo, b) =>
-	[...repo.changed]
-		.filter((path) => isTest(path) && repo.tree.has(path))
-		.flatMap((path) =>
-			titlesIn(repo, path, b.id).map((title) => ({
-				title,
-				path,
-			})),
-		);
+	changedTests(repo).flatMap((path) =>
+		titlesIn(repo, path, b.id).map((title) => ({ title, path })),
+	);
 
 /** A diagnostic per describe titled by a behavior's ID in the test files the slice
     changed, when the behavior has no Test line: such a title is no test (odin#68). */
 const describeNotes = (repo, b) =>
 	b.hasTest
 		? []
-		: [...repo.changed]
-				.filter((path) => isTest(path) && repo.tree.has(path))
-				.flatMap((path) =>
-					describeTitlesIn(repo, path, b.id).map(
-						(title) =>
-							`${b.id}: describe title "${title}" in ${path} is not a test; title the tests inside it "${b.id}: ..." to re-prove them`,
-					),
-				);
+		: changedTests(repo).flatMap((path) =>
+				describeTitlesIn(repo, path, b.id).map(
+					(title) =>
+						`${b.id}: describe title "${title}" in ${path} is not a test; title the tests inside it "${b.id}: ..." to re-prove them`,
+				),
+			);
 
 /** The pytest node ids a Python title names in the file a contract path resolves to at
     the candidate, the title itself when it resolves to none. */
@@ -257,41 +259,27 @@ const standingTests = (repo, b, found) => {
 	};
 };
 
-/** Why a behavior no title names may still have a test: one with a computed title in the
-    test files the slice changed. */
-const computedNotes = (repo, b) =>
-	[...repo.changed]
-		.filter((path) => isTest(path) && repo.tree.has(path))
-		.flatMap((path) => {
-			const why = computedIn(repo, path);
-			return why === undefined
-				? []
-				: [`${b.id}: no test is titled "${b.id}: ...", but ${why} in ${path}`];
-		});
-
 /** The behavior with its tests: the contract's, or else the ones found by ID, which for a
     behavior that is no pin of either kind must be the slice's own (standingTests). */
 const withTests = (repo, b) => {
 	const written = b.hasTest ? b.tests : testsById(repo, b);
-	if (!b.hasTest && written.length === 0)
-		return { ...b, tests: [], unsure: computedNotes(repo, b) };
 	const tests = written.flatMap((test) => qualified(repo, test));
 	const mayBeOld = b.hasTest || b.pin || b.refactorPin;
 	return { ...b, ...(mayBeOld ? { tests } : standingTests(repo, b, tests)) };
 };
 
-/** True when a behavior has no test, not because later slices retired it, and no test with a
-    computed title may be its own (listed as unchecked). */
-const hasNoTest = (b) =>
-	b.tests.length === 0 && !b.isSettled && !b.unsure?.length;
-
+/** True when a behavior has no test, and not because later slices retired it. */
+const hasNoTest = (b) => b.tests.length === 0 && !b.isSettled;
 /** The finding and diagnostic outcomes for one behavior at the candidate. A behavior
     with neither a Test line nor a changed test titled by its ID has no test. The tests
     found by ID of a refactor pin get its own checks, so a skipped one is lost. */
 const behaviorOutcomes = (repo, b) => {
 	const checked = () => b.tests.map((test) => testOutcome(repo, b, test));
 	if (b.hasTest) return checked();
-	if (hasNoTest(b)) return [{ finding: `no-test-line: ${b.id}` }];
+	if (hasNoTest(b)) {
+		const hint = computedHint(repo, changedTests(repo));
+		return [{ finding: `no-test-line: ${b.id}${hint}` }];
+	}
 	if (b.refactorPin) return checked();
 	return (b.lost ?? []).map(({ path, title }) => ({
 		finding: `missing-test-title: ${b.id} ${path} :: ${title}`,
@@ -488,10 +476,22 @@ const reprovePlan = (
 	return { reprove: [...lines], runner: [...whys] };
 };
 
+/** The titled tests of the plain pins (`none - pin`) in a file ast-grep cannot read. Such
+    a pin owes no run elsewhere, since its test is found there; here only a run can tell. */
+const unreadPins = (repo, behaviors) =>
+	behaviors
+		.filter((b) => b.pin && !b.refactorPin)
+		.flatMap((b) => b.tests)
+		.filter(({ title, path: written }) => {
+			const { path } = resolveTestPath(repo, written);
+			return title !== undefined && path !== undefined && isUnread(repo, path);
+		});
+
 /** The re-proof plans of a contract: red calls for its behaviors that are no pin of
-    either kind, `--expect green` calls on the slice's base for its refactor pins, and the
-    runner's diagnostics of both: `{ reprove, reprovePin, runner }`. */
-const reprovePlans = (repo, revs, behaviors) => {
+    either kind, `--expect green` calls on the slice's base for its refactor pins and the
+    `unread` tests (unreadPins, earlier-proofs.mjs `owed`), and the runner's diagnostics
+    of both: `{ reprove, reprovePin, runner }`. */
+const reprovePlans = (repo, revs, behaviors, unread) => {
 	const red = reprovePlan(
 		repo,
 		revs,
@@ -501,7 +501,12 @@ const reprovePlans = (repo, revs, behaviors) => {
 	const pins = reprovePlan(
 		repo,
 		revs,
-		behaviors.filter((b) => b.refactorPin).map((b) => ({ ...b, redAt: [] })),
+		[
+			...behaviors
+				.filter((b) => b.refactorPin)
+				.map((b) => ({ ...b, redAt: [] })),
+			{ tests: unread, redAt: [] },
+		],
 		["--expect", "green"],
 	);
 	return {
@@ -663,7 +668,10 @@ const checks = (options, cwd, { root, candidate, base, config, views }) => {
 	// Runners only: a snapshot worktree lacks the caller's gitignored installs
 	// (node_modules, .venv), while everything else stays read from `root`.
 	const runners = { root: options.runnerRoot ?? root, config };
-	const plan = reprovePlans(runners, { candidate, base }, tests.behaviors);
+	const plan = reprovePlans(runners, { candidate, base }, tests.behaviors, [
+		...unreadPins(views.candidate, tests.behaviors),
+		...earlier.owed,
+	]);
 	const rerunPin = rerunPinLines(runners, tests.behaviors, (written) =>
 		resolveTestPath(views.candidate, written),
 	);

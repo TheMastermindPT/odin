@@ -29,9 +29,14 @@
 
 import { readFileSync } from "node:fs";
 import { posix } from "node:path";
-import { alteredState, openStep, testKey } from "./proof-state.mjs";
+import { alteredState, openStep, pathAfter, testKey } from "./proof-state.mjs";
 import { lastName } from "./rename-history.mjs";
-import { idsIn, resolveTestPath, titlesIn } from "./repo-view.mjs";
+import {
+	computedHint,
+	idsIn,
+	resolveTestPath,
+	titlesIn,
+} from "./repo-view.mjs";
 import { runnerFor } from "./runners.mjs";
 import { shellLine } from "./shell-word.mjs";
 import { sliceNames } from "./slice-order.mjs";
@@ -199,8 +204,9 @@ const ownedTests = (ctx, path) => {
 
 // ---- what became of an altered test ----
 
-/** The tests of `ctx.tests` the diff altered: `[{ tracked, state }]`, with a diagnostic for
-    one that cannot be judged. */
+/** The tests of `ctx.tests` the diff altered: `[{ tracked, state, isUnread }]`, with a
+    diagnostic for one that cannot be judged; `isUnread` when ast-grep cannot read its file
+    on a side. */
 const alteredTests = (ctx) =>
 	ctx.tests.flatMap((tracked) => {
 		const said = alteredState(ctx.step, tracked);
@@ -210,11 +216,12 @@ const alteredTests = (ctx) =>
 			ctx.diagnostics.add(
 				`earlier proof ${note}: ${tracked.slice} ${tracked.file} :: ${tracked.test}`,
 			);
+		const isUnread = unscanned !== undefined && !isPython(tracked.file);
 		if (unscanned)
 			ctx.diagnostics.add(
-				`earlier proof file cannot be scanned at ${unscanned}, read as touched whole: ${tracked.file}`,
+				`earlier proof file cannot be scanned at ${unscanned}, ${isUnread ? "so each of its tests owes a Touches line or a recorded green run" : "read as touched whole"}: ${tracked.file}`,
 			);
-		return note ? [] : [{ tracked, state }];
+		return note ? [] : [{ tracked, state, isUnread }];
 	});
 
 /** The state of a lost test a line settles (`end`, proof-lineage.mjs settleLost). */
@@ -337,9 +344,14 @@ const entryOf = (ctx, tracked, state) => {
 	return entry;
 };
 
-const findingOf = (entry) => {
-	if (entry.state === "lost")
-		return `earlier-proof-lost: ${describeTest(entry)}`;
+const findingOf = (ctx, entry) => {
+	if (entry.state === "lost") {
+		const hint =
+			entry.test === undefined
+				? ""
+				: computedHint(ctx.step.candidate, [pathAfter(ctx.step, entry.file)]);
+		return `earlier-proof-lost: ${describeTest(entry)}${hint}`;
+	}
 	return entry.acknowledged
 		? null
 		: `earlier-proof-touched: ${describeTest(entry)} (no Touches line)`;
@@ -353,8 +365,9 @@ const unique = (tests) => {
 	});
 };
 
-/** The cross-slice check of one preflight call: `{ entries, findings, diagnostics,
-    acknowledged }` (the count of acknowledged touches, renames and retirements, which make
+/** The cross-slice check of one preflight call: `{ entries, owed, findings, diagnostics,
+    acknowledged }` (`owed` the tests, `{ path, title }`, in a file ast-grep cannot read
+    that no Touches line acknowledges: each owes a recorded green run, no finding; the count of acknowledged touches, renames and retirements, which make
     the outcome partial). `order` is slice-order.mjs's earlierSlices, `views` the
     preflight's views of the base and candidate trees, `lineage` proof-lineage.mjs's and
     `renames()` the base's rename history (rename-history.mjs), read when first asked. Throws
@@ -387,20 +400,28 @@ export const earlierProofs = ({
 	if (owners.length === 0)
 		return {
 			entries: [],
+			owed: [],
 			findings: [],
 			diagnostics: [...ctx.diagnostics],
 			acknowledged: 0,
 		};
 	ctx.tests = unique(owners.flatMap((path) => ownedTests(ctx, path)));
 	lineage.readOwn();
-	const entries = alteredTests(ctx).map((item) =>
-		entryOf(ctx, item.tracked, afterLines(ctx, item)),
-	);
+	const altered = alteredTests(ctx).map((item) => ({
+		...item,
+		entry: entryOf(ctx, item.tracked, afterLines(ctx, item)),
+	}));
+	const isOwed = ({ isUnread, entry }) => isUnread && !entry.acknowledged;
+	const entries = altered.filter((a) => !isOwed(a)).map((a) => a.entry);
 	if (entries.some((e) => e.state === "lost"))
 		lineage.noteLost(ctx.tests.map(({ file, test }) => ({ file, test })));
 	return {
 		entries,
-		findings: entries.map(findingOf).filter(Boolean),
+		owed: altered.filter(isOwed).map(({ tracked }) => ({
+			path: pathAfter(ctx.step, tracked.file),
+			title: tracked.test,
+		})),
+		findings: entries.map((entry) => findingOf(ctx, entry)).filter(Boolean),
 		diagnostics: [...ctx.diagnostics],
 		acknowledged: entries.filter((e) => e.acknowledged).length,
 	};

@@ -36,6 +36,20 @@ import { scaled } from "./helpers/timeout.mjs";
 
 const TIMEOUT = scaled(60_000);
 
+/** The answer to the known line that every scan holds. */
+const PROBE = {
+	ruleId: "call-TypeScript",
+	file: "odin-probe.ts",
+	range: {
+		byteOffset: { start: 0, end: 25 },
+		start: { line: 0 },
+		end: { line: 0 },
+	},
+	metaVariables: {
+		single: { FIRST: { range: { byteOffset: { start: 11, end: 14 } } } },
+	},
+};
+
 const dirs = [];
 afterEach(() => {
 	for (const dir of dirs.splice(0))
@@ -362,19 +376,6 @@ describe("unsure is never a guess (real ast-grep)", () => {
 
 describe("one call, and a call that fails", () => {
 	const source = { key: "k", ext: "ts", text: 'it("a", () => {});\n' };
-	/** The answer to the known line that every scan holds. */
-	const PROBE = {
-		ruleId: "call-TypeScript",
-		file: "odin-probe.ts",
-		range: {
-			byteOffset: { start: 0, end: 25 },
-			start: { line: 0 },
-			end: { line: 0 },
-		},
-		metaVariables: {
-			single: { FIRST: { range: { byteOffset: { start: 11, end: 14 } } } },
-		},
-	};
 	const ran = (result) => ({
 		status: 0,
 		stdout: JSON.stringify([PROBE]),
@@ -504,7 +505,16 @@ describe("which ast-grep runs", () => {
 		return file;
 	};
 	const says = (stdout) => () => ({ status: 0, stdout, stderr: "" });
-	const AST_GREP = says("ast-grep 0.44.0\n");
+	/** An ast-grep that gives its `version` and scans with the answer `found`. */
+	const astGrep =
+		(version, found = [PROBE]) =>
+		(_bin, [command]) =>
+			says(
+				command === "--version"
+					? `ast-grep ${version}\n`
+					: JSON.stringify(found),
+			)();
+	const AST_GREP = astGrep("0.44.0");
 	const on = (...folders) => ({ PATH: folders.join(delimiter) });
 
 	it("facts.astGrep in the config is a path, left out when not given", () => {
@@ -544,9 +554,9 @@ describe("which ast-grep runs", () => {
 		usableAstGrep({
 			root: tempDir(),
 			configured: bin,
-			spawn: (_bin, _args, { cwd }) => {
-				folders.push(cwd);
-				return AST_GREP();
+			spawn: (_bin, args, { cwd }) => {
+				if (args[0] === "--version") folders.push(cwd);
+				return AST_GREP(_bin, args);
 			},
 		});
 		expect(folders).toEqual([dirname(bin)]);
@@ -619,15 +629,18 @@ describe("which ast-grep runs", () => {
 		);
 	});
 
-	it("one older than the rules need is refused, with both versions", () => {
+	it("the known line decides, as in a run, and the version says what is wrong", () => {
 		const bin = tool(tempDir());
-		const said = (version) =>
-			probeAstGrep(bin, says(`ast-grep ${version}\n`)).why ?? "usable";
-		expect(said("0.23.1")).toBe(
-			`${bin} is 0.23.1, older than ${AST_GREP_MIN_VERSION}`,
+		const said = (version, found) =>
+			probeAstGrep(bin, astGrep(version, found)).why ?? "usable";
+		for (const version of ["0.23.0", "0.9.0"])
+			expect(said(version, [])).toBe(
+				`${bin} is ${version}, older than ${AST_GREP_MIN_VERSION}`,
+			);
+		expect(said("0.44.0", [])).toBe(
+			`${bin} (0.44.0) fails: ast-grep read a known line wrong`,
 		);
-		expect(said("0.9.0")).toContain("older than");
-		for (const version of [AST_GREP_MIN_VERSION, "0.44.0", "1.0.0"])
+		for (const version of [AST_GREP_MIN_VERSION, "0.23.0", "1.0.0"])
 			expect(said(version)).toBe("usable");
 	});
 

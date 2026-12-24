@@ -4,14 +4,14 @@
 // ast-grep stops with (facts/js-session.mjs).
 //
 // AST_GREP_MIN_VERSION was found by running the rules of facts/js-rules.mjs with older
-// releases over one sample: 0.24.0 is the first that leaves a comment out when it counts a
+// releases over one sample: 0.23.1 is the first that leaves a comment out when it counts a
 // call's arguments. An older one exits 0 with a wrong answer, so facts/js.mjs puts a known
 // line in every scan and checks it.
 //
 // Importable (pure): AST_GREP_MIN_VERSION, AST_GREP_INSTALL, astGrepInstall, isOldAstGrep,
 // astGrepNeeded.
 
-export const AST_GREP_MIN_VERSION = "0.24.0";
+export const AST_GREP_MIN_VERSION = "0.23.1";
 
 /** The install command per platform and the page for any other
     (ast-grep.github.io guide/quick-start.md, checked 2026-11-30 through Context7). */

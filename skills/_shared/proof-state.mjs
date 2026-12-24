@@ -7,8 +7,7 @@
 // skipped, gated to skipped outright; test-ranges.mjs tells the kind). `touched`: its text
 // changed (a hunk on its base lines, then its text compared, so a test that only moved is
 // not), as is any change to a whole-file test. A file its parser cannot read is read
-// as touched whole, with a diagnostic, and the run lists it as unchecked. A JS/TS title
-// that a new computed one may hold cannot be told: a diagnostic, unchecked too. A title the base holds outside a test call (in a
+// as touched whole, with a diagnostic, and the run lists it as unchecked. A title the base holds outside a test call (in a
 // `describe`, or a wrapper of `it`) is lost when the candidate no longer holds it.
 //
 // A test is `{ file, test? }`: its path at the range's base and its full id there (the
@@ -16,13 +15,7 @@
 //
 // Importable: openStep, alteredState, testKey, presence, resolveId, textOf, pathAfter.
 
-import {
-	git,
-	idsIn,
-	locateIn,
-	maybeComputedIn,
-	repoViews,
-} from "./repo-view.mjs";
+import { git, idsIn, locateIn, repoViews } from "./repo-view.mjs";
 import { once } from "./slice-order.mjs";
 import { isTest } from "./source-vocab.mjs";
 import { hasTitle, isPython } from "./test-titles.mjs";
@@ -116,17 +109,8 @@ const newlySkipped = (before, after) =>
 /** The state of a test found on both sides: lost when gone or newly skipped, touched
     when its text changed (a modified file first needs a hunk on its base lines), else
     null. */
-const comparedState = (step, { file, test }, change, [before, after]) => {
-	if (!after.found) {
-		const later = { view: step.candidate, path: change.path };
-		const why = after.commented
-			? undefined
-			: maybeComputedIn(step.base, file, test, later);
-		return why === undefined
-			? { state: "lost" }
-			: { note: `may have a computed title now (${why})` };
-	}
-	if (newlySkipped(before, after)) return { state: "lost" };
+const comparedState = (step, { file }, change, [before, after]) => {
+	if (!after.found || newlySkipped(before, after)) return { state: "lost" };
 	const hit =
 		change.status !== "M" || overlaps(step.hunksOf(file), before.lines);
 	return hit && before.text !== after.text ? touchedAt(change) : null;
@@ -149,6 +133,15 @@ const untitledState = (step, { file, test }, change, before) => {
 		: { state: "lost" };
 };
 
+/** True when the candidate's JS/TS file at `path` can be read and holds the title nowhere
+    but in a comment, whatever the base held. */
+const isAbsentNow = (step, path, test, after) =>
+	!isPython(path) &&
+	after.ok &&
+	!after.found &&
+	(after.commented ||
+		!isQuoted(step.candidate.sourceOf(path) ?? "", test, path));
+
 /** The state of a titled test in a file the range changed. */
 const titledState = (step, tracked, change) => {
 	const { file, test } = tracked;
@@ -159,6 +152,7 @@ const titledState = (step, tracked, change) => {
 	const after = locateIn(step.candidate, change.path, test);
 	if (before.ok && after.ok)
 		return comparedState(step, tracked, change, [before, after]);
+	if (isAbsentNow(step, change.path, test, after)) return { state: "lost" };
 	return { ...touchedAt(change), unscanned: before.ok ? "candidate" : "base" };
 };
 
