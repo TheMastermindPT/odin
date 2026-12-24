@@ -67,6 +67,7 @@ import { dirname, join, resolve } from "node:path";
 import {
 	askedText,
 	isRequestForChanges,
+	isYes,
 	keptNote,
 	otherNote,
 	rawNote,
@@ -80,6 +81,7 @@ import {
 } from "./approval-match.mjs";
 import { cycleShardId } from "./cycles.mjs";
 import { isMain } from "./is-main.mjs";
+import { chainOf } from "./kept-answer.mjs";
 import { foundPath } from "./main-checkout.mjs";
 import { realArg, realPosix, useRealCwd } from "./real-path.mjs";
 import { stampArtifact, validateArtifact } from "./validate-artifact.mjs";
@@ -275,13 +277,13 @@ const runsIn = ({ commonDir, worktree }, feature) => {
 			const log = textAt(join(own, "steps.jsonl"));
 			const started = textAt(join(own, "overlap-started.json"));
 			const isNear =
-				log.includes(`"label":"${feature} `) ||
+				[" ", '"'].some((end) => log.includes(`"label":"${feature}${end}`)) ||
 				started.includes(`"feature":"${feature}"`);
 			return { path, hasLog: log !== "", isNear };
 		});
 };
 
-/** The answers of one checkout: its last one and the kept decision that this carries
+/** The answers of one checkout: its last one and the kept decisions that this carries
     (kept-answer.mjs), or the one `problem` why they cannot be read. */
 const answersAt = ({ gitDir, problem, ...from }) => {
 	const read =
@@ -289,32 +291,51 @@ const answersAt = ({ gitDir, problem, ...from }) => {
 			? { problem: problem ?? `${from.worktree} is no git repository` }
 			: readLastAnswer(join(gitDir, "odin", "last-answer.json"));
 	if (read.problem) return [{ ...from, problem: read.problem }];
-	return [read.last, read.last?.before]
+	return chainOf(read.last)
 		.filter(isLastAnswer)
 		.map((last) => ({ ...from, last }));
 };
 
+/** The main checkout for a call from the linked `worktree`; none in a bare repository. A no
+    given there counts, a session's yes does not: it may be about any work. */
+const mainOf = ({ commonDir, worktree }) =>
+	listWorktrees(worktree)
+		.slice(0, 1)
+		.filter(({ bare }) => !bare)
+		.map(({ path }) => ({
+			gitDir: commonDir,
+			worktree: realPosix(path),
+			isNear: true,
+			isOwn: false,
+		}));
+
 /** Every human answer that may matter for `feature` in a call from `place`: those of that
-    checkout (`isHere`) and of each linked worktree where an `odin run` was. `isNear` ones
-    are given here or where the feature runs. `isShared`: the call is from the main
-    checkout, whose window may ask about any of several features. */
+    checkout (`isHere`), of the main one, and of each linked worktree where an `odin run`
+    was. All but those where another feature runs are `isNear`. `isOwn`: a session's own yes
+    there is to this feature. `isShared`: the call is from the main checkout, whose window
+    may ask about any of several features. */
 const gatherAnswers = (place, feature) => {
 	const runs = runsIn(place, feature);
 	const { gitDir, commonDir, worktree } = place;
+	const isMainHere = realPosix(gitDir) === commonDir;
+	const isShared =
+		isMainHere &&
+		runs.filter(({ hasLog }) => hasLog).length > 1 &&
+		runs.some(({ isNear }) => isNear);
 	const others = runs
 		.map(({ path, isNear }) => ({ path, worktree: realPosix(path), isNear }))
 		.filter((run) => !sameWorktree(run.worktree, worktree))
-		.map(({ path, ...from }) => ({ ...gitPlaceOf(path), ...from }));
-	return {
-		answers: [
-			{ gitDir, worktree, isHere: true, isNear: true },
-			...others,
-		].flatMap(answersAt),
-		isShared:
-			realPosix(gitDir) === commonDir &&
-			runs.filter(({ hasLog }) => hasLog).length > 1 &&
-			runs.some(({ isNear }) => isNear),
-	};
+		.map(({ path, ...from }) => ({
+			...gitPlaceOf(path),
+			...from,
+			isOwn: from.isNear,
+		}));
+	const answers = [
+		{ gitDir, worktree, isHere: true, isNear: true, isOwn: !isShared },
+		...(isMainHere ? [] : mainOf(place)),
+		...others,
+	].flatMap(answersAt);
+	return { answers, isShared };
 };
 
 /** Whether the kept `last` is to the approval or the acceptance (`kind`) of `artifact`,
@@ -329,18 +350,23 @@ const isKeptFor = ({ decision, ...last }, { artifact, kind }) => {
 		: file === null || sameWorktree(file, realPosix(artifact));
 };
 
+/** Whether an answer that nothing kept is about it: given near, one to a decision or a no;
+    given where it can be to nothing else, the yes to a session's own question. */
+const isRawFor = ({ last, isNear, isOwn }, { kind }) =>
+	(isNear && rawNote(last) !== null) || (isOwn && isYes(last, kind));
+
 /** The newest answer of `answers` that `clock` lets count and that is about what is to be
-    recorded, or undefined: one kept for it, or, given near, one to a decision that nothing
-    kept yet or a no. Of two at one time the kept one, which was moved from the window. */
+    recorded, or undefined: one kept for it, or one that nothing kept (isRawFor). Of two at
+    one time the kept one, which was moved from the window. */
 const newestAbout = (answers, about, clock) =>
 	answers
 		.filter(
-			({ last, worktree, isNear }) =>
-				last !== undefined &&
-				isFreshHere(last, worktree, clock) &&
-				(last.decision === undefined
-					? isNear && rawNote(last) !== null
-					: isKeptFor(last, about)),
+			(one) =>
+				one.last !== undefined &&
+				isFreshHere(one.last, one.worktree, clock) &&
+				(one.last.decision === undefined
+					? isRawFor(one, about)
+					: isKeptFor(one.last, about)),
 		)
 		.map(({ last }) => last)
 		.sort(

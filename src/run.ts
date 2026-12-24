@@ -69,10 +69,9 @@ import {
 	withdrawAnswer,
 } from "./run-answer.ts";
 import { answerGiven } from "./run-answer-file.ts";
-import { rememberAsked } from "./run-asked.ts";
 import {
+	askNow,
 	type Decision,
-	decisionOf,
 	INTERRUPTED,
 	isCarriedOut,
 	isToFinish,
@@ -916,9 +915,9 @@ class Run {
 
 	/** The stop for a decision, with its id. A dry run leaves nothing to answer. */
 	#askPerson(plan: Plan & { readonly kind: "person" }): CommandResult {
-		const { root } = this.#repo;
-		const decision = this.#call.isDry ? null : decisionOf(root, plan);
-		if (decision?.scope !== undefined) rememberAsked(root, decision.scope);
+		const decision = this.#call.isDry
+			? null
+			: askNow(this.#repo, plan, this.#window);
 		return this.#stop("person", plan, plan.decision, decision);
 	}
 

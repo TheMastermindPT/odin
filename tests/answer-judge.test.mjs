@@ -6,12 +6,22 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import {
+	afterAll,
+	afterEach,
+	beforeEach,
+	describe,
+	expect,
+	it,
+	vi,
+} from "vitest";
 import { ANSWER_WINDOW_MS, judgeAnswers } from "../skills/_shared/approval.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 
 const HERE = realPosix(mkdtempSync(join(tmpdir(), "answer-judge-")));
 afterAll(() => rmSync(HERE, { recursive: true, force: true }));
+beforeEach(() => vi.stubEnv("ODIN_RUN", undefined));
+afterEach(() => vi.unstubAllEnvs());
 
 const NOW = Date.parse("2026-12-23T12:00:00.000Z");
 const CLOCK = { now: NOW, windowMs: ANSWER_WINDOW_MS };
@@ -24,6 +34,7 @@ const answer = (ago, header, label, place = {}) => ({
 	worktree: HERE,
 	isHere: true,
 	isNear: true,
+	isOwn: true,
 	...place,
 	last: {
 		at: new Date(NOW - ago * 60_000).toISOString(),
@@ -33,7 +44,11 @@ const answer = (ago, header, label, place = {}) => ({
 });
 
 const NEAR = { isHere: false };
-const FAR = { isHere: false, isNear: false };
+const FAR = { isHere: false, isNear: false, isOwn: false };
+/** The main checkout, for a call from a linked worktree. */
+const MAIN = { isHere: false, isOwn: false };
+/** The calling main checkout, while several features run. */
+const SHARED = { isOwn: false };
 
 /** An answer that `odin run` kept, in the feature's worktree unless `place` says else. */
 const kept = (ago, label, fields = {}, place = NEAR) => {
@@ -117,6 +132,47 @@ describe("the newest answer that is about what is recorded refuses it", () => {
 			A_NO,
 		],
 		[
+			"a no in the main checkout, after a kept yes",
+			[own(1, "Request changes", MAIN), keptYes(2)],
+			A_NO,
+		],
+		[
+			"one not kept yet in the main checkout, after a kept yes",
+			[pending(1, "2. Request changes", MAIN), keptYes(2)],
+			NOT_KEPT,
+		],
+		[
+			"a kept no after a session's yes",
+			[own(2, "Accept"), keptNo(1)],
+			NOT_A_YES,
+		],
+		[
+			"a session's no after a session's yes",
+			[own(2, "Accept", NEAR), own(1, "Request changes")],
+			A_NO,
+		],
+		[
+			"a kept no, with a session's yes to the other kind",
+			[own(1, "Approve and build"), keptNo(2)],
+			NOT_A_YES,
+		],
+		[
+			"a kept no, with a yes that only lets a proof go",
+			[own(1, "Accept without proof"), keptNo(2)],
+			NOT_A_YES,
+		],
+		["a kept no, with a plain Yes", [own(1, "Yes"), keptNo(2)], NOT_A_YES],
+		[
+			"a kept no, with a yes in the main checkout",
+			[own(1, "Accept", MAIN), keptNo(2)],
+			NOT_A_YES,
+		],
+		[
+			"a kept no, with a yes in a window that serves several features",
+			[own(1, "Accept", SHARED), keptNo(2)],
+			NOT_A_YES,
+		],
+		[
 			"a kept yes to another commit",
 			[keptYes(1, { commits: ["c0"] })],
 			OLD_COMMIT,
@@ -177,6 +233,24 @@ describe("a yes that counts", () => {
 	});
 
 	it.each([
+		["a kept no", keptNo(2)],
+		["another choice", kept(2, "2. Review it first")],
+		["a kept yes to an older commit", keptYes(2, { commits: ["c0"] })],
+		["one not kept yet", pending(2, "2. Request changes", NEAR)],
+		["a no to a session", own(2, "Request changes", NEAR)],
+	])("a session's own newer Accept, after %s", (_, before) => {
+		for (const label of ["Accept", "Accept this revision (Recommended)"])
+			for (const place of [{}, NEAR]) {
+				const yes = own(1, label, place);
+				for (const list of [
+					[yes, before],
+					[before, yes],
+				])
+					expect(labelOf(judge(list))).toBe(label);
+			}
+	});
+
+	it.each([
 		["with nothing else", []],
 		[
 			"with a no to the approval",
@@ -224,12 +298,28 @@ describe("no proof, and nothing that refuses", () => {
 		expect(judge(answers)).toEqual({ note: expect.stringMatching(note) });
 	});
 
-	it("a session's own answer beside several features", () => {
-		expect(judge([own(1, "Yes")], { isShared: true })).toEqual({
-			note: expect.stringMatching(
-				/^several features run here, and no answer is kept for alpha/,
-			),
-		});
+	it.each(["Yes", "Accept"])(
+		"a session's own %s beside several features",
+		(label) => {
+			expect(judge([own(1, label, SHARED)], { isShared: true })).toEqual({
+				note: expect.stringMatching(
+					/^several features run here, and no answer is kept for alpha/,
+				),
+			});
+		},
+	);
+});
+
+describe("the way on that a refusal names", () => {
+	it.each([
+		["a kept no", [keptNo(1)]],
+		["one not kept yet", [pending(1, "1. Accept")]],
+	])("%s: never odin run inside a session that it started", (_, answers) => {
+		expect(judge(answers).note).toMatch(/start odin run/);
+		vi.stubEnv("ODIN_RUN", "1");
+		const { note } = judge(answers);
+		expect(note).toMatch(/end this step/);
+		expect(note).not.toMatch(/start odin run|--answer-to/);
 	});
 });
 
@@ -253,6 +343,19 @@ describe("an approval", () => {
 			isRefused: true,
 		});
 		expect(yes({ [OTHER]: "one\n" }).note).toMatch(/to another decision/);
+	});
+
+	it.each([
+		"Approve",
+		"Approve and build",
+		"Approve without the build",
+		"Approve the slice (Recommended)",
+	])("%s in a session's panel lifts an approval of an older text", (label) => {
+		writeFileSync(file, "one\n");
+		const old = about({ [file]: "two\n" }, { grants: "approve" });
+		const before = kept(2, "1. Approve", old, {});
+		expect(judge([own(1, label), before], approve).last).toBeDefined();
+		expect(judge([own(1, "Accept"), before], approve).isRefused).toBe(true);
 	});
 
 	it("a no is about those contracts too, and one that names none about any", () => {

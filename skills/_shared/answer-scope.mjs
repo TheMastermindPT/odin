@@ -11,10 +11,11 @@
 //
 // An answer as the cycle hook left it, that nothing kept yet. Under the id of a decision of
 // `odin run` nothing says yet what it was about, and "Request changes" is a no, whoever
-// asked: nothing is recorded on either. An overlap question is about no contract, and the
+// asked: nothing is recorded on either. A session's own "Approve" or "Accept" is a yes
+// (isYes), which lifts what was answered before it. An overlap question is about no contract, and the
 // choice how a step goes on is about nothing at all, so they prove nothing.
 //
-// Importable: askedText, keptNote, rawNote, isRequestForChanges, otherNote.
+// Importable: askedText, keptNote, rawNote, isRequestForChanges, isYes, otherNote.
 
 import { stillStands } from "./append-only.mjs";
 import { isDecisionId } from "./decision-id.mjs";
@@ -37,20 +38,42 @@ export const askedText = (contracts, artifact) => {
 const answeredIn = ({ questions }) =>
 	questions.filter(({ answer }) => (answer ?? null) !== null);
 
-const REQUEST_CHANGES = /^(?:\d+\s*[.)]\s*)?request changes$/i;
+/** The labels that say something of an approval or an acceptance, without their number and
+    "(Recommended)". The skills offer these (briefs-and-approvals.md); any other label, such
+    as "Accept without proof" or "Yes", is no such word. */
+const LABELS = {
+	changes: /^request changes$/i,
+	approve:
+		/^approve(?: (?:the )?(?:contract|slice|intent|design|brief|behaviors))?(?: (?:and build|without (?:the )?build))?$/i,
+	accept: /^accept(?: (?:the |this )?(?:slice|revision|result))?$/i,
+};
 
-/** Whether one of the labels picked, joined as the hook joins them, asks for changes. */
-export const isRequestForChanges = (last) =>
-	answeredIn(last).some(({ answer }) =>
-		answer.split(", ").some((label) => REQUEST_CHANGES.test(label.trim())),
-	);
+/** Whether one of the labels picked, joined as the hook joins them, is `name`. */
+const isPicked = (last, name) =>
+	answeredIn(last)
+		.flatMap(({ answer }) => answer.split(", "))
+		.map((label) => label.trim().replace(/^\d+\s*[.)]\s*/, ""))
+		.map((label) => label.replace(/ \(recommended\)$/i, ""))
+		.some((label) => LABELS[name].test(label));
+
+export const isRequestForChanges = (last) => isPicked(last, "changes");
+
+/** Whether `last` says yes to an approval or to an acceptance (`kind`). */
+export const isYes = (last, kind) => isPicked(last, kind);
+
+/** The way on to a decision that is asked again. A session that `odin run` started cannot
+    start it. */
+const askAgain = () =>
+	process.env.ODIN_RUN === "1"
+		? "end this step and say why, so that odin run asks the developer again"
+		: "start odin run and ask what it asks";
 
 /** Why nothing may be recorded on the kept answer `last`, or null when it is the yes to
     just this: the approval of `artifact`, or with `kind` "accept" the acceptance of a
     commit, for which `isIn(commits)` says whether one of `commits` holds it. */
 export const keptNote = ({ decision, questions }, { artifact, kind, isIn }) => {
 	if (decision.grants !== kind)
-		return `the developer answered "${questions[0]?.answer}" to the decision ${decision.id} of odin run, which is no yes to this: start odin run and ask what it asks, then record it`;
+		return `the developer answered "${questions[0]?.answer}" to the decision ${decision.id} of odin run, which is no yes to this: ${askAgain()}`;
 	if (kind !== "approve")
 		return isIn(decision.commits ?? []) ? null : COMMIT_CHANGED;
 	const text = askedText(decision.contracts ?? {}, artifact);
@@ -68,7 +91,10 @@ export const rawNote = (last) => {
 	);
 	if (pending !== undefined) {
 		const id = pending.header;
-		return `the last human answer in ${last.worktree} is to the decision ${id} of odin run, which has not got it yet: give it with odin run --answer-to=${id} --answer="<label>" first, then record it again. When odin run says that no decision has that id now, start odin run and ask what it asks`;
+		const start = `the last human answer in ${last.worktree} is to the decision ${id} of odin run, which has not got it yet`;
+		return process.env.ODIN_RUN === "1"
+			? `${start}: ${askAgain()}`
+			: `${start}: give it with odin run --answer-to=${id} --answer="<label>" first, then record it again. When odin run says that no decision has that id now, ${askAgain()}`;
 	}
 	return isRequestForChanges(last)
 		? `the last human answer in ${last.worktree} asks for changes; ask again before anything is recorded`

@@ -20,8 +20,8 @@
 // carries out two decisions itself. One is how a step goes on whose session was interrupted
 // (run-interrupted.ts): `odin next` does not know of it, so its id is made of the session,
 // its turn and the tries to resume it, so that a try that failed asks again. Only Odin's
-// own label is a choice (wayOf). Like any answer it takes the place of the one before it,
-// which is asked again when it was not recorded: an old "Approve" never comes back.
+// own label is a choice (wayOf). Like any kept answer it carries the kept one before it when
+// that is about something else (carriedBy), so an approval or a no outlives it.
 // The other is whether a new session goes over uncommitted files that `odin run` has no
 // record of leaving (run-uncommitted.ts). Its id is made of the step, the commit, the
 // newest turn and the paths of those files. So an answer counts for those files only:
@@ -30,7 +30,7 @@
 // the one question about it names those files and its id is made of them as well: a
 // worktree keeps one answer, so two questions in a row would undo each other.
 //
-// Importable: planAt, planIn, decisionOf, unfinishedIn, strangeWorkIn, strangeText, wayOf, isToFinish, isCarriedOut, INTERRUPTED, UNCOMMITTED, Unfinished, StrangeWork, idleAt, keepDecision, Decision, Idle.
+// Importable: planAt, planIn, decisionOf, askNow,unfinishedIn, strangeWorkIn, strangeText, wayOf, isToFinish, isCarriedOut, INTERRUPTED, UNCOMMITTED, Unfinished, StrangeWork, idleAt, keepDecision, Decision, Idle.
 
 import { createHash } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
@@ -49,12 +49,19 @@ import {
 	numbered,
 	UNCOMMITTED_LABELS,
 } from "../skills/_shared/interrupted-choice.mjs";
+import { chainOf, withKept } from "../skills/_shared/kept-answer.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import { toEnvelope } from "./contract.ts";
 import { nextCommand, nextResult } from "./next.ts";
 import type { AbsPath } from "./packet-types.ts";
 import { dropAnswer, lateText, putAnswer, readAnswerOf } from "./run-answer.ts";
-import { askedAbout, coversText, type Scope } from "./run-asked.ts";
+import {
+	askedAbout,
+	coversText,
+	rememberAsked,
+	type Scope,
+	scopeNow,
+} from "./run-asked.ts";
 import { isFollowed, logAt, pathsOf } from "./run-fleet.ts";
 import { openSessions } from "./run-host.ts";
 import { type Interruption, interruptionOf } from "./run-interrupted.ts";
@@ -247,6 +254,32 @@ export const decisionOf = (root: AbsPath, plan: Plan): Decision | null => {
 		]),
 	};
 };
+
+/** The decision that `plan` asks for in the worktree of `repo`, asked in `window` now: the
+    text of its contracts is kept until it is answered. When it was answered already, it is
+    about the text of now, which the developer reads this time. */
+export const askNow = (
+	repo: Repo,
+	plan: Plan,
+	window: Repo,
+): Decision | null => {
+	const { root } = repo;
+	const decision = decisionOf(root, plan);
+	if (decision?.scope?.contracts === undefined) return decision;
+	const { id, scope } = decision;
+	if (![repo, window].some((one) => isAnsweredIn(one, id))) {
+		rememberAsked(root, scope);
+		return decision;
+	}
+	rememberAsked(root, scopeNow(scope));
+	return decisionOf(root, plan);
+};
+
+/** Whether an answer to the decision `id` is there, kept or not. */
+const isAnsweredIn = (repo: Repo, id: string): boolean =>
+	chainOf(readAnswerOf(repo).last)
+		.flatMap(({ questions }) => questions)
+		.some(({ header, answer }) => header === id && answer !== null);
 
 /** The slice file `file` of a plan in `root` as a real path. */
 const fileOf = (root: AbsPath, file: string | null): string | null =>
@@ -668,7 +701,8 @@ export const keepDecision = (
 	const { last, picked } = found;
 	const chosen = choiceOf(decision, picked, given);
 	const owner = readRepo(path);
-	putAnswer(owner, keptAs(found, { path, decision, chosen }));
+	const kept = keptAs(found, { path, decision, chosen });
+	putAnswer(owner, withKept(kept, carriedBy(kept, readAnswerOf(owner).last)));
 	const who = {
 		window: last.session_id ?? null,
 		open: () => openSessions({ cwd: path, env }),
@@ -697,6 +731,24 @@ type Kept = Found & {
 /** The other answer to `id` that the hook put `last` in the place of, or null. */
 const replacedBy = ({ before }: LastAnswer, id: string): string | null =>
 	before?.decision?.id === id ? (before.questions[0]?.answer ?? null) : null;
+
+/** The kept decision that `old`, the answer that `kept` takes the place of, is or carries,
+    and that is about something else than `kept`; undefined for none. */
+const carriedBy = (
+	kept: LastAnswer,
+	old: LastAnswer | undefined,
+): LastAnswer | undefined => {
+	const aboutOf = ({ decision }: LastAnswer): string =>
+		JSON.stringify([
+			decision?.asks,
+			decision?.feature,
+			decision?.file,
+			Object.keys(decision?.contracts ?? {}),
+		]);
+	return chainOf(old).find(
+		(one) => one.decision !== undefined && aboutOf(one) !== aboutOf(kept),
+	);
+};
 
 /** The answer `found` as it is kept for the worktree at `path`: with the decision it is
     to, what it may prove, and what that is about. */

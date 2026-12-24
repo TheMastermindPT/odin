@@ -8,21 +8,24 @@
 //              names every one (coversText). Their text is kept in the run's folder when it
 //              is asked (rememberAsked), and stays the text of the question for as long as a
 //              yes to it would stand: edits that keep an approval keep the question, and an
-//              edit of any other line, made before the answer, makes another one;
+//              edit of any other line, made before the answer, makes another one. Once it
+//              was answered, the next time it is asked about the text of then;
 //   commits    where HEAD and the slice's own build branch stand; for the whole feature,
 //              the build branch of every slice.
 //
-// Importable: askedAbout, coversText, rememberAsked, Scope.
+// Importable: askedAbout, coversText, rememberAsked, scopeNow, Scope.
 
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { stillStands } from "../skills/_shared/append-only.mjs";
 import type { KeptDecision } from "../skills/_shared/approval.mjs";
 import { parseFrontmatter } from "../skills/_shared/frontmatter.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
+import { replaceFile } from "./odin-dir.ts";
 import type { AbsPath } from "./packet-types.ts";
 import { logAt } from "./run-fleet.ts";
-import { readJson, writeJson } from "./run-overlap-file.ts";
+import { readJson } from "./run-overlap-file.ts";
+import { Stopped } from "./run-step.ts";
 import { headOf } from "./run-uncommitted.ts";
 import { readGit, readRepo } from "./status-git.ts";
 import { homeOf } from "./status-home.ts";
@@ -45,8 +48,16 @@ const ASKED_FILE = "asked-contracts.json";
 
 const folderOf = (root: AbsPath): string => logAt(readRepo(root), root).root;
 
-const askedIn = (folder: string): { readonly [path: string]: unknown } =>
-	Object(readJson(join(folder, ASKED_FILE)));
+const askedIn = (folder: string): { readonly [path: string]: unknown } => {
+	try {
+		return Object(readJson(join(folder, ASKED_FILE)));
+	} catch (error) {
+		const why = error instanceof Error ? error.message : String(error);
+		throw new Stopped(
+			`${why}; delete that file: nothing is lost but the text of an open question, which is then asked again`,
+		);
+	}
+};
 
 /** Keeps the text of the contracts that the developer is asked about now. */
 export const rememberAsked = (
@@ -58,8 +69,18 @@ export const rememberAsked = (
 	const isNew = Object.entries(contracts).some(
 		([path, text]) => before[path] !== text,
 	);
-	if (isNew) writeJson(folder, ASKED_FILE, { ...before, ...contracts });
+	if (!isNew) return;
+	mkdirSync(folder, { recursive: true });
+	const text = `${JSON.stringify({ ...before, ...contracts })}\n`;
+	replaceFile(join(folder, ASKED_FILE), text);
 };
+
+/** `scope` with the text that its contracts have now. */
+export const scopeNow = ({ contracts = {} }: Scope): Scope => ({
+	contracts: Object.fromEntries(
+		Object.keys(contracts).map((path) => [path, readFileSync(path, "utf-8")]),
+	),
+});
 
 const contractsOf = (root: AbsPath, { toApprove = [] }: About): Scope => {
 	const home = homeOf(readRepo(root)).root;

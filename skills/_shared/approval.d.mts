@@ -99,7 +99,7 @@ export type LastAnswer = {
 	readonly questions: readonly AnsweredQuestion[];
 	/** When its question was asked; only from `odin run`. */
 	readonly question_at?: string | null;
-	/** Only of an answer that is no kept decision: the kept one it took the place of
+	/** The kept decision, about something else, that it took the place of
 	    (kept-answer.mjs). */
 	readonly before?: LastAnswer;
 	/** Only of an answer that src/run-decision.ts kept. */
