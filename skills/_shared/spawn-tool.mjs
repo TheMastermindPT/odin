@@ -13,7 +13,9 @@
 //     own `%*` re-parse. Without that a `>` in a pattern becomes a redirect that writes a
 //     file into the scanned repo. A `%` cannot be escaped with a caret: it is followed by
 //     an empty text instead (literalPercent). The two switches set what this needs,
-//     whatever the computer's own settings are.
+//     whatever the computer's own settings are. The tool's own path is quoted, so `%0`
+//     inside a .cmd/.bat file holds the quotes too: a file that wants the bare path
+//     reads `%~0`.
 //   - With a `timeout`, on every system, the tool runs under a small Node launcher
 //     (spawn-tree.mjs) that can stop its whole process tree on a timeout, on output over
 //     `maxBuffer` and, on Linux/macOS, on a Ctrl-C; the result then carries
@@ -29,9 +31,11 @@
 //     reads as the tool's own failure. Only this line is measured: a line that the shim
 //     builds from it is the shim's own.
 //
-// The cmd.exe launch shape, the caret set, the quoted command and the rule for `%` follow
-// cross-spawn 7.1.2 (MIT, see NOTICE); backslash quoting is a linear version of
-// https://qntm.org/cmd.
+// The cmd.exe launch shape, the quoted command and the rule for `%` follow cross-spawn
+// 7.1.2 (MIT, see NOTICE). The caret set is the one it uses for programs that are not
+// batch files; for a .cmd/.bat file it relies on quotes alone, while this file escapes
+// every argument twice with carets, as cross-spawn 7.0.6 did for npm shims. Backslash
+// quoting is a linear version of https://qntm.org/cmd.
 
 import { spawnSync } from "node:child_process";
 import { accessSync, constants, statSync } from "node:fs";

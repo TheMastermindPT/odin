@@ -283,8 +283,9 @@ const onPath = (name: ToolName, env: NodeJS.ProcessEnv): Place | null => {
 	return path ? { path, folder: "" } : null;
 };
 
-/** The project linter `name` in the first of `folders` (from `root`) that has it. */
-const inFolders = (
+/** The tool `name` in the node_modules/.bin of the first of `folders` (from `root`) that
+    has it. */
+export const inFolders = (
 	name: ToolName,
 	{ root, env }: { readonly root: string; readonly env: NodeJS.ProcessEnv },
 	folders: readonly string[],
@@ -297,7 +298,7 @@ const inFolders = (
 	return null;
 };
 
-export const isLinter = (name: string): name is keyof typeof PROJECT_LINTERS =>
+const isLinter = (name: string): name is keyof typeof PROJECT_LINTERS =>
 	Object.hasOwn(PROJECT_LINTERS, name);
 
 /** The version probe of the tools in `root` with `env`: agy never runs, a linter's

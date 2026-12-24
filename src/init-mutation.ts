@@ -8,7 +8,8 @@
 //
 // Importable: MutationProposal, detectMutation, mutationHint.
 
-import { packageManager, textOf } from "./init-suite.ts";
+import { packageManager } from "./package-manager.ts";
+import { textOf } from "./project-text.ts";
 
 /** The words found and where (both null: none), the words the config holds (null: none)
     and what to know before a command is set (null: nothing). */

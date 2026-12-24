@@ -4,17 +4,19 @@
 //
 // Each rule says what its tool adds and which repositories it helps, read from the file
 // list, the git remotes and the config. A tool counts as there when doctor finds it
-// (doctor-tools.ts toolsOf), or, for a package of the project, when a package.json names
-// it: then the dependencies are only not installed yet. The install commands are
-// doctor-tools.ts's; a package of the project is added with the package manager its
-// lockfile names, in the project folder nearest to the root.
+// (doctor-tools.ts toolsOf), when it is in a node_modules/.bin of the repository, or when
+// a package.json names it: then the dependencies are only not installed yet.
+//
+// The install commands are doctor-tools.ts's. A project linter is added with the package's
+// own package manager (package-manager.ts), in the package that holds the files the rule
+// is about; when several packages hold such files, only the developer can say where it
+// goes, so there is no command, only the page.
 //
 // Left out on purpose: biome and eslint, because the choice of a linter is the project's
 // own; and ast-grep where JavaScript or TypeScript tests are.
 //
 // Importable: helpfulTools, HelpfulTool.
 
-import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { OdinConfig } from "../skills/_shared/odin-config.mjs";
 import { isJs } from "../skills/_shared/runners.mjs";
@@ -22,15 +24,17 @@ import {
 	isLockfile,
 	isSource,
 	isTest,
+	isToolConfig,
 } from "../skills/_shared/source-vocab.mjs";
 import {
+	inFolders,
 	installFor,
-	isLinter,
 	PROJECT_LINTERS,
 	type ToolName,
 	toolsOf,
 } from "./doctor-tools.ts";
-import { packageManager, textOf } from "./init-suite.ts";
+import { addStart } from "./package-manager.ts";
+import { type Manifest, manifestOf } from "./project-text.ts";
 import { readGit } from "./status-git.ts";
 import { isOwn, packageFolders, toolFolders } from "./tool-folders.ts";
 
@@ -40,10 +44,12 @@ export type HelpfulTool = {
 	readonly name: string;
 	/** What it adds, on one line. */
 	readonly adds: string;
-	/** The install command, or null when this system has none: then see `page`. */
+	/** The install command, or null when there is none for this system or this
+	    repository: then see `page`. */
 	readonly install: string | null;
 	readonly page: string;
-	/** Where to run `install`, from the root (`.`); null when any folder will do. */
+	/** Where to run `install`, from the root (`.`); null when any folder will do, or when
+	    there is no command. */
 	readonly folder: string | null;
 };
 
@@ -64,18 +70,34 @@ type Facts = {
 	readonly github: boolean;
 };
 
+type PathTest = (path: string) => boolean;
+
 const some =
-	(...tests: readonly ((path: string) => boolean)[]) =>
+	(test: PathTest) =>
 	({ paths }: Facts): boolean =>
-		paths.some((path) => tests.every((test) => test(path)));
-const isJscpdSource = (path: string): boolean =>
-	isJs(path) || path.endsWith(".py");
+		paths.some(test);
+
+/** JavaScript or TypeScript code of the project: no tool's config file, nothing under a
+    docs folder. */
+const isJsCode: PathTest = (path) =>
+	isJs(path) && !isToolConfig(path) && !/(^|\/)docs?\//i.test(path);
+const isJsTest: PathTest = (path) => isJsCode(path) && isTest(path);
 
 type Rule = {
 	readonly name: ToolName;
 	readonly adds: string;
 	readonly helps: (facts: Facts) => boolean;
+	/** For a project linter: the files it is about. */
+	readonly about?: PathTest;
 };
+
+/** The rule of a project linter, which helps where files it is `about` are. */
+const linter = (name: ToolName, adds: string, about: PathTest): Rule => ({
+	name,
+	adds,
+	helps: some(about),
+	about,
+});
 
 const RULES: readonly Rule[] = [
 	{
@@ -91,7 +113,9 @@ const RULES: readonly Rule[] = [
 	{
 		name: "ast-grep",
 		adds: "finds code by its structure and runs the rules in .odin/rules/",
-		helps: (facts) => some(isSource)(facts) && !some(isJs, isTest)(facts),
+		helps: (facts) =>
+			some(isSource)(facts) &&
+			!some((path) => isJs(path) && isTest(path))(facts),
 	},
 	{
 		name: "osv-scanner",
@@ -103,31 +127,31 @@ const RULES: readonly Rule[] = [
 		adds: "checks the .c4 architecture model against the code",
 		helps: some((path) => /\.(?:c4|likec4)$/.test(path)),
 	},
-	{
-		name: "knip",
-		adds: "finds files, exports and packages that nothing uses",
-		helps: some(isJs),
-	},
-	{
-		name: "depcruise",
-		adds: "shows which file imports which, and finds circular imports",
-		helps: some(isJs),
-	},
+	linter(
+		"knip",
+		"finds files, exports and packages that nothing uses",
+		isJsCode,
+	),
+	linter(
+		"depcruise",
+		"shows which file imports which, and finds circular imports",
+		isJsCode,
+	),
 	{
 		name: "jscpd",
 		adds: "finds copied code",
-		helps: some(isJscpdSource),
+		helps: some((path) => isJsCode(path) || path.endsWith(".py")),
 	},
 	{
 		name: "rg",
 		adds: "searches the code faster",
 		helps: some(isSource),
 	},
-	{
-		name: "stryker",
-		adds: "changes the code in small ways to see whether the tests notice",
-		helps: some(isJs, isTest),
-	},
+	linter(
+		"stryker",
+		"changes the code in small ways to see whether the tests notice",
+		isJsTest,
+	),
 ];
 
 /** True when a git remote is on github.com. */
@@ -136,76 +160,92 @@ const onGitHub = ({ root }: Place): boolean => {
 	return run.ok && /[/@.]github\.com[:/]/i.test(run.stdout);
 };
 
-type Manifest = { readonly [key: string]: unknown };
-
-/** A project folder, from the repository's `root`. */
-type Project = { readonly root: string; readonly folder: string };
-
-/** The package.json in `folder`, or null when it cannot be read or is no object. */
-const manifestIn = ({ root, folder }: Project): Manifest | null => {
-	try {
-		const text = textOf({ root: join(root, folder) }, "package.json") ?? "";
-		const parsed: unknown = JSON.parse(text);
-		return typeof parsed === "object" ? (parsed as Manifest | null) : null;
-	} catch {
-		return null;
-	}
+/** The npm package of each tool a project may hold itself. */
+const PACKAGES: { readonly [name in ToolName]?: string } = {
+	...PROJECT_LINTERS,
+	jscpd: "jscpd",
+	"ast-grep": "@ast-grep/cli",
+	likec4: "likec4",
 };
 
-const names = (manifest: Manifest | null, pkg: string): boolean =>
-	["dependencies", "devDependencies"].some((key) =>
-		Object.hasOwn(Object(manifest?.[key]), pkg),
-	);
+/** A package of the repository; `manifest` null when its package.json cannot be read. */
+type Package = { readonly folder: string; readonly manifest: Manifest | null };
 
-/** How `folder` adds a development package, or null for npm: by the lockfile there, else
-    the root's. */
-const addIn = ({ root, folder }: Project): string | null => {
-	const own = join(root, folder);
-	const there = packageManager({ root: own });
-	const manager = there === "npm" ? packageManager({ root }) : there;
-	if (manager === "npm") return null;
-	const workspace =
-		manager === "pnpm" && existsSync(join(own, "pnpm-workspace.yaml"));
-	return workspace ? "pnpm add -w -D" : `${manager} add -D`;
-};
-
-/** The project's own packages: which are named already, and where a new one goes (null:
-    no package.json that can be read). */
-const projectOf = ({ root, paths }: Place) => {
-	const found = packageFolders(paths).map((folder) => ({
+const packagesOf = ({ root }: Place, paths: readonly string[]): Package[] =>
+	packageFolders(paths).map((folder) => ({
 		folder,
-		manifest: manifestIn({ root, folder }),
+		manifest: manifestOf({ root: join(root, folder) }),
 	}));
-	const [first] = found;
-	return {
-		folder: first?.manifest ? first.folder : null,
-		has: (name: ToolName): boolean =>
-			isLinter(name) &&
-			found.some(({ manifest }) => names(manifest, PROJECT_LINTERS[name])),
-	};
+
+const DEPENDENCIES = [
+	"dependencies",
+	"devDependencies",
+	"optionalDependencies",
+];
+
+const isNamed = (name: ToolName, packages: readonly Package[]): boolean => {
+	const pkg = PACKAGES[name];
+	return (
+		pkg !== undefined &&
+		packages.some(({ manifest }) =>
+			DEPENDENCIES.some((key) => Object.hasOwn(Object(manifest?.[key]), pkg)),
+		)
+	);
+};
+
+/** The packages that hold a file of `paths`: for each file the nearest one above it. */
+const holdersOf = (
+	paths: readonly string[],
+	packages: readonly Package[],
+): Package[] => {
+	const holders = paths.map((path) =>
+		packages.findLast(
+			({ folder }) => folder === "" || path.startsWith(`${folder}/`),
+		),
+	);
+	return [...new Set(holders)].filter((holder) => holder !== undefined);
+};
+
+type Target = Pick<HelpfulTool, "install" | "page" | "folder">;
+
+/** Where the tool of `rule` goes and how, or null for a project linter that no readable
+    package can take. */
+const targetOf = (
+	{ name, about }: Rule,
+	{ root, platform }: Place,
+	files: { readonly paths: readonly string[]; readonly packages: Package[] },
+): Target | null => {
+	if (about === undefined)
+		return { ...installFor(name, { platform, add: null }), folder: null };
+	const holders = holdersOf(files.paths.filter(about), files.packages);
+	const [first, ...others] = holders;
+	if (holders.every(({ manifest }) => manifest === null)) return null;
+	const folder = first?.folder ?? "";
+	const add = addStart({ root, folder });
+	const { install, page } = installFor(name, { platform, add });
+	return others.length > 0
+		? { install: null, page, folder: null }
+		: { install, page, folder: folder || "." };
 };
 
 /** The tools to list for the repository at `place` (see the header). */
 export const helpfulTools = (place: Place): HelpfulTool[] => {
-	const { root, config, env, platform } = place;
+	const { root, config, env } = place;
 	const paths = place.paths.filter(isOwn);
 	const facts: Facts = { paths, config, github: onGitHub(place) };
-	const project = projectOf(place);
-	const { folder } = project;
-	const tools = toolsOf(root, env, undefined, toolFolders(root, paths, config));
-	const there = new Set(tools.filter((t) => t.present).map((t) => t.name));
+	const packages = packagesOf(place, paths);
+	const folders = toolFolders(root, paths, config);
+	const found = toolsOf(root, env, undefined, folders).filter((t) => t.present);
+	const there = new Set(found.map((tool) => tool.name));
 	const isMissing = ({ name }: Rule): boolean =>
-		!there.has(name) && !project.has(name);
-	const fits = ({ name }: Rule): boolean => !isLinter(name) || folder !== null;
-	const add = folder === null ? null : addIn({ root, folder });
-	return RULES.filter(
-		(rule) => rule.helps(facts) && isMissing(rule) && fits(rule),
-	)
-		.slice(0, MOST)
-		.map(({ name, adds }) => ({
-			name,
-			adds,
-			...installFor(name, { platform, add }),
-			folder: isLinter(name) ? folder || "." : null,
-		}));
+		!there.has(name) &&
+		!isNamed(name, packages) &&
+		inFolders(name, { root, env }, folders) === null;
+	return RULES.filter((rule) => rule.helps(facts) && isMissing(rule))
+		.flatMap((rule) => {
+			const target = targetOf(rule, place, { paths, packages });
+			const { name, adds } = rule;
+			return target === null ? [] : [{ name, adds, ...target }];
+		})
+		.slice(0, MOST);
 };

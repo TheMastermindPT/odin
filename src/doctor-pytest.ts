@@ -5,31 +5,24 @@
 // `--numprocesses`) asks it for more processes; `-n 0` and `-n 1` ask for one (its docs,
 // 2026-12-24, through Context7). `-n` counts from `suite.command`, from PYTEST_ADDOPTS and
 // from `addopts` in the pytest config at the root. Whether pytest-xdist is there is read
-// from the site-packages of the venv the command names, else `.venv` or `venv` at the
-// root. With no such venv nobody can tell, and the note says so. Nothing is run.
+// from the site-packages of the venv the command runs from. When that venv is not known
+// (a bare `pytest` from PATH, no `.venv`), the note never says that it is missing.
+// Nothing is run.
 //
-// A suite.command that starts pytest through a script gets no note: its words do not show
-// how pytest is called.
+// The note stays silent unless it is sure: when the words do not show how pytest is
+// started (pytest-call.ts), and when an option (UNSURE) or a pytest config beside the
+// tests the command names may decide it otherwise.
 //
 // Importable: pytestNote.
 
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { venvSitePackages } from "../skills/_shared/import-guard.mjs";
 import { CONFIG_PATH } from "../skills/_shared/odin-config.mjs";
 import { VENV_PYTHONS } from "../skills/_shared/runners.mjs";
 import type { ConfigRead } from "./doctor-checks.ts";
-import { textOf } from "./init-suite.ts";
-
-const PYTEST = /(?:^|[\\/])(?:pytest|py\.test)(?:\.exe)?$/i;
-// uv's options that take a package or group name, which may be `pytest`.
-const TAKES_NAME = /^--(?:with|extra|group|from)$/;
-
-/** Where `words` start pytest, or -1. */
-const pytestAt = (words: readonly string[]): number =>
-	words.findIndex(
-		(word, i) => PYTEST.test(word) && !TAKES_NAME.test(words[i - 1] ?? ""),
-	);
+import { textOf } from "./project-text.ts";
+import { type PytestCall, pytestCallOf } from "./pytest-call.ts";
 
 // `-n 4`, `-n4`, `-qn 4`, `--numprocesses 4`, `--numprocesses=4`: the value, `""` when it
 // is the next word.
@@ -85,15 +78,19 @@ const addopts = (root: string): string[] => {
 	return [];
 };
 
+/** The configured suite of the repository at `root`: its words, and how they start
+    pytest. */
+type Suite = PytestCall & {
+	readonly root: string;
+	readonly words: readonly string[];
+};
+
 /** The venv a suite runs from: its folder as shown and its Python, from the root. */
 type Venv = { readonly folder: string; readonly python: string };
 
-/** The venv of the first word of `words` that is a program inside one, else the root's. */
-const venvOf = (root: string, words: readonly string[]): Venv | null => {
-	const named = words
-		.filter((word) => /[\\/]/.test(word))
-		.map((word) => dirname(dirname(word)).replaceAll("\\", "/"));
-	for (const folder of [...named, ".venv", "venv"]) {
+/** The first venv of the suite's `venvs` that is there. */
+const venvOf = ({ root, venvs }: Suite): Venv | null => {
+	for (const folder of venvs) {
 		const python = VENV_PYTHONS.find((path) =>
 			existsSync(resolve(root, folder, path)),
 		);
@@ -112,17 +109,9 @@ const seesOutside = (venv: string): boolean => {
 	}
 };
 
-/** The configured suite of the repository at `root`: its words, which start pytest at
-    `at`. */
-type Suite = {
-	readonly root: string;
-	readonly words: readonly string[];
-	readonly at: number;
-};
-
 /** Whether pytest-xdist is there for the suite, or null when nobody can tell. */
 const hasXdist = (
-	{ root, words }: Suite,
+	{ root, words, sure }: Suite,
 	venv: Venv | null,
 ): boolean | null => {
 	if (words.some((word) => /\bpytest-xdist\b/.test(word))) return true;
@@ -130,7 +119,7 @@ const hasXdist = (
 	const folder = resolve(root, venv.folder);
 	const sites = venvSitePackages(folder).filter((site) => existsSync(site));
 	if (sites.some((site) => existsSync(join(site, "xdist")))) return true;
-	return sites.length === 0 || seesOutside(folder) ? null : false;
+	return sure && sites.length > 0 && !seesOutside(folder) ? false : null;
 };
 
 const installOf = ({ root }: Suite, venv: Venv | null): string => {
@@ -174,13 +163,45 @@ const xdistReason = (suite: Suite, venv: Venv | null): Reason | null => {
 			};
 };
 
+/** Every option pytest gets, in the order it reads them. */
+const optionsOf = (
+	{ root, words, at }: Suite,
+	env: NodeJS.ProcessEnv,
+): string[] => [
+	...addopts(root),
+	...optionWords(env.PYTEST_ADDOPTS ?? ""),
+	...words.slice(at + 1),
+];
+
+// Another config file or root (its addopts are not read here), another plugin that runs
+// tests at once (pytest-parallel), pytest-xdist turned off on purpose.
+const UNSURE =
+	/^(?:-[qsvxl]*c|--(?:config-file|rootdir|workers|tests-per-worker)(?:=|$)|(?:-p)?no:xdist$)/;
+
+/** True when a folder below the root on the way to `path` has a pytest config, which
+    pytest may read in the place of the root's. */
+const hasOwnConfig = (root: string, path: string): boolean => {
+	const parts = path.split(/[\\/]/).filter((part) => part && part !== ".");
+	return parts.some((_, i) =>
+		CONFIGS.some((file) =>
+			existsSync(resolve(root, ...parts.slice(0, i + 1), file)),
+		),
+	);
+};
+
+/** True when `options` may decide what runs in a way that is not read here. */
+const isUnsure = ({ root }: Suite, options: readonly string[]): boolean =>
+	options.some(
+		(word) =>
+			UNSURE.test(word) || (!word.startsWith("-") && hasOwnConfig(root, word)),
+	);
+
 /** What `-n` needs, or null when it asks for more than one process. */
-const processReason = (suite: Suite, env: NodeJS.ProcessEnv): Reason | null => {
-	const asked = processesOf([
-		...addopts(suite.root),
-		...optionWords(env.PYTEST_ADDOPTS ?? ""),
-		...suite.words.slice(suite.at + 1),
-	]);
+const processReason = (
+	suite: Suite,
+	options: readonly string[],
+): Reason | null => {
+	const asked = processesOf(options);
 	if (asked === "more") return null;
 	return {
 		why: asked === "one" ? "-n asks for one process" : "nothing sets -n",
@@ -190,9 +211,11 @@ const processReason = (suite: Suite, env: NodeJS.ProcessEnv): Reason | null => {
 
 /** The note for `suite`, or null when nothing shows that it uses only one core. */
 const noteFor = (suite: Suite, env: NodeJS.ProcessEnv): string | null => {
+	const options = optionsOf(suite, env);
+	if (isUnsure(suite, options)) return null;
 	const reasons = [
-		xdistReason(suite, venvOf(suite.root, suite.words)),
-		processReason(suite, env),
+		xdistReason(suite, venvOf(suite)),
+		processReason(suite, options),
 	].filter((reason) => reason !== null);
 	const why = reasons.map((r) => r.why).filter((text) => text !== null);
 	if (why.length === 0) return null;
@@ -201,7 +224,7 @@ const noteFor = (suite: Suite, env: NodeJS.ProcessEnv): string | null => {
 };
 
 /** Doctor's note on the configured suite of the repository at `root`, or null when there
-    is nothing to say: no suite, no pytest in it, or one that uses more cores already. */
+    is nothing sure to say: no suite, no pytest in it, or one that uses more cores. */
 export const pytestNote = (
 	root: string,
 	read: ConfigRead,
@@ -209,6 +232,6 @@ export const pytestNote = (
 ): string | null => {
 	const words = read.kind === "valid" ? read.config.suite.command : null;
 	if (words === null) return null;
-	const at = pytestAt(words);
-	return at < 0 ? null : noteFor({ root, words, at }, env);
+	const call = pytestCallOf(words);
+	return call === null ? null : noteFor({ root, words, ...call }, env);
 };

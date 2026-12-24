@@ -147,6 +147,24 @@ describe("odin init: the tools that would help", () => {
 		expect(names(listed(repo))).not.toContain("knip");
 	});
 
+	it.each([
+		["jscpd", "jscpd"],
+		["ast-grep", "@ast-grep/cli"],
+		["likec4", "likec4"],
+	])(
+		"%s is never listed when a package.json names it or node_modules has it",
+		(name, pkg) => {
+			const files = { "a.py": "", "docs/app.c4": "", "web/package.json": "{}" };
+			const repo = repoWith(files);
+			expect(names(listed(repo))).toContain(name);
+			fakeTool(join(repo.dir, "web", "node_modules", ".bin"), name);
+			expect(names(listed(repo))).not.toContain(name);
+			const manifest = JSON.stringify({ devDependencies: { [pkg]: "1" } });
+			const named = repoWith({ ...files, "web/package.json": manifest });
+			expect(names(listed(named))).not.toContain(name);
+		},
+	);
+
 	it("a Python project gets no JavaScript tool, and ast-grep", () => {
 		const repo = repoWith({
 			"app.py": "x = 1\n",
@@ -229,6 +247,98 @@ describe("odin init: a package of the project is added with its package manager"
 		});
 	});
 
+	it("the packageManager field comes before the lockfile beside it", () => {
+		const files = {
+			"package.json": '{"packageManager":"pnpm@9.0.0"}',
+			"package-lock.json": "{}",
+		};
+		expect(depcruise(files).install).toBe("pnpm add -D dependency-cruiser");
+	});
+
+	it("the nearest folder that names a package manager counts, up to the root", () => {
+		const install = (files) =>
+			listed(
+				repoWith({
+					"package.json": '{"packageManager":"pnpm@9.0.0"}',
+					"apps/web/package.json": "{}",
+					"apps/web/a.ts": "",
+					...files,
+				}),
+			).find((tool) => tool.name === "depcruise").install;
+		expect(install({})).toBe("pnpm add -D dependency-cruiser");
+		expect(install({ "apps/yarn.lock": "" })).toBe(
+			"yarn add -D dependency-cruiser",
+		);
+		expect(install({ "apps/web/package-lock.json": "{}" })).toBe(
+			"npm install --save-dev dependency-cruiser",
+		);
+	});
+
+	it.each([
+		["Yarn 1", {}, "yarn add -W -D dependency-cruiser"],
+		[
+			"Yarn 1 by its field",
+			{ field: "yarn@1.22.22" },
+			"yarn add -W -D dependency-cruiser",
+		],
+		["a newer Yarn", { field: "yarn@4.5.0" }, "yarn add -D dependency-cruiser"],
+		[
+			"a newer Yarn by its lockfile",
+			{ lock: "__metadata:\n  version: 8\n" },
+			"yarn add -D dependency-cruiser",
+		],
+	])("the root of a workspace of %s", (_name, { field, lock }, install) => {
+		const manifest = { workspaces: ["p/*"], packageManager: field };
+		const files = {
+			"package.json": JSON.stringify(manifest),
+			"yarn.lock": lock ?? "# yarn lockfile v1\n",
+		};
+		expect(depcruise(files).install).toBe(install);
+	});
+
+	it("goes in the package that holds the code, not in the first package.json", () => {
+		const files = {
+			"package.json": "{}",
+			"web/package.json": "{}",
+			"web/a.test.ts": "",
+		};
+		const tools = listed(repoWith(files));
+		for (const name of ["knip", "depcruise", "stryker"])
+			expect(tools.find((tool) => tool.name === name).folder).toBe("web");
+	});
+
+	it("with code in several packages there is no command, only the page", () => {
+		const files = {
+			"api/package.json": "{}",
+			"api/b.ts": "",
+			"web/package.json": "{}",
+			"web/a.ts": "",
+			"web/a.test.ts": "",
+		};
+		const tools = listed(repoWith(files));
+		expect(tools.find((tool) => tool.name === "knip")).toMatchObject({
+			install: null,
+			page: "https://knip.dev/overview/getting-started",
+			folder: null,
+		});
+		// The tests are in one of them only.
+		expect(tools.find((tool) => tool.name === "stryker")).toMatchObject({
+			install: "npm i -D @stryker-mutator/core",
+			folder: "web",
+		});
+	});
+
+	it("a config file, or the docs folder of a Python project, is no JavaScript code", () => {
+		const repo = repoWith({
+			"a.py": "",
+			"package.json": "{}",
+			"eslint.config.mjs": "",
+			"docs/package.json": "{}",
+			"docs/conf.js": "",
+		});
+		expect(names(listed(repo))).toEqual(["ast-grep", "jscpd", "rg"]);
+	});
+
 	it("the root of a pnpm workspace needs -w", () => {
 		const files = {
 			"package.json": "{}",
@@ -240,9 +350,12 @@ describe("odin init: a package of the project is added with its package manager"
 
 	it("a project only in web/ says so, with the lockfile there or at the root", () => {
 		for (const lock of ["web/pnpm-lock.yaml", "pnpm-lock.yaml"])
-			expect(depcruise({ "web/package.json": "{}", [lock]: "" })).toMatchObject(
-				{ install: "pnpm add -D dependency-cruiser", folder: "web" },
-			);
+			expect(
+				depcruise({ "web/package.json": "{}", "web/a.ts": "", [lock]: "" }),
+			).toMatchObject({
+				install: "pnpm add -D dependency-cruiser",
+				folder: "web",
+			});
 	});
 
 	it("without a package.json, or with one that cannot be read, none is listed", () => {

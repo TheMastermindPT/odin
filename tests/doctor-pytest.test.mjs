@@ -65,7 +65,8 @@ describe("odin doctor: a pytest suite on one core", () => {
 	});
 
 	it("-n without pytest-xdist: only the install", () => {
-		expect(noteOf({ command: ["pytest", "-n", "4"], xdist: false })).toBe(
+		const command = [".venv/Scripts/pytest.exe", "-n", "4"];
+		expect(noteOf({ command, xdist: false })).toBe(
 			`pytest: suite.command can only use one core: pytest-xdist is not installed in .venv. To use more, run \`.venv/Scripts/python.exe -m pip install pytest-xdist\`. ${COMPARE}`,
 		);
 	});
@@ -147,8 +148,36 @@ describe("odin doctor: a pytest suite on one core", () => {
 		["no suite.command", undefined],
 		["another runner", ["pnpm", "test"]],
 		["a package named pytest", ["uv", "run", "--with", "pytest", "tox"]],
+		["a script", ["python", "tools/run.py", "--runner", "pytest", "-j", "8"]],
+		["a container", ["docker", "compose", "run", "app", "pytest"]],
+		["coverage", ["uv", "run", "coverage", "run", "-m", "pytest"]],
+		["another folder", ["uv", "run", "--directory", "api", "pytest"]],
+		["another config file", ["pytest", "-c", "ci/pytest.ini"]],
+		["another config file, long", ["pytest", "--config-file=ci/pytest.ini"]],
+		["pytest-parallel", ["pytest", "--workers", "4"]],
+		["xdist turned off", ["uv", "run", "pytest", "-p", "no:xdist"]],
+		["a pytest from PATH, which may have it", ["pytest", "-n", "4"]],
 	])("%s gives no note", (_name, command) => {
 		expect(noteOf({ command, xdist: false })).toBeUndefined();
+	});
+
+	it("tests in a folder with a pytest config of its own give no note", () => {
+		const files = { "api/pytest.ini": "[pytest]\naddopts = -n auto\n" };
+		const command = ["pytest", "api/tests/test_a.py::test_a"];
+		expect(noteOf({ command, files })).toBeUndefined();
+		expect(noteOf({ command })).toContain("nothing sets -n.");
+	});
+
+	it.each([
+		[["python", "-m", "pytest"]],
+		[["py", "-3", "-m", "pytest"]],
+		[["uv", "run", "--frozen", "--group", "test", "pytest"]],
+		[["uv", "run", "python", "-m", "pytest"]],
+		[["poetry", "run", "pytest"]],
+		[["pdm", "run", "pytest"]],
+		[["hatch", "run", "pytest"]],
+	])("%j is read as pytest", (command) => {
+		expect(noteOf({ command })).toContain("nothing sets -n.");
 	});
 
 	it("an invalid config gives no note, only its problem", () => {

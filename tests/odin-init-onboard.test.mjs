@@ -182,6 +182,19 @@ describe("odin init: suite detection", () => {
 		});
 	});
 
+	it("the packageManager field of package.json, before any lockfile", () => {
+		const manifest = {
+			packageManager: "pnpm@9.0.0",
+			scripts: { test: "vitest run" },
+		};
+		const files = { "package.json": JSON.stringify(manifest) };
+		expect(detected(files).detected).toEqual(["pnpm", "test"]);
+		expect(detected({ ...files, "yarn.lock": "" }).detected).toEqual([
+			"pnpm",
+			"test",
+		]);
+	});
+
 	it("package.json with a yarn lockfile: yarn test", () => {
 		const suite = detected({ "package.json": pkg("jest"), "yarn.lock": "" });
 		expect(suite.detected).toEqual(["yarn", "test"]);

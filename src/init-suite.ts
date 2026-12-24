@@ -4,16 +4,16 @@
 //
 // The first source that names a suite wins, in this order:
 //   package.json scripts.test (not npm's "no test specified" placeholder), run by the
-//     package manager its lockfile names: pnpm, yarn, bun, else npm
+//     project's package manager (package-manager.ts)
 //   pyproject.toml that names pytest, then a tests/ folder holding test_*.py: pytest,
 //     through `uv run` when uv.lock exists
 //   Cargo.toml: cargo test
 //   go.mod: go test ./...
 // A package script also gives its text (`script`), so the developer sees what runs.
 //
-// Importable: Project, SuiteProposal, detectSuite, suiteWords, textOf, packageManager.
+// Importable: Project, SuiteProposal, detectSuite, suiteWords.
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
 	lineProblem,
@@ -22,6 +22,8 @@ import {
 } from "../skills/_shared/shell-need.mjs";
 import { shellWords } from "../skills/_shared/shell-word.mjs";
 import { UsageError } from "./contract.ts";
+import { packageManager } from "./package-manager.ts";
+import { type Rooted, textOf } from "./project-text.ts";
 
 /** What init proposes: the detected words and their source (both null: none), the
     words the config already holds (null: none), and the text of the package script the
@@ -47,28 +49,10 @@ type Found = {
 type Source = (project: Project) => Found | null;
 
 const NPM_PLACEHOLDER = "no test specified";
-const LOCKFILES: readonly (readonly [string, string])[] = [
-	["pnpm-lock.yaml", "pnpm"],
-	["yarn.lock", "yarn"],
-	["bun.lockb", "bun"],
-	["bun.lock", "bun"],
-];
-
-/** Where the project's own files are read: its top folder. */
-type Rooted = Pick<Project, "root">;
 
 /** True when `file` (from the root) exists in the project. */
 const has = ({ root }: Rooted, file: string): boolean =>
 	existsSync(join(root, file));
-
-/** The text of `file` (from the root), or undefined when it cannot be read. */
-export const textOf = ({ root }: Rooted, file: string): string | undefined => {
-	try {
-		return readFileSync(join(root, file), "utf-8");
-	} catch {
-		return undefined;
-	}
-};
 
 /** `package.json`'s `scripts.test`, or undefined when there is none or it is not text. */
 const testScript = (project: Project): string | undefined => {
@@ -81,10 +65,6 @@ const testScript = (project: Project): string | undefined => {
 		return undefined;
 	}
 };
-
-/** The package manager the project's lockfile names; npm without one. */
-export const packageManager = (project: Rooted): string =>
-	LOCKFILES.find(([lock]) => has(project, lock))?.[1] ?? "npm";
 
 const fromPackageJson: Source = (project) => {
 	const script = testScript(project);
