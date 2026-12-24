@@ -9,7 +9,7 @@
 // So no approval, acceptance, push, merge or pull request can start here, whatever
 // `odin next` says.
 //
-// Importable: planOf, STATES, Stopped, WhichFeature, Plan, Work, Answer.
+// Importable: planOf, STATES, QUESTION_OPEN, Stopped, WhichFeature, Plan, Work, Answer.
 
 import { shellWords } from "../skills/_shared/shell-word.mjs";
 import type { Command, Envelope, ExitCode } from "./contract.ts";
@@ -39,6 +39,9 @@ type Starter = "command" | "agent";
 const AGENT: readonly Starter[] = ["agent"];
 const PERSON: readonly Starter[] = [];
 
+/** The state of a worktree where a question that is not `odin run`'s may be open. */
+export const QUESTION_OPEN = "question-open";
+
 /** Every state `odin next` gives, with who may be started for it; each of them may also
     be a person's step, which starts nothing. */
 export const STATES: { readonly [state: string]: readonly Starter[] } = {
@@ -59,7 +62,7 @@ export const STATES: { readonly [state: string]: readonly Starter[] } = {
 	"preflight-failed": AGENT,
 	"preflight-owed": ["command"],
 	"proof-failed": PERSON,
-	"question-open": PERSON,
+	[QUESTION_OPEN]: PERSON,
 	"re-approve": PERSON,
 	"red-owed": ["command", "agent"],
 	"research-owed": AGENT,
@@ -111,6 +114,9 @@ export type Plan = (
 	readonly feature: string | null;
 	/** The slice file of the step, as `odin next` gives it; null without one. */
 	readonly slice_file: string | null;
+	/** The files that a yes to an approval stop covers, from the home of `.odin/`; absent
+	    for any other step. */
+	readonly toApprove?: readonly string[];
 	/** The same for two answers that are the same step. */
 	readonly key: string;
 	/** Which of two bases the step counts from, when one was passed over. */
@@ -175,10 +181,16 @@ const workOf = (data: Data): Work => {
 const PERSON_NEXT = /^none \((.+)\)$/s;
 
 const personOf = (data: Data) => {
-	const { next } = data;
+	const { next, state, reason } = data;
 	const decision = PERSON_NEXT.exec(next)?.[1];
 	if (decision === undefined) throw refused(data);
-	return { kind: "person", next, decision } as const;
+	// Its reason holds the way out when the window that asked is gone.
+	const isOpen = state === QUESTION_OPEN;
+	return {
+		kind: "person",
+		next,
+		decision: isOpen ? `${decision}: ${reason}` : decision,
+	} as const;
 };
 
 /** A flat design names no place where it was built, so one that is merged can read as
@@ -202,6 +214,13 @@ const sliceOf = ({ slice, state, next }: Data): string | null => {
 	return /\.md["']? (\S+)$/.exec(next)?.[1] ?? null;
 };
 
+/** The files of an approval stop: its gate names them, `<file>: <what it waits for>`
+    (next-parts.ts). */
+const toApproveOf = ({ gate }: Data): Pick<Plan, "toApprove"> =>
+	gate?.name === "approval"
+		? { toApprove: gate.evidence.map((line) => line.replace(/: [a-z-]+$/, "")) }
+		: {};
+
 /** What to do for `odin next`'s answer (see the header). */
 export const planOf = (answer: Answer): Plan => {
 	const data = readData(answer);
@@ -212,6 +231,7 @@ export const planOf = (answer: Answer): Plan => {
 		state,
 		feature,
 		slice_file,
+		...toApproveOf(data),
 		label: [feature ?? scope, sliceOf(data)]
 			.filter((part) => part !== null)
 			.join(" "),

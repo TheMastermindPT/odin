@@ -238,7 +238,7 @@ describe("odin accept: recording", () => {
 			const { envelope } = accept(dir, slice, "--commit", commit);
 			expect(envelope.data.provenance).toBeNull();
 			expect(envelope.data.provenance_note).toBe(
-				"no human answer in the last 15 min in this worktree",
+				"no human answer in the last 15 min in this worktree; the last one was given at 2020-01-01T00:00:00Z, too long ago to count: ask the developer again, then record it again",
 			);
 		},
 		TIMEOUT,

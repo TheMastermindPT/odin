@@ -366,8 +366,11 @@ const askerOf = ({ session, agent }: OpenAsk): string => {
 
 const ageOf = ({ at }: OpenAsk): string => agoText(new Date(at).toISOString());
 
-/** The open question of this worktree, or null; what cannot be read is an Unsure. */
-const questionOpen = (r: NextReads): Step | null => {
+type IsPassed = (ask: OpenAsk) => boolean;
+
+/** The open question of this worktree that is not `isPassed`, or null; what cannot be
+    read is an Unsure. */
+const questionOpen = (r: NextReads, isPassed: IsPassed): Step | null => {
 	const asked = waitingOn({
 		worktree: realPosix(r.root),
 		branch: r.branch,
@@ -381,7 +384,8 @@ const questionOpen = (r: NextReads): Step | null => {
 			`cannot tell whether a question is open: ${unread}`,
 			"a person settles the ask markers, then runs odin next again",
 		);
-	const [newest] = asked.asks;
+	const asks = asked.asks.filter((ask) => !isPassed(ask));
+	const [newest] = asks;
 	if (newest === undefined) return null;
 	const who = askerOf(newest);
 	return step({
@@ -392,7 +396,7 @@ const questionOpen = (r: NextReads): Step | null => {
 		gate: {
 			name: "question",
 			state: "awaiting",
-			evidence: asked.asks.map(
+			evidence: asks.map(
 				(ask) => `${ask.marker}: ${askerOf(ask)}, asked ${ageOf(ask)}`,
 			),
 		},
@@ -409,9 +413,14 @@ const candidatesOf = (r: NextReads, call: Call): Candidates => {
 	return isNamed ? { open: named, leftOut: [] } : openFeatures(r, named);
 };
 
-/** The one next step for the call, from what was read. What was left out is told with
-    the step, and with what could not be told. */
-export const nextOf = (r: NextReads, call: Call): Outcome => {
+/** The one next step for the call, from what was read; an open question that `isPassed`
+    does not come before it. What was left out is told with the step, and with what could
+    not be told. */
+export const nextOf = (
+	r: NextReads,
+	call: Call,
+	isPassed: IsPassed,
+): Outcome => {
 	if (r.branch === DETACHED)
 		throw unsure("HEAD is detached", "check out the feature's branch");
 	const candidates = candidatesOf(r, call);
@@ -420,7 +429,7 @@ export const nextOf = (r: NextReads, call: Call): Outcome => {
 		const scoped = scopedStep(r, call, candidates);
 		return {
 			where: scoped.where,
-			step: questionOpen(r) ?? scoped.step,
+			step: questionOpen(r, isPassed) ?? scoped.step,
 			context: `scope ${scoped.why}`,
 			leftOut,
 		};

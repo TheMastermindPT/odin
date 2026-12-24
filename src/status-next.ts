@@ -169,23 +169,34 @@ const step = (
 	target,
 });
 
+/** What `file` waits for: `re-approve`, `approve`, or `draft` while it is not finished;
+    null when no approval of it is owed. */
+export const approvalOwed = (
+	file: Approvable,
+): "re-approve" | "approve" | "draft" | null => {
+	if (file.approval === "reopens") return "re-approve";
+	if (file.approval !== "none") return null;
+	return IN_REVIEW.has(statusText(file)) ? "approve" : "draft";
+};
+
 const approvalStep = (files: readonly Approvable[]): Next | null => {
-	const changed = files.find((f) => f.approval === "reopens");
+	const owing = (what: ReturnType<typeof approvalOwed>) =>
+		files.find((file) => approvalOwed(file) === what);
+	const changed = owing("re-approve");
 	if (changed)
 		return step(
 			"re-approve",
 			`re-approve or revise ${changed.file} (odin approve check ${changed.file}, or /odin:revise); do not implement it`,
 			changed.file,
 		);
-	const unapproved = files.filter((f) => f.approval === "none");
-	const review = unapproved.find((f) => IN_REVIEW.has(statusText(f)));
+	const review = owing("approve");
 	if (review)
 		return step(
 			"approve",
 			`approve ${review.file} (odin approve record ${review.file} once the developer agrees)`,
 			review.file,
 		);
-	const draft = unapproved[0];
+	const draft = owing("draft");
 	if (draft)
 		return step(
 			"draft",

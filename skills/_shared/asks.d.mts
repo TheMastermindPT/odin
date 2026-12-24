@@ -14,6 +14,12 @@ export type OpenAsk = {
 	readonly session: string | null;
 	/** The subagent of that session that asked, or null for its main conversation. */
 	readonly agent: string | null;
+	/** What was asked: each header, and the sha256 of its text. None when the marker does
+	    not say. */
+	readonly questions: readonly {
+		readonly header: string | null;
+		readonly question_sha256: string | null;
+	}[];
 	/** The marker file, absolute, with `/`. */
 	readonly marker: string;
 };

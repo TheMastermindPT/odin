@@ -444,6 +444,8 @@ describe("a decision that no session asked", () => {
 			"steps.jsonl",
 			`${JSON.stringify({ event: "command", label: "beta s1", next: "x", outcome: "ok" })}\n`,
 		);
+		const slice = `${w.main}/${S1}`;
+		const text = readFileSync(slice, "utf-8");
 		const about = (feature) => ({
 			at: new Date().toISOString(),
 			session_id: "window",
@@ -461,6 +463,7 @@ describe("a decision that no session asked", () => {
 				feature,
 				file: null,
 				grants: "approve",
+				contracts: { [slice]: text },
 			},
 		});
 		const keep = (feature) =>
@@ -470,9 +473,9 @@ describe("a decision that no session asked", () => {
 				JSON.stringify(about(feature)),
 			);
 		keep("beta");
-		expect(provenanceFor(`${w.main}/${S1}`, w.main).provenance).toBe(null);
+		expect(provenanceFor(slice, w.main).provenance).toBe(null);
 		keep("alpha");
-		expect(provenanceFor(`${w.main}/${S1}`, w.main).provenance).not.toBe(null);
+		expect(provenanceFor(slice, w.main).provenance).not.toBe(null);
 	});
 
 	it(

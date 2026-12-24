@@ -313,9 +313,11 @@ first step.
    recommended option. From PowerShell or cmd, an answer of more than one line goes in a
    UTF-8 file outside the repository: `odin run --answer-to=<id> --answer-file=<path>`. A
    call with a line break in it is refused there, and nothing runs.
-4. When it stops for a decision (exit 1), ask it here the same way. Do what they
-   decide with the command or skill that records it, then start `odin run` again
-   without being asked.
+4. When it stops for a decision (exit 1), ask it here the same way, and give the answer
+   with the `--answer-to` command that the stop prints: until then `odin approve record`
+   and `odin accept` refuse it. An approval question names every file that a yes covers:
+   record each one that waits. Do what they decide with the command or skill that records
+   it, then start `odin run` again without being asked.
 5. On exit 2, or `nothing changed`, show what it printed and what you would do. To let
    that session go on, use the `--answer-to` command that the stop prints.
 6. When the developer wants to change the contract during a build, let the run reach its
@@ -340,6 +342,17 @@ did not reach the session, give the same answer again to the id it prints; do no
 developer twice. A row that it cannot tell (exit
 2) may hide a question: say so, and never call it "no open question". An `--answer` without
 an id works only for the one open question of the repository, asked in this worktree.
+A `Waiting:` line (`data.elsewhere`, exit 1) is a question that another window asked in
+that worktree: it is answered there, or, only when that window is gone, its marker, which
+the line names, is deleted. When a branch was renamed and its feature is not merged yet,
+`odin run` and the list print one line with the command that gives the branch its old name
+again: it stops nothing, so tell the developer and go on.
+An answer counts for 15 minutes: after a longer wait, a usage limit included, ask the
+developer again before you record an approval or an acceptance. It also counts only for
+the contract text, or the commit, that it was asked about. When `odin approve record` says
+that the contract changed after the answer, or `odin accept` that the commit is not one the
+answer was about, nothing was recorded: start `odin run` again and ask what it asks then.
+When a kept answer takes the place of an earlier one, the call says so: tell the developer.
 
 A question that the project gives to its tech lead is no work
 for the developer or for you: the session asks the lead's session itself and waits up to
@@ -362,7 +375,7 @@ with its `header` kept as the id and its option labels (`1. Accept`) unchanged: 
 only the question and the option descriptions. A changed label counts as no decision. Then give the answer with
 `odin run --answer-to=<id> --answer="<label>"` (when two features share a branch, add
 `--feature <slug>`, as in `odin run`). That keeps it for that worktree's feature
-only; then carry it out (for example `odin accept <slice> --commit` in the main checkout)
+only; then carry it out (for example `odin accept <slice-file> --commit <candidate_revision>` in the main checkout)
 and start that worktree's `odin run` again. When the window was closed, `odin run
 --questions` lists what waits, then start each run again. An overlap row with `answered:
 One after the other` is settled: do not ask it again while that feature is at work,

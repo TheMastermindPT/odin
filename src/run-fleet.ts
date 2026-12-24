@@ -224,6 +224,8 @@ type Target = {
 	readonly log: RunLog;
 	/** Whether `odin next` still gives the step of a turn (run-interrupted.ts). */
 	readonly isNext: (turn: Newest) => boolean;
+	/** The command that goes on with the run, from where the caller stands. */
+	readonly goOn: string;
 };
 
 /** Why nothing can go to `to`, which is not the newest turn of the log. */
@@ -257,9 +259,12 @@ const refuseUnfollowed = ({ repo }: Target, turn: Newest): void => {
 };
 
 /** Why nothing can be said to the session of a turn that ended, or null. */
-const silentReason = ({ isNext }: Target, turn: Newest): string | null => {
+const silentReason = (
+	{ isNext, goOn }: Target,
+	turn: Newest,
+): string | null => {
 	if (!turn.isReached)
-		return "never reached Claude, so there is no session to go on with; run odin run to start its step anew";
+		return `never reached Claude, so there is no session to go on with; run ${goOn} to start its step anew`;
 	if (turn.asked !== null || !turn.isPassed) return null;
 	// One that was interrupted may still have its step to do.
 	return turn.ended !== "finished" && isNext(turn)
@@ -301,14 +306,14 @@ const onlyQuestion = (target: Target): Newest => {
 	const others = othersOf(target);
 	if (newest === null)
 		throw new Stopped(
-			"there is no session to answer here: run odin run first, or name the question with --answer-to",
+			`there is no session to answer here: run ${target.goOn} first, or name the question with --answer-to`,
 			others,
 		);
 	refuseUnfollowed(target, newest);
 	const { step, asked } = newest;
 	if (asked === null)
 		throw new Stopped(
-			`the last session here (${nameOf(step)}) has no open question, so nothing was sent: run odin run to go on${orSpeak(target, newest)}`,
+			`the last session here (${nameOf(step)}) has no open question, so nothing was sent: run ${target.goOn} to go on${orSpeak(target, newest)}`,
 			others,
 		);
 	if (others.length > 0)

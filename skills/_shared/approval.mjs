@@ -33,7 +33,9 @@
 //   session_id, questions }` from `<git-dir>/odin/last-answer.json`, the latest human
 //   answer the cycle hook kept (option labels and question hashes only), when it is from
 //   this worktree and at most 15 min old (answerFor: with several features at work
-//   through `odin run`, only one that is about this artifact); else `provenance: null` with
+//   through `odin run`, only one that is about this artifact). An answer given through
+//   `odin run` about another text of the artifact, or not given to it yet, records nothing:
+//   `approval: ask` (exit 1) with why (answer-scope.mjs). Else `provenance: null` with
 //   `provenance_note` saying why (none fresh here, the file unreadable, outside git, git
 //   refusing the caller's worktree).
 //   inspectApproval says `provenance: recorded | none | legacy` (a sidecar from before). Prints `approval: recorded`, `content_hash:` and `copy:`
@@ -61,6 +63,12 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import {
+	askedText,
+	newerProblem,
+	outdatedReason,
+	rawProblem,
+} from "./answer-scope.mjs";
 import { approvedCopyDir, artifactHome } from "./approval-copies.mjs";
 import {
 	datedCopies,
@@ -250,15 +258,17 @@ const featureOf = (artifact) =>
 	FEATURE_OF.exec(realPosix(artifact))?.[1] ?? null;
 
 /** True when the decision that `last` answers is the approval or the acceptance (`kind`)
-    of `artifact`. An approval covers every file of the feature that changed. */
+    of `artifact`. An approval is of the contracts it names; one kept by an older odin
+    names none and may be of any of the feature. */
 const isAbout = ({ decision }, { artifact, kind }) => {
 	if (decision?.grants !== kind) return false;
 	if (decision.feature !== featureOf(artifact)) return false;
-	return (
-		kind === "approve" ||
-		decision.file === null ||
-		sameWorktree(decision.file, realPosix(artifact))
-	);
+	const { contracts, file } = decision;
+	if (kind === "approve")
+		return (
+			contracts === undefined || askedText(contracts, artifact) !== undefined
+		);
+	return file === null || sameWorktree(file, realPosix(artifact));
 };
 
 /** The linked worktrees of the repository where an `odin run` was: each its path and the
@@ -276,7 +286,8 @@ const runsIn = ({ commonDir, worktree }) => {
 		});
 };
 
-/** The answer kept for `artifact` in one of `runs`, the latest, or undefined. */
+/** The answer kept for `about.artifact` in one of the worktrees where an `odin run` was,
+    the latest that `clock` lets count, or undefined. */
 const keptIn = (runs, about, clock) =>
 	runs
 		.map(({ path }) => {
@@ -290,38 +301,76 @@ const keptIn = (runs, about, clock) =>
 		.filter((last) => last !== undefined && isAbout(last, about))
 		.sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0];
 
+/** `note`, and with `last`, an answer that is too old to count, when it was given and the
+    way on. */
+const withLate = (note, last) =>
+	last === undefined
+		? note
+		: `${note}; the last one was given at ${last.at}, too long ago to count: ask the developer again, then record it again`;
+
+/** The same clock, for an answer of any age: only to say when it was given. */
+const anyAge = (clock) => ({ ...clock, windowMs: Number.POSITIVE_INFINITY });
+
+const noAnswerNote = ({ windowMs }) =>
+	`no human answer in the last ${windowMs / 60_000} min in this worktree`;
+
 /** For a call from the main checkout: `{ last }` kept for the artifact in its feature's
     worktree, `{ note }` when the main checkout's own last answer may be about another of
-    the features that `odin run` moves, or null when that one counts as always. */
+    the features that `odin run` moves, or `{ late }` when that one counts as always, with
+    the answer kept for the artifact that is too old to count, if any. */
 const answerElsewhere = (place, about, clock) => {
-	if (realPosix(place.gitDir) !== place.commonDir) return null;
+	if (realPosix(place.gitDir) !== place.commonDir) return {};
 	const runs = runsIn(place);
 	const last = keptIn(runs, about, clock);
 	if (last !== undefined) return { last };
+	const late = keptIn(runs, about, anyAge(clock));
 	const feature = featureOf(about.artifact);
 	const logs = runs.flatMap(({ log }) => (log === null ? [] : [log]));
 	const isItsLog = (log) => log.includes(`"label":"${feature} `);
-	return logs.length > 1 && logs.some(isItsLog)
-		? {
-				note: `several features run here, and no answer is kept for ${feature}: give it with odin run --answer-to first`,
-			}
-		: null;
+	if (logs.length < 2 || !logs.some(isItsLog)) return { late };
+	return {
+		note:
+			late === undefined
+				? `several features run here, and no answer is kept for ${feature}: give it with odin run --answer-to first`
+				: withLate(noAnswerNote(clock), late),
+	};
 };
 
-/** The human answer behind what is recorded about `artifact`: `{ last }` or `{ note }`
-    with why there is none. */
-const answerFor = (artifact, root, { kind, ...clock }) => {
-	const place = approvalPlaceOf(artifact, root);
+/** `{ last }` when the kept answer `last` is to what is recorded now, else `{ note,
+    isRefused }` (answer-scope.mjs). */
+const inScope = (last, about) => {
+	const note = outdatedReason(last.decision, about);
+	return note === null ? { last } : { note, isRefused: true };
+};
+
+/** The human answer behind what is recorded about `about.artifact`: `{ last }`, or
+    `{ note }` with why there is none, and `isRefused` when there is one that is not to
+    what is recorded now, so that nothing may be recorded on it. */
+const answerFor = (about, root, clock) => {
+	const place = approvalPlaceOf(about.artifact, root);
 	if (place.outside) return { note: "outside git repository" };
 	if (place.problem) return { note: place.problem };
-	const about = { artifact, kind };
+	let elsewhere;
 	try {
-		const elsewhere = answerElsewhere(place, about, clock);
-		if (elsewhere !== null) return elsewhere;
+		elsewhere = answerElsewhere(place, about, clock);
 	} catch (error) {
 		return { note: `cannot tell whose answer counts: ${error.message}` };
 	}
-	return ownAnswer(place, about, clock);
+	const { last, note, late } = elsewhere;
+	if (note !== undefined) return { note };
+	if (last === undefined) return ownAnswer(place, about, { clock, late });
+	const own = readLastAnswer(join(place.gitDir, "odin", "last-answer.json"));
+	return own.problem
+		? { note: own.problem, isRefused: true }
+		: keptBeside(last, own.last, about);
+};
+
+/** What the kept answer `kept` proves beside `other`, the last one of the window, if any:
+    a newer no, or a newer answer to the same decision, comes first (answer-scope.mjs). */
+const keptBeside = (kept, other, about) => {
+	const isNewer = Date.parse(other?.at) > Date.parse(kept.at);
+	const problem = isNewer ? newerProblem(other, kept.decision.id) : null;
+	return problem ?? inScope(kept, about);
 };
 
 /** Whether all that `questions` answers is how a step of `odin run` goes on. */
@@ -332,20 +381,39 @@ const isOnlyRunChoice = ({ questions }) => {
 	);
 };
 
-/** The worktree's own fresh answer, unless it was given to another decision. */
-const ownAnswer = (place, about, clock) => {
+/** Why the worktree's own last answer `last` is none that counts: `late` is one kept for
+    the artifact elsewhere. */
+const noFreshNote = (place, last, { clock, late }) => {
+	const isOwn =
+		last !== undefined && isFreshHere(last, place.worktree, anyAge(clock));
+	return withLate(noAnswerNote(clock), late ?? (isOwn ? last : undefined));
+};
+
+/** The worktree's own fresh answer, unless it was given to another decision. The kept one
+    that it took the place of (kept-answer.mjs) comes first when it is about this. */
+const ownAnswer = (place, about, { clock, late }) => {
 	const read = readLastAnswer(join(place.gitDir, "odin", "last-answer.json"));
 	if (read.problem) return { note: read.problem };
 	if (read.none || !isFreshHere(read.last, place.worktree, clock))
-		return {
-			note: `no human answer in the last ${clock.windowMs / 60_000} min in this worktree`,
-		};
-	if (isOnlyRunChoice(read.last))
+		return { note: noFreshNote(place, read.last, { clock, late }) };
+	const { last } = read;
+	const { before } = last;
+	const isKept =
+		isLastAnswer(before) &&
+		isFreshHere(before, place.worktree, clock) &&
+		isAbout(before, about);
+	return isKept ? keptBeside(before, last, about) : lastAlone(last, about);
+};
+
+/** What the fresh answer `last` proves by itself. */
+const lastAlone = (last, about) => {
+	if (isOnlyRunChoice(last))
 		return {
 			note: "the last human answer in this worktree only says how a step of odin run goes on",
 		};
-	return read.last.decision === undefined || isAbout(read.last, about)
-		? read
+	if (last.decision === undefined) return rawProblem(last) ?? { last };
+	return isAbout(last, about)
+		? inScope(last, about)
 		: {
 				note: "the last human answer in this worktree was to another decision",
 			};
@@ -356,16 +424,23 @@ const ownAnswer = (place, about, clock) => {
     question_at }` from the latest human answer of its worktree
     (`<git-dir>/odin/last-answer.json`, which the cycle hook writes and this keeps), when
     that answer is from this worktree and at most `windowMs` old (5 s ahead allowed) and
-    to no other decision (answerFor); else `{ provenance: null, note }` with why. Never
-    throws. `options` sets `now` (ms) and `windowMs` for tests. */
+    to no other decision (answerFor); else `{ provenance: null, note }` with why, and
+    `isRefused` when nothing may be recorded until the developer is asked again. For an
+    acceptance `isIn(commits)` says whether one of `commits` holds the accepted one
+    (answer-scope.mjs); without it none does. `options` sets `now` (ms) and `windowMs` for
+    tests. */
 export const provenanceFor = (artifact, root, options = {}) => {
 	const {
 		kind = "approve",
 		now = Date.now(),
 		windowMs = ANSWER_WINDOW_MS,
+		isIn = () => false,
 	} = options;
-	const { last, note } = answerFor(artifact, root, { kind, now, windowMs });
-	return last === undefined ? { provenance: null, note } : provenanceOf(last);
+	const about = { artifact, kind, isIn };
+	const found = answerFor(about, root, { now, windowMs });
+	if (found.last !== undefined) return provenanceOf(found.last);
+	const { note, isRefused } = found;
+	return { provenance: null, note, ...(isRefused ? { isRefused } : {}) };
 };
 
 /** What provenanceFor gives for the human answer `last`. */
@@ -389,8 +464,10 @@ export const nextRecordedAt = (records) => {
 };
 
 /** Record the developer's approval of `artifact`: `{ decision: "recorded", copy,
-    contentHash, provenance, provenanceNote }` or `{ decision: "invalid", errors }`;
-    throws on a broken call. The sidecar keeps `provenance` (provenanceFor), with
+    contentHash, provenance, provenanceNote }`, `{ decision: "invalid", errors }`, or
+    `{ decision: "ask", reason, changes }`, with nothing written, when the developer's
+    answer was to another text of it (answer-scope.mjs); throws on a broken call. The
+    sidecar keeps `provenance` (provenanceFor), with
     `provenance_note` when it is null. `clock` sets `now` (ms) and `windowMs` for
     tests. */
 export const recordApproval = (
@@ -402,12 +479,14 @@ export const recordApproval = (
 	const dir = approvedCopyDir(artifact);
 	if (!dir) throw new Error(`not under .odin/artifacts/: ${artifact}`);
 	const at = nextRecordedAt(datedCopies(artifact));
+	const origin = provenanceFor(artifact, root, clock);
+	const { provenance, note } = origin;
+	if (origin.isRefused) return ask(note);
 	const { errors, hash } = validateAndStamp(artifact, root, {
 		finalizing: true,
 		slices,
 	});
 	if (errors) return { decision: "invalid", errors };
-	const { provenance, note } = provenanceFor(artifact, root, clock);
 	mkdirSync(dir, { recursive: true });
 	const copy = join(dir, `approved-${hash}.md`);
 	copyFileSync(artifact, copy);
