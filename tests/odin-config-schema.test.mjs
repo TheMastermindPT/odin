@@ -68,6 +68,7 @@ const PARITY = [
 			architecture: { postgres_stats_env: "DATABASE_URL" },
 			facts: { shadow: true },
 			run: { max_features: 3 },
+			night: { offer_from: "23:00" },
 			ratchets: [RATCHET],
 			maturity: "production",
 		},
@@ -265,6 +266,9 @@ const PARITY = [
 		v1({ run: { max_features: "2" } }),
 		false,
 	],
+	["night not an object", v1({ night: [] }), false],
+	["night unknown key", v1({ night: { from: "23:00" } }), false],
+	["a night.offer_from not a text", v1({ night: { offer_from: 23 } }), false],
 	["facts not an object", v1({ facts: [] }), false],
 	["facts unknown key", v1({ facts: { shadw: true } }), false],
 	[
@@ -444,6 +448,7 @@ const KEY_LISTS = [
 	["SUITE_KEYS", "suite", () => parser.SUITE_KEYS],
 	["MUTATION_KEYS", "mutation", () => parser.MUTATION_KEYS],
 	["RUN_KEYS", "run", () => parser.RUN_KEYS],
+	["NIGHT_KEYS", "night", () => parser.NIGHT_KEYS],
 	["RATCHET_KEYS", "ratchets[]#0", () => parser.RATCHET_KEYS],
 	["RULE_RATCHET_KEYS", "ratchets[]#1", () => parser.RULE_RATCHET_KEYS],
 ];

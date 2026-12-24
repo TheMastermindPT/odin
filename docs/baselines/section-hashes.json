@@ -25,7 +25,7 @@
 	},
 	"skills/_shared/odin-commands.md": {
 		"(preamble)": "94cd32033d8abe74db28c4bf5df93effe159152fdd84037dca9bba69a30aa61d",
-		"Runner Detection And Config": "5823be1cb7465dab5a4859f5a4c932a5a2a36431b004b9139fac68fe62a8b8ce",
+		"Runner Detection And Config": "ab3bc8d7267ec1738378985a17e16e9c2fdb58ded5131c7a5026e8330b7e55ef",
 		"Config And Paths In A Linked Worktree": "e4d21e4f382a22ea50601c9e128d0bbe41bca592f572e3d4b12134b679c6a9ae",
 		"Diagnostics, Status, And Decisions": "41297253c1ef92e5c7c231cc6ed8683279663c7155a661263ffa317f06974728",
 		"odin Problems": "bfe2ee045c8041e6e27bd091400c8c730b5a9e78faa5f6748b689952383ae67a",
@@ -36,6 +36,7 @@
 		"Next Step": "571f06323f6a43934c9ec6e3bfaf09eceb40f168accf6674f990bdd63168ee6a",
 		"Running The Steps": "e00e6c25cf44b92fcd824229f5e52cb23e3958454a42a03fdddd5f7351447de7",
 		"Heavy Commands Take Turns": "490f2f8ed0738826dc83a959d0e0f697b814fbfb3c246d7917c1760a3eba5ad2",
+		"The Night": "686b759caac4c8e4eca5143e8520dbb3f7dae3acf943878851e89f78588bb1ab",
 		"Removing A Worktree": "4dde81506682b9233e9955ffdead3b7b9adc70d77772b70626905128a9e85e38",
 		"Worked-Out Arguments, --get And NEXT": "2ec2fe80cdb0765518b0807e79be51cf11ded7c3bcb1edf19c378c0dc82f83c7"
 	},

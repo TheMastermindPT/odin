@@ -51,6 +51,7 @@ const DEFAULTS = {
 	architecture: { postgres_stats_env: null },
 	facts: { shadow: false },
 	run: { max_features: 2 },
+	night: { offer_from: null },
 	ratchets: [],
 	maturity: "standard",
 	suite: { command: null },

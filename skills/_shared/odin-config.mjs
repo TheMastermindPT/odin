@@ -56,6 +56,10 @@
 // `run` holds `{ max_features? }`: how many features `odin run` moves at once in this
 // repository, 1 to 4 (src/run-limit.ts); 2 when left out. `odin map plan` reads it too.
 //
+// `night` holds `{ offer_from? }`: the time of the day, like "23:00", from which Claude
+// offers the night with the developer's next message (hooks/offer-night.mjs); null, no
+// offer, when left out.
+//
 // `ratchets` lists the counts `odin ratchet` keeps from rising, each `{ id, pattern,
 // paths, direction? }` or `{ id, rule, paths?, direction? }` (see ratchetOf below);
 // empty when left out. At most 15 entries name a rule.
@@ -97,6 +101,7 @@ import { noteCheckout } from "./checkout-notes.mjs";
 import { nearestWithin } from "./edit-distance.mjs";
 import { mainCheckoutOf } from "./main-checkout.mjs";
 import { placeholderProblem } from "./mutation-words.mjs";
+import { isClockTime } from "./night-times.mjs";
 import { realPosix } from "./real-path.mjs";
 import { SECRET_RULE_IDS, UNCHECKED_RULE_IDS } from "./secret-rules.mjs";
 export const CONFIG_PATH = ".odin/config.json";
@@ -117,6 +122,7 @@ export const TOP_KEYS = [
 	"architecture",
 	"facts",
 	"run",
+	"night",
 	"ratchets",
 	"maturity",
 	"suite",
@@ -547,6 +553,29 @@ const runOf = (section) => {
 	return { ...RUN_DEFAULTS, ...section };
 };
 
+// `night.offer_from`: from when in the evening Claude may offer the night
+// (hooks/offer-night.mjs); null, no offer, when left out.
+const NIGHT_DEFAULTS = { offer_from: null };
+export const NIGHT_KEYS = Object.keys(NIGHT_DEFAULTS);
+const NIGHT_EXAMPLE = ` — example: ${JSON.stringify({ offer_from: "23:00" })}`;
+
+const NIGHT_FIELDS = [
+	[
+		"offer_from",
+		isClockTime,
+		(value) =>
+			`must be a time from 00:00 to 23:59, got ${JSON.stringify(value)}`,
+	],
+];
+
+/** The checked `night` section, each key left out at its default. */
+const nightOf = (section) => {
+	if (!isObject(section)) throw new OdinConfigError("night must be an object");
+	rejectUnknownKey("night", section, NIGHT_KEYS);
+	rejectBadField("night", section, NIGHT_FIELDS);
+	return { ...NIGHT_DEFAULTS, ...section };
+};
+
 // `ratchets`: numbers that may only get better (src/ratchet.ts). Each entry `{ id,
 // pattern, paths, direction? }`: `id` a short name, unique; `pattern` a literal text or
 // `re:<regex>`, counted with plain text search in the committed files `paths` (globs as
@@ -835,6 +864,7 @@ export const parseOdinConfig = (text) => {
 		)(config.architecture ?? {}),
 		facts: withExample(factsOf, FACTS_EXAMPLE)(config.facts ?? {}),
 		run: withExample(runOf, RUN_EXAMPLE)(config.run ?? {}),
+		night: withExample(nightOf, NIGHT_EXAMPLE)(config.night ?? {}),
 		ratchets: ratchetsOf(config.ratchets ?? []),
 		maturity: maturityOf(config.maturity),
 		suite: withExample(suiteOf, SUITE_EXAMPLE)(config.suite ?? {}),
@@ -987,6 +1017,7 @@ export const loadOdinConfig = (root) => {
 			architecture: { ...ARCHITECTURE_DEFAULTS },
 			facts: { ...FACTS_DEFAULTS },
 			run: { ...RUN_DEFAULTS },
+			night: { ...NIGHT_DEFAULTS },
 			ratchets: [],
 			maturity: DEFAULT_MATURITY,
 			suite: { command: null },
