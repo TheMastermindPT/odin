@@ -515,10 +515,10 @@ describe("structural.mjs — an sg that is not ast-grep", () => {
 					: "#!/bin/sh\necho 'sg from shadow-utils 4.13'\n",
 			);
 			if (!windows) chmodSync(fake, 0o755);
-			// Only the fake sg, node and git: no real ast-grep can be found.
+			// Only the fake sg and git. Not Node's folder: `npm install --global` puts a real
+			// ast-grep there.
 			const path = [
 				bin,
-				dirname(process.execPath),
 				dirname(
 					execFileSync(windows ? "where" : "which", ["git"], {
 						encoding: "utf-8",
