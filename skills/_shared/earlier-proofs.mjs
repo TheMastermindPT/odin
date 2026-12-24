@@ -29,12 +29,17 @@
 
 import { readFileSync } from "node:fs";
 import { posix } from "node:path";
-import { alteredState, openStep, pathAfter, testKey } from "./proof-state.mjs";
+import {
+	alteredState,
+	openStep,
+	pathAfter,
+	shownIn,
+	testKey,
+} from "./proof-state.mjs";
 import { lastName } from "./rename-history.mjs";
 import {
 	computedHint,
 	idsIn,
-	isUnread as isUnreadIn,
 	resolveTestPath,
 	titlesIn,
 } from "./repo-view.mjs";
@@ -207,19 +212,22 @@ const ownedTests = (ctx, path) => {
 
 /** What the tests of a file ast-grep cannot read on a side owe, told. */
 const OWES = {
-	base: "so each of its tests owes a Touches line or a recorded green run",
+	base: "so each of its tests owes a Touches line or a recorded green run (that run also with the line when a condition may skip the test, or a call Odin does not know has its title)",
 	candidate:
 		"so each of its tests owes a recorded green run on the candidate, also with a Touches line; one renamed there needs that line to name its new title (`<old> -> <new>`), and owes the run of the new one",
 };
 
-/** The tests of `ctx.tests` the diff altered: `[{ tracked, state, isUnread }]`, with a
-    diagnostic for one that cannot be judged; `isUnread` when ast-grep cannot read its file
-    on a side. */
+/** The tests of `ctx.tests` the diff altered: `[{ tracked, state, isUnseen }]`, with a
+    diagnostic for one that cannot be judged; `isUnseen` when ast-grep cannot read its file
+    on a side, or the base has its title in a call Odin does not know. */
 const alteredTests = (ctx) =>
 	ctx.tests.flatMap((tracked) => {
 		const said = alteredState(ctx.step, tracked);
 		if (said === null) return [];
-		const { note, unscanned, ...state } = said;
+		const { note: written, unscanned, isOutside = false, ...state } = said;
+		const note = isOutside
+			? "is titled in a call Odin does not know at base, so only a recorded green run or a Touches line can settle it"
+			: written;
 		if (note)
 			ctx.diagnostics.add(
 				`earlier proof ${note}: ${tracked.slice} ${tracked.file} :: ${tracked.test}`,
@@ -229,20 +237,21 @@ const alteredTests = (ctx) =>
 			ctx.diagnostics.add(
 				`earlier proof file cannot be scanned at ${unscanned}, ${isUnread ? OWES[unscanned] : "read as touched whole"}: ${tracked.file}`,
 			);
-		return note ? [] : [{ tracked, state, isUnread }];
+		return written ? [] : [{ tracked, state, isUnseen: isUnread || isOutside }];
 	});
 
 /** The test a touched one is at the candidate, when only a green run there can tell that it
-    still runs; undefined for any other. ast-grep cannot read its file there, whatever a
-    Touches line says, or only at the base, and no line acknowledges it. */
-const owedRun = (ctx, { tracked, isUnread, entry }) => {
+    still runs; undefined for any other. The candidate alone decides, whatever a Touches
+    line says (proof-state.mjs shownIn); one it shows live owes the run only when the base
+    did not show it and no line acknowledges it. */
+const owedRun = (ctx, { tracked, isUnseen, entry }) => {
 	const path = entry.new_file ?? pathAfter(ctx.step, tracked.file);
 	const title = entry.new_test ?? tracked.test;
-	if (entry.state !== "touched" || title === undefined) return undefined;
-	const isBlind = isUnreadIn(ctx.step.candidate, path);
-	return isBlind || (isUnread && !entry.acknowledged)
-		? { path, title }
-		: undefined;
+	const isTitled = title !== undefined && !isPython(path);
+	if (entry.state !== "touched" || !isTitled) return undefined;
+	const isLive = shownIn(ctx.step.candidate, path, title) === "live";
+	const isOpen = isUnseen && !entry.acknowledged;
+	return isOpen || !isLive ? { path, title } : undefined;
 };
 
 /** The state of a lost test a line settles (`end`, proof-lineage.mjs settleLost). */
@@ -432,9 +441,9 @@ export const earlierProofs = ({
 		...item,
 		entry: entryOf(ctx, item.tracked, afterLines(ctx, item)),
 	}));
-	// Unread and not acknowledged is no finding: the run it owes settles it.
+	// Unseen and not acknowledged is no finding: the run it owes settles it.
 	const entries = altered
-		.filter(({ isUnread, entry }) => !isUnread || entry.acknowledged)
+		.filter(({ isUnseen, entry }) => !isUnseen || entry.acknowledged)
 		.map(({ entry }) => entry);
 	if (entries.some((e) => e.state === "lost"))
 		lineage.noteLost(ctx.tests.map(({ file, test }) => ({ file, test })));

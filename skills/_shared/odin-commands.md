@@ -53,7 +53,9 @@ the candidate, and `odin accept` waits for that recorded run. A test renamed
 there needs the Touches line with its new title (`<old> -> <new>`) and the run
 of the new one. When the run fails, fix the test or the code, or move the test
 to a file of its own; an earlier slice's test stays, and the code ast-grep
-cannot read moves out. The shadow logs JS/TS tests to the same file.
+cannot read moves out. When only the base could not be read, the candidate
+decides: a test skipped or gone there is lost, one a condition may skip owes the
+run, and any other needs a Touches line or the run. The shadow logs JS/TS tests to the same file.
 `odin facts-sweep --lang js` makes the same comparison once over every tracked
 JS/TS test file and writes nothing in the repository.
 A Playwright config is not only `playwright.config.*`: any `*.config.*` file
