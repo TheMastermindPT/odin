@@ -332,9 +332,12 @@ const cwdOf = (event) =>
 
 const placeOfEvent = (event) => placeOf(cwdOf(event));
 
-/** Stores the ask time of an AskUserQuestion PreToolUse: null, or why it could not. */
-function recordAsk(event) {
-	if (event.tool_name !== "AskUserQuestion") return null;
+/** Stores the ask time of an AskUserQuestion PreToolUse: null, or why it could not. A panel
+    that `odin night` denies never opens, so it leaves no question behind; the night's code
+    is loaded for a question only. */
+async function recordAsk(event) {
+	const { nightOverQuestion } = await import("./_night-lookup.mjs");
+	if (nightOverQuestion(event) !== null) return null;
 	const place = placeOfEvent(event);
 	if (place.absent) return null;
 	if (place.problem) return place.problem;
@@ -485,7 +488,7 @@ const isAsk = (event) =>
 
 /** Appends this event's line (and keeps an answer): null, or why it was not
     recorded. */
-function recordEvent(event) {
+async function recordEvent(event) {
 	if (isAsk(event)) return recordAsk(event);
 	const fields = eventFields(event);
 	if (!fields) return null;
@@ -519,7 +522,7 @@ const EVENTS = new Set([
 ]);
 
 /** `{ eventName, note }`: the note says why nothing was recorded, or is null. */
-function readAndRecord() {
+async function readAndRecord() {
 	let event;
 	try {
 		event = JSON.parse(readFileSync(0, "utf-8"));
@@ -532,7 +535,7 @@ function readAndRecord() {
 	const name = event?.hook_event_name;
 	const eventName = EVENTS.has(name) ? name : "PostToolUse";
 	try {
-		return { eventName, note: recordEvent(event) };
+		return { eventName, note: await recordEvent(event) };
 	} catch (err) {
 		return { eventName, note: `internal error: ${err?.message ?? err}` };
 	}
@@ -540,10 +543,10 @@ function readAndRecord() {
 
 /** A line that could not be recorded is told to Claude, never dropped silently
     (degrade-distinguishes-broken); the hook never blocks. */
-function main() {
+async function main() {
 	// Recording stays inside the 10-second hook timeout (D13).
 	limitGitTime(6_000);
-	const { eventName, note } = readAndRecord();
+	const { eventName, note } = await readAndRecord();
 	if (!note) return;
 	process.stdout.write(
 		JSON.stringify({

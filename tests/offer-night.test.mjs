@@ -189,6 +189,34 @@ describe("the offer of the night", () => {
 	);
 
 	it(
+		"does not come in a submodule while the night around it is on or planned",
+		() => {
+			for (const [from, until] of [
+				[at(23, 22), at(24, 6)],
+				[at(24, 0), at(24, 8)],
+			]) {
+				const w = world();
+				const outer = initRepo(`${dirname(w.repo)}/outer`);
+				git(
+					outer,
+					...["-c", "protocol.file.allow=always", "submodule", "add", "-q"],
+					...[w.repo, "sub"],
+				);
+				const sub = `${outer}/sub`;
+				configure(sub, { offer_from: "23:00" });
+				const state = join(dirname(offerFile(outer)), "state.json");
+				mkdirSync(dirname(state), { recursive: true });
+				writeFileSync(state, stateText(from, until));
+				expect(offer(w, at(23, 23), { cwd: sub })).toBe("");
+				expect(existsSync(offerFile(sub))).toBe(false);
+				writeFileSync(state, stateText(at(20, 22), at(21, 6)));
+				expect(offer(w, at(23, 23), { cwd: sub })).not.toBe("");
+			}
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"offers nothing where the setting, the config or the offer's file cannot be used",
 		() => {
 			const now = at(23, 23);

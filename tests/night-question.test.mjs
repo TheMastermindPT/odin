@@ -4,6 +4,7 @@
 
 import { spawnSync } from "node:child_process";
 import {
+	existsSync,
 	mkdirSync,
 	readdirSync,
 	readFileSync,
@@ -15,15 +16,17 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { stateText } from "../skills/_shared/night.mjs";
 import { runCli } from "../src/cli.ts";
-import { initRepo } from "./helpers/git-fixtures.mjs";
+import { git, initRepo } from "./helpers/git-fixtures.mjs";
+import { next } from "./helpers/next-fixtures.mjs";
 import { commonDirOf, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
 const TIMEOUT = scaled(60_000);
 const HOUR = 60 * 60 * 1000;
-const HOOK = fileURLToPath(
-	new URL("../hooks/night-question.mjs", import.meta.url),
-);
+const hookFile = (name) =>
+	fileURLToPath(new URL(`../hooks/${name}.mjs`, import.meta.url));
+const HOOK = hookFile("night-question");
+const CYCLE_HOOK = hookFile("record-cycle-event");
 const { temp, clean } = temps("odin-night-question-");
 afterEach(clean);
 
@@ -167,6 +170,55 @@ describe("a question while the night is on", () => {
 			expect(ask(repo, { env: { ODIN_RUN: "1" } })).toBeNull();
 			writeFileSync(join(nightDir(repo), "state.json"), "{");
 			expect(ask(repo)).toBeNull();
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"leaves no open question behind: nothing waits for a panel that never opened",
+		() => {
+			const { ODIN_RUN: _, ...own } = process.env;
+			const record = (cwd, env = {}) =>
+				spawnSync(process.execPath, [CYCLE_HOOK], {
+					input: JSON.stringify({
+						hook_event_name: "PreToolUse",
+						tool_name: "AskUserQuestion",
+						tool_use_id: "ask-1",
+						session_id: "s1",
+						tool_input: { questions: [QUESTION] },
+						cwd,
+					}),
+					encoding: "utf-8",
+					env: { ...own, ...env },
+				});
+			const markers = (repo) => {
+				const dir = join(commonDirOf(repo), "odin", "asks");
+				return existsSync(dir) ? readdirSync(dir) : [];
+			};
+			const stateAt = (repo) => next(repo).envelope.data.state;
+
+			const repo = repoAt();
+			expect(record(repo)).toMatchObject({ status: 0, stdout: "" });
+			expect(markers(repo)).toEqual([]);
+			expect(stateAt(repo)).not.toBe("question-open");
+			// A session of odin run is not denied, and by day a panel does open.
+			record(repo, { ODIN_RUN: "1" });
+			expect(markers(repo)).toEqual(["ask-1.json"]);
+			const day = repoAt({ night: false });
+			record(day);
+			expect(markers(day)).toEqual(["ask-1.json"]);
+			expect(stateAt(day)).toBe("question-open");
+
+			const around = repoAt();
+			const lib = initRepo(`${temp()}/lib`);
+			git(
+				around,
+				...["-c", "protocol.file.allow=always", "submodule", "add", "-q"],
+				...[lib, "sub"],
+			);
+			expect(ask(`${around}/sub`)?.permissionDecision).toBe("deny");
+			expect(record(`${around}/sub`)).toMatchObject({ status: 0, stdout: "" });
+			expect(markers(`${around}/sub`)).toEqual([]);
 		},
 		TIMEOUT,
 	);

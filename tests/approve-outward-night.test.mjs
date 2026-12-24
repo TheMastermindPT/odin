@@ -220,6 +220,17 @@ describe("the night is on: what leaves this computer", () => {
 			const w = world();
 			const unsureOf = () => listed(w.repo).at(-1);
 			for (const command of [
+				"git push --all",
+				"git push --mirror backup",
+				"git push origin --all 2>&1 | tail -3",
+			]) {
+				bash(w, command);
+				expect.soft(unsureOf(), command).toMatchObject({
+					command,
+					unsure: "the command pushes other branches too",
+				});
+			}
+			for (const command of [
 				"git push origin other",
 				"git push -u origin feat/ok other",
 				"git push origin other:feat/ok 2>&1 | tail -3",

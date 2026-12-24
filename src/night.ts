@@ -24,6 +24,7 @@
 
 import { mkdirSync, rmSync } from "node:fs";
 import {
+	clearFolder,
 	nightDir,
 	nightHome,
 	postponed,
@@ -61,7 +62,7 @@ import {
 } from "./contract.ts";
 import { gitTop } from "./git.ts";
 import { ITEM_SCHEMA, listText, nightItems } from "./night-list.ts";
-import { NIGHT_PROPERTIES, nightView } from "./night-view.ts";
+import { aroundText, NIGHT_PROPERTIES, nightView } from "./night-view.ts";
 import { replaceFile } from "./odin-dir.ts";
 
 const USAGE =
@@ -198,6 +199,7 @@ const turnOn = (home: Home, values: Values): CommandResult => {
 			"the night is on already: end it with odin night off before you plan another",
 		);
 	mkdirSync(nightDir(home.common), { recursive: true });
+	clearFolder(stateFile(home.common));
 	replaceFile(stateFile(home.common), stateText(start, end));
 	return said(home, {
 		summary: stateOf(home),
@@ -209,12 +211,17 @@ const turnOn = (home: Home, values: Values): CommandResult => {
 	});
 };
 
+/** Removes `file`, or an empty folder in its place. */
+const removeFile = (file: string): void => {
+	clearFolder(file);
+	rmSync(file, { force: true });
+};
+
 const turnOff = (home: Home): CommandResult => {
 	const { until, problem } = readNight(home.common);
 	nightDir(home.common);
-	rmSync(stateFile(home.common), { force: true });
-	if (offerProblem(home.common) !== null)
-		rmSync(offerFile(home.common), { force: true, recursive: true });
+	removeFile(stateFile(home.common));
+	if (offerProblem(home.common) !== null) removeFile(offerFile(home.common));
 	return said(home, {
 		summary:
 			until === null && problem === null
@@ -274,7 +281,12 @@ const show = (home: Home): CommandResult => {
 	const unoffered = why === null ? [] : [`The night is not offered: ${why}`];
 	return said(home, {
 		summary,
-		more: [...repair, ...unoffered, ...waiting(home)],
+		more: [
+			...repair,
+			...aroundText(nightView(home.common)),
+			...unoffered,
+			...waiting(home),
+		],
 		exitCode: problem === null && why === null ? 0 : 1,
 	});
 };
@@ -295,7 +307,11 @@ const listed = ({ common }: Home): CommandResult => {
 	const night = nightView(common);
 	const { problem } = night;
 	const isUnread = problem !== null || items.some((item) => item.problem);
-	const warning = problem === null ? "" : `${unusable(problem).join("\n")}\n\n`;
+	const first = [
+		...(problem === null ? [] : unusable(problem)),
+		...aroundText(night),
+	];
+	const warning = first.length === 0 ? "" : `${first.join("\n")}\n\n`;
 	return {
 		status: "ok",
 		exitCode: isUnread ? 1 : 0,

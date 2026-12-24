@@ -561,7 +561,8 @@ next time the computer's clock shows `--from` (now, when that was up to 10 minut
 ends by itself at `--until`, else at the
 next 08:00, never more than 12 hours after its start. `odin night` says whether it is on,
 `odin night off` ends it, and `odin status` shows a `night:` line while it is on or planned
-or its list is not empty. `odin night --help` says what the night does and does not do;
+or its list is not empty. In a submodule both also name the night of the repository around
+it, which keeps the list. `odin night --help` says what the night does and does not do;
 the first `odin night on` of a person says it too: tell the developer, in their language.
 
 Claude Code's own permission prompts still wait for the developer. A window in a folder
@@ -585,7 +586,8 @@ outside the repository, or in the folder of a bare repository, still asks.
 
 `odin night list` prints the postponed actions, numbered, with the branch that was checked
 out, and a note when it has moved since or no longer holds the commit. When the command
-may be about another branch or acts in several folders, the note says that instead. It
+may be about another branch, pushes other branches too or acts in several folders, the note
+says that instead. It
 runs nothing: in the morning do each one the normal way, with its question. The questions
 come after the actions. To ask one again, take its `questions` from
 `odin night list --get data.items` as the input of `AskUserQuestion`, then clear its line; a
@@ -602,7 +604,7 @@ doubt ask nothing and run `odin night later`: a panel with nobody there stops th
 "Later" is the same command: the offer comes back with the first message an hour later.
 "Not today" needs no command, since each evening has one offer. When the question held the
 introduction, run `odin night told` once it was answered, or it comes again. Nothing is
-offered while the night is on or planned.
+offered while the night is on or planned, here or in the repository around a submodule.
 
 ## Removing A Worktree
 

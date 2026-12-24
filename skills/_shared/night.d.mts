@@ -24,6 +24,15 @@ export type Night = {
 	readonly problem: string | null;
 };
 export declare const readNight: (common: string, now?: number) => Night;
+/** The night that counts there: in a submodule also one of a repository around it, whose
+    git common dir is then the `common`. */
+export declare const nightAround: (
+	common: string,
+	now?: number,
+) => Night & { readonly common: string };
+/** Removes an empty folder in the place of `file`; throws, and names it, when it holds
+    something. */
+export declare const clearFolder: (file: string) => void;
 
 /** One postponed command, or a question. `folder` is where it was started; `place` the one folder it acts
     in, null when there is none to tell, with the `branch` and `commit` checked out there.

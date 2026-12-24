@@ -6,8 +6,8 @@
 //
 // The branch is what was checked out, not what the command is about. `unsure` says so for
 // the forms looked for here, and no others: several folders or one that cannot be told, a
-// `git push` with a ref other than that branch, `-H` or `--head` of gh, a `checkout` or
-// `switch`, GIT_DIR or GIT_WORK_TREE, and the `head` or `branch` of another tool's input.
+// `git push` with a ref other than that branch or with `--all`, `--branches` or `--mirror`,
+// `-H` or `--head` of gh, a `checkout` or `switch`, GIT_DIR or GIT_WORK_TREE, and the `head` or `branch` of another tool's input.
 //
 // Importable: nightLine, questionLine, kindsOf.
 
@@ -86,11 +86,20 @@ const mayNameAnother = ({ command, ...input }, branch) => {
 	return ![...command.matchAll(PUSH)].flatMap(pushedRefs).every(isOwn);
 };
 
-const unsureOf = (dirs, input, branch) => {
+/** Does a `git push` in `command` push every branch? */
+const pushesAll = ({ command }) =>
+	typeof command === "string" &&
+	[...command.matchAll(PUSH)].some(([, rest]) =>
+		/\s--(?:all|branches|mirror)(?!\S)/.test(rest),
+	);
+
+const unsureOf = (dirs, event, branch) => {
+	const input = event.tool_input ?? {};
 	if (dirs.length > 1) return "the command acts in several folders";
 	if (dirs[0] === undefined)
 		return "odin could not tell which folder the command acts in";
-	return mayNameAnother(input.tool_input ?? {}, branch)
+	if (pushesAll(input)) return "the command pushes other branches too";
+	return mayNameAnother(input, branch)
 		? "the command may be about another branch"
 		: null;
 };
