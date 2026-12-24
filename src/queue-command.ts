@@ -36,8 +36,9 @@
 // Importable: queueCommand, defaultLabel, BROKEN.
 
 import { writeSync } from "node:fs";
-import { homedir, hostname, constants as osConstants } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { constants as osConstants } from "node:os";
+import { basename } from "node:path";
+import { personDir } from "../skills/_shared/person-dir.mjs";
 import { wordsProblem } from "../skills/_shared/shell-need.mjs";
 import { findCommand } from "../skills/_shared/spawn-tool.mjs";
 import { parseCall, requirePositionals } from "./args.ts";
@@ -386,9 +387,6 @@ const runInTurn = (at: At, wanted: Wanted): number => {
 	}
 };
 
-const rootOf = ({ ODIN_QUEUE_DIR: dir }: NodeJS.ProcessEnv, cwd: string) =>
-	dir ? resolve(cwd, dir) : join(homedir(), ".odin-queue", hostname());
-
 const runQueue = (
 	args: readonly string[],
 	cwd: string,
@@ -397,7 +395,7 @@ const runQueue = (
 	const { env } = process;
 	try {
 		const wanted = parse(args, { env, cwd });
-		const at = { cwd: wanted.cwd, env, now, root: rootOf(env, cwd) };
+		const at = { cwd: wanted.cwd, env, now, root: personDir(env, cwd) };
 		return { exitCode: runInTurn(at, wanted), result: null };
 	} catch (error) {
 		if (error instanceof NothingToMutate)

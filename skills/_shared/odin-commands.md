@@ -24,6 +24,8 @@ any other value is a bad entry. How to read the shadow lines is in
 `candidate-workflow.md`, **The odin Command**.
 `"run": {"max_features": 2}` is how many features `odin run` moves at once, from 1 to 4
 (2 when left out); it is read from the main checkout.
+`"night": {"offer_from": "23:00"}` is the time from which the night is offered (**The
+Night**); left out, it never is.
 In a Python test file, Python's own `ast` decides where a test is, whether it
 exists and whether it is skipped. `"facts": {"python": "<path>"}` names the
 Python to use (from the repository root; inside the repository only an
@@ -38,7 +40,24 @@ unavailable: <why>; text scanner used`. A file Python cannot parse is
 logs where it disagrees with `ast`, every unsure or broken answer and one
 summary line naming the Python used and why to
 `<git-common-dir>/odin/facts-shadow.jsonl`. The preflight's output does not
-change.
+change. JS/TS tests are read by ast-grep (0.23.1 or newer), and nothing stands in
+for it: a slice with JS/TS tests and no usable ast-grep is `broken`, a problem of
+the setup and not of the slice, and the line holds the reason and the install
+command. Show both to the developer; never report the tests as missing or passed.
+`"facts": {"astGrep": "<path>"}` names the ast-grep to use (from the repository
+root); left out, `ast-grep`, then `sg`, on PATH. One inside the repository or any
+of its worktrees, a dev dependency too, never runs. A JS/TS file ast-grep cannot
+read is `unchecked:`, never a missing test: a pin in it, and an earlier slice's
+test in it (with a Touches line or not), get a `reprove-pin:` line that runs on
+the candidate, and `odin accept` waits for that recorded run. A test renamed
+there needs the Touches line with its new title (`<old> -> <new>`) and the run
+of the new one. When the run fails, fix the test or the code, or move the test
+to a file of its own; an earlier slice's test stays, and the code ast-grep
+cannot read moves out. When only the base could not be read, the candidate
+decides: a test skipped or gone there is lost, one a condition may skip owes the
+run, and any other needs a Touches line or the run. The shadow logs JS/TS tests to the same file.
+`odin facts-sweep --lang js` makes the same comparison once over every tracked
+JS/TS test file and writes nothing in the repository.
 A Playwright config is not only `playwright.config.*`: any `*.config.*` file
 named `playwright*.config.*`, or importing `@playwright/test` or
 `@playwright/experimental-ct-*` for a value (`import type`, import text inside
@@ -63,7 +82,8 @@ says so and only the worktree's own config is read.
   config, cross-model review is off, and the message says where it is on.
 - `odin ratchet` with the main checkout's ratchets also takes its baseline when the
   worktree has none, and refuses `--update` there: run it in the folder it names.
-- A relative `facts.python` is looked for in the worktree, then in the main checkout.
+- A relative `facts.python` or `facts.astGrep` is looked for in the worktree, then in
+  the main checkout.
 
 To change a setting for every worktree, edit the main checkout's file. A config written
 in the worktree replaces it whole there.
@@ -183,6 +203,14 @@ Exit 1 is information: report the rows; `green owed` clears only with
 `--shadow two-sided`. On exit 2, show the diagnostic to the developer and never
 edit the file.
 
+The review record sits beside it, in `<git-common-dir>/odin/proof/reviews/`. In
+candidate mode `odin packet`, and `odin fix-packet` with `--out`, write one line for
+the packet they build. A hook writes one line for each report of `slice-verifier`,
+`artifact-code-reviewer` and `artifact-coverage-reviewer`, read from the
+`odin-review:` line that ends it. The lines hold hashes, fixed words and counts, never
+a finding. An agent never writes or edits them. A packet that could not be recorded
+adds a `packet not recorded:` diagnostic, and its reviews then read as missing.
+
 ## Re-proof Links And Follow-Up Runs
 
 `odin reprove-red` refuses a `--link` folder whose package holds a tracked
@@ -256,8 +284,18 @@ A `handoff: says <x>; records say <y>` diagnostic compares the text only. When b
 name the same stage for the same work, take the handoff's call, which carries more
 arguments. When they name different stages or different work, show the developer
 both and ask. On exit 1 the stop above holds, whatever the handoff says.
-It asks about what no record shows: whether a candidate review ran, whether more
-slices come, a flat design's acceptance, and which commit a validation checked
+In the normal lane, once a slice's gates pass, `data.state` comes from the review
+record. `accept-owed`: every reviewer reported 0 blockers on this commit, or on an
+older one when only tests, documents and `.odin/` changed since (the files no reviewer
+read are named). `review-or-accept`: anything else, with what is known, such as the
+reviewer that is missing, a blocker, or the production files that changed. A blocker
+that a result line counts stays with its commit until there is a new commit, and one at
+another commit of the slice counts until a later clean review by every reviewer. A
+blocker told only in prose, under a line that counts none, is not seen. Both states
+are the developer's decision, and "0 blockers reported" never means that the code has
+no errors.
+It asks about what no record shows: whether more slices come, a flat design's
+acceptance, and which commit a validation checked
 (`data.state` `pr-confirm`; once the developer confirms, `/odin:pr` still checks
 that commit itself). It also asks between fast slices (`continue-or-accept`),
 because a raised lane can be prose it does not read. Whether more slices come it
@@ -519,6 +557,60 @@ The exit code is the command's own. A call that was killed or timed out, and any
 `odin queue: broken:` line, mean that the command did not run or did not finish: report
 no result. Codes: 124 gave up after `--max-wait`, 125 the queue cannot be used or the
 command was stopped, 126 the command cannot start, 127 no such command.
+
+## The Night
+
+`odin night on [--from <HH:MM>] [--until <HH:MM>]` is for a developer who goes to sleep: a
+question would stop the window until the morning. While the night is on, Odin's hooks deny
+instead of asking, in every worktree and submodule of the repository. It starts now, or the
+next time the computer's clock shows `--from` (now, when that was up to 10 minutes ago), and
+ends by itself at `--until`, else at the
+next 08:00, never more than 12 hours after its start. `odin night` says whether it is on,
+`odin night off` ends it, and `odin status` shows a `night:` line while it is on or planned
+or its list is not empty. In a submodule both also name the night of the repository around
+it, which keeps the list. `odin night --help` says what the night does and does not do;
+the first `odin night on` of a person says it too: tell the developer, in their language.
+
+Claude Code's own permission prompts still wait for the developer. A window in a folder
+outside the repository, or in the folder of a bare repository, still asks.
+
+- **An action that leaves the computer** (a push, a `gh` write, a GitHub MCP write,
+  `odin map publish --apply`, `odin evidence --post`, `odin cross run`) is denied and put
+  on a list. The same action from the same folder and branch stays one line for the night.
+  The denial is policy, not a failure: do not retry it, change its flags or use another
+  tool. Nothing of the command ran, so run its local steps on their own. Go on with local
+  work on the approved branch, or end the turn.
+- **A question to the developer** (`AskUserQuestion`) is denied and waits on the list with
+  its options. Do not decide it, and do not ask it another way: an approval, an acceptance
+  or a waiver is only ever the developer's. Go on with work that does not depend on it, or
+  end the turn.
+- **Any other question of the approval hook** (a commit off an approved branch, a new branch, a protected
+  write, `gh pr checkout`, a command the hook cannot read) is denied with its reason and
+  is not listed: name what you left out in your last message.
+- **What the hook lets pass** goes on, commits on approved branches included. In a session
+  of `odin run`, only the actions that leave the computer are denied.
+
+`odin night list` prints the postponed actions, numbered, with the branch that was checked
+out, and a note when it has moved since or no longer holds the commit. When the command
+may be about another branch, pushes other branches too or acts in several folders, the note
+says that instead. It
+runs nothing: in the morning do each one the normal way, with its question. The questions
+come after the actions. To ask one again, take its `questions` from
+`odin night list --get data.items` as the input of `AskUserQuestion`, then clear its line; a
+note says when a long text was cut or a preview left out.
+`--clear <n>` or `--clear all` takes lines off the list; a number is never used again. A
+state file or a line that cannot be read is named (exit 1), and such a state file counts
+as off. Every call prints plain text; `--get data` prints the data.
+
+With `"night": {"offer_from": "23:00"}` in `.odin/config.json`, a hook asks you to offer the
+night with the developer's first message after that time, until the next 08:00 and past
+midnight too. Ask only when you are sure that the developer typed that message just now, and
+then first, before you start on it, with `AskUserQuestion`, as the hook's line says. In any
+doubt ask nothing and run `odin night later`: a panel with nobody there stops the window.
+"Later" is the same command: the offer comes back with the first message an hour later.
+"Not today" needs no command, since each evening has one offer. When the question held the
+introduction, run `odin night told` once it was answered, or it comes again. Nothing is
+offered while the night is on or planned, here or in the repository around a submodule.
 
 ## Removing A Worktree
 

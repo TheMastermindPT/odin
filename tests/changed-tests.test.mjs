@@ -169,6 +169,7 @@ describe("odin preflight: the tests found by a behaviour's id", () => {
 				expect.stringMatching(
 					/^B38: cannot tell whether .*B38: an old name changed since the base/,
 				),
+				expect.stringMatching(/^tests\/a\.test\.mjs: ast-grep syntax error/),
 			]);
 		},
 		TIMEOUT,

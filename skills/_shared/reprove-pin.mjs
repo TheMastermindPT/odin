@@ -17,7 +17,11 @@
 //     (`childRecordsIncomplete`, odin#22) -> uncertain: its module list is partial, so
 //     the developer judges it. A pin that does not hold stays changes-required.
 //
-// Importable (pure): pinVerdict.
+// A call whose base is the commit itself runs on the candidate: a test in a JS/TS file
+// ast-grep cannot read, whose proof is that it passes there (slice-preflight.mjs). It is
+// told so, with the two ways out when it does not hold.
+//
+// Importable (pure): pinVerdict, UNREAD_WAYS.
 
 const FAILS = "pin fails at base: the test does not describe current behaviour";
 
@@ -89,7 +93,24 @@ const childChecked = (result, verdict) =>
     `{ broken }` when the run cannot judge the pin. */
 export const pinVerdict = (result) => {
 	const verdict = heldOrNot(result);
-	return "broken" in verdict ? verdict : childChecked(result, verdict);
+	if ("broken" in verdict) return verdict;
+	const checked = childChecked(result, verdict);
+	return result.base === result.commit ? onCandidate(checked) : checked;
+};
+
+/** What to do when the test of a file ast-grep cannot read does not pass. */
+export const UNREAD_WAYS =
+	"fix the test or the code, or move the test to a file of its own that ast-grep can read (an earlier slice's test stays in its file: move the code ast-grep cannot read out of it)";
+
+/** The verdict of a run on the candidate itself, told as one. */
+const onCandidate = ({ verdict, reason }) => {
+	const told = reason
+		.replaceAll(FAILS, "test fails at the candidate")
+		.replaceAll(" at base", " at the candidate");
+	return {
+		verdict,
+		reason: verdict === "changes-required" ? `${told}: ${UNREAD_WAYS}` : told,
+	};
 };
 
 /** The pin verdict before the child check (see pinVerdict). */

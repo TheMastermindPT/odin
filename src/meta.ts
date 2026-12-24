@@ -50,22 +50,28 @@ export const versionCommand: Command = {
 	},
 };
 
-const COMMAND_ENTRY = schema.object({
-	name: schema.string(),
-	summary: schema.string(),
-	usage: schema.string(),
-});
+// `details` only for a command that has some.
+const COMMAND_ENTRY = schema.object(
+	{
+		name: schema.string(),
+		summary: schema.string(),
+		usage: schema.string(),
+		details: schema.array(schema.string()),
+	},
+	["name", "summary", "usage"],
+);
 
 /** How `odin` is called: the dispatcher's usage line, and help's `data.usage`. */
 export const ODIN_USAGE =
 	"odin <command> [args] | odin <command> --schema | odin --help | odin <command> --help";
 
-type CommandEntry = Pick<Command, "name" | "summary" | "usage">;
+type CommandEntry = Pick<Command, "name" | "summary" | "usage" | "details">;
 
-const entryOf = ({ name, summary, usage }: Command): CommandEntry => ({
+const entryOf = ({ name, summary, usage, details }: Command): CommandEntry => ({
 	name,
 	summary,
 	usage,
+	...(details === undefined ? {} : { details }),
 });
 
 /** The help result over `commands`: the summary says what they are. */

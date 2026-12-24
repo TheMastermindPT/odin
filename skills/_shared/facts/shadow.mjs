@@ -3,7 +3,7 @@
 // `.odin/config.json` `facts.shadow`. The run's result and output never change.
 //
 // The slice preflight hands over the Python tests it located (locatedTests: each `{ path,
-// title, source }` its views noted) and its facts session (facts/python-session.mjs), so
+// title, source }` its views noted) and its facts session (facts/session.mjs), so
 // the shadow asks for facts the run already has and adds no interpreter call. It places
 // each test with locateTest too. `<git-common-dir>/odin/facts-shadow.jsonl` (shared by
 // every worktree) gets one line per place the scanner does not agree with ast, then one
@@ -26,41 +26,35 @@
 // comment lines it keeps at a test's end (its `text` leaves them out too). A log that
 // cannot be written is one `facts-shadow: broken:` line on stderr.
 //
+// JS/TS tests are compared too, with the syntax tree ast-grep read for the run, which
+// decides (facts/js-compare.mjs): their lines hold `"lang":"js"`, and they end with their
+// own summary, which names the `tool` in place of `venvs`.
+//
 // Importable: locatedTests, runFactsShadow, compareFiles (odin facts-sweep).
 
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { appendFileSync, mkdirSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { git } from "../repo-view.mjs";
 import { locateTest } from "../test-ranges.mjs";
 import { isPython } from "../test-titles.mjs";
+import { isJs } from "./js.mjs";
+import { compareJsFiles } from "./js-compare.mjs";
+import { odinVersion } from "./odin-version.mjs";
 import { pythonAnswer } from "./python.mjs";
-import { blobOf, pythonFacts } from "./python-session.mjs";
+import { pythonFacts } from "./python-session.mjs";
 import { scannerValue } from "./python-tests.mjs";
+import { blobOf } from "./session.mjs";
 
 const ZONE = "test-range";
 const VERDICT = "ast";
-const PLUGIN = join(
-	dirname(fileURLToPath(import.meta.url)),
-	"../../../.claude-plugin/plugin.json",
-);
-
-const odinVersion = () => {
-	try {
-		return JSON.parse(readFileSync(PLUGIN, "utf-8")).version;
-	} catch {
-		return "unknown";
-	}
-};
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-/** The Python files of the located tests `asks`, each `(path, text)` once with the titles
-    asked of it, in the order first met. */
+/** The files of the located tests `asks`, each `(path, text)` once with the titles asked
+    of it, in the order first met. */
 const askedFiles = (asks) => {
 	const byKey = new Map();
 	for (const { path, title, source } of asks) {
-		if (!isPython(path)) continue;
 		const blob = blobOf(source);
 		const key = JSON.stringify([path, blob]);
 		if (!byKey.has(key)) byKey.set(key, { path, source, titles: new Set() });
@@ -253,7 +247,7 @@ const logPath = (root) => {
 	return resolve(res.stdout.trim(), "odin", "facts-shadow.jsonl");
 };
 
-/** The Python tests the slice preflight's views located (repo-view.mjs locateIn), each
+/** The tests the slice preflight's views located (repo-view.mjs locateIn), each
     `{ path, title, source }` with the text of its side. */
 export const locatedTests = (views) =>
 	[views.base, views.candidate].flatMap((view) =>
@@ -264,21 +258,44 @@ export const locatedTests = (views) =>
 		})),
 	);
 
-/** Places each of the located tests `asks` (`{ path, title, source }`) with the scanner,
-    compares it with the facts of the Python ones and appends the log (see the header):
-    `root` is the repository, `facts` the run's facts session (else a new one, its venvs
-    looked up under `venvRoot`, default `root`, `spawn` standing in for spawnSync in
-    tests). Writes nothing when no Python test is asked. */
-export const runFactsShadow = (options, asks) => {
-	const files = askedFiles(asks);
-	if (files.length === 0) return;
+/** The log lines of the JS/TS tests among `asks`, none when there are none or the session
+    does not read them; a side that does not hold the file has nothing to compare. */
+const jsLines = ({ facts }, asks) => {
+	const isRead = (path) => isJs(path) && facts?.reads(path);
+	const held = asks.filter(({ path, source }) => isRead(path) && source !== "");
+	const files = askedFiles(held).map((file) => ({
+		...file,
+		titles: file.titles(),
+	}));
+	return files.length === 0 ? [] : compareJsFiles(files, { facts });
+};
+
+/** Appends the lines `compare()` gives to the log of the repository at `root`, writing
+    nothing for none. A failure is said on stderr and never reaches the caller, so the
+    comparison of one language that fails keeps the other's lines. */
+const appendLines = (root, compare) => {
 	try {
-		const lines = compareFiles(files, options);
-		const path = logPath(options.root);
+		const lines = compare();
+		if (lines.length === 0) return;
+		const path = logPath(root);
 		mkdirSync(dirname(path), { recursive: true });
 		appendFileSync(path, lines.map((l) => `${JSON.stringify(l)}\n`).join(""));
 	} catch (error) {
 		const why = String(error?.message ?? error).split("\n")[0];
 		process.stderr.write(`facts-shadow: broken: ${why}\n`);
 	}
+};
+
+/** Places each of the located tests `asks` (`{ path, title, source }`) with the scanner,
+    compares it with the facts of its language and appends the log (see the header):
+    `root` is the repository, `facts` the run's facts session (for Python alone else a new
+    one, its venvs looked up under `venvRoot`, default `root`, and `spawn` standing in for
+    the interpreter's launch in tests). Writes nothing when no Python or JS/TS test is
+    asked. */
+export const runFactsShadow = (options, asks) => {
+	const python = askedFiles(asks.filter(({ path }) => isPython(path)));
+	appendLines(options.root, () =>
+		python.length ? compareFiles(python, options) : [],
+	);
+	appendLines(options.root, () => jsLines(options, asks));
 };

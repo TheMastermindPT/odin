@@ -50,6 +50,9 @@
 // In a session that `odin run` started (ODIN_RUN=1) it never asks: nobody sees that
 // session, so a prompt could reach no one.
 //
+// While `odin night` is on, every ask is a denial instead, and an action that leaves
+// this computer goes on a list, in such a session too (_night-answer.mjs).
+//
 // Output: one `permissionDecision: "ask"` object, reason prefixed
 // `[odin-hook] outward action: ` or `[odin-hook] broken input: `; no output means
 // no opinion. A broken event and any internal error ask as broken input with exit 0
@@ -3307,21 +3310,46 @@ function analyzeCommand(command, mode, fed = false) {
 function analyzeSegments(segments, mode) {
 	const outer = decision.place;
 	try {
+		let firstOutward = null;
 		let firstBroken = null;
 		for (const segment of segments) {
-			const launched = launchedPlace(segment, mode, decision.place);
-			noteGitFolderWrites(segment, mode, decision.place, launched);
-			const after = placeAfter(segment, mode, decision.place);
-			decision.place = launched;
-			const reason = segmentReason(segment, mode);
-			decision.place = after;
-			if (isOutward(reason)) return reason;
-			firstBroken = kept(firstBroken, reason);
+			let reason = null;
+			try {
+				reason = placedReason(segment, mode);
+			} catch (err) {
+				// A later part that cannot be read takes no outward reason back.
+				if (firstOutward === null) throw err;
+			}
+			if (isOutward(reason)) firstOutward ??= reason;
+			else firstBroken = kept(firstBroken, reason);
 		}
-		return firstBroken ?? runtimeConfigReason(segments, mode);
+		return firstOutward ?? firstBroken ?? runtimeConfigReason(segments, mode);
 	} finally {
 		decision.place = outer;
 	}
+}
+
+/** The reason of `segment` where it runs, noting its writes and an outward action, and
+    moving `decision.place` past it. */
+function placedReason(segment, mode) {
+	const launched = launchedPlace(segment, mode, decision.place);
+	noteGitFolderWrites(segment, mode, decision.place, launched);
+	const after = placeAfter(segment, mode, decision.place);
+	decision.place = launched;
+	const noted = decision.outward.length;
+	const reason = segmentReason(segment, mode);
+	decision.place = after;
+	// A wrapper's string noted its own.
+	if (isOutward(reason) && decision.outward.length === noted)
+		noteOutward(reason, segment.words, mode, launched);
+	return reason;
+}
+
+/** Notes an outward action with the folder it acts in: `place`, moved by its `git -C`. */
+function noteOutward(reason, words, mode, place) {
+	const git = words.findIndex((w) => commandName(w.value) === "git");
+	const at = git === -1 ? place : gitWordPlace(words, git, mode, place);
+	decision.outward.push({ reason, dir: at.dir });
 }
 
 // ---- writes into a git folder (W4 fix 1 C) ---------------------------------------
@@ -3670,6 +3698,8 @@ const newDecision = () => ({
 	configCall: null,
 	// The first `-c` key outside the safe git settings.
 	unsafeSetting: undefined,
+	// Every outward action met, `{ reason, dir }` (noteOutward).
+	outward: [],
 	// May a `cd` into a git folder be followed below it (followsGitTail)?
 	followsGitTail: false,
 	// Where the segment being analysed runs, and its writes into a git folder.
@@ -4650,21 +4680,39 @@ function readEvent() {
 	}
 }
 
-function main() {
-	const input = readEvent();
+/** Every outward action of the call just decided for `reason`, for the night
+    (_night-answer.mjs): `{ reason, dir }`, `dir` undefined when it is not known. */
+function outwardActions(reason, input) {
+	if (decision.outward.length > 0) return decision.outward;
+	return isOutward(reason) ? [{ reason, dir: input.cwd }] : [];
+}
+
+/** The hook's answer to the event `input`, or null for none. The night's code is loaded only
+    for a question, so that a command which passes does not wait for it. */
+async function answerTo(input) {
+	const outward = (reason) => outwardActions(reason, input);
+	const decide = () => safeDecide(input);
 	// Nobody sees a session that `odin run` started, so a prompt there would wait for
 	// ever: src/run-host.ts refuses a push and a pull request in it instead.
-	const reason = process.env.ODIN_RUN === "1" ? null : safeDecide(input);
+	if (process.env.ODIN_RUN === "1") {
+		const { runAnswer } = await import("./_night-answer.mjs");
+		return runAnswer({ input, decide, outward });
+	}
+	const reason = decide();
+	if (reason === null) return null;
+	const { windowAnswer } = await import("./_night-answer.mjs");
+	return windowAnswer({ input, reason, outward });
+}
+
+async function main() {
+	const input = readEvent();
+	const answer = await answerTo(input);
 	// The decision is written first, so the note's git work can never delay it
 	// (D14 S2 rev. 2).
-	if (reason)
+	if (answer)
 		process.stdout.write(
 			JSON.stringify({
-				hookSpecificOutput: {
-					hookEventName: "PreToolUse",
-					permissionDecision: "ask",
-					permissionDecisionReason: `[odin-hook] ${reason}`,
-				},
+				hookSpecificOutput: { hookEventName: "PreToolUse", ...answer },
 			}),
 		);
 	try {

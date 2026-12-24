@@ -19,7 +19,8 @@
 // No network, no writes: git is asked only read-only questions (`--version`,
 // `rev-parse`, `config --get`, `ls-files`, and the guidance check's `--no-optional-locks`
 // reads), files are only read, and nothing from the
-// repository or its config is run. Outside a git repository the git check is a problem
+// repository is run. The one other program is ast-grep's own `--version`, asked when the
+// repository holds JS/TS tests (doctor-ast-grep.ts). Outside a git repository the git check is a problem
 // and the checks that need the file list are unknown.
 //
 // `data.checks` holds `{ id, status, summary, detail? }` in a fixed order; `data.tools`
@@ -35,6 +36,7 @@ import { readdirSync } from "node:fs";
 import { realPath } from "../skills/_shared/real-path.mjs";
 import { parseCall, requirePositionals } from "./args.ts";
 import { type Command, type CommandResult, schema } from "./contract.ts";
+import { astGrepCheck } from "./doctor-ast-grep.ts";
 import {
 	autocrlfCheck,
 	CHECK_IDS,
@@ -163,6 +165,7 @@ const runChecks = (
 			runnersCheck(root, files, config),
 			configCheck(config, { env, root }),
 			pythonCheck(root, files),
+			astGrepCheck({ root, env }, files, config),
 			lanesCheck(root),
 			guidanceCheck(guidanceStaleness(root)),
 			odinIgnoreCheck(root, trackedFiles),

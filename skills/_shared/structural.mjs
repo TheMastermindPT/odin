@@ -57,10 +57,14 @@ import {
 	readFileSync,
 	statSync,
 } from "node:fs";
-import { extname, isAbsolute, relative, resolve } from "node:path";
+import { dirname, extname, isAbsolute, relative, resolve } from "node:path";
 import { hasAstGrepLang } from "./ast-grep-langs.mjs";
 import { realPosix, useRealCwd } from "./real-path.mjs";
-import { NEWLINE_THROUGH_CMD, spawnToolSync } from "./spawn-tool.mjs";
+import {
+	findCommand,
+	NEWLINE_THROUGH_CMD,
+	spawnToolSync,
+} from "./spawn-tool.mjs";
 
 // Canonical cwd first (real-path.mjs): git prints the long form of a Windows 8.3 path.
 useRealCwd();
@@ -98,9 +102,13 @@ const targetArgs = positional.length > 0 ? positional : ["."];
 // needs cmd.exe; a plain `shell: true` passes the pattern unquoted, so cmd.exe reads `>` as a
 // redirect (writing a file into the scanned repo) and splits on spaces. spawn-tool.mjs
 // resolves the shim and escapes every argument for cmd.exe, with Node built-ins only.
+// The scans run in the repository, where cmd.exe would find the `node` a shim asks for
+// before PATH does; NoDefaultCurrentDirectoryInExePath turns that lookup off.
+const TOOL_ENV = { ...process.env, NoDefaultCurrentDirectoryInExePath: "1" };
 const spawn = (bin, args, cwd) =>
 	spawnToolSync(bin, args, {
 		cwd,
+		env: TOOL_ENV,
 		encoding: "utf-8",
 		maxBuffer: 64 * 1024 * 1024,
 	});
@@ -137,11 +145,14 @@ const targetRels = targetAbses.map(
 	(abs) => toPosix(relative(root, abs)) || ".",
 );
 const run = (bin, args) => spawn(bin, args, root);
-/** The first of `names` that runs `--version` and, when `identity` is given, prints
-    it: on Linux `sg` is often shadow-utils' "execute as group" command, not ast-grep. */
+/** The first of `names` that runs `--version` (in its own folder, outside the repository)
+    and, when `identity` is given, prints it: on Linux `sg` is often shadow-utils' "execute
+    as group" command, not ast-grep. */
 const present = (names, identity) =>
 	names.find((b) => {
-		const r = run(b, ["--version"]);
+		const file = findCommand(b);
+		if (file === "") return false;
+		const r = spawn(resolve(file), ["--version"], dirname(resolve(file)));
 		if (r.error || r.status !== 0) return false;
 		return !identity || identity.test(`${r.stdout ?? ""}${r.stderr ?? ""}`);
 	}) || "";

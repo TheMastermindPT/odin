@@ -3,7 +3,11 @@
 // so a reader comparing that text cannot tell whether they changed (changed-tests.mjs).
 // When in doubt a table is not literal.
 //
-// Importable (pure): isLiteralJsTable, isLiteralPythonMarks.
+// Importable (pure): IN_TABLE, IN_BLOCK, isLiteralJsTable, isLiteralPythonMarks.
+
+/** Why a test's text does not show all it runs over. */
+export const IN_TABLE = "its table is not written out in place";
+export const IN_BLOCK = "it is made inside a loop or another block";
 
 // A string or comment, whose words name nothing; a template literal only without a `${`.
 const JS_TEXT =

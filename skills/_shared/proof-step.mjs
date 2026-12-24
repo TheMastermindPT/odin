@@ -94,7 +94,20 @@ const wholeTitle = (step, p) => {
 
 // ---- the new test of a rename ----
 
-/** The one live test `title` names in the file `path` of `view`: `{ test }` or `{ why }`. */
+/** Why the test `title`, placed `at` in the file `path`, is no live one, or undefined. A
+    condition of a skip call in it (`test.skip(isWebkit)`) leaves it live elsewhere. */
+const notLive = (at, path, title) => {
+	if (!at.ok) return `${path} cannot be scanned`;
+	if (at.commented) return `"${title}" is only in a comment in ${path}`;
+	if (!at.found) return `no test "${title}" in ${path}`;
+	return at.skipped && !at.gated
+		? `"${title}" is skipped or gated in ${path}`
+		: undefined;
+};
+
+/** The one live test `title` names in the file `path` of `view`: `{ test }` or `{ why }`.
+    In a JS/TS file ast-grep cannot read, a title in its text counts: that test then owes a
+    recorded green run (earlier-proofs.mjs), which tells whether it is live. */
 export const liveTest = (view, path, title) => {
 	const source = view.sourceOf(path);
 	if (source === null) return { why: `${path} cannot be read` };
@@ -103,13 +116,11 @@ export const liveTest = (view, path, title) => {
 		return {
 			why: `"${title}" names ${hit.many.length} tests in ${path}: ${hit.many.join(", ")}`,
 		};
+	if (hit?.unsure && !isPython(path))
+		return { test: { file: path, test: hit.id } };
 	const at = locateIn(view, path, hit?.id ?? title);
-	if (!at.ok) return { why: `${path} cannot be scanned` };
-	if (at.commented)
-		return { why: `"${title}" is only in a comment in ${path}` };
-	if (!at.found) return { why: `no test "${title}" in ${path}` };
-	if (at.skipped) return { why: `"${title}" is skipped or gated in ${path}` };
-	return { test: { file: path, test: hit.id } };
+	const why = notLive(at, path, title);
+	return why === undefined ? { test: { file: path, test: hit.id } } : { why };
 };
 
 /** The candidate path the renamed test must be in, when the line writes `file`: the one the

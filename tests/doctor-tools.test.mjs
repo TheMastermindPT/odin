@@ -65,11 +65,12 @@ const envWith = (dir) => ({
 	LOCALAPPDATA: zooFolder("odin-tools-local-"),
 });
 
-/** A repository whose every check is ok (vitest linked at the root, longpaths on). */
-const healthyRepo = () => {
+/** A repository whose every check is ok (vitest linked at the root, longpaths on), its one
+    test file at `test`. */
+const healthyRepo = (test = "tests/a.test.mjs") => {
 	const repo = zooRepo(undefined, { longpaths: true });
 	repo.put("package.json", '{ "name": "app", "type": "module" }\n');
-	repo.put("tests/a.test.mjs", "");
+	repo.put(test, "");
 	linkVitest(repo);
 	repo.commit("base");
 	return repo;
@@ -376,7 +377,8 @@ describe("doctor tools: never the verdict", () => {
 	it(
 		"an empty PATH and every tool present give the same verdict, exit code and checks",
 		() => {
-			const repo = healthyRepo();
+			// A JS/TS test of the project itself needs ast-grep (doctor-ast-grep.test.ts).
+			const repo = healthyRepo("tests/fixtures/a.test.mjs");
 			const none = toEnvelope(
 				doctorCommand,
 				runDoctor({ cwd: repo.dir, env: envWith("") }),

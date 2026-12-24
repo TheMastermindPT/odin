@@ -29,12 +29,23 @@
 
 import { readFileSync } from "node:fs";
 import { posix } from "node:path";
-import { alteredState, openStep, testKey } from "./proof-state.mjs";
-import { lastName, renameHistory } from "./rename-history.mjs";
-import { idsIn, resolveTestPath, titlesIn } from "./repo-view.mjs";
+import {
+	alteredState,
+	openStep,
+	pathAfter,
+	shownIn,
+	testKey,
+} from "./proof-state.mjs";
+import { lastName } from "./rename-history.mjs";
+import {
+	computedHint,
+	idsIn,
+	resolveTestPath,
+	titlesIn,
+} from "./repo-view.mjs";
 import { runnerFor } from "./runners.mjs";
 import { shellLine } from "./shell-word.mjs";
-import { once, sliceNames } from "./slice-order.mjs";
+import { sliceNames } from "./slice-order.mjs";
 import { isTest } from "./source-vocab.mjs";
 import { contractSections, parseTestContract } from "./test-contract.mjs";
 import { isPython, isTitledBy } from "./test-titles.mjs";
@@ -199,23 +210,49 @@ const ownedTests = (ctx, path) => {
 
 // ---- what became of an altered test ----
 
-/** The tests of `ctx.tests` the diff altered: `[{ tracked, state }]`, with a diagnostic for
-    one that cannot be judged. */
+/** What the tests of a file ast-grep cannot read on a side owe, told. */
+const OWES = {
+	base: "so each of its tests owes a Touches line or a recorded green run (that run also with the line when a condition may skip the test, or a call Odin does not know has its title)",
+	candidate:
+		"so each of its tests owes a recorded green run on the candidate, also with a Touches line; one renamed there needs that line to name its new title (`<old> -> <new>`), and owes the run of the new one",
+};
+
+/** The tests of `ctx.tests` the diff altered: `[{ tracked, state, isUnseen }]`, with a
+    diagnostic for one that cannot be judged; `isUnseen` when ast-grep cannot read its file
+    on a side, or the base has its title in a call Odin does not know. */
 const alteredTests = (ctx) =>
 	ctx.tests.flatMap((tracked) => {
 		const said = alteredState(ctx.step, tracked);
 		if (said === null) return [];
-		const { note, unscanned, ...state } = said;
+		const { note: written, unscanned, isOutside = false, ...state } = said;
+		const note = isOutside
+			? "is titled in a call Odin does not know at base, so only a recorded green run or a Touches line can settle it"
+			: written;
 		if (note)
 			ctx.diagnostics.add(
 				`earlier proof ${note}: ${tracked.slice} ${tracked.file} :: ${tracked.test}`,
 			);
+		const isUnread = unscanned !== undefined && !isPython(tracked.file);
 		if (unscanned)
 			ctx.diagnostics.add(
-				`earlier proof file cannot be scanned at ${unscanned}, read as touched whole: ${tracked.file}`,
+				`earlier proof file cannot be scanned at ${unscanned}, ${isUnread ? OWES[unscanned] : "read as touched whole"}: ${tracked.file}`,
 			);
-		return note ? [] : [{ tracked, state }];
+		return written ? [] : [{ tracked, state, isUnseen: isUnread || isOutside }];
 	});
+
+/** The test a touched one is at the candidate, when only a green run there can tell that it
+    still runs; undefined for any other. The candidate alone decides, whatever a Touches
+    line says (proof-state.mjs shownIn); one it shows live owes the run only when the base
+    did not show it and no line acknowledges it. */
+const owedRun = (ctx, { tracked, isUnseen, entry }) => {
+	const path = entry.new_file ?? pathAfter(ctx.step, tracked.file);
+	const title = entry.new_test ?? tracked.test;
+	const isTitled = title !== undefined && !isPython(path);
+	if (entry.state !== "touched" || !isTitled) return undefined;
+	const isLive = shownIn(ctx.step.candidate, path, title) === "live";
+	const isOpen = isUnseen && !entry.acknowledged;
+	return isOpen || !isLive ? { path, title } : undefined;
+};
 
 /** The state of a lost test a line settles (`end`, proof-lineage.mjs settleLost). */
 const settledState = (ctx, tracked, { retired, test, hops, isCovered }) => {
@@ -337,9 +374,14 @@ const entryOf = (ctx, tracked, state) => {
 	return entry;
 };
 
-const findingOf = (entry) => {
-	if (entry.state === "lost")
-		return `earlier-proof-lost: ${describeTest(entry)}`;
+const findingOf = (ctx, entry) => {
+	if (entry.state === "lost") {
+		const hint =
+			entry.test === undefined
+				? ""
+				: computedHint(ctx.step.candidate, [pathAfter(ctx.step, entry.file)]);
+		return `earlier-proof-lost: ${describeTest(entry)}${hint}`;
+	}
 	return entry.acknowledged
 		? null
 		: `earlier-proof-touched: ${describeTest(entry)} (no Touches line)`;
@@ -353,10 +395,12 @@ const unique = (tests) => {
 	});
 };
 
-/** The cross-slice check of one preflight call: `{ entries, findings, diagnostics,
-    acknowledged }` (the count of acknowledged touches, renames and retirements, which make
+/** The cross-slice check of one preflight call: `{ entries, owed, findings, diagnostics,
+    acknowledged }` (`owed` the tests, `{ path, title }`, in a file ast-grep cannot read
+    that owe a recorded green run, no finding (owedRun); the count of acknowledged touches, renames and retirements, which make
     the outcome partial). `order` is slice-order.mjs's earlierSlices, `views` the
-    preflight's views of the base and candidate trees, `lineage` proof-lineage.mjs's. Throws
+    preflight's views of the base and candidate trees, `lineage` proof-lineage.mjs's and
+    `renames()` the base's rename history (rename-history.mjs), read when first asked. Throws
     on a broken call (an approval or an acceptance that cannot be told). */
 export const earlierProofs = ({
 	root,
@@ -368,6 +412,7 @@ export const earlierProofs = ({
 	views,
 	order,
 	lineage,
+	renames,
 }) => {
 	const { owners } = order;
 	const ctx = {
@@ -378,27 +423,34 @@ export const earlierProofs = ({
 		lineage,
 		base: views.base,
 		step: openStep({ root, base, candidate, views }),
-		renames: once(() => renameHistory(root, base)),
+		renames,
 		diagnostics: lineage.diagnostics,
 	};
 	for (const d of order.diagnostics) ctx.diagnostics.add(d);
 	if (owners.length === 0)
 		return {
 			entries: [],
+			owed: [],
 			findings: [],
 			diagnostics: [...ctx.diagnostics],
 			acknowledged: 0,
 		};
 	ctx.tests = unique(owners.flatMap((path) => ownedTests(ctx, path)));
 	lineage.readOwn();
-	const entries = alteredTests(ctx).map((item) =>
-		entryOf(ctx, item.tracked, afterLines(ctx, item)),
-	);
+	const altered = alteredTests(ctx).map((item) => ({
+		...item,
+		entry: entryOf(ctx, item.tracked, afterLines(ctx, item)),
+	}));
+	// Unseen and not acknowledged is no finding: the run it owes settles it.
+	const entries = altered
+		.filter(({ isUnseen, entry }) => !isUnseen || entry.acknowledged)
+		.map(({ entry }) => entry);
 	if (entries.some((e) => e.state === "lost"))
 		lineage.noteLost(ctx.tests.map(({ file, test }) => ({ file, test })));
 	return {
 		entries,
-		findings: entries.map(findingOf).filter(Boolean),
+		owed: altered.map((item) => owedRun(ctx, item)).filter(Boolean),
+		findings: entries.map((entry) => findingOf(ctx, entry)).filter(Boolean),
 		diagnostics: [...ctx.diagnostics],
 		acknowledged: entries.filter((e) => e.acknowledged).length,
 	};

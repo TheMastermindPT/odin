@@ -63,6 +63,12 @@ const END_ASKS = {
 	timeout: 10,
 };
 
+const RECORD_REVIEW = {
+	type: "command",
+	command: 'node "${CLAUDE_PLUGIN_ROOT}/hooks/record-review.mjs"',
+	timeout: 10,
+};
+
 // Entries added on purpose since the pinned commits, each exactly as registered and
 // pinned by its own tests (W3a S3b: tests/guard-secret-reads.test.mjs). Only an entry
 // equal to one of these is left out of a comparison, so any change to it still fails.
@@ -94,10 +100,47 @@ const ADDED_ENTRIES = [
 			],
 		},
 	],
+	// The review record: tests/record-review.test.mjs.
+	["PostToolUse", { matcher: "SubagentHandback", hooks: [RECORD_REVIEW] }],
+	[
+		"SubagentStop",
+		{
+			matcher:
+				"^(odin:)?(slice-verifier|artifact-code-reviewer|artifact-coverage-reviewer)$",
+			hooks: [RECORD_REVIEW],
+		},
+	],
 	// The end of a question: tests/open-question.test.mjs.
 	["SubagentStop", { matcher: "", hooks: [END_ASKS] }],
 	["Stop", { matcher: "", hooks: [END_ASKS] }],
 	["SessionEnd", { matcher: "clear", hooks: [END_ASKS] }],
+	// The night: tests/night-question.test.mjs, tests/offer-night.test.mjs.
+	[
+		"PreToolUse",
+		{
+			matcher: "AskUserQuestion",
+			hooks: [
+				{
+					type: "command",
+					command: 'node "${CLAUDE_PLUGIN_ROOT}/hooks/night-question.mjs"',
+					timeout: 10,
+				},
+			],
+		},
+	],
+	[
+		"UserPromptSubmit",
+		{
+			matcher: "",
+			hooks: [
+				{
+					type: "command",
+					command: 'node "${CLAUDE_PLUGIN_ROOT}/hooks/offer-night.mjs"',
+					timeout: 5,
+				},
+			],
+		},
+	],
 ];
 
 // Commands appended on purpose to an existing entry (`[event, matcher, hook]`), each

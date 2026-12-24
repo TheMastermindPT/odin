@@ -48,13 +48,19 @@
 // environment variable holding the Postgres URL of architectural-review's DB runtime
 // evidence; null (not configured) when left out.
 //
-// `facts` holds `{ shadow?, python? }`: `shadow` true runs the text scanner beside the
-// Python facts adapter and logs where they disagree (facts/shadow.mjs); false when left
-// out. `python` is the interpreter the adapter runs (a path from the repository root),
-// before any it would look for (facts/python-find.mjs); looked up when left out.
+// `facts` holds `{ shadow?, python?, astGrep? }`: `shadow` true runs the text scanner
+// beside the parsers that decide, Python's `ast` and, for JS/TS tests, ast-grep, and
+// logs where they disagree (facts/shadow.mjs); false when left out. `python` is the
+// interpreter that reads Python and `astGrep` the ast-grep (each a path from the repository
+// root), before any it would look for (facts/python-find.mjs, facts/ast-grep-find.mjs);
+// looked up when left out.
 //
 // `run` holds `{ max_features? }`: how many features `odin run` moves at once in this
 // repository, 1 to 4 (src/run-limit.ts); 2 when left out. `odin map plan` reads it too.
+//
+// `night` holds `{ offer_from? }`: the time of the day, like "23:00", from which Claude
+// offers the night with the developer's next message (hooks/offer-night.mjs); null, no
+// offer, when left out.
 //
 // `ratchets` lists the counts `odin ratchet` keeps from rising, each `{ id, pattern,
 // paths, direction? }` or `{ id, rule, paths?, direction? }` (see ratchetOf below);
@@ -97,6 +103,7 @@ import { noteCheckout } from "./checkout-notes.mjs";
 import { nearestWithin } from "./edit-distance.mjs";
 import { mainCheckoutOf } from "./main-checkout.mjs";
 import { placeholderProblem } from "./mutation-words.mjs";
+import { isClockTime } from "./night-times.mjs";
 import { realPosix } from "./real-path.mjs";
 import { SECRET_RULE_IDS, UNCHECKED_RULE_IDS } from "./secret-rules.mjs";
 export const CONFIG_PATH = ".odin/config.json";
@@ -117,6 +124,7 @@ export const TOP_KEYS = [
 	"architecture",
 	"facts",
 	"run",
+	"night",
 	"ratchets",
 	"maturity",
 	"suite",
@@ -497,9 +505,11 @@ const architectureOf = (section) => {
 
 // `facts`: `shadow` true runs the text scanner beside the Python facts adapter, which
 // decides (facts/shadow.mjs). Off when left out. `python`: the adapter's interpreter, a
-// path from the repository root; looked up (facts/python-find.mjs) when left out.
+// path from the repository root; looked up (facts/python-find.mjs) when left out. For
+// JS/TS tests ast-grep decides, the one `astGrep` names the same way, outside the
+// repository; looked up on PATH when left out (facts/ast-grep-find.mjs).
 const FACTS_DEFAULTS = { shadow: false };
-export const FACTS_KEYS = [...Object.keys(FACTS_DEFAULTS), "python"];
+export const FACTS_KEYS = [...Object.keys(FACTS_DEFAULTS), "python", "astGrep"];
 const FACTS_EXAMPLE = ` — example: ${JSON.stringify({ shadow: true })}`;
 
 const FACTS_FIELDS = [
@@ -513,6 +523,12 @@ const FACTS_FIELDS = [
 		(value) => typeof value === "string" && value.trim() !== "",
 		(value) =>
 			`must be a path to a Python interpreter, got ${JSON.stringify(value)}`,
+	],
+	[
+		"astGrep",
+		(value) => typeof value === "string" && value.trim() !== "",
+		(value) =>
+			`must be a path to an ast-grep binary, got ${JSON.stringify(value)}`,
 	],
 ];
 
@@ -545,6 +561,29 @@ const runOf = (section) => {
 	rejectUnknownKey("run", section, RUN_KEYS);
 	rejectBadField("run", section, RUN_FIELDS);
 	return { ...RUN_DEFAULTS, ...section };
+};
+
+// `night.offer_from`: from when in the evening Claude may offer the night
+// (hooks/offer-night.mjs); null, no offer, when left out.
+const NIGHT_DEFAULTS = { offer_from: null };
+export const NIGHT_KEYS = Object.keys(NIGHT_DEFAULTS);
+const NIGHT_EXAMPLE = ` — example: ${JSON.stringify({ offer_from: "23:00" })}`;
+
+const NIGHT_FIELDS = [
+	[
+		"offer_from",
+		isClockTime,
+		(value) =>
+			`must be a time from 00:00 to 23:59, got ${JSON.stringify(value)}`,
+	],
+];
+
+/** The checked `night` section, each key left out at its default. */
+const nightOf = (section) => {
+	if (!isObject(section)) throw new OdinConfigError("night must be an object");
+	rejectUnknownKey("night", section, NIGHT_KEYS);
+	rejectBadField("night", section, NIGHT_FIELDS);
+	return { ...NIGHT_DEFAULTS, ...section };
 };
 
 // `ratchets`: numbers that may only get better (src/ratchet.ts). Each entry `{ id,
@@ -835,6 +874,7 @@ export const parseOdinConfig = (text) => {
 		)(config.architecture ?? {}),
 		facts: withExample(factsOf, FACTS_EXAMPLE)(config.facts ?? {}),
 		run: withExample(runOf, RUN_EXAMPLE)(config.run ?? {}),
+		night: withExample(nightOf, NIGHT_EXAMPLE)(config.night ?? {}),
 		ratchets: ratchetsOf(config.ratchets ?? []),
 		maturity: maturityOf(config.maturity),
 		suite: withExample(suiteOf, SUITE_EXAMPLE)(config.suite ?? {}),
@@ -950,13 +990,17 @@ const isFolderAt = (root, folder) =>
 	statSync(join(root, folder), { throwIfNoEntry: false })?.isDirectory() ===
 	true;
 
-/** `facts` with `python` found from `root`, else from the main checkout: a gitignored
-    venv is usually only there. In neither, as written. */
+/** `facts` with `python` and `astGrep` found from `root`, else from the main checkout: a
+    gitignored venv is usually only there, and a path beside it counts from there. In
+    neither, as written. */
 const factsFrom = (facts, root, main) => {
-	const { python } = facts;
-	if (python === undefined || existsSync(resolve(root, python))) return facts;
-	const shared = resolve(main, python);
-	return existsSync(shared) ? { ...facts, python: shared } : facts;
+	const fromMain = ["python", "astGrep"].flatMap((key) => {
+		const path = facts[key];
+		if (path === undefined || existsSync(resolve(root, path))) return [];
+		const shared = resolve(main, path);
+		return existsSync(shared) ? [[key, shared]] : [];
+	});
+	return { ...facts, ...Object.fromEntries(fromMain) };
 };
 
 /** The checked `config` of the main checkout `main` as it counts at `root`: without its
@@ -987,6 +1031,7 @@ export const loadOdinConfig = (root) => {
 			architecture: { ...ARCHITECTURE_DEFAULTS },
 			facts: { ...FACTS_DEFAULTS },
 			run: { ...RUN_DEFAULTS },
+			night: { ...NIGHT_DEFAULTS },
 			ratchets: [],
 			maturity: DEFAULT_MATURITY,
 			suite: { command: null },

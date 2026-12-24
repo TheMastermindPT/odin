@@ -44,6 +44,9 @@ jobs:
           version: "0.13.7"
           enable-cache: false
       - run: pnpm install --frozen-lockfile
+      # Odin reads JS/TS tests with ast-grep and never runs one from inside the repository
+      # it checks, so the devDependency does not count here. Keep both versions the same.
+      - run: npm install --global @ast-grep/cli@0.44.0
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm deps

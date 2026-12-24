@@ -168,6 +168,14 @@ const askOf = (call: CallWords, all: readonly CallWords[]) => {
 	};
 };
 
+/** True for a green run on the candidate itself: the proof of a test in a file ast-grep
+    cannot read (slice-preflight.mjs unreadPins). It says nothing of the base, so it is
+    never moved to another, and only a run on the candidate answers it. */
+const isOnCandidate = (
+	{ candidate }: Built,
+	{ kind, base }: Pick<CallWords, "kind" | "base">,
+): boolean => kind === "pin" && base === candidate;
+
 type Range = { readonly base: string; readonly head: string };
 
 export type NextReads = ReturnType<typeof readNext>;
@@ -252,11 +260,14 @@ export const readNext = (
 	};
 
 	/** The calls of the plan. A fix round's are all on the commit before the fix, also where
-	    its contract expects a red at another one: only that base counts for it. */
+	    its contract expects a red at another one: only that base counts for it. Those on the
+	    candidate itself stay there (isOnCandidate). */
 	const callsOf = (built: Built): readonly Planned[] => {
 		const { calls } = planOf(built);
 		if (built.isFix !== true) return calls;
-		const moved = calls.map((call) => onBaseOf(built, call));
+		const moved = calls.map((call) =>
+			isOnCandidate(built, callWords(call)) ? call : onBaseOf(built, call),
+		);
 		// Two calls that differed by the base only are one now, for the behaviors of both.
 		return [...Map.groupBy(moved, ({ line }) => line).values()].flatMap(
 			([first, ...more]) =>
@@ -298,6 +309,7 @@ export const readNext = (
 			);
 			return words.map((call) => {
 				const { kind, line, hasRunner, test, behaviours } = call;
+				const isUnread = isOnCandidate(built, call);
 				return {
 					kind,
 					hasRunner,
@@ -306,11 +318,14 @@ export const readNext = (
 					// The place, so the proof line names this contract even when the commit is
 					// shared by stacked slices or the file holds several contracts.
 					line: `${shellLine(["--slice-file", built.file, "--slice", built.contract, ...runFolder(line)])} ${line}`,
-					state: proof.stateOf({
-						...onOwnBase(built),
-						kind,
-						...askOf(call, words),
-					}),
+					isUnread,
+					state: isUnread
+						? proof.greenAt(at(built), test ?? "")
+						: proof.stateOf({
+								...onOwnBase(built),
+								kind,
+								...askOf(call, words),
+							}),
 				};
 			});
 		},
@@ -453,6 +468,8 @@ export const readNext = (
 		isUnbuilt: ({ base, candidate }: { base: string; candidate: string }) =>
 			reaches(workOf(candidate), base),
 		contractsOf,
+		/** What the proof and review records know a contract by. */
+		contractName: nameOf,
 		docAt: (file: string) => docAt(join(home, file)),
 		reviewAt: (review: string) => reviewAt(read.reports, review),
 		textOf: (file: string) => readFileSync(join(home, file), "utf-8"),

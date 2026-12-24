@@ -12,7 +12,8 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
-import { appendProof, appendShardLine } from "../src/proof-log.ts";
+import { appendShardLine } from "../skills/_shared/shard-line.mjs";
+import { appendProof } from "../src/proof-log.ts";
 import { showProof } from "../src/proof-show.ts";
 import {
 	clean as cleanEarlier,
@@ -198,7 +199,7 @@ describe("B1: a judged run appends exactly one line with its slice and exact beh
 					slice: "s1",
 					outcome: "partial",
 					tests: [],
-					preflight: { findings: 0, unchecked: 1 },
+					preflight: { findings: 0, unchecked: 1, unread: [] },
 				}),
 			]);
 		},
@@ -279,7 +280,8 @@ describe("B2: a broken run keeps its slice and tests; a write failure never chan
 const CHILDREN = 24;
 const LOOP = 150;
 const CHILD = String.raw`
-import { appendProof, appendShardLine } from ${JSON.stringify(new URL("../src/proof-log.ts", import.meta.url).href)};
+import { appendShardLine } from ${JSON.stringify(new URL("../skills/_shared/shard-line.mjs", import.meta.url).href)};
+import { appendProof } from ${JSON.stringify(new URL("../src/proof-log.ts", import.meta.url).href)};
 const [cwd, sliceFile, commit, n, shard, loop] = process.argv.slice(1);
 const record = (i) => ({ schema: 1, n: Number(n), i, pad: "x".repeat(2000) });
 process.stdout.write("ready\n");

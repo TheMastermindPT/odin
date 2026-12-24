@@ -80,6 +80,9 @@ export type ProofRecord = {
 	readonly preflight?: {
 		readonly findings: number;
 		readonly unchecked: number;
+		/** The tests that owe a green run on the candidate; absent on a line from before
+		    it was kept. */
+		readonly unread?: readonly string[];
 	} | null;
 };
 

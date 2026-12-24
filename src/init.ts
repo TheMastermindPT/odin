@@ -81,6 +81,7 @@ import {
 	userIgnoreFile,
 } from "./ignore-probe.ts";
 import {
+	astGrepNotes,
 	planConfig,
 	pointsAtSchema,
 	runnerNotes,
@@ -434,6 +435,7 @@ const plan = (at: Setup): Plan => {
 			...ignore.diagnostics,
 			...refused,
 			...copyNote(main, proposed.parsed),
+			...astGrepNotes(at.root, proposed.parsed),
 			...runnerNotes(at.root, proposed.parsed),
 		],
 		files: [...ignore.files, config, ...schemaFiles],

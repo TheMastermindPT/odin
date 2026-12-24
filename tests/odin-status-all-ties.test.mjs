@@ -467,7 +467,7 @@ describe("relative", () => {
 			"tied: .odin/e/a.json, .odin/e/b.json",
 		],
 		[
-			String.raw`tied: C:\x\.odin\a.json, C:\x\.odin\b.json`,
+			"tied: C:\\x\\.odin\\a.json, C:\\x\\.odin\\b.json",
 			String.raw`tied: .odin\a.json, .odin\b.json`,
 		],
 		[

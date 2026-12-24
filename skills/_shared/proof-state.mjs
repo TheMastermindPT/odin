@@ -6,16 +6,18 @@
 // gone or commented out, or the range skips it harder than its base did (live to gated or
 // skipped, gated to skipped outright; test-ranges.mjs tells the kind). `touched`: its text
 // changed (a hunk on its base lines, then its text compared, so a test that only moved is
-// not), as is any change to a whole-file test. A JS/TS file that cannot be scanned is read
-// as touched whole, with a diagnostic. A title the base holds outside a test call (in a
-// `describe`, or a wrapper of `it`) is lost when the candidate no longer holds it.
+// not), as is any change to a whole-file test. Where the base does not show the test (its
+// parser cannot read the file, or a call Odin does not know has the title) the candidate
+// alone decides (shownIn), with a diagnostic; a file the candidate's parser cannot read is
+// read as touched whole, and the run lists it as unchecked. A title only a `describe` of the
+// base holds is lost when the candidate no longer holds it.
 //
 // A test is `{ file, test? }`: its path at the range's base and its full id there (the
 // title, or a pytest node id), no `test` for a whole-file one.
 //
-// Importable: openStep, alteredState, testKey, presence, resolveId, textOf, pathAfter.
+// Importable: openStep, alteredState, shownIn, testKey, presence, resolveId, textOf, pathAfter.
 
-import { git, idsIn, locateIn, repoViews } from "./repo-view.mjs";
+import { git, holdsIn, idsIn, locateIn, repoViews } from "./repo-view.mjs";
 import { once } from "./slice-order.mjs";
 import { isTest } from "./source-vocab.mjs";
 import { hasTitle, isPython } from "./test-titles.mjs";
@@ -106,11 +108,10 @@ const SKIP_RANK = { false: 0, conditional: 1, unconditional: 2 };
 const newlySkipped = (before, after) =>
 	SKIP_RANK[after.skipped] > SKIP_RANK[before.skipped];
 
-/** The state of a test found on both sides: lost when gone or newly skipped, touched
-    when its text changed (a modified file first needs a hunk on its base lines), else
-    null. */
+/** The state of a test found on both sides: lost when newly skipped, touched when its text
+    changed (a modified file first needs a hunk on its base lines), else null. */
 const comparedState = (step, { file }, change, [before, after]) => {
-	if (!after.found || newlySkipped(before, after)) return { state: "lost" };
+	if (newlySkipped(before, after)) return { state: "lost" };
 	const hit =
 		change.status !== "M" || overlaps(step.hunksOf(file), before.lines);
 	return hit && before.text !== after.text ? touchedAt(change) : null;
@@ -121,13 +122,47 @@ const comparedState = (step, { file }, change, [before, after]) => {
 const isQuoted = (source, title, file) =>
 	!isPython(file) && hasTitle(source, title, file);
 
+/** What `view` alone shows of the test `test` of the file at `path`: `live`, it surely runs;
+    `lost`, it does not (gone, commented out, the title of a describe only, or skipped
+    whatever happens); `unread`, its file cannot be read and may hold it; or `run`, only a
+    run can tell (a condition may skip it, or a call Odin does not know has its title). */
+export const shownIn = (view, path, test) => {
+	const at = locateIn(view, path, test);
+	if (!at.ok) return mayHold(view, path, test) ? "unread" : "lost";
+	if (at.commented) return "lost";
+	if (!at.found)
+		return !isPython(path) && holdsIn(view, path, test) ? "run" : "lost";
+	if (at.skipped === "unconditional") return "lost";
+	return at.skipped ? "run" : "live";
+};
+
+/** False when a JS/TS file no parser reads surely holds no such test: its text has no such
+    title. */
+const mayHold = (view, path, test) => {
+	const text = view.sourceOf(path) ?? "";
+	return isPython(path) || text.includes(test) || hasTitle(text, test, path);
+};
+
+/** The state of a test the base does not show, which the candidate alone decides
+    (shownIn); `unseen` says why the base does not. */
+const candidateState = (step, { test }, change, unseen) => {
+	const now = shownIn(step.candidate, change.path, test);
+	if (now === "lost") return { state: "lost" };
+	const why = now === "unread" ? { unscanned: "candidate" } : unseen;
+	return { ...touchedAt(change), ...why };
+};
+
 /** The state of a title no test call of the base holds: absent when the base has no such
-    title, or only in a comment; else lost with it. */
-const untitledState = (step, { file, test }, change, before) => {
+    title, or only in a comment; lost with it; for one only a describe has, a note; for
+    one in a call Odin does not know, the candidate's word. */
+const untitledState = (step, tracked, change, before) => {
+	const { file, test } = tracked;
 	const absent = { note: "already absent at base" };
 	if (!isQuoted(step.base.sourceOf(file) ?? "", test, file)) return absent;
 	if (isGone(change)) return { state: "lost" };
 	if (before.commented) return absent;
+	if (holdsIn(step.base, file, test))
+		return candidateState(step, tracked, change, { isOutside: true });
 	return isQuoted(step.candidate.sourceOf(change.path) ?? "", test, change.path)
 		? { note: "is titled outside a test call, so a change in it is not seen" }
 		: { state: "lost" };
@@ -141,14 +176,16 @@ const titledState = (step, tracked, change) => {
 		return untitledState(step, tracked, change, before);
 	if (isGone(change)) return { state: "lost" };
 	const after = locateIn(step.candidate, change.path, test);
-	if (before.ok && after.ok)
+	if (before.ok && after.found)
 		return comparedState(step, tracked, change, [before, after]);
-	return { ...touchedAt(change), unscanned: before.ok ? "candidate" : "base" };
+	const unseen = before.ok ? {} : { unscanned: "base" };
+	return candidateState(step, tracked, change, unseen);
 };
 
 /** What the range of `step` made of the test: null when it left it alone, else
-    `{ state: "lost" | "touched", new_file?, unscanned? }` (`unscanned` the side whose file
-    cannot be scanned), or `{ note }`, why it cannot be judged. */
+    `{ state: "lost" | "touched", new_file?, unscanned?, isOutside? }` (`unscanned` the side
+    whose file cannot be scanned, `isOutside` when the base has the title in a call Odin does
+    not know), or `{ note }`, why it cannot be judged. */
 export const alteredState = (step, tracked) => {
 	const change = step.changes().get(tracked.file);
 	if (change === undefined) return null;
@@ -163,7 +200,7 @@ export const pathAfter = (step, file) => step.changes().get(file)?.path ?? file;
 // ---- one range ----
 
 /** The range `base`..`candidate` opened: `base` and `candidate` its views (`views`, else
-    new ones sharing the run's Python facts session `facts`), `changes()` rawDiff's and
+    new ones sharing the run's facts session `facts`), `changes()` rawDiff's and
     `hunksOf(path)` the base lines it changed. */
 export const openStep = ({ root, base, candidate, views, facts }) => {
 	const spans = new Map();
@@ -189,7 +226,8 @@ export const presence = (view, { file, test }) => {
 	if (source === null) return view.tree.has(file) ? "unreadable" : "absent";
 	const at = locateIn(view, file, test);
 	if (at.ok && at.found) return "found";
-	if (at.broken !== undefined) return "unreadable";
+	if (at.broken !== undefined && isPython(file)) return "unreadable";
+	// The text alone shows that a JS/TS file holds no such title, whatever a parser reads.
 	if (!isQuoted(source, test, file)) return "absent";
 	return at.ok ? "titled" : "unreadable";
 };

@@ -48,6 +48,7 @@ export const QUESTION_OPEN = "question-open";
 export const STATES: { readonly [state: string]: readonly Starter[] } = {
 	"accept-again": PERSON,
 	"accept-before-validate": PERSON,
+	"accept-owed": PERSON,
 	approve: PERSON,
 	"brief-unfinished": AGENT,
 	"build-owed": AGENT,

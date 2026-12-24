@@ -31,6 +31,17 @@ describe("hook registry", () => {
 		expect(missing).toEqual([]);
 	});
 
+	it("the night's two hooks run on the events they read", () => {
+		const entryOf = (event, script) =>
+			registry.hooks[event]?.find((entry) =>
+				entry.hooks.some((hook) => hook.command.includes(script)),
+			);
+		expect(entryOf("PreToolUse", "night-question.mjs")?.matcher).toBe(
+			"AskUserQuestion",
+		);
+		expect(entryOf("UserPromptSubmit", "offer-night.mjs")).toBeDefined();
+	});
+
 	it("registers no hook whose payload never carries what it reads", () => {
 		// cross-agent-consistency read agent_type/result/tool_output from PostToolBatch,
 		// which carries none of them, so it returned early on every batch.
@@ -42,12 +53,16 @@ describe("hook registry", () => {
 
 	it("the baseline leaves out only the exact entries added on purpose", () => {
 		const pre = registry.hooks.PreToolUse;
-		const guard = pre.find((entry) =>
-			entry.hooks.some((hook) => hook.command.includes("guard-secret-reads")),
-		);
+		const entryOf = (script) =>
+			pre.find((entry) =>
+				entry.hooks.some((hook) => hook.command.includes(script)),
+			);
+		const guard = entryOf("guard-secret-reads");
+		const night = entryOf("night-question");
 		expect(guard).toBeDefined();
+		expect(night).toBeDefined();
 		expect(withoutAdditions(registry.hooks).PreToolUse).toEqual(
-			pre.filter((entry) => entry !== guard),
+			pre.filter((entry) => entry !== guard && entry !== night),
 		);
 		// Any drift in the added entry keeps it in the comparison, so it still fails.
 		for (const drifted of [

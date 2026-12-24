@@ -20,6 +20,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { AST_GREP_INSTALL } from "../skills/_shared/ast-grep-tool.mjs";
 import { findCommand, spawnToolSync } from "../skills/_shared/spawn-tool.mjs";
 import { resolveAgy } from "./cross-drivers.ts";
 
@@ -69,7 +70,7 @@ const everywhere = (command: string, page: string): Install => ({
     - gh: github.com/cli/cli docs/install_windows.md, README.md (Homebrew),
       docs/install_linux.md (a package repository to add first, so its page);
     - jscpd: github.com/kucherenko/jscpd README.md;
-    - ast-grep: ast-grep.github.io guide/quick-start.md;
+    - ast-grep: skills/_shared/ast-grep-tool.mjs, which the runs that need it share;
     - osv-scanner: github.com/google/osv-scanner docs/installation.md (Linux has only
       `go install` or a release binary, so its page);
     - likec4: github.com/likec4/likec4 docs tooling/cli.mdx;
@@ -93,12 +94,7 @@ const INSTALL: Readonly<Record<ToolName, Install>> = {
 		"npm install -g jscpd",
 		"https://github.com/kucherenko/jscpd#installation",
 	),
-	"ast-grep": {
-		win32: "npm i @ast-grep/cli -g",
-		darwin: "brew install ast-grep",
-		linux: "npm i @ast-grep/cli -g",
-		page: "https://ast-grep.github.io/guide/quick-start.html",
-	},
+	"ast-grep": AST_GREP_INSTALL,
 	"osv-scanner": {
 		win32: "winget install Google.OSVScanner",
 		darwin: "brew install osv-scanner",

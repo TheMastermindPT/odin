@@ -11,11 +11,12 @@ import { postCard } from "../src/evidence-post.ts";
 import { cleanupEvidenceFixtures, ghWorld } from "./helpers/evidence.ts";
 import { scaled } from "./helpers/timeout.mjs";
 
+type SpawnTool = typeof import("../skills/_shared/spawn-tool.mjs");
+
 const spawned = vi.hoisted(() => [] as { bin: string; timeout?: number }[]);
 
 vi.mock("../skills/_shared/spawn-tool.mjs", async (importOriginal) => {
-	const real =
-		await importOriginal<typeof import("../skills/_shared/spawn-tool.mjs")>();
+	const real = await importOriginal<SpawnTool>();
 	return {
 		...real,
 		spawnToolSync: (...call: Parameters<typeof real.spawnToolSync>) => {

@@ -19,7 +19,7 @@
 // a binary. A candidate that fails is skipped, and its reason joins the `why` of the one
 // chosen, so a skipped venv is never silent.
 //
-// Importable: findInterpreter.
+// Importable: findInterpreter, inRepository, shown.
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -95,14 +95,14 @@ const readOrNull = (path) => {
 };
 
 /** True when `path` (or what it resolves to) is inside the repository at `root`. */
-const inRepository = (root, path) => {
+export const inRepository = (root, path) => {
 	const real = realOrNull(path);
 	const realRoot = realOrNull(root) ?? root;
 	return isInside(root, path) || (real !== null && isInside(realRoot, real));
 };
 
 /** `path` as the reasons show it: from the root with `/` when inside it, else as is. */
-const shown = (root, path) =>
+export const shown = (root, path) =>
 	isInside(root, path) ? relative(root, path).split("\\").join("/") : path;
 
 /** The `home` folder a `pyvenv.cfg` text names, or null. */

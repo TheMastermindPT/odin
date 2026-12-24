@@ -37,6 +37,7 @@ export type OdinConfig = {
 	readonly architecture: ArchitectureConfig;
 	readonly facts: FactsConfig;
 	readonly run: RunConfig;
+	readonly night: NightConfig;
 	readonly ratchets: readonly RatchetEntry[];
 	readonly maturity: Maturity;
 	readonly suite: SuiteConfig;
@@ -92,14 +93,20 @@ export type ArchitectureConfig = {
 
 /** `.odin/config.json` "facts": `shadow` runs the text scanner beside the Python facts
     adapter, which decides; false when left out. `python` is the adapter's interpreter, a
-    path from the repository root; looked up when left out. */
+    path from the repository root; looked up when left out. JS/TS tests are decided by the
+    ast-grep `astGrep` names, or the one on PATH. */
 export type FactsConfig = {
 	readonly shadow: boolean;
 	readonly python?: string;
+	readonly astGrep?: string;
 };
 
 /** `.odin/config.json` "run": how many features `odin run` moves at once. */
 export type RunConfig = { readonly max_features: number };
+
+/** `.odin/config.json` "night": the time of the day from which Claude offers the night
+    (`23:00`), or null for no offer. */
+export type NightConfig = { readonly offer_from: string | null };
 
 export type GuidanceMode = "inline" | "shadow";
 
@@ -146,6 +153,7 @@ export declare const SUITE_KEYS: readonly (keyof SuiteConfig)[];
 export declare const MUTATION_KEYS: readonly (keyof MutationConfig)[];
 export declare const FACTS_KEYS: readonly (keyof FactsConfig)[];
 export declare const RUN_KEYS: readonly (keyof RunConfig)[];
+export declare const NIGHT_KEYS: readonly (keyof NightConfig)[];
 /** One `ratchets` pattern entry. */
 export declare const RATCHET_KEYS: readonly (keyof PatternRatchetEntry)[];
 /** One `ratchets` rule entry. */

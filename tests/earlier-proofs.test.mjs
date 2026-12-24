@@ -1064,7 +1064,7 @@ describe("earlier proofs: what a later slice does to an earlier slice's tests", 
 	);
 
 	it(
-		"a JS file that cannot be balanced degrades to a whole-file touch with a diagnostic",
+		"the tests in a JS file that cannot be read each owe a green run, with a diagnostic",
 		() => {
 			const f = feature({
 				mutate: (repo) =>
@@ -1074,18 +1074,15 @@ describe("earlier proofs: what a later slice does to an earlier slice's tests", 
 					),
 			});
 			const r = f.preflight();
-			expect(r.earlierProofs).toEqual([
-				expect.objectContaining({
-					test: "B3: rejects bad input",
-					state: "touched",
-				}),
-				expect.objectContaining({
-					test: 'B7: it\'s "quoted"',
-					state: "touched",
-				}),
-			]);
-			expect(r.diagnostics).toContain(
-				"earlier proof file cannot be scanned at candidate, read as touched whole: tests/s2.test.mjs",
+			expect(r.earlierProofs).toEqual([]);
+			expect(r.findings).toEqual([]);
+			const owed = r.reprovePin.join("\n");
+			expect(owed).toContain("tests/s2.test.mjs::B3: rejects bad input");
+			expect(owed).toContain("tests/s2.test.mjs::B7: it");
+			expect(r.diagnostics).toContainEqual(
+				expect.stringMatching(
+					/^earlier proof file cannot be scanned at candidate, so each of its tests owes a recorded green run on the candidate, .*: tests\/s2\.test\.mjs$/,
+				),
 			);
 		},
 		TEST_TIMEOUT,

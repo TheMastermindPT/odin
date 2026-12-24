@@ -166,6 +166,10 @@ const throughHead = (
 		later.earlierProofs.length > 0
 			? [outcome("uncertain", "earlier proofs touched through head")]
 			: [];
+	const read = new Set(at.candidate.unchecked);
+	const unread = later.unchecked.some((line) => !read.has(line))
+		? [outcome("uncertain", "tests that cannot be told through head")]
+		: [];
 	const settled =
 		later.ownSettled > 0
 			? [outcome("uncertain", "own tests renamed or retired through head")]
@@ -175,6 +179,7 @@ const throughHead = (
 			...failing(altered.length, "earlier proof(s) altered"),
 			...failing(added, "new preflight finding(s)"),
 			...touched,
+			...unread,
 			...settled,
 		],
 		PASSED,

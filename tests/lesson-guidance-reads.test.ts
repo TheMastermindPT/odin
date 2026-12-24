@@ -11,10 +11,12 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readGuidance } from "../src/lesson-guidance.ts";
 
+type NodeFs = typeof import("node:fs");
+
 const failing = vi.hoisted(() => ({ code: null as string | null }));
 
 vi.mock("node:fs", async (importOriginal) => {
-	const real = await importOriginal<typeof import("node:fs")>();
+	const real = await importOriginal<NodeFs>();
 	const readFileSync = ((...args: Parameters<typeof real.readFileSync>) => {
 		if (failing.code !== null)
 			throw Object.assign(new Error(`${failing.code}: planted`), {

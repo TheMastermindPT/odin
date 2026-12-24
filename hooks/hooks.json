@@ -1,5 +1,5 @@
 {
-	"description": "odin lifecycle hooks: session bootstrap/restore, read-only enforcement and auto-approval for odin agents, denial of reads of secret files (env files, private keys, credential files), approval prompts before outward actions (git push, worktree creation, GitHub writes including odin map publish --apply and odin evidence --post, cross-model sends with odin cross run) and, in repositories that use odin, before branch creation and commits off an approved branch, git config writes and writes into a git folder, recording of approved branches, cycle metrics (stages, developer decisions and answer times, agent dispatches and finishes, the kind of each edited file but never its path), the end of open-question markers when their asker's turn ends or after /clear, opt-in shadow guidance injection on file touches and compaction seen-mark reset, artifact validation and fence-duplication detection on Write, a note when a shell command wrote an artifact without that validation, agent model/output checks, compaction state preservation, the chain handoff shown once after /clear and retired when the next chain stage starts, and pending odin issue drafts shown at session start.",
+	"description": "odin lifecycle hooks: session bootstrap/restore, read-only enforcement and auto-approval for odin agents, denial of reads of secret files (env files, private keys, credential files), approval prompts before outward actions (git push, worktree creation, GitHub writes including odin map publish --apply and odin evidence --post, cross-model sends with odin cross run) and, in repositories that use odin, before branch creation and commits off an approved branch, git config writes and writes into a git folder, denials instead of those prompts and of question panels while odin night is on, the offer of the night after a configured hour, recording of approved branches, cycle metrics (stages, developer decisions and answer times, agent dispatches and finishes, the kind of each edited file but never its path), the review record of slice reviewers (hashes, fixed words and counts, never a finding), the end of open-question markers when their asker's turn ends or after /clear, opt-in shadow guidance injection on file touches and compaction seen-mark reset, artifact validation and fence-duplication detection on Write, a note when a shell command wrote an artifact without that validation, agent model/output checks, compaction state preservation, the chain handoff shown once after /clear and retired when the next chain stage starts, and pending odin issue drafts shown at session start.",
 	"hooks": {
 		"SessionStart": [
 			{
@@ -88,6 +88,28 @@
 						"timeout": 10
 					}
 				]
+			},
+			{
+				"matcher": "AskUserQuestion",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/night-question.mjs\"",
+						"timeout": 10
+					}
+				]
+			}
+		],
+		"UserPromptSubmit": [
+			{
+				"matcher": "",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/offer-night.mjs\"",
+						"timeout": 5
+					}
+				]
 			}
 		],
 		"PostToolUse": [
@@ -143,6 +165,16 @@
 					{
 						"type": "command",
 						"command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/inject-guidance.mjs\"",
+						"timeout": 10
+					}
+				]
+			},
+			{
+				"matcher": "SubagentHandback",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/record-review.mjs\"",
 						"timeout": 10
 					}
 				]
@@ -236,6 +268,16 @@
 					{
 						"type": "command",
 						"command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/end-asks.mjs\"",
+						"timeout": 10
+					}
+				]
+			},
+			{
+				"matcher": "^(odin:)?(slice-verifier|artifact-code-reviewer|artifact-coverage-reviewer)$",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/record-review.mjs\"",
 						"timeout": 10
 					}
 				]

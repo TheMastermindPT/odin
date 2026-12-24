@@ -89,6 +89,8 @@ const anglesMatch = (marks) => {
     and whether it is surely one, `{ start, sure }`; null when that `>` is a comparison,
     an arrow or not there. */
 export const typeArgumentsBefore = (scan, source, end) => {
+	// Most calls have none: the marks are searched only after a `>`.
+	if (source[end - 1] !== ">") return null;
 	const marks = scan.typeMarks;
 	const last = marks.findLastIndex((m) => m.at === end - 1 && m.mark === ">");
 	const first = last < 0 ? -1 : openingMark(marks, last);
