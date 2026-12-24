@@ -32,7 +32,11 @@ import {
 	stateFile,
 	stateText,
 } from "../skills/_shared/night.mjs";
-import { INTRO, introduceOnce } from "../skills/_shared/night-intro.mjs";
+import {
+	INTRO,
+	introduceOnce,
+	noteIntroduced,
+} from "../skills/_shared/night-intro.mjs";
 import {
 	offerFile,
 	offerLater,
@@ -233,10 +237,14 @@ const askLater = (home: Home): CommandResult => {
 
 /** Claude reports that an offer showed this person the introduction. */
 const noteTold = (home: Home): CommandResult => {
-	introduceOnce(process.env, home.cwd);
+	const problem = noteIntroduced(process.env, home.cwd);
 	return said(home, {
-		summary: "Noted: this person has been told what the night does.",
+		summary:
+			problem === null
+				? "Noted: this person has been told what the night does."
+				: `Not noted: ${problem}. The introduction comes again with the next offer.`,
 		more: [],
+		exitCode: problem === null ? 0 : 1,
 	});
 };
 

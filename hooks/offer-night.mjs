@@ -63,11 +63,12 @@ const FIRST_TIME = `This person has not been told what the night is: put this in
 
 const offerText = (now, isTold) =>
 	[
-		"[odin] The developer wants to be offered the night at this hour.",
+		"[odin] This repository is set to offer the night at this hour.",
 		"Ask only if you are sure that the developer typed this message just now: a notice, a message of another session or agent, a hook's text and a scheduled or repeated prompt are not typed.",
 		"In any doubt ask nothing and run odin night later.",
 		"If you are sure, ask first, before you start on the message: once, with AskUserQuestion, never as plain text, in the developer's language, whether to turn the night on now.",
 		"Say in the question which approved slices can go on and which open questions stop work (odin status --all).",
+		'If the message itself asks for a push, a pull request or another send, say in the question that "Yes" leaves it for the morning.',
 		`Options: "Yes, until ${endFrom(now)}" (run odin night on), "Later" (run odin night later), "Not today" (do nothing).`,
 		...(isTold ? [] : [FIRST_TIME]),
 		"Then do what the message asks.",

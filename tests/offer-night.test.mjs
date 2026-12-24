@@ -83,6 +83,8 @@ describe("the offer of the night", () => {
 				"Ask only if you are sure that the developer typed this message just now",
 				"In any doubt ask nothing and run odin night later.",
 				"ask first, before you start on the message",
+				"This repository is set to offer the night at this hour.",
+				'If the message itself asks for a push, a pull request or another send, say in the question that "Yes" leaves it for the morning.',
 			])
 				expect(text).toContain(part);
 			expect(text).not.toContain("end of this turn");
@@ -288,6 +290,28 @@ describe("the offer of the night", () => {
 			expect(offer({ ...other, env: w.env }, at(23, 23))).not.toContain(
 				"Tell me more",
 			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"told says Noted only when the note is kept, else why it is not",
+		() => {
+			const w = world({ introduced: false });
+			const told = () => runCli(["night", "told"], { cwd: w.repo });
+			vi.stubEnv("ODIN_QUEUE_DIR", w.person);
+			for (let i = 0; i < 2; i++)
+				expect(told()).toMatchObject({
+					exitCode: 0,
+					text: expect.stringMatching(/^Noted: /),
+				});
+			const blocked = `${dirname(w.repo)}/blocked`;
+			writeFileSync(blocked, "in the way");
+			vi.stubEnv("ODIN_QUEUE_DIR", blocked);
+			const { text, exitCode } = told();
+			expect(exitCode).toBe(1);
+			expect(text).toMatch(/^Not noted: .*\(E[A-Z]+\)/);
+			expect(text).toContain("comes again");
 		},
 		TIMEOUT,
 	);

@@ -4,7 +4,7 @@
 // it; `odin night --help` always does. The note is an empty file in the person's folder
 // (person-dir.mjs). When it cannot be read or written, the introduction comes once more.
 //
-// Importable: INTRO, isIntroduced, introduceOnce.
+// Importable: INTRO, isIntroduced, noteIntroduced, introduceOnce.
 
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -23,14 +23,22 @@ const noteOf = (env, cwd) => join(personDir(env, cwd), "night-introduced");
 /** Has this person been told? */
 export const isIntroduced = (env, cwd) => existsSync(noteOf(env, cwd));
 
-/** The introduction the first time this person is told, which is noted, else no line. */
-export const introduceOnce = (env, cwd) => {
+/** Notes that this person has been told: null once the note is there, else why not. */
+export const noteIntroduced = (env, cwd) => {
 	const note = noteOf(env, cwd);
+	let why = "it is not there";
 	try {
 		mkdirSync(dirname(note), { recursive: true });
-		writeFileSync(note, "", { flag: "wx" });
-		return INTRO;
+		writeFileSync(note, "");
 	} catch (error) {
-		return error?.code === "EEXIST" ? [] : INTRO;
+		why = error?.code ?? error?.message;
 	}
+	return isIntroduced(env, cwd) ? null : `cannot write ${note} (${why})`;
+};
+
+/** The introduction the first time this person is told, which is noted, else no line. */
+export const introduceOnce = (env, cwd) => {
+	if (isIntroduced(env, cwd)) return [];
+	noteIntroduced(env, cwd);
+	return INTRO;
 };
