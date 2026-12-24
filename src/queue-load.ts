@@ -28,7 +28,7 @@
 import { totalmem } from "node:os";
 import { UsageError } from "./contract.ts";
 import { type Look, lookAt } from "./machine-load.ts";
-import { Shortage } from "./queue-shortage.ts";
+import { type Seen, Shortage } from "./queue-shortage.ts";
 import { runsBeside, showLife, type TurnPath } from "./queue-slots.ts";
 import { FEW_WORKERS } from "./run-load.ts";
 
@@ -108,22 +108,21 @@ export const lookFor =
 const gb = (bytes: number, round: (n: number) => number): string =>
 	`${round((bytes / GB) * 10) / 10} GB`;
 
+/** Which of the two is short in a look. */
+const seenIn = ({ free, busy }: Look, limits: Limits): Seen => ({
+	memory: free === null ? null : free < limits.free,
+	processor: busy === null ? null : busy > limits.busy,
+});
+
 /** What there is too little of; null when there is enough, or nobody can tell. */
-const shortOf = (seen: Look, limits: Limits): string | null => {
-	const { free, busy } = seen;
-	const memory =
-		free !== null && free < limits.free
-			? [
-					`memory: ${gb(free, Math.floor)} free, ${gb(limits.free, Math.ceil)} needed`,
-				]
-			: [];
-	const processor =
-		busy !== null && busy > limits.busy
-			? [
-					`the processor: ${Math.ceil(busy * 100)}% in use, at most ${Math.round(limits.busy * 100)}% wanted`,
-				]
-			: [];
-	const all = [...memory, ...processor];
+const shortOf = ({ free, busy }: Look, limits: Limits): string | null => {
+	const short = seenIn({ free, busy }, limits);
+	const memory = `memory: ${gb(free ?? 0, Math.floor)} free, ${gb(limits.free, Math.ceil)} needed`;
+	const processor = `the processor: ${Math.ceil((busy ?? 0) * 100)}% in use, at most ${Math.round(limits.busy * 100)}% wanted`;
+	const all = [
+		...(short.memory ? [memory] : []),
+		...(short.processor ? [processor] : []),
+	];
 	return all.length === 0 ? null : all.join("; and for ");
 };
 
@@ -155,7 +154,7 @@ type Clock = {
 type Waiting = Wants &
 	Clock & {
 		readonly look: () => Look;
-		readonly shortage: Pick<Shortage, "note" | "clear">;
+		readonly shortage: Pick<Shortage, "see">;
 		/** Whether the call comes from a session of `odin run`. */
 		readonly isOfRun: boolean;
 	};
@@ -166,11 +165,6 @@ const smallText = (isOfRun: boolean): string =>
 		? `it starts now with ${FEW_WORKERS} test workers at most, where odin can set them`
 		: "it starts now";
 
-/** Ends the shortage, unless something that `seen` does not tell may still be short. */
-const endShortage = ({ shortage }: Waiting, { free, busy }: Look): void => {
-	if (free !== null && busy !== null) shortage.clear();
-};
-
 /** Looks until there is room, saying once a minute what is missing. */
 export const waitForComputer = (at: Waiting): Room => {
 	const start = at.now();
@@ -179,13 +173,13 @@ export const waitForComputer = (at: Waiting): Room => {
 		const seen = at.look();
 		const why = shortOf(seen, at.limits);
 		const now = at.now();
+		// The calls before this one may have waited for the same shortage.
+		const before = at.shortage.see(seenIn(seen, at.limits));
 		if (why === null) {
-			endShortage(at, seen);
 			if (saidAt !== null) at.say(`started after ${minutes(now - start)}`);
 			return { kind: "ready" };
 		}
-		// The calls before this one may have waited for the same shortage.
-		const waited = Math.max(at.shortage.note(), now - start);
+		const waited = Math.max(before, now - start);
 		if (waited >= PATIENCE_MS) {
 			at.say(`waited ${minutes(waited)} for ${why}; ${smallText(at.isOfRun)}`);
 			return { kind: "small" };

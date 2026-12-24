@@ -186,6 +186,10 @@ describe("a look at the computer", () => {
 	});
 });
 
+/** Looks at a computer where one thing is short and the other cannot be measured. */
+const NO_MEMORY = { memory: true, processor: null };
+const NO_PROCESSOR = { memory: null, processor: true };
+
 describe("a shortage, remembered in the queue's folder", () => {
 	const world = () => {
 		const root = temp();
@@ -197,35 +201,73 @@ describe("a shortage, remembered in the queue's folder", () => {
 
 	it("the next call goes on with the time that the calls before it waited", () => {
 		const { time, call } = world();
-		expect(call().note()).toBe(0);
+		expect(call().see(NO_MEMORY)).toBe(0);
 		time.now += 6 * MIN;
-		expect(call().note()).toBe(6 * MIN);
+		expect(call().see(NO_MEMORY)).toBe(6 * MIN);
 		time.now += 5 * MIN;
-		expect(call().note()).toBe(11 * MIN);
+		expect(call().see(NO_MEMORY)).toBe(11 * MIN);
 	});
 
 	it("after some minutes without a word it is over, but not for a call that was in line then", () => {
 		const noted = () => {
 			const { time, call } = world();
 			const joined = time.now;
-			call().note();
+			call().see(NO_MEMORY);
 			time.now += 30 * MIN;
 			return { call, joined };
 		};
-		expect(noted().call().note()).toBe(0);
+		expect(noted().call().see(NO_MEMORY)).toBe(0);
 		const { call, joined } = noted();
-		expect(call(joined).note()).toBe(30 * MIN);
+		expect(call(joined).see(NO_MEMORY)).toBe(30 * MIN);
 	});
 
-	it("room ends it, and a file that cannot be read counts as none", () => {
+	/** What a call waited by now that meets `last`, 5 minutes after `first` and right
+	    after `between`. */
+	const waitedAfter = (first, between, last) => {
 		const { time, call } = world();
-		call().note();
+		call().see(first);
 		time.now += 5 * MIN;
-		call().clear();
-		expect(call().note()).toBe(0);
+		expect(call().see(between)).toBe(0);
+		return call().see(last);
+	};
+
+	it("room for what was short ends it, also when the other one is not measured", () => {
+		const room = { memory: false, processor: null };
+		expect(waitedAfter(NO_MEMORY, room, NO_MEMORY)).toBe(0);
+		const idle = { memory: null, processor: false };
+		expect(waitedAfter(NO_PROCESSOR, idle, NO_PROCESSOR)).toBe(0);
+	});
+
+	it("it lasts while what was short is not measured", () => {
+		const unknown = { memory: false, processor: null };
+		expect(waitedAfter(NO_PROCESSOR, unknown, NO_PROCESSOR)).toBe(5 * MIN);
+	});
+
+	it("room for the one and a shortage of the other is a new shortage", () => {
+		const { time, call } = world();
+		call().see({ memory: true, processor: false });
+		time.now += 5 * MIN;
+		expect(call().see({ memory: false, processor: true })).toBe(0);
+	});
+
+	it.each([
+		["damaged", () => "{"],
+		["older than a day", (now) => ({ since: now - 25 * 60 * MIN, seen: now })],
+		["begun in the future", (now) => ({ since: now + MIN, seen: now })],
+		["seen in the future", (now) => ({ since: now - MIN, seen: now + MIN })],
+		["seen over a day ago", (now) => ({ since: now, seen: 0 })],
+	])("a file that is %s counts as none", (_what, textAt) => {
 		const root = temp();
-		writeFileSync(join(root, "short.json"), "{");
-		expect(new Shortage(root, 5, () => 5).note()).toBe(0);
+		const now = Date.now();
+		const held = textAt(now);
+		const text =
+			typeof held === "string"
+				? held
+				: JSON.stringify({ ...held, short: ["memory"] });
+		writeFileSync(join(root, "short.json"), text);
+		expect(new Shortage(root, 0, () => now).see(NO_MEMORY)).toBe(0);
+		const later = new Shortage(root, 0, () => now + MIN);
+		expect(later.see(NO_MEMORY)).toBe(MIN);
 	});
 });
 
@@ -268,7 +310,7 @@ const waitOver = (
 		since: 0,
 		maxWait,
 		isOfRun,
-		shortage: { note: () => before + clock, clear: () => {} },
+		shortage: { see: () => before + clock },
 		look: () => {
 			clock += 2_000;
 			return left.length > 1 ? left.shift() : left[0];
@@ -408,6 +450,8 @@ describe("the workers of a command that starts small", () => {
 		writeFileSync(join(cwd, "mutants.json"), '{ "concurrency": 3 }');
 		const named = [...stryker, "mutants.json"];
 		expect(called(named, false)).toEqual(named);
+		for (const notes of ["stryker-notes.md", "stryker.config.md"])
+			writeFileSync(join(cwd, notes), "Set the concurrency to 3.\n");
 		expect(called(stryker, false)).toEqual([...stryker, "--concurrency", "10"]);
 		writeFileSync(join(cwd, "stryker.config.json"), '{ "concurrency": 3 }');
 		for (const isSmall of [false, true])
@@ -516,7 +560,11 @@ describe("odin queue, run for real", () => {
 			const now = Date.now();
 			writeFileSync(
 				join(dir, "queue", "short.json"),
-				JSON.stringify({ since: now - 11 * MIN, seen: now - MIN }),
+				JSON.stringify({
+					since: now - 11 * MIN,
+					seen: now - MIN,
+					short: ["memory"],
+				}),
 			);
 			const name = "PYTEST_XDIST_AUTO_NUM_WORKERS";
 			const show = ["--", NODE, "-p", `String(process.env.${name})`];

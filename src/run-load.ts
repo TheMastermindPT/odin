@@ -189,8 +189,15 @@ const toolAt = (command: Argv): number =>
 	);
 
 const CONCURRENCY = /concurrency/i;
+/** The names under which Stryker looks for its config by itself. */
 const STRYKER_CONFIGS = [
-	":(glob,icase)**/*stryker*",
+	...["", "."].flatMap((dot) =>
+		["conf", "config"].flatMap((kind) =>
+			["json", "js", "mjs", "cjs"].map(
+				(type) => `:(glob)**/${dot}stryker.${kind}.${type}`,
+			),
+		),
+	),
 	":(exclude,glob)**/node_modules/**",
 ];
 
