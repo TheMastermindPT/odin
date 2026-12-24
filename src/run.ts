@@ -26,7 +26,8 @@
 // run stops once with a decision: resume it, or start the step anew. It also stops before
 // a new session would go over uncommitted work that no session of its own left
 // (run-uncommitted.ts), until the developer lets it. How
-// many features may run at once in the repository is run-limit.ts.
+// many features may run at once in the repository is run-limit.ts, and fewer near Claude's
+// weekly limit run-week.ts: a run over that number ends its step, then waits for a place.
 //
 // A turn that ends at Claude's usage limit is no stop while its reset is near: the run
 // says when it goes on, sleeps until then, and gives the same session CONTINUE, or the
@@ -97,7 +98,9 @@ import { isStepOf, RESUME } from "./run-interrupted.ts";
 import { keepLanguage, languageGiven, languageIn } from "./run-language.ts";
 import { leadOf } from "./run-lead.ts";
 import {
+	featuresRun,
 	maxFeatures,
+	othersAt,
 	roomWithin,
 	runningPaths,
 	startWithin,
@@ -141,6 +144,8 @@ import {
 	type Work as Used,
 	watchTurn,
 } from "./run-watch.ts";
+import type { Places } from "./run-week.ts";
+import { WeeklyUse } from "./run-week-file.ts";
 import { type Rest, restOrStop, sleep } from "./sleep.ts";
 import { type Repo, readRepo } from "./status-git.ts";
 
@@ -340,6 +345,8 @@ class Run {
 	#name: string;
 	/** How many features may run at once. */
 	#features = 1;
+	/** How many of them near Claude's weekly usage limit. */
+	readonly #week: WeeklyUse;
 	/** What the turn followed last used and did. */
 	#used: Used = { usage: null, hasActed: false };
 	/** How many limits in a row came before the next new session. */
@@ -354,8 +361,11 @@ class Run {
 		this.#from = from;
 		this.#name = basename(repo.root);
 		this.#log = new RunLog(repo);
-		const { env } = at;
+		const { env, now } = at;
 		this.#host = new Host({ cwd: this.#repo.root, env, dir: this.#log.turns });
+		const say = (text: string) =>
+			this.#say({ label: this.#name, stage: "usage" }, text);
+		this.#week = new WeeklyUse({ repo, env, now, say });
 	}
 
 	#plan(): Plan {
@@ -561,6 +571,7 @@ class Run {
 				goOn: this.#goOn.words,
 				say: (text) => this.#say(step, text),
 				onStarted: () => this.#handOver(step, { answer, asked }),
+				onEvent: (event) => this.#week.see(event),
 				onOver: (used) => {
 					this.#used = used;
 				},
@@ -593,18 +604,23 @@ class Run {
 		return true;
 	}
 
-	/** Takes a place of run.max_features again after the limit (run-limit.ts); while
-	    none is free, says so once and waits, holding none. False when Ctrl+C ended it. */
-	#waitForRoom({ id, turn, ...step }: Step): boolean {
+	/** Takes a place again (run-limit.ts), after the usage limit or between two steps of
+	    the feature whose newest turn is given; while none is free, says `full` once and
+	    waits, holding none. False when Ctrl+C ended it. */
+	#waitForRoom(
+		{ id, turn, ...step }: Step,
+		full: (places: Places) => string,
+	): boolean {
 		const at = (ms: number): string => new Date(ms).toISOString();
 		const { sleep, now } = this.#at;
 		// The pause ends now: from here on the run holds its place.
 		const claim = (): void =>
 			this.#log.add({ event: "paused", id, turn, until: at(now()) });
-		const features = this.#features;
 		for (let n = 0; ; n += 1) {
-			if (roomWithin(this.#repo, features, { claim, sleep })) return true;
-			if (n === 0) this.#say(step, fullLine(features));
+			// Looked at anew each time: the week may fill up, or reset, meanwhile.
+			const places = this.#week.places();
+			if (roomWithin(this.#repo, places.most, { claim, sleep })) return true;
+			if (n === 0) this.#say(step, full(places));
 			this.#log.add({
 				event: "paused",
 				id,
@@ -613,6 +629,27 @@ class Run {
 			});
 			if (!this.#waitUntil(now() + NAP_MS)) return false;
 		}
+	}
+
+	/** Waits before the next step while more features are at work than the week allows by
+	    now (run-week.ts). True when it waited: what comes next may have changed. A stop
+	    when Ctrl+C ended the wait. */
+	#waitForWeek(): boolean | CommandResult {
+		const { most } = this.#week.places();
+		const step = this.#log.newest()?.step;
+		// A run without a step yet was let start with this number (startWithin).
+		if (step === undefined || most >= this.#features) return false;
+		if (othersAt(this.#repo).length < most) return false;
+		if (this.#waitForRoom(step, heldLine)) {
+			this.#say(step, "goes on after the wait for a place");
+			return true;
+		}
+		const { command, words } = this.#goOn;
+		return this.#stop(
+			"interrupted",
+			{ state: "weekly-limit", next: command },
+			`stopped with Ctrl+C while waiting for a place; run ${words} again to go on`,
+		);
 	}
 
 	/** Why the run stops at the limit of `step`, and how to go on. */
@@ -659,7 +696,7 @@ class Run {
 		this.#say(step, pause.line);
 		const until = new Date(pause.until).toISOString();
 		this.#log.add({ event: "paused", id: step.id, turn: step.turn, until });
-		if (!this.#waitUntil(pause.until) || !this.#waitForRoom(step))
+		if (!this.#waitUntil(pause.until) || !this.#waitForRoom(step, fullLine))
 			return this.#interrupted(step, limited);
 		this.#say(step, "goes on after the usage limit");
 		return this.#resume(step, limited, { ...retry, limits: again + 1 });
@@ -1063,21 +1100,45 @@ class Run {
 		while (stop === null) {
 			const plan = this.#plan();
 			stop = this.#stopBefore(plan);
-			if (stop === null && plan.kind !== "person") stop = this.#do(plan);
+			if (stop === null && plan.kind !== "person") stop = this.#doInPlace(plan);
 		}
 		return stop;
+	}
+
+	/** Does the step `plan` when the week leaves a place for it. After a wait it does
+	    nothing, and the step is looked up again. */
+	#doInPlace(plan: Plan & Work): CommandResult | null {
+		const held = this.#waitForWeek();
+		if (held === false) return this.#do(plan);
+		return held === true ? null : held;
+	}
+
+	/** Ends the wait that a run which was stopped meanwhile left in the log: this one works,
+	    and must count as one that does (run-limit.ts). */
+	#endPause(): void {
+		const now = this.#at.now();
+		if ((this.#log.pausedUntil() ?? 0) <= now) return;
+		const step = this.#log.newest()?.step;
+		if (step === undefined) return;
+		const { id, turn } = step;
+		const until = new Date(now).toISOString();
+		this.#log.add({ event: "paused", id, turn, until });
 	}
 
 	/** The run, under the worktree's lock. */
 	live(): CommandResult {
 		stepBack();
 		this.#features = maxFeatures(this.#repo);
-		const lock = startWithin(this.#repo, this.#features, {
+		this.#week.ask();
+		const { most, why } = this.#week.places();
+		const lock = startWithin(this.#repo, most, {
 			take: () => this.#lock(),
 			sleep: this.#at.sleep,
+			why,
 		});
 		const { language } = this.#call;
 		try {
+			this.#endPause();
 			this.#advise();
 			if (language !== null)
 				keepLanguage(this.#log.root, this.#repo.gitDir, language);
@@ -1112,9 +1173,17 @@ class Run {
 const againOf = ({ isReached }: Limited, { limits }: Retry): number =>
 	limits > 0 && !isReached ? limits : 0;
 
-/** The line of a run whose limit reset while `features` others run. */
-const fullLine = (features: number): string =>
-	`the usage limit has reset, but ${features === 1 ? "1 feature runs" : `${features} features run`} already and run.max_features allows ${features}; it goes on when one stops. Stop with Ctrl+C.`;
+/** Why no place is free: the features that run, unless none may, and the setting. */
+const busyText = ({ most, why }: Places): string =>
+	most === 0 ? why : `${featuresRun(most)} already and ${why}`;
+
+/** The line of a run whose limit reset while no place is free. */
+const fullLine = (places: Places): string =>
+	`the usage limit has reset, but ${busyText(places)}; it goes on when ${places.most === 0 ? "that changes" : "one stops"}. Stop with Ctrl+C.`;
+
+/** The line of a run that waits between two steps. */
+const heldLine = (places: Places): string =>
+	`${busyText(places)}; its last step is done, and the next one starts when there is a place. Stop with Ctrl+C.`;
 
 /** True when a nap rested, false when Ctrl+C ended it; a Stopped when it broke, which
     is never taken for Ctrl+C and says to go on with `goOn`. */

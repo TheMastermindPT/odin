@@ -1,7 +1,8 @@
 // queue-launch.ts: the process that runs one command for `odin queue`, with the base path
 // of the call's files as its argument (queue-run.ts says why it exists). It shares the
 // terminal with the command, shows a sign of life for the slot, and passes on how the
-// command ended.
+// command ended. It runs below normal priority, and so does all that the command starts:
+// the programs of the developer go first (run-priority.ts).
 //
 // It ends the command's whole process tree when
 //   - the `odin queue` that asked for it is gone: killed, or its terminal closed. Nobody
@@ -24,6 +25,7 @@ import {
 	showLife,
 	startRun,
 } from "./queue-slots.ts";
+import { stepBack } from "./run-priority.ts";
 
 const LIFE_MS = 5_000;
 const OWNER_MS = 250;
@@ -127,6 +129,7 @@ if (held !== null) {
 	setInterval(() => showLife(held), LIFE_MS);
 }
 if (isAlone()) process.exit(0);
+stepBack();
 try {
 	run(command);
 } catch (error) {

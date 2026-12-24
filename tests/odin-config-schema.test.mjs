@@ -67,7 +67,16 @@ const PARITY = [
 			guidance: { mode: "shadow", stale_after: 1, root_stale_after: 5 },
 			architecture: { postgres_stats_env: "DATABASE_URL" },
 			facts: { shadow: true },
-			run: { max_features: 3 },
+			run: {
+				max_features: 3,
+				weekly_limit: {
+					steps: [
+						{ from: 80, max_features: 2 },
+						{ from: 95, max_features: 0 },
+					],
+					ignore_if_reset_within_hours: 6,
+				},
+			},
 			ratchets: [RATCHET],
 			maturity: "production",
 		},
@@ -265,6 +274,18 @@ const PARITY = [
 		v1({ run: { max_features: "2" } }),
 		false,
 	],
+	["an empty run.weekly_limit", v1({ run: { weekly_limit: {} } }), true],
+	["run.weekly_limit not an object", v1({ run: { weekly_limit: 90 } }), false],
+	[
+		"run.weekly_limit unknown key",
+		v1({ run: { weekly_limit: { step: [] } } }),
+		false,
+	],
+	[
+		"a run.weekly_limit step without its max_features",
+		v1({ run: { weekly_limit: { steps: [{ from: 90 }] } } }),
+		false,
+	],
 	["facts not an object", v1({ facts: [] }), false],
 	["facts unknown key", v1({ facts: { shadw: true } }), false],
 	[
@@ -444,6 +465,12 @@ const KEY_LISTS = [
 	["SUITE_KEYS", "suite", () => parser.SUITE_KEYS],
 	["MUTATION_KEYS", "mutation", () => parser.MUTATION_KEYS],
 	["RUN_KEYS", "run", () => parser.RUN_KEYS],
+	["WEEKLY_KEYS", "run.weekly_limit", () => parser.WEEKLY_KEYS],
+	[
+		"WEEKLY_STEP_KEYS",
+		"run.weekly_limit.steps[]",
+		() => parser.WEEKLY_STEP_KEYS,
+	],
 	["RATCHET_KEYS", "ratchets[]#0", () => parser.RATCHET_KEYS],
 	["RULE_RATCHET_KEYS", "ratchets[]#1", () => parser.RULE_RATCHET_KEYS],
 ];

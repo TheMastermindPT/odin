@@ -14,8 +14,13 @@ export default defineConfig({
 		include: ["tests/**/*.{test,spec}.{mjs,ts}"],
 		exclude: ["**/node_modules/**", "**/.stryker-tmp/**", "**/reports/**"],
 		environment: "node",
-		// Tests spawn the hooks, which are silent in a session of `odin run`.
-		env: { ODIN_RUN: "" },
+		// Tests spawn the hooks, which are silent in a session of `odin run`. And they call
+		// `odin queue`, which must not wait for this computer to be free.
+		env: {
+			ODIN_RUN: "",
+			ODIN_QUEUE_FREE_GB: "0",
+			ODIN_QUEUE_MAX_CPU: "100",
+		},
 		// 30 s per test and per hook, stretched by ODIN_TEST_TIMEOUT_SCALE
 		// (tests/helpers/timeout.mjs). Many tests that spawn a few processes rely on these
 		// defaults, and spawning tests under WSL or on a loaded machine routinely exceed

@@ -6,6 +6,8 @@ All notable changes to Odin are documented in this file.
 
 ### Added
 
+- **`odin queue` looks at the computer first:** when a command's turn comes, the queue measures free memory and the processor for 2 seconds and waits while there is too little of either (3 GB, or an eighth of a smaller computer's memory; 90% of the processor), saying why once a minute. After 10 minutes the command starts anyway with 2 test workers at most, where Odin can set them. On a busy computer a command gets fewer workers. `ODIN_QUEUE_FREE_GB` and `ODIN_QUEUE_MAX_CPU` change the limits for your computer. What cannot be measured never blocks, and a queue inside a queue does not look again.
+- **`run.weekly_limit`: fewer features near Claude's weekly usage limit:** from 90 percent of the week `odin run` moves at most 2 features at once, unless the week resets within 12 hours. The steps can be changed in `.odin/config.json`. A step that is under way always ends, and work goes on until the limit itself. The usage is read from what the running sessions print, and asked with `/usage` (no tokens) at most once an hour, only when the setting could change something. When it cannot be read, `odin run` says so once and only `run.max_features` counts.
 - **Reasons in the issues of `odin map publish`:** a new issue lists what its item depends on with the reason from `needs`, or says that the map gives none. The text of an existing issue is never changed, only its title. The secret and private-term check covers the reasons, and a text over GitHub's limit is named in the dry run.
 - **The developer's decisions in `odin status`:** plain `odin status` lists the recorded decisions about the current feature, newest first, at most five with a count of all, and says when one no longer holds or was accepted without a proof. It shows what the records already hold: typed words are still never kept.
 - **"Left out" note in `odin packet` section 3:** the intent excerpt now ends with a bounded note listing uncited decisions by id and short title and the headings of dropped sections (`Developer Context` marked to read only after forming a view; ids and counts only with `--for-cross`), so builders and reviewers open `intent.md` only for a named part they need.
@@ -44,6 +46,7 @@ All notable changes to Odin are documented in this file.
 
 ### Changed
 
+- **Queued commands run below normal priority everywhere:** before, only those of an `odin run` session did.
 - **Who approves in `odin status --all`:** a file to approve or re-approve now waits on the developer, as `odin status` and `odin next` say. The line reads `human (approve <file>)`, and `waiting_on.who` in the JSON output is `human` instead of `lead`.
 - **Flat briefs in `odin status --all`:** a design or other flat brief that needs attention is now on the row of the worktree on the branch it names. When no worktree is on that branch, the fleet line names it and `fleet.untied_briefs` lists it. One that names no branch stays on the row of the worktree that holds the `.odin/` folder.
 - **`odin status` on a detached HEAD:** the next step is to check out the feature's branch, as `odin next` says. `next.action` has a new value for it, `checkout`.

@@ -97,6 +97,8 @@ type Watched = {
 	readonly say: (text: string) => void;
 	/** Called once, when Claude printed the first event of the turn. */
 	readonly onStarted: () => void;
+	/** Called with every event, as it comes. */
+	readonly onEvent: (event: Event) => void;
 	/** Called once the turn is followed no more. */
 	readonly onOver: (work: Work) => void;
 	readonly sleep: (ms: number) => void;
@@ -329,7 +331,10 @@ class Watcher {
 	/** Reads what is new; how the turn ended, or null. */
 	#look(): Ended | null {
 		const events = this.#stream.read();
-		for (const event of events) this.#told.add(event);
+		for (const event of events) {
+			this.#told.add(event);
+			this.#w.onEvent(event);
+		}
 		if (this.#told.hasStarted && !this.#hasStarted) {
 			this.#hasStarted = true;
 			this.#w.onStarted();

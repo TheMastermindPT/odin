@@ -23,7 +23,9 @@ An explicit `--shadow` flag wins over it, a refactor pin is never shadowed, and
 any other value is a bad entry. How to read the shadow lines is in
 `candidate-workflow.md`, **The odin Command**.
 `"run": {"max_features": 2}` is how many features `odin run` moves at once, from 1 to 4
-(2 when left out); it is read from the main checkout.
+(2 when left out); it is read from the main checkout. `"weekly_limit"` beside it lowers
+that number near Claude's weekly usage limit: `{"steps": [{"from": 90, "max_features": 2}],
+"ignore_if_reset_within_hours": 12}` is the default.
 In a Python test file, Python's own `ast` decides where a test is, whether it
 exists and whether it is skipped. `"facts": {"python": "<path>"}` names the
 Python to use (from the repository root; inside the repository only an
@@ -405,6 +407,13 @@ reset is more than 12 h away, or when the limit came back 3 times in a row: star
 again after the reset it names. A waiting run still works, so leave it unless the
 developer asks. Each turn's end says its tokens and the feature's total, or "usage unknown".
 
+**Near the weekly limit.** From 90 percent of the week's Claude usage at most 2 features
+run at once, unless the week resets within 12 hours (`run.weekly_limit`). A start over that
+number is refused like one over `run.max_features`, with the share used and the reset. A
+running feature always ends its step; then it may print that it waits for a place. That is
+waiting, not a hang: leave it. When the usage cannot be read, the run says so once and only
+`run.max_features` counts.
+
 **Interrupted session.** When the newest session ended without finishing its step (the
 process died, a Claude error, or a usage-limit wait ended or given up), `odin next` still
 names the same step (even when an `odin` command, such as a failed preflight, ran since),
@@ -507,6 +516,13 @@ While it waits it prints who runs (label, folder, since when) to stderr, again e
 minute. That is waiting, not a hang: do not stop it and do not start the command without
 the queue. Prefer a background Bash call: the wait and the run together can outlast a
 foreground one. `--max-wait` limits the wait only, never the run.
+
+When its turn comes it looks at the computer for a moment, and waits while there is too
+little free memory or processor (`waiting for memory: 1.2 GB free, 3 GB needed`). After 10
+minutes it starts anyway, with 2 test workers at most where Odin can set them; `--max-wait`
+still counts. On a busy computer a command gets fewer workers, and it always runs below
+normal priority. Never change `ODIN_QUEUE_FREE_GB` or `ODIN_QUEUE_MAX_CPU`, the limits of
+the computer, to get past the wait: they are the developer's.
 
 The exit code is the command's own. A call that was killed or timed out, and any
 `odin queue: broken:` line, mean that the command did not run or did not finish: report

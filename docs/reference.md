@@ -105,6 +105,9 @@ Running `/odin:init` writes `.odin/config.json` with `"$schema": "./config.schem
 | `suite.command` | Full test suite command as a list of words. Only an `odin queue` run of these exact words from the root counts for `odin suite-proof`. It runs without a shell (see below the table). | `null` (none) | `["pnpm", "test"]` |
 | `mutation.command` | Mutation test command as a list of words. `odin queue --mutation <base>` runs it from the root on the source files changed since `<base>`: `{files}` repeats its word once per file, `{files:,}` joins the files with commas. With neither, the command runs as written, not scoped. It runs without a shell too. | `null` (none) | `["pnpm", "exec", "stryker", "run", "--mutate", "{files:,}"]` |
 | `run.max_features` | How many features `odin run` moves at once from one window (integer `1` to `4`). | `2` | `3` |
+| `run.weekly_limit.steps[].from` | Percent of the week's Claude usage from which a step counts (integer `1` to `100`). An empty `steps` list never lowers the number of features. | `90` | `80` |
+| `run.weekly_limit.steps[].max_features` | How many features `odin run` moves at once from there on (integer `0` to `4`). `0` starts nothing new. Of the steps that are reached, the lowest number counts; it never raises `run.max_features`. | `2` | `1` |
+| `run.weekly_limit.ignore_if_reset_within_hours` | No step counts when the week resets within this many hours (integer `0` to `168`). | `12` | `24` |
 | `review.cross.driver` | Turns on opt-in headless cross-model review (`odin cross run`): `auto` or `agy`. Required when `review.cross` is set. | Off (`review.cross` is `null`) | `"auto"` |
 | `review.cross.model` | Optional model name passed to the cross-model driver. | Driver default | `"gpt-5"` |
 | `review.cross.effort` | Optional reasoning effort for the cross-model driver: `low`, `medium`, `high`, `xhigh`, or `max`. | Driver default | `"high"` |
@@ -122,12 +125,25 @@ Running `/odin:init` writes `.odin/config.json` with `"$schema": "./config.schem
 	],
 	"suite": { "command": ["pnpm", "test"] },
 	"mutation": { "command": ["pnpm", "exec", "stryker", "run", "--mutate", "{files:,}"] },
-	"run": { "max_features": 2 },
+	"run": {
+		"max_features": 3,
+		"weekly_limit": {
+			"steps": [{ "from": 90, "max_features": 2 }],
+			"ignore_if_reset_within_hours": 12
+		}
+	},
 	"review": { "cross": { "driver": "auto", "effort": "high" } },
 	"guidance": { "mode": "inline" },
 	"maturity": "standard"
 }
 ```
+
+### Limits of your computer
+
+`odin queue` looks at free memory and at the processor before a command starts, and waits up to 10 minutes while there is too little of either. These limits belong to the computer, not to a repository, so they are environment variables and not keys of `.odin/config.json`:
+
+- `ODIN_QUEUE_FREE_GB`: memory in GB that must be free before a queued command starts. The default is `3`, or an eighth of the memory on a computer with less than 24 GB. `0` turns this check off.
+- `ODIN_QUEUE_MAX_CPU`: percent of the processor that may be in use before a queued command starts (`1` to `100`). The default is `90`. `100` turns this check off, and commands no longer get fewer workers on a busy computer.
 
 ### Advanced
 

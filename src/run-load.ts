@@ -12,7 +12,9 @@
 //              the variables below, but only when the command, or the package.json script
 //              it starts, is one run of theirs and nothing else (ONE_RUN); a line that odin
 //              cannot tell may start several, and gets 2 for each. ODIN_RUN_WORKERS lists
-//              the values that odin set: only those are changed.
+//              the values that odin set: only those are changed. Programs that use more of
+//              the computer than those 2 cores make the share smaller (queue-load.ts),
+//              also for the developer's own `odin queue`, which is else left as it is.
 // And all of it runs below normal priority, which every program started takes over, on
 // Windows and on Linux (run-priority.ts).
 //
@@ -31,7 +33,8 @@
 //              Never set: there only the priority helps.
 // A variable that the developer set, and an option that is given, are left as they are.
 //
-// Importable: loadEnv, withEnv, focusedWorkers, heavyWorkers, withWorkers, heavyCall.
+// Importable: loadEnv, withEnv, focusedWorkers, heavyWorkers, withWorkers, heavyCall, KEPT,
+// FEW_WORKERS.
 
 import { readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
@@ -40,7 +43,7 @@ import { maxFeatures, othersAt } from "./run-limit.ts";
 import { type Repo, readGit, readRepo } from "./status-git.ts";
 
 /** The cores that the developer keeps. */
-const KEPT = 2;
+export const KEPT = 2;
 
 /** Workers for a focused test, when `features` may run at once on `cores`. */
 export const focusedWorkers = (cores: number, features: number): number =>
@@ -64,6 +67,10 @@ export const heavyWorkers = (
 	const left = Math.floor((free - each * others) / slots);
 	return Math.min(free, Math.max(2, left));
 };
+
+/** Workers for each test run of a queued command that odin cannot tell, and at most for
+    one that starts on a computer with too little room (queue-load.ts). */
+export const FEW_WORKERS = 2;
 
 /** Words of a config that sets how Vitest runs its files. Benchmarks count too: Vitest
     runs those one by one unless the variable is set. */
@@ -222,9 +229,6 @@ const ONE_RUN =
 const MUTATES = /\b(stryker|mutmut)\b/i;
 const FIXES_WORKERS = new RegExp(`${SETS_WORKERS}|\\bbench\\b`, "i");
 
-/** Workers for each test run of a queued command that odin cannot tell. */
-const UNTOLD = 2;
-
 /** The variables that still hold the share that odin gave, with that share: a value that
     somebody changed since is a choice, and is left alone. */
 const sharesIn = (env: NodeJS.ProcessEnv): ReadonlyMap<string, number> =>
@@ -259,56 +263,70 @@ const workersFor = (
 	if (MUTATES.test(line)) return name === VITEST ? null : 1;
 	if (name === VITEST && (FIXES_WORKERS.test(line) || !isSilentOnWorkers(root)))
 		return null;
-	return heavy !== null && ONE_RUN.test(line) ? heavy : Math.min(share, UNTOLD);
+	return heavy !== null && ONE_RUN.test(line)
+		? heavy
+		: Math.min(share, FEW_WORKERS);
 };
 
 type Heavy = { readonly command: Argv; readonly env: NodeJS.ProcessEnv };
 
-/** Where a heavy run starts: `isInner` inside another call's turn, whose share it has. */
+/** Where a heavy run starts: `isInner` inside another call's turn, whose share it has;
+    `most` workers on a busy computer (queue-load.ts), null or left out on any other. */
 type Place = {
 	readonly cwd: string;
 	readonly slots?: number;
 	readonly isInner?: boolean;
 	readonly cores?: number;
+	readonly most?: number | null;
 };
 
 /** The share of a heavy run at `repo`, or why it cannot be told. */
 const shareAt = (
 	repo: Repo,
-	{ slots = 1, cores = availableParallelism() }: Place,
+	{ slots = 1, cores = availableParallelism(), most }: Place,
 ): { readonly workers: number } | { readonly problem: string } => {
 	try {
 		const each = focusedWorkers(cores, maxFeatures(repo));
 		const others = othersAt(repo).length;
-		return { workers: heavyWorkers(cores, { others, each, slots }) };
+		const workers = heavyWorkers(cores, { others, each, slots });
+		return { workers: Math.min(workers, most ?? workers) };
 	} catch (error) {
 		const why = error instanceof Error ? error.message : String(error);
 		return { problem: `it keeps the small worker limit: ${why}` };
 	}
 };
 
-/** What `odin queue` starts for `command` when its turn comes. Inside a run of odin
-    (ODIN_RUN) a mutation run, or one run of Vitest or pytest, gets the share of a heavy
-    run; outside a repository, or for the developer's own call, all is as it was.
-    `problem`: why the share could not be counted. */
-export const heavyCall = (
-	{ command, env }: Heavy,
-	place: Place,
-): Heavy & { readonly problem?: string } => {
-	if (env.ODIN_RUN !== "1") return { command, env };
-	let repo: Repo;
+const isOfRun = (env: NodeJS.ProcessEnv): boolean => env.ODIN_RUN === "1";
+
+/** Whether odin says how many workers a call gets: in a run of its own, or while the
+    computer is busy. */
+const isLimited = (env: NodeJS.ProcessEnv, { most = null }: Place): boolean =>
+	isOfRun(env) || most !== null;
+
+const repoAt = (cwd: string): Repo | null => {
 	try {
-		repo = readRepo(place.cwd);
+		return readRepo(cwd);
 	} catch {
-		return { command, env };
+		return null;
 	}
-	const share = shareAt(repo, place);
-	const workers = "workers" in share ? share.workers : null;
-	const at = {
-		line: lineOf(command, place.cwd),
-		root: repo.root,
-		heavy: place.isInner ? null : workers,
-	};
+};
+
+/** `env` with the variables for the workers, which a session of odin's has since it
+    started and the developer's own call gets here. */
+const startEnv = (
+	env: NodeJS.ProcessEnv,
+	root: string,
+	{ cores }: Place,
+): NodeJS.ProcessEnv =>
+	isOfRun(env)
+		? env
+		: { ...env, ...loadEnv(env, { root, features: 1, cores }) };
+
+/** `env` with each share that odin set changed to what the queued command gets. */
+const withShares = (
+	env: NodeJS.ProcessEnv,
+	at: Parameters<typeof workersFor>[2],
+): NodeJS.ProcessEnv => {
 	const next = { ...env };
 	const left: string[] = [];
 	for (const [name, had] of sharesIn(env)) {
@@ -322,9 +340,28 @@ export const heavyCall = (
 	// A queue inside this command may still take them away.
 	if (left.length > 0) next[SHARED] = left.join(",");
 	else delete next[SHARED];
+	return next;
+};
+
+/** What `odin queue` starts for `command` when its turn comes. Inside a run of odin
+    (ODIN_RUN) a mutation run, or one run of Vitest or pytest, gets the share of a heavy
+    run, and so does the developer's own call while the computer is busy (`most`). Outside
+    a repository, or for the developer's own call on a free computer, all is as it was.
+    `problem`: why the share could not be counted. */
+export const heavyCall = (
+	{ command, env }: Heavy,
+	place: Place,
+): Heavy & { readonly problem?: string } => {
+	const repo = isLimited(env, place) ? repoAt(place.cwd) : null;
+	if (repo === null) return { command, env };
+	const { root } = repo;
+	const share = shareAt(repo, place);
+	const workers = "workers" in share ? share.workers : null;
+	const line = lineOf(command, place.cwd);
+	const heavy = place.isInner ? null : workers;
 	return {
 		command: workers === null ? command : withWorkers(command, workers),
-		env: next,
+		env: withShares(startEnv(env, root, place), { line, root, heavy }),
 		...("problem" in share ? { problem: share.problem } : {}),
 	};
 };
