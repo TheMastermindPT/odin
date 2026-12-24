@@ -120,7 +120,8 @@ const INSTALL: Readonly<Record<ToolName, Install>> = {
 		"https://github.com/sverweij/dependency-cruiser#install-it",
 	),
 	knip: everywhere(
-		"npm install -D knip typescript @types/node",
+		// Alone: a `typescript` beside it would raise the project's own version.
+		"npm install -D knip",
 		"https://knip.dev/overview/getting-started",
 	),
 	stryker: everywhere(

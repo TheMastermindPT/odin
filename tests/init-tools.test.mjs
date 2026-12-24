@@ -95,7 +95,7 @@ describe("odin init: the tools that would help", () => {
 			{
 				name: "knip",
 				adds: "finds files, exports and packages that nothing uses",
-				install: "npm install -D knip typescript @types/node",
+				install: "npm install -D knip",
 				page: "https://knip.dev/overview/getting-started",
 				folder: ".",
 			},
