@@ -13,7 +13,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { hostname } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
@@ -477,7 +477,7 @@ describe("an answer that did not reach the session", () => {
 			const w = twoWorktrees();
 			const { id, stop } = askedIn(w);
 			const { PATH } = w.claude.env;
-			if (told === null) w.claude.env.PATH = dirname(process.execPath);
+			if (told === null) w.claude.env.PATH = w.claude.noClaude;
 			const calls = told === null ? 1 : 2;
 			const lost = run(w, [`--answer-to=${id}`, "--answer=Old"], {
 				during:

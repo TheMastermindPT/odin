@@ -12,7 +12,7 @@
 //                               (hooks/approve-outward-actions.mjs), and `odin run` not
 //                               to start inside a session of its own.
 //
-// Importable: Host, Turn, Stream, Event, isRunning.
+// Importable: Host, openSessions, Turn, Stream, Event, isRunning.
 
 import { spawnSync } from "node:child_process";
 import {
@@ -140,6 +140,34 @@ type HostAt = {
 	readonly dir: string;
 };
 
+/** The rows of `claude agents --json`; null when it does not say. */
+const sessionsAt = ({
+	cwd,
+	env,
+}: Pick<HostAt, "cwd" | "env">): readonly unknown[] | null => {
+	const { status, stdout } = spawnToolSync("claude", ["agents", "--json"], {
+		cwd,
+		env,
+		encoding: "utf-8",
+		timeout: LIST_MS,
+		windowsHide: true,
+	});
+	try {
+		const rows: unknown = JSON.parse(stdout);
+		return status === 0 && Array.isArray(rows) ? rows : null;
+	} catch {
+		return null;
+	}
+};
+
+/** The ids of the sessions that Claude Code lists as running; null when it does not say. */
+export const openSessions = (
+	at: Pick<HostAt, "cwd" | "env">,
+): ReadonlySet<string> | null => {
+	const rows = sessionsAt(at);
+	return rows && new Set(rows.map((row) => String(Object(row).sessionId)));
+};
+
 export class Host {
 	readonly #at: HostAt;
 
@@ -201,20 +229,7 @@ export class Host {
 
 	/** The sessions Claude Code lists as running; null when it does not say. */
 	sessions(): readonly unknown[] | null {
-		const { cwd, env } = this.#at;
-		const { status, stdout } = spawnToolSync("claude", ["agents", "--json"], {
-			cwd,
-			env,
-			encoding: "utf-8",
-			timeout: LIST_MS,
-			windowsHide: true,
-		});
-		try {
-			const rows: unknown = JSON.parse(stdout);
-			return status === 0 && Array.isArray(rows) ? rows : null;
-		} catch {
-			return null;
-		}
+		return sessionsAt(this.#at);
 	}
 
 	/** Whether a session whose turn started at `since` still runs; null when that cannot

@@ -17,12 +17,21 @@
 //
 // Prints `append-only: keep` and exits 0, or `append-only: reopen` plus one line per
 // offending change and exits 1. A missing approved copy is a reopen, never a keep.
-// Importable: appendOnlyProblems, linesByApproval.
+// Importable: appendOnlyProblems, linesByApproval, stillStands.
 // A broken call (usage, an unreadable artifact, git failing to run or to diff) prints
 // `append-only: broken: <detail>` on stderr and exits 2, never a result.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import {
+	existsSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { parseFences } from "./fences.mjs";
 import { parseFrontmatter } from "./frontmatter.mjs";
 import { isMain } from "./is-main.mjs";
@@ -270,6 +279,20 @@ export const appendOnlyProblems = (approvedPath, artifactPath) => {
 		? laneProblem(before.lines, after.lines, state.contextAdditions)
 		: null;
 	return lane ? [...state.problems, lane] : state.problems;
+};
+
+/** Whether a yes to `text`, an earlier version of `artifact`, still stands for it: only
+    allowed additions came since. Throws when git cannot compare the two. */
+export const stillStands = (text, artifact) => {
+	if (readFileSync(artifact, "utf-8") === text) return true;
+	const folder = mkdtempSync(join(tmpdir(), "odin-asked-"));
+	try {
+		const asked = join(folder, "asked.md");
+		writeFileSync(asked, text);
+		return appendOnlyProblems(asked, artifact).length === 0;
+	} finally {
+		rmSync(folder, { recursive: true, force: true });
+	}
 };
 
 /** A path that must name a readable file; anything else is broken. */

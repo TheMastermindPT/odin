@@ -22,6 +22,7 @@ import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import { toEnvelope } from "../src/contract.ts";
 import { validate } from "../src/json-schema-check.ts";
 import { isLockHeld, takeLock } from "../src/preserve-lock.ts";
+import { Queue } from "../src/queue-slots.ts";
 import { runCommand, runFeature } from "../src/run.ts";
 import { adviceFrom } from "../src/run-advice.ts";
 import { decisionOf } from "../src/run-decision.ts";
@@ -296,7 +297,7 @@ describe("a decision that no session asked", () => {
 	);
 
 	it(
-		"an answer to another decision, or a panel about another feature, proves no acceptance",
+		"a kept no, or a newer answer that is not kept yet, refuses the acceptance, also beside another feature",
 		() => {
 			const w = twoFeatures();
 			const { envelope } = builtToAccept(w);
@@ -304,10 +305,12 @@ describe("a decision that no session asked", () => {
 			answerInWindow(w.main, asked, "3. Request changes");
 			run(w, [`--answer-to=${id}`, "--answer=3. Request changes"]);
 			const refused = recordAcceptance(`${w.main}/${S1}`, "feat/s1", w.dir);
-			expect(refused.record.provenance).toBe(null);
-			expect(refused.record.provenance_note).toMatch(/another decision/);
+			expect(refused).toMatchObject({
+				decision: "refused",
+				reason: expect.stringContaining('"3. Request changes"'),
+			});
 
-			// A second feature's run: the window's own answer may be about it.
+			// A second feature's run changes nothing of that.
 			put(
 				runFolder(w, w.other),
 				"steps.jsonl",
@@ -315,7 +318,10 @@ describe("a decision that no session asked", () => {
 			);
 			answerInWindow(w.main, asked, "1. Accept");
 			const fromWindow = recordAcceptance(`${w.main}/${S1}`, "feat/s1", w.main);
-			expect(fromWindow.record.provenance).toBe(null);
+			expect(fromWindow).toMatchObject({
+				decision: "refused",
+				reason: expect.stringContaining(`--answer-to=${id}`),
+			});
 		},
 		TIMEOUT,
 	);
@@ -443,6 +449,8 @@ describe("a decision that no session asked", () => {
 			"steps.jsonl",
 			`${JSON.stringify({ event: "command", label: "beta s1", next: "x", outcome: "ok" })}\n`,
 		);
+		const slice = `${w.main}/${S1}`;
+		const text = readFileSync(slice, "utf-8");
 		const about = (feature) => ({
 			at: new Date().toISOString(),
 			session_id: "window",
@@ -460,6 +468,7 @@ describe("a decision that no session asked", () => {
 				feature,
 				file: null,
 				grants: "approve",
+				contracts: { [slice]: text },
 			},
 		});
 		const keep = (feature) =>
@@ -469,9 +478,9 @@ describe("a decision that no session asked", () => {
 				JSON.stringify(about(feature)),
 			);
 		keep("beta");
-		expect(provenanceFor(`${w.main}/${S1}`, w.main).provenance).toBe(null);
+		expect(provenanceFor(slice, w.main).provenance).toBe(null);
 		keep("alpha");
-		expect(provenanceFor(`${w.main}/${S1}`, w.main).provenance).not.toBe(null);
+		expect(provenanceFor(slice, w.main).provenance).not.toBe(null);
 	});
 
 	it(
@@ -941,10 +950,18 @@ describe("the load on the computer", () => {
 		);
 	});
 
-	it(
-		"odin queue hands that share to the command it runs",
-		() => {
+	it.each([
+		["alone", 1],
+		["beside a call that asked for 3 slots", 3],
+	])(
+		"odin queue hands that share to the command it runs, %s",
+		(_name, slots) => {
 			const w = twoFeatures();
+			if (slots > 1) {
+				const queue = new Queue({ root: join(w.root, "queue"), slots });
+				const ticket = queue.join({ label: "other", folder: w.root });
+				expect(queue.tryTake(ticket).held).not.toBe(null);
+			}
 			const runner = join(w.root, "vitest.mjs");
 			writeFileSync(runner, "console.log(process.env.VITEST_MAX_WORKERS);\n");
 			const cores = availableParallelism();
@@ -967,7 +984,7 @@ describe("the load on the computer", () => {
 				},
 			);
 			expect(res.stdout.trim()).toBe(
-				String(heavyWorkers(cores, { others: 0, each })),
+				String(heavyWorkers(cores, { others: 0, each, slots })),
 			);
 		},
 		TIMEOUT,

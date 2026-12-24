@@ -1089,6 +1089,99 @@ describe("odin run --worktree, beside a feature that is under way but waits", ()
 		TIMEOUT,
 	);
 
+	it.each([
+		[
+			"a source file",
+			{ "src/base.ts": "export const base = 2;\n" },
+			{ "src/base.ts": "export const base = 3;\n" },
+			"src/base.ts",
+		],
+		[
+			"a guide whose trial merge conflicts",
+			{ "AGENTS.md": tenWith(3) },
+			{ "AGENTS.md": tenWith(3).replace("changed", "other") },
+			"AGENTS.md",
+		],
+	])(
+		"the needed feature is still asked about %s that the waiting one changes too",
+		(_what, inA, inB, file) => {
+			const w = fleet();
+			startedAt(w, w.b);
+			needing(w, "beta", "alpha");
+			change(w.a, inA);
+			change(w.b, inB);
+			const { envelope } = startOfA(w);
+			expect(envelope.data?.stopped, JSON.stringify(envelope)).toBe("overlap");
+			const { asked } = envelope.data;
+			const [{ question }] = JSON.parse(asked).questions;
+			expect(question).toContain(file);
+			// Beta cannot be finished first, so that order is not recommended.
+			expect(question).toContain("beta waits for this one");
+			expect(question).not.toContain("recommended");
+			answerInWindow(w.main, asked, "Start anyway");
+			const started = startOfA(w);
+			expect(pastGate(started.envelope)).toBe(true);
+			expect(started.said.join("\n")).toMatch(/beside beta: beta needs alpha/);
+		},
+		TIMEOUT,
+	);
+
+	it.each(["", "{", "[]"])(
+		"a damaged start marker (%j) of a worktree on no branch is said with its file, and stops nothing",
+		(text) => {
+			const w = fleet();
+			put(runFolder(w, w.b), "overlap-started.json", text);
+			git(w.b, "checkout", "-q", "--detach");
+			const { envelope, said } = startOfA(w);
+			expect(pastGate(envelope), JSON.stringify(envelope)).toBe(true);
+			const lines = said.filter((line) => line.includes("on no branch"));
+			expect(lines).toHaveLength(1);
+			expect(lines[0]).toContain(w.b);
+			expect(lines[0]).toMatch(/overlap-started\.json cannot be read/);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"two worktrees of one feature: an open map dependency between its slices is said, and holds nothing",
+		() => {
+			const w = fleet();
+			startedAt(w, w.b);
+			// A second slice of beta, built in a worktree of its own.
+			const c = `${w.dir}/c`;
+			const file = featureFile(w.main, "beta", "slices/02-s2.md", {
+				id: "s2",
+				branch: "feat/b",
+				buildBranch: "feat/s2",
+			});
+			expect(recordApproval(file, ["s2"], w.main).decision).toBe("recorded");
+			git(w.main, "worktree", "add", "-q", "-b", "feat/s2", c);
+			const startOfC = () => {
+				rmSync(`${runFolder(w, c)}/overlap-started.json`, { force: true });
+				return run(w, [`--worktree=${c}`, "--max-steps=1"]);
+			};
+			expect(startOfC().said.join("\n")).not.toContain("one feature");
+			const ref = (name) => `.odin/artifacts/features/beta/slices/${name}.md`;
+			const slices = (status) =>
+				mapOf("road", [
+					item("s1", { ref: ref("01-s1"), status }),
+					item("s2", { ref: ref("02-s2"), depends_on: ["s1"] }),
+				]);
+			putMap(w.main, "road", slices("doing"));
+			const { envelope, said } = startOfC();
+			expect(envelope.data?.stopped, JSON.stringify(envelope)).not.toBe(
+				"depends",
+			);
+			const lines = said.filter((line) => line.includes("one feature"));
+			expect(lines).toHaveLength(1);
+			expect(lines[0]).toContain("s2 -> s1");
+			expect(lines[0]).toContain(w.b);
+			putMap(w.main, "road", slices("done"));
+			expect(startOfC().said.join("\n")).not.toContain("one feature");
+		},
+		TIMEOUT,
+	);
+
 	it(
 		"One after the other holds while the other feature waits, until it is finished",
 		() => {

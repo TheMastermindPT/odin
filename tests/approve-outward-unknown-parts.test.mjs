@@ -160,6 +160,7 @@ describe("reading or running a file under a protected folder", () => {
 				"npx prettier -w .claude/settings.json",
 				"prettier -w ~/.claude/settings.json",
 				"yq -i '.a=1' .mcp.json",
+				"yq --inplace '.a=1' .mcp.json",
 				"jq '.a=1' .claude/settings.json | sponge .claude/settings.json",
 				"npx biome check --apply .claude/hooks/x.mjs",
 				"npx tsc --outDir .claude/hooks",
@@ -183,6 +184,7 @@ describe("reading or running a file under a protected folder", () => {
 				"npx vitest -w .claude/hooks/check.test.mjs",
 				"npx prettier --check .claude/settings.json",
 				"yq .a .mcp.json",
+				"python -O .claude/hooks/x.py",
 				"node -e \"console.log(require('./.claude/settings.json').a.replace('x','y'))\"",
 			]),
 		).toEqual([]);
@@ -295,6 +297,12 @@ describe("a repository that does not use odin", () => {
 						"cd; cd app; git commit -m x",
 						"cd $HOME/app && git switch -c z",
 						"git -C $HOME/app commit -m x",
+						// The folder's name is a variable whose plain value is in the text.
+						"D=$HOME; cd $D/app && git commit -m x",
+						"for r in app; do git -C $HOME/$r commit -am x; done",
+						"for r in app; do (cd ~/$r && git commit -am x); done",
+						"for r in main; do (cd ../$r && git commit -am x); done",
+						"B=..; cd $B/main && git commit -m x",
 					],
 					bare,
 				),
@@ -326,6 +334,7 @@ describe("a repository that does not use odin", () => {
 				asking(
 					[
 						"cd $D && git commit -m x",
+						"cd $D/main && git commit -m x",
 						"for d in *; do (cd $d && git commit -am x); done",
 						"source $HOME/x.sh && git commit -m x",
 					],

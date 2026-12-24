@@ -5,7 +5,7 @@
 // there would count as a question of that worktree and stop its own run
 // (skills/_shared/asks.mjs), and an answer as that worktree's answer.
 //
-// Importable: targetOf, worktreeFlag.
+// Importable: targetOf, worktreeFlag, goOnCommand, GoOn.
 
 import { resolve } from "node:path";
 import { realPosix } from "../skills/_shared/real-path.mjs";
@@ -49,6 +49,32 @@ const existingWorktree = (
     from the main checkout `main` (any, when the repository has none). */
 const mayRunFrom = (root: string, path: string, main: string | null): boolean =>
 	isSame(path, root) || main === null || isSame(main, root);
+
+/** How a run goes on. */
+export type GoOn = {
+	/** The command alone. */
+	readonly command: string;
+	/** The same in a sentence, with the place to give it from when that is another one. */
+	readonly words: string;
+};
+
+/** How the run in the worktree at `path` goes on, for a caller in `from` that named its
+    feature as `named` (`--feature <slug>`), if at all. Where `--worktree` is refused, the
+    words say from where to give it. */
+export const goOnCommand = (
+	path: string,
+	from: Pick<Repo, "root">,
+	named: readonly string[] = [],
+): GoOn => {
+	const root = realPosix(from.root);
+	const flag = isSame(path, root) ? [] : [worktreeFlag(path)];
+	const command = ["odin run", ...flag, ...named].join(" ");
+	const main = mainOf(from);
+	const place = mayRunFrom(root, path, main)
+		? ""
+		: ` from the main checkout ${main}`;
+	return { command, words: `${command}${place}` };
+};
 
 /** The linked worktree that `given` names, for a call from `here`. */
 const namedWorktree = (here: Repo, given: Given): string => {

@@ -143,8 +143,17 @@ describe("W3c P1: the ask marker", () => {
 			const marker = join(odinDir(repo), "asks", "toolu_m.json");
 			const rec = JSON.parse(readFileSync(marker, "utf-8"));
 			expect(Object.keys(rec).sort()).toEqual(
-				["at", "branch", "session_id", "worktree"].sort(),
+				["at", "branch", "questions", "session_id", "worktree"].sort(),
 			);
+			// What was asked: headers and hashes, never the text.
+			expect(rec.questions).toEqual([
+				{
+					header: null,
+					question_sha256: createHash("sha256")
+						.update("Secret A?")
+						.digest("hex"),
+				},
+			]);
 			expect(rec).toMatchObject({
 				session_id: "s9",
 				worktree: realPosix(repo),

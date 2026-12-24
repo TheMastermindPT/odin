@@ -1,7 +1,7 @@
 // asks.mjs: the questions to the developer, and when one has ended. The cycle hook
 // (hooks/record-cycle-event.mjs) stores one marker per question in
-// `<git-common-dir>/odin/asks/*.json`, with its time, asker and worktree, when it is
-// asked, and removes it when it is answered. A question that was dismissed, or whose
+// `<git-common-dir>/odin/asks/*.json`, with its time, asker, worktree and what it asks
+// (headers and hashes, for src/run-panels.ts), when it is asked, and removes it when it is answered. A question that was dismissed, or whose
 // session was stopped, leaves its marker, so a marker alone does not say "open".
 //
 // The asker is a session's main conversation, or one of its subagents (`agent_id`): a
@@ -56,9 +56,18 @@ const askProblem = ({ at, session, agent }) => {
 	return agent === undefined ? "its agent_id is no text" : null;
 };
 
-/** The marker `stored` in `file`: `{ at, session, agent, worktree, branch, marker }`
-    (`agent` null for the main conversation; `worktree` as stored, null for none: it is
-    no worktree's question), or `{ problem }`. */
+/** What the marker `stored` says was asked; none for one that does not say. */
+const askedOf = (stored) =>
+	Array.isArray(stored?.questions)
+		? stored.questions.map((one) => ({
+				header: nameOf(one?.header) ?? null,
+				question_sha256: nameOf(one?.question_sha256) ?? null,
+			}))
+		: [];
+
+/** The marker `stored` in `file`: `{ at, session, agent, worktree, branch, questions,
+    marker }` (`agent` null for the main conversation; `worktree` as stored, null for
+    none: it is no worktree's question), or `{ problem }`. */
 const markerOf = (stored, file) => {
 	const asked = {
 		at: askedMs(stored?.at),
@@ -72,6 +81,7 @@ const markerOf = (stored, file) => {
 		...asked,
 		worktree,
 		branch: nameOf(stored?.branch) ?? null,
+		questions: askedOf(stored),
 		marker: file.replaceAll("\\", "/"),
 	};
 };
