@@ -597,10 +597,14 @@ describe("the other decisions of odin run prove what they are about, once they a
 			const stop = run(w);
 			const { state, asked } = stop.envelope.data;
 			expect(state).toBe("re-approve");
+			const proofOfSlice = () =>
+				provenanceFor(`${w.main}/${S1}`, w.main).provenance;
 			answerInWindow(w.main, JSON.parse(asked).questions, "1. Approve");
-			expect(proofIn(w, w.main)).toBe(null);
+			expect(proofOfSlice()).toBe(null);
 			pick(w, stop, "1. Approve");
-			expect(proofIn(w, w.main)?.questions[0].answer).toBe("1. Approve");
+			expect(proofOfSlice()?.questions[0].answer).toBe("1. Approve");
+			// The question named the slice only, so the yes is to no other file.
+			expect(proofIn(w, w.main)).toBe(null);
 		},
 		TIMEOUT,
 	);
