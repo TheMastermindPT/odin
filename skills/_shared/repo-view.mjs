@@ -16,7 +16,7 @@
 // the ones a contract names, so one call holds every file a run asks about and no other.
 //
 // Importable: git, pathList, repoViews, resolveTestPath, locateIn, holdsIn, idsIn,
-// titlesIn, describeTitlesIn, isUnread, computedHint, frameIn, queueTests.
+// titlesIn, describeTitlesIn, isUnread, onlyRunTells, computedHint, frameIn, queueTests.
 
 import { spawnSync } from "node:child_process";
 import {
@@ -173,6 +173,14 @@ export const idsIn = (view, path, title) => answerIn("ids", view, path, title);
     it is owed as a recorded run (slice-preflight.mjs). */
 export const isUnread = (view, path) =>
 	view.tree.has(path) && answerIn("doubt", view, path) === "unread";
+
+/** True when only a run can tell whether the JS/TS file at `path` of `view` holds the test
+    `title`: ast-grep found none, in a file it could not read or titled by a call Odin does
+    not know. */
+export const onlyRunTells = (view, path, title) =>
+	readerOf(view, path) === READERS.js &&
+	view.tree.has(path) &&
+	locateIn(view, path, title).found !== true;
 
 const NAMING =
 	"a contract names a test by a written title or its `${...}` form";

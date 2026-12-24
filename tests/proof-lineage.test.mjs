@@ -491,7 +491,7 @@ describe("a file the base cannot be read in (5)", () => {
 			f.note(4, touches(KEEPS_A));
 			const told = check();
 			expect(told.earlierProofs[0].acknowledged).toBe(true);
-			expect(owes(told)).toBe(false);
+			expect(owes(told)).toBe(true);
 		},
 		TIMEOUT,
 	);

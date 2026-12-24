@@ -41,9 +41,10 @@
 // changes no non-test source, gets a `diagnostic: a pin-first slice with no refactor`.
 //
 // A test in a JS/TS file ast-grep cannot read is only `unchecked:`, so its proof must be a
-// recorded run: a plain pin's test there, and an earlier slice's that no `- Touches` line
-// acknowledges or that a skip may hold (no finding for that alone), get a `reprove-pin:`
-// line too, on the candidate itself (`--base` is the candidate), where all it imports is.
+// recorded run: a plain pin's test there, and an earlier slice's, with a `- Touches` line
+// or not (no finding for that alone), get a `reprove-pin:` line too, on the candidate
+// itself (`--base` is the candidate), where all it imports is. So does a plain pin whose
+// title stands only in a call Odin does not know (`itSlow("B1: ...")`).
 //
 // A throwaway spike's marker on a line the slice adds outside `.odin/` is a
 // `spike-marker: <file>:<line>` finding unless `secrets.allow` accepts it
@@ -90,7 +91,7 @@ import {
 	git,
 	holdsIn,
 	idsIn,
-	isUnread,
+	onlyRunTells,
 	queueTests,
 	repoViews,
 	resolveTestPath,
@@ -521,13 +522,17 @@ const reprovePlan = (
 const callsOf = (kind, reprove) =>
 	[...reprove].map(([line, ids]) => ({ kind, line, behaviors: [...ids] }));
 
-/** The plain pins (`none - pin`), each with its titled tests in a file ast-grep cannot
-    read. Such a pin owes no run elsewhere, since its test is found there; here only a run
-    can tell. */
+/** The plain pins (`none - pin`), each with its titled tests that ast-grep did not find:
+    their file cannot be read, or a call Odin does not know has the title. A pin whose test
+    is found owes no run; here only a run can tell. */
 const unreadPins = (repo, behaviors) => {
 	const isOwed = ({ title, path: written }) => {
 		const { path } = resolveTestPath(repo, written);
-		return title !== undefined && path !== undefined && isUnread(repo, path);
+		return (
+			title !== undefined &&
+			path !== undefined &&
+			onlyRunTells(repo, path, title)
+		);
 	};
 	return behaviors
 		.filter((b) => b.pin && !b.refactorPin)

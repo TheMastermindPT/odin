@@ -13,7 +13,7 @@
 // A test is `{ file, test? }`: its path at the range's base and its full id there (the
 // title, or a pytest node id), no `test` for a whole-file one.
 //
-// Importable: openStep, alteredState, mayNotRun, testKey, presence, resolveId, textOf, pathAfter.
+// Importable: openStep, alteredState, testKey, presence, resolveId, textOf, pathAfter.
 
 import { git, idsIn, locateIn, repoViews } from "./repo-view.mjs";
 import { once } from "./slice-order.mjs";
@@ -143,15 +143,6 @@ const isAbsentNow = (step, path, test, after) => {
 	return after.commented === true || !isWritten;
 };
 
-// A modifier (`.skip`, `["only"]`), a runner's option (`skip: true`) or `xit`.
-const MAY_NOT_RUN =
-	/(?:\.\s*|\[\s*["'`])(?:skip|todo|only|fixme|skipIf|runIf)\b|\b(?:skip|todo|only)\s*:|\bx(?:it|test|describe)\b/;
-
-/** True when something in the candidate's JS/TS file at `path` may keep one of its tests
-    from running: a skip, a todo or an only anywhere in its text. */
-export const mayNotRun = (step, path) =>
-	MAY_NOT_RUN.test(step.candidate.sourceOf(path) ?? "");
-
 /** The state of a titled test in a file the range changed. */
 const titledState = (step, tracked, change) => {
 	const { file, test } = tracked;
@@ -163,7 +154,7 @@ const titledState = (step, tracked, change) => {
 	if (before.ok && after.ok)
 		return comparedState(step, tracked, change, [before, after]);
 	if (isAbsentNow(step, change.path, test, after)) return { state: "lost" };
-	return { ...touchedAt(change), unscanned: before.ok ? "candidate" : "base" };
+	return { ...touchedAt(change), unscanned: after.ok ? "base" : "candidate" };
 };
 
 /** What the range of `step` made of the test: null when it left it alone, else
@@ -209,7 +200,8 @@ export const presence = (view, { file, test }) => {
 	if (source === null) return view.tree.has(file) ? "unreadable" : "absent";
 	const at = locateIn(view, file, test);
 	if (at.ok && at.found) return "found";
-	if (at.broken !== undefined) return "unreadable";
+	if (at.broken !== undefined && isPython(file)) return "unreadable";
+	// The text alone shows that a JS/TS file holds no such title, whatever a parser reads.
 	if (!isQuoted(source, test, file)) return "absent";
 	return at.ok ? "titled" : "unreadable";
 };
