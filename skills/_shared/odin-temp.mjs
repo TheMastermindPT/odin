@@ -11,7 +11,8 @@
 //   TEMP_PREFIX.ignoreProbe  odin-ignore-    ignore-probe.ts throwaway repositories
 //   TEMP_PREFIX.rules        odin-rules-     ratchet-rules.ts ast-grep runs over exported blobs
 //   TEMP_PREFIX.facts        odin-jsfacts-   facts/js.mjs ast-grep runs over test files
-//   BRANCH_NOTES           odin-branch-notes  _branch-creations.mjs before-notes
+//   TEMP_PREFIX.asked        odin-asked-     append-only.mjs copy of the text a yes was about
+//   BRANCH_NOTES             odin-branch-notes  _branch-creations.mjs before-notes
 //
 // Importable: TEMP_PREFIX, BRANCH_NOTES, isOdinTempName. Pure, no file system.
 
@@ -24,6 +25,7 @@ export const TEMP_PREFIX = Object.freeze({
 	ignoreProbe: "odin-ignore-",
 	rules: "odin-rules-",
 	facts: "odin-jsfacts-",
+	asked: "odin-asked-",
 });
 
 /** The one fixed-name folder Odin keeps in the temporary folder. */
