@@ -280,16 +280,23 @@ review, validation or proof old: it changes nothing outside `.odin/artifacts/`,
 carries no `Review:` trailer, and is neither a merge nor empty.
 
 Merge the target branch into the feature only between slices, when every built slice is
-accepted. A clean merge costs nothing: no proof or acceptance gets old, and the next slice
-starts at the merge. After a merge that a person solved by hand, the full suite must pass
-once, at the merge or on a commit above it. `odin next` names that run (`suite-owed`,
-`odin queue -- <suite.command>`, with a clean work tree), and `odin accept` asks for the
-same at a commit that holds the merge. When the suite fails (`suite-failed`), a slice's
-code may be lost: repair it with `git commit --amend` or in a commit on top, then run it
-again. Accepted slices stay accepted, and the next slice starts after the repair. The suite
-does not miss a test that the merge lost, so the reason names the slices' test files edited
-there: compare them. With no `suite.command` a diagnostic names the merge and its files and
-nothing stops; validation runs the suite anyway.
+accepted. A clean merge costs nothing: no proof or acceptance gets old. After a merge that
+a person solved by hand, the full suite must pass once, at the merge or on a commit above
+it. `odin next` names that run (`suite-owed`, `odin queue -- <suite.command>`), and `odin
+accept` asks for the same at a commit that holds the merge. Run it from the top folder with
+a clean work tree: the reason names each run that does not count and the files not
+committed. When the suite fails (`suite-failed`) there are three ways on. A slice's code
+was lost: repair it with `git commit --amend` or in a commit on top. The computer or the
+environment was the reason: run it again. The test is red on the target too: `odin accept
+--unproven "<why>"` asks the developer. Accepted slices stay accepted. The next slice
+starts at the newest merge of the target, or at a commit above one where the suite passed,
+that no commit of its own comes before: one with its `Odin-Slice:` trailer, or, on a branch
+without such trailers, one that changes its test files.
+
+The suite does not miss a test that the merge lost. So `odin next` and `odin status` name
+the slices' test files that are gone or changed there, until validation passes: compare
+them. With no `suite.command`, or with a broken record of its runs, a diagnostic says which
+it is and nothing stops; validation runs the suite anyway.
 
 ## Running The Steps
 

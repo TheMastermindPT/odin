@@ -4,11 +4,21 @@
 // same. A clean merge costs nothing, and a project with no suite is told once. The commands
 // are run as printed; the tests and the suite are stand-ins that read the source files.
 
-import { appendFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+	appendFileSync,
+	mkdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { realPosix } from "../skills/_shared/real-path.mjs";
 import { shellWords } from "../skills/_shared/shell-word.mjs";
+import { gitStateAt, suiteRunsFile } from "../skills/_shared/suite-runs.mjs";
 import { suiteRun } from "../src/run-suite.ts";
+import { answer } from "./helpers/accept-fixtures.mjs";
+import { fakeClaude } from "./helpers/fake-claude.mjs";
 import {
 	approved,
 	commit,
@@ -17,12 +27,15 @@ import {
 	next,
 	odin,
 	perform,
+	preflightAt,
 	S1,
 	S2,
 	short,
 	sliceText,
+	validation,
 } from "./helpers/next-fixtures.mjs";
-import { git, ignoredOdinRepo, put, temps } from "./helpers/status.mjs";
+import { run } from "./helpers/run-window.mjs";
+import { git, ignoredOdinRepo, put, status, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
 const TIMEOUT = scaled(240_000);
@@ -83,11 +96,11 @@ const buildFirst = (dir) => {
 };
 
 /** Runs the suite as `line` says it, as a step of `odin run`, with a queue of its own. */
-const runSuite = (dir, line) => {
+const runSuite = (dir, line, cwd = dir) => {
 	vi.stubEnv("ODIN_QUEUE_DIR", join(dir, "../queue"));
 	const [, name, ...args] = shellWords(line);
 	expect(name).toBe(suiteRun.name);
-	suiteRun.run(args, { cwd: dir });
+	suiteRun.run(args, { cwd });
 };
 
 /** Runs every command `odin next` names until another kind of step; none may come twice. */
@@ -320,6 +333,246 @@ describe("a clean merge of the target", () => {
 			expect(state).toBe("review-or-accept");
 			expect(stop.diagnostics.join()).not.toContain(short(M));
 			expect(accept(dir, S1, M).data.decision).toBe("recorded");
+		},
+		TIMEOUT,
+	);
+});
+
+/** World with s1 accepted at W, and an approved s2. */
+const accepted = () => {
+	const w = world();
+	expect(accept(w.dir, S1, w.W).data.decision).toBe("recorded");
+	return w;
+};
+
+/** A merge that loses s1's code, seen by the suite, and the repair of it on top. */
+const repaired = ({ dir }, also = () => {}) => {
+	mergeMain(dir, "src/a.mjs", "main\n");
+	expect(walk(dir).state).toBe("suite-failed");
+	also();
+	const F = commit(dir, "src/a.mjs", "one main\n", "repair");
+	expect(walk(dir)).toMatchObject({ lines: [SUITE], state: "more-or-finish" });
+	return F;
+};
+
+/** Builds s2 and accepts it as printed; its base must be `base`. */
+const secondStartsAt = (w, base, build = buildSecond) => {
+	const { dir } = w;
+	planSecond(w);
+	expect(next(dir).envelope.data.state).toBe("build-owed");
+	const Y = build(w);
+	expect(next(dir).envelope.next).toContain(`--base ${base} --candidate ${Y}`);
+	expect(odin(dir, ["preflight"]).envelope.data.base).toBe(base);
+	expect(walk(dir).state).toBe("review-or-accept");
+	expect(accept(dir, S2, Y).data.decision).toBe("recorded");
+};
+
+describe("where the slice after a merge of the target starts", () => {
+	it(
+		"at a clean merge, past a loose commit before it",
+		() => {
+			const w = accepted();
+			commit(w.dir, "docs/note.md", "n\n", "docs");
+			secondStartsAt(w, mergeMain(w.dir, "src/new.mjs"));
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"at a clean merge, past the repair of an older one",
+		() => {
+			const w = accepted();
+			repaired(w);
+			secondStartsAt(w, mergeMain(w.dir, "src/new.mjs"));
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"at a repair, also one in a file that the slice changes too",
+		() => {
+			const w = accepted();
+			const F = repaired(w, () => put(w.dir, "src/b.mjs", "start\n"));
+			secondStartsAt(w, F);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"the trailer of a commit says whose it is, before the files it changes",
+		() => {
+			const w = accepted();
+			const F = repaired(w, () => put(w.dir, testFile("b"), "// later\n"));
+			const build = ({ dir }) => {
+				put(dir, testFile("b"), 'it("B1: b one", () => {});\n');
+				return commit(
+					dir,
+					"src/b.mjs",
+					"one\n",
+					"s2",
+					"Odin-Slice: alpha/02-s2",
+				);
+			};
+			planSecond(w);
+			const Y = build(w);
+			expect(next(w.dir).envelope.next).toContain(
+				`--base ${F} --candidate ${Y}`,
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a check that ran from before the merge is made again, and no commit without the slice is named",
+		() => {
+			const w = accepted();
+			const { dir, W } = w;
+			commit(dir, "docs/note.md", "n\n", "docs");
+			const M = mergeMain(dir, "src/new.mjs");
+			planSecond(w);
+			const Y = buildSecond(w);
+			preflightAt(dir, Y, "changes-required", { slice: "s2-v1", base: W });
+			const { stop } = walk(dir);
+			expect(stop.next).not.toContain("odin accept");
+			const [again] = /odin preflight [^,)]*/.exec(stop.next);
+			expect(again).toContain(`--base ${M} --candidate ${Y}`);
+			expect(perform(dir, again.trim()).exitCode).toBe(0);
+			expect(walk(dir).state).toBe("review-or-accept");
+		},
+		TIMEOUT,
+	);
+});
+
+describe("the run of the full suite that is owed", () => {
+	it(
+		"from a subfolder its command goes to the top folder, and a run made below it is named",
+		() => {
+			const { dir } = world();
+			mergeMain(dir, "src/a.mjs", "one main\n");
+			const sub = join(dir, "src");
+			const top = realPosix(dir);
+			const { envelope } = next(sub);
+			expect(shellWords(envelope.next).slice(0, 3)).toEqual(["cd", top, "&&"]);
+			expect(envelope.next).toMatch(new RegExp(`&& ${SUITE}$`));
+			runSuite(dir, SUITE, sub);
+			const { data } = next(dir).envelope;
+			expect(data.state).toBe("suite-owed");
+			expect(data.reason).toContain(`in ${realPosix(sub)}, not in`);
+			expect(walk(dir)).toMatchObject({ lines: [SUITE] });
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"odin run makes it once on a dirty tree, then stops and names the files",
+		() => {
+			const { dir } = world();
+			mergeMain(dir, "src/a.mjs", "one main\n");
+			git(dir, "switch", "-q", "main");
+			const linked = join(dir, "../linked");
+			git(dir, "worktree", "add", "-q", linked, "feat/alpha");
+			put(linked, RUNNER_AT, RUNNER);
+			put(linked, "junk.txt", "j\n");
+			vi.stubEnv("ODIN_QUEUE_DIR", join(dir, "../queue"));
+			const claude = fakeClaude(join(dir, "../bin"));
+			const { data, told } = run({ dir: linked, claude });
+			expect(data.stopped, told).toBe("nothing-changed");
+			expect(data.steps.map((s) => s.next)).toEqual([SUITE]);
+			expect(told).toContain("junk.txt");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a red one says to repair, to run it again, or to go on without it",
+		() => {
+			const w = accepted();
+			const { dir } = w;
+			put(dir, testFile("m"), 'it("M: m never", () => {});\n');
+			const M = mergeMain(dir, "src/a.mjs", "one main\n");
+			const { state, stop } = walk(dir);
+			expect(state).toBe("suite-failed");
+			expect(stop.next).toContain("git commit --amend");
+			expect(stop.next).toContain(`run it again: ${SUITE}`);
+			expect(stop.next).toContain("--unproven");
+			const why = "the test m is red on main too";
+			const call = ["accept", S1, "--commit", M, "--unproven", why];
+			const { question } = odin(dir, call).envelope.data;
+			expect(question.question).toContain(
+				`the full suite ran after the merge of the target and failed. The reason given: ${why}.`,
+			);
+			expect(question.question).not.toContain("no program");
+			answer(dir, question.question, question.options[0].label);
+			expect(odin(dir, call).envelope.data.decision).toBe("recorded");
+			expect(walk(dir)).toMatchObject({ lines: [], state: "more-or-finish" });
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a record that cannot be read is named as broken, once, and nothing stops",
+		() => {
+			const { dir } = world();
+			mergeMain(dir, "src/a.mjs", "one main\n");
+			const { commonDir } = gitStateAt(dir);
+			const file = suiteRunsFile(commonDir);
+			mkdirSync(dirname(file), { recursive: true });
+			writeFileSync(file, "{torn\n");
+			const { state, stop } = walk(dir);
+			expect(state).toBe("review-or-accept");
+			const told = stop.diagnostics.filter((d) => d.includes("runs.jsonl"));
+			expect(told).toHaveLength(1);
+			expect(told[0]).toContain("is broken");
+			expect(told[0]).not.toContain("no full suite");
+		},
+		TIMEOUT,
+	);
+});
+
+describe("a slice's test file that a merge solved by hand changed", () => {
+	const told = (dir) =>
+		[next(dir), status(dir)].map(({ envelope }) =>
+			envelope.diagnostics.filter((d) => d.includes(testFile("a"))),
+		);
+
+	it.each([
+		["changed", (dir) => mergeMain(dir, testFile("a"), "// gone\n")],
+		[
+			"gone",
+			(dir) => {
+				mergeMain(dir, "src/a.mjs", "one main\n");
+				rmSync(join(dir, testFile("a")));
+				git(dir, "add", "-A");
+				git(dir, "commit", "-q", "--amend", "--no-edit");
+			},
+		],
+	])(
+		"%s: is told after the suite passed, by next and status, until validation",
+		(word, merge) => {
+			const { dir } = accepted();
+			merge(dir);
+			expect(walk(dir)).toMatchObject({ lines: [SUITE] });
+			for (const lines of told(dir)) {
+				expect(lines).toHaveLength(1);
+				expect(lines[0]).toContain(`${testFile("a")} (${word})`);
+			}
+			const report = validation(dir, "v", { parent: INTENT, verdict: "pass" });
+			const head = git(dir, "rev-parse", "HEAD");
+			appendFileSync(report, `candidate_revision: commit ${head}\n`);
+			expect(told(dir)).toEqual([[], []]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"put back as it was is told no more",
+		() => {
+			const { dir } = accepted();
+			const before = readFileSync(join(dir, testFile("a")), "utf-8");
+			mergeMain(dir, testFile("a"), "// gone\n");
+			commit(dir, testFile("a"), before, "repair");
+			walk(dir);
+			expect(told(dir)).toEqual([[], []]);
 		},
 		TIMEOUT,
 	);

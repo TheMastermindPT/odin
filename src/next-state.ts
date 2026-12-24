@@ -503,7 +503,7 @@ export const judgeBuilt = (look: SliceLook, built: Built): Step | null => {
 
 /** The step after a merge of the target solved by hand (hand-merge.ts): the full suite runs
     there, or, when it failed, the merge is repaired. */
-export const suiteStep = ({ isRed, run, why }: SuiteOwed): Step =>
+export const suiteStep = ({ isRed, run, why, cause }: SuiteOwed): Step =>
 	isRed
 		? step({
 				state: "suite-failed",
@@ -517,19 +517,20 @@ export const suiteStep = ({ isRed, run, why }: SuiteOwed): Step =>
 				stage: "implement",
 				next: run,
 				reason: why,
-				gate: { name: "suite", state: "pending", evidence: [why] },
+				gate: { name: "suite", state: "pending", evidence: [cause] },
 			});
 
 /** One proof an acceptance still needs: what is missing, what makes it, and whether the
     developer may accept without it: `unmade`, it could not be made here; `green`, its test
-    passed without the slice's code, so no red exists for it as written (odin#101). null,
-    they may not: a preflight, and a proof that ran and went wrong any other way. */
+    passed without the slice's code, so no red exists for it as written (odin#101);
+    `failed`, the full suite after a merge solved by hand ran and is red (hand-merge.ts).
+    null, they may not: a preflight, and a proof that ran and went wrong any other way. */
 export type Missing = {
 	readonly what: string;
 	/** What it is of, with no commit: the words for the developer. */
 	readonly name: string;
 	readonly run: string;
-	readonly waivable: "unmade" | "green" | null;
+	readonly waivable: "unmade" | "green" | "failed" | null;
 };
 
 const RUNNER =

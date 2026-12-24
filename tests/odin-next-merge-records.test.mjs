@@ -7,7 +7,8 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
-import { afterMerges, targetMerges } from "../src/target-merge.ts";
+import { sliceWork, startAfter } from "../src/slice-start.ts";
+import { targetMerges } from "../src/target-merge.ts";
 import {
 	approved,
 	commit,
@@ -121,7 +122,6 @@ describe("the target merged between two slices", () => {
 			const M = mergeMain(w.dir, file);
 			record(w.dir, "after");
 			const S = buildSecond(w);
-			expect(afterMerges(w.dir, { base: w.W, candidate: S })).toBe(M);
 			const { envelope } = next(w.dir);
 			expect(envelope.data.state).toBe("preflight-owed");
 			expect(envelope.next).toContain(`--base ${M} --candidate ${S}`);
@@ -141,8 +141,14 @@ describe("the target merged between two slices", () => {
 			const w = builtWorld();
 			const S = commit(w.dir, "src/b.mjs", "b\n", "s2");
 			const M = mergeMain(w.dir, "src/other.mjs");
-			expect(afterMerges(w.dir, { base: w.W, candidate: M })).toBe(w.W);
-			expect(afterMerges(w.dir, { base: S, candidate: M })).toBe(M);
+			// Its contracts name no test file and no commit has a trailer, so nothing tells a
+			// loose commit from its own.
+			const text = sliceText({ contracts: ["s2-v1"] });
+			const work = sliceWork({ slug: "alpha", file: S2, text });
+			const startOf = (base) =>
+				startAfter(w.dir, { base, candidate: M, accepted: [] }, work);
+			expect(startOf(w.W)).toBe(w.W);
+			expect(startOf(S)).toBe(M);
 		},
 		TIMEOUT,
 	);

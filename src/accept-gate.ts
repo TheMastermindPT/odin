@@ -93,7 +93,7 @@ const missingSuite = (gate: SliceGate, commit: Rev): Missing[] => {
 			what: why,
 			name: "the full suite after the merge of the target",
 			run: isRed || isHead ? run : `with ${short(commit)} checked out: ${run}`,
-			waivable: "unmade",
+			waivable: isRed ? "failed" : "unmade",
 		},
 	];
 };
@@ -103,17 +103,25 @@ const WITHOUT = "Accept without proof";
 const namesOf = (missing: readonly Missing[]): string =>
 	missing.map((m) => m.name).join(", ");
 
-/** What the developer has to know of the gap: a test that passed without the code is not
-    one that never ran. */
+const GAPS = {
+	unmade: (names: string) => `no program has seen the proof of ${names}`,
+	green: (names: string) =>
+		`the test of ${names} passes without this slice's code, so it does not show that the code works`,
+	failed: (names: string) =>
+		`${names.replace(/^the full suite/, "the full suite ran")} and failed`,
+};
+
+/** What the developer has to know of the gap: a test that passed without the code, or a
+    suite that failed, is not one that never ran. */
 const gapText = (missing: readonly Missing[], why: string): string => {
-	const green = missing.filter((m) => m.waivable === "green");
-	const unmade = missing.filter((m) => m.waivable !== "green");
-	const passed = `the test of ${namesOf(green)} passes without this slice's code, so it does not show that the code works`;
-	if (unmade.length === 0) return `${passed}. The reason given: ${why}`;
-	const unseen = `no program has seen the proof of ${namesOf(unmade)}`;
-	return green.length === 0
-		? `${unseen}. It cannot be made here: ${why}`
-		: `${unseen}, and ${passed}. The reason given: ${why}`;
+	const kinds = Map.groupBy(missing, (m) => m.waivable ?? "unmade");
+	const gaps = (["unmade", "failed", "green"] as const).flatMap((kind) => {
+		const some = kinds.get(kind);
+		return some === undefined ? [] : [GAPS[kind](namesOf(some))];
+	});
+	const isUnmade = kinds.size === 1 && kinds.has("unmade");
+	const reason = isUnmade ? "It cannot be made here" : "The reason given";
+	return `${gaps.join(", and ")}. ${reason}: ${why}`;
 };
 
 /** The question the developer answers to accept without `missing`, as AskUserQuestion

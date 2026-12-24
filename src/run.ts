@@ -930,7 +930,7 @@ class Run {
 			return this.#stop(
 				"nothing-changed",
 				plan,
-				`nothing changed: odin next still says ${next}; ${this.#last.look}`,
+				`nothing changed: odin next still says ${next}; ${plan.owes ?? this.#last.look}`,
 			);
 		const ran = this.#steps.length;
 		if (ran < this.#call.maxSteps) return null;

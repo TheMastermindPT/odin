@@ -34,7 +34,6 @@ import {
 	contractSections,
 	parseTestContract,
 } from "../skills/_shared/test-contract.mjs";
-import { writeSetReader } from "./acceptance-fixes.ts";
 import { contractNames } from "./contract-name.ts";
 import type {
 	Built,
@@ -483,7 +482,9 @@ export const readNext = (
 		/** Every preflight line of the contract of the file at `abs`, newest first. */
 		preflightsOf: (named: Parameters<typeof nameOf>[0]) =>
 			proof.preflightsOf(nameOf(named)),
-		/** Which of some paths are the slice file's (acceptance-fixes.ts). */
-		sliceFilesIn: writeSetReader(root, home),
+		/** `line`, going to the top folder first when its caller is not there: a run of the
+		    full suite below it does not count. */
+		fromTop: (line: string): string =>
+			isAtTop ? line : `${shellLine(["cd", realPosix(root)])} && ${line}`,
 	};
 };

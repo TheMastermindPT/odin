@@ -37,13 +37,13 @@ import { parseTestContract } from "../skills/_shared/test-contract.mjs";
 import { fixRoundsIn } from "./acceptance-fixes.ts";
 import { integrationBase } from "./call-context.ts";
 import { acceptedBefore } from "./fix-base.ts";
-import { startAfter } from "./hand-merge.ts";
 import { type FirstWork, preflightCall } from "./next-parts.ts";
 import type { NextReads } from "./next-read.ts";
 import { type Built, judgeBuilt, type Step, unsure } from "./next-state.ts";
 import type { Rev } from "./packet-types.ts";
 import { isRecordCommit, workUnder } from "./record-commits.ts";
 import { PASSED } from "./slice-passed.ts";
+import { sliceWork, startAfter } from "./slice-start.ts";
 import type { SliceView } from "./status-artifacts.ts";
 import {
 	handMergesIn,
@@ -96,6 +96,8 @@ const firstBefore = (root: string, commit: Rev): Rev | null => {
 /** The slices judged together: a feature's, or the one a flat design is (no slug). */
 type Judged = {
 	readonly slug: string | null;
+	/** The document its validations are of; null for a feature with no intent. */
+	readonly intent: { readonly file: string } | null;
 	readonly slices: readonly Pick<
 		SliceView,
 		"file" | "acceptance" | "build_branch"
@@ -254,15 +256,17 @@ export class SliceGate {
 		return this.startAfter(own, { base: end, candidate: commit, accepted });
 	}
 
-	/** Where the work of `slice` after `start.base` starts (hand-merge.ts startAfter). */
-	startAfter({ file }: JudgedSlice, start: Start): Rev {
-		const { root, sliceFilesIn } = this.r;
-		return startAfter(root, start, (paths) => sliceFilesIn(file, paths));
+	/** Where the work of the slice in `file` after `start.base` starts (slice-start.ts). */
+	startAfter({ file }: Pick<JudgedSlice, "file">, start: Start): Rev {
+		const { slug } = this.feature;
+		const work = sliceWork({ slug, file, text: this.r.textOf(file) });
+		return startAfter(this.r.root, start, work);
 	}
 
 	/** Why the work base..candidate cannot be judged: a merge of the target stands inside it,
 	    so every file the target changed would count as the slice's. Undefined for work that
-	    passed its preflight, and where the base holds the target's side. */
+	    passed its preflight, and where the base holds the target's side. A merge that no
+	    commit of the slice comes before is not inside: `base` is then of an older check. */
 	mergedInside(contract: Contract, { base, candidate }: Range): Built["halt"] {
 		const { root, reaches, commitOf, open } = this.r;
 		const isPassed = this.ran(contract).some(
@@ -273,6 +277,12 @@ export class SliceGate {
 			(sha) => !reaches(commitOf(`${sha}^2`) ?? sha, base),
 		);
 		if (merge === undefined) return undefined;
+		const start = this.startAfter(contract, { base, candidate, accepted: [] });
+		if (start !== base)
+			return {
+				why: `it was checked from ${base.slice(0, 7)}, before the merge of the target that its work starts after`,
+				settle: `check it from there, then run odin next again: ${this.built(contract, { base: start, candidate }).preflight}`,
+			};
 		const last = workUnder(root, commitOf(`${merge}^1`) ?? merge);
 		return {
 			why: `the merge ${merge.slice(0, 7)} of the target stands inside its work`,
@@ -457,4 +467,4 @@ export class SliceGate {
 
 /** The gate of the flat design at `file` (home-relative): its one slice is number 0. */
 export const designGate = (r: NextReads, file: string): SliceGate =>
-	new SliceGate(r, { slug: null, slices: [{ file }] });
+	new SliceGate(r, { slug: null, intent: { file }, slices: [{ file }] });

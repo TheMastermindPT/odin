@@ -10,10 +10,8 @@
 //                 conflict came after (git merge-tree makes the same tree): a review of
 //                 one of those still covers the tip. A git that cannot tell (older than
 //                 2.38) counts the merge as solved by hand.
-//   afterMerges   the base of a later slice: the last target merge right after `base`, so
-//                 that the slice is not judged by what the merge brought in.
-//
-//   targetMergesIn  every merge of the target in a range, for the validations it outdates.
+//   targetMergesIn  every merge of the target in a range, for the validations it outdates
+//                 and the base of a later slice (slice-start.ts).
 //
 //   isTargetWork  a commit that only a merge of the target brought in.
 //   newestHandMerge  the newest of them with edits made by hand, and the files edited, for
@@ -24,14 +22,14 @@
 // Commits of Odin's own records (record-commits.ts) on top of a merge, between two of them
 // or before one change nothing of this.
 //
-// Importable: targetMerges, coveredWork, targetMergesIn, afterMerges, isTargetWork,
-// handMergesIn, newestHandMerge, lineOf, HandMerge, TargetMerges.
+// Importable: targetMerges, coveredWork, targetMergesIn, isTargetWork, handMergesIn,
+// newestHandMerge, lineOf, HandMerge, TargetMerges.
 
 import { isAncestor } from "../skills/_shared/acceptance.mjs";
 import { gitProblem, nulFields } from "./git.ts";
 import { integrationRefs } from "./integration-refs.ts";
 import type { AbsPath, Rev } from "./packet-types.ts";
-import { isRecordCommit, workUnder } from "./record-commits.ts";
+import { workUnder } from "./record-commits.ts";
 import { readGit } from "./status-git.ts";
 
 export type TargetMerges = { readonly work: string };
@@ -186,17 +184,3 @@ export const targetMergesIn = (root: AbsPath, { base, tip }: Range): string[] =>
 	lineOf(root, `${base}..${tip}`, ["--merges"]).filter(
 		(commit) => mergeAt({ root, commit }) !== null,
 	);
-
-/** `base`, or the last of the target merges that come right after it on the way to
-    `candidate`, with nothing but Odin's own records before each. */
-export const afterMerges = (
-	root: AbsPath,
-	{ base, candidate }: { readonly base: Rev; readonly candidate: Rev },
-): Rev => {
-	let last = base;
-	for (const commit of lineOf(root, `${base}..${candidate}`)) {
-		if (mergeAt({ root, commit }) !== null) last = commit;
-		else if (!isRecordCommit(root, commit)) break;
-	}
-	return last;
-};

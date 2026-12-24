@@ -252,13 +252,30 @@ class FeatureWalk {
 		return firstBase(this.r, commit, { ...work, isBuilt: () => true });
 	}
 
+	/** The base of `slice` for its `candidate`, the work under the merges of the target on
+	    top of its branch: where those merges leave the start of a slice that holds no commit
+	    yet, else `base`. */
+	unbuiltFrom(slice: SliceView, { base, candidate }: Range): string {
+		const tip = this.r.commitOf(`refs/heads/${slice.build_branch ?? ""}`);
+		if (tip === null || this.gate.isBuilt(slice, candidate)) return base;
+		const start = this.gate.startAfter(slice, {
+			base,
+			candidate: tip,
+			accepted: [],
+		});
+		return this.r.isUnbuilt({ base: start, candidate }) ? start : base;
+	}
+
 	/** The range of slice `i`, unfinished and with a build branch, built on `prev`. */
 	built(i: number, prev: string | null): Range | Placed {
 		const slice = this.slices[i] as SliceView;
 		const head = this.headOf(slice);
 		const contract = this.contract(slice);
 		const candidate = this.candidate(i, head);
-		const base = this.baseOf(i, prev, candidate);
+		const base = this.unbuiltFrom(slice, {
+			base: this.baseOf(i, prev, candidate),
+			candidate,
+		});
 		if (this.r.isUnbuilt({ base, candidate })) {
 			const { preflight } = this.gate.firstWork(slice, candidate);
 			return {
