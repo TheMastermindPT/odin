@@ -19,7 +19,7 @@ Add these two steps **after** your install and test steps (give your test step a
         if: always() && github.event_name == 'pull_request'
         with:
           repository: TheMastermindPT/odin
-          ref: v0.3.0 # pin to a release tag or full commit SHA
+          ref: v0.4.0 # pin to a release tag or full commit SHA
           path: .odin-tool
 
       - name: Odin Evidence Card

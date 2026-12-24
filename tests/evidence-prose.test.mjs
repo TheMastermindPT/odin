@@ -52,7 +52,7 @@ const P02 =
 	"_Generated deterministically by `odin evidence`. Smallest-visual PR layout inspired by Matt Pocock and Dex Horthy._";
 
 const DOC_SHA256 =
-	"fe1f0212c639a6356ecbb0efb351fa92888d198f84e5e4b3adb90aabe1d48dbe";
+	"2f24bff19affb845643216c8250a357b617af1b903ba8f146f59db3f2bd08699";
 
 const CROSS_FLAGS = ["role"];
 
