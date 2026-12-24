@@ -5,8 +5,8 @@
 
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { clockOf } from "../skills/_shared/night.mjs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { clockOf } from "../skills/_shared/night-times.mjs";
 import { runCli } from "../src/cli.ts";
 import { git, initRepo } from "./helpers/git-fixtures.mjs";
 import { runHook } from "./helpers/outward-hook.mjs";
@@ -16,7 +16,10 @@ import { scaled } from "./helpers/timeout.mjs";
 const TIMEOUT = scaled(60_000);
 const HOUR = 60 * 60 * 1000;
 const { temp, clean } = temps("odin-night-hook-");
-afterEach(clean);
+afterEach(() => {
+	vi.unstubAllEnvs();
+	clean();
+});
 
 const nightDir = (repo) => join(commonDirOf(repo), "odin", "night");
 
@@ -249,6 +252,26 @@ describe("the night is on: what leaves this computer", () => {
 				cwd: w.repo,
 			});
 			expect(unsureOf().unsure).toContain("another branch");
+			answer(w, {
+				tool_name: "mcp__github__push_files",
+				tool_input: { branch: "other" },
+				cwd: w.repo,
+			});
+			expect(unsureOf()).toMatchObject({
+				unsure: "the command may be about another branch",
+			});
+			for (const command of [
+				"git checkout other && git push",
+				"git switch other; git push",
+				"GIT_DIR=x/.git git push",
+				"GIT_WORK_TREE=x git push",
+			]) {
+				bash(w, command);
+				expect.soft(unsureOf(), command).toMatchObject({
+					command,
+					unsure: expect.any(String),
+				});
+			}
 		},
 		TIMEOUT,
 	);
@@ -380,6 +403,8 @@ it(
 	"from odin night on to odin night list: the command and the hook read the same files",
 	() => {
 		const w = world({ night: null });
+		// The folder where odin notes that this person has seen the introduction.
+		vi.stubEnv("ODIN_QUEUE_DIR", `${w.dir}/person`);
 		const night = (...args) => runCli(["night", ...args], { cwd: w.repo });
 		const soon = clockOf(new Date(Date.now() + 2 * HOUR));
 		expect(night("on", "--until", soon).exitCode).toBe(0);
@@ -480,6 +505,8 @@ describe("the night is off", () => {
 			expect(bash(w, "git branch -D zz && git push").reason).toBe(
 				"[odin-hook] outward action: branch deletion",
 			);
+			// A later part that cannot be read takes nothing back.
+			expect(bash(w, "git push; git -c alias.x='a \"b' x")).toEqual(today);
 			nightFor(w.repo, -0.01);
 			expect(bash(w, "git push")).toEqual(today);
 			expect(listed(w.repo)).toEqual([]);

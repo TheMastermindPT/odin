@@ -3314,24 +3314,36 @@ function analyzeSegments(segments, mode) {
 		let firstOutward = null;
 		let firstBroken = null;
 		for (const segment of segments) {
-			const launched = launchedPlace(segment, mode, decision.place);
-			noteGitFolderWrites(segment, mode, decision.place, launched);
-			const after = placeAfter(segment, mode, decision.place);
-			decision.place = launched;
-			const noted = decision.outward.length;
-			const reason = segmentReason(segment, mode);
-			decision.place = after;
-			if (isOutward(reason)) {
-				firstOutward ??= reason;
-				// A wrapper's string noted its own.
-				if (decision.outward.length === noted)
-					noteOutward(reason, segment.words, mode, launched);
-			} else firstBroken = kept(firstBroken, reason);
+			let reason = null;
+			try {
+				reason = placedReason(segment, mode);
+			} catch (err) {
+				// A later part that cannot be read takes no outward reason back.
+				if (firstOutward === null) throw err;
+			}
+			if (isOutward(reason)) firstOutward ??= reason;
+			else firstBroken = kept(firstBroken, reason);
 		}
 		return firstOutward ?? firstBroken ?? runtimeConfigReason(segments, mode);
 	} finally {
 		decision.place = outer;
 	}
+}
+
+/** The reason of `segment` where it runs, noting its writes and an outward action, and
+    moving `decision.place` past it. */
+function placedReason(segment, mode) {
+	const launched = launchedPlace(segment, mode, decision.place);
+	noteGitFolderWrites(segment, mode, decision.place, launched);
+	const after = placeAfter(segment, mode, decision.place);
+	decision.place = launched;
+	const noted = decision.outward.length;
+	const reason = segmentReason(segment, mode);
+	decision.place = after;
+	// A wrapper's string noted its own.
+	if (isOutward(reason) && decision.outward.length === noted)
+		noteOutward(reason, segment.words, mode, launched);
+	return reason;
 }
 
 /** Notes an outward action with the folder it acts in: `place`, moved by its `git -C`. */

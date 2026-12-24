@@ -1,18 +1,20 @@
 // night.mjs: the files of `odin night`, one set for every worktree of a repository, in
 // `<git-common-dir>/odin/night/`:
 //   state.json     `{ version, from, until }`, two ISO times. The night is on between them
-//                  and ends by itself. A file that cannot be read, of another version, of
-//                  a night longer than MAX_NIGHT_MS or of one that has not begun counts as
-//                  off, with `problem` naming it: never silently.
-//   list/<n>.json  one postponed command, written by the approval hook and removed by
+//                  and ends by itself; before `from` it is only planned. A file that
+//                  cannot be read, of another version or of a night longer than
+//                  MAX_NIGHT_MS counts as off, with `problem` naming it: never silently.
+//   offer.json     when the night was last offered (night-offer.mjs).
+//   list/<n>.json  one postponed command, written by the approval hook, or one question
+//                  (kind QUESTION), by hooks/night-question.mjs; removed by
 //                  `odin night list --clear`. One file for each, not lines of one log: a
 //                  line can then go away while a hook adds another, and #<n> stays the
 //                  same action. It is made with `wx`, so two windows never share a number.
 //   list/<n>.gone  empty: the highest number cleared, so that no number is used again.
 // The night guards against an agent's mistakes: these files are no boundary.
 //
-// Importable: MAX_NIGHT_MS, nightHome, nightDir, stateFile, stateText, readNight, clockOf,
-// postponed, countPostponed, postpone, removePostponed. Pure `fs`, never git: the hook uses it.
+// Importable: QUESTION, nightHome, nightDir, stateFile, stateText, problemOf, readNight,
+// postponed, countPostponed, postpone, removePostponed. Pure `fs`, never git: hooks use it.
 
 import {
 	mkdirSync,
@@ -24,9 +26,11 @@ import {
 import { join } from "node:path";
 import { linkProblem, refuseLinks } from "./link-check.mjs";
 import { gitFoldersOf, repoRootOf } from "./main-checkout.mjs";
+import { MAX_NIGHT_MS } from "./night-times.mjs";
 import { realPath } from "./real-path.mjs";
 
-export const MAX_NIGHT_MS = 12 * 60 * 60 * 1000;
+/** The kind of a line that holds a question; its command is AskUserQuestion's input. */
+export const QUESTION = "question";
 
 const NIGHT = "odin/night";
 const LIST = `${NIGHT}/list`;
@@ -55,12 +59,6 @@ const whyOf = (error) =>
 		? "it is damaged"
 		: (error?.code ?? error?.message ?? error);
 
-/** `date` as `HH:MM` on this computer's clock. */
-export const clockOf = (date) =>
-	[date.getHours(), date.getMinutes()]
-		.map((part) => String(part).padStart(2, "0"))
-		.join(":");
-
 const VERSION = 1;
 
 /** The text of the state file for a night between two Dates. */
@@ -88,21 +86,19 @@ const OFF = Object.freeze({
 });
 
 /** Why `file` cannot be read, or null when there is none. */
-const problemOf = (file, error) =>
+export const problemOf = (file, error) =>
 	error?.code === "ENOENT" && linkProblem(file) === null
 		? null
 		: `cannot read ${file} (${whyOf(error)})`;
 
-/** `{ on, from, until, problem }`: the two Dates only while it is on; `problem` when a
-    state file is there and cannot be used. Reads that one file. */
+/** `{ on, from, until, problem }`: the two Dates while it is on or planned; `problem` when
+    a state file is there and cannot be used. Reads that one file. */
 export const readNight = (common, now = Date.now()) => {
 	const file = stateFile(common);
 	try {
 		const { from, until } = nightIn(readFileSync(file, "utf-8"));
 		if (now >= until.getTime()) return OFF;
-		if (now >= from.getTime()) return { ...OFF, on: true, from, until };
-		const problem = `${file} starts at ${clockOf(from)}, later than this computer's clock says: was the clock set back?`;
-		return { ...OFF, problem };
+		return { ...OFF, on: now >= from.getTime(), from, until };
 	} catch (error) {
 		return { ...OFF, problem: problemOf(file, error) };
 	}

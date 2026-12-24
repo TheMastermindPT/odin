@@ -1,7 +1,7 @@
 // Types of night.mjs, for src/ (allowJs is off).
 
-/** The longest a night may last, in milliseconds. */
-export declare const MAX_NIGHT_MS: number;
+/** The kind of a line that holds a question; its command is AskUserQuestion's input. */
+export declare const QUESTION: "question";
 
 /** The git common dir of the repository `cwd` is in, or why there is none. */
 export declare const nightHome: (
@@ -17,17 +17,15 @@ export declare const stateText: (from: Date, until: Date) => string;
 
 export type Night = {
 	readonly on: boolean;
-	/** The start and the end, only while it is on. */
+	/** The start and the end, while it is on or planned. */
 	readonly from: Date | null;
 	readonly until: Date | null;
 	/** Why the state file that is there counts as off. */
 	readonly problem: string | null;
 };
 export declare const readNight: (common: string, now?: number) => Night;
-/** `date` as `HH:MM` on this computer's clock. */
-export declare const clockOf: (date: Date) => string;
 
-/** One postponed command. `folder` is where it was started; `place` the one folder it acts
+/** One postponed command, or a question. `folder` is where it was started; `place` the one folder it acts
     in, null when there is none to tell, with the `branch` and `commit` checked out there.
     `unsure` says why the command may not be about them. */
 export type PostponedAction = {

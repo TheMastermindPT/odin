@@ -86,6 +86,8 @@ export interface Command {
 	/** One line for `odin --help`. */
 	readonly summary: string;
 	readonly usage: string;
+	/** What more its help says, line by line. */
+	readonly details?: readonly string[];
 	/** True for a command that judges something: its envelope carries a `verdict`. */
 	readonly judges: boolean;
 	/** The schema of `data` in an ok envelope. */

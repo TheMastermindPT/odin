@@ -10,21 +10,22 @@
 // only such commands.
 //
 // The night is looked up only once there is a question (in such a session, first), so a
-// command the hook lets pass costs nothing more. In a submodule whose own night is off, the
-// night of the repository around it counts; finding that takes one git call. Nothing here
-// throws: a failure must end in a question or a denial, never in silence.
+// command the hook lets pass costs nothing more (_night-lookup.mjs). Nothing here throws: a
+// failure must end in a question or a denial, never in silence.
 //
 // Importable: hookAnswer.
 
-import {
-	clockOf,
-	nightHome,
-	postpone,
-	readNight,
-} from "../skills/_shared/night.mjs";
-import { limitGitTime, runGit } from "./_git-branch.mjs";
+import { clockOf } from "../skills/_shared/night-times.mjs";
 import { eventCwd } from "./_guidance-seen.mjs";
 import { kindsOf, nightLine } from "./_night-line.mjs";
+import {
+	deny,
+	isSubmodule,
+	listed,
+	nightAround,
+	nightAt,
+	POLICY,
+} from "./_night-lookup.mjs";
 
 // The outward kinds that change only this computer.
 const LOCAL_KINDS = new Set([
@@ -36,57 +37,17 @@ const LOCAL_KINDS = new Set([
 	"gh repo clone",
 ]);
 
-const POLICY = "This is policy, not a failure.";
 const NOTHING_RAN =
 	"Nothing of this command ran: if it also held local steps, run those on their own.";
-
-const messageOf = (error) => error?.message ?? String(error);
-
-/** readNight for the repository `cwd` is in, with its `common` dir. Where no git folder
-    is found, no night can have been turned on. */
-const nightAt = (cwd) => {
-	try {
-		const { common } = nightHome(cwd);
-		return common === undefined
-			? { on: false, problem: null }
-			: { common, ...readNight(common) };
-	} catch (error) {
-		return { on: false, problem: messageOf(error) };
-	}
-};
-
-/** Does git keep `common` for a submodule, inside the folder of another repository? */
-const isSubmodule = ({ common }) => /[\\/]modules[\\/]/.test(common ?? "");
-
-const SUPERPROJECT_MS = 1_000;
-
-/** `night`, or, when it is off in a submodule at `cwd`, a night that is on in the
-    repository around it. */
-const nightAround = (night, cwd) => {
-	if (night.on || !isSubmodule(night)) return night;
-	limitGitTime(SUPERPROJECT_MS);
-	const top = runGit(cwd, ["rev-parse", "--show-superproject-working-tree"]);
-	if (top.status !== 0 || top.out === "") return night;
-	const outer = nightAround(nightAt(top.out), top.out);
-	return outer.on ? outer : night;
-};
-
-/** Where the command stands on the list: its number, or that it could not be put there. */
-const listed = (input, actions, { common, from }) => {
-	try {
-		const n = postpone(common, nightLine(input, actions), from);
-		return `It is on the developer's list as #${n} (odin night list).`;
-	} catch (error) {
-		return `It could NOT be put on the developer's list (${messageOf(error)}): name it in your last message.`;
-	}
-};
 
 const postponedText = (input, actions, night) =>
 	[
 		`outward action: ${kindsOf(actions)}.`,
 		`The night is on until ${clockOf(night.until)}, so this is postponed.`,
 		POLICY,
-		listed(input, actions, night),
+		listed(night, "It is on the developer's list", () =>
+			nightLine(input, actions),
+		),
 		NOTHING_RAN,
 		"Do not retry it, change its flags or use another tool for it.",
 		"Go on with local work on the approved branch, or end the turn.",
@@ -117,13 +78,11 @@ const deniedText = (reason, night) =>
 		insteadOf(reason),
 	].join(" ");
 
-const answer = (permissionDecision, reason) => ({
-	permissionDecision,
-	permissionDecisionReason: `[odin-hook] ${reason}`,
+/** The question of the day, which names a state file that cannot be used. */
+const ask = (reason, { problem }) => ({
+	permissionDecision: "ask",
+	permissionDecisionReason: `[odin-hook] ${reason}${problem === null ? "" : ` (the night counts as off: ${problem})`}`,
 });
-
-const askText = (reason, { problem }) =>
-	problem === null ? reason : `${reason} (the night counts as off: ${problem})`;
 
 /** The actions that leave the computer, each `{ kind, dir }`. */
 const leaving = (outward) =>
@@ -133,12 +92,12 @@ const leaving = (outward) =>
 
 /** The answer to the question `reason`, whose outward `actions` leave the computer. */
 const windowAnswer = (input, reason, actions, night) => {
-	if (!night.on) return answer("ask", askText(reason, night));
-	const text =
+	if (!night.on) return ask(reason, night);
+	return deny(
 		actions.length === 0
 			? deniedText(reason, night)
-			: postponedText(input, actions, night);
-	return answer("deny", text);
+			: postponedText(input, actions, night),
+	);
 };
 
 /** The answer in a session of `odin run`, null for none: only a night that is on, here or
@@ -149,7 +108,7 @@ const runAnswer = ({ input, decide, outward }, cwd) => {
 	const actions = leaving(outward(decide()));
 	if (actions.length === 0) return null;
 	const night = nightAround(own, cwd);
-	return night.on ? answer("deny", postponedText(input, actions, night)) : null;
+	return night.on ? deny(postponedText(input, actions, night)) : null;
 };
 
 /** The hook's answer to a call, null for none: `input` is its event, `inRun` whether a

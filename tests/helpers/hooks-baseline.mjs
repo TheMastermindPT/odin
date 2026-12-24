@@ -98,6 +98,33 @@ const ADDED_ENTRIES = [
 	["SubagentStop", { matcher: "", hooks: [END_ASKS] }],
 	["Stop", { matcher: "", hooks: [END_ASKS] }],
 	["SessionEnd", { matcher: "clear", hooks: [END_ASKS] }],
+	// The night: tests/night-question.test.mjs, tests/offer-night.test.mjs.
+	[
+		"PreToolUse",
+		{
+			matcher: "AskUserQuestion",
+			hooks: [
+				{
+					type: "command",
+					command: 'node "${CLAUDE_PLUGIN_ROOT}/hooks/night-question.mjs"',
+					timeout: 10,
+				},
+			],
+		},
+	],
+	[
+		"UserPromptSubmit",
+		{
+			matcher: "",
+			hooks: [
+				{
+					type: "command",
+					command: 'node "${CLAUDE_PLUGIN_ROOT}/hooks/offer-night.mjs"',
+					timeout: 5,
+				},
+			],
+		},
+	],
 ];
 
 // Commands appended on purpose to an existing entry (`[event, matcher, hook]`), each

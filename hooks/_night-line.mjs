@@ -1,14 +1,17 @@
 // _night-line.mjs: what the night's list keeps of one postponed command (night.mjs): when,
 // where, the branch and commit checked out there, the kinds of its outward actions and its
-// text. A word that holds a token (secret-rules.mjs) is redacted; when the rule still hits,
-// as for a private key, which spans several words, the whole command is.
+// text; and of one question: the same, with the input of AskUserQuestion as its text. A
+// word that holds a token (secret-rules.mjs) is redacted; when the rule still hits, as for
+// a private key, which spans several words, the whole text is.
 //
-// The branch is what was checked out, not what the command is about: `unsure` says when
-// that may differ (another branch named, several folders, a folder nobody can tell), so
-// that the list makes no claim about it. It errs on the side of being unsure.
+// The branch is what was checked out, not what the command is about. `unsure` says so for
+// the forms looked for here, and no others: several folders or one that cannot be told, a
+// `git push` with a ref other than that branch, `-H` or `--head` of gh, a `checkout` or
+// `switch`, GIT_DIR or GIT_WORK_TREE, and the `head` or `branch` of another tool's input.
 //
-// Importable: nightLine, kindsOf.
+// Importable: nightLine, questionLine, kindsOf.
 
+import { QUESTION } from "../skills/_shared/night.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import { tokenRuleIds } from "../skills/_shared/secret-rules.mjs";
 import { headState, limitGitTime, runGit } from "./_git-branch.mjs";
@@ -16,6 +19,8 @@ import { eventCwd } from "./_guidance-seen.mjs";
 
 // A longer command (a pull request's text, a file sent through a tool) is cut.
 const MAX_COMMAND = 8_000;
+// So is each text of a question, which has four questions of four options at most.
+const MAX_TEXT = 1_000;
 // The answer is printed after these queries, well inside the hook's timeout.
 const GIT_MS = 1_500;
 
@@ -32,10 +37,10 @@ const redacted = (text) =>
 			.join(""),
 	);
 
-const cut = (text) =>
-	text.length <= MAX_COMMAND
+const cut = (text, most) =>
+	text.length <= most
 		? text
-		: `${text.slice(0, MAX_COMMAND)} [cut: ${text.length} characters]`;
+		: `${text.slice(0, most)} [cut: ${text.length} characters]`;
 
 /** The command of a shell event; for another tool, its name and input. */
 const commandOf = ({ tool_name: tool, tool_input: input }) => {
@@ -58,6 +63,7 @@ const headAt = (place) => {
 
 const PUSH = /\bgit\b[^;&|\n]*?\spush\b([^;&|\n]*)/g;
 const HEAD_OPTION = /\bgh\b[^;&|\n]*\s(?:-H|--head)\b/;
+const MOVES = /\b(?:checkout|switch|GIT_DIR|GIT_WORK_TREE)\b/;
 
 /** The refs that the words after a `git push` name: all but the options, redirections and
     the first word, the remote. */
@@ -69,14 +75,15 @@ const pushedRefs = ([, rest]) =>
 		.slice(1);
 
 /** May the command be about a branch other than `branch`, the one checked out? */
-const mayNameAnother = ({ command, head }, branch) => {
-	if (typeof command !== "string") return head !== undefined && head !== branch;
+const mayNameAnother = ({ command, ...input }, branch) => {
+	if (typeof command !== "string")
+		return [input.head, input.branch].some(
+			(name) => name !== undefined && name !== branch,
+		);
+	if (HEAD_OPTION.test(command) || MOVES.test(command)) return true;
 	const isOwn = (ref) =>
 		["HEAD", branch].includes(ref.replace(/^\+/, "").split(":")[0]);
-	return (
-		HEAD_OPTION.test(command) ||
-		![...command.matchAll(PUSH)].flatMap(pushedRefs).every(isOwn)
-	);
+	return ![...command.matchAll(PUSH)].flatMap(pushedRefs).every(isOwn);
 };
 
 const unsureOf = (dirs, input, branch) => {
@@ -100,12 +107,47 @@ export const nightLine = (input, actions) => {
 	const place = isOne ? realPosix(dirs[0]) : null;
 	const head = headAt(place);
 	return {
-		at: new Date().toISOString(),
-		folder: realPosix(eventCwd(input)),
+		...startOf(input),
 		place,
 		...head,
 		unsure: unsureOf(dirs, input, head.branch),
 		kind: redacted(kindsOf(actions)),
-		command: cut(commandOf(input)),
+		command: cut(commandOf(input), MAX_COMMAND),
+	};
+};
+
+/** When and where the event came. */
+const startOf = (input) => ({
+	at: new Date().toISOString(),
+	folder: realPosix(eventCwd(input)),
+});
+
+const textOf = (value) =>
+	typeof value === "string" ? cut(redacted(value), MAX_TEXT) : "";
+
+const listOf = (value) => (Array.isArray(value) ? value : []);
+
+/** One question as the list keeps it: what AskUserQuestion needs to ask it again. */
+const questionOf = (question) => ({
+	question: textOf(question?.question),
+	header: textOf(question?.header),
+	multiSelect: question?.multiSelect === true,
+	options: listOf(question?.options).map((option) => ({
+		label: textOf(option?.label),
+		description: textOf(option?.description),
+	})),
+});
+
+/** The line for the hook event `input` of AskUserQuestion. */
+export const questionLine = (input) => {
+	const start = startOf(input);
+	const questions = listOf(input.tool_input?.questions).map(questionOf);
+	return {
+		...start,
+		place: start.folder,
+		...headAt(start.folder),
+		unsure: null,
+		kind: QUESTION,
+		command: JSON.stringify({ questions }),
 	};
 };

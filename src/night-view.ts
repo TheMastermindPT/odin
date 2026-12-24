@@ -1,24 +1,24 @@
 // night-view.ts: the night of one repository as `odin night` and `odin status` show it:
-// whether it is on, until when, and how many actions are postponed
-// (skills/_shared/night.mjs). A state file that cannot be read counts as off and a list
-// that cannot be read has no count; each is named.
+// whether it is on or planned, from when until when, and how many actions and questions
+// are postponed (skills/_shared/night.mjs). A state file that cannot be read counts as off
+// and a list that cannot be read has no count; each is named.
 //
 // Importable: NightView, NIGHT_PROPERTIES, nightView, nightLines.
 
-import {
-	clockOf,
-	countPostponed,
-	readNight,
-} from "../skills/_shared/night.mjs";
+import { countPostponed, readNight } from "../skills/_shared/night.mjs";
+import { clockOf } from "../skills/_shared/night-times.mjs";
 import { schema } from "./contract.ts";
 
+const STATES = ["on", "planned", "off"] as const;
+
 export type NightView = {
-	readonly state: "on" | "off";
-	/** The end (ISO), only while it is on. */
+	readonly state: (typeof STATES)[number];
+	/** The start and the end (ISO), while it is on or planned. */
+	readonly from: string | null;
 	readonly until: string | null;
 	/** Why the state file that is there counts as off. */
 	readonly problem: string | null;
-	/** How many actions are postponed; null when the list cannot be read. */
+	/** How many lines the list has; null when it cannot be read. */
 	readonly postponed: number | null;
 	readonly list_problem: string | null;
 };
@@ -26,7 +26,8 @@ export type NightView = {
 const TEXT_OR_NULL = schema.oneOf(schema.string(), schema.null());
 
 export const NIGHT_PROPERTIES = {
-	state: schema.oneOfValues(["on", "off"]),
+	state: schema.oneOfValues(STATES),
+	from: TEXT_OR_NULL,
 	until: TEXT_OR_NULL,
 	problem: TEXT_OR_NULL,
 	postponed: schema.oneOf(schema.integer(), schema.null()),
@@ -48,9 +49,11 @@ const countOf = (
 
 /** The night of the repository whose git common dir is `common`. */
 export const nightView = (common: string): NightView => {
-	const { on, until, problem } = readNight(common);
+	const { on, from, until, problem } = readNight(common);
+	const waits = until === null ? "off" : "planned";
 	return {
-		state: on ? "on" : "off",
+		state: on ? "on" : waits,
+		from: from?.toISOString() ?? null,
 		until: until?.toISOString() ?? null,
 		problem,
 		...countOf(common),
@@ -60,9 +63,13 @@ export const nightView = (common: string): NightView => {
 const isQuiet = (view: NightView): boolean =>
 	view.state === "off" && view.problem === null && view.postponed === 0;
 
-const stateLabel = ({ until, problem }: NightView): string => {
-	if (until !== null) return `on until ${clockOf(new Date(until))}`;
-	return problem === null ? "off" : `counts as off: ${problem}`;
+const stateLabel = ({ state, from, until, problem }: NightView): string => {
+	if (problem !== null) return `counts as off: ${problem}`;
+	if (from === null || until === null) return "off";
+	const end = `until ${clockOf(new Date(until))}`;
+	return state === "on"
+		? `on ${end}`
+		: `starts at ${clockOf(new Date(from))}, ${end}`;
 };
 
 /** The night's line of `odin status`; none when it is off and nothing is postponed. */

@@ -5,7 +5,7 @@
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runCli } from "../src/cli.ts";
 import { git, initRepo } from "./helpers/git-fixtures.mjs";
 import { validate } from "./helpers/json-schema.ts";
@@ -14,8 +14,11 @@ import { scaled } from "./helpers/timeout.mjs";
 
 const TIMEOUT = scaled(60_000);
 const { temp, clean } = temps("odin-night-");
+// The folder where odin notes that this person has seen the introduction.
+beforeEach(() => vi.stubEnv("ODIN_QUEUE_DIR", `${temp()}/person`));
 afterEach(() => {
 	vi.useRealTimers();
+	vi.unstubAllEnvs();
 	clean();
 });
 
@@ -163,7 +166,6 @@ describe("odin night on, off and alone", () => {
 			clock(23);
 			const { text } = night(repo, "on");
 			expect(text).toContain("Claude Code's own permission prompts");
-			expect(text).toContain("questions an agent asks you");
 			expect(text).toContain("bare repository");
 			expect(text).not.toContain("no window waits");
 		},
@@ -171,19 +173,105 @@ describe("odin night on, off and alone", () => {
 	);
 
 	it(
-		"names a night that starts later than the clock says, set back since",
+		"introduces the night the first time this person turns it on, and in --help",
+		() => {
+			clock(23);
+			const intro = [
+				"Goes on alone: code, tests, reviews",
+				"Waits for the morning: pushes",
+				"Never: accepts a slice",
+				"it is no lock",
+				"It ends by itself at 08:00",
+			];
+			const first = night(repoAt(), "on").text;
+			const again = night(repoAt(), "on").text;
+			const { text } = night(repoAt(), "--help");
+			for (const part of intro) {
+				expect.soft(first).toContain(part);
+				expect.soft(again).not.toContain(part);
+				expect.soft(text).toContain(part);
+			}
+			expect(first).toContain("in their language");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"--from starts it later, by the computer's clock, on either side of midnight",
+		() => {
+			for (const [now, args, from, until] of [
+				[
+					[21, 0],
+					["--from", "23:00"],
+					[23, 23, 0],
+					[24, 8, 0],
+				],
+				[
+					[21, 0],
+					["--from", "00:30"],
+					[24, 0, 30],
+					[24, 8, 0],
+				],
+				[
+					[0, 10],
+					["--from", "00:30", "--until", "06:00"],
+					[23, 0, 30],
+					[23, 6, 0],
+				],
+				[
+					[21, 0],
+					["--from", "23:00", "--until", "00:15"],
+					[23, 23, 0],
+					[24, 0, 15],
+				],
+			]) {
+				const repo = repoAt();
+				clock(...now);
+				const { text, exitCode } = night(repo, "on", ...args);
+				expect(exitCode).toBe(0);
+				const hour = args[1];
+				expect(text).toMatch(
+					new RegExp(`^The night starts at ${hour} on 2026-12-${from[0]}`),
+				);
+				const state = JSON.parse(readFileSync(stateFile(repo), "utf-8"));
+				expect(new Date(state.from)).toEqual(new Date(2026, 11, ...from));
+				expect(new Date(state.until)).toEqual(new Date(2026, 11, ...until));
+				expect(dataOf(repo).state).toBe("planned");
+				expect(night(repo).text).toMatch(/^The night starts at /);
+				clock(from[1], from[2], from[0]);
+				expect(dataOf(repo).state).toBe("on");
+				clock(until[1], until[2], until[0]);
+				expect(dataOf(repo).state).toBe("off");
+			}
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"--from never lasts over 12 hours either, and never ends a night that is on",
+		() => {
+			const repo = repoAt();
+			clock(15);
+			expect(
+				broken(repo, "on", "--from", "18:00", "--until", "07:00"),
+			).toContain("06:00");
+			night(repo, "on", "--from", "18:00");
+			expect(untilOf(repo)).toEqual(new Date(2026, 11, 24, 6, 0));
+			clock(18, 1);
+			expect(broken(repo, "on", "--from", "23:00")).toContain("on already");
+			expect(dataOf(repo).state).toBe("on");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a clock set back shows a night that starts later, not one that is off",
 		() => {
 			const repo = repoAt();
 			clock(23, 30);
 			night(repo, "on");
 			clock(22, 30);
-			for (const args of [[], ["list"]]) {
-				const { text, exitCode } = night(repo, ...args);
-				expect(exitCode).toBe(1);
-				expect(text).toMatch(
-					/^The night counts as off: .*state\.json starts at 23:30/,
-				);
-			}
+			expect(night(repo).text).toMatch(/^The night starts at 23:30 on /);
 			clock(23, 31);
 			expect(dataOf(repo).state).toBe("on");
 		},
@@ -196,8 +284,10 @@ describe("odin night on, off and alone", () => {
 			const repo = repoAt();
 			clock(23);
 			for (const args of [
-				["later"],
+				["tomorrow"],
 				["on", "off"],
+				["on", "--from", "25:00"],
+				["off", "--from", "23:00"],
 				["on", "--until", "8"],
 				["on", "--until", "24:00"],
 				["on", "--until", "08:60"],
@@ -378,6 +468,10 @@ describe("the night in odin status", () => {
 			]);
 			night(repo, "list", "--clear", "all");
 			expect(nightLines(repo)).toEqual([]);
+			night(repo, "on", "--from", "23:30");
+			expect(nightLines(repo)).toEqual([
+				"night: starts at 23:30, until 08:00, 0 postponed (odin night list)",
+			]);
 		},
 		TIMEOUT,
 	);

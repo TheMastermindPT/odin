@@ -1,25 +1,36 @@
-// night-list.ts: the list of `odin night list` in plain words. Each postponed action is
-// looked at again in the folder it acts in, read-only: a branch that has moved, that no
-// longer holds the commit or that is gone gets a note, and so does an action that cannot
-// be checked. A line that cannot be read is shown as such, never left out.
+// night-list.ts: the list of `odin night list` in plain words, the actions first and the
+// questions apart from them. Each postponed action is looked at again in the folder it acts
+// in, read-only: a branch that has moved, that no longer holds the commit or that is gone
+// gets a note, and so does an action that cannot be checked. A line that cannot be read is
+// shown as such, never left out.
 //
 // Importable: NightItem, ITEM_SCHEMA, nightItems, listText.
 
 import { existsSync } from "node:fs";
 import {
-	clockOf,
 	type PostponedAction,
+	type PostponedLine,
 	postponed,
+	QUESTION,
 } from "../skills/_shared/night.mjs";
+import { clockOf, dayOf } from "../skills/_shared/night-times.mjs";
 import { schema } from "./contract.ts";
 import { oneLine } from "./decision-log.ts";
 import { type GitRun, gitProblem } from "./git.ts";
+import {
+	QUESTIONS_SCHEMA,
+	type Question,
+	questionLines,
+	questionsIn,
+} from "./night-questions.ts";
 import { readGit } from "./status-git.ts";
 
-/** One line: the action with its `note` (null when nothing changed), or `problem`. */
+/** One line: the action with its `note` (null when nothing changed), or `problem`.
+    `questions` only for a line that holds a question. */
 export type NightItem = {
 	readonly n: number;
 	readonly action: PostponedAction | null;
+	readonly questions: readonly Question[] | null;
 	readonly note: string | null;
 	readonly problem: string | null;
 };
@@ -42,6 +53,7 @@ export const ITEM_SCHEMA = schema.object({
 		}),
 		schema.null(),
 	),
+	questions: schema.oneOf(QUESTIONS_SCHEMA, schema.null()),
 	note: TEXT_OR_NULL,
 	problem: TEXT_OR_NULL,
 });
@@ -98,23 +110,22 @@ const noteOf = (ask: Reader, action: PostponedAction): string | null => {
 		: "not checked: the folder is gone";
 };
 
+const itemOf = (ask: Reader, line: PostponedLine): NightItem => {
+	const { n, action, problem } = line;
+	const item = { n, action, questions: null, note: null, problem };
+	if (action === null) return item;
+	if (action.kind !== QUESTION) return { ...item, note: noteOf(ask, action) };
+	const questions = questionsIn(action.command);
+	return questions === null
+		? { ...item, action: null, problem: "its question is damaged" }
+		: { ...item, questions };
+};
+
 /** The list of the repository whose git common dir is `common`; throws when it cannot be
     read. */
 export const nightItems = (common: string): NightItem[] => {
 	const ask = askOnce();
-	return postponed(common).map(({ n, action, problem }) => ({
-		n,
-		action,
-		note: action === null ? null : noteOf(ask, action),
-		problem,
-	}));
-};
-
-const dayAndTime = (date: Date): string => {
-	const day = [date.getFullYear(), date.getMonth() + 1, date.getDate()]
-		.map((part) => String(part).padStart(2, "0"))
-		.join("-");
-	return `${day} ${clockOf(date)}`;
+	return postponed(common).map((line) => itemOf(ask, line));
 };
 
 /** `text` on one line, without the characters that reorder what is shown. */
@@ -131,34 +142,65 @@ const shownCommand = (command: string): string => {
 const branchText = ({ branch, commit }: PostponedAction): string =>
 	`${branch ?? "none known"}${commit === null ? "" : ` at ${commit.slice(0, SHA_SHOWN)}`}`;
 
-const itemLines = ({ n, action, note, problem }: NightItem): string[] => {
+/** What stands under the first line of a question, or of an action. */
+const bodyLines = (
+	{ folder, place, command }: PostponedAction,
+	{ questions, note }: NightItem,
+): string[] =>
+	questions === null
+		? [
+				...(place === null || place === folder ? [] : [`acts in: ${place}`]),
+				`command: ${shownCommand(command)}`,
+				...(note === null ? [] : [`NOTE: ${note}`]),
+			]
+		: questionLines(questions);
+
+const itemLines = (item: NightItem): string[] => {
+	const { n, action, problem } = item;
 	if (action === null) return [`#${n}  cannot be read (${problem})`];
-	const { folder, place } = action;
-	const actsIn =
-		place === null || place === folder ? [] : [`acts in: ${place}`];
+	const at = new Date(action.at);
 	return [
-		`#${n}  ${dayAndTime(new Date(action.at))}  ${plain(action.kind)}`,
+		`#${n}  ${dayOf(at)} ${clockOf(at)}  ${plain(action.kind)}`,
 		...[
-			`folder: ${folder}`,
-			...actsIn,
+			`folder: ${action.folder}`,
 			`checked out: ${branchText(action)}`,
-			`command: ${shownCommand(action.command)}`,
-			...(note === null ? [] : [`NOTE: ${note}`]),
+			...bodyLines(action, item),
 		].map((line) => `    ${plain(line)}`),
 	];
 };
 
+/** `items` under a heading that counts them; nothing when there are none. */
+const sectionLines = (
+	items: readonly NightItem[],
+	what: string,
+	then: string,
+): string[] =>
+	items.length === 0
+		? []
+		: [
+				items.length === 1
+					? `1 ${what} waits for you. ${then}`
+					: `${items.length} ${what}s wait for you. ${then}`,
+				...items.flatMap((item) => ["", ...itemLines(item)]),
+				"",
+			];
+
 /** The whole list as a person reads it. */
 export const listText = (items: readonly NightItem[]): string => {
 	if (items.length === 0) return "Nothing is postponed.\n";
-	const many =
-		items.length === 1
-			? "1 action waits for you."
-			: `${items.length} actions wait for you.`;
+	const actions = items.filter(({ questions }) => questions === null);
+	const questions = items.filter((item) => item.questions !== null);
 	return [
-		`${many} Nothing here runs by itself: do each one the normal way, and it asks you first.`,
-		...items.flatMap((item) => ["", ...itemLines(item)]),
-		"",
+		...sectionLines(
+			actions,
+			"action",
+			"Nothing here runs by itself: do each one the normal way, and it asks you first.",
+		),
+		...sectionLines(
+			questions,
+			"question",
+			"Nobody answered for you: give Claude the number, and it asks the question again.",
+		),
 		"Take a line off the list with odin night list --clear <n>, or all of them with --clear all.",
 		"",
 	].join("\n");

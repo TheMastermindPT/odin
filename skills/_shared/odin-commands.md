@@ -24,6 +24,8 @@ any other value is a bad entry. How to read the shadow lines is in
 `candidate-workflow.md`, **The odin Command**.
 `"run": {"max_features": 2}` is how many features `odin run` moves at once, from 1 to 4
 (2 when left out); it is read from the main checkout.
+`"night": {"offer_from": "23:00"}` is the time from which the night is offered (**The
+Night**); left out, it never is.
 In a Python test file, Python's own `ast` decides where a test is, whether it
 exists and whether it is skipped. `"facts": {"python": "<path>"}` names the
 Python to use (from the repository root; inside the repository only an
@@ -474,16 +476,17 @@ command was stopped, 126 the command cannot start, 127 no such command.
 
 ## The Night
 
-`odin night on [--until <HH:MM>]` is for a developer who goes to sleep: a question of the
-approval hook would stop the window until the morning. While the night is on, the hook
-denies instead of asking, in every worktree and submodule of the repository. It ends by
-itself at `--until`, else at the next 08:00 of the computer's clock, never more than 12
-hours from now. `odin night` says whether it is on, `odin night off` ends it, and
-`odin status` shows a `night:` line while it is on or its list is not empty.
+`odin night on [--from <HH:MM>] [--until <HH:MM>]` is for a developer who goes to sleep: a
+question would stop the window until the morning. While the night is on, Odin's hooks deny
+instead of asking, in every worktree and submodule of the repository. It starts now, or the
+next time the computer's clock shows `--from`, and ends by itself at `--until`, else at the
+next 08:00, never more than 12 hours after its start. `odin night` says whether it is on,
+`odin night off` ends it, and `odin status` shows a `night:` line while it is on or planned
+or its list is not empty. `odin night --help` says what the night does and does not do;
+the first `odin night on` of a person says it too: tell the developer, in their language.
 
-It covers the questions of that hook only. Claude Code's own permission prompts, and the
-questions an agent asks, still wait for the developer. A window in a folder outside the
-repository, or in the folder of a bare repository, still asks.
+Claude Code's own permission prompts still wait for the developer. A window in a folder
+outside the repository, or in the folder of a bare repository, still asks.
 
 - **An action that leaves the computer** (a push, a `gh` write, a GitHub MCP write,
   `odin map publish --apply`, `odin evidence --post`, `odin cross run`) is denied and put
@@ -491,7 +494,11 @@ repository, or in the folder of a bare repository, still asks.
   The denial is policy, not a failure: do not retry it, change its flags or use another
   tool. Nothing of the command ran, so run its local steps on their own. Go on with local
   work on the approved branch, or end the turn.
-- **Any other question** (a commit off an approved branch, a new branch, a protected
+- **A question to the developer** (`AskUserQuestion`) is denied and waits on the list with
+  its options. Do not decide it, and do not ask it another way: an approval, an acceptance
+  or a waiver is only ever the developer's. Go on with work that does not depend on it, or
+  end the turn.
+- **Any other question of the approval hook** (a commit off an approved branch, a new branch, a protected
   write, `gh pr checkout`, a command the hook cannot read) is denied with its reason and
   is not listed: name what you left out in your last message.
 - **What the hook lets pass** goes on, commits on approved branches included. In a session
@@ -500,9 +507,19 @@ repository, or in the folder of a bare repository, still asks.
 `odin night list` prints the postponed actions, numbered, with the branch that was checked
 out, and a note when it has moved since or no longer holds the commit. When the command
 may be about another branch or acts in several folders, the note says that instead. It
-runs nothing: in the morning do each one the normal way, with its question. `--clear <n>`
-or `--clear all` takes lines off the list; a number is never used again. A state file or a line that cannot be read is named (exit 1), and such a state file
-counts as off. Every call prints plain text; `--get data` prints the data.
+runs nothing: in the morning do each one the normal way, with its question. The questions
+come after the actions. To ask one again, take its `questions` from
+`odin night list --get data.items` as the input of `AskUserQuestion`, then clear its line.
+`--clear <n>` or `--clear all` takes lines off the list; a number is never used again. A
+state file or a line that cannot be read is named (exit 1), and such a state file counts
+as off. Every call prints plain text; `--get data` prints the data.
+
+With `"night": {"offer_from": "23:00"}` in `.odin/config.json`, a hook asks you to offer the
+night with the developer's first message after that time, until the next 08:00 and past
+midnight too. Ask with `AskUserQuestion`, as the hook's line says. "Later" is
+`odin night later`: the offer comes back with the first message an hour later. "Not today"
+needs no command, since each evening has one offer. Nothing is offered while the night is on
+or planned.
 
 ## Removing A Worktree
 

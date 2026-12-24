@@ -27,6 +27,7 @@ import {
 	GUIDANCE_MODES,
 	MATURITY_LEVELS,
 	MUTATION_KEYS,
+	NIGHT_KEYS,
 	RATCHET_DIRECTIONS,
 	RATCHET_KEYS,
 	READ_ALLOW_KEYS,
@@ -152,6 +153,8 @@ const MUTATION = closed("mutation", MUTATION_KEYS, {
 });
 // The range 1 to 4 is the parser's alone.
 const RUN = closed("run", RUN_KEYS, { max_features: integer() });
+// So is the shape of a time of the day.
+const NIGHT = closed("night", NIGHT_KEYS, { offer_from: text() });
 
 // The id's shape, a pattern that compiles, a glob's shape, a rule path under
 // .odin/rules/, unique ids and the rule-entry cap are the parser's alone. A ratchet is
@@ -201,6 +204,7 @@ export const configSchema = (): JsonSchema => ({
 			architecture: orNull(ARCHITECTURE),
 			facts: orNull(FACTS),
 			run: orNull(RUN),
+			night: orNull(NIGHT),
 			ratchets: orNull(schema.array(RATCHET_ENTRY)),
 			maturity: orNull(schema.oneOfValues(MATURITY_LEVELS)),
 			suite: orNull(SUITE),
