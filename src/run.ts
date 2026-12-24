@@ -69,6 +69,7 @@ import {
 	withdrawAnswer,
 } from "./run-answer.ts";
 import { answerGiven } from "./run-answer-file.ts";
+import { rememberAsked } from "./run-asked.ts";
 import {
 	type Decision,
 	decisionOf,
@@ -522,15 +523,20 @@ class Run {
 	}
 
 	/** Keeps `answer` as the one its session got, and takes it out of the window's
-	    worktree, where it would count for that worktree's feature. The panels here that
-	    show its question and that nobody answers any more go (run-panels.ts). */
+	    worktree, where it would count for that worktree's feature. The panels that show
+	    its question and that nobody answers any more go (run-panels.ts). */
 	#handOver(step: Step, { answer, asked }: Brought): void {
 		if (answer === null) return;
 		const who = this.#who();
 		keepAnswer(this.#repo, step.id, answer);
 		if (asked === null) return;
-		dropAskedPanels(this.#repo, asked, who);
+		for (const repo of this.#checkouts) dropAskedPanels(repo, asked, who);
 		if (this.#from !== null) dropAnswerTo(this.#from, asked);
+	}
+
+	/** The checkouts whose windows may show a question of this run. */
+	get #checkouts(): readonly Repo[] {
+		return this.#from === null ? [this.#repo] : [this.#repo, this.#from];
 	}
 
 	/** The window that answered last, and which sessions are open. */
@@ -910,9 +916,9 @@ class Run {
 
 	/** The stop for a decision, with its id. A dry run leaves nothing to answer. */
 	#askPerson(plan: Plan & { readonly kind: "person" }): CommandResult {
-		const decision = this.#call.isDry
-			? null
-			: decisionOf(this.#repo.root, plan);
+		const { root } = this.#repo;
+		const decision = this.#call.isDry ? null : decisionOf(root, plan);
+		if (decision?.scope !== undefined) rememberAsked(root, decision.scope);
 		return this.#stop("person", plan, plan.decision, decision);
 	}
 
@@ -1025,8 +1031,14 @@ class Run {
 		for (const line of gate.lines) this.#say(part, line);
 		// The mark that is there may be all that names the feature a renamed branch hides.
 		if (!isHidden) markStarted(root, feature);
-		dropOverlapPanels(this.#repo, this.#who());
+		this.#dropOverlaps();
 		return null;
+	}
+
+	/** Removes the overlap panels that are over, now that the feature started. */
+	#dropOverlaps(): void {
+		const who = this.#who();
+		for (const repo of this.#checkouts) dropOverlapPanels(repo, who);
 	}
 
 	/** The checkout whose hook keeps the developer's answers. */

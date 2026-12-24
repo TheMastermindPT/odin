@@ -81,7 +81,10 @@ export type KeptDecision = {
 	/** The slice file it is about; null for the whole feature. */
 	readonly file: string | null;
 	readonly grants: "accept" | "approve" | null;
-	/** For an approval: the text of each contract file it was asked about, by its real
+	/** What a yes would have proven, also when the answer is none; absent when the
+	    question offered none, or an older odin kept it. */
+	readonly asks?: "accept" | "approve";
+	/** For an approval: the text of each contract file when it was asked, by its real
 	    path. */
 	readonly contracts?: { readonly [path: string]: string };
 	/** For an acceptance: the commits that the work stood at when it was asked. */

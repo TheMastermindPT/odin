@@ -116,6 +116,24 @@ describe("a window that closed with a panel open, in the feature's own worktree"
 	);
 
 	it(
+		"the same, shown in the main checkout that drives the run",
+		() => {
+			const w = twoWorktrees();
+			const stop = run(w, [`--worktree=${w.dir}`], {
+				dir: w.main,
+				during: turn(w, 1, `ODIN-QUESTION ${GAMES}`),
+			});
+			shown(w.main, "closed", stop.data.asked);
+			run(w, [`--answer-to=${stop.data.id}`, "--answer=Old"], {
+				dir: w.main,
+				during: turn(w, 2, "Done."),
+			});
+			expect(markersOf(w)).toEqual([]);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"a question that is not odin run's stops it, with the way out, and is never listed as nothing",
 		() => {
 			const w = twoWorktrees();
@@ -207,6 +225,9 @@ describe("a branch that was renamed while a decision waits", () => {
 			expect(notesOf(run(w, ["--questions"]))).toHaveLength(1);
 			git(w.main, "merge", "-q", "--no-ff", "-m", "merge", "feat/next-work");
 			for (const call of callsIn(w)) expect(notesOf(call)).toEqual([]);
+			// The contract changed since: that acceptance is void, and work is owed again.
+			approvedAgain(w);
+			expect(notesOf(run(w, ["--questions"]))).toHaveLength(1);
 		},
 		TIMEOUT,
 	);
@@ -507,8 +528,11 @@ describe("an answer that is used too late", () => {
 				/"Start anyway" was given at .*only one of the last 15 min counts.*asked again/,
 			);
 			expect(w.claude.calls()).toEqual([]);
+			// A panel of a window that closed in the main checkout is over with the start.
+			shown(w.main, "closed", asked);
 			start(0);
 			expect(w.claude.calls()).toHaveLength(1);
+			expect(markersOf(w)).toEqual([]);
 		},
 		TIMEOUT,
 	);

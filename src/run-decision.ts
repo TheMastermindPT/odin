@@ -1,5 +1,5 @@
 // run-decision.ts: the decisions of `odin run` that no session asked, such as whether the
-// developer accepts a slice. Nothing is stored for them: `odin next` gives them again for
+// developer accepts a slice. No list of them is stored: `odin next` gives them again for
 // as long as they are owed, so a closed window loses none. One is
 //   named      by an id, `3f9a1c2e.d`, made of the worktree, the step, its commit and the
 //              contracts or commits that a yes would cover (run-asked.ts), so it stays the
@@ -11,7 +11,7 @@
 //              the language or the words of the question (hooks/record-cycle-event.mjs);
 //   kept       by keepDecision: the answer moves from the window's checkout to the worktree
 //              that it is about, with `decision`, which says what it may prove
-//              (skills/_shared/approval.mjs answerFor). What it may prove comes from the
+//              (skills/_shared/approval.mjs judgeAnswers). What it may prove comes from the
 //              label that the hook saw, when it is Odin's own word for word, and from
 //              nothing else: the words that the window gives with --answer prove nothing.
 //              Any other label proves nothing, and is kept as it was. An answer the hook did not see
@@ -54,7 +54,7 @@ import { toEnvelope } from "./contract.ts";
 import { nextCommand, nextResult } from "./next.ts";
 import type { AbsPath } from "./packet-types.ts";
 import { dropAnswer, lateText, putAnswer, readAnswerOf } from "./run-answer.ts";
-import { askedAbout, coversText, keyOf, type Scope } from "./run-asked.ts";
+import { askedAbout, coversText, type Scope } from "./run-asked.ts";
 import { isFollowed, logAt, pathsOf } from "./run-fleet.ts";
 import { openSessions } from "./run-host.ts";
 import { type Interruption, interruptionOf } from "./run-interrupted.ts";
@@ -89,7 +89,9 @@ export type Decision = {
 	/** The slice file it is about (a real path); null for the whole feature. */
 	readonly file: string | null;
 	readonly choices: readonly Choice[];
-	/** What an answer that proves something is about (run-asked.ts). */
+	/** What a yes proves; null or absent when no choice proves anything. */
+	readonly asks?: KeptDecision["grants"];
+	/** What such a yes is about (run-asked.ts). */
 	readonly scope?: Scope;
 	/** The input of AskUserQuestion as JSON. */
 	readonly asked: string;
@@ -225,9 +227,9 @@ export const decisionOf = (root: AbsPath, plan: Plan): Decision | null => {
 	if (plan.kind !== "person" || NOT_OURS.has(plan.state)) return null;
 	const { state, label, next, decision, feature, slice_file: file } = plan;
 	const choices = CHOICES[state]?.(decision) ?? OTHER_CHOICES;
-	const grants = choices.find((one) => one.grants !== null)?.grants ?? null;
-	const own = { feature, file: fileOf(root, file) };
-	const scope = askedAbout(root, { ...own, grants, toApprove: plan.toApprove });
+	const asks = choices.find((one) => one.grants !== null)?.grants ?? null;
+	const own = { feature, file: fileOf(root, file), asks };
+	const scope = askedAbout(root, { ...own, toApprove: plan.toApprove });
 	const text = `${questionOf(plan, decision, choices)}${coversText(scope)}`;
 	return {
 		label,
@@ -241,7 +243,7 @@ export const decisionOf = (root: AbsPath, plan: Plan): Decision | null => {
 			state,
 			label,
 			next,
-			keyOf(scope),
+			[Object.entries(scope.contracts ?? {}), scope.commits],
 		]),
 	};
 };
@@ -702,7 +704,7 @@ const keptAs = (
 	{ last, question, picked }: NonNullable<ReturnType<typeof heard>>,
 	{ path, decision, chosen }: Found & { readonly chosen: Choice | null },
 ): LastAnswer => {
-	const { id, state, feature, file, scope = {} } = decision;
+	const { id, state, feature, file, asks = null, scope } = decision;
 	const grants = chosen?.grants ?? null;
 	return {
 		at: last.at,
@@ -711,7 +713,7 @@ const keptAs = (
 		questions: [{ ...question, answer: picked }],
 		decision: {
 			...{ id, state, feature, file, grants },
-			...(grants === null ? {} : scope),
+			...(asks === null ? {} : { asks, ...scope }),
 		},
 	};
 };
