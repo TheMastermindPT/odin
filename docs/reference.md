@@ -115,6 +115,8 @@ Running `/odin:init` writes `.odin/config.json` with `"$schema": "./config.schem
 
 `suite.command` and `mutation.command` start one program, without a shell. A command that joins steps or redirects output (`&&`, `||`, `;`, `|`, `>`) is refused, because only its first part would run: put the steps in one script and name that script, like `["npm", "run", "check"]`. `odin init`, `odin doctor`, `odin queue` and `odin suite-proof` name such a command, and `odin init --suite "<command>" --write` replaces a saved suite command. `$VAR` and backticks are refused only when typed without quotes in `odin init --suite`; in the config file they are plain text and are never expanded. In `--suite`, write a Windows path with `/` or in single quotes.
 
+pytest runs its tests one after another unless pytest-xdist is installed and `-n` asks for more processes. When `suite.command` runs pytest without them, `odin doctor` adds a note with the install command and the command to use, like `["pytest", "-n", "auto"]`. Tests that share files, a port or a database can fail when they run at once, so run the suite both ways and compare the results before you save it. The note never changes doctor's verdict.
+
 ```json
 {
 	"$schema": "./config.schema.json",
@@ -172,6 +174,8 @@ Odin ships with **zero npm runtime dependencies** (verified on Windows, Ubuntu, 
 | **ast-grep 0.23.1+** | Required for JS/TS tests | Decides where a JavaScript or TypeScript test is, whether it exists and how it is skipped, in `odin preflight` and the checks of earlier proofs, pins and renames. Without it a slice with such tests stops as a broken setup and names the install command (`npm i @ast-grep/cli -g`, or `brew install ast-grep` on macOS); `odin doctor` and `odin init` say so before. An ast-grep inside the repository, such as a dev dependency in `node_modules`, never runs: anyone who changes the code could change it. Projects with no JS/TS tests do not need it; it also runs `.odin/rules/` ratchets and faster structural search |
 | **ripgrep (`rg`)**, **`opengrep`**, **`jscpd`**, **`likec4`**, **`osv-scanner`** | Optional | Faster structural search, taint/pattern checks, duplicate-fence detection, architecture conformance, and opt-in vulnerability audits (probed by `odin doctor --tools`; absent tools report honestly and never pass silently) |
 | **Project test & quality tools** (`vitest`, `jest`, `playwright`, `pytest`, `biome`, `dependency-cruiser`, `knip`, `stryker`, etc.) | Project-dependent | Run by preflight, `reprove-red`, and review gates when present in your repo. Native presets cover Vitest, Jest, Playwright, and pytest; other stacks (Go, Rust, Bun, `node --test`) work via `-- <cmd>` or `.odin/config.json` `runners` |
+
+`odin init` lists the optional tools that would help your repository and are missing, at most five, each with what it adds and its install command. It installs nothing: `/odin:init` asks which ones you want and runs only those. `odin doctor` also finds a project tool that is installed in a subfolder, such as `web/`, and names the folder.
 
 </details>
 

@@ -36,6 +36,8 @@
 //                  text when the detected command runs one
 //   data.mutation  `{ detected, from, configured, note }`: the same for
 //                  `mutation.command` (init-mutation.ts), which init never writes
+//   data.tools     the optional tools that would help this repository and are missing,
+//                  at most five (init-tools.ts); init only lists them, it installs none
 //
 // `--suite "<command>"` sets `suite.command` to the command's words, split as odin
 // splits command lines (shell-word.mjs); written only with --write. A blank command, one
@@ -99,6 +101,7 @@ import {
 import { detectMutation } from "./init-mutation.ts";
 import { aheadOfUpstream, START_VALUES, startOf } from "./init-start.ts";
 import { detectSuite, suiteWords } from "./init-suite.ts";
+import { helpfulTools } from "./init-tools.ts";
 import { odinDirOf, replaceFile } from "./odin-dir.ts";
 import { type Repo, readGit, readRepo } from "./status-git.ts";
 import { unifiedDiff } from "./text-diff.ts";
@@ -155,6 +158,15 @@ const DATA_SCHEMA = schema.object({
 		configured: WORDS_OR_NULL,
 		note: schema.oneOf(schema.null(), schema.string()),
 	}),
+	tools: schema.array(
+		schema.object({
+			name: schema.string(),
+			adds: schema.string(),
+			install: schema.oneOf(schema.null(), schema.string()),
+			page: schema.string(),
+			folder: schema.oneOf(schema.null(), schema.string()),
+		}),
+	),
 });
 
 /** One file init would write: where, as shown and on disk, and its text before (undefined:
@@ -362,6 +374,8 @@ const teamPlan = (at: Setup): IgnorePlan => {
 type Plan = {
 	readonly files: readonly Planned[];
 	readonly config: object;
+	/** The proposed config as Odin reads it. */
+	readonly parsed: OdinConfig;
 	/** True when no config file counts here before this run. */
 	readonly firstTime: boolean;
 	/** The `suite.command` the config holds before this run. */
@@ -427,6 +441,7 @@ const plan = (at: Setup): Plan => {
 		: [];
 	return {
 		config: proposed.config,
+		parsed: proposed.parsed,
 		firstTime: text === undefined,
 		configuredSuite: current.parsed.suite.command,
 		configuredMutation: current.parsed.mutation.command,
@@ -480,8 +495,21 @@ const tourOf = (repo: Repo, setup: Plan) => {
 	const project = { root: repo.root, paths: listFiles(repo.root) };
 	const suite = detectSuite(project, setup.configuredSuite);
 	const mutation = detectMutation(repo.root, setup.configuredMutation);
+	const tools = helpfulTools({
+		...project,
+		config: setup.parsed,
+		env: process.env,
+		platform: process.platform,
+	});
 	return {
-		data: { first_time: setup.firstTime, start, start_item, suite, mutation },
+		data: {
+			first_time: setup.firstTime,
+			start,
+			start_item,
+			suite,
+			mutation,
+			tools,
+		},
 		diagnostics,
 	};
 };

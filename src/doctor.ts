@@ -24,11 +24,13 @@
 // and the checks that need the file list are unknown.
 //
 // `data.checks` holds `{ id, status, summary, detail? }` in a fixed order; `data.tools`
-// holds `{ name, present, path? }` for the optional tools, only looked up (doctor-tools.ts),
-// and never part of the verdict. With `--tools` each present tool also gets `version`
+// holds `{ name, present, path?, folder? }` for the optional tools, only looked up
+// (doctor-tools.ts; `folder` the subfolder a project linter was found in, tool-folders.ts),
+// and never part of the verdict. `data.notes` holds advice that is no check either: a
+// pytest suite that can only use one core (doctor-pytest.ts). With `--tools` each present tool also gets `version`
 // (its own `--version` run with a timeout, a project linter's package.json, agy never
 // run) and each absent one `install`, a hint for this OS that Odin never runs.
-// `data.lines` holds one readable line per check, then one `info` line for the tools,
+// `data.lines` holds one readable line per check, then one `info` line per note and one for the tools,
 // then with `--tools` one `info` line per tool, then the `NEXT:` line derived from the
 // envelope's `next` (next-step.ts) (`odin doctor --get data.lines`).
 
@@ -43,6 +45,7 @@ import {
 	CHECK_STATUSES,
 	type Check,
 	type CheckStatus,
+	type ConfigRead,
 	configCheck,
 	type FileList,
 	gitCheck,
@@ -54,6 +57,7 @@ import {
 	readConfig,
 	worst,
 } from "./doctor-checks.ts";
+import { pytestNote } from "./doctor-pytest.ts";
 import { pythonCheck } from "./doctor-python.ts";
 import { runnersCheck } from "./doctor-runners.ts";
 import {
@@ -72,6 +76,7 @@ import {
 } from "./git.ts";
 import { guidanceStaleness } from "./guidance-staleness.ts";
 import { doctorNext } from "./next-step.ts";
+import { toolFolders } from "./tool-folders.ts";
 
 const USAGE = "odin doctor [--tools]";
 
@@ -98,6 +103,7 @@ const TOOL = schema.object(
 		path: schema.string(),
 		version: schema.string(),
 		install: schema.string(),
+		folder: schema.string(),
 	},
 	["name", "present"],
 );
@@ -106,6 +112,7 @@ const DATA_SCHEMA = schema.object({
 	root: schema.string(),
 	checks: schema.array(CHECK),
 	tools: schema.array(TOOL),
+	notes: schema.array(schema.string()),
 	lines: schema.array(schema.string()),
 });
 
@@ -142,7 +149,7 @@ const trackedFilesOf = (root: string, files: FileList): FileList => {
 const runChecks = (
 	cwd: string,
 	env: NodeJS.ProcessEnv,
-): { root: string; checks: Check[] } => {
+): Repo & { readonly checks: Check[]; readonly config: ConfigRead } => {
 	const version = runGit(cwd, ["--version"]);
 	const top = topRun(cwd);
 	const { root, files } = repoOf(cwd, version, top);
@@ -151,6 +158,8 @@ const runChecks = (
 	const gitConfig = (...args: string[]) => runGit(root, ["config", ...args]);
 	return {
 		root,
+		files,
+		config,
 		checks: [
 			nodeCheck({
 				version: process.versions.node,
@@ -173,8 +182,25 @@ const runChecks = (
 	};
 };
 
+/** Where the repository's project tools may be installed: only its root when its files
+    cannot be listed. */
+const foldersOf = (
+	root: string,
+	files: FileList,
+	config: ConfigRead,
+): readonly string[] =>
+	"why" in files
+		? [""]
+		: toolFolders(
+				root,
+				files.paths,
+				config.kind === "valid" ? config.config : undefined,
+			);
+
 const lineOf = ({ status, id, summary }: Check): string =>
 	`${status.padEnd(7)} ${id}: ${summary}`;
+
+const noteLine = (note: string): string => `${"info".padEnd(7)} ${note}`;
 
 /** `doctor: 6 ok, 1 problem (config), 1 unknown (runners)`. */
 const summaryOf = (checks: readonly Check[]): string => {
@@ -206,9 +232,11 @@ export const runDoctor = ({
 	tools: probe,
 }: DoctorPlace): CommandResult => {
 	requireFolder(cwd);
-	const { root, checks } = runChecks(cwd, env);
+	const { root, checks, files, config } = runChecks(cwd, env);
 	const { verdict, exitCode } = VERDICT[worst(checks.map((c) => c.status))];
-	const tools = toolsOf(root, env, probe);
+	const tools = toolsOf(root, env, probe, foldersOf(root, files, config));
+	const note = pytestNote(root, config, env);
+	const notes = note === null ? [] : [note];
 	const next = doctorNext(checks);
 	return {
 		status: "ok",
@@ -219,8 +247,10 @@ export const runDoctor = ({
 			root,
 			checks,
 			tools,
+			notes,
 			lines: [
 				...checks.map(lineOf),
+				...notes.map(noteLine),
 				toolsLine(tools),
 				...toolLines(tools),
 				`NEXT: ${next}`,

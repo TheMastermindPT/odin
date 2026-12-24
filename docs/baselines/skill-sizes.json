@@ -85,10 +85,10 @@
 	},
 	{
 		"skill": "init",
-		"skill_md_bytes": 7914,
+		"skill_md_bytes": 8653,
 		"references_bytes": 0,
-		"total_bytes": 7914,
-		"est_tokens": 1979
+		"total_bytes": 8653,
+		"est_tokens": 2164
 	},
 	{
 		"skill": "issue",
