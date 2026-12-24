@@ -13,13 +13,18 @@
 // A run that waited for the usage limit takes a place again before it goes on
 // (roomWithin), so that the limit holds then too.
 //
-// Importable: maxFeatures, othersAt, startWithin, roomWithin, runningPaths.
+// Near Claude's weekly usage limit fewer may run (run-week.ts): the limit is then lower
+// than `run.max_features`, and may be 0.
+//
+// Importable: runConfig, maxFeatures, othersAt, startWithin, roomWithin, runningPaths,
+// featuresRun.
 
 import { basename, join } from "node:path";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import {
 	loadOdinConfig,
 	OdinConfigError,
+	type RunConfig,
 } from "../skills/_shared/odin-config.mjs";
 import { takeLock } from "./preserve-lock.ts";
 import { pidOf } from "./process-alive.ts";
@@ -32,15 +37,18 @@ import type { Repo } from "./status-git.ts";
 type Home = Pick<Repo, "commonDir" | "root">;
 type Lock = ReturnType<typeof takeLock>;
 
-/** `run.max_features` for the repository of `repo`. */
-export const maxFeatures = (repo: Home): number => {
+/** The `run` settings for the repository of `repo`. */
+export const runConfig = (repo: Home): RunConfig => {
 	try {
-		return loadOdinConfig(mainOf(repo) ?? repo.root).run.max_features;
+		return loadOdinConfig(mainOf(repo) ?? repo.root).run;
 	} catch (error) {
 		if (error instanceof OdinConfigError) throw new Stopped(error.message);
 		throw error;
 	}
 };
+
+/** `run.max_features` for the repository of `repo`. */
+export const maxFeatures = (repo: Home): number => runConfig(repo).max_features;
 
 const newestOf = (log: RunLog): Newest | null => {
 	try {
@@ -123,18 +131,39 @@ const startLock = (repo: Home, sleep: (ms: number) => void): Lock => {
 	}
 };
 
+/** `1 feature runs`, `2 features run`. */
+export const featuresRun = (count: number): string =>
+	count === 1 ? "1 feature runs" : `${count} features run`;
+
+/** Why nothing starts beside `others`: `why` names the setting that says so, and `until`
+    from when on one may start that allows none now. */
+const fullText = (
+	others: readonly Running[],
+	why: string,
+	until: string | null,
+): string => {
+	if (until !== null)
+		return `nothing new may start now: ${why}, so nothing was started or sent. Give the same command again from ${until} on`;
+	const names = others.map(({ name }) => name).join(", ");
+	return `${featuresRun(others.length)} already: ${names}; ${why}, so nothing was started or sent. Give the same command again when one of them stops`;
+};
+
 /** The lock that `take` gives for the worktree of `repo`, when fewer features than
     `limit` are at work in the others; else a Stopped that names them, with the worktree
-    left as it was. */
+    left as it was. `why` and `until`: see fullText. */
 export const startWithin = (
 	repo: Home,
 	limit: number,
 	{
 		take,
 		sleep,
+		why = `run.max_features allows ${limit}`,
+		until = null,
 	}: {
 		readonly take: () => Lock;
 		readonly sleep: (ms: number) => void;
+		readonly why?: string;
+		readonly until?: string | null;
 	},
 ): Lock => {
 	const start = startLock(repo, sleep);
@@ -143,13 +172,8 @@ export const startWithin = (
 		try {
 			const others = othersAt(repo);
 			if (others.length < limit) return own;
-			const names = others.map(({ name }) => name).join(", ");
-			const count =
-				others.length === 1
-					? "1 feature runs"
-					: `${others.length} features run`;
 			throw new Stopped(
-				`${count} already: ${names}; run.max_features allows ${limit}, so nothing was started or sent. Give the same command again when one of them stops`,
+				fullText(others, why, until),
 				others.map(({ detail }) => detail),
 			);
 		} catch (error) {

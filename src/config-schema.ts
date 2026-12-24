@@ -41,6 +41,8 @@ import {
 	SECRETS_KEYS,
 	SUITE_KEYS,
 	TOP_KEYS,
+	WEEKLY_KEYS,
+	WEEKLY_STEP_KEYS,
 } from "../skills/_shared/odin-config.mjs";
 import { SECRET_RULE_IDS } from "../skills/_shared/secret-rules.mjs";
 import { type JsonSchema, SCHEMA_DIALECT, schema } from "./contract.ts";
@@ -152,10 +154,23 @@ const SUITE = closed("suite", SUITE_KEYS, {
 const MUTATION = closed("mutation", MUTATION_KEYS, {
 	command: orNull(schema.array(text())),
 });
-// The range 1 to 4 is the parser's alone.
-const RUN = closed("run", RUN_KEYS, { max_features: integer() });
-// So is the shape of a time of the day.
+// The shape of a time of the day is the parser's alone.
 const NIGHT = closed("night", NIGHT_KEYS, { offer_from: text() });
+// The ranges of these numbers are the parser's alone.
+const WEEKLY_STEP = closed(
+	"run.weekly_limit.steps[]",
+	WEEKLY_STEP_KEYS,
+	{ from: integer(), max_features: integer() },
+	WEEKLY_STEP_KEYS,
+);
+const WEEKLY = closed("run.weekly_limit", WEEKLY_KEYS, {
+	steps: schema.array(WEEKLY_STEP),
+	ignore_if_reset_within_hours: integer(),
+});
+const RUN = closed("run", RUN_KEYS, {
+	max_features: integer(),
+	weekly_limit: WEEKLY,
+});
 
 // The id's shape, a pattern that compiles, a glob's shape, a rule path under
 // .odin/rules/, unique ids and the rule-entry cap are the parser's alone. A ratchet is

@@ -101,8 +101,18 @@ export type FactsConfig = {
 	readonly astGrep?: string;
 };
 
-/** `.odin/config.json` "run": how many features `odin run` moves at once. */
-export type RunConfig = { readonly max_features: number };
+/** `.odin/config.json` "run": how many features `odin run` moves at once, and how that
+    falls near Claude's weekly usage limit: from `from` percent on, `max_features`. */
+export type RunConfig = {
+	readonly max_features: number;
+	readonly weekly_limit: {
+		readonly steps: readonly {
+			readonly from: number;
+			readonly max_features: number;
+		}[];
+		readonly ignore_if_reset_within_hours: number;
+	};
+};
 
 /** `.odin/config.json` "night": the time of the day from which Claude offers the night
     (`23:00`), or null for no offer. */
@@ -154,6 +164,8 @@ export declare const MUTATION_KEYS: readonly (keyof MutationConfig)[];
 export declare const FACTS_KEYS: readonly (keyof FactsConfig)[];
 export declare const RUN_KEYS: readonly (keyof RunConfig)[];
 export declare const NIGHT_KEYS: readonly (keyof NightConfig)[];
+export declare const WEEKLY_KEYS: readonly (keyof RunConfig["weekly_limit"])[];
+export declare const WEEKLY_STEP_KEYS: readonly (keyof RunConfig["weekly_limit"]["steps"][number])[];
 /** One `ratchets` pattern entry. */
 export declare const RATCHET_KEYS: readonly (keyof PatternRatchetEntry)[];
 /** One `ratchets` rule entry. */

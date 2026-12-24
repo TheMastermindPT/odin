@@ -9,6 +9,7 @@
 //   slot-<n>/<turn>.run            the pid of the process that runs the command
 //                                  (queue-launch.ts), its time renewed every few seconds
 //   slot-<n>/<turn>.done           the turn is over
+//   short.json                     how long calls waited for room by now (queue-shortage.ts)
 //
 // Only the newest turn of a slot counts. Nobody ever deletes it: the next caller makes the
 // turn after it, and the system lets one process make that file. So two callers that find
@@ -30,8 +31,8 @@
 // This is no use of preserve-lock.ts, which refuses a second run instead of letting it
 // wait, and which trusts a pid alone.
 //
-// Importable: Queue, releaseSlot, startRun, showLife, isHolding, attempt, drop, Holder,
-// Turn, TurnPath.
+// Importable: Queue, releaseSlot, startRun, showLife, isHolding, runsBeside, attempt, drop,
+// Holder, Turn, TurnPath.
 
 import {
 	existsSync,
@@ -73,6 +74,8 @@ export type Turn =
 			readonly holders: readonly Holder[];
 	  };
 
+/** The folder of a slot. */
+const SLOT = /^slot-\d+$/;
 const QUIET_MS = 60_000;
 /** How far the system's start time of a process may be off. */
 const START_SLACK_MS = 2_000;
@@ -260,6 +263,20 @@ export const isHolding = (root: Folder, held: TurnPath): boolean =>
 	!isDone(held) &&
 	hasProcess(held, claimOf(held)) === true;
 
+/** Whether the command of another turn than `held` runs in the queue of `root` now. */
+export const runsBeside = (root: Folder, held: TurnPath): boolean =>
+	namesIn(root)
+		.filter((name) => SLOT.test(name))
+		.map((name) => join(root, name))
+		.map((dir) => join(dir, String(newestTurn(dir))))
+		.some(
+			(other) =>
+				resolve(other) !== resolve(held) &&
+				existsSync(`${other}.run`) &&
+				!isDone(other) &&
+				hasProcess(other, claimOf(other)) === true,
+		);
+
 /** How often this process got in line: two tickets of one process never share a name. */
 let joined = 0;
 
@@ -368,7 +385,7 @@ export class Queue {
 	/** Every slot that a caller made so far. */
 	#slots(): readonly Slot[] {
 		return namesIn(this.#at.root)
-			.filter((name) => /^slot-\d+$/.test(name))
+			.filter((name) => SLOT.test(name))
 			.map((name) => this.#slot(name));
 	}
 

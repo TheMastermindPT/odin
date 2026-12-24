@@ -55,8 +55,11 @@
 // root), before any it would look for (facts/python-find.mjs, facts/ast-grep-find.mjs);
 // looked up when left out.
 //
-// `run` holds `{ max_features? }`: how many features `odin run` moves at once in this
-// repository, 1 to 4 (src/run-limit.ts); 2 when left out. `odin map plan` reads it too.
+// `run` holds `{ max_features?, weekly_limit? }`. `max_features`: how many features
+// `odin run` moves at once in this repository, 1 to 4 (src/run-limit.ts); 2 when left out.
+// `odin map plan` reads it too. `weekly_limit`: `{ steps?, ignore_if_reset_within_hours? }`,
+// how that number falls near Claude's weekly usage limit (src/run-week.ts). A step
+// `{ from, max_features }` counts from that percent of the week on; 0 starts nothing new.
 //
 // `night` holds `{ offer_from? }`: the time of the day, like "23:00", from which Claude
 // offers the night with the developer's next message (hooks/offer-night.mjs); null, no
@@ -541,26 +544,69 @@ const factsOf = (section) => {
 };
 
 // `run.max_features`: how many features `odin run` moves at once (src/run-limit.ts).
-const RUN_DEFAULTS = { max_features: 2 };
+// `run.weekly_limit`: fewer of them near Claude's weekly usage limit (src/run-week.ts).
+const WEEKLY_DEFAULTS = {
+	steps: [{ from: 90, max_features: 2 }],
+	ignore_if_reset_within_hours: 12,
+};
+const RUN_DEFAULTS = { max_features: 2, weekly_limit: WEEKLY_DEFAULTS };
 export const RUN_KEYS = Object.keys(RUN_DEFAULTS);
+export const WEEKLY_KEYS = Object.keys(WEEKLY_DEFAULTS);
+export const WEEKLY_STEP_KEYS = ["from", "max_features"];
 const RUN_EXAMPLE = ` — example: ${JSON.stringify(RUN_DEFAULTS)}`;
 const MOST_FEATURES = 4;
+const HOURS_OF_WEEK = 168;
 
-const RUN_FIELDS = [
-	[
-		"max_features",
-		(value) => Number.isInteger(value) && value >= 1 && value <= MOST_FEATURES,
-		(value) =>
-			`must be a whole number from 1 to ${MOST_FEATURES}, got ${JSON.stringify(value)}`,
-	],
+/** The rule of a field that is a whole number from `min` to `max` (see rejectBadField). */
+const wholeNumber = (key, min, max) => [
+	key,
+	(value) => Number.isInteger(value) && value >= min && value <= max,
+	(value) =>
+		`must be a whole number from ${min} to ${max}, got ${JSON.stringify(value)}`,
 ];
+
+const RUN_FIELDS = [wholeNumber("max_features", 1, MOST_FEATURES)];
+const WEEKLY_FIELDS = [
+	[
+		"steps",
+		Array.isArray,
+		(value) => `must be a list, got ${JSON.stringify(value)}`,
+	],
+	wholeNumber("ignore_if_reset_within_hours", 0, HOURS_OF_WEEK),
+];
+const WEEKLY_STEP_FIELDS = [
+	wholeNumber("from", 1, 100),
+	wholeNumber("max_features", 0, MOST_FEATURES),
+];
+
+/** One checked step of `run.weekly_limit.steps`: both keys must be there. */
+const weeklyStepOf = (step, i) => {
+	const where = `run.weekly_limit.steps[${i}]`;
+	if (!isObject(step)) throw new OdinConfigError(`${where} must be an object`);
+	rejectUnknownKey(where, step, WEEKLY_STEP_KEYS);
+	const given = { from: step.from, max_features: step.max_features };
+	rejectBadField(where, given, WEEKLY_STEP_FIELDS);
+	return given;
+};
+
+/** The checked `run.weekly_limit`, each key left out at its default. */
+const weeklyOf = (section) => {
+	const where = "run.weekly_limit";
+	if (!isObject(section))
+		throw new OdinConfigError(`${where} must be an object`);
+	rejectUnknownKey(where, section, WEEKLY_KEYS);
+	rejectBadField(where, section, WEEKLY_FIELDS);
+	const weekly = { ...WEEKLY_DEFAULTS, ...section };
+	return { ...weekly, steps: weekly.steps.map(weeklyStepOf) };
+};
 
 /** The checked `run` section, each key left out at its default. */
 const runOf = (section) => {
 	if (!isObject(section)) throw new OdinConfigError("run must be an object");
 	rejectUnknownKey("run", section, RUN_KEYS);
 	rejectBadField("run", section, RUN_FIELDS);
-	return { ...RUN_DEFAULTS, ...section };
+	const run = { ...RUN_DEFAULTS, ...section };
+	return { ...run, weekly_limit: weeklyOf(run.weekly_limit) };
 };
 
 // `night.offer_from`: from when in the evening Claude may offer the night
@@ -1030,7 +1076,7 @@ export const loadOdinConfig = (root) => {
 			guidance: { ...GUIDANCE_DEFAULTS },
 			architecture: { ...ARCHITECTURE_DEFAULTS },
 			facts: { ...FACTS_DEFAULTS },
-			run: { ...RUN_DEFAULTS },
+			run: runOf({}),
 			night: { ...NIGHT_DEFAULTS },
 			ratchets: [],
 			maturity: DEFAULT_MATURITY,
