@@ -8,9 +8,10 @@
 //
 // None, two, a malformed one or text after it is `no-result-line`.
 //
-// The rest of the report is read for doubt alone (doubtIn): a word that says more than the
-// line admits makes it `contradicts`, and a person is asked. That reading can never make a
-// report clean.
+// The rest of the report can only contradict that line, and only by a blocker or a
+// `needs-run:` line in the form those agent files give (SHAPES), against a count of 0: the
+// report is then `contradicts`, and a person is asked. Prose never is read: a blocker told
+// only in prose, under a line that counts none, is not seen.
 //
 // A reviewer proves that it read its packet by the packet's line count and its last line
 // that has a letter or a digit, compared by letters and digits alone.
@@ -107,63 +108,35 @@ const NO_LINE = {
 
 // ---- doubt ----------------------------------------------------------------------
 
-/** The only ways to say that there is none: "no blockers" or "0 violations found" as a whole
-    phrase, and "blockers: 0" or "violations: none" at the end of a line, cell or sentence.
-    Any other use of the words is a doubt. */
-const DENIALS =
-	/\b(?:no|0) (?:blockers?|violations?)(?: found| reported)?(?=[ \t]*(?:$|[.,;:)|]|and\b))|\b(?:blockers?|violations?): (?:0|none)(?=[ \t]*(?:$|[;)|]|\.(?:\s|$)))/gim;
+/** A line of a report that states a blocker or a check, as the agent files' **Output**
+    sections write it, with no emphasis or backticks. */
+const SHAPES = {
+	blocker: [
+		// A row of the findings table: its third cell is the severity.
+		/^\s*\|(?:(?:\\.|[^|\\])*\|){2}\s*blocker\s*\|/i,
+		// A finding of slice-verifier: "V1 (Decisions, violation): ...".
+		/^[\s#\d.)-]*V\d+\W+(?:Decisions|Cross-slice|Research)\W+violation\b/i,
+		// Its summary row: "- Decisions: VIOLATION: V1 ...", after a warning or not.
+		/^[\s-]*(?:Decisions|Cross-slice|Research): (?:.*; ?)?VIOLATION:? V\d/i,
+	],
+	"needs-run": [/^[\s#\d.)-]*needs-run:\s*(?!none\b|0\b)\S/i],
+};
 
-const PARTIAL =
-	/\b(?:partial(?:ly)?|partly|in part|incomplete|unavailable|not (?:\w+ )?read)\b/i;
-/** The line is about the review itself: the same words are common about code. */
-const OF_THE_REVIEW = /\b(?:inspection|packet)\b/i;
-const NOT_INSPECTED =
-	/\bnot (?:\w+ )?(?:inspected|reviewed)\b|\b(?:did|could) not (?:\w+ )?(?:inspect|read|review)\b/i;
-
-/** Each word of doubt: whether the text has it, and whether the result line admits it. */
-const DOUBTS = [
-	{
-		word: "blocker",
-		isIn: (text) =>
-			/\b(?:blockers?|violations?)\b/i.test(text.replace(DENIALS, "")),
-		isAdmitted: ({ blockers }) => blockers > 0,
-	},
-	{
-		word: "failed",
-		isIn: (text) => /\bresult\b(?: is| was)?\W*failed\b/i.test(text),
-		isAdmitted: ({ blockers, inspection }) =>
-			blockers > 0 || inspection !== "complete",
-	},
-	{
-		word: "partial",
-		isIn: (text) =>
-			NOT_INSPECTED.test(text) ||
-			linesOf(text).some((l) => PARTIAL.test(l) && OF_THE_REVIEW.test(l)),
-		isAdmitted: ({ inspection }) => inspection !== "complete",
-	},
-	{
-		word: "needs-run",
-		isIn: (text) => /\bneeds[- ]run\b(?!\W*(?:none|0)\b)/i.test(text),
-		isAdmitted: ({ needs_run }) => needs_run > 0,
-	},
-];
-
-/** The first thing the report says that `result` does not admit, or null. */
-const doubtIn = (lines, result) => {
-	const text = lines
-		.filter((line) => !line.includes(MARK))
-		.join("\n")
-		.replace(/[*_`]/g, "");
-	const found = DOUBTS.find((d) => !d.isAdmitted(result) && d.isIn(text));
-	return found?.word ?? null;
+/** What the report states in its own shape and `result` counts 0 of, or null. */
+const doubtIn = (lines, { blockers, needs_run }) => {
+	const plain = lines.map((line) => line.replace(/[*_`]/g, ""));
+	const isIn = (word) =>
+		plain.some((line) => SHAPES[word].some((shape) => shape.test(line)));
+	if (blockers === 0 && isIn("blocker")) return "blocker";
+	return needs_run === 0 && isIn("needs-run") ? "needs-run" : null;
 };
 
 /** What the report `text` comes to: the fields of its result line, `result` (`read`,
-    `contradicts` or `no-result-line`), and in `doubt` the word that contradicts it. */
+    `contradicts` or `no-result-line`), and in `doubt` what it states beside that line. */
 export const reviewReport = (text) => {
 	const lines = linesOf(text);
 	const line = resultLine(lines);
-	const doubt = doubtIn(lines, line ?? { ...NO_LINE, inspection: "complete" });
+	const doubt = doubtIn(lines, line ?? NO_LINE);
 	const read = doubt === null ? "read" : "contradicts";
 	return {
 		...(line ?? NO_LINE),

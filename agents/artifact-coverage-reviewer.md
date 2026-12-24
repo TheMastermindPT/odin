@@ -86,7 +86,7 @@ Emit these parts in this order:
 1. **Outcome.** Mode; reviewed identity as given; inspection `completed`, `incomplete: <what was not inspected>`, `unavailable: <missing capability>` or `broken: <diagnostic>`; result `passed` or `failed` (`failed` only with a blocker or an inspection that is not completed). Incomplete, unavailable and broken are never a clean result, even with zero rows, and they block the gate. A candidate review with missing candidate inputs reports `incomplete`; it stays a candidate review rather than becoming an intent review. Keep inspection diagnostics outside the findings table.
 2. **Working notes.** One line per traced obligation, as above; in intent mode, then `Situation sweep (intent mode):` and one line per state.
 3. **`## Alternatives`**, or `None`.
-4. **`needs-run:` lines**, or `needs-run: none`: the command or scenario, and which row its result would confirm or refute. Only a check your verdict depends on, because its result could make a blocker. An optional test or run is a `suggestion` row and is never called `needs-run`.
+4. **`needs-run:` lines**, one line each, starting `needs-run:`, or `needs-run: none`: the command or scenario, and which row its result would confirm or refute. Only a check your verdict depends on, because its result could make a blocker. An optional test or run is a `suggestion` row and is never called `needs-run`.
 5. **`polish:`** one line, or `none`.
 6. **The findings table**, with only the result line after its last row.
 
@@ -118,4 +118,4 @@ odin-review: mode=candidate candidate=<commit> inspection=complete blockers=0 co
 - `blockers`, `concerns`, `suggestions`: the rows of your table by severity. `needs-run`: your `needs-run:` lines.
 - `packet`: the `packet_sha256` as given. `lines`: what `wc -l` prints for the packet. `last`: the packet's last line that has a letter or a digit, whole. For a packet given inline: `packet=none lines=0 last=""`.
 
-The text above must agree with this line. Write "violation" or "blocker" only for a finding you count here. To say there is none, write exactly "no blockers" or "0 blockers". Of evidence that would raise a finding, write "would raise it", without the level.
+Count here every row and every `needs-run:` line above: a `blocker` row or a `needs-run:` line against a count of `0` contradicts this line, and the review does not count. A finding told only in prose is not seen, so give each one its row.

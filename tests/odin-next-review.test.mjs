@@ -19,6 +19,7 @@ import { decisionOf, planAt } from "../src/run-decision.ts";
 import { validate } from "./helpers/json-schema.ts";
 import {
 	approved,
+	commit,
 	next,
 	odin,
 	passedAt,
@@ -34,6 +35,7 @@ import {
 	ROLES,
 	reportOf,
 	reviewsDir,
+	row,
 	runHook,
 	VERIFIER,
 } from "./helpers/review-fixtures.mjs";
@@ -166,6 +168,20 @@ const NO_LINE = {
 	packet_sha256: null,
 	mode: null,
 	inspection: "unknown",
+};
+
+/** What the record holds of a blocker at a commit whose packet was not recorded. */
+const UNPACKED = {
+	blockers: 1,
+	packet_sha256: shaOf("not recorded"),
+	read: "unknown-packet",
+};
+
+/** A new commit of s1 that writes `path`, with its gates passed. */
+const committed = (w, path) => {
+	const at = commit(w.dir, path, "x\n", `change ${path}`);
+	passedAt(w.dir, at);
+	return at;
 };
 
 /** The step is still the developer's question, and says `known`. */
@@ -378,8 +394,8 @@ describe("review-or-accept says what is known", () => {
 			const w = hooked();
 			const packet = w.pack();
 			w.allSay(packet);
-			const prose = "Prior finding 1 (blocker): fixed, src/a.mjs:1.";
-			w.say(CODE, reportOf(CODE, packet, { prose }));
+			const rows = [row("blocker")];
+			w.say(CODE, reportOf(CODE, packet, { rows }));
 			asks(w, `${CODE}: its text contradicts its result line (blocker)`);
 			w.say(CODE, reportOf(CODE, packet));
 			accepts(w);
@@ -552,11 +568,7 @@ describe("review-or-accept says what is known", () => {
 
 	it.each([
 		["harmless words", (w) => `Candidate ${w.Y}. No blockers found.`, ""],
-		[
-			"a stop in the middle",
-			(w) => `At ${w.Y}: now I check if this could be a blocker.`,
-			" (blocker)",
-		],
+		["a row", (w) => `At ${w.Y}:\n${row("blocker")}`, " (blocker)"],
 	])(
 		"a report with no result line, %s, holds until a later complete one of its role",
 		(_, text, doubt) => {
@@ -575,13 +587,63 @@ describe("review-or-accept says what is known", () => {
 	);
 
 	it(
-		"a blocker at another commit that git knows is of other work",
+		"a blocker at the base, on another branch or on another slice's packet is of other work",
+		() => {
+			const w = reviewed();
+			w.review(CODE, w.X, UNPACKED);
+			w.all(w.Y);
+			w.review(CODE, w.X, UNPACKED);
+			accepts(w);
+
+			git(w.dir, "switch", "-q", "-c", "feat/other");
+			const other = commit(w.dir, "tests/o.test.mjs", "o\n", "other work");
+			git(w.dir, "switch", "-q", "feat/s1");
+			w.review(CODE, other, UNPACKED);
+			accepts(w);
+
+			const old = w.amend("tests/b.test.mjs");
+			w.amend("docs/a.md");
+			w.packet(old, { slice: "other-v1" });
+			w.review(CODE, old, { blockers: 1 });
+			accepts(w);
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		["an earlier commit", (w, path) => committed(w, path)],
+		["a commit that was amended", (w, path) => w.amend(path)],
+	])(
+		"a blocker at %s with no packet line counts until a later clean review",
+		(_, change) => {
+			const w = reviewed();
+			w.all(w.Y);
+			const second = change(w, "tests/b.test.mjs");
+			w.review(CODE, second, UNPACKED);
+			const third = change(w, "docs/notes.md");
+			const known = `${CODE}: 1 blocker reported at ${short(second)}`;
+			asks(w, known);
+			w.packet(third);
+			asks(w, known);
+			for (const role of ROLES) w.review(role, third);
+			accepts(w);
+			// A reviewer that ends after it was not covered by it.
+			w.review(COVERAGE, second, UNPACKED);
+			asks(w, `${COVERAGE}: 1 blocker reported at ${short(second)}`);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a later clean review of the commit before a blocker does not cover it",
 		() => {
 			const w = reviewed();
 			w.all(w.Y);
-			const other = { blockers: 1, packet_sha256: shaOf("flat") };
-			w.review(CODE, w.X, { ...other, read: "unknown-packet" });
-			accepts(w);
+			const second = committed(w, "tests/b.test.mjs");
+			w.review(CODE, second, UNPACKED);
+			w.all(w.Y);
+			committed(w, "docs/notes.md");
+			asks(w, `${CODE}: 1 blocker reported at ${short(second)}`);
 		},
 		TIMEOUT,
 	);
@@ -614,7 +676,7 @@ describe("review-or-accept says what is known", () => {
 		() => {
 			const w = hooked();
 			const packet = w.pack();
-			w.say(CODE, "I found a blocker: the write loses data.");
+			w.say(CODE, row("blocker"));
 			w.allSay(packet);
 			asks(w, `a blocker of ${CODE} names no commit odin knows`);
 

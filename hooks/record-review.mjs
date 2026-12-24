@@ -5,7 +5,8 @@
 //
 // In auto mode an agent ends by calling SubagentHandback, and the call's `message` is its
 // report; else its closing text is (subagent-event.mjs agentReport). An agent that handed
-// back also stops: that second event says the same, so it adds no line.
+// back also stops: that second event says the same as the agent's own newest line, so it
+// adds none. Any other stop is a report of its own, though an older one said the same.
 //
 // It never blocks and prints nothing on success. A failure is one line on stderr and exit
 // 0; the review then reads as not on record, which asks a person.
@@ -25,14 +26,15 @@ import { agentReport } from "../skills/_shared/subagent-event.mjs";
 import { limitGitTime, runGit } from "./_git-branch.mjs";
 import { bareAgentName } from "./_shared.mjs";
 
+const textOr = (value, other) => (typeof value === "string" ? value : other);
+
 /** How the event carries a report and its text ("" when there is none), or null when it
     is another event. */
 function reportIn(event) {
 	if (event.hook_event_name === "SubagentStop")
 		return { via: "stop", text: agentReport(event).text };
 	if (event.tool_name !== "SubagentHandback") return null;
-	const message = event.tool_input?.message;
-	return { via: "hand-back", text: typeof message === "string" ? message : "" };
+	return { via: "hand-back", text: textOr(event.tool_input?.message, "") };
 }
 
 /** The top level and the common git folder of `dir`, or null outside a repository. */
@@ -81,6 +83,16 @@ const isSame = (a, b) =>
 		(key) => ["at", "via"].includes(key) || a[key] === b[key],
 	);
 
+const newestOf = (agent, records) =>
+	records.findLast((r) => r.kind === "review" && r.agent_id === agent);
+
+/** Whether `line` is the stop of an agent whose newest line is the same hand-back. */
+function isTold(line, records) {
+	if (line.via !== "stop" || line.agent_id === null) return false;
+	const newest = newestOf(line.agent_id, records);
+	return newest?.via === "hand-back" && isSame(newest, line);
+}
+
 function record(event) {
 	const role = bareAgentName(event.agent_type);
 	if (!REVIEW_ROLES.includes(role)) return;
@@ -95,15 +107,15 @@ function record(event) {
 		at: new Date().toISOString(),
 		kind: "review",
 		role,
-		agent_id: typeof event.agent_id === "string" ? event.agent_id : null,
+		agent_id: textOr(event.agent_id, null),
 		via,
 		...saidIn(
 			text,
 			records.filter((r) => r.kind !== "review"),
 		),
 	};
-	const isTold = via === "stop" && records.some((r) => isSame(r, line));
-	if (!isTold) appendShardLine(reviewShard(place.common, place.top), line);
+	if (!isTold(line, records))
+		appendShardLine(reviewShard(place.common, place.top), line);
 }
 
 try {
