@@ -75,11 +75,11 @@ const excluded = (args) =>
 // Options of grep and rg that give the pattern (`-e`, `--regexp`) or a file of patterns
 // (`-f`, `--file`), their value attached, after `=` or the next word: then no operand is
 // the pattern. A letter before them that takes the rest of its cluster as its own value
-// (`-tjsonfile`) gives none.
+// (`-tjsonfile`, `-g.env`) gives none.
 const GIVES_PATTERN = /^(?:-[^-gtABCmMdj]*?[ef]|--(?:reg|fi)[a-z]*(?:=|$))/;
 // The pattern itself: the next word after the first two, or the word that holds it.
-const PATTERN_OPTION = /^(?:-[^-ef]*e|--regexp)$/;
-const JOINED_PATTERN = /^(?:-[^-ef]*e.|--regexp=)/;
+const PATTERN_OPTION = /^(?:-[^-efgtABCmMdj]*e|--regexp)$/;
+const JOINED_PATTERN = /^(?:-[^-efgtABCmMdj]*e.|--regexp=)/;
 // Options whose next word is their value.
 const VALUE_OPTION = /^-[A-Za-z]*[ABCmdgjM]$/;
 const RG_VALUE_OPTION = /^(?:-[A-Za-z]*[ABCmdgjMtT]|--type(?:-not)?)$/;
@@ -112,9 +112,14 @@ const firstPattern = (args, takesNext) => {
 	return [];
 };
 
-/** jq's filter: its first operand, when no option before it may take that word
-    (`-f <file>` and the long options). */
-const jqFilter = (args) => firstPattern(args, /^-L$/);
+const JQ_FILTER_FILE = /^(?:-[A-Za-z]*f|--from-file)/;
+
+/** jq's filter: its first operand, when no long option before it may take that word. With
+    the filter in a file (`-f`, wherever it stands) every operand is a file. */
+const jqFilter = (args) =>
+	args.some(({ word }) => JQ_FILTER_FILE.test(word))
+		? []
+		: firstPattern(args, /^-L$/);
 
 /** A jq filter given to another command: the value of `--jq`, and of `-q` for gh. */
 const filterValues = (args, name) => [

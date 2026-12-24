@@ -392,6 +392,9 @@ it("a jq filter is text, wherever it stands; the files after it are judged", () 
 		"cd docs && jq -r .key .env",
 		"npm ci && jq .key server.key",
 		"jq -f .env x.json",
+		"jq -R .env -f prog.jq",
+		"jq -R .env -fprog.jq",
+		"jq -R .env --from-file prog.jq",
 		"jq --slurpfile a .env .a x.json",
 		"npm test && curl -q .env",
 	];
@@ -433,6 +436,8 @@ it("with the pattern given by an option, every operand of grep and rg is a file"
 			"--file=.env docs",
 		].map((rest) => `${name} ${rest}`),
 	);
+	// The value of another option's cluster is no pattern, whatever letters it holds.
+	reads.push("rg -g.env -e KEY", "rg -g'*.env' -e KEY", "rg -uug.env -e KEY");
 	expect(reads.filter((command) => !denies(command, full))).toEqual([]);
 	expect(
 		deniedOf(
