@@ -14,8 +14,10 @@
 // finished (overlap-side.ts). So one that is done holds nothing, and one that is given up
 // holds nothing once its worktree is removed or on another branch. One whose worktree is
 // on no branch, as in a rebase, holds nothing either, and a line says so. Only the
-// feature that needs the other is held by a waiting one: the needed one may start beside it.
-// Two worktrees with slices of one feature hold each other only while a run moves.
+// feature that needs the other is refused beside a waiting one: the needed one may start,
+// but is still asked about shared source files and a conflicting trial merge.
+// Two worktrees with slices of one feature hold each other only while a run moves; else an
+// open map dependency between them is only said.
 // Once a run is let go, alone or beside others, a marker in the run's folder says which
 // feature started: later runs of it are never stopped by the check (markStarted). Another
 // feature in the same worktree is checked again.
@@ -153,17 +155,24 @@ const goLines = (pairs: readonly Pair[], own: AbsPath): string[] => {
 	];
 };
 
-/** The question about `pairs`, and one line per pair. */
+/** The question about `pairs`, and one line per pair. One after the other is recommended
+    only when the other feature can be finished first: not when it needs this one. */
 const askOf = (pairs: readonly Pair[], own: AbsPath, id: string): Gate => {
 	const lines = pairs.map((pair) => {
 		const conflict =
 			pair.merge.status === "conflict" ? " (the trial merge conflicts)" : "";
-		return `${otherName(pair, own)} changes ${flagged(pair).join(", ")} too${conflict}`;
+		const name = otherName(pair, own);
+		const order =
+			pair.result === "depends" ? `, and ${name} waits for this one` : "";
+		return `${name} changes ${flagged(pair).join(", ")} too${conflict}${order}`;
 	});
+	const advice = pairs.some(({ result }) => result === "depends")
+		? ""
+		: " (recommended)";
 	return {
 		kind: "ask",
 		id,
-		question: `${lines.join("; ")}. Run them one after the other (recommended), or start anyway?`,
+		question: `${lines.join("; ")}. Run them one after the other${advice}, or start anyway?`,
 		lines,
 	};
 };
@@ -184,68 +193,95 @@ const markedBeside = (
 		.filter(({ folder }) => existsSync(join(folder, STARTED_FILE)));
 };
 
-/** Whether a marked worktree holds the unfinished feature whose run was let go: it is
-    under way but waits, for an answer, a decision or the usage limit. A marker that
-    cannot be read was written by such a run. Not for a slice of the feature `mine`, that
-    of the run itself: waiting for that feature to finish would be waiting for itself. */
-const isUnderWay = (
-	{ path, folder }: Marked,
-	mine: string | null,
-	read: Reader,
-): boolean => {
+/** The feature whose run the marker in `folder` let go; undefined when the marker cannot
+    be read. */
+const startedIn = (folder: AbsPath): unknown => {
 	try {
-		const status = read(path);
-		const slug = status.picked.current?.slug ?? null;
-		return slug !== mine && isActive(status) && isStarted(folder, slug);
+		return Object(readJson(join(folder, STARTED_FILE))).feature;
 	} catch {
-		return true;
+		return undefined;
 	}
 };
 
-/** The unfinished feature whose run was let go in a marked worktree that is on no branch
-    now, as in a rebase: nothing says that it still works on it. Else null. */
-const looseIn = ({ path, folder }: Marked, read: Reader): string | null => {
+/** What a marked worktree is to a run of the feature `mine`:
+      waits  it holds another unfinished feature whose run was let go: that one is under
+             way but waits, for an answer, a decision or the usage limit;
+      kin    the same, but of `mine` itself, such as another slice of it: waiting for that
+             feature to finish would be waiting for itself;
+      other  neither.
+    A marker that cannot be read was written by a run of the feature that is there. */
+const kindOf = (
+	{ path, folder }: Marked,
+	mine: string | null,
+	read: Reader,
+): "waits" | "kin" | "other" => {
+	try {
+		const status = read(path);
+		const slug = status.picked.current?.slug ?? null;
+		const started = startedIn(folder);
+		const isThere = started === undefined || started === slug;
+		if (!isActive(status) || !isThere) return "other";
+		return slug === mine ? "kin" : "waits";
+	} catch {
+		return "waits";
+	}
+};
+
+const NO_BRANCH =
+	"is on no branch now (a rebase, or a detached HEAD), so it is not checked and holds nothing back";
+
+/** What is said of a marked worktree that is on no branch now, as in a rebase: nothing
+    says that it still works on the feature whose run was let go there. */
+const looseLines = (
+	{ path, folder }: Marked,
+	read: Reader,
+): readonly string[] => {
 	const status = read(path);
 	const { features } = status.picked;
-	if (status.repo.facts.branch !== DETACHED || "status" in features)
-		return null;
-	const found = features.find(({ slug }) => isStarted(folder, slug));
-	return found === undefined || isOver(status, found) ? null : found.slug;
+	if (status.repo.facts.branch !== DETACHED) return [];
+	const started = startedIn(folder);
+	if (started === undefined)
+		return [
+			`beside ${path}: this worktree ${NO_BRANCH}; its feature is not known, since ${join(folder, STARTED_FILE)} cannot be read`,
+		];
+	if ("status" in features) return [];
+	const found = features.find(({ slug }) => slug === started);
+	if (found === undefined || isOver(status, found)) return [];
+	return [`beside ${found.slug}: its worktree ${path} ${NO_BRANCH}`];
 };
 
-/** What is said of a marked worktree that is not under way. */
-const looseLines = (one: Marked, read: Reader): readonly string[] => {
-	const name = looseIn(one, read);
-	return name === null
-		? []
-		: [
-				`beside ${name}: its worktree ${one.path} is on no branch now (a rebase, or a detached HEAD), so it is not checked and holds nothing back`,
-			];
-};
-
-/** Whether `pair` is of a feature that waits and needs the one in `own`: that one may
-    start, or neither could ever go on. */
-const isWaitedFor = (
-	pair: Pair,
+/** The marked worktrees beside the run in `own`, by what they are to it, and what is said
+    of those on no branch. */
+const sortedMarked = (
+	marked: readonly Marked[],
 	own: AbsPath,
-	waiting: readonly string[],
-): boolean =>
-	pair.result === "depends" &&
-	pair.needs !== own &&
-	waiting.includes(otherOf(pair, own));
-
-/** The pairs that may stop the start in `own`, and a line for each other one. */
-const sortedPairs = (
-	pairs: readonly Pair[],
-	own: AbsPath,
-	waiting: readonly string[],
-): { readonly checked: readonly Pair[]; readonly free: readonly string[] } => {
-	const isFree = (pair: Pair) => isWaitedFor(pair, own, waiting);
+	read: Reader,
+) => {
+	const kinds = marked.map((one) => ({
+		one,
+		kind: kindOf(one, read(own).picked.current?.slug ?? null, read),
+	}));
+	const of = (wanted: (typeof kinds)[number]["kind"]): readonly Marked[] =>
+		kinds.filter(({ kind }) => kind === wanted).map(({ one }) => one);
 	return {
-		checked: pairs.filter((pair) => !isFree(pair)),
-		free: pairs.filter(isFree).map((pair) => goLine(pair, own)),
+		waiting: of("waits").map(({ path }) => path),
+		kin: of("kin").map(({ path }) => path),
+		loose: of("other").flatMap((one) => looseLines(one, read)),
 	};
 };
+
+/** What is said of a pair of worktrees with one feature: only that the map has an open
+    dependency between its items. */
+const kinLines = (pair: Pair, own: AbsPath): readonly string[] =>
+	pair.result === "depends"
+		? [
+				`beside ${otherOf(pair, own)}: ${pair.reason}; both worktrees are of one feature, so this holds nothing back`,
+			]
+		: [];
+
+/** Whether both sides of `pair` change a source file, or their trial merge conflicts. */
+const isClash = ({ shared, merge }: Pair): boolean =>
+	shared.source.length > 0 || merge.status === "conflict";
 
 type Start = {
 	readonly own: AbsPath;
@@ -260,24 +296,35 @@ type Start = {
 export const gateStart = (repo: Home, at: Start): Gate => {
 	const { own } = at;
 	const read = readerOf();
-	const marked = markedBeside(repo, at);
-	const held = marked.filter((one) =>
-		isUnderWay(one, read(own).picked.current?.slug ?? null, read),
+	const { waiting, kin, loose } = sortedMarked(
+		markedBeside(repo, at),
+		own,
+		read,
 	);
-	const waiting = held.map(({ path }) => path);
-	const loose = marked
-		.filter((one) => !held.includes(one))
-		.flatMap((one) => looseLines(one, read));
 	// In one order, so that the question keeps its id when a feature stops or goes on.
-	const beside = [...at.others, ...waiting].sort();
+	const beside = [...at.others, ...waiting, ...kin].sort();
 	if (beside.length === 0) return { kind: "go", lines: loose };
-	const { pairs } = checkPairs(repo, [own, ...beside], { only: own, read });
-	const { checked, free } = sortedPairs(pairs, own, waiting);
-	const refused = checked.find((p) => p.result === "depends");
+	const all = checkPairs(repo, [own, ...beside], { only: own, read }).pairs;
+	const isKin = (pair: Pair) => kin.includes(otherOf(pair, own));
+	const pairs = all.filter((pair) => !isKin(pair));
+	const needs = pairs.filter((pair) => pair.result === "depends");
+	// A feature that waits and needs this one does not refuse it, or neither could go on.
+	const isWaiting = (pair: Pair) => waiting.includes(otherOf(pair, own));
+	const refused = needs.find((pair) => pair.needs === own || !isWaiting(pair));
 	if (refused !== undefined) return { kind: "depends", reason: refused.reason };
-	const asked = checked.filter(isFlagged);
-	const lines = [...loose, ...free, ...goLines(checked, own)];
-	const go: Gate = { kind: "go", lines };
+	// Those that are left need this one: only that refusal is waived, not the question.
+	const asked = pairs.filter((pair) =>
+		needs.includes(pair) ? isClash(pair) : isFlagged(pair),
+	);
+	const go: Gate = {
+		kind: "go",
+		lines: [
+			...loose,
+			...all.filter(isKin).flatMap((pair) => kinLines(pair, own)),
+			...needs.map((pair) => goLine(pair, own)),
+			...goLines(pairs, own),
+		],
+	};
 	if (asked.length === 0) return go;
 	const id = idOf(own, asked);
 	return isStartAnyway(at.window, id, at.now) ? go : askOf(asked, own, id);
