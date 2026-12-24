@@ -1,15 +1,15 @@
 // run-step.ts: what `odin run` (run.ts) does for one answer of `odin next`. Only an
 // answer it knows whole may start anything: the closed shape next.ts gives, a state of
 // the list below, who that state is for, the exit code that goes with it, and then
-//   command   `odin preflight` or `odin reprove-red`, its words read into a list of
-//             arguments (never a shell);
+//   command   `odin preflight`, `odin reprove-red` or the full suite through `odin queue`,
+//             its words read into a list of arguments (never a shell);
 //   agent     one call of the five skills below, the whole text, as a session's prompt;
 //   person    the decision, which starts nothing.
 // Everything else is a Stopped (exit 2): an unknown state, who, field, command or skill.
 // So no approval, acceptance, push, merge or pull request can start here, whatever
 // `odin next` says.
 //
-// Importable: planOf, STATES, Stopped, WhichFeature, Plan, Work, Answer.
+// Importable: planOf, STATES, QUESTION_OPEN, Stopped, WhichFeature, Plan, Work, Answer.
 
 import { shellWords } from "../skills/_shared/shell-word.mjs";
 import type { Command, Envelope, ExitCode } from "./contract.ts";
@@ -20,6 +20,7 @@ import { PICK_FEATURE } from "./next-scope.ts";
 import { BASE_MARK, type Step } from "./next-state.ts";
 import { preflightCommand } from "./preflight.ts";
 import { reproveRedCommand } from "./reprove-red.ts";
+import { suiteRun } from "./run-suite.ts";
 
 /** Why `odin run` cannot go on (exit 2), and what to do about it. */
 export class Stopped extends Error {
@@ -38,6 +39,9 @@ type Starter = "command" | "agent";
 
 const AGENT: readonly Starter[] = ["agent"];
 const PERSON: readonly Starter[] = [];
+
+/** The state of a worktree where a question that is not `odin run`'s may be open. */
+export const QUESTION_OPEN = "question-open";
 
 /** Every state `odin next` gives, with who may be started for it; each of them may also
     be a person's step, which starts nothing. */
@@ -59,7 +63,7 @@ export const STATES: { readonly [state: string]: readonly Starter[] } = {
 	"preflight-failed": AGENT,
 	"preflight-owed": ["command"],
 	"proof-failed": PERSON,
-	"question-open": PERSON,
+	[QUESTION_OPEN]: PERSON,
 	"re-approve": PERSON,
 	"red-owed": ["command", "agent"],
 	"research-owed": AGENT,
@@ -67,13 +71,17 @@ export const STATES: { readonly [state: string]: readonly Starter[] } = {
 	"review-cap": PERSON,
 	"review-or-accept": PERSON,
 	"slice-owed": AGENT,
+	"slices-apart": PERSON,
 	start: PERSON,
+	"suite-failed": PERSON,
+	"suite-owed": ["command"],
 	"validate-owed": AGENT,
 	"validation-failed": PERSON,
 };
 
 const COMMANDS: { readonly [name: string]: Command } = {
 	preflight: preflightCommand,
+	queue: suiteRun,
 	"reprove-red": reproveRedCommand,
 };
 
@@ -110,11 +118,19 @@ export type Plan = (
 	readonly feature: string | null;
 	/** The slice file of the step, as `odin next` gives it; null without one. */
 	readonly slice_file: string | null;
+	/** The files that a yes to an approval stop covers, from the home of `.odin/`; absent
+	    for any other step. */
+	readonly toApprove?: readonly string[];
 	/** The same for two answers that are the same step. */
 	readonly key: string;
 	/** Which of two bases the step counts from, when one was passed over. */
 	readonly base: string | null;
+	/** Why the full suite is owed still, the runs that do not count named; null for any
+	    other step. No part of the key: one more such run moves nothing on. */
+	readonly owes: string | null;
 };
+
+const SUITE_OWED = "suite-owed";
 
 /** A checked answer: its data, with its `next`. */
 type Data = Where & Step;
@@ -174,10 +190,16 @@ const workOf = (data: Data): Work => {
 const PERSON_NEXT = /^none \((.+)\)$/s;
 
 const personOf = (data: Data) => {
-	const { next } = data;
+	const { next, state, reason } = data;
 	const decision = PERSON_NEXT.exec(next)?.[1];
 	if (decision === undefined) throw refused(data);
-	return { kind: "person", next, decision } as const;
+	// Its reason holds the way out when the window that asked is gone.
+	const isOpen = state === QUESTION_OPEN;
+	return {
+		kind: "person",
+		next,
+		decision: isOpen ? `${decision}: ${reason}` : decision,
+	} as const;
 };
 
 /** A flat design names no place where it was built, so one that is merged can read as
@@ -201,20 +223,31 @@ const sliceOf = ({ slice, state, next }: Data): string | null => {
 	return /\.md["']? (\S+)$/.exec(next)?.[1] ?? null;
 };
 
+/** The files of an approval stop: its gate names them, `<file>: <what it waits for>`
+    (next-parts.ts). */
+const toApproveOf = ({ gate }: Data): Pick<Plan, "toApprove"> =>
+	gate?.name === "approval"
+		? { toApprove: gate.evidence.map((line) => line.replace(/: [a-z-]+$/, "")) }
+		: {};
+
 /** What to do for `odin next`'s answer (see the header). */
 export const planOf = (answer: Answer): Plan => {
 	const data = readData(answer);
 	refuseFlat(data);
 	const { next, feature, slice, scope, state, gate, reason, slice_file } = data;
+	const owes = state === SUITE_OWED ? reason : null;
+	const why = owes === null ? reason : null;
 	return {
 		...(data.who === "human" ? personOf(data) : workOf(data)),
 		state,
 		feature,
 		slice_file,
+		...toApproveOf(data),
 		label: [feature ?? scope, sliceOf(data)]
 			.filter((part) => part !== null)
 			.join(" "),
-		key: JSON.stringify([state, feature, slice, next, reason, gate?.evidence]),
+		key: JSON.stringify([state, feature, slice, next, why, gate?.evidence]),
 		base: baseNote(answer.envelope),
+		owes,
 	};
 };

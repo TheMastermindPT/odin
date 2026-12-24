@@ -81,7 +81,7 @@ describe("B8: a flat design is a scope of its own", () => {
 				state: "preflight-owed",
 			});
 			expect(envelope.next).toBe(
-				`odin preflight --slice-file ${DESIGN} --base ${d.X} --candidate ${d.H}`,
+				`odin preflight --slice-file ${DESIGN} --slice x-v1 --base ${d.X} --candidate ${d.H}`,
 			);
 		},
 		TIMEOUT,
@@ -318,6 +318,7 @@ describe("B10: the post-build chain reads full commits, one fix cycle per slice 
 			],
 			reaches: (_sha, to) => to === head,
 			fixesSinceSliceCommit: () => 1,
+			workOf: (sha) => sha,
 		};
 		const asked = (toAccept) =>
 			postBuild(look, {

@@ -77,6 +77,9 @@ behaviors, the branch, the worktree path and the starting commit (for a later sl
 feature's own branch and worktree at the accepted predecessor), and it says that the
 build starts without another question. Offer approving the contract without the build as
 its own option. For a planning-only request, leave the build out of the question.
+Keep these option labels word for word, whatever language the question is in, since only
+they lift an earlier no: `Approve and build`, `Approve without the build` (`Approve` when
+no build is asked) and `Request changes`.
 Commit authority stays its own decision: when no line below records it, ask for it as a
 separate question in the same call, never as part of this one. That question says that a
 yes covers one commit for each slice of this feature on that branch.
@@ -119,8 +122,8 @@ without the heading gets no line either; keep the answer in the slice file.
 `odin approve record` approves what a slice must do; `odin accept` records that the
 developer accepted the built revision at the human checkpoint. Keep the two apart.
 
-Right after the developer accepts a candidate (the existing checkpoint question: ask
-nothing more, show no hash), run
+Right after the developer accepts a candidate (the existing checkpoint question, with the
+labels `Accept` and `Request changes` word for word: ask nothing more, show no hash), run
 `odin accept <slice-file> --commit <candidate_revision>` (a bare `odin accept` on
 the slice's `build_branch` works both out; `odin-commands.md`). It needs a holding
 approval of the slice's contract, a commit git can resolve and the slice's proofs on

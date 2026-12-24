@@ -187,6 +187,9 @@ export const newGitWrites = () => ({
 	path: undefined,
 	what: undefined,
 	candidates: [],
+	// Why a target that can be read cannot be judged (unresolvedShortName).
+	shortName: undefined,
+	// Why a target cannot be read.
 	broken: undefined,
 });
 
@@ -216,15 +219,32 @@ export function noteWrite(writes, target, place, toPath) {
 			keepsOdin,
 			firm: firm && target.inTemp !== true,
 			literalGlobs,
+			guess: isIdleGuess(target),
 		});
 	else if (!isDevice(value))
 		notePlaced(
 			writes,
-			{ value, keepsOdin, firm, reach: target.reach, literalGlobs },
+			{
+				value,
+				keepsOdin,
+				firm,
+				reach: target.reach,
+				literalGlobs,
+				guess: isIdleGuess(target),
+			},
 			place,
 			toPath,
 		);
 }
+
+// A call in inline code that changes a file (`writeFileSync(`, `open('x', 'w')`).
+const WRITES_IN_CODE =
+	/\b(?:write|append|copy|cpSync|createWriteStream|os\.replace|shutil\.move|rename|unlink|rm|mkdir|truncate|symlink|remove|dump)\w*\s*\(|\bopen\s*\([^)]*,\s*['"][^'"]*[wax+]/i;
+
+/** Is the target an argument the command may only read or run (`guess`,
+    _shell-writes.mjs), and no inline code that writes? */
+const isIdleGuess = ({ value, guess }) =>
+	guess === true && !WRITES_IN_CODE.test(value);
 
 /** Is a literal relative `value`, written where the place is only known to be
     `place.gitTail` below a git folder, odin's own state there? Any other write
@@ -280,14 +300,15 @@ function unresolvedShortName(path, value) {
 /** A literal target: inside a git folder by its parts, a candidate where its
     place is known, else broken when firm. */
 function notePlaced(writes, target, place, toPath) {
-	const { value, keepsOdin, firm, reach, literalGlobs } = target;
+	const { value, keepsOdin, firm, reach, literalGlobs, guess } = target;
 	const { path, known } = placed(value, place, toPath);
 	const rest = gitPartRest(path, literalGlobs);
 	if (rest !== null) {
 		noteBelow(writes, value, rest, keepsOdin);
 		return;
 	}
-	if (noteGuarded(writes, { path, value, firm, reach, known })) return;
+	const guarded = { path, value, firm, reach, known };
+	if (!guess && noteGuarded(writes, guarded)) return;
 	if (known) writes.candidates.push({ path, keepsOdin, shown: value });
 	else if (firm)
 		writes.broken ??= `${place.problem}, so a write target is unknown`;
@@ -304,7 +325,7 @@ function noteGuarded(writes, { path, value, firm, reach, known }) {
 	}
 	const sure = known && (firm || reach !== undefined);
 	const short = sure ? unresolvedShortName(path, value) : null;
-	if (short !== null) writes.broken ??= short;
+	if (short !== null) writes.shortName ??= short;
 	return short !== null;
 }
 
@@ -321,9 +342,10 @@ export function repositoryTop(dir) {
 
 /** A computed target: judged by its literal and glob parts; when they do not
     lead into a git folder, broken if firm. */
-function noteComputed(writes, { value, keepsOdin, firm, literalGlobs }) {
+function noteComputed(writes, target) {
+	const { value, keepsOdin, firm, literalGlobs, guess } = target;
 	if (notePartsOnly(writes, value, keepsOdin, literalGlobs)) return;
-	const what = protectedNameKind(value);
+	const what = guess ? null : protectedNameKind(value);
 	if (what !== null) {
 		noteProtected(writes, value, what);
 		return;
@@ -368,7 +390,9 @@ function resolvedHit(candidates, cwd) {
 }
 
 /** The verdict on the writes noted for a command run from `cwd`. A definite
-    `.git` write wins; then a git that cannot answer; then other doubts. */
+    `.git` write wins; then a git that cannot answer or a short name that cannot be
+    resolved; then other doubts, marked
+    `unread`: only a part of the command that the hook cannot read. */
 export function gitWriteVerdict(writes, cwd) {
 	if (writes.path !== undefined)
 		return writes.what === undefined
@@ -376,8 +400,11 @@ export function gitWriteVerdict(writes, cwd) {
 			: { path: writes.path, what: writes.what };
 	const hit = resolvedHit(writes.candidates, cwd);
 	if (hit.path !== undefined) return { path: hit.path };
-	const broken = writes.broken ?? hit.problem;
-	return broken === undefined ? null : { broken };
+	const problem = hit.problem ?? writes.shortName;
+	if (problem !== undefined) return { broken: problem };
+	return writes.broken === undefined
+		? null
+		: { broken: writes.broken, unread: true };
 }
 
 /** The verdict on a file tool writing `path` from `cwd`. A path with a `.git`
@@ -388,5 +415,6 @@ export function fileWriteVerdict(path, cwd, toPath) {
 	noteWrite(writes, { value: path, keepsOdin: true }, place, toPath);
 	// A relative path with no cwd cannot be placed: only its parts decide.
 	writes.broken = undefined;
+	writes.shortName = undefined;
 	return gitWriteVerdict(writes, cwd);
 }

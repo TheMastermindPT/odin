@@ -21,6 +21,7 @@
 import { statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isNetworkPath } from "../skills/_shared/real-path.mjs";
 import { insideCompound, literalCommand } from "./_literal-variables.mjs";
 import { artifactPathOf } from "./_shared.mjs";
 import { commandBase } from "./_shell-writes.mjs";
@@ -129,7 +130,8 @@ const isSureWrite = ({ word, firm, keepsOdin, computed, reach, isSource }) =>
 	!(computed ?? isComputed(word));
 
 const isFile = (path) =>
-	statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
+	!isNetworkPath(path) &&
+	statSync(path, { throwIfNoEntry: false })?.isFile() === true;
 
 /** The absolute paths the segments surely write, a moved-away source left out. */
 function writtenPaths(segments, { mode, cwd, exitedZero }) {

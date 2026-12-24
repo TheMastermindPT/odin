@@ -63,6 +63,7 @@
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { foundPath } from "../skills/_shared/main-checkout.mjs";
 import { pinVerdict } from "../skills/_shared/reprove-pin.mjs";
 import {
 	type Bucket,
@@ -97,6 +98,7 @@ import {
 } from "./reprove-follow-up.ts";
 import { placeProblem } from "./slice-place.ts";
 import { recordRun } from "./verdict-log.ts";
+import { wholeRunOf } from "./whole-run.ts";
 
 const USAGE =
 	"odin reprove-red [--slice-file <path> [--slice <id>]] [--commit <rev>] [--base <rev>] [--test <path>::<name>]... [--link <path>]... [--support <path>]... [--env <NAME>=<value>]... [--timeout <seconds>] [--in <folder>] [--repeat <n>] [--expect red|green] [--language python|other] [--shadow two-sided] -- <executable> [args...]";
@@ -391,7 +393,11 @@ export const reproveRedCommand: Command = {
 				unwrittenTests({ cwd, proof: recorded.proof, commit: run.commit }, ids);
 			return {
 				result: resultOf(run, plan, unwritten),
-				facts: { base: run.base, candidate: run.commit },
+				facts: {
+					base: run.base,
+					candidate: run.commit,
+					language: run.language,
+				},
 			};
 		});
 		return withGuidance(result, {
@@ -496,7 +502,7 @@ const namedPlace = (
 		// No place flag: the words go to the helper's parser unchanged.
 		return { named: undefined, given: all };
 	}
-	const file = resolve(cwd, named);
+	const file = resolve(cwd, foundPath(named, cwd));
 	const kept = own.filter(
 		(word, at) => !PLACE_FLAGS.has(word) && !PLACE_FLAGS.has(own[at - 1] ?? ""),
 	);
@@ -548,6 +554,7 @@ const placeOf = (args: readonly string[], place: Place | undefined) => {
 		kind: expect === "green" ? "pin" : "red",
 		slice: place ?? "by-commit",
 		tests: optionsOf(args, "--test"),
+		whole: wholeRunOf(args),
 	};
 	return {
 		command: "reprove-red",

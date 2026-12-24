@@ -4,7 +4,8 @@
 // of it is a next step, not even an acceptance that is void by then.
 //
 // Left out only when all of this holds, and always with a diagnostic naming the commits:
-//   - the checked-out branch is `main` or the branch `origin/HEAD` points at (a
+//   - the checked-out branch is `main`, the branch `origin/HEAD` points at, or without
+//     those the default branch integration-refs.ts tells (a
 //     feature's own branch still owes its review, validation and PR);
 //   - no file of the feature waits for an approval or a person to reconcile it;
 //   - its intent plans no slice that has no file (`later_slices`), and the field can be
@@ -21,6 +22,7 @@
 
 import { History, once } from "./acceptance-history.ts";
 import { gitProblem } from "./git.ts";
+import { integrationRefs } from "./integration-refs.ts";
 import { sectionsOf } from "./markdown.ts";
 import { laterSlice, statusStop } from "./next-parts.ts";
 import type { NextReads } from "./next-read.ts";
@@ -32,6 +34,7 @@ const ORIGIN = "refs/remotes/origin/";
 
 const isIntegrationBranch = (r: NextReads): boolean => {
 	if (r.branch === "main") return true;
+	if (integrationRefs(r.root).includes(r.branch)) return true;
 	const run = readGit(r.root, ["symbolic-ref", "--quiet", `${ORIGIN}HEAD`]);
 	return run.ok && run.stdout.trim() === `${ORIGIN}${r.branch}`;
 };

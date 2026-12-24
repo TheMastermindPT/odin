@@ -17,7 +17,6 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative as relativePath } from "node:path";
 import { isAncestor } from "../skills/_shared/acceptance.mjs";
 import { commitsIn, reviewOf } from "../skills/_shared/commit-marks.mjs";
-import { splitFrontmatter } from "../skills/_shared/frontmatter.mjs";
 import {
 	classifyLane,
 	isLaneExcluded,
@@ -26,6 +25,7 @@ import {
 } from "../skills/_shared/lane.mjs";
 import { laterSlices } from "../skills/_shared/later-slices.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
+import { isJs } from "../skills/_shared/runners.mjs";
 import { shellLine, shellWords } from "../skills/_shared/shell-word.mjs";
 import { runPreflight } from "../skills/_shared/slice-preflight.mjs";
 import { validatedCommit } from "../skills/_shared/target-base.mjs";
@@ -34,47 +34,31 @@ import {
 	contractSections,
 	parseTestContract,
 } from "../skills/_shared/test-contract.mjs";
-import { isTitledBy } from "../skills/_shared/test-titles.mjs";
 import { contractNames } from "./contract-name.ts";
 import type {
 	Built,
 	ChainLook,
 	Owed,
-	ProofCall,
 	Review,
 	SliceLook,
 } from "./next-state.ts";
 import { unsure } from "./next-state.ts";
-import { sliceIdOf } from "./proof-log.ts";
 import { type ProofRead, readProof } from "./proof-read.ts";
+import { isRecordCommit, workUnder } from "./record-commits.ts";
+import { type Doc, docAt, isSaidFast, laneSaid } from "./slice-passed.ts";
 import { readGit } from "./status-git.ts";
+import { reviewAt } from "./status-home.ts";
 import { readStatus, type StatusRead } from "./status-read.ts";
 import { openerOf } from "./status-resolve.ts";
+import { answers, wholeRunOf } from "./whole-run.ts";
 
 export type Lane = {
 	readonly fast: boolean;
 	readonly from: readonly string[];
 };
 
-/** A markdown document read: its frontmatter fields and body; null when unreadable. */
-export type Doc = {
-	readonly fm: { readonly [field: string]: string };
-	readonly body: string;
-};
-
 const messageOf = (error: unknown): string =>
 	error instanceof Error ? error.message : String(error);
-
-/** The document at `abs`, or null when it cannot be read. */
-const docAt = (abs: string): Doc | null => {
-	try {
-		return splitFrontmatter(readFileSync(abs, "utf-8").replace(/^\uFEFF/, ""));
-	} catch {
-		return null;
-	}
-};
-
-const LANE_LINE = /^[\s>*_-]*Lane[*_]*\s*:[\s*_]*([A-Za-z]+)/m;
 
 /** A folder under the repository home. */
 type Folder = { readonly home: string; readonly dir: string };
@@ -98,6 +82,14 @@ const markdownIn = ({ home, dir }: Folder): string[] => {
 		.sort();
 };
 
+/** A review or validation report: the folder it was read under, its path, and its name as
+    the caller opens it. */
+type Report = {
+	readonly at: string;
+	readonly abs: string;
+	readonly file: string;
+};
+
 /** A path in a document's frontmatter (the folder's `dir`), home-relative with `/`. */
 const homePath = ({ home, dir }: Folder): string => {
 	const plain = dir.replaceAll("\\", "/").replace(/^\.\//, "");
@@ -106,8 +98,17 @@ const homePath = ({ home, dir }: Folder): string => {
 		: plain;
 };
 
-/** A `data.reprove` (or `reprove_pin`) line of preflight, read back from its words. */
-const callWords = (kind: ProofCall["kind"], line: string) => {
+type Planned = ReturnType<typeof runPreflight>["calls"][number];
+
+/** `call` on the base of `built`: its first `--base`, before the runner, is the call's. */
+const onBaseOf = ({ base }: Built, call: Planned): Planned => {
+	const words = shellWords(call.line);
+	const at = words.indexOf("--base");
+	return { ...call, line: shellLine(words.with(at + 1, base)) };
+};
+
+/** A call of preflight's plan, read back from the words of its line. */
+const callWords = ({ kind, line, behaviors }: Planned) => {
 	const words = shellWords(line);
 	const end = words.indexOf("--");
 	const own = end === -1 ? words : words.slice(0, end);
@@ -116,23 +117,55 @@ const callWords = (kind: ProofCall["kind"], line: string) => {
 		return at === -1 ? null : (own[at + 1] ?? null);
 	};
 	const [test, base] = [wordAfter("--test"), wordAfter("--base")];
-	return { kind, line, hasRunner: end !== -1, test, base };
+	const whole = wholeRunOf(words);
+	const hasRunner = end !== -1;
+	return { kind, line, behaviours: behaviors, hasRunner, test, base, whole };
 };
 
-/** True when `call` is one preflight makes for the behaviour: its test is titled by the
-    behaviour's id or named in its Test line, or the call runs the whole files it names. */
-const isPlanned = (
-	behaviour: ContractBehavior,
-	{ kind, test }: Pick<ProofCall, "kind" | "test">,
-): boolean => {
-	if (behaviour.pin || behaviour.refactorPin !== (kind === "pin")) return false;
-	if (test === null) return behaviour.tests.some((t) => t.title === undefined);
-	const at = test.indexOf("::");
-	const [path, title] = [test.slice(0, at), test.slice(at + 2)];
-	return (
-		isTitledBy(title, behaviour.id, path) ||
-		behaviour.tests.some((t) => t.title === title)
-	);
+type CallWords = ReturnType<typeof callWords>;
+
+/** `call`, told when it is for whole files no runner Odin names can run (runners.mjs). */
+const withForeign = (
+	call: CallWords,
+	behaviors: readonly ContractBehavior[],
+): CallWords => {
+	const { whole, behaviours } = call;
+	if (whole === null || whole.runner !== null) return call;
+	const isForeign = behaviors
+		.filter(({ id }) => behaviours.includes(id))
+		.flatMap(({ tests }) => tests.filter((t) => t.title === undefined))
+		.some(({ path }) => !isJs(path) && !path.toLowerCase().endsWith(".py"));
+	return { ...call, whole: { ...whole, isForeign } };
+};
+
+/** True when two calls are on one base, a short id beside a full one too. */
+const isSameBase = (a: CallWords, b: CallWords): boolean => {
+	const [one, two] = [a.base ?? "", b.base ?? ""];
+	return one.startsWith(two) || two.startsWith(one);
+};
+
+/** The test the record is asked for `call`, or the runs that answer it when it names none
+    (whole-run.ts); `twins` are the calls of its kind and test on its base. */
+const testOf = ({ test, whole }: CallWords, twins: readonly CallWords[]) =>
+	whole === null
+		? (test ?? "")
+		: answers(
+				whole,
+				twins.flatMap((o) => (o.whole === null ? [] : [o.whole])),
+			);
+
+/** What the record is asked for `call`, one of the calls `all`. The base is asked for when
+    another call of the test is on another one. Else it is not compared, so a run on
+    another still counts. */
+const askOf = (call: CallWords, all: readonly CallWords[]) => {
+	const others = all
+		.filter((c) => c !== call && c.kind === call.kind)
+		.filter((c) => c.test === call.test);
+	const twins = others.filter((o) => isSameBase(o, call));
+	return {
+		test: testOf(call, twins),
+		base: twins.length < others.length ? (call.base ?? "") : null,
+	};
 };
 
 type Range = { readonly base: string; readonly head: string };
@@ -167,6 +200,8 @@ export const readNext = (
 	};
 	const reaches = (commit: string, tip: string): boolean =>
 		isAncestor(root, commit, tip);
+	/** The work under the commits of Odin's own records on top of `sha`. */
+	const workOf = (sha: string): string => workUnder(root, sha);
 	const isAtTop = realPosix(root) === realPosix(caller);
 	// A relative path names the file only from the worktree's top folder.
 	const open = isAtTop
@@ -184,6 +219,11 @@ export const readNext = (
 	const at = (built: Built) => ({
 		...nameOf(built),
 		commit: built.candidate,
+	});
+	/** The same, a fix round's only on its own base: a run on another proves no fix. */
+	const onOwnBase = (built: Built) => ({
+		...at(built),
+		onBase: built.isFix === true ? built.base : null,
 	});
 
 	const plans = new Map<string, ReturnType<typeof runPreflight>>();
@@ -211,64 +251,100 @@ export const readNext = (
 		}
 	};
 
+	/** The calls of the plan. A fix round's are all on the commit before the fix, also where
+	    its contract expects a red at another one: only that base counts for it. */
+	const callsOf = (built: Built): readonly Planned[] => {
+		const { calls } = planOf(built);
+		if (built.isFix !== true) return calls;
+		const moved = calls.map((call) => onBaseOf(built, call));
+		// Two calls that differed by the base only are one now, for the behaviors of both.
+		return [...Map.groupBy(moved, ({ line }) => line).values()].flatMap(
+			([first, ...more]) =>
+				first === undefined
+					? []
+					: [
+							{
+								...first,
+								behaviors: [first, ...more].flatMap((c) => c.behaviors),
+							},
+						],
+		);
+	};
+
+	const behaviorsOf = ({ abs, contract }: Built): readonly ContractBehavior[] =>
+		parseTestContract(readFileSync(abs, "utf-8"), contract).behaviors;
+
 	/** The words that make a call run from the top folder when its caller is not there. */
 	const runFolder = (line: string): readonly string[] =>
 		isAtTop || shellWords(line).includes("--in") ? [] : ["--in", "."];
 
 	const sliceLook: SliceLook = {
 		note,
-		preflight: (built) => proof.preflightAt(at(built)),
-		runs: (built) => proof.runsAt(at(built)),
+		preflight: (built) => proof.preflightAt(onOwnBase(built)),
+		runs: (built) => proof.runsAt(onOwnBase(built)),
 		rows: (built) =>
 			proof.rows.filter(
 				(r) => r.feature === built.feature && r.slice === built.contract,
 			),
-		behaviours: (built): Owed[] => {
-			const doc = readFileSync(built.abs, "utf-8");
-			return parseTestContract(doc, built.contract).behaviors.map((b) => ({
+		behaviours: (built): Owed[] =>
+			behaviorsOf(built).map((b) => ({
 				id: b.id,
 				kind: b.refactorPin ? "pin" : b.pin ? "none" : "red",
-			}));
-		},
+			})),
 		calls: (built) => {
-			const plan = planOf(built);
-			const { behaviors } = parseTestContract(
-				readFileSync(built.abs, "utf-8"),
-				built.contract,
+			const behaviors = behaviorsOf(built);
+			const words = callsOf(built).map((call) =>
+				withForeign(callWords(call), behaviors),
 			);
-			const words = [
-				...plan.reprove.map((line) => callWords("red", line)),
-				...plan.reprovePin.map((line) => callWords("pin", line)),
-			];
-			return words.map(({ base, ...call }) => {
-				// A test re-proved on two bases is told apart by the base; one base is not
-				// compared, so a run on another base still counts.
-				const twins = words.filter(
-					(w) => w.test === call.test && w.kind === call.kind,
-				);
+			return words.map((call) => {
+				const { kind, line, hasRunner, test, behaviours } = call;
 				return {
-					...call,
+					kind,
+					hasRunner,
+					test,
+					behaviours,
 					// The place, so the proof line names this contract even when the commit is
 					// shared by stacked slices or the file holds several contracts.
-					line: `${shellLine(["--slice-file", built.file, "--slice", built.contract, ...runFolder(call.line)])} ${call.line}`,
-					behaviours: behaviors
-						.filter((b) => isPlanned(b, call))
-						.map((b) => b.id),
+					line: `${shellLine(["--slice-file", built.file, "--slice", built.contract, ...runFolder(line)])} ${line}`,
 					state: proof.stateOf({
-						...at(built),
-						kind: call.kind,
-						test: call.test,
-						base: call.test !== null && twins.length > 1 ? base : null,
+						...onOwnBase(built),
+						kind,
+						...askOf(call, words),
 					}),
 				};
 			});
 		},
+		unnamed: (built) =>
+			planOf(built).unnamed.map(({ behavior, ...rest }) => ({
+				id: behavior,
+				...rest,
+			})),
 	};
 
 	const branch = read.repo.facts.branch;
+	/** The reports under `dir` in every folder they are read from (status-home.ts). A
+	    review or validation that cannot be read may be the one that blocks: an Unsure,
+	    whichever of the two is asked for. */
+	const reportsIn = (dir: string): Report[] => {
+		const [bad, ...more] = read.badReports;
+		if (bad !== undefined)
+			throw unsure(
+				`cannot tell the review or validation ${bad.target}: ${bad.reason}`,
+				`a person fixes ${bad.target}, then runs odin next again`,
+				more.map(({ target, reason }) => `${target}: ${reason}`),
+			);
+		return read.reports.flatMap((at) =>
+			markdownIn({ home: at, dir }).map((name) => {
+				const abs = join(at, name);
+				// The home's as every other file of it; the worktree's own from its top.
+				const own = isAtTop ? name : realPosix(abs);
+				return { at, abs, file: at === home ? open(name) : own };
+			}),
+		);
+	};
 	const reviews = (): Review[] =>
-		markdownIn({ home, dir: ".odin/artifacts/reviews" }).flatMap((file) => {
-			const doc = docAt(join(home, file));
+		reportsIn(".odin/artifacts/reviews").flatMap(({ abs, file }) => {
+			const doc = docAt(abs);
 			if (doc === null || doc.fm.branch !== branch) return [];
 			const named = doc.fm.commit ?? "";
 			const sha = named === "" ? null : commitOf(named);
@@ -277,7 +353,7 @@ export const readNext = (
 					`cannot tell the review ${file}: its commit ${named || "(none)"} names no commit`,
 					`a person fixes the commit of ${file}, then runs odin next again`,
 				);
-			return [{ file: open(file), sha, status: doc.fm.merge_status ?? "" }];
+			return [{ file, sha, status: doc.fm.merge_status ?? "" }];
 		});
 
 	const fixesSinceSliceCommit = ({ base, head }: Range): number => {
@@ -285,8 +361,8 @@ export const readNext = (
 		// The branch's own line, merges too: what a merge brings in is another feature's.
 		const own = ["--first-parent", "--no-max-parents"];
 		for (const commit of commitsIn(root, base, head, own).reverse()) {
-			if (reviewOf(commit) === null) break;
-			fixes += 1;
+			if (reviewOf(commit) !== null) fixes += 1;
+			else if (!isRecordCommit(root, commit.sha)) break;
 		}
 		return fixes;
 	};
@@ -295,21 +371,30 @@ export const readNext = (
 		reviews,
 		validations: (doc) => {
 			const wanted = homePath({ home, dir: doc });
-			return markdownIn({ home, dir: ".odin/artifacts/validation" }).flatMap(
-				(file) => {
-					const report = docAt(join(home, file));
+			return reportsIn(".odin/artifacts/validation").flatMap(
+				({ at, abs, file }) => {
+					const report = docAt(abs);
 					const parent = report?.fm.parent;
-					if (
-						parent === undefined ||
-						homePath({ home, dir: parent }) !== wanted
-					)
-						return [];
+					// A full path may name the document in the home or where the report is.
+					const isOfDoc =
+						parent !== undefined &&
+						[home, at].some(
+							(root) => homePath({ home: root, dir: parent }) === wanted,
+						);
+					// One that gives no verdict is a note; one with no date may be the newest.
+					const { verdict = "", date = "" } = report?.fm ?? {};
+					if (!isOfDoc || verdict === "") return [];
+					if (date === "")
+						throw unsure(
+							`cannot tell the validation ${file}: its frontmatter has no date`,
+							`a person fixes ${file}, then runs odin next again`,
+						);
 					const named = validatedCommit(report?.body ?? "");
 					return [
 						{
-							file: open(file),
-							verdict: report?.fm.verdict ?? "",
-							date: report?.fm.date ?? "",
+							file,
+							verdict,
+							date,
 							commit: named === null ? null : commitOf(named),
 						},
 					];
@@ -317,6 +402,7 @@ export const readNext = (
 			);
 		},
 		reaches,
+		workOf,
 		fixesSinceSliceCommit,
 	};
 
@@ -341,17 +427,13 @@ export const readNext = (
 		slice: Doc | null,
 		range: { readonly base: string; readonly candidate: string } | null,
 	): Lane => {
-		const from = [`intent lane: ${scope?.fm.lane ?? "missing"}`];
-		if (slice?.fm.lane !== undefined) from.push(`slice lane: ${slice.fm.lane}`);
-		const line = slice === null ? null : LANE_LINE.exec(slice.body);
-		from.push(`slice Lane: line: ${line?.[1]?.toLowerCase() ?? "missing"}`);
-		const said = from.every((f) => f.endsWith(": fast"));
-		if (said && range !== null)
+		const from = laneSaid(scope, slice);
+		if (isSaidFast(from) && range !== null)
 			from.push(
 				`range lane: ${rangeLane({ base: range.base, head: range.candidate })}`,
 			);
 		else from.push("range lane: not read");
-		return { fast: from.every((f) => f.endsWith(": fast")), from };
+		return { fast: isSaidFast(from), from };
 	};
 
 	return {
@@ -367,9 +449,12 @@ export const readNext = (
 		abs: (file: string) => join(home, file),
 		commitOf,
 		reaches,
-		contractOf: (abs: string) => sliceIdOf(abs),
+		/** True when the candidate holds no work past `base`: Odin's own records at most. */
+		isUnbuilt: ({ base, candidate }: { base: string; candidate: string }) =>
+			reaches(workOf(candidate), base),
 		contractsOf,
 		docAt: (file: string) => docAt(join(home, file)),
+		reviewAt: (review: string) => reviewAt(read.reports, review),
 		textOf: (file: string) => readFileSync(join(home, file), "utf-8"),
 		/** The slices the intent at `file` plans after the first one (later-slices.mjs). */
 		laterSlicesOf: (file: string): readonly string[] => {
@@ -397,5 +482,9 @@ export const readNext = (
 		/** Every preflight line of the contract of the file at `abs`, newest first. */
 		preflightsOf: (named: Parameters<typeof nameOf>[0]) =>
 			proof.preflightsOf(nameOf(named)),
+		/** `line`, going to the top folder first when its caller is not there: a run of the
+		    full suite below it does not count. */
+		fromTop: (line: string): string =>
+			isAtTop ? line : `${shellLine(["cd", realPosix(root)])} && ${line}`,
 	};
 };

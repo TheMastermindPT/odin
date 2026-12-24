@@ -11,11 +11,12 @@
 // `data.state` nothing-to-mutate, as `odin suite-proof` answers when it has no suite.
 //
 // The number of slots is `--slots`, else ODIN_QUEUE_SLOTS, else 1. It is no key of
-// `.odin/config.json`: that file belongs to one repository, the slots to the computer.
+// `.odin/config.json`: that file belongs to one repository, the slots to the computer. The
+// largest number among all calls that run or wait counts for all of them (queue-slots.ts).
 // ODIN_QUEUE_DIR names another folder than `~/.odin-queue/<host>`.
 //
-// Inside a run of odin, Stryker and mutmut get an option for how many workers they use
-// (run-load.ts heavyCommand).
+// Inside a run of odin the command gets most of the computer (run-load.ts): Stryker and
+// mutmut an option for how many workers they use, pytest and Vitest a variable.
 //
 // A command that runs inside a slot and calls `odin queue` again runs at once, in the slot
 // its caller has (HELD_VARIABLE): waiting for that slot would never end.
@@ -27,16 +28,17 @@
 // failures have codes that test runners do not use, an `odin queue: broken: ` line on
 // stderr and the broken envelope on stdout:
 //   124  it gave up after --max-wait; the command did not run
-//   125  a wrong call, a queue folder that cannot be used, or a command that was stopped
+//   125  a wrong call, a command that needs a shell (shell-need.mjs), a queue folder that cannot be used, or a command that was stopped
 //        before it could end
 //   126  the command is there but cannot start
 //   127  there is no such command
 //
-// Importable: queueCommand, defaultLabel.
+// Importable: queueCommand, defaultLabel, BROKEN.
 
 import { writeSync } from "node:fs";
 import { homedir, hostname, constants as osConstants } from "node:os";
 import { basename, join, resolve } from "node:path";
+import { wordsProblem } from "../skills/_shared/shell-need.mjs";
 import { findCommand } from "../skills/_shared/spawn-tool.mjs";
 import { parseCall, requirePositionals } from "./args.ts";
 import {
@@ -58,7 +60,7 @@ import {
 	releaseSlot,
 	type Turn,
 } from "./queue-slots.ts";
-import { heavyCommand } from "./run-load.ts";
+import { heavyCall } from "./run-load.ts";
 import { plain } from "./run-show.ts";
 import { sleep } from "./sleep.ts";
 import { recordRun, startRun } from "./suite-log.ts";
@@ -67,7 +69,7 @@ const USAGE =
 	"odin queue [--slots <n>] [--max-wait <minutes>] [--label <text>] (--mutation <base> | -- <command> [args...])";
 
 const GAVE_UP = 124;
-const BROKEN = 125;
+export const BROKEN = 125;
 const CANNOT_START = 126;
 const NOT_FOUND = 127;
 
@@ -171,6 +173,14 @@ const askedMutation = (cwd: string, base: string): Asked => {
 	return { words: command, cwd: root };
 };
 
+/** Throws when `words` need a shell, as `&&` between two commands does: only the first
+    would run, and its pass would stand for both. */
+const refuseShell = (words: readonly string[]): void => {
+	const found = wordsProblem(words);
+	if (found !== null)
+		throw new UsageError(`word ${found.at + 1} after -- ${found.problem}`);
+};
+
 /** What to run: the words after `--` (undefined: no `--`), or the mutation command. */
 const askedOf = (
 	cwd: string,
@@ -186,6 +196,7 @@ const askedOf = (
 	}
 	if (words === undefined)
 		throw new UsageError("missing -- before the command");
+	refuseShell(words);
 	return { words, cwd };
 };
 
@@ -275,17 +286,19 @@ const waitForTurn = (
 	}
 };
 
-const takeTurn = (at: At, wanted: Wanted): string => {
+/** A turn of the queue that was taken. */
+type Taken = Extract<Turn, { held: string }>;
+
+const takeTurn = (at: At, wanted: Wanted): Taken => {
 	const { root, cwd } = at;
 	try {
 		const queue = new Queue({ root, slots: wanted.slots });
 		const ticket = queue.join({ label: wanted.label, folder: cwd });
 		try {
-			const { held, tookOver } = waitForTurn(at, wanted, () =>
-				queue.tryTake(ticket),
-			);
+			const taken = waitForTurn(at, wanted, () => queue.tryTake(ticket));
+			const { tookOver } = taken;
 			if (tookOver !== null) say(`took over the slot: ${plain(tookOver)}`);
-			return held;
+			return taken;
 		} finally {
 			drop(ticket);
 		}
@@ -347,19 +360,29 @@ const runRecorded = (
 };
 
 const runInTurn = (at: At, wanted: Wanted): number => {
-	const command = heavyCommand(wanted.command, at);
-	if (findCommand(command[0], at) === "")
+	const [bin] = wanted.command;
+	if (findCommand(bin, at) === "")
 		throw new QueueFailure(
 			NOT_FOUND,
-			`no such command: ${plain(command[0])} (only a program is started, no shell word)`,
+			`no such command: ${plain(bin)} (only a program is started, no shell word)`,
 		);
-	if (outerTurn(at) !== null) return runRecorded(at, null, command);
-	const held = takeTurn(at, wanted);
+	// Its share of the computer is counted when it starts, not when it joins the line, and
+	// by the slots that count for all by then.
+	const start = (taken: Taken | null): number => {
+		const { command, env, problem } = heavyCall(
+			{ command: wanted.command, env: at.env },
+			{ cwd: wanted.cwd, slots: taken?.slots ?? 1, isInner: taken === null },
+		);
+		if (problem !== undefined) say(problem);
+		return runRecorded({ ...at, env }, taken?.held ?? null, command);
+	};
+	if (outerTurn(at) !== null) return start(null);
+	const taken = takeTurn(at, wanted);
 	try {
-		return runRecorded(at, held, command);
+		return start(taken);
 	} finally {
 		// The slot is free without this too, once this process ended.
-		attempt(() => releaseSlot(held));
+		attempt(() => releaseSlot(taken.held));
 	}
 };
 

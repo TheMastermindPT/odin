@@ -28,6 +28,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { foundPath } from "../skills/_shared/main-checkout.mjs";
 import { parseCall, requirePositionals } from "./args.ts";
 import {
 	type Command,
@@ -138,6 +139,14 @@ const parseOptions = (args: readonly string[]): Options => {
 		out: optional(values, "out"),
 	};
 };
+
+/** `options` with the files it reads found (main-checkout.mjs foundPath). */
+const withFiles = (options: Options, cwd: AbsPath): Options => ({
+	...options,
+	full: foundPath(options.full, cwd),
+	findings: foundPath(options.findings, cwd),
+	priorPacket: options.priorPacket && foundPath(options.priorPacket, cwd),
+});
 
 /** The fix patch, what it touches, and its caller lines. */
 type Fix = {
@@ -319,7 +328,7 @@ const written = (options: Options, cwd: AbsPath, rendered: string) => {
 };
 
 const run = (args: readonly string[], cwd: AbsPath): CommandResult => {
-	const options = parseOptions(args);
+	const options = withFiles(parseOptions(args), cwd);
 	let built: ReturnType<typeof build>;
 	try {
 		built = build(options, cwd);

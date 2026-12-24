@@ -1,10 +1,10 @@
 [
 	{
 		"skill": "annotate",
-		"skill_md_bytes": 11320,
+		"skill_md_bytes": 11486,
 		"references_bytes": 0,
-		"total_bytes": 11320,
-		"est_tokens": 2830
+		"total_bytes": 11486,
+		"est_tokens": 2872
 	},
 	{
 		"skill": "architectural-review",
@@ -37,9 +37,9 @@
 	{
 		"skill": "deep-review",
 		"skill_md_bytes": 24549,
-		"references_bytes": 101275,
-		"total_bytes": 125824,
-		"est_tokens": 31456
+		"references_bytes": 101504,
+		"total_bytes": 126053,
+		"est_tokens": 31514
 	},
 	{
 		"skill": "design",
@@ -71,10 +71,10 @@
 	},
 	{
 		"skill": "graduate",
-		"skill_md_bytes": 9730,
+		"skill_md_bytes": 9844,
 		"references_bytes": 0,
-		"total_bytes": 9730,
-		"est_tokens": 2433
+		"total_bytes": 9844,
+		"est_tokens": 2461
 	},
 	{
 		"skill": "implement",
@@ -85,10 +85,10 @@
 	},
 	{
 		"skill": "init",
-		"skill_md_bytes": 6904,
+		"skill_md_bytes": 7914,
 		"references_bytes": 0,
-		"total_bytes": 6904,
-		"est_tokens": 1726
+		"total_bytes": 7914,
+		"est_tokens": 1979
 	},
 	{
 		"skill": "issue",
@@ -106,10 +106,10 @@
 	},
 	{
 		"skill": "pr",
-		"skill_md_bytes": 11235,
+		"skill_md_bytes": 11984,
 		"references_bytes": 0,
-		"total_bytes": 11235,
-		"est_tokens": 2809
+		"total_bytes": 11984,
+		"est_tokens": 2996
 	},
 	{
 		"skill": "research",
@@ -134,10 +134,10 @@
 	},
 	{
 		"skill": "validate",
-		"skill_md_bytes": 22607,
+		"skill_md_bytes": 23118,
 		"references_bytes": 4942,
-		"total_bytes": 27549,
-		"est_tokens": 6888
+		"total_bytes": 28060,
+		"est_tokens": 7015
 	},
 	{
 		"skill": "wayfinder",

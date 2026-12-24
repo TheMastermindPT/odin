@@ -66,7 +66,10 @@ type RunPlace = {
 /** What an ok or broken result says about the run. */
 export type RunFacts = Partial<
 	Pick<VerdictEntry, "slice" | "base" | "candidate">
->;
+> & {
+	/** The language a re-proof ran, for the proof record. */
+	readonly language?: string;
+};
 
 /** One wrapper call: where it runs, what it is about, and its usage line. */
 export type RunCall = {
@@ -155,6 +158,7 @@ const record = (
 					verdict: outcome.verdict,
 					commit: at.sha,
 					base,
+					language: facts.language,
 					result,
 				});
 	return withDiagnostics(result, [logged, proved]);

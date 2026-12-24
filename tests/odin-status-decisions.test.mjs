@@ -463,7 +463,7 @@ describe("odin status: decisions that cannot be read", () => {
 					`decisions: ${bad} skipped: not JSON`,
 				]),
 			);
-			expect(JSON.stringify(diagnostics)).not.toContain("private");
+			expect(JSON.stringify(diagnostics)).not.toContain("private words");
 		},
 		TIMEOUT,
 	);

@@ -26,6 +26,8 @@ export type GitState = {
 	readonly commonDir: string;
 	readonly commit: string | null;
 	readonly dirty: boolean;
+	/** The files that are not committed, untracked ones included. */
+	readonly changed: readonly string[];
 } | null;
 
 /** The good lines, and each line that cannot be read (none: the record is whole). */
@@ -39,6 +41,9 @@ export type SuiteJudgement = {
 	readonly why: string;
 	/** The run that decides, or null when none does. */
 	readonly run: SuiteRun | null;
+	/** The end of `why` on the runs that do not count, "" with none: one more run of them
+	    changes it and nothing else. */
+	readonly left_out: string;
 };
 
 export type SuiteProof =

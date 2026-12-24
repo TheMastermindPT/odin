@@ -16,6 +16,7 @@
 
 import { readFileSync } from "node:fs";
 import { parseTestContract } from "../skills/_shared/test-contract.mjs";
+import { suiteStop } from "./hand-merge.ts";
 import { type NextReads, readNext } from "./next-read.ts";
 import { type Built, judgeBuilt, type Step, short } from "./next-state.ts";
 import { sliceCandidate } from "./slice-candidate.ts";
@@ -65,7 +66,8 @@ const severalTests = (built: Built): string | undefined =>
 /** The step `built` owes by its record, or null when it shows every proof; throws when
     the record cannot tell (see the header). */
 const stepOf = (r: NextReads, built: Built): Step | null => {
-	const step = judgeBuilt({ ...r.sliceLook, calls: () => [] }, built);
+	const noPlan = { calls: () => [], unnamed: () => [] };
+	const step = judgeBuilt({ ...r.sliceLook, ...noPlan }, built);
 	if (step?.state === "red-owed" && mayHoldOther(r, built))
 		throw new Error(
 			`a proof of ${built.contract} names no behaviour, so the record cannot tell what is missing`,
@@ -91,17 +93,24 @@ const headOf = (r: NextReads, { build_branch: branch }: SliceView): string => {
 	return targetMerges(r.root, tip)?.work ?? tip;
 };
 
+/** A slice of `slices`, a feature's, and the gate that judges them. */
+type InFeature = {
+	readonly gate: SliceGate;
+	readonly slices: readonly SliceView[];
+	readonly index: number;
+};
+
 /** The commit the slice at `index` is judged at: the candidate `odin next` takes
     (next-walk.ts candidate). A contract id two slices share is told apart by its file
     (slice-gate.ts ran). */
-const candidateOf = (gate: SliceGate, index: number): string => {
-	const { r, feature } = gate;
-	const slice = feature.slices[index] as SliceView;
+const candidateOf = ({ gate, slices, index }: InFeature): string => {
+	const { r } = gate;
+	const slice = slices[index] as SliceView;
 	const head = headOf(r, slice);
 	if (gate.own(slice).length === 0) throw new Error("it has no Test Contract");
 	const found = sliceCandidate(
 		{
-			slices: feature.slices,
+			slices,
 			preflightsOf: (s: SliceView) => gate.ownRan(s),
 			reaches: r.reaches,
 		},
@@ -111,8 +120,11 @@ const candidateOf = (gate: SliceGate, index: number): string => {
 	return found.sha;
 };
 
-const judged = (gate: SliceGate, index: number): Omit<Gate, "file"> => {
-	const commit = candidateOf(gate, index);
+const judged = (at: InFeature): Omit<Gate, "file"> => {
+	const { gate, index } = at;
+	const suite = suiteStop(gate);
+	if (suite !== null) return { state: stateOf(suite), reason: suite.reason };
+	const commit = candidateOf(at);
 	for (const built of gate.judged(index, commit)) {
 		const step = stepOf(gate.r, built);
 		if (step !== null) return { state: stateOf(step), reason: step.reason };
@@ -148,7 +160,11 @@ export const gatesOf = (found: readonly FoundFeature[]): Gate[] => {
 						{
 							file: slice.file,
 							...told(() =>
-								judged(new SliceGate(readsOf(read), feature), index),
+								judged({
+									gate: new SliceGate(readsOf(read), feature),
+									slices: feature.slices,
+									index,
+								}),
 							),
 						},
 					]

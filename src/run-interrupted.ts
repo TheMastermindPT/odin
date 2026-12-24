@@ -37,7 +37,7 @@ export const RESUME =
 const reasonOf = (ended: string): string =>
 	plain(ended)
 		.replace(/^the session stopped before its step was done: /, "")
-		.replace(/; run odin run again .*$/, "");
+		.replace(/; run odin run .*$/, "");
 
 type BrokenOff = Newest & { readonly ended: string };
 

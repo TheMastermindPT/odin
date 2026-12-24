@@ -18,15 +18,18 @@ import {
 import {
 	CONFIG_PATH,
 	DEFAULT_MATURITY,
+	findOdinConfig,
 	loadOdinConfig,
 	type OdinConfig,
 	OdinConfigError,
+	parseConfigJson,
 } from "../skills/_shared/odin-config.mjs";
+import { commandProblems } from "../skills/_shared/shell-need.mjs";
 import {
 	LANE_CONFIG_FILE,
 	LANE_CONFIG_FILES,
 } from "../skills/_shared/source-vocab.mjs";
-import { type GitRun, gitProblem } from "./git.ts";
+import { type GitRun, gitProblem, noRepoFix } from "./git.ts";
 import {
 	countStates,
 	type GuidanceFile,
@@ -129,8 +132,15 @@ export const gitCheck = (version: GitRun, top: GitRun): Check => {
 		const what = version.status === null ? "git not found" : "git not usable";
 		return check("git", "problem", `${what}: ${gitProblem(version)}`);
 	}
-	if (!top.ok)
-		return check("git", "problem", `not a git repository: ${gitProblem(top)}`);
+	if (!top.ok) {
+		const fix = noRepoFix(top);
+		return check(
+			"git",
+			"problem",
+			`not a git repository: ${gitProblem(top)}`,
+			fix === null ? [] : [`fix: ${fix}`],
+		);
+	}
 	return check(
 		"git",
 		"ok",
@@ -236,7 +246,7 @@ export type ConfigRead =
 
 /** The "runners" entries of a checked config's text, each as its JSON. */
 const rawEntries = (text: string): string[] => {
-	const parsed: unknown = JSON.parse(text);
+	const parsed = parseConfigJson(text);
 	const runners =
 		typeof parsed === "object" && parsed !== null && "runners" in parsed
 			? parsed.runners
@@ -249,23 +259,13 @@ const rawEntries = (text: string): string[] => {
 const codeOf = (error: unknown): string | undefined =>
 	error instanceof Error && "code" in error ? String(error.code) : undefined;
 
-/** The config file's text, or undefined when there is none. */
-const configText = (path: string): string | undefined => {
-	try {
-		return readFileSync(path, "utf-8");
-	} catch (error) {
-		if (codeOf(error) === "ENOENT") return undefined;
-		throw error;
-	}
-};
-
-/** The repository's `.odin/config.json`, checked by odin-config.mjs's own loader, which
-    throws on a file that is there but cannot be read (a dangling link): invalid, never
-    zero-config. Once the loader has passed, no file means absent. */
+/** The `.odin/config.json` that counts at `root`, found and checked by odin-config.mjs,
+    which throws on a file that is there but cannot be read (a dangling link): invalid,
+    never zero-config. */
 export const readConfig = (root: string): ConfigRead => {
 	try {
 		const config = loadOdinConfig(root);
-		const text = configText(join(root, CONFIG_PATH));
+		const { text } = findOdinConfig(root);
 		if (text === undefined) return { kind: "absent" };
 		return { kind: "valid", config, entries: rawEntries(text) };
 	} catch (error) {
@@ -334,6 +334,8 @@ export const configCheck = (
 	{ env, root }: { readonly env: NodeJS.ProcessEnv; readonly root: string },
 ): Check => {
 	if (read.kind === "invalid") return check("config", "problem", read.message);
+	const refused = read.kind === "valid" ? commandProblems(read.config) : [];
+	if (refused.length > 0) return check("config", "problem", refused.join("; "));
 	const facts = factsOf(read);
 	const parts = [
 		facts.what,

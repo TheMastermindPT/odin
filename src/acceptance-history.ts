@@ -53,6 +53,10 @@ type Line = {
 const linesOf = (text: string): string[] =>
 	text.split("\n").filter((line) => line !== "");
 
+/** How the reflog entry of a rename of the branch `name` begins. */
+const renameOf = (name: string): string =>
+	`Branch: renamed refs/heads/${name} to `;
+
 export class History {
 	readonly root: AbsPath;
 	/** The checked-out branch, or null when HEAD is detached. */
@@ -125,15 +129,25 @@ export class History {
 		const moves = this.#moves();
 		const renamed = moves.find(
 			({ what, branch }) =>
-				names.some((name) =>
-					what.startsWith(`Branch: renamed refs/heads/${name} to `),
-				) &&
+				names.some((name) => what.startsWith(renameOf(name))) &&
 				(commit === undefined || this.#knew(branch, commit)),
 		);
 		const made = moves.find(
 			({ sha, what }) => sha === commit && /^commit\b/.test(what),
 		);
 		return (renamed ?? made)?.branch;
+	}
+
+	/** The one of `names` that the checked-out branch had last before it was renamed, when
+	    no branch has that name now; else undefined. */
+	renamedHere(names: readonly string[]): string | undefined {
+		// Newest first, as the reflog is read.
+		const old = this.#moves()
+			.filter(({ branch }) => branch === this.branch)
+			.flatMap(({ what }) =>
+				names.filter((name) => what.startsWith(renameOf(name))),
+			)[0];
+		return old === undefined || this.tipOf(old) !== undefined ? undefined : old;
 	}
 
 	/** True when the live branch `name` stood at `commit` once, or holds it now: a name

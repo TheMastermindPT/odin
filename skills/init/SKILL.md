@@ -16,6 +16,8 @@ A broken envelope (`status: "broken"`, exit 2) means the call could not run: not
 
 Running this skill again shows the diff for the profile the developer picks, then asks again. It changes no other config key: a valid `.odin/config.json` keeps its settings.
 
+In a linked worktree without its own config, the main checkout's settings already count. When a diagnostic says so, tell the developer that a config written here replaces them in this worktree only, and offer to run `odin init` in the main checkout it names instead.
+
 ## Steps
 
 1. Run `odin init`. It is a dry run: it writes nothing.
@@ -25,10 +27,14 @@ Running this skill again shows the diff for the profile the developer picks, the
    - **Team**: ignores `.odin/` in `.gitignore` but keeps `.odin/config.json`, `.odin/config.schema.json`, the standing decisions under `.odin/decisions/`, the ratchet baselines in `.odin/ratchets.json`, the ratchet rules under `.odin/rules/` and the Defect Memory lessons under `.odin/lessons/`, so the team shares one config, one set of decisions, one set of ratchets and rules, and one Defect Memory.
 
    The first dry run used solo. When the developer picks team, run `odin init --profile team` and show its diffs before going on. When the chosen profile's dry run shows every `action` as `none`, say Odin is already set up that way and skip to step 5.
+
+   Switching from solo to team may also remove the `.odin/` line from `.git/info/exclude`: show that diff, say the line may be the developer's own, and pass on the warning in `diagnostics` about branches without the new `.gitignore`.
 4. Ask before writing. Only after the developer says yes, run `odin init --profile <profile> --write`. On no, stop: nothing was written (do not show the first-time tour). After the write, remember `data.first_time` from this `--write` envelope (a later rerun reports `false`) and show the `changes` it reports. They are the diffs the developer saw.
 5. For a test whose runner Odin cannot tell, you may add the `runners` entry its diagnostic names to `.odin/config.json`. Show the exact JSON first, and edit only after the developer says yes. Then rerun `odin init` to check the config.
 
-   Also check `data.suite` (`{ detected, configured, from, script }`). When `configured` is `null` and `detected` is a word list (for example `["pnpm", "test"]`), tell the developer the detected command and its `from` source, when `data.suite.script` is not `null` show it on its own line (for example `` `pnpm test` runs: `<script>` ``) before asking so they can spot anything unexpected, explain that saving it lets Odin record verified full-suite runs made through `odin queue` for acceptance and pull-request checks, and show the exact JSON array `"suite": { "command": <detected> }`. Ask via `ask_user_question` with three choices: save the detected command, use a different command, or skip for now. Never write `suite.command` without a yes; on yes, run `odin init --profile <profile> --suite '<command words>' --write` (single-quoted; write `'` as `'\''`) and show the reported `changes`.
+   Also check `data.suite` (`{ detected, configured, from, script }`). When `configured` is `null` and `detected` is a word list (for example `["pnpm", "test"]`), tell the developer the detected command and its `from` source, when `data.suite.script` is not `null` show it on its own line (for example `` `pnpm test` runs: `<script>` ``) before asking so they can spot anything unexpected, explain that saving it lets Odin record verified full-suite runs made through `odin queue` for acceptance and pull-request checks, and show the exact JSON array `"suite": { "command": <detected> }`. Ask via `ask_user_question` with three choices: save the detected command, use a different command, or skip for now. Never write `suite.command` without a yes; on yes, run `odin init --profile <profile> --suite '<command words>' --write` (single-quoted; write `'` as `'\''`) and show the reported `changes`. Odin runs the command without a shell, so `odin init` refuses one with `&&`, `|` or `>`: offer to put its steps in one project script. Write a Windows path with `/`.
+
+   When the verdict is `uncertain` and the `summary` says a saved command cannot run as it is, show the diagnostic that names it. Ask for a command that works, then replace a bad `suite.command` with `odin init --profile <profile> --suite '<command>' --write`. A bad `mutation.command` is the developer's to correct in `.odin/config.json`.
 
    Check `data.mutation` (`{ detected, from, configured, note }`) too: when `configured` is `null`, show any `detected` proposal (with `from`) or `note` (such as `mutmut` needing a project script) for `mutation.command`; `odin init` only proposes it and never writes it unasked.
 6. If the step 4 `--write` run did not report `data.first_time: true`, show `data.next` and `data.note` as they are and stop.

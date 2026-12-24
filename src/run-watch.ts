@@ -27,7 +27,7 @@ import {
 	Stream,
 	type Turn,
 } from "./run-host.ts";
-import { isLimit } from "./run-pause.ts";
+import { firstLine, isLimit } from "./run-pause.ts";
 import { joined, questionsIn, wordsOf } from "./run-question.ts";
 import { ASKS_FIRST, answerWith, plain, readable } from "./run-show.ts";
 import { Stopped } from "./run-step.ts";
@@ -61,14 +61,17 @@ export class Limited extends Stopped {
 	readonly said: string;
 	/** Whether the model answered in this turn. */
 	readonly isReached: boolean;
+	/** When Claude Code printed them (ms). */
+	readonly saidAt: number;
 	constructor(
 		why: string,
-		{ said, isReached }: Pick<Limited, "said" | "isReached">,
+		{ said, isReached, saidAt }: Pick<Limited, "said" | "isReached" | "saidAt">,
 		detail: readonly string[],
 	) {
 		super(why, detail);
 		this.said = said;
 		this.isReached = isReached;
+		this.saidAt = saidAt;
 	}
 }
 
@@ -89,6 +92,8 @@ type Watched = {
 	readonly turn: Turn;
 	/** When the turn started (ms). */
 	readonly since: number;
+	/** The command that goes on with the run, from where the caller stands. */
+	readonly goOn: string;
 	readonly say: (text: string) => void;
 	/** Called once, when Claude printed the first event of the turn. */
 	readonly onStarted: () => void;
@@ -251,7 +256,7 @@ class Watcher {
 	}
 
 	#stopped(why: string): Stopped {
-		const { host, turn } = this.#w;
+		const { host, turn, goOn } = this.#w;
 		const { asked, isReached } = this.#told;
 		const errors = host.errors(turn);
 		const what = `the session stopped before its step was done: ${why}${errors === "" ? "" : ` (${errors})`}`;
@@ -260,11 +265,14 @@ class Watcher {
 			`session: claude --resume ${turn.id}`,
 		];
 		const { failure, text } = this.#told;
-		if (failure !== null && isLimit(text))
-			return new Limited(what, { said: plain(text), isReached }, detail);
+		if (failure !== null && isLimit(text)) {
+			const saidAt = this.#stream.changedAt ?? this.#w.now();
+			const how = { said: plain(firstLine(text)), isReached, saidAt };
+			return new Limited(what, how, detail);
+		}
 		return isReached
 			? new Stopped(
-					`${what}; run odin run again to start the step anew${ASKS_FIRST}, or ${answerWith(turn, "go on")} to let the same session go on`,
+					`${what}; run ${goOn} again to start the step anew${ASKS_FIRST}, or ${answerWith(turn, "go on")} to let the same session go on`,
 					detail,
 				)
 			: new Undelivered(what, detail);
@@ -288,13 +296,13 @@ class Watcher {
 	/** How a turn ended whose process is gone without a last line; null while the session
 	    may still work. What it started may outlive it, so Claude Code is asked too. */
 	#gone(changedAt: number): Ended | null {
-		const { host, turn, since, now } = this.#w;
+		const { host, turn, since, now, goOn } = this.#w;
 		if (this.#hasSign(changedAt)) return null;
 		this.#lookedAt = now();
 		const isAtWork = host.isAtWork(turn, since);
 		if (isAtWork === null)
 			throw new Unsure(
-				`the process behind the session is gone, and claude agents does not say whether the session still works; look with claude agents for ${turn.id}, then run odin run again`,
+				`the process behind the session is gone, and claude agents does not say whether the session still works; look with claude agents for ${turn.id}, then run ${goOn} again`,
 			);
 		if (isAtWork) return null;
 		if (this.#told.failure === null) return this.#result();

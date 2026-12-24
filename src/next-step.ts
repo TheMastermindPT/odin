@@ -6,7 +6,7 @@
 //                with it; else -> `odin packet --mode candidate`;
 //   reprove-red  a rerun call -> `odin reprove-red` with it; acceptable -> `odin packet
 //                --mode candidate`; anything else -> none (what was not proven);
-//   accept       recorded -> what `odin status` names next; ready -> none (the developer
+//   accept       recorded -> the accepted feature's next step; ready -> none (the developer
 //                is asked); refused -> the first missing proof's command, or none (why);
 //   status       its next action (status-next.ts) as a command or none (who decides);
 //   doctor       every check ok -> `odin status`; else none (the checks to settle).
@@ -96,6 +96,7 @@ const BY_ACTION: {
 	// What is broken is already a diagnostic: the next step names only where to look.
 	reconcile: (target) =>
 		`none (a person reconciles ${target || "what the diagnostics name"}; see the diagnostics)`,
+	checkout: (_, reason) => `none (${reason})`,
 	start: (_, reason) => `none (the developer chooses what to start: ${reason})`,
 };
 

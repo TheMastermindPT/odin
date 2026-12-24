@@ -31,6 +31,12 @@
 // shred is best effort too, with a `reach` (_reach-writes.mjs), as are the
 // targets of mv, rsync, downloads and extractions.
 //
+// An argument of a command the hook does not know is a `guess`: it may be written, so it
+// counts for a git folder, but reading or running a file under `.claude/` or `.husky/`
+// is everyday work, so there a guess counts only when it is code that writes
+// (_git-folder.mjs). An option that says the command writes (`--write`, `--fix`,
+// `-o <file>`) makes it a sure write (`reach` "place").
+//
 // Words are the hook tokenizer's (`value`, `expression`); `isComputed` is the
 // hook's. Importable: argumentTargets, isKnownReader, commandBase.
 
@@ -511,8 +517,55 @@ function judge(name, args, isComputed) {
 	const edited = inplaceFiles(name, args);
 	if (edited !== null) return operandTargets(args, (w) => edited.has(w));
 	if (PS_CMDLETS.has(name)) return psTargets(name, args, isComputed);
-	return reachTargets(name, args) ?? everyArgument(args);
+	return reachTargets(name, args) ?? unknownTargets(name, args);
 }
+
+// Commands that change the files they are given.
+const CHANGERS = new Set(["patch", "chmod", "sponge", "touch"]);
+// The options by which any other command says that it writes: its own files, or the one
+// the option names.
+const REWRITES = /^--(write|fix|apply|in-place|overwrite)(=|$)/;
+const LONG_OUTPUT = /^--out(put)?(-?(file|dir))?$/i;
+const JOINED_OUTPUT = /^--out(put)?(-?(file|dir))?=/i;
+// `-O` is another option (`python -O`).
+const namesOutput = (value) => value === "-o" || LONG_OUTPUT.test(value);
+// Words that say so for one tool only, also behind a runner (`npx prettier -w`).
+const REWRITES_OF = new Map([
+	["prettier", ["-w"]],
+	["yq", ["-i", "--inplace"]],
+	["husky", ["add"]],
+]);
+
+/** Does the call name a tool and, after it, a word by which that one writes? */
+const rewritesByTool = (values) =>
+	values.some((value, k) =>
+		REWRITES_OF.get(commandBase(value))?.some((word) =>
+			values.includes(word, k + 1),
+		),
+	);
+
+/** The arguments of a command the hook does not know. Any of them may be written into a
+    git folder; only those it says it writes are judged as writes to a protected path,
+    the rest are a guess (`node .claude/x.mjs` runs it). */
+function unknownTargets(name, args) {
+	const values = args.map((w) => w.value);
+	const changes =
+		CHANGERS.has(name) ||
+		values.some((value) => REWRITES.test(value)) ||
+		rewritesByTool([name, ...values]);
+	return everyArgument(args).map((t, k) =>
+		changes || isOutputValue(args, k)
+			? { ...t, reach: "place" }
+			: { ...t, guess: true },
+	);
+}
+
+const isOutputValue = (args, k) =>
+	JOINED_OUTPUT.test(args[k].value) ||
+	(k > 0 && namesOutput(args[k - 1].value));
+
+const guesses = (args) =>
+	everyArgument(args).map((t) => ({ ...t, guess: true }));
 
 /** The targets of a remover, mv, rsync, a download or an extraction, with
     their reach (_reach-writes.mjs); null for any other command. Every other
@@ -530,7 +583,7 @@ function reachTargets(name, args) {
 			: isDownloader(name)
 				? downloadTargets(name, args)
 				: extractTargets(name, args);
-	return extra === null ? null : [...extra, ...everyArgument(args)];
+	return extra === null ? null : [...extra, ...guesses(args)];
 }
 
 /** git's own path values, best effort, and the paths a checkout or restore
@@ -552,7 +605,7 @@ const kept = (isComputed) => (t) =>
 		? isComputed(t.word) && { ...t, value: t.word.value }
 		: t;
 
-/** `{ word, value, keepsOdin, firm }` for each argument the command at `at`
+/** `{ word, value, keepsOdin, firm, guess }` for each argument the command at `at`
     may write into a git folder; none for a known reader or a string
     evaluator. */
 export function argumentTargets(words, at, { mode, isComputed }) {

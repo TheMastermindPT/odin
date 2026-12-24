@@ -9,9 +9,11 @@
 //              slice the status next step names;
 //   candidate  the head of the slice's `build_branch`, or the commit under a merge of the
 //              target on top of it (target-merge.ts);
-//   base       the accepted commit of the slice before it in the feature (or the merge of
+//   base       the accepted commit of the slice before it in the feature (or the accepted
+//              fix of an earlier slice after it, fix-base.ts, or the merge of
 //              the target that came right after it), or for the first slice the merge-base of the candidate with `origin/HEAD` and
-//              `main`, those that exist, a stop when they differ (never `@{upstream}`:
+//              `main`, those that exist, or the default branch without them
+//              (integration-refs.ts), a stop when they differ (never `@{upstream}`:
 //              a pushed feature branch's upstream is itself);
 //   patch      `git diff` base..candidate, written to `<git-common-dir>/odin/patches/
 //              <base12>-<candidate12>/<feature>-<slice>.patch` (resolved commits only;
@@ -22,12 +24,16 @@
 //
 // Importable: fillContext.
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { foundPath } from "../skills/_shared/main-checkout.mjs";
 import { realArg, realPosix } from "../skills/_shared/real-path.mjs";
 import { UsageError } from "./contract.ts";
+import { acceptedBefore, pastFixes } from "./fix-base.ts";
 import { gitProblem, runGit } from "./git.ts";
+import { integrationRefs, NO_REFS } from "./integration-refs.ts";
 import type { AbsPath, Rev } from "./packet-types.ts";
+import { sliceWork, startAfter } from "./slice-start.ts";
 import {
 	type FeatureView,
 	isSliceFinished,
@@ -35,7 +41,7 @@ import {
 } from "./status-artifacts.ts";
 import { readStatus, type StatusRead } from "./status-read.ts";
 import { branchFeature, currentSlice, openerOf } from "./status-resolve.ts";
-import { afterMerges, INTEGRATION_REFS, targetMerges } from "./target-merge.ts";
+import { targetMerges } from "./target-merge.ts";
 
 export type Need = "slice-file" | "base" | "candidate" | "patch";
 type Values = { readonly [N in Need]?: string | undefined };
@@ -211,8 +217,8 @@ type FirstSlice = { readonly root: string; readonly candidate: string };
 
 type MergeBase = { readonly ref: string; readonly sha: string };
 
-/** The merge-base of `candidate` with each of `origin/HEAD` and `main` that exists;
-    `passed` says, after a `;`, which other one was passed over and why, and `isHeld`
+/** The merge-base of `candidate` with each integration ref (integration-refs.ts), or why
+    there is none (`hasNoRef` when the repository has no such ref at all); `passed` says, after a `;`, which other one was passed over and why, and `isHeld`
     that it was the candidate itself: the other branch already holds all of it. */
 type Integration =
 	| {
@@ -221,7 +227,11 @@ type Integration =
 			readonly passed?: string;
 			readonly isHeld?: boolean;
 	  }
-	| { readonly why: string; readonly detail?: readonly string[] };
+	| {
+			readonly why: string;
+			readonly hasNoRef?: boolean;
+			readonly detail?: readonly string[];
+	  };
 
 const WHY_BASE = "cannot work out the base";
 
@@ -230,12 +240,8 @@ const mergeBases = ({
 	root,
 	candidate,
 }: FirstSlice): readonly MergeBase[] | string => {
-	const refs = INTEGRATION_REFS.filter(
-		(ref) =>
-			runGit(root, ["rev-parse", "--verify", "-q", `${ref}^{commit}`]).ok,
-	);
 	const bases: MergeBase[] = [];
-	for (const ref of refs) {
+	for (const ref of integrationRefs(root)) {
 		const run = runGit(root, ["merge-base", candidate, ref]);
 		if (!run.ok)
 			return `${WHY_BASE}: git merge-base with ${ref} failed: ${gitProblem(run)}`;
@@ -279,8 +285,8 @@ const newerBase = (
 };
 
 /** The base a first slice's `candidate` (a full commit id) is judged against, in the
-    repository at `root`: its merge-base with `origin/HEAD` and with `main`, those that
-    exist, and one of them when they differ (newerBase). None, a failed git call, or two
+    repository at `root`: its merge-base with each integration ref (integration-refs.ts),
+    and one of them when they differ (newerBase). None, a failed git call, or two
     of which neither holds the other is a `why` (and the merge-bases as `detail`).
     The one rule; `odin next` reads it too, before any context lookup. */
 export const integrationBase = (slice: FirstSlice): Integration => {
@@ -288,7 +294,10 @@ export const integrationBase = (slice: FirstSlice): Integration => {
 	if (typeof bases === "string") return { why: bases };
 	const [first, second] = bases;
 	if (first === undefined)
-		return { why: `${WHY_BASE}: no origin/HEAD or main` };
+		return {
+			why: `${WHY_BASE}: ${NO_REFS}`,
+			hasNoRef: true,
+		};
 	if (second !== undefined && second.sha !== first.sha)
 		return newerBase(slice, [first, second]);
 	return { sha: first.sha, refs: bases.map(({ ref }) => ref) };
@@ -322,11 +331,31 @@ const laterBase = (
 	candidate: Rev,
 ): Choice => {
 	const isCommit = commitOf(read, candidate) !== null;
-	const base = isCommit
-		? afterMerges(read.repo.root, { base: accepted, candidate })
+	const { root } = read.repo;
+	const index = feature.slices.indexOf(slice);
+	const fixed = isCommit
+		? pastFixes(root, {
+				base: accepted,
+				candidate,
+				accepted: acceptedBefore(feature.slices, index),
+			})
 		: accepted;
-	const earlier = feature.slices[feature.slices.indexOf(slice) - 1];
-	const after = base === accepted ? "" : ", after the merge of the target";
+	const base = isCommit
+		? startAfter(
+				root,
+				{ base: fixed, candidate, accepted: [] },
+				sliceWork({
+					slug: feature.slug,
+					file: slice.file,
+					text: readFileSync(join(read.home, slice.file), "utf-8"),
+				}),
+			)
+		: fixed;
+	const earlier = feature.slices[index - 1];
+	const after = [
+		fixed === accepted ? "" : ", after the accepted fix of an earlier slice",
+		base === fixed ? "" : ", after the merge of the target",
+	].join("");
 	return {
 		value: base,
 		part: `base ${short(base)} (from slice ${earlier?.id} acceptance${after})`,
@@ -503,15 +532,25 @@ const statusOf = (
 	}
 };
 
-/** The `needs` of a call that gave `given` (from `cwd`), the missing ones worked out;
+/** `values` with the files it names found (main-checkout.mjs foundPath). */
+const withFiles = (values: Values, cwd: string): Values => {
+	const found = (need: Need) => {
+		const file = values[need];
+		return file === undefined ? {} : { [need]: foundPath(file, cwd) };
+	};
+	return { ...values, ...found("slice-file"), ...found("patch") };
+};
+
+/** The `needs` of a call that gave `asked` (from `cwd`), the missing ones worked out;
     throws a UsageError naming the flag to pass (`flags` renames a command's own) when one
-    cannot be. */
+    cannot be. A `.odin/` file given that is only in the main checkout is found there. */
 export const fillContext = (
 	cwd: string,
-	given: Values,
+	asked: Values,
 	needs: readonly Need[],
 	flags: Flags = {},
 ): Filled => {
+	const given = withFiles(asked, cwd);
 	if (needs.every((need) => given[need] !== undefined))
 		return { values: given, inferred: new Set() };
 	const all = { ...FLAGS, ...flags };

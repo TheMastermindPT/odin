@@ -9,6 +9,10 @@
 // the fake works until the test tells it what to print (`print`) and how to end (`end`,
 // `limit` for the usage limit as Claude Code reports it, `stop`). Like the real one it
 // leaves a transcript of each session in its config folder (`transcripts`).
+// The launcher of a session may outlive its test, whose folder is deleted with the fake in
+// it. So a second `claude` comes right behind it on PATH, before any real one: a guard in
+// a folder that no test deletes, which only fails and says why. The folders of the real
+// one stay on PATH behind it, since they may hold git too.
 
 import {
 	chmodSync,
@@ -18,6 +22,7 @@ import {
 	renameSync,
 	writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
 const PROGRAM = `import { getPriority } from "node:os";
@@ -88,6 +93,29 @@ export const result = (words, fields = {}) => ({
 const pause = () =>
 	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
 
+const GONE =
+	"the stand-in for claude is gone (its test ended), and the real one is never started";
+const GUARD = {
+	"claude.cmd": `@echo ${GONE.replace(/[()]/g, "^$&")} 1>&2\r\n@exit /b 97\r\n`,
+	claude: `#!/bin/sh\necho "${GONE}" >&2\nexit 97\n`,
+};
+
+/** The folder of the guard (see the header), the same for every test and never deleted.
+    Each file comes whole, by a rename: other test processes may use it already. */
+const guardFolder = () => {
+	const folder = join(tmpdir(), "odin-tests-no-claude");
+	mkdirSync(folder, { recursive: true });
+	for (const [name, script] of Object.entries(GUARD)) {
+		const file = join(folder, name);
+		if (existsSync(file) && readFileSync(file, "utf-8") === script) continue;
+		const part = `${file}.${process.pid}`;
+		writeFileSync(part, script);
+		chmodSync(part, 0o755);
+		renameSync(part, file);
+	}
+	return folder;
+};
+
 /** Writes the fake into `dir`; see the header. */
 export const fakeClaude = (dir) => {
 	mkdirSync(dir, { recursive: true });
@@ -129,9 +157,11 @@ export const fakeClaude = (dir) => {
 	return {
 		env: {
 			...rest,
-			PATH: [dir, PATH ?? Path].join(delimiter),
+			PATH: [dir, guardFolder(), PATH ?? Path].join(delimiter),
 			CLAUDE_CONFIG_DIR: home,
 		},
+		/** A PATH with no `claude` at all: a folder that is not there. */
+		noClaude: at("none"),
 		/** The folder that holds a folder of transcripts per project. */
 		transcripts: join(home, "projects"),
 		/** Every call so far: arguments, session, prompt, folder and run mark. */

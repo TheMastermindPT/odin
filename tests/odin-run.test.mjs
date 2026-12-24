@@ -457,6 +457,28 @@ describe("R4 a question of a session is shown and answered where odin run runs",
 	);
 
 	it(
+		"an answer of several lines in a file reaches the session whole",
+		() => {
+			const { w } = asked();
+			const file = `${temp()}/answer.txt`;
+			writeFileSync(file, `Old\r\n${CHANGED_NOTE}\r\n`);
+			run(w, {
+				args: [`--answer-file=${file}`],
+				during: [
+					() => {
+						w.claude.called(2);
+						build(w);
+						w.claude.end();
+					},
+				],
+			});
+			const [, two] = w.claude.calls();
+			expect(two.prompt).toContain(`\n\nOld\n${CHANGED_NOTE}\n\n`);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"without an answer, the next run shows it again and starts nothing",
 		() => {
 			const { w, first } = asked();
@@ -752,7 +774,7 @@ describe("R6 a session that did not end well is never finished", () => {
 		"R9 no claude on PATH says the fix",
 		() => {
 			const w = toBuild();
-			w.claude.env.PATH = dirname(process.execPath);
+			w.claude.env.PATH = w.claude.noClaude;
 			const { exitCode, envelope } = run(w);
 			expect(exitCode).toBe(2);
 			expect(envelope.summary).toMatch(

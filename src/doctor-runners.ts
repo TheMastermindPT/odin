@@ -4,8 +4,10 @@
 // config or a Jest project (a test vitest could also run, a config entry claiming a test
 // outside its root)
 // as problems. With an invalid `.odin/config.json` the runners are unknown, never ok.
-// A test stack Odin has no built-in runner for (doctor-stacks.ts) adds one detail line
-// each, as information: the status never changes because of it.
+// A runner a dependency file names that is not found (a fresh clone, or a project that
+// keeps it elsewhere, as Yarn PnP does) and a test stack Odin has no built-in runner for
+// (doctor-stacks.ts) add one detail line each, as information: the status never changes
+// because of them.
 
 import {
 	CONFIG_PATH,
@@ -18,8 +20,13 @@ import {
 	type RunnerOptions,
 	runnerAt,
 	runnerTail,
+	uninstalledRunners,
 } from "../skills/_shared/runners.mjs";
-import { isPythonTest, isTest } from "../skills/_shared/source-vocab.mjs";
+import {
+	isFixtureOrMock,
+	isPythonTest,
+	isTest,
+} from "../skills/_shared/source-vocab.mjs";
 import {
 	type Check,
 	type ConfigRead,
@@ -122,9 +129,21 @@ export const runnersCheck = (
 	const verdict = judged(found, lines, diagnostics);
 	return check(verdict.id, verdict.status, verdict.summary, [
 		...(verdict.detail ?? []),
+		...capped(uninstalledLines(root, files.paths)),
 		...stacks,
 	]);
 };
+
+/** One line for each runner a dependency file names that is not found; a fixture's own
+    files are test data, not this project's. */
+const uninstalledLines = (root: string, paths: readonly string[]): string[] =>
+	uninstalledRunners(
+		root,
+		paths.filter((path) => !isFixtureOrMock(path)),
+	).map(
+		({ runner, manifest, why }) =>
+			`${runner} is in ${manifest} but not found in node_modules or .venv: install the dependencies if that was not done (${why})`,
+	);
 
 /** The runners check from what was found: problems first, then none found, then ok. */
 const judged = (

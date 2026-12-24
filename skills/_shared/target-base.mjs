@@ -34,6 +34,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { git } from "./commit-marks.mjs";
 import { isMain } from "./is-main.mjs";
+import { foundPath } from "./main-checkout.mjs";
 import { shellLine } from "./shell-word.mjs";
 import { suiteProofAt } from "./suite-runs.mjs";
 
@@ -233,7 +234,7 @@ const roundsOf = (cwd, tip, commit) =>
 
 const readReport = (cwd, path) => {
 	try {
-		return readFileSync(resolve(cwd, path), "utf-8");
+		return readFileSync(resolve(cwd, foundPath(path, cwd)), "utf-8");
 	} catch (err) {
 		throw new Error(`cannot read ${path} (${err.code ?? err.message})`);
 	}

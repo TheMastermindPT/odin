@@ -36,6 +36,19 @@ export declare const detectRunners: (
 	options?: RunnerOptions,
 ) => DetectedRunner[];
 
+/** A runner a dependency file names that is not installed, and what is missing. */
+export type UninstalledRunner = {
+	readonly runner: RunnerName;
+	/** The file naming it, from the repository root. */
+	readonly manifest: string;
+	readonly why: string;
+};
+
+export declare const uninstalledRunners: (
+	root: string,
+	files: readonly string[],
+) => UninstalledRunner[];
+
 export declare const readTestDir: (source: string) => TestDirReading;
 
 export declare const runnerTail: (
@@ -57,3 +70,6 @@ export declare const runnerAt: (
 ) => RunnerPlace;
 
 export declare const isPythonManifest: (path: string) => boolean;
+
+/** True for a file Vitest, Jest or Playwright can run. */
+export declare const isJs: (path: string) => boolean;

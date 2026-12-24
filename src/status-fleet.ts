@@ -11,11 +11,12 @@
 //             (packet-writeset.ts declaredWriteSet + isConcrete);
 //   drift     a feature whose `intent.md` differs (contentHashOf) between worktrees that
 //             each hold their OWN `<root>/.odin/artifacts/features/<slug>/intent.md`;
-//   untied    a feature that no row shows, unless every slice is accepted or done.
+//   untied    a feature that no row shows, unless every slice is accepted or done;
+//   untied_briefs  an active flat brief whose `branch:` no row is on.
 // A row shows a feature only when its branch is named (status-read.ts pickNamed). A row
 // names only a step of its own: its feature's, leaving out finished slices and those
-// built on another branch, its handoff, or, when the `.odin/` it reads is its own, a
-// flat brief or the issue drafts. `odin board` (fleetOf) keeps plain
+// built on another branch, its handoff, a flat brief that names its branch, or, when the
+// `.odin/` it reads is its own, one that names none or the issue drafts. `odin board` (fleetOf) keeps plain
 // status's pick, with its latest-change fallback, and who waits without the next step.
 // The card is one line per worktree and a fleet line. It writes nothing.
 
@@ -89,6 +90,9 @@ type Drift = {
 /** A feature no row shows, and how to tie it to its worktree. */
 type Untied = { readonly feature: string; readonly hint: string };
 
+/** An active flat brief no row shows, and the branch it names. */
+type UntiedBrief = { readonly file: string; readonly branch: string };
+
 type Checks = {
 	readonly overlaps: readonly Overlap[];
 	readonly drift: readonly Drift[];
@@ -99,7 +103,10 @@ type AllRow = Omit<Row, "waiting_on"> & { readonly waiting_on: Mover | null };
 type AllData = {
 	readonly mode: "all";
 	readonly worktrees: readonly AllRow[];
-	readonly fleet: Checks & { readonly untied: readonly Untied[] };
+	readonly fleet: Checks & {
+		readonly untied: readonly Untied[];
+		readonly untied_briefs: readonly UntiedBrief[];
+	};
 	readonly lines: readonly string[];
 };
 
@@ -346,15 +353,23 @@ const TIE_HINT = "record `build_branch` in its slice";
 
 const untiedText = (untied: readonly Untied[]): string => {
 	if (untied.length === 0) return "";
-	const names = untied.slice(0, MAX_UNTIED).map((u) => u.feature);
-	const more = untied.length - names.length;
-	const rest = more > 0 ? ` and ${more} more` : "";
-	return ` · features on no row: ${names.join(", ")}${rest} (${TIE_HINT})`;
+	return ` · features on no row: ${cappedNames(untied.map((u) => u.feature))} (${TIE_HINT})`;
 };
+
+const cappedNames = (names: readonly string[]): string => {
+	const more = names.length - MAX_UNTIED;
+	const rest = more > 0 ? ` and ${more} more` : "";
+	return `${names.slice(0, MAX_UNTIED).join(", ")}${rest}`;
+};
+
+const untiedBriefsText = (briefs: readonly UntiedBrief[]): string =>
+	briefs.length === 0
+		? ""
+		: ` · briefs on no row: ${cappedNames(briefs.map((b) => `${b.file} (${b.branch})`))}`;
 
 const fleetLine = (
 	rows: readonly AllRow[],
-	{ overlaps, drift, untied }: AllData["fleet"],
+	{ overlaps, drift, untied, untied_briefs }: AllData["fleet"],
 ): string => {
 	const over =
 		overlaps.length === 0
@@ -371,7 +386,7 @@ const fleetLine = (
 			: drift
 					.map((d) => `${d.feature} (${d.worktrees.length} worktrees)`)
 					.join(", ");
-	return `fleet: ${rows.length} worktrees · write-set overlaps: ${over} · brief drift: ${drifted}${untiedText(untied)} · ${BASE_NOTE}`;
+	return `fleet: ${rows.length} worktrees · write-set overlaps: ${over} · brief drift: ${drifted}${untiedText(untied)}${untiedBriefsText(untied_briefs)} · ${BASE_NOTE}`;
 };
 
 /** The features no row shows, by name; a copy any worktree sees unfinished counts. */
@@ -414,20 +429,53 @@ const featureLeft = (read: StatusRead): FeatureView | null => {
 const nextOf = (read: StatusRead): Next | null => {
 	const { picked, observed, home, repo } = read;
 	if (picked.untold?.length) return null;
-	const isHome = home === repo.root;
-	const others = isHome ? `${ARTIFACTS}/features/` : ARTIFACTS;
-	const own = picked.current?.path;
 	return nextStep({
 		...observed,
 		feature: featureLeft(read),
-		broken: observed.broken.filter(
-			({ target }) =>
-				!target.startsWith(others) ||
-				target === own ||
-				target.startsWith(`${own}/`),
-		),
-		...(isHome ? {} : { briefs: [], drafts: 0 }),
+		broken: brokenHere(read),
+		briefs: briefsHere(read),
+		...(home === repo.root ? {} : { drafts: 0 }),
 	});
+};
+
+/** The broken parts that are a row's own: none of another feature or brief. */
+const brokenHere = (read: StatusRead) => {
+	const { picked, observed, home, repo } = read;
+	const others = home === repo.root ? `${ARTIFACTS}/features/` : ARTIFACTS;
+	const own = picked.current?.path;
+	const files = new Set([own, ...briefsHere(read).map(({ file }) => file)]);
+	return observed.broken.filter(
+		({ target }) =>
+			!target.startsWith(others) ||
+			files.has(target) ||
+			target.startsWith(`${own}/`),
+	);
+};
+
+/** The active flat briefs of a row: those naming its branch, and in the worktree whose
+    `.odin/` holds them also those naming none. */
+const briefsHere = ({ observed, home, repo, briefBranches }: StatusRead) =>
+	home === repo.root
+		? observed.briefs
+		: observed.briefs.filter(({ file }) => briefBranches.has(file));
+
+/** The active flat briefs that name a branch and are on no row, by file. */
+const untiedBriefsOf = (reads: readonly Read[]): UntiedBrief[] => {
+	const all = reads.flatMap(({ status }) => status ?? []);
+	const shown = new Set(all.flatMap(briefsHere).map(({ file }) => file));
+	const named = all.flatMap(({ parts, briefBranches }) =>
+		"status" in parts.briefs
+			? []
+			: parts.briefs.active.flatMap(({ file }): [string, string][] => {
+					const branch = briefBranches.get(file);
+					return branch === undefined || shown.has(file)
+						? []
+						: [[file, branch]];
+				}),
+	);
+	return [...new Map(named)]
+		.map(([file, branch]) => ({ file, branch }))
+		.sort((a, b) => a.file.localeCompare(b.file));
 };
 
 const allRowOf = (read: Read): AllRow => {
@@ -482,7 +530,11 @@ export const readFleet = (
 	const diagnostics: string[] = [];
 	const reads = readsOf(cwd, diagnostics, pickNamed);
 	const untied = untiedOf(reads);
-	const fleet = { ...checksOf(reads, untied, diagnostics), untied };
+	const fleet = {
+		...checksOf(reads, untied, diagnostics),
+		untied,
+		untied_briefs: untiedBriefsOf(reads),
+	};
 	const worktrees = reads.map(allRowOf);
 	const lines = [...worktrees.map(rowLine), fleetLine(worktrees, fleet)];
 	return {

@@ -19,7 +19,8 @@
 // shows that its question has ended (skills/_shared/asks.mjs).
 // A decision line also carries `wait_ms`, how long the developer took to answer: the
 // time from the question's PreToolUse (which stores when it was asked, by which
-// session, in which worktree and on which branch, by tool_use_id, under
+// session, in which worktree and on which branch, with each header and the sha256 of each
+// question, by tool_use_id, under
 // <git-common-dir>/odin/asks/) to its PostToolUse. The event's own `duration_ms`
 // is not used: it is the tool's run time and excludes the wait (it read 0-3 ms on
 // every answer). With no stored ask time the line has no `wait_ms`, never a guess.
@@ -57,6 +58,7 @@ import {
 	readHeadFile,
 	stageName,
 } from "../skills/_shared/cycles.mjs";
+import { withKept } from "../skills/_shared/kept-answer.mjs";
 import { keepOverlapAnswers } from "../skills/_shared/overlap-answers.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import {
@@ -140,8 +142,21 @@ function takeAskTime(asks, toolUseId) {
 
 const errorText = (err) => err?.code ?? err?.message ?? err;
 
+/** One asked question as a marker and last-answer.json keep it: its header, and the
+    sha256 of its text (never the text). */
+const askedRecord = (q) => ({
+	header: textOrNull(q?.header),
+	question_sha256: createHash("sha256").update(questionText(q)).digest("hex"),
+});
+
+const questionText = (q) => textOrNull(q?.question) ?? "";
+
+/** What the panel of `event` asks; none for a changed tool shape. */
+const askedIn = ({ tool_input: input }) =>
+	Array.isArray(input?.questions) ? input.questions.map(askedRecord) : [];
+
 /** Stores when the question `toolUseId` was asked, by which session, in which
-    worktree and on which branch (W3c P1), then drops the ask files of questions that
+    worktree and on which branch (W3c P1), and what it asks, then drops the ask files of questions that
     are over. Null, or why it could not. The marker is stored first: the cleanup can
     never cost the current question its time. */
 function storeAskTime(place, event) {
@@ -156,6 +171,7 @@ function storeAskTime(place, event) {
 		...agentField(event),
 		worktree: place.worktree,
 		branch: place.branch,
+		questions: askedIn(event),
 	};
 	try {
 		mkdirSync(asks, { recursive: true });
@@ -389,10 +405,9 @@ const isMultiAnswer = (q, given) =>
 /** One answered question as last-answer.json keeps it: its header, the sha256 of its
     text (never the text) and the picked label. */
 function answerRecord(q, answers) {
-	const text = typeof q?.question === "string" ? q.question : "";
+	const text = questionText(q);
 	return {
-		header: textOrNull(q?.header),
-		question_sha256: createHash("sha256").update(text).digest("hex"),
+		...askedRecord(q),
 		answer: pickedLabel(q, Object.hasOwn(answers, text) ? answers[text] : null),
 	};
 }
@@ -400,7 +415,8 @@ function answerRecord(q, answers) {
 /** Keeps the latest human answer of this worktree at `<git-dir>/odin/last-answer.json`
     (W3c P3), for approval.mjs record to name where an approval came from. Only an
     answer whose `tool_response.answers` is a plain object is kept; null, or why it
-    could not be written. An answer to an overlap question of `odin run` is kept once
+    could not be written. A decision that `odin run` kept there goes on with it
+    (kept-answer.mjs). An answer to an overlap question of `odin run` is kept once
     more (overlap-answers.mjs), since the next answer replaces this one. */
 function storeLastAnswer(place, event) {
 	const answers = event.tool_response?.answers;
@@ -412,8 +428,19 @@ function storeLastAnswer(place, event) {
 		questions: event.tool_input.questions.map((q) => answerRecord(q, answers)),
 	};
 	const file = join(place.gitDir, "odin", "last-answer.json");
-	const problems = [writeLast(file, last), storeOverlap(place, last)];
+	const kept = withKept(last, answerIn(file));
+	const problems = [writeLast(file, kept), storeOverlap(place, last)];
 	return problems.filter(Boolean).join("; ") || null;
+}
+
+/** The answer in `file`; undefined without one, or when it cannot be read: it holds no
+    kept decision then, and is replaced. */
+function answerIn(file) {
+	try {
+		return JSON.parse(readFileSync(file, "utf-8"));
+	} catch {
+		return undefined;
+	}
 }
 
 /** Keeps the overlap answers in `last`: null, or why they could not be written. */

@@ -104,6 +104,8 @@ export type ReproveResult = {
 	readonly call: ReproveCall;
 	readonly commit: string;
 	readonly base: string;
+	/** The language the run is for; the slice's tests in the other one were not run. */
+	readonly language: "python" | "other";
 	/** The copy plan's lines: `test:`, `fixture:`, `removed:`, `support:` and
 	    `diagnostic:`. */
 	readonly header: readonly string[];

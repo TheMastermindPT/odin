@@ -81,6 +81,14 @@ export type KeptDecision = {
 	/** The slice file it is about; null for the whole feature. */
 	readonly file: string | null;
 	readonly grants: "accept" | "approve" | null;
+	/** What a yes would have proven, also when the answer is none; absent when the
+	    question offered none, or an older odin kept it. */
+	readonly asks?: "accept" | "approve";
+	/** For an approval: the text of each contract file when it was asked, by its real
+	    path. */
+	readonly contracts?: { readonly [path: string]: string };
+	/** For an acceptance: the commits that the work stood at when it was asked. */
+	readonly commits?: readonly string[];
 };
 
 /** The latest human answer as the cycle hook keeps it, or as src/run-answer.ts does. */
@@ -91,6 +99,9 @@ export type LastAnswer = {
 	readonly questions: readonly AnsweredQuestion[];
 	/** When its question was asked; only from `odin run`. */
 	readonly question_at?: string | null;
+	/** The kept decision, about something else, that it took the place of
+	    (kept-answer.mjs). */
+	readonly before?: LastAnswer;
 	/** Only of an answer that src/run-decision.ts kept. */
 	readonly decision?: KeptDecision;
 };

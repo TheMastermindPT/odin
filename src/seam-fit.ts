@@ -20,6 +20,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { foundPath } from "../skills/_shared/main-checkout.mjs";
 import { loadOdinConfig } from "../skills/_shared/odin-config.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import { isTestTree } from "../skills/_shared/source-vocab.mjs";
@@ -87,7 +88,7 @@ const listedPaths = (
 const docPaths = (from: string, cwd: AbsPath): GivenPath[] => {
 	let text: string;
 	try {
-		text = readFileSync(resolve(cwd, from), "utf-8");
+		text = readFileSync(resolve(cwd, foundPath(from, cwd)), "utf-8");
 	} catch (error) {
 		const code = (error as { code?: string }).code ?? String(error);
 		throw new Error(`cannot read --from ${from} (${code})`);

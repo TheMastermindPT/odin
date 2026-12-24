@@ -18,6 +18,9 @@
 // `playwright.config.*` is passed with `--config <name>`, and tests of two configs never
 // share a call.
 //
+// A file that is neither Python nor JavaScript/TypeScript (a Go test, a YAML file) has no
+// runner here: the caller is told so, and names it by hand.
+//
 // Any other test: pytest from `.venv`, or vitest from `node_modules`, or Jest from
 // `node_modules` when the test's project folder (its nearest package.json) shows Jest (a
 // `jest.config.*` file there, or a jest dependency) and no vitest is installed for it;
@@ -33,8 +36,8 @@
 // whose glob matches a test names its runner and the folder it runs from, whatever
 // detection would say; a test it matches outside that folder is an OdinConfigError.
 //
-// Importable: runnerTail, runnerFor, detectRunners, readTestDir, runnerAt,
-// isPythonManifest, VENV_PYTHONS.
+// Importable: runnerTail, runnerFor, detectRunners, uninstalledRunners, readTestDir,
+// runnerAt, isPythonManifest, isJs, VENV_PYTHONS.
 
 import { existsSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
@@ -45,8 +48,12 @@ import {
 	isPlaywrightConfig,
 	withoutComments,
 } from "./playwright-configs.mjs";
+import { extOf, JS_CODE_EXTS } from "./source-vocab.mjs";
 
 const isPython = (path) => path.toLowerCase().endsWith(".py");
+
+/** True for a file Vitest, Jest or Playwright can run. */
+export const isJs = (path) => JS_CODE_EXTS.includes(extOf(path));
 
 /** Where a venv keeps its python, from the venv's folder: Windows, then POSIX. */
 export const VENV_PYTHONS = ["Scripts/python.exe", "bin/python"];
@@ -335,13 +342,13 @@ const claimedFolder = (dir, read) => {
 
 // ---- Jest projects, read without running anything ----
 
-/** True when the package.json at `file` lists jest as a dependency; false when it
+/** True when the package.json at `file` lists `name` as a dependency; false when it
     cannot be read or parsed (odin doctor reports such a file on its own line). */
-const dependsOnJest = (file) => {
+const dependsOn = (file, name) => {
 	try {
 		const pkg = JSON.parse(readFileSync(file, "utf-8"));
 		return [pkg?.dependencies, pkg?.devDependencies].some(
-			(deps) => deps && typeof deps === "object" && Object.hasOwn(deps, "jest"),
+			(deps) => deps && typeof deps === "object" && Object.hasOwn(deps, name),
 		);
 	} catch {
 		return false;
@@ -357,7 +364,7 @@ const jestEvidence = (root, folder) => {
 	);
 	if (config !== undefined) return config;
 	const manifest = under(folder, "package.json");
-	return dependsOnJest(join(root, manifest))
+	return dependsOn(join(root, manifest), "jest")
 		? `${manifest} depends on jest`
 		: undefined;
 };
@@ -390,14 +397,20 @@ const entryClaim = (config, path) => {
 	return { runner, folder, fixed: true };
 };
 
+/** The claim of a test outside JavaScript: pytest, or none; undefined for one in it. */
+const otherClaim = (path) => {
+	if (isPython(path)) return { runner: "pytest" };
+	return isJs(path) ? undefined : { none: `no runner is known for ${path}` };
+};
+
 /** Which runner claims the test at `path`: a config entry's, `{ runner: "playwright",
     folder, config? }` (`config` the config's name when it is not the default one), the
     language default `{ runner: "pytest" | "vitest" | "jest" }` (placed by its manifests,
-    jsDefault), or `{ ambiguous }` with the reason. */
+    jsDefault), `{ ambiguous }` with the reason, or `{ none }`, the reason no runner here
+    can run it (a Go test, a YAML file). */
 const claimOf = (root, path, config) => {
-	const named = entryClaim(config, path);
+	const named = entryClaim(config, path) ?? otherClaim(path);
 	if (named) return named;
-	if (isPython(path)) return { runner: "pytest" };
 	const pw = playwrightConfigOf(root, path);
 	if (pw === undefined) return jsDefault(root, path);
 	if (pw.ambiguous) return pw;
@@ -448,6 +461,8 @@ export const runnerTail = (root, paths, { config = NO_CONFIG } = {}) => {
 			ambiguous: unsure.ambiguous,
 			...(unsure.fix ? { fix: unsure.fix } : {}),
 		};
+	const unknown = claims.find((claim) => claim.none);
+	if (unknown) return { why: unknown.none };
 	const labels = [...new Set(claims.map(labelOf))];
 	if (claims.some((claim) => claim.folder !== undefined)) {
 		if (labels.length > 1)
@@ -475,7 +490,8 @@ export const runnerTail = (root, paths, { config = NO_CONFIG } = {}) => {
     default one. For a plain command line, so no executable need be installed. */
 export const runnerFor = (root, path, { config = NO_CONFIG } = {}) => {
 	const claim = claimOf(root, path, config);
-	if (claim.ambiguous) return { ambiguous: claim.ambiguous };
+	const untold = claim.ambiguous ?? claim.none;
+	if (untold) return { ambiguous: untold };
 	const folder =
 		claim.folder ?? manifestPlace(root, [path], claim.runner).folder;
 	return {
@@ -526,6 +542,47 @@ const jestEntries = (root, files) =>
 			const entry = entryOf("jest", folder, [shown], root);
 			return entry.evidence.at(-1) === RUNNERS.jest.missing ? [] : [entry];
 		});
+
+const PYTHON_DEPS = /^(?:[\w.-]*requirements[\w.-]*\.txt|pyproject\.toml)$/;
+// `pytest` at the start of a line or of a quoted text, a plugin (`pytest-cov`) left out.
+const NAMES_PYTEST = /(?:^[ \t]*|["'])pytest(?=\s*(?:$|["'=<>~!;[,@]))/m;
+
+/** True when the Python dependency file at `file` names pytest outside a comment; false
+    when it cannot be read. */
+const namesPytest = (file) => {
+	try {
+		return NAMES_PYTEST.test(
+			readFileSync(file, "utf-8").replace(/(^|\s)#.*/g, "$1"),
+		);
+	} catch {
+		return false;
+	}
+};
+
+/** The runners the dependency file at `path` (from the root) names. */
+const runnersNamedIn = (root, path) => {
+	const file = join(root, path);
+	if (baseName(path) === "package.json")
+		return ["vitest", "jest"].filter((name) => dependsOn(file, name));
+	return PYTHON_DEPS.test(baseName(path)) && namesPytest(file)
+		? ["pytest"]
+		: [];
+};
+
+/** The runners a dependency file in `files` names that are not installed for its folder,
+    as before the first install: `{ runner, manifest, why }`, once for each folder. */
+export const uninstalledRunners = (root, files) => {
+	const missing = new Map();
+	for (const manifest of files)
+		for (const runner of runnersNamedIn(root, manifest)) {
+			const folder = parentOf(manifest);
+			const { why } = runnerAt(root, folder, runner);
+			const key = `${runner} ${folder}`;
+			if (why !== undefined && !missing.has(key))
+				missing.set(key, { runner, manifest, why });
+		}
+	return [...missing.values()];
+};
 
 /** The runners the repository at `root` holds, from its file list `files` (paths from
     the root, `/`): each Playwright config, and each folder holding a project manifest

@@ -1,9 +1,11 @@
 // queue-slots.ts: the folder behind `odin queue` (queue-command.ts): who runs, who waits. No
 // process watches over it, so every file in it must make sense after its writer died.
 //
-//   waiting/<time>-<pid>-<count>   one empty file per waiting call. Its name is its place
-//                                  in the line, and its time is renewed at each look.
-//   slot-<n>/<turn>.json           who took the slot's turn: `{ pid, label, folder, since }`
+//   waiting/<time>-<pid>-<count>   one file per waiting call, with the number of slots it
+//                                  asked for. Its name is its place in the line, and its
+//                                  time is renewed at each look.
+//   slot-<n>/<turn>.json           who took the slot's turn: `{ pid, label, folder, slots,
+//                                  since }`
 //   slot-<n>/<turn>.run            the pid of the process that runs the command
 //                                  (queue-launch.ts), its time renewed every few seconds
 //   slot-<n>/<turn>.done           the turn is over
@@ -13,6 +15,11 @@
 // the same dead holder never both get the slot, and there is no lock that could stay
 // behind. A caller that comes with a number that is old by now sees the newer turn and
 // gives way.
+//
+// All who run or wait share one number of slots: the largest that any of them asked for. A
+// call that asked for one, first in line, would else wait for an empty queue while the
+// slots beside it stay unused, and be joined by the others as soon as it runs. The order
+// of the line holds for everyone. A file without a number, of an older Odin, asks for one.
 //
 // A turn ended when it is marked done, or when no process it names runs any more. After
 // QUIET_MS without a sign of life the system is asked when the process with that pid
@@ -51,10 +58,15 @@ type Who = { readonly label: string; readonly folder: string };
 /** Who holds a slot, and since when (ISO, "" when that cannot be read). */
 export type Holder = Who & { readonly since: string };
 
-/** What one look at the queue gave: the slot's turn, and what became of the one before it
-    when that ended without a word; or how many calls wait ahead, and who runs. */
+/** What one look at the queue gave: the slot's turn, how many may run at once by now
+    (`slots`), and what became of the turn before it when that ended without a word; or how
+    many calls wait ahead, and who runs. */
 export type Turn =
-	| { readonly held: TurnPath; readonly tookOver: string | null }
+	| {
+			readonly held: TurnPath;
+			readonly slots: number;
+			readonly tookOver: string | null;
+	  }
 	| {
 			readonly held: null;
 			readonly ahead: number;
@@ -115,7 +127,22 @@ const timeOf = (path: FilePath): number | null => {
 const isFresh = (time: number): boolean =>
 	Math.abs(Date.now() - time) < QUIET_MS;
 
-type Claim = Holder & { readonly pid: number };
+/** How many slots a file says that its call asked for; 1 when it does not say. */
+const slotsIn = (value: unknown): number => {
+	const count = Number(value);
+	return Number.isSafeInteger(count) && count > 0 ? count : 1;
+};
+
+/** How many slots the call of a waiting file asked for. */
+const askedBy = (ticket: FilePath): number => {
+	try {
+		return slotsIn(readFileSync(ticket, "utf-8"));
+	} catch {
+		return 1;
+	}
+};
+
+type Claim = Holder & { readonly pid: number; readonly slots: number };
 
 /** A turn's claim; null when it cannot be read (half written, or damaged). */
 const claimOf = (held: TurnPath): Claim | null => {
@@ -128,6 +155,7 @@ const claimOf = (held: TurnPath): Claim | null => {
 					pid,
 					label: String(read.label),
 					folder: String(read.folder),
+					slots: slotsIn(read.slots),
 					since: String(read.since),
 				};
 	} catch {
@@ -210,6 +238,8 @@ type Slot = {
 	readonly dir: Folder;
 	/** Who holds it now, or null when it can be taken. */
 	readonly holder: Holder | null;
+	/** How many slots its holder asked for; 1 when it has none. */
+	readonly asked: number;
 	/** What became of a turn that ended without a word. */
 	readonly dead: string | null;
 	readonly nextTurn: number;
@@ -236,9 +266,12 @@ let joined = 0;
 type At = {
 	/** The queue's folder, the same one for all who share the slots. */
 	readonly root: Folder;
-	/** How many may run at once, as this caller sees it. */
+	/** How many may run at once, as this caller asks for it. */
 	readonly slots: number;
 };
+
+/** The others in line: how many came before, and the most slots that one asked for. */
+type Line = { readonly ahead: number; readonly asked: number };
 
 /** The queue as one call sees it: join once, then tryTake until it gives a slot. */
 export class Queue {
@@ -257,19 +290,26 @@ export class Queue {
 		const time = String(Date.now()).padStart(15, "0");
 		joined += 1;
 		const ticket = join(waiting, `${time}-${process.pid}-${joined}`);
-		writeFileSync(ticket, "", { mode: 0o600 });
+		writeFileSync(ticket, String(this.#at.slots), { mode: 0o600 });
 		return ticket;
 	}
 
 	/** One look: takes a free slot when nobody waits ahead, and gets out of the line. */
 	tryTake(ticket: FilePath): Turn {
 		// Shows that this call still waits; a failure costs at most its place in the line.
-		attempt(() => writeFileSync(ticket, "", { mode: 0o600 }));
-		const ahead = this.#ahead(ticket);
+		attempt(() =>
+			writeFileSync(ticket, String(this.#at.slots), { mode: 0o600 }),
+		);
+		const { ahead, asked } = this.#line(ticket);
 		const slots = this.#slots();
 		const holders = slots.flatMap(({ holder }) => holder ?? []);
+		const count = Math.max(
+			this.#at.slots,
+			asked,
+			...slots.map((slot) => slot.asked),
+		);
 		const taken =
-			ahead === 0 && holders.length < this.#at.slots ? this.#take(slots) : null;
+			ahead === 0 && holders.length < count ? this.#take(count) : null;
 		if (taken === null) return { held: null, ahead, holders };
 		drop(ticket);
 		return taken;
@@ -281,7 +321,8 @@ export class Queue {
 		mkdirSync(dir, { recursive: true, mode: 0o700 });
 		const held = join(dir, String(turn));
 		const since = new Date().toISOString();
-		const text = JSON.stringify({ pid: process.pid, ...who, since });
+		const { slots } = this.#at;
+		const text = JSON.stringify({ pid: process.pid, ...who, slots, since });
 		if (!isMade(`${held}.json`, text)) return null;
 		if (newestTurn(dir) > turn) {
 			drop(`${held}.json`);
@@ -291,21 +332,28 @@ export class Queue {
 		return held;
 	}
 
-	#take(slots: readonly Slot[]): Turn | null {
-		for (const { dir, holder, dead, nextTurn } of slots) {
-			const isOurs = this.#numberOf(dir) < this.#at.slots;
-			if (holder !== null || !isOurs) continue;
+	/** Takes a free one of the first `count` slots; null when others were faster. */
+	#take(count: number): Turn | null {
+		for (let n = 0; n < count; n += 1) {
+			const { dir, holder, dead, nextTurn } = this.#slot(`slot-${n}`);
+			if (holder !== null) continue;
 			const held = this.claim(dir, nextTurn, this.#who);
-			if (held !== null) return { held, tookOver: dead };
+			if (held !== null) return { held, slots: count, tookOver: dead };
 		}
 		return null;
 	}
 
-	/** How many calls that still wait came before `ticket`; those that died are removed. */
-	#ahead(ticket: FilePath): number {
+	/** The line around `ticket`; the calls in it that died are removed. */
+	#line(ticket: FilePath): Line {
 		const dir = dirname(ticket);
-		const before = namesIn(dir).filter((name) => name < basename(ticket));
-		return before.filter((name) => this.#isWaiting(join(dir, name))).length;
+		const own = basename(ticket);
+		const others = namesIn(dir).filter(
+			(name) => name !== own && this.#isWaiting(join(dir, name)),
+		);
+		return {
+			ahead: others.filter((name) => name < own).length,
+			asked: Math.max(1, ...others.map((name) => askedBy(join(dir, name)))),
+		};
 	}
 
 	#isWaiting(ticket: FilePath): boolean {
@@ -317,29 +365,29 @@ export class Queue {
 		return isFresh(timeOf(ticket) ?? 0);
 	}
 
-	#numberOf(dir: Folder): number {
-		return Number(basename(dir).slice("slot-".length));
-	}
-
-	/** This caller's slots, and any other that a caller with more slots made. */
+	/** Every slot that a caller made so far. */
 	#slots(): readonly Slot[] {
-		const { root, slots } = this.#at;
-		const own = Array.from({ length: slots }, (_, n) => `slot-${n}`);
-		const there = namesIn(root).filter((name) => /^slot-\d+$/.test(name));
-		return [...new Set([...own, ...there])].map((name) =>
-			this.#slot(join(root, name)),
-		);
+		return namesIn(this.#at.root)
+			.filter((name) => /^slot-\d+$/.test(name))
+			.map((name) => this.#slot(name));
 	}
 
-	#slot(dir: Folder): Slot {
+	#slot(name: string): Slot {
+		const dir = join(this.#at.root, name);
 		const turn = newestTurn(dir);
-		const free = { dir, holder: null, dead: null, nextTurn: turn + 1 };
+		const free = {
+			dir,
+			holder: null,
+			asked: 1,
+			dead: null,
+			nextTurn: turn + 1,
+		};
 		const held = join(dir, String(turn));
 		if (turn === 0 || isDone(held)) return free;
 		const claim = claimOf(held);
 		const holder = claim ?? UNKNOWN;
 		const runs = isRunning(held, claim);
-		if (runs) return { ...free, holder };
+		if (runs) return { ...free, holder, asked: claim?.slots ?? 1 };
 		const why =
 			runs === null
 				? "gave no sign of life for a minute, and nobody can tell if it still runs"

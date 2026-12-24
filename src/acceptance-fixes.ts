@@ -20,10 +20,9 @@
 // says (`branch:`) that it reviewed a branch of the feature. One whose review says another
 // branch is another feature's; one that tells neither is a note, never a void.
 
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type RangeCommit, reviewOf } from "../skills/_shared/commit-marks.mjs";
-import { parseFrontmatter } from "../skills/_shared/frontmatter.mjs";
 import { contractSections } from "../skills/_shared/test-contract.mjs";
 import { type History, kept, once } from "./acceptance-history.ts";
 import type { AbsPath, RepoPath, Rev, Slug } from "./packet-types.ts";
@@ -37,6 +36,7 @@ import {
 	trackedAt,
 } from "./packet-writeset.ts";
 import { leftOutNote } from "./packet-writeset-text.ts";
+import { reviewAt } from "./status-home.ts";
 
 type FixCommit = {
 	readonly short: string;
@@ -73,6 +73,8 @@ export type FixContext = {
 	readonly history: History;
 	/** The folder the slice files are read under. */
 	readonly home: AbsPath;
+	/** The folders the reviews are read under (status-home.ts). */
+	readonly reports: readonly AbsPath[];
 	readonly feature: Slug;
 	/** The feature's slice files, in order. */
 	readonly files: readonly RepoPath[];
@@ -175,9 +177,7 @@ export const fixReader = (context: FixContext) => {
 
 	/** The branch the review file `review` says it reviewed, or null when it tells none. */
 	const reviewedBranch = (review: string): string | null => {
-		const path = join(home, review);
-		if (!statSync(path, { throwIfNoEntry: false })?.isFile()) return null;
-		const { branch } = parseFrontmatter(readFileSync(path, "utf-8"));
+		const branch = reviewAt(context.reports, review)?.branch;
 		return !branch || branch === "no-branch" ? null : branch;
 	};
 

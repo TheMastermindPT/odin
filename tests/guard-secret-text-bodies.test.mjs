@@ -62,14 +62,22 @@ describe("a prose heredoc naming a secret file that exists", () => {
 	});
 });
 
-describe("a command that could open or write the file", () => {
+// Until 0.3.0 these three were denied: writing a secret file puts nothing in context.
+describe("a command that only writes the file", () => {
+	it.each([
+		["the file is the target", "cat > .env <<'E'\nA=1\nE"],
+		["the file is appended to", "cat >> sub/.env <<'E'\nA=1\nE"],
+		["tee writes the file", "tee notes.md .env <<'E'\nA=1\nE"],
+	])("is no decision: %s", (_name, command) => {
+		expect(denies(command)).toBe(false);
+	});
+});
+
+describe("a command that could open the file", () => {
 	it.each([
 		["a read after the body", `${prose("cat > a.md")}\ncat .env`],
 		["a read before the body", `cat .env; ${prose("cat > a.md")}`],
 		["a read on the body's line", "cat > a.md <<'E'; cat .env\nhi\nE"],
-		["the file is the target", "cat > .env <<'E'\nA=1\nE"],
-		["the file is appended to", "cat >> sub/.env <<'E'\nA=1\nE"],
-		["tee writes the file", "tee notes.md .env <<'E'\nA=1\nE"],
 		["the file is the sink's operand", prose("cat .env > a.md")],
 		["the commit message is the file", "git commit -F .env"],
 		["the body is the file", "gh pr create --body-file .env"],

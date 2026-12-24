@@ -47,7 +47,7 @@ const result = (
 
 const dependsStop = (reason: string, at: At): CommandResult => {
 	const summary = `${reason}; nothing was started`;
-	const next = `none (start ${at.name} when the feature it needs is done, or change the map)`;
+	const next = `none (start ${at.name} when the feature it needs is done; when that one is given up, remove its worktree or change the map)`;
 	return result("depends", {
 		summary,
 		next,

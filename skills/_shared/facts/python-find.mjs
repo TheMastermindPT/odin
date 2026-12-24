@@ -41,6 +41,7 @@ import {
 	relative,
 	resolve,
 } from "node:path";
+import { mainCheckoutOf } from "../main-checkout.mjs";
 import { VENV_PYTHONS } from "../runners.mjs";
 
 // The first bytes of an executable binary: ELF, PE (MZ) and the Mach-O forms.
@@ -387,12 +388,20 @@ const configDistrust = (root, configured, exe) => {
 		: `${configured} is not an interpreter binary`;
 };
 
+/** The checkout whose rules judge `exe`: the main one for an interpreter there, asked for
+    from a linked worktree (odin-config.mjs), so its committed venv is never trusted. */
+const checkoutOf = (root, exe) => {
+	if (inRepository(root, exe)) return root;
+	const main = mainCheckoutOf(root);
+	return main !== null && inRepository(main, exe) ? resolve(main) : root;
+};
+
 /** The configured interpreter (see configDistrust); final when it cannot run. */
 const fromConfig = (root, configured) => {
 	const exe = resolve(root, configured);
 	if (!existsSync(exe))
 		return { why: `facts.python ${configured} not run: it does not exist` };
-	const distrust = configDistrust(root, configured, exe);
+	const distrust = configDistrust(checkoutOf(root, exe), configured, exe);
 	if (distrust?.final) return { why: distrust.final };
 	if (distrust !== null)
 		return { why: `facts.python ${configured} not run: ${distrust}` };

@@ -28,6 +28,7 @@ import { envelopeSchema } from "../src/contract.ts";
 import { validate } from "./helpers/json-schema.ts";
 import { preflightAt, redAt } from "./helpers/next-fixtures.mjs";
 import {
+	docText,
 	featureFile,
 	git,
 	gitDirOf,
@@ -97,6 +98,56 @@ const answer = (dir, at = new Date().toISOString()) =>
 			],
 		}),
 	);
+
+describe("odin accept: what comes next", () => {
+	it.each([["main"], ["--detach"]])(
+		"from a checkout on %s, not the feature's branch: the accepted feature's next step",
+		(at) => {
+			const dir = ignoredOdinRepo(temp());
+			const branch = "feat/a";
+			const doc = (rel, id) =>
+				featureFile(dir, "alpha", rel, {
+					id,
+					branch,
+					buildBranch: id === "intent" ? "" : branch,
+				});
+			for (const [rel, id] of [
+				["intent.md", "intent"],
+				["slices/01-s1.md", "s1"],
+				["slices/02-s2.md", "s2"],
+			])
+				expect(recordApproval(doc(rel, id), [id], dir).decision).toBe(
+					"recorded",
+				);
+			const other = featureFile(dir, "zeta", "intent.md", {
+				id: "z",
+				status: "in-review",
+			});
+			put(
+				dir,
+				".odin/artifacts/designs/x.md",
+				docText({ id: "x", status: "in-review" }),
+			);
+			git(dir, "switch", "-q", "-c", branch);
+			put(dir, "src/a.ts", "export const a = 1;\n");
+			git(dir, "add", "-A");
+			git(dir, "commit", "-q", "-m", "s1");
+			const commit = git(dir, "rev-parse", "HEAD");
+			prove(dir, commit);
+			git(dir, "switch", "-q", ...(at === "main" ? [at] : [at, "main"]));
+			const slice = `${dir}/.odin/artifacts/features/alpha/slices/01-s1.md`;
+			const { envelope } = accept(dir, slice, "--commit", commit);
+			expect(envelope.data?.decision, JSON.stringify(envelope)).toBe(
+				"recorded",
+			);
+			expect(envelope.next).toBe(
+				"/odin:implement .odin/artifacts/features/alpha/slices/02-s2.md",
+			);
+			expect(envelope.next).not.toContain(other);
+		},
+		TIMEOUT,
+	);
+});
 
 describe("odin accept: the last answer beside the approval of the contract", () => {
 	const ago = (seconds) => new Date(Date.now() - seconds * 1000).toISOString();
@@ -187,7 +238,7 @@ describe("odin accept: recording", () => {
 			const { envelope } = accept(dir, slice, "--commit", commit);
 			expect(envelope.data.provenance).toBeNull();
 			expect(envelope.data.provenance_note).toBe(
-				"no human answer in the last 15 min in this worktree",
+				"no human answer in the last 15 min in this worktree; the last one was given at 2020-01-01T00:00:00Z, too long ago to count: ask the developer again, then record it again",
 			);
 		},
 		TIMEOUT,

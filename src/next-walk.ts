@@ -9,21 +9,28 @@
 //   gate-passed: normal  review-or-accept (a question: whether the candidate review ran is no record); fast  continue-or-accept
 //   while the next slice file has no commit past it, else the walk goes on with this
 //   commit as the next base.
-// The first slice's base is integrationBase (call-context.ts); a later one's is the
-// earlier slice's accepted (or, fast, gate-passed) commit. Slices sharing one build
+// The first slice's base is integrationBase (call-context.ts), or the one its preflight
+// ran on where git tells none (next-parts.ts firstBase); a later one's is the
+// earlier slice's accepted (or, fast, gate-passed) commit, unless that one was accepted
+// again at a fix that came later or holds this slice's work. Slices sharing one build
 // branch: an earlier one's candidate is the commit of its newest preflight line in the
-// branch's history. Past the last slice, next-state.ts postBuild, the range being the
+// branch's history. Past the last slice, HEAD must hold the commit of every one (else
+// slices-apart, a person's step), then next-state.ts postBuild, the range being the
 // last slice's (its base, exclusive, to the head), with the first slice the intent's
 // `later_slices` names that has no file yet.
 //
 // Importable: featureOutcome.
 
+import { isSettled } from "./acceptance-state.ts";
+import { acceptedBefore } from "./fix-base.ts";
+import { suiteStop } from "./hand-merge.ts";
 import {
 	buildOwed,
 	type Call,
 	firstBase,
 	laterSlice,
 	NORMAL,
+	noCommitPast,
 	type Placed,
 	placed,
 	statusStop,
@@ -32,6 +39,7 @@ import {
 import type { Lane, NextReads } from "./next-read.ts";
 import {
 	type Ending,
+	isBlockOpen,
 	postBuild,
 	type Step,
 	short,
@@ -40,9 +48,13 @@ import {
 } from "./next-state.ts";
 import { sliceCandidate } from "./slice-candidate.ts";
 import { SliceGate } from "./slice-gate.ts";
-import type { FeatureView, SliceView } from "./status-artifacts.ts";
+import {
+	type FeatureView,
+	isSliceFinished,
+	type SliceView,
+} from "./status-artifacts.ts";
 import { namedSlice } from "./status-resolve.ts";
-import { afterMerges, targetMerges, targetMergesIn } from "./target-merge.ts";
+import { coveredWork, targetMerges, targetMergesIn } from "./target-merge.ts";
 
 /** A slice's place in the walk: passed with its commit, or a step. */
 type Walked =
@@ -56,14 +68,12 @@ type Left = {
 	readonly prev: string | null;
 	readonly base: string | null;
 	readonly lane: Lane;
+	/** The gate-passed slices the walk went on past, not accepted yet. */
+	readonly passed: readonly Stand[];
 };
 
 const acceptedCommit = (slice: SliceView): string | null =>
 	slice.acceptance?.state === "accepted" ? slice.acceptance.commit : null;
-
-/** Done before acceptance records existed: no record, `status: done`. */
-const isLegacyDone = (slice: SliceView): boolean =>
-	slice.acceptance === undefined && slice.status === "done";
 
 /** The step of a slice whose acceptance is void. */
 const acceptAgain = (slice: SliceView): Step | null => {
@@ -95,6 +105,34 @@ const reviewOrAccept = (
 			state: "awaiting",
 			evidence: [`acceptance: ${slice.acceptance?.state ?? "no record"}`],
 		},
+	});
+};
+
+/** A finished slice and the commit it stands at. */
+type Stand = { readonly id: string; readonly commit: string };
+
+/** The accepted slices whose commit some branch still holds: one that is settled (merged
+    another way, its branch gone) is in no history to look in. */
+const standsOf = (slices: readonly SliceView[]): Stand[] =>
+	slices.flatMap((slice) => {
+		const commit = acceptedCommit(slice);
+		return commit === null || isSettled(slice.acceptance)
+			? []
+			: [{ id: slice.id, commit }];
+	});
+
+/** The step when `branch` holds the work of not every finished slice: a review, a
+    validation or a pull request of it would leave out `missing`. */
+const slicesApart = (branch: string, missing: readonly Stand[]): Step => {
+	const named = missing
+		.map(({ id, commit }) => `${id} at ${short(commit)}`)
+		.join(", ");
+	return step({
+		state: "slices-apart",
+		stage: "deep-review",
+		next: `none (the developer brings the slices together: check out the branch that holds every one, or merge into ${branch} the one with ${named}; but when that work is in ${branch} already, by a squash or a rebase, do not merge it again: delete its old build branch once nothing else is on it, with git branch -D)`,
+		reason: `${branch} does not hold ${named}`,
+		gate: { name: "acceptance", state: "pending", evidence: [named] },
 	});
 };
 
@@ -174,27 +212,58 @@ class FeatureWalk {
 		);
 	}
 
-	/** True when a preflight of slice `slice` ran at `candidate` or before it. */
-	isBuilt(slice: SliceView, candidate: string): boolean {
-		return this.gate
-			.ownRan(slice)
-			.some(({ commit }) => this.r.reaches(commit, candidate));
-	}
-
 	/** The base of slice `i`: integrationBase for the first, else `prev`. */
 	baseOf(i: number, prev: string | null, candidate: string): string {
 		const slice = this.slices[i] as SliceView;
 		if (i === 0)
-			return firstBase(this.r, candidate, () => this.isBuilt(slice, candidate));
-		// The earlier slice may be accepted at the combined commit that holds this one too.
-		if (prev === candidate && this.isBuilt(slice, candidate))
-			return this.gate.before(i, candidate) || prev;
+			return firstBase(
+				this.r,
+				candidate,
+				this.gate.firstWork(slice, candidate),
+			);
+		// The earlier slice may be accepted at a commit that holds this one too: the
+		// combined one, or a fix.
+		if (prev !== null && this.gate.isBuilt(slice, prev))
+			return this.workBase(slice, candidate);
 		if (prev !== null)
-			return afterMerges(this.r.root, { base: prev, candidate });
+			return this.gate.startAfter(slice, {
+				base: prev,
+				candidate,
+				accepted: acceptedBefore(this.slices, i),
+			});
 		throw unsure(
 			`the slice before ${slice.id} has no accepted commit`,
 			"the developer accepts it first (odin accept), then runs odin next again",
 		);
+	}
+
+	/** The base of `slice`, built up to `commit`, when the commit the slice before it is
+	    accepted at does not tell it. With nothing that does, the whole feature's: too wide
+	    a range hides no review. */
+	workBase(slice: SliceView, commit: string): string {
+		const before = this.gate.before(this.slices.indexOf(slice), commit);
+		return before || this.featureBase(commit);
+	}
+
+	/** The base of the whole feature, its first slice's, with work up to `commit`. */
+	featureBase(commit: string): string {
+		const first = this.slices[0] as SliceView;
+		const work = this.gate.firstWork(first, commit);
+		return firstBase(this.r, commit, { ...work, isBuilt: () => true });
+	}
+
+	/** The base of `slice` for its `candidate`, the work under the merges of the target on
+	    top of its branch: where those merges leave the start of a slice that holds no commit
+	    yet, else `base`. */
+	unbuiltFrom(slice: SliceView, { base, candidate }: Range): string {
+		const tip = this.r.commitOf(`refs/heads/${slice.build_branch ?? ""}`);
+		if (tip === null || this.gate.isBuilt(slice, candidate)) return base;
+		const start = this.gate.startAfter(slice, {
+			base,
+			candidate: tip,
+			accepted: [],
+		});
+		return this.r.isUnbuilt({ base: start, candidate }) ? start : base;
 	}
 
 	/** The range of slice `i`, unfinished and with a build branch, built on `prev`. */
@@ -203,15 +272,20 @@ class FeatureWalk {
 		const head = this.headOf(slice);
 		const contract = this.contract(slice);
 		const candidate = this.candidate(i, head);
-		const base = this.baseOf(i, prev, candidate);
-		if (base === candidate)
+		const base = this.unbuiltFrom(slice, {
+			base: this.baseOf(i, prev, candidate),
+			candidate,
+		});
+		if (this.r.isUnbuilt({ base, candidate })) {
+			const { preflight } = this.gate.firstWork(slice, candidate);
 			return {
 				where: this.where(slice, this.lane(slice, null), contract),
 				step: buildOwed(
 					this.r.open(slice.file),
-					`slice ${slice.id} has no commit past its base ${short(base)}; when main already holds its work, run odin preflight instead`,
+					noCommitPast(`slice ${slice.id}`, base, preflight()),
 				),
 			};
+		}
 		return { base, candidate };
 	}
 
@@ -280,30 +354,58 @@ class FeatureWalk {
 			return false;
 		const head = this.headOf(next);
 		const commit = built.candidate;
-		return head !== commit && this.r.reaches(commit, head);
+		return (
+			this.r.reaches(commit, head) &&
+			!this.r.isUnbuilt({ base: commit, candidate: head })
+		);
+	}
+
+	/** The base of the accepted `slice`. The slice before it, accepted again
+	    after a fix, may stand at a later commit, or at one that holds this slice's work. */
+	acceptedBase(slice: SliceView, { prev, base }: Left): string | null {
+		const accepted = acceptedCommit(slice) ?? "";
+		if (slice === this.slices[0]) return this.featureBase(accepted);
+		if (prev === null) return null;
+		if (prev === accepted) return base;
+		const isBefore =
+			this.r.reaches(prev, accepted) && !this.gate.isBuilt(slice, prev);
+		return isBefore
+			? this.startOf(slice, { base: prev, candidate: accepted })
+			: this.workBase(slice, accepted);
+	}
+
+	/** Where the accepted `slice` starts after `base`, as before it was accepted: past the
+	    fixes of earlier work and the merges of the target. A block whose fix nobody
+	    reviewed keeps the older base, or no later step would see it. */
+	startOf(slice: SliceView, { base, candidate }: Range): string {
+		const accepted = acceptedBefore(this.slices, this.slices.indexOf(slice));
+		const start = this.gate.startAfter(slice, { base, candidate, accepted });
+		if (start === base) return base;
+		const range = { base, until: start, head: this.r.head ?? candidate };
+		return isBlockOpen(this.r.chainLook, range) ? base : start;
 	}
 
 	/** Where the walk stands past accepted slice `i`. */
 	pastAccepted(i: number, left: Left): Left {
 		const slice = this.slices[i] as SliceView;
 		const accepted = acceptedCommit(slice) ?? "";
-		const sameAsPrev = left.prev === accepted;
-		const base =
-			i === 0
-				? firstBase(this.r, accepted, () => true)
-				: sameAsPrev
-					? left.base
-					: left.prev;
+		const base = this.acceptedBase(slice, left);
 		const lane = this.lane(
 			slice,
 			base === null ? null : { base, candidate: accepted },
 		);
-		return { prev: accepted, base, lane };
+		return { ...left, prev: accepted, base, lane };
 	}
 
-	/** The walk: the first slice that owes a step, else what follows the slices. */
+	/** The walk: the full suite a merge solved by hand owes (hand-merge.ts), then the first
+	    slice that owes a step, else what follows the slices. */
 	run(only: SliceView | null): Placed {
-		let left: Left = { prev: null, base: null, lane: NORMAL };
+		const suite = suiteStop(this.gate);
+		if (suite !== null) {
+			const feature = this.feature.slug;
+			return { where: placed({ scope: "feature", feature }), step: suite };
+		}
+		let left: Left = { prev: null, base: null, lane: NORMAL, passed: [] };
 		for (const i of this.slices.keys()) {
 			const walked = this.past(i, only, left);
 			if ("step" in walked) return walked;
@@ -318,10 +420,13 @@ class FeatureWalk {
 		const accepted = acceptedCommit(slice);
 		if (only !== null && slice !== only) return { ...left, prev: accepted };
 		if (accepted !== null) return this.pastAccepted(i, left);
-		if (isLegacyDone(slice)) return { ...left, prev: null };
+		// Done before acceptance records existed: `status: done` and no record.
+		if (isSliceFinished(slice)) return { ...left, prev: null };
 		const walked = this.current(i, left.prev);
 		if ("step" in walked) return walked;
-		return { prev: walked.commit, base: walked.base, lane: walked.lane };
+		const { commit, base, lane } = walked;
+		const passed = [...left.passed, { id: slice.id, commit }];
+		return { prev: commit, base, lane, passed };
 	}
 
 	/** The last slice's range: its base and the head. */
@@ -337,6 +442,15 @@ class FeatureWalk {
 	ending(left: Left): Placed {
 		const { lane } = left;
 		const range = this.rangeOf(left);
+		const where = placed(
+			{ scope: "feature", feature: this.feature.slug },
+			lane,
+		);
+		const missing = [...standsOf(this.slices), ...left.passed].filter(
+			({ commit }) => !this.r.reaches(commit, range.candidate),
+		);
+		if (missing.length > 0)
+			return { where, step: slicesApart(this.r.branch, missing) };
 		const intent =
 			this.feature.intent?.file ?? `${this.feature.path}/intent.md`;
 		const end: Ending = {
@@ -346,6 +460,7 @@ class FeatureWalk {
 			base: range.base,
 			head: range.candidate,
 			merged: targetMerges(this.r.root, range.candidate),
+			covered: coveredWork(this.r.root, range.candidate),
 			merges: targetMergesIn(this.r.root, {
 				base: range.base,
 				tip: range.candidate,
@@ -356,10 +471,6 @@ class FeatureWalk {
 				.map((s) => s.id),
 			later: laterSlice(this.r, this.feature),
 		};
-		const where = placed(
-			{ scope: "feature", feature: this.feature.slug },
-			lane,
-		);
 		return { step: postBuild(this.r.chainLook, end), where };
 	}
 }

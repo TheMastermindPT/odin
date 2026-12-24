@@ -49,9 +49,41 @@ config not named `playwright.config.*` is passed as `--config <name>` (`-c` on a
 rerun line). A `describe("B1: ...")` title is never a test of B1: preflight
 gives a `describe title ... is not a test` diagnostic instead.
 
+## Config And Paths In A Linked Worktree
+
+A linked worktree with its own `.odin/config.json` uses that file only. Without one, the
+main checkout's config counts there, and every `odin` call that used it says so once in
+`diagnostics` (`odin queue --mutation` on stderr). The two files are never merged. A
+broken config in the main checkout is broken in the worktree too. When the main checkout
+cannot be told (`git init --separate-git-dir`, a worktree of a submodule), one diagnostic
+says so and only the worktree's own config is read.
+
+- `review.cross` never comes from the main checkout: it is consent to send code to
+  another model, and counts only where it is written. In a worktree without its own
+  config, cross-model review is off, and the message says where it is on.
+- `odin ratchet` with the main checkout's ratchets also takes its baseline when the
+  worktree has none, and refuses `--update` there: run it in the folder it names.
+- A relative `facts.python` is looked for in the worktree, then in the main checkout.
+
+To change a setting for every worktree, edit the main checkout's file. A config written
+in the worktree replaces it whole there.
+
+A `.odin/` path that Odin prints works as an argument in the worktree: a file that is not
+there is looked for at the same place in the main checkout.
+
 ## Diagnostics, Status, And Decisions
 
 `odin init --suite "<command>" --write` sets `suite.command` to the command's words; init only proposes a detected suite (`data.suite`), never writes it.
+
+A linked worktree reads its own `.odin/`. When its `.odin/artifacts` holds
+nothing but reviews and validation reports, or nothing at all, the main checkout's
+`.odin/` is read, and those reports count beside the ones there. When both hold a
+feature of the same name and its files differ, a diagnostic names them; the
+worktree's own is still the one read. A review or validation nobody can read is a
+`reconcile` in `odin status`, and stops `odin next` once the slices are done. With
+several approved slices, `odin status`, `--resolve` and `odin accept` name the
+first unfinished one, as `odin next` does; in the fast lane they go past a built
+slice only when its proofs are on record.
 
 `odin doctor` checks the environment read-only: Node and type stripping, git
 and the repository, `core.longpaths` (Windows), `core.autocrlf` (information),
@@ -88,7 +120,7 @@ broken or contradictory) is resolved before anything else; `handoff` is the
 pending step the last stage handed on. `next` is a pointer, never proof; the
 gates above still decide.
 
-`odin status --all` prints a read-only fleet view across every worktree (`git --no-optional-locks worktree list --porcelain`), resolving `.odin/` from the main checkout when a linked worktree's `.odin/` is absent or gitignored while keeping unreadable, bare, or prunable worktrees visible as `unknown (<why>)`. A row shows a feature only when its branch is named by `intent.md`, a slice's `build_branch` or a slice's acceptance record, so a detached worktree shows none; plain `odin status` and `odin board` keep the most recently changed feature as a fallback. A feature no row shows, unless every slice is accepted or done, is listed once in `fleet.untied` and named on the fleet line (at most five) with the hint to record `build_branch` in its slice. Per worktree it reports `waiting_on`, who moves next (`human (asked <age> ago)` when a question asked in that worktree is open, which only its asker, a session or one of its subagents, ends (an edit, a stage, the end of its turn or, for a session, a `/clear`), or `human` with a `reason` and no `asked_at` when a slice awaits acceptance or its acceptance is `void`, else `lead` on a pending handoff or a `reconcile`, `approve`, or `re-approve` targeting `.odin/artifacts/**`, `.odin/decisions/**`, `docs/maps/**`, `docs/spec/**`, or `docs/adr/**`, which comes before a `void` acceptance, else `agent` with the step as its `reason`, `none` when nothing is in progress in that worktree, or `unknown` with the reason when what decides it cannot be read), offline `behind_base` against `@{upstream}`, else `origin/HEAD`, else `main` (always naming the compared ref, listing target-changed spec, brief, and decision paths since merge-base, and noting `fetch to see newer remote changes`), and `rebase` (`ready`, `blocked (<files>)` only when a dirty or untracked file also changed on target since merge-base, or `unknown`). Across the fleet it flags concrete write-set overlaps between branch-owned active slices (`current_by: "branch"`) and brief drift where distinct worktrees hold different `intent.md` hashes for the same feature. `odin status --brief` prints a deterministic 4-line summary for Lead and worker handoffs: (1) branch, short SHA, and dirty counts; (2) latest `preflight` and `reprove-red` verdicts from `<git-dir>/odin/verdicts.jsonl` (marked `stale` when `HEAD` moved past the recorded commit, `(pin)` for `--expect green`, `unavailable: no verdict recorded` when absent, or `broken: <why>` when unreadable); (3) committed touched-file count and top 3 paths since merge-base (or `unavailable` with no base ref or commit); and (4) `next` action, `decisions` count since the brief last changed (with a `(N unreadable)` suffix when corrupt log files were skipped, or `broken` when the log home cannot be read), and a warning when any approved file has `provenance: "none"`. Passing `--all` and `--brief` together is broken (exit 2).
+`odin status --all` prints a read-only fleet view across every worktree (`git --no-optional-locks worktree list --porcelain`), resolving `.odin/` from the main checkout when a linked worktree has no `.odin/` work of its own while keeping unreadable, bare, or prunable worktrees visible as `unknown (<why>)`. A row shows a feature only when its branch is named by `intent.md`, a slice's `build_branch` or a slice's acceptance record, so a detached worktree shows none; plain `odin status` and `odin board` keep the most recently changed feature as a fallback, for context only: when no feature names the branch, its step is never the next one, and neither is that of a flat brief that names another branch. On a detached HEAD the next action is `checkout` (check out the branch of the feature), unless something has to be reconciled first. A feature no row shows, unless every slice is accepted or done, is listed once in `fleet.untied` and named on the fleet line (at most five) with the hint to record `build_branch` in its slice. An unfinished or unapproved flat brief belongs to the row of the worktree on the branch it names; with no worktree there, it is listed in `fleet.untied_briefs` and named on the fleet line, and one that names no branch stays on the row of the worktree that holds the `.odin/` folder. Per worktree it reports `waiting_on`, who moves next (`human (asked <age> ago)` when a question asked in that worktree is open, which only its asker, a session or one of its subagents, ends (an edit, a stage, the end of its turn or, for a session, a `/clear`), or `human` with a `reason` and no `asked_at` when a slice awaits acceptance, its acceptance is `void`, or the next step is to `approve` or `re-approve` a file, else `lead` on a pending handoff or a `reconcile` targeting `.odin/artifacts/**`, `.odin/decisions/**`, `docs/maps/**`, `docs/spec/**`, or `docs/adr/**`, which comes before a `void` acceptance, else `agent` with the step as its `reason`, `none` when nothing is in progress in that worktree, or `unknown` with the reason when what decides it cannot be read), offline `behind_base` against `@{upstream}`, else `origin/HEAD`, else `main` (always naming the compared ref, listing target-changed spec, brief, and decision paths since merge-base, and noting `fetch to see newer remote changes`), and `rebase` (`ready`, `blocked (<files>)` only when a dirty or untracked file also changed on target since merge-base, or `unknown`). Across the fleet it flags concrete write-set overlaps between branch-owned active slices (`current_by: "branch"`) and brief drift where distinct worktrees hold different `intent.md` hashes for the same feature. `odin status --brief` prints a deterministic 4-line summary for Lead and worker handoffs: (1) branch, short SHA, and dirty counts; (2) latest `preflight` and `reprove-red` verdicts from `<git-dir>/odin/verdicts.jsonl` (marked `stale` when `HEAD` moved past the recorded commit, `(pin)` for `--expect green`, `unavailable: no verdict recorded` when absent, or `broken: <why>` when unreadable); (3) committed touched-file count and top 3 paths since merge-base (or `unavailable` with no base ref or commit); and (4) `next` action, `decisions` count since the brief last changed (with a `(N unreadable)` suffix when corrupt log files were skipped, or `broken` when the log home cannot be read), and a warning when any approved file has `provenance: "none"`. Passing `--all` and `--brief` together is broken (exit 2).
 
 `odin decide --target <artifact path> --choice "<text>" [--rejected "<text>"]... --owner human|lead --source "<where it was said>" [--cites <path:line>]...` records one durable feature or slice decision as an immutable dated file under `.odin/decisions/log/` (conflict-free across parallel worktrees, separate from standing decisions in `.odin/decisions/<key>.md`, so it never touches `CLAUDE.md`, never suppresses architectural-review findings, and never runs `regen-decisions-index.mjs`). When `.odin/decisions/log/` is gitignored in a linked worktree, `odin decide`, `odin packet`, and `odin status --brief` share one log home in the main checkout so decisions stay visible across worktrees. `--target` must name an existing file under `.odin/artifacts/**`, `docs/spec/**`, `docs/adr/**`, or `docs/maps/**`; `--cites` entries use `<repo-relative-path:line>`. It is a judging command: exit 0 (`acceptable`) writes the decision; exit 1 (`changes-required`, nothing written) blocks `--owner human` when no fresh human answer is recorded in this worktree (`last-answer.json` within 15 minutes) or when any field triggers the secret gate (including `ODIN_PRIVATE_TERMS`, reporting `{ field, rule_id }` only, never echoing matched text); exit 2 (`broken`, nothing written) reports bad arguments, missing or disallowed targets, malformed cites, or unreadable git state. Use `--owner human` only in the session and worktree where the human actually answered: a lead or coordinator relays human decisions or logs its own coordination choices with `--owner lead` and never fabricates `--owner human` on another agent's behalf. Logged decisions feed `odin packet` in `build`, `intent`, and `candidate` modes (Section 4 "Decisions touching this slice", which prints `- not available: unreadable decision log file(s)` rather than `- none` when corrupt files were skipped, and Section 6 "Already rejected" memory, matched by `--target` and `--cites`, even before code files are touched) and `odin status`; `odin packet --mode scout` never reads `.odin/decisions/log/` so mechanism scouts stay unanchored.
 
@@ -235,9 +267,40 @@ asks only when the field is missing, empty or used up. An `/odin:implement` run
 already authorized for the next fast slice follows **Lanes** and does not need
 `odin next` there.
 
+`slices-apart` (exit 1) means that the checked-out branch does not hold the commit of
+every finished slice, so a review, a validation or a pull request would leave work out.
+`next` names each missing slice and its commit. The developer checks out the branch that
+holds them all, or has the missing work merged into this one. When that work was already
+merged another way, as by a squash, its old build branch has to be deleted first: show
+that, and never delete a branch or merge without their answer.
+
+In a repository that tracks `.odin/`, a commit that only adds records there makes no
+review, validation or proof old: it changes nothing outside `.odin/artifacts/`,
+`.odin/evidence/`, `.odin/decisions/log/` and `.odin/maps/`, changes no contract text,
+carries no `Review:` trailer, and is neither a merge nor empty.
+
+Merge the target branch into the feature only between slices, when every built slice is
+accepted. A clean merge costs nothing: no proof or acceptance gets old. After a merge that
+a person solved by hand, the full suite must pass once, at the merge or on a commit above
+it. `odin next` names that run (`suite-owed`, `odin queue -- <suite.command>`), and `odin
+accept` asks for the same at a commit that holds the merge. Run it from the top folder with
+a clean work tree: the reason names each run that does not count and the files not
+committed. When the suite fails (`suite-failed`) there are three ways on. A slice's code
+was lost: repair it with `git commit --amend` or in a commit on top. The computer or the
+environment was the reason: run it again. The test is red on the target too: `odin accept
+--unproven "<why>"` asks the developer. Accepted slices stay accepted. The next slice
+starts at the newest merge of the target, or at a commit above one where the suite passed,
+that no commit of its own comes before: one with its `Odin-Slice:` trailer, or, on a branch
+without such trailers, one that changes its test files.
+
+The suite does not miss a test that the merge lost. So `odin next` and `odin status` name
+the slices' test files that are gone or changed there, until validation passes: compare
+them. With no `suite.command`, or with a broken record of its runs, a diagnostic says which
+it is and nothing stops; validation runs the suite anyway.
+
 ## Running The Steps
 
-`odin run [--feature <slug>] [--worktree=<path>] [[--answer-to=<id>] --answer=<text>] [--language <name>] [--max-steps <n>] [--dry-run]` does
+`odin run [--feature <slug>] [--worktree=<path>] [[--answer-to=<id>] --answer=<text>|--answer-file=<path>] [--language <name>] [--max-steps <n>] [--dry-run]` does
 those steps in a linked worktree: each odin command there, each skill in a fresh Claude
 session without a window, until a person acts. After an accepted slice it
 goes on with the design of the next one that the intent names in `later_slices`. What a
@@ -266,10 +329,14 @@ first step.
    the stop printed (`data.id`), and each question with the words they chose. The id takes
    the answer to the session that asked, from any checkout of the repository; the
    developer never has to type or see it. Never answer for them, not even with the
-   recommended option.
-4. When it stops for a decision (exit 1), ask it here the same way. Do what they
-   decide with the command or skill that records it, then start `odin run` again
-   without being asked.
+   recommended option. From PowerShell or cmd, an answer of more than one line goes in a
+   UTF-8 file outside the repository: `odin run --answer-to=<id> --answer-file=<path>`. A
+   call with a line break in it is refused there, and nothing runs.
+4. When it stops for a decision (exit 1), ask it here the same way, and give the answer
+   with the `--answer-to` command that the stop prints: until then `odin approve record`
+   and `odin accept` refuse it. An approval question names every file that a yes covers:
+   record each one that waits. Do what they decide with the command or skill that records
+   it, then start `odin run` again without being asked.
 5. On exit 2, or `nothing changed`, show what it printed and what you would do. To let
    that session go on, use the `--answer-to` command that the stop prints.
 6. When the developer wants to change the contract during a build, let the run reach its
@@ -294,6 +361,20 @@ did not reach the session, give the same answer again to the id it prints; do no
 developer twice. A row that it cannot tell (exit
 2) may hide a question: say so, and never call it "no open question". An `--answer` without
 an id works only for the one open question of the repository, asked in this worktree.
+A `Waiting:` line (`data.elsewhere`, exit 1) is a question that another window asked in
+that worktree: it is answered there, or, only when that window is gone, its marker, which
+the line names, is deleted. When a branch was renamed and its feature is not merged yet,
+`odin run` and the list print one line with the command that gives the branch its old name
+again: it stops nothing, so tell the developer and go on.
+An answer counts for 15 minutes: after a longer wait, a usage limit included, ask the
+developer again before you record an approval or an acceptance. It also counts only for
+the contract text, or the commit, that it was asked about. When `odin approve record` says
+that the contract changed after the answer, or `odin accept` that the commit is not one the
+answer was about, nothing was recorded: start `odin run` again and ask what it asks then.
+Do the same after any other answer to a decision than the yes, such as "Request changes":
+both commands refuse until a newer yes, given to `odin run` or in a session's own panel
+with the label `Approve` or `Accept` (`briefs-and-approvals.md`).
+When a kept answer takes the place of an earlier one, the call says so: tell the developer.
 
 A question that the project gives to its tech lead is no work
 for the developer or for you: the session asks the lead's session itself and waits up to
@@ -316,7 +397,7 @@ with its `header` kept as the id and its option labels (`1. Accept`) unchanged: 
 only the question and the option descriptions. A changed label counts as no decision. Then give the answer with
 `odin run --answer-to=<id> --answer="<label>"` (when two features share a branch, add
 `--feature <slug>`, as in `odin run`). That keeps it for that worktree's feature
-only; then carry it out (for example `odin accept <slice> --commit` in the main checkout)
+only; then carry it out (for example `odin accept <slice-file> --commit <candidate_revision>` in the main checkout)
 and start that worktree's `odin run` again. When the window was closed, `odin run
 --questions` lists what waits, then start each run again. An overlap row with `answered:
 One after the other` is settled: do not ask it again while that feature is at work,
@@ -324,7 +405,9 @@ unless the developer wants both at once. When the list cannot tell which of two 
 on a branch owes a decision it says so (exit 2): run that one with `--feature <slug>`.
 
 **Claude usage limit.** When a turn hits it, the run prints when it goes on, sleeps, then
-tells the same session to continue; each run waits on its own. It stops instead when the
+tells the same session to continue; each run waits on its own. Any limit that says when
+it resets counts, also one of a single model. When the reset time cannot be read, the run
+says so and tries again every 15 min, for up to 12 h. It stops instead when the
 reset is more than 12 h away, or when the limit came back 3 times in a row: start it
 again after the reset it names. A waiting run still works, so leave it unless the
 developer asks. Each turn's end says its tokens and the feature's total, or "usage unknown".
@@ -372,6 +455,13 @@ after one that was cut off, cannot be told apart: keep one window per feature.
 - stops on shared source files or a conflicting trial merge, ending its plain output with the question, its options, its id, how to go on, and the `ODIN-QUESTION` line (`odin run --questions` lists it with kind `overlap`): ask it unchanged in the window's own panel with its `header` kept as that id (never with `--answer-to`), then start `odin run` again; only the developer's own "Start anyway" starts it;
 - else starts and prints one line naming the shared files. Later it only reports: after a new approval, pairs that are not clear; after an accepted slice, a trial merge that turned to conflicting.
 
+Another started feature that waits for an answer or for the usage limit still counts for this
+check, though it takes no place of `run.max_features`. It counts until its slices are
+finished, its worktree is removed or is on another branch, or, for `depends`, the map calls
+the needed item `done`. A waiting feature that needs this one does not refuse the start,
+but shared source files and a conflicting trial merge are still asked about. While its worktree is on no branch, as in a rebase, it is not
+checked, and the run prints a line that says so.
+
 Ending `odin run` does not end its session: the next run follows it again, or shows the
 question it left, before anything new starts. Inside a session that `odin run` started
 (`ODIN_RUN=1`), never start it again: do your step, and ask as that session was told.
@@ -385,6 +475,10 @@ marked `unsure:` (exit 0 `acceptable` or `uncertain`, exit 2 for a broken map).
 
 `odin queue [--slots <n>] [--max-wait <minutes>] [--label <text>] -- <command> [args...]`
 runs a command when no other `odin queue` on this computer runs one, in any repository.
+With `--slots 2`, two run at once: the largest number that a running or waiting call asked
+for counts for all of them, in the order they came. Inside `odin run` one run
+of Vitest 4, pytest with `-n auto`, Stryker or mutmut gets most of the processor: set no
+worker count, unless the tests must run one after the other.
 
 - **Use it for** a full test suite, a mutation run or a build: several at once slow the
   computer down until tests fail only by timeout.
@@ -462,14 +556,16 @@ slice file and `--commit`. The slice is the unfinished one whose `build_branch`
 is this branch, the candidate is that branch's head, and the base is the earlier
 slice's accepted commit (for the first slice, the merge-base with `origin/HEAD`
 and `main`; when they differ and one holds the other, the newer one, or the older
-one when the newer is the candidate itself, and the output says so). A worked-out
+one when the newer is the candidate itself, and the output says so; with neither
+ref and no remote-tracking branch, the merge-base with `master`, or with the only
+branch there is). A worked-out
 patch is a `git diff` under
 `<git-common-dir>/odin/patches/`, which `odin clean` sweeps. A bare `odin accept`
 takes the branch head, and asks for its proofs like any accept. The first diagnostic, a `context:` line, says what was chosen and from
 where. An argument you give always wins. When there is no candidate or more than
 one, an earlier slice has no accepted commit, the slice has no `build_branch`,
-or `origin/HEAD` and `main` give merge-bases of which neither holds the other, the
-call stops as broken
+nothing says which branch is the target, or `origin/HEAD` and `main` give
+merge-bases of which neither holds the other, the call stops as broken
 (exit 2) with the candidates and the flag to pass. Pass that flag; never guess.
 
 Every command takes `--get <dotted.field>` and prints only that value, such as

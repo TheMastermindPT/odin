@@ -28,6 +28,7 @@
 
 import { lstatSync, statSync } from "node:fs";
 import type { Provenance } from "../skills/_shared/approval.mjs";
+import { foundPath } from "../skills/_shared/main-checkout.mjs";
 import {
 	privateTermPattern,
 	privateTerms,
@@ -158,22 +159,16 @@ const allowedRel = (given: string, cwd: AbsPath, where: Where): RepoPath => {
 	return rel;
 };
 
-/** Where `rel` may live: the worktree, then for a `.odin/` path the home. */
-const placesOf = ({ root, home }: Where, rel: RepoPath): AbsPath[] =>
-	rel.startsWith(".odin/") && home !== root
-		? [`${root}/${rel}`, `${home}/${rel}`]
-		: [`${root}/${rel}`];
-
 /** The target repository-relative and the file it names; throws when it is outside the
-    allowed folders, missing, a folder or a dangling link. A `.odin/` path is looked up
-    in the worktree, then in the home (`.odin/` gitignored in a linked worktree). */
+    allowed folders, missing, a folder or a dangling link. A `.odin/` path is looked up in
+    the worktree, then in the main checkout (main-checkout.mjs foundPath). */
 const resolveTarget = (given: string, cwd: AbsPath, where: Where) => {
 	const rel = allowedRel(given, cwd, where);
-	const [first = rel, ...rest] = placesOf(where, rel);
-	const found = [first, ...rest].find((path) => fileProblem(path) === null);
-	if (found === undefined)
-		throw new Error(`--target ${rel} ${fileProblem(first)}`);
-	return { rel, abs: found };
+	const found = foundPath(rel, where.root);
+	const abs = found === rel ? `${where.root}/${rel}` : found;
+	const problem = fileProblem(abs);
+	if (problem !== null) throw new Error(`--target ${rel} ${problem}`);
+	return { rel, abs };
 };
 
 /** The cite `text` as a path and line; throws for a malformed or escaping one. */

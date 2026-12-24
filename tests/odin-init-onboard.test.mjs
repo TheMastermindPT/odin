@@ -139,7 +139,7 @@ describe("odin init: start", () => {
 	});
 
 	it("a broken map: start is map, no start item, and the diagnostics name the map", () => {
-		const repo = repoWith({ "docs/maps/launch.md": "# no map block here\n" });
+		const repo = repoWith({ "docs/maps/launch.md": "```odin-map\n{ nope }\n" });
 		const { exitCode, env } = init(repo.dir);
 		expect(exitCode).toBe(0);
 		expect(env.data.start).toBe("map");
@@ -147,6 +147,15 @@ describe("odin init: start", () => {
 		expect(
 			env.diagnostics.filter((d) => d.startsWith("docs/maps/launch.md: ")),
 		).not.toEqual([]);
+	});
+
+	it("a Markdown file in docs/maps/ that is no map never makes the start a map", () => {
+		const repo = repoWith({ "docs/maps/level1.md": "# Level 1\n" });
+		const { env } = init(repo.dir);
+		expect(env.data.start).toBe("existing");
+		expect(env.diagnostics).toContain(
+			"docs/maps/level1.md: not read as a map (no odin-map block)",
+		);
 	});
 
 	it("a maps folder that cannot be listed is named in the diagnostics, never read as no map", () => {
@@ -307,6 +316,18 @@ describe("odin init --suite", () => {
 		});
 	});
 
+	it("a config with a byte order mark is read; left as it is when nothing changes", () => {
+		const text = '\uFEFF{"$schema":"./config.schema.json","version":1}';
+		const repo = repoWith({ ".odin/config.json": text });
+		const { exitCode, env } = init(repo.dir, ["--write"]);
+		expect(exitCode, JSON.stringify(env)).toBe(0);
+		expect(repo.read(".odin/config.json")).toBe(text);
+		init(repo.dir, ["--suite", "pytest", "--write"]);
+		expect(JSON.parse(repo.read(".odin/config.json")).suite).toEqual({
+			command: ["pytest"],
+		});
+	});
+
 	it("a dry run shows the diff and writes nothing", () => {
 		const text = '{"$schema":"./config.schema.json","version":1}';
 		const repo = repoWith({ ".odin/config.json": text });
@@ -371,6 +392,150 @@ describe("odin init --suite", () => {
 			"pytest",
 			"-k",
 			"a b",
+		]);
+	});
+
+	/** `--suite line --write` in a new repository: refused, and nothing written. */
+	const refusal = (line) => {
+		const repo = repoWith();
+		const { exitCode, env } = init(repo.dir, ["--suite", line, "--write"]);
+		expect(exitCode, line).toBe(2);
+		expect(() => repo.read(".odin/config.json"), line).toThrow();
+		return env.summary;
+	};
+
+	it.each([
+		["npm run lint && npm test", "&&"],
+		["npm run lint&&npm test", "&&"],
+		["npm run lint || npm test", "||"],
+		["npm run lint; npm test", ";"],
+		["npm test | tee out.txt", "|"],
+		["npm run lint & npm test", "&"],
+		["npm test > out.txt", ">"],
+		["npm test 2>&1", ">"],
+		["npm test < in.txt", "<"],
+		["(npm test)", "("],
+		["npm test -- $DIR", "$D"],
+		["npm test -- $(ls)", "$("],
+		["npm test -- `ls`", "`"],
+		["CI=1 npm test", "CI="],
+	])(
+		"a command that needs a shell is refused, with a way that works: %s",
+		(line, found) => {
+			const summary = refusal(line);
+			expect(summary).toContain(`\`${found}\``);
+			expect(summary).toContain("needs a shell");
+			expect(summary).toContain("in one script");
+		},
+	);
+
+	it.each([
+		["node -e 'a(); b()'", ["node", "-e", "a(); b()"]],
+		[
+			"sh -c 'npm run lint && npm test'",
+			["sh", "-c", "npm run lint && npm test"],
+		],
+		["vitest -t '^a$|b'", ["vitest", "-t", "^a$|b"]],
+		["pytest it\\'s", ["pytest", "it's"]],
+	])("shell characters in quotes are plain text: %s", (line, words) => {
+		const repo = repoWith();
+		expect(init(repo.dir, ["--suite", line, "--write"]).exitCode).toBe(0);
+		expect(JSON.parse(repo.read(".odin/config.json")).suite.command).toEqual(
+			words,
+		);
+	});
+
+	it.each([
+		[".venv\\Scripts\\python.exe -m pytest", ".venv/Scripts/python.exe"],
+		["C:\\tools\\py.exe -m pytest", "C:/tools/py.exe"],
+		["\\\\server\\share\\py.exe -m pytest", "//server/share/py.exe"],
+		["pytest tests\\*.py", "tests/*.py"],
+	])(
+		"a backslash that would be lost is refused, naming the / form: %s",
+		(line, works) => {
+			const summary = refusal(line);
+			expect(summary).toContain("backslash");
+			expect(summary).toContain(works);
+		},
+	);
+
+	it("a trailing backslash before a blank would join two words: refused", () => {
+		expect(refusal("pytest tests\\ -v")).toContain("backslash");
+	});
+
+	it("a network path in double quotes would lose a backslash: refused", () => {
+		expect(refusal('"\\\\server\\share\\py.exe" -m pytest')).toContain(
+			"backslash",
+		);
+	});
+
+	it.each(["'", '"'])("a Windows path in %s quotes is kept", (quote) => {
+		const repo = repoWith();
+		const line = `${quote}.venv\\Scripts\\python.exe${quote} -m pytest`;
+		init(repo.dir, ["--suite", line, "--write"]);
+		expect(JSON.parse(repo.read(".odin/config.json")).suite.command).toEqual([
+			".venv\\Scripts\\python.exe",
+			"-m",
+			"pytest",
+		]);
+	});
+
+	it.each([
+		[
+			'dotnet test --logger "trx;LogFileName=r.trx"',
+			["dotnet", "test", "--logger", "trx;LogFileName=r.trx"],
+		],
+		["mvn test -Dtest='Outer$Inner'", ["mvn", "test", "-Dtest=Outer$Inner"]],
+		[
+			"vitest run 'src/routes/$id.test.ts'",
+			["vitest", "run", "src/routes/$id.test.ts"],
+		],
+		["node -e 'a;b'", ["node", "-e", "a;b"]],
+		["uv run --with '>=8' pytest", ["uv", "run", "--with", ">=8", "pytest"]],
+		[
+			'java -cp "lib/a.jar;lib/b.jar" Main',
+			["java", "-cp", "lib/a.jar;lib/b.jar", "Main"],
+		],
+		["java -cp 'build;lib/*;' M", ["java", "-cp", "build;lib/*;", "M"]],
+		["msbuild '/t:Clean;Build'", ["msbuild", "/t:Clean;Build"]],
+		['vitest -t "\\\\d+"', ["vitest", "-t", "\\d+"]],
+	])("a quoted word is kept as it is: %s", (line, words) => {
+		const { exitCode, env } = init(repoWith().dir, ["--suite", line]);
+		expect(exitCode, env.summary).toBe(0);
+		expect(env.verdict).toBe("acceptable");
+		expect(env.data.config.suite.command).toEqual(words);
+	});
+
+	it("what the queue would refuse is refused, quoted or not", () => {
+		expect(refusal("npm run lint '&&' npm test")).toContain("in one script");
+		expect(refusal("sh -c true npm test")).toContain("only that text");
+	});
+
+	it("a saved command that needs a shell is never a plain success, and --suite replaces it", () => {
+		const saved = ["npm", "run", "lint", "&&", "npm", "test"];
+		const repo = repoWith({
+			".odin/config.json": JSON.stringify({
+				version: 1,
+				suite: { command: saved },
+			}),
+		});
+		const found = init(repo.dir);
+		expect(found.exitCode).toBe(0);
+		expect(found.env.verdict).toBe("uncertain");
+		expect(found.env.summary).toContain("a saved command cannot run as it is");
+		expect(found.env.diagnostics.join("\n")).toContain("suite.command[3]");
+		const { exitCode, env } = init(repo.dir, [
+			"--suite",
+			"npm run check",
+			"--write",
+		]);
+		expect(exitCode).toBe(0);
+		expect(env.verdict).toBe("acceptable");
+		expect(env.data.suite.configured).toEqual(saved);
+		expect(JSON.parse(repo.read(".odin/config.json")).suite.command).toEqual([
+			"npm",
+			"run",
+			"check",
 		]);
 	});
 

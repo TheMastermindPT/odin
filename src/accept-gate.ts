@@ -1,8 +1,9 @@
 // accept-gate.ts: what `odin accept` asks of the proof record before a slice is accepted
 // at a commit, by the judgement `odin next` makes of a built slice: the contracts, commits
 // and bases of slice-gate.ts, and for each a passing preflight with every red and pin it
-// lists proven (next-state.ts missingOf). What decides nothing but should be told (a proof
-// of no planned test, a line that cannot be read) is in `notes`. The record is the
+// lists proven (next-state.ts missingOf); after a merge of the target solved by hand the
+// full suite too (hand-merge.ts). What decides nothing but should be told (a proof of no
+// planned test, a line that cannot be read) is in `notes`. The record is the
 // repository's, not the worktree's: a proof made in any worktree counts. One that cannot
 // be told at all is an Unsure, thrown, never a pass.
 //
@@ -21,6 +22,7 @@ import { createHash } from "node:crypto";
 import { basename, dirname } from "node:path";
 import type { LastAnswer } from "../skills/_shared/approval.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
+import { suiteOwedBy } from "./hand-merge.ts";
 import {
 	type HumanAnswer,
 	humanAnswerAt,
@@ -29,6 +31,8 @@ import {
 } from "./human-answer.ts";
 import { type NextReads, readNext } from "./next-read.ts";
 import { type Missing, missingOf, short, unsure } from "./next-state.ts";
+import type { Rev } from "./packet-types.ts";
+import { workUnder } from "./record-commits.ts";
 import { SliceGate } from "./slice-gate.ts";
 import type { FeatureView } from "./status-artifacts.ts";
 
@@ -67,10 +71,31 @@ export const missingAt = (
 ): { readonly owed: Missing[]; readonly notes: readonly string[] } => {
 	const r = readNext(place.worktree, place.cwd);
 	const { feature, index } = sliceAt(r, place);
-	const owed = new SliceGate(r, feature)
+	const gate = new SliceGate(r, feature);
+	const owed = gate
 		.judged(index, place.commit)
 		.flatMap((built) => missingOf(r.sliceLook, built));
-	return { owed, notes: [...r.notes] };
+	const suite = missingSuite(gate, place.commit);
+	return { owed: [...owed, ...suite], notes: [...r.notes] };
+};
+
+/** The full suite a merge of the target solved by hand still owes at `commit`, or above it
+    where only Odin's own records follow (hand-merge.ts). */
+const missingSuite = (gate: SliceGate, commit: Rev): Missing[] => {
+	const { root, head } = gate.r;
+	const isHead =
+		head !== null && workUnder(root, head) === workUnder(root, commit);
+	const suite = suiteOwedBy(gate, isHead ? head : commit);
+	if (suite === null) return [];
+	const { isRed, run, why } = suite;
+	return [
+		{
+			what: why,
+			name: "the full suite after the merge of the target",
+			run: isRed || isHead ? run : `with ${short(commit)} checked out: ${run}`,
+			waivable: isRed ? "failed" : "unmade",
+		},
+	];
 };
 
 const WITHOUT = "Accept without proof";
@@ -78,17 +103,25 @@ const WITHOUT = "Accept without proof";
 const namesOf = (missing: readonly Missing[]): string =>
 	missing.map((m) => m.name).join(", ");
 
-/** What the developer has to know of the gap: a test that passed without the code is not
-    one that never ran. */
+const GAPS = {
+	unmade: (names: string) => `no program has seen the proof of ${names}`,
+	green: (names: string) =>
+		`the test of ${names} passes without this slice's code, so it does not show that the code works`,
+	failed: (names: string) =>
+		`${names.replace(/^the full suite/, "the full suite ran")} and failed`,
+};
+
+/** What the developer has to know of the gap: a test that passed without the code, or a
+    suite that failed, is not one that never ran. */
 const gapText = (missing: readonly Missing[], why: string): string => {
-	const green = missing.filter((m) => m.waivable === "green");
-	const unmade = missing.filter((m) => m.waivable !== "green");
-	const passed = `the test of ${namesOf(green)} passes without this slice's code, so it does not show that the code works`;
-	if (unmade.length === 0) return `${passed}. The reason given: ${why}`;
-	const unseen = `no program has seen the proof of ${namesOf(unmade)}`;
-	return green.length === 0
-		? `${unseen}. It cannot be made here: ${why}`
-		: `${unseen}, and ${passed}. The reason given: ${why}`;
+	const kinds = Map.groupBy(missing, (m) => m.waivable ?? "unmade");
+	const gaps = (["unmade", "failed", "green"] as const).flatMap((kind) => {
+		const some = kinds.get(kind);
+		return some === undefined ? [] : [GAPS[kind](namesOf(some))];
+	});
+	const isUnmade = kinds.size === 1 && kinds.has("unmade");
+	const reason = isUnmade ? "It cannot be made here" : "The reason given";
+	return `${gaps.join(", and ")}. ${reason}: ${why}`;
 };
 
 /** The question the developer answers to accept without `missing`, as AskUserQuestion

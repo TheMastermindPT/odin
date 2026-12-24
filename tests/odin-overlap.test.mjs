@@ -7,7 +7,7 @@
 // and touches no file.
 
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { hostname } from "node:os";
 import { relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,7 +22,13 @@ import { mergeOf } from "../src/overlap-merge.ts";
 import { runCommand, runFeature } from "../src/run.ts";
 import { mergeNews, recheckNews } from "../src/run-overlap-watch.ts";
 import { fakeClaude } from "./helpers/fake-claude.mjs";
-import { item, mapOf, putMap } from "./helpers/maps.mjs";
+import {
+	DAMAGED_MAPS,
+	item,
+	mapOf,
+	PLAIN_PAGES,
+	putMap,
+} from "./helpers/maps.mjs";
 import {
 	commonDirOf,
 	featureFile,
@@ -340,10 +346,33 @@ describe("odin overlap: the result of each pair", () => {
 			const { pair } = pairOf(w.main);
 			expect(pair.result).toBe("clear");
 			expect(pair.notes).toEqual(["beta: not in any map, dependency unknown"]);
-			put(w.main, "docs/maps/broken.md", "# no map block here\n");
+			put(w.main, "docs/maps/broken.md", "```odin-map\n{ nope }\n");
 			const broken = pairOf(w.main).pair;
 			expect(broken.result).toBe("unknown");
 			expect(broken.reason).toMatch(/docs\/maps\/broken\.md cannot be read/);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a file with no map block is named and blocks nothing; one that may be a damaged map leaves no pair clear",
+		() => {
+			const w = fleet();
+			change(w.a, { "src/a.ts": "a\n" });
+			change(w.b, { "src/b.ts": "b\n" });
+			for (const [what, text] of PLAIN_PAGES) {
+				put(w.main, "docs/maps/broken.md", text);
+				expect(pairOf(w.main).pair.result, what).toBe("clear");
+			}
+			expect(overlap(w.main, ["--get", "diagnostics"]).text).toContain(
+				"docs/maps/broken.md: not read as a map (no odin-map block)",
+			);
+			for (const [what, text] of DAMAGED_MAPS) {
+				put(w.main, "docs/maps/broken.md", text);
+				const { pair } = pairOf(w.main);
+				expect(pair.result, what).toBe("unknown");
+				expect(pair.reason, what).toContain("docs/maps/broken.md");
+			}
 		},
 		TIMEOUT,
 	);
@@ -883,6 +912,343 @@ describe("odin run --worktree, while another feature runs", () => {
 			const w = sharing();
 			const answered = run(w, [`--worktree=${w.a}`, "--answer=yes"]);
 			expect(answered.envelope.summary).toMatch(/no session to answer/);
+		},
+		TIMEOUT,
+	);
+});
+
+/** Lets the run of the feature in `dir` go once: it stops for a person at its first step,
+    so afterwards no odin run works there. */
+const startedAt = (w, dir) => {
+	const { envelope } = run(w, [`--worktree=${dir}`, "--max-steps=1"]);
+	expect(pastGate(envelope), JSON.stringify(envelope)).toBe(true);
+};
+
+/** The map says that `needs` needs `given`. */
+const needing = (w, needs, given) =>
+	putMap(
+		w.main,
+		"road",
+		mapOf("road", [item(needs, { depends_on: [given] }), item(given)]),
+	);
+
+/** Marks the one slice of beta as done, with `later` planned after it. */
+const finishBeta = (w, later = "[]") => {
+	const doc = { id: "s1", branch: "feat/b", status: "done" };
+	featureFile(w.main, "beta", "slices/01-s1.md", doc);
+	const intent = `${w.main}/.odin/artifacts/features/beta/intent.md`;
+	const text = readFileSync(intent, "utf-8");
+	put(
+		w.main,
+		".odin/artifacts/features/beta/intent.md",
+		text.replace(/^status:/m, `later_slices: ${later}\nstatus:`),
+	);
+};
+
+const startOfA = (w) => run(w, [`--worktree=${w.a}`, "--max-steps=1"]);
+
+describe("odin run --worktree, beside a feature that is under way but waits", () => {
+	it(
+		"a map dependency holds while the needed feature waits, until its slices are finished",
+		() => {
+			const w = fleet();
+			needing(w, "alpha", "beta");
+			startedAt(w, w.b);
+			const held = startOfA(w).envelope;
+			expect(held.data?.stopped, JSON.stringify(held)).toBe("depends");
+			expect(held.summary).toMatch(/^alpha needs beta/);
+			expect(held.data.next).toMatch(/given up/);
+			// Another slice is planned, so the feature is not done yet.
+			finishBeta(w, "[s2]");
+			expect(startOfA(w).envelope.data?.stopped).toBe("depends");
+			finishBeta(w);
+			expect(pastGate(startOfA(w).envelope)).toBe(true);
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		["its worktree is removed", (w) => git(w.main, "worktree", "remove", w.b)],
+		[
+			"its worktree is on another branch",
+			(w) => git(w.b, "switch", "-q", "-c", "feat/none"),
+		],
+	])(
+		"a feature given up holds nothing once %s",
+		(_what, happens) => {
+			const w = fleet();
+			needing(w, "alpha", "beta");
+			startedAt(w, w.b);
+			happens(w);
+			expect(pastGate(startOfA(w).envelope)).toBe(true);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a needed item that the map calls done holds nothing, as the advice line says",
+		() => {
+			const w = fleet();
+			startedAt(w, w.b);
+			putMap(
+				w.main,
+				"road",
+				mapOf("road", [
+					item("alpha", { depends_on: ["beta"] }),
+					item("beta", { status: "done" }),
+				]),
+			);
+			const { envelope, said } = startOfA(w);
+			expect(pastGate(envelope), JSON.stringify(envelope)).toBe(true);
+			expect(said.join("\n")).toMatch(/1 can run now: alpha/);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"two features whose items take turns: the one whose needed item is done may start",
+		() => {
+			const w = fleet();
+			startedAt(w, w.b);
+			const ref = ".odin/artifacts/features/beta/slices/01-s1.md";
+			putMap(
+				w.main,
+				"road",
+				mapOf("road", [
+					item("B-01", { status: "done", ref }),
+					item("alpha", { depends_on: ["B-01"] }),
+					item("B-02", { depends_on: ["alpha"], ref }),
+				]),
+			);
+			const { envelope, said } = startOfA(w);
+			expect(pastGate(envelope), JSON.stringify(envelope)).toBe(true);
+			expect(said.join("\n")).toMatch(/beside beta: beta needs alpha/);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a done item needs nothing any more, and an open one behind a done one is not reached",
+		() => {
+			const w = fleet();
+			startedAt(w, w.b);
+			putMap(
+				w.main,
+				"road",
+				mapOf("road", [
+					item("alpha", { depends_on: ["middle"] }),
+					item("middle", { status: "done", depends_on: ["beta"] }),
+					item("beta"),
+				]),
+			);
+			expect(pastGate(startOfA(w).envelope)).toBe(true);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a feature whose worktree is on no branch holds nothing, and one line says so until it is finished",
+		() => {
+			const w = fleet();
+			needing(w, "alpha", "beta");
+			startedAt(w, w.b);
+			git(w.b, "checkout", "-q", "--detach");
+			const { envelope, said } = startOfA(w);
+			expect(pastGate(envelope), JSON.stringify(envelope)).toBe(true);
+			const lines = said.filter((line) => line.includes("on no branch"));
+			expect(lines).toHaveLength(1);
+			expect(lines[0]).toContain("beside beta: ");
+			expect(lines[0]).toContain(w.b);
+			finishBeta(w);
+			rmSync(`${runFolder(w, w.a)}/overlap-started.json`);
+			expect(startOfA(w).said.join("\n")).not.toContain("on no branch");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a feature that no run was let go for holds nothing",
+		() => {
+			const w = fleet();
+			needing(w, "alpha", "beta");
+			expect(pastGate(startOfA(w).envelope)).toBe(true);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"the needed feature may start beside the waiting one that needs it, and says so",
+		() => {
+			const w = fleet();
+			startedAt(w, w.b);
+			needing(w, "beta", "alpha");
+			const { envelope, said } = startOfA(w);
+			expect(pastGate(envelope), JSON.stringify(envelope)).toBe(true);
+			expect(said.join("\n")).toMatch(/beside beta: beta needs alpha/);
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		[
+			"a source file",
+			{ "src/base.ts": "export const base = 2;\n" },
+			{ "src/base.ts": "export const base = 3;\n" },
+			"src/base.ts",
+		],
+		[
+			"a guide whose trial merge conflicts",
+			{ "AGENTS.md": tenWith(3) },
+			{ "AGENTS.md": tenWith(3).replace("changed", "other") },
+			"AGENTS.md",
+		],
+	])(
+		"the needed feature is still asked about %s that the waiting one changes too",
+		(_what, inA, inB, file) => {
+			const w = fleet();
+			startedAt(w, w.b);
+			needing(w, "beta", "alpha");
+			change(w.a, inA);
+			change(w.b, inB);
+			const { envelope } = startOfA(w);
+			expect(envelope.data?.stopped, JSON.stringify(envelope)).toBe("overlap");
+			const { asked } = envelope.data;
+			const [{ question }] = JSON.parse(asked).questions;
+			expect(question).toContain(file);
+			// Beta cannot be finished first, so that order is not recommended.
+			expect(question).toContain("beta waits for this one");
+			expect(question).not.toContain("recommended");
+			answerInWindow(w.main, asked, "Start anyway");
+			const started = startOfA(w);
+			expect(pastGate(started.envelope)).toBe(true);
+			expect(started.said.join("\n")).toMatch(/beside beta: beta needs alpha/);
+		},
+		TIMEOUT,
+	);
+
+	it.each(["", "{", "[]"])(
+		"a damaged start marker (%j) of a worktree on no branch is said with its file, and stops nothing",
+		(text) => {
+			const w = fleet();
+			put(runFolder(w, w.b), "overlap-started.json", text);
+			git(w.b, "checkout", "-q", "--detach");
+			const { envelope, said } = startOfA(w);
+			expect(pastGate(envelope), JSON.stringify(envelope)).toBe(true);
+			const lines = said.filter((line) => line.includes("on no branch"));
+			expect(lines).toHaveLength(1);
+			expect(lines[0]).toContain(w.b);
+			expect(lines[0]).toMatch(/overlap-started\.json cannot be read/);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"two worktrees of one feature: an open map dependency between its slices is said, and holds nothing",
+		() => {
+			const w = fleet();
+			startedAt(w, w.b);
+			// A second slice of beta, built in a worktree of its own.
+			const c = `${w.dir}/c`;
+			const file = featureFile(w.main, "beta", "slices/02-s2.md", {
+				id: "s2",
+				branch: "feat/b",
+				buildBranch: "feat/s2",
+			});
+			expect(recordApproval(file, ["s2"], w.main).decision).toBe("recorded");
+			git(w.main, "worktree", "add", "-q", "-b", "feat/s2", c);
+			const startOfC = () => {
+				rmSync(`${runFolder(w, c)}/overlap-started.json`, { force: true });
+				return run(w, [`--worktree=${c}`, "--max-steps=1"]);
+			};
+			expect(startOfC().said.join("\n")).not.toContain("one feature");
+			const ref = (name) => `.odin/artifacts/features/beta/slices/${name}.md`;
+			const slices = (status) =>
+				mapOf("road", [
+					item("s1", { ref: ref("01-s1"), status }),
+					item("s2", { ref: ref("02-s2"), depends_on: ["s1"] }),
+				]);
+			putMap(w.main, "road", slices("doing"));
+			const { envelope, said } = startOfC();
+			expect(envelope.data?.stopped, JSON.stringify(envelope)).not.toBe(
+				"depends",
+			);
+			const lines = said.filter((line) => line.includes("one feature"));
+			expect(lines).toHaveLength(1);
+			expect(lines[0]).toContain("s2 -> s1");
+			expect(lines[0]).toContain(w.b);
+			putMap(w.main, "road", slices("done"));
+			expect(startOfC().said.join("\n")).not.toContain("one feature");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"One after the other holds while the other feature waits, until it is finished",
+		() => {
+			const w = fleet();
+			startedAt(w, w.b);
+			change(w.a, { "src/base.ts": "export const base = 2;\n" });
+			change(w.b, { "src/base.ts": "export const base = 3;\n" });
+			const intent = featureFile(w.main, "alpha", "intent.md", {
+				id: "intent",
+				branch: "feat/a",
+			});
+			expect(recordApproval(intent, [], w.main).decision).toBe("recorded");
+			const first = startOfA(w);
+			expect(first.envelope.data?.stopped).toBe("overlap");
+			const { id, asked } = first.envelope.data;
+			answerInWindow(w.main, asked, "One after the other");
+			const listed = run(w, ["--questions"]).envelope.data;
+			expect(listed.questions).toMatchObject([
+				{ kind: "overlap", id, answered: "One after the other" },
+			]);
+			expect(listed.ready).toEqual([]);
+			// Moving or waiting, it is the same question.
+			followed(w, w.b);
+			expect(run(w, [`--worktree=${w.a}`]).envelope.data.id).toBe(id);
+			rmSync(`${runFolder(w, w.b)}/lock`, { recursive: true });
+			finishBeta(w);
+			const { ready, questions } = run(w, ["--questions"]).envelope.data;
+			expect(questions).toEqual([]);
+			expect(ready.map(({ worktree }) => worktree)).toEqual([w.a]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"one that waits for the usage limit holds too, and still takes no place of run.max_features",
+		() => {
+			const w = fleet();
+			put(
+				w.main,
+				".odin/config.json",
+				JSON.stringify({ version: 1, run: { max_features: 1 } }),
+			);
+			startedAt(w, w.b);
+			followed(w, w.b);
+			const until = new Date(Date.now() + 3_600_000).toISOString();
+			const paused = { event: "paused", id: "x", turn: 1, until };
+			put(
+				runFolder(w, w.b),
+				"steps.jsonl",
+				`${JSON.stringify({ schema: 2, ...paused })}\n`,
+			);
+			needing(w, "alpha", "beta");
+			// Not "1 feature runs already": the check stops it, not the places.
+			expect(startOfA(w).envelope.data?.stopped).toBe("depends");
+			rmSync(`${w.main}/docs/maps/road.md`);
+			expect(pastGate(startOfA(w).envelope)).toBe(true);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a start marker that cannot be read counts as a run that was let go",
+		() => {
+			const w = fleet();
+			needing(w, "alpha", "beta");
+			put(runFolder(w, w.b), "overlap-started.json", "");
+			expect(startOfA(w).envelope.data?.stopped).toBe("depends");
 		},
 		TIMEOUT,
 	);

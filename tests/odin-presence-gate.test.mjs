@@ -205,21 +205,24 @@ describe("a repository without .odin/", () => {
 		"keeps asking, as broken, when it cannot tell whether .odin/ exists",
 		() => {
 			expectAsks(["git commit -m x", "git checkout -b z"], BROKEN, unsure);
-			expectAsks([`cd ${FX.missing} && git checkout -b z`], BROKEN);
+			expectAsks([`cd ${FX.missing} && git checkout -b z`], BROKEN, FX.ok);
 		},
 		TIMEOUT,
 	);
 
+	// Until 0.3.0 these asked in a repository without odin too, where nothing is gated.
 	it(
-		"asks for a creation it cannot place, as before",
+		"asks for a creation it cannot place only where the command may reach odin",
 		() => {
-			expectAsks(
-				[
-					"bash -c 'git checkout -b z'",
-					"git -c alias.nb='checkout -b' nb z",
-					"source env.sh && git checkout -b z",
-				],
-				OUTWARD,
+			const unplaced = [
+				"bash -c 'git checkout -b z'",
+				"git -c alias.nb='checkout -b' nb z",
+				"source env.sh && git checkout -b z",
+			];
+			expectAsks(unplaced, OUTWARD, FX.ok);
+			expectSilent(
+				[...unplaced, `cd ${FX.missing} && git checkout -b z`],
+				plainRepo,
 			);
 		},
 		TIMEOUT,

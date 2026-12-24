@@ -29,6 +29,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadOdinConfig } from "./odin-config.mjs";
 import { realPosix } from "./real-path.mjs";
+import { commandProblem } from "./shell-need.mjs";
 import { shellLine } from "./shell-word.mjs";
 
 export const SUITE_RUNS_SCHEMA = 1;
@@ -52,8 +53,8 @@ const commitOf = (cwd, rev) =>
 
 /** The work tree's top folder, its git common dir, HEAD (null with no commit yet) and
     whether it has uncommitted changes, an untracked file git does not ignore included
-    (true when git cannot tell); null when
-    `cwd` is in no work tree. */
+    (true when git cannot tell), and the files `changed`; null when `cwd` is in no work
+    tree. */
 export const gitStateAt = (cwd) => {
 	const out = gitOut(cwd, [
 		"rev-parse",
@@ -73,6 +74,11 @@ export const gitStateAt = (cwd) => {
 		commonDir,
 		commit: commitOf(cwd, "HEAD"),
 		dirty: status !== "",
+		// Each line is `<two letters> <path>`; the first one lost its leading space.
+		changed: (status ?? "")
+			.split(/\r?\n/)
+			.map((line) => line.trim().replace(/^\S+\s+/, ""))
+			.filter(Boolean),
 	};
 };
 
@@ -158,14 +164,33 @@ const isCleanOn = (run, commit) =>
 const NOT_CONFIGURED =
 	"no full suite is configured: set suite.command in .odin/config.json";
 
-/** Why nothing proves `commit` when no clean suite run on it is recorded. */
-const noRunWhy = (suiteRuns, commit, named) => {
-	const dirty = suiteRuns.filter((run) => run.commit === commit).length;
-	const tail =
+/** Why the runs of `command` on `commit` do not count, "" with none: those with uncommitted
+    changes, and those made below the top folder. */
+const leftOutWhy = ({ runs, commit, command }) => {
+	const on = runs.filter((run) => run.commit === commit);
+	const dirty = on.filter((run) => isSuiteRun(run, command)).length;
+	const below = on.filter(
+		(run) => run.cwd !== run.worktree && isSuiteCommand(run.command, command),
+	);
+	const [first] = below;
+	return [
 		dirty > 0
 			? `; ${dirty} run(s) on it had uncommitted changes or a head that moved, so they prove no commit`
-			: "";
-	return `no run of the full suite ${named} on ${commit} from a clean work tree is recorded${tail}`;
+			: "",
+		first === undefined
+			? ""
+			: `; ${below.length} run(s) on it started in ${first.cwd}, not in the top folder ${first.worktree}, so they do not count`,
+	].join("");
+};
+
+const SHOWN_FILES = 5;
+
+/** The files that are not committed now, "" with none. */
+const uncommitted = (files) => {
+	if (files.length === 0) return "";
+	const more = files.length - SHOWN_FILES;
+	const rest = more > 0 ? ` and ${more} more` : "";
+	return `; not committed now: ${files.slice(0, SHOWN_FILES).join(", ")}${rest}`;
 };
 
 /** How the last clean suite run on `commit` ended, `named` the suite in backticks. */
@@ -183,15 +208,35 @@ const runWhy = (run, commit, named) =>
 			};
 
 /** Whether the configured suite `command` passed on `commit`, from `runs` in file order:
-    the last suite run on that commit from a clean tree decides (see the header). */
+    the last suite run on that commit from a clean tree decides (see the header). `left_out`
+    is the end of `why` that says which runs do not count: one more of them changes it. */
 export const judgeSuite = ({ runs, commit, command }) => {
+	const none = { run: null, left_out: "" };
 	if (command === null)
-		return { state: "unconfigured", why: NOT_CONFIGURED, run: null };
+		return { ...none, state: "unconfigured", why: NOT_CONFIGURED };
 	const named = `\`${shellLine(command)}\``;
-	const suiteRuns = runs.filter((run) => isSuiteRun(run, command));
-	const run = suiteRuns.findLast((r) => isCleanOn(r, commit));
-	if (run !== undefined) return runWhy(run, commit, named);
-	return { state: "owed", why: noRunWhy(suiteRuns, commit, named), run: null };
+	const run = runs.findLast(
+		(r) => isSuiteRun(r, command) && isCleanOn(r, commit),
+	);
+	if (run !== undefined) return { ...none, ...runWhy(run, commit, named) };
+	const left_out = leftOutWhy({ runs, commit, command });
+	return {
+		...none,
+		state: "owed",
+		why: `no run of the full suite ${named} on ${commit} from a clean work tree is recorded${left_out}`,
+		left_out,
+	};
+};
+
+/** The same, with the files that stand uncommitted now when a run was left out. */
+const withFiles = (judged, changed) => {
+	if (judged.left_out === "") return judged;
+	const files = uncommitted(changed);
+	return {
+		...judged,
+		why: `${judged.why}${files}`,
+		left_out: `${judged.left_out}${files}`,
+	};
 };
 
 /** What to run when the suite is not proven: the suite through `odin queue`, or how to
@@ -207,8 +252,14 @@ const messageOf = (error) =>
 const broken = (why) => ({ state: "broken", why, problems: [why] });
 
 /** The configured suite command of the work tree at `worktree`; throws when the config
-    cannot be read. */
-const suiteCommandAt = (worktree) => loadOdinConfig(worktree).suite.command;
+    cannot be read, or when the command needs a shell: a recorded pass of it ran only its
+    first part (shell-need.mjs). */
+const suiteCommandAt = (worktree) => {
+	const { command } = loadOdinConfig(worktree).suite;
+	const problem = commandProblem("suite.command", command);
+	if (problem !== null) throw new Error(problem);
+	return command;
+};
 
 /** Whether the full suite passed on `commit` (default HEAD) of the repository at `cwd`:
     proven, owed (with the command to run), unconfigured (with how to configure one), or
@@ -228,7 +279,10 @@ export const suiteProofAt = (cwd, { commit: rev = "HEAD" } = {}) => {
 				why: `the full-suite record has lines that cannot be read: ${read.broken[0]}`,
 				problems: read.broken,
 			};
-		const judged = judgeSuite({ runs: read.runs, commit, command });
+		const judged = withFiles(
+			judgeSuite({ runs: read.runs, commit, command }),
+			state.changed,
+		);
 		const next = judged.state === "proven" ? null : suiteNext(command);
 		const line = command === null ? null : shellLine(command);
 		return { ...judged, commit, command, command_line: line, next, file };

@@ -125,8 +125,8 @@ export const checkPairs = (
 ): Check => {
 	const diagnostics: string[] = [];
 	const reads = paths.map((path) => sideAt(path, read, diagnostics));
-	const { maps, problems } = mapsAt(mainOf(repo) ?? repo.root);
-	diagnostics.push(...problems);
+	const { maps, problems, notes } = mapsAt(mainOf(repo) ?? repo.root);
+	diagnostics.push(...problems, ...notes);
 	const pairs = pairsOf(reads, only).map(([one, two]): Pair => {
 		const result = pairResult(one, two, {
 			dependency: dependencyOf(maps, one, two),

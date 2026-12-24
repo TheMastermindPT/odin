@@ -54,6 +54,24 @@ describe("runnerTail without a config (the behaviour preflight had)", () => {
 		});
 	});
 
+	it.each(["pkg/foo_test.go", "deploy/compose.test.yml", "test/cart_test.exs"])(
+		"a file no JavaScript runner can run gets none: %s",
+		(path) => {
+			const root = folderWith({
+				"node_modules/vitest/vitest.mjs": "",
+				"playwright.config.ts": 'export default { testDir: "." };\n',
+				"node_modules/@playwright/test/cli.js": "",
+			});
+			expect(runnerTail(root, [path])).toEqual({
+				why: `no runner is known for ${path}`,
+			});
+			const config = {
+				runners: [{ match: "**", runner: "vitest", root: "" }],
+			};
+			expect(runnerTail(root, [path], { config })).toHaveProperty("tail");
+		},
+	);
+
 	it("a py test runs with the .venv python, Scripts first", () => {
 		const root = folderWith({
 			".venv/bin/python": "",

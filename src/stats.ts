@@ -35,7 +35,7 @@ import { realPath, realPosix } from "../skills/_shared/real-path.mjs";
 import { listWorktrees, type Worktree } from "../skills/_shared/worktrees.mjs";
 import { parseCall, requirePositionals } from "./args.ts";
 import { type Command, type CommandResult, UsageError } from "./contract.ts";
-import { gitProblem, runGit } from "./git.ts";
+import { gitTop } from "./git.ts";
 import {
 	type DatedRecord,
 	isDated,
@@ -100,12 +100,8 @@ type ReviewRoots = {
 /** The repository's review folders: `.odin` at this checkout's real top folder first,
     followed by every linked worktree's `.odin`, deduplicated by canonical path. */
 const reviewRootsAt = (cwd: string): ReviewRoots => {
-	const top = runGit(cwd, ["rev-parse", "--show-toplevel"]);
-	if (!top.ok)
-		throw new Error(
-			`cannot find the repository's top folder: ${gitProblem(top)}`,
-		);
-	const primary = join(realPath(top.stdout.trim()), ".odin");
+	const top = gitTop(cwd, "cannot find the repository's top folder");
+	const primary = join(realPath(top), ".odin");
 	const roots = [primary];
 	const seen = new Set([realPosix(primary)]);
 	const diagnostics: string[] = [];
@@ -178,8 +174,8 @@ export const statsCommand: Command = {
 	dataSchema: STATS_DATA_SCHEMA,
 	run: (args, { cwd }): CommandResult => {
 		const range = parseRange(args);
-		const common = cycleCommonAt(cwd);
 		const reviewRoots = reviewRootsAt(cwd);
+		const common = cycleCommonAt(cwd);
 		const read = readCycleLog(common);
 		const fromLog = logSections(read.records, range);
 		const reviews = reviewSections(reviewRoots.roots, {

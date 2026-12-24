@@ -158,6 +158,7 @@ describe("past the last slice, while the intent plans another", () => {
 				validations: () => [{ file: "v.md", verdict: "pass", date: "1" }],
 				reaches: (from, to) => COMMITS.indexOf(from) <= COMMITS.indexOf(to),
 				fixesSinceSliceCommit: () => fixes,
+				workOf: (sha) => sha,
 			},
 			{
 				kind: "feature",
@@ -281,9 +282,12 @@ describe("the base of a first slice when main and origin/HEAD are apart", () => 
 		TIMEOUT,
 	);
 
-	it(
-		"neither holds the other: it stops, and asks for nothing odin next cannot take",
-		() => {
+	it.each([
+		["", false],
+		[", also with the proofs of an older base on record", true],
+	])(
+		"neither holds the other: it stops, and asks for nothing odin next cannot take%s",
+		(_, isProven) => {
 			const w = apart("main");
 			git(w.dir, "switch", "-q", "-c", "theirs", w.X);
 			const T = commit(w.dir, "docs/t.md", "t\n", "theirs");
@@ -292,6 +296,8 @@ describe("the base of a first slice when main and origin/HEAD are apart", () => 
 			git(w.dir, "merge", "-q", "--no-edit", "feat/s1");
 			git(w.dir, "switch", "-q", "-C", "feat/s1");
 			originAt(w.dir, T);
+			if (isProven)
+				passedAt(w.dir, git(w.dir, "rev-parse", "HEAD"), { base: w.X });
 			const { exitCode, envelope } = told(w);
 			expect(exitCode).toBe(2);
 			expect(envelope.summary).toContain(short(T));

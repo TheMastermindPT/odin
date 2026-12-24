@@ -5,12 +5,14 @@
 // feature folder is slice-owed), build-owed, the base of a first slice
 // (call-context.ts integrationBase) and the preflight call that names a built slice.
 //
-// Importable: Where, Placed, Call, NORMAL, placed, statusStop, buildOwed, firstBase,
+// Importable: Where, Placed, Call, NORMAL, placed, statusStop, buildOwed, noCommitPast,
+// firstBase,
 // laterSlice, preflightCall.
 
 import { basename } from "node:path";
 import { shellLine } from "../skills/_shared/shell-word.mjs";
 import { integrationBase } from "./call-context.ts";
+import { nameDefault } from "./integration-refs.ts";
 import type { Lane, NextReads } from "./next-read.ts";
 import {
 	BASE_MARK,
@@ -22,7 +24,7 @@ import {
 } from "./next-state.ts";
 import { statusNext } from "./next-step.ts";
 import type { BriefView, FeatureView, SliceView } from "./status-artifacts.ts";
-import { type Next, nextStep } from "./status-next.ts";
+import { approvalOwed, type Next, nextStep } from "./status-next.ts";
 
 export type Where = {
 	readonly scope: "feature" | "design" | "briefs" | "none";
@@ -73,10 +75,25 @@ const inScopeOf =
 		return inside || ARTIFACT_ROOTS.has(target);
 	};
 
-const statusStep = (next: Next): Step => {
+/** The slice files that wait for their approval beside the intent, when that is what
+    `next` asks for: one yes covers them (run-asked.ts). A draft is not finished, so it
+    waits for more than a yes. */
+const besideIntent = (next: Next, feature: FeatureView | null): string[] => {
+	if (feature === null || next.target !== feature.intent?.file) return [];
+	return feature.slices.flatMap((slice) => {
+		const owed = approvalOwed(slice);
+		return owed === null || owed === "draft" ? [] : [`${slice.file}: ${owed}`];
+	});
+};
+
+/** The step for `next`; the evidence of an approval names every file that a yes covers,
+    the one that `next` is about first. */
+const statusStep = (next: Next, feature: FeatureView | null): Step => {
 	const sliceOwed = next.action === "draft" && !next.target?.endsWith(".md");
 	const evidence =
-		next.target === null ? [] : [`${next.target}: ${next.action}`];
+		next.target === null
+			? []
+			: [`${next.target}: ${next.action}`, ...besideIntent(next, feature)];
 	return step({
 		state: sliceOwed ? "slice-owed" : next.action,
 		stage: "design",
@@ -108,7 +125,7 @@ export const statusStop = (
 	});
 	if (next.action === "reconcile")
 		throw new Unsure(next.reason, statusNext(next));
-	return STATUS_ACTIONS.has(next.action) ? statusStep(next) : null;
+	return STATUS_ACTIONS.has(next.action) ? statusStep(next, feature) : null;
 };
 
 export const buildOwed = (file: string, why: string): Step =>
@@ -120,23 +137,70 @@ export const buildOwed = (file: string, why: string): Step =>
 		gate: { name: "build", state: "pending", evidence: [why] },
 	});
 
+/** Why the build is owed where no commit is past `base`, and what to run when the work is
+    there all the same, on the target branch itself: `preflight`, which names the base. */
+export const noCommitPast = (
+	what: string,
+	base: string,
+	preflight: string,
+): string =>
+	`${what} has no commit past its base ${short(base)}; when the target branch already holds its work, run ${preflight}`;
+
+/** What the record says of the work a first slice (or a flat design) has at its
+    candidate. */
+export type FirstWork = {
+	/** True when a gate judged it. */
+	readonly isBuilt: () => boolean;
+	/** The base its newest preflight ran on, or null. */
+	readonly ranOn: () => string | null;
+	/** The preflight call of the work, its base left to fill in. */
+	readonly preflight: () => string;
+};
+
+/** The base a preflight of the work ran on, which is then told, or null. */
+const ranBase = (r: NextReads, { ranOn }: FirstWork): string | null => {
+	const base = ranOn();
+	if (base !== null)
+		r.notes.add(
+			`${BASE_MARK}${short(base)}, the one the last preflight ran on`,
+		);
+	return base;
+};
+
+/** The base when git tells none: in a repository without a target the one a preflight ran
+    on, else a stop with what a person does. Targets that went apart, or a git that failed,
+    stop whatever is on record. */
+const withoutTarget = (
+	r: NextReads,
+	found: Extract<ReturnType<typeof integrationBase>, { why: string }>,
+	work: FirstWork,
+): string => {
+	if (found.hasNoRef !== true)
+		throw unsure(
+			found.why,
+			"a person settles it in git (pull or push main to bring main and origin/HEAD together), then runs odin next again",
+			found.detail,
+		);
+	const ran = ranBase(r, work);
+	if (ran !== null) return ran;
+	throw unsure(found.why, nameDefault(r.root, work.preflight()));
+};
+
 /** The base a first slice (or a flat design) at `candidate` is judged against; noted
-    when another one was passed over. The candidate itself, as work not built yet, when
+    when another one was passed over. Where git tells none (no integration ref, or work on
+    the default branch itself), the one its own preflight ran on; without that, the
+    candidate itself, as work not built yet. That too when
     an unpushed `main` (or an `origin/HEAD` not pulled) holds all of it and it is not
     `isBuilt`: a new branch made there has only that branch's own commits. */
 export const firstBase = (
 	r: NextReads,
 	candidate: string,
-	isBuilt: () => boolean,
+	work: FirstWork,
 ): string => {
 	const found = integrationBase({ root: r.root, candidate });
-	if ("why" in found)
-		throw unsure(
-			found.why,
-			"a person settles it in git (pull or push main to bring main and origin/HEAD together), then runs odin next again",
-			[...(found.detail ?? [])],
-		);
-	if (found.isHeld === true && !isBuilt()) return candidate;
+	if ("why" in found) return withoutTarget(r, found, work);
+	if (found.sha === candidate) return ranBase(r, work) ?? candidate;
+	if (found.isHeld === true && !work.isBuilt()) return candidate;
 	if (found.passed !== undefined)
 		r.notes.add(
 			`${BASE_MARK}${short(found.sha)}, the merge-base with ${found.refs[0]}${found.passed}`,
@@ -151,7 +215,7 @@ const fileName = ({ file }: SliceView): string => basename(file, ".md");
     or null; an Unsure when the field cannot be read. An id may be written as the slice's
     id or as its file name (`02-s2`), which some id could be as well. */
 export const laterSlice = (
-	r: NextReads,
+	r: Pick<NextReads, "laterSlicesOf">,
 	{ intent, slices }: FeatureView,
 ): string | null => {
 	if (intent === null) return null;

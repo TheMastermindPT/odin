@@ -21,7 +21,9 @@
 // (guidance-staleness.ts): `data.guidance` and its card line appear only when the
 // repository has guidance files or their state cannot be read. The developer's recorded
 // decisions about the current feature (status-decisions.ts) are the same: `data.decisions`
-// and their lines appear only when there are some, or a record cannot be read.
+// and their lines appear only when there are some, or a record cannot be read. What a
+// person still checks after a merge of the target solved by hand is a diagnostic
+// (status-merge.ts).
 //
 // It writes nothing: no file, no index refresh (every git call `--no-optional-locks`),
 // no approval stamp (inspectApproval, never checkApproval or recordApproval). It is a
@@ -39,6 +41,7 @@ import { cardLines, showsGuidance } from "./status-card.ts";
 import { readDecisions } from "./status-decisions.ts";
 import { decisionLines } from "./status-decisions-card.ts";
 import { readFleet } from "./status-fleet.ts";
+import { mergeNotes } from "./status-merge.ts";
 import { readStatus } from "./status-read.ts";
 import { readResolve } from "./status-resolve.ts";
 import { STATUS_DATA_SCHEMA } from "./status-schema.ts";
@@ -62,7 +65,7 @@ const plain = (cwd: string): CommandResult => {
 			...(report === null ? {} : { decisions: report }),
 			lines: [...cardLines(parts, guidance, decided), `NEXT: ${next}`],
 		},
-		diagnostics: [...read.diagnostics, ...diagnostics],
+		diagnostics: [...read.diagnostics, ...diagnostics, ...mergeNotes(read)],
 		next,
 	};
 };

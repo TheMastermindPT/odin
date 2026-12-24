@@ -42,6 +42,15 @@ import {
 	type SliceView,
 } from "./status-artifacts.ts";
 import type { Repo } from "./status-git.ts";
+import type { Home } from "./status-home.ts";
+
+/** How the reason of an accepted slice that no branch holds any more begins. */
+const SETTLED = "settled: ";
+
+/** True for a slice accepted at a commit that neither a build branch nor HEAD holds. */
+export const isSettled = (acceptance: Acceptance | undefined): boolean =>
+	acceptance?.state === "accepted" &&
+	acceptance.reason?.startsWith(SETTLED) === true;
 
 const messageOf = (error: unknown): string =>
 	error instanceof Error ? error.message : String(error);
@@ -106,10 +115,10 @@ const unheldPlace = (
 		return { tips: [head], on: "head" };
 	const [name] = names;
 	if (name !== undefined)
-		return { settled: `settled: its build branch ${name} no longer exists` };
+		return { settled: `${SETTLED}its build branch ${name} no longer exists` };
 	return history.branch === null && !isNamed
 		? { lost: "its commit is not in the history of HEAD" }
-		: { settled: "settled: built on no branch, and HEAD is elsewhere" };
+		: { settled: `${SETTLED}built on no branch, and HEAD is elsewhere` };
 };
 
 /** Where the accepted commit of `judged` stands (see the header). `family` holds the tips
@@ -150,7 +159,7 @@ const judgedOf = (
 /** The acceptances of one feature's slices, read with its git history. */
 const featureReader = (
 	feature: FeatureView,
-	home: AbsPath,
+	{ root: home, reports }: Home,
 	history: History,
 ) => {
 	const read = feature.slices.map((slice) => judgedOf(slice, home));
@@ -175,6 +184,7 @@ const featureReader = (
 	const fixesOn = fixReader({
 		history,
 		home,
+		reports,
 		feature: feature.slug,
 		files: feature.slices.map((s) => s.file),
 		branches: () =>
@@ -238,7 +248,7 @@ const brokenOf = (slices: readonly SliceView[]): Broken[] =>
 export const withAcceptances = (
 	artifacts: Artifacts,
 	repo: Repo,
-	home: AbsPath,
+	home: Home,
 ): Artifacts => {
 	if ("status" in artifacts.features) return artifacts;
 	const history = new History(repo);

@@ -14,7 +14,7 @@
 //   red-owed        a call of preflight's own plan with no proven record at the candidate
 //                   (its behaviour proven at another commit is `stale`), or a behaviour
 //                   the plan has no call for: that reprove-red line, else agent work when
-//                   no runner is known. Also a preflight whose base nothing tells (agent
+//                   no runner is known, or a person's when a Test line names several tests. Also a preflight whose base nothing tells (agent
 //                   work). A bad record of one call is the two rows above; a
 //                   run of a test the plan does not name is only a note.
 // missingOf lists the same for `odin accept` (accept-gate.ts): every proof, not the first.
@@ -26,12 +26,14 @@
 // accept-before-validate (a flat design: always asked until a validation report on it
 // exists), validate-owed, then the newest report by `date:` decides: validation-failed
 // or pr-confirm (newest reports that disagree are an Unsure). On a merge of the target
-// (target-merge.ts) only a report on the merge commit counts. `/odin:pr` is never an
+// (target-merge.ts) only a report on the merge commit counts. Commits of Odin's own records
+// (record-commits.ts) on top of a commit change none of it: they are the same work. `/odin:pr` is never an
 // exit-0 step: the commit a report validated is prose.
 //
-// Importable: Unsure, unsure, judgeBuilt, missingOf, postBuild, step, short, Step, Built,
+// Importable: Unsure, unsure, judgeBuilt, missingOf, suiteStep, postBuild, isBlockOpen, step, short, Step, Built,
 // Owed, ProofCall, Missing, Review, Ending, SliceLook, ChainLook.
 
+import type { SuiteOwed } from "./hand-merge.ts";
 import type { PreflightLine, Run } from "./proof-read.ts";
 import type { TargetMerges } from "./target-merge.ts";
 
@@ -139,6 +141,20 @@ export type Built = {
 	readonly candidate: string;
 	/** The preflight call that works these out again, or that names them. */
 	readonly preflight: string;
+	/** True for a fix round: only what ran on `base` itself, the commit before the fix,
+	    counts for it. */
+	readonly isFix?: boolean;
+	/** Set when no commit says it is the round's: the fix is not made yet, or nothing can
+	    prove it. Why, and what a person does. */
+	readonly halt?: { readonly why: string; readonly settle: string };
+};
+
+/** A behaviour with a Test line that names several tests: their ids, and what to write on
+    the line. */
+type Unnamed = {
+	readonly id: string;
+	readonly tests: readonly string[];
+	readonly fix: string;
 };
 
 /** The reads judgeBuilt needs. */
@@ -152,12 +168,14 @@ export type SliceLook = {
 	readonly behaviours: (built: Built) => readonly Owed[];
 	/** Every reprove-red call preflight's own check prints for the built slice. */
 	readonly calls: (built: Built) => readonly ProofCall[];
+	/** The behaviours with a Test line that names several tests, and what to write on it. */
+	readonly unnamed: (built: Built) => readonly Unnamed[];
 	/** Tells the caller something that changes no step. */
 	readonly note: (text: string) => void;
 };
 
 /** One reprove-red call preflight's check prints, and what the record holds of it. */
-export type ProofCall = {
+type ProofCall = {
 	readonly kind: "red" | "pin";
 	/** The words after `odin reprove-red`; without a runner they stop before `--`. */
 	readonly line: string;
@@ -220,6 +238,8 @@ type OwedProof = {
 	readonly kind: string;
 	readonly state: string | null;
 	readonly call: ProofCall | null;
+	/** What to write in the contract first: no run proves it as it is written. */
+	readonly fix?: string;
 };
 
 /** What `call` proves, in a word or two: its behaviours, with the test when another call
@@ -258,7 +278,33 @@ const bareProofs = (
 	}));
 };
 
-/** Every red and pin the built slice owes: each call of preflight's plan whose own record
+/** The behaviours whose Test line names several tests that are not all proven: which of
+    them stands for it is then the developer's to say. All proven, it does not matter. */
+const unnamedIn = (
+	look: SliceLook,
+	built: Built,
+	calls: readonly ProofCall[],
+): readonly Unnamed[] => {
+	const isProvenTest = (test: string): boolean => {
+		const own = calls.filter((c) => c.test === test);
+		return own.length > 0 && own.every((c) => c.state === "proven");
+	};
+	return look.unnamed(built).filter(({ tests }) => !tests.every(isProvenTest));
+};
+
+/** True when `call` runs one of the tests of an unnamed behaviour, and only for it: the
+    behaviour owes a name then, not that run. */
+const isCandidate = (
+	{ test, behaviours }: ProofCall,
+	unnamed: readonly Unnamed[],
+): boolean =>
+	unnamed.some(
+		({ id, tests }) =>
+			tests.includes(test ?? "") && behaviours.every((b) => b === id),
+	);
+
+/** Every red and pin the built slice owes: first each behaviour whose Test line names
+    several tests (unnamedIn), then each other call of preflight's plan whose own record
     at the candidate is not proven, then each behaviour the plan names no call for. A call
     counts by its test, not by its behaviour: a behaviour with tests in two files owes
     both runs. A run of any other test (a title typed wrong, a helper's test) decides
@@ -267,9 +313,11 @@ const owedProofs = (look: SliceLook, built: Built): OwedProof[] => {
 	const calls = look.calls(built);
 	const planned = new Set(calls.flatMap((c) => c.behaviours));
 	const runs = look.runs(built);
-	const bare = look
-		.behaviours(built)
-		.filter((b) => b.kind !== "none" && !planned.has(b.id));
+	const behaviours = look.behaviours(built);
+	const bare = behaviours.filter(
+		(b) => b.kind !== "none" && !planned.has(b.id),
+	);
+	const unnamed = unnamedIn(look, built, calls);
 	const isOwn = (run: Run): boolean =>
 		calls.some((c) => c.test === run.test && c.kind === run.kind) ||
 		bare.some((b) => b.id === run.behaviour);
@@ -277,13 +325,22 @@ const owedProofs = (look: SliceLook, built: Built): OwedProof[] => {
 		look.note(
 			`${built.contract}: the ${kind} of ${test} (${state ?? "not told"}) counts for nothing: the preflight lists no such proof`,
 		);
-	const all = [
-		...calls.map((call) => ({
-			label: labelOf(call, calls),
-			kind: call.kind,
-			state: call.state,
-			call,
+	const all: OwedProof[] = [
+		...unnamed.map(({ id, fix }) => ({
+			label: id,
+			kind: behaviours.find((b) => b.id === id)?.kind ?? "red",
+			state: null,
+			call: null,
+			fix,
 		})),
+		...calls
+			.filter((call) => !isCandidate(call, unnamed))
+			.map((call) => ({
+				label: labelOf(call, calls),
+				kind: call.kind,
+				state: call.state,
+				call,
+			})),
 		...bare.flatMap((b) => bareProofs(runs, b)),
 	];
 	return all.filter((o) => o.state !== "proven");
@@ -316,6 +373,16 @@ const owedLine = (
 		: `${owed.label}: ${owed.kind} proven at ${short(older.commit)}, not at ${c7}`;
 };
 
+/** What a person does about a Test line that names several tests. */
+const nameTest = (file: string, fix: string): string =>
+	`${fix}; do it in ${file}, then the developer approves the contract again`;
+
+/** What makes the first proof owed: preflight's own call, or who works on the file. */
+const nextOf = (file: string, { call, fix }: OwedProof): string => {
+	if (fix !== undefined) return `none (${nameTest(file, fix)})`;
+	return call?.hasRunner ? `odin reprove-red ${call.line}` : implement(file);
+};
+
 /** The step of a planned proof that ran at the candidate and did not hold. */
 const badProof = (owed: readonly OwedProof[], c7: string): Step | null =>
 	badStep(
@@ -336,13 +403,10 @@ const owedStep = (
 	if (first === undefined) return null;
 	const evidence = owed.map((o) => owedLine(rows, o, built));
 	const stale = owed.some((o) => olderOf(rows, o, built) !== undefined);
-	const { call } = first;
 	return step({
 		state: "red-owed",
 		stage: "implement",
-		next: call?.hasRunner
-			? `odin reprove-red ${call.line}`
-			: implement(built.file),
+		next: nextOf(built.file, first),
 		reason: `${first.label} owes its ${first.kind} at ${c7}`,
 		gate: { name: "proof", state: stale ? "stale" : "pending", evidence },
 	});
@@ -407,8 +471,22 @@ const countedLine = (look: SliceLook, built: Built): PreflightLine | null => {
 	return built.base === "" && !isBad ? null : line;
 };
 
+/** The step of a fix round no commit says it is of. */
+const haltStep = (
+	{ contract }: Built,
+	{ why, settle }: NonNullable<Built["halt"]>,
+): Step =>
+	step({
+		state: "red-owed",
+		stage: "implement",
+		next: `none (${settle})`,
+		reason: `${contract} owes its proofs: ${why}`,
+		gate: { name: "proof", state: "pending", evidence: [why] },
+	});
+
 /** The step a built slice owes at its candidate, or null when its gates pass. */
 export const judgeBuilt = (look: SliceLook, built: Built): Step | null => {
+	if (built.halt !== undefined) return haltStep(built, built.halt);
 	const c7 = short(built.candidate);
 	const line = countedLine(look, built);
 	if (line?.verdict === "broken")
@@ -423,16 +501,36 @@ export const judgeBuilt = (look: SliceLook, built: Built): Step | null => {
 	return badProof(owed, c7) ?? preflight ?? owedStep(look, built, owed);
 };
 
+/** The step after a merge of the target solved by hand (hand-merge.ts): the full suite runs
+    there, or, when it failed, the merge is repaired. */
+export const suiteStep = ({ isRed, run, why, cause }: SuiteOwed): Step =>
+	isRed
+		? step({
+				state: "suite-failed",
+				stage: "implement",
+				next: `none (${run})`,
+				reason: why,
+				gate: { name: "suite", state: "failed", evidence: [why] },
+			})
+		: step({
+				state: "suite-owed",
+				stage: "implement",
+				next: run,
+				reason: why,
+				gate: { name: "suite", state: "pending", evidence: [cause] },
+			});
+
 /** One proof an acceptance still needs: what is missing, what makes it, and whether the
     developer may accept without it: `unmade`, it could not be made here; `green`, its test
-    passed without the slice's code, so no red exists for it as written (odin#101). null,
-    they may not: a preflight, and a proof that ran and went wrong any other way. */
+    passed without the slice's code, so no red exists for it as written (odin#101);
+    `failed`, the full suite after a merge solved by hand ran and is red (hand-merge.ts).
+    null, they may not: a preflight, and a proof that ran and went wrong any other way. */
 export type Missing = {
 	readonly what: string;
 	/** What it is of, with no commit: the words for the developer. */
 	readonly name: string;
 	readonly run: string;
-	readonly waivable: "unmade" | "green" | null;
+	readonly waivable: "unmade" | "green" | "failed" | null;
 };
 
 const RUNNER =
@@ -450,6 +548,7 @@ const callOf = (built: Built, { label, kind, call }: OwedProof): string => {
 /** The same call, after the fix it needs when the test ran and did not hold: running it
     again alone would say the same. */
 const runOf = (built: Built, owed: OwedProof): string => {
+	if (owed.fix !== undefined) return nameTest(built.file, owed.fix);
 	const call = callOf(built, owed);
 	return hasFailed(owed)
 		? `fix the test or the code, commit, and prove the new commit; only when the run itself went wrong, run again: ${call}`
@@ -459,6 +558,7 @@ const runOf = (built: Built, owed: OwedProof): string => {
 const hasFailed = ({ state }: OwedProof): boolean => FAILED.test(state ?? "");
 
 const waivableOf = (owed: OwedProof): Missing["waivable"] => {
+	if (owed.fix !== undefined) return null;
 	if (owed.state === PASSED_ON_BASE) return "green";
 	return hasFailed(owed) ? null : "unmade";
 };
@@ -480,6 +580,16 @@ const missingPreflight = (built: Built, owed: Step): Missing => ({
 export const missingOf = (look: SliceLook, built: Built): Missing[] => {
 	const owed = judgeBuilt(look, built);
 	if (owed === null) return [];
+	const { contract, halt } = built;
+	if (halt !== undefined)
+		return [
+			{
+				what: owed.reason,
+				name: `${contract}: ${halt.why}`,
+				run: halt.settle,
+				waivable: null,
+			},
+		];
 	const line = countedLine(look, built);
 	if (line === null || ["broken", "changes-required"].includes(line.verdict))
 		return [missingPreflight(built, preflightStep(built, line) ?? owed)];
@@ -513,7 +623,11 @@ export type ChainLook = {
 	}[];
 	/** True when `commit` is `tip` or in its history. */
 	readonly reaches: (commit: string, tip: string) => boolean;
-	/** The fix commits (a `Review:` trailer) at the top of base..head, newest first. */
+	/** The commit under those of Odin's own records on top of `commit`: what a review or
+	    a validation of it read (record-commits.ts). */
+	readonly workOf: (commit: string) => string;
+	/** The fix commits (a `Review:` trailer) at the top of base..head, newest first, any
+	    commit of Odin's own records among them left out. */
 	readonly fixesSinceSliceCommit: (range: {
 		readonly base: string;
 		readonly head: string;
@@ -531,6 +645,9 @@ export type Ending = {
 	readonly head: string;
 	/** What the merges of the target on top of `head` stand on (target-merge.ts). */
 	readonly merged?: TargetMerges | null;
+	/** The work a review of which covers `head`, newest first (target-merge.ts
+	    coveredWork); `head` alone when left out. */
+	readonly covered?: readonly string[];
 	/** Every merge of the target in base..head: a validation before one does not count. */
 	readonly merges?: readonly string[];
 	readonly fast: boolean;
@@ -539,10 +656,15 @@ export type Ending = {
 	readonly later: string | null;
 };
 
-/** The head and the commits a review of which still covers it: those under merges of the
-    target that had no conflict. */
-const covered = ({ head, merged }: Ending): readonly string[] =>
-	merged?.clean ?? [head];
+const covered = (end: Ending): readonly string[] => end.covered ?? [end.head];
+
+/** The commits a validation of the head may name, for the developer who compares them. */
+const validatedAt = (end: Ending): string => {
+	const [work = end.head] = covered(end);
+	return work === end.head
+		? end.head.slice(0, 12)
+		: `${work.slice(0, 12)} or a later commit that only adds Odin's own records`;
+};
 
 /** The commit the slices are accepted at: the feature's own last one, never a merge of
     the target. */
@@ -586,9 +708,10 @@ const moreOrFinish = (end: Ending): Step =>
 	step({
 		state: "more-or-finish",
 		stage: "deep-review",
-		next: end.fast
-			? `none (the developer accepts the combined result at ${acceptedAt(end)}, or drafts another slice)`
-			: `none (the developer decides: another slice with /odin:design ${end.folder}, or /odin:deep-review)`,
+		next:
+			end.fast && end.toAccept.length > 0
+				? `none (the developer accepts the combined result at ${acceptedAt(end)}, or drafts another slice)`
+				: `none (the developer decides: another slice with /odin:design ${end.folder}, or /odin:deep-review)`,
 		reason:
 			"every slice is finished, and later_slices in the intent names no other",
 		gate: null,
@@ -696,7 +819,7 @@ const validationStep = (look: ChainLook, end: Ending): Step => {
 		return step({
 			state: "pr-confirm",
 			stage: "pr",
-			next: `none (${newest.file} says pass, but which commit it validated is prose (candidate_revision); the developer confirms it is ${end.head.slice(0, 12)}, then /odin:pr ${end.doc})`,
+			next: `none (${newest.file} says pass, but which commit it validated is prose (candidate_revision); the developer confirms it is ${validatedAt(end)}, then /odin:pr ${end.doc})`,
 			reason:
 				"the newest validation says pass; the commit it checked is not a record",
 			gate: { name: "validation", state: "unknown", evidence },
@@ -724,7 +847,7 @@ const validatedChoice = (look: ChainLook, end: Ending): string => {
 	if (reports.length === 0 || end.toAccept.length > 0) return "";
 	const { newest } = newestReport(reports);
 	return newest?.verdict === "pass"
-		? `, or /odin:pr ${end.doc} if ${newest.file} already validated ${end.head.slice(0, 12)}`
+		? `, or /odin:pr ${end.doc} if ${newest.file} already validated ${validatedAt(end)}`
 		: "";
 };
 
@@ -807,23 +930,47 @@ const unreviewedStep = (look: ChainLook, end: Ending): Step => {
 	return deepReviewOwed(look, end, []);
 };
 
-/** The reviews of commits in the range: past `base`, reaching `head`. */
-const reviewsIn = (look: ChainLook, end: Ending): Review[] =>
-	look
+/** The reviews of commits in the range: past `base`, reaching `head`. One that found
+    blockers in the work of the base itself, where the slice before it stands, is not
+    closed by the next slice. */
+const reviewsIn = (
+	look: ChainLook,
+	end: Pick<Ending, "base" | "head">,
+): Review[] => {
+	const isPast = ({ sha, status }: Review): boolean =>
+		!look.reaches(sha, end.base) ||
+		(status !== "clear" && look.workOf(sha) === look.workOf(end.base));
+	return look
 		.reviews()
-		.filter(
-			(r) => look.reaches(r.sha, end.head) && !look.reaches(r.sha, end.base),
-		);
+		.filter((r) => look.reaches(r.sha, end.head) && isPast(r));
+};
 
-/** True when a review in the range found blockers and no clear one came after it. */
+/** True when a review in the range found blockers and no clear one of later work came
+    after it. */
 const hasOpenBlock = (look: ChainLook, inRange: readonly Review[]): boolean => {
 	const clear = inRange.filter((r) => r.status === "clear");
 	return inRange.some(
 		({ sha, status }) =>
 			status !== "clear" &&
-			!clear.some((c) => c.sha !== sha && look.reaches(sha, c.sha)),
+			!clear.some(
+				(c) =>
+					look.workOf(c.sha) !== look.workOf(sha) && look.reaches(sha, c.sha),
+			),
 	);
 };
+
+/** True when a review that found blockers in the work of `base`..`until` still waits for a
+    clear one, up to `head`. */
+export const isBlockOpen = (
+	look: ChainLook,
+	range: Pick<Ending, "base" | "head"> & { readonly until: string },
+): boolean =>
+	hasOpenBlock(
+		look,
+		reviewsIn(look, range).filter(
+			(r) => r.status === "clear" || look.reaches(r.sha, range.until),
+		),
+	);
 
 /** The step when no review is at the head: the fix of an open block is reviewed again
     before anything else comes. */
@@ -839,31 +986,43 @@ const noneAtHead = (
 };
 
 /** True when a finished, validated feature only merged the target since, without a
-    conflict: what was settled about its reviews stays settled. */
-const isOnlyMerged = (look: ChainLook, end: Ending): boolean =>
-	(end.merged?.clean.length ?? 0) > 1 &&
-	end.toAccept.length === 0 &&
-	end.later === null &&
-	look
-		.validations(end.doc)
-		.some(
-			({ commit, verdict }) =>
-				covered(end).includes(commit ?? "") &&
-				(commit === end.head || verdict === "pass"),
-		);
+    conflict: what was settled about its reviews stays settled. An open block on the work
+    they cover is never settled by a validation. */
+const isOnlyMerged = (
+	look: ChainLook,
+	end: Ending,
+	inRange: readonly Review[],
+): boolean => {
+	const works = covered(end);
+	if (works.length === 1 || end.later !== null) return false;
+	if (end.toAccept.length > 0) return false;
+	const covering = inRange.filter((r) => works.includes(look.workOf(r.sha)));
+	if (hasOpenBlock(look, covering)) return false;
+	return look.validations(end.doc).some(({ commit, verdict }) => {
+		const work = commit ? look.workOf(commit) : "";
+		return works.includes(work) && (work === works[0] || verdict === "pass");
+	});
+};
 
-/** The reviews of the newest reviewed commit among those that cover the head. */
-const reviewsAtHead = (end: Ending, inRange: readonly Review[]): Review[] => {
-	const at = covered(end).find((sha) => inRange.some((r) => r.sha === sha));
-	return inRange.filter((r) => r.sha === at);
+/** The reviews of the newest reviewed work among those that cover the head: every one of
+    that work, whatever records were committed between them. */
+const reviewsAtHead = (
+	look: ChainLook,
+	end: Ending,
+	inRange: readonly Review[],
+): Review[] => {
+	const at = covered(end).find((work) =>
+		inRange.some((r) => look.workOf(r.sha) === work),
+	);
+	return inRange.filter((r) => look.workOf(r.sha) === at);
 };
 
 /** The step after the slices: by the reviews in the last slice's range, then the design
     of the next planned slice, then the validation reports of the scope's document. */
 export const postBuild = (look: ChainLook, end: Ending): Step => {
-	if (isOnlyMerged(look, end)) return validationStep(look, end);
 	const inRange = reviewsIn(look, end);
-	const atHead = reviewsAtHead(end, inRange);
+	if (isOnlyMerged(look, end, inRange)) return validationStep(look, end);
+	const atHead = reviewsAtHead(look, end, inRange);
 	if (atHead.length === 0) return noneAtHead(look, end, inRange);
 	const owed = reviewedStep(look, end, atHead) ?? laterOwed(end);
 	if (owed !== null) return owed;
