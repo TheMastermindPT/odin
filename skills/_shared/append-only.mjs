@@ -35,6 +35,7 @@ import { join } from "node:path";
 import { parseFences } from "./fences.mjs";
 import { parseFrontmatter } from "./frontmatter.mjs";
 import { isMain } from "./is-main.mjs";
+import { TEMP_PREFIX } from "./odin-temp.mjs";
 
 const BOOKKEEPING_KEYS = new Set([
 	"status",
@@ -285,7 +286,7 @@ export const appendOnlyProblems = (approvedPath, artifactPath) => {
     allowed additions came since. Throws when git cannot compare the two. */
 export const stillStands = (text, artifact) => {
 	if (readFileSync(artifact, "utf-8") === text) return true;
-	const folder = mkdtempSync(join(tmpdir(), "odin-asked-"));
+	const folder = mkdtempSync(join(tmpdir(), TEMP_PREFIX.asked));
 	try {
 		const asked = join(folder, "asked.md");
 		writeFileSync(asked, text);

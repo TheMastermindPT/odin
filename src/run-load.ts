@@ -35,7 +35,7 @@
 
 import { readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
-import { basename, join } from "node:path";
+import { join, win32 } from "node:path";
 import { maxFeatures, othersAt } from "./run-limit.ts";
 import { type Repo, readGit, readRepo } from "./status-git.ts";
 
@@ -158,10 +158,11 @@ const TOOLS: {
 	mutmut: { option: "--max-children", given: ["--max-children"] },
 };
 
-/** The tool that `word` starts: its name with no folder, and on Windows its launcher's
+/** The tool that `word` starts: its name with no folder (either slash) and no launcher's
     extension. A script of the same name is none: it may do anything. */
 const toolOf = (word: string): string =>
-	basename(word)
+	win32
+		.basename(word)
 		.toLowerCase()
 		.replace(/\.(cmd|exe|ps1|bat)$/, "");
 

@@ -8,6 +8,7 @@ export declare const TEMP_PREFIX: {
 	readonly zoo: "odin-zoo-";
 	readonly ignoreProbe: "odin-ignore-";
 	readonly rules: "odin-rules-";
+	readonly asked: "odin-asked-";
 };
 export declare const BRANCH_NOTES: "odin-branch-notes";
 export declare const isOdinTempName: (name: string) => boolean;
