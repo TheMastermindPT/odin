@@ -22,7 +22,6 @@
 import { statSync } from "node:fs";
 import { basename } from "node:path";
 import {
-	greenOf,
 	PROVEN,
 	type ProofRecord,
 	readShards,
@@ -53,14 +52,10 @@ export type ContractName = {
 	readonly isShared: boolean;
 };
 
-/** A contract at a commit; with `onBase` (a full id) only the lines of runs on it. With
-    `isGreen` a proof also has to say that the test passes on the commit: a red by its
-    two-sided word (one that ran without a shadow does not count), a pin by a run on the
-    commit's own code. */
+/** A contract at a commit; with `onBase` (a full id) only the lines of runs on it. */
 type At = ContractName & {
 	readonly commit: string;
 	readonly onBase?: string | null;
-	readonly isGreen?: boolean;
 };
 
 /** One re-proof as preflight plans it: a named test, or a run of whole files, told by a
@@ -91,8 +86,6 @@ export type ProofRead =
 			/** Every preflight line of the contract, newest first, also of what it promised
 			    before. */
 			readonly preflightsOf: (name: ContractName) => readonly PreflightLine[];
-			/** Every commit a red or a pin of the contract ran at, the newest run first. */
-			readonly provenAt: (name: ContractName) => readonly string[];
 			/** The state of the newest run `ask` names, else null. */
 			readonly stateOf: (ask: RunAsk) => string | null;
 			/** Each test that ran for the contract at the commit. */
@@ -186,7 +179,7 @@ const isSilent = (line: ProofRecord, ask: RunAsk): boolean =>
 	!holdsTest(line, ask);
 
 /** The state of the run `line` for `test`: its test's, or the whole run's verdict. */
-const oneSidedOf = (line: ProofRecord, asked: RunAsk["test"]): string => {
+const runStateOf = (line: ProofRecord, asked: RunAsk["test"]): string => {
 	const test = line.tests.find((t) => t.id === asked);
 	if (test !== undefined) return testState(line, test).text;
 	const whole = runState(line);
@@ -194,25 +187,6 @@ const oneSidedOf = (line: ProofRecord, asked: RunAsk["test"]): string => {
 	if (line.verdict === "acceptable") return PROVEN.text;
 	return `not-${line.kind === "pin" ? "green" : "red"} (${line.summary})`;
 };
-
-/** The same for `ask`: with `isGreen` a red is proven only when it is green on the commit. */
-const runStateOf = (line: ProofRecord, { test, isGreen }: RunAsk): string => {
-	const state = oneSidedOf(line, test);
-	const isBoth = isGreen === true && line.kind === "red";
-	if (!isBoth || state !== PROVEN.text) return state;
-	const sides = line.tests.find((t) => t.id === test) ?? line;
-	const { text } = greenOf(sides);
-	if (text === "green") return PROVEN.text;
-	return sides.two_sided === "broken"
-		? `not-green (${sides.two_sided_why ?? "fails on the commit too"})`
-		: text;
-};
-
-/** False for a red that ran to its end without a shadow: it says nothing of the commit. */
-const saysGreen = (line: ProofRecord): boolean =>
-	line.kind === "pin" ||
-	line.verdict === "broken" ||
-	[line, ...line.tests].some((t) => (t.two_sided ?? null) !== null);
 
 const preflightOf = ({ line, file, no }: Placed): PreflightLine => ({
 	commit: line.commit,
@@ -265,13 +239,10 @@ class Record {
 	}
 
 	at(at: At): Placed[] {
-		const { commit, onBase = null, isGreen = false } = at;
-		const baseOf = ({ kind }: ProofRecord): string | null =>
-			isGreen && kind === "pin" ? commit : onBase;
+		const { commit, onBase = null } = at;
 		return this.of(at)
 			.filter(({ line }) => line.commit === commit)
-			.filter(({ line }) => [null, line.base].includes(baseOf(line)))
-			.filter(({ line }) => !isGreen || saysGreen(line))
+			.filter(({ line }) => onBase === null || line.base === onBase)
 			.filter(({ line }) => this.isCurrent(line, at));
 	}
 
@@ -294,7 +265,7 @@ class Record {
 				`a run of the whole test files of ${ask.slice} does not say which tests it ran, and several such runs are asked for: it does not count`,
 			);
 		const found = this.newest(lines.filter(({ line }) => isRunOf(line, ask)));
-		return found === undefined ? null : runStateOf(found.line, ask);
+		return found === undefined ? null : runStateOf(found.line, ask.test);
 	}
 
 	runsAt(at: At): Run[] {
@@ -342,14 +313,6 @@ export const readProof = (cwd: string, note: Note = () => {}): ProofRead => {
 		},
 		preflightsOf: (name) =>
 			record.of(name).filter(isPreflight).map(preflightOf),
-		provenAt: (name) => [
-			...new Set(
-				record
-					.of(name)
-					.filter((placed) => !isPreflight(placed))
-					.map(({ line }) => line.commit),
-			),
-		],
 		stateOf: (ask) => record.stateOf(ask),
 		runsAt: (at) => record.runsAt(at),
 	};

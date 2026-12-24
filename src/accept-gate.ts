@@ -1,9 +1,9 @@
 // accept-gate.ts: what `odin accept` asks of the proof record before a slice is accepted
 // at a commit, by the judgement `odin next` makes of a built slice: the contracts, commits
 // and bases of slice-gate.ts, and for each a passing preflight with every red and pin it
-// lists proven (next-state.ts missingOf); after a merge of the target solved by hand in the
-// slice's files, one more run of its tests there (hand-merge.ts). What decides nothing but should be told (a proof
-// of no planned test, a line that cannot be read) is in `notes`. The record is the
+// lists proven (next-state.ts missingOf); after a merge of the target solved by hand the
+// full suite too (hand-merge.ts). What decides nothing but should be told (a proof of no
+// planned test, a line that cannot be read) is in `notes`. The record is the
 // repository's, not the worktree's: a proof made in any worktree counts. One that cannot
 // be told at all is an Unsure, thrown, never a pass.
 //
@@ -22,7 +22,7 @@ import { createHash } from "node:crypto";
 import { basename, dirname } from "node:path";
 import type { LastAnswer } from "../skills/_shared/approval.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
-import { mergeOwed } from "./hand-merge.ts";
+import { suiteOwedBy } from "./hand-merge.ts";
 import {
 	type HumanAnswer,
 	humanAnswerAt,
@@ -31,6 +31,8 @@ import {
 } from "./human-answer.ts";
 import { type NextReads, readNext } from "./next-read.ts";
 import { type Missing, missingOf, short, unsure } from "./next-state.ts";
+import type { Rev } from "./packet-types.ts";
+import { workUnder } from "./record-commits.ts";
 import { SliceGate } from "./slice-gate.ts";
 import type { FeatureView } from "./status-artifacts.ts";
 
@@ -70,13 +72,30 @@ export const missingAt = (
 	const r = readNext(place.worktree, place.cwd);
 	const { feature, index } = sliceAt(r, place);
 	const gate = new SliceGate(r, feature);
-	const own = gate.judged(index, place.commit);
-	const from = own[0]?.base ?? "";
-	const merged = mergeOwed(gate, { index, from, tip: place.commit });
-	const owed = [...own, ...merged].flatMap((built) =>
-		missingOf(r.sliceLook, built),
-	);
-	return { owed, notes: [...r.notes] };
+	const owed = gate
+		.judged(index, place.commit)
+		.flatMap((built) => missingOf(r.sliceLook, built));
+	const suite = missingSuite(gate, place.commit);
+	return { owed: [...owed, ...suite], notes: [...r.notes] };
+};
+
+/** The full suite a merge of the target solved by hand still owes at `commit`, or above it
+    where only Odin's own records follow (hand-merge.ts). */
+const missingSuite = (gate: SliceGate, commit: Rev): Missing[] => {
+	const { root, head } = gate.r;
+	const isHead =
+		head !== null && workUnder(root, head) === workUnder(root, commit);
+	const suite = suiteOwedBy(gate, isHead ? head : commit);
+	if (suite === null) return [];
+	const { isRed, run, why } = suite;
+	return [
+		{
+			what: why,
+			name: "the full suite after the merge of the target",
+			run: isRed || isHead ? run : `with ${short(commit)} checked out: ${run}`,
+			waivable: "unmade",
+		},
+	];
 };
 
 const WITHOUT = "Accept without proof";

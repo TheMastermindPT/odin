@@ -227,26 +227,6 @@ export const passedAt = (dir, commit, fields = {}) => {
 	for (const b of ["B1", "B2"]) redAt(dir, commit, b, fields);
 };
 
-/** B1 and B2 red on `base` and green at `commit`, as `--shadow two-sided` records a run:
-    what a slice owes after a merge solved by hand (src/hand-merge.ts). */
-export const greenAt = (dir, commit, { base, ...fields }) => {
-	for (const [behaviour, title] of Object.entries(TITLES))
-		proofLine(dir, {
-			commit,
-			base,
-			tests: [
-				{
-					id: `tests/a.test.mjs::${title}`,
-					behaviour,
-					bucket: "failed",
-					two_sided: "red",
-					two_sided_why: null,
-				},
-			],
-			...fields,
-		});
-};
-
 /** A deep-review file `name` on `branch` at `commit`. */
 export const review = (dir, name, { branch, commit: at, status = "clear" }) =>
 	put(

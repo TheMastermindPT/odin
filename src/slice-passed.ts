@@ -26,6 +26,7 @@ import {
 import { fixRoundsIn } from "./acceptance-fixes.ts";
 import { contractNames } from "./contract-name.ts";
 import { runGit } from "./git.ts";
+import { suiteOwed } from "./hand-merge.ts";
 import type { AbsPath, Rev } from "./packet-types.ts";
 import { type ProofRead, type Run, readProof } from "./proof-read.ts";
 import { PROVEN } from "./proof-show.ts";
@@ -130,7 +131,8 @@ const isShown = (behavior: ContractBehavior, runs: readonly Run[]): boolean => {
 };
 
 /** The commit of the slice's newest preflight when its candidate holds no work past it,
-    merges of the target on top aside; else null: that work owes its own. */
+    merges of the target on top aside; else null: that work owes its own. Null too while a
+    merge solved by hand owes the full suite (hand-merge.ts). */
 const judgedAt = (at: In, slice: SliceView, proof: Proof): Rev | null => {
 	const { root, feature } = at;
 	const head = commitIn(root, `refs/heads/${slice.build_branch ?? ""}`);
@@ -141,6 +143,8 @@ const judgedAt = (at: In, slice: SliceView, proof: Proof): Rev | null => {
 		head: targetMerges(root, head)?.work ?? head,
 	});
 	if ("why" in found) return null;
+	const stands = reads.preflightsOf(slice).map(({ commit }) => commit);
+	if (suiteOwed({ root, tip: head, stands }) !== null) return null;
 	const work = workUnder(root, found.sha);
 	const isHere = ({ commit }: { readonly commit: Rev }): boolean =>
 		reads.reaches(commit, found.sha) && workUnder(root, commit) === work;

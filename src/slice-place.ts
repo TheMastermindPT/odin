@@ -5,8 +5,7 @@
 // (slice-candidate.ts sliceCandidate), the same commit preflight's reprove lines carry as
 // `--commit`. A flat design: the head of its `branch:`, the work under a merge of the
 // target on top of it, a commit with only Odin's own records between it and one of those
-// (record-commits.ts), or a commit a preflight of the named contract ran at. For both also
-// a merge of the target solved by hand after such a commit, or one above it. A commit
+// (record-commits.ts), or a commit a preflight of the named contract ran at. A commit
 // that names nothing, a proof record that cannot be read and a
 // candidate that cannot be told are each a reason, never a pass.
 //
@@ -24,7 +23,7 @@ import { type Candidate, sliceCandidate } from "./slice-candidate.ts";
 import { candidateReads, commitIn } from "./slice-passed.ts";
 import type { FeatureView, SliceView } from "./status-artifacts.ts";
 import { readStatus } from "./status-read.ts";
-import { handTargetMerges, targetMerges } from "./target-merge.ts";
+import { targetMerges } from "./target-merge.ts";
 
 /** A named slice file (`--slice-file`, absolute) and the commit a run judges. */
 type Named = {
@@ -63,28 +62,8 @@ const wasJudged = (
 	const proof = readProof(cwd);
 	if (contract === null || "broken" in proof) return false;
 	const name = contractNames(read)({ feature, contract, abs: file });
-	return proof
-		.preflightsOf(name)
-		.some((p) => p.commit === sha || isOnHandMerge(cwd, p.commit, sha));
+	return proof.preflightsOf(name).some((p) => p.commit === sha);
 };
-
-/** True when the slice is accepted at `sha`, or before a merge under it that it owes a run
-    after. */
-const wasAccepted = (
-	{ cwd }: Named,
-	{ acceptance }: SliceView,
-	sha: string,
-): boolean => {
-	const commit = acceptance?.commit ?? null;
-	if (commit === null) return false;
-	return commit === sha || isOnHandMerge(cwd, commit, sha);
-};
-
-/** True when a merge of the target solved by hand came after the slice's work at `from`,
-    on the way to `sha`: the slice owes a run there (hand-merge.ts). */
-const isOnHandMerge = (cwd: string, from: string, sha: string): boolean =>
-	isAncestor(cwd, from, sha) &&
-	handTargetMerges(cwd, { base: from, tip: sha }).length > 0;
 
 /** The candidate of slice `index` of `feature`, or why it cannot be told. */
 const candidateOf = (
@@ -154,9 +133,11 @@ export const placeProblem = (named: Named): string | null => {
 	if (at === undefined) return designProblem(named, read, sha);
 	const slice = at.feature.slices[at.index] as SliceView;
 	const feature = at.feature.slug;
-	const isOwn =
-		wasAccepted(named, slice, sha) || wasJudged(named, read, { feature, sha });
-	if (isOwn) return null;
+	if (
+		slice.acceptance?.commit === sha ||
+		wasJudged(named, read, { feature, sha })
+	)
+		return null;
 	const said = candidateProblem(candidateOf(named, read, at), sha);
 	if (said === null) return null;
 	return `--commit ${named.commit} is not slice ${slice.id}'s: neither its accepted commit nor its candidate (${said})`;

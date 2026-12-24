@@ -10,7 +10,8 @@
 //     fast lane's combined commit, and a slice accepted again after a fix. A commit nobody
 //     judged (an amend, a rebase, one more edit, a merge of a branch that is not the
 //     target) brings the slice back to the commit, where it then owes its proofs. A merge
-//     of the target does not; one solved by hand owes a run of its own (hand-merge.ts).
+//     of the target on top of it does not (one solved by hand owes the full suite,
+//     hand-merge.ts), but a slice with one inside its work cannot be judged (mergedInside).
 //   - Each `fix<N>` contract with a fix commit since the slice's base, once: at its newest
 //     fix commit, on the commit before its first, by what ran on that base only. So one
 //     more commit of the round corrects a fix that failed.
@@ -25,32 +26,36 @@
 //
 // A flat design is judged the same way, as the one slice of no feature (designGate).
 //
-// Importable: SliceGate, designGate, Contract, Owing.
+// Importable: SliceGate, designGate, Owing.
 
 import {
 	commitsIn,
 	type RangeCommit,
 	reviewOf,
 } from "../skills/_shared/commit-marks.mjs";
+import { parseTestContract } from "../skills/_shared/test-contract.mjs";
 import { fixRoundsIn } from "./acceptance-fixes.ts";
 import { integrationBase } from "./call-context.ts";
-import { acceptedBefore, pastFixes } from "./fix-base.ts";
+import { acceptedBefore } from "./fix-base.ts";
+import { startAfter } from "./hand-merge.ts";
 import { type FirstWork, preflightCall } from "./next-parts.ts";
 import type { NextReads } from "./next-read.ts";
 import { type Built, judgeBuilt, type Step, unsure } from "./next-state.ts";
 import type { Rev } from "./packet-types.ts";
-import { isRecordCommit } from "./record-commits.ts";
+import { isRecordCommit, workUnder } from "./record-commits.ts";
 import { PASSED } from "./slice-passed.ts";
 import type { SliceView } from "./status-artifacts.ts";
 import {
-	afterMerges,
 	handMergesIn,
 	isTargetWork,
 	targetMerges,
+	targetMergesIn,
 } from "./target-merge.ts";
 
+type Start = Parameters<typeof startAfter>[1];
+
 /** A Test Contract of the feature and the slice file holding it. */
-export type Contract = {
+type Contract = {
 	readonly id: string;
 	/** Home-relative, as status names it. */
 	readonly file: string;
@@ -123,20 +128,23 @@ export class SliceGate {
 		return this.contracts.filter((c) => c.file === file && c.fix === null);
 	}
 
-	/** `contract` as the proof record is asked for it. */
-	named({ id, file }: Contract) {
-		const { slug: feature } = this.feature;
-		return { feature, contract: id, abs: this.r.abs(file) };
+	/** The test files the contracts name, the fix rounds' too. */
+	testFiles(): string[] {
+		return this.contracts.flatMap(({ id, file }) =>
+			parseTestContract(this.r.textOf(file), id).behaviors.flatMap(
+				({ tests }) => tests.map(({ path }) => path),
+			),
+		);
 	}
 
 	/** Every preflight line of `contract`, newest first. */
-	ran(contract: Contract) {
-		return this.r.preflightsOf(this.named(contract));
-	}
-
-	/** Every commit a re-proof of `contract` ran at, the newest run first. */
-	provenAt(contract: Contract): readonly Rev[] {
-		return this.r.provenAt(this.named(contract));
+	ran({ id, file }: Contract) {
+		const { slug: feature } = this.feature;
+		return this.r.preflightsOf({
+			feature,
+			contract: id,
+			abs: this.r.abs(file),
+		});
 	}
 
 	/** Every preflight line of the slice's own contracts that ran on a commit past its
@@ -213,7 +221,7 @@ export class SliceGate {
 		const since = commitsIn(root, ran.commit, commit).filter(
 			(c) => !isTargetWork({ root, commit: c.sha }, commit),
 		);
-		// A merge is in no such list. What the target's own may have lost is asked for apart
+		// A merge is in no such list. What one of the target may have lost the full suite says
 		// (hand-merge.ts); one of another branch brings the slice back when it is the commit
 		// itself, or holds edits made by hand.
 		const isWhole =
@@ -243,15 +251,33 @@ export class SliceGate {
 		].find(isEnd);
 		if (end === undefined) return "";
 		const accepted = acceptedBefore(slices, i).filter(isEnd);
-		return this.startAfter({ base: end, candidate: commit, accepted });
+		return this.startAfter(own, { base: end, candidate: commit, accepted });
 	}
 
-	/** Where the work after `base` starts: the fixes of earlier slices (fix-base.ts) and
-	    the merges of the target right after it are no later slice's. */
-	startAfter(start: Parameters<typeof pastFixes>[1]): Rev {
-		const { root } = this.r;
-		const base = pastFixes(root, start);
-		return afterMerges(root, { base, candidate: start.candidate });
+	/** Where the work of `slice` after `start.base` starts (hand-merge.ts startAfter). */
+	startAfter({ file }: JudgedSlice, start: Start): Rev {
+		const { root, sliceFilesIn } = this.r;
+		return startAfter(root, start, (paths) => sliceFilesIn(file, paths));
+	}
+
+	/** Why the work base..candidate cannot be judged: a merge of the target stands inside it,
+	    so every file the target changed would count as the slice's. Undefined for work that
+	    passed its preflight, and where the base holds the target's side. */
+	mergedInside(contract: Contract, { base, candidate }: Range): Built["halt"] {
+		const { root, reaches, commitOf, open } = this.r;
+		const isPassed = this.ran(contract).some(
+			(p) => p.commit === candidate && PASSED.has(p.verdict),
+		);
+		if (isPassed || base === "") return undefined;
+		const merge = targetMergesIn(root, { base, tip: candidate }).find(
+			(sha) => !reaches(commitOf(`${sha}^2`) ?? sha, base),
+		);
+		if (merge === undefined) return undefined;
+		const last = workUnder(root, commitOf(`${merge}^1`) ?? merge);
+		return {
+			why: `the merge ${merge.slice(0, 7)} of the target stands inside its work`,
+			settle: `the target is merged only between slices. The developer accepts this one at its last commit before the merge, with odin accept ${open(contract.file)} --commit ${last}: what comes after is then no part of it. Or, when it has work after the merge too, its commits are rebased onto the target. Then run odin next again`,
+		};
 	}
 
 	/** The base of slice `i`'s own `contract` at `commit` (see the header). */
@@ -365,7 +391,9 @@ export class SliceGate {
 		const own = (named.length > 0 ? named : all).map((contract) => {
 			const candidate = this.standing(contract, commit);
 			const base = this.baseOf(i, contract, candidate);
-			return this.built(contract, { base, candidate });
+			const halt = this.mergedInside(contract, { base, candidate });
+			const built = this.built(contract, { base, candidate });
+			return halt === undefined ? built : { ...built, halt };
 		});
 		const [first] = own;
 		if (first === undefined)

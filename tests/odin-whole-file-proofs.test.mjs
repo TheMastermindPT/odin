@@ -339,6 +339,13 @@ describe("answers: which call of the plan a run answers", () => {
 			true,
 		],
 		[
+			"the only call, for files no known runner can run, by a bare one",
+			{ language: "other", runner: null, isForeign: true },
+			[],
+			{ language: "other", runner: ". jest" },
+			false,
+		],
+		[
 			"the only call with neither language nor runner, by a Python run",
 			{ language: null, runner: null },
 			[],

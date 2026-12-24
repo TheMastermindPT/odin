@@ -52,12 +52,17 @@ const mayShare = (a: WholeRun, b: WholeRun): boolean =>
     `node_modules/vitest/vitest.mjs`, `node_modules/@playwright/test/cli.js`. */
 const NAME = /.*(?:^|[\\/@])(pytest|vitest|playwright|jest)(?=$|[\\/.@])/;
 
-/** The folder of a runner and the program its command starts, by its name, else the whole
-    line: `npx vitest run` is the planned `node node_modules/vitest/vitest.mjs run`. */
+/** The runner the command of a runner line starts, by its name, if it is one of those. */
+const nameIn = (runner: string): string | undefined => {
+	const [, ...command] = shellWords(runner);
+	return NAME.exec(command.find((w) => NAME.test(w)) ?? "")?.[1];
+};
+
+/** The folder of a runner and that name, else the whole line: `npx vitest run` is the
+    planned `node node_modules/vitest/vitest.mjs run`. */
 const nameOf = (runner: string): string => {
-	const [folder = "", ...command] = shellWords(runner);
-	const word = command.find((w) => NAME.test(w));
-	const name = NAME.exec(word ?? "")?.[1];
+	const [folder = ""] = shellWords(runner);
+	const name = nameIn(runner);
 	return name === undefined ? runner : shellLine([folder, name]);
 };
 
@@ -67,7 +72,7 @@ const nameOf = (runner: string): string => {
 const isOtherRunner = (call: WholeRun, ran: WholeRun): boolean => {
 	if (ran.runner === null) return false;
 	if (call.runner === null)
-		return call.isForeign === true && nameOf(ran.runner) !== ran.runner;
+		return call.isForeign === true && nameIn(ran.runner) !== undefined;
 	return nameOf(call.runner) !== nameOf(ran.runner);
 };
 

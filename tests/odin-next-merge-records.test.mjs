@@ -11,7 +11,6 @@ import { afterMerges, targetMerges } from "../src/target-merge.ts";
 import {
 	approved,
 	commit,
-	greenAt,
 	next,
 	odin,
 	passedAt,
@@ -77,15 +76,6 @@ const MERGES = [
 	["with a conflict solved by hand", "src/a.mjs"],
 ];
 
-/** Makes the run s1 owes at the merge M when it was solved by hand in `file`, and only
-    then: `odin next` asks for it first. */
-const settle = (dir, M, file) => {
-	const { state, slice } = next(dir).envelope.data;
-	const isOwed = state === "red-owed" && slice === "s1";
-	expect(isOwed).toBe(file === "src/a.mjs");
-	if (isOwed) greenAt(dir, M, { base: git(dir, "rev-parse", "main") });
-};
-
 describe("the work under merges of the target and records", () => {
 	it(
 		"is found through any order of the two",
@@ -108,9 +98,8 @@ describe("the work under merges of the target and records", () => {
 		"a merge %s with a record on top is no part of the slice before it",
 		(_, file) => {
 			const w = builtWorld();
-			const M = mergeMain(w.dir, file);
+			mergeMain(w.dir, file);
 			record(w.dir, "one");
-			settle(w.dir, M, file);
 			const { envelope } = next(w.dir);
 			expect(envelope.data.state).toBe("review-or-accept");
 			expect(odin(w.dir, ["accept", "--check"]).envelope.data).toMatchObject({
@@ -133,7 +122,6 @@ describe("the target merged between two slices", () => {
 			record(w.dir, "after");
 			const S = buildSecond(w);
 			expect(afterMerges(w.dir, { base: w.W, candidate: S })).toBe(M);
-			settle(w.dir, M, file);
 			const { envelope } = next(w.dir);
 			expect(envelope.data.state).toBe("preflight-owed");
 			expect(envelope.next).toContain(`--base ${M} --candidate ${S}`);
@@ -185,25 +173,20 @@ describe("a slice accepted at a commit above a merge", () => {
 	);
 
 	it.each(Object.keys(above))(
-		"with %s on a merge solved by hand it owes one run, green there too",
+		"with %s on a merge solved by hand it owes the full suite alone",
 		(name) => {
 			const w = builtWorld("fast");
 			const M = mergeMain(w.dir, "src/a.mjs");
 			const tip = above[name](w, M);
-			const base = git(w.dir, "rev-parse", "main");
-			const isRefused = () => {
-				const { data, next: told } = check(w, tip);
-				expect(data.decision).toBe("refused");
-				expect(told).toContain(
-					`--commit ${M} --base ${base} --shadow two-sided`,
-				);
-			};
-			isRefused();
-			// A preflight and new reds alone say nothing of the merge.
-			passedAt(w.dir, tip, { base });
-			isRefused();
-			greenAt(w.dir, M, { base });
-			expect(check(w, tip).data.decision).toBe("ready");
+			const suite = { command: ["node", "suite.mjs"] };
+			// With no suite to run the merge is only named.
+			const { data, diagnostics } = check(w, tip);
+			expect(data.decision).toBe("ready");
+			expect(diagnostics.join()).toContain(M.slice(0, 7));
+			put(w.dir, ".odin/config.json", JSON.stringify({ version: 1, suite }));
+			const refused = check(w, tip);
+			expect(refused.data.owed).toHaveLength(1);
+			expect(refused.next).toBe("odin queue -- node suite.mjs");
 		},
 		TIMEOUT,
 	);

@@ -1,156 +1,159 @@
-// hand-merge.ts: what a slice owes after a merge of the target that a person solved by
-// hand. Such a merge can lose what the slice built, and no proof made before it says so;
-// nor does a new red, since a test is red without the code whoever took it away. So a
-// slice whose write-set or tests the hand-made edits touch owes one run that is red on the
-// target's side of the merge and green on the merge, or on a commit above it (a repair):
-// `odin reprove-red --shadow two-sided`, a refactor pin's on the merge itself. A slice's
-// tests are one run where one runner takes them; a fix round made before the merge has its
-// own. Only the newest such merge counts: green there says the ones before it are whole.
+// hand-merge.ts: what a feature owes after a merge of the target that a person solved by
+// hand. Such a merge can lose what a slice built, and no proof made before it says so. One
+// question settles it for every slice, language and runner: does the full suite
+// (suite.command) pass at the merge, or at a commit above it? The record of `odin queue`
+// answers it (suite-runs.mjs), and `odin next`, `odin accept` and `odin status` ask it here.
+// Only the newest such merge counts, and only with the work of a slice under it. The suite
+// does not miss a test the merge lost, so the slices' test files edited there are named.
 //
-// `odin next` asks for it of every slice before it goes on, accepted ones too, whose
-// acceptance stays; `odin accept` when the commit holds the merge (accept-gate.ts). A
-// clean merge owes nothing. Nor does one solved by hand in no file of a slice before it: it
-// is named in a note, and deep-review and validation read it.
+// A project with no suite, or one that cannot be told, is told once and goes on: validation
+// runs the suite anyway. So does one whose developer accepted a slice at or above the merge
+// without a proof (`--unproven`).
 //
-// Importable: mergeOwed, mergeOwing, tipOver.
+// Importable: suiteOwed, suiteOwedBy, suiteStop, startAfter, SuiteOwed.
 
-import type { NextReads } from "./next-read.ts";
+import { isAncestor } from "../skills/_shared/acceptance.mjs";
 import {
-	type Built,
-	judgeBuilt,
-	type SliceLook,
-	type Step,
-	short,
-} from "./next-state.ts";
-import type { Rev } from "./packet-types.ts";
+	judgeSuite,
+	readSuiteRuns,
+	suiteProofAt,
+} from "../skills/_shared/suite-runs.mjs";
+import { pastFixes } from "./fix-base.ts";
+import { type Step, suiteStep } from "./next-state.ts";
+import type { AbsPath, Rev } from "./packet-types.ts";
+import { changedFiles } from "./packet-writeset.ts";
 import { workUnder } from "./record-commits.ts";
-import type { Contract, Owing, SliceGate } from "./slice-gate.ts";
-import { type HandMerge, handTargetMerges } from "./target-merge.ts";
+import type { SliceGate } from "./slice-gate.ts";
+import {
+	afterMerges,
+	type HandMerge,
+	lineOf,
+	newestHandMerge,
+} from "./target-merge.ts";
 
-/** Slice `index` of the gate's feature, and the commits looked at: past `from`, where its
-    work starts or it is accepted, up to `tip`. */
-type Place = {
-	readonly index: number;
-	readonly from: Rev;
+/** The full suite owed at `tip`: what makes it, or, when it failed, what a person does. */
+export type SuiteOwed = {
+	readonly isRed: boolean;
+	readonly run: string;
+	readonly why: string;
+};
+
+type Ask = {
+	readonly root: AbsPath;
 	readonly tip: Rev;
+	/** The commits the slices' work is known at. */
+	readonly stands: readonly Rev[];
+	/** Those a slice was knowingly accepted at without a proof. */
+	readonly waived?: readonly Rev[];
+	readonly testFiles?: readonly string[];
+	readonly note?: (text: string) => void;
 };
 
-/** The edited files of `merge` that are slice `index`'s. */
-const touchedBy = (gate: SliceGate, index: number, merge: HandMerge) => {
-	const file = gate.feature.slices[index]?.file;
-	return file === undefined ? [] : gate.r.sliceFilesIn(file, merge.files);
-};
+const REPAIR =
+	"the full suite fails after a merge solved by hand, so the merge may have lost a slice's code: repair it with git commit --amend while the merge is the last commit, else in a commit on top, then run odin next again";
 
-/** True when the work of slice `index`, accepted or with a preflight, is under `merge`. */
-const isBefore = (gate: SliceGate, index: number, { sha }: HandMerge) => {
-	const slice = gate.feature.slices[index];
-	if (slice === undefined) return false;
-	const accepted = slice.acceptance?.commit;
-	const known = [
-		...(accepted ? [accepted] : []),
-		...gate.ownRan(slice).map((p) => p.commit),
-	];
-	return known.some((commit) => gate.r.reaches(commit, sha));
-};
-
-const noteUntouched = (gate: SliceGate, merge: HandMerge): void => {
-	const isTouched = [...gate.feature.slices.keys()].some(
-		(j) => isBefore(gate, j, merge) && touchedBy(gate, j, merge).length > 0,
+/** What the suite says of the commits of `merge`..`tip`. A pass at any of them counts; a
+    failure only at the work of `tip` itself. */
+const suiteAfter = ({ root, tip }: Ask, { sha }: HandMerge) => {
+	const proof = suiteProofAt(root, { commit: tip });
+	if (proof.state === "broken" || proof.state === "unconfigured") return proof;
+	const { runs } = readSuiteRuns(proof.file);
+	const { command, next } = proof;
+	const line = [sha, ...lineOf(root, `${sha}..${tip}`)].reverse();
+	const judged = line.map((commit) => judgeSuite({ runs, commit, command }));
+	if (judged.some(({ state }) => state === "proven"))
+		return { ...proof, state: "proven" as const };
+	const work = workUnder(root, tip);
+	const failed = judged.find(
+		({ run }, i) => run !== null && workUnder(root, line[i] ?? "") === work,
 	);
-	if (!isTouched)
-		gate.r.notes.add(
-			`merge ${short(merge.sha)} of the target was solved by hand in ${merge.files.join(", ")}, no file of a slice before it: it owes no run, and deep-review and validation read it`,
-		);
+	return { ...proof, next, ...failed };
 };
 
-/** The newest merge at `place` with edits in the slice's files, and those files. */
-const newestMerge = (
-	gate: SliceGate,
-	{ index, from, tip }: Place,
-): HandMerge | null => {
-	for (const merge of handTargetMerges(gate.r.root, { base: from, tip })) {
-		const files = touchedBy(gate, index, merge);
-		if (files.length > 0) return { ...merge, files };
-		noteUntouched(gate, merge);
+/** The full suite the feature owes at `ask.tip`, or null (see the header). */
+export const suiteOwed = (ask: Ask): SuiteOwed | null => {
+	const { root, tip, stands, waived = [], testFiles = [] } = ask;
+	const isUnder = (sha: Rev): boolean =>
+		stands.some((commit) => isAncestor(root, commit, sha));
+	const merge = newestHandMerge(root, tip, isUnder);
+	if (merge === null) return null;
+	if (waived.some((commit) => isAncestor(root, merge.sha, commit))) return null;
+	const { sha, files } = merge;
+	const told = `the merge ${sha.slice(0, 7)} of the target was solved by hand in ${files.join(", ")}`;
+	const suite = suiteAfter(ask, merge);
+	if (suite.state === "proven") return null;
+	if (suite.state !== "owed") {
+		ask.note?.(`${told}, and no full suite says what it kept: ${suite.why}`);
+		return null;
 	}
-	return null;
+	const tests = testFiles.filter((path) => files.includes(path));
+	const lost =
+		tests.length > 0
+			? `; the suite does not miss a lost test, so a person compares ${tests.join(", ")}`
+			: "";
+	const isRed = suite.run !== null;
+	const run = isRed ? REPAIR : (suite.next ?? "");
+	return { isRed, run, why: `${told}: ${suite.why}${lost}` };
 };
 
-/** The slice's own contracts and those of the fix rounds made before `merge`. */
-const contractsAt = (
-	gate: SliceGate,
-	{ index, from }: Place,
-	{ sha }: HandMerge,
-): Contract[] => {
-	const slice = gate.feature.slices[index];
-	if (slice === undefined) return [];
-	const commits = gate.commitsOf(slice, { base: from, candidate: sha });
-	const fixes = new Set(commits.map((c) => gate.fixOf(c)));
-	return [
-		...gate.own(slice),
-		...gate.roundsOf(slice).filter((c) => fixes.has(c)),
-	];
-};
-
-/** `contract` with the run it owes after `merge`, or none when one is on record at the
-    merge or above it, up to `tip`. It is asked for at the merge; once that one did not
-    hold, at the work on top of it. */
-const owedBy = (
-	gate: SliceGate,
-	contract: Contract,
-	{ merge, tip, look }: { merge: HandMerge; tip: Rev; look: SliceLook },
-): Built[] => {
-	const { r } = gate;
-	const { sha, theirs, files } = merge;
-	const at = (candidate: Rev): Built => ({
-		...gate.built(contract, { base: theirs, candidate }),
-		merge: { sha, files },
+/** The same for the feature of `gate`, up to `tip`. */
+export const suiteOwedBy = (gate: SliceGate, tip: Rev): SuiteOwed | null => {
+	const { r, feature } = gate;
+	const accepted = feature.slices.flatMap(({ acceptance }) =>
+		acceptance?.commit ? [{ ...acceptance, commit: acceptance.commit }] : [],
+	);
+	const ran = feature.slices.flatMap((slice) => gate.ownRan(slice));
+	return suiteOwed({
+		root: r.root,
+		tip,
+		stands: [...accepted, ...ran].map(({ commit }) => commit),
+		waived: accepted.filter((a) => "unproven" in a).map((a) => a.commit),
+		testFiles: gate.testFiles(),
+		note: (text) => r.notes.add(text),
 	});
-	const stepAt = (commit: Rev): Step | null => judgeBuilt(look, at(commit));
-	const isProven = gate
-		.provenAt(contract)
-		.filter((commit) => r.reaches(sha, commit) && r.reaches(commit, tip))
-		.some((commit) => stepAt(commit) === null);
-	if (isProven) return [];
-	const step = stepAt(sha);
-	if (step === null) return [];
-	const work = workUnder(r.root, tip);
-	const isRepaired = work !== sha && r.reaches(sha, work);
-	return [at(step.state !== "red-owed" && isRepaired ? work : sha)];
 };
 
-/** What slice `index` owes after the merges at `place` (see the header), each a contract
-    judged on the merge by judgeBuilt and missingOf; `look` reads its proofs. */
-export const mergeOwed = (
-	gate: SliceGate,
-	place: Place,
-	look: SliceLook = gate.r.sliceLook,
-): Built[] => {
-	if (place.from === "") return [];
-	const merge = newestMerge(gate, place);
-	if (merge === null) return [];
-	const { tip } = place;
-	return contractsAt(gate, place, merge).flatMap((contract) =>
-		owedBy(gate, contract, { merge, tip, look }),
-	);
+/** The step of what it owes at HEAD, or null. */
+export const suiteStop = (gate: SliceGate): Step | null => {
+	const { head } = gate.r;
+	const owed = head === null ? null : suiteOwedBy(gate, head);
+	return owed === null ? null : suiteStep(owed);
 };
 
-/** The first step slice `index` owes after them, or null. */
-export const mergeOwing = (gate: SliceGate, place: Place): Owing | null => {
-	for (const built of mergeOwed(gate, place)) {
-		const step = judgeBuilt(gate.r.sliceLook, built);
-		if (step !== null) return { step, built };
-	}
-	return null;
-};
-
-/** The commit the work above `commit` is looked at up to: HEAD, when it holds that, else
-    the head of the slice's build branch, else `commit` itself. */
-export const tipOver = (
-	r: NextReads,
-	commit: Rev,
-	branch: string | undefined,
+/** The newest commit from `merge` on, up to `candidate`, where the suite passed and that no
+    commit in files of the later slice leads to: a repair of the merge is not its work. */
+const pastRepairs = (
+	root: AbsPath,
+	{ merge, candidate }: { readonly merge: Rev; readonly candidate: Rev },
+	ownFiles: OwnFiles,
 ): Rev => {
-	const heads = [r.head, r.commitOf(`refs/heads/${branch ?? ""}`)];
-	return heads.find((h) => h !== null && r.reaches(commit, h)) ?? commit;
+	const proof = suiteProofAt(root, { commit: candidate });
+	if (!("file" in proof)) return merge;
+	const { runs } = readSuiteRuns(proof.file);
+	let passed = merge;
+	for (const commit of lineOf(root, `${merge}..${candidate}`)) {
+		const changed = changedFiles(root, `${commit}^`, commit);
+		if (ownFiles(changed.map(({ path }) => path)).length > 0) break;
+		const { state } = judgeSuite({ runs, commit, command: proof.command });
+		if (state === "proven") passed = commit;
+	}
+	return passed;
+};
+
+type OwnFiles = (paths: readonly string[]) => readonly string[];
+
+/** Where the work of a later slice starts after `start.base`: the fixes of earlier slices
+    (fix-base.ts), the merges of the target right after it and their repairs are none of
+    it. `ownFiles` picks the slice's files among some paths. */
+export const startAfter = (
+	root: AbsPath,
+	start: Parameters<typeof pastFixes>[1],
+	ownFiles: OwnFiles,
+): Rev => {
+	const { candidate } = start;
+	const base = pastFixes(root, start);
+	const merge = afterMerges(root, { base, candidate });
+	return merge === base
+		? base
+		: pastRepairs(root, { merge, candidate }, ownFiles);
 };

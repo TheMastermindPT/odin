@@ -11,7 +11,6 @@ import { targetMerges } from "../src/target-merge.ts";
 import {
 	approved,
 	commit,
-	greenAt,
 	INTENT,
 	next,
 	odin,
@@ -59,17 +58,13 @@ const mergeMain = (dir) => {
 	return git(dir, "rev-parse", "HEAD");
 };
 
-/** The same, main's change to src/a.mjs conflicting and solved by hand; s1, whose file it
-    is, has the run it then owes (odin-next-hand-merge.test.mjs). */
+/** The same, main's change to src/a.mjs conflicting and solved by hand. */
 const mergeMainByHand = (dir) => {
 	expect(() => mergeMain(dir)).toThrow();
 	writeFileSync(join(dir, "src/a.mjs"), "both\n");
 	git(dir, "add", "-A");
 	git(dir, "commit", "-q", "--no-edit");
-	const M = git(dir, "rev-parse", "HEAD");
-	expect(next(dir).envelope.data.state).toBe("red-owed");
-	greenAt(dir, M, { base: git(dir, "rev-parse", "main") });
-	return M;
+	return git(dir, "rev-parse", "HEAD");
 };
 
 const report = (dir, name, { at, verdict = "pass", date = "2026-12-01" }) => {

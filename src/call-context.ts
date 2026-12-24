@@ -28,9 +28,11 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { foundPath } from "../skills/_shared/main-checkout.mjs";
 import { realArg, realPosix } from "../skills/_shared/real-path.mjs";
+import { writeSetReader } from "./acceptance-fixes.ts";
 import { UsageError } from "./contract.ts";
 import { acceptedBefore, pastFixes } from "./fix-base.ts";
 import { gitProblem, runGit } from "./git.ts";
+import { startAfter } from "./hand-merge.ts";
 import { integrationRefs, NO_REFS } from "./integration-refs.ts";
 import type { AbsPath, Rev } from "./packet-types.ts";
 import {
@@ -40,7 +42,7 @@ import {
 } from "./status-artifacts.ts";
 import { readStatus, type StatusRead } from "./status-read.ts";
 import { branchFeature, currentSlice, openerOf } from "./status-resolve.ts";
-import { afterMerges, targetMerges } from "./target-merge.ts";
+import { targetMerges } from "./target-merge.ts";
 
 export type Need = "slice-file" | "base" | "candidate" | "patch";
 type Values = { readonly [N in Need]?: string | undefined };
@@ -339,7 +341,12 @@ const laterBase = (
 				accepted: acceptedBefore(feature.slices, index),
 			})
 		: accepted;
-	const base = isCommit ? afterMerges(root, { base: fixed, candidate }) : fixed;
+	const ownFiles = writeSetReader(root, read.home);
+	const base = isCommit
+		? startAfter(root, { base: fixed, candidate, accepted: [] }, (paths) =>
+				ownFiles(slice.file, paths),
+			)
+		: fixed;
 	const earlier = feature.slices[index - 1];
 	const after = [
 		fixed === accepted ? "" : ", after the accepted fix of an earlier slice",

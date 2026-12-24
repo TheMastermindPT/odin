@@ -21,7 +21,7 @@
 import type { OpenAsk } from "../skills/_shared/asks.mjs";
 import { DETACHED } from "../skills/_shared/cycles.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
-import { mergeOwing } from "./hand-merge.ts";
+import { suiteStop } from "./hand-merge.ts";
 import { openFeatures } from "./next-finished.ts";
 import {
 	buildOwed,
@@ -98,13 +98,13 @@ const headOf = (r: NextReads): string => {
 
 const designOutcome = (r: NextReads, file: string, call: Call): Placed => {
 	const shown = r.open(file);
-	const stop = designApproval(r, file);
+	const gate = designGate(r, file);
+	const stop = designApproval(r, file) ?? suiteStop(gate);
 	if (stop !== null)
 		return {
 			step: stop,
 			where: placed({ scope: "design", slice_file: shown }),
 		};
-	const gate = designGate(r, file);
 	const named = designContract(gate, file, call);
 	const doc = r.docAt(file);
 	const tip = headOf(r);
@@ -124,9 +124,7 @@ const designOutcome = (r: NextReads, file: string, call: Call): Placed => {
 		};
 	const lane = r.laneOf(doc, doc, { base, candidate: head });
 	// Whichever contract is named, the fix rounds since the base are judged with it.
-	const owed =
-		gate.owing(0, head, named) ??
-		mergeOwing(gate, { index: 0, from: base, tip });
+	const owed = gate.owing(0, head, named);
 	if (owed !== null)
 		return { where: where(lane, owed.built.contract), step: owed.step };
 	const end = {

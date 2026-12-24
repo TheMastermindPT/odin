@@ -1,8 +1,8 @@
 // run-step.ts: what `odin run` (run.ts) does for one answer of `odin next`. Only an
 // answer it knows whole may start anything: the closed shape next.ts gives, a state of
 // the list below, who that state is for, the exit code that goes with it, and then
-//   command   `odin preflight` or `odin reprove-red`, its words read into a list of
-//             arguments (never a shell);
+//   command   `odin preflight`, `odin reprove-red` or the full suite through `odin queue`,
+//             its words read into a list of arguments (never a shell);
 //   agent     one call of the five skills below, the whole text, as a session's prompt;
 //   person    the decision, which starts nothing.
 // Everything else is a Stopped (exit 2): an unknown state, who, field, command or skill.
@@ -20,6 +20,7 @@ import { PICK_FEATURE } from "./next-scope.ts";
 import { BASE_MARK, type Step } from "./next-state.ts";
 import { preflightCommand } from "./preflight.ts";
 import { reproveRedCommand } from "./reprove-red.ts";
+import { suiteRun } from "./run-suite.ts";
 
 /** Why `odin run` cannot go on (exit 2), and what to do about it. */
 export class Stopped extends Error {
@@ -72,12 +73,15 @@ export const STATES: { readonly [state: string]: readonly Starter[] } = {
 	"slice-owed": AGENT,
 	"slices-apart": PERSON,
 	start: PERSON,
+	"suite-failed": PERSON,
+	"suite-owed": ["command"],
 	"validate-owed": AGENT,
 	"validation-failed": PERSON,
 };
 
 const COMMANDS: { readonly [name: string]: Command } = {
 	preflight: preflightCommand,
+	queue: suiteRun,
 	"reprove-red": reproveRedCommand,
 };
 

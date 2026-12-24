@@ -16,15 +16,16 @@
 //   targetMergesIn  every merge of the target in a range, for the validations it outdates.
 //
 //   isTargetWork  a commit that only a merge of the target brought in.
-//   handTargetMerges  those of them with edits made by hand, and the files edited, for the
-//                 runs the slices then owe (hand-merge.ts).
+//   newestHandMerge  the newest of them with edits made by hand, and the files edited, for
+//                 the full suite that is then owed (hand-merge.ts).
+//   lineOf        the first-parent commits of a range.
 //   handMergesIn  the merges of any other branch in a range with edits made by hand.
 //
 // Commits of Odin's own records (record-commits.ts) on top of a merge, between two of them
 // or before one change nothing of this.
 //
 // Importable: targetMerges, coveredWork, targetMergesIn, afterMerges, isTargetWork,
-// handMergesIn, handTargetMerges, HandMerge, TargetMerges.
+// handMergesIn, newestHandMerge, lineOf, HandMerge, TargetMerges.
 
 import { isAncestor } from "../skills/_shared/acceptance.mjs";
 import { gitProblem, nulFields } from "./git.ts";
@@ -66,20 +67,22 @@ const mergeAt = (at: At): Merge | null => {
 	return isTarget(at, theirs) ? { own, theirs } : null;
 };
 
-/** The files of the merge that are not what git alone makes out of its parents: a conflict
-    solved, or an edit beside it. A git that cannot tell (older than 2.38) names every file
-    the merge changed. */
+/** The files of the merge that git alone does not make out of its parents: each conflict
+    (its tree may hold one side of it, with no marker), and each edit beside one. A git that
+    cannot tell (older than 2.38) names every file the merge changed. */
 const editedIn = ({ root, commit }: At, { own, theirs }: Merge): string[] => {
-	const made = readGit(root, ["merge-tree", "--write-tree", own, theirs]);
-	// With conflicts git ends with 1, and the tree it names holds their markers.
-	const [tree = ""] = made.stdout.split("\n");
-	const isTold =
-		[0, 1].includes(made.status ?? -1) && /^[0-9a-f]{40,64}$/.test(tree.trim());
-	const from = isTold ? tree.trim() : own;
-	const names = ["-r", "--name-only", "--no-renames", "-z"];
-	const run = readGit(root, ["diff-tree", ...names, from, commit]);
+	const names = ["--name-only", "-z"];
+	const args = ["merge-tree", "--write-tree", ...names, own, theirs];
+	const made = readGit(root, args);
+	// The tree, the conflicted files, an empty field, then messages; status 1 with conflicts.
+	const [tree = "", ...rest] = made.stdout.split("\0");
+	const isTold = made.ok || (made.status === 1 && /^[0-9a-f]{40,}$/.test(tree));
+	const conflicts = isTold ? rest.slice(0, Math.max(0, rest.indexOf(""))) : [];
+	const from = isTold ? tree : own;
+	const diff = ["diff-tree", "-r", "--no-renames", ...names, from, commit];
+	const run = readGit(root, diff);
 	if (!run.ok) throw new Error(`cannot read ${commit}: ${gitProblem(run)}`);
-	return nulFields(run.stdout);
+	return [...new Set([...conflicts, ...nulFields(run.stdout)])];
 };
 
 /** True when git alone makes the tree of the merge out of its parents. */
@@ -119,27 +122,29 @@ export const coveredWork = (root: AbsPath, tip: Rev): readonly Rev[] => {
 	return covered;
 };
 
-/** A merge of the target with edits made by hand: the commit, the target's side of it and
-    the files edited. */
+/** A merge of the target with edits made by hand: the commit and the files edited. */
 export type HandMerge = {
 	readonly sha: Rev;
-	readonly theirs: Rev;
 	readonly files: readonly string[];
 };
 
-/** The merges of the target on the feature's own line in `base..tip` that hold edits made
-    by hand, newest first. */
-export const handTargetMerges = (root: AbsPath, range: Range): HandMerge[] =>
-	targetMergesIn(root, range)
-		.reverse()
-		.flatMap((sha) => {
-			const at = { root, commit: sha };
-			const merge = mergeAt(at);
-			const files = merge === null ? [] : editedIn(at, merge);
-			return merge === null || files.length === 0
-				? []
-				: [{ sha, theirs: merge.theirs, files }];
-		});
+/** The newest merge of the target on the feature's own line up to `tip` that holds edits
+    made by hand, of those `isAsked` picks, or null. */
+export const newestHandMerge = (
+	root: AbsPath,
+	tip: Rev,
+	isAsked: (sha: Rev) => boolean,
+): HandMerge | null => {
+	const target = integrationRefs(root);
+	const line = lineOf(root, tip, ["--merges", "--not", ...target]).reverse();
+	for (const sha of line.filter(isAsked)) {
+		const at = { root, commit: sha };
+		const merge = mergeAt(at);
+		const files = merge === null ? [] : editedIn(at, merge);
+		if (files.length > 0) return { sha, files };
+	}
+	return null;
+};
 
 /** The merges of other branches in `base..tip` whose tree git alone does not make out of
     their parents, but those the target holds: edits made by hand, that no commit of the
@@ -164,22 +169,21 @@ export const handMergesIn = (
 
 type Range = { readonly base: string; readonly tip: string };
 
-/** The first-parent commits of `base..tip`, oldest first, or those `only` picks. */
-const lineOf = (
+/** The first-parent commits of `range` (`base..tip`), oldest first, or those `only` picks. */
+export const lineOf = (
 	root: AbsPath,
-	{ base, tip }: Range,
+	range: string,
 	only: readonly string[] = [],
 ): string[] => {
-	const range = `${base}..${tip}`;
-	const line = ["rev-list", "--first-parent", "--reverse", ...only, range];
+	const line = ["rev-list", "--first-parent", "--reverse", range, ...only];
 	const run = readGit(root, line);
 	if (!run.ok) throw new Error(`cannot read ${range}: ${gitProblem(run)}`);
 	return run.stdout.split("\n").filter(Boolean);
 };
 
 /** The merges of the target on the feature's own line in `base..tip`, oldest first. */
-export const targetMergesIn = (root: AbsPath, range: Range): string[] =>
-	lineOf(root, range, ["--merges"]).filter(
+export const targetMergesIn = (root: AbsPath, { base, tip }: Range): string[] =>
+	lineOf(root, `${base}..${tip}`, ["--merges"]).filter(
 		(commit) => mergeAt({ root, commit }) !== null,
 	);
 
@@ -190,7 +194,7 @@ export const afterMerges = (
 	{ base, candidate }: { readonly base: Rev; readonly candidate: Rev },
 ): Rev => {
 	let last = base;
-	for (const commit of lineOf(root, { base, tip: candidate })) {
+	for (const commit of lineOf(root, `${base}..${candidate}`)) {
 		if (mergeAt({ root, commit }) !== null) last = commit;
 		else if (!isRecordCommit(root, commit)) break;
 	}

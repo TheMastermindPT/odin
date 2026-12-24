@@ -279,17 +279,17 @@ review, validation or proof old: it changes nothing outside `.odin/artifacts/`,
 `.odin/evidence/`, `.odin/decisions/log/` and `.odin/maps/`, changes no contract text,
 carries no `Review:` trailer, and is neither a merge nor empty.
 
-Merging the target branch into the feature is a normal step, between two slices too. A
-clean merge costs nothing: no proof or acceptance gets old, and the next slice starts at
-the merge. When a person solved the merge by hand in files of a slice's write-set or
-tests, that slice owes one run, which `odin next` names before anything else and `odin
-accept` asks for at a commit that holds the merge: `odin reprove-red --shadow two-sided`
-on the merge commit, red on the target's side and green on the merge. A fix round made
-before the merge owes its own run, and tests of two runners one run each. An accepted
-slice stays accepted, but the feature does not go on without that run. When the run is
-not green, the merge lost work of the slice: show the developer `next`, and solve the
-merge again. A merge solved by hand in no file of a slice before it is only named in a
-diagnostic; deep-review and validation read it.
+Merge the target branch into the feature only between slices, when every built slice is
+accepted. A clean merge costs nothing: no proof or acceptance gets old, and the next slice
+starts at the merge. After a merge that a person solved by hand, the full suite must pass
+once, at the merge or on a commit above it. `odin next` names that run (`suite-owed`,
+`odin queue -- <suite.command>`, with a clean work tree), and `odin accept` asks for the
+same at a commit that holds the merge. When the suite fails (`suite-failed`), a slice's
+code may be lost: repair it with `git commit --amend` or in a commit on top, then run it
+again. Accepted slices stay accepted, and the next slice starts after the repair. The suite
+does not miss a test that the merge lost, so the reason names the slices' test files edited
+there: compare them. With no `suite.command` a diagnostic names the merge and its files and
+nothing stops; validation runs the suite anyway.
 
 ## Running The Steps
 
