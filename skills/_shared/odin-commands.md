@@ -73,7 +73,13 @@ there is looked for at the same place in the main checkout.
 
 ## Diagnostics, Status, And Decisions
 
-`odin init --suite "<command>" --write` sets `suite.command` to the command's words; init only proposes a detected suite (`data.suite`), never writes it.
+`odin init --suite "<command>" --write` sets `suite.command` to the command's words; init only proposes a detected suite (`data.suite`), never writes it. `data.tools` lists at most five optional tools that would help this repository and are missing, each with what it `adds`, its `install` command (or `page`) and the `folder` to run it in. Init installs nothing; run only what the developer picks.
+
+`odin doctor`'s `data.tools` lists the optional tools, a project linter also from
+a subfolder's `node_modules` (`folder` names it). Its `data.notes` is advice,
+never a problem: a pytest `suite.command` that can only use one core, with the
+command to use instead. Tests that share files can fail when they run at once, so
+compare both runs before you change it.
 
 A linked worktree reads its own `.odin/`. When its `.odin/artifacts` holds
 nothing but reviews and validation reports, or nothing at all, the main checkout's

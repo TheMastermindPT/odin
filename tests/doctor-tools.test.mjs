@@ -133,6 +133,80 @@ describe("doctor tools: the list", () => {
 	});
 });
 
+describe("doctor tools: a project linter in a subfolder", () => {
+	/** A repository whose `folders` each hold a package.json and the linter `name`. */
+	const repoWithLinter = (name, folders) => {
+		const repo = zooRepo(undefined, { longpaths: true });
+		repo.put(".gitignore", "node_modules/\n");
+		const marker = join(zooFolder("odin-tools-marker-"), "ran.txt");
+		for (const folder of folders) {
+			repo.put(`${folder}/package.json`, "{}\n");
+			const modules = join(repo.dir, ...folder.split("/"), "node_modules");
+			fakeCommand(join(modules, ".bin"), name, marker);
+			mkdirSync(join(modules, name), { recursive: true });
+			writeFileSync(join(modules, name, "package.json"), '{"version":"9.1.0"}');
+		}
+		repo.commit("base");
+		return { repo, marker };
+	};
+	const doctorOf = (repo, tools) =>
+		runDoctor({ cwd: repo.dir, env: envWith(""), tools }).data;
+
+	it("is present, and doctor says in which folder", () => {
+		const { repo, marker } = repoWithLinter("eslint", ["web"]);
+		const data = doctorOf(repo, probe("linux"));
+		expect(data.tools.find((t) => t.name === "eslint")).toEqual({
+			name: "eslint",
+			present: true,
+			path: expect.stringContaining(
+				join(repo.dir, "web", "node_modules", ".bin"),
+			),
+			folder: "web",
+			version: "9.1.0",
+		});
+		expect(data.lines).toContain("info    eslint: 9.1.0 (in web)");
+		expect(data.lines).toContainEqual(
+			expect.stringMatching(
+				/^info {4}tools: present eslint \(in web\); absent/,
+			),
+		);
+		expect(existsSync(marker), "eslint was run").toBe(false);
+	});
+
+	it("the root's own comes first, then the first folder by depth and name", () => {
+		const { repo } = repoWithLinter("eslint", ["a/deep", "web", "api"]);
+		const found = () => doctorOf(repo).tools.find((t) => t.name === "eslint");
+		expect(found().folder).toBe("api");
+		fakeCommand(join(repo.dir, "node_modules", ".bin"), "eslint", "unused");
+		expect(found()).not.toHaveProperty("folder");
+	});
+
+	it("one inside a fixture or an installed package is not the project's", () => {
+		const { repo } = repoWithLinter("eslint", ["tests/fixtures/app"]);
+		const nested = join(repo.dir, "vendor", "node_modules", "pkg");
+		fakeCommand(join(nested, "node_modules", ".bin"), "eslint", "unused");
+		writeFileSync(join(nested, "package.json"), "{}\n");
+		repo.git("add", "-f", "vendor");
+		const found = doctorOf(repo).tools.find((t) => t.name === "eslint");
+		expect(found).toEqual({ name: "eslint", present: false });
+	});
+
+	it("beside a runner that was found, with no package.json git knows of", () => {
+		const { repo } = repoWithLinter("stryker", ["web"]);
+		repo.put(".gitignore", "node_modules/\nweb/package.json\n");
+		repo.git("rm", "-q", "--cached", "web/package.json");
+		repo.put(
+			".odin/config.json",
+			JSON.stringify({
+				version: 1,
+				runners: [{ match: "web/**", runner: "vitest", root: "web" }],
+			}),
+		);
+		const found = doctorOf(repo).tools.find((t) => t.name === "stryker");
+		expect(found.folder).toBe("web");
+	});
+});
+
 /** A command file named `name` in `dir` whose body is `win` on Windows and `sh` (after
     a `#!/bin/sh` line) elsewhere. */
 const scriptCommand = (dir, name, { win, sh }) => {

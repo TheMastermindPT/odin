@@ -71,5 +71,8 @@ export declare const runnerAt: (
 
 export declare const isPythonManifest: (path: string) => boolean;
 
+/** Where a venv keeps its python, from the venv's folder: Windows, then POSIX. */
+export declare const VENV_PYTHONS: readonly string[];
+
 /** True for a file Vitest, Jest or Playwright can run. */
 export declare const isJs: (path: string) => boolean;
