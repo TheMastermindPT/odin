@@ -299,9 +299,9 @@ describe("unsure is never agreement", () => {
 		expect(summary).toMatchObject({ kind: "summary", agreed: 0, broken: 1 });
 	});
 
-	it("a run that places no Python test writes nothing", () => {
+	it("a run that places no Python or JS/TS test writes nothing", () => {
 		const dir = repo();
-		shadowRun(dir, [["tests/a.test.mjs", 'it("t", () => {});\n', "t"]]);
+		shadowRun(dir, [["tests/a_test.rb", 'it "t"\n', "t"]]);
 		expect(existsSync(LOG(dir))).toBe(false);
 	});
 });

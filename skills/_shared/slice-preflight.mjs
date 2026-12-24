@@ -40,6 +40,11 @@
 // `refactor-pin-lost:` finding. A contract of refactor pins only, in a slice that
 // changes no non-test source, gets a `diagnostic: a pin-first slice with no refactor`.
 //
+// A test in a JS/TS file ast-grep cannot read is only `unchecked:`, so its proof must be a
+// recorded run: a plain pin's test there, and an earlier slice's that no `- Touches` line
+// acknowledges or that a skip may hold (no finding for that alone), get a `reprove-pin:`
+// line too, on the candidate itself (`--base` is the candidate), where all it imports is.
+//
 // A throwaway spike's marker on a line the slice adds outside `.odin/` is a
 // `spike-marker: <file>:<line>` finding unless `secrets.allow` accepts it
 // (spike-markers.mjs).
@@ -51,11 +56,12 @@
 // could not be read and are listed as `unchecked:`, never reported clean; so is each
 // Python file the ast facts could not decide for, `<path>: python unavailable: <why>;
 // text scanner used`, `<path>: unsure: <why>; text scanner used` or `<path>: broken:
-// <why>`, facts/python-tests.mjs) or
+// <why>`, facts/python-tests.mjs; each JS/TS file ast-grep cannot read,
+// facts/js-decide.mjs) or
 // `preflight: findings` (exit 1), then `finding:`, `unchecked:`, `diagnostic:`,
 // `reprove:`, `reprove-pin:`, `rerun-earlier:` and `rerun-pin:` lines. A broken call prints `slice-preflight: broken: <detail>` on stderr
 // and exits 2, never a result; a `.odin/config.json` that cannot be used (odin-config.mjs)
-// is one. A contract of TDD-exempt items only (a docs slice) is
+// is one, and so is a slice with JS/TS tests and no usable ast-grep. A contract of TDD-exempt items only (a docs slice) is
 // checked like any other, with a `diagnostic:` line saying so and no `reprove:` lines;
 // a contract with neither behaviors nor exemptions is a broken call.
 //
@@ -66,8 +72,8 @@ import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { sinceBase } from "./changed-tests.mjs";
 import { earlierProofs, testFilesNamed } from "./earlier-proofs.mjs";
-import { pythonFacts } from "./facts/python-session.mjs";
 import { locatedTests, runFactsShadow } from "./facts/shadow.mjs";
+import { testFacts } from "./facts/test-facts.mjs";
 import { isMain } from "./is-main.mjs";
 import { loadOdinConfig } from "./odin-config.mjs";
 import { proofLineage } from "./proof-lineage.mjs";
@@ -79,10 +85,12 @@ import {
 } from "./refactor-pins.mjs";
 import { lastName, renameHistory } from "./rename-history.mjs";
 import {
+	computedHint,
 	describeTitlesIn,
 	git,
 	holdsIn,
 	idsIn,
+	isUnread,
 	queueTests,
 	repoViews,
 	resolveTestPath,
@@ -143,8 +151,8 @@ const parseArgs = (argv) => {
 };
 
 /** The finding for one test at its resolved file, or null when it holds. A titled test
-    needs its title in the file (a Python file whose facts are broken cannot tell, and is
-    listed as unchecked instead); a whole-file test of a non-pin behavior needs the slice
+    needs its title in the file (one the facts cannot tell is listed as unchecked
+    instead); a whole-file test of a non-pin behavior needs the slice
     to have changed the file, since no title says what the slice wrote. */
 const resolvedFinding = (repo, b, { title, path: written }, path) => {
 	if (title === undefined)
@@ -152,7 +160,7 @@ const resolvedFinding = (repo, b, { title, path: written }, path) => {
 			? null
 			: `untouched-test-file: ${b.id} ${written}`;
 	return holdsIn(repo, path, title) === false
-		? `missing-test-title: ${b.id} ${written} :: ${title}`
+		? `missing-test-title: ${b.id} ${written} :: ${title}${computedHint(repo, [path])}`
 		: null;
 };
 
@@ -188,32 +196,29 @@ const testOutcome = (repo, b, test) => {
 	};
 };
 
+/** The test files the slice changed that `repo` holds. */
+const changedTests = (repo) =>
+	[...repo.changed].filter((path) => isTest(path) && repo.tree.has(path));
+
 /** A behavior's tests when its contract names none: the titles starting with its ID in
     the test files the slice changed. Only changed files are searched, so the same ID in
     another feature's tests never counts. */
 const testsById = (repo, b) =>
-	[...repo.changed]
-		.filter((path) => isTest(path) && repo.tree.has(path))
-		.flatMap((path) =>
-			titlesIn(repo, path, b.id).map((title) => ({
-				title,
-				path,
-			})),
-		);
+	changedTests(repo).flatMap((path) =>
+		titlesIn(repo, path, b.id).map((title) => ({ title, path })),
+	);
 
 /** A diagnostic per describe titled by a behavior's ID in the test files the slice
     changed, when the behavior has no Test line: such a title is no test (odin#68). */
 const describeNotes = (repo, b) =>
 	b.hasTest
 		? []
-		: [...repo.changed]
-				.filter((path) => isTest(path) && repo.tree.has(path))
-				.flatMap((path) =>
-					describeTitlesIn(repo, path, b.id).map(
-						(title) =>
-							`${b.id}: describe title "${title}" in ${path} is not a test; title the tests inside it "${b.id}: ..." to re-prove them`,
-					),
-				);
+		: changedTests(repo).flatMap((path) =>
+				describeTitlesIn(repo, path, b.id).map(
+					(title) =>
+						`${b.id}: describe title "${title}" in ${path} is not a test; title the tests inside it "${b.id}: ..." to re-prove them`,
+				),
+			);
 
 /** The pytest node ids a Python title names in the file a contract path resolves to at
     the candidate, the title itself when it resolves to none. */
@@ -294,14 +299,16 @@ const withTests = (repo, b) => {
 
 /** True when a behavior has no test, and not because later slices retired it. */
 const hasNoTest = (b) => b.tests.length === 0 && !b.isSettled;
-
 /** The finding and diagnostic outcomes for one behavior at the candidate. A behavior
     with neither a Test line nor a changed test titled by its ID has no test. The tests
     found by ID of a refactor pin get its own checks, so a skipped one is lost. */
 const behaviorOutcomes = (repo, b) => {
 	const checked = () => b.tests.map((test) => testOutcome(repo, b, test));
 	if (b.hasTest) return checked();
-	if (hasNoTest(b)) return [{ finding: `no-test-line: ${b.id}` }];
+	if (hasNoTest(b)) {
+		const hint = computedHint(repo, changedTests(repo));
+		return [{ finding: `no-test-line: ${b.id}${hint}` }];
+	}
 	if (b.refactorPin) return checked();
 	return (b.lost ?? []).map(({ path, title }) => ({
 		finding: `missing-test-title: ${b.id} ${path} :: ${title}`,
@@ -474,8 +481,9 @@ const AMBIGUOUS_FIX =
     red revision or else on the slice's base, so a slice of several commits re-proves all
     of them; each ends in its runner (runners.mjs), else one `runner` diagnostic per
     reason says why: `{ reprove, runner }`, without the `reprove: ` / `diagnostic: `
-    prefixes, `reprove` a map of each line to the ids of the behaviors it proves. Each line is quoted for a POSIX shell (shell-word.mjs), so a title with
-    spaces stays one word. `repo` is the repository root and its checked
+    prefixes, `reprove` a map of each line to the ids of the behaviors it proves (none for
+    a test with no `id`). Each line is quoted for a POSIX shell (shell-word.mjs), so a
+    title with spaces stays one word. `repo` is the repository root and its checked
     .odin/config.json, `revs` the slice's `{ candidate, base }`. */
 const reprovePlan = (
 	{ root, config },
@@ -498,7 +506,8 @@ const reprovePlan = (
 			fix = AMBIGUOUS_FIX,
 		} = runnerTail(root, paths, { config });
 		const line = shellLine([...lead, ...words, ...tail]);
-		reprove.set(line, (reprove.get(line) ?? new Set()).add(id));
+		const ids = reprove.get(line) ?? new Set();
+		reprove.set(line, id === undefined ? ids : ids.add(id));
 		if (why)
 			whys.add(
 				`reprove lines need a runner: append -- <runner> with {report} and {tests} (${why})`,
@@ -512,11 +521,26 @@ const reprovePlan = (
 const callsOf = (kind, reprove) =>
 	[...reprove].map(([line, ids]) => ({ kind, line, behaviors: [...ids] }));
 
+/** The plain pins (`none - pin`), each with its titled tests in a file ast-grep cannot
+    read. Such a pin owes no run elsewhere, since its test is found there; here only a run
+    can tell. */
+const unreadPins = (repo, behaviors) => {
+	const isOwed = ({ title, path: written }) => {
+		const { path } = resolveTestPath(repo, written);
+		return title !== undefined && path !== undefined && isUnread(repo, path);
+	};
+	return behaviors
+		.filter((b) => b.pin && !b.refactorPin)
+		.map(({ id, tests }) => ({ id, tests: tests.filter(isOwed) }));
+};
+
 /** The re-proof plans of a contract: red calls for its behaviors that are no pin of
-    either kind, `--expect green` calls on the slice's base for its refactor pins, and the
-    runner's diagnostics of both: `{ reprove, reprovePin, calls, runner }`, `calls` the
-    lines of both with the behaviors each proves (callsOf). */
-const reprovePlans = (repo, revs, behaviors) => {
+    either kind, `--expect green` calls on the slice's base for its refactor pins and on
+    the candidate for `unread` (unreadPins, and earlier-proofs.mjs `owed` with no `id`: no
+    behavior of this contract), and the runner's diagnostics of both: `{ reprove,
+    reprovePin, calls, runner }`, `calls` the lines of both with the behaviors each proves
+    (callsOf). */
+const reprovePlans = (repo, revs, behaviors, unread) => {
 	const red = reprovePlan(
 		repo,
 		revs,
@@ -526,7 +550,13 @@ const reprovePlans = (repo, revs, behaviors) => {
 	const pins = reprovePlan(
 		repo,
 		revs,
-		behaviors.filter((b) => b.refactorPin).map((b) => ({ ...b, redAt: [] })),
+		[
+			...behaviors
+				.filter((b) => b.refactorPin)
+				.map((b) => ({ ...b, redAt: [] })),
+			// On the candidate itself: a base may lack a module the test's file imports.
+			...unread.map((b) => ({ ...b, redAt: [revs.candidate] })),
+		],
 		["--expect", "green"],
 	);
 	return {
@@ -590,13 +620,10 @@ const loadBehaviors = (options, cwd) => {
 	};
 };
 
-/** Where a contract path missing in a view was renamed to by the history of `base`
-    (rename-history.mjs lastName), or null; the history is read once, when first asked. */
-const renamedIn = (root, base) => {
-	const history = once(() => renameHistory(root, base));
-	return (view, written) =>
-		history().error ? null : lastName(history(), view.tree, written);
-};
+/** Where a contract path missing in a view was renamed to by the base's `history`
+    (rename-history.mjs lastName), or null. */
+const renamedIn = (history) => (view, written) =>
+	history().error ? null : lastName(history(), view.tree, written);
 
 /** findings, else partial when anything stays to be checked by hand (an unreadable Test
     line, an acknowledged touch of an earlier proof, an own test a later slice settled), else
@@ -608,8 +635,8 @@ const headline = (findings, pending) => {
 
 const REQUIRED_OPTIONS = ["artifact", "slice", "base", "candidate", "cwd"];
 
-/** The result with what the Python facts session `facts` noted (a text scanner answer
-    used, a file Python cannot parse) listed as unchecked: such a run is never clean. */
+/** The result with what the facts session `facts` noted (a text scanner answer used for
+    Python, a file its parser cannot read) listed as unchecked: such a run is never clean. */
 const withFactsNotes = (result, facts) => {
 	const notes = facts.notes().map(({ path, why }) => `${path}: ${why}`);
 	if (notes.length === 0) return result;
@@ -622,17 +649,18 @@ const withFactsNotes = (result, facts) => {
 
 /** The checks of one call, with the diagnostics in their print order: the contract's and
     the tests' (`checks`) before the re-proof plan, the runner's (`runner`) after it.
-    Python tests are read through one facts session (facts/python-session.mjs), its
-    venvs looked up where the runners are. Throws on a broken call. */
+    Python and JS/TS tests are read through one facts session (facts/test-facts.mjs), its
+    venvs looked up where the runners are. Throws on a broken call, and when a JS/TS test
+    is asked about and there is no ast-grep to read it (facts/js-session.mjs). */
 const preflight = (options, cwd) => {
 	const repo = resolveRepo(cwd, options);
 	const config = loadOdinConfig(repo.root);
 	const facts =
 		options.facts ??
-		pythonFacts({
+		testFacts({
 			root: repo.root,
 			venvRoot: options.runnerRoot ?? repo.root,
-			configured: config.facts.python,
+			facts: config.facts,
 		});
 	const views = repoViews(repo.root, repo.base, repo.candidate, facts);
 	const result = checks(options, cwd, { ...repo, config, views });
@@ -647,13 +675,14 @@ const checks = (options, cwd, { root, candidate, base, config, views }) => {
 	const { behaviors, diagnostics } = loadBehaviors(options, cwd);
 	const artifact = resolve(cwd, options.artifact);
 	const order = earlierSlices({ artifact, slice: options.slice, root, base });
-	// Every Python test file this run asks about goes in the facts' first call: the
+	const renames = once(() => renameHistory(root, base));
+	// Every test file this run asks about goes in the facts' first call: the
 	// changed ones (repoViews) and the ones its own and the earlier slices' files name,
 	// followed to where a later commit renamed them (earlier-proofs.mjs follows them too).
 	queueTests(
 		views,
 		testFilesNamed([artifact, ...order.owners]),
-		renamedIn(root, base),
+		renamedIn(renames),
 	);
 	const call = {
 		...options,
@@ -671,7 +700,7 @@ const checks = (options, cwd, { root, candidate, base, config, views }) => {
 		behaviors,
 		lineage.ownTests(sliceNames(options.slice, artifact)),
 	);
-	const earlier = earlierProofs({ ...call, config, lineage });
+	const earlier = earlierProofs({ ...call, config, lineage, renames });
 	const findings = [
 		...tests.findings,
 		...redFindings(root, behaviors),
@@ -690,7 +719,10 @@ const checks = (options, cwd, { root, candidate, base, config, views }) => {
 	// Runners only: a snapshot worktree lacks the caller's gitignored installs
 	// (node_modules, .venv), while everything else stays read from `root`.
 	const runners = { root: options.runnerRoot ?? root, config };
-	const plan = reprovePlans(runners, { candidate, base }, tests.behaviors);
+	const plan = reprovePlans(runners, { candidate, base }, tests.behaviors, [
+		...unreadPins(views.candidate, tests.behaviors),
+		{ tests: earlier.owed },
+	]);
 	const rerunPin = rerunPinLines(runners, tests.behaviors, (written) =>
 		resolveTestPath(views.candidate, written),
 	);
@@ -733,9 +765,9 @@ const checks = (options, cwd, { root, candidate, base, config, views }) => {
     `ownSettled` counts the behaviors whose own tests a later slice renamed or retired.
     `artifact` and `evidence` paths resolve from `cwd` and are named as given. The
     optional absolute `runnerRoot` is where the re-proof lines' runners are looked
-    up (default: the repository root of `cwd`). The optional `facts` is the Python facts
-    session to read Python tests with (facts/python-session.mjs; default: a new one over
-    the repository, its venvs looked up where the runners are). Throws on a broken call (a missing
+    up (default: the repository root of `cwd`). The optional `facts` is the facts session
+    to read the tests with (facts/session.mjs; default: a new one over the repository, its
+    venvs looked up where the runners are). Throws on a broken call (a missing
     option, no repository, an unknown revision, a contract that cannot be read); it
     never returns a result for one. */
 export const runPreflight = ({ evidence = [], ...options }) => {

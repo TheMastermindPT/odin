@@ -4,7 +4,7 @@
 // git path. No git path is ever used as a file system path, so every one survives the
 // round trip: folders that differ only in case, a Windows reserved name, a backslash in
 // a name, a dot folder. Every `ast-grep-ignore` is overwritten by the same-length inert
-// `odin-no-ignore!`, so lines and columns stay put (R2).
+// `odin-no-ignore!` (ast-grep-safe.mjs), so lines and columns stay put (R2).
 // A target is `unsure`, never written, when it is a link, has a `.` or `..` part (by `/`
 // or `\`), is over MAX_BLOB_BYTES or cannot be read by git, is binary, is not strict
 // UTF-8, or is a Git LFS pointer: ast-grep would skip or misread it silently. An empty
@@ -14,6 +14,7 @@
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { withoutIgnores } from "../skills/_shared/ast-grep-safe.mjs";
 import { looksBinary } from "../skills/_shared/lane.mjs";
 import {
 	blobSizes,
@@ -34,11 +35,9 @@ export type FlatExport = {
 	readonly unsure: ReadonlySet<GitPath>;
 };
 
-const IGNORE_TOKEN = Buffer.from("ast-grep-ignore");
 /** How a Git LFS pointer starts, whatever its line ends (as git-rev.ts reads it). */
 const LFS_POINTER = Buffer.from("version https://git-lfs.github.com/spec/v1");
 const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true });
-const INERT_TOKEN = Buffer.from("odin-no-ignore!");
 
 /** The extension of `path`'s last part, lower case, or null when it has none: a part
     with no dot, or whose only dot leads it (`.ts` is a dotfile, not TypeScript). */
@@ -53,18 +52,6 @@ const climbs = (path: GitPath): boolean =>
 	path
 		.split(/[\\/]/)
 		.some((part) => part === "" || part === "." || part === "..");
-
-/** `bytes` with every `ast-grep-ignore` overwritten by the same-length inert token. */
-const neutralized = (bytes: Buffer): Buffer => {
-	const out = Buffer.from(bytes);
-	for (
-		let at = out.indexOf(IGNORE_TOKEN);
-		at >= 0;
-		at = out.indexOf(IGNORE_TOKEN, at)
-	)
-		INERT_TOKEN.copy(out, at);
-	return out;
-};
 
 /** The bytes of each target that can be read whole; a link has none. */
 const readTargets = (repo: GitRepo, targets: readonly Target[]) => {
@@ -117,7 +104,7 @@ export const exportFlat = (
 			continue;
 		}
 		const flat = `f${pathOf.size}.${extOf(target.path)}`;
-		writeFileSync(join(dir, flat), neutralized(bytes));
+		writeFileSync(join(dir, flat), withoutIgnores(bytes));
 		pathOf.set(flat, target.path);
 		flatOf.set(target.path, flat);
 	}

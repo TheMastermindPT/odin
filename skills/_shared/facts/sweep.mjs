@@ -11,7 +11,8 @@
 // never touched). A pytest setting that changes which files are tests (`testpaths`,
 // `python_files`) is named, not read: Odin has no reader for it.
 //
-// Importable: sweepFacts.
+// Importable: sweepFacts, and for the JS/TS sweep (facts/js-sweep.mjs) differenceOf,
+// trackedPaths, trackedFiles.
 
 import { readFileSync } from "node:fs";
 import { join, posix, relative } from "node:path";
@@ -38,7 +39,7 @@ const astIds = (facts) =>
 		: [];
 
 /** What the two engines disagree on in a disagreement line. */
-const differenceOf = ({ scanner, adapter }) => {
+export const differenceOf = ({ scanner, adapter }) => {
 	const ast = adapter.value;
 	if (!scanner.found) return "missing in scanner";
 	if (!ast.found) return "missing in ast";
@@ -65,11 +66,10 @@ const settingNotes = (top) =>
 			: [];
 	});
 
-/** The tracked pytest files under `folder` of the repository at `top`, read from disk:
-    `{ files, unreadable }`, each unreadable one `{ path, why }`. */
-const testFiles = (top, folder) => {
+/** The tracked paths under `folder` of the repository at `top`, root-relative. */
+export const trackedPaths = (top, folder) => {
 	const rel = relative(top, folder).split("\\").join("/");
-	const paths = pathList(top, [
+	return pathList(top, [
 		"-c",
 		"core.quotepath=off",
 		"ls-files",
@@ -77,7 +77,15 @@ const testFiles = (top, folder) => {
 		"--cached",
 		"--",
 		`:(literal)${rel === "" ? "." : rel}`,
-	]).filter((path) => TEST_FILE.test(posix.basename(path)));
+	]);
+};
+
+/** The tracked files under `folder` of the repository at `top` whose name `isTest`
+    accepts, read from disk: `{ files, unreadable }`, each unreadable one `{ path, why }`. */
+export const trackedFiles = (top, folder, isTest) => {
+	const paths = trackedPaths(top, folder).filter((path) =>
+		isTest(posix.basename(path)),
+	);
 	const files = [];
 	const unreadable = [];
 	for (const path of paths) {
@@ -141,7 +149,9 @@ const brokenFiles = (lines) => {
     log lines (disagreements carry `differs`), the summary last with the sweep's counts.
     `spawn` stands in for spawnSync in tests. Throws when git cannot list the files. */
 export const sweepFacts = ({ top, folder = top, spawn }) => {
-	const { files, unreadable } = testFiles(top, folder);
+	const { files, unreadable } = trackedFiles(top, folder, (name) =>
+		TEST_FILE.test(name),
+	);
 	const asked = files.map((f) => ({ ...f, titles: titlesOf(f.source) }));
 	const configured = loadOdinConfig(top).facts.python;
 	const logged = compareFiles(asked, {

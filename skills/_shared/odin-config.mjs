@@ -48,10 +48,12 @@
 // environment variable holding the Postgres URL of architectural-review's DB runtime
 // evidence; null (not configured) when left out.
 //
-// `facts` holds `{ shadow?, python? }`: `shadow` true runs the text scanner beside the
-// Python facts adapter and logs where they disagree (facts/shadow.mjs); false when left
-// out. `python` is the interpreter the adapter runs (a path from the repository root),
-// before any it would look for (facts/python-find.mjs); looked up when left out.
+// `facts` holds `{ shadow?, python?, astGrep? }`: `shadow` true runs the text scanner
+// beside the parsers that decide, Python's `ast` and, for JS/TS tests, ast-grep, and
+// logs where they disagree (facts/shadow.mjs); false when left out. `python` is the
+// interpreter that reads Python and `astGrep` the ast-grep (each a path from the repository
+// root), before any it would look for (facts/python-find.mjs, facts/ast-grep-find.mjs);
+// looked up when left out.
 //
 // `run` holds `{ max_features? }`: how many features `odin run` moves at once in this
 // repository, 1 to 4 (src/run-limit.ts); 2 when left out. `odin map plan` reads it too.
@@ -503,9 +505,11 @@ const architectureOf = (section) => {
 
 // `facts`: `shadow` true runs the text scanner beside the Python facts adapter, which
 // decides (facts/shadow.mjs). Off when left out. `python`: the adapter's interpreter, a
-// path from the repository root; looked up (facts/python-find.mjs) when left out.
+// path from the repository root; looked up (facts/python-find.mjs) when left out. For
+// JS/TS tests ast-grep decides, the one `astGrep` names the same way, outside the
+// repository; looked up on PATH when left out (facts/ast-grep-find.mjs).
 const FACTS_DEFAULTS = { shadow: false };
-export const FACTS_KEYS = [...Object.keys(FACTS_DEFAULTS), "python"];
+export const FACTS_KEYS = [...Object.keys(FACTS_DEFAULTS), "python", "astGrep"];
 const FACTS_EXAMPLE = ` — example: ${JSON.stringify({ shadow: true })}`;
 
 const FACTS_FIELDS = [
@@ -519,6 +523,12 @@ const FACTS_FIELDS = [
 		(value) => typeof value === "string" && value.trim() !== "",
 		(value) =>
 			`must be a path to a Python interpreter, got ${JSON.stringify(value)}`,
+	],
+	[
+		"astGrep",
+		(value) => typeof value === "string" && value.trim() !== "",
+		(value) =>
+			`must be a path to an ast-grep binary, got ${JSON.stringify(value)}`,
 	],
 ];
 
@@ -980,13 +990,17 @@ const isFolderAt = (root, folder) =>
 	statSync(join(root, folder), { throwIfNoEntry: false })?.isDirectory() ===
 	true;
 
-/** `facts` with `python` found from `root`, else from the main checkout: a gitignored
-    venv is usually only there. In neither, as written. */
+/** `facts` with `python` and `astGrep` found from `root`, else from the main checkout: a
+    gitignored venv is usually only there, and a path beside it counts from there. In
+    neither, as written. */
 const factsFrom = (facts, root, main) => {
-	const { python } = facts;
-	if (python === undefined || existsSync(resolve(root, python))) return facts;
-	const shared = resolve(main, python);
-	return existsSync(shared) ? { ...facts, python: shared } : facts;
+	const fromMain = ["python", "astGrep"].flatMap((key) => {
+		const path = facts[key];
+		if (path === undefined || existsSync(resolve(root, path))) return [];
+		const shared = resolve(main, path);
+		return existsSync(shared) ? [[key, shared]] : [];
+	});
+	return { ...facts, ...Object.fromEntries(fromMain) };
 };
 
 /** The checked `config` of the main checkout `main` as it counts at `root`: without its

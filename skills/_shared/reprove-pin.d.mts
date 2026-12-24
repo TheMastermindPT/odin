@@ -9,5 +9,7 @@ export type PinVerdict =
 	  }
 	| { readonly broken: string };
 
+export declare const UNREAD_WAYS: string;
+
 /** A refactor pin's verdict on a `--expect green` re-proof result. */
 export declare const pinVerdict: (result: ReproveResult) => PinVerdict;

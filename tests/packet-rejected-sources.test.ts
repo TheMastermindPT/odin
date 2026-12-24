@@ -11,10 +11,12 @@ import { realPosix } from "../skills/_shared/real-path.mjs";
 import { readSources } from "../src/packet-rejected-sources.ts";
 import type { AbsPath } from "../src/packet-types.ts";
 
+type NodeFs = typeof import("node:fs");
+
 const failing = vi.hoisted(() => ({ readdir: "", stat: "" }));
 
 vi.mock("node:fs", async (importOriginal) => {
-	const real = await importOriginal<typeof import("node:fs")>();
+	const real = await importOriginal<NodeFs>();
 	const denied = (path: unknown) => {
 		const error = new Error(
 			`EACCES: permission denied, scandir '${String(path)}'`,

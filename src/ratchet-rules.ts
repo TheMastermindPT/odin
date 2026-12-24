@@ -28,6 +28,7 @@
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { NO_IGNORE } from "../skills/_shared/ast-grep-safe.mjs";
 import {
 	matchesGlob,
 	type RatchetEntry,
@@ -70,14 +71,6 @@ export type Counted = {
 const MAX_PLACES = 10;
 const SLOW_MS = 5000;
 const UNAVAILABLE = "unavailable: ast-grep";
-const NO_IGNORE = [
-	"hidden",
-	"dot",
-	"exclude",
-	"global",
-	"parent",
-	"vcs",
-].flatMap((kind) => ["--no-ignore", kind]);
 /** One rule file read for its entry. */
 type Loaded = { readonly entry: RuleRatchetEntry; readonly file: RuleFile };
 

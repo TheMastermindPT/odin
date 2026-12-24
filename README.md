@@ -18,6 +18,8 @@ Run these in Claude Code, one at a time:
 
 Then restart Claude Code. You need [Node.js 24 or newer](https://nodejs.org) and Git. Odin works on Windows, macOS and Linux.
 
+If your project has JavaScript or TypeScript tests, you also need [ast-grep](https://ast-grep.github.io/guide/quick-start.html), installed for your computer and not only in the project: `npm i @ast-grep/cli -g`, or `brew install ast-grep` on macOS. `odin doctor` tells you if it is missing.
+
 **Type this first:**
 
 - I have an idea: `/odin:discover` and your idea

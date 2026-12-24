@@ -4,7 +4,7 @@
 // functions `test_<id>` or `test_<id>_<more>` (D30, D31 of the Python-support design). In
 // any other file a title is a whole string literal in any quote style.
 //
-// Importable (pure): escapeRegExp, isPython, hasTitle, pythonNodeIds, testIds,
+// Importable (pure): escapeRegExp, isPython, hasTitle, escapedFor, isWrittenTitle, pythonNodeIds, testIds,
 // titlesStartingWith, isTitledBy, enclosingClasses, enclosingClassLines, PY_DEF, indentOf,
 // pythonDefIds.
 
@@ -112,6 +112,15 @@ const hasQuoted = (source, title) =>
 	].some(([quote, escaped]) =>
 		source.includes(quote + title.replaceAll(quote, escaped) + quote),
 	);
+
+/** `title` as it is written between two `quote`s. */
+export const escapedFor = (title, quote) =>
+	title.replaceAll("\\", "\\\\").replaceAll(quote, `\\${quote}`);
+
+/** True when a string written `raw` between two `quote`s is `title` as a whole: as the
+    title reads, or as it is written. */
+export const isWrittenTitle = ({ raw, quote }, title) =>
+	raw === escapedFor(title, quote) || raw === title;
 
 /** True when the file at `path` holds the test `title`: a `.py` file by its definitions,
     any other by a quoted title. */

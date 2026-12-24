@@ -3,10 +3,138 @@
 // its body across blank lines, comments and a multi-line header.
 
 import { describe, expect, it } from "vitest";
-import { locateTest } from "../skills/_shared/test-ranges.mjs";
+import {
+	locateTest,
+	scanTests,
+	testFrame,
+} from "../skills/_shared/test-ranges.mjs";
+import { FAR_HEADS } from "./helpers/far-heads.mjs";
+import { scaled } from "./helpers/timeout.mjs";
 
 const TITLE = "B1: parses a line";
 const q = JSON.stringify(TITLE);
+
+describe("locateTest: a comment is never part of a call's name", () => {
+	const call = `(${q}, () => {});`;
+	it.each([
+		["a line comment ending in a dot", `// Read before it.\nit${call}`, 2],
+		["one ending in ?.", `// Is it?.\nit${call}`, 2],
+		["one ending in a bracket", `// (see it)\nit${call}`, 2],
+		["a block comment ending in a dot", `/* Read it. */ it${call}`, 1],
+		["a doc comment", `/**\n * Read it.\n */\nit${call}`, 4],
+		["a name ending in skip", `// Not describe.skip.\nit${call}`, 2],
+		["one between the name and its parenthesis", `it // why.\n${call}`, 1],
+		["one before a modifier", `it /* a. */ .only${call}`, 1],
+		["one after the dot", `it. // only x\nonly${call}`, 1],
+		["one after a table", `it.each([1]) // rows.\n${call}`, 1],
+		["one after a tagged table", `it.each\`a\` /* rows. */ ${call}`, 1],
+		["one before the title", `it(// why.\n${q}, () => {});`, 1],
+		["one in type arguments", `it.each</* as is */ Row>([])${call}`, 1],
+	])("%s hides no test", (_name, code, first) => {
+		expect(locateTest(`foo();\n${code}\n`, TITLE, "a.test.ts")).toMatchObject({
+			ok: true,
+			found: true,
+			lines: [first + 1, code.split("\n").length + 1],
+			skipped: false,
+		});
+	});
+
+	it("a comment after a describe's name keeps its skip", () => {
+		const code = `describe.skip // off.\n("g", () => { it${call} });\n`;
+		expect(locateTest(code, TITLE, "a.test.ts")).toMatchObject({
+			found: true,
+			skipped: "unconditional",
+		});
+	});
+
+	it("a comment before an unbraced loop's body still shows the loop", () => {
+		const code = `for (const a of b) // each one.\n\tit${call}\n`;
+		expect(testFrame(code, TITLE, "a.test.ts").unseen).toBe(
+			"it is made inside a loop or another block",
+		);
+	});
+
+	it.each([
+		["a regular expression", `/x/.test(${q});`],
+		["an optional member", `a?.it(${q});`],
+		["a member of an element", `a[0].test(${q}, { a: 1 });`],
+		["a member after a comment", `a() // c.\n  .test(${q});`],
+		["a value in brackets", `a.test(${q}, (b));`],
+		["a word that holds no function", `a.test(${q}, null);`],
+	])("test on %s with no function is a method, no test", (_name, code) => {
+		expect(locateTest(`${code}\n`, TITLE, "a.test.ts")).toMatchObject({
+			ok: true,
+			found: false,
+		});
+	});
+
+	it.each([
+		...FAR_HEADS,
+		`require("node:test") // it.\n\t.test`,
+		`(await import("vitest") as Any).it`,
+	])(
+		"a test on what Odin does not know (%s) is found when a function follows, with its skip",
+		(callee) => {
+			const at = (code) => locateTest(code, TITLE, "a.test.mts");
+			expect(at(`${callee}${call}`)).toMatchObject({
+				found: true,
+				skipped: false,
+			});
+			expect(at(`${callee}.skip${call}`)).toMatchObject({
+				found: true,
+				skipped: "unconditional",
+			});
+		},
+	);
+
+	it.each([
+		["a plain name", `a.it(${q}, fn);`],
+		["an options object before it", `a.it(${q}, { b: { c: 1 } }, () => {});`],
+		["a type", `a.it(${q}, (b: C): void => {});`],
+		["a table before the title", `a.it.each([1])(${q}, (b) => {});`],
+	])("a function counts as one with %s", (_name, code) => {
+		expect(locateTest(code, TITLE, "a.test.ts").found).toBe(true);
+	});
+
+	it("a describe on what Odin does not know skips its tests, and is no test", () => {
+		const code = `a.describe.skip("g", () => { it${call} });\n`;
+		expect(locateTest(code, TITLE, "a.test.ts").skipped).toBe("unconditional");
+		expect(locateTest(code, "g", "a.test.ts")).toMatchObject({
+			found: false,
+			describe: true,
+		});
+	});
+
+	it.each([
+		["a space around its dots", `it . only${call}`, true],
+		["a longer name", `submit${call}`, false],
+		["a dollar name", `$it${call}`, false],
+	])("a name with %s is read whole", (_name, code, found) => {
+		expect(locateTest(code, TITLE, "a.test.ts").found).toBe(found);
+	});
+
+	it(
+		"a file with thousands of tests is scanned in near linear time",
+		() => {
+			const tests = Array.from(
+				{ length: 4000 },
+				(_, i) => `it("t${i}", () => { expect(${i}).toBe(${i}); });`,
+			);
+			const source = `describe("d", () => {\n${tests.join("\n")}\n});\n`;
+			const started = performance.now();
+			const scan = scanTests(source, "a.test.js");
+			const lines = scan.titles().map((title) => scan.locate(title).lines[0]);
+			expect(lines).toEqual(tests.map((_, i) => i + 2));
+			expect(performance.now() - started).toBeLessThan(scaled(4000));
+		},
+		scaled(300_000),
+	);
+
+	it("a test spread into a list is still one", () => {
+		const found = locateTest(`[...it${call.slice(0, -1)}];\n`, TITLE, "a.ts");
+		expect(found).toMatchObject({ ok: true, found: true });
+	});
+});
 
 describe("locateTest: only a test-registration call holds a JS/TS title", () => {
 	it.each([

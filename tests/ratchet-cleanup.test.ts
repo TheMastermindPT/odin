@@ -11,6 +11,8 @@ import { useFakeAstGrep } from "./helpers/fake-ast-grep.ts";
 import { ratchet, repoWith, ruleEntry } from "./helpers/rule-ratchet.ts";
 import { scaled } from "./helpers/timeout.mjs";
 
+type NodeFs = typeof import("node:fs");
+
 const fs = vi.hoisted(() => ({
 	failRemove: false,
 	removed: [] as { path: string; options: unknown }[],
@@ -18,7 +20,7 @@ const fs = vi.hoisted(() => ({
 }));
 
 vi.mock("node:fs", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("node:fs")>();
+	const actual = await importOriginal<NodeFs>();
 	const rmSync: typeof actual.rmSync = (path, options) => {
 		const at = String(path);
 		if (at.includes(TEMP_PREFIX.rules)) {
@@ -38,7 +40,7 @@ vi.mock("node:fs", async (importOriginal) => {
 const TIMEOUT = scaled(60_000);
 
 afterEach(async () => {
-	const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
+	const actual = await vi.importActual<NodeFs>("node:fs");
 	for (const dir of fs.kept)
 		actual.rmSync(dir, { recursive: true, force: true });
 	fs.failRemove = false;

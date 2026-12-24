@@ -29,12 +29,23 @@
 
 import { readFileSync } from "node:fs";
 import { posix } from "node:path";
-import { alteredState, openStep, testKey } from "./proof-state.mjs";
-import { lastName, renameHistory } from "./rename-history.mjs";
-import { idsIn, resolveTestPath, titlesIn } from "./repo-view.mjs";
+import {
+	alteredState,
+	mayNotRun,
+	openStep,
+	pathAfter,
+	testKey,
+} from "./proof-state.mjs";
+import { lastName } from "./rename-history.mjs";
+import {
+	computedHint,
+	idsIn,
+	resolveTestPath,
+	titlesIn,
+} from "./repo-view.mjs";
 import { runnerFor } from "./runners.mjs";
 import { shellLine } from "./shell-word.mjs";
-import { once, sliceNames } from "./slice-order.mjs";
+import { sliceNames } from "./slice-order.mjs";
 import { isTest } from "./source-vocab.mjs";
 import { contractSections, parseTestContract } from "./test-contract.mjs";
 import { isPython, isTitledBy } from "./test-titles.mjs";
@@ -199,8 +210,19 @@ const ownedTests = (ctx, path) => {
 
 // ---- what became of an altered test ----
 
-/** The tests of `ctx.tests` the diff altered: `[{ tracked, state }]`, with a diagnostic for
-    one that cannot be judged. */
+const OWES = {
+	line: "so each of its tests owes a Touches line or a recorded green run",
+	run: "and something in it may skip a test, so each of its tests owes a recorded green run, also with a Touches line",
+};
+
+/** What a test whose file ast-grep cannot read on a side owes: a green `run` when a skip,
+    todo or only may keep it from running, else a Touches `line` or that run. */
+const owedFor = (ctx, { file }) =>
+	mayNotRun(ctx.step, pathAfter(ctx.step, file)) ? "run" : "line";
+
+/** The tests of `ctx.tests` the diff altered: `[{ tracked, state, owes }]`, with a
+    diagnostic for one that cannot be judged; `owes` (owedFor) only when ast-grep cannot
+    read its file on a side. */
 const alteredTests = (ctx) =>
 	ctx.tests.flatMap((tracked) => {
 		const said = alteredState(ctx.step, tracked);
@@ -210,11 +232,15 @@ const alteredTests = (ctx) =>
 			ctx.diagnostics.add(
 				`earlier proof ${note}: ${tracked.slice} ${tracked.file} :: ${tracked.test}`,
 			);
+		const owes =
+			unscanned === undefined || isPython(tracked.file)
+				? undefined
+				: owedFor(ctx, tracked);
 		if (unscanned)
 			ctx.diagnostics.add(
-				`earlier proof file cannot be scanned at ${unscanned}, read as touched whole: ${tracked.file}`,
+				`earlier proof file cannot be scanned at ${unscanned}, ${OWES[owes] ?? "read as touched whole"}: ${tracked.file}`,
 			);
-		return note ? [] : [{ tracked, state }];
+		return note ? [] : [{ tracked, state, owes }];
 	});
 
 /** The state of a lost test a line settles (`end`, proof-lineage.mjs settleLost). */
@@ -337,9 +363,14 @@ const entryOf = (ctx, tracked, state) => {
 	return entry;
 };
 
-const findingOf = (entry) => {
-	if (entry.state === "lost")
-		return `earlier-proof-lost: ${describeTest(entry)}`;
+const findingOf = (ctx, entry) => {
+	if (entry.state === "lost") {
+		const hint =
+			entry.test === undefined
+				? ""
+				: computedHint(ctx.step.candidate, [pathAfter(ctx.step, entry.file)]);
+		return `earlier-proof-lost: ${describeTest(entry)}${hint}`;
+	}
 	return entry.acknowledged
 		? null
 		: `earlier-proof-touched: ${describeTest(entry)} (no Touches line)`;
@@ -353,10 +384,13 @@ const unique = (tests) => {
 	});
 };
 
-/** The cross-slice check of one preflight call: `{ entries, findings, diagnostics,
-    acknowledged }` (the count of acknowledged touches, renames and retirements, which make
+/** The cross-slice check of one preflight call: `{ entries, owed, findings, diagnostics,
+    acknowledged }` (`owed` the tests, `{ path, title }`, in a file ast-grep cannot read
+    that owe a recorded green run, no finding: no Touches line acknowledges them, or a skip
+    may keep them from running; the count of acknowledged touches, renames and retirements, which make
     the outcome partial). `order` is slice-order.mjs's earlierSlices, `views` the
-    preflight's views of the base and candidate trees, `lineage` proof-lineage.mjs's. Throws
+    preflight's views of the base and candidate trees, `lineage` proof-lineage.mjs's and
+    `renames()` the base's rename history (rename-history.mjs), read when first asked. Throws
     on a broken call (an approval or an acceptance that cannot be told). */
 export const earlierProofs = ({
 	root,
@@ -368,6 +402,7 @@ export const earlierProofs = ({
 	views,
 	order,
 	lineage,
+	renames,
 }) => {
 	const { owners } = order;
 	const ctx = {
@@ -378,27 +413,39 @@ export const earlierProofs = ({
 		lineage,
 		base: views.base,
 		step: openStep({ root, base, candidate, views }),
-		renames: once(() => renameHistory(root, base)),
+		renames,
 		diagnostics: lineage.diagnostics,
 	};
 	for (const d of order.diagnostics) ctx.diagnostics.add(d);
 	if (owners.length === 0)
 		return {
 			entries: [],
+			owed: [],
 			findings: [],
 			diagnostics: [...ctx.diagnostics],
 			acknowledged: 0,
 		};
 	ctx.tests = unique(owners.flatMap((path) => ownedTests(ctx, path)));
 	lineage.readOwn();
-	const entries = alteredTests(ctx).map((item) =>
-		entryOf(ctx, item.tracked, afterLines(ctx, item)),
-	);
+	const altered = alteredTests(ctx).map((item) => ({
+		...item,
+		entry: entryOf(ctx, item.tracked, afterLines(ctx, item)),
+	}));
+	// Unread and not acknowledged is no finding: the run it owes settles it.
+	const entries = altered
+		.filter(({ owes, entry }) => owes === undefined || entry.acknowledged)
+		.map(({ entry }) => entry);
+	const isOwed = ({ owes, entry }) =>
+		owes === "run" || (owes === "line" && !entry.acknowledged);
 	if (entries.some((e) => e.state === "lost"))
 		lineage.noteLost(ctx.tests.map(({ file, test }) => ({ file, test })));
 	return {
 		entries,
-		findings: entries.map(findingOf).filter(Boolean),
+		owed: altered.filter(isOwed).map(({ tracked }) => ({
+			path: pathAfter(ctx.step, tracked.file),
+			title: tracked.test,
+		})),
+		findings: entries.map((entry) => findingOf(ctx, entry)).filter(Boolean),
 		diagnostics: [...ctx.diagnostics],
 		acknowledged: entries.filter((e) => e.acknowledged).length,
 	};

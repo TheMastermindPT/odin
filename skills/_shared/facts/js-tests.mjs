@@ -1,0 +1,225 @@
+// facts/js-tests.mjs: the tests of one JS/TS file, from what ast-grep found in it
+// (facts/js-rules.mjs, each call read by facts/js-calls.mjs), and what they say of a title.
+//
+//   - A test is a call whose name registers one (js-test-names.mjs, and Playwright's
+//     `test.fail`), its lines from that name to the closing parenthesis. A call on a table
+//     (`it.each(…)(…)`) is one test, its title as written. On anything Odin does not know
+//     (`runner().it(…)`) it is one when a function follows the title.
+//   - It is skipped by its own name, by the name of any test or describe around it, and by
+//     a `test.skip(…)` or `test.fixme(…)` call standing in it, in a describe around it or in
+//     the file: without an argument, and not under an `if`, always; else conditionally.
+//     `gated` marks a test only such a condition skips.
+//   - A title is a whole string or template literal, as written between its quotes; the
+//     `${…}` parts of a template are kept (`filled` is the title with each as `${x}`).
+//     Any other first argument is a test whose title is not written out.
+//   - `around` is the callee of every describe or test around it, and `unseen` why neither
+//     it nor the test's text shows all it runs over (test-tables.mjs).
+//
+// What cannot be told is `unsure` with its reason, never a guess: a file ast-grep did not
+// finish or found an error in, a call that does not end in `)`, a name with a part Odin
+// does not know, a skip in a function that runs when something calls it, and a title no
+// test holds in a file where some title is not written out.
+//
+// Importable (pure): fileFacts, titledTests, answeringTest, jsAnswer.
+
+import { skipOfName, strongest } from "../js-test-names.mjs";
+import { IN_BLOCK, IN_TABLE, isLiteralJsTable } from "../test-tables.mjs";
+import { isWrittenTitle } from "../test-titles.mjs";
+import { holds, readCalls } from "./js-calls.mjs";
+
+/** The innermost of `scopes` around `node`, or undefined: the file. */
+const scopeOf = (node, scopes) =>
+	scopes
+		.filter((scope) => holds(scope, node))
+		.sort((a, b) => a.start - b.start)
+		.at(-1);
+
+/** What each `test.skip(…)` call does to the scope it stands in: `{ scope, skipped }`, or
+    `{ scope, unsure }` for one in a named function that is no test's own body. */
+const annotationsOf = (read, scopes, { guarded, helpers }) =>
+	read
+		.filter(({ kind }) => kind === "annotation")
+		.map((call) => {
+			const scope = scopeOf(call, scopes);
+			if (helpers.has(call.start) && scope?.kind !== "test")
+				return {
+					scope,
+					unsure: `a skip in a named function at line ${call.lines[0]} may skip it`,
+				};
+			const always = call.first === null && !guarded.has(call.start);
+			return { scope, skipped: always ? "unconditional" : "conditional" };
+		});
+
+/** How a test is skipped, by the names `calls` and the skip calls `marks` around it. */
+const skipOf = (calls, marks) => {
+	const named = strongest(calls.map(({ parts }) => skipOfName(parts)));
+	const skipped = strongest([named, ...marks.map((mark) => mark.skipped)]);
+	return {
+		skipped,
+		...(skipped === "conditional" && !named ? { gated: true } : {}),
+	};
+};
+
+/** Why the text of the test and of what is around it (`calls`) does not show all it runs
+    over, or undefined. */
+const unseenOf = (calls, test, { tables, blocks, textOf }) => {
+	const isOpen = ({ parts, maker }) =>
+		/^(?:each|for)$/.test(parts.at(-1)) &&
+		tables
+			.filter((t) => t.end === maker?.end && t.start >= maker.callee.end)
+			.some((t) => !isLiteralJsTable(textOf(t.start, t.end)));
+	if (calls.some(isOpen)) return IN_TABLE;
+	return blocks.has(test.start) ? IN_BLOCK : undefined;
+};
+
+const NOT_WRITTEN = { raw: null };
+
+/** One test as the facts keep it, from its own name and everything around it. */
+const testOf = (test, { scopes, annotations, ...ctx }) => {
+	const outer = scopes.filter((scope) => holds(scope, test));
+	const calls = [...outer, test];
+	const marks = annotations.filter(
+		({ scope }) => scope === undefined || calls.includes(scope),
+	);
+	const [strange, group] = [[test], outer].map((found) =>
+		found
+			.filter(({ kind }) => kind === "unknown")
+			.map(({ parts }) => `unknown chain ${parts.join(".")}`)
+			.at(0),
+	);
+	const doubt = group ?? marks.find((mark) => mark.unsure)?.unsure;
+	const { raw, quote, filled } = test.title ?? NOT_WRITTEN;
+	const { textOf, lineOf } = ctx;
+	return {
+		title: raw,
+		quote,
+		filled,
+		lines: [lineOf(test.from), test.lines[1]],
+		text: textOf(test.from, test.end),
+		...skipOf(calls, marks),
+		around: outer.map((o) => textOf(o.from, o.callee.end)).join("\n"),
+		unseen: unseenOf(calls, test, ctx),
+		...(strange ? { unknown: strange } : {}),
+		...(doubt ? { doubt } : {}),
+	};
+};
+
+/** Why a file cannot be told as a whole, or undefined. */
+const fileProblem = (hits, size) => {
+	const isEnd = ({ rule, start }) => rule === "end" && start >= size;
+	if (!hits.some(isEnd)) return "ast-grep did not reach the end";
+	const error = hits.find(({ rule }) => rule === "error");
+	return error && `ast-grep syntax error at line ${error.lines[0]}`;
+};
+
+const startsOf = (hits) => new Set(hits.map(({ start }) => start));
+
+/** `bytes` with each of `comments` turned to spaces, so every place stays put. */
+const withoutComments = (bytes, comments) => {
+	const code = Buffer.from(bytes);
+	for (const { start, end } of comments) code.fill(" ", start, end);
+	return code;
+};
+
+/** The hits of one file by rule name, in source order. */
+const byRule = (hits) => {
+	const groups = Object.groupBy(hits, ({ rule }) => rule);
+	return (rule) => (groups[rule] ?? []).toSorted((a, b) => a.start - b.start);
+};
+
+/** The facts of the file holding `text`, from ast-grep's `hits` in it: `{ status: "ok",
+    tests, describes, comments, code }`: each test `{ title (as written, null when not
+    written out), quote, filled, lines, text, skipped, gated?, around, unseen, unknown?,
+    doubt? }` in source order, `unknown` its own name with a part Odin does not know and
+    `doubt` a name around it with one, or a skip it cannot tell; the titles of the describes; the comments' texts; and the text without
+    them. Or `{ status: "unsure", why }`. */
+export const fileFacts = (text, hits) => {
+	const bytes = Buffer.from(text);
+	const problem = fileProblem(hits, bytes.length);
+	if (problem) return { status: "unsure", why: problem };
+	const of = byRule(hits);
+	const comments = of("comment").filter(({ end }) => end <= bytes.length);
+	const code = withoutComments(bytes, comments);
+	const textOf = (start, end) => bytes.toString("utf-8", start, end);
+	const codeOf = (start, end) => code.toString("utf-8", start, end);
+	const far = [...of("far"), ...of("maker")];
+	const known = new Map(far.map((call) => [`${call.start}:${call.end}`, call]));
+	const calls = [
+		...of("call"),
+		...[...known.values()].map((call) => ({ ...call, isFar: true })),
+	];
+	const read = readCalls({ calls, holes: of("hole"), textOf, codeOf });
+	const scopes = read.filter(({ kind }) => kind !== "annotation");
+	const cut = scopes.find(({ end }) => textOf(end - 1, end) !== ")");
+	if (cut)
+		return {
+			status: "unsure",
+			why: `the call at line ${cut.lines[0]} does not end in )`,
+		};
+	const ctx = {
+		scopes,
+		annotations: annotationsOf(read, scopes, {
+			guarded: startsOf(of("guarded")),
+			helpers: startsOf(of("helper")),
+		}),
+		tables: of("table"),
+		blocks: startsOf(of("block")),
+		textOf,
+		lineOf: (at) => textOf(0, at).split("\n").length,
+	};
+	return {
+		status: "ok",
+		tests: scopes
+			.filter(({ kind }) => kind !== "describe")
+			.map((test) => testOf(test, ctx)),
+		describes: scopes
+			.filter(({ kind, title }) => kind === "describe" && title !== null)
+			.map(({ title }) => title),
+		comments: comments.map(({ start, end }) => textOf(start, end)),
+		code: codeOf(0, code.length),
+	};
+};
+
+/** The tests of `file` whose title is `title`, as it reads or as it is written. */
+export const titledTests = (file, title) =>
+	file.tests.filter(
+		({ title: raw, quote }) =>
+			raw !== null && isWrittenTitle({ raw, quote }, title),
+	);
+
+/** The answer for a title no written test of `tests` holds. */
+const absentIn = (tests) => {
+	const value = { found: false };
+	const open = tests.find((test) => test.title === null);
+	return open === undefined
+		? { status: "ok", value }
+		: {
+				status: "unsure",
+				why: `the title of the test at line ${open.lines[0]} is not written out`,
+				value,
+			};
+};
+
+/** The test of `file` that answers for the title `title`: among tests of one title the
+    first that is not skipped, else the first; undefined for none. */
+export const answeringTest = (file, title) => {
+	const same = titledTests(file, title);
+	return (
+		same.find((test) => test.unknown) ??
+		same.find(({ skipped }) => !skipped) ??
+		same[0]
+	);
+};
+
+/** What the facts of one file say of the test `title`, as it reads or as it is written:
+    `{ status: "ok", value: { found, lines?, skipped? } }`, or unsure or broken with `why`.
+    An unsure answer with a `value` is a title no written test holds. */
+export const jsAnswer = (file, title) => {
+	if (file.status !== "ok") return { status: file.status, why: file.why };
+	const test = answeringTest(file, title);
+	if (test === undefined) return absentIn(file.tests);
+	const why = test.unknown ?? test.doubt;
+	if (why !== undefined) return { status: "unsure", why };
+	const { lines, skipped } = test;
+	return { status: "ok", value: { found: true, lines, skipped } };
+};

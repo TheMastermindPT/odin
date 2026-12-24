@@ -49,13 +49,14 @@ const TIMEOUT = scaled(60_000);
 const { temp, clean, setup } = cleanFixtures("odin-clean-test-");
 afterEach(() => clean());
 describe("the Odin temp names have one owner (R2)", () => {
-	it("lists the seven prefixes and the branch-notes folder", () => {
+	it("lists the eight prefixes and the branch-notes folder", () => {
 		expect(Object.values(TEMP_PREFIX).sort()).toEqual(
 			[
 				"odin-fencedup-",
 				"odin-gh-",
 				"odin-guard-",
 				"odin-ignore-",
+				"odin-jsfacts-",
 				"odin-rr-",
 				"odin-rules-",
 				"odin-zoo-",

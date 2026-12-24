@@ -2,14 +2,15 @@
 // skills/_shared/spawn-tool.mjs (no shell; a Windows .cmd shim gets every argument
 // escaped). The callers pass read-only argument lists only: `scan -c <sgconfig>` and
 // `test -c <sgconfig>`, rules always by file. A mutate flag (`-U`, `--update-all`,
-// `-i`, `--interactive`, `-r`, `--rewrite`) is refused here before anything runs, and
-// so is an argument holding a newline, which cmd.exe would cut.
+// `-i`, `--interactive`, `-r`, `--rewrite`) is refused before anything runs, and so is an
+// argument holding a newline, which cmd.exe would cut (ast-grep-safe.mjs).
 //   missing   ast-grep is not on PATH (the launch failed with ENOENT)
 //   ran       it ran to an exit status: its stdout and stderr
 // Any other launch problem (a timeout, a kill, a refused argument) throws.
 //
 // Importable: runAstGrep, firstLine, and the AstGrepRun type.
 
+import { checkReadOnly } from "../skills/_shared/ast-grep-safe.mjs";
 import { spawnToolSync } from "../skills/_shared/spawn-tool.mjs";
 
 export type AstGrepRun =
@@ -21,14 +22,6 @@ export type AstGrepRun =
 			readonly stderr: string;
 	  };
 
-const MUTATE_FLAGS = new Set([
-	"-U",
-	"--update-all",
-	"-i",
-	"--interactive",
-	"-r",
-	"--rewrite",
-]);
 const TIMEOUT_MS = 300_000;
 const MAX_OUTPUT = 256 * 1024 * 1024;
 
@@ -39,19 +32,12 @@ export const firstLine = (text: string): string =>
 		.map((line) => line.trim())
 		.find(Boolean) ?? "";
 
-/** Throws when `args` holds a mutate flag or a newline. */
-const checkArgs = (args: readonly string[]): void => {
-	const bad = args.find((arg) => MUTATE_FLAGS.has(arg) || arg.includes("\n"));
-	if (bad !== undefined)
-		throw new Error(`ast-grep is never run with ${JSON.stringify(bad)}`);
-};
-
 /** `ast-grep <args>` in `cwd`, read-only. */
 export const runAstGrep = (
 	args: readonly string[],
 	cwd: string,
 ): AstGrepRun => {
-	checkArgs(args);
+	checkReadOnly(args);
 	const res = spawnToolSync("ast-grep", args, {
 		cwd,
 		encoding: "utf-8",

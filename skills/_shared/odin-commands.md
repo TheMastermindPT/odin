@@ -40,7 +40,20 @@ unavailable: <why>; text scanner used`. A file Python cannot parse is
 logs where it disagrees with `ast`, every unsure or broken answer and one
 summary line naming the Python used and why to
 `<git-common-dir>/odin/facts-shadow.jsonl`. The preflight's output does not
-change.
+change. JS/TS tests are read by ast-grep (0.23.1 or newer), and nothing stands in
+for it: a slice with JS/TS tests and no usable ast-grep is `broken`, a problem of
+the setup and not of the slice, and the line holds the reason and the install
+command. Show both to the developer; never report the tests as missing or passed.
+`"facts": {"astGrep": "<path>"}` names the ast-grep to use (from the repository
+root); left out, `ast-grep`, then `sg`, on PATH. One inside the repository or any
+of its worktrees, a dev dependency too, never runs. A JS/TS file ast-grep cannot
+read is `unchecked:`, never a missing test: a pin in it, and an earlier slice's
+test in it (unless a Touches line names it and nothing in the file may skip it),
+get a `reprove-pin:` line that runs on the candidate, and `odin accept` waits
+for that recorded run. When it fails, fix the test or the code, or move the test
+to a file of its own. The shadow logs JS/TS tests to the same file.
+`odin facts-sweep --lang js` makes the same comparison once over every tracked
+JS/TS test file and writes nothing in the repository.
 A Playwright config is not only `playwright.config.*`: any `*.config.*` file
 named `playwright*.config.*`, or importing `@playwright/test` or
 `@playwright/experimental-ct-*` for a value (`import type`, import text inside
@@ -65,7 +78,8 @@ says so and only the worktree's own config is read.
   config, cross-model review is off, and the message says where it is on.
 - `odin ratchet` with the main checkout's ratchets also takes its baseline when the
   worktree has none, and refuses `--update` there: run it in the folder it names.
-- A relative `facts.python` is looked for in the worktree, then in the main checkout.
+- A relative `facts.python` or `facts.astGrep` is looked for in the worktree, then in
+  the main checkout.
 
 To change a setting for every worktree, edit the main checkout's file. A config written
 in the worktree replaces it whole there.

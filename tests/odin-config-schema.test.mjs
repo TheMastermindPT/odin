@@ -277,6 +277,8 @@ const PARITY = [
 		false,
 	],
 	["a null facts.shadow", v1({ facts: { shadow: null } }), false],
+	["a facts.astGrep path", v1({ facts: { astGrep: "../t/sg" } }), true],
+	["a facts.astGrep that is not a text", v1({ facts: { astGrep: 1 } }), false],
 	["ratchets not a list", v1({ ratchets: {} }), false],
 	["a ratchet not an object", v1({ ratchets: ["todo"] }), false],
 	[

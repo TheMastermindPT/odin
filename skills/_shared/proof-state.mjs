@@ -6,14 +6,14 @@
 // gone or commented out, or the range skips it harder than its base did (live to gated or
 // skipped, gated to skipped outright; test-ranges.mjs tells the kind). `touched`: its text
 // changed (a hunk on its base lines, then its text compared, so a test that only moved is
-// not), as is any change to a whole-file test. A JS/TS file that cannot be scanned is read
-// as touched whole, with a diagnostic. A title the base holds outside a test call (in a
+// not), as is any change to a whole-file test. A file its parser cannot read is read
+// as touched whole, with a diagnostic, and the run lists it as unchecked. A title the base holds outside a test call (in a
 // `describe`, or a wrapper of `it`) is lost when the candidate no longer holds it.
 //
 // A test is `{ file, test? }`: its path at the range's base and its full id there (the
 // title, or a pytest node id), no `test` for a whole-file one.
 //
-// Importable: openStep, alteredState, testKey, presence, resolveId, textOf, pathAfter.
+// Importable: openStep, alteredState, mayNotRun, testKey, presence, resolveId, textOf, pathAfter.
 
 import { git, idsIn, locateIn, repoViews } from "./repo-view.mjs";
 import { once } from "./slice-order.mjs";
@@ -133,6 +133,25 @@ const untitledState = (step, { file, test }, change, before) => {
 		: { state: "lost" };
 };
 
+/** True when the candidate's JS/TS file at `path` surely holds no such test, whatever a
+    parser could read: the title is nowhere in its text, or, in a file ast-grep did read,
+    only in a comment. */
+const isAbsentNow = (step, path, test, after) => {
+	if (isPython(path) || after.found) return false;
+	const text = step.candidate.sourceOf(path) ?? "";
+	const isWritten = text.includes(test) || hasTitle(text, test, path);
+	return after.commented === true || !isWritten;
+};
+
+// A modifier (`.skip`, `["only"]`), a runner's option (`skip: true`) or `xit`.
+const MAY_NOT_RUN =
+	/(?:\.\s*|\[\s*["'`])(?:skip|todo|only|fixme|skipIf|runIf)\b|\b(?:skip|todo|only)\s*:|\bx(?:it|test|describe)\b/;
+
+/** True when something in the candidate's JS/TS file at `path` may keep one of its tests
+    from running: a skip, a todo or an only anywhere in its text. */
+export const mayNotRun = (step, path) =>
+	MAY_NOT_RUN.test(step.candidate.sourceOf(path) ?? "");
+
 /** The state of a titled test in a file the range changed. */
 const titledState = (step, tracked, change) => {
 	const { file, test } = tracked;
@@ -143,6 +162,7 @@ const titledState = (step, tracked, change) => {
 	const after = locateIn(step.candidate, change.path, test);
 	if (before.ok && after.ok)
 		return comparedState(step, tracked, change, [before, after]);
+	if (isAbsentNow(step, change.path, test, after)) return { state: "lost" };
 	return { ...touchedAt(change), unscanned: before.ok ? "candidate" : "base" };
 };
 
@@ -163,7 +183,7 @@ export const pathAfter = (step, file) => step.changes().get(file)?.path ?? file;
 // ---- one range ----
 
 /** The range `base`..`candidate` opened: `base` and `candidate` its views (`views`, else
-    new ones sharing the run's Python facts session `facts`), `changes()` rawDiff's and
+    new ones sharing the run's facts session `facts`), `changes()` rawDiff's and
     `hunksOf(path)` the base lines it changed. */
 export const openStep = ({ root, base, candidate, views, facts }) => {
 	const spans = new Map();

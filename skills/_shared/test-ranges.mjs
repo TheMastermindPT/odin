@@ -25,8 +25,18 @@
 // `skipped` is false, `"conditional"` (`skipIf`, `runIf`, `mark.skipif`) or
 // `"unconditional"` (every other skip, `mark.xfail` included).
 //
-// Importable (pure): locateTest, testFrame.
+// Which names register or group tests, and how a name skips, is js-test-names.mjs's.
+//
+// Importable (pure): locateTest, testFrame, scanTests.
 
+import {
+	DESCRIBE_HEADS,
+	groupsTests as isGroupName,
+	registersTest as isTestName,
+	skipOfName,
+	strongest,
+	TEST_HEADS,
+} from "./js-test-names.mjs";
 import {
 	openElement,
 	opensElement,
@@ -35,12 +45,19 @@ import {
 	textStep,
 	typeArgumentStep,
 } from "./jsx-scan.mjs";
-import { isLiteralJsTable, isLiteralPythonMarks } from "./test-tables.mjs";
+import {
+	IN_BLOCK,
+	IN_TABLE,
+	isLiteralJsTable,
+	isLiteralPythonMarks,
+} from "./test-tables.mjs";
 import {
 	enclosingClasses,
 	enclosingClassLines,
+	escapedFor,
 	indentOf,
 	isPython,
+	isWrittenTitle,
 	PY_DEF,
 } from "./test-titles.mjs";
 import {
@@ -55,10 +72,6 @@ import { expectsValue, VALUE } from "./value-position.mjs";
 const PY_SKIP = /^[ \t]*@(?:pytest\.)?mark\.(skip|skipif|xfail)\b/;
 const PY_MARK = /\bmark\.(skip|skipif|xfail)\b/g;
 const PYTESTMARK = /^[ \t]*pytestmark[ \t]*=/;
-
-/** The strongest of skip kinds: `"unconditional"` over `"conditional"` over false. */
-const strongest = (kinds) =>
-	["unconditional", "conditional"].find((k) => kinds.includes(k)) ?? false;
 
 const markKind = (mark) =>
 	mark === "skipif" ? "conditional" : "unconditional";
@@ -221,8 +234,20 @@ const commentEnd = (scan, source, i) => {
 	const stop = block ? source.indexOf("*/", i + 2) : source.indexOf("\n", i);
 	if (block && stop < 0) throw new Unbalanced();
 	const end = stop < 0 ? source.length : stop + (block ? 2 : 0);
-	scan.comments.push(source.slice(i, end));
+	scan.comments.push({ at: i, text: source.slice(i, end) });
 	return end;
+};
+
+/** `source` with each of its `comments` turned to spaces, so every index stays put. What
+    stands before a call is read back from this: a comment is never part of a name. */
+const withoutComments = (source, comments) => {
+	let code = "";
+	let from = 0;
+	for (const { at, text } of comments) {
+		code += source.slice(from, at) + " ".repeat(text.length);
+		from = at + text.length;
+	}
+	return code + source.slice(from);
 };
 
 /** Note the code character `ch` (or VALUE), ending at `end`, as the last one read. */
@@ -269,8 +294,10 @@ const closeBracket = (scan, source, i) => {
 	if (top === undefined) throw new Unbalanced();
 	if (top.ch === "${" && source[i] === "}") return "template";
 	if (OPEN[top.ch] !== source[i]) throw new Unbalanced();
+	if (top.ch === "{") scan.braces.set(top.at, i);
 	if (top.ch === "(") {
 		scan.parens.set(top.at, i);
+		scan.opens.set(i, top.at);
 		scan.parenAt = top.at;
 	}
 	return top.mode ?? "code";
@@ -341,14 +368,17 @@ const STEPS = {
 const unfinished = (scan, mode) =>
 	mode !== "code" || scan.stack.length > 0 || scan.template.length > 0;
 
-/** The scan of JS/TS `source`: its strings (with the calls they sit in), comments and
-    matched parentheses; `path` tells whether it may hold JSX or types. Throws Unbalanced
+/** The scan of JS/TS `source`: its strings (with the calls they sit in), comments, matched
+    parentheses and `code`, the source with its comments blanked; `path` tells whether it may hold JSX or types. Throws Unbalanced
     when it cannot be read to a balanced end. */
 const scanJs = (source, path) => {
 	const scan = {
 		strings: [],
 		comments: [],
 		parens: new Map(),
+		opens: new Map(),
+		braces: new Map(),
+		callees: new Map(),
 		templates: new Map(),
 		typeMarks: [],
 		stack: [],
@@ -365,25 +395,116 @@ const scanJs = (source, path) => {
 		if (at === null) throw new Unbalanced();
 	}
 	if (unfinished(scan, at.mode)) throw new Unbalanced();
+	scan.code = withoutComments(source, scan.comments);
 	return scan;
 };
 
-const CALLEE = /([A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)\s*$/;
+const SPACE = /\s/;
+const WORD = /[\w$]/;
 
-/** Where the callee ending at `at` starts once an `.each(…)` table or a tagged
-    template just before it is stepped over. */
-const tableStart = (scan, source, at) => {
-	if (source[at - 1] === ")")
-		return [...scan.parens].find(([, close]) => close === at - 1)?.[0] ?? at;
-	if (source[at - 1] === "`") return scan.templates.get(at) ?? at;
+/** The index `end` moved back over the characters of `code` that `kind` matches: only the
+    few just before it are read, however long the file is. */
+const backOver = (kind, code, end) => {
+	let at = end;
+	while (at > 0 && kind.test(code[at - 1])) at--;
 	return at;
 };
 
-/** Where the code before `end` ends once white space and a type argument list are stepped
-    back over, and whether that list is surely one (there are none in JavaScript). */
-const beforeTypes = (scan, source, end) => {
-	const at = source.slice(0, end).trimEnd().length;
-	const list = typeArgumentsBefore(scan, source, at);
+/** The start of the dotted name (`it`, `test . only`) that ends at `end` of `code`, or -1
+    when no name does. A name starts with no digit, so `1it` holds the name `it`. */
+const nameStart = (code, end) => {
+	let start = -1;
+	let at = end;
+	for (;;) {
+		const run = backOver(WORD, code, at);
+		const letter = code.slice(run, at).search(/\D/);
+		if (letter < 0) return start;
+		start = run + letter;
+		const dot = backOver(SPACE, code, run);
+		if (letter > 0 || code[dot - 1] !== ".") return start;
+		at = backOver(SPACE, code, dot - 1);
+	}
+};
+
+/** True when the name starting at `start` hangs on a dot (`/x/.test`, `a?.it`), never on
+    the last one of a spread (`...it`). */
+const isMemberAt = (code, start) => {
+	const dot = backOver(SPACE, code, start) - 1;
+	return code[dot] === "." && !(code[dot - 1] === "." && code[dot - 2] === ".");
+};
+
+const isHead = (name) => TEST_HEADS.has(name) || DESCRIBE_HEADS.has(name);
+
+/** The name at `start`..`end` of `code` from its first test or describe name on, and
+    whether that hangs on something else (`isFar`): `it.skip` for `vitest.it.skip` and for
+    `runner().it.skip`. A name that holds none is kept whole. */
+const headed = (code, start, end) => {
+	const names = [...code.slice(start, end).matchAll(/[\w$]+/g)];
+	const at = Math.max(
+		names.findIndex(([name]) => isHead(name)),
+		0,
+	);
+	return {
+		name: names
+			.slice(at)
+			.map(([name]) => name)
+			.join("."),
+		start: start + (names[at]?.index ?? 0),
+		isFar: at > 0 || isMemberAt(code, start),
+	};
+};
+
+/** The index of the first character that is no space from `at` on in `code`. */
+const skipSpace = (code, at) => {
+	let i = at;
+	while (i < code.length && SPACE.test(code[i])) i++;
+	return i;
+};
+
+/** Where the next argument after the one that ends at `end` starts, or -1. */
+const nextArgument = ({ code }, end) => {
+	const comma = skipSpace(code, end);
+	return code[comma] === "," ? skipSpace(code, comma + 1) : -1;
+};
+
+const FUNCTION =
+	/(?:async\b\s*)?(?:(function\b|[A-Za-z_$][\w$]*\s*=>|<)|\()|((?!(?:true|false|null|undefined|this|super)\b)[A-Za-z_$][\w$]*\s*[,)])/y;
+
+/** True when a function is written at `at`, or a plain name, which may hold one. */
+const isFunctionAt = ({ code, parens }, at) => {
+	FUNCTION.lastIndex = Math.max(at, 0);
+	const found = at < 0 ? null : FUNCTION.exec(code);
+	if (found === null) return false;
+	if (found[1] !== undefined || found[2] !== undefined) return true;
+	const close = parens.get(FUNCTION.lastIndex - 1);
+	return /^\s*(?:=>|:)/.test(code.slice(close + 1, close + 200));
+};
+
+/** True when a function follows the argument that ends at `end`: next, or after an options
+    object written in place. */
+const isFollowed = (scan, end) => {
+	const next = nextArgument(scan, end);
+	if (isFunctionAt(scan, next)) return true;
+	const close = scan.braces.get(next);
+	return (
+		close !== undefined && isFunctionAt(scan, nextArgument(scan, close + 1))
+	);
+};
+
+/** Where the callee ending at `at` starts once an `.each(…)` table or a tagged
+    template just before it is stepped over. */
+const tableStart = (scan, at) => {
+	if (scan.code[at - 1] === ")") return scan.opens.get(at - 1) ?? at;
+	if (scan.code[at - 1] === "`") return scan.templates.get(at) ?? at;
+	return at;
+};
+
+/** Where the code before `end` ends once white space, comments and a type argument list
+    are stepped back over, and whether that list is surely one (there are none in
+    JavaScript). */
+const beforeTypes = (scan, end) => {
+	const at = backOver(SPACE, scan.code, end);
+	const list = typeArgumentsBefore(scan, scan.code, at);
 	return list === null
 		? { at, sure: true }
 		: { at: list.start, sure: list.sure && scan.typed };
@@ -391,151 +512,134 @@ const beforeTypes = (scan, source, end) => {
 
 /** True when reading `callee` wrongly could hide a test, invent one or change its skip. */
 const mattersToTests = (callee) =>
-	registersTest(callee) || skipKind(callee) !== false;
+	(!callee.isFar && registersTest(callee)) || skipKind(callee) !== false;
 
-/** The callee of the call whose `(` is at `open`: `{ name, start }`, stepping over an
-    `.each(…)` table or tagged template before the parenthesis and the type arguments of
-    either call; null when none. Throws Unbalanced when a test's or a skip's name may be
-    either a callee with type arguments or a compared value. */
-const calleeOf = (scan, source, open) => {
-	const call = beforeTypes(scan, source, open);
-	const table = beforeTypes(scan, source, tableStart(scan, source, call.at));
-	const m = CALLEE.exec(source.slice(0, table.at));
-	if (m === null) return null;
-	const callee = {
-		name: m[1].replace(/\s+/g, ""),
-		start: table.at - m[0].length,
-	};
+/** The callee of the call whose `(` is at `open`: `{ name, start, isFar }` (headed),
+    stepping over an `.each(…)` table or tagged template before the parenthesis and the
+    type arguments of either call; null when none. Throws Unbalanced when a
+    test's or a skip's name may be either a callee with type arguments or a compared
+    value. */
+const readCallee = (scan, open) => {
+	const call = beforeTypes(scan, open);
+	const table = beforeTypes(scan, tableStart(scan, call.at));
+	const end = backOver(SPACE, scan.code, table.at);
+	const start = nameStart(scan.code, end);
+	if (start < 0) return null;
+	const callee = headed(scan.code, start, end);
 	const sure = call.sure && table.sure;
 	if (!sure && mattersToTests(callee)) throw new Unbalanced();
 	return callee;
 };
 
-// `runIf` turns the test off when its condition is false, so any conditional run counts.
-const SKIP_PART = new Map([
-	["skip", "unconditional"],
-	["todo", "unconditional"],
-	["fixme", "unconditional"],
-	["skipIf", "conditional"],
-	["runIf", "conditional"],
-]);
-const SKIP_HEAD = new Set(["xit", "xtest", "xdescribe"]);
+/** readCallee's answer, read once per call of a scan: scanTests asks for many titles. */
+const calleeOf = (scan, open) => {
+	if (!scan.callees.has(open)) scan.callees.set(open, readCallee(scan, open));
+	return scan.callees.get(open);
+};
+
+const partsOf = (callee) => callee.name.split(".");
 
 /** How `callee` skips its test: `"unconditional"`, `"conditional"` or false. */
-const skipKind = (callee) => {
-	const parts = callee?.name.split(".") ?? [];
-	if (SKIP_HEAD.has(parts[0])) return "unconditional";
-	return strongest(parts.map((p) => SKIP_PART.get(p)));
+const skipKind = (callee) =>
+	callee === null ? false : skipOfName(partsOf(callee));
+
+/** The index of every line's start in the scanned `source`, found once per scan. */
+const lineStarts = (scan, source) => {
+	if (scan.lineStarts === undefined) {
+		scan.lineStarts = [0];
+		for (const { index } of source.matchAll(/\n/g))
+			scan.lineStarts.push(index + 1);
+	}
+	return scan.lineStarts;
 };
 
-const lineOf = (source, index) => source.slice(0, index).split("\n").length;
-
-// A call registers a test only through one of these names, each modifier after it one of
-// TEST_MODIFIERS: `describe`, `console.log`, `expect(x).toBe`, `test.describe`,
-// `test.step`, `test.use` and the hooks never hold a test title.
-const TEST_HEADS = new Set([
-	"it",
-	"test",
-	"xit",
-	"xtest",
-	"fit",
-	"ftest",
-	"specify",
-]);
-const TEST_MODIFIERS = new Set([
-	"skip",
-	"only",
-	"each",
-	"for",
-	"todo",
-	"fixme",
-	"concurrent",
-	"sequential",
-	"fails",
-	"skipIf",
-	"runIf",
-]);
+/** The 1-based line of `index`: how many lines start at or before it. */
+const lineOf = (scan, source, index) => {
+	const starts = lineStarts(scan, source);
+	let low = 0;
+	let high = starts.length;
+	while (low < high) {
+		const middle = (low + high) >> 1;
+		if (starts[middle] <= index) low = middle + 1;
+		else high = middle;
+	}
+	return low;
+};
 
 /** True when `callee` registers a test (`it`, `test.only`, `it.concurrent.skip`, …). */
-const registersTest = (callee) => {
-	const [head, ...modifiers] = callee.name.split(".");
-	return TEST_HEADS.has(head) && modifiers.every((m) => TEST_MODIFIERS.has(m));
-};
-
-// A call groups tests (never is one) through these names, or `test.describe`, each
-// modifier after it one of TEST_MODIFIERS or DESCRIBE_MODIFIERS.
-const DESCRIBE_HEADS = new Set([
-	"describe",
-	"xdescribe",
-	"fdescribe",
-	"suite",
-	"context",
-]);
-const DESCRIBE_MODIFIERS = new Set(["parallel", "serial", "shuffle"]);
+const registersTest = (callee) => isTestName(partsOf(callee));
 
 /** True when `callee` groups tests (`describe`, `describe.skip`, `test.describe.serial`,
     …). */
-const groupsTests = (callee) => {
-	const parts = callee.name.split(".");
-	const at = parts[0] === "test" && parts[1] === "describe" ? 2 : 1;
-	const head = at === 2 || DESCRIBE_HEADS.has(parts[0]);
-	return (
-		head &&
-		parts
-			.slice(at)
-			.every((m) => TEST_MODIFIERS.has(m) || DESCRIBE_MODIFIERS.has(m))
-	);
-};
+const groupsTests = (callee) => isGroupName(partsOf(callee));
 
-/** The callee of the call that `str` is the first argument of, or null. */
-const titledCallee = (scan, source, str) => {
+/** The callee of the call that `str` is the first argument of, or null. A name on anything
+    Odin does not know (`runner().it(…)`) counts only when a function follows: without one
+    it is a method like any other (`/x/.test("a")`). */
+const titledCallee = (scan, str) => {
 	const open = str.parents.at(-1);
-	if (open === undefined || source.slice(open + 1, str.start).trim() !== "")
+	if (open === undefined || scan.code.slice(open + 1, str.start).trim() !== "")
 		return null;
-	const callee = calleeOf(scan, source, open);
-	return callee === null ? null : { callee, open };
+	const callee = calleeOf(scan, open);
+	if (callee === null) return null;
+	return callee.isFar && !isFollowed(scan, str.end) ? null : { callee, open };
 };
 
 /** True when `str` is the title of a call that groups tests (a describe). */
-const isGroupTitle = (scan, source, str) => {
-	const titled = titledCallee(scan, source, str);
+const isGroupTitle = (scan, str) => {
+	const titled = titledCallee(scan, str);
 	return titled !== null && groupsTests(titled.callee);
 };
 
 /** The test call that `str` is the title of, or null when it is no test call's first
     argument. */
 const callOf = (scan, source, str) => {
-	const titled = titledCallee(scan, source, str);
+	const titled = titledCallee(scan, str);
 	if (titled === null || !registersTest(titled.callee)) return null;
 	const { callee, open } = titled;
 	const end = scan.parens.get(open) + 1;
-	const outer = str.parents.slice(0, -1).map((p) => calleeOf(scan, source, p));
+	const outer = str.parents.slice(0, -1).map((p) => calleeOf(scan, p));
 	return {
 		ok: true,
 		found: true,
-		lines: [lineOf(source, callee.start), lineOf(source, end)],
+		lines: [lineOf(scan, source, callee.start), lineOf(scan, source, end)],
 		text: source.slice(callee.start, end),
 		skipped: strongest([callee, ...outer].map(skipKind)),
 	};
 };
 
-const escapedFor = (title, quote) =>
-	title.replaceAll("\\", "\\\\").replaceAll(quote, `\\${quote}`);
+/** The strings of a scanned file by how they are written, grouped once per scan. */
+const stringsByRaw = (scan) => {
+	if (scan.byRaw === undefined) {
+		scan.byRaw = new Map();
+		for (const str of scan.strings) {
+			if (!scan.byRaw.has(str.raw)) scan.byRaw.set(str.raw, []);
+			scan.byRaw.get(str.raw).push(str);
+		}
+	}
+	return scan.byRaw;
+};
 
-/** The strings of a scanned file that are `title` as a whole. */
-const titlesOf = (scan, title) =>
-	scan.strings.filter(
-		(s) => s.raw === escapedFor(title, s.quote) || s.raw === title,
-	);
+/** The strings of a scanned file that are `title` as a whole, in source order. */
+const titlesOf = (scan, title) => {
+	const byRaw = stringsByRaw(scan);
+	const ways = new Set([
+		title,
+		...["'", '"', "`"].map((quote) => escapedFor(title, quote)),
+	]);
+	return [...ways]
+		.flatMap((raw) => byRaw.get(raw) ?? [])
+		.filter((s) => isWrittenTitle(s, title))
+		.sort((a, b) => a.start - b.start);
+};
 
-const findJs = (source, title, path) => {
-	const scan = scanJs(source, path);
+const findJs = (scan, source, title) => {
 	const titles = titlesOf(scan, title);
 	const calls = titles.map((s) => callOf(scan, source, s)).filter(Boolean);
 	const live = calls.find((c) => !c.skipped) ?? calls[0];
 	if (live) return live;
-	const commented = scan.comments.some((c) => c.includes(title));
-	const group = titles.some((s) => isGroupTitle(scan, source, s));
+	const commented = scan.comments.some(({ text }) => text.includes(title));
+	const group = titles.some((s) => isGroupTitle(scan, s));
 	return {
 		ok: true,
 		found: false,
@@ -544,14 +648,36 @@ const findJs = (source, title, path) => {
 	};
 };
 
-const locateJs = (source, title, path) => {
+/** `read()`, or `{ ok: false }` when the source cannot be read to a balanced end. */
+const balanced = (read) => {
 	try {
-		return findJs(source, title, path);
+		return read();
 	} catch (error) {
 		if (error instanceof Unbalanced) return { ok: false };
 		throw error;
 	}
 };
+
+const locateJs = (source, title, path) =>
+	balanced(() => findJs(scanJs(source, path), source, title));
+
+/** The JS/TS `source` of the file at `path` scanned once for many questions: `{ ok:
+    true, titles(), locate(title) }`, `titles` every title locateTest places as a test (as
+    written, each once) and `locate` its answer for one, or `{ ok: false }` when it cannot
+    be scanned. For the comparison with the syntax tree facts (facts/js-compare.mjs). */
+export const scanTests = (source, path) =>
+	balanced(() => {
+		const scan = scanJs(source, path);
+		const locate = (title) => balanced(() => findJs(scan, source, title));
+		const isTest = (str) => {
+			const call = balanced(() => callOf(scan, source, str) ?? { ok: true });
+			return call.found === true || !call.ok;
+		};
+		const titles = () => [
+			...new Set(scan.strings.filter(isTest).map((str) => str.raw)),
+		];
+		return { ok: true, titles, locate };
+	});
 
 // ---- what stands around a test ----
 
@@ -565,9 +691,6 @@ const classMarks = (lines, at) => {
 		...(first < 0 ? [] : pytestmarksIn(lines, body, indentOf(lines[first]))),
 	];
 };
-
-const IN_TABLE = "its table is not written out in place";
-const IN_BLOCK = "it is made inside a loop or another block";
 
 const PY_BLOCK =
 	/^\s*(?:async\s+)?(?:for|while|if|elif|else|try|except|finally|with|match|case)\b/;
@@ -606,16 +729,16 @@ const pythonFrame = (source, nodeId) => {
     none (a `skipIf(…)` condition is none). */
 const tableOf = (scan, source, { open, callee }) => {
 	if (!/\.(?:each|for)$/.test(callee.name)) return "";
-	const { at } = beforeTypes(scan, source, open);
-	return source.slice(tableStart(scan, source, at), at);
+	const { at } = beforeTypes(scan, open);
+	return source.slice(tableStart(scan, at), at);
 };
 
 /** True when the statement starting at `start` is the body of a loop or an `if` with no
     braces. */
-const isUnbraced = (scan, source, start) => {
-	const at = source.slice(0, start).trimEnd().length;
-	if (source[at - 1] !== ")") return false;
-	const header = source.slice(0, tableStart(scan, source, at));
+const isUnbraced = (scan, start) => {
+	const at = scan.code.slice(0, start).trimEnd().length;
+	if (scan.code[at - 1] !== ")") return false;
+	const header = scan.code.slice(0, tableStart(scan, at));
 	return /\b(?:for|for\s+await|while|if)\s*$/.test(header);
 };
 
@@ -634,7 +757,7 @@ const unseenIn = (scan, source, brackets, calls) => {
 	);
 	const isPlain =
 		brackets.every(isDescribeBracket(brackets, describes)) &&
-		!calls.some(({ callee }) => isUnbraced(scan, source, callee.start));
+		!calls.some(({ callee }) => isUnbraced(scan, callee.start));
 	return isPlain ? undefined : IN_BLOCK;
 };
 
@@ -644,7 +767,7 @@ const jsFrame = (source, title, path) => {
 	if (tests.length === 0) return { copies: 0, around: "" };
 	const [{ parents, brackets }] = tests;
 	const calls = parents
-		.map((open) => ({ open, callee: calleeOf(scan, source, open) }))
+		.map((open) => ({ open, callee: calleeOf(scan, open) }))
 		.filter(({ callee }) => callee !== null);
 	return {
 		copies: tests.length,

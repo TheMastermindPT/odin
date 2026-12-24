@@ -12,7 +12,7 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { delimiter, join } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { decide as guard } from "../hooks/guard-secret-reads.mjs";
 import { guidanceText } from "../hooks/inject-guidance.mjs";
@@ -201,6 +201,21 @@ describe("facts.python of the main checkout's config", () => {
 			expect(found(wt).how).toBe("config");
 			const own = venv(wt);
 			expect(found(wt).python).toBe(own);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"finds a relative facts.astGrep from the main checkout when the worktree has none there",
+		() => {
+			const astGrep = "tools/ast-grep.exe";
+			const { main, wt } = solo({ facts: { astGrep } });
+			const read = () => loadOdinConfig(wt).facts.astGrep;
+			expect(read()).toBe(astGrep);
+			put(main, astGrep, "");
+			expect(read()).toBe(resolve(main, astGrep));
+			put(wt, astGrep, "");
+			expect(read()).toBe(astGrep);
 		},
 		TIMEOUT,
 	);

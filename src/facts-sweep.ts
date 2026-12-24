@@ -14,9 +14,13 @@
 //   any disagreement                                       -> changes-required, exit 1
 //   else any venv not ok, or anything unsure, broken,
 //   unavailable or unreadable                              -> uncertain, exit 0 (never ok)
+//   else no test compared at all                           -> uncertain, exit 0
 //   else                                                   -> acceptable, exit 0
 // Outside a repository, a missing --root, bad arguments or a refused or unwritable
 // --out is broken, exit 2.
+//
+// `--lang js` (default `python`) compares the scanner with the syntax tree ast-grep reads
+// over the JS/TS test files instead, with the same options (facts-sweep-js.ts).
 
 import { existsSync, writeFileSync } from "node:fs";
 import {
@@ -28,9 +32,6 @@ import {
 	resolve,
 } from "node:path";
 import type {
-	BrokenFile,
-	Placement,
-	Reason,
 	Sweep,
 	SweepSummary,
 	SweepVenv,
@@ -41,38 +42,30 @@ import { parseCall, requirePositionals } from "./args.ts";
 import {
 	type Command,
 	type CommandResult,
-	type JsonSchema,
 	schema,
 	UsageError,
 } from "./contract.ts";
+import { JS_DATA_SCHEMA, jsSweep } from "./facts-sweep-js.ts";
+import {
+	BROKEN,
+	brokenLine,
+	count,
+	DISAGREEMENTS,
+	disagreementLine,
+	nullable,
+	plural,
+	REASON,
+	reasonLine,
+	section,
+	UNREADABLE,
+	unlessEmpty,
+} from "./facts-sweep-parts.ts";
 import { gitProblem, gitTop, runGit } from "./git.ts";
 
 const USAGE =
-	"odin facts-sweep [--root <dir>] [--json] [--out <file> [--force]]";
+	"odin facts-sweep [--lang python|js] [--root <dir>] [--json] [--out <file> [--force]]";
 
-const count = schema.integer;
-const nullable = (of: JsonSchema): JsonSchema =>
-	schema.oneOf(of, schema.null());
-
-const PLACEMENT = schema.oneOf(
-	schema.object({ found: { const: false } }),
-	schema.object({
-		found: { const: true },
-		lines: schema.array(count()),
-		skipped: schema.oneOf(
-			schema.boolean(),
-			schema.oneOfValues(["conditional", "unconditional"]),
-		),
-	}),
-);
-
-const REASON = schema.object({
-	path: schema.string(),
-	test: nullable(schema.string()),
-	why: schema.string(),
-});
-
-const DATA_SCHEMA = schema.object({
+const PYTHON_DATA_SCHEMA = schema.object({
 	summary: schema.object({
 		files: count(),
 		tests: count(),
@@ -99,37 +92,12 @@ const DATA_SCHEMA = schema.object({
 			}),
 		),
 	}),
-	disagreements: schema.array(
-		schema.object({
-			path: schema.string(),
-			test: schema.string(),
-			differs: schema.oneOfValues([
-				"range",
-				"skip state",
-				"range and skip state",
-				"missing in scanner",
-				"missing in ast",
-			]),
-			scanner: PLACEMENT,
-			ast: PLACEMENT,
-		}),
-	),
+	disagreements: DISAGREEMENTS,
 	unsure: schema.array(REASON),
-	broken: schema.array(
-		schema.object({
-			path: schema.string(),
-			tests: count(),
-			why: schema.string(),
-		}),
-	),
-	unreadable: schema.array(
-		schema.object({ path: schema.string(), why: schema.string() }),
-	),
+	broken: BROKEN,
+	unreadable: UNREADABLE,
 	out: nullable(schema.string()),
 });
-
-const plural = (n: number, word: string): string =>
-	`${n} ${word}${n === 1 ? "" : "s"}`;
 
 const countsLine = (s: SweepSummary): string =>
 	`${plural(s.files, "file")}, ${plural(s.tests, "test")}: ${s.compared} compared, ${s.agreed} agreed, ${s.disagreed} disagreed, ${s.unsure} unsure, ${s.broken_tests} broken tests in ${plural(s.broken_files, "file")}, ${s.unavailable_tests} unavailable tests in ${plural(s.unavailable_files, "file")}`;
@@ -140,28 +108,9 @@ const venvLine = (v: SweepVenv): string => {
 	return `venv ${v.venv ?? "(none)"}: ${v.status}${python}${why}, ${plural(v.calls, "call")}, ${plural(v.files, "file")}, ${plural(v.tests, "test")}`;
 };
 
-const placementText = (p: Placement): string => {
-	if (!p.found) return "not found";
-	const skip = p.skipped === false ? "not skipped" : `skipped (${p.skipped})`;
-	return `lines ${p.lines[0]}-${p.lines[1]}, ${skip}`;
-};
-
-const reasonLine = (r: Omit<Reason, "test"> & Partial<Reason>): string =>
-	`  ${r.path}${r.test ? `::${r.test}` : ""}  ${r.why}`;
-
-const brokenLine = (b: BrokenFile): string =>
-	`  ${b.path} (${plural(b.tests, "test")})  ${b.why}`;
-
-/** A titled section of `items`, or nothing when there are none. */
-const section = (title: string, items: readonly string[]): string[] =>
-	items.length ? ["", `${title} (${items.length}):`, ...items] : [];
-
 const textOf = (verdict: string, sweep: Sweep): string => {
 	const { summary } = sweep;
-	const disagreements = sweep.disagreements.map(
-		(d) =>
-			`  ${d.path}::${d.test}  ${d.differs}  scanner: ${placementText(d.scanner)}  ast: ${placementText(d.ast)}`,
-	);
+	const disagreements = sweep.disagreements.map(disagreementLine);
 	const lines = [
 		`facts-sweep: ${verdict}`,
 		countsLine(summary),
@@ -235,8 +184,39 @@ const checkedOut = (call: OutCall): string => {
 	return out;
 };
 
+/** The Python sweep as the command answers it, the fields jsSweep gives too. */
+const pythonSweep = (where: {
+	readonly top: string;
+	readonly folder: string;
+}) => {
+	const swept = sweepFacts(where);
+	const { verdict, exitCode, notes } = unlessEmpty(
+		{ ...judge(swept.summary), notes: swept.notes },
+		swept.summary,
+	);
+	const sweep = { ...swept, notes };
+	const { lines, notes: _notes, ...data } = sweep;
+	return {
+		exitCode,
+		verdict,
+		summary: countsLine(sweep.summary),
+		data,
+		diagnostics: [...notes],
+		text: textOf(verdict, sweep),
+		lines,
+	};
+};
+
+/** The sweep of the language `--lang` names. */
+const sweepOf = (lang: string) => {
+	if (lang === "python") return pythonSweep;
+	if (lang === "js") return jsSweep;
+	throw new UsageError(`--lang must be python or js, got ${lang}`);
+};
+
 const run = (args: readonly string[], cwd: string): CommandResult => {
 	const { values, positionals } = parseCall(args, {
+		lang: { type: "string" },
 		root: { type: "string" },
 		json: { type: "boolean" },
 		out: { type: "string" },
@@ -246,38 +226,34 @@ const run = (args: readonly string[], cwd: string): CommandResult => {
 	const force = values.force === true;
 	if (force && values.out === undefined)
 		throw new UsageError("--force only goes with --out");
+	const sweep = sweepOf(values.lang ?? "python");
 	const folder = realPath(resolve(cwd, values.root ?? "."));
 	const top = gitTop(folder);
 	const out =
 		values.out === undefined
 			? null
 			: checkedOut({ out: resolve(cwd, values.out), top, force });
-	const sweep = sweepFacts({ top, folder });
+	const { lines, text, data, ...answer } = sweep({ top, folder });
 	if (out !== null)
 		writeFileSync(
 			out,
-			sweep.lines.map((line) => `${JSON.stringify(line)}\n`).join(""),
+			lines.map((line) => `${JSON.stringify(line)}\n`).join(""),
 			{ flag: force ? "w" : "wx" },
 		);
-	const { verdict, exitCode } = judge(sweep.summary);
-	const { summary, disagreements, unsure, broken, unreadable, notes } = sweep;
 	return {
 		status: "ok",
-		exitCode,
-		verdict,
-		summary: countsLine(summary),
-		data: { summary, disagreements, unsure, broken, unreadable, out },
-		diagnostics: [...notes],
-		...(values.json ? {} : { text: textOf(verdict, sweep) }),
+		...answer,
+		data: { ...data, out },
+		...(values.json ? {} : { text }),
 	};
 };
 
 export const factsSweepCommand: Command = {
 	name: "facts-sweep",
 	summary:
-		"Compare the test scanner and the Python facts adapter over every tracked pytest file, read-only: a summary and each disagreement (--json for the envelope, --out for JSONL).",
+		"Compare the test scanner and the Python facts adapter over every tracked pytest file, or with --lang js the scanner and ast-grep over the JS/TS test files, read-only: a summary and each disagreement (--json for the envelope, --out for JSONL).",
 	usage: USAGE,
 	judges: true,
-	dataSchema: DATA_SCHEMA,
+	dataSchema: schema.oneOf(PYTHON_DATA_SCHEMA, JS_DATA_SCHEMA),
 	run: (args, { cwd }) => run(args, cwd),
 };
