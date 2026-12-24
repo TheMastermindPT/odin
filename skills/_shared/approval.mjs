@@ -66,6 +66,7 @@ import {
 import { dirname, join, resolve } from "node:path";
 import {
 	askedText,
+	isNoToThis,
 	isRequestForChanges,
 	isYes,
 	keptNote,
@@ -357,9 +358,10 @@ const isRawFor = ({ last, isNear, isOwn }, { kind }) =>
 
 /** The newest answer of `answers` that `clock` lets count and that is about what is to be
     recorded, or undefined: one kept for it, or one that nothing kept (isRawFor). Of two at
-    one time the kept one, which was moved from the window. */
-const newestAbout = (answers, about, clock) =>
-	answers
+    one time the kept one, which was moved from the window. A session's yes gives way to the
+    last kept answer when that is a no to just this (isNoToThis). */
+const newestAbout = (answers, about, clock) => {
+	const found = answers
 		.filter(
 			(one) =>
 				one.last !== undefined &&
@@ -373,7 +375,14 @@ const newestAbout = (answers, about, clock) =>
 			(a, b) =>
 				Date.parse(b.at) - Date.parse(a.at) ||
 				Number(a.decision === undefined) - Number(b.decision === undefined),
-		)[0];
+		);
+	const [newest] = found;
+	const kept = found.find(({ decision }) => decision !== undefined);
+	const isOwnYes = newest !== kept && rawNote(newest) === null;
+	return isOwnYes && kept !== undefined && isNoToThis(kept, about)
+		? kept
+		: newest;
+};
 
 /** `note`, and with `last`, an answer that is too old to count, when it was given and the
     way on. */

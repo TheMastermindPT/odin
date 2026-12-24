@@ -12,11 +12,14 @@
 // An answer as the cycle hook left it, that nothing kept yet. Under the id of a decision of
 // `odin run` nothing says yet what it was about, and "Request changes" is a no, whoever
 // asked: nothing is recorded on either. A session's own "Approve" or "Accept" is a yes
-// (isYes), which lifts what was answered before it. An overlap question is about no contract, and the
-// choice how a step goes on is about nothing at all, so they prove nothing.
+// (isYes), which lifts what was answered before it, but no kept no to just this
+// (isNoToThis). An overlap question is about no contract, and the choice how a step goes on
+// is about nothing at all, so they prove nothing.
 //
-// Importable: askedText, keptNote, rawNote, isRequestForChanges, isYes, otherNote.
+// Importable: askedText, keptNote, rawNote, isRequestForChanges, isNoToThis, isYes,
+// otherNote.
 
+import { readFileSync } from "node:fs";
 import { stillStands } from "./append-only.mjs";
 import { isDecisionId } from "./decision-id.mjs";
 import { isStepChoice } from "./interrupted-choice.mjs";
@@ -80,6 +83,24 @@ export const keptNote = ({ decision, questions }, { artifact, kind, isIn }) => {
 	return text !== undefined && stillStands(text, artifact)
 		? null
 		: CONTRACT_CHANGED;
+};
+
+const bodyOf = (text) =>
+	text.replaceAll("\r\n", "\n").replace(/^---\n[\s\S]*?\n---\n/, "");
+
+/** Whether the kept answer `last` asks for changes and nothing changed since: the contract
+    `artifact` reads the same, or the commit is one it was about. A session's own "Approve"
+    names no contract, so then it may be to another slice, and does not lift this no. A no
+    that does not say what it was about (kept by an older odin) is taken as such a one. */
+export const isNoToThis = (last, { artifact, kind, isIn }) => {
+	if (!isRequestForChanges(last)) return false;
+	const { commits, contracts = {} } = last.decision;
+	if (kind !== "approve") return commits === undefined || isIn(commits);
+	const text = askedText(contracts, artifact);
+	return (
+		text === undefined ||
+		bodyOf(text) === bodyOf(readFileSync(artifact, "utf-8"))
+	);
 };
 
 /** Why nothing may be recorded on the answer `last`, which nothing kept: it is to a

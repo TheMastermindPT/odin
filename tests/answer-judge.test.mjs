@@ -161,6 +161,16 @@ describe("the newest answer that is about what is recorded refuses it", () => {
 			[own(1, "Accept without proof"), keptNo(2)],
 			NOT_A_YES,
 		],
+		[
+			"a kept no to this very commit, with a session's yes, such as to another slice",
+			[own(1, "Accept"), keptNo(2)],
+			NOT_A_YES,
+		],
+		[
+			"a kept no of an older odin, with a session's yes",
+			[own(1, "Accept"), oldNo(2)],
+			NOT_A_YES,
+		],
 		["a kept no, with a plain Yes", [own(1, "Yes"), keptNo(2)], NOT_A_YES],
 		[
 			"a kept no, with a yes in the main checkout",
@@ -233,7 +243,7 @@ describe("a yes that counts", () => {
 	});
 
 	it.each([
-		["a kept no", keptNo(2)],
+		["a kept no to an older commit", keptNo(2, { commits: ["c0"] })],
 		["another choice", kept(2, "2. Review it first")],
 		["a kept yes to an older commit", keptYes(2, { commits: ["c0"] })],
 		["one not kept yet", pending(2, "2. Request changes", NEAR)],
