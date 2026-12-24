@@ -39,6 +39,9 @@ export type PreflightLine = {
 	readonly verdict: string;
 	readonly summary: string;
 	readonly findings: number | null;
+	/** The tests that owe a green run on the candidate; null when the line left something
+	    unchecked and does not say. */
+	readonly unread: readonly string[] | null;
 	/** `<shard file name> line <n>`. */
 	readonly where: string;
 };
@@ -88,6 +91,9 @@ export type ProofRead =
 			readonly preflightsOf: (name: ContractName) => readonly PreflightLine[];
 			/** The state of the newest run `ask` names, else null. */
 			readonly stateOf: (ask: RunAsk) => string | null;
+			/** The state of the newest green run of `test` on the commit itself, the proof of
+			    a test only a run can tell; null with none. */
+			readonly greenAt: (at: At, test: string) => string | null;
 			/** Each test that ran for the contract at the commit. */
 			readonly runsAt: (at: At) => readonly Run[];
 	  };
@@ -194,6 +200,7 @@ const preflightOf = ({ line, file, no }: Placed): PreflightLine => ({
 	verdict: line.verdict,
 	summary: line.summary,
 	findings: line.preflight?.findings ?? null,
+	unread: line.preflight?.unread ?? (line.preflight?.unchecked ? null : []),
 	where: `${basename(file)} line ${no}`,
 });
 
@@ -314,6 +321,8 @@ export const readProof = (cwd: string, note: Note = () => {}): ProofRead => {
 		preflightsOf: (name) =>
 			record.of(name).filter(isPreflight).map(preflightOf),
 		stateOf: (ask) => record.stateOf(ask),
+		greenAt: (at, test) =>
+			record.stateOf({ ...at, kind: "pin", test, base: at.commit }),
 		runsAt: (at) => record.runsAt(at),
 	};
 };

@@ -7,9 +7,10 @@
 // A slice is passed only when the proof record shows it proven: its one Test Contract has
 // a passing preflight at the slice's candidate (slice-candidate.ts), or with only commits
 // of Odin's own records after it, and at that commit every behavior that owes a proof has
-// one and no run of it that failed. Anything else (several contracts, a record that cannot
-// be read, a run of a test the contract does not name) is not passed, so status names the
-// built slice, never the next one.
+// one and no run of it that failed, and every test that preflight says only a run can tell
+// has its green one (proof-read.ts greenAt, which `odin next` and `odin accept` ask too).
+// Anything else (several contracts, a record that cannot be read, a run of a test the
+// contract does not name) is not passed, so status names the built slice, never the next.
 //
 // Importable: docAt, laneSaid, isSaidFast, isPassedIn, candidateReads, commitIn,
 // PASSED, Doc.
@@ -121,7 +122,7 @@ export const candidateReads = (
 };
 
 /** True when `runs` prove `behavior`, every test of it that ran, or it is a plain pin,
-    which owes no proof. */
+    which owes no proof but the green run its preflight line may name (`unread`). */
 const isShown = (behavior: ContractBehavior, runs: readonly Run[]): boolean => {
 	const { id, pin, refactorPin } = behavior;
 	if (pin && !refactorPin) return true;
@@ -151,6 +152,18 @@ const judgedAt = (at: In, slice: SliceView, proof: Proof): Rev | null => {
 	return reads.preflightsOf(slice).find(isHere)?.commit ?? null;
 };
 
+/** True when the preflight of the contract at the commit `ran` passes, and each test it says
+    only a run can tell has its green one there. */
+const isPreflightMet = (
+	proof: Proof,
+	ran: Parameters<Proof["greenAt"]>[0],
+): boolean => {
+	const preflight = proof.preflightAt(ran);
+	if (preflight === null || !PASSED.has(preflight.verdict)) return false;
+	const isGreen = (test: string) => proof.greenAt(ran, test) === PROVEN.text;
+	return preflight.unread?.every(isGreen) ?? false;
+};
+
 /** True when the proof record shows the slice, whose file holds `text`, proven. */
 const isProven = (at: In, slice: SliceView, text: string): boolean => {
 	const { root, home, feature } = at;
@@ -163,7 +176,7 @@ const isProven = (at: In, slice: SliceView, text: string): boolean => {
 	const nameOf = contractNames({ home, parts: { features: [feature] } });
 	const abs = join(home, slice.file);
 	const ran = { ...nameOf({ feature: feature.slug, contract, abs }), commit };
-	if (!PASSED.has(proof.preflightAt(ran)?.verdict ?? "")) return false;
+	if (!isPreflightMet(proof, ran)) return false;
 	const runs = proof.runsAt(ran);
 	return parseTestContract(text, contract).behaviors.every((b) =>
 		isShown(b, runs),

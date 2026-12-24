@@ -1079,8 +1079,10 @@ describe("earlier proofs: what a later slice does to an earlier slice's tests", 
 			const owed = r.reprovePin.join("\n");
 			expect(owed).toContain("tests/s2.test.mjs::B3: rejects bad input");
 			expect(owed).toContain("tests/s2.test.mjs::B7: it");
-			expect(r.diagnostics).toContain(
-				"earlier proof file cannot be scanned at candidate, so each of its tests owes a Touches line or a recorded green run: tests/s2.test.mjs",
+			expect(r.diagnostics).toContainEqual(
+				expect.stringMatching(
+					/^earlier proof file cannot be scanned at candidate, so each of its tests owes a recorded green run on the candidate, .*: tests\/s2\.test\.mjs$/,
+				),
 			);
 		},
 		TEST_TIMEOUT,

@@ -30,6 +30,7 @@ import {
 	world,
 } from "./helpers/next-fixtures.mjs";
 import { itReal } from "./helpers/real-ast-grep.ts";
+import { put, status } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
 const TIMEOUT = scaled(180_000);
@@ -50,18 +51,20 @@ const B2 = 'it("B2: subtracts", () => {});\n';
 const COMPUTED = "for (const n of names) it(n, () => {});\n";
 // Valid new syntax that the grammars of ast-grep do not read yet, or no syntax at all.
 const UNREAD = "const = ;\n";
-const PINNED = sliceText().replace(
-	"- **Behavior B2**: It works.\n",
-	"- **Behavior B2**: It works.\n  - Test: `B2: subtracts` in `tests/a.test.mjs`\n  - Expected red: none - pin\n",
-);
+const pinned = (options) =>
+	sliceText(options).replace(
+		"- **Behavior B2**: It works.\n",
+		"- **Behavior B2**: It works.\n  - Test: `B2: subtracts` in `tests/a.test.mjs`\n  - Expected red: none - pin\n",
+	);
+const PINNED = pinned();
 
 /** `world` with B2 a plain pin, `text` its built test file and a runner that finds both
     B1 and B2 red on the base, which has no src/a.mjs. */
-const built = (text) => {
-	const w = world(tempDir(), { build: false });
+const built = (text, lane = "normal") => {
+	const w = world(tempDir(), { build: false, intent: { lane } });
 	withRunner(w.dir);
 	writeFileSync(join(w.dir, "node_modules/vitest/vitest.mjs"), VITEST);
-	approved(w.dir, S1, PINNED, ["parse-v1"]);
+	approved(w.dir, S1, pinned({ lane }), ["parse-v1"]);
 	mkdirSync(join(w.dir, "src"), { recursive: true });
 	writeFileSync(join(w.dir, "src/a.mjs"), "export const a = 1;\n");
 	return { ...w, Y: commit(w.dir, "tests/a.test.mjs", text, "s1") };
@@ -131,6 +134,63 @@ describe("a plain pin (Expected red: none - pin)", () => {
 			expect(JSON.stringify(next(w.dir).envelope)).toMatch(
 				/fix the test or the code, or move the test to a file of its own/,
 			);
+		},
+		TIMEOUT,
+	);
+
+	itReal(
+		"whose title only a describe has is a finding: only a test counts",
+		() => {
+			const group =
+				'describe("B2: subtracts", () => {\n\tit("other", () => {});\n});\n';
+			const { data } = preflight(built(B1 + group)).envelope;
+			expect(data.findings).toEqual([
+				"missing-test-title: B2 tests/a.test.mjs :: B2: subtracts",
+			]);
+		},
+		TIMEOUT,
+	);
+
+	itReal(
+		"whose title stands in a call Odin does not know owes its run: only that can tell",
+		() => {
+			const w = built(`${B1}itSlow("B2: subtracts", () => {});\n`);
+			expect(preflight(w).envelope.data.findings).toEqual([]);
+			expect(accept(w).envelope.data.decision).not.toBe("ready");
+			expect(walk(w).join("\n")).toMatch(/--expect green .*B2: subtracts/);
+			expect(accept(w).envelope.data.decision).toBe("ready");
+		},
+		TIMEOUT,
+	);
+
+	itReal(
+		"in the fast lane holds status on its slice until that run is green, as odin next does",
+		() => {
+			const w = built(B1 + B2 + UNREAD, "fast");
+			const s2 = { contracts: ["next-v1"], ids: ["B8"], lane: "fast" };
+			approved(w.dir, S2, sliceText({ ...s2, buildBranch: "" }), ["next-v1"]);
+			const inTurn = () => [
+				status(w.dir, ["--resolve"]).envelope.data.resolved.slice,
+				odin(w.dir, ["status"]).envelope.next,
+			];
+			const onFirst = ["s1", `/odin:implement ${S1}`];
+			preflight(w);
+			// A slice waits for its acceptance once its preflight log is kept.
+			put(w.dir, ".odin/evidence/features/alpha/s1-preflight.log", "{}");
+			// B1's red, then the green run of B2, failed first.
+			perform(w.dir, next(w.dir).envelope.next);
+			expect(inTurn()).toEqual(onFirst);
+			const green = next(w.dir).envelope.next;
+			expect(green).toContain("--expect green");
+			const runner = join(w.dir, "node_modules/vitest/vitest.mjs");
+			writeFileSync(runner, VITEST.replace("src/a.mjs", "src/none.mjs"));
+			perform(w.dir, green);
+			expect(next(w.dir).envelope.data.state).toBe("proof-failed");
+			expect(inTurn()).toEqual(onFirst);
+			writeFileSync(runner, VITEST);
+			perform(w.dir, green);
+			expect(next(w.dir).envelope.next).toContain("s2");
+			expect(inTurn()).toEqual(["s2", `/odin:implement ${S2}`]);
 		},
 		TIMEOUT,
 	);
@@ -229,11 +289,12 @@ describe("an ast-grep that crashes", () => {
 
 describe("an earlier slice's test in a file ast-grep cannot read", () => {
 	const EVIDENCE = "\n## TDD Evidence (implement)\n\n";
-	const TOUCHES =
-		"- Touches parse-v1: tests/a.test.mjs :: B2: subtracts \u2014 new syntax.\n";
+	const touches = (to = "") =>
+		`- Touches parse-v1: tests/a.test.mjs :: B2: subtracts${to} \u2014 new syntax.\n`;
 	/** The preflight of slice s2 when it leaves tests/a.test.mjs as `text`, without and
-	    with a Touches line for B2: `{ findings, owes, said }` each. */
-	const later = (text) => {
+	    with a Touches line for B2 that names its new title `to`, if any: `{ findings, owes
+	    (the title that owes a green run), said }` each. */
+	const later = (text, to) => {
 		const w = built(B1 + B2);
 		const s1 = `${PINNED}${EVIDENCE}- B1: red, then green.\n`;
 		approved(w.dir, S1, s1, ["parse-v1"]);
@@ -243,48 +304,50 @@ describe("an earlier slice's test in a file ast-grep cannot read", () => {
 		);
 		commit(w.dir, "tests/b.test.mjs", 'it("B8: new", () => {});\n', "s2");
 		const Z = commit(w.dir, "tests/a.test.mjs", text, "s2");
-		return ["", EVIDENCE + TOUCHES].map((lines) => {
+		const named = touches(to === undefined ? "" : ` -> ${to}`);
+		return ["", EVIDENCE + named].map((lines) => {
 			approved(w.dir, S2, s2 + lines, ["next-v1"]);
 			const args = ["--slice-file", S2, "--slice", "next-v1"];
 			const range = ["--base", w.Y, "--candidate", Z];
 			const { envelope } = odin(w.dir, ["preflight", ...args, ...range]);
 			const owed = envelope.data.reprove_pin.find((call) =>
-				call.includes("tests/a.test.mjs::B2: subtracts"),
+				call.includes("tests/a.test.mjs::B2:"),
 			);
 			if (owed) expect(owed).toContain(`--commit ${Z} --base ${Z}`);
 			return {
 				findings: envelope.data.findings.filter((f) => f.includes("B2")),
-				owes: owed !== undefined,
+				owes: /::(B2: [\w ]+)/.exec(owed ?? "")?.[1],
 				said: envelope.diagnostics.find((d) => d.includes("cannot be scanned")),
 			};
 		});
 	};
 
 	itReal(
-		"is no finding: it owes its green run, or a Touches line when no skip may be there",
+		"is no finding: it owes its green run, with a Touches line or not",
 		() => {
-			const [plain, touched] = later(B1 + B2 + UNREAD);
-			expect(plain).toMatchObject({ findings: [], owes: true });
-			expect(plain.said).toContain("a Touches line or a recorded green run");
-			expect(touched).toMatchObject({ findings: [], owes: false });
+			for (const text of [
+				B1 + B2,
+				`${B1}// ${B2}`,
+				`${B1}if (false) ${B2}`,
+				B1 + B2.replace("it(", "it.skip("),
+			])
+				for (const { findings, owes, said } of later(text + UNREAD)) {
+					expect(findings).toEqual([]);
+					expect(owes).toBe("B2: subtracts");
+					expect(said).toContain("owes a recorded green run");
+					expect(said).toContain("`<old> -> <new>`");
+				}
 		},
 		TIMEOUT,
 	);
 
 	itReal(
-		"owes the run with a Touches line too when a skip, todo or only may hold it",
+		"renamed there is settled by its Touches line and the green run of the new title",
 		() => {
-			for (const text of [
-				B1 + B2.replace("it(", "it.skip("),
-				B1.replace("it(", "it.only(") + B2,
-				`${B1}describe.skipIf(x)("g", () => { ${B2} });\n`,
-			])
-				for (const { findings, owes, said } of later(text + UNREAD)) {
-					expect(findings).toEqual([]);
-					expect(owes).toBe(true);
-					expect(said).toContain("owes a recorded green run");
-					expect(said).not.toContain("a Touches line or");
-				}
+			const text = `${B1}it("B2: takes away", () => {});\n${UNREAD}`;
+			const [plain, touched] = later(text, "B2: takes away");
+			expect(plain.findings).toHaveLength(1);
+			expect(touched).toMatchObject({ findings: [], owes: "B2: takes away" });
 		},
 		TIMEOUT,
 	);
@@ -296,7 +359,7 @@ describe("an earlier slice's test in a file ast-grep cannot read", () => {
 				expect(findings).toEqual([
 					expect.stringMatching(/^earlier-proof-lost: .*B2: subtracts/),
 				]);
-				expect(owes).toBe(false);
+				expect(owes).toBeUndefined();
 			}
 		},
 		TIMEOUT,

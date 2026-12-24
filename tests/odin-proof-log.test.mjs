@@ -199,7 +199,7 @@ describe("B1: a judged run appends exactly one line with its slice and exact beh
 					slice: "s1",
 					outcome: "partial",
 					tests: [],
-					preflight: { findings: 0, unchecked: 1 },
+					preflight: { findings: 0, unchecked: 1, unread: [] },
 				}),
 			]);
 		},

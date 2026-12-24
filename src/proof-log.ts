@@ -19,7 +19,9 @@
 // (isTitledBy, whole ID token), else `unmapped`; its bucket comes from the result's data
 // (null for a broken run) and `two_sided` from `data.shadow` (null without one), the
 // worst across repeats. A run that names no test has `whole` instead: the language it took
-// and its runner (whole-run.ts), so it never counts for tests it left out.
+// and its runner (whole-run.ts), so it never counts for tests it left out. A preflight line
+// has its counts and `unread`, the tests that owe a green run on the candidate, so that
+// `odin status` knows of them without a preflight of its own (slice-passed.ts).
 //
 // The append is shard-line.mjs's: one write that reads nothing, so it never splits or
 // swallows another record. appendProof returns null, or the diagnostic of a failed
@@ -33,6 +35,7 @@ import { fileURLToPath } from "node:url";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import { splitFrontmatter } from "../skills/_shared/frontmatter.mjs";
 import { appendShardLine } from "../skills/_shared/shard-line.mjs";
+import { shellWords } from "../skills/_shared/shell-word.mjs";
 import {
 	type ContractBehavior,
 	contractHash,
@@ -107,6 +110,7 @@ type Data = {
 	readonly shadow?: readonly ShadowData[];
 	readonly findings?: readonly unknown[];
 	readonly unchecked?: readonly unknown[];
+	readonly reprove_pin?: readonly string[];
 };
 
 type ShadowData = {
@@ -334,11 +338,26 @@ const testLines = (
 		};
 	});
 
+/** The `--test` id of a `data.reprove_pin` line that runs on the candidate itself (`--base`
+    is its `--commit`): a test only that run can tell (slice-preflight.mjs unreadPins). */
+const candidateTest = (line: string): string[] => {
+	const words = shellWords(line);
+	const after = (flag: string): string | undefined => {
+		const at = words.indexOf(flag);
+		return at === -1 ? undefined : words[at + 1];
+	};
+	const test = after("--test");
+	return test !== undefined && after("--base") === after("--commit")
+		? [test]
+		: [];
+};
+
 const preflightOf = (kind: ProofPlace["kind"], data: Data | null) =>
 	kind === "preflight" && data !== null
 		? {
 				findings: data.findings?.length ?? 0,
 				unchecked: data.unchecked?.length ?? 0,
+				unread: (data.reprove_pin ?? []).flatMap(candidateTest),
 			}
 		: null;
 

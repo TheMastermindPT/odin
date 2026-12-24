@@ -100,7 +100,7 @@ export const pinVerdict = (result) => {
 
 /** What to do when the test of a file ast-grep cannot read does not pass. */
 export const UNREAD_WAYS =
-	"fix the test or the code, or move the test to a file of its own that ast-grep can read";
+	"fix the test or the code, or move the test to a file of its own that ast-grep can read (an earlier slice's test stays in its file: move the code ast-grep cannot read out of it)";
 
 /** The verdict of a run on the candidate itself, told as one. */
 const onCandidate = ({ verdict, reason }) => {

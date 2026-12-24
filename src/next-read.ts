@@ -319,12 +319,13 @@ export const readNext = (
 					// shared by stacked slices or the file holds several contracts.
 					line: `${shellLine(["--slice-file", built.file, "--slice", built.contract, ...runFolder(line)])} ${line}`,
 					isUnread,
-					state: proof.stateOf({
-						...(isUnread ? at(built) : onOwnBase(built)),
-						kind,
-						...askOf(call, words),
-						...(isUnread ? { base: built.candidate } : {}),
-					}),
+					state: isUnread
+						? proof.greenAt(at(built), test ?? "")
+						: proof.stateOf({
+								...onOwnBase(built),
+								kind,
+								...askOf(call, words),
+							}),
 				};
 			});
 		},

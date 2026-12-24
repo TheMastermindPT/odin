@@ -105,7 +105,9 @@ const notLive = (at, path, title) => {
 		: undefined;
 };
 
-/** The one live test `title` names in the file `path` of `view`: `{ test }` or `{ why }`. */
+/** The one live test `title` names in the file `path` of `view`: `{ test }` or `{ why }`.
+    In a JS/TS file ast-grep cannot read, a title in its text counts: that test then owes a
+    recorded green run (earlier-proofs.mjs), which tells whether it is live. */
 export const liveTest = (view, path, title) => {
 	const source = view.sourceOf(path);
 	if (source === null) return { why: `${path} cannot be read` };
@@ -114,6 +116,8 @@ export const liveTest = (view, path, title) => {
 		return {
 			why: `"${title}" names ${hit.many.length} tests in ${path}: ${hit.many.join(", ")}`,
 		};
+	if (hit?.unsure && !isPython(path))
+		return { test: { file: path, test: hit.id } };
 	const at = locateIn(view, path, hit?.id ?? title);
 	const why = notLive(at, path, title);
 	return why === undefined ? { test: { file: path, test: hit.id } } : { why };

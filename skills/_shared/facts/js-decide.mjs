@@ -13,7 +13,12 @@
 //
 // Importable: locateJs, holdsJs, jsTitlesFor, jsDescribesFor, doubtJs, jsFrame.
 
-import { hasTitle, titlesStartingWith } from "../test-titles.mjs";
+import {
+	escapeRegExp,
+	hasTitle,
+	isWrittenTitle,
+	titlesStartingWith,
+} from "../test-titles.mjs";
 import { answeringTest, titledTests } from "./js-tests.mjs";
 
 const unread = (facts, path, why) => {
@@ -59,13 +64,23 @@ const fileOf = (facts, path, source) => {
 	return null;
 };
 
-/** True when the file holds the title `title`, false when not, null when it is unread. */
+/** True when the code of `file` holds `title` as a string that no describe is titled by: a
+    call Odin does not know (`itSlow("B1: …")`), or any other text. */
+const isElsewhere = (file, title, path) => {
+	if (!hasTitle(file.code, title, path)) return false;
+	const groups = file.describes.filter((d) => isWrittenTitle(d, title));
+	const [group] = groups;
+	if (group === undefined) return true;
+	const whole = new RegExp(`(["'\`])${escapeRegExp(group.raw)}\\1`, "g");
+	return (file.code.match(whole) ?? []).length > groups.length;
+};
+
+/** True when the file holds a test titled `title`, or the title where only a run can tell
+    (isElsewhere; locateJs then finds no test), false when not, null when it is unread. */
 export const holdsJs = (facts, path, source, title) => {
 	const file = fileOf(facts, path, source);
 	if (file === null) return null;
-	return (
-		titledTests(file, title).length > 0 || hasTitle(file.code, title, path)
-	);
+	return titledTests(file, title).length > 0 || isElsewhere(file, title, path);
 };
 
 const startsWith = (id) => (title) => title.startsWith(`${id}:`);
