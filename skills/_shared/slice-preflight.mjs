@@ -42,7 +42,8 @@
 //
 // A test in a JS/TS file ast-grep cannot read is only `unchecked:`, so its proof must be a
 // recorded run: a plain pin's test there, and an earlier slice's that no `- Touches` line
-// acknowledges (no finding for that alone), get a `reprove-pin:` line too.
+// acknowledges or that a skip may hold (no finding for that alone), get a `reprove-pin:`
+// line too, on the candidate itself (`--base` is the candidate), where all it imports is.
 //
 // A throwaway spike's marker on a line the slice adds outside `.odin/` is a
 // `spike-marker: <file>:<line>` finding unless `secrets.allow` accepts it
@@ -488,8 +489,8 @@ const unreadPins = (repo, behaviors) =>
 		});
 
 /** The re-proof plans of a contract: red calls for its behaviors that are no pin of
-    either kind, `--expect green` calls on the slice's base for its refactor pins and the
-    `unread` tests (unreadPins, earlier-proofs.mjs `owed`), and the runner's diagnostics
+    either kind, `--expect green` calls on the slice's base for its refactor pins and on
+    the candidate for the `unread` tests (unreadPins, earlier-proofs.mjs `owed`), and the runner's diagnostics
     of both: `{ reprove, reprovePin, runner }`. */
 const reprovePlans = (repo, revs, behaviors, unread) => {
 	const red = reprovePlan(
@@ -505,7 +506,8 @@ const reprovePlans = (repo, revs, behaviors, unread) => {
 			...behaviors
 				.filter((b) => b.refactorPin)
 				.map((b) => ({ ...b, redAt: [] })),
-			{ tests: unread, redAt: [] },
+			// On the candidate itself: a base may lack a module the test's file imports.
+			{ tests: unread, redAt: [revs.candidate] },
 		],
 		["--expect", "green"],
 	);

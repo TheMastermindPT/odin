@@ -46,8 +46,10 @@ command. Show both to the developer; never report the tests as missing or passed
 root); left out, `ast-grep`, then `sg`, on PATH. One inside the repository or any
 of its worktrees, a dev dependency too, never runs. A JS/TS file ast-grep cannot
 read is `unchecked:`, never a missing test: a pin in it, and an earlier slice's
-test in it with no Touches line, get a `reprove-pin:` line, and `odin accept`
-waits for that recorded run. The shadow logs JS/TS tests to the same file.
+test in it (unless a Touches line names it and nothing in the file may skip it),
+get a `reprove-pin:` line that runs on the candidate, and `odin accept` waits
+for that recorded run. When it fails, fix the test or the code, or move the test
+to a file of its own. The shadow logs JS/TS tests to the same file.
 `odin facts-sweep --lang js` makes the same comparison once over every tracked
 JS/TS test file and writes nothing in the repository.
 A Playwright config is not only `playwright.config.*`: any `*.config.*` file

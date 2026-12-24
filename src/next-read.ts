@@ -255,6 +255,7 @@ export const readNext = (
 					behaviours: behaviors
 						.filter((b) => isPlanned(b, call))
 						.map((b) => b.id),
+					isUnread: call.kind === "pin" && base === built.candidate,
 					state: proof.stateOf({
 						...at(built),
 						kind: call.kind,

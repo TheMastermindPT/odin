@@ -13,7 +13,7 @@
 // A test is `{ file, test? }`: its path at the range's base and its full id there (the
 // title, or a pytest node id), no `test` for a whole-file one.
 //
-// Importable: openStep, alteredState, testKey, presence, resolveId, textOf, pathAfter.
+// Importable: openStep, alteredState, mayNotRun, testKey, presence, resolveId, textOf, pathAfter.
 
 import { git, idsIn, locateIn, repoViews } from "./repo-view.mjs";
 import { once } from "./slice-order.mjs";
@@ -133,14 +133,24 @@ const untitledState = (step, { file, test }, change, before) => {
 		: { state: "lost" };
 };
 
-/** True when the candidate's JS/TS file at `path` can be read and holds the title nowhere
-    but in a comment, whatever the base held. */
-const isAbsentNow = (step, path, test, after) =>
-	!isPython(path) &&
-	after.ok &&
-	!after.found &&
-	(after.commented ||
-		!isQuoted(step.candidate.sourceOf(path) ?? "", test, path));
+/** True when the candidate's JS/TS file at `path` surely holds no such test, whatever a
+    parser could read: the title is nowhere in its text, or, in a file ast-grep did read,
+    only in a comment. */
+const isAbsentNow = (step, path, test, after) => {
+	if (isPython(path) || after.found) return false;
+	const text = step.candidate.sourceOf(path) ?? "";
+	const isWritten = text.includes(test) || hasTitle(text, test, path);
+	return after.commented === true || !isWritten;
+};
+
+// A modifier (`.skip`, `["only"]`), a runner's option (`skip: true`) or `xit`.
+const MAY_NOT_RUN =
+	/(?:\.\s*|\[\s*["'`])(?:skip|todo|only|fixme|skipIf|runIf)\b|\b(?:skip|todo|only)\s*:|\bx(?:it|test|describe)\b/;
+
+/** True when something in the candidate's JS/TS file at `path` may keep one of its tests
+    from running: a skip, a todo or an only anywhere in its text. */
+export const mayNotRun = (step, path) =>
+	MAY_NOT_RUN.test(step.candidate.sourceOf(path) ?? "");
 
 /** The state of a titled test in a file the range changed. */
 const titledState = (step, tracked, change) => {

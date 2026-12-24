@@ -32,6 +32,7 @@
 // Importable: Unsure, unsure, judgeBuilt, missingOf, postBuild, step, short, Step, Built,
 // Owed, ProofCall, Missing, Review, Ending, SliceLook, ChainLook.
 
+import { UNREAD_WAYS } from "../skills/_shared/reprove-pin.mjs";
 import type { PreflightLine, Run } from "./proof-read.ts";
 import type { TargetMerges } from "./target-merge.ts";
 
@@ -166,6 +167,8 @@ export type ProofCall = {
 	readonly test: string | null;
 	/** The contract's behaviours the call proves. */
 	readonly behaviours: readonly string[];
+	/** True when it runs on the candidate itself: ast-grep cannot read the test's file. */
+	readonly isUnread: boolean;
 	/** The state of its newest record at the candidate, or null with none. */
 	readonly state: string | null;
 };
@@ -183,7 +186,9 @@ const gateBroken = (what: string, evidence: readonly string[]): Step =>
 
 const isProven = (row: ProofRow): boolean => row.state === "proven";
 
-type Stated = Pick<ProofRow, "behaviour" | "state">;
+type Stated = Pick<ProofRow, "behaviour" | "state"> & {
+	readonly isUnread?: boolean;
+};
 
 const FAILED = /^not-(red|green)/;
 
@@ -204,7 +209,7 @@ const badStep = (rows: readonly Stated[], c7: string): Step | null => {
 		state: "proof-failed",
 		stage: "implement",
 		next: `none (a person decides on ${failed.behaviour}: ${failed.state})`,
-		reason: `${failed.behaviour} did not prove at ${c7}`,
+		reason: `${failed.behaviour} did not prove at ${c7}${failed.isUnread ? `: ${UNREAD_WAYS}` : ""}`,
 		gate: {
 			name: "proof",
 			state: "failed",
@@ -319,8 +324,10 @@ const owedLine = (
 /** The step of a planned proof that ran at the candidate and did not hold. */
 const badProof = (owed: readonly OwedProof[], c7: string): Step | null =>
 	badStep(
-		owed.flatMap(({ label, state }) =>
-			state === null ? [] : [{ behaviour: label, state }],
+		owed.flatMap(({ label, state, call }) =>
+			state === null
+				? []
+				: [{ behaviour: label, state, isUnread: call?.isUnread === true }],
 		),
 		c7,
 	);
@@ -451,8 +458,9 @@ const callOf = (built: Built, { label, kind, call }: OwedProof): string => {
     again alone would say the same. */
 const runOf = (built: Built, owed: OwedProof): string => {
 	const call = callOf(built, owed);
+	const ways = owed.call?.isUnread ? UNREAD_WAYS : "fix the test or the code";
 	return hasFailed(owed)
-		? `fix the test or the code, commit, and prove the new commit; only when the run itself went wrong, run again: ${call}`
+		? `${ways}, commit, and prove the new commit; only when the run itself went wrong, run again: ${call}`
 		: call;
 };
 
