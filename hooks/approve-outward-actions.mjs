@@ -3311,24 +3311,34 @@ function analyzeCommand(command, mode, fed = false) {
 function analyzeSegments(segments, mode) {
 	const outer = decision.place;
 	try {
+		let firstOutward = null;
 		let firstBroken = null;
 		for (const segment of segments) {
 			const launched = launchedPlace(segment, mode, decision.place);
 			noteGitFolderWrites(segment, mode, decision.place, launched);
 			const after = placeAfter(segment, mode, decision.place);
 			decision.place = launched;
+			const noted = decision.outward.length;
 			const reason = segmentReason(segment, mode);
 			decision.place = after;
 			if (isOutward(reason)) {
-				decision.outwardAt ??= launched;
-				return reason;
-			}
-			firstBroken = kept(firstBroken, reason);
+				firstOutward ??= reason;
+				// A wrapper's string noted its own.
+				if (decision.outward.length === noted)
+					noteOutward(reason, segment.words, mode, launched);
+			} else firstBroken = kept(firstBroken, reason);
 		}
-		return firstBroken ?? runtimeConfigReason(segments, mode);
+		return firstOutward ?? firstBroken ?? runtimeConfigReason(segments, mode);
 	} finally {
 		decision.place = outer;
 	}
+}
+
+/** Notes an outward action with the folder it acts in: `place`, moved by its `git -C`. */
+function noteOutward(reason, words, mode, place) {
+	const git = words.findIndex((w) => commandName(w.value) === "git");
+	const at = git === -1 ? place : gitWordPlace(words, git, mode, place);
+	decision.outward.push({ reason, dir: at.dir });
 }
 
 // ---- writes into a git folder (W4 fix 1 C) ---------------------------------------
@@ -3677,8 +3687,8 @@ const newDecision = () => ({
 	configCall: null,
 	// The first `-c` key outside the safe git settings.
 	unsafeSetting: undefined,
-	// Where the segment of the first outward action runs.
-	outwardAt: undefined,
+	// Every outward action met, `{ reason, dir }` (noteOutward).
+	outward: [],
 	// May a `cd` into a git folder be followed below it (followsGitTail)?
 	followsGitTail: false,
 	// Where the segment being analysed runs, and its writes into a git folder.
@@ -4648,18 +4658,11 @@ function readEvent() {
 	}
 }
 
-/** The folder the outward action just decided acts in, for the night's list: where its
-    segment ran, or what a `git -C` says; undefined when that is not known. */
-function outwardFolder(input) {
-	const shell = noteableShellCommand(input);
-	if (shell === null) return input.cwd;
-	const { command, mode, cwd } = shell;
-	let place = decision.outwardAt;
-	const segments = tokenize(resolvedCommand(command, mode), mode);
-	forEachGitInvocation(segments, mode, cwd, (git) => {
-		if (git.sub === "push") place = git.place;
-	});
-	return place?.dir;
+/** Every outward action of the call just decided for `reason`, for the night
+    (_night-answer.mjs): `{ reason, dir }`, `dir` undefined when it is not known. */
+function outwardActions(reason, input) {
+	if (decision.outward.length > 0) return decision.outward;
+	return isOutward(reason) ? [{ reason, dir: input.cwd }] : [];
 }
 
 function main() {
@@ -4670,9 +4673,7 @@ function main() {
 		input,
 		inRun: process.env.ODIN_RUN === "1",
 		decide: () => safeDecide(input),
-		outwardKind: (reason) =>
-			isOutward(reason) ? reason.slice(OUTWARD_PREFIX.length) : null,
-		folderOf: () => outwardFolder(input),
+		outward: (reason) => outwardActions(reason, input),
 	});
 	// The decision is written first, so the note's git work can never delay it
 	// (D14 S2 rev. 2).

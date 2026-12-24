@@ -17,7 +17,8 @@ export declare const stateText: (from: Date, until: Date) => string;
 
 export type Night = {
 	readonly on: boolean;
-	/** The end, only while it is on. */
+	/** The start and the end, only while it is on. */
+	readonly from: Date | null;
 	readonly until: Date | null;
 	/** Why the state file that is there counts as off. */
 	readonly problem: string | null;
@@ -26,14 +27,16 @@ export declare const readNight: (common: string, now?: number) => Night;
 /** `date` as `HH:MM` on this computer's clock. */
 export declare const clockOf: (date: Date) => string;
 
-/** One postponed action. `place` is the folder it acts in (null when it cannot be told),
-    `folder` the one its command was started in. */
+/** One postponed command. `folder` is where it was started; `place` the one folder it acts
+    in, null when there is none to tell, with the `branch` and `commit` checked out there.
+    `unsure` says why the command may not be about them. */
 export type PostponedAction = {
 	readonly at: string;
 	readonly folder: string;
 	readonly place: string | null;
 	readonly branch: string | null;
 	readonly commit: string | null;
+	readonly unsure: string | null;
 	readonly kind: string;
 	readonly command: string;
 };
@@ -44,4 +47,8 @@ export type PostponedLine = { readonly n: number } & (
 /** The list in order; throws when it cannot be read. */
 export declare const postponed: (common: string) => PostponedLine[];
 export declare const countPostponed: (common: string) => number;
-export declare const removePostponed: (common: string, n: number) => void;
+/** Takes lines off the list; their numbers are never used again. */
+export declare const removePostponed: (
+	common: string,
+	numbers: readonly number[],
+) => void;

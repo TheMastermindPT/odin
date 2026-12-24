@@ -56,6 +56,7 @@ const listLine = (repo, n, line) => {
 					place: repo,
 					branch: "main",
 					commit: git(repo, "rev-parse", "HEAD"),
+					unsure: null,
 					kind: "git push",
 					command: "git push origin main",
 					...line,
@@ -156,6 +157,40 @@ describe("odin night on, off and alone", () => {
 	);
 
 	it(
+		"says what the night does not cover",
+		() => {
+			const repo = repoAt();
+			clock(23);
+			const { text } = night(repo, "on");
+			expect(text).toContain("Claude Code's own permission prompts");
+			expect(text).toContain("questions an agent asks you");
+			expect(text).toContain("bare repository");
+			expect(text).not.toContain("no window waits");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"names a night that starts later than the clock says, set back since",
+		() => {
+			const repo = repoAt();
+			clock(23, 30);
+			night(repo, "on");
+			clock(22, 30);
+			for (const args of [[], ["list"]]) {
+				const { text, exitCode } = night(repo, ...args);
+				expect(exitCode).toBe(1);
+				expect(text).toMatch(
+					/^The night counts as off: .*state\.json starts at 23:30/,
+				);
+			}
+			clock(23, 31);
+			expect(dataOf(repo).state).toBe("on");
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"refuses a call it cannot read, and a folder in no repository",
 		() => {
 			const repo = repoAt();
@@ -188,15 +223,17 @@ describe("odin night list", () => {
 				text: "Nothing is postponed.\n",
 				exitCode: 0,
 			});
-			listLine(repo, 2, { command: "git push\n--force \u001b[31m" });
+			listLine(repo, 2, {
+				command: "git push\n--force \u001b[31m\u202e\u2066x",
+			});
 			listLine(repo, 10, { kind: "gh pr create", command: "gh pr create" });
 			const { text, exitCode } = night(repo, "list");
 			expect(exitCode).toBe(0);
 			expect(text).toMatch(/^2 actions wait for you\. Nothing here runs/);
 			expect(text).toContain("#2  2026-12-23 23:14  git push\n");
 			expect(text).toContain(`folder: ${repo}\n`);
-			expect(text).toContain("command: git push --force [31m\n");
-			expect(text).toMatch(/branch: main at [0-9a-f]{7}\n/);
+			expect(text).toContain("command: git push --force [31mx\n");
+			expect(text).toMatch(/checked out: main at [0-9a-f]{7}\n/);
 			expect(text.indexOf("#2 ")).toBeLessThan(text.indexOf("#10 "));
 			expect(text).not.toContain("NOTE");
 			const schema = JSON.parse(night(repo, "--schema").text);
@@ -221,7 +258,10 @@ describe("odin night list", () => {
 				});
 			}
 			listLine(repo, 4, { place: `${repo}/nowhere` });
-			listLine(repo, 5, { place: null, branch: null, commit: null });
+			listLine(repo, 5, {
+				branch: "moved",
+				unsure: "the command may be about another branch",
+			});
 			git(repo, "switch", "-q", "moved");
 			commit(repo, "moved two");
 			git(repo, "switch", "-q", "rebased");
@@ -233,7 +273,7 @@ describe("odin night list", () => {
 				expect.stringMatching(/^the commit is no longer on the branch/),
 				"the branch is gone",
 				"not checked: the folder is gone",
-				"not checked: odin could not tell which folder the command acts in",
+				"not checked: the command may be about another branch",
 			]);
 			expect(night(repo, "list").text).toContain("NOTE: the branch is gone\n");
 		},
@@ -244,12 +284,51 @@ describe("odin night list", () => {
 		"names a line it cannot read, never leaves it out",
 		() => {
 			const repo = repoAt();
-			listLine(repo, 1, "{");
+			listLine(repo, 1, '{"at": \u001b[31mSECRET');
 			listLine(repo, 2, {});
 			const { text, exitCode } = night(repo, "list");
 			expect(exitCode).toBe(1);
 			expect(text).toMatch(/^2 actions wait/);
 			expect(text).toMatch(/#1 {2}cannot be read \(.*1\.json/);
+			expect(text).not.toMatch(/SECRET|\u001b/);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"names an unreadable state file above the list",
+		() => {
+			const repo = repoAt();
+			listLine(repo, 1, {});
+			writeFileSync(stateFile(repo), "{");
+			const { text, exitCode } = night(repo, "list");
+			expect(exitCode).toBe(1);
+			expect(text).toMatch(/^The night counts as off: .*state\.json/);
+			expect(text).toContain("#1  ");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"asks git once for each branch, and not at all for the lines it clears",
+		() => {
+			const repo = repoAt();
+			const old = git(repo, "rev-parse", "HEAD");
+			commit(repo, "two");
+			for (let n = 1; n <= 30; n++)
+				listLine(repo, n, { command: `git push ${n}`, commit: old });
+			const trace = join(dirname(repo), "trace");
+			const gitCalls = (...args) => {
+				writeFileSync(trace, "");
+				vi.stubEnv("GIT_TRACE", trace);
+				night(repo, "list", ...args);
+				vi.unstubAllEnvs();
+				const text = readFileSync(trace, "utf-8");
+				return text.match(/built-in: git /g)?.length ?? 0;
+			};
+			// The repository's top, the branch, and whether it holds the commit.
+			expect(gitCalls()).toBe(3);
+			expect(gitCalls("--clear", "all")).toBe(1);
 		},
 		TIMEOUT,
 	);

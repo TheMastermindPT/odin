@@ -1,7 +1,8 @@
 // night.ts: `odin night [on [--until <HH:MM>] | off | list [--clear <n>|all]]`. While the
-// night is on, Odin's approval hook (hooks/_night-answer.mjs) denies what it would ask, so
-// that no window waits for a developer who sleeps, and puts what leaves the computer on a
-// list (skills/_shared/night.mjs). Without a word it says whether the night is on.
+// night is on, Odin's approval hook (hooks/_night-answer.mjs) denies what it would ask a
+// developer who sleeps, and puts what leaves the computer on a list
+// (skills/_shared/night.mjs). Without a word it says whether the night is on. It covers
+// the questions of that hook, not Claude Code's own prompts nor an agent's questions.
 //
 // It ends by itself: at `--until`, else at the next 08:00 of the computer's clock, and never
 // more than 12 hours from now. A default further away is cut to that and says so; a given
@@ -20,6 +21,7 @@ import {
 	MAX_NIGHT_MS,
 	nightDir,
 	nightHome,
+	postponed,
 	readNight,
 	removePostponed,
 	stateFile,
@@ -33,12 +35,7 @@ import {
 	UsageError,
 } from "./contract.ts";
 import { gitTop } from "./git.ts";
-import {
-	ITEM_SCHEMA,
-	listText,
-	type NightItem,
-	nightItems,
-} from "./night-list.ts";
+import { ITEM_SCHEMA, listText, nightItems } from "./night-list.ts";
 import { NIGHT_PROPERTIES, nightView } from "./night-view.ts";
 import { replaceFile } from "./odin-dir.ts";
 
@@ -74,12 +71,22 @@ const endOf = (until: string | undefined, now: Date) => {
 	);
 };
 
-/** The git common dir whose night the call is about, as the hook finds it. */
-const homeOf = (cwd: string): string => {
+/** The repository whose night the call is about, by its git common dir. */
+type Home = { readonly common: string };
+
+/** The home of the repository `cwd` is in, as the hook finds it. */
+const homeOf = (cwd: string): Home => {
 	const { common, problem } = nightHome(gitTop(cwd));
 	if (common === undefined) throw new Error(problem);
-	return common;
+	return { common };
 };
+
+const OPTIONS = {
+	until: { type: "string" },
+	clear: { type: "string" },
+} as const;
+
+type Values = { readonly [K in keyof typeof OPTIONS]?: string | undefined };
 
 type Said = {
 	readonly summary: string;
@@ -89,7 +96,7 @@ type Said = {
 };
 
 const said = (
-	common: string,
+	{ common }: Home,
 	{ summary, more, exitCode = 0 }: Said,
 ): CommandResult => ({
 	status: "ok",
@@ -100,11 +107,11 @@ const said = (
 });
 
 /** What is left on the list, in one line; none when it is empty. */
-const waiting = (common: string): string[] => {
-	const { postponed, list_problem } = nightView(common);
+const waiting = ({ common }: Home): string[] => {
+	const { postponed: count, list_problem } = nightView(common);
 	if (list_problem !== null)
 		return [`Its list cannot be read: ${list_problem}`];
-	return postponed === 0 ? [] : [`Postponed: ${postponed} (odin night list)`];
+	return count === 0 ? [] : [`Postponed: ${count} (odin night list)`];
 };
 
 const onUntil = (end: Date): string =>
@@ -114,105 +121,104 @@ const LONGEST = `12 hours is the longest a night lasts, and ${MORNING} is furthe
 
 const EXPLAINED = [
 	"- What would leave this computer (a push, a pull request, a send to another model) is denied and put on a list for you: odin night list",
-	"- Every other question of Odin's approval hook is denied too, with its reason, so that no window waits for you.",
+	"- Every other question of Odin's approval hook is denied too, with its reason.",
 	"- Commits on approved branches go on as before.",
+	"- Still waiting for you: Claude Code's own permission prompts, questions an agent asks you, and Odin's questions in a window whose folder is outside this repository and its submodules, or is the folder of a bare repository.",
 	"- It is a help against an agent's mistakes, not a lock. End it earlier with odin night off",
 	"The computer must not go to sleep: nothing goes on while it does.",
 ];
 
-const turnOn = (cwd: string, until: string | undefined): CommandResult => {
+const turnOn = (home: Home, { until }: Values): CommandResult => {
 	const now = new Date();
 	const { end, isCut } = endOf(until, now);
-	const common = homeOf(cwd);
-	mkdirSync(nightDir(common), { recursive: true });
-	replaceFile(stateFile(common), stateText(now, end));
-	return said(common, {
+	mkdirSync(nightDir(home.common), { recursive: true });
+	replaceFile(stateFile(home.common), stateText(now, end));
+	return said(home, {
 		summary: onUntil(end),
 		more: [...(isCut ? [LONGEST] : []), ...EXPLAINED],
 	});
 };
 
-const turnOff = (cwd: string): CommandResult => {
-	const common = homeOf(cwd);
-	const { on, problem } = readNight(common);
-	nightDir(common);
-	rmSync(stateFile(common), { force: true });
-	return said(common, {
+const turnOff = (home: Home): CommandResult => {
+	const { on, problem } = readNight(home.common);
+	nightDir(home.common);
+	rmSync(stateFile(home.common), { force: true });
+	return said(home, {
 		summary:
 			!on && problem === null
 				? "The night is off already."
 				: "The night is off: Odin asks its normal questions again.",
-		more: waiting(common),
+		more: waiting(home),
 	});
 };
 
-const show = (cwd: string): CommandResult => {
-	const common = homeOf(cwd);
-	const { until, problem } = readNight(common);
-	const more = waiting(common);
-	if (problem !== null)
-		return said(common, {
-			summary: `The night counts as off: ${problem}`,
-			more: ["Repair it with odin night on or odin night off.", ...more],
-			exitCode: 1,
-		});
+/** What to say of a state file that cannot be used, and what to do about it. */
+const unusable = (problem: string) =>
+	[
+		`The night counts as off: ${problem}`,
+		"Repair it with odin night on or odin night off.",
+	] as const;
+
+const show = (home: Home): CommandResult => {
+	const { until, problem } = readNight(home.common);
+	const more = waiting(home);
+	if (problem !== null) {
+		const [summary, repair] = unusable(problem);
+		return said(home, { summary, more: [repair, ...more], exitCode: 1 });
+	}
 	const summary = until === null ? "The night is off." : onUntil(until);
-	return said(common, { summary, more });
+	return said(home, { summary, more });
 };
 
-/** The lines `clear` names among `items`. */
-const picked = (items: readonly NightItem[], clear: string) => {
-	if (clear === "all") return items;
+/** The numbers `clear` names among those on the list. */
+const picked = ({ common }: Home, clear: string): number[] => {
+	const numbers = postponed(common).map(({ n }) => n);
+	if (clear === "all") return numbers;
 	if (!/^[1-9]\d*$/.test(clear))
 		throw new UsageError(`--clear needs a number or all, not ${clear}`);
-	const found = items.filter(({ n }) => n === Number(clear));
-	if (found.length === 0) throw new Error(`no line #${clear} on the list`);
-	return found;
+	if (!numbers.includes(Number(clear)))
+		throw new Error(`no line #${clear} on the list`);
+	return [Number(clear)];
 };
 
-const listed = (
-	common: string,
-	items: readonly NightItem[],
-): CommandResult => ({
-	status: "ok",
-	exitCode: items.some(({ problem }) => problem !== null) ? 1 : 0,
-	summary: `postponed: ${items.length}`,
-	data: { ...nightView(common), items },
-	text: listText(items),
-});
-
-const list = (cwd: string, clear: string | undefined): CommandResult => {
-	const common = homeOf(cwd);
+const listed = ({ common }: Home): CommandResult => {
 	const items = nightItems(common);
-	if (clear === undefined) return listed(common, items);
-	const gone = picked(items, clear);
-	for (const { n } of gone) removePostponed(common, n);
-	const names = gone.map(({ n }) => `#${n}`).join(", ");
-	return said(common, {
+	const night = nightView(common);
+	const { problem } = night;
+	const isUnread = problem !== null || items.some((item) => item.problem);
+	const warning = problem === null ? "" : `${unusable(problem).join("\n")}\n\n`;
+	return {
+		status: "ok",
+		exitCode: isUnread ? 1 : 0,
+		summary: `postponed: ${items.length}`,
+		data: { ...night, items },
+		text: `${warning}${listText(items)}`,
+	};
+};
+
+const list = (home: Home, { clear }: Values): CommandResult => {
+	if (clear === undefined) return listed(home);
+	const gone = picked(home, clear);
+	removePostponed(home.common, gone);
+	const names = gone.map((n) => `#${n}`).join(", ");
+	return said(home, {
 		summary:
 			names === ""
 				? "The list is empty already."
 				: `Taken off the list: ${names}.`,
-		more: waiting(common),
+		more: waiting(home),
 	});
 };
 
-const OPTIONS = {
-	until: { type: "string" },
-	clear: { type: "string" },
-} as const;
-
-type Values = { readonly [K in keyof typeof OPTIONS]?: string | undefined };
-
 /** Each word, the option it takes and what it does. */
 const ACTIONS = {
-	on: { takes: "until", run: (cwd, { until }) => turnOn(cwd, until) },
+	on: { takes: "until", run: turnOn },
 	off: { takes: null, run: turnOff },
-	list: { takes: "clear", run: (cwd, { clear }) => list(cwd, clear) },
+	list: { takes: "clear", run: list },
 } as const satisfies {
 	readonly [word: string]: {
 		readonly takes: keyof Values | null;
-		readonly run: (cwd: string, values: Values) => CommandResult;
+		readonly run: (home: Home, values: Values) => CommandResult;
 	};
 };
 
@@ -242,6 +248,6 @@ export const nightCommand: Command = {
 		for (const name of ["until", "clear"] as const)
 			if (values[name] !== undefined && name !== takes)
 				throw new UsageError(`--${name} does not go with this call`);
-		return run(cwd, values);
+		return run(homeOf(cwd), values);
 	},
 };

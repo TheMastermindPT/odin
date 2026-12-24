@@ -13,7 +13,7 @@ import {
 } from "../skills/_shared/night.mjs";
 import { schema } from "./contract.ts";
 import { oneLine } from "./decision-log.ts";
-import { gitProblem } from "./git.ts";
+import { type GitRun, gitProblem } from "./git.ts";
 import { readGit } from "./status-git.ts";
 
 /** One line: the action with its `note` (null when nothing changed), or `problem`. */
@@ -36,6 +36,7 @@ export const ITEM_SCHEMA = schema.object({
 			place: TEXT_OR_NULL,
 			branch: TEXT_OR_NULL,
 			commit: TEXT_OR_NULL,
+			unsure: TEXT_OR_NULL,
 			kind: TEXT,
 			command: TEXT,
 		}),
@@ -48,55 +49,80 @@ export const ITEM_SCHEMA = schema.object({
 const SHA_SHOWN = 7;
 const COMMAND_SHOWN = 300;
 
+type Reader = (cwd: string, args: readonly string[]) => GitRun;
+
+/** readGit that asks each question once, however many lines share it. */
+const askOnce = (): Reader => {
+	const answers = new Map<string, GitRun>();
+	return (cwd, args) => {
+		const key = JSON.stringify([cwd, args]);
+		const known = answers.get(key) ?? readGit(cwd, args);
+		answers.set(key, known);
+		return known;
+	};
+};
+
+/** What an action found checked out in its folder. */
+type Checkout = {
+	readonly place: string;
+	readonly branch: string;
+	readonly commit: string | null;
+};
+
 /** What changed on `branch` since `commit`, as git tells it in `place`. */
 const branchNote = (
-	place: string,
-	branch: string,
-	commit: string | null,
+	ask: Reader,
+	{ place, branch, commit }: Checkout,
 ): string | null => {
 	const ref = `refs/heads/${branch}`;
-	const tip = readGit(place, ["rev-parse", "--verify", "--quiet", ref]);
+	const tip = ask(place, ["rev-parse", "--verify", "--quiet", ref]);
 	if (tip.status === 1) return "the branch is gone";
 	if (!tip.ok) return `not checked: ${gitProblem(tip)}`;
 	const now = tip.stdout.trim();
 	if (now === commit) return null;
 	const at = `it is at ${now.slice(0, SHA_SHOWN)} now`;
 	if (commit === null) return `the branch has moved since: ${at}`;
-	const holds = readGit(place, ["merge-base", "--is-ancestor", commit, ref]);
+	const holds = ask(place, ["merge-base", "--is-ancestor", commit, ref]);
 	return holds.ok
 		? `the branch has moved since: ${at}`
 		: `the commit is no longer on the branch: ${at}`;
 };
 
-const noteOf = ({ place, branch, commit }: PostponedAction): string | null => {
-	if (place === null)
-		return "not checked: odin could not tell which folder the command acts in";
-	if (!existsSync(place)) return "not checked: the folder is gone";
-	return branch === null
-		? "not checked: no branch could be read there"
-		: branchNote(place, branch, commit);
+const noteOf = (ask: Reader, action: PostponedAction): string | null => {
+	const { place, branch, commit, unsure } = action;
+	if (unsure !== null) return `not checked: ${unsure}`;
+	if (place === null || branch === null)
+		return "not checked: no branch could be read there";
+	return existsSync(place)
+		? branchNote(ask, { place, branch, commit })
+		: "not checked: the folder is gone";
 };
 
 /** The list of the repository whose git common dir is `common`; throws when it cannot be
     read. */
-export const nightItems = (common: string): NightItem[] =>
-	postponed(common).map(({ n, action, problem }) => ({
+export const nightItems = (common: string): NightItem[] => {
+	const ask = askOnce();
+	return postponed(common).map(({ n, action, problem }) => ({
 		n,
 		action,
-		note: action === null ? null : noteOf(action),
+		note: action === null ? null : noteOf(ask, action),
 		problem,
 	}));
+};
 
-const whenOf = (at: string): string => {
-	const date = new Date(at);
+const dayAndTime = (date: Date): string => {
 	const day = [date.getFullYear(), date.getMonth() + 1, date.getDate()]
 		.map((part) => String(part).padStart(2, "0"))
 		.join("-");
 	return `${day} ${clockOf(date)}`;
 };
 
+/** `text` on one line, without the characters that reorder what is shown. */
+const plain = (text: string): string =>
+	oneLine(text.replace(/[\u202a-\u202e\u2066-\u2069]/g, ""));
+
 const shownCommand = (command: string): string => {
-	const line = oneLine(command);
+	const line = plain(command);
 	return line.length <= COMMAND_SHOWN
 		? line
 		: `${line.slice(0, COMMAND_SHOWN)}… (whole: odin night list --get data.items)`;
@@ -111,14 +137,14 @@ const itemLines = ({ n, action, note, problem }: NightItem): string[] => {
 	const actsIn =
 		place === null || place === folder ? [] : [`acts in: ${place}`];
 	return [
-		`#${n}  ${whenOf(action.at)}  ${oneLine(action.kind)}`,
+		`#${n}  ${dayAndTime(new Date(action.at))}  ${plain(action.kind)}`,
 		...[
 			`folder: ${folder}`,
 			...actsIn,
-			`branch: ${branchText(action)}`,
+			`checked out: ${branchText(action)}`,
 			`command: ${shownCommand(action.command)}`,
 			...(note === null ? [] : [`NOTE: ${note}`]),
-		].map((line) => `    ${line}`),
+		].map((line) => `    ${plain(line)}`),
 	];
 };
 

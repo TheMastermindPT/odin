@@ -68,13 +68,17 @@ const listDir = (repo) => join(nightDir(repo), "list");
 const listed = (repo) => {
 	let names = [];
 	try {
-		names = readdirSync(listDir(repo)).sort();
+		names = readdirSync(listDir(repo)).sort(
+			(a, b) => Number.parseInt(a, 10) - Number.parseInt(b, 10),
+		);
 	} catch (error) {
 		if (error.code !== "ENOENT") throw error;
 	}
-	return names.map((name) =>
-		JSON.parse(readFileSync(join(listDir(repo), name), "utf-8")),
-	);
+	return names
+		.filter((name) => name.endsWith(".json"))
+		.map((name) =>
+			JSON.parse(readFileSync(join(listDir(repo), name), "utf-8")),
+		);
 };
 
 describe("the night is on: what leaves this computer", () => {
@@ -90,7 +94,7 @@ describe("the night is on: what leaves this computer", () => {
 			for (const part of [
 				"This is policy, not a failure.",
 				"It is on the developer's list as #1 (odin night list).",
-				"Nothing of this command ran.",
+				"Nothing of this command ran: if it also held local steps, run those on their own.",
 				"Do not retry it, change its flags or use another tool for it.",
 				"Go on with local work on the approved branch, or end the turn.",
 			])
@@ -103,6 +107,7 @@ describe("the night is on: what leaves this computer", () => {
 					place: w.repo,
 					branch: "feat/ok",
 					commit: git(w.repo, "rev-parse", "HEAD"),
+					unsure: null,
 					kind: "git push",
 					command: "git push origin feat/ok",
 				},
@@ -182,12 +187,151 @@ describe("the night is on: what leaves this computer", () => {
 	);
 
 	it(
-		"says that the branch is unknown when it cannot tell the folder",
+		"keeps no branch when it cannot tell the one folder the command acts in",
 		() => {
 			const w = world();
-			expect(bash(w, 'cd "$X" && git push').decision).toBe("deny");
+			const other = initRepo(`${w.dir}/other`);
+			for (const [command, unsure] of [
+				['cd "$X" && git push', /could not tell which folder/],
+				[`git -C ${w.repo} push && git -C ${other} push`, /several folders/],
+				[
+					`cd ${other} && git push; cd ${w.repo} && gh pr create --fill`,
+					/several folders/,
+				],
+			]) {
+				expect.soft(bash(w, command).decision, command).toBe("deny");
+				expect.soft(listed(w.repo).at(-1), command).toMatchObject({
+					place: null,
+					branch: null,
+					commit: null,
+					unsure: expect.stringMatching(unsure),
+				});
+			}
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"says when the command may name a branch other than the one checked out",
+		() => {
+			const w = world();
+			const unsureOf = () => listed(w.repo).at(-1);
+			for (const command of [
+				"git push origin other",
+				"git push -u origin feat/ok other",
+				"git push origin other:feat/ok 2>&1 | tail -3",
+				"gh pr create --head other --fill",
+				"gh pr create -H other --fill",
+			]) {
+				bash(w, command);
+				expect.soft(unsureOf(), command).toMatchObject({
+					command,
+					branch: "feat/ok",
+					unsure: "the command may be about another branch",
+				});
+			}
+			for (const command of [
+				"git push 2>&1 | tail -3",
+				"git push -u origin feat/ok",
+				"git push origin HEAD:other",
+				'git push origin "feat/ok"',
+				"gh pr create --fill",
+			]) {
+				bash(w, command);
+				expect.soft(unsureOf(), command).toMatchObject({
+					command,
+					unsure: null,
+				});
+			}
+			answer(w, {
+				tool_name: "mcp__github__create_pull_request",
+				tool_input: { head: "other", title: "t" },
+				cwd: w.repo,
+			});
+			expect(unsureOf().unsure).toContain("another branch");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"finds the outward action behind a local one, and lists the command by it",
+		() => {
+			const w = world();
+			git(w.repo, "branch", "other");
+			for (const [command, kind] of [
+				["git branch -D other && git push", "git push"],
+				["git worktree add ../q && gh issue create -t x", "gh issue create"],
+				['bash -c "git branch -D other && git push"', "git push"],
+				[
+					"git branch -D other; git push; gh pr create",
+					"git push, gh pr create",
+				],
+			])
+				for (const env of [{}, { ODIN_RUN: "1" }]) {
+					const got = bash(w, command, { env });
+					expect.soft(got?.decision, command).toBe("deny");
+					expect.soft(got?.reason, command).toContain(`action: ${kind}. `);
+					expect.soft(got?.reason, command).toMatch(/as #\d/);
+					expect.soft(listed(w.repo).at(-1), command).toMatchObject({
+						command,
+						kind,
+						place: w.repo,
+					});
+				}
+			expect(listed(w.repo)).toHaveLength(4);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"gives the same action of an earlier night a new line, and leaves the old one",
+		() => {
+			const w = world();
+			bash(w, "git push");
+			const file = join(listDir(w.repo), "1.json");
+			const old = JSON.stringify({ ...listed(w.repo)[0], at: inHours(-24) });
+			writeFileSync(file, old);
+			for (let i = 0; i < 2; i++)
+				expect(bash(w, "git push").reason).toContain("as #2 ");
+			expect(readFileSync(file, "utf-8")).toBe(old);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"never uses a number twice, also when the last line or all of them were cleared",
+		() => {
+			const w = world();
+			const clear = (n) =>
+				runCli(["night", "list", "--clear", n], { cwd: w.repo }).exitCode;
+			bash(w, "git push 1");
+			bash(w, "git push 2");
+			expect(clear("2")).toBe(0);
+			expect(bash(w, "git push 3").reason).toContain("as #3 ");
+			expect(clear("2")).toBe(2);
+			expect(clear("all")).toBe(0);
+			expect(bash(w, "git push 4").reason).toContain("as #4 ");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"holds in a submodule of the repository, in a window and in a session of odin run",
+		() => {
+			const w = world();
+			const lib = initRepo(`${w.dir}/lib`);
+			git(
+				w.repo,
+				...["-c", "protocol.file.allow=always", "submodule", "add", "-q"],
+				...[lib, "sub"],
+			);
+			for (const env of [{}, { ODIN_RUN: "1" }]) {
+				const got = bash(w, "git push", { cwd: `${w.repo}/sub`, env });
+				expect(got?.decision).toBe("deny");
+				expect(got?.reason).toContain("as #1 ");
+			}
 			expect(listed(w.repo)).toMatchObject([
-				{ folder: w.repo, place: null, branch: null, commit: null },
+				{ place: `${w.repo}/sub`, branch: "main" },
 			]);
 		},
 		TIMEOUT,
@@ -281,6 +425,14 @@ describe("the night is on: every other question", () => {
 					"write into .git: ",
 					"in the morning",
 				],
+				...["gh pr checkout 5", "gh run download 5", "gh repo clone o/r"].map(
+					(command) => [
+						command,
+						w.repo,
+						"outward action: gh ",
+						"in the morning",
+					],
+				),
 				["gh auth token", w.repo, "secret read: ", "in the morning"],
 				["git $CMD", w.repo, "broken input: ", "plain words"],
 			]) {
@@ -325,6 +477,9 @@ describe("the night is off", () => {
 				reason: "[odin-hook] outward action: git push",
 			};
 			expect(bash(w, "git push")).toEqual(today);
+			expect(bash(w, "git branch -D zz && git push").reason).toBe(
+				"[odin-hook] outward action: branch deletion",
+			);
 			nightFor(w.repo, -0.01);
 			expect(bash(w, "git push")).toEqual(today);
 			expect(listed(w.repo)).toEqual([]);
@@ -353,6 +508,8 @@ describe("the night is off", () => {
 					);
 				expect.soft(bash(w, "git status"), text).toBeNull();
 			}
+			writeState(w.repo, "{ SECRET \u001b[31m");
+			expect(bash(w, "git push").reason).not.toMatch(/SECRET|\p{Cc}/u);
 		},
 		TIMEOUT,
 	);
@@ -370,6 +527,7 @@ describe("in a session of odin run", () => {
 				"git commit -m x",
 				"git switch -c feat/new",
 				"git worktree add ../n",
+				"gh pr checkout 5",
 				"git $CMD",
 				"echo x > .git/hooks/pre-push",
 			])
