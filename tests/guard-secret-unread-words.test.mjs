@@ -369,6 +369,91 @@ describe("an absent file is judged by name when the disk cannot settle it", () =
 	});
 });
 
+it("a jq filter is text, wherever it stands; the files after it are judged", () => {
+	expect(
+		deniedOf(
+			[
+				"cd docs && jq -r '.data.key' x.json",
+				"npm ci && jq .key package.json",
+				"npm test && gh pr view 1 --json title --jq .key",
+				"npm test && gh pr view 1 --json title --jq=.key",
+				"git fetch && gh api repos/a/b -q .key",
+				"jq '.items[0].key' x.json",
+				"jq -r '.[0].key' x.json",
+				"npm ci; K=$(jq -r .key x.json); echo $K",
+				'npm ci; echo "$(jq -r .key x.json)"',
+			],
+			full,
+		),
+	).toEqual([]);
+	const reads = [
+		"jq . .env",
+		"jq -R . .env",
+		"cd docs && jq -r .key .env",
+		"npm ci && jq .key server.key",
+		"jq -f .env x.json",
+		"jq -R .env -f prog.jq",
+		"jq -R .env -fprog.jq",
+		"jq -R .env --from-file prog.jq",
+		"jq --slurpfile a .env .a x.json",
+		"npm test && curl -q .env",
+	];
+	expect(reads.filter((command) => !denies(command, full))).toEqual([]);
+});
+
+it("a workspace option of pnpm, npm or yarn moves the command", () => {
+	const reads = [
+		"pnpm --filter api exec dotenv -e .env -- env",
+		"pnpm --filter=api exec dotenv -e .env -- env",
+		"pnpm --dir apps/api exec dotenv -e .env -- env",
+		"npm -w api exec -- dotenv -e .env -- env",
+		"npm --workspace api exec -- dotenv -e .env -- env",
+		"yarn --workspace=api exec dotenv -e .env -- env",
+	];
+	expect(reads.filter((command) => !denies(command, empty))).toEqual([]);
+	expect(denies("npx dotenv --filter api -e .env -- env", empty)).toBe(false);
+});
+
+it("with the pattern given by an option, every operand of grep and rg is a file", () => {
+	const reads = ["grep", "rg"].flatMap((name) =>
+		[
+			"-eKEY .env",
+			"-evalue .env",
+			"-neKEY .env",
+			"-e KEY .env",
+			"-ne KEY .env",
+			"--regexp=KEY .env",
+			"--regexp KEY .env",
+			"-fpatterns.txt .env",
+			"-f patterns.txt .env",
+			"-nfpatterns.txt .env",
+			"--file=patterns.txt .env",
+			"--file patterns.txt .env",
+			".env -e KEY",
+			".env --file=patterns.txt",
+			"-f .env docs",
+			"-f.env docs",
+			"--file=.env docs",
+		].map((rest) => `${name} ${rest}`),
+	);
+	// The value of another option's cluster is no pattern, whatever letters it holds.
+	reads.push("rg -g.env -e KEY", "rg -g'*.env' -e KEY", "rg -uug.env -e KEY");
+	expect(reads.filter((command) => !denies(command, full))).toEqual([]);
+	expect(
+		deniedOf(
+			[
+				"grep -e .env docs/a.md",
+				"grep -e.env docs/a.md",
+				"rg -ne .env docs",
+				"rg --regexp=.env docs",
+				"rg -C 3 .env docs",
+				"grep -rnF .env docs",
+			],
+			full,
+		),
+	).toEqual([]);
+});
+
 it("the pattern of rg after -t or --type is text", () => {
 	expect(
 		deniedOf(

@@ -3875,14 +3875,15 @@ const MAX_NAMED_WORDS = 300;
 // A path that starts with a home folder variable: the words of a tokenized command no
 // longer show the variable.
 const HOME_PATH =
-	/(?:\$\{?(?:env:)?(?:home|userprofile)\}?|%(?:home|userprofile)%)(?:[\\/][^\s"';&|()<>=]*)?/gi;
+	/(?:\$\{?(?:env:)?(?:home|userprofile)\}?|%(?:home|userprofile)%)(?:[\\/][^\s"';&|()<>=$]*)?/gi;
 // A directory change with no folder goes to the home folder.
 const BARE_CD = /(?:^|[\s;&|(])cd[ \t]*(?=$|[;&|)\r\n])/;
 
 /** Could a command run from `cwd` reach a repository that uses odin? Its own folder may,
     or a folder a word of it names, from there or from another it names (`cd .. && cd
     app`), a folder a glob of it matches (`for d in *`), or a repository it clones. An
-    unsure answer is yes, but a folder that only a variable names is not looked for. */
+    unsure answer is yes, but a folder that only a variable names is not looked for,
+    unless the command holds its name too (namedFolders). */
 function mayReachOdin(command, mode, cwd) {
 	const texts = decodedValues(command, mode);
 	if (texts === null || texts.includes("clone")) return true;
@@ -3894,15 +3895,25 @@ function mayReachOdin(command, mode, cwd) {
 	]);
 	words.delete("");
 	if (words.size > MAX_NAMED_WORDS) return true;
-	const dirs = new Set([cwd]);
-	for (const word of words) {
-		for (const dir of foldersNamed(word, dirs)) dirs.add(dir);
-		if (dirs.size > MAX_NAMED_DIRS) return true;
-	}
+	const dirs = namedFolders(words, cwd);
 	return (
+		dirs === null ||
 		[...dirs].some(usesOdin) ||
 		[...words].some((word) => globReachesOdin(word, dirs))
 	);
+}
+
+/** The folders `words` name from `cwd` and from each other, or null for too many. They
+    are read twice: a word may come before the folder it is in (`for r in app; do cd
+    ../$r`), and what follows a variable (`$D/app`) is left as `/app`. */
+function namedFolders(words, cwd) {
+	const dirs = new Set([cwd]);
+	const again = [...words].map((word) => word.replace(/^[\\/](?![\\/])/, ""));
+	for (const word of [...words, ...again.filter((name) => name !== "")]) {
+		for (const dir of foldersNamed(word, dirs)) dirs.add(dir);
+		if (dirs.size > MAX_NAMED_DIRS) return null;
+	}
+	return dirs;
 }
 
 // How many folders a glob is followed into; past them the answer is unknown.

@@ -72,28 +72,33 @@ const excluded = (args) =>
 			(at > 0 && /^--?exclude(?:-dir)?$/i.test(args[at - 1].word)),
 	);
 
-// Options of grep and rg: a short cluster that gives the pattern itself (`-e`), one
-// whose next word is its value, and one that names a file of patterns.
-const PATTERN_OPTION = /^(?:-[A-Za-z]*e|--regexp)$/;
-const JOINED_PATTERN = /^--regexp=/;
+// Options of grep and rg that give the pattern (`-e`, `--regexp`) or a file of patterns
+// (`-f`, `--file`), their value attached, after `=` or the next word: then no operand is
+// the pattern. A letter before them that takes the rest of its cluster as its own value
+// (`-tjsonfile`, `-g.env`) gives none.
+const GIVES_PATTERN = /^(?:-[^-gtABCmMdj]*?[ef]|--(?:reg|fi)[a-z]*(?:=|$))/;
+// The pattern itself: the next word after the first two, or the word that holds it.
+const PATTERN_OPTION = /^(?:-[^-efgtABCmMdj]*e|--regexp)$/;
+const JOINED_PATTERN = /^(?:-[^-efgtABCmMdj]*e.|--regexp=)/;
+// Options whose next word is their value.
 const VALUE_OPTION = /^-[A-Za-z]*[ABCmdgjM]$/;
 const RG_VALUE_OPTION = /^(?:-[A-Za-z]*[ABCmdgjMtT]|--type(?:-not)?)$/;
 const NO_PATTERN_AFTER = /^(?:-[A-Za-z]*f|--(?!$)[^=]*)$/;
 
-/** The pattern of a grep or rg call: the values of `-e`, else the first operand, when
-    nothing before it may take that word as its own value (`rg --glob .env KEY`).
+/** The pattern of a grep or rg call: what an option gives (GIVES_PATTERN), else the first
+    operand, when nothing before it may take that word as its own value (`rg --glob .env
+    KEY`).
     `takesNext`: the options whose next word is surely their value. An excluding glob
     (`-g '!.env'`) picks no file. */
 const searchTextWith = (takesNext) => (args) => {
 	const excluding = args.filter(({ word }) => word.startsWith("!"));
-	const given = [
-		...valuesAfter(args, PATTERN_OPTION),
-		...args.filter(({ word }) => JOINED_PATTERN.test(word)),
-	];
-	return [
-		...excluding,
-		...(given.length > 0 ? given : firstPattern(args, takesNext)),
-	];
+	const pattern = args.some(({ word }) => GIVES_PATTERN.test(word))
+		? [
+				...valuesAfter(args, PATTERN_OPTION),
+				...args.filter(({ word }) => JOINED_PATTERN.test(word)),
+			]
+		: firstPattern(args, takesNext);
+	return [...excluding, ...pattern];
 };
 
 const firstPattern = (args, takesNext) => {
@@ -106,6 +111,21 @@ const firstPattern = (args, takesNext) => {
 	}
 	return [];
 };
+
+const JQ_FILTER_FILE = /^(?:-[A-Za-z]*f|--from-file)/;
+
+/** jq's filter: its first operand, when no long option before it may take that word. With
+    the filter in a file (`-f`, wherever it stands) every operand is a file. */
+const jqFilter = (args) =>
+	args.some(({ word }) => JQ_FILTER_FILE.test(word))
+		? []
+		: firstPattern(args, /^-L$/);
+
+/** A jq filter given to another command: the value of `--jq`, and of `-q` for gh. */
+const filterValues = (args, name) => [
+	...valuesAfter(args, name === "gh" ? /^(?:--jq|-q)$/ : /^--jq$/),
+	...args.filter(({ word }) => word.startsWith("--jq=")),
+];
 
 /** Select-String's pattern: the value of -Pattern, else a leading operand. */
 const psSearchText = (args) => {
@@ -174,6 +194,7 @@ const unreadBy = (name, bash) => {
 	if (NAME_USERS.has(name)) return all;
 	if (PRINTERS.has(name)) return printed;
 	if (name === "git") return gitUnread;
+	if (name === "jq") return jqFilter;
 	if (SEARCHERS.has(name))
 		return searchTextWith(name === "rg" ? RG_VALUE_OPTION : VALUE_OPTION);
 	return bash ? bashWriter(name) : psUnreadBy(name);
@@ -206,14 +227,22 @@ const nameAt = (words) =>
 
 // An option that runs the command in another folder.
 const MOVES = /^(?:-C|--(?:prefix|cwd|chdir|directory)(?:=|$))/;
+// The same for a package manager: into a package of the workspace.
+const PACKAGE_MANAGERS = setOf("pnpm npm yarn");
+const MOVES_PACKAGE = /^(?:-w|--(?:dir|filter|workspace)(?:=.*)?)$/;
 
 /** Does a directory change or an option move any of the simple commands? */
 const isMoved = (simple) =>
-	simple.some(
-		({ words }) =>
-			CWD_CHANGE.test(words[nameAt(words)]?.word ?? "") ||
-			words.some(({ word }) => MOVES.test(word)),
-	);
+	simple.some(({ words }) => {
+		const name = commandBase(words[nameAt(words)]?.word ?? "");
+		const manages = PACKAGE_MANAGERS.has(name);
+		return (
+			CWD_CHANGE.test(name) ||
+			words.some(
+				({ word }) => MOVES.test(word) || (manages && MOVES_PACKAGE.test(word)),
+			)
+		);
+	});
 
 // Where a `>` writes no file.
 const NO_FILE = /^(?:\/dev\/null|nul|\$null|\d+|-)$/i;
@@ -270,6 +299,7 @@ const usesIn = ({ words, nested, detached }, { bash, handsOn, onDisk }) => {
 	const unread = new Set([
 		...unreadBy(name, bash)(args, handsOn || nested),
 		...excluded(args),
+		...filterValues(args, name),
 	]);
 	const useOf = (item, k) =>
 		unread.has(item)
