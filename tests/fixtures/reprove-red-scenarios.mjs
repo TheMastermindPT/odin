@@ -71,14 +71,14 @@ const GREEN_REPORT = junit(
 );
 
 /** A repository with the recorder at its base and a slice commit adding `slice` files, on
-    which every test passes. */
-const sliceRepo = (slice) => {
+    which the runner writes the report `green`: every test passes. */
+const sliceRepo = (slice, green = GREEN_REPORT) => {
 	const repo = newRepo();
 	put(repo, "rec.mjs", RECORDER);
 	put(repo, "README.md", "base\n");
 	commitAll(repo, "base");
 	for (const [path, text] of Object.entries(slice)) put(repo, path, text);
-	put(repo, "slice-green.xml", GREEN_REPORT);
+	put(repo, "slice-green.xml", green);
 	return { repo, commit: commitAll(repo, "slice") };
 };
 
@@ -228,6 +228,25 @@ export const pyUncertain = () =>
 		code: 2,
 		report: collectionReport(["tests.test_x"], MISSING_TOOLS),
 	});
+
+/** The Python slice run whole (no `--test`), red at the base; on the commit pytest ends
+    with exit 0 and reports the ids `passed`, or leaves a report nobody can read (null). */
+export const pyWhole = (passed) => {
+	const cases = (passed ?? []).map((id) => {
+		const [path, name] = id.split("::");
+		const module = path.slice(0, -".py".length).replaceAll("/", ".");
+		return `<testcase classname="${module}" name="${name}"/>`;
+	});
+	const { repo, commit } = sliceRepo(
+		PY_SLICE,
+		passed === null ? "" : junit(cases.join("")),
+	);
+	const run = {
+		code: 2,
+		report: collectionReport(["tests.test_x"], MISSING_TOOLS),
+	};
+	return { repo, args: ["--commit", commit, ...recorder(repo, run)] };
+};
 
 /** pyUncertain where pytest, given only test_y's file, runs it: exit `code` with
     `cases`, or no report when `cases` is undefined (odin#69). */

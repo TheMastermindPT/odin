@@ -103,26 +103,39 @@ const WITHOUT = "Accept without proof";
 const namesOf = (missing: readonly Missing[]): string =>
 	missing.map((m) => m.name).join(", ");
 
+/** What each kind of gap says; `told` is what the record says happened. */
 const GAPS = {
 	unmade: (names: string) => `no program has seen the proof of ${names}`,
+	untold: (names: string, told: string) =>
+		`the proof of ${names} ran and does not tell${told}`,
 	green: (names: string) =>
 		`the test of ${names} passes without this slice's code, so it does not show that the code works`,
-	red: (names: string) =>
-		`the test of ${names} fails on this slice's own commit, in a clean copy of it`,
+	red: (names: string, told: string) =>
+		`the test of ${names} does not pass on this slice's own commit, in a clean copy of it${told}`,
 	failed: (names: string) =>
 		`${names.replace(/^the full suite/, "the full suite ran")} and failed`,
 };
 
+const KINDS = ["unmade", "untold", "red", "failed", "green"] as const;
+
+/** The kind of the gap `missing`: a proof that ran and does not tell is not one that no
+    program has seen. */
+const kindOf = ({ waivable, told }: Missing): (typeof KINDS)[number] => {
+	const kind = waivable ?? "unmade";
+	return kind === "unmade" && told !== undefined ? "untold" : kind;
+};
+
 /** What the developer has to know of the gap: a test that passed without the code, one that
-    fails with it, or a suite that failed, is not one that never ran. */
+    does not pass with it, or a suite that failed, is not one that never ran. Proofs with
+    the same record are one sentence. */
 const gapText = (missing: readonly Missing[], why: string): string => {
-	const kinds = Map.groupBy(missing, (m) => m.waivable ?? "unmade");
-	const gaps = (["unmade", "red", "failed", "green"] as const).flatMap(
-		(kind) => {
-			const some = kinds.get(kind);
-			return some === undefined ? [] : [GAPS[kind](namesOf(some))];
-		},
-	);
+	const kinds = Map.groupBy(missing, kindOf);
+	const gaps = KINDS.flatMap((kind) => {
+		const same = Map.groupBy(kinds.get(kind) ?? [], ({ told }) => told);
+		return [...same].map(([told, some]) =>
+			GAPS[kind](namesOf(some), told === undefined ? "" : `: ${told}`),
+		);
+	});
 	const isUnmade = kinds.size === 1 && kinds.has("unmade");
 	const reason = isUnmade ? "It cannot be made here" : "The reason given";
 	return `${gaps.join(", and ")}. ${reason}: ${why}`;

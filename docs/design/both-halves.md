@@ -25,6 +25,11 @@ its own two results.
 | red | skipped, no report, run broken or not finished | `uncertain`, with the reason |
 | not red | not asked | `changes-required`, as before |
 
+A run that names no test has only the runner's exit code and its report. Exit 0 says that
+nothing failed, not that the slice's test ran. So it is proven only when the report shows, for
+each test file the slice changed, a passed test and none skipped or failed. Without a report
+that can be read it is `uncertain`. A skip in a file the slice did not change does not count.
+
 The run on the commit is a clean copy of what git holds. A test that needs an ignored file or
 a service can fail there without the code being wrong. Odin cannot tell the two apart, so it
 says what it saw, and only the developer can let it go (`odin accept --unproven`).
@@ -44,7 +49,8 @@ An older Odin still reads the new lines. It sees the red and not the second half
 
 ## Cost
 
-One more run of the same tests, after the ones on the base and never beside them. The call's
+One more run of the same tests, after the ones on the base and never beside them; two more
+with `--repeat 2`. The call's
 revisions, copy plan and links are worked out once. The follow-up runs on the base need no
 second run of their own. The copy is made fresh, because a test may leave files behind.
 Nothing runs on the commit when no test was red.

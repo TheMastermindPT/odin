@@ -86,6 +86,7 @@ import {
 	withGuidance,
 } from "./contract.ts";
 import {
+	exitNote,
 	type GreenHalf,
 	greenData,
 	greenHalfOf,
@@ -637,6 +638,11 @@ const resultOf = (
 		exitCode,
 		summary,
 		data: dataOf(result, followUps, green),
-		diagnostics: [...runDiagnostics(result), ...followUpLines(plan), ...said],
+		diagnostics: [
+			...runDiagnostics(result),
+			...followUpLines(plan),
+			...said,
+			...(green === null ? [] : exitNote(green)),
+		],
 	};
 };

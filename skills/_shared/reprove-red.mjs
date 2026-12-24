@@ -192,7 +192,12 @@ import {
 	parseArgs,
 	ReproveUsageError,
 } from "./reprove-args.mjs";
-import { bucketOf, parseJunit, pytestFaultReason } from "./reprove-junit.mjs";
+import {
+	bucketOf,
+	fileUnshown,
+	parseJunit,
+	pytestFaultReason,
+} from "./reprove-junit.mjs";
 import { otherRunners, runLanguage } from "./reprove-language.mjs";
 import {
 	changedLinkError,
@@ -823,15 +828,14 @@ const PYTEST_EXIT = {
 	4: "usage error",
 };
 
-/** A Python run's run line, from pytest's exit code. An exit 1 is red only when the
-    report it promised can be read (`readable`). */
+/** A Python run's run line, from pytest's exit code. An exit 1 is red, and an exit 0
+    green, only when the report it promised can be read (`readable`). */
 const pytestRunLine = (code, readable) => {
-	if (code === 0) return "result: green";
 	if (code === 5) return "result: no-tests";
-	if (code === 1) {
-		return readable
-			? "result: red"
-			: "result: broken: exit 1 (pytest: no readable report)";
+	if (code === 0 || code === 1) {
+		if (!readable)
+			return `result: broken: exit ${code} (pytest: no readable report)`;
+		return code === 0 ? "result: green" : "result: red";
 	}
 	const why = Object.hasOwn(PYTEST_EXIT, code)
 		? PYTEST_EXIT[code]
@@ -1327,25 +1331,39 @@ const execute = (call, prepared, tag) => {
 	return { run, report, result };
 };
 
-/** The tests of a run with a failed case: the named ones, else every failed record. */
+/** The tests of a run with a failed case, as `[id, reason]` (the first failure's line, ""
+    for none): the named ones, else every failed record. */
 const failingIn = ({ named }, { records = [] }) =>
 	named.length > 0
-		? named
-				.filter((test) => {
-					const { bucket, hasFailure } = bucketOf(records, test);
-					return bucket === "failed" || hasFailure === true;
-				})
-				.map(({ id }) => id)
+		? named.flatMap((test) => {
+				const { failure } = bucketOf(records, test);
+				return failure === undefined ? [] : [[test.id, failure]];
+			})
 		: records
 				.filter(({ failed }) => failed)
-				.map(({ classname, name }) =>
+				.map(({ classname, name, failure = "" }) => [
 					["", name].includes(classname) ? name : `${classname}::${name}`,
-				);
+					failure,
+				]);
+
+/** The slice's test files in a run that names no test, as `[path, why]`: why its report
+    does not show the file passing (fileUnshown), or null. None when the report cannot be
+    read, which `unread` says. */
+const filesIn = ({ named, selected, runDir, scratch }, { records }) =>
+	named.length > 0 || records === undefined
+		? []
+		: selected.map((path) => {
+				const at = resolve(runDir, path);
+				const top = relative(scratch, at).replace(/\\/g, "/");
+				const paths = [path, top, at.replace(/\\/g, "/")];
+				return [top, fileUnshown(records, paths) ?? null];
+			});
 
 /** The commit side of a red re-proof: the same command, as often, in a scratch copy of the
     commit itself, its log and report named `.commit`. It is run as a refactor pin is, the
-    base being the commit. The result as repeated gives it, with `failing` (failingIn over
-    the runs) and `nonePassed`, true when a report that could be read shows no passed test. */
+    base being the commit. The result as repeated gives it, with what any of its runs
+    leaves open: `failing` (failingIn), `files` (filesIn) and `unread`, why a report could
+    not be read (null when each could). */
 const greenRun = (call, prepared) => {
 	const { commit, plan, output } = prepared;
 	const side = {
@@ -1355,17 +1373,23 @@ const greenRun = (call, prepared) => {
 		output: `${output}.commit`,
 	};
 	refuseUnsafeLinks(side, "the commit");
-	const failing = new Set();
-	let nonePassed = false;
+	const failing = new Map();
+	const files = new Map();
+	let unread = null;
 	const runOnce = (tag) => {
 		const asked = { ...call, expect: "green" };
 		const { run, report, result } = execute(asked, side, tag);
-		for (const id of failingIn(run, report)) failing.add(id);
-		nonePassed ||= report.records?.every((r) => r.failed || r.skipped) ?? false;
+		for (const [id, why] of failingIn(run, report)) failing.set(id, why);
+		for (const [path, why] of filesIn(run, report))
+			files.set(path, files.get(path) ?? why);
+		if (report.records === undefined)
+			unread ??= call.promisesReport
+				? report.line.replace("report: ", "")
+				: "the command has no {report}";
 		return result;
 	};
 	const ran = repeated(call.repeat ?? 1, runOnce);
-	return { ...ran, failing: [...failing], nonePassed };
+	return { ...ran, failing, files, unread };
 };
 
 /** Builds the scratch copy (`build`) and runs a prepared call's command there: the run
