@@ -22,6 +22,7 @@ import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import { toEnvelope } from "../src/contract.ts";
 import { validate } from "../src/json-schema-check.ts";
 import { isLockHeld, takeLock } from "../src/preserve-lock.ts";
+import { Queue } from "../src/queue-slots.ts";
 import { runCommand, runFeature } from "../src/run.ts";
 import { adviceFrom } from "../src/run-advice.ts";
 import { decisionOf } from "../src/run-decision.ts";
@@ -941,10 +942,18 @@ describe("the load on the computer", () => {
 		);
 	});
 
-	it(
-		"odin queue hands that share to the command it runs",
-		() => {
+	it.each([
+		["alone", 1],
+		["beside a call that asked for 3 slots", 3],
+	])(
+		"odin queue hands that share to the command it runs, %s",
+		(_name, slots) => {
 			const w = twoFeatures();
+			if (slots > 1) {
+				const queue = new Queue({ root: join(w.root, "queue"), slots });
+				const ticket = queue.join({ label: "other", folder: w.root });
+				expect(queue.tryTake(ticket).held).not.toBe(null);
+			}
 			const runner = join(w.root, "vitest.mjs");
 			writeFileSync(runner, "console.log(process.env.VITEST_MAX_WORKERS);\n");
 			const cores = availableParallelism();
@@ -967,7 +976,7 @@ describe("the load on the computer", () => {
 				},
 			);
 			expect(res.stdout.trim()).toBe(
-				String(heavyWorkers(cores, { others: 0, each })),
+				String(heavyWorkers(cores, { others: 0, each, slots })),
 			);
 		},
 		TIMEOUT,

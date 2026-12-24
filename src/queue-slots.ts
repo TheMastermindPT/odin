@@ -58,10 +58,15 @@ type Who = { readonly label: string; readonly folder: string };
 /** Who holds a slot, and since when (ISO, "" when that cannot be read). */
 export type Holder = Who & { readonly since: string };
 
-/** What one look at the queue gave: the slot's turn, and what became of the one before it
-    when that ended without a word; or how many calls wait ahead, and who runs. */
+/** What one look at the queue gave: the slot's turn, how many may run at once by now
+    (`slots`), and what became of the turn before it when that ended without a word; or how
+    many calls wait ahead, and who runs. */
 export type Turn =
-	| { readonly held: TurnPath; readonly tookOver: string | null }
+	| {
+			readonly held: TurnPath;
+			readonly slots: number;
+			readonly tookOver: string | null;
+	  }
 	| {
 			readonly held: null;
 			readonly ahead: number;
@@ -333,7 +338,7 @@ export class Queue {
 			const { dir, holder, dead, nextTurn } = this.#slot(`slot-${n}`);
 			if (holder !== null) continue;
 			const held = this.claim(dir, nextTurn, this.#who);
-			if (held !== null) return { held, tookOver: dead };
+			if (held !== null) return { held, slots: count, tookOver: dead };
 		}
 		return null;
 	}

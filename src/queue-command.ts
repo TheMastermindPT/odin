@@ -286,17 +286,19 @@ const waitForTurn = (
 	}
 };
 
-const takeTurn = (at: At, wanted: Wanted): string => {
+/** A turn of the queue that was taken. */
+type Taken = Extract<Turn, { held: string }>;
+
+const takeTurn = (at: At, wanted: Wanted): Taken => {
 	const { root, cwd } = at;
 	try {
 		const queue = new Queue({ root, slots: wanted.slots });
 		const ticket = queue.join({ label: wanted.label, folder: cwd });
 		try {
-			const { held, tookOver } = waitForTurn(at, wanted, () =>
-				queue.tryTake(ticket),
-			);
+			const taken = waitForTurn(at, wanted, () => queue.tryTake(ticket));
+			const { tookOver } = taken;
 			if (tookOver !== null) say(`took over the slot: ${plain(tookOver)}`);
-			return held;
+			return taken;
 		} finally {
 			drop(ticket);
 		}
@@ -364,22 +366,23 @@ const runInTurn = (at: At, wanted: Wanted): number => {
 			NOT_FOUND,
 			`no such command: ${plain(bin)} (only a program is started, no shell word)`,
 		);
-	// Its share of the computer is counted when it starts, not when it joins the line.
-	const start = (held: string | null): number => {
+	// Its share of the computer is counted when it starts, not when it joins the line, and
+	// by the slots that count for all by then.
+	const start = (taken: Taken | null): number => {
 		const { command, env, problem } = heavyCall(
 			{ command: wanted.command, env: at.env },
-			{ cwd: wanted.cwd, slots: wanted.slots, isInner: held === null },
+			{ cwd: wanted.cwd, slots: taken?.slots ?? 1, isInner: taken === null },
 		);
 		if (problem !== undefined) say(problem);
-		return runRecorded({ ...at, env }, held, command);
+		return runRecorded({ ...at, env }, taken?.held ?? null, command);
 	};
 	if (outerTurn(at) !== null) return start(null);
-	const held = takeTurn(at, wanted);
+	const taken = takeTurn(at, wanted);
 	try {
-		return start(held);
+		return start(taken);
 	} finally {
 		// The slot is free without this too, once this process ended.
-		attempt(() => releaseSlot(held));
+		attempt(() => releaseSlot(taken.held));
 	}
 };
 
