@@ -297,7 +297,7 @@ describe("a decision that no session asked", () => {
 	);
 
 	it(
-		"an answer to another decision, or a panel about another feature, proves no acceptance",
+		"a kept no, or a newer answer that is not kept yet, refuses the acceptance, also beside another feature",
 		() => {
 			const w = twoFeatures();
 			const { envelope } = builtToAccept(w);
@@ -305,10 +305,12 @@ describe("a decision that no session asked", () => {
 			answerInWindow(w.main, asked, "3. Request changes");
 			run(w, [`--answer-to=${id}`, "--answer=3. Request changes"]);
 			const refused = recordAcceptance(`${w.main}/${S1}`, "feat/s1", w.dir);
-			expect(refused.record.provenance).toBe(null);
-			expect(refused.record.provenance_note).toMatch(/another decision/);
+			expect(refused).toMatchObject({
+				decision: "refused",
+				reason: expect.stringContaining('"3. Request changes"'),
+			});
 
-			// A second feature's run: the window's own answer may be about it.
+			// A second feature's run changes nothing of that.
 			put(
 				runFolder(w, w.other),
 				"steps.jsonl",
@@ -316,7 +318,10 @@ describe("a decision that no session asked", () => {
 			);
 			answerInWindow(w.main, asked, "1. Accept");
 			const fromWindow = recordAcceptance(`${w.main}/${S1}`, "feat/s1", w.main);
-			expect(fromWindow.record.provenance).toBe(null);
+			expect(fromWindow).toMatchObject({
+				decision: "refused",
+				reason: expect.stringContaining(`--answer-to=${id}`),
+			});
 		},
 		TIMEOUT,
 	);

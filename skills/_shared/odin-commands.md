@@ -352,6 +352,9 @@ developer again before you record an approval or an acceptance. It also counts o
 the contract text, or the commit, that it was asked about. When `odin approve record` says
 that the contract changed after the answer, or `odin accept` that the commit is not one the
 answer was about, nothing was recorded: start `odin run` again and ask what it asks then.
+Do the same after any other answer to a decision than the yes, such as "Request changes":
+both commands refuse until a newer yes, given to `odin run` or in a session's own panel
+with the label `Approve` or `Accept` (`briefs-and-approvals.md`).
 When a kept answer takes the place of an earlier one, the call says so: tell the developer.
 
 A question that the project gives to its tech lead is no work

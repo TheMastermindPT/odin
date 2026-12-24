@@ -4,21 +4,28 @@
 // or a commit that changes makes another question, and it is kept with the answer, so what
 // is recorded later can tell that it changed since (skills/_shared/answer-scope.mjs). Work
 // on another slice of the feature changes neither:
-//   contracts  the files that `odin next` names for the approval, and the feature's
-//              intent.md, under which a slice stands. The question names every one
-//              (coversText). Edits that keep an approval keep the question too (keyOf);
+//   contracts  the files that `odin next` names for the approval, and no other. The question
+//              names every one (coversText). Their text is kept in the run's folder when it
+//              is asked (rememberAsked), and stays the text of the question for as long as a
+//              yes to it would stand: edits that keep an approval keep the question, and an
+//              edit of any other line, made before the answer, makes another one. Once it
+//              was answered, the next time it is asked about the text of then;
 //   commits    where HEAD and the slice's own build branch stand; for the whole feature,
 //              the build branch of every slice.
 //
-// Importable: askedAbout, coversText, keyOf, Scope.
+// Importable: askedAbout, coversText, rememberAsked, scopeNow, Scope.
 
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { contractLines } from "../skills/_shared/append-only.mjs";
+import { stillStands } from "../skills/_shared/append-only.mjs";
 import type { KeptDecision } from "../skills/_shared/approval.mjs";
 import { parseFrontmatter } from "../skills/_shared/frontmatter.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
+import { replaceFile } from "./odin-dir.ts";
 import type { AbsPath } from "./packet-types.ts";
+import { logAt } from "./run-fleet.ts";
+import { readJson } from "./run-overlap-file.ts";
+import { Stopped } from "./run-step.ts";
 import { headOf } from "./run-uncommitted.ts";
 import { readGit, readRepo } from "./status-git.ts";
 import { homeOf } from "./status-home.ts";
@@ -26,27 +33,70 @@ import { homeOf } from "./status-home.ts";
 /** What an answer is about, as it is kept with it; empty when it proves nothing. */
 export type Scope = Pick<KeptDecision, "contracts" | "commits">;
 
-type About = Pick<KeptDecision, "feature" | "file" | "grants"> & {
+type About = Pick<KeptDecision, "feature" | "file"> & {
+	/** What a yes proves. */
+	readonly asks: KeptDecision["grants"];
 	/** The files whose approval is asked, from the home of `.odin/` (run-step.ts). */
 	readonly toApprove?: readonly string[] | undefined;
 };
 
 const FEATURES = ".odin/artifacts/features";
 
-const contractsOf = (
+/** In the run's folder: the text of each contract, by its real path, when it was asked
+    about last. */
+const ASKED_FILE = "asked-contracts.json";
+
+const folderOf = (root: AbsPath): string => logAt(readRepo(root), root).root;
+
+const askedIn = (folder: string): { readonly [path: string]: unknown } => {
+	try {
+		return Object(readJson(join(folder, ASKED_FILE)));
+	} catch (error) {
+		const why = error instanceof Error ? error.message : String(error);
+		throw new Stopped(
+			`${why}; delete that file: nothing is lost but the text of an open question, which is then asked again`,
+		);
+	}
+};
+
+/** Keeps the text of the contracts that the developer is asked about now. */
+export const rememberAsked = (
 	root: AbsPath,
-	{ feature, file, toApprove }: About,
-): Scope => {
+	{ contracts = {} }: Scope,
+): void => {
+	const folder = folderOf(root);
+	const before = askedIn(folder);
+	const isNew = Object.entries(contracts).some(
+		([path, text]) => before[path] !== text,
+	);
+	if (!isNew) return;
+	mkdirSync(folder, { recursive: true });
+	const text = `${JSON.stringify({ ...before, ...contracts })}\n`;
+	replaceFile(join(folder, ASKED_FILE), text);
+};
+
+/** `scope` with the text that its contracts have now. */
+export const scopeNow = ({ contracts = {} }: Scope): Scope => ({
+	contracts: Object.fromEntries(
+		Object.keys(contracts).map((path) => [path, readFileSync(path, "utf-8")]),
+	),
+});
+
+const contractsOf = (root: AbsPath, { toApprove = [] }: About): Scope => {
 	const home = homeOf(readRepo(root)).root;
-	const intent = feature === null ? null : `${FEATURES}/${feature}/intent.md`;
-	const paths = [...(toApprove ?? [file]), intent]
-		.filter((path) => path !== null)
+	const asked = askedIn(folderOf(root));
+	const textOf = (path: string): string => {
+		const before = asked[path];
+		return typeof before === "string" && stillStands(before, path)
+			? before
+			: readFileSync(path, "utf-8");
+	};
+	const paths = toApprove
 		.map((path) => resolve(home, path))
-		.filter((path) => existsSync(path));
+		.filter((path) => existsSync(path))
+		.map(realPosix);
 	return {
-		contracts: Object.fromEntries(
-			paths.map((path) => [realPosix(path), readFileSync(path, "utf-8")]),
-		),
+		contracts: Object.fromEntries(paths.map((path) => [path, textOf(path)])),
 	};
 };
 
@@ -57,13 +107,6 @@ export const coversText = ({ contracts = {} }: Scope): string => {
 	);
 	return names.length === 0 ? "" : `. A yes covers ${names.join(" and ")}`;
 };
-
-/** What of `scope` makes another question when it changes: of a contract, only what
-    reopens its approval (append-only.mjs). */
-export const keyOf = ({ contracts = {}, commits }: Scope): unknown => [
-	Object.entries(contracts).map(([path, text]) => [path, contractLines(text)]),
-	commits,
-];
 
 /** The slice files that an acceptance is about. */
 const slicesOf = (
@@ -94,10 +137,10 @@ const tipOf = (root: AbsPath, path: string): readonly string[] => {
 };
 
 /** What the decision `about` in the worktree at `root` is about when its answer may prove
-    `about.grants`. */
+    `about.asks`. */
 export const askedAbout = (root: AbsPath, about: About): Scope => {
-	if (about.grants === null) return {};
-	if (about.grants === "approve") return contractsOf(root, about);
+	if (about.asks === null) return {};
+	if (about.asks === "approve") return contractsOf(root, about);
 	const head = headOf(root);
 	const tips = slicesOf(root, about).flatMap((path) => tipOf(root, path));
 	return { commits: [...new Set([...(head === null ? [] : [head]), ...tips])] };

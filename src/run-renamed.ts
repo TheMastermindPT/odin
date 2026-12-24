@@ -50,10 +50,12 @@ const isMerged = (root: AbsPath, { slices }: FeatureView): boolean => {
 	const targets = integrationRefs(root);
 	const isIn = (commit: string): boolean =>
 		targets.some((ref) => isAncestor(root, commit, ref));
-	const commits = slices.map(({ acceptance }) => acceptance?.commit ?? null);
 	return (
-		commits.length > 0 &&
-		commits.every((commit) => commit !== null && isIn(commit))
+		slices.length > 0 &&
+		slices.every(
+			({ acceptance }) =>
+				acceptance?.state === "accepted" && isIn(acceptance.commit),
+		)
 	);
 };
 

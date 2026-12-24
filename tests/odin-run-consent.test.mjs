@@ -4,10 +4,12 @@
 // about, and to none that came later; a no is never the proof of a yes; and an answer that
 // says something else than the one before it is told, never put over it in silence.
 
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { recordApproval } from "../skills/_shared/approval.mjs";
+import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import { dropAnswer, dropAnswerTo, readAnswerOf } from "../src/run-answer.ts";
 import {
 	approved,
@@ -27,7 +29,7 @@ import {
 	shown,
 	twoWorktrees,
 } from "./helpers/run-window.mjs";
-import { git, gitDirOf, put, temps } from "./helpers/status.mjs";
+import { commonDirOf, git, gitDirOf, put, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
 const TIMEOUT = scaled(240_000);
@@ -127,6 +129,178 @@ describe.each(FROM)("an approval, asked in the window at %s", (from) => {
 	);
 
 	it(
+		"a line of Developer Context reworded before the answer is given: no yes to the new words",
+		() => {
+			const w = twoWorktrees(temp());
+			const text = textOf("B1");
+			const data = askedOn(w, from, text);
+			answered(w[from], "window", data.asked, "1. Approve");
+			const reworded = text.replace("agreed.\n", "agreed with the lead.\n");
+			expect(reworded).not.toBe(text);
+			writeFileSync(sliceOf(w), reworded);
+			expect(give(w, from, data, "1. Approve").exitCode).toBe(2);
+			expect(record(w, from).decision).toBe("ask");
+			kept(w, from, askedOn(w, from, reworded), "1. Approve");
+			expect(record(w, from).decision).toBe("recorded");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"harmless additions before the answer is given: the yes is kept with the text that was asked about, and counts",
+		() => {
+			const w = twoWorktrees(temp());
+			const text = textOf("B1");
+			const data = askedOn(w, from, text);
+			answered(w[from], "window", data.asked, "1. Approve");
+			const grown = text
+				.replace("agreed.\n", "agreed.\n- 2026-12-23: a note.\n")
+				.replace("in-progress", "ready");
+			writeFileSync(sliceOf(w), grown);
+			const given = give(w, from, data, "1. Approve");
+			expect(given.exitCode, given.told).toBe(0);
+			const { contracts } = answerOf(w.dir).decision;
+			expect(Object.values(contracts)).toEqual([text]);
+			expect(record(w, from)).toMatchObject({
+				decision: "recorded",
+				provenance: { questions: [{ header: data.id }] },
+			});
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"the question covers the slice that waits, not the intent that was approved before",
+		() => {
+			const w = twoWorktrees(temp());
+			const data = askedOn(w, from, textOf("B1"));
+			const [{ question }] = JSON.parse(data.asked).questions;
+			expect(question).toContain(`A yes covers ${S1}`);
+			expect(question).not.toContain(INTENT);
+			kept(w, from, data, "1. Approve");
+			const intent = `${w.main}/${INTENT}`;
+			expect(recordApproval(intent, ["alpha"], w[from]).provenance).toBe(null);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a kept no refuses the record, also after an answer to something else, until a yes is kept",
+		() => {
+			const w = twoWorktrees(temp());
+			const data = askedOn(w, from, textOf("B1"));
+			kept(w, from, data, "2. Request changes");
+			const before = copiesOf(w);
+			const refusal = {
+				decision: "ask",
+				reason: expect.stringContaining('"2. Request changes"'),
+			};
+			for (const at of ["dir", "main"])
+				expect(record(w, at), at).toMatchObject(refusal);
+			for (const at of ["dir", "main"]) {
+				answered(w[at], "window", GAMES, "Old");
+				for (const caller of ["dir", "main"])
+					expect(record(w, caller), `${at} ${caller}`).toMatchObject(refusal);
+			}
+			expect(copiesOf(w)).toEqual(before);
+			kept(w, from, data, "1. Approve");
+			for (const at of ["dir", "main"])
+				expect(record(w, at).provenance?.questions[0].answer, at).toBe(
+					"1. Approve",
+				);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a no in the driving main checkout counts in the worktree too, before it is kept",
+		() => {
+			const w = twoWorktrees(temp());
+			const data = askedOn(w, from, textOf("B1"));
+			kept(w, from, data, "1. Approve");
+			answered(w.main, "window", data.asked, "2. Request changes");
+			for (const at of FROM)
+				expect(record(w, at), at).toMatchObject({
+					decision: "ask",
+					reason: expect.stringContaining(`--answer-to=${data.id}`),
+				});
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"asked again after a no, with a line added: another question, and its yes is to the text with that line",
+		() => {
+			const w = twoWorktrees(temp());
+			const text = textOf("B1");
+			const first = askedOn(w, from, text);
+			kept(w, from, first, "2. Request changes");
+			const grown = text.replace(
+				"agreed.\n",
+				"agreed.\n- 2026-12-23: never touch it.\n",
+			);
+			const second = askedOn(w, from, grown);
+			expect(second.id).not.toBe(first.id);
+			kept(w, from, second, "1. Approve");
+			writeFileSync(sliceOf(w), text);
+			expect(record(w, from)).toMatchObject({
+				decision: "ask",
+				reason: CHANGED,
+			});
+			writeFileSync(sliceOf(w), grown);
+			expect(record(w, from).provenance?.questions[0].header).toBe(second.id);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"the answer to another decision carries the kept one before it",
+		() => {
+			const w = twoWorktrees(temp());
+			const first = askedOn(w, from, textOf("B1"));
+			kept(w, from, first, "2. Request changes");
+			const intent = `${w.main}/${INTENT}`;
+			const text = readFileSync(intent, "utf-8");
+			writeFileSync(intent, text.replace("1 -> 1", "1 -> 3"));
+			const second = askedOn(w, from, textOf("B1"));
+			kept(w, from, second, "1. Approve");
+			expect(answerOf(w.dir)).toMatchObject({
+				decision: { id: second.id },
+				before: { decision: { id: first.id, grants: null } },
+			});
+			// One about the same takes its place, and what was carried stays.
+			kept(w, from, second, "2. Request changes");
+			expect(answerOf(w.dir)).toMatchObject({
+				decision: { id: second.id, grants: null },
+				before: { decision: { id: first.id } },
+			});
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"when the kept text of the question is damaged, the stop says that deleting it is harmless",
+		() => {
+			const w = twoWorktrees(temp());
+			const { id } = askedOn(w, from, textOf("B1"));
+			const file = join(
+				commonDirOf(w.main),
+				"odin/run",
+				cycleShardId(w.dir),
+				"asked-contracts.json",
+			);
+			writeFileSync(file, "{");
+			const args = from === "main" ? [`--worktree=${w.dir}`] : [];
+			const stop = run(w, args, { dir: w[from] });
+			expect(stop.exitCode).toBe(2);
+			expect(stop.told).toMatch(/asked-contracts\.json.*delete that file/);
+			rmSync(file);
+			expect(run(w, args, { dir: w[from] }).data.id).toBe(id);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"an answer kept without the hash of its contract, as before, gives the same refusal",
 		() => {
 			const w = twoWorktrees(temp());
@@ -204,6 +378,46 @@ describe.each(FROM)("a newer answer in the window at %s", (from) => {
 	);
 
 	it(
+		"a session's own Approve of the text of now lifts a kept no and a kept yes to an older text",
+		() => {
+			for (const label of ["1. Approve", "2. Request changes"]) {
+				const w = twoWorktrees(temp());
+				kept(w, from, askedOn(w, from, textOf("B1")), label);
+				writeFileSync(sliceOf(w), textOf("B1", "B2", "B3"));
+				answered(w[from], "window", GAMES, "Old");
+				expect(record(w, from).decision, label).toBe("ask");
+				answered(w[from], "window", ownPanel("Approve"), "Approve");
+				expect(record(w, from), label).toMatchObject({
+					decision: "recorded",
+					provenance: { questions: [{ header: "Approve" }] },
+				});
+			}
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a session's own Approve lifts no kept no to the same text, nor from where another slice runs",
+		() => {
+			const w = twoWorktrees(temp());
+			kept(w, from, askedOn(w, from, textOf("B1")), "2. Request changes");
+			answered(w[from], "window", ownPanel("Approve"), "Approve");
+			expect(record(w, from).decision).toBe("ask");
+
+			writeFileSync(sliceOf(w), textOf("B1", "B2", "B3"));
+			answered(w[from], "window", GAMES, "Old");
+			const own = `odin/run/${cycleShardId(w.other)}/overlap-started.json`;
+			put(commonDirOf(w.main), own, JSON.stringify({ feature: "alpha" }));
+			answered(w.other, "window", ownPanel("Approve"), "Approve");
+			expect(record(w, from).decision).toBe("ask");
+			if (from === "main")
+				answered(w.main, "window", ownPanel("Approve"), "Approve");
+			expect(record(w, from).decision).toBe("ask");
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"with no approval kept, a session's own question counts as always",
 		() => {
 			const w = twoWorktrees(temp());
@@ -275,9 +489,9 @@ describe("what changes nothing about a yes", () => {
 			writeFileSync(sliceOf(w), reworded);
 			const refusal = { decision: "ask", reason: CHANGED };
 			expect(record(w, "dir")).toMatchObject(refusal);
-			give(w, "dir", data, "1. Approve");
+			expect(give(w, "dir", data, "1. Approve").exitCode).toBe(2);
 			expect(record(w, "dir")).toMatchObject(refusal);
-			kept(w, "dir", data, "1. Approve");
+			kept(w, "dir", askedOn(w, "dir", reworded), "1. Approve");
 			expect(record(w, "dir").decision).toBe("recorded");
 		},
 		TIMEOUT,
@@ -456,10 +670,16 @@ describe("an answer that says no", () => {
 			// It says nothing of an approval either.
 			expect(record(w, "dir").provenance ?? null).toBe(null);
 			run(w, [`--answer-to=${id}`, `--answer=${label}`]);
-			const result = recordAcceptance(sliceOf(w), "HEAD", w.dir);
-			const { questions = [] } = result.record.provenance ?? {};
-			expect(questions.map(({ answer }) => answer)).toEqual(
-				label === "1. Accept" ? [label] : [],
+			expect(recordAcceptance(sliceOf(w), "HEAD", w.dir)).toMatchObject(
+				label === "1. Accept"
+					? {
+							decision: "recorded",
+							record: { provenance: { questions: [{ answer: label }] } },
+						}
+					: {
+							decision: "refused",
+							reason: expect.stringContaining(`"${label}" to the decision`),
+						},
 			);
 		},
 		TIMEOUT,
@@ -532,8 +752,11 @@ describe("two windows with the same decision", () => {
 			const { text } = kept(w, from, data, "3. Request changes");
 			expect(text).toContain('takes the place of the earlier "1. Accept"');
 			expect(answerOf(w.dir)).toMatchObject({ decision: { grants: null } });
-			const { record: none } = recordAcceptance(sliceOf(w), "HEAD", w.dir);
-			expect(none.provenance).toBe(null);
+			for (const at of FROM)
+				expect(recordAcceptance(sliceOf(w), "feat/s1", w[at])).toMatchObject({
+					decision: "refused",
+					reason: expect.stringContaining('"3. Request changes"'),
+				});
 		},
 		TIMEOUT,
 	);

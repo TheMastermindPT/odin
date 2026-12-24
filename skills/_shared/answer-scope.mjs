@@ -1,5 +1,5 @@
-// answer-scope.mjs: whether a human answer that is there may prove what is recorded now.
-// approval.mjs finds the answer; this says what it was about, in two cases:
+// answer-scope.mjs: what one human answer says of what is recorded now. approval.mjs gathers
+// the answers and judges which one counts; this reads a single one, of two kinds:
 //
 // An answer that `odin run --answer-to` kept (`decision`, src/run-decision.ts) says what the
 // question was about (src/run-asked.ts):
@@ -11,16 +11,16 @@
 //
 // An answer as the cycle hook left it, that nothing kept yet. Under the id of a decision of
 // `odin run` nothing says yet what it was about, and "Request changes" is a no, whoever
-// asked: nothing is recorded on either. An overlap question is about no contract, so it
-// proves nothing. Beside a kept answer only a newer no, or a newer answer to the same
-// decision, says anything: whatever else was asked since is about something else.
+// asked: nothing is recorded on either. A session's own "Approve" or "Accept" is a yes
+// (isYes), which lifts what was answered before it, but no kept no to just this
+// (isNoToThis). An overlap question is about no contract, and the choice how a step goes on
+// is about nothing at all, so they prove nothing.
 //
-// Importable: askedText, outdatedReason, rawProblem, newerProblem.
+// Importable: askedText, keptNote, rawNote, isRequestForChanges, isNoToThis, isYes,
+// otherNote.
 
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { appendOnlyProblems } from "./append-only.mjs";
+import { readFileSync } from "node:fs";
+import { stillStands } from "./append-only.mjs";
 import { isDecisionId } from "./decision-id.mjs";
 import { isStepChoice } from "./interrupted-choice.mjs";
 import { isOverlapId } from "./overlap-answers.mjs";
@@ -38,23 +38,45 @@ export const askedText = (contracts, artifact) => {
 	return Object.entries(contracts).find(([path]) => keyOf(path) === own)?.[1];
 };
 
-/** Whether the `text` that was asked about still stands in `artifact` (append-only.mjs,
-    which compares files). Throws when git cannot compare them. */
-const stillStands = (text, artifact) => {
-	const folder = mkdtempSync(join(tmpdir(), "odin-asked-"));
-	try {
-		const asked = join(folder, "asked.md");
-		writeFileSync(asked, text);
-		return appendOnlyProblems(asked, artifact).length === 0;
-	} finally {
-		rmSync(folder, { recursive: true, force: true });
-	}
+const answeredIn = ({ questions }) =>
+	questions.filter(({ answer }) => (answer ?? null) !== null);
+
+/** The labels that say something of an approval or an acceptance, without their number and
+    "(Recommended)". The skills offer these (briefs-and-approvals.md); any other label, such
+    as "Accept without proof" or "Yes", is no such word. */
+const LABELS = {
+	changes: /^request changes$/i,
+	approve:
+		/^approve(?: (?:the )?(?:contract|slice|intent|design|brief|behaviors))?(?: (?:and build|without (?:the )?build))?$/i,
+	accept: /^accept(?: (?:the |this )?(?:slice|revision|result))?$/i,
 };
 
-/** Why the kept answer to `decision` is not about what is recorded, or null when it is:
-    the approval of `artifact`, or with `kind` "accept" the acceptance of a commit, for
-    which `isIn(commits)` says whether one of `commits` holds it. */
-export const outdatedReason = (decision, { artifact, kind, isIn }) => {
+/** Whether one of the labels picked, joined as the hook joins them, is `name`. */
+const isPicked = (last, name) =>
+	answeredIn(last)
+		.flatMap(({ answer }) => answer.split(", "))
+		.map((label) => label.trim().replace(/^\d+\s*[.)]\s*/, ""))
+		.map((label) => label.replace(/ \(recommended\)$/i, ""))
+		.some((label) => LABELS[name].test(label));
+
+export const isRequestForChanges = (last) => isPicked(last, "changes");
+
+/** Whether `last` says yes to an approval or to an acceptance (`kind`). */
+export const isYes = (last, kind) => isPicked(last, kind);
+
+/** The way on to a decision that is asked again. A session that `odin run` started cannot
+    start it. */
+const askAgain = () =>
+	process.env.ODIN_RUN === "1"
+		? "end this step and say why, so that odin run asks the developer again"
+		: "start odin run and ask what it asks";
+
+/** Why nothing may be recorded on the kept answer `last`, or null when it is the yes to
+    just this: the approval of `artifact`, or with `kind` "accept" the acceptance of a
+    commit, for which `isIn(commits)` says whether one of `commits` holds it. */
+export const keptNote = ({ decision, questions }, { artifact, kind, isIn }) => {
+	if (decision.grants !== kind)
+		return `the developer answered "${questions[0]?.answer}" to the decision ${decision.id} of odin run, which is no yes to this: ${askAgain()}`;
 	if (kind !== "approve")
 		return isIn(decision.commits ?? []) ? null : COMMIT_CHANGED;
 	const text = askedText(decision.contracts ?? {}, artifact);
@@ -63,51 +85,55 @@ export const outdatedReason = (decision, { artifact, kind, isIn }) => {
 		: CONTRACT_CHANGED;
 };
 
-const answeredIn = ({ questions }) =>
-	questions.filter(({ answer }) => (answer ?? null) !== null);
+const bodyOf = (text) =>
+	text.replaceAll("\r\n", "\n").replace(/^---\n[\s\S]*?\n---\n/, "");
 
-const pendingProblem = (id) => ({
-	note: `the last human answer in this worktree is to the decision ${id} of odin run, which has not got it yet: give it with odin run --answer-to=${id} --answer="<label>" first, then record it again. When odin run says that no decision has that id now, start odin run and ask what it asks`,
-	isRefused: true,
-});
-
-const REQUEST_CHANGES = /^(?:\d+\s*[.)]\s*)?request changes$/i;
-
-/** Whether one of the labels picked, joined as the hook joins them, asks for changes. */
-const asksForChanges = ({ answer }) =>
-	answer.split(", ").some((label) => REQUEST_CHANGES.test(label.trim()));
-
-/** The refusal when one of `answered` that is to no decision of `odin run` is a no, else
-    null. */
-const noProblem = (answered) =>
-	answered.some((one) => !isDecisionId(one.header) && asksForChanges(one))
-		? {
-				note: "the last human answer in this worktree asks for changes; ask again before anything is recorded",
-				isRefused: true,
-			}
-		: null;
-
-/** Why the answer `last`, which nothing kept, proves nothing: `{ note }`, with
-    `isRefused` when nothing may be recorded; null when it may. */
-export const rawProblem = (last) => {
-	const answered = answeredIn(last);
-	// How a step goes on is no yes or no to anything; a question beside it still counts.
-	const pending = answered.find(
-		({ header, answer }) => isDecisionId(header) && !isStepChoice(answer),
+/** Whether the kept answer `last` asks for changes and nothing changed since: the contract
+    `artifact` reads the same, or the commit is one it was about. A session's own "Approve"
+    names no contract, so then it may be to another slice, and does not lift this no. A no
+    that does not say what it was about (kept by an older odin) is taken as such a one. */
+export const isNoToThis = (last, { artifact, kind, isIn }) => {
+	if (!isRequestForChanges(last)) return false;
+	const { commits, contracts = {} } = last.decision;
+	if (kind !== "approve") return commits === undefined || isIn(commits);
+	const text = askedText(contracts, artifact);
+	return (
+		text === undefined ||
+		bodyOf(text) === bodyOf(readFileSync(artifact, "utf-8"))
 	);
-	if (pending !== undefined) return pendingProblem(pending.header);
-	if (answered.some(({ header }) => isOverlapId(header)))
-		return {
-			note: "the last human answer in this worktree was to an overlap question of odin run",
-		};
-	return noProblem(answered);
 };
 
-/** Why nothing may be recorded on the kept answer to the decision `id` once the developer
-    gave the answer `newer`, which nothing kept, or null when it says nothing of it. */
-export const newerProblem = (newer, id) => {
-	const answered = answeredIn(newer);
-	return answered.some(({ header }) => header === id)
-		? pendingProblem(id)
-		: noProblem(answered);
+/** Why nothing may be recorded on the answer `last`, which nothing kept: it is to a
+    decision of `odin run`, or a no. Null when it is neither. */
+export const rawNote = (last) => {
+	// How a step goes on is no yes or no to anything; a question beside it still counts.
+	const pending = answeredIn(last).find(
+		({ header, answer }) => isDecisionId(header) && !isStepChoice(answer),
+	);
+	if (pending !== undefined) {
+		const id = pending.header;
+		const start = `the last human answer in ${last.worktree} is to the decision ${id} of odin run, which has not got it yet`;
+		return process.env.ODIN_RUN === "1"
+			? `${start}: ${askAgain()}`
+			: `${start}: give it with odin run --answer-to=${id} --answer="<label>" first, then record it again. When odin run says that no decision has that id now, ${askAgain()}`;
+	}
+	return isRequestForChanges(last)
+		? `the last human answer in ${last.worktree} asks for changes; ask again before anything is recorded`
+		: null;
+};
+
+/** Why the worktree's own answer `last` proves nothing although it is neither a no nor to
+    what is recorded, or null when it counts: the answer to a session's own question. */
+export const otherNote = (last) => {
+	const answered = answeredIn(last);
+	const start = "the last human answer in this worktree";
+	if (
+		answered.length > 0 &&
+		answered.every(({ answer }) => isStepChoice(answer))
+	)
+		return `${start} only says how a step of odin run goes on`;
+	if (last.decision !== undefined) return `${start} was to another decision`;
+	return answered.some(({ header }) => isOverlapId(header))
+		? `${start} was to an overlap question of odin run`
+		: null;
 };
