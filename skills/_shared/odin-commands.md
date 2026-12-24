@@ -408,9 +408,10 @@ again after the reset it names. A waiting run still works, so leave it unless th
 developer asks. Each turn's end says its tokens and the feature's total, or "usage unknown".
 
 **Near the weekly limit.** From 90 percent of the week's Claude usage at most 2 features
-run at once, unless the week resets within 12 hours (`run.weekly_limit`). A start over that
-number is refused like one over `run.max_features`, with the share used and the reset. A
-running feature always ends its step; then it may print that it waits for a place. That is
+run at once, unless the week resets within 12 hours (`run.weekly_limit`). A new
+feature over that number is refused like one over `run.max_features`, with the share used and
+the reset. A step that was started always goes on, also after an answer or a usage limit;
+before the next one the run may print that it waits for a place. That is
 waiting, not a hang: leave it. When the usage cannot be read, the run says so once and only
 `run.max_features` counts.
 
@@ -519,9 +520,8 @@ foreground one. `--max-wait` limits the wait only, never the run.
 
 When its turn comes it looks at the computer for a moment, and waits while there is too
 little free memory or processor (`waiting for memory: 1.2 GB free, 3 GB needed`). After 10
-minutes it starts anyway, with 2 test workers at most where Odin can set them; `--max-wait`
-still counts. On a busy computer a command gets fewer workers, and it always runs below
-normal priority. Never change `ODIN_QUEUE_FREE_GB` or `ODIN_QUEUE_MAX_CPU`, the limits of
+minutes it starts anyway, inside `odin run` with 2 test workers at most where Odin can set
+them; `--max-wait` still counts. It always runs below normal priority. Never change `ODIN_QUEUE_FREE_GB` or `ODIN_QUEUE_MAX_CPU`, the limits of
 the computer, to get past the wait: they are the developer's.
 
 The exit code is the command's own. A call that was killed or timed out, and any

@@ -20,8 +20,8 @@
 // line would find no more room.
 //
 // Inside a run of odin the command gets most of the computer (run-load.ts): Stryker and
-// mutmut an option for how many workers they use, pytest and Vitest a variable. On a busy
-// computer it gets fewer. It always runs below normal priority (queue-launch.ts).
+// mutmut an option for how many workers they use, pytest and Vitest a variable. Outside it
+// the command stays as it was given. It always runs below normal priority (queue-launch.ts).
 //
 // A command that runs inside a slot and calls `odin queue` again runs at once, in the slot
 // its caller has (HELD_VARIABLE): waiting for that slot would never end.
@@ -55,14 +55,7 @@ import {
 	UsageError,
 } from "./contract.ts";
 import { mutationRun } from "./mutation-run.ts";
-import {
-	type Limits,
-	limitsIn,
-	lookFor,
-	minutes,
-	mostWorkers,
-	waitForComputer,
-} from "./queue-load.ts";
+import { type Limits, limitsIn, minutes, waitInSlot } from "./queue-load.ts";
 import { type Call, type Ended, HELD_VARIABLE, runThere } from "./queue-run.ts";
 import {
 	attempt,
@@ -324,29 +317,27 @@ const takeTurn = (at: At, wanted: Wanted): Taken => {
 	}
 };
 
-/** Waits until the computer has room, for a call that waits since `since`: the most
-    workers the command may have then, null for no such limit. */
-const workersOnceRoom = (
-	{ now }: At,
+/** When a call got in line, on its own clock and in ms since 1970. */
+type Joined = { readonly since: number; readonly joined: number };
+
+/** Waits until the computer has room for the turn `held`; whether the command starts
+    without it. */
+const isWithoutRoom = (
+	{ now, root, env }: At,
 	{ room: limits, maxWait }: Wanted,
-	since: number,
-): number | null => {
-	const look = lookFor(limits, sleep);
-	const room = waitForComputer({
-		limits,
-		since,
-		maxWait,
-		look,
-		now,
-		sleep,
-		say,
-	});
+	{ held, ...line }: Joined & Pick<Taken, "held">,
+): boolean => {
+	const room = waitInSlot(
+		{ root, held, env },
+		{ limits, maxWait, ...line },
+		{ now, sleep, say },
+	);
 	if (room.kind === "gave-up")
 		throw new QueueFailure(
 			GAVE_UP,
 			`gave up after --max-wait; the command did not run. It waited for ${room.why}`,
 		);
-	return mostWorkers(room);
+	return room.kind === "small";
 };
 
 /** The exit code for how the command ended; its own failure is said to be its own. */
@@ -406,24 +397,25 @@ const runInTurn = (at: At, wanted: Wanted): number => {
 		);
 	// Its share of the computer is counted when it starts, not when it joins the line, and
 	// by the slots that count for all by then.
-	const start = (taken: Taken | null, most: number | null): number => {
+	const start = (taken: Taken | null, isSmall: boolean): number => {
 		const { command, env, problem } = heavyCall(
 			{ command: wanted.command, env: at.env },
 			{
 				cwd: wanted.cwd,
 				slots: taken?.slots ?? 1,
 				isInner: taken === null,
-				most,
+				isSmall,
 			},
 		);
 		if (problem !== undefined) say(problem);
 		return runRecorded({ ...at, env }, taken?.held ?? null, command);
 	};
-	if (outerTurn(at) !== null) return start(null, null);
-	const since = at.now();
+	if (outerTurn(at) !== null) return start(null, false);
+	const line = { since: at.now(), joined: Date.now() };
 	const taken = takeTurn(at, wanted);
 	try {
-		return start(taken, workersOnceRoom(at, wanted, since));
+		const { held } = taken;
+		return start(taken, isWithoutRoom(at, wanted, { held, ...line }));
 	} finally {
 		// The slot is free without this too, once this process ended.
 		attempt(() => releaseSlot(taken.held));

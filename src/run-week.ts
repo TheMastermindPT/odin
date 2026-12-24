@@ -14,7 +14,10 @@
 //                 not count: which model the next step uses is not known here.
 // A value in another form is told apart from one that is not there, and never guessed.
 //
-// Importable: weekInEvent, weekInReport, placesOf, Week, Places.
+// The lower number holds only for a new feature and between two steps: a step that was
+// started may always go on (run.ts).
+//
+// Importable: weekInEvent, weekInReport, newerWeek, placesOf, normalPlaces, Week, Places.
 
 import type { RunConfig } from "../skills/_shared/odin-config.mjs";
 import type { Event } from "./run-host.ts";
@@ -23,15 +26,26 @@ import { dayText } from "./run-pause.ts";
 const HOUR_MS = 3_600_000;
 /** A reset further away than this is no reset of a week: the unit must have changed. */
 const FAR_MS = 8 * 24 * HOUR_MS;
+/** A share may be a little over the limit; a higher one is in another unit. */
+const MOST_PERCENT = 105;
 
 /** The percent of the week's usage that is used, and when the week resets (ms). */
 export type Week = { readonly percent: number; readonly resetsAt: number };
 
 /** The week with these numbers; null when they can be none of a week read at `now`. */
 const weekOf = (percent: number, resetsAt: number, now: number): Week | null =>
-	Number.isFinite(percent) && percent >= 0 && Math.abs(resetsAt - now) <= FAR_MS
+	percent >= 0 && percent <= MOST_PERCENT && Math.abs(resetsAt - now) <= FAR_MS
 		? { percent, resetsAt }
 		: null;
+
+/** `week` when it is newer than `kept`; else null. An event has no time of its own, and a
+    run that follows a session again reads its old ones once more. So the order comes from
+    the week itself: one that resets later is newer, and within one the share only grows. */
+export const newerWeek = (kept: Week | null, week: Week): Week | null => {
+	const later = week.resetsAt - (kept?.resetsAt ?? 0);
+	if (kept === null || later > HOUR_MS) return week;
+	return later >= -HOUR_MS && week.percent >= kept.percent ? week : null;
+};
 
 /** What a session's `event` says of the week: null when it says nothing. */
 export const weekInEvent = (
@@ -68,8 +82,20 @@ export const weekInReport = (
 	);
 };
 
-/** How many features may be at work at once, and the setting that says so. */
-export type Places = { readonly most: number; readonly why: string };
+/** How many features may be at work at once, the setting that says so, and when that is 0,
+    from when on it is not. */
+export type Places = {
+	readonly most: number;
+	readonly why: string;
+	readonly until: string | null;
+};
+
+/** The places without the week. */
+export const normalPlaces = (max_features: number): Places => ({
+	most: max_features,
+	why: `run.max_features allows ${max_features}`,
+	until: null,
+});
 
 /** The places at `now`, with the last reading of the week, null without one. */
 export const placesOf = (
@@ -77,10 +103,7 @@ export const placesOf = (
 	now: number,
 	{ max_features, weekly_limit }: RunConfig,
 ): Places => {
-	const normal = {
-		most: max_features,
-		why: `run.max_features allows ${max_features}`,
-	};
+	const normal = normalPlaces(max_features);
 	const { steps, ignore_if_reset_within_hours: hours } = weekly_limit;
 	if (week === null || week.resetsAt - now <= hours * HOUR_MS) return normal;
 	const { percent, resetsAt } = week;
@@ -90,5 +113,6 @@ export const placesOf = (
 	return {
 		most,
 		why: `run.weekly_limit allows ${most}, since ${Math.floor(percent)}% of the week's Claude usage is used (it resets at ${dayText(resetsAt)})`,
+		until: most === 0 ? dayText(resetsAt - hours * HOUR_MS) : null,
 	};
 };

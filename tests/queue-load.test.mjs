@@ -4,14 +4,32 @@
 // command itself, with limits that no computer meets, or none at all.
 
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	rmSync,
+	statSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
 import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { availableMemory, lookAt } from "../src/machine-load.ts";
-import { queueCommand } from "../src/queue-command.ts";
-import { limitsIn, mostWorkers, waitForComputer } from "../src/queue-load.ts";
+import { afterEach, describe, expect, it } from "vitest";
+import { availableMemory, lookAt, processorTime } from "../src/machine-load.ts";
+import {
+	limitsIn,
+	lookFor,
+	waitForComputer,
+	waitInSlot,
+} from "../src/queue-load.ts";
+import { Shortage } from "../src/queue-shortage.ts";
+import {
+	Queue,
+	releaseSlot,
+	runsBeside,
+	startRun,
+} from "../src/queue-slots.ts";
 import { heavyCall } from "../src/run-load.ts";
 import { git } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
@@ -24,7 +42,6 @@ const NODE = process.execPath;
 
 const dirs = [];
 afterEach(() => {
-	vi.unstubAllEnvs();
 	for (const dir of dirs.splice(0))
 		rmSync(dir, { recursive: true, force: true, maxRetries: 20 });
 });
@@ -82,41 +99,133 @@ describe("the memory a program can still get", () => {
 	});
 });
 
-/** Two readings of one processor with `idle` and `busy` ms between them. */
-const twoSamples = (idle, busy) => {
-	const at = (i, u) => [
-		{ times: { user: u, nice: 0, sys: 0, idle: i, irq: 0 } },
-	];
-	const samples = [at(1_000, 1_000), at(1_000 + idle, 1_000 + busy)];
-	return () => samples.shift() ?? [];
+describe("the time of the processor", () => {
+	const never = () => {
+		throw new Error("not on this system");
+	};
+	const probe = (platform, fields) => ({
+		platform,
+		cpus: never,
+		stat: never,
+		isContainer: () => false,
+		...fields,
+	});
+	const STAT =
+		"cpu  100 10 40 500 300 5 45 0 20 0\ncpu0 100 10 40 500 300 5 45 0 20 0\nintr 1\n";
+
+	it("Linux: waiting for a disk is idle, and a guest is not counted twice", () => {
+		expect(processorTime(probe("linux", { stat: () => STAT }))).toEqual({
+			idle: 800,
+			all: 1_000,
+		});
+	});
+
+	it("Windows and macOS: the cores together", () => {
+		const times = { user: 10, nice: 1, sys: 5, idle: 80, irq: 4 };
+		const cpus = () => [{ times }, { times }];
+		for (const platform of ["win32", "darwin"])
+			expect(processorTime(probe(platform, { cpus }))).toEqual({
+				idle: 160,
+				all: 200,
+			});
+	});
+
+	it.each([
+		["a container", { stat: () => STAT, isContainer: () => true }],
+		["Linux without /proc/stat", {}],
+		["Linux with a file in another form", { stat: () => "cpu0 1 2 3\n" }],
+	])("%s: null, so that nothing waits for it", (_what, fields) => {
+		expect(processorTime(probe("linux", fields))).toBeNull();
+	});
+});
+
+/** Readings of a processor that was in use for the shares `busy`, one after the other. */
+const inUse = (...busy) => {
+	let time = { idle: 0, all: 0 };
+	const readings = [];
+	for (const share of busy) {
+		readings.push(time);
+		time = { idle: time.idle + 1_000 * (1 - share), all: time.all + 1_000 };
+		readings.push(time);
+	}
+	return () => readings.shift() ?? time;
 };
 
 describe("a look at the computer", () => {
 	const look = (fields) => {
 		const slept = [];
 		const seen = lookAt({
-			memory: () => 4 * GB,
-			cpus: twoSamples(500, 1_500),
+			limits: { free: 3 * GB, busy: 0.9 },
+			memory: () => 10 * GB,
+			time: inUse(0.5),
 			sleep: (ms) => slept.push(ms),
 			...fields,
 		});
 		return { ...seen, slept };
 	};
 
-	it("the processor is measured between two samples, a few seconds apart", () => {
-		expect(look({})).toEqual({ free: 4 * GB, busy: 0.75, slept: [2_000] });
+	it("a free computer costs one short look", () => {
+		expect(look({})).toEqual({ free: 10 * GB, busy: 0.5, slept: [200] });
 	});
 
-	it("the lower one of two readings of the memory counts", () => {
-		const readings = [5 * GB, 2 * GB];
-		expect(look({ memory: () => readings.shift() }).free).toBe(2 * GB);
+	it("near a limit it is measured for longer, and that counts", () => {
+		expect(look({ time: inUse(1, 0.75) })).toMatchObject({
+			busy: 0.75,
+			slept: [200, 2_000],
+		});
+		const readings = [3.2, 3.2, 3.2, 2].map((n) => n * GB);
+		expect(look({ memory: () => readings.shift() })).toMatchObject({
+			free: 2 * GB,
+			slept: [200, 2_000],
+		});
 	});
 
-	it.each([
-		["no processors named", () => []],
-		["counters that stand still", twoSamples(0, 0)],
-	])("%s: the load is unknown, not 0", (_what, cpus) => {
-		expect(look({ cpus }).busy).toBeNull();
+	it("counters that stand still, or none: the load is unknown, not 0", () => {
+		expect(look({ time: () => ({ idle: 1, all: 1 }) }).busy).toBeNull();
+		expect(look({ time: () => null })).toMatchObject({ busy: null, slept: [] });
+	});
+});
+
+describe("a shortage, remembered in the queue's folder", () => {
+	const world = () => {
+		const root = temp();
+		const time = { now: 1_000 * MIN };
+		const call = (joined = time.now) =>
+			new Shortage(root, joined, () => time.now);
+		return { time, call };
+	};
+
+	it("the next call goes on with the time that the calls before it waited", () => {
+		const { time, call } = world();
+		expect(call().note()).toBe(0);
+		time.now += 6 * MIN;
+		expect(call().note()).toBe(6 * MIN);
+		time.now += 5 * MIN;
+		expect(call().note()).toBe(11 * MIN);
+	});
+
+	it("after some minutes without a word it is over, but not for a call that was in line then", () => {
+		const noted = () => {
+			const { time, call } = world();
+			const joined = time.now;
+			call().note();
+			time.now += 30 * MIN;
+			return { call, joined };
+		};
+		expect(noted().call().note()).toBe(0);
+		const { call, joined } = noted();
+		expect(call(joined).note()).toBe(30 * MIN);
+	});
+
+	it("room ends it, and a file that cannot be read counts as none", () => {
+		const { time, call } = world();
+		call().note();
+		time.now += 5 * MIN;
+		call().clear();
+		expect(call().note()).toBe(0);
+		const root = temp();
+		writeFileSync(join(root, "short.json"), "{");
+		expect(new Shortage(root, 5, () => 5).note()).toBe(0);
 	});
 });
 
@@ -145,8 +254,12 @@ describe("the limits", () => {
 	});
 });
 
-/** waitForComputer over `looks` (the last one stays), on a clock that only sleeps move. */
-const waitOver = (looks, { maxWait = Number.POSITIVE_INFINITY } = {}) => {
+/** waitForComputer over `looks` (the last one stays), on a clock that only sleeps move,
+    where calls before this one waited for the same shortage for `before` ms. */
+const waitOver = (
+	looks,
+	{ maxWait = Number.POSITIVE_INFINITY, before = 0, isOfRun = true } = {},
+) => {
 	const said = [];
 	const left = [...looks];
 	let clock = 0;
@@ -154,6 +267,8 @@ const waitOver = (looks, { maxWait = Number.POSITIVE_INFINITY } = {}) => {
 		limits: { free: 3 * GB, busy: 0.9 },
 		since: 0,
 		maxWait,
+		isOfRun,
+		shortage: { note: () => before + clock, clear: () => {} },
 		look: () => {
 			clock += 2_000;
 			return left.length > 1 ? left.shift() : left[0];
@@ -173,7 +288,7 @@ const FULL = { free: 10 * GB, busy: 0.97 };
 describe("waiting for the computer", () => {
 	it("enough of both: it starts after one look, and says nothing", () => {
 		const { room, said, clock } = waitOver([FINE]);
-		expect(room).toEqual({ kind: "ready", busy: 0.4 });
+		expect(room).toEqual({ kind: "ready" });
 		expect(said).toEqual([]);
 		expect(clock).toBe(2_000);
 	});
@@ -213,6 +328,21 @@ describe("waiting for the computer", () => {
 		);
 	});
 
+	it("outside a run of odin the command stays as it is, and the line does not say otherwise", () => {
+		const { said } = waitOver([LOW], { isOfRun: false });
+		expect(said.at(-1)).toBe(
+			"waited 10 min for memory: 1.2 GB free, 3 GB needed; it starts now",
+		);
+	});
+
+	it("when calls before it waited that long already, it starts after one look", () => {
+		const { room, said, clock } = waitOver([LOW], { before: 10 * MIN });
+		expect(room).toEqual({ kind: "small" });
+		expect(clock).toBe(2_000);
+		expect(said.filter((line) => line.startsWith("waiting"))).toEqual([]);
+		expect(waitOver([LOW], { before: 7 * MIN }).clock).toBeLessThan(4 * MIN);
+	});
+
 	it("--max-wait ends the wait before that, and says what was missing", () => {
 		const { room, clock } = waitOver([LOW], { maxWait: 3 * MIN });
 		expect(room).toEqual({
@@ -228,7 +358,7 @@ describe("waiting for the computer", () => {
 
 	it("what cannot be measured never blocks", () => {
 		expect(waitOver([{ free: null, busy: null }])).toMatchObject({
-			room: { kind: "ready", busy: null },
+			room: { kind: "ready" },
 			said: [],
 		});
 		expect(waitOver([{ free: null, busy: 0.97 }, FINE]).said[0]).toContain(
@@ -237,66 +367,77 @@ describe("waiting for the computer", () => {
 	});
 });
 
-describe("the workers of a command on a busy computer", () => {
-	it("the cores in use are taken off, the developer's 2 among them, never below 2", () => {
-		const most = (busy) => mostWorkers({ kind: "ready", busy }, 12);
-		expect([null, 0.1, 0.5, 0.97].map(most)).toEqual([null, null, 6, 2]);
-		expect(mostWorkers({ kind: "small" }, 12)).toBe(2);
-	});
-
+describe("the workers of a command that starts small", () => {
 	const repo = () => {
 		const dir = temp();
 		git(dir, "init", "-q");
 		return dir;
 	};
 	const vitest = ["npx", "vitest", "run"];
-	const sharesOf = ({ env }) => [
-		env.VITEST_MAX_WORKERS,
-		env.PYTEST_XDIST_AUTO_NUM_WORKERS,
-	];
+	const stryker = ["npx", "stryker", "run"];
 
-	it("inside a run of odin the share gets smaller, never larger", () => {
+	it("inside a run of odin the share is the small one", () => {
 		const place = { cwd: repo(), cores: 12 };
 		const env = {
 			ODIN_RUN: "1",
 			ODIN_RUN_WORKERS: "VITEST_MAX_WORKERS=4",
 			VITEST_MAX_WORKERS: "4",
 		};
-		const given = (most) =>
-			heavyCall({ command: vitest, env }, { ...place, most }).env
+		const given = (isSmall) =>
+			heavyCall({ command: vitest, env }, { ...place, isSmall }).env
 				.VITEST_MAX_WORKERS;
-		expect(given(undefined)).toBe("10");
-		expect(given(6)).toBe("6");
-		expect(given(2)).toBe("2");
-		expect(given(11)).toBe("10");
+		expect([given(false), given(true)]).toEqual(["10", "2"]);
+		expect(
+			heavyCall({ command: stryker, env }, { ...place, isSmall: true }).command,
+		).toEqual([...stryker, "--concurrency", "2"]);
 	});
 
-	it("the developer's own call is left as it is on a free computer, and limited on a busy one", () => {
-		const place = { cwd: repo(), cores: 12 };
-		const call = { command: vitest, env: { PATH: "x" } };
-		expect(heavyCall(call, place)).toEqual(call);
-		expect(sharesOf(heavyCall(call, { ...place, most: 6 }))).toEqual([
-			"6",
-			"6",
-		]);
-		expect(
-			heavyCall(
-				{ command: ["npx", "stryker", "run"], env: {} },
-				{ ...place, most: 2 },
-			).command,
-		).toEqual(["npx", "stryker", "run", "--concurrency", "2"]);
+	it("the developer's own call always stays as it is", () => {
+		const place = { cwd: repo(), cores: 12, isSmall: true };
+		for (const command of [vitest, stryker, ["pnpm", "test"]]) {
+			const call = { command, env: { PATH: "x" } };
+			expect(heavyCall(call, place)).toEqual(call);
+		}
 	});
 
-	it("a number of workers that the developer set stays", () => {
-		const place = { cwd: repo(), cores: 12, most: 2 };
-		const env = { VITEST_MAX_WORKERS: "8" };
-		expect(
-			heavyCall({ command: vitest, env }, place).env.VITEST_MAX_WORKERS,
-		).toBe("8");
-		const fixed = [...vitest, "--maxWorkers=4"];
-		expect(
-			heavyCall({ command: fixed, env: {} }, place).env.VITEST_MAX_WORKERS,
-		).toBeUndefined();
+	it("Stryker keeps the concurrency of its config, by any name the call gives it", () => {
+		const cwd = repo();
+		const env = { ODIN_RUN: "1" };
+		const called = (command, isSmall) =>
+			heavyCall({ command, env }, { cwd, cores: 12, isSmall }).command;
+		writeFileSync(join(cwd, "mutants.json"), '{ "concurrency": 3 }');
+		const named = [...stryker, "mutants.json"];
+		expect(called(named, false)).toEqual(named);
+		expect(called(stryker, false)).toEqual([...stryker, "--concurrency", "10"]);
+		writeFileSync(join(cwd, "stryker.config.json"), '{ "concurrency": 3 }');
+		for (const isSmall of [false, true])
+			expect(called(stryker, isSmall)).toEqual(stryker);
+	});
+});
+
+describe("a slot whose call waits for room", () => {
+	it("a second slot at work is told apart from one that waits, or ended", () => {
+		const root = temp();
+		const open = () => new Queue({ root, slots: 2 });
+		const [a, b] = [open(), open()];
+		const one = a.tryTake(a.join({ label: "a", folder: "/a" })).held;
+		const two = b.tryTake(b.join({ label: "b", folder: "/b" })).held;
+		expect(runsBeside(root, one)).toBe(false);
+		startRun(two);
+		expect(runsBeside(root, one)).toBe(true);
+		expect(runsBeside(root, two)).toBe(false);
+		releaseSlot(two);
+		expect(runsBeside(root, one)).toBe(false);
+	});
+
+	it("while another queued command runs, the processor is not looked at", () => {
+		const look = (runs) =>
+			lookFor(
+				{ free: 0, busy: 0.9 },
+				() => {},
+				() => runs,
+			)().busy;
+		expect(look(true)).toBeNull();
 	});
 });
 
@@ -367,34 +508,50 @@ describe("odin queue, run for real", () => {
 	});
 
 	it(
-		"after the 10 minutes the command itself gets the small share",
+		"after a shortage that was waited for, the next command starts at once: small in a run of odin, else as it is",
 		() => {
 			const dir = temp();
 			git(dir, "init", "-q");
-			vi.stubEnv("ODIN_QUEUE_DIR", join(dir, "queue"));
-			for (const [name, value] of Object.entries(NO_ROOM))
-				vi.stubEnv(name, value);
-			for (const name of [
-				"ODIN_QUEUE_HELD",
-				"ODIN_RUN",
-				"ODIN_RUN_WORKERS",
-				"VITEST_MAX_WORKERS",
-				"PYTEST_XDIST_AUTO_NUM_WORKERS",
-			])
-				vi.stubEnv(name, undefined);
-			let clock = 0;
-			const now = () => {
-				clock += 11 * MIN;
-				return clock;
-			};
-			const write =
-				'require("node:fs").writeFileSync("seen", String(process.env.PYTEST_XDIST_AUTO_NUM_WORKERS))';
-			const { exitCode } = queueCommand.live(["--", NODE, "-e", write], {
-				cwd: dir,
-				now,
-			});
-			expect(exitCode).toBe(0);
-			expect(readFileSync(join(dir, "seen"), "utf-8")).toBe("2");
+			mkdirSync(join(dir, "queue"));
+			const now = Date.now();
+			writeFileSync(
+				join(dir, "queue", "short.json"),
+				JSON.stringify({ since: now - 11 * MIN, seen: now - MIN }),
+			);
+			const name = "PYTEST_XDIST_AUTO_NUM_WORKERS";
+			const show = ["--", NODE, "-p", `String(process.env.${name})`];
+			const shares = { [name]: "4", ODIN_RUN_WORKERS: `${name}=4` };
+			const inside = run(show, { ...NO_ROOM, ...shares, ODIN_RUN: "1" }, dir);
+			expect(inside.stdout.trim()).toBe("2");
+			expect(inside.stderr).toContain(
+				"it starts now with 2 test workers at most",
+			);
+			const own = run(show, { ...NO_ROOM, [name]: "4" }, dir);
+			expect(own.stdout.trim()).toBe("4");
+			expect(own.stderr).toMatch(/GB needed; it starts now\r?\n/);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a call that waits for room shows life, so that nobody takes its slot",
+		() => {
+			const root = temp();
+			const before = Date.now() - 5 * MIN;
+			const queue = new Queue({ root, slots: 1 });
+			const { held } = queue.tryTake(queue.join({ label: "a", folder: "/a" }));
+			utimesSync(`${held}.json`, before / 1000, before / 1000);
+			waitInSlot(
+				{ root, held, env: {} },
+				{
+					limits: { free: 0, busy: 1 },
+					since: 0,
+					maxWait: 0,
+					joined: 0,
+				},
+				{ now: () => 0, sleep: () => {}, say: () => {} },
+			);
+			expect(statSync(`${held}.json`).mtimeMs).toBeGreaterThan(before + MIN);
 		},
 		TIMEOUT,
 	);

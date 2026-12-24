@@ -143,7 +143,7 @@ Running `/odin:init` writes `.odin/config.json` with `"$schema": "./config.schem
 `odin queue` looks at free memory and at the processor before a command starts, and waits up to 10 minutes while there is too little of either. These limits belong to the computer, not to a repository, so they are environment variables and not keys of `.odin/config.json`:
 
 - `ODIN_QUEUE_FREE_GB`: memory in GB that must be free before a queued command starts. The default is `3`, or an eighth of the memory on a computer with less than 24 GB. `0` turns this check off.
-- `ODIN_QUEUE_MAX_CPU`: percent of the processor that may be in use before a queued command starts (`1` to `100`). The default is `90`. `100` turns this check off, and commands no longer get fewer workers on a busy computer.
+- `ODIN_QUEUE_MAX_CPU`: percent of the processor that may be in use before a queued command starts (`1` to `100`). The default is `90`. `100` turns this check off. It is not looked at while another queued command runs, or inside a Linux container.
 
 ### Advanced
 

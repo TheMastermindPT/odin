@@ -12,9 +12,9 @@
 //              the variables below, but only when the command, or the package.json script
 //              it starts, is one run of theirs and nothing else (ONE_RUN); a line that odin
 //              cannot tell may start several, and gets 2 for each. ODIN_RUN_WORKERS lists
-//              the values that odin set: only those are changed. Programs that use more of
-//              the computer than those 2 cores make the share smaller (queue-load.ts),
-//              also for the developer's own `odin queue`, which is else left as it is.
+//              the values that odin set: only those are changed. A run that starts although
+//              the computer has too little room (queue-load.ts) gets 2. The developer's own
+//              `odin queue`, outside a run of odin, is always left as it is.
 // And all of it runs below normal priority, which every program started takes over, on
 // Windows and on Linux (run-priority.ts).
 //
@@ -31,19 +31,20 @@
 //   VITEST_MAX_THREADS, VITEST_MAX_FORKS  (Vitest 1 to 3) stop the run with an error when
 //              they are below the project's minimum, with Vitest 1 and 2 also by default.
 //              Never set: there only the priority helps.
-// A variable that the developer set, and an option that is given, are left as they are.
+// A variable that the developer set, an option that is given, and a `concurrency` in
+// Stryker's config, which the option would beat, are left as they are.
 //
-// Importable: loadEnv, withEnv, focusedWorkers, heavyWorkers, withWorkers, heavyCall, KEPT,
+// Importable: loadEnv, withEnv, focusedWorkers, heavyWorkers, withWorkers, heavyCall,
 // FEW_WORKERS.
 
 import { readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { maxFeatures, othersAt } from "./run-limit.ts";
 import { type Repo, readGit, readRepo } from "./status-git.ts";
 
 /** The cores that the developer keeps. */
-export const KEPT = 2;
+const KEPT = 2;
 
 /** Workers for a focused test, when `features` may run at once on `cores`. */
 export const focusedWorkers = (cores: number, features: number): number =>
@@ -187,6 +188,41 @@ const toolAt = (command: Argv): number =>
 			Object.hasOwn(TOOLS, toolOf(word)) && command[index + 1] === "run",
 	);
 
+const CONCURRENCY = /concurrency/i;
+const STRYKER_CONFIGS = [
+	":(glob,icase)**/*stryker*",
+	":(exclude,glob)**/node_modules/**",
+];
+
+/** Whether the file `path` speaks of a concurrency; false when there is none. */
+const namesConcurrency = (path: string): boolean => {
+	try {
+		return CONCURRENCY.test(readFileSync(path, "utf-8"));
+	} catch {
+		return false;
+	}
+};
+
+/** Whether a config of Stryker says its concurrency for `command` in `cwd`: one in the
+    worktree at `root`, or one that the command names. True when git cannot say. */
+const hasOwnConcurrency = (
+	command: Argv,
+	cwd: string,
+	root: string,
+): boolean => {
+	const at = toolAt(command);
+	if (at === -1 || toolOf(command[at] ?? "") !== "stryker") return false;
+	const args = ["grep", "-q", "-i", "-I", "--untracked", "-e"];
+	const { status } = readGit(root, [
+		...args,
+		CONCURRENCY.source,
+		"--",
+		...STRYKER_CONFIGS,
+	]);
+	const named = command.slice(at + 2).map((word) => resolve(cwd, word));
+	return status !== 1 || named.some(namesConcurrency);
+};
+
 /** `command` with Stryker's or mutmut's worker option set to `workers` after its `run`,
     unless it is given; any other command as it is. */
 export const withWorkers = (command: Argv, workers: number): Argv => {
@@ -271,37 +307,30 @@ const workersFor = (
 type Heavy = { readonly command: Argv; readonly env: NodeJS.ProcessEnv };
 
 /** Where a heavy run starts: `isInner` inside another call's turn, whose share it has;
-    `most` workers on a busy computer (queue-load.ts), null or left out on any other. */
+    `isSmall` when the computer still has too little room for it (queue-load.ts). */
 type Place = {
 	readonly cwd: string;
 	readonly slots?: number;
 	readonly isInner?: boolean;
 	readonly cores?: number;
-	readonly most?: number | null;
+	readonly isSmall?: boolean;
 };
 
 /** The share of a heavy run at `repo`, or why it cannot be told. */
 const shareAt = (
 	repo: Repo,
-	{ slots = 1, cores = availableParallelism(), most }: Place,
+	{ slots = 1, cores = availableParallelism(), isSmall }: Place,
 ): { readonly workers: number } | { readonly problem: string } => {
 	try {
 		const each = focusedWorkers(cores, maxFeatures(repo));
 		const others = othersAt(repo).length;
 		const workers = heavyWorkers(cores, { others, each, slots });
-		return { workers: Math.min(workers, most ?? workers) };
+		return { workers: isSmall ? Math.min(workers, FEW_WORKERS) : workers };
 	} catch (error) {
 		const why = error instanceof Error ? error.message : String(error);
 		return { problem: `it keeps the small worker limit: ${why}` };
 	}
 };
-
-const isOfRun = (env: NodeJS.ProcessEnv): boolean => env.ODIN_RUN === "1";
-
-/** Whether odin says how many workers a call gets: in a run of its own, or while the
-    computer is busy. */
-const isLimited = (env: NodeJS.ProcessEnv, { most = null }: Place): boolean =>
-	isOfRun(env) || most !== null;
 
 const repoAt = (cwd: string): Repo | null => {
 	try {
@@ -310,17 +339,6 @@ const repoAt = (cwd: string): Repo | null => {
 		return null;
 	}
 };
-
-/** `env` with the variables for the workers, which a session of odin's has since it
-    started and the developer's own call gets here. */
-const startEnv = (
-	env: NodeJS.ProcessEnv,
-	root: string,
-	{ cores }: Place,
-): NodeJS.ProcessEnv =>
-	isOfRun(env)
-		? env
-		: { ...env, ...loadEnv(env, { root, features: 1, cores }) };
 
 /** `env` with each share that odin set changed to what the queued command gets. */
 const withShares = (
@@ -345,23 +363,24 @@ const withShares = (
 
 /** What `odin queue` starts for `command` when its turn comes. Inside a run of odin
     (ODIN_RUN) a mutation run, or one run of Vitest or pytest, gets the share of a heavy
-    run, and so does the developer's own call while the computer is busy (`most`). Outside
-    a repository, or for the developer's own call on a free computer, all is as it was.
-    `problem`: why the share could not be counted. */
+    run, or the small one (`isSmall`); outside a repository, or for the developer's own
+    call, all is as it was. `problem`: why the share could not be counted. */
 export const heavyCall = (
 	{ command, env }: Heavy,
 	place: Place,
 ): Heavy & { readonly problem?: string } => {
-	const repo = isLimited(env, place) ? repoAt(place.cwd) : null;
+	const repo = env.ODIN_RUN === "1" ? repoAt(place.cwd) : null;
 	if (repo === null) return { command, env };
 	const { root } = repo;
 	const share = shareAt(repo, place);
 	const workers = "workers" in share ? share.workers : null;
 	const line = lineOf(command, place.cwd);
 	const heavy = place.isInner ? null : workers;
+	const isKept =
+		workers === null || hasOwnConcurrency(command, place.cwd, root);
 	return {
-		command: workers === null ? command : withWorkers(command, workers),
-		env: withShares(startEnv(env, root, place), { line, root, heavy }),
+		command: isKept ? command : withWorkers(command, workers),
+		env: withShares(env, { line, root, heavy }),
 		...("problem" in share ? { problem: share.problem } : {}),
 	};
 };

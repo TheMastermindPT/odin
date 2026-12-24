@@ -135,17 +135,22 @@ const startLock = (repo: Home, sleep: (ms: number) => void): Lock => {
 export const featuresRun = (count: number): string =>
 	count === 1 ? "1 feature runs" : `${count} features run`;
 
-/** Why nothing starts beside `others`; `why` names the setting that says so. */
-const fullText = (others: readonly Running[], why: string): string => {
-	if (others.length === 0)
-		return `nothing may start now: ${why}, so nothing was started or sent. Give the same command again after that`;
+/** Why nothing starts beside `others`: `why` names the setting that says so, and `until`
+    from when on one may start that allows none now. */
+const fullText = (
+	others: readonly Running[],
+	why: string,
+	until: string | null,
+): string => {
+	if (until !== null)
+		return `nothing new may start now: ${why}, so nothing was started or sent. Give the same command again from ${until} on`;
 	const names = others.map(({ name }) => name).join(", ");
 	return `${featuresRun(others.length)} already: ${names}; ${why}, so nothing was started or sent. Give the same command again when one of them stops`;
 };
 
 /** The lock that `take` gives for the worktree of `repo`, when fewer features than
     `limit` are at work in the others; else a Stopped that names them, with the worktree
-    left as it was. `why` names the setting behind the limit. */
+    left as it was. `why` and `until`: see fullText. */
 export const startWithin = (
 	repo: Home,
 	limit: number,
@@ -153,10 +158,12 @@ export const startWithin = (
 		take,
 		sleep,
 		why = `run.max_features allows ${limit}`,
+		until = null,
 	}: {
 		readonly take: () => Lock;
 		readonly sleep: (ms: number) => void;
 		readonly why?: string;
+		readonly until?: string | null;
 	},
 ): Lock => {
 	const start = startLock(repo, sleep);
@@ -166,7 +173,7 @@ export const startWithin = (
 			const others = othersAt(repo);
 			if (others.length < limit) return own;
 			throw new Stopped(
-				fullText(others, why),
+				fullText(others, why, until),
 				others.map(({ detail }) => detail),
 			);
 		} catch (error) {

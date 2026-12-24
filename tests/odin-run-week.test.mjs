@@ -20,7 +20,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import { toEnvelope } from "../src/contract.ts";
 import { runCommand, runFeature } from "../src/run.ts";
-import { placesOf, weekInEvent, weekInReport } from "../src/run-week.ts";
+import {
+	newerWeek,
+	placesOf,
+	weekInEvent,
+	weekInReport,
+} from "../src/run-week.ts";
 import {
 	fakeClaude,
 	rateLimitEvent,
@@ -70,10 +75,28 @@ describe("the week in what Claude Code prints", () => {
 	it.each([
 		["a share that is a text", rateLimitEvent("90%", at)],
 		["a share below 0", rateLimitEvent(-1, at)],
+		["a share in percent, a hundred times too high", rateLimitEvent(57, at)],
 		["a reset in ms, a thousand times too far", rateLimitEvent(0.9, at * 1000)],
 		["no reset", rateLimitEvent(0.9, undefined)],
 	])("%s is unreadable, not a number", (_what, event) => {
 		expect(weekInEvent(event, NOW)).toBe("unreadable");
+	});
+
+	it("a little over the limit is still a share", () => {
+		expect(weekInEvent(rateLimitEvent(1.02, at), NOW).percent).toBe(102);
+	});
+
+	it("an event that is read again never replaces a newer reading", () => {
+		const week = (percent, hours) => ({
+			percent,
+			resetsAt: at + hours * HOUR,
+		});
+		const kept = week(93, 0);
+		expect(newerWeek(kept, week(50, 0))).toBeNull();
+		expect(newerWeek(kept, week(99, -7 * 24))).toBeNull();
+		for (const next of [week(94, 0), week(93, 0), week(1, 7 * 24)])
+			expect(newerWeek(kept, next)).toEqual(next);
+		expect(newerWeek(null, week(1, 0))).toEqual(week(1, 0));
 	});
 
 	it("the answer to /usage: the week of all models, not the session or one model", () => {
@@ -145,7 +168,7 @@ describe("how many features the week allows", () => {
 	it("no reading: the normal number, and the setting that gives it", () => {
 		expect(
 			placesOf(null, NOW, { max_features: 3, weekly_limit: WEEKLY }),
-		).toEqual({ most: 3, why: "run.max_features allows 3" });
+		).toEqual({ most: 3, why: "run.max_features allows 3", until: null });
 	});
 });
 
@@ -197,11 +220,11 @@ const build = (w) => {
 
 /** `odin run` in the worktree; a sleep does the next of `during`, and `wait` stands for
     the long waits that Ctrl+C can end. */
-const run = (w, during = [], wait = () => "rested") => {
+const run = (w, during = [], wait = () => "rested", args = []) => {
 	const said = [];
 	const left = [...during];
 	const end = Date.now() + scaled(90_000);
-	const outcome = runFeature([], {
+	const outcome = runFeature(args, {
 		cwd: w.dir,
 		env: w.claude.env,
 		say: (line) => said.push(line),
@@ -273,11 +296,11 @@ describe("a start near the weekly limit", () => {
 		TIMEOUT,
 	);
 
-	it(
-		"max_features 0 starts nothing, also with no other feature at work",
-		() => {
+	it.each([0, 1])(
+		"max_features 0 starts nothing new beside %i others, and says from when on it does",
+		(others) => {
 			const w = threeFeatures({
-				others: 0,
+				others,
 				config: {
 					max_features: 3,
 					weekly_limit: { steps: [{ from: 95, max_features: 0 }] },
@@ -287,7 +310,7 @@ describe("a start near the weekly limit", () => {
 			const { exitCode, envelope } = run(w);
 			expect(exitCode).toBe(2);
 			expect(envelope.summary).toMatch(
-				/^nothing may start now: run\.weekly_limit allows 0, since 96% .*Give the same command again after that$/,
+				/^nothing new may start now: run\.weekly_limit allows 0, since 96% .*, so nothing was started or sent\. Give the same command again from \w{3} \d+ \d\d:\d\d \(.+\) on$/,
 			);
 			expect(w.claude.calls()).toEqual([]);
 		},
@@ -357,6 +380,101 @@ describe("the week fills up while features run", () => {
 			expect(said.slice(goes).join("\n")).toContain("preflight");
 			expect(said.slice(0, goes).join("\n")).not.toContain("preflight");
 			expect(w.claude.usageCalls()).toHaveLength(1);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a step that the usage limit cut off goes on after the reset, and only then the run waits",
+		() => {
+			const w = threeFeatures();
+			w.claude.usage(usageReport(50, later()));
+			let naps = 0;
+			const { said } = run(
+				w,
+				[
+					() => w.claude.called(1),
+					() => w.claude.print(text("Working."), rateLimitEvent(0.93, later())),
+					() => w.claude.limit("You've hit your 5-hour limit"),
+					() => w.claude.called(2),
+					() => {
+						build(w);
+						w.claude.end();
+					},
+				],
+				() => {
+					naps += 1;
+					return naps > 20 || w.claude.calls().length > 1
+						? "interrupted"
+						: "rested";
+				},
+			);
+			expect(w.claude.calls()).toHaveLength(2);
+			expect(about(said, "weekly_limit")).toHaveLength(1);
+			const at = (words) => said.findIndex((line) => line.includes(words));
+			expect(at("weekly_limit")).toBeGreaterThan(at("finished"));
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"max_features 0 between two steps: the line says when the next one starts",
+		() => {
+			const w = threeFeatures({
+				others: 0,
+				config: {
+					max_features: 3,
+					weekly_limit: { steps: [{ from: 95, max_features: 0 }] },
+				},
+			});
+			w.claude.usage(usageReport(50, later()));
+			const { said } = run(
+				w,
+				builds(w, rateLimitEvent(0.96, later())),
+				() => "interrupted",
+			);
+			expect(about(said, "weekly_limit")).toEqual([
+				expect.stringMatching(
+					/implement {4}run\.weekly_limit allows 0, since 96% .*; its last step is done, and the next one starts at \w{3} \d+ \d\d:\d\d \(.+\)\. Stop with Ctrl\+C\.$/,
+				),
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"an answer reaches its session, though the week allows fewer by now",
+		() => {
+			const w = threeFeatures();
+			w.claude.usage(usageReport(50, later()));
+			const question = {
+				question: "Which games?",
+				header: "Games",
+				multiSelect: false,
+				options: [{ label: "Recent" }, { label: "Old" }],
+			};
+			run(w, [
+				() => w.claude.called(1),
+				() => w.claude.print(rateLimitEvent(0.93, later())),
+				() =>
+					w.claude.end(
+						`ODIN-QUESTION ${JSON.stringify({ questions: [question] })}`,
+					),
+			]);
+			const { envelope } = run(
+				w,
+				[
+					() => w.claude.called(2),
+					() => {
+						build(w);
+						w.claude.end();
+					},
+				],
+				() => "interrupted",
+				["--answer=Recent"],
+			);
+			expect(w.claude.calls()).toHaveLength(2);
+			expect(envelope.data.state).toBe("weekly-limit");
 		},
 		TIMEOUT,
 	);
@@ -441,7 +559,9 @@ describe("the week fills up while features run", () => {
 			const file = join(commonDirOf(w.main), "odin", "run-week.json");
 			expect(existsSync(file)).toBe(true);
 			expect(JSON.parse(readFileSync(file, "utf-8")).week.percent).toBe(93);
-			expect(run(w).envelope.summary).toContain("since 93% of the week's");
+			const { envelope, said } = run(w, [], () => "interrupted");
+			expect(envelope.data.state).toBe("weekly-limit");
+			expect(said.join("\n")).toContain("since 93% of the week's");
 			expect(w.claude.usageCalls()).toHaveLength(1);
 		},
 		TIMEOUT,

@@ -13,17 +13,24 @@
 // They belong to the computer, not to a repository, so no `.odin/config.json` sets them:
 // ODIN_QUEUE_FREE_GB and ODIN_QUEUE_MAX_CPU do, with 0 and 100 for no limit.
 //
-// It never waits for ever. After PATIENCE_MS the command starts with few workers
-// (run-load.ts): ten minutes outlast a build or another project's tests, and what is
-// still there then, such as a game, stays for hours. --max-wait may end the wait before
-// that. What cannot be measured never blocks.
+// The processor decides only whether a call waits, never how many workers it gets. While
+// another queued command is at work, only the memory is looked at: the slots are there to
+// run both.
 //
-// Importable: limitsIn, lookFor, waitForComputer, mostWorkers, minutes, Limits.
+// It never waits for ever. After PATIENCE_MS the command starts, in a run of odin with few
+// workers (run-load.ts), else as it was given: ten minutes outlast a build or another
+// project's tests, and what is still there then, such as a game, stays for hours. The
+// calls of a line wait that long once, together (queue-shortage.ts). --max-wait may end
+// the wait before that. What cannot be measured never blocks.
+//
+// Importable: limitsIn, lookFor, waitForComputer, waitInSlot, minutes, Limits.
 
-import { availableParallelism, totalmem } from "node:os";
+import { totalmem } from "node:os";
 import { UsageError } from "./contract.ts";
 import { type Look, lookAt } from "./machine-load.ts";
-import { FEW_WORKERS, KEPT } from "./run-load.ts";
+import { Shortage } from "./queue-shortage.ts";
+import { runsBeside, showLife, type TurnPath } from "./queue-slots.ts";
+import { FEW_WORKERS } from "./run-load.ts";
 
 const GB = 1024 ** 3;
 const NEEDED_GB = 3;
@@ -81,14 +88,20 @@ export const limitsIn = (
 	};
 };
 
-/** A look at what `limits` ask for; what they do not ask for is not measured. */
+/** A look at what `limits` ask for; what they do not ask for is not measured, and neither
+    is the processor while `isBeside` says that another queued command is at work. */
 export const lookFor =
-	({ free, busy }: Limits, sleep: (ms: number) => void) =>
-	(): Look =>
+	(
+		limits: Limits,
+		sleep: (ms: number) => void,
+		isBeside: () => boolean,
+	): (() => Look) =>
+	() =>
 		lookAt({
+			limits,
 			sleep,
-			...(free === 0 ? { memory: () => null } : {}),
-			...(busy === 1 ? { cpus: () => [] } : {}),
+			...(limits.free === 0 ? { memory: () => null } : {}),
+			...(limits.busy === 1 || isBeside() ? { time: () => null } : {}),
 		});
 
 /** `1.2 GB`, rounded by `round`. */
@@ -118,34 +131,44 @@ const shortOf = (seen: Look, limits: Limits): string | null => {
 export const minutes = (ms: number): string =>
 	ms < 60_000 ? "less than a minute" : `${Math.floor(ms / 60_000)} min`;
 
-/** How the wait ended: there is room, with the share of the processor in use; the command
+/** How the wait ended: there is room; the patience ran out, so that a command of odin's
     starts with few workers; or --max-wait passed. */
 type Room =
-	| { readonly kind: "ready"; readonly busy: number | null }
+	| { readonly kind: "ready" }
 	| { readonly kind: "small" }
 	| { readonly kind: "gave-up"; readonly why: string };
 
-/** The most workers for a command that starts now. The cores that other programs use are
-    taken off instead of the developer's own, when they are more. Null when they are not,
-    or nobody can tell: then nothing gets smaller. */
-export const mostWorkers = (
-	room: Exclude<Room, { kind: "gave-up" }>,
-	cores: number = availableParallelism(),
-): number | null => {
-	if (room.kind === "small") return FEW_WORKERS;
-	const used = Math.round((room.busy ?? 0) * cores);
-	return used <= KEPT ? null : Math.max(FEW_WORKERS, cores - used);
-};
-
-type Waiting = {
+/** What a call wants. */
+type Wants = {
 	readonly limits: Limits;
 	/** When the call began to wait for its turn, from where `maxWait` counts. */
 	readonly since: number;
 	readonly maxWait: number;
-	readonly look: () => Look;
+};
+
+type Clock = {
 	readonly now: () => number;
 	readonly sleep: (ms: number) => void;
 	readonly say: (line: string) => void;
+};
+
+type Waiting = Wants &
+	Clock & {
+		readonly look: () => Look;
+		readonly shortage: Pick<Shortage, "note" | "clear">;
+		/** Whether the call comes from a session of `odin run`. */
+		readonly isOfRun: boolean;
+	};
+
+/** How a command starts that had no room. */
+const smallText = (isOfRun: boolean): string =>
+	isOfRun
+		? `it starts now with ${FEW_WORKERS} test workers at most, where odin can set them`
+		: "it starts now";
+
+/** Ends the shortage, unless something that `seen` does not tell may still be short. */
+const endShortage = ({ shortage }: Waiting, { free, busy }: Look): void => {
+	if (free !== null && busy !== null) shortage.clear();
 };
 
 /** Looks until there is room, saying once a minute what is missing. */
@@ -156,10 +179,16 @@ export const waitForComputer = (at: Waiting): Room => {
 		const seen = at.look();
 		const why = shortOf(seen, at.limits);
 		const now = at.now();
-		const waited = now - start;
 		if (why === null) {
-			if (saidAt !== null) at.say(`started after ${minutes(waited)}`);
-			return { kind: "ready", busy: seen.busy };
+			endShortage(at, seen);
+			if (saidAt !== null) at.say(`started after ${minutes(now - start)}`);
+			return { kind: "ready" };
+		}
+		// The calls before this one may have waited for the same shortage.
+		const waited = Math.max(at.shortage.note(), now - start);
+		if (waited >= PATIENCE_MS) {
+			at.say(`waited ${minutes(waited)} for ${why}; ${smallText(at.isOfRun)}`);
+			return { kind: "small" };
 		}
 		if (saidAt === null || now - saidAt >= SAY_MS) {
 			at.say(`waiting for ${why}`);
@@ -167,12 +196,35 @@ export const waitForComputer = (at: Waiting): Room => {
 		}
 		const left = at.maxWait - (now - at.since);
 		if (left <= 0) return { kind: "gave-up", why };
-		if (waited >= PATIENCE_MS) {
-			at.say(
-				`waited ${minutes(waited)} for ${why}; it starts now with ${FEW_WORKERS} test workers at most, where odin can set them`,
-			);
-			return { kind: "small" };
-		}
 		at.sleep(Math.min(LOOK_MS, left, PATIENCE_MS - waited));
 	}
+};
+
+/** Waits for room in the turn `held` of the queue in `root`, for a call with the
+    environment `env` that got in line at `joined` (ms since 1970). */
+export const waitInSlot = (
+	{
+		root,
+		held,
+		env,
+	}: {
+		readonly root: string;
+		readonly held: TurnPath;
+		readonly env: NodeJS.ProcessEnv;
+	},
+	{ joined, ...wants }: Wants & { readonly joined: number },
+	clock: Clock,
+): Room => {
+	const look = lookFor(wants.limits, clock.sleep, () => runsBeside(root, held));
+	return waitForComputer({
+		...wants,
+		...clock,
+		shortage: new Shortage(root, joined),
+		isOfRun: env.ODIN_RUN === "1",
+		look: () => {
+			// A silent holder could lose its slot (queue-slots.ts).
+			showLife(held);
+			return look();
+		},
+	});
 };

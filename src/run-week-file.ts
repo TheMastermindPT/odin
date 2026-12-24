@@ -20,6 +20,7 @@ import { spawnToolSync } from "../skills/_shared/spawn-tool.mjs";
 import type { Event } from "./run-host.ts";
 import { runConfig } from "./run-limit.ts";
 import {
+	newerWeek,
 	type Places,
 	placesOf,
 	type Week,
@@ -178,10 +179,16 @@ export class WeeklyUse {
 	see(event: Event): void {
 		if (event.type !== "rate_limit_event" || !this.#canLower) return;
 		const now = this.#at.now();
-		const week = weekInEvent(event, now);
-		if (week === "unreadable")
+		const read = weekInEvent(event, now);
+		if (read === "unreadable")
 			this.#tell("an event has a form odin does not know");
-		else if (week !== null) this.#keep({ ...this.#kept(), week, read_at: now });
+		else if (read !== null) this.#take(read, now);
+	}
+
+	#take(read: Week, now: number): void {
+		const kept = this.#kept();
+		const week = newerWeek(kept.week, read);
+		if (week !== null) this.#keep({ ...kept, week, read_at: now });
 	}
 
 	/** How many features may be at work now, and the setting that says so. */
