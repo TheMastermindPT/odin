@@ -215,8 +215,10 @@ on the slice commit, in a clean copy of it. Each red test has its own `green` in
 report holds no such test) or `untold` (it was skipped, or the run did not finish or
 left no report), with the reason and the way on in `green_why`. One `fails` makes the
 proof `changes-required`, one `untold` makes it `uncertain`. `data.green` holds that
-run's log. A run that names no test is judged as a whole. A refactor pin has no second
-half.
+run's log. A run that names no test is `green` only when its report shows, for each test
+file the slice changed, a passed test and none skipped or failed; else it is `untold` and
+names the files: name the tests with `--test`. With `--repeat 2` there are two more runs,
+not one. A refactor pin has no second half.
 The clean copy holds only what git holds, so a test that needs an ignored file, a
 build or a service fails or is skipped there: make it in the command (**Re-proof Links
 And Follow-Up Runs** shows the form), or run it where it can pass. Where that is not

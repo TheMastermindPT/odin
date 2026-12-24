@@ -146,10 +146,14 @@ export type GreenRun = Pick<
 	readonly broken?: string;
 	readonly exit: number;
 	readonly log: string;
-	/** The named tests with a failed case, else every failed test of the report. */
-	readonly failing: readonly string[];
-	/** True when a report that could be read shows no passed test. */
-	readonly nonePassed: boolean;
+	/** The first failure's line ("" for none) of each named test only some cases of which
+	    fail, else of every failed test of the report. */
+	readonly failing: ReadonlyMap<string, string>;
+	/** Of a run that names no test: each test file of the slice, with why its report does
+	    not show it passing, or null. */
+	readonly files: ReadonlyMap<string, string | null>;
+	/** Why a report could not be read, or null. */
+	readonly unread: string | null;
 };
 
 /** One call read once: its run at the base, and its run on the commit. A broken call

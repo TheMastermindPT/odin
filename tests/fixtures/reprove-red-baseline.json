@@ -168,7 +168,7 @@
 			"command": "reprove-red",
 			"status": "ok",
 			"verdict": "uncertain",
-			"summary": "reprove-red red (import) at <short>: 1 failed-import, 1 unavailable; cannot tell both halves: tests/test_y.py::test_b2_y: the runner stopped on the base before it; prove it in a call of its own (data.rerun)",
+			"summary": "reprove-red red (import) at <short>: 1 failed-import, 1 unavailable; cannot tell both halves: tests/test_y.py::test_b2_y: the runner stopped on the base before it. To go on: prove it in a call of its own (data.rerun)",
 			"data": {
 				"outcome": "red (import)",
 				"commit": "<commit>",
@@ -219,12 +219,12 @@
 						"bucket": "unavailable",
 						"reason": null,
 						"green": "untold",
-						"green_why": "the runner stopped on the base before it; prove it in a call of its own (data.rerun)"
+						"green_why": "the runner stopped on the base before it. To go on: prove it in a call of its own (data.rerun)"
 					}
 				],
 				"green": {
 					"state": "untold",
-					"why": "the runner stopped on the base before it; prove it in a call of its own (data.rerun)",
+					"why": "the runner stopped on the base before it. To go on: prove it in a call of its own (data.rerun)",
 					"outcome": "green",
 					"exit": 0,
 					"log": "<tmp:0>/.git/odin/reprove-red/<commit>-a240b62e.commit.log",
@@ -248,7 +248,7 @@
 			},
 			"diagnostics": [
 				"the runner stopped before tests/test_y.py; re-proved it in its own run: red (import)",
-				"cannot tell both halves: tests/test_y.py::test_b2_y: the runner stopped on the base before it; prove it in a call of its own (data.rerun)",
+				"cannot tell both halves: tests/test_y.py::test_b2_y: the runner stopped on the base before it. To go on: prove it in a call of its own (data.rerun)",
 				"NEXT: odin reprove-red --commit <commit> --test tests/test_y.py::test_b2_y --timeout 600 -- <node> <tmp:0>/rec.mjs --junitxml={report} {tests} --copy <tmp:1>/report.xml --code 2"
 			],
 			"next": "odin reprove-red --commit <commit> --test tests/test_y.py::test_b2_y --timeout 600 -- <node> <tmp:0>/rec.mjs --junitxml={report} {tests} --copy <tmp:1>/report.xml --code 2"

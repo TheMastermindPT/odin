@@ -464,7 +464,7 @@ describe("accepting without a proof, knowingly", () => {
 		const place = { file: `${S1}`, commit: bareBuilt.candidate };
 		const missing = missingOf(bareLook([BROKEN, PASSED]), bareBuilt);
 		expect(waiverQuestion(place, missing, WHY).question).toContain(
-			`no program has seen the proof of parse-v1 B1 (tests/a.test.mjs::B1: 0) (red), and ${passes("parse-v1 B1 (tests/a.test.mjs::B1: 1) (red)")}.`,
+			`the proof of parse-v1 B1 (tests/a.test.mjs::B1: 0) (red) ran and does not tell: no report, and ${passes("parse-v1 B1 (tests/a.test.mjs::B1: 1) (red)")}.`,
 		);
 	});
 

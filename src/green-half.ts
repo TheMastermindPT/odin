@@ -8,13 +8,16 @@
 //   untold   nothing shows whether it passes (the run did not finish, its report cannot be
 //            read, the test was skipped), or the red itself is in doubt: uncertain, never a
 //            pass, with one sentence on why and the way on.
-// A run that names no test is judged the same way as a whole. A test that is not red at the
-// base has no second half, and a call where none is runs nothing on the commit.
+// A run that names no test is judged as a whole: green only when its report shows, for each
+// test file the slice changed, a test that passed and none that failed or was skipped. A
+// file the slice did not change decides nothing there. A test that is not red at the base
+// has no second half, and a call where none is runs nothing on the commit.
 //
 // The full-suite record (suite-runs.mjs) never stands in for this run: it holds the exit
 // code of the suite, not the tests that ran in it.
 //
-// Importable: greenHalfOf, greenLines, greenData, HALF_STATES, GreenHalf, Half.
+// Importable: greenHalfOf, greenLines, exitNote, greenData, factOf, HALF_STATES, GreenHalf,
+// Half.
 
 import type {
 	Bucket,
@@ -22,6 +25,7 @@ import type {
 	NamedTest,
 	ReproveResult,
 } from "../skills/_shared/reprove-red.mjs";
+import { isLeftOut } from "./whole-run.ts";
 
 /** Worst first. */
 export const HALF_STATES = ["fails", "untold", "green"] as const;
@@ -43,13 +47,38 @@ export type GreenHalf = {
 /** The run on the commit, or why it could not be made. */
 type Side = GreenRun | { readonly unable: string };
 
+const TO_GO_ON = ". To go on: ";
+
+/** What happened, out of the why of a half, without the way on. */
+export const factOf = (why: string): string => {
+	const at = why.lastIndexOf(TO_GO_ON);
+	return at === -1 ? why : why.slice(0, at);
+};
+
+/** What happened, and the way on. */
+type Told = { readonly what: string; readonly way: string };
+
+const whyOf = ({ what, way }: Told): string => `${what}${TO_GO_ON}${way}`;
+
 const GREEN: Half = { state: "green", why: null };
-const fails = (why: string): Half => ({ state: "fails", why });
-const untold = (why: string): Half => ({ state: "untold", why });
+const fails = (what: string, way: string): Half => ({
+	state: "fails",
+	why: whyOf({ what, way }),
+});
+const untold = (what: string, way: string): Half => ({
+	state: "untold",
+	why: whyOf({ what, way }),
+});
 
 const DECIDES =
-	"where it cannot pass on this computer, the developer decides with odin accept --unproven";
-const RUN_AGAIN = `run it again, or, ${DECIDES}`;
+	"where that is not possible on this computer, the developer decides with odin accept --unproven";
+/** What a test may lack in a clean copy: only what git holds is there. */
+const IN_COMMAND =
+	"when it needs an ignored file, a build or a service, make it in the command (-- sh -c '<make it> && <runner> \"$@\"' sh {tests})";
+const FIX = `fix the test or the code and commit; ${IN_COMMAND}; ${DECIDES}`;
+const MAKE_IT_RUN = `make it run there; ${IN_COMMAND}; ${DECIDES}`;
+const RUN_AGAIN = `run it again; ${DECIDES}`;
+const DROP_LINK = `drop that --link and install in the command (-- sh -c '<install> && <runner> "$@"' sh {tests}); ${DECIDES}`;
 
 const RED_BUCKETS: ReadonlySet<string> = new Set(["failed", "failed-import"]);
 
@@ -81,28 +110,40 @@ const sideOf = (runGreen: () => GreenRun): Side => {
 const inBrackets = (text: string | undefined): string =>
 	text ? ` (${text})` : "";
 
-/** Why the run on the commit says nothing of any test, or null. */
-const silentWhy = (side: Side): string | null => {
+/** The half of every test when the run on the commit says nothing of any, or null. A link
+    that is refused at the commit, or that the run changed, is refused again. */
+const silentHalf = (side: Side): Half | null => {
 	if ("unable" in side)
-		return `the commit side did not run (${side.unable}); ${RUN_AGAIN}`;
+		return untold(
+			`the commit side did not run (${side.unable})`,
+			/^(repeat \d\/\d: )?(dependencies changed|linked folder)/.test(
+				side.unable,
+			)
+				? DROP_LINK
+				: RUN_AGAIN,
+		);
 	if (side.outcome !== "broken" || side.loadErrors.length > 0) return null;
-	return `the run on the commit is broken (${side.broken}); ${RUN_AGAIN}`;
+	return untold(`the run on the commit is broken (${side.broken})`, RUN_AGAIN);
 };
+
+const noReport = ({ unread, log }: GreenRun): Half =>
+	untold(
+		`the run on the commit left no report (${unread})`,
+		`read why in ${log}: the runner may have stopped early, or its command does not write its report to {report}; fix that and prove it again; ${DECIDES}`,
+	);
 
 /** A test the run on the commit did not reach: a load error stopped the runner, its own
     file's or a conftest's when no named file is the one that failed. */
 const unreached = (run: GreenRun): Half => {
 	const [error] = run.loadErrors;
-	if (error === undefined)
-		return untold(
-			`the run on the commit left no report (${run.report}); ${RUN_AGAIN}`,
-		);
+	if (error === undefined) return noReport(run);
 	const isOther = run.tests.some((t) => t.bucket === "failed-to-load");
 	return isOther
 		? untold(
-				`the runner stopped on the commit before it (${error}); fix that file, or prove this test in a call of its own`,
+				`the runner stopped on the commit before it (${error})`,
+				"fix that file, or prove this test in a call of its own",
 			)
-		: fails(`the runner stopped on the commit before any test (${error})`);
+		: fails(`the runner stopped on the commit before any test (${error})`, FIX);
 };
 
 /** The second half of a test, by its bucket on the commit. */
@@ -111,24 +152,30 @@ const ON_COMMIT: {
 } = {
 	passed: () => GREEN,
 	failed: ({ reason }) =>
-		fails(`it fails on the commit too${inBrackets(reason)}`),
+		fails(`it fails on the commit too${inBrackets(reason)}`, FIX),
 	"failed-import": ({ reason }) =>
-		fails(`its file does not load on the commit${inBrackets(reason)}`),
+		fails(`its file does not load on the commit${inBrackets(reason)}`, FIX),
 	"failed-to-load": ({ reason }) =>
-		fails(`its file does not load on the commit${inBrackets(reason)}`),
+		fails(`its file does not load on the commit${inBrackets(reason)}`, FIX),
 	flaky: ({ reason }) =>
-		fails(`it does not pass in every run on the commit${inBrackets(reason)}`),
-	mixed: ({ id }, run) =>
-		run.failing.includes(id)
-			? fails("some of its cases fail on the commit")
-			: untold(`some of its cases are skipped on the commit, and ${DECIDES}`),
-	skipped: () =>
-		untold(
-			`it is skipped on the commit, so nothing shows that it passes; ${DECIDES}`,
+		fails(
+			`it does not pass in every run on the commit${inBrackets(reason)}`,
+			FIX,
 		),
+	mixed: ({ id }, { failing }) =>
+		failing.has(id)
+			? fails(
+					`some of its cases fail on the commit${inBrackets(failing.get(id))}`,
+					FIX,
+				)
+			: untold("some of its cases are skipped on the commit", MAKE_IT_RUN),
+	skipped: () => untold("it is skipped on the commit", MAKE_IT_RUN),
 	unavailable: (_, run) => unreached(run),
 	"not-found": () =>
-		fails("the run on the commit holds no such test: check its title"),
+		fails(
+			"the run on the commit holds no such test",
+			"check its title in the test file, then prove it again",
+		),
 };
 
 /** The second half of the test `id`, from how it did on the commit. */
@@ -142,22 +189,48 @@ const halfOn = (run: GreenRun, id: string): Half => {
 
 const SHOWN = 5;
 
-/** The second half of a run that names no test. */
-const wholeHalf = (run: GreenRun): Half => {
+/** The first of `names`, with a count of the rest. */
+const listed = (names: readonly string[]): string => {
+	const more = names.length - SHOWN;
+	return `${names.slice(0, SHOWN).join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
+};
+
+/** The test files of the slice that the run of `command` does not show to pass. A file its
+    runner cannot run (a Go file beside Vitest) is left to a call of its own
+    (whole-run.ts), but for a run that holds no other. */
+const unshownIn = (
+	{ files }: GreenRun,
+	command: readonly string[],
+): string[] => {
+	const all = [...files];
+	const own = all.filter(([path]) => !isLeftOut(path, command));
+	return (own.length > 0 ? own : all).flatMap(([path, why]) =>
+		why === null ? [] : [`${path} (${why})`],
+	);
+};
+
+/** The second half of a run of `command` that names no test. An exit 0 says only that
+    nothing failed, so it is green only when its report shows every test file the slice
+    changed passing. */
+const wholeHalf = (run: GreenRun, command: readonly string[]): Half => {
 	if (run.outcome === "no-tests")
-		return fails("the runner found no test on the commit");
-	if (run.outcome !== "green") {
-		const { failing } = run;
-		const more =
-			failing.length > SHOWN ? ` and ${failing.length - SHOWN} more` : "";
-		const names = `${failing.slice(0, SHOWN).join(", ")}${more}`;
 		return fails(
-			`it fails on the commit too (${names || run.loadErrors[0] || `see ${run.log}`})`,
+			"the runner found no test on the commit",
+			"check that the command runs {tests}, then prove it again",
 		);
+	if (run.outcome !== "green") {
+		const failed = [...run.failing].map(([id, why]) =>
+			why === "" ? id : `${id}: ${why}`,
+		);
+		const what = listed(failed) || run.loadErrors[0] || `see ${run.log}`;
+		return fails(`it fails on the commit too (${what})`, FIX);
 	}
-	return run.nonePassed
+	if (run.unread !== null) return noReport(run);
+	const unshown = unshownIn(run, command);
+	return unshown.length > 0
 		? untold(
-				`no test passed on the commit, so nothing shows that the slice works; ${DECIDES}`,
+				`nothing shows that every changed test passes on the commit: ${listed(unshown)}`,
+				`name the slice's own tests with --test; ${MAKE_IT_RUN}`,
 			)
 		: GREEN;
 };
@@ -167,53 +240,55 @@ const doubtOf = (
 	result: ReproveResult,
 	side: Side,
 	id: string | null,
-): string | null => {
+): Told | null => {
 	const isPartial =
 		result.childRecordsIncomplete ||
 		("tests" in side && side.childRecordsIncomplete);
 	if (isPartial)
-		return "a child process of Python ended before it told which modules it loaded; the developer judges whether it could have loaded the checkout's code";
+		return {
+			what: "a child process of Python ended before it told which modules it loaded",
+			way: "the developer judges whether it could have loaded the checkout's code, and accepts with odin accept --unproven",
+		};
 	const isOld =
 		id === null
 			? result.unchangedRed.length > 0
 			: result.unchangedRed.includes(id);
 	return isOld
-		? "the slice left this test unchanged, so its red is not the slice's; when it does prove the slice, name its title in a Test line of the contract"
+		? {
+				what: "the slice left this test unchanged, so its red is not the slice's",
+				way: "when it does prove the slice, name its title in a Test line of the contract",
+			}
 		: null;
 };
 
 /** `half`, untold when it is green but the red is in doubt. */
-const doubted = (half: Half, doubt: string | null): Half =>
-	half.state === "green" && doubt !== null ? untold(doubt) : half;
+const doubted = (half: Half, doubt: Told | null): Half =>
+	half.state === "green" && doubt !== null
+		? untold(doubt.what, doubt.way)
+		: half;
 
 const worstOf = (halves: readonly Half[]): Half =>
 	HALF_STATES.map((state) => halves.find((h) => h.state === state)).find(
 		(half) => half !== undefined,
 	) ?? GREEN;
 
-/** The half of each named test: one that is red at the base by its run on the commit, one
-    the base's runner never reached untold, any other none. */
-const halvesOf = (result: ReproveResult, side: Side): Map<string, Half> => {
-	const silent = silentWhy(side);
-	return new Map(
-		result.tests.flatMap((test): [string, Half][] => {
-			const { id } = test;
-			if (test.bucket === "unavailable")
-				return [
-					[
-						id,
-						untold(
-							"the runner stopped on the base before it; prove it in a call of its own (data.rerun)",
-						),
-					],
-				];
-			if (!isRed(test)) return [];
-			if (silent !== null || "unable" in side)
-				return [[id, untold(silent ?? "")]];
-			return [[id, doubted(halfOn(side, id), doubtOf(result, side, id))]];
+const NOT_REACHED = untold(
+	"the runner stopped on the base before it",
+	"prove it in a call of its own (data.rerun)",
+);
+
+/** The half of each named test: one that is red at the base by its run on the commit
+    (`onCommit`), one the base's runner never reached untold, any other none. */
+const halvesOf = (
+	{ tests }: ReproveResult,
+	onCommit: (id: string) => Half,
+): Map<string, Half> =>
+	new Map(
+		tests.flatMap((test): [string, Half][] => {
+			if (test.bucket === "unavailable") return [[test.id, NOT_REACHED]];
+			return isRed(test) ? [[test.id, onCommit(test.id)]] : [];
 		}),
 	);
-};
 
 /** The green half of `result`, the re-proof at the base with its follow-up runs joined
     (reprove-follow-up.ts); `runGreen` runs its tests on the commit. Null when no red waits
@@ -225,22 +300,33 @@ export const greenHalfOf = (
 	if (!isAsked(result)) return null;
 	const side = sideOf(runGreen);
 	const run = "unable" in side ? null : side;
-	const silent = silentWhy(side);
-	if (result.tests.length > 0) {
-		const tests = halvesOf(result, side);
-		return { worst: worstOf([...tests.values()]), run, tests };
-	}
+	const silent = silentHalf(side);
+	/** The half of the test `id`, or of the whole run (null). */
+	const halfOf = (id: string | null): Half => {
+		if (silent !== null || run === null) return silent ?? NOT_REACHED;
+		const half =
+			id === null ? wholeHalf(run, result.call.command) : halfOn(run, id);
+		return doubted(half, doubtOf(result, side, id));
+	};
+	const tests = halvesOf(result, halfOf);
 	const worst =
-		run === null || silent !== null
-			? untold(silent ?? "")
-			: doubted(wholeHalf(run), doubtOf(result, side, null));
-	return { worst, run, tests: new Map() };
+		result.tests.length > 0 ? worstOf([...tests.values()]) : halfOf(null);
+	return { worst, run, tests };
 };
 
 const SAYS = {
 	fails: "not green on the commit",
 	untold: "cannot tell both halves",
 } as const;
+
+/** A line when named tests passed on the commit and none failed, but the runner did not end
+    with 0 there: another test, or the runner itself, went wrong. */
+export const exitNote = ({ worst, run, tests }: GreenHalf): string[] =>
+	run !== null && tests.size > 0 && worst.state === "green" && run.exit !== 0
+		? [
+				`the named tests passed on the commit, but the runner ended with exit ${run.exit} there: see ${run.log}`,
+			]
+		: [];
 
 /** One line per reason a half is not green, naming its tests, the failed ones first. */
 export const greenLines = ({ worst, tests }: GreenHalf): string[] => {

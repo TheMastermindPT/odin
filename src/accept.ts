@@ -164,7 +164,7 @@ const owedRefusal = (
 	const missing = `${owed.length} proof${owed.length > 1 ? "s" : ""} missing at ${short(place.commit)}`;
 	if (why === undefined)
 		return refusal(place.file, {
-			reason: `${missing}; each is the agent's to make, with the command named for it. Only for one that cannot be made here, or whose test is right to pass without the slice's code, run this call again with --unproven "<why>" and without --evidence: it prints the question for the developer`,
+			reason: `${missing}; each is the agent's to make, with the command named for it. Only for one that cannot be made here, whose test is right to pass without the slice's code, or whose test cannot pass on this computer (it needs a service that is not here), run this call again with --unproven "<why>" and without --evidence: it prints the question for the developer`,
 			owed,
 		});
 	const fixed = owed.filter((m) => m.waivable === null);

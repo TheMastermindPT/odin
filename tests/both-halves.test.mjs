@@ -16,6 +16,7 @@ import {
 	PY_Y,
 	PY_Y_CASE,
 	pyApart,
+	pyWhole,
 } from "./fixtures/reprove-red-scenarios.mjs";
 import { accept, aTest, on, owedOf } from "./helpers/accept-fixtures.mjs";
 import { validate } from "./helpers/json-schema.ts";
@@ -37,7 +38,7 @@ import {
 	sliceRepo,
 	TEST_FILE,
 } from "./helpers/proof-fixtures.mjs";
-import { temps } from "./helpers/status.mjs";
+import { git, put, temps } from "./helpers/status.mjs";
 
 const { temp, clean } = temps("odin-both-halves-");
 afterEach(() => {
@@ -127,7 +128,9 @@ describe("both halves of a red proof", () => {
 			);
 			expect(shown(r)).toEqual([
 				"proven",
-				"not-green (it fails on the commit too (expected 2, got 0))",
+				expect.stringMatching(
+					/^not-green \(it fails on the commit too \(expected 2, got 0\)\. To go on: .*--unproven\)$/,
+				),
 			]);
 		},
 		TEST_TIMEOUT,
@@ -138,13 +141,13 @@ describe("both halves of a red proof", () => {
 			name: "skipped",
 			run: { code: 0, report: suite(SKIPPED) },
 			state: "untold",
-			why: /^it is skipped on the commit, .*--unproven$/,
+			why: /^it is skipped on the commit\. To go on: .*--unproven$/,
 		},
 		{
 			name: "some cases skipped",
 			run: { code: 0, report: suite(SKIPPED + caseOf(ADDS)) },
 			state: "untold",
-			why: /^some of its cases are skipped on the commit, .*--unproven$/,
+			why: /^some of its cases are skipped on the commit\. To go on: .*--unproven$/,
 		},
 		{
 			name: "some cases failing",
@@ -153,13 +156,13 @@ describe("both halves of a red proof", () => {
 				report: suite(caseOf(ADDS) + caseOf(ADDS, "<failure message='x'/>")),
 			},
 			state: "fails",
-			why: /^some of its cases fail on the commit$/,
+			why: /^some of its cases fail on the commit \(x\)\. To go on: .*--unproven$/,
 		},
 		{
 			name: "missing from the report",
 			run: { code: 0, report: suite(caseOf("B9: other")) },
 			state: "fails",
-			why: /^the run on the commit holds no such test: check its title$/,
+			why: /^the run on the commit holds no such test\. To go on: check its title/,
 		},
 		{
 			name: "in a file that does not load",
@@ -168,19 +171,19 @@ describe("both halves of a red proof", () => {
 				report: suite(caseOf(TEST_FILE, "<failure message='bad syntax'/>")),
 			},
 			state: "fails",
-			why: /^its file does not load on the commit \(bad syntax\)$/,
+			why: /^its file does not load on the commit \(bad syntax\)\. To go on: /,
 		},
 		{
 			name: "in a run with no report",
 			run: { code: 0, report: null },
 			state: "untold",
-			why: /^the run on the commit left no report \(missing\); .*--unproven$/,
+			why: /^the run on the commit left no report \(missing\)\. To go on: .*--unproven$/,
 		},
 		{
 			name: "in a run its report calls broken",
 			run: { code: 1, report: JSON.stringify({ testResults: [] }) },
 			state: "untold",
-			why: /^the run on the commit is broken \(jest ran no test file\); .*--unproven$/,
+			why: /^the run on the commit is broken \(jest ran no test file\)\. To go on: .*--unproven$/,
 		},
 	])(
 		"a test $name on the commit is $state, and says why",
@@ -213,8 +216,44 @@ describe("both halves of a red proof", () => {
 				log: null,
 			});
 			expect(out.envelope.data.tests[0].green_why).toMatch(
-				/^the commit side did not run \(timed out after 4s .*\); .*odin accept --unproven$/,
+				/^the commit side did not run \(timed out after 4s .*\)\. To go on: .*odin accept --unproven$/,
 			);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"a link that is unsafe at the commit says to drop it and install in the command, not to run again",
+		() => {
+			const r = slice(redRuns([ADDS]).commitRun);
+			// The commit needs other dependencies than the working tree has installed.
+			put(r.dir, "package.json", '{"name":"t"}\n');
+			git(r.dir, "add", "package.json");
+			git(r.dir, "commit", "-q", "--amend", "--no-edit");
+			const Y = git(r.dir, "rev-parse", "HEAD");
+			git(r.dir, "switch", "-q", "main");
+			put(r.dir, "node_modules/x/index.js", "");
+			const out = prove({ ...r, Y }, [ADDS], ["--link", "node_modules"]);
+			expect(out.envelope.verdict).toBe("uncertain");
+			const { green_why: why } = out.envelope.data.tests[0];
+			expect(why).toMatch(/--link node_modules is unsafe at the commit/);
+			expect(why).toMatch(/To go on: drop that --link and install in the/);
+			expect(why).not.toContain("run it again");
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"a named test that passed while the runner ended non-zero is green, with one diagnostic",
+		() => {
+			const r = slice({ code: 7, report: report({ [ADDS]: true }) });
+			const { envelope } = prove(r);
+			expect(envelope.verdict).toBe("acceptable");
+			expect(envelope.diagnostics.filter((d) => d.includes("exit 7"))).toEqual([
+				expect.stringMatching(
+					/^the named tests passed on the commit, but the runner ended with exit 7 there: see .*\.commit\.log$/,
+				),
+			]);
 		},
 		TEST_TIMEOUT,
 	);
@@ -272,6 +311,15 @@ describe("both halves of a red proof", () => {
 });
 
 describe("both halves of a run that names no test", () => {
+	const OTHER_FILE = '<testcase classname="tests/old.test.mjs" name="helper"/>';
+	/** The why of a changed test file nothing shows to pass. */
+	const untoldFile = (what) =>
+		expect.stringMatching(
+			new RegExp(
+				`^${RegExp.escape(`nothing shows that every changed test passes on the commit: ${what}. To go on: `)}.*--test.*--unproven$`,
+			),
+		);
+
 	it.each([
 		{
 			name: "passing",
@@ -285,15 +333,71 @@ describe("both halves of a run that names no test", () => {
 			run: { code: 1, report: report({ [ADDS]: true, [SUBTRACTS]: false }) },
 			verdict: "changes-required",
 			state: "fails",
-			why: `it fails on the commit too (${idOf(SUBTRACTS)})`,
+			why: expect.stringMatching(
+				/^it fails on the commit too \(tests\/a\.test\.mjs::B2: subtracts: expected 2, got 0\)\. To go on: .*--unproven$/,
+			),
 		},
 		{
 			name: "all skipped",
 			run: { code: 0, report: suite(SKIPPED) },
 			verdict: "uncertain",
 			state: "untold",
+			why: untoldFile(`${TEST_FILE} (skipped: ${ADDS})`),
+		},
+		{
+			name: "one skipped beside one that passes",
+			run: { code: 0, report: suite(SKIPPED + caseOf(SUBTRACTS)) },
+			verdict: "uncertain",
+			state: "untold",
+			why: untoldFile(`${TEST_FILE} (skipped: ${ADDS})`),
+		},
+		{
+			name: "only a test of a file the slice did not change passing",
+			run: { code: 0, report: suite(OTHER_FILE) },
+			verdict: "uncertain",
+			state: "untold",
+			why: untoldFile(`${TEST_FILE} (no result)`),
+		},
+		{
+			name: "passing, a file the slice did not change holding a skip",
+			run: {
+				code: 0,
+				report: suite(
+					caseOf(ADDS) + OTHER_FILE.replace("/>", "><skipped/></testcase>"),
+				),
+			},
+			verdict: "acceptable",
+			state: "green",
+			why: null,
+		},
+		{
+			name: "passing, its file told by the `file` attribute alone",
+			run: {
+				code: 0,
+				report: suite(
+					`<testcase classname="test" name="${ADDS}" file="${TEST_FILE.replace("/", "\\")}"/>`,
+				),
+			},
+			verdict: "acceptable",
+			state: "green",
+			why: null,
+		},
+		{
+			name: "leaving no report with exit 0",
+			run: { code: 0, report: null },
+			verdict: "uncertain",
+			state: "untold",
 			why: expect.stringMatching(
-				/^no test passed on the commit, .*--unproven$/,
+				/^the run on the commit left no report \(missing\)\. To go on: .*--unproven$/,
+			),
+		},
+		{
+			name: "leaving a report nobody can read with exit 0",
+			run: { code: 0, report: "not a report" },
+			verdict: "uncertain",
+			state: "untold",
+			why: expect.stringMatching(
+				/^the run on the commit left no report \(broken: .*\)\. To go on: /,
 			),
 		},
 	])(
@@ -304,6 +408,21 @@ describe("both halves of a run that names no test", () => {
 			expect(out.envelope.verdict).toBe(verdict);
 			expect(out.envelope.data.green).toMatchObject({ state, why });
 			expect(records(r.dir)[0].green_half).toBe(state);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it.each([
+		["every changed file passing", [PY_X, PY_Y], "green", /^$/],
+		["one of two changed files not run", [PY_X], "untold", /test_y\.py/],
+		["no readable report", null, "untold", /no readable report/],
+	])(
+		"a Python run, %s: %s",
+		(_, passed, state, why) => {
+			const { repo, args } = pyWhole(passed);
+			const { envelope } = odin(repo, ["reprove-red", ...args]);
+			expect(envelope.data.green.state).toBe(state);
+			expect(envelope.data.green.why ?? "").toMatch(why);
 		},
 		TEST_TIMEOUT,
 	);
@@ -354,6 +473,10 @@ describe("the gate asks for the green half as for the red one", () => {
 	};
 	const accepted = (w, ...more) =>
 		accept(w.dir, S1, "--commit", w.Y, "--check", ...more);
+	/** The question that lets the developer accept `w` without the proof. */
+	const askedOf = (w) =>
+		accept(w.dir, S1, "--commit", w.Y, "--unproven", "no database here")
+			.envelope.data.question.question;
 
 	it.each([
 		["no green half", HALF(null)],
@@ -375,25 +498,29 @@ describe("the gate asks for the green half as for the red one", () => {
 			const w = built({
 				verdict: "changes-required",
 				green_half: "fails",
-				tests: [HALF("broken", "it fails on the commit too")],
+				tests: [
+					HALF(
+						"broken",
+						"it fails on the commit too (connect ECONNREFUSED). To go on: fix it",
+					),
+				],
 			});
 			const step = next(w.dir).envelope;
 			expect(step.data.state).toBe("proof-failed");
-			expect(step.next).toContain("B2: not-green (it fails on the commit too)");
+			expect(step.next).toContain(
+				"B2: not-green (it fails on the commit too (connect ECONNREFUSED). To go on: fix it)",
+			);
 			const refused = accepted(w);
 			expect(refused.exitCode).toBe(1);
 			expect(owedOf(refused)).toHaveLength(1);
-			const asked = accept(
-				w.dir,
-				S1,
-				"--commit",
-				w.Y,
-				"--unproven",
-				"no database here",
+			expect(refused.envelope.summary).toMatch(
+				/whose test cannot pass on this computer.*--unproven/,
 			);
-			expect(asked.exitCode).toBe(1);
-			expect(asked.envelope.data.question.question).toContain(
-				"the test of parse-v1 B2 (red) fails on this slice's own commit, in a clean copy of it",
+			expect(owedOf(refused)[0].run).toMatch(
+				/needs an ignored file, a build or a service, make it in the command/,
+			);
+			expect(askedOf(w)).toContain(
+				"the test of parse-v1 B2 (red) does not pass on this slice's own commit, in a clean copy of it: it fails on the commit too (connect ECONNREFUSED). The reason given: no database here.",
 			);
 		},
 		TEST_TIMEOUT,
@@ -416,6 +543,9 @@ describe("the gate asks for the green half as for the red one", () => {
 			const owed = owedOf(accepted(w));
 			expect(owed).toHaveLength(1);
 			expect(owed[0].what).toContain("unsure (it is skipped on the commit)");
+			expect(askedOf(w)).toContain(
+				"the proof of parse-v1 B2 (red) ran and does not tell: it is skipped on the commit. The reason given: no database here.",
+			);
 		},
 		TEST_TIMEOUT,
 	);

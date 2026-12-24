@@ -260,6 +260,11 @@ const pass = existsSync("src/a.mjs");
 const fail = pass ? "" : '<failure message="no src/a.mjs">t</failure>';
 const cases = ["B1: adds", "B2: subtracts"]
 	.map((n) => \`<testcase classname="tests/a.test.mjs" name="\${n}">\${fail}</testcase>\`)
+	.concat(
+		process.argv
+			.filter((a) => a.endsWith(".test.mjs") && a !== "tests/a.test.mjs")
+			.map((a) => \`<testcase classname="\${a}" name="works">\${fail}</testcase>\`),
+	)
 	.join("");
 if (out) writeFileSync(out, \`<?xml version="1.0"?><testsuites><testsuite name="t">\${cases}</testsuite></testsuites>\`);
 process.exit(pass ? 0 : 1);

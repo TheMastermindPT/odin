@@ -175,6 +175,20 @@ describe("a whole file no known runner can run", () => {
 		},
 		TIMEOUT,
 	);
+
+	it(
+		"is not shown to pass by a Vitest run that holds no other file",
+		() => {
+			const w = built([{ path: "pkg/foo_test.go" }]);
+			const { data, verdict } = perform(
+				w.dir,
+				`odin reprove-red --commit ${w.Y} --base ${w.X} --link node_modules -- node node_modules/vitest/vitest.mjs run --outputFile={report} {tests}`,
+			).envelope;
+			expect(verdict).toBe("uncertain");
+			expect(data.green.why).toContain("pkg/foo_test.go (no result)");
+		},
+		TIMEOUT,
+	);
 });
 
 describe("whole-file tests of one language", () => {
