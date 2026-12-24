@@ -5,7 +5,8 @@
 //   any disagreement, on a test or on how a title is read  -> changes-required, exit 1
 //   else ast-grep unavailable or a call broken, or anything
 //   unsure, unread by the scanner or unreadable            -> uncertain, exit 0
-//   else                                                   -> acceptable, exit 0
+//   else no test compared at all                           -> uncertain, exit 0
+//   else                                                  -> acceptable, exit 0
 //
 // Importable: JS_DATA_SCHEMA, jsSweep.
 
@@ -28,6 +29,7 @@ import {
 	reasonLine,
 	section,
 	UNREADABLE,
+	unlessEmpty,
 } from "./facts-sweep-parts.ts";
 
 const TOOL = schema.object({
@@ -143,9 +145,13 @@ export const jsSweep = (where: {
 	readonly top: string;
 	readonly folder: string;
 }) => {
-	const sweep = sweepJsFacts(where);
-	const { verdict, exitCode } = judge(sweep.summary);
-	const { lines, notes, ...found } = sweep;
+	const swept = sweepJsFacts(where);
+	const { verdict, exitCode, notes } = unlessEmpty(
+		{ ...judge(swept.summary), notes: swept.notes },
+		swept.summary,
+	);
+	const sweep = { ...swept, notes };
+	const { lines, notes: _notes, ...found } = sweep;
 	return {
 		exitCode,
 		verdict,

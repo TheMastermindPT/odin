@@ -80,11 +80,11 @@ export const trackedPaths = (top, folder) => {
 	]);
 };
 
-/** The tracked files under `folder` of the repository at `top` whose name matches `name`,
-    read from disk: `{ files, unreadable }`, each unreadable one `{ path, why }`. */
-export const trackedFiles = (top, folder, name) => {
+/** The tracked files under `folder` of the repository at `top` whose name `isTest`
+    accepts, read from disk: `{ files, unreadable }`, each unreadable one `{ path, why }`. */
+export const trackedFiles = (top, folder, isTest) => {
 	const paths = trackedPaths(top, folder).filter((path) =>
-		name.test(posix.basename(path)),
+		isTest(posix.basename(path)),
 	);
 	const files = [];
 	const unreadable = [];
@@ -149,7 +149,9 @@ const brokenFiles = (lines) => {
     log lines (disagreements carry `differs`), the summary last with the sweep's counts.
     `spawn` stands in for spawnSync in tests. Throws when git cannot list the files. */
 export const sweepFacts = ({ top, folder = top, spawn }) => {
-	const { files, unreadable } = trackedFiles(top, folder, TEST_FILE);
+	const { files, unreadable } = trackedFiles(top, folder, (name) =>
+		TEST_FILE.test(name),
+	);
 	const asked = files.map((f) => ({ ...f, titles: titlesOf(f.source) }));
 	const configured = loadOdinConfig(top).facts.python;
 	const logged = compareFiles(asked, {

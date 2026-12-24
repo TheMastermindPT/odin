@@ -339,6 +339,55 @@ describe("without ast-grep, and which files are swept", () => {
 	);
 
 	it(
+		"a sweep that compared nothing says so and is uncertain, in both languages",
+		() => {
+			const dir = repo({ "README.md": "x\n" });
+			for (const lang of ["js", "python"]) {
+				const run = runOdin(["facts-sweep", "--lang", lang], dir);
+				expect(run.status, lang).toBe(0);
+				expect(run.stdout, lang).toMatch(/^facts-sweep.*: uncertain\n/);
+				expect(run.stdout, lang).toContain(
+					"note: nothing was compared: no test file found",
+				);
+				const env = runOdin(
+					["facts-sweep", "--json", "--lang", lang],
+					dir,
+				).json();
+				expect(env.verdict, lang).toBe("uncertain");
+				expect(env.diagnostics, lang).toEqual([
+					"nothing was compared: no test file found",
+				]);
+			}
+		},
+		TIMEOUT,
+	);
+
+	itReal(
+		"every extension the adapter reads is swept, in any case",
+		() => {
+			const names = [
+				"UP.test.TS",
+				"a.Spec.Tsx",
+				"b.test.MJS",
+				"c.test.cjs",
+				"d.test.mts",
+				"e.test.cts",
+				"f.spec.jsx",
+				"g.test.js",
+			];
+			const dir = repo({
+				...Object.fromEntries(names.map((name) => [name, AGREES])),
+				"h.test.json": "{}\n",
+			});
+			expect(sweepJson(dir).env).toMatchObject({
+				verdict: "acceptable",
+				data: { summary: { files: 8, compared: 8, agreed: 8 } },
+			});
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"--lang takes python (the default) or js, and nothing else",
 		() => {
 			const dir = repo({ "README.md": "x\n" });

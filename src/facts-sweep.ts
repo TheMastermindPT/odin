@@ -14,6 +14,7 @@
 //   any disagreement                                       -> changes-required, exit 1
 //   else any venv not ok, or anything unsure, broken,
 //   unavailable or unreadable                              -> uncertain, exit 0 (never ok)
+//   else no test compared at all                           -> uncertain, exit 0
 //   else                                                   -> acceptable, exit 0
 // Outside a repository, a missing --root, bad arguments or a refused or unwritable
 // --out is broken, exit 2.
@@ -57,6 +58,7 @@ import {
 	reasonLine,
 	section,
 	UNREADABLE,
+	unlessEmpty,
 } from "./facts-sweep-parts.ts";
 import { gitProblem, gitTop, runGit } from "./git.ts";
 
@@ -187,9 +189,13 @@ const pythonSweep = (where: {
 	readonly top: string;
 	readonly folder: string;
 }) => {
-	const sweep = sweepFacts(where);
-	const { verdict, exitCode } = judge(sweep.summary);
-	const { lines, notes, ...data } = sweep;
+	const swept = sweepFacts(where);
+	const { verdict, exitCode, notes } = unlessEmpty(
+		{ ...judge(swept.summary), notes: swept.notes },
+		swept.summary,
+	);
+	const sweep = { ...swept, notes };
+	const { lines, notes: _notes, ...data } = sweep;
 	return {
 		exitCode,
 		verdict,

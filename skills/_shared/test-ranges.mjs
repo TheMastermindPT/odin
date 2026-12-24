@@ -415,11 +415,28 @@ const nameStart = (code, end) => {
 	}
 };
 
-/** True when the name starting at `start` hangs on a member's dot (`/x/.test`, `a?.it`),
-    never on the last one of a spread (`...it`). */
-const isMemberAt = (code, start) => {
+const DYNAMIC_IMPORT = /^\(\s*await\s+import\s*\(/;
+
+/** True when the code before `end` is a module loaded in place: `require(…)`, or
+    `(await import(…))`. */
+const endsInModule = (scan, end) => {
+	const { code, opens } = scan;
+	const open = opens.get(backOver(SPACE, code, end) - 1);
+	if (open === undefined) return false;
+	if (DYNAMIC_IMPORT.test(code.slice(open, end))) return true;
+	const at = backOver(SPACE, code, open);
+	const start = nameStart(code, at);
+	return code.slice(Math.max(start, 0), at) === "require";
+};
+
+/** True when the name starting at `start` hangs on a member's dot (`/x/.test`, `a?.it`):
+    never on the last one of a spread (`...it`), nor on that of a module loaded in place
+    (`require("node:test").test`), whose names are the runner's own. */
+const isMemberAt = (scan, start) => {
+	const { code } = scan;
 	const dot = backOver(SPACE, code, start) - 1;
-	return code[dot] === "." && !(code[dot - 1] === "." && code[dot - 2] === ".");
+	const isSpread = code[dot - 1] === "." && code[dot - 2] === ".";
+	return code[dot] === "." && !isSpread && !endsInModule(scan, dot);
 };
 
 /** Where the callee ending at `at` starts once an `.each(…)` table or a tagged
@@ -460,7 +477,7 @@ const readCallee = (scan, open) => {
 	const callee = {
 		name: scan.code.slice(start, end).replace(/\s+/g, ""),
 		start,
-		isMember: isMemberAt(scan.code, start),
+		isMember: isMemberAt(scan, start),
 	};
 	const sure = call.sure && table.sure;
 	if (!sure && mattersToTests(callee)) throw new Unbalanced();

@@ -2,7 +2,7 @@
 // JS/TS (facts-sweep-js.ts) sweeps share.
 //
 // Importable: count, nullable, REASON, DISAGREEMENTS, BROKEN, UNREADABLE, plural,
-// reasonLine, brokenLine, disagreementLine, section.
+// reasonLine, brokenLine, disagreementLine, unlessEmpty, section.
 
 import type {
 	BrokenFile,
@@ -79,6 +79,31 @@ export const reasonLine = (r: Omit<Reason, "test"> & Partial<Reason>): string =>
 
 export const brokenLine = (b: BrokenFile): string =>
 	`  ${b.path} (${plural(b.tests, "test")})  ${b.why}`;
+
+/** What a sweep judged, and what it says beside it. */
+type Judged = {
+	readonly verdict: "acceptable" | "uncertain" | "changes-required";
+	readonly exitCode: 0 | 1;
+	readonly notes: readonly string[];
+};
+
+/** `judged`, but never `acceptable` for a sweep that compared no test: that is uncertain,
+    with a note saying so. */
+export const unlessEmpty = (
+	judged: Judged,
+	{ files, compared }: { readonly files: number; readonly compared: number },
+): Judged => {
+	if (judged.verdict !== "acceptable" || compared > 0) return judged;
+	const why =
+		files === 0
+			? "no test file found"
+			: `no test with a written title in ${plural(files, "file")}`;
+	return {
+		verdict: "uncertain",
+		exitCode: 0,
+		notes: [...judged.notes, `nothing was compared: ${why}`],
+	};
+};
 
 /** A titled section of `items`, or nothing when there are none. */
 export const section = (title: string, items: readonly string[]): string[] =>

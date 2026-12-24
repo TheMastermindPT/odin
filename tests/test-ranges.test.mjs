@@ -66,6 +66,35 @@ describe("locateTest: a comment is never part of a call's name", () => {
 	});
 
 	it.each([
+		["require", `require("node:test").test`],
+		["require over lines", `require("node:test") // it.\n\t.test`],
+		["a dynamic import", `(await import("vitest")).it`],
+		["a dynamic import with a cast", `(await import("vitest") as Any).it`],
+	])(
+		"a test of a module loaded in place by %s is found, with its skip",
+		(_name, callee) => {
+			const at = (code) => locateTest(code, TITLE, "a.test.mts");
+			expect(at(`${callee}${call}`)).toMatchObject({
+				found: true,
+				skipped: false,
+			});
+			expect(at(`${callee}.skip${call}`)).toMatchObject({
+				found: true,
+				skipped: "unconditional",
+			});
+		},
+	);
+
+	it.each([
+		["an optional member of a loaded module", `require("x")?.it${call}`],
+		["a call of a longer name", `myrequire("x").it${call}`],
+		["a call of a method", `a.require("x").it${call}`],
+		["a parenthesis holding something else", `(await load("x")).it${call}`],
+	])("%s is no loaded test module", (_name, code) => {
+		expect(locateTest(code, TITLE, "a.test.mjs").found).toBe(false);
+	});
+
+	it.each([
 		["a space around its dots", `it . only${call}`, true],
 		["a longer name", `submit${call}`, false],
 		["a dollar name", `$it${call}`, false],

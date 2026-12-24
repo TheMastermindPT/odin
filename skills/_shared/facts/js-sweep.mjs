@@ -12,10 +12,13 @@ import { readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { loadOdinConfig } from "../odin-config.mjs";
 import { withoutComments } from "../playwright-configs.mjs";
+import { isJs } from "./js.mjs";
 import { compareJsFiles } from "./js-compare.mjs";
 import { differenceOf, trackedFiles, trackedPaths } from "./sweep.mjs";
 
-const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
+/** True for a test file of a type the adapter reads, whatever the case of its name. */
+const isTestFile = (name) =>
+	/\.(?:test|spec)\.[^.]+$/i.test(name) && isJs(name);
 const CONFIG = /^(?:vite|vitest|jest|playwright.*)\.config\.[cm]?[jt]s$/;
 const SETTING = /\b(include|testMatch|testRegex)\s*:/g;
 // Vitest's coverage has an `include` of its own, which picks no tests.
@@ -53,7 +56,7 @@ const reasonOf = ({ path, test, why, adapter }) => ({
     lines }`, `lines` the shadow's log lines, the summary last. Throws when git cannot
     list the files. */
 export const sweepJsFacts = ({ top, folder = top }) => {
-	const { files, unreadable } = trackedFiles(top, folder, TEST_FILE);
+	const { files, unreadable } = trackedFiles(top, folder, isTestFile);
 	const compared = compareJsFiles(files, {
 		root: top,
 		configured: loadOdinConfig(top).facts.astGrep,
