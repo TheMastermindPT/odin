@@ -16,7 +16,7 @@ Run these in Claude Code, one at a time:
 /plugin install odin@odin
 ```
 
-Then restart Claude Code. You need [Node.js 24 or newer](https://nodejs.org) and Git. Odin works on Windows, macOS and Linux.
+Then restart Claude Code. You need [Node.js 24 or newer](https://nodejs.org) and Git, and Claude Code 2.1.259 or newer for `odin run`. Odin works on Windows, macOS and Linux.
 
 If your project has JavaScript or TypeScript tests, you also need [ast-grep](https://ast-grep.github.io/guide/quick-start.html), installed for your computer and not only in the project: `npm i @ast-grep/cli -g`, or `brew install ast-grep` on macOS. `odin doctor` tells you if it is missing.
 
@@ -31,7 +31,7 @@ If your project has JavaScript or TypeScript tests, you also need [ast-grep](htt
 - **It is young.** If something breaks or confuses you, [open an issue](https://github.com/TheMastermindPT/odin/issues).
 - **It is slower than just asking for the code**, and its reviews use extra tokens.
 - **It lowers the problems below, it does not remove them.** You still have to read what it shows you.
-- **Its hooks also work in projects where you don't use Odin.** They block reading secret files, unless you allow one, and ask before a push. They also ask before a new worktree. Questions about commits and new branches come only in projects that have an `.odin/` folder.
+- **Its hooks also work in projects where you don't use Odin.** They block reading secret files, unless you allow one. They ask before a push, a change on GitHub, a new worktree, a command that prints a saved login, or a change to the settings of Git or Claude Code. Questions about commits and new branches come only in projects that have an `.odin/` folder.
 
 ## You have been here before
 
@@ -74,7 +74,7 @@ For each new behaviour, Odin puts your old code in a scratch copy and runs the n
 
 ## Come back next week and carry on
 
-With `/odin:wayfinder` you keep a map of the work: what is finished, in progress, blocked and left. What you decide in the interview is in a file under `.odin/`, with the reason. Give that file to a new chat, and it starts from what you already decided.
+With `/odin:wayfinder` you plan a bigger project as a map: what is finished, in progress, blocked, and what can start next. What you decide in the interview is in a file under `.odin/`, with the reason. Give that file to a new chat, and it starts from what you already decided. `odin status` lists the decisions recorded for the feature you are on.
 
 ## Your work stays yours
 
@@ -84,7 +84,7 @@ What it runs and writes on your machine:
 
 - **Hooks**, small programs that run before and after your agent acts. They don't depend on the agent remembering a rule. They block edits by Odin's reviewers, block reading secret files unless you allow one, and ask before your agent pushes or writes to GitHub. They are a guard against mistakes, not a security wall.
 - **Files in your repository:** plans, decisions and reports in `.odin/`, a map in `docs/maps/` if you make one, and `AGENTS.md` and `CLAUDE.md` guides if you run `/odin:annotate`. Odin does not commit them unless you ask.
-- **Small records in your git folder**, under `odin/`. They are never committed.
+- **Small records** in your git folder, under `odin/`, and for a few commands in `.odin-queue/` in your home folder. They are never committed.
 - **To remove it:** `/plugin uninstall odin@odin`. Its files stay until you delete them.
 
 Every hook and every file is listed in the [reference](./docs/reference.md). The limits of the hooks are in [SECURITY.md](./SECURITY.md).
@@ -117,16 +117,18 @@ Use one, or all of them.
 
 **Remember and carry on**
 
-- `/odin:wayfinder` maps a big effort and what is left of it
+- `/odin:wayfinder` plans a big effort as a map, and shows what can start next
 - `odin board` puts your map and every worktree on one page. Ask Claude to run it
-- `odin status --all` shows what each worktree is working on and who moves next. Ask Claude to run it
+- `odin status` shows where your feature stands, what you decided and who moves next. With `--all` it covers every worktree. Ask Claude to run it
+- `odin run` takes a feature from step to step in its own worktree, and stops whenever you need to decide. `odin next` only names the next step
+- `odin preserve` keeps a copy of a worktree's records, so they are not lost when you remove it
 - `/odin:create-handoff` and `/odin:resume-handoff` carry the work over to a new chat
 - `/odin:annotate` writes short guides that help agents in each folder
 - `/odin:graduate` turns a mistake that keeps coming back into an automatic check, or a lesson that expires
 
 **Housekeeping**
 
-- `/odin:init` sets Odin up in a repository, when you want to choose how its files are ignored
+- `/odin:init` gives you a short first tour and sets Odin up in a repository: how its files are ignored, and your test command
 - `/odin:changelog` writes the changelog from your commits
 - `/odin:issue` reports a problem in Odin itself, after you approve the text
 
