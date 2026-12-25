@@ -7,7 +7,8 @@
 //   any other question           denied with its reason and what to do instead; not listed
 // One action that leaves the computer decides for its whole command, whatever local ones
 // come before it. In a session of `odin run`, where the hook asks nothing, the night denies
-// only such commands.
+// only such commands, so a local commit passes there; and `odin cross run` passes too when
+// the developer turned the night on with `--cross`.
 //
 // The hook loads this file only once it has a question (in such a session, always), so a
 // command it lets pass costs nothing more. Nothing here throws: a failure must end in a
@@ -83,15 +84,23 @@ const leaving = (outward) =>
 		.map(({ reason, dir }) => ({ kind: reason.replace(/^.*?: /, ""), dir }))
 		.filter(({ kind }) => !LOCAL_KINDS.has(kind));
 
+/** The kind of a send to a second model. */
+const CROSS = "odin cross run";
+const WITHOUT_CROSS =
+	"Go on without the second model, and record its review as unavailable: the reviews that the lane requires stay as they are.";
+
 /** The answer in a session of `odin run`, null for none: only a night that is on and an
-    action that leaves the computer give one. `decide()` gives the reason to ask or null. */
+    action that leaves the computer give one, but not a send to a second model alone when
+    the developer let it (`odin night on --cross`). `decide()` gives the reason to ask or
+    null. */
 export const runAnswer = ({ input, decide, outward }) => {
 	const night = nightAt(eventCwd(input));
 	if (!night.on) return null;
 	const actions = leaving(outward(decide()));
-	return actions.length === 0
-		? null
-		: deny(postponedText(input, actions, night));
+	const isCross = actions.every(({ kind }) => kind === CROSS);
+	if (actions.length === 0 || (isCross && night.cross === true)) return null;
+	const text = postponedText(input, actions, night);
+	return deny(isCross ? `${text} ${WITHOUT_CROSS}` : text);
 };
 
 /** The answer to the event `input` of a window, which the hook has the question `reason`

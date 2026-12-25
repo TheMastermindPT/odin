@@ -576,6 +576,30 @@ describe("in a session of odin run", () => {
 	);
 
 	it(
+		"lets the second model through only when the developer said so for this night, and nothing beside it",
+		() => {
+			const w = world();
+			const env = { ODIN_RUN: "1" };
+			const denied = bash(w, "odin cross run --role review", { env });
+			expect(denied.decision).toBe("deny");
+			expect(denied.reason).toContain("Go on without the second model");
+			const state = JSON.parse(stateFor(2));
+			writeState(w.repo, JSON.stringify({ ...state, cross: true }));
+			expect(bash(w, "odin cross run --role review", { env })).toBeNull();
+			for (const command of [
+				"odin cross run --role review && git push",
+				"gh pr create --fill",
+			])
+				expect.soft(bash(w, command, { env })?.decision, command).toBe("deny");
+			// Of a window nobody said so.
+			expect(bash(w, "odin cross run --role review").decision).toBe("deny");
+			writeState(w.repo, JSON.stringify({ ...state, cross: "yes" }));
+			expect(bash(w, "odin cross run", { env }).decision).toBe("deny");
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"stays silent with the night off or its state unreadable",
 		() => {
 			const w = world({ night: null });

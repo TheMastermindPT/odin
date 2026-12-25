@@ -44,7 +44,7 @@ const world = ({ from = "23:00", introduced = true } = {}) => {
 	const person = `${dir}/person`;
 	if (introduced) {
 		mkdirSync(person);
-		writeFileSync(join(person, "night-introduced"), "");
+		writeFileSync(join(person, "night-introduced-2"), "");
 	}
 	return { repo, person, env: { ODIN_QUEUE_DIR: person } };
 };

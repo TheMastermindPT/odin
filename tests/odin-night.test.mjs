@@ -255,6 +255,25 @@ describe("odin night on, off and alone", () => {
 	);
 
 	it(
+		"lets sessions send to a second model only with --cross, for that night alone, and says which",
+		() => {
+			const repo = repoAt();
+			clock(23);
+			expect(night(repo, "on").text).toContain("No second model tonight");
+			expect(dataOf(repo).cross).toBe(false);
+			const { text } = night(repo, "on", "--cross");
+			expect(text).toContain("may send to the second model tonight");
+			expect(dataOf(repo).cross).toBe(true);
+			night(repo, "off");
+			expect(dataOf(repo).cross).toBe(false);
+			expect(broken(repo, "off", "--cross")).toContain("--cross");
+			night(repo, "on");
+			expect(dataOf(repo).cross).toBe(false);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"--from starts it later, by the computer's clock, on either side of midnight",
 		() => {
 			for (const [now, args, from, until] of [

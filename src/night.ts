@@ -1,5 +1,6 @@
-// night.ts: `odin night [on [--from <HH:MM>] [--until <HH:MM>] | later | told | off |
-// list [--clear <n>|all]]`. While the night is on, nobody is there to answer: Odin's approval
+// night.ts: `odin night [on [--from <HH:MM>] [--until <HH:MM>] [--cross] | later | told |
+// off | list [--clear <n>|all] | took ... | choices]`. `took` and `choices` are the choices
+// that sessions of `odin run` take at night without the developer (night-took.ts). While the night is on, nobody is there to answer: Odin's approval
 // hook (hooks/_night-answer.mjs) denies what it would ask and puts what leaves the computer
 // on a list (skills/_shared/night.mjs), and hooks/night-question.mjs does the same with the
 // questions an agent asks. Claude Code's own permission prompts are not covered. Without a
@@ -68,12 +69,13 @@ import { aroundText, NIGHT_PROPERTIES, nightView } from "./night-view.ts";
 import { replaceFile } from "./odin-dir.ts";
 
 const USAGE =
-	"odin night | odin night on [--from <HH:MM>] [--until <HH:MM>] | odin night later|told|off|choices | odin night list [--clear <n>|all] | odin night took --slice <id> --kind product|finding|procedure --what <text> --took <text> --instead <text>... --why <text> --undo <text>";
+	"odin night | odin night on [--from <HH:MM>] [--until <HH:MM>] [--cross] | odin night later|told|off|choices | odin night list [--clear <n>|all] | odin night took --slice <id> --kind product|finding|procedure --what <text> --took <text> --instead <text>... --why <text> --undo <text>";
 
 const OPTIONS = {
 	from: { type: "string" },
 	until: { type: "string" },
 	clear: { type: "string" },
+	cross: { type: "boolean" },
 	...TOOK_OPTIONS,
 } as const;
 
@@ -180,6 +182,11 @@ const stateOf = ({ common }: Home): string => {
 
 const LONGEST = `12 hours is the longest a night lasts, and ${MORNING} is further away.`;
 
+const CROSS_ON =
+	"Sessions of odin run may send to the second model tonight, after the usual check for secrets.";
+const CROSS_OFF =
+	"No second model tonight: its reviews are left out and said to be. odin night on --cross allows it.";
+
 const REMINDERS = [
 	"- What it postpones, and the questions it keeps for you: odin night list. End it with odin night off",
 	"- Still waiting for you: Claude Code's own permission prompts, and everything in a window whose folder is outside this repository and its submodules, or is the folder of a bare repository.",
@@ -203,11 +210,13 @@ const turnOn = (home: Home, values: Values): CommandResult => {
 		);
 	mkdirSync(nightDir(home.common), { recursive: true });
 	clearFolder(stateFile(home.common));
-	replaceFile(stateFile(home.common), stateText(start, end));
+	const cross = values.cross === true;
+	replaceFile(stateFile(home.common), stateText(start, end, { cross }));
 	return said(home, {
 		summary: stateOf(home),
 		more: [
 			...(isCut ? [LONGEST] : []),
+			cross ? CROSS_ON : CROSS_OFF,
 			...introLines(introduceOnce(process.env, home.cwd)),
 			...REMINDERS,
 		],
@@ -369,7 +378,7 @@ type Action = {
 const SHOW: Action = { takes: [], run: show };
 
 const ACTIONS: ReadonlyMap<string, Action> = new Map([
-	["on", { takes: ["from", "until"], run: turnOn }],
+	["on", { takes: ["from", "until", "cross"], run: turnOn }],
 	["later", { takes: [], run: askLater }],
 	["told", { takes: [], run: noteTold }],
 	["off", { takes: [], run: turnOff }],
