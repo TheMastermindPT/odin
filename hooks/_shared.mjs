@@ -9,8 +9,9 @@
 // odin agent?" gate instead of four subtly-different copies.
 
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { repoRootOf } from "../skills/_shared/main-checkout.mjs";
 import { realPath } from "../skills/_shared/real-path.mjs";
 import { maskQuoted, segmentsIn, withValues, wordsOf } from "./_bash-words.mjs";
 import {
@@ -22,11 +23,23 @@ import {
 
 const HOOKS_DIR = dirname(fileURLToPath(import.meta.url));
 
-/** This project's `.odin/artifacts` folder, canonical (real-path.mjs), so a Windows 8.3
-    short spelling still compares inside. */
+/** The folder that holds this project's `.odin/`, canonical (real-path.mjs), so a Windows
+    8.3 short spelling still compares inside. CLAUDE_PROJECT_DIR is the folder the session
+    started in, which may lie below it: from there up to the repository's root the nearest
+    folder with an `.odin/artifacts/` counts, else that root, else (no repository) the
+    folder itself. */
+export function projectRoot() {
+	const start = realPath(process.env.CLAUDE_PROJECT_DIR || process.cwd());
+	const root = repoRootOf(start) ?? start;
+	let dir = start;
+	while (dir !== root && !existsSync(join(dir, ".odin", "artifacts")))
+		dir = dirname(dir);
+	return dir;
+}
+
+/** This project's `.odin/artifacts` folder, canonical. */
 export function artifactsDir() {
-	const project = process.env.CLAUDE_PROJECT_DIR || process.cwd();
-	return realPath(resolve(project, ".odin", "artifacts"));
+	return realPath(join(projectRoot(), ".odin", "artifacts"));
 }
 
 /** The canonical form of `path` when it lies inside this project's `.odin/artifacts/`,

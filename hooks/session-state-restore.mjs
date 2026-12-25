@@ -10,10 +10,10 @@
 import { existsSync, readFileSync } from "node:fs";
 
 import { sessionStatePath } from "../skills/_shared/session-state-path.mjs";
-import { sanitizeForContext, tellClaude } from "./_shared.mjs";
+import { projectRoot, sanitizeForContext, tellClaude } from "./_shared.mjs";
 
 const PROJECT_DIR = process.env.CLAUDE_PROJECT_DIR || process.cwd();
-const STATE_FILE = sessionStatePath(PROJECT_DIR);
+const STATE_FILE = sessionStatePath(projectRoot());
 
 function main() {
 	if (!existsSync(STATE_FILE)) {

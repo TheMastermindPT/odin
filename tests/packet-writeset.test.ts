@@ -9,6 +9,7 @@ import {
 	headingsHint,
 	leftOutNote,
 	listedWriteSet,
+	unreadNote,
 } from "../src/packet-writeset-text.ts";
 
 const none = () => false;
@@ -193,11 +194,98 @@ describe("write-set tokens", () => {
 		});
 	});
 
-	it("what a list item names and is no file is named, not dropped", () => {
-		expect(section("- `src/a.ts`: `load()` calls `pnpm test`")).toMatchObject({
-			paths: ["src/a.ts"],
-			left: ["load()", "pnpm test"],
-		});
+	const LOUD = "not read as a file";
+	const SOFT = "not taken as files";
+
+	it.each([
+		":where(:focus-visible)",
+		"<main>",
+		"</main>",
+		'<a href="/x">',
+		"overflow-wrap: anywhere",
+		"margin: 0.5em",
+		"a:hover",
+		".is-open > p",
+		"load()",
+		"load(a, b)",
+		"sp-s5",
+		"S3-preflight",
+		"B1",
+		"x = 1",
+	])(
+		"`%s` in what an item says about its file: kept, and not shown",
+		(code) => {
+			for (const body of [
+				`- \`src/a.ts\` (new): with \`${code}\``,
+				`- the \`${code}\` in\n  \`src/a.ts\``,
+				`| \`src/a.ts\` | \`${code}\` |`,
+				`- **Write set**: \`src/a.ts\`: \`${code}\``,
+			]) {
+				const read = section(body);
+				expect(read).toMatchObject({ paths: ["src/a.ts"], left: [code] });
+				expect(leftOutNote(read)).toBe("");
+				expect(unreadNote(read)).toContain(`${LOUD}: \`${code}\``);
+			}
+		},
+	);
+
+	it.each([
+		"src/{b,c}",
+		"packages/{ui,api}/",
+		"packages/<name>/",
+		"b.ts:12",
+		"b.ts:12-30",
+		"src/my file.ts",
+		"my file.ts",
+		"{a,b}.ts",
+	])("`%s` beside an item's file is always shown", (path) => {
+		const read = section(`- \`src/a.ts\`: also \`${path}\``);
+		expect(read).toMatchObject({ paths: ["src/a.ts"], left: [path] });
+		expect(leftOutNote(read)).toBe(
+			`${LOUD}: \`${path}\` (put each file on its own list item)`,
+		);
+	});
+
+	it.each([
+		"`src/a.ts`, `runner`",
+		"`src/a.ts` → `runner`",
+		"`src/a.ts` / `runner`",
+		"`src/a.ts` as well as `runner`",
+		"`src/a.ts`, new `runner`",
+		"`src/a.ts` (new); then `runner`",
+		"`src/a.ts` (renamed from `runner`)",
+		"rename `runner` to `src/a.ts`",
+		"[`src/a.ts`](x) and [`runner`](y)",
+		"`src/a.ts` | `runner` |",
+	])("a bare name beside the file is shown in a softer line: %s", (text) => {
+		const read = section(`${text.endsWith("|") ? "|" : "-"} ${text}`);
+		expect(read).toMatchObject({ paths: ["src/a.ts"], left: ["runner"] });
+		expect(leftOutNote(read)).toBe(`${SOFT}: \`runner\``);
+	});
+
+	it("a name told out loud in one place is not told softly in another", () => {
+		const read = section("- `src/a.ts`: `runner`\n- `runner`");
+		expect(leftOutNote(read)).toBe(
+			`${LOUD}: \`runner\` (put each file on its own list item)`,
+		);
+	});
+
+	it("a row padded with spaces, or a long token, is read at once", () => {
+		const pad = " ".repeat(20_000);
+		const long = "a(".repeat(5_000);
+		const started = performance.now();
+		leftOutNote(
+			section(
+				`| \`src/a.ts\`${pad}x | \`b\` |\n- \`src/b.ts\`: \`${long}\` \`a:${pad}\` \`${pad}x\``,
+			),
+		);
+		expect(performance.now() - started).toBeLessThan(2_000);
+	});
+
+	it("an item that names no file is named, not dropped, beside one that does", () => {
+		expect(section("- `src/a.ts`\n- `the parser`").left).toEqual([
+			"the parser",
+		]);
 	});
 
 	it.each([
@@ -236,6 +324,7 @@ describe("write-set tokens", () => {
 		expect(listedWriteSet(text, none)).toEqual({
 			paths: ["src/a.ts"],
 			left: [],
+			beside: [],
 			skipped: [],
 		});
 		const { behaviors, problem } = contractOf(text, "s1");

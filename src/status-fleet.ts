@@ -33,7 +33,7 @@ import {
 	normativeOf,
 	trackedAt,
 } from "./packet-writeset.ts";
-import { leftOutNote } from "./packet-writeset-text.ts";
+import { leftOutNote, unreadNote } from "./packet-writeset-text.ts";
 import {
 	ARTIFACTS,
 	type FeatureView,
@@ -218,8 +218,8 @@ type WriteSet = {
 
 /** The files one slice of the worktree read as `status` declares by name, and what it
     declares that is no one file (a folder, a pattern, a line not read as a file); throws
-    when its file cannot be read. What is left out also goes to `diagnostics`, behind
-    `name`. */
+    when its file cannot be read. `left` holds all of it; `diagnostics` gets the note for
+    people, behind `name`. */
 export const sliceWriteSet = (
 	status: { readonly home: AbsPath; readonly repo: StatusRead["repo"] },
 	slice: { readonly file: SliceView["file"]; readonly id: SliceView["id"] },
@@ -235,13 +235,14 @@ export const sliceWriteSet = (
 		trackedAt(status.repo.root, [null], tracked),
 	);
 	const note = leftOutNote(read);
+	const unread = unreadNote(read);
 	if (note) diagnostics.push(`${name}: ${note}`);
 	diagnostics.push(...tracked.map((one) => `${name}: ${one}`));
 	return {
 		files: read.paths.filter(isConcrete),
 		left: [
 			...read.paths.filter((path) => !isConcrete(path)),
-			...(note ? [note] : []),
+			...(unread ? [unread] : []),
 		],
 	};
 };
