@@ -3,7 +3,7 @@
 // is asked only when the append-only rule says the approval no longer holds.
 //
 // CLI, run only as the entry point:
-//   node approval.mjs check  <artifact.md>
+//   node approval.mjs check  <artifact.md> [--slice <id>]...
 //   node approval.mjs record <artifact.md> [--slice <id>]...
 //
 // check: compares the artifact with its newest approved copy (append-only.mjs). The newest
@@ -20,8 +20,11 @@
 //     re-stamped, and nobody is asked.
 //   - `approval: ask` (exit 1): no approved copy yet (`reason: no approved copy yet`), or
 //     changes beyond the rule, one `change:` line each, to show the developer verbatim.
-//   - `approval: invalid` (exit 1): the additions keep the approval but the artifact fails
-//     validation; one `error:` line each.
+//   - `approval: invalid` (exit 1): the artifact fails validation; one `error:` line each.
+//     Where the answer would be `ask`, that is the validation `record` runs with the same
+//     `--slice` options, so nobody is asked for what would then be refused. Where the
+//     approval holds, a fault in a Test Contract is only a warning.
+//   Both commands add one `warning:` line per warning of the validator.
 // record: after the developer approved, runs validate-artifact --finalizing (with the
 //   `--slice` options given), stamps `content_hash`, and saves the exact file as
 //   `approved-<content_hash>.md` in the artifact's evidence folder (approval-copies.mjs
@@ -86,6 +89,7 @@ import { chainOf } from "./kept-answer.mjs";
 import { foundPath } from "./main-checkout.mjs";
 import { realArg, realPosix, useRealCwd } from "./real-path.mjs";
 import {
+	contractWarnings,
 	parentRootsOf,
 	stampArtifact,
 	validateArtifact,
@@ -94,36 +98,61 @@ import { listWorktrees } from "./worktrees.mjs";
 
 export { inspectApproval };
 
-/** Validate (without the old hash, which is about to change) and stamp. A relative
-    `parent:` is looked for where the validator looks (parentRootsOf). */
-const validateAndStamp = (artifact, root, options) => {
+/** The validator's `{ errors, warnings }`, without the old hash, which a stamp is about to
+    change. A relative `parent:` is looked for where the validator looks (parentRootsOf). */
+const validated = (artifact, root, options) => {
 	const roots = parentRootsOf(resolve(root, artifact), root);
-	const { errors } = validateArtifact(artifact, roots, {
-		verifyHash: false,
-		...options,
-	});
-	return errors.length ? { errors } : { hash: stampArtifact(artifact) };
+	return validateArtifact(artifact, roots, { verifyHash: false, ...options });
 };
 
-const ask = (reason, changes = []) => ({ decision: "ask", reason, changes });
+const ask = (reason, changes = [], warnings = []) => ({
+	decision: "ask",
+	reason,
+	changes,
+	warnings,
+});
 
-/** Does `artifact` keep its approval? `{ decision: "keep", copy, contentHash }`,
-    `{ decision: "ask", reason, changes }` or `{ decision: "invalid", errors }`; throws
-    on a broken call. A relative `parent:` resolves from the folder holding `artifact`'s
-    `.odin/`, falling back to `root` outside `.odin/artifacts/`. */
-export const checkApproval = (artifact, root = process.cwd()) => {
-	const seen = inspectApproval(artifact);
-	if (seen.state === "unknown") return ask(seen.reason);
-	if (seen.state === "none")
-		return ask("no approved copy yet (first approval)");
+const invalid = ({ errors, warnings }) => ({
+	decision: "invalid",
+	errors,
+	warnings,
+});
+
+/** What to ask the developer for `seen` (inspectApproval's result): `[reason, changes]`,
+    or null when the approval holds. */
+const questionFor = (seen) => {
+	if (seen.state === "unknown") return [seen.reason];
+	if (seen.state === "none") return ["no approved copy yet (first approval)"];
 	if (seen.state === "reopens")
-		return ask(
+		return [
 			`changes beyond the append-only rule since ${seen.copy}`,
 			seen.changes,
-		);
-	const { errors, hash } = validateAndStamp(artifact, root, {});
-	if (errors) return { decision: "invalid", errors };
-	return { decision: "keep", copy: seen.copy, contentHash: hash };
+		];
+	return null;
+};
+
+/** Does `artifact` keep its approval? `{ decision: "keep", copy, contentHash }`,
+    `{ decision: "ask", reason, changes }` or `{ decision: "invalid", errors }`, each with
+    `warnings`; throws on a broken call. Before an `ask` the artifact is validated as
+    recordApproval does with the same `slices`, so the developer is never asked for what
+    would then be refused. A relative `parent:` resolves from the folder holding
+    `artifact`'s `.odin/`, falling back to `root` outside `.odin/artifacts/`. */
+export const checkApproval = (artifact, root = process.cwd(), slices = []) => {
+	const seen = inspectApproval(artifact);
+	const question = questionFor(seen);
+	const found = validated(
+		artifact,
+		root,
+		question ? { finalizing: true, slices } : {},
+	);
+	if (found.errors.length) return invalid(found);
+	if (question) return ask(question[0], question[1], found.warnings);
+	return {
+		decision: "keep",
+		copy: seen.copy,
+		contentHash: stampArtifact(artifact),
+		warnings: contractWarnings(artifact),
+	};
 };
 
 export const ANSWER_WINDOW_MS = 15 * 60_000;
@@ -501,7 +530,8 @@ export const nextRecordedAt = (records) => {
 /** Record the developer's approval of `artifact`: `{ decision: "recorded", copy,
     contentHash, provenance, provenanceNote }`, `{ decision: "invalid", errors }`, or
     `{ decision: "ask", reason, changes }`, with nothing written, when the developer's
-    answer was to another text of it (answer-scope.mjs); throws on a broken call. The
+    answer was to another text of it (answer-scope.mjs), each with the validator's
+    `warnings`; throws on a broken call. The
     sidecar keeps `provenance` (provenanceFor), with
     `provenance_note` when it is null. `clock` sets `now` (ms) and `windowMs` for
     tests. */
@@ -517,11 +547,9 @@ export const recordApproval = (
 	const origin = provenanceFor(artifact, root, clock);
 	const { provenance, note } = origin;
 	if (origin.isRefused) return ask(note);
-	const { errors, hash } = validateAndStamp(artifact, root, {
-		finalizing: true,
-		slices,
-	});
-	if (errors) return { decision: "invalid", errors };
+	const found = validated(artifact, root, { finalizing: true, slices });
+	if (found.errors.length) return invalid(found);
+	const hash = stampArtifact(artifact);
 	mkdirSync(dir, { recursive: true });
 	const copy = join(dir, `approved-${hash}.md`);
 	copyFileSync(artifact, copy);
@@ -539,6 +567,8 @@ export const recordApproval = (
 		contentHash: hash,
 		provenance,
 		provenanceNote: note,
+		// Read again: the stamp may have added a line above the ones they name.
+		warnings: contractWarnings(artifact),
 	};
 };
 
@@ -564,6 +594,7 @@ const formatApproval = (result) => ({
 	text: [
 		`approval: ${result.decision}`,
 		...RESULT_LINES[result.decision](result),
+		...result.warnings.map((w) => `warning: ${w}`),
 	].join("\n"),
 });
 
@@ -583,17 +614,16 @@ const slicesOf = (rest) => {
 };
 
 const USAGE =
-	"usage: approval.mjs check <artifact.md> | record <artifact.md> [--slice <id>]...";
+	"usage: approval.mjs check|record <artifact.md> [--slice <id>]...";
 
 /** The result for one call; throws on a broken call. */
 const run = ([command, file, ...rest]) => {
 	if (!["check", "record"].includes(command) || !file) throw new Error(USAGE);
 	const artifact = approvalFile(file);
-	if (command === "check") {
-		if (rest.length) throw new Error(USAGE);
-		return checkApproval(artifact);
-	}
-	return recordApproval(artifact, slicesOf(rest));
+	const slices = slicesOf(rest);
+	return command === "check"
+		? checkApproval(artifact, process.cwd(), slices)
+		: recordApproval(artifact, slices);
 };
 
 if (isMain(import.meta.url)) {

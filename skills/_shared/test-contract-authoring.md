@@ -45,6 +45,18 @@ which is what the human approves. For example:
   - Example: capacity 2, existing [A, B], add C -> capacity failure; collection remains [A, B].
 ```
 
+Write each behavior in that form: a `-` at the start of the line, the name in bold, a
+colon, and the text on the same line. The short form `- **B1**: ...` is read too, when
+the ID has a digit. An ID stands once in a contract; the same ID in another slice's
+contract is fine.
+`odin approve check`, `odin approve record` and `validate-artifact.mjs --finalizing`
+refuse a contract with an ID that stands twice, or with an item meant as a behavior in
+another form (`Behaviour B4`, no colon, `*` or `1.` for a bullet), since no test would
+be asked for it. `odin preflight` lists both in `data.unchecked`. In a contract approved
+before, they are only warned about. An item that may be a note
+(`- **B4** moves to the next slice`) is a warning and is never refused; write a note
+without a bold ID, and a constraint or a non-goal under its own label.
+
 Implementation detail stays out of the approved text: seams, test paths, Expected
 red reasons, bindings, mutation scopes, commands, run order and cross-references.
 Each behavior's test starts its title with the behavior ID (`B1: rejects an item

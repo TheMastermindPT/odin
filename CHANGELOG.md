@@ -4,6 +4,18 @@ All notable changes to Odin are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **`odin approve check --slice <id>`** judges the same slices as `odin approve record --slice <id>`.
+
+### Changed
+
+- **`odin approve check` validates before it says `ask`:** it makes the checks of `odin approve record` first, also for a first approval, and answers `invalid` when the record would refuse the text. Before, the developer could say yes to a text that was then refused. Both commands now show the validator's warnings as diagnostics.
+
+### Fixed
+
+- **A Test Contract that repeats a behavior ID, or holds a behavior Odin does not read,** no longer passes. One test could stand for two opposite behaviors, and an item such as `- **Behaviour B4**: ...` needed no test at all. `odin approve check`, `odin approve record` and `validate-artifact.mjs --finalizing` now refuse it and name the lines and the form to write; `odin preflight` lists it in `data.unchecked`, so its verdict is `uncertain`, never `acceptable`. A contract approved before is not blocked: it only gets warnings until its text changes. An item that may be a note is a warning and is never refused.
+
 ## [0.4.1] - 2026-12-25
 
 ### Added

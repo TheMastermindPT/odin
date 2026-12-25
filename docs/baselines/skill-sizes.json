@@ -43,10 +43,10 @@
 	},
 	{
 		"skill": "design",
-		"skill_md_bytes": 17760,
+		"skill_md_bytes": 17998,
 		"references_bytes": 0,
-		"total_bytes": 17760,
-		"est_tokens": 4440
+		"total_bytes": 17998,
+		"est_tokens": 4500
 	},
 	{
 		"skill": "diagnose",
@@ -78,10 +78,10 @@
 	},
 	{
 		"skill": "implement",
-		"skill_md_bytes": 22308,
+		"skill_md_bytes": 22430,
 		"references_bytes": 0,
-		"total_bytes": 22308,
-		"est_tokens": 5577
+		"total_bytes": 22430,
+		"est_tokens": 5608
 	},
 	{
 		"skill": "init",

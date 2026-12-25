@@ -9,7 +9,7 @@ folder of the repository (it resolves the contract's paths from the root), with
 `--base` the commit the slice started from, even when the slice spans several
 commits. For a feature slice:
 `odin preflight --slice-file <slice file> --base <base> --candidate <candidate> [--evidence <log>]...`;
-its `verdict` is `acceptable`, `uncertain` (some Test lines could not be read:
+its `verdict` is `acceptable`, `uncertain` (some of the contract could not be read:
 `data.unchecked`), `changes-required` (exit 1, `data.findings`) or `broken`.
 For a feature slice, `odin preflight` also checks whether this slice's diff
 alters any test owned by an earlier approved slice (`data.earlier_proofs`): a

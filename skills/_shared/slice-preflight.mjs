@@ -54,7 +54,9 @@
 //   node slice-preflight.mjs --artifact <brief.md> --slice <slice-id>
 //                            --base <rev> --candidate <rev> [--evidence <path>]...
 // Prints `preflight: clean` (exit 0), `preflight: partial` (exit 0: some Test lines
-// could not be read and are listed as `unchecked:`, never reported clean; so is each
+// could not be read and are listed as `unchecked:`, never reported clean; so is a behavior
+// ID that stands twice in the contract, or an item meant as a behavior that is not read as
+// one, `contract line <n>: ...` (contract-faults.mjs); and so is each
 // Python file the ast facts could not decide for, `<path>: python unavailable: <why>;
 // text scanner used`, `<path>: unsure: <why>; text scanner used` or `<path>: broken:
 // <why>`, facts/python-tests.mjs; each JS/TS file ast-grep cannot read,
@@ -609,24 +611,36 @@ const resolveRepo = (cwd, options) => {
 	return { root, candidate, base };
 };
 
-/** The slice's behaviors and TDD exemptions; throws when the contract has neither. A
-    contract of TDD-exempt items only (a docs slice) has no behaviors and is checkable. */
+const contractLine = ({ line, problem }) => `contract line ${line}: ${problem}`;
+
+/** The slice's behaviors, and as `unread` what in its contract no test would answer for
+    (contract-faults.mjs): never clean, and no finding either, since the contract may be
+    approved already. Throws when the contract has neither a behavior nor a TDD exemption;
+    one of TDD-exempt items only (a docs slice) has no behaviors and is checkable. */
 const loadBehaviors = (options, cwd) => {
-	const { behaviors, exempt } = parseTestContract(
+	const { behaviors, exempt, faults, doubts } = parseTestContract(
 		readFileSync(resolve(cwd, options.artifact), "utf-8"),
 		options.slice,
 	);
+	const unread = faults.map(contractLine);
 	if (behaviors.length === 0 && exempt.length === 0)
 		throw new Error(
-			`\`### Test Contract: ${options.slice}\` has no Behavior entries and no TDD-exempt item`,
+			[
+				`\`### Test Contract: ${options.slice}\` has no Behavior entries and no TDD-exempt item`,
+				...unread,
+			].join("; "),
 		);
 	return {
 		behaviors,
-		diagnostics: behaviors.length
-			? []
-			: [
-					"every item of the contract is TDD-exempt: no test to check or re-prove",
-				],
+		unread,
+		diagnostics: [
+			...(behaviors.length
+				? []
+				: [
+						"every item of the contract is TDD-exempt: no test to check or re-prove",
+					]),
+			...doubts.map(contractLine),
+		],
 	};
 };
 
@@ -682,7 +696,7 @@ const preflight = (options, cwd) => {
 /** The checks of one call in the resolved repository, under its `config`, reading
     its `views` (preflight). */
 const checks = (options, cwd, { root, candidate, base, config, views }) => {
-	const { behaviors, diagnostics } = loadBehaviors(options, cwd);
+	const { behaviors, unread, diagnostics } = loadBehaviors(options, cwd);
 	const artifact = resolve(cwd, options.artifact);
 	const order = earlierSlices({ artifact, slice: options.slice, root, base });
 	const renames = once(() => renameHistory(root, base));
@@ -722,10 +736,13 @@ const checks = (options, cwd, { root, candidate, base, config, views }) => {
 			config.secrets.allow,
 		),
 	];
-	const unchecked = tests.behaviors.flatMap((b) => [
-		...b.unchecked.map((u) => `${b.id} line ${u.line}: ${u.text}`),
-		...(b.unsure ?? []),
-	]);
+	const unchecked = [
+		...unread,
+		...tests.behaviors.flatMap((b) => [
+			...b.unchecked.map((u) => `${b.id} line ${u.line}: ${u.text}`),
+			...(b.unsure ?? []),
+		]),
+	];
 	// Runners only: a snapshot worktree lacks the caller's gitignored installs
 	// (node_modules, .venv), while everything else stays read from `root`.
 	const runners = { root: options.runnerRoot ?? root, config };

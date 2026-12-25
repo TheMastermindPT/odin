@@ -381,6 +381,11 @@ describe("odin approve", () => {
 			"placeholder left in prose: TODO",
 		]);
 		replaceIn(brief, "failure", "accepted");
+		// Record would refuse the placeholder, so nobody is asked before it is gone.
+		expect(call({ status: 1, decision: "invalid" }, "check").errors).toEqual([
+			"placeholder left in prose: TODO",
+		]);
+		replaceIn(brief, "- TODO finish\n", "");
 		expect(call(ask, "check").changes).toEqual(
 			expect.arrayContaining([expect.stringContaining("add C -> accepted")]),
 		);
@@ -452,7 +457,7 @@ describe("odin approve", () => {
 		[["check", "missing.md"], /artifact is not a readable file/],
 		[["check"], /missing check\|record and <path>/],
 		[["approve", "x.md"], /unknown action: approve/],
-		[["check", "x.md", "--slice", "s1"], /--slice is for record only/],
+		[["check", "x.md", "--slice"], /--slice/],
 		[["record", "x.md", "--bogus"], /Unknown option '--bogus'/],
 	])("odin approve %j is broken, exit 2, data null", (args, why) => {
 		const p = project();

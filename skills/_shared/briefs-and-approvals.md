@@ -53,6 +53,10 @@ the decision in plain words and show those changed lines with the question, so
 the developer never approves a summary that differs from the text. Never put a
 hash in an approval question. `invalid` (exit 1) lists validation errors in
 `data.errors` to fix. A broken call (exit 2) is never a keep.
+Run it before a first approval too, with the `--slice` options the record will get:
+before it says `ask` it makes the record's own checks, so the developer never approves a
+text that is then refused. Its `warning:` diagnostics refuse nothing: settle those about
+a contract not approved yet before you ask, and leave approved text as it is.
 A later version keeps the approval only when
 `git diff --no-index --ignore-cr-at-eol <approved copy> <artifact>`
 shows nothing but added lines inside `## Developer Context`,

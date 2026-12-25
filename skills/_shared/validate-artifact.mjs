@@ -29,8 +29,10 @@
 //   - a `content_hash:` that no longer matches the body (a ready artifact edited after finalization),
 //     unless its approved copy still holds by the append-only rule (approval-match.mjs, the answer
 //     `odin approve check` gives too): then it is a warning, since only the stamp is behind
-//   - with --finalizing, a `Test Contract: <id>` section not yet approved that has a Behavior
-//     without a Test line or a Test clause test-contract.mjs cannot read. A section whose exact
+//   - with --finalizing, a `Test Contract: <id>` section not yet approved that has a Test
+//     clause test-contract.mjs cannot read, a behavior ID twice, or an item meant as a behavior
+//     that is not read as one (contract-faults.mjs; one that only may be is a warning). A
+//     section whose exact
 //     text is in an approved copy (.odin/evidence/<stem>/approved-*.md, or for a feature file
 //     .odin/evidence/features/<slug>/<path without .md>/approved-*.md, beside the brief or in the
 //     main worktree when the brief sits in a linked one) only warns: approved
@@ -61,7 +63,11 @@ import { laneOf } from "./lane.mjs";
 import { laterSlices } from "./later-slices.mjs";
 import { repoRootOf } from "./main-checkout.mjs";
 import { realArg, useRealCwd } from "./real-path.mjs";
-import { contractProblems, contractSections } from "./test-contract.mjs";
+import {
+	contractDoubts,
+	contractProblems,
+	contractSections,
+} from "./test-contract.mjs";
 
 // Universal core — every artifact template's frontmatter carries these.
 const CORE_REQUIRED = [
@@ -234,6 +240,11 @@ const approvedKeys = (artifactPath) =>
 		),
 	);
 
+const messageIn =
+	(section) =>
+	({ line, problem }) =>
+		`Test Contract ${section.id} line ${line}: ${problem}`;
+
 /** What one section's reader cannot check, as finalization messages. */
 const sectionMessages = (section, duplicate) => [
 	...(duplicate
@@ -241,10 +252,7 @@ const sectionMessages = (section, duplicate) => [
 				`Test Contract ${section.id} at line ${section.line}: duplicate section id`,
 			]
 		: []),
-	...contractProblems(section.body).map(
-		({ line, problem }) =>
-			`Test Contract ${section.id} line ${line}: ${problem}`,
-	),
+	...contractProblems(section.body).map(messageIn(section)),
 ];
 
 /** Which sections this finalization approves: the named slices when `slices` names any,
@@ -257,7 +265,8 @@ const approvingNow = (artifactPath, slices) => {
 
 /** Finalization Test Contract checks: unreadable entries are errors in a section being
     approved now, warnings in any other (approved text of an append-only brief is never
-    edited). A named slice without a section is an error. */
+    edited). What only may be a behavior is a warning in every section. A named slice
+    without a section is an error. */
 function testContractChecks(artifactPath, text, slices = []) {
 	const { sections, errors } = readContracts(text);
 	const warnings = [];
@@ -270,8 +279,17 @@ function testContractChecks(artifactPath, text, slices = []) {
 		(isNew(section) ? errors : warnings).push(
 			...sectionMessages(section, duplicate),
 		);
+		warnings.push(...contractDoubts(section.body).map(messageIn(section)));
 	}
 	return { errors, warnings };
+}
+
+/** Everything the finalization checks say of the Test Contracts of an artifact whose
+    approval holds: told, never a reason to stop, since nothing of it is approved now. */
+export function contractWarnings(artifactPath) {
+	const text = readFileSync(artifactPath, "utf-8");
+	const { errors, warnings } = testContractChecks(artifactPath, text);
+	return [...errors, ...warnings];
 }
 
 /** Errors for the `lane` / `lane_reasons` frontmatter pair; absent fields are valid. */
@@ -421,8 +439,8 @@ export function validateArtifact(
 		errors.push(...fenceRuleErrors(text, body));
 	}
 
-	// 4c. Test Contracts at finalization: every Test line in a section being approved now is
-	//     one the slice preflight can check (test-contract-authoring.md, Test line grammar).
+	// 4c. Test Contracts at finalization: every behavior and Test line in a section being
+	//     approved now is one the slice preflight can check (test-contract-authoring.md).
 	if (finalizing) {
 		const contracts = testContractChecks(artifactPath, text, slices);
 		errors.push(...contracts.errors);
