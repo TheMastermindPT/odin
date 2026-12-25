@@ -8,8 +8,9 @@
 //
 // The proofs (accept-gate.ts): the proof record must show a passing preflight and every
 // red and pin it lists proven for this slice at this commit, with or without `--commit`
-// and `--evidence`. Each missing one is in `data.owed` with the command that makes it,
-// and is the agent's work: `next` is the first command. A record that cannot be read is
+// and `--evidence`. Each missing one is in `data.owed` with the command that makes it
+// (`run`), or, when the command of an earlier one makes it too, with that one's place in
+// the list, from 0 (`settled_by`), and is the agent's work: `next` is the first command. A record that cannot be read is
 // exit 2, never a pass. `--check` says the same before the developer is asked: `ready`
 // (exit 0) or the refusal, nothing written either way. `data.decision_notes` lists what the
 // proofs cannot settle and the developer must see before they accept, such as a file inside
@@ -95,7 +96,12 @@ const DATA_SCHEMA = schema.oneOf(
 		decision_notes: schema.array(str()),
 		reason: str(),
 		changes: schema.array(str()),
-		owed: schema.array(schema.object({ what: str(), run: str() })),
+		owed: schema.array(
+			schema.oneOf(
+				schema.object({ what: str(), run: str() }),
+				schema.object({ what: str(), settled_by: schema.integer() }),
+			),
+		),
 		question: schema.oneOf(
 			schema.object({
 				header: str(),
@@ -116,6 +122,23 @@ type Refusal = {
 	readonly question?: ReturnType<typeof waiverQuestion>;
 };
 
+/** The missing proofs as printed: each distinct call once, at the first proof it makes;
+    another one it makes too has that one's place in the list instead (`settled_by`). */
+const owedShown = (owed: readonly Missing[]) => {
+	const firstAt = new Map<string, number>();
+	for (const [i, { run }] of owed.entries())
+		if (!firstAt.has(run)) firstAt.set(run, i);
+	return owed.map(({ what, run }, i) => {
+		const at = firstAt.get(run) ?? i;
+		return at === i
+			? { row: { what, run }, line: run }
+			: {
+					row: { what, settled_by: at },
+					line: `the call of ${owed[at]?.name} settles it too`,
+				};
+	});
+};
+
 const refusal = (
 	sliceFile: string,
 	{ reason, changes = [], owed = [], question }: Refusal,
@@ -128,12 +151,12 @@ const refusal = (
 		slice_file: sliceFile,
 		reason,
 		changes: [...changes],
-		owed: owed.map(({ what, run }) => ({ what, run })),
+		owed: owedShown(owed).map(({ row }) => row),
 		question: question ?? null,
 	},
-	diagnostics: owed.flatMap(({ what, run }) => [
-		`owed: ${what}`,
-		`run: ${run}`,
+	diagnostics: owedShown(owed).flatMap(({ row, line }) => [
+		`owed: ${row.what}`,
+		`run: ${line}`,
 	]),
 });
 

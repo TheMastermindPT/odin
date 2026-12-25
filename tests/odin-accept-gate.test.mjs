@@ -82,13 +82,21 @@ describe("odin accept without its proofs", () => {
 				`parse-v1 B1: no red at ${short(w.Y)}`,
 				`parse-v1 B2: no red at ${short(w.Y)}`,
 			]);
-			const [one, two] = owedOf(out).map((o) => o.run);
+			const [{ run: one }, two] = owedOf(out);
 			expect(one).toMatch(
 				/^odin reprove-red --slice-file .*::B1: adds' .*::B2: subtracts' .* -- /,
 			);
-			expect(two).toBe(one);
+			expect(two).toEqual({
+				what: `parse-v1 B2: no red at ${short(w.Y)}`,
+				settled_by: 0,
+			});
 			expect(out.envelope.next).toBe(one);
-			expect(out.envelope.diagnostics.join("\n")).toContain(one);
+			expect(out.envelope.diagnostics.slice(0, 4)).toEqual([
+				`owed: parse-v1 B1: no red at ${short(w.Y)}`,
+				`run: ${one}`,
+				`owed: parse-v1 B2: no red at ${short(w.Y)}`,
+				"run: the call of parse-v1 B1 (red) settles it too",
+			]);
 
 			// A test that ran and failed keeps a call of its own beside one that never ran.
 			redAt(w.dir, w.Y, "B1", { ...on(w), bucket: "passed" });
@@ -97,6 +105,68 @@ describe("odin accept without its proofs", () => {
 			expect(apart[0].run).not.toContain("B2: subtracts");
 			expect(apart[1].run).toMatch(/^odin reprove-red .*B2: subtracts/);
 			expect(apart[1].run).not.toContain("B1: adds");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"prints each distinct call once for 40 owed tests, no longer than one call for each",
+		() => {
+			const w = world(temp());
+			withRunner(w.dir);
+			const ids = Array.from({ length: 40 }, (_, i) => `B${i + 1}`);
+			approved(w.dir, S1, sliceText({ ids }), ["parse-v1"]);
+			const Y = ["a", "b"]
+				.map((name, half) =>
+					commit(
+						w.dir,
+						`tests/${name}.test.mjs`,
+						ids
+							.slice(half * 30, half * 30 + 30)
+							.map((id) => `it("${id}: it's kept", () => {});\n`)
+							.join(""),
+						name,
+					),
+				)
+				.at(-1);
+			preflightAt(w.dir, Y, "uncertain", on(w));
+			const { envelope } = accept(w.dir, S1, "--commit", Y);
+			const { owed } = envelope.data;
+			expect(owed).toHaveLength(40);
+			// The first test of each file carries the call; the others point at it.
+			expect(owed.flatMap((o, i) => (o.run ? [i] : []))).toEqual([0, 30]);
+			expect(owed.map((o) => o.settled_by ?? null)).toEqual(
+				ids.map((_, i) => (i % 30 === 0 ? null : i < 30 ? 0 : 30)),
+			);
+			for (const [i, id] of ids.entries())
+				expect(owed[owed[i].settled_by ?? i].run).toContain(`::${id}: `);
+
+			// What 0.4.1 printed: the call of each test alone, in both lists.
+			const alone = ids.map((id, i) => {
+				const name = i < 30 ? "a" : "b";
+				const { run } = owed[i < 30 ? 0 : 30];
+				const at = run.indexOf(" --test ");
+				const test = `tests/${name}.test.mjs::${id}: it'\\''s kept`;
+				return `${run.slice(0, at)} --test '${test}'${run.slice(run.indexOf(" --link "))}`;
+			});
+			const before = {
+				...envelope,
+				next: alone[0],
+				data: {
+					...envelope.data,
+					owed: owed.map(({ what }, i) => ({ what, run: alone[i] })),
+				},
+				diagnostics: [
+					...owed.flatMap(({ what }, i) => [
+						`owed: ${what}`,
+						`run: ${alone[i]}`,
+					]),
+					`NEXT: ${alone[0]}`,
+				],
+			};
+			expect(JSON.stringify(envelope).length).toBeLessThan(
+				JSON.stringify(before).length,
+			);
 		},
 		TIMEOUT,
 	);

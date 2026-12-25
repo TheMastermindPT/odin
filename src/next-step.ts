@@ -110,6 +110,7 @@ const refusedNext = (data: Data, summary: string): string => {
 	const question = data.question as { readonly question: string } | null;
 	if (question !== null)
 		return `none (the developer answers: ${question.question})`;
+	// The first one always has its command (accept.ts owedShown).
 	const [first] = data.owed as readonly { readonly run: string }[];
 	if (first === undefined)
 		return `none (the developer settles the refusal: ${summary})`;
