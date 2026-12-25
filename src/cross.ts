@@ -128,7 +128,8 @@ const USAGE = [
 const T3_POINTER = "use the T3 delegate_task path and odin cross ingest";
 const CONSENT_FIRST =
 	"cross-model review is off: ask the developer before sending to a second model, then run again";
-const DEFAULT_TIMEOUT_MS = 15 * 60 * 1000;
+/** A review of a whole feature at high effort takes a second model more than 15 minutes. */
+const DEFAULT_TIMEOUT_MS = 40 * 60 * 1000;
 const INGEST_DRIVER = "t3";
 /** Who may have made an ingested answer: the T3 path (the default) or a registry driver
     run by hand. */

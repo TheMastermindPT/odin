@@ -37,9 +37,9 @@
 	{
 		"skill": "deep-review",
 		"skill_md_bytes": 24549,
-		"references_bytes": 101504,
-		"total_bytes": 126053,
-		"est_tokens": 31514
+		"references_bytes": 101694,
+		"total_bytes": 126243,
+		"est_tokens": 31561
 	},
 	{
 		"skill": "design",
