@@ -6,7 +6,7 @@
 // It reads Python names as Unicode by itself (defsIn). test-titles.mjs reads ASCII names
 // only, and is left so here: the preflight's verdicts and the test ranges rest on it.
 //
-// Importable: lostCause.
+// Importable: lostCause, listed.
 
 import { posix } from "node:path";
 import { unoverlaidWhy } from "./import-red.mjs";
@@ -16,7 +16,7 @@ import { pythonDefIds } from "./test-titles.mjs";
 const LIST_MAX = 3;
 
 /** The first of `items` joined by `word`, with a count of the rest. */
-const listed = (items, word) => {
+export const listed = (items, word) => {
 	const more = items.length - LIST_MAX;
 	const shown = items.slice(0, LIST_MAX).join(` ${word} `);
 	return more > 0 ? `${shown} (and ${more} more)` : shown;
@@ -60,50 +60,28 @@ const heirsOf = (classes, name, seen = new Set([name])) =>
 		return [...own, ...heirsOf(classes, one.name, seen)];
 	});
 
-/** True when pytest collects the class `name` as it comes: named `Test...`, or a
-    unittest one. */
-const isCollected = (classes, name) =>
-	name.startsWith("Test") ||
-	classes.some(
-		(one) =>
-			one.name === name && one.bases.some((base) => base.endsWith("TestCase")),
-	);
+const isTestClass = (name) => name.startsWith("Test");
 
-/** The names pytest can know the function `fn` of `text` by (`names`): each definition's
-    node id, and for one in a class pytest does not collect, that of each class that inherits
-    it. `apart` are the ids in such a class that no other inherits, `defined` every
-    definition's own id. */
+/** The names pytest can know the function `fn` of `text` by: each definition's node id, but
+    for one in a class not named `Test...` that such classes inherit, theirs. */
 const defsIn = (text, fn) => {
 	const source = asciiNames(text);
 	const classes = classesIn(source);
-	const defined = pythonDefIds(source).filter(
-		(id) => id.split("::").at(-1) === asciiNames(fn),
-	);
-	const known = defined.map((id) => {
-		const parents = id.split("::").slice(0, -1);
-		if (parents.every((name) => isCollected(classes, name)))
-			return { id, names: [id] };
-		const heirs = heirsOf(classes, parents.at(-1));
-		const names = heirs
-			.filter((name) => isCollected(classes, name))
-			.map((name) => `${name}::${asciiNames(fn)}`);
-		return { id, names };
+	const names = pythonDefIds(source).flatMap((id) => {
+		const parents = id.split("::");
+		const own = parents.pop();
+		if (own !== asciiNames(fn)) return [];
+		if (parents.every(isTestClass)) return [id];
+		const heirs = heirsOf(classes, parents.at(-1)).filter(isTestClass);
+		return heirs.length > 0 ? heirs.map((name) => `${name}::${own}`) : [id];
 	});
-	const names = new Set(known.flatMap((one) => one.names));
-	const apart = known.filter((one) => one.names.length === 0);
-	return {
-		defined: defined.map(plainNames),
-		names: [...names].map(plainNames),
-		apart: apart.map(({ id }) => plainNames(id)),
-	};
+	return [...new Set(names)].map(plainNames);
 };
-
-const NO_DEFS = { defined: [], names: [], apart: [] };
 
 /** defsIn of the file `path` at `rev`; none when that revision has no such file. */
 const defsAt = ({ trees }, rev, path, fn) => {
 	const files = rev === trees.commit ? trees.commitFiles : trees.baseFiles;
-	return files.includes(path) ? defsIn(trees.textAt(rev, path), fn) : NO_DEFS;
+	return files.includes(path) ? defsIn(trees.textAt(rev, path), fn) : [];
 };
 
 /** A test's name without its case id, its function's alone, and whether it names a class. */
@@ -129,8 +107,8 @@ const inHelper = (run, fn) => {
 	const { base, commit } = run.trees;
 	const file = helpersLeft(run).find(
 		(path) =>
-			defsAt(run, commit, path, fn).defined.length > 0 &&
-			defsAt(run, base, path, fn).defined.length === 0,
+			defsAt(run, commit, path, fn).length > 0 &&
+			defsAt(run, base, path, fn).length === 0,
 	);
 	return file === undefined
 		? undefined
@@ -148,13 +126,11 @@ const notDefined = (run, path, fn) => {
 };
 
 /** The test's right name, when the file that ran has it under another one. */
-const otherName = (path, { fn, inClass }, { names, apart }) => {
+const otherName = (path, { fn, inClass }, names) => {
 	const calls = listed(
-		(names.length > 0 ? names : apart).map((id) => `--test ${path}::${id}`),
+		names.map((id) => `--test ${path}::${id}`),
 		"or",
 	);
-	if (names.length === 0)
-		return `${path} has ${fn} only in a class that pytest collects when its settings (python_classes) say so: ${calls}`;
 	if (!inClass) return `pytest needs the class in the name: ${calls}`;
 	return names.every((id) => id === fn)
 		? `${path} has ${fn} in no class: ${calls}`
@@ -174,14 +150,13 @@ const missingTest = (run, { path, name }) => {
 	const { head, fn, inClass } = parts;
 	const ranAt = plan.paths.includes(path) ? trees.commit : trees.base;
 	const ran = defsAt(run, ranAt, path, fn);
-	if ([...ran.names, ...ran.apart].includes(head))
+	if (ran.includes(head))
 		return notCollected(path, parts, name.slice(name.indexOf("[")));
-	const isThere = ran.defined.length > 0;
-	if (isThere && !inClass) return otherName(path, parts, ran);
-	const helper = inHelper(run, fn);
-	if (helper !== undefined) return helper;
-	if (isThere) return otherName(path, parts, ran);
-	return defsAt(run, trees.commit, path, fn).defined.length > 0
+	const other = ran.length > 0 ? otherName(path, parts, ran) : undefined;
+	if (other !== undefined && !inClass) return other;
+	const causes = [other, inHelper(run, fn)].filter(Boolean);
+	if (causes.length > 0) return causes.join("; or ");
+	return defsAt(run, trees.commit, path, fn).length > 0
 		? baseRan(run, path, fn)
 		: notDefined(run, path, fn);
 };
@@ -193,10 +168,9 @@ const otherFiles = (run, { path, name }) => {
 	const { fn } = nameParts(name);
 	const deeper = commitFiles.filter((file) => file.endsWith(`/${path}`));
 	const files = deeper.length > 0 ? deeper : run.plan.tests;
-	return files.flatMap((file) => {
-		const { names, apart } = defsAt(run, commit, file, fn);
-		return [...names, ...apart].map((id) => `${file}::${id}`);
-	});
+	return files.flatMap((file) =>
+		defsAt(run, commit, file, fn).map((id) => `${file}::${id}`),
+	);
 };
 
 /** Why the file `path` of a named test is not in the copy that ran. */
@@ -230,8 +204,8 @@ const spelled = ({ commitFiles, baseFiles }, path) =>
 const CHECK_ALL =
 	"check each --test against what pytest --collect-only prints on the commit";
 
-/** Why the tests pytest did not find are not there: the first one's cause, with a count of
-    the rest. `lost` are the ids it says are not found, from the copy's top; `noFile` the
+/** Why the tests pytest did not find are not there: the first one, as the call names it, and
+    its cause, with a count of the rest. `lost` are the ids it says are not found, from the copy's top; `noFile` the
     ones whose file is not there, as given. `run` is reprove-red.mjs's with `trees` (both
     revisions read) and `prefix`, its run folder from the copy's top. An id that is none of
     the named tests' (a console that cannot write a name changes it) gives no cause. */
@@ -245,9 +219,14 @@ export const lostCause = (run, { lost, noFile }) => {
 	const told = run.named.flatMap((test) => {
 		const at = posix.join(run.prefix, test.path);
 		const placed = { path: spelled(run.trees, at), name: test.name };
-		if (isLost(at, test)) return [() => missingTest(run, placed)];
+		const id = `${placed.path}::${test.name}`;
+		if (isLost(at, test))
+			return [() => `ERROR: not found: ${id}; ${missingTest(run, placed)}`];
 		return noFileKeys.has(keyOf(`${test.path}::${test.name}`))
-			? [() => missingFile(run, placed)]
+			? [
+					() =>
+						`ERROR: file or directory not found: ${id}; ${missingFile(run, placed)}`,
+				]
 			: [];
 	});
 	const [first] = told;
