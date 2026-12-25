@@ -100,12 +100,13 @@ it), name its title on a `Test:` line (one of the first three titled forms below
 such as `` `title` in `file` ``); a whole-file `Test:` line does not clear it.
 
 `odin reprove-red --support` takes a test helper inside a `src` folder only when the
-slice's approved contract names it, on a `Test support:` line under the behavior whose
-test needs it: ``  - Test support: `src/cart-fake.ts` `` (more paths after `, `). Name only
-a file that no production code uses: overlaid production code would prove nothing. When
-the refusal says which files could also use it, show them to the developer with the
-question, and have the changed contract approved again. The line never clears a file that
-production code surely imports, and one in a fix round's contract does not count.
+slice's own approved contract names it, on a `Test support:` line under the behavior
+whose test needs it: ``  - Test support: `src/cart-fake.ts` `` (the path from the
+repository's top; more paths after `, `). Odin does not check who uses the file. When the
+application uses it, the proof runs the slice's own code at the base and proves nothing,
+so name only a file you know is for tests alone. Show the developer the files the refusal
+lists as mentioning its name, and have the changed contract approved again. A line in
+another slice's or a fix round's contract does not count.
 
 ### Test line grammar
 

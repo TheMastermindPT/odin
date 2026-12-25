@@ -21,7 +21,7 @@
 // (`runPrefix`, "" for the top folder) in front. A path Vitest writes from the Vite root
 // (`/src/cart`) is read from the importing file's own text (fromViteRoot).
 //
-// Importable: jsLoadRecords, judgeJsLoads, candidatesOf.
+// Importable: jsLoadRecords, judgeJsLoads.
 
 import { posix } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -204,7 +204,7 @@ const NO_EXTENSION = [
 
 /** The files a specifier's path can name. A name with no extension it knows
     (`cart`, `cart.page`) gets every code extension, then a folder's index file. */
-export const candidatesOf = (path) => {
+const candidatesOf = (path) => {
 	const ext = extOf(path);
 	if (Object.hasOwn(SWAPS, ext)) {
 		const stem = path.slice(0, -ext.length);

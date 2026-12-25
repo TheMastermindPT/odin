@@ -16,7 +16,7 @@
 // the ones a contract names, so one call holds every file a run asks about and no other.
 //
 // Importable: git, pathList, repoViews, resolveTestPath, locateIn, holdsIn, idsIn,
-// titlesIn, describeTitlesIn, onlyRunTells, computedHint, frameIn, queueTests, blobTexts.
+// titlesIn, describeTitlesIn, onlyRunTells, computedHint, frameIn, queueTests.
 
 import { spawnSync } from "node:child_process";
 import {
@@ -222,7 +222,7 @@ export const describeTitlesIn = (view, path, id) =>
 /** The texts of the root-relative `paths` at `commit`, read by one `git cat-file
     --batch`: a Map(path -> text), a path that is no blob left out (a name holding a line
     break cannot be asked this way, and is left out too). */
-export const blobTexts = (root, commit, paths) => {
+const filesAt = (root, commit, paths) => {
 	const asked = paths.filter((path) => !/[\r\n]/.test(path));
 	const texts = new Map();
 	if (asked.length === 0) return texts;
@@ -255,7 +255,7 @@ const treeAt = (root, commit) => {
 	return {
 		prime: (paths) => {
 			const unread = paths.filter((path) => !files.has(path));
-			for (const [path, text] of blobTexts(root, commit, unread))
+			for (const [path, text] of filesAt(root, commit, unread))
 				files.set(path, text);
 		},
 		located: new Map(),

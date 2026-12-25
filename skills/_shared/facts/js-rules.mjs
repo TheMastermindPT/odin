@@ -23,10 +23,7 @@
 //
 // AST_GREP_MIN_VERSION (ast-grep-tool.mjs) is the oldest ast-grep that reads them all.
 //
-// facts/js-imports.mjs has its own set, made of the same parts.
-//
-// Importable (pure): GRAMMARS, TYPED_GRAMMARS, END_MARK, COMMENT_RULE, END_RULE, argument,
-// rulesOf, rulesText.
+// Importable (pure): GRAMMARS, END_MARK, rulesText.
 
 import { DESCRIBE_HEADS, TEST_HEADS } from "../js-test-names.mjs";
 
@@ -37,9 +34,6 @@ export const GRAMMARS = {
 	JavaScript: ["js", "mjs", "cjs", "jsx"],
 };
 
-/** The grammars that know types. */
-export const TYPED_GRAMMARS = ["TypeScript", "Tsx"];
-
 /** How the marker comment at the end of an exported file starts. */
 export const END_MARK = "// odin-facts-end";
 
@@ -47,14 +41,8 @@ const NAMES = [...TEST_HEADS, ...DESCRIBE_HEADS].join("|");
 const NAME = String.raw`(?:${NAMES})(?:[^\w$]|$)`;
 const anyKind = (kinds) => ({ any: kinds.map((kind) => ({ kind })) });
 const NO_COMMENT = { not: { kind: "comment" } };
-export const COMMENT_RULE = { kind: "comment" };
-export const END_RULE = {
-	kind: "comment",
-	regex: `^${END_MARK}`,
-	inside: { kind: "program" },
-};
 /** The argument at `position`, comments left out, when `rule` holds for it. */
-export const argument = (position, rule) => ({
+const argument = (position, rule) => ({
 	field: "arguments",
 	kind: "arguments",
 	has: { nthChild: { position, ofRule: NO_COMMENT }, ...rule },
@@ -186,24 +174,27 @@ const RULES = {
 			stopBy: "end",
 		},
 	},
-	comment: COMMENT_RULE,
+	comment: { kind: "comment" },
 	error: { kind: "ERROR" },
-	end: END_RULE,
+	end: {
+		kind: "comment",
+		regex: `^${END_MARK}`,
+		inside: { kind: "program" },
+	},
 };
 
-/** `rules` for every one of `grammars`: one JSON document per rule, `ruleId` being its
-    name, a `-` and the grammar. */
-export const rulesOf = (rules, grammars = Object.keys(GRAMMARS)) =>
-	grammars.flatMap((language) =>
-		Object.entries(rules).map(([name, rule]) =>
-			JSON.stringify({
-				id: `${name}-${language}`,
-				language,
-				severity: "hint",
-				rule,
-			}),
-		),
-	);
-
-/** The rule file of the tests' rules above. */
-export const rulesText = () => rulesOf(RULES).join("\n---\n");
+/** The rule file of every grammar: one JSON document per rule, `ruleId` being its name
+    above, a `-` and the grammar. */
+export const rulesText = () =>
+	Object.keys(GRAMMARS)
+		.flatMap((language) =>
+			Object.entries(RULES).map(([name, rule]) =>
+				JSON.stringify({
+					id: `${name}-${language}`,
+					language,
+					severity: "hint",
+					rule,
+				}),
+			),
+		)
+		.join("\n---\n");

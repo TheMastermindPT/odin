@@ -45,6 +45,9 @@ export type AcceptPlace = {
 	readonly cwd: string;
 	/** When the contract that holds now was approved (ms), if that is told. */
 	readonly approvedAt: number | undefined;
+	/** What the proofs say of files inside `src` they overlaid as test support, which only
+	    the developer can judge (missingAt gives it). */
+	readonly supportNotes?: readonly string[];
 };
 
 /** The feature and index of the slice file, as status reads it. */
@@ -65,10 +68,15 @@ const sliceAt = (r: NextReads, { file }: AcceptPlace) => {
 };
 
 /** Every proof the slice at `place` still owes before it is accepted there, and what to
-    tell beside it; throws an Unsure when that cannot be told. */
+    tell beside it (`supportNotes` are among the `notes`); throws an Unsure when that cannot
+    be told. */
 export const missingAt = (
 	place: AcceptPlace,
-): { readonly owed: Missing[]; readonly notes: readonly string[] } => {
+): {
+	readonly owed: Missing[];
+	readonly notes: readonly string[];
+	readonly supportNotes: readonly string[];
+} => {
 	const r = readNext(place.worktree, place.cwd);
 	const { feature, index } = sliceAt(r, place);
 	const gate = new SliceGate(r, feature);
@@ -76,7 +84,11 @@ export const missingAt = (
 		.judged(index, place.commit)
 		.flatMap((built) => missingOf(r.sliceLook, built));
 	const suite = missingSuite(gate, place.commit);
-	return { owed: [...owed, ...suite], notes: [...r.notes] };
+	return {
+		owed: [...owed, ...suite],
+		notes: [...r.notes],
+		supportNotes: [...r.supportNotes],
+	};
 };
 
 /** The full suite a merge of the target solved by hand still owes at `commit`, or above it
@@ -144,12 +156,16 @@ const gapText = (missing: readonly Missing[], why: string): string => {
 /** The question the developer answers to accept without `missing`, as AskUserQuestion
     takes it. */
 export const waiverQuestion = (
-	{ file, commit }: Pick<AcceptPlace, "file" | "commit">,
+	{
+		file,
+		commit,
+		supportNotes = [],
+	}: Pick<AcceptPlace, "file" | "commit" | "supportNotes">,
 	missing: readonly Missing[],
 	why: string,
 ) => ({
 	header: "No proof",
-	question: `Slice ${basename(file, ".md")} of feature ${basename(dirname(dirname(file)))} at commit ${short(commit)}: ${gapText(missing, why)}. Accept the slice without it?`,
+	question: `Slice ${basename(file, ".md")} of feature ${basename(dirname(dirname(file)))} at commit ${short(commit)}: ${[`${gapText(missing, why)}.`, ...supportNotes].join(" ")} Accept the slice without it?`,
 	options: [
 		{
 			label: WITHOUT,

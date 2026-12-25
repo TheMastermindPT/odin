@@ -6,7 +6,7 @@ All notable changes to Odin are documented in this file.
 
 ### Added
 
-- **`odin reprove-red --support` for a test helper inside `src`:** it is taken when the slice's approved contract names it, on a ``Test support: `<path>` `` line under a behavior. A file that production code imports is refused all the same, also when the import goes through a barrel or a mock folder. Uses that Odin cannot tell for sure (an alias, a path put together) are listed as `could also be used by <file>:<line>` in the refusal, in `data.support_notes`, in the proof record and by `odin accept`.
+- **`odin reprove-red --support` for a test helper inside `src`:** it is taken when the slice's own approved contract names it, on a ``Test support: `<path>` `` line under a behavior. Odin does not check who uses the file, and a proof with production code written over the base does not count. So the result, `data.support_notes`, the proof record and `odin accept --check` say every time that the file was written over the base, with the files that mention its name, for the developer to judge.
 
 ### Fixed
 

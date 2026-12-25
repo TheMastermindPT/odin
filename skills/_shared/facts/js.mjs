@@ -12,7 +12,7 @@
 // its batch `broken`, never one with no tests. One that prints more than the buffer (many
 // tests on one line do that) is made again on each half, until the file at fault is alone.
 //
-// Every scan also holds one known line (`probe`): an ast-grep that reads it wrong is too old,
+// Every scan also holds one known line (PROBE): an ast-grep that reads it wrong is too old,
 // and none of its answers count.
 //
 // Importable: extOf, isJs, runJsFacts.
@@ -36,16 +36,12 @@ const TOO_LARGE = "output too large";
 const TIMED_OUT = "ast-grep timed out";
 const WRONG_ANSWER = "ast-grep read a known line wrong";
 
-const PROBE_FILE = "odin-probe.ts";
-
-/** What a scan runs and reads for the tests: its rules, the known line of every scan and
-    whether a hit reads it right (an ast-grep older than AST_GREP_MIN_VERSION answers with
-    exit 0 and the comment as the first argument), and the reader of one file's hits. */
-const TESTS = {
-	rulesText,
-	probe: 'it(/* c */ "a", () => {});\n',
-	isRight: ({ rule, first }) => rule === "call" && first?.start === 11,
-	read: fileFacts,
+/** The known line of every scan, and where its title starts. An ast-grep older than
+    AST_GREP_MIN_VERSION answers with exit 0 and the comment as the first argument. */
+const PROBE = {
+	file: "odin-probe.ts",
+	text: 'it(/* c */ "a", () => {});\n',
+	at: 11,
 };
 
 const EXTS = new Set(Object.values(GRAMMARS).flat());
@@ -70,13 +66,13 @@ const batchesOf = (sources, limit) => {
 	return batches;
 };
 
-/** Writes the rules of `reader` and the flat files of `sources` into `dir`. */
-const writeScan = (dir, sources, reader) => {
+/** Writes the rules and the flat files of `sources` into `dir`. */
+const writeScan = (dir, sources) => {
 	mkdirSync(join(dir, "rules"));
 	mkdirSync(join(dir, "tree"));
-	writeFileSync(join(dir, "rules", "facts.yml"), reader.rulesText());
+	writeFileSync(join(dir, "rules", "facts.yml"), rulesText());
 	writeFileSync(join(dir, "sgconfig.yml"), "ruleDirs:\n  - rules\n");
-	writeFileSync(join(dir, "tree", PROBE_FILE), reader.probe);
+	writeFileSync(join(dir, "tree", PROBE.file), PROBE.text);
 	for (const [n, { ext, text }] of sources.entries())
 		writeFileSync(
 			join(dir, "tree", `f${n}.${ext}`),
@@ -130,8 +126,8 @@ const hitsByFile = (stdout) => {
 };
 
 /** One call over `sources` in the new folder `dir`: `{ byFile }`, or `{ why }`. */
-const scan = (dir, sources, { bin, spawn, reader }) => {
-	writeScan(dir, sources, reader);
+const scan = (dir, sources, { bin, spawn }) => {
+	writeScan(dir, sources);
 	const config = join(dir, "sgconfig.yml");
 	const args = ["scan", "-c", config, "--json=compact", ...NO_IGNORE, "."];
 	checkReadOnly(args);
@@ -146,7 +142,9 @@ const scan = (dir, sources, { bin, spawn, reader }) => {
 	if (why !== null) return { why };
 	const byFile = hitsByFile(res.stdout);
 	if (byFile === null) return { why: "ast-grep printed no readable JSON" };
-	const isRight = (byFile.get(PROBE_FILE) ?? []).some(reader.isRight);
+	const isRight = (byFile.get(PROBE.file) ?? []).some(
+		({ rule, first }) => rule === "call" && first?.start === PROBE.at,
+	);
 	return isRight ? { byFile } : { why: WRONG_ANSWER };
 };
 
@@ -181,12 +179,10 @@ const scansOf = (sources, options, calls) => {
     `{ calls, ms, files: Map(key -> facts/js-tests.mjs fileFacts, or { status: "broken",
     why }), why?, fault? }`, `why` the first broken call's reason and `fault` the first that
     says nothing of the files it was given (a crash, the known line read wrong): the tool
-    itself is at fault. `reader` reads something else than the tests (facts/js-imports.mjs).
-    `spawn` stands in for spawnToolSync in tests. */
+    itself is at fault. `spawn` stands in for spawnToolSync in tests. */
 export const runJsFacts = ({
 	bin,
 	sources,
-	reader = TESTS,
 	spawn = spawnToolSync,
 	batchBytes = BATCH_BYTES,
 }) => {
@@ -195,7 +191,7 @@ export const runJsFacts = ({
 	const calls = [];
 	const started = performance.now();
 	const scans = batchesOf(sources, batchBytes).flatMap((batch) =>
-		scansOf(batch, { bin, spawn, reader }, calls),
+		scansOf(batch, { bin, spawn }, calls),
 	);
 	for (const { batch, why, byFile } of scans) {
 		if (why !== undefined) whys.push(why);
@@ -204,7 +200,7 @@ export const runJsFacts = ({
 				key,
 				byFile === undefined
 					? { status: "broken", why }
-					: reader.read(text, byFile.get(`f${n}.${ext}`) ?? []),
+					: fileFacts(text, byFile.get(`f${n}.${ext}`) ?? []),
 			);
 	}
 	return {

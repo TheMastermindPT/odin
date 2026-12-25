@@ -11,7 +11,9 @@
 // and `--evidence`. Each missing one is in `data.owed` with the command that makes it,
 // and is the agent's work: `next` is the first command. A record that cannot be read is
 // exit 2, never a pass. `--check` says the same before the developer is asked: `ready`
-// (exit 0) or the refusal, nothing written either way.
+// (exit 0) or the refusal, nothing written either way. When a proof overlaid a file inside
+// `src` as test support (src-support.mjs), that summary and the --unproven question say so:
+// nobody checked that the application does not use it, so the developer judges it.
 //
 // `--unproven "<why>"` is for a proof that cannot be made here (a missing dependency, no
 // runner), or a red whose test passed without the slice's code and is right to (it says
@@ -209,12 +211,15 @@ type Target = {
 };
 
 const ready = (
-	{ file, commit }: AcceptPlace,
+	{ file, commit, supportNotes = [] }: AcceptPlace,
 	waived: Waived | null,
 ): CommandResult => ({
 	status: "ok",
 	exitCode: 0,
-	summary: `ready to accept at ${short(commit)}: ${waived === null ? "every proof is on record" : "the developer accepted the gap"}`,
+	summary: [
+		`ready to accept at ${short(commit)}: ${waived === null ? "every proof is on record" : "the developer accepted the gap"}`,
+		...supportNotes,
+	].join(". "),
 	data: { decision: "ready", slice_file: file, commit },
 });
 
@@ -224,14 +229,15 @@ const judged = (target: Target, options: Options): CommandResult => {
 	const plan = planAcceptance(sliceFile, target.commit, cwd);
 	if (plan.decision === "refused") return refusal(sliceFile, plan);
 	const { commit, worktree, contract } = plan;
-	const place = {
+	const asked = {
 		file: sliceFile,
 		commit,
 		worktree,
 		cwd,
 		approvedAt: contract.at,
 	};
-	const { owed, notes } = missingAt(place);
+	const { owed, notes, supportNotes } = missingAt(asked);
+	const place = { ...asked, supportNotes };
 	if (owed.length === 0 && options.unproven !== undefined)
 		throw new UsageError(
 			`nothing is missing at ${short(commit)}: leave --unproven out`,

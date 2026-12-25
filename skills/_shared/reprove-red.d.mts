@@ -87,8 +87,7 @@ export type ReproveResult = {
 	readonly header: readonly string[];
 	/** The support files `--support` overlays, from the top folder, sorted (odin#6). */
 	readonly supportOverlaid: readonly string[];
-	/** What the developer should know of the ones inside `src`: which production code could
-	    also use one. */
+	/** What the developer must know of each one inside `src` (src-support.mjs). */
 	readonly supportNotes: readonly string[];
 	/** The report's path, `missing` or `broken: <why>`; absent when no test is named. */
 	readonly report?: string;

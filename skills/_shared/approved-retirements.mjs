@@ -19,7 +19,7 @@ import { basename } from "node:path";
 import { linesByApproval } from "./append-only.mjs";
 import { contentHashOf, inspectApproval } from "./approval-match.mjs";
 import { isRetirement } from "./proof-lines.mjs";
-import { supportFiles } from "./test-contract.mjs";
+import { contractSections, supportFiles } from "./test-contract.mjs";
 
 const read = (path) => readFileSync(path, "utf-8").replace(/\r\n/g, "\n");
 
@@ -112,9 +112,28 @@ const approvedLines = (artifact, pick) => {
 export const approvedRetirements = (artifact) =>
 	approvedLines(artifact, (text) => inContract(retirementsIn(text)));
 
-/** The files the approved contract of the slice file `artifact` names as test support
-    (test-contract.mjs supportFiles), as approvedLines gives them. */
-export const approvedSupport = (artifact) =>
-	approvedLines(artifact, (text) =>
-		supportFiles(inContract(withFixRounds(linesByApproval(text)))),
+const FIX_ID = /^fix\d+$/;
+
+/** The files the approved contract `sliceId` of the slice file `artifact` names as test
+    support (test-contract.mjs supportFiles), as approvedLines gives them. A line under
+    another contract of the file names none. A fix round's contract is not approved, so for
+    one, and for no id (null), it is the slice's when the file holds only that. */
+export const approvedSupport = (artifact, sliceId) => {
+	const { lines: contracts, problem } = approvedLines(artifact, (text) =>
+		contractSections(
+			inContract(withFixRounds(linesByApproval(text))).join("\n"),
+		),
 	);
+	if (problem !== undefined) return { lines: [], problem };
+	const isAny = sliceId === null || FIX_ID.test(sliceId);
+	const own = contracts.filter(({ id }) => isAny || id === sliceId);
+	if (own.length === 1)
+		return { lines: supportFiles(own[0].body.map(({ line }) => line)) };
+	return {
+		lines: [],
+		problem:
+			own.length === 0
+				? "its approved copy holds no such contract"
+				: "the slice file holds several contracts: name the slice's with --slice",
+	};
+};

@@ -455,6 +455,8 @@ export const readNext = (
 		read,
 		/** What a step was worked out from and should be told with it (BASE_MARK). */
 		notes,
+		/** Those of `notes` about test support inside `src` (proof-read.ts). */
+		supportNotes: proof.supportNotes,
 		root,
 		home,
 		commonDir,

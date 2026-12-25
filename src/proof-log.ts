@@ -383,7 +383,7 @@ export const namedSupport = (
 	input: Pick<AppendInput, "cwd" | "proof" | "commit">,
 ): ContractSupport => {
 	const slice = sliceAt(input, gitAt(input.cwd));
-	return slice === null ? NO_SLICE : approvedSupport(slice.file);
+	return slice === null ? NO_SLICE : approvedSupport(slice.file, slice.id);
 };
 
 /** `whole` of a run that names no test, with the language it took; no field for any
@@ -405,8 +405,8 @@ const sliceAt = (
 		: slice;
 };
 
-/** What only some runs say: the worst green half of a red one, and which production code
-    could also use a file inside `src` it overlaid as test support. */
+/** What only some runs say: the worst green half of a red one, and what the developer must
+    know of a file inside `src` it overlaid as test support. */
 const toldOf = (data: Data | null) => ({
 	...(data?.green === undefined
 		? {}

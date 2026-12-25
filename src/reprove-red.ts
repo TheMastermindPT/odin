@@ -50,8 +50,8 @@
 // calls carrying `--expect green`; a broken run -> broken. `data.expect` echoes an
 // `--expect` given, and is absent without one. `data.support_overlaid` lists the
 // support files the call overlays with `--support` (odin#6), sorted, `[]` for none; with
-// one, `data.support_notes` says which production code could also use it, for the developer
-// who accepts the slice (`odin accept` shows it: proof-read.ts).
+// one, `data.support_notes` says of each inside `src` that nobody checked who uses it, for
+// the developer who accepts the slice (`odin accept` shows it: proof-read.ts).
 // Intended differences from the helper's CLI, which exits 0 for every run it reports and
 // 2 only for a broken call: here a green or no-tests run is exit 1, and a broken run or
 // an unreadable report under a red run is exit 2. The caller's folder is the canonical

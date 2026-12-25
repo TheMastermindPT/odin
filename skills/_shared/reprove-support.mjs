@@ -69,11 +69,11 @@ const refusedKind = ({ submodule, symlink, status }) => {
 
 /** Whether the run may overlay the file at `at`: `{ why }` when it may not. It must be the
     run's support code, and inside a `src` folder, where even a fixture or mock folder sits
-    beside production code, the slice's contract must name it (src-support.mjs, which may
-    give a `note` on it). */
-const judgeSupport = (at, { top, python, trees, facts, named }) => {
+    beside production code, the slice's contract must name it (src-support.mjs, which gives
+    a `note` on it). */
+const judgeSupport = (at, { top, commit, python, contractSupport }) => {
 	if (isSrcCode(at, python))
-		return srcSupport(at, named(at), { top, trees: trees(), python, facts });
+		return srcSupport(at, contractSupport(), { top, commit });
 	const isSupport = python ? isPythonSupportCode : isJsTestHelper;
 	return isSupport(at)
 		? {}
@@ -108,22 +108,17 @@ const checkSupport = (path, { changes, place, run }) => {
 /** The call's `--support` paths (`supports`, from the run folder `cwd` or the top folder
     `top`) checked against the commit's `changes` for a Python run or any other (`python`):
     `{ paths, notes }`, `paths` from the top folder, sorted, each once, `notes` what the
-    developer should know of them. A path that fails a check throws. `trees()` reads both
-    revisions and `contractSupport()` gives what the slice's approved contract names as test
-    support (approved-retirements.mjs approvedSupport); each is called only for a file
-    inside a `src` folder. `facts` is the section of `.odin/config.json`. */
+    developer must know of each one inside a `src` folder. A path that fails a check throws.
+    `contractSupport()` gives what the slice's approved contract names as test support
+    (approved-retirements.mjs approvedSupport), asked only for a file inside `src`. */
 export const supportOverlay = (
 	supports,
-	{ top, cwd, changes, python, trees, facts, contractSupport },
+	{ top, cwd, commit, changes, python, contractSupport },
 ) => {
 	const realTop = realPath(top);
 	const prefix = relative(realTop, realPath(cwd)).replace(/\\/g, "/");
 	const place = { tops: [top, realTop], realTop, prefix };
-	const named = (at) => {
-		const { lines, problem } = contractSupport();
-		return { isNamed: lines.some((p) => fromTop(p, place) === at), problem };
-	};
-	const run = { top, python, trees, facts, named };
+	const run = { top, commit, python, contractSupport };
 	const checked = new Map(
 		supports
 			.map((path) => checkSupport(path, { changes, place, run }))
