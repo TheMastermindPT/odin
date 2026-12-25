@@ -120,13 +120,23 @@ export const jsDescribesFor = (facts, path, source, id) => {
 	);
 };
 
-/** The title of every test in the file, `{ title, quote }` as written (title null when it is
-    not written out), or null and noted for a file ast-grep could not read. */
-export const jsTestTitles = (facts, path, source) =>
-	fileOf(facts, path, source)?.tests.map(({ title, quote }) => ({
-		title,
-		quote,
-	})) ?? null;
+/** The title of every test in the file, `tests`, and of every call of another name that may
+    register one, `calls`: each `{ title, quote }` as written (title null when it is not
+    written out), a test with the `groups` it stands in (js-tests.mjs). Null and noted for a
+    file ast-grep could not read. */
+export const jsTestTitles = (facts, path, source) => {
+	const file = fileOf(facts, path, source);
+	return (
+		file && {
+			tests: file.tests.map(({ title, quote, groups }) => ({
+				title,
+				quote,
+				groups,
+			})),
+			calls: file.calls,
+		}
+	);
+};
 
 /** `"unread"` for a file ast-grep could not read, `"computed"` for one where the title of
     some test is not written out, else undefined. */

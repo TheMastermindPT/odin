@@ -8,7 +8,8 @@
 // be told at all is an Unsure, thrown, never a pass.
 //
 // The developer may accept without a proof that cannot be made here, or whose test passes
-// without the slice's code or fails on its commit (`--unproven`), only by answering the question this module
+// without the slice's code, fails on its commit, or was red in rows Odin cannot tell to be
+// its own (`--unproven`), only by answering the question this module
 // writes: it names the feature, the slice, the commit, what is missing and why; the cycle
 // hook keeps the sha256 of the text that was asked, and only that text with that answer
 // counts. An ordinary "Accept" never does, nor a yes given for another commit. The answer
@@ -30,7 +31,13 @@ import {
 	movedAnswersAt,
 } from "./human-answer.ts";
 import { type NextReads, readNext } from "./next-read.ts";
-import { type Missing, missingOf, short, unsure } from "./next-state.ts";
+import {
+	type Missing,
+	missingOf,
+	redInCases,
+	short,
+	unsure,
+} from "./next-state.ts";
 import type { Rev } from "./packet-types.ts";
 import { workUnder } from "./record-commits.ts";
 import { SliceGate } from "./slice-gate.ts";
@@ -64,19 +71,25 @@ const sliceAt = (r: NextReads, { file }: AcceptPlace) => {
 	);
 };
 
-/** Every proof the slice at `place` still owes before it is accepted there, and what to
-    tell beside it; throws an Unsure when that cannot be told. */
-export const missingAt = (
-	place: AcceptPlace,
-): { readonly owed: Missing[]; readonly notes: readonly string[] } => {
+/** What the record says of a slice to accept: the proofs it still owes, the reds that only
+    some rows of a table made (next-state.ts redInCases), and what to tell beside them. */
+export type Shown = {
+	readonly owed: readonly Missing[];
+	readonly cases: readonly string[];
+	readonly notes: readonly string[];
+};
+
+/** What the slice at `place` shows and owes before it is accepted there; throws an Unsure
+    when that cannot be told. */
+export const missingAt = (place: AcceptPlace): Shown => {
 	const r = readNext(place.worktree, place.cwd);
 	const { feature, index } = sliceAt(r, place);
 	const gate = new SliceGate(r, feature);
-	const owed = gate
-		.judged(index, place.commit)
-		.flatMap((built) => missingOf(r.sliceLook, built));
+	const judged = gate.judged(index, place.commit);
+	const owed = judged.flatMap((built) => missingOf(r.sliceLook, built));
 	const suite = missingSuite(gate, place.commit);
-	return { owed: [...owed, ...suite], notes: [...r.notes] };
+	const cases = judged.flatMap((built) => redInCases(r.sliceLook, built));
+	return { owed: [...owed, ...suite], cases, notes: [...r.notes] };
 };
 
 /** The full suite a merge of the target solved by hand still owes at `commit`, or above it
@@ -112,11 +125,13 @@ const GAPS = {
 		`the test of ${names} passes without this slice's code, so it does not show that the code works`,
 	red: (names: string, told: string) =>
 		`the test of ${names} does not pass on this slice's own commit, in a clean copy of it${told}`,
+	mixed: (names: string, told: string) =>
+		`some cases of the test of ${names} failed without this slice's code and none fails with it, but Odin cannot tell whether that is the slice's own red${told}`,
 	failed: (names: string) =>
 		`${names.replace(/^the full suite/, "the full suite ran")} and failed`,
 };
 
-const KINDS = ["unmade", "untold", "red", "failed", "green"] as const;
+const KINDS = ["unmade", "untold", "red", "mixed", "failed", "green"] as const;
 
 /** The kind of the gap `missing`: a proof that ran and does not tell is not one that no
     program has seen. */
@@ -141,15 +156,20 @@ const gapText = (missing: readonly Missing[], why: string): string => {
 	return `${gaps.join(", and ")}. ${reason}: ${why}`;
 };
 
+/** The proven reds of the slice that only some rows made, as a sentence, "" for none. */
+const casesText = (cases: readonly string[]): string =>
+	cases.length === 0 ? "" : ` Proven by some rows only: ${cases.join("; ")}.`;
+
 /** The question the developer answers to accept without `missing`, as AskUserQuestion
-    takes it. */
+    takes it; `cases` are the other proofs that only some rows of a table made. */
 export const waiverQuestion = (
 	{ file, commit }: Pick<AcceptPlace, "file" | "commit">,
 	missing: readonly Missing[],
 	why: string,
+	cases: readonly string[] = [],
 ) => ({
 	header: "No proof",
-	question: `Slice ${basename(file, ".md")} of feature ${basename(dirname(dirname(file)))} at commit ${short(commit)}: ${gapText(missing, why)}. Accept the slice without it?`,
+	question: `Slice ${basename(file, ".md")} of feature ${basename(dirname(dirname(file)))} at commit ${short(commit)}: ${gapText(missing, why)}.${casesText(cases)} Accept the slice without it?`,
 	options: [
 		{
 			label: WITHOUT,

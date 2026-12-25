@@ -13,7 +13,11 @@
 //     `${…}` parts of a template are kept (`filled` is the title with each as `${x}`).
 //     Any other first argument is a test whose title is not written out.
 //   - `around` is the callee of every describe or test around it, and `unseen` why neither
-//     it nor the test's text shows all it runs over (test-tables.mjs).
+//     it nor the test's text shows all it runs over (test-tables.mjs). `groups` holds the
+//     titles of the describes around it, outermost first (null for one not written out),
+//     or is null when a loop, a function or an unknown call around it hides them.
+//   - `calls` are the calls of a name Odin does not know that may register a test
+//     (`dbTest("adds", …)`): reprove-cases.mjs takes them as a doubt, nothing else asks.
 //
 // What cannot be told is `unsure` with its reason, never a guess: a file ast-grep did not
 // finish or found an error in, a call that does not end in `)`, a name with a part Odin
@@ -98,11 +102,29 @@ const testOf = (test, { scopes, annotations, ...ctx }) => {
 		text: textOf(test.from, test.end),
 		...skipOf(calls, marks),
 		around: outer.map((o) => textOf(o.from, o.callee.end)).join("\n"),
+		groups: ctx.blocks.has(test.start)
+			? null
+			: outer.map(({ title }) => title?.raw ?? null),
 		unseen: unseenOf(calls, test, ctx),
 		...(strange ? { unknown: strange } : {}),
 		...(doubt ? { doubt } : {}),
 	};
 };
+
+/** One string or template literal from end to end, its quote in group 1. */
+const LITERAL = /^(['"`])((?:\\[\s\S]|(?!\1)[^\\])*)\1$/;
+
+/** The calls of a name Odin does not know that may register a test (js-rules.mjs `other`),
+    but the ones it reads as a test: `{ title, quote }`, title null when the first argument
+    is no plain literal. */
+const callsOf = (others, known, textOf) =>
+	others
+		.filter(({ start, end }) => !known.has(`${start}:${end}`))
+		.map(({ first }) => {
+			const [, quote, title = null] =
+				LITERAL.exec(textOf(first.start, first.end)) ?? [];
+			return { title, quote };
+		});
 
 /** Why a file cannot be told as a whole, or undefined. */
 const fileProblem = (hits, size) => {
@@ -128,7 +150,7 @@ const byRule = (hits) => {
 };
 
 /** The facts of the file holding `text`, from ast-grep's `hits` in it: `{ status: "ok",
-    tests, describes, comments, code }`: each test `{ title (as written, null when not
+    tests, calls, describes, comments, code }`: each test `{ title (as written, null when not
     written out), quote, filled, lines, text, skipped, gated?, around, unseen, unknown?,
     doubt? }` in source order, `unknown` its own name with a part Odin does not know and
     `doubt` a name around it with one, or a skip it cannot tell; the titles of the describes; the comments' texts; and the text without
@@ -172,6 +194,7 @@ export const fileFacts = (text, hits) => {
 		tests: scopes
 			.filter(({ kind }) => kind !== "describe")
 			.map((test) => testOf(test, ctx)),
+		calls: callsOf(of("other"), known, textOf),
 		describes: scopes
 			.filter(({ kind, title }) => kind === "describe" && title !== null)
 			.map(({ title }) => title),

@@ -17,8 +17,8 @@
 // the file's one Test Contract id (sliceIdOf), never its file id. `feature` is the folder above
 // `slices/`. Each named test's behaviour is the one contract ID that titles it
 // (isTitledBy, whole ID token), else `unmapped`; its bucket comes from the result's data
-// (null for a broken run), with `red_cases` or `mixed_why` for a `mixed` one
-// (reprove-cases.mjs; neither on a line from before Odin read the cases), and `two_sided` from its green half (green-half.ts): `red` when
+// (null for a broken run), with its red cases, their failures and why they do not count for a
+// `mixed` one (table-cases.ts; none on a line from before Odin read the cases), and `two_sided` from its green half (green-half.ts): `red` when
 // both halves hold, `broken` when it is not green on the commit, `unknown` when nobody can
 // tell, each but the first with its why, and null for a test that has no such half. A red
 // line has `green_half`, the run's worst half (null when nothing was red), which says that
@@ -53,6 +53,7 @@ import { runGit } from "./git.ts";
 import type { Half } from "./green-half.ts";
 import type { SliceView } from "./status-artifacts.ts";
 import { readStatus } from "./status-read.ts";
+import { type Cases, casesIn } from "./table-cases.ts";
 import type { WholeRun } from "./whole-run.ts";
 
 const SCHEMA = 1;
@@ -98,23 +99,19 @@ type TestLine = {
 	readonly behaviour: string;
 	readonly bucket: string | null;
 	readonly reason: string | null;
-	readonly red_cases?: readonly string[];
-	readonly mixed_why?: string;
 	readonly two_sided: (typeof TWO_SIDED)[Half["state"]] | null;
 	readonly two_sided_why: string | null;
-};
+} & Cases;
 
 type Data = {
 	readonly outcome?: unknown;
-	readonly tests?: readonly {
+	readonly tests?: readonly (Cases & {
 		readonly id: string;
 		readonly bucket: string;
 		readonly reason: string | null;
-		readonly red_cases?: readonly string[];
-		readonly mixed_why?: string;
 		readonly green?: Half["state"] | null;
 		readonly green_why?: string | null;
-	}[];
+	})[];
 	/** Absent for a refactor pin and a preflight. */
 	readonly green?: Half | null;
 	readonly findings?: readonly unknown[];
@@ -296,14 +293,6 @@ const dataOf = (result: CommandResult): Data | null =>
 		? (result.data as Data | null)
 		: null;
 
-/** What the run says of the cases of a `mixed` test; no field for any other. */
-const casesOf = (
-	ran: NonNullable<Data["tests"]>[number] | undefined,
-): Pick<TestLine, "red_cases" | "mixed_why"> => {
-	if (ran?.red_cases !== undefined) return { red_cases: ran.red_cases };
-	return ran?.mixed_why === undefined ? {} : { mixed_why: ran.mixed_why };
-};
-
 const testLines = (
 	tests: readonly TestId[],
 	ids: readonly string[],
@@ -316,7 +305,7 @@ const testLines = (
 			behaviour: behaviourOf(test, ids),
 			bucket: ran?.bucket ?? null,
 			reason: ran?.reason ?? null,
-			...casesOf(ran),
+			...casesIn(ran ?? {}),
 			two_sided: ran?.green ? TWO_SIDED[ran.green] : null,
 			two_sided_why: ran?.green_why ?? null,
 		};

@@ -142,7 +142,8 @@ with the accepted combined commit.
 The proofs are what `odin next` asks of a built slice: a passing preflight at that
 commit, and every red and pin the preflight lists, proven. `data.owed` names each missing
 one with the command that makes it, and making it is the agent's work. Run the call with
-`--check` before asking the developer: it answers `ready` or the same refusal, and writes
+`--check` before asking the developer (when it answers `red_in_cases`, put those lines in
+the question: only these rows were red): it answers `ready` or the same refusal, and writes
 nothing. A slice whose own commit is followed only by judged commits (later slices with a
 passing preflight, fix commits with their `fix<N>` contract proven) keeps its proofs; an
 amended or rebased commit owes them again, and so does a contract changed since its
@@ -163,8 +164,12 @@ it does not show that the code works. It covers a red whose test did not pass on
 slice's commit too (`not-green`, or `unsure` when nobody can tell), and its question says
 what the record holds, with the first failure line. Odin cannot tell a missing database
 from wrong code: use it only for a test that cannot pass on this computer, and fix the
-rest. A red whose test did not fail properly on the base (`not-red`: not-found, skipped,
-mixed for another reason than a red row of a table, failed-to-load, flaky), a pin that is not green, and a preflight cannot be let go. When several tests of one behaviour did not hold, each is
+rest. It covers a table too (`not-red (mixed, green on the commit: ...)`) whose red rows
+Odin cannot tell to be its own, such as under a `describe.each`: the red rows pass on the
+commit and no row fails there, and its question names them, their failures and why Odin
+could not tell. Read them first, and say in the reason why they are the slice's.
+A red whose test did not fail properly on the base (`not-red`: not-found, skipped,
+failed-to-load, flaky, or mixed in any other way), a pin that is not green, and a preflight cannot be let go. When several tests of one behaviour did not hold, each is
 named on its own, and any one that failed blocks the waiver. For a slice in a linked
 worktree, the developer may answer in that worktree's window or in the main checkout's:
 run the call in the linked worktree both times. Only the newest answer of the two windows

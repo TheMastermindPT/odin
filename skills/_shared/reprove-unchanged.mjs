@@ -13,7 +13,7 @@
 // Importable (pure but for the view's git reads): unchangedReds, unchangedLine, treePath.
 
 import { sinceBase } from "./changed-tests.mjs";
-import { isRedTest } from "./reprove-cases.mjs";
+import { hasRedCase } from "./reprove-cases.mjs";
 import { isPythonTest } from "./source-vocab.mjs";
 
 const isUnchanged = (view, { path, title }) =>
@@ -78,7 +78,9 @@ const namedReds = (view, prefix, named, results) =>
 		.filter((test, at) => {
 			const { path, topPath = path, name } = named[at];
 			const where = treePath(view, prefix, path) ?? topPath;
-			return isRedTest(test) && isUnchanged(view, { path: where, title: name });
+			return (
+				hasRedCase(test) && isUnchanged(view, { path: where, title: name })
+			);
 		})
 		.map(({ id }) => id);
 
@@ -95,7 +97,7 @@ export const unchangedReds = ({
 	python,
 }) => {
 	if (named.length > 0)
-		return results.some(isRedTest)
+		return results.some(hasRedCase)
 			? namedReds(view(), prefix, named, results)
 			: [];
 	const isRead = outcome === "red" && records.some(({ failed }) => failed);

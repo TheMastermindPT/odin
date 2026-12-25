@@ -191,7 +191,7 @@ the verdict.
 behaviour, from the newest line that names it. A red row is `red proven` when
 its test is `failed` or `failed-import` on the base (or `mixed` with `red_cases`) and passed on the commit,
 `not-green (<why>)` when it did not pass there, `unsure (<why>)` when nobody can
-tell, and `not-red (<bucket>)` otherwise, with the reason for a `mixed` one; a refactor pin row is `pin proven` when
+tell, and `not-red (<bucket>)` otherwise, with the red cases and the reason for a `mixed` one; a refactor pin row is `pin proven` when
 its test passed, else `not-green (<bucket>)`. A broken run reads
 `broken (<summary>)`, an uncertain one `unsure (uncertain)`, a line written by
 an Odin of unknown version `unsure (odin version unknown)` and a test with no
@@ -238,13 +238,19 @@ A row added to a test table (pytest's parametrize, `it.each`, `test.each`, a tit
 in a loop) is proven by the run of the whole test, never by a run of the row alone. The
 test is `mixed` on the base, and counts as red there when each case is a row of that one
 test, at least one failed and all the others passed. Then every case has to pass on the
-commit, the red ones among them. `data.tests` names them in `red_cases`. Any other mixed
-result is not red, and `mixed_why` says what to change: a case skipped on the base, tests
-that share a name, two cases of one name, or a JS/TS case another test of the file may
-have made. For pytest it also gives the red case as a Test line can name it
-(`test_x[c]`), a contract change the developer approves. Read `red_cases`: when an old row is red there and the new one is not, the new
-row proves nothing. With `--repeat 2` the same cases have to be red in both runs, else the
-test is `flaky`.
+commit, the red ones among them. `data.tests` names each red case with its first failure
+line in `red_cases`, and `odin proof show`, `odin next` and `odin accept` repeat them
+(`red in 1 of 3 cases: ...`). Read them: when an old row is red there and the new one is
+not, the new row proves nothing. With `--repeat 2` the same cases have to be red in both
+runs, else the test is `flaky`.
+
+Any other mixed result is not red, and `mixed_why` says why and what may help: a case
+skipped on the base, a title in several describes (also one `describe.each`), two results of
+one name (a Playwright test in two projects: name one with `--project=<one>`), or a JS/TS
+case that another test of the file may have made, one called through a name Odin does not
+know (`dbTest(...)`) included. For pytest it also gives the red case as a Test line can name
+it (`test_x[c]`), a contract change the developer approves. When the red cases pass on the
+commit and no case fails there, the developer may accept it with `odin accept --unproven`.
 
 `odin next` and `odin accept` ask for both halves. A proof recorded by an older Odin
 counts as it did; the next `odin reprove-red` of that test asks for both. A recorded

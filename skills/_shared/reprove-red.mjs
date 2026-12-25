@@ -1376,13 +1376,14 @@ const failingIn = ({ named }, { records = [] }) =>
 					failure,
 				]);
 
-/** The cases of each named test that passed in a run, as `[test id, case ids]`. */
-const passedIn = ({ named }, { records = [] }) =>
+/** The cases of each named test that ended as `outcome` in a run, as `[test id, case
+    ids]`. */
+const casesIn = ({ named }, { records = [] }, wanted) =>
 	named.map((test) => {
-		const passed = casesOf(records, test).filter(
-			({ outcome }) => outcome === "passed",
+		const some = casesOf(records, test).filter(
+			({ outcome }) => outcome === wanted,
 		);
-		return [test.id, new Set(passed.map(({ id }) => id))];
+		return [test.id, new Set(some.map(({ id }) => id))];
 	});
 
 /** The slice's test files in a run that names no test, as `[path, why]`: why its report
@@ -1401,8 +1402,8 @@ const filesIn = ({ named, selected, runDir, scratch }, { records }) =>
 /** The commit side of a red re-proof: the same command, as often, in a scratch copy of the
     commit itself, its log and report named `.commit`. It is run as a refactor pin is, the
     base being the commit. The result as repeated gives it, with what any of its runs
-    leaves open: `failing` (failingIn), `passed` (passedIn, the cases that passed in every
-    run), `files` (filesIn) and `unread`, why a report could not be read (null when each
+    leaves open: `failing` (failingIn), `passed` and `skipped` (casesIn: the cases that
+    passed in every run, and that were skipped in one), `files` (filesIn) and `unread`, why a report could not be read (null when each
     could). */
 const greenRun = (call, prepared) => {
 	const { commit, plan, output } = prepared;
@@ -1415,14 +1416,17 @@ const greenRun = (call, prepared) => {
 	refuseUnsafeLinks(side, "the commit");
 	const failing = new Map();
 	const passed = new Map();
+	const skipped = new Map();
 	const files = new Map();
 	let unread = null;
 	const runOnce = (tag) => {
 		const asked = { ...call, expect: "green" };
 		const { run, report, result } = execute(asked, side, tag);
 		for (const [id, why] of failingIn(run, report)) failing.set(id, why);
-		for (const [id, cases] of passedIn(run, report))
+		for (const [id, cases] of casesIn(run, report, "passed"))
 			passed.set(id, cases.intersection(passed.get(id) ?? cases));
+		for (const [id, cases] of casesIn(run, report, "skipped"))
+			skipped.set(id, cases.union(skipped.get(id) ?? cases));
 		for (const [path, why] of filesIn(run, report))
 			files.set(path, files.get(path) ?? why);
 		if (report.records === undefined)
@@ -1432,7 +1436,7 @@ const greenRun = (call, prepared) => {
 		return result;
 	};
 	const ran = repeated(call.repeat ?? 1, runOnce);
-	return { ...ran, failing, passed, files, unread };
+	return { ...ran, failing, passed, skipped, files, unread };
 };
 
 /** Builds the scratch copy (`build`) and runs a prepared call's command there: the run

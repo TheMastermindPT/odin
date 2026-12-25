@@ -11,8 +11,10 @@
 //            pass, with one sentence on why and the way on.
 // A run that names no test is judged as a whole: green only when its report shows, for each
 // test file the slice changed, a test that passed and none that failed or was skipped. A
-// file the slice did not change decides nothing there. A test that is not red at the base
-// has no second half, and a call where none is runs nothing on the commit.
+// file the slice did not change decides nothing there. A test with no red case at the base
+// has no second half, and a call where none has one runs nothing on the commit. A table
+// whose red cases do not count is asked too, for the developer to judge it: its half never
+// makes the verdict better.
 //
 // The full-suite record (suite-runs.mjs) never stands in for this run: it holds the exit
 // code of the suite, not the tests that ran in it.
@@ -20,13 +22,12 @@
 // Importable: greenHalfOf, greenLines, exitNote, greenData, factOf, HALF_STATES, GreenHalf,
 // Half.
 
-import { isRedTest } from "../skills/_shared/reprove-cases.mjs";
+import { hasRedCase, TO_GO_ON } from "../skills/_shared/reprove-cases.mjs";
 import type {
 	Bucket,
 	GreenRun,
 	NamedTest,
 	ReproveResult,
-	Split,
 } from "../skills/_shared/reprove-red.mjs";
 import { isLeftOut } from "./whole-run.ts";
 
@@ -35,7 +36,8 @@ export const HALF_STATES = ["fails", "untold", "green"] as const;
 
 export type Half = {
 	readonly state: (typeof HALF_STATES)[number];
-	/** Why it is not green, in one sentence; null when it is. */
+	/** Why it is not green, in one sentence; null when it is, but for a table whose red does
+	    not count and whose skipped cases are skipped on the commit too (skippedHalf). */
 	readonly why: string | null;
 };
 
@@ -49,8 +51,6 @@ export type GreenHalf = {
 
 /** The run on the commit, or why it could not be made. */
 type Side = GreenRun | { readonly unable: string };
-
-const TO_GO_ON = ". To go on: ";
 
 /** What happened, out of the why of a half, without the way on. */
 export const factOf = (why: string): string => {
@@ -91,7 +91,7 @@ const isAsked = (result: ReproveResult): boolean => {
 		return false;
 	return result.tests.length === 0
 		? RED_OUTCOMES.has(result.outcome)
-		: result.tests.some(isRedTest);
+		: result.tests.some(hasRedCase);
 };
 
 const messageOf = (error: unknown): string =>
@@ -177,22 +177,38 @@ const ON_COMMIT: {
 		),
 };
 
-/** The cases of the test `id` that were red at the base while others passed. */
-const redCasesOf = ({ tests }: ReproveResult, id: string): Split["red"] =>
-	tests.find((t) => t.id === id)?.split?.red ?? [];
+const NONE: ReadonlySet<string> = new Set();
 
-/** The second half of the test `id`, from how it did on the commit: every case of it has
-    to pass there, and the cases that were red at the base (`red`) have to be among them. */
-const halfOn = (
-	run: GreenRun,
-	{ id, red }: { readonly id: string; readonly red: Split["red"] },
-): Half => {
+/** The half of a test `mixed` on the commit only because cases that were skipped at the
+    base are skipped there too, with their names, or null. Asked only where the red does not
+    count anyway (`split.why`), so that the developer can judge a case this computer never
+    runs. */
+const skippedHalf = (run: GreenRun, test: NamedTest): Half | null => {
+	const { id, split } = test;
+	if (split === undefined || split.why === null) return null;
+	const skipped = run.skipped.get(id) ?? NONE;
+	if (skipped.size === 0 || run.failing.has(id)) return null;
+	const isRedSkipped = split.red.some((one) => skipped.has(one.id));
+	const isOld = [...skipped].every((one) => split.skipped.includes(one));
+	return isOld && !isRedSkipped
+		? {
+				state: "green",
+				why: `skipped on the commit too: ${listed([...skipped])}`,
+			}
+		: null;
+};
+
+/** The second half of the test `based` (its result at the base), from how it did on the
+    commit: every case of it has to pass there, and the cases that were red at the base have
+    to be among them. */
+const halfOn = (run: GreenRun, based: NamedTest): Half => {
+	const { id, split } = based;
 	const test = run.tests.find((t) => t.id === id) ?? {
 		id,
 		bucket: "not-found",
 	};
-	const half = ON_COMMIT[test.bucket](test, run);
-	const lost = red.find((one) => !run.passed.get(id)?.has(one.id));
+	const half = skippedHalf(run, based) ?? ON_COMMIT[test.bucket](test, run);
+	const lost = split?.red.find((one) => !run.passed.get(id)?.has(one.id));
 	return half.state === "green" && lost !== undefined
 		? fails(
 				`its case ${lost.id}, red at the base, is not among the cases that passed on the commit`,
@@ -295,12 +311,12 @@ const NOT_REACHED = untold(
     (`onCommit`), one the base's runner never reached untold, any other none. */
 const halvesOf = (
 	{ tests }: ReproveResult,
-	onCommit: (id: string) => Half,
+	onCommit: (test: NamedTest) => Half,
 ): Map<string, Half> =>
 	new Map(
 		tests.flatMap((test): [string, Half][] => {
 			if (test.bucket === "unavailable") return [[test.id, NOT_REACHED]];
-			return isRedTest(test) ? [[test.id, onCommit(test.id)]] : [];
+			return hasRedCase(test) ? [[test.id, onCommit(test)]] : [];
 		}),
 	);
 
@@ -315,14 +331,12 @@ export const greenHalfOf = (
 	const side = sideOf(runGreen);
 	const run = "unable" in side ? null : side;
 	const silent = silentHalf(side);
-	/** The half of the test `id`, or of the whole run (null). */
-	const halfOf = (id: string | null): Half => {
+	/** The half of the test `test` of the run at the base, or of the whole run (null). */
+	const halfOf = (test: NamedTest | null): Half => {
 		if (silent !== null || run === null) return silent ?? NOT_REACHED;
 		const half =
-			id === null
-				? wholeHalf(run, result.call.command)
-				: halfOn(run, { id, red: redCasesOf(result, id) });
-		return doubted(half, doubtOf(result, side, id));
+			test === null ? wholeHalf(run, result.call.command) : halfOn(run, test);
+		return doubted(half, doubtOf(result, side, test?.id ?? null));
 	};
 	const tests = halvesOf(result, halfOf);
 	const worst =

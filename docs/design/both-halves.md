@@ -36,12 +36,19 @@ records to agree on the commit, the base and the contract, and the row's run say
 the other rows, so a second run of the whole test would be owed anyway. One run holds it all.
 
 An old row that fails by chance on the base can look like a red, as any flaky test can. The
-red cases are named in the proof, and `--repeat 2` asks for the same ones in both runs.
+red cases and their failures are named wherever the proof is read, up to the question that
+accepts the slice, and `--repeat 2` asks for the same ones in both runs.
 
 A report gives names, not tables. Two pytest classes, or two describes, with a test of the
 same name are told apart by where the case stands. In a JS/TS file, a red case whose name
 another test of the file could also have made does not count, and neither does any case when
-ast-grep cannot read the file.
+ast-grep cannot read the file. A test may be registered through a name Odin does not know
+(`dbTest(...)`), so such a call is a doubt when its title could match or cannot be read.
+
+In doubt the red does not count. A false proof costs trust, a doubt costs one question: when
+the red cases pass on the commit and no case fails there, the developer may accept the slice,
+told the red cases, their failures and why Odin could not tell. A case skipped on the base
+may be skipped on the commit too, since this computer may never run it.
 
 A run that names no test has only the runner's exit code and its report. Exit 0 says that
 nothing failed, not that the slice's test ran. So it is proven only when the report shows, for

@@ -221,8 +221,8 @@ export const titlesIn = (view, path, id) => answerIn("titles", view, path, id);
 export const describeTitlesIn = (view, path, id) =>
 	answerIn("describes", view, path, id);
 
-/** The titles of every test in the JS/TS file at `path` of `view` (jsTestTitles), null when
-    ast-grep does not read it. */
+/** The titles of every test in the JS/TS file at `path` of `view`, and of every call that
+    may register one (jsTestTitles), null when ast-grep does not read it. */
 export const testTitlesIn = (view, path) =>
 	readerOf(view, path) === READERS.js ? answerIn("tests", view, path) : null;
 

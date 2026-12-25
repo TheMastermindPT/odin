@@ -29,6 +29,7 @@ import {
 	type Shard,
 	testState,
 } from "./proof-show.ts";
+import { casesSaid } from "./table-cases.ts";
 import type { WholeRun } from "./whole-run.ts";
 
 /** One preflight line: what it judged, where it is. */
@@ -76,6 +77,8 @@ export type Run = {
 	readonly test: string;
 	readonly behaviour: string;
 	readonly state: string | null;
+	/** The red cases when only some cases of the test were red (table-cases.ts). */
+	readonly cases?: string | null;
 };
 
 type Note = (text: string) => void;
@@ -91,6 +94,8 @@ export type ProofRead =
 			readonly preflightsOf: (name: ContractName) => readonly PreflightLine[];
 			/** The state of the newest run `ask` names, else null. */
 			readonly stateOf: (ask: RunAsk) => string | null;
+			/** What that run says of the red cases of its test (table-cases.ts), else null. */
+			readonly casesOf: (ask: RunAsk) => string | null;
 			/** The state of the newest green run of `test` on the commit itself, the proof of
 			    a test only a run can tell; null with none. */
 			readonly greenAt: (at: At, test: string) => string | null;
@@ -266,14 +271,24 @@ class Record {
 		return undefined;
 	}
 
-	stateOf(ask: RunAsk): string | null {
+	/** The newest run `ask` names, or undefined. */
+	runOf(ask: RunAsk): ProofRecord | undefined {
 		const lines = this.at(ask);
 		if (lines.some(({ line }) => isSilent(line, ask)))
 			this.note(
 				`a run of the whole test files of ${ask.slice} does not say which tests it ran, and several such runs are asked for: it does not count`,
 			);
-		const found = this.newest(lines.filter(({ line }) => isRunOf(line, ask)));
-		return found === undefined ? null : runStateOf(found.line, ask.test);
+		return this.newest(lines.filter(({ line }) => isRunOf(line, ask)))?.line;
+	}
+
+	stateOf(ask: RunAsk): string | null {
+		const line = this.runOf(ask);
+		return line === undefined ? null : runStateOf(line, ask.test);
+	}
+
+	casesOf(ask: RunAsk): string | null {
+		const test = this.runOf(ask)?.tests.find((t) => t.id === ask.test);
+		return test === undefined ? null : casesSaid(test);
 	}
 
 	runsAt(at: At): Run[] {
@@ -284,8 +299,9 @@ class Record {
 			for (const { id, behaviour } of line.tests) {
 				const key = `${kind} ${id}`;
 				if (runs.has(key)) continue;
-				const state = this.stateOf({ ...at, kind, test: id, base: null });
-				runs.set(key, { kind, test: id, behaviour, state });
+				const ask = { ...at, kind, test: id, base: null };
+				const [state, cases] = [this.stateOf(ask), this.casesOf(ask)];
+				runs.set(key, { kind, test: id, behaviour, state, cases });
 			}
 		}
 		return [...runs.values()];
@@ -322,6 +338,7 @@ export const readProof = (cwd: string, note: Note = () => {}): ProofRead => {
 		preflightsOf: (name) =>
 			record.of(name).filter(isPreflight).map(preflightOf),
 		stateOf: (ask) => record.stateOf(ask),
+		casesOf: (ask) => record.casesOf(ask),
 		greenAt: (at, test) =>
 			record.stateOf({ ...at, kind: "pin", test, base: at.commit }),
 		runsAt: (at) => record.runsAt(at),

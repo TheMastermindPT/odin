@@ -17,10 +17,8 @@
 // red test is proven only when it passed on the commit too (two-sided word `red`), is
 // `not-green (<why>)` when it did not and `unsure (<why>)` when nobody can tell, whatever
 // the other tests of the line did. Only there is a `mixed` test red, by its `red_cases`
-// (reprove-cases.mjs); one that is not says why (`not-red (mixed: <why>)`), and
-// `not-red (mixed)` alone is from before Odin read the cases (UNREAD_MIXED). A line without
-// `green_half` is older and keeps its meaning: proven
-// by its red alone, its row then green when the shadow said `red`, owed with none, unsure
+// (table-cases.ts), which the row then names; one that is not says why (`not-red (mixed:
+// ...)`). A line without `green_half` is older and keeps its meaning: proven by its red alone, its row then green when the shadow said `red`, owed with none, unsure
 // otherwise.
 //
 // Empty lines separate records (each is written as `\n<json>\n`) and are skipped;
@@ -39,7 +37,7 @@
 // where a torn line asks for the proof again instead of a repair.
 //
 // Importable: proofCommand, showProof (with a reader seam for tests), readShards,
-// runState, testState, PROVEN, UNREAD_MIXED, ProofRecord, Shard.
+// runState, testState, PROVEN, ProofRecord, Shard.
 
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -51,7 +49,14 @@ import {
 	UsageError,
 } from "./contract.ts";
 import { runGit } from "./git.ts";
+import { factOf } from "./green-half.ts";
 import type { AbsPath } from "./packet-types.ts";
+import {
+	type Cases,
+	casesSaid,
+	isRedInCases,
+	mixedState,
+} from "./table-cases.ts";
 import type { WholeRun } from "./whole-run.ts";
 
 const USAGE = "odin proof show [--feature <name>] [--slice <id>]";
@@ -65,13 +70,9 @@ type TestRecord = {
 	readonly id: string;
 	readonly behaviour: string;
 	readonly bucket: string | null;
-	/** Of a `mixed` test (proof-log.ts): the cases of its table that were red, or why none
-	    counts. */
-	readonly red_cases?: readonly string[];
-	readonly mixed_why?: string;
 	readonly two_sided: string | null;
 	readonly two_sided_why: string | null;
-};
+} & Cases;
 
 export type ProofRecord = {
 	readonly odin: string;
@@ -129,13 +130,15 @@ const isTextOrNull = (v: unknown): boolean => v === null || isText(v);
 const isObject = (v: unknown): v is Record<string, unknown> =>
 	typeof v === "object" && v !== null && !Array.isArray(v);
 
+const isCases = (v: unknown): boolean =>
+	v === undefined ||
+	(Array.isArray(v) &&
+		v.every((c) => isObject(c) && isText(c.id) && isTextOrNull(c.reason)));
+
 const TEST_CHECKS: readonly ((t: Record<string, unknown>) => boolean)[] = [
 	(t) => isText(t.id) && isText(t.behaviour),
 	(t) => isTextOrNull(t.bucket) && isTextOrNull(t.mixed_why ?? null),
-	(t) => {
-		const { red_cases: red = [] } = t;
-		return Array.isArray(red) && red.every(isText);
-	},
+	(t) => isCases(t.red_cases) && isCases(t.unsure_cases),
 	(t) => isTextOrNull(t.two_sided) && isTextOrNull(t.two_sided_why),
 ];
 
@@ -289,14 +292,7 @@ export const runState = (line: ProofRecord): TestState | null => {
 	return null;
 };
 
-/** The state of a red whose cases disagreed when no case of it was read: the line is from
-    before Odin read them, so the same run now tells more. */
-export const UNREAD_MIXED = "not-red (mixed)";
-
-const bucketState = (
-	kind: string,
-	{ bucket, mixed_why: why }: TestRecord,
-): TestState => {
+const bucketState = (kind: string, bucket: string | null): TestState => {
 	if (bucket === null) return unsure("no bucket");
 	if (kind === "pin")
 		return bucket === "passed"
@@ -304,18 +300,27 @@ const bucketState = (
 			: { rank: 2, text: `not-green (${bucket})` };
 	if (bucket === "failed" || bucket === "failed-import") return PROVEN;
 	if (bucket === "unavailable") return unsure("unavailable");
-	return {
-		rank: 2,
-		text: `not-red (${why === undefined ? bucket : `${bucket}: ${why}`})`,
-	};
+	return { rank: 2, text: `not-red (${bucket})` };
+};
+
+/** The state of a red, by the run at the base alone: a `mixed` one is proven by its red
+    cases where they count, else it says which cases were red, why they do not count and
+    what the commit says (table-cases.ts). */
+const redState = (test: TestRecord): TestState => {
+	if (test.bucket !== "mixed") return bucketState("red", test.bucket);
+	if (isRedInCases(test)) return PROVEN;
+	const isGreen = test.two_sided === "red";
+	const why = test.two_sided_why;
+	const onCommit = why === null ? null : factOf(why);
+	return { rank: 2, text: mixedState(test, { isGreen, onCommit }) };
 };
 
 /** The state of a test judged by both halves (see the header). */
 const bothState = (test: TestRecord): TestState => {
-	const isRedInCases = test.bucket === "mixed" && test.red_cases?.length;
-	const red = isRedInCases ? PROVEN : bucketState("red", test);
+	const red = redState(test);
+	const isOpen = red !== PROVEN && test.bucket === "mixed";
+	if (isOpen || test.two_sided === "red") return red;
 	if (red !== PROVEN && test.two_sided === null) return red;
-	if (test.two_sided === "red") return red;
 	const why = test.two_sided_why ?? "its run on the commit is not told";
 	return test.two_sided === "broken"
 		? { rank: 2, text: `not-green (${why})` }
@@ -326,7 +331,16 @@ export const testState = (line: ProofRecord, test: TestRecord): TestState => {
 	// What makes such a run uncertain is told of each test it is about.
 	const isBoth = Boolean(line.green_half) && line.verdict !== "broken";
 	const run = runState(isBoth ? { ...line, verdict: "acceptable" } : line);
-	return run ?? (isBoth ? bothState(test) : bucketState(line.kind, test));
+	return run ?? (isBoth ? bothState(test) : oneState(line, test));
+};
+
+/** The state of a test of a line that asked for no second half: a pin's, a red's from
+    before that rule, or one of a run where no test had a red case. */
+const oneState = ({ kind }: ProofRecord, test: TestRecord): TestState => {
+	const { bucket, mixed_why: why } = test;
+	return kind === "red" && bucket === "mixed" && why !== undefined
+		? redState(test)
+		: bucketState(kind, bucket);
 };
 
 type Green = { readonly rank: 0 | 1 | 2; readonly text: string };
@@ -402,6 +416,8 @@ type Row = Key & {
 	readonly state: string;
 	readonly green: string | null;
 	readonly commit: string;
+	/** The red cases of a proven red that some cases only made (table-cases.ts). */
+	readonly cases?: string;
 	readonly ok: boolean;
 	readonly rank: Rank;
 	readonly text: string;
@@ -412,6 +428,15 @@ const testsOf = ({ key, line }: Winner): TestRecord[] =>
 		(t) =>
 			t.behaviour === key.behaviour && (key.test === null || t.id === key.test),
 	);
+
+/** The red cases of the tests of a proven row, no field when no table made its red. */
+const rowCases = (tests: readonly TestRecord[]): Pick<Row, "cases"> => {
+	const said = tests.flatMap((t) => casesSaid(t) ?? []);
+	return said.length === 0 ? {} : { cases: said.join("; ") };
+};
+
+const orNothing = (before: string, text: string | null | undefined): string =>
+	text ? `${before}${text}` : "";
 
 /** The row of the winning line `w`, unsure with `taint` when its shard is bad. */
 const rowOf = (w: Winner, taint: string | undefined): Row => {
@@ -429,15 +454,17 @@ const rowOf = (w: Winner, taint: string | undefined): Row => {
 	const head = proven
 		? `${line.kind} proven at ${line.commit.slice(0, 12)}`
 		: state.text;
+	const told = proven ? rowCases(tests) : {};
 	return {
 		...key,
+		...told,
 		kind: line.kind,
 		state: state.text,
 		green,
 		commit: line.commit,
 		ok: proven && (green === null || green === "green"),
 		rank: state.rank,
-		text: `${keyText(key)}: ${head}${green === null ? "" : `; green ${green}`}`,
+		text: `${keyText(key)}: ${head}${orNothing("; green ", green)}${orNothing("; ", told.cases)}`,
 	};
 };
 
@@ -559,20 +586,23 @@ export const showProof = (
 const TEXT_OR_NULL = schema.oneOf(schema.string(), schema.null());
 const LIST = schema.array(schema.string());
 
+/** The fields of every row; `cases` only on a proven red that some cases only made. */
+const ROW = {
+	feature: TEXT_OR_NULL,
+	slice: TEXT_OR_NULL,
+	behaviour: schema.string(),
+	test: TEXT_OR_NULL,
+	kind: schema.oneOfValues(["red", "pin"]),
+	state: schema.string(),
+	green: TEXT_OR_NULL,
+	commit: schema.string(),
+	text: schema.string(),
+};
+
 const DATA_SCHEMA = schema.object({
 	files: LIST,
 	rows: schema.array(
-		schema.object({
-			feature: TEXT_OR_NULL,
-			slice: TEXT_OR_NULL,
-			behaviour: schema.string(),
-			test: TEXT_OR_NULL,
-			kind: schema.oneOfValues(["red", "pin"]),
-			state: schema.string(),
-			green: TEXT_OR_NULL,
-			commit: schema.string(),
-			text: schema.string(),
-		}),
+		schema.object({ ...ROW, cases: schema.string() }, Object.keys(ROW)),
 	),
 	lines: LIST,
 });

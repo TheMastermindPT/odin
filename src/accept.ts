@@ -15,7 +15,8 @@
 //
 // `--unproven "<why>"` is for a proof that cannot be made here (a missing dependency, no
 // runner), or a red whose test passed without the slice's code and is right to (it says
-// what must not happen, odin#101): the question says which of the two. The call is
+// what must not happen, odin#101), or a table whose red rows Odin cannot tell to be its own
+// while none fails on the commit (table-cases.ts): the question says which. The call is
 // refused with the question to ask in `data.question`; once the developer answered that
 // very question with its yes, the same call records the acceptance with the gap and the
 // reason (`unproven`), which `odin status` shows. Any other proof that ran and failed, and
@@ -41,6 +42,7 @@ import { approvalFile, type LastAnswer } from "../skills/_shared/approval.mjs";
 import {
 	type AcceptPlace,
 	missingAt,
+	type Shown,
 	waivedBy,
 	waiverQuestion,
 } from "./accept-gate.ts";
@@ -77,11 +79,16 @@ const DATA_SCHEMA = schema.oneOf(
 		provenance_note: schema.oneOf(str(), schema.null()),
 		unproven: schema.oneOf(UNPROVEN, schema.null()),
 	}),
-	schema.object({
-		decision: schema.constant("ready"),
-		slice_file: str(),
-		commit: str(),
-	}),
+	// `red_in_cases` only when some rows of a table made a red (next-state.ts redInCases).
+	schema.object(
+		{
+			decision: schema.constant("ready"),
+			slice_file: str(),
+			commit: str(),
+			red_in_cases: schema.array(str()),
+		},
+		["decision", "slice_file", "commit"],
+	),
 	schema.object({
 		decision: schema.constant("refused"),
 		slice_file: str(),
@@ -158,13 +165,13 @@ const resultFor = (
     waivable, the question that lets the developer accept without them. */
 const owedRefusal = (
 	place: AcceptPlace,
-	owed: readonly Missing[],
+	{ owed, cases }: Shown,
 	why: string | undefined,
 ): CommandResult => {
 	const missing = `${owed.length} proof${owed.length > 1 ? "s" : ""} missing at ${short(place.commit)}`;
 	if (why === undefined)
 		return refusal(place.file, {
-			reason: `${missing}; each is the agent's to make, with the command named for it. Only for one that cannot be made here, whose test is right to pass without the slice's code, or whose test cannot pass on this computer (it needs a service that is not here), run this call again with --unproven "<why>" and without --evidence: it prints the question for the developer`,
+			reason: `${missing}; each is the agent's to make, with the command named for it. Only for one that cannot be made here, whose test is right to pass without the slice's code, whose test cannot pass on this computer (it needs a service that is not here), or whose red rows Odin cannot tell from another test's, run this call again with --unproven "<why>" and without --evidence: it prints the question for the developer`,
 			owed,
 		});
 	const fixed = owed.filter((m) => m.waivable === null);
@@ -176,7 +183,7 @@ const owedRefusal = (
 	return refusal(place.file, {
 		reason: `${missing}, and the developer has not accepted that gap: ask data.question word for word, then run this call again`,
 		owed,
-		question: waiverQuestion(place, owed, why),
+		question: waiverQuestion(place, owed, why, cases),
 	});
 };
 
@@ -187,11 +194,11 @@ type Waived = { readonly unproven: Unproven; readonly answer: LastAnswer };
     they did not, or nothing is missing. */
 const waivedOf = (
 	place: AcceptPlace,
-	owed: readonly Missing[],
+	{ owed, cases }: Shown,
 	why: string | undefined,
 ): Waived | null => {
 	if (why === undefined || owed.some((m) => m.waivable === null)) return null;
-	const answer = waivedBy(place, waiverQuestion(place, owed, why));
+	const answer = waivedBy(place, waiverQuestion(place, owed, why, cases));
 	if (answer === null) return null;
 	return { unproven: { proofs: owed.map((m) => m.name), reason: why }, answer };
 };
@@ -208,15 +215,29 @@ type Target = {
 	readonly commit: string;
 };
 
+/** `cases` go to the developer with the question whether to accept. */
 const ready = (
 	{ file, commit }: AcceptPlace,
 	waived: Waived | null,
-): CommandResult => ({
-	status: "ok",
-	exitCode: 0,
-	summary: `ready to accept at ${short(commit)}: ${waived === null ? "every proof is on record" : "the developer accepted the gap"}`,
-	data: { decision: "ready", slice_file: file, commit },
-});
+	cases: readonly string[],
+): CommandResult => {
+	const isTold = cases.length > 0;
+	const proofs =
+		waived === null
+			? "every proof is on record"
+			: "the developer accepted the gap";
+	return {
+		status: "ok",
+		exitCode: 0,
+		summary: `ready to accept at ${short(commit)}: ${proofs}${isTold ? `; tell the developer that only some rows were red: ${cases.join("; ")}` : ""}`,
+		data: {
+			decision: "ready",
+			slice_file: file,
+			commit,
+			...(isTold ? { red_in_cases: [...cases] } : {}),
+		},
+	};
+};
 
 /** The acceptance of `target`: its plan, then its proofs, then the record. */
 const judged = (target: Target, options: Options): CommandResult => {
@@ -231,29 +252,30 @@ const judged = (target: Target, options: Options): CommandResult => {
 		cwd,
 		approvedAt: contract.at,
 	};
-	const { owed, notes } = missingAt(place);
-	if (owed.length === 0 && options.unproven !== undefined)
+	const shown = missingAt(place);
+	if (shown.owed.length === 0 && options.unproven !== undefined)
 		throw new UsageError(
 			`nothing is missing at ${short(commit)}: leave --unproven out`,
 		);
-	const result = decided(place, owed, options);
+	const result = decided(place, shown, options);
 	return {
 		...result,
-		diagnostics: [...(result.diagnostics ?? []), ...notes],
+		diagnostics: [...(result.diagnostics ?? []), ...shown.notes],
 	};
 };
 
 /** The decision once the proofs are read: refused, ready, or recorded. */
 const decided = (
 	place: AcceptPlace,
-	owed: readonly Missing[],
+	shown: Shown,
 	options: Options,
 ): CommandResult => {
 	const { file: sliceFile, commit, cwd } = place;
 	const { unproven: why, evidence } = options;
-	const waived = waivedOf(place, owed, why);
-	if (owed.length > 0 && waived === null) return owedRefusal(place, owed, why);
-	if (options.check) return ready(place, waived);
+	const waived = waivedOf(place, shown, why);
+	if (shown.owed.length > 0 && waived === null)
+		return owedRefusal(place, shown, why);
+	if (options.check) return ready(place, waived, shown.cases);
 	return resultFor(
 		sliceFile,
 		recordAcceptance(sliceFile, commit, cwd, {

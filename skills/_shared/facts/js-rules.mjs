@@ -14,6 +14,8 @@
 //   hole      a `${…}` directly in a template literal that is a call's argument
 //   block     a call or far call inside a loop, an `if`, a function with a name, or a
 //             callback of something that is no test or describe
+//   other     a call of any other name, in no test and no hook, that may register a test:
+//             a title or a function in its arguments, or a table before it
 //   guarded   a `test.skip(…)` or `test.fixme(…)` under an `if`, `switch`, `catch`,
 //             ternary or `&&` of its own function
 //   helper    one of those inside a function that has a name (it runs when that is called)
@@ -88,6 +90,31 @@ const ANNOTATION = {
 	},
 };
 
+const WRITTEN_FUNCTION = anyKind(["arrow_function", "function_expression"]);
+/** A callee that is a table's: `dbTest.each(…)`, `` dbTest.for`…` ``. */
+const TABLE_CALL = String.raw`(?s)\.\s*(?:each|for)\s*[(<${"`"}]`;
+/** Calls that register no test, whatever stands in them. */
+const NO_TEST_CALL = {
+	field: "function",
+	regex: String.raw`^(?:(?:it|test)\s*\.\s*)?(?:before|after|around)(?:Each|All)$|^(?:vi|jest)\s*\.`,
+};
+/** A test, but no `test.describe`: what stands in its body registers none. */
+const IN_TEST = {
+	all: [
+		{
+			has: {
+				field: "function",
+				regex: `^(?:${[...TEST_HEADS].join("|")})(?:[^\\w$]|$)`,
+			},
+		},
+		{
+			not: {
+				has: { field: "function", regex: String.raw`^test\s*\.\s*describe\b` },
+			},
+		},
+	],
+};
+
 const RULES = {
 	call: {
 		kind: "call_expression",
@@ -141,6 +168,36 @@ const RULES = {
 							not: { any: [{ has: NEAR }, { has: FAR }] },
 						},
 					],
+				},
+			},
+		],
+	},
+	other: {
+		kind: "call_expression",
+		all: [
+			{
+				has: argument(1, {
+					pattern: "$FIRST",
+					not: anyKind(["arrow_function", "function_expression"]),
+				}),
+			},
+			{
+				any: [
+					{ has: argument(1, anyKind(["string", "template_string"])) },
+					{ has: argument(2, WRITTEN_FUNCTION) },
+					{ has: argument(3, WRITTEN_FUNCTION) },
+					{ all: [BODY, { inside: { kind: "expression_statement" } }] },
+					{ has: { field: "function", regex: TABLE_CALL } },
+				],
+			},
+			{ not: { any: [{ has: NEAR }, { has: NO_TEST_CALL }] } },
+			{
+				not: {
+					inside: {
+						stopBy: "end",
+						kind: "call_expression",
+						any: [{ has: NO_TEST_CALL }, IN_TEST],
+					},
 				},
 			},
 		],
