@@ -135,7 +135,7 @@ const BUILT_IN = new Set([
 	"setTimeout",
 	"vi",
 ]);
-/** `import … from "x"` and `const … = require("x")`: the names and the module. */
+/** A static import with `from`, and a `const` that takes a require: the names and the module. */
 const IMPORTS = [
 	/\bimport\s+([^;'"]*?)\s+from\s*(['"])([^'"]+)\2/g,
 	/\b(?:const|let|var)\s+([^;=]*?)\s*=\s*(?:await\s+import|require)\s*\(\s*(['"])([^'"]+)\2/g,
