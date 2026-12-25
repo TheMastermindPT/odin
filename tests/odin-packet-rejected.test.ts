@@ -717,6 +717,30 @@ describe("odin packet: Already rejected from mechanism options", () => {
 		TEST_TIMEOUT,
 	);
 
+	it(
+		"11n. the `model:` line that says which model answered is expected; one with no single model is not",
+		() => {
+			const r = repo();
+			const said = (model: string) => {
+				r.put(
+					OPT,
+					optionsFile(
+						[optionRow(1, "lock file", "src/a.ts:5")],
+						[`model: ${model}`, "chosen: author"],
+					),
+				);
+				const env = r.packet();
+				expect(rejected(env).entries).toHaveLength(1);
+				return env.diagnostics.filter((d) => d.includes(OPT));
+			};
+			expect(said("fable")).toEqual([]);
+			expect(said("fable or opus")[0]).toContain(
+				"first: `model: fable or opus`",
+			);
+		},
+		TEST_TIMEOUT,
+	);
+
 	it.each(["a queue per cart", "none"])(
 		"11m. a run with no scout reply (author before: %s) is named, never a bad file",
 		(before) => {

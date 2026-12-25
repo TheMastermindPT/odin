@@ -4,6 +4,10 @@ All notable changes to Odin are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **`models.mechanism_scout` in `.odin/config.json`:** the model the mechanism scout is started with in this project (`sonnet`, `opus`, `haiku` or `fable`). `odin packet --mode scout` names it in `data.model` and in `next`, `odin config model mechanism_scout` prints it for a scout whose packet is written by hand, and the guides say to pass it to the Agent tool. The saved file of a run now has a `model:` line that says which model answered. Without the key the scout runs on its own model, `opus`, as before.
+
 ## [0.4.1] - 2026-12-25
 
 ### Added

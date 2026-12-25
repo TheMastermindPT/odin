@@ -288,7 +288,7 @@ const OPTION_ROW =
 	/^OPTION (\d+) \| (.+?) \| fails when: (.*?) \| fails at: (.*?) \| switch cost: .*? \| grounding: .*$/;
 /** What an options file must hold, and the guide that shows it. */
 const OPTIONS_FORMAT =
-	"expected the scout's `OPTION <n> | <mechanism> | fails when: ... | fails at: <path:line or n/a> | switch cost: ... | grounding: ...` rows unchanged, then `options: <k>`, then `chosen: OPTION <n>` or `chosen: author`, with the optional lines `author before: <mechanism>` first and `outcome: <kept, improved, switched or first choice>` last, and no free prose; see Mechanism Options in skills/_shared/dimension-sweep-and-checkpoint.md";
+	"expected the scout's `OPTION <n> | <mechanism> | fails when: ... | fails at: <path:line or n/a> | switch cost: ... | grounding: ...` rows unchanged, then `options: <k>`, then `chosen: OPTION <n>` or `chosen: author`, with the optional lines `author before: <mechanism>` first, `model: <model>` after the rows and `outcome: <kept, improved, switched or first choice>` last, and no free prose; see Mechanism Options in skills/_shared/dimension-sweep-and-checkpoint.md";
 const OPTION_START = /^\W*OPTION\s+\d+\b/;
 // A misspelled row: a row's own fields, or a word like `OPTION` with a number.
 const ROW_LIKE = /\|\s*fails (?:when|at):|^\W*opt\w*\s*#?\d+\s*[|:.)-]/i;
@@ -297,6 +297,8 @@ const TRAILER = /^(?:anchored|fewer than two real options):/;
 // The author's own lines: the mechanism held before the scout ran, and what came of it.
 const AUTHOR_BEFORE = /^author before:\s*\S/;
 const OUTCOME = /^outcome:\s*(?:kept|improved: \S.*|switched|first choice)\s*$/;
+// The model the scout answered with.
+const MODEL = /^model:\s*\S+$/;
 const OPTION_COUNT = /^options:\s*(\d+)$/;
 const CHOSEN = /^chosen:\s*(.*?)\s*$/;
 const LOCATION = /^`?(.+?):(\d+)(?:-(\d+))?`?$/;
@@ -407,8 +409,8 @@ const quoted = (line: Line): string => {
 };
 
 const isExpected = (line: Line): boolean =>
-	[/^$/, OPTION_COUNT, CHOSEN, TRAILER, AUTHOR_BEFORE, OUTCOME].some((re) =>
-		re.test(line),
+	[/^$/, OPTION_COUNT, CHOSEN, TRAILER, AUTHOR_BEFORE, MODEL, OUTCOME].some(
+		(re) => re.test(line),
 	);
 
 /** What the guide does not allow in an options file whose rows were read anyway. */

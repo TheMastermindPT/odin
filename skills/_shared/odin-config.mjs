@@ -80,6 +80,10 @@
 // runs with the changed files where its placeholders name them (mutation-words.mjs). Null
 // when left out.
 //
+// `models` holds `{ mechanism_scout? }`: the model the scout is started with, one the Agent
+// tool takes (AGENT_MODELS), in place of its agent file's own. `odin packet --mode scout`
+// and `odin config model` print it. Null when left out: the agent's own.
+//
 // Neither command runs in a shell. One that needs it (`&&`, `>`) is read like any other
 // here, so that it stops no reader of another key: what runs, proves or shows a command
 // refuses it (shell-need.mjs commandProblem).
@@ -97,8 +101,8 @@
 // parseConfigJson, findOdinConfig, loadOdinConfig, sharedNote, configFileOf, crossOnlyIn,
 // matchesGlob, isGlob, isRootRelative, isFolder, isRatchetId, allowsFinding, and the
 // vocabularies src/config-schema.ts builds the config's JSON
-// Schema from: RUNNER_NAMES, GUIDANCE_MODES, RATCHET_DIRECTIONS, MATURITY_LEVELS and
-// every *_KEYS list.
+// Schema from: RUNNER_NAMES, GUIDANCE_MODES, RATCHET_DIRECTIONS, MATURITY_LEVELS,
+// AGENT_MODELS and every *_KEYS list.
 
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -132,6 +136,7 @@ export const TOP_KEYS = [
 	"maturity",
 	"suite",
 	"mutation",
+	"models",
 ];
 export const ENTRY_KEYS = ["match", "runner", "root"];
 
@@ -857,6 +862,27 @@ const mutationOf = (section) => {
 	return { command };
 };
 
+// `models`: the model an agent is started with (see the header), one key per role.
+export const AGENT_MODELS = ["sonnet", "opus", "haiku", "fable"];
+const MODELS_DEFAULTS = { mechanism_scout: null };
+export const MODELS_KEYS = Object.keys(MODELS_DEFAULTS);
+const MODELS_EXAMPLE = ` — example: ${JSON.stringify({ mechanism_scout: "fable" })}`;
+
+const MODELS_FIELDS = MODELS_KEYS.map((key) => [
+	key,
+	(value) => AGENT_MODELS.includes(value),
+	(value) =>
+		`must be one of ${AGENT_MODELS.join(", ")}, got ${JSON.stringify(value)}`,
+]);
+
+/** The checked `models` section, each role left out at null. */
+const modelsOf = (section) => {
+	if (!isObject(section)) throw new OdinConfigError("models must be an object");
+	rejectUnknownKey("models", section, MODELS_KEYS);
+	rejectBadField("models", section, MODELS_FIELDS);
+	return { ...MODELS_DEFAULTS, ...section };
+};
+
 /** `text` parsed as JSON; throws an OdinConfigError when it is not JSON. The parser's
     message keeps its first line up to any quoted excerpt of the text, which could
     hold a secret. One leading byte order mark, which Windows PowerShell writes, is
@@ -925,6 +951,7 @@ export const parseOdinConfig = (text) => {
 		maturity: maturityOf(config.maturity),
 		suite: withExample(suiteOf, SUITE_EXAMPLE)(config.suite ?? {}),
 		mutation: withExample(mutationOf, MUTATION_EXAMPLE)(config.mutation ?? {}),
+		models: withExample(modelsOf, MODELS_EXAMPLE)(config.models ?? {}),
 	};
 };
 
@@ -1082,6 +1109,7 @@ export const loadOdinConfig = (root) => {
 			maturity: DEFAULT_MATURITY,
 			suite: { command: null },
 			mutation: { command: null },
+			models: { ...MODELS_DEFAULTS },
 		};
 	return inMain(main, () => {
 		const config = parseOdinConfig(text);

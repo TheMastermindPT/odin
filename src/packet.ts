@@ -4,7 +4,9 @@
 // receives (docs/design/w1-cli-and-slices.md section 4). An action command (no verdict):
 // exit 0 ok, exit 2 broken with data null. `--mode scout [--trigger <reason>]
 // [--seam-fit <line>] [--do-not-read <path>]...` builds the mechanism scout's
-// problem-only packet instead (packet-scout.ts); everything below is the review packet.
+// problem-only packet instead (packet-scout.ts), and `data.model` and `next` name the model
+// `models.mechanism_scout` of .odin/config.json gives the scout (null: the agent's own);
+// everything below is the review packet.
 //
 // `data.rendered` is the packet, byte-identical for the same call on the same
 // repository state: no time, and no path outside the repository except the canonical
@@ -52,6 +54,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { foundPath } from "../skills/_shared/main-checkout.mjs";
+import { AGENT_MODELS } from "../skills/_shared/odin-config.mjs";
 import { fillContext, type Need } from "./call-context.ts";
 import {
 	type Command,
@@ -90,7 +93,7 @@ import {
 	SECTION_STATUSES,
 } from "./packet-model.ts";
 import { KINDS } from "./packet-rejected-sources.ts";
-import { scoutPacket } from "./packet-scout.ts";
+import { type ScoutData, scoutPacket } from "./packet-scout.ts";
 import {
 	contractSection,
 	developerContextSection,
@@ -184,6 +187,7 @@ const SCOUT_DATA_SCHEMA = schema.object(
 		base: schema.oneOf(schema.string(), schema.null()),
 		seam: LIST,
 		do_not_read: LIST,
+		model: schema.oneOf(schema.oneOfValues(AGENT_MODELS), schema.null()),
 		packet_bytes: schema.integer(),
 		packet_sha256: schema.string(),
 		packet_path: schema.string(),
@@ -196,6 +200,7 @@ const SCOUT_DATA_SCHEMA = schema.object(
 		"base",
 		"seam",
 		"do_not_read",
+		"model",
 		"packet_bytes",
 		"packet_sha256",
 		"rendered",
@@ -460,13 +465,18 @@ const run = (args: readonly string[], cwd: AbsPath): CommandResult => {
 		},
 		diagnostics: notes,
 		...(options.context === undefined ? {} : { context: options.context }),
-		next: packetNext(options.mode, packetPath.packet_path),
+		next: `none (hand ${packetPath.packet_path ?? "data.rendered"} to ${readerOf(data)})`,
 	};
 };
 
-/** The next step after a packet: handing it on, which no odin command does. */
-const packetNext = (mode: string, path: string | undefined): string =>
-	`none (hand ${path ?? "data.rendered"} to the ${mode === "scout" ? "mechanism scout" : "reviewers"})`;
+/** Who reads a packet, which no odin command starts: the reviewers, or the mechanism scout
+    with the model the project's config gives it. */
+const readerOf = (data: { readonly mode: string } | ScoutData): string => {
+	if (!("model" in data)) return "the reviewers";
+	return data.model === null
+		? "the mechanism scout"
+		: `the mechanism scout, started with the Agent tool's model: "${data.model}"`;
+};
 
 export const packetCommand: Command = {
 	name: "packet",

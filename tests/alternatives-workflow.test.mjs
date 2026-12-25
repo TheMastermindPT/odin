@@ -109,6 +109,20 @@ describe("alternative mechanisms in odin's workflow (S11-odin-alternatives)", ()
 		);
 	});
 
+	it("both ways to start a scout pass the project's model to the Agent tool, and the run says which model answered", () => {
+		check(
+			rows(SWEEP, [
+				/When `data\.model` names a model \(`next` says it too\), pass it as the Agent tool's `model`; when it is `null`, pass none/,
+				/`model: <model>`: the one you passed to the Agent tool, or the agent's own/,
+			]),
+		);
+		check(
+			rows(DISPATCH, [
+				/run `odin config model mechanism_scout` and pass its `data\.model` as the Agent tool's `model` \(none when it is `null`\)/,
+			]),
+		);
+	});
+
 	it("W2a-S6: a `fails at: n/a` rejection is structural or ungrounded, told apart by its scenario, and neither is ever verified", () => {
 		check(
 			rows(SWEEP, [
