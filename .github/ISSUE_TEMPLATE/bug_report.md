@@ -14,7 +14,7 @@ A short, clear description of what went wrong and what you expected instead.
 
 ## Where
 
-- Odin version: (e.g. `0.4.0`)
+- Odin version: (e.g. `0.4.1`)
 - Component: (e.g. `reprove-red.mjs`, `slice-preflight.mjs`, `approve-outward-actions.mjs`, `/odin:implement`)
 - OS & shell: (e.g. Windows 11 PowerShell / macOS zsh / Ubuntu bash)
 - Node.js version: (`node -v`)

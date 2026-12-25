@@ -19,7 +19,7 @@ describe("release version", () => {
 	const version = json("package.json").version;
 
 	it("package.json carries the release version", () => {
-		expect(version).toBe("0.4.0");
+		expect(version).toBe("0.4.1");
 	});
 
 	it("the plugin manifest carries the same version", () => {
