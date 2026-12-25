@@ -100,7 +100,7 @@ type Start = {
 };
 
 const speakIn = (language: string): string =>
-	`The developer's language is ${language}: write every question, with its header, labels and descriptions, and every message to the developer in it. Code, documents and commit messages stay as the project has them, and so does the word ${QUESTION}.`;
+	`The developer's language is ${language}: write every question, with its header, labels and descriptions, and every message to the developer in it. Option labels that a skill asks for word for word (\`Accept\`, \`Request changes\`, \`Approve and build\` and the like) stay in English, since only they count as an answer: say in the description, in ${language}, what each one does. Code, documents and commit messages stay as the project has them, and so does the word ${QUESTION}.`;
 
 /** What every turn of a session is told besides its prompt. */
 const tellAll = ({ lead, language }: Start): string =>
