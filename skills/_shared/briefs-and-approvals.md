@@ -117,6 +117,10 @@ about one slice covers that slice only: note it in that slice's `## Developer Co
 never write the feature line, and ask again for the next slice. An `intent.md` approved
 without the heading gets no line either; keep the answer in the slice file.
 
+While `odin night` is on, a session of `odin run` writes neither line: turning the night on
+allows its local commits, and a slice whose contract waits for approval is built only as a
+trial, on its own branch (`odin-commands.md`, **The Night**).
+
 ## Slice Candidate Acceptance
 
 `odin approve record` approves what a slice must do; `odin accept` records that the

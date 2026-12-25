@@ -4,6 +4,20 @@ All notable changes to Odin are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **A night that goes on:** while `odin night` is on, `odin run` no longer stops at what can be settled without you. A session takes the fix it recommends for a review's finding, and every reviewer reads the fix; it takes the recommended way on, and a product choice only when it can be undone inside its slice. When the rules leave a question to you, it stays open and that feature stops. A missing review, a failed proof and a session that broke off go to a session again, a limited number of times. No proof, review or test is shorter than by day.
+- **Building on what waits for you:** at night the next slice is designed and built on one whose proofs are complete and whose reviews are clear, though you have not accepted it. When the plan names no other slice, the deep review runs. `odin next --suppose-accepted` and `--suppose-approved <slice>` show what would come next if you had said yes; they write nothing.
+- **A trial slice:** when only the contract of the next slice waits for your approval, and every reviewer read it without a blocker, the night builds it on a branch of its own, `trial/<feature>-<slice>`. It stays unapproved in every record. Approve the contract unchanged in the morning, and its proofs count and `odin run` moves the feature's branch to it. One slice deep.
+- **What was chosen without you is in the question where you say yes:** `odin night took` records each choice, with what else there was, why, and what undoing it costs. `odin next`, `odin accept` and every accept or approval question of `odin run` tell it with the commits that rest on it, and `odin night choices` lists all. Each product choice has a question of its own first, "Keep it" or "Turn it round"; `odin accept` and `odin approve record` refuse until you answered. One that you turn round goes to a session.
+- **`odin night on --cross`:** lets the sessions of `odin run` send to the second model for that night. Without it they go on and say that this review was left out.
+
+### Changed
+
+- **An approval or acceptance at night needs your own yes:** in a session of `odin run`, `odin approve record` and `odin accept` refuse while the night is on, unless you gave that very answer in the last 15 minutes. Such a session cannot turn the night on or off.
+- **The introduction of the night** is shown once more, since the night does more than before.
+- **`odin run` takes up to 500 steps at night** when `--max-steps` is not given, 10 by day as before.
+
 ## [0.4.1] - 2026-12-25
 
 ### Added
