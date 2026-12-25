@@ -1,12 +1,14 @@
 // run-decision.ts: the decisions of `odin run` that no session asked, such as whether the
 // developer accepts a slice. No list of them is stored: `odin next` gives them again for
 // as long as they are owed, so a closed window loses none. One is
-//   named      by an id, `3f9a1c2e.d`, made of the worktree, the step, its commit and the
-//              contracts or commits that a yes would cover (run-asked.ts), so it stays the
-//              same until one of them changes;
+//   named      by an id, `3f9a1c2e.d`, made of the worktree, the step, its commit, the
+//              contracts or commits that a yes would cover (run-asked.ts) and the notes
+//              below, so it stays the same until one of them changes;
 //   asked      as an input of AskUserQuestion whose header is the id, and whose options
 //              begin with their number: "1. Accept". A window may put the question and the
-//              descriptions in the developer's language, never the labels;
+//              descriptions in the developer's language, never the labels. The question of
+//              an acceptance ends with what the proofs cannot settle (`decision_notes` of
+//              `odin next`), for the developer to judge;
 //   answered   in the window, whose cycle hook keeps the answer with that header, whatever
 //              the language or the words of the question (hooks/record-cycle-event.mjs);
 //   kept       by keepDecision: the answer moves from the window's checkout to the worktree
@@ -238,7 +240,11 @@ export const decisionOf = (root: AbsPath, plan: Plan): Decision | null => {
 	const asks = choices.find((one) => one.grants !== null)?.grants ?? null;
 	const own = { feature, file: fileOf(root, file), asks };
 	const scope = askedAbout(root, { ...own, toApprove: plan.toApprove });
-	const text = `${questionOf(plan, decision, choices)}${coversText(scope)}`;
+	const notes = asks === "accept" ? plan.decisionNotes : [];
+	const text = [
+		`${questionOf(plan, decision, choices)}${coversText(scope)}`,
+		...notes,
+	].join(" ");
 	return {
 		label,
 		state,
@@ -252,6 +258,8 @@ export const decisionOf = (root: AbsPath, plan: Plan): Decision | null => {
 			label,
 			next,
 			[Object.entries(scope.contracts ?? {}), scope.commits],
+			// A yes given before a note was there is none to the question that holds it.
+			...notes,
 		]),
 	};
 };

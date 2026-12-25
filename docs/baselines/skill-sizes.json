@@ -78,10 +78,10 @@
 	},
 	{
 		"skill": "implement",
-		"skill_md_bytes": 22245,
+		"skill_md_bytes": 22308,
 		"references_bytes": 0,
-		"total_bytes": 22245,
-		"est_tokens": 5562
+		"total_bytes": 22308,
+		"est_tokens": 5577
 	},
 	{
 		"skill": "init",
@@ -134,9 +134,9 @@
 	},
 	{
 		"skill": "validate",
-		"skill_md_bytes": 23482,
+		"skill_md_bytes": 23480,
 		"references_bytes": 4942,
-		"total_bytes": 28424,
+		"total_bytes": 28422,
 		"est_tokens": 7106
 	},
 	{

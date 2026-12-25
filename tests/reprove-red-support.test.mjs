@@ -273,8 +273,15 @@ const jsOnly = (repo) => {
 };
 
 /** The refusal of a file inside a `src` folder (reprove-red-src-support.test.mjs). */
-const unnamed = (path) =>
-	`--support ${path}: a file inside src is overlaid only when the approved contract of the slice names it (no slice file tells which contract: name it with --slice-file): add "  - Test support: \`${path}\`" under the behavior whose test needs it, and have the contract approved again`;
+const unnamed = (path, ...mentions) =>
+	`--support ${path}: a file inside src is overlaid only when the slice's own approved contract names it (no slice file tells which contract: name it with --slice-file). If the application does not use it, add "  - Test support: \`${path}\`" under the behavior whose test needs it, and have the contract approved again. ${mentions.length ? `Mentioned in: ${mentions.join(", ")}` : "No other file mentions its name; Odin cannot rule out a use."}`;
+
+const HELPER_IN_SRC = [
+	"a JS helper in a test folder under src/, in a JS run",
+	"src/demo/tests/helpers.ts",
+	jsOnly,
+	unnamed("src/demo/tests/helpers.ts", "tests/helpers.py", "tests/helpers.ts"),
+];
 
 describe("a --support path that is not a changed support file of the run is a broken call", () => {
 	it.each([
@@ -294,7 +301,7 @@ describe("a --support path that is not a changed support file of the run is a br
 			"a production file in a test folder under src/",
 			"src/demo/test/utils.py",
 			undefined,
-			unnamed("src/demo/test/utils.py"),
+			unnamed("src/demo/test/utils.py", "src/demo/testing/utils.py"),
 		],
 		[
 			"a test file",
@@ -336,7 +343,7 @@ describe("a --support path that is not a changed support file of the run is a br
 			"support code in a src testing folder, in a Python run",
 			"src/demo/testing/utils.py",
 			undefined,
-			unnamed("src/demo/testing/utils.py"),
+			unnamed("src/demo/testing/utils.py", "src/demo/test/utils.py"),
 		],
 		[
 			"support code in a src fixtures folder, in a Python run",
@@ -354,13 +361,13 @@ describe("a --support path that is not a changed support file of the run is a br
 			"a JS helper in a src testing folder, in a JS run",
 			"src/testing/clock.ts",
 			jsOnly,
-			unnamed("src/testing/clock.ts"),
+			unnamed("src/testing/clock.ts", "packages/app/src/testing/clock.ts"),
 		],
 		[
 			"a JS helper in a nested src testing folder, in a JS run",
 			"packages/app/src/testing/clock.ts",
 			jsOnly,
-			unnamed("packages/app/src/testing/clock.ts"),
+			unnamed("packages/app/src/testing/clock.ts", "src/testing/clock.ts"),
 		],
 		[
 			"production code under src/, in a JS run",
@@ -374,12 +381,7 @@ describe("a --support path that is not a changed support file of the run is a br
 			jsOnly,
 			"--support tests/a.test.ts: not support code for this run (only changed test-support files can be overlaid)",
 		],
-		[
-			"a JS helper in a test folder under src/, in a JS run",
-			"src/demo/tests/helpers.ts",
-			jsOnly,
-			unnamed("src/demo/tests/helpers.ts"),
-		],
+		HELPER_IN_SRC,
 		[
 			"a JS helper in a Python run",
 			"tests/helpers.ts",

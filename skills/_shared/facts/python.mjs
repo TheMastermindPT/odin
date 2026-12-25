@@ -53,18 +53,16 @@ const answerOf = (res) => {
 
 /** The facts of every `{ key, text }` source from one call of `python` (its launcher
     `args` first, `-3` for `py`): `{ status: "ok", python (its version), files: Map(key ->
-    file facts) }`, or `{ status: "broken", why }`. `want` is what to read of each: its
-    `tests`, or its `imports`. `spawn` stands in for spawnSync in tests. */
+    file facts) }`, or `{ status: "broken", why }`. `spawn` stands in for spawnSync in
+    tests. */
 export const runPythonFacts = ({
 	python,
 	args = [],
 	sources,
 	cwd,
-	want = "tests",
 	spawn = spawnSync,
 }) => {
 	const input = JSON.stringify({
-		want,
 		sources: sources.map(({ key, text }) => ({ key, text })),
 	});
 	const answer = answerOf(

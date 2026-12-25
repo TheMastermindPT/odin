@@ -92,8 +92,8 @@ export type ProofRecord = {
 	/** The worst green half of a red run (green-half.ts), null when nothing was red; absent
 	    on a pin, a broken run and a line from before both halves were asked for. */
 	readonly green_half?: string | null;
-	/** Which production code could also use a file inside `src` that the run overlaid as test
-	    support (src-support.mjs); absent when there is nothing to say. */
+	/** What the developer must know of each file inside `src` that the run overlaid as test
+	    support (src-support.mjs); absent when it overlaid none. */
 	readonly support_notes?: readonly string[];
 	/** A preflight line's counts (proof-log.ts preflightOf); null on any other. */
 	readonly preflight?: {

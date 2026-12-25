@@ -8,10 +8,6 @@
 # or {"status": "broken", "why": "SyntaxError line 7 (Python 3.12)"}: a file the parser
 # cannot read (a syntax error, a null byte, a nesting too deep: MemoryError or
 # RecursionError) is broken alone. A leading UTF-8 BOM is dropped.
-# With `"want": "imports"` beside the sources an entry is {"status": "ok", "imports": [...]}
-# instead: per import statement its line, `level` (the dots of a relative one) and the
-# module `names` it may be of; per load by a name worked out while it runs its line and the
-# text that name starts with (`start`); `typing` true under `if TYPE_CHECKING:`.
 # It only parses text with `ast`: it never imports, runs or reads project code.
 
 import ast
@@ -130,90 +126,13 @@ def read_facts(text):
     return out
 
 
-LOADERS = ("import_module", "__import__")
-WALKERS = ("walk_packages", "iter_modules")
-
-
-def is_typing_only(node):
-    """True for an `if TYPE_CHECKING:`, whose body no run reads."""
-    return isinstance(node, ast.If) and (dotted(node.test) or "").split(".")[-1] == "TYPE_CHECKING"
-
-
-def imported(node):
-    """The modules an import statement may name: each, and each name taken from one."""
-    if isinstance(node, ast.Import):
-        return 0, [alias.name for alias in node.names]
-    module = node.module or ""
-    names = [alias.name for alias in node.names if alias.name != "*"]
-    inside = ["%s.%s" % (module, name) if module else name for name in names]
-    return node.level, ([module] if module or node.level else []) + inside
-
-
-def start_of(node):
-    """The text a computed string starts with, "" when nobody can tell."""
-    while isinstance(node, ast.BinOp):
-        node = node.left
-    if isinstance(node, ast.JoinedStr) and node.values:
-        node = node.values[0]
-    is_text = isinstance(node, ast.Constant) and isinstance(node.value, str)
-    return node.value if is_text else ""
-
-
-def loaded(node):
-    """What a call loads by name, or None for a call that loads nothing."""
-    name = (dotted(node.func) or "").split(".")[-1]
-    if name in WALKERS:
-        return {"line": node.lineno, "start": ""}
-    if name not in LOADERS:
-        return None
-    first = node.args[0] if node.args else None
-    # A relative name is one of a package nobody can tell from here.
-    text = start_of(first).partition(".")[0] and start_of(first)
-    if text and isinstance(first, ast.Constant):
-        return {"line": node.lineno, "level": 0, "names": [text]}
-    return {"line": node.lineno, "start": text}
-
-
-def import_of(node):
-    """What one node imports or loads, or None."""
-    if isinstance(node, (ast.Import, ast.ImportFrom)):
-        level, names = imported(node)
-        return {"line": node.lineno, "level": level, "names": names}
-    return loaded(node) if isinstance(node, ast.Call) else None
-
-
-def parts_of(node, typing):
-    """The nodes in `node`, each with whether only a type checker reads it."""
-    if not is_typing_only(node):
-        return [(child, typing) for child in ast.iter_child_nodes(node)]
-    return [(child, True) for child in node.body] + [(child, typing) for child in node.orelse]
-
-
-def collect_imports(node, typing, out):
-    """Every import statement and load by name in `node`, with its line."""
-    for child, is_typing in parts_of(node, typing):
-        found = import_of(child)
-        if found is not None:
-            out.append(dict(found, typing=is_typing))
-        collect_imports(child, is_typing, out)
-
-
-def read_imports(text):
-    out = []
-    collect_imports(ast.parse(text[1:] if text.startswith("\ufeff") else text), False, out)
-    return {"status": "ok", "imports": out}
-
-
-READERS = {"tests": read_facts, "imports": read_imports}
-
-
 def broken(why):
     return {"status": "broken", "why": "%s (Python %s)" % (why, version())}
 
 
-def facts_of(text, read):
+def facts_of(text):
     try:
-        return read(text)
+        return read_facts(text)
     except SyntaxError as error:
         return broken("SyntaxError line %s" % error.lineno)
     except (ValueError, MemoryError, RecursionError) as error:
@@ -222,8 +141,7 @@ def facts_of(text, read):
 
 def main():
     request = json.loads(sys.stdin.buffer.read().decode("utf-8"))
-    read = READERS[request.get("want", "tests")]
-    files = {source["key"]: facts_of(source["text"], read) for source in request["sources"]}
+    files = {source["key"]: facts_of(source["text"]) for source in request["sources"]}
     answer = {"status": "ok", "python": sys.version.split()[0], "files": files}
     sys.stdout.buffer.write(json.dumps(answer).encode("ascii") + b"\n")
 

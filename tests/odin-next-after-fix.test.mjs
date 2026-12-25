@@ -14,6 +14,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
+import { realPosix } from "../skills/_shared/real-path.mjs";
+import { decisionOf, planAt } from "../src/run-decision.ts";
 import { fakeClaude } from "./helpers/fake-claude.mjs";
 import {
 	approved,
@@ -294,8 +296,16 @@ describe("a slice approved after a review fix", () => {
 			expect(data.state).toBe("accept-again");
 			for (const said of [...gap.proofs, gap.reason])
 				expect(ask).toContain(said);
-			const check = odin(dir, ["accept", S1, "--commit", F, "--check"]);
-			expect(check.envelope.summary).toContain(gap.reason);
+			// `odin run` asks it with the same words, once.
+			const { asked } = decisionOf(realPosix(dir), planAt(dir, []));
+			const { question } = JSON.parse(asked).questions[0];
+			expect(question.split(gap.reason)).toHaveLength(2);
+			const { summary, data: checked } = odin(dir, [
+				...["accept", S1, "--commit", F, "--check"],
+			]).envelope;
+			const note = `s1 was accepted before without proof of ${gap.proofs[0]}: ${gap.reason}.`;
+			expect(checked.decision_notes).toEqual([note]);
+			expect(summary).toContain(note);
 			const done = accept(dir, S1, F).data;
 			expect(done).toMatchObject({ decision: "recorded", unproven: gap });
 			const [first] = status(dir).envelope.data.features[0].slices;

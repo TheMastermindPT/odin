@@ -1,19 +1,16 @@
 // src-support.mjs: when `--support` may write a changed file inside a `src` folder into a
 // re-proof's scratch copy (reprove-support.mjs). The copy holds the base's code, so
-// production code written there would run the slice's own code and prove nothing, and no
-// name and no search shows for sure that a file is only for tests. So the developer says
-// it: the file is taken only when a `Test support:` line of the slice's approved contract
-// names it (approved-retirements.mjs approvedSupport).
-//
-// Odin's search for who uses the file (module-users.mjs) never allows it. A production file
-// that certainly imports it refuses it, whatever the contract says; a use that nobody can
-// tell is named, in the refusal and in the note of an overlay, for the developer to judge.
+// production code written there would run the slice's own code and prove nothing. Odin
+// does not check who uses the file: no search for that is ever complete. The developer
+// says it: the file is taken only when a `Test support:` line of the slice's own approved
+// contract names it (approved-retirements.mjs approvedSupport), and every time with a note
+// of what that means and of the files that mention its name, for the developer to judge.
 //
 // Importable-only: no CLI, no isMain.
 // Importable: isSrcCode, srcSupport.
 
-import { basename } from "node:path";
-import { usersOf } from "./module-users.mjs";
+import { spawnSync } from "node:child_process";
+import { basename, dirname, posix } from "node:path";
 import { extOf, isTest, JS_CODE_EXTS } from "./source-vocab.mjs";
 
 /** A path inside a `src` folder, at any depth (`packages/app/src/...` too). */
@@ -29,30 +26,53 @@ export const isSrcCode = (path, python) => {
 		: JS_CODE_EXTS.includes(extOf(path)) && !/(^|\/)__mocks__\//.test(path);
 };
 
-const SHOWN = 20;
-
-/** The first of `users`, with a count of the rest. */
-const listed = (users) => {
-	const more = users.length - SHOWN;
-	return `${users.slice(0, SHOWN).join(", ")}${more > 0 ? `, and ${more} more` : ""}`;
+/** The name others use for the file at `path`: its own without its endings, or its
+    folder's for an index file or a package's `__init__.py`. */
+const nameOf = (path) => {
+	const name = basename(path).replace(/(?<=.)\..*$/, "");
+	return ["index", "__init__"].includes(name) ? basename(dirname(path)) : name;
 };
 
-const NOT_NAMED = "it names no such file";
+/** The files at `commit` that hold the name of `path` as a whole word, without itself, the
+    tests and Odin's own files. */
+const mentionsOf = (path, { top, commit }) => {
+	const args = ["grep", "-l", "-z", "-w", "-i", "-F", "-e", nameOf(path)];
+	const res = spawnSync("git", [...args, commit, "--", ".", ":!.odin"], {
+		cwd: top,
+		encoding: "utf-8",
+		maxBuffer: 64 * 1024 * 1024,
+	});
+	const said = String(res.error?.message ?? res.stderr);
+	// Exit 1 with nothing said: no file.
+	if (res.status !== 0 && `${res.status}${said}` !== "1")
+		throw new Error(`git grep failed: ${said.split("\n")[0]}`);
+	return res.stdout
+		.split("\0")
+		.filter(Boolean)
+		.map((entry) => entry.slice(commit.length + 1))
+		.filter((file) => file !== path && !isTest(file));
+};
 
-/** Whether `--support` may overlay `path` (from the top folder), a changed file isSrcCode
-    takes: `{ why }` when it may not, else `{ note }`, null when no other use was found.
-    `named` is what the approved contract says: `{ isNamed, problem }`, `problem` why it
-    says nothing. `where` is usersOf's (module-users.mjs). */
-export const srcSupport = (path, { isNamed, problem = NOT_NAMED }, where) => {
-	const { certain, possible } = usersOf(path, where);
-	if (certain !== undefined)
+const SHOWN = 10;
+
+const mentionText = (files) => {
+	if (files.length === 0)
+		return "No other file mentions its name; Odin cannot rule out a use.";
+	const more = files.length - SHOWN;
+	const rest = more > 0 ? ` and ${more} more (${files.length} in all)` : "";
+	return `Mentioned in: ${files.slice(0, SHOWN).join(", ")}${rest}`;
+};
+
+/** Whether `--support` may overlay `path` (from the top folder `top`), a file isSrcCode
+    takes that `commit` changes: `{ note }` for the developer when `contract`, what
+    approvedSupport gives (its paths from the top folder), names it, else `{ why }`. */
+export const srcSupport = (path, { lines, problem }, at) => {
+	const mentions = mentionText(mentionsOf(path, at));
+	if (lines.some((line) => posix.normalize(line) === path))
 		return {
-			why: `production code uses it at ${certain.where} (${certain.user}), so it is never overlaid`,
+			note: `\`${path}\` was written over the base as test support, as the contract says. If the application uses it, this proof does not count. ${mentions}`,
 		};
-	const users = `could also be used by ${listed(possible)}`;
-	if (isNamed)
-		return { note: possible.length ? `support ${path} ${users}` : null };
 	return {
-		why: `a file inside src is overlaid only when the approved contract of the slice names it (${problem}): add "  - Test support: \`${path}\`" under the behavior whose test needs it, and have the contract approved again${possible.length ? `; it ${users}` : ""}`,
+		why: `a file inside src is overlaid only when the slice's own approved contract names it (${problem ?? "it names no such file"}). If the application does not use it, add "  - Test support: \`${path}\`" under the behavior whose test needs it, and have the contract approved again. ${mentions}`,
 	};
 };

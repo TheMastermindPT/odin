@@ -88,6 +88,9 @@ export type ProofRead =
 	| { readonly broken: readonly string[] }
 	| {
 			readonly rows: ReturnType<typeof readShards>["rows"];
+			/** What the runs asked about so far leave for the developer to judge before they
+			    accept, each a sentence or more of its own. */
+			readonly decisionNotes: ReadonlySet<string>;
 			/** The newest preflight line of the contract at the commit, else null. */
 			readonly preflightAt: (at: At) => PreflightLine | null;
 			/** Every preflight line of the contract, newest first, also of what it promised
@@ -216,6 +219,9 @@ class Record {
 	readonly placed: readonly Placed[];
 	readonly doubts: readonly Doubt[];
 	readonly note: Note;
+	/** What the runs that counted cannot settle, such as a file inside `src` they overlaid
+	    as test support: it takes nothing from the proof, the developer judges it. */
+	readonly decisionNotes = new Set<string>();
 
 	constructor(placed: readonly Placed[], doubts: readonly Doubt[], note: Note) {
 		this.placed = [...placed].sort(newestFirst);
@@ -280,8 +286,10 @@ class Record {
 			);
 		const found = this.newest(lines.filter(({ line }) => isRunOf(line, ask)));
 		if (found === undefined) return null;
-		// For the developer to judge: it takes nothing from the proof.
-		for (const said of found.line.support_notes ?? []) this.note(said);
+		for (const said of found.line.support_notes ?? []) {
+			this.decisionNotes.add(said);
+			this.note(said);
+		}
 		return runStateOf(found.line, ask.test);
 	}
 
@@ -324,6 +332,7 @@ export const readProof = (cwd: string, note: Note = () => {}): ProofRead => {
 	const isPreflight = ({ line }: Placed) => line.kind === "preflight";
 	return {
 		rows,
+		decisionNotes: record.decisionNotes,
 		preflightAt: (at) => {
 			const found = record.newest(record.at(at).filter(isPreflight));
 			return found === undefined ? null : preflightOf(found);

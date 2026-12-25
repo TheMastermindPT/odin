@@ -55,6 +55,9 @@ export type AcceptPlace = {
 	/** The proofs it was accepted without before a review fix voided that, which are not
 	    asked for again. */
 	readonly kept?: Unproven | undefined;
+	/** What the proofs cannot settle and the developer must see before they accept, `kept`
+	    in words among it (missingAt gives it). */
+	readonly decisionNotes?: readonly string[];
 };
 
 /** The feature and index of the slice file, as status reads it. */
@@ -75,14 +78,15 @@ const sliceAt = (r: NextReads, { file }: AcceptPlace) => {
 };
 
 /** Every proof the slice at `place` still owes before it is accepted there, those it was
-    accepted without before, and what to tell beside it; throws an Unsure when that cannot
-    be told. */
+    accepted without before, and what to tell beside it (`decisionNotes` for the developer
+    who accepts); throws an Unsure when that cannot be told. */
 export const missingAt = (
 	place: AcceptPlace,
 ): {
 	readonly owed: Missing[];
 	readonly kept: Unproven | undefined;
 	readonly notes: readonly string[];
+	readonly decisionNotes: readonly string[];
 } => {
 	const r = readNext(place.worktree, place.cwd);
 	const { feature, index } = sliceAt(r, place);
@@ -92,7 +96,16 @@ export const missingAt = (
 		.flatMap((built) => missingOf(r.sliceLook, built));
 	const suite = missingSuite(gate, place.commit);
 	const kept = gate.keptGap(index, place.commit);
-	return { owed: [...owed, ...suite], kept, notes: [...r.notes] };
+	const told =
+		kept === undefined
+			? []
+			: [`${feature.slices[index]?.id} was ${keptText(kept)}.`];
+	return {
+		owed: [...owed, ...suite],
+		kept,
+		notes: [...r.notes],
+		decisionNotes: [...told, ...r.decisionNotes],
+	};
 };
 
 /** The full suite a merge of the target solved by hand still owes at `commit`, or above it
@@ -160,12 +173,16 @@ const gapText = (missing: readonly Missing[], why: string): string => {
 /** The question the developer answers to accept without `missing`, as AskUserQuestion
     takes it. */
 export const waiverQuestion = (
-	{ file, commit, kept }: Pick<AcceptPlace, "file" | "commit" | "kept">,
+	{
+		file,
+		commit,
+		decisionNotes = [],
+	}: Pick<AcceptPlace, "file" | "commit" | "decisionNotes">,
 	missing: readonly Missing[],
 	why: string,
 ) => ({
 	header: "No proof",
-	question: `Slice ${basename(file, ".md")} of feature ${basename(dirname(dirname(file)))} at commit ${short(commit)}: ${gapText(missing, why)}.${kept === undefined ? "" : ` It was ${keptText(kept)}.`} Accept the slice without it?`,
+	question: `Slice ${basename(file, ".md")} of feature ${basename(dirname(dirname(file)))} at commit ${short(commit)}: ${[`${gapText(missing, why)}.`, ...decisionNotes].join(" ")} Accept the slice without it?`,
 	options: [
 		{
 			label: WITHOUT,

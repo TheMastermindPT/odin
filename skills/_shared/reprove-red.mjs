@@ -99,10 +99,10 @@
 // `not overlaid` line (reprove-support.mjs): a path that leaves the repository, that the
 // commit did not change, that is a deleted, symlink or submodule entry, or that is not
 // the run's support code (isPythonSupportCode in a Python run, isJsTestHelper in any
-// other), or that is inside a `src` folder and not named as test support by the slice's
-// approved contract, or imported by production code (src-support.mjs), is a broken call.
-// The result's `supportOverlaid` lists them, sorted, and `supportNotes` (printed as
-// `diagnostic:` lines) says which production code could also use one inside `src`.
+// other), or that is inside a `src` folder and not named as test support by the slice's own
+// approved contract (src-support.mjs), is a broken call. The result's `supportOverlaid`
+// lists them, sorted, and `supportNotes` (printed as `diagnostic:` lines) says of each one
+// inside `src` that nobody checked who uses it, and which files mention its name.
 // A call that names tests (S3 report, issue draft 20261123-174308-8fd52ed1) keeps its
 // own log and report, named with a short hash of the named tests; in a Python run its
 // `{tests}` is only the named tests' pytest node ids. When the run is red while a named
@@ -1332,14 +1332,12 @@ const prepare = (call, callerCwd, contractSupport) => {
 		chosen: call.language,
 	});
 	const python = language === "python";
-	const trees = once(() => treesOf(top, base, commit));
 	const { paths: overlay, notes } = supportOverlay(call.supports, {
 		top,
 		cwd,
+		commit,
 		changes,
 		python,
-		trees,
-		facts: config.facts,
 		contractSupport: () => contractSupport(commit),
 	});
 	const plan = languagePlan(changes, sliced, { runners, language, overlay });
