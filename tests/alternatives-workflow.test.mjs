@@ -109,7 +109,7 @@ describe("alternative mechanisms in odin's workflow (S11-odin-alternatives)", ()
 		);
 	});
 
-	it("both ways to start a scout pass the project's model to the Agent tool, and the run says which model answered", () => {
+	it("both ways to start a scout pass the project's model to the Agent tool, and the run says which model was asked for", () => {
 		check(
 			rows(SWEEP, [
 				/When `data\.model` names a model \(`next` says it too\), pass it as the Agent tool's `model`; when it is `null`, pass none/,

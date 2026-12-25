@@ -113,7 +113,7 @@ Running `/odin:init` writes `.odin/config.json` with `"$schema": "./config.schem
 | `review.cross.driver` | Turns on opt-in headless cross-model review (`odin cross run`): `auto` or `agy`. Required when `review.cross` is set. | Off (`review.cross` is `null`) | `"auto"` |
 | `review.cross.model` | Optional model name passed to the cross-model driver. | Driver default | `"gpt-5"` |
 | `review.cross.effort` | Optional reasoning effort for the cross-model driver: `low`, `medium`, `high`, `xhigh`, or `max`. | Driver default | `"high"` |
-| `models.mechanism_scout` | Model that `odin:mechanism-scout`, the agent that looks for other mechanisms before a design is settled, is started with: `sonnet`, `opus`, `haiku`, or `fable`. `odin packet --mode scout` and `odin config model mechanism_scout` name it, and Claude passes it when it starts the agent. A stronger model costs more tokens. | `null` (the agent's own, `opus`) | `"fable"` |
+| `models.mechanism_scout` | Model that `odin:mechanism-scout`, the agent that looks for other mechanisms before a design is settled, is started with: `sonnet`, `opus`, `haiku`, or `fable`. `odin packet --mode scout` and `odin config model mechanism_scout` name it, and Claude passes it when it starts the agent. A stronger model costs more tokens. Leave the key out for the agent's own model. | Not set (the agent's own, `opus`) | `"fable"` |
 | `guidance.mode` | How folder-level `AGENTS.md` guidance reaches Claude: `inline` (loaded via `CLAUDE.md` shims) or `shadow` (injected by hook when files are touched). | `"inline"` | `"shadow"` |
 | `maturity` | How strict advisory checks and `odin migrations` are: `prototype`, `standard`, or `production`. Never relaxes safety gates. | `"standard"` | `"production"` |
 

@@ -297,7 +297,7 @@ const TRAILER = /^(?:anchored|fewer than two real options):/;
 // The author's own lines: the mechanism held before the scout ran, and what came of it.
 const AUTHOR_BEFORE = /^author before:\s*\S/;
 const OUTCOME = /^outcome:\s*(?:kept|improved: \S.*|switched|first choice)\s*$/;
-// The model the scout answered with.
+// The model the scout was asked to run on.
 const MODEL = /^model:\s*\S+$/;
 const OPTION_COUNT = /^options:\s*(\d+)$/;
 const CHOSEN = /^chosen:\s*(.*?)\s*$/;

@@ -718,7 +718,7 @@ describe("odin packet: Already rejected from mechanism options", () => {
 	);
 
 	it(
-		"11n. the `model:` line that says which model answered is expected; one with no single model is not",
+		"11n. the `model:` line that says which model was asked for is expected; one with no single model is not",
 		() => {
 			const r = repo();
 			const said = (model: string) => {

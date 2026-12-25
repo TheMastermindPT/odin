@@ -150,8 +150,8 @@ describe("reprove-red when pytest stops loading", () => {
 			});
 			expect
 				.soft(lastLine(result.lines))
-				.toMatch(
-					/^result: broken: exit 4 \(pytest: a file did not load\): .*No module named 'tools' \(not an import/,
+				.toBe(
+					"result: broken: exit 4 (pytest: a file did not load): ImportError while loading conftest 'C:\\scratch\\tests\\conftest.py'.; ModuleNotFoundError: No module named 'tools' (not an import of something the slice adds)",
 				);
 		},
 		TEST_TIMEOUT,
