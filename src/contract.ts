@@ -79,6 +79,14 @@ export type Context = {
 	readonly cwd: string;
 	/** A millisecond clock, performance.now when left out: a seam for tests. */
 	readonly now?: () => number;
+	/** Has `told` called with what the call printed on stdout and its exit code, once it
+	    is printed (odin run --log). */
+	readonly onEnd?: (
+		told: (output: {
+			readonly text: string;
+			readonly exitCode: number;
+		}) => void,
+	) => void;
 };
 
 export interface Command {

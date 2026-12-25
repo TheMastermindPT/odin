@@ -1,6 +1,6 @@
 // run.ts: `odin run [--worktree <path>] [--feature <slug>] [[--answer-to=<id>]
 // --answer=<text>|--answer-file=<path>] [--language <name>] [--max-steps <n>]
-// [--dry-run]`, which moves the
+// [--dry-run] [--log <file>]`, which moves the
 // feature of this worktree, or of the one at <path> (run-target.ts), from step to step
 // until a person is needed. It asks
 // `odin next` what comes, does that one step, and asks again; run-step.ts says what may
@@ -38,7 +38,8 @@
 // The lines of a run go to stderr as they happen; stdout gets one `STOP: ` line at the
 // end (and the questions, if any), or the envelope with --get or when it is broken. When
 // the run works in another worktree than the caller's, every line begins with the feature
-// and the slice, so that the outputs of two runs are told apart.
+// and the slice, so that the outputs of two runs are told apart. `--log` keeps all of it in
+// a file too, whose last line says how the run ended (run-copy.ts).
 // Exit 0: a dry run that could go on, or a decision that was kept. Exit 1: a person decides or answers, nothing
 // changed, or --max-steps. Exit 2: broken.
 //
@@ -70,6 +71,7 @@ import {
 	withdrawAnswer,
 } from "./run-answer.ts";
 import { answerGiven } from "./run-answer-file.ts";
+import { copyGiven, type Where as WorksIn } from "./run-copy.ts";
 import {
 	askNow,
 	type Decision,
@@ -151,7 +153,7 @@ import { type Rest, restOrStop, sleep } from "./sleep.ts";
 import { type Repo, readRepo } from "./status-git.ts";
 
 const USAGE =
-	"odin run [--worktree <path>] [--feature <slug>] [[--answer-to=<id>] --answer=<text>|--answer-file=<path>] [--language <name>] [--max-steps <n>] [--dry-run] | odin run --questions";
+	"odin run [--worktree <path>] [--feature <slug>] [[--answer-to=<id>] --answer=<text>|--answer-file=<path>] [--language <name>] [--max-steps <n>] [--dry-run] [--log <file>] | odin run --questions [--log <file>]";
 const MAX_STEPS = 10;
 
 /** Where a run happens, and the seams the tests use. */
@@ -165,6 +167,8 @@ export type RunAt = {
 	/** Sleeps while the usage limit lasts, telling Ctrl+C and a broken sleep apart
 	    (sleep.ts). `sleep` without it. */
 	readonly wait?: (ms: number) => Rest;
+	/** Told once, before anything starts, in which worktree the run works (run-copy.ts). */
+	readonly worksIn?: (where: WorksIn) => void;
 };
 
 type Call = {
@@ -236,12 +240,15 @@ const OPTIONS = {
 	questions: { type: "boolean" },
 	"max-steps": { type: "string" },
 	"dry-run": { type: "boolean" },
+	/** Taken by copyGiven, before the rest is looked at; it goes with every call. */
+	log: { type: "string" },
 } as const;
 
 /** What the call asks for: a run, or the list of the open questions. */
 const parse = (args: readonly string[], cwd: string): Call | "questions" => {
-	const { values, positionals } = parseCall(args, OPTIONS);
+	const { values: given, positionals } = parseCall(args, OPTIONS);
 	requirePositionals(positionals, 0, "nothing");
+	const { log: _, ...values } = given;
 	if (values.questions === true) {
 		if (Object.keys(values).length > 1)
 			throw new UsageError("--questions goes alone");
@@ -1159,9 +1166,17 @@ class Run {
 		this.#log.add({ event: "paused", id, turn, until });
 	}
 
+	/** Tells the log, if any, how the run goes on when it is cut off. */
+	#tellPlace(): void {
+		const { root, commonDir, gitDir } = this.#repo;
+		const repo = { root, commonDir, gitDir };
+		this.#at.worksIn?.({ repo, goOn: this.#goOn.words });
+	}
+
 	/** The run, under the worktree's lock. */
 	live(): CommandResult {
 		stepBack();
+		this.#tellPlace();
 		this.#features = maxFeatures(this.#repo);
 		this.#week.ask();
 		// One that was started before may go on; it waits between its steps (#waitForWeek).
@@ -1415,13 +1430,21 @@ export const runCommand: Command = {
 	usage: USAGE,
 	judges: false,
 	dataSchema: schema.oneOf(RUN_SCHEMA, LIST_SCHEMA),
-	run: (args, { cwd }) =>
-		runFeature(args, {
+	run: (args, { cwd, onEnd }) => {
+		const print = (line: string) => void process.stderr.write(`${line}\n`);
+		const copy = copyGiven(args, { cwd, tell: print });
+		if (copy !== undefined) onEnd?.(copy.end);
+		return runFeature(args, {
 			cwd,
 			env: process.env,
-			say: (line) => process.stderr.write(`${line}\n`),
+			say: (line) => {
+				print(line);
+				copy?.add(`${line}\n`);
+			},
 			sleep,
 			now: Date.now,
 			wait: restOrStop,
-		}),
+			...(copy === undefined ? {} : { worksIn: copy.worksIn }),
+		});
+	},
 };

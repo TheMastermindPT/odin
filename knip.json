@@ -15,7 +15,15 @@
 		"src/**/*.ts",
 		"bin/**"
 	],
-	"ignoreBinaries": ["rg", "pip", "icacls", "taskkill", "jq", "fsutil.exe"],
+	"ignoreBinaries": [
+		"rg",
+		"pip",
+		"icacls",
+		"taskkill",
+		"jq",
+		"fsutil.exe",
+		"mkfifo"
+	],
 	"ignoreDependencies": ["@ast-grep/cli"],
 	"tags": ["-lintignore"]
 }

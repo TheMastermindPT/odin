@@ -4,6 +4,10 @@ All notable changes to Odin are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **`odin run --log <file>`:** everything the run shows is also added to a file, line by line, as UTF-8, and when the run is over the last line is `ODIN-RUN-EXIT <code>` (`130` when it was cut off, with a line before it that says whether a session goes on), so another process can follow the run and wait for its end. The file must be new: a path that is there already, or one that git would see in the working tree, is refused before anything starts. In PowerShell use it instead of `2>&1 | Tee-Object`, which shows false errors and spoils accented letters.
+
 ### Fixed
 
 - **A new slice after a deep-review fix:** a fix commit that changed accepted slices closed the way to the next approved slice: `odin next --slice` was broken, plain `odin next` asked for old proofs of the first slice, and `odin run` followed the ended session of the slice before. Now the new slice starts at the fix commit in `odin next`, `odin run`, `odin preflight` and `odin accept`. The slices the fix voids are named in one line and asked again together, once, after the last slice; for them only the proofs of the fix are owed, unless another commit changed their files since and neither its `Odin-Slice:` trailer nor a passing preflight shows that it is another slice's. A slice that was accepted without a proof keeps that gap and its reason, in the question and in the new record. `odin status` still shows each void and why, now with `fix_commit`.

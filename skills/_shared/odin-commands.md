@@ -370,7 +370,7 @@ it is and nothing stops; validation runs the suite anyway.
 
 ## Running The Steps
 
-`odin run [--feature <slug>] [--worktree=<path>] [[--answer-to=<id>] --answer=<text>|--answer-file=<path>] [--language <name>] [--max-steps <n>] [--dry-run]` does
+`odin run [--feature <slug>] [--worktree=<path>] [[--answer-to=<id>] --answer=<text>|--answer-file=<path>] [--language <name>] [--max-steps <n>] [--dry-run] [--log <file>]` does
 those steps in a linked worktree: each odin command there, each skill in a fresh Claude
 session without a window, until a person acts. After an accepted slice it
 goes on with the design of the next one that the intent names in `later_slices`. What a
@@ -381,8 +381,8 @@ first step.
 
 **When the developer asks you to run it**, this conversation is their window:
 
-1. Start `odin run --language "<name>" > <log> 2>&1` as a background Bash call, with a new
-   log file outside the repository, and wait for its end. `odin run` exits at each stop
+1. Start `odin run --language "<name>" --log <file>` as a background Bash call, with a new
+   file outside the repository each time, and wait for its end. `odin run` exits at each stop
    and the end of the background task wakes this session, so do not attach Monitor or poll
    the log; read the log only when the developer asks how it is going (and once the run
    ends). Never run it in the foreground: a step can take an hour. Do not do a step
@@ -422,6 +422,20 @@ first step.
    `/odin:implement <slice file>` first.
    A new approval of a slice file makes an acceptance of that slice void; one of
    `intent.md` voids none.
+
+**The log of a run.** `--log <file>` goes with every call of `odin run`. The file gets all
+that the window shows, line by line, as UTF-8. When the run is over its last line is
+`ODIN-RUN-EXIT <code>`: the exit code, or `130` when the run was cut off (Ctrl+C, a closed
+window or a kill); the line before that says whether a session goes on and how to follow
+it. Name a file that does not exist yet, a new one for each call: a path that is there, a
+folder that is not, and a path in the working tree that git does not ignore are refused
+(exit 2, nothing started). To follow a run, wait for a line that begins with
+`ODIN-RUN-EXIT `, and look at the exit code of the call too where you can: a refused call
+may leave no log, and no last line comes when every process is stopped at once, as when
+the computer turns off, or when the file cannot be written for 30 seconds after the run.
+On Windows read it with `Get-Content`: `[IO.File]::ReadAllText` fails while the run works.
+In PowerShell never pipe the run through `2>&1 | Tee-Object`: Windows PowerShell 5.1 shows
+every line in red as a false error and spoils accented letters.
 
 `odin run --questions` lists every open question of all worktrees, oldest first, with its
 id, and starts nothing. Use it when you do not know what is open, such as in a new
