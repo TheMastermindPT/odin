@@ -11,9 +11,9 @@
 //
 // A project with no suite, or whose record or settings are broken, is told so once and goes
 // on: validation runs the suite anyway. So does one whose developer accepted a slice at or
-// above the merge without a proof (`--unproven`).
+// above the merge without the suite (`--unproven`).
 //
-// Importable: suiteOwed, suiteOwedBy, suiteStop, SuiteOwed.
+// Importable: suiteOwed, suiteOwedBy, suiteStop, SUITE_PROOF, SuiteOwed.
 
 import { isAncestor } from "../skills/_shared/acceptance.mjs";
 import {
@@ -25,6 +25,7 @@ import { type Step, suiteStep, Unsure } from "./next-state.ts";
 import type { AbsPath, Rev } from "./packet-types.ts";
 import { workUnder } from "./record-commits.ts";
 import type { SliceGate } from "./slice-gate.ts";
+import type { Acceptance } from "./status-artifacts.ts";
 import { readGit } from "./status-git.ts";
 import { type HandMerge, lineOf, newestHandMerge } from "./target-merge.ts";
 
@@ -49,11 +50,20 @@ type Ask = {
 	readonly tip: Rev;
 	/** The commits the slices' work is known at. */
 	readonly stands: readonly Rev[];
-	/** Those a slice was knowingly accepted at without a proof. */
+	/** Those a slice was knowingly accepted at without the suite. */
 	readonly waived?: readonly Rev[];
 	/** What to say beside the answer; absent for a caller that shows none. */
 	readonly told?: Told;
 };
+
+/** The suite as a proof the developer may accept without (accept-gate.ts). */
+export const SUITE_PROOF = "the full suite after the merge of the target";
+
+/** True for an acceptance without the suite. One without another proof says nothing of it:
+    a slice accepted again after a fix keeps the gap it had (accept.ts). */
+const isWithoutSuite = (acceptance: Acceptance): boolean =>
+	"unproven" in acceptance &&
+	acceptance.unproven?.proofs.includes(SUITE_PROOF) === true;
 
 /** The three ways on after the suite `run` failed. */
 const waysOn = (run: string): string =>
@@ -192,7 +202,7 @@ export const suiteOwedBy = (
 		root: r.root,
 		tip,
 		stands: [...accepted, ...ran].map(({ commit }) => commit),
-		waived: accepted.filter((a) => "unproven" in a).map((a) => a.commit),
+		waived: accepted.filter(isWithoutSuite).map((a) => a.commit),
 		told: {
 			note,
 			testFiles: gate.testFiles(),

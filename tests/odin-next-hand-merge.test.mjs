@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import { shellWords } from "../skills/_shared/shell-word.mjs";
 import { gitStateAt, suiteRunsFile } from "../skills/_shared/suite-runs.mjs";
@@ -524,6 +525,18 @@ describe("the run of the full suite that is owed", () => {
 			expect(told).toHaveLength(1);
 			expect(told[0]).toContain("is broken");
 			expect(told[0]).not.toContain("no full suite");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"an acceptance without another proof does not stand for the suite",
+		() => {
+			const { dir } = world();
+			const M = mergeMain(dir, "src/a.mjs", "one main\n");
+			const gap = { proofs: ["s1-v1 B1 (red)"], reason: "no database" };
+			recordAcceptance(join(dir, S1), M, dir, { unproven: gap });
+			expect(next(dir).envelope.data.state).toBe("suite-owed");
 		},
 		TIMEOUT,
 	);

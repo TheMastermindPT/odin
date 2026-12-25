@@ -10,7 +10,7 @@
 // file its contracts name; and when they name none, nothing tells, so every commit that is
 // no record of Odin's own (record-commits.ts) counts as the slice's.
 //
-// Importable: startAfter, sliceWork, ownCommits, SliceWork, Ownership.
+// Importable: startAfter, sliceWork, hasOwnTrailer, SliceWork.
 
 import { basename } from "node:path";
 import {
@@ -79,36 +79,28 @@ const trailersIn = (root: AbsPath, range: readonly string[]): string[] => {
 		.filter(Boolean);
 };
 
-/** What says that a commit is the slice's own: its trailer, or, on a branch without any,
-    the test files it changes or that nothing tells. */
-export type Ownership = "trailer" | "untold" | null;
+/** Tells whether a commit has the slice's own trailer. A merge of another branch holds the
+    commits it brings in. */
+export const hasOwnTrailer =
+	(root: AbsPath, work: SliceWork) =>
+	(sha: Rev): boolean =>
+		trailersIn(root, [`${sha}^..${sha}`]).some((value) =>
+			work.names.includes(value),
+		);
 
-/** Tells whether a commit on the way to `tip` is the slice's own, and by what (see the
-    header). A merge of another branch holds the commits it brings in. */
-export const ownCommits = (
-	root: AbsPath,
-	tip: Rev,
-	work: SliceWork,
-): ((sha: Rev) => Ownership) => {
+/** Tells whether a commit on the way to `tip` is the slice's own (see the header). */
+const ownCommits = (root: AbsPath, tip: Rev, work: SliceWork) => {
 	const branch = [tip, "--not", ...integrationRefs(root)];
 	const hasTrailers = trailersIn(root, branch).some((value) =>
 		value.startsWith(work.prefix),
 	);
-	if (hasTrailers)
-		return (sha) =>
-			trailersIn(root, [`${sha}^..${sha}`]).some((value) =>
-				work.names.includes(value),
-			)
-				? "trailer"
-				: null;
+	if (hasTrailers) return hasOwnTrailer(root, work);
 	if (work.testFiles.length === 0)
-		return (sha) => (isRecordCommit(root, sha) ? null : "untold");
-	return (sha) =>
+		return (sha: Rev): boolean => !isRecordCommit(root, sha);
+	return (sha: Rev): boolean =>
 		changedFiles(root, `${sha}^`, sha).some(({ path }) =>
 			work.testFiles.includes(path),
-		)
-			? "untold"
-			: null;
+		);
 };
 
 /** Tells whether the full suite passed at a commit; never, when that cannot be told. */
@@ -137,7 +129,7 @@ export const startAfter = (
 	let last = base;
 	for (const commit of lineOf(root, `${base}..${candidate}`)) {
 		if (merges.has(commit)) last = commit;
-		else if (isOwn(commit) !== null) break;
+		else if (isOwn(commit)) break;
 		else if (last !== base && isGreen(commit)) last = commit;
 	}
 	return last;

@@ -30,9 +30,10 @@
 // (record-commits.ts) on top of a commit change none of it: they are the same work. `/odin:pr` is never an
 // exit-0 step: the commit a report validated is prose.
 //
-// Importable: Unsure, unsure, judgeBuilt, missingOf, suiteStep, postBuild, isBlockOpen, step, short, Step, Built,
-// Owed, ProofCall, Missing, Review, Ending, SliceLook, ChainLook.
+// Importable: Unsure, unsure, judgeBuilt, missingOf, suiteStep, postBuild, isBlockOpen, step, short, keptText,
+// Step, Built, Owed, ProofCall, Missing, Review, Ending, SliceLook, ChainLook.
 
+import type { Unproven } from "../skills/_shared/acceptance.mjs";
 import { UNREAD_WAYS } from "../skills/_shared/reprove-pin.mjs";
 import { factOf } from "./green-half.ts";
 import type { SuiteOwed } from "./hand-merge.ts";
@@ -557,6 +558,13 @@ const toldOf = ({ state }: OwedProof): Pick<Missing, "told"> => {
 		told: fact.length > TOLD_MAX ? `${fact.slice(0, TOLD_MAX)}...` : fact,
 	};
 };
+
+/** What a slice was accepted without before, in words. */
+export const keptText = ({ proofs, reason }: Unproven): string =>
+	`accepted before without proof of ${proofs.join(", ")}: ${reason}`.replace(
+		/\s+/g,
+		" ",
+	);
 
 const RUNNER =
 	"-- <the project's test runner, with {report} and {tests} in its arguments>";

@@ -31,13 +31,14 @@
 //
 // Importable: SliceGate, designGate, Owing.
 
+import type { Unproven } from "../skills/_shared/acceptance.mjs";
 import {
 	commitsIn,
 	type RangeCommit,
 	reviewOf,
 } from "../skills/_shared/commit-marks.mjs";
 import { parseTestContract } from "../skills/_shared/test-contract.mjs";
-import { fixRoundsIn } from "./acceptance-fixes.ts";
+import { changesSlice, fixRoundsIn } from "./acceptance-fixes.ts";
 import { integrationBase } from "./call-context.ts";
 import { workBefore } from "./fix-base.ts";
 import { type FirstWork, preflightCall } from "./next-parts.ts";
@@ -47,13 +48,14 @@ import type { Rev } from "./packet-types.ts";
 import { isRecordCommit, workUnder } from "./record-commits.ts";
 import { PASSED } from "./slice-passed.ts";
 import {
-	ownCommits,
+	hasOwnTrailer,
 	type SliceWork,
 	sliceWork,
 	startAfter,
 } from "./slice-start.ts";
 import { type SliceView, stoodCommit } from "./status-artifacts.ts";
 import {
+	broughtIn,
 	handMergesIn,
 	isTargetWork,
 	targetMerges,
@@ -213,11 +215,16 @@ export class SliceGate {
 	isJudged(commit: RangeCommit): boolean {
 		if (reviewOf(commit) !== null) return this.fixOf(commit) !== undefined;
 		const own = this.contracts.filter(({ fix }) => fix === null);
-		const isPassed = own.some((contract) => {
-			const newest = this.ran(contract).find((p) => p.commit === commit.sha);
-			return PASSED.has(newest?.verdict ?? "");
-		});
-		return isPassed || isRecordCommit(this.r.root, commit.sha);
+		return (
+			own.some((contract) => this.isPassedAt(contract, commit.sha)) ||
+			isRecordCommit(this.r.root, commit.sha)
+		);
+	}
+
+	/** True when the newest preflight of `contract` at `sha` passed. */
+	isPassedAt(contract: Contract, sha: Rev): boolean {
+		const newest = this.ran(contract).find((p) => p.commit === sha);
+		return PASSED.has(newest?.verdict ?? "");
 	}
 
 	/** Where the slice's own contract is judged for `commit` (see the header). */
@@ -424,20 +431,35 @@ export class SliceGate {
 		});
 	}
 
-	/** True when no commit of `range` is work of `slice` that nobody judged: each is another
-	    slice's, a fix that a contract names, what the target brought in, or a record. */
+	/** True when a preflight of another slice's own contract passed at `sha`. */
+	isJudgedElsewhere(slice: JudgedSlice, sha: Rev): boolean {
+		return this.contracts
+			.filter(({ file, fix }) => fix === null && file !== slice.file)
+			.some((contract) => this.isPassedAt(contract, sha));
+	}
+
+	/** True when no commit of `range` may be work of `slice` that nobody judged. A fix has a
+	    contract that names it, and what a merge of the target brought in is another
+	    feature's. Any other commit is another slice's only when that one was judged or
+	    accepted with it, or when it changes nothing of this slice; one with the trailer of
+	    this slice is never. */
 	isUntouched(slice: JudgedSlice, { base, candidate }: Range): boolean {
-		const { root } = this.r;
+		const { root, home } = this.r;
 		if (handMergesIn(root, { base, tip: candidate }).length > 0) return false;
-		const ownershipOf = ownCommits(root, candidate, this.workOf(slice));
+		const isTheirs = broughtIn(root, { base, tip: candidate });
+		const isNamed = hasOwnTrailer(root, this.workOf(slice));
+		const isTouching = changesSlice(root, home, slice.file);
 		const isOther = (c: RangeCommit): boolean => {
 			if (reviewOf(c) !== null) return this.isJudged(c);
-			const own = ownershipOf(c.sha);
-			if (own !== "untold") return own === null;
-			return this.isJudged(c) || this.isOthersWork(slice, base, c.sha);
+			if (isNamed(c.sha)) return false;
+			return (
+				!isTouching(c.sha) ||
+				this.isJudgedElsewhere(slice, c.sha) ||
+				this.isOthersWork(slice, base, c.sha)
+			);
 		};
 		return commitsIn(root, base, candidate)
-			.filter((c) => !isTargetWork({ root, commit: c.sha }, candidate))
+			.filter((c) => !isTheirs(c.sha))
 			.every(isOther);
 	}
 
@@ -450,6 +472,17 @@ export class SliceGate {
 		return this.isUntouched(slice, { base: from, candidate: commit })
 			? from
 			: null;
+	}
+
+	/** The proofs slice `i` was accepted without, when it is accepted again at `commit` and
+	    does not owe its own any more: the gap stays. */
+	keptGap(i: Index, commit: Rev): Unproven | undefined {
+		const slice = this.feature.slices[i] as JudgedSlice;
+		const { acceptance } = slice;
+		return acceptance?.state === "void" &&
+			this.fixedSince(slice, commit) !== null
+			? acceptance.unproven
+			: undefined;
 	}
 
 	/** What a slice accepted at `from` owes when only review fixes void that: the fix rounds

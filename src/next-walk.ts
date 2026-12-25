@@ -43,6 +43,7 @@ import { reviewStep } from "./next-review.ts";
 import {
 	type Ending,
 	isBlockOpen,
+	keptText,
 	postBuild,
 	type Step,
 	short,
@@ -78,6 +79,17 @@ type Left = {
 
 const ACCEPT_AGAIN = "accept-again";
 
+/** What the developer is told of the proofs the voided `slices` were accepted without, ""
+    with none. */
+const gapsOf = (slices: readonly SliceView[]): string =>
+	slices
+		.flatMap(({ id, acceptance }) =>
+			acceptance?.state === "void" && acceptance.unproven !== undefined
+				? [`; ${id} was ${keptText(acceptance.unproven)}`]
+				: [],
+		)
+		.join("");
+
 /** The step of a slice whose acceptance is void. */
 const acceptAgain = (slice: SliceView): Step | null => {
 	const { acceptance } = slice;
@@ -86,7 +98,7 @@ const acceptAgain = (slice: SliceView): Step | null => {
 	return step({
 		state: "accept-again",
 		stage: "implement",
-		next: `none (the developer accepts ${slice.id} again: ${reason})`,
+		next: `none (the developer accepts ${slice.id} again: ${reason}${gapsOf([slice])})`,
 		reason: `the acceptance of ${slice.id} is void`,
 		gate: { name: "acceptance", state: "void", evidence: [reason] },
 	});
@@ -99,24 +111,25 @@ type Stand = { readonly id: string; readonly commit: string };
 const isFixVoid = (slice: SliceView): boolean =>
 	slice.acceptance?.state === "void" && stoodCommit(slice) !== null;
 
-/** The one question for the slices that only a deep-review fix voids, each with the commit
-    it is accepted again at. */
+/** The one question for the slices that only a deep-review fix voids; `commitOf` gives the
+    commit each is accepted again at. */
 const acceptTogether = (
-	slices: readonly (Stand & { readonly reason: string })[],
+	slices: readonly SliceView[],
+	commitOf: (slice: SliceView) => string,
 ): Step => {
-	const groups = [...Map.groupBy(slices, ({ commit }) => commit)];
+	const groups = [...Map.groupBy(slices, commitOf)];
 	const named = groups
 		.map(([at, all]) => `${all.map(({ id }) => id).join(", ")} at ${short(at)}`)
 		.join(" and ");
 	return step({
 		state: "accept-again",
 		stage: "implement",
-		next: `none (the developer accepts ${named} again, with one answer for all, then odin accept for each: deep-review fixes changed them after they were accepted)`,
+		next: `none (the developer accepts ${named} again, with one answer for all, then odin accept for each: deep-review fixes changed them after they were accepted${gapsOf(slices)})`,
 		reason: `the acceptance of ${slices.map(({ id }) => id).join(", ")} is void by a deep-review fix alone`,
 		gate: {
 			name: "acceptance",
 			state: "void",
-			evidence: slices.map(({ id, reason }) => `${id}: ${reason}`),
+			evidence: slices.map((s) => `${s.id}: ${s.acceptance?.reason ?? ""}`),
 		},
 	});
 };
@@ -489,13 +502,7 @@ class FeatureWalk {
 		if (more.length === 0 || owed) return owed ?? asked[0] ?? null;
 		return {
 			where: placed({ scope: "feature", feature: this.feature.slug }),
-			step: acceptTogether(
-				voided.map((s) => ({
-					id: s.id,
-					commit: this.gate.againAt(s) ?? "",
-					reason: s.acceptance?.reason ?? "",
-				})),
-			),
+			step: acceptTogether(voided, (s) => this.gate.againAt(s) ?? ""),
 		};
 	}
 

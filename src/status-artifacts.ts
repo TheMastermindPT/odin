@@ -106,6 +106,8 @@ export type Acceptance =
 			/** The newest deep-review fix commit that reaches it (acceptance-fixes.ts), when
 			    that alone voids it. */
 			readonly fix_commit?: string;
+			/** With `fix_commit`: the proofs it was accepted without, which it still lacks. */
+			readonly unproven?: Unproven;
 	  }
 	| {
 			readonly state: "broken";

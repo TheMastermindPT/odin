@@ -212,12 +212,16 @@ and changes nothing:
   write-set, or came after a slice whose write-set lists no file or cannot be read. A
   fix commit that touches no slice's write-set voids the slice whose `fix<N>` contract
   names its review (`Review: <review-path>`), else the one with the last `fix<N>`
-  contract. Other slices stay accepted, and so do all when the fix changed only guides and
-  other Markdown files outside the test folders. Verify the new revision, ask the developer
-  to accept it, then run `odin accept` again. When only a fix commit voids it, the next
+  contract. Other slices stay accepted. A guide (`AGENTS.md`, `CLAUDE.md`,
+  `.odin/guidance/`) and the feature's own files under `.odin/` void nothing, and other text
+  (Markdown, `.txt`, `.rst`, `.adoc`) only a slice whose write-set names it. A fix of nothing
+  else voids only the slice of its `fix<N>` contract, and only when that names a test.
+  Verify the new revision, ask the developer to accept it, then run `odin accept` again.
+  When only a fix commit voids it, the next
   approved slice does not wait: its accepted predecessor is the fix commit. Ask once for all
   such slices after the last one, before the final review, at the commit `odin next` names;
-  only the proofs of the fix rounds are owed for them, not their old ones.
+  only the proofs of the fix rounds are owed for them, not their old ones. A slice accepted
+  without a proof keeps that gap: name it in the question, as `odin next` does.
 - `broken`: a record cannot be read, is malformed or ties with another. It is never
   read as another state; `data.next` is `reconcile`.
 

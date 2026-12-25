@@ -19,7 +19,7 @@ import {
 import type { AbsPath, Rev } from "./packet-types.ts";
 import { isRecordCommit } from "./record-commits.ts";
 import { type SliceView, stoodCommit } from "./status-artifacts.ts";
-import { isTargetWork } from "./target-merge.ts";
+import { broughtIn } from "./target-merge.ts";
 
 /** What stands before a slice. */
 type Before = {
@@ -44,26 +44,22 @@ export const workBefore = (
 
 const isFix = ({ reviews }: RangeCommit): boolean => reviews.length > 0;
 
-/** Tells whether a commit on the way to `candidate` is no work of a slice: a fix, a record
-    of Odin's own, or what a merge of the target brought in. */
-const noSliceWork =
-	(root: AbsPath, candidate: Rev) =>
-	(commit: RangeCommit): boolean =>
-		isFix(commit) ||
-		isRecordCommit(root, commit.sha) ||
-		isTargetWork({ root, commit: commit.sha }, candidate);
-
-/** The newest fix commit that nothing but such commits lead to after `base`, or `base`.
-    What a merge of the target brought in may be another feature's fix: it is none here. */
-const newestFix = (root: AbsPath, base: Rev, candidate: Rev): Rev => {
-	const isPassed = noSliceWork(root, candidate);
-	const own = commitsIn(root, base, candidate, ["--topo-order"]).filter(
-		({ sha }) => !isTargetWork({ root, commit: sha }, candidate),
+/** The commits of `base..candidate` in order, but those that a merge of the target brought
+    in: one of them may be another feature's fix. */
+const ownCommits = (root: AbsPath, base: Rev, candidate: Rev) => {
+	const isTheirs = broughtIn(root, { base, tip: candidate });
+	return commitsIn(root, base, candidate, ["--topo-order"]).filter(
+		({ sha }) => !isTheirs(sha),
 	);
+};
+
+/** The newest fix commit that only fixes and Odin's own records lead to after `base`, or
+    `base`. */
+const newestFix = (root: AbsPath, base: Rev, candidate: Rev): Rev => {
 	let last = base;
-	for (const commit of own) {
-		if (!isPassed(commit)) break;
+	for (const commit of ownCommits(root, base, candidate)) {
 		if (isFix(commit)) last = commit.sha;
+		else if (!isRecordCommit(root, commit.sha)) break;
 	}
 	return last;
 };
@@ -72,7 +68,9 @@ const newestFix = (root: AbsPath, base: Rev, candidate: Rev): Rev => {
     only the fixes of earlier work lead to. */
 export const pastFixes = (root: AbsPath, start: Start): Rev => {
 	const { candidate, accepted, isAllStood = false } = start;
-	const isPassed = noSliceWork(root, candidate);
+	const isTheirs = broughtIn(root, { base: start.base, tip: candidate });
+	const isPassed = (commit: RangeCommit): boolean =>
+		isFix(commit) || isRecordCommit(root, commit.sha) || isTheirs(commit.sha);
 	const isOnWay = (from: Rev, to: Rev): boolean =>
 		from !== to &&
 		isAncestor(root, from, to) &&

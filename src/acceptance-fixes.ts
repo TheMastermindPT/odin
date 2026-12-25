@@ -10,11 +10,13 @@
 //     line of its own, as implement writes it). When none names it the round cannot be
 //     told, and the last fix contract counts, or with none the last slice file, where the
 //     workflow puts them; the reason says so.
-// Guides and other text (AGENTS.md, CLAUDE.md, a Markdown file, anything under `.odin/`)
-// do not count as changed paths: every slice may list a guide, and no words undo what was
-// accepted. A Markdown file under a test folder, or that a contract names as a test, does.
-// So a fix commit reaches no slice when it changed only text, and always reaches some slice
-// when it changed more: that is never dropped in silence, and neither
+// A guide (AGENTS.md, CLAUDE.md, `.odin/guidance/`) never counts as a changed path: every
+// slice may list one. Other text (Markdown, .txt, .rst, .adoc, a file under `.odin/`)
+// counts only where a write-set names it, since it may be the product itself, or cannot be
+// told; so does text that a program reads (READ_TEXT), always. A fix commit that changed
+// nothing that counts reaches only the slice that owns its round, and that one only when
+// the contract of the round names a test: its proof is still owed. One that changed more
+// always reaches some slice: it is never dropped in silence, and neither
 // is a write-set entry that was not read as a file (`note`). Only the commits made on a
 // tip's own line count, not what a merge brought in.
 //
@@ -27,7 +29,10 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type RangeCommit, reviewOf } from "../skills/_shared/commit-marks.mjs";
-import { contractSections } from "../skills/_shared/test-contract.mjs";
+import {
+	contractSections,
+	parseTestContract,
+} from "../skills/_shared/test-contract.mjs";
 import { type History, kept, once } from "./acceptance-history.ts";
 import type { AbsPath, RepoPath, Rev, Slug } from "./packet-types.ts";
 import {
@@ -46,31 +51,28 @@ type FixCommit = {
 	readonly sha: Rev;
 	readonly short: string;
 	readonly review: string;
-	/** What it changed but the text (isText). */
+	/** What it changed but guides, the feature's own `.odin/` files, and text that no
+	    write-set names. */
 	readonly paths: readonly RepoPath[];
+	/** True when that leaves nothing of what it changed. */
 	readonly isOnlyText: boolean;
 };
 
-const GUIDE = /(?:^|\/)(?:AGENTS|CLAUDE)\.md$/i;
-const MARKDOWN = /\.(?:md|markdown)$/i;
-/** A folder whose files a test may read. */
-const TEST_FOLDER =
-	/(?:^|\/)(?:tests?|specs?|__tests__|__fixtures__|__snapshots__|fixtures?|testdata|evals?)\//i;
+/** A guide of a folder: inline, or the shadow one that Odin keeps (guidance-staleness.ts). */
+const GUIDE = /(?:^|\/)(?:AGENTS|CLAUDE)\.md$|^\.odin\/guidance\//i;
+const TEXT = /\.(?:md|markdown|txt|rst|adoc)$/i;
+/** Text that a program reads: by its name, or in a folder whose files a test may read. */
+const READ_TEXT =
+	/(?:^|\/)(?:(?:requirements|constraints)[^/]*\.txt|CMakeLists\.txt)$|(?:^|\/)(?:tests?|specs?|__tests__|__fixtures__|__snapshots__|fixtures?|testdata|evals?)\//i;
 
-/** True for a guide or another text file that no test of `testFiles` is or, by its folder,
-    reads: a change of it changes no program. */
-const isText = (path: RepoPath, testFiles: readonly RepoPath[]): boolean => {
-	if (path.startsWith(".odin/") || GUIDE.test(path)) return true;
-	if (!MARKDOWN.test(path) || TEST_FOLDER.test(path)) return false;
-	return !testFiles.includes(path);
-};
+/** True for a text file that is part of a program only where a write-set names it. */
+const isText = (path: RepoPath): boolean =>
+	path.startsWith(".odin/") || (TEXT.test(path) && !READ_TEXT.test(path));
 
 /** What one slice file says about fixes. */
 type SliceScope = {
 	readonly file: RepoPath;
 	readonly writeSet: readonly RepoPath[];
-	/** The test files its contracts name. */
-	readonly testFiles: readonly RepoPath[];
 	/** Why the write-set cannot be trusted to leave a path out, or null. */
 	readonly unsure: string | null;
 	/** What the write-set names that was not read as a file, or "". */
@@ -79,6 +81,8 @@ type SliceScope = {
 	readonly rounds: readonly {
 		readonly round: number;
 		readonly review: string | undefined;
+		/** Whether its contract names a test. */
+		readonly isTested: boolean;
 	}[];
 };
 
@@ -123,7 +127,7 @@ const messageOf = (error: unknown): string =>
 const writeSetOf = (
 	text: string,
 	isTracked: ReturnType<typeof trackedAt>,
-): Pick<SliceScope, "writeSet" | "testFiles" | "unsure" | "leftOut"> => {
+): Pick<SliceScope, "writeSet" | "unsure" | "leftOut"> => {
 	// A fix round's contract sits in Developer Context, which normativeOf leaves out.
 	const normative = normativeOf(text);
 	const contracts = contractSections(normative).map(({ id }) =>
@@ -135,7 +139,6 @@ const writeSetOf = (
 	const noFile = read.listsFiles ? null : "its write-set lists no file";
 	return {
 		writeSet: read.paths,
-		testFiles: behaviors.flatMap(({ tests }) => tests.map(({ path }) => path)),
 		leftOut: leftOutNote(read),
 		unsure: problem ? `its Test Contract cannot be read (${problem})` : noFile,
 	};
@@ -160,38 +163,78 @@ const scopeOf = (
 ): SliceScope => {
 	try {
 		const text = readFileSync(join(home, file), "utf-8");
-		const rounds = fixRoundsIn(text);
+		const rounds = fixRoundsIn(text).map((round) => ({
+			...round,
+			isTested: parseTestContract(text, round.id).behaviors.some(
+				({ tests }) => tests.length > 0,
+			),
+		}));
 		return { file, rounds, ...writeSetOf(text, isTracked) };
 	} catch (error) {
 		const unsure = `its write-set cannot be read (${messageOf(error)})`;
-		const none = { writeSet: [], testFiles: [], leftOut: "", rounds: [] };
-		return { file, ...none, unsure };
+		return { file, writeSet: [], leftOut: "", rounds: [], unsure };
 	}
 };
 
+const isNamedIn = (scope: SliceScope, path: RepoPath): boolean =>
+	scope.writeSet.some((entry) => allows(entry, path));
+
 const touchedBy = (fix: FixCommit, scope: SliceScope): RepoPath | undefined =>
-	fix.paths.find((path) => scope.writeSet.some((e) => allows(e, path)));
+	fix.paths.find((path) => isNamedIn(scope, path));
+
+/** The scopes of the slice `files`; throws when git cannot be read. */
+const scopesOf = (
+	root: AbsPath,
+	home: AbsPath,
+	files: readonly RepoPath[],
+): SliceScope[] => {
+	const notes: string[] = [];
+	const isTracked = trackedAt(root, [null], notes);
+	const read = files.map((file) => scopeOf(home, file, isTracked));
+	const [problem] = notes;
+	if (problem !== undefined) throw new Error(problem);
+	return read;
+};
+
+/** Tells whether a commit changes a file of the slice `file`: one its write-set names, a
+    guide aside, or, when nothing tells its write-set, any but Odin's own. */
+export const changesSlice = (
+	root: AbsPath,
+	home: AbsPath,
+	file: RepoPath,
+): ((sha: Rev) => boolean) => {
+	const [scope] = scopesOf(root, home, [file]);
+	return (sha) =>
+		changedFiles(root, `${sha}^`, sha)
+			.map(({ path }) => path)
+			.filter((path) => !GUIDE.test(path))
+			.some((path) =>
+				scope === undefined || scope.unsure !== null
+					? !path.startsWith(".odin/")
+					: isNamedIn(scope, path),
+			);
+};
 
 /** A reader of one feature's fix commits. Each call throws when git cannot be read, or a
     `Review:` trailer is no review path. */
 export const fixReader = (context: FixContext) => {
 	const { history, home, feature, files } = context;
 	const { root } = history;
-	const scopes = once(() => {
-		const notes: string[] = [];
-		const isTracked = trackedAt(root, [null], notes);
-		const read = files.map((file) => scopeOf(home, file, isTracked));
-		const [problem] = notes;
-		if (problem !== undefined) throw new Error(problem);
-		return read;
-	});
+	const scopes = once(() => scopesOf(root, home, files));
 	const paths = new Map<Rev, readonly RepoPath[]>();
 	const pathsOf = (sha: Rev) =>
 		kept(paths, sha, () =>
-			changedFiles(root, `${sha}^`, sha)
-				.map((f) => f.path)
-				.filter((path) => !isFeatureOwn(feature, path)),
+			changedFiles(root, `${sha}^`, sha).map(({ path }) => path),
 		);
+
+	/** Whether a change of `path` counts (see the header). */
+	const isCounted = (path: RepoPath): boolean => {
+		if (GUIDE.test(path) || isFeatureOwn(feature, path)) return false;
+		return (
+			!isText(path) ||
+			scopes().some((s) => s.unsure !== null || isNamedIn(s, path))
+		);
+	};
 
 	const rounds = once(() =>
 		scopes()
@@ -217,8 +260,7 @@ export const fixReader = (context: FixContext) => {
 
 	const fixOf = ({ sha, short }: RangeCommit, review: string): FixCommit => {
 		const all = pathsOf(sha);
-		const testFiles = scopes().flatMap((scope) => scope.testFiles);
-		const paths = all.filter((path) => !isText(path, testFiles));
+		const paths = all.filter(isCounted);
 		const isOnlyText = all.length > 0 && paths.length === 0;
 		return { sha, short, review, paths, isOnlyText };
 	};
@@ -271,9 +313,18 @@ export const fixReader = (context: FixContext) => {
 				};
 	};
 
+	/** Why a fix that changed only text reaches the slice of `scope`, or null: it owns the
+	    round, whose contract names a test. */
+	const reachedByWords = (fix: FixCommit, scope: SliceScope): string | null => {
+		const round = rounds().findLast((r) => r.review === fix.review);
+		return round?.isTested && round.file === scope.file
+			? `fix commit ${fix.short} came after it was accepted, and the contract of its round in this slice (fix${round.round}) names a test`
+			: null;
+	};
+
 	/** Why `fix` reaches the slice of `scope`, or null. */
 	const reachedBy = (fix: FixCommit, scope: SliceScope): string | null => {
-		if (fix.isOnlyText) return null;
+		if (fix.isOnlyText) return reachedByWords(fix, scope);
 		const path = touchedBy(fix, scope);
 		if (path !== undefined)
 			return `fix commit ${fix.short} changed ${path} after it was accepted`;

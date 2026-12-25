@@ -1,27 +1,32 @@
 // run-past.ts: whether `odin run` may leave a session whose end no run saw. It has to
-// follow the newest one, since that may still work or have asked something. But one that is
-// over, for a slice that the developer accepted since, holds nothing back: when `odin next`
-// names the work of another slice, that work starts.
+// follow the newest one, since that may still work, have asked something or have failed.
+// But one that ended well and asked nothing, for a slice that the developer accepted after
+// it began, holds nothing back: when `odin next` names the work of another slice, that
+// work starts.
 //
 // Importable: isPast.
 
+import { join } from "node:path";
+import { acceptancesOf } from "../skills/_shared/acceptance.mjs";
 import { planAt } from "./run-decision.ts";
 import type { Host } from "./run-host.ts";
 import type { Step } from "./run-log.ts";
 import { Stopped } from "./run-step.ts";
-import { isTurnOver } from "./run-watch.ts";
+import { hasEndedWell } from "./run-watch.ts";
 import { stoodCommit } from "./status-artifacts.ts";
 import { readStatus } from "./status-read.ts";
 
-/** True when the developer accepted the slice the step was about, whatever a deep-review
-    fix voids since. */
-const isAccepted = (root: string, { label }: Step): boolean => {
-	const { feature } = readStatus(root).observed;
-	if (feature === null) return false;
-	return feature.slices.some(
-		(slice) =>
-			`${feature.slug} ${slice.id}` === label && stoodCommit(slice) !== null,
+/** True when the developer accepted the slice of the step after the step began, whatever a
+    deep-review fix voids since. An acceptance from before is about other work. */
+const isAcceptedSince = (root: string, { label, since }: Step): boolean => {
+	const { observed, home } = readStatus(root);
+	const { feature } = observed;
+	const slice = feature?.slices.find(
+		({ id }) => `${feature.slug} ${id}` === label,
 	);
+	if (slice === undefined || stoodCommit(slice) === null) return false;
+	const { latest } = acceptancesOf(join(home, slice.file));
+	return latest !== null && Date.parse(latest.recorded_at) > since;
 };
 
 /** Whether `odin next ...args` names the work of another slice. When it cannot tell, the
@@ -55,6 +60,6 @@ export const isPast = (
 	},
 	step: Step,
 ): boolean =>
-	isAccepted(root, step) &&
+	isAcceptedSince(root, step) &&
 	isElsewhere(root, args, step) &&
-	isTurnOver({ host, turn: step, since: step.since, now });
+	hasEndedWell({ host, turn: step, since: step.since, now });

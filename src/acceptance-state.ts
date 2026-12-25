@@ -192,12 +192,13 @@ const featureReader = (
 	});
 
 	const recorded = (judged: Judged, record: AcceptanceRecord): Acceptance => {
-		const { commit } = record;
+		const { commit, unproven } = record;
+		const gap = unproven === undefined ? {} : { unproven };
 		const accepted = (reason: string | null): Acceptance => ({
 			state: "accepted",
 			commit,
 			reason,
-			...(record.unproven === undefined ? {} : { unproven: record.unproven }),
+			...gap,
 		});
 		const voided = (reason: string) =>
 			({ state: "void", commit, reason }) as const;
@@ -209,7 +210,7 @@ const featureReader = (
 		const { reached, note } = fixesOn(judged.slice.file, commit, place);
 		return reached === undefined
 			? accepted(note ?? null)
-			: { ...voided(reached.why), fix_commit: reached.by };
+			: { ...voided(reached.why), fix_commit: reached.by, ...gap };
 	};
 
 	return (index: number): Acceptance | null => {

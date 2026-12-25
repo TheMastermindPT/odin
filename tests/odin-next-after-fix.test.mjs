@@ -72,12 +72,24 @@ const proven = (dir, sha, { base, slice, test, id = "B1" }) => {
 	redAt(dir, sha, id, { base, slice, test });
 };
 
-/** The fix round of the review, its contract in s2: a commit that writes `files`. */
-const fix = (dir, files) => {
+/** The contract of the fix round, in s2, with its one test. */
+const agreeFix = (dir) =>
 	appendFileSync(
 		join(dir, S2),
 		`- 2026-11-25: fix1 agreed.\n\n#### Test Contract: fix1\n\nReview: \`${REVIEW}\`\n\n- **Behavior F1**: It rejects.\n  - Test: \`F1: rejects\` in \`tests/f.test.mjs\`\n`,
 	);
+
+/** A fix commit of the review that writes `files` and nothing else. */
+const onlyFix = (dir, files) => {
+	for (const file of files) put(dir, file, "words\n");
+	git(dir, "add", "-f", ...files);
+	git(dir, "commit", "-q", "-m", "fix", "-m", `Review: ${REVIEW}`);
+	return git(dir, "rev-parse", "HEAD");
+};
+
+/** The fix round of the review: its contract, and a commit that writes `files`. */
+const fix = (dir, files) => {
+	agreeFix(dir);
 	for (const file of files) put(dir, file, "fixed\n");
 	return commit(
 		dir,
@@ -88,20 +100,31 @@ const fix = (dir, files) => {
 	);
 };
 
-/** s1 and s2 accepted with no proof on record (an older Odin made them), a blocked review
-    of them, and its fix commit F, which writes `files`. */
-const fixed = (files, { later } = {}) => {
+/** s1 and s2 accepted with no proof on record (an older Odin made them), s1 without
+    `unproven` when given and with `also` in its write-set, and a blocked review of them. */
+const reviewed = ({ later, unproven, also = [] } = {}) => {
 	const dir = ignoredOdinRepo(temp());
 	approved(dir, INTENT, intentText({ later }), ["alpha"]);
-	approved(dir, S1, document("s1", "a"), ["s1-v1"]);
+	const named = also.map((path) => `- \`${path}\`\n`).join("");
+	const first = document("s1", "a").replace(
+		"- `src/a.mjs`\n",
+		(m) => m + named,
+	);
+	approved(dir, S1, first, ["s1-v1"]);
 	approved(dir, S2, document("s2", "b"), ["s2-v1"]);
 	git(dir, "switch", "-q", "-c", BRANCH);
 	const Y1 = build(dir, "s1", "a");
-	recordAcceptance(join(dir, S1), Y1, dir);
+	recordAcceptance(join(dir, S1), Y1, dir, { unproven });
 	const Y2 = build(dir, "s2", "b");
 	recordAcceptance(join(dir, S2), Y2, dir);
 	review(dir, "r", { branch: BRANCH, commit: Y2, status: "blocked" });
-	return { dir, Y1, Y2, F: fix(dir, files) };
+	return { dir, Y1, Y2 };
+};
+
+/** The same with the fix commit F of the review, which writes `files`. */
+const fixed = (files, options) => {
+	const w = reviewed(options);
+	return { ...w, F: fix(w.dir, files) };
 };
 
 const planThird = ({ dir }) =>
@@ -230,17 +253,156 @@ describe("a slice approved after a review fix", () => {
 		},
 		TIMEOUT,
 	);
+
+	/** A commit without a trailer that nobody judged. */
+	const loose = (dir, file) => commit(dir, file, "loose\n", "loose");
+
+	it.each([
+		["refused", "before the fix", "src/a.mjs", true],
+		["refused", "after the fix", "src/a.mjs", false],
+		["recorded", "before the fix", "docs/other.mjs", true],
+	])(
+		"accepting again is %s with a commit nobody judged %s in %s",
+		(decision, _, file, isBefore) => {
+			const { dir } = reviewed();
+			if (isBefore) loose(dir, file);
+			const F = fix(dir, ALL);
+			const base = git(dir, "rev-parse", `${F}^`);
+			proven(dir, F, { base, ...F1_PROOF });
+			const at = isBefore ? F : loose(dir, file);
+			const out = accept(dir, S1, at);
+			expect(out.data.decision, out.summary).toBe(decision);
+			if (decision === "refused")
+				expect(out.data.owed.map(({ what }) => what).join()).toContain("s1-v1");
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		["both slices", ALL],
+		["that slice only", ["src/a.mjs"]],
+	])(
+		"a fix of %s: the proof one was accepted without stays named, in the question and the record",
+		(_, files) => {
+			const gap = {
+				proofs: ["s1-v1 B1 (red)"],
+				reason: "no database on this computer",
+			};
+			const { dir, Y2, F } = fixed(files, { unproven: gap });
+			proven(dir, F, { base: Y2, ...F1_PROOF });
+			const { data, next: ask } = next(dir).envelope;
+			expect(data.state).toBe("accept-again");
+			for (const said of [...gap.proofs, gap.reason])
+				expect(ask).toContain(said);
+			const check = odin(dir, ["accept", S1, "--commit", F, "--check"]);
+			expect(check.envelope.summary).toContain(gap.reason);
+			const done = accept(dir, S1, F).data;
+			expect(done).toMatchObject({ decision: "recorded", unproven: gap });
+			const [first] = status(dir).envelope.data.features[0].slices;
+			expect(first.acceptance).toMatchObject({
+				state: "accepted",
+				unproven: gap,
+			});
+		},
+		TIMEOUT,
+	);
+
+	const mergeMain = (dir) => {
+		git(dir, "switch", "-q", "main");
+		commit(dir, "src/theirs.mjs", "t\n", "theirs", `Review: ${REVIEW}`);
+		git(dir, "switch", "-q", BRANCH);
+		git(dir, "merge", "-q", "--no-ff", "--no-edit", "main");
+		return git(dir, "rev-parse", "HEAD");
+	};
+
+	it.each([
+		["held by the target, moved on to it", { after: "forward" }],
+		["held by the target, which merged the branch", { after: "merged" }],
+		["on top of a merge of the target", { before: "theirs" }],
+		["with the target merged after it", { after: "theirs" }],
+	])(
+		"the fix commit %s is where the next slice starts",
+		(_, { before, after }) => {
+			const w = reviewed();
+			const { dir } = w;
+			if (before === "theirs") mergeMain(dir);
+			const F = fix(dir, ALL);
+			if (after === "forward") git(dir, "branch", "-q", "-f", "main", F);
+			if (after === "merged") {
+				git(dir, "switch", "-q", "main");
+				git(dir, "merge", "-q", "--no-ff", "--no-edit", BRANCH);
+				git(dir, "switch", "-q", BRANCH);
+			}
+			const base = after === "theirs" ? mergeMain(dir) : F;
+			planThird(w);
+			expect(next(dir).envelope.data).toMatchObject({
+				state: "build-owed",
+				slice: "s3",
+			});
+			const Y3 = build(dir, "s3", "c");
+			expect(next(dir).envelope.next).toContain(
+				`--base ${base} --candidate ${Y3}`,
+			);
+			expect(odin(dir, ["preflight"]).envelope.data.base).toBe(base);
+			const packet = odin(dir, ["packet", "--mode", "candidate"]).envelope;
+			expect(packet.diagnostics[0], packet.summary).toContain(
+				`base ${short(base)} `,
+			);
+		},
+		TIMEOUT,
+	);
 });
 
 describe("a review fix of guides and other text", () => {
-	it.each([[[GUIDE]], [["docs/notes.md", "src/CLAUDE.md"]]])(
+	const SKILL = "skills/x/SKILL.md";
+	const OWN = `${FEATURE}/slices/02-s2.md`;
+
+	it.each([
+		["a skill", [SKILL], [SKILL], "void"],
+		["a text file", ["docs/help.txt"], ["docs/help.txt"], "void"],
+		["a guide", ["src/CLAUDE.md"], ["src/CLAUDE.md"], "accepted"],
+		["nothing of it", [SKILL], [], "accepted"],
+	])(
+		"when the write-set names %s, a fix of it finds the slice by that name",
+		(_, files, also, state) => {
+			const { dir } = reviewed({ also });
+			onlyFix(dir, files);
+			expect(statesIn(dir)).toEqual([state, "accepted"]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a fix round whose contract names a test owes that proof, whatever it changed",
+		() => {
+			const { dir, Y2 } = reviewed();
+			agreeFix(dir);
+			const T = onlyFix(dir, ["README.md"]);
+			expect(statesIn(dir)).toEqual(["accepted", "void"]);
+			expect(next(dir).envelope.next).toContain(
+				`--slice fix1 --base ${Y2} --candidate ${T}`,
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a fix of the feature's own files under .odin/, where git tracks them, voids nothing",
+		() => {
+			const { dir } = reviewed();
+			git(dir, "add", "-f", OWN);
+			git(dir, "commit", "-q", "-m", "fix", "-m", `Review: ${REVIEW}`);
+			expect(statesIn(dir)).toEqual(["accepted", "accepted"]);
+		},
+		TIMEOUT,
+	);
+
+	it.each([[[GUIDE]], [["docs/notes.md", "docs/a.rst", "src/CLAUDE.md"]]])(
 		"%s voids no acceptance, and the next slice starts after it",
 		(files) => {
-			const w = fixed([]);
-			const { dir, Y2 } = w;
-			git(dir, "reset", "-q", "--hard", Y2);
-			for (const file of files) put(dir, file, "words\n");
-			const T = commit(dir, files[0], "words 2\n", "fix", `Review: ${REVIEW}`);
+			const w = reviewed();
+			const { dir } = w;
+			const T = onlyFix(dir, files);
 			expect(statesIn(dir)).toEqual(["accepted", "accepted"]);
 			planThird(w);
 			expect(next(dir).envelope.data.state).toBe("build-owed");
@@ -252,14 +414,11 @@ describe("a review fix of guides and other text", () => {
 		TIMEOUT,
 	);
 
-	it(
-		"a text file that a test reads counts as code",
-		() => {
-			const w = fixed([]);
-			const { dir, Y2 } = w;
-			git(dir, "reset", "-q", "--hard", Y2);
-			const text = "tests/fixtures/story.md";
-			commit(dir, text, "x\n", "fix", `Review: ${REVIEW}`);
+	it.each([["tests/fixtures/story.md"], ["requirements.txt"]])(
+		"%s, which a program reads, counts as code",
+		(path) => {
+			const { dir } = reviewed();
+			onlyFix(dir, [path]);
 			expect(statesIn(dir)).toEqual(["accepted", "void"]);
 		},
 		TIMEOUT,
@@ -270,8 +429,8 @@ describe("odin run after a review fix", () => {
 	const ID = "11111111-1111-4111-8111-111111111111";
 
 	/** The world with s3 approved, in a linked worktree whose log ends with the session of
-	    s2, which printed `events` and was not followed to its end. */
-	const left = (events) => {
+	    s2, which began `ago` ms ago, printed `events` and was not followed to its end. */
+	const left = (events, ago = 600_000) => {
 		const w = fixed(ALL);
 		planThird(w);
 		git(w.dir, "switch", "-q", "main");
@@ -288,7 +447,7 @@ describe("odin run after a review fix", () => {
 			event: "starting",
 			id: ID,
 			turn: 1,
-			since: Date.now(),
+			since: Date.now() - ago,
 			label: "alpha s2",
 			stage: "implement",
 			next: `/odin:implement ${S2}`,
@@ -301,10 +460,41 @@ describe("odin run after a review fix", () => {
 		);
 		return { dir: linked, claude: fakeClaude(join(w.dir, "../bin")) };
 	};
-	const DONE = [
-		{ type: "result", subtype: "success", is_error: false, result: "Done." },
-		{ type: "odin_exit", status: 0 },
+	const ended = (result, { isError = false, exit = 0 } = {}) => [
+		{ type: "result", subtype: "success", is_error: isError, result },
+		{ type: "odin_exit", status: exit },
 	];
+	const DONE = ended("Done.");
+	const ASKS = `ODIN-QUESTION ${JSON.stringify({
+		questions: [
+			{
+				question: "Which one?",
+				header: "One",
+				multiSelect: false,
+				options: [{ label: "A" }, { label: "B" }],
+			},
+		],
+	})}`;
+
+	it.each([
+		["that asked something", ended(ASKS), undefined],
+		["that failed", ended("It broke", { isError: true, exit: 1 }), undefined],
+		["that says it failed", ended("It broke", { isError: true }), undefined],
+		["that began after its slice was accepted", DONE, 0],
+	])(
+		"still follows an ended session %s",
+		(_, events, ago) => {
+			const w = left(events, ago);
+			expect(run(w, ["--dry-run"]).told).toContain(
+				"would follow the session of alpha s2",
+			);
+			// One that ended well is noted as such, and the next step then starts.
+			if (events === DONE) return;
+			run(w);
+			expect(w.claude.calls()).toHaveLength(0);
+		},
+		TIMEOUT,
+	);
 
 	it(
 		"starts the build of the new slice, not the ended session of another one",
