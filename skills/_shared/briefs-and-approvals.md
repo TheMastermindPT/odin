@@ -220,7 +220,9 @@ and changes nothing:
   When only a fix commit voids it, the next
   approved slice does not wait: its accepted predecessor is the fix commit. Ask once for all
   such slices after the last one, before the final review, at the commit `odin next` names;
-  only the proofs of the fix rounds are owed for them, not their old ones. A slice accepted
+  only the proofs of the fix rounds are owed for them, not their old ones, unless another
+  commit since then changed their files and nothing shows that it is another slice's: its
+  `Odin-Slice:` trailer, or its passing preflight over a write-set with those files. A slice accepted
   without a proof keeps that gap: name it in the question, as `odin next` does.
 - `broken`: a record cannot be read, is malformed or ties with another. It is never
   read as another state; `data.next` is `reconcile`.

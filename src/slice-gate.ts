@@ -13,8 +13,8 @@
 //     of the target on top of it does not (one solved by hand owes the full suite,
 //     hand-merge.ts), but a slice with one inside its work cannot be judged (mergedInside).
 //   - Not its own contract, when the developer accepted it and only review fixes void that:
-//     then the fix rounds since that acceptance are all it owes (fixedSince). A fix commit
-//     that no contract names, or a later commit of the slice, brings its own contract back.
+//     then the fix rounds since that acceptance are all it owes (fixedSince), unless a
+//     commit since brings its own contract back (owed-commits.ts holds that rule).
 //   - Each `fix<N>` contract with a fix commit since the slice's base, once: at its newest
 //     fix commit, on the commit before its first, by what ran on that base only. So one
 //     more commit of the round corrects a fix that failed.
@@ -38,12 +38,13 @@ import {
 	reviewOf,
 } from "../skills/_shared/commit-marks.mjs";
 import { parseTestContract } from "../skills/_shared/test-contract.mjs";
-import { changesSlice, fixRoundsIn } from "./acceptance-fixes.ts";
+import { fixRoundsIn, writeSetAt } from "./acceptance-fixes.ts";
 import { integrationBase } from "./call-context.ts";
 import { workBefore } from "./fix-base.ts";
 import { type FirstWork, preflightCall } from "./next-parts.ts";
 import type { NextReads } from "./next-read.ts";
 import { type Built, judgeBuilt, type Step, unsure } from "./next-state.ts";
+import { type Judge, owesProofs } from "./owed-commits.ts";
 import type { Rev } from "./packet-types.ts";
 import { isRecordCommit, workUnder } from "./record-commits.ts";
 import { PASSED } from "./slice-passed.ts";
@@ -416,51 +417,66 @@ export class SliceGate {
 			.some(({ sha }) => !isRecordCommit(root, sha));
 	}
 
-	/** True when the developer accepted another slice at a commit after `from` that holds
-	    `sha`: it is that slice's work. */
-	isOthersWork(slice: JudgedSlice, from: Rev, sha: Rev): boolean {
+	/** Tells whether a commit is in a range that a passing preflight of the slice's own
+	    contracts judged. One that kept no base tells no range. */
+	rangesOf(slice: JudgedSlice): (sha: Rev) => boolean {
 		const { reaches } = this.r;
-		return this.feature.slices.some((other) => {
-			const stood = other === slice ? null : stoodCommit(other);
-			return (
-				stood !== null &&
-				stood !== from &&
-				reaches(from, stood) &&
-				reaches(sha, stood)
+		const ranges = this.own(slice).flatMap((contract) =>
+			this.ran(contract).flatMap(({ base, commit }) =>
+				base !== null && this.isPassedAt(contract, commit)
+					? [{ base, commit }]
+					: [],
+			),
+		);
+		return (sha) =>
+			ranges.some(
+				({ base, commit }) => reaches(sha, commit) && !reaches(sha, base),
 			);
-		});
 	}
 
-	/** True when a preflight of another slice's own contract passed at `sha`. */
-	isJudgedElsewhere(slice: JudgedSlice, sha: Rev): boolean {
-		return this.contracts
-			.filter(({ file, fix }) => fix === null && file !== slice.file)
-			.some((contract) => this.isPassedAt(contract, sha));
-	}
-
-	/** True when no commit of `range` may be work of `slice` that nobody judged. A fix has a
-	    contract that names it, and what a merge of the target brought in is another
-	    feature's. Any other commit is another slice's only when that one was judged or
-	    accepted with it, or when it changes nothing of this slice; one with the trailer of
-	    this slice is never. */
-	isUntouched(slice: JudgedSlice, { base, candidate }: Range): boolean {
+	/** What tells whose the commits after an acceptance of `slice` are (owed-commits.ts). */
+	judgeOf(slice: JudgedSlice): Judge {
 		const { root, home } = this.r;
-		if (handMergesIn(root, { base, tip: candidate }).length > 0) return false;
-		const isTheirs = broughtIn(root, { base, tip: candidate });
-		const isNamed = hasOwnTrailer(root, this.workOf(slice));
-		const isTouching = changesSlice(root, home, slice.file);
-		const isOther = (c: RangeCommit): boolean => {
-			if (reviewOf(c) !== null) return this.isJudged(c);
-			if (isNamed(c.sha)) return false;
-			return (
-				!isTouching(c.sha) ||
-				this.isJudgedElsewhere(slice, c.sha) ||
-				this.isOthersWork(slice, base, c.sha)
-			);
+		const known = (one: JudgedSlice) => ({
+			hasTrailer: hasOwnTrailer(root, this.workOf(one)),
+			writeSet: writeSetAt(root, home, one.file),
+		});
+		return {
+			slice: known(slice),
+			others: this.feature.slices
+				.filter((other) => other !== slice)
+				.map((other) => ({
+					...known(other),
+					isInRange: this.rangesOf(other),
+				})),
+			isFixJudged: (commit) => this.fixOf(commit) !== undefined,
 		};
-		return commitsIn(root, base, candidate)
-			.filter((c) => !isTheirs(c.sha))
-			.every(isOther);
+	}
+
+	/** The commits of the range but those that the target brought in. */
+	ownCommits({ base, candidate }: Range): RangeCommit[] {
+		const { root } = this.r;
+		const isTheirs = broughtIn(root, { base, tip: candidate });
+		return commitsIn(root, base, candidate).filter(({ sha }) => !isTheirs(sha));
+	}
+
+	/** True when the range holds only merges and what the target brought in: the target may
+	    hold the feature's work by now, and the branch may have moved on to that merge. */
+	hasNoWork(range: Range): boolean {
+		const { base, candidate: tip } = range;
+		return (
+			this.r.reaches(base, tip) &&
+			this.ownCommits(range).length === 0 &&
+			handMergesIn(this.r.root, { base, tip }).length === 0
+		);
+	}
+
+	/** True when no commit of the range brings the proofs of `slice` back. */
+	isUntouched(slice: JudgedSlice, range: Range): boolean {
+		const { base, candidate: tip } = range;
+		if (handMergesIn(this.r.root, { base, tip }).length > 0) return false;
+		const judge = this.judgeOf(slice);
+		return !this.ownCommits(range).some((c) => owesProofs(judge, c));
 	}
 
 	/** The commit the developer accepted `slice` at, when only review fixes void that since

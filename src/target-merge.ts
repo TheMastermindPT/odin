@@ -14,8 +14,7 @@
 //                 and the base of a later slice (slice-start.ts).
 //
 //   isTargetWork  a commit that the target holds and that is not its tip's alone.
-//   broughtIn     the same, but for the commits on the feature's own line, which the target
-//                 may hold since.
+//   broughtIn     the same, but for the feature's own commits, which the target may hold since.
 //   newestHandMerge  the newest of them with edits made by hand, and the files edited, for
 //                 the full suite that is then owed (hand-merge.ts).
 //   lineOf        the first-parent commits of a range.
@@ -181,18 +180,37 @@ export const lineOf = (
 	return run.stdout.split("\n").filter(Boolean);
 };
 
-/** Tells whether a merge of the target brought a commit into `base..tip`. One on the
-    feature's own line is its work, also when the target holds it by now. */
-export const broughtIn = (
-	root: AbsPath,
-	{ base, tip }: Range,
-): ((commit: Rev) => boolean) => {
-	const own = new Set(lineOf(root, `${base}..${tip}`));
-	return (commit) => !own.has(commit) && isTargetWork({ root, commit }, tip);
-};
-
 /** The merges of the target on the feature's own line in `base..tip`, oldest first. */
 export const targetMergesIn = (root: AbsPath, { base, tip }: Range): string[] =>
 	lineOf(root, `${base}..${tip}`, ["--merges"]).filter(
 		(commit) => mergeAt({ root, commit }) !== null,
 	);
+
+/** Tells whether a commit of `base..tip` came from the target: the target holds it, and a
+    merge of the target brought it in, or it was not made on top of `base`, a commit of the
+    feature. Which parent of a merge is the first says nothing: the target may hold the
+    feature's own commits by now, and the branch may have moved on to that merge. When the
+    target holds `tip` too, only what it had before it took `base` came from it. */
+export const broughtIn = (
+	root: AbsPath,
+	{ base, tip }: Range,
+): ((commit: Rev) => boolean) => {
+	const merges = targetMergesIn(root, { base, tip });
+	const before = integrationRefs(root)
+		.filter((ref) => isAncestor(root, tip, ref))
+		.flatMap((ref) => {
+			const line = lineOf(root, `${base}..${ref}`);
+			const last = line.findLast((sha) => !isAncestor(root, base, sha));
+			return last === undefined ? [] : [last];
+		});
+	const isMergedIn = (commit: Rev): boolean =>
+		merges.some(
+			(merge) =>
+				isAncestor(root, commit, merge) &&
+				!isAncestor(root, commit, `${merge}^1`),
+		);
+	return (commit) =>
+		isTargetWork({ root, commit }, tip)
+			? !isAncestor(root, base, commit) || isMergedIn(commit)
+			: before.some((last) => isAncestor(root, commit, last));
+};

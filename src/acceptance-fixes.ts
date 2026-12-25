@@ -63,7 +63,7 @@ const GUIDE = /(?:^|\/)(?:AGENTS|CLAUDE)\.md$|^\.odin\/guidance\//i;
 const TEXT = /\.(?:md|markdown|txt|rst|adoc)$/i;
 /** Text that a program reads: by its name, or in a folder whose files a test may read. */
 const READ_TEXT =
-	/(?:^|\/)(?:(?:requirements|constraints)[^/]*\.txt|CMakeLists\.txt)$|(?:^|\/)(?:tests?|specs?|__tests__|__fixtures__|__snapshots__|fixtures?|testdata|evals?)\//i;
+	/(?:^|\/)(?:(?:requirements|constraints)(?:[^/]*|\/.*)\.txt|CMakeLists\.txt)$|(?:^|\/)(?:tests?|specs?|__tests__|__fixtures__|__snapshots__|fixtures?|testdata|evals?)\//i;
 
 /** True for a text file that is part of a program only where a write-set names it. */
 const isText = (path: RepoPath): boolean =>
@@ -196,23 +196,35 @@ const scopesOf = (
 	return read;
 };
 
-/** Tells whether a commit changes a file of the slice `file`: one its write-set names, a
-    guide aside, or, when nothing tells its write-set, any but Odin's own. */
-export const changesSlice = (
+/** What the write-set of one slice file says. */
+export type WriteSet = {
+	/** The files of the slice that a commit changes: those the write-set names, guides
+	    aside, or, when nothing tells it, all but Odin's own. */
+	readonly touchedBy: (sha: Rev) => readonly RepoPath[];
+	/** True when the write-set can be read and names `path`. */
+	readonly names: (path: RepoPath) => boolean;
+};
+
+/** The write-set of the slice `file`. */
+export const writeSetAt = (
 	root: AbsPath,
 	home: AbsPath,
 	file: RepoPath,
-): ((sha: Rev) => boolean) => {
+): WriteSet => {
 	const [scope] = scopesOf(root, home, [file]);
-	return (sha) =>
-		changedFiles(root, `${sha}^`, sha)
-			.map(({ path }) => path)
-			.filter((path) => !GUIDE.test(path))
-			.some((path) =>
-				scope === undefined || scope.unsure !== null
-					? !path.startsWith(".odin/")
-					: isNamedIn(scope, path),
-			);
+	const names = (path: RepoPath): boolean =>
+		scope !== undefined && scope.unsure === null && isNamedIn(scope, path);
+	const isUnsure = scope === undefined || scope.unsure !== null;
+	return {
+		names,
+		touchedBy: (sha) =>
+			changedFiles(root, `${sha}^`, sha)
+				.map(({ path }) => path)
+				.filter((path) => !GUIDE.test(path))
+				.filter((path) =>
+					isUnsure ? !path.startsWith(".odin/") : names(path),
+				),
+	};
 };
 
 /** A reader of one feature's fix commits. Each call throws when git cannot be read, or a

@@ -318,6 +318,7 @@ describe("a slice approved after a review fix", () => {
 	it.each([
 		["held by the target, moved on to it", { after: "forward" }],
 		["held by the target, which merged the branch", { after: "merged" }],
+		["under the merge that the branch moved on to", { after: "joined" }],
 		["on top of a merge of the target", { before: "theirs" }],
 		["with the target merged after it", { after: "theirs" }],
 	])(
@@ -328,11 +329,13 @@ describe("a slice approved after a review fix", () => {
 			if (before === "theirs") mergeMain(dir);
 			const F = fix(dir, ALL);
 			if (after === "forward") git(dir, "branch", "-q", "-f", "main", F);
-			if (after === "merged") {
+			if (after === "merged" || after === "joined") {
 				git(dir, "switch", "-q", "main");
+				commit(dir, "src/other.mjs", "o\n", "another feature");
 				git(dir, "merge", "-q", "--no-ff", "--no-edit", BRANCH);
 				git(dir, "switch", "-q", BRANCH);
 			}
+			if (after === "joined") git(dir, "merge", "-q", "--ff-only", "main");
 			const base = after === "theirs" ? mergeMain(dir) : F;
 			planThird(w);
 			expect(next(dir).envelope.data).toMatchObject({
@@ -348,6 +351,111 @@ describe("a slice approved after a review fix", () => {
 			expect(packet.diagnostics[0], packet.summary).toContain(
 				`base ${short(base)} `,
 			);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("a commit after the acceptance of s1, which a review fix then voids", () => {
+	const BOTH = "src/both.mjs";
+	const FILES = {
+		"s1 only": ["src/a.mjs"],
+		"s2 only": ["src/b.mjs"],
+		"both slices": [BOTH],
+		"both and s1 only": [BOTH, "src/a.mjs"],
+	};
+
+	/** The commit `loose` at the place `when` of a history in which s1, s2 and s3 are built
+	    and accepted, a fix of s1 comes last, and its proofs and those of s2 and s3 pass:
+	    what accepting s1 again at the end says. */
+	const again = ({ when, files, trailer, verdict = "acceptable" }) => {
+		const dir = ignoredOdinRepo(temp());
+		const withBoth = (id, file) =>
+			document(id, file).replace(
+				"## Write set\n\n",
+				`## Write set\n\n- \`${BOTH}\`\n`,
+			);
+		approved(dir, INTENT, intentText(), ["alpha"]);
+		approved(dir, S1, withBoth("s1", "a"), ["s1-v1"]);
+		approved(dir, S2, withBoth("s2", "b"), ["s2-v1"]);
+		approved(dir, S3, document("s3", "c"), ["s3-v1"]);
+		git(dir, "switch", "-q", "-c", BRANCH);
+		const at = (place) => {
+			if (place !== when) return;
+			for (const file of files) put(dir, file, "loose\n");
+			git(dir, "add", "-A");
+			const words = ["-m", "loose", ...(trailer ? ["-m", trailer] : [])];
+			git(dir, "commit", "-q", ...words);
+		};
+		const take = (file, id, name, judged) => {
+			const base = git(dir, "rev-parse", "HEAD");
+			at(`in the range of ${id}`);
+			const sha = build(dir, id, name);
+			preflightAt(dir, sha, judged, { base, slice: `${id}-v1` });
+			recordAcceptance(join(dir, file), sha, dir);
+		};
+		const Y1 = build(dir, "s1", "a");
+		recordAcceptance(join(dir, S1), Y1, dir);
+		at("before the range of s2");
+		take(S2, "s2", "b", verdict);
+		at("under a merge of the target");
+		git(dir, "switch", "-q", "main");
+		commit(dir, "src/theirs.mjs", "t\n", "theirs");
+		git(dir, "switch", "-q", BRANCH);
+		git(dir, "merge", "-q", "--no-ff", "--no-edit", "main");
+		take(S3, "s3", "c", "acceptable");
+		at("before the fix");
+		review(dir, "r", { branch: BRANCH, commit: "HEAD", status: "blocked" });
+		const base = git(dir, "rev-parse", "HEAD");
+		const F = fix(dir, ["src/a.mjs"]);
+		proven(dir, F, { base, ...F1_PROOF });
+		at("after the fix");
+		return accept(dir, S1, git(dir, "rev-parse", "HEAD"));
+	};
+
+	const PLACES = [
+		"before the range of s2",
+		"in the range of s2",
+		"under a merge of the target",
+		"in the range of s3",
+		"before the fix",
+		"after the fix",
+	];
+	const S2_TRAILER = "Odin-Slice: alpha/s2";
+
+	it.each([
+		...PLACES.map((when) => ["owes", when, "s1 only", ""]),
+		...PLACES.map((when) => ["does not owe", when, "s2 only", ""]),
+		...PLACES.map((when) => ["does not owe", when, "s1 only", S2_TRAILER]),
+		["owes", "before the range of s2", "both slices", ""],
+		["does not owe", "in the range of s2", "both slices", ""],
+		["owes", "in the range of s2", "both and s1 only", ""],
+		["owes", "in the range of s3", "both slices", ""],
+		["owes", "before the fix", "both slices", ""],
+		["owes", "in the range of s2", "both slices", "Odin-Slice: alpha/s1"],
+		["owes", "in the range of s2", "s1 only", "Odin-Slice: beta/s2"],
+		["owes", "in the range of s2", "s1 only", "Odin-Slice: alpha/unknown"],
+	])(
+		"%s the proofs of s1: %s, in a file of %s, %s",
+		(owes, when, named, trailer) => {
+			const out = again({ when, files: FILES[named], trailer });
+			const owed = out.data.owed ?? [];
+			expect(out.data.decision, out.summary).toBe(
+				owes === "owes" ? "refused" : "recorded",
+			);
+			if (owes === "owes")
+				expect(owed.map(({ what }) => what).join()).toContain("s1-v1");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a range whose preflight did not pass is no evidence",
+		() => {
+			const when = "in the range of s2";
+			const verdict = "changes-required";
+			const out = again({ when, files: [BOTH], verdict });
+			expect(out.data.decision).toBe("refused");
 		},
 		TIMEOUT,
 	);
@@ -414,7 +522,12 @@ describe("a review fix of guides and other text", () => {
 		TIMEOUT,
 	);
 
-	it.each([["tests/fixtures/story.md"], ["requirements.txt"]])(
+	it.each([
+		["tests/fixtures/story.md"],
+		["requirements.txt"],
+		["requirements/base.txt"],
+		["api/constraints/dev.txt"],
+	])(
 		"%s, which a program reads, counts as code",
 		(path) => {
 			const { dir } = reviewed();

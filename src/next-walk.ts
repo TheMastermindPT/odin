@@ -277,10 +277,12 @@ class FeatureWalk {
 
 	/** The base of `slice` for its `candidate`, the work under the merges of the target on
 	    top of its branch: where those merges leave the start of a slice that holds no commit
-	    yet, else `base`. */
+	    yet, or the candidate when only a merge of the target's own lies on `base`, else
+	    `base`. */
 	unbuiltFrom(slice: SliceView, { base, candidate }: Range): string {
 		const tip = this.r.commitOf(`refs/heads/${slice.build_branch ?? ""}`);
 		if (tip === null || this.gate.isBuilt(slice, candidate)) return base;
+		if (this.gate.hasNoWork({ base, candidate })) return candidate;
 		const start = this.gate.startAfter(slice, {
 			base,
 			candidate: tip,
