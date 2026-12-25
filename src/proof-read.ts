@@ -33,6 +33,10 @@ import type { WholeRun } from "./whole-run.ts";
 
 /** One preflight line: what it judged, where it is. */
 export type PreflightLine = {
+	/** When it ran (ISO), and the hash of the contract it judged; null for a line from
+	    before that was kept. */
+	readonly at: string;
+	readonly contract: string | null;
 	readonly commit: string;
 	/** The base it judged against, or null when a broken run never resolved it. */
 	readonly base: string | null;
@@ -196,6 +200,8 @@ const runStateOf = (line: ProofRecord, asked: RunAsk["test"]): string => {
 };
 
 const preflightOf = ({ line, file, no }: Placed): PreflightLine => ({
+	at: line.at,
+	contract: line.contract ?? null,
 	commit: line.commit,
 	base: line.base ?? null,
 	verdict: line.verdict,

@@ -73,6 +73,8 @@ const isText = (path: RepoPath): boolean =>
 type SliceScope = {
 	readonly file: RepoPath;
 	readonly writeSet: readonly RepoPath[];
+	/** Every test file its contracts name; the write-set leaves the pinned ones out. */
+	readonly testFiles: readonly RepoPath[];
 	/** Why the write-set cannot be trusted to leave a path out, or null. */
 	readonly unsure: string | null;
 	/** What the write-set names that was not read as a file, or "". */
@@ -127,7 +129,7 @@ const messageOf = (error: unknown): string =>
 const writeSetOf = (
 	text: string,
 	isTracked: ReturnType<typeof trackedAt>,
-): Pick<SliceScope, "writeSet" | "unsure" | "leftOut"> => {
+): Pick<SliceScope, "writeSet" | "testFiles" | "unsure" | "leftOut"> => {
 	// A fix round's contract sits in Developer Context, which normativeOf leaves out.
 	const normative = normativeOf(text);
 	const contracts = contractSections(normative).map(({ id }) =>
@@ -139,6 +141,7 @@ const writeSetOf = (
 	const noFile = read.listsFiles ? null : "its write-set lists no file";
 	return {
 		writeSet: read.paths,
+		testFiles: behaviors.flatMap(({ tests }) => tests.map(({ path }) => path)),
 		leftOut: leftOutNote(read),
 		unsure: problem ? `its Test Contract cannot be read (${problem})` : noFile,
 	};
@@ -172,7 +175,8 @@ const scopeOf = (
 		return { file, rounds, ...writeSetOf(text, isTracked) };
 	} catch (error) {
 		const unsure = `its write-set cannot be read (${messageOf(error)})`;
-		return { file, writeSet: [], leftOut: "", rounds: [], unsure };
+		const none = { writeSet: [], testFiles: [], leftOut: "", rounds: [] };
+		return { file, ...none, unsure };
 	}
 };
 
@@ -199,7 +203,8 @@ const scopesOf = (
 /** What the write-set of one slice file says. */
 export type WriteSet = {
 	/** The files of the slice that a commit changes: those the write-set names, guides
-	    aside, or, when nothing tells it, all but Odin's own. */
+	    aside, and every test file a contract names, or, when nothing tells the write-set,
+	    all but Odin's own. */
 	readonly touchedBy: (sha: Rev) => readonly RepoPath[];
 	/** True when the write-set can be read and names `path`. */
 	readonly names: (path: RepoPath) => boolean;
@@ -214,16 +219,16 @@ export const writeSetAt = (
 	const [scope] = scopesOf(root, home, [file]);
 	const names = (path: RepoPath): boolean =>
 		scope !== undefined && scope.unsure === null && isNamedIn(scope, path);
-	const isUnsure = scope === undefined || scope.unsure !== null;
+	const isOwn = (path: RepoPath): boolean =>
+		scope === undefined || scope.unsure !== null
+			? !path.startsWith(".odin/")
+			: names(path) || scope.testFiles.some((test) => allows(test, path));
 	return {
 		names,
 		touchedBy: (sha) =>
 			changedFiles(root, `${sha}^`, sha)
 				.map(({ path }) => path)
-				.filter((path) => !GUIDE.test(path))
-				.filter((path) =>
-					isUnsure ? !path.startsWith(".odin/") : names(path),
-				),
+				.filter((path) => !GUIDE.test(path) && isOwn(path)),
 	};
 };
 
