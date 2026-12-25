@@ -26,6 +26,9 @@ import {
 
 afterEach(cleanup);
 
+const IN_LOG =
+	"what pytest said is not kept here: read the log that odin reprove-red names in its output";
+
 const TEST_ID = "tests/test_x.py::test_b1_x";
 
 /** pytest's log when a conftest fails to import (exit 4). */
@@ -134,7 +137,7 @@ describe("reprove-red when pytest stops loading", () => {
 			expect
 				.soft(lastLine(result.lines))
 				.toBe(
-					`result: broken: exit 4 (pytest: a file did not load): ImportError while loading conftest 'C:\\scratch\\tests\\conftest.py'.; ${error} (not an import of something the slice adds)`,
+					`result: broken: exit 4 (pytest: a file did not load): ModuleNotFoundError on module numpy; ${IN_LOG}`,
 				);
 		},
 		TEST_TIMEOUT,
@@ -151,7 +154,7 @@ describe("reprove-red when pytest stops loading", () => {
 			expect
 				.soft(lastLine(result.lines))
 				.toBe(
-					"result: broken: exit 4 (pytest: a file did not load): ImportError while loading conftest 'C:\\scratch\\tests\\conftest.py'.; ModuleNotFoundError: No module named 'tools' (not an import of something the slice adds)",
+					`result: broken: exit 4 (pytest: a file did not load): ModuleNotFoundError on module tools; ${IN_LOG}`,
 				);
 		},
 		TEST_TIMEOUT,
@@ -168,9 +171,7 @@ describe("reprove-red when pytest stops loading", () => {
 			expect.soft(linesOf(result, "load-error: ")).toEqual([]);
 			expect
 				.soft(lastLine(result.lines))
-				.toBe(
-					"result: broken: exit 4 (pytest: usage error): ERROR: usage: pytest [options]",
-				);
+				.toBe(`result: broken: exit 4 (pytest: usage error): ${IN_LOG}`);
 		},
 		TEST_TIMEOUT,
 	);
@@ -223,7 +224,7 @@ describe("reprove-red when pytest stops loading", () => {
 			expect
 				.soft(lastLine(result.lines))
 				.toBe(
-					"result: broken: exit 2 (pytest: collection error or interrupted): ImportError: cannot import name 'bar' from 'tools.x' (not an import of something the slice adds)",
+					`result: broken: exit 2 (pytest: collection error or interrupted): ImportError on module tools.x; ${IN_LOG}`,
 				);
 		},
 		TEST_TIMEOUT,
@@ -252,7 +253,7 @@ describe("reprove-red when pytest stops loading", () => {
 			expect
 				.soft(lastLine(result.lines))
 				.toBe(
-					"result: broken: exit 2 (pytest: collection error or interrupted): SyntaxError: invalid syntax (not an import of something the slice adds)",
+					`result: broken: exit 2 (pytest: collection error or interrupted): SyntaxError; ${IN_LOG}`,
 				);
 		},
 		TEST_TIMEOUT,
@@ -306,7 +307,7 @@ describe("reprove-red when a named test's module fails to collect (exit 4)", () 
 			expect
 				.soft(lastLine(result.lines))
 				.toBe(
-					`result: broken: exit 4 (pytest: a file did not load): ${noCollectors.trim()}; ${error} (not an import of something the slice adds)`,
+					`result: broken: exit 4 (pytest: a file did not load): ModuleNotFoundError on module numpy; ${IN_LOG}`,
 				);
 		},
 		TEST_TIMEOUT,
@@ -520,7 +521,7 @@ describe("issue #11: un-overlaid Python test-support files are not red (import)"
 			expect
 				.soft(lastLine(result.lines))
 				.toBe(
-					`result: broken: exit 2 (pytest: collection error or interrupted): ${error} (un-overlaid test-support file tests/helpers.py: re-run with --support tests/helpers.py)`,
+					"result: broken: exit 2 (pytest: collection error or interrupted): ImportError on module tests.helpers; un-overlaid test-support file tests/helpers.py: re-run with --support tests/helpers.py",
 				);
 		},
 		TEST_TIMEOUT,

@@ -14,7 +14,7 @@
 
 import { execFileSync } from "node:child_process";
 import { readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { join, sep } from "node:path";
+import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
 	cleanup,
@@ -727,7 +727,7 @@ describe("real pytest: the issue's repro", () => {
 			expect
 				.soft(lastLine(without.lines))
 				.toBe(
-					`result: broken: exit 4 (pytest: a file did not load): ERROR: found no collectors for ${ID.replaceAll("/", sep)}; ImportError: cannot import name 'new_stub' from 'tests.helpers' (un-overlaid test-support file tests/helpers.py: re-run with --support tests/helpers.py)`,
+					"result: broken: exit 4 (pytest: a file did not load): tests/test_mod.py: ImportError on module tests.helpers; un-overlaid test-support file tests/helpers.py: re-run with --support tests/helpers.py",
 				);
 
 			const run = runHelper(call(supports("tests/helpers.py")), s.repo);

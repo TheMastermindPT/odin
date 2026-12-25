@@ -1786,7 +1786,8 @@ process.exit(Number(opt("--code")));
 				`test-result: failed-to-load ${X}`,
 				`reason: ${X}: ${LOAD_REASON}`,
 			];
-			const NOT_LOADED = `${LOAD_REASON} (not an import of something the slice adds)`;
+			const NOT_LOADED =
+				"ImportError on module demo; what pytest said is not kept here: read the log that odin reprove-red names in its output";
 			for (const [code, add, last] of [
 				[
 					2,

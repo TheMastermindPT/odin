@@ -11,7 +11,7 @@
 // naming why, and with ODIN_ZOO_REQUIRE_PYTHON=1 (CI) it fails instead.
 
 import { readFileSync } from "node:fs";
-import { join, sep } from "node:path";
+import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
 	cleanup,
@@ -281,7 +281,7 @@ describe("real pytest: the new tests run against the base's support code (#17)",
 			expect
 				.soft(lastLine(run.lines))
 				.toBe(
-					`result: broken: exit 4 (pytest: a file did not load): ERROR: found no collectors for ${id.replaceAll("/", sep)}; ModuleNotFoundError: No module named 'tests.pkg.impl' (un-overlaid test-support file tests/pkg/impl.py: re-run with --support tests/pkg/impl.py)`,
+					"result: broken: exit 4 (pytest: a file did not load): tests/pkg/test_impl.py: ModuleNotFoundError on module tests.pkg.impl; un-overlaid test-support file tests/pkg/impl.py: re-run with --support tests/pkg/impl.py",
 				);
 
 			// Without --support, `odin reprove-red` refuses to treat an un-overlaid

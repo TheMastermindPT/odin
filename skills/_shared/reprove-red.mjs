@@ -52,8 +52,8 @@
 // non-zero exit is red. In a Python run (S1-pytest-report: its runner tests are `.py`
 // only) the line follows pytest's exit code: exit 5 prints `result: no-tests` after its
 // `exit:` line, and exits 2, 3, 4, any unknown code, and exit 1 with no readable report
-// print `result: broken: <why>`, with pytest's own line of the log and, for an exit 4 on a
-// test that is not there, what is wrong with the call (pytest-stop.mjs); a named test that
+// print `result: broken: <why>`, with what the log shows of it, never a line of it, and for
+// a test that is not there what is wrong with the call (pytest-stop.mjs); a named test that
 // report lacks then reads `unavailable`. A broken call (bad arguments, an unknown revision, a timeout, runner
 // tests in Python and another language, a temporary folder inside the checkout) prints
 // `reprove-red: broken: <detail>` on stderr and exits 2, with nothing on stdout.

@@ -1,15 +1,15 @@
 // tests/pytest-stop.test.mjs: what a broken pytest run says of itself
-// (skills/_shared/pytest-stop.mjs). The run line, `odin reprove-red`'s summary and the
-// proof record keep pytest's own line, since the log is not kept with the record; and an
-// exit 4 that comes from an ordinary mistake (a test in a class named without it, a wrong
-// base, a wrong path, a renamed file, a file that does not load) says which one and what
-// to do. Every one of these runs stays broken. The cases run real pytest and need uv and a
-// Python (fixtures/zoo/python.mjs); without them they skip, naming why.
+// (skills/_shared/pytest-stop.mjs). In the run line, `odin reprove-red`'s summary and the
+// proof record, an exit 4 that comes from an ordinary mistake (a test in a class named
+// without it, a wrong base, a wrong path, a renamed file, a file that does not load) says
+// which one and what to do, and never copies a line of the log. Every one of these runs
+// stays broken. The cases run real pytest and need uv and a Python
+// (fixtures/zoo/python.mjs); without them they skip, naming why. The exact text of each
+// shape is in tests/pytest-stop-text.test.mjs.
 
-import { symlinkSync } from "node:fs";
+import { readFileSync, symlinkSync } from "node:fs";
 import { join, relative } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { stopLine } from "../skills/_shared/pytest-stop.mjs";
 import {
 	pythonToolchain,
 	sharedPytestVenv,
@@ -24,83 +24,6 @@ import {
 import { records } from "./helpers/proof-fixtures.mjs";
 
 afterEach(cleanupZoo);
-
-const LEFT_OUT =
-	"pytest's own line is left out, since it looks like it holds a secret";
-
-describe("stopLine", () => {
-	const TOP = "C:\\tmp\\copy";
-	const HOME = ["C:", "Users", "ada"].join("\\");
-	it.each([
-		[
-			"a test that is not there, its path from the copy's top",
-			"\nERROR: not found: C:\\tmp\\copy\\tests\\test_a.py::test_b\n(no match in any of [<Module test_a.py>])\n",
-			"ERROR: not found: tests\\test_a.py::test_b",
-		],
-		[
-			"a usage error: the line that says what was wrong",
-			"ERROR: usage: python -m pytest [options] [file_or_dir]\npython -m pytest: error: unrecognized arguments: --cov=x\n  inifile: None\n",
-			"python -m pytest: error: unrecognized arguments: --cov=x",
-		],
-		[
-			"a conftest that does not load",
-			"ImportError while loading conftest 'C:/tmp/copy/tests/conftest.py'.\r\nE   ImportError: x\r\n",
-			"ImportError while loading conftest 'tests/conftest.py'.",
-		],
-		[
-			"a file that failed to collect",
-			"=== short test summary info ===\nERROR tests/test_a.py - ValueError: x\n",
-			"ERROR tests/test_a.py - ValueError: x",
-		],
-		[
-			"an internal error",
-			"INTERNALERROR> Traceback (most recent call last):\nINTERNALERROR>   File \"x.py\", line 1\nINTERNALERROR> KeyError: 'a'\n",
-			"INTERNALERROR> KeyError: 'a'",
-		],
-		["colours", "\u001b[31mERROR: bad\u001b[0m\n", "ERROR: bad"],
-		["nothing of pytest's", "hello\nthe ERROR: is not first\n", undefined],
-		[
-			"no bell, window title, cursor code or invisible character",
-			"\u001b]0;title\u0007ERROR: b\u0007a\u001b[2Kd\u202e \u001b[1;31mnews\u001b[0m\n",
-			"ERROR: bad news",
-		],
-		[
-			"a home folder as ~",
-			`ERROR: no ${HOME}\\work\\a.ini and ${HOME.replaceAll("\\", "/")}/b\n`,
-			"ERROR: no ~\\work\\a.ini and ~/b",
-		],
-		[
-			"the copy's path as Python writes it in a repr",
-			"ERROR: no 'C:\\\\tmp\\\\copy\\\\tests\\\\a.py'\n",
-			"ERROR: no 'tests\\\\a.py'",
-		],
-		...[
-			`connect to postgres://user:${"hunter2"}@db/x`,
-			`connect to redis://:${"p/w"}@db`,
-			`clone https://${"sometoken"}@host/x.git`,
-			`bad key ${"AKIA"}${"ABCDEFGHIJKLMNOP"}`,
-			`${"x".repeat(300)} postgres://user:${"hunter2"}@db`,
-			`postgres://user:hun\u0007ter2@db`,
-		].map((text) => [
-			`a secret: ${JSON.stringify(text.slice(0, 40))}`,
-			`ERROR: ${text}\n`,
-			LEFT_OUT,
-		]),
-		[
-			"a URL with no login in it",
-			"ERROR: see https://docs.example.org/a@b?x=1\n",
-			"ERROR: see https://docs.example.org/a@b?x=1",
-		],
-	])("%s", (_what, log, line) => {
-		expect(stopLine(log, TOP)).toBe(line);
-	});
-
-	it("is one line of at most 200 characters", () => {
-		const line = stopLine(`ERROR: ${"x".repeat(900)}\nmore\n`, TOP);
-		expect(line).toHaveLength(200);
-		expect(line).toMatch(/^ERROR: x+\.\.\.$/);
-	});
-});
 
 const TOOLCHAIN = pythonToolchain();
 let venv;
@@ -229,15 +152,26 @@ const CASES = [
 		hides: /::(?:Shared|Middle)::/,
 	},
 	{
-		what: "a test in a class pytest does not collect by its name",
+		what: "a unittest test in classes of any name: nothing about what pytest collects",
 		commits: slice({
-			[A]: "class Shared:\n    def test_new(self):\n        assert False\n",
+			[A]: "import unittest\nfrom unittest import TestCase as Case\n\n\nclass Base(unittest.TestCase):\n    pass\n\n\nclass Total(Base):\n    def test_new(self):\n        assert False\n\n\nclass Other(Case):\n    def test_new(self):\n        assert False\n",
 		}),
 		args: last(`${A}::test_new`),
 		says: () => [
-			`only in a class that pytest collects when its settings (python_classes) say so: --test ${A}::Shared::test_new`,
+			`pytest needs the class in the name: --test ${A}::Total::test_new or --test ${A}::Other::test_new`,
 		],
-		hides: /needs the class/,
+		hides: /collect/,
+	},
+	{
+		what: "a misspelt class while a changed helper has the same test: the class first, then the helper",
+		commits: slice(
+			{ [A]: IN_CLASS, "tests/shared.py": "def test_new():\n    pass\n" },
+			{ ...BASE, "tests/shared.py": "" },
+		),
+		args: last(`${A}::TestNwe::test_new`),
+		says: (ids) => [
+			`under another name: --test ${A}::TestNew::test_new; or ${sha(ids[1])} defines test_new in tests/shared.py`,
+		],
 	},
 	{
 		what: "a test inherited from a changed helper the copy leaves out",
@@ -307,18 +241,27 @@ const CASES = [
 		],
 	},
 	{
-		what: "a conftest whose error holds a password: the cause, not the password",
+		what: "a conftest whose error holds a password: its file and class",
 		why: "a file did not load",
 		commits: slice({
 			[A]: NEW,
 			"tests/conftest.py": `raise RuntimeError("no database at postgres://user:${"hunter2"}@host")\n`,
 		}),
 		args: last(`${A}::test_new`),
-		says: () => [
-			"ImportError while loading conftest 'tests/conftest.py'.",
-			"its error is left out, since it looks like it holds a secret",
-		],
+		says: () => ["tests/conftest.py: RuntimeError; what pytest said is not"],
 		hides: /hunter2|postgres/,
+		logs: "hunter2",
+	},
+	{
+		what: "a test file whose error holds a long password, which pytest cuts",
+		why: "a file did not load",
+		commits: slice({
+			[A]: `raise RuntimeError("postgres://admin:${"hunter2".repeat(20)}@host")\n`,
+		}),
+		args: last(`${A}::test_new`),
+		says: () => [`${A}: RuntimeError; what pytest said is not`],
+		hides: /hunter2|postgres/,
+		logs: "hunter2",
 	},
 	{
 		what: "a name the file does not have",
@@ -419,23 +362,36 @@ const CASES = [
 		),
 		args: last(`${A}::test_new`),
 		says: () => [
-			"ERROR: found no collectors for ",
-			"cannot import name 'made'",
-			"re-run with --support tests/helpers.py",
+			`${A}: ImportError on module tests.helpers; un-overlaid test-support file tests/helpers.py: re-run with --support tests/helpers.py`,
 		],
 	},
 	{
-		what: "an option pytest does not know",
+		what: "an option pytest does not know: its name, not its value",
 		why: "usage error",
 		commits: slice({ [A]: NEW }),
 		args: last(`${A}::test_new`),
-		options: ["--no-such-option"],
+		options: ["--no-such-option=hunter2"],
 		says: () => ["error: unrecognized arguments: --no-such-option"],
+		hides: /hunter2/,
+		logs: "hunter2",
+	},
+	{
+		what: "a plugin pytest misses",
+		why: "usage error",
+		commits: slice(
+			{ [A]: NEW },
+			{
+				...BASE,
+				"pytest.ini": "[pytest]\nrequired_plugins = pytest-nowhere\n",
+			},
+		),
+		args: last(`${A}::test_new`),
+		says: () => ["ERROR: Missing required plugins: pytest-nowhere"],
 	},
 ];
 
 describe("pytest's exit 4 says what happened, and stays broken", () => {
-	for (const { what, why, says, hides, only, ...call } of CASES)
+	for (const { what, why, says, hides, only, logs = "", ...call } of CASES)
 		it.skipIf(only !== undefined && only !== process.platform)(
 			what,
 			(ctx) => {
@@ -443,17 +399,20 @@ describe("pytest's exit 4 says what happened, and stays broken", () => {
 				const { res, envelope, record, ids } = prove(call);
 				expect(res.status).toBe(2);
 				expect(envelope).toMatchObject({ verdict: "broken", data: null });
-				const summary = envelope.summary.replaceAll("\\", "/");
+				const { summary } = envelope;
 				expect(summary).toContain(
 					`run broken: exit 4 (pytest: ${why ?? "no such test in the copy that ran"}): `,
 				);
 				for (const said of says(ids)) expect(summary).toContain(said);
 				expect(summary).not.toMatch(/odin-rr-|\n/);
-				if (hides !== undefined) expect(summary).not.toMatch(hides);
-				expect(record).toMatchObject({
-					verdict: "broken",
-					summary: envelope.summary,
-				});
+				expect(record).toMatchObject({ verdict: "broken", summary });
+				if (hides !== undefined) {
+					expect(summary).not.toMatch(hides);
+					expect(JSON.stringify(record)).not.toMatch(hides);
+				}
+				// What is not told stands in the log the output names.
+				const log = envelope.diagnostics.find((d) => d.startsWith("log: "));
+				expect(readFileSync(log.slice(5), "utf-8")).toContain(logs);
 			},
 			ZOO_TIMEOUT,
 		);
