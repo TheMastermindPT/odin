@@ -1,19 +1,15 @@
-// contract-faults.mjs: what a Test Contract holds that would pass without a test. Either an
-// ID that stands twice (one test would cover two behaviors, even opposite ones), or an
-// item meant as a behavior in a form test-contract.mjs does not read (nothing would ask
-// for its test).
+// contract-faults.mjs: what a Test Contract holds that would pass without a test. A fault is
+// certain and refuses the contract; a doubt may be a note, so it is only told.
 //
-// Two answers, by how sure the text is:
-//   fault   refused in a contract being approved, `unchecked` in the slice preflight
-//   doubt   may be meant as a behavior, may be a note: told, never refused
-//
-// An item is a fault when it has a behavior's name and a behavior's form. The name is the
-// word Behavior (any spelling near it) with an ID that has a digit, or an ID alone of a
-// family the contract uses (`B4`, or `S3-A2` beside a read `S3-A1`). The form is a bold
-// name with a colon, or, for an ID no read behavior has, a bold name or a colon beside the
-// word Behavior, or an `Example:` line under it. A line that only mentions a behavior the
-// contract has, a label without an ID, a constraint or a non-goal is neither. Text
-// struck out (`~~...~~`), in a table or in a code fence is never looked at.
+// A fault is one of three:
+//   - the same ID in two behaviors the parser reads (one test would stand for both);
+//   - no behavior that is read and no TDD-exempt item in the whole contract;
+//   - an item or paragraph that begins with the word Behavior (any spelling near it) and an
+//     ID, and is not read (nothing would ask for its test).
+// Marked as put off, a plural, a heading, or a mention without a colon of a behavior the
+// contract has, the last one is a doubt. An ID without the word is never more than a doubt,
+// and so is an `Example:` under anything that is not a behavior. Text struck out, in an HTML
+// comment or in a code fence is not looked at.
 //
 // Importable (pure): contractFaults.
 
@@ -23,67 +19,83 @@ const LINE =
 const BOLD = /^(\*\*|__)(?!\s)(.+?)\1(.*)$/;
 /** Behavior, Behaviour and slips such as Behavoir, with what follows. */
 const WORD = /^beh[aeiouv]+r(s?)(?![a-z])[\s#_-]*(.*)$/i;
-/** The word with no ID after it, or with one word that has no digit. */
-const WORD_ALONE = /^beh[aeiouv]+r(?:\s+[\w-]+)?\s*:?$/i;
+/** The word as a whole label, or with one word that is no ID. */
+const LABEL = /^beh[aeiouv]+r(?:\s+[\w-]+)?\s*:?$/i;
 /** An ID with a digit, also in forms the parser does not take (`B4.1`, `B 4`). */
 const ID = /^((?:[a-z]+[-_.])*(?:[a-z]+|[a-z] )?\d[\w.-]*)(.*)$/i;
+/** An ID that may be a behavior's without the word: `B4`, never `404` or `UTF-8`. */
+const ID_ALONE = /^[a-z]{1,2}-?\d/i;
 /** A colon right after the name, or after a remark in parentheses. */
 const COLON = /^[_\s]*(?:\(.*?\))?\s*:/;
-const EXAMPLE = /^\s+[-*+]\s+(?:\*\*)?(Example|Tests?|Expected red)\b/i;
+/** Right after the name: the behavior is put off. */
+const PUT_OFF =
+	/^[\s,:(\u2013\u2014-]*(?:is\s+)?(?:deferred|postponed|out of scope)(?=\s*(?:$|[.,;:()\u2013\u2014-]|(?:to|until|for)\b))/i;
+/** How a list of what is put off begins. */
+const PUT_OFF_LIST = /^(?:deferred|postponed|out of scope|non-goals?)\b/i;
+const EXAMPLE = /^examples?\b[^:]{0,20}:/i;
+/** A behavior read by its ID alone, with a remark: `**B1 (note)**`. */
+const REMARKED = /^- \*\*(?!Behavior )[\w-]+ \(/;
+/** The contract of another file, by its content hash. */
+const POINTER = /\.md\b[\s\S]*\b[0-9a-f]{64}\b/;
+const HIDDEN_BREAK = /[\r\u2028\u2029]/;
 
+const NOTE = "if it is a note, take the bold ID away";
 const MAX_SHOWN = 80;
-const shown = (text) =>
-	text.length > MAX_SHOWN ? `${text.slice(0, MAX_SHOWN)}...` : text;
+const quoted = (text) =>
+	`"${text.length > MAX_SHOWN ? `${text.slice(0, MAX_SHOWN)}...` : text}"`;
 
 /** IDs that one test title could stand for are one ID (test-titles.mjs reads a Python
     name in any letter case, `-` as `_`). */
 const sameId = (id) => id.toLowerCase().replace(/ /g, "").replace(/[_.]/g, "-");
 
-/** The family of an ID: its letters, each number as `#`, a last small letter left out
-    (`B4` and `B4a` are `b#`, `S3-A2` is `s#-a#`). */
-const familyOf = (id) =>
-	id
-		.replace(/ /g, "")
-		.replace(/(\d)[a-z]$/, "$1")
-		.replace(/\d+/g, "#")
-		.toLowerCase();
+/** The lines of `body` as they are judged: HTML comments blank, and a line break that is no
+    newline a space, since the patterns here stop at one. */
+const cleanLines = (body) =>
+	body
+		.map(({ line }) => line.split(HIDDEN_BREAK).join(" "))
+		.join("\n")
+		.replace(/`[^`\n]*`|<!--[\s\S]*?-->/g, (found) =>
+			found.startsWith("`") ? found : found.replace(/[^\n]/g, ""),
+		)
+		.split("\n");
 
-/** The word, plural and ID that `flat` (a text without its bold and code marks) starts
-    with, and the `tail` after them. */
+/** The word, plural, ID and the `tail` after them that `flat` starts with. */
 const nameOf = (flat) => {
 	const word = WORD.exec(flat);
-	const id = ID.exec(word ? word[2] : flat);
-	if (id === null) return { hasWord: word !== null, tail: "" };
-	const own = id[1].replace(/[._-]+$/, "");
+	const [, whole = "", rest = ""] = ID.exec(word?.[2] ?? flat) ?? [];
+	const id = whole.replace(/[._-]+$/, "");
 	return {
 		hasWord: word !== null,
 		isPlural: Boolean(word?.[1]),
-		id: own,
-		tail: id[1].slice(own.length) + id[2],
+		id,
+		tail: whole.slice(id.length) + rest,
 	};
 };
 
-/** Where a line stands: one of BY_PLACE's keys. */
-const placeOf = (indent, marker) => {
+/** Where a line stands. `wrapped` goes on with the text above it (`before`). */
+const placeOf = (indent, marker, before) => {
 	if (marker.startsWith("#")) return "heading";
-	if (indent.length > 1 || indent === "\t") return "nested";
-	return marker === "" ? "paragraph" : "listed";
+	if (marker !== "") return "listed";
+	const isStart = before.trim() === "" || /^#{1,6}\s/.test(before);
+	return indent === 0 && isStart ? "paragraph" : "wrapped";
 };
 
 /** One line as an item: where it stands, what name it starts with and in what form. */
-const itemOf = ({ line, no }) => {
-	const [, indent, marker = "", text] = LINE.exec(line);
-	const place = placeOf(indent, marker);
-	const [, , label, rest] = BOLD.exec(text) ?? ["", "", "", ""];
-	const name = nameOf(text.replace(/\*+|__|`/g, "").trim());
-	const isBold = label !== "" || place === "heading";
+const itemOf = (line, before) => {
+	const [, space, marker = "", text] = LINE.exec(line);
+	const indent = space.replace(/\t/g, "    ").length;
+	const [, , label = "", rest = ""] = BOLD.exec(text) ?? [];
+	const flat = text.replace(/\*+|__|`/g, "").trim();
+	const name = nameOf(flat);
+	const isBold = label !== "";
 	const hasColon =
 		label.includes(":") || [rest, name.tail].some((part) => COLON.test(part));
 	return {
-		no,
 		text: text.trim(),
+		flat,
 		label,
-		place,
+		indent,
+		place: placeOf(indent, marker, before),
 		isBold,
 		hasColon,
 		isFull: isBold && hasColon,
@@ -91,127 +103,188 @@ const itemOf = ({ line, no }) => {
 	};
 };
 
-// How an item with a behavior's name is judged, by its place. `isFull` is the bold name
-// with a colon.
-const BY_PLACE = {
-	/** In the contract's own list. */
-	listed: (item) => {
-		if (item.isFull) return "fault";
-		if (item.isKnown) return item.hasColon ? "doubt" : null;
-		if (item.hasExample) return "fault";
-		return judgeBare(item);
-	},
-	/** Under another item: a note about a behavior looks the same. */
-	nested: ({ isFull, hasWord, isKnown }) => {
-		if (!isFull) return null;
-		if (hasWord) return isKnown ? "doubt" : "fault";
-		return isKnown ? null : "doubt";
-	},
-	/** A heading above the behavior it names is common. */
-	heading: ({ hasColon, isKnown }) => {
-		if (isKnown) return null;
-		return hasColon ? "fault" : "doubt";
-	},
-	paragraph: ({ isFull, isKnown }) => {
-		if (!isFull) return null;
-		return isKnown ? "doubt" : "fault";
-	},
+/** The index of the last of `items` before `at` that has text and that `isOver` holds for,
+    or -1. */
+const lastBefore = (items, at, isOver) =>
+	items.findLastIndex((item, i) => i < at && item.flat !== "" && isOver(item));
+
+/** The index of the line that `items[at]` stands under: the nearest one further left, or
+    for a list at the margin the paragraph or heading above it. */
+const parentOf = (items, at) => {
+	const { indent, place } = items[at];
+	if (indent > 0) return lastBefore(items, at, (item) => item.indent < indent);
+	if (place !== "listed") return -1;
+	return lastBefore(
+		items,
+		at,
+		(item) => item.indent === 0 && item.place !== "listed",
+	);
 };
 
-/** A listed item with a new ID that is bold or has a colon, not both. */
-const judgeBare = ({ isBold, hasColon, hasWord }) => {
-	if (!isBold && !hasColon) return null;
-	return hasWord ? "fault" : "doubt";
+/** `at` and every line it stands under, nearest first. */
+const chainOf = (items, at) =>
+	at === -1 ? [] : [at, ...chainOf(items, parentOf(items, at))];
+
+/** The line an example belongs to; at the margin the last one there before it. */
+const ownerOf = (items, at) =>
+	items[at].indent > 0
+		? parentOf(items, at)
+		: lastBefore(
+				items,
+				at,
+				({ indent, flat }) => indent === 0 && !EXAMPLE.test(flat),
+			);
+
+/** The indexes of the lines with an example that belongs to nothing the parser read. */
+const exampleOwners = (items) =>
+	new Set(
+		items.flatMap(({ flat }, at) => {
+			if (!EXAMPLE.test(flat)) return [];
+			const chain = chainOf(items, ownerOf(items, at));
+			return chain.some((i) => items[i].isTaken) ? [] : chain.slice(0, 1);
+		}),
+	);
+
+/** An item that begins with the word and an ID. */
+const judgeNamed = ({
+	place,
+	isKnown,
+	isBold,
+	hasColon,
+	isPutOff,
+	isPlural,
+}) => {
+	if (place === "heading") return isKnown ? null : "doubt";
+	const isProse = place === "paragraph" && !isBold;
+	const isMention = !hasColon && (isKnown || isProse);
+	return isPutOff || isPlural || isMention ? "doubt" : "fault";
 };
 
-/** An item without a behavior's name: a doubt when it is labelled Behavior or with some
-    other ID, or has an example under it as only behaviors do. */
-const judgeUnnamed = ({ place, isFull, id, label, hasExample }) => {
-	if (place !== "listed") return null;
-	const isLabelled = isFull && (id !== undefined || WORD_ALONE.test(label));
-	return isLabelled || hasExample ? "doubt" : null;
+/** True for an ID without the word, or the word without an ID, in a form that a behavior
+    could have. */
+const isHalfNamed = ({ hasWord, id, label, isKnown, isBold, ...form }) => {
+	if (hasWord) return form.isFull && LABEL.test(label);
+	if (!ID_ALONE.test(id)) return false;
+	return form.isFull || (!isKnown && (isBold || form.hasColon));
 };
 
-/** `Behaviors B4 and B5`: a note about both, unless nothing else has them. */
-const judgePlural = ({ isBold, isKnown }) =>
-	isBold && !isKnown ? "doubt" : null;
-
-/** `fault`, `doubt` or null for one item the parser did not read. `isNamed`: it starts with
-    a behavior's name. */
+/** `fault`, `doubt` or null for one item the parser did not read. */
 const judge = (item) => {
-	if (!item.isNamed) return judgeUnnamed(item);
-	return item.isPlural ? judgePlural(item) : BY_PLACE[item.place](item);
-};
-
-/** True when a line under the item at `at` is an example or a test of it. */
-const hasExampleUnder = (body, at) => {
-	for (const { line } of body.slice(at + 1)) {
-		if (/^\S/.test(line)) return false;
-		if (EXAMPLE.test(line)) return true;
+	if (item.flat.startsWith("~~")) return null;
+	if (item.place !== "wrapped" || item.isFull) {
+		if (item.hasWord && item.id !== "") {
+			const verdict = judgeNamed(item);
+			if (verdict !== null) return verdict;
+		} else if (isHalfNamed(item)) return "doubt";
 	}
-	return false;
+	return item.hasExample ? "doubt" : null;
 };
 
 /** How to write `item` so that it is read. */
-const readForm = ({ id, isKnown }) => {
-	const own = id?.replace(/ /g, "").replace(/[^A-Za-z0-9-]/g, "-");
-	const name = own === undefined || isKnown ? "<new ID>" : own;
-	return `write it as \`- **Behavior ${name}**: <what happens>\``;
+const readForm = ({ id, isKnown, hasHiddenBreak }) => {
+	const own = id.replace(/ /g, "").replace(/[^A-Za-z0-9-]/g, "-");
+	const name = own === "" || isKnown ? "<new ID>" : own;
+	const oneLine = hasHiddenBreak ? " without the hidden line break in it" : "";
+	return `write it as \`- **Behavior ${name}**: <what happens>\`${oneLine}`;
 };
 
-const tellFault = (item) =>
-	`not read as a behavior, so nothing would ask for its test: "${shown(item.text)}"; ${readForm(item)}`;
-const tellDoubt = (item) =>
-	`may be meant as a behavior but is not read as one: "${shown(item.text)}"; if it is one, ${readForm(item)}`;
+const PROBLEM = {
+	fault: (item) =>
+		`not read as a behavior, so nothing would ask for its test: ${quoted(item.text)}; ${readForm(item)}; ${NOTE}`,
+	doubt: (item) =>
+		`may be meant as a behavior but is not read as one: ${quoted(item.text)}; if it is one, ${readForm(item)}; ${NOTE}`,
+};
 
-/** One problem per behavior whose ID an earlier one of the contract has. */
-const repeats = (behaviors) => {
-	const first = new Map();
-	return behaviors.flatMap(({ id, line }) => {
-		const had = first.get(sameId(id));
-		if (had === undefined) {
-			first.set(sameId(id), { id, line });
-			return [];
-		}
+// `said` is for the developer who accepts the work: it has no line number, so a question
+// stays the same when the document grows above the contract.
+
+/** The finding on an unread item, or none. */
+const unreadOf = (item) => {
+	const verdict = judge(item);
+	if (verdict === null) return [];
+	const said = `${quoted(item.text)} is not read as a behavior, so no test was asked for it.`;
+	return [{ verdict, line: item.no, problem: PROBLEM[verdict](item), said }];
+};
+
+/** One finding per behavior (`{ id, line, text }`) whose ID an earlier one has. */
+const repeats = (behaviors) =>
+	behaviors.flatMap((own, at) => {
+		const first = behaviors.find(({ id }) => sameId(id) === sameId(own.id));
+		if (first === behaviors[at]) return [];
+		const isNote = [own, first].some(({ text }) => REMARKED.test(text));
 		return [
 			{
-				line,
-				problem: `${id} repeats the ID ${had.id} of line ${had.line}: one test would stand for both; give one of them an ID of its own`,
+				verdict: isNote ? "doubt" : "fault",
+				line: own.line,
+				problem: `${own.id} repeats the ID ${first.id} of line ${first.line}: one test would stand for both; give one of them an ID of its own; ${NOTE}`,
+				said: `${first.id} stands twice in the contract, so one test may stand for two behaviors.`,
 			},
 		];
 	});
+
+/** The finding on a contract with nothing in it that is read. */
+const emptyContract = (line, lines) => ({
+	verdict: POINTER.test(lines.join("\n")) ? "doubt" : "fault",
+	line,
+	problem:
+		"no behavior is read in this contract, and no TDD-exempt item: write each behavior as `- **Behavior B1**: <what happens>`",
+	said: "No behavior is read in the contract, so no test was asked for.",
+});
+
+/** The items of the cleaned `lines` of `body`, those with a number in `taken` marked as
+    read by the parser. */
+const itemsOf = (body, lines, taken) =>
+	body.map(({ line, no }, i) => ({
+		...itemOf(lines[i], lines[i - 1] ?? ""),
+		no,
+		isTaken: taken.has(no),
+		hasHiddenBreak: HIDDEN_BREAK.test(line),
+	}));
+
+/** The findings on what the parser did not read; `known` are the IDs it did. */
+const unreadIn = (items, known) => {
+	const owners = exampleOwners(items);
+	const isInList = (at) =>
+		chainOf(items, parentOf(items, at)).some((i) =>
+			PUT_OFF_LIST.test(items[i].flat),
+		);
+	return items.flatMap((item, at) =>
+		item.isTaken || item.flat === ""
+			? []
+			: unreadOf({
+					...item,
+					isKnown: known.has(sameId(item.id)),
+					isPutOff: PUT_OFF.test(item.tail) || isInList(at),
+					hasExample: owners.has(at),
+				}),
+	);
 };
 
-/** The faults and doubts of one contract section: `body` its lines (`{ line, no }`),
-    `behaviors` the ones the parser read (`{ id, line }`) and `taken` the numbers of all
-    lines it read as an entry. `{ faults, doubts }`, each `[{ line, problem }]` in line
-    order. */
-export const contractFaults = (body, behaviors, taken) => {
-	const known = new Set(behaviors.map(({ id }) => sameId(id)));
-	const families = new Set(["b#", ...behaviors.map(({ id }) => familyOf(id))]);
-	const factsOf = ({ id, hasWord }) =>
-		id === undefined
-			? { isKnown: false, isNamed: false }
-			: {
-					isKnown: known.has(sameId(id)),
-					isNamed: hasWord || families.has(familyOf(id)),
-				};
-	const items = body.flatMap((entry, at) => {
-		if (taken.has(entry.no) || entry.line.trim() === "") return [];
-		const read = itemOf(entry);
-		if (read.text.startsWith("~~")) return [];
-		const hasExample = hasExampleUnder(body, at);
-		const item = { ...read, ...factsOf(read), hasExample };
-		return [{ ...item, verdict: judge(item) }];
-	});
-	const told = (verdict, tell) =>
-		items
-			.filter((item) => item.verdict === verdict)
-			.map((item) => ({ line: item.no, problem: tell(item) }));
-	return {
-		faults: [...repeats(behaviors), ...told("fault", tellFault)].sort(
-			(a, b) => a.line - b.line,
-		),
-		doubts: told("doubt", tellDoubt),
-	};
+/** The faults and doubts of the contract section `{ line, body }`, of which the parser read
+    `behaviors` (`{ id, line }`), the TDD-exempt lines `exempt` and the lines `nested` of its
+    test lists. `{ faults, doubts }`, each `[{ line, problem, said }]` in line order. */
+export const contractFaults = (
+	{ line, body },
+	{ behaviors, exempt, nested },
+) => {
+	const lines = cleanLines(body);
+	const textAt = new Map(body.map(({ no }, i) => [no, lines[i]]));
+	const read = behaviors
+		.map((b) => ({ id: b.id, line: b.line, text: textAt.get(b.line) }))
+		.filter(({ text }) => text.trim() !== "");
+	const taken = new Set([...read.map((b) => b.line), ...exempt, ...nested]);
+	const known = new Set(read.map(({ id }) => sameId(id)));
+	const found = [
+		...repeats(read),
+		...unreadIn(itemsOf(body, lines, taken), known),
+	];
+	const of = (wanted) =>
+		found
+			.filter(({ verdict }) => verdict === wanted)
+			.map(({ verdict: _, ...one }) => one)
+			.sort((a, b) => a.line - b.line);
+	const isEmpty = read.length === 0 && exempt.length === 0;
+	if (isEmpty && of("fault").length === 0)
+		found.push(emptyContract(line, lines));
+	return { faults: of("fault"), doubts: of("doubt") };
 };

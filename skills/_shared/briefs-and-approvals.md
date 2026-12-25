@@ -53,10 +53,6 @@ the decision in plain words and show those changed lines with the question, so
 the developer never approves a summary that differs from the text. Never put a
 hash in an approval question. `invalid` (exit 1) lists validation errors in
 `data.errors` to fix. A broken call (exit 2) is never a keep.
-Run it before a first approval too, with the `--slice` options the record will get:
-before it says `ask` it makes the record's own checks, so the developer never approves a
-text that is then refused. Its `warning:` diagnostics refuse nothing: settle those about
-a contract not approved yet before you ask, and leave approved text as it is.
 A later version keeps the approval only when
 `git diff --no-index --ignore-cr-at-eol <approved copy> <artifact>`
 shows nothing but added lines inside `## Developer Context`,
@@ -72,6 +68,13 @@ Exit 0 keeps the approval; exit 1 reopens it and names each offending line;
 exit 2, any other exit or an error message is a broken check, never a pass.
 An artifact's `content_hash` alone is not proof of code identity or of unchanged
 external references. Verify both when resuming or dispatching a reviewer.
+
+Run `odin approve check` before a first approval too, with the `--slice` options the
+record will get: before it says `ask` it makes the record's own checks, so the developer
+never approves a text that is then refused. Its `warning:` diagnostics refuse nothing:
+settle those about a contract not approved yet before you ask, and leave approved text as
+it is. A fix round's contract (`fix<N>`) only ever warns, so settle its warnings before
+its build.
 
 ## Building On The Approval
 

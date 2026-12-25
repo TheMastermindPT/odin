@@ -14,7 +14,7 @@
 // not read, is a problem of the contract too (contract-faults.mjs draws that line).
 //
 // Importable (pure): parseTestContract, contractSections, contractHash, supportFiles,
-// contractProblems, contractDoubts, isTestPath.
+// contractProblems, contractDoubts, isFixRound, isTestPath.
 
 import { createHash } from "node:crypto";
 import { contractFaults } from "./contract-faults.mjs";
@@ -86,6 +86,10 @@ export const contractSections = (text) => {
 	});
 };
 
+/** True for the contract id of a deep-review fix round, `fix<N>`: it is agreed with the
+    developer in Developer Context, and no approval of the document is about it. */
+export const isFixRound = (id) => /^fix\d+$/.test(id);
+
 /** The section of `sliceId`; throws unless exactly one. */
 const contractSection = (text, sliceId) => {
 	const found = contractSections(text).filter((s) => s.id === sliceId);
@@ -95,7 +99,7 @@ const contractSection = (text, sliceId) => {
 		throw new Error(
 			`${found.length} \`### Test Contract: ${sliceId}\` sections`,
 		);
-	return found[0].body;
+	return found[0];
 };
 
 const ticked = (text) => [...text.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
@@ -251,7 +255,7 @@ const readEntry = (parsed, { line, no }) => {
 
 /** The behaviors and TDD exemptions of one section body, and what in it would pass without
     a test (contract-faults.mjs). */
-const parseBody = (body) => {
+const parseSection = (section) => {
 	const parsed = {
 		behaviors: [],
 		exempt: [],
@@ -259,24 +263,20 @@ const parseBody = (body) => {
 		current: null,
 		listing: false,
 	};
-	for (const entry of body) readLine(parsed, entry);
-	const { behaviors, exempt, nested } = parsed;
-	const taken = new Set([
-		...behaviors.map(({ line }) => line),
-		...exempt,
-		...nested,
-	]);
-	return { behaviors, exempt, ...contractFaults(body, behaviors, taken) };
+	for (const entry of section.body) readLine(parsed, entry);
+	const { behaviors, exempt } = parsed;
+	return { behaviors, exempt, ...contractFaults(section, parsed) };
 };
 
 /** The Test Contract of `sliceId` in brief `text`:
     `{ behaviors: [{ id, line, tests: [{ path, title? }], unchecked: [{ line, text }],
     pin, refactorPin, redAt: [sha] }], exempt: [line], faults, doubts }`, the last two
-    `[{ line, problem }]` (contract-faults.mjs). A test without `title` is a whole file. `pin` is `Expected red: none — pin`, `refactorPin` is `none — refactor
-    pin` (also with `--` or `-`), never both.
+    `[{ line, problem, said }]` (contract-faults.mjs). A test without `title` is a whole
+    file. `pin` is `Expected red: none — pin`, `refactorPin` is `none — refactor pin`
+    (also with `--` or `-`), never both.
     Throws on a missing or duplicate section. */
 export const parseTestContract = (text, sliceId) =>
-	parseBody(contractSection(text, sliceId));
+	parseSection(contractSection(text, sliceId));
 
 /** Those of `lines` that promise something: the behavior and TDD-exempt bullets with the
     lines indented under them. */
@@ -294,7 +294,7 @@ const promisedOf = (lines) => {
     beside it, and what is written after a fix round's contract in Developer Context,
     changes nothing. Throws as parseTestContract does. */
 export const contractHash = (text, sliceId) => {
-	const lines = contractSection(text, sliceId).map(({ line }) => line);
+	const lines = contractSection(text, sliceId).body.map(({ line }) => line);
 	return createHash("sha256")
 		.update(promisedOf(lines).join("\n"))
 		.digest("hex");
@@ -308,21 +308,22 @@ const SUPPORT = /^ {2,}- Test support:\s*(.*)$/;
 export const supportFiles = (lines) =>
 	promisedOf(lines).flatMap((line) => ticked(SUPPORT.exec(line)?.[1] ?? ""));
 
-/** What a reader cannot check in one section body, in line order: `[{ line, problem }]`. A
-    Test clause it cannot read, an ID that stands twice, or an item meant as a behavior
-    that is not read as one. A behavior without a Test line is fine: its tests are found at
+/** What a reader cannot check in one section (contractSections), in line order: `[{ line,
+    problem }]`: a Test clause it cannot read, or with `isFault` what no test would answer
+    for (contract-faults.mjs). A behavior without a Test line is fine: its tests are found at
     the candidate by the behavior ID that starts their titles (slice-preflight.mjs). */
-export const contractProblems = (body) => {
-	const { behaviors, faults } = parseBody(body);
+export const contractProblems = (section) => {
+	const { behaviors, faults } = parseSection(section);
 	const clauses = behaviors.flatMap((b) =>
 		b.unchecked.map((u) => ({
 			line: u.line,
 			problem: `${b.id} unreadable Test clause: ${u.text}`,
 		})),
 	);
-	return [...clauses, ...faults].sort((a, b) => a.line - b.line);
+	const told = faults.map((fault) => ({ ...fault, isFault: true }));
+	return [...clauses, ...told].sort((a, b) => a.line - b.line);
 };
 
-/** What in one section body may be meant as a behavior and may be a note, for the author to
+/** What in one section may be meant as a behavior and may be a note, for the author to
     settle: `[{ line, problem }]`, never a reason to refuse. */
-export const contractDoubts = (body) => parseBody(body).doubts;
+export const contractDoubts = (section) => parseSection(section).doubts;

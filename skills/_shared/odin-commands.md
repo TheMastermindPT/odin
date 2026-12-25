@@ -314,6 +314,8 @@ step for the work on this branch, with the record that decides it
 (`data.reason`, `data.gate`). It reads files and records only and writes nothing.
 `data.decision_notes` lists what the proofs cannot settle: put each sentence, word for
 word, in the question that asks the developer to accept.
+State `contract-invalid` comes before an approval: `odin approve record` would refuse the
+file, for the errors in `data.reason`, so a session repairs it before anyone is asked.
 Run it when you pick up work, or when you are unsure which stage comes next. The
 exit code says who acts:
 

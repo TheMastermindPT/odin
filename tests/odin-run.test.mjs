@@ -700,6 +700,23 @@ describe("R4 a question of a session is shown and answered where odin run runs",
 
 describe("R5 the same answer of odin next twice", () => {
 	it(
+		"a contract that cannot be recorded gets one session, and a stop when that repairs nothing",
+		() => {
+			const w = toBuild();
+			const s2 = sliceText({ contracts: ["s2-v1"], status: "in-review" });
+			const again = "- **Behavior B1**: It never works.\n";
+			put(w.main, S2, s2.replace("\n## Write set", `${again}\n## Write set`));
+			const { envelope, text } = run(w, {
+				during: [() => w.claude.called(1), () => w.claude.end("Done.")],
+			});
+			expect(envelope.data.stopped).toBe("nothing-changed");
+			expect(text).toMatch(/^STOP: nothing changed: .*\/odin:design .*02-s2/);
+			expect(w.claude.calls()).toHaveLength(1);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"a session that recorded nothing stops the run with its last words, and can be answered",
 		() => {
 			const w = toBuild();

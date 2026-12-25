@@ -50,12 +50,17 @@ colon, and the text on the same line. The short form `- **B1**: ...` is read too
 the ID has a digit. An ID stands once in a contract; the same ID in another slice's
 contract is fine.
 `odin approve check`, `odin approve record` and `validate-artifact.mjs --finalizing`
-refuse a contract with an ID that stands twice, or with an item meant as a behavior in
-another form (`Behaviour B4`, no colon, `*` or `1.` for a bullet), since no test would
-be asked for it. `odin preflight` lists both in `data.unchecked`. In a contract approved
-before, they are only warned about. An item that may be a note
-(`- **B4** moves to the next slice`) is a warning and is never refused; write a note
-without a bold ID, and a constraint or a non-goal under its own label.
+refuse a contract, since a test would be missing, in three cases only:
+- an ID stands in two behaviors that are read;
+- an item or paragraph begins with the word Behavior (or Behaviour) and an ID and is not
+  read (no colon, `*` or `1.` for a bullet), unless it is marked `deferred` or struck out;
+- no behavior is read in the whole contract, and no TDD-exempt item.
+
+`odin preflight` lists these in `data.unchecked`. In a contract approved before, and in a
+fix round's (`fix<N>`), they are only warnings, and the question that asks the developer
+to accept the work names them. Everything else that may be a behavior, such as
+`- **B4** moves to the next slice` or an `Example:` under an item that is not read, is a
+warning and is never refused. If it is a note, take the bold ID away.
 
 Implementation detail stays out of the approved text: seams, test paths, Expected
 red reasons, bindings, mutation scopes, commands, run order and cross-references.

@@ -2,7 +2,8 @@
 // step (scope, feature, slice, contract, slice file, lane and its signals), status's
 // own approval stop over the scope's files alone (status-next.ts nextStep, in its
 // words: a reconcile is an Unsure; re-approve, approve and draft are stops; a draft
-// feature folder is slice-owed), build-owed, the base of a first slice
+// feature folder is slice-owed; a text that could not be recorded is contract-invalid, a
+// session's step, before anyone is asked), build-owed, the base of a first slice
 // (call-context.ts integrationBase) and the preflight call that names a built slice.
 //
 // Importable: Where, Placed, Call, NORMAL, placed, statusStop, buildOwed, noCommitPast,
@@ -10,7 +11,9 @@
 // laterSlice, preflightCall.
 
 import { basename } from "node:path";
+import { refusedText } from "../skills/_shared/approval.mjs";
 import { shellLine } from "../skills/_shared/shell-word.mjs";
+import { isFixRound } from "../skills/_shared/test-contract.mjs";
 import { integrationBase } from "./call-context.ts";
 import { nameDefault } from "./integration-refs.ts";
 import type { Lane, NextReads } from "./next-read.ts";
@@ -107,8 +110,37 @@ const statusStep = (next: Next, feature: FeatureView | null): Step => {
 	});
 };
 
-/** Status's own step for these files (nextStep), when it is an approval stop or a
-    missing slice; a reconcile is an Unsure. */
+/** The step before the approval that `next` asks for, when `odin approve record` would
+    refuse the text of one of its files after the developer's yes: a session repairs that
+    file. Null when each one can be recorded. The errors are part of the step, so a session
+    that repairs nothing leaves the same step, and `odin run` stops there. */
+const repairStep = (
+	r: NextReads,
+	next: Next,
+	feature: FeatureView | null,
+): Step | null => {
+	if (next.target === null || next.action === "draft") return null;
+	const beside = besideIntent(next, feature).map((line) =>
+		line.replace(/: [a-z-]+$/, ""),
+	);
+	for (const file of [next.target, ...beside]) {
+		const abs = r.abs(file);
+		const own = r.contractsOf(abs).filter((id) => !isFixRound(id));
+		const errors = refusedText(abs, r.root, own);
+		if (errors.length > 0)
+			return step({
+				state: "contract-invalid",
+				stage: "design",
+				next: `/odin:design ${file}`,
+				reason: `${file} cannot be approved as it is written: ${errors.join("; ")}`,
+				gate: { name: "contract", state: "failed", evidence: errors },
+			});
+	}
+	return null;
+};
+
+/** Status's own step for these files (nextStep), when it is an approval stop, with the
+    repair before it (repairStep), or a missing slice; a reconcile is an Unsure. */
 export const statusStop = (
 	r: NextReads,
 	feature: FeatureView | null,
@@ -125,7 +157,8 @@ export const statusStop = (
 	});
 	if (next.action === "reconcile")
 		throw new Unsure(next.reason, statusNext(next));
-	return STATUS_ACTIONS.has(next.action) ? statusStep(next, feature) : null;
+	if (!STATUS_ACTIONS.has(next.action)) return null;
+	return repairStep(r, next, feature) ?? statusStep(next, feature);
 };
 
 export const buildOwed = (file: string, why: string): Step =>

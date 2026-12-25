@@ -53,6 +53,7 @@ export const STATES: { readonly [state: string]: readonly Starter[] } = {
 	"brief-unfinished": AGENT,
 	"build-owed": AGENT,
 	"continue-or-accept": PERSON,
+	"contract-invalid": AGENT,
 	"deep-review-owed": AGENT,
 	"design-owed": AGENT,
 	draft: PERSON,

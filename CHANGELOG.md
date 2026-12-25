@@ -11,10 +11,11 @@ All notable changes to Odin are documented in this file.
 ### Changed
 
 - **`odin approve check` validates before it says `ask`:** it makes the checks of `odin approve record` first, also for a first approval, and answers `invalid` when the record would refuse the text. Before, the developer could say yes to a text that was then refused. Both commands now show the validator's warnings as diagnostics.
+- **`odin next` and `odin run` ask for an approval only when the text can be recorded.** Otherwise the step is `contract-invalid`: a session repairs the file with `/odin:design` first. When it repairs nothing, `odin run` stops and says so.
 
 ### Fixed
 
-- **A Test Contract that repeats a behavior ID, or holds a behavior Odin does not read,** no longer passes. One test could stand for two opposite behaviors, and an item such as `- **Behaviour B4**: ...` needed no test at all. `odin approve check`, `odin approve record` and `validate-artifact.mjs --finalizing` now refuse it and name the lines and the form to write; `odin preflight` lists it in `data.unchecked`, so its verdict is `uncertain`, never `acceptable`. A contract approved before is not blocked: it only gets warnings until its text changes. An item that may be a note is a warning and is never refused.
+- **A Test Contract that repeats a behavior ID, holds a behavior Odin does not read, or holds none at all,** no longer passes. One test could stand for two opposite behaviors, and an item such as `- **Behaviour B4**: ...` needed no test. `odin approve check`, `odin approve record` and `validate-artifact.mjs --finalizing` now refuse it and name the lines and the form to write; `odin preflight` lists it in `data.unchecked`, so its verdict is `uncertain`, never `acceptable`. A contract approved before is not blocked, nor is a fix round's: they get warnings, and the question that asks to accept the work names the fault. Such a question gets a new id, so a yes from before does not count for it. An item that may be a note is a warning and is never refused.
 
 ## [0.4.1] - 2026-12-25
 

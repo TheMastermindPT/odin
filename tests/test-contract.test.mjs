@@ -177,8 +177,8 @@ describe("contractSections and contractProblems", () => {
 			["s2", 8],
 		]);
 		// B2 has no Test line: allowed, its tests are found by ID at the candidate.
-		expect(contractProblems(sections[0].body)).toEqual([]);
-		expect(contractProblems(sections[1].body)).toEqual([
+		expect(contractProblems(sections[0])).toEqual([]);
+		expect(contractProblems(sections[1])).toEqual([
 			{
 				line: 10,
 				problem: "B3 unreadable Test clause: every title in some file",

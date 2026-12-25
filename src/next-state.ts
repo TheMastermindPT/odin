@@ -175,6 +175,8 @@ export type SliceLook = {
 	readonly calls: (built: Built) => readonly ProofCall[];
 	/** The behaviours with a Test line that names several tests, and what to write on it. */
 	readonly unnamed: (built: Built) => readonly Unnamed[];
+	/** What the contract holds that no test answers for, a sentence each. */
+	readonly untested: (built: Built) => readonly string[];
 	/** Tells the caller something that changes no step. */
 	readonly note: (text: string) => void;
 	/** The same for what the developer must see before they accept. */
@@ -360,9 +362,11 @@ const noteOthers = (
     at the candidate is not proven, then each behaviour the plan names no call for. A call
     counts by its test, not by its behaviour: a behaviour with tests in two files owes
     both runs. A run of any other test (a title typed wrong, a helper's test) decides
-    nothing: it is only noted. The proven reds that only some cases made go to the
-    developer who accepts. */
+    nothing: it is only noted. The proven reds that only some cases made, and what the
+    contract holds that no test answers for, go to the developer who accepts. */
 const owedProofs = (look: SliceLook, built: Built): OwedProof[] => {
+	for (const said of look.untested(built))
+		look.toDecide(`${built.contract}: ${said}`);
 	for (const said of redInCases(look, built)) look.toDecide(said);
 	const calls = look.calls(built);
 	const planned = new Set(calls.flatMap((c) => c.behaviours));

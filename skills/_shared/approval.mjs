@@ -50,7 +50,7 @@
 // (inspectApproval); check adds the validation and the stamp to it.
 //
 // Importable: checkApproval, inspectApproval (approval-match.mjs's, read-only),
-// recordApproval, approvalFile (structured results; they throw on a broken call), the
+// recordApproval, refusedText, approvalFile (structured results; they throw on a broken call), the
 // human-answer rule `odin decide` shares (src/decide.ts): approvalPlaceOf,
 // readLastAnswer, isFreshHere, ANSWER_WINDOW_MS, CLOCK_AHEAD_MS, and the record rules
 // acceptance.mjs shares: nextRecordedAt, provenanceFor, provenanceOf, isProvenance; and
@@ -130,6 +130,11 @@ const questionFor = (seen) => {
 		];
 	return null;
 };
+
+/** Why recordApproval would refuse the text of `artifact` with the same `slices`, whatever
+    the developer says; empty when it would not. Read-only. */
+export const refusedText = (artifact, root = process.cwd(), slices = []) =>
+	validated(artifact, root, { finalizing: true, slices }).errors;
 
 /** Does `artifact` keep its approval? `{ decision: "keep", copy, contentHash }`,
     `{ decision: "ask", reason, changes }` or `{ decision: "invalid", errors }`, each with
@@ -550,6 +555,9 @@ export const recordApproval = (
 	const found = validated(artifact, root, { finalizing: true, slices });
 	if (found.errors.length) return invalid(found);
 	const hash = stampArtifact(artifact);
+	// Read again after the stamp, which may add a line above the ones they name, and before
+	// the copy is saved: nothing may fail once the approval is on record.
+	const warnings = contractWarnings(artifact);
 	mkdirSync(dir, { recursive: true });
 	const copy = join(dir, `approved-${hash}.md`);
 	copyFileSync(artifact, copy);
@@ -567,8 +575,7 @@ export const recordApproval = (
 		contentHash: hash,
 		provenance,
 		provenanceNote: note,
-		// Read again: the stamp may have added a line above the ones they name.
-		warnings: contractWarnings(artifact),
+		warnings,
 	};
 };
 
