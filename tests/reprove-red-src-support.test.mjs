@@ -1,13 +1,17 @@
 // tests/reprove-red-src-support.test.mjs: `--support` of a test helper kept inside a `src`
 // folder. Overlaying production code would run the slice's own code in the run at the
-// base, so such a path is taken only when it is surely test support: its name says so, it
-// is there at the base, and nothing but tests and other such helpers uses it, at the base
-// and on the commit. Otherwise a `Test support:` line of the slice's contract settles it,
-// but never for a file that production code imports. The recorder stands in for the
-// runner, except in the report's own case, which runs the real Vitest.
+// base and prove nothing, so only the developer can say that such a file is test support:
+// a `Test support:` line of the slice's approved contract names it. Odin's own reading of
+// who uses the file never allows it. It refuses the file when production code surely
+// imports it, and names every use it cannot tell, for the developer to judge, in the
+// result, in the proof record and when the slice is accepted. The recorder stands in for
+// the runner, except in the cases that run the real Vitest.
 
-import { join } from "node:path";
+import { readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { recordApproval } from "../skills/_shared/approval.mjs";
 import {
 	cleanup,
 	commitAll,
@@ -20,34 +24,102 @@ import {
 	TEST_TIMEOUT,
 	tempDir,
 } from "./fixtures/reprove-red-harness.mjs";
-import { linkVitest } from "./fixtures/zoo/node-runners.mjs";
+import { accept, on } from "./helpers/accept-fixtures.mjs";
 import {
-	cleanupZoo,
-	odinIn,
-	ZOO_TIMEOUT,
-	zooRepo,
-} from "./fixtures/zoo/repo.mjs";
+	passedAt,
+	redAt,
+	S1,
+	sliceText,
+	world,
+} from "./helpers/next-fixtures.mjs";
 import { runOdin } from "./helpers/odin.ts";
+import { itReal } from "./helpers/real-ast-grep.ts";
 
 afterEach(cleanup);
-afterEach(cleanupZoo);
 
-const FAKE = "src/cart-fake.ts";
-const TEST = "tests/cart.test.ts";
-const OLD_FAKE = "export const fake = 1;\n";
-const NEW_FAKE = "export const fake = 1;\nexport const full = 2;\n";
-const USES_FAKE = 'import { full } from "../src/cart-fake";\n';
+/** itReal for each row of `rows`, its first item in the title. */
+const eachReal = (rows) => (test) => {
+	for (const row of rows)
+		itReal(JSON.stringify(row[0]), () => test(...row), TEST_TIMEOUT);
+};
 
-/** A repository with `base` committed, then `slice` (null deletes a path). */
-const repoOf = (base, slice) => {
+const FAKE = "src/rates/fake.ts";
+const TEST = "tests/rates.test.ts";
+const OLD = "export const rate = 1;\n";
+const NEW = "export const rate = 2;\n";
+const USES = 'import { rate } from "../src/rates/fake";\nvoid rate;\n';
+const SLICE = ".odin/artifacts/features/demo/slices/01-s1.md";
+const EXAMPLE = "  - Example: 1 -> 1.\n";
+const lineOf = (...paths) =>
+	`  - Test support: ${paths.map((path) => `\`${path}\``).join(", ")}\n`;
+
+/** A slice file: `under` stands under its one behavior, `after` at its end. */
+const contract = (under = "", after = "") =>
+	`${sliceText({
+		contracts: ["s1"],
+		ids: ["B1"],
+		branch: "main",
+		buildBranch: "main",
+	}).replace(EXAMPLE, () => EXAMPLE + under)}${after}`;
+
+/** The developer's answer the cycle hook keeps, fresh, for the next approval. */
+const answer = (repo) =>
+	put(
+		repo,
+		".git/odin/last-answer.json",
+		JSON.stringify({
+			at: new Date().toISOString(),
+			worktree: repo,
+			session_id: "fixture",
+			questions: [
+				{ header: "Approve", question_sha256: "0".repeat(64), answer: "Yes" },
+			],
+		}),
+	);
+
+/** Writes the slice file and records its approval, answered by the developer. */
+const approve = (repo, text) => {
+	put(repo, SLICE, text);
+	answer(repo);
+	expect(recordApproval(join(repo, SLICE), ["s1"], repo)).toMatchObject({
+		decision: "recorded",
+	});
+};
+
+/** A repository with `base` committed, then `slice` (null deletes a path), its slice
+    approved with the line `line`. */
+const sliceOf = ({ base, slice, line }) => {
 	const repo = newRepo();
+	put(repo, ".gitignore", ".odin/\nnode_modules/\n");
 	put(repo, "rec.mjs", RECORDER);
 	for (const [path, text] of Object.entries(base)) put(repo, path, text);
 	commitAll(repo, "base");
 	for (const [path, text] of Object.entries(slice))
 		text === null ? drop(repo, path) : put(repo, path, text);
-	return { repo, commit: commitAll(repo, "slice") };
+	const commit = commitAll(repo, "slice");
+	approve(repo, contract(line));
+	return { repo, commit };
 };
+
+/** A slice changing the fake a test imports, with more files at the base (`base`) or in
+    the slice. */
+const rateSlice = ({ base = {}, slice = {} }, line = "") =>
+	sliceOf({
+		base: { [FAKE]: OLD, ...base },
+		slice: { [FAKE]: NEW, [TEST]: USES, ...slice },
+		line,
+	});
+
+const PY = "src/shop/testing/carts.py";
+const pySlice = (base, line = "", path = PY) =>
+	sliceOf({
+		base: { [path]: "FAKE = 1\n", ...base },
+		slice: {
+			[path]: "FAKE = 2\n",
+			"tests/test_cart.py": "from shop.testing.carts import FAKE\n",
+		},
+		line,
+	});
 
 /** The words that overlay `path` in a re-proof of `commit`. */
 const words = ({ repo, commit }, path) => [
@@ -65,347 +137,411 @@ const words = ({ repo, commit }, path) => [
 	"1",
 ];
 
-const overlay = (s, path) => runHelper(words(s, path), s.repo);
+const odin = (s, args) =>
+	runOdin(["reprove-red", "--slice-file", SLICE, ...args], s.repo).json();
+const overlay = (s, path) => odin(s, words(s, path));
 
-/** The slice of the report, with more files at the base (`base`) or in the slice. */
-const cartSlice = ({ base = {}, slice = {} } = {}) =>
-	repoOf(
-		{ "src/cart.ts": "export const cart = 1;\n", [FAKE]: OLD_FAKE, ...base },
-		{ [FAKE]: NEW_FAKE, [TEST]: USES_FAKE, ...slice },
-	);
+const NOT_NAMED = "it names no such file";
+const unnamed = (path, { why = NOT_NAMED, users = [] } = {}) =>
+	`--support ${path}: a file inside src is overlaid only when the approved contract of the slice names it (${why}): add "  - Test support: \`${path}\`" under the behavior whose test needs it, and have the contract approved again${users.length ? `; it could also be used by ${users.join(", ")}` : ""}`;
+const inUse = (path, user, where = "the base") =>
+	`--support ${path}: production code uses it at ${where} (${user}), so it is never overlaid`;
+const possible = (path, ...users) =>
+	`support ${path} could also be used by ${users.join(", ")}`;
 
-const PY_HELPER = "src/shop/testing/carts.py";
-const PY_TEST = "tests/test_cart.py";
-const PY_IMPORT = "from shop.testing.carts import full\n";
-const pySlice = ({ base = {}, slice = {}, path = PY_HELPER } = {}) =>
-	repoOf(
-		{ [path]: "FAKE = 1\n", ...base },
-		{ [path]: "FAKE = 1\nfull = 2\n", [PY_TEST]: PY_IMPORT, ...slice },
-	);
+const refused = (envelope, why) => {
+	expect(envelope.summary, JSON.stringify(envelope)).toBe(why);
+	expect(envelope.verdict).toBe("broken");
+	expect(envelope.data).toBe(null);
+};
+const taken = (envelope, path, ...notes) => {
+	expect(envelope.data?.support_overlaid, JSON.stringify(envelope)).toEqual([
+		path,
+	]);
+	expect(envelope.data.support_notes).toEqual(notes);
+	for (const note of notes) expect(envelope.diagnostics).toContain(note);
+};
 
-describe("a helper in src that is surely test support is overlaid", () => {
-	it.each([
-		["only the slice's test imports it", {}],
-		[
-			"tests import it through an alias, at the base too",
-			{ base: { "src/old.test.ts": 'import "@/cart-fake";\n' } },
-		],
-		[
-			"another such helper imports it, and only tests import that one",
-			{
-				base: {
-					"src/testing/carts.ts": 'export * from "../cart-fake";\n',
-					"tests/old.test.ts": 'import "../src/testing/carts";\n',
-				},
-			},
-		],
-		[
-			"a helper outside src and the runner's setup file import it",
-			{
-				base: {
-					"tests/helpers.ts": USES_FAKE,
-					"vitest.setup.ts": 'import "./src/cart-fake";\n',
-				},
-			},
-		],
-		[
-			"production code imports another file of the same name, or only files of another folder by a pattern",
-			{
-				base: {
-					"lib/cart-fake.ts": "",
-					"lib/main.ts":
-						'import "./cart-fake";\nexport const at = (n) => import(`./pages/${n}.ts`);\n',
-					"notes.md": "See `src/cart-fake`.\n",
-				},
-			},
-		],
-	])(
-		"%s",
-		(_name, files) => {
-			const run = overlay(cartSlice(files), FAKE);
-			expect(run.stderr).toBe("");
-			expect(run.lines).toContain(`support: ${FAKE}`);
+describe("a file in src is support only when the slice's approved contract names it", () => {
+	itReal(
+		"a helper only tests import, its name saying so, is refused without the line and overlaid with it",
+		() => {
+			const base = { "src/old.test.ts": 'import "./rates/fake";\n' };
+			refused(overlay(rateSlice({ base }), FAKE), unnamed(FAKE));
+			taken(overlay(rateSlice({ base }, lineOf(FAKE)), FAKE), FAKE);
 		},
 		TEST_TIMEOUT,
 	);
 
-	it(
-		"a Python helper that only tests import",
+	itReal(
+		"any changed file the line names and no production code imports is overlaid, one the slice adds too",
 		() => {
-			const run = overlay(pySlice(), PY_HELPER);
-			expect(run.stderr).toBe("");
-			expect(run.lines).toContain(`support: ${PY_HELPER}`);
+			const added = "src/rates/table.ts";
+			const files = { slice: { [added]: "export const one = 1;\n" } };
+			const s = rateSlice(files, lineOf("src/other.ts", added));
+			taken(overlay(s, added), added);
+		},
+		TEST_TIMEOUT,
+	);
+
+	itReal(
+		"the line counts only in the approved contract: not added since, in the Developer Context, in a fix contract or in prose",
+		() => {
+			const s = rateSlice({});
+			const line = lineOf(FAKE);
+			const says = (why) => refused(overlay(s, FAKE), unnamed(FAKE, { why }));
+			put(s.repo, SLICE, contract(line));
+			says("the slice contract changed since it was approved");
+			put(s.repo, SLICE, contract("", `\n- **Behavior B2**: x\n${line}`));
+			says(NOT_NAMED);
+			const fix = `\n### Test Contract: fix1\n\n- **Behavior B2**: It is so.\n${EXAMPLE}${line}`;
+			put(s.repo, SLICE, contract("", fix));
+			says(NOT_NAMED);
+			approve(
+				s.repo,
+				contract().replace(
+					"## Write set\n",
+					(at) => `Test support: \`${FAKE}\`\n\n${at}`,
+				),
+			);
+			says(NOT_NAMED);
+			rmSync(join(s.repo, ".odin/evidence"), { recursive: true });
+			put(s.repo, SLICE, contract(line));
+			says("the slice contract has no approval");
+		},
+		TEST_TIMEOUT,
+	);
+
+	itReal(
+		"an approval with no answer of the developer on record names nothing",
+		() => {
+			const s = rateSlice({});
+			put(s.repo, SLICE, contract(lineOf(FAKE)));
+			rmSync(join(s.repo, ".git/odin"), { recursive: true });
+			recordApproval(join(s.repo, SLICE), ["s1"], s.repo);
+			expect(overlay(s, FAKE).summary).toContain(
+				"no human answer is on record for the approval",
+			);
+		},
+		TEST_TIMEOUT,
+	);
+
+	itReal(
+		"the helper on its own knows no contract, so it refuses",
+		() => {
+			const s = rateSlice({}, lineOf(FAKE));
+			const run = runHelper(words(s, FAKE), s.repo);
+			expect(run.status).toBe(2);
+			const why =
+				"no slice file tells which contract: name it with --slice-file";
+			expect(run.stderr).toContain(unnamed(FAKE, { why }));
 		},
 		TEST_TIMEOUT,
 	);
 });
 
-const refused = (run, why) => {
-	expect.soft(run.status).toBe(2);
-	expect.soft(run.stdout).toBe("");
-	expect(run.stderr).toBe(`reprove-red: broken: ${why}\n`);
-};
-const inUse = (path, file, where) =>
-	`--support ${path}: production code at ${where} uses it (${file}), so it is never overlaid`;
-const unsure = (path, found) =>
-	`--support ${path}: cannot tell that this file in src is only test support (${found}); if it is, name it under its behavior in the slice's contract: "  - Test support: \`${path}\`"`;
-
-describe("production code in src is never overlaid", () => {
-	it.each([
-		["an import", "src/main.ts", 'import { fake } from "./cart-fake";\n'],
-		["an import with .js", "src/main.ts", 'import "./cart-fake.js";\n'],
-		["a re-export", "src/index.ts", 'export * from "./cart-fake";\n'],
-		["a lazy import", "src/main.ts", 'void import("./cart-fake");\n'],
-		["a require", "src/main.cjs", 'require("./cart-fake.ts");\n'],
+describe("production code that surely imports the file refuses it, with the line too", () => {
+	const FAKES = { "src/fakes/index.ts": 'export * from "../rates/fake";\n' };
+	eachReal([
+		["an import", { "src/a.ts": 'import { rate } from "./rates/fake";\n' }],
+		["an import with .js", { "src/a.ts": 'import "./rates/fake.js";\n' }],
+		[
+			"an import of the name `type`",
+			{ "src/a.ts": 'import type from "./rates/fake";\n' },
+		],
+		["a re-export", { "src/a.ts": 'export * from "./rates/fake";\n' }],
+		["a lazy import", { "src/a.ts": 'void import("./rates/fake");\n' }],
+		[
+			"a lazy import with its argument on the next line",
+			{ "src/a.ts": 'void import(\n\t"./rates/fake"\n);\n' },
+		],
+		["a require", { "src/a.cjs": 'require("./rates/fake.ts");\n' }],
+		[
+			"an import after a comment on its line",
+			{ "src/a.ts": '/* rates */ import "./rates/fake";\n' },
+		],
+		[
+			"an import after an apostrophe in a string",
+			{ "src/a.ts": 'const a = "it\'s"; import "./rates/fake";\n' },
+		],
 		[
 			"an import in a component",
-			"src/App.vue",
-			'<script>\nimport { fake } from "./cart-fake";\n</script>\n',
+			{ "src/a.vue": '<script>\nimport "./rates/fake";\n</script>\n' },
+			"src/a.vue:2",
 		],
-		["a script", "scripts/seed.ts", 'import "../src/cart-fake";\n'],
-	])(
-		"%s from production code at the base refuses it, also when the slice removes it",
-		(_name, file, text) => {
-			const s = cartSlice({ base: { [file]: text }, slice: { [file]: null } });
-			refused(overlay(s, FAKE), inUse(FAKE, file, "the base"));
-		},
-		TEST_TIMEOUT,
-	);
+		["a script", { "scripts/a.ts": 'import "../src/rates/fake";\n' }],
+		[
+			"a barrel of fakes that production code imports",
+			{ "src/a.ts": 'import "./fakes";\n', ...FAKES },
+			"src/a.ts:1 through src/fakes/index.ts",
+		],
+		[
+			"a mock outside src that production code imports",
+			{
+				"src/a.ts": 'import "../mocks/rates";\n',
+				"mocks/rates.ts": 'export * from "../src/rates/fake";\n',
+			},
+			"src/a.ts:1 through mocks/rates.ts",
+		],
+	])((_name, base, user = `${Object.keys(base)[0]}:1`) => {
+		// Gone in the slice: only the base shows it.
+		const slice = Object.fromEntries(
+			Object.keys(base).map((path) => [path, null]),
+		);
+		const why = inUse(FAKE, user);
+		refused(overlay(rateSlice({ base, slice }), FAKE), why);
+		refused(overlay(rateSlice({ base, slice }, lineOf(FAKE)), FAKE), why);
+	});
 
-	it(
-		"so does one the slice adds",
+	itReal(
+		"an import the slice adds",
 		() => {
-			const s = cartSlice({
-				slice: { "src/main.ts": 'import "./cart-fake";\n' },
-			});
-			refused(overlay(s, FAKE), inUse(FAKE, "src/main.ts", "the commit"));
+			const slice = { "src/a.ts": 'import "./rates/fake";\n' };
+			refused(
+				overlay(rateSlice({ slice }, lineOf(FAKE)), FAKE),
+				inUse(FAKE, "src/a.ts:1", "the commit"),
+			);
 		},
 		TEST_TIMEOUT,
 	);
 
-	it(
-		"so does one through another helper",
-		() => {
-			const s = cartSlice({
-				base: {
-					"src/testing/carts.ts": 'export * from "../cart-fake";\n',
-					"src/main.ts": 'import "./testing/carts";\n',
-				},
-			});
-			refused(overlay(s, FAKE), inUse(FAKE, "src/main.ts", "the base"));
-		},
-		TEST_TIMEOUT,
-	);
-
-	it.each([
+	eachReal([
 		["from shop.testing.carts import FAKE\n"],
 		["import shop.testing.carts as carts\n"],
 		["from shop.testing import (\n    other,\n    carts,\n)\n"],
+		["from shop.testing import \\\n    carts\n"],
 		["from .testing.carts import FAKE\n"],
 		["from .testing import carts\n"],
-	])(
-		"a Python helper that production code imports: %j",
-		(text) => {
-			const s = pySlice({ base: { "src/shop/main.py": text } });
-			refused(
-				overlay(s, PY_HELPER),
-				inUse(PY_HELPER, "src/shop/main.py", "the base"),
-			);
+	])((text) => {
+		const s = pySlice({ "src/shop/main.py": text }, lineOf(PY));
+		refused(overlay(s, PY), inUse(PY, "src/shop/main.py:1"));
+	});
+
+	itReal(
+		"Python runs a package's __init__.py when production code imports a module of it",
+		() => {
+			const init = "src/shop/testing/__init__.py";
+			const files = {
+				"src/shop/testing/other.py": "",
+				"src/shop/main.py": "import shop.testing.other\n",
+			};
+			const s = pySlice(files, lineOf(init), init);
+			refused(overlay(s, init), inUse(init, "src/shop/main.py:1"));
 		},
 		TEST_TIMEOUT,
 	);
 });
 
-describe("a file in src nobody can tell is refused, the answer naming the contract line", () => {
-	it.each([
+describe("what surely does not run the file in production is no use of it", () => {
+	eachReal([
+		["a type import", { "src/a.ts": 'import type { R } from "./rates/fake";' }],
+		["a type export", { "src/a.ts": 'export type { R } from "./rates/fake";' }],
 		[
-			"production code that only tests import yet",
-			{ slice: { "src/cart.ts": "export const cart = 2;\n" } },
-			"src/cart.ts",
-			"its name does not say so",
+			"a type query",
+			{ "src/a.ts": 'type R = typeof import("./rates/fake");\n' },
+		],
+		["a comment", { "src/a.ts": '// import "./rates/fake";\n' }],
+		[
+			"a file of the same name elsewhere",
+			{ "lib/fake.ts": "", "lib/a.ts": 'import "./fake";\n' },
 		],
 		[
-			"a helper the slice adds",
-			{ slice: { "src/new-fake.ts": "", [TEST]: 'import "../src/new-fake";' } },
-			"src/new-fake.ts",
-			"the slice adds it, so the base does not show who uses it",
+			"a pattern of another folder",
+			{ "src/a.ts": "const at = (n) => import(`./pages/${n}.ts`);\n" },
 		],
 		[
-			"a helper no test imports",
-			{ slice: { [TEST]: "" } },
-			FAKE,
-			"no test on the commit imports it",
+			"a pattern of data files",
+			{ "src/a.ts": "const at = (n) => import(`./rates/${n}.json`);\n" },
+		],
+		["a text for people", { "notes.md": "`src/rates/fake`\n" }],
+		[
+			"the runner's setup and a helper outside src",
+			{
+				"vitest.setup.ts": 'import "./src/rates/fake";\n',
+				"tests/helpers.ts": USES,
+			},
 		],
 		[
-			"an alias import in production code",
-			{ base: { "src/main.ts": 'import "@/cart-fake";\n' } },
-			FAKE,
-			"src/main.ts at the base may use it",
+			"a package that is only for tests, re-exporting it",
+			{
+				"packages/test-utils/src/index.ts":
+					'export * from "../../../src/rates/fake";\n',
+			},
+		],
+	])((_name, base) => {
+		taken(overlay(rateSlice({ base }, lineOf(FAKE)), FAKE), FAKE);
+	});
+});
+
+describe("a use nobody can tell is named, and never decides", () => {
+	eachReal([
+		["an alias", { "src/a.ts": 'import "@/rates/fake";\n' }],
+		["a Node subpath import", { "src/a.ts": 'import "#rates/fake";\n' }],
+		[
+			"a path put together",
+			{ "src/a.ts": 'void import("./rates/" + kind + ".ts");\n' },
+		],
+		[
+			"a require put together",
+			{ "src/a.cjs": 'require("./rates/" + kind);\n' },
+		],
+		[
+			"a computed import with its argument on the next line",
+			{ "src/a.ts": "void import(\n\tname\n);\n" },
+		],
+		[
+			"a glob with its pattern on the next line",
+			{ "src/a.ts": 'import.meta.glob<R>(\n\t"./rates/*.ts",\n);\n' },
+		],
+		[
+			"a template that ends in .js, which loads the .ts",
+			{ "src/a.ts": "void import(`./rates/${kind}.js`);\n" },
 		],
 		[
 			"a package entry",
+			{ "package.json": '{ "main": "./src/rates/fake.ts" }' },
+		],
+		[
+			"an import whose names are all types, which some compilers keep",
+			{ "src/a.ts": 'import { type R } from "./rates/fake";\n' },
+		],
+		["a story", { "src/a.stories.tsx": 'import "./rates/fake";\n' }],
+		[
+			"a mock that production code imports by an alias",
 			{
-				base: {
-					"package.json": '{ "exports": { "./fake": "./src/cart-fake.ts" } }',
-				},
+				"src/a.ts": 'import "@mocks/rates";\n',
+				"mocks/rates.ts": 'export * from "../src/rates/fake";\n',
 			},
-			FAKE,
-			"package.json at the base may use it",
+			"src/a.ts:1 through mocks/rates.ts",
 		],
-		[
-			"production code that loads files by a pattern",
-			{ base: { "src/main.ts": 'import.meta.glob("./*.ts");\n' } },
-			FAKE,
-			"src/main.ts at the base may use it",
-		],
-		[
-			"production code that imports a name it works out",
-			{ base: { "lib/main.ts": "export const at = (n) => import(n);\n" } },
-			FAKE,
-			"lib/main.ts at the base may use it",
-		],
-		[
-			"a story",
-			{ base: { "src/cart.stories.tsx": 'import "./cart-fake";\n' } },
-			FAKE,
-			"src/cart.stories.tsx at the base may use it",
-		],
-	])(
-		"%s",
-		(_name, files, path, found) => {
-			refused(overlay(cartSlice(files), path), unsure(path, found));
-		},
-		TEST_TIMEOUT,
-	);
+	])((_name, base, user = `${Object.keys(base)[0]}:1`) => {
+		refused(
+			overlay(rateSlice({ base }), FAKE),
+			unnamed(FAKE, { users: [user] }),
+		);
+		const named = overlay(rateSlice({ base }, lineOf(FAKE)), FAKE);
+		taken(named, FAKE, possible(FAKE, user));
+	});
 
-	it.each([
-		["a plugin named in a string", 'PLUGINS = ["shop.testing.carts"]\n'],
+	eachReal([
+		["a plugin in a string", 'PLUGINS = ["shop.testing.carts"]\n', 1],
 		[
-			"a module name worked out",
-			"import importlib\nimportlib.import_module(name)\n",
+			"a module name put together",
+			'import importlib\nimportlib.import_module("shop.testing." + NAME)\n',
+			2,
 		],
-	])(
-		"Python: %s",
-		(_name, text) => {
-			const s = pySlice({ base: { "src/shop/main.py": text } });
-			refused(
-				overlay(s, PY_HELPER),
-				unsure(PY_HELPER, "src/shop/main.py at the base may use it"),
-			);
-		},
-		TEST_TIMEOUT,
-	);
+		["a module name of its own", "import carts\n", 1],
+	])((_name, text, line) => {
+		const files = { "src/shop/main.py": text };
+		const user = `src/shop/main.py:${line}`;
+		refused(overlay(pySlice(files), PY), unnamed(PY, { users: [user] }));
+		taken(overlay(pySlice(files, lineOf(PY)), PY), PY, possible(PY, user));
+	});
 
-	it(
-		"an index file or a package's __init__.py is imported by its folder's name",
+	itReal(
+		"a use only the base has says so, and a long list is cut",
 		() => {
-			const index = "src/testing/index.ts";
-			const js = cartSlice({ base: { [index]: "" }, slice: { [index]: "1;" } });
-			const found = "it is imported by the name of its folder";
-			refused(overlay(js, index), unsure(index, found));
-			const init = "src/shop/testing/__init__.py";
-			refused(overlay(pySlice({ path: init }), init), unsure(init, found));
+			const alias = 'import "@/rates/fake";\n';
+			const gone = rateSlice(
+				{ base: { "src/a.ts": alias }, slice: { "src/a.ts": null } },
+				lineOf(FAKE),
+			);
+			const user = "src/a.ts:1 at the base";
+			taken(overlay(gone, FAKE), FAKE, possible(FAKE, user));
+			const base = Object.fromEntries(
+				Array.from({ length: 24 }, (_, i) => [`src/m${i + 10}.ts`, alias]),
+			);
+			const [note] = overlay(rateSlice({ base }, lineOf(FAKE)), FAKE).data
+				.support_notes;
+			expect(note).toMatch(/ used by src\/m10\.ts:1, .* and 4 more$/);
 		},
 		TEST_TIMEOUT,
 	);
 });
 
-describe("a `Test support:` line of the slice's contract settles it", () => {
-	const SLICE = ".odin/artifacts/slices/feat/01-s1.md";
-	const contract = (line) =>
-		`---\nbranch: main\n---\n### Test Contract: s1\n\n- **Behavior B1**: It counts.\n  - Example: 1 -> 1.\n${line}`;
-	/** `odin reprove-red` overlaying `path`, the slice's contract holding `line`. */
-	const withLine = (files, path, line) => {
-		const s = cartSlice(files);
-		put(s.repo, SLICE, contract(line));
-		const args = ["--slice-file", SLICE, ...words(s, path)];
-		return runOdin(["reprove-red", ...args], s.repo).json();
+describe("the note reaches the developer's decision", () => {
+	itReal(
+		"the proof record keeps it",
+		() => {
+			const base = { "src/a.ts": 'import "@/rates/fake";\n' };
+			const s = rateSlice({ base }, lineOf(FAKE));
+			overlay(s, FAKE);
+			const folder = join(s.repo, ".git/odin/proof");
+			const [shard] = readdirSync(folder);
+			expect(
+				JSON.parse(readFileSync(join(folder, shard), "utf-8")).support_notes,
+			).toEqual([possible(FAKE, "src/a.ts:1")]);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"odin accept says it before the question, and refuses a contract that got the line after its approval",
+		() => {
+			const note = possible(FAKE, "src/a.ts:1");
+			const w = world(tempDir());
+			const check = () =>
+				accept(w.dir, "--check", S1, "--commit", w.Y).envelope;
+			passedAt(w.dir, w.Y, on(w));
+			expect(check().data.decision).toBe("ready");
+			expect(check().diagnostics).not.toContain(note);
+			redAt(w.dir, w.Y, "B1", { ...on(w), support_notes: [note] });
+			expect(check().data.decision).toBe("ready");
+			expect(check().diagnostics).toContain(note);
+			const added = sliceText().replace(EXAMPLE, () => EXAMPLE + lineOf(FAKE));
+			put(w.dir, S1, added);
+			expect(check().data.decision).toBe("refused");
+			expect(JSON.stringify(check().data)).toContain("Test support");
+		},
+		TEST_TIMEOUT,
+	);
+});
+
+describe("with the real Vitest", () => {
+	const VITEST = join(
+		dirname(fileURLToPath(import.meta.url)),
+		"../node_modules/vitest",
+	);
+	/** `--expect green` on the slice's test, which only the new fake passes. */
+	const pin = (base, line) => {
+		const test = `import { expect, it } from "vitest";\n${USES}it("B1: rates", () => { expect(rate).toBe(2); });\n`;
+		const s = rateSlice(
+			{
+				base: { "package.json": '{ "type": "module" }\n', ...base },
+				slice: { [TEST]: test },
+			},
+			line,
+		);
+		put(s.repo, "node_modules/.keep", "");
+		symlinkSync(VITEST, join(s.repo, "node_modules/vitest"), "junction");
+		return odin(s, [
+			...["--expect", "green", "--commit", s.commit],
+			...["--test", `${TEST}::B1: rates`, "--support", FAKE],
+			...["--link", "node_modules", "--"],
+			...["node", "node_modules/vitest/vitest.mjs", "run"],
+			...["--reporter=junit", "--outputFile={report}", "{tests}"],
+		]);
 	};
-	const CART = { slice: { "src/cart.ts": "export const cart = 2;\n" } };
 
-	it(
-		"a named file that no production code imports is overlaid",
+	itReal(
+		"a pin that needs the new fake runs at the base once the contract names it",
 		() => {
-			const line = "  - Test support: `src/other.ts`, `src/cart.ts`\n";
-			const named = withLine(CART, "src/cart.ts", line);
-			expect(named.data?.support_overlaid, JSON.stringify(named)).toEqual([
-				"src/cart.ts",
-			]);
-		},
-		TEST_TIMEOUT,
-	);
-
-	it.each([
-		["the contract names another file", "  - Test support: `src/other.ts`\n"],
-		[
-			"the line is prose beside the behavior",
-			"\nTest support: `src/cart.ts`\n",
-		],
-	])(
-		"%s: still refused",
-		(_name, line) => {
-			const { verdict, summary } = withLine(CART, "src/cart.ts", line);
-			expect(verdict).toBe("broken");
-			expect(summary).toBe(unsure("src/cart.ts", "its name does not say so"));
-		},
-		TEST_TIMEOUT,
-	);
-
-	it(
-		"a file that production code imports is refused, whatever the contract says",
-		() => {
-			const { verdict, summary } = withLine(
-				{ base: { "src/main.ts": 'import "./cart-fake";\n' } },
-				FAKE,
-				`  - Test support: \`${FAKE}\`\n`,
-			);
-			expect(verdict).toBe("broken");
-			expect(summary).toBe(inUse(FAKE, "src/main.ts", "the base"));
-		},
-		TEST_TIMEOUT,
-	);
-});
-
-describe("the report's case, with the real Vitest", () => {
-	it(
-		"a refactor pin whose test needs a new export of a fake beside the source runs at the base",
-		() => {
-			const repo = zooRepo();
-			repo.put("package.json", '{ "name": "app", "type": "module" }\n');
-			linkVitest(repo);
-			repo.put("src/cart.ts", "export const count = (c) => c.length;\n");
-			repo.put(FAKE, "export const one = [1];\n");
-			repo.commit("base");
-			repo.put("src/cart.ts", "export const count = ({ length }) => length;\n");
-			repo.put(FAKE, "export const one = [1];\nexport const two = [1, 2];\n");
-			repo.put(
-				"src/cart.test.ts",
-				'import { expect, it } from "vitest";\nimport { count } from "./cart";\nimport { two } from "./cart-fake";\nit("B1: counts", () => { expect(count(two)).toBe(2); });\n',
-			);
-			const commit = repo.commit("slice");
-			const envelope = odinIn(repo.dir, [
-				"reprove-red",
-				"--expect",
-				"green",
-				"--commit",
-				commit,
-				"--test",
-				"src/cart.test.ts::B1: counts",
-				"--support",
-				FAKE,
-				"--link",
-				"node_modules",
-				"--",
-				"node",
-				"node_modules/vitest/vitest.mjs",
-				"run",
-				"--reporter=junit",
-				"--outputFile={report}",
-				"{tests}",
-			]).envelope();
+			const envelope = pin({}, lineOf(FAKE));
 			expect(envelope.verdict, JSON.stringify(envelope)).toBe("acceptable");
-			expect(envelope.data.support_overlaid).toEqual([FAKE]);
+			taken(envelope, FAKE);
 		},
-		ZOO_TIMEOUT,
+		TEST_TIMEOUT,
+	);
+
+	itReal(
+		"a changed value that production code uses never passes as a pin of the old one",
+		() => {
+			const users = ["src/checkout.ts:1"];
+			const alias = { "src/checkout.ts": 'import "#rates/fake";\n' };
+			refused(pin(alias, ""), unnamed(FAKE, { users }));
+			const plain = { "src/checkout.ts": 'import "./rates/fake";\n' };
+			refused(pin(plain, lineOf(FAKE)), inUse(FAKE, users[0]));
+		},
+		TEST_TIMEOUT,
 	);
 });

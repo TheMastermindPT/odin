@@ -100,11 +100,11 @@ const addedNameFileIn = (trees, { module, name }, accept) => {
 const IN_SRC = /(^|\/)src\//;
 
 /** The non-red reason for an un-overlaid test-support file, in Python or JS/TS
-    (js-import-red.mjs); `--support` takes one under `src/` only when it is surely test
-    support (src-support.mjs). */
+    (js-import-red.mjs); `--support` takes one under `src/` only when the slice's
+    approved contract names it (src-support.mjs). */
 export const unoverlaidWhy = (file) =>
 	IN_SRC.test(file)
-		? `un-overlaid test-support file ${file}: --support ${file} overlays it when only tests use it or the slice's contract names it`
+		? `un-overlaid test-support file ${file}: --support ${file} overlays it when the slice's approved contract names it`
 		: `un-overlaid test-support file ${file}: re-run with --support ${file}`;
 
 /** The file in `excluded` (un-overlaid test-support paths) matching what `error` says

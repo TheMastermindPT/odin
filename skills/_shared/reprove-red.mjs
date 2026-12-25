@@ -99,8 +99,10 @@
 // `not overlaid` line (reprove-support.mjs): a path that leaves the repository, that the
 // commit did not change, that is a deleted, symlink or submodule entry, or that is not
 // the run's support code (isPythonSupportCode in a Python run, isJsTestHelper in any
-// other), inside a `src` folder surely so or named so in the slice's contract
-// (src-support.mjs), is a broken call. The result's `supportOverlaid` lists them, sorted.
+// other), or that is inside a `src` folder and not named as test support by the slice's
+// approved contract, or imported by production code (src-support.mjs), is a broken call.
+// The result's `supportOverlaid` lists them, sorted, and `supportNotes` (printed as
+// `diagnostic:` lines) says which production code could also use one inside `src`.
 // A call that names tests (S3 report, issue draft 20261123-174308-8fd52ed1) keeps its
 // own log and report, named with a short hash of the named tests; in a Python run its
 // `{tests}` is only the named tests' pytest node ids. When the run is red while a named
@@ -1271,8 +1273,8 @@ const sliceViewOf = (top, { from, commit }, config) =>
 	});
 
 /** Where and what a call re-proves: its revisions, the copy plan and the run's places,
-    every check of a broken call done before anything is built. `contractSupport` gives the
-    files the contract of the slice at a commit names as test support. */
+    every check of a broken call done before anything is built (`contractSupport`:
+    openReprove). */
 const prepare = (call, callerCwd, contractSupport) => {
 	const top = resolve(
 		callerCwd,
@@ -1301,12 +1303,13 @@ const prepare = (call, callerCwd, contractSupport) => {
 	});
 	const python = language === "python";
 	const trees = once(() => treesOf(top, base, commit));
-	const overlay = supportOverlay(call.supports, {
+	const { paths: overlay, notes } = supportOverlay(call.supports, {
 		top,
 		cwd,
 		changes,
 		python,
 		trees,
+		facts: config.facts,
 		contractSupport: () => contractSupport(commit),
 	});
 	const plan = languagePlan(changes, sliced, { runners, language, overlay });
@@ -1325,6 +1328,7 @@ const prepare = (call, callerCwd, contractSupport) => {
 		commit,
 		base,
 		plan,
+		supportNotes: notes,
 		output,
 		python,
 		place,
@@ -1486,11 +1490,21 @@ const launch = (call, prepared, { tag, build }) => {
     an 8.3 alias is the repository's folder, as it is for the CLI. */
 export const runReproveRed = (options) => openReprove(options).red();
 
+/** What a call that knows no slice reads as its contract's `Test support:` lines. */
+export const NO_SLICE = {
+	lines: [],
+	problem: "no slice file tells which contract: name it with --slice-file",
+};
+
 /** A call read and checked once: `red()` runs it at the base (runReproveRed), `green()`
     runs the same tests on the commit itself (greenRun). One after the other.
-    `contractSupport` (a commit's sha in, paths out) is the caller's reader of the slice's
-    `Test support:` lines; without one, none is named. */
-export const openReprove = ({ args, cwd, contractSupport = () => [] }) => {
+    `contractSupport` (a commit's sha in, approvedSupport's answer out) is the caller's
+    reader of the `Test support:` lines the slice's approved contract holds. */
+export const openReprove = ({
+	args,
+	cwd,
+	contractSupport = () => NO_SLICE,
+}) => {
 	const call = parseArgs(args);
 	const prepared = prepare(call, cwdPath(cwd), contractSupport);
 	return {
@@ -1500,15 +1514,19 @@ export const openReprove = ({ args, cwd, contractSupport = () => [] }) => {
 };
 
 const redRun = (args, call, prepared) => {
-	const { commit, base, plan } = prepared;
+	const { commit, base, plan, supportNotes } = prepared;
 	const result = {
 		args: [...args],
 		call,
 		commit,
 		base,
 		language: prepared.python ? "python" : "other",
-		header: plan.lines,
+		header: [
+			...plan.lines,
+			...supportNotes.map((note) => `diagnostic: ${note}`),
+		],
 		supportOverlaid: plan.support,
+		supportNotes,
 	};
 	// A refactor pin runs its named tests whether or not the slice changed them.
 	const pinRuns = call.expect === "green" && call.tests.length > 0;

@@ -85,6 +85,9 @@ export type ProofRecord = {
 	/** The worst green half of a red run (green-half.ts), null when nothing was red; absent
 	    on a pin, a broken run and a line from before both halves were asked for. */
 	readonly green_half?: string | null;
+	/** Which production code could also use a file inside `src` that the run overlaid as test
+	    support (src-support.mjs); absent when there is nothing to say. */
+	readonly support_notes?: readonly string[];
 	/** A preflight line's counts (proof-log.ts preflightOf); null on any other. */
 	readonly preflight?: {
 		readonly findings: number;
@@ -140,6 +143,8 @@ const RECORD_CHECKS: readonly ((r: Record<string, unknown>) => boolean)[] = [
 	(r) => isText(r.commit) && isWhole(r.whole),
 	(r) => isTextOrNull(r.base ?? null) && isTextOrNull(r.contract ?? null),
 	(r) => isTextOrNull(r.green_half ?? null),
+	({ support_notes: notes = [] }) =>
+		Array.isArray(notes) && notes.every(isText),
 	(r) =>
 		Array.isArray(r.tests) &&
 		r.tests.every((t) => isObject(t) && TEST_CHECKS.every((c) => c(t))),

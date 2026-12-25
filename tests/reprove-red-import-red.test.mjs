@@ -415,7 +415,7 @@ describe("issue #11: un-overlaid Python test-support files are not red (import)"
 		expect(judged).toEqual({
 			red: false,
 			lines: [
-				`load-error: ${errorText} (un-overlaid test-support file src/fixtures/helpers.py: --support src/fixtures/helpers.py overlays it when only tests use it or the slice's contract names it)`,
+				`load-error: ${errorText} (un-overlaid test-support file src/fixtures/helpers.py: --support src/fixtures/helpers.py overlays it when the slice's approved contract names it)`,
 			],
 		});
 		expect(judged.lines[0]).not.toContain("re-run with --support");

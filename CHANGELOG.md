@@ -6,7 +6,7 @@ All notable changes to Odin are documented in this file.
 
 ### Added
 
-- **`odin reprove-red --support` for a test helper inside `src`:** it is taken when it is surely test support: its name says so (a fake, stub, mock, fixture or test helper), it exists at the base, a test imports it, and nothing but tests and other such helpers uses it at the base or on the commit. When Odin cannot tell, the refusal says what it found and gives the contract line that settles it, ``Test support: `<path>` `` under a behavior. A file that production code imports is never taken.
+- **`odin reprove-red --support` for a test helper inside `src`:** it is taken when the slice's approved contract names it, on a ``Test support: `<path>` `` line under a behavior. A file that production code imports is refused all the same, also when the import goes through a barrel or a mock folder. Uses that Odin cannot tell for sure (an alias, a path put together) are listed as `could also be used by <file>:<line>` in the refusal, in `data.support_notes`, in the proof record and by `odin accept`.
 
 ### Fixed
 

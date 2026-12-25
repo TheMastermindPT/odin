@@ -37,15 +37,19 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { approvedSupport } from "../skills/_shared/approved-retirements.mjs";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import { splitFrontmatter } from "../skills/_shared/frontmatter.mjs";
+import {
+	type ContractSupport,
+	NO_SLICE,
+} from "../skills/_shared/reprove-red.mjs";
 import { appendShardLine } from "../skills/_shared/shard-line.mjs";
 import { shellWords } from "../skills/_shared/shell-word.mjs";
 import {
 	type ContractBehavior,
 	contractHash,
 	contractSections,
-	contractSupport,
 	parseTestContract,
 } from "../skills/_shared/test-contract.mjs";
 import { isTitledBy } from "../skills/_shared/test-titles.mjs";
@@ -117,6 +121,7 @@ type Data = {
 	readonly findings?: readonly unknown[];
 	readonly unchecked?: readonly unknown[];
 	readonly reprove_pin?: readonly string[];
+	readonly support_notes?: readonly string[];
 };
 
 const messageOf = (error: unknown): string =>
@@ -372,18 +377,13 @@ export const unwrittenTests = (
 	return ids.filter((id) => !tests.some(isWritten(testIdOf(id))));
 };
 
-/** The files the `Test support:` lines of the run's contract name; none when its slice or
-    contract cannot be told. */
+/** The files the approved contract of the run's slice names as test support. Throws when
+    its approval cannot be told. */
 export const namedSupport = (
 	input: Pick<AppendInput, "cwd" | "proof" | "commit">,
-): readonly string[] => {
+): ContractSupport => {
 	const slice = sliceAt(input, gitAt(input.cwd));
-	if (slice === null || slice.id === null) return [];
-	try {
-		return contractSupport(readFileSync(slice.file, "utf-8"), slice.id);
-	} catch {
-		return [];
-	}
+	return slice === null ? NO_SLICE : approvedSupport(slice.file);
 };
 
 /** `whole` of a run that names no test, with the language it took; no field for any
@@ -404,6 +404,15 @@ const sliceAt = (
 		? sliceOfCommit({ git, sha: input.commit })
 		: slice;
 };
+
+/** What only some runs say: the worst green half of a red one, and which production code
+    could also use a file inside `src` it overlaid as test support. */
+const toldOf = (data: Data | null) => ({
+	...(data?.green === undefined
+		? {}
+		: { green_half: data.green?.state ?? null }),
+	...(data?.support_notes?.length ? { support_notes: data.support_notes } : {}),
+});
 
 const recordOf = (input: AppendInput, git: Git, where: Where) => {
 	const slice = sliceAt(input, git);
@@ -426,9 +435,7 @@ const recordOf = (input: AppendInput, git: Git, where: Where) => {
 		outcome: typeof data?.outcome === "string" ? data.outcome : null,
 		tests: testLines(proof.tests.map(testIdOf), contractIds(slice), data),
 		...wholeOf(input),
-		...(data?.green === undefined
-			? {}
-			: { green_half: data.green?.state ?? null }),
+		...toldOf(data),
 		preflight: preflightOf(proof.kind, data),
 	};
 };

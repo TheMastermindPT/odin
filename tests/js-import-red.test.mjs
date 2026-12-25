@@ -613,7 +613,7 @@ describe("issue #11: un-overlaid JS/TS test-support files are not import red", (
 			red: false,
 			redFiles: new Set(),
 			lines: [
-				`load-error: tests/mod.test.ts: ${missingFile} (un-overlaid test-support file src/testing/helpers.ts: --support src/testing/helpers.ts overlays it when only tests use it or the slice's contract names it)`,
+				`load-error: tests/mod.test.ts: ${missingFile} (un-overlaid test-support file src/testing/helpers.ts: --support src/testing/helpers.ts overlays it when the slice's approved contract names it)`,
 			],
 		});
 		expect(judgedAdded.lines[0]).not.toContain("re-run with --support");
@@ -640,7 +640,7 @@ describe("issue #11: un-overlaid JS/TS test-support files are not import red", (
 			red: false,
 			redFiles: new Set(),
 			lines: [
-				`load-error: tests/mod.test.ts: ${missingExport} (un-overlaid test-support file src/testing/helpers.ts: --support src/testing/helpers.ts overlays it when only tests use it or the slice's contract names it)`,
+				`load-error: tests/mod.test.ts: ${missingExport} (un-overlaid test-support file src/testing/helpers.ts: --support src/testing/helpers.ts overlays it when the slice's approved contract names it)`,
 			],
 		});
 		expect(judgedExport.lines[0]).not.toContain("re-run with --support");

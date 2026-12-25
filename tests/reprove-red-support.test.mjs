@@ -273,9 +273,8 @@ const jsOnly = (repo) => {
 };
 
 /** The refusal of a file inside a `src` folder (reprove-red-src-support.test.mjs). */
-const unsure = (path, found) =>
-	`--support ${path}: cannot tell that this file in src is only test support (${found}); if it is, name it under its behavior in the slice's contract: "  - Test support: \`${path}\`"`;
-const ADDED = "the slice adds it, so the base does not show who uses it";
+const unnamed = (path) =>
+	`--support ${path}: a file inside src is overlaid only when the approved contract of the slice names it (no slice file tells which contract: name it with --slice-file): add "  - Test support: \`${path}\`" under the behavior whose test needs it, and have the contract approved again`;
 
 describe("a --support path that is not a changed support file of the run is a broken call", () => {
 	it.each([
@@ -289,13 +288,13 @@ describe("a --support path that is not a changed support file of the run is a br
 			"production code under src/",
 			"src/pkg/mod.py",
 			undefined,
-			unsure("src/pkg/mod.py", "its name does not say so"),
+			unnamed("src/pkg/mod.py"),
 		],
 		[
 			"a production file in a test folder under src/",
 			"src/demo/test/utils.py",
 			undefined,
-			unsure("src/demo/test/utils.py", "no test on the commit imports it"),
+			unnamed("src/demo/test/utils.py"),
 		],
 		[
 			"a test file",
@@ -337,37 +336,37 @@ describe("a --support path that is not a changed support file of the run is a br
 			"support code in a src testing folder, in a Python run",
 			"src/demo/testing/utils.py",
 			undefined,
-			unsure("src/demo/testing/utils.py", ADDED),
+			unnamed("src/demo/testing/utils.py"),
 		],
 		[
 			"support code in a src fixtures folder, in a Python run",
 			"src/demo/fixtures/store.py",
 			undefined,
-			unsure("src/demo/fixtures/store.py", ADDED),
+			unnamed("src/demo/fixtures/store.py"),
 		],
 		[
 			"a JS helper in a src mocks folder, in a JS run",
 			"src/mocks/server.ts",
 			jsOnly,
-			unsure("src/mocks/server.ts", ADDED),
+			unnamed("src/mocks/server.ts"),
 		],
 		[
 			"a JS helper in a src testing folder, in a JS run",
 			"src/testing/clock.ts",
 			jsOnly,
-			unsure("src/testing/clock.ts", ADDED),
+			unnamed("src/testing/clock.ts"),
 		],
 		[
 			"a JS helper in a nested src testing folder, in a JS run",
 			"packages/app/src/testing/clock.ts",
 			jsOnly,
-			unsure("packages/app/src/testing/clock.ts", ADDED),
+			unnamed("packages/app/src/testing/clock.ts"),
 		],
 		[
 			"production code under src/, in a JS run",
 			"src/cart.ts",
 			jsOnly,
-			unsure("src/cart.ts", "its name does not say so"),
+			unnamed("src/cart.ts"),
 		],
 		[
 			"a test file, in a JS run",
@@ -379,7 +378,7 @@ describe("a --support path that is not a changed support file of the run is a br
 			"a JS helper in a test folder under src/, in a JS run",
 			"src/demo/tests/helpers.ts",
 			jsOnly,
-			unsure("src/demo/tests/helpers.ts", ADDED),
+			unnamed("src/demo/tests/helpers.ts"),
 		],
 		[
 			"a JS helper in a Python run",
