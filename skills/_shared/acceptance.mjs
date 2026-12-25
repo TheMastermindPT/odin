@@ -312,10 +312,11 @@ const isWrittenLine = (place, root) => {
 /** Where the acceptance came from: the `answer` that the caller matched with its own
     question, else the human answer of this worktree (provenanceFor), or, with `evidence`
     (`<path:line>`), what was written down when the developer accepted. That one never
-    claims a human answer, however fresh the last one is: it was to another question. */
+    claims a human answer, however fresh the last one is: it was to another question. With
+    `onlyKept` neither of those two stands in for the answer that `odin run` kept. */
 const originOf = (artifact, root, { evidence, answer, ...clock }) => {
-	if (answer !== undefined) return provenanceOf(answer);
-	if (evidence === undefined)
+	if (answer !== undefined && !clock.onlyKept) return provenanceOf(answer);
+	if (evidence === undefined || clock.onlyKept)
 		return provenanceFor(artifact, root, { ...clock, kind: "accept" });
 	if (!isWrittenLine(evidence, root))
 		throw new Error(

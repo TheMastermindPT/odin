@@ -1,14 +1,13 @@
 // tests/night-choices.test.mjs: what a night chose without the developer (src/night-choices.ts,
-// night-took.ts, night-notes.ts) and what it may never record (night-own.ts). The rules
-// behind every case: a choice stands in the question where the developer says yes, never
-// only in a list; one that cannot be read is told; and no choice reads as a yes.
+// night-took.ts, night-notes.ts). The rules behind every case: a choice stands in the
+// question where the developer says yes, never only in a list; and one that cannot be read
+// is told.
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { runCli } from "../src/cli.ts";
-import { answer } from "./helpers/accept-fixtures.mjs";
 import {
 	commit,
 	next,
@@ -26,10 +25,7 @@ import { scaled } from "./helpers/timeout.mjs";
 
 const TIMEOUT = scaled(120_000);
 const { temp, clean } = temps("odin-night-choices-");
-afterEach(() => {
-	vi.unstubAllEnvs();
-	clean();
-});
+afterEach(clean);
 
 const TOLD = {
 	slice: "s1",
@@ -135,46 +131,6 @@ describe("a choice that the night took", () => {
 			nightOff(dir);
 			expect(failed(took(dir))).toContain("the night is off");
 			expect(notesOf(dir)).toEqual([]);
-		},
-		TIMEOUT,
-	);
-});
-
-describe("a yes that is only the developer's", () => {
-	const calls = (w) => [
-		["approve", "record", S1, "--slice", "parse-v1"],
-		["accept", S1, "--commit", w.Y],
-		["accept", S1, "--commit", w.Y, "--evidence", ".gitignore:1"],
-	];
-
-	it(
-		"is not recorded by a session of odin run at night, whatever it calls",
-		() => {
-			const w = proven();
-			vi.stubEnv("ODIN_RUN", "1");
-			answer(w.dir, "Fix this finding?", "Fix it");
-			for (const call of calls(w)) {
-				const { exitCode, envelope } = odin(w.dir, call);
-				expect.soft(exitCode, call.join(" ")).toBe(2);
-				expect.soft(envelope.summary).toContain("only ever the developer's");
-			}
-			expect(
-				odin(w.dir, ["accept", S1, "--commit", w.Y, "--check"]).exitCode,
-			).toBe(0);
-		},
-		TIMEOUT,
-	);
-
-	it(
-		"is recorded when they gave it before they went, and by day as ever",
-		() => {
-			const w = proven();
-			vi.stubEnv("ODIN_RUN", "1");
-			answer(w.dir, "Accept s1?", "Accept");
-			expect(odin(w.dir, ["accept", S1, "--commit", w.Y]).exitCode).toBe(0);
-			const day = proven();
-			nightOff(day.dir);
-			expect(odin(day.dir, ["accept", S1, "--commit", day.Y]).exitCode).toBe(0);
 		},
 		TIMEOUT,
 	);

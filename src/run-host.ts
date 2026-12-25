@@ -10,7 +10,8 @@
 //                               reason to push or to write on GitHub. No boundary;
 //   ODIN_RUN=1                  tells Odin's approval hook not to ask
 //                               (hooks/approve-outward-actions.mjs), and `odin run` not
-//                               to start inside a session of its own.
+//                               to start inside a session of its own;
+//   ODIN_RUN_NIGHT=1            the turn began in the night (night-own.ts); empty by day.
 //
 // Importable: Host, openSessions, Turn, Stream, Event, isRunning.
 
@@ -97,6 +98,8 @@ type Start = {
 	readonly language: string | null;
 	/** The rules of the night while it is on (run-night.ts), or null by day. */
 	readonly night?: string | null;
+	/** Whether the turn begins in the night: its calls then say so (night-own.ts). */
+	readonly isNight?: boolean;
 	/** The variables that keep its load low (run-load.ts). */
 	readonly load: { readonly [name: string]: string };
 };
@@ -208,7 +211,10 @@ export class Host {
 			[LAUNCHER, "start", base],
 			{
 				cwd,
-				env: { ...env, ...as.load, ODIN_RUN: "1" },
+				env: {
+					...{ ...env, ...as.load, ODIN_RUN: "1" },
+					ODIN_RUN_NIGHT: as.isNight === true ? "1" : "",
+				},
 				stdio: "ignore",
 				windowsHide: true,
 			},

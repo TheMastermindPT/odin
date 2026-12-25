@@ -849,9 +849,11 @@ class Run {
 		);
 		const step = { ...given, since: this.#at.now() };
 		const night = this.#shift.rulesFor(given.id);
-		const at = this.#shift.night === null ? {} : ({ night: true } as const);
+		const isNight = this.#shift.night !== null;
+		const at = isNight ? ({ night: true } as const) : {};
 		this.#log.add({ event: "starting", ...step, answer, ...at, ...left });
-		this.#host.start(step, { name, prompt, lead, language, night, load });
+		const as = { name, prompt, lead, language, night, isNight, load };
+		this.#host.start(step, as);
 		return this.#follow(step, brought, retry);
 	}
 

@@ -46,7 +46,12 @@ export declare const recordApproval: (
 	artifact: string,
 	slices?: readonly string[],
 	root?: string,
-	clock?: { readonly now?: number; readonly windowMs?: number },
+	clock?: {
+		readonly now?: number;
+		readonly windowMs?: number;
+		/** Only an answer that `odin run` kept for this file counts (src/night-own.ts). */
+		readonly onlyKept?: boolean;
+	},
 ) => ApprovalResult;
 export declare const approvalFile: (file: string, cwd?: string) => string;
 
@@ -72,13 +77,6 @@ export declare const approvalPlaceOf: (
 	artifact: string,
 	root?: string,
 ) => ApprovalPlace;
-
-/** The human answer that counts for the approval or acceptance of `artifact`, if any. */
-export declare const provenanceFor: (
-	artifact: string,
-	root: string,
-	options?: { readonly kind?: "approve" | "accept" },
-) => { readonly provenance: Provenance | null };
 
 /** The decision of `odin run` that an answer was given to, and what it may prove. */
 export type KeptDecision = {

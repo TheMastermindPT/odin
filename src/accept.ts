@@ -61,7 +61,7 @@ import {
 } from "./contract.ts";
 import { type Missing, short, Unsure } from "./next-state.ts";
 import { acceptNext } from "./next-step.ts";
-import { refuseAtNight } from "./night-own.ts";
+import { isNightSession } from "./night-own.ts";
 import { nextOfFeature } from "./status-read.ts";
 import { UNPROVEN } from "./status-schema.ts";
 
@@ -301,6 +301,7 @@ const decided = (
 			evidence,
 			...waived,
 			unproven: gapOf(place.kept, waived?.unproven),
+			onlyKept: isNightSession(sliceFile, cwd),
 		}),
 	);
 };
@@ -372,7 +373,6 @@ export const acceptCommand: Command = {
 		);
 		const sliceFile = approvalFile(filled.values["slice-file"] ?? "", cwd);
 		const commit = filled.values.candidate ?? "";
-		if (!options.check) refuseAtNight({ kind: "accept", file: sliceFile, cwd });
 		const result = tellOr(() => judged({ cwd, sliceFile, commit }, options));
 		return withGuidance(result, {
 			...(filled.context === undefined ? {} : { context: filled.context }),

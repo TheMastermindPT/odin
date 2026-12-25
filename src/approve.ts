@@ -4,8 +4,11 @@
 // `errors`) or recorded (exit 0, with the approved `copy` and `content_hash`, and the
 // `provenance` the sidecar keeps, or null with `provenance_note` saying why). A broken
 // call (unreadable file, a tampered approved copy, git failing) is exit 2, and so is a
-// record that a session of `odin run` wants to make at night (night-own.ts).
+// record while a product choice of the night waits (night-notes.ts). In the night a session
+// of `odin run` records only on an answer kept for the file, else it is an `ask` too
+// (night-own.ts).
 
+import { dirname } from "node:path";
 import {
 	type ApprovalResult,
 	approvalFile,
@@ -23,7 +26,7 @@ import {
 } from "./contract.ts";
 import { hasChoices } from "./night-choices.ts";
 import { askFor, choiceStop } from "./night-notes.ts";
-import { refuseAtNight } from "./night-own.ts";
+import { isNightSession } from "./night-own.ts";
 import { readStatus } from "./status-read.ts";
 
 const USAGE = "odin approve check|record <path> [--slice <id>]...";
@@ -123,21 +126,16 @@ const parse = (args: readonly string[]) => {
 };
 
 /** Why the slice file `artifact` may not be approved yet: a product choice that the night
-    took for it waits for the developer's word (night-notes.ts). Null for any other file. */
-const choiceRefusal = (artifact: string, cwd: string): string | null => {
+    took for it waits for the developer's word (night-notes.ts). The repository of the file
+    says it, not the folder of the call. Null for any other file. */
+const choiceRefusal = (artifact: string): string | null => {
 	if (!/\/slices\/[^/]+$/.test(artifact.replaceAll("\\", "/"))) return null;
-	const { common } = nightHome(cwd);
+	const home = dirname(artifact);
+	const { common } = nightHome(home);
 	if (common === undefined || !hasChoices(common)) return null;
-	const ask = askFor(readStatus(cwd), artifact);
+	const ask = askFor(readStatus(home), artifact);
 	const why = ask === null ? null : choiceStop(ask);
 	return why === null ? null : `nothing was recorded: ${why}`;
-};
-
-/** Throws when the approval of `artifact` may not be recorded now. */
-const refuseRecord = (artifact: string, cwd: string): void => {
-	refuseAtNight({ kind: "approve", file: artifact, cwd });
-	const refusal = choiceRefusal(artifact, cwd);
-	if (refusal !== null) throw new Error(refusal);
 };
 
 export const approveCommand: Command = {
@@ -150,11 +148,14 @@ export const approveCommand: Command = {
 	run: (args, { cwd }) => {
 		const { action, file, slices } = parse(args);
 		const artifact = approvalFile(file, cwd);
-		if (action === "record") refuseRecord(artifact, cwd);
-		const result =
-			action === "check"
-				? checkApproval(artifact, cwd)
-				: recordApproval(artifact, slices, cwd);
-		return resultFor(artifact, result);
+		if (action === "check")
+			return resultFor(artifact, checkApproval(artifact, cwd));
+		const refusal = choiceRefusal(artifact);
+		if (refusal !== null) throw new Error(refusal);
+		const onlyKept = isNightSession(artifact, cwd);
+		return resultFor(
+			artifact,
+			recordApproval(artifact, slices, cwd, { onlyKept }),
+		);
 	},
 };

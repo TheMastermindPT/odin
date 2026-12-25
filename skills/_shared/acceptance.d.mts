@@ -67,6 +67,8 @@ export declare const recordAcceptance: (
 		/** The human answer that the caller matched with the very question it asked: the
 		    record comes from this one, and no other is looked for. */
 		readonly answer?: LastAnswer | undefined;
+		/** Only an answer that `odin run` kept for this file counts (src/night-own.ts). */
+		readonly onlyKept?: boolean;
 		readonly now?: number;
 		readonly windowMs?: number;
 	},
