@@ -99,7 +99,10 @@
 // `not overlaid` line (reprove-support.mjs): a path that leaves the repository, that the
 // commit did not change, that is a deleted, symlink or submodule entry, or that is not
 // the run's support code (isPythonSupportCode in a Python run, isJsTestHelper in any
-// other) outside any `src` folder is a broken call. The result's `supportOverlaid` lists them, sorted.
+// other), or that is inside a `src` folder and not named as test support by the slice's own
+// approved contract (src-support.mjs), is a broken call. The result's `supportOverlaid`
+// lists them, sorted, and `supportNotes` (printed as `diagnostic:` lines) says of each one
+// inside `src` that nobody checked who uses it, and which files mention its name.
 // A call that names tests (S3 report, issue draft 20261123-174308-8fd52ed1) keeps its
 // own log and report, named with a short hash of the named tests; in a Python run its
 // `{tests}` is only the named tests' pytest node ids. When the run is red while a named
@@ -126,6 +129,11 @@
 // run line, with a `diagnostic: unchanged since the base, ...` line naming them, and the
 // result's `unchangedRed` lists them: `odin reprove-red` then reads it as uncertain, unless
 // the slice's contract names the test.
+//
+// A named test whose cases disagree is `mixed`, and its `split` says which cases are red and
+// whether they can stand for it (reprove-cases.mjs): `odin reprove-red` counts a row the
+// slice adds to a table that passed as that test's red. The lines printed here stay as they
+// were.
 //
 // --repeat runs the re-proof n times (1 to 5), each in a fresh scratch copy with its own
 // log and report, and combines each named test's buckets: a test red in some runs only
@@ -193,10 +201,16 @@ import {
 	ReproveUsageError,
 } from "./reprove-args.mjs";
 import {
+	casesOf,
+	otherTestOf,
+	splitOf,
+	strayFailures,
+} from "./reprove-cases.mjs";
+import {
 	bucketOf,
 	fileUnshown,
+	fromRunRoot,
 	parseJunit,
-	pytestFaultReason,
 } from "./reprove-junit.mjs";
 import { otherRunners, runLanguage } from "./reprove-language.mjs";
 import {
@@ -205,9 +219,14 @@ import {
 	unsafeLinkError,
 } from "./reprove-links.mjs";
 import { pinVerdict } from "./reprove-pin.mjs";
+import { codeRunLine, loadReasons } from "./reprove-pytest.mjs";
 import { noRuns, repeated, repeatLines } from "./reprove-repeat.mjs";
 import { supportOverlay, topPathOf } from "./reprove-support.mjs";
-import { unchangedLine, unchangedReds } from "./reprove-unchanged.mjs";
+import {
+	treePath,
+	unchangedLine,
+	unchangedReds,
+} from "./reprove-unchanged.mjs";
 import { once } from "./slice-order.mjs";
 import {
 	isFixture,
@@ -819,63 +838,6 @@ const testLines = (tests) =>
 
 const lines = (list) => list.map((line) => `${line}\n`).join("");
 
-// ---- pytest dialect (S1-pytest-report) ----
-
-// pytest's exit codes 2–4 (pytest.ExitCode); 0, 1 and 5 have run lines of their own.
-const PYTEST_EXIT = {
-	2: "collection error or interrupted",
-	3: "internal error",
-	4: "usage error",
-};
-
-/** A Python run's run line, from pytest's exit code. An exit 1 is red, and an exit 0
-    green, only when the report it promised can be read (`readable`). */
-const pytestRunLine = (code, readable) => {
-	if (code === 5) return "result: no-tests";
-	if (code === 0 || code === 1) {
-		if (!readable)
-			return `result: broken: exit ${code} (pytest: no readable report)`;
-		return code === 0 ? "result: green" : "result: red";
-	}
-	const why = Object.hasOwn(PYTEST_EXIT, code)
-		? PYTEST_EXIT[code]
-		: "unknown exit code";
-	return `result: broken: exit ${code} (pytest: ${why})`;
-};
-
-/** The run line: pytest's meanings for a Python run, else non-zero is red. */
-const codeRunLine = (code, { python, promisesReport, report }) =>
-	python
-		? pytestRunLine(code, !promisesReport || report.records !== undefined)
-		: `result: ${code === 0 ? "green" : "red"}`;
-
-const CONFTEST_LOAD = "ImportError while loading conftest ";
-
-/** The reasons of the report's collection error records (no class name), or undefined
-    when it has none, so an exit 4 without them still reads the conftest log. */
-const collectionReasons = (report) => {
-	const reasons = (report.records ?? [])
-		.filter((r) => r.fault && r.classname === "")
-		.map((r) => pytestFaultReason(r.fault));
-	return reasons.length > 0 ? reasons : undefined;
-};
-
-/** The one-line reasons of the load failures that stopped a Python run before any test
-    ran: the collection error records in the report (D9) on exit 2, or on exit 4 when a
-    test named by node id could not be collected ("found no collectors"; issue #4), else
-    exit 4's conftest failure in the log (`conftest`, as
-    no report is written); undefined for any other run. */
-const loadReasons = (code, report, log) => {
-	const collected = (code === 2 || code === 4) && collectionReasons(report);
-	if (collected) return { reasons: collected };
-	if (code !== 4 || !existsSync(log)) return undefined;
-	const text = readFileSync(log, "utf-8");
-	const at = text.indexOf(CONFTEST_LOAD);
-	if (at < 0) return undefined;
-	const conftest = pytestFaultReason({ message: "", body: text.slice(at) });
-	return { reasons: [conftest], conftest };
-};
-
 /** The paths at the base and at the slice commit (from the top folder, also from a
     `--in` run folder), the paths the slice changes (from the top folder whatever
     `diff.relative` says), and a reader of a file's text that reads each file once. */
@@ -1009,6 +971,16 @@ const outcomeOfLine = (runLine) =>
 const runLineOf = ({ outcome, broken }) =>
 	outcome === "broken" ? `${BROKEN_RUN}${broken}` : `result: ${outcome}`;
 
+/** The records of a run that is not Python's, each file named from the run folder
+    (fromRunRoot). A file of the run folder is one git holds there at the base or on the
+    commit. */
+const placedRecords = ({ selected, cwd, base, commit }, records) =>
+	fromRunRoot(records, selected, (path) =>
+		[base, commit].some(
+			(rev) => gitIn(cwd, ["ls-tree", "--name-only", rev, "--", path]) !== "",
+		),
+	);
+
 /** What follows `log:`: the report and the named tests' results (none when no test is
     named), the load failures, a whole-run diagnostic, the guard's child diagnostics and
     the run's outcome. The guard's line wins over pytest's in a Python run
@@ -1018,7 +990,11 @@ const runLineOf = ({ outcome, broken }) =>
     Returns `{ outcome, report }`: the report read too, for the commit side (greenRun). */
 const runOutcome = (run) => {
 	const { reportFile, runDir, scratch } = run;
-	const report = readReport(reportFile, runDir, scratch, namedSources(run));
+	const read = readReport(reportFile, runDir, scratch, namedSources(run));
+	const report =
+		run.python || read.records === undefined
+			? read
+			: { ...read, records: placedRecords(run, read.records) };
 	return {
 		outcome: judgedOutcome(run, report, judgedLoads(run, report)),
 		report,
@@ -1029,10 +1005,11 @@ const runOutcome = (run) => {
 const judgedOutcome = (run, report, loads) => {
 	const runLine = run.verdict ?? reportRunLine(run, report, loads);
 	const broken = runLine.startsWith(BROKEN_RUN);
-	const results =
+	const read =
 		run.named.length > 0
 			? namedResults(run.reportFile, report, run.named, { broken, ...loads })
 			: { report: undefined, tests: [] };
+	const results = { ...read, tests: withSplits(run, report, read.tests) };
 	const children = run.diagnostics ?? [];
 	const outcome = outcomeOfLine(runLine);
 	const old = oldReds(run, report, { ...outcome, results: results.tests });
@@ -1051,6 +1028,25 @@ const judgedOutcome = (run, report, loads) => {
 	};
 };
 
+/** The run folder from the scratch copy's top, `/` between its folders. */
+const runPrefix = ({ scratch, runDir }) =>
+	relative(scratch, runDir).replace(/\\/g, "/");
+
+/** The named tests' results, each `mixed` one with its `split` (reprove-cases.mjs splitOf);
+    none for a pin or the run on the commit, where every case has to pass. */
+const withSplits = (run, { records }, results) => {
+	if (run.expect === "green") return results;
+	return results.map((result, at) => {
+		if (result.bucket !== "mixed") return result;
+		const test = run.named[at];
+		const view = run.sliceView();
+		const { path, topPath = path, name } = test;
+		const where = treePath(view, runPrefix(run), path) ?? topPath;
+		const other = otherTestOf(view, where, name);
+		return { ...result, split: splitOf(casesOf(records, test), other) };
+	});
+};
+
 /** The tests this run's red rests on that the slice left unchanged (reprove-unchanged.mjs);
     none for a pin, which may be one, or a broken run. */
 const oldReds = (run, { records }, { outcome, results }) =>
@@ -1059,7 +1055,7 @@ const oldReds = (run, { records }, { outcome, results }) =>
 		: unchangedReds({
 				outcome,
 				view: run.sliceView,
-				prefix: relative(run.scratch, run.runDir).replace(/\\/g, "/"),
+				prefix: runPrefix(run),
 				named: run.named,
 				results,
 				records,
@@ -1255,8 +1251,9 @@ const sliceViewOf = (top, { from, commit }, config) =>
 	});
 
 /** Where and what a call re-proves: its revisions, the copy plan and the run's places,
-    every check of a broken call done before anything is built. */
-const prepare = (call, callerCwd) => {
+    every check of a broken call done before anything is built (`contractSupport`:
+    openReprove). */
+const prepare = (call, callerCwd, contractSupport) => {
 	const top = resolve(
 		callerCwd,
 		gitIn(callerCwd, ["rev-parse", "--show-toplevel"]).trim(),
@@ -1283,7 +1280,14 @@ const prepare = (call, callerCwd) => {
 		chosen: call.language,
 	});
 	const python = language === "python";
-	const overlay = supportOverlay(call.supports, { top, cwd, changes, python });
+	const { paths: overlay, notes } = supportOverlay(call.supports, {
+		top,
+		cwd,
+		commit,
+		changes,
+		python,
+		contractSupport: () => contractSupport(commit),
+	});
 	const plan = languagePlan(changes, sliced, { runners, language, overlay });
 	const named = { commit, base, baseRev: call.base, named: call.tests };
 	const output = outputOf(cwd, named);
@@ -1300,6 +1304,7 @@ const prepare = (call, callerCwd) => {
 		commit,
 		base,
 		plan,
+		supportNotes: notes,
 		output,
 		python,
 		place,
@@ -1346,6 +1351,16 @@ const failingIn = ({ named }, { records = [] }) =>
 					failure,
 				]);
 
+/** The cases of each named test that ended as `outcome` in a run, as `[test id, case
+    ids]`. */
+const casesIn = ({ named }, { records = [] }, wanted) =>
+	named.map((test) => {
+		const some = casesOf(records, test).filter(
+			({ outcome }) => outcome === wanted,
+		);
+		return [test.id, new Set(some.map(({ id }) => id))];
+	});
+
 /** The slice's test files in a run that names no test, as `[path, why]`: why its report
     does not show the file passing (fileUnshown), or null. None when the report cannot be
     read, which `unread` says. */
@@ -1362,8 +1377,10 @@ const filesIn = ({ named, selected, runDir, scratch }, { records }) =>
 /** The commit side of a red re-proof: the same command, as often, in a scratch copy of the
     commit itself, its log and report named `.commit`. It is run as a refactor pin is, the
     base being the commit. The result as repeated gives it, with what any of its runs
-    leaves open: `failing` (failingIn), `files` (filesIn) and `unread`, why a report could
-    not be read (null when each could). */
+    leaves open: `failing` (failingIn), `passed` and `skipped` (casesIn: the cases that
+    passed in every run, and that were skipped in one), `strays` (strayFailures, one for
+    each test that has any), `files` (filesIn) and `unread`, why a report could not be read (null when each
+    could). */
 const greenRun = (call, prepared) => {
 	const { commit, plan, output } = prepared;
 	const side = {
@@ -1374,12 +1391,22 @@ const greenRun = (call, prepared) => {
 	};
 	refuseUnsafeLinks(side, "the commit");
 	const failing = new Map();
+	const passed = new Map();
+	const skipped = new Map();
+	const strays = new Map();
 	const files = new Map();
 	let unread = null;
 	const runOnce = (tag) => {
 		const asked = { ...call, expect: "green" };
 		const { run, report, result } = execute(asked, side, tag);
 		for (const [id, why] of failingIn(run, report)) failing.set(id, why);
+		for (const [id, cases] of casesIn(run, report, "passed"))
+			passed.set(id, cases.intersection(passed.get(id) ?? cases));
+		for (const [id, cases] of casesIn(run, report, "skipped"))
+			skipped.set(id, cases.union(skipped.get(id) ?? cases));
+		for (const test of run.named)
+			for (const stray of strayFailures(report.records ?? [], test))
+				strays.set(test.id, stray);
 		for (const [path, why] of filesIn(run, report))
 			files.set(path, files.get(path) ?? why);
 		if (report.records === undefined)
@@ -1389,7 +1416,7 @@ const greenRun = (call, prepared) => {
 		return result;
 	};
 	const ran = repeated(call.repeat ?? 1, runOnce);
-	return { ...ran, failing, files, unread };
+	return { ...ran, failing, passed, skipped, strays, files, unread };
 };
 
 /** Builds the scratch copy (`build`) and runs a prepared call's command there: the run
@@ -1461,11 +1488,23 @@ const launch = (call, prepared, { tag, build }) => {
     an 8.3 alias is the repository's folder, as it is for the CLI. */
 export const runReproveRed = (options) => openReprove(options).red();
 
+/** What a call that knows no slice reads as its contract's `Test support:` lines. */
+export const NO_SLICE = {
+	lines: [],
+	problem: "no slice file tells which contract: name it with --slice-file",
+};
+
 /** A call read and checked once: `red()` runs it at the base (runReproveRed), `green()`
-    runs the same tests on the commit itself (greenRun). One after the other. */
-export const openReprove = ({ args, cwd }) => {
+    runs the same tests on the commit itself (greenRun). One after the other.
+    `contractSupport` (a commit's sha in, approvedSupport's answer out) is the caller's
+    reader of the `Test support:` lines the slice's approved contract holds. */
+export const openReprove = ({
+	args,
+	cwd,
+	contractSupport = () => NO_SLICE,
+}) => {
 	const call = parseArgs(args);
-	const prepared = prepare(call, cwdPath(cwd));
+	const prepared = prepare(call, cwdPath(cwd), contractSupport);
 	return {
 		red: () => redRun(args, call, prepared),
 		green: () => greenRun(call, prepared),
@@ -1473,15 +1512,19 @@ export const openReprove = ({ args, cwd }) => {
 };
 
 const redRun = (args, call, prepared) => {
-	const { commit, base, plan } = prepared;
+	const { commit, base, plan, supportNotes } = prepared;
 	const result = {
 		args: [...args],
 		call,
 		commit,
 		base,
 		language: prepared.python ? "python" : "other",
-		header: plan.lines,
+		header: [
+			...plan.lines,
+			...supportNotes.map((note) => `diagnostic: ${note}`),
+		],
 		supportOverlaid: plan.support,
+		supportNotes,
 	};
 	// A refactor pin runs its named tests whether or not the slice changed them.
 	const pinRuns = call.expect === "green" && call.tests.length > 0;

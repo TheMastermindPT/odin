@@ -434,6 +434,7 @@ describe("a decision that no session asked", () => {
 			decision: "odin next cannot tell",
 			feature: "alpha",
 			slice_file: null,
+			decisionNotes: [],
 		};
 		const here = decisionOf(w.main, plan).id;
 		expect(decisionOf(w.main, plan).id).toBe(here);

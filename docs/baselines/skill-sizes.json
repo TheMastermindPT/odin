@@ -37,9 +37,9 @@
 	{
 		"skill": "deep-review",
 		"skill_md_bytes": 24549,
-		"references_bytes": 101504,
-		"total_bytes": 126053,
-		"est_tokens": 31514
+		"references_bytes": 101694,
+		"total_bytes": 126243,
+		"est_tokens": 31561
 	},
 	{
 		"skill": "design",
@@ -78,10 +78,10 @@
 	},
 	{
 		"skill": "implement",
-		"skill_md_bytes": 22044,
+		"skill_md_bytes": 22308,
 		"references_bytes": 0,
-		"total_bytes": 22044,
-		"est_tokens": 5511
+		"total_bytes": 22308,
+		"est_tokens": 5577
 	},
 	{
 		"skill": "init",
@@ -134,10 +134,10 @@
 	},
 	{
 		"skill": "validate",
-		"skill_md_bytes": 23156,
+		"skill_md_bytes": 23541,
 		"references_bytes": 4942,
-		"total_bytes": 28098,
-		"est_tokens": 7025
+		"total_bytes": 28483,
+		"est_tokens": 7121
 	},
 	{
 		"skill": "wayfinder",

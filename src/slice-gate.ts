@@ -12,6 +12,9 @@
 //     target) brings the slice back to the commit, where it then owes its proofs. A merge
 //     of the target on top of it does not (one solved by hand owes the full suite,
 //     hand-merge.ts), but a slice with one inside its work cannot be judged (mergedInside).
+//   - Not its own contract, when the developer accepted it and only review fixes void that:
+//     then the fix rounds since that acceptance are all it owes (fixedSince), unless a
+//     commit since brings its own contract back (owed-commits.ts holds that rule).
 //   - Each `fix<N>` contract with a fix commit since the slice's base, once: at its newest
 //     fix commit, on the commit before its first, by what ran on that base only. So one
 //     more commit of the round corrects a fix that failed.
@@ -29,23 +32,37 @@
 // Importable: SliceGate, designGate, Owing.
 
 import {
+	governingContract,
+	type Unproven,
+} from "../skills/_shared/acceptance.mjs";
+import {
 	commitsIn,
 	type RangeCommit,
 	reviewOf,
 } from "../skills/_shared/commit-marks.mjs";
-import { parseTestContract } from "../skills/_shared/test-contract.mjs";
-import { fixRoundsIn } from "./acceptance-fixes.ts";
+import {
+	contractHash,
+	parseTestContract,
+} from "../skills/_shared/test-contract.mjs";
+import { fixRoundsIn, writeSetAt } from "./acceptance-fixes.ts";
 import { integrationBase } from "./call-context.ts";
-import { acceptedBefore } from "./fix-base.ts";
+import { workBefore } from "./fix-base.ts";
 import { type FirstWork, preflightCall } from "./next-parts.ts";
 import type { NextReads } from "./next-read.ts";
 import { type Built, judgeBuilt, type Step, unsure } from "./next-state.ts";
+import { type Judge, owesProofs } from "./owed-commits.ts";
 import type { Rev } from "./packet-types.ts";
 import { isRecordCommit, workUnder } from "./record-commits.ts";
 import { PASSED } from "./slice-passed.ts";
-import { sliceWork, startAfter } from "./slice-start.ts";
-import type { SliceView } from "./status-artifacts.ts";
 import {
+	hasOwnTrailer,
+	type SliceWork,
+	sliceWork,
+	startAfter,
+} from "./slice-start.ts";
+import { type SliceView, stoodCommit } from "./status-artifacts.ts";
+import {
+	broughtIn,
 	handMergesIn,
 	isTargetWork,
 	targetMerges,
@@ -91,6 +108,17 @@ const firstBefore = (root: string, commit: Rev): Rev | null => {
 	const found = integrationBase({ root, candidate: commit });
 	if ("why" in found) return found.hasNoRef === true ? null : "";
 	return found.sha === commit ? null : found.sha;
+};
+
+/** When the contract in `abs` that holds now was approved (ms), or null when none holds or
+    that cannot be told. */
+const approvedSince = (abs: string): number | null => {
+	try {
+		const found = governingContract(abs);
+		return found.problem === undefined ? (found.at ?? null) : null;
+	} catch {
+		return null;
+	}
 };
 
 /** The slices judged together: a feature's, or the one a flat design is (no slug). */
@@ -205,11 +233,16 @@ export class SliceGate {
 	isJudged(commit: RangeCommit): boolean {
 		if (reviewOf(commit) !== null) return this.fixOf(commit) !== undefined;
 		const own = this.contracts.filter(({ fix }) => fix === null);
-		const isPassed = own.some((contract) => {
-			const newest = this.ran(contract).find((p) => p.commit === commit.sha);
-			return PASSED.has(newest?.verdict ?? "");
-		});
-		return isPassed || isRecordCommit(this.r.root, commit.sha);
+		return (
+			own.some((contract) => this.isPassedAt(contract, commit.sha)) ||
+			isRecordCommit(this.r.root, commit.sha)
+		);
+	}
+
+	/** True when the newest preflight of `contract` at `sha` passed. */
+	isPassedAt(contract: Contract, sha: Rev): boolean {
+		const newest = this.ran(contract).find((p) => p.commit === sha);
+		return PASSED.has(newest?.verdict ?? "");
 	}
 
 	/** Where the slice's own contract is judged for `commit` (see the header). */
@@ -252,15 +285,24 @@ export class SliceGate {
 			...this.ownRan(earlier).map((p) => p.commit),
 		].find(isEnd);
 		if (end === undefined) return "";
-		const accepted = acceptedBefore(slices, i).filter(isEnd);
-		return this.startAfter(own, { base: end, candidate: commit, accepted });
+		const { accepted, isAllStood } = workBefore(slices, i);
+		return this.startAfter(own, {
+			base: end,
+			candidate: commit,
+			accepted: accepted.filter(isEnd),
+			isAllStood,
+		});
 	}
 
 	/** Where the work of the slice in `file` after `start.base` starts (slice-start.ts). */
-	startAfter({ file }: Pick<JudgedSlice, "file">, start: Start): Rev {
+	startAfter(slice: Pick<JudgedSlice, "file">, start: Start): Rev {
+		return startAfter(this.r.root, start, this.workOf(slice));
+	}
+
+	/** What tells the commits of the slice in `file` (slice-start.ts). */
+	workOf({ file }: Pick<JudgedSlice, "file">): SliceWork {
 		const { slug } = this.feature;
-		const work = sliceWork({ slug, file, text: this.r.textOf(file) });
-		return startAfter(this.r.root, start, work);
+		return sliceWork({ slug, file, text: this.r.textOf(file) });
 	}
 
 	/** Why the work base..candidate cannot be judged: a merge of the target stands inside it,
@@ -392,9 +434,126 @@ export class SliceGate {
 			.some(({ sha }) => !isRecordCommit(root, sha));
 	}
 
+	/** The preflights of `contract` that judged it as it holds now: since its approval, and
+	    of the same promises. None when no approval holds or none can be told. */
+	ranNow(contract: Contract) {
+		const { id, file } = contract;
+		const since = approvedSince(this.r.abs(file));
+		const hash = contractHash(this.r.textOf(file), id);
+		return since === null
+			? []
+			: this.ran(contract)
+					.filter(({ at }) => Date.parse(at) >= since)
+					.filter((p) => p.contract === null || p.contract === hash);
+	}
+
+	/** Tells whether a commit is in a range that a passing preflight of the slice's own
+	    contracts, as they hold now, judged. One that kept no base tells no range. */
+	rangesOf(slice: JudgedSlice): (sha: Rev) => boolean {
+		const { reaches } = this.r;
+		const ranges = this.own(slice).flatMap((contract) =>
+			this.ranNow(contract).flatMap(({ base, commit }) =>
+				base !== null && this.isPassedAt(contract, commit)
+					? [{ base, commit }]
+					: [],
+			),
+		);
+		return (sha) =>
+			ranges.some(
+				({ base, commit }) => reaches(sha, commit) && !reaches(sha, base),
+			);
+	}
+
+	/** What tells whose the commits after an acceptance of `slice` are (owed-commits.ts). */
+	judgeOf(slice: JudgedSlice): Judge {
+		const { root, home } = this.r;
+		const known = (one: JudgedSlice) => ({
+			hasTrailer: hasOwnTrailer(root, this.workOf(one)),
+			writeSet: writeSetAt(root, home, one.file),
+		});
+		return {
+			slice: known(slice),
+			others: this.feature.slices
+				.filter((other) => other !== slice)
+				.map((other) => ({
+					...known(other),
+					isInRange: this.rangesOf(other),
+				})),
+			isFixJudged: (commit) => this.fixOf(commit) !== undefined,
+		};
+	}
+
+	/** The commits of the range but those that the target brought in. */
+	ownCommits({ base, candidate }: Range): RangeCommit[] {
+		const { root } = this.r;
+		const isTheirs = broughtIn(root, { base, tip: candidate });
+		return commitsIn(root, base, candidate).filter(({ sha }) => !isTheirs(sha));
+	}
+
+	/** True when the range holds only merges and what the target brought in: the target may
+	    hold the feature's work by now, and the branch may have moved on to that merge. */
+	hasNoWork(range: Range): boolean {
+		const { base, candidate: tip } = range;
+		return (
+			this.r.reaches(base, tip) &&
+			this.ownCommits(range).length === 0 &&
+			handMergesIn(this.r.root, { base, tip }).length === 0
+		);
+	}
+
+	/** True when no commit of the range brings the proofs of `slice` back. */
+	isUntouched(slice: JudgedSlice, range: Range): boolean {
+		const { base, candidate: tip } = range;
+		if (handMergesIn(this.r.root, { base, tip }).length > 0) return false;
+		const judge = this.judgeOf(slice);
+		return !this.ownCommits(range).some((c) => owesProofs(judge, c));
+	}
+
+	/** The commit the developer accepted `slice` at, when only review fixes void that since
+	    and nothing else of its own came after it up to `commit`; else null. */
+	fixedSince(slice: JudgedSlice, commit: Rev): Rev | null {
+		const from = slice.acceptance?.state === "void" ? stoodCommit(slice) : null;
+		if (from === null || from === commit) return null;
+		if (!this.r.reaches(from, commit)) return null;
+		return this.isUntouched(slice, { base: from, candidate: commit })
+			? from
+			: null;
+	}
+
+	/** The proofs slice `i` was accepted without, when it is accepted again at `commit` and
+	    does not owe its own any more: the gap stays. */
+	keptGap(i: Index, commit: Rev): Unproven | undefined {
+		const slice = this.feature.slices[i] as JudgedSlice;
+		const { acceptance } = slice;
+		return acceptance?.state === "void" &&
+			this.fixedSince(slice, commit) !== null
+			? acceptance.unproven
+			: undefined;
+	}
+
+	/** What a slice accepted at `from` owes when only review fixes void that: the fix rounds
+	    with a commit since. Its own tests were accepted, and are not asked for again. */
+	judgedFixes(slice: JudgedSlice, range: Range): Built[] {
+		const commits = this.commitsOf(slice, range);
+		const since = commitsIn(this.r.root, range.base, range.candidate);
+		const rounds = new Set(since.map((c) => this.fixOf(c)));
+		return [
+			...this.unnamedFixes(slice, range, commits),
+			...this.fixesIn(commits.filter((c) => rounds.has(this.fixOf(c)))),
+		];
+	}
+
 	/** Every contract slice `i` is judged by at `commit`, each once, with its commit; of its
 	    own ones only `only`, when that is one of them. */
 	judged(i: Index, commit: Rev, only?: string): Built[] {
+		const slice = this.feature.slices[i] as JudgedSlice;
+		const from = this.fixedSince(slice, commit);
+		return from === null
+			? this.judgedWhole(i, commit, only)
+			: this.judgedFixes(slice, { base: from, candidate: commit });
+	}
+
+	judgedWhole(i: Index, commit: Rev, only: string | undefined): Built[] {
 		const slice = this.feature.slices[i] as JudgedSlice;
 		const all = this.own(slice);
 		const named = all.filter(({ id }) => id === only);
@@ -435,7 +594,9 @@ export class SliceGate {
 	    it would stay void), else the newest commit its own preflight ran at, else the head
 	    of its build branch. */
 	againAt(slice: JudgedSlice): Rev | null {
-		const { build_branch: branch } = slice;
+		const { acceptance, build_branch: branch } = slice;
+		if (acceptance?.state === "void" && acceptance.fix_commit !== undefined)
+			return acceptance.fix_commit;
 		const own =
 			branch === undefined ? null : this.r.commitOf(`refs/heads/${branch}`);
 		if (own === null) return null;

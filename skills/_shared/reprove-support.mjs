@@ -2,8 +2,10 @@
 // re-proof runs the slice's new tests against the base's code, so a changed test-support
 // file keeps its base version (#17); a call may name one with `--support` to write it
 // from the commit instead. Each named path must be a changed, committed support file of
-// the run's language (isPythonSupportCode in a Python run, isJsTestHelper in any other)
-// outside any `src` folder: any other path is a broken call naming the path and the rule it breaks.
+// the run's language (isPythonSupportCode in a Python run, isJsTestHelper in any other);
+// a code file inside a `src` folder must be named as test support in the slice's approved
+// contract (src-support.mjs). Any other path is a broken call naming the path and the rule
+// it breaks.
 //
 // Importable-only: no CLI, no isMain.
 // Importable: topPathOf (a path from the run folder as a path from the top folder),
@@ -12,6 +14,7 @@
 import { basename, dirname, isAbsolute, posix, relative } from "node:path";
 import { longPath, realPath } from "./real-path.mjs";
 import { isJsTestHelper, isPythonSupportCode } from "./source-vocab.mjs";
+import { isSrcCode, srcSupport } from "./src-support.mjs";
 
 /** `path` from the top folder: a path that starts with the run folder (`prefix`, from
     the top folder; "" at the top) is from the top folder already, any other is from the
@@ -64,50 +67,65 @@ const refusedKind = ({ submodule, symlink, status }) => {
 	return undefined;
 };
 
-/** A path inside a `src` folder, at any depth (`packages/app/src/...` too). */
-const IN_SRC = /(^|\/)src\//;
-
-/** True for a path the call may overlay in a Python run (`python`) or any other: the
-    run's support code, never inside a `src` folder, where even a fixture or mock folder
-    sits beside production code (the default `not overlaid` listing is unchanged). */
-const overlayable = (at, python) => {
+/** Whether the run may overlay the file at `at`: `{ why }` when it may not. It must be the
+    run's support code, and inside a `src` folder, where even a fixture or mock folder sits
+    beside production code, the slice's contract must name it (src-support.mjs, which gives
+    a `note` on it). */
+const judgeSupport = (at, { top, commit, python, contractSupport }) => {
+	if (isSrcCode(at, python))
+		return srcSupport(at, contractSupport(), { top, commit });
 	const isSupport = python ? isPythonSupportCode : isJsTestHelper;
-	return isSupport(at) && !IN_SRC.test(at);
+	return isSupport(at)
+		? {}
+		: {
+				why: "not support code for this run (only changed test-support files can be overlaid)",
+			};
 };
 
-/** Why the `--support` value `path` (`at` from the top folder, undefined when it leaves
-    the repository; `change`, the commit's change of it, if any) cannot be overlaid, or
-    undefined when it can: it must be a plain file the commit changed, and overlayable. */
-const refusal = (path, { at, change, python }) => {
-	if (at === undefined) return `--support ${path}: path leaves the repository`;
-	if (change === undefined)
-		return `--support ${path}: not changed by the commit`;
+/** Whether a `--support` value (`at` from the top folder, undefined when it leaves the
+    repository; `change`, the commit's change of it, if any) can be overlaid, as
+    judgeSupport says: it must be a plain file the commit changed, and support code. */
+const judgePath = ({ at, change }, run) => {
+	if (at === undefined) return { why: "path leaves the repository" };
+	if (change === undefined) return { why: "not changed by the commit" };
 	const kind = refusedKind(change);
-	if (kind !== undefined)
-		return `--support ${path}: cannot overlay a ${kind} entry`;
-	if (overlayable(at, python)) return undefined;
-	return `--support ${path}: not support code for this run (only changed test-support files can be overlaid)`;
+	return kind === undefined
+		? judgeSupport(at, run)
+		: { why: `cannot overlay a ${kind} entry` };
 };
 
-/** One `--support` path from the top folder; a path refusal names throws. */
-const checkSupport = (path, { changes, place, python }) => {
+/** One `--support` path as `{ at, note }`, `at` from the top folder; one that cannot be
+    overlaid throws. */
+const checkSupport = (path, { changes, place, run }) => {
 	const at = fromTop(path, place);
 	const change =
 		at === undefined ? undefined : changes.find((c) => c.path === at);
-	const why = refusal(path, { at, change, python });
-	if (why !== undefined) throw new Error(why);
-	return at;
+	const { why, note } = judgePath({ at, change }, run);
+	if (why !== undefined) throw new Error(`--support ${path}: ${why}`);
+	return { at, note };
 };
 
 /** The call's `--support` paths (`supports`, from the run folder `cwd` or the top folder
-    `top`) from the top folder, checked against the commit's `changes` for a Python run or
-    any other (`python`): sorted, each once. A path that fails a check throws. */
-export const supportOverlay = (supports, { top, cwd, changes, python }) => {
+    `top`) checked against the commit's `changes` for a Python run or any other (`python`):
+    `{ paths, notes }`, `paths` from the top folder, sorted, each once, `notes` what the
+    developer must know of each one inside a `src` folder. A path that fails a check throws.
+    `contractSupport()` gives what the slice's approved contract names as test support
+    (approved-retirements.mjs approvedSupport), asked only for a file inside `src`. */
+export const supportOverlay = (
+	supports,
+	{ top, cwd, commit, changes, python, contractSupport },
+) => {
 	const realTop = realPath(top);
 	const prefix = relative(realTop, realPath(cwd)).replace(/\\/g, "/");
 	const place = { tops: [top, realTop], realTop, prefix };
-	const checked = supports.map((path) =>
-		checkSupport(path, { changes, place, python }),
+	const run = { top, commit, python, contractSupport };
+	const checked = new Map(
+		supports
+			.map((path) => checkSupport(path, { changes, place, run }))
+			.map(({ at, note }) => [at, note]),
 	);
-	return [...new Set(checked)].sort();
+	return {
+		paths: [...checked.keys()].sort(),
+		notes: [...checked.values()].filter(Boolean),
+	};
 };

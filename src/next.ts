@@ -6,7 +6,9 @@
 //
 // Exit 0: a script (`who: command`, an odin command) or a fresh agent session (`who:
 // agent`, a skill call) takes the step. Exit 1: a person acts (approve, accept, answer,
-// settle a failed gate, or answer what no record shows); `next` is `none (...)`.
+// settle a failed gate, or answer what no record shows); `next` is `none (...)`, and
+// `data.decision_notes` lists what the proofs cannot settle and that person must see before
+// they accept (proof-read.ts); empty for any other step.
 // Exit 2: broken, odin next cannot read or tell (data null; `next` says what to settle).
 // A pending handoff never chooses the step: when it names another, a `handoff: says
 // <x>; records say <y>` diagnostic is added. It is an action command (no verdict).
@@ -69,6 +71,7 @@ const DATA_SCHEMA = schema.object({
 		}),
 		schema.null(),
 	),
+	decision_notes: LIST,
 });
 
 const parse = (args: readonly string[]): Call => {
@@ -110,7 +113,11 @@ export const nextResult = (
 			status: "ok",
 			exitCode: step.who === "human" ? 1 : 0,
 			summary: `next: ${step.state}: ${step.reason}`,
-			data: { ...where, ...told },
+			data: {
+				...where,
+				...told,
+				decision_notes: step.who === "human" ? [...reads.decisionNotes] : [],
+			},
 			diagnostics: [
 				...leftOut,
 				...reads.notes,

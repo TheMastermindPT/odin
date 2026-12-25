@@ -13,7 +13,12 @@
 //     `${…}` parts of a template are kept (`filled` is the title with each as `${x}`).
 //     Any other first argument is a test whose title is not written out.
 //   - `around` is the callee of every describe or test around it, and `unseen` why neither
-//     it nor the test's text shows all it runs over (test-tables.mjs).
+//     it nor the test's text shows all it runs over (test-tables.mjs). `groups` holds the
+//     titles of the describes around it, outermost first (null for one not written out),
+//     or is null when it stands in a function that no describe or test takes directly, which
+//     anything may call.
+//   - `calls` are the calls of a name Odin does not know that may register a test
+//     (`dbTest("adds", …)`): reprove-cases.mjs takes them as a doubt, nothing else asks.
 //
 // What cannot be told is `unsure` with its reason, never a guess: a file ast-grep did not
 // finish or found an error in, a call that does not end in `)`, a name with a part Odin
@@ -22,6 +27,7 @@
 //
 // Importable (pure): fileFacts, titledTests, answeringTest, jsAnswer.
 
+import { isBuiltin } from "node:module";
 import { skipOfName, strongest } from "../js-test-names.mjs";
 import { IN_BLOCK, IN_TABLE, isLiteralJsTable } from "../test-tables.mjs";
 import { isWrittenTitle } from "../test-titles.mjs";
@@ -98,10 +104,69 @@ const testOf = (test, { scopes, annotations, ...ctx }) => {
 		text: textOf(test.from, test.end),
 		...skipOf(calls, marks),
 		around: outer.map((o) => textOf(o.from, o.callee.end)).join("\n"),
+		groups: ctx.hidden.has(test.start)
+			? null
+			: outer.map(({ title }) => title?.raw ?? null),
 		unseen: unseenOf(calls, test, ctx),
 		...(strange ? { unknown: strange } : {}),
 		...(doubt ? { doubt } : {}),
 	};
+};
+
+/** One string or template literal from end to end, its quote in group 1. */
+const LITERAL = /^(['"`])((?:\\[\s\S]|(?!\1)[^\\])*)\1$/;
+
+const keyOf = ({ start, end }) => `${start}:${end}`;
+
+/** Objects and functions of the runtime or a runner that register no test. */
+const BUILT_IN = new Set([
+	"Array",
+	"JSON",
+	"Object",
+	"Promise",
+	"Reflect",
+	"console",
+	"expect",
+	"jest",
+	"process",
+	"queueMicrotask",
+	"setImmediate",
+	"setInterval",
+	"setTimeout",
+	"vi",
+]);
+/** `import … from "x"` and `const … = require("x")`: the names and the module. */
+const IMPORTS = [
+	/\bimport\s+([^;'"]*?)\s+from\s*(['"])([^'"]+)\2/g,
+	/\b(?:const|let|var)\s+([^;=]*?)\s*=\s*(?:await\s+import|require)\s*\(\s*(['"])([^'"]+)\2/g,
+];
+const NAMES = /[A-Za-z_$][\w$]*/g;
+
+/** The names `code` takes from a Node module, but Node's own test runner's. */
+const nodeNames = (code) =>
+	new Set(
+		IMPORTS.flatMap((pattern) => [...code.matchAll(pattern)])
+			.filter(([, , , from]) => isBuiltin(from) && !/^node:test\b/.test(from))
+			.flatMap(([, names]) => names.match(NAMES) ?? []),
+	);
+
+/** The calls of a name Odin does not know that may register a test (js-rules.mjs `other`),
+    but the ones it reads as a test (`known`) and those of a Node module or a built-in
+    object: `{ title, quote }`, title null when the first argument is no plain literal. */
+const callsOf = (others, { known, code, textOf }) => {
+	const fromNode = nodeNames(code);
+	const isOther = ({ callee }) => {
+		const [name] = /^[\w$]*/.exec(textOf(callee.start, callee.end));
+		return !BUILT_IN.has(name) && !fromNode.has(name);
+	};
+	return others
+		.filter((call) => !known.has(keyOf(call)))
+		.filter(isOther)
+		.map(({ first }) => {
+			const [, quote, title = null] =
+				LITERAL.exec(textOf(first.start, first.end)) ?? [];
+			return { title, quote };
+		});
 };
 
 /** Why a file cannot be told as a whole, or undefined. */
@@ -128,7 +193,7 @@ const byRule = (hits) => {
 };
 
 /** The facts of the file holding `text`, from ast-grep's `hits` in it: `{ status: "ok",
-    tests, describes, comments, code }`: each test `{ title (as written, null when not
+    tests, calls, describes, comments, code }`: each test `{ title (as written, null when not
     written out), quote, filled, lines, text, skipped, gated?, around, unseen, unknown?,
     doubt? }` in source order, `unknown` its own name with a part Odin does not know and
     `doubt` a name around it with one, or a skip it cannot tell; the titles of the describes; the comments' texts; and the text without
@@ -143,13 +208,16 @@ export const fileFacts = (text, hits) => {
 	const textOf = (start, end) => bytes.toString("utf-8", start, end);
 	const codeOf = (start, end) => code.toString("utf-8", start, end);
 	const far = [...of("far"), ...of("maker")];
-	const known = new Map(far.map((call) => [`${call.start}:${call.end}`, call]));
+	const known = new Map(far.map((call) => [keyOf(call), call]));
 	const calls = [
 		...of("call"),
 		...[...known.values()].map((call) => ({ ...call, isFar: true })),
 	];
 	const read = readCalls({ calls, holes: of("hole"), textOf, codeOf });
-	const scopes = read.filter(({ kind }) => kind !== "annotation");
+	const scopes = read.filter(
+		({ kind }) => !["annotation", "call"].includes(kind),
+	);
+	const open = read.filter(({ kind }) => kind === "call").map(keyOf);
 	const cut = scopes.find(({ end }) => textOf(end - 1, end) !== ")");
 	if (cut)
 		return {
@@ -164,6 +232,7 @@ export const fileFacts = (text, hits) => {
 		}),
 		tables: of("table"),
 		blocks: startsOf(of("block")),
+		hidden: startsOf(of("hidden")),
 		textOf,
 		lineOf: (at) => textOf(0, at).split("\n").length,
 	};
@@ -172,6 +241,11 @@ export const fileFacts = (text, hits) => {
 		tests: scopes
 			.filter(({ kind }) => kind !== "describe")
 			.map((test) => testOf(test, ctx)),
+		calls: callsOf(of("other"), {
+			known: new Set(calls.map(keyOf)).difference(new Set(open)),
+			code: codeOf(0, code.length),
+			textOf,
+		}),
 		describes: scopes
 			.filter(({ kind, title }) => kind === "describe" && title !== null)
 			.map(({ title }) => title),

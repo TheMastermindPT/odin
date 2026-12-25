@@ -189,9 +189,9 @@ them. A failed append adds a `proof not recorded:` diagnostic and never changes
 the verdict.
 `odin proof show [--feature <name>] [--slice <id>]` prints one row per
 behaviour, from the newest line that names it. A red row is `red proven` when
-its test is `failed` or `failed-import` on the base and passed on the commit,
+its test is `failed` or `failed-import` on the base (or `mixed` with `red_cases`) and passed on the commit,
 `not-green (<why>)` when it did not pass there, `unsure (<why>)` when nobody can
-tell, and `not-red (<bucket>)` otherwise; a refactor pin row is `pin proven` when
+tell, and `not-red (<bucket>)` otherwise, with the red cases and the reason for a `mixed` one; a refactor pin row is `pin proven` when
 its test passed, else `not-green (<bucket>)`. A broken run reads
 `broken (<summary>)`, an uncertain one `unsure (uncertain)`, a line written by
 an Odin of unknown version `unsure (odin version unknown)` and a test with no
@@ -233,6 +233,25 @@ The clean copy holds only what git holds, so a test that needs an ignored file, 
 build or a service fails or is skipped there: make it in the command (**Re-proof Links
 And Follow-Up Runs** shows the form), or run it where it can pass. Where that is not
 possible, only the developer accepts without it (`odin accept --unproven`).
+
+A row added to a test table (pytest's parametrize, `it.each`, `test.each`, a title made
+in a loop) is proven by the run of the whole test, never by a run of the row alone. The
+test is `mixed` on the base, and counts as red there when each case is a row of that one
+test, at least one failed and all the others passed. Then every case has to pass on the
+commit, the red ones among them. `data.tests` names each red case with its first failure
+line in `red_cases`, and `odin proof show`, `odin next` and `odin accept` repeat them
+(`red in 1 of 3 cases: ...`). Read them: when an old row is red there and the new one is
+not, the new row proves nothing. With `--repeat 2` the same cases have to be red in both
+runs, else the test is `flaky`.
+
+Any other mixed result is not red, and `mixed_why` says why and what may help: a case
+skipped on the base, a title in several describes (also one `describe.each`), two results of
+one name (a Playwright test in two projects: name one with `--project=<one>`), or a JS/TS
+case that another test of the file may have made, one called through a name Odin does not
+know (`dbTest(...)`) included. For pytest it also gives the red case as a Test line can name
+it (`test_x[c]`), a contract change the developer approves. When the red cases pass on the
+commit and no case fails there, the developer may accept it with `odin accept --unproven`.
+
 `odin next` and `odin accept` ask for both halves. A proof recorded by an older Odin
 counts as it did; the next `odin reprove-red` of that test asks for both. A recorded
 full-suite run never stands in for the second half: its record does not say which
@@ -293,6 +312,8 @@ Plain `odin status` lists the developer's recorded decisions about the current f
 `odin next [--feature <slug>] [--slice <id>] [--brief <path>]` names the one next
 step for the work on this branch, with the record that decides it
 (`data.reason`, `data.gate`). It reads files and records only and writes nothing.
+`data.decision_notes` lists what the proofs cannot settle: put each sentence, word for
+word, in the question that asks the developer to accept.
 Run it when you pick up work, or when you are unsure which stage comes next. The
 exit code says who acts:
 
@@ -332,6 +353,11 @@ asks only when the field is missing, empty or used up. An `/odin:implement` run
 already authorized for the next fast slice follows **Lanes** and does not need
 `odin next` there.
 
+A slice that only a deep-review fix commit voids holds no other slice back: the next one
+starts at the fix commit, and a diagnostic names the acceptances that wait. After the last
+slice `accept-again` asks for all of them in one question; then run `odin accept` for each
+at the commit it names.
+
 `slices-apart` (exit 1) means that the checked-out branch does not hold the commit of
 every finished slice, so a review, a validation or a pull request would leave work out.
 `next` names each missing slice and its commit. The developer checks out the branch that
@@ -365,7 +391,7 @@ it is and nothing stops; validation runs the suite anyway.
 
 ## Running The Steps
 
-`odin run [--feature <slug>] [--worktree=<path>] [[--answer-to=<id>] --answer=<text>|--answer-file=<path>] [--language <name>] [--max-steps <n>] [--dry-run]` does
+`odin run [--feature <slug>] [--worktree=<path>] [[--answer-to=<id>] --answer=<text>|--answer-file=<path>] [--language <name>] [--max-steps <n>] [--dry-run] [--log <file>]` does
 those steps in a linked worktree: each odin command there, each skill in a fresh Claude
 session without a window, until a person acts. After an accepted slice it
 goes on with the design of the next one that the intent names in `later_slices`. What a
@@ -376,8 +402,8 @@ first step.
 
 **When the developer asks you to run it**, this conversation is their window:
 
-1. Start `odin run --language "<name>" > <log> 2>&1` as a background Bash call, with a new
-   log file outside the repository, and wait for its end. `odin run` exits at each stop
+1. Start `odin run --language "<name>" --log <file>` as a background Bash call, with a new
+   file outside the repository each time, and wait for its end. `odin run` exits at each stop
    and the end of the background task wakes this session, so do not attach Monitor or poll
    the log; read the log only when the developer asks how it is going (and once the run
    ends). Never run it in the foreground: a step can take an hour. Do not do a step
@@ -417,6 +443,21 @@ first step.
    `/odin:implement <slice file>` first.
    A new approval of a slice file makes an acceptance of that slice void; one of
    `intent.md` voids none.
+
+**The log of a run.** `--log <file>` goes with every call of `odin run`. The file gets all
+that the window shows, line by line, as UTF-8. When the run is over its last line is
+`ODIN-RUN-EXIT <code>`: the exit code, or `130` when the run was cut off (Ctrl+C, a closed
+window or a kill); the line before that says whether a session goes on and how to follow
+it. Name a file that does not exist yet, a new one for each call: a path that is there, a
+folder that is not, and a path in the working tree that git does not ignore are refused
+(exit 2, nothing started). To follow a run, wait for a line that begins with
+`ODIN-RUN-EXIT `, and look at the exit code of the call too where you can: a refused call
+may leave no log, a run killed in the instant its log is made may leave it empty, and no
+last line comes when every process is stopped at once, as when the computer turns off, or
+when the file cannot be written for 30 seconds after the run.
+On Windows read it with `Get-Content`: `[IO.File]::ReadAllText` fails while the run works.
+In PowerShell never pipe the run through `2>&1 | Tee-Object`: Windows PowerShell 5.1 shows
+every line in red as a false error and spoils accented letters.
 
 `odin run --questions` lists every open question of all worktrees, oldest first, with its
 id, and starts nothing. Use it when you do not know what is open, such as in a new
@@ -696,7 +737,7 @@ patch is a `git diff` under
 `<git-common-dir>/odin/patches/`, which `odin clean` sweeps. A bare `odin accept`
 takes the branch head, and asks for its proofs like any accept. The first diagnostic, a `context:` line, says what was chosen and from
 where. An argument you give always wins. When there is no candidate or more than
-one, an earlier slice has no accepted commit, the slice has no `build_branch`,
+one, an earlier slice has no accepted commit (one that only a review fix voids has), the slice has no `build_branch`,
 nothing says which branch is the target, or `origin/HEAD` and `main` give
 merge-bases of which neither holds the other, the call stops as broken
 (exit 2) with the candidates and the flag to pass. Pass that flag; never guess.

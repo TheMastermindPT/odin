@@ -15,9 +15,10 @@
 // of its `@scope`, `.pnpm` and `.bin` folders (name, kind, link target), the content of
 // the package managers' state files and the modification time of the folder, of
 // `.pnpm` and of each package entry at the root and in an `@scope` folder. Any change
-// is broken, but a tool cache (`.vite`, `.vite-temp`, `.cache`) a test runner creates
-// at the root on its first run, with the root's new modification time it explains: a
-// package swapped in the same run still changes that package's own time. Not seen: a
+// is broken, but a tool cache (a dot folder at the root that is no package manager's, such
+// as `.vite` or `.vitest-cache`) that the run creates or writes, with the root's new
+// modification time it explains: a package swapped in the same run still changes that
+// package's own time. Not seen: a
 // same-version swap inside pnpm's `.pnpm/<pkg>/node_modules` (no time recorded there),
 // and a swap by a copy that keeps modification times (`cp -a`). Detection only: the real folder is not restored, the
 // message says to reinstall it.
@@ -223,7 +224,7 @@ const holdsPackages = (at) =>
     modification time a swap changes; a tool cache is left out, as a run may write it. */
 const isTimedPackage = (at, name, kind) =>
 	holdsPackages(at) &&
-	!(at === "" && TOOL_CACHES.has(name)) &&
+	!(at === "" && isToolCache(name, kind)) &&
 	(kind === "dir" || kind.startsWith("link:"));
 
 /** The entries of `folder` (`at` its name in the snapshot, "" for the root) as
@@ -261,9 +262,20 @@ export const linkSnapshot = (target) => {
 	return kinds;
 };
 
-/** Tool caches a test runner creates at the root on its first run (Vite and Vitest's
-    `.vite`, Vite's bundled-config `.vite-temp`, the common `.cache`): never an install. */
-const TOOL_CACHES = new Set([".vite", ".vite-temp", ".cache"]);
+/** The dot folders at the root that a package manager writes. */
+const MANAGER_FOLDERS = new Set([
+	...LISTED,
+	".store",
+	".bun",
+	".deno",
+	".yarn",
+	".ignored",
+]);
+/** True for a tool's cache at the root (`.vite`, `.vitest-cache`, `.cache`), which a test
+    run may create or write: a folder whose name begins with a dot is no package, since no
+    package may have such a name. */
+const isToolCache = (name, kind) =>
+	kind === "dir" && name.startsWith(".") && !MANAGER_FOLDERS.has(name);
 const ROOT_MODIFIED = ". (modified)";
 const MODIFIED = / \(modified\)$/;
 
@@ -276,7 +288,7 @@ const changedEntries = (before, after) => {
 		(label) => before.get(label) !== after.get(label),
 	);
 	const caches = changed.filter(
-		(label) => TOOL_CACHES.has(label) && !before.has(label),
+		(label) => !before.has(label) && isToolCache(label, after.get(label)),
 	);
 	const explained = new Set(
 		caches.length > 0 ? [...caches, ROOT_MODIFIED] : [],

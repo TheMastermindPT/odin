@@ -22,6 +22,7 @@ const DATA = {
 	who: "agent",
 	reason: "r",
 	gate: null,
+	decision_notes: [],
 };
 
 /** An answer of `odin next`, `fields` over its data. */

@@ -34,6 +34,7 @@ import {
 	approvalState,
 	type FileView,
 	isApproved,
+	openSlices,
 } from "./status-artifacts.ts";
 import { IN_REVIEW } from "./status-next.ts";
 
@@ -122,7 +123,8 @@ const builtNotes = (view: BoardView): Note[] => {
 		return kind === undefined ? [] : fileNotes(view, kind, file);
 	});
 	const again = view.plans.features
-		.flatMap((f) => f.slices.filter((s) => s.acceptance?.state === "void"))
+		.flatMap((f) => openSlices(f.slices))
+		.filter((s) => s.acceptance?.state === "void")
 		.flatMap((s) => fileNotes(view, "accept-again", s.file));
 	return [...judged, ...again];
 };

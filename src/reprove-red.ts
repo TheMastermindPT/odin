@@ -20,6 +20,11 @@
 //     -> changes-required, exit 1, its summary `reprove-red <outcome> at <sha>: ...`; a
 //     flaky one (`--repeat`: red in some runs only) is never proven, its summary
 //     `flaky red: <test> red in k/n runs`;
+//   - but a `mixed` test is red when it is one table whose failed cases are red and whose
+//     other cases passed at the base (a slice that adds a row; reprove-cases.mjs): its
+//     green half then asks every case to pass on the commit. A mixed test has its
+//     `red_cases` in `data.tests`, one whose red does not count `mixed_why` too, with its
+//     green half for the developer to judge; a diagnostic says either;
 //   - a `red (import)` run that left named tests `unavailable` (pytest stopped collecting,
 //     or Playwright stopped on a spec's import red before any test): first each other
 //     file's unavailable tests run on their own (reprove-follow-up.ts, odin#69; not for
@@ -49,7 +54,9 @@
 // bucket; `unavailable` under a `red (import)` run -> uncertain, exit 0, `data.rerun`
 // calls carrying `--expect green`; a broken run -> broken. `data.expect` echoes an
 // `--expect` given, and is absent without one. `data.support_overlaid` lists the
-// support files the call overlays with `--support` (odin#6), sorted, `[]` for none.
+// support files the call overlays with `--support` (odin#6), sorted, `[]` for none; with
+// one, `data.support_notes` says of each inside `src` that nobody checked who uses it, for
+// the developer who accepts the slice (`odin accept` shows it: proof-read.ts).
 // Intended differences from the helper's CLI, which exits 0 for every run it reports and
 // 2 only for a broken call: here a green or no-tests run is exit 1, and a broken run or
 // an unreadable report under a red run is exit 2. The caller's folder is the canonical
@@ -67,13 +74,16 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { foundPath } from "../skills/_shared/main-checkout.mjs";
+import { isRedTest } from "../skills/_shared/reprove-cases.mjs";
 import { pinVerdict } from "../skills/_shared/reprove-pin.mjs";
 import {
 	type Bucket,
 	formatReproveRed,
+	type NamedTest,
 	openReprove,
 	type ReproveResult,
 	ReproveUsageError,
+	type Split,
 } from "../skills/_shared/reprove-red.mjs";
 import { shellLine } from "../skills/_shared/shell-word.mjs";
 import { contractSections } from "../skills/_shared/test-contract.mjs";
@@ -94,7 +104,12 @@ import {
 	HALF_STATES,
 } from "./green-half.ts";
 import { reproveNext } from "./next-step.ts";
-import { type ProofPlace, sliceIdOf, unwrittenTests } from "./proof-log.ts";
+import {
+	namedSupport,
+	type ProofPlace,
+	sliceIdOf,
+	unwrittenTests,
+} from "./proof-log.ts";
 import {
 	brokenFollowUp,
 	type FollowUp,
@@ -107,13 +122,14 @@ import {
 	withFollowUps,
 } from "./reprove-follow-up.ts";
 import { placeProblem } from "./slice-place.ts";
+import { casesOf, casesSaid } from "./table-cases.ts";
 import { recordRun } from "./verdict-log.ts";
 import { wholeRunOf } from "./whole-run.ts";
 
 const USAGE =
 	"odin reprove-red [--slice-file <path> [--slice <id>]] [--commit <rev>] [--base <rev>] [--test <path>::<name>]... [--link <path>]... [--support <path>]... [--env <NAME>=<value>]... [--timeout <seconds>] [--in <folder>] [--repeat <n>] [--expect red|green] [--language python|other] -- <executable> [args...]";
 
-/** What a named test's bucket says about the slice's red. */
+/** What a named test's bucket says about the slice's red (see kindOf for a table). */
 const BUCKETS = {
 	failed: "red",
 	"failed-import": "red",
@@ -184,12 +200,17 @@ const judgeBoth = (judged: Verdict, green: GreenHalf | null): Verdict => {
 	return state === "untold" ? UNCERTAIN : judged;
 };
 
+/** What the named test says about the slice's red: its bucket's word, but a `mixed` one is
+    red when the red cases of its table count (reprove-cases.mjs). */
+const kindOf = (test: NamedTest) =>
+	isRedTest(test) ? "red" : BUCKETS[test.bucket];
+
 /** The verdict on the run of a red re-proof at the base (see the header). */
 export const judge = (result: ReproveResult): Judgement => {
 	if (result.outcome === "broken")
 		return { broken: `run broken: ${result.broken}` };
 	if (NOT_RED_RUNS.has(result.outcome)) return CHANGES;
-	const kinds = new Set(result.tests.map(({ bucket }) => BUCKETS[bucket]));
+	const kinds = new Set(result.tests.map(kindOf));
 	if (kinds.has("not-red")) return CHANGES;
 	if (!kinds.has("unavailable"))
 		return result.childRecordsIncomplete || result.unchangedRed.length > 0
@@ -239,6 +260,22 @@ const greenOf = (
 		: { green: half?.state ?? null, green_why: half?.why ?? null };
 };
 
+/** What follows the red cases of a `mixed` test: why they do not count, or that the others
+    passed, which holds only when no doubted one failed too. */
+const afterCases = ({ why, unsure }: Split): string => {
+	if (why !== null) return `, which is not its red: ${why}`;
+	return unsure.length === 0 ? "; the others passed" : "";
+};
+
+/** One line per `mixed` test: its red cases with their failures, and whether they count. */
+const caseLines = ({ tests }: ReproveResult): string[] =>
+	tests.flatMap((test) => {
+		const { id, split } = test;
+		if (split === undefined) return [];
+		const said = casesSaid(casesOf(test)) ?? "no red case";
+		return [`${id}: at the base, ${said}${afterCases(split)}`];
+	});
+
 /** The `data` of an ok envelope; `follow_ups` only when a follow-up ran, so a call
     without one has the data it had before. */
 const dataOf = (
@@ -256,12 +293,16 @@ const dataOf = (
 	report: result.report ?? null,
 	copied: result.header.filter((line) => !line.startsWith("diagnostic: ")),
 	support_overlaid: [...result.supportOverlaid],
-	tests: result.tests.map(({ id, bucket, reason, runs }) => ({
-		id,
-		bucket,
-		reason: reason ?? null,
-		...(runs === undefined ? {} : { runs: [...runs] }),
-		...greenOf(result, green, id),
+	...(result.supportOverlaid.length === 0
+		? {}
+		: { support_notes: [...result.supportNotes] }),
+	tests: result.tests.map((test) => ({
+		id: test.id,
+		bucket: test.bucket,
+		reason: test.reason ?? null,
+		...casesOf(test),
+		...(test.runs === undefined ? {} : { runs: [...test.runs] }),
+		...greenOf(result, green, test.id),
 	})),
 	...(isPin(result) ? {} : { green: greenData(green) }),
 	load_errors: result.loadErrors.map((line) => withoutPrefix(line, LOAD_ERROR)),
@@ -277,14 +318,22 @@ const dataOf = (
 	...(result.call.expect === undefined ? {} : { expect: result.call.expect }),
 });
 
+/** A flaky test and its red runs, as reprove-repeat.mjs counted them (a run with some red
+    cases among them), or why its runs disagree when each had a red case. */
+const flakyTest = ({ id, reason = "", runs = [] }: NamedTest): string => {
+	const [counted] = /^red in \d+\/\d+ runs/.exec(reason) ?? [];
+	if (counted !== undefined) return `${id} ${counted}`;
+	return reason.startsWith("inconsistent")
+		? `${id} red in 0/${runs.length} runs`
+		: `${id}: ${reason}`;
+};
+
 /** Why a `flaky` re-proof is not proven: each flaky test's red runs, else the whole
     run's. */
 const flakySummary = (result: ReproveResult): string => {
-	const flaky = result.tests.flatMap(({ id, bucket, runs = [] }) => {
-		if (bucket !== "flaky") return [];
-		const red = runs.filter((run) => BUCKETS[run] === "red").length;
-		return [`${id} red in ${red}/${runs.length} runs`];
-	});
+	const flaky = result.tests
+		.filter(({ bucket }) => bucket === "flaky")
+		.map(flakyTest);
 	if (flaky.length > 0) return `flaky red: ${flaky.join("; ")}`;
 	const runs = result.repeats ?? [];
 	const red = runs.filter(({ outcome }) => outcome.startsWith("red")).length;
@@ -293,9 +342,13 @@ const flakySummary = (result: ReproveResult): string => {
 
 const summaryOf = (result: ReproveResult): string => {
 	if (result.outcome === "flaky") return flakySummary(result);
-	const counts = new Map<Bucket, number>();
-	for (const { bucket } of result.tests)
-		counts.set(bucket, (counts.get(bucket) ?? 0) + 1);
+	const counts = new Map<string, number>();
+	for (const test of result.tests) {
+		const { bucket } = test;
+		const isPart = bucket === "mixed" && isRedTest(test);
+		const word = isPart ? "red in some cases" : bucket;
+		counts.set(word, (counts.get(word) ?? 0) + 1);
+	}
 	const named = [...counts].map(([bucket, n]) => `${n} ${bucket}`).join(", ");
 	const child = result.childRecordsIncomplete
 		? "; child import record incomplete"
@@ -306,10 +359,16 @@ const summaryOf = (result: ReproveResult): string => {
 	return `reprove-red ${result.outcome} at ${result.commit.slice(0, 12)}: ${named || "no named test"}${child}${old}`;
 };
 
-/** The helper's call, one its parser rejects thrown as a UsageError. */
-const openOf = (args: readonly string[], cwd: string) => {
+/** The helper's call, one its parser rejects thrown as a UsageError; `proof` tells the
+    slice whose contract may name test support. */
+const openOf = (
+	args: readonly string[],
+	{ cwd, proof }: { readonly cwd: string; readonly proof: ProofPlace },
+) => {
+	const contractSupport = (commit: string) =>
+		namedSupport({ cwd, proof, commit });
 	try {
-		return openReprove({ args, cwd });
+		return openReprove({ args, cwd, contractSupport });
 	} catch (error) {
 		if (error instanceof ReproveUsageError) throw new UsageError(error.message);
 		throw error;
@@ -321,12 +380,20 @@ const OR_NULL = (of: ReturnType<typeof schema.string>) =>
 const BUCKET = schema.oneOfValues(Object.keys(BUCKETS));
 const HALF_STATE = schema.oneOfValues(HALF_STATES);
 // `runs` only under a `--repeat` above 1, so one run's data is what it was before; `green`
-// and `green_why` never for a refactor pin.
+// and `green_why` never for a refactor pin; `cases_total`, `red_cases`, `unsure_cases` and
+// `mixed_why` only for a `mixed` test (table-cases.ts).
+const CASES = schema.array(
+	schema.object({ id: schema.string(), reason: OR_NULL(schema.string()) }),
+);
 const TEST = schema.object(
 	{
 		id: schema.string(),
 		bucket: BUCKET,
 		reason: OR_NULL(schema.string()),
+		cases_total: schema.integer(),
+		red_cases: CASES,
+		unsure_cases: CASES,
+		mixed_why: schema.string(),
 		runs: schema.array(BUCKET),
 		green: OR_NULL(HALF_STATE),
 		green_why: OR_NULL(schema.string()),
@@ -372,6 +439,7 @@ const DATA_PROPERTIES = {
 	report: OR_NULL(schema.string()),
 	copied: LIST,
 	support_overlaid: LIST,
+	support_notes: LIST,
 	tests: schema.array(TEST),
 	load_errors: LIST,
 	rerun: LIST,
@@ -386,6 +454,7 @@ const DATA_PROPERTIES = {
 // `green` never for a refactor pin, `follow_ups` only when one ran (odin#69),
 // `unchanged_red` only when there is one.
 const OPTIONAL = new Set([
+	"support_notes",
 	"unchanged_red",
 	"repeats",
 	"duration_ms",
@@ -412,9 +481,10 @@ export const reproveRedCommand: Command = {
 		const place = named ?? placeFileOf(sliceFile);
 		const recorded = placeOf(args, place);
 		const result = recordRun({ cwd, place: recorded, usage: USAGE }, () => {
-			const { red, green } = openOf(args, cwd);
+			const at = { cwd, proof: recorded.proof };
+			const { red, green } = openOf(args, at);
 			const run = red();
-			const plan = followUpsOf(run, (words) => openOf(words, cwd).red());
+			const plan = followUpsOf(run, (words) => openOf(words, at).red());
 			const unwritten = (ids: readonly string[]) =>
 				unwrittenTests({ cwd, proof: recorded.proof, commit: run.commit }, ids);
 			return {
@@ -641,6 +711,7 @@ const resultOf = (
 		diagnostics: [
 			...runDiagnostics(result),
 			...followUpLines(plan),
+			...caseLines(result),
 			...said,
 			...(green === null ? [] : exitNote(green)),
 		],

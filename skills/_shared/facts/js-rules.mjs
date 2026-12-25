@@ -14,6 +14,12 @@
 //   hole      a `${…}` directly in a template literal that is a call's argument
 //   block     a call or far call inside a loop, an `if`, a function with a name, or a
 //             callback of something that is no test or describe
+//   hidden    a call or far call inside a function that is no direct argument of a test or
+//             describe: what calls it, and under which describe, is not told here
+//   other     a call in no test and no hook that may register a test, whatever its name
+//             (js-tests.mjs leaves out the ones it reads and the built-in ones):
+//             its first argument is a string, or it has a second one, its value is not used
+//             and it stands in no helper function (IN_HELPER: the gap that leaves)
 //   guarded   a `test.skip(…)` or `test.fixme(…)` under an `if`, `switch`, `catch`,
 //             ternary or `&&` of its own function
 //   helper    one of those inside a function that has a name (it runs when that is called)
@@ -88,6 +94,71 @@ const ANNOTATION = {
 	},
 };
 
+/** A call or far call. */
+const A_TEST_CALL = { any: [{ has: NEAR }, { all: [{ has: FAR }, BODY] }] };
+const CALLEE = { has: { field: "function", pattern: "$CALLEE" } };
+/** The arguments of a describe, or of a call that runs a function once per item. */
+const RUNS_NOW = {
+	kind: "arguments",
+	inside: {
+		kind: "call_expression",
+		any: [
+			{ has: NEAR },
+			{ has: FAR },
+			{
+				has: {
+					field: "function",
+					regex: String.raw`\.\s*(?:forEach|map|flatMap)$`,
+				},
+			},
+		],
+	},
+};
+const STATEMENT = { kind: "expression_statement" };
+/** A call whose value nothing uses, as a test is registered: a statement of its own, or the
+    whole body of an arrow function that runs there and then (RUNS_NOW). */
+const UNUSED = {
+	any: [
+		{ inside: STATEMENT },
+		{ inside: { kind: "await_expression", inside: STATEMENT } },
+		{ inside: { kind: "arrow_function", inside: RUNS_NOW } },
+	],
+};
+/** A call in a function with a name of its own, or kept in a variable. A helper that
+    registers tests there and is called by its name is not seen: files are full of helpers
+    that call something else, and each would leave every table of the file in doubt. */
+const IN_HELPER = {
+	inside: {
+		stopBy: "end",
+		...anyKind([
+			"function_declaration",
+			"method_definition",
+			"variable_declarator",
+		]),
+	},
+};
+/** Calls that register no test, whatever stands in them. */
+const NO_TEST_CALL = {
+	field: "function",
+	regex: String.raw`^(?:(?:it|test)\s*\.\s*)?(?:before|after|around)(?:Each|All)$|^(?:vi|jest)\s*\.`,
+};
+/** A test, but no `test.describe`: what stands in its body registers none. */
+const IN_TEST = {
+	all: [
+		{
+			has: {
+				field: "function",
+				regex: `^(?:${[...TEST_HEADS].join("|")})(?:[^\\w$]|$)`,
+			},
+		},
+		{
+			not: {
+				has: { field: "function", regex: String.raw`^test\s*\.\s*describe\b` },
+			},
+		},
+	],
+};
+
 const RULES = {
 	call: {
 		kind: "call_expression",
@@ -119,7 +190,7 @@ const RULES = {
 	block: {
 		kind: "call_expression",
 		all: [
-			{ any: [{ has: NEAR }, { all: [{ has: FAR }, BODY] }] },
+			A_TEST_CALL,
 			{
 				inside: {
 					stopBy: "end",
@@ -141,6 +212,57 @@ const RULES = {
 							not: { any: [{ has: NEAR }, { has: FAR }] },
 						},
 					],
+				},
+			},
+		],
+	},
+	hidden: {
+		kind: "call_expression",
+		all: [
+			A_TEST_CALL,
+			{
+				inside: {
+					stopBy: "end",
+					any: [
+						...["function_declaration", "method_definition"].map((kind) => ({
+							kind,
+						})),
+						{
+							...anyKind(["arrow_function", "function_expression"]),
+							not: {
+								inside: {
+									kind: "arguments",
+									inside: {
+										kind: "call_expression",
+										any: [{ has: NEAR }, { has: FAR }],
+									},
+								},
+							},
+						},
+					],
+				},
+			},
+		],
+	},
+	other: {
+		kind: "call_expression",
+		all: [
+			CALLEE,
+			FIRST,
+			{
+				any: [
+					{ has: argument(1, { kind: "string" }) },
+					{ all: [{ has: argument(2, {}) }, { not: IN_HELPER }, UNUSED] },
+				],
+			},
+			{ not: { has: NO_TEST_CALL } },
+			{
+				not: {
+					inside: {
+						stopBy: "end",
+						kind: "call_expression",
+						any: [{ has: NO_TEST_CALL }, IN_TEST],
+					},
 				},
 			},
 		],

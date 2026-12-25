@@ -11,15 +11,20 @@
 // and `--evidence`. Each missing one is in `data.owed` with the command that makes it,
 // and is the agent's work: `next` is the first command. A record that cannot be read is
 // exit 2, never a pass. `--check` says the same before the developer is asked: `ready`
-// (exit 0) or the refusal, nothing written either way.
+// (exit 0) or the refusal, nothing written either way. `data.decision_notes` lists what the
+// proofs cannot settle and the developer must see before they accept, such as a file inside
+// `src` overlaid as test support (src-support.mjs), whose use nobody checked; the summary of
+// `ready` and the --unproven question say it too.
 //
 // `--unproven "<why>"` is for a proof that cannot be made here (a missing dependency, no
 // runner), or a red whose test passed without the slice's code and is right to (it says
-// what must not happen, odin#101): the question says which of the two. The call is
+// what must not happen, odin#101), or a table whose red rows Odin cannot tell to be its own
+// while none fails on the commit (table-cases.ts): the question says which. The call is
 // refused with the question to ask in `data.question`; once the developer answered that
 // very question with its yes, the same call records the acceptance with the gap and the
 // reason (`unproven`), which `odin status` shows. Any other proof that ran and failed, and
-// a preflight, are never waived.
+// a preflight, are never waived. A slice accepted again after a deep-review fix alone keeps
+// the gap it was accepted with before: it is told, and goes on into the new record.
 //
 // `--evidence <path:line>` is for an acceptance given before records existed: it names the
 // written line that shows it, and the record then claims no human answer. When a proof of
@@ -76,15 +81,18 @@ const DATA_SCHEMA = schema.oneOf(
 		provenance: schema.oneOf(PROVENANCE, schema.null()),
 		provenance_note: schema.oneOf(str(), schema.null()),
 		unproven: schema.oneOf(UNPROVEN, schema.null()),
+		decision_notes: schema.array(str()),
 	}),
 	schema.object({
 		decision: schema.constant("ready"),
 		slice_file: str(),
 		commit: str(),
+		decision_notes: schema.array(str()),
 	}),
 	schema.object({
 		decision: schema.constant("refused"),
 		slice_file: str(),
+		decision_notes: schema.array(str()),
 		reason: str(),
 		changes: schema.array(str()),
 		owed: schema.array(schema.object({ what: str(), run: str() })),
@@ -164,7 +172,7 @@ const owedRefusal = (
 	const missing = `${owed.length} proof${owed.length > 1 ? "s" : ""} missing at ${short(place.commit)}`;
 	if (why === undefined)
 		return refusal(place.file, {
-			reason: `${missing}; each is the agent's to make, with the command named for it. Only for one that cannot be made here, whose test is right to pass without the slice's code, or whose test cannot pass on this computer (it needs a service that is not here), run this call again with --unproven "<why>" and without --evidence: it prints the question for the developer`,
+			reason: `${missing}; each is the agent's to make, with the command named for it. Only for one that cannot be made here, whose test is right to pass without the slice's code, whose test cannot pass on this computer (it needs a service that is not here), or whose red rows Odin cannot tell from another test's, run this call again with --unproven "<why>" and without --evidence: it prints the question for the developer`,
 			owed,
 		});
 	const fixed = owed.filter((m) => m.waivable === null);
@@ -209,37 +217,66 @@ type Target = {
 };
 
 const ready = (
-	{ file, commit }: AcceptPlace,
+	{ file, commit, decisionNotes = [] }: AcceptPlace,
 	waived: Waived | null,
 ): CommandResult => ({
 	status: "ok",
 	exitCode: 0,
-	summary: `ready to accept at ${short(commit)}: ${waived === null ? "every proof is on record" : "the developer accepted the gap"}`,
+	summary: [
+		`ready to accept at ${short(commit)}: ${waived === null ? "every proof is on record" : "the developer accepted the gap"}${decisionNotes.length > 0 ? "." : ""}`,
+		...decisionNotes,
+	].join(" "),
 	data: { decision: "ready", slice_file: file, commit },
 });
+
+/** `result` with what the developer must see before they accept (`decision_notes`). */
+const withNotes = (
+	result: CommandResult,
+	notes: readonly string[],
+): CommandResult =>
+	result.status === "ok"
+		? {
+				...result,
+				data: { ...Object(result.data), decision_notes: [...notes] },
+			}
+		: result;
 
 /** The acceptance of `target`: its plan, then its proofs, then the record. */
 const judged = (target: Target, options: Options): CommandResult => {
 	const { cwd, sliceFile } = target;
 	const plan = planAcceptance(sliceFile, target.commit, cwd);
-	if (plan.decision === "refused") return refusal(sliceFile, plan);
+	if (plan.decision === "refused")
+		return withNotes(refusal(sliceFile, plan), []);
 	const { commit, worktree, contract } = plan;
-	const place = {
+	const asked = {
 		file: sliceFile,
 		commit,
 		worktree,
 		cwd,
 		approvedAt: contract.at,
 	};
-	const { owed, notes } = missingAt(place);
+	const { owed, kept, notes, decisionNotes } = missingAt(asked);
+	const place = { ...asked, kept, decisionNotes };
 	if (owed.length === 0 && options.unproven !== undefined)
 		throw new UsageError(
 			`nothing is missing at ${short(commit)}: leave --unproven out`,
 		);
-	const result = decided(place, owed, options);
+	const result = withNotes(decided(place, owed, options), decisionNotes);
 	return {
 		...result,
 		diagnostics: [...(result.diagnostics ?? []), ...notes],
+	};
+};
+
+/** All the slice is accepted without: what an earlier acceptance lacked, and `now`. */
+const gapOf = (
+	kept: Unproven | undefined,
+	now: Unproven | undefined,
+): Unproven | undefined => {
+	if (kept === undefined || now === undefined) return now ?? kept;
+	return {
+		proofs: [...new Set([...kept.proofs, ...now.proofs])],
+		reason: [...new Set([kept.reason, now.reason])].join("; "),
 	};
 };
 
@@ -259,6 +296,7 @@ const decided = (
 		recordAcceptance(sliceFile, commit, cwd, {
 			evidence,
 			...waived,
+			unproven: gapOf(place.kept, waived?.unproven),
 		}),
 	);
 };

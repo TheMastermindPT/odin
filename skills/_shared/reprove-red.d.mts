@@ -15,12 +15,25 @@ export type Bucket =
 	/** Red in some runs of a `--repeat` only, or inconsistent across them. */
 	| "flaky";
 
+/** What a `mixed` test shows at the base (reprove-cases.mjs splitOf): its failed cases of
+    `total`, which count as its red unless `why` says why not; `unsure` failed too and may
+    be another test's; `skipped` are ids. */
+export type Split = {
+	readonly red: readonly { readonly id: string; readonly reason?: string }[];
+	readonly unsure: Split["red"];
+	readonly skipped: readonly string[];
+	readonly total: number;
+	readonly why: string | null;
+};
+
 export type NamedTest = {
 	readonly id: string;
 	readonly bucket: Bucket;
 	/** The failure's first line (a `.py` load failure's last pytest `E` line); under
 	    `--repeat`, the runs' buckets when they differ. */
 	readonly reason?: string;
+	/** Of a `mixed` test at the base only. */
+	readonly split?: Split;
 	/** Under `--repeat` above 1: the bucket of each run, in order. */
 	readonly runs?: readonly Bucket[];
 };
@@ -87,6 +100,8 @@ export type ReproveResult = {
 	readonly header: readonly string[];
 	/** The support files `--support` overlays, from the top folder, sorted (odin#6). */
 	readonly supportOverlaid: readonly string[];
+	/** What the developer must know of each one inside `src` (src-support.mjs). */
+	readonly supportNotes: readonly string[];
 	/** The report's path, `missing` or `broken: <why>`; absent when no test is named. */
 	readonly report?: string;
 	readonly tests: readonly NamedTest[];
@@ -149,6 +164,12 @@ export type GreenRun = Pick<
 	/** The first failure's line ("" for none) of each named test only some cases of which
 	    fail, else of every failed test of the report. */
 	readonly failing: ReadonlyMap<string, string>;
+	/** The ids of each named test's cases that passed, in every run of a `--repeat`. */
+	readonly passed: ReadonlyMap<string, ReadonlySet<string>>;
+	/** The ids of each named test's cases that were skipped, in any run. */
+	readonly skipped: ReadonlyMap<string, ReadonlySet<string>>;
+	/** A failed result that may be a case of the named test and is not read as one. */
+	readonly strays: ReadonlyMap<string, string>;
 	/** Of a run that names no test: each test file of the slice, with why its report does
 	    not show it passing, or null. */
 	readonly files: ReadonlyMap<string, string | null>;
@@ -156,9 +177,23 @@ export type GreenRun = Pick<
 	readonly unread: string | null;
 };
 
+/** The files a contract names as test support, or none and why. */
+export type ContractSupport = {
+	readonly lines: readonly string[];
+	readonly problem?: string;
+};
+
+/** The answer for a call that knows no slice. */
+export declare const NO_SLICE: ContractSupport;
+
 /** One call read once: its run at the base, and its run on the commit. A broken call
     throws here; a run that cannot be made throws in its own call. */
-export declare const openReprove: (options: ReproveOptions) => {
+export declare const openReprove: (
+	options: ReproveOptions & {
+		/** What the approved contract of the slice at a commit names as test support. */
+		readonly contractSupport?: (commit: string) => ContractSupport;
+	},
+) => {
 	readonly red: () => ReproveResult;
 	readonly green: () => GreenRun;
 };

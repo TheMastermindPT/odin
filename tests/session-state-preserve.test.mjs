@@ -80,6 +80,23 @@ describe("session-state-preserve", () => {
 		TEST_TIMEOUT,
 	);
 
+	it(
+		"a session that started in a subfolder: the state goes to the repository's root",
+		() => {
+			const repo = mkdtempSync(join(tmpdir(), "ssp-sub-"));
+			try {
+				mkdirSync(join(repo, ".git"));
+				mkdirSync(join(repo, "src"));
+				assert.equal(runHook(join(repo, "src")).status, 0);
+				assert.ok(existsSync(stateFile(repo)), "state at the root");
+				assert.ok(!existsSync(join(repo, "src", ".odin")), "none below it");
+			} finally {
+				rmSync(repo, { recursive: true, force: true });
+			}
+		},
+		TEST_TIMEOUT,
+	);
+
 	// --- Test 2: a leftover agent-batch state file — not read -------------------
 	it(
 		"leftover agent-batch state: not carried into the snapshot",

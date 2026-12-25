@@ -73,7 +73,7 @@ import {
 	otherNote,
 	rawNote,
 } from "./answer-scope.mjs";
-import { approvedCopyDir, artifactHome } from "./approval-copies.mjs";
+import { approvedCopyDir } from "./approval-copies.mjs";
 import {
 	datedCopies,
 	fileSha256,
@@ -85,17 +85,20 @@ import { isMain } from "./is-main.mjs";
 import { chainOf } from "./kept-answer.mjs";
 import { foundPath } from "./main-checkout.mjs";
 import { realArg, realPosix, useRealCwd } from "./real-path.mjs";
-import { stampArtifact, validateArtifact } from "./validate-artifact.mjs";
+import {
+	parentRootsOf,
+	stampArtifact,
+	validateArtifact,
+} from "./validate-artifact.mjs";
 import { listWorktrees } from "./worktrees.mjs";
 
 export { inspectApproval };
 
 /** Validate (without the old hash, which is about to change) and stamp. A relative
-    `parent:` is resolved from the repository folder holding `artifact` (artifactHome),
-    falling back to `root` outside `.odin/artifacts/`. */
+    `parent:` is looked for where the validator looks (parentRootsOf). */
 const validateAndStamp = (artifact, root, options) => {
-	const parentRoot = artifactHome(resolve(root, artifact)) ?? root;
-	const { errors } = validateArtifact(artifact, parentRoot, {
+	const roots = parentRootsOf(resolve(root, artifact), root);
+	const { errors } = validateArtifact(artifact, roots, {
 		verifyHash: false,
 		...options,
 	});

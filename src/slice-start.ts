@@ -10,7 +10,7 @@
 // file its contracts name; and when they name none, nothing tells, so every commit that is
 // no record of Odin's own (record-commits.ts) counts as the slice's.
 //
-// Importable: startAfter, sliceWork, SliceWork.
+// Importable: startAfter, sliceWork, hasOwnTrailer, SliceWork.
 
 import { basename } from "node:path";
 import {
@@ -79,18 +79,22 @@ const trailersIn = (root: AbsPath, range: readonly string[]): string[] => {
 		.filter(Boolean);
 };
 
-/** Tells whether a commit on the way to `tip` is the slice's own (see the header). A merge
-    of another branch holds the commits it brings in. */
+/** Tells whether a commit has the slice's own trailer. A merge of another branch holds the
+    commits it brings in. */
+export const hasOwnTrailer =
+	(root: AbsPath, work: SliceWork) =>
+	(sha: Rev): boolean =>
+		trailersIn(root, [`${sha}^..${sha}`]).some((value) =>
+			work.names.includes(value),
+		);
+
+/** Tells whether a commit on the way to `tip` is the slice's own (see the header). */
 const ownCommits = (root: AbsPath, tip: Rev, work: SliceWork) => {
 	const branch = [tip, "--not", ...integrationRefs(root)];
 	const hasTrailers = trailersIn(root, branch).some((value) =>
 		value.startsWith(work.prefix),
 	);
-	if (hasTrailers)
-		return (sha: Rev): boolean =>
-			trailersIn(root, [`${sha}^..${sha}`]).some((value) =>
-				work.names.includes(value),
-			);
+	if (hasTrailers) return hasOwnTrailer(root, work);
 	if (work.testFiles.length === 0)
 		return (sha: Rev): boolean => !isRecordCommit(root, sha);
 	return (sha: Rev): boolean =>

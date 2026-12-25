@@ -481,6 +481,8 @@ describe("a reinstall below the top level is caught (odin#67 review)", () => {
 		"node_modules/.vite/vitest/results.json",
 		"node_modules/.cache/tool/state.json",
 		"node_modules/.vite-temp/vite.config.ts.timestamp-1.mjs",
+		"node_modules/.vitest-cache/results.json",
+		"node_modules/.any-tool/state.json",
 	])(
 		"a tool cache the run creates (%s) is not a change",
 		(path) => {
@@ -488,6 +490,33 @@ describe("a reinstall below the top level is caught (odin#67 review)", () => {
 			const run = pmRun(repo, slice, { pm: ["--write", path] });
 			expect.soft(run.stderr).toBe("");
 			expect(run.lines.at(-1)).toBe("result: red");
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"a tool cache that was there and gets one more file is not a change",
+		() => {
+			const { repo, slice } = pnpmRepo();
+			put(repo, "node_modules/.vitest-cache/old.json", "{}\n");
+			const run = pmRun(repo, slice, {
+				pm: ["--write", "node_modules/.vitest-cache/new.json"],
+			});
+			expect.soft(run.stderr).toBe("");
+			expect(run.lines.at(-1)).toBe("result: red");
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"a package manager's own folder (.store) is a change",
+		() => {
+			const { repo, slice } = pnpmRepo();
+			const run = pmRun(repo, slice, {
+				pm: ["--write", "node_modules/.store/dep@1/i.js"],
+			});
+			expect.soft(run.status).toBe(2);
+			expect(run.stderr).toContain(".store");
 		},
 		TEST_TIMEOUT,
 	);

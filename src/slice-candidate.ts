@@ -8,7 +8,7 @@
 //
 // Importable: sliceCandidate, CandidateReads, Candidate.
 
-import type { SliceView } from "./status-artifacts.ts";
+import { type SliceView, stoodCommit } from "./status-artifacts.ts";
 
 /** What the rule reads: a feature's slices, in file order, and its proof. */
 export type CandidateReads = {
@@ -26,8 +26,7 @@ type At = { readonly index: number; readonly head: string };
 
 export type Candidate = { readonly sha: string } | { readonly why: string };
 
-const isOpen = (slice: SliceView): boolean =>
-	slice.acceptance?.state !== "accepted";
+const isOpen = (slice: SliceView): boolean => stoodCommit(slice) === null;
 
 /** The candidate of slice `at.index` (see the header), or why it cannot be told. */
 export const sliceCandidate = (reads: CandidateReads, at: At): Candidate => {

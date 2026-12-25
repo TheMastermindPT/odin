@@ -99,6 +99,15 @@ genuinely proves the slice (for example because a changed helper or fixture driv
 it), name its title on a `Test:` line (one of the first three titled forms below,
 such as `` `title` in `file` ``); a whole-file `Test:` line does not clear it.
 
+`odin reprove-red --support` takes a test helper inside a `src` folder only when the
+slice's own approved contract names it, on a `Test support:` line under the behavior
+whose test needs it: ``  - Test support: `src/cart-fake.ts` `` (the path from the
+repository's top; more paths after `, `). Odin does not check who uses the file. When the
+application uses it, the proof runs the slice's own code at the base and proves nothing,
+so name only a file you know is for tests alone. Show the developer the files the refusal
+lists as mentioning its name, and have the changed contract approved again. A line in
+another slice's or a fix round's contract does not count.
+
 ### Test line grammar
 
 A `Test:` line (or each item under a `Tests:` line) is one or more clauses
@@ -135,7 +144,8 @@ exists, record that fact and refine the missing behavior instead of inventing re
 A test that must already pass before its slice (a pin guarding kept behavior)
 states `Expected red: none — pin`; validate does not re-prove it. For a pin-first refactor (characterization tests guarding existing behavior before restructuring code), state `Expected red: none — refactor pin`: unlike a plain pin, its test may be new or changed in the slice, and validate proves it green at base (`odin reprove-red --expect green`) and green at the candidate on the identical test.
 Name an `it.each` test, or one titled in a loop, by its title as written,
-placeholders included (`adds (%s)`, `a ${kind} is refused`), so validate can match its cases. A revision's Expected red names
+placeholders included (`adds (%s)`, `a ${kind} is refused`), so validate can match its cases. A slice that adds a row to a table that passes
+names the whole test, not the row: its proof counts the new row's red. A revision's Expected red names
 the revision it was observed at (`at <sha>`), so validate re-proves it there
 when that revision is not the slice's parent.
 List automated commands and observable manual criteria separately under

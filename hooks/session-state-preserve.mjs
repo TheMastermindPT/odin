@@ -13,9 +13,10 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { sessionStatePath } from "../skills/_shared/session-state-path.mjs";
+import { projectRoot } from "./_shared.mjs";
 
 const PROJECT_DIR = process.env.CLAUDE_PROJECT_DIR || process.cwd();
-const STATE_FILE = sessionStatePath(PROJECT_DIR);
+const STATE_FILE = sessionStatePath(projectRoot());
 const STATE_DIR = dirname(STATE_FILE);
 
 function safeGit(args, fb = "") {

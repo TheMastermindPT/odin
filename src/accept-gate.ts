@@ -8,7 +8,8 @@
 // be told at all is an Unsure, thrown, never a pass.
 //
 // The developer may accept without a proof that cannot be made here, or whose test passes
-// without the slice's code or fails on its commit (`--unproven`), only by answering the question this module
+// without the slice's code, fails on its commit, or was red in rows Odin cannot tell to be
+// its own (`--unproven`), only by answering the question this module
 // writes: it names the feature, the slice, the commit, what is missing and why; the cycle
 // hook keeps the sha256 of the text that was asked, and only that text with that answer
 // counts. An ordinary "Accept" never does, nor a yes given for another commit. The answer
@@ -20,9 +21,10 @@
 
 import { createHash } from "node:crypto";
 import { basename, dirname } from "node:path";
+import type { Unproven } from "../skills/_shared/acceptance.mjs";
 import type { LastAnswer } from "../skills/_shared/approval.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
-import { suiteOwedBy } from "./hand-merge.ts";
+import { SUITE_PROOF, suiteOwedBy } from "./hand-merge.ts";
 import {
 	type HumanAnswer,
 	humanAnswerAt,
@@ -30,7 +32,13 @@ import {
 	movedAnswersAt,
 } from "./human-answer.ts";
 import { type NextReads, readNext } from "./next-read.ts";
-import { type Missing, missingOf, short, unsure } from "./next-state.ts";
+import {
+	keptText,
+	type Missing,
+	missingOf,
+	short,
+	unsure,
+} from "./next-state.ts";
 import type { Rev } from "./packet-types.ts";
 import { workUnder } from "./record-commits.ts";
 import { SliceGate } from "./slice-gate.ts";
@@ -45,6 +53,12 @@ export type AcceptPlace = {
 	readonly cwd: string;
 	/** When the contract that holds now was approved (ms), if that is told. */
 	readonly approvedAt: number | undefined;
+	/** The proofs it was accepted without before a review fix voided that, which are not
+	    asked for again. */
+	readonly kept?: Unproven | undefined;
+	/** What the proofs cannot settle and the developer must see before they accept, `kept`
+	    in words among it (missingAt gives it). */
+	readonly decisionNotes?: readonly string[];
 };
 
 /** The feature and index of the slice file, as status reads it. */
@@ -64,11 +78,17 @@ const sliceAt = (r: NextReads, { file }: AcceptPlace) => {
 	);
 };
 
-/** Every proof the slice at `place` still owes before it is accepted there, and what to
-    tell beside it; throws an Unsure when that cannot be told. */
+/** Every proof the slice at `place` still owes before it is accepted there, those it was
+    accepted without before, and what to tell beside it (`decisionNotes` for the developer
+    who accepts); throws an Unsure when that cannot be told. */
 export const missingAt = (
 	place: AcceptPlace,
-): { readonly owed: Missing[]; readonly notes: readonly string[] } => {
+): {
+	readonly owed: Missing[];
+	readonly kept: Unproven | undefined;
+	readonly notes: readonly string[];
+	readonly decisionNotes: readonly string[];
+} => {
 	const r = readNext(place.worktree, place.cwd);
 	const { feature, index } = sliceAt(r, place);
 	const gate = new SliceGate(r, feature);
@@ -76,7 +96,17 @@ export const missingAt = (
 		.judged(index, place.commit)
 		.flatMap((built) => missingOf(r.sliceLook, built));
 	const suite = missingSuite(gate, place.commit);
-	return { owed: [...owed, ...suite], notes: [...r.notes] };
+	const kept = gate.keptGap(index, place.commit);
+	const told =
+		kept === undefined
+			? []
+			: [`${feature.slices[index]?.id} was ${keptText(kept)}.`];
+	return {
+		owed: [...owed, ...suite],
+		kept,
+		notes: [...r.notes],
+		decisionNotes: [...told, ...r.decisionNotes],
+	};
 };
 
 /** The full suite a merge of the target solved by hand still owes at `commit`, or above it
@@ -91,7 +121,7 @@ const missingSuite = (gate: SliceGate, commit: Rev): Missing[] => {
 	return [
 		{
 			what: why,
-			name: "the full suite after the merge of the target",
+			name: SUITE_PROOF,
 			run: isRed || isHead ? run : `with ${short(commit)} checked out: ${run}`,
 			waivable: isRed ? "failed" : "unmade",
 		},
@@ -112,11 +142,13 @@ const GAPS = {
 		`the test of ${names} passes without this slice's code, so it does not show that the code works`,
 	red: (names: string, told: string) =>
 		`the test of ${names} does not pass on this slice's own commit, in a clean copy of it${told}`,
+	mixed: (names: string, told: string) =>
+		`some cases of the test of ${names} failed without this slice's code and none fails with it, but Odin cannot tell whether that is the slice's own red${told}`,
 	failed: (names: string) =>
 		`${names.replace(/^the full suite/, "the full suite ran")} and failed`,
 };
 
-const KINDS = ["unmade", "untold", "red", "failed", "green"] as const;
+const KINDS = ["unmade", "untold", "red", "mixed", "failed", "green"] as const;
 
 /** The kind of the gap `missing`: a proof that ran and does not tell is not one that no
     program has seen. */
@@ -144,12 +176,16 @@ const gapText = (missing: readonly Missing[], why: string): string => {
 /** The question the developer answers to accept without `missing`, as AskUserQuestion
     takes it. */
 export const waiverQuestion = (
-	{ file, commit }: Pick<AcceptPlace, "file" | "commit">,
+	{
+		file,
+		commit,
+		decisionNotes = [],
+	}: Pick<AcceptPlace, "file" | "commit" | "decisionNotes">,
 	missing: readonly Missing[],
 	why: string,
 ) => ({
 	header: "No proof",
-	question: `Slice ${basename(file, ".md")} of feature ${basename(dirname(dirname(file)))} at commit ${short(commit)}: ${gapText(missing, why)}. Accept the slice without it?`,
+	question: `Slice ${basename(file, ".md")} of feature ${basename(dirname(dirname(file)))} at commit ${short(commit)}: ${[`${gapText(missing, why)}.`, ...decisionNotes].join(" ")} Accept the slice without it?`,
 	options: [
 		{
 			label: WITHOUT,

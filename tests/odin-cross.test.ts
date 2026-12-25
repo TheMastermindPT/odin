@@ -127,7 +127,7 @@ describe("odin cross run with agy", () => {
 			expect(log.argv).toContain("--sandbox");
 			expect(flag("--model")).toBe("m-1");
 			expect(flag("--effort")).toBe("high");
-			expect(flag("--print-timeout")).toBe("900s");
+			expect(flag("--print-timeout")).toBe("2400s");
 			// --disable-slash-commands turns plan mode off (agy 1.5.18 warns so); stdin is
 			// "ignore", so a sign-in prompt meets EOF at once instead of the timeout.
 			expect(log.argv).not.toContain("--disable-slash-commands");

@@ -1,7 +1,7 @@
 {
 	"name": "odin",
 	"description": "Odin development workflow for Claude Code: skills (research, design, plan, implement, validate, and more) plus the read-only analysis subagents they spawn.",
-	"version": "0.4.0",
+	"version": "0.4.1",
 	"author": {
 		"name": "TheMastermindPT"
 	},

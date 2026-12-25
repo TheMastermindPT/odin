@@ -6,7 +6,8 @@
 // and recorded in `data.support_overlaid`, and every other changed support file stays
 // at its base version, named in a `diagnostic: not overlaid:` line. Only a changed,
 // committed support file of the run's language is accepted; any other path is a broken
-// call naming the path and the rule.
+// call naming the path and the rule. When a helper inside `src` is accepted is pinned in
+// tests/reprove-red-src-support.test.mjs.
 // The recorder stands in for the runner, except in the issue's repro, which runs real
 // pytest in the zoo's shared venv (fixtures/zoo/python.mjs): without uv and a Python it
 // skips, naming why, and with ODIN_ZOO_REQUIRE_PYTHON=1 (CI) it fails instead.
@@ -271,6 +272,17 @@ const jsOnly = (repo) => {
 	git(repo, "add", "-A");
 };
 
+/** The refusal of a file inside a `src` folder (reprove-red-src-support.test.mjs). */
+const unnamed = (path, ...mentions) =>
+	`--support ${path}: a file inside src is overlaid only when the slice's own approved contract names it (no slice file tells which contract: name it with --slice-file). If the application does not use it, add "  - Test support: \`${path}\`" under the behavior whose test needs it, and have the contract approved again. ${mentions.length ? `Mentioned in: ${mentions.join(", ")}` : "No other file mentions its name; Odin cannot rule out a use."}`;
+
+const HELPER_IN_SRC = [
+	"a JS helper in a test folder under src/, in a JS run",
+	"src/demo/tests/helpers.ts",
+	jsOnly,
+	unnamed("src/demo/tests/helpers.ts", "tests/helpers.py", "tests/helpers.ts"),
+];
+
 describe("a --support path that is not a changed support file of the run is a broken call", () => {
 	it.each([
 		[
@@ -283,13 +295,13 @@ describe("a --support path that is not a changed support file of the run is a br
 			"production code under src/",
 			"src/pkg/mod.py",
 			undefined,
-			"--support src/pkg/mod.py: not support code for this run (only changed test-support files can be overlaid)",
+			unnamed("src/pkg/mod.py"),
 		],
 		[
 			"a production file in a test folder under src/",
 			"src/demo/test/utils.py",
 			undefined,
-			"--support src/demo/test/utils.py: not support code for this run (only changed test-support files can be overlaid)",
+			unnamed("src/demo/test/utils.py", "src/demo/testing/utils.py"),
 		],
 		[
 			"a test file",
@@ -331,37 +343,37 @@ describe("a --support path that is not a changed support file of the run is a br
 			"support code in a src testing folder, in a Python run",
 			"src/demo/testing/utils.py",
 			undefined,
-			"--support src/demo/testing/utils.py: not support code for this run (only changed test-support files can be overlaid)",
+			unnamed("src/demo/testing/utils.py", "src/demo/test/utils.py"),
 		],
 		[
 			"support code in a src fixtures folder, in a Python run",
 			"src/demo/fixtures/store.py",
 			undefined,
-			"--support src/demo/fixtures/store.py: not support code for this run (only changed test-support files can be overlaid)",
+			unnamed("src/demo/fixtures/store.py"),
 		],
 		[
 			"a JS helper in a src mocks folder, in a JS run",
 			"src/mocks/server.ts",
 			jsOnly,
-			"--support src/mocks/server.ts: not support code for this run (only changed test-support files can be overlaid)",
+			unnamed("src/mocks/server.ts"),
 		],
 		[
 			"a JS helper in a src testing folder, in a JS run",
 			"src/testing/clock.ts",
 			jsOnly,
-			"--support src/testing/clock.ts: not support code for this run (only changed test-support files can be overlaid)",
+			unnamed("src/testing/clock.ts", "packages/app/src/testing/clock.ts"),
 		],
 		[
 			"a JS helper in a nested src testing folder, in a JS run",
 			"packages/app/src/testing/clock.ts",
 			jsOnly,
-			"--support packages/app/src/testing/clock.ts: not support code for this run (only changed test-support files can be overlaid)",
+			unnamed("packages/app/src/testing/clock.ts", "src/testing/clock.ts"),
 		],
 		[
 			"production code under src/, in a JS run",
 			"src/cart.ts",
 			jsOnly,
-			"--support src/cart.ts: not support code for this run (only changed test-support files can be overlaid)",
+			unnamed("src/cart.ts"),
 		],
 		[
 			"a test file, in a JS run",
@@ -369,12 +381,7 @@ describe("a --support path that is not a changed support file of the run is a br
 			jsOnly,
 			"--support tests/a.test.ts: not support code for this run (only changed test-support files can be overlaid)",
 		],
-		[
-			"a JS helper in a test folder under src/, in a JS run",
-			"src/demo/tests/helpers.ts",
-			jsOnly,
-			"--support src/demo/tests/helpers.ts: not support code for this run (only changed test-support files can be overlaid)",
-		],
+		HELPER_IN_SRC,
 		[
 			"a JS helper in a Python run",
 			"tests/helpers.ts",

@@ -17,7 +17,8 @@
 // the file's one Test Contract id (sliceIdOf), never its file id. `feature` is the folder above
 // `slices/`. Each named test's behaviour is the one contract ID that titles it
 // (isTitledBy, whole ID token), else `unmapped`; its bucket comes from the result's data
-// (null for a broken run) and `two_sided` from its green half (green-half.ts): `red` when
+// (null for a broken run), with its red cases, their failures and why they do not count for a
+// `mixed` one (table-cases.ts; none on a line from before Odin read the cases), and `two_sided` from its green half (green-half.ts): `red` when
 // both halves hold, `broken` when it is not green on the commit, `unknown` when nobody can
 // tell, each but the first with its why, and null for a test that has no such half. A red
 // line has `green_half`, the run's worst half (null when nothing was red), which says that
@@ -31,13 +32,19 @@
 // swallows another record. appendProof returns null, or the diagnostic of a failed
 // append; it never throws.
 //
-// Importable: appendProof, pluginVersion, sliceIdOf, unwrittenTests, ProofPlace.
+// Importable: appendProof, pluginVersion, sliceIdOf, unwrittenTests, namedSupport,
+// ProofPlace.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { approvedSupport } from "../skills/_shared/approved-retirements.mjs";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import { splitFrontmatter } from "../skills/_shared/frontmatter.mjs";
+import {
+	type ContractSupport,
+	NO_SLICE,
+} from "../skills/_shared/reprove-red.mjs";
 import { appendShardLine } from "../skills/_shared/shard-line.mjs";
 import { shellWords } from "../skills/_shared/shell-word.mjs";
 import {
@@ -50,8 +57,9 @@ import { isTitledBy } from "../skills/_shared/test-titles.mjs";
 import type { CommandResult } from "./contract.ts";
 import { runGit } from "./git.ts";
 import type { Half } from "./green-half.ts";
-import type { SliceView } from "./status-artifacts.ts";
+import { openSlices, type SliceView, stoodCommit } from "./status-artifacts.ts";
 import { readStatus } from "./status-read.ts";
+import { type Cases, casesIn } from "./table-cases.ts";
 import type { WholeRun } from "./whole-run.ts";
 
 const SCHEMA = 1;
@@ -99,22 +107,23 @@ type TestLine = {
 	readonly reason: string | null;
 	readonly two_sided: (typeof TWO_SIDED)[Half["state"]] | null;
 	readonly two_sided_why: string | null;
-};
+} & Cases;
 
 type Data = {
 	readonly outcome?: unknown;
-	readonly tests?: readonly {
+	readonly tests?: readonly (Cases & {
 		readonly id: string;
 		readonly bucket: string;
 		readonly reason: string | null;
 		readonly green?: Half["state"] | null;
 		readonly green_why?: string | null;
-	}[];
+	})[];
 	/** Absent for a refactor pin and a preflight. */
 	readonly green?: Half | null;
 	readonly findings?: readonly unknown[];
 	readonly unchecked?: readonly unknown[];
 	readonly reprove_pin?: readonly string[];
+	readonly support_notes?: readonly string[];
 };
 
 const messageOf = (error: unknown): string =>
@@ -159,14 +168,22 @@ const odinVersion = (path: string): string => {
 export const pluginVersion = (): string => odinVersion(PLUGIN_JSON);
 
 /** True when the slice is the commit's: an accepted slice only by its accepted commit
-    (never the head of a build branch a later slice stacks on); any other slice (no
-    record, awaiting, or a void or broken acceptance after rework) by its acceptance
-    commit or its build branch head. */
-const sliceMatches = ({ git, sha }: CommitAt, slice: SliceView): boolean => {
-	const { acceptance, build_branch: branch } = slice;
-	if (acceptance?.commit === sha) return true;
-	if (acceptance?.state === "accepted") return false;
-	return branch !== undefined && git.commit(`refs/heads/${branch}`) === sha;
+    (never the head of a build branch a later slice stacks on), and so is one that only a
+    review fix voids while another slice is open; any other slice (no record, awaiting, or
+    a void or broken acceptance after rework) by its acceptance commit or its build branch
+    head. */
+const slicesAt = (
+	{ git, sha }: CommitAt,
+	slices: readonly SliceView[],
+): SliceView[] => {
+	const open = openSlices(slices);
+	return slices.filter((slice) => {
+		const { acceptance, build_branch: branch } = slice;
+		if (acceptance?.commit === sha) return true;
+		if (acceptance?.state === "accepted") return false;
+		if (stoodCommit(slice) !== null && !open.includes(slice)) return false;
+		return branch !== undefined && git.commit(`refs/heads/${branch}`) === sha;
+	});
 };
 
 const DESIGNS = ".odin/artifacts/designs";
@@ -205,9 +222,7 @@ const sliceOfCommit = (at: CommitAt): SliceRef | null => {
 		const { features } = read.parts;
 		if (!Array.isArray(features)) return null;
 		const slices = features
-			.flatMap((feature) =>
-				feature.slices.filter((s: SliceView) => sliceMatches(at, s)),
-			)
+			.flatMap((feature) => slicesAt(at, feature.slices))
 			.map((s: SliceView) => join(read.home, s.file));
 		const found = slices.length > 0 ? slices : designsAt(at, read.home);
 		const [only] = found;
@@ -303,6 +318,7 @@ const testLines = (
 			behaviour: behaviourOf(test, ids),
 			bucket: ran?.bucket ?? null,
 			reason: ran?.reason ?? null,
+			...casesIn(ran ?? {}),
 			two_sided: ran?.green ? TWO_SIDED[ran.green] : null,
 			two_sided_why: ran?.green_why ?? null,
 		};
@@ -370,6 +386,15 @@ export const unwrittenTests = (
 	return ids.filter((id) => !tests.some(isWritten(testIdOf(id))));
 };
 
+/** The files the approved contract of the run's slice names as test support. Throws when
+    its approval cannot be told. */
+export const namedSupport = (
+	input: Pick<AppendInput, "cwd" | "proof" | "commit">,
+): ContractSupport => {
+	const slice = sliceAt(input, gitAt(input.cwd));
+	return slice === null ? NO_SLICE : approvedSupport(slice.file, slice.id);
+};
+
 /** `whole` of a run that names no test, with the language it took; no field for any
     other run. */
 const wholeOf = ({
@@ -388,6 +413,15 @@ const sliceAt = (
 		? sliceOfCommit({ git, sha: input.commit })
 		: slice;
 };
+
+/** What only some runs say: the worst green half of a red one, and what the developer must
+    know of a file inside `src` it overlaid as test support. */
+const toldOf = (data: Data | null) => ({
+	...(data?.green === undefined
+		? {}
+		: { green_half: data.green?.state ?? null }),
+	...(data?.support_notes?.length ? { support_notes: data.support_notes } : {}),
+});
 
 const recordOf = (input: AppendInput, git: Git, where: Where) => {
 	const slice = sliceAt(input, git);
@@ -410,9 +444,7 @@ const recordOf = (input: AppendInput, git: Git, where: Where) => {
 		outcome: typeof data?.outcome === "string" ? data.outcome : null,
 		tests: testLines(proof.tests.map(testIdOf), contractIds(slice), data),
 		...wholeOf(input),
-		...(data?.green === undefined
-			? {}
-			: { green_half: data.green?.state ?? null }),
+		...toldOf(data),
 		preflight: preflightOf(proof.kind, data),
 	};
 };

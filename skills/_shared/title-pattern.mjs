@@ -8,7 +8,11 @@
 //     own closing brace; its value may be empty (`a file${n > 1 ? "s" : ""}`). One that
 //     never closes is literal text.
 //
-// Importable (pure): titlePattern.
+// loosePattern answers the other question: whether a title may have made a name at all. A
+// runner knows marks that are not listed above (`%$`, `$0`), and a value may be empty, so
+// there each `%`, `$` or `${…}` with what follows it stands for anything.
+//
+// Importable (pure): titlePattern, loosePattern.
 
 import { escapeRegExp } from "./test-titles.mjs";
 
@@ -37,6 +41,17 @@ const partAt = (title, at, hasEach) => {
 	if (part === undefined) return null;
 	const end = at + part.length;
 	return part === "%%" ? { end, text: "%" } : { end, repeat: "+" };
+};
+
+/** The regular expression source of every name `title` may be reported as: its plain text
+    before the first mark and after the last one, with anything or nothing between. */
+export const loosePattern = (title) => {
+	const first = title.search(/[%$]/);
+	if (first === -1) return escapeRegExp(title);
+	const last = Math.max(title.lastIndexOf("%"), title.lastIndexOf("$"));
+	const closed = title.includes("${") ? title.lastIndexOf("}") : -1;
+	const rest = title.slice(Math.max(last, closed) + 1).replace(/^\S+/, "");
+	return `${escapeRegExp(title.slice(0, first))}.*${escapeRegExp(rest)}`;
 };
 
 /** The regular expression source that matches `title` as a run reports it: each part a run

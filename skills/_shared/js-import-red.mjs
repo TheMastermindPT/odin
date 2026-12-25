@@ -18,12 +18,14 @@
 // Paths are the top folder's (the repository root's): an absolute path inside the
 // scratch copy loses the copy's folder, and a path relative to the run folder (a report's
 // classname, Vite's `from "<file>"`) gets the run folder's place in the copy
-// (`runPrefix`, "" for the top folder) in front.
+// (`runPrefix`, "" for the top folder) in front. A path Vitest writes from the Vite root
+// (`/src/cart`) is read from the importing file's own text (fromViteRoot).
 //
 // Importable: jsLoadRecords, judgeJsLoads.
 
 import { posix } from "node:path";
 import { fileURLToPath } from "node:url";
+import { unoverlaidWhy } from "./import-red.mjs";
 import { extOf, JS_CODE_EXTS } from "./source-vocab.mjs";
 
 const NOT_IMPORT = "not an import of something the slice adds";
@@ -125,24 +127,58 @@ const within = (joined, given) => {
 		: { path };
 };
 
-/** The folder `spec` is read from: the importing file's the message names (or its
-    require stack), else the spec file's (the record's classname, from the run folder). */
-const importerDir = (error, record, place) => {
+/** The file `spec` is imported from: the one the message names (or its require stack),
+    else the spec file (the record's classname, from the run folder). */
+const importerOf = (error, record, place) => {
 	const from = error.from ?? requireStackOf(record.detail);
-	const file =
-		from === undefined
-			? { path: posix.join(place.runPrefix, record.classname) }
-			: topPathOf(from.trim(), place);
-	return file.why ? file : { path: posix.dirname(file.path) };
+	return from === undefined
+		? { path: posix.join(place.runPrefix, record.classname) }
+		: topPathOf(from.trim(), place);
 };
 
-/** The path `spec` names from the top folder, its `?query` and `#hash` dropped, or
-    `{ why }`. */
-const targetOf = (spec, dir, place) => {
-	const clean = spec.replace(/[?#].*$/, "");
+const withoutQuery = (spec) => spec.replace(/[?#].*$/, "");
+
+/** The path a specifier names once every leading `../` is gone, `/` before it. */
+const cutPath = (joined) =>
+	`/${posix.normalize(joined).replace(/^(\.\.\/)+/, "")}`;
+
+/** The path from the top folder of a module Vitest names from the Vite root (`/src/cart`:
+    it writes so in a file that calls `vi.mock` or `vi.doMock`), or undefined when the
+    importing file `importer` names no such module. The root is not in the message, and
+    Vite cuts a `../` that climbs over it, so the path is read from the importer's own
+    text: the one relative specifier there that the message can stand for. Two such are
+    `{ why }`, since nobody can tell which one is missing. A path the file writes like that
+    itself is what it says. */
+const fromViteRoot = (rooted, importer, { files, trees }) => {
+	if (!files.commit.has(importer)) return undefined;
+	const text = trees.textAt(trees.commit, importer);
+	const isWritten = ['"', "'", "`"].some((q) => text.includes(`${q}${rooted}`));
+	if (isWritten) return undefined;
+	const dir = posix.dirname(importer);
+	const could = new Map();
+	for (const [, , quoted] of text.matchAll(/(["'`])(\.{1,2}\/[^"'`\n]+)\1/g)) {
+		const spec = withoutQuery(quoted);
+		const joined = posix.join(dir, spec);
+		if (cutPath(joined).endsWith(rooted)) could.set(joined, spec);
+	}
+	const specs = [...could.values()];
+	if (specs.length > 1)
+		return { why: `${rooted} could be ${specs.join(" or ")}` };
+	const [joined] = could.keys();
+	return joined === undefined ? undefined : within(joined, specs[0]);
+};
+
+/** The path `spec`, imported from the file `importer`, names from the top folder, its
+    `?query` and `#hash` dropped, or `{ why }`. */
+const targetOf = (spec, importer, context) => {
+	const clean = withoutQuery(spec);
 	const path = slashed(fromUrl(clean));
-	if (isAbsolutePath(path)) return topPathOf(path, place);
-	return within(posix.join(dir, path), clean);
+	if (!isAbsolutePath(path))
+		return within(posix.join(posix.dirname(importer), path), clean);
+	const placed = topPathOf(path, context);
+	return placed.why !== undefined && path.startsWith("/")
+		? (fromViteRoot(path, importer, context) ?? placed)
+		: placed;
 };
 
 // A specifier's own code extension and the ones a resolver swaps it for (TypeScript's
@@ -177,15 +213,6 @@ const candidatesOf = (path) => {
 	if (EXACT.has(ext)) return [path];
 	return NO_EXTENSION.map((suffix) => `${path}${suffix}`);
 };
-
-const IN_SRC = /(^|\/)src\//;
-
-/** The non-red reason for an un-overlaid test-support file; paths under `src/` cannot be
-    overlaid with `--support` (reprove-support.mjs). */
-const unoverlaidWhy = (file) =>
-	IN_SRC.test(file)
-		? `un-overlaid test-support file ${file} (under src/, cannot be overlaid with --support)`
-		: `un-overlaid test-support file ${file}: re-run with --support ${file}`;
 
 /** A missing module at `path`: red when a candidate is a file the slice adds, none
     exists at the base, and it is not an un-overlaid test-support file. */
@@ -230,9 +257,9 @@ const judgeLoad = (text, record, context) => {
 	if (!error) return { red: false, why: NOT_IMPORT };
 	if (error.package || isBare(error.spec))
 		return { red: false, why: bareWhy(error.spec) };
-	const dir = importerDir(error, record, context);
-	if (dir.why) return { red: false, why: dir.why };
-	const target = targetOf(error.spec, dir.path, context);
+	const importer = importerOf(error, record, context);
+	if (importer.why) return { red: false, why: importer.why };
+	const target = targetOf(error.spec, importer.path, context);
 	if (target.why) return { red: false, why: target.why };
 	return error.name === undefined
 		? judgeModule(target.path, context)

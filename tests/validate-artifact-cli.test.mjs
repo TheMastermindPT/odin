@@ -3,7 +3,13 @@
 // call that also passed `--stamp` stamped the file while the caller expected a check only.
 
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -84,6 +90,36 @@ describe("validate-artifact refuses an unknown flag", () => {
 		const r = run(file, "--root");
 		expect(r.status).toBe(2);
 		expect(r.stderr).toContain("usage: validate-artifact.mjs");
+	});
+});
+
+describe("validate-artifact without --root", () => {
+	it("looks for a parent from the repository of the artifact, whatever the working folder", () => {
+		const { root } = fixture();
+		const dir = join(root, ".odin", "artifacts", "designs");
+		const elsewhere = join(root, "src");
+		for (const folder of [dir, elsewhere])
+			mkdirSync(folder, { recursive: true });
+		writeFileSync(join(dir, "parent.md"), CLEAN);
+		const check = (parent, ...args) => {
+			const file = join(dir, "child.md");
+			writeFileSync(
+				file,
+				CLEAN.replace("topic: x\n", `topic: x\nparent: ${parent}\n`),
+			);
+			return spawnSync(process.execPath, [VALIDATE, file, ...args], {
+				cwd: elsewhere,
+				encoding: "utf-8",
+			});
+		};
+		expect(check(".odin/artifacts/designs/parent.md").stderr).toBe("");
+		expect(check(".odin/artifacts/designs/gone.md").stderr).toContain(
+			"parent artifact not found: .odin/artifacts/designs/gone.md",
+		);
+		// A root that was given is the only one.
+		expect(
+			check(".odin/artifacts/designs/parent.md", "--root", elsewhere).status,
+		).toBe(1);
 	});
 });
 

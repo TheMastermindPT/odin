@@ -280,14 +280,17 @@ const cutOutput = (name: string | undefined): CliOutput => {
 /** The entry point bin/odin calls: canonical cwd, run, print, set the exit code. */
 export const main = (argv: readonly string[]): void => {
 	let output: CliOutput;
+	const told: ((output: CliOutput) => void)[] = [];
+	const onEnd = (tell: (output: CliOutput) => void) => void told.push(tell);
 	try {
 		output = takeCut(process.env)
 			? cutOutput(argv[0])
-			: runCli(argv, { cwd: useRealCwd() });
+			: runCli(argv, { cwd: useRealCwd(), onEnd });
 	} catch (error) {
 		const { envelope, exitCode } = toEnvelope(DISPATCHER, brokenResult(error));
 		output = { text: json(envelope), exitCode };
 	}
 	if (output.text !== "") process.stdout.write(output.text);
 	process.exitCode = output.exitCode;
+	for (const tell of told) tell(output);
 };

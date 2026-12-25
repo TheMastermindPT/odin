@@ -2,10 +2,12 @@
 // records of a JUnit report (parseJunit), a pytest load failure's one-line reason
 // (pytestFaultReason), a named test's bucket among a report's records (bucketOf),
 // found by its path's dialect (pytest's dotted classnames, or the file path vitest, jest
-// and Playwright write), and whether they show a whole test file passing (fileUnshown).
+// and Playwright write), the records of a runner whose root is a subfolder placed from the
+// run folder (fromRunRoot), and whether they show a whole test file passing (fileUnshown).
 // No judgment of failure reasons: that is import-red.mjs's and js-import-red.mjs's.
 //
-// Importable: parseJunit, pytestFaultReason, bucketOf, fileUnshown.
+// Importable: parseJunit, fromRunRoot, pytestFaultReason, bucketOf, recordsOf,
+// tablePlaceOf, fileUnshown.
 
 import { firstLine } from "./playwright-report.mjs";
 import { extOf } from "./source-vocab.mjs";
@@ -65,6 +67,31 @@ export const parseJunit = (text) => {
 				body: decode(fault[3] ?? ""),
 			},
 			skipped: /<skipped\b/.test(body),
+		};
+	});
+};
+
+/** A JUnit report's `records` with the file each names read from the run folder: Vitest
+    writes it from its root, which a config may put in a subfolder (`root: "app"`, so
+    `app/tests/a.test.ts` reads `tests/a.test.ts`). Such a name is taken for the one file
+    of `selected` (the files the run was given) that ends in it, unless it is a file of
+    the run folder itself (`isFile`). */
+export const fromRunRoot = (records, selected, isFile) => {
+	const places = new Map();
+	const placeOf = (name) => {
+		const ending = selected.filter((path) => path.endsWith(`/${name}`));
+		const isOwn = ending.length !== 1 || selected.includes(name);
+		return isOwn || isFile(name) ? name : ending[0];
+	};
+	return records.map((record) => {
+		const { classname, name } = record;
+		if (!places.has(classname)) places.set(classname, placeOf(classname));
+		const place = places.get(classname);
+		if (place === classname) return record;
+		return {
+			...record,
+			classname: place,
+			name: name === classname ? place : name,
 		};
 	});
 };
@@ -157,6 +184,44 @@ const PYTEST_DIALECT = { matcher: pytestRecordMatcher, loadOf: pytestLoad };
 const PATH_DIALECT = { matcher: pathRecordMatcher, loadOf: pathLoad };
 const dialectOf = (test) =>
 	extOf(test.path) === "py" ? PYTEST_DIALECT : PATH_DIALECT;
+
+/** The records of one named test, found as bucketOf finds them; none when it did not run. */
+export const recordsOf = (records, test) => {
+	const { matcher } = dialectOf(test);
+	const found = records.filter(matcher(test));
+	return found.length > 0 || test.topPath === undefined
+		? found
+		: records.filter(matcher({ ...test, path: test.topPath }));
+};
+
+/** The classes of a pytest record of `test`, from the dotted path its classname starts
+    with. */
+const classesOf = ({ classname }, { path, topPath = path }) => {
+	const file = [path, topPath]
+		.map(dottedOf)
+		.find((dotted) => `${classname}.`.startsWith(`${dotted}.`));
+	return classname
+		.slice(file?.length ?? 0)
+		.split(".")
+		.filter(Boolean);
+};
+
+/** Where a record of `test` (recordsOf) stands: `names`, what `--test` takes after the
+    file to name it alone; `title`, its own name; and `place`, the same for each row of one
+    table: a pytest function's file and classes, null for one that has no case id, or the
+    describes of a JS/TS title. */
+export const tablePlaceOf = (record, test) => {
+	const { classname, name } = record;
+	if (dialectOf(test) === PYTEST_DIALECT)
+		return {
+			names: [...classesOf(record, test), name].join("::"),
+			title: name,
+			place: name.includes("[") ? classname : null,
+		};
+	const pattern = titlePattern(test.name, { char: VALUE_CHAR });
+	const [, place = ""] = new RegExp(`^(.* > )?${pattern}$`, "s").exec(name);
+	return { names: name, title: name.slice(place.length), place };
+};
 
 /** The bucket of one named test, found by its path from the run folder, else by its path
     from the top folder (`topPath`, when they differ): a runner may write report paths

@@ -13,7 +13,9 @@
 // -> that bucket (the last run's reason); all red (`failed` or `failed-import`) ->
 // `failed`; red mixed with `unavailable` only -> `unavailable`; anything else -> `flaky`,
 // its reason counting the red runs (`red in 1/2 runs: failed, passed`), or saying none
-// was red (`inconsistent across 2 runs (0/2 red): passed, skipped`). The outcome is
+// was red (`inconsistent across 2 runs (0/2 red): passed, skipped`). A test `mixed` in
+// every run keeps its red cases when they are the same in each, else it is `flaky`. The
+// outcome is
 // `failed-to-load` when any run's is (odin#1: never `flaky`, never a red), else `flaky`
 // when a test is, else the runs' outcomes combined: all the same -> that one;
 // all red -> `red`, kept `red (import)` when the combined tests are red or `unavailable`
@@ -22,6 +24,8 @@
 // Every run's `load-error:` and `diagnostic:` lines are kept, tagged `repeat <i>/<n>: `,
 // `childRecordsIncomplete` is set when any run's is (odin#22), and `unchangedRed` holds
 // every run's.
+
+import { hasRedCase } from "./reprove-cases.mjs";
 
 const RED = new Set(["failed", "failed-import"]);
 const RED_OUTCOMES = new Set(["red", "red (import)"]);
@@ -69,9 +73,11 @@ const allRedReason = (n, list, reasons) => {
 	return first === undefined ? forms : `${forms}: ${first}`;
 };
 
-/** One named test's bucket and reason from its buckets and reasons across the runs
-    (see the header); `reason` is the last run's when every run agrees. */
-const combinedBucket = (buckets, reasons) => {
+/** One named test's bucket and reason from its results across the runs (see the header);
+    `reason` is the last run's when every run agrees. */
+const combinedBucket = (runs) => {
+	const buckets = runs.map(({ bucket }) => bucket);
+	const reasons = runs.map((run) => run.reason);
 	const n = buckets.length;
 	const red = buckets.filter((bucket) => RED.has(bucket)).length;
 	const list = buckets.join(", ");
@@ -85,13 +91,40 @@ const combinedBucket = (buckets, reasons) => {
 			reason: `unavailable in ${n - red}/${n} runs: ${list}`,
 		};
 	}
-	return {
-		bucket: "flaky",
-		reason:
-			red > 0
-				? `red in ${red}/${n} runs: ${list}`
-				: `inconsistent across ${n} runs (0/${n} red): ${list}`,
-	};
+	return { bucket: "flaky", reason: flakyReason(runs, list) };
+};
+
+/** Why a test whose runs disagree is flaky, a run where only some of its cases failed
+    counting as a red one. */
+const flakyReason = (runs, list) => {
+	const n = runs.length;
+	const red = runs.filter(hasRedCase).length;
+	if (red === n) return `not every case red in each of ${n} runs: ${list}`;
+	if (red > 0) return `red in ${red}/${n} runs: ${list}`;
+	// On the commit nothing says which cases of a mixed test failed.
+	const isTold = runs.every(({ bucket, split }) => bucket !== "mixed" || split);
+	return `inconsistent across ${n} runs${isTold ? ` (0/${n} red)` : ""}: ${list}`;
+};
+
+/** The failed cases of a `mixed` test in one run, as one text. */
+const failedCases = ({ split }) =>
+	[...(split?.red ?? []), ...(split?.unsure ?? [])]
+		.map(({ id }) => id)
+		.sort()
+		.join(", ");
+
+/** A test `mixed` in every run (reprove-cases.mjs): the same failed cases in each keep it
+    as it is, its red not counting when it does not in some run; other ones in some run make
+    it `flaky`. */
+const combinedCases = (runs) => {
+	const failed = runs.map(failedCases);
+	const { split } = runs.find((run) => run.split?.why) ?? runs.at(-1);
+	return new Set(failed).size === 1
+		? { bucket: "mixed", split }
+		: {
+				bucket: "flaky",
+				reason: `other cases were red in each of ${runs.length} runs: ${failed.map((ids) => ids || "none").join(" | ")}`,
+			};
 };
 
 /** The named tests combined across the runs, each with its buckets in `runs`. */
@@ -99,13 +132,16 @@ const combinedTests = (perRun) =>
 	perRun[0].map(({ id }, at) => {
 		const runs = perRun.map((tests) => tests[at]);
 		const buckets = runs.map(({ bucket }) => bucket);
-		const { bucket, reason } = combinedBucket(
-			buckets,
-			runs.map((run) => run.reason),
-		);
-		return reason === undefined
-			? { id, bucket, runs: buckets }
-			: { id, bucket, reason, runs: buckets };
+		const { bucket, reason, split } = buckets.every((b) => b === "mixed")
+			? combinedCases(runs)
+			: combinedBucket(runs);
+		return {
+			id,
+			bucket,
+			...(reason === undefined ? {} : { reason }),
+			...(split === undefined ? {} : { split }),
+			runs: buckets,
+		};
 	});
 
 /** True when the combined tests are red or `unavailable` only, some `unavailable`. */

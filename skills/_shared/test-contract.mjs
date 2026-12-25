@@ -8,8 +8,10 @@
 // Anything else is unreadable: slice-preflight.mjs lists it as `unchecked:`, and
 // validate-artifact.mjs --finalizing rejects it in a section not yet approved.
 //
-// Importable (pure): parseTestContract, contractSections, contractHash, contractProblems,
-// isTestPath.
+// A `Test support:` line names test helpers instead of tests (supportFiles).
+//
+// Importable (pure): parseTestContract, contractSections, contractHash, supportFiles,
+// contractProblems, isTestPath.
 
 import { createHash } from "node:crypto";
 import { parseFences } from "./fences.mjs";
@@ -258,19 +260,35 @@ const parseBody = (body) => {
 export const parseTestContract = (text, sliceId) =>
 	parseBody(contractSection(text, sliceId));
 
-/** The sha256 of what the contract `sliceId` of `text` promises: its behavior and
-    TDD-exempt bullets with the lines indented under them. Prose beside them, and what is
-    written after a fix round's contract in Developer Context, changes nothing. Throws as
-    parseTestContract does. */
-export const contractHash = (text, sliceId) => {
+/** Those of `lines` that promise something: the behavior and TDD-exempt bullets with the
+    lines indented under them. */
+const promisedOf = (lines) => {
 	const kept = [];
 	let isOwn = false;
-	for (const { line } of contractSection(text, sliceId)) {
+	for (const line of lines) {
 		if (/^\S/.test(line)) isOwn = BEHAVIOR.test(line) || EXEMPT.test(line);
 		if (isOwn && line.trim()) kept.push(line.trimEnd());
 	}
-	return createHash("sha256").update(kept.join("\n")).digest("hex");
+	return kept;
 };
+
+/** The sha256 of what the contract `sliceId` of `text` promises (promisedOf). Prose
+    beside it, and what is written after a fix round's contract in Developer Context,
+    changes nothing. Throws as parseTestContract does. */
+export const contractHash = (text, sliceId) => {
+	const lines = contractSection(text, sliceId).map(({ line }) => line);
+	return createHash("sha256")
+		.update(promisedOf(lines).join("\n"))
+		.digest("hex");
+};
+
+const SUPPORT = /^ {2,}- Test support:\s*(.*)$/;
+
+/** The files the contract `lines` name as test support, in backticks on a `Test support:`
+    line under a behavior: `--support` may overlay them inside a `src` folder
+    (src-support.mjs). A line anywhere else is no promise and names none. */
+export const supportFiles = (lines) =>
+	promisedOf(lines).flatMap((line) => ticked(SUPPORT.exec(line)?.[1] ?? ""));
 
 /** What a reader cannot check in one section body: `[{ line, problem }]`. A behavior
     without a Test line is fine: its tests are found at the candidate by the behavior ID

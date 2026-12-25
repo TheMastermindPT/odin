@@ -277,6 +277,29 @@ describe("odin overlap: the result of each pair", () => {
 		TIMEOUT,
 	);
 
+	it.each([
+		["a pattern in braces", "src/{b,c}"],
+		["a bare name", "runner"],
+		["code", "load()"],
+	])(
+		"%s that a slice names beside its file: unknown, since it was not read as a file",
+		(_name, token) => {
+			const w = fleet();
+			approvedSlice(w.main, {
+				slug: "alpha",
+				id: "s2",
+				branch: "feat/a",
+				// Written inside one item: `src/new.ts`: also `<token>`.
+				writes: [`src/new.ts\`: also \`${token}`],
+			});
+			change(w.b, { "src/b.ts": "b\n" });
+			const { pair } = pairOf(w.main);
+			expect(pair.result).toBe("unknown");
+			expect(pair.reason).toContain(`\`${token}\``);
+		},
+		TIMEOUT,
+	);
+
 	for (const betaSlice of [false, "draft"])
 		it(
 			`a feature with ${betaSlice ? "only a draft slice" : "no slice"}: unknown, never clear, exit 0`,
