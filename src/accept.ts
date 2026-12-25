@@ -11,9 +11,10 @@
 // and `--evidence`. Each missing one is in `data.owed` with the command that makes it,
 // and is the agent's work: `next` is the first command. A record that cannot be read is
 // exit 2, never a pass. `--check` says the same before the developer is asked: `ready`
-// (exit 0) or the refusal, nothing written either way. When a proof overlaid a file inside
-// `src` as test support (src-support.mjs), that summary and the --unproven question say so:
-// nobody checked that the application does not use it, so the developer judges it.
+// (exit 0) or the refusal, nothing written either way. `data.decision_notes` lists what the
+// proofs cannot settle and the developer must see before they accept, such as a file inside
+// `src` overlaid as test support (src-support.mjs), whose use nobody checked; the summary of
+// `ready` and the --unproven question say it too.
 //
 // `--unproven "<why>"` is for a proof that cannot be made here (a missing dependency, no
 // runner), or a red whose test passed without the slice's code and is right to (it says
@@ -78,15 +79,18 @@ const DATA_SCHEMA = schema.oneOf(
 		provenance: schema.oneOf(PROVENANCE, schema.null()),
 		provenance_note: schema.oneOf(str(), schema.null()),
 		unproven: schema.oneOf(UNPROVEN, schema.null()),
+		decision_notes: schema.array(str()),
 	}),
 	schema.object({
 		decision: schema.constant("ready"),
 		slice_file: str(),
 		commit: str(),
+		decision_notes: schema.array(str()),
 	}),
 	schema.object({
 		decision: schema.constant("refused"),
 		slice_file: str(),
+		decision_notes: schema.array(str()),
 		reason: str(),
 		changes: schema.array(str()),
 		owed: schema.array(schema.object({ what: str(), run: str() })),
@@ -211,23 +215,36 @@ type Target = {
 };
 
 const ready = (
-	{ file, commit, supportNotes = [] }: AcceptPlace,
+	{ file, commit, decisionNotes = [] }: AcceptPlace,
 	waived: Waived | null,
 ): CommandResult => ({
 	status: "ok",
 	exitCode: 0,
 	summary: [
 		`ready to accept at ${short(commit)}: ${waived === null ? "every proof is on record" : "the developer accepted the gap"}`,
-		...supportNotes,
+		...decisionNotes,
 	].join(". "),
 	data: { decision: "ready", slice_file: file, commit },
 });
+
+/** `result` with what the developer must see before they accept (`decision_notes`). */
+const withNotes = (
+	result: CommandResult,
+	notes: readonly string[],
+): CommandResult =>
+	result.status === "ok"
+		? {
+				...result,
+				data: { ...Object(result.data), decision_notes: [...notes] },
+			}
+		: result;
 
 /** The acceptance of `target`: its plan, then its proofs, then the record. */
 const judged = (target: Target, options: Options): CommandResult => {
 	const { cwd, sliceFile } = target;
 	const plan = planAcceptance(sliceFile, target.commit, cwd);
-	if (plan.decision === "refused") return refusal(sliceFile, plan);
+	if (plan.decision === "refused")
+		return withNotes(refusal(sliceFile, plan), []);
 	const { commit, worktree, contract } = plan;
 	const asked = {
 		file: sliceFile,
@@ -236,13 +253,13 @@ const judged = (target: Target, options: Options): CommandResult => {
 		cwd,
 		approvedAt: contract.at,
 	};
-	const { owed, notes, supportNotes } = missingAt(asked);
-	const place = { ...asked, supportNotes };
+	const { owed, notes, decisionNotes } = missingAt(asked);
+	const place = { ...asked, decisionNotes };
 	if (owed.length === 0 && options.unproven !== undefined)
 		throw new UsageError(
 			`nothing is missing at ${short(commit)}: leave --unproven out`,
 		);
-	const result = decided(place, owed, options);
+	const result = withNotes(decided(place, owed, options), decisionNotes);
 	return {
 		...result,
 		diagnostics: [...(result.diagnostics ?? []), ...notes],

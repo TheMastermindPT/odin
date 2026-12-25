@@ -45,9 +45,9 @@ export type AcceptPlace = {
 	readonly cwd: string;
 	/** When the contract that holds now was approved (ms), if that is told. */
 	readonly approvedAt: number | undefined;
-	/** What the proofs say of files inside `src` they overlaid as test support, which only
-	    the developer can judge (missingAt gives it). */
-	readonly supportNotes?: readonly string[];
+	/** What the proofs cannot settle and the developer must see before they accept
+	    (missingAt gives it). */
+	readonly decisionNotes?: readonly string[];
 };
 
 /** The feature and index of the slice file, as status reads it. */
@@ -68,14 +68,14 @@ const sliceAt = (r: NextReads, { file }: AcceptPlace) => {
 };
 
 /** Every proof the slice at `place` still owes before it is accepted there, and what to
-    tell beside it (`supportNotes` are among the `notes`); throws an Unsure when that cannot
+    tell beside it (`decisionNotes` are among the `notes`); throws an Unsure when that cannot
     be told. */
 export const missingAt = (
 	place: AcceptPlace,
 ): {
 	readonly owed: Missing[];
 	readonly notes: readonly string[];
-	readonly supportNotes: readonly string[];
+	readonly decisionNotes: readonly string[];
 } => {
 	const r = readNext(place.worktree, place.cwd);
 	const { feature, index } = sliceAt(r, place);
@@ -87,7 +87,7 @@ export const missingAt = (
 	return {
 		owed: [...owed, ...suite],
 		notes: [...r.notes],
-		supportNotes: [...r.supportNotes],
+		decisionNotes: [...r.decisionNotes],
 	};
 };
 
@@ -159,13 +159,13 @@ export const waiverQuestion = (
 	{
 		file,
 		commit,
-		supportNotes = [],
-	}: Pick<AcceptPlace, "file" | "commit" | "supportNotes">,
+		decisionNotes = [],
+	}: Pick<AcceptPlace, "file" | "commit" | "decisionNotes">,
 	missing: readonly Missing[],
 	why: string,
 ) => ({
 	header: "No proof",
-	question: `Slice ${basename(file, ".md")} of feature ${basename(dirname(dirname(file)))} at commit ${short(commit)}: ${[`${gapText(missing, why)}.`, ...supportNotes].join(" ")} Accept the slice without it?`,
+	question: `Slice ${basename(file, ".md")} of feature ${basename(dirname(dirname(file)))} at commit ${short(commit)}: ${[`${gapText(missing, why)}.`, ...decisionNotes].join(" ")} Accept the slice without it?`,
 	options: [
 		{
 			label: WITHOUT,

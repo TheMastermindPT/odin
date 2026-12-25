@@ -122,6 +122,8 @@ export type Plan = (
 	/** The files that a yes to an approval stop covers, from the home of `.odin/`; absent
 	    for any other step. */
 	readonly toApprove?: readonly string[];
+	/** What the developer must see before they accept, as `odin next` lists it. */
+	readonly decisionNotes: readonly string[];
 	/** The same for two answers that are the same step. */
 	readonly key: string;
 	/** Which of two bases the step counts from, when one was passed over. */
@@ -134,7 +136,7 @@ export type Plan = (
 const SUITE_OWED = "suite-owed";
 
 /** A checked answer: its data, with its `next`. */
-type Data = Where & Step;
+type Data = Where & Step & { readonly decision_notes: readonly string[] };
 
 const unknown = (why: string): Stopped =>
 	new Stopped(`odin run does not know this answer of odin next: ${why}`);
@@ -244,6 +246,7 @@ export const planOf = (answer: Answer): Plan => {
 		feature,
 		slice_file,
 		...toApproveOf(data),
+		decisionNotes: data.decision_notes,
 		label: [feature ?? scope, sliceOf(data)]
 			.filter((part) => part !== null)
 			.join(" "),

@@ -7,6 +7,7 @@ All notable changes to Odin are documented in this file.
 ### Added
 
 - **`odin reprove-red --support` for a test helper inside `src`:** it is taken when the slice's own approved contract names it, on a ``Test support: `<path>` `` line under a behavior. Odin does not check who uses the file, and a proof with production code written over the base does not count. So the result, `data.support_notes`, the proof record and `odin accept --check` say every time that the file was written over the base, with the files that mention its name, for the developer to judge.
+- **What the proofs cannot settle is in every accept question:** `odin next` and `odin accept` list it in `data.decision_notes`, one text per note, and each question of `odin run` that asks for an acceptance ends with it, for one slice or several. A note that is new gives the question a new id, so a yes from before does not count for it. The first use is a test helper inside `src` written over the base.
 
 ### Fixed
 
