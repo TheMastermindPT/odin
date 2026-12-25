@@ -1,33 +1,30 @@
 // run-copy.ts: `odin run --log <file>` (run.ts): what the run shows on stderr and stdout
 // is added to a file too, in the same order, line by line, as UTF-8 without a mark. So a
 // window stays readable without a pipe, and another process can follow the run.
-//   ODIN-RUN-START <time> <id>   the first line;
-//   ODIN-RUN-EXIT <code>         the last one, however the run ended. No line of the run's
-//                                own begins like these two.
+//   ODIN-RUN-START <time>   the first line;
+//   ODIN-RUN-EXIT <code>    the last one. No line of the run's own begins like these two.
 // The run works from top to bottom without an event loop, so it never sees the Ctrl+C that
 // ends it. A small process beside it (run-cut.ts) waits for its end on a pipe, and writes
-// the last lines, with the code CUT_OFF, when the run did not.
+// what the run could not: the last lines of one that was cut off, with the code CUT_OFF.
 //
-// The file starts anew with every run, so that no end line of an earlier run is left in it.
-// Only an empty file or the log of a run that ended is replaced: any other file may be
-// somebody's work, and a log without an end may belong to a run that still writes it.
+// The file must be new, so nobody's file is touched and no end line of an earlier run is in
+// it. Both processes write through the one handle that made it, never by its path, which
+// may name the log of another run by then.
 // A file in the repository's working tree that git does not ignore is refused: it would
 // count as uncommitted work of nobody (run-uncommitted.ts), or a session could commit it.
 //
-// Importable: copyGiven, RunCopy, Where, isLogOf, hasEnd, END, CUT_OFF.
+// Importable: copyGiven, RunCopy, Writer, Where, Told, END, CUT_OFF.
 
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { fstatSync, lstatSync, openSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { realPosix } from "../skills/_shared/real-path.mjs";
+import { realPath, realPosix } from "../skills/_shared/real-path.mjs";
 import { UsageError } from "./contract.ts";
 import { type Repo, readGit } from "./status-git.ts";
 
-const START = "ODIN-RUN-START";
 export const END = "ODIN-RUN-EXIT";
 /** The code of a run that was cut off, as a shell gives it after Ctrl+C. */
 export const CUT_OFF = 130;
@@ -40,24 +37,15 @@ export type Where = {
 	readonly goOn: string;
 };
 
-/** The log of a run: its path, and the id of the run in its first line. */
-type Log = { readonly file: string; readonly id: string };
+/** A line on the pipe to run-cut.ts: where the run works, or, at its end, what it could
+    not write (base64). */
+export type Told = Where | { readonly owed: string };
 
 /** Who calls: the folder it calls from, and what prints a line in its window alone. */
 type Caller = {
 	readonly cwd: string;
 	readonly tell: (line: string) => void;
 };
-
-/** Whether `text` is what the log of the run `id` holds. */
-export const isLogOf = (text: string, { id }: Pick<Log, "id">): boolean => {
-	const [first = ""] = text.split("\n", 1);
-	return first.startsWith(`${START} `) && first.endsWith(` ${id}`);
-};
-
-/** Whether the log `text` says how its run ended. */
-export const hasEnd = (text: string): boolean =>
-	new RegExp(`\\n${END} \\d+\\n$`).test(text);
 
 /** The path that `args` gives, looked up before the rest of the call is checked, so that
     the log also says what is wrong with it; undefined without `--log`. */
@@ -71,11 +59,6 @@ const pathGiven = (args: readonly string[]): string | undefined => {
 	if (typeof log === "string" && /^[^-]/.test(log.trim())) return log;
 	throw new UsageError("--log takes the path of a file");
 };
-
-const cannotOpen = ({ file }: Log, error: unknown): Error =>
-	new Error(
-		`--log ${file} cannot be opened (${(error as NodeJS.ErrnoException).code}); nothing was started`,
-	);
 
 /** The repository of `folder` and whether that is in its working tree; null when git
     knows none. */
@@ -91,8 +74,8 @@ const placeIn = (folder: string) => {
 	return { common: realPosix(common), isInside: isInside === "true" };
 };
 
-/** Throws when git would see the log in a worktree of the caller's repository. */
-const refuseInTree = ({ file }: Log, { cwd }: Caller): void => {
+/** Throws when git would see `file` in a worktree of the caller's repository. */
+const refuseInTree = (file: string, { cwd }: Caller): void => {
 	const folder = dirname(file);
 	const place = placeIn(folder);
 	if (!place?.isInside || place.common !== placeIn(cwd)?.common) return;
@@ -103,102 +86,111 @@ const refuseInTree = ({ file }: Log, { cwd }: Caller): void => {
 	);
 };
 
-/** What the file of `log` holds; null when it is not there. */
-const heldBy = (log: Log): string | null => {
-	try {
-		return readFileSync(log.file, "utf-8");
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-		throw cannotOpen(log, error);
-	}
-};
+const codeOf = (error: unknown) => (error as NodeJS.ErrnoException).code;
 
-/** Throws when `held`, what the file holds, must not be replaced (see the header). */
-const refuseHeld = ({ file }: Log, held: string): void => {
-	if (held === "") return;
-	if (!held.startsWith(`${START} `))
-		throw new Error(
-			`--log ${file} is there already and is not a log of odin run; give another path. Nothing was started`,
+/** The handle of `file`, made new, to add to and to read; throws when it is there. */
+const madeNew = (file: string): number => {
+	const taken = () =>
+		new Error(
+			`--log ${file} is there already; name a file that does not exist yet. Nothing was started`,
 		);
-	if (!hasEnd(held))
-		throw new Error(
-			`--log ${file} has no end line: another run still writes it, or was killed; give another path. Nothing was started`,
-		);
-};
-
-/** Writes the first line of `log`. */
-const begin = (log: Log): void => {
-	const held = heldBy(log);
-	if (held !== null) refuseHeld(log, held);
-	const first = `${START} ${new Date().toISOString()} ${log.id}\n`;
+	// Windows would follow a link that leads nowhere.
+	if (lstatSync(file, { throwIfNoEntry: false }) !== undefined) throw taken();
 	try {
-		// Of two runs that make the same new file at once, one is refused.
-		writeFileSync(log.file, first, { flag: held === null ? "wx" : "w" });
+		const handle = openSync(file, "ax+");
+		// Such as NUL, which Windows finds in every folder.
+		if (fstatSync(handle).isFile()) return handle;
 	} catch (error) {
-		throw cannotOpen(log, error);
+		if (codeOf(error) !== "EEXIST")
+			throw new Error(
+				`--log ${file} cannot be opened (${codeOf(error)}); nothing was started`,
+			);
 	}
+	throw taken();
 };
 
-/** Starts the process that waits for the end of this one (run-cut.ts); what it gets on
-    its stdin, or null when it did not start. */
-const watched = ({ file, id }: Log) => {
-	const child = spawn(process.execPath, [CUT, "start", file, id], {
+/** Starts the process that waits for the end of this one, with the log `handle` of `file`
+    (run-cut.ts); what it gets on its stdin, or null when it did not start. */
+const watched = (file: string, handle: number) => {
+	const child = spawn(process.execPath, [CUT, "start", file], {
 		// Not the caller's folder, which could not be deleted meanwhile on Windows.
 		cwd: tmpdir(),
 		detached: true,
-		stdio: ["pipe", "ignore", "ignore"],
+		stdio: ["pipe", "ignore", "ignore", handle],
 		windowsHide: true,
 	});
 	child.on("error", () => {});
-	child.stdin.on("error", () => {});
 	child.unref();
-	(child.stdin as typeof child.stdin & { unref: () => void }).unref();
-	return child.pid === undefined ? null : child.stdin;
+	const pipe = child.stdin;
+	if (child.pid === undefined || pipe === null) return null;
+	pipe.on("error", () => {});
+	(pipe as typeof pipe & { unref: () => void }).unref();
+	return pipe;
 };
+
+/** Writes through a handle, and keeps what could not be written yet. */
+export class Writer {
+	readonly #handle: number;
+	owed: Buffer;
+
+	constructor(handle: number, owed: Buffer = Buffer.alloc(0)) {
+		this.#handle = handle;
+		this.owed = owed;
+	}
+
+	/** Writes `more` after what is owed; throws when some of it is still owed. */
+	write(more = ""): void {
+		this.owed = Buffer.concat([this.owed, Buffer.from(more)]);
+		while (this.owed.length > 0)
+			this.owed = this.owed.subarray(writeSync(this.#handle, this.owed));
+	}
+}
 
 /** The log of a run. */
 export class RunCopy {
 	readonly #file: string;
 	readonly #tell: Caller["tell"];
+	readonly #writer: Writer;
 	readonly #watcher: ReturnType<typeof watched>;
-	/** What could not be written yet. */
-	#owed = "";
 	#hasTold = false;
 
-	constructor(log: Log, { tell }: Caller) {
-		this.#file = log.file;
+	constructor(file: string, { tell }: Caller) {
+		const handle = madeNew(file);
+		this.#file = file;
 		this.#tell = tell;
-		begin(log);
-		this.#watcher = watched(log);
+		this.#writer = new Writer(handle);
+		this.#watcher = watched(file, handle);
 		if (this.#watcher === null)
-			tell(`the log ${log.file} will not say so when this run is cut off`);
+			tell(`the log ${file} will not say so when this run is cut off`);
+		this.#write(`ODIN-RUN-START ${new Date().toISOString()}\n`);
 	}
 
 	#write(text: string): void {
-		this.#owed += text;
 		try {
-			appendFileSync(this.#file, this.#owed);
-			this.#owed = "";
+			this.#writer.write(text);
 		} catch (error) {
 			if (this.#hasTold) return;
 			this.#hasTold = true;
 			this.#tell(
-				`the log ${this.#file} cannot be written (${(error as NodeJS.ErrnoException).code}); the run goes on without it`,
+				`the log ${this.#file} cannot be written (${codeOf(error)}); the run goes on, and tries again with its next line`,
 			);
 		}
+	}
+
+	#toWatcher(told: Told): void {
+		this.#watcher?.write(`${JSON.stringify(told)}\n`);
 	}
 
 	/** Adds `text`, whole lines that the run shows. */
 	readonly add = (text: string): void =>
 		this.#write(text.replace(/^(?=ODIN-RUN-(?:START|EXIT) )/gm, " "));
 
-	/** Says which worktree the run works in, for the last lines if it is cut off. To be
-	    called once: without an event loop, only the first write to the pipe goes out. */
-	readonly worksIn = (where: Where): void => {
-		this.#watcher?.write(JSON.stringify(where));
-	};
+	/** Says where the run works, for the last lines if it is cut off. To be called once:
+	    until the run is over, only the first write to the pipe goes out. */
+	readonly worksIn = (where: Where): void => this.#toWatcher(where);
 
-	/** Adds the last thing the run prints, and its end. */
+	/** Adds the last thing the run prints, and its end; what cannot be written now, the
+	    process beside it writes later. */
 	readonly end = ({
 		text,
 		exitCode,
@@ -208,6 +200,8 @@ export class RunCopy {
 	}): void => {
 		this.add(text);
 		this.#write(`${END} ${exitCode}\n`);
+		const { owed } = this.#writer;
+		if (owed.length > 0) this.#toWatcher({ owed: owed.toString("base64") });
 	};
 }
 
@@ -219,7 +213,9 @@ export const copyGiven = (
 ): RunCopy | undefined => {
 	const path = pathGiven(args);
 	if (path === undefined) return undefined;
-	const log = { file: resolve(caller.cwd, path), id: randomUUID() };
-	refuseInTree(log, caller);
-	return new RunCopy(log, caller);
+	const full = resolve(caller.cwd, path);
+	// The folder by its real path: a link may lead into the working tree.
+	const file = join(realPath(dirname(full)), basename(full));
+	refuseInTree(file, caller);
+	return new RunCopy(file, caller);
 };

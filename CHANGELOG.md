@@ -6,7 +6,7 @@ All notable changes to Odin are documented in this file.
 
 ### Added
 
-- **`odin run --log <file>`:** everything the run shows is also added to a file, line by line, as UTF-8, and the last line is always `ODIN-RUN-EXIT <code>` (`130` when the run was cut off, with a line before it that says whether a session goes on), so another process can follow the run and wait for its end. The file starts anew with each run; a file that is not the log of an ended run, or one that git would see in the working tree, is refused before anything starts. In PowerShell use it instead of `2>&1 | Tee-Object`, which shows false errors and spoils accented letters.
+- **`odin run --log <file>`:** everything the run shows is also added to a file, line by line, as UTF-8, and when the run is over the last line is `ODIN-RUN-EXIT <code>` (`130` when it was cut off, with a line before it that says whether a session goes on), so another process can follow the run and wait for its end. The file must be new: a path that is there already, or one that git would see in the working tree, is refused before anything starts. In PowerShell use it instead of `2>&1 | Tee-Object`, which shows false errors and spoils accented letters.
 
 ### Fixed
 

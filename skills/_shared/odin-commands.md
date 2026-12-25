@@ -424,16 +424,17 @@ first step.
    `intent.md` voids none.
 
 **The log of a run.** `--log <file>` goes with every call of `odin run`. The file gets all
-that the window shows, line by line, as UTF-8, and its last line is always
+that the window shows, line by line, as UTF-8. When the run is over its last line is
 `ODIN-RUN-EXIT <code>`: the exit code, or `130` when the run was cut off (Ctrl+C, a closed
 window or a kill); the line before that says whether a session goes on and how to follow
-it. To wait for a run that another window started, wait for a line that begins with
-`ODIN-RUN-EXIT `, in a file that was new for that run. Each run starts its file anew: it
-replaces only an empty file or the log of a run that ended, and refuses any other file, a
-folder that is not there, and a path in the working tree that git does not ignore (exit 2,
-nothing started, the file unchanged). When every process is stopped at once, as when the
-computer turns off, no last line comes: then start the run again with a new file. In
-PowerShell never pipe the run through `2>&1 | Tee-Object`: Windows PowerShell 5.1 shows
+it. Name a file that does not exist yet, a new one for each call: a path that is there, a
+folder that is not, and a path in the working tree that git does not ignore are refused
+(exit 2, nothing started). To follow a run, wait for a line that begins with
+`ODIN-RUN-EXIT `, and look at the exit code of the call too where you can: a refused call
+may leave no log, and no last line comes when every process is stopped at once, as when
+the computer turns off, or when the file cannot be written for 30 seconds after the run.
+On Windows read it with `Get-Content`: `[IO.File]::ReadAllText` fails while the run works.
+In PowerShell never pipe the run through `2>&1 | Tee-Object`: Windows PowerShell 5.1 shows
 every line in red as a false error and spoils accented letters.
 
 `odin run --questions` lists every open question of all worktrees, oldest first, with its

@@ -1,41 +1,64 @@
 // run-cut.ts: the process beside an `odin run --log <file>` (run-copy.ts). The run holds
-// the other end of its stdin, which closes when the run is gone, however it ended. When
-// the log then has no end line, this process writes it, and says whether a session goes on.
-// run-copy.ts calls it with `start` before the file and the id of the run: it starts itself
-// again, detached, and ends at once. So it is no descendant of the run, and a terminal or
-// an agent that stops the run's whole process tree does not stop it too. Only a stop of
-// every process of the user, or of the computer, leaves a log without its end.
-// What comes on stdin is one JSON value, a Where; nothing when the run was cut off before
-// it knew its worktree.
+// the other end of its stdin, which closes when the run is gone, however it ended. Then it
+// writes what the run told it that it could not write; or, when the log has no end line,
+// that the run was cut off, and whether a session goes on. While the log cannot be used,
+// such as when a reader locks it, it tries again for RETRY_MS.
+// It has the run's own handle of the log, LOG, and never opens the path, which is an
+// argument only for whoever looks at the processes. run-copy.ts calls it with `start`: it
+// starts itself again, detached, and ends at once. So it is no descendant of the run, and a
+// terminal or an agent that stops the run's whole process tree does not stop it too.
+// What comes on stdin is lines of JSON (Told); none when the run was cut off before it knew
+// its worktree.
 
 import { spawn } from "node:child_process";
-import { appendFileSync, readFileSync } from "node:fs";
+import { fstatSync, readSync } from "node:fs";
+import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { CUT_OFF, END, hasEnd, isLogOf, type Where } from "./run-copy.ts";
+import { CUT_OFF, END, type Told, type Where, Writer } from "./run-copy.ts";
 import { type Newest, RunLog } from "./run-log.ts";
 
-const startAgain = (file: string, id: string): void => {
+const LOG = 3;
+const RETRY_MS = 30_000;
+/** Longer than an end line. */
+const TAIL = 64;
+
+const startAgain = (file: string): void => {
 	const self = fileURLToPath(import.meta.url);
-	spawn(process.execPath, [self, file, id], {
+	spawn(process.execPath, [self, "wait", file], {
 		detached: true,
-		stdio: ["inherit", "ignore", "ignore"],
+		stdio: ["inherit", "ignore", "ignore", LOG],
 		windowsHide: true,
 	}).unref();
 };
 
-/** What the run said on stdin until it was gone. */
-const toldUntilGone = async (): Promise<string> => {
+/** What the run said on stdin until it was gone. A line that it did not finish counts as
+    not said. */
+const toldUntilGone = async (): Promise<Partial<Where & { owed: string }>> => {
 	let told = "";
 	try {
 		for await (const part of process.stdin.setEncoding("utf-8")) told += part;
 	} catch {
 		// A pipe that broke is a run that is gone.
 	}
-	return told;
+	const lines = told.split("\n").slice(0, -1);
+	return Object.assign({}, ...lines.map((line) => JSON.parse(line) as Told));
+};
+
+/** Does `work`, again and again while it throws, for RETRY_MS. */
+const retried = async <T>(work: () => T): Promise<T> => {
+	const until = Date.now() + RETRY_MS;
+	for (;;) {
+		try {
+			return work();
+		} catch (error) {
+			if (Date.now() > until) throw error;
+			await setTimeout(200);
+		}
+	}
 };
 
 /** The turn that no run saw the end of, or null. */
-const atWork = ({ repo }: Where): Newest | null => {
+const atWork = (repo: Where["repo"]): Newest | null => {
 	try {
 		const newest = new RunLog(repo).newest();
 		return newest?.ended === null && newest.asked === null ? newest : null;
@@ -45,23 +68,33 @@ const atWork = ({ repo }: Where): Newest | null => {
 	}
 };
 
-const whatNext = (told: string): string => {
-	if (told === "") return "give the same command again";
-	const where = JSON.parse(told) as Where;
-	const turn = atWork(where);
-	if (turn === null) return `run ${where.goOn} again to go on`;
+const whatNext = ({ repo, goOn }: Partial<Where>): string => {
+	if (repo === undefined) return "give the same command again";
+	const turn = atWork(repo);
+	if (turn === null) return `run ${goOn} again to go on`;
 	const { label, stage } = turn.step;
-	return `the session of ${label} ${stage} goes on. Run ${where.goOn} again to follow it`;
+	return `the session of ${label} ${stage} goes on. Run ${goOn} again to follow it`;
 };
 
-const endLog = (file: string, id: string, told: string): void => {
-	const text = readFileSync(file, "utf-8");
-	if (!isLogOf(text, { id }) || hasEnd(text)) return;
-	const line = `the run was cut off (Ctrl+C, a closed window or a kill); ${whatNext(told)}`;
-	const before = text.endsWith("\n") ? "" : "\n";
-	appendFileSync(file, `${before}${line}\n${END} ${CUT_OFF}\n`);
+/** The last lines that the log still needs; none when it has its end. */
+const missing = (where: Partial<Where>): string => {
+	const { size } = fstatSync(LOG);
+	const tail = Buffer.alloc(Math.min(size, TAIL));
+	readSync(LOG, tail, 0, tail.length, size - tail.length);
+	const text = tail.toString("utf-8");
+	if (new RegExp(`\\n${END} \\d+\\n$`).test(text)) return "";
+	const before = text === "" || text.endsWith("\n") ? "" : "\n";
+	return `${before}the run was cut off (Ctrl+C, a closed window or a kill); ${whatNext(where)}\n${END} ${CUT_OFF}\n`;
 };
 
-const [, , first = "", second = "", third = ""] = process.argv;
-if (first === "start") startAgain(second, third);
-else endLog(first, second, await toldUntilGone());
+const [, , how = "", file = ""] = process.argv;
+if (how === "start") startAgain(file);
+else {
+	const { owed, ...where } = await toldUntilGone();
+	const last =
+		owed === undefined
+			? Buffer.from(await retried(() => missing(where)))
+			: Buffer.from(owed, "base64");
+	const writer = new Writer(LOG, last);
+	await retried(() => writer.write());
+}
