@@ -201,7 +201,17 @@ const introLines = (intro: readonly string[]): string[] =>
 				...intro.map((line) => `- ${line}`),
 			];
 
+/** A session of `odin run` works by the night that the developer set, so it changes none:
+    it could else let itself send to a second model. */
+const refuseSession = (): void => {
+	if (process.env.ODIN_RUN === "1")
+		throw new Error(
+			"a session of odin run does not turn the night on or off: the developer does",
+		);
+};
+
 const turnOn = (home: Home, values: Values): CommandResult => {
+	refuseSession();
 	const now = new Date();
 	const { start, end, isCut } = spanOf(values, now);
 	if (values.from !== undefined && readNight(home.common).on)
@@ -230,6 +240,7 @@ const removeFile = (file: string): void => {
 };
 
 const turnOff = (home: Home): CommandResult => {
+	refuseSession();
 	const { until, problem } = readNight(home.common);
 	nightDir(home.common);
 	removeFile(stateFile(home.common));

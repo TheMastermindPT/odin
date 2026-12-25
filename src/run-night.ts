@@ -13,12 +13,17 @@
 //            goes to a session (nightPlan). An approval and an acceptance never do.
 // How often a thing is tried is limited (MAX_*): a night must not go round in circles.
 //
-// Importable: nightNow, nightRules, NIGHT_OVER, NIGHT_REPLY, asideIn, isToReply, nightPlan, Night,
+// An acceptance is not needed for the next step: the run asks `odin next` to suppose it for
+// a slice that is proven, with clear reviews (`--suppose-accepted`), and records what it
+// starts for that reason as a choice of the night (nightChoice).
+//
+// Importable: nightNow, nightRules, nightChoice, NIGHT_OVER, NIGHT_REPLY, asideIn, isToReply, nightPlan, Night,
 // MAX_STARTS, MAX_UNCHANGED, MAX_BROKEN, BROKEN_WAIT_MS, NIGHT_STEPS.
 
 import { resolve } from "node:path";
 import { nightAround } from "../skills/_shared/night.mjs";
 import { clockOf } from "../skills/_shared/night-times.mjs";
+import type { Choice } from "./night-choices.ts";
 import type { AbsPath } from "./packet-types.ts";
 import type { Newest } from "./run-log.ts";
 import { listOf } from "./run-question.ts";
@@ -74,8 +79,36 @@ export const nightRules = (
 		'(7) Record each choice of rules 1 to 3 when you take it: odin night took --slice <id> --kind <product|finding|procedure> --what "<what was to decide>" --took "<what you took>" --instead "<another option>" --why "<why>" --undo "<what undoing it costs>". Each text has at most 300 characters. The developer reads them before they say yes.',
 		"(8) No proof, review or test is left out or shortened because it is night, and a check that is broken never counts as passed.",
 		'To put work aside, end your turn with the question for the developer, with what was tried and learned in it, and "aside":true beside its questions: ODIN-QUESTION {"aside":true,"questions":[...]}. Do this only when the rules leave the decision to them.',
-		...supposed,
+		...supposed.map(
+			(what) =>
+				`For this step: ${what}. That is no yes of theirs. Where a command cannot work out its base for that reason, give it with --base.`,
+		),
 	].join(" ");
+
+type Told = Pick<Choice, "what" | "took" | "instead" | "why" | "undo">;
+
+/** The choice of procedure that the run takes at night by starting `plan`, for the
+    developer to read; null when it takes none. */
+export const nightChoice = ({ state, label, supposed }: Plan): Told | null => {
+	if (supposed.length === 0) return null;
+	const why = "its proofs are complete and its reviews are clear";
+	if (state === "deep-review-owed")
+		return {
+			what: "The plan names no other slice, and not every slice is accepted",
+			took: "the review of the whole feature",
+			instead: ["another slice", "wait for you"],
+			why,
+			undo: "nothing but that review, and the commits of its fixes",
+		};
+	if (state !== "build-owed") return null;
+	return {
+		what: `${label} comes after a slice that you have not accepted`,
+		took: "build it on that slice",
+		instead: ["wait for you"],
+		why,
+		undo: `the commit of ${label}`,
+	};
+};
 
 /** What a session is told by day that worked at night: the rules it was given stay in what
     it read. */

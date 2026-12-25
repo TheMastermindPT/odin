@@ -35,6 +35,8 @@ import {
 	noCommitPast,
 	type Placed,
 	placed,
+	SUPPOSED,
+	type Suppose,
 	statusStop,
 	type Where,
 } from "./next-parts.ts";
@@ -54,10 +56,12 @@ import { sliceCandidate } from "./slice-candidate.ts";
 import { SliceGate } from "./slice-gate.ts";
 import {
 	type FeatureView,
+	isApproved,
 	isSliceFinished,
 	type SliceView,
 	stoodCommit,
 } from "./status-artifacts.ts";
+import { approvalOwed } from "./status-next.ts";
 import { namedSlice } from "./status-resolve.ts";
 import { coveredWork, targetMerges, targetMergesIn } from "./target-merge.ts";
 
@@ -165,9 +169,11 @@ class FeatureWalk {
 	readonly slices: readonly SliceView[];
 	readonly intent: ReturnType<NextReads["docAt"]>;
 	readonly gate: SliceGate;
+	readonly suppose: Suppose;
 
-	constructor(r: NextReads, feature: FeatureView) {
+	constructor(r: NextReads, feature: FeatureView, suppose: Suppose) {
 		this.r = r;
+		this.suppose = suppose;
 		this.gate = new SliceGate(r, feature);
 		this.feature = feature;
 		this.slices = feature.slices;
@@ -372,10 +378,25 @@ class FeatureWalk {
 		return reviewStep(this.r, asked, { name, ...range });
 	}
 
+	/** True when the caller asks to suppose the gate-passed `slice` accepted: its contract is
+	    approved, and nothing but the developer's yes is missing. */
+	isSupposed(slice: SliceView, { candidate }: Range): boolean {
+		if (!this.suppose.accepted || !isApproved(slice.approval)) return false;
+		this.r.notes.add(
+			`${SUPPOSED}${slice.id} at ${candidate} is the base of what comes next: it is built and proven, and the developer has not accepted it`,
+		);
+		return true;
+	}
+
 	/** The step of gate-passed slice `i`, or null when the walk goes on past it. */
 	passed(i: number, built: Range, lane: Lane): Step | null {
 		const slice = this.slices[i] as SliceView;
-		if (!lane.fast) return this.reviewed(slice, built);
+		if (!lane.fast || !isApproved(slice.approval)) {
+			const step = this.reviewed(slice, built);
+			const isClear = step.state === "accept-owed";
+			return isClear && this.isSupposed(slice, built) ? null : step;
+		}
+		if (this.isSupposed(slice, built)) return null;
 		const next = this.slices[i + 1];
 		if (next === undefined || this.started(next, built)) return null;
 		return step({
@@ -550,6 +571,7 @@ class FeatureWalk {
 				.filter((s) => stoodCommit(s) === null)
 				.map((s) => s.id),
 			later: laterSlice(this.r, this.feature),
+			isSupposed: this.suppose.accepted,
 		};
 		return { step: postBuild(this.r.chainLook, end), where };
 	}
@@ -564,19 +586,47 @@ const onlySlice = (feature: FeatureView, call: Call): SliceView | null => {
 	return found.ok;
 };
 
+const NOTHING: Suppose = { accepted: false, approved: [] };
+
+/** `feature` with the finished contracts that the caller asks to suppose approved read as
+    approved, for its approval stop alone; each is noted. One that is not finished, or that
+    was approved and changed since, waits as ever. */
+const supposedApproved = (
+	r: NextReads,
+	feature: FeatureView,
+	{ approved }: Suppose,
+): FeatureView => {
+	const wanted = new Set(
+		approved.map((id) => {
+			const found = namedSlice(feature, id);
+			if ("ok" in found) return found.ok;
+			throw unsure(found.why, "pass --suppose-approved <id> of a slice file");
+		}),
+	);
+	const slices = feature.slices.map((slice): SliceView => {
+		if (!wanted.has(slice) || approvalOwed(slice) !== "approve") return slice;
+		r.notes.add(
+			`${SUPPOSED}the contract of ${slice.id} is not approved: what is built on it is a trial, until the developer approves it`,
+		);
+		return { ...slice, approval: "matches" };
+	});
+	return { ...feature, slices };
+};
+
 /** The step of `feature`: status's approval stop, else the walk of its slices. */
 export const featureOutcome = (
 	r: NextReads,
 	feature: FeatureView,
 	call: Call,
 ): Placed => {
-	const stop = statusStop(r, feature, []);
+	const { suppose = NOTHING } = call;
+	const stop = statusStop(r, supposedApproved(r, feature, suppose), []);
 	if (stop !== null)
 		return {
 			step: stop,
 			where: placed({ scope: "feature", feature: feature.slug }),
 		};
-	const walk = new FeatureWalk(r, feature);
+	const walk = new FeatureWalk(r, feature, suppose);
 	const found = walk.run(onlySlice(feature, call));
 	walk.tellVoided(found);
 	return found;

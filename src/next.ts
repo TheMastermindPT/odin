@@ -11,6 +11,11 @@
 // they accept (proof-read.ts), after what a night chose without them (night-notes.ts); empty
 // for any other step.
 // Exit 2: broken, odin next cannot read or tell (data null; `next` says what to settle).
+// `--suppose-accepted` and `--suppose-approved <slice>` ask what would come next if the
+// developer had said yes: to every slice that is proven, with clear reviews, and to the
+// finished contract of that slice. It stays a question: nothing is written, no other
+// command knows of it, and a `supposed: ` diagnostic names each slice it was needed for. A
+// slice whose contract is only supposed approved is never supposed accepted.
 // A pending handoff never chooses the step: when it names another, a `handoff: says
 // <x>; records say <y>` diagnostic is added. It is an action command (no verdict).
 //
@@ -31,7 +36,8 @@ import { type Step, Unsure } from "./next-state.ts";
 import { nightNotes } from "./night-notes.ts";
 import { type FeatureView, stoodCommit } from "./status-artifacts.ts";
 
-const USAGE = "odin next [--feature <slug>] [--slice <id>] [--brief <path>]";
+const USAGE =
+	"odin next [--feature <slug>] [--slice <id>] [--brief <path>] [--suppose-accepted] [--suppose-approved <slice>]...";
 
 const TEXT_OR_NULL = schema.oneOf(schema.string(), schema.null());
 const LIST = schema.array(schema.string());
@@ -82,9 +88,14 @@ const parse = (args: readonly string[]): Call => {
 		feature: { type: "string" },
 		slice: { type: "string" },
 		brief: { type: "string" },
+		"suppose-accepted": { type: "boolean" },
+		"suppose-approved": { type: "string", multiple: true },
 	});
 	requirePositionals(positionals, 0, "nothing");
-	return values;
+	const { feature, slice, brief } = values;
+	const accepted = values["suppose-accepted"] === true;
+	const approved = values["suppose-approved"] ?? [];
+	return { feature, slice, brief, suppose: { accepted, approved } };
 };
 
 /** What the night chose for the slices that a person's step is about (night-notes.ts): the

@@ -5,7 +5,7 @@
 // feature folder is slice-owed), build-owed, the base of a first slice
 // (call-context.ts integrationBase) and the preflight call that names a built slice.
 //
-// Importable: Where, Placed, Call, NORMAL, placed, statusStop, buildOwed, noCommitPast,
+// Importable: Where, Placed, Call, Suppose, SUPPOSED, NORMAL, placed, statusStop, buildOwed, noCommitPast,
 // firstBase,
 // laterSlice, preflightCall.
 
@@ -43,7 +43,20 @@ export type Call = {
 	readonly feature?: string | undefined;
 	readonly slice?: string | undefined;
 	readonly brief?: string | undefined;
+	/** What the caller asks to suppose, which no record says (next.ts). */
+	readonly suppose?: Suppose;
 };
+
+/** A question, never a state: what would come next if the developer had said yes. */
+export type Suppose = {
+	/** A slice whose gates pass and whose reviews are clear counts as accepted. */
+	readonly accepted: boolean;
+	/** These slices' finished contracts count as approved. */
+	readonly approved: readonly string[];
+};
+
+/** How the note begins that says what was supposed. */
+export const SUPPOSED = "supposed: ";
 
 export const NORMAL: Lane = { fast: false, from: [] };
 

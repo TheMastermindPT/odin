@@ -269,6 +269,11 @@ describe("odin night on, off and alone", () => {
 			expect(broken(repo, "off", "--cross")).toContain("--cross");
 			night(repo, "on");
 			expect(dataOf(repo).cross).toBe(false);
+			// A session that odin run started cannot let itself.
+			vi.stubEnv("ODIN_RUN", "1");
+			for (const args of [["on", "--cross"], ["off"]])
+				expect(broken(repo, ...args)).toContain("the developer does");
+			expect(dataOf(repo)).toMatchObject({ state: "on", cross: false });
 		},
 		TIMEOUT,
 	);

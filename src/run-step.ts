@@ -15,7 +15,7 @@ import { shellWords } from "../skills/_shared/shell-word.mjs";
 import type { Command, Envelope, ExitCode } from "./contract.ts";
 import { validate } from "./json-schema-check.ts";
 import { nextCommand } from "./next.ts";
-import type { Where } from "./next-parts.ts";
+import { SUPPOSED, type Where } from "./next-parts.ts";
 import { PICK_FEATURE } from "./next-scope.ts";
 import { BASE_MARK, type Step } from "./next-state.ts";
 import { preflightCommand } from "./preflight.ts";
@@ -124,6 +124,8 @@ export type Plan = (
 	readonly toApprove?: readonly string[];
 	/** What the developer must see before they accept, as `odin next` lists it. */
 	readonly decisionNotes: readonly string[];
+	/** What `odin next` was asked to suppose for it (next.ts); empty by day. */
+	readonly supposed: readonly string[];
 	/** The same for two answers that are the same step. */
 	readonly key: string;
 	/** Which of two bases the step counts from, when one was passed over. */
@@ -219,6 +221,11 @@ const baseNote = ({ diagnostics }: Envelope): string | null =>
 		.find((line) => line.startsWith(BASE_MARK))
 		?.slice(BASE_MARK.length) ?? null;
 
+const supposedIn = ({ diagnostics }: Envelope): string[] =>
+	diagnostics
+		.filter((line) => line.startsWith(SUPPOSED))
+		.map((line) => line.slice(SUPPOSED.length));
+
 /** The slice of the step: the one `odin next` is at, or the one that has no file yet and
     is only named at the end of its design call; null for a step of the whole feature. */
 const sliceOf = ({ slice, state, next }: Data): string | null => {
@@ -247,6 +254,7 @@ export const planOf = (answer: Answer): Plan => {
 		slice_file,
 		...toApproveOf(data),
 		decisionNotes: data.decision_notes,
+		supposed: supposedIn(answer.envelope),
 		label: [feature ?? scope, sliceOf(data)]
 			.filter((part) => part !== null)
 			.join(" "),

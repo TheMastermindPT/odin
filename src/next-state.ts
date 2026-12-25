@@ -769,6 +769,8 @@ export type Ending = {
 	readonly toAccept: readonly string[];
 	/** The first slice the intent still plans and nobody designed, or null. */
 	readonly later: string | null;
+	/** True when the caller asks what comes next if `toAccept` were accepted (next.ts). */
+	readonly isSupposed?: boolean;
 };
 
 const covered = (end: Ending): readonly string[] => end.covered ?? [end.head];
@@ -835,13 +837,17 @@ const moreOrFinish = (end: Ending): Step =>
 /** The design of the next planned slice, once every slice before it is accepted. Its
     contract is the developer's to approve. */
 const laterOwed = (end: Ending): Step | null => {
-	const { later } = end;
-	if (later === null || end.toAccept.length > 0) return null;
+	const { later, toAccept, isSupposed = false } = end;
+	const waits = toAccept.length > 0;
+	if (later === null || (waits && !isSupposed)) return null;
+	const before = waits
+		? `${toAccept.join(", ")} would be accepted`
+		: "every slice file is accepted";
 	return step({
 		state: "slice-owed",
 		stage: "design",
 		next: designOf(end, later),
-		reason: `every slice file is accepted, and the intent plans ${later}, which has none`,
+		reason: `${before}, and the intent plans ${later}, which has none`,
 		gate: {
 			name: "approval",
 			state: "pending",
@@ -1040,7 +1046,11 @@ const acceptFlat = (end: Ending): Step =>
 /** The step when no review is in the range: a question, or a review owed. */
 const unreviewedStep = (look: ChainLook, end: Ending): Step => {
 	if (end.later !== null) return acceptBeforeLater(end, end.later);
-	if (end.kind === "feature") return moreOrFinish(end);
+	// The plan names no other slice, so what is recommended is the review of the whole.
+	if (end.kind === "feature")
+		return end.isSupposed === true
+			? deepReviewOwed(look, end, [])
+			: moreOrFinish(end);
 	if (look.validations(end.doc).length === 0) return flatDecision();
 	return deepReviewOwed(look, end, []);
 };

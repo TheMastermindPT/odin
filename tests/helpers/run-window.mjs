@@ -41,8 +41,8 @@ export const GAMES = JSON.stringify({
 
 /** Under `root`: feature alpha to build in `linked` (`dir`), and a second linked worktree
     `other` with nothing in it. */
-export const twoWorktrees = (root) => {
-	const { dir: main } = world(root, { build: false });
+export const twoWorktrees = (root, documents = {}) => {
+	const { dir: main } = world(root, { build: false, ...documents });
 	git(main, "switch", "-q", "main");
 	const [dir, other] = [`${root}/linked`, `${root}/other`];
 	git(main, "worktree", "add", "-q", dir, "feat/s1");
@@ -75,8 +75,9 @@ export const build = (w) => {
 	commit(w.dir, "src/a.mjs", "export const a = 1;\n", "s1");
 };
 
-/** `odin run ...args` in `dir`, `late` ms from now; `during` is one act per wait, and
-    `wait` stands for the wait that Ctrl+C can end. */
+/** `odin run ...args` in `dir`, `late` ms from now; `during` is one act per wait, one that
+    gives false is done again at the next, and `wait` stands for the wait that Ctrl+C can
+    end. */
 export const run = (
 	w,
 	args = [],
@@ -84,7 +85,7 @@ export const run = (
 ) => {
 	const said = [];
 	const left = [...during];
-	const end = Date.now() + scaled(90_000);
+	const end = Date.now() + scaled(200_000);
 	const outcome = runFeature(args, {
 		cwd: dir,
 		env: w.claude.env,
@@ -93,7 +94,7 @@ export const run = (
 		...(wait === undefined ? {} : { wait }),
 		sleep: () => {
 			if (Date.now() > end) throw new Error("the test: still waiting");
-			left.shift()?.();
+			if (left[0]?.() !== false) left.shift();
 			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
 		},
 	});
@@ -104,10 +105,15 @@ export const run = (
 };
 
 /** The nth call of the fake, ended with `words`. */
-export const turn = (w, n, words) => [
-	() => w.claude.called(n),
-	() => w.claude.end(words),
-];
+export const turn = (w, n, words) => [atCall(w, n, () => w.claude.end(words))];
+
+/** Does `act` once the fake was called `n` times. Until then it only says so: the run may
+    look once more at the call before, whose end it has not seen yet. */
+export const atCall = (w, n, act) => () => {
+	if (w.claude.calls().length < n) return false;
+	act();
+	return true;
+};
 
 /** The slice built by its session: the run stops at the acceptance. */
 export const builtToAccept = (w, args = [], dir = w.dir) => {

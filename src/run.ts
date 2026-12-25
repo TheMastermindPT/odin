@@ -122,6 +122,7 @@ import {
 	NIGHT_REPLY,
 	NIGHT_STEPS,
 	type Night,
+	nightChoice,
 	nightNow,
 	nightPlan,
 	nightRules,
@@ -381,6 +382,8 @@ class Run {
 	#broken = 0;
 	/** How many sessions each state of each slice got in this run. */
 	readonly #starts = new Map<string, number>();
+	/** What `odin next` supposed for the step looked up last; empty by day. */
+	#supposed: readonly string[] = [];
 	/** The note on a renamed branch (run-renamed.ts), null for none, once looked at. */
 	#renamed: string | null | undefined;
 
@@ -410,8 +413,10 @@ class Run {
 	    until it had MAX_STARTS of them. */
 	#planNow(): Plan {
 		const { root } = this.#repo;
-		const plan = planAt(root, this.#call.next);
-		if (this.#night === null) return plan;
+		this.#supposed = [];
+		if (this.#night === null) return planAt(root, this.#call.next);
+		const plan = planAt(root, [...this.#call.next, "--suppose-accepted"]);
+		this.#supposed = plan.supposed;
 		const move = nightPlan(root, plan);
 		return this.#hasStarts(move) ? move : plan;
 	}
@@ -421,6 +426,10 @@ class Run {
 		return (
 			count(`${label} ${state}`) < MAX_STARTS && count(key) < MAX_UNCHANGED
 		);
+	}
+
+	#hasStarted({ label, state }: Plan): boolean {
+		return this.#starts.has(`${label} ${state}`);
 	}
 
 	#countStart({ label, state, key }: Plan): void {
@@ -896,7 +905,7 @@ class Run {
 	    over when an earlier turn had them, else null. */
 	#rulesFor({ id }: Pick<Step, "id">): string | null {
 		const night = this.#night;
-		if (night !== null) return nightRules(night);
+		if (night !== null) return nightRules(night, this.#supposed);
 		const { turns } = this.#log.read();
 		return turns.some((turn) => turn.step.id === id && turn.isAtNight)
 			? NIGHT_OVER
@@ -1022,6 +1031,8 @@ class Run {
 			);
 		const { label, stage, key, next } = plan;
 		const step = { id: randomUUID(), turn: 1, label, stage, next, key };
+		const told = this.#hasStarted(plan) ? null : nightChoice(plan);
+		if (told !== null) this.#recordAtNight(label, told);
 		this.#countStart(plan);
 		const limits = this.#limits;
 		this.#limits = 0;

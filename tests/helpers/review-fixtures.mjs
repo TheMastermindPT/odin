@@ -3,9 +3,11 @@
 // agents/artifact-code-reviewer.md, artifact-coverage-reviewer.md and slice-verifier.md.
 
 import { spawn, spawnSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { appendFileSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { contractHash } from "../../skills/_shared/test-contract.mjs";
 import { commonDirOf } from "./status.mjs";
 
 export const VERIFIER = "slice-verifier";
@@ -107,6 +109,39 @@ export const stopped = (dir, role, text, agent = `agent-${role}`) => ({
 
 export const reviewsDir = (dir) =>
 	join(commonDirOf(dir), "odin", "proof", "reviews");
+
+/** The review record of the contract `slice` in `file` at base..commit: its packet, and a
+    complete report of every role on it that counts `blockers`. */
+export const reviewedAt = (
+	dir,
+	{ feature = "alpha", slice, file, base, commit },
+	blockers = 0,
+) => {
+	const at = new Date().toISOString();
+	const packet_sha256 = createHash("sha256").update(commit).digest("hex");
+	const facts = { lines: 9, last_line_sha256: "last" };
+	const contract = contractHash(readFileSync(join(dir, file), "utf-8"), slice);
+	const lines = [
+		{ kind: "packet", feature, slice, contract, base, commit, ...facts },
+		...ROLES.map((role) => ({
+			...{ kind: "review", role, agent_id: role, via: "stop" },
+			...{ candidate: commit, read: "full", result: "read", doubt: null },
+			...{ inspection: "complete", blockers, concerns: 0, suggestions: 0 },
+			needs_run: 0,
+		})),
+	];
+	const text = lines.map((line) =>
+		JSON.stringify({
+			schema: 1,
+			at,
+			mode: "candidate",
+			packet_sha256,
+			...line,
+		}),
+	);
+	mkdirSync(reviewsDir(dir), { recursive: true });
+	appendFileSync(join(reviewsDir(dir), "r.jsonl"), `${text.join("\n")}\n`);
+};
 
 /** Every line of the review record of `dir`, parsed. */
 export const recorded = (dir) => {

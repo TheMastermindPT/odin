@@ -4,6 +4,7 @@
 // open for them; a program that broke is tried again, not for ever; and by day nothing is
 // different. The real `claude` is never called.
 
+import { readdirSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { result, tool } from "./helpers/fake-claude.mjs";
 import {
@@ -11,11 +12,15 @@ import {
 	preflightAt,
 	proofLine,
 	redAt,
+	S1,
 } from "./helpers/next-fixtures.mjs";
+import { reviewedAt } from "./helpers/review-fixtures.mjs";
 import {
 	answerOf,
+	atCall,
 	build,
 	GAMES,
+	nightOff,
 	nightOn,
 	run,
 	turn,
@@ -30,17 +35,17 @@ afterEach(clean);
 
 const asks = (json = GAMES) => `I read it.\n\nODIN-QUESTION ${json}`;
 const aside = JSON.stringify({ aside: true, ...JSON.parse(GAMES) });
-const world = ({ night = true, ...state } = {}) => {
-	const w = twoWorktrees(temp());
-	if (night) nightOn(w.main, state);
+const world = ({ night = true, later } = {}) => {
+	const w = twoWorktrees(temp(), { intent: { later } });
+	if (night) nightOn(w.main);
 	return w;
 };
 /** The nth call builds the slice and ends well. */
-const builds = (w, n) => () => {
-	w.claude.called(n);
-	build(w);
-	w.claude.end();
-};
+const builds = (w, n) =>
+	atCall(w, n, () => {
+		build(w);
+		w.claude.end();
+	});
 const rested = () => "rested";
 
 describe("a question while the night is on", () => {
@@ -192,11 +197,11 @@ describe("a decision that no session asked, while the night is on", () => {
 		"more steps than a run by day takes are no end of the night",
 		() => {
 			const w = world();
-			const edits = (n) => () => {
-				w.claude.called(n);
-				commit(w.dir, "src/a.mjs", `export const a = ${n};\n`, "s1");
-				w.claude.end();
-			};
+			const edits = (n) =>
+				atCall(w, n, () => {
+					commit(w.dir, "src/a.mjs", `export const a = ${n};\n`, "s1");
+					w.claude.end();
+				});
 			const stop = run(w, [], {
 				during: [builds(w, 1), edits(2), edits(3), edits(4)],
 			});
@@ -212,12 +217,71 @@ describe("a decision that no session asked, while the night is on", () => {
 	);
 });
 
+/** The same with clear reviews: it waits only for the developer. */
+const waiting = (w) => {
+	const { X, Y } = proven(w);
+	reviewedAt(w.main, { slice: "parse-v1", file: S1, base: X, commit: Y });
+	return { X, Y };
+};
+
+describe("a slice that is proven and waits for its acceptance", () => {
+	it(
+		"is the base of the next one at night: its design starts, and is told the commit",
+		() => {
+			const w = world({ later: "[s2]" });
+			const { Y } = waiting(w);
+			run(w, ["--max-steps", "1"], { during: turn(w, 1) });
+			const [call] = w.claude.calls();
+			expect(call.prompt).toMatch(/^\/odin:design .*intent\.md s2$/);
+			expect(call.system).toContain(`s1 at ${Y} is the base`);
+			nightOff(w.main);
+			const day = run(w);
+			expect(day.data).toMatchObject({
+				stopped: "person",
+				state: "accept-owed",
+			});
+			const evidence = readdirSync(`${w.main}/.odin/evidence`, {
+				recursive: true,
+			});
+			expect(evidence.filter((name) => /accepted-/.test(name))).toEqual([]);
+			expect(day.data.asked).toContain("do you accept the result?");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"with no other slice planned, the whole feature is reviewed, and that choice is told",
+		() => {
+			const w = world();
+			waiting(w);
+			const stop = run(w, [], { during: [...turn(w, 1), ...turn(w, 2)] });
+			expect(w.claude.calls()[0].prompt).toBe("/odin:deep-review");
+			expect(stop.data.state).toBe("deep-review-owed");
+			nightOff(w.main);
+			expect(run(w).data.asked).toMatch(
+				/Procedure #1 taken in the night without you: .*whole feature/,
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"by day it stops the run",
+		() => {
+			const w = world({ night: false, later: "[s2]" });
+			waiting(w);
+			expect(run(w).data.state).toBe("accept-owed");
+			expect(w.claude.calls()).toEqual([]);
+		},
+		TIMEOUT,
+	);
+});
+
 describe("a session that broke off while the night is on", () => {
 	const WRITES = tool("Write", { file_path: "src/a.mjs" });
 	const ERROR = result("API Error: 500", { is_error: true });
 	const dies = (w, n) => [
-		() => w.claude.called(n),
-		() => w.claude.stop({ lines: [WRITES, ERROR] }),
+		atCall(w, n, () => w.claude.stop({ lines: [WRITES, ERROR] })),
 	];
 
 	it(
