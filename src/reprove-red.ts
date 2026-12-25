@@ -49,7 +49,9 @@
 // bucket; `unavailable` under a `red (import)` run -> uncertain, exit 0, `data.rerun`
 // calls carrying `--expect green`; a broken run -> broken. `data.expect` echoes an
 // `--expect` given, and is absent without one. `data.support_overlaid` lists the
-// support files the call overlays with `--support` (odin#6), sorted, `[]` for none.
+// support files the call overlays with `--support` (odin#6), sorted, `[]` for none; with
+// one, `data.support_notes` says which production code could also use it, for the developer
+// who accepts the slice (`odin accept` shows it: proof-read.ts).
 // Intended differences from the helper's CLI, which exits 0 for every run it reports and
 // 2 only for a broken call: here a green or no-tests run is exit 1, and a broken run or
 // an unreadable report under a red run is exit 2. The caller's folder is the canonical
@@ -94,7 +96,12 @@ import {
 	HALF_STATES,
 } from "./green-half.ts";
 import { reproveNext } from "./next-step.ts";
-import { type ProofPlace, sliceIdOf, unwrittenTests } from "./proof-log.ts";
+import {
+	namedSupport,
+	type ProofPlace,
+	sliceIdOf,
+	unwrittenTests,
+} from "./proof-log.ts";
 import {
 	brokenFollowUp,
 	type FollowUp,
@@ -256,6 +263,9 @@ const dataOf = (
 	report: result.report ?? null,
 	copied: result.header.filter((line) => !line.startsWith("diagnostic: ")),
 	support_overlaid: [...result.supportOverlaid],
+	...(result.supportOverlaid.length === 0
+		? {}
+		: { support_notes: [...result.supportNotes] }),
 	tests: result.tests.map(({ id, bucket, reason, runs }) => ({
 		id,
 		bucket,
@@ -306,10 +316,16 @@ const summaryOf = (result: ReproveResult): string => {
 	return `reprove-red ${result.outcome} at ${result.commit.slice(0, 12)}: ${named || "no named test"}${child}${old}`;
 };
 
-/** The helper's call, one its parser rejects thrown as a UsageError. */
-const openOf = (args: readonly string[], cwd: string) => {
+/** The helper's call, one its parser rejects thrown as a UsageError; `proof` tells the
+    slice whose contract may name test support. */
+const openOf = (
+	args: readonly string[],
+	{ cwd, proof }: { readonly cwd: string; readonly proof: ProofPlace },
+) => {
+	const contractSupport = (commit: string) =>
+		namedSupport({ cwd, proof, commit });
 	try {
-		return openReprove({ args, cwd });
+		return openReprove({ args, cwd, contractSupport });
 	} catch (error) {
 		if (error instanceof ReproveUsageError) throw new UsageError(error.message);
 		throw error;
@@ -372,6 +388,7 @@ const DATA_PROPERTIES = {
 	report: OR_NULL(schema.string()),
 	copied: LIST,
 	support_overlaid: LIST,
+	support_notes: LIST,
 	tests: schema.array(TEST),
 	load_errors: LIST,
 	rerun: LIST,
@@ -386,6 +403,7 @@ const DATA_PROPERTIES = {
 // `green` never for a refactor pin, `follow_ups` only when one ran (odin#69),
 // `unchanged_red` only when there is one.
 const OPTIONAL = new Set([
+	"support_notes",
 	"unchanged_red",
 	"repeats",
 	"duration_ms",
@@ -412,9 +430,10 @@ export const reproveRedCommand: Command = {
 		const place = named ?? placeFileOf(sliceFile);
 		const recorded = placeOf(args, place);
 		const result = recordRun({ cwd, place: recorded, usage: USAGE }, () => {
-			const { red, green } = openOf(args, cwd);
+			const at = { cwd, proof: recorded.proof };
+			const { red, green } = openOf(args, at);
 			const run = red();
-			const plan = followUpsOf(run, (words) => openOf(words, cwd).red());
+			const plan = followUpsOf(run, (words) => openOf(words, at).red());
 			const unwritten = (ids: readonly string[]) =>
 				unwrittenTests({ cwd, proof: recorded.proof, commit: run.commit }, ids);
 			return {

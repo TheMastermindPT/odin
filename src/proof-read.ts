@@ -273,7 +273,10 @@ class Record {
 				`a run of the whole test files of ${ask.slice} does not say which tests it ran, and several such runs are asked for: it does not count`,
 			);
 		const found = this.newest(lines.filter(({ line }) => isRunOf(line, ask)));
-		return found === undefined ? null : runStateOf(found.line, ask.test);
+		if (found === undefined) return null;
+		// For the developer to judge: it takes nothing from the proof.
+		for (const said of found.line.support_notes ?? []) this.note(said);
+		return runStateOf(found.line, ask.test);
 	}
 
 	runsAt(at: At): Run[] {

@@ -1,5 +1,6 @@
 // approved-retirements.mjs: the `- Retires` lines (proof-lines.mjs) the developer approved
-// in a slice's contract, the only ones that count.
+// in a slice's contract, the only ones that count, and the files its `Test support:` lines
+// name, by the same rule.
 //
 // They are read from the approved copy that governs the slice (approval-match.mjs), never from
 // the slice file, and only while that approval holds (`matches` or `append-only`) and has
@@ -11,13 +12,14 @@
 // An approval that cannot be told or read, or a copy that changed after it was recorded,
 // throws: the preflight is broken, never "no retirement".
 //
-// Importable: approvedRetirements, writtenRetirements, NOT_IN_CONTRACT.
+// Importable: approvedRetirements, approvedSupport, writtenRetirements, NOT_IN_CONTRACT.
 
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { linesByApproval } from "./append-only.mjs";
 import { contentHashOf, inspectApproval } from "./approval-match.mjs";
 import { isRetirement } from "./proof-lines.mjs";
+import { supportFiles } from "./test-contract.mjs";
 
 const read = (path) => readFileSync(path, "utf-8").replace(/\r\n/g, "\n");
 
@@ -90,18 +92,29 @@ const copyText = (copy) => {
 	return text;
 };
 
-/** The retirement lines the approved contract of the slice file `artifact` names:
+/** What `pick` takes from the text of the approved contract of the slice file `artifact`:
     `{ lines }`, or `{ lines: [], problem }` when no approval that the developer answered
     holds. Throws when the approval cannot be told. */
-export const approvedRetirements = (artifact) => {
+const approvedLines = (artifact, pick) => {
 	const seen = inspectApproval(artifact);
 	if (seen.state === "unknown")
 		throw new Error(`the slice approval cannot be told: ${seen.reason}`);
 	const text = seen.copy === undefined ? "" : copyText(seen.copy);
 	const problem = NOT_HELD[seen.state];
 	if (problem) return { lines: [], problem };
-	const lines = inContract(retirementsIn(text));
 	return seen.provenance === "recorded"
-		? { lines }
+		? { lines: pick(text) }
 		: { lines: [], problem: UNANSWERED };
 };
+
+/** The retirement lines the approved contract of the slice file `artifact` names, as
+    approvedLines gives them. */
+export const approvedRetirements = (artifact) =>
+	approvedLines(artifact, (text) => inContract(retirementsIn(text)));
+
+/** The files the approved contract of the slice file `artifact` names as test support
+    (test-contract.mjs supportFiles), as approvedLines gives them. */
+export const approvedSupport = (artifact) =>
+	approvedLines(artifact, (text) =>
+		supportFiles(inContract(withFixRounds(linesByApproval(text)))),
+	);
