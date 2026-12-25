@@ -38,6 +38,7 @@ import {
 	sliceText,
 	withRunner,
 	world,
+	writtenSlice,
 } from "./helpers/next-fixtures.mjs";
 import {
 	commonDirOf,
@@ -208,6 +209,41 @@ describe("a whole slice", () => {
 				"ok",
 			]);
 			expect(validate(envelope.data, runCommand.dataSchema)).toEqual([]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a slice with tests in two files gets two reprove-red steps in a row",
+		() => {
+			const w = toBuild();
+			const written = [
+				["Test: `B1: adds` in `tests/a.test.mjs`"],
+				["Test: `works` in `tests/b.test.mjs`"],
+			];
+			approved(w.main, S1, writtenSlice(written), ["parse-v1"]);
+			const { envelope, said } = run(w, {
+				during: [
+					() => {
+						w.claude.called(1);
+						put(w.dir, "tests/b.test.mjs", 'it("works", () => {});\n');
+						build(w);
+						w.claude.end();
+					},
+				],
+			});
+			expect(envelope.data).toMatchObject({
+				stopped: "person",
+				state: "review-or-accept",
+			});
+			expect(said.slice(-6)).toEqual([
+				"alpha s1: preflight    running",
+				"alpha s1: preflight    ok",
+				"alpha s1: reprove-red  running",
+				"alpha s1: reprove-red  ok",
+				"alpha s1: reprove-red  running",
+				"alpha s1: reprove-red  ok",
+			]);
 		},
 		TIMEOUT,
 	);

@@ -1,5 +1,5 @@
 // reprove-groups.mjs: joins `odin reprove-red` calls into as few as is safe, for `odin
-// preflight` (slice-preflight.mjs) and `odin next` (src/next-state.ts).
+// preflight` (slice-preflight.mjs), `odin next` and `odin accept` (src/next-state.ts).
 //
 // Two calls are joined only when each of them would make the very same run: they name one
 // test each in the same JavaScript/TypeScript test file, and every other word is the same
@@ -19,7 +19,7 @@
 // A joined line stays under MAX_LINE characters: cmd.exe (bin/odin.cmd) takes 8191, and
 // the words a caller puts before it (`--slice-file`, `--repeat`) need room.
 //
-// Importable: groupedLines, MAX_LINE.
+// Importable: groupedLines, joinedLines, MAX_LINE.
 
 import { isJs } from "./runners.mjs";
 import { shellLine, shellWords } from "./shell-word.mjs";
@@ -46,7 +46,8 @@ const joinable = (line) => {
 const lineOf = ({ before, after }, tests) =>
 	shellLine([...before, ...tests.flatMap((id) => ["--test", id]), ...after]);
 
-/** The lines of the joinable `calls` of one key: one, or as many as MAX_LINE needs. */
+/** The line of each test of the joinable `calls` of one key, by the test: the same one for
+    all, or as many as MAX_LINE needs. */
 const joined = (calls) => {
 	const [first] = calls;
 	const parts = [];
@@ -57,18 +58,30 @@ const joined = (calls) => {
 		if (isRoom) part.push(test);
 		else parts.push([test]);
 	}
-	return parts.map((tests) => lineOf(first, tests));
+	return new Map(
+		parts.flatMap((tests) => {
+			const line = lineOf(first, tests);
+			return tests.map((test) => [test, line]);
+		}),
+	);
 };
 
-/** The calls `lines` (the words after `odin reprove-red`, as shellLine writes them) with
-    those that make the same run joined (see the header), each group in the place of its
-    first call. */
-export const groupedLines = (lines) => {
+/** For each of the calls `lines` (the words after `odin reprove-red`, as shellLine writes
+    them), in their order, the line to run for it: joined with the others that make the
+    same run (see the header), else itself. */
+export const joinedLines = (lines) => {
 	const groups = Map.groupBy(
 		lines.map((line) => ({ line, ...joinable(line) })),
 		({ line, key }) => key ?? line,
 	);
-	return [...groups.values()].flatMap((calls) =>
-		calls[0].key === undefined ? [calls[0].line] : joined(calls),
-	);
+	const all = new Map();
+	for (const calls of groups.values()) {
+		const byTest = calls[0].key === undefined ? null : joined(calls);
+		for (const { line, test } of calls)
+			all.set(line, byTest?.get(test) ?? line);
+	}
+	return lines.map((line) => all.get(line));
 };
+
+/** The calls `lines` as few as is safe, each joined one in the place of its first. */
+export const groupedLines = (lines) => [...new Set(joinedLines(lines))];

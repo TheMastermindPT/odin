@@ -10,7 +10,7 @@ All notable changes to Odin are documented in this file.
 
 ### Changed
 
-- **One red proof call for the tests of one JavaScript or TypeScript file:** `odin preflight` and `odin next` now name in one `odin reprove-red` line all the tests of a Vitest, Jest or Playwright file that the same run proves. These runners run the whole file for each test anyway: ten tests of one file took 20 runs, and now take 2. Each test keeps its own result in the proof record, and `odin proof show`, `odin next` and `odin accept` say the same of it as before. Tests with another base, runner, folder or option keep a line of their own, and a very long list of titles is split so that Windows can start the command. Each pytest test still has its own call: in a joined run one test can pass only by what another left behind, and a second run in reverse order does not always show it.
+- **One red proof call for the tests of one JavaScript or TypeScript file:** `odin preflight`, `odin next` and `odin accept` now name in one `odin reprove-red` line all the tests of a Vitest, Jest or Playwright file that the same run proves. These runners run the whole file for each test anyway: ten tests of one file took 20 runs, and now take 2. Each test keeps its own result in the proof record, and `odin proof show`, `odin next` and `odin accept` say the same of it as before. The summary of such a call names the tests it did not prove. Tests with another base, runner, folder or option keep a line of their own, and a very long list of titles is split so that Windows can start the command. Each pytest test still has its own call: in a joined run one test can pass only by what another left behind, and a second run in reverse order does not always show it.
 
 ### Fixed
 

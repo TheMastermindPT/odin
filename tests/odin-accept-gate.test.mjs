@@ -71,7 +71,7 @@ describe("odin accept without its proofs", () => {
 	);
 
 	it(
-		"names every missing red with its own call, not only the first",
+		"names every missing red, not only the first, with the one call that makes both",
 		() => {
 			const w = world(temp());
 			withRunner(w.dir);
@@ -82,11 +82,21 @@ describe("odin accept without its proofs", () => {
 				`parse-v1 B1: no red at ${short(w.Y)}`,
 				`parse-v1 B2: no red at ${short(w.Y)}`,
 			]);
-			for (const [i, title] of ["B1: adds", "B2: subtracts"].entries())
-				expect(owedOf(out)[i].run).toMatch(
-					new RegExp(`^odin reprove-red --slice-file .*::${title}' .* -- `),
-				);
-			expect(out.envelope.diagnostics.join("\n")).toContain(owedOf(out)[1].run);
+			const [one, two] = owedOf(out).map((o) => o.run);
+			expect(one).toMatch(
+				/^odin reprove-red --slice-file .*::B1: adds' .*::B2: subtracts' .* -- /,
+			);
+			expect(two).toBe(one);
+			expect(out.envelope.next).toBe(one);
+			expect(out.envelope.diagnostics.join("\n")).toContain(one);
+
+			// A test that ran and failed keeps a call of its own beside one that never ran.
+			redAt(w.dir, w.Y, "B1", { ...on(w), bucket: "passed" });
+			const apart = owedOf(accept(w.dir, S1, "--commit", w.Y));
+			expect(apart[0].run).toMatch(/^fix the test or the code/);
+			expect(apart[0].run).not.toContain("B2: subtracts");
+			expect(apart[1].run).toMatch(/^odin reprove-red .*B2: subtracts/);
+			expect(apart[1].run).not.toContain("B1: adds");
 		},
 		TIMEOUT,
 	);
@@ -104,7 +114,8 @@ describe("odin accept without its proofs", () => {
 				ran.push(owedOf(out).length);
 				perform(w.dir, out.envelope.next);
 			}
-			expect(ran).toEqual([1, 2, 1]);
+			// The preflight, then one call for both tests of the file.
+			expect(ran).toEqual([1, 2]);
 			const ready = accept(w.dir, "--check", S1, "--commit", Y2);
 			expect(ready.envelope.data).toMatchObject({
 				decision: "ready",

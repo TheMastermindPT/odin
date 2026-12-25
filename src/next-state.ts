@@ -35,7 +35,10 @@
 // Step, Built, Owed, ProofCall, Missing, Review, Ending, SliceLook, ChainLook.
 
 import type { Unproven } from "../skills/_shared/acceptance.mjs";
-import { groupedLines } from "../skills/_shared/reprove-groups.mjs";
+import {
+	groupedLines,
+	joinedLines,
+} from "../skills/_shared/reprove-groups.mjs";
 import { UNREAD_WAYS } from "../skills/_shared/reprove-pin.mjs";
 import { factOf } from "./green-half.ts";
 import type { SuiteOwed } from "./hand-merge.ts";
@@ -665,10 +668,28 @@ const runOf = (built: Built, owed: OwedProof): string => {
 	const again = isNotGreen(owed)
 		? "when the test needs an ignored file, a build or a service, make it in the command"
 		: "only when the run itself went wrong";
-	return hasFailed(owed) && !isUnreadMixed(owed)
+	return waitsForFix(owed)
 		? `${ways}, commit, and prove the new commit; ${again}, run again: ${call}`
 		: call;
 };
+
+/** `owed` with each call that only has to run joined with the others that make the same run
+    (reprove-groups.mjs). One whose test ran and failed keeps its own: it waits for a fix. */
+const withJoinedCalls = (owed: readonly OwedProof[]): OwedProof[] => {
+	const lines = owed
+		.filter((o) => !waitsForFix(o))
+		.flatMap(({ call }) => call?.line ?? []);
+	const lineFor = new Map(joinedLines(lines).map((to, i) => [lines[i], to]));
+	return owed.map((o) => {
+		if (o.call === null) return o;
+		const { line } = o.call;
+		return { ...o, call: { ...o.call, line: lineFor.get(line) ?? line } };
+	});
+};
+
+/** True for a proof whose test ran and did not hold: the same call says the same again. */
+const waitsForFix = (owed: OwedProof): boolean =>
+	hasFailed(owed) && !isUnreadMixed(owed);
 
 /** True for a red whose test did not pass on the slice's commit. */
 const isNotGreen = ({ kind, state }: OwedProof): boolean =>
@@ -715,7 +736,7 @@ export const missingOf = (look: SliceLook, built: Built): Missing[] => {
 	if (line === null || ["broken", "changes-required"].includes(line.verdict))
 		return [missingPreflight(built, preflightStep(built, line) ?? owed)];
 	const rows = look.rows(built);
-	return owedProofs(look, built).map((o) => ({
+	return withJoinedCalls(owedProofs(look, built)).map((o) => ({
 		what: `${built.contract} ${owedLine(rows, o, built)}`,
 		name: `${built.contract} ${o.label} (${o.kind})`,
 		run: runOf(built, o),

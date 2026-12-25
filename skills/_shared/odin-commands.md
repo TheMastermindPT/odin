@@ -260,17 +260,19 @@ tests ran.
 ## Several Tests In One Call
 
 `odin preflight` prints one `odin reprove-red` line for all the tests of one JS/TS file
-that the same run proves, and `odin next` does the same for those still owed. Vitest,
-Jest and Playwright run the whole file for one test anyway, so one call gives each test
-the result it would have alone. Each test has its own entry in `data.tests` and in the
-proof record. The verdict is the worst of them: read `data.tests` to see which test it is
-about, and the others keep their proof.
+that the same run proves, and `odin next` and `odin accept` do the same for those still
+owed. Vitest, Jest and Playwright run the whole file for one test anyway, so one call
+gives each test the result it would have alone. Each test has its own entry in
+`data.tests` and in the proof record. The verdict is the worst of them, and the summary
+names the tests that are not proven (at most five): judge each test by `data.tests`. The
+others keep their proof.
 Tests with another base, runner, run folder or option are in lines of their own, and so
 is each file and each pytest test. Never join those by hand: a pytest test beside others
 can pass only by what another one left behind, in either order.
-When one test needs an option the others do not (`--support`, `--env`, a build in the
-command), take its `--test` out of the line and give it a call of its own with that
-option.
+An option (`--support`, `--env`, a build in the command) goes on the whole line. When the
+file does not load because it imports a new helper, every test of it needs that
+`--support`. Split the line only when the option must not apply to some of its tests,
+such as a test that is red only without it: give those a call of their own.
 A broken call (a timeout, a crash) proves none of its tests and records none as red or
 passed. Run the same line again, with a higher `--timeout` when the file needs it. One
 call for each test would make the same run of the file, so it helps only with a

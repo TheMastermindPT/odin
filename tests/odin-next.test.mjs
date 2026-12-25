@@ -186,6 +186,31 @@ describe("B4: an owed or stale red names the line preflight would", () => {
 	);
 
 	it(
+		"after a run of B1 alone only B2 is owed",
+		() => {
+			const w = world(temp());
+			withRunner(w.dir);
+			const Y2 = commit(w.dir, "src/a.mjs", "export const a = 1;\n", "impl");
+			expect(perform(w.dir, run(w.dir).envelope.next).exitCode).toBe(0);
+			const { calls } = runPreflight({
+				artifact: `${w.dir}/${S1}`,
+				slice: "parse-v1",
+				base: w.X,
+				candidate: Y2,
+				cwd: w.dir,
+			});
+			const { line } = calls.find((c) => c.line.includes("::B1: adds"));
+			const ran = perform(w.dir, `odin reprove-red ${line}`);
+			expect(ran.envelope.verdict).toBe("acceptable");
+			const { envelope, data } = run(w.dir);
+			expect(data.gate.evidence).toEqual([`B2: no red at ${short(Y2)}`]);
+			expect(envelope.next).toMatch(/^odin reprove-red .*B2: subtracts/);
+			expect(envelope.next).not.toContain("B1: adds");
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"with a runner, a red proven only at an older commit is stale: preflight's line for B2",
 		() => {
 			const w = staleWorld();

@@ -101,6 +101,35 @@ const mixedWorld = () => {
 	return { ...w, X, Y: commitAll(w.dir, "slice") };
 };
 
+const TWO = ["B1: adds", "B2: subtracts"];
+
+/** A slice whose two tests (`bodies`) import `tests/help.mjs`, which holds `before` on the
+    base (null: it is not there) and `after` on the commit. */
+const helperWorld = ({ before, after, bodies }) => {
+	const w = writtenWorld(
+		temp(),
+		TWO.map((title) => [testLine(title)]),
+	);
+	put(w.dir, "package.json", '{ "name": "app", "type": "module" }\n');
+	put(w.dir, "src/a.mjs", "export const done = false;\n");
+	if (before !== null) put(w.dir, "tests/help.mjs", before);
+	linkVitest({ dir: w.dir, put: (path, text) => put(w.dir, path, text) });
+	const X = commitAll(w.dir, "base");
+	put(w.dir, "src/a.mjs", "export const done = true;\n");
+	put(w.dir, "tests/help.mjs", after);
+	put(
+		w.dir,
+		FILE,
+		[
+			'import { expect, it } from "vitest";\n',
+			'import { done } from "../src/a.mjs";\n',
+			'import { level } from "./help.mjs";\n',
+			...TWO.map((title, i) => `it("${title}", ${bodies[i]});\n`),
+		].join(""),
+	);
+	return { ...w, X, Y: commitAll(w.dir, "slice") };
+};
+
 /** What the record holds of each test, by its id. */
 const factsOf = (dir) =>
 	Object.fromEntries(
@@ -171,28 +200,80 @@ describe("one call for the tests of one JavaScript file", () => {
 	);
 
 	itReal(
-		"a test that needs an option of its own is proven beside the group, and only its record says so",
+		"takes --support for the whole line when the file imports a new helper",
+		() => {
+			const w = helperWorld({
+				before: null,
+				after: "export const level = 2;\n",
+				bodies: TWO.map(
+					() => "() => { expect(level).toBe(2); expect(done).toBe(true); }",
+				),
+			});
+			const [line, ...more] = preflight(w).envelope.data.reprove;
+			expect(more).toEqual([]);
+			const without = reprove(w, line).envelope;
+			expect(without.data.tests.map((t) => t.bucket)).toEqual([
+				"failed-to-load",
+				"failed-to-load",
+			]);
+			const all = reprove(w, `--support tests/help.mjs ${line}`).envelope;
+			expect(all.verdict, all.summary).toBe("acceptable");
+			expect(all.data.support_overlaid).toEqual(["tests/help.mjs"]);
+			expect(next(w.dir).envelope.data.state).toBe("review-or-accept");
+		},
+		TIMEOUT,
+	);
+
+	itReal(
+		"is split when an option one test needs would spoil another",
+		() => {
+			// B1 is skipped with the old helper; B2 is red only because of it.
+			const w = helperWorld({
+				before: "export const level = 1;\n",
+				after: "export const level = 2;\n",
+				bodies: [
+					"({ skip }) => { skip(level < 2); expect(done).toBe(true); }",
+					"() => { expect(level).toBe(2); }",
+				],
+			});
+			const [line] = preflight(w).envelope.data.reprove;
+			const [first, second] = testsIn(line);
+			const support = "--support tests/help.mjs";
+			const buckets = (words) =>
+				reprove(w, words).envelope.data.tests.map((t) => t.bucket);
+			expect(buckets(line)).toEqual(["skipped", "failed"]);
+			expect(buckets(`${support} ${line}`)).toEqual(["failed", "passed"]);
+
+			reprove(w, `${support} ${aloneIn(line, first)}`);
+			reprove(w, aloneIn(line, second));
+			expect(next(w.dir).envelope.data.state).toBe("review-or-accept");
+		},
+		TIMEOUT,
+	);
+
+	itReal(
+		"a call that is not clean names the tests it did not prove, the first five of them",
 		() => {
 			const w = mixedWorld();
-			put(w.dir, "tests/help.mjs", "export const help = 1;\n");
-			git(w.dir, "add", "-A");
-			git(w.dir, "commit", "-q", "--amend", "--no-edit");
-			const at = { ...w, Y: git(w.dir, "rev-parse", "HEAD") };
-			const [line] = preflight(at).envelope.data.reprove;
-			const [first, ...others] = testsIn(line);
-			const alone = `--support tests/help.mjs ${aloneIn(line, first)}`;
-			const rest = shellWords(line);
-			rest.splice(rest.indexOf("--test"), 2);
-			const one = reprove(at, alone).envelope;
-			const many = reprove(at, shellLine(rest)).envelope;
-			expect(one.data.support_overlaid).toEqual(["tests/help.mjs"]);
-			expect(many.data.support_overlaid).toEqual([]);
-			const red = records(w.dir).filter(({ kind }) => kind === "red");
-			expect(red.map(({ tests }) => tests.map(({ id }) => id))).toEqual([
-				[first],
-				others,
-			]);
-			expect(red[0].verdict).toBe("acceptable");
+			const [line] = preflight(w).envelope.data.reprove;
+			const ids = testsIn(line);
+			const mixed = reprove(w, line).envelope;
+			const named = `3 of 5 tests not proven: ${ids.slice(1, 4).join("; ")}`;
+			expect(mixed.summary.endsWith(named), mixed.summary).toBe(true);
+			expect(mixed.next).toContain(named);
+			expect(reprove(w, aloneIn(line, ids[1])).envelope.summary).not.toContain(
+				"not proven",
+			);
+			const wrong = Array.from({ length: 7 }, (_, i) => `${FILE}::no ${i}`);
+			const many = shellWords(line);
+			many.splice(
+				many.indexOf("--test"),
+				0,
+				...wrong.flatMap((id) => ["--test", id]),
+			);
+			expect(reprove(w, shellLine(many)).envelope.summary).toContain(
+				`10 of 12 tests not proven: ${wrong.slice(0, 5).join("; ")} and 5 more`,
+			);
 		},
 		TIMEOUT,
 	);
@@ -202,8 +283,6 @@ describe("one call for the tests of one JavaScript file", () => {
 const HANGS = "setInterval(() => {}, 1000);\n";
 // It ends at once and leaves no report.
 const CRASHES = "process.exit(3);\n";
-
-const TWO = ["B1: adds", "B2: subtracts"];
 
 /** A slice whose two tests are red on the base and pass on the commit, by the stand-in of
     withRunner. */
