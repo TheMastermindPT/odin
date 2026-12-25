@@ -421,3 +421,53 @@ describe("validate-on-write", () => {
 		TEST_TIMEOUT,
 	);
 });
+
+describe("validate-on-write from a subfolder of the repository", () => {
+	const FIELDS =
+		"date: x\nauthor: x\ncommit: x\nbranch: x\nrepository: x\ntopic: x\nstatus: ready\nlast_updated: x\nlast_updated_by: x\n";
+	const PARENT = ".odin/artifacts/reviews/parent.md";
+
+	/** What the real validator says of an artifact with the parent `parent`, for a session
+	    that stands in `src/` and whose project folder is `project` ("" for the top). */
+	const saidFor = (parent, project) => {
+		const repo = mkdtempSync(join(tmpdir(), "vow-sub-"));
+		try {
+			mkdirSync(join(repo, ".git"));
+			mkdirSync(join(repo, "src"));
+			mkdirSync(dirname(artifactPath(repo)), { recursive: true });
+			writeFileSync(join(repo, PARENT), `---\n${FIELDS}---\n# P\n`);
+			writeFileSync(
+				artifactPath(repo),
+				`---\n${FIELDS}parent: ${parent}\n---\n# T\n\nClean prose.\n`,
+			);
+			const { stdout, status } = spawnSync(process.execPath, [HOOK], {
+				cwd: join(repo, "src"),
+				input: JSON.stringify({
+					tool_name: "Edit",
+					tool_input: { file_path: artifactPath(repo) },
+				}),
+				encoding: "utf-8",
+				env: { ...process.env, CLAUDE_PROJECT_DIR: join(repo, project) },
+			});
+			assert.equal(status, 0);
+			return toldClaude("PostToolUse", stdout);
+		} finally {
+			rmSync(repo, { recursive: true, force: true });
+		}
+	};
+
+	it.each([
+		["the session moved into it", ""],
+		["the session started in it", "src"],
+	])(
+		"%s: a parent from the repository's root is found, a missing one is named",
+		(_name, project) => {
+			assert.equal(saidFor(PARENT, project), "");
+			assert.match(
+				saidFor(".odin/artifacts/reviews/gone.md", project),
+				/parent artifact not found: \.odin\/artifacts\/reviews\/gone\.md/,
+			);
+		},
+		TEST_TIMEOUT,
+	);
+});

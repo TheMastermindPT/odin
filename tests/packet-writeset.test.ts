@@ -193,11 +193,39 @@ describe("write-set tokens", () => {
 		});
 	});
 
-	it("what a list item names and is no file is named, not dropped", () => {
-		expect(section("- `src/a.ts`: `load()` calls `pnpm test`")).toMatchObject({
-			paths: ["src/a.ts"],
-			left: ["load()", "pnpm test"],
-		});
+	it.each([
+		"- `src/base.css` (new): one rule, `:where(:focus-visible)`, drawn inside `<main>`",
+		"- `src/base.css`: sets `overflow-wrap: anywhere` (from `sp-s5`)",
+		"- `src/base.css`: `load()` calls `pnpm test`",
+		"- the `:where` rule in `src/base.css`,\n  and `</main>` after it",
+		"| `src/base.css` | the `focus` ring, `margin: 0.5em` |",
+		"- **Write set**: `src/base.css`: `load()` is new",
+	])("code in the description of an item's file is not named: %s", (body) => {
+		const read = section(body);
+		expect(read).toMatchObject({ paths: ["src/base.css"], left: [] });
+		expect(leftOutNote(read)).toBe("");
+	});
+
+	it.each([
+		["with a folder", "- `src/a.ts`: also `src/my file.ts`", "src/my file.ts"],
+		["with an extension", "- `src/a.ts`: also `my file.ts`", "my file.ts"],
+		["next to it, after a comma", "- `src/a.ts`, `runner`", "runner"],
+		["next to it, after `and`", "- `src/a.ts` and `runner`: x", "runner"],
+	])("a second path in one item is still named, %s", (_, body, left) => {
+		expect(section(body)).toMatchObject({ paths: ["src/a.ts"], left: [left] });
+	});
+
+	it("a list of names after the file is named whole", () => {
+		expect(section("- `src/a.ts`, `runner`, `web`").left).toEqual([
+			"runner",
+			"web",
+		]);
+	});
+
+	it("an item that names no file is named, not dropped, beside one that does", () => {
+		expect(section("- `src/a.ts`\n- `the parser`").left).toEqual([
+			"the parser",
+		]);
 	});
 
 	it.each([

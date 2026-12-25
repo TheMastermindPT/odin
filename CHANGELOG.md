@@ -4,6 +4,16 @@ All notable changes to Odin are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **Playwright tests of a built app in `odin preflight`:** when the Playwright config of a test has a `webServer`, or the test itself starts Electron, a diagnostic says that the printed re-proof line builds nothing in its clean copy, and shows the same line with a place for the build. Odin cannot tell whether the app runs from a build, so it says "if". A helper file that starts the app is not seen.
+
+### Fixed
+
+- **The tech lead in `odin run`:** a session that is still listed but whose process has ended no longer counts as a tech lead, so one real lead beside it gets the questions again. When two are really open, the message names both with their folders and says how to settle it.
+- **Hooks in a session that stands in a subfolder:** validation after an edit looks for the `parent:` of an artifact from the folder that holds its `.odin/`, not from the working folder, and `validate-artifact.mjs` without `--root` does the same. In a session that started in a subfolder, the checks after an edit no longer stay silent, and the snapshot before a compaction goes to the repository's `.odin/`, where `odin status` reads it.
+- **Code in the description of a write-set item:** `odin packet` and `odin status` no longer report words such as `<main>` or `load()` as "not read as a file" when they stand in what a list item says about its file. A second name that looks like a path, or that is listed right beside the file, is still reported.
+
 ## [0.4.0] - 2026-12-24
 
 ### Added

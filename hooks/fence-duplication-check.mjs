@@ -60,7 +60,7 @@ import {
 	isKnownAbsent,
 	rememberAbsent,
 } from "./_cpd-absent.mjs";
-import { tellClaude } from "./_shared.mjs";
+import { projectRoot, tellClaude } from "./_shared.mjs";
 
 // ---- constants -----------------------------------------------------------------
 
@@ -618,7 +618,7 @@ function artifactIn(projectDir, filePath) {
 /** Checks the artifact one PostToolUse `event` wrote. Returns nothing; all output goes
     through `warn`. `deps.findCpd` is the seam for finding cpd. */
 function checkEvent(event, deps) {
-	const projectDir = realPath(process.env.CLAUDE_PROJECT_DIR || process.cwd());
+	const projectDir = projectRoot();
 	const artifact = artifactIn(projectDir, event?.tool_input?.file_path);
 	if (artifact === null) return;
 

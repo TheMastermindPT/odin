@@ -23,7 +23,8 @@
 //   - an empty code fence
 //   - with --finalizing, in designs, plans, features and diagnoses only (D26): a code fence over 10 inner lines, and
 //     an unterminated code fence
-//   - a `parent:` that points at a file that does not exist
+//   - a `parent:` that points at a file that does not exist, looked for from `--root`, else from
+//     the folder that holds the artifact's `.odin/`, else from the working folder
 //   - a `content_hash:` that no longer matches the body (a ready artifact edited after finalization),
 //     unless its approved copy still holds by the append-only rule (approval-match.mjs, the answer
 //     `odin approve check` gives too): then it is a warning, since only the stamp is behind
@@ -50,7 +51,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 
-import { approvedCopies } from "./approval-copies.mjs";
+import { approvedCopies, artifactHome } from "./approval-copies.mjs";
 import { contentHashOf, inspectApproval, stampOf } from "./approval-match.mjs";
 import { parseFences } from "./fences.mjs";
 import { splitFrontmatter } from "./frontmatter.mjs";
@@ -478,13 +479,13 @@ function readPlainArg(arg, opts) {
 	else opts.paths.push(arg);
 }
 
-/** Reads the command line, with `cwd` as the default root. A flag it does not know, or a
-    value flag without its value, is a usage problem: `problems` names it and the caller
-    must validate and write nothing. */
-function parseCliArgs(args, cwd) {
+/** Reads the command line; `root` stays undefined without `--root`. A flag it does not
+    know, or a value flag without its value, is a usage problem: `problems` names it and
+    the caller must validate and write nothing. */
+function parseCliArgs(args) {
 	const opts = {
 		paths: [],
-		root: cwd,
+		root: undefined,
 		slices: [],
 		stamp: false,
 		finalizing: false,
@@ -504,7 +505,6 @@ if (isMain(import.meta.url)) {
 	const cwd = useRealCwd();
 	const { paths, root, slices, stamp, finalizing, problems } = parseCliArgs(
 		process.argv.slice(2),
-		cwd,
 	);
 	if (problems.length > 0) {
 		process.stderr.write(`validate-artifact: ${problems.join("; ")}\n${USAGE}`);
@@ -513,8 +513,9 @@ if (isMain(import.meta.url)) {
 	let totalErrors = 0;
 	for (const p of paths) {
 		const abs = realArg(p);
+		const home = root ?? artifactHome(abs) ?? cwd;
 		// When stamping we are about to rewrite the hash, so don't verify the old one.
-		const { errors, warnings = [] } = validateArtifact(abs, root, {
+		const { errors, warnings = [] } = validateArtifact(abs, home, {
 			verifyHash: !stamp,
 			finalizing,
 			slices,

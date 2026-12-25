@@ -12,7 +12,7 @@
 // A config not named `playwright.config.*` must be passed to Playwright (`--config`);
 // isDefaultName tells which.
 //
-// Importable: withoutComments, importsPlaywright, isPlaywrightConfig, configsIn,
+// Importable: withoutComments, codeOf, importsPlaywright, isPlaywrightConfig, configsIn,
 // isDefaultName.
 
 import { readdirSync, readFileSync } from "node:fs";
@@ -61,6 +61,9 @@ const withPlaceholders = (source) => {
 	);
 	return { code, strings };
 };
+
+/** The code of `source` alone, without what its comments and literals say. */
+export const codeOf = (source) => withPlaceholders(source).code;
 
 /** True when an import clause brings types only: `type X`, `type { A }`, or `{ type A,
     type B }`. */

@@ -23,9 +23,12 @@ afterEach(() => {
 		rmSync(dir, { recursive: true, force: true });
 });
 
-const runHook = (text) => {
+/** What the hook says of an artifact with `text`, for a session that started in the
+    folder `project` of the repository ("" for its top). */
+const runHook = (text, project = "") => {
 	const root = mkdtempSync(join(tmpdir(), "odin-fence-dup-"));
 	dirs.push(root);
+	mkdirSync(join(root, ".git"));
 	const dir = join(root, ".odin", "artifacts", "designs");
 	mkdirSync(dir, { recursive: true });
 	const file = join(dir, "p.md");
@@ -35,7 +38,7 @@ const runHook = (text) => {
 		encoding: "utf-8",
 		env: {
 			...process.env,
-			CLAUDE_PROJECT_DIR: root,
+			CLAUDE_PROJECT_DIR: join(root, project),
 			ODIN_CPD_BIN: join(root, "nope"),
 		},
 	});
@@ -51,6 +54,10 @@ const incomplete = (line) =>
 	"Fences after it were not checked — close the fence and re-save.\n";
 
 describe("S6 duplication hook fences (B97)", () => {
+	it("a session that started in a subfolder gets the same check", () => {
+		expect(runHook(`# P\n\n${T}js\nx\n`, "src")).toBe(incomplete(3));
+	});
+
 	it("the duplication hook reads fences with the shared parser", () => {
 		expect(runHook(`# P\n\n${F}md\n${T}js\nx\n${T}\n`)).toBe(incomplete(3));
 		expect(runHook(`# P\n\n${T}js title=x\nconst a = 1;\n`)).toBe(

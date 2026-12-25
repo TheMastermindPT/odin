@@ -1208,15 +1208,19 @@ describe("the tech lead a session may ask", () => {
 		};
 	};
 	const other = () => ignoredOdinRepo(temp());
+	/** A session that runs: this test's own process stands for it. */
+	const live = (name, cwd) => ({ name, cwd, pid: process.pid });
+	/** The pid of a process that has ended. */
+	const deadPid = () => spawnSync(process.execPath, ["-e", "0"]).pid;
 
 	it(
 		"is the open session of this repository with that name, not another project's",
 		() => {
 			const { told, said } = toldWith((w) => [
-				{ name: "beta tech lead", cwd: other() },
-				{ name: "odin Tech Lead", cwd: w.main },
-				{ name: "odin tech-lead s1 implement", cwd: w.dir },
-				{ name: "a worker", cwd: w.dir },
+				live("beta tech lead", other()),
+				live("odin Tech Lead", w.main),
+				live("odin tech-lead s1 implement", w.dir),
+				live("a worker", w.dir),
 				{},
 			]);
 			expect(told).toContain('the open session named "odin Tech Lead"');
@@ -1227,31 +1231,58 @@ describe("the tech lead a session may ask", () => {
 		TIMEOUT,
 	);
 
+	it(
+		"a listed session whose process is gone is no lead, whatever its name",
+		() => {
+			const name = "demo tech lead";
+			const { told, said } = toldWith((w) => [
+				{ name, cwd: w.main, kind: "background", status: "blocked" },
+				{ name: "old tech lead", cwd: w.main, pid: deadPid() },
+				live(name, w.main),
+			]);
+			expect(told).toContain(`the open session named "${name}"`);
+			expect(said).toEqual([`alpha s1: implement    its tech lead is ${name}`]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"two that run: names both, with their folders, and how to settle it",
+		() => {
+			const { said } = toldWith((w) => [
+				live("tech lead", w.main),
+				live("old tech lead", w.dir),
+			]);
+			expect(said).toHaveLength(1);
+			expect(said[0]).toMatch(/"tech lead" \(pid \d+, in [^)]+\) and "/);
+			expect(said[0]).toMatch(/"old tech lead" \(pid \d+, in /);
+			expect(said[0]).toMatch(
+				/: close one of them, or give it a name without "tech lead"$/,
+			);
+		},
+		TIMEOUT,
+	);
+
 	it.each([
 		[
 			"none is open",
-			() => [
-				{ name: "tech lead", cwd: other() },
-				{ name: "x", cwd: "/no/where" },
+			(w) => [
+				live("tech lead", other()),
+				live("x", "/no/where"),
+				{ name: "tech lead", cwd: w.main, status: "blocked" },
 			],
 			/no open session of this project/,
 			0,
 		],
 		[
 			"two are",
-			(w) => [
-				{ name: "tech lead", cwd: w.main },
-				{ name: "old tech lead", cwd: w.dir },
-			],
+			(w) => [live("tech lead", w.main), live("old tech lead", w.dir)],
 			/2 open sessions of this project/,
 			1,
 		],
 		[
 			"another project's has the same name",
-			(w) => [
-				{ name: "tech lead", cwd: w.main },
-				{ name: "tech lead", cwd: other() },
-			],
+			(w) => [live("tech lead", w.main), live("tech lead", other())],
 			/2 open sessions are named tech lead/,
 			1,
 		],

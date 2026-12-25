@@ -1220,6 +1220,58 @@ describe("slice-preflight on pytest tests (S3-preflight-python)", () => {
 			TEST_TIMEOUT,
 		);
 
+		/** The diagnostics about an app that Playwright starts. */
+		const appNotes = (r) =>
+			preflightOn(r, WEB_CONTRACT).lines.filter((l) =>
+				l.includes("builds nothing"),
+			);
+		const E2E_DIR = 'testDir: "./tests/e2e"';
+
+		it(
+			"a Playwright config that starts an app: the output says the line builds nothing, and shows it with a build",
+			() => {
+				const r = webApp(
+					`export default defineConfig({ ${E2E_DIR}, webServer: { command: "npm run preview" } });\n`,
+				);
+				expect(appNotes(r)).toEqual([
+					"diagnostic: the reprove line for web/tests/e2e/login.spec.ts builds nothing in its clean copy, and web/playwright.config.ts starts an app (webServer). If that app runs from a build, end the line with: --in web --link node_modules --env PLAYWRIGHT_JSON_OUTPUT_FILE={report} -- sh -c '<build> && node node_modules/@playwright/test/cli.js test --reporter=json \"$@\"' sh {tests}. Start the build tool with node, not with the package manager, which may install through the links, and add --link <folder>/node_modules for each other package the build bundles",
+				]);
+			},
+			TEST_TIMEOUT,
+		);
+
+		it(
+			"a test that starts Electron gets the same note",
+			() => {
+				const r = webApp(`export default defineConfig({ ${E2E_DIR} });\n`);
+				put(
+					r.repo,
+					"web/tests/e2e/login.spec.ts",
+					'import { _electron, test } from "@playwright/test";\ntest("B1: signs in with a password", async () => {});\n',
+				);
+				const [note, ...more] = appNotes(r);
+				expect(more).toEqual([]);
+				expect(note).toContain(
+					"and web/tests/e2e/login.spec.ts starts an app (_electron).",
+				);
+			},
+			TEST_TIMEOUT,
+		);
+
+		it.each([
+			["no webServer", `{ ${E2E_DIR} }`],
+			["one in a comment", `{ ${E2E_DIR} /* webServer: x */ }`],
+			["one in a string", `{ ${E2E_DIR}, name: "webServer: x" }`],
+		])(
+			"%s: no note",
+			(_name, config) => {
+				expect(
+					appNotes(webApp(`export default defineConfig(${config});\n`)),
+				).toEqual([]);
+			},
+			TEST_TIMEOUT,
+		);
+
 		// odin#68: the repro of the issue, end to end.
 		it(
 			"odin#68: a spec under a second Playwright config gets Playwright with --config, and a describe title is no test",

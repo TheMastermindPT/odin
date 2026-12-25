@@ -11,8 +11,8 @@
 // On a list item or a table row every token that reads as a path counts. In prose one
 // with no folder must also look like a file: a known name or extension, a dotfile, a
 // glob. Git settles the rest: a token it tracks is a file. The write-set bounds what a
-// slice may change, so a doubtful token counts, and every other one is reported. A Test
-// Contract nested in a section is left to its own parser (test-contract.mjs).
+// slice may change, so a doubtful token counts, and every other one is reported, except
+// code in what a list item says about its file (readItem). A Test Contract nested in a section is left to its own parser (test-contract.mjs).
 
 import {
 	CITE_EXT,
@@ -65,7 +65,8 @@ export type IsTracked = (token: string) => boolean;
 
 export type ListedWriteSet = {
 	readonly paths: readonly string[];
-	/** The backticked tokens of the write-set not read as a file. */
+	/** The backticked tokens of the write-set not read as a file, for the developer to
+	    look at (readItem). */
 	readonly left: readonly string[];
 	/** The titles that only start like a write-set's, beside a real one. */
 	readonly skipped: readonly string[];
@@ -107,32 +108,75 @@ const isFileInProse = (token: string): boolean => {
 	return CITE_EXT.has(ext) || MORE_FILE_EXT.has(ext) || isMedia(token);
 };
 
-type Token = { readonly text: string; readonly listed: boolean };
+/** A list item or table row with its wrapped lines (`listed`), or a line of prose. */
+type Item = { readonly listed: boolean; readonly lines: readonly string[] };
 
-const isFile = ({ text, listed }: Token, isTracked: IsTracked): boolean =>
-	isKnownFile(text) ||
-	(readsAsPath(text) && (listed || isFileInProse(text))) ||
-	isTracked(text);
-
-/** The backticked tokens of `line`, `\` read as `/` (a Windows-typed path). */
-const ticked = (line: string): string[] =>
-	[...line.matchAll(/`([^`]+)`/g)].map((m) =>
-		(m[1] ?? "").replaceAll("\\", "/").trim(),
-	);
+const isFile =
+	(listed: boolean, isTracked: IsTracked) =>
+	(text: string): boolean =>
+		isKnownFile(text) ||
+		(readsAsPath(text) && (listed || isFileInProse(text))) ||
+		isTracked(text);
 
 const LISTED = /^\s*(?:[-*+]\s|\d+[.)]\s|\|)/;
 
-/** The tokens of a write-set section's `lines`, each with whether a list or table holds
-    it. */
-const tokensOf = (lines: readonly string[]): Token[] => {
-	let listed = false;
-	return lines.flatMap((line) => {
-		if (LISTED.test(line)) listed = true;
-		// An indented or blank line keeps the list open.
-		else if (/^\S/.test(line)) listed = false;
-		return ticked(line).map((text) => ({ text, listed }));
-	});
+/** The items of `lines`; the lines before the first marker are one, listed or not as
+    `listed` says. */
+const itemsOf = (lines: readonly string[], listed = false): Item[] => {
+	const items: { listed: boolean; lines: string[] }[] = [{ listed, lines: [] }];
+	for (const line of lines) {
+		const starts = LISTED.test(line);
+		// An indented or blank line keeps the item open.
+		if (starts || /^\S/.test(line)) items.push({ listed: starts, lines: [] });
+		items.at(-1)?.lines.push(line);
+	}
+	return items;
 };
+
+// What may stand between two names of one enumeration: `a`, `b` (new) and `c`.
+const JOINED =
+	/^[\s*_]*(?:\([^)]*\))?[\s*_,;+&]*(?:(?:and|or|plus)\b)?[\s*_]*$/;
+
+/** The backticked tokens of `lines`, `\` read as `/` (a Windows-typed path), in runs of
+    those written as one enumeration. */
+const runsOf = (lines: readonly string[]): string[][] => {
+	const text = lines.join("\n");
+	const runs: string[][] = [];
+	let end = 0;
+	for (const m of text.matchAll(/`([^`\n]+)`/g)) {
+		const token = (m[1] ?? "").replaceAll("\\", "/").trim();
+		const run = runs.at(-1);
+		if (run && JOINED.test(text.slice(end, m.index))) run.push(token);
+		else runs.push([token]);
+		end = m.index + m[0].length;
+	}
+	return runs;
+};
+
+// Words that can be a file's name, and words that look like a path though they were not
+// read as one (`src/my file.ts`): a folder, or an extension.
+const NAME_LIKE = /^[\w.@~+*/ -]+$/;
+const PATH_LIKE = /[\w\])*]\/[\w[(*]|\.[a-z]\w*$/i;
+
+type Read = { readonly paths: string[]; readonly left: string[] };
+
+/** The files `item` names and the other tokens to tell the developer about. Beside its
+    file, a list item says in code what changes there (`<main>`, `load()`): such a token is told only when it looks like a path, or like one more name
+    in the enumeration that holds the file. */
+const readItem =
+	(isTracked: IsTracked) =>
+	({ listed, lines }: Item): Read => {
+		const isPath = isFile(listed, isTracked);
+		const runs = runsOf(lines);
+		const tokens = runs.flat();
+		const paths = tokens.filter(isPath);
+		const others = tokens.filter((text) => !isPath(text));
+		if (!listed || paths.length === 0) return { paths, left: others };
+		const beside = runs.filter((run) => run.some(isPath)).flat();
+		const isTold = (text: string) =>
+			PATH_LIKE.test(text) || (NAME_LIKE.test(text) && beside.includes(text));
+		return { paths, left: others.filter(isTold) };
+	};
 
 /** The write-set sections of `normative`, and the titles left out. */
 const sectionsOfWriteSet = (
@@ -194,16 +238,15 @@ const labelTail = (lines: readonly string[], at: number): string[] => {
 	return tail;
 };
 
-/** The tokens of every list item labelled as a write-set (`- **Write set**: ...`), its
-    wrapped lines and nested bullets included (odin#70). */
-const labelledTokens = (normative: Markdown): Token[] => {
+/** Every list item labelled as a write-set (`- **Write set**: ...`), its wrapped lines
+    and nested bullets included (odin#70). */
+const labelledItems = (normative: Markdown): Item[] => {
 	const lines = normative.split("\n");
 	return lines.flatMap((line, at) => {
 		const first = LABEL_LINE.exec(line)?.[1];
 		if (first === undefined) return [];
-		return [first, ...labelTail(lines, at)]
-			.flatMap(ticked)
-			.map((text) => ({ text, listed: true }));
+		const items = itemsOf([` ${first}`, ...labelTail(lines, at)], true);
+		return items.map((item) => ({ ...item, listed: true }));
 	});
 };
 
@@ -217,16 +260,16 @@ export const listedWriteSet = (
 ): ListedWriteSet => {
 	const { sections, skipped } = sectionsOfWriteSet(normative);
 	// A nested Test Contract is its parser's to read: a pin's file is not the slice's.
-	const listed = sections.flatMap((s) =>
-		tokensOf(dropSections(s.lines.slice(1).join("\n"), isContract).split("\n")),
+	const inSections = sections.flatMap((s) =>
+		itemsOf(dropSections(s.lines.slice(1).join("\n"), isContract).split("\n")),
 	);
-	const tokens = [...listed, ...labelledTokens(normative)];
-	const paths = sortedUnique(
-		tokens.filter((t) => isFile(t, isTracked)).map((t) => t.text),
+	const read = [...inSections, ...labelledItems(normative)].map(
+		readItem(isTracked),
 	);
+	const paths = sortedUnique(read.flatMap((item) => item.paths));
 	return {
 		paths,
-		left: sortedUnique(tokens.map((t) => t.text)).filter(
+		left: sortedUnique(read.flatMap((item) => item.left)).filter(
 			(text) => !paths.includes(text),
 		),
 		skipped: sortedUnique(skipped),
