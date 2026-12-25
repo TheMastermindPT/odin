@@ -59,7 +59,6 @@ import {
 	toEnvelope,
 	UsageError,
 } from "./contract.ts";
-import { addChoice, type Choice } from "./night-choices.ts";
 import { rememberStarts, takeLock } from "./preserve-lock.ts";
 import { adviceOf } from "./run-advice.ts";
 import {
@@ -77,12 +76,8 @@ import {
 	askNow,
 	type Decision,
 	INTERRUPTED,
-	isCarriedOut,
-	isRuling,
-	isToFinish,
 	keepDecision,
 	NIGHT_CHOICE,
-	planAt,
 	planIn,
 	type StrangeWork,
 	strangeText,
@@ -90,7 +85,6 @@ import {
 	UNCOMMITTED,
 	type Unfinished,
 	unfinishedIn,
-	wayOf,
 } from "./run-decision.ts";
 import {
 	checkAnswer,
@@ -100,6 +94,7 @@ import {
 } from "./run-fleet.ts";
 import { Host, openSessions } from "./run-host.ts";
 import { interruptionOf, isStepOf, RESUME } from "./run-interrupted.ts";
+import { keptWords } from "./run-kept-words.ts";
 import { keepLanguage, languageGiven, languageIn } from "./run-language.ts";
 import { leadOf } from "./run-lead.ts";
 import {
@@ -116,20 +111,12 @@ import { type Newest, RunLog, type Step } from "./run-log.ts";
 import {
 	asideIn,
 	BROKEN_WAIT_MS,
-	isToReply,
-	MAX_BROKEN,
 	MAX_STARTS,
-	MAX_UNCHANGED,
-	NIGHT_OVER,
 	NIGHT_REPLY,
 	NIGHT_STEPS,
-	type Night,
-	nightChoice,
 	nightNow,
-	nightPlan,
-	nightRules,
-	reviewContract,
 } from "./run-night.ts";
+import { otherWork } from "./run-other.ts";
 import {
 	featureAt,
 	gateStart,
@@ -144,6 +131,7 @@ import { isPast } from "./run-past.ts";
 import { CONTINUE, MAX_WAIT_MS, type Pause, pauseOf } from "./run-pause.ts";
 import { stepBack } from "./run-priority.ts";
 import { renamedNote } from "./run-renamed.ts";
+import { NightShift } from "./run-shift.ts";
 import {
 	ASKS_FIRST,
 	answerPrompt,
@@ -157,14 +145,8 @@ import {
 } from "./run-show.ts";
 import { type Plan, Stopped, type Work } from "./run-step.ts";
 import { type GoOn, goOnCommand, targetOf } from "./run-target.ts";
-import {
-	isContractRead,
-	isOpenTrial,
-	openTrial,
-	settleTrial,
-	trialSlice,
-} from "./run-trial.ts";
-import { atEnd, atStart, headOf, type Left } from "./run-uncommitted.ts";
+import { settleTrial } from "./run-trial.ts";
+import { atEnd, atStart, type Left } from "./run-uncommitted.ts";
 import { featureTokens, usageLine } from "./run-usage.ts";
 import {
 	type Ended,
@@ -387,15 +369,10 @@ class Run {
 	#used: Used = { usage: null, hasActed: false };
 	/** How many limits in a row came before the next new session. */
 	#limits = 0;
-	/** The stop of the session that broke off last, and how many did in a row. */
+	/** The stop of the session that broke off last. */
 	#cut: Stopped | null = null;
-	#broken = 0;
-	/** How many sessions each state of each slice got in this run. */
-	readonly #starts = new Map<string, number>();
-	/** What `odin next` supposed for the step looked up last; empty by day. */
-	#supposed: readonly string[] = [];
-	/** What the next session is told of its step besides (run-step.ts Plan). */
-	#told: string | null = null;
+	/** What it does otherwise at night. */
+	readonly #shift: NightShift;
 	/** The note on a renamed branch (run-renamed.ts), null for none, once looked at. */
 	#renamed: string | null | undefined;
 
@@ -411,77 +388,19 @@ class Run {
 		const say = (text: string) =>
 			this.#say({ label: this.#name, stage: "usage" }, text);
 		this.#week = new WeeklyUse({ repo, env, now, say });
+		const { next: named, isDry } = call;
+		this.#shift = new NightShift({
+			...{ repo, log: this.#log, named, isDry, now },
+			say: (part, text) => this.#say(part, text),
+		});
 	}
 
 	#plan(): Plan {
 		this.#sayMerges();
-		const plan = this.#planNow();
+		const plan = this.#shift.plan();
 		if (plan.state === "start") this.#sayRenamed();
 		this.#sayBase(plan);
 		return plan;
-	}
-
-	/** The step of `odin next`, or at night the session that takes the place of a person,
-	    until it had MAX_STARTS of them. */
-	#planNow(): Plan {
-		const { root } = this.#repo;
-		this.#supposed = [];
-		if (this.#night === null) return planAt(root, this.#call.next);
-		const plan = planAt(root, [...this.#call.next, "--suppose-accepted"]);
-		this.#supposed = plan.supposed;
-		const move = this.#trial(plan) ?? nightPlan(root, plan);
-		if (move.kind !== "person" && this.#hasStarts(move)) return move;
-		if (plan.kind !== "person") return plan;
-		// What the developer is asked supposes nothing.
-		this.#supposed = [];
-		const asked = planAt(root, this.#call.next);
-		return asked.kind === "person" ? asked : plan;
-	}
-
-	/** What goes on when `plan` is the approval of the next slice's contract: what a slice
-	    before it owes, a session that has the contract reviewed, or the slice as a trial
-	    (run-trial.ts). Null when only the developer can go on. */
-	#trial(plan: Plan): Plan | null {
-		const { root } = this.#repo;
-		const id = trialSlice(plan);
-		if (id === null) return null;
-		const args = ["--suppose-accepted", "--suppose-approved", id];
-		const step = planAt(root, [...this.#call.next, ...args]);
-		this.#supposed = step.supposed;
-		const label = `${plan.feature} ${id}`;
-		if (step.label !== label || isOpenTrial(root, id))
-			return nightPlan(root, step);
-		if (step.state !== "build-owed") return null;
-		if (!isContractRead(this.#repo, this.#log.read().turns, label))
-			return reviewContract(root, plan);
-		return this.#call.isDry ? step : this.#openTrial(plan, id);
-	}
-
-	#openTrial(plan: Plan, id: string): Plan | null {
-		const part = { label: `${plan.feature} ${id}`, stage: "trial" };
-		const opened = openTrial(this.#repo.root, id);
-		if ("why" in opened) {
-			this.#say(part, `cannot be built as a trial: ${opened.why}`);
-			return null;
-		}
-		this.#say(part, `its contract is not approved: built on ${opened.branch}`);
-		return this.#trial(plan);
-	}
-
-	#hasStarts({ label, state, key }: Plan): boolean {
-		const count = (of: string): number => this.#starts.get(of) ?? 0;
-		return (
-			count(`${label} ${state}`) < MAX_STARTS && count(key) < MAX_UNCHANGED
-		);
-	}
-
-	#hasStarted({ label, state }: Plan): boolean {
-		return this.#starts.has(`${label} ${state}`);
-	}
-
-	#countStart({ label, state, key }: Plan): void {
-		for (const name of [`${label} ${state}`, key])
-			this.#starts.set(name, (this.#starts.get(name) ?? 0) + 1);
 	}
 
 	/** Says once that a renamed branch hides a feature here, when it does; whether so. */
@@ -689,13 +608,17 @@ class Run {
 		} catch (error) {
 			if (isLost(error) && answer !== null)
 				withdrawAnswer(this.#repo, step.id, answer);
-			if (!(error instanceof Stopped)) throw error;
-			const ended = this.#endedBadly(step, error);
-			// Whether a session still works cannot be told, or a wait lifts it: no break-off.
-			const isOther = error instanceof Unsure || error instanceof Limited;
-			this.#cut = isOther ? null : ended;
-			throw ended;
+			throw error instanceof Stopped ? this.#cutOff(step, error) : error;
 		}
+	}
+
+	/** The stop for a turn that ended badly with `error`, kept when its session broke off:
+	    not when it may still work, nor when a wait lifts it. */
+	#cutOff(step: Step, error: Stopped): Stopped {
+		const ended = this.#endedBadly(step, error);
+		const isOther = error instanceof Unsure || error instanceof Limited;
+		this.#cut = isOther ? null : ended;
+		return ended;
 	}
 
 	/** Sleeps until `until`, a little at a time, so that a computer that slept counts,
@@ -884,25 +807,14 @@ class Run {
 		const { id, turn, label, next, key, since } = step;
 		const ending = this.#ending(step, brought, retry);
 		if (ending === null || !("asked" in ending)) return ending;
-		this.#broken = 0;
-		const { text } = ending;
-		const { asked, isAside } =
-			ending.asked === null
-				? { asked: null, isAside: false }
-				: asideIn(ending.asked);
+		this.#shift.endedWell();
+		const { asked, text } = ending;
 		const took = tookText(this.#at.now() - since);
 		const outcome = asked === null ? "finished" : "asked";
 		this.#steps.push({ label, next, outcome, session: id });
 		for (const line of wordLines(text)) this.#at.say(this.#named(line));
 		this.#say(step, `${outcome}, ${took}`);
-		if (asked !== null) {
-			const aside = isAside ? ({ aside: true } as const) : {};
-			this.#note(step, { event: "asked", id, turn, asked, ...aside });
-			const newest = this.#log.newest();
-			return newest === null
-				? this.#ask(step, asked)
-				: this.#askOrReply(newest, asked);
-		}
+		if (asked !== null) return this.#afterQuestion(step, asked);
 		this.#note(step, { event: "ended", id, turn, outcome });
 		this.#last = {
 			key,
@@ -936,49 +848,33 @@ class Run {
 			atStart(root, this.#log.left(), allowed),
 		);
 		const step = { ...given, since: this.#at.now() };
-		const rules = [this.#rulesFor(given), this.#told].filter(Boolean);
-		const night = rules.length === 0 ? null : rules.join(" ");
-		this.#told = null;
-		const at = this.#night === null ? {} : ({ night: true } as const);
+		const night = this.#shift.rulesFor(given.id);
+		const at = this.#shift.night === null ? {} : ({ night: true } as const);
 		this.#log.add({ event: "starting", ...step, answer, ...at, ...left });
 		this.#host.start(step, { name, prompt, lead, language, night, load });
 		return this.#follow(step, brought, retry);
 	}
 
-	/** The night that is on now, or null. */
-	get #night(): Night | null {
-		return nightNow(this.#repo.commonDir, this.#at.now());
-	}
-
-	/** What the session of `id` is told of the night: its rules while it is on, that it is
-	    over when an earlier turn had them, else null. */
-	#rulesFor({ id }: Pick<Step, "id">): string | null {
-		const night = this.#night;
-		if (night !== null) return nightRules(night, this.#supposed);
-		const { turns } = this.#log.read();
-		return turns.some((turn) => turn.step.id === id && turn.isAtNight)
-			? NIGHT_OVER
-			: null;
-	}
-
-	/** Gives the session of `newest`, which asked, the rules of the night in place of an
-	    answer; null when the question waits for the developer (run-night.ts). The answer
-	    brought is none, so nothing is kept as a human one. */
-	#replyAtNight(
-		newest: Newest,
-	): { readonly stop: CommandResult | null } | null {
-		const night = this.#night;
-		const { turns } = this.#log.read();
-		if (night === null || !isToReply(night, turns, newest)) return null;
-		const { step, tried } = newest;
-		this.#say(step, "asked while the night is on: it goes on by its rules");
-		return { stop: this.#turn({ ...step, turn: tried + 1 }, NIGHT_REPLY) };
-	}
-
-	/** The stop that shows the question of `newest`, or what comes after it at night. */
+	/** The stop that shows the question of `newest`. At night its session gets the rules of
+	    the night instead, unless the question waits for the developer (run-night.ts). That
+	    brings no answer, so nothing is kept as a human one. */
 	#askOrReply(newest: Newest, asked: string): CommandResult | null {
-		const replied = this.#replyAtNight(newest);
-		return replied === null ? this.#ask(newest.step, asked) : replied.stop;
+		const { step, tried } = newest;
+		if (!this.#shift.isToReply(newest)) return this.#ask(step, asked);
+		this.#say(step, "asked while the night is on: it goes on by its rules");
+		return this.#turn({ ...step, turn: tried + 1 }, NIGHT_REPLY);
+	}
+
+	/** The end of the turn of `step` with the question `words`. */
+	#afterQuestion(step: Step, words: string): CommandResult | null {
+		const { id, turn } = step;
+		const { asked, isAside } = asideIn(words);
+		const aside = isAside ? ({ aside: true } as const) : {};
+		this.#note(step, { event: "asked", id, turn, asked, ...aside });
+		const newest = this.#log.newest();
+		return newest === null
+			? this.#ask(step, asked)
+			: this.#askOrReply(newest, asked);
 	}
 
 	/** The interrupted session of the step `plan`, or null (run-interrupted.ts). */
@@ -1001,7 +897,7 @@ class Run {
 			);
 		}
 		const { turn, decision, strange: allowed } = found;
-		const chosen = found.chosen ?? this.#wayAtNight(found);
+		const chosen = found.chosen ?? this.#shift.wayOn(found);
 		if (chosen === "anew") return this.#startSession(plan, allowed);
 		if (chosen === null)
 			return this.#stop(
@@ -1015,35 +911,6 @@ class Run {
 			found.chosen === null ? "since the night is on" : "as you chose";
 		this.#say(step, `resumes its session, ${why}`);
 		return this.#turn(step, RESUME, { ...NOTHING, allowed });
-	}
-
-	/** How the step of an interrupted session goes on at night, which its question
-	    recommends too: the same session, or a new one when that is gone. Null by day, and
-	    beside files that may be another window's: those are the developer's to judge. */
-	#wayAtNight({ isResumable, strange, turn }: Unfinished) {
-		if (this.#night === null || strange.length > 0) return null;
-		if (isResumable) return "resume";
-		const { label, stage } = turn.step;
-		this.#recordAtNight(label, {
-			what: `The session of ${label} ${stage} broke off, and its transcript is gone`,
-			took: "a new session does the whole step",
-			instead: ["leave the step for you"],
-			why: "the night goes on, and uncommitted files stay as they are",
-			undo: "the work of the new session",
-		});
-		return "anew";
-	}
-
-	/** Records a choice of procedure that the run itself takes at night. */
-	#recordAtNight(
-		label: string,
-		told: Pick<Choice, "what" | "took" | "instead" | "why" | "undo">,
-	): void {
-		const [feature = "", slice = ""] = label.split(" ");
-		const { commonDir, root, facts } = readRepo(this.#repo.root);
-		const { branch } = facts;
-		const at = { feature, slice, branch, commit: headOf(root) };
-		addChoice(commonDir, { kind: "procedure", ...at, ...told });
 	}
 
 	#answerTo({ id }: Decision): string {
@@ -1080,10 +947,7 @@ class Run {
 			);
 		const { label, stage, key, next } = plan;
 		const step = { id: randomUUID(), turn: 1, label, stage, next, key };
-		const told = this.#hasStarted(plan) ? null : nightChoice(plan);
-		if (told !== null) this.#recordAtNight(label, told);
-		this.#countStart(plan);
-		this.#told = plan.told ?? null;
+		this.#shift.started(plan);
 		const limits = this.#limits;
 		this.#limits = 0;
 		if (limits === 0) this.#say(step, "started");
@@ -1198,27 +1062,24 @@ class Run {
 		return this.#stop("person", plan, plan.decision, decision);
 	}
 
+	/** Why another try of the step `plan` moves nothing on, or null. */
+	#stuckAt(plan: Plan): string | null {
+		if (this.#last?.key === plan.key && !this.#shift.mayRepeat(plan))
+			return `nothing changed: odin next still says ${plan.next}; ${plan.owes ?? this.#last.look}`;
+		return this.#shift.isSpent(plan)
+			? `${MAX_STARTS} sessions of this night were at ${plan.label} (${plan.state}) and did not settle it; next is still ${plan.next}`
+			: null;
+	}
+
 	/** The stop before `plan`, or null when the run goes on with it. */
 	#stopBefore(plan: Plan): CommandResult | null {
 		const { next } = plan;
 		this.#name = plan.label;
 		if (plan.kind === "person") return this.#askPerson(plan);
-		const isAgain =
-			this.#night !== null && plan.kind === "agent" && this.#hasStarts(plan);
-		if (this.#last?.key === plan.key && !isAgain)
-			return this.#stop(
-				"nothing-changed",
-				plan,
-				`nothing changed: odin next still says ${next}; ${plan.owes ?? this.#last.look}`,
-			);
-		if (plan.kind === "agent" && this.#night !== null && !this.#hasStarts(plan))
-			return this.#stop(
-				"nothing-changed",
-				plan,
-				`${MAX_STARTS} sessions of this night were at ${plan.label} (${plan.state}) and did not settle it; next is still ${next}`,
-			);
+		const why = this.#stuckAt(plan);
+		if (why !== null) return this.#stop("nothing-changed", plan, why);
 		const ran = this.#steps.length;
-		const most = this.#night === null ? MAX_STEPS : NIGHT_STEPS;
+		const most = this.#shift.night === null ? MAX_STEPS : NIGHT_STEPS;
 		if (ran < (this.#call.maxSteps ?? most)) return null;
 		return this.#stop(
 			"max-steps",
@@ -1363,15 +1224,19 @@ class Run {
 			return act();
 		} catch (error) {
 			const cut = this.#cut;
-			const step = this.#log.newest()?.step;
-			if (cut === null || error !== cut || step === undefined) throw error;
-			this.#broken += 1;
-			if (this.#night === null || this.#broken >= MAX_BROKEN) throw error;
-			const why = plain(cut.message).replace(/; run odin run .*$/, "");
-			this.#say(step, `${why}; the night tries again in 10 min`);
-			if (!this.#waitUntil(this.#at.now() + BROKEN_WAIT_MS)) throw error;
+			if (error !== cut || !this.#hasWaited(cut)) throw error;
 			return this.#orLater(() => this.#takeUpNewest());
 		}
+	}
+
+	/** Waits after a session that broke off with `cut`; false when the run ends with it. */
+	#hasWaited(cut: Stopped | null): boolean {
+		const step = this.#log.newest()?.step;
+		if (cut === null || step === undefined) return false;
+		if (!this.#shift.brokeOff()) return false;
+		const why = plain(cut.message).replace(/; run odin run .*$/, "");
+		this.#say(step, `${why}; the night tries again in 10 min`);
+		return this.#waitUntil(this.#at.now() + BROKEN_WAIT_MS);
 	}
 
 	/** Does the step `plan` when the week leaves a place for it. After a wait it does
@@ -1424,8 +1289,7 @@ class Run {
 			this.#advise();
 			if (language !== null)
 				keepLanguage(this.#log.root, this.#repo.gitDir, language);
-			for (const line of settleTrial(this.#repo.root))
-				this.#say({ label: this.#name, stage: "trial" }, line);
+			this.#settle();
 			const result = this.#gate() ?? this.#walk();
 			return { ...result, diagnostics: lock.diagnostics };
 		} catch (error) {
@@ -1436,6 +1300,12 @@ class Run {
 		} finally {
 			lock.release();
 		}
+	}
+
+	/** Moves the feature's branch to a trial that the developer approved (run-trial.ts). */
+	#settle(): void {
+		for (const line of settleTrial(this.#repo.root))
+			this.#say({ label: this.#name, stage: "trial" }, line);
 	}
 
 	#lock(): ReturnType<typeof takeLock> {
@@ -1536,46 +1406,6 @@ type Answered = {
 	readonly env: NodeJS.ProcessEnv;
 };
 
-/** What is said once an answer is kept (keepDecision), where `goOn` goes on, and what
-    comes next. */
-const keptWords = (
-	{ path, decision, choice, earlier }: ReturnType<typeof keepDecision>,
-	{ command: next, words }: GoOn,
-): {
-	readonly summary: string;
-	readonly text: string;
-	readonly next: string;
-} => {
-	const { id, label, state } = decision;
-	const isNight = state === NIGHT_CHOICE;
-	const isOurs = isNight || isCarriedOut(state);
-	if (isNight && !isRuling(decision, choice)) {
-		const summary = `${label}: "${choice}" neither keeps the choice of the night nor turns it round, so ${id} is still open, and odin run asks it again`;
-		return { summary, text: `NO CHOICE: ${summary}\n`, next };
-	}
-	if (isToFinish(decision, choice)) {
-		const summary = `${label}: as the developer chose, nothing starts in ${path}; odin run asks again while that work is uncommitted`;
-		return {
-			summary,
-			text: `STOPPED: ${summary}\n`,
-			next: `none (the developer finishes the uncommitted work in ${path} first)`,
-		};
-	}
-	if (!isNight && isOurs && wayOf(decision, choice) === null) {
-		const summary = `${label}: "${choice}" does not say how the step goes on, so ${id} is still open, and odin run asks it again`;
-		return { summary, text: `NO CHOICE: ${summary}\n`, next };
-	}
-	const then = isOurs
-		? `Go on with ${words}, which does it`
-		: `Carry it out now, then go on with ${words}`;
-	const instead =
-		earlier === null
-			? ""
-			: `; it takes the place of the earlier "${earlier}", so tell the developer if that is a surprise`;
-	const summary = `${label}: the answer to ${id} is kept for ${path}: ${choice}${instead}`;
-	return { summary, text: `KEPT: ${summary}\n${then}\n`, next };
-};
-
 /** Keeps the answer to a decision. What it decides is for the caller to carry out, but
     for how a step goes on, which the next run takes up as it was chosen. */
 const keep = (here: Repo, answered: Answered): CommandResult => {
@@ -1606,8 +1436,53 @@ const perform = (args: readonly string[], at: RunAt): CommandResult => {
 	const { decision: id, answer: given, next: named } = call;
 	if (id !== null && given !== null)
 		return keep(here, { id, named, given, now: at.now(), env: at.env });
-	const run = new Run(at, call, placeOf(at, here, call));
-	return call.isDry ? run.dry() : run.live();
+	const place = placeOf(at, here, call);
+	const run = new Run(at, call, place);
+	if (call.isDry) return run.dry();
+	return withOthers(run, () => takeOthers(at, here, place.repo));
+};
+
+/** The stop of `run`, after `others` when its feature can go no further. */
+const withOthers = (run: Run, others: () => void): CommandResult => {
+	try {
+		const stop = run.live();
+		if (WAITS.has(String(Object(Object(stop).data).stopped))) others();
+		return stop;
+	} catch (error) {
+		// One that cannot go on for a fault of its own holds up no other.
+		if (error instanceof Stopped && !(error instanceof Unsure)) others();
+		throw error;
+	}
+};
+
+/** The stops of a feature that can go no further without the developer. */
+const WAITS: ReadonlySet<string> = new Set([
+	"person",
+	"question",
+	"nothing-changed",
+]);
+
+/** At night, goes on with each other feature that `odin run` was at (run-other.ts), once.
+    Each of them says its own stop; the call ends with that of the first one. */
+const takeOthers = (at: RunAt, here: Repo, first: Repo): void => {
+	const { env, say, now } = at;
+	const { worksIn: _, ...rest } = at;
+	const done = new Set([realPosix(first.root)]);
+	for (;;) {
+		if (nightNow(here.commonDir, now()) === null) return;
+		const path = otherWork(here, { done, env, say });
+		if (path === null) return;
+		done.add(path);
+		say(`night: this feature waits for the developer; goes on with ${path}`);
+		const place = { repo: readRepo(path), from: here };
+		try {
+			const { summary } = new Run(rest, callOf({}), place).live();
+			say(`night: ${path} stops: ${summary}`);
+		} catch (error) {
+			if (!(error instanceof Stopped)) throw error;
+			say(`night: ${path} stops: ${error.message}`);
+		}
+	}
 };
 
 /** `odin run ...args` at `at`. */

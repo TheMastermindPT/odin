@@ -6,7 +6,7 @@
 //   the branch       `trial/<feature>-<slice>`, made on the feature's branch where the slice
 //                    before it stands. The feature's branch does not move.
 // It is opened (openTrial) only for a contract that every reviewer of the lane read in the
-// session that wrote it, or a later one, and ended without a blocker (isContractRead), and
+// session that wrote it, or a later one, and ended without a blocker (run-contract-read.ts), and
 // only on top of a slice that is accepted, or proven and waiting. One slice deep: a trial is
 // never the base of another (`odin next --suppose-accepted` passes no unapproved slice).
 //
@@ -17,34 +17,27 @@
 // owed again. No file in the worktree is touched for that. Refused, it is the branch that
 // the developer deletes.
 //
-// Importable: trialSlice, trialIn, isOpenTrial, isContractRead, openTrial,
-// settleTrial.
+// Importable: trialSlice, trialIn, isOpenTrial, openTrial, settleTrial.
 
 import { readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { parseFrontmatter } from "../skills/_shared/frontmatter.mjs";
-import {
-	type ReviewLine,
-	readOwnReviews,
-} from "../skills/_shared/review-record.mjs";
-import { REVIEW_ROLES } from "../skills/_shared/review-report.mjs";
 import { listWorktrees } from "../skills/_shared/worktrees.mjs";
 import { gitProblem, runGit } from "./git.ts";
 import { replaceFile } from "./odin-dir.ts";
 import { SLICE_FILE_NAME } from "./packet-input.ts";
-import type { AbsPath } from "./packet-types.ts";
-import type { Newest } from "./run-log.ts";
+import type { AbsPath, Markdown } from "./packet-types.ts";
 import { type Plan, Stopped } from "./run-step.ts";
 import { isApproved, isTrial, TRIAL } from "./status-artifacts.ts";
-import { type Repo, readRepo } from "./status-git.ts";
+import { readRepo } from "./status-git.ts";
 import { homeOf } from "./status-home.ts";
 import { readStatus } from "./status-read.ts";
 
 /** The id of the one slice whose finished contract `plan` asks to approve; null for any
     other step, also when the intent waits for its approval too. */
 export const trialSlice = ({ state, toApprove = [] }: Plan): string | null => {
-	const [file, ...more] = toApprove;
-	if (state !== "approve" || file === undefined || more.length > 0) return null;
+	const [file = "", ...more] = toApprove;
+	if (state !== "approve" || more.length > 0) return null;
 	return SLICE_FILE_NAME.exec(basename(file))?.[2] ?? null;
 };
 
@@ -87,41 +80,14 @@ export const isOpenTrial = (root: AbsPath, id: string): boolean => {
 	);
 };
 
-const isClear = (review: ReviewLine | undefined): boolean =>
-	review !== undefined &&
-	review.result === "read" &&
-	review.inspection === "complete" &&
-	review.blockers === 0;
-
-/** Whether every reviewer read the contract that the design session of `label` (`alpha
-    s2`) wrote, by the newest report of each since that session began, without a blocker.
-    A line of the record that cannot be read may hold one. */
-export const isContractRead = (
-	{ commonDir, root }: Pick<Repo, "commonDir" | "root">,
-	turns: readonly Newest[],
-	label: string,
-): boolean => {
-	const { step } =
-		turns.findLast(
-			(t) => t.step.stage === "design" && t.step.label === label,
-		) ?? {};
-	const since = turns.find((t) => t.step.id === step?.id)?.step.since;
-	if (since === undefined) return false;
-	const { records, doubts } = readOwnReviews(commonDir, root);
-	if (doubts.some(({ until }) => until >= since)) return false;
-	const reports = records.filter(
-		(r): r is ReviewLine =>
-			r.kind === "review" &&
-			r.mode !== "candidate" &&
-			Date.parse(r.at) >= since,
-	);
-	return REVIEW_ROLES.every((role) =>
-		isClear(reports.findLast((r) => r.role === role)),
-	);
-};
-
 const FRONT = /^(\uFEFF?---\r?\n)([\s\S]*?)(\r?\n---(?:\r?\n|$))/;
-const FIELD = /^build_branch:.*$/m;
+const FIELD = /^build_branch:[^\r\n]*/m;
+
+/** The frontmatter `fields` with `line` in place of their `build_branch`, or after them. */
+const withField = (fields: Markdown, line: string, eol: string): Markdown =>
+	FIELD.test(fields)
+		? fields.replace(FIELD, () => line)
+		: `${fields}${eol}${line}`;
 
 /** Writes `branch` as the `build_branch` of the slice file, which is no part of what is
     approved (append-only.mjs). */
@@ -130,10 +96,7 @@ const writeBranch = (file: AbsPath, branch: string): void => {
 	const line = `build_branch: ${branch}`;
 	const changed = text.replace(FRONT, (_, open, fields: string, close) => {
 		const eol = close.startsWith("\r") ? "\r\n" : "\n";
-		const own = FIELD.test(fields)
-			? fields.replace(/^build_branch:[^\r\n]*/m, () => line)
-			: `${fields}${eol}${line}`;
-		return `${open}${own}${close}`;
+		return `${open}${withField(fields, line, eol)}${close}`;
 	});
 	if (changed === text)
 		throw new Error(`${file} has no frontmatter to write in`);
@@ -149,19 +112,28 @@ const must = (root: AbsPath, what: string, args: readonly string[]): string => {
 const isBranch = (root: AbsPath, branch: string): boolean =>
 	runGit(root, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`]).ok;
 
-/** Opens the trial of the slice `id` in the worktree at `root`: its branch, null when that
-    is done, or why it cannot be opened. */
+type Place = NonNullable<ReturnType<typeof placeOf>>;
+
+/** Why no trial of the slice at `place` can stand on the branch checked out, or null. */
+const noBase = ({ slice, before, branch }: Place): string | null => {
+	if (before === undefined)
+		return `${slice.id} is the first slice, so nothing is approved below it`;
+	return before.build_branch === branch
+		? null
+		: `${branch} is not the branch that ${before.id} was built on`;
+};
+
+/** Opens the trial of the slice `id` in the worktree at `root`: its branch, or why it
+    cannot be opened. */
 export const openTrial = (
 	root: AbsPath,
 	id: string,
 ): { readonly branch: string } | { readonly why: string } => {
 	const place = placeOf(root, id);
 	if (place === null) return { why: `odin status reads no slice ${id} here` };
-	const { slug, before, file, branch: from } = place;
-	if (before === undefined)
-		return { why: `${id} is the first slice, so nothing is approved below it` };
-	if (before.build_branch !== from)
-		return { why: `${from} is not the branch that ${before.id} was built on` };
+	const why = noBase(place);
+	if (why !== null) return { why };
+	const { slug, file, branch: from } = place;
 	const branch = `${TRIAL}${slug}-${id}`;
 	if (isBranch(root, branch))
 		return { why: `the branch ${branch} of an earlier trial is still there` };

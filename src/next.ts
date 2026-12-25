@@ -34,7 +34,11 @@ import { readNext } from "./next-read.ts";
 import { nextOf } from "./next-scope.ts";
 import { type Step, Unsure } from "./next-state.ts";
 import { nightNotes, waitingChoices } from "./night-notes.ts";
-import { type FeatureView, stoodCommit } from "./status-artifacts.ts";
+import {
+	type FeatureView,
+	type SliceView,
+	stoodCommit,
+} from "./status-artifacts.ts";
 
 const USAGE =
 	"odin next [--feature <slug>] [--slice <id>] [--brief <path>] [--suppose-accepted] [--suppose-approved <slice>]...";
@@ -120,26 +124,34 @@ type Told = {
 
 const NOTHING_TOLD: Told = { notes: [] };
 
-/** What the night chose for the slices that a person's step is about (night-notes.ts): the
-    slice of the step, those whose approval it asks, or every one not accepted yet. */
+/** The slices of `feature` that a person's step is about: the one of the step, those whose
+    approval it asks, or every one not accepted yet. */
+const slicesAsked = (
+	{ slices }: FeatureView,
+	where: Where,
+	{ gate }: Step,
+): readonly SliceView[] => {
+	const asked = slices.filter(({ id, file }) =>
+		gate?.name === "approval"
+			? gate.evidence.some((line) => line.startsWith(`${file}: `))
+			: id === where.slice,
+	);
+	return asked.length > 0
+		? asked
+		: slices.filter((slice) => stoodCommit(slice) === null);
+};
+
+/** What the night chose for the slices that a person's step is about (night-notes.ts). */
 const nightTold = (
 	{ read, root, home, commonDir, commitOf, head }: ReturnType<typeof readNext>,
 	where: Where,
-	{ gate }: Step,
+	step: Step,
 ): Told => {
 	const { features } = read.parts;
 	const all: readonly FeatureView[] = Array.isArray(features) ? features : [];
 	const feature = all.find(({ slug }) => slug === where.feature);
 	if (feature === undefined) return NOTHING_TOLD;
-	const asked = feature.slices.filter(({ id, file }) =>
-		gate?.name === "approval"
-			? gate.evidence.some((line) => line.startsWith(`${file}: `))
-			: id === where.slice,
-	);
-	const slices =
-		asked.length > 0
-			? asked
-			: feature.slices.filter((slice) => stoodCommit(slice) === null);
+	const slices = slicesAsked(feature, where, step);
 	const branch = slices.length === 1 ? slices[0]?.build_branch : undefined;
 	const built = branch === undefined ? null : commitOf(`refs/heads/${branch}`);
 	const about = { commonDir, root, home, feature, slices };

@@ -60,7 +60,7 @@ import { realPosix } from "../skills/_shared/real-path.mjs";
 import { toEnvelope } from "./contract.ts";
 import { nextCommand, nextResult } from "./next.ts";
 import type { Choice as NightChoice } from "./night-choices.ts";
-import { choiceAt, ruleChoice } from "./night-notes.ts";
+import { choiceAt, fileOfChoice, ruleChoice } from "./night-notes.ts";
 import type { AbsPath } from "./packet-types.ts";
 import { dropAnswer, lateText, putAnswer, readAnswerOf } from "./run-answer.ts";
 import {
@@ -148,12 +148,12 @@ export const planAt = (root: AbsPath, args: readonly string[]): Plan => {
     of the night round and nothing changed since (night-notes.ts). */
 const turnedRound = (root: AbsPath, plan: Plan): Plan => {
 	const [n] = plan.choices.turned;
-	if (plan.kind !== "person" || n === undefined || plan.choices.open.length > 0)
-		return plan;
-	const { what, took, ruling } = choiceAt(readRepo(root).commonDir, n);
+	if (n === undefined || plan.choices.open.length > 0) return plan;
+	const choice = choiceAt(readRepo(root).commonDir, n);
+	const { what, took, ruling } = choice;
 	const work = plan.toApprove
 		? reviewContract(root, plan)
-		: withImplement(plan);
+		: withImplement(plan, plan.slice_file ?? fileOfChoice(root, choice));
 	if (work === null || ruling?.ruled !== "turn") return plan;
 	return {
 		...work,
@@ -161,10 +161,11 @@ const turnedRound = (root: AbsPath, plan: Plan): Plan => {
 	};
 };
 
-const withImplement = (plan: Plan): Plan | null => {
-	if (plan.kind !== "person" || plan.slice_file === null) return null;
+/** The session that works on the slice `file` in place of a person's step `plan`. */
+const withImplement = (plan: Plan, file: string | null): Plan | null => {
+	if (plan.kind !== "person" || file === null) return null;
 	const { kind: _, decision: __, ...rest } = plan;
-	const next = `/odin:implement ${plan.slice_file}`;
+	const next = `/odin:implement ${file}`;
 	return { ...rest, kind: "agent", stage: "implement", next };
 };
 
@@ -617,6 +618,16 @@ const settledIn = (root: AbsPath, decision: Decision): string | null => {
 	return isOpen ? null : picked;
 };
 
+/** Keeps the word of the developer on a product choice of the night, when `chosen` is one. */
+const keepRuling = (
+	path: string,
+	{ night }: Decision,
+	chosen: Choice | null,
+): void => {
+	const to = chosen?.to;
+	if (night !== undefined && to !== undefined) ruleChoice(path, night, to);
+};
+
 /** Whether the label `picked` settles the product choice of the night that is asked. */
 export const isRuling = (decision: Decision, picked: string): boolean =>
 	choicePicked(decision, picked)?.to !== undefined;
@@ -815,8 +826,7 @@ export const keepDecision = (
 	}
 	const { last, picked } = found;
 	const chosen = choiceOf(decision, picked, given);
-	if (decision.night !== undefined && chosen?.to !== undefined)
-		ruleChoice(path, decision.night, chosen.to);
+	keepRuling(path, decision, chosen);
 	const owner = readRepo(path);
 	const kept = keptAs(found, { path, decision, chosen });
 	putAnswer(owner, withKept(kept, carriedBy(kept, readAnswerOf(owner).last)));

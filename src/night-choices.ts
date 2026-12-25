@@ -13,6 +13,7 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { refuseLinks } from "../skills/_shared/link-check.mjs";
 import { problemOf } from "../skills/_shared/night.mjs";
+import type { AbsPath } from "./packet-types.ts";
 
 /** In the order they are told: a product choice is the one that most needs a look. */
 export const KINDS = ["product", "finding", "procedure"] as const;
@@ -55,7 +56,7 @@ export type Choice = Given & {
 
 const CHOICES = "odin/night/choices";
 
-const folderOf = (common: string): string => {
+const folderOf = (common: AbsPath): AbsPath => {
 	refuseLinks(common, CHOICES);
 	return join(common, CHOICES);
 };
@@ -63,7 +64,7 @@ const folderOf = (common: string): string => {
 const FILE = /^([1-9]\d*)\.json$/;
 
 /** The numbers of the choices, in order; none without a folder. */
-const numbersIn = (common: string): number[] => {
+const numbersIn = (common: AbsPath): number[] => {
 	const folder = folderOf(common);
 	try {
 		return readdirSync(folder)
@@ -77,7 +78,7 @@ const numbersIn = (common: string): number[] => {
 };
 
 /** Whether a night ever took a choice in the repository. */
-export const hasChoices = (common: string): boolean =>
+export const hasChoices = (common: AbsPath): boolean =>
 	numbersIn(common).length > 0;
 
 const isObject = (value: unknown): value is { readonly [f: string]: unknown } =>
@@ -108,7 +109,7 @@ const isRuling = (value: unknown): value is Ruling =>
 /** What `file` holds, or null when it is not there; throws when it cannot be read or is
     not what `isIt` takes. */
 const readAs = <T>(
-	file: string,
+	file: AbsPath,
 	isIt: (value: unknown) => value is T,
 ): T | null => {
 	try {
@@ -125,7 +126,7 @@ const readAs = <T>(
 /** Every choice in order, and why each that cannot be read cannot. Throws when the folder
     itself cannot be read. */
 export const readChoices = (
-	common: string,
+	common: AbsPath,
 ): { readonly choices: readonly Choice[]; readonly problems: string[] } => {
 	const folder = folderOf(common);
 	const problems: string[] = [];
@@ -143,7 +144,7 @@ export const readChoices = (
 };
 
 /** Keeps `given` and returns its number. Throws when it cannot be written. */
-export const addChoice = (common: string, given: Given): number => {
+export const addChoice = (common: AbsPath, given: Given): number => {
 	const folder = folderOf(common);
 	mkdirSync(folder, { recursive: true });
 	const text = `${JSON.stringify({ version: 1, at: new Date().toISOString(), ...given })}\n`;
@@ -160,7 +161,7 @@ export const addChoice = (common: string, given: Given): number => {
 
 /** Keeps what the developer said of the choice `n`; a later word takes the place of an
     earlier one. */
-export const ruleOn = (common: string, n: number, ruling: Ruling): void =>
+export const ruleOn = (common: AbsPath, n: number, ruling: Ruling): void =>
 	writeFileSync(
 		join(folderOf(common), `${n}.ruled.json`),
 		`${JSON.stringify({ at: new Date().toISOString(), ...ruling })}\n`,

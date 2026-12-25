@@ -15,7 +15,8 @@
 // (run-decision.ts), and `odin accept` and `odin approve record` refuse while one is open,
 // or was turned round and nothing changed since (choiceStop).
 //
-// Importable: nightNotes, waitingChoices, choiceStop, askFor, choiceAt, ruleChoice, NightAsk.
+// Importable: nightNotes, waitingChoices, choiceStop, askFor, choiceAt, fileOfChoice,
+// ruleChoice, NightAsk.
 
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -229,6 +230,19 @@ export const choiceAt = (commonDir: string, n: number): Choice => {
 	return found;
 };
 
+/** The slice file (absolute) that the choice is about, or null when it has none. */
+export const fileOfChoice = (
+	cwd: string,
+	{ feature: slug, slice: id }: Choice,
+): string | null => {
+	const { home, parts } = readStatus(cwd);
+	const { features } = parts;
+	const all: readonly FeatureView[] = Array.isArray(features) ? features : [];
+	const feature = all.find((one) => one.slug === slug);
+	const slice = feature?.slices.find((one) => one.id === id);
+	return slice === undefined ? null : realPosix(join(home, slice.file));
+};
+
 /** Keeps what the developer said in the worktree at `cwd` of the choice `n`: `to` is the
     option they want instead, null to keep it. */
 export const ruleChoice = (cwd: string, n: number, to: string | null): void => {
@@ -239,12 +253,8 @@ export const ruleChoice = (cwd: string, n: number, to: string | null): void => {
 		ruleOn(commonDir, n, { ruled: "keep" });
 		return;
 	}
-	const { features } = read.parts;
-	const all: readonly FeatureView[] = Array.isArray(features) ? features : [];
-	const feature = all.find(({ slug }) => slug === choice.feature);
-	const slice = feature?.slices.find(({ id }) => id === choice.slice);
-	const ask =
-		slice === undefined ? null : askFor(read, join(read.home, slice.file));
+	const file = fileOfChoice(cwd, choice);
+	const ask = file === null ? null : askFor(read, file);
 	ruleOn(commonDir, n, {
 		...{ ruled: "turn", to },
 		commit: ask?.tip ?? tipOf(root, undefined),

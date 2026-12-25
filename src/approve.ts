@@ -23,7 +23,7 @@ import {
 } from "./contract.ts";
 import { hasChoices } from "./night-choices.ts";
 import { askFor, choiceStop } from "./night-notes.ts";
-import { nightRefusal } from "./night-own.ts";
+import { refuseAtNight } from "./night-own.ts";
 import { readStatus } from "./status-read.ts";
 
 const USAGE = "odin approve check|record <path> [--slice <id>]...";
@@ -133,6 +133,13 @@ const choiceRefusal = (artifact: string, cwd: string): string | null => {
 	return why === null ? null : `nothing was recorded: ${why}`;
 };
 
+/** Throws when the approval of `artifact` may not be recorded now. */
+const refuseRecord = (artifact: string, cwd: string): void => {
+	refuseAtNight({ kind: "approve", file: artifact, cwd });
+	const refusal = choiceRefusal(artifact, cwd);
+	if (refusal !== null) throw new Error(refusal);
+};
+
 export const approveCommand: Command = {
 	name: "approve",
 	summary:
@@ -143,12 +150,7 @@ export const approveCommand: Command = {
 	run: (args, { cwd }) => {
 		const { action, file, slices } = parse(args);
 		const artifact = approvalFile(file, cwd);
-		const refusal =
-			action === "check"
-				? null
-				: (nightRefusal({ kind: "approve", file: artifact, cwd }) ??
-					choiceRefusal(artifact, cwd));
-		if (refusal !== null) throw new Error(refusal);
+		if (action === "record") refuseRecord(artifact, cwd);
 		const result =
 			action === "check"
 				? checkApproval(artifact, cwd)

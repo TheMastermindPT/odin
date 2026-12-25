@@ -839,7 +839,8 @@ const moreOrFinish = (end: Ending): Step =>
 const laterOwed = (end: Ending): Step | null => {
 	const { later, toAccept, isSupposed = false } = end;
 	const waits = toAccept.length > 0;
-	if (later === null || (waits && !isSupposed)) return null;
+	if (later === null) return null;
+	if (waits && !isSupposed) return null;
 	const before = waits
 		? `${toAccept.join(", ")} would be accepted`
 		: "every slice file is accepted";

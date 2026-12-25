@@ -4,7 +4,7 @@
 // before they went to sleep. The rules of the night tell the session the same
 // (run-night.ts); this holds when it does not listen. By day nothing is different.
 //
-// Importable: nightRefusal.
+// Importable: refuseAtNight.
 
 import { provenanceFor } from "../skills/_shared/approval.mjs";
 import { nightAround, nightHome } from "../skills/_shared/night.mjs";
@@ -24,19 +24,20 @@ type Wanted = {
 	readonly cwd: string;
 };
 
-/** Why the call may not record what it wants, or null when it may. */
-export const nightRefusal = (
-	{ kind, file, cwd }: Wanted,
-	env = process.env,
-): string | null => {
-	if (env.ODIN_RUN !== "1") return null;
+/** Whether the call comes from a session of `odin run` while the night is on. */
+const isAtNight = (cwd: string): boolean => {
+	if (process.env.ODIN_RUN !== "1") return false;
 	const { common } = nightHome(cwd);
-	if (common === undefined || !nightAround(common).on) return null;
+	return common !== undefined && nightAround(common).on;
+};
+
+/** Throws when the call may not record what it wants. */
+export const refuseAtNight = ({ kind, file, cwd }: Wanted): void => {
+	if (!isAtNight(cwd)) return;
 	const { provenance } = provenanceFor(file, cwd, { kind });
-	const isYes = provenance?.questions.some(({ answer }) =>
-		YES[kind].test(answer ?? ""),
+	const answers = provenance?.questions ?? [];
+	if (answers.some(({ answer }) => YES[kind].test(answer ?? ""))) return;
+	throw new Error(
+		`the night is on, and an ${WHAT[kind]} is only ever the developer's: nothing was recorded. End your turn; odin run asks them in the morning`,
 	);
-	return isYes === true
-		? null
-		: `the night is on, and an ${WHAT[kind]} is only ever the developer's: nothing was recorded. End your turn; odin run asks them in the morning`;
 };

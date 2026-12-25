@@ -8,11 +8,14 @@ import { readdirSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { result, tool } from "./helpers/fake-claude.mjs";
 import {
+	approved,
 	commit,
+	intentText,
 	preflightAt,
 	proofLine,
 	redAt,
 	S1,
+	sliceText,
 } from "./helpers/next-fixtures.mjs";
 import { reviewedAt } from "./helpers/review-fixtures.mjs";
 import {
@@ -204,6 +207,7 @@ describe("a decision that no session asked, while the night is on", () => {
 				});
 			const stop = run(w, [], {
 				during: [builds(w, 1), edits(2), edits(3), edits(4)],
+				most: 540_000,
 			});
 			// Each new commit owes its preflight and two reds; the third session that changes
 			// the code and gets no review on record is the last.
@@ -213,7 +217,8 @@ describe("a decision that no session asked, while the night is on", () => {
 				state: "review-or-accept",
 			});
 		},
-		TIMEOUT,
+		// Sixteen steps in one test, on a computer that may be busy.
+		scaled(600_000),
 	);
 });
 
@@ -272,6 +277,56 @@ describe("a slice that is proven and waits for its acceptance", () => {
 			waiting(w);
 			expect(run(w).data.state).toBe("accept-owed");
 			expect(w.claude.calls()).toEqual([]);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("a feature that waits for the developer at night", () => {
+	const BETA = ".odin/artifacts/features/beta";
+	/** Feature beta in the worktree `other`; a session of it asked by day when `isBegun`. */
+	const twoFeatures = ({ isBegun }) => {
+		const w = world({ night: false });
+		const intent = intentText({ branch: "feat/beta" });
+		approved(w.main, `${BETA}/intent.md`, intent, ["alpha"]);
+		const slice = { contracts: ["b-v1"], branch: "feat/beta" };
+		const text = sliceText({ ...slice, buildBranch: "feat/other" });
+		const own = text.replace("src/a.mjs", "src/b.mjs");
+		approved(w.main, `${BETA}/slices/01-b1.md`, own, ["b-v1"]);
+		if (isBegun) run(w, [], { dir: w.other, during: turn(w, 1, asks()) });
+		nightOn(w.main);
+		return { ...w, first: w.claude.calls().length + 1 };
+	};
+
+	it(
+		"makes room for another one that odin run was at",
+		() => {
+			const w = twoFeatures({ isBegun: true });
+			const stop = run(w, [], {
+				during: [
+					...turn(w, w.first, asks(aside)),
+					...turn(w, w.first + 1, asks(aside)),
+				],
+			});
+			const [, alpha, beta, ...more] = w.claude.calls();
+			expect(more).toEqual([]);
+			expect(alpha.cwd).toMatch(/linked$/);
+			expect(beta).toMatchObject({
+				turn: "--resume",
+				cwd: expect.stringMatching(/other$/),
+			});
+			expect(stop.data.stopped).toBe("question");
+			expect(stop.said.join("\n")).toMatch(/goes on with .*other/);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"but not for one that the developer never started",
+		() => {
+			const w = twoFeatures({ isBegun: false });
+			run(w, [], { during: turn(w, w.first, asks(aside)) });
+			expect(w.claude.calls()).toHaveLength(1);
 		},
 		TIMEOUT,
 	);

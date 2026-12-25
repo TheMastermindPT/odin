@@ -77,15 +77,15 @@ export const build = (w) => {
 
 /** `odin run ...args` in `dir`, `late` ms from now; `during` is one act per wait, one that
     gives false is done again at the next, and `wait` stands for the wait that Ctrl+C can
-    end. */
+    end. A run that takes more than `most` ms is a failed test. */
 export const run = (
 	w,
 	args = [],
-	{ dir = w.dir, during = [], late = 0, wait } = {},
+	{ dir = w.dir, during = [], late = 0, wait, most = 200_000 } = {},
 ) => {
 	const said = [];
 	const left = [...during];
-	const end = Date.now() + scaled(200_000);
+	const end = Date.now() + scaled(most);
 	const outcome = runFeature(args, {
 		cwd: dir,
 		env: w.claude.env,

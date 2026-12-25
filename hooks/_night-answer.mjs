@@ -97,8 +97,9 @@ export const runAnswer = ({ input, decide, outward }) => {
 	const night = nightAt(eventCwd(input));
 	if (!night.on) return null;
 	const actions = leaving(outward(decide()));
+	if (actions.length === 0) return null;
 	const isCross = actions.every(({ kind }) => kind === CROSS);
-	if (actions.length === 0 || (isCross && night.cross === true)) return null;
+	if (isCross && night.cross === true) return null;
 	const text = postponedText(input, actions, night);
 	return deny(isCross ? `${text} ${WITHOUT_CROSS}` : text);
 };
