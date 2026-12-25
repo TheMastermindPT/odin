@@ -18,7 +18,7 @@ broken gate, never a pass: keep its `diagnostics` and stop.
 owns how each verdict is reported). `--repeat <n>` (1 to 5, placed before the
 line) runs it n times, each in a fresh scratch copy; a test red in some runs
 only is `flaky`, never proof either.
-When a slice adds or updates a shared test-support helper that its new tests import (reported as `not overlaid`), pass `--support <path>` (repeatable, changed test-support files only) to overlay that helper explicitly and record it in `data.support_overlaid`.
+When a slice adds or updates a shared test-support helper that its new tests import (reported as `not overlaid`), pass `--support <path>` (repeatable, changed test-support files only) to overlay that helper explicitly and record it in `data.support_overlaid`. One inside `src` may need a `Test support:` line of the contract (`test-contract-authoring.md`).
 A red proof has two halves, and `odin reprove-red` runs both: the test fails on the base,
 and it passes on the slice commit, in a clean copy of it. A test that fails on the commit
 is `changes-required`; one nobody can tell is `uncertain`, its `green_why` saying why and

@@ -31,7 +31,8 @@
 // swallows another record. appendProof returns null, or the diagnostic of a failed
 // append; it never throws.
 //
-// Importable: appendProof, pluginVersion, sliceIdOf, unwrittenTests, ProofPlace.
+// Importable: appendProof, pluginVersion, sliceIdOf, unwrittenTests, namedSupport,
+// ProofPlace.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -44,6 +45,7 @@ import {
 	type ContractBehavior,
 	contractHash,
 	contractSections,
+	contractSupport,
 	parseTestContract,
 } from "../skills/_shared/test-contract.mjs";
 import { isTitledBy } from "../skills/_shared/test-titles.mjs";
@@ -368,6 +370,20 @@ export const unwrittenTests = (
 		(b) => b.tests,
 	);
 	return ids.filter((id) => !tests.some(isWritten(testIdOf(id))));
+};
+
+/** The files the `Test support:` lines of the run's contract name; none when its slice or
+    contract cannot be told. */
+export const namedSupport = (
+	input: Pick<AppendInput, "cwd" | "proof" | "commit">,
+): readonly string[] => {
+	const slice = sliceAt(input, gitAt(input.cwd));
+	if (slice === null || slice.id === null) return [];
+	try {
+		return contractSupport(readFileSync(slice.file, "utf-8"), slice.id);
+	} catch {
+		return [];
+	}
 };
 
 /** `whole` of a run that names no test, with the language it took; no field for any

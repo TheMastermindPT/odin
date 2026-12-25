@@ -94,7 +94,12 @@ import {
 	HALF_STATES,
 } from "./green-half.ts";
 import { reproveNext } from "./next-step.ts";
-import { type ProofPlace, sliceIdOf, unwrittenTests } from "./proof-log.ts";
+import {
+	namedSupport,
+	type ProofPlace,
+	sliceIdOf,
+	unwrittenTests,
+} from "./proof-log.ts";
 import {
 	brokenFollowUp,
 	type FollowUp,
@@ -306,10 +311,16 @@ const summaryOf = (result: ReproveResult): string => {
 	return `reprove-red ${result.outcome} at ${result.commit.slice(0, 12)}: ${named || "no named test"}${child}${old}`;
 };
 
-/** The helper's call, one its parser rejects thrown as a UsageError. */
-const openOf = (args: readonly string[], cwd: string) => {
+/** The helper's call, one its parser rejects thrown as a UsageError; `proof` tells the
+    slice whose contract may name test support. */
+const openOf = (
+	args: readonly string[],
+	{ cwd, proof }: { readonly cwd: string; readonly proof: ProofPlace },
+) => {
+	const contractSupport = (commit: string) =>
+		namedSupport({ cwd, proof, commit });
 	try {
-		return openReprove({ args, cwd });
+		return openReprove({ args, cwd, contractSupport });
 	} catch (error) {
 		if (error instanceof ReproveUsageError) throw new UsageError(error.message);
 		throw error;
@@ -412,9 +423,10 @@ export const reproveRedCommand: Command = {
 		const place = named ?? placeFileOf(sliceFile);
 		const recorded = placeOf(args, place);
 		const result = recordRun({ cwd, place: recorded, usage: USAGE }, () => {
-			const { red, green } = openOf(args, cwd);
+			const at = { cwd, proof: recorded.proof };
+			const { red, green } = openOf(args, at);
 			const run = red();
-			const plan = followUpsOf(run, (words) => openOf(words, cwd).red());
+			const plan = followUpsOf(run, (words) => openOf(words, at).red());
 			const unwritten = (ids: readonly string[]) =>
 				unwrittenTests({ cwd, proof: recorded.proof, commit: run.commit }, ids);
 			return {

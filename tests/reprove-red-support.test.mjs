@@ -6,7 +6,8 @@
 // and recorded in `data.support_overlaid`, and every other changed support file stays
 // at its base version, named in a `diagnostic: not overlaid:` line. Only a changed,
 // committed support file of the run's language is accepted; any other path is a broken
-// call naming the path and the rule.
+// call naming the path and the rule. When a helper inside `src` is accepted is pinned in
+// tests/reprove-red-src-support.test.mjs.
 // The recorder stands in for the runner, except in the issue's repro, which runs real
 // pytest in the zoo's shared venv (fixtures/zoo/python.mjs): without uv and a Python it
 // skips, naming why, and with ODIN_ZOO_REQUIRE_PYTHON=1 (CI) it fails instead.
@@ -271,6 +272,11 @@ const jsOnly = (repo) => {
 	git(repo, "add", "-A");
 };
 
+/** The refusal of a file inside a `src` folder (reprove-red-src-support.test.mjs). */
+const unsure = (path, found) =>
+	`--support ${path}: cannot tell that this file in src is only test support (${found}); if it is, name it under its behavior in the slice's contract: "  - Test support: \`${path}\`"`;
+const ADDED = "the slice adds it, so the base does not show who uses it";
+
 describe("a --support path that is not a changed support file of the run is a broken call", () => {
 	it.each([
 		[
@@ -283,13 +289,13 @@ describe("a --support path that is not a changed support file of the run is a br
 			"production code under src/",
 			"src/pkg/mod.py",
 			undefined,
-			"--support src/pkg/mod.py: not support code for this run (only changed test-support files can be overlaid)",
+			unsure("src/pkg/mod.py", "its name does not say so"),
 		],
 		[
 			"a production file in a test folder under src/",
 			"src/demo/test/utils.py",
 			undefined,
-			"--support src/demo/test/utils.py: not support code for this run (only changed test-support files can be overlaid)",
+			unsure("src/demo/test/utils.py", "no test on the commit imports it"),
 		],
 		[
 			"a test file",
@@ -331,37 +337,37 @@ describe("a --support path that is not a changed support file of the run is a br
 			"support code in a src testing folder, in a Python run",
 			"src/demo/testing/utils.py",
 			undefined,
-			"--support src/demo/testing/utils.py: not support code for this run (only changed test-support files can be overlaid)",
+			unsure("src/demo/testing/utils.py", ADDED),
 		],
 		[
 			"support code in a src fixtures folder, in a Python run",
 			"src/demo/fixtures/store.py",
 			undefined,
-			"--support src/demo/fixtures/store.py: not support code for this run (only changed test-support files can be overlaid)",
+			unsure("src/demo/fixtures/store.py", ADDED),
 		],
 		[
 			"a JS helper in a src mocks folder, in a JS run",
 			"src/mocks/server.ts",
 			jsOnly,
-			"--support src/mocks/server.ts: not support code for this run (only changed test-support files can be overlaid)",
+			unsure("src/mocks/server.ts", ADDED),
 		],
 		[
 			"a JS helper in a src testing folder, in a JS run",
 			"src/testing/clock.ts",
 			jsOnly,
-			"--support src/testing/clock.ts: not support code for this run (only changed test-support files can be overlaid)",
+			unsure("src/testing/clock.ts", ADDED),
 		],
 		[
 			"a JS helper in a nested src testing folder, in a JS run",
 			"packages/app/src/testing/clock.ts",
 			jsOnly,
-			"--support packages/app/src/testing/clock.ts: not support code for this run (only changed test-support files can be overlaid)",
+			unsure("packages/app/src/testing/clock.ts", ADDED),
 		],
 		[
 			"production code under src/, in a JS run",
 			"src/cart.ts",
 			jsOnly,
-			"--support src/cart.ts: not support code for this run (only changed test-support files can be overlaid)",
+			unsure("src/cart.ts", "its name does not say so"),
 		],
 		[
 			"a test file, in a JS run",
@@ -373,7 +379,7 @@ describe("a --support path that is not a changed support file of the run is a br
 			"a JS helper in a test folder under src/, in a JS run",
 			"src/demo/tests/helpers.ts",
 			jsOnly,
-			"--support src/demo/tests/helpers.ts: not support code for this run (only changed test-support files can be overlaid)",
+			unsure("src/demo/tests/helpers.ts", ADDED),
 		],
 		[
 			"a JS helper in a Python run",

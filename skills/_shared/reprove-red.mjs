@@ -99,7 +99,8 @@
 // `not overlaid` line (reprove-support.mjs): a path that leaves the repository, that the
 // commit did not change, that is a deleted, symlink or submodule entry, or that is not
 // the run's support code (isPythonSupportCode in a Python run, isJsTestHelper in any
-// other) outside any `src` folder is a broken call. The result's `supportOverlaid` lists them, sorted.
+// other), inside a `src` folder surely so or named so in the slice's contract
+// (src-support.mjs), is a broken call. The result's `supportOverlaid` lists them, sorted.
 // A call that names tests (S3 report, issue draft 20261123-174308-8fd52ed1) keeps its
 // own log and report, named with a short hash of the named tests; in a Python run its
 // `{tests}` is only the named tests' pytest node ids. When the run is red while a named
@@ -195,6 +196,7 @@ import {
 import {
 	bucketOf,
 	fileUnshown,
+	fromRunRoot,
 	parseJunit,
 	pytestFaultReason,
 } from "./reprove-junit.mjs";
@@ -1009,6 +1011,16 @@ const outcomeOfLine = (runLine) =>
 const runLineOf = ({ outcome, broken }) =>
 	outcome === "broken" ? `${BROKEN_RUN}${broken}` : `result: ${outcome}`;
 
+/** The records of a run that is not Python's, each file named from the run folder
+    (fromRunRoot). A file of the run folder is one git holds there at the base or on the
+    commit. */
+const placedRecords = ({ selected, cwd, base, commit }, records) =>
+	fromRunRoot(records, selected, (path) =>
+		[base, commit].some(
+			(rev) => gitIn(cwd, ["ls-tree", "--name-only", rev, "--", path]) !== "",
+		),
+	);
+
 /** What follows `log:`: the report and the named tests' results (none when no test is
     named), the load failures, a whole-run diagnostic, the guard's child diagnostics and
     the run's outcome. The guard's line wins over pytest's in a Python run
@@ -1018,7 +1030,11 @@ const runLineOf = ({ outcome, broken }) =>
     Returns `{ outcome, report }`: the report read too, for the commit side (greenRun). */
 const runOutcome = (run) => {
 	const { reportFile, runDir, scratch } = run;
-	const report = readReport(reportFile, runDir, scratch, namedSources(run));
+	const read = readReport(reportFile, runDir, scratch, namedSources(run));
+	const report =
+		run.python || read.records === undefined
+			? read
+			: { ...read, records: placedRecords(run, read.records) };
 	return {
 		outcome: judgedOutcome(run, report, judgedLoads(run, report)),
 		report,
@@ -1255,8 +1271,9 @@ const sliceViewOf = (top, { from, commit }, config) =>
 	});
 
 /** Where and what a call re-proves: its revisions, the copy plan and the run's places,
-    every check of a broken call done before anything is built. */
-const prepare = (call, callerCwd) => {
+    every check of a broken call done before anything is built. `contractSupport` gives the
+    files the contract of the slice at a commit names as test support. */
+const prepare = (call, callerCwd, contractSupport) => {
 	const top = resolve(
 		callerCwd,
 		gitIn(callerCwd, ["rev-parse", "--show-toplevel"]).trim(),
@@ -1283,7 +1300,15 @@ const prepare = (call, callerCwd) => {
 		chosen: call.language,
 	});
 	const python = language === "python";
-	const overlay = supportOverlay(call.supports, { top, cwd, changes, python });
+	const trees = once(() => treesOf(top, base, commit));
+	const overlay = supportOverlay(call.supports, {
+		top,
+		cwd,
+		changes,
+		python,
+		trees,
+		contractSupport: () => contractSupport(commit),
+	});
 	const plan = languagePlan(changes, sliced, { runners, language, overlay });
 	const named = { commit, base, baseRev: call.base, named: call.tests };
 	const output = outputOf(cwd, named);
@@ -1462,10 +1487,12 @@ const launch = (call, prepared, { tag, build }) => {
 export const runReproveRed = (options) => openReprove(options).red();
 
 /** A call read and checked once: `red()` runs it at the base (runReproveRed), `green()`
-    runs the same tests on the commit itself (greenRun). One after the other. */
-export const openReprove = ({ args, cwd }) => {
+    runs the same tests on the commit itself (greenRun). One after the other.
+    `contractSupport` (a commit's sha in, paths out) is the caller's reader of the slice's
+    `Test support:` lines; without one, none is named. */
+export const openReprove = ({ args, cwd, contractSupport = () => [] }) => {
 	const call = parseArgs(args);
-	const prepared = prepare(call, cwdPath(cwd));
+	const prepared = prepare(call, cwdPath(cwd), contractSupport);
 	return {
 		red: () => redRun(args, call, prepared),
 		green: () => greenRun(call, prepared),

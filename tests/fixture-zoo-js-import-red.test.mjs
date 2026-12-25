@@ -280,6 +280,106 @@ describe("W3a S1: a Vitest spec importing a module the slice adds is red (import
 		ZOO_TIMEOUT,
 	);
 
+	/** The cart test in a file that also mocks another module, with the `vi` call `mock`:
+	    Vitest then writes the missing module's path from the Vite root. */
+	const mocking = (mock, spec = "../src/cart") =>
+		[
+			'import { expect, it, vi } from "vitest";',
+			`import { cart } from ${JSON.stringify(spec)};`,
+			`vi.${mock}("../src/rate", () => ({ rate: 2 }));`,
+			`it(${JSON.stringify(CART_TITLE)}, () => { expect(cart).toBe(1); });`,
+			"",
+		].join("\n");
+	const RATE = "export const rate = 1;\n";
+	const CART = "export const cart = 1;\n";
+	/** A slice adding `cart` in `folder`, its test calling `vi.<mock>`. */
+	const mockingSlice = (mock, { folder = "", spec, base = {} } = {}) =>
+		jsSlice({
+			folder,
+			base: { [under(folder, "src/rate.ts")]: RATE, ...base },
+			slice: {
+				[under(folder, "src/cart.ts")]: CART,
+				[under(folder, CART_TEST)]: mocking(mock, spec),
+			},
+		});
+
+	it.each(["mock", "doMock"])(
+		"a spec that calls vi.%s too is failed-import: the path Vitest writes from the Vite root is read",
+		(mock) => {
+			const { status, envelope } = reprove(mockingSlice(mock), [CART_ID]);
+			expect
+				.soft(envelope.data?.load_errors, JSON.stringify(envelope))
+				.toEqual([
+					expect.stringMatching(
+						/^tests\/cart\.test\.ts: Cannot find module '\/src\/cart' imported from .+ \(the slice adds src\/cart\.ts\)$/,
+					),
+				]);
+			expect.soft(envelope.data?.tests?.[0]?.bucket).toBe("failed-import");
+			expect.soft(envelope.verdict).toBe("acceptable");
+			expect.soft(status).toBe(0);
+		},
+		ZOO_TIMEOUT,
+	);
+
+	it(
+		"a spec that mocks, in the subfolder --in names, is failed-import",
+		() => {
+			const app = mockingSlice("mock", { folder: "web" });
+			const id = `web/${CART_ID}`;
+			const { envelope } = reprove(app, [id], { folder: "web" });
+			expect
+				.soft(envelope.data?.load_errors?.[0], JSON.stringify(envelope))
+				.toMatch(
+					/Cannot find module '\/src\/cart' .* \(the slice adds web\/src\/cart\.ts\)$/,
+				);
+			expect.soft(envelope.verdict).toBe("acceptable");
+		},
+		ZOO_TIMEOUT,
+	);
+
+	it.each([
+		["mocks", "mock"],
+		["mocks nothing", undefined],
+	])(
+		"a config at the top whose root is a subfolder, run from the top: a spec that %s is failed-import",
+		(_name, mock) => {
+			const file = `app/${CART_TEST}`;
+			const app = jsSlice({
+				base: {
+					"vitest.config.ts": 'export default { root: "app" };\n',
+					"app/src/rate.ts": RATE,
+				},
+				slice: {
+					"app/src/cart.ts": CART,
+					[file]: mock === undefined ? IMPORTS_CART : mocking(mock),
+				},
+			});
+			const { envelope } = reprove(app, [`${file}::${CART_TITLE}`]);
+			expect
+				.soft(envelope.data?.load_errors?.[0], JSON.stringify(envelope))
+				.toMatch(/ \(the slice adds app\/src\/cart\.ts\)$/);
+			expect.soft(envelope.data?.tests?.[0]?.bucket).toBe("failed-import");
+			expect.soft(envelope.verdict).toBe("acceptable");
+		},
+		ZOO_TIMEOUT,
+	);
+
+	it(
+		"a misspelt import in a spec that mocks stays failed-to-load, though Vite's cut path names the added file",
+		() => {
+			const app = mockingSlice("mock", { spec: "../../src/cart" });
+			const { envelope } = reprove(app, [CART_ID]);
+			expect
+				.soft(envelope.data?.load_errors?.[0], JSON.stringify(envelope))
+				.toMatch(
+					/Cannot find module '\/src\/cart' .* \(path escapes the repository: \.\.\/\.\.\/src\/cart\)$/,
+				);
+			expect.soft(envelope.data?.tests?.[0]?.bucket).toBe("failed-to-load");
+			expect.soft(envelope.verdict).toBe("changes-required");
+		},
+		ZOO_TIMEOUT,
+	);
+
 	it(
 		"example 4 (already true, pinned): a missing named export from an existing file is a TypeError, failed, acceptable",
 		() => {

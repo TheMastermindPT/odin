@@ -99,6 +99,14 @@ genuinely proves the slice (for example because a changed helper or fixture driv
 it), name its title on a `Test:` line (one of the first three titled forms below,
 such as `` `title` in `file` ``); a whole-file `Test:` line does not clear it.
 
+`odin reprove-red --support` takes a test helper inside a `src` folder by itself when
+its name says it is one, the base has it and only tests use it. Another may need a
+`Test support:` line under the behavior whose test imports it:
+``  - Test support: `src/cart-fake.ts` `` (more paths after `, `). Add it only when the
+command answers that it cannot tell whether the file is only test support, and only for
+a file that is: overlaid production code would prove nothing. Like any contract line it
+needs the developer's approval, and it never clears a file that production code imports.
+
 ### Test line grammar
 
 A `Test:` line (or each item under a `Tests:` line) is one or more clauses

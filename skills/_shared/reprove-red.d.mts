@@ -158,7 +158,12 @@ export type GreenRun = Pick<
 
 /** One call read once: its run at the base, and its run on the commit. A broken call
     throws here; a run that cannot be made throws in its own call. */
-export declare const openReprove: (options: ReproveOptions) => {
+export declare const openReprove: (
+	options: ReproveOptions & {
+		/** The files the contract of the slice at a commit names as test support. */
+		readonly contractSupport?: (commit: string) => readonly string[];
+	},
+) => {
 	readonly red: () => ReproveResult;
 	readonly green: () => GreenRun;
 };

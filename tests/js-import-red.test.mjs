@@ -358,6 +358,99 @@ describe("JS import red: everything else stays not red, its reason named (B2)", 
 	});
 });
 
+describe("JS import red: a path Vitest writes from the Vite root (a file that calls vi.mock)", () => {
+	const MOCK = 'vi.mock("../src/rate", () => ({}));\n';
+	/** The judgement of `/src/cart`, or `spec`, missing from a spec holding `imports`. */
+	const rooted = (
+		imports,
+		{ spec = "/src/cart", at = "tests/cart.test.ts", added = "src/cart.ts" },
+	) =>
+		judgeOne(
+			load("tests/cart.test.ts", nodeMissing(spec, `${SLASHED}/${at}`)),
+			treesOf({ added: { [added]: "", [at]: `${imports}\n${MOCK}` } }),
+		);
+
+	it.each([
+		["the run folder is the root", 'import { cart } from "../src/cart";', {}],
+		[
+			"a .js specifier of an added .ts file",
+			'import { cart } from "../src/cart.js";',
+			{ spec: "/src/cart.js" },
+		],
+		[
+			"the root is a subfolder",
+			'import { cart } from "../src/cart";',
+			{ at: "app/tests/cart.test.ts", added: "app/src/cart.ts" },
+		],
+		[
+			"the file is beside a root that is a subfolder",
+			'import { cart } from "../../lib/cart";',
+			{
+				spec: "/lib/cart",
+				at: "packages/app/cart.test.ts",
+				added: "lib/cart.ts",
+			},
+		],
+	])("red, the added file named: %s", (_name, imports, options) => {
+		const judged = rooted(imports, options);
+		expect(judged.lines[0]).toContain(
+			`(the slice adds ${options.added ?? "src/cart.ts"})`,
+		);
+		expect(judged.red).toBe(true);
+	});
+
+	it("a misspelt ../ that Vite cuts at its root is not red, though the cut path names an added file", () => {
+		const judged = rooted('import { cart } from "../../src/cart";', {});
+		expect(judged.red).toBe(false);
+		expect(judged.lines[0]).toContain(
+			"(path escapes the repository: ../../src/cart)",
+		);
+	});
+
+	it("two specifiers of the file that could both be the path are not red: which one is missing cannot be told", () => {
+		const judged = rooted(
+			'import { cart } from "../../src/cart";\nvi.mock("../src/cart");',
+			{ at: "app/tests/cart.test.ts", added: "app/src/cart.ts" },
+		);
+		expect(judged.red).toBe(false);
+		expect(judged.lines[0]).toContain(
+			"(/src/cart could be ../../src/cart or ../src/cart)",
+		);
+	});
+
+	it.each([
+		["a path no relative import of the file names", 'import "/src/cart";'],
+		["a path only a longer name ends in", 'import "../src/mycart";'],
+		[
+			"a path the file writes itself, beside a relative one",
+			'import "/src/cart";\nvi.mock("../src/cart");',
+		],
+	])("%s stays an absolute path outside the scratch copy", (_name, imports) => {
+		const judged = rooted(imports, {});
+		expect(judged.red).toBe(false);
+		expect(judged.lines[0]).toContain(
+			"(absolute path outside the scratch copy: /src/cart)",
+		);
+	});
+
+	it("a module that exists at the base, or that the slice does not add, is not red", () => {
+		const imports = 'import { cart } from "../src/cart";';
+		expect(rooted(imports, { added: "src/other.ts" }).lines[0]).toContain(
+			"(not a file the slice adds: src/cart)",
+		);
+		const spec = "tests/cart.test.ts";
+		const judged = judgeOne(
+			load(spec, nodeMissing("/src/cart")),
+			treesOf({
+				base: { "src/cart.cts": "" },
+				added: { "src/cart.ts": "", [spec]: imports },
+			}),
+		);
+		expect(judged.red).toBe(false);
+		expect(judged.lines[0]).toContain("(exists at the base: src/cart.cts)");
+	});
+});
+
 describe("JS import red: a native ESM missing export (precedence 3)", () => {
 	const missingExport = (name) =>
 		`SyntaxError: The requested module '../src/cart.js' does not provide an export named '${name}'`;
@@ -504,7 +597,7 @@ describe("issue #11: un-overlaid JS/TS test-support files are not import red", (
 		});
 	});
 
-	it("un-overlaid support file under src/ (added file and added export) does not recommend --support", () => {
+	it("un-overlaid support file under src/ (added file and added export) says when --support takes it", () => {
 		const addedTrees = treesOf({
 			added: { "src/testing/helpers.ts": "export const newStub = () => 2;\n" },
 		});
@@ -520,7 +613,7 @@ describe("issue #11: un-overlaid JS/TS test-support files are not import red", (
 			red: false,
 			redFiles: new Set(),
 			lines: [
-				`load-error: tests/mod.test.ts: ${missingFile} (un-overlaid test-support file src/testing/helpers.ts (under src/, cannot be overlaid with --support))`,
+				`load-error: tests/mod.test.ts: ${missingFile} (un-overlaid test-support file src/testing/helpers.ts: --support src/testing/helpers.ts overlays it when only tests use it or the slice's contract names it)`,
 			],
 		});
 		expect(judgedAdded.lines[0]).not.toContain("re-run with --support");
@@ -547,7 +640,7 @@ describe("issue #11: un-overlaid JS/TS test-support files are not import red", (
 			red: false,
 			redFiles: new Set(),
 			lines: [
-				`load-error: tests/mod.test.ts: ${missingExport} (un-overlaid test-support file src/testing/helpers.ts (under src/, cannot be overlaid with --support))`,
+				`load-error: tests/mod.test.ts: ${missingExport} (un-overlaid test-support file src/testing/helpers.ts: --support src/testing/helpers.ts overlays it when only tests use it or the slice's contract names it)`,
 			],
 		});
 		expect(judgedExport.lines[0]).not.toContain("re-run with --support");

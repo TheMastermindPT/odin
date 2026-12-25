@@ -2,10 +2,11 @@
 // records of a JUnit report (parseJunit), a pytest load failure's one-line reason
 // (pytestFaultReason), a named test's bucket among a report's records (bucketOf),
 // found by its path's dialect (pytest's dotted classnames, or the file path vitest, jest
-// and Playwright write), and whether they show a whole test file passing (fileUnshown).
+// and Playwright write), the records of a runner whose root is a subfolder placed from the
+// run folder (fromRunRoot), and whether they show a whole test file passing (fileUnshown).
 // No judgment of failure reasons: that is import-red.mjs's and js-import-red.mjs's.
 //
-// Importable: parseJunit, pytestFaultReason, bucketOf, fileUnshown.
+// Importable: parseJunit, fromRunRoot, pytestFaultReason, bucketOf, fileUnshown.
 
 import { firstLine } from "./playwright-report.mjs";
 import { extOf } from "./source-vocab.mjs";
@@ -65,6 +66,31 @@ export const parseJunit = (text) => {
 				body: decode(fault[3] ?? ""),
 			},
 			skipped: /<skipped\b/.test(body),
+		};
+	});
+};
+
+/** A JUnit report's `records` with the file each names read from the run folder: Vitest
+    writes it from its root, which a config may put in a subfolder (`root: "app"`, so
+    `app/tests/a.test.ts` reads `tests/a.test.ts`). Such a name is taken for the one file
+    of `selected` (the files the run was given) that ends in it, unless it is a file of
+    the run folder itself (`isFile`). */
+export const fromRunRoot = (records, selected, isFile) => {
+	const places = new Map();
+	const placeOf = (name) => {
+		const ending = selected.filter((path) => path.endsWith(`/${name}`));
+		const isOwn = ending.length !== 1 || selected.includes(name);
+		return isOwn || isFile(name) ? name : ending[0];
+	};
+	return records.map((record) => {
+		const { classname, name } = record;
+		if (!places.has(classname)) places.set(classname, placeOf(classname));
+		const place = places.get(classname);
+		if (place === classname) return record;
+		return {
+			...record,
+			classname: place,
+			name: name === classname ? place : name,
 		};
 	});
 };

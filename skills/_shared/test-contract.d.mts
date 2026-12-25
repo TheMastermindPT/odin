@@ -29,6 +29,12 @@ export type ContractBehavior = {
 /** The sha256 of the contract's behavior and TDD-exempt bullets. */
 export declare const contractHash: (text: string, sliceId: string) => string;
 
+/** The files the contract's `Test support:` lines name. */
+export declare const contractSupport: (
+	text: string,
+	sliceId: string,
+) => readonly string[];
+
 export declare const parseTestContract: (
 	text: string,
 	sliceId: string,

@@ -4,6 +4,15 @@ All notable changes to Odin are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **`odin reprove-red --support` for a test helper inside `src`:** it is taken when it is surely test support: its name says so (a fake, stub, mock, fixture or test helper), it exists at the base, a test imports it, and nothing but tests and other such helpers uses it at the base or on the commit. When Odin cannot tell, the refusal says what it found and gives the contract line that settles it, ``Test support: `<path>` `` under a behavior. A file that production code imports is never taken.
+
+### Fixed
+
+- **A Vitest test file that calls `vi.mock` or `vi.doMock`:** Vitest then writes the path of a missing module from its root (`/src/cart`), and `odin reprove-red` took it for a path outside the scratch copy, so a true red read as `failed-to-load`. The path is now read from the imports of the test file itself, so a misspelt import still never counts as the slice's red.
+- **A Vitest config whose `root` is a subfolder, run from the folder above:** `odin reprove-red` now finds the named tests in the report, where they read `not-found` before.
+
 ## [0.4.0] - 2026-12-24
 
 ### Added
