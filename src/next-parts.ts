@@ -5,7 +5,7 @@
 // feature folder is slice-owed), build-owed, the base of a first slice
 // (call-context.ts integrationBase) and the preflight call that names a built slice.
 //
-// Importable: Where, Placed, Call, Suppose, SUPPOSED, NORMAL, placed, statusStop, buildOwed, noCommitPast,
+// Importable: Where, Placed, Call, Suppose, SUPPOSED, TRIAL_NOTE, NORMAL, placed, statusStop, buildOwed, noCommitPast,
 // firstBase,
 // laterSlice, preflightCall.
 
@@ -57,6 +57,8 @@ export type Suppose = {
 
 /** How the note begins that says what was supposed. */
 export const SUPPOSED = "supposed: ";
+/** And, after that, how the one about a contract does. */
+export const TRIAL_NOTE = "the contract of ";
 
 export const NORMAL: Lane = { fast: false, from: [] };
 

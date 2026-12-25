@@ -38,6 +38,7 @@ import {
 	SUPPOSED,
 	type Suppose,
 	statusStop,
+	TRIAL_NOTE,
 	type Where,
 } from "./next-parts.ts";
 import type { Lane, NextReads } from "./next-read.ts";
@@ -606,7 +607,7 @@ const supposedApproved = (
 	const slices = feature.slices.map((slice): SliceView => {
 		if (!wanted.has(slice) || approvalOwed(slice) !== "approve") return slice;
 		r.notes.add(
-			`${SUPPOSED}the contract of ${slice.id} is not approved: what is built on it is a trial, until the developer approves it`,
+			`${SUPPOSED}${TRIAL_NOTE}${slice.id} is not approved: what is built on it is a trial, until the developer approves it`,
 		);
 		return { ...slice, approval: "matches" };
 	});

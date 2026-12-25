@@ -78,6 +78,7 @@ import {
 	WhichFeature,
 } from "./run-step.ts";
 import { worktreeFlag } from "./run-target.ts";
+import { trialIn } from "./run-trial.ts";
 import { atStart, headOf } from "./run-uncommitted.ts";
 import { type Repo, readRepo } from "./status-git.ts";
 
@@ -125,8 +126,26 @@ export type Idle = {
 /** What `odin next ...args` says in the worktree at `root`, checked (run-step.ts). A panel
     of `odin run` itself that is still open, or was when its window closed, hides nothing
     (run-panels.ts). */
-export const planAt = (root: AbsPath, args: readonly string[]): Plan =>
+export const planAt = (root: AbsPath, args: readonly string[]): Plan => {
+	const plan = stepAt(root, args);
+	const trial = trialIn(root, plan);
+	return trial === null ? plan : (beforeTrial(root, args, trial) ?? plan);
+};
+
+const stepAt = (root: AbsPath, args: readonly string[]): Plan =>
 	planOf(toEnvelope(nextCommand, nextResult(args, root, isOwnPanel)));
+
+/** The decision about the slices before the `trial` (run-trial.ts), which come before its
+    contract: a trial stands on them. Null when they owe none. */
+const beforeTrial = (
+	root: AbsPath,
+	args: readonly string[],
+	trial: string,
+): Plan | null => {
+	const plan = stepAt(root, [...args, "--suppose-approved", trial]);
+	const isBefore = plan.label !== `${plan.feature} ${trial}`;
+	return plan.kind === "person" && isBefore ? plan : null;
+};
 
 const choice = (
 	label: string,
@@ -240,7 +259,7 @@ export const decisionOf = (root: AbsPath, plan: Plan): Decision | null => {
 	const asks = choices.find((one) => one.grants !== null)?.grants ?? null;
 	const own = { feature, file: fileOf(root, file), asks };
 	const scope = askedAbout(root, { ...own, toApprove: plan.toApprove });
-	const notes = asks === "accept" ? plan.decisionNotes : [];
+	const notes = asks === null ? [] : plan.decisionNotes;
 	const text = [
 		`${questionOf(plan, decision, choices)}${coversText(scope)}`,
 		...notes,

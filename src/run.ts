@@ -126,6 +126,7 @@ import {
 	nightNow,
 	nightPlan,
 	nightRules,
+	reviewContract,
 } from "./run-night.ts";
 import {
 	featureAt,
@@ -154,6 +155,13 @@ import {
 } from "./run-show.ts";
 import { type Plan, Stopped, type Work } from "./run-step.ts";
 import { type GoOn, goOnCommand, targetOf } from "./run-target.ts";
+import {
+	isContractRead,
+	isOpenTrial,
+	openTrial,
+	settleTrial,
+	trialSlice,
+} from "./run-trial.ts";
 import { atEnd, atStart, headOf, type Left } from "./run-uncommitted.ts";
 import { featureTokens, usageLine } from "./run-usage.ts";
 import {
@@ -417,8 +425,43 @@ class Run {
 		if (this.#night === null) return planAt(root, this.#call.next);
 		const plan = planAt(root, [...this.#call.next, "--suppose-accepted"]);
 		this.#supposed = plan.supposed;
-		const move = nightPlan(root, plan);
-		return this.#hasStarts(move) ? move : plan;
+		const move = this.#trial(plan) ?? nightPlan(root, plan);
+		if (move.kind !== "person" && this.#hasStarts(move)) return move;
+		if (plan.kind !== "person") return plan;
+		// What the developer is asked supposes nothing.
+		this.#supposed = [];
+		const asked = planAt(root, this.#call.next);
+		return asked.kind === "person" ? asked : plan;
+	}
+
+	/** What goes on when `plan` is the approval of the next slice's contract: what a slice
+	    before it owes, a session that has the contract reviewed, or the slice as a trial
+	    (run-trial.ts). Null when only the developer can go on. */
+	#trial(plan: Plan): Plan | null {
+		const { root } = this.#repo;
+		const id = trialSlice(plan);
+		if (id === null) return null;
+		const args = ["--suppose-accepted", "--suppose-approved", id];
+		const step = planAt(root, [...this.#call.next, ...args]);
+		this.#supposed = step.supposed;
+		const label = `${plan.feature} ${id}`;
+		if (step.label !== label || isOpenTrial(root, id))
+			return nightPlan(root, step);
+		if (step.state !== "build-owed") return null;
+		if (!isContractRead(this.#repo, this.#log.read().turns, label))
+			return reviewContract(root, plan);
+		return this.#call.isDry ? step : this.#openTrial(plan, id);
+	}
+
+	#openTrial(plan: Plan, id: string): Plan | null {
+		const part = { label: `${plan.feature} ${id}`, stage: "trial" };
+		const opened = openTrial(this.#repo.root, id);
+		if ("why" in opened) {
+			this.#say(part, `cannot be built as a trial: ${opened.why}`);
+			return null;
+		}
+		this.#say(part, `its contract is not approved: built on ${opened.branch}`);
+		return this.#trial(plan);
 	}
 
 	#hasStarts({ label, state, key }: Plan): boolean {
@@ -1367,6 +1410,8 @@ class Run {
 			this.#advise();
 			if (language !== null)
 				keepLanguage(this.#log.root, this.#repo.gitDir, language);
+			for (const line of settleTrial(this.#repo.root))
+				this.#say({ label: this.#name, stage: "trial" }, line);
 			const result = this.#gate() ?? this.#walk();
 			return { ...result, diagnostics: lock.diagnostics };
 		} catch (error) {

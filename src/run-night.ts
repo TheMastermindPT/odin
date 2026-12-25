@@ -20,10 +20,12 @@
 // Importable: nightNow, nightRules, nightChoice, NIGHT_OVER, NIGHT_REPLY, asideIn, isToReply, nightPlan, Night,
 // MAX_STARTS, MAX_UNCHANGED, MAX_BROKEN, BROKEN_WAIT_MS, NIGHT_STEPS.
 
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import { nightAround } from "../skills/_shared/night.mjs";
 import { clockOf } from "../skills/_shared/night-times.mjs";
+import { TRIAL_NOTE } from "./next-parts.ts";
 import type { Choice } from "./night-choices.ts";
+import { SLICE_FILE_NAME } from "./packet-input.ts";
 import type { AbsPath } from "./packet-types.ts";
 import type { Newest } from "./run-log.ts";
 import { listOf } from "./run-question.ts";
@@ -101,6 +103,14 @@ export const nightChoice = ({ state, label, supposed }: Plan): Told | null => {
 			undo: "nothing but that review, and the commits of its fixes",
 		};
 	if (state !== "build-owed") return null;
+	if (supposed.some((line) => line.startsWith(TRIAL_NOTE)))
+		return {
+			what: `The contract of ${label} waits for your approval`,
+			took: "build it as a trial, on a branch of its own",
+			instead: ["wait for you"],
+			why: "every reviewer read the contract and reported no blocker",
+			undo: "deleting that branch",
+		};
 	return {
 		what: `${label} comes after a slice that you have not accepted`,
 		took: "build it on that slice",
@@ -153,22 +163,30 @@ export const isToReply = (
 
 /** The skill call that settles a person's step at night, or null when it is the
     developer's. */
-const callFor = (root: AbsPath, plan: Plan): string | null => {
-	const { state, slice_file: file, toApprove = [] } = plan;
-	if (["review-or-accept", "proof-failed"].includes(state))
-		return file === null ? null : `/odin:implement ${file}`;
-	const [draft] = toApprove;
-	if (state !== "draft" || !draft?.includes("/slices/")) return null;
-	const { root: home } = homeOf(readRepo(root));
-	return `/odin:design ${resolve(home, draft).replaceAll("\\", "/")}`;
+const callFor = ({ state, slice_file: file }: Plan): string | null => {
+	const isWork = ["review-or-accept", "proof-failed"].includes(state);
+	return isWork && file !== null ? `/odin:implement ${file}` : null;
 };
 
 /** `plan`, or the session that takes its place at night (see the header). */
 export const nightPlan = (root: AbsPath, plan: Plan): Plan => {
 	if (plan.kind !== "person" || plan.feature === null) return plan;
-	const next = callFor(root, plan);
+	if (plan.state === "draft") return reviewContract(root, plan) ?? plan;
+	const next = callFor(plan);
 	if (next === null) return plan;
 	const { kind: _, decision: __, ...rest } = plan;
-	const stage = next.startsWith("/odin:design") ? "design" : "implement";
-	return { ...rest, kind: "agent", stage, next };
+	return { ...rest, kind: "agent", stage: "implement", next };
+};
+
+/** The session that finishes the contract that `plan` waits for, its review included;
+    null when that is no slice file. */
+export const reviewContract = (root: AbsPath, plan: Plan): Plan | null => {
+	const [file = ""] = plan.toApprove ?? [];
+	const id = SLICE_FILE_NAME.exec(basename(file))?.[2];
+	if (plan.kind !== "person" || id === undefined) return null;
+	const { root: home } = homeOf(readRepo(root));
+	const next = `/odin:design ${resolve(home, file).replaceAll("\\", "/")}`;
+	const { kind: _, decision: __, ...rest } = plan;
+	const label = `${plan.feature} ${id}`;
+	return { ...rest, kind: "agent", stage: "design", label, next };
 };

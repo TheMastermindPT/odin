@@ -185,6 +185,16 @@ export const namesBranch = (feature: FeatureView, branch: string): boolean =>
 export const isApproved = (approval: Approval | undefined): boolean =>
 	approval === "matches" || approval === "append-only";
 
+/** How the branch of a slice begins that was built before its approval (run-trial.ts). */
+export const TRIAL = "trial/";
+
+/** Whether `slice` is built, or being built, without its approval. */
+export const isTrial = ({
+	approval,
+	build_branch = "",
+}: Pick<SliceView, "approval" | "build_branch">): boolean =>
+	approval === "none" && build_branch.startsWith(TRIAL);
+
 /** Accepted, or marked done with no acceptance state that says otherwise. */
 export const isSliceFinished = ({ acceptance, status }: SliceView): boolean =>
 	acceptance === undefined

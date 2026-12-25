@@ -16,7 +16,11 @@
 import { join } from "node:path";
 import { acceptancesOf } from "../skills/_shared/acceptance.mjs";
 import { type Choice, KINDS, readChoices } from "./night-choices.ts";
-import type { FeatureView, SliceView } from "./status-artifacts.ts";
+import {
+	type FeatureView,
+	isTrial,
+	type SliceView,
+} from "./status-artifacts.ts";
 import { readGit } from "./status-git.ts";
 
 /** The slices of `feature` that a question is about, and the commit it asks about. */
@@ -98,10 +102,24 @@ const textOf = (ask: NightAsk, choice: Choice): string => {
 	return `${LEAD[kind]} #${n} taken in the night without you${turned}: ${what}${/[?!]$/.test(what) ? "" : "."} Taken: ${took}. Instead of: ${instead.join(" | ")}. Why: ${why}. To undo it: ${undo}; ${restingOn(ask, choice)}.`;
 };
 
-/** What the question must tell of the night, one text for each choice. */
+/** What a slice that was built without its approval is (run-trial.ts), said with it. */
+const trialText = (
+	{ root }: NightAsk,
+	{ id, build_branch: branch }: SliceView,
+): string => {
+	const run = readGit(root, ["rev-parse", "--short=7", `refs/heads/${branch}`]);
+	const at = run.ok
+		? `the work on it stands on the branch ${branch} at ${run.stdout.trim()}`
+		: `the branch ${branch} it was built on is gone`;
+	return `${id} is a trial of the night: you have not approved its contract, and ${at}. A yes to the contract moves the feature's branch to that work and accepts nothing.`;
+};
+
+/** What the question must tell of the night: what is a trial, then one text for each
+    choice. */
 export const nightNotes = (ask: NightAsk): string[] => {
 	const { own, problems } = choicesFor(ask);
 	return [
+		...ask.slices.filter(isTrial).map((slice) => trialText(ask, slice)),
 		...own.map((choice) => textOf(ask, choice)),
 		...problems.map(
 			(why) =>

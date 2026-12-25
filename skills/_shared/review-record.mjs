@@ -19,7 +19,7 @@
 // `until`, the latest time it can be of: that of the next good line of its file, else the
 // file's last write. A folder or file that cannot be read is a doubt of any time.
 //
-// Importable: reviewShard, readReviewRecord.
+// Importable: reviewShard, readReviewRecord, readOwnReviews.
 
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -105,6 +105,19 @@ const lost = (what, error) => ({
 		},
 	],
 });
+
+/** The same for the shard of the worktree whose top level is `top` alone: what the reviewers
+    of its own sessions reported. */
+export const readOwnReviews = (commonDir, top) => {
+	const file = reviewShard(commonDir, top);
+	try {
+		return readShard(file);
+	} catch (error) {
+		return error?.code === "ENOENT"
+			? { records: [], doubts: [] }
+			: lost(file, error);
+	}
+};
 
 /** Every shard of the record of the repository at `commonDir` (see the header), the
     records oldest first. No folder yet reads as nothing. */
