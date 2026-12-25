@@ -31,13 +31,19 @@
 //
 // Importable: SliceGate, designGate, Owing.
 
-import type { Unproven } from "../skills/_shared/acceptance.mjs";
+import {
+	governingContract,
+	type Unproven,
+} from "../skills/_shared/acceptance.mjs";
 import {
 	commitsIn,
 	type RangeCommit,
 	reviewOf,
 } from "../skills/_shared/commit-marks.mjs";
-import { parseTestContract } from "../skills/_shared/test-contract.mjs";
+import {
+	contractHash,
+	parseTestContract,
+} from "../skills/_shared/test-contract.mjs";
 import { fixRoundsIn, writeSetAt } from "./acceptance-fixes.ts";
 import { integrationBase } from "./call-context.ts";
 import { workBefore } from "./fix-base.ts";
@@ -102,6 +108,17 @@ const firstBefore = (root: string, commit: Rev): Rev | null => {
 	const found = integrationBase({ root, candidate: commit });
 	if ("why" in found) return found.hasNoRef === true ? null : "";
 	return found.sha === commit ? null : found.sha;
+};
+
+/** When the contract in `abs` that holds now was approved (ms), or null when none holds or
+    that cannot be told. */
+const approvedSince = (abs: string): number | null => {
+	try {
+		const found = governingContract(abs);
+		return found.problem === undefined ? (found.at ?? null) : null;
+	} catch {
+		return null;
+	}
 };
 
 /** The slices judged together: a feature's, or the one a flat design is (no slug). */
@@ -417,12 +434,25 @@ export class SliceGate {
 			.some(({ sha }) => !isRecordCommit(root, sha));
 	}
 
+	/** The preflights of `contract` that judged it as it holds now: since its approval, and
+	    of the same promises. None when no approval holds or none can be told. */
+	ranNow(contract: Contract) {
+		const { id, file } = contract;
+		const since = approvedSince(this.r.abs(file));
+		const hash = contractHash(this.r.textOf(file), id);
+		return since === null
+			? []
+			: this.ran(contract)
+					.filter(({ at }) => Date.parse(at) >= since)
+					.filter((p) => p.contract === null || p.contract === hash);
+	}
+
 	/** Tells whether a commit is in a range that a passing preflight of the slice's own
-	    contracts judged. One that kept no base tells no range. */
+	    contracts, as they hold now, judged. One that kept no base tells no range. */
 	rangesOf(slice: JudgedSlice): (sha: Rev) => boolean {
 		const { reaches } = this.r;
 		const ranges = this.own(slice).flatMap((contract) =>
-			this.ran(contract).flatMap(({ base, commit }) =>
+			this.ranNow(contract).flatMap(({ base, commit }) =>
 				base !== null && this.isPassedAt(contract, commit)
 					? [{ base, commit }]
 					: [],

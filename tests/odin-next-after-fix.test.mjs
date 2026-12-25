@@ -363,12 +363,22 @@ describe("a commit after the acceptance of s1, which a review fix then voids", (
 		"s2 only": ["src/b.mjs"],
 		"both slices": [BOTH],
 		"both and s1 only": [BOTH, "src/a.mjs"],
+		"a test that s1 pins": ["tests/kept.test.mjs"],
 	};
+	const PINNED =
+		"- **Behavior B2**: It stays.\n  - Test: `B2: kept` in `tests/kept.test.mjs`\n  - Expected red: none - pin\n";
 
 	/** The commit `loose` at the place `when` of a history in which s1, s2 and s3 are built
 	    and accepted, a fix of s1 comes last, and its proofs and those of s2 and s3 pass:
-	    what accepting s1 again at the end says. */
-	const again = ({ when, files, trailer, verdict = "acceptable" }) => {
+	    what accepting s1 again at the end says. With `isLate` the write-set of s2 names the
+	    common file only since a new approval before the fix. */
+	const again = ({
+		when,
+		files,
+		trailer,
+		verdict = "acceptable",
+		isLate = false,
+	}) => {
 		const dir = ignoredOdinRepo(temp());
 		const withBoth = (id, file) =>
 			document(id, file).replace(
@@ -376,8 +386,13 @@ describe("a commit after the acceptance of s1, which a review fix then voids", (
 				`## Write set\n\n- \`${BOTH}\`\n`,
 			);
 		approved(dir, INTENT, intentText(), ["alpha"]);
-		approved(dir, S1, withBoth("s1", "a"), ["s1-v1"]);
-		approved(dir, S2, withBoth("s2", "b"), ["s2-v1"]);
+		const first = withBoth("s1", "a").replace(
+			"\n## Write set",
+			() => `${PINNED}\n## Write set`,
+		);
+		approved(dir, S1, first, ["s1-v1"]);
+		const second = isLate ? document("s2", "b") : withBoth("s2", "b");
+		approved(dir, S2, second, ["s2-v1"]);
 		approved(dir, S3, document("s3", "c"), ["s3-v1"]);
 		git(dir, "switch", "-q", "-c", BRANCH);
 		const at = (place) => {
@@ -404,6 +419,7 @@ describe("a commit after the acceptance of s1, which a review fix then voids", (
 		git(dir, "switch", "-q", BRANCH);
 		git(dir, "merge", "-q", "--no-ff", "--no-edit", "main");
 		take(S3, "s3", "c", "acceptable");
+		if (isLate) approved(dir, S2, withBoth("s2", "b"), ["s2-v1"]);
 		at("before the fix");
 		review(dir, "r", { branch: BRANCH, commit: "HEAD", status: "blocked" });
 		const base = git(dir, "rev-parse", "HEAD");
@@ -426,7 +442,12 @@ describe("a commit after the acceptance of s1, which a review fix then voids", (
 	it.each([
 		...PLACES.map((when) => ["owes", when, "s1 only", ""]),
 		...PLACES.map((when) => ["does not owe", when, "s2 only", ""]),
-		...PLACES.map((when) => ["does not owe", when, "s1 only", S2_TRAILER]),
+		...PLACES.map((when) => [
+			when === "in the range of s2" ? "does not owe" : "owes",
+			when,
+			"s1 only",
+			S2_TRAILER,
+		]),
 		["owes", "before the range of s2", "both slices", ""],
 		["does not owe", "in the range of s2", "both slices", ""],
 		["owes", "in the range of s2", "both and s1 only", ""],
@@ -435,6 +456,8 @@ describe("a commit after the acceptance of s1, which a review fix then voids", (
 		["owes", "in the range of s2", "both slices", "Odin-Slice: alpha/s1"],
 		["owes", "in the range of s2", "s1 only", "Odin-Slice: beta/s2"],
 		["owes", "in the range of s2", "s1 only", "Odin-Slice: alpha/unknown"],
+		["owes", "in the range of s2", "a test that s1 pins", ""],
+		["owes", "before the fix", "a test that s1 pins", ""],
 	])(
 		"%s the proofs of s1: %s, in a file of %s, %s",
 		(owes, when, named, trailer) => {
@@ -456,6 +479,17 @@ describe("a commit after the acceptance of s1, which a review fix then voids", (
 			const verdict = "changes-required";
 			const out = again({ when, files: [BOTH], verdict });
 			expect(out.data.decision).toBe("refused");
+		},
+		TIMEOUT,
+	);
+
+	it.each([[""], [S2_TRAILER]])(
+		"a preflight from before the contract that holds now is no evidence %s",
+		(trailer) => {
+			const when = "in the range of s2";
+			const out = again({ when, files: [BOTH], trailer, isLate: true });
+			expect(out.data.decision).toBe("refused");
+			expect(out.data.owed.map(({ what }) => what).join()).toContain("s1-v1");
 		},
 		TIMEOUT,
 	);

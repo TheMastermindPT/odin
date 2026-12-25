@@ -221,9 +221,10 @@ and changes nothing:
   approved slice does not wait: its accepted predecessor is the fix commit. Ask once for all
   such slices after the last one, before the final review, at the commit `odin next` names;
   only the proofs of the fix rounds are owed for them, not their old ones, unless another
-  commit since then changed their files and nothing shows that it is another slice's: its
-  `Odin-Slice:` trailer, or its passing preflight over a write-set with those files. A slice accepted
-  without a proof keeps that gap: name it in the question, as `odin next` does.
+  commit since then changed their files or a test their contract names. Such a commit is
+  another slice's only when a passing preflight of that slice, for the contract that holds
+  now, judged a range with it, and it has that slice's `Odin-Slice:` trailer or that slice's
+  write-set names those files. A trailer alone shows nothing. A slice accepted without a proof keeps that gap: name it in the question, as `odin next` does.
 - `broken`: a record cannot be read, is malformed or ties with another. It is never
   read as another state; `data.next` is `reconcile`.
 
