@@ -39,7 +39,7 @@ import {
 	short,
 	unsure,
 } from "./next-state.ts";
-import { type NightAsk, nightNotes } from "./night-notes.ts";
+import { choiceStop, type NightAsk, nightNotes } from "./night-notes.ts";
 import type { Rev } from "./packet-types.ts";
 import { workUnder } from "./record-commits.ts";
 import { SliceGate } from "./slice-gate.ts";
@@ -87,6 +87,8 @@ export const missingAt = (
 ): {
 	readonly owed: Missing[];
 	readonly kept: Unproven | undefined;
+	/** Why no yes may be recorded yet: a product choice of the night waits. */
+	readonly stop: string | null;
 	readonly notes: readonly string[];
 	readonly decisionNotes: readonly string[];
 } => {
@@ -102,15 +104,13 @@ export const missingAt = (
 		kept === undefined
 			? []
 			: [`${feature.slices[index]?.id} was ${keptText(kept)}.`];
+	const night = nightAsk(r, feature, index, place.commit);
 	return {
 		owed: [...owed, ...suite],
 		kept,
+		stop: choiceStop(night),
 		notes: [...r.notes],
-		decisionNotes: [
-			...nightNotes(nightAsk(r, feature, index, place.commit)),
-			...told,
-			...r.decisionNotes,
-		],
+		decisionNotes: [...nightNotes(night), ...told, ...r.decisionNotes],
 	};
 };
 

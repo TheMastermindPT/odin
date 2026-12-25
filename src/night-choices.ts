@@ -7,7 +7,7 @@
 // in the question where the developer says yes (night-notes.ts). A file that cannot be read
 // is told there as well, never left out.
 //
-// Importable: KINDS, Kind, Choice, addChoice, readChoices, ruleOn, Ruling.
+// Importable: KINDS, Kind, Choice, addChoice, hasChoices, readChoices, ruleOn, Ruling.
 
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -18,13 +18,17 @@ import { problemOf } from "../skills/_shared/night.mjs";
 export const KINDS = ["product", "finding", "procedure"] as const;
 export type Kind = (typeof KINDS)[number];
 
-const RULINGS = ["keep", "turn"] as const;
-
-/** What the developer said, and the commit that was checked out then. */
-export type Ruling = {
-	readonly ruled: (typeof RULINGS)[number];
-	readonly commit: string | null;
-};
+/** What the developer said: keep it, or turn it round `to` another option. For the second
+    also how the work stood then, its commit and the hash of its contract (night-notes.ts),
+    to tell whether it was changed since. */
+export type Ruling =
+	| { readonly ruled: "keep" }
+	| {
+			readonly ruled: "turn";
+			readonly to: string;
+			readonly commit: string | null;
+			readonly contract: string | null;
+	  };
 
 type Given = {
 	readonly kind: Kind;
@@ -72,6 +76,10 @@ const numbersIn = (common: string): number[] => {
 	}
 };
 
+/** Whether a night ever took a choice in the repository. */
+export const hasChoices = (common: string): boolean =>
+	numbersIn(common).length > 0;
+
 const isObject = (value: unknown): value is { readonly [f: string]: unknown } =>
 	typeof value === "object" && value !== null;
 
@@ -84,10 +92,18 @@ const isChoice = (value: unknown): value is Omit<Choice, "n" | "ruling"> =>
 	KINDS.some((kind) => kind === value.kind) &&
 	Array.isArray(value.instead) &&
 	value.instead.every((one) => typeof one === "string") &&
-	(value.commit === null || typeof value.commit === "string");
+	isTextOrNull(value.commit);
+
+const isTextOrNull = (value: unknown): boolean =>
+	value === null || typeof value === "string";
 
 const isRuling = (value: unknown): value is Ruling =>
-	isObject(value) && RULINGS.some((ruled) => ruled === value.ruled);
+	isObject(value) &&
+	(value.ruled === "keep" ||
+		(value.ruled === "turn" &&
+			typeof value.to === "string" &&
+			isTextOrNull(value.commit) &&
+			isTextOrNull(value.contract)));
 
 /** What `file` holds, or null when it is not there; throws when it cannot be read or is
     not what `isIt` takes. */

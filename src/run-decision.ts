@@ -32,7 +32,11 @@
 // the one question about it names those files and its id is made of them as well: a
 // worktree keeps one answer, so two questions in a row would undo each other.
 //
-// Importable: planAt, planIn, decisionOf, askNow,unfinishedIn, strangeWorkIn, strangeText, wayOf, isToFinish, isCarriedOut, INTERRUPTED, UNCOMMITTED, Unfinished, StrangeWork, idleAt, keepDecision, Decision, Idle.
+// A product choice that a night took is a decision too, asked before the yes that it is
+// about (dueDecision). Its answer is kept with the choice (night-notes.ts ruleChoice): the
+// choice stays, or `odin run` gives the change to a session (turnedRound).
+//
+// Importable: planAt, planIn, decisionOf, askNow, unfinishedIn, strangeWorkIn, strangeText, wayOf, isToFinish, isRuling, isCarriedOut, INTERRUPTED, NIGHT_CHOICE, UNCOMMITTED, Unfinished, StrangeWork, idleAt, keepDecision, Decision, Idle.
 
 import { createHash } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
@@ -55,6 +59,8 @@ import { chainOf, withKept } from "../skills/_shared/kept-answer.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import { toEnvelope } from "./contract.ts";
 import { nextCommand, nextResult } from "./next.ts";
+import type { Choice as NightChoice } from "./night-choices.ts";
+import { choiceAt, ruleChoice } from "./night-notes.ts";
 import type { AbsPath } from "./packet-types.ts";
 import { dropAnswer, lateText, putAnswer, readAnswerOf } from "./run-answer.ts";
 import {
@@ -68,6 +74,7 @@ import { isFollowed, logAt, pathsOf } from "./run-fleet.ts";
 import { openSessions } from "./run-host.ts";
 import { type Interruption, interruptionOf } from "./run-interrupted.ts";
 import type { RunLog } from "./run-log.ts";
+import { reviewContract } from "./run-night.ts";
 import { dropIdPanels, isOwnPanel } from "./run-panels.ts";
 import { gitDirOf } from "./run-place.ts";
 import {
@@ -89,6 +96,8 @@ type Choice = {
 	readonly label: string;
 	readonly description: string;
 	readonly grants: KeptDecision["grants"];
+	/** Of a product choice of the night: what the developer wants instead, null to keep it. */
+	readonly to?: string | null;
 };
 
 export type Decision = {
@@ -99,6 +108,8 @@ export type Decision = {
 	/** The slice file it is about (a real path); null for the whole feature. */
 	readonly file: string | null;
 	readonly choices: readonly Choice[];
+	/** The number of the product choice of the night that it is about. */
+	readonly night?: number;
 	/** What a yes proves; null or absent when no choice proves anything. */
 	readonly asks?: KeptDecision["grants"];
 	/** What such a yes is about (run-asked.ts). */
@@ -129,7 +140,32 @@ export type Idle = {
 export const planAt = (root: AbsPath, args: readonly string[]): Plan => {
 	const plan = stepAt(root, args);
 	const trial = trialIn(root, plan);
-	return trial === null ? plan : (beforeTrial(root, args, trial) ?? plan);
+	const first = trial === null ? null : beforeTrial(root, args, trial);
+	return turnedRound(root, first ?? plan);
+};
+
+/** `plan`, or the session that makes the change when the developer turned a product choice
+    of the night round and nothing changed since (night-notes.ts). */
+const turnedRound = (root: AbsPath, plan: Plan): Plan => {
+	const [n] = plan.choices.turned;
+	if (plan.kind !== "person" || n === undefined || plan.choices.open.length > 0)
+		return plan;
+	const { what, took, ruling } = choiceAt(readRepo(root).commonDir, n);
+	const work = plan.toApprove
+		? reviewContract(root, plan)
+		: withImplement(plan);
+	if (work === null || ruling?.ruled !== "turn") return plan;
+	return {
+		...work,
+		told: `The developer turned round the product choice #${n} that the night took for them. It was: ${what} Taken: ${took}. They want this instead: ${ruling.to}. Make that change in this step, with its tests. When a contract that they approved must change for it, ask them.`,
+	};
+};
+
+const withImplement = (plan: Plan): Plan | null => {
+	if (plan.kind !== "person" || plan.slice_file === null) return null;
+	const { kind: _, decision: __, ...rest } = plan;
+	const next = `/odin:implement ${plan.slice_file}`;
+	return { ...rest, kind: "agent", stage: "implement", next };
 };
 
 const stepAt = (root: AbsPath, args: readonly string[]): Plan =>
@@ -251,6 +287,51 @@ const numberOf = (label: string): number | null => {
 	return found === null ? null : Number(found[1]);
 };
 
+/** The state of the decision about a product choice that the night took. */
+export const NIGHT_CHOICE = "night-choice";
+
+const LABEL_MAX = 40;
+const cut = (text: string): string =>
+	text.length > LABEL_MAX ? `${text.slice(0, LABEL_MAX)}…` : text;
+
+/** The labels of the ways on from a product choice: keep it, or each other option. */
+const waysOf = ({ took, instead, undo }: NightChoice): readonly Choice[] => {
+	const others = instead.slice(0, 3);
+	return [
+		{ ...choice("Keep it", `It stays: ${took}`), to: null },
+		...others.map((to) => ({
+			...choice(
+				others.length === 1 ? "Turn it round" : `Turn it round (${cut(to)})`,
+				`A session changes it to: ${to}. That costs: ${undo}`,
+			),
+			to,
+		})),
+	];
+};
+
+/** The decision about the first product choice of the night that comes before the yes
+    `plan` asks for, or null for none. */
+const choiceDecision = (root: AbsPath, plan: Plan): Decision | null => {
+	const [n] = plan.choices.open;
+	if (plan.kind !== "person" || n === undefined) return null;
+	const { label, feature } = plan;
+	const found = choiceAt(readRepo(root).commonDir, n);
+	const { what, took, why, slice } = found;
+	const choices = waysOf(found);
+	return {
+		...{ label, state: NIGHT_CHOICE, feature, file: null, choices, night: n },
+		...asked(
+			`${feature} ${slice}: in the night, without you, this product choice was taken (#${n}): ${what} Taken: ${took}. Why: ${why}. Do you keep it?`,
+			choices,
+			[cycleShardId(root), NIGHT_CHOICE, n, found.at],
+		),
+	};
+};
+
+/** What the developer is asked for `plan`: the product choices of the night first. */
+const dueDecision = (root: AbsPath, plan: Plan): Decision | null =>
+	choiceDecision(root, plan) ?? decisionOf(root, plan);
+
 /** The decision that `plan` asks for in the worktree at `root`, or null for none. */
 export const decisionOf = (root: AbsPath, plan: Plan): Decision | null => {
 	if (plan.kind !== "person" || NOT_OURS.has(plan.state)) return null;
@@ -292,7 +373,7 @@ export const askNow = (
 	window: Repo,
 ): Decision | null => {
 	const { root } = repo;
-	const decision = decisionOf(root, plan);
+	const decision = dueDecision(root, plan);
 	if (decision?.scope?.contracts === undefined) return decision;
 	const { id, scope } = decision;
 	if (![repo, window].some((one) => isAnsweredIn(one, id))) {
@@ -529,10 +610,16 @@ const answeredIn = (root: AbsPath, { id }: Decision): string | null => {
 /** The same, or null when it is asked how a step goes on and it is no way on. */
 const settledIn = (root: AbsPath, decision: Decision): string | null => {
 	const picked = answeredIn(root, decision);
+	// A product choice that was settled is asked no more, so one that is asked is open.
 	const isOpen =
-		isCarriedOut(decision.state) && wayOf(decision, picked) === null;
+		decision.state === NIGHT_CHOICE ||
+		(isCarriedOut(decision.state) && wayOf(decision, picked) === null);
 	return isOpen ? null : picked;
 };
+
+/** Whether the label `picked` settles the product choice of the night that is asked. */
+export const isRuling = (decision: Decision, picked: string): boolean =>
+	choicePicked(decision, picked)?.to !== undefined;
 
 /** The plan at `root` (planIn); null when a run that never did a step there stopped: it
     left nothing to lose. But one that stopped at a decision of one of two features on the
@@ -572,7 +659,7 @@ export const idleAt = (
 	const decision =
 		found === null
 			? (strangeDecision(repo, root, log, plan)?.decision ??
-				decisionOf(root, plan))
+				dueDecision(root, plan))
 			: interruptedDecision(
 					root,
 					plan,
@@ -728,6 +815,8 @@ export const keepDecision = (
 	}
 	const { last, picked } = found;
 	const chosen = choiceOf(decision, picked, given);
+	if (decision.night !== undefined && chosen?.to !== undefined)
+		ruleChoice(path, decision.night, chosen.to);
 	const owner = readRepo(path);
 	const kept = keptAs(found, { path, decision, chosen });
 	putAnswer(owner, withKept(kept, carriedBy(kept, readAnswerOf(owner).last)));

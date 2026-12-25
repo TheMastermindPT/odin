@@ -126,6 +126,14 @@ export type Plan = (
 	readonly decisionNotes: readonly string[];
 	/** What `odin next` was asked to suppose for it (next.ts); empty by day. */
 	readonly supposed: readonly string[];
+	/** The product choices of the night that come before the developer's yes, by number:
+	    those they said nothing of, and those they turned round (night-notes.ts). */
+	readonly choices: {
+		readonly open: readonly number[];
+		readonly turned: readonly number[];
+	};
+	/** What the session of the step is told besides its call; absent for nothing. */
+	readonly told?: string;
 	/** The same for two answers that are the same step. */
 	readonly key: string;
 	/** Which of two bases the step counts from, when one was passed over. */
@@ -138,7 +146,11 @@ export type Plan = (
 const SUITE_OWED = "suite-owed";
 
 /** A checked answer: its data, with its `next`. */
-type Data = Where & Step & { readonly decision_notes: readonly string[] };
+type Data = Where &
+	Step & {
+		readonly decision_notes: readonly string[];
+		readonly night_choices?: Plan["choices"];
+	};
 
 const unknown = (why: string): Stopped =>
 	new Stopped(`odin run does not know this answer of odin next: ${why}`);
@@ -255,6 +267,7 @@ export const planOf = (answer: Answer): Plan => {
 		...toApproveOf(data),
 		decisionNotes: data.decision_notes,
 		supposed: supposedIn(answer.envelope),
+		choices: data.night_choices ?? { open: [], turned: [] },
 		label: [feature ?? scope, sliceOf(data)]
 			.filter((part) => part !== null)
 			.join(" "),

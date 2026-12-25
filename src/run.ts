@@ -78,8 +78,10 @@ import {
 	type Decision,
 	INTERRUPTED,
 	isCarriedOut,
+	isRuling,
 	isToFinish,
 	keepDecision,
+	NIGHT_CHOICE,
 	planAt,
 	planIn,
 	type StrangeWork,
@@ -392,6 +394,8 @@ class Run {
 	readonly #starts = new Map<string, number>();
 	/** What `odin next` supposed for the step looked up last; empty by day. */
 	#supposed: readonly string[] = [];
+	/** What the next session is told of its step besides (run-step.ts Plan). */
+	#told: string | null = null;
 	/** The note on a renamed branch (run-renamed.ts), null for none, once looked at. */
 	#renamed: string | null | undefined;
 
@@ -932,7 +936,9 @@ class Run {
 			atStart(root, this.#log.left(), allowed),
 		);
 		const step = { ...given, since: this.#at.now() };
-		const night = this.#rulesFor(given);
+		const rules = [this.#rulesFor(given), this.#told].filter(Boolean);
+		const night = rules.length === 0 ? null : rules.join(" ");
+		this.#told = null;
 		const at = this.#night === null ? {} : ({ night: true } as const);
 		this.#log.add({ event: "starting", ...step, answer, ...at, ...left });
 		this.#host.start(step, { name, prompt, lead, language, night, load });
@@ -1077,6 +1083,7 @@ class Run {
 		const told = this.#hasStarted(plan) ? null : nightChoice(plan);
 		if (told !== null) this.#recordAtNight(label, told);
 		this.#countStart(plan);
+		this.#told = plan.told ?? null;
 		const limits = this.#limits;
 		this.#limits = 0;
 		if (limits === 0) this.#say(step, "started");
@@ -1181,6 +1188,13 @@ class Run {
 		const decision = this.#call.isDry
 			? null
 			: askNow(this.#repo, plan, this.#window);
+		if (decision?.state === NIGHT_CHOICE)
+			return this.#stop(
+				"person",
+				{ state: NIGHT_CHOICE, next: this.#answerTo(decision) },
+				`${plan.label}: the night took a product choice, and it waits for you before anything of it is approved or accepted`,
+				decision,
+			);
 		return this.#stop("person", plan, plan.decision, decision);
 	}
 
@@ -1533,7 +1547,12 @@ const keptWords = (
 	readonly next: string;
 } => {
 	const { id, label, state } = decision;
-	const isOurs = isCarriedOut(state);
+	const isNight = state === NIGHT_CHOICE;
+	const isOurs = isNight || isCarriedOut(state);
+	if (isNight && !isRuling(decision, choice)) {
+		const summary = `${label}: "${choice}" neither keeps the choice of the night nor turns it round, so ${id} is still open, and odin run asks it again`;
+		return { summary, text: `NO CHOICE: ${summary}\n`, next };
+	}
 	if (isToFinish(decision, choice)) {
 		const summary = `${label}: as the developer chose, nothing starts in ${path}; odin run asks again while that work is uncommitted`;
 		return {
@@ -1542,7 +1561,7 @@ const keptWords = (
 			next: `none (the developer finishes the uncommitted work in ${path} first)`,
 		};
 	}
-	if (isOurs && wayOf(decision, choice) === null) {
+	if (!isNight && isOurs && wayOf(decision, choice) === null) {
 		const summary = `${label}: "${choice}" does not say how the step goes on, so ${id} is still open, and odin run asks it again`;
 		return { summary, text: `NO CHOICE: ${summary}\n`, next };
 	}

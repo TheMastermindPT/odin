@@ -11,17 +11,26 @@
 // Which commits rest on a choice is worked out here, by git, from the commit that was
 // checked out when it was taken; nobody writes it down.
 //
-// Importable: nightNotes, openChoices, NightAsk.
+// A product choice needs a word of its own: `odin run` asks for it before the yes
+// (run-decision.ts), and `odin accept` and `odin approve record` refuse while one is open,
+// or was turned round and nothing changed since (choiceStop).
+//
+// Importable: nightNotes, waitingChoices, choiceStop, askFor, choiceAt, ruleChoice, NightAsk.
 
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { acceptancesOf } from "../skills/_shared/acceptance.mjs";
-import { type Choice, KINDS, readChoices } from "./night-choices.ts";
+import { realPosix } from "../skills/_shared/real-path.mjs";
+import { type Choice, KINDS, readChoices, ruleOn } from "./night-choices.ts";
+import { normativeOf } from "./packet-writeset.ts";
 import {
 	type FeatureView,
 	isTrial,
 	type SliceView,
 } from "./status-artifacts.ts";
 import { readGit } from "./status-git.ts";
+import { readStatus, type StatusRead } from "./status-read.ts";
 
 /** The slices of `feature` that a question is about, and the commit it asks about. */
 export type NightAsk = {
@@ -98,7 +107,10 @@ const LEAD = {
 
 const textOf = (ask: NightAsk, choice: Choice): string => {
 	const { n, kind, what, took, instead, why, undo, ruling } = choice;
-	const turned = ruling === null ? "" : " (you turned this one round)";
+	const turned =
+		ruling?.ruled === "turn"
+			? ` (you turned this one round, to: ${ruling.to})`
+			: "";
 	return `${LEAD[kind]} #${n} taken in the night without you${turned}: ${what}${/[?!]$/.test(what) ? "" : "."} Taken: ${took}. Instead of: ${instead.join(" | ")}. Why: ${why}. To undo it: ${undo}; ${restingOn(ask, choice)}.`;
 };
 
@@ -128,6 +140,114 @@ export const nightNotes = (ask: NightAsk): string[] => {
 	];
 };
 
-/** The product choices of the question that the developer has not kept yet. */
-export const openChoices = (ask: NightAsk): readonly Choice[] =>
-	choicesFor(ask).own.filter(({ kind }) => kind === "product");
+const sliceOf = ({ feature }: NightAsk, { slice }: Choice) =>
+	feature.slices.find(({ id }) => id === slice);
+
+/** The hash of what the contract of the choice's slice says now, or null without a file. */
+const contractNow = (ask: NightAsk, choice: Choice): string | null => {
+	const slice = sliceOf(ask, choice);
+	if (slice === undefined) return null;
+	const text = normativeOf(readFileSync(join(ask.home, slice.file), "utf-8"));
+	return createHash("sha256").update(text).digest("hex");
+};
+
+/** Whether nothing changed since the developer turned `choice` round: the contract is the
+    same, and the commit asked about was there then. */
+const isUnchanged = (ask: NightAsk, choice: Choice): boolean => {
+	const { ruling } = choice;
+	if (ruling?.ruled !== "turn") return false;
+	if (ruling.contract !== contractNow(ask, choice)) return false;
+	if (ask.tip === null || ruling.commit === null) return true;
+	const args = ["merge-base", "--is-ancestor", ask.tip, ruling.commit];
+	return readGit(ask.root, args).ok;
+};
+
+/** The product choices that come before the developer's yes: those they said nothing of
+    yet (`open`), and those they turned round and nobody changed since (`turned`). */
+export const waitingChoices = (
+	ask: NightAsk,
+): { readonly open: readonly Choice[]; readonly turned: readonly Choice[] } => {
+	const product = choicesFor(ask).own.filter(({ kind }) => kind === "product");
+	return {
+		open: product.filter(({ ruling }) => ruling === null),
+		turned: product.filter((choice) => isUnchanged(ask, choice)),
+	};
+};
+
+/** Why no yes may be recorded yet for what `ask` is about, or null. */
+export const choiceStop = (ask: NightAsk): string | null => {
+	const { open, turned } = waitingChoices(ask);
+	const named = (all: readonly Choice[]): string =>
+		all.map(({ n }) => `#${n}`).join(", ");
+	if (open.length > 0)
+		return `the night took a product choice (${named(open)}) that the developer has neither kept nor turned round: odin run asks them, one at a time`;
+	return turned.length > 0
+		? `the developer turned a product choice of the night round (${named(turned)}), and nothing changed since: odin run gives that change to a session`
+		: null;
+};
+
+/** What `ask` is about for the slice file `file` (absolute), at its branch or at `tip`;
+    null when no feature that status reads has it. */
+export const askFor = (
+	{ repo, home, parts }: StatusRead,
+	file: string,
+	tip?: string,
+): NightAsk | null => {
+	const { features } = parts;
+	const all: readonly FeatureView[] = Array.isArray(features) ? features : [];
+	const real = realPosix(file);
+	for (const feature of all) {
+		const slices = feature.slices.filter(
+			(slice) => realPosix(join(home, slice.file)) === real,
+		);
+		const { commonDir, root } = repo;
+		const branch = slices[0]?.build_branch;
+		if (slices.length > 0)
+			return {
+				...{ commonDir, root, home, feature, slices },
+				tip: tip ?? tipOf(root, branch),
+			};
+	}
+	return null;
+};
+
+/** Where the local `branch` stands, else HEAD. */
+const tipOf = (root: string, branch: string | undefined): string | null => {
+	const refs = branch === undefined ? [] : [`refs/heads/${branch}`];
+	for (const ref of [...refs, "HEAD"]) {
+		const run = readGit(root, ["rev-parse", "--verify", "-q", ref]);
+		if (run.ok) return run.stdout.trim();
+	}
+	return null;
+};
+
+/** The choice `n`; throws when it is gone or cannot be read. */
+export const choiceAt = (commonDir: string, n: number): Choice => {
+	const found = readChoices(commonDir).choices.find((one) => one.n === n);
+	if (found === undefined)
+		throw new Error(`the choice #${n} of the night cannot be read`);
+	return found;
+};
+
+/** Keeps what the developer said in the worktree at `cwd` of the choice `n`: `to` is the
+    option they want instead, null to keep it. */
+export const ruleChoice = (cwd: string, n: number, to: string | null): void => {
+	const read = readStatus(cwd);
+	const { commonDir, root } = read.repo;
+	const choice = choiceAt(commonDir, n);
+	if (to === null) {
+		ruleOn(commonDir, n, { ruled: "keep" });
+		return;
+	}
+	const { features } = read.parts;
+	const all: readonly FeatureView[] = Array.isArray(features) ? features : [];
+	const feature = all.find(({ slug }) => slug === choice.feature);
+	const slice = feature?.slices.find(({ id }) => id === choice.slice);
+	const ask =
+		slice === undefined ? null : askFor(read, join(read.home, slice.file));
+	ruleOn(commonDir, n, {
+		...{ ruled: "turn", to },
+		commit: ask?.tip ?? tipOf(root, undefined),
+		contract: ask === null ? null : contractNow(ask, choice),
+	});
+};

@@ -12,6 +12,7 @@ import {
 	checkApproval,
 	recordApproval,
 } from "../skills/_shared/approval.mjs";
+import { nightHome } from "../skills/_shared/night.mjs";
 import { parseCall, requirePositionals } from "./args.ts";
 import {
 	type Command,
@@ -20,8 +21,10 @@ import {
 	schema,
 	UsageError,
 } from "./contract.ts";
-
+import { hasChoices } from "./night-choices.ts";
+import { askFor, choiceStop } from "./night-notes.ts";
 import { nightRefusal } from "./night-own.ts";
+import { readStatus } from "./status-read.ts";
 
 const USAGE = "odin approve check|record <path> [--slice <id>]...";
 
@@ -119,6 +122,17 @@ const parse = (args: readonly string[]) => {
 	return { action, file, slices };
 };
 
+/** Why the slice file `artifact` may not be approved yet: a product choice that the night
+    took for it waits for the developer's word (night-notes.ts). Null for any other file. */
+const choiceRefusal = (artifact: string, cwd: string): string | null => {
+	if (!/\/slices\/[^/]+$/.test(artifact.replaceAll("\\", "/"))) return null;
+	const { common } = nightHome(cwd);
+	if (common === undefined || !hasChoices(common)) return null;
+	const ask = askFor(readStatus(cwd), artifact);
+	const why = ask === null ? null : choiceStop(ask);
+	return why === null ? null : `nothing was recorded: ${why}`;
+};
+
 export const approveCommand: Command = {
 	name: "approve",
 	summary:
@@ -132,7 +146,8 @@ export const approveCommand: Command = {
 		const refusal =
 			action === "check"
 				? null
-				: nightRefusal({ kind: "approve", file: artifact, cwd });
+				: (nightRefusal({ kind: "approve", file: artifact, cwd }) ??
+					choiceRefusal(artifact, cwd));
 		if (refusal !== null) throw new Error(refusal);
 		const result =
 			action === "check"

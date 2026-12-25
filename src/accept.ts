@@ -256,7 +256,10 @@ const judged = (target: Target, options: Options): CommandResult => {
 		cwd,
 		approvedAt: contract.at,
 	};
-	const { owed, kept, notes, decisionNotes } = missingAt(asked);
+	const { owed, kept, stop, notes, decisionNotes } = missingAt(asked);
+	// `--check` is about the proofs: it still says what the question must tell.
+	if (stop !== null && !options.check)
+		return withNotes(refusal(sliceFile, { reason: stop }), decisionNotes);
 	const place = { ...asked, kept, decisionNotes };
 	if (owed.length === 0 && options.unproven !== undefined)
 		throw new UsageError(

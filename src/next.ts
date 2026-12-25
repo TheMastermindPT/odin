@@ -33,7 +33,7 @@ import type { Call, Where } from "./next-parts.ts";
 import { readNext } from "./next-read.ts";
 import { nextOf } from "./next-scope.ts";
 import { type Step, Unsure } from "./next-state.ts";
-import { nightNotes } from "./night-notes.ts";
+import { nightNotes, waitingChoices } from "./night-notes.ts";
 import { type FeatureView, stoodCommit } from "./status-artifacts.ts";
 
 const USAGE =
@@ -42,7 +42,9 @@ const USAGE =
 const TEXT_OR_NULL = schema.oneOf(schema.string(), schema.null());
 const LIST = schema.array(schema.string());
 
-const DATA_SCHEMA = schema.object({
+const NUMBERS = schema.array(schema.integer());
+
+const ALWAYS = {
 	scope: schema.oneOfValues(["feature", "design", "briefs", "none"]),
 	feature: TEXT_OR_NULL,
 	slice: TEXT_OR_NULL,
@@ -81,7 +83,16 @@ const DATA_SCHEMA = schema.object({
 		schema.null(),
 	),
 	decision_notes: LIST,
-});
+};
+
+const DATA_SCHEMA = schema.object(
+	{
+		...ALWAYS,
+		/** Only when a product choice of the night waits (night-notes.ts). */
+		night_choices: schema.object({ open: NUMBERS, turned: NUMBERS }),
+	},
+	Object.keys(ALWAYS),
+);
 
 const parse = (args: readonly string[]): Call => {
 	const { values, positionals } = parseCall(args, {
@@ -98,17 +109,28 @@ const parse = (args: readonly string[]): Call => {
 	return { feature, slice, brief, suppose: { accepted, approved } };
 };
 
+type Told = {
+	readonly notes: readonly string[];
+	/** The numbers of the product choices that come before the developer's yes. */
+	readonly night_choices?: {
+		readonly open: readonly number[];
+		readonly turned: readonly number[];
+	};
+};
+
+const NOTHING_TOLD: Told = { notes: [] };
+
 /** What the night chose for the slices that a person's step is about (night-notes.ts): the
     slice of the step, those whose approval it asks, or every one not accepted yet. */
 const nightTold = (
 	{ read, root, home, commonDir, commitOf, head }: ReturnType<typeof readNext>,
 	where: Where,
 	{ gate }: Step,
-): readonly string[] => {
+): Told => {
 	const { features } = read.parts;
 	const all: readonly FeatureView[] = Array.isArray(features) ? features : [];
 	const feature = all.find(({ slug }) => slug === where.feature);
-	if (feature === undefined) return [];
+	if (feature === undefined) return NOTHING_TOLD;
 	const asked = feature.slices.filter(({ id, file }) =>
 		gate?.name === "approval"
 			? gate.evidence.some((line) => line.startsWith(`${file}: `))
@@ -120,10 +142,13 @@ const nightTold = (
 			: feature.slices.filter((slice) => stoodCommit(slice) === null);
 	const branch = slices.length === 1 ? slices[0]?.build_branch : undefined;
 	const built = branch === undefined ? null : commitOf(`refs/heads/${branch}`);
-	return nightNotes({
-		...{ commonDir, root, home, feature, slices },
-		tip: built ?? head,
-	});
+	const about = { commonDir, root, home, feature, slices };
+	const ask = { ...about, tip: built ?? head };
+	const { open, turned } = waitingChoices(ask);
+	if (open.length + turned.length === 0) return { notes: nightNotes(ask) };
+	const numbers = (choices: typeof open) => choices.map(({ n }) => n);
+	const night_choices = { open: numbers(open), turned: numbers(turned) };
+	return { notes: nightNotes(ask), night_choices };
 };
 
 /** The handoff's own step, when one is pending and names another than `next`. */
@@ -151,6 +176,10 @@ export const nextResult = (
 		const { where, step, context, leftOut } = nextOf(reads, call, isPassed);
 		// `next` is the envelope's own field: data carries the rest of the step.
 		const { next: _next, ...told } = step;
+		const isAsked = step.who === "human";
+		const { notes, ...night } = isAsked
+			? nightTold(reads, where, step)
+			: NOTHING_TOLD;
 		return {
 			status: "ok",
 			exitCode: step.who === "human" ? 1 : 0,
@@ -158,10 +187,8 @@ export const nextResult = (
 			data: {
 				...where,
 				...told,
-				decision_notes:
-					step.who === "human"
-						? [...nightTold(reads, where, step), ...reads.decisionNotes]
-						: [],
+				decision_notes: isAsked ? [...notes, ...reads.decisionNotes] : [],
+				...night,
 			},
 			diagnostics: [
 				...leftOut,
