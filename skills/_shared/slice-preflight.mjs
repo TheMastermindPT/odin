@@ -18,8 +18,9 @@
 // found, the lines stop before `--` and one `diagnostic: reprove lines need a runner`
 // line says why, so a line is never mistaken for a complete call. Each line is quoted for
 // a POSIX shell (shell-word.mjs): a word holding spaces or a `'` (a test title) is
-// single-quoted, so the line is pasted after `odin reprove-red` unchanged. A behavior's
-// whole-file tests make one line per language, each with `--language python|other` and
+// single-quoted, so the line is pasted after `odin reprove-red` unchanged. The tests of
+// one JS/TS file that would make the same run share a line (reprove-groups.mjs); a pytest
+// test always has its own. A behavior's whole-file tests make one line per language, each with `--language python|other` and
 // its own runner, so a slice with tests in Python and another language re-proves both
 // (odin#3). A path of neither language (a data file) joins no line beside them; a
 // behavior of such paths only makes one line without `--language`.
@@ -98,6 +99,7 @@ import {
 	resolveTestPath,
 	titlesIn,
 } from "./repo-view.mjs";
+import { groupedLines } from "./reprove-groups.mjs";
 import { languageOfPath } from "./reprove-language.mjs";
 import { isJs, runnerTail } from "./runners.mjs";
 import { shellLine } from "./shell-word.mjs";
@@ -548,8 +550,9 @@ const unreadPins = (repo, behaviors) => {
     either kind, `--expect green` calls on the slice's base for its refactor pins and on
     the candidate for `unread` (unreadPins, and earlier-proofs.mjs `owed` with no `id`: no
     behavior of this contract), and the runner's diagnostics of both: `{ reprove,
-    reprovePin, calls, runner }`, `calls` the lines of both with the behaviors each proves
-    (callsOf). */
+    reprovePin, calls, runner }`: the first two are the lines to run, the tests of one
+    JS/TS file joined (reprove-groups.mjs), `calls` one line per test of both with the
+    behaviors each proves (callsOf). */
 const reprovePlans = (repo, revs, behaviors, unread) => {
 	const red = reprovePlan(
 		repo,
@@ -570,8 +573,8 @@ const reprovePlans = (repo, revs, behaviors, unread) => {
 		["--expect", "green"],
 	);
 	return {
-		reprove: [...red.reprove.keys()],
-		reprovePin: [...pins.reprove.keys()],
+		reprove: groupedLines([...red.reprove.keys()]),
+		reprovePin: groupedLines([...pins.reprove.keys()]),
 		calls: [...callsOf("red", red.reprove), ...callsOf("pin", pins.reprove)],
 		runner: [...new Set([...red.runner, ...pins.runner])],
 	};
@@ -768,8 +771,9 @@ const checks = (options, cwd, { root, candidate, base, config, views }) => {
     base, candidate (full SHAs), findings, unchecked, diagnostics, reprove, reprovePin,
     rerunPin, calls, unnamed, earlierProofs, ownSettled }`, each list without its CLI prefix
     (`finding: `, `unchecked: `, `diagnostic: `, `reprove: `, `reprove-pin: `, `rerun-pin: `);
-    `calls` is the lines of both plans, each `{ kind, line, behaviors }` with the ids it
-    proves; `unnamed` is `{ behavior, tests, fix }` per Test line that names several Python
+    `reprove` and `reprovePin` name every test of one JS/TS file in one line
+    (reprove-groups.mjs); `calls` is both plans with one line per test, each `{ kind, line,
+    behaviors }` with the ids it proves, since the record is asked test by test; `unnamed` is `{ behavior, tests, fix }` per Test line that names several Python
     tests, `tests` their `--test` ids and `fix` what to write on the line;
     `earlierProofs` is earlier-proofs.mjs's entries, and
     `ownSettled` counts the behaviors whose own tests a later slice renamed or retired.

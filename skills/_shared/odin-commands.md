@@ -257,6 +257,26 @@ counts as it did; the next `odin reprove-red` of that test asks for both. A reco
 full-suite run never stands in for the second half: its record does not say which
 tests ran.
 
+## Several Tests In One Call
+
+`odin preflight` prints one `odin reprove-red` line for all the tests of one JS/TS file
+that the same run proves, and `odin next` does the same for those still owed. Vitest,
+Jest and Playwright run the whole file for one test anyway, so one call gives each test
+the result it would have alone. Each test has its own entry in `data.tests` and in the
+proof record. The verdict is the worst of them: read `data.tests` to see which test it is
+about, and the others keep their proof.
+Tests with another base, runner, run folder or option are in lines of their own, and so
+is each file and each pytest test. Never join those by hand: a pytest test beside others
+can pass only by what another one left behind, in either order.
+When one test needs an option the others do not (`--support`, `--env`, a build in the
+command), take its `--test` out of the line and give it a call of its own with that
+option.
+A broken call (a timeout, a crash) proves none of its tests and records none as red or
+passed. Run the same line again, with a higher `--timeout` when the file needs it. One
+call for each test would make the same run of the file, so it helps only with a
+narrower command of your own. A long list of titles is split over several lines, so
+that Windows can start each one.
+
 ## Re-proof Links And Follow-Up Runs
 
 `odin reprove-red` refuses a `--link` folder whose package holds a tracked

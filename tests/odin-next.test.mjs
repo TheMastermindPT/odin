@@ -163,7 +163,7 @@ describe("B4: an owed or stale red names the line preflight would", () => {
 	};
 
 	it(
-		"a real reprove-red run of preflight's own line proves B1, then B2 is owed",
+		"a real reprove-red run of preflight's own line proves B1 and B2, both in one file",
 		() => {
 			const w = world(temp());
 			withRunner(w.dir);
@@ -171,16 +171,16 @@ describe("B4: an owed or stale red names the line preflight would", () => {
 			expect(perform(w.dir, run(w.dir).envelope.next).exitCode).toBe(0);
 			const first = run(w.dir);
 			expect(first.data).toMatchObject({ state: "red-owed", who: "command" });
-			expect(first.envelope.next).toMatch(/^odin reprove-red .*B1: adds/);
+			expect(first.envelope.next).toMatch(
+				/^odin reprove-red .*B1: adds.*B2: subtracts/,
+			);
 			expect(first.data.gate.evidence).toEqual([
 				`B1: no red at ${short(Y2)}`,
 				`B2: no red at ${short(Y2)}`,
 			]);
 			const ran = perform(w.dir, first.envelope.next);
 			expect(ran.envelope.verdict).toBe("acceptable");
-			const second = run(w.dir);
-			expect(second.envelope.next).toMatch(/^odin reprove-red .*B2: subtracts/);
-			expect(second.data.gate.evidence).toEqual([`B2: no red at ${short(Y2)}`]);
+			expect(run(w.dir).data.state).toBe("review-or-accept");
 		},
 		TIMEOUT,
 	);
@@ -197,7 +197,9 @@ describe("B4: an owed or stale red names the line preflight would", () => {
 				candidate: w.Y,
 				cwd: w.dir,
 			});
-			const line = plan.reprove.find((l) => l.includes("::B2: subtracts"));
+			const { line } = plan.calls.find((c) =>
+				c.line.includes("::B2: subtracts"),
+			);
 			expect(line).toContain(" -- ");
 			const { exitCode, envelope, data } = run(w.dir);
 			expect(exitCode).toBe(0);

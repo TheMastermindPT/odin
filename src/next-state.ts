@@ -35,6 +35,7 @@
 // Step, Built, Owed, ProofCall, Missing, Review, Ending, SliceLook, ChainLook.
 
 import type { Unproven } from "../skills/_shared/acceptance.mjs";
+import { groupedLines } from "../skills/_shared/reprove-groups.mjs";
 import { UNREAD_WAYS } from "../skills/_shared/reprove-pin.mjs";
 import { factOf } from "./green-half.ts";
 import type { SuiteOwed } from "./hand-merge.ts";
@@ -171,7 +172,7 @@ export type SliceLook = {
 	/** Each test that ran for the built contract at its candidate. */
 	readonly runs: (built: Built) => readonly Run[];
 	readonly behaviours: (built: Built) => readonly Owed[];
-	/** Every reprove-red call preflight's own check prints for the built slice. */
+	/** Every reprove-red call of preflight's own check for the built slice, one per test. */
 	readonly calls: (built: Built) => readonly ProofCall[];
 	/** The behaviours with a Test line that names several tests, and what to write on it. */
 	readonly unnamed: (built: Built) => readonly Unnamed[];
@@ -181,7 +182,7 @@ export type SliceLook = {
 	readonly toDecide: (text: string) => void;
 };
 
-/** One reprove-red call preflight's check prints, and what the record holds of it. */
+/** One reprove-red call of preflight's check, and what the record holds of it. */
 type ProofCall = {
 	readonly kind: "red" | "pin";
 	/** The words after `odin reprove-red`; without a runner they stop before `--`. */
@@ -435,10 +436,16 @@ const owedLine = (
 const nameTest = (file: string, fix: string): string =>
 	`${fix}; do it in ${file}, then the developer approves the contract again`;
 
-/** What makes the first proof owed: preflight's own call, or who works on the file. */
-const nextOf = (file: string, { call, fix }: OwedProof): string => {
-	if (fix !== undefined) return `none (${nameTest(file, fix)})`;
-	return call?.hasRunner ? `odin reprove-red ${call.line}` : implement(file);
+/** What makes the first proof owed: preflight's own call, with the others owed that the same
+    run proves (reprove-groups.mjs), or who works on the file. */
+const nextOf = (file: string, owed: readonly OwedProof[]): string => {
+	const [first] = owed;
+	if (first?.fix !== undefined) return `none (${nameTest(file, first.fix)})`;
+	if (!first?.call?.hasRunner) return implement(file);
+	const lines = owed.flatMap(({ call, fix }) =>
+		call !== null && fix === undefined ? [call.line] : [],
+	);
+	return `odin reprove-red ${groupedLines(lines)[0]}`;
 };
 
 /** True for a planned red whose record is from before Odin read the cases of a `mixed` test
@@ -472,7 +479,7 @@ const owedStep = (
 	return step({
 		state: "red-owed",
 		stage: "implement",
-		next: nextOf(built.file, first),
+		next: nextOf(built.file, owed),
 		reason: `${first.label} owes its ${first.kind} at ${c7}`,
 		gate: { name: "proof", state: stale ? "stale" : "pending", evidence },
 	});

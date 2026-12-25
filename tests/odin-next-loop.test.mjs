@@ -53,16 +53,12 @@ const builtWorld = () => {
 
 describe("every exit-0 step moves the records", () => {
 	it(
-		"one slice: preflight, then a real reprove-red per behaviour, then the review question",
+		"one slice: preflight, then a real reprove-red for both behaviours, then the review question",
 		() => {
 			const w = builtWorld();
 			const { steps, stop } = walk(w.dir);
-			expect(steps.map((s) => s.state)).toEqual([
-				"preflight-owed",
-				"red-owed",
-				"red-owed",
-			]);
-			expect(steps[1].next).toMatch(/^odin reprove-red .*B1: adds/);
+			expect(steps.map((s) => s.state)).toEqual(["preflight-owed", "red-owed"]);
+			expect(steps[1].next).toMatch(/^odin reprove-red .*B1: adds.*B2: /);
 			expect(stop).toMatchObject({ exitCode: 1, state: "review-or-accept" });
 		},
 		TIMEOUT,
@@ -91,7 +87,7 @@ describe("every exit-0 step moves the records", () => {
 			approved(w.dir, S2, sliceText({ contracts: ["s2-v1"] }), ["s2-v1"]);
 			commit(w.dir, "src/b.mjs", "b\n", "s2");
 			const { steps, stop } = walk(w.dir);
-			expect(steps.map((s) => s.state)).toEqual(["red-owed", "red-owed"]);
+			expect(steps.map((s) => s.state)).toEqual(["red-owed"]);
 			expect(steps[0].next).toContain(`--commit ${w.Y2}`);
 			expect(stop).toMatchObject({ exitCode: 1, state: "review-or-accept" });
 		},
@@ -120,11 +116,7 @@ describe("every exit-0 step moves the records", () => {
 			commit(dir, "src/a.mjs", "export const a = 1;\n", "impl");
 			const { steps, stop } = walk(dir, ["--slice", "x-v2"]);
 			expect(steps[0].next).toContain("--slice x-v2");
-			expect(steps.map((s) => s.state)).toEqual([
-				"preflight-owed",
-				"red-owed",
-				"red-owed",
-			]);
+			expect(steps.map((s) => s.state)).toEqual(["preflight-owed", "red-owed"]);
 			expect(stop).toMatchObject({ exitCode: 1, state: "flat-decision" });
 		},
 		TIMEOUT,

@@ -193,8 +193,6 @@ describe("a whole slice", () => {
 				"alpha s1: preflight    ok",
 				"alpha s1: reprove-red  running",
 				"alpha s1: reprove-red  ok",
-				"alpha s1: reprove-red  running",
-				"alpha s1: reprove-red  ok",
 			]);
 			expect(text).toMatch(
 				/^STOP: odin next cannot tell whether the candidate review of s1 .*accepts it/,
@@ -206,7 +204,6 @@ describe("a whole slice", () => {
 			});
 			expect(envelope.data.steps.map((s) => s.outcome)).toEqual([
 				"finished",
-				"ok",
 				"ok",
 				"ok",
 			]);
@@ -267,7 +264,7 @@ describe("a whole slice", () => {
 			expect(said.indexOf(line)).toBe(
 				said.indexOf("alpha s1: preflight    running") - 1,
 			);
-			expect(said.filter((l) => l.endsWith("running"))).toHaveLength(3);
+			expect(said.filter((l) => l.endsWith("running"))).toHaveLength(2);
 		},
 		TIMEOUT,
 	);
