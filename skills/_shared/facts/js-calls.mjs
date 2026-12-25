@@ -157,6 +157,16 @@ const isTest = ({ parts, title }) =>
 		parts[1] === "fail" &&
 		registersTest([parts[0], ...parts.slice(2)]));
 
+/** True for a call Odin says nothing of that may still register a test: a part it does not
+    know on a title that cannot be read (`it.custom(title, run)`), or on a common word
+    (`suite.add("adds", run)`). Only js-tests.mjs `calls` keeps it. */
+const mayRegister = ({ parts, title, isFar }) => {
+	const [head, second, third] = parts;
+	if (isFar || NO_TEST.has(second)) return false;
+	if (second === "describe" && third === "configure") return false;
+	return title === null || COMMON_WORDS.has(head);
+};
+
 // What a call is, by the first of these that holds; else "unknown": a name with a part
 // Odin does not know, on something that reads like a title.
 const KINDS = [
@@ -166,6 +176,7 @@ const KINDS = [
 	[null, isAlone],
 	["test", isTest],
 	["describe", ({ parts }) => groupsTests(parts)],
+	["call", mayRegister],
 	[null, ({ title }) => title === null],
 	[null, isOther],
 	["unknown", () => true],
@@ -175,7 +186,7 @@ const kindOf = (call, ctx) => KINDS.find(([, is]) => is(call, ctx))[0];
 /** Every call of a file that says something of a test, in source order: its place,
     `lines` and `first` argument, `parts` and where its name starts (`from`), the call that
     made its callee (`maker`, for `it.each(…)(…)`), `title` (`{ raw, quote, filled }` or
-    null) and `kind`. `calls` and `holes` are the file's matches, `textOf(start, end)` its
+    null) and `kind` (`call`: one that is none of these and may register a test). `calls` and `holes` are the file's matches, `textOf(start, end)` its
     text and `codeOf` the same with comments blanked. */
 export const readCalls = (ctx) => {
 	const { calls } = ctx;

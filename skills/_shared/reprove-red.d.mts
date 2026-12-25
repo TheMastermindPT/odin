@@ -166,6 +166,8 @@ export type GreenRun = Pick<
 	readonly passed: ReadonlyMap<string, ReadonlySet<string>>;
 	/** The ids of each named test's cases that were skipped, in any run. */
 	readonly skipped: ReadonlyMap<string, ReadonlySet<string>>;
+	/** A failed result that may be a case of the named test and is not read as one. */
+	readonly strays: ReadonlyMap<string, string>;
 	/** Of a run that names no test: each test file of the slice, with why its report does
 	    not show it passing, or null. */
 	readonly files: ReadonlyMap<string, string | null>;

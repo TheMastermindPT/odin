@@ -163,6 +163,19 @@ describe("a row added to a table that passed", () => {
 	);
 
 	it(
+		"a failure on the commit in another describe, or of another title, is not its own",
+		() => {
+			const w = jsSlice(NEW_ROW_RED, [
+				...ALL_PASS,
+				[`other > ${takes("")}`, FAILED],
+				["B2: gives ", FAILED],
+			]);
+			expect(proveNext(w).verdict).toBe("acceptable");
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"the red rows are named where the decision is made, also an old one that failed by chance",
 		() => {
 			const w = jsSlice(
@@ -219,6 +232,20 @@ describe("a row added to a table that passed", () => {
 			"uncertain",
 			/^some of its cases are skipped on the commit/,
 			/unsure/,
+		],
+		[
+			"a failing row whose value is empty",
+			[...ALL_PASS, [takes(""), FAILED]],
+			"changes-required",
+			/^a result that may be a case of it fails on the commit: .*takes \./,
+			/not-green/,
+		],
+		[
+			"a failing row whose value reads like a describe",
+			[...ALL_PASS, [takes("a > b"), FAILED]],
+			"changes-required",
+			/^a result that may be a case of it fails on the commit: .*takes a > b/,
+			/not-green/,
 		],
 		[
 			"a red row that the commit no longer has",

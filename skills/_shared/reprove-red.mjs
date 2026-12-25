@@ -197,7 +197,12 @@ import {
 	parseArgs,
 	ReproveUsageError,
 } from "./reprove-args.mjs";
-import { casesOf, otherTestOf, splitOf } from "./reprove-cases.mjs";
+import {
+	casesOf,
+	otherTestOf,
+	splitOf,
+	strayFailures,
+} from "./reprove-cases.mjs";
 import {
 	bucketOf,
 	fileUnshown,
@@ -1403,7 +1408,8 @@ const filesIn = ({ named, selected, runDir, scratch }, { records }) =>
     commit itself, its log and report named `.commit`. It is run as a refactor pin is, the
     base being the commit. The result as repeated gives it, with what any of its runs
     leaves open: `failing` (failingIn), `passed` and `skipped` (casesIn: the cases that
-    passed in every run, and that were skipped in one), `files` (filesIn) and `unread`, why a report could not be read (null when each
+    passed in every run, and that were skipped in one), `strays` (strayFailures, one for
+    each test that has any), `files` (filesIn) and `unread`, why a report could not be read (null when each
     could). */
 const greenRun = (call, prepared) => {
 	const { commit, plan, output } = prepared;
@@ -1417,6 +1423,7 @@ const greenRun = (call, prepared) => {
 	const failing = new Map();
 	const passed = new Map();
 	const skipped = new Map();
+	const strays = new Map();
 	const files = new Map();
 	let unread = null;
 	const runOnce = (tag) => {
@@ -1427,6 +1434,9 @@ const greenRun = (call, prepared) => {
 			passed.set(id, cases.intersection(passed.get(id) ?? cases));
 		for (const [id, cases] of casesIn(run, report, "skipped"))
 			skipped.set(id, cases.union(skipped.get(id) ?? cases));
+		for (const test of run.named)
+			for (const stray of strayFailures(report.records ?? [], test))
+				strays.set(test.id, stray);
 		for (const [path, why] of filesIn(run, report))
 			files.set(path, files.get(path) ?? why);
 		if (report.records === undefined)
@@ -1436,7 +1446,7 @@ const greenRun = (call, prepared) => {
 		return result;
 	};
 	const ran = repeated(call.repeat ?? 1, runOnce);
-	return { ...ran, failing, passed, skipped, files, unread };
+	return { ...ran, failing, passed, skipped, strays, files, unread };
 };
 
 /** Builds the scratch copy (`build`) and runs a prepared call's command there: the run

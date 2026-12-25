@@ -43,7 +43,19 @@ A report gives names, not tables. Two pytest classes, or two describes, with a t
 same name are told apart by where the case stands. In a JS/TS file, a red case whose name
 another test of the file could also have made does not count, and neither does any case when
 ast-grep cannot read the file. A test may be registered through a name Odin does not know
-(`dbTest(...)`), so such a call is a doubt when its title could match or cannot be read.
+(`dbTest(...)`), so such a call outside a test or hook is a doubt when its title could match.
+One whose title cannot be read is a doubt when it looks like a registration: two or more
+arguments, a value nothing uses, and no name from a Node module or a built-in object. In
+another test's title every `%`, `$` or `${...}` stands for anything or nothing: a runner knows
+more marks than Odin does.
+
+One gap is accepted: a call in a named function, or in one kept in a variable, is not looked
+at (`const all = () => dbTest(c.title, c.run)`). Test files are full of helpers that call
+something else. Measured on the 668 tables in Odin's own tests: with none of these limits such
+calls left more than 600 in doubt, with all of them 4.
+
+On the commit a failed result of the same describe that the test's title may have made, but
+that Odin does not read as its case (a row with an empty value), is a failing case.
 
 In doubt the red does not count. A false proof costs trust, a doubt costs one question: when
 the red cases pass on the commit and no case fails there, the developer may accept the slice,

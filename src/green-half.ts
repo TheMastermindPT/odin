@@ -208,13 +208,20 @@ const halfOn = (run: GreenRun, based: NamedTest): Half => {
 		bucket: "not-found",
 	};
 	const half = skippedHalf(run, based) ?? ON_COMMIT[test.bucket](test, run);
+	if (half.state !== "green") return half;
+	const stray = run.strays.get(id);
+	if (stray !== undefined)
+		return fails(
+			`a result that may be a case of it fails on the commit: ${stray}`,
+			`when it is another test's, give each test a title of its own; else ${FIX}`,
+		);
 	const lost = split?.red.find((one) => !run.passed.get(id)?.has(one.id));
-	return half.state === "green" && lost !== undefined
-		? fails(
+	return lost === undefined
+		? half
+		: fails(
 				`its case ${lost.id}, red at the base, is not among the cases that passed on the commit`,
 				"give the case the same name on both sides, then prove it again",
-			)
-		: half;
+			);
 };
 
 const SHOWN = 5;
