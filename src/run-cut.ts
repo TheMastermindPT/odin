@@ -22,18 +22,21 @@ const RETRY_MS = 30_000;
 /** Longer than an end line. */
 const TAIL = 64;
 
+/** The pipe and the log come as 3 and 4 (run-copy.ts), and go on as stdin and LOG. */
 const startAgain = (file: string): void => {
 	const self = fileURLToPath(import.meta.url);
 	spawn(process.execPath, [self, "wait", file], {
 		detached: true,
-		stdio: ["inherit", "ignore", "ignore", LOG],
+		stdio: [3, "ignore", "ignore", 4],
 		windowsHide: true,
 	}).unref();
 };
 
+type AllTold = Partial<Where & { exitCode: number; owed: string }>;
+
 /** What the run said on stdin until it was gone. A line that it did not finish counts as
     not said. */
-const toldUntilGone = async (): Promise<Partial<Where & { owed: string }>> => {
+const toldUntilGone = async (): Promise<AllTold> => {
 	let told = "";
 	try {
 		for await (const part of process.stdin.setEncoding("utf-8")) told += part;
@@ -76,25 +79,32 @@ const whatNext = ({ repo, goOn }: Partial<Where>): string => {
 	return `the session of ${label} ${stage} goes on. Run ${goOn} again to follow it`;
 };
 
+/** Why the log has no end, and the end. A run that told its code was not cut off, but the
+    text it owed did not get here. */
+const lastLines = ({ exitCode, ...where }: AllTold): string =>
+	exitCode === undefined
+		? `the run was cut off (Ctrl+C, a closed window or a kill); ${whatNext(where)}\n${END} ${CUT_OFF}\n`
+		: `the last text of the run is missing here: it could not be written\n${END} ${exitCode}\n`;
+
 /** The last lines that the log still needs; none when it has its end. */
-const missing = (where: Partial<Where>): string => {
+const missing = (told: AllTold): string => {
 	const { size } = fstatSync(LOG);
 	const tail = Buffer.alloc(Math.min(size, TAIL));
 	readSync(LOG, tail, 0, tail.length, size - tail.length);
 	const text = tail.toString("utf-8");
 	if (new RegExp(`\\n${END} \\d+\\n$`).test(text)) return "";
 	const before = text === "" || text.endsWith("\n") ? "" : "\n";
-	return `${before}the run was cut off (Ctrl+C, a closed window or a kill); ${whatNext(where)}\n${END} ${CUT_OFF}\n`;
+	return `${before}${lastLines(told)}`;
 };
 
 const [, , how = "", file = ""] = process.argv;
 if (how === "start") startAgain(file);
 else {
-	const { owed, ...where } = await toldUntilGone();
+	const told = await toldUntilGone();
 	const last =
-		owed === undefined
-			? Buffer.from(await retried(() => missing(where)))
-			: Buffer.from(owed, "base64");
+		told.owed === undefined
+			? Buffer.from(await retried(() => missing(told)))
+			: Buffer.from(told.owed, "base64");
 	const writer = new Writer(LOG, last);
 	await retried(() => writer.write());
 }

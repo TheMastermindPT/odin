@@ -31,6 +31,7 @@ afterEach(clean);
 
 const BIN = fileURLToPath(new URL("../bin/odin", import.meta.url));
 const CUT = fileURLToPath(new URL("../src/run-cut.ts", import.meta.url));
+const COPY = new URL("../src/run-copy.ts", import.meta.url).href;
 const isWindows = process.platform === "win32";
 
 /** Slice s1 of feature alpha, approved and not built, in a linked worktree, and the path
@@ -260,6 +261,39 @@ describe("what the log holds", () => {
 		},
 		TIMEOUT,
 	);
+
+	it(
+		"that cannot be written at the end gets all of a long text, about 300 KB, and the real code",
+		async () => {
+			const log = `${temp()}/run.txt`;
+			// Its own handle, the next free one, is closed under it; the process beside it has
+			// another.
+			const { status } = spawnSync(process.execPath, [
+				"--input-type=module",
+				"-e",
+				`import { closeSync, openSync } from "node:fs";
+				const next = openSync(process.execPath, "r");
+				closeSync(next);
+				const { copyGiven } = await import(${JSON.stringify(COPY)});
+				const told = [];
+				const at = { cwd: process.cwd(), tell: (line) => told.push(line) };
+				const copy = copyGiven([process.argv[1]], at);
+				copy.worksIn({ repo: { root: "", commonDir: "", gitDir: "" }, goOn: "" });
+				closeSync(next);
+				copy.end({ text: "long line\\n".repeat(30_000), exitCode: 1 });
+				process.exitCode = told.length;`,
+				"--",
+				`--log=${log}`,
+			]);
+			expect(status).toBe(1);
+			await logged(log, ENDED);
+			expect(body(log)).toBe(
+				`${"long line\n".repeat(30_000)}ODIN-RUN-EXIT 1\n`,
+			);
+			await unwatched(log);
+		},
+		TIMEOUT,
+	);
 });
 
 describe("which file it takes", () => {
@@ -419,8 +453,14 @@ describe("a run that is cut off", () => {
 
 	it("after an end that it could not write: that comes, with its own code", () => {
 		const owed = Buffer.from("ção\nODIN-RUN-EXIT 1\n").toString("base64");
-		expect(afterwards("ODIN-RUN-START then\na", { owed })).toBe(
-			"ODIN-RUN-START then\nação\nODIN-RUN-EXIT 1\n",
+		expect(
+			afterwards("ODIN-RUN-START then\na", { exitCode: 1 }, { owed }),
+		).toBe("ODIN-RUN-START then\nação\nODIN-RUN-EXIT 1\n");
+	});
+
+	it("after an end of which only the code arrived: the log says that text is missing", () => {
+		expect(afterwards("ODIN-RUN-START then\na", { exitCode: 1 })).toBe(
+			"ODIN-RUN-START then\na\nthe last text of the run is missing here: it could not be written\nODIN-RUN-EXIT 1\n",
 		);
 	});
 });
