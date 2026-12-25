@@ -266,20 +266,28 @@ describe("what the log holds", () => {
 		"that cannot be written at the end gets all of a long text, about 300 KB, and the real code",
 		async () => {
 			const log = `${temp()}/run.txt`;
-			// Its own handle, the next free one, is closed under it; the process beside it has
-			// another.
+			// Its own handle, the one that is the log, is closed under it; the process beside
+			// it has another.
 			const { status } = spawnSync(process.execPath, [
 				"--input-type=module",
 				"-e",
-				`import { closeSync, openSync } from "node:fs";
-				const next = openSync(process.execPath, "r");
-				closeSync(next);
+				`import { closeSync, fstatSync, statSync } from "node:fs";
+				const isLog = (fd) => {
+					const open = fstatSync(fd, { bigint: true });
+					const log = statSync(${JSON.stringify(log)}, { bigint: true });
+					return open.ino === log.ino && open.dev === log.dev;
+				};
+				const handleOf = (fd = 3) => {
+					try { if (isLog(fd)) return fd; } catch {}
+					if (fd > 500) throw new Error("the log is not open");
+					return handleOf(fd + 1);
+				};
 				const { copyGiven } = await import(${JSON.stringify(COPY)});
 				const told = [];
 				const at = { cwd: process.cwd(), tell: (line) => told.push(line) };
 				const copy = copyGiven([process.argv[1]], at);
 				copy.worksIn({ repo: { root: "", commonDir: "", gitDir: "" }, goOn: "" });
-				closeSync(next);
+				closeSync(handleOf());
 				copy.end({ text: "long line\\n".repeat(30_000), exitCode: 1 });
 				process.exitCode = told.length;`,
 				"--",
