@@ -19,7 +19,8 @@
 // refused with the question to ask in `data.question`; once the developer answered that
 // very question with its yes, the same call records the acceptance with the gap and the
 // reason (`unproven`), which `odin status` shows. Any other proof that ran and failed, and
-// a preflight, are never waived.
+// a preflight, are never waived. A slice accepted again after a deep-review fix alone keeps
+// the gap it was accepted with before: it is told, and goes on into the new record.
 //
 // `--evidence <path:line>` is for an acceptance given before records existed: it names the
 // written line that shows it, and the record then claims no human answer. When a proof of
@@ -54,7 +55,7 @@ import {
 	UsageError,
 	withGuidance,
 } from "./contract.ts";
-import { type Missing, short, Unsure } from "./next-state.ts";
+import { keptText, type Missing, short, Unsure } from "./next-state.ts";
 import { acceptNext } from "./next-step.ts";
 import { nextOfFeature } from "./status-read.ts";
 import { UNPROVEN } from "./status-schema.ts";
@@ -209,12 +210,12 @@ type Target = {
 };
 
 const ready = (
-	{ file, commit }: AcceptPlace,
+	{ file, commit, kept }: AcceptPlace,
 	waived: Waived | null,
 ): CommandResult => ({
 	status: "ok",
 	exitCode: 0,
-	summary: `ready to accept at ${short(commit)}: ${waived === null ? "every proof is on record" : "the developer accepted the gap"}`,
+	summary: `ready to accept at ${short(commit)}: ${waived === null ? "every proof is on record" : "the developer accepted the gap"}${kept === undefined ? "" : `, but it was ${keptText(kept)}; say so in the question`}`,
 	data: { decision: "ready", slice_file: file, commit },
 });
 
@@ -231,15 +232,27 @@ const judged = (target: Target, options: Options): CommandResult => {
 		cwd,
 		approvedAt: contract.at,
 	};
-	const { owed, notes } = missingAt(place);
+	const { owed, kept, notes } = missingAt(place);
 	if (owed.length === 0 && options.unproven !== undefined)
 		throw new UsageError(
 			`nothing is missing at ${short(commit)}: leave --unproven out`,
 		);
-	const result = decided(place, owed, options);
+	const result = decided({ ...place, kept }, owed, options);
 	return {
 		...result,
 		diagnostics: [...(result.diagnostics ?? []), ...notes],
+	};
+};
+
+/** All the slice is accepted without: what an earlier acceptance lacked, and `now`. */
+const gapOf = (
+	kept: Unproven | undefined,
+	now: Unproven | undefined,
+): Unproven | undefined => {
+	if (kept === undefined || now === undefined) return now ?? kept;
+	return {
+		proofs: [...new Set([...kept.proofs, ...now.proofs])],
+		reason: [...new Set([kept.reason, now.reason])].join("; "),
 	};
 };
 
@@ -259,6 +272,7 @@ const decided = (
 		recordAcceptance(sliceFile, commit, cwd, {
 			evidence,
 			...waived,
+			unproven: gapOf(place.kept, waived?.unproven),
 		}),
 	);
 };

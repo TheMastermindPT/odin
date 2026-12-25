@@ -29,7 +29,7 @@ import { dirname, join } from "node:path";
 import { foundPath } from "../skills/_shared/main-checkout.mjs";
 import { realArg, realPosix } from "../skills/_shared/real-path.mjs";
 import { UsageError } from "./contract.ts";
-import { acceptedBefore, pastFixes } from "./fix-base.ts";
+import { pastFixes, workBefore } from "./fix-base.ts";
 import { gitProblem, runGit } from "./git.ts";
 import { integrationRefs, NO_REFS } from "./integration-refs.ts";
 import type { AbsPath, Rev } from "./packet-types.ts";
@@ -37,7 +37,9 @@ import { sliceWork, startAfter } from "./slice-start.ts";
 import {
 	type FeatureView,
 	isSliceFinished,
+	openSlices,
 	type SliceView,
+	stoodCommit,
 } from "./status-artifacts.ts";
 import { readStatus, type StatusRead } from "./status-read.ts";
 import { branchFeature, currentSlice, openerOf } from "./status-resolve.ts";
@@ -98,8 +100,9 @@ const unfinishedEverywhere = (read: StatusRead): string[] => {
 
 type Chosen = Place & { readonly part: string };
 
-/** The one unfinished slice of `feature` built on the branch, the next step's slice
-    when none is, or a stop listing the candidates. */
+/** The one open slice of `feature` built on the branch (one that only a review fix voids
+    waits for the others), the next step's slice when none is, or a stop listing the
+    candidates. */
 const sliceOf = (
 	read: StatusRead,
 	feature: FeatureView,
@@ -107,7 +110,7 @@ const sliceOf = (
 ): Chosen => {
 	const open = openerOf(read);
 	const { branch } = read.repo.facts;
-	const building = unfinished(feature.slices).filter(
+	const building = openSlices(feature.slices).filter(
 		(s) => s.build_branch === branch,
 	);
 	const why = "cannot work out the slice file";
@@ -337,7 +340,7 @@ const laterBase = (
 		? pastFixes(root, {
 				base: accepted,
 				candidate,
-				accepted: acceptedBefore(feature.slices, index),
+				...workBefore(feature.slices, index),
 			})
 		: accepted;
 	const base = isCommit
@@ -353,7 +356,7 @@ const laterBase = (
 		: fixed;
 	const earlier = feature.slices[index - 1];
 	const after = [
-		fixed === accepted ? "" : ", after the accepted fix of an earlier slice",
+		fixed === accepted ? "" : ", after the review fix of an earlier slice",
 		base === fixed ? "" : ", after the merge of the target",
 	].join("");
 	return {
@@ -367,8 +370,8 @@ const baseOf = (step: Step, candidate: Rev): Choice => {
 	const earlier = slices[slices.indexOf(step.place.slice) - 1];
 	if (earlier === undefined) return firstBase(step, candidate);
 	const { acceptance } = earlier;
-	if (acceptance?.state === "accepted")
-		return laterBase(step, acceptance.commit, candidate);
+	const stood = stoodCommit(earlier);
+	if (stood !== null) return laterBase(step, stood, candidate);
 	const state = acceptance?.state ?? "no acceptance record";
 	throw new UsageError(
 		`cannot work out the base: the earlier slice ${earlier.id} has no accepted commit (${state}); pass ${step.flag}`,

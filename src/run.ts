@@ -118,6 +118,7 @@ import {
 import { overlapStop } from "./run-overlap-stop.ts";
 import { watchRun } from "./run-overlap-watch.ts";
 import { dropAskedPanels, dropOverlapPanels, type Who } from "./run-panels.ts";
+import { isPast } from "./run-past.ts";
 import { CONTINUE, MAX_WAIT_MS, type Pause, pauseOf } from "./run-pause.ts";
 import { stepBack } from "./run-priority.ts";
 import { renamedNote } from "./run-renamed.ts";
@@ -955,8 +956,16 @@ class Run {
 		);
 	}
 
+	/** Whether the session of `step` may be left (run-past.ts). */
+	#isPast(step: Step): boolean {
+		const { root } = this.#repo;
+		const args = this.#call.next;
+		const now = this.#at.now();
+		return isPast({ root, args, host: this.#host, now }, step);
+	}
+
 	/** What the newest session needs before anything may start: the answer it gets, the
-	    question it has, or to be followed to its end. */
+	    question it has, or to be followed to its end, unless it may be left. */
 	#takeUp(): CommandResult | null {
 		const { answer } = this.#call;
 		if (answer !== null) return this.#answer(answer);
@@ -964,6 +973,12 @@ class Run {
 		if (newest === null || newest.ended !== null) return null;
 		const { step, asked } = newest;
 		if (asked !== null) return this.#ask(step, asked);
+		if (this.#isPast(step)) {
+			const { id, turn } = step;
+			this.#say(step, "is over, and its slice was accepted since");
+			this.#note(step, { event: "ended", id, turn, outcome: "finished" });
+			return null;
+		}
 		this.#say(step, "following it again");
 		return this.#follow(step, { answer: newest.answer, asked: null });
 	}
@@ -1003,11 +1018,12 @@ class Run {
 		if (newest !== null && newest.ended === null) {
 			const { step, asked } = newest;
 			if (asked !== null) return this.#ask(step, asked);
-			return this.#stop(
-				"dry-run",
-				{ state: "at-work", next: step.next },
-				`would follow the session of ${step.label} ${step.stage} again`,
-			);
+			if (!this.#isPast(step))
+				return this.#stop(
+					"dry-run",
+					{ state: "at-work", next: step.next },
+					`would follow the session of ${step.label} ${step.stage} again`,
+				);
 		}
 		const plan = this.#plan();
 		const stop = this.#stopBefore(plan);

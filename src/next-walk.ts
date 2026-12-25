@@ -3,7 +3,9 @@
 // statusStop). Then its slices are walked from the slice views, in file order, before
 // any git lookup that could refuse: an accepted slice is passed (its commit the next
 // one's base); the first other one is current:
-//   void acceptance  the proofs owed at the commit to accept again, then accept-again;
+//   void acceptance  the proofs owed at the commit to accept again, then accept-again. One
+//   that only a deep-review fix voids is passed as an accepted one: a later slice starts
+//   at the fix, and all of them are asked again together, after the last slice;
 //   no build_branch, or head equal to base  build-owed;
 //   gates (slice-gate.ts, by next-state.ts judgeBuilt);
 //   gate-passed: normal  accept-owed or review-or-accept, by the review record
@@ -22,7 +24,7 @@
 // Importable: featureOutcome.
 
 import { isSettled } from "./acceptance-state.ts";
-import { acceptedBefore } from "./fix-base.ts";
+import { workBefore } from "./fix-base.ts";
 import { suiteStop } from "./hand-merge.ts";
 import {
 	buildOwed,
@@ -41,6 +43,7 @@ import { reviewStep } from "./next-review.ts";
 import {
 	type Ending,
 	isBlockOpen,
+	keptText,
 	postBuild,
 	type Step,
 	short,
@@ -53,6 +56,7 @@ import {
 	type FeatureView,
 	isSliceFinished,
 	type SliceView,
+	stoodCommit,
 } from "./status-artifacts.ts";
 import { namedSlice } from "./status-resolve.ts";
 import { coveredWork, targetMerges, targetMergesIn } from "./target-merge.ts";
@@ -73,8 +77,18 @@ type Left = {
 	readonly passed: readonly Stand[];
 };
 
-const acceptedCommit = (slice: SliceView): string | null =>
-	slice.acceptance?.state === "accepted" ? slice.acceptance.commit : null;
+const ACCEPT_AGAIN = "accept-again";
+
+/** What the developer is told of the proofs the voided `slices` were accepted without, ""
+    with none. */
+const gapsOf = (slices: readonly SliceView[]): string =>
+	slices
+		.flatMap(({ id, acceptance }) =>
+			acceptance?.state === "void" && acceptance.unproven !== undefined
+				? [`; ${id} was ${keptText(acceptance.unproven)}`]
+				: [],
+		)
+		.join("");
 
 /** The step of a slice whose acceptance is void. */
 const acceptAgain = (slice: SliceView): Step | null => {
@@ -84,7 +98,7 @@ const acceptAgain = (slice: SliceView): Step | null => {
 	return step({
 		state: "accept-again",
 		stage: "implement",
-		next: `none (the developer accepts ${slice.id} again: ${reason})`,
+		next: `none (the developer accepts ${slice.id} again: ${reason}${gapsOf([slice])})`,
 		reason: `the acceptance of ${slice.id} is void`,
 		gate: { name: "acceptance", state: "void", evidence: [reason] },
 	});
@@ -93,11 +107,38 @@ const acceptAgain = (slice: SliceView): Step | null => {
 /** A finished slice and the commit it stands at. */
 type Stand = { readonly id: string; readonly commit: string };
 
-/** The accepted slices whose commit some branch still holds: one that is settled (merged
-    another way, its branch gone) is in no history to look in. */
+/** True for a slice that only a deep-review fix voids since the developer accepted it. */
+const isFixVoid = (slice: SliceView): boolean =>
+	slice.acceptance?.state === "void" && stoodCommit(slice) !== null;
+
+/** The one question for the slices that only a deep-review fix voids; `commitOf` gives the
+    commit each is accepted again at. */
+const acceptTogether = (
+	slices: readonly SliceView[],
+	commitOf: (slice: SliceView) => string,
+): Step => {
+	const groups = [...Map.groupBy(slices, commitOf)];
+	const named = groups
+		.map(([at, all]) => `${all.map(({ id }) => id).join(", ")} at ${short(at)}`)
+		.join(" and ");
+	return step({
+		state: "accept-again",
+		stage: "implement",
+		next: `none (the developer accepts ${named} again, with one answer for all, then odin accept for each: deep-review fixes changed them after they were accepted${gapsOf(slices)})`,
+		reason: `the acceptance of ${slices.map(({ id }) => id).join(", ")} is void by a deep-review fix alone`,
+		gate: {
+			name: "acceptance",
+			state: "void",
+			evidence: slices.map((s) => `${s.id}: ${s.acceptance?.reason ?? ""}`),
+		},
+	});
+};
+
+/** The slices the developer accepted whose commit some branch still holds: one that is
+    settled (merged another way, its branch gone) is in no history to look in. */
 const standsOf = (slices: readonly SliceView[]): Stand[] =>
 	slices.flatMap((slice) => {
-		const commit = acceptedCommit(slice);
+		const commit = stoodCommit(slice);
 		return commit === null || isSettled(slice.acceptance)
 			? []
 			: [{ id: slice.id, commit }];
@@ -211,7 +252,7 @@ class FeatureWalk {
 			return this.gate.startAfter(slice, {
 				base: prev,
 				candidate,
-				accepted: acceptedBefore(this.slices, i),
+				...workBefore(this.slices, i),
 			});
 		throw unsure(
 			`the slice before ${slice.id} has no accepted commit`,
@@ -236,10 +277,12 @@ class FeatureWalk {
 
 	/** The base of `slice` for its `candidate`, the work under the merges of the target on
 	    top of its branch: where those merges leave the start of a slice that holds no commit
-	    yet, else `base`. */
+	    yet, or the candidate when only a merge of the target's own lies on `base`, else
+	    `base`. */
 	unbuiltFrom(slice: SliceView, { base, candidate }: Range): string {
 		const tip = this.r.commitOf(`refs/heads/${slice.build_branch ?? ""}`);
 		if (tip === null || this.gate.isBuilt(slice, candidate)) return base;
+		if (this.gate.hasNoWork({ base, candidate })) return candidate;
 		const start = this.gate.startAfter(slice, {
 			base,
 			candidate: tip,
@@ -309,7 +352,9 @@ class FeatureWalk {
 		const step = owed?.step ?? this.passed(i, built, lane);
 		if (step !== null)
 			return { where: this.where(slice, lane, contract), step };
-		return { commit: candidate, base, lane };
+		const seen =
+			prev === null ? base : this.seenFrom(base, { base: prev, candidate });
+		return { commit: candidate, base: seen, lane };
 	}
 
 	/** The step of gate-passed `slice` in the normal lane, by its recorded reviews. */
@@ -359,7 +404,7 @@ class FeatureWalk {
 	/** The base of the accepted `slice`. The slice before it, accepted again
 	    after a fix, may stand at a later commit, or at one that holds this slice's work. */
 	acceptedBase(slice: SliceView, { prev, base }: Left): string | null {
-		const accepted = acceptedCommit(slice) ?? "";
+		const accepted = stoodCommit(slice) ?? "";
 		if (slice === this.slices[0]) return this.featureBase(accepted);
 		if (prev === null) return null;
 		if (prev === accepted) return base;
@@ -371,21 +416,31 @@ class FeatureWalk {
 	}
 
 	/** Where the accepted `slice` starts after `base`, as before it was accepted: past the
-	    fixes of earlier work and the merges of the target. A block whose fix nobody
-	    reviewed keeps the older base, or no later step would see it. */
+	    fixes of earlier work and the merges of the target. */
 	startOf(slice: SliceView, { base, candidate }: Range): string {
-		const accepted = acceptedBefore(this.slices, this.slices.indexOf(slice));
-		const start = this.gate.startAfter(slice, { base, candidate, accepted });
+		const before = workBefore(this.slices, this.slices.indexOf(slice));
+		const start = this.gate.startAfter(slice, { base, candidate, ...before });
+		return this.seenFrom(start, { base, candidate });
+	}
+
+	/** `start`, or the older `base` while a review that found blockers in between waits for
+	    a clear one: from `start` on no later step would see it. */
+	seenFrom(start: string, { base, candidate }: Range): string {
 		if (start === base) return base;
 		const range = { base, until: start, head: this.r.head ?? candidate };
 		return isBlockOpen(this.r.chainLook, range) ? base : start;
 	}
 
-	/** Where the walk stands past accepted slice `i`. */
+	/** Where the walk stands past slice `i`, which the developer accepted. */
 	pastAccepted(i: number, left: Left): Left {
 		const slice = this.slices[i] as SliceView;
-		const accepted = acceptedCommit(slice) ?? "";
-		const base = this.acceptedBase(slice, left);
+		const accepted = stoodCommit(slice) ?? "";
+		const own = this.acceptedBase(slice, left);
+		// The slice before it may be accepted at the fix itself: its open block counts here.
+		const base =
+			own === null || left.base === null || left.prev === null
+				? own
+				: this.seenFrom(own, { base: left.base, candidate: accepted });
 		const lane = this.lane(
 			slice,
 			base === null ? null : { base, candidate: accepted },
@@ -413,9 +468,10 @@ class FeatureWalk {
 	/** Where the walk stands past slice `i`, or the step it owes. */
 	past(i: number, only: SliceView | null, left: Left): Left | Placed {
 		const slice = this.slices[i] as SliceView;
-		const accepted = acceptedCommit(slice);
-		if (only !== null && slice !== only) return { ...left, prev: accepted };
-		if (accepted !== null) return this.pastAccepted(i, left);
+		const stood = stoodCommit(slice);
+		if (only !== null && slice !== only) return { ...left, prev: stood };
+		const isAsked = only !== null && isFixVoid(slice);
+		if (stood !== null && !isAsked) return this.pastAccepted(i, left);
 		// Done before acceptance records existed: `status: done` and no record.
 		if (isSliceFinished(slice)) return { ...left, prev: null };
 		const walked = this.current(i, left.prev);
@@ -435,7 +491,35 @@ class FeatureWalk {
 		);
 	}
 
+	/** What the slices that only a deep-review fix voids still owe, once no other slice does
+	    and the intent plans no more: the proofs of the fix rounds first, then one question
+	    for all of them. Null with none. */
+	againTogether(): Placed | null {
+		const voided = this.slices.filter(isFixVoid);
+		const [first, ...more] = voided;
+		if (first === undefined || laterSlice(this.r, this.feature) !== null)
+			return null;
+		const asked = voided.map((s) => this.again(this.slices.indexOf(s)));
+		const owed = asked.find((a) => a !== null && a.step.state !== ACCEPT_AGAIN);
+		if (more.length === 0 || owed) return owed ?? asked[0] ?? null;
+		return {
+			where: placed({ scope: "feature", feature: this.feature.slug }),
+			step: acceptTogether(voided, (s) => this.gate.againAt(s) ?? ""),
+		};
+	}
+
+	/** Says, beside any other step, that acceptances wait to be asked again. */
+	tellVoided({ step }: Placed): void {
+		const ids = this.slices.filter(isFixVoid).map(({ id }) => id);
+		if (ids.length === 0 || step.state === ACCEPT_AGAIN) return;
+		this.r.notes.add(
+			`a deep-review fix voids the acceptance of ${ids.join(", ")}: they are asked again together, once, after the last slice`,
+		);
+	}
+
 	ending(left: Left): Placed {
+		const again = this.againTogether();
+		if (again !== null) return again;
 		const { lane } = left;
 		const range = this.rangeOf(left);
 		const where = placed(
@@ -463,7 +547,7 @@ class FeatureWalk {
 			}),
 			fast: lane.fast,
 			toAccept: this.slices
-				.filter((s) => acceptedCommit(s) === null)
+				.filter((s) => stoodCommit(s) === null)
 				.map((s) => s.id),
 			later: laterSlice(this.r, this.feature),
 		};
@@ -492,5 +576,8 @@ export const featureOutcome = (
 			step: stop,
 			where: placed({ scope: "feature", feature: feature.slug }),
 		};
-	return new FeatureWalk(r, feature).run(onlySlice(feature, call));
+	const walk = new FeatureWalk(r, feature);
+	const found = walk.run(onlySlice(feature, call));
+	walk.tellVoided(found);
+	return found;
 };

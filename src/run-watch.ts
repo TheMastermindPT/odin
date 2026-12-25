@@ -18,7 +18,7 @@
 // something its turn started still runs; and when nothing was printed
 // for five minutes, that, with the last thing it did.
 //
-// Importable: watchTurn, Ended, Work, Unsure, Undelivered, Limited.
+// Importable: watchTurn, hasEndedWell, Ended, Work, Unsure, Undelivered, Limited.
 
 import {
 	type Event,
@@ -366,6 +366,27 @@ class Watcher {
 		}
 	}
 }
+
+/** Whether the turn ended well for certain and asked nothing, looked at once: its result is
+    good, and it printed its last line, or its process is gone and Claude Code does not
+    list its session. */
+export const hasEndedWell = ({
+	host,
+	turn,
+	since,
+	now,
+}: Pick<Watched, "host" | "turn" | "since"> & {
+	readonly now: number;
+}): boolean => {
+	const stream = new Stream(host.base(turn));
+	const told = new Told();
+	for (const event of stream.read()) told.add(event);
+	if (told.failure !== null || told.asked !== null) return false;
+	if (told.exit !== null) return told.exit.status === 0;
+	if ((stream.changedAt ?? since) > now - MIN_MS) return false;
+	if (told.pid !== null && isRunning(told.pid, since)) return false;
+	return host.isAtWork(turn, since) === false;
+};
 
 /** Waits until the turn ended (see the header). */
 export const watchTurn = (watched: Watched): Ended =>

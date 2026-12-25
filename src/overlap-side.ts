@@ -27,6 +27,7 @@ import {
 	isFinished,
 	isSliceFinished,
 	type SliceView,
+	stoodCommit,
 } from "./status-artifacts.ts";
 import { sliceWriteSet } from "./status-fleet.ts";
 import { readGit } from "./status-git.ts";
@@ -74,7 +75,9 @@ const branchChanges = (root: AbsPath): string[] => {
 };
 
 const isWaiting = (slice: SliceView): boolean =>
-	isApproved(slice.approval) && !isSliceFinished(slice);
+	isApproved(slice.approval) &&
+	!isSliceFinished(slice) &&
+	stoodCommit(slice) === null;
 
 /** The files the approved slices of `feature` that are not built yet declare; throws
     when one of them declares what is no one file. */

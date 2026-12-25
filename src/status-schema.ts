@@ -42,12 +42,14 @@ export const UNPROVEN = schema.object({
 });
 
 // The full commit accepted, and why it is void, broken or settled; `unproven` only when
-// the developer accepted it without a proof.
+// the developer accepted it without a proof; `fix_commit` only when a deep-review fix alone
+// voids it (`unproven` stays beside it).
 const ACCEPTANCE = schema.object(
 	{
 		state: schema.oneOfValues(ACCEPTANCE_STATES),
 		commit: nullable(str()),
 		reason: nullable(str()),
+		fix_commit: str(),
 		unproven: UNPROVEN,
 	},
 	["state", "commit", "reason"],

@@ -26,7 +26,7 @@ import {
 	openAsks,
 } from "../skills/_shared/asks.mjs";
 import type { Handoff } from "./status-activity.ts";
-import type { SliceView } from "./status-artifacts.ts";
+import { openSlices, type SliceView } from "./status-artifacts.ts";
 import { isLeadPath } from "./status-base.ts";
 import type { Next } from "./status-next.ts";
 import { relative } from "./status-read.ts";
@@ -175,7 +175,7 @@ export const moverOf = (input: MoverInput): Mover => {
 		return isToApprove(input)
 			? { who: "human", reason: lead }
 			: { who: "lead", reason: lead };
-	return toAccept(slices, "void") ?? byStep(input);
+	return toAccept(openSlices(slices), "void") ?? byStep(input);
 };
 
 /** How long ago `at` (ISO) was at `now`: `<n>s`, `<n>m`, `<n>h` or `<n>d`, + ` ago`. */
