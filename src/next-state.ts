@@ -339,6 +339,22 @@ const redInCases = (look: SliceLook, built: Built): string[] => {
 	];
 };
 
+/** Notes each run of `others` as one that decides nothing, and what would. */
+const noteOthers = (
+	look: SliceLook,
+	built: Built,
+	others: readonly Run[],
+): void => {
+	for (const { test, kind, state } of others) {
+		const whole = look
+			.calls(built)
+			.find((c) => test.startsWith(`${c.test}[`))?.test;
+		look.note(
+			`${built.contract}: the ${kind} of ${test} (${state ?? "not told"}) counts for nothing: ${whole === undefined ? "the preflight lists no such proof" : `one case does not show the others, so prove ${whole}, whose run counts its red cases`}`,
+		);
+	}
+};
+
 /** Every red and pin the built slice owes: first each behaviour whose Test line names
     several tests (unnamedIn), then each other call of preflight's plan whose own record
     at the candidate is not proven, then each behaviour the plan names no call for. A call
@@ -359,12 +375,11 @@ const owedProofs = (look: SliceLook, built: Built): OwedProof[] => {
 	const isOwn = (run: Run): boolean =>
 		calls.some((c) => c.test === run.test && c.kind === run.kind) ||
 		bare.some((b) => b.id === run.behaviour);
-	for (const { test, kind, state } of runs.filter((run) => !isOwn(run))) {
-		const whole = calls.find((c) => test.startsWith(`${c.test}[`))?.test;
-		look.note(
-			`${built.contract}: the ${kind} of ${test} (${state ?? "not told"}) counts for nothing: ${whole === undefined ? "the preflight lists no such proof" : `one case does not show the others, so prove ${whole}, whose run counts its red cases`}`,
-		);
-	}
+	noteOthers(
+		look,
+		built,
+		runs.filter((run) => !isOwn(run)),
+	);
 	const all: OwedProof[] = [
 		...unnamed.map(({ id, fix }) => ({
 			label: id,
