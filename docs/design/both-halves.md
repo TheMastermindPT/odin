@@ -25,6 +25,24 @@ its own two results.
 | red | skipped, no report, run broken or not finished | `uncertain`, with the reason |
 | not red | not asked | `changes-required`, as before |
 
+A table (pytest's parametrize, `it.each`, a title made in a loop) is one test with many cases.
+A slice that adds a row to a table that passed is red on the base in that row only. That is
+the slice's red, so the test counts as red when every case is a row of that one test, at least
+one failed and the others passed. On the commit every case has to pass, and the cases that were
+red have to be among them.
+
+The other rule we looked at was to join a proof of the row alone to its test. It needs two
+records to agree on the commit, the base and the contract, and the row's run says nothing of
+the other rows, so a second run of the whole test would be owed anyway. One run holds it all.
+
+An old row that fails by chance on the base can look like a red, as any flaky test can. The
+red cases are named in the proof, and `--repeat 2` asks for the same ones in both runs.
+
+A report gives names, not tables. Two pytest classes, or two describes, with a test of the
+same name are told apart by where the case stands. In a JS/TS file, a red case whose name
+another test of the file could also have made does not count, and neither does any case when
+ast-grep cannot read the file.
+
 A run that names no test has only the runner's exit code and its report. Exit 0 says that
 nothing failed, not that the slice's test ran. So it is proven only when the report shows, for
 each test file the slice changed, a passed test and none skipped or failed. Without a report
@@ -45,7 +63,11 @@ A new red line in the proof record has the field `green_half`. A line without it
 | being built, and a proof of the test runs again | The new line asks for both halves, and the newest line decides. |
 | being built, with a new commit or a changed contract | The proof is owed again as before, now with both halves. |
 
-An older Odin still reads the new lines. It sees the red and not the second half.
+A table recorded as `mixed` before Odin read its cases is owed again, and the same call may
+prove it now.
+
+An older Odin still reads the new lines. It sees the red and not the second half. A table
+proven by its red cases is still `not-red (mixed)` to it.
 
 ## Cost
 

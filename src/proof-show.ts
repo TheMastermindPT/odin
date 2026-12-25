@@ -16,7 +16,10 @@
 // A red line with `green_half` (proof-log.ts) was judged by both halves, test by test: a
 // red test is proven only when it passed on the commit too (two-sided word `red`), is
 // `not-green (<why>)` when it did not and `unsure (<why>)` when nobody can tell, whatever
-// the other tests of the line did. A line without it is older and keeps its meaning: proven
+// the other tests of the line did. Only there is a `mixed` test red, by its `red_cases`
+// (reprove-cases.mjs); one that is not says why (`not-red (mixed: <why>)`), and
+// `not-red (mixed)` alone is from before Odin read the cases (UNREAD_MIXED). A line without
+// `green_half` is older and keeps its meaning: proven
 // by its red alone, its row then green when the shadow said `red`, owed with none, unsure
 // otherwise.
 //
@@ -36,7 +39,7 @@
 // where a torn line asks for the proof again instead of a repair.
 //
 // Importable: proofCommand, showProof (with a reader seam for tests), readShards,
-// runState, testState, PROVEN, ProofRecord, Shard.
+// runState, testState, PROVEN, UNREAD_MIXED, ProofRecord, Shard.
 
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -62,6 +65,10 @@ type TestRecord = {
 	readonly id: string;
 	readonly behaviour: string;
 	readonly bucket: string | null;
+	/** Of a `mixed` test (proof-log.ts): the cases of its table that were red, or why none
+	    counts. */
+	readonly red_cases?: readonly string[];
+	readonly mixed_why?: string;
 	readonly two_sided: string | null;
 	readonly two_sided_why: string | null;
 };
@@ -124,7 +131,11 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
 
 const TEST_CHECKS: readonly ((t: Record<string, unknown>) => boolean)[] = [
 	(t) => isText(t.id) && isText(t.behaviour),
-	(t) => isTextOrNull(t.bucket),
+	(t) => isTextOrNull(t.bucket) && isTextOrNull(t.mixed_why ?? null),
+	(t) => {
+		const { red_cases: red = [] } = t;
+		return Array.isArray(red) && red.every(isText);
+	},
 	(t) => isTextOrNull(t.two_sided) && isTextOrNull(t.two_sided_why),
 ];
 
@@ -278,7 +289,14 @@ export const runState = (line: ProofRecord): TestState | null => {
 	return null;
 };
 
-const bucketState = (kind: string, bucket: string | null): TestState => {
+/** The state of a red whose cases disagreed when no case of it was read: the line is from
+    before Odin read them, so the same run now tells more. */
+export const UNREAD_MIXED = "not-red (mixed)";
+
+const bucketState = (
+	kind: string,
+	{ bucket, mixed_why: why }: TestRecord,
+): TestState => {
 	if (bucket === null) return unsure("no bucket");
 	if (kind === "pin")
 		return bucket === "passed"
@@ -286,12 +304,16 @@ const bucketState = (kind: string, bucket: string | null): TestState => {
 			: { rank: 2, text: `not-green (${bucket})` };
 	if (bucket === "failed" || bucket === "failed-import") return PROVEN;
 	if (bucket === "unavailable") return unsure("unavailable");
-	return { rank: 2, text: `not-red (${bucket})` };
+	return {
+		rank: 2,
+		text: `not-red (${why === undefined ? bucket : `${bucket}: ${why}`})`,
+	};
 };
 
 /** The state of a test judged by both halves (see the header). */
 const bothState = (test: TestRecord): TestState => {
-	const red = bucketState("red", test.bucket);
+	const isRedInCases = test.bucket === "mixed" && test.red_cases?.length;
+	const red = isRedInCases ? PROVEN : bucketState("red", test);
 	if (red !== PROVEN && test.two_sided === null) return red;
 	if (test.two_sided === "red") return red;
 	const why = test.two_sided_why ?? "its run on the commit is not told";
@@ -304,9 +326,7 @@ export const testState = (line: ProofRecord, test: TestRecord): TestState => {
 	// What makes such a run uncertain is told of each test it is about.
 	const isBoth = Boolean(line.green_half) && line.verdict !== "broken";
 	const run = runState(isBoth ? { ...line, verdict: "acceptable" } : line);
-	return (
-		run ?? (isBoth ? bothState(test) : bucketState(line.kind, test.bucket))
-	);
+	return run ?? (isBoth ? bothState(test) : bucketState(line.kind, test));
 };
 
 type Green = { readonly rank: 0 | 1 | 2; readonly text: string };

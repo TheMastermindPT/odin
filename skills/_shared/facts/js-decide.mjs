@@ -11,7 +11,7 @@
 //   - A test Odin has no name for (a wrapper: `itSlow("B1: …")`) holds its title as a
 //     string in the code, as before.
 //
-// Importable: locateJs, holdsJs, jsTitlesFor, jsDescribesFor, doubtJs, jsFrame.
+// Importable: locateJs, holdsJs, jsTitlesFor, jsDescribesFor, jsTestTitles, doubtJs, jsFrame.
 
 import {
 	escapeRegExp,
@@ -119,6 +119,14 @@ export const jsDescribesFor = (facts, path, source, id) => {
 			!file.comments.some((text) => text.includes(title)),
 	);
 };
+
+/** The title of every test in the file, `{ title, quote }` as written (title null when it is
+    not written out), or null and noted for a file ast-grep could not read. */
+export const jsTestTitles = (facts, path, source) =>
+	fileOf(facts, path, source)?.tests.map(({ title, quote }) => ({
+		title,
+		quote,
+	})) ?? null;
 
 /** `"unread"` for a file ast-grep could not read, `"computed"` for one where the title of
     some test is not written out, else undefined. */

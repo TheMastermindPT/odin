@@ -16,7 +16,7 @@
 // the ones a contract names, so one call holds every file a run asks about and no other.
 //
 // Importable: git, pathList, repoViews, resolveTestPath, locateIn, holdsIn, idsIn,
-// titlesIn, describeTitlesIn, onlyRunTells, computedHint, frameIn, queueTests.
+// titlesIn, describeTitlesIn, testTitlesIn, onlyRunTells, computedHint, frameIn, queueTests.
 
 import { spawnSync } from "node:child_process";
 import {
@@ -24,6 +24,7 @@ import {
 	holdsJs,
 	jsDescribesFor,
 	jsFrame,
+	jsTestTitles,
 	jsTitlesFor,
 	locateJs,
 } from "./facts/js-decide.mjs";
@@ -112,6 +113,7 @@ const READERS = {
 		ids: (_facts, path, source, title) => testIds(source, title, path),
 		titles: jsTitlesFor,
 		describes: jsDescribesFor,
+		tests: jsTestTitles,
 		doubt: doubtJs,
 		frame: jsFrame,
 	},
@@ -218,6 +220,11 @@ export const titlesIn = (view, path, id) => answerIn("titles", view, path, id);
     no test, which titlesIn leaves out; none in a `.py` file. */
 export const describeTitlesIn = (view, path, id) =>
 	answerIn("describes", view, path, id);
+
+/** The titles of every test in the JS/TS file at `path` of `view` (jsTestTitles), null when
+    ast-grep does not read it. */
+export const testTitlesIn = (view, path) =>
+	readerOf(view, path) === READERS.js ? answerIn("tests", view, path) : null;
 
 /** The texts of the root-relative `paths` at `commit`, read by one `git cat-file
     --batch`: a Map(path -> text), a path that is no blob left out (a name holding a line

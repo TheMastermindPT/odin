@@ -127,6 +127,11 @@
 // result's `unchangedRed` lists them: `odin reprove-red` then reads it as uncertain, unless
 // the slice's contract names the test.
 //
+// A named test whose cases disagree is `mixed`, and its `split` says which cases are red and
+// whether they can stand for it (reprove-cases.mjs): `odin reprove-red` counts a row the
+// slice adds to a table that passed as that test's red. The lines printed here stay as they
+// were.
+//
 // --repeat runs the re-proof n times (1 to 5), each in a fresh scratch copy with its own
 // log and report, and combines each named test's buckets: a test red in some runs only
 // is `flaky` (reprove-repeat.mjs). One run, or no flag, prints what it printed before.
@@ -192,6 +197,7 @@ import {
 	parseArgs,
 	ReproveUsageError,
 } from "./reprove-args.mjs";
+import { casesOf, otherTestOf, splitOf } from "./reprove-cases.mjs";
 import {
 	bucketOf,
 	fileUnshown,
@@ -207,7 +213,11 @@ import {
 import { pinVerdict } from "./reprove-pin.mjs";
 import { noRuns, repeated, repeatLines } from "./reprove-repeat.mjs";
 import { supportOverlay, topPathOf } from "./reprove-support.mjs";
-import { unchangedLine, unchangedReds } from "./reprove-unchanged.mjs";
+import {
+	treePath,
+	unchangedLine,
+	unchangedReds,
+} from "./reprove-unchanged.mjs";
 import { once } from "./slice-order.mjs";
 import {
 	isFixture,
@@ -1029,10 +1039,11 @@ const runOutcome = (run) => {
 const judgedOutcome = (run, report, loads) => {
 	const runLine = run.verdict ?? reportRunLine(run, report, loads);
 	const broken = runLine.startsWith(BROKEN_RUN);
-	const results =
+	const read =
 		run.named.length > 0
 			? namedResults(run.reportFile, report, run.named, { broken, ...loads })
 			: { report: undefined, tests: [] };
+	const results = { ...read, tests: withSplits(run, report, read.tests) };
 	const children = run.diagnostics ?? [];
 	const outcome = outcomeOfLine(runLine);
 	const old = oldReds(run, report, { ...outcome, results: results.tests });
@@ -1051,6 +1062,25 @@ const judgedOutcome = (run, report, loads) => {
 	};
 };
 
+/** The run folder from the scratch copy's top, `/` between its folders. */
+const runPrefix = ({ scratch, runDir }) =>
+	relative(scratch, runDir).replace(/\\/g, "/");
+
+/** The named tests' results, each `mixed` one with its `split` (reprove-cases.mjs splitOf);
+    none for a pin or the run on the commit, where every case has to pass. */
+const withSplits = (run, { records }, results) => {
+	if (run.expect === "green") return results;
+	return results.map((result, at) => {
+		if (result.bucket !== "mixed") return result;
+		const test = run.named[at];
+		const view = run.sliceView();
+		const { path, topPath = path, name } = test;
+		const where = treePath(view, runPrefix(run), path) ?? topPath;
+		const other = otherTestOf(view, where, name);
+		return { ...result, split: splitOf(casesOf(records, test), other) };
+	});
+};
+
 /** The tests this run's red rests on that the slice left unchanged (reprove-unchanged.mjs);
     none for a pin, which may be one, or a broken run. */
 const oldReds = (run, { records }, { outcome, results }) =>
@@ -1059,7 +1089,7 @@ const oldReds = (run, { records }, { outcome, results }) =>
 		: unchangedReds({
 				outcome,
 				view: run.sliceView,
-				prefix: relative(run.scratch, run.runDir).replace(/\\/g, "/"),
+				prefix: runPrefix(run),
 				named: run.named,
 				results,
 				records,
@@ -1346,6 +1376,15 @@ const failingIn = ({ named }, { records = [] }) =>
 					failure,
 				]);
 
+/** The cases of each named test that passed in a run, as `[test id, case ids]`. */
+const passedIn = ({ named }, { records = [] }) =>
+	named.map((test) => {
+		const passed = casesOf(records, test).filter(
+			({ outcome }) => outcome === "passed",
+		);
+		return [test.id, new Set(passed.map(({ id }) => id))];
+	});
+
 /** The slice's test files in a run that names no test, as `[path, why]`: why its report
     does not show the file passing (fileUnshown), or null. None when the report cannot be
     read, which `unread` says. */
@@ -1362,8 +1401,9 @@ const filesIn = ({ named, selected, runDir, scratch }, { records }) =>
 /** The commit side of a red re-proof: the same command, as often, in a scratch copy of the
     commit itself, its log and report named `.commit`. It is run as a refactor pin is, the
     base being the commit. The result as repeated gives it, with what any of its runs
-    leaves open: `failing` (failingIn), `files` (filesIn) and `unread`, why a report could
-    not be read (null when each could). */
+    leaves open: `failing` (failingIn), `passed` (passedIn, the cases that passed in every
+    run), `files` (filesIn) and `unread`, why a report could not be read (null when each
+    could). */
 const greenRun = (call, prepared) => {
 	const { commit, plan, output } = prepared;
 	const side = {
@@ -1374,12 +1414,15 @@ const greenRun = (call, prepared) => {
 	};
 	refuseUnsafeLinks(side, "the commit");
 	const failing = new Map();
+	const passed = new Map();
 	const files = new Map();
 	let unread = null;
 	const runOnce = (tag) => {
 		const asked = { ...call, expect: "green" };
 		const { run, report, result } = execute(asked, side, tag);
 		for (const [id, why] of failingIn(run, report)) failing.set(id, why);
+		for (const [id, cases] of passedIn(run, report))
+			passed.set(id, cases.intersection(passed.get(id) ?? cases));
 		for (const [path, why] of filesIn(run, report))
 			files.set(path, files.get(path) ?? why);
 		if (report.records === undefined)
@@ -1389,7 +1432,7 @@ const greenRun = (call, prepared) => {
 		return result;
 	};
 	const ran = repeated(call.repeat ?? 1, runOnce);
-	return { ...ran, failing, files, unread };
+	return { ...ran, failing, passed, files, unread };
 };
 
 /** Builds the scratch copy (`build`) and runs a prepared call's command there: the run

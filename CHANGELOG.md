@@ -4,6 +4,10 @@ All notable changes to Odin are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A row added to a test table can be proven:** when a slice adds a row to a parametrized pytest test or an `it.each` table that already passed, `odin reprove-red` on the whole test now counts the new row's red, and asks every row to pass on the slice's commit. Before, the result was `mixed` and `odin accept` refused the slice with no way on. Any other mixed result still does not count, and now says why. A `mixed` result recorded by an older Odin is asked for again, by the same command.
+
 ## [0.4.0] - 2026-12-24
 
 ### Added

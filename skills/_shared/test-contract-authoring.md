@@ -135,7 +135,8 @@ exists, record that fact and refine the missing behavior instead of inventing re
 A test that must already pass before its slice (a pin guarding kept behavior)
 states `Expected red: none — pin`; validate does not re-prove it. For a pin-first refactor (characterization tests guarding existing behavior before restructuring code), state `Expected red: none — refactor pin`: unlike a plain pin, its test may be new or changed in the slice, and validate proves it green at base (`odin reprove-red --expect green`) and green at the candidate on the identical test.
 Name an `it.each` test, or one titled in a loop, by its title as written,
-placeholders included (`adds (%s)`, `a ${kind} is refused`), so validate can match its cases. A revision's Expected red names
+placeholders included (`adds (%s)`, `a ${kind} is refused`), so validate can match its cases. A slice that adds a row to a table that passes
+names the whole test, not the row: its proof counts the new row's red. A revision's Expected red names
 the revision it was observed at (`at <sha>`), so validate re-proves it there
 when that revision is not the slice's parent.
 List automated commands and observable manual criteria separately under
