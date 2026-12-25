@@ -8,7 +8,8 @@
 // agent`, a skill call) takes the step. Exit 1: a person acts (approve, accept, answer,
 // settle a failed gate, or answer what no record shows); `next` is `none (...)`, and
 // `data.decision_notes` lists what the proofs cannot settle and that person must see before
-// they accept (proof-read.ts); empty for any other step.
+// they accept (proof-read.ts), after what a night chose without them (night-notes.ts); empty
+// for any other step.
 // Exit 2: broken, odin next cannot read or tell (data null; `next` says what to settle).
 // A pending handoff never chooses the step: when it names another, a `handoff: says
 // <x>; records say <y>` diagnostic is added. It is an action command (no verdict).
@@ -23,10 +24,12 @@ import {
 	type CommandResult,
 	schema,
 } from "./contract.ts";
-import type { Call } from "./next-parts.ts";
+import type { Call, Where } from "./next-parts.ts";
 import { readNext } from "./next-read.ts";
 import { nextOf } from "./next-scope.ts";
-import { Unsure } from "./next-state.ts";
+import { type Step, Unsure } from "./next-state.ts";
+import { nightNotes } from "./night-notes.ts";
+import { type FeatureView, stoodCommit } from "./status-artifacts.ts";
 
 const USAGE = "odin next [--feature <slug>] [--slice <id>] [--brief <path>]";
 
@@ -84,6 +87,34 @@ const parse = (args: readonly string[]): Call => {
 	return values;
 };
 
+/** What the night chose for the slices that a person's step is about (night-notes.ts): the
+    slice of the step, those whose approval it asks, or every one not accepted yet. */
+const nightTold = (
+	{ read, root, home, commonDir, commitOf, head }: ReturnType<typeof readNext>,
+	where: Where,
+	{ gate }: Step,
+): readonly string[] => {
+	const { features } = read.parts;
+	const all: readonly FeatureView[] = Array.isArray(features) ? features : [];
+	const feature = all.find(({ slug }) => slug === where.feature);
+	if (feature === undefined) return [];
+	const asked = feature.slices.filter(({ id, file }) =>
+		gate?.name === "approval"
+			? gate.evidence.some((line) => line.startsWith(`${file}: `))
+			: id === where.slice,
+	);
+	const slices =
+		asked.length > 0
+			? asked
+			: feature.slices.filter((slice) => stoodCommit(slice) === null);
+	const branch = slices.length === 1 ? slices[0]?.build_branch : undefined;
+	const built = branch === undefined ? null : commitOf(`refs/heads/${branch}`);
+	return nightNotes({
+		...{ commonDir, root, home, feature, slices },
+		tip: built ?? head,
+	});
+};
+
 /** The handoff's own step, when one is pending and names another than `next`. */
 const handoffLine = (
 	handoff: ReturnType<typeof readNext>["read"]["observed"]["handoff"],
@@ -116,7 +147,10 @@ export const nextResult = (
 			data: {
 				...where,
 				...told,
-				decision_notes: step.who === "human" ? [...reads.decisionNotes] : [],
+				decision_notes:
+					step.who === "human"
+						? [...nightTold(reads, where, step), ...reads.decisionNotes]
+						: [],
 			},
 			diagnostics: [
 				...leftOut,

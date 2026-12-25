@@ -2,10 +2,12 @@
 // `<git-common-dir>/odin/run/<worktree>/`: the lock (preserve-lock.ts), the files of each
 // turn (`turns/`, run-launch.ts), and `steps.jsonl`, whose lines say
 //   starting  this turn of a session is about to start, for this step, in the worktree with
-//             this id (run-place.ts), with the labels of the answer it brings, if any;
+//             this id (run-place.ts), with the labels of the answer it brings, if any, and
+//             `night` when it was given the rules of the night (run-night.ts);
 //   ended     it ended this way (`finished`, or why it stopped); `undelivered` when what it
 //             brought never reached Claude; `acted` whether the session used a tool in it;
-//   asked     it ended with these questions to the developer;
+//   asked     it ended with these questions to the developer; `aside` when its session left
+//             them to the developer in the night;
 //   paused    it ended at Claude's usage limit, and the run waits until this time;
 //   command   this odin command ran, and how it ended.
 // A start and an end say the files that were uncommitted then, the run's own and the others
@@ -52,6 +54,10 @@ export type Newest = {
 	readonly asked: string | null;
 	/** When it asked (ISO); null when it did not, or the line does not say. */
 	readonly askedAt: string | null;
+	/** Whether its session left the question to the developer in the night (run-night.ts). */
+	readonly isAside: boolean;
+	/** Whether it was given the rules of the night. */
+	readonly isAtNight: boolean;
 	/** The answer it brings to its session, or null. */
 	readonly answer: Kept | null;
 	/** The id of its worktree; null in a log of an earlier version. */
@@ -72,7 +78,11 @@ export type Newest = {
 type WithLeft = { readonly left?: Left };
 
 type Line =
-	| ({ readonly event: "starting"; readonly answer: Kept | null } & Step &
+	| ({
+			readonly event: "starting";
+			readonly answer: Kept | null;
+			readonly night?: true;
+	  } & Step &
 			WithLeft)
 	| ({
 			readonly event: "ended";
@@ -86,6 +96,7 @@ type Line =
 	| ({
 			readonly event: "asked";
 			readonly asked: string;
+			readonly aside?: true;
 			readonly tokens?: number | null;
 			readonly cached?: number | null;
 	  } & Turn &
@@ -170,7 +181,12 @@ const atEnd = (log: Log, line: Read): Log | null => {
 			: withEnd(log, fields);
 	}
 	return line.event === "asked" && typeof line.asked === "string"
-		? withEnd(log, { asked: line.asked, askedAt: textOr(line.at), left })
+		? withEnd(log, {
+				asked: line.asked,
+				askedAt: textOr(line.at),
+				isAside: line.aside === true,
+				left,
+			})
 		: null;
 };
 
@@ -190,7 +206,9 @@ const started = (log: Log, line: Read): Log => {
 		ended: null,
 		asked: null,
 		askedAt: null,
+		isAside: false,
 		answer: answerIn(line.answer),
+		isAtNight: line.night === true,
 		place: textOr(line.place),
 		tried: Math.max(tried, turn),
 		isReached: true,

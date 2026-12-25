@@ -3,10 +3,19 @@
 // that show its questions: the real cycle hook gets what Claude Code sends for a panel.
 
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, readdirSync, readFileSync } from "node:fs";
+import {
+	cpSync,
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect } from "vitest";
+import { nightDir, stateFile, stateText } from "../../skills/_shared/night.mjs";
 import { toEnvelope } from "../../src/contract.ts";
 import { runCommand, runFeature } from "../../src/run.ts";
 import { fakeClaude } from "./fake-claude.mjs";
@@ -43,7 +52,20 @@ export const twoWorktrees = (root) => {
 	return { root, main, dir, other, claude: fakeClaude(`${root}/bin`) };
 };
 
-const build = (w) => {
+/** Turns the night of `repo` on: it began an hour ago and ends in two. */
+export const nightOn = (repo, given = {}) => {
+	const [from, until] = [-1, 2].map(
+		(hours) => new Date(Date.now() + hours * 60 * 60 * 1000),
+	);
+	const common = commonDirOf(repo);
+	mkdirSync(nightDir(common), { recursive: true });
+	writeFileSync(stateFile(common), stateText(from, until, given));
+};
+
+export const nightOff = (repo) => rmSync(stateFile(commonDirOf(repo)));
+
+/** The slice as its session leaves it: its tests, then its code. */
+export const build = (w) => {
 	commit(
 		w.dir,
 		"tests/a.test.mjs",

@@ -39,6 +39,7 @@ import {
 	short,
 	unsure,
 } from "./next-state.ts";
+import { type NightAsk, nightNotes } from "./night-notes.ts";
 import type { Rev } from "./packet-types.ts";
 import { workUnder } from "./record-commits.ts";
 import { SliceGate } from "./slice-gate.ts";
@@ -105,8 +106,22 @@ export const missingAt = (
 		owed: [...owed, ...suite],
 		kept,
 		notes: [...r.notes],
-		decisionNotes: [...told, ...r.decisionNotes],
+		decisionNotes: [
+			...nightNotes(nightAsk(r, feature, index, place.commit)),
+			...told,
+			...r.decisionNotes,
+		],
 	};
+};
+
+const nightAsk = (
+	{ commonDir, root, home }: NextReads,
+	feature: FeatureView,
+	index: number,
+	tip: string,
+): NightAsk => {
+	const slices = feature.slices.slice(index, index + 1);
+	return { commonDir, root, home, feature, slices, tip };
 };
 
 /** The full suite a merge of the target solved by hand still owes at `commit`, or above it

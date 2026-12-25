@@ -95,6 +95,8 @@ type Start = {
 	readonly lead: Lead;
 	/** The language to speak to the developer in, or null when none was given. */
 	readonly language: string | null;
+	/** The rules of the night while it is on (run-night.ts), or null by day. */
+	readonly night?: string | null;
 	/** The variables that keep its load low (run-load.ts). */
 	readonly load: { readonly [name: string]: string };
 };
@@ -103,14 +105,26 @@ const speakIn = (language: string): string =>
 	`The developer's language is ${language}: write every question, with its header, labels and descriptions, and every message to the developer in it. Option labels that a skill asks for word for word (\`Accept\`, \`Request changes\`, \`Approve and build\` and the like) stay in English, since only they count as an answer: say in the description, in ${language}, what each one does. Code, documents and commit messages stay as the project has them, and so does the word ${QUESTION}.`;
 
 /** What every turn of a session is told besides its prompt. */
-const tellAll = ({ lead, language }: Start): string =>
+const tellAll = ({ lead, language, night = null }: Start): string =>
 	[
 		ASKING,
 		askLead(lead),
 		...(language === null ? [] : [speakIn(language)]),
+		...(night === null ? [] : [night]),
 	].join(" ");
 
-const argsOf = ({ id, turn }: Turn, as: Start): readonly string[] => [
+/** How the session is told all that. At night it is longer than the command line that a
+    `claude.cmd` can take on Windows (spawn-tool.mjs), so it goes as the file `told`. */
+const tellWith = (as: Start, told: string): readonly string[] =>
+	(as.night ?? null) === null
+		? ["--append-system-prompt", tellAll(as)]
+		: ["--append-system-prompt-file", told];
+
+const argsOf = (
+	{ id, turn }: Turn,
+	as: Start,
+	told: string,
+): readonly string[] => [
 	"-p",
 	...(turn === 1 ? ["--session-id", id, "--name", as.name] : ["--resume", id]),
 	"--output-format",
@@ -118,8 +132,7 @@ const argsOf = ({ id, turn }: Turn, as: Start): readonly string[] => [
 	"--verbose",
 	"--permission-prompts",
 	"none",
-	"--append-system-prompt",
-	tellAll(as),
+	...tellWith(as, told),
 	"--disallowedTools",
 	...REFUSED_TOOLS,
 ];
@@ -185,7 +198,10 @@ export class Host {
 		const { cwd, env, dir } = this.#at;
 		mkdirSync(dir, { recursive: true, mode: 0o700 });
 		const base = this.base(turn);
-		const call = { args: argsOf(turn, as), prompt: promptOf(turn, as), cwd };
+		const told = `${base}.txt`;
+		const args = argsOf(turn, as, told);
+		if (args.includes(told)) writeFileSync(told, tellAll(as), { mode: 0o600 });
+		const call = { args, prompt: promptOf(turn, as), cwd };
 		writeFileSync(`${base}.json`, JSON.stringify(call), { mode: 0o600 });
 		const { status, error } = spawnSync(
 			process.execPath,
@@ -219,7 +235,7 @@ export class Host {
 	/** Deletes the files of a turn that is noted as ended: they hold its whole output.
 	    Claude Code keeps the conversation itself. */
 	forget(turn: Turn): void {
-		for (const end of ["json", "jsonl", "err"])
+		for (const end of ["json", "jsonl", "err", "txt"])
 			rmSync(`${this.base(turn)}.${end}`, {
 				force: true,
 				recursive: true,

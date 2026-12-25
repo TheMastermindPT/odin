@@ -61,6 +61,7 @@ import {
 } from "./contract.ts";
 import { type Missing, short, Unsure } from "./next-state.ts";
 import { acceptNext } from "./next-step.ts";
+import { nightRefusal } from "./night-own.ts";
 import { nextOfFeature } from "./status-read.ts";
 import { UNPROVEN } from "./status-schema.ts";
 
@@ -368,6 +369,10 @@ export const acceptCommand: Command = {
 		);
 		const sliceFile = approvalFile(filled.values["slice-file"] ?? "", cwd);
 		const commit = filled.values.candidate ?? "";
+		const refusal = options.check
+			? null
+			: nightRefusal({ kind: "accept", file: sliceFile, cwd });
+		if (refusal !== null) throw new Error(refusal);
 		const result = tellOr(() => judged({ cwd, sliceFile, commit }, options));
 		return withGuidance(result, {
 			...(filled.context === undefined ? {} : { context: filled.context }),

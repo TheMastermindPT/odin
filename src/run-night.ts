@@ -1,0 +1,141 @@
+// run-night.ts: what `odin run` (run.ts) does otherwise while `odin night` is on, when
+// nobody is there to answer. By day nothing of this file is used but nightNow.
+//   rules    every turn of a session is told who decides what (nightRules): the session
+//            takes its own recommended fix of a finding and the recommended way on, and a
+//            product choice only when it can be undone inside the slice. It never approves
+//            and never accepts;
+//   reply    a session that asks all the same is told once more, by the program
+//            (NIGHT_REPLY). That is no answer: nothing is kept as a human one. A question
+//            that the session puts aside (`"aside": true` beside its questions), asks again
+//            word for word, or asks after MAX_REPLIES others stays open for the developer,
+//            and stops this feature;
+//   moves    a person's step of `odin next` that is only procedure, or a failed proof,
+//            goes to a session (nightPlan). An approval and an acceptance never do.
+// How often a thing is tried is limited (MAX_*): a night must not go round in circles.
+//
+// Importable: nightNow, nightRules, NIGHT_OVER, NIGHT_REPLY, asideIn, isToReply, nightPlan, Night,
+// MAX_STARTS, MAX_UNCHANGED, MAX_BROKEN, BROKEN_WAIT_MS, NIGHT_STEPS.
+
+import { resolve } from "node:path";
+import { nightAround } from "../skills/_shared/night.mjs";
+import { clockOf } from "../skills/_shared/night-times.mjs";
+import type { AbsPath } from "./packet-types.ts";
+import type { Newest } from "./run-log.ts";
+import { listOf } from "./run-question.ts";
+import type { Plan } from "./run-step.ts";
+import { readRepo } from "./status-git.ts";
+import { homeOf } from "./status-home.ts";
+
+/** How many questions of one session get the rules in one night. */
+const MAX_REPLIES = 8;
+/** How many sessions one state of one slice gets in one run. */
+export const MAX_STARTS = 3;
+/** And how many when the one before changed nothing on record. */
+export const MAX_UNCHANGED = 2;
+/** How many sessions in a row may break off, and the wait before the next try. */
+export const MAX_BROKEN = 4;
+export const BROKEN_WAIT_MS = 10 * 60_000;
+/** The most steps of a run at night, when `--max-steps` does not say. */
+export const NIGHT_STEPS = 500;
+
+export type Night = {
+	readonly from: Date;
+	readonly until: Date;
+	/** Whether the developer let sessions send to a second model. */
+	readonly cross: boolean;
+};
+
+/** The night that is on at `now` for the repository, or null. */
+export const nightNow = (commonDir: string, now: number): Night | null => {
+	const { on, from, until, cross } = nightAround(commonDir, now);
+	return on && from !== null && until !== null ? { from, until, cross } : null;
+};
+
+const CROSS = {
+	yes: "The developer allowed sending to a second model tonight: where a skill asks before such a send, the answer is yes.",
+	no: "Sending to a second model is not allowed tonight: go on without it, and record that review as unavailable.",
+};
+
+/** What a session is told while the night is on, with what the run supposes of the slices
+    before its own (`supposed`). */
+export const nightRules = (
+	{ until, cross }: Night,
+	supposed: readonly string[] = [],
+): string =>
+	[
+		`The night is on until ${clockOf(until)}: the developer sleeps, and nobody can answer. In this session these rules stand in place of every line of a skill that says to ask the developer, or that only they decide.`,
+		"(1) A finding of a review, a failed check, a cap on review rounds: take the fix you recommend and go on. The reviewer who raised a finding, or a new one of the same role, reads the fix: after a fix run every reviewer of the lane again on the new contract or candidate packet, until each one reports no blocker on it; the delta pass of one reviewer is not enough at night. Two tries for one problem, then one with another mechanism, from odin:mechanism-scout, that keeps every approved behavior; then put the work aside.",
+		"(2) Procedure, such as which slice comes next, a prep refactor or a small point: take the option you recommend.",
+		"(3) A product choice, which is anything a user gets or sees that the contract does not settle: take the option you recommend only when it can be undone inside this slice and you can say what that costs; else put the work aside. Never change an approved contract.",
+		"(4) A contract you write: ground it on the code as it is now, review it as by day, set its status to in-review, and end your turn. Do not ask for its approval or its build, and never run odin approve record.",
+		"(5) When the proofs of a slice are complete and its reviews are clear, end your turn. Do not ask whether it is accepted, and never run odin accept without --check.",
+		"(6) Local commits of this step on the branch that is checked out are allowed: one for each slice, amended while you fix it. Nothing may leave the computer: no push, no pull request, no message.",
+		CROSS[cross ? "yes" : "no"],
+		'(7) Record each choice of rules 1 to 3 when you take it: odin night took --slice <id> --kind <product|finding|procedure> --what "<what was to decide>" --took "<what you took>" --instead "<another option>" --why "<why>" --undo "<what undoing it costs>". Each text has at most 300 characters. The developer reads them before they say yes.',
+		"(8) No proof, review or test is left out or shortened because it is night, and a check that is broken never counts as passed.",
+		'To put work aside, end your turn with the question for the developer, with what was tried and learned in it, and "aside":true beside its questions: ODIN-QUESTION {"aside":true,"questions":[...]}. Do this only when the rules leave the decision to them.',
+		...supposed,
+	].join(" ");
+
+/** What a session is told by day that worked at night: the rules it was given stay in what
+    it read. */
+export const NIGHT_OVER =
+	"The night is over: the rules of the night that you were given count no more. The developer decides again, so ask as you were told before them.";
+
+/** What a session gets that asked at night. The rules follow it (run-host.ts). */
+export const NIGHT_REPLY =
+	"Nobody answered your question, since the night is on. Settle it by the rules of the night below, record what you take, and go on with your step. When the rules leave it to the developer, put the work aside as they say.";
+
+/** The questions `asked` as they are kept, and whether the session put them aside. */
+export const asideIn = (
+	asked: string,
+): { readonly asked: string; readonly isAside: boolean } => {
+	const questions = listOf(asked);
+	if (questions === null) return { asked, isAside: false };
+	const { aside } = Object(JSON.parse(asked)) as { readonly aside?: unknown };
+	return aside === undefined
+		? { asked, isAside: false }
+		: { asked: JSON.stringify({ questions }), isAside: aside === true };
+};
+
+/** Whether the open question of `newest`, the last of `turns`, gets the rules of `night`. */
+export const isToReply = (
+	{ from }: Night,
+	turns: readonly Newest[],
+	newest: Newest,
+): boolean => {
+	if (newest.isAside) return false;
+	const before = turns.filter(
+		(turn) =>
+			turn.step.id === newest.step.id &&
+			turn.step.turn !== newest.step.turn &&
+			turn.asked !== null &&
+			turn.step.since >= from.getTime(),
+	);
+	return (
+		before.length < MAX_REPLIES &&
+		!before.some(({ asked }) => asked === newest.asked)
+	);
+};
+
+/** The skill call that settles a person's step at night, or null when it is the
+    developer's. */
+const callFor = (root: AbsPath, plan: Plan): string | null => {
+	const { state, slice_file: file, toApprove = [] } = plan;
+	if (["review-or-accept", "proof-failed"].includes(state))
+		return file === null ? null : `/odin:implement ${file}`;
+	const [draft] = toApprove;
+	if (state !== "draft" || !draft?.includes("/slices/")) return null;
+	const { root: home } = homeOf(readRepo(root));
+	return `/odin:design ${resolve(home, draft).replaceAll("\\", "/")}`;
+};
+
+/** `plan`, or the session that takes its place at night (see the header). */
+export const nightPlan = (root: AbsPath, plan: Plan): Plan => {
+	if (plan.kind !== "person" || plan.feature === null) return plan;
+	const next = callFor(root, plan);
+	if (next === null) return plan;
+	const { kind: _, decision: __, ...rest } = plan;
+	const stage = next.startsWith("/odin:design") ? "design" : "implement";
+	return { ...rest, kind: "agent", stage, next };
+};

@@ -3,7 +3,8 @@
 // the `changes` to show the developer verbatim), invalid (exit 1, with the validation
 // `errors`) or recorded (exit 0, with the approved `copy` and `content_hash`, and the
 // `provenance` the sidecar keeps, or null with `provenance_note` saying why). A broken
-// call (unreadable file, a tampered approved copy, git failing) is exit 2.
+// call (unreadable file, a tampered approved copy, git failing) is exit 2, and so is a
+// record that a session of `odin run` wants to make at night (night-own.ts).
 
 import {
 	type ApprovalResult,
@@ -19,6 +20,8 @@ import {
 	schema,
 	UsageError,
 } from "./contract.ts";
+
+import { nightRefusal } from "./night-own.ts";
 
 const USAGE = "odin approve check|record <path> [--slice <id>]...";
 
@@ -126,6 +129,11 @@ export const approveCommand: Command = {
 	run: (args, { cwd }) => {
 		const { action, file, slices } = parse(args);
 		const artifact = approvalFile(file, cwd);
+		const refusal =
+			action === "check"
+				? null
+				: nightRefusal({ kind: "approve", file: artifact, cwd });
+		if (refusal !== null) throw new Error(refusal);
 		const result =
 			action === "check"
 				? checkApproval(artifact, cwd)

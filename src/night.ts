@@ -25,6 +25,7 @@
 import { mkdirSync, rmSync } from "node:fs";
 import {
 	clearFolder,
+	nightAround,
 	nightDir,
 	nightHome,
 	postponed,
@@ -62,20 +63,22 @@ import {
 } from "./contract.ts";
 import { gitTop } from "./git.ts";
 import { ITEM_SCHEMA, listText, nightItems } from "./night-list.ts";
+import { choicesText, TOOK_OPTIONS, tookChoice } from "./night-took.ts";
 import { aroundText, NIGHT_PROPERTIES, nightView } from "./night-view.ts";
 import { replaceFile } from "./odin-dir.ts";
 
 const USAGE =
-	"odin night | odin night on [--from <HH:MM>] [--until <HH:MM>] | odin night later|told|off | odin night list [--clear <n>|all]";
+	"odin night | odin night on [--from <HH:MM>] [--until <HH:MM>] | odin night later|told|off|choices | odin night list [--clear <n>|all] | odin night took --slice <id> --kind product|finding|procedure --what <text> --took <text> --instead <text>... --why <text> --undo <text>";
 
 const OPTIONS = {
 	from: { type: "string" },
 	until: { type: "string" },
 	clear: { type: "string" },
+	...TOOK_OPTIONS,
 } as const;
 
 type OptionName = keyof typeof OPTIONS;
-type Values = { readonly [K in OptionName]?: string | undefined };
+type Values = ReturnType<typeof parseCall<typeof OPTIONS>>["values"];
 
 /** The repository whose night the call is about, by its git common dir, and the folder of
     the call. */
@@ -335,6 +338,28 @@ const list = (home: Home, { clear }: Values): CommandResult => {
 	});
 };
 
+/** A session says what it chose without the developer (night-took.ts). */
+const took = (home: Home, values: Values): CommandResult => {
+	if (!nightAround(home.common).on)
+		throw new Error(
+			"the night is off, so the developer decides: ask them, and record nothing here",
+		);
+	const { n, slice } = tookChoice(home.common, home.cwd, values);
+	return said(home, {
+		summary: `Choice #${n} is kept: the developer reads it in the question about ${slice}. It is no approval and no acceptance.`,
+		more: [],
+	});
+};
+
+const choices = (home: Home): CommandResult => {
+	const { lines, isWhole } = choicesText(home.common);
+	return said(home, {
+		summary: `Choices taken in the night without the developer: ${lines.length}.`,
+		more: lines,
+		exitCode: isWhole ? 0 : 1,
+	});
+};
+
 type Action = {
 	/** The options that go with it. */
 	readonly takes: readonly OptionName[];
@@ -349,6 +374,8 @@ const ACTIONS: ReadonlyMap<string, Action> = new Map([
 	["told", { takes: [], run: noteTold }],
 	["off", { takes: [], run: turnOff }],
 	["list", { takes: ["clear"], run: list }],
+	["took", { takes: Object.keys(TOOK_OPTIONS) as OptionName[], run: took }],
+	["choices", { takes: [], run: choices }],
 ]);
 
 const actionOf = (word: string | undefined): Action => {
@@ -372,7 +399,7 @@ export const nightCommand: Command = {
 		const { values, positionals } = parseCall(args, OPTIONS);
 		if (positionals.length > 1) requirePositionals(positionals, 1, "a word");
 		const { takes, run } = actionOf(positionals[0]);
-		for (const name of ["from", "until", "clear"] as const)
+		for (const name of Object.keys(OPTIONS) as OptionName[])
 			if (values[name] !== undefined && !takes.includes(name))
 				throw new UsageError(`--${name} does not go with this call`);
 		return run(homeOf(cwd), values);

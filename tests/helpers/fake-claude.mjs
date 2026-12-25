@@ -60,8 +60,9 @@ if (!args.includes("--resume") && !args.includes("--session-id")) {
 	process.exit(0);
 }
 const turn = args.includes("--resume") ? "--resume" : "--session-id";
+const file = "--append-system-prompt-file";
 appendFileSync(join(here, "calls.jsonl"), JSON.stringify({
-	args, turn, id: at(turn), cwd: process.cwd(), mark: process.env.ODIN_RUN, priority: getPriority(),
+	args, turn, system: args.includes(file) ? readFileSync(at(file), "utf-8") : at("--append-system-prompt"), id: at(turn), cwd: process.cwd(), mark: process.env.ODIN_RUN, priority: getPriority(),
 	load: { pytest: process.env.PYTEST_XDIST_AUTO_NUM_WORKERS ?? null, vitest: process.env.VITEST_MAX_WORKERS ?? null },
 	prompt: readFileSync(0, "utf-8"), pid: process.pid,
 }) + "\\n");

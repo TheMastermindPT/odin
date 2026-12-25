@@ -73,6 +73,13 @@ export declare const approvalPlaceOf: (
 	root?: string,
 ) => ApprovalPlace;
 
+/** The human answer that counts for the approval or acceptance of `artifact`, if any. */
+export declare const provenanceFor: (
+	artifact: string,
+	root: string,
+	options?: { readonly kind?: "approve" | "accept" },
+) => { readonly provenance: Provenance | null };
+
 /** The decision of `odin run` that an answer was given to, and what it may prove. */
 export type KeptDecision = {
 	readonly id: string;
