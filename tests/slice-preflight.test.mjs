@@ -1234,7 +1234,7 @@ describe("slice-preflight on pytest tests (S3-preflight-python)", () => {
 					`export default defineConfig({ ${E2E_DIR}, webServer: { command: "npm run preview" } });\n`,
 				);
 				expect(appNotes(r)).toEqual([
-					"diagnostic: the reprove line for web/tests/e2e/login.spec.ts builds nothing in its clean copy, and web/playwright.config.ts starts an app (webServer). If that app runs from a build, end the line with: --in web --link node_modules --env PLAYWRIGHT_JSON_OUTPUT_FILE={report} -- sh -c '<build> && node node_modules/@playwright/test/cli.js test --reporter=json \"$@\"' sh {tests}. Start the build tool with node, not with the package manager, which may install through the links, and add --link <folder>/node_modules for each other package the build bundles",
+					"diagnostic: the reprove line for web/tests/e2e/login.spec.ts builds nothing in its clean copy, and web/playwright.config.ts starts an app (webServer). If that app runs from a build, replace everything from `--in` on with: --in web --link node_modules --env PLAYWRIGHT_JSON_OUTPUT_FILE={report} -- sh -c '<build> && node node_modules/@playwright/test/cli.js test --reporter=json \"$@\"' sh {tests}. Start the build tool with node, not with the package manager, which may install through the links, and add --link <folder>/node_modules for each other package the build bundles",
 				]);
 			},
 			TEST_TIMEOUT,

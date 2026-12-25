@@ -11,8 +11,10 @@
 // On a list item or a table row every token that reads as a path counts. In prose one
 // with no folder must also look like a file: a known name or extension, a dotfile, a
 // glob. Git settles the rest: a token it tracks is a file. The write-set bounds what a
-// slice may change, so a doubtful token counts, and every other one is reported, except
-// code in what a list item says about its file (readItem). A Test Contract nested in a section is left to its own parser (test-contract.mjs).
+// slice may change, so a doubtful token counts, and every other one is kept as
+// unread. The note for people leaves out plain code in what a list item says about its
+// file (leftOutNote); a program goes by all of them (unreadNote). A Test Contract nested
+// in a section is left to its own parser (test-contract.mjs).
 
 import {
 	CITE_EXT,
@@ -60,14 +62,20 @@ const LABEL_LINE = new RegExp(
 	"i",
 );
 
+/** What stands between two backticks, with `/` for `\`. */
+type Token = string;
+
 /** True for a token git tracks: a file's path, or the end of one. */
-export type IsTracked = (token: string) => boolean;
+export type IsTracked = (token: Token) => boolean;
 
 export type ListedWriteSet = {
 	readonly paths: readonly string[];
-	/** The backticked tokens of the write-set not read as a file, for the developer to
-	    look at (readItem). */
+	/** Every backticked token of the write-set not read as a file: what a program that must
+	    know all the files goes by (unreadNote). */
 	readonly left: readonly string[];
+	/** Those of `left` that only stand beside a file on its list item, where code is
+	    expected: leftOutNote is quieter about them. */
+	readonly beside: readonly string[];
 	/** The titles that only start like a write-set's, beside a real one. */
 	readonly skipped: readonly string[];
 };
@@ -76,7 +84,7 @@ export type ListedWriteSet = {
 // `(group)`, `$id`) only beside a `/`, since without one they are a call or an index.
 const PLAIN_PATH = /^[\w.@~+*/-]+$/;
 const ROUTE_PATH = /^(?=.*\/)[\w.@~+*/()[\]$-]+$/;
-const readsAsPath = (token: string): boolean =>
+const readsAsPath = (token: Token): boolean =>
 	ROUTE_PATH.test(token) || (PLAIN_PATH.test(token) && /\.\w+$/.test(token));
 
 // The file extensions a slice names besides CITE_EXT's: no word that is also a common
@@ -92,7 +100,7 @@ const FILE_NAME =
 const HANDLER_CALL = /^(?:req|res)\.json$/;
 
 /** True for a token named like a file the repository vocabulary knows. */
-const isKnownFile = (token: string): boolean =>
+const isKnownFile = (token: Token): boolean =>
 	!/\s/.test(token) &&
 	(FILE_NAME.test(token) ||
 		isManifest(token) ||
@@ -101,7 +109,7 @@ const isKnownFile = (token: string): boolean =>
 		SCHEMA_KINDS.some(([, matches]) => matches(token)));
 
 /** True for a path in prose that is not a dotted name in code. */
-const isFileInProse = (token: string): boolean => {
+const isFileInProse = (token: Token): boolean => {
 	if (/^\.|[/*]/.test(token)) return true;
 	if (HANDLER_CALL.test(token)) return false;
 	const ext = extOf(token);
@@ -113,7 +121,7 @@ type Item = { readonly listed: boolean; readonly lines: readonly string[] };
 
 const isFile =
 	(listed: boolean, isTracked: IsTracked) =>
-	(text: string): boolean =>
+	(text: Token): boolean =>
 		isKnownFile(text) ||
 		(readsAsPath(text) && (listed || isFileInProse(text))) ||
 		isTracked(text);
@@ -133,50 +141,52 @@ const itemsOf = (lines: readonly string[], listed = false): Item[] => {
 	return items;
 };
 
-// What may stand between two names of one enumeration: `a`, `b` (new) and `c`.
-const JOINED =
-	/^[\s*_]*(?:\([^)]*\))?[\s*_,;+&]*(?:(?:and|or|plus)\b)?[\s*_]*$/;
+/** The backticked tokens of `line`, `\` read as `/` (a Windows-typed path). */
+const ticked = (line: string): Token[] =>
+	[...line.matchAll(/`([^`]+)`/g)].map((m) =>
+		(m[1] ?? "").replaceAll("\\", "/").trim(),
+	);
 
-/** The backticked tokens of `lines`, `\` read as `/` (a Windows-typed path), in runs of
-    those written as one enumeration. */
-const runsOf = (lines: readonly string[]): string[][] => {
-	const text = lines.join("\n");
-	const runs: string[][] = [];
-	let end = 0;
-	for (const m of text.matchAll(/`([^`\n]+)`/g)) {
-		const token = (m[1] ?? "").replaceAll("\\", "/").trim();
-		const run = runs.at(-1);
-		if (run && JOINED.test(text.slice(end, m.index))) run.push(token);
-		else runs.push([token]);
-		end = m.index + m[0].length;
-	}
-	return runs;
+/** The files an item names, its other tokens, and whether those stand beside a file on
+    a list item: there they may be code in what the item says about it. */
+type Read = {
+	readonly paths: string[];
+	readonly left: string[];
+	readonly isBeside: boolean;
 };
 
-// Words that can be a file's name, and words that look like a path though they were not
-// read as one (`src/my file.ts`): a folder, or an extension.
-const NAME_LIKE = /^[\w.@~+*/ -]+$/;
-const PATH_LIKE = /[\w\])*]\/[\w[(*]|\.[a-z]\w*$/i;
-
-type Read = { readonly paths: string[]; readonly left: string[] };
-
-/** The files `item` names and the other tokens to tell the developer about. Beside its
-    file, a list item says in code what changes there (`<main>`, `load()`): such a token is told only when it looks like a path, or like one more name
-    in the enumeration that holds the file. */
 const readItem =
 	(isTracked: IsTracked) =>
 	({ listed, lines }: Item): Read => {
 		const isPath = isFile(listed, isTracked);
-		const runs = runsOf(lines);
-		const tokens = runs.flat();
+		const tokens = lines.flatMap(ticked);
 		const paths = tokens.filter(isPath);
-		const others = tokens.filter((text) => !isPath(text));
-		if (!listed || paths.length === 0) return { paths, left: others };
-		const beside = runs.filter((run) => run.some(isPath)).flat();
-		const isTold = (text: string) =>
-			PATH_LIKE.test(text) || (NAME_LIKE.test(text) && beside.includes(text));
-		return { paths, left: others.filter(isTold) };
+		return {
+			paths,
+			left: tokens.filter((text) => !isPath(text)),
+			isBeside: listed && paths.length > 0,
+		};
 	};
+
+// How a token beside an item's file is shown to people. An HTML tag may hold a slash; any
+// other token with a slash, braces or an extension (`b.ts:12`) may be a path.
+const TAG = /^<[^<>]*>$/;
+const PATH_LIKE = /[/{}]|\.[a-z]\w*(?::\d+(?:-\d+)?)?$/i;
+const CODE = [
+	/^[:.#[&]/, // a CSS selector
+	/^[\w-]+::?[a-z]/i, // `a:hover`
+	/^[\w-]+:\s/, // `margin: 0`
+	/^[\w.$]+\(.*\)$/, // a call
+	/[=;<>]/,
+	/^(?:(?:[a-z]+-)?s\d+(?:-[\w-]+)?|[a-z]\d+)$/i, // a slice's or behavior's id
+];
+
+/** How loud to be about `text`, a token beside an item's file that was not read as one. */
+const loudnessOf = (text: Token): "loud" | "soft" | "quiet" => {
+	if (TAG.test(text)) return "quiet";
+	if (PATH_LIKE.test(text)) return "loud";
+	return CODE.some((form) => form.test(text)) ? "quiet" : "soft";
+};
 
 /** The write-set sections of `normative`, and the titles left out. */
 const sectionsOfWriteSet = (
@@ -267,11 +277,16 @@ export const listedWriteSet = (
 		readItem(isTracked),
 	);
 	const paths = sortedUnique(read.flatMap((item) => item.paths));
+	const left = sortedUnique(read.flatMap((item) => item.left)).filter(
+		(text) => !paths.includes(text),
+	);
+	const alone = new Set(
+		read.filter((item) => !item.isBeside).flatMap((item) => item.left),
+	);
 	return {
 		paths,
-		left: sortedUnique(read.flatMap((item) => item.left)).filter(
-			(text) => !paths.includes(text),
-		),
+		left,
+		beside: left.filter((text) => !alone.has(text)),
 		skipped: sortedUnique(skipped),
 	};
 };
@@ -283,18 +298,38 @@ const ticks = (names: readonly string[]): string =>
 export const headingsHint = (normative: Markdown): string =>
 	`accepted headings: ${ticks(HEADINGS)}; headings in the slice: ${ticks(headingTitles(normative)) || "none"}`;
 
-/** What a write-set names that was not read as part of it, or "" for nothing. */
-export const leftOutNote = ({
-	left,
-	skipped,
-}: Pick<ListedWriteSet, "left" | "skipped">): string =>
+type Unread = Pick<ListedWriteSet, "left" | "skipped">;
+
+/** `names` behind `what`, with `advice` after them, or nothing without names. */
+const listOf = (
+	what: string,
+	names: readonly string[],
+	advice = "",
+): string[] => (names.length ? [`${what}: ${ticks(names)}${advice}`] : []);
+
+const noteOf = (loud: readonly string[], { skipped }: Unread, soft: string[]) =>
 	[
-		...(left.length
-			? [
-					`not read as a file: ${ticks(left)} (put each file on its own list item)`,
-				]
-			: []),
-		...(skipped.length
-			? [`not read as a write-set section: ${ticks(skipped)}`]
-			: []),
+		...listOf(
+			"not read as a file",
+			loud,
+			" (put each file on its own list item)",
+		),
+		...listOf("not taken as files", soft),
+		...listOf("not read as a write-set section", skipped),
 	].join("; ");
+
+/** All that a write-set names and was not read as part of it, or "" for nothing: why its
+    files cannot all be told. */
+export const unreadNote = (read: Unread): string => noteOf(read.left, read, []);
+
+/** The same for people: plain code beside a file is left out, and a bare word there that
+    could be a file's name is told more softly. */
+export const leftOutNote = (read: Unread & Pick<ListedWriteSet, "beside">) => {
+	const is = (loudness: "loud" | "soft") => (text: Token) =>
+		(read.beside.includes(text) ? loudnessOf(text) : "loud") === loudness;
+	return noteOf(
+		read.left.filter(is("loud")),
+		read,
+		read.left.filter(is("soft")),
+	);
+};

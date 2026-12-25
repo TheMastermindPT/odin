@@ -63,6 +63,6 @@ export const appStartNotes = ({ root, config }, paths, tail) =>
 		const starter = starterOf(root, path, config);
 		if (starter === undefined) return [];
 		return [
-			`the reprove line for ${path} builds nothing in its clean copy, and ${starter}. If that app runs from a build, end the line with: ${withBuild(tail)}. Start the build tool with node, not with the package manager, which may install through the links, and add --link <folder>/node_modules for each other package the build bundles`,
+			`the reprove line for ${path} builds nothing in its clean copy, and ${starter}. If that app runs from a build, replace everything from \`${tail[0]}\` on with: ${withBuild(tail)}. Start the build tool with node, not with the package manager, which may install through the links, and add --link <folder>/node_modules for each other package the build bundles`,
 		];
 	});
