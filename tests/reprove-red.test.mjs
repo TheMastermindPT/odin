@@ -1780,18 +1780,25 @@ process.exit(Number(opt("--code")));
 						String(code),
 					],
 				});
+			const LOAD_REASON =
+				"ImportError: cannot import name 'missing' from 'demo' (<root>\\src\\demo\\__init__.py)";
 			const LOAD = [
 				`test-result: failed-to-load ${X}`,
-				`reason: ${X}: ImportError: cannot import name 'missing' from 'demo' (<root>\\src\\demo\\__init__.py)`,
+				`reason: ${X}: ${LOAD_REASON}`,
 			];
+			const NOT_LOADED = `${LOAD_REASON} (not an import of something the slice adds)`;
 			for (const [code, add, last] of [
 				[
 					2,
 					"unavailable",
-					"result: broken: exit 2 (pytest: collection error or interrupted)",
+					`result: broken: exit 2 (pytest: collection error or interrupted): ${NOT_LOADED}`,
 				],
 				[3, "unavailable", "result: broken: exit 3 (pytest: internal error)"],
-				[4, "unavailable", "result: broken: exit 4 (pytest: usage error)"],
+				[
+					4,
+					"unavailable",
+					`result: broken: exit 4 (pytest: a file did not load): ${NOT_LOADED}`,
+				],
 				[
 					7,
 					"unavailable",
