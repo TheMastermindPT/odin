@@ -164,7 +164,7 @@ slice's commit too (`not-green`, or `unsure` when nobody can tell), and its ques
 what the record holds, with the first failure line. Odin cannot tell a missing database
 from wrong code: use it only for a test that cannot pass on this computer, and fix the
 rest. A red whose test did not fail properly on the base (`not-red`: not-found, skipped,
-mixed, failed-to-load, flaky), a pin that is not green, and a preflight cannot be let go. When several tests of one behaviour did not hold, each is
+mixed for another reason than a red row of a table, failed-to-load, flaky), a pin that is not green, and a preflight cannot be let go. When several tests of one behaviour did not hold, each is
 named on its own, and any one that failed blocks the waiver. For a slice in a linked
 worktree, the developer may answer in that worktree's window or in the main checkout's:
 run the call in the linked worktree both times. Only the newest answer of the two windows

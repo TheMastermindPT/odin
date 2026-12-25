@@ -10,12 +10,11 @@
 // `odin reprove-red` reads an otherwise acceptable run with such a red as uncertain,
 // unless the slice's contract names the test (src/reprove-red.ts).
 //
-// Importable (pure but for the view's git reads): unchangedReds, unchangedLine.
+// Importable (pure but for the view's git reads): unchangedReds, unchangedLine, treePath.
 
 import { sinceBase } from "./changed-tests.mjs";
+import { isRedTest } from "./reprove-cases.mjs";
 import { isPythonTest } from "./source-vocab.mjs";
-
-const RED = new Set(["failed", "failed-import"]);
 
 const isUnchanged = (view, { path, title }) =>
 	view.tree.has(path) && sinceBase(view, path, title).state === "unchanged";
@@ -24,7 +23,7 @@ const idOf = ({ path, title }) => `${path}::${title}`;
 
 /** `path` from the run folder, as the candidate's tree holds it: under the run folder
     (`prefix`), else as written (a runner may write its paths from the top folder). */
-const treePath = (view, prefix, path) =>
+export const treePath = (view, prefix, path) =>
 	[prefix ? `${prefix}/${path}` : path, path].find((p) => view.tree.has(p));
 
 /** The dotted module name of a `.py` path. */
@@ -76,10 +75,10 @@ const wholeRunReds = (view, prefix, records, python) => {
 /** The named tests (`results`, in the order of `named`) that are red and unchanged. */
 const namedReds = (view, prefix, named, results) =>
 	results
-		.filter(({ bucket }, at) => {
+		.filter((test, at) => {
 			const { path, topPath = path, name } = named[at];
 			const where = treePath(view, prefix, path) ?? topPath;
-			return RED.has(bucket) && isUnchanged(view, { path: where, title: name });
+			return isRedTest(test) && isUnchanged(view, { path: where, title: name });
 		})
 		.map(({ id }) => id);
 
@@ -96,7 +95,7 @@ export const unchangedReds = ({
 	python,
 }) => {
 	if (named.length > 0)
-		return results.some(({ bucket }) => RED.has(bucket))
+		return results.some(isRedTest)
 			? namedReds(view(), prefix, named, results)
 			: [];
 	const isRead = outcome === "red" && records.some(({ failed }) => failed);

@@ -173,7 +173,7 @@ const readItem =
 const TAG = /^<[^<>]*>$/;
 const PATH_LIKE = /[/{}]|\.[a-z]\w*(?::\d+(?:-\d+)?)?$/i;
 const CODE = [
-	/^[:.#[&]/, // a CSS selector
+	/^[:#&]|^\..*[\s:#[>]/, // a CSS selector; `.node-version` alone may be a file
 	/^[\w-]+::?[a-z]/i, // `a:hover`
 	/^[\w-]+:\s/, // `margin: 0`
 	/^[\w.$]+\(.*\)$/, // a call

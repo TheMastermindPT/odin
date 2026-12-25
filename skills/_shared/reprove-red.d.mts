@@ -15,12 +15,23 @@ export type Bucket =
 	/** Red in some runs of a `--repeat` only, or inconsistent across them. */
 	| "flaky";
 
+/** What a `mixed` test shows at the base (reprove-cases.mjs): the cases of its table that
+    are red while the others passed, of `total`; none when `why` says why they do not
+    count. */
+export type Split = {
+	readonly red: readonly { readonly id: string; readonly reason?: string }[];
+	readonly total: number;
+	readonly why: string | null;
+};
+
 export type NamedTest = {
 	readonly id: string;
 	readonly bucket: Bucket;
 	/** The failure's first line (a `.py` load failure's last pytest `E` line); under
 	    `--repeat`, the runs' buckets when they differ. */
 	readonly reason?: string;
+	/** Of a `mixed` test at the base only. */
+	readonly split?: Split;
 	/** Under `--repeat` above 1: the bucket of each run, in order. */
 	readonly runs?: readonly Bucket[];
 };
@@ -152,6 +163,8 @@ export type GreenRun = Pick<
 	/** The first failure's line ("" for none) of each named test only some cases of which
 	    fail, else of every failed test of the report. */
 	readonly failing: ReadonlyMap<string, string>;
+	/** The ids of each named test's cases that passed, in every run of a `--repeat`. */
+	readonly passed: ReadonlyMap<string, ReadonlySet<string>>;
 	/** Of a run that names no test: each test file of the slice, with why its report does
 	    not show it passing, or null. */
 	readonly files: ReadonlyMap<string, string | null>;

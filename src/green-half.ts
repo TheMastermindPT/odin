@@ -2,7 +2,8 @@
 // test fails there, a missing import of what the slice adds counting too. The second is the
 // same tests on the slice's own commit, in a clean copy of it, where each has to pass
 // (docs/design/both-halves.md). Each test that is red at the base is judged by itself:
-//   green    it passed on the commit;
+//   green    it passed on the commit: every case of a table, and among them the ones that
+//            were red at the base (reprove-cases.mjs);
 //   fails    it failed there, its file did not load, or the report holds no such test: the
 //            proof is changes-required;
 //   untold   nothing shows whether it passes (the run did not finish, its report cannot be
@@ -19,11 +20,13 @@
 // Importable: greenHalfOf, greenLines, exitNote, greenData, factOf, HALF_STATES, GreenHalf,
 // Half.
 
+import { isRedTest } from "../skills/_shared/reprove-cases.mjs";
 import type {
 	Bucket,
 	GreenRun,
 	NamedTest,
 	ReproveResult,
+	Split,
 } from "../skills/_shared/reprove-red.mjs";
 import { isLeftOut } from "./whole-run.ts";
 
@@ -80,10 +83,6 @@ const MAKE_IT_RUN = `make it run there; ${IN_COMMAND}; ${DECIDES}`;
 const RUN_AGAIN = `run it again; ${DECIDES}`;
 const DROP_LINK = `drop that --link and install in the command (-- sh -c '<install> && <runner> "$@"' sh {tests}); ${DECIDES}`;
 
-const RED_BUCKETS: ReadonlySet<string> = new Set(["failed", "failed-import"]);
-
-const isRed = ({ bucket }: NamedTest): boolean => RED_BUCKETS.has(bucket);
-
 const RED_OUTCOMES: ReadonlySet<string> = new Set(["red", "red (import)"]);
 
 /** True when a red of the base waits for its second half. */
@@ -92,7 +91,7 @@ const isAsked = (result: ReproveResult): boolean => {
 		return false;
 	return result.tests.length === 0
 		? RED_OUTCOMES.has(result.outcome)
-		: result.tests.some(isRed);
+		: result.tests.some(isRedTest);
 };
 
 const messageOf = (error: unknown): string =>
@@ -178,13 +177,28 @@ const ON_COMMIT: {
 		),
 };
 
-/** The second half of the test `id`, from how it did on the commit. */
-const halfOn = (run: GreenRun, id: string): Half => {
+/** The cases of the test `id` that were red at the base while others passed. */
+const redCasesOf = ({ tests }: ReproveResult, id: string): Split["red"] =>
+	tests.find((t) => t.id === id)?.split?.red ?? [];
+
+/** The second half of the test `id`, from how it did on the commit: every case of it has
+    to pass there, and the cases that were red at the base (`red`) have to be among them. */
+const halfOn = (
+	run: GreenRun,
+	{ id, red }: { readonly id: string; readonly red: Split["red"] },
+): Half => {
 	const test = run.tests.find((t) => t.id === id) ?? {
 		id,
 		bucket: "not-found",
 	};
-	return ON_COMMIT[test.bucket](test, run);
+	const half = ON_COMMIT[test.bucket](test, run);
+	const lost = red.find((one) => !run.passed.get(id)?.has(one.id));
+	return half.state === "green" && lost !== undefined
+		? fails(
+				`its case ${lost.id}, red at the base, is not among the cases that passed on the commit`,
+				"give the case the same name on both sides, then prove it again",
+			)
+		: half;
 };
 
 const SHOWN = 5;
@@ -286,7 +300,7 @@ const halvesOf = (
 	new Map(
 		tests.flatMap((test): [string, Half][] => {
 			if (test.bucket === "unavailable") return [[test.id, NOT_REACHED]];
-			return isRed(test) ? [[test.id, onCommit(test.id)]] : [];
+			return isRedTest(test) ? [[test.id, onCommit(test.id)]] : [];
 		}),
 	);
 
@@ -305,7 +319,9 @@ export const greenHalfOf = (
 	const halfOf = (id: string | null): Half => {
 		if (silent !== null || run === null) return silent ?? NOT_REACHED;
 		const half =
-			id === null ? wholeHalf(run, result.call.command) : halfOn(run, id);
+			id === null
+				? wholeHalf(run, result.call.command)
+				: halfOn(run, { id, red: redCasesOf(result, id) });
 		return doubted(half, doubtOf(result, side, id));
 	};
 	const tests = halvesOf(result, halfOf);

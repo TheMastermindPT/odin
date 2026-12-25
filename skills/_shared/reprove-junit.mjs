@@ -6,7 +6,8 @@
 // run folder (fromRunRoot), and whether they show a whole test file passing (fileUnshown).
 // No judgment of failure reasons: that is import-red.mjs's and js-import-red.mjs's.
 //
-// Importable: parseJunit, fromRunRoot, pytestFaultReason, bucketOf, fileUnshown.
+// Importable: parseJunit, fromRunRoot, pytestFaultReason, bucketOf, recordsOf,
+// tablePlaceOf, fileUnshown.
 
 import { firstLine } from "./playwright-report.mjs";
 import { extOf } from "./source-vocab.mjs";
@@ -183,6 +184,44 @@ const PYTEST_DIALECT = { matcher: pytestRecordMatcher, loadOf: pytestLoad };
 const PATH_DIALECT = { matcher: pathRecordMatcher, loadOf: pathLoad };
 const dialectOf = (test) =>
 	extOf(test.path) === "py" ? PYTEST_DIALECT : PATH_DIALECT;
+
+/** The records of one named test, found as bucketOf finds them; none when it did not run. */
+export const recordsOf = (records, test) => {
+	const { matcher } = dialectOf(test);
+	const found = records.filter(matcher(test));
+	return found.length > 0 || test.topPath === undefined
+		? found
+		: records.filter(matcher({ ...test, path: test.topPath }));
+};
+
+/** The classes of a pytest record of `test`, from the dotted path its classname starts
+    with. */
+const classesOf = ({ classname }, { path, topPath = path }) => {
+	const file = [path, topPath]
+		.map(dottedOf)
+		.find((dotted) => `${classname}.`.startsWith(`${dotted}.`));
+	return classname
+		.slice(file?.length ?? 0)
+		.split(".")
+		.filter(Boolean);
+};
+
+/** Where a record of `test` (recordsOf) stands: `names`, what `--test` takes after the
+    file to name it alone; `title`, its own name; and `place`, the same for each row of one
+    table: a pytest function's file and classes, null for one that has no case id, or the
+    describes of a JS/TS title. */
+export const tablePlaceOf = (record, test) => {
+	const { classname, name } = record;
+	if (dialectOf(test) === PYTEST_DIALECT)
+		return {
+			names: [...classesOf(record, test), name].join("::"),
+			title: name,
+			place: name.includes("[") ? classname : null,
+		};
+	const pattern = titlePattern(test.name, { char: VALUE_CHAR });
+	const [, place = ""] = new RegExp(`^(.* > )?${pattern}$`, "s").exec(name);
+	return { names: name, title: name.slice(place.length), place };
+};
 
 /** The bucket of one named test, found by its path from the run folder, else by its path
     from the top folder (`topPath`, when they differ): a runner may write report paths

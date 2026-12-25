@@ -15,7 +15,8 @@
 //                   (its behaviour proven at another commit is `stale`), or a behaviour
 //                   the plan has no call for: that reprove-red line, else agent work when
 //                   no runner is known, or a person's when a Test line names several tests. Also a preflight whose base nothing tells (agent
-//                   work). A bad record of one call is the two rows above; a
+//                   work). A bad record of one call is the two rows above, but
+//                   `not-red (mixed)` from an odin that did not read the cases is owed again; a
 //                   run of a test the plan does not name is only a note.
 // missingOf lists the same for `odin accept` (accept-gate.ts): every proof, not the first.
 // After the slices (postBuild), slice-owed (its design) while the intent plans one more
@@ -38,6 +39,7 @@ import { UNREAD_WAYS } from "../skills/_shared/reprove-pin.mjs";
 import { factOf } from "./green-half.ts";
 import type { SuiteOwed } from "./hand-merge.ts";
 import type { PreflightLine, Run } from "./proof-read.ts";
+import { UNREAD_MIXED } from "./proof-show.ts";
 import type { TargetMerges } from "./target-merge.ts";
 
 export type Who = "command" | "agent" | "human";
@@ -328,10 +330,12 @@ const owedProofs = (look: SliceLook, built: Built): OwedProof[] => {
 	const isOwn = (run: Run): boolean =>
 		calls.some((c) => c.test === run.test && c.kind === run.kind) ||
 		bare.some((b) => b.id === run.behaviour);
-	for (const { test, kind, state } of runs.filter((run) => !isOwn(run)))
+	for (const { test, kind, state } of runs.filter((run) => !isOwn(run))) {
+		const whole = calls.find((c) => test.startsWith(`${c.test}[`))?.test;
 		look.note(
-			`${built.contract}: the ${kind} of ${test} (${state ?? "not told"}) counts for nothing: the preflight lists no such proof`,
+			`${built.contract}: the ${kind} of ${test} (${state ?? "not told"}) counts for nothing: ${whole === undefined ? "the preflight lists no such proof" : `one case does not show the others, so prove ${whole}, whose run counts its red cases`}`,
 		);
+	}
 	const all: OwedProof[] = [
 		...unnamed.map(({ id, fix }) => ({
 			label: id,
@@ -372,8 +376,11 @@ const owedLine = (
 	built: Built,
 ): string => {
 	const c7 = short(built.candidate);
+	const again = isUnreadMixed(owed)
+		? ", by an older odin that did not read its cases: the same run again may prove it"
+		: "";
 	if (owed.state !== null)
-		return `${owed.label}: ${owed.kind} ${owed.state} at ${c7}`;
+		return `${owed.label}: ${owed.kind} ${owed.state} at ${c7}${again}`;
 	const older = olderOf(rows, owed, built);
 	return older === undefined
 		? `${owed.label}: no ${owed.kind} at ${c7}`
@@ -390,14 +397,20 @@ const nextOf = (file: string, { call, fix }: OwedProof): string => {
 	return call?.hasRunner ? `odin reprove-red ${call.line}` : implement(file);
 };
 
+/** True for a planned red whose record is from before Odin read the cases of a `mixed` test
+    (proof-show.ts): the same call may prove it now, so it is owed again. */
+const isUnreadMixed = ({ state, call }: OwedProof): boolean =>
+	state === UNREAD_MIXED && call !== null;
+
 /** The step of a planned proof that ran at the candidate and did not hold. */
 const badProof = (owed: readonly OwedProof[], c7: string): Step | null =>
 	badStep(
-		owed.flatMap(({ label, state, call }) =>
-			state === null
+		owed.flatMap((one) => {
+			const { label, state, call } = one;
+			return state === null || isUnreadMixed(one)
 				? []
-				: [{ behaviour: label, state, isUnread: call?.isUnread === true }],
-		),
+				: [{ behaviour: label, state, isUnread: call?.isUnread === true }];
+		}),
 		c7,
 	);
 
@@ -587,7 +600,7 @@ const runOf = (built: Built, owed: OwedProof): string => {
 	const again = isNotGreen(owed)
 		? "when the test needs an ignored file, a build or a service, make it in the command"
 		: "only when the run itself went wrong";
-	return hasFailed(owed)
+	return hasFailed(owed) && !isUnreadMixed(owed)
 		? `${ways}, commit, and prove the new commit; ${again}, run again: ${call}`
 		: call;
 };

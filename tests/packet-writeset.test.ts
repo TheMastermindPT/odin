@@ -263,6 +263,15 @@ describe("write-set tokens", () => {
 		expect(leftOutNote(read)).toBe(`${SOFT}: \`runner\``);
 	});
 
+	it.each([".node-version", ".tool-versions", ".pre-commit-hook", "[id]"])(
+		"a file or folder name with an unusual start is still shown: `%s`",
+		(name) => {
+			const read = section(`- \`src/a.ts\` and \`${name}\` (new)`);
+			expect(read).toMatchObject({ paths: ["src/a.ts"], left: [name] });
+			expect(leftOutNote(read)).toBe(`${SOFT}: \`${name}\``);
+		},
+	);
+
 	it("a name told out loud in one place is not told softly in another", () => {
 		const read = section("- `src/a.ts`: `runner`\n- `runner`");
 		expect(leftOutNote(read)).toBe(

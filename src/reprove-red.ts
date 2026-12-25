@@ -20,6 +20,10 @@
 //     -> changes-required, exit 1, its summary `reprove-red <outcome> at <sha>: ...`; a
 //     flaky one (`--repeat`: red in some runs only) is never proven, its summary
 //     `flaky red: <test> red in k/n runs`;
+//   - but a `mixed` test is red when it is one table whose failed cases are red and whose
+//     other cases passed at the base (a slice that adds a row; reprove-cases.mjs): its
+//     green half then asks every case to pass on the commit. Its test has `red_cases` in
+//     `data.tests`, any other mixed one `mixed_why`, and a diagnostic says either;
 //   - a `red (import)` run that left named tests `unavailable` (pytest stopped collecting,
 //     or Playwright stopped on a spec's import red before any test): first each other
 //     file's unavailable tests run on their own (reprove-follow-up.ts, odin#69; not for
@@ -69,10 +73,12 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { foundPath } from "../skills/_shared/main-checkout.mjs";
+import { isRedTest } from "../skills/_shared/reprove-cases.mjs";
 import { pinVerdict } from "../skills/_shared/reprove-pin.mjs";
 import {
 	type Bucket,
 	formatReproveRed,
+	type NamedTest,
 	openReprove,
 	type ReproveResult,
 	ReproveUsageError,
@@ -120,7 +126,7 @@ import { wholeRunOf } from "./whole-run.ts";
 const USAGE =
 	"odin reprove-red [--slice-file <path> [--slice <id>]] [--commit <rev>] [--base <rev>] [--test <path>::<name>]... [--link <path>]... [--support <path>]... [--env <NAME>=<value>]... [--timeout <seconds>] [--in <folder>] [--repeat <n>] [--expect red|green] [--language python|other] -- <executable> [args...]";
 
-/** What a named test's bucket says about the slice's red. */
+/** What a named test's bucket says about the slice's red (see kindOf for a table). */
 const BUCKETS = {
 	failed: "red",
 	"failed-import": "red",
@@ -191,12 +197,17 @@ const judgeBoth = (judged: Verdict, green: GreenHalf | null): Verdict => {
 	return state === "untold" ? UNCERTAIN : judged;
 };
 
+/** What the named test says about the slice's red: its bucket's word, but a `mixed` one is
+    red when the red cases of its table count (reprove-cases.mjs). */
+const kindOf = (test: NamedTest) =>
+	isRedTest(test) ? "red" : BUCKETS[test.bucket];
+
 /** The verdict on the run of a red re-proof at the base (see the header). */
 export const judge = (result: ReproveResult): Judgement => {
 	if (result.outcome === "broken")
 		return { broken: `run broken: ${result.broken}` };
 	if (NOT_RED_RUNS.has(result.outcome)) return CHANGES;
-	const kinds = new Set(result.tests.map(({ bucket }) => BUCKETS[bucket]));
+	const kinds = new Set(result.tests.map(kindOf));
 	if (kinds.has("not-red")) return CHANGES;
 	if (!kinds.has("unavailable"))
 		return result.childRecordsIncomplete || result.unchangedRed.length > 0
@@ -246,6 +257,29 @@ const greenOf = (
 		: { green: half?.state ?? null, green_why: half?.why ?? null };
 };
 
+/** What a `mixed` test shows at the base: its red cases, or why none counts; no field for
+    any other test. */
+const casesOf = ({ split }: NamedTest) => {
+	if (split === undefined) return {};
+	return split.why === null
+		? { red_cases: split.red.map(({ id }) => id) }
+		: { mixed_why: split.why };
+};
+
+/** One line per `mixed` test: its red cases with their failures, or why none counts. */
+const caseLines = ({ tests }: ReproveResult): string[] =>
+	tests.flatMap(({ id, split }) => {
+		if (split === undefined) return [];
+		const { red, total, why } = split;
+		if (why !== null) return [`${id} is mixed at the base: ${why}`];
+		const named = red.map((one) =>
+			one.reason === undefined ? one.id : `${one.id} (${one.reason})`,
+		);
+		return [
+			`${id}: ${red.length} of its ${total} cases ${red.length === 1 ? "is" : "are"} red at the base, the others passed: ${named.join("; ")}`,
+		];
+	});
+
 /** The `data` of an ok envelope; `follow_ups` only when a follow-up ran, so a call
     without one has the data it had before. */
 const dataOf = (
@@ -266,12 +300,13 @@ const dataOf = (
 	...(result.supportOverlaid.length === 0
 		? {}
 		: { support_notes: [...result.supportNotes] }),
-	tests: result.tests.map(({ id, bucket, reason, runs }) => ({
-		id,
-		bucket,
-		reason: reason ?? null,
-		...(runs === undefined ? {} : { runs: [...runs] }),
-		...greenOf(result, green, id),
+	tests: result.tests.map((test) => ({
+		id: test.id,
+		bucket: test.bucket,
+		reason: test.reason ?? null,
+		...casesOf(test),
+		...(test.runs === undefined ? {} : { runs: [...test.runs] }),
+		...greenOf(result, green, test.id),
 	})),
 	...(isPin(result) ? {} : { green: greenData(green) }),
 	load_errors: result.loadErrors.map((line) => withoutPrefix(line, LOAD_ERROR)),
@@ -290,8 +325,10 @@ const dataOf = (
 /** Why a `flaky` re-proof is not proven: each flaky test's red runs, else the whole
     run's. */
 const flakySummary = (result: ReproveResult): string => {
-	const flaky = result.tests.flatMap(({ id, bucket, runs = [] }) => {
+	const flaky = result.tests.flatMap(({ id, bucket, reason, runs = [] }) => {
 		if (bucket !== "flaky") return [];
+		// A table whose red cases differ between the runs (reprove-repeat.mjs).
+		if (runs.every((run) => run === "mixed")) return [`${id} ${reason}`];
 		const red = runs.filter((run) => BUCKETS[run] === "red").length;
 		return [`${id} red in ${red}/${runs.length} runs`];
 	});
@@ -303,9 +340,11 @@ const flakySummary = (result: ReproveResult): string => {
 
 const summaryOf = (result: ReproveResult): string => {
 	if (result.outcome === "flaky") return flakySummary(result);
-	const counts = new Map<Bucket, number>();
-	for (const { bucket } of result.tests)
-		counts.set(bucket, (counts.get(bucket) ?? 0) + 1);
+	const counts = new Map<string, number>();
+	for (const { bucket, split } of result.tests) {
+		const word = split?.red.length ? "red in some cases" : bucket;
+		counts.set(word, (counts.get(word) ?? 0) + 1);
+	}
 	const named = [...counts].map(([bucket, n]) => `${n} ${bucket}`).join(", ");
 	const child = result.childRecordsIncomplete
 		? "; child import record incomplete"
@@ -337,12 +376,15 @@ const OR_NULL = (of: ReturnType<typeof schema.string>) =>
 const BUCKET = schema.oneOfValues(Object.keys(BUCKETS));
 const HALF_STATE = schema.oneOfValues(HALF_STATES);
 // `runs` only under a `--repeat` above 1, so one run's data is what it was before; `green`
-// and `green_why` never for a refactor pin.
+// and `green_why` never for a refactor pin; `red_cases` or `mixed_why` only for a `mixed`
+// test.
 const TEST = schema.object(
 	{
 		id: schema.string(),
 		bucket: BUCKET,
 		reason: OR_NULL(schema.string()),
+		red_cases: schema.array(schema.string()),
+		mixed_why: schema.string(),
 		runs: schema.array(BUCKET),
 		green: OR_NULL(HALF_STATE),
 		green_why: OR_NULL(schema.string()),
@@ -660,6 +702,7 @@ const resultOf = (
 		diagnostics: [
 			...runDiagnostics(result),
 			...followUpLines(plan),
+			...caseLines(result),
 			...said,
 			...(green === null ? [] : exitNote(green)),
 		],
