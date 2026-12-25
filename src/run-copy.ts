@@ -209,16 +209,19 @@ export class RunCopy {
 	};
 
 	/** Gives the process beside this one what is owed, the code first, so that a long text
-	    that does not get through is never taken for a run that was cut off. This process
-	    stays until it is through, or HAND_OVER_MS. */
+	    that does not get through is never taken for a run that was cut off. The text waits
+	    until the code is out: Node joins lines that wait into one write, and gives them up
+	    together. This process stays until all is through, or HAND_OVER_MS. */
 	#handOver({ exitCode }: Last): void {
 		const pipe = this.#watcher;
 		if (pipe === null) return;
-		this.#toWatcher({ exitCode });
-		this.#toWatcher({ owed: this.#writer.owed.toString("base64") });
 		const giveUp = setTimeout(() => pipe.destroy(), HAND_OVER_MS);
 		pipe.once("close", () => clearTimeout(giveUp));
-		pipe.ref().end(() => pipe.destroy());
+		pipe.ref().write(`${JSON.stringify({ exitCode })}\n`, (error) => {
+			if (error) return;
+			this.#toWatcher({ owed: this.#writer.owed.toString("base64") });
+			pipe.end(() => pipe.destroy());
+		});
 	}
 }
 
