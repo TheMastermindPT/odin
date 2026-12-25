@@ -7,7 +7,8 @@
 
 import { addChoice, type Choice } from "./night-choices.ts";
 import { isContractRead } from "./run-contract-read.ts";
-import { planAt, type Unfinished } from "./run-decision.ts";
+import { changeAsked, planAt, type Unfinished } from "./run-decision.ts";
+import { isStoppedByHand } from "./run-interrupted.ts";
 import type { Newest, RunLog, Step } from "./run-log.ts";
 import {
 	isToReply,
@@ -22,6 +23,7 @@ import {
 	nightRules,
 	reviewContract,
 } from "./run-night.ts";
+import { type Said, standingWord } from "./run-said.ts";
 import type { Plan } from "./run-step.ts";
 import { isOpenTrial, openTrial, trialSlice } from "./run-trial.ts";
 import { headOf } from "./run-uncommitted.ts";
@@ -69,14 +71,56 @@ export class NightShift {
 	/** The step of `odin next`, or at night the session that takes the place of a person,
 	    until it had its share of them. */
 	plan(): Plan {
-		if (this.night === null) return this.#planAt();
+		const asked = this.#planAt();
+		if (this.night === null) return asked;
+		const said = this.#wordOn(asked);
+		return said === null ? this.#planOn(asked) : this.#heed(said, asked);
+	}
+
+	/** The word of the developer on the feature of `plan` that the night does not go past. */
+	#wordOn({ feature }: Plan): Said | null {
+		const { repo, log } = this.#run;
+		return standingWord(repo.root, log, feature);
+	}
+
+	/** What goes on after they said `said`: the work that `asked`, the step of the day,
+	    names, which never goes past it; in place of the yes it waits for, the change that
+	    they asked for, once. */
+	#heed(said: Said, asked: Plan): Plan {
+		if (asked.kind !== "person" || said.kind === "later") return asked;
+		const { repo, log } = this.#run;
+		const { turns } = log.read();
+		const isDone = ({ label }: Plan): boolean =>
+			turns.some(
+				({ step }) => step.label === label && step.since > Date.parse(said.at),
+			);
+		const change = changeAsked(repo.root, asked, said);
+		if (change !== null && !isDone(change)) return change;
+		const move = isDone(asked) ? nightPlan(repo.root, asked) : asked;
+		return this.hasStarts(move) ? move : asked;
+	}
+
+	/** Why the step `plan` does not start: the developer put its feature off. Null when they
+	    did not. */
+	putOff(plan: Plan): string | null {
+		if (this.night === null || plan.kind === "person") return null;
+		const said = this.#wordOn(plan);
+		return said?.kind === "later"
+			? `you said "${said.picked}" to ${said.label}, so the night does not start it`
+			: null;
+	}
+
+	/** The step of the night when nothing they said holds it: `asked` is that of the day. */
+	#planOn(asked: Plan): Plan {
 		const plan = this.#planAt("--suppose-accepted");
 		const move = this.#trial(plan) ?? nightPlan(this.#run.repo.root, plan);
 		if (move.kind !== "person" && this.hasStarts(move)) return move;
-		if (plan.kind !== "person") return plan;
 		// What the developer is asked supposes nothing.
-		const asked = this.#planAt();
-		return asked.kind === "person" ? asked : plan;
+		if (plan.kind === "person" && asked.kind === "person") {
+			this.#supposed = [];
+			return asked;
+		}
+		return plan;
 	}
 
 	/** What goes on when `plan` is the approval of the next slice's contract: what a slice
@@ -182,10 +226,13 @@ export class NightShift {
 	}
 
 	/** How the step of an interrupted session goes on, which its question recommends too:
-	    the same session, or a new one when that is gone. Null by day, and beside files that
-	    may be another window's: those are the developer's to judge. */
-	wayOn({ isResumable, strange, turn }: Unfinished): "resume" | "anew" | null {
+	    the same session, or a new one when that is gone. Null by day, beside files that may
+	    be another window's, and for a step that the developer put off or a session that they
+	    may have stopped themselves: those are theirs to judge. */
+	wayOn(plan: Plan, found: Unfinished): "resume" | "anew" | null {
+		const { isResumable, strange, turn } = found;
 		if (this.night === null || strange.length > 0) return null;
+		if (this.putOff(plan) !== null || isStoppedByHand(turn)) return null;
 		if (isResumable) return "resume";
 		const { label, stage } = turn.step;
 		this.#record(label, {

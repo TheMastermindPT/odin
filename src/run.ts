@@ -899,7 +899,7 @@ class Run {
 			);
 		}
 		const { turn, decision, strange: allowed } = found;
-		const chosen = found.chosen ?? this.#shift.wayOn(found);
+		const chosen = found.chosen ?? this.#shift.wayOn(plan, found);
 		if (chosen === "anew") return this.#startSession(plan, allowed);
 		if (chosen === null)
 			return this.#stop(
@@ -1066,6 +1066,9 @@ class Run {
 
 	/** Why another try of the step `plan` moves nothing on, or null. */
 	#stuckAt(plan: Plan): string | null {
+		const putOff = this.#shift.putOff(plan);
+		// An interrupted session has a question of its own, which stops there.
+		if (putOff !== null && this.#unfinished(plan) === null) return putOff;
 		if (this.#last?.key === plan.key && !this.#shift.mayRepeat(plan))
 			return `nothing changed: odin next still says ${plan.next}; ${plan.owes ?? this.#last.look}`;
 		return this.#shift.isSpent(plan)

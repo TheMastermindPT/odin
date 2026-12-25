@@ -11,7 +11,7 @@
 // `<config folder>/projects/<project>/<session id>.jsonl`. What cannot be read is a
 // Stopped, never "nothing to resume". How the developer is asked is run-decision.ts.
 //
-// Importable: interruptionOf, isStepOf, Interruption, RESUME.
+// Importable: interruptionOf, isStepOf, isStoppedByHand, Interruption, RESUME.
 
 import { readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -83,6 +83,20 @@ const hasTranscript = (id: string, env: NodeJS.ProcessEnv): boolean => {
 		);
 	}
 };
+
+// How a process ends that a person stopped: with Ctrl+C or a kill, by its signal, by the
+// exit code a shell gives for that signal, or by the one of Windows for Ctrl+C.
+const BY_HAND =
+	/\bSIG(?:INT|TERM|HUP|KILL)\b|\bexit (?:130|137|143|3221225786)\b/;
+
+/** Whether the developer may have stopped the session of `turn` themselves. By day one whose
+    process is gone without a word counts too: they were there to stop it. */
+export const isStoppedByHand = ({
+	ended,
+	isAtNight,
+}: Pick<Newest, "ended" | "isAtNight">): boolean =>
+	ended !== null &&
+	(BY_HAND.test(ended) || (!isAtNight && ended.includes("process is gone")));
 
 /** The interrupted session of the step `plan`, or null for none. */
 export const interruptionOf = (

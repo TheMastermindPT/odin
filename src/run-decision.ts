@@ -36,7 +36,7 @@
 // about (dueDecision). Its answer is kept with the choice (night-notes.ts ruleChoice): the
 // choice stays, or `odin run` gives the change to a session (turnedRound).
 //
-// Importable: planAt, planIn, decisionOf, askNow, unfinishedIn, strangeWorkIn, strangeText, wayOf, isToFinish, isRuling, isCarriedOut, INTERRUPTED, NIGHT_CHOICE, UNCOMMITTED, Unfinished, StrangeWork, idleAt, keepDecision, Decision, Idle.
+// Importable: planAt, planIn, changeAsked, decisionOf, askNow, unfinishedIn, strangeWorkIn, strangeText, wayOf, isToFinish, isRuling, isCarriedOut, INTERRUPTED, NIGHT_CHOICE, UNCOMMITTED, Unfinished, StrangeWork, idleAt, keepDecision, Decision, Idle.
 
 import { createHash } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
@@ -77,6 +77,7 @@ import type { RunLog } from "./run-log.ts";
 import { reviewContract } from "./run-night.ts";
 import { dropIdPanels, isOwnPanel } from "./run-panels.ts";
 import { gitDirOf } from "./run-place.ts";
+import { changeText, keepSaid, type Said } from "./run-said.ts";
 import {
 	type Plan,
 	planOf,
@@ -159,6 +160,23 @@ const turnedRound = (root: AbsPath, plan: Plan): Plan => {
 		...work,
 		told: `The developer turned round the product choice #${n} that the night took for them. It was: ${what} Taken: ${took}. They want this instead: ${ruling.to}. Make that change in this step, with its tests. When a contract that they approved must change for it, ask them.`,
 	};
+};
+
+/** The session that makes the change which the developer asked for in place of the yes that
+    `plan` waits for (run-said.ts); null when they did not say what to change. */
+export const changeAsked = (
+	root: AbsPath,
+	plan: Plan,
+	said: Said,
+): Plan | null => {
+	const told = changeText(said);
+	if (told === null || plan.kind !== "person") return null;
+	const [file = plan.slice_file] = said.files;
+	const work =
+		said.asks === "approve"
+			? reviewContract(root, plan)
+			: withImplement(plan, file);
+	return work === null ? null : { ...work, told };
 };
 
 /** The session that works on the slice `file` in place of a person's step `plan`. */
@@ -628,6 +646,36 @@ const keepRuling = (
 	if (night !== undefined && to !== undefined) ruleChoice(path, night, to);
 };
 
+/** Keeps what the developer said to a decision that a night must not go past
+    (run-said.ts). How a step goes on over uncommitted work, and a product choice of the
+    night, have their own rules. */
+const keepWord = (
+	repo: Home,
+	path: string,
+	{
+		decision,
+		chosen,
+		...said
+	}: Pick<Said, "picked" | "at"> & {
+		readonly decision: Decision;
+		readonly chosen: Choice | null;
+		readonly given: string;
+	},
+): void => {
+	const { state, label, feature, file, asks = null, scope } = decision;
+	if (state === NIGHT_CHOICE || state === UNCOMMITTED) return;
+	const contracts = Object.keys(scope?.contracts ?? {});
+	const files = asks === "approve" ? contracts : file === null ? [] : [file];
+	const kind = chosen === NOT_NOW ? "later" : isGo(chosen) ? "go" : "no";
+	// Words that are no way on from an interrupted session leave it as it was.
+	if (state === INTERRUPTED && kind === "no") return;
+	const { root } = logAt(repo, path);
+	keepSaid(root, { ...said, kind, label, feature, asks, files });
+};
+
+const isGo = (chosen: Choice | null): boolean =>
+	chosen !== null && chosen !== CHANGES;
+
 /** Whether the label `picked` settles the product choice of the night that is asked. */
 export const isRuling = (decision: Decision, picked: string): boolean =>
 	choicePicked(decision, picked)?.to !== undefined;
@@ -827,6 +875,7 @@ export const keepDecision = (
 	const { last, picked } = found;
 	const chosen = choiceOf(decision, picked, given);
 	keepRuling(path, decision, chosen);
+	keepWord(from, path, { decision, chosen, picked, given, at: last.at });
 	const owner = readRepo(path);
 	const kept = keptAs(found, { path, decision, chosen });
 	putAnswer(owner, withKept(kept, carriedBy(kept, readAnswerOf(owner).last)));
