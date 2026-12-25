@@ -291,6 +291,7 @@ export const readNext = (
 
 	const sliceLook: SliceLook = {
 		note,
+		toDecide: proof.toDecide,
 		preflight: (built) => proof.preflightAt(onOwnBase(built)),
 		runs: (built) => proof.runsAt(onOwnBase(built)),
 		rows: (built) =>
@@ -310,6 +311,7 @@ export const readNext = (
 			return words.map((call) => {
 				const { kind, line, hasRunner, test, behaviours } = call;
 				const isUnread = isOnCandidate(built, call);
+				const ask = { ...onOwnBase(built), kind, ...askOf(call, words) };
 				return {
 					kind,
 					hasRunner,
@@ -321,11 +323,8 @@ export const readNext = (
 					isUnread,
 					state: isUnread
 						? proof.greenAt(at(built), test ?? "")
-						: proof.stateOf({
-								...onOwnBase(built),
-								kind,
-								...askOf(call, words),
-							}),
+						: proof.stateOf(ask),
+					cases: isUnread ? null : proof.casesOf(ask),
 				};
 			});
 		},

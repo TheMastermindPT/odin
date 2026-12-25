@@ -39,7 +39,7 @@ import { UNREAD_WAYS } from "../skills/_shared/reprove-pin.mjs";
 import { factOf } from "./green-half.ts";
 import type { SuiteOwed } from "./hand-merge.ts";
 import type { PreflightLine, Run } from "./proof-read.ts";
-import { UNREAD_MIXED } from "./proof-show.ts";
+import { MIXED_GREEN, UNREAD_MIXED } from "./table-cases.ts";
 import type { TargetMerges } from "./target-merge.ts";
 
 export type Who = "command" | "agent" | "human";
@@ -177,6 +177,8 @@ export type SliceLook = {
 	readonly unnamed: (built: Built) => readonly Unnamed[];
 	/** Tells the caller something that changes no step. */
 	readonly note: (text: string) => void;
+	/** The same for what the developer must see before they accept. */
+	readonly toDecide: (text: string) => void;
 };
 
 /** One reprove-red call preflight's check prints, and what the record holds of it. */
@@ -193,6 +195,8 @@ type ProofCall = {
 	readonly isUnread: boolean;
 	/** The state of its newest record at the candidate, or null with none. */
 	readonly state: string | null;
+	/** The red cases of that record when only some cases made its red (table-cases.ts). */
+	readonly cases?: string | null;
 };
 
 const implement = (file: string): string => `/odin:implement ${file}`;
@@ -312,13 +316,38 @@ const isCandidate = (
 			tests.includes(test ?? "") && behaviours.every((b) => b === id),
 	);
 
+/** `<contract> <what>: red in 1 of 3 cases: ...` for each proven red of the built slice that
+    only some cases of a table made, plain sentences for the developer who accepts:
+    they see which rows they were, since an old row that failed by chance reads as a red
+    too. The one place that says it. None while nothing tells the slice's base or commit: its
+    proofs cannot be planned then. */
+const redInCases = (look: SliceLook, built: Built): string[] => {
+	if (built.base === "" || built.halt !== undefined) return [];
+	const calls = look.calls(built);
+	const said = (label: string, cases: string | null | undefined): string[] =>
+		cases ? [`${built.contract} ${label}: ${cases}.`] : [];
+	const planned = new Set(calls.flatMap((c) => c.behaviours));
+	return [
+		...calls
+			.filter((call) => call.state === "proven")
+			.flatMap((call) => said(labelOf(call, calls), call.cases)),
+		...look
+			.runs(built)
+			.filter((r) => r.state === "proven" && !planned.has(r.behaviour))
+			.filter((r) => calls.every((c) => c.test !== r.test))
+			.flatMap((r) => said(`${r.behaviour} (${r.test})`, r.cases)),
+	];
+};
+
 /** Every red and pin the built slice owes: first each behaviour whose Test line names
     several tests (unnamedIn), then each other call of preflight's plan whose own record
     at the candidate is not proven, then each behaviour the plan names no call for. A call
     counts by its test, not by its behaviour: a behaviour with tests in two files owes
     both runs. A run of any other test (a title typed wrong, a helper's test) decides
-    nothing: it is only noted. */
+    nothing: it is only noted. The proven reds that only some cases made go to the
+    developer who accepts. */
 const owedProofs = (look: SliceLook, built: Built): OwedProof[] => {
+	for (const said of redInCases(look, built)) look.toDecide(said);
 	const calls = look.calls(built);
 	const planned = new Set(calls.flatMap((c) => c.behaviours));
 	const runs = look.runs(built);
@@ -547,29 +576,41 @@ export const suiteStep = ({ isRed, run, why, cause }: SuiteOwed): Step =>
     passed without the slice's code, so no red exists for it as written (odin#101);
     `red`, its test does not pass on the slice's commit in a clean copy, which is also how a
     test looks whose database or service this computer lacks (green-half.ts); `failed`, the
-    full suite after a merge solved by hand ran and is red (hand-merge.ts).
+    full suite after a merge solved by hand ran and is red (hand-merge.ts); `mixed`, some
+    cases of its test were red without the slice's code, Odin cannot tell whether they are
+    its red, and none fails on the slice's commit (table-cases.ts MIXED_GREEN).
     null, they may not: a preflight, and a proof that ran and went wrong any other way. */
 export type Missing = {
 	readonly what: string;
 	/** What it is of, with no commit: the words for the developer. */
 	readonly name: string;
 	readonly run: string;
-	readonly waivable: "unmade" | "green" | "red" | "failed" | null;
+	readonly waivable: "unmade" | "green" | "red" | "failed" | "mixed" | null;
 	/** What the record says happened, for the question to the developer; absent when no run
 	    is on record. */
 	readonly told?: string;
 };
 
 const TOLD_MAX = 400;
+/** A table tells its red rows, their failures and why Odin cannot tell. */
+const TABLE_MAX = 1200;
+
+const isMixedGreen = ({ state }: OwedProof): boolean =>
+	state?.startsWith(MIXED_GREEN) === true;
+
+/** The why in the recorded state of a proof that ran, or undefined. */
+const whyIn = (owed: OwedProof): string | undefined =>
+	isMixedGreen(owed)
+		? owed.state?.slice(MIXED_GREEN.length, -1)
+		: /^(?:not-green|unsure|broken) \((.*)\)$/s.exec(owed.state ?? "")?.[1];
 
 /** What happened, out of the recorded state of a proof: its why, without the way on. */
-const toldOf = ({ state }: OwedProof): Pick<Missing, "told"> => {
-	const why = /^(?:not-green|unsure|broken) \((.*)\)$/s.exec(state ?? "")?.[1];
+const toldOf = (owed: OwedProof): Pick<Missing, "told"> => {
+	const why = whyIn(owed);
 	if (why === undefined) return {};
 	const fact = factOf(why).replace(/\s+/g, " ");
-	return {
-		told: fact.length > TOLD_MAX ? `${fact.slice(0, TOLD_MAX)}...` : fact,
-	};
+	const most = isMixedGreen(owed) ? TABLE_MAX : TOLD_MAX;
+	return { told: fact.length > most ? `${fact.slice(0, most)}...` : fact };
 };
 
 /** What a slice was accepted without before, in words. */
@@ -596,6 +637,8 @@ const callOf = (built: Built, { label, kind, call }: OwedProof): string => {
 const runOf = (built: Built, owed: OwedProof): string => {
 	if (owed.fix !== undefined) return nameTest(built.file, owed.fix);
 	const call = callOf(built, owed);
+	if (isMixedGreen(owed))
+		return `when its rows can be told apart, do that and prove it again: ${call}; else the developer decides: odin accept with --unproven "<why the red rows are this slice's>"`;
 	const ways = owed.call?.isUnread ? UNREAD_WAYS : "fix the test or the code";
 	const again = isNotGreen(owed)
 		? "when the test needs an ignored file, a build or a service, make it in the command"
@@ -614,6 +657,7 @@ const hasFailed = ({ state }: OwedProof): boolean => FAILED.test(state ?? "");
 const waivableOf = (owed: OwedProof): Missing["waivable"] => {
 	if (owed.fix !== undefined) return null;
 	if (owed.state === PASSED_ON_BASE) return "green";
+	if (isMixedGreen(owed)) return "mixed";
 	if (isNotGreen(owed)) return "red";
 	return hasFailed(owed) ? null : "unmade";
 };

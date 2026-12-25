@@ -16,6 +16,7 @@ import {
 	sharedPytestVenv,
 	venvPython,
 } from "./fixtures/zoo/python.mjs";
+import { accept, answer } from "./helpers/accept-fixtures.mjs";
 import { validate } from "./helpers/json-schema.ts";
 import {
 	approved,
@@ -54,13 +55,13 @@ const junit = (cases) =>
 		)
 		.join("")}</testsuite></testsuites>`;
 
-const RUNNER = `import { copyFileSync, existsSync, readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+const RUNNER = `import { existsSync, readFileSync, writeFileSync } from "node:fs";
 const out = process.argv.find((a) => a.startsWith("--outputFile="))?.slice(13);
 const side = existsSync("src/c.mjs") ? "commit" : "base";
-const report = fileURLToPath(new URL(side + ".xml", import.meta.url));
-if (out) copyFileSync(report, out);
-process.exit(readFileSync(report, "utf-8").includes("<failure") ? 1 : 0);
+const report = readFileSync(new URL(side + ".xml", import.meta.url), "utf-8");
+const here = process.cwd().replaceAll("\\\\", "/");
+if (out) writeFileSync(out, report.replaceAll("{cwd}", here));
+process.exit(/<failure|"unexpected"/.test(report) ? 1 : 0);
 `;
 
 const table = (rows, title = TITLE) =>
@@ -83,16 +84,21 @@ const baseWith = (line, files) => {
 };
 
 /** A built slice that adds the row `c` to a table of `a` and `b`, with what the runner
-    reports at the base and on the commit. */
+    reports at the base and on the commit (cases, or a report's text). */
 const jsSlice = (
 	atBase,
 	onCommit,
-	{ source = table(["a", "b", "c"]), old = table(["a", "b"]) } = {},
+	{
+		title = TITLE,
+		source = table(["a", "b", "c"]),
+		old = table(["a", "b"]),
+	} = {},
 ) => {
-	const w = baseWith(`Test: \`${TITLE}\` -> \`${JS}\``, { [JS]: old });
+	const w = baseWith(`Test: \`${title}\` -> \`${JS}\``, { [JS]: old });
+	const text = (side) => (typeof side === "string" ? side : junit(side));
 	put(w.dir, "node_modules/vitest/vitest.mjs", RUNNER);
-	put(w.dir, "node_modules/vitest/base.xml", junit(atBase));
-	put(w.dir, "node_modules/vitest/commit.xml", junit(onCommit));
+	put(w.dir, "node_modules/vitest/base.xml", text(atBase));
+	put(w.dir, "node_modules/vitest/commit.xml", text(onCommit));
 	put(w.dir, JS, source);
 	const Y = commit(w.dir, "src/c.mjs", "export const c = 1;\n", "s1");
 	return { ...w, Y };
@@ -129,13 +135,19 @@ describe("a row added to a table that passed", () => {
 					id: ID,
 					bucket: "mixed",
 					reason: null,
-					red_cases: [`${JS}::${takes("c")}`],
+					cases_total: 3,
+					red_cases: [
+						{
+							id: `${JS}::${takes("c")}`,
+							reason: "expected a kind, got none",
+						},
+					],
 					green: "green",
 					green_why: null,
 				},
 			]);
 			expect(proof.diagnostics).toContain(
-				`${ID}: 1 of its 3 cases is red at the base, the others passed: ${JS}::${takes("c")} (expected a kind, got none)`,
+				`${ID}: at the base, red in 1 of 3 cases: ${takes("c")} (expected a kind, got none); the others passed`,
 			);
 			expect(check(w).decision).toBe("ready");
 			expect(next(w.dir).envelope.data.state).toBe("review-or-accept");
@@ -146,6 +158,47 @@ describe("a row added to a table that passed", () => {
 			const line = records(w.dir).find((r) => r.kind === "red");
 			expect(line).toMatchObject({ base: w.X, commit: w.Y });
 			expect(line.contract).toMatch(/\S/);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a failure on the commit in another describe, or of another title, is not its own",
+		() => {
+			const w = jsSlice(NEW_ROW_RED, [
+				...ALL_PASS,
+				[`other > ${takes("")}`, FAILED],
+				["B2: gives ", FAILED],
+			]);
+			expect(proveNext(w).verdict).toBe("acceptable");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"the red rows are named where the decision is made, also an old one that failed by chance",
+		() => {
+			const w = jsSlice(
+				[[takes("a"), FAILED], [takes("b")], [takes("c")]],
+				ALL_PASS,
+			);
+			const said =
+				"red in 1 of 3 cases: B1: takes a (expected a kind, got none)";
+			proveNext(w);
+			const out = odin(w.dir, ["accept", "--check", S1, "--commit", w.Y]);
+			expect(out.envelope.data.decision).toBe("ready");
+			expect(out.envelope.summary).toContain(said);
+			const note = `parse-v1 B1: ${said}.`;
+			expect(out.envelope.data.decision_notes).toEqual([note]);
+			const step = next(w.dir).envelope;
+			expect(step.data).toMatchObject({
+				state: "review-or-accept",
+				decision_notes: [note],
+			});
+			expect(step.diagnostics).toContain(note);
+			const shown = odin(w.dir, ["proof", "show"]).envelope.data;
+			expect(shown.lines[0]).toContain(said);
+			expect(shown.rows[0].state).toBe("proven");
 		},
 		TIMEOUT,
 	);
@@ -185,6 +238,20 @@ describe("a row added to a table that passed", () => {
 			/unsure/,
 		],
 		[
+			"a failing row whose value is empty",
+			[...ALL_PASS, [takes(""), FAILED]],
+			"changes-required",
+			/^a result that may be a case of it fails on the commit: .*takes \./,
+			/not-green/,
+		],
+		[
+			"a failing row whose value reads like a describe",
+			[...ALL_PASS, [takes("a > b"), FAILED]],
+			"changes-required",
+			/^a result that may be a case of it fails on the commit: .*takes a > b/,
+			/not-green/,
+		],
+		[
 			"a red row that the commit no longer has",
 			ROWS,
 			"changes-required",
@@ -219,14 +286,14 @@ describe("a row added to a table that passed", () => {
 			/none of its cases failed at the base/,
 		],
 		[
-			"two tests of one title in two groups",
+			"a title that stands in two describes",
 			[
 				[`one > ${takes("a")}`],
 				[`two > ${takes("b")}`],
 				[`two > ${takes("c")}`, FAILED],
 			],
 			{},
-			/different tests: .*two > B1: takes c/,
+			/different describes, .*two > B1: takes c/,
 		],
 		[
 			"two results of one name",
@@ -274,8 +341,122 @@ describe("a row added to a table that passed", () => {
 			expect(refused.owed.map((o) => o.what)).toEqual([
 				expect.stringMatching(why),
 			]);
-			expect(refused.owed.map((o) => o.what)[0]).toContain("not-red (mixed: ");
+			expect(refused.owed.map((o) => o.what)[0]).toContain("not-red (mixed");
 			expect(next(w.dir).envelope.data.state).toBe("proof-failed");
+		},
+		TIMEOUT,
+	);
+
+	const WHY = "the table is one test, read by hand";
+	/** `odin accept` of `w` with the reason, writing nothing. */
+	const waive = (w) =>
+		accept(w.dir, S1, "--commit", w.Y, "--check", "--unproven", WHY).envelope
+			.data;
+	/** A Playwright JSON report of the title in two projects, `states` each. */
+	const twoProjects = (states) =>
+		JSON.stringify({
+			config: { rootDir: "{cwd}" },
+			suites: [
+				{
+					title: JS,
+					file: JS,
+					specs: [
+						{
+							title: "B1: opens",
+							tests: states.map((status, i) => ({
+								projectName: `p${i}`,
+								status,
+								expectedStatus: "passed",
+								results: [
+									status === "unexpected"
+										? { error: { message: "Error: no page" } }
+										: {},
+								],
+							})),
+						},
+					],
+				},
+			],
+			errors: [],
+		});
+	const UNDER = [
+		["with a > works"],
+		["with b > works"],
+		["with c > works", FAILED],
+	];
+	const WAIVABLE = [
+		{
+			name: "a describe.each",
+			atBase: UNDER,
+			onCommit: UNDER.map(([name]) => [name]),
+			options: {
+				title: "works",
+				source: `describe.each(["a", "b", "c"])("with %s", () => {\n\tit("works", () => {});\n});\n`,
+			},
+			told: /red in 1 of 3 cases: with c > works \(expected a kind, got none\); .*describe\.each/,
+		},
+		{
+			name: "a row skipped on both sides",
+			atBase: [[takes("a"), SKIPPED], [takes("b")], [takes("c"), FAILED]],
+			onCommit: [[takes("a"), SKIPPED], [takes("b")], [takes("c")]],
+			options: {},
+			told: /red in 1 of 3 cases: B1: takes c .*skipped on the commit too: .*takes a.*skipped at the base: .*takes a/,
+		},
+		{
+			name: "a Playwright test of two projects",
+			atBase: twoProjects(["unexpected", "expected"]),
+			onCommit: twoProjects(["expected", "expected"]),
+			options: {
+				title: "B1: opens",
+				source: 'test("B1: opens", () => {});\n',
+			},
+			told: /red in 1 of 2 cases: B1: opens \(Error: no page\)/,
+			way: /--project=<one>/,
+		},
+		{
+			name: "a red that may be another test's",
+			atBase: NEW_ROW_RED,
+			onCommit: ALL_PASS,
+			options: {
+				source: `const dbTest = it.extend({});\n${table(["a", "b"])}dbTest("${takes("c")}", () => {});\n`,
+			},
+			told: /takes c may be another test's/,
+		},
+	];
+
+	it.each(WAIVABLE)(
+		"$name: the developer may accept it, told the red rows and why Odin cannot tell",
+		({ atBase, onCommit, options, told, way = /--unproven/ }) => {
+			const w = jsSlice(atBase, onCommit, options);
+			expect(proveNext(w).verdict).toBe("changes-required");
+			const { owed } = check(w);
+			expect(owed).toHaveLength(1);
+			expect(`${owed[0].what} ${owed[0].run}`).toMatch(way);
+			expect(owed[0].run).toContain("--unproven");
+			const { decision, question } = waive(w);
+			expect(decision).toBe("refused");
+			expect(question.question).toMatch(told);
+			expect(question.question).not.toContain("To go on");
+			answer(w.dir, question.question, question.options[0].label);
+			expect(waive(w).decision).toBe("ready");
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		["fails a case", [[takes("a"), FAILED], [takes("b")], [takes("c")]]],
+		["skips a case that ran at the base", [...ROWS, [takes("c"), SKIPPED]]],
+		["no longer has the red case", ROWS],
+	])(
+		"a mixed result whose commit %s cannot be let go",
+		(_name, onCommit) => {
+			const w = jsSlice(NEW_ROW_RED, onCommit, {
+				source: table(["a", "b"]) + table(["c"]),
+			});
+			proveNext(w);
+			const { decision, question } = waive(w);
+			expect(decision).toBe("refused");
+			expect(question).toBeNull();
 		},
 		TIMEOUT,
 	);
@@ -368,7 +549,13 @@ describe("real pytest", () => {
 				expect(proof.verdict, JSON.stringify(proof)).toBe("acceptable");
 				expect(proof.data.tests[0]).toMatchObject({
 					bucket: "mixed",
-					red_cases: [`${PY}::test_b1_takes[c]`],
+					cases_total: 3,
+					red_cases: [
+						{
+							id: `${PY}::test_b1_takes[c]`,
+							reason: expect.stringMatching(/^AssertionError/),
+						},
+					],
 					green: "green",
 				});
 				expect(check(built).decision).toBe("ready");

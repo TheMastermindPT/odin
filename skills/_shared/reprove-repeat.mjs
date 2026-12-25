@@ -25,6 +25,8 @@
 // `childRecordsIncomplete` is set when any run's is (odin#22), and `unchangedRed` holds
 // every run's.
 
+import { hasRedCase } from "./reprove-cases.mjs";
+
 const RED = new Set(["failed", "failed-import"]);
 const RED_OUTCOMES = new Set(["red", "red (import)"]);
 
@@ -71,9 +73,11 @@ const allRedReason = (n, list, reasons) => {
 	return first === undefined ? forms : `${forms}: ${first}`;
 };
 
-/** One named test's bucket and reason from its buckets and reasons across the runs
-    (see the header); `reason` is the last run's when every run agrees. */
-const combinedBucket = (buckets, reasons) => {
+/** One named test's bucket and reason from its results across the runs (see the header);
+    `reason` is the last run's when every run agrees. */
+const combinedBucket = (runs) => {
+	const buckets = runs.map(({ bucket }) => bucket);
+	const reasons = runs.map((run) => run.reason);
 	const n = buckets.length;
 	const red = buckets.filter((bucket) => RED.has(bucket)).length;
 	const list = buckets.join(", ");
@@ -87,31 +91,39 @@ const combinedBucket = (buckets, reasons) => {
 			reason: `unavailable in ${n - red}/${n} runs: ${list}`,
 		};
 	}
-	return {
-		bucket: "flaky",
-		reason:
-			red > 0
-				? `red in ${red}/${n} runs: ${list}`
-				: `inconsistent across ${n} runs (0/${n} red): ${list}`,
-	};
+	return { bucket: "flaky", reason: flakyReason(runs, list) };
 };
 
-/** A test `mixed` in every run (reprove-cases.mjs): the same red cases in each keep it as it
-    is, other ones in some run make it `flaky`. */
+/** Why a test whose runs disagree is flaky, a run where only some of its cases failed
+    counting as a red one. */
+const flakyReason = (runs, list) => {
+	const n = runs.length;
+	const red = runs.filter(hasRedCase).length;
+	if (red === n) return `not every case red in each of ${n} runs: ${list}`;
+	if (red > 0) return `red in ${red}/${n} runs: ${list}`;
+	// On the commit nothing says which cases of a mixed test failed.
+	const isTold = runs.every(({ bucket, split }) => bucket !== "mixed" || split);
+	return `inconsistent across ${n} runs${isTold ? ` (0/${n} red)` : ""}: ${list}`;
+};
+
+/** The failed cases of a `mixed` test in one run, as one text. */
+const failedCases = ({ split }) =>
+	[...(split?.red ?? []), ...(split?.unsure ?? [])]
+		.map(({ id }) => id)
+		.sort()
+		.join(", ");
+
+/** A test `mixed` in every run (reprove-cases.mjs): the same failed cases in each keep it
+    as it is, its red not counting when it does not in some run; other ones in some run make
+    it `flaky`. */
 const combinedCases = (runs) => {
-	const unproven = runs.find(({ split }) => !split?.red.length);
-	if (unproven !== undefined) return { bucket: "mixed", split: unproven.split };
-	const reds = runs.map(({ split }) =>
-		split.red
-			.map(({ id }) => id)
-			.sort()
-			.join(", "),
-	);
-	return new Set(reds).size === 1
-		? { bucket: "mixed", split: runs.at(-1).split }
+	const failed = runs.map(failedCases);
+	const { split } = runs.find((run) => run.split?.why) ?? runs.at(-1);
+	return new Set(failed).size === 1
+		? { bucket: "mixed", split }
 		: {
 				bucket: "flaky",
-				reason: `other cases were red in each of ${runs.length} runs: ${reds.join(" | ")}`,
+				reason: `other cases were red in each of ${runs.length} runs: ${failed.map((ids) => ids || "none").join(" | ")}`,
 			};
 };
 
@@ -122,10 +134,7 @@ const combinedTests = (perRun) =>
 		const buckets = runs.map(({ bucket }) => bucket);
 		const { bucket, reason, split } = buckets.every((b) => b === "mixed")
 			? combinedCases(runs)
-			: combinedBucket(
-					buckets,
-					runs.map((run) => run.reason),
-				);
+			: combinedBucket(runs);
 		return {
 			id,
 			bucket,

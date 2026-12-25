@@ -1,8 +1,8 @@
 // tests/odin-decision-notes.test.mjs: what a proof cannot settle and the developer must see
 // before they accept (`decision_notes`): `odin next` and `odin accept` list it, and every
 // acceptance that `odin run` asks for says it word for word, for one slice and for several.
-// Its first use is the note on a file inside `src` written over the base as test support
-// (src-support.mjs).
+// Its uses here are the note on a file inside `src` written over the base as test support
+// (src-support.mjs), and the rows of a test table that made its red (table-cases.ts).
 
 import { afterEach, describe, expect, it } from "vitest";
 import { realPosix } from "../skills/_shared/real-path.mjs";
@@ -13,6 +13,7 @@ import {
 	commit,
 	next,
 	passedAt,
+	proofLine,
 	redAt,
 	review,
 	S1,
@@ -120,6 +121,75 @@ it(
 	},
 	TIMEOUT,
 );
+
+describe("the red rows of a test table", () => {
+	const ID = "tests/a.test.mjs::B1: adds";
+	const saidOf = (row) =>
+		`red in 1 of 3 cases: B1: takes ${row} (expected a kind, got none)`;
+
+	/** Every gate of the contract at `sha` passed, B1 by the row `row` of a table alone. */
+	const provenByRow = (dir, sha, row, fields = {}) => {
+		passedAt(dir, sha, fields);
+		const reason = "expected a kind, got none";
+		const red = [{ id: `tests/a.test.mjs::B1: takes ${row}`, reason }];
+		const cases = {
+			...{ cases_total: 3, red_cases: red },
+			...{ two_sided: "red", two_sided_why: null },
+		};
+		proofLine(dir, {
+			commit: sha,
+			green_half: "green",
+			tests: [{ id: ID, behaviour: "B1", bucket: "mixed", ...cases }],
+			...fields,
+		});
+	};
+	const times = (text, said) => text.split(said).length - 1;
+
+	it(
+		"are in the question for one slice, and in every answer of odin accept, once each",
+		() => {
+			const w = world(temp());
+			provenByRow(w.dir, w.Y, "a");
+			const told = asked(w.dir);
+			expect(told.state).toBe("review-or-accept");
+			expect(told.notes).toEqual([expect.stringMatching(/^parse-v1 B1.*\.$/)]);
+			expect(times(told.question, saidOf("a"))).toBe(1);
+
+			const check = (...more) =>
+				accept(w.dir, "--check", S1, "--commit", w.Y, ...more).envelope;
+			const ready = check();
+			expect(ready.data.decision).toBe("ready");
+			expect(ready.data.decision_notes).toEqual(told.notes);
+			expect(times(ready.summary, saidOf("a"))).toBe(1);
+			expect(times(ready.diagnostics.join("\n"), saidOf("a"))).toBe(1);
+
+			redAt(w.dir, w.Y, "B2", { bucket: "passed" });
+			const { data } = check("--unproven", "it says what must not happen");
+			expect(data.decision_notes).toEqual(told.notes);
+			expect(times(data.question.question, saidOf("a"))).toBe(1);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"are in the one question for several slices, once each, beside another note",
+		() => {
+			const fast = { lane: "fast", buildBranch: "feat/alpha" };
+			const w = world(temp(), { intent: { lane: "fast" }, slice: fast });
+			provenByRow(w.dir, w.Y, "a", { support_notes: [ONE] });
+			const second = sliceText({ ...fast, contracts: ["s2-v1"] });
+			approved(w.dir, S2, second, ["s2-v1"]);
+			const Z = commit(w.dir, "src/b.mjs", "b\n", "s2");
+			provenByRow(w.dir, Z, "b", { slice: "s2-v1" });
+			const both = asked(w.dir);
+			expect(both.state).toBe("more-or-finish");
+			expect(both.notes).toHaveLength(3);
+			for (const said of [ONE, saidOf("a"), saidOf("b")])
+				expect(times(both.question, said), said).toBe(1);
+		},
+		TIMEOUT,
+	);
+});
 
 it(
 	"a flat design lists it with its decision, before and after the review",

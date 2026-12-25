@@ -8,7 +8,8 @@
 // be told at all is an Unsure, thrown, never a pass.
 //
 // The developer may accept without a proof that cannot be made here, or whose test passes
-// without the slice's code or fails on its commit (`--unproven`), only by answering the question this module
+// without the slice's code, fails on its commit, or was red in rows Odin cannot tell to be
+// its own (`--unproven`), only by answering the question this module
 // writes: it names the feature, the slice, the commit, what is missing and why; the cycle
 // hook keeps the sha256 of the text that was asked, and only that text with that answer
 // counts. An ordinary "Accept" never does, nor a yes given for another commit. The answer
@@ -141,11 +142,13 @@ const GAPS = {
 		`the test of ${names} passes without this slice's code, so it does not show that the code works`,
 	red: (names: string, told: string) =>
 		`the test of ${names} does not pass on this slice's own commit, in a clean copy of it${told}`,
+	mixed: (names: string, told: string) =>
+		`some cases of the test of ${names} failed without this slice's code and none fails with it, but Odin cannot tell whether that is the slice's own red${told}`,
 	failed: (names: string) =>
 		`${names.replace(/^the full suite/, "the full suite ran")} and failed`,
 };
 
-const KINDS = ["unmade", "untold", "red", "failed", "green"] as const;
+const KINDS = ["unmade", "untold", "red", "mixed", "failed", "green"] as const;
 
 /** The kind of the gap `missing`: a proof that ran and does not tell is not one that no
     program has seen. */

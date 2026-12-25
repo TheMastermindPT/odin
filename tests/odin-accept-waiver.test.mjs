@@ -431,6 +431,7 @@ describe("accepting without a proof, knowingly", () => {
 		calls: () => [],
 		unnamed: () => [],
 		note: () => {},
+		toDecide: () => {},
 	});
 
 	it.each([
