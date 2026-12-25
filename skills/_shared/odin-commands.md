@@ -444,8 +444,9 @@ it. Name a file that does not exist yet, a new one for each call: a path that is
 folder that is not, and a path in the working tree that git does not ignore are refused
 (exit 2, nothing started). To follow a run, wait for a line that begins with
 `ODIN-RUN-EXIT `, and look at the exit code of the call too where you can: a refused call
-may leave no log, and no last line comes when every process is stopped at once, as when
-the computer turns off, or when the file cannot be written for 30 seconds after the run.
+may leave no log, a run killed in the instant its log is made may leave it empty, and no
+last line comes when every process is stopped at once, as when the computer turns off, or
+when the file cannot be written for 30 seconds after the run.
 On Windows read it with `Get-Content`: `[IO.File]::ReadAllText` fails while the run works.
 In PowerShell never pipe the run through `2>&1 | Tee-Object`: Windows PowerShell 5.1 shows
 every line in red as a false error and spoils accented letters.

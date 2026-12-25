@@ -17,6 +17,7 @@
 
 import { spawn } from "node:child_process";
 import { fstatSync, lstatSync, openSync, writeSync } from "node:fs";
+import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -37,9 +38,15 @@ export type Where = {
 	readonly goOn: string;
 };
 
-/** A line on the pipe to run-cut.ts: where the run works, or, at its end, what it could
-    not write (base64). */
-export type Told = Where | { readonly owed: string };
+/** A line on the pipe to run-cut.ts: where the run works; and at its end, when it could not
+    write all, its exit code, and then what is missing (base64). */
+export type Told =
+	| Where
+	| { readonly exitCode: number }
+	| { readonly owed: string };
+
+/** How long a run that is over waits until what it owes is through the pipe. */
+const HAND_OVER_MS = 5_000;
 
 /** Who calls: the folder it calls from, and what prints a line in its window alone. */
 type Caller = {
@@ -110,22 +117,23 @@ const madeNew = (file: string): number => {
 };
 
 /** Starts the process that waits for the end of this one, with the log `handle` of `file`
-    (run-cut.ts); what it gets on its stdin, or null when it did not start. */
+    (run-cut.ts); the pipe to it, or null when it did not start. That is no stdin here:
+    Node destroys the stdin of a child, with all that still waits in it, once the child
+    exits, and this one does so at once (`start`). */
 const watched = (file: string, handle: number) => {
 	const child = spawn(process.execPath, [CUT, "start", file], {
 		// Not the caller's folder, which could not be deleted meanwhile on Windows.
 		cwd: tmpdir(),
 		detached: true,
-		stdio: ["pipe", "ignore", "ignore", handle],
+		stdio: ["ignore", "ignore", "ignore", "pipe", handle],
 		windowsHide: true,
 	});
 	child.on("error", () => {});
 	child.unref();
-	const pipe = child.stdin;
-	if (child.pid === undefined || pipe === null) return null;
+	const pipe = child.stdio[3] as Socket | null | undefined;
+	if (child.pid === undefined || !pipe) return null;
 	pipe.on("error", () => {});
-	(pipe as typeof pipe & { unref: () => void }).unref();
-	return pipe;
+	return pipe.unref();
 };
 
 /** Writes through a handle, and keeps what could not be written yet. */
@@ -145,6 +153,9 @@ export class Writer {
 			this.owed = this.owed.subarray(writeSync(this.#handle, this.owed));
 	}
 }
+
+/** The last thing a run prints, and its exit code. */
+type Last = { readonly text: string; readonly exitCode: number };
 
 /** The log of a run. */
 export class RunCopy {
@@ -191,18 +202,27 @@ export class RunCopy {
 
 	/** Adds the last thing the run prints, and its end; what cannot be written now, the
 	    process beside it writes later. */
-	readonly end = ({
-		text,
-		exitCode,
-	}: {
-		readonly text: string;
-		readonly exitCode: number;
-	}): void => {
-		this.add(text);
-		this.#write(`${END} ${exitCode}\n`);
-		const { owed } = this.#writer;
-		if (owed.length > 0) this.#toWatcher({ owed: owed.toString("base64") });
+	readonly end = (last: Last): void => {
+		this.add(last.text);
+		this.#write(`${END} ${last.exitCode}\n`);
+		if (this.#writer.owed.length > 0) this.#handOver(last);
 	};
+
+	/** Gives the process beside this one what is owed, the code first, so that a long text
+	    that does not get through is never taken for a run that was cut off. The text waits
+	    until the code is out: Node joins lines that wait into one write, and gives them up
+	    together. This process stays until all is through, or HAND_OVER_MS. */
+	#handOver({ exitCode }: Last): void {
+		const pipe = this.#watcher;
+		if (pipe === null) return;
+		const giveUp = setTimeout(() => pipe.destroy(), HAND_OVER_MS);
+		pipe.once("close", () => clearTimeout(giveUp));
+		pipe.ref().write(`${JSON.stringify({ exitCode })}\n`, (error) => {
+			if (error) return;
+			this.#toWatcher({ owed: this.#writer.owed.toString("base64") });
+			pipe.end(() => pipe.destroy());
+		});
+	}
 }
 
 /** The log that the call `args` asks for, started; undefined without `--log`. Throws,
