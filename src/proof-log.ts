@@ -50,7 +50,7 @@ import { isTitledBy } from "../skills/_shared/test-titles.mjs";
 import type { CommandResult } from "./contract.ts";
 import { runGit } from "./git.ts";
 import type { Half } from "./green-half.ts";
-import type { SliceView } from "./status-artifacts.ts";
+import { openSlices, type SliceView, stoodCommit } from "./status-artifacts.ts";
 import { readStatus } from "./status-read.ts";
 import type { WholeRun } from "./whole-run.ts";
 
@@ -159,14 +159,22 @@ const odinVersion = (path: string): string => {
 export const pluginVersion = (): string => odinVersion(PLUGIN_JSON);
 
 /** True when the slice is the commit's: an accepted slice only by its accepted commit
-    (never the head of a build branch a later slice stacks on); any other slice (no
-    record, awaiting, or a void or broken acceptance after rework) by its acceptance
-    commit or its build branch head. */
-const sliceMatches = ({ git, sha }: CommitAt, slice: SliceView): boolean => {
-	const { acceptance, build_branch: branch } = slice;
-	if (acceptance?.commit === sha) return true;
-	if (acceptance?.state === "accepted") return false;
-	return branch !== undefined && git.commit(`refs/heads/${branch}`) === sha;
+    (never the head of a build branch a later slice stacks on), and so is one that only a
+    review fix voids while another slice is open; any other slice (no record, awaiting, or
+    a void or broken acceptance after rework) by its acceptance commit or its build branch
+    head. */
+const slicesAt = (
+	{ git, sha }: CommitAt,
+	slices: readonly SliceView[],
+): SliceView[] => {
+	const open = openSlices(slices);
+	return slices.filter((slice) => {
+		const { acceptance, build_branch: branch } = slice;
+		if (acceptance?.commit === sha) return true;
+		if (acceptance?.state === "accepted") return false;
+		if (stoodCommit(slice) !== null && !open.includes(slice)) return false;
+		return branch !== undefined && git.commit(`refs/heads/${branch}`) === sha;
+	});
 };
 
 const DESIGNS = ".odin/artifacts/designs";
@@ -205,9 +213,7 @@ const sliceOfCommit = (at: CommitAt): SliceRef | null => {
 		const { features } = read.parts;
 		if (!Array.isArray(features)) return null;
 		const slices = features
-			.flatMap((feature) =>
-				feature.slices.filter((s: SliceView) => sliceMatches(at, s)),
-			)
+			.flatMap((feature) => slicesAt(at, feature.slices))
 			.map((s: SliceView) => join(read.home, s.file));
 		const found = slices.length > 0 ? slices : designsAt(at, read.home);
 		const [only] = found;

@@ -10,7 +10,7 @@
 // file its contracts name; and when they name none, nothing tells, so every commit that is
 // no record of Odin's own (record-commits.ts) counts as the slice's.
 //
-// Importable: startAfter, sliceWork, SliceWork.
+// Importable: startAfter, sliceWork, ownCommits, SliceWork, Ownership.
 
 import { basename } from "node:path";
 import {
@@ -79,24 +79,36 @@ const trailersIn = (root: AbsPath, range: readonly string[]): string[] => {
 		.filter(Boolean);
 };
 
-/** Tells whether a commit on the way to `tip` is the slice's own (see the header). A merge
-    of another branch holds the commits it brings in. */
-const ownCommits = (root: AbsPath, tip: Rev, work: SliceWork) => {
+/** What says that a commit is the slice's own: its trailer, or, on a branch without any,
+    the test files it changes or that nothing tells. */
+export type Ownership = "trailer" | "untold" | null;
+
+/** Tells whether a commit on the way to `tip` is the slice's own, and by what (see the
+    header). A merge of another branch holds the commits it brings in. */
+export const ownCommits = (
+	root: AbsPath,
+	tip: Rev,
+	work: SliceWork,
+): ((sha: Rev) => Ownership) => {
 	const branch = [tip, "--not", ...integrationRefs(root)];
 	const hasTrailers = trailersIn(root, branch).some((value) =>
 		value.startsWith(work.prefix),
 	);
 	if (hasTrailers)
-		return (sha: Rev): boolean =>
+		return (sha) =>
 			trailersIn(root, [`${sha}^..${sha}`]).some((value) =>
 				work.names.includes(value),
-			);
+			)
+				? "trailer"
+				: null;
 	if (work.testFiles.length === 0)
-		return (sha: Rev): boolean => !isRecordCommit(root, sha);
-	return (sha: Rev): boolean =>
+		return (sha) => (isRecordCommit(root, sha) ? null : "untold");
+	return (sha) =>
 		changedFiles(root, `${sha}^`, sha).some(({ path }) =>
 			work.testFiles.includes(path),
-		);
+		)
+			? "untold"
+			: null;
 };
 
 /** Tells whether the full suite passed at a commit; never, when that cannot be told. */
@@ -125,7 +137,7 @@ export const startAfter = (
 	let last = base;
 	for (const commit of lineOf(root, `${base}..${candidate}`)) {
 		if (merges.has(commit)) last = commit;
-		else if (isOwn(commit)) break;
+		else if (isOwn(commit) !== null) break;
 		else if (last !== base && isGreen(commit)) last = commit;
 	}
 	return last;

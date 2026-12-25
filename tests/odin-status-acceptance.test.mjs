@@ -367,6 +367,7 @@ describe("void: a deep-review fix commit came after it", () => {
 				state: "void",
 				commit: f.c1,
 				reason: `fix commit ${git(f.dir, "rev-parse", "--short", sha)} changed src/a.ts after it was accepted`,
+				fix_commit: sha,
 			});
 			expect(s2.state).toBe("accepted");
 			recordAcceptance(f.s1, sha, f.dir);

@@ -212,8 +212,12 @@ and changes nothing:
   write-set, or came after a slice whose write-set lists no file or cannot be read. A
   fix commit that touches no slice's write-set voids the slice whose `fix<N>` contract
   names its review (`Review: <review-path>`), else the one with the last `fix<N>`
-  contract. Other slices stay accepted. Verify the new revision, ask the developer to accept it, then
-  run `odin accept` again.
+  contract. Other slices stay accepted, and so do all when the fix changed only guides and
+  other Markdown files outside the test folders. Verify the new revision, ask the developer
+  to accept it, then run `odin accept` again. When only a fix commit voids it, the next
+  approved slice does not wait: its accepted predecessor is the fix commit. Ask once for all
+  such slices after the last one, before the final review, at the commit `odin next` names;
+  only the proofs of the fix rounds are owed for them, not their old ones.
 - `broken`: a record cannot be read, is malformed or ties with another. It is never
   read as another state; `data.next` is `reconcile`.
 

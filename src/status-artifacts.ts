@@ -103,6 +103,9 @@ export type Acceptance =
 			readonly state: "void";
 			readonly commit: string;
 			readonly reason: string;
+			/** The newest deep-review fix commit that reaches it (acceptance-fixes.ts), when
+			    that alone voids it. */
+			readonly fix_commit?: string;
 	  }
 	| {
 			readonly state: "broken";
@@ -186,14 +189,34 @@ export const isSliceFinished = ({ acceptance, status }: SliceView): boolean =>
 		? status === "done"
 		: acceptance.state === "accepted";
 
+/** The commit the developer accepted the slice at, also when only a deep-review fix voids
+    it since: the work after it goes on from there, and it is accepted again after the last
+    slice. Null for any other slice. */
+export const stoodCommit = ({
+	acceptance,
+}: Pick<SliceView, "acceptance">): string | null => {
+	if (acceptance?.state === "accepted") return acceptance.commit;
+	return acceptance?.state === "void" && acceptance.fix_commit !== undefined
+		? acceptance.commit
+		: null;
+};
+
+/** The unfinished slices whose turn may be now: those that only a deep-review fix voids
+    wait for all others. */
+export const openSlices = (slices: readonly SliceView[]): SliceView[] => {
+	const left = slices.filter((slice) => !isSliceFinished(slice));
+	const first = left.filter((slice) => stoodCommit(slice) === null);
+	return first.length > 0 ? first : left;
+};
+
 /** The slice whose turn it is, by the order `odin next` walks them (next-walk.ts): the
-    first unfinished one. One that `isPassed` (built, and the lane goes on without its
-    acceptance) gives its turn to the next unfinished one, the last never. */
+    first open one. One that `isPassed` (built, and the lane goes on without its
+    acceptance) gives its turn to the next open one, the last never. */
 export const sliceInTurn = (
 	slices: readonly SliceView[],
 	isPassed: (slice: SliceView) => boolean,
 ): SliceView | undefined => {
-	const left = slices.filter((slice) => !isSliceFinished(slice));
+	const left = openSlices(slices);
 	return left.find((slice, i) => i === left.length - 1 || !isPassed(slice));
 };
 

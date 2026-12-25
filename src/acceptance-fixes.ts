@@ -10,7 +10,11 @@
 //     line of its own, as implement writes it). When none names it the round cannot be
 //     told, and the last fix contract counts, or with none the last slice file, where the
 //     workflow puts them; the reason says so.
-// So a fix commit always reaches some slice: it is never dropped in silence, and neither
+// Guides and other text (AGENTS.md, CLAUDE.md, a Markdown file, anything under `.odin/`)
+// do not count as changed paths: every slice may list a guide, and no words undo what was
+// accepted. A Markdown file under a test folder, or that a contract names as a test, does.
+// So a fix commit reaches no slice when it changed only text, and always reaches some slice
+// when it changed more: that is never dropped in silence, and neither
 // is a write-set entry that was not read as a file (`note`). Only the commits made on a
 // tip's own line count, not what a merge brought in.
 //
@@ -39,15 +43,34 @@ import { leftOutNote } from "./packet-writeset-text.ts";
 import { reviewAt } from "./status-home.ts";
 
 type FixCommit = {
+	readonly sha: Rev;
 	readonly short: string;
 	readonly review: string;
+	/** What it changed but the text (isText). */
 	readonly paths: readonly RepoPath[];
+	readonly isOnlyText: boolean;
+};
+
+const GUIDE = /(?:^|\/)(?:AGENTS|CLAUDE)\.md$/i;
+const MARKDOWN = /\.(?:md|markdown)$/i;
+/** A folder whose files a test may read. */
+const TEST_FOLDER =
+	/(?:^|\/)(?:tests?|specs?|__tests__|__fixtures__|__snapshots__|fixtures?|testdata|evals?)\//i;
+
+/** True for a guide or another text file that no test of `testFiles` is or, by its folder,
+    reads: a change of it changes no program. */
+const isText = (path: RepoPath, testFiles: readonly RepoPath[]): boolean => {
+	if (path.startsWith(".odin/") || GUIDE.test(path)) return true;
+	if (!MARKDOWN.test(path) || TEST_FOLDER.test(path)) return false;
+	return !testFiles.includes(path);
 };
 
 /** What one slice file says about fixes. */
 type SliceScope = {
 	readonly file: RepoPath;
 	readonly writeSet: readonly RepoPath[];
+	/** The test files its contracts name. */
+	readonly testFiles: readonly RepoPath[];
 	/** Why the write-set cannot be trusted to leave a path out, or null. */
 	readonly unsure: string | null;
 	/** What the write-set names that was not read as a file, or "". */
@@ -82,9 +105,13 @@ export type FixContext = {
 	readonly branches: () => readonly string[];
 };
 
-/** What the fix commits after an acceptance do to it: why one reaches the slice, or what
-    to say about its write-set when none does. Empty with nothing to say. */
-export type FixVerdict = { readonly reached?: string; readonly note?: string };
+/** What the fix commits after an acceptance do to it: why the first that reaches the slice
+    does and the newest one that does, or what to say about its write-set when none does.
+    Empty with nothing to say. */
+export type FixVerdict = {
+	readonly reached?: { readonly why: string; readonly by: Rev };
+	readonly note?: string;
+};
 
 /** The fix commits to judge, oldest first, and what to say about another. */
 type Fixes = { readonly fixes: readonly FixCommit[]; readonly note?: string };
@@ -96,21 +123,19 @@ const messageOf = (error: unknown): string =>
 const writeSetOf = (
 	text: string,
 	isTracked: ReturnType<typeof trackedAt>,
-): Pick<SliceScope, "writeSet" | "unsure" | "leftOut"> => {
+): Pick<SliceScope, "writeSet" | "testFiles" | "unsure" | "leftOut"> => {
 	// A fix round's contract sits in Developer Context, which normativeOf leaves out.
 	const normative = normativeOf(text);
 	const contracts = contractSections(normative).map(({ id }) =>
 		contractOf(normative, id),
 	);
-	const read = declaredWriteSet(
-		normative,
-		contracts.flatMap(({ behaviors }) => behaviors),
-		isTracked,
-	);
+	const behaviors = contracts.flatMap((contract) => contract.behaviors);
+	const read = declaredWriteSet(normative, behaviors, isTracked);
 	const problem = contracts.find((c) => c.problem !== undefined)?.problem;
 	const noFile = read.listsFiles ? null : "its write-set lists no file";
 	return {
 		writeSet: read.paths,
+		testFiles: behaviors.flatMap(({ tests }) => tests.map(({ path }) => path)),
 		leftOut: leftOutNote(read),
 		unsure: problem ? `its Test Contract cannot be read (${problem})` : noFile,
 	};
@@ -139,7 +164,8 @@ const scopeOf = (
 		return { file, rounds, ...writeSetOf(text, isTracked) };
 	} catch (error) {
 		const unsure = `its write-set cannot be read (${messageOf(error)})`;
-		return { file, writeSet: [], leftOut: "", rounds: [], unsure };
+		const none = { writeSet: [], testFiles: [], leftOut: "", rounds: [] };
+		return { file, ...none, unsure };
 	}
 };
 
@@ -189,11 +215,13 @@ export const fixReader = (context: FixContext) => {
 		return branch === null ? null : context.branches().includes(branch);
 	};
 
-	const fixOf = ({ sha, short }: RangeCommit, review: string): FixCommit => ({
-		short,
-		review,
-		paths: pathsOf(sha),
-	});
+	const fixOf = ({ sha, short }: RangeCommit, review: string): FixCommit => {
+		const all = pathsOf(sha);
+		const testFiles = scopes().flatMap((scope) => scope.testFiles);
+		const paths = all.filter((path) => !isText(path, testFiles));
+		const isOnlyText = all.length > 0 && paths.length === 0;
+		return { sha, short, review, paths, isOnlyText };
+	};
 
 	/** The fix commits among `commits`, all made on a build branch of the feature. */
 	const onBuildBranch = (commits: readonly RangeCommit[]): Fixes => ({
@@ -245,6 +273,7 @@ export const fixReader = (context: FixContext) => {
 
 	/** Why `fix` reaches the slice of `scope`, or null. */
 	const reachedBy = (fix: FixCommit, scope: SliceScope): string | null => {
+		if (fix.isOnlyText) return null;
 		const path = touchedBy(fix, scope);
 		if (path !== undefined)
 			return `fix commit ${fix.short} changed ${path} after it was accepted`;
@@ -270,10 +299,14 @@ export const fixReader = (context: FixContext) => {
 		const scope = scopes().find((s) => s.file === file);
 		const last = fixes.at(-1);
 		if (scope === undefined || last === undefined) return note ? { note } : {};
-		const reached = fixes
-			.map((fix) => reachedBy(fix, scope))
-			.find((why) => why !== null);
-		if (reached) return { reached };
+		const reaching = fixes.flatMap((fix) => {
+			const why = reachedBy(fix, scope);
+			return why === null ? [] : [{ why, by: fix.sha }];
+		});
+		const [first] = reaching;
+		const newest = reaching.at(-1);
+		if (first !== undefined && newest !== undefined)
+			return { reached: { why: first.why, by: newest.by } };
 		const leftOut = scope.leftOut
 			? `fix commit ${last.short} touched no file of its write-set; ${scope.leftOut}`
 			: undefined;

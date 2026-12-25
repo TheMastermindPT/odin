@@ -332,6 +332,11 @@ asks only when the field is missing, empty or used up. An `/odin:implement` run
 already authorized for the next fast slice follows **Lanes** and does not need
 `odin next` there.
 
+A slice that only a deep-review fix commit voids holds no other slice back: the next one
+starts at the fix commit, and a diagnostic names the acceptances that wait. After the last
+slice `accept-again` asks for all of them in one question; then run `odin accept` for each
+at the commit it names.
+
 `slices-apart` (exit 1) means that the checked-out branch does not hold the commit of
 every finished slice, so a review, a validation or a pull request would leave work out.
 `next` names each missing slice and its commit. The developer checks out the branch that
@@ -696,7 +701,7 @@ patch is a `git diff` under
 `<git-common-dir>/odin/patches/`, which `odin clean` sweeps. A bare `odin accept`
 takes the branch head, and asks for its proofs like any accept. The first diagnostic, a `context:` line, says what was chosen and from
 where. An argument you give always wins. When there is no candidate or more than
-one, an earlier slice has no accepted commit, the slice has no `build_branch`,
+one, an earlier slice has no accepted commit (one that only a review fix voids has), the slice has no `build_branch`,
 nothing says which branch is the target, or `origin/HEAD` and `main` give
 merge-bases of which neither holds the other, the call stops as broken
 (exit 2) with the candidates and the flag to pass. Pass that flag; never guess.

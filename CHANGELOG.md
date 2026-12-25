@@ -4,6 +4,12 @@ All notable changes to Odin are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A new slice after a deep-review fix:** a fix commit that changed accepted slices closed the way to the next approved slice: `odin next --slice` was broken, plain `odin next` asked for old proofs of the first slice, and `odin run` followed the ended session of the slice before. Now the new slice starts at the fix commit in `odin next`, `odin run`, `odin preflight` and `odin accept`. The slices the fix voids are named in one line and asked again together, once, after the last slice; for them only the proofs of the fix are owed. `odin status` still shows each void and why, now with `fix_commit`.
+- **A fix of guides voids nothing:** a deep-review fix commit that changed only `AGENTS.md`, `CLAUDE.md`, other Markdown files outside the test folders or files under `.odin/` no longer voids an acceptance. One that changes code or tests does, as before.
+- **`odin run` leaves a session that is over** when its slice was accepted since and `odin next` names another slice.
+
 ## [0.4.0] - 2026-12-24
 
 ### Added

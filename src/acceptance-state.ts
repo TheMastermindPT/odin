@@ -199,18 +199,17 @@ const featureReader = (
 			reason,
 			...(record.unproven === undefined ? {} : { unproven: record.unproven }),
 		});
-		const voided = (reason: string): Acceptance => ({
-			state: "void",
-			commit,
-			reason,
-		});
+		const voided = (reason: string) =>
+			({ state: "void", commit, reason }) as const;
 		const problem = contractProblem(judged.abs, record);
 		if (problem !== null) return voided(problem);
 		const place = placeOf(judged, commit, family(), history);
 		if ("lost" in place) return voided(place.lost);
 		if ("settled" in place) return accepted(place.settled);
 		const { reached, note } = fixesOn(judged.slice.file, commit, place);
-		return reached === undefined ? accepted(note ?? null) : voided(reached);
+		return reached === undefined
+			? accepted(note ?? null)
+			: { ...voided(reached.why), fix_commit: reached.by };
 	};
 
 	return (index: number): Acceptance | null => {
