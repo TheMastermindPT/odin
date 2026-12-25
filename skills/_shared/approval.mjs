@@ -50,7 +50,7 @@
 // (inspectApproval); check adds the validation and the stamp to it.
 //
 // Importable: checkApproval, inspectApproval (approval-match.mjs's, read-only),
-// recordApproval, refusedText, approvalFile (structured results; they throw on a broken call), the
+// recordApproval, approvalFile (structured results; they throw on a broken call), the
 // human-answer rule `odin decide` shares (src/decide.ts): approvalPlaceOf,
 // readLastAnswer, isFreshHere, ANSWER_WINDOW_MS, CLOCK_AHEAD_MS, and the record rules
 // acceptance.mjs shares: nextRecordedAt, provenanceFor, provenanceOf, isProvenance; and
@@ -130,11 +130,6 @@ const questionFor = (seen) => {
 		];
 	return null;
 };
-
-/** Why recordApproval would refuse the text of `artifact` with the same `slices`, whatever
-    the developer says; empty when it would not. Read-only. */
-export const refusedText = (artifact, root = process.cwd(), slices = []) =>
-	validated(artifact, root, { finalizing: true, slices }).errors;
 
 /** Does `artifact` keep its approval? `{ decision: "keep", copy, contentHash }`,
     `{ decision: "ask", reason, changes }` or `{ decision: "invalid", errors }`, each with

@@ -95,10 +95,14 @@ export const plansIn = ({ plans }: BoardView): Plan[] => [
 const fileNotes = (view: BoardView, kind: Kind, file: string): Note[] =>
 	piecesOfFile(view, file).map((piece) => ({ kind, piece, on: file }));
 
+/** True for a plan that is no draft: approved once, or written and in review. */
+const isWritten = ({ approval, status }: Plan): boolean =>
+	approval !== "none" || IN_REVIEW.has(status);
+
 /** Plans that changed after their approval, and written ones that have none. */
 const planNotes = (view: BoardView): Note[] =>
 	plansIn(view)
-		.filter((p) => p.approval !== "none" || IN_REVIEW.has(p.status))
+		.filter(isWritten)
 		.flatMap(({ file, approval }) => {
 			const kind = APPROVAL_KIND[approval];
 			return kind === undefined ? [] : fileNotes(view, kind, file);
@@ -161,16 +165,30 @@ const stepNotes = (view: BoardView): Note[] =>
 		return named.length > 0 ? named : [{ kind, piece, on: target ?? row.path }];
 	});
 
+/** The plans a session repairs before anyone is asked, as `odin next` says: each with a
+    fault in its contract, and the intent whose yes would cover such a slice. */
+const repairedFirst = ({ plans }: BoardView): string[] =>
+	plans.features.flatMap(({ intent, slices }) => {
+		const beside = slices.filter((s) => s.contract_faults !== undefined);
+		const isIntentToo =
+			intent?.contract_faults !== undefined || beside.some(isWritten);
+		return [
+			...beside.map((s) => s.file),
+			...(intent !== null && isIntentToo ? [intent.file] : []),
+		];
+	});
+
 /** Whether a note holds: one on a plan whose own copy is approved comes from a copy that
-    is out of date. */
+    is out of date, and one on a plan that a session repairs first asks nobody yet. */
 const holdsIn = (view: BoardView): ((note: Note) => boolean) => {
-	const approved = new Set(
-		plansIn(view)
+	const settled = new Set([
+		...plansIn(view)
 			.filter((p) => isApproved(p.approval))
 			.map((p) => p.file),
-	);
+		...repairedFirst(view),
+	]);
 	return ({ kind, on }) =>
-		!(kind === "approve" || kind === "re-approve") || !approved.has(norm(on));
+		!(kind === "approve" || kind === "re-approve") || !settled.has(norm(on));
 };
 
 const ORDER: readonly Kind[] = [

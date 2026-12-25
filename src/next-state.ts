@@ -366,7 +366,7 @@ const noteOthers = (
     contract holds that no test answers for, go to the developer who accepts. */
 const owedProofs = (look: SliceLook, built: Built): OwedProof[] => {
 	for (const said of look.untested(built))
-		look.toDecide(`${built.contract}: ${said}`);
+		look.toDecide(`${built.contract}: ${said}.`);
 	for (const said of redInCases(look, built)) look.toDecide(said);
 	const calls = look.calls(built);
 	const planned = new Set(calls.flatMap((c) => c.behaviours));

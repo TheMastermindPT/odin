@@ -309,8 +309,8 @@ export const supportFiles = (lines) =>
 	promisedOf(lines).flatMap((line) => ticked(SUPPORT.exec(line)?.[1] ?? ""));
 
 /** What a reader cannot check in one section (contractSections), in line order: `[{ line,
-    problem }]`: a Test clause it cannot read, or with `isFault` what no test would answer
-    for (contract-faults.mjs). A behavior without a Test line is fine: its tests are found at
+    problem }]`: a Test clause it cannot read, or a fault (contract-faults.mjs), with its
+    `said`. A behavior without a Test line is fine: its tests are found at
     the candidate by the behavior ID that starts their titles (slice-preflight.mjs). */
 export const contractProblems = (section) => {
 	const { behaviors, faults } = parseSection(section);
@@ -320,8 +320,7 @@ export const contractProblems = (section) => {
 			problem: `${b.id} unreadable Test clause: ${u.text}`,
 		})),
 	);
-	const told = faults.map((fault) => ({ ...fault, isFault: true }));
-	return [...clauses, ...told].sort((a, b) => a.line - b.line);
+	return [...clauses, ...faults].sort((a, b) => a.line - b.line);
 };
 
 /** What in one section may be meant as a behavior and may be a note, for the author to

@@ -35,10 +35,9 @@
 //     is in an approved copy (.odin/evidence/<stem>/approved-*.md, or for a feature file
 //     .odin/evidence/features/<slug>/<path without .md>/approved-*.md, beside the brief or in the
 //     main worktree when the brief sits in a linked one) only warns: approved
-//     text of an append-only brief is never edited. `--slice <id>` (repeatable) names the sections
-//     being approved instead, for a brief whose approved copies are not kept; a fault in text
-//     that is approved word for word still only warns there. A fix round's contract (`fix<N>`)
-//     only warns, but for an unreadable Test clause when `--slice` names it.
+//     text of an append-only brief is never edited. `--slice <id>` (repeatable) narrows the
+//     errors to the sections it names. A fix round's contract (`fix<N>`) only warns. Known: a
+//     draft saved inside the approved copy of another slice only warns too.
 //
 // An unknown flag (there is no `--dry-run`: a run without `--stamp` already never writes) or a
 // `--root` / `--slice` without its value is a usage error: exit 2, nothing validated or written.
@@ -243,34 +242,44 @@ const approvedKeys = (artifactPath) =>
 		),
 	);
 
-/** What one section's reader cannot check, as `{ isFault, message }` (contractProblems). */
-const sectionFindings = (section, isDuplicate) => [
-	...(isDuplicate
-		? [{ message: `at line ${section.line}: duplicate section id` }]
-		: []),
-	...contractProblems(section).map(({ line, problem, isFault }) => ({
-		isFault,
-		message: `line ${line}: ${problem}`,
-	})),
+/** What one section's reader cannot check, as finalization messages. */
+const sectionMessages = (section, isDuplicate) => [
+	...(isDuplicate ? [`at line ${section.line}: duplicate section id`] : []),
+	...contractProblems(section).map(
+		({ line, problem }) => `line ${line}: ${problem}`,
+	),
 ];
 
-/** Whether a finding in a section refuses the document. It does in a section this
-    finalization approves: a slice `slices` names, or without any each one that no approved
-    copy holds verbatim and that is no fix round's. A fault (contract-faults.mjs) in text
-    that is approved already, or in a fix round's contract, never does. */
-const refusals = (artifactPath, slices) => {
+/** Which sections this finalization approves: the slices `slices` names, or without any
+    all, but never one that is settled: its text stands word for word in an approved copy,
+    or it is a fix round's. A draft that was saved inside the approved copy of another slice
+    counts as settled too, since a copy does not say which slices were approved. */
+const approvingNow = (artifactPath, slices) => {
 	const approved = approvedKeys(artifactPath);
-	return (section, { isFault }) => {
-		const isSettled =
-			approved.has(sectionKey(section)) || isFixRound(section.id);
-		if (slices.length === 0) return !isSettled;
-		return slices.includes(section.id) && !(isFault && isSettled);
-	};
+	return (section) =>
+		(slices.length === 0 || slices.includes(section.id)) &&
+		!approved.has(sectionKey(section)) &&
+		!isFixRound(section.id);
 };
 
-/** Finalization Test Contract checks: what cannot be read is an error where it refuses the
-    document (refusals), else a warning (approved text of an append-only brief is never
-    edited). What only may be a behavior is always a warning. A named slice without a
+/** What in the Test Contracts of `artifactPath` that are not settled `odin approve record`
+    refuses, a sentence each without a line number: a session repairs these before the
+    developer is asked (status-artifacts.ts). */
+export function contractRefusals(artifactPath) {
+	const { sections } = readContracts(readFileSync(artifactPath, "utf-8"));
+	return sections
+		.filter(approvingNow(artifactPath, []))
+		.flatMap((section) =>
+			contractProblems(section).map(
+				({ said, problem }) =>
+					`Test Contract ${section.id}: ${said ?? problem}`,
+			),
+		);
+}
+
+/** Finalization Test Contract checks: what cannot be read is an error in a section being
+    approved now (approvingNow), else a warning (approved text of an append-only brief is
+    never edited). What only may be a behavior is always a warning. A named slice without a
     section is an error. */
 function testContractChecks(artifactPath, text, slices = []) {
 	const { sections, errors } = readContracts(text);
@@ -278,12 +287,12 @@ function testContractChecks(artifactPath, text, slices = []) {
 	const ids = sections.map((section) => section.id);
 	for (const id of slices.filter((slice) => !ids.includes(slice)))
 		errors.push(`no Test Contract section for --slice ${id}`);
-	const isRefused = refusals(artifactPath, slices);
+	const isNew = approvingNow(artifactPath, slices);
 	for (const section of sections) {
 		const isDuplicate = ids.indexOf(section.id) !== ids.lastIndexOf(section.id);
-		for (const finding of sectionFindings(section, isDuplicate))
-			(isRefused(section, finding) ? errors : warnings).push(
-				`Test Contract ${section.id} ${finding.message}`,
+		for (const message of sectionMessages(section, isDuplicate))
+			(isNew(section) ? errors : warnings).push(
+				`Test Contract ${section.id} ${message}`,
 			);
 		for (const { line, problem } of contractDoubts(section))
 			warnings.push(`Test Contract ${section.id} line ${line}: ${problem}`);

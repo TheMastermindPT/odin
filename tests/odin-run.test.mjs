@@ -707,7 +707,16 @@ describe("R5 the same answer of odin next twice", () => {
 			const again = "- **Behavior B1**: It never works.\n";
 			put(w.main, S2, s2.replace("\n## Write set", `${again}\n## Write set`));
 			const { envelope, text } = run(w, {
-				during: [() => w.claude.called(1), () => w.claude.end("Done.")],
+				during: [
+					() => {
+						w.claude.called(1);
+						// A line above the fault is no repair of it.
+						const file = join(w.main, S2);
+						const old = readFileSync(file, "utf-8");
+						writeFileSync(file, old.replace("# Slice\n", "# Slice\n\nMore.\n"));
+					},
+					() => w.claude.end("Done."),
+				],
 			});
 			expect(envelope.data.stopped).toBe("nothing-changed");
 			expect(text).toMatch(/^STOP: nothing changed: .*\/odin:design .*02-s2/);

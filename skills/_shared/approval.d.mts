@@ -45,12 +45,6 @@ export declare const checkApproval: (
 	root?: string,
 	slices?: readonly string[],
 ) => ApprovalResult;
-/** Why recordApproval would refuse the text, whatever the developer says. */
-export declare const refusedText: (
-	artifact: string,
-	root?: string,
-	slices?: readonly string[],
-) => readonly string[];
 export declare const recordApproval: (
 	artifact: string,
 	slices?: readonly string[],

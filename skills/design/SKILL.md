@@ -28,7 +28,7 @@ Copy metadata values verbatim, including the timestamp offset. A new feature use
 ## 1. Ground The Request
 
 1. Read the supplied request and documents. Accept a brief, user request, research, diagnosis, or solutions artifact directly; no mandatory research-to-design pipeline.
-   When it is an `intent.md` or a slice file that `odin next` calls `contract-invalid`, run `odin approve check` on it, repair only what `invalid` lists, keep the meaning, and go to step 5: the developer still approves the text.
+   When it is an `intent.md` or a slice file that `odin next` calls `contract-invalid`, run `odin approve check <file>` on it, with `--slice <slice-id>` for a slice file, repair only what `invalid` lists, keep the meaning, and go to section 5, **Finalize And Present**: the developer still approves the text.
 2. If intent is missing, ask what outcome the user wants. Recent artifacts are selection aids, not automatic parents or prerequisites.
 3. Read repository guidance, applicable standing decisions, and the actual source at the proposed boundary and public test seam. Check relevant callers and integration points, not just the named file.
 4. Verify upstream content hashes and cited source facts before inheriting commitments. A changed timestamp or branch alone is not proof of staleness. Record the conflicting evidence and reopen only affected commitments with the user.

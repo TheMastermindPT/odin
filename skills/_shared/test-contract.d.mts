@@ -32,9 +32,6 @@ type ContractProblem = {
 	/** A sentence for the developer who accepts the work, without a line number. */
 	readonly said: string;
 };
-
-export declare const isFixRound: (id: string) => boolean;
-
 /** The sha256 of the contract's behavior and TDD-exempt bullets. */
 export declare const contractHash: (text: string, sliceId: string) => string;
 

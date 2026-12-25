@@ -53,7 +53,6 @@ describe("a behavior ID stands once in a contract", () => {
 		["the same ID", "- **Behavior B1**: A full box takes another item."],
 		["the short form", "- **B1**: A full box takes another item."],
 		["another letter case", "- **Behavior b1**: A full box takes it."],
-		["a remark after the ID", "- **Behavior B1 (again)**: It takes it."],
 	])("%s is refused, naming both lines", (_, text) => {
 		const [found, ...more] = contractProblems(sectionWith(text));
 		expect(more).toEqual([]);
@@ -63,9 +62,12 @@ describe("a behavior ID stands once in a contract", () => {
 		expect(found.problem).toContain(AS_NOTE);
 	});
 
-	it("an ID alone with a remark is a doubt, and an HTML comment is no behavior", () => {
-		const noted = "- **B1 (note)**: it needs a browser.";
-		expect([refusedLines(noted), doubtedLines(noted)]).toEqual([[], [4]]);
+	it("an ID with a remark is a doubt, and an HTML comment is no behavior", () => {
+		for (const noted of [
+			"- **B1 (note)**: it needs a browser.",
+			"- **Behavior B1 (note)**: it needs a browser.",
+		])
+			expect([refusedLines(noted), doubtedLines(noted)]).toEqual([[], [4]]);
 		const hidden = "<!--\n- **Behavior B1**: the old text.\n-->";
 		expect([refusedLines(hidden), doubtedLines(hidden)]).toEqual([[], []]);
 	});
@@ -136,38 +138,30 @@ describe("an item meant as a behavior that is not read as one", () => {
 		"- **Behaviour B4**: An empty box opens.",
 		"- **behaviour b4:** An empty box opens.",
 		"- **Behavoir B4**: An empty box opens.",
-		"- **Behavior B4** An empty box opens.",
-		"- **Behavior B4** - An empty box opens.",
+		`- **Behavior B4** An empty box opens.\n${EXAMPLE}`,
+		`- **Behavior B4** - An empty box opens.\n${EXAMPLE}`,
 		"- **Behavior B4**:",
 		"- **Behavior B4** : An empty box opens.",
 		"- **Behavior B4**:An empty box opens.",
-		"- **Behavior** B4: An empty box opens.",
-		"- **Behavior B4 opens an empty box**: always.",
 		"- **Behavior B4.1**: An empty box opens.",
 		"- **Behavior `B4`**: An empty box opens.",
 		"- __Behavior B4__: An empty box opens.",
-		"- *Behavior B4*: An empty box opens.",
-		"- Behavior B4: An empty box opens.",
 		"-  **Behavior B4**: An empty box opens.",
-		" - **Behavior B4**: An empty box opens.",
 		"* **Behavior B4**: An empty box opens.",
 		"+ **Behavior B4**: An empty box opens.",
 		"1. **Behavior B4**: An empty box opens.",
 		"2) **Behavior B4**: An empty box opens.",
 		"- [ ] **Behavior B4**: An empty box opens.",
-		"- Boxes:\n  - **Behavior B4**: An empty box opens.",
-		"**Behavior B4**: An empty box opens.",
-		"\nBehavior B4: An empty box opens.",
 		"- **Behaviour B4**: A deferred payment is charged.",
 		"- **Behaviour B4**: The lid\u2028opens.",
 	])("is refused: %j", (text) => {
 		const found = contractProblems(sectionWith(text));
 		expect(found).toHaveLength(1);
-		expect(found[0].line).toBe(/^(?:\n|- Boxes)/.test(text) ? 5 : 4);
+		expect(found[0].line).toBe(4);
 		expect(found[0].problem).toContain("not read as a behavior");
 		expect(found[0].problem).toContain(AS_NOTE);
 		expect(found[0].problem).toMatch(
-			/write it as `- \*\*Behavior B4(-1)?\*\*: /i,
+			/write it on one line as `- \*\*Behavior B4(-1)?\*\*: /i,
 		);
 		expect(doubtedLines(text)).toEqual([]);
 	});
@@ -186,7 +180,7 @@ describe("an item meant as a behavior that is not read as one", () => {
 			const own = `- **Behavior B2**: The lid${br}opens.`;
 			const [found] = contractProblems(sectionWith(own));
 			expect(found.line).toBe(4);
-			expect(found.problem).toContain("without the hidden line break in it");
+			expect(found.problem).toContain("on one line");
 			for (const text of [`A note${br}goes on.`, br, `- **B4${br}B5**: x`])
 				expect(refusedLines(text)).toEqual([]);
 		},
@@ -202,10 +196,18 @@ describe("an item meant as a behavior that is not read as one", () => {
 		"- **B1 note**: it needs a browser.",
 		"- **B4 deferred**: it opens in slice 2.",
 		"- **S3 bucket**: holds the boxes.",
-		"- Behavior B1 stays as it was.",
 		"- **Behaviour B4 (deferred)**: An empty box opens.",
-		"- **Behaviour B4**: deferred to slice 2.",
+		"- **Behavior B4 opens an empty box**: always.",
+		"- **Behavior** B4: An empty box opens.",
+		"- **Behavior B4** moves to the next slice.",
+		`- **Behavior B1** takes another item.\n${EXAMPLE}`,
+		"- *Behavior B4*: An empty box opens.",
+		"- Behavior B4: An empty box opens.",
 		"- Behavior B4 is out of scope.",
+		" - **Behavior B4**: An empty box opens.",
+		"- Boxes:\n  - **Behavior B4**: An empty box opens.",
+		"**Behavior B4**: An empty box opens.",
+		"\nBehavior B4: An empty box opens.",
 		"- **Behaviour capacity**: A full box refuses.",
 		"- **Behavior**: A full box refuses.",
 		"- **Behaviours B4 and B5**: share one box.",
@@ -216,14 +218,13 @@ describe("an item meant as a behavior that is not read as one", () => {
 		"A full box takes another item.\n- Example: capacity 2 -> taken.",
 		"- Notes:\n  - **B4**: moves to the next slice.",
 		"- Deferred:\n  - **Behavior B4**: opens in slice 2.",
-		"Deferred:\n- **Behaviour B4**: opens in slice 2.",
-		"- Boxes:\n  - An empty one opens.\n    - Example: [] -> open.",
+		"\n- An empty box:\n  - It opens.\n    - Example: [] -> open.",
 	])("is only a doubt when it may be something else: %j", (text) => {
 		expect(refusedLines(text)).toEqual([]);
 		const [found, ...more] = contractDoubts(sectionWith(text));
 		expect(more).toEqual([]);
 		expect(found.line).toBe(
-			/^(?:- )?(?:Notes|Deferred|Boxes):/.test(text) ? 5 : 4,
+			/^(?:\n|- (?:Notes|Deferred|Boxes):)/.test(text) ? 5 : 4,
 		);
 		expect(found.problem).toContain(AS_NOTE);
 	});
@@ -235,6 +236,8 @@ describe("an item meant as a behavior that is not read as one", () => {
 		"- **Constraint C1**: boxes stay small.",
 		"- **Capacity** is fixed at 2.",
 		"- **B1** needs a browser.",
+		"- **Behavior B1** needs a browser.",
+		"- Behavior B1 stays as it was.",
 		"- B4 is out of scope.",
 		"- Behavior-preserving refactor of the lid.",
 		"- **UTF-8** names only.",
@@ -299,7 +302,7 @@ const approvedBefore = (text) => {
 describe("approving a contract with a fault", () => {
 	it.each([
 		["a repeated ID", REPEATED, /line 14: .*repeats the ID.*line 12/],
-		["an unread behavior", UNREAD, /line 14: not read as a behavior/],
+		["an unread behavior", UNREAD, /line 14: .* not read as a behavior/],
 	])(
 		"%s is refused by record, by validate and by check before the question",
 		(_, extra, why) => {
@@ -325,7 +328,7 @@ describe("approving a contract with a fault", () => {
 	it("a doubt is told with the question and with the record, and stops neither", () => {
 		const f = sliceFile(docOf(DOUBTED));
 		const told = (line) => [
-			expect.stringMatching(`line ${line}: may be meant as a behavior`),
+			expect.stringMatching(`line ${line}: .* may be meant as a behavior`),
 		];
 		expect(f.check()).toMatchObject({ decision: "ask", warnings: told(14) });
 		// The stamp adds a line to the frontmatter.
@@ -364,7 +367,7 @@ describe("a contract approved before these checks", () => {
 			decision: "keep",
 			warnings: [
 				expect.stringMatching(/line 15: .*repeats the ID/),
-				expect.stringMatching(/line 16: not read as a behavior/),
+				expect.stringMatching(/line 16: .* not read as a behavior/),
 			],
 		});
 	});
@@ -381,13 +384,23 @@ describe("a contract approved before these checks", () => {
 		expect(f.check().decision).toBe("invalid");
 	});
 
-	it("is recorded again, --slice named too, when only another line of the file changes", () => {
-		const f = approvedBefore(docOf(REPEATED));
-		f.write(f.read().replace("repository: r", "repository: other"));
-		const warnings = [expect.stringMatching(/repeats the ID/)];
-		expect(f.check("s1")).toMatchObject({ decision: "ask", warnings });
-		expect(f.record("s1")).toMatchObject({ decision: "recorded", warnings });
-	});
+	it.each([
+		["a repeated ID", REPEATED, /repeats the ID/],
+		[
+			"an unreadable Test clause",
+			"  - Test: the unit tests cover it\n",
+			/unreadable Test clause/,
+		],
+	])(
+		"%s is recorded again, --slice named too, when only another line of the file changes",
+		(_, extra, why) => {
+			const f = approvedBefore(docOf(extra));
+			f.write(f.read().replace("repository: r", "repository: other"));
+			const warnings = [expect.stringMatching(why)];
+			expect(f.check("s1")).toMatchObject({ decision: "ask", warnings });
+			expect(f.record("s1")).toMatchObject({ decision: "recorded", warnings });
+		},
+	);
 
 	it("a fix round's contract only warns, in a check without --slice and with it", () => {
 		const fix = `\n#### Test Contract: fix1\n\n${REPEATED}${REPEATED}- **Behavior F1**: x.\n  - Test: the old suite\n`;
@@ -474,7 +487,7 @@ describe("the preflight of a contract with a fault", () => {
 				findings: [],
 				unchecked: [
 					expect.stringMatching(/^contract line 14: .*repeats the ID.*line 12/),
-					expect.stringMatching(/^contract line 15: not read as a behavior/),
+					expect.stringMatching(/^contract line 15: .* not read as a behavior/),
 				],
 			});
 			const doubted = preflightOf(docOf(DOUBTED));
@@ -493,7 +506,7 @@ describe("the preflight of a contract with a fault", () => {
 		() => {
 			const text = `### Test Contract: s1\n\n${UNREAD}`;
 			expect(() => preflightOf(text)).toThrow(
-				/has no Behavior entries.*line 3: not read as a behavior/,
+				/has no Behavior entries.*line 3: .* not read as a behavior/,
 			);
 		},
 		TEST_TIMEOUT,

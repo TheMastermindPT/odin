@@ -52,15 +52,18 @@ contract is fine.
 `odin approve check`, `odin approve record` and `validate-artifact.mjs --finalizing`
 refuse a contract, since a test would be missing, in three cases only:
 - an ID stands in two behaviors that are read;
-- an item or paragraph begins with the word Behavior (or Behaviour) and an ID and is not
-  read (no colon, `*` or `1.` for a bullet), unless it is marked `deferred` or struck out;
+- an item at the margin has the bold name Behavior (or Behaviour) and an ID, with a colon
+  or with an example under it, and is not read (such as `Behaviour`, or `*` or `1.` for a
+  bullet);
 - no behavior is read in the whole contract, and no TDD-exempt item.
 
 `odin preflight` lists these in `data.unchecked`. In a contract approved before, and in a
 fix round's (`fix<N>`), they are only warnings, and the question that asks the developer
 to accept the work names them. Everything else that may be a behavior, such as
 `- **B4** moves to the next slice` or an `Example:` under an item that is not read, is a
-warning and is never refused. If it is a note, take the bold ID away.
+warning and is never refused. If it is a note, take the bold ID away. Known: a draft that
+was saved inside the approved copy of another slice only warns too, since a copy does not
+say which slices were approved, so settle the warnings of a contract before you ask.
 
 Implementation detail stays out of the approved text: seams, test paths, Expected
 red reasons, bindings, mutation scopes, commands, run order and cross-references.
@@ -144,9 +147,9 @@ file has that name. Prose after the leading code spans is not checked, so name a
 title (the first three forms) whenever one exists; the whole-file form proves
 only that the slice wrote the file. Any other wording is unreadable: the preflight
 lists it as `unchecked`, and `validate-artifact.mjs --finalizing` rejects it in
-the sections being approved: those its `--slice <id>` options name, or without
-them every section no approved copy already holds word for word. Other sections
-only warn, so approved text is never edited to pass.
+the sections being approved: every section no approved copy already holds word for
+word, or of these only the ones its `--slice <id>` options name. Other sections only
+warn, so approved text is never edited to pass.
 In a `.py` file a title is a test function's name, with its classes before it
 (`TestCart::test_b1_x`) and an optional `[case]` id; the preflight checks its
 `def` and `class` lines, never a string. Name the class when several classes of
