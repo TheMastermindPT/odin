@@ -49,11 +49,21 @@ export const keepGiven = (
 	};
 };
 
+/** What is kept, and of which earlier answer it takes the place. */
+const keptText = ({ path, decision, choice, earlier }: Kept): string => {
+	const instead =
+		earlier === null
+			? ""
+			: `; it takes the place of the earlier "${earlier}", so tell the developer if that is a surprise`;
+	return `${decision.label}: the answer to ${decision.id} is kept for ${path}: ${choice}${instead}`;
+};
+
 /** The words for a no that does not say what must change: they are asked for at once, while
     the developer is there. */
-const wordless = ({ path, decision: { id, label }, choice }: Kept) => {
-	const summary = `${label}: the answer to ${id} is kept for ${path}: ${choice}, but not what must be different`;
-	const again = `odin run --answer-to=${id} --answer="${choice}: <their words>"`;
+const wordless = (kept: Kept) => {
+	const { decision, choice } = kept;
+	const summary = `${keptText(kept)}. It does not say what must be different`;
+	const again = `odin run --answer-to=${decision.id} --answer="${choice}: <their words>"`;
 	return {
 		summary,
 		text: `NEEDS WORDS: ${summary}\nAsk the developer now what must be different, and give it with ${again}. Without it no session can make the change, at night neither\n`,
@@ -70,7 +80,7 @@ const keptWords = (
 	readonly text: string;
 	readonly next: string;
 } => {
-	const { path, decision, choice, earlier } = kept;
+	const { path, decision, choice } = kept;
 	const { id, label, state } = decision;
 	if (isToFinish(decision, choice)) {
 		const summary = `${label}: as the developer chose, nothing starts in ${path}; odin run asks again while that work is uncommitted`;
@@ -95,10 +105,6 @@ const keptWords = (
 	const then = isOurs
 		? `Go on with ${words}, which does it`
 		: `Carry it out now, then go on with ${words}`;
-	const instead =
-		earlier === null
-			? ""
-			: `; it takes the place of the earlier "${earlier}", so tell the developer if that is a surprise`;
-	const summary = `${label}: the answer to ${id} is kept for ${path}: ${choice}${instead}`;
+	const summary = keptText(kept);
 	return { summary, text: `KEPT: ${summary}\n${then}\n`, next };
 };
