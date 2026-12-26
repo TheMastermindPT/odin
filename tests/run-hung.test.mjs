@@ -3,6 +3,7 @@
 // clock is the test's own.
 
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -123,12 +124,15 @@ describe("the process that is ended", () => {
 
 	it(
 		"is that of the turn",
-		() => {
-			const { pid } = waiting();
-			const { ended, said } = follow({ pid, at: Date.now() });
+		async () => {
+			const child = waiting();
+			// Outside Windows an ended child keeps its pid until this process has seen it end.
+			const seen = once(child, "exit");
+			const { ended, said } = follow({ pid: child.pid, at: Date.now() });
 			expect(ended).toMatchObject({ hung: expect.any(String) });
 			expect(said).toContain("ended what it left running, which gave no sign");
-			expect(isPidAlive(pid)).toBe(false);
+			await seen;
+			expect(isPidAlive(child.pid)).toBe(false);
 		},
 		scaled(90_000),
 	);
