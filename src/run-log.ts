@@ -200,10 +200,10 @@ const atEnd = (log: Log, line: Read): Log | null => {
 };
 
 const answerIn = (value: unknown): Kept | null => {
-	const { at, question_at, questions } = Object(value);
-	return typeof at === "string" && Array.isArray(questions)
-		? { at, question_at: textOr(question_at), questions }
-		: null;
+	const { at, question_at, questions, marks } = Object(value);
+	if (typeof at !== "string" || !Array.isArray(questions)) return null;
+	const own = { at, question_at: textOr(question_at), questions };
+	return Array.isArray(marks) ? { ...own, marks } : own;
 };
 
 const started = (log: Log, line: Read): Log => {

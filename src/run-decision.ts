@@ -47,6 +47,7 @@ import {
 	type KeptDecision,
 	type LastAnswer,
 } from "../skills/_shared/approval.mjs";
+import { CHOICES as ASKED } from "../skills/_shared/bound-question.mjs";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import { isDecisionId } from "../skills/_shared/decision-id.mjs";
 import {
@@ -230,13 +231,9 @@ const choice = (
 	grants: Choice["grants"] = null,
 ): Choice => ({ label, description, grants });
 
-const ACCEPT = choice("Accept", "The result is right as it is", "accept");
-const CHANGES = choice("Request changes", "Say what must be different");
-const APPROVE = choice(
-	"Approve",
-	"The contract is right as written",
-	"approve",
-);
+const ACCEPT = choice(...ASKED.accept, "accept");
+const CHANGES = choice(...ASKED.changes);
+const APPROVE = choice(...ASKED.approve, "approve");
 /** Beside those two, when the slice was built as a trial already (run-trial.ts). */
 const DROP = choice(
 	"Drop the trial",
@@ -1054,7 +1051,8 @@ type Kept = Found & {
 
 /** The other answer to `id` that the hook put `last` in the place of, or null. */
 const replacedBy = ({ before }: LastAnswer, id: string): string | null =>
-	before?.decision?.id === id ? (before.questions[0]?.answer ?? null) : null;
+	chainOf(before).find(({ decision }) => decision?.id === id)?.questions[0]
+		?.answer ?? null;
 
 /** The kept decision that `old`, the answer that `kept` takes the place of, is or carries,
     and that is about something else than `kept`; undefined for none. */

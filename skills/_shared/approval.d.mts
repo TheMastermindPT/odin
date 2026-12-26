@@ -1,5 +1,7 @@
 // Types of approval.mjs, for src/ and the TypeScript tests (allowJs is off).
 
+import type { Question } from "./bound-question.mjs";
+
 /** One question of the latest human answer: its header, the sha256 of its text and
     the picked option label (`other` for free text, null when unanswered). */
 export type AnsweredQuestion = {
@@ -36,6 +38,8 @@ export type ApprovalResult = { readonly warnings: readonly string[] } & (
 			readonly decision: "ask";
 			readonly reason: string;
 			readonly changes: readonly string[];
+			/** What to ask the developer; null when a refusal is no missing answer. */
+			readonly question: Question | null;
 	  }
 	| { readonly decision: "invalid"; readonly errors: readonly string[] }
 );
@@ -44,12 +48,14 @@ export declare const checkApproval: (
 	artifact: string,
 	root?: string,
 	slices?: readonly string[],
+	options?: { readonly isBuild?: boolean },
 ) => ApprovalResult;
 export declare const recordApproval: (
 	artifact: string,
 	slices?: readonly string[],
 	root?: string,
-	clock?: {
+	options?: {
+		readonly isBuild?: boolean;
 		readonly now?: number;
 		readonly windowMs?: number;
 	},
@@ -97,12 +103,20 @@ export type KeptDecision = {
 	readonly commits?: readonly string[];
 };
 
+/** What ties the answer of one question to what it named (bound-question.mjs): the place of
+    the option among how many, or the hashes of the names and the commit ids. */
+export type AnswerMark =
+	| { readonly option: number | null; readonly of: number }
+	| { readonly names: readonly string[]; readonly commits: readonly string[] };
+
 /** The latest human answer as the cycle hook keeps it, or as src/run-answer.ts does. */
 export type LastAnswer = {
 	readonly at: string;
 	readonly session_id?: string | null;
 	readonly worktree: string | null;
 	readonly questions: readonly AnsweredQuestion[];
+	/** One for each question, null for one that names nothing; absent when none does. */
+	readonly marks?: readonly (AnswerMark | null)[];
 	/** When its question was asked; only from `odin run`. */
 	readonly question_at?: string | null;
 	/** The kept decision, about something else, that it took the place of

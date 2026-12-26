@@ -26,6 +26,7 @@ import {
 	type LastAnswer,
 	readLastAnswer,
 } from "../skills/_shared/approval.mjs";
+import { marksOf } from "../skills/_shared/bound-question.mjs";
 import { withKept } from "../skills/_shared/kept-answer.mjs";
 import { listOf } from "./run-question.ts";
 import { plain } from "./run-show.ts";
@@ -46,11 +47,13 @@ type Given = {
 };
 
 /** An answer as it is kept: when it was given, when its question was asked (acceptance.mjs
-    looks at that), and per question the label or `other`. */
+    looks at that), and per question the label or `other`, with what it named
+    (skills/_shared/bound-question.mjs). */
 export type Kept = {
 	readonly at: string;
 	readonly question_at: string | null;
 	readonly questions: LastAnswer["questions"];
+	readonly marks?: NonNullable<LastAnswer["marks"]>;
 };
 
 type Asked = { readonly [field: string]: unknown };
@@ -113,10 +116,12 @@ export const answerRecord = (given: Given): Kept => {
 	const { asked, askedAt, answer, now } = given;
 	const questions = listOf(asked) ?? [{ question: asked }];
 	const read = readAnswer(answer, questions);
+	const kept = questions.map((question) => recordOf(question, read));
 	return {
 		at: new Date(now).toISOString(),
 		question_at: askedAt,
-		questions: questions.map((question) => recordOf(question, read)),
+		questions: kept,
+		...marksOf(questions, kept),
 	};
 };
 

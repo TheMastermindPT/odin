@@ -25,8 +25,9 @@
 // is not used: it is the tool's run time and excludes the wait (it read 0-3 ms on
 // every answer). With no stored ask time the line has no `wait_ms`, never a guess.
 // An answered question also replaces `<git-dir>/odin/last-answer.json`, the latest
-// human answer of this worktree (the picked option labels and question hashes), which
-// approval.mjs record reads as the approval's provenance (W3c P3). A multiSelect answer
+// human answer of this worktree (the picked option labels and question hashes, with marks of
+// what a question named), which approval.mjs reads as the provenance of an approval or an
+// acceptance (W3c P3). A multiSelect answer
 // keeps every pick, each an offered label or `other`, joined as one string. A failed
 // write removes its temp file; when both the shard line and the last answer fail, both
 // are said. The answer to an overlap question of `odin run` is also kept under
@@ -50,6 +51,7 @@ import {
 } from "node:fs";
 import { dirname, join, posix, resolve } from "node:path";
 import { endedMarkers } from "../skills/_shared/asks.mjs";
+import { marksOf } from "../skills/_shared/bound-question.mjs";
 import {
 	cycleLogPath,
 	cycleShardPath,
@@ -418,17 +420,21 @@ function answerRecord(q, answers) {
 /** Keeps the latest human answer of this worktree at `<git-dir>/odin/last-answer.json`
     (W3c P3), for approval.mjs record to name where an approval came from. Only an
     answer whose `tool_response.answers` is a plain object is kept; null, or why it
-    could not be written. A decision that `odin run` kept there goes on with it
-    (kept-answer.mjs). An answer to an overlap question of `odin run` is kept once
+    could not be written. What the question named goes with it as marks, never as text
+    (bound-question.mjs). A decision that `odin run` kept there goes on with it, and so does
+    an earlier answer that named something (kept-answer.mjs). An answer to an overlap question of `odin run` is kept once
     more (overlap-answers.mjs), since the next answer replaces this one. */
 function storeLastAnswer(place, event) {
 	const answers = event.tool_response?.answers;
 	if (!isPlainObject(answers)) return null;
+	const asked = event.tool_input.questions;
+	const questions = asked.map((q) => answerRecord(q, answers));
 	const last = {
 		at: new Date().toISOString(),
 		session_id: textOrNull(event.session_id),
 		worktree: place.worktree,
-		questions: event.tool_input.questions.map((q) => answerRecord(q, answers)),
+		questions,
+		...marksOf(asked, questions),
 	};
 	const file = join(place.gitDir, "odin", "last-answer.json");
 	const kept = withKept(last, answerIn(file));
