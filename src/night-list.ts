@@ -23,6 +23,7 @@ import {
 	questionLines,
 	questionsIn,
 } from "./night-questions.ts";
+import { inOrder } from "./question-size.ts";
 import { readGit } from "./status-git.ts";
 
 /** One line: the action with its `note` (null when nothing changed), or `problem`.
@@ -129,8 +130,7 @@ export const nightItems = (common: string): NightItem[] => {
 };
 
 /** `text` on one line, without the characters that reorder what is shown. */
-const plain = (text: string): string =>
-	oneLine(text.replace(/[\u202a-\u202e\u2066-\u2069]/g, ""));
+const plain = (text: string): string => oneLine(inOrder(text));
 
 const shownCommand = (command: string): string => {
 	const line = plain(command);
