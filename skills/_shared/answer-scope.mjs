@@ -9,21 +9,20 @@
 // It is no answer to another text, or to a commit that came later: the developer has to be
 // asked again. One that does not say (kept by an older odin) is taken as such an answer.
 //
-// An answer as the cycle hook left it, that nothing kept yet. Under the id of a decision of
-// `odin run` nothing says yet what it was about, and "Request changes" is a no, whoever
-// asked: nothing is recorded on either. A session's own "Approve" or "Accept" is a yes
-// (isYes), which lifts what was answered before it, but no kept no to just this
-// (isNoToThis). An overlap question is about no contract, and the choice how a step goes on
-// is about nothing at all, so they prove nothing.
+// An answer as the cycle hook left it, that nothing kept yet. It says something of this only
+// when its question named just this (bound-question.mjs): Odin's own question by its id, where
+// the place of the option decides, or a session's own by the names in it, where the label has
+// to be Odin's word ("Approve", "Accept" or "Request changes"). A yes to anything else, the
+// permission to build a later slice among it, proves nothing. Under the id of a decision of
+// `odin run` nothing says yet what it was about, and "Request changes" to a question that
+// names nothing may be about this: nothing is recorded on either.
 //
-// Importable: askedText, keptNote, rawNote, isRequestForChanges, isNoToThis, isYes,
-// otherNote.
+// Importable: askedText, keptNote, rawNote, noNote, saidOf, isRequestForChanges.
 
-import { readFileSync } from "node:fs";
 import { stillStands } from "./append-only.mjs";
+import { isNamedIn, isQuestionId } from "./bound-question.mjs";
 import { isDecisionId } from "./decision-id.mjs";
 import { isStepChoice } from "./interrupted-choice.mjs";
-import { isOverlapId } from "./overlap-answers.mjs";
 import { realPosix } from "./real-path.mjs";
 
 const CONTRACT_CHANGED = "the contract changed after the answer; ask again";
@@ -38,8 +37,11 @@ export const askedText = (contracts, artifact) => {
 	return Object.entries(contracts).find(([path]) => keyOf(path) === own)?.[1];
 };
 
-const answeredIn = ({ questions }) =>
-	questions.filter(({ answer }) => (answer ?? null) !== null);
+/** The questions of an answer that were answered, each with its mark (bound-question.mjs). */
+const answeredIn = ({ questions, marks = [] }) =>
+	questions
+		.map((question, i) => ({ ...question, mark: marks[i] ?? null }))
+		.filter(({ answer }) => (answer ?? null) !== null);
 
 /** The labels that say something of an approval or an acceptance, without their number and
     "(Recommended)". The skills offer these (briefs-and-approvals.md); any other label, such
@@ -51,18 +53,46 @@ const LABELS = {
 	accept: /^accept(?: (?:the |this )?(?:slice|revision|result))?$/i,
 };
 
-/** Whether one of the labels picked, joined as the hook joins them, is `name`. */
-const isPicked = (last, name) =>
-	answeredIn(last)
-		.flatMap(({ answer }) => answer.split(", "))
+/** Whether one of the labels in `answer`, joined as the hook joins them, is `name`. */
+const isPicked = ({ answer }, name) =>
+	answer
+		.split(", ")
 		.map((label) => label.trim().replace(/^\d+\s*[.)]\s*/, ""))
 		.map((label) => label.replace(/ \(recommended\)$/i, ""))
 		.some((label) => LABELS[name].test(label));
 
-export const isRequestForChanges = (last) => isPicked(last, "changes");
+export const isRequestForChanges = (last) =>
+	answeredIn(last).some((one) => isPicked(one, "changes"));
 
-/** Whether `last` says yes to an approval or to an acceptance (`kind`). */
-export const isYes = (last, kind) => isPicked(last, kind);
+/** What the answer to one of Odin's own questions says, `asked` being that question as it is
+    asked now: a yes only by the place of its option among as many as Odin wrote. The hook of
+    an older odin kept no place: then the number of the label is it. */
+const saidByPlace = ({ answer, mark }, { yes }) => {
+	const place = mark === null ? Number.parseInt(answer, 10) : mark.option;
+	const isAsWritten = mark === null || mark.of === yes + 1;
+	return isAsWritten && place >= 1 && place <= yes ? "yes" : "no";
+};
+
+/** What the answer to a question of a session's own says. */
+const saidInWords = (one, { artifact, kind, commit }) => {
+	const named = kind === "approve" ? undefined : (commit ?? "");
+	if (!isNamedIn(one.mark, artifact, named)) return null;
+	if (isPicked(one, "changes")) return "no";
+	return isPicked(one, kind) ? "yes" : null;
+};
+
+/** What the answer `last`, which nothing kept, says of just this: the approval or acceptance
+    (`kind`) of `artifact`, for an acceptance at `commit`, which `bound` asks for (the
+    questions as Odin writes them now). "yes", "no", or null for nothing. A no beats a yes of
+    the same panel. */
+export const saidOf = (last, about) => {
+	const said = answeredIn(last).map((one) => {
+		if (!isQuestionId(one.header)) return saidInWords(one, about);
+		const asked = about.bound.find(({ id }) => id === one.header);
+		return asked === undefined ? null : saidByPlace(one, asked);
+	});
+	return ["no", "yes"].find((word) => said.includes(word)) ?? null;
+};
 
 /** The way on to a decision that is asked again. A session that `odin run` started cannot
     start it. */
@@ -85,26 +115,12 @@ export const keptNote = ({ decision, questions }, { artifact, kind, isIn }) => {
 		: CONTRACT_CHANGED;
 };
 
-const bodyOf = (text) =>
-	text.replaceAll("\r\n", "\n").replace(/^---\n[\s\S]*?\n---\n/, "");
-
-/** Whether the kept answer `last` asks for changes and nothing changed since: the contract
-    `artifact` reads the same, or the commit is one it was about. A session's own "Approve"
-    names no contract, so then it may be to another slice, and does not lift this no. A no
-    that does not say what it was about (kept by an older odin) is taken as such a one. */
-export const isNoToThis = (last, { artifact, kind, isIn }) => {
-	if (!isRequestForChanges(last)) return false;
-	const { commits, contracts = {} } = last.decision;
-	if (kind !== "approve") return commits === undefined || isIn(commits);
-	const text = askedText(contracts, artifact);
-	return (
-		text === undefined ||
-		bodyOf(text) === bodyOf(readFileSync(artifact, "utf-8"))
-	);
-};
+const namesNothing = ({ header, mark }) =>
+	!isQuestionId(header) && mark === null;
 
 /** Why nothing may be recorded on the answer `last`, which nothing kept: it is to a
-    decision of `odin run`, or a no. Null when it is neither. */
+    decision of `odin run`, or a no whose question names nothing, so it may be to this. Null
+    when it is neither. */
 export const rawNote = (last) => {
 	// How a step goes on is no yes or no to anything; a question beside it still counts.
 	const pending = answeredIn(last).find(
@@ -117,23 +133,12 @@ export const rawNote = (last) => {
 			? `${start}: ${askAgain()}`
 			: `${start}: give it with odin run --answer-to=${id} --answer="<label>" first, then record it again. When odin run says that no decision has that id now, ${askAgain()}`;
 	}
-	return isRequestForChanges(last)
-		? `the last human answer in ${last.worktree} asks for changes; ask again before anything is recorded`
-		: null;
+	const isNo = answeredIn(last).some(
+		(one) => namesNothing(one) && isPicked(one, "changes"),
+	);
+	return isNo ? noNote(last) : null;
 };
 
-/** Why the worktree's own answer `last` proves nothing although it is neither a no nor to
-    what is recorded, or null when it counts: the answer to a session's own question. */
-export const otherNote = (last) => {
-	const answered = answeredIn(last);
-	const start = "the last human answer in this worktree";
-	if (
-		answered.length > 0 &&
-		answered.every(({ answer }) => isStepChoice(answer))
-	)
-		return `${start} only says how a step of odin run goes on`;
-	if (last.decision !== undefined) return `${start} was to another decision`;
-	return answered.some(({ header }) => isOverlapId(header))
-		? `${start} was to an overlap question of odin run`
-		: null;
-};
+/** Why nothing may be recorded on the no `last`. */
+export const noNote = ({ worktree }) =>
+	`the last human answer in ${worktree} asks for changes; ask again before anything is recorded`;

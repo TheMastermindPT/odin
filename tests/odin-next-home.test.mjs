@@ -15,7 +15,6 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
-import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import {
 	approved,
@@ -33,6 +32,7 @@ import {
 	validation,
 	world,
 } from "./helpers/next-fixtures.mjs";
+import { recordAcceptance } from "./helpers/said-yes.mjs";
 import { git, ignoredOdinRepo, put, status, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 

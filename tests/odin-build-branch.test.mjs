@@ -7,13 +7,10 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import {
-	checkApproval,
-	inspectApproval,
-	recordApproval,
-} from "../skills/_shared/approval.mjs";
+import { checkApproval, inspectApproval } from "../skills/_shared/approval.mjs";
 import { readArtifacts } from "../src/status-artifacts.ts";
 import { pickFeature } from "../src/status-read.ts";
+import { recordApproval } from "./helpers/said-yes.mjs";
 import {
 	featureFile,
 	git,

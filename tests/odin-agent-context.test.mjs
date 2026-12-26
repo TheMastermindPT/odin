@@ -8,8 +8,6 @@
 
 import { existsSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
-import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
-import { recordApproval } from "../skills/_shared/approval.mjs";
 import { runPreflight } from "../skills/_shared/slice-preflight.mjs";
 import { runCli } from "../src/cli.ts";
 import {
@@ -19,6 +17,7 @@ import {
 	statusNext,
 } from "../src/next-step.ts";
 import { redAt } from "./helpers/next-fixtures.mjs";
+import { recordAcceptance, recordApproval } from "./helpers/said-yes.mjs";
 import { featureFile, git, initRepo, put, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 

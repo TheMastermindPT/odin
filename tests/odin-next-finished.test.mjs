@@ -6,7 +6,6 @@
 // branch that lives on (renamed), or a branch that is not the integration branch.
 
 import { afterEach, describe, expect, it } from "vitest";
-import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import {
 	approved,
 	INTENT,
@@ -18,6 +17,7 @@ import {
 	sliceText,
 	world,
 } from "./helpers/next-fixtures.mjs";
+import { recordAcceptance } from "./helpers/said-yes.mjs";
 import { git, put, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 

@@ -1,8 +1,10 @@
-// approve.ts — `odin approve check|record <path> [--slice <id>]...`: approval.mjs in-process,
-// as an action command (no verdict). `data.decision` is keep (exit 0), ask (exit 1, with
-// the `changes` to show the developer verbatim), invalid (exit 1, with the validation
-// `errors`) or recorded (exit 0, with the approved `copy` and `content_hash`, and the
-// `provenance` the sidecar keeps, or null with `provenance_note` saying why). A check
+// approve.ts — `odin approve check|record <path> [--slice <id>]... [--build]`: approval.mjs
+// in-process, as an action command (no verdict). `data.decision` is keep (exit 0), ask (exit
+// 1, with the `changes` to show the developer verbatim and the `question` to ask, which
+// `--build` makes ask for the build too), invalid (exit 1, with the validation `errors`) or
+// recorded (exit 0, with the approved `copy` and `content_hash`, and the `provenance` the
+// sidecar keeps, or null with `provenance_note` outside git). A record without the
+// developer's yes to just this file is an ask too: nothing is written. A check
 // validates before it says ask, as record would with the same `--slice` options. The
 // validator's warnings are `warning: ` diagnostics. A broken
 // call (unreadable file, a tampered approved copy, git failing) is exit 2, and so is a
@@ -30,7 +32,7 @@ import { hasChoices } from "./night-choices.ts";
 import { askFor, choiceStop } from "./night-notes.ts";
 import { readStatus } from "./status-read.ts";
 
-const USAGE = "odin approve check|record <path> [--slice <id>]...";
+const USAGE = "odin approve check|record <path> [--slice <id>]... [--build]";
 
 const ACTIONS = ["check", "record"] as const;
 type Action = (typeof ACTIONS)[number];
@@ -64,6 +66,17 @@ export const PROVENANCE = schema.object({
 	),
 });
 
+/** A question for the developer, or null (also `odin accept`). */
+export const QUESTION = nullable(
+	schema.object({
+		header: schema.string(),
+		question: schema.string(),
+		options: schema.array(
+			schema.object({ label: schema.string(), description: schema.string() }),
+		),
+	}),
+);
+
 const DATA_SCHEMA = schema.oneOf(
 	decisionSchema("keep", COPY),
 	decisionSchema("recorded", {
@@ -71,7 +84,11 @@ const DATA_SCHEMA = schema.oneOf(
 		provenance: nullable(PROVENANCE),
 		provenance_note: nullable(schema.string()),
 	}),
-	decisionSchema("ask", { reason: schema.string(), changes: LIST }),
+	decisionSchema("ask", {
+		reason: schema.string(),
+		changes: LIST,
+		question: QUESTION,
+	}),
 	decisionSchema("invalid", { errors: LIST }),
 );
 
@@ -102,6 +119,7 @@ const resultFor = (artifact: string, result: ApprovalResult): CommandResult => {
 			return ok(1, `ask the developer: ${result.reason}`, {
 				reason: result.reason,
 				changes: [...result.changes],
+				question: result.question,
 			});
 		case "invalid":
 			return ok(1, `invalid: ${result.errors.length} validation error(s)`, {
@@ -114,6 +132,7 @@ const resultFor = (artifact: string, result: ApprovalResult): CommandResult => {
 const parse = (args: readonly string[]) => {
 	const { values, positionals } = parseCall(args, {
 		slice: { type: "string", multiple: true },
+		build: { type: "boolean" },
 	});
 	requirePositionals(positionals, 2, "check|record and <path>");
 	const [action, file] = positionals;
@@ -121,7 +140,8 @@ const parse = (args: readonly string[]) => {
 		throw new UsageError(
 			`unknown action: ${action} (expected check or record)`,
 		);
-	return { action, file, slices: values.slice ?? [] };
+	const options = { isBuild: values.build === true };
+	return { action, file, slices: values.slice ?? [], options };
 };
 
 /** Why the slice file `artifact` may not be approved yet: a product choice that the night
@@ -145,12 +165,12 @@ export const approveCommand: Command = {
 	judges: false,
 	dataSchema: DATA_SCHEMA,
 	run: (args, { cwd }) => {
-		const { action, file, slices } = parse(args);
+		const { action, file, slices, options } = parse(args);
 		const artifact = approvalFile(file, cwd);
 		if (action === "check")
-			return resultFor(artifact, checkApproval(artifact, cwd, slices));
+			return resultFor(artifact, checkApproval(artifact, cwd, slices, options));
 		const refusal = choiceRefusal(artifact);
 		if (refusal !== null) throw new Error(refusal);
-		return resultFor(artifact, recordApproval(artifact, slices, cwd));
+		return resultFor(artifact, recordApproval(artifact, slices, cwd, options));
 	},
 };

@@ -163,7 +163,7 @@ const answerInWindow = (cwd, questions, ...labels) => {
 };
 
 const APPROVAL = {
-	question: "Approve the contract?",
+	question: "Approve the contract alpha/intent?",
 	header: "Contract",
 	multiSelect: false,
 	options: [{ label: "Approve" }, { label: "Change" }],

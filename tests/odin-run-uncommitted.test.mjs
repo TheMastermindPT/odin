@@ -16,7 +16,6 @@ import {
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { provenanceFor } from "../skills/_shared/approval.mjs";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import { toEnvelope } from "../src/contract.ts";
@@ -33,6 +32,7 @@ import {
 	withRunner,
 	world,
 } from "./helpers/next-fixtures.mjs";
+import { recordAcceptance } from "./helpers/said-yes.mjs";
 import { commonDirOf, git, gitDirOf, put, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
@@ -573,7 +573,7 @@ describe("a file of another window stays its own, whatever led to the new sessio
 
 describe("the answer says how a step goes on, and nothing else", () => {
 	const APPROVAL = {
-		question: "Approve the contract?",
+		question: "Approve the contract alpha/intent?",
 		header: "Contract",
 		multiSelect: false,
 		options: [{ label: "Approve" }, { label: "Change" }],

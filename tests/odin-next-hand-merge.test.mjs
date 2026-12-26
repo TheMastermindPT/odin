@@ -13,7 +13,6 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import { shellWords } from "../skills/_shared/shell-word.mjs";
 import { gitStateAt, suiteRunsFile } from "../skills/_shared/suite-runs.mjs";
@@ -36,6 +35,7 @@ import {
 	validation,
 } from "./helpers/next-fixtures.mjs";
 import { run } from "./helpers/run-window.mjs";
+import { recordAcceptance } from "./helpers/said-yes.mjs";
 import { git, ignoredOdinRepo, put, status, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 

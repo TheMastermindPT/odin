@@ -7,9 +7,9 @@
 
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { recordApproval } from "../../skills/_shared/approval.mjs";
 import { shellWords } from "../../skills/_shared/shell-word.mjs";
 import { runCli } from "../../src/cli.ts";
+import { recordApproval } from "./said-yes.mjs";
 import { commonDirOf, git, ignoredOdinRepo, put } from "./status.mjs";
 
 export const FEATURE = ".odin/artifacts/features/alpha";

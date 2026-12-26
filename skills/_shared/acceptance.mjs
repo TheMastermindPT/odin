@@ -12,7 +12,8 @@
 // that governed then, `build_branch` the local branch that held the commit then (the
 // slice's `build_branch:`, which must be one, else the checked-out branch, else the only one that has it;
 // null when none can be told). `recorded_at` and `provenance` follow approval.mjs's rules:
-// the latest record governs, two different ones equally late are a tie. A record made
+// the latest record governs, two different ones equally late are a tie. Records of an older
+// odin may have no provenance, or one that is to another question: they stay valid. A record made
 // later from written evidence (`--evidence <path:line>`) has no provenance and says where
 // the developer's acceptance is written. `unproven` is `{ proofs, reason }`, the proofs the
 // developer knowingly accepted without and why they could not be made; a record without it
@@ -42,6 +43,7 @@ import {
 } from "./approval.mjs";
 import { approvedCopyDir, evidenceDirs } from "./approval-copies.mjs";
 import { inspectApproval, latestOf, sidecarTime } from "./approval-match.mjs";
+import { acceptQuestion } from "./bound-question.mjs";
 import { git } from "./commit-marks.mjs";
 import { parseFrontmatter } from "./frontmatter.mjs";
 import { isNightSession } from "./night-own.mjs";
@@ -311,16 +313,16 @@ const isWrittenLine = (place, root) => {
 };
 
 /** Where the acceptance came from: the `answer` that the caller matched with its own
-    question, else the human answer of this worktree (provenanceFor), or, with `evidence`
+    question, else the human answer to just this (provenanceFor), or, with `evidence`
     (`<path:line>`), what was written down when the developer accepted. That one never
     claims a human answer, however fresh the last one is: it was to another question. In a
     session of the night (night-own.mjs) neither of those two stands in for the answer that
     `odin run` kept. */
-const originOf = (artifact, root, { evidence, answer, ...clock }) => {
+const originOf = (artifact, root, { evidence, answer, ...about }) => {
 	const onlyKept = isNightSession(artifact, root);
 	if (answer !== undefined && !onlyKept) return provenanceOf(answer);
 	if (evidence === undefined || onlyKept)
-		return provenanceFor(artifact, root, { ...clock, kind: "accept" });
+		return provenanceFor(artifact, root, { ...about, kind: "accept" });
 	if (!isWrittenLine(evidence, root))
 		throw new Error(
 			`--evidence ${evidence} is not <path:line> of a written line`,
@@ -339,10 +341,12 @@ const isApprovedBetween = ({ provenance, question_at }, approvedAt) =>
 	Date.parse(question_at) < approvedAt &&
 	Date.parse(provenance?.asked_at) > approvedAt;
 
-const refused = (reason, changes = []) => ({
+/** `question`: what to ask the developer, as Odin writes it, or null for nothing. */
+const refused = (reason, changes = [], question = null) => ({
 	decision: "refused",
 	reason,
 	changes,
+	question,
 });
 
 /** What recordAcceptance would record for the slice file `artifact` (absolute) at `rev`,
@@ -370,17 +374,18 @@ export const planAcceptance = (artifact, rev, root = process.cwd()) => {
 
 /** Record that the developer accepted the slice file `artifact` as built at `rev`:
     `{ decision: "recorded", path, record }`, planAcceptance's refusal, or a refusal when
-    the contract was approved between the developer's last question and its answer
-    (isApprovedBetween), or that answer, given through `odin run`, was about commits that
-    do not hold this one, or was not given to it yet (answer-scope.mjs); it throws as planAcceptance does. `root` is the caller's folder; `options` holds `evidence` (originOf),
-    `unproven` (what the developer accepted without, `{ proofs, reason }`), `answer` (the
-    human answer to the question that asked for that) and, for tests, provenanceFor's
-    clock. */
+    the developer gave no yes to just this slice at this commit (provenanceFor), with the
+    `question` to ask when nobody answered one, or when the contract was approved between
+    their last question and its answer (isApprovedBetween); it throws as planAcceptance does.
+    `root` is the caller's folder; `options` holds `evidence` (originOf), `notes` (what the
+    question tells the developer beside the slice), `unproven` (what they accepted without,
+    `{ proofs, reason }`), `answer` (the human answer to the question that asked for that)
+    and, for tests, provenanceFor's clock. */
 export const recordAcceptance = (
 	artifact,
 	rev,
 	root = process.cwd(),
-	{ unproven, ...options } = {},
+	{ unproven, notes, ...options } = {},
 ) => {
 	const plan = planAcceptance(artifact, rev, root);
 	if (plan.decision === "refused") return plan;
@@ -388,9 +393,12 @@ export const recordAcceptance = (
 	const recordedAt = plan.at.toISOString();
 	const isIn = (commits) =>
 		commits.some((tip) => isAncestor(plan.worktree, commit, tip));
-	const origin = originOf(artifact, root, { ...options, isIn });
+	const { hash, at: since } = contract;
+	const bound = [acceptQuestion({ artifact, hash, commit, notes })];
+	const about = { isIn, bound, commit, since };
+	const origin = originOf(artifact, root, { ...options, ...about });
 	const { provenance, note } = origin;
-	if (origin.isRefused) return refused(note);
+	if (origin.isRefused) return refused(note, [], origin.question);
 	// The question may have been about the contract before this one.
 	if (isApprovedBetween(origin, contract.at))
 		return refused(

@@ -179,7 +179,7 @@ describe.each(FROM)("an approval, asked in the window at %s", (from) => {
 			expect(question).not.toContain(INTENT);
 			kept(w, from, data, "1. Approve");
 			const intent = `${w.main}/${INTENT}`;
-			expect(recordApproval(intent, ["alpha"], w[from]).provenance).toBe(null);
+			expect(recordApproval(intent, ["alpha"], w[from]).decision).toBe("ask");
 		},
 		TIMEOUT,
 	);
@@ -317,12 +317,13 @@ describe.each(FROM)("an approval, asked in the window at %s", (from) => {
 	);
 });
 
-/** A panel of a session's own, which `odin run` knows nothing of. */
-const ownPanel = (yes) =>
+/** A panel of a session's own, which `odin run` knows nothing of. It says what it is about
+    only when `what` names it. */
+const ownPanel = (yes, what = "s1") =>
 	JSON.stringify({
 		questions: [
 			{
-				question: `${yes} s1?`,
+				question: `${yes} ${what}?`,
 				header: yes,
 				options: [{ label: yes }, { label: "Request changes" }],
 			},
@@ -378,7 +379,7 @@ describe.each(FROM)("a newer answer in the window at %s", (from) => {
 	);
 
 	it(
-		"a session's own Approve of the text of now lifts a kept no and a kept yes to an older text",
+		"a session's own Approve that names the slice lifts a kept no and a kept yes to an older text",
 		() => {
 			for (const label of ["1. Approve", "2. Request changes"]) {
 				const w = twoWorktrees(temp());
@@ -387,6 +388,9 @@ describe.each(FROM)("a newer answer in the window at %s", (from) => {
 				answered(w[from], "window", GAMES, "Old");
 				expect(record(w, from).decision, label).toBe("ask");
 				answered(w[from], "window", ownPanel("Approve"), "Approve");
+				expect(record(w, from).decision, label).toBe("ask");
+				const named = ownPanel("Approve", "alpha/01-s1");
+				answered(w[from], "window", named, "Approve");
 				expect(record(w, from), label).toMatchObject({
 					decision: "recorded",
 					provenance: { questions: [{ header: "Approve" }] },
@@ -397,7 +401,7 @@ describe.each(FROM)("a newer answer in the window at %s", (from) => {
 	);
 
 	it(
-		"a session's own Approve lifts no kept no to the same text, nor from where another slice runs",
+		"a session's own Approve that names nothing lifts no kept no, wherever it was given",
 		() => {
 			const w = twoWorktrees(temp());
 			kept(w, from, askedOn(w, from, textOf("B1")), "2. Request changes");
@@ -418,11 +422,14 @@ describe.each(FROM)("a newer answer in the window at %s", (from) => {
 	);
 
 	it(
-		"with no approval kept, a session's own question counts as always",
+		"with no approval kept, a session's own question counts when it names the slice",
 		() => {
 			const w = twoWorktrees(temp());
 			writeFileSync(sliceOf(w), textOf("B1"));
 			answered(w[from], "window", ownPanel("Approve"), "Approve");
+			expect(record(w, from).decision).toBe("ask");
+			const named = ownPanel("Approve", S1);
+			answered(w[from], "window", named, "Approve");
 			expect(record(w, from)).toMatchObject({
 				decision: "recorded",
 				provenance: { questions: [{ header: "Approve" }] },
@@ -541,7 +548,7 @@ describe("what changes nothing about a yes", () => {
 			expect(record(w, "dir").provenance?.questions[0].header).toBe(data.id);
 			// Nobody was asked about that one.
 			const s2 = recordApproval(other, ["two-v1"], w.dir);
-			expect(s2.provenance).toBe(null);
+			expect(s2.decision).toBe("ask");
 		},
 		TIMEOUT,
 	);
@@ -583,7 +590,7 @@ describe.each(FROM)(
 						decision: "recorded",
 						provenance: { questions: [{ header: data.id }] },
 					});
-				expect(recordIn(w, S2, "two-v1").provenance).toBe(null);
+				expect(recordIn(w, S2, "two-v1").decision).toBe("ask");
 			},
 			TIMEOUT,
 		);
@@ -698,7 +705,8 @@ describe("an answer that says no", () => {
 				reason,
 			});
 			expect(record(w, "dir")).toMatchObject({ decision: "ask", reason });
-			answered(w.dir, "window", own, "Accept");
+			const what = `alpha/01-s1 at ${git(w.dir, "rev-parse", "HEAD")}`;
+			answered(w.dir, "window", ownPanel("Accept", what), "Accept");
 			const yes = recordAcceptance(sliceOf(w), "HEAD", w.dir);
 			expect(yes.record.provenance).not.toBe(null);
 		},

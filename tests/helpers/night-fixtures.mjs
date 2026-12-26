@@ -6,7 +6,6 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect } from "vitest";
-import { recordApproval } from "../../skills/_shared/approval.mjs";
 import { contractHash } from "../../skills/_shared/test-contract.mjs";
 import { RunLog } from "../../src/run-log.ts";
 import { openTrial } from "../../src/run-trial.ts";
@@ -28,6 +27,7 @@ import {
 	run,
 	twoWorktrees,
 } from "./run-window.mjs";
+import { recordApproval } from "./said-yes.mjs";
 import { git, put } from "./status.mjs";
 
 export const TRIAL = "trial/alpha-s2";

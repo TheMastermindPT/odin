@@ -239,18 +239,23 @@ describe("the contract changes while a question waits", () => {
 		() => {
 			const w = toBuild();
 			const accepted = () => recordAcceptance(`${w.main}/${S1}`, "HEAD", w.dir);
-			const question = ask("Accept s1?", "Accept", "Request changes");
+			const question = () =>
+				ask(
+					`Accept alpha/01-s1 at ${git(w.dir, "rev-parse", "HEAD")}?`,
+					"Accept",
+					"Request changes",
+				);
 			run(
 				w,
 				[],
 				[
 					() => w.claude.called(1),
 					() => build(w),
-					() => w.claude.end(question),
+					() => w.claude.end(question()),
 				],
 			);
 			approve(w, "It works twice.");
-			run(w, ["--answer=Accept"], turn(w, 2, question));
+			run(w, ["--answer=Accept"], turn(w, 2, question()));
 			expect(accepted()).toMatchObject({
 				decision: "refused",
 				reason: expect.stringMatching(/approved after .* was asked/),

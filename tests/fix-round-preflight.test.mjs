@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { onYesTo } from "./helpers/said-yes.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -170,13 +171,8 @@ describe("deep-review fix round preflight in the feature layout", () => {
 		() => {
 			const r = fixRound();
 			put(r.repo, FEATURE_SLICE, `${FRONTMATTER}${SLICE_BODY}`);
-			const recorded = odin(
-				r.repo,
-				"approve",
-				"record",
-				FEATURE_SLICE,
-				"--slice",
-				"S1",
+			const recorded = onYesTo(join(r.repo, FEATURE_SLICE), r.repo, () =>
+				odin(r.repo, "approve", "record", FEATURE_SLICE, "--slice", "S1"),
 			);
 			expect(recorded.env.data.decision).toBe("recorded");
 			expect(recorded.env.data.copy.replaceAll("\\", "/")).toContain(

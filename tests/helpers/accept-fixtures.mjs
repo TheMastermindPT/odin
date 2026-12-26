@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect } from "vitest";
+import { marksOf } from "../../skills/_shared/bound-question.mjs";
 import { acceptCommand } from "../../src/accept.ts";
 import { envelopeSchema } from "../../src/contract.ts";
 import { validate } from "./json-schema.ts";
@@ -44,20 +45,27 @@ export const answer = (
 	question,
 	picked,
 	{ ago = 0, session = "session", worktree = dir } = {},
-) =>
-	put(
+) => {
+	const questions = [
+		{
+			header: "Checkpoint",
+			question_sha256: createHash("sha256").update(question).digest("hex"),
+			answer: picked,
+		},
+	];
+	return put(
 		gitDirOf(dir),
 		"odin/last-answer.json",
 		JSON.stringify({
 			at: new Date(Date.now() - ago).toISOString(),
 			session_id: session,
 			worktree,
-			questions: [
-				{
-					header: "Checkpoint",
-					question_sha256: createHash("sha256").update(question).digest("hex"),
-					answer: picked,
-				},
-			],
+			questions,
+			...marksOf([{ question }], questions),
 		}),
 	);
+};
+
+/** The developer's yes in the window at `dir` to slice s1 of alpha at `commit`. */
+export const yesTo = (dir, commit) =>
+	answer(dir, `Accept alpha/01-s1 at ${commit}?`, "Accept");

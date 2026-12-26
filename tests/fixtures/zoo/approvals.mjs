@@ -5,7 +5,8 @@
 // own, and with core.autocrlf=true every text file is CRLF.
 
 import { rmSync, utimesSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
+import { onYesTo } from "../../helpers/said-yes.mjs";
 import { gitIn, odinIn, repoHandles, zooFolder, zooRepo } from "./repo.mjs";
 
 export const APPROVED_SLICE = ".odin/artifacts/features/zoo/slices/01-s1.md";
@@ -36,9 +37,12 @@ status: in-progress
 export const FIRST = "failure";
 export const SECOND = "refused";
 
-/** `odin approve <action> <path>` in `dir`: exit code and the envelope's data. */
+/** `odin approve <action> <path>` in `dir`, a record on the developer's yes to it: exit code
+    and the envelope's data. */
 export const approve = (dir, action, path = APPROVED_SLICE) => {
-	const res = odinIn(dir, ["approve", action, path]);
+	const call = () => odinIn(dir, ["approve", action, path]);
+	const res =
+		action === "record" ? onYesTo(resolve(dir, path), dir, call) : call();
 	return { status: res.status, envelope: res.envelope() };
 };
 

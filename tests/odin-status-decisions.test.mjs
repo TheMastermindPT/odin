@@ -14,14 +14,13 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
-import { recordApproval } from "../skills/_shared/approval.mjs";
 import { runCli } from "../src/cli.ts";
 import { envelopeSchema } from "../src/contract.ts";
 import { statusCommand } from "../src/status.ts";
 import { answer } from "./helpers/accept-fixtures.mjs";
 import { danglingLink } from "./helpers/dangling-link.mjs";
 import { validate } from "./helpers/json-schema.ts";
+import { recordAcceptance, recordApproval } from "./helpers/said-yes.mjs";
 import {
 	FEATURES,
 	featureFile,

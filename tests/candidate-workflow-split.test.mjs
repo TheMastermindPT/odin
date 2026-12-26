@@ -35,7 +35,8 @@ const MOVED_BLOCKS = [
 	["skills/_shared/odin-commands.md", 541, 563],
 	["skills/_shared/maps-and-guidance.md", 78, 78],
 	["skills/_shared/briefs-and-approvals.md", 88, 95],
-	["skills/_shared/briefs-and-approvals.md", 102, 147],
+	["skills/_shared/briefs-and-approvals.md", 102, 121],
+	["skills/_shared/briefs-and-approvals.md", 125, 147],
 	["skills/_shared/review-and-integration.md", 250, 256],
 	["skills/_shared/review-and-integration.md", 266, 272],
 	["skills/_shared/review-and-integration.md", 340, 368],
@@ -63,6 +64,8 @@ const MOVED_BLOCKS = [
 // and worktree, and the fix-round cap stops for blockers only (candidate-workflow.test.mjs
 // and deep-review-lanes.test.mjs pin the cap).
 const REWORDED_BLOCKS = [
+	// Whose yes an approval is recorded on (approval-provenance-prose.test.mjs pins it).
+	[123, 123],
 	[176, 178],
 	[196, 196],
 	[199, 200],

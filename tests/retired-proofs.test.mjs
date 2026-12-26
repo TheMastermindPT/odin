@@ -11,7 +11,6 @@ import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { recordApproval } from "../skills/_shared/approval.mjs";
 import {
 	clean,
 	EVIDENCE,
@@ -32,6 +31,7 @@ import {
 	twoSlices,
 } from "./helpers/earlier-slices.mjs";
 import { validate } from "./helpers/json-schema.ts";
+import { recordApproval } from "./helpers/said-yes.mjs";
 import { git, put } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 

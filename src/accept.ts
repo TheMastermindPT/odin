@@ -2,9 +2,12 @@
 // action command (no verdict): the developer accepted this built revision of a slice.
 // `data.decision` is recorded (exit 0, with the new `record` file, the full `commit`,
 // the `contract_hash` it was accepted under and the `provenance` the record keeps, or
-// null with `provenance_note` saying why) or refused (exit 1, nothing written: no
-// approval of the slice's contract holds, with the `changes` since the approved copy, its
-// `build_branch` is no local branch that holds the commit, or a proof is missing).
+// null with `provenance_note` for one from written evidence) or refused (exit 1, nothing
+// written: no approval of the slice's contract holds, with the `changes` since the approved
+// copy, its `build_branch` is no local branch that holds the commit, a proof is missing, or
+// the developer gave no yes to just this slice at this commit). For that last one
+// `data.question` is the question to ask, with an id as its header (bound-question.mjs);
+// `--check` gives it too once it says `ready`.
 //
 // The proofs (accept-gate.ts): the proof record must show a passing preflight and every
 // red and pin it lists proven for this slice at this commit, with or without `--commit`
@@ -45,12 +48,16 @@ import {
 } from "../skills/_shared/acceptance.mjs";
 import { approvalFile, type LastAnswer } from "../skills/_shared/approval.mjs";
 import {
+	acceptQuestion,
+	type Question,
+} from "../skills/_shared/bound-question.mjs";
+import {
 	type AcceptPlace,
 	missingAt,
 	waivedBy,
 	waiverQuestion,
 } from "./accept-gate.ts";
-import { PROVENANCE } from "./approve.ts";
+import { PROVENANCE, QUESTION } from "./approve.ts";
 import { parseCall } from "./args.ts";
 import { fillContext } from "./call-context.ts";
 import {
@@ -89,6 +96,7 @@ const DATA_SCHEMA = schema.oneOf(
 		slice_file: str(),
 		commit: str(),
 		decision_notes: schema.array(str()),
+		question: QUESTION,
 	}),
 	schema.object({
 		decision: schema.constant("refused"),
@@ -102,16 +110,7 @@ const DATA_SCHEMA = schema.oneOf(
 				schema.object({ what: str(), settled_by: schema.integer() }),
 			),
 		),
-		question: schema.oneOf(
-			schema.object({
-				header: str(),
-				question: str(),
-				options: schema.array(
-					schema.object({ label: str(), description: str() }),
-				),
-			}),
-			schema.null(),
-		),
+		question: QUESTION,
 	}),
 );
 
@@ -119,7 +118,7 @@ type Refusal = {
 	readonly reason: string;
 	readonly changes?: readonly string[];
 	readonly owed?: readonly Missing[];
-	readonly question?: ReturnType<typeof waiverQuestion>;
+	readonly question?: Question | null;
 };
 
 /** The missing proofs as printed: each distinct call once, at the first proof it makes;
@@ -239,17 +238,34 @@ type Target = {
 	readonly commit: string;
 };
 
+/** A place whose notes for the developer are known. */
+type Placed = AcceptPlace & { readonly decisionNotes: readonly string[] };
+
+/** The question that asks for the acceptance at `place`, under the contract with `hash`. */
+const toAccept = (
+	{ file: artifact, commit, decisionNotes: notes }: Placed,
+	hash: string,
+): Question => acceptQuestion({ artifact, hash, commit, notes }).question;
+
+/** `--check` found nothing missing: the question to ask, or none when the developer said yes
+    to the gap, which is the acceptance. */
 const ready = (
-	{ file, commit, decisionNotes = [] }: AcceptPlace,
+	place: Placed,
 	waived: Waived | null,
+	hash: string,
 ): CommandResult => ({
 	status: "ok",
 	exitCode: 0,
 	summary: [
-		`ready to accept at ${short(commit)}: ${waived === null ? "every proof is on record" : "the developer accepted the gap"}${decisionNotes.length > 0 ? "." : ""}`,
-		...decisionNotes,
+		`ready to accept at ${short(place.commit)}: ${waived === null ? "every proof is on record" : "the developer accepted the gap"}${place.decisionNotes.length > 0 ? "." : ""}`,
+		...place.decisionNotes,
 	].join(" "),
-	data: { decision: "ready", slice_file: file, commit },
+	data: {
+		decision: "ready",
+		slice_file: place.file,
+		commit: place.commit,
+		question: waived === null ? toAccept(place, hash) : null,
+	},
 });
 
 /** `result` with what the developer must see before they accept (`decision_notes`). */
@@ -287,7 +303,10 @@ const judged = (target: Target, options: Options): CommandResult => {
 		throw new UsageError(
 			`nothing is missing at ${short(commit)}: leave --unproven out`,
 		);
-	const result = withNotes(decided(place, owed, options), decisionNotes);
+	const result = withNotes(
+		decided(place, owed, { ...options, hash: contract.hash }),
+		decisionNotes,
+	);
 	return {
 		...result,
 		diagnostics: [...(result.diagnostics ?? []), ...notes],
@@ -308,19 +327,20 @@ const gapOf = (
 
 /** The decision once the proofs are read: refused, ready, or recorded. */
 const decided = (
-	place: AcceptPlace,
+	place: Placed,
 	owed: readonly Missing[],
-	options: Options,
+	options: Options & { readonly hash: string },
 ): CommandResult => {
 	const { file: sliceFile, commit, cwd } = place;
-	const { unproven: why, evidence } = options;
+	const { unproven: why, evidence, hash } = options;
 	const waived = waivedOf(place, owed, why);
 	if (owed.length > 0 && waived === null) return owedRefusal(place, owed, why);
-	if (options.check) return ready(place, waived);
+	if (options.check) return ready(place, waived, hash);
 	return resultFor(
 		sliceFile,
 		recordAcceptance(sliceFile, commit, cwd, {
 			evidence,
+			notes: place.decisionNotes,
 			...waived,
 			unproven: gapOf(place.kept, waived?.unproven),
 		}),

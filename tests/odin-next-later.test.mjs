@@ -3,7 +3,6 @@
 // base a first slice gets when `main` and `origin/HEAD` are not at one commit.
 
 import { afterEach, describe, expect, it } from "vitest";
-import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { inspectApproval } from "../skills/_shared/approval.mjs";
 import { laterSlices } from "../skills/_shared/later-slices.mjs";
 import { validateArtifact } from "../skills/_shared/validate-artifact.mjs";
@@ -23,6 +22,7 @@ import {
 	sliceText,
 	world,
 } from "./helpers/next-fixtures.mjs";
+import { recordAcceptance } from "./helpers/said-yes.mjs";
 import { git, put, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 

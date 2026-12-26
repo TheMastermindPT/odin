@@ -15,7 +15,7 @@ const read = (path) =>
 const WORKFLOW = "skills/_shared/briefs-and-approvals.md";
 
 const P01 =
-	"Approval records belong only to the session where the human actually answered: a lead or coordinator relays human decisions and never runs `odin approve record` on another agent's behalf. The sidecar records provenance from the latest human answer in that worktree within 15 minutes (option labels and question hashes only, never question or free-text content), or `provenance: null` with `provenance_note` when none is present.";
+	"An approval is recorded only on the developer's own answer to a question that names this very file, at most 15 minutes old: never on a yes that somebody relays or remembers. It counts from the window of the worktree, from that of the main checkout, where a lead may ask, and through `odin run --answer-to`. Without one `odin approve record` refuses (`ask`, exit 1) and prints the question in `data.question` (**The Question That Records**). The sidecar keeps where the yes came from (option labels and question hashes only, never question or free-text content). A record from before this rule, with `provenance: null` or with an answer to something else, stays valid: ask nothing again for it.";
 
 const BEFORE = "the copy, never the file's time, which git does not keep.";
 const AFTER = "Before asking the developer to approve a later version, run";
@@ -28,4 +28,27 @@ describe("W3c S1 approval provenance prose, verbatim", () => {
 		expect(count(text, P01)).toBe(1);
 		expect(text).toContain(`${BEFORE}\n\n${P01}\n\n${AFTER}`);
 	});
+
+	it("the section on the question says how it is asked, and which own question counts", () => {
+		const section = read(WORKFLOW)
+			.split("\n## The Question That Records\n")[1]
+			.split("\n## ")[0]
+			.replaceAll("\n", " ");
+		for (const piece of [
+			"Ask it as it is given: its header, which is its id, and its options in their order with their numbers.",
+			"It counts for each one that its text names as `<feature>/<file name>`",
+			"only with one of these labels word for word",
+			"Any other yes, such as the permission to build a later slice, records nothing",
+		])
+			expect(count(section, piece), piece).toBe(1);
+	});
+
+	it.each(["design", "implement", "revise"])(
+		"%s sends to that section where it asks",
+		(skill) => {
+			expect(read(`skills/${skill}/SKILL.md`)).toContain(
+				"**The Question That Records**",
+			);
+		},
+	);
 });

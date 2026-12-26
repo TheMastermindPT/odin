@@ -1,6 +1,7 @@
 // Types of acceptance.mjs, for src/ and the TypeScript tests (allowJs is off).
 
 import type { LastAnswer, Provenance } from "./approval.mjs";
+import type { Question } from "./bound-question.mjs";
 
 /** One acceptance as it is kept on disk. */
 export type AcceptanceRecord = {
@@ -28,6 +29,8 @@ type AcceptanceRefusal = {
 	readonly decision: "refused";
 	readonly reason: string;
 	readonly changes: readonly string[];
+	/** What to ask the developer, when nobody asked them. */
+	readonly question: Question | null;
 };
 
 export type AcceptanceResult =
@@ -64,6 +67,8 @@ export declare const recordAcceptance: (
 		/** `<path:line>` where the acceptance is written; then no human answer is claimed. */
 		readonly evidence?: string | undefined;
 		readonly unproven?: Unproven | undefined;
+		/** What the question tells the developer beside the slice. */
+		readonly notes?: readonly string[] | undefined;
 		/** The human answer that the caller matched with the very question it asked: the
 		    record comes from this one, and no other is looked for. */
 		readonly answer?: LastAnswer | undefined;

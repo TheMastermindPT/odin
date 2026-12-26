@@ -6,7 +6,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { runCli } from "../src/cli.ts";
 import { addChoice, readChoices, ruleOn } from "../src/night-choices.ts";
 import { whyNoneAbove } from "../src/night-rests.ts";
@@ -25,6 +24,7 @@ import {
 	world,
 } from "./helpers/next-fixtures.mjs";
 import { nightOff, nightOn } from "./helpers/run-window.mjs";
+import { recordAcceptance } from "./helpers/said-yes.mjs";
 import { commonDirOf, put, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 

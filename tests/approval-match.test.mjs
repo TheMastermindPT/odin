@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { checkApproval, recordApproval } from "../skills/_shared/approval.mjs";
+import { checkApproval } from "../skills/_shared/approval.mjs";
 import { approvedCopies } from "../skills/_shared/approval-copies.mjs";
 import {
 	contentHashOf,
@@ -30,6 +30,7 @@ import {
 	stampArtifact,
 	validateArtifact,
 } from "../skills/_shared/validate-artifact.mjs";
+import { recordApproval } from "./helpers/said-yes.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");

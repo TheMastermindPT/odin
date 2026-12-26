@@ -5,10 +5,10 @@
 import { appendFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect } from "vitest";
-import { recordAcceptance } from "../../skills/_shared/acceptance.mjs";
-import { recordApproval } from "../../skills/_shared/approval.mjs";
+import * as approval from "../../skills/_shared/approval.mjs";
 import { runPreflight } from "../../skills/_shared/slice-preflight.mjs";
 import { headOf, repoCopy } from "./repo-copy.ts";
+import { onYesTo, recordAcceptance, recordApproval } from "./said-yes.mjs";
 import { git, initRepo, put, temps } from "./status.mjs";
 
 export const SLICES = ".odin/artifacts/features/demo/slices";
@@ -81,25 +81,12 @@ export const feature = () => {
 	const head = () => headOf(dir);
 	const path = (n) => join(dir, SLICES, `0${n}-s${n}.md`);
 	const write = (n, text) => put(dir, `${SLICES}/0${n}-s${n}.md`, text);
-	/** The developer's answer the cycle hook keeps, fresh, for the next approval. */
-	const answer = () =>
-		put(
-			dir,
-			".git/odin/last-answer.json",
-			JSON.stringify({
-				at: new Date().toISOString(),
-				worktree: dir,
-				session_id: "fixture",
-				questions: [
-					{ header: "Approve", question_sha256: "0".repeat(64), answer: "Yes" },
-				],
-			}),
-		);
+	/** Records the approval of slice `n`: with the developer's yes on record, or, when not
+	    `human`, as an older odin did without one. */
 	const approve = (n, text, { human = true } = {}) => {
 		write(n, text);
-		if (human) answer();
-		else rmSync(join(dir, ".git/odin"), { recursive: true, force: true });
-		const r = recordApproval(path(n), [`s${n}`], dir);
+		const record = human ? approval.recordApproval : recordApproval;
+		const r = onYesTo(path(n), dir, () => record(path(n), [`s${n}`], dir));
 		expect(r).toMatchObject({ decision: "recorded" });
 		return r.copy;
 	};

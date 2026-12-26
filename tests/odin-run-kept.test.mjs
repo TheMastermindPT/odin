@@ -9,7 +9,6 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { provenanceFor } from "../skills/_shared/approval.mjs";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import { validate } from "../src/json-schema-check.ts";
@@ -34,6 +33,7 @@ import {
 	turn,
 	twoWorktrees as worktreesIn,
 } from "./helpers/run-window.mjs";
+import { recordAcceptance } from "./helpers/said-yes.mjs";
 import { commonDirOf, git, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
@@ -459,12 +459,26 @@ describe("an answer that is used too late", () => {
 		"an approval recorded after a long wait: no proof, with the time of the answer and a way on",
 		() => {
 			const w = twoWorktrees();
-			answered(w.dir, "window", GAMES, "Old");
+			const [question] = JSON.parse(GAMES).questions;
+			const own = {
+				...question,
+				question: "Approve alpha/01-s1?",
+				options: [{ label: "Approve" }, { label: "Request changes" }],
+			};
+			answered(
+				w.dir,
+				"window",
+				JSON.stringify({ questions: [own] }),
+				"Approve",
+			);
 			const { at } = answerOf(w.dir);
 			const proof = (now) => provenanceFor(`${w.main}/${S1}`, w.dir, { now });
-			expect(proof(Date.parse(at) + LATE)).toEqual({
+			expect(proof(Date.parse(at) + LATE)).toMatchObject({
 				provenance: null,
-				note: `no human answer in the last 15 min in this worktree; the last one was given at ${at}, too long ago to count: ask the developer again, then record it again`,
+				isRefused: true,
+				note: expect.stringContaining(
+					`; the last one was given at ${at}, too long ago to count: ask them`,
+				),
 			});
 			expect(proof(Date.parse(at)).provenance).not.toBe(null);
 		},

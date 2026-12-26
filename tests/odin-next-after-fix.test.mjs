@@ -12,7 +12,6 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import { decisionOf, planAt } from "../src/run-decision.ts";
@@ -34,6 +33,7 @@ import {
 	sliceText,
 } from "./helpers/next-fixtures.mjs";
 import { run } from "./helpers/run-window.mjs";
+import { recordAcceptance } from "./helpers/said-yes.mjs";
 import {
 	commonDirOf,
 	git,
