@@ -392,6 +392,29 @@ describe("a feature that waits for the developer at night", () => {
 	);
 
 	it(
+		"but not when Claude's usage limit stops the run: it holds for every feature",
+		() => {
+			const w = twoFeatures({ isBegun: true });
+			const at = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000);
+			const month = at.toLocaleString("en", {
+				month: "short",
+				timeZone: "UTC",
+			});
+			const day = `${month} ${at.getUTCDate()}`;
+			const words = `You've hit your weekly limit · resets ${day}, 11pm (UTC)`;
+			const limited = atCall(w, w.first, () =>
+				w.claude.stop({ lines: [result(words, { is_error: true })] }),
+			);
+			const stop = run(w, [], { during: [limited] });
+			expect(stop.exitCode).toBe(2);
+			expect(stop.told).toContain("usage limit");
+			expect(w.claude.calls()).toHaveLength(w.first);
+			expect(stop.said.join("\n")).not.toContain("other is left alone");
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"but not for one that the developer never started",
 		() => {
 			const w = twoFeatures({ isBegun: false });

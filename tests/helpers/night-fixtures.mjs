@@ -115,13 +115,6 @@ export const builtTrial = (root, { review = () => {}, ...options } = {}) => {
 	return { ...w, Z };
 };
 
-/** The night that designs s2 and builds it as a trial, and its commit. */
-export const trialNight = (root) => {
-	const w = waitingWorld(root);
-	const stop = run(w, [], { during: [designs(w, 1), builds(w, 2)] });
-	return { ...w, stop, Z: git(w.dir, "rev-parse", "HEAD") };
-};
-
 export const branchOf = (dir) => git(dir, "branch", "--show-current");
 export const tip = (w, branch) => git(w.main, "rev-parse", branch);
 export const isThere = (w, branch) =>

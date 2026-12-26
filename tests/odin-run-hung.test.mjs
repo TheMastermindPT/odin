@@ -11,6 +11,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { isPidAlive } from "../src/process-alive.ts";
 import { nightPlan } from "../src/run-night.ts";
 import { isOutage, outageWait } from "../src/run-outage.ts";
+import { NightShift } from "../src/run-shift.ts";
+import { readRepo } from "../src/status-git.ts";
 import { result, text } from "./helpers/fake-claude.mjs";
 import { INTENT, S1 } from "./helpers/next-fixtures.mjs";
 import {
@@ -62,21 +64,19 @@ describe("something that a session started runs on after its turn", () => {
 		TIMEOUT,
 	);
 
-	it(
-		"twice in one session is ended twice, and then its turn counts as over",
-		() => {
-			const w = world();
-			const stop = run(w, ["--max-steps", "3"], {
-				during: [1, 2, 3].flatMap((n) => leavesOne(w, n)),
-			});
-			expect(
-				w.claude.calls().map((c) => c.turn),
-				stop.said.join("\n"),
-			).toEqual(["--session-id", "--resume", "--resume"]);
-			expect(stop.data.stopped).toBe("max-steps");
-		},
-		TIMEOUT,
-	);
+	it("is told to one session twice, and then its turn counts as over", () => {
+		const repo = readRepo(world().dir);
+		const quiet = { log: null, named: [], isDry: false, say: () => {} };
+		const shift = new NightShift({ ...quiet, repo, now: Date.now });
+		const told = [1, 2, 3].map(() => shift.hungText("a", "pnpm test"));
+		expect(told).toEqual([
+			expect.stringContaining("pnpm test"),
+			expect.stringContaining("pnpm test"),
+			null,
+		]);
+		expect(shift.hungText("b", "pnpm test")).toContain("pnpm test");
+		expect(shift.hungText("c", null)).toBe(null);
+	});
 
 	it(
 		"by day is waited for, however long",

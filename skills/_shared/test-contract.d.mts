@@ -10,6 +10,9 @@ export declare const contractSections: (
 	text: string,
 ) => readonly ContractSection[];
 
+/** What a behavior bullet says, without its ID; null for any other line. */
+export declare const behaviorText: (line: string) => string | null;
+
 export type ContractTest = { readonly path: string; readonly title?: string };
 
 export type ContractBehavior = {

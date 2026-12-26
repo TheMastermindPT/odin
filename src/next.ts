@@ -42,6 +42,7 @@ import {
 } from "./night-notes.ts";
 import {
 	type FeatureView,
+	isTrial,
 	type SliceView,
 	stoodCommit,
 } from "./status-artifacts.ts";
@@ -154,10 +155,12 @@ const slicesAsked = (
 };
 
 /** The notes on `ask`, and what the question begins with while `branch` is checked out. By
-    day, with nothing of a night to tell, the question stays as it was. */
+    day, with nothing of a night to tell and no trial in the feature, the question stays as
+    it was. */
 const notesTold = (ask: NightAsk, branch: string): Told => {
 	const notes = nightNotes(ask);
-	const lead = notes.length === 0 ? null : nightLead(ask, branch);
+	const isOfNight = notes.length > 0 || ask.feature.slices.some(isTrial);
+	const lead = isOfNight ? nightLead(ask, branch) : null;
 	return lead === null ? { notes } : { notes, night_lead: lead };
 };
 

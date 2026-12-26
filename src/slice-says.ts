@@ -8,12 +8,22 @@
 //
 // Importable: sliceSays.
 
+import {
+	behaviorText,
+	contractSections,
+} from "../skills/_shared/test-contract.mjs";
+
 const lineOf = (name: string): RegExp =>
 	new RegExp(String.raw`^\s*(?:[-*]\s+)?\**${name}:\**\s*(\S.*)$`, "im");
 const DOES = lineOf("Does");
 const TRY = lineOf("Try it");
-const BEHAVIOR = /^\s*[-*]\s+\**B\d+\b[^:\n]*:\**\s*(\S.*)$/m;
 const LONGEST = 240;
+
+/** What the first behavior of the first contract in `text` says. */
+const firstBehavior = (text: string): string | undefined =>
+	contractSections(text)
+		.flatMap(({ body }) => body.map(({ line }) => behaviorText(line)))
+		.find((said) => said !== null) ?? undefined;
 
 /** `text` on one line, short, with an end. */
 const sentence = (text: string): string => {
@@ -25,7 +35,7 @@ const sentence = (text: string): string => {
 
 /** What the slice `id` with the file `text` does, and how to try it. */
 export const sliceSays = (id: string, text: string): string => {
-	const does = (DOES.exec(text) ?? BEHAVIOR.exec(text))?.[1];
+	const does = DOES.exec(text)?.[1] ?? firstBehavior(text);
 	const way = TRY.exec(text)?.[1];
 	return [
 		does === undefined

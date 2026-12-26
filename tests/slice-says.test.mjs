@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { sliceSays } from "../src/slice-says.ts";
 
 const CONTRACT =
-	"### Test Contract: s1-v1\n\n- **B1: adds** the numbers of a list\n  - Example: 1 -> 1.\n";
+	"### Test Contract: s1-v1\n\n- **Behavior B1**: Adds the numbers of a list\n  - Example: 1 -> 1.\n- **Behavior B2**: Subtracts.\n";
 
 describe("sliceSays", () => {
 	it.each([
@@ -22,10 +22,11 @@ describe("sliceSays", () => {
 	});
 
 	it("without them gives the first behavior, and says that the way to try it is missing", () => {
-		const file = "- B1: adds two numbers\n- B2: subtracts\n";
-		expect(sliceSays("s1", file)).toBe(
-			"s1 does this: adds two numbers. Its file does not say how to try it.",
-		);
+		const said =
+			"s1 does this: Adds the numbers of a list. Its file does not say how to try it.";
+		expect(sliceSays("s1", CONTRACT)).toBe(said);
+		const short = CONTRACT.replace("Behavior B1**: Adds", "B1: Adds");
+		expect(sliceSays("s1", short.replace("a list\n", "a list**\n"))).toBe(said);
 		expect(sliceSays("s1", "# Slice\n")).toBe(
 			"s1: its file does not say in one line what it does. Its file does not say how to try it.",
 		);

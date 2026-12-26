@@ -10,7 +10,7 @@
 //
 // A `Test support:` line names test helpers instead of tests (supportFiles).
 //
-// Importable (pure): parseTestContract, contractSections, contractHash, supportFiles,
+// Importable (pure): parseTestContract, contractSections, behaviorText, contractHash, supportFiles,
 // contractProblems, isTestPath.
 
 import { createHash } from "node:crypto";
@@ -25,6 +25,11 @@ const CONTRACT = /^Test Contract:\s*(\S.*)$/;
 // label such as `**Note:**` is never read as a behavior.
 const BEHAVIOR =
 	/^- \*\*(?:Behavior ([A-Za-z0-9-]+)|([A-Za-z]+-?\d[A-Za-z0-9-]*))(?: \(.*?\))?(?:\*\*:|:\*\*|:) (.+)$/;
+/** What a behavior bullet says, without its ID; null for any other line. */
+export const behaviorText = (line) => {
+	const said = BEHAVIOR.exec(line)?.[3];
+	return said === undefined ? null : said.replace(/\*\*\s*$/, "");
+};
 const EXEMPT = /^- \*\*TDD-exempt\*\*/;
 const SUB = /^ {2}- (Tests?|Expected red[^:]*):\s*(.*)$/;
 // One item of the nested list under a `Tests:` sub-bullet, read as its own Test clause.
