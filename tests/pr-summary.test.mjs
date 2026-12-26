@@ -447,6 +447,32 @@ describe("S25 PR summary helper", () => {
 	);
 
 	it(
+		"a body built in a subfolder names files from the top of the checkout",
+		() => {
+			const f = fixtureF();
+			const sub = join(f.dir, "sub");
+			mkdirSync(sub);
+			writeFileSync(join(sub, "v2.md"), "---\nverdict: pass\n---\n");
+			const body = okBody(
+				runHelper(
+					sub,
+					...["--base", f.base, "--design", "../d.md"],
+					...["--review", join(f.dir, "r1.md"), "--validation", "../v.md"],
+					...["--validation", "v2.md"],
+				),
+			);
+			expect(section(body, "## Reviews")).toEqual([
+				"- r1.md: merge_status clear",
+			]);
+			expect(section(body, "## Validation")).toEqual([
+				"- v.md: verdict pass",
+				"- sub/v2.md: verdict pass",
+			]);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
 		"a fix commit is the one with a Review trailer",
 		() => {
 			// S27-fix-commit-review-path, B115 (D31): only the trailer marks a fix commit.

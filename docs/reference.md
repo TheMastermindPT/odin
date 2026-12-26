@@ -200,7 +200,7 @@ Odin ships with **zero npm runtime dependencies** (verified on Windows, Ubuntu, 
 
 Because Odin installs lifecycle hooks in Claude Code, here is everything it runs and writes:
 
-- **Local by default:** Odin has no backend, no analytics, and no remote telemetry endpoints. Outbound actions are strictly opt-in and human-confirmed (`odin cross run`, `odin map publish --apply`, `odin evidence --post`, and `/odin:pr`).
+- **Local by default:** Odin has no backend, no analytics, and no remote telemetry endpoints. Outbound actions are strictly opt-in and human-confirmed (`odin cross run`, `odin map publish --apply`, `odin evidence --post`, and `/odin:pr`). Before `/odin:pr` sends a pull request, its body and title are checked for secrets, private terms, home folders and the folders of this repository on your computer; you decide when a line is meant.
 - **Local state written:**
   - `.odin/` in your repository (artifacts, config, decisions, evidence, guidance, ratchet rules, and Defect Memory lessons). Odin does not commit it; `/odin:init` lets you choose solo-only `.git/info/exclude` or shared team `.gitignore`.
   - Outside `.odin/`, only when you run the command: `docs/maps/<effort>.md` (the map of `/odin:wayfinder`), and `AGENTS.md` with a one-line `CLAUDE.md` beside it at the root and in each folder you confirm (the guides of `/odin:annotate`).

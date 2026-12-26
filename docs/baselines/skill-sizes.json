@@ -106,10 +106,10 @@
 	},
 	{
 		"skill": "pr",
-		"skill_md_bytes": 11984,
+		"skill_md_bytes": 13312,
 		"references_bytes": 0,
-		"total_bytes": 11984,
-		"est_tokens": 2996
+		"total_bytes": 13312,
+		"est_tokens": 3328
 	},
 	{
 		"skill": "research",

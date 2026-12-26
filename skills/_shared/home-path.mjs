@@ -4,11 +4,12 @@
 // RUNNER~1, …), which name no one. tests/no-personal-paths.test.mjs checks the
 // repository with it and `odin scan` reports a hit as its personal-path rule.
 //
-// Importable: HOME_PATH, NEUTRAL, hasPersonalPath.
+// Importable: HOME_PATH, isNeutral, hasPersonalPath.
 
 /** The neutral home-folder names, lower case. */
-export const NEUTRAL = new Set([
+const NEUTRAL = new Set([
 	"dev",
+	"runner",
 	"runneradmin",
 	"runner~1",
 	"user",
@@ -20,8 +21,13 @@ export const NEUTRAL = new Set([
 export const HOME_PATH =
 	/(?:\b[A-Za-z]:[\\/]{1,2}|\/[a-z]\/|(?<![\w.])\/)(?:Users|home)[\\/]{1,2}([^\\/\s"'`<>$*{}(),;…]+)/gi;
 
+/** Does the folder name `name` stand for no one? The punctuation that ends a sentence is
+    no part of it, so dots alone (`/home/...`) are no name at all. */
+export const isNeutral = (name) => {
+	const bare = name.replace(/[.:!?]+$/, "").toLowerCase();
+	return bare === "" || NEUTRAL.has(bare);
+};
+
 /** True when `line` names a home folder whose name is not neutral. */
 export const hasPersonalPath = (line) =>
-	[...line.matchAll(HOME_PATH)].some(
-		([, name]) => !NEUTRAL.has(name.toLowerCase()),
-	);
+	[...line.matchAll(HOME_PATH)].some(([, name]) => !isNeutral(name));

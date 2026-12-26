@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
-import { HOME_PATH, NEUTRAL } from "../skills/_shared/home-path.mjs";
+import { HOME_PATH, isNeutral } from "../skills/_shared/home-path.mjs";
 import { committableFiles } from "./helpers/committable-files.mjs";
 import { git, initRepo } from "./helpers/git-fixtures.mjs";
 import { scaled } from "./helpers/timeout.mjs";
@@ -29,7 +29,7 @@ const personalPaths = (path, text) =>
 		.split(/\r?\n/)
 		.flatMap((line, i) =>
 			[...line.matchAll(HOME_PATH)]
-				.filter(([, name]) => !NEUTRAL.has(name.toLowerCase()))
+				.filter(([, name]) => !isNeutral(name))
 				.map((m) => `${path}:${i + 1}: ${m[0]}`),
 		);
 

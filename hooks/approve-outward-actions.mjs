@@ -53,6 +53,9 @@
 // While `odin night` is on, every ask is a denial instead, and an action that leaves
 // this computer goes on a list, in such a session too (_night-answer.mjs).
 //
+// The question before `gh pr create|new|edit` also says what the last check of its text
+// finds, by line and rule, or that the text was not checked (_pr-text-note.mjs).
+//
 // Output: one `permissionDecision: "ask"` object, reason prefixed
 // `[odin-hook] outward action: ` or `[odin-hook] broken input: `; no output means
 // no opinion. A broken event and any internal error ask as broken input with exit 0
@@ -4701,7 +4704,48 @@ async function answerTo(input) {
 	const reason = decide();
 	if (reason === null) return null;
 	const { windowAnswer } = await import("./_night-answer.mjs");
-	return windowAnswer({ input, reason, outward });
+	const note = await pullRequestNote(input);
+	return windowAnswer({ input, reason, outward, note });
+}
+
+const PULL_REQUEST_TEXT = /^outward action: gh pr (?:create|new|edit)$/i;
+
+/** What the question about the call just decided adds on the text of a pull request
+    (_pr-text-note.mjs), as a function; its code is loaded only for such a call. */
+async function pullRequestNote(input) {
+	const isOne = ({ reason }) => PULL_REQUEST_TEXT.test(reason);
+	// A broken event, which may be no object at all, noted no action.
+	if (!decision.outward.some(isOne)) return () => "";
+	const { prTextNote } = await import("./_pr-text-note.mjs");
+	const { tool_name: tool, tool_input: given, cwd } = input;
+	return () =>
+		prTextNote(() => pullRequestCalls(given.command, SHELL_MODES[tool], cwd));
+}
+
+/** Every `gh pr create|new|edit` that `command` runs itself: `{ words, dir }`, its
+    arguments and the folder it runs in, null when that is not known. */
+function pullRequestCalls(command, mode, cwd) {
+	const calls = [];
+	let place =
+		typeof cwd === "string"
+			? { dir: cwd }
+			: { problem: "the event has no cwd" };
+	for (const segment of tokenize(resolvedCommand(command, mode), mode)) {
+		const words = pullRequestWords(segment, mode);
+		if (words) calls.push({ words, dir: place.dir ?? null });
+		place = placeAfter(segment, mode, place);
+	}
+	return calls;
+}
+
+/** The arguments of the `gh pr create|new|edit` that `segment` runs, or null. */
+function pullRequestWords(segment, mode) {
+	const { words } = segment;
+	const run = runPosition(segment, mode).index;
+	if (commandName(words[run]?.value ?? "") !== "gh") return null;
+	if (!PULL_REQUEST_TEXT.test(ghInvocationReason(words, run + 1) ?? ""))
+		return null;
+	return words.slice(ghPositionals(words, run + 1).second + 1);
 }
 
 async function main() {

@@ -4,7 +4,7 @@
 // Only a `--role review` cross record counts, its envelope honoured; an absolute
 // `--review` path is read as given; a review folder that cannot be read is broken.
 
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { resolveRange } from "../src/evidence-range.ts";
 import { reviewsGate } from "../src/evidence-reviews.ts";
@@ -206,6 +206,26 @@ describe("reviewsGate: evidence inputs", () => {
 			JSON.stringify(crossData(b)),
 		);
 		expect(gateOf(b)).toMatchObject({ state: "passed", detail: "1 store(s)" });
+	});
+
+	// odin#122: the card is read by others.
+	it("names a store it cannot read from the repository on, by its error code", () => {
+		const b = branch();
+		const said = (given: string) => gateOf(b, [given]).why;
+		const missing = "r/in.json: cannot be read (ENOENT)";
+		expect(said("r/in.json")).toBe(missing);
+		expect(said(join(b.dir, "r", "in.md"))).toBe(missing);
+		expect(said("./r/in.json")).toBe(missing);
+		const outside = join(dirname(b.dir), "no-such-folder", "out.json");
+		expect(said(outside)).toBe("out.json: cannot be read (ENOENT)");
+	});
+
+	it("names a corrupt store from the repository on, and quotes nothing of it", () => {
+		const b = branch();
+		const abs = b.put(STORE, "secret words, no JSON\n");
+		const corrupt = { state: "broken", why: `${STORE}: not JSON` };
+		expect(gateOf(b, [abs])).toMatchObject(corrupt);
+		expect(gateOf(b)).toMatchObject(corrupt);
 	});
 
 	const REVIEWS_DIR = ".odin/artifacts/reviews";

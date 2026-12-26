@@ -141,6 +141,14 @@ describe("lineRuleIds", () => {
 		expect(lineRuleIds(["", "home", "dev", "x"].join("/"))).toEqual([]);
 	});
 
+	it("a home folder in prose: dots stand for a name, and a full stop ends one", () => {
+		const home = (name) => `see ${["", "home", name].join("/")}`;
+		for (const name of ["...", "..", "runner", "runner.", "dev:"])
+			expect(lineRuleIds(home(name)), name).toEqual([]);
+		for (const name of ["bob.", "bob.smith", "runners"])
+			expect(lineRuleIds(home(name)), name).toEqual(["personal-path"]);
+	});
+
 	it("a private term matches in any case, its regex characters taken literally", () => {
 		const terms = [privateTermPattern("Acme.Corp+")];
 		expect(lineRuleIds("ship to acme.corp+ today", terms)).toEqual([
