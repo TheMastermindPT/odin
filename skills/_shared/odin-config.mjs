@@ -620,10 +620,13 @@ const runOf = (section) => {
 // one on the other (src/run-trial.ts); 0 builds none.
 // `night.stop_at_week_percent`: from which share of Claude's weekly usage on a night starts
 // nothing new (src/run-week-file.ts); null, none, when left out.
+// `night.command_minutes`: how long a command that `odin queue` runs in the night may take
+// when the call does not say (src/queue-limit.ts).
 const NIGHT_DEFAULTS = {
 	offer_from: null,
 	max_trials: 3,
 	stop_at_week_percent: null,
+	command_minutes: 120,
 };
 export const NIGHT_KEYS = Object.keys(NIGHT_DEFAULTS);
 const NIGHT_EXAMPLE = ` — example: ${JSON.stringify({ offer_from: "23:00", max_trials: 3 })}`;
@@ -638,6 +641,7 @@ const NIGHT_FIELDS = [
 	],
 	wholeNumber("max_trials", 0, MOST_TRIALS),
 	wholeNumber("stop_at_week_percent", 1, 100),
+	wholeNumber("command_minutes", 1, 720),
 ];
 
 /** The checked `night` section, each key left out at its default. */

@@ -168,6 +168,7 @@ const NIGHT = closed("night", NIGHT_KEYS, {
 	offer_from: text(),
 	max_trials: integer(),
 	stop_at_week_percent: integer(),
+	command_minutes: integer(),
 });
 // The ranges of these numbers are the parser's alone.
 const WEEKLY_STEP = closed(

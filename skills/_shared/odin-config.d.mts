@@ -131,6 +131,8 @@ export type NightConfig = {
 	readonly max_trials: number;
 	/** From which share of the week's Claude usage a night starts nothing new; null never. */
 	readonly stop_at_week_percent: number | null;
+	/** How long an `odin queue` of the night may run (minutes). */
+	readonly command_minutes: number;
 };
 
 export type GuidanceMode = "inline" | "shadow";

@@ -14,7 +14,7 @@
 // The tokens the turn used (run-usage.ts), and whether it used a tool, are told once it
 // ended, however (onOver).
 // How long a turn may take is not limited. What it left running after it may be: at night
-// that is ended once it gave no sign for as long as `hungAfter` says, with all that is
+// that is ended once it hangs (run-hung.ts), `hungAfter` without a sign, with all that is
 // under the turn's own process and nothing else. The turn is never silent: what the session says,
 // at most every two minutes; every command that was refused; a question, also while
 // something its turn started still runs; and when nothing was printed
@@ -23,6 +23,7 @@
 // Importable: watchTurn, hasEndedWell, Ended, Work, Unsure, Undelivered, Limited.
 
 import { killTreeAt } from "../skills/_shared/spawn-tree.mjs";
+import { ranAt } from "./process-alive.ts";
 import {
 	type Event,
 	type Host,
@@ -30,6 +31,8 @@ import {
 	Stream,
 	type Turn,
 } from "./run-host.ts";
+import { Leftover } from "./run-hung.ts";
+import { type Failure, outageOf } from "./run-outage.ts";
 import { firstLine, isLimit } from "./run-pause.ts";
 import { joined, questionsIn, wordsOf } from "./run-question.ts";
 import { ASKS_FIRST, answerWith, plain, readable } from "./run-show.ts";
@@ -174,8 +177,25 @@ class Told {
 	hasActed = false;
 	/** The tokens its result says it used; null without them. */
 	usage: Usage | null = null;
+	/** When its process said that it started (ms); NaN when it did not say. */
+	startedAt = Number.NaN;
 	readonly refused: string[] = [];
 	readonly #asked: string[] = [];
+	/** The last words of the model. */
+	#modelText = "";
+	/** The kind of error of Claude Code's own last message, and the status of its result. */
+	#kind: string | null = null;
+	#status: number | null = null;
+	#hasResult = false;
+
+	/** What Claude Code said of the failure; `errors` is what it printed on stderr, which
+	    counts only when it gave no result: a hook may print there too. */
+	failureOf(errors: string): Failure {
+		const own = this.#hasResult ? this.text : errors;
+		const isOfModel = own !== "" && this.#modelText.includes(own);
+		const words = isOfModel ? "" : own;
+		return { status: this.#status, kind: this.#kind, words };
+	}
 
 	get asked(): string | null {
 		return joined(this.#asked);
@@ -192,8 +212,23 @@ class Told {
 		this.news = cut(wordsOf(part.text)) || this.news;
 	}
 
-	#onResult({ is_error, result, subtype, usage }: Event): void {
+	/** Notes who spoke in the message `event`: the model, or Claude Code itself. */
+	#onVoice(event: Event): void {
+		if (event.type !== "assistant") return;
+		if (!isOfModel(event)) {
+			this.#kind = typeof event.error === "string" ? event.error : null;
+			return;
+		}
+		this.#kind = null;
+		for (const { type, text } of partsOf(event))
+			if (type === "text") this.#modelText = String(text);
+	}
+
+	#onResult({ is_error, result, subtype, usage, api_error_status }: Event) {
 		this.isOver = true;
+		this.#hasResult = true;
+		this.#status =
+			typeof api_error_status === "number" ? api_error_status : null;
 		this.usage = tokensOf(usage);
 		this.text = typeof result === "string" ? result.trim() : "";
 		this.#asked.push(...questionsIn(this.text));
@@ -204,7 +239,11 @@ class Told {
 	add(event: Event): void {
 		this.hasStarted ||= isOfClaude(event);
 		this.isReached ||= isOfModel(event);
-		if (event.type === "odin_start") this.pid = Number(event.pid);
+		this.#onVoice(event);
+		if (event.type === "odin_start") {
+			this.pid = Number(event.pid);
+			this.startedAt = Number(event.at);
+		}
 		if (event.type === "odin_exit") this.exit = event;
 		if (event.type === "result") this.#onResult(event);
 		if (event.subtype === "permission_denied")
@@ -226,6 +265,7 @@ class Watcher {
 	#workedAt: number;
 	#lookedAt = 0;
 	#hasStarted = false;
+	readonly #leftover: Leftover;
 
 	constructor(watched: Watched) {
 		this.#w = watched;
@@ -234,6 +274,7 @@ class Watcher {
 		this.#quietAt = watched.now();
 		this.#eventAt = watched.now();
 		this.#workedAt = watched.now();
+		this.#leftover = new Leftover(watched.now());
 	}
 
 	#tellNews(): void {
@@ -272,9 +313,21 @@ class Watcher {
 	}
 
 	#stopped(why: string): Stopped {
-		const { host, turn, goOn } = this.#w;
+		const errors = this.#w.host.errors(this.#w.turn);
+		return Object.assign(this.#stopFor({ why, errors }), {
+			outage: outageOf(this.#told.failureOf(errors)),
+		});
+	}
+
+	#stopFor({
+		why,
+		errors,
+	}: {
+		readonly why: string;
+		readonly errors: string;
+	}): Stopped {
+		const { turn, goOn } = this.#w;
 		const { asked, isReached } = this.#told;
-		const errors = host.errors(turn);
 		const what = `the session stopped before its step was done: ${why}${errors === "" ? "" : ` (${errors})`}`;
 		const detail = [
 			...(asked === null ? [] : ["it had asked:", ...readable(asked)]),
@@ -330,20 +383,50 @@ class Watcher {
 		return { text: wordsOf(text), asked, hung };
 	}
 
-	/** Ends what the turn left running once it gave no sign for too long: only the tree of
-	    the process that this turn is. How the turn ended, or null while that may go on. */
-	#endHung(): Ended | null {
-		const { now, since, say, hungAfter } = this.#w;
-		const { isOver, pid, action } = this.#told;
-		if (!isOver || now() - this.#eventAt < hungAfter()) return null;
+	/** Why what the turn left running hangs (run-hung.ts); null while it does not. */
+	#hungFor(): string | null {
+		const { now, since, hungAfter } = this.#w;
+		const { isOver, pid } = this.#told;
 		if (pid === null || !isRunning(pid, since)) return null;
-		this.#eventAt = now();
+		const why = isOver
+			? this.#leftover.hung({
+					...{ now: now(), pid, eventAt: this.#eventAt },
+					limit: hungAfter(),
+				})
+			: null;
+		if (!isOver || why !== null) this.#leftover.restart(now());
+		return why;
+	}
+
+	/** The pid of this turn while it is still that of its process, else null: the system gives
+	    a pid out again. Nothing is ended unless that is certain. */
+	#ownPid(): number | null {
+		const { pid, startedAt } = this.#told;
+		const isOwn = pid === null ? false : ranAt(pid, startedAt);
+		if (isOwn === true) return pid;
+		// Its own process is gone then, which #gone looks at.
+		if (isOwn === false) this.#told.pid = null;
+		else
+			this.#w.say(
+				`what it left running may hang, and is not ended: nobody can tell whether the process ${pid} is still the one it started`,
+			);
+		return null;
+	}
+
+	/** Ends what the turn left running once it hangs: only the tree of the process that this
+	    turn is. How the turn ended, or null while that may go on. */
+	#endHung(): Ended | null {
+		const { say } = this.#w;
+		const { action } = this.#told;
+		const why = this.#hungFor();
+		const pid = why === null ? null : this.#ownPid();
+		if (pid === null) return null;
 		const { ok, detail } = killTreeAt(pid);
 		if (!ok) {
 			say(`what it left running cannot be ended: ${detail}`);
 			return null;
 		}
-		say(`ended what it left running, which gave no sign for 30 min`);
+		say(`ended what it left running, ${why}`);
 		if (this.#told.failure !== null)
 			throw this.#stopped("what it left running was ended");
 		return this.#result(action);

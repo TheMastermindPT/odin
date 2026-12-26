@@ -72,10 +72,11 @@ const CROSS = {
 };
 
 /** What a session is told while the night is on, with what the run supposes of the slices
-    before its own (`supposed`). */
+    before its own (`supposed`), and how long an `odin queue` may run (queue-limit.ts). */
 export const nightRules = (
 	{ until, cross }: Night,
 	supposed: readonly string[] = [],
+	commandMinutes = 120,
 ): string =>
 	[
 		`The night is on until ${clockOf(until)}: the developer sleeps, and nobody can answer. In this session these rules stand in place of every line of a skill that says to ask the developer, or that only they decide.`,
@@ -88,6 +89,7 @@ export const nightRules = (
 		CROSS[cross ? "yes" : "no"],
 		'(7) Record each choice of rules 1 to 3 when you take it: odin night took --slice <id> --kind <product|finding|procedure> --what "<what was to decide>" --took "<what you took>" --instead "<another option>" --why "<why>" --undo "<what undoing it costs>". Each text has at most 300 characters, in the language that you speak to the developer, in plain words of what they get, not of the code. The developer reads them before they say yes.',
 		"(8) No proof, review or test is left out or shortened because it is night, and a check that is broken never counts as passed.",
+		`(9) A command that odin queue runs is ended after ${commandMinutes} minutes, without a result; its wait in the line does not count. Split a run that needs longer, such as a mutation run, into parts, or give it --time-limit <minutes>.`,
 		'To put work aside, end your turn with the question for the developer, with what was tried and learned in it, and "aside":true beside its questions: ODIN-QUESTION {"aside":true,"questions":[...]}. Do this only when the rules leave the decision to them.',
 		...supposed.map(
 			(what) =>
@@ -134,7 +136,7 @@ export const NIGHT_REPLY =
 /** What a session is told when what it left running was ended; `last` is the last thing it
     did. */
 export const hungTold = (last: string): string =>
-	`Something you started still ran ${HUNG_MIN} minutes after your turn was over, with nothing new from it, so odin run ended it, with all that it had started. The last thing you did: ${last}. What it was to show is not shown: do not take it for passed. See what your step still needs, start nothing in the background without a time limit (odin queue takes --time-limit <minutes>), and finish the step.`;
+	`Something you started still ran long after your turn was over, and it hung: no sign of it for ${HUNG_MIN} minutes, or no end for hours. So odin run ended it, with all that it had started. An odin queue is never ended so. The last thing you did: ${last}. What it was to show is not shown: do not take it for passed. See what your step still needs, start nothing in the background without a time limit (odin queue takes --time-limit <minutes>), and finish the step.`;
 
 /** The questions `asked` as they are kept, and whether the session put them aside. */
 export const asideIn = (

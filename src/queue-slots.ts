@@ -45,7 +45,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { isPidAlive, pidOf, startOf } from "./process-alive.ts";
+import { isPidAlive, pidOf, ranAt } from "./process-alive.ts";
 
 type FilePath = string;
 /** The queue's folder, or a slot's. */
@@ -77,8 +77,6 @@ export type Turn =
 /** The folder of a slot. */
 const SLOT = /^slot-\d+$/;
 const QUIET_MS = 60_000;
-/** How far the system's start time of a process may be off. */
-const START_SLACK_MS = 2_000;
 /** Ended turns that stay, so that a listing made during a deletion still sees one. */
 const KEPT_TURNS = 20;
 
@@ -205,14 +203,6 @@ export const showLife = (held: TurnPath): void =>
 		const now = new Date();
 		utimesSync(signOf(held), now, now);
 	});
-
-/** Whether the process `pid` ran at `time` already; null when nobody can tell. */
-const ranAt = (pid: number, time: number): boolean | null => {
-	if (!isPidAlive(pid)) return false;
-	const start = startOf(pid);
-	if (start === null || Number.isNaN(time)) return null;
-	return start <= time + START_SLACK_MS;
-};
 
 /** Whether a process of the silent turn `held` is still the one that its files mean;
     null when nobody can tell. */

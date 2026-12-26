@@ -625,6 +625,7 @@ class Run {
 	    not when it may still work, nor when a wait lifts it. */
 	#cutOff(step: Step, error: Stopped): Stopped {
 		const ended = this.#endedBadly(step, error);
+		ended.outage = error.outage;
 		const isOther = error instanceof Unsure || error instanceof Limited;
 		this.#cut = isOther ? null : ended;
 		return ended;
@@ -1285,7 +1286,7 @@ class Run {
 	#hasWaited(cut: Stopped | null): boolean {
 		const step = this.#log.newest()?.step;
 		if (cut === null || step === undefined) return false;
-		const wait = this.#shift.brokeOff(cut.message);
+		const wait = this.#shift.brokeOff(cut.outage);
 		if (wait === null) return false;
 		const why = plain(cut.message).replace(/; run odin run .*$/, "");
 		this.#say(step, `${why}; the night tries again in ${tookText(wait)}`);

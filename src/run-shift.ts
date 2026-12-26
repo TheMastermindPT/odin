@@ -15,6 +15,7 @@ import {
 	type Unfinished,
 } from "./run-decision.ts";
 import { isStoppedByHand } from "./run-interrupted.ts";
+import { configOf } from "./run-limit.ts";
 import type { Newest, RunLog, Step } from "./run-log.ts";
 import {
 	BROKEN_WAIT_MS,
@@ -33,7 +34,7 @@ import {
 	nightRules,
 	reviewContract,
 } from "./run-night.ts";
-import { isOutage, outageWait } from "./run-outage.ts";
+import { endedWellSince, type Outage, outageWait } from "./run-outage.ts";
 import { isChangedSince, type Said, standingWord } from "./run-said.ts";
 import type { Plan } from "./run-step.ts";
 import {
@@ -78,6 +79,8 @@ export class NightShift {
 	#broken = 0;
 	/** And how many of them in a row for want of a connection (run-outage.ts). */
 	#outages = 0;
+	/** When the last session broke off (ms); null for none. */
+	#outageAt: number | null = null;
 	/** How often each session was told that something it started hung. */
 	readonly #hung = new Map<string, number>();
 	/** What `odin next` supposed for the step looked up last; empty by day. */
@@ -354,7 +357,10 @@ export class NightShift {
 
 	#nightFor(id: string): string | null {
 		const { night } = this;
-		if (night !== null) return nightRules(night, this.#supposed);
+		if (night !== null) {
+			const { command_minutes } = configOf(this.#run.repo).night;
+			return nightRules(night, this.#supposed, command_minutes);
+		}
 		const { turns } = this.#run.log.read();
 		return turns.some((turn) => turn.step.id === id && turn.isAtNight)
 			? NIGHT_OVER
@@ -395,14 +401,25 @@ export class NightShift {
 	endedWell(): void {
 		this.#broken = 0;
 		this.#outages = 0;
+		this.#outageAt = null;
 	}
 
-	/** Notes a session that broke off with `why`: how long the run waits before it tries
-	    again (ms), or null when it does not. An outage is waited out as long as the night
-	    is on. */
-	brokeOff(why: string): number | null {
+	/** Whether it is an outage: one that only words tell is none once another session of the
+	    repository ended well since the last such end. */
+	#isOutage(outage: Outage): boolean {
+		const { repo, log, now } = this.#run;
+		const since = this.#outageAt;
+		this.#outageAt = now();
+		if (outage !== "words" || since === null) return outage !== null;
+		return !endedWellSince(repo.commonDir, log.root, since);
+	}
+
+	/** Notes a session that broke off, for want of a connection as `outage` says: how long
+	    the run waits before it tries again (ms), or null when it does not. An outage is
+	    waited out as long as the night is on. */
+	brokeOff(outage: Outage): number | null {
 		if (this.night === null) return null;
-		if (isOutage(why)) {
+		if (this.#isOutage(outage)) {
 			this.#outages += 1;
 			// A start that an outage took is no try of its step.
 			this.#count(-1);

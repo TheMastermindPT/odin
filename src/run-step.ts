@@ -26,6 +26,8 @@ import { suiteRun } from "./run-suite.ts";
 export class Stopped extends Error {
 	override name = "Stopped";
 	readonly detail: readonly string[];
+	/** Whether a session broke off for want of a connection (run-outage.ts). */
+	outage: "known" | "words" | null = null;
 	constructor(why: string, detail: readonly string[] = []) {
 		super(why);
 		this.detail = detail;

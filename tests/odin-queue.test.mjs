@@ -23,8 +23,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { defaultLabel } from "../src/queue-command.ts";
 import { nightLimit, timeLimitOf } from "../src/queue-limit.ts";
 import { isHolding, Queue, releaseSlot } from "../src/queue-slots.ts";
+import { nightRules } from "../src/run-night.ts";
 import { nightOn } from "./helpers/run-window.mjs";
-import { ignoredOdinRepo } from "./helpers/status.mjs";
+import { ignoredOdinRepo, put } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
 const ODIN = fileURLToPath(new URL("../bin/odin", import.meta.url));
@@ -661,6 +662,22 @@ describe("odin queue, run for real", () => {
 		expect(nightLimit(repo)).toEqual([]);
 		nightOn(repo);
 		expect(nightLimit(repo)).toEqual(["--time-limit", "120"]);
+	});
+
+	it("night.command_minutes sets another limit, for both, and the session is told it", () => {
+		const repo = ignoredOdinRepo(temp());
+		const night = { command_minutes: 300 };
+		const config = JSON.stringify({ version: 1, night });
+		put(repo, ".odin/config.json", config);
+		nightOn(repo);
+		expect(nightLimit(repo)).toEqual(["--time-limit", "300"]);
+		vi.stubEnv("ODIN_RUN", "1");
+		expect(timeLimitOf(undefined, repo)).toBe(300 * 60_000);
+		vi.unstubAllEnvs();
+		const at = { until: new Date(), cross: false };
+		expect(nightRules(at, [], 300)).toContain("ended after 300 minutes");
+		put(repo, ".odin/config.json", config.replace("300", "0"));
+		expect(() => nightLimit(repo)).toThrow("night.command_minutes");
 	});
 
 	it(

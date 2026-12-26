@@ -15,6 +15,7 @@ describe("parseOdinConfig night", () => {
 				offer_from: null,
 				max_trials: 3,
 				stop_at_week_percent: null,
+				command_minutes: 120,
 			});
 		for (const offer_from of ["23:00", "00:00", "7:05"])
 			expect(parseOdinConfig(withNight({ offer_from })).night).toMatchObject({
@@ -36,7 +37,18 @@ describe("parseOdinConfig night", () => {
 			).toMatchObject({ stop_at_week_percent });
 	});
 
+	it("lets a command run for a number of minutes, from 1 to 720", () => {
+		for (const command_minutes of [1, 300, 720])
+			expect(
+				parseOdinConfig(withNight({ command_minutes })).night,
+			).toMatchObject({ command_minutes });
+	});
+
 	it.each([
+		...[0, 721, "60", null].map((value) => [
+			withNight({ command_minutes: value }),
+			`night.command_minutes must be a whole number from 1 to 720, got ${JSON.stringify(value)}`,
+		]),
 		...["24:00", "23", "23:60", "", 23, null].map((value) => [
 			withNight({ offer_from: value }),
 			`night.offer_from must be a time from 00:00 to 23:59, got ${JSON.stringify(value)}`,

@@ -26,7 +26,8 @@ that number near Claude's weekly usage limit: `{"steps": [{"from": 90, "max_feat
 `"night": {"offer_from": "23:00"}` is the time from which the night is offered (**The
 Night**); left out, it never is. `"max_trials": 3` beside it is how many slices a night builds
 beyond what the developer approved, from 0 to 9. `"stop_at_week_percent": 80` (off when left
-out) is the share of Claude's week from which a night starts nothing new.
+out) is the share of Claude's week from which a night starts nothing new. `"command_minutes":
+120` is how long an `odin queue` of the night may run, from 1 to 720.
 In a Python test file, Python's own `ast` decides where a test is, whether it
 exists and whether it is skipped. `"facts": {"python": "<path>"}` names the
 Python to use (from the repository root; inside the repository only an
@@ -662,7 +663,8 @@ minute. That is waiting, not a hang: do not stop it and do not start the command
 the queue. Prefer a background Bash call: the wait and the run together can outlast a
 foreground one. `--max-wait` limits the wait only, never the run. `--time-limit <minutes>`
 limits the run: a command over it is ended with all it started, exit 125, no result. In a
-session of the night it is 120 when left out; give more for a run that needs it, `0` for none.
+session of the night it is `night.command_minutes` (120) when left out: split a longer run, or
+give more; `0` is none.
 
 When its turn comes it looks at the computer for a moment, and waits while there is too
 little free memory or processor (`waiting for memory: 1.2 GB free, 3 GB needed`). After 10
@@ -729,9 +731,11 @@ of a skill that says to ask the developer:
   `odin approve record` and `odin accept` take there only a yes that `odin run --answer-to`
   kept for that very file (and commit), never the answer to another question.
 - **Past a no:** after "Request changes" the night makes the change that the developer named,
-  once, unless the slice changed since without it, and stops there. What they put off ("Not
+  once, unless a file of the slice changed since without it, and stops there; a commit beside
+  those files does not count, and the question names it. What they put off ("Not
   now"), or stopped themselves, is not started: a session that a kill ended, or a run that was
-  cut off, counts as stopped by them when that cannot be told.
+  cut off, counts as stopped by them when that cannot be told. One that went down with the
+  computer goes on once `odin run` is started again.
 
 Every such choice is recorded with `odin night took --slice <id> --kind <product|finding|procedure>
 --what <text> --took <text> --instead <text>... --why <text> --undo <text>`. It is told in
@@ -744,8 +748,10 @@ itself starts a missing review, gives a failed proof, a failed validation, a red
 merge and a deep review that used up its fix round to a session, and lets one state of a slice
 have 3 sessions at most. A session that broke off is resumed: up to 3 times in a row, 10
 minutes apart, and as long as the night lasts when the connection or the server was the
-reason, 10 to 30 minutes apart. What a session left running after its turn, with no sign for
-30 minutes, is ended with all it started, and the session is told so, twice at most. From
+reason, 10 to 30 minutes apart. What a session left running after its turn is ended with all it
+started, once it gave no sign for 30 minutes (no output, no processor time, no program that
+starts or ends) or ran on for 3 hours, and the session is told so, twice at most. An `odin
+queue` is never ended so, waiting or at work: its own limit counts. From
 `night.stop_at_week_percent` of Claude's week on nothing new starts, in no feature. When a feature can go no further, the same call goes on with each other
 feature that `odin run` was at before, once; it starts none that the developer did not, and
 none whose worktree has a Claude window open.
@@ -771,7 +777,10 @@ again. One built on a slice that changed since is put on the new commits first, 
 all; the branch as it was stays as `trial/<feature>-<slice>.before` until that slice is
 accepted. Of trials that stand on each other the lowest comes first, its contract, then its
 result. `3. Drop the trial` deletes its branch and those of the trials on it, and gives the
-slices back to the feature's: never do that by hand. Then revise, or defer, its slice with `/odin:revise`.
+slices back to the feature's: never do that by hand. A branch with a commit that no session
+made stays, as `trial/<feature>-<slice>.kept`; the question names those commits first. A branch
+of old work that nothing uses is named in the slice's next question, with the command that
+deletes it: that one is the developer's to run. Then revise, or defer, its slice with `/odin:revise`.
 
 `odin night list` prints the postponed actions, numbered, with the branch that was checked
 out, and a note when it has moved since or no longer holds the commit. When the command
