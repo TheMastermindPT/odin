@@ -259,6 +259,8 @@ type OwedProof = {
 	readonly call: ProofCall | null;
 	/** What to write in the contract first: no run proves it as it is written. */
 	readonly fix?: string;
+	/** The test that ran for a behaviour the plan names no call for. */
+	readonly ran?: string;
 };
 
 /** What `call` proves, in a word or two: its behaviours, with the test when another call
@@ -294,6 +296,7 @@ const bareProofs = (
 		kind,
 		state,
 		call: null,
+		ran: test,
 	}));
 };
 
@@ -618,6 +621,24 @@ export type Missing = {
 	/** What the record says happened, for the question to the developer; absent when no run
 	    is on record. */
 	readonly told?: string;
+	/** The behaviours it is of, and its test (`<path>::<title>`) when one is known. */
+	readonly about?: {
+		readonly contract: string;
+		readonly behaviours: readonly string[];
+		readonly test?: string;
+	};
+};
+
+const aboutOf = (
+	{ contract }: Built,
+	{ label, call, ran }: OwedProof,
+): NonNullable<Missing["about"]> => {
+	const test = call === null ? ran : call.test;
+	return {
+		contract,
+		behaviours: call?.behaviours ?? [label.replace(/ \(.*$/s, "")],
+		...(test == null ? {} : { test }),
+	};
 };
 
 const TOLD_MAX = 400;
@@ -721,9 +742,41 @@ const missingPreflight = (built: Built, owed: Step): Missing => ({
 	waivable: null,
 });
 
+/** Each red and pin that the built slice still owes. */
+const missingProofs = (look: SliceLook, built: Built): Missing[] => {
+	const rows = look.rows(built);
+	return withJoinedCalls(owedProofs(look, built)).map((o) => ({
+		what: `${built.contract} ${owedLine(rows, o, built)}`,
+		name: `${built.contract} ${o.label} (${o.kind})`,
+		run: runOf(built, o),
+		waivable: waivableOf(o),
+		about: aboutOf(built, o),
+		...toldOf(o),
+	}));
+};
+
+/** The preflight that never ran, of a slice accepted before, with the proofs that are owed
+    behind it: else the preflight would seem to bring them (odin#124). With no base told
+    they cannot be planned, so it says that they follow. */
+const unseen = (look: SliceLook, built: Built, first: Missing): Missing[] =>
+	built.base === ""
+		? [
+				{
+					...first,
+					what: `${first.what}; the reds and pins it lists are owed too`,
+				},
+			]
+		: [first, ...missingProofs(look, built)];
+
 /** Everything a program has still to see of the built slice before it is accepted, by
-    judgeBuilt's own judgement: none exactly when that owes no step. */
-export const missingOf = (look: SliceLook, built: Built): Missing[] => {
+    judgeBuilt's own judgement: none exactly when that owes no step. A new slice is told its
+    preflight first and the proofs after it; one that `isAgain`, accepted before, all at
+    once. */
+export const missingOf = (
+	look: SliceLook,
+	built: Built,
+	isAgain = false,
+): Missing[] => {
 	const owed = judgeBuilt(look, built);
 	if (owed === null) return [];
 	const { contract, halt } = built;
@@ -737,16 +790,10 @@ export const missingOf = (look: SliceLook, built: Built): Missing[] => {
 			},
 		];
 	const line = countedLine(look, built);
-	if (line === null || ["broken", "changes-required"].includes(line.verdict))
-		return [missingPreflight(built, preflightStep(built, line) ?? owed)];
-	const rows = look.rows(built);
-	return withJoinedCalls(owedProofs(look, built)).map((o) => ({
-		what: `${built.contract} ${owedLine(rows, o, built)}`,
-		name: `${built.contract} ${o.label} (${o.kind})`,
-		run: runOf(built, o),
-		waivable: waivableOf(o),
-		...toldOf(o),
-	}));
+	if (line !== null && !["broken", "changes-required"].includes(line.verdict))
+		return missingProofs(look, built);
+	const first = missingPreflight(built, preflightStep(built, line) ?? owed);
+	return line === null && isAgain ? unseen(look, built, first) : [first];
 };
 
 /** A deep-review file: its path, the full commit it names, and its merge status. */

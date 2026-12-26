@@ -95,10 +95,11 @@ export const runAnswer = ({ input, decide, outward }) => {
 };
 
 /** The answer to the event `input` of a window, which the hook has the question `reason`
-    about; `outward(reason)` gives every outward action it met, `{ reason, dir }`. */
-export const windowAnswer = ({ input, reason, outward }) => {
+    about; `outward(reason)` gives every outward action it met, `{ reason, dir }`; `note()`
+    gives what the question of the day adds to its reason. */
+export const windowAnswer = ({ input, reason, outward, note }) => {
 	const night = nightAt(eventCwd(input));
-	if (!night.on) return ask(reason, night);
+	if (!night.on) return ask(`${reason}${note()}`, night);
 	const actions = leaving(outward(reason));
 	return deny(
 		actions.length === 0

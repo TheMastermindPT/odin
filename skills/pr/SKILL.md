@@ -64,12 +64,20 @@ Change no other line: every field inside `## Evidence` is machine-derived, and t
 
 ## 3. Ask Once, Then Send
 
+First run the text check on the filled body and the title, from the repository, and again after every edit of either:
+
+`node "${CLAUDE_PLUGIN_ROOT}/skills/_shared/pr-text.mjs" --body <body-path> --title "<title>"`
+
+- Exit 0: go on.
+- Exit 1: each line names a place and a rule, never the text: a folder of this computer (`personal-path`, `repository-path`), a private term, a leftover spike marker, or a secret (any other rule). Do not quote the text. Reword your own Summary, Open decisions or title. On any other line replace only the folder, term or secret with a placeholder such as `<path>`; this is the one change allowed there. When the line comes from a commit message, tell the developer that `git push` sends that message too, and let them decide before anything is sent. Then run the check again. When a line is meant, such as an example path, leave it and name its line and rule in the question below: only the developer's choice to send accepts it, for this exact text. A secret is never meant: stop, and say that it must be replaced where it is used.
+- Exit 2 (`pr-text: broken: <detail>`): report the detail and stop.
+
 Ask one `ask_user_question` that shows the exact body and the exact commands:
 
 - `git push -u origin <branch>`
 - `gh pr create --base <target> --head <branch> --title "<title>" --body-file <body-path>`
 
-Options: send (run both commands), edit (change the summary or the open decisions, then ask again), stop. On send, run the target check again (exit 1 or 2 stops as before, and nothing is sent), then the two commands in that order; the approval hook asks again for each, and that prompt is the enforced confirmation, so never try to avoid it. A failed push or `gh` call is reported with its output; never retry with other flags, another remote or a force push.
+Options: send (run both commands), edit (change the summary or the open decisions, then run the text check and ask again), stop. On send, run the target check again (exit 1 or 2 stops as before, and nothing is sent) and the text check again (nothing is sent on exit 2, or on a finding the developer did not call meant), then the two commands in that order; the approval hook asks again for each, and for `gh pr create` it names the findings of the text check too, and that prompt is the enforced confirmation, so never try to avoid it. A failed push or `gh` call is reported with its output; never retry with other flags, another remote or a force push.
 
 **Without `gh`.** Before asking, check that `gh` is installed: in `odin doctor`'s `data.tools`, the `gh` entry must have `present: true`. When it is absent, build the compare URL from the remote: `git remote get-url origin` gives `<owner>/<repo>` (from `https://github.com/<owner>/<repo>.git` or `git@github.com:<owner>/<repo>.git`). The URL is `https://github.com/<owner>/<repo>/compare/<target>...<branch>?expand=1`. Percent-encode `<target>` and `<branch>` first: every reserved character, such as `#`, `?`, `%`, `&`, `+` or a space, becomes its `%XX` form, and `/` stays as it is, so `fix/#123` becomes `fix/%23123`. The `...` and `?expand=1` stay outside the encoded names. Then ask the same question, but with only the `git push -u origin <branch>` command, the compare URL, the title and the body path. On send, run the push, then tell the developer to open the URL, paste the title, and paste the body from the body path. Never install `gh` and never call the GitHub API another way. When the remote is not on github.com, say so and give only the push command and the body path.
 

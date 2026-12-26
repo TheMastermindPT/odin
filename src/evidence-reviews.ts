@@ -25,7 +25,8 @@
 // envelope is honoured: `status: "broken"` is broken, `verdict: "uncertain"` uncertain,
 // `verdict: "changes-required"` failed, however its findings parsed. A discovered
 // envelope with no rev to place it in the range is noted, never counted.
-// An explicit path may be absolute. A review folder that is there but cannot be listed
+// An explicit path may be absolute; a broken one is named from the repository on, or only
+// by its name when it lies outside. A review folder that is there but cannot be listed
 // (a file, a dangling link, no permission) is broken, never a throw or not run; a
 // linked folder under the feature or evidence tree is not followed.
 // Per-source counts are review-yield.mjs's (so a `cross:` source shows).
@@ -39,6 +40,7 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseFrontmatter } from "../skills/_shared/frontmatter.mjs";
+import { shownPath } from "../skills/_shared/real-path.mjs";
 import {
 	type BucketCounts,
 	countBySource,
@@ -217,6 +219,14 @@ const readStore = (root: string, path: string): Store => {
 const codeOf = (error: unknown): string =>
 	(error as { code?: string }).code ?? messageOf(error);
 
+/** Why a store is broken, for a card that others read: never the system's own text,
+    which holds the full path, nor the parser's, which quotes the file. */
+const whyBroken = (error: unknown): string => {
+	if (error instanceof SyntaxError) return "not JSON";
+	const { code } = error as { code?: string };
+	return code === undefined ? messageOf(error) : `cannot be read (${code})`;
+};
+
 /** What discovery lists under `root`: store paths, and a broken outcome per folder it
     could not list. */
 type Listing = {
@@ -346,7 +356,7 @@ const discover = (range: Range): Read => {
 		} catch (error) {
 			if (error instanceof NotAStore)
 				read.notes.push(`reviews: skipped ${path}: ${error.message}`);
-			else read.broken.push(outcome("broken", `${path}: ${messageOf(error)}`));
+			else read.broken.push(outcome("broken", `${path}: ${whyBroken(error)}`));
 		}
 	}
 	return read;
@@ -363,7 +373,8 @@ const explicit = (range: Range, paths: readonly string[]): Read => {
 		try {
 			read.stores.push(readStore(range.root, path));
 		} catch (error) {
-			read.broken.push(outcome("broken", `${path}: ${messageOf(error)}`));
+			const shown = shownPath(resolve(range.root, path), range.root);
+			read.broken.push(outcome("broken", `${shown}: ${whyBroken(error)}`));
 		}
 	}
 	return read;

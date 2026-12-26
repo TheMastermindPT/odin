@@ -8,7 +8,8 @@
 //              begin with their number: "1. Accept". A window may put the question and the
 //              descriptions in the developer's language, never the labels. The question of
 //              an acceptance ends with what the proofs cannot settle (`decision_notes` of
-//              `odin next`), for the developer to judge;
+//              `odin next`), for the developer to judge. One too long for the dialog says
+//              how many of them it leaves out (question-size.ts);
 //   answered   in the window, whose cycle hook keeps the answer with that header, whatever
 //              the language or the words of the question (hooks/record-cycle-event.mjs);
 //   kept       by keepDecision: the answer moves from the window's checkout to the worktree
@@ -53,9 +54,12 @@ import {
 } from "../skills/_shared/interrupted-choice.mjs";
 import { chainOf, withKept } from "../skills/_shared/kept-answer.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
+import { shellLine } from "../skills/_shared/shell-word.mjs";
 import { toEnvelope } from "./contract.ts";
 import { nextCommand, nextResult } from "./next.ts";
 import type { AbsPath } from "./packet-types.ts";
+import { noteForms } from "./question-notes.ts";
+import { cutEnd, inOrder, oneLine, QUESTION_MAX } from "./question-size.ts";
 import { dropAnswer, lateText, putAnswer, readAnswerOf } from "./run-answer.ts";
 import {
 	askedAbout,
@@ -226,6 +230,52 @@ const questionOf = (
 		? `${label}: do you accept the result? (${decision})`
 		: `${label}: ${decision}`;
 
+/** The fewest characters of a long lead: it says what odin next says too. */
+const LEAD_MIN = 160;
+
+/** `lead`, what a yes covers (its ways to say it) and the notes as one question that the
+    dialog takes (question-size.ts). The lead is cut first, and then the notes, which say
+    where they are whole (question-notes.ts). The files that a yes covers never are: a
+    Stopped when they do not fit. The id is made of all the notes, so one that is not shown
+    still makes another question. */
+const fitted = (
+	lead: string,
+	scope: Scope,
+	notes: readonly string[],
+): string => {
+	const covers = coversText(scope);
+	const whole = [`${lead}${covers[0]}`, ...notes].join(" ");
+	if (whole.length <= QUESTION_MAX) return inOrder(whole);
+	const own = oneLine(lead);
+	const forms = noteForms(notes, {
+		more: (n) => `${n} more notes are not shown here.`,
+		where:
+			"The notes are shortened: odin next --get data.decision_notes in that worktree lists them whole.",
+	});
+	const files = covers.at(-1) ?? "";
+	for (const { text } of forms) {
+		const rest = text === "" ? files : `${files} ${text}`;
+		const room = QUESTION_MAX - rest.length;
+		if (room >= Math.min(LEAD_MIN, own.length))
+			return `${cutEnd(own, room)}${rest}`;
+	}
+	throw new Stopped(
+		`${cutEnd(own, LEAD_MIN)}: the names of the files that one yes would cover do not fit in one question${files}. Ask for the approval of a few of them at a time: odin approve check <file>, the question, then odin approve record <file>`,
+		[],
+		firstChecks(scope),
+	);
+};
+
+/** How many files the next step names of an approval that covers too many. */
+const FEW = 3;
+
+/** The checks that come before the developer is asked to approve the first few files. */
+const firstChecks = ({ contracts = {} }: Scope): string =>
+	Object.keys(contracts)
+		.slice(0, FEW)
+		.map((path) => shellLine(["odin", "approve", "check", path]))
+		.join("; ");
+
 /** The number at the start of `label` ("2. ..."), or null. */
 const numberOf = (label: string): number | null => {
 	const found = /^\s*(\d+)\s*[.)]/.exec(label);
@@ -241,10 +291,7 @@ export const decisionOf = (root: AbsPath, plan: Plan): Decision | null => {
 	const own = { feature, file: fileOf(root, file), asks };
 	const scope = askedAbout(root, { ...own, toApprove: plan.toApprove });
 	const notes = asks === "accept" ? plan.decisionNotes : [];
-	const text = [
-		`${questionOf(plan, decision, choices)}${coversText(scope)}`,
-		...notes,
-	].join(" ");
+	const text = fitted(questionOf(plan, decision, choices), scope, notes);
 	return {
 		label,
 		state,
@@ -351,6 +398,9 @@ export const strangeText = (count: number): string => {
 	return `odin run has no record of leaving ${files} in this worktree, and another window may still be working on ${count === 1 ? "it" : "them"}`;
 };
 
+/** How much of the reason why a session ended its question says; the run's log has it all. */
+const WHY_MAX = 600;
+
 const interruptedDecision = (
 	root: AbsPath,
 	{ label, feature, slice_file }: Plan,
@@ -362,7 +412,7 @@ const interruptedDecision = (
 		strange.length === 0
 			? ""
 			: ` But ${strangeText(strange.length)}: the session goes over that too.`;
-	const lead = `${label}: the session of ${step.stage} was interrupted (${why}); ${filesText(changed + untracked)}.${others}`;
+	const lead = `${label}: the session of ${step.stage} was interrupted (${cutEnd(why, WHY_MAX)}); ${filesText(changed + untracked)}.${others}`;
 	const text = isResumable
 		? `${lead} Resume it, or start the step anew?`
 		: `${lead} It cannot be resumed: its transcript is gone. Start the step anew?`;

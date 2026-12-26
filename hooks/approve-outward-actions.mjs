@@ -47,11 +47,18 @@
 // and an unknown place makes only firm relative targets ask, never a
 // best-effort argument.
 //
+// Commits and branch creations are judged in every folder they may run in: after
+// `cd <dir>;` that is also the folder before it, unless the `cd` cannot fail
+// (_sure-folder-change.mjs).
+//
 // In a session that `odin run` started (ODIN_RUN=1) it never asks: nobody sees that
 // session, so a prompt could reach no one.
 //
 // While `odin night` is on, every ask is a denial instead, and an action that leaves
 // this computer goes on a list, in such a session too (_night-answer.mjs).
+//
+// The question before `gh pr create|new|edit` also says what the last check of its text
+// finds, by line and rule, or that the text was not checked (_pr-text-note.mjs).
 //
 // Output: one `permissionDecision: "ask"` object, reason prefixed
 // `[odin-hook] outward action: ` or `[odin-hook] broken input: `; no output means
@@ -123,12 +130,17 @@ import {
 	spelledVariableWord,
 	startsInFolderOf,
 } from "./_path-spelling.mjs";
-import { netFileTargetsIn } from "./_ps-paths.mjs";
+import { isPsNull, netFileTargetsIn } from "./_ps-paths.mjs";
 import {
 	argumentTargets,
 	commandBase,
 	isKnownReader,
 } from "./_shell-writes.mjs";
+import {
+	hasSureTarget,
+	markFirstChanges,
+	opensFolder,
+} from "./_sure-folder-change.mjs";
 
 // ---- command tokenizer -----------------------------------------------------------
 //
@@ -206,6 +218,8 @@ function newSegmentBuilder(p, options = {}) {
 	// C); a duplication's fd (`>&2`, `2>&1`) is not a file.
 	let outputPending = null;
 	let outputs = [];
+	// The descriptors its duplications name (`1` of `2>&1`).
+	let copiedFds = [];
 	// Open groups `( … )` / `{ …; }`. A group fed by a pipe or a `<` redirection
 	// feeds every segment inside it (`echo x | (bash)`, `{ bash; } < f`).
 	const groups = [];
@@ -290,6 +304,8 @@ function newSegmentBuilder(p, options = {}) {
 				words.push(...psParameterParts(p, word));
 			if (word !== null && isWrittenTarget(outputPending, word))
 				outputs.push(word);
+			else if (word !== null && outputPending === "dup")
+				copiedFds.push(word.value);
 			if (word !== null) {
 				targetPending = false;
 				outputPending = null;
@@ -313,6 +329,7 @@ function newSegmentBuilder(p, options = {}) {
 				p.segments.push({
 					words,
 					outputs,
+					copiedFds,
 					piped,
 					called,
 					stdinRedirect,
@@ -326,6 +343,7 @@ function newSegmentBuilder(p, options = {}) {
 				});
 			words = [];
 			outputs = [];
+			copiedFds = [];
 			piped = nextPiped;
 			called = nextCalled;
 			stdinRedirect = false;
@@ -341,6 +359,10 @@ function newSegmentBuilder(p, options = {}) {
 		    argument expression, not a group). */
 		get hasWords() {
 			return !empty();
+		},
+		/** A group has just closed, and no separator came yet. */
+		get afterGroup() {
+			return closedGroup !== null;
 		},
 		/** Records the segments parsed inside an argument expression `( … )`. */
 		noteExpression(segments) {
@@ -773,6 +795,12 @@ const joinerOfAmpersand = (background, next) => {
 	return background ? "background" : "seq";
 };
 
+/** Does a single `&` here make a background job: always in Bash, and in PowerShell 7
+    after a command or a group? Only the sure directory changes ask for the second
+    (_sure-folder-change.mjs). */
+const makesJob = (p, seg) =>
+	[p.mode === "bash", seg.hasWords, seg.afterGroup].some(Boolean);
+
 function stepAmpersand(p, seg, next) {
 	// Bash `&>file` / `&>>file`: the `>` that follows is read as a redirection.
 	if (p.mode === "bash" && next === ">") {
@@ -783,6 +811,7 @@ function stepAmpersand(p, seg, next) {
 	// PowerShell `& <command>` is the call operator: its command word is checked.
 	// A single Bash `&` runs the segment before it as a background job.
 	const background = p.mode === "bash" && next !== "&";
+	if (next !== "&" && makesJob(p, seg)) p.segments.hasBackground = true;
 	seg.endSegment({
 		nextCalled: p.mode === "ps" && next !== "&",
 		ending: background ? "background" : "list",
@@ -3429,13 +3458,6 @@ const isRuntimeWriter = (words, k) => {
 	return !isKnownReader(commandBase(word.value), words, k);
 };
 
-/** PowerShell `$null` (`> $null`) discards the output: no file. */
-const isPsNull = (word, mode) =>
-	mode === "ps" &&
-	word.value === "" &&
-	word.vars?.length === 1 &&
-	/^null$/i.test(word.vars[0]);
-
 /** Notes where a segment writes (_git-folder.mjs); a process substitution or
     PowerShell `$null` is no file. */
 function noteGitFolderWrites(segment, mode, place, launched) {
@@ -4039,6 +4061,8 @@ function walkInvocations(command, mode, cwd, wanted) {
 	const segments = tokenize(command, mode);
 	const problem = shellStateProblem(segments, mode);
 	if (problem) return { problem };
+	const changers = DIR_CHANGERS[mode];
+	markFirstChanges(segments, { command, mode, changers });
 	const found = [];
 	let makesRepository = false;
 	forEachGitInvocation(segments, mode, cwd, (git) => {
@@ -4273,9 +4297,21 @@ function movedPlace(segment, mode, place) {
 	const { pending = [] } = place;
 	const before = eachPlace(place);
 	const moved = before.map((one) => onePlaceAfter(segment, mode, one));
-	const failed = moved.some((one, n) => one !== before[n]) ? before : [];
-	return withPlaces(moved, [...pending, ...failed]);
+	const mayFail =
+		moved.some((one, n) => one !== before[n]) &&
+		!isSureChange(segment, mode, [...moved, ...pending]);
+	return withPlaces(moved, [...pending, ...(mayFail ? before : [])]);
 }
+
+/** Can the directory change `segment`, which leaves `places`, not fail
+    (_sure-folder-change.mjs)? Only the commit and branch gates mark one. An earlier
+    change that may fail leaves more than one place, and none is sure after it. */
+const isSureChange = (segment, mode, places) =>
+	segment.firstChange === true &&
+	places.length === 1 &&
+	places[0].problem === undefined &&
+	hasSureTarget(segment, mode) &&
+	opensFolder(places[0].dir);
 
 /** The waiting places open again where a top-level `&&` list ends. A segment
     nested in a substitution ends no list of the command. */
@@ -4701,7 +4737,51 @@ async function answerTo(input) {
 	const reason = decide();
 	if (reason === null) return null;
 	const { windowAnswer } = await import("./_night-answer.mjs");
-	return windowAnswer({ input, reason, outward });
+	const note = await pullRequestNote(input);
+	return windowAnswer({ input, reason, outward, note });
+}
+
+const PULL_REQUEST_TEXT = /^outward action: gh pr (?:create|new|edit)$/i;
+
+/** What the question about the call just decided adds on the text of a pull request
+    (_pr-text-note.mjs), as a function; its code is loaded only for such a call. */
+async function pullRequestNote(input) {
+	const isOne = ({ reason }) => PULL_REQUEST_TEXT.test(reason);
+	// A broken event, which may be no object at all, noted no action.
+	if (!decision.outward.some(isOne)) return () => "";
+	const { prTextNote } = await import("./_pr-text-note.mjs");
+	const { tool_name: tool, tool_input: given, cwd } = input;
+	return () =>
+		prTextNote(() => pullRequestCalls(given.command, SHELL_MODES[tool], cwd));
+}
+
+/** Every `gh pr create|new|edit` that `command` runs itself: `{ words, creates, dir }`,
+    its arguments, whether it opens a new pull request, and the folder it runs in, null
+    when that is not known. */
+function pullRequestCalls(command, mode, cwd) {
+	const calls = [];
+	let place =
+		typeof cwd === "string"
+			? { dir: cwd }
+			: { problem: "the event has no cwd" };
+	for (const segment of tokenize(resolvedCommand(command, mode), mode)) {
+		const call = pullRequestCall(segment, mode);
+		if (call) calls.push({ ...call, dir: place.dir ?? null });
+		place = placeAfter(segment, mode, place);
+	}
+	return calls;
+}
+
+/** `{ words, creates }` of the `gh pr create|new|edit` that `segment` runs, or null. */
+function pullRequestCall(segment, mode) {
+	const { words } = segment;
+	const run = runPosition(segment, mode).index;
+	if (commandName(words[run]?.value ?? "") !== "gh") return null;
+	if (!PULL_REQUEST_TEXT.test(ghInvocationReason(words, run + 1) ?? ""))
+		return null;
+	const { second } = ghPositionals(words, run + 1);
+	const creates = words[second].value.toLowerCase() !== "edit";
+	return { words: words.slice(second + 1), creates };
 }
 
 async function main() {

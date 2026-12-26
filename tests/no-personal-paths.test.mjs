@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
-import { HOME_PATH, NEUTRAL } from "../skills/_shared/home-path.mjs";
+import { personalPaths } from "../skills/_shared/home-path.mjs";
 import { committableFiles } from "./helpers/committable-files.mjs";
 import { git, initRepo } from "./helpers/git-fixtures.mjs";
 import { scaled } from "./helpers/timeout.mjs";
@@ -24,13 +24,11 @@ afterAll(() => rmSync(TMP, { recursive: true, force: true }));
 /** A home path joined from its parts, e.g. home("C:", "Users", "alice"). */
 const home = (...parts) => parts.join("/");
 
-const personalPaths = (path, text) =>
+const pathsIn = (path, text) =>
 	text
 		.split(/\r?\n/)
 		.flatMap((line, i) =>
-			[...line.matchAll(HOME_PATH)]
-				.filter(([, name]) => !NEUTRAL.has(name.toLowerCase()))
-				.map((m) => `${path}:${i + 1}: ${m[0]}`),
+			personalPaths(line).map((found) => `${path}:${i + 1}: ${found}`),
 		);
 
 /** Every personal home path in the committable text files under `root`, as
@@ -40,7 +38,7 @@ const scanRepo = (root, skip = SELF) =>
 		.filter((path) => path !== skip)
 		.flatMap((path) => {
 			const text = readFileSync(join(root, path), "utf-8");
-			return text.includes("\0") ? [] : personalPaths(path, text);
+			return text.includes("\0") ? [] : pathsIn(path, text);
 		});
 
 describe("no personal paths", () => {
@@ -48,11 +46,11 @@ describe("no personal paths", () => {
 		const alice = home("C:", "Users", "alice");
 		const dev = home("/c", "Users", "dev");
 		const bob = home("", "home", "bob");
-		expect(personalPaths("f", `${alice}/x\n${dev}/y\n${bob}/z\n`)).toEqual([
+		expect(pathsIn("f", `${alice}/x\n${dev}/y\n${bob}/z\n`)).toEqual([
 			`f:1: ${alice}`,
 			`f:3: ${bob}`,
 		]);
-		expect(personalPaths("f", "C:UsersRUNNER~1AppData")).toEqual([]);
+		expect(pathsIn("f", "C:UsersRUNNER~1AppData")).toEqual([]);
 	});
 
 	it(

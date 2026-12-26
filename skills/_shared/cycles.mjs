@@ -327,19 +327,22 @@ function dispatchCount(dispatches) {
 	return ids.size + anonymous;
 }
 
-const unreadableLine = ([file, n]) =>
-	`diagnostic: ${n} unreadable line${n === 1 ? "" : "s"} in ${file}`;
+const unreadableLine = (n, where) =>
+	`diagnostic: ${n} unreadable line${n === 1 ? "" : "s"} in ${where}`;
 
 /** The output lines for `branch` (null: detached) from readAllCycleLogs' `read`, or
-    `records: none` when the branch has no line. */
-export function summarise(read, branch) {
+    `records: none` when the branch has no line. With `hidesPaths` no log is named, only
+    how many there are: for text that leaves the computer. */
+export function summarise(read, branch, hidesPaths = false) {
 	const own = read.records.filter((rec) => rec.branch === branch);
 	const lines = [`cycles: ${branch ?? DETACHED}`];
 	if (own.length === 0) lines.push("records: none");
 	else {
 		const of = (event) => own.filter((rec) => rec.event === event);
 		lines.push(
-			...read.files.map((file) => `log: ${file}`),
+			...(hidesPaths
+				? [`logs: ${read.files.length}`]
+				: read.files.map((file) => `log: ${file}`)),
 			...stageLines(own),
 			`decisions: ${of("decision").reduce((sum, rec) => sum + count(rec.questions), 0)}`,
 			`dispatches: ${dispatchCount(of("dispatch"))}`,
@@ -350,7 +353,8 @@ export function summarise(read, branch) {
 			`last: ${own.at(-1).time}`,
 		);
 	}
-	lines.push(...Object.entries(read.malformedByFile).map(unreadableLine));
+	for (const [file, n] of Object.entries(read.malformedByFile))
+		lines.push(unreadableLine(n, hidesPaths ? "a cycle log" : file));
 	return lines;
 }
 
@@ -456,8 +460,9 @@ export function cycleCommonAt(cwd) {
 	return repo.common;
 }
 
-/** The reader's stdout for `argv` run in `cwd`; throws a broken detail. */
-export function runCli(argv, cwd) {
+/** The reader's stdout for `argv` run in `cwd`, without the logs' paths when `hidesPaths`;
+    throws a broken detail. */
+export function runCli(argv, cwd, hidesPaths = false) {
 	const opts = parseArgs(argv);
 	const common = cycleCommonAt(cwd);
 	const branch =
@@ -467,7 +472,7 @@ export function runCli(argv, cwd) {
 				? null
 				: opts.branch;
 	if (opts.archive) return archiveBranch(common, branch);
-	return `${summarise(readAllCycleLogs(common), branch).join("\n")}\n`;
+	return `${summarise(readAllCycleLogs(common), branch, hidesPaths).join("\n")}\n`;
 }
 
 if (isMain(import.meta.url)) {

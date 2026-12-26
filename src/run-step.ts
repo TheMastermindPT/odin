@@ -26,9 +26,12 @@ import { suiteRun } from "./run-suite.ts";
 export class Stopped extends Error {
 	override name = "Stopped";
 	readonly detail: readonly string[];
-	constructor(why: string, detail: readonly string[] = []) {
+	/** The command that comes next, when it is known. */
+	readonly next: string | undefined;
+	constructor(why: string, detail: readonly string[] = [], next?: string) {
 		super(why);
 		this.detail = detail;
+		this.next = next;
 	}
 }
 

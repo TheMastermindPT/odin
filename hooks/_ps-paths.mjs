@@ -7,7 +7,7 @@
 //
 // Words are the hook tokenizer's: `raw` marks quoted characters, `dynamicAt`
 // where run-time parts stand in `value`. Importable: pathPieces,
-// withoutProvider, netFileTargets, netFileTargetsIn, isNetFileCall.
+// isPsNull, withoutProvider, netFileTargets, netFileTargetsIn, isNetFileCall.
 
 const PROVIDER_PREFIX = /^(microsoft\.powershell\.core\\)?filesystem::/i;
 
@@ -38,6 +38,13 @@ export function pathPieces(word, isComputed) {
 		};
 	});
 }
+
+/** PowerShell `$null` (`> $null`) discards the output: no file. */
+export const isPsNull = (word, mode) =>
+	mode === "ps" &&
+	word.value === "" &&
+	word.vars?.length === 1 &&
+	/^null$/i.test(word.vars[0]);
 
 /** `path` without a provider prefix. */
 export const withoutProvider = (path) => path.replace(PROVIDER_PREFIX, "");
