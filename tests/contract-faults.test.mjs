@@ -53,6 +53,7 @@ describe("a behavior ID stands once in a contract", () => {
 		["the same ID", "- **Behavior B1**: A full box takes another item."],
 		["the short form", "- **B1**: A full box takes another item."],
 		["another letter case", "- **Behavior b1**: A full box takes it."],
+		["a remark after the word and the ID", "- **Behavior B1 (X-2):** It fits."],
 	])("%s is refused, naming both lines", (_, text) => {
 		const [found, ...more] = contractProblems(sectionWith(text));
 		expect(more).toEqual([]);
@@ -62,12 +63,9 @@ describe("a behavior ID stands once in a contract", () => {
 		expect(found.problem).toContain(AS_NOTE);
 	});
 
-	it("an ID with a remark is a doubt, and an HTML comment is no behavior", () => {
-		for (const noted of [
-			"- **B1 (note)**: it needs a browser.",
-			"- **Behavior B1 (note)**: it needs a browser.",
-		])
-			expect([refusedLines(noted), doubtedLines(noted)]).toEqual([[], [4]]);
+	it("an ID alone with a remark is a doubt, and an HTML comment is no behavior", () => {
+		const noted = "- **B1 (note)**: it needs a browser.";
+		expect([refusedLines(noted), doubtedLines(noted)]).toEqual([[], [4]]);
 		const hidden = "<!--\n- **Behavior B1**: the old text.\n-->";
 		expect([refusedLines(hidden), doubtedLines(hidden)]).toEqual([[], []]);
 	});

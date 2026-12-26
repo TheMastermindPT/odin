@@ -24,8 +24,9 @@ const ID = /^[\w.-]*\d[\w.-]*/;
 const LABEL_COLON = /^(\*\*|__).+?(?::\s*\1|\1\s*(?:\(.*?\))?\s*:)/;
 const NAME_COLON = /^\s*(?:\(.*?\))?\s*:/;
 const EXAMPLE = /^examples?\b[^:]{0,20}:/i;
-/** A behavior that is read, with a remark: `**B1 (note)**`. */
-const REMARKED = /^- \*\*(?:Behavior )?[\w-]+ \(/;
+/** An ID alone with a remark, `**B1 (note)**`: read as a behavior, but it may be a note. With
+    the word before it, it is one (`**Behavior B1 (X-1):**`, as the design skill writes). */
+const REMARKED = /^- \*\*[\w-]+ \(/;
 /** The contract of another file, by its content hash. */
 const POINTER = /\.md\b[\s\S]*\b[0-9a-f]{64}\b/;
 
