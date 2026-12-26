@@ -56,9 +56,15 @@ const leavesOne = (w, n) => [
 		const seen = said.filter((line) => line.includes("Tests run."));
 		return seen.length >= n;
 	},
-	// A longer step at once is a computer that slept, which does not count.
-	...Array(9).fill((skip) => skip(4 * MIN)),
 ];
+
+/** Moves the clock on until what was left running is ended, and no further: the next session
+    has a minute to start. A longer step at once is a computer that slept. */
+const untilEnded = (skip, said) => {
+	if (said.some((line) => line.includes("ended what it left"))) return true;
+	skip(4 * MIN);
+	return false;
+};
 
 describe("something that a session started runs on after its turn", () => {
 	it(
@@ -66,7 +72,7 @@ describe("something that a session started runs on after its turn", () => {
 		() => {
 			const w = world();
 			const stop = run(w, ["--max-steps", "2"], {
-				during: [...leavesOne(w, 1), ...turn(w, 2)],
+				during: [...leavesOne(w, 1), untilEnded, ...turn(w, 2)],
 			});
 			const [first, second] = w.claude.calls();
 			expect(second).toMatchObject({ turn: "--resume", id: first.id });
@@ -96,7 +102,7 @@ describe("something that a session started runs on after its turn", () => {
 			run(w, ["--max-steps", "1"], {
 				during: [
 					...leavesOne(w, 1),
-					(skip) => skip(300 * MIN),
+					...Array(60).fill((skip) => skip(4 * MIN)),
 					() => expect(isPidAlive(w.claude.calls()[0].pid)).toBe(true),
 					() => w.claude.stop({ status: 0 }),
 				],
