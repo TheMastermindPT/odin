@@ -8,7 +8,9 @@
 // The rest is named. A log line that cannot be read tells nothing here: `odin run` itself
 // stops at it.
 //
-// Importable: nightWork, NightWork.
+// By the same log a commit that no session made is told from the others (commitsByHand).
+//
+// Importable: nightWork, commitsByHand, linesIn, NightWork.
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -21,6 +23,7 @@ type Turn = {
 	readonly until: number;
 	readonly label: string;
 	readonly stage: string;
+	readonly isAtNight: boolean;
 };
 
 export type NightWork = {
@@ -40,11 +43,15 @@ const lineOf = (text: string): Line => {
 	}
 };
 
-/** The turns of a night in the log `file`. */
+/** The lines of a run log with the text `text`; an empty one for what cannot be read. */
+export const linesIn = (text: string): readonly Line[] =>
+	text.split("\n").map(lineOf);
+
+/** The turns in the log `file`. */
 const turnsIn = (file: AbsPath): readonly Turn[] => {
-	const lines = readFileSync(file, "utf-8").split("\n").map(lineOf);
+	const lines = linesIn(readFileSync(file, "utf-8"));
 	return lines.flatMap((line, i) => {
-		if (line.event !== "starting" || line.night !== true) return [];
+		if (line.event !== "starting") return [];
 		const end = lines
 			.slice(i + 1)
 			.find(({ event }) => ["ended", "asked", "starting"].includes(`${event}`));
@@ -54,6 +61,7 @@ const turnsIn = (file: AbsPath): readonly Turn[] => {
 			until: Number.isNaN(until) ? Number.POSITIVE_INFINITY : until,
 			label: String(line.label),
 			stage: String(line.stage),
+			isAtNight: line.night === true,
 		};
 	});
 };
@@ -67,7 +75,30 @@ const allTurns = (commonDir: AbsPath): readonly Turn[] => {
 		.flatMap(turnsIn);
 };
 
+/** The turns that worked on `feature`, by day and at night. */
+const turnsOf = (commonDir: AbsPath, feature: string): readonly Turn[] =>
+	allTurns(commonDir).filter(
+		({ label }) => label === feature || label.startsWith(`${feature} `),
+	);
+
 type Commit = { readonly at: number; readonly text: string };
+
+/** The commits that `git log ...revs` lists, oldest first; null when git cannot say. */
+const commitsIn = (
+	root: AbsPath,
+	revs: readonly string[],
+): readonly Commit[] | null => {
+	const format = "--format=%ct %h %s";
+	const run = readGit(root, ["log", "--reverse", format, ...revs, "--"]);
+	if (!run.ok) return null;
+	return run.stdout
+		.split("\n")
+		.filter((line) => line !== "")
+		.map((line) => {
+			const [time = "", ...rest] = line.split(" ");
+			return { at: Number(time) * 1000, text: rest.join(" ") };
+		});
+};
 
 /** The commits on the way to `tip` that were made since `since`, oldest first. */
 const commitsSince = (
@@ -76,17 +107,28 @@ const commitsSince = (
 	since: number,
 ): readonly Commit[] => {
 	const after = `--since=${new Date(since - 1000).toISOString()}`;
-	const format = "--format=%ct %h %s";
-	const args = ["log", "--reverse", "--no-merges", after, format, tip, "--"];
-	const run = readGit(root, args);
-	if (!run.ok) return [];
-	return run.stdout
-		.split("\n")
-		.filter((line) => line !== "")
-		.map((line) => {
-			const [time = "", ...rest] = line.split(" ");
-			return { at: Number(time) * 1000, text: rest.join(" ") };
-		});
+	return commitsIn(root, ["--no-merges", after, tip]) ?? [];
+};
+
+/** The commits of `revs` that were made in no session of `odin run` on `feature`, `abc1234
+    subject`, oldest first: the developer's own, as far as the log tells. A session whose
+    end is on no record explains none. Null when git cannot say. */
+export const commitsByHand = (
+	{ commonDir, root }: { readonly commonDir: AbsPath; readonly root: AbsPath },
+	{
+		feature,
+		revs,
+	}: { readonly feature: string; readonly revs: readonly string[] },
+): readonly string[] | null => {
+	const turns = turnsOf(commonDir, feature).filter(({ until }) =>
+		Number.isFinite(until),
+	);
+	const made = commitsIn(root, revs);
+	return (
+		made
+			?.filter(({ at }) => !turns.some((turn) => isMadeIn(turn, at)))
+			.map(({ text }) => text) ?? null
+	);
 };
 
 /** What the nights since `seen` (ms) did to `feature`, up to the commit `tip`; `chosen` is
@@ -105,10 +147,8 @@ export const nightWork = (
 		readonly chosen: readonly number[];
 	},
 ): NightWork => {
-	const isOf = ({ label }: Turn): boolean =>
-		label === feature || label.startsWith(`${feature} `);
-	const turns = allTurns(commonDir).filter(
-		(turn) => turn.since > seen && isOf(turn),
+	const turns = turnsOf(commonDir, feature).filter(
+		(turn) => turn.isAtNight && turn.since > seen,
 	);
 	if (turns.length === 0) return { hasTurns: false, unexplained: [] };
 	const isExplained = (turn: Turn): boolean =>

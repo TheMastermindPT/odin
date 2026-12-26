@@ -10,6 +10,7 @@ import { chmodSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { goToBranch } from "../src/run-branch.ts";
+import { planAt } from "../src/run-decision.ts";
 import { dropTrial, settleTrial } from "../src/run-trial-end.ts";
 import { commit, next, S1, S2 } from "./helpers/next-fixtures.mjs";
 import {
@@ -17,6 +18,7 @@ import {
 	approveS2,
 	branchOf,
 	builtTrial,
+	byHand,
 	isThere,
 	pick,
 	s1Proven,
@@ -25,7 +27,7 @@ import {
 	TRIAL,
 	tip,
 } from "./helpers/night-fixtures.mjs";
-import { run } from "./helpers/run-window.mjs";
+import { atCall, nightOn, run } from "./helpers/run-window.mjs";
 import { git, put, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
@@ -57,6 +59,28 @@ describe("work on s1 while the trial of s2 is checked out", () => {
 			expect(goToBranch(w.dir, plan)).toContain("checked out feat/s1");
 			expect(branchOf(w.dir)).toBe("feat/s1");
 			expect(tip(w, TRIAL)).toBe(w.Z);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"is done by a session on that branch: odin run checks it out first",
+		() => {
+			const w = morning();
+			const stop = run(w);
+			pick(w, stop, "2. Request changes", "2. Request changes: round down");
+			expect(branchOf(w.dir)).toBe(TRIAL);
+			nightOn(w.main);
+			let branch;
+			const changes = atCall(w, 1, () => {
+				branch = branchOf(w.dir);
+				commit(w.dir, "src/a.mjs", "export const a = 2;\n", "s1 again");
+				w.claude.end();
+			});
+			run(w, ["--max-steps", "1"], { during: [changes] });
+			expect(branch).toBe("feat/s1");
+			expect(tip(w, TRIAL)).toBe(w.Z);
+			expect(tip(w, "feat/s1")).not.toBe(w.Y);
 		},
 		TIMEOUT,
 	);
@@ -153,6 +177,15 @@ describe("an approved trial that was built on an old s1", () => {
 			expect(tip(w, "feat/s1")).toBe(w.F);
 			expect(tip(w, TRIAL)).toBe(old);
 			expect(git(w.dir, "status", "--porcelain")).toBe("");
+			// The question about s2 names what is left over, and how to delete it.
+			s1Proven(w, w.F);
+			accept(w, S1, w.F);
+			s2Proven(w, commit(w.dir, "src/b.mjs", "b2\n", "s2 anew"));
+			const { decisionNotes, label, state } = planAt(w.dir, []);
+			expect([label, state]).toEqual(["alpha s2", "accept-owed"]);
+			expect(decisionNotes.join(" ")).toContain(`git branch -D ${TRIAL}.`);
+			git(w.dir, "branch", "-D", TRIAL);
+			expect(planAt(w.dir, []).decisionNotes.join(" ")).not.toContain(TRIAL);
 		},
 		TIMEOUT,
 	);
@@ -178,6 +211,30 @@ describe("a trial that the developer does not want", () => {
 			pick(w, asked, "1. Approve");
 			approveS2(w);
 			expect(next(w.dir).envelope.next).toBe(`/odin:implement ${w.main}/${S2}`);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"with a commit of their own is kept under another name, and the question says so before",
+		() => {
+			const w = morning();
+			accept(w, S1, w.Y);
+			const own = byHand(w, "src/b.mjs", "mine\n", "my own fix");
+			const line = `${git(w.dir, "rev-parse", "--short", own)} my own fix`;
+			const notes = planAt(w.dir, []).decisionNotes.join(" ");
+			expect(notes).toContain(`so they may be yours: ${line}. To drop`);
+			expect(notes).toContain(`on the branch ${TRIAL}.kept.`);
+			expect(dropTrial(w.dir, "s2")).toContain(
+				`its work stays on ${TRIAL}.kept, since no session made ${line}`,
+			);
+			expect(isThere(w, TRIAL)).toBe(false);
+			expect(tip(w, `${TRIAL}.kept`)).toBe(own);
+			expect(branchOf(w.dir)).toBe("feat/s1");
+			// It is no trial any more, and the next question names it.
+			expect(planAt(w.dir, []).decisionNotes.join(" ")).toContain(
+				`git branch -D ${TRIAL}.kept.`,
+			);
 		},
 		TIMEOUT,
 	);

@@ -19,6 +19,7 @@ import {
 	branchOf,
 	builtTrial,
 	DOC,
+	inSession,
 	isThere,
 	pick,
 	provenOn,
@@ -43,7 +44,7 @@ const morning = () => {
 	const w = builtTrial(temp(), { later: "[s2, s3]" });
 	put(w.main, S3, sliceText({ ...DOC, contracts: ["s3-v1"] }));
 	expect(openTrial(w.dir, "s3")).toEqual({ branch: THIRD });
-	const T = commit(w.dir, "src/c.mjs", "c\n", "s3");
+	const T = inSession(w, "s3", () => commit(w.dir, "src/c.mjs", "c\n", "s3"));
 	provenOn(w, { file: S3, slice: "s3-v1", base: w.Z, commit: T });
 	return { ...w, T };
 };

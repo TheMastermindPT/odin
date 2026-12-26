@@ -39,6 +39,7 @@ import {
 } from "./status-artifacts.ts";
 import { readGit } from "./status-git.ts";
 import { readStatus, type StatusRead } from "./status-read.ts";
+import { handMade, keptName, leftBranches } from "./trial-commits.ts";
 
 /** The slices of `feature` that a question is about, and the commit it asks about. */
 export type NightAsk = {
@@ -138,30 +139,78 @@ const textOf = (ask: NightAsk, choice: Choice): string => {
 };
 
 /** What a slice that was built without its approval is (run-trial.ts), said with it. */
-const trialText = (
-	{ root, feature: { slices, branch: own } }: NightAsk,
-	{ id, build_branch: branch = "" }: SliceView,
-): string => {
+const trialText = (ask: NightAsk, slice: SliceView): string => {
+	const { root, feature } = ask;
+	const { slices } = feature;
+	const { id, build_branch: branch = "" } = slice;
 	const run = readGit(root, ["rev-parse", "--short=7", `refs/heads/${branch}`]);
 	const lead = `${id} is a trial of the night: you have not approved its contract, and`;
 	if (!run.ok)
 		return `${lead} the branch ${branch} it was built on is gone, so a yes to the contract builds it anew.`;
 	const at = `${lead} the work on it stands on the branch ${branch} at ${run.stdout.trim()}`;
 	const last = slices[slices.findIndex((slice) => slice.id === id) - 1];
-	const home = last?.build_branch ?? own ?? "";
+	const home = baseOf(feature, slice);
 	const before = last?.id ?? "start of the feature";
 	const isOn = ["merge-base", "--is-ancestor", home, branch];
-	const above = aboveText(slices, id);
+	const stack = [slice, ...standingOn(slices, id)];
+	const above = `${aboveText(stack.slice(1))}${handText(ask, stack)}`;
 	return home === "" || readGit(root, isOn).ok
 		? `${at}. A yes to the contract moves the feature's branch to that work and accepts nothing.${above}`
 		: `${at}, but it was built on an old ${before}, which changed since. A yes to the contract puts that work on the ${before} of now and accepts nothing: all its proofs are owed again.${above}`;
 };
 
-/** What stands on the trial `id`: the trials right after it, each on the one before. */
-const aboveText = (slices: readonly SliceView[], id: string): string => {
+/** The branch that `slice` stands on: that of the slice before it, else the feature's. */
+const baseOf = (
+	{ slices, branch }: NightAsk["feature"],
+	{ id }: SliceView,
+): string => {
+	const last = slices[slices.findIndex((one) => one.id === id) - 1];
+	return last?.build_branch ?? branch ?? "";
+};
+
+/** The trials right after the trial `id`, each on the one before. */
+const standingOn = (
+	slices: readonly SliceView[],
+	id: string,
+): readonly SliceView[] => {
 	const later = slices.slice(slices.findIndex((one) => one.id === id) + 1);
 	const end = later.findIndex((slice) => !isTrial(slice));
-	const stack = later.slice(0, end === -1 ? later.length : end);
+	return later.slice(0, end === -1 ? later.length : end);
+};
+
+/** What a drop of the trials `stack` keeps: the branches with a commit that no session
+    made, and those commits. */
+const handText = (ask: NightAsk, stack: readonly SliceView[]): string => {
+	const { commonDir, root, feature } = ask;
+	return stack
+		.map((slice) => {
+			const { build_branch: trial = "" } = slice;
+			const base = baseOf(feature, slice);
+			const own = handMade({
+				...{ commonDir, root, feature: feature.slug, trial, base },
+			});
+			if (own?.length === 0) return "";
+			const what =
+				own === null
+					? `Nobody can tell whether a commit on ${trial} is yours.`
+					: `No session of odin run made these commits on ${trial}, so they may be yours: ${own.join("; ")}.`;
+			return ` ${what} To drop the trial keeps them, on the branch ${keptName(root, trial)}.`;
+		})
+		.join("");
+};
+
+/** The branches of old trials that nothing uses, with the command that deletes each. */
+const leftText = (
+	{ root, feature: { slug } }: NightAsk,
+	slice: SliceView,
+): readonly string[] =>
+	leftBranches(root, slug, slice).map(
+		(branch) =>
+			`Old work on ${slice.id} is still on the branch ${branch}, and nothing uses it. When you do not need it: git branch -D ${branch}.`,
+	);
+
+/** What stands on a trial: the trials `stack`. */
+const aboveText = (stack: readonly SliceView[]): string => {
 	if (stack.length === 0) return "";
 	const [those, them] =
 		stack.length === 1 ? ["that one", "it"] : ["those", "them"];
@@ -230,6 +279,7 @@ export const nightNotes = (ask: NightAsk): string[] => {
 	const { own, others, all, problems } = choicesFor(ask);
 	return [
 		...ask.slices.filter(isTrial).map((slice) => trialText(ask, slice)),
+		...ask.slices.flatMap((slice) => leftText(ask, slice)),
 		...own.map((choice) => textOf(ask, choice)),
 		...othersText(others),
 		...workText(ask, all),

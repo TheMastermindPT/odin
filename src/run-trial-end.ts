@@ -10,7 +10,9 @@
 //                         When both sides changed the same lines, the slice is built anew on
 //                         the feature's branch, and the old work stays on the trial's;
 //   dropped               the feature's branch is checked out again, and the trial's and
-//                         those that stand on it are deleted. The answer names the commits;
+//                         those that stand on it are deleted. The answer names the commits.
+//                         One that holds a commit of the developer gets another name
+//                         instead (trial-commits.ts);
 //   its branch is gone    the slice file names the feature's branch again.
 // Of trials that stand on each other only the lowest is moved or rebased; the next one is
 // then on the feature's branch, and has its turn once it is approved.
@@ -26,6 +28,7 @@ import { type GitRun, gitProblem, runGit } from "./git.ts";
 import type { AbsPath } from "./packet-types.ts";
 import { Stopped } from "./run-step.ts";
 import { isApproved, stoodCommit } from "./status-artifacts.ts";
+import { readRepo } from "./status-git.ts";
 import {
 	isBranch,
 	isOldTrial,
@@ -38,6 +41,7 @@ import {
 	trialName,
 	trialsIn,
 } from "./trial-branch.ts";
+import { handMade, keptName } from "./trial-commits.ts";
 
 /** Throws when another worktree has `name` checked out: git would refuse later, or that
     worktree's files would no longer be those of its branch. */
@@ -197,13 +201,30 @@ export const dropTrial = (root: AbsPath, id: string): string => {
 		refuseUncommitted(root, what);
 		must(root, what, ["switch", "--quiet", home]);
 	}
-	const said = stack.map(({ slice, trial, file }) => {
-		const sha = must(root, what, ["rev-parse", "--short=7", trial]);
+	const said = stack.map((at) => {
 		// The branch goes first: cut off here, the file names one that is gone, which the
 		// next run puts right (settled).
-		must(root, what, ["branch", "--quiet", "-D", trial]);
-		writeBranch(file, home);
-		return `the trial of ${slice.id} is dropped: ${trial} is deleted (its last commit was ${sha}), and ${slice.id} belongs to ${home} again`;
+		const gone = withoutBranch(at, what);
+		writeBranch(at.file, home);
+		return `the trial of ${at.slice.id} is dropped: ${gone}, and ${at.slice.id} belongs to ${home} again`;
 	});
 	return said.join("; ");
+};
+
+/** Deletes the branch of the trial, or gives it another name when it holds a commit that no
+    session made, or when nobody can tell: what was done, in words. */
+const withoutBranch = (at: Trial, what: string): string => {
+	const { root, slug: feature, trial, base } = at;
+	const { commonDir } = readRepo(root);
+	const own = handMade({ commonDir, root, feature, trial, base });
+	const sha = must(root, what, ["rev-parse", "--short=7", trial]);
+	if (own?.length === 0) {
+		must(root, what, ["branch", "--quiet", "-D", trial]);
+		return `${trial} is deleted (its last commit was ${sha})`;
+	}
+	const kept = keptName(root, trial);
+	must(root, what, ["branch", "-m", trial, kept]);
+	return own === null
+		? `its work stays on ${kept}, since nobody can tell whether a commit there is yours`
+		: `its work stays on ${kept}, since no session made ${own.join("; ")}`;
 };

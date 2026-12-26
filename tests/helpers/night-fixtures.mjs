@@ -2,12 +2,15 @@
 // waiting for its acceptance, s2 planned, and what the sessions and the readers of a night
 // leave of s2.
 
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { recordApproval } from "../../skills/_shared/approval.mjs";
 import { contractHash } from "../../skills/_shared/test-contract.mjs";
+import { RunLog } from "../../src/run-log.ts";
 import { openTrial } from "../../src/run-trial.ts";
+import { readRepo } from "../../src/status-git.ts";
 import { commit, odin, passedAt, S1, S2, sliceText } from "./next-fixtures.mjs";
 import {
 	packetIn,
@@ -110,9 +113,35 @@ export const builtTrial = (root, { review = () => {}, ...options } = {}) => {
 	put(w.main, S2, sliceText(DOC));
 	review(w);
 	expect(openTrial(w.dir, "s2")).toEqual({ branch: TRIAL });
-	const Z = commit(w.dir, "src/b.mjs", "b\n", "s2");
+	const Z = inSession(w, "s2", () => commit(w.dir, "src/b.mjs", "b\n", "s2"));
 	s2Proven(w, Z);
 	return { ...w, Z };
+};
+
+/** Does `act` as a session of the night does the slice `id`: the run's log tells of it. */
+export const inSession = (w, id, act) => {
+	const log = new RunLog(readRepo(w.dir));
+	const step = { id: `session-${id}`, turn: 1, label: `alpha ${id}`, key: id };
+	const next = `/odin:implement ${id}`;
+	log.add({
+		...{ event: "starting", ...step, stage: "implement", next },
+		...{ since: Date.now(), answer: null, night: true },
+	});
+	const done = act();
+	log.add({ event: "ended", id: step.id, turn: 1, outcome: "finished" });
+	return done;
+};
+
+/** A commit that the developer makes themselves, some time after the last session. */
+export const byHand = (w, file, content, subject) => {
+	put(w.dir, file, content);
+	git(w.dir, "add", "-f", file);
+	const at = new Date(Date.now() + 60_000).toISOString();
+	const env = { ...process.env, GIT_COMMITTER_DATE: at };
+	const args = ["commit", "-q", "--no-verify", "-m", subject];
+	const { status, stderr } = spawnSync("git", args, { cwd: w.dir, env });
+	expect([status, String(stderr)]).toEqual([0, ""]);
+	return git(w.dir, "rev-parse", "HEAD");
 };
 
 export const branchOf = (dir) => git(dir, "branch", "--show-current");

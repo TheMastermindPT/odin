@@ -13,6 +13,7 @@ import { Stopped } from "./run-step.ts";
 import { uncommittedIn } from "./run-uncommitted.ts";
 import { type FeatureView, type SliceView, TRIAL } from "./status-artifacts.ts";
 import { readStatus } from "./status-read.ts";
+import { startKey } from "./trial-commits.ts";
 
 /** A slice of the feature on the branch checked out, and what is around it. */
 export type TrialPlace = {
@@ -109,10 +110,6 @@ const isWithin = (
 /** Whether the branch `trial` is there with commits that `base` does not have. */
 export const hasWork = ({ root, trial, base }: Branches): boolean =>
 	isBranch(root, trial) && !isWithin({ root }, [trial, base]);
-
-/** The setting of a branch that holds the commit it was made on. Git removes it with the
-    branch, and it outlives a branch below that is rewritten. */
-const startKey = (trial: string): string => `branch.${trial}.odinStart`;
 
 /** Notes that the branch `trial` was made at the commit checked out now. */
 export const noteStart = (root: AbsPath, trial: string): void => {
