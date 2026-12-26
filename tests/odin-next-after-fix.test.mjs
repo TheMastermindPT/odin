@@ -15,6 +15,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import { decisionOf, planAt } from "../src/run-decision.ts";
+import { acceptYes } from "./helpers/accept-fixtures.mjs";
 import { fakeClaude } from "./helpers/fake-claude.mjs";
 import {
 	approved,
@@ -137,7 +138,7 @@ const statesIn = (dir) =>
 	status(dir).envelope.data.features[0].slices.map((s) => s.acceptance?.state);
 
 const accept = (dir, slice, sha) =>
-	odin(dir, ["accept", slice, "--commit", sha]).envelope;
+	acceptYes(dir, slice, "--commit", sha).envelope;
 
 const F1_PROOF = {
 	slice: "fix1",

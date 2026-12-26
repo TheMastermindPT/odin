@@ -252,6 +252,21 @@ describe("an acceptance is recorded only on a yes to this slice at this commit",
 	);
 
 	it(
+		"another answer than the yes that a session's own question offered ends an earlier yes",
+		() => {
+			for (const label of ["Not yet", "typed words"]) {
+				const w = proven();
+				const text = `Accept alpha/01-s1 at ${w.Y}?`;
+				const asked = ownPanel(text, "Accept", "Not yet");
+				answered(w.dir, "window", asked, "Accept");
+				answered(w.main, "window", asked, label);
+				expect(refused(w, acceptS1(w)), label).toBe(null);
+			}
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"the answer to the next question does not lose the yes",
 		() => {
 			const w = proven();

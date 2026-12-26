@@ -16,7 +16,7 @@
 // so it is dropped there once it is kept here (dropAnswerTo).
 //
 // Importable: answerRecord, keepAnswer, withdrawAnswer, readAnswerOf, putAnswer, dropAnswer,
-// dropAnswerTo, isAnswerTo, lateText, CHANGED_NOTE, Kept.
+// takeAnswer, dropAnswerTo, isAnswerTo, lateText, CHANGED_NOTE, Kept.
 
 import { createHash } from "node:crypto";
 import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -27,7 +27,7 @@ import {
 	readLastAnswer,
 } from "../skills/_shared/approval.mjs";
 import { marksOf } from "../skills/_shared/bound-question.mjs";
-import { withKept } from "../skills/_shared/kept-answer.mjs";
+import { chained, chainOf, withKept } from "../skills/_shared/kept-answer.mjs";
 import { listOf } from "./run-question.ts";
 import { plain } from "./run-show.ts";
 import type { Repo } from "./status-git.ts";
@@ -158,8 +158,37 @@ export const dropAnswer = (
 ): void => {
 	const { last } = readAnswerOf(repo);
 	if (last?.at !== gone.at || last.session_id !== gone.session_id) return;
-	if (last.before === undefined) rmSync(fileOf(repo), { force: true });
-	else putAnswer(repo, last.before);
+	putOrDrop(repo, last.before);
+};
+
+const putOrDrop = (
+	repo: Pick<Repo, "gitDir">,
+	last: LastAnswer | undefined,
+): void => {
+	if (last === undefined) rmSync(fileOf(repo), { force: true });
+	else putAnswer(repo, last);
+};
+
+/** Takes the answer to the decision `id` out of `last`, the human answer of `repo`'s
+    worktree. What the same panel said of something that it names stays: without that no, an
+    earlier yes would count again. */
+export const takeAnswer = (
+	repo: Pick<Repo, "gitDir">,
+	last: LastAnswer,
+	id: string,
+): void => {
+	const { questions, marks = [] } = last;
+	const kept = questions.flatMap((question, i) => {
+		const mark = marks[i] ?? null;
+		return mark === null || question.header === id ? [] : [{ question, mark }];
+	});
+	if (kept.length === 0) dropAnswer(repo, last);
+	else
+		putAnswer(repo, {
+			...last,
+			questions: kept.map(({ question }) => question),
+			marks: kept.map(({ mark }) => mark),
+		});
 };
 
 /** Whether `questions`, as a hook keeps them, are all among the questions `asked`. A
@@ -179,14 +208,15 @@ export const isAnswerTo = (
 	);
 };
 
-/** Removes the human answer of `repo`'s worktree when it is to the questions `asked`. */
+/** Removes the human answers of `repo`'s worktree that are to the questions `asked`, also
+    one that a later answer carries. */
 export const dropAnswerTo = (
 	repo: Pick<Repo, "gitDir">,
 	asked: string,
 ): void => {
-	const { last } = readAnswerOf(repo);
-	if (last !== undefined && isAnswerTo(last.questions, asked))
-		dropAnswer(repo, last);
+	const chain = chainOf(readAnswerOf(repo).last);
+	const left = chain.filter(({ questions }) => !isAnswerTo(questions, asked));
+	if (left.length < chain.length) putOrDrop(repo, chained(left));
 };
 
 /** Why the answer `last` does not count any more: when it was given. */

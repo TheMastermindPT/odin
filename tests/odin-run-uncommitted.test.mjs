@@ -599,8 +599,8 @@ describe("the answer says how a step goes on, and nothing else", () => {
 				// An approval in the same panel is the developer's own.
 				answerInWindow(dir, [APPROVAL, ...questions], "Approve", GO_ON);
 				expect(proofIn(w, dir)?.questions[0].answer).toBe("Approve");
+				rmSync(join(gitDirOf(dir), "odin", "last-answer.json"));
 			}
-			rmSync(join(gitDirOf(w.dir), "odin", "last-answer.json"));
 			pick(w, stop, GO_ON);
 			for (const dir of [w.main, w.dir])
 				for (const kind of ["approve", "accept"])

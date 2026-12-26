@@ -7,6 +7,7 @@ import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { shellWords } from "../skills/_shared/shell-word.mjs";
+import { acceptYes } from "./helpers/accept-fixtures.mjs";
 import {
 	approved,
 	commit,
@@ -237,9 +238,9 @@ describe("a slice built on the only branch, no remote", () => {
 
 			passedAt(w.dir, w.Y, { base: w.X });
 			expect(next(w.dir).envelope.data.state).toBe("review-or-accept");
-			expect(
-				odin(w.dir, ["accept", S1, "--commit", w.Y]).envelope.data.decision,
-			).toBe("recorded");
+			expect(acceptYes(w.dir, S1, "--commit", w.Y).envelope.data.decision).toBe(
+				"recorded",
+			);
 			expect(next(w.dir).envelope.data.state).toBe("more-or-finish");
 			review(w.dir, "r", { branch: name, commit: w.Y });
 			expect(next(w.dir).envelope.data.state).toBe("validate-owed");

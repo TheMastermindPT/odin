@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { contractHash } from "../skills/_shared/test-contract.mjs";
 import {
-	accept,
+	acceptYes as accept,
 	aTest,
 	on,
 	owedOf,

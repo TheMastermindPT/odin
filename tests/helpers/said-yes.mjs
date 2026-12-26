@@ -17,10 +17,16 @@ import * as acceptance from "../../skills/_shared/acceptance.mjs";
 import * as approval from "../../skills/_shared/approval.mjs";
 import { realPosix } from "../../skills/_shared/real-path.mjs";
 
-/** The yes to `artifact` as `odin run --answer-to` keeps it. */
-const yesTo = (artifact, worktree, now) => {
+/** The yes to `artifact` as `odin run --answer-to` keeps it: to its approval, or with
+    `commit` to its acceptance there. */
+const yesTo = (artifact, worktree, { now, commit }) => {
 	const file = realPosix(artifact);
 	const [, feature = null] = /\/features\/([^/]+)\//.exec(file) ?? [];
+	const kind = commit === undefined ? "approve" : "accept";
+	const about =
+		commit === undefined
+			? { file: null, contracts: { [file]: readFileSync(artifact, "utf-8") } }
+			: { file, commits: [commit] };
 	return {
 		at: new Date(now).toISOString(),
 		session_id: "fixture",
@@ -29,13 +35,12 @@ const yesTo = (artifact, worktree, now) => {
 			{
 				header: "f1f1f1f1.d",
 				question_sha256: "0".repeat(64),
-				answer: "1. Approve",
+				answer: commit === undefined ? "1. Approve" : "1. Accept",
 			},
 		],
 		decision: {
-			...{ id: "f1f1f1f1.d", state: "approve", feature, file: null },
-			...{ grants: "approve", asks: "approve" },
-			contracts: { [file]: readFileSync(artifact, "utf-8") },
+			...{ id: "f1f1f1f1.d", state: kind, feature, ...about },
+			...{ grants: kind, asks: kind },
 		},
 	};
 };
@@ -56,12 +61,18 @@ const withAnswer = (gitDir, last, act) => {
 	}
 };
 
-/** Does `act`, which records an approval of `artifact` in a call from `root`, on a yes. */
-export const onYesTo = (artifact, root, act, now = Date.now()) => {
+/** Does `act` in a call from `root` while the developer's newest answer is a yes to
+    `artifact`: to its approval, or with `commit` (a full id) to its acceptance there. */
+export const onYesTo = (
+	artifact,
+	root,
+	act,
+	{ now = Date.now(), commit } = {},
+) => {
 	const { gitDir, worktree } = approval.approvalPlaceOf(artifact, root);
 	return gitDir === undefined
 		? act()
-		: withAnswer(gitDir, yesTo(artifact, worktree, now), act);
+		: withAnswer(gitDir, yesTo(artifact, worktree, { now, commit }), act);
 };
 
 /** Writes the record in `file` again with the provenance that an older odin gave it, and
@@ -93,7 +104,7 @@ export const recordApproval = (
 		artifact,
 		root,
 		() => approval.recordApproval(artifact, slices, root, options),
-		options.now,
+		{ now: options.now },
 	);
 	if (result.decision !== "recorded") return result;
 	const sidecar = result.copy.replace(/\.md$/, ".json");

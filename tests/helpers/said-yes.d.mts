@@ -4,5 +4,5 @@ export declare function onYesTo<T>(
 	artifact: string,
 	root: string,
 	act: () => T,
-	now?: number,
+	yes?: { readonly now?: number; readonly commit?: string },
 ): T;

@@ -90,7 +90,7 @@ for each one that its text names as `<feature>/<file name>` (`alpha/01-s1`,
 `alpha/intent`; a flat brief is `designs/<name>`), for an acceptance with the commit beside
 it (7 characters or more), and only with one of these labels word for word, whatever
 language the question is in: `Approve and build`, `Approve without the build`, `Approve`,
-`Accept`, `Request changes`.
+`Accept`, `Request changes`. Any other answer to it is a no, and ends an earlier yes.
 
 Any other yes, such as the permission to build a later slice, records nothing, and neither
 do words that the developer types: ask them the question. In a session of `odin run` ask it

@@ -16,6 +16,7 @@ import {
 } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { realPosix } from "../skills/_shared/real-path.mjs";
+import { acceptYes } from "./helpers/accept-fixtures.mjs";
 import {
 	approved,
 	FEATURE,
@@ -535,7 +536,7 @@ describe("several approved slices: one slice in turn", () => {
 			agree(w.dir, "s1");
 			const Y = build(w.dir);
 			passedAt(w.dir, Y, { branch: "feat/alpha" });
-			const accepted = odin(w.dir, ["accept", S1, "--commit", Y]);
+			const accepted = acceptYes(w.dir, S1, "--commit", Y);
 			expect(accepted.envelope.data.decision).toBe("recorded");
 			expect(accepted.envelope.next).toBe(`/odin:implement ${S2}`);
 			agree(w.dir, "s2");

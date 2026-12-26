@@ -20,7 +20,7 @@
 // Importable: askedText, keptNote, rawNote, noNote, saidOf, isRequestForChanges.
 
 import { stillStands } from "./append-only.mjs";
-import { isNamedIn, isQuestionId } from "./bound-question.mjs";
+import { isNamedIn, isQuestionId, isWord } from "./bound-question.mjs";
 import { isDecisionId } from "./decision-id.mjs";
 import { isStepChoice } from "./interrupted-choice.mjs";
 import { realPosix } from "./real-path.mjs";
@@ -43,26 +43,8 @@ const answeredIn = ({ questions, marks = [] }) =>
 		.map((question, i) => ({ ...question, mark: marks[i] ?? null }))
 		.filter(({ answer }) => (answer ?? null) !== null);
 
-/** The labels that say something of an approval or an acceptance, without their number and
-    "(Recommended)". The skills offer these (briefs-and-approvals.md); any other label, such
-    as "Accept without proof" or "Yes", is no such word. */
-const LABELS = {
-	changes: /^request changes$/i,
-	approve:
-		/^approve(?: (?:the )?(?:contract|slice|intent|design|brief|behaviors))?(?: (?:and build|without (?:the )?build))?$/i,
-	accept: /^accept(?: (?:the |this )?(?:slice|revision|result))?$/i,
-};
-
-/** Whether one of the labels in `answer`, joined as the hook joins them, is `name`. */
-const isPicked = ({ answer }, name) =>
-	answer
-		.split(", ")
-		.map((label) => label.trim().replace(/^\d+\s*[.)]\s*/, ""))
-		.map((label) => label.replace(/ \(recommended\)$/i, ""))
-		.some((label) => LABELS[name].test(label));
-
 export const isRequestForChanges = (last) =>
-	answeredIn(last).some((one) => isPicked(one, "changes"));
+	answeredIn(last).some(({ answer }) => isWord(answer, "changes"));
 
 /** What the answer to one of Odin's own questions says, `asked` being that question as it is
     asked now: a yes only by the place of its option among as many as Odin wrote. The hook of
@@ -73,12 +55,14 @@ const saidByPlace = ({ answer, mark }, { yes }) => {
 	return isAsWritten && place >= 1 && place <= yes ? "yes" : "no";
 };
 
-/** What the answer to a question of a session's own says. */
-const saidInWords = (one, { artifact, kind, commit }) => {
+/** What the answer to a question of a session's own says. Anything else than the yes that it
+    offered is a no. */
+const saidInWords = ({ answer, mark }, { artifact, kind, commit }) => {
 	const named = kind === "approve" ? undefined : (commit ?? "");
-	if (!isNamedIn(one.mark, artifact, named)) return null;
-	if (isPicked(one, "changes")) return "no";
-	return isPicked(one, kind) ? "yes" : null;
+	if (!isNamedIn(mark, artifact, named)) return null;
+	if (isWord(answer, "changes")) return "no";
+	if (isWord(answer, kind)) return "yes";
+	return mark.asks.includes(kind) ? "no" : null;
 };
 
 /** What the answer `last`, which nothing kept, says of just this: the approval or acceptance
@@ -134,11 +118,11 @@ export const rawNote = (last) => {
 			: `${start}: give it with odin run --answer-to=${id} --answer="<label>" first, then record it again. When odin run says that no decision has that id now, ${askAgain()}`;
 	}
 	const isNo = answeredIn(last).some(
-		(one) => namesNothing(one) && isPicked(one, "changes"),
+		(one) => namesNothing(one) && isWord(one.answer, "changes"),
 	);
 	return isNo ? noNote(last) : null;
 };
 
 /** Why nothing may be recorded on the no `last`. */
 export const noNote = ({ worktree }) =>
-	`the last human answer in ${worktree} asks for changes; ask again before anything is recorded`;
+	`the last human answer in ${worktree} is no yes, or asks for changes; ask again before anything is recorded`;

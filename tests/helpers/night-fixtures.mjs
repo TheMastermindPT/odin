@@ -10,6 +10,7 @@ import { contractHash } from "../../skills/_shared/test-contract.mjs";
 import { RunLog } from "../../src/run-log.ts";
 import { openTrial } from "../../src/run-trial.ts";
 import { readRepo } from "../../src/status-git.ts";
+import { acceptYes } from "./accept-fixtures.mjs";
 import { commit, odin, passedAt, S1, S2, sliceText } from "./next-fixtures.mjs";
 import {
 	packetIn,
@@ -154,7 +155,7 @@ export const approveS2 = (w) =>
 		"recorded",
 	);
 export const accept = (w, file, sha) =>
-	odin(w.main, ["accept", file, "--commit", sha]).envelope;
+	acceptYes(w.main, file, "--commit", sha).envelope;
 
 /** The developer picks `label` in the window for the question of `stop`, and the window
     gives it as `given`. */

@@ -104,10 +104,14 @@ export type KeptDecision = {
 };
 
 /** What ties the answer of one question to what it named (bound-question.mjs): the place of
-    the option among how many, or the hashes of the names and the commit ids. */
-export type AnswerMark =
+    the option among how many, or the hashes of the names and the commit ids. */ export type AnswerMark =
 	| { readonly option: number | null; readonly of: number }
-	| { readonly names: readonly string[]; readonly commits: readonly string[] };
+	| {
+			readonly names: readonly string[];
+			readonly commits: readonly string[];
+			/** The kinds of yes that it offered. */
+			readonly asks: readonly string[];
+	  };
 
 /** The latest human answer as the cycle hook keeps it, or as src/run-answer.ts does. */
 export type LastAnswer = {

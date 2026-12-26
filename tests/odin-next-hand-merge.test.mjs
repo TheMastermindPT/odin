@@ -17,7 +17,7 @@ import { realPosix } from "../skills/_shared/real-path.mjs";
 import { shellWords } from "../skills/_shared/shell-word.mjs";
 import { gitStateAt, suiteRunsFile } from "../skills/_shared/suite-runs.mjs";
 import { suiteRun } from "../src/run-suite.ts";
-import { answer } from "./helpers/accept-fixtures.mjs";
+import { acceptYes, answer } from "./helpers/accept-fixtures.mjs";
 import { fakeClaude } from "./helpers/fake-claude.mjs";
 import {
 	approved,
@@ -166,7 +166,7 @@ const record = (dir) => {
 };
 
 const accept = (dir, slice, sha) =>
-	odin(dir, ["accept", slice, "--commit", sha]).envelope;
+	acceptYes(dir, slice, "--commit", sha).envelope;
 
 describe("a merge of the target solved by hand", () => {
 	it.each([

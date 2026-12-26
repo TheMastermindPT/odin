@@ -17,7 +17,11 @@ import {
 	statusNext,
 } from "../src/next-step.ts";
 import { redAt } from "./helpers/next-fixtures.mjs";
-import { recordAcceptance, recordApproval } from "./helpers/said-yes.mjs";
+import {
+	onYesTo,
+	recordAcceptance,
+	recordApproval,
+} from "./helpers/said-yes.mjs";
 import { featureFile, git, initRepo, put, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
@@ -252,7 +256,14 @@ describe("context lookup", () => {
 				slice: "s1",
 				test: "tests/hook.test.mjs::asks before any git push",
 			});
-			const out = odin(repo.dir, "accept");
+			const asked = odin(repo.dir, "accept").envelope().data;
+			expect(asked.question.question).toContain(short(candidate));
+			const out = onYesTo(
+				asked.slice_file,
+				repo.dir,
+				() => odin(repo.dir, "accept"),
+				{ commit: candidate },
+			);
 			const env = out.envelope();
 			expect(env.summary).toMatch(/^acceptance recorded/);
 			expect(out.exitCode).toBe(0);

@@ -68,7 +68,7 @@ import {
 	ruleChoice,
 } from "./night-notes.ts";
 import type { AbsPath } from "./packet-types.ts";
-import { dropAnswer, lateText, putAnswer, readAnswerOf } from "./run-answer.ts";
+import { lateText, putAnswer, readAnswerOf, takeAnswer } from "./run-answer.ts";
 import {
 	askedAbout,
 	coversText,
@@ -1020,7 +1020,7 @@ export const keepDecision = (
 	};
 	dropIdPanels(owner, id, who);
 	if (realPosix(owner.gitDir) !== realPosix(from.gitDir)) {
-		dropAnswer(from, last);
+		takeAnswer(from, last, id);
 		dropIdPanels(from, id, who);
 	}
 	const earlier = before ?? replacedBy(last, id);

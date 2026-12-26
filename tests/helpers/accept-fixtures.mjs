@@ -5,12 +5,14 @@ import { createHash } from "node:crypto";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect } from "vitest";
+import { approvalFile } from "../../skills/_shared/approval.mjs";
 import { marksOf } from "../../skills/_shared/bound-question.mjs";
 import { acceptCommand } from "../../src/accept.ts";
 import { envelopeSchema } from "../../src/contract.ts";
 import { validate } from "./json-schema.ts";
-import { odin } from "./next-fixtures.mjs";
-import { gitDirOf, put } from "./status.mjs";
+import { odin, S1 } from "./next-fixtures.mjs";
+import { onYesTo } from "./said-yes.mjs";
+import { git, gitDirOf, put } from "./status.mjs";
 
 export const EVIDENCE = ".odin/evidence/features/alpha/slices/01-s1";
 
@@ -18,6 +20,17 @@ export const accept = (cwd, ...args) => {
 	const out = odin(cwd, ["accept", ...args]);
 	expect(validate(out.envelope, envelopeSchema(acceptCommand))).toEqual([]);
 	return out;
+};
+
+/** The same call after the developer said yes to just that slice (s1 of alpha when `args`
+    name none) at just that commit (HEAD). */
+export const acceptYes = (cwd, ...args) => {
+	const file = args.find((arg) => arg.endsWith(".md")) ?? S1;
+	const at = args.indexOf("--commit");
+	const rev = at === -1 ? "HEAD" : args[at + 1];
+	const commit = git(cwd, "rev-parse", `${rev}^{commit}`);
+	const call = () => accept(cwd, ...args);
+	return onYesTo(approvalFile(file, cwd), cwd, call, { commit });
 };
 
 export const recordsIn = (dir) =>

@@ -485,6 +485,7 @@ describe("a session that was interrupted during its step", () => {
 				// An approval in the same panel is the developer's own.
 				answerInWindow(dir, [APPROVAL, ...questions], "Approve", RESUME);
 				expect(proofIn(w, dir)?.questions[0].answer).toBe("Approve");
+				rmSync(answerFile(dir));
 			}
 		},
 		TIMEOUT,

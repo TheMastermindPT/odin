@@ -9,12 +9,15 @@
 // A question that a session wrote itself has no id. It is about a file when its text names it
 // as `<feature>/<file name>` (`alpha/01-s1`, `alpha/intent`; a path that ends so counts too),
 // and for an acceptance also the commit, 7 characters or more of its id. One question may name
-// several. Its label then has to be Odin's word (answer-scope.mjs isYes).
+// several. Its label then has to be Odin's word (isWord), and any other answer to a question
+// that offered such a yes is a no.
 //
 // These marks are kept beside the answer (`marks`, one for each question, null for one that
-// names nothing): hashes of the names, commit ids and numbers, never the text.
+// names nothing): hashes of the names, commit ids, the kind of yes that was offered, and
+// numbers, never the text.
 //
-// Importable: isQuestionId, marksOf, isNamedIn, approveQuestions, acceptQuestion, CHOICES.
+// Importable: isQuestionId, isWord, marksOf, isNamedIn, approveQuestions, acceptQuestion,
+// CHOICES.
 
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -60,17 +63,38 @@ const placeOf = (labels, answer) => {
 	return at === 0 || (said !== undefined && Number(said) !== at) ? null : at;
 };
 
+/** The labels that say something of an approval or an acceptance, without their number and
+    "(Recommended)". The skills offer these (briefs-and-approvals.md); any other label, such
+    as "Accept without proof" or "Yes", is no such word. */
+const WORDS = {
+	changes: /^request changes$/i,
+	approve:
+		/^approve(?: (?:the )?(?:contract|slice|intent|design|brief|behaviors))?(?: (?:and build|without (?:the )?build))?$/i,
+	accept: /^accept(?: (?:the |this )?(?:slice|revision|result))?$/i,
+};
+
+/** Whether one of the labels in `answer`, joined as the hook joins them, is the word `name`. */
+export const isWord = (answer, name) =>
+	String(answer)
+		.split(", ")
+		.map((label) => label.trim().replace(/^\d+\s*[.)]\s*/, ""))
+		.map((label) => label.replace(/ \(recommended\)$/i, ""))
+		.some((label) => WORDS[name].test(label));
+
 const markOf = (asked, answer) => {
 	const { header, question, options } = Object(asked);
-	if (isQuestionId(header)) {
-		const labels = (Array.isArray(options) ? options : []).map(
-			(option) => option?.label,
-		);
+	const labels = (Array.isArray(options) ? options : []).map(
+		(option) => option?.label,
+	);
+	if (isQuestionId(header))
 		return { option: placeOf(labels, answer), of: labels.length };
-	}
 	const text = typeof question === "string" ? question : "";
 	const names = namesIn(text);
-	return names.length === 0 ? null : { names, commits: commitsIn(text) };
+	if (names.length === 0) return null;
+	const asks = ["approve", "accept"].filter((kind) =>
+		labels.some((label) => isWord(label, kind)),
+	);
+	return { names, commits: commitsIn(text), asks };
 };
 
 /** `{ marks }` of a panel's `questions`, as they were asked, with the `answers` as they are

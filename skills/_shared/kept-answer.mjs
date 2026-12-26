@@ -8,7 +8,7 @@
 // "Request changes", are carried too for as long as they count: the yes to a slice is not
 // lost when the next question is whether to commit it, and neither is the no after it.
 //
-// Importable: ANSWER_WINDOW_MS, withKept, chainOf.
+// Importable: ANSWER_WINDOW_MS, withKept, chainOf, chained.
 
 import { isRequestForChanges } from "./answer-scope.mjs";
 
@@ -31,6 +31,15 @@ const isCarried = (answer, now) =>
 /** `last` and every answer that it carries, the newest first; none for undefined. */
 export const chainOf = (last) => (last ? [last, ...chainOf(last.before)] : []);
 
+/** The answers of `chain` as chainOf gives them, one behind the other again; undefined for
+    none. */
+export const chained = (chain) =>
+	chain.reduceRight(
+		(rest, { before: _, ...own }) =>
+			rest === undefined ? own : { ...own, before: rest },
+		undefined,
+	);
+
 /** `last`, with the answers that it carries as `before`, one behind the other: of `old`, the
     answer it takes the place of, and of those that `old` carries itself. Without one, `last`
     as it is. Of kept decisions a kept decision carries one and any other answer two, and the
@@ -40,14 +49,10 @@ export const withKept = (last, old) => {
 	const most = last.decision === undefined ? 2 : 1;
 	const kept = chain.filter(isKept).slice(0, most);
 	const now = Date.parse(last.at);
-	const before = chain
-		.filter(
+	const before = chained(
+		chain.filter(
 			(one) => kept.includes(one) || (!isKept(one) && isCarried(one, now)),
-		)
-		.reduceRight(
-			(rest, { before: _, ...own }) =>
-				rest === undefined ? own : { ...own, before: rest },
-			undefined,
-		);
+		),
+	);
 	return before === undefined ? last : { ...last, before };
 };

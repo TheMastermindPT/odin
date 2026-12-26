@@ -7,6 +7,7 @@
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runCli } from "../src/cli.ts";
+import { acceptYes } from "./helpers/accept-fixtures.mjs";
 import {
 	commit,
 	INTENT,
@@ -78,7 +79,7 @@ const pick = (w, { data }, label) => {
 const optionsOf = ({ data }) =>
 	JSON.parse(data.asked).questions[0].options.map(({ label }) => label);
 const accept = (w, sha) =>
-	odin(w.dir, ["accept", join(w.main, S1), "--commit", sha]).envelope.data;
+	acceptYes(w.dir, join(w.main, S1), "--commit", sha).envelope.data;
 
 it(
 	"a choice about a finding, taken after the last acceptance, is told in the question before the pull request",

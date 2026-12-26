@@ -255,7 +255,7 @@ const isMark = (mark) =>
 	mark === null ||
 	(isPlainObject(mark) &&
 		(mark.names === undefined ||
-			[mark.names, mark.commits].every(
+			[mark.names, mark.commits, mark.asks].every(
 				(list) =>
 					Array.isArray(list) && list.every((one) => typeof one === "string"),
 			)));
