@@ -53,6 +53,8 @@ export type Suppose = {
 	readonly accepted: boolean;
 	/** These slices' finished contracts count as approved. */
 	readonly approved: readonly string[];
+	/** Those of them that count as accepted too, once they are proven. */
+	readonly trials: readonly string[];
 };
 
 /** How the note begins that says what was supposed. */

@@ -16,6 +16,10 @@ import { homeOf } from "./status-home.ts";
 
 const SHOWN = 20;
 
+/** Whether the turn ended well in the night and was not told already. */
+const isToTell = ({ isAtNight, isBack, ended }: Newest): boolean =>
+	isAtNight && !isBack && ended === "finished";
+
 /** What the session of `newest` is told when `plan` waits for the approval of an intent
     that it changed; null when it is not to be told. */
 export const takeBackText = (
@@ -25,8 +29,7 @@ export const takeBackText = (
 ): string | null => {
 	const [file = ""] = plan.toApprove ?? [];
 	if (plan.state !== "re-approve" || !file.endsWith("/intent.md")) return null;
-	if (newest === null || !newest.isAtNight || newest.isBack) return null;
-	if (newest.ended !== "finished") return null;
+	if (newest === null || !isToTell(newest)) return null;
 	const path = resolve(homeOf(readRepo(root)).root, file);
 	const seen = inspectApproval(path);
 	if (seen.state !== "reopens") return null;

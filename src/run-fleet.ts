@@ -12,14 +12,14 @@
 // unknown id, or one that cannot be told. run.ts calls checkAnswer under the lock of the
 // worktree, so of two callers with one question only the first is let through.
 //
-// Importable: fleetOf, pathsOf, mainOf, logAt, isFollowed, goneLogs, worktreeOf,
-// checkAnswer, questionId, QuestionId, Place, Gone.
+// Importable: fleetOf, pathsOf, mainOf, logAt, isFollowed, isCutOff, noteStopped, goneLogs,
+// worktreeOf, checkAnswer, questionId, QuestionId, Place, Gone.
 
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import { listWorktrees } from "../skills/_shared/worktrees.mjs";
-import { isLockHeld } from "./preserve-lock.ts";
+import { isLockHeld, isLockLeft } from "./preserve-lock.ts";
 import {
 	LOG_NAME,
 	type Newest,
@@ -27,6 +27,7 @@ import {
 	readLog,
 	type Step,
 } from "./run-log.ts";
+import { writeJson } from "./run-overlap-file.ts";
 import { gitDirOf } from "./run-place.ts";
 import { answerWith, idOf } from "./run-show.ts";
 import { Stopped } from "./run-step.ts";
@@ -83,6 +84,24 @@ const unfollowed = (step: Step, path: string): string =>
 
 /** Whether an `odin run` works in the worktree of `log` now. */
 export const isFollowed = (log: RunLog): boolean => isLockHeld(log, new Date());
+
+/** In the run's folder: the last `odin run` there was stopped with Ctrl+C while it waited,
+    and could still end in order. One that was stopped at once leaves its lock. */
+const STOPPED_FILE = "stopped.json";
+
+/** Notes how the run in the worktree of `log` ended: `end`, its result, or null when it
+    starts. Only one that Ctrl+C stopped leaves a mark. */
+export const noteStopped = ({ root }: RunLog, end: object | null): void => {
+	const { data } = Object(end) as { readonly data?: unknown };
+	const isStopped = Object(data).stopped === "interrupted";
+	if (isStopped) writeJson(root, STOPPED_FILE, { at: new Date() });
+	else rmSync(join(root, STOPPED_FILE), { force: true });
+};
+
+/** Whether the last `odin run` in the worktree of `log` was stopped from outside: the
+    developer may have wanted that, so only they start it again. */
+export const isCutOff = (log: RunLog): boolean =>
+	isLockLeft(log, new Date()) || existsSync(join(log.root, STOPPED_FILE));
 
 const stateIn = (path: string, log: RunLog): State => {
 	// Looked at before and after the log is read: a run may start or end in between.

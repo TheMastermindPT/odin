@@ -78,7 +78,6 @@ import {
 	askNow,
 	type Decision,
 	INTERRUPTED,
-	keepDecision,
 	NIGHT_CHOICE,
 	planIn,
 	type StrangeWork,
@@ -91,16 +90,16 @@ import {
 import {
 	checkAnswer,
 	mainOf,
+	noteStopped,
 	type QuestionId,
 	questionId,
 } from "./run-fleet.ts";
 import { Host, openSessions } from "./run-host.ts";
 import { interruptionOf, isStepOf, RESUME } from "./run-interrupted.ts";
-import { keptWords } from "./run-kept-words.ts";
+import { keepGiven } from "./run-kept-words.ts";
 import { keepLanguage, languageGiven, languageIn } from "./run-language.ts";
 import { leadOf } from "./run-lead.ts";
 import {
-	featuresRun,
 	maxFeatures,
 	othersAt,
 	roomWithin,
@@ -135,7 +134,6 @@ import { stepBack } from "./run-priority.ts";
 import { renamedNote } from "./run-renamed.ts";
 import { NightShift } from "./run-shift.ts";
 import {
-	ASKS_FIRST,
 	answerPrompt,
 	answerTo,
 	answerWith,
@@ -160,6 +158,15 @@ import {
 } from "./run-watch.ts";
 import { normalPlaces, type Places } from "./run-week.ts";
 import { WeeklyUse } from "./run-week-file.ts";
+import {
+	fullLine,
+	goOnOf,
+	heldLine,
+	tookText,
+	unfinishedText,
+	waysText,
+	wouldText,
+} from "./run-words.ts";
 import { type Rest, restOrStop, sleep } from "./sleep.ts";
 import { type Repo, readRepo } from "./status-git.ts";
 
@@ -307,12 +314,6 @@ type Ending =
 	| "depends";
 
 const COLUMN = 12;
-
-/** `42 s`, or `3 min` from two minutes on. */
-const tookText = (ms: number): string => {
-	const seconds = Math.max(0, Math.round(ms / 1000));
-	return seconds < 120 ? `${seconds} s` : `${Math.round(seconds / 60)} min`;
-};
 
 const isMainCheckout = ({ gitDir, commonDir }: Repo): boolean =>
 	realPosix(gitDir) === realPosix(commonDir);
@@ -1321,12 +1322,14 @@ class Run {
 		});
 		const { language } = this.#call;
 		try {
+			noteStopped(this.#log, null);
 			this.#endPause();
 			this.#advise();
 			if (language !== null)
 				keepLanguage(this.#log.root, this.#repo.gitDir, language);
 			this.#settle();
 			const result = this.#gate() ?? this.#walk();
+			noteStopped(this.#log, result);
 			return { ...result, diagnostics: lock.diagnostics };
 		} catch (error) {
 			if (!(error instanceof Stopped)) throw error;
@@ -1363,19 +1366,6 @@ class Run {
 const againOf = ({ isReached }: Limited, { limits }: Retry): number =>
 	limits > 0 && !isReached ? limits : 0;
 
-/** The line of a run whose limit reset while no place is free. */
-const fullLine = ({ most, why }: Places): string =>
-	`the usage limit has reset, but ${featuresRun(most)} already and ${why}; it goes on when one stops. Stop with Ctrl+C.`;
-
-/** The line of a run that waits between two steps. */
-const heldLine = ({ most, why, until }: Places): string => {
-	const [busy, when] =
-		until === null
-			? [`${featuresRun(most)} already and `, "when there is a place"]
-			: ["", `at ${until}`];
-	return `${busy}${why}; its last step is done, and the next one starts ${when}. Stop with Ctrl+C.`;
-};
-
 /** True when a nap rested, false when Ctrl+C ended it; a Stopped when it broke, which
     is never taken for Ctrl+C and says to go on with `goOn`. */
 const hasRested = (rest: Rest, goOn: string): boolean => {
@@ -1383,40 +1373,6 @@ const hasRested = (rest: Rest, goOn: string): boolean => {
 	throw new Stopped(
 		`the wait for the Claude usage limit could not sleep: ${rest.broken}; run ${goOn} again after the reset`,
 	);
-};
-
-/** How the session of `step` may go on after the limit, when it has its prompt. */
-const goOnOf = (step: Step, { isReached }: Limited): string =>
-	isReached
-		? `${ASKS_FIRST}, or ${answerWith(step, "go on")} to let the same session go on`
-		: "";
-
-/** `the session 3f9a1c2e of alpha s1 implement was interrupted (exit 1)`. */
-const unfinishedText = (found: Unfinished): string => {
-	const { turn, why, isResumable, strange } = found;
-	const { id, label, stage } = turn.step;
-	const gone = isResumable
-		? ""
-		: ", and cannot be resumed: its transcript is gone";
-	const others = strange.length === 0 ? "" : `; ${strangeText(strange.length)}`;
-	return `the session ${id.slice(0, 8)} of ${label} ${stage} was interrupted (${why})${gone}${others}`;
-};
-
-/** The commands for both ways on. Only the hook of a Claude window sees that the developer
-    chose to start anew. */
-const waysText = ({ turn, isResumable }: Unfinished): string => {
-	const resume = isResumable
-		? `To resume it: ${answerWith(turn.step, "go on")}. `
-		: "";
-	return `${resume}To start the step anew: odin run asks you first, and takes that choice only from a Claude window`;
-};
-
-/** What a run would do about an interrupted session that is not to start anew. */
-const wouldText = (found: Unfinished, way: Unfinished["chosen"]): string => {
-	const { chosen, turn } = found;
-	if (way === "resume")
-		return `would resume the session ${turn.step.id.slice(0, 8)} of ${turn.step.label} ${turn.step.stage}, ${chosen === null ? "since the night is on" : "as you chose"}`;
-	return `${unfinishedText(found)}. ${waysText(found)}`;
 };
 
 /** Whether what a turn brought never reached Claude. */
@@ -1433,33 +1389,6 @@ const placeOf = (at: RunAt, here: Repo, { to, worktree }: Call): Where => {
 	return { repo: readRepo(path), from: here };
 };
 
-type Answered = {
-	readonly id: string;
-	/** The feature as the call names it: `--feature <slug>`, or nothing. */
-	readonly named: readonly string[];
-	readonly given: string;
-	readonly now: number;
-	readonly env: NodeJS.ProcessEnv;
-};
-
-/** Keeps the answer to a decision. What it decides is for the caller to carry out, but
-    for how a step goes on, which the next run takes up as it was chosen. */
-const keep = (here: Repo, answered: Answered): CommandResult => {
-	const { id, named } = answered;
-	const kept = keepDecision(here, answered);
-	const { state } = kept.decision;
-	const goOn = goOnCommand(kept.path, here, named);
-	const { summary, text, next } = keptWords(kept, goOn);
-	return {
-		status: "ok",
-		exitCode: 0,
-		summary,
-		data: { stopped: "kept", state, next, id, asked: null, steps: [] },
-		text,
-		next,
-	};
-};
-
 const perform = (args: readonly string[], at: RunAt): CommandResult => {
 	const call = parse(args, at.cwd);
 	if (at.env.ODIN_RUN === "1")
@@ -1471,7 +1400,7 @@ const perform = (args: readonly string[], at: RunAt): CommandResult => {
 		return rememberStarts(() => listQuestions(here, at.now(), at.env));
 	const { decision: id, answer: given, next: named } = call;
 	if (id !== null && given !== null)
-		return keep(here, { id, named, given, now: at.now(), env: at.env });
+		return keepGiven(here, { id, named, given, now: at.now(), env: at.env });
 	const place = placeOf(at, here, call);
 	const run = new Run(at, call, place);
 	if (call.isDry) return run.dry();

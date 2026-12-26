@@ -4,6 +4,8 @@
 // below it is never taken into the feature as it is; and a trial that the developer does
 // not want leaves nothing behind that stops the feature. The real `claude` is never called.
 
+import { chmodSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runCli } from "../src/cli.ts";
 import { commit, next, S1, S2 } from "./helpers/next-fixtures.mjs";
@@ -14,6 +16,7 @@ import {
 	isThere,
 	pick,
 	s1Proven,
+	s2Proven,
 	s2Text,
 	TRIAL,
 	tip,
@@ -23,6 +26,8 @@ import { atCall, nightOff, run, turn } from "./helpers/run-window.mjs";
 import { git, put, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
+/** Where an approved trial stays as it was, once it is put on another commit. */
+const KEPT = `${TRIAL}.before`;
 const TIMEOUT = scaled(300_000);
 const { temp, clean } = temps("odin-run-branches-");
 afterEach(clean);
@@ -109,6 +114,59 @@ describe("a trial that was built on an old s1", () => {
 			expect(git(w.main, "rev-parse", `${Z}^`)).toBe(w.F);
 			expect(accept(w, S2, Z).data.decision).toBe("refused");
 			expect(isThere(w, TRIAL)).toBe(false);
+			// The work that the developer read stays until the new one is accepted.
+			expect(tip(w, KEPT)).toBe(w.Z);
+			s2Proven(w, Z);
+			run(w);
+			expect(tip(w, KEPT)).toBe(w.Z);
+			expect(accept(w, S2, Z).data.decision).toBe("recorded");
+			run(w, ["--max-steps", "1"], { during: turn(w, 3) });
+			expect(isThere(w, KEPT)).toBe(false);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"brings none of the old s1 back, also when git's log of that branch is gone",
+		() => {
+			const w = morning();
+			git(w.dir, "switch", "-q", "feat/s1");
+			git(w.dir, "reset", "-q", "--hard", w.X);
+			w.F = commit(w.dir, "src/a.mjs", "export const a = 3;\n", "s1 anew");
+			s1Proven(w, w.F);
+			expect(accept(w, S1, w.F).data.decision).toBe("recorded");
+			git(w.dir, "reflog", "expire", "--expire=all", "--all");
+			approveS2(w);
+			run(w, ["--max-steps", "1"], { during: turn(w, 3) });
+			const Z = tip(w, "feat/s1");
+			expect(git(w.main, "rev-parse", `${Z}^`)).toBe(w.F);
+			const files = git(w.main, "ls-tree", "-r", "--name-only", Z);
+			expect(files).toContain("src/b.mjs");
+			expect(files).not.toContain("tests/a.test.mjs");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"stays as it is when a hook refuses the rebase, and the reason is told",
+		() => {
+			const w = withOldTrial();
+			approveS2(w);
+			const hook = put(
+				w.main,
+				".git/hooks/pre-rebase",
+				"#!/bin/sh\necho 'no rebase on Fridays' >&2\nexit 1\n",
+			);
+			chmodSync(hook, 0o755);
+			const stop = run(w);
+			expect(stop.exitCode).not.toBe(0);
+			expect(stop.told).toContain("no rebase on Fridays");
+			expect(w.claude.calls()).toHaveLength(2);
+			expect(tip(w, TRIAL)).toBe(w.Z);
+			expect(isThere(w, KEPT)).toBe(false);
+			expect(s2Text(w)).toContain(`build_branch: ${TRIAL}\n`);
+			rmSync(hook);
+			expect(run(w, ["--max-steps", "1"]).said.join("\n")).toContain("put on");
 		},
 		TIMEOUT,
 	);
@@ -157,6 +215,43 @@ describe("a trial that the developer does not want", () => {
 			expect(w.claude.calls()[2].prompt).toBe(
 				`/odin:implement ${w.main}/${S2}`,
 			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"is not half dropped while another worktree has it checked out",
+		() => {
+			const w = morning();
+			accept(w, S1, w.Y);
+			const stop = run(w);
+			git(w.dir, "switch", "-q", "feat/s1");
+			const other = join(w.main, "..", "third");
+			git(w.main, "worktree", "add", "-q", other, TRIAL);
+			const refused = pick(w, stop, "3. Drop the trial");
+			expect(refused.exitCode).not.toBe(0);
+			expect(refused.told).toContain("third");
+			expect(s2Text(w)).toContain(`build_branch: ${TRIAL}\n`);
+			git(w.main, "worktree", "remove", other);
+			const again = run(w);
+			expect(again.data.asked).toContain("3. Drop the trial");
+			expect(pick(w, again, "3. Drop the trial").exitCode).toBe(0);
+			expect(isThere(w, TRIAL)).toBe(false);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"is offered again when a drop was cut off after it wrote the slice file",
+		() => {
+			const w = morning();
+			accept(w, S1, w.Y);
+			git(w.dir, "switch", "-q", "feat/s1");
+			put(w.main, S2, s2Text(w).replace(TRIAL, "feat/s1"));
+			const stop = run(w);
+			expect(stop.data.asked).toContain("s2 is a trial of the night");
+			expect(stop.data.asked).toContain("3. Drop the trial");
+			expect(s2Text(w)).toContain(`build_branch: ${TRIAL}\n`);
 		},
 		TIMEOUT,
 	);

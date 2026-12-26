@@ -6,11 +6,14 @@
 //                         contract's hash, and they are owed again. No file is touched;
 //   approved, but old     the feature's branch got commits since. The trial is put on them
 //                         first, with new commits, so every proof and review is owed again.
-//                         When it does not go onto them, the slice is built anew on the
-//                         feature's branch, and the old work stays on the trial's;
-//   dropped               the feature's branch is checked out again and the trial's is
-//                         deleted. The answer names the commit it stood at;
+//                         The branch as it was read stays until the new one is accepted.
+//                         When both sides changed the same lines, the slice is built anew on
+//                         the feature's branch, and the old work stays on the trial's;
+//   dropped               the feature's branch is checked out again, and the trial's and
+//                         those that stand on it are deleted. The answer names the commits;
 //   its branch is gone    the slice file names the feature's branch again.
+// Of trials that stand on each other only the lowest is moved or rebased; the next one is
+// then on the feature's branch, and has its turn once it is approved.
 // Nothing here runs over uncommitted files or changes a branch that another worktree has
 // checked out.
 //
@@ -18,29 +21,34 @@
 
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import { listWorktrees } from "../skills/_shared/worktrees.mjs";
-import { runGit } from "./git.ts";
+import { writeBranch } from "./build-branch.ts";
+import { type GitRun, gitProblem, runGit } from "./git.ts";
 import type { AbsPath } from "./packet-types.ts";
 import { Stopped } from "./run-step.ts";
-import { isApproved } from "./status-artifacts.ts";
+import { isApproved, stoodCommit } from "./status-artifacts.ts";
 import {
 	isBranch,
 	isOldTrial,
 	must,
+	placesIn,
 	refuseUncommitted,
+	startOf,
 	type Trial,
+	type TrialPlace,
+	trialName,
 	trialsIn,
-	writeBranch,
 } from "./trial-branch.ts";
 
-/** Refuses to move a branch that another worktree has checked out. */
-const refuseElsewhere = ({ root, slice, home }: Trial): void => {
+/** Throws when another worktree has `name` checked out: git would refuse later, or that
+    worktree's files would no longer be those of its branch. */
+const refuseElsewhere = ({ root }: Trial, name: string, what: string): void => {
 	const own = realPosix(root);
 	const other = listWorktrees(root).find(
-		({ branch, path }) => branch === home && realPosix(path) !== own,
+		({ branch, path }) => branch === name && realPosix(path) !== own,
 	);
 	if (other !== undefined)
 		throw new Stopped(
-			`${home} is checked out in ${other.path}, so the approved trial of ${slice.id} cannot move it: switch that worktree to another branch, then run odin run again`,
+			`${what}: ${name} is checked out in ${other.path}. Switch that worktree to another branch, then do this again; nothing was changed`,
 		);
 };
 
@@ -61,14 +69,19 @@ const move = ({ root, slice, trial, home, file }: Trial): string => {
 	return `the approved trial of ${slice.id} is now on ${home}`;
 };
 
-/** The commit of the feature's branch that the trial was made on. That branch may have been
-    rewritten since, so git's log of it is asked first. */
-const startOf = ({ root, slice, trial, home }: Trial): string => {
-	const fork = runGit(root, ["merge-base", "--fork-point", home, trial]);
-	const what = `cannot tell what the trial of ${slice.id} was built on`;
-	return fork.ok
-		? fork.stdout.trim()
-		: must(root, what, ["merge-base", home, trial]);
+/** Ends a rebase that git stopped, and goes back to `branch`. Throws a Stopped with git's
+    reason unless both sides changed the same lines: only that is a conflict, and any other
+    refusal, as of a hook, says nothing of the work. */
+const undoRebase = ({ root, slice, branch }: Trial, run: GitRun): void => {
+	const unmerged = ["diff", "--name-only", "--diff-filter=U"];
+	const isConflict = runGit(root, unmerged).stdout.trim() !== "";
+	runGit(root, ["rebase", "--abort"]);
+	const what = `cannot go back to ${branch}`;
+	must(root, what, ["switch", "--quiet", branch]);
+	if (!isConflict)
+		throw new Stopped(
+			`the approved trial of ${slice.id} could not be rebased: ${gitProblem(run)}; nothing was changed. Settle that, then run odin run again`,
+		);
 };
 
 /** Puts an approved trial on the commits that the feature's branch got since. */
@@ -77,15 +90,22 @@ const putOn = (at: Trial): readonly string[] => {
 	const { id } = slice;
 	refuseUncommitted(root, `cannot put the trial of ${id} on ${home}`);
 	const start = startOf(at);
-	const rebase = ["rebase", "--quiet", "--onto", home, start, trial];
-	if (runGit(root, rebase).ok)
+	const kept = beforeName(trial);
+	// One that is there already is the older work, which was read.
+	const isNew = !isBranch(root, kept);
+	if (isNew) must(root, `cannot keep ${trial}`, ["branch", kept, trial]);
+	const run = runGit(root, [
+		...["rebase", "--quiet", "--onto", home, start, trial],
+	]);
+	if (run.ok)
 		return [
-			`the approved trial of ${id} was built on an old commit, so it was put on ${home} as it is now: all its proofs are owed again`,
+			`the approved trial of ${id} was built on an old commit, so it was put on ${home} as it is now: all its proofs are owed again. The work as it was stays on ${kept} until you accept ${id}`,
 			move(at),
 		];
-	runGit(root, ["rebase", "--abort"]);
-	const what = `cannot go back to ${home}`;
-	must(root, what, ["switch", "--quiet", home]);
+	if (isNew)
+		must(root, `cannot remove ${kept}`, ["branch", "--quiet", "-D", kept]);
+	undoRebase(at, run);
+	must(root, `cannot go back to ${home}`, ["switch", "--quiet", home]);
 	writeBranch(file, home);
 	return [
 		`the approved trial of ${id} does not go onto ${home} as it is now, so ${id} is built anew there; the old work stays on ${trial}`,
@@ -93,34 +113,97 @@ const putOn = (at: Trial): readonly string[] => {
 };
 
 const settled = (at: Trial): readonly string[] => {
-	const { root, slice, trial, home, file, branch } = at;
+	const { root, slice, trial, home, base, file } = at;
 	if (!isBranch(root, trial)) {
 		writeBranch(file, home);
 		return [`${trial} is gone, so ${slice.id} belongs to ${home} again`];
 	}
-	if (!isApproved(slice.approval) || ![trial, home].includes(branch)) return [];
-	refuseElsewhere(at);
-	return isOldTrial(root, at) ? putOn(at) : [move(at)];
+	// Its file never named the branch, or no more: a call was cut off in between.
+	if (slice.build_branch !== trial) {
+		writeBranch(file, trial);
+		return [`${trial} holds work on ${slice.id}, so its file names it again`];
+	}
+	// One that stands on another trial waits until that one is the feature's.
+	const isReady = isApproved(slice.approval) && base === home;
+	return isReady ? ended(at) : [];
 };
 
-/** Ends the trials of the feature in the worktree at `root` whose contract is approved by
-    now, or whose branch is gone; a line for each thing done. Throws a Stopped when one
-    cannot be. */
-export const settleTrial = (root: AbsPath): readonly string[] =>
-	trialsIn(root).flatMap(settled);
+/** Puts an approved trial on the feature's branch, when a branch of the feature is checked
+    out. */
+const ended = (at: Trial): readonly string[] => {
+	const { root, slice, trial, home, branch } = at;
+	const isOnStack = trialsIn(root).some((other) => other.trial === branch);
+	if (!isOnStack && branch !== home) return [];
+	const what = `cannot move the approved trial of ${slice.id}`;
+	refuseElsewhere(at, home, what);
+	if (branch === home || branch === trial)
+		return isOldTrial(at) ? putOn(at) : [move(at)];
+	// A trial that stands on this one is checked out.
+	refuseElsewhere(at, trial, what);
+	refuseUncommitted(root, what);
+	must(root, what, ["switch", "--quiet", trial]);
+	return ended({ ...at, branch: trial });
+};
 
-/** Drops the trial of the slice `id`: what was done, in words. */
+const trialOf = (root: AbsPath, id: string): Trial | undefined =>
+	trialsIn(root).find(({ slice }) => slice.id === id);
+
+/** Ends the trials of the feature in the worktree at `root` whose contract is approved by
+    now, or whose branch is gone, the lowest first; a line for each thing done. Throws a
+    Stopped when one cannot be. */
+export const settleTrial = (root: AbsPath): readonly string[] => [
+	// Looked up anew each time: one that was moved changes what the next one stands on.
+	...trialsIn(root).flatMap(({ slice }) => {
+		const at = trialOf(root, slice.id);
+		return at === undefined ? [] : settled(at);
+	}),
+	...placesIn(root).flatMap((place) => withoutKept(root, place)),
+];
+
+/** The branch that keeps an approved trial as it was before it was rebased. */
+const beforeName = (trial: string): string => `${trial}.before`;
+
+/** Removes the kept branch of a slice that the developer accepted since. */
+const withoutKept = (
+	root: AbsPath,
+	{ slug, slice }: TrialPlace,
+): readonly string[] => {
+	const kept = beforeName(trialName(slug, slice.id));
+	if (stoodCommit(slice) === null || !isBranch(root, kept)) return [];
+	must(root, `cannot remove ${kept}`, ["branch", "--quiet", "-D", kept]);
+	return [`${slice.id} is accepted, so ${kept} is removed`];
+};
+
+/** The trial of the slice `id` and those that stand on it, the highest first. */
+const stackFrom = (root: AbsPath, id: string): readonly Trial[] => {
+	const stack: Trial[] = [];
+	for (const at of trialsIn(root)) {
+		const isOn = stack.some(({ trial }) => trial === at.base);
+		if (isOn || at.slice.id === id) stack.unshift(at);
+	}
+	return stack;
+};
+
+/** Drops the trial of the slice `id`, and those that stand on it, which are nothing
+    without it: what was done, in words. */
 export const dropTrial = (root: AbsPath, id: string): string => {
-	const at = trialsIn(root).find(({ slice }) => slice.id === id);
-	if (at === undefined) throw new Stopped(`${id} has no trial in ${root}`);
-	const { trial, home, file, branch } = at;
+	const stack = stackFrom(root, id);
+	const [top] = stack;
+	if (top === undefined) throw new Stopped(`${id} has no trial in ${root}`);
+	const { home, branch } = top;
 	const what = `cannot drop the trial of ${id}`;
-	const sha = must(root, what, ["rev-parse", "--short=7", trial]);
-	if (branch === trial) {
+	for (const at of stack) refuseElsewhere(at, at.trial, what);
+	if (stack.some(({ trial }) => trial === branch)) {
 		refuseUncommitted(root, what);
 		must(root, what, ["switch", "--quiet", home]);
 	}
-	writeBranch(file, home);
-	must(root, what, ["branch", "--quiet", "-D", trial]);
-	return `the trial of ${id} is dropped: ${trial} is deleted (its last commit was ${sha}), and ${id} belongs to ${home} again`;
+	const said = stack.map(({ slice, trial, file }) => {
+		const sha = must(root, what, ["rev-parse", "--short=7", trial]);
+		// The branch goes first: cut off here, the file names one that is gone, which the
+		// next run puts right (settled).
+		must(root, what, ["branch", "--quiet", "-D", trial]);
+		writeBranch(file, home);
+		return `the trial of ${slice.id} is dropped: ${trial} is deleted (its last commit was ${sha}), and ${slice.id} belongs to ${home} again`;
+	});
+	return said.join("; ");
 };

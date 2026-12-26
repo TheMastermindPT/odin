@@ -11,7 +11,7 @@
 // looks at the lock again first. So two runs that find the same stale lock never both
 // take it: the second would delete the lock the first one just made.
 //
-// Importable: takeLock, isLockHeld, rememberStarts.
+// Importable: takeLock, isLockHeld, isLockLeft, rememberStarts.
 
 import {
 	lstatSync,
@@ -185,6 +185,13 @@ const clearStale = (
 /** True when a process that still runs holds the store's lock; it changes nothing. */
 export const isLockHeld = (store: Pick<Store, "root">, now: Date): boolean =>
 	holderOf(`${store.root}/lock`, now).live;
+
+/** True when a process that is gone left the store's lock, since it was stopped from
+    outside: one that ends by itself releases it. It changes nothing. */
+export const isLockLeft = (store: Pick<Store, "root">, now: Date): boolean => {
+	const { live, isThere } = holderOf(`${store.root}/lock`, now);
+	return isThere && !live;
+};
 
 /** Takes the store's lock for the command `name`, clearing a stale one once: its
     release and the diagnostics; a live holder is thrown broken. */

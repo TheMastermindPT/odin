@@ -45,7 +45,7 @@ export type NightAsk = {
 	readonly root: string;
 	/** The home of `.odin/`, where the slice files are. */
 	readonly home: string;
-	readonly feature: Pick<FeatureView, "slug" | "slices">;
+	readonly feature: Pick<FeatureView, "slug" | "slices" | "branch">;
 	readonly slices: readonly SliceView[];
 	readonly tip: string | null;
 };
@@ -138,7 +138,7 @@ const textOf = (ask: NightAsk, choice: Choice): string => {
 
 /** What a slice that was built without its approval is (run-trial.ts), said with it. */
 const trialText = (
-	{ root, feature: { slices } }: NightAsk,
+	{ root, feature: { slices, branch: own } }: NightAsk,
 	{ id, build_branch: branch = "" }: SliceView,
 ): string => {
 	const run = readGit(root, ["rev-parse", "--short=7", `refs/heads/${branch}`]);
@@ -146,12 +146,25 @@ const trialText = (
 	if (!run.ok)
 		return `${lead} the branch ${branch} it was built on is gone, so a yes to the contract builds it anew.`;
 	const at = `${lead} the work on it stands on the branch ${branch} at ${run.stdout.trim()}`;
-	const { id: before, build_branch: home = "" } =
-		slices[slices.findIndex((slice) => slice.id === id) - 1] ?? {};
+	const last = slices[slices.findIndex((slice) => slice.id === id) - 1];
+	const home = last?.build_branch ?? own ?? "";
+	const before = last?.id ?? "start of the feature";
 	const isOn = ["merge-base", "--is-ancestor", home, branch];
+	const above = aboveText(slices, id);
 	return home === "" || readGit(root, isOn).ok
-		? `${at}. A yes to the contract moves the feature's branch to that work and accepts nothing.`
-		: `${at}, but it was built on an old ${before}, which changed since. A yes to the contract puts that work on the ${before} of now and accepts nothing: all its proofs are owed again.`;
+		? `${at}. A yes to the contract moves the feature's branch to that work and accepts nothing.${above}`
+		: `${at}, but it was built on an old ${before}, which changed since. A yes to the contract puts that work on the ${before} of now and accepts nothing: all its proofs are owed again.${above}`;
+};
+
+/** What stands on the trial `id`: the trials right after it, each on the one before. */
+const aboveText = (slices: readonly SliceView[], id: string): string => {
+	const later = slices.slice(slices.findIndex((one) => one.id === id) + 1);
+	const end = later.findIndex((slice) => !isTrial(slice));
+	const stack = later.slice(0, end === -1 ? later.length : end);
+	if (stack.length === 0) return "";
+	const [those, them] =
+		stack.length === 1 ? ["that one", "it"] : ["those", "them"];
+	return ` The night built ${stack.map((one) => one.id).join(" and ")} on it: to drop this trial drops ${those} too, and a change of it makes ${them} old.`;
 };
 
 /** `what` as a sentence. */

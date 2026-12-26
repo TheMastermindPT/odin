@@ -38,9 +38,12 @@ type Home = Pick<Repo, "commonDir" | "root">;
 type Lock = ReturnType<typeof takeLock>;
 
 /** The `run` settings for the repository of `repo`. */
-export const runConfig = (repo: Home): RunConfig => {
+export const runConfig = (repo: Home): RunConfig => configOf(repo).run;
+
+/** `.odin/config.json` for the repository of `repo`: that of its main checkout. */
+export const configOf = (repo: Home): ReturnType<typeof loadOdinConfig> => {
 	try {
-		return loadOdinConfig(mainOf(repo) ?? repo.root).run;
+		return loadOdinConfig(mainOf(repo) ?? repo.root);
 	} catch (error) {
 		if (error instanceof OdinConfigError) throw new Stopped(error.message);
 		throw error;

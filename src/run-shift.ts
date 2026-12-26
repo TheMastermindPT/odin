@@ -5,8 +5,9 @@
 //
 // Importable: NightShift.
 
+import { TRIAL_NOTE } from "./next-parts.ts";
 import { addChoice, type Choice } from "./night-choices.ts";
-import { isContractRead } from "./run-contract-read.ts";
+import { openChoiceIn, type Unread, whyUnread } from "./run-contract-read.ts";
 import { changeAsked, planAt, type Unfinished } from "./run-decision.ts";
 import { isStoppedByHand } from "./run-interrupted.ts";
 import type { Newest, RunLog, Step } from "./run-log.ts";
@@ -23,9 +24,16 @@ import {
 	nightRules,
 	reviewContract,
 } from "./run-night.ts";
-import { type Said, standingWord } from "./run-said.ts";
+import { isChangedSince, type Said, standingWord } from "./run-said.ts";
 import type { Plan } from "./run-step.ts";
-import { hasTrial, openTrial, trialSlice, trialSpot } from "./run-trial.ts";
+import {
+	hasTrial,
+	maxTrials,
+	openTrial,
+	supposeWaiting,
+	trialSlice,
+	trialSpot,
+} from "./run-trial.ts";
 import { headOf } from "./run-uncommitted.ts";
 import { type Repo, readRepo } from "./status-git.ts";
 import { placeOf } from "./trial-branch.ts";
@@ -40,12 +48,17 @@ type Run = {
 	readonly say: (part: Pick<Step, "label" | "stage">, text: string) => void;
 };
 
+/** The proven trials that a new one stands on, and its own first step. */
+type On = { readonly below: readonly string[]; readonly step: Plan };
+
 type Told = Pick<Choice, "what" | "took" | "instead" | "why" | "undo">;
 
 export class NightShift {
 	readonly #run: Run;
 	/** How many sessions each state of each slice got in this run. */
 	readonly #starts = new Map<string, number>();
+	/** The lines of #sayOnce. */
+	readonly #said = new Set<string>();
 	/** How many sessions in a row broke off. */
 	#broken = 0;
 	/** What `odin next` supposed for the step looked up last; empty by day. */
@@ -86,19 +99,25 @@ export class NightShift {
 
 	/** What goes on after they said `said`: the work that `asked`, the step of the day,
 	    names, which never goes past it; in place of the yes it waits for, the change that
-	    they asked for, once. */
+	    they asked for, once, and not when it was changed since without the run. */
 	#heed(said: Said, asked: Plan): Plan {
 		if (asked.kind !== "person" || said.kind === "later") return asked;
-		const { repo, log } = this.#run;
-		const { turns } = log.read();
-		const isDone = ({ label }: Plan): boolean =>
-			turns.some(
-				({ step }) => step.label === label && step.since > Date.parse(said.at),
-			);
+		const { repo } = this.#run;
+		const isDone = this.#doneSince(said);
 		const change = changeAsked(repo.root, asked, said);
 		if (change !== null && !isDone(change)) return change;
 		const move = isDone(asked) ? nightPlan(repo.root, asked) : asked;
 		return this.hasStarts(move) ? move : asked;
+	}
+
+	/** Whether the work of a step had its turn after they said `said`: in a session of the
+	    run, or without it, when the slice is another one since. */
+	#doneSince(said: Said): (plan: Plan) => boolean {
+		const { repo, log } = this.#run;
+		if (isChangedSince(repo.root, said)) return () => true;
+		const since = Date.parse(said.at);
+		const later = log.read().turns.filter(({ step }) => step.since > since);
+		return ({ label }) => later.some(({ step }) => step.label === label);
 	}
 
 	/** Why the step `plan` does not start: the developer put its feature off. Null when they
@@ -127,54 +146,140 @@ export class NightShift {
 	/** What goes on when `plan` is the approval of the next slice's contract: what a slice
 	    before it owes, a session that has the contract reviewed, or the slice as a trial
 	    (run-trial.ts). Null when only the developer can go on, as with a trial that was
-	    built on an old commit: nothing more is built on that. */
-	#trial(plan: Plan): Plan | null {
-		const { root } = this.#run.repo;
+	    built on an old commit: nothing more is built on that. `below` names the trials that
+	    this one stands on, each of them proven. */
+	#trial(plan: Plan, below: readonly string[] = []): Plan | null {
+		const { repo } = this.#run;
+		const { root } = repo;
 		const id = trialSlice(plan);
 		// A product choice that they turned round comes before the work on it.
 		if (id === null || plan.choices.turned.length > 0) return null;
-		const step = this.#planAt(
-			"--suppose-accepted",
-			...["--suppose-approved", id],
-		);
+		if (below.length >= maxTrials(repo)) return null;
+		const step = this.#supposing(below, id);
 		if (step.label !== `${plan.feature} ${id}`) return nightPlan(root, step);
 		const trial = hasTrial(root, id);
-		if (trial === "open") return nightPlan(root, step);
-		if (trial === "old" || step.state !== "build-owed") return null;
-		// Where none can stand, no session goes over its contract either.
-		const isBlocked = "why" in trialSpot(root, id);
-		return isBlocked || this.#isRead(id)
-			? this.#openTrial(plan, id, step)
-			: reviewContract(root, plan);
+		if (trial === "open")
+			return this.#past(step, [...below, id]) ?? nightPlan(root, step);
+		return trial === null && step.state === "build-owed"
+			? this.#newTrial(plan, id, { below, step })
+			: null;
 	}
 
-	/** Whether every reviewer read the contract of the slice `id` as it stands. */
-	#isRead(id: string): boolean {
+	/** The first step to a trial of the slice `id`: its contract reviewed, or its branch
+	    opened. Where none can stand, no session goes over its contract either. */
+	#newTrial(plan: Plan, id: string, on: On): Plan | null {
 		const { repo } = this.#run;
-		const place = placeOf(repo.root, id);
-		return place !== null && isContractRead(repo, place.file);
+		const spot = trialSpot(repo.root, id);
+		const unread = "why" in spot ? null : whyUnread(repo, spot.place.file);
+		return unread === null
+			? this.#openTrial(plan, id, on)
+			: this.#review(plan, unread);
 	}
 
-	/** Opens the trial of the slice `id`, and gives its first step; a dry run gives `step`,
-	    what that would be. */
-	#openTrial(plan: Plan, id: string, step: Plan): Plan | null {
+	/** The step that comes next when the trials `below` are supposed approved and accepted,
+	    and `id` approved. Another contract that waits comes after it, and is no part of what
+	    its session is told. */
+	#supposing(below: readonly string[], id: string | null): Plan {
+		const own = id === null ? below : [...below, id];
+		const step = this.#planAt(
+			"--suppose-accepted",
+			...below.flatMap((one) => ["--suppose-trial", one]),
+			...(id === null ? [] : supposeWaiting(this.#run.repo.root)),
+		);
+		const supposed = step.supposed.filter(
+			(line) =>
+				!line.startsWith(TRIAL_NOTE) ||
+				own.some((one) => line.startsWith(`${TRIAL_NOTE}${one} `)),
+		);
+		this.#supposed = supposed;
+		return { ...step, supposed };
+	}
+
+	/** What goes on past the newest of the proven trials `stack`, where the night stood at
+	    `step`: the design of the next slice, or that one as a trial on it. Null when it goes
+	    no further: something is owed there, `night.max_trials` is reached, or a product
+	    choice is open that the next slice would be built on. */
+	#past(step: Plan, stack: readonly string[]): Plan | null {
+		const { repo } = this.#run;
+		const id = stack.at(-1) ?? "";
+		if (step.state !== "accept-owed" || stack.length >= maxTrials(repo))
+			return null;
+		const why = this.#openChoice(step, id);
+		if (why !== null) {
+			const part = { label: step.label, stage: "trial" };
+			this.#sayOnce(part, `no slice is built on it: ${why}`);
+			return null;
+		}
+		return this.#onTop(this.#supposing(stack, null), stack);
+	}
+
+	/** What the night does with `next`, the step past the proven trials `stack`: only the
+	    design of one more slice, and that slice as a trial. */
+	#onTop(next: Plan, stack: readonly string[]): Plan | null {
+		if (next.state === "slice-owed" && next.kind === "agent") return next;
+		if (next.state === "draft")
+			return reviewContract(this.#run.repo.root, next);
+		const move = this.#trial(next, stack);
+		return move?.kind === "person" ? null : move;
+	}
+
+	/** Which product choice of the trial `id` is open, by what its readers reported and by
+	    what the night took for the developer; null for none. */
+	#openChoice(step: Plan, id: string): string | null {
+		const { repo } = this.#run;
+		const [n] = [...step.choices.open, ...step.choices.turned];
+		if (n !== undefined)
+			return `the product choice #${n} waits for the developer`;
+		const place = placeOf(repo.root, id);
+		return place === null ? null : openChoiceIn(repo, place.file);
+	}
+
+	/** The session that has the contract of `plan` reviewed, which `unread` says it is not;
+	    null, with the reason said, once it had its share. One that brought no report on this
+	    text is not followed by a second one. */
+	#review(plan: Plan, { why, isUnnamed }: Unread): Plan | null {
+		const review = reviewContract(this.#run.repo.root, plan);
+		if (review === null) return null;
+		const isVain =
+			isUnnamed && this.#countOf(`${review.label} ${review.state}`) > 0;
+		if (!isVain && this.hasStarts(review)) return review;
+		this.#sayOnce({ label: review.label, stage: "trial" }, `not built: ${why}`);
+		return null;
+	}
+
+	/** Says a line that each look at the step would say again. */
+	#sayOnce(part: Pick<Step, "label" | "stage">, text: string): void {
+		const line = `${part.label}: ${text}`;
+		if (this.#said.has(line)) return;
+		this.#said.add(line);
+		this.#run.say(part, text);
+	}
+
+	/** How many sessions of this run had the state or the step `name` (`started`). */
+	#countOf(name: string): number {
+		return this.#starts.get(name) ?? 0;
+	}
+
+	/** Opens the trial of the slice `id` on the trials `below`, and gives its first step; a
+	    dry run gives `step`, what that would be. */
+	#openTrial(plan: Plan, id: string, { below, step }: On): Plan | null {
 		const { repo, say, isDry } = this.#run;
 		const part = { label: `${plan.feature} ${id}`, stage: "trial" };
 		const opened = (isDry ? trialSpot : openTrial)(repo.root, id);
 		if ("why" in opened) {
-			say(part, `cannot be built as a trial: ${opened.why}`);
+			this.#sayOnce(part, `cannot be built as a trial: ${opened.why}`);
 			return null;
 		}
 		if (isDry) return step;
 		say(part, `its contract is not approved: built on ${opened.branch}`);
-		return this.#trial(plan);
+		return this.#trial(plan, below);
 	}
 
 	/** Whether the step `plan` may have one more session at night. */
 	hasStarts({ label, state, key }: Plan): boolean {
-		const count = (name: string): number => this.#starts.get(name) ?? 0;
 		return (
-			count(`${label} ${state}`) < MAX_STARTS && count(key) < MAX_UNCHANGED
+			this.#countOf(`${label} ${state}`) < MAX_STARTS &&
+			this.#countOf(key) < MAX_UNCHANGED
 		);
 	}
 

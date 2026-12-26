@@ -15,7 +15,8 @@
 // developer had said yes: to every slice that is proven, with clear reviews, and to the
 // finished contract of that slice. It stays a question: nothing is written, no other
 // command knows of it, and a `supposed: ` diagnostic names each slice it was needed for. A
-// slice whose contract is only supposed approved is never supposed accepted.
+// slice whose contract is only supposed approved is never supposed accepted, but for one
+// that `--suppose-trial <slice>` names: that asks both of it, once it is proven.
 // A pending handoff never chooses the step: when it names another, a `handoff: says
 // <x>; records say <y>` diagnostic is added. It is an action command (no verdict).
 //
@@ -41,7 +42,7 @@ import {
 } from "./status-artifacts.ts";
 
 const USAGE =
-	"odin next [--feature <slug>] [--slice <id>] [--brief <path>] [--suppose-accepted] [--suppose-approved <slice>]...";
+	"odin next [--feature <slug>] [--slice <id>] [--brief <path>] [--suppose-accepted] [--suppose-approved <slice>]... [--suppose-trial <slice>]...";
 
 const TEXT_OR_NULL = schema.oneOf(schema.string(), schema.null());
 const LIST = schema.array(schema.string());
@@ -105,12 +106,14 @@ const parse = (args: readonly string[]): Call => {
 		brief: { type: "string" },
 		"suppose-accepted": { type: "boolean" },
 		"suppose-approved": { type: "string", multiple: true },
+		"suppose-trial": { type: "string", multiple: true },
 	});
 	requirePositionals(positionals, 0, "nothing");
 	const { feature, slice, brief } = values;
 	const accepted = values["suppose-accepted"] === true;
-	const approved = values["suppose-approved"] ?? [];
-	return { feature, slice, brief, suppose: { accepted, approved } };
+	const trials = values["suppose-trial"] ?? [];
+	const approved = [...(values["suppose-approved"] ?? []), ...trials];
+	return { feature, slice, brief, suppose: { accepted, approved, trials } };
 };
 
 type Told = {

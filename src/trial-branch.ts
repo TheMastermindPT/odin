@@ -3,17 +3,15 @@
 // `build_branch` line of the slice file is all that names a trial, so whoever makes, moves
 // or removes its branch writes that line too.
 //
-// Importable: TrialPlace, placeOf, trialsIn, isBranch, isOldTrial, writeBranch, must,
-// refuseUncommitted.
+// Importable: TrialPlace, Trial, trialName, placesIn, placeOf, trialsIn, isBranch, hasWork,
+// isOldTrial, noteStart, startOf, must, refuseUncommitted.
 
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gitProblem, runGit } from "./git.ts";
-import { replaceFile } from "./odin-dir.ts";
-import type { AbsPath, Markdown } from "./packet-types.ts";
+import type { AbsPath } from "./packet-types.ts";
 import { Stopped } from "./run-step.ts";
 import { uncommittedIn } from "./run-uncommitted.ts";
-import { type SliceView, TRIAL } from "./status-artifacts.ts";
+import { type FeatureView, type SliceView, TRIAL } from "./status-artifacts.ts";
 import { readStatus } from "./status-read.ts";
 
 /** A slice of the feature on the branch checked out, and what is around it. */
@@ -26,58 +24,117 @@ export type TrialPlace = {
 	readonly file: AbsPath;
 	/** The branch checked out. */
 	readonly branch: string;
-	/** The branch of the feature: that of the nearest slice before it that is no trial;
-	    undefined when none has one. */
+	/** The branch of the feature: that of the nearest slice before it that is no trial, or
+	    for the first one the branch that the intent names; undefined when none does. */
 	readonly home: string | undefined;
+	/** The branch that the slice stands on: that of the trial right before it, else `home`. */
+	readonly base: string | undefined;
 };
 
 const isTrialName = (branch: string | undefined): branch is string =>
 	branch?.startsWith(TRIAL) === true;
 
-const placesIn = (root: AbsPath): readonly TrialPlace[] => {
+/** The places of every slice of the feature on the branch checked out, in order. */
+export const placesIn = (root: AbsPath): readonly TrialPlace[] => {
 	const { observed, home: odin, repo } = readStatus(root);
 	const { feature } = observed;
 	if (feature === null) return [];
 	const { slug, slices } = feature;
-	return slices.map((slice, i) => ({
-		...{ slug, slice, before: slices[i - 1] },
-		...{ file: join(odin, slice.file), branch: repo.facts.branch },
-		home: slices
-			.slice(0, i)
-			.map(({ build_branch }) => build_branch)
-			.findLast((name) => name !== undefined && !isTrialName(name)),
-	}));
+	return slices.map((slice, i) => {
+		const home = homeBranch(feature, i);
+		const below = slices[i - 1]?.build_branch;
+		const isOnTrial = isTrialName(below) && isBranch(root, below);
+		return {
+			...{ slug, slice, before: slices[i - 1] },
+			...{ file: join(odin, slice.file), branch: repo.facts.branch },
+			...{ home, base: isOnTrial ? below : home },
+		};
+	});
 };
+
+/** The branch that the work before the slice at `index` stands on. */
+const homeBranch = (
+	{ slices, branch }: Pick<FeatureView, "slices" | "branch">,
+	index: number,
+): string | undefined =>
+	slices
+		.slice(0, index)
+		.map(({ build_branch }) => build_branch)
+		.findLast((name) => name !== undefined && !isTrialName(name)) ??
+	branch ??
+	undefined;
+
+/** The branch of a trial of the slice `id` of the feature `slug`. */
+export const trialName = (slug: string, id: string): string =>
+	`${TRIAL}${slug}-${id}`;
 
 /** The place of the slice `id`, or null when status reads none here. */
 export const placeOf = (root: AbsPath, id: string): TrialPlace | null =>
 	placesIn(root).find(({ slice }) => slice.id === id) ?? null;
 
-/** A trial, with its two branches. */
+/** A trial, with its branches. */
 export type Trial = TrialPlace & {
 	readonly root: AbsPath;
 	readonly trial: string;
 	readonly home: string;
+	readonly base: string;
 };
 
-/** The slices whose file names a trial's branch, approved by now or not. */
+/** The slices whose file names a trial's branch, approved by now or not, and those never
+    approved whose trial branch holds work that the file does not name: a call that was cut
+    off between the two (run-trial-end.ts puts the file right). */
 export const trialsIn = (root: AbsPath): readonly Trial[] =>
 	placesIn(root).flatMap((place) => {
-		const { slice, home } = place;
-		const { build_branch: trial } = slice;
-		return isTrialName(trial) && home !== undefined
-			? [{ ...place, root, trial, home }]
-			: [];
+		const { slice, slug, home, base } = place;
+		if (home === undefined || base === undefined) return [];
+		const at = { ...place, root, home, base };
+		if (isTrialName(slice.build_branch))
+			return [{ ...at, trial: slice.build_branch }];
+		const trial = trialName(slug, slice.id);
+		const isLeft = slice.approval === "none" && hasWork({ root, trial, base });
+		return isLeft ? [{ ...at, trial }] : [];
 	});
 
 export const isBranch = (root: AbsPath, branch: string): boolean =>
 	runGit(root, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`]).ok;
 
-/** Whether the feature's branch `home` got commits since `trial` was made on it. */
-export const isOldTrial = (
-	root: AbsPath,
-	{ trial, home }: Pick<Trial, "trial" | "home">,
-): boolean => !runGit(root, ["merge-base", "--is-ancestor", home, trial]).ok;
+type Branches = Pick<Trial, "root" | "trial" | "base">;
+
+/** Whether the second of two branches holds all of the first. */
+const isWithin = (
+	{ root }: Pick<Trial, "root">,
+	branches: readonly [string, string],
+): boolean => runGit(root, ["merge-base", "--is-ancestor", ...branches]).ok;
+
+/** Whether the branch `trial` is there with commits that `base` does not have. */
+export const hasWork = ({ root, trial, base }: Branches): boolean =>
+	isBranch(root, trial) && !isWithin({ root }, [trial, base]);
+
+/** The setting of a branch that holds the commit it was made on. Git removes it with the
+    branch, and it outlives a branch below that is rewritten. */
+const startKey = (trial: string): string => `branch.${trial}.odinStart`;
+
+/** Notes that the branch `trial` was made at the commit checked out now. */
+export const noteStart = (root: AbsPath, trial: string): void => {
+	const what = `cannot note where ${trial} starts`;
+	const head = must(root, what, ["rev-parse", "HEAD"]);
+	must(root, what, ["config", startKey(trial), head]);
+};
+
+/** The commit that the trial was made on, else as far as git can tell it. */
+export const startOf = ({ root, slice, trial, base }: Trial): string => {
+	const noted = runGit(root, ["config", "--get", startKey(trial)]);
+	if (noted.ok) return noted.stdout.trim();
+	const fork = runGit(root, ["merge-base", "--fork-point", base, trial]);
+	const what = `cannot tell what the trial of ${slice.id} was built on`;
+	return fork.ok
+		? fork.stdout.trim()
+		: must(root, what, ["merge-base", base, trial]);
+};
+
+/** Whether the branch `base` below `trial` got commits since `trial` was made on it. */
+export const isOldTrial = ({ root, trial, base }: Branches): boolean =>
+	!isWithin({ root }, [base, trial]);
 
 /** What git prints for `args`; a Stopped that says `what` failed. */
 export const must = (
@@ -99,27 +156,4 @@ export const refuseUncommitted = (root: AbsPath, what: string): void => {
 	throw new Stopped(
 		`${what} while ${root} has uncommitted files (${first}${more}): commit them, or move them away, then run odin run again`,
 	);
-};
-
-const FRONT = /^(\uFEFF?---\r?\n)([\s\S]*?)(\r?\n---(?:\r?\n|$))/;
-const FIELD = /^build_branch:[^\r\n]*/m;
-
-/** The frontmatter `fields` with `line` in place of their `build_branch`, or after them. */
-const withField = (fields: Markdown, line: string, eol: string): Markdown =>
-	FIELD.test(fields)
-		? fields.replace(FIELD, () => line)
-		: `${fields}${eol}${line}`;
-
-/** Writes `branch` as the `build_branch` of the slice file, which is no part of what is
-    approved (append-only.mjs). */
-export const writeBranch = (file: AbsPath, branch: string): void => {
-	const text = readFileSync(file, "utf-8");
-	const line = `build_branch: ${branch}`;
-	const changed = text.replace(FRONT, (_, open, fields: string, close) => {
-		const eol = close.startsWith("\r") ? "\r\n" : "\n";
-		return `${open}${withField(fields, line, eol)}${close}`;
-	});
-	if (changed === text)
-		throw new Stopped(`${file} has no frontmatter to write in`);
-	replaceFile(file, changed);
 };

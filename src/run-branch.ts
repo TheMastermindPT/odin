@@ -15,15 +15,21 @@ import {
 	trialsIn,
 } from "./trial-branch.ts";
 
-/** The branch that the work of `plan` belongs on: that of its slice, else the feature's. */
+/** The branch that the work of `plan` belongs on: that of its slice, else the one that the
+    slice will stand on, the newest trial for one that has no file yet; the feature's for
+    work on the whole feature. */
 const branchFor = (
 	root: AbsPath,
 	{ label, feature }: Plan,
 	home: string,
 ): string => {
 	const id = label.slice(`${feature ?? ""} `.length);
-	const own = placeOf(root, id)?.slice.build_branch;
-	return own !== undefined && isBranch(root, own) ? own : home;
+	if (id === "") return home;
+	const place = placeOf(root, id);
+	const own = place?.slice.build_branch;
+	if (own !== undefined && isBranch(root, own)) return own;
+	const newest = trialsIn(root).findLast(({ trial }) => isBranch(root, trial));
+	return (place === null ? newest?.trial : place.base) ?? home;
 };
 
 /** Checks out the branch of the step `plan` in the worktree at `root`: what was done, or

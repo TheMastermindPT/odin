@@ -84,19 +84,17 @@ const hasTranscript = (id: string, env: NodeJS.ProcessEnv): boolean => {
 	}
 };
 
-// How a process ends that a person stopped: with Ctrl+C or a kill, by its signal, by the
-// exit code a shell gives for that signal, or by the one of Windows for Ctrl+C.
+// How a process ends that a person may have stopped: with Ctrl+C or a kill, by its signal,
+// by the exit code a shell gives for that signal, or by the one of Windows for Ctrl+C. Task
+// Manager and `taskkill` end one with exit 1 and leave no word, and so does a process that
+// is gone. An error of Claude Code's own says what it was (run-watch.ts).
 const BY_HAND =
-	/\bSIG(?:INT|TERM|HUP|KILL)\b|\bexit (?:130|137|143|3221225786)\b/;
+	/\bSIG(?:INT|TERM|HUP|KILL)\b|\bexit (?:130|137|143|3221225786)\b|it was cut off, exit 1(?=;|$)|process is gone/;
 
-/** Whether the developer may have stopped the session of `turn` themselves. By day one whose
-    process is gone without a word counts too: they were there to stop it. */
-export const isStoppedByHand = ({
-	ended,
-	isAtNight,
-}: Pick<Newest, "ended" | "isAtNight">): boolean =>
-	ended !== null &&
-	(BY_HAND.test(ended) || (!isAtNight && ended.includes("process is gone")));
+/** Whether the developer may have stopped the session of `turn` themselves. What cannot be
+    told counts as that: they are asked, and a night takes other work. */
+export const isStoppedByHand = ({ ended }: Pick<Newest, "ended">): boolean =>
+	ended !== null && BY_HAND.test(ended);
 
 /** The interrupted session of the step `plan`, or null for none. */
 export const interruptionOf = (

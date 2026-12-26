@@ -53,10 +53,14 @@ export const waitingWorld = (root, { night = true, later = "[s2]" } = {}) => {
 
 /** The packet of the contract of s2 as it stands, and a report of each of `roles` on it,
     by the real command and the real hook. */
-export const intentReviews = (w, roles = ROLES, fields = {}) => {
+export const intentReviews = (w, roles, fields) =>
+	reviewsOf(w, { file: S2, slice: "s2-v1" }, roles, fields);
+
+/** The same for the contract `slice` in `file`. */
+export const reviewsOf = (w, { file, slice }, roles = ROLES, fields = {}) => {
 	const { envelope } = odin(w.dir, [
 		...["packet", "--mode", "intent"],
-		...["--slice-file", join(w.main, S2), "--slice", "s2-v1"],
+		...["--slice-file", join(w.main, file), "--slice", slice],
 	]);
 	const { rendered, packet_sha256: sha } = envelope.data;
 	const packet = packetIn(rendered, sha, "none");
@@ -77,13 +81,23 @@ export const designs = (w, n, review = () => intentReviews(w)) =>
 
 export const s2Text = (w) => readFileSync(join(w.main, S2), "utf-8");
 
+/** The gates of the slice `file` with the contract `slice` pass at `commit`, on `base`, and
+    its reviews are clear. */
+export const provenOn = (w, { file, slice, base, commit }) => {
+	const text = readFileSync(join(w.main, file), "utf-8");
+	const contract = contractHash(text, slice);
+	passedAt(w.main, commit, { slice, base, contract });
+	reviewedAt(w.main, { slice, file, base, commit });
+};
+
+/** The same of s2, on the s1 of now. */
+export const s2Proven = (w, commit) =>
+	provenOn(w, { file: S2, slice: "s2-v1", base: w.F ?? w.Y, commit });
+
 /** The nth call builds s2, proves it and has it reviewed. */
 export const builds = (w, n) =>
 	atCall(w, n, () => {
-		const Z = commit(w.dir, "src/b.mjs", "b\n", "s2");
-		const contract = contractHash(s2Text(w), "s2-v1");
-		passedAt(w.main, Z, { slice: "s2-v1", base: w.Y, contract });
-		reviewedAt(w.main, { slice: "s2-v1", file: S2, base: w.Y, commit: Z });
+		s2Proven(w, commit(w.dir, "src/b.mjs", "b\n", "s2"));
 		w.claude.end();
 	});
 

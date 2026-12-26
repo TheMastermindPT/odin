@@ -10,6 +10,7 @@ import {
 	accept,
 	branchOf,
 	DOC,
+	isThere,
 	pick,
 	TRIAL,
 	waitingWorld,
@@ -67,6 +68,18 @@ describe("a feature that goes on", () => {
 		},
 		TIMEOUT,
 	);
+
+	it(
+		"with no trials where git tracks the slice files, and the reason",
+		() => {
+			const w = evening();
+			git(w.main, "add", "-f", ".odin/artifacts/features/alpha/intent.md");
+			expect(lineOf(nightOn(w))).toMatch(
+				/no approved slice, then no trial \(.*trials need \.odin\/ ignored\)/,
+			);
+		},
+		TIMEOUT,
+	);
 });
 
 /** An hour from now, as the clock shows it. */
@@ -103,13 +116,15 @@ describe("a feature that does not go on is told with the reason", () => {
 	);
 
 	it(
-		"a contract that waits, when an earlier trial's branch is in the way",
+		"a contract that waits, where git tracks the slice files",
 		() => {
 			const w = evening();
 			put(w.main, S2, sliceText(DOC));
-			git(w.main, "branch", TRIAL, "feat/s1");
-			expect(lineOf(nightOn(w))).toContain(TRIAL);
-			expect(lineOf(nightOn(w))).toContain("does not go on");
+			git(w.main, "add", "-f", S2);
+			const line = lineOf(nightOn(w));
+			expect(line).toContain("does not go on");
+			expect(line).toMatch(/02-.*trials need \.odin\/ ignored/);
+			expect(isThere(w, TRIAL)).toBe(false);
 		},
 		TIMEOUT,
 	);

@@ -25,7 +25,7 @@
 	},
 	"skills/_shared/odin-commands.md": {
 		"(preamble)": "94cd32033d8abe74db28c4bf5df93effe159152fdd84037dca9bba69a30aa61d",
-		"Runner Detection And Config": "e87e0c38d383e0d341b76eae18d1f6d8d0292cf82493f9b11766d26540204fe9",
+		"Runner Detection And Config": "f69c0a9c600db37d2c9febcfa545dc0327e2aee1ef6571d302c283b92885be65",
 		"Config And Paths In A Linked Worktree": "0d1d58df6baf4dc6d5513231cc0914ef9067e0c4c54e8e1a0c4c2ef4e54aaf99",
 		"Diagnostics, Status, And Decisions": "3720632fde2016a78a08fc9a85b46305583614b263c99eb2747486f5061db281",
 		"odin Problems": "bfe2ee045c8041e6e27bd091400c8c730b5a9e78faa5f6748b689952383ae67a",
@@ -34,10 +34,10 @@
 		"Both Halves Of A Red Proof": "7a2fb15e3923edbc51b6afa4d1a4525de014a610eb3289e5fd74625ff9d4433c",
 		"Re-proof Links And Follow-Up Runs": "c9a7640f42fba3e4ba6006849db32736bf8e46930a0d019bb7869fec4098a250",
 		"The Developer's Decisions": "6990f9c44b528353a96884937d0ba3cb45373dc27f2d0079ea6cbc693eb483f6",
-		"Next Step": "49e18dea71878a7587cd0893550d5d574e3f99946af6a0b73d41820030f28007",
-		"Running The Steps": "e7a0dc4028048ca3ee138bdd8151830ee9a67735d48fc8537e41b0d97224d833",
+		"Next Step": "e58656f8c3b46ff54f0c457dbd919425a8d6509bbe5f29c7184bb260acc5b223",
+		"Running The Steps": "e34b0ee0288ebfa80e3846b5b22050a12a3aa9756c3f4012f9388bed6b32204f",
 		"Heavy Commands Take Turns": "daad6e9809875bd57e100c04c548b0c368a469c563bb64e87fea1bec8764f189",
-		"The Night": "d7f5e5c004b1fbbea768b47649a36b0a85d9cd5c6698d9ccf801f0f7457ae291",
+		"The Night": "9db3a7a48fa4d9c50c52fd48b113ea918967500094875adb3fb480a076d5c2c4",
 		"Removing A Worktree": "4dde81506682b9233e9955ffdead3b7b9adc70d77772b70626905128a9e85e38",
 		"Worked-Out Arguments, --get And NEXT": "0811e2732cff9814ee2d9ea7bb6297a45d0be0877d760f51ec19e2c4c051b7e9"
 	},

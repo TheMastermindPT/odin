@@ -5,7 +5,10 @@
 // text it shows (review-log.ts recordIntent), so a word changed after the reviews makes
 // them reviews of another contract.
 //
-// Importable: isContractRead.
+// The same reports say how many product choices the contract leaves open (openChoiceIn): with
+// one open, no other trial is built on this one.
+//
+// Importable: whyUnread, openChoiceIn, Unread.
 
 import { readFileSync } from "node:fs";
 import {
@@ -24,32 +27,98 @@ const isClear = (review: ReviewLine): boolean =>
 	review.inspection === "complete" &&
 	review.blockers === 0;
 
-/** Whether every reviewer read what the slice `file` says now, by the newest report of
-    each that may be about it. One that names no packet Odin knows may be, and so may a
-    line of the record that cannot be read: neither is clear. */
-export const isContractRead = (
-	{ commonDir, root }: Pick<Repo, "commonDir" | "root">,
+/** Why the newest report `review` of a role on the text is no yes to it, or null. */
+const whyNotClear = (review: ReviewLine): string | null => {
+	if (isClear(review)) return null;
+	const { role, blockers } = review;
+	return blockers > 0
+		? `${role} found ${blockers} blocker${blockers === 1 ? "" : "s"}`
+		: `${role} did not read it to the end`;
+};
+
+/** Why a contract is no reviewed one. */
+export type Unread = {
+	readonly why: string;
+	/** Whether reports are missing, not bad: one more session may bring them, a second
+	    one that brings none will not. */
+	readonly isUnnamed: boolean;
+};
+
+const unnamed = (who: string): Unread => ({
+	why: `no ${who} names this text`,
+	isUnnamed: true,
+});
+const NOBODY = unnamed("reviewer's report");
+
+/** Why the slice `file` as it stands now is not read by every reviewer; null when it is. */
+export const whyUnread = (repo: Home, file: AbsPath): Unread | null => {
+	const read = readBy(repo, file);
+	return "why" in read ? read : null;
+};
+
+/** Which product choice the contract in the slice `file` leaves open, by those who read it
+    as it stands now; null when each of them reported none. One who does not say counts as
+    one who found one. */
+export const openChoiceIn = (repo: Home, file: AbsPath): string | null => {
+	const read = readBy(repo, file);
+	if ("why" in read) return read.why;
+	const found = read.reports.find(({ open_choices }) => open_choices !== 0);
+	if (found === undefined) return null;
+	const { role, open_choices: count } = found;
+	return typeof count === "number"
+		? `${role} reported ${count} open product choice${count === 1 ? "" : "s"} in its contract`
+		: `${role} did not say whether its contract leaves a product choice open`;
+};
+
+type Home = Pick<Repo, "commonDir" | "root">;
+
+/** The report of each reviewer on what the slice `file` says now, the newest that may be
+    about it, or why it is not read. A report that names no packet Odin knows may be about
+    it, and so may a line of the record that cannot be read: neither is clear. */
+const readBy = (
+	{ commonDir, root }: Home,
 	file: AbsPath,
-): boolean => {
+): Unread | { readonly reports: readonly ReviewLine[] } => {
 	const text = reviewedText(readFileSync(file, "utf-8"));
 	const packets = readIntentPackets(commonDir, root);
 	const [shown = [], others = []] = [true, false].map((isOwn) =>
 		packets.records.filter((p) => (p.text_sha256 === text) === isOwn),
 	);
 	const [first] = shown;
-	if (first === undefined) return false;
+	if (first === undefined) return NOBODY;
 	const since = Date.parse(first.at);
 	const { records, doubts } = readOwnReviews(commonDir, root);
-	if ([...packets.doubts, ...doubts].some(({ until }) => until >= since))
-		return false;
+	const doubt = [...packets.doubts, ...doubts].find((d) => d.until >= since);
+	if (doubt !== undefined)
+		return {
+			why: `a line of the review record cannot be read (${doubt.why})`,
+			isUnnamed: true,
+		};
 	const reports = records
 		.filter((r): r is ReviewLine => r.kind === "review")
 		.filter((r) => Date.parse(r.at) >= since && r.mode !== "candidate")
 		.filter((r) => !others.some(isOf(r)));
-	return REVIEW_ROLES.every((role) => {
-		const newest = reports.findLast((r) => r.role === role);
-		return newest !== undefined && isClear(newest) && shown.some(isOf(newest));
-	});
+	return judged(
+		REVIEW_ROLES.flatMap((role) => {
+			const newest = reports.findLast((r) => r.role === role);
+			return newest !== undefined && shown.some(isOf(newest)) ? [newest] : [];
+		}),
+	);
+};
+
+/** The reports `found` on the text, or why they are no full and clear set. */
+const judged = (
+	found: readonly ReviewLine[],
+): Unread | { readonly reports: readonly ReviewLine[] } => {
+	const [bad] = found.flatMap((report) => whyNotClear(report) ?? []);
+	if (bad !== undefined) return { why: bad, isUnnamed: false };
+	if (found.length === 0) return NOBODY;
+	const missing = REVIEW_ROLES.filter(
+		(role) => !found.some((r) => r.role === role),
+	);
+	return missing.length === 0
+		? { reports: found }
+		: unnamed(`report of ${missing.join(" and ")}`);
 };
 
 /** Whether a packet is the one that `review` names. */

@@ -24,7 +24,8 @@ halves always run (**Both Halves Of A Red Proof**). Any other value is a bad ent
 that number near Claude's weekly usage limit: `{"steps": [{"from": 90, "max_features": 2}],
 "ignore_if_reset_within_hours": 12}` is the default.
 `"night": {"offer_from": "23:00"}` is the time from which the night is offered (**The
-Night**); left out, it never is.
+Night**); left out, it never is. `"max_trials": 3` beside it is how many slices a night builds
+beyond what the developer approved, from 0 to 9.
 In a Python test file, Python's own `ast` decides where a test is, whether it
 exists and whether it is skipped. `"facts": {"python": "<path>"}` names the
 Python to use (from the repository root; inside the repository only an
@@ -309,7 +310,7 @@ Plain `odin status` lists the developer's recorded decisions about the current f
 
 ## Next Step
 
-`odin next [--feature <slug>] [--slice <id>] [--brief <path>] [--suppose-accepted] [--suppose-approved <slice>]...` names the one next
+`odin next [--feature <slug>] [--slice <id>] [--brief <path>] [--suppose-accepted] [--suppose-approved <slice>]... [--suppose-trial <slice>]...` names the one next
 step for the work on this branch, with the record that decides it
 (`data.reason`, `data.gate`). It reads files and records only and writes nothing.
 `data.decision_notes` lists what the proofs cannot settle: put each sentence, word for
@@ -503,9 +504,10 @@ stop for a decision (accept, another slice or finish, approve) has an id too: as
 with its `header` kept as the id and its option labels (`1. Accept`) unchanged: translate
 only the question and the option descriptions. A changed label counts as no decision. Then give the answer with
 `odin run --answer-to=<id> --answer="<label>"` (when two features share a branch, add
-`--feature <slug>`, as in `odin run`). When the developer picked `2. Request changes` and said
-what, add their words (`--answer="2. Request changes: <their words>"`): a night makes that
-change. That keeps it for that worktree's feature
+`--feature <slug>`, as in `odin run`). When the developer picked `2. Request changes`, always
+add their own words (`--answer="2. Request changes: <their words>"`): a night makes that
+change. When they did not say what, ask them at once, before anything else; `NEEDS WORDS` in the
+output says the same, and the same call with the words adds them. That keeps it for that worktree's feature
 only; then carry it out (for example `odin accept <slice-file> --commit <candidate_revision>` in the main checkout)
 and start that worktree's `odin run` again. When the window was closed, `odin run
 --questions` lists what waits, then start each run again. An overlap row with `answered:
@@ -697,7 +699,9 @@ of a skill that says to ask the developer:
   `odin approve record` and `odin accept` take there only a yes that `odin run --answer-to`
   kept for that very file (and commit), never the answer to another question.
 - **Past a no:** after "Request changes" the night makes the change that the developer named,
-  once, and stops there. What they put off ("Not now"), or stopped themselves, is not started.
+  once, unless the slice changed since without it, and stops there. What they put off ("Not
+  now"), or stopped themselves, is not started: a session that a kill ended, or a run that was
+  cut off, counts as stopped by them when that cannot be told.
 
 Every such choice is recorded with `odin night took --slice <id> --kind <product|finding|procedure>
 --what <text> --took <text> --instead <text>... --why <text> --undo <text>`. It is told in
@@ -713,12 +717,15 @@ feature that `odin run` was at before, once; it starts none that the developer d
 none whose worktree has a Claude window open.
 
 - **A slice that is proven, with clear reviews,** waits for the developer, and the next one
-  is built on it. `odin next --suppose-accepted` is the question behind that: read only, no
-  record. When the intent plans no other slice, the deep review of the feature runs.
+  is built on it. `odin next --suppose-accepted` (and `--suppose-trial <slice>` for a proven
+  trial) is the question behind that: read only, no record. When the intent plans no other slice, the deep review of the feature runs.
 - **A trial:** when only the contract of the next slice waits for its approval, and every
   reviewer read that very text, from an intent packet given as a file, without a blocker, it
   is built on the branch `trial/<feature>-<slice>`, as an ordinary slice file that stays
-  unapproved. One slice deep, never more. Work on another slice checks out that slice's branch.
+  unapproved. The first slice of an approved intent may be one too. The next slice is built on a
+  proven trial, up to `night.max_trials` (3) in a row, only when each reader wrote
+  `open-choices=0` for the contract below it and the night took no product choice there. Work on
+  another slice checks out that slice's branch. None is built where git tracks `.odin/`.
 
 **In the morning** start `odin run` as ever and ask what it asks. First comes each product
 choice (`data.state` `night-choice`): `1. Keep it`, or `2. Turn it round`, which gives the
@@ -727,8 +734,10 @@ change to a session and then asks whether what changed is right (`1. Yes, it is 
 the slice that waits, then the contract of a trial. Approved unchanged, a trial keeps its
 proofs, and `odin run` moves the feature's branch to it; a changed behaviour owes them
 again. One built on a slice that changed since is put on the new commits first, and owes them
-all. `3. Drop the trial` deletes its branch and gives the slice back to the feature's: never
-do that by hand. Then revise, or defer, its slice with `/odin:revise`.
+all; the branch as it was stays as `trial/<feature>-<slice>.before` until that slice is
+accepted. Of trials that stand on each other the lowest comes first, its contract, then its
+result. `3. Drop the trial` deletes its branch and those of the trials on it, and gives the
+slices back to the feature's: never do that by hand. Then revise, or defer, its slice with `/odin:revise`.
 
 `odin night list` prints the postponed actions, numbered, with the branch that was checked
 out, and a note when it has moved since or no longer holds the commit. When the command

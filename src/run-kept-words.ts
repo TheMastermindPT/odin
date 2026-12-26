@@ -1,17 +1,19 @@
 // run-kept-words.ts: what `odin run --answer-to` says once the answer to a decision is kept
 // (run-decision.ts keepDecision), and what comes next.
 //
-// Importable: keptWords.
+// Importable: keepGiven.
 
+import type { CommandResult } from "./contract.ts";
 import {
 	isCarriedOut,
 	isRuling,
 	isToFinish,
-	type keepDecision,
+	keepDecision,
 	NIGHT_CHOICE,
 	wayOf,
 } from "./run-decision.ts";
-import type { GoOn } from "./run-target.ts";
+import { type GoOn, goOnCommand } from "./run-target.ts";
+import type { Repo } from "./status-git.ts";
 
 type Kept = ReturnType<typeof keepDecision>;
 
@@ -26,8 +28,41 @@ const openWhy = ({ decision, choice }: Kept): string | null => {
 	return isOpen ? "does not say how the step goes on" : null;
 };
 
+/** Keeps the answer to a decision. What it decides is for the caller to carry out, but
+    for how a step goes on, which the next run takes up as it was chosen. */
+export const keepGiven = (
+	here: Repo,
+	answered: Parameters<typeof keepDecision>[1],
+): CommandResult => {
+	const { id, named } = answered;
+	const kept = keepDecision(here, answered);
+	const { state } = kept.decision;
+	const goOn = goOnCommand(kept.path, here, named);
+	const { summary, text, next } = keptWords(kept, goOn);
+	return {
+		status: "ok",
+		exitCode: 0,
+		summary,
+		data: { stopped: "kept", state, next, id, asked: null, steps: [] },
+		text,
+		next,
+	};
+};
+
+/** The words for a no that does not say what must change: they are asked for at once, while
+    the developer is there. */
+const wordless = ({ path, decision: { id, label }, choice }: Kept) => {
+	const summary = `${label}: the answer to ${id} is kept for ${path}: ${choice}, but not what must be different`;
+	const again = `odin run --answer-to=${id} --answer="${choice}: <their words>"`;
+	return {
+		summary,
+		text: `NEEDS WORDS: ${summary}\nAsk the developer now what must be different, and give it with ${again}. Without it no session can make the change, at night neither\n`,
+		next: `none (ask the developer what must be different, then ${again})`,
+	};
+};
+
 /** The words for the answer `kept`, where `goOn` goes on. */
-export const keptWords = (
+const keptWords = (
 	kept: Kept,
 	{ command: next, words }: GoOn,
 ): {
@@ -55,6 +90,7 @@ export const keptWords = (
 		const text = `DONE: ${summary}\nIts contract still waits for them: revise it, or defer the slice, as they say\n`;
 		return { summary, text, next };
 	}
+	if (kept.isWordless) return wordless(kept);
 	const isOurs = state === NIGHT_CHOICE || isCarriedOut(state);
 	const then = isOurs
 		? `Go on with ${words}, which does it`

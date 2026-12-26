@@ -82,7 +82,7 @@ import type { RunLog } from "./run-log.ts";
 import { reviewContract } from "./run-night.ts";
 import { dropIdPanels, isOwnPanel } from "./run-panels.ts";
 import { gitDirOf } from "./run-place.ts";
-import { changeText, keepSaid, type Said } from "./run-said.ts";
+import { changeText, keepSaid, type Said, wordsIn } from "./run-said.ts";
 import {
 	type Plan,
 	planOf,
@@ -91,7 +91,7 @@ import {
 	WhichFeature,
 } from "./run-step.ts";
 import { worktreeFlag } from "./run-target.ts";
-import { trialIn } from "./run-trial.ts";
+import { supposeWaiting, trialIn } from "./run-trial.ts";
 import { dropTrial } from "./run-trial-end.ts";
 import { atStart, headOf } from "./run-uncommitted.ts";
 import { type Repo, readRepo } from "./status-git.ts";
@@ -205,7 +205,7 @@ const beforeTrial = (
 	args: readonly string[],
 	trial: string,
 ): Plan | null => {
-	const plan = stepAt(root, [...args, "--suppose-approved", trial]);
+	const plan = stepAt(root, [...args, ...supposeWaiting(root)]);
 	return plan.label === `${plan.feature} ${trial}` ? null : plan;
 };
 
@@ -383,7 +383,8 @@ export const decisionOf = (root: AbsPath, plan: Plan): Decision | null => {
 	const asks = choices.find((one) => one.grants !== null)?.grants ?? null;
 	const own = { feature, file: fileOf(root, file), asks };
 	const scope = askedAbout(root, { ...own, toApprove: plan.toApprove });
-	const notes = asks === null ? [] : plan.decisionNotes;
+	// Also where a yes proves nothing, as before the pull request: no question comes later.
+	const notes = plan.decisionNotes;
 	const text = [
 		`${questionOf(plan, decision, choices)}${coversText(scope)}`,
 		...notes,
@@ -692,9 +693,9 @@ const keepWord = (
 	const kind = kindOf(chosen);
 	// Words that are no way on from an interrupted session leave it as it was.
 	if (state === INTERRUPTED && kind === "no") return;
-	const { root } = logAt(repo, path);
+	const at = { folder: logAt(repo, path).root, root: path };
 	const files = filesOf(decision);
-	keepSaid(root, { ...said, kind, label, feature, asks, files });
+	keepSaid(at, { ...said, kind, label, feature, asks, files });
 };
 
 const kindOf = (chosen: Choice | null): Said["kind"] => {
@@ -886,6 +887,27 @@ const isSame = (kept: string | null, given: string): boolean =>
 	(kept === given ||
 		(numberOf(given) !== null && numberOf(kept) === numberOf(given)));
 
+/** The answer `before` that is given once more, such as by a window that did not see the end
+    of the first call, or with the words that were missing then, which are kept. */
+const keptAgain = (
+	from: Repo,
+	{ path, decision }: Found,
+	{
+		before,
+		given,
+		now,
+	}: { readonly before: string; readonly given: string; readonly now: number },
+): Kept => {
+	const chosen = choiceOf(decision, before, given);
+	const isWordless = needsWords(chosen, given);
+	if (chosen === CHANGES && !isWordless) {
+		const at = new Date(now).toISOString();
+		keepWord(from, path, { decision, chosen, picked: before, given, at });
+	}
+	const kept = { path, decision, choice: before };
+	return { ...kept, earlier: null, done: null, isWordless };
+};
+
 /** Keeps the developer's answer `given` to the decision `id`, asked in the window at
     `from`, as the human answer of the worktree it is about, and of no other. */
 export const keepDecision = (
@@ -907,10 +929,9 @@ export const keepDecision = (
 	const found = heardInTime(seen);
 	const before = answeredIn(path, decision);
 	if (found === null) {
-		// Given twice, such as by a window that did not see the end of the first call.
-		if (before !== null && isSame(before, given))
-			return { path, decision, choice: before, earlier: null, done: null };
-		throw unheard(seen, { root: from.root, id });
+		if (before === null || !isSame(before, given))
+			throw unheard(seen, { root: from.root, id });
+		return keptAgain(from, { path, decision }, { before, given, now });
 	}
 	const { last, picked } = found;
 	const chosen = choiceOf(decision, picked, given);
@@ -936,8 +957,13 @@ export const keepDecision = (
 		choice: picked,
 		earlier: earlier === picked ? null : earlier,
 		done,
+		isWordless: needsWords(chosen, given),
 	};
 };
+
+/** Whether `given` asks for changes and does not say which. */
+const needsWords = (chosen: Choice | null, given: string): boolean =>
+	chosen === CHANGES && wordsIn(given) === null;
 
 /** A kept decision: the label that was picked, and the other one that was given to it
     before, or null. */
@@ -946,6 +972,8 @@ type Kept = Found & {
 	readonly earlier: string | null;
 	/** What keeping it did at once, in words; null for nothing. */
 	readonly done: string | null;
+	/** Whether it asks for changes without a word of which. */
+	readonly isWordless: boolean;
 };
 
 /** The other answer to `id` that the hook put `last` in the place of, or null. */

@@ -65,6 +65,41 @@ describe("a no to the result of a slice", () => {
 	);
 
 	it(
+		"without words is asked for them at once, and the words given after it count",
+		() => {
+			const w = evening();
+			const stop = run(w);
+			const kept = pick(w, stop, NO);
+			const { id } = stop.data;
+			expect(kept.text).toMatch(/NEEDS WORDS: .*what must be different/);
+			expect(kept.text).toContain(
+				`odin run --answer-to=${id} --answer="${NO}: <their words>"`,
+			);
+			const words = `${NO}: the sum must round down`;
+			const told = run(w, [`--answer-to=${id}`, `--answer=${words}`]);
+			expect(told.text).not.toContain("NEEDS WORDS");
+			nightOn(w.main);
+			run(w, ["--max-steps", "1"], { during: turn(w, 1) });
+			expect(w.claude.calls()[0].system).toContain("the sum must round down");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"with a change that they made and proved themselves since: no session makes it again",
+		() => {
+			const w = evening();
+			pick(w, run(w), NO, `${NO}: the sum must round down`);
+			s1Proven(w, commit(w.dir, "src/a.mjs", "export const a = 2;\n", "mine"));
+			nightOn(w.main);
+			const stop = run(w, [], { most: 30_000 });
+			expect(prompts(w)).toEqual([]);
+			expect(stop.data.state).toBe("accept-owed");
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"is over once they accept it",
 		() => {
 			const w = evening();
@@ -125,6 +160,21 @@ describe("a no to a contract", () => {
 	);
 
 	it(
+		"which they changed themselves since goes to no session, and is no trial",
+		() => {
+			const w = contract();
+			pick(w, run(w), NO, `${NO}: old files stay readable`);
+			put(w.main, S2, sliceText({ ...DOC, ids: ["B1"] }));
+			nightOn(w.main);
+			const stop = run(w, [], { most: 30_000 });
+			expect(prompts(w)).toEqual([]);
+			expect(stop.data.state).toBe("approve");
+			expect(isThere(w, TRIAL)).toBe(false);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"that they gave to the session which asked stands as well",
 		() => {
 			const w = evening();
@@ -177,11 +227,15 @@ describe("work that the developer put off or cut off", () => {
 		TIMEOUT,
 	);
 
-	it(
-		"is not resumed when they stopped its session themselves",
-		() => {
+	it.each([
+		["with Ctrl+C", 130],
+		// How Windows ends a program that Task Manager or taskkill stops.
+		["with a kill that leaves no word", 1],
+	])(
+		"is not resumed when they stopped its session themselves, %s",
+		(_, status) => {
 			const w = evening();
-			breaksOff(w, { status: 130 });
+			breaksOff(w, { status });
 			nightOn(w.main);
 			expect(run(w).data.state).toBe("interrupted");
 			expect(prompts(w)).toHaveLength(1);

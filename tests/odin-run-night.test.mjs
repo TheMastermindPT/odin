@@ -5,7 +5,10 @@
 // different. The real `claude` is never called.
 
 import { readdirSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { afterEach, describe, expect, it } from "vitest";
+import { logAt } from "../src/run-fleet.ts";
+import { readRepo } from "../src/status-git.ts";
 import { result, tool } from "./helpers/fake-claude.mjs";
 import {
 	approved,
@@ -29,8 +32,15 @@ import {
 	turn,
 	twoWorktrees,
 } from "./helpers/run-window.mjs";
-import { git, temps } from "./helpers/status.mjs";
+import { git, put, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
+
+/** The owner of a run whose process is gone. */
+const DEAD = JSON.stringify({
+	pid: 2 ** 22 + 1,
+	host: hostname(),
+	started_at: new Date(),
+});
 
 const TIMEOUT = scaled(240_000);
 const { temp, clean } = temps("odin-run-night-");
@@ -350,6 +360,33 @@ describe("a feature that waits for the developer at night", () => {
 			const stop = run(w, [], { during: turn(w, w.first, asks(aside)) });
 			expect(w.claude.calls()).toHaveLength(w.first);
 			expect(stop.said.filter((line) => told.test(line))).toHaveLength(1);
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		[
+			"was killed or stopped with Ctrl+C",
+			(folder) => put(folder, "lock/owner.json", DEAD),
+		],
+		[
+			"was stopped with Ctrl+C while it waited",
+			(folder) => put(folder, "stopped.json", "{}\n"),
+		],
+	])(
+		"but not for one whose own odin run %s",
+		(_, leaves) => {
+			const w = twoFeatures({ isBegun: true });
+			const { commonDir } = readRepo(w.main);
+			leaves(logAt({ commonDir, root: w.main }, w.other).root);
+			const stop = run(w, [], { during: turn(w, w.first, asks(aside)) });
+			expect(w.claude.calls()).toHaveLength(w.first);
+			expect(stop.said.join("\n")).toMatch(
+				/other is left alone: .*was stopped/,
+			);
+			// Started again by hand, it goes on.
+			run(w, [], { dir: w.other, during: turn(w, w.first + 1, asks(aside)) });
+			expect(w.claude.calls()).toHaveLength(w.first + 1);
 		},
 		TIMEOUT,
 	);

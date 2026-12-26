@@ -12,7 +12,7 @@ import { personDir } from "./person-dir.mjs";
 
 export const INTRO = Object.freeze([
 	"Goes on alone: code, tests, reviews, and commits on branches you approved.",
-	"In sessions of odin run it also takes the recommended fix of a finding and the recommended way on, commits on this computer, builds on a slice that is proven and waits for you, and builds one contract that you have not approved, as a trial on its own branch. Each choice stands in the question where you say yes.",
+	"In sessions of odin run it also takes the recommended fix of a finding and the recommended way on, commits on this computer, builds on a slice that is proven and waits for you, and builds up to three slices that you have not approved, each as a trial on its own branch. Each choice stands in the question where you say yes.",
 	"Waits for the morning: pushes, pull requests and other GitHub actions, sends to another model, and Claude's questions for you. With --cross, sessions of odin run may send to the second model.",
 	"Never: accepts a slice, approves a contract, or takes a product choice that cannot be undone inside its slice.",
 	"It guards against an agent's mistakes; it is no lock. Claude Code's own permission prompts can still stop a window.",

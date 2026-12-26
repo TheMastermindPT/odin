@@ -9,11 +9,15 @@ import { afterEach, describe, expect, it } from "vitest";
 import { runCli } from "../src/cli.ts";
 import {
 	commit,
+	INTENT,
 	odin,
 	passedAt,
+	review,
 	S1,
 	S2,
+	short,
 	sliceText,
+	validation,
 } from "./helpers/next-fixtures.mjs";
 import { reviewedAt } from "./helpers/review-fixtures.mjs";
 import {
@@ -46,18 +50,24 @@ const morning = (slice = "s1", more = []) => {
 	w.Y = git(w.dir, "rev-parse", "HEAD");
 	provenAt(w, w.Y);
 	nightOn(w.main);
+	const what = "What happens to old files?";
+	take(w, { slice, kind: "product", what, more });
+	nightOff(w.main);
+	return w;
+};
+
+/** A session of the night says what it took for `slice`. */
+const take = (w, { slice, kind, what, more = [] }) => {
 	const { exitCode } = runCli(
 		[
-			...["night", "took", `--slice=${slice}`, "--kind=product"],
-			...["--what=What happens to old files?", "--took=they stay readable"],
+			...["night", "took", `--slice=${slice}`, `--kind=${kind}`],
+			...[`--what=${what}`, "--took=they stay readable"],
 			...["--instead=they are refused", ...more],
 			...["--why=nothing is lost", "--undo=one behaviour"],
 		],
 		{ cwd: w.dir },
 	);
 	expect(exitCode).toBe(0);
-	nightOff(w.main);
-	return w;
 };
 
 /** The developer picks `label` in the window for the question of `stop`. */
@@ -69,6 +79,25 @@ const optionsOf = ({ data }) =>
 	JSON.parse(data.asked).questions[0].options.map(({ label }) => label);
 const accept = (w, sha) =>
 	odin(w.dir, ["accept", join(w.main, S1), "--commit", sha]).envelope.data;
+
+it(
+	"a choice about a finding, taken after the last acceptance, is told in the question before the pull request",
+	() => {
+		const w = morning();
+		pick(w, run(w), "1. Keep it");
+		expect(accept(w, w.Y).decision).toBe("recorded");
+		review(w.main, "r", { branch: "feat/s1", commit: short(w.Y) });
+		validation(w.main, "v", { parent: INTENT, verdict: "pass" });
+		nightOn(w.main);
+		const what = "A name that is hard to read";
+		take(w, { slice: "s1", kind: "finding", what });
+		nightOff(w.main);
+		const stop = run(w);
+		expect(stop.data.state).toBe("pr-confirm");
+		expect(stop.data.asked).toContain("A name that is hard to read");
+	},
+	TIMEOUT,
+);
 
 describe("a product choice of the night", () => {
 	it(

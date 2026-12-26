@@ -13,7 +13,7 @@
 //   commits    where HEAD and the slice's own build branch stand; for the whole feature,
 //              the build branch of every slice.
 //
-// Importable: askedAbout, coversText, rememberAsked, scopeNow, Scope.
+// Importable: askedAbout, coversText, rememberAsked, scopeNow, tipOf, Scope.
 
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -126,7 +126,7 @@ const slicesOf = (
 
 /** The commit of the local branch that the slice file `path` names as its `build_branch`;
     none without one. */
-const tipOf = (root: AbsPath, path: string): readonly string[] => {
+export const tipOf = (root: AbsPath, path: string): readonly string[] => {
 	const { build_branch: branch } = parseFrontmatter(
 		readFileSync(path, "utf-8"),
 	);

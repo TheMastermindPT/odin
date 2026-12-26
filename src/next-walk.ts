@@ -164,6 +164,16 @@ const slicesApart = (branch: string, missing: readonly Stand[]): Step => {
 	});
 };
 
+/** Whether the caller's `id` names `slice` of `feature`. */
+const sameSlice = (
+	feature: FeatureView,
+	id: string,
+	slice: SliceView,
+): boolean => {
+	const found = namedSlice(feature, id);
+	return "ok" in found && found.ok === slice;
+};
+
 class FeatureWalk {
 	readonly r: NextReads;
 	readonly feature: FeatureView;
@@ -380,9 +390,14 @@ class FeatureWalk {
 	}
 
 	/** True when the caller asks to suppose the gate-passed `slice` accepted: its contract is
-	    approved, and nothing but the developer's yes is missing. */
+	    approved, or it names the slice as a trial, and nothing but the developer's yes is
+	    missing. */
 	isSupposed(slice: SliceView, { candidate }: Range): boolean {
-		if (!this.suppose.accepted || !isApproved(slice.approval)) return false;
+		const { accepted, trials } = this.suppose;
+		const isPassed = isApproved(slice.approval)
+			? accepted
+			: trials.some((id) => sameSlice(this.feature, id, slice));
+		if (!isPassed) return false;
 		this.r.notes.add(
 			`${SUPPOSED}${slice.id} at ${candidate} is the base of what comes next: it is built and proven, and the developer has not accepted it`,
 		);
@@ -587,7 +602,7 @@ const onlySlice = (feature: FeatureView, call: Call): SliceView | null => {
 	return found.ok;
 };
 
-const NOTHING: Suppose = { accepted: false, approved: [] };
+const NOTHING: Suppose = { accepted: false, approved: [], trials: [] };
 
 /** `feature` with the finished contracts that the caller asks to suppose approved read as
     approved, for its approval stop alone; each is noted. One that is not finished, or that

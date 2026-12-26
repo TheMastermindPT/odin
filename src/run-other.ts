@@ -1,6 +1,7 @@
 // run-other.ts: which feature `odin run` takes at night when its own can go no further.
 // Only one that `odin run` moved before in its own linked worktree, with nothing at work in
-// it now: a feature that the developer never started is theirs to start. A worktree where a
+// it now: a feature that the developer never started, or whose run they may have stopped
+// (run-fleet.ts isCutOff), is theirs to start. A worktree where a
 // Claude session of theirs is open is left alone, clean or not, and so is one where that
 // cannot be told (run-lead.ts whyTaken). Each worktree is taken once in a run, so a night
 // never goes round.
@@ -9,7 +10,7 @@
 
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import { idleAt } from "./run-decision.ts";
-import { mainOf, pathsOf } from "./run-fleet.ts";
+import { isCutOff, logAt, mainOf, pathsOf } from "./run-fleet.ts";
 import { sessionsAt } from "./run-host.ts";
 import { whyTaken } from "./run-lead.ts";
 import type { Repo } from "./status-git.ts";
@@ -31,6 +32,8 @@ const whyNot = (
 ): string | null | undefined => {
 	try {
 		if (idleAt(here, path, env) === null) return undefined;
+		if (isCutOff(logAt(here, path)))
+			return "its own odin run was stopped, so only you start it again";
 		return whyTaken(sessionsAt({ cwd: here.root, env }), path);
 	} catch (error) {
 		return error instanceof Error ? error.message : String(error);

@@ -12,15 +12,20 @@
 // They are in `said.json` in the run's folder, the last word for each thing asked. A no that
 // a session got as the answer to its own question is in the run log already, and counts too.
 //
-// Importable: keepSaid, standingWord, changeText, Said.
+// With it stands what they saw (`seen`), so that a change they made themselves since is not
+// made once more.
+//
+// Importable: keepSaid, standingWord, isChangedSince, changeText, wordsIn, Said.
 
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { acceptancesOf } from "../skills/_shared/acceptance.mjs";
 import { isRequestForChanges } from "../skills/_shared/answer-scope.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import { tokenRuleIds } from "../skills/_shared/secret-rules.mjs";
 import type { AbsPath } from "./packet-types.ts";
+import { reviewedText } from "./review-log.ts";
+import { tipOf } from "./run-asked.ts";
 import type { Newest, RunLog } from "./run-log.ts";
 import { readJson, writeJson } from "./run-overlap-file.ts";
 import {
@@ -44,7 +49,37 @@ export type Said = {
 	readonly at: string;
 	/** What to change; null when they did not say. */
 	readonly words: string | null;
+	/** What stood there when they said it, for each of `files`; none for a word that a
+	    session got as the answer to its own question. */
+	readonly seen?: readonly Seen[];
 };
+
+/** The contract in a slice file, as a hash, and the commit of the slice's branch. */
+type Seen = {
+	readonly file: AbsPath;
+	readonly text: string;
+	readonly tip: string | null;
+};
+
+const seenAt = (root: AbsPath, file: AbsPath): Seen => ({
+	file,
+	text: reviewedText(readFileSync(file, "utf-8")),
+	tip: tipOf(root, file)[0] ?? null,
+});
+
+/** Whether the thing they said `said` to changed since: its contract, or for the result of
+    a slice its branch too. Then the change they asked for may be made already, by the
+    developer in a window of their own, and they are to look again. */
+export const isChangedSince = (
+	root: AbsPath,
+	{ asks, seen = [] }: Said,
+): boolean =>
+	seen
+		.filter(({ file }) => existsSync(file))
+		.some(({ file, text, tip }) => {
+			const now = seenAt(root, file);
+			return now.text !== text || (asks !== "approve" && now.tip !== tip);
+		});
 
 const SAID_FILE = "said.json";
 
@@ -57,22 +92,25 @@ const LABEL = /^\s*\d+\s*[.)]\s*(?:request changes)?[\s:,.;-]*/i;
 
 /** What `given`, the window's words for an answer, says beside its label; null for nothing,
     or when it holds a secret. */
-const wordsIn = (given: string): string | null => {
+export const wordsIn = (given: string): string | null => {
 	const words = given.replace(LABEL, "").replace(/\s+/g, " ").trim();
 	const isWords = words !== "" && !/^request changes$/i.test(words);
 	return isWords && tokenRuleIds(words).length === 0 ? words : null;
 };
 
-/** Keeps in the run's `folder` what the developer said, in place of what they said before
-    of the same thing. */
+/** Keeps in the run's `folder` what the developer said of the worktree at `root`, in place
+    of what they said before of the same thing. */
 export const keepSaid = (
-	folder: AbsPath,
-	{ given, ...said }: Omit<Said, "words"> & { readonly given: string },
+	{ folder, root }: { readonly folder: AbsPath; readonly root: AbsPath },
+	{ given, ...said }: Omit<Said, "words" | "seen"> & { readonly given: string },
 ): void => {
 	const { feature, asks, files, label, kind } = said;
 	const about = JSON.stringify(asks === null ? label : [feature, asks, files]);
 	const words = kind === "no" ? wordsIn(given) : null;
-	const now = { ...said, words };
+	const seen = files
+		.filter((file) => existsSync(file))
+		.map((file) => seenAt(root, file));
+	const now: Said = { ...said, words, seen };
 	writeJson(folder, SAID_FILE, { ...keptIn(folder), [about]: now });
 };
 

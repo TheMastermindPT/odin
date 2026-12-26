@@ -24,7 +24,7 @@ import { gateStart, isStarted } from "./run-overlap.ts";
 import { listOf } from "./run-question.ts";
 import { standingWord } from "./run-said.ts";
 import { goOnCommand } from "./run-target.ts";
-import { MAX_TRIALS } from "./run-trial.ts";
+import { maxTrials, whyShared } from "./run-trial.ts";
 import {
 	type FeatureView,
 	isApproved,
@@ -96,8 +96,17 @@ const plannedIn = ({ feature, home }: Found): number => {
 	).length;
 };
 
-/** What there is to do from the step `next` on. */
-const amountFrom = (found: Found, next: string): string => {
+/** Why the feature can have no trial, since git does not ignore its files; or null. */
+const whySharedIn = ({ feature, home }: Found): string | null => {
+	const files = [feature.intent, ...feature.slices].flatMap((one) =>
+		one === null ? [] : [join(home, one.file)],
+	);
+	return files.map(whyShared).find((why) => why !== null) ?? null;
+};
+
+/** What there is to do from the step `next` on. How many trials it will be depends on what
+    their readers say (run-shift.ts). */
+const amountFrom = (found: Found, next: string, repo: Repo): string => {
 	const { slices } = found.feature;
 	const at = slices.findIndex(({ file }) => next.includes(basename(file)));
 	const [, later = "the whole feature"] = /\.md["']? (\S+)$/.exec(next) ?? [];
@@ -105,9 +114,10 @@ const amountFrom = (found: Found, next: string): string => {
 	const open = left.filter((slice) => stoodCommit(slice) === null);
 	const approved = open.filter(({ approval }) => isApproved(approval));
 	const waiting = open.length - approved.length + plannedIn(found);
-	const trials = Math.min(MAX_TRIALS, waiting);
+	const shared = whySharedIn(found);
+	const trials = shared === null ? Math.min(maxTrials(repo), waiting) : 0;
 	const stage = /^\/odin:(\S+)/.exec(next)?.[1] ?? "its proofs";
-	return `goes on with ${slices[at]?.id ?? later} (${stage}): ${plural(approved.length, "approved slice")}, then ${plural(trials, "trial")}`;
+	return `goes on with ${slices[at]?.id ?? later} (${stage}): ${plural(approved.length, "approved slice")}, then ${trials > 1 ? "up to " : ""}${plural(trials, "trial")}${shared === null ? "" : ` (${shared})`}`;
 };
 
 /** What a run in the worktree would do first when the night begins. */
@@ -198,7 +208,12 @@ const lookAt = (found: Found, at: At): Outlook => {
 		const start = goOnCommand(path, here).words;
 		return typeof step === "string"
 			? { ...own, goes_on: null, why: step, start: null }
-			: { ...own, goes_on: amountFrom(found, step.next), why: null, start };
+			: {
+					...own,
+					goes_on: amountFrom(found, step.next, here),
+					why: null,
+					start,
+				};
 	} catch (error) {
 		const why = error instanceof Error ? error.message : String(error);
 		return { ...own, goes_on: null, why, start: null };
