@@ -374,7 +374,7 @@ class Run {
 	/** How many of them near Claude's weekly usage limit. */
 	readonly #week: WeeklyUse;
 	/** What the turn followed last used and did. */
-	#used: Used = { usage: null, hasActed: false };
+	#used: Used = { usage: null, hasActed: false, commits: [] };
 	/** How many limits in a row came before the next new session. */
 	#limits = 0;
 	/** The stop of the session that broke off last. */
@@ -515,12 +515,13 @@ class Run {
 	/** Notes how the turn of `step` ended; its files are not needed after that. One that
 	    never reached Claude changed no file, so what its start says stands. */
 	#note(step: Step, line: TurnEnd): void {
-		const { tokens = null, cached = null } = this.#used.usage ?? {};
+		const { usage, commits } = this.#used;
+		const { tokens = null, cached = null } = usage ?? {};
 		const isLost = line.event === "ended" && line.undelivered === true;
 		const left = isLost ? {} : this.#left(step, () => this.#leftAtEnd());
-		this.#log.add({ ...line, tokens, cached, ...left });
+		this.#log.add({ ...line, tokens, cached, commits, ...left });
 		const total = featureTokens(this.#log.file, step.label);
-		this.#say(step, usageLine(this.#used.usage, total));
+		this.#say(step, usageLine(usage, total));
 		try {
 			this.#host.forget(step);
 		} catch (error) {

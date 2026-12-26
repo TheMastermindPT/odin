@@ -118,7 +118,8 @@ export const builtTrial = (root, { review = () => {}, ...options } = {}) => {
 	return { ...w, Z };
 };
 
-/** Does `act` as a session of the night does the slice `id`: the run's log tells of it. */
+/** Does `act` as a session of the night does the slice `id`: the run's log tells of it, and
+    that git told the session of the commit that `act` gives. */
 export const inSession = (w, id, act) => {
 	const log = new RunLog(readRepo(w.dir));
 	const step = { id: `session-${id}`, turn: 1, label: `alpha ${id}`, key: id };
@@ -128,7 +129,9 @@ export const inSession = (w, id, act) => {
 		...{ since: Date.now(), answer: null, night: true },
 	});
 	const done = act();
-	log.add({ event: "ended", id: step.id, turn: 1, outcome: "finished" });
+	const commits = [String(done).slice(0, 7)];
+	const end = { event: "ended", id: step.id, turn: 1, outcome: "finished" };
+	log.add({ ...end, commits });
 	return done;
 };
 
