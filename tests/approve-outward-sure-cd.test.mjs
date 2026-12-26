@@ -316,7 +316,11 @@ describe("a commit that the real shell makes on main", () => {
 				`cd ../wt && { true; } & ${EMPTY}; wait`,
 				`git rev-parse nope && cd ../wt; ${EMPTY}`,
 			];
-			expect.soft(notOnMain("bash", cases)).toEqual([]);
+			// An old bash (3.2 on macOS) takes `cd <folder> -L` and goes there; a newer one
+			// refuses it. The hook does not know which one runs, so it asks for both.
+			const takesTwo = shells.bash("cd . -L").status === 0;
+			const elsewhere = takesTwo ? [`cd ../wt -L; ${EMPTY}`] : [];
+			expect.soft(notOnMain("bash", cases)).toEqual(elsewhere);
 			expectAsks(cases, ASK);
 		},
 		TIMEOUT,
