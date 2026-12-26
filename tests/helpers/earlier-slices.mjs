@@ -85,8 +85,10 @@ export const feature = () => {
 	    `human`, as an older odin did without one. */
 	const approve = (n, text, { human = true } = {}) => {
 		write(n, text);
-		const record = human ? approval.recordApproval : recordApproval;
-		const r = onYesTo(path(n), dir, () => record(path(n), [`s${n}`], dir));
+		const call = [path(n), [`s${n}`], dir];
+		const r = human
+			? onYesTo(path(n), dir, () => approval.recordApproval(...call))
+			: recordApproval(...call);
 		expect(r).toMatchObject({ decision: "recorded" });
 		return r.copy;
 	};
