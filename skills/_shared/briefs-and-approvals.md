@@ -151,7 +151,8 @@ commit, and every red and pin the preflight lists, proven. `data.owed` names eac
 one with the command that makes it (`run`), or with the place in the list, from 0, of the
 one whose command makes it too (`settled_by`); making it is the agent's work. Run the call with
 `--check` before asking the developer (put every sentence of its `data.decision_notes` in
-the question, such as the rows of a table that were red): it answers `ready` or the same refusal, and writes
+the question, such as the rows of a table that were red; `odin-commands.md`, **Next Step**,
+says what to do when they do not fit): it answers `ready` or the same refusal, and writes
 nothing. A slice whose own commit is followed only by judged commits (later slices with a
 passing preflight, fix commits with their `fix<N>` contract proven) keeps its proofs; an
 amended or rebased commit owes them again, and so does a contract changed since its
@@ -163,7 +164,10 @@ A proof that cannot be made here never stops the developer, but only they can le
 `--unproven "<why>"` is refused first and prints the exact question in `data.question`.
 Ask it word for word. Only a fresh answer to that text with `Accept without proof` lets
 the same call record, and the record keeps the gap and the reason (`unproven`), which
-`odin status` shows. The same call covers a red whose test passes without the
+`odin status` shows. When many proofs are missing the question is shortened: it says how
+many, the ones that ran and failed first, and names the file that holds the whole list.
+Ask that text as it is, with the path in it. Never shorten a question yourself: an answer
+to other words does not count. The same call covers a red whose test passes without the
 slice's code (`not-red (passed)`) and is right to, such as one that says what must not
 happen. First check whether the test can be written to fail without the code (for
 example, by also asserting what must show); use `--unproven` only when it honestly

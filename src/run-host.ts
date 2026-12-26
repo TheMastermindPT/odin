@@ -4,7 +4,7 @@
 // behind run-launch.ts, with the skill call, or the developer's answer, on its stdin.
 // Nobody sees a session's own window, so nothing in it may wait for one:
 //   --permission-prompts none   what would ask for permission is refused at once;
-//   AskUserQuestion             is taken away. ASKING tells the session to end its turn
+//   AskUserQuestion             is taken away. askingText tells the session to end its turn
 //                               with the question, which `odin run` then shows;
 //   OUTWARD, GitHub's MCP tools    are refused in their common forms: a session has no
 //                               reason to push or to write on GitHub. No boundary;
@@ -32,6 +32,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnToolSync } from "../skills/_shared/spawn-tool.mjs";
 import { isPidAlive } from "./process-alive.ts";
+import { QUESTION_MAX } from "./question-size.ts";
 import type { Lead } from "./run-lead.ts";
 import { QUESTION } from "./run-question.ts";
 import { plain } from "./run-show.ts";
@@ -40,11 +41,12 @@ import { Stopped } from "./run-step.ts";
 /** One turn of a session: its first one is 1. */
 export type Turn = { readonly id: string; readonly turn: number };
 
-const ASKING = [
+export const askingText = [
 	"This session was started by odin run. Nobody sees its window, so never wait in it for the developer.",
 	"When a skill tells you to ask the developer, or to use AskUserQuestion, finish what does not depend on the answer, then end your turn with the question as the last line, alone on that line:",
 	`${QUESTION} {"questions":[{"question":"...","header":"...","multiSelect":false,"options":[{"label":"...","description":"..."}]}]}`,
-	"The JSON is the input of AskUserQuestion, on one line: one to four questions, each with a header of at most 12 characters and two to four options. Each question must be clear on its own. odin run shows it to the developer, and the answer comes as your next message.",
+	`The JSON is the input of AskUserQuestion, on one line: one to four questions, each with a header of at most 12 characters, a text of at most ${QUESTION_MAX} characters and two to four options.`,
+	"Say what does not fit in the words before the question, and in the question that it is there. Each question must be clear on its own. odin run shows it to the developer, and the answer comes as your next message.",
 	"The next command that a closing message names is no question: odin run starts it.",
 	"Never answer for the developer, and never end your turn with a question in any other form.",
 	"A command that needs a permission is refused at once: find another way, or say in your last message what you could not do and why.",
@@ -105,7 +107,7 @@ const speakIn = (language: string): string =>
 /** What every turn of a session is told besides its prompt. */
 const tellAll = ({ lead, language }: Start): string =>
 	[
-		ASKING,
+		askingText,
 		askLead(lead),
 		...(language === null ? [] : [speakIn(language)]),
 	].join(" ");

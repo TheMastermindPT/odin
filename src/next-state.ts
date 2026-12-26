@@ -259,6 +259,8 @@ type OwedProof = {
 	readonly call: ProofCall | null;
 	/** What to write in the contract first: no run proves it as it is written. */
 	readonly fix?: string;
+	/** The test that ran for a behaviour the plan names no call for. */
+	readonly ran?: string;
 };
 
 /** What `call` proves, in a word or two: its behaviours, with the test when another call
@@ -294,6 +296,7 @@ const bareProofs = (
 		kind,
 		state,
 		call: null,
+		ran: test,
 	}));
 };
 
@@ -618,6 +621,23 @@ export type Missing = {
 	/** What the record says happened, for the question to the developer; absent when no run
 	    is on record. */
 	readonly told?: string;
+	/** The behaviours it is of, and its test (`<path>::<title>`) when one is known. */
+	readonly about?: {
+		readonly behaviours: readonly string[];
+		readonly test?: string;
+	};
+};
+
+const aboutOf = ({
+	label,
+	call,
+	ran,
+}: OwedProof): NonNullable<Missing["about"]> => {
+	const test = call === null ? ran : call.test;
+	return {
+		behaviours: call?.behaviours ?? [label.replace(/ \(.*$/s, "")],
+		...(test == null ? {} : { test }),
+	};
 };
 
 const TOLD_MAX = 400;
@@ -745,6 +765,7 @@ export const missingOf = (look: SliceLook, built: Built): Missing[] => {
 		name: `${built.contract} ${o.label} (${o.kind})`,
 		run: runOf(built, o),
 		waivable: waivableOf(o),
+		about: aboutOf(o),
 		...toldOf(o),
 	}));
 };

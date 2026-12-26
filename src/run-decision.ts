@@ -8,7 +8,8 @@
 //              begin with their number: "1. Accept". A window may put the question and the
 //              descriptions in the developer's language, never the labels. The question of
 //              an acceptance ends with what the proofs cannot settle (`decision_notes` of
-//              `odin next`), for the developer to judge;
+//              `odin next`), for the developer to judge. One too long for the dialog says
+//              how many of them it leaves out (question-size.ts);
 //   answered   in the window, whose cycle hook keeps the answer with that header, whatever
 //              the language or the words of the question (hooks/record-cycle-event.mjs);
 //   kept       by keepDecision: the answer moves from the window's checkout to the worktree
@@ -56,6 +57,7 @@ import { realPosix } from "../skills/_shared/real-path.mjs";
 import { toEnvelope } from "./contract.ts";
 import { nextCommand, nextResult } from "./next.ts";
 import type { AbsPath } from "./packet-types.ts";
+import { cutEnd, listed, QUESTION_MAX } from "./question-size.ts";
 import { dropAnswer, lateText, putAnswer, readAnswerOf } from "./run-answer.ts";
 import {
 	askedAbout,
@@ -226,6 +228,30 @@ const questionOf = (
 		? `${label}: do you accept the result? (${decision})`
 		: `${label}: ${decision}`;
 
+/** The fewest characters that a long question leaves for its notes. */
+const NOTES_MIN = 300;
+
+/** `lead`, what a yes covers and the notes as one question that the dialog takes
+    (question-size.ts). What a yes covers is never cut. The id is made of all the notes, so
+    one that is not shown still makes another question. */
+const fitted = (
+	lead: string,
+	covers: string,
+	notes: readonly string[],
+): string => {
+	const whole = [`${lead}${covers}`, ...notes].join(" ");
+	if (whole.length <= QUESTION_MAX) return whole;
+	const kept = Math.min(NOTES_MIN, notes.join(" ").length + 1);
+	const start = `${cutEnd(lead, Math.max(NOTES_MIN, QUESTION_MAX - covers.length - kept))}${covers}`;
+	const shown = listed(notes, {
+		max: QUESTION_MAX - start.length - 1,
+		more: (n) =>
+			`(${n} more are not shown here: odin next --get data.decision_notes in that worktree lists all.)`,
+		by: " ",
+	});
+	return `${start} ${shown}`.trimEnd();
+};
+
 /** The number at the start of `label` ("2. ..."), or null. */
 const numberOf = (label: string): number | null => {
 	const found = /^\s*(\d+)\s*[.)]/.exec(label);
@@ -241,10 +267,11 @@ export const decisionOf = (root: AbsPath, plan: Plan): Decision | null => {
 	const own = { feature, file: fileOf(root, file), asks };
 	const scope = askedAbout(root, { ...own, toApprove: plan.toApprove });
 	const notes = asks === "accept" ? plan.decisionNotes : [];
-	const text = [
-		`${questionOf(plan, decision, choices)}${coversText(scope)}`,
-		...notes,
-	].join(" ");
+	const text = fitted(
+		questionOf(plan, decision, choices),
+		coversText(scope),
+		notes,
+	);
 	return {
 		label,
 		state,
@@ -351,6 +378,9 @@ export const strangeText = (count: number): string => {
 	return `odin run has no record of leaving ${files} in this worktree, and another window may still be working on ${count === 1 ? "it" : "them"}`;
 };
 
+/** How much of the reason why a session ended its question says; the run's log has it all. */
+const WHY_MAX = 600;
+
 const interruptedDecision = (
 	root: AbsPath,
 	{ label, feature, slice_file }: Plan,
@@ -362,7 +392,7 @@ const interruptedDecision = (
 		strange.length === 0
 			? ""
 			: ` But ${strangeText(strange.length)}: the session goes over that too.`;
-	const lead = `${label}: the session of ${step.stage} was interrupted (${why}); ${filesText(changed + untracked)}.${others}`;
+	const lead = `${label}: the session of ${step.stage} was interrupted (${cutEnd(why, WHY_MAX)}); ${filesText(changed + untracked)}.${others}`;
 	const text = isResumable
 		? `${lead} Resume it, or start the step anew?`
 		: `${lead} It cannot be resumed: its transcript is gone. Start the step anew?`;

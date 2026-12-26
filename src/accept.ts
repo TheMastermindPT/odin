@@ -15,7 +15,7 @@
 // (exit 0) or the refusal, nothing written either way. `data.decision_notes` lists what the
 // proofs cannot settle and the developer must see before they accept, such as a file inside
 // `src` overlaid as test support (src-support.mjs), whose use nobody checked; the summary of
-// `ready` and the --unproven question say it too.
+// `ready` and the --unproven question say it too (a long question only its start).
 //
 // `--unproven "<why>"` is for a proof that cannot be made here (a missing dependency, no
 // runner), or a red whose test passed without the slice's code and is right to (it says
@@ -23,7 +23,9 @@
 // while none fails on the commit (table-cases.ts): the question says which. The call is
 // refused with the question to ask in `data.question`; once the developer answered that
 // very question with its yes, the same call records the acceptance with the gap and the
-// reason (`unproven`), which `odin status` shows. Any other proof that ran and failed, and
+// reason (`unproven`), which `odin status` shows. A question that would be too long for the
+// dialog is a shorter one that names a file with the whole list (waiver-text.ts): that file,
+// in the git folder, is all that a refusal writes. Any other proof that ran and failed, and
 // a preflight, are never waived. A slice accepted again after a deep-review fix alone keeps
 // the gap it was accepted with before: it is told, and goes on into the new record.
 //
@@ -46,6 +48,7 @@ import {
 import { approvalFile, type LastAnswer } from "../skills/_shared/approval.mjs";
 import {
 	type AcceptPlace,
+	keepList,
 	missingAt,
 	waivedBy,
 	waiverQuestion,
@@ -204,6 +207,7 @@ const owedRefusal = (
 			reason: `${missing}, and --unproven cannot stand for ${fixed.map((m) => m.name).join(", ")}: make or fix it`,
 			owed,
 		});
+	keepList(place, owed, why);
 	return refusal(place.file, {
 		reason: `${missing}, and the developer has not accepted that gap: ask data.question word for word, then run this call again`,
 		owed,
@@ -222,7 +226,7 @@ const waivedOf = (
 	why: string | undefined,
 ): Waived | null => {
 	if (why === undefined || owed.some((m) => m.waivable === null)) return null;
-	const answer = waivedBy(place, waiverQuestion(place, owed, why));
+	const answer = waivedBy(place, owed, why);
 	if (answer === null) return null;
 	return { unproven: { proofs: owed.map((m) => m.name), reason: why }, answer };
 };
@@ -278,8 +282,8 @@ const judged = (target: Target, options: Options): CommandResult => {
 		cwd,
 		approvedAt: contract.at,
 	};
-	const { owed, kept, notes, decisionNotes } = missingAt(asked);
-	const place = { ...asked, kept, decisionNotes };
+	const { owed, kept, notes, decisionNotes, lists } = missingAt(asked);
+	const place = { ...asked, kept, decisionNotes, lists };
 	if (owed.length === 0 && options.unproven !== undefined)
 		throw new UsageError(
 			`nothing is missing at ${short(commit)}: leave --unproven out`,

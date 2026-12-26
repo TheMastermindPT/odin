@@ -337,6 +337,10 @@ step for the work on this branch, with the record that decides it
 (`data.reason`, `data.gate`). It reads files and records only and writes nothing.
 `data.decision_notes` lists what the proofs cannot settle: put each sentence, word for
 word, in the question that asks the developer to accept.
+Claude Code refuses a question that is too long, so keep every one under 1,600 characters.
+When the sentences do not fit, show them all in a message before the question, and say in
+the question how many it leaves out. A question of `odin run` that leaves some out names
+the command that lists them: run it and show the list before you ask.
 State `contract-invalid` comes before the approval of a feature's file: `odin approve
 record` would refuse one of its contracts, as `data.reason` says, so a session repairs it
 before anyone is asked. `odin status` and `odin board` say the same.
