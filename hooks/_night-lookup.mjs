@@ -36,11 +36,13 @@ export const nightOverQuestion = (event) => {
 	return night.on ? night : null;
 };
 
-/** Puts the line that `lineOf()` makes on the list of a night that is on: a sentence with
-    its number after `placed`, or that it could not be put there. */
+/** Puts the line that `lineOf()` makes on the list of a night that is on, or whose start is
+    not known: a sentence with its number after `placed`, or that it could not be put
+    there. */
 export const listed = ({ common, from }, placed, lineOf) => {
 	try {
-		return `${placed} as #${postpone(common, lineOf(), from)} (odin night list).`;
+		const since = from ?? new Date(0);
+		return `${placed} as #${postpone(common, lineOf(), since)} (odin night list).`;
 	} catch (error) {
 		return `It could NOT be put on the developer's list (${messageOf(error)}): name it in your last message.`;
 	}

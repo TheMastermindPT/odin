@@ -7,8 +7,9 @@
 //   any other question           denied with its reason and what to do instead; not listed
 // One action that leaves the computer decides for its whole command, whatever local ones
 // come before it. In a session of `odin run`, where the hook asks nothing, the night denies
-// only such commands, so a local commit passes there; and `odin cross run` passes too when
-// the developer turned the night on with `--cross`.
+// only such commands and those it cannot read, so a local commit passes there; and `odin
+// cross run` passes too when the developer turned the night on with `--cross`. There a
+// state file that cannot be used counts as on: nobody would see the question.
 //
 // The hook loads this file only once it has a question (in such a session, always), so a
 // command it lets pass costs nothing more. Nothing here throws: a failure must end in a
@@ -34,10 +35,16 @@ const LOCAL_KINDS = new Set([
 const NOTHING_RAN =
 	"Nothing of this command ran: if it also held local steps, run those on their own.";
 
+/** How a denial begins to say why. */
+const stateOf = ({ on, until, problem }) =>
+	on
+		? `The night is on until ${clockOf(until)}`
+		: `Whether the night is on cannot be told (${problem})`;
+
 const postponedText = (input, actions, night) =>
 	[
 		`outward action: ${kindsOf(actions)}.`,
-		`The night is on until ${clockOf(night.until)}, so this is postponed.`,
+		`${stateOf(night)}, so this is postponed.`,
 		POLICY,
 		listed(night, "It is on the developer's list", () =>
 			nightLine(input, actions),
@@ -54,9 +61,12 @@ const ON_APPROVED =
 const PLAINLY =
 	"Write the command in plain words the hook can read, one step for each command, with nothing computed; if that is not possible, leave the step out and name it in your last message.";
 
+/** Whether `reason` says that the hook cannot read the command. */
+const isUnread = (reason) => reason?.startsWith("broken input: ") === true;
+
 /** What to do instead of what `reason` asks about. */
 const insteadOf = (reason) => {
-	if (reason.startsWith("broken input: ")) return PLAINLY;
+	if (isUnread(reason)) return PLAINLY;
 	const needsBranch = /^commit off |: (?:branch|worktree) creation$/;
 	return needsBranch.test(reason) ? ON_APPROVED : LATER;
 };
@@ -64,7 +74,7 @@ const insteadOf = (reason) => {
 const deniedText = (reason, night) =>
 	[
 		`${reason}.`,
-		`The night is on until ${clockOf(night.until)} and nobody can answer, so this is denied.`,
+		`${stateOf(night)} and nobody can answer, so this is denied.`,
 		POLICY,
 		"It is not on the list of postponed actions.",
 		NOTHING_RAN,
@@ -89,15 +99,18 @@ const CROSS = "odin cross run";
 const WITHOUT_CROSS =
 	"Go on without the second model, and record its review as unavailable: the reviews that the lane requires stay as they are.";
 
-/** The answer in a session of `odin run`, null for none: only a night that is on and an
-    action that leaves the computer give one, but not a send to a second model alone when
+/** The answer in a session of `odin run`, null for none: only a night that is on, or whose
+    state cannot be read, gives one, to an action that leaves the computer and to a command
+    that cannot be read, which may hold one. But not to a send to a second model alone when
     the developer let it (`odin night on --cross`). `decide()` gives the reason to ask or
     null. */
 export const runAnswer = ({ input, decide, outward }) => {
 	const night = nightAt(eventCwd(input));
-	if (!night.on) return null;
-	const actions = leaving(outward(decide()));
-	if (actions.length === 0) return null;
+	if (!night.on && night.problem === null) return null;
+	const reason = decide();
+	const actions = leaving(outward(reason));
+	if (actions.length === 0)
+		return isUnread(reason) ? deny(deniedText(reason, night)) : null;
 	const isCross = actions.every(({ kind }) => kind === CROSS);
 	if (isCross && night.cross === true) return null;
 	const text = postponedText(input, actions, night);

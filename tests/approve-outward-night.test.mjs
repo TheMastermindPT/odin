@@ -566,11 +566,24 @@ describe("in a session of odin run", () => {
 				"git switch -c feat/new",
 				"git worktree add ../n",
 				"gh pr checkout 5",
-				"git $CMD",
 				"echo x > .git/hooks/pre-push",
 			])
 				expect.soft(bash(w, command, { env }), command).toBeNull();
 			expect(listed(w.repo).map((l) => l.command)).toEqual(["git push"]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"denies a command that it cannot read, as in a window: it may push",
+		() => {
+			const w = world();
+			const env = { ODIN_RUN: "1" };
+			const denied = bash(w, "git $CMD", { env });
+			expect(denied?.decision).toBe("deny");
+			expect(denied?.reason).toContain("Write the command in plain words");
+			expect(denied).toEqual(bash(w, "git $CMD"));
+			expect(listed(w.repo)).toEqual([]);
 		},
 		TIMEOUT,
 	);
@@ -600,13 +613,19 @@ describe("in a session of odin run", () => {
 	);
 
 	it(
-		"stays silent with the night off or its state unreadable",
+		"stays silent with the night off, but denies what leaves the computer when its state cannot be read",
 		() => {
 			const w = world({ night: null });
 			const env = { ODIN_RUN: "1" };
 			expect(bash(w, "git push", { env })).toBeNull();
+			expect(bash(w, "git $CMD", { env })).toBeNull();
 			writeState(w.repo, "{");
-			expect(bash(w, "git push", { env })).toBeNull();
+			const denied = bash(w, "git push", { env });
+			expect(denied?.decision).toBe("deny");
+			expect(denied?.reason).toMatch(/cannot be told.*state\.json/);
+			expect(bash(w, "git $CMD", { env })?.decision).toBe("deny");
+			expect(bash(w, "git commit -m x", { env })).toBeNull();
+			expect(listed(w.repo).map((l) => l.command)).toEqual(["git push"]);
 		},
 		TIMEOUT,
 	);
